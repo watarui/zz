@@ -1,6 +1,7 @@
 //! ほかのキーの別名の Ctrl と文字（`keymap::control_alias`）: Normal・Visual・オペレータのあとの `Ctrl-H`（Backspace）・
 //! `Ctrl-J` `Ctrl-N`（`j`）・`Ctrl-P`（`k`）・`Ctrl-M`（Enter = `+`）と、Insert・置換モードの `Ctrl-H`（Backspace）・
-//! `Ctrl-J` `Ctrl-M`（Enter）・`Ctrl-I`（Tab）。
+//! `Ctrl-J` `Ctrl-M`（Enter）・`Ctrl-I`（Tab）と、コマンドライン（`:` `/` `?`）の `Ctrl-J` `Ctrl-M`（Enter）・`Ctrl-H`
+//! （Backspace）。
 //!
 //! 期待値は Neovim（`nvim --clean --headless`）と同じ（`against_nvim.rs` の
 //! `control_aliases_are_compared_with_neovim` が同じ例を比べる）。Neovim と違う所は、読み替えた先のキーの決めた違い
@@ -121,6 +122,23 @@ const TYPING: &[(&str, &str, &str)] = &[
     (LINES, "R<C-i>Z<Esc>", "ab  |Z\n  efgh\nij\nklmn\nop\nqr"),
 ];
 
+/// コマンドライン（`:` `/`）。打つモードと同じ別名: `Ctrl-J` `Ctrl-M` は Enter（確定）、`Ctrl-H` は Backspace
+const COMMAND_LINE: &[(&str, &str, &str)] = &[
+    (LINES, ":s/c/X/<C-m>", "|abXd\n  efgh\nij\nklmn\nop\nqr"),
+    (LINES, ":s/c/X/<C-j>", "|abXd\n  efgh\nij\nklmn\nop\nqr"),
+    (
+        LINES,
+        ":s/c/XY<C-h>Z/<C-j>",
+        "|abXZd\n  efgh\nij\nklmn\nop\nqr",
+    ),
+    (LINES, "/k<C-m>x", "abcd\n  efgh\nij\n|lmn\nop\nqr"),
+    (LINES, "/k<C-j>x", "abcd\n  efgh\nij\n|lmn\nop\nqr"),
+    (LINES, "?b<C-h>a<C-m>x", "|bcd\n  efgh\nij\nklmn\nop\nqr"),
+    // オペレータのあとの検索と、その `.`
+    (LINES, "d/i<C-m>", "a|b\nij\nklmn\nop\nqr"),
+    (LINES, "d/[jn]<C-j>.", "ab|n\nop\nqr"),
+];
+
 fn run(text: &str, keys: &str) -> String {
     let mut vim = Harness::new(text);
     vim.keys(keys);
@@ -130,7 +148,7 @@ fn run(text: &str, keys: &str) -> String {
 
 #[test]
 fn control_aliases_work_like_neovim() {
-    for &(before, keys, after) in NORMAL.iter().chain(TYPING) {
+    for &(before, keys, after) in NORMAL.iter().chain(TYPING).chain(COMMAND_LINE) {
         assert_eq!(run(before, keys), after, "{keys:?} on {before:?}");
     }
 }
@@ -159,7 +177,7 @@ fn control_aliases_match_the_keys_they_stand_for() {
         assert_ne!(same, keys);
         assert_eq!(run(before, keys), run(before, &same), "{keys:?} {same:?}");
     }
-    for &(before, keys, _) in TYPING {
+    for &(before, keys, _) in TYPING.iter().chain(COMMAND_LINE) {
         let same = plain(
             keys,
             &[

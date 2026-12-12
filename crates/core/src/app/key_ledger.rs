@@ -578,7 +578,7 @@ impl Doc {
             "On Linux with Vim on, Vim takes these Ctrl keys in the text before the shortcuts: Ctrl-R V A X D U F B E Y ^ O I L in Normal and Visual, Ctrl-W U O R T D Y in Insert. Ctrl-6 is read as Ctrl-^. So Ctrl-F (find), Ctrl-O (open file), Ctrl-D, Ctrl-E, Ctrl-6 (tab 6) and, in Insert, Ctrl-W (close tab), Ctrl-T (new tab) and Ctrl-Y (redo; Ctrl-Shift-z works in the text too) work as shortcuts only elsewhere (the find bar and Open File are also in the command palette). In Normal and Visual, Ctrl-A adds to a number as in Neovim (Select All is in the right-click menu); in Insert it still selects all."
         ));
         self.paragraph(crate::text!(
-            "In Normal and Visual, Ctrl-H is Backspace (h), Ctrl-J and Ctrl-N are j, Ctrl-P is k and Ctrl-M is Enter (+); in Insert and Replace, Ctrl-H is Backspace, Ctrl-J and Ctrl-M are Enter and Ctrl-I is Tab (as in Neovim). In the text, these keys give way to a shortcut on the same key: on Linux, Ctrl-H (replace, in every mode) and Ctrl-P (go to file) stay shortcuts; on macOS, Ctrl-H in Insert and Replace stays the text-field key."
+            "In Normal and Visual, Ctrl-H is Backspace (h), Ctrl-J and Ctrl-N are j, Ctrl-P is k and Ctrl-M is Enter (+); in Insert and Replace, Ctrl-H is Backspace, Ctrl-J and Ctrl-M are Enter and Ctrl-I is Tab; on the Vim command line (: / ?), Ctrl-J and Ctrl-M are Enter too (as in Neovim). In the text, these keys give way to a shortcut on the same key: on Linux, Ctrl-H (replace, in every mode) and Ctrl-P (go to file) stay shortcuts."
         ));
         let mut rows = Vec::new();
         for shortcut in shortcuts {

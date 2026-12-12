@@ -19,6 +19,7 @@
 //!
 //! 画面全体を覆う透明な層に載せ、その外を押す・Esc を押すと [`PaletteEvent::Dismissed`] を返す。
 
+use gpui_kit::base::actions::Confirm;
 use gpui_kit::component::{
     ActiveTheme as _, IndexPath,
     command::{Command, CommandState},
@@ -26,8 +27,8 @@ use gpui_kit::component::{
 };
 use gpui_kit::{
     AnyWindowHandle, App, AppContext as _, Context, Entity, EventEmitter, Focusable as _,
-    InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, SharedString,
-    Styled as _, Subscription, TestSupportExt as _, Window, div, px,
+    InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Pixels, Render,
+    SharedString, Styled as _, Subscription, TestSupportExt as _, Window, div, px,
 };
 use std::path::PathBuf;
 use zz_core::app::ex_palette::ExChoice;
@@ -310,6 +311,22 @@ impl PaletteView {
         cx.emit(event.unwrap_or(PaletteEvent::Dismissed));
     }
 
+    /// `:` の Enter の別名の Ctrl と文字（`Ctrl-J` `Ctrl-M`）は、Enter と同じく選んでいる行で決める（Vim の
+    /// コマンドラインと同じ読み替え）
+    fn choose_on_enter_alias(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if matches!(self.content, OpenContent::Ex(_))
+            && crate::document_view::is_enter_alias(&event.keystroke)
+        {
+            window.dispatch_action(Box::new(Confirm { secondary: false }), cx);
+            cx.stop_propagation();
+        }
+    }
+
     /// 選んでいる行が変わった（ファイルのプレビュー・テーマの試し当て）
     fn selected(&mut self, row: usize, window: &mut Window, cx: &mut Context<Self>) {
         // 打って選び直された知らせは、打った文字の知らせより先に来る。古い並びの行を当てないよう、先に並べ直す
@@ -504,6 +521,7 @@ impl Render for PaletteView {
                     .overflow_hidden()
                     // パレットの中を押しても閉じない
                     .on_any_mouse_down(|_, _, cx| cx.stop_propagation())
+                    .on_key_down(cx.listener(Self::choose_on_enter_alias))
                     .child(body)
                     // 開く位置を、画面を出さないテストで確かめられるように
                     .test_support(),

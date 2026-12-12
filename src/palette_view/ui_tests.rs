@@ -566,6 +566,30 @@ fn ex_fills_commands_that_take_an_argument(cx: &mut TestAppContext) {
     assert_eq!(query(&view, cx), "e ");
 }
 
+/// `:` の `Ctrl-M` `Ctrl-J` は Enter と同じ（Vim のコマンドラインと同じ読み替え）。選んでいる行で決める
+#[gpui_kit::test]
+fn ex_ctrl_m_and_ctrl_j_choose_like_enter(cx: &mut TestAppContext) {
+    let content = PaletteContent::Ex {
+        text: String::new(),
+        entries: commands(),
+    };
+    let (view, events, cx) = open(cx, content);
+    input(cx, "sort");
+    press(cx, "ctrl-m");
+    assert_eq!(taken(&events), ["ex sort"]);
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.state
+                .update(cx, |state, cx| state.set_query("", window, cx));
+        });
+    });
+    input(cx, "edit");
+    press(cx, "down");
+    press(cx, "ctrl-j");
+    assert_eq!(taken(&events), Vec::<String>::new());
+    assert_eq!(query(&view, cx), "e ");
+}
+
 #[gpui_kit::test]
 fn ex_runs_ordinary_commands(cx: &mut TestAppContext) {
     let content = PaletteContent::Ex {

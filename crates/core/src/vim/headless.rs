@@ -412,8 +412,9 @@ impl HeadlessEditor {
 
     /// コマンドラインのモードで押したキー: 画面の側の入力欄と同じく、文字はためて打つたびに知らせ、
     /// Enter で送り、Esc（と空での Backspace）で閉じる。Ctrl の付いた文字は入れず、Neovim の `:` の行と同じく
-    /// `Ctrl-C` `Ctrl-[` で閉じ、`Ctrl-H` は Backspace、`Ctrl-U` は全部、`Ctrl-W` は語を消す（ほかの Ctrl の文字は
-    /// 受けない: [`Taken::Nobody`]）。当てなかった依頼と使った割り当ては `requests` と `uses` に足す
+    /// `Ctrl-C` `Ctrl-[` で閉じ、`Ctrl-U` は全部、`Ctrl-W` は語を消す。ほかのキーの別名の Ctrl と文字は、打つモードと
+    /// 同じく読み替える（[`keymap::control_alias`]。`Ctrl-H` は Backspace、`Ctrl-J` `Ctrl-M` は Enter）。ほかの Ctrl の
+    /// 文字は受けない（[`Taken::Nobody`]）。当てなかった依頼と使った割り当ては `requests` と `uses` に足す
     fn type_in_command_line(
         &mut self,
         key: Key,
@@ -422,10 +423,12 @@ impl HeadlessEditor {
         uses: &mut Vec<VimUse>,
     ) -> Taken {
         let control = modifier == Modifier::Control;
-        let key = match key {
-            Key::Char('c' | '[') if control => Key::Escape,
-            Key::Char('h') if control => Key::Backspace,
-            key => key,
+        let (key, control) = match key {
+            Key::Char('c' | '[') if control => (Key::Escape, false),
+            Key::Char(ch) if control => {
+                keymap::control_alias(ch, true).map_or((key, true), |alias| (alias, false))
+            }
+            key => (key, control),
         };
         let handled = match key {
             Key::Char(ch @ ('u' | 'w')) if control => {

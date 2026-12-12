@@ -3641,7 +3641,8 @@ fn jumps_are_compared_with_neovim() {
 
 /// ほかのキーの別名の Ctrl と文字（`keymap::control_alias`）。Normal・Visual・オペレータのあとの `Ctrl-H`（Backspace）・
 /// `Ctrl-J` `Ctrl-N`（`j`）・`Ctrl-P`（`k`）・`Ctrl-M`（`+`）と、Insert・置換モードの `Ctrl-H`（Backspace）・
-/// `Ctrl-J` `Ctrl-M`（Enter）・`Ctrl-I`（Tab）。回数・`.`・マクロでも。Neovim があるときだけ
+/// `Ctrl-J` `Ctrl-M`（Enter）・`Ctrl-I`（Tab）と、コマンドラインの `Ctrl-J` `Ctrl-M`（Enter）・`Ctrl-H`（Backspace）。
+/// 回数・`.`・マクロでも。Neovim があるときだけ
 #[test]
 fn control_aliases_are_compared_with_neovim() {
     let Some(dir) = nvim_temp_dir("aliases") else {
@@ -3724,6 +3725,15 @@ fn control_aliases_are_compared_with_neovim() {
             (lines, "RX<C-j>Y<Esc>"),
             (lines, "RX<C-m>Y<Esc>"),
             (lines, "R<C-i>Z<Esc>"),
+            // コマンドライン: `Ctrl-J` `Ctrl-M` は Enter、`Ctrl-H` は Backspace
+            (lines, ":s/c/X/<C-m>"),
+            (lines, ":s/c/X/<C-j>"),
+            (lines, ":s/c/XY<C-h>Z/<C-j>"),
+            (lines, "/k<C-m>x"),
+            (lines, "/k<C-j>x"),
+            (lines, "?b<C-h>a<C-m>x"),
+            (lines, "d/i<C-m>"),
+            (lines, "d/[jn]<C-j>."),
         ],
         &dir,
     );

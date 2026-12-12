@@ -12,10 +12,11 @@ use gpui_kit::component::{
 };
 use gpui_kit::{
     AnyElement, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement as _,
-    KeyDownEvent, ParentElement, Pixels, Styled, Subscription, TestSupportExt as _, Window, div,
-    prelude::FluentBuilder as _, px,
+    KeyDownEvent, Keystroke, ParentElement, Pixels, Styled, Subscription, TestSupportExt as _,
+    Window, div, prelude::FluentBuilder as _, px,
 };
-use zz_core::vim::{CommandLineKind, Event};
+use zz_core::key::{Key, KeyInput, Millis, Modifier};
+use zz_core::vim::{CommandLineKind, Event, keymap};
 
 /// `:` のバーの幅と、本文の上端からの位置（コマンドパレットの検索欄と重なる位置）
 const EX_BAR_WIDTH: Pixels = px(720.);
@@ -174,12 +175,17 @@ impl DocumentView {
             .flex_1()
             .min_w_0()
             .on_command(cx.listener(Self::cancel_command_line))
-            // 空のまま BackSpace を押したら閉じる（Vim と同じ）
+            // 空のまま BackSpace を押したら閉じる（Vim と同じ）。Enter の別名の Ctrl と文字（`Ctrl-J` `Ctrl-M`）は、
+            // 入力欄の Enter と同じに確定する
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 if event.keystroke.key == "backspace"
                     && this.vim.command_line.read(cx).value().is_empty()
                 {
                     this.send_to_vim(Event::CommandLineCancelled, window, cx);
+                    cx.stop_propagation();
+                } else if is_enter_alias(&event.keystroke) {
+                    let text = this.vim.command_line.read(cx).value();
+                    this.submit_command_line(&text, window, cx);
                     cx.stop_propagation();
                 }
             }))
@@ -198,4 +204,17 @@ impl DocumentView {
                     .test_support(),
             )
     }
+}
+
+/// Enter の別名の Ctrl と文字か。Vim のコマンドライン（パレットの `:` も）は、打つモードと同じく読み替える
+/// （Core の [`keymap::control_alias`]。`Ctrl-J` `Ctrl-M`）
+pub(crate) fn is_enter_alias(keystroke: &Keystroke) -> bool {
+    matches!(
+        super::key_input::key_input(keystroke, Millis(0)),
+        Some(KeyInput {
+            key: Key::Char(ch),
+            modifier: Modifier::Control,
+            ..
+        }) if keymap::control_alias(ch, true) == Some(Key::Enter)
+    )
 }

@@ -1,5 +1,6 @@
 //! ほかのキーの別名の Ctrl と文字（`Ctrl-H` は Backspace、`Ctrl-J` `Ctrl-N` は `j`、`Ctrl-P` は `k`、`Ctrl-M` は Enter、
-//! Insert の `Ctrl-I` は Tab）を、本物のエディタコンポーネントとアプリの割り当てで動かす。
+//! Insert の `Ctrl-I` は Tab。コマンドラインの `Ctrl-J` `Ctrl-M` は Enter）を、本物のエディタコンポーネントとアプリの
+//! 割り当てで動かす。
 //!
 //! 今の文脈でアプリかエディタコンポーネントが割り当てているキーは、Vim に渡さず今までどおりそちらが受ける:
 //! Linux の Ctrl-H（置換。Insert・置換モードでも）・Ctrl-P（ファイルの検索）・Insert の Ctrl-V（貼り付け）。
@@ -11,7 +12,7 @@ use zz_core::app::find::BarState;
 use zz_core::vim::ModeKind;
 
 use super::find_bar::state;
-use super::{mode, open, press, selected, text};
+use super::{TABLE, cursor, mode, open, press, selected, table, text};
 use crate::test_support::keys;
 
 const LINES: &str = "abcd\n  efgh\nij\nklmn\n";
@@ -139,6 +140,42 @@ fn ctrl_h_types_like_backspace_on_macos(cx: &mut TestAppContext) {
         }
         assert_eq!(results[0], results[1], "{keys_before:?}");
     }
+}
+
+/// コマンドライン（`:` の浮かせたバーと、`/` `?` の入力欄）の `Ctrl-J` `Ctrl-M` は Enter（確定）
+#[gpui_kit::test]
+fn ctrl_j_and_ctrl_m_run_the_command_line(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", LINES, |_| {});
+    keys(cx, ":s/a/X/");
+    press(cx, "ctrl-m");
+    assert_eq!(mode(&view, cx), ModeKind::Normal);
+    assert_eq!(text(&view, cx), "Xbcd\n  efgh\nij\nklmn\n");
+    keys(cx, ":s/b/Y/");
+    press(cx, "ctrl-j");
+    assert_eq!(mode(&view, cx), ModeKind::Normal);
+    assert_eq!(text(&view, cx), "XYcd\n  efgh\nij\nklmn\n");
+    keys(cx, "/k");
+    press(cx, "ctrl-m");
+    assert_eq!(mode(&view, cx), ModeKind::Normal);
+    assert_eq!(selected(&view, cx), 15..15, "見つけた所へ動く");
+    keys(cx, "gg/m");
+    press(cx, "ctrl-j");
+    assert_eq!(mode(&view, cx), ModeKind::Normal);
+    assert_eq!(selected(&view, cx), 17..17);
+}
+
+/// 表表示のコマンドライン（テキストの Vim の `:`）でも、`Ctrl-M` `Ctrl-J` は Enter
+#[gpui_kit::test]
+fn ctrl_m_runs_the_command_line_in_the_table(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.csv", TABLE, table);
+    keys(cx, ":C3");
+    press(cx, "ctrl-m");
+    assert_eq!(cursor(&view, cx), (2, 2));
+    assert_eq!(mode(&view, cx), ModeKind::Normal);
+    keys(cx, ":goto a2");
+    press(cx, "ctrl-j");
+    assert_eq!(cursor(&view, cx), (1, 0));
+    assert_eq!(mode(&view, cx), ModeKind::Normal);
 }
 
 /// Linux の Insert の Ctrl-V は、エディタコンポーネントの貼り付けのまま（Vim は受けない）
