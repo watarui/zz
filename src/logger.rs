@@ -575,12 +575,30 @@ fn log_panics() {
         let open = sensitive_open();
         log_panic(info.location(), info.payload_as_str(), open);
         log::logger().flush();
-        if open {
-            eprintln!("zz panicked at {}", panic_place(info.location()));
-        } else {
-            previous(info);
+        match panic_stderr(info.location(), open) {
+            PanicStderr::PlaceOnly(line) => eprintln!("{line}"),
+            PanicStderr::AsRust => previous(info),
         }
     }));
+}
+
+/// 落ちたときに標準エラーに書くもの
+#[derive(Debug, PartialEq, Eq)]
+enum PanicStderr {
+    /// 機微なタブが開いているので、文を出さずに場所だけを書く（この 1 行）
+    PlaceOnly(String),
+    /// 元のフックに任せる（Rust の文をそのまま書く）
+    AsRust,
+}
+
+/// 落ちたときに標準エラーに何を書くか。機微なタブが開いている間（`sensitive_open`）は、文を出さずに場所
+/// （[`panic_place`]）だけにする
+fn panic_stderr(location: Option<&std::panic::Location<'_>>, sensitive_open: bool) -> PanicStderr {
+    if sensitive_open {
+        PanicStderr::PlaceOnly(format!("zz panicked at {}", panic_place(location)))
+    } else {
+        PanicStderr::AsRust
+    }
 }
 
 /// 落ちたことを書く。文には利用者の文字が入りうるので、`error` には場所（[`panic_place`]）だけを書き、文は
@@ -1046,6 +1064,27 @@ mod tests {
             file_value_in(languages, false, elsewhere),
             "ZZSECRETa.zzrel"
         );
+    }
+
+    /// 機微なタブが開いている間に落ちたら、標準エラーにも場所だけを書く（文は入らない）
+    #[test]
+    fn a_panic_while_a_sensitive_tab_is_open_shows_only_its_place_on_stderr() {
+        let here = std::panic::Location::caller();
+        assert_eq!(
+            panic_stderr(Some(here), true),
+            PanicStderr::PlaceOnly(format!(
+                "zz panicked at logger.rs:{}:{}",
+                here.line(),
+                here.column()
+            ))
+        );
+    }
+
+    /// 機微なタブが開いていなければ、標準エラーは元のフック（Rust の文）に任せる
+    #[test]
+    fn a_panic_without_a_sensitive_tab_leaves_stderr_to_rust() {
+        let here = std::panic::Location::caller();
+        assert_eq!(panic_stderr(Some(here), false), PanicStderr::AsRust);
     }
 
     /// 機微なタブが開いている間に落ちたら、場所だけを書き、文は `trace` の行にも書かない
