@@ -753,15 +753,16 @@ pub fn mono_font_weight(cx: &App) -> FontWeight {
         .map_or(FontWeight::NORMAL, |extras| extras.weight)
 }
 
-/// 本文の字で書く見出し（表の見出しの行）の太さ。本文の太さより 2 段（200）太くし、上限は 900。
-/// 本文を太くしても、見出しが本文より細くならないように（決め打ちの 600 だと、本文 700 で逆になる）
+/// 本文の字で書く見出し（表の見出しの行）の太さ。本文の太さより 2 段（200）太くし、下限は 600、上限は 900。
+/// 本文を太くしても、見出しが本文より細くならないように（決め打ちの 600 だと、本文 700 で逆になる）。本文を細く
+/// しても、見出しは太字にする（Regular と Bold しかないフォントで、500 以下は Regular で描かれる）
 pub fn mono_heading_weight(cx: &App) -> FontWeight {
     heading_weight(mono_font_weight(cx))
 }
 
-/// [`mono_heading_weight`] の決め方（本文の太さ + 200、上限 900）
+/// [`mono_heading_weight`] の決め方（本文の太さ + 200、下限 600、上限 900）
 fn heading_weight(body: FontWeight) -> FontWeight {
-    FontWeight((body.0 + 200.).min(FontWeight::BLACK.0))
+    FontWeight((body.0 + 200.).clamp(FontWeight::SEMIBOLD.0, FontWeight::BLACK.0))
 }
 
 /// 本文のフォントにない字を借りるフォント（当てる前と、ほかの OS で借り先を書いていなければ `None`）

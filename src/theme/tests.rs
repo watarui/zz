@@ -1065,7 +1065,7 @@ fn applies_font_weight_and_text_rendering(cx: &mut gpui_kit::TestAppContext) {
     );
 }
 
-/// 表の見出しの太さは本文の太さ + 200（上限 900）。本文を太くしても、見出しが本文より細くならない
+/// 表の見出しの太さは本文の太さ + 200（下限 600、上限 900）。本文を太くしても、見出しが本文より細くならない
 #[gpui_kit::test]
 fn the_heading_stays_bolder_than_the_body(cx: &mut gpui_kit::TestAppContext) {
     use zz_core::config::FontWeight as Weight;
@@ -1081,7 +1081,10 @@ fn the_heading_stays_bolder_than_the_body(cx: &mut gpui_kit::TestAppContext) {
     assert_eq!(heading(cx, 400), FontWeight::SEMIBOLD);
     assert_eq!(heading(cx, 700), FontWeight::BLACK);
     assert_eq!(heading(cx, 800), FontWeight::BLACK);
-    assert_eq!(heading(cx, 100), FontWeight::LIGHT);
+    // 本文を細くしても見出しは 600 より細くしない（Regular と Bold しかないフォントで Regular にならない）
+    assert_eq!(heading(cx, 100), FontWeight::SEMIBOLD);
+    assert_eq!(heading(cx, 300), FontWeight::SEMIBOLD);
+    assert_eq!(heading(cx, 500), FontWeight::BOLD);
     assert_eq!(heading_weight(FontWeight(900.)), FontWeight::BLACK);
 }
 
