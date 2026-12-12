@@ -140,7 +140,7 @@ window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.1.close-2 @221
 window-backdrop.root.title-bar.window-controls-start @12,16.5 0x0 hidden
 window-backdrop.root.title-bar.window-controls @1280,16.5 0x0 hidden
 window-backdrop.root.input-#1 @0,39 1280x733 focused=true
-window-backdrop.root.input-#1.input-state @10,39 1270x733 role=MultilineTextInput value=<7819 chars #2000b90a96973fd9> focused=true
+window-backdrop.root.input-#1.input-state @10,39 1270x733 role=MultilineTextInput value=<7861 chars #e1ba446b7551a7ee> focused=true
 window-backdrop.root.input-#1.input-state.fold-0.fold-icon-0 @46,205 14x14 hidden role=Button focused=false
 window-backdrop.root.input-#1.input-state.fold-1.fold-icon-1 @46,271 14x14 hidden role=Button focused=false
 window-backdrop.root.input-#1.input-state.fold-2.fold-icon-2 @46,447 14x14 hidden role=Button focused=false
