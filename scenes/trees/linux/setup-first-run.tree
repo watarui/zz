@@ -87,7 +87,7 @@ window-backdrop.root.status-bar.status-right.status-fixed.wrap @1059,776.5 20x20
 window-backdrop.root.status-bar.status-right.status-fixed.dropdown-menu:Name("language").popover:dropdown-menu:Name("language").language @1087,776.5 104x20 role=Button label="プレーンテキスト" description="言語" focused=false
 window-backdrop.root.status-bar.status-right.status-fixed.dropdown-menu:Name("line-ending").popover:dropdown-menu:Name("line-ending").line-ending @1199,776.5 21x20 role=Button label="LF" description="保存する改行コード" focused=false
 window-backdrop.root.status-bar.status-right.status-fixed.dropdown-menu:Name("encoding").popover:dropdown-menu:Name("encoding").encoding @1228,776.5 40x20 role=Button label="UTF-8" description="保存する文字コード" focused=false
-== 13-done
+== 14-done
 window-backdrop.root.title-bar @0,0 1280x33
 window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.0 @36,1 83x32 role=Tab selected=true focused=false
 window-backdrop.root.title-bar.bar.tabs-left @1202,6 20x20 role=Button description="左のタブを見る" disabled=true
@@ -107,7 +107,7 @@ window-backdrop.root.status-bar.status-right.status-fixed.wrap @1059,776.5 20x20
 window-backdrop.root.status-bar.status-right.status-fixed.dropdown-menu:Name("language").popover:dropdown-menu:Name("language").language @1087,776.5 104x20 role=Button label="プレーンテキスト" description="言語" focused=false
 window-backdrop.root.status-bar.status-right.status-fixed.dropdown-menu:Name("line-ending").popover:dropdown-menu:Name("line-ending").line-ending @1199,776.5 21x20 role=Button label="LF" description="保存する改行コード" focused=false
 window-backdrop.root.status-bar.status-right.status-fixed.dropdown-menu:Name("encoding").popover:dropdown-menu:Name("encoding").encoding @1228,776.5 40x20 role=Button label="UTF-8" description="保存する文字コード" focused=false
-== 17-typed
+== 18-typed
 window-backdrop.root.title-bar @0,0 1280x33
 window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.0 @36,1 86x32 role=Tab selected=true focused=false
 window-backdrop.root.title-bar.bar.tabs-left @1202,6 20x20 role=Button description="左のタブを見る" disabled=true
@@ -127,7 +127,7 @@ window-backdrop.root.status-bar.status-right.status-fixed.wrap @1059,776.5 20x20
 window-backdrop.root.status-bar.status-right.status-fixed.dropdown-menu:Name("language").popover:dropdown-menu:Name("language").language @1087,776.5 104x20 role=Button label="プレーンテキスト" description="言語" focused=false
 window-backdrop.root.status-bar.status-right.status-fixed.dropdown-menu:Name("line-ending").popover:dropdown-menu:Name("line-ending").line-ending @1199,776.5 21x20 role=Button label="LF" description="保存する改行コード" focused=false
 window-backdrop.root.status-bar.status-right.status-fixed.dropdown-menu:Name("encoding").popover:dropdown-menu:Name("encoding").encoding @1228,776.5 40x20 role=Button label="UTF-8" description="保存する文字コード" focused=false
-== 19-settings
+== 20-settings
 window-backdrop.root.title-bar @0,0 1280x33
 window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.0 @36,1 86x32 role=Tab selected=false focused=false
 window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.1 @122,1 120x32 role=Tab selected=true focused=false
@@ -140,12 +140,12 @@ window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.1.close-2 @221
 window-backdrop.root.title-bar.window-controls-start @12,16.5 0x0 hidden
 window-backdrop.root.title-bar.window-controls @1280,16.5 0x0 hidden
 window-backdrop.root.input-#1 @0,39 1280x733 focused=true
-window-backdrop.root.input-#1.input-state @10,39 1270x733 role=MultilineTextInput value=<7509 chars #98e20d75936f96e7> focused=true
-window-backdrop.root.input-#1.input-state.fold-0.fold-icon-0 @46,161 14x14 hidden role=Button focused=false
-window-backdrop.root.input-#1.input-state.fold-1.fold-icon-1 @46,227 14x14 hidden role=Button focused=false
-window-backdrop.root.input-#1.input-state.fold-2.fold-icon-2 @46,381 14x14 hidden role=Button focused=false
-window-backdrop.root.input-#1.input-state.fold-3.fold-icon-3 @46,447 14x14 hidden role=Button focused=false
-window-backdrop.root.input-#1.input-state.fold-4.fold-icon-4 @46,645 14x14 hidden role=Button focused=false
+window-backdrop.root.input-#1.input-state @10,39 1270x733 role=MultilineTextInput value=<7707 chars #879ebed9f9a8d0dc> focused=true
+window-backdrop.root.input-#1.input-state.fold-0.fold-icon-0 @46,205 14x14 hidden role=Button focused=false
+window-backdrop.root.input-#1.input-state.fold-1.fold-icon-1 @46,271 14x14 hidden role=Button focused=false
+window-backdrop.root.input-#1.input-state.fold-2.fold-icon-2 @46,425 14x14 hidden role=Button focused=false
+window-backdrop.root.input-#1.input-state.fold-3.fold-icon-3 @46,491 14x14 hidden role=Button focused=false
+window-backdrop.root.input-#1.input-state.fold-4.fold-icon-4 @46,689 14x14 hidden role=Button focused=false
 window-backdrop.root.status-bar.mode @0,773 38x27
 window-backdrop.root.status-bar.status-right @1072,773 208x27
 window-backdrop.root.status-bar.status-right.status-fixed @1072,776.5 196x20

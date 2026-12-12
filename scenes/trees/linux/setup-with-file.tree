@@ -207,7 +207,7 @@ window-backdrop.root.status-bar.status-right.status-fixed.read-only @1134,776.5 
 window-backdrop.root.status-bar.status-right.status-fixed.dropdown-menu:Name("language").popover:dropdown-menu:Name("language").language @1162,776.5 29x20 role=Button label="CSV" description="Language" focused=false
 window-backdrop.root.status-bar.status-right.status-fixed.dropdown-menu:Name("line-ending").popover:dropdown-menu:Name("line-ending").line-ending @1199,776.5 21x20 role=Button label="LF" description="Line ending for saving" focused=false
 window-backdrop.root.status-bar.status-right.status-fixed.dropdown-menu:Name("encoding").popover:dropdown-menu:Name("encoding").encoding @1228,776.5 40x20 role=Button label="UTF-8" description="Encoding for saving" focused=false
-== 11-closed
+== 12-closed
 window-backdrop.root.title-bar @0,0 1280x33
 window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.0 @36,1 119x32 role=Tab selected=true focused=false
 window-backdrop.root.title-bar.bar.tabs-left @1202,6 20x20 role=Button description="Scroll Tabs Left" disabled=true
