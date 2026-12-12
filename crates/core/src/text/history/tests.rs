@@ -1345,3 +1345,16 @@ fn placed_cursors_are_kept_only_by_a_group_step_not_yet_started() {
     assert_eq!(typist.history.undo().unwrap().restored_placed(&[0]), None);
     assert_eq!(typist.history.undo().unwrap().restored_placed(&[1]), None);
 }
+
+/// 段を始める前に置いたカーソルが空になったら（預けたあとで全部外した）、前に預けた組を捨てる。段は覚えない
+#[test]
+fn emptied_placed_cursors_drop_the_kept_ones() {
+    let mut typist = Typist::new("abc");
+    typist.history.begin_group();
+    typist.history.set_placed_before(&[1]);
+    typist.history.set_placed_before(&[]);
+    typist.replace(0..1, "");
+    typist.history.set_placed_after(&[]);
+    typist.history.end_group();
+    assert_eq!(typist.history.undo().unwrap().restored_placed(&[]), None);
+}

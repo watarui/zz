@@ -280,13 +280,16 @@ fn cursors_on_adjacent_characters_stay_on_their_characters() {
 }
 
 /// 元に戻したあと、置いたカーソルは変更の前と同じ字の上に戻る（戻した文字列が置いたカーソルの位置ちょうどに
-/// 入っても）
+/// 入っても）。`lQhxu` は Neovim 0.13 で確かめた。置いたカーソルで消したあとの例（`QlQlxu` など）は、headless の
+/// Neovim が `x` を置いたカーソルで繰り返さないので確かめられず、zz の決め（段が覚えた前の組に戻す）
 #[test]
 fn undo_puts_the_cursors_back_on_their_characters() {
     check(&[
         ("|abc", "lQhxu", "|abc", &[(1, 1)]),
         ("|abc", "Qllxu", "ab|c", &[(1, 0)]),
         ("|abc", "QlQlxu", "ab|c", &[(1, 0), (1, 1)]),
+        // やり直すと、変更の後の組（消して重なった 1 つ）に戻る
+        ("|abc", "QlQlxu<C-r>", "|", &[(1, 0)]),
     ]);
 }
 

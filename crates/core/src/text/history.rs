@@ -1107,11 +1107,11 @@ impl EditHistory {
     }
 
     /// 明示の区切りが開いていて、区切りの段がまだ始まっていなければ、次に始める段の変える前の置いたカーソルを
-    /// `placed`（今のテキストのバイト位置の昇順）にする（Vim がコマンドを打ち始めたときの組）。ほかのときと、
-    /// 置いたカーソルがないときは何もしない
+    /// `placed`（今のテキストのバイト位置の昇順）にする（Vim がコマンドを打ち始めたときの組）。空なら、前に預けた
+    /// 組を捨てる（段は置いたカーソルを覚えない。外したカーソルを元に戻すで戻さない）。ほかのときは何もしない
     pub fn set_placed_before(&mut self, placed: &[usize]) {
-        if matches!(self.tail, Tail::Group { started: false, .. }) && !placed.is_empty() {
-            self.placed_before = Some(Arc::from(placed));
+        if matches!(self.tail, Tail::Group { started: false, .. }) {
+            self.placed_before = (!placed.is_empty()).then(|| Arc::from(placed));
         }
     }
 
