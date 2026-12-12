@@ -75,7 +75,7 @@ fn access(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> Access {
 
 /// 設定が ON なら、管理されているファイルは読み取り専用で開き、そう知らせる。読み取り専用を解けば編集できる
 #[gpui_kit::test]
-fn tracked_files_open_read_only_until_unlocked(cx: &mut TestAppContext) {
+fn tracked_files_open_read_only_until_made_editable(cx: &mut TestAppContext) {
     let (view, cx) = open_file(cx, Some(FileStatus::Unmodified), read_only_tracked);
     assert_eq!(
         access(&view, cx),
@@ -93,7 +93,7 @@ fn tracked_files_open_read_only_until_unlocked(cx: &mut TestAppContext) {
 
 /// 解いたあとでタブを選び直して git の状態を読み直しても、読み取り専用に戻さない
 #[gpui_kit::test]
-fn unlocked_tabs_stay_editable_when_git_is_read_again(cx: &mut TestAppContext) {
+fn tabs_made_editable_stay_editable_when_git_is_read_again(cx: &mut TestAppContext) {
     let (view, cx) = open_file(cx, Some(FileStatus::Modified), read_only_tracked);
     act(cx, ToggleReadOnly);
     cx.update(|window, cx| view.update(cx, |view, cx| view.returned(window, cx)));

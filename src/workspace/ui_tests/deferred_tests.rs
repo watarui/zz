@@ -482,12 +482,12 @@ fn a_read_only_tab_is_known_before_it_is_created(cx: &mut TestAppContext) {
             .with_file("/w/a.txt", "a\n")
             .with_file("/w/b.txt", "b\n"),
     );
-    let mut locked = file(2, "/w/b.txt");
-    locked.snapshot.access = Access::ReadOnly;
+    let mut read_only_tab = file(2, "/w/b.txt");
+    read_only_tab.snapshot.access = Access::ReadOnly;
     let (workspace, cx) = open(
         cx,
         &host,
-        Some(session(vec![file(1, "/w/a.txt"), locked], 1)),
+        Some(session(vec![file(1, "/w/a.txt"), read_only_tab], 1)),
     );
     assert_eq!(created(&workspace, cx), [1]);
     assert_eq!(read_only(&workspace, cx), [2]);

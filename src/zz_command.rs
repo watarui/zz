@@ -342,22 +342,22 @@ mod tests {
         use std::os::unix::fs::PermissionsExt as _;
 
         let dir = temp_dir("denied");
-        let locked = dir.join("locked");
-        std::fs::create_dir(&locked).unwrap();
-        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o555)).unwrap();
+        let unwritable = dir.join("locked");
+        std::fs::create_dir(&unwritable).unwrap();
+        std::fs::set_permissions(&unwritable, std::fs::Permissions::from_mode(0o555)).unwrap();
         let target = dir.join("zz.app/zz");
-        if std::fs::write(locked.join("probe"), "").is_err() {
+        if std::fs::write(unwritable.join("probe"), "").is_err() {
             assert!(matches!(
-                place_link(&locked.join("zz"), &target),
+                place_link(&unwritable.join("zz"), &target),
                 Err(Unplaced::Denied)
             ));
             assert!(matches!(
-                place_link(&locked.join("bin/zz"), &target),
+                place_link(&unwritable.join("bin/zz"), &target),
                 Err(Unplaced::Denied)
             ));
-            assert!(!locked.join("zz").exists() && !locked.join("bin").exists());
+            assert!(!unwritable.join("zz").exists() && !unwritable.join("bin").exists());
         }
-        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::set_permissions(&unwritable, std::fs::Permissions::from_mode(0o755)).unwrap();
         std::fs::remove_dir_all(dir).unwrap();
     }
 
