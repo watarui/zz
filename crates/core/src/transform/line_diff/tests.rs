@@ -641,6 +641,36 @@ fn chunk() -> impl Strategy<Value = usize> {
     1usize..=6
 }
 
+/// 先頭と末尾に足す、両側で同じ行（多くは真ん中に出ない中身。ときどき真ん中と同じ中身）
+fn common_line() -> impl Strategy<Value = String> {
+    prop_oneof![6 => "[cd]", 1 => "[ab]{0,1}"]
+}
+
+proptest! {
+    /// 先頭と末尾の同じ行を除いて番号を振っても、全部の行に番号を振ったときと同じ印になる（同じ中身の行が
+    /// 何度も出るように、使う行を少なくする）
+    #[test]
+    fn trimming_before_numbering_keeps_the_changes(
+        old in prop::collection::vec("[ab]{0,1}", 0..8),
+        new in prop::collection::vec("[ab]{0,1}", 0..8),
+        common_head in prop::collection::vec(common_line(), 0..16),
+        common_tail in prop::collection::vec(common_line(), 0..16),
+        chunk in chunk(),
+    ) {
+        let surround = |middle: &[String]| -> Vec<String> {
+            common_head.iter().chain(middle).chain(&common_tail).cloned().collect()
+        };
+        let (old, new) = (surround(&old), surround(&new));
+        let old_keys: Vec<Key<'_>> = old.iter().map(|line| Key::Line(line)).collect();
+        let new_keys: Vec<Key<'_>> = new.iter().map(|line| Key::Line(line)).collect();
+        let (old_ids, new_ids) = number(&old_keys, &new_keys);
+        prop_assert_eq!(
+            changed_keys(&old_keys, &new_keys, chunk),
+            changed_lines(&old_ids, &new_ids, chunk)
+        );
+    }
+}
+
 proptest! {
     /// どの差分（区切って比べたものを含む）も、変更前に当てると変更後になる。変更前の側を読むと変更前に戻る
     #[test]

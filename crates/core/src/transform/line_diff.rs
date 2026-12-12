@@ -22,7 +22,7 @@
 //! その行は必ず削除か追加になり、すぐ後ろに「最後の改行がない」印（[`Row::NoNewline`]）を置く。
 //! 両方とも改行で終わる・両方とも終わらないときは、印を出さない（違いではないので）。
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
 use similar::{Algorithm, DiffTag, capture_diff_slices};
@@ -186,6 +186,79 @@ fn changed_lines(old_ids: &[usize], new_ids: &[usize], chunk: usize) -> (Vec<boo
         inserted[new_at[new]] = false;
     });
     (removed, inserted)
+}
+
+/// 比べる行の並びで、変わった行に印を付ける（[`changed_lines`]。番号を振ってから比べる）。
+///
+/// 大きなテキストを少し変えただけのときは、番号を振るのがほとんどの時間になる。このため、先頭と末尾の同じ行を先に
+/// 除き、残った真ん中の行にだけ番号を振る。ただし、真ん中のどれかの行と同じ中身の行が、除いた行にあるときは除かない
+/// （除いた行にしか相手のない行は、相手側にない行として先に除かれ、比べる並びが変わるので、同じ長さの並べ方のどれを
+/// 選ぶかが変わりうる）。そういう行がなければ、除いても除かなくても、比べる並びは真ん中の分しか変わらず、印は同じ
+fn changed_keys(old: &[Key<'_>], new: &[Key<'_>], chunk: usize) -> (Vec<bool>, Vec<bool>) {
+    let prefix = old
+        .iter()
+        .zip(new)
+        .take_while(|(old, new)| old == new)
+        .count();
+    let suffix = old[prefix..]
+        .iter()
+        .rev()
+        .zip(new[prefix..].iter().rev())
+        .take_while(|(old, new)| old == new)
+        .count();
+    let old_middle = &old[prefix..old.len() - suffix];
+    let new_middle = &new[prefix..new.len() - suffix];
+    // 除く行が真ん中の行より少なければ、確かめる手間の方が大きいので、そのまま番号を振る
+    let worth = prefix + suffix > old_middle.len() + new_middle.len();
+    if !worth
+        || shares_content(
+            old_middle,
+            new_middle,
+            &old[..prefix],
+            &old[old.len() - suffix..],
+        )
+    {
+        let (old_ids, new_ids) = number(old, new);
+        return changed_lines(&old_ids, &new_ids, chunk);
+    }
+    let (old_ids, new_ids) = number(old_middle, new_middle);
+    let (old_changed, new_changed) = changed_lines(&old_ids, &new_ids, chunk);
+    let spread = |changed: Vec<bool>, len: usize| {
+        let mut all = vec![false; prefix];
+        all.extend(changed);
+        all.resize(len, false);
+        all
+    };
+    (
+        spread(old_changed, old.len()),
+        spread(new_changed, new.len()),
+    )
+}
+
+/// 真ん中の行（`old_middle` と `new_middle`）のどれかと同じ中身の行が、除いた行（`prefix` と `suffix`）にあるか。
+/// 除いた行は多いので、中身を比べる前に長さで振り分ける
+fn shares_content(
+    old_middle: &[Key<'_>],
+    new_middle: &[Key<'_>],
+    prefix: &[Key<'_>],
+    suffix: &[Key<'_>],
+) -> bool {
+    // 改行で終わらない最後の行は片側にしかないので、相手のある行にならない
+    let middle: HashSet<&str> = old_middle
+        .iter()
+        .chain(new_middle)
+        .filter_map(|key| match key {
+            Key::Line(line) => Some(*line),
+            Key::Unterminated => None,
+        })
+        .collect();
+    let mut lengths: Vec<usize> = middle.iter().map(|line| line.len()).collect();
+    lengths.sort_unstable();
+    lengths.dedup();
+    prefix.iter().chain(suffix).any(|key| match key {
+        Key::Line(line) => lengths.binary_search(&line.len()).is_ok() && middle.contains(line),
+        Key::Unterminated => false,
+    })
 }
 
 /// 相手側にもある行どうしを突き合わせて、変わっていない行の対（`old` と `new` の中の位置）を `same` に渡す。
@@ -355,8 +428,7 @@ fn lines_up_to(old: &str, new: &str, chunk: usize) -> LineDiff {
     let old_keys = keys(old, &old_lines, missing_newline == Some(DiffSide::Old));
     let new_keys = keys(new, &new_lines, missing_newline == Some(DiffSide::New));
     // 同じ中身の行に同じ番号を振ってから比べる（Myers の内側で文字列を比べず、整数を比べる）
-    let (old_ids, new_ids) = number(&old_keys, &new_keys);
-    let (removed, inserted) = changed_lines(&old_ids, &new_ids, chunk);
+    let (removed, inserted) = changed_keys(&old_keys, &new_keys, chunk);
 
     let mut changes = Vec::with_capacity(old_lines.len().max(new_lines.len()));
     let mut old_lines = old_lines.into_iter().zip(removed).enumerate().peekable();
