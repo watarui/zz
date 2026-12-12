@@ -21,7 +21,8 @@ use zz_core::vim::ModeKind;
 use super::super::{DocumentView, Shown};
 use super::edit_history::{commit, mark, replace, watch_edits};
 use super::{
-    count_close_requests, keys, message, mode, open_in, save, text, text_cursor, without_vim,
+    count_close_requests, keys, message, mode, open_in, open_with_host, save, text, text_cursor,
+    without_vim,
 };
 use crate::actions::{OpenFind, ToggleReadOnly};
 use crate::host::memory::MemoryHost;
@@ -45,8 +46,7 @@ fn edited_then_changed_elsewhere(
     Entity<DocumentView>,
     &mut VisualTestContext,
 ) {
-    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "abc\n"));
-    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    let (host, view, cx) = open_with_host(cx, "/w/a.txt", "abc\n", |_| {});
     keys(cx, "x");
     host.write_file("/w/a.txt", "from vim\n");
     (host, view, cx)
@@ -118,8 +118,7 @@ fn revert_reads_the_other_changes_and_saving_works_again(cx: &mut TestAppContext
 /// ほかで書き換えられていなければ、今までどおり保存し、続けて保存できる
 #[gpui_kit::test]
 fn saving_an_untouched_file_works_as_before(cx: &mut TestAppContext) {
-    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "abc\n"));
-    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    let (host, view, cx) = open_with_host(cx, "/w/a.txt", "abc\n", |_| {});
     keys(cx, "x");
     save(&view, cx);
     assert_eq!(host.bytes("/w/a.txt"), Some(b"bc\n".to_vec()));
@@ -135,8 +134,7 @@ fn saving_an_untouched_file_works_as_before(cx: &mut TestAppContext) {
 /// `:w!` で書くときに足す。変更のないタブに戻って読み直すときは足さない（ファイルのまま）
 #[gpui_kit::test]
 fn a_blocked_save_does_not_add_a_final_newline(cx: &mut TestAppContext) {
-    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "abc"));
-    let (view, cx) = open_in(cx, &host, "/w/a.txt", |config| {
+    let (host, view, cx) = open_with_host(cx, "/w/a.txt", "abc", |config| {
         config.files.final_newline = FinalNewline::Add;
     });
     keys(cx, "x");
@@ -160,8 +158,7 @@ fn a_blocked_save_does_not_add_a_final_newline(cx: &mut TestAppContext) {
 /// ほかのアプリが消したファイルは、今までどおり保存して作り直す（知らせない）
 #[gpui_kit::test]
 fn saving_a_file_removed_elsewhere_creates_it_again(cx: &mut TestAppContext) {
-    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "abc\n"));
-    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    let (host, view, cx) = open_with_host(cx, "/w/a.txt", "abc\n", |_| {});
     keys(cx, "x");
     host.remove_file("/w/a.txt");
     save(&view, cx);
@@ -172,8 +169,7 @@ fn saving_a_file_removed_elsewhere_creates_it_again(cx: &mut TestAppContext) {
 /// 消えたあとでほかのアプリが作り直したファイルは、書き換えられたものとして止める
 #[gpui_kit::test]
 fn a_file_created_again_elsewhere_counts_as_changed(cx: &mut TestAppContext) {
-    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "abc\n"));
-    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    let (host, view, cx) = open_with_host(cx, "/w/a.txt", "abc\n", |_| {});
     keys(cx, "x");
     host.remove_file("/w/a.txt");
     host.write_file("/w/a.txt", "from vim\n");
@@ -205,8 +201,7 @@ fn write_quit_with_changes_neither_overwrites_nor_closes(cx: &mut TestAppContext
 /// 変更がなければ、`:x` `ZZ` `:wq` は書かずに閉じる（書くものがない。ディスクのほかの変更はそのまま）
 #[gpui_kit::test]
 fn write_quit_without_changes_closes_without_writing(cx: &mut TestAppContext) {
-    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "abc\n"));
-    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    let (host, view, cx) = open_with_host(cx, "/w/a.txt", "abc\n", |_| {});
     host.write_file("/w/a.txt", "from vim\n");
     let closes = count_close_requests(&view, cx);
     for (count, command) in [":x<enter>", "ZZ", ":wq<enter>"].into_iter().enumerate() {
@@ -258,8 +253,7 @@ fn save_overwriting(view: &Entity<DocumentView>, cx: &mut VisualTestContext) {
 /// 書いたあとの印（次の保存で比べるもの）だけを取る
 #[gpui_kit::test]
 fn forced_saves_read_the_disk_only_after_writing(cx: &mut TestAppContext) {
-    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "abc\n"));
-    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    let (host, view, cx) = open_with_host(cx, "/w/a.txt", "abc\n", |_| {});
     let path = Path::new("/w/a.txt");
 
     host.write_file("/w/a.txt", "from vim\n");
@@ -327,8 +321,7 @@ fn revert_reads_the_disk_stamp_once(cx: &mut TestAppContext) {
 fn the_handled_line_of_a_large_reading_is_cut_at_the_limit(cx: &mut TestAppContext) {
     use crate::logger::{CUT, SHAPE_LIMIT};
 
-    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "abc\n"));
-    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    let (host, view, cx) = open_with_host(cx, "/w/a.txt", "abc\n", |_| {});
     let long = format!("{}\n", "0123456789".repeat(10)).repeat(2000);
     host.write_file("/w/a.txt", &long);
     let lines = capture_log(|| keys(cx, ":e!<enter>"));
@@ -482,8 +475,7 @@ fn show_other_notice(view: &Entity<DocumentView>, cx: &mut VisualTestContext) {
 /// （オフセットではない）、読み直したものと比べるので、そのあとは保存できる。同じ中身のままなら読み直さない
 #[gpui_kit::test]
 fn returning_reloads_a_tab_without_changes_and_keeps_the_cursor(cx: &mut TestAppContext) {
-    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "one\ntwo\nthree\n"));
-    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    let (host, view, cx) = open_with_host(cx, "/w/a.txt", "one\ntwo\nthree\n", |_| {});
     keys(cx, "jl");
     assert_eq!(text_cursor(&view, cx), 5);
     host.write_file("/w/a.txt", "first line\nsecond\n");
@@ -516,8 +508,7 @@ fn reload_selected(
     configure: impl FnOnce(&mut AppConfig),
     select: impl FnOnce(&mut VisualTestContext),
 ) -> (String, String, ModeKind) {
-    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", SHAPED.0));
-    let (view, cx) = open_in(cx, &host, "/w/a.txt", configure);
+    let (host, view, cx) = open_with_host(cx, "/w/a.txt", SHAPED.0, configure);
     select(cx);
     assert!(!selected_range(&view, cx).is_empty());
     let before = view.read_with(cx, DocumentView::position);
@@ -597,8 +588,7 @@ fn returning_reloads_without_moving_the_screen(cx: &mut TestAppContext) {
         let lines: Vec<String> = (1..=100).map(|line| format!("{prefix}{line}")).collect();
         lines.join("\n") + "\n"
     };
-    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", &numbered("line")));
-    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    let (host, view, cx) = open_with_host(cx, "/w/a.txt", &numbered("line"), |_| {});
     keys(cx, "50Gzt");
     let top = room_at(&view, cx, DocumentView::shown_cursor).top;
     host.write_file("/w/a.txt", &numbered("other"));
@@ -651,8 +641,7 @@ fn release_background(host: &MemoryHost, cx: &mut VisualTestContext) {
 /// 戻ったときの印は裏で取り、届くまで画面は待たない。届いてから読み直す
 #[gpui_kit::test]
 fn returning_reads_the_stamp_in_the_background(cx: &mut TestAppContext) {
-    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "abc\n"));
-    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    let (host, view, cx) = open_with_host(cx, "/w/a.txt", "abc\n", |_| {});
     host.write_file("/w/a.txt", "from vim\n");
     host.hold_background();
     return_to(&view, cx);
@@ -666,8 +655,7 @@ fn returning_reads_the_stamp_in_the_background(cx: &mut TestAppContext) {
 /// （保存の前の印なので捨てる）: 読み直さず、次の保存も止めない
 #[gpui_kit::test]
 fn a_stamp_taken_before_a_save_is_dropped(cx: &mut TestAppContext) {
-    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "abc\n"));
-    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    let (host, view, cx) = open_with_host(cx, "/w/a.txt", "abc\n", |_| {});
     keys(cx, "x");
     host.hold_background();
     return_to(&view, cx);
@@ -686,8 +674,7 @@ fn a_stamp_taken_before_a_save_is_dropped(cx: &mut TestAppContext) {
 /// あるので知らせる
 #[gpui_kit::test]
 fn typing_before_a_reload_arrives_keeps_the_typed_text(cx: &mut TestAppContext) {
-    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "abc\n"));
-    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    let (host, view, cx) = open_with_host(cx, "/w/a.txt", "abc\n", |_| {});
     host.write_file("/w/a.txt", "from vim\n");
     host.hold_background();
     return_to(&view, cx);
@@ -708,8 +695,7 @@ fn typing_before_a_reload_arrives_keeps_the_typed_text(cx: &mut TestAppContext) 
 /// 戻ったときに同じ書き換えでも応じ直す（やり直せる段があるので、読み直さずに知らせる）
 #[gpui_kit::test]
 fn a_dropped_reload_is_answered_again_on_the_next_return(cx: &mut TestAppContext) {
-    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "abc\n"));
-    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    let (host, view, cx) = open_with_host(cx, "/w/a.txt", "abc\n", |_| {});
     host.write_file("/w/a.txt", "from vim\n");
     host.hold_background();
     return_to(&view, cx);
@@ -729,8 +715,7 @@ fn a_dropped_reload_is_answered_again_on_the_next_return(cx: &mut TestAppContext
 /// 古いので捨て、覚える印は新しいまま（次の保存を止めない）
 #[gpui_kit::test]
 fn an_earlier_reload_arriving_last_is_dropped(cx: &mut TestAppContext) {
-    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "abc\n"));
-    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    let (host, view, cx) = open_with_host(cx, "/w/a.txt", "abc\n", |_| {});
     host.touch_file("/w/a.txt");
     host.hold_background();
     return_to(&view, cx);
@@ -753,8 +738,7 @@ fn an_earlier_reload_arriving_last_is_dropped(cx: &mut TestAppContext) {
 /// 届いたら、変更のないタブなので読み直す
 #[gpui_kit::test]
 fn writing_before_the_stamp_arrives_still_checks_the_disk(cx: &mut TestAppContext) {
-    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "abc\n"));
-    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    let (host, view, cx) = open_with_host(cx, "/w/a.txt", "abc\n", |_| {});
     host.write_file("/w/a.txt", "from vim\n");
     host.hold_background();
     return_to(&view, cx);
@@ -795,8 +779,7 @@ fn returning_after_undoing_the_changes_keeps_the_redo_steps(cx: &mut TestAppCont
 /// `:w` も書ける
 #[gpui_kit::test]
 fn returning_with_redo_steps_to_the_same_text_keeps_quiet(cx: &mut TestAppContext) {
-    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "abc\n"));
-    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    let (host, view, cx) = open_with_host(cx, "/w/a.txt", "abc\n", |_| {});
     keys(cx, "xu");
     host.write_file("/w/a.txt", "abc\n");
     show_other_notice(&view, cx);
@@ -812,8 +795,7 @@ fn returning_with_redo_steps_to_the_same_text_keeps_quiet(cx: &mut TestAppContex
 /// （読み直すと、打った分へ `Ctrl-R` で戻れなくなる。読んで中身を比べ、違うときだけ）。`:e!` で読み直せる
 #[gpui_kit::test]
 fn returning_with_redo_steps_tells_instead_of_reading(cx: &mut TestAppContext) {
-    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "abc\n"));
-    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    let (host, view, cx) = open_with_host(cx, "/w/a.txt", "abc\n", |_| {});
     keys(cx, "xu");
     assert!(!unsaved(&view, cx));
     host.write_file("/w/a.txt", "from vim\n");
@@ -830,8 +812,7 @@ fn returning_with_redo_steps_tells_instead_of_reading(cx: &mut TestAppContext) {
 /// でも、次に戻ったときに読み直す
 #[gpui_kit::test]
 fn returning_after_using_up_the_redo_steps_reloads(cx: &mut TestAppContext) {
-    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "abc\n"));
-    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    let (host, view, cx) = open_with_host(cx, "/w/a.txt", "abc\n", |_| {});
     keys(cx, "x:w<enter>u");
     assert_eq!(text(&view, cx), "abc\n");
     host.write_file("/w/a.txt", "from vim\n");
@@ -849,8 +830,7 @@ fn returning_after_using_up_the_redo_steps_reloads(cx: &mut TestAppContext) {
 /// 増やさない）、知らせない。読んだときの印を覚えるので、そのあとの保存も止めない
 #[gpui_kit::test]
 fn returning_to_a_touched_file_neither_tells_nor_adds_an_undo_step(cx: &mut TestAppContext) {
-    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "abc\n"));
-    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    let (host, view, cx) = open_with_host(cx, "/w/a.txt", "abc\n", |_| {});
     keys(cx, "x:w<enter>");
     host.touch_file("/w/a.txt");
     show_other_notice(&view, cx);
@@ -867,8 +847,7 @@ fn returning_to_a_touched_file_neither_tells_nor_adds_an_undo_step(cx: &mut Test
 /// Insert モードで打っている途中でも、`touch` だけなら打っている段を切らない（打った分は元に戻す 1 回で戻る）
 #[gpui_kit::test]
 fn returning_to_a_touched_file_keeps_the_typing_step(cx: &mut TestAppContext) {
-    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "one\n"));
-    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    let (host, view, cx) = open_with_host(cx, "/w/a.txt", "one\n", |_| {});
     keys(cx, "iab");
     save(&view, cx);
     host.touch_file("/w/a.txt");
@@ -897,8 +876,7 @@ fn returning_after_the_bom_was_removed_elsewhere_keeps_it_removed(cx: &mut TestA
 /// 覚え直し、保存も止めない
 #[gpui_kit::test]
 fn a_file_replaced_by_renaming_in_the_same_tick_is_noticed(cx: &mut TestAppContext) {
-    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "abc\n"));
-    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    let (host, view, cx) = open_with_host(cx, "/w/a.txt", "abc\n", |_| {});
     host.replace_file_in_the_same_tick("/w/a.txt", "xyz\n");
     return_to(&view, cx);
     assert_eq!(text(&view, cx), "xyz\n");
@@ -917,8 +895,7 @@ fn a_file_replaced_by_renaming_in_the_same_tick_is_noticed(cx: &mut TestAppConte
 /// 消えたファイルには何もしない（中身も残し、知らせない。保存すれば作り直す）
 #[gpui_kit::test]
 fn returning_to_a_file_removed_elsewhere_does_nothing(cx: &mut TestAppContext) {
-    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "abc\n"));
-    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    let (host, view, cx) = open_with_host(cx, "/w/a.txt", "abc\n", |_| {});
     host.remove_file("/w/a.txt");
     show_other_notice(&view, cx);
     return_to(&view, cx);
@@ -930,8 +907,7 @@ fn returning_to_a_file_removed_elsewhere_does_nothing(cx: &mut TestAppContext) {
 /// 書き換えられたが読めないファイルは、誤りとして 1 度だけ知らせ、中身はそのまま。また書き換えられて読めれば読み直す
 #[gpui_kit::test]
 fn returning_to_an_unreadable_file_tells_once(cx: &mut TestAppContext) {
-    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "abc\n"));
-    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    let (host, view, cx) = open_with_host(cx, "/w/a.txt", "abc\n", |_| {});
     host.write_file("/w/a.txt", "from vim\n");
     host.set_readable("/w/a.txt", false);
     return_to(&view, cx);
@@ -955,8 +931,7 @@ fn returning_to_an_unreadable_file_tells_once(cx: &mut TestAppContext) {
 /// 表で見せている CSV も読み直し、表のまま新しい行を並べる（読み直しは編集ではない）
 #[gpui_kit::test]
 fn returning_reloads_a_table(cx: &mut TestAppContext) {
-    let host = Arc::new(MemoryHost::default().with_file("/w/a.csv", "h\n1\n"));
-    let (view, cx) = open_in(cx, &host, "/w/a.csv", super::table);
+    let (host, view, cx) = open_with_host(cx, "/w/a.csv", "h\n1\n", super::table);
     assert_eq!(view.read_with(cx, DocumentView::table_body_rows), [1]);
     host.write_file("/w/a.csv", "h\n1\n2\n3\n");
     return_to(&view, cx);
@@ -968,8 +943,7 @@ fn returning_reloads_a_table(cx: &mut TestAppContext) {
 /// Markdown のプレビューで見せているタブも読み直し、プレビューのまま（読み直しは編集ではない）
 #[gpui_kit::test]
 fn returning_reloads_a_previewed_markdown_tab(cx: &mut TestAppContext) {
-    let host = Arc::new(MemoryHost::default().with_file("/w/a.md", "# Old\n"));
-    let (view, cx) = open_in(cx, &host, "/w/a.md", |_| {});
+    let (host, view, cx) = open_with_host(cx, "/w/a.md", "# Old\n", |_| {});
     keys(cx, ":set preview<enter>");
     assert!(view.read_with(cx, |view, _| view.shows_preview()));
     host.write_file("/w/a.md", "# New\n");
@@ -993,8 +967,7 @@ fn reloading_keeps_the_chosen_language(cx: &mut TestAppContext) {
         view.read_with(cx, |view, _| view.document.language().name().to_string())
     }
 
-    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "{\"a\": 1}\n"));
-    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    let (host, view, cx) = open_with_host(cx, "/w/a.txt", "{\"a\": 1}\n", |_| {});
     let json = crate::languages::current().by_name("JSON").unwrap();
     cx.update(|window, cx| {
         view.update(cx, |view, cx| {
@@ -1031,8 +1004,7 @@ fn reloading_detects_the_language_again_unless_chosen(cx: &mut TestAppContext) {
         view.read_with(cx, |view, _| view.document.language().name().to_string())
     }
 
-    let host = Arc::new(MemoryHost::default().with_file("/w/script", ""));
-    let (view, cx) = open_in(cx, &host, "/w/script", |_| {});
+    let (host, view, cx) = open_with_host(cx, "/w/script", "", |_| {});
     assert_eq!(language(&view, cx), "Plain Text");
     host.write_file("/w/script", "#!/usr/bin/env python\nprint(1)\n");
     return_to(&view, cx);
@@ -1047,8 +1019,7 @@ fn reloading_detects_the_language_again_unless_chosen(cx: &mut TestAppContext) {
 /// 読み取り専用のタブも、変更がなければ読み直す（読み直しは編集ではない）。読み取り専用のまま
 #[gpui_kit::test]
 fn returning_reloads_a_read_only_tab(cx: &mut TestAppContext) {
-    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "abc\n"));
-    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    let (host, view, cx) = open_with_host(cx, "/w/a.txt", "abc\n", |_| {});
     act(cx, ToggleReadOnly);
     host.write_file("/w/a.txt", "from vim\n");
     return_to(&view, cx);
@@ -1069,8 +1040,7 @@ fn undoing_a_reload_goes_back_to_the_cursor_before_it(cx: &mut TestAppContext) {
     for ([moves, undo, redo], configure) in
         [(vim, (|_| {}) as fn(&mut AppConfig)), (plain, without_vim)]
     {
-        let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "one\ntwo\nthree\n"));
-        let (view, cx) = open_in(cx, &host, "/w/a.txt", configure);
+        let (host, view, cx) = open_with_host(cx, "/w/a.txt", "one\ntwo\nthree\n", configure);
         keys(cx, moves);
         host.write_file("/w/a.txt", "first line\nsecond\n");
         return_to(&view, cx);
@@ -1091,8 +1061,7 @@ fn reloaded_while_typing<'a>(
     cx: &'a mut TestAppContext,
     typed: &str,
 ) -> (Entity<DocumentView>, &'a mut VisualTestContext) {
-    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "one\n"));
-    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    let (host, view, cx) = open_with_host(cx, "/w/a.txt", "one\n", |_| {});
     keys(cx, "i");
     keys(cx, typed);
     save(&view, cx);
@@ -1152,8 +1121,7 @@ fn reloading_a_large_file_applies_only_the_changed_line(cx: &mut TestAppContext)
     let lines: Vec<String> = (0..5_000).map(|line| format!("line {line}")).collect();
     let before = lines.join("\n") + "\n";
     let after = before.replace("line 2500\n", "changed 2500\n");
-    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", &before));
-    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    let (host, view, cx) = open_with_host(cx, "/w/a.txt", &before, |_| {});
     let edits = watch_edits(&view, cx);
     host.write_file("/w/a.txt", &after);
     return_to(&view, cx);
@@ -1166,8 +1134,7 @@ fn reloading_a_large_file_applies_only_the_changed_line(cx: &mut TestAppContext)
 /// 同じ中身を `:e!` で読み直しても（エディタコンポーネントに当てるものがない）、そのあとの編集は保存していない変更
 #[gpui_kit::test]
 fn editing_after_reloading_the_same_text_is_unsaved(cx: &mut TestAppContext) {
-    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "abc\n"));
-    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    let (_, view, cx) = open_with_host(cx, "/w/a.txt", "abc\n", |_| {});
     let edits = watch_edits(&view, cx);
     keys(cx, ":e!<enter>");
     assert!(!unsaved(&view, cx));
@@ -1185,8 +1152,7 @@ fn editing_after_reloading_the_same_text_is_unsaved(cx: &mut TestAppContext) {
 /// 手前へ寄せる）、そのあとの編集は保存していない変更
 #[gpui_kit::test]
 fn reloading_over_a_carriage_return_before_a_newline(cx: &mut TestAppContext) {
-    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "abc\ndef\n"));
-    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    let (_, view, cx) = open_with_host(cx, "/w/a.txt", "abc\ndef\n", |_| {});
     replace(&view, cx, 3..3, "\r");
     assert_eq!(text(&view, cx), "abc\r\ndef\n");
     assert!(unsaved(&view, cx));
@@ -1202,8 +1168,7 @@ fn reloading_over_a_carriage_return_before_a_newline(cx: &mut TestAppContext) {
 /// ものだけ入れる。タブの幅も）
 #[gpui_kit::test]
 fn returning_without_changes_leaves_the_editor_alone(cx: &mut TestAppContext) {
-    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "abc\n"));
-    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    let (_, view, cx) = open_with_host(cx, "/w/a.txt", "abc\n", |_| {});
     let notified = Rc::new(Cell::new(0));
     cx.update(|_, cx| {
         let editor = view.read(cx).editor.clone();
@@ -1245,8 +1210,7 @@ fn after_composition_poll(cx: &mut VisualTestContext) {
 /// 読み直すと変換中の文字と入れ替わる）。確定したら保存していない変更なので、次に戻ったときは知らせる
 #[gpui_kit::test]
 fn returning_while_composing_does_not_reload(cx: &mut TestAppContext) {
-    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "abc\n"));
-    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    let (host, view, cx) = open_with_host(cx, "/w/a.txt", "abc\n", |_| {});
     keys(cx, "A");
     mark(&view, cx, "ね");
     host.write_file("/w/a.txt", "from vim\n");
@@ -1266,8 +1230,7 @@ fn returning_while_composing_does_not_reload(cx: &mut TestAppContext) {
 /// 変換している途中に戻ったときの読み直しは、変換を取り消したら（テキストは変えていない）当てる
 #[gpui_kit::test]
 fn returning_while_composing_reloads_once_the_composition_is_cancelled(cx: &mut TestAppContext) {
-    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "abc\n"));
-    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    let (host, view, cx) = open_with_host(cx, "/w/a.txt", "abc\n", |_| {});
     keys(cx, "A");
     mark(&view, cx, "ね");
     host.write_file("/w/a.txt", "from vim\n");
@@ -1285,8 +1248,7 @@ fn returning_while_composing_reloads_once_the_composition_is_cancelled(cx: &mut 
 fn a_reload_that_arrives_while_composing_is_applied_once_the_composition_is_cancelled(
     cx: &mut TestAppContext,
 ) {
-    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "abc\n"));
-    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    let (host, view, cx) = open_with_host(cx, "/w/a.txt", "abc\n", |_| {});
     host.hold_background();
     host.write_file("/w/a.txt", "from vim\n");
     return_to(&view, cx);
