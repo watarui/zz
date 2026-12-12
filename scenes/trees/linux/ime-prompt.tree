@@ -25,6 +25,7 @@ window-backdrop.root.status-bar.status-right.status-fixed.dropdown-menu:Name("li
 window-backdrop.root.status-bar.status-right.status-fixed.dropdown-menu:Name("encoding").popover:dropdown-menu:Name("encoding").encoding @787,456.5 40x20 role=Button label="UTF-8" description="Encoding for saving" focused=false
 == 06-asked
 prompt @0,0 900x480 focused=missed
+prompt.prompt-title-strip @0,0 900x34
 window-backdrop.root.title-bar @0,0 900x33
 window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.0 @36,1 100x32 role=Tab selected=false focused=false
 window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.1 @136,1 105x32 role=Tab selected=true focused=false

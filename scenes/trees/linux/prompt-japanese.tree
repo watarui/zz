@@ -1,6 +1,7 @@
 fonts: ui=Noto Sans CJK JP, mono=Noto Sans Mono CJK JP; fontconfig: monospace -> Noto Sans Mono CJK JP, sans-serif -> Noto Sans CJK JP, monospace:lang=ja -> Noto Sans Mono CJK JP, monospace:lang=zh-cn -> Noto Sans Mono CJK JP, monospace:lang=ko -> Noto Sans Mono CJK JP, sans-serif:lang=ja -> Noto Sans CJK JP, sans-serif:lang=zh-cn -> Noto Sans CJK JP, sans-serif:lang=ko -> Noto Sans CJK JP
 == 04-asked
 prompt @0,0 900x480 focused=missed
+prompt.prompt-title-strip @0,0 900x34
 window-backdrop.root.title-bar @0,0 900x33
 window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.0 @36,1 100x32 role=Tab selected=false focused=false
 window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.1 @136,1 105x32 role=Tab selected=true focused=false
