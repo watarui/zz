@@ -56,7 +56,13 @@ pub enum TextSize {
 impl TextSize {
     #[must_use]
     pub const fn of(text: &str) -> Self {
-        if text.len() > LARGE_TEXT_BYTES {
+        Self::of_len(text.len())
+    }
+
+    /// バイト数 `len` のテキストの大きさ（[`Self::of`] と同じ。全文を 1 つの文字列で持たないときに使う）
+    #[must_use]
+    pub const fn of_len(len: usize) -> Self {
+        if len > LARGE_TEXT_BYTES {
             Self::Large
         } else {
             Self::Ordinary

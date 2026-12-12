@@ -17,7 +17,8 @@ use zz_core::app::document::{Document, LARGE_TEXT_BYTES};
 use zz_core::config::AppConfig;
 
 use super::super::DocumentView;
-use super::{keys, message, open, open_in, open_restored, text, without_vim};
+use super::super::editor::TextChange;
+use super::{keys, message, open, open_in, open_restored, open_untitled, text, without_vim};
 use crate::actions::{ToggleHighlight, ToggleSoftWrap};
 use crate::host::memory::MemoryHost;
 use crate::test_support::{act, settle_frames};
@@ -161,6 +162,47 @@ fn set_nowrap_while_waiting_keeps_the_lines_unwrapped(cx: &mut TestAppContext) {
     assert!(!soft_wraps(&view, cx));
     assert_eq!(first_line_rows(&view, cx), 1);
     keys(cx, ":set wrap<enter>");
+    assert_eq!(message(&view, cx).0, SLOW_SOFT_WRAP);
+    assert_eq!(first_line_rows(&view, cx), 1);
+    settle_frames(cx);
+    assert!(first_line_rows(&view, cx) > 1);
+}
+
+/// 知らせを描くのを待つ間にタブを離れたら、離れている間は折り返さない。タブを選んだときに知らせを出し直してから
+/// 折り返す（選ばれていないタブで折り返すと、知らせを見ないまま、戻ったタブで止まる）
+#[gpui_kit::test]
+fn wrapping_waits_until_the_tab_is_selected_again(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "large.txt", &large_text(), |_| {});
+    keys(cx, ":set wrap<enter>");
+    cx.update(|window, cx| view.update(cx, |view, cx| view.on_left(window, cx)));
+    settle_frames(cx);
+    assert_eq!(first_line_rows(&view, cx), 1, "離れている間は折り返さない");
+    view.update(cx, |view, _| view.clear_notice());
+    cx.update(|window, cx| view.update(cx, |view, cx| view.on_selected(window, cx)));
+    assert_eq!(message(&view, cx).0, SLOW_SOFT_WRAP, "選んだら知らせ直す");
+    assert_eq!(first_line_rows(&view, cx), 1);
+    settle_frames(cx);
+    assert!(first_line_rows(&view, cx) > 1);
+}
+
+/// 先に知らせるかは、今のテキストの大きさで決める。小さく開いた無題のタブに大きいテキストを貼ってから
+/// `:set wrap` を打っても、知らせてから折り返す
+#[gpui_kit::test]
+fn wrapping_a_large_text_pasted_into_an_untitled_tab_shows_the_notice(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let (view, cx) = open_untitled(cx, &host, "a\n");
+    keys(cx, ":set nowrap<enter>");
+    let large = large_text();
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            let change = TextChange::Replace {
+                range: 0..2,
+                text: &large,
+            };
+            let _verdict = view.change_text(change, window, cx);
+        });
+    });
+    keys(cx, "gg:set wrap<enter>");
     assert_eq!(message(&view, cx).0, SLOW_SOFT_WRAP);
     assert_eq!(first_line_rows(&view, cx), 1);
     settle_frames(cx);

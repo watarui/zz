@@ -962,44 +962,65 @@ fn wrapping_a_large_text_later_is_noticed_first() {
     };
     let large = text_of(LARGE_TEXT_BYTES + 1);
     let mut document = from_file("/tmp/a.txt", &decoded(&large));
+    let size = TextSize::Large;
     // 開いたときは折り返さない（エディタコンポーネントも折り返していない）ので、知らせることはない
-    assert_eq!(document.soft_wrap_notice(false, &config), None);
+    assert_eq!(document.soft_wrap_notice(false, &config, size), None);
     wrap(&mut document, Toggle::On);
     assert_eq!(
-        document.soft_wrap_notice(false, &config),
+        document.soft_wrap_notice(false, &config, size),
         Some(DocumentNotice::SlowSoftWrap)
     );
     assert_eq!(
-        document.soft_wrap_notice(true, &config),
+        document.soft_wrap_notice(true, &config, size),
         None,
         "もう折り返している"
     );
     wrap(&mut document, Toggle::Off);
-    assert_eq!(document.soft_wrap_notice(false, &config), None, "切るとき");
+    assert_eq!(
+        document.soft_wrap_notice(false, &config, size),
+        None,
+        "切るとき"
+    );
     // 1 MiB ちょうどは普通の大きさ
-    let mut ordinary = from_file("/tmp/a.txt", &decoded(&text_of(LARGE_TEXT_BYTES)));
+    let ordinary_text = text_of(LARGE_TEXT_BYTES);
+    let mut ordinary = from_file("/tmp/a.txt", &decoded(&ordinary_text));
     wrap(&mut ordinary, Toggle::Off);
     wrap(&mut ordinary, Toggle::On);
-    assert_eq!(ordinary.soft_wrap_notice(false, &config), None);
-    // セッションから戻したタブも、戻したテキストの大きさで決める
-    let mut restored = Document::restore(Document::untitled().snapshot(), &large);
-    wrap(&mut restored, Toggle::Flip);
     assert_eq!(
-        restored.soft_wrap_notice(false, &config),
-        Some(DocumentNotice::SlowSoftWrap)
+        ordinary.soft_wrap_notice(false, &config, TextSize::of(&ordinary_text)),
+        None
     );
-    // 差分の一覧も、一覧のテキストの大きさで決める
+    // 差分の一覧も同じ
     let listing = Document::diff_listing(true, &large);
     assert_eq!(
-        listing.soft_wrap_notice(false, &config),
+        listing.soft_wrap_notice(false, &config, size),
         Some(DocumentNotice::SlowSoftWrap)
-    );
-    assert_eq!(
-        Document::diff_listing(true, "a\n").soft_wrap_notice(false, &config),
-        None
     );
     // 大きさで折り返さないのではないので、差分の一覧はログに書かない
     assert!(!Document::diff_listing(false, &large).soft_wrap_off_for_size(&config));
+}
+
+/// 先に知らせるかは、開いたときの重さでなく今のテキストの大きさで決める: 小さく開いた無題のタブに大きいテキストを
+/// 貼ってから折り返すときも知らせ、大きく開いたタブを小さくしてから折り返すときは知らせない
+#[test]
+fn wrapping_notice_follows_the_current_size() {
+    let config = config();
+    let wrap = |document: &mut Document, toggle: Toggle| {
+        document.handle(DocumentEvent::SetOption(VimOption::Wrap, toggle), &config);
+    };
+    let mut untitled = Document::untitled();
+    wrap(&mut untitled, Toggle::Off);
+    wrap(&mut untitled, Toggle::On);
+    assert_eq!(
+        untitled.soft_wrap_notice(false, &config, TextSize::Large),
+        Some(DocumentNotice::SlowSoftWrap)
+    );
+    let mut large = from_file("/tmp/a.txt", &decoded(&text_of(LARGE_TEXT_BYTES + 1)));
+    wrap(&mut large, Toggle::On);
+    assert_eq!(
+        large.soft_wrap_notice(false, &config, TextSize::Ordinary),
+        None
+    );
 }
 
 // MARK: 大きいテキストは色を付けずに開く

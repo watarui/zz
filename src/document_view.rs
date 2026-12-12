@@ -590,6 +590,7 @@ impl DocumentView {
         self.sync_focus(window, cx);
         self.restart_key_guide();
         self.returned(window, cx);
+        self.wrap_when_selected(window, cx);
     }
 
     /// ほかのタブを選んで、このタブを離れた: Visual モードなら抜ける（Vim の `gt` `gT` と同じく Normal モードに戻り、
@@ -599,6 +600,7 @@ impl DocumentView {
     /// `gt` で離れたときは、Vim がもう抜けているので何もしない。表表示なら、表に知らせて表の選択をやめる（表の `gt` と
     /// 同じ。テキストの Vim はいつも Normal モード）。プレビューでは、テキストの Vim はいつも Normal モードなので何もしない
     pub fn on_left(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.wrap_when_left();
         if self.table_left(window, cx) {
             return;
         }

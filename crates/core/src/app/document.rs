@@ -834,8 +834,7 @@ impl Document {
 
     /// 差分の一覧（読み取り専用の無題のタブ）。折り返すかは作るときに決める（差分ビューアが、並べ方と
     /// 選んだものと一覧の大きさから決めた値。設定を読み直しても、このタブとして選んだものと同じく変えない）。
-    /// `text` は一覧のテキストで、その大きさは、あとから折り返しを入れるときに先に知らせるかに使う
-    /// （[`Self::soft_wrap_notice`]）。
+    /// `text` は一覧のテキストで、重さ（[`TextWeight`]）を決める。
     ///
     /// 作ったあとで決めると、エディタコンポーネントは最初に配置する前に折り返しを入れられ、幅 0 で全文を折り返す
     #[must_use]
@@ -1198,15 +1197,21 @@ impl Document {
             .turns_off_soft_wrap(self.options.soft_wrap, self.configured_soft_wrap(config))
     }
 
-    /// 折り返しを入れる前に出す知らせ。開いたときのテキストが大きく（[`TextSize`]）、エディタコンポーネントが
-    /// 折り返していない（`wrapped` が `false`）のに、このタブは折り返すときだけ返す。
+    /// 折り返しを入れる前に出す知らせ。今のテキストが大きく（`size`。開いたときの重さではない。無題のタブに
+    /// 貼って大きくなったときも）、エディタコンポーネントが折り返していない（`wrapped` が `false`）のに、このタブは
+    /// 折り返すときだけ返す。
     ///
     /// エディタコンポーネントは、折り返しを入れたその場で全文を折り返し、大きいテキストでは画面が何秒も止まる。
     /// Shell は、この知らせを描いてから折り返しを入れる（止まるわけを先に見せる）。開いたときは、エディタコンポーネント
     /// を作るときに折り返しを渡すので（`wrapped` が初めから今の値）、知らせない
     #[must_use]
-    pub fn soft_wrap_notice(&self, wrapped: bool, config: &AppConfig) -> Option<DocumentNotice> {
-        (self.weight.size() == TextSize::Large && !wrapped && self.soft_wraps(config))
+    pub fn soft_wrap_notice(
+        &self,
+        wrapped: bool,
+        config: &AppConfig,
+        size: TextSize,
+    ) -> Option<DocumentNotice> {
+        (size == TextSize::Large && !wrapped && self.soft_wraps(config))
             .then_some(DocumentNotice::SlowSoftWrap)
     }
 
