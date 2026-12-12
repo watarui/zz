@@ -214,6 +214,10 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             (cursor..cursor, Replaced::Added)
         };
         let target = cursor + typed.len();
+        // 同じ文字で上書きしても、Neovim は段を作り、やり直せる段を捨てる（zz は段を作らないが、同じく捨てる）
+        if self.text.substring(range.clone()) == typed {
+            self.drop_redo();
+        }
         self.replace(range, typed);
         self.move_cursor(target);
         if let Mode::Replace(replace) = &mut self.vim.mode {

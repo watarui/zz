@@ -738,7 +738,8 @@ fn rewinding_while_typing_can_land_after_the_line_end() {
     );
 }
 
-/// 何も変えない変更（字下げのない行の `<<`、同じ文字への `r`、数のない行の `Ctrl-A`、空の範囲の `d` `c` など）の
+/// 何も変えない変更（字下げのない行の `<<`、同じ文字への `r`、数のない行の `Ctrl-A`、空の範囲の `d` `c`、置換モードで
+/// 同じ文字を打つ、空の括弧の `di(` など）の
 /// あとは、やり直せない（Neovim は何も変えなくても段を作り、やり直せる段を捨てる）。段を作らない入力・`:s`・`yy`・
 /// 包含的なモーションで空の行を消す `D`・空の行の `diw` のあとは、やり直せる
 #[test]
@@ -770,6 +771,14 @@ fn a_change_that_changes_nothing_drops_the_steps_to_redo() {
         ("|\n\nab", "jjxugg<C-v>j><C-r>", "|\n\nab"),
         ("|1\n2\nab", "jjxugg<C-v>j~<C-r>", "|1\n2\nab"),
         ("|a\na\nab", "jjxugg<C-v>jra<C-r>", "|a\na\nab"),
+        // 置換モードで同じ文字を打って上書きした（消してから抜けても）
+        ("|abc", "xuRa<Esc><C-r>", "|abc"),
+        ("|abc", "xuRab<Esc><C-r>", "a|bc"),
+        ("|abc", "xuRa<BS><Esc><C-r>", "|abc"),
+        // 空の括弧・引用符・タグの `di(` `di"` `dit`
+        ("|ab()", "xuf(di(<C-r>", "ab(|)"),
+        ("|ab\"\"", "xuf\"di\"<C-r>", "ab\"|\""),
+        ("|ab<a></a>", "xuf>dit<C-r>", "ab<a>|</a>"),
         // やり直せる
         ("|ab", "xui<Esc><C-r>", "|b"),
         ("|\nab", "jxukD<C-r>", "\n|b"),
@@ -778,6 +787,8 @@ fn a_change_that_changes_nothing_drops_the_steps_to_redo() {
         ("|ab", "xuyy<C-r>", "|b"),
         ("ab\n|ab", "xuk:m0<CR><C-r>", "ab\n|b"),
         ("ab\n|ab", "xu:m1<CR><C-r>", "ab\n|b"),
+        ("|abc", "xuR<BS><Esc><C-r>", "|bc"),
+        ("|ab()", "xuf(yi(<C-r>", "|b()"),
         // 何も変えない段は作らない（`u` は前の変更を戻す）
         ("|ab", "x<<u", "|ab"),
     ]);

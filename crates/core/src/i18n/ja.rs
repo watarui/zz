@@ -1635,8 +1635,8 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "括弧の組（`()` `[]` `{}`）だけ。Neovim の組み込みの `%` と同じ",
     ),
     (
-        "Only changes to the text make undo steps: `u` undoes the change before, and a step in Replace mode starts where the text first changes (the same keys go back to d, where x was typed). A change that changes nothing still drops the steps to redo, as in Neovim, except typing the same characters over in Replace mode and `di(` on empty brackets",
-        "テキストを変えたものだけが元に戻す段になる: `u` はその前の変更を戻し、置換モードの段はテキストを初めて変えた所から始まる（同じキーは、x を打った d へ戻る）。何も変えない変更でも、Neovim と同じくやり直せる段は捨てる（置換モードで同じ文字を打って上書きしたものと、空の括弧の `di(` は捨てない）",
+        "Only changes to the text make undo steps: `u` undoes the change before, and a step in Replace mode starts where the text first changes (the same keys go back to d, where x was typed). A change that changes nothing still drops the steps to redo, as in Neovim",
+        "テキストを変えたものだけが元に戻す段になる: `u` はその前の変更を戻し、置換モードの段はテキストを初めて変えた所から始まる（同じキーは、x を打った d へ戻る）。何も変えない変更でも、Neovim と同じくやり直せる段は捨てる",
     ),
     (
         "Only line comments (`//`, `#`, `--`). In Markdown, HTML, XML, CSS, PHP, JSON and plain text, `gc` tells so and does nothing",

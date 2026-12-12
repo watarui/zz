@@ -547,6 +547,19 @@ fn filter_on_some_lines_leaves_the_other_lines(cx: &mut TestAppContext) {
     assert_eq!(text_cursor(&view, cx), 2);
 }
 
+/// 入力と同じ中身を返したフィルタも、やり直せる段を捨てる（Neovim は何も変えなくても段を作り、やり直せる段を
+/// 捨てる。zz は段を作らない）。期待値は Neovim で確かめた
+#[gpui_kit::test]
+fn filter_that_changes_nothing_drops_the_steps_to_redo(cx: &mut TestAppContext) {
+    let host = host_with("/w/a.txt", "ba\nc\n");
+    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    keys(cx, "xu:%!cat<enter>");
+    assert!(host.finish_command(0, Ok("ba\nc\n".to_string())));
+    cx.run_until_parked();
+    keys(cx, "<c-r>");
+    assert_eq!(text(&view, cx), "ba\nc\n");
+}
+
 /// 出力の末尾に改行がなくても、次の行とつながらない
 #[gpui_kit::test]
 fn filter_output_without_a_final_newline_keeps_the_next_line_apart(cx: &mut TestAppContext) {

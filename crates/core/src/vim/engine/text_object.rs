@@ -127,6 +127,10 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             return;
         }
         if let Some(operator) = operator {
+            // 空の引用符・タグの `di"` `dit` も、Neovim は段を作り、やり直せる段を捨てる（空の行の `diw` は作らない）
+            if operator == Operator::Delete && range.is_empty() && ch != 'w' && ch != 'W' {
+                self.drop_redo();
+            }
             self.apply_to_object(operator, range.start, range.end);
         }
     }
@@ -219,6 +223,10 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         }
         if let Some(operator) = operator {
             let end = block.end(&self.text);
+            // 空の括弧の `di(` も、Neovim は段を作り、やり直せる段を捨てる（`oap->empty`。`ci(` は `c` が捨てる）
+            if operator == Operator::Delete && end == block.start {
+                self.drop_redo();
+            }
             self.apply_to_object(operator, block.start, end);
         }
     }

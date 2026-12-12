@@ -226,13 +226,18 @@ impl DocumentView {
                     return;
                 }
                 let output = fit_filter_output(output, had_newline);
-                let change = TextChange::Replace {
-                    range: range.clone(),
-                    text: &output,
-                };
-                // 出力は Vim の外から届く（待っている間に Insert モードで打っているかもしれない）
-                if this.change_text_outside_vim(change, window, cx) == Verdict::Block {
-                    return;
+                if output == input {
+                    // 何も変えなくても、Neovim は段を作り、やり直せる段を捨てる（zz は段を作らないが、同じく捨てる）
+                    this.drop_redo(cx);
+                } else {
+                    let change = TextChange::Replace {
+                        range: range.clone(),
+                        text: &output,
+                    };
+                    // 出力は Vim の外から届く（待っている間に Insert モードで打っているかもしれない）
+                    if this.change_text_outside_vim(change, window, cx) == Verdict::Block {
+                        return;
+                    }
                 }
                 this.select(range.start..range.start, cx);
                 cx.notify();
