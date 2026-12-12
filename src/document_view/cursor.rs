@@ -415,14 +415,17 @@ pub(super) fn shape(window: &Window, text: &str, color: Hsla, cx: &App) -> Shape
 }
 
 /// 本文のエディタコンポーネントの見た目。上流の `Input` が描くたびにテーマから作るものと同じで、縦線のカーソルの
-/// 色（`caret`）と今の行の背景（`current_line`）だけを渡したものにする
-fn editor_style(cx: &App, caret: Hsla, current_line: Option<Hsla>) -> InputEditorStyle {
+/// 色（`caret`）と今の行の背景（`current_line`）だけを渡したものにする。地の色も上流と同じ決め方（テーマの本文の色、
+/// なければ入力欄の地の色）にする（違うと、テーマが本文の色を書いていなければ、上書きするたびに地の色が変わる）
+pub(super) fn editor_style(cx: &App, caret: Hsla, current_line: Option<Hsla>) -> InputEditorStyle {
     let theme = cx.theme();
     let style = &theme.highlight_theme.style;
     InputEditorStyle {
         foreground: theme.foreground,
         muted_foreground: theme.muted_foreground,
-        background: editor_background(cx),
+        background: style
+            .editor_background
+            .unwrap_or_else(|| theme.input_background()),
         border: theme.border,
         selection: theme.selection,
         caret,

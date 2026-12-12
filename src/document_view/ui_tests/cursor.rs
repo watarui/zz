@@ -752,3 +752,38 @@ fn undo_without_vim_lands_on_the_cursor_before_the_change(cx: &mut TestAppContex
     assert_eq!(text(&view, cx), "abc def\n");
     assert_eq!(text_cursor(&view, cx), 4, "打ち始めた所");
 }
+
+/// 本文の色を書いていない暗いテーマ
+const DARK_WITHOUT_EDITOR_BACKGROUND: &str = r#"{
+  "name": "Bare",
+  "themes": [{
+    "name": "Bare Dark",
+    "mode": "dark",
+    "highlight": { "syntax": {} },
+  }],
+}"#;
+
+/// zz が描くカーソルのときに上書きする本文の見た目の地の色は、上流の入力欄と同じ決め方にする（テーマの本文の色、
+/// なければ入力欄の地の色）。決め方が違うと、テーマが本文の色を書いていなければ、Visual モードに入るたびに地の色が
+/// 変わる
+#[gpui_kit::test]
+fn the_overridden_editor_style_has_the_upstream_background(cx: &mut TestAppContext) {
+    use gpui_kit::component::ActiveTheme as _;
+    let (_view, cx) = open(cx, "a.txt", "abc\n", |_| {});
+    cx.update(|_, cx| crate::theme::register(DARK_WITHOUT_EDITOR_BACKGROUND, cx).unwrap());
+    let mut config = zz_core::config::AppConfig::default();
+    config.theme.preset = zz_core::config::NonBlank::parse("Bare Dark").unwrap();
+    cx.update(|window, cx| crate::theme::apply(&config, window, cx));
+    cx.run_until_parked();
+    let (background, upstream, screen) = cx.update(|_, cx| {
+        let theme = cx.theme();
+        let caret = theme.caret;
+        (
+            super::super::cursor::editor_style(cx, caret, None).background,
+            theme.input_background(),
+            theme.background,
+        )
+    });
+    assert_eq!(background, upstream);
+    assert_ne!(upstream, screen, "暗いテーマでは入力欄の地は画面の地と違う");
+}
