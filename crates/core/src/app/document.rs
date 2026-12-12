@@ -2029,7 +2029,7 @@ impl Document {
 
     /// 編集を止めるわけ（プレビューで見せている間・読み取り専用のタブ・git の状態を待っている間。重なれば、この順の
     /// 先のもの）。止めないなら `None`
-    fn edit_lock(&self) -> Option<DocumentNotice> {
+    fn edit_block(&self) -> Option<DocumentNotice> {
         if self.previews() {
             Some(DocumentNotice::PreviewBlocksEdit)
         } else if matches!(self.busy, Busy::Reading { .. }) {
@@ -2045,7 +2045,7 @@ impl Document {
     /// 待っている間）。Shell は、Vim の操作を止めたときに戻せるよう、そのときだけ操作の前の Vim を取っておく
     #[must_use]
     pub fn guards_edits(&self) -> bool {
-        self.edit_lock().is_some()
+        self.edit_block().is_some()
     }
 
     /// エディタコンポーネントを読み取り専用にするか（利用者がエディタコンポーネントで直にする編集を捨てさせる。
@@ -2061,7 +2061,7 @@ impl Document {
     /// 止めた編集の知らせ（[`Self::judge_vim`]・[`Self::judge_edit`] が止めたとき）
     #[must_use]
     pub fn blocked_edit_notice(&self) -> DocumentNotice {
-        self.edit_lock().unwrap_or(DocumentNotice::EditBlocked)
+        self.edit_block().unwrap_or(DocumentNotice::EditBlocked)
     }
 
     /// 読み取り専用のタブ・プレビュー・git の状態を待っている間に、Vim の操作（返した `effects` と、操作の前後の
