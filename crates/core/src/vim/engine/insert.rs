@@ -252,6 +252,15 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             self.wait_for_register();
             return true;
         }
+        // 改行で終わるテキストの最後の行からは、下の矢印で後ろの空の行（行として数えていない）へ動かない
+        // （Neovim にはその行がない）。エディタに渡さずに受ける
+        if key == Key::Down
+            && !control
+            && self.text.ends_with_newline()
+            && self.text.line(cursor) == self.text.last_line()
+        {
+            return true;
+        }
         self.save_line_before_key(key, control, cursor);
         let strip = if key == Key::Enter && !control {
             self.untouched_auto_indent(cursor, cursor)

@@ -290,3 +290,26 @@ fn taking_lines_through_a_counted_empty_last_line_keeps_it_in_the_register() {
         );
     }
 }
+
+/// Insert モードの下の矢印は、改行で終わるテキストの最後の行から、その後ろの空の行（行として数えていない）へ動かない
+/// （Neovim にはその行がない）。Enter で足して覚えている空の行へは動く
+#[test]
+fn down_in_insert_mode_does_not_move_onto_the_uncounted_empty_last_line() {
+    for (before, keys, after) in [
+        ("abc\n|def\n", "A<Down>Z<Esc>", "abc\ndef|Z\n"),
+        ("|abc\n", "i<Down>Z<Esc>", "|Zabc\n"),
+        // 上の行からは動く
+        ("a|bc\ndef\n", "i<Down>Z<Esc>", "abc\nd|Zef\n"),
+    ] {
+        let mut vim = Harness::new(before);
+        vim.keys(keys);
+        assert_eq!(vim.marked(), after, "{keys:?} on {before:?}");
+    }
+    // Enter で足した空の行は覚えているので、戻れる
+    let mut vim = Harness::new("|");
+    vim.keys("iabc<CR><Up>");
+    vim.selection = 0..0;
+    vim.handle(Event::InsertCursorMoved { from: 4 });
+    vim.keys("<Down>Z<Esc>");
+    assert_eq!(vim.marked(), "abc\n|Z");
+}

@@ -121,3 +121,15 @@ fn insert_mode_backspace_removes_one_indent_level(cx: &mut TestAppContext) {
     keys(cx, "A<bs><esc>");
     assert_eq!(text(&view, cx), "xa\n");
 }
+
+/// Insert モードの下の矢印は、改行で終わるテキストの最後の行から、その後ろの空の行へ動かない（Neovim と同じ）。
+/// エディタコンポーネントに渡さない
+#[gpui_kit::test]
+fn down_on_the_last_line_stays_in_insert_mode(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "abc\ndef\n", |_| {});
+    keys(cx, "jA");
+    crate::test_support::press(cx, "down");
+    keys(cx, "Z");
+    crate::test_support::press(cx, "escape");
+    assert_eq!(text(&view, cx), "abc\ndefZ\n");
+}
