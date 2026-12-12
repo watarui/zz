@@ -176,7 +176,7 @@ pub enum TrailingLine {
 /// 段が覚えるカーソル。Visual モード・Insert モード・コマンドライン・マクロ・`.` の間も、始めたコマンドのもの）。
 /// そのあとテキストが変わった（`revision` が変わった）なら使わない（Neovim も、段の最初の変更のときのカーソルにする）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ChangeOrigin {
+pub struct UndoOrigin {
     pub at: usize,
     /// 受けたときの元に戻す履歴の版（エディタが履歴を渡さなければ `None`）
     pub revision: Option<Revision>,
@@ -1531,7 +1531,7 @@ pub struct Memory {
     /// 今の変更を始めたときの主のカーソル（Normal モードで打ちかけのないキーを受けた所。編集に追従する）。
     /// そこに置いたカーソルは主のカーソルと一緒に動いたものとし、変更を繰り返さずに、変更のあとの主のカーソルの
     /// 所へ移す
-    pub change_origin: Option<usize>,
+    pub cascade_origin: Option<usize>,
 }
 
 #[cfg(test)]

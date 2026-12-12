@@ -972,7 +972,7 @@ pub const NOTES: &[Note] = &[
             "A macro keeps the arrow keys pressed in Insert mode (recording `ixy<Left>z<Esc>` into register a and playing it on `abc` gives `xzyabc`)"
         ),
         crate::text!(
-            "A macro keeps what was typed in Insert mode as text, without the arrow keys (the same `@a` gives `xzabc`). Undo steps, `.` and `\".` are cut at the move, as in Vim (`.` of Neovim types the moves again)"
+            "A macro keeps what was typed in Insert mode as text, without the arrow keys (the same `@a` gives `xzabc`). Undo steps and `\".` are cut at the move as in Neovim, and so is `.`, as in Vim (`.` of Neovim types the moves again)"
         ),
         NOT_GENERATED,
         crate::text!(

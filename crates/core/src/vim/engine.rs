@@ -82,7 +82,7 @@ use super::effect::{Notice, Reaction, VimEffect};
 use super::input::{Event, View};
 use super::keymap;
 use super::state::{
-    ChangeOrigin, CharCommand, Continuation, Mode, Pending, RegisterName, ReplayStep, TrailingLine,
+    CharCommand, Continuation, Mode, Pending, RegisterName, ReplayStep, TrailingLine, UndoOrigin,
     Visual, VisualKind,
 };
 use super::text::{DisplayColumn, VimText};
@@ -104,7 +104,7 @@ pub(super) fn handle<T: TextSource + ?Sized>(
     if outermost {
         vim.used = None;
         placed_cursors::begin_key(vim, &event, view.selection.start);
-        note_change_origin(vim, event, view);
+        note_undo_origin(vim, event, view);
     }
     if vim.mode.visual().is_none() {
         vim.selected_through_final_newline = false;
@@ -153,39 +153,44 @@ pub(super) fn handle<T: TextSource + ?Sized>(
     if one_command {
         step.finish_one_command(event, visual, pending);
     }
-    step.finish_key_at_cursors(handled, one_command);
+    step.finish_key_at_cursors(one_command);
     // 中の再生（`.`・マクロ）もこの入口を通る。ここで立てなければ、そこで決めたものを残す
     if unterminated && step.out.iter().any(is_vim_edit) {
         step.vim.trailing_line = TrailingLine::Edited;
     }
     if outermost {
-        step.tell_change_origin(typing);
+        step.tell_undo_origin(typing);
     }
     Reaction::Handled(step.out)
 }
 
-/// 外側の入口で `event` を受ける前に、打ち始めのカーソル（[`ChangeOrigin`]）を決め直す: テキストが変わっていたら
-/// 捨て、Normal モードで打ちかけのないときのキー（コマンドの最初のキー）なら今のカーソルにする。Insert モードの
-/// `Ctrl-O` のコマンド・`:norm` が押すキー・2 文字で跳ぶ途中の文字は、始めたコマンドの中。打つモードの外で Vim の外
-/// （マウスなど）から選択が変わったら捨てる（Visual モードの選択を Vim の外で作った）
-fn note_change_origin<T: TextSource + ?Sized>(vim: &mut Vim, event: Event<'_>, view: &View<'_, T>) {
-    let revision = view.history.map(EditHistory::revision);
-    vim.change_origin = vim
-        .change_origin
-        .filter(|origin| origin.revision == revision);
-    let starts = matches!(event, Event::Key(_))
+/// 外側の入口で受ける `event` が、コマンドの最初のキーか: 打ちかけのない Normal モードで受けたキーで、Insert モードの
+/// `Ctrl-O` のコマンドの中でない（元に戻す段の打ち始め [`UndoOrigin`] と、置いたカーソルの打ち始め
+/// [`super::state::Memory::cascade_origin`] を決める）
+pub(super) fn starts_command(vim: &Vim, event: &Event<'_>) -> bool {
+    matches!(event, Event::Key(_))
         && matches!(vim.mode, Mode::Normal)
         && vim.pending.is_idle()
         && vim.one_command.is_none()
-        && vim.label_jump.is_none()
-        && !vim.pressing_normal();
+}
+
+/// 外側の入口で `event` を受ける前に、打ち始めのカーソル（[`UndoOrigin`]）を決め直す: テキストが変わっていたら
+/// 捨て、Normal モードで打ちかけのないときのキー（コマンドの最初のキー）なら今のカーソルにする。Insert モードの
+/// `Ctrl-O` のコマンド・`:norm` が押すキー・2 文字で跳ぶ途中の文字は、始めたコマンドの中。打つモードの外で Vim の外
+/// （マウスなど）から選択が変わったら捨てる（Visual モードの選択を Vim の外で作った）
+fn note_undo_origin<T: TextSource + ?Sized>(vim: &mut Vim, event: Event<'_>, view: &View<'_, T>) {
+    let revision = view.history.map(EditHistory::revision);
+    vim.undo_origin = vim.undo_origin.filter(|origin| origin.revision == revision);
+    // 2 文字で跳ぶ途中の文字と `:norm` が押すキーも、始めたコマンドの中（元に戻す段は、跳ぶ・`:norm` を始めた所を
+    // 覚える）。置いたカーソルの打ち始め（[`placed_cursors::begin_key`]）は、この 2 つを見ない
+    let starts = starts_command(vim, &event) && vim.label_jump.is_none() && !vim.pressing_normal();
     if starts {
-        vim.change_origin = Some(ChangeOrigin {
+        vim.undo_origin = Some(UndoOrigin {
             at: view.selection.start,
             revision,
         });
     } else if matches!(event, Event::SelectionChanged) && !vim.mode().types_text() {
-        vim.change_origin = None;
+        vim.undo_origin = None;
     }
 }
 
@@ -578,14 +583,14 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
 
     /// 次の置き換えの、変える前のカーソルを `offset` にする（元に戻す段が覚えるカーソル。[`VimEffect::CursorBeforeChange`]）。
     /// エディタがその置き換えと一緒に記録するカーソル（ここまでの依頼で預けた所か、動いた所）と同じなら出さない。
-    /// 打ち始めのカーソルが使えれば、外側の入口で入れ替える（[`Self::tell_change_origin`]）
+    /// 打ち始めのカーソルが使えれば、外側の入口で入れ替える（[`Self::tell_undo_origin`]）
     pub(super) fn change_from(&mut self, offset: usize) {
         if recorded_cursor(&self.out, self.view.selection.start) != Some(offset) {
             self.out.push(VimEffect::CursorBeforeChange(offset));
         }
     }
 
-    /// 外側の入口の依頼を積み終えたら、打ち始めのカーソル（[`ChangeOrigin`]。まだ何も変えていないもの）をエディタに
+    /// 外側の入口の依頼を積み終えたら、打ち始めのカーソル（[`UndoOrigin`]。まだ何も変えていないもの）をエディタに
     /// 伝える（[`VimEffect::CursorBeforeChange`]。元に戻す段が覚え、元に戻すとそこへ戻る。Neovim 0.13）。
     ///
     /// - テキストを変える依頼があれば、最初のものの前に入れ、それまでに積んだ変える前のカーソル（コマンドが置く
@@ -593,8 +598,8 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     /// - 元に戻す・やり直すが先にあれば、伝えずに捨てる（テキストが変わる）
     /// - 打つモードに入った（`typing` は受ける前に打つモードだったか）なら、最後に足す（打つモードの段のまとまりに
     ///   預け、打った文字の段が覚える）。捨てない
-    fn tell_change_origin(&mut self, typing: bool) {
-        let Some(origin) = self.vim.change_origin else {
+    fn tell_undo_origin(&mut self, typing: bool) {
+        let Some(origin) = self.vim.undo_origin else {
             return;
         };
         let first = self.out.iter().position(|effect| {
@@ -606,7 +611,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             }
             return;
         };
-        self.vim.change_origin = None;
+        self.vim.undo_origin = None;
         if !is_vim_edit(&self.out[first]) {
             return;
         }

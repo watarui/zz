@@ -67,8 +67,8 @@ use std::ops::Range;
 use crate::pattern::Direction;
 use crate::text::TextSource;
 use state::{
-    ChangeOrigin, CommandLineEdit, Highlight, LabelJump, Memory, Mode, OneCommand, Pending,
-    SmartCase, TrailingLine,
+    CommandLineEdit, Highlight, LabelJump, Memory, Mode, OneCommand, Pending, SmartCase,
+    TrailingLine, UndoOrigin,
 };
 
 /// `offset` のある行の最初の空白でない文字（空白だけの行なら最後の文字。`^` と同じ）。改行で終わるテキストの
@@ -169,9 +169,9 @@ pub struct Vim {
     cursors_event: Option<CursorsEvent>,
     /// 直前の [`Vim::handle`] を始めたときの置いたカーソル（[`Vim::placed_cursors_before_key`]）
     placed_before_key: PlacedCursors,
-    /// 打ち始めのカーソル（[`ChangeOrigin`]）。そのコマンドの最初の編集の前に、エディタへ伝えたら捨てる
+    /// 打ち始めのカーソル（[`UndoOrigin`]）。そのコマンドの最初の編集の前に、エディタへ伝えたら捨てる
     /// （[`VimEffect::CursorBeforeChange`]）
-    change_origin: Option<ChangeOrigin>,
+    undo_origin: Option<UndoOrigin>,
 }
 
 impl Default for Vim {
@@ -203,7 +203,7 @@ impl Vim {
             rewind_jumps: 0,
             cursors_event: None,
             placed_before_key: PlacedCursors::default(),
-            change_origin: None,
+            undo_origin: None,
         }
     }
 
@@ -276,7 +276,7 @@ impl Vim {
         // 置いたカーソルと前の組も消す（読み直した中身では、置いた所が同じ字を指すとは限らない）
         self.memory.placed = PlacedCursors::default();
         self.memory.last_placed = None;
-        self.memory.change_origin = None;
+        self.memory.cascade_origin = None;
     }
 
     /// 保存で、空にしてから入れ直したテキストの末尾に改行を足した（[`crate::app::document::Document::adds_final_newline`]）:
@@ -454,7 +454,7 @@ impl Vim {
         if let Some(last) = &mut memory.last_placed {
             last.shift(replaced, inserted);
         }
-        if let Some(origin) = &mut memory.change_origin {
+        if let Some(origin) = &mut memory.cascade_origin {
             *origin = placed_cursors::shifted(*origin, replaced, inserted);
         }
     }

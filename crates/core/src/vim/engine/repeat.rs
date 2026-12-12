@@ -919,7 +919,7 @@ impl<'a> Replay<'a> {
             change_from: None,
             origin: step
                 .vim
-                .change_origin
+                .undo_origin
                 .map(|origin| CursorBefore::at(step.view.text, origin.at)),
             landing: None,
             empty_last_line: step.vim.empty_last_line(),

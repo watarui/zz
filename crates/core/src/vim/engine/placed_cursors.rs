@@ -39,21 +39,17 @@ pub(super) enum MatchesOf {
 /// ものとする。[`Step::cascade`]）
 pub(super) fn begin_key(vim: &mut Vim, event: &Event<'_>, cursor: usize) {
     vim.cursors_event = None;
-    if matches!(event, Event::Key(_))
-        && matches!(vim.mode, Mode::Normal)
-        && vim.pending.is_idle()
-        && vim.one_command.is_none()
-    {
-        vim.memory.change_origin = Some(cursor);
+    if super::starts_command(vim, event) {
+        vim.memory.cascade_origin = Some(cursor);
     }
 }
 
 impl<T: TextSource + ?Sized> Step<'_, '_, T> {
-    /// 外側の入口で受けたものを処理し終えたとき（`handled` は Vim が受けたか、`one_command` は Insert モードの
-    /// `Ctrl-O` のコマンドか）: Vim が頼んだ置き換えに置いたカーソルを追従させ（中の再生の依頼は、外の依頼に
-    /// まとまってから追う）、`.` で繰り返せる変更を終えたなら、置いたカーソルのそれぞれでも繰り返す
-    pub(super) fn finish_key_at_cursors(&mut self, handled: bool, one_command: bool) {
-        if !handled || self.vim.replaying() {
+    /// 外側の入口で受けたものを処理し終えたとき（`one_command` は Insert モードの `Ctrl-O` のコマンドか）: Vim が
+    /// 頼んだ置き換えに置いたカーソルを追従させ（中の再生の依頼は、外の依頼にまとまってから追う）、`.` で繰り返せる
+    /// 変更を終えたなら、置いたカーソルのそれぞれでも繰り返す。Vim が受けたキーのときだけ呼ぶ
+    pub(super) fn finish_key_at_cursors(&mut self, one_command: bool) {
+        if self.vim.replaying() {
             return;
         }
         self.follow_requested_edits();
@@ -323,7 +319,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         }
         let mut targets = memory.placed.as_slice().to_vec();
         let moved_with_main = memory
-            .change_origin
+            .cascade_origin
             .and_then(|origin| targets.binary_search(&origin).ok())
             .map(|index| targets.remove(index))
             .is_some();
@@ -370,7 +366,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         let placed = done.into_iter().chain(moved_with_main.then_some(main));
         self.vim.memory.placed = PlacedCursors::new(placed).unwrap_or_default();
         self.vim.memory.last_placed = last_placed;
-        self.vim.memory.change_origin = None;
+        self.vim.memory.cascade_origin = None;
         self.vim.cursors_event = Some(CursorsEvent::Cascaded {
             count: total,
             dropped,

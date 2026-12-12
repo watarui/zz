@@ -139,8 +139,8 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "マクロは Insert モードで押した矢印キーも残す（`ixy<Left>z<Esc>` をレジスタ a に記録して `abc` で再生すると `xzyabc`）",
     ),
     (
-        "A macro keeps what was typed in Insert mode as text, without the arrow keys (the same `@a` gives `xzabc`). Undo steps, `.` and `\".` are cut at the move, as in Vim (`.` of Neovim types the moves again)",
-        "マクロは Insert モードで打ったものを文字として残し、矢印キーは残さない（同じ `@a` は `xzabc`）。元に戻す段と `.` `\".` は、Vim と同じく動いた所で切る（Neovim の `.` は動きも打ち直す）",
+        "A macro keeps what was typed in Insert mode as text, without the arrow keys (the same `@a` gives `xzabc`). Undo steps and `\".` are cut at the move as in Neovim, and so is `.`, as in Vim (`.` of Neovim types the moves again)",
+        "マクロは Insert モードで打ったものを文字として残し、矢印キーは残さない（同じ `@a` は `xzabc`）。元に戻す段と `\".` は、Neovim と同じく動いた所で切る。`.` も、Vim と同じく動いた所で切る（Neovim の `.` は動きも打ち直す）",
     ),
     (
         "A macro recorded with `qa` is the content of register a (the keys as text). `\"ap` puts it to edit, and `\"ay$` takes it back to use again",
