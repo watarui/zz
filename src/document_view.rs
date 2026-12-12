@@ -56,7 +56,6 @@ mod key_input;
 mod label_jump;
 mod layout_memo;
 mod match_marks;
-mod menu_parts;
 mod multi_cursor;
 mod notices;
 mod placed_cursors;

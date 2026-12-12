@@ -38,12 +38,12 @@ use zz_core::app::change_marks::{
 };
 use zz_core::app::document::{Changes, Document, Location};
 
-use super::menu_parts::Entry;
 use super::{Body, DocumentView};
 use crate::actions::{OpenDiffHere, RevertChangeHere};
 use crate::file::LoadError;
 use crate::host::{Host, HostFuture};
 use crate::i18n::t;
+use crate::menu_parts::{Entry, Look};
 use crate::rope_text::RopeText;
 
 /// 印の色（テーマから。出すたびに読む）。「変えた」の色を替えるときは、ここの 1 行を替える
@@ -152,12 +152,12 @@ pub(super) fn menu_entries(row: usize, half: RowHalf, read_only: bool) -> Vec<En
         Entry::Item {
             label: t("Open Diff Here"),
             action: Box::new(OpenDiffHere { row, half }),
-            disabled: false,
+            look: Look::Plain,
         },
         Entry::Item {
             label: t("Revert This Change"),
             action: Box::new(RevertChangeHere { row, half }),
-            disabled: read_only,
+            look: Look::disabled_if(read_only),
         },
     ]
 }
@@ -702,10 +702,10 @@ mod tests {
     use gpui_kit::{hsla, red};
     use zz_core::app::change_marks::{ChangeMark, RowHalf};
 
-    use super::super::menu_parts::Entry;
-    use super::super::menu_parts::tests::shown_actions;
     use super::{Palette, menu_entries};
     use crate::actions::{OpenDiffHere, RevertChangeHere};
+    use crate::menu_parts::tests::shown_actions;
+    use crate::menu_parts::{Entry, Look};
 
     /// 印の右クリックのメニューは、差分を開く・戻すの 2 つで、どちらも押した行と半分を持つ。読み取り専用のタブでは
     /// 戻すだけを選べない
@@ -743,7 +743,15 @@ mod tests {
         let disabled = |read_only| -> Vec<bool> {
             menu_entries(0, RowHalf::Upper, read_only)
                 .iter()
-                .map(|entry| matches!(entry, Entry::Item { disabled: true, .. }))
+                .map(|entry| {
+                    matches!(
+                        entry,
+                        Entry::Item {
+                            look: Look::Disabled,
+                            ..
+                        }
+                    )
+                })
                 .collect()
         };
         assert_eq!(disabled(false), [false, false]);

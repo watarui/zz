@@ -23,13 +23,15 @@ use zz_core::layering::{
 /// モジュールの層（下から順）
 const LAYERS: &[&[&str]] = &[
     // 土台（ほかのモジュールを使わない）: Action の定義・同梱の資産・訳・ログインシェルの PATH・
-    // 開くよう頼まれた URL・フォルダの場所・Rope を読む型・計装・使用回数と入力の記録を貯める所
+    // 開くよう頼まれた URL・フォルダの場所・Rope を読む型・計装・使用回数と入力の記録を貯める所・
+    // 右クリックメニューの項目の並べ方
     &[
         "actions",
         "assets",
         "i18n",
         "instrument",
         "login_path",
+        "menu_parts",
         "open_urls",
         "paths",
         "recording",
@@ -234,8 +236,7 @@ fn module_files_follow_declarations_but_not_tests() {
 
 /// 土台（ほかの子に使われるだけのもの）。`document_view` の `editor`（テキストを変える唯一の入口とエディタの用意）・
 /// `key_input`（GPUI のキーの変換）・`layout_memo`（前の配置の覚え書き）・`notices`（知らせ）・`shared_text`
-/// （全文の写し）と、`workspace` の `tab_slot`（タブの持ち方）。`menu_parts` は右クリックメニューの項目の並べ方
-/// （本文と表のセルが使う）
+/// （全文の写し）と、`workspace` の `tab_slot`（タブの持ち方）
 const BASES: &[(&str, &[&str])] = &[
     (
         "document_view",
@@ -243,7 +244,6 @@ const BASES: &[(&str, &[&str])] = &[
             "editor",
             "key_input",
             "layout_memo",
-            "menu_parts",
             "notices",
             "shared_text",
         ],

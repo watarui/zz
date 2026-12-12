@@ -1,14 +1,14 @@
-//! 右クリックメニュー（本文・表のセル）の項目の並べ方（本文と表のセルが共に使う）。
+//! 右クリックメニュー（本文・表のセル・変更箇所の印・タブ）の項目の並べ方（タブの画面とウインドウが共に使う）。
 
 use gpui_kit::Action;
 use gpui_kit::component::native_menu::NativeMenu;
 
 /// 右クリックメニューの項目。メニュー（`NativeMenu`）は中を読めないので、並びをデータにしてテストで確かめる
-pub(super) enum Entry {
+pub(crate) enum Entry {
     Item {
         label: &'static str,
         action: Box<dyn Action>,
-        disabled: bool,
+        look: Look,
     },
     /// 入れ子のメニュー
     Submenu {
@@ -18,14 +18,39 @@ pub(super) enum Entry {
     Separator,
 }
 
+/// 項目の見せ方
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Look {
+    Plain,
+    /// 印を付ける
+    Checked,
+    /// 選べない
+    Disabled,
+}
+
+impl Look {
+    /// `disabled` なら選べない、でなければふつうの項目
+    pub(crate) const fn disabled_if(disabled: bool) -> Self {
+        if disabled {
+            Self::Disabled
+        } else {
+            Self::Plain
+        }
+    }
+}
+
 /// 項目を `menu` に並べる
-pub(super) fn native(menu: NativeMenu, entries: Vec<Entry>) -> NativeMenu {
+pub(crate) fn native(menu: NativeMenu, entries: Vec<Entry>) -> NativeMenu {
     entries.into_iter().fold(menu, |menu, entry| match entry {
         Entry::Item {
             label,
             action,
-            disabled,
-        } => menu.menu_with_disabled(label, disabled, action),
+            look,
+        } => match look {
+            Look::Plain => menu.menu(label, action),
+            Look::Checked => menu.menu_with_check(label, true, action),
+            Look::Disabled => menu.menu_with_disabled(label, true, action),
+        },
         Entry::Submenu { label, entries } => {
             menu.submenu(label, native(NativeMenu::new(), entries))
         }
@@ -34,7 +59,7 @@ pub(super) fn native(menu: NativeMenu, entries: Vec<Entry>) -> NativeMenu {
 }
 
 /// まとまりを、間に区切りを入れて並べる（空のまとまりは区切りごと除く）
-pub(super) fn sections<const N: usize>(sections: [Vec<Entry>; N]) -> Vec<Entry> {
+pub(crate) fn sections<const N: usize>(sections: [Vec<Entry>; N]) -> Vec<Entry> {
     let mut entries = Vec::new();
     for section in sections.into_iter().filter(|section| !section.is_empty()) {
         if !entries.is_empty() {
@@ -46,14 +71,14 @@ pub(super) fn sections<const N: usize>(sections: [Vec<Entry>; N]) -> Vec<Entry> 
 }
 
 #[cfg(test)]
-pub(super) mod tests {
+pub(crate) mod tests {
     use std::collections::BTreeSet;
 
     use super::*;
 
     /// 並びの項目の Action の名前（名前の順。入れ子のメニューの中は見ない）。区切りが項目の間だけ（先頭・末尾に
     /// 出ず、続けて出ない。空のまとまりは区切りごと除く）で、同じ名前の項目が 2 つないことも確かめる
-    pub(in crate::document_view) fn shown_actions(entries: &[Entry]) -> Vec<&'static str> {
+    pub(crate) fn shown_actions(entries: &[Entry]) -> Vec<&'static str> {
         let separators: Vec<bool> = entries
             .iter()
             .map(|entry| matches!(entry, Entry::Separator))

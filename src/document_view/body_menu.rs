@@ -1,12 +1,12 @@
-//! 本文の右クリックメニュー（項目の並べ方は、表のセルと共に `menu_parts` を使う）。
+//! 本文の右クリックメニュー（項目の並べ方は、表のセル・タブと共に `menu_parts` を使う）。
 //!
 //! 項目の名前と置くまとまりはコマンドの表（[`crate::registry`]）に書き、ここではまとまりの順と区切りだけを決める。
 
 use gpui_kit::component::native_menu::NativeMenu;
 use gpui_kit::{App, Window};
 
-use super::menu_parts::{Entry, native, sections};
 use crate::i18n::t;
+use crate::menu_parts::{Entry, Look, native, sections};
 use crate::registry::{self, BodyMenuGroup, BodyMenuState};
 
 /// 本文を右クリックしたときのメニュー。項目は Action で、フォーカスのあるエディタに届く
@@ -33,7 +33,9 @@ pub(super) fn entries(read_only: bool) -> Vec<Entry> {
                 Some(Entry::Item {
                     label: t(place.label),
                     action: command.action.boxed_clone(),
-                    disabled: read_only && place.state == BodyMenuState::DisabledWhenReadOnly,
+                    look: Look::disabled_if(
+                        read_only && place.state == BodyMenuState::DisabledWhenReadOnly,
+                    ),
                 })
             })
             .collect()
@@ -49,7 +51,7 @@ pub(super) fn entries(read_only: bool) -> Vec<Entry> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::document_view::menu_parts::tests::shown_actions;
+    use crate::menu_parts::tests::shown_actions;
 
     /// コマンドの表で本文のメニューに置くとしたものは、どのタブでもちょうど 1 回出る（まとまりを足したのに
     /// [`entries`] に並べ忘れる・2 回並べると見つかる）
@@ -86,7 +88,7 @@ mod tests {
                 .filter_map(|entry| match entry {
                     Entry::Item {
                         action,
-                        disabled: true,
+                        look: Look::Disabled,
                         ..
                     } => Some(action.name()),
                     _ => None,

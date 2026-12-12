@@ -31,10 +31,10 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    Action, AppContext as _, Context, DispatchPhase, HitboxBehavior, InteractiveElement as _,
-    IntoElement, MouseButton, MouseDownEvent, ParentElement as _, Pixels, Point, Render,
-    ScrollDelta, ScrollEvent, ScrollHandle, SharedString, StatefulInteractiveElement as _,
-    Styled as _, TestSupportExt as _, Window, canvas, div, px,
+    AppContext as _, Context, DispatchPhase, HitboxBehavior, InteractiveElement as _, IntoElement,
+    MouseButton, MouseDownEvent, ParentElement as _, Pixels, Point, Render, ScrollDelta,
+    ScrollEvent, ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _,
+    TestSupportExt as _, Window, canvas, div, px,
 };
 use zz_core::app::tabs::{Pin, TabId, TabsEvent};
 use zz_core::app::{tab_names, tab_queries};
@@ -46,6 +46,7 @@ use crate::actions::ChooseTabStyle;
 use super::tab_slot::TabSlot;
 use super::{Open, Workspace};
 use crate::i18n::t;
+use crate::menu_parts::{Entry, Look, native};
 use crate::registry::{self, TabMenuGroup, TabMenuState};
 use corner_marks::{CornerMarks, MarkColors};
 
@@ -544,7 +545,7 @@ impl Workspace {
             pinned: tab_queries::pin_of(self.tabs.tabs(), self.tabs.selected()) == Pin::Pinned,
             has_path: self.selected_path(cx).is_some(),
         };
-        native_menu(tab_menu(clicked, self.tab_style())).show(position, window, cx);
+        native(NativeMenu::new(), tab_menu(clicked, self.tab_style())).show(position, window, cx);
     }
 }
 
@@ -553,50 +554,6 @@ impl Workspace {
 struct Clicked {
     pinned: bool,
     has_path: bool,
-}
-
-/// タブの右クリックメニューの項目。メニュー（`NativeMenu`）は中を読めないので、並びをデータにしてテストで確かめる
-enum MenuEntry {
-    Item {
-        label: &'static str,
-        action: Box<dyn Action>,
-        look: Look,
-    },
-    /// 入れ子のメニュー（タブバーのスタイル）
-    Submenu {
-        label: &'static str,
-        entries: Vec<MenuEntry>,
-    },
-    Separator,
-}
-
-/// 並びを OS のメニューにする
-fn native_menu(entries: Vec<MenuEntry>) -> NativeMenu {
-    entries
-        .into_iter()
-        .fold(NativeMenu::new(), |menu, entry| match entry {
-            MenuEntry::Item {
-                label,
-                action,
-                look,
-            } => match look {
-                Look::Plain => menu.menu(label, action),
-                Look::Checked => menu.menu_with_check(label, true, action),
-                Look::Disabled => menu.menu_with_disabled(label, true, action),
-            },
-            MenuEntry::Submenu { label, entries } => menu.submenu(label, native_menu(entries)),
-            MenuEntry::Separator => menu.separator(),
-        })
-}
-
-/// 項目の見せ方
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Look {
-    Plain,
-    /// 印を付ける
-    Checked,
-    /// 選べない
-    Disabled,
 }
 
 impl Clicked {
@@ -612,27 +569,27 @@ impl Clicked {
 
 /// タブの右クリックメニューの並び: まとまり（ピン留め・閉じる・ファイル）の順に、間に区切りを入れ、
 /// まとまりの中はコマンドの表の順。終わりに、タブバーのスタイル（今の `style` に印）の入れ子のメニュー
-fn tab_menu(clicked: Clicked, style: TabStyle) -> Vec<MenuEntry> {
+fn tab_menu(clicked: Clicked, style: TabStyle) -> Vec<Entry> {
     let commands = registry::commands();
     let mut entries = Vec::new();
     for group in [TabMenuGroup::Pin, TabMenuGroup::Close, TabMenuGroup::File] {
         if !entries.is_empty() {
-            entries.push(MenuEntry::Separator);
+            entries.push(Entry::Separator);
         }
         entries.extend(commands.iter().filter_map(|command| {
             let place = command
                 .tab_menu
                 .as_ref()
                 .filter(|place| place.group == group)?;
-            Some(MenuEntry::Item {
+            Some(Entry::Item {
                 label: t(place.label),
                 action: command.action.boxed_clone(),
                 look: clicked.look(place.state),
             })
         }));
     }
-    entries.push(MenuEntry::Separator);
-    entries.push(MenuEntry::Submenu {
+    entries.push(Entry::Separator);
+    entries.push(Entry::Submenu {
         label: t(zz_core::text!("Tab Bar Style")),
         entries: style_menu(style),
     });
@@ -640,14 +597,14 @@ fn tab_menu(clicked: Clicked, style: TabStyle) -> Vec<MenuEntry> {
 }
 
 /// タブバーのスタイルを選ぶ項目（名前は設定の値と同じ。今のスタイルに印）
-fn style_menu(current: TabStyle) -> Vec<MenuEntry> {
+fn style_menu(current: TabStyle) -> Vec<Entry> {
     [
         (TabStyle::Full, zz_core::text!("Full")),
         (TabStyle::Flexible, zz_core::text!("Flexible")),
         (TabStyle::Minimal, zz_core::text!("Minimal")),
     ]
     .into_iter()
-    .map(|(style, label)| MenuEntry::Item {
+    .map(|(style, label)| Entry::Item {
         label: t(label),
         action: Box::new(ChooseTabStyle { style }),
         look: if style == current {
@@ -724,6 +681,8 @@ impl Render for DraggedTab {
 
 #[cfg(test)]
 mod tests {
+    use gpui_kit::Action as _;
+
     use super::*;
 
     /// 右クリックしたタブの様子の 4 通り（ピン留め・ファイルの有無）
@@ -769,7 +728,7 @@ mod tests {
             let mut shown: Vec<&str> = Vec::new();
             let mut labels = std::collections::BTreeSet::new();
             for entry in &entries {
-                if let MenuEntry::Item { label, action, .. } = entry {
+                if let Entry::Item { label, action, .. } = entry {
                     shown.push(action.name());
                     assert!(labels.insert(*label), "{label} が 2 つある");
                 }
@@ -778,7 +737,7 @@ mod tests {
             assert_eq!(shown, placed, "{clicked:?}");
             let separators: Vec<bool> = entries
                 .iter()
-                .map(|entry| matches!(entry, MenuEntry::Separator))
+                .map(|entry| matches!(entry, Entry::Separator))
                 .collect();
             assert!(
                 separators.first() != Some(&true)
@@ -796,16 +755,16 @@ mod tests {
         for clicked in every_clicked() {
             let close_group: Vec<(&str, &str, Look)> = tab_menu(clicked, TabStyle::Full)
                 .iter()
-                .skip_while(|entry| !matches!(entry, MenuEntry::Separator))
+                .skip_while(|entry| !matches!(entry, Entry::Separator))
                 .skip(1)
-                .take_while(|entry| !matches!(entry, MenuEntry::Separator))
+                .take_while(|entry| !matches!(entry, Entry::Separator))
                 .filter_map(|entry| match entry {
-                    MenuEntry::Item {
+                    Entry::Item {
                         label,
                         action,
                         look,
                     } => Some((*label, action.name(), *look)),
-                    MenuEntry::Submenu { .. } | MenuEntry::Separator => None,
+                    Entry::Submenu { .. } | Entry::Separator => None,
                 })
                 .collect();
             assert_eq!(
@@ -828,7 +787,7 @@ mod tests {
             for clicked in every_clicked() {
                 let entries = tab_menu(clicked, style);
                 let submenu = match entries.last() {
-                    Some(MenuEntry::Submenu { label, entries }) => Some((*label, entries)),
+                    Some(Entry::Submenu { label, entries }) => Some((*label, entries)),
                     _ => None,
                 };
                 let (label, entries) = submenu.expect("the last entry is a submenu");
@@ -836,7 +795,7 @@ mod tests {
                 let choices: Vec<Option<(&str, Option<TabStyle>, Look)>> = entries
                     .iter()
                     .map(|entry| match entry {
-                        MenuEntry::Item {
+                        Entry::Item {
                             label,
                             action,
                             look,
@@ -848,7 +807,7 @@ mod tests {
                                 .map(|action| action.style),
                             *look,
                         )),
-                        MenuEntry::Submenu { .. } | MenuEntry::Separator => None,
+                        Entry::Submenu { .. } | Entry::Separator => None,
                     })
                     .collect();
                 let look = |choice| {

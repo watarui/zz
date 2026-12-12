@@ -38,6 +38,7 @@ mod log_names_tests;
 mod logger;
 mod login_path;
 mod menu_bar;
+mod menu_parts;
 mod open_urls;
 #[cfg(test)]
 mod outflow_tests;

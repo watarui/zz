@@ -21,7 +21,6 @@ use zz_core::vim::ModeKind;
 
 use super::super::body_menu;
 use super::super::change_marks;
-use super::super::menu_parts::Entry;
 use super::super::table::{self, MenuContext, MenuScope, column_label_id, row_number_id};
 use super::super::{DocumentView, DocumentViewEvent};
 use super::{
@@ -29,6 +28,7 @@ use super::{
 };
 use crate::actions::{FilterByCellValue, FreezeColumns, NoHeaderRow, ToggleReadOnly};
 use crate::host::memory::MemoryHost;
+use crate::menu_parts::{Entry, Look};
 use crate::registry::Compare;
 use crate::test_support::{render, set_clipboard};
 
@@ -137,9 +137,7 @@ fn lines(entries: Vec<Entry>) -> Vec<String> {
     entries
         .into_iter()
         .map(|entry| match entry {
-            Entry::Item {
-                label, disabled, ..
-            } => line(label, disabled),
+            Entry::Item { label, look, .. } => line(label, look == Look::Disabled),
             Entry::Submenu { label, .. } => line(label, false),
             Entry::Separator => "—".to_string(),
         })

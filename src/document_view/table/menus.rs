@@ -13,8 +13,8 @@ use super::{
     SortNewestFirst, SortOldestFirst, SortShortestFirst, SortSmallestFirst, SortZToA, TableOp,
     TablePane, TablePaneEffect,
 };
-use crate::document_view::menu_parts::{Entry, native, sections};
 use crate::i18n::t;
+use crate::menu_parts::{Entry, Look, native, sections};
 use crate::registry::{self, TableMenuGroup, TableMenuState};
 
 /// 並べ替えの項目 1 つ（画面に出す名前・コマンドパレットで探すための英語の名前・アクション）。
@@ -51,7 +51,7 @@ fn sort_entries(read_only: bool) -> Vec<Entry> {
             Some((label, _, action)) => Entry::Item {
                 label: t(label),
                 action,
-                disabled: read_only,
+                look: Look::disabled_if(read_only),
             },
             None => Entry::Separator,
         })
@@ -148,7 +148,7 @@ pub(in crate::document_view) fn table_menu(clicked: MenuContext, scope: MenuScop
                 Some(Entry::Item {
                     label: t(place.label),
                     action: command.action.boxed_clone(),
-                    disabled: clicked.disables(place.state),
+                    look: Look::disabled_if(clicked.disables(place.state)),
                 })
             })
             .collect()
@@ -347,7 +347,7 @@ impl TablePane {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::document_view::menu_parts::tests::shown_actions;
+    use crate::menu_parts::tests::shown_actions;
     use zz_core::app::table::Shape;
     use zz_core::sheet::Rect;
 
@@ -497,9 +497,9 @@ mod tests {
                         entries
                             .iter()
                             .map(|entry| match entry {
-                                Entry::Item {
-                                    action, disabled, ..
-                                } => Some((action.name(), *disabled)),
+                                Entry::Item { action, look, .. } => {
+                                    Some((action.name(), *look == Look::Disabled))
+                                }
                                 Entry::Submenu { label, .. } => Some((*label, false)),
                                 Entry::Separator => None,
                             })

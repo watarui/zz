@@ -28,7 +28,6 @@ use super::change_marks::{self, MarkPress, MarkTarget};
 use super::command_line::ExUi;
 use super::edit_history::UndoDirection;
 use super::editor::TextChange;
-use super::menu_parts;
 use super::notices::Shown;
 use super::placed_cursors::{self, ClickedAt};
 use super::preview::PreviewClip;
@@ -334,7 +333,7 @@ impl DocumentView {
             log::debug!("change_marks.menu line={}", press.line);
             let read_only = self.document.access() == Access::ReadOnly;
             let entries = change_marks::menu_entries(press.row, press.half, read_only);
-            menu_parts::native(NativeMenu::new(), entries).show(event.position, window, cx);
+            crate::menu_parts::native(NativeMenu::new(), entries).show(event.position, window, cx);
         } else {
             Self::open_change_diff(press, cx);
         }
