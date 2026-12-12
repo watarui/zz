@@ -4,7 +4,8 @@
 //!   リンクをたどった本物のパス。[`link_target`]）へのシンボリックリンクを置く。同じ先へのリンクがもうあれば
 //!   何もしない。別の先へのリンクは置き換える。リンクでないもの（ふつうのファイル・フォルダ）があれば上書きしない。
 //!   zz の権限で書けなければ（`/usr/local/bin` は管理者のもの）、`osascript` で OS の管理者のパスワードのダイアログを
-//!   出して置く（パスワードは OS のダイアログが受け、zz は触らない）
+//!   出して置く（パスワードは OS のダイアログが受け、zz は触らない）。ダイアログを取り消したら知らせない
+//!   （[`NotInstalled::Canceled`]）
 //! - Linux: 何もしない。`zz` コマンドはパッケージが入れている（Nix の `bin/zz` は包みのスクリプトで、実行ファイルへ
 //!   直に張ったリンクでは動かない）
 //!
@@ -12,14 +13,18 @@
 //! テストする）。置く所とリンクの先は引数に取る（[`place_link`]）ので、一時フォルダで確かめられる。`osascript` を
 //! 呼ぶ所（[`run_as_administrator`]）だけは自動のテストにしない（渡す文は [`administrator_script`] で確かめる）。
 //! `zz` コマンドを「シェルコマンド」と呼ぶのは UI の名前だけ（コードの `shell` は外部コマンドの古い名前なので使わない）。
+//!
+//! 入れられなかったときの知らせは自前の文にし、OS や `osascript` の文は入れない（利用者には意味がない）。わけは
+//! ログの `zz_command.install_failed` に書く（[`Failure`]）。
 
-use std::fmt::Display;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use zz_core::i18n::Message;
 use zz_core::message;
+
+use crate::logger;
 
 /// macOS で `zz` コマンドを置く所（既定で `PATH` にある）
 pub const MACOS_LINK: &str = "/usr/local/bin/zz";
@@ -33,6 +38,30 @@ pub enum Installed {
     Already(PathBuf),
     /// パッケージが入れている（Linux。何もしない）
     ByPackage,
+}
+
+/// `zz` コマンドを入れなかった結果
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NotInstalled {
+    /// 利用者が管理者のパスワードのダイアログを取り消した（知らせない）
+    Canceled,
+    /// 入れられなかった。知らせる文（OS の文は入れない。わけはログに書いてある）
+    Failed(Message),
+}
+
+/// 入れられなかったわけ（ログの `reason=`）。知らせる文には入れない
+#[derive(Debug)]
+enum Failure {
+    /// 動いている実行ファイルのパスを読めない
+    Executable(io::Error),
+    /// 入れ先にリンクでないものがある
+    Occupied,
+    /// zz の権限でのほかの失敗
+    Io(io::Error),
+    /// `osascript` を起こせない
+    OsascriptUnstarted(io::Error),
+    /// `osascript` が失敗した（取り消し以外。管理者でない利用者など）。終了コードと標準エラー
+    Osascript { code: Option<i32>, stderr: String },
 }
 
 /// zz の権限でリンクを置けなかったわけ（[`place_link`]）
@@ -56,16 +85,16 @@ impl From<io::Error> for Unplaced {
     }
 }
 
-/// `zz` コマンドを入れる。管理者のパスワードのダイアログに答えるまで戻らないので、裏のスレッドで呼ぶ。
-/// うまくいかなければ知らせる文
-pub fn install() -> Result<Installed, Message> {
+/// `zz` コマンドを入れる。管理者のパスワードのダイアログに答えるまで戻らないので、裏のスレッドで呼ぶ
+pub fn install() -> Result<Installed, NotInstalled> {
     if !cfg!(target_os = "macos") {
         return Ok(Installed::ByPackage);
     }
+    let link = Path::new(MACOS_LINK);
     let target = std::env::current_exe()
         .and_then(|executable| link_target(&executable))
-        .map_err(|error| cannot_install(&error))?;
-    install_link(Path::new(MACOS_LINK), &target)
+        .map_err(|error| failed(link, &Failure::Executable(error)))?;
+    install_link(link, &target)
 }
 
 /// 実行ファイルのパス（`current_exe`）から、リンクの先にするパス: リンクをたどった本物のパス。macOS の
@@ -76,27 +105,55 @@ fn link_target(executable: &Path) -> io::Result<PathBuf> {
 }
 
 /// `link` に `target` へのリンクを置く。zz の権限で書けなければ、管理者の権限で置く
-fn install_link(link: &Path, target: &Path) -> Result<Installed, Message> {
+fn install_link(link: &Path, target: &Path) -> Result<Installed, NotInstalled> {
     match place_link(link, target) {
         Ok(installed) => Ok(installed),
         Err(Unplaced::Denied) => {
-            run_as_administrator(link, target).map_err(|reason| cannot_install(&reason))?;
+            run_as_administrator(link, target)?;
             Ok(Installed::Linked(link.to_path_buf()))
         }
-        Err(Unplaced::Occupied) => Err(cannot_install(&format!(
-            "{}: {}",
-            link.display(),
-            io::ErrorKind::AlreadyExists
-        ))),
-        Err(Unplaced::Failed(error)) => {
-            Err(cannot_install(&format!("{}: {error}", link.display())))
-        }
+        Err(Unplaced::Occupied) => Err(failed(link, &Failure::Occupied)),
+        Err(Unplaced::Failed(error)) => Err(failed(link, &Failure::Io(error))),
     }
 }
 
-/// 入れられなかったことの知らせ（`reason` は OS の文。英語のまま）
-fn cannot_install(reason: &impl Display) -> Message {
-    message!("Cannot install the zz command: {}", reason)
+/// 入れられなかったわけをログに書き、知らせる文にする。文は入れ先のパスだけを持ち、OS の文は入れない。
+/// リンクでないものがあるときだけは、利用者がどけられるように、そう言う
+fn failed(link: &Path, failure: &Failure) -> NotInstalled {
+    match failure {
+        Failure::Executable(error) => log::warn!(
+            "zz_command.install_failed reason=executable error={}",
+            logger::value(error.kind())
+        ),
+        Failure::Occupied => log::warn!("zz_command.install_failed reason=occupied"),
+        Failure::Io(error) => log::warn!(
+            "zz_command.install_failed reason=io error={}",
+            logger::value(error.kind())
+        ),
+        Failure::OsascriptUnstarted(error) => log::warn!(
+            "zz_command.install_failed reason=osascript_unstarted error={}",
+            logger::value(error.kind())
+        ),
+        Failure::Osascript { code, stderr } => {
+            log::warn!(
+                "zz_command.install_failed reason=osascript code={}",
+                code.map_or_else(|| "none".to_owned(), |code| code.to_string())
+            );
+            // 標準エラーは AppleScript の文（パスを含みうる）なので trace にだけ書く
+            log::trace!(
+                "zz_command.install_failed reason=osascript text={}",
+                logger::value(stderr)
+            );
+        }
+    }
+    let at = link.display();
+    NotInstalled::Failed(match failure {
+        Failure::Occupied => message!(
+            "Cannot install the zz command: something other than a link is at {}",
+            at
+        ),
+        _ => message!("Cannot install the zz command: {}", at),
+    })
 }
 
 /// `link` に `target` へのシンボリックリンクを、zz の権限で置く（管理者の権限は求めない）。同じ先へのリンクが
@@ -123,21 +180,34 @@ fn place_link(link: &Path, target: &Path) -> Result<Installed, Unplaced> {
 }
 
 /// 管理者の権限でリンクを置く: `osascript` が OS の管理者のパスワードのダイアログを出し、答えたら置く（macOS だけ。
-/// 自動のテストはしない）。うまくいかなければわけ（`osascript` の標準エラー。ダイアログを取り消したときも）
-fn run_as_administrator(link: &Path, target: &Path) -> Result<(), String> {
+/// 自動のテストはしない）。ダイアログを取り消したら [`NotInstalled::Canceled`]
+fn run_as_administrator(link: &Path, target: &Path) -> Result<(), NotInstalled> {
     let output = Command::new("/usr/bin/osascript")
         .arg("-e")
         .arg(administrator_script(link, target))
         .output()
-        .map_err(|error| format!("osascript: {error}"))?;
+        .map_err(|error| failed(link, &Failure::OsascriptUnstarted(error)))?;
     if output.status.success() {
         return Ok(());
     }
     let stderr = String::from_utf8_lossy(&output.stderr);
-    match stderr.trim() {
-        "" => Err(format!("osascript: {}", output.status)),
-        reason => Err(reason.to_string()),
+    if is_canceled(&stderr) {
+        log::debug!("zz_command.install_canceled");
+        return Err(NotInstalled::Canceled);
     }
+    Err(failed(
+        link,
+        &Failure::Osascript {
+            code: output.status.code(),
+            stderr: stderr.trim().to_owned(),
+        },
+    ))
+}
+
+/// `osascript` の標準エラーが、利用者がダイアログを取り消したことを言っているか。AppleScript の取り消しのエラーの
+/// 番号 -128 で見る（文の `User canceled.` は OS の言語で変わりうるが、番号は変わらない）
+fn is_canceled(stderr: &str) -> bool {
+    stderr.contains("(-128)")
 }
 
 /// 管理者の権限で置くときに `osascript -e` に渡す `AppleScript`。[`link_commands`] を `AppleScript` の文字列に入れる
@@ -179,9 +249,11 @@ fn quoted_for_sh(path: &Path) -> String {
 mod tests {
     use std::path::{Path, PathBuf};
 
+    use zz_core::message;
+
     use super::{
-        Installed, Unplaced, administrator_script, install, install_link, link_commands,
-        link_target, place_link,
+        Installed, NotInstalled, Unplaced, administrator_script, install, install_link,
+        is_canceled, link_commands, link_target, place_link,
     };
 
     /// テストごとの空のフォルダ
@@ -219,7 +291,8 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
-    /// リンクでないもの（ふつうのファイル・フォルダ）は上書きせず、入れられないと知らせる
+    /// リンクでないもの（ふつうのファイル・フォルダ）は上書きせず、入れられないと知らせる（OS の文は入れず、
+    /// リンクでないものがあると言う）
     #[test]
     fn does_not_overwrite_a_file_or_a_folder() {
         let dir = temp_dir("occupied");
@@ -231,10 +304,13 @@ mod tests {
             Err(Unplaced::Occupied)
         ));
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "#!/bin/sh\n");
-        let refused = install_link(&file, &target).unwrap_err();
-        assert_eq!(refused.template(), "Cannot install the zz command: {}");
-        let text = refused.to_string();
-        assert!(text.contains(&*file.to_string_lossy()), "{text}");
+        assert_eq!(
+            install_link(&file, &target),
+            Err(NotInstalled::Failed(message!(
+                "Cannot install the zz command: something other than a link is at {}",
+                file.display()
+            )))
+        );
         let folder = dir.join("bin");
         std::fs::create_dir(&folder).unwrap();
         assert!(matches!(
@@ -316,6 +392,29 @@ mod tests {
         if !cfg!(target_os = "macos") {
             assert_eq!(install(), Ok(Installed::ByPackage));
         }
+    }
+
+    /// 管理者のパスワードのダイアログを取り消したときの `osascript` の標準エラーは、取り消しと見る
+    #[test]
+    fn the_canceled_dialog_is_a_cancellation() {
+        assert!(is_canceled(
+            "0:126: execution error: User canceled. (-128)\n"
+        ));
+        assert!(is_canceled(
+            "0:126: execution error: ユーザによってキャンセルされました。 (-128)"
+        ));
+    }
+
+    /// ほかの `osascript` の失敗（管理者でない・書けない）は、取り消しと見ない
+    #[test]
+    fn other_osascript_errors_are_not_a_cancellation() {
+        assert!(!is_canceled(
+            "0:126: execution error: ln: /usr/local/bin/zz: Permission denied (1)"
+        ));
+        assert!(!is_canceled(
+            "0:126: execution error: The administrator user name or password was incorrect. (-60007)"
+        ));
+        assert!(!is_canceled(""));
     }
 
     /// `AppleScript` の文字列を読む（`do shell script "…" with administrator privileges` の `…`）。逃がしていない

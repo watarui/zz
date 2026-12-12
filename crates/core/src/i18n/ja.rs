@@ -367,6 +367,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "ここまでの列は表より広いため固定できません",
     ),
     (
+        "Cannot install the zz command: something other than a link is at {}",
+        "zz コマンドを入れられません: {} にリンクでないものがあります",
+    ),
+    (
         "Cannot install the zz command: {}",
         "zz コマンドを入れられません: {}",
     ),

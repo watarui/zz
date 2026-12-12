@@ -3,7 +3,8 @@
 //! 置き方（macOS のリンクと管理者の権限・Linux は何もしない）は [`crate::zz_command`]。
 //!
 //! 知らせは今の口（`show_info` / `show_error`）を通す（ログの `notice.shown` はその口が書く。パスは知らせの値なので、
-//! ログの debug の行には出ない）。
+//! ログの debug の行には出ない）。利用者が管理者のパスワードのダイアログを取り消したときは、何も知らせない（自分で
+//! 取り消した操作をエラーとして見せない）。
 
 use gpui_kit::{Context, Window};
 use zz_core::i18n::Message;
@@ -11,7 +12,7 @@ use zz_core::message;
 
 use super::Workspace;
 use super::actions::InstallShellCommand;
-use crate::zz_command::Installed;
+use crate::zz_command::{Installed, NotInstalled};
 
 impl Workspace {
     /// `zz` コマンドを入れて（裏で。管理者のパスワードを尋ねている間も画面を止めない）、どうなったかを知らせる
@@ -30,8 +31,8 @@ impl Workspace {
         .detach();
     }
 
-    /// 入れた結果を知らせる（入れた・もう入っている・パッケージが入れている・入れられない）
-    fn tell_installed(&self, installed: Result<Installed, Message>, cx: &mut Context<Self>) {
+    /// 入れた結果を知らせる（入れた・もう入っている・パッケージが入れている・入れられない。取り消したら知らせない）
+    fn tell_installed(&self, installed: Result<Installed, NotInstalled>, cx: &mut Context<Self>) {
         match installed {
             Ok(Installed::Linked(path)) => {
                 self.show_info(
@@ -51,7 +52,8 @@ impl Workspace {
                     cx,
                 );
             }
-            Err(message) => self.show_error(&message, cx),
+            Err(NotInstalled::Canceled) => {}
+            Err(NotInstalled::Failed(message)) => self.show_error(&message, cx),
         }
     }
 }

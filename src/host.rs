@@ -33,7 +33,7 @@ use crate::file::{LoadError, SaveError};
 use crate::recording_store::RecordingFiles;
 use crate::session::{Session, TextFile, TextProblem};
 use crate::usage_store::UsageStore;
-use crate::zz_command::Installed;
+use crate::zz_command::{Installed, NotInstalled};
 
 /// 画面が外界に頼むこと。裏のスレッド（セッションの書き出し）からも呼ぶので `Send + Sync`
 pub trait Host: Send + Sync {
@@ -198,8 +198,9 @@ pub trait Host: Send + Sync {
 
     /// 端末から zz を開く `zz` コマンドを入れる（パレットの「シェルコマンドを入れる」）。macOS は
     /// `/usr/local/bin/zz` にこの実行ファイルへのリンクを置き（書けなければ OS の管理者のパスワードのダイアログを
-    /// 出す）、Linux はパッケージが入れているので何もしない（[`crate::zz_command`]）。うまくいかなければ知らせる文
-    fn install_zz_command(&self) -> HostFuture<Result<Installed, zz_core::i18n::Message>>;
+    /// 出す）、Linux はパッケージが入れているので何もしない（[`crate::zz_command`]）。入れなかったら、取り消したのか
+    /// 知らせる文か
+    fn install_zz_command(&self) -> HostFuture<Result<Installed, NotInstalled>>;
 }
 
 /// 外界の結果を待つ Future。画面のスレッドで待つ（`Send` でなくてよい）
@@ -476,7 +477,7 @@ impl Host for Disk {
     }
 
     /// 裏のスレッドで入れる（管理者のパスワードのダイアログに答えるまで、画面を止めない）
-    fn install_zz_command(&self) -> HostFuture<Result<Installed, zz_core::i18n::Message>> {
+    fn install_zz_command(&self) -> HostFuture<Result<Installed, NotInstalled>> {
         Box::pin(smol::unblock(crate::zz_command::install))
     }
 }

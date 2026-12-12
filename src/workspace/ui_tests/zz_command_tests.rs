@@ -3,6 +3,7 @@
 //! リンクの置き方（macOS の `/usr/local/bin/zz`・管理者の権限・Linux は何もしない）は `crate::zz_command` のテストが
 //! 一時フォルダで確かめる。ここでは、パレットか Action でコマンドを送ると外界（`MemoryHost`）に 1 回だけ頼み、
 //! 返った結果ごとの知らせ（入れた・もう入っている・パッケージが入れている・入れられない）が今の知らせの口から出ること
+//! （管理者のパスワードのダイアログを取り消したら何も出ないこと）
 //! （ログはひな形だけで、パスは `trace` の行にだけ出る）と、パレットに項目があり、キーもメニューもないこと、使用回数に
 //! 1 回入ることを確かめる。
 
@@ -12,7 +13,6 @@ use std::sync::Arc;
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 use zz_core::app::usage::{UsageSection, UsageTotals};
 use zz_core::command::CommandId;
-use zz_core::i18n::Message;
 use zz_core::message;
 
 use super::{act, input, last_notice, open_with, press, session, untitled, with_vim};
@@ -21,7 +21,7 @@ use crate::host::memory::{MemoryHost, USAGE_TODAY};
 use crate::palette_entries::{PaletteGroupScope, entries};
 use crate::test_support::{LogLine, capture_log};
 use crate::workspace::Workspace;
-use crate::zz_command::Installed;
+use crate::zz_command::{Installed, NotInstalled};
 
 /// 置く所（テストでは本物には置かない。`MemoryHost` が返すだけ）
 const LINK: &str = "/usr/local/bin/zz";
@@ -29,7 +29,7 @@ const LINK: &str = "/usr/local/bin/zz";
 /// `result` を返す外界で、無題のタブ 1 つのウインドウを出す
 fn open_returning(
     cx: &mut TestAppContext,
-    result: Result<Installed, Message>,
+    result: Result<Installed, NotInstalled>,
 ) -> (Arc<MemoryHost>, Entity<Workspace>, &mut VisualTestContext) {
     let host = Arc::new(MemoryHost::default());
     host.set_zz_command(result);
@@ -156,16 +156,13 @@ fn the_package_installs_it_on_linux(cx: &mut TestAppContext) {
 /// 入れられなければ、外界が返した文をエラーとして知らせる（`warn` の行はひな形だけ）
 #[gpui_kit::test]
 fn a_failure_is_told_as_an_error(cx: &mut TestAppContext) {
-    let refused = message!(
-        "Cannot install the zz command: {}",
-        "/usr/local/bin/zz: entity already exists"
-    );
-    let (host, workspace, cx) = open_returning(cx, Err(refused));
+    let refused = message!("Cannot install the zz command: {}", LINK);
+    let (host, workspace, cx) = open_returning(cx, Err(NotInstalled::Failed(refused)));
     let lines = capture_log(|| install_from_palette(cx));
     assert_eq!(host.zz_command_installs(), 1);
     assert_eq!(
         last_notice(&workspace, cx).as_deref(),
-        Some("Cannot install the zz command: /usr/local/bin/zz: entity already exists")
+        Some("Cannot install the zz command: /usr/local/bin/zz")
     );
     let shown: Vec<_> = notice_lines(&lines)
         .into_iter()
@@ -178,4 +175,14 @@ fn a_failure_is_told_as_an_error(cx: &mut TestAppContext) {
             r#"notice.shown kind=error template="Cannot install the zz command: {}""#
         )]
     );
+}
+
+/// 管理者のパスワードのダイアログを取り消したら、何も知らせない（知らせの行も出ない）
+#[gpui_kit::test]
+fn canceling_the_administrator_dialog_tells_nothing(cx: &mut TestAppContext) {
+    let (host, workspace, cx) = open_returning(cx, Err(NotInstalled::Canceled));
+    let lines = capture_log(|| install_from_palette(cx));
+    assert_eq!(host.zz_command_installs(), 1);
+    assert_eq!(last_notice(&workspace, cx), None);
+    assert_eq!(notice_lines(&lines), []);
 }

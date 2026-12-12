@@ -522,6 +522,8 @@ pub const FEATURES: &[&str] = &[
     "usage",
     // Vim
     "vim",
+    // 端末の `zz` コマンドを入れる（取り消した・入れられなかったわけ。パスと `osascript` の文は trace だけ）
+    "zz_command",
 ];
 
 /// 環境変数の細かさ。`ZZ_LOG=1` のような名前でない値は、いちばん細かい `trace` として扱う

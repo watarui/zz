@@ -23,7 +23,7 @@ use crate::external_command::CommandFailure;
 use crate::file::{LoadError, SaveError};
 use crate::recording_store::RecordingFiles;
 use crate::session::{Ledger, Session, TextFile, TextProblem, TextRef};
-use crate::zz_command::Installed;
+use crate::zz_command::{Installed, NotInstalled};
 
 /// 書き出されたセッションの要点（タブの ID の並びと、選んでいるタブ）
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -128,7 +128,7 @@ pub struct MemoryHost {
     /// [`MemoryHost::lag_clipboard`]）。`None` なら GPUI のクリップボードをそのまま読む
     stale_clipboard: Mutex<Option<String>>,
     /// `zz` コマンドを入れるよう頼まれたときに返す結果（[`MemoryHost::set_zz_command`]。置かなければ失敗を返す）
-    zz_command: Mutex<Option<Result<Installed, Message>>>,
+    zz_command: Mutex<Option<Result<Installed, NotInstalled>>>,
     /// `zz` コマンドを入れるよう頼まれた回数
     zz_command_installs: AtomicUsize,
     /// Wayland のように、クリップボードへ書けるのを zz のウインドウにフォーカスがある間だけにする
@@ -641,7 +641,7 @@ impl MemoryHost {
     }
 
     /// `zz` コマンドを入れるよう頼まれたときに返す結果を置く（置き直すまで、何度頼まれても同じものを返す）
-    pub fn set_zz_command(&self, result: Result<Installed, Message>) {
+    pub fn set_zz_command(&self, result: Result<Installed, NotInstalled>) {
         *lock(&self.zz_command) = Some(result);
     }
 
@@ -1038,11 +1038,13 @@ impl Host for MemoryHost {
     }
 
     /// 頼まれた回数を数え、置いた結果をすぐ返す（本物と同じく、待つのは画面のスレッドで）
-    fn install_zz_command(&self) -> HostFuture<Result<Installed, Message>> {
+    fn install_zz_command(&self) -> HostFuture<Result<Installed, NotInstalled>> {
         self.zz_command_installs.fetch_add(1, Ordering::Relaxed);
-        let result = lock(&self.zz_command)
-            .clone()
-            .unwrap_or_else(|| Err(Message::from("no result for installing the zz command")));
+        let result = lock(&self.zz_command).clone().unwrap_or_else(|| {
+            Err(NotInstalled::Failed(Message::from(
+                "no result for installing the zz command",
+            )))
+        });
         Box::pin(std::future::ready(result))
     }
 }
