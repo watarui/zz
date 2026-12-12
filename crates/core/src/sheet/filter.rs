@@ -234,16 +234,15 @@ impl Filter {
             .find_map(|term| term.error(sheet))
     }
 
-    /// 条件に合う行（昇順）。`header` は見出しの行で、その行は調べない（列の名前を読むことはない）
+    /// 条件に合う行（昇順）。見出しの行もほかの行と同じく調べる（列の名前として読むことはない）
     #[must_use]
-    pub fn rows(&self, sheet: &Sheet, text: &str, header: Option<usize>) -> Vec<usize> {
+    pub fn rows(&self, sheet: &Sheet, text: &str) -> Vec<usize> {
         let groups: Vec<Vec<Test<'_>>> = self
             .groups
             .iter()
             .map(|group| group.iter().map(|term| term.bind(sheet)).collect())
             .collect();
         (0..sheet.row_count())
-            .filter(|&row| Some(row) != header)
             .filter(|&row| {
                 groups.is_empty()
                     || groups
@@ -534,16 +533,23 @@ mod tests {
         New York,300,\"big, apple\"\n\
         tokyo bay,abc,12:30\n";
 
-    /// 条件に合う行（見出しは 0 行目）
+    /// 条件に合う本文の行（0 行目の見出しは、合っても除いて返す。見出しの行も調べることは
+    /// `checks_header_row` が見る）
     fn rows(query: &str) -> Vec<usize> {
-        let sheet = Sheet::parse(TEXT, Delimiter::Comma);
-        Filter::parse(query).rows(&sheet, TEXT, Some(0))
+        rows_in(TEXT, query)
     }
 
-    /// 条件に合う行（`text` の 0 行目が見出し）
+    /// 条件に合う本文の行（`text` の 0 行目の見出しは、合っても除いて返す）
     fn rows_in(text: &str, query: &str) -> Vec<usize> {
         let sheet = Sheet::parse(text, Delimiter::Comma);
-        Filter::parse(query).rows(&sheet, text, Some(0))
+        body_rows(&Filter::parse(query), &sheet, text)
+    }
+
+    /// 条件に合う本文の行（0 行目の見出しは、合っても除く。語の読み方を見るテストで、見出しの値に左右されないため）
+    fn body_rows(filter: &Filter, sheet: &Sheet, text: &str) -> Vec<usize> {
+        let mut rows = filter.rows(sheet, text);
+        rows.retain(|&row| row != 0);
+        rows
     }
 
     /// 条件を [`TEXT`] に当てたときの誤り
@@ -572,9 +578,22 @@ mod tests {
         assert_eq!(rows("none"), Vec::<usize>::new());
     }
 
+    /// 見出しの行も、ほかの行と同じく調べる
     #[test]
-    fn skips_header_row() {
-        assert_eq!(rows("city"), Vec::<usize>::new());
+    fn checks_header_row() {
+        let sheet = Sheet::parse(TEXT, Delimiter::Comma);
+        let rows = |query: &str| Filter::parse(query).rows(&sheet, TEXT);
+        assert_eq!(rows("city"), [0]);
+        assert_eq!(rows("tokyo"), [1, 4]);
+        assert_eq!(rows("-tokyo"), [0, 2, 3]);
+    }
+
+    /// 見出しのない表で 0 行目を見出しの行にしていても、1 件目のデータが漏れない
+    #[test]
+    fn first_data_row_in_the_header_row_is_matched() {
+        let text = "tokyo,1\nosaka,2\ntokyo,3\n";
+        let sheet = Sheet::parse(text, Delimiter::Comma);
+        assert_eq!(Filter::parse("tokyo").rows(&sheet, text), [0, 2]);
     }
 
     #[test]
@@ -627,7 +646,7 @@ mod tests {
         assert_eq!(sheet.column_count(), 10);
         let read = |query: &str| {
             let filter = Filter::parse(query);
-            (filter.rows(&sheet, TEN, Some(0)), filter.error(&sheet))
+            (body_rows(&filter, &sheet, TEN), filter.error(&sheet))
         };
         let cases: [(&str, &[usize], Option<FilterError>); 17] = [
             // B 列に tokyo を含む
@@ -750,22 +769,22 @@ mod tests {
         );
     }
 
-    /// 見出しの行は調べないだけ（列の名前を読むことはない）。見出しの行がなければ、その行も調べる
+    /// 見出しの行は、ほかの行と同じく値として調べるだけ（列の名前として読むことはない）
     #[test]
-    fn header_row_is_only_skipped() {
+    fn header_row_is_checked_as_values() {
         let sheet = Sheet::parse(TEXT, Delimiter::Comma);
-        let rows = |query: &str, header| Filter::parse(query).rows(&sheet, TEXT, header);
-        assert_eq!(rows("A:tokyo", None), [1, 4]);
-        assert_eq!(rows("A:city", None), [0]);
-        assert_eq!(rows("A:city", Some(0)), Vec::<usize>::new());
-        assert_eq!(rows("city:tokyo", None), Vec::<usize>::new());
+        let rows = |query: &str| Filter::parse(query).rows(&sheet, TEXT);
+        assert_eq!(rows("A:tokyo"), [1, 4]);
+        assert_eq!(rows("A:city"), [0]);
+        assert_eq!(rows("B:city"), Vec::<usize>::new());
+        assert_eq!(rows("city:tokyo"), Vec::<usize>::new());
     }
 
     #[test]
     fn searches_japanese_text() {
         let text = "名前,住所\n山田,東京都\n佐藤,大阪府\n";
         let sheet = Sheet::parse(text, Delimiter::Comma);
-        let rows = |query: &str| Filter::parse(query).rows(&sheet, text, Some(0));
+        let rows = |query: &str| body_rows(&Filter::parse(query), &sheet, text);
         assert_eq!(rows("東京"), [1]);
         assert_eq!(rows("B:大阪"), [2]);
         assert_eq!(rows("A=山田"), [1]);
@@ -918,7 +937,7 @@ mod tests {
         let rows = |query: &str| {
             let sheet = Sheet::parse(&text, Delimiter::Comma);
             let filter = Filter::parse(query);
-            (filter.rows(&sheet, &text, Some(0)), filter.error(&sheet))
+            (body_rows(&filter, &sheet, &text), filter.error(&sheet))
         };
         assert_eq!(rows("AA=26"), (vec![1, 2], None));
         assert_eq!(rows("Z=25"), (vec![1, 2], None));
@@ -970,10 +989,10 @@ mod tests {
         fn any_string_parses_as_query(query in "\\PC{0,40}", text in "[a-c,\"\n]{0,40}") {
             let sheet = Sheet::parse(&text, Delimiter::Comma);
             let filter = Filter::parse(&query);
-            let rows = filter.rows(&sheet, &text, Some(0));
+            let rows = filter.rows(&sheet, &text);
             let _ = filter.error(&sheet);
             prop_assert!(rows.windows(2).all(|pair| pair[0] < pair[1]));
-            prop_assert!(rows.iter().all(|&row| row != 0 && row < sheet.row_count()));
+            prop_assert!(rows.iter().all(|&row| row < sheet.row_count()));
         }
 
         #[test]
@@ -982,7 +1001,7 @@ mod tests {
         }
 
         /// セルから作った条件は 1 行で、そのセルの列を英字で指し、表に当てても誤りがなく、
-        /// そのセルの行に合う（見出しの行は調べないので、見出しの行のセルなら合わない）
+        /// そのセルの行に合う（見出しの行のセルでも）
         #[test]
         fn query_for_a_cell_refers_to_its_column(
             cells in prop::collection::vec(
@@ -994,7 +1013,6 @@ mod tests {
                 ),
                 1..5,
             ),
-            header in prop::option::of(0usize..2),
             row in 0usize..5,
             column in 0usize..4,
         ) {
@@ -1008,11 +1026,11 @@ mod tests {
             prop_assert!(condition.starts_with(['=', ':']), "{:?}", query);
             let filter = Filter::parse(&query);
             prop_assert_eq!(filter.error(&sheet), None);
-            let matched = filter.rows(&sheet, &text, header);
-            prop_assert_eq!(matched.contains(&row), Some(row) != header, "{:?}", query);
+            let matched = filter.rows(&sheet, &text);
+            prop_assert!(matched.contains(&row), "{:?}", query);
         }
 
-        /// 大文字の英字 + 演算子で始まらない語は、表の見出し（名前も、列の数も）を変えても、合う行が変わらない
+        /// 大文字の英字 + 演算子で始まらない語は、表の見出し（名前も、列の数も）を変えても、合う本文の行が変わらない
         #[test]
         fn words_not_starting_with_a_column_letter_ignore_the_header(
             words in prop::collection::vec("-?\"?[abxAB1]{0,3}\"?([:=<>]|!=|>=)?\"?[abx1]{0,2}\"?", 1..4),
@@ -1039,7 +1057,7 @@ mod tests {
                 table.extend(body.iter().cloned());
                 let text = csv(&table);
                 let sheet = Sheet::parse(&text, Delimiter::Comma);
-                (filter.rows(&sheet, &text, Some(0)), filter.error(&sheet))
+                (body_rows(&filter, &sheet, &text), filter.error(&sheet))
             };
             prop_assert_eq!(read(&names[0]), read(&names[1]), "{:?}", query);
         }
@@ -1057,29 +1075,27 @@ mod tests {
                 ),
                 0..5,
             ),
-            header in prop::option::of(0usize..2),
         ) {
             let text = csv(&cells);
             let sheet = Sheet::parse(&text, Delimiter::Comma);
             let filter = Filter::parse(&format!("\"{quoted}\"{after}"));
             let needle = format!("{quoted}{after}").to_lowercase();
             let expected: Vec<usize> = (0..sheet.row_count())
-                .filter(|&row| Some(row) != header)
                 .filter(|&row| {
                     (0..sheet.row_cell_count(row)).any(|column| {
                         sheet.value(&text, CellPos::new(row, column)).to_lowercase().contains(&needle)
                     })
                 })
                 .collect();
-            prop_assert_eq!(filter.rows(&sheet, &text, header), expected);
+            prop_assert_eq!(filter.rows(&sheet, &text), expected);
             prop_assert_eq!(filter.error(&sheet), None);
         }
 
         #[test]
         fn negation_gives_remaining_rows(word in "[a-c]{1,2}", text in "[a-c,\n]{0,40}") {
             let sheet = Sheet::parse(&text, Delimiter::Comma);
-            let matched = Filter::parse(&word).rows(&sheet, &text, None);
-            let rest = Filter::parse(&format!("-{word}")).rows(&sheet, &text, None);
+            let matched = Filter::parse(&word).rows(&sheet, &text);
+            let rest = Filter::parse(&format!("-{word}")).rows(&sheet, &text);
             let mut all: Vec<usize> = matched.iter().chain(&rest).copied().collect();
             all.sort_unstable();
             prop_assert_eq!(all, (0..sheet.row_count()).collect::<Vec<_>>());
@@ -1094,7 +1110,7 @@ mod tests {
 
     fn path_rows(query: &str) -> Vec<usize> {
         let sheet = Sheet::parse(PATHS, Delimiter::Comma);
-        Filter::parse(query).rows(&sheet, PATHS, Some(0))
+        body_rows(&Filter::parse(query), &sheet, PATHS)
     }
 
     /// `/` で始まるのは語（か演算子の後ろ）の頭のときだけ。語の途中の `/` はふつうの文字なので、空白で語が切れる

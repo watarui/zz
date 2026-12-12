@@ -699,6 +699,25 @@ impl DocumentView {
         cells
     }
 
+    /// 見出しの行のセルの地の色（見出しの地のままなら `None`）
+    pub(in crate::document_view) fn table_header_background(
+        &self,
+        pos: zz_core::sheet::CellPos,
+        cx: &App,
+    ) -> Option<gpui_kit::Hsla> {
+        let pane = self.body.table()?.read(cx);
+        let colors = super::render::Colors::new(cx);
+        pane.data_table
+            .read(cx)
+            .delegate()
+            .header_background(pos, &colors)
+    }
+
+    /// 絞り込みのバーに出す数（条件に合った行の数と、すべての行の数）
+    pub(in crate::document_view) fn table_filter_counts(&self, cx: &App) -> Option<(usize, usize)> {
+        Some(self.body.table()?.read(cx).counts())
+    }
+
     /// セルに重ねて塗る検索の一致の色（塗らなければ `None`）
     pub(in crate::document_view) fn table_found_color(
         &self,

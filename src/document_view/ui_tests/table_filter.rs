@@ -2,6 +2,7 @@
 
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
+use zz_core::sheet::CellPos;
 
 use super::super::DocumentView;
 use super::super::table::{SortAscending, SortDescending, column_label_id, row_number_id};
@@ -156,6 +157,42 @@ fn filter_shows_only_matching_rows(cx: &mut TestAppContext) {
     assert_eq!(body(&view, cx), [1, 2, 3, 4]);
     keys(cx, "k");
     assert_eq!(cursor(&view, cx), (3, 0));
+}
+
+/// 見出しの行も絞り込みで調べる。合ったら数に入れてデータの行と同じ地の色で塗り、合わなくても上に見せる。
+/// すべての行の数にも見出しの行を入れる
+#[gpui_kit::test]
+fn filter_checks_the_header_row_too(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.csv", "tokyo,1\nosaka,2\ntokyo,3\n", table);
+    let header_background = |cx: &mut VisualTestContext| {
+        view.read_with(cx, |view, cx| {
+            view.table_header_background(CellPos::new(0, 1), cx)
+        })
+    };
+    let counts = |cx: &mut VisualTestContext| view.read_with(cx, DocumentView::table_filter_counts);
+    assert_eq!(
+        header_background(cx),
+        None,
+        "絞り込んでいなければ見出しの地"
+    );
+    act(cx, OpenFilter);
+    keys(cx, "tokyo");
+    assert_eq!(counts(cx), Some((2, 3)));
+    assert_eq!(body(&view, cx), [2]);
+    assert!(shows(cx, 0, 0));
+    assert!(
+        header_background(cx).is_some(),
+        "合った見出しは地の色を変える"
+    );
+    // 見出しの行が合わなくても、上に見せる。数には入れない
+    act(cx, ClearFilter);
+    assert_eq!(header_background(cx), None);
+    act(cx, OpenFilter);
+    keys(cx, "osaka");
+    assert_eq!(counts(cx), Some((1, 3)));
+    assert_eq!(body(&view, cx), [1]);
+    assert!(shows(cx, 0, 0), "見出しの行はいつも見せる");
+    assert_eq!(header_background(cx), None);
 }
 
 #[gpui_kit::test]

@@ -42,6 +42,12 @@ impl TableDelegate {
             .is_some_and(|selection| selection.rect.contains(pos))
     }
 
+    /// 見出しの行のセルの地の色: 絞り込みの条件に合った見出しの行は、データの行と同じ地の色で塗る
+    /// （合わなければ `None` で、見出しの地のまま）
+    pub(super) fn header_background(&self, pos: CellPos, colors: &Colors) -> Option<Hsla> {
+        (self.matched_header == Some(pos.row)).then_some(colors.background)
+    }
+
     /// セルに重ねて塗る検索の一致の色（検索バーを閉じている・一致を含まないなら `None`）
     pub(super) fn found_color(&self, pos: CellPos, colors: &Colors) -> Option<Hsla> {
         self.found.get(pos).map(|hit| match hit {
@@ -225,6 +231,7 @@ impl TableDelegate {
             .when(self.header_row == Some(pos.row), |this| {
                 this.font_weight(crate::theme::mono_heading_weight(cx))
             })
+            .when_some(self.header_background(pos, &colors), Styled::bg)
             .when(self.selects(pos), |this| this.bg(colors.selection))
             // 検索の一致は、選択の色の上・文字の下に重ねる（選んでいても一致が分かるように）
             .when_some(self.found_color(pos, &colors), |this, color| {

@@ -331,6 +331,8 @@ pub(super) struct TablePane {
     sort: SortBar,
     /// 見せる行: 絞り込みの条件に合う行と、固定した見出しの行（絞り込んでいなければすべて）
     shown: Shown,
+    /// 絞り込みの条件に合った見出しの行（データの行と同じ地の色で塗る。絞り込んでいない・合わなければ `None`）
+    matched_header: Option<usize>,
     /// 表にしたときのテキストのカーソル（同じセルのままテキストに戻ったら、その位置へ戻す）
     entry: TableEntry,
     /// 表を置いた場所（ウインドウの座標。描くたびに入れる）。上端で、固定した見出しの行の、最後の列より右の
@@ -468,11 +470,12 @@ impl TablePane {
         self.frozen_columns.min(self.data.sheet.column_count())
     }
 
-    /// 条件に合った行の数と、すべての行の数（どちらも見出しの行を除く）
+    /// 条件に合った行の数と、すべての行の数（どちらも見出しの行を含む。見出しの行は、合ったときだけ前の数に入る）
     fn counts(&self) -> (usize, usize) {
         let header_row = self.header_row();
-        let total = self.data.sheet.row_count() - usize::from(header_row.is_some());
-        (self.shown.len_without(header_row), total)
+        let matched =
+            self.shown.len_without(header_row) + usize::from(self.matched_header.is_some());
+        (matched, self.data.sheet.row_count())
     }
 
     /// 付帯情報の写しを入れ直す（付帯情報に起きたことを当てるたびに来る。同じなら何もしない）。
@@ -498,7 +501,7 @@ impl TablePane {
 
     /// 見せる行を決め直す（テキスト・条件・見出しの行が変わったとき）
     fn refresh_shown(&mut self) {
-        self.shown = self.filter.shown(&self.data, self.header_row());
+        (self.shown, self.matched_header) = self.filter.shown(&self.data, self.header_row());
     }
 
     /// 画面に並べる行（見せる行と、カーソルのある行）

@@ -59,6 +59,8 @@ pub(super) struct TableDelegate {
     pub(super) displayed: Shown,
     /// 見出しの行（列名が書いてある行）。列の名前（A, B, C …）の下に固定して描き、スクロールする本体には並べない
     pub(super) header_row: Option<usize>,
+    /// 絞り込みの条件に合った見出しの行（そのセルはデータの行と同じ地の色で塗る）
+    pub(super) matched_header: Option<usize>,
     /// 行番号の列の右に固定して描く列の数（表の列までにしたもの。横にスクロールしない）
     pub(super) frozen: usize,
     /// 検索の一致を含むセル（見えている所の前後 1 画面分だけ。検索バーを閉じていれば空）
@@ -125,6 +127,7 @@ impl TableDelegate {
             editing: None,
             cell_editor,
             header_row,
+            matched_header: None,
             frozen,
             found: Found::default(),
             sort: Vec::new(),
@@ -160,6 +163,7 @@ impl TableDelegate {
             editing,
             displayed,
             header_row,
+            matched_header,
             frozen,
             sort,
         } = snapshot;
@@ -169,6 +173,7 @@ impl TableDelegate {
         self.editing = editing;
         self.displayed = displayed;
         self.header_row = header_row;
+        self.matched_header = matched_header;
         let refrozen = self.frozen != frozen;
         self.frozen = frozen;
         self.sort = sort;
@@ -202,6 +207,7 @@ struct Snapshot {
     editing: Option<CellPos>,
     displayed: Shown,
     header_row: Option<usize>,
+    matched_header: Option<usize>,
     frozen: usize,
     sort: Vec<SortKey>,
 }
@@ -293,6 +299,7 @@ impl TablePane {
             editing: self.table.is_editing().then_some(cursor),
             displayed: self.displayed(),
             header_row: self.header_row(),
+            matched_header: self.matched_header,
             frozen: self.frozen_columns(),
             sort: self.sort.marked(&self.data),
         }

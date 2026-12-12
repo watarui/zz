@@ -79,6 +79,7 @@ impl TablePane {
         Self {
             table: table::Table::new(settings),
             shown: Shown::all(data.sheet.row_count()),
+            matched_header: None,
             entry: TableEntry::at(&data.sheet, offset),
             data,
             data_table,

@@ -80,7 +80,7 @@ impl Harness {
         if filter.is_empty() {
             return Shown::all(sheet.row_count());
         }
-        let rows = filter.rows(sheet, &self.text, Some(0));
+        let rows = filter.rows(sheet, &self.text);
         Shown::only(rows.into_iter().chain([0]), sheet.row_count())
     }
 

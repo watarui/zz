@@ -86,16 +86,22 @@ impl FilterBar {
         self.parsed.error(&data.sheet)
     }
 
-    /// 見せる行: 条件に合う行と、固定した見出しの行（絞り込んでいなければすべて）
-    pub(super) fn shown(&self, data: &TableData, header_row: Option<usize>) -> Shown {
+    /// 見せる行（条件に合う行と、固定した見出しの行。絞り込んでいなければすべて）と、条件に合った見出しの行
+    /// （絞り込んでいなければ `None`）。見出しの行もほかの行と同じく調べ、合っても合わなくても見せる
+    pub(super) fn shown(
+        &self,
+        data: &TableData,
+        header_row: Option<usize>,
+    ) -> (Shown, Option<usize>) {
         let TableData { text, sheet } = data;
         let count = sheet.row_count();
         if self.parsed.is_empty() {
-            Shown::all(count)
-        } else {
-            let matched = self.parsed.rows(sheet, text, header_row);
-            Shown::only(matched.into_iter().chain(header_row), count)
+            return (Shown::all(count), None);
         }
+        let matched = self.parsed.rows(sheet, text);
+        let matched_header = header_row.filter(|row| matched.binary_search(row).is_ok());
+        let shown = Shown::only(matched.into_iter().chain(header_row), count);
+        (shown, matched_header)
     }
 
     /// 入力欄がフォーカスを持って変換中か
