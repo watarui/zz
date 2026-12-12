@@ -151,7 +151,7 @@ fn caret(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> Bounds<Pixe
 fn cursor_on_the_bottom_row(view: &Entity<DocumentView>, cx: &mut VisualTestContext) {
     keys(cx, "G");
     render(cx);
-    let margin = isize::try_from(super::super::editor::SCROLL_MARGIN).unwrap_or_default();
+    let margin = isize::try_from(zz_core::app::screen::SCROLL_MARGIN).unwrap_or_default();
     view.update(cx, |view, cx| view.scroll_lines(-margin, cx));
     render(cx);
 }

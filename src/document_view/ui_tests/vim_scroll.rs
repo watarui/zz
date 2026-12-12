@@ -6,9 +6,9 @@ use std::sync::Arc;
 
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
+use zz_core::app::screen::scroll_margin;
 
 use super::super::DocumentView;
-use super::super::editor::scroll_margin;
 use super::super::vim_effects::viewport;
 use super::{keys, open_untitled};
 use crate::host::memory::MemoryHost;

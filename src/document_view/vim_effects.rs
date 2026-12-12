@@ -26,7 +26,7 @@ use zz_core::vim::{
 
 use super::command_line::ExUi;
 use super::edit_history::UndoDirection;
-use super::editor::{Screen, TextChange};
+use super::editor::{TextChange, screen_of};
 use super::notices::Shown;
 use super::preview::PreviewCloser;
 use super::records::{MASK_GLYPH, covers, masked_rows};
@@ -116,7 +116,7 @@ impl VimSide {
 
 /// エディタコンポーネントに見えている行を Vim に渡す形にする（まだ描いていなければ既定の値）。
 ///
-/// Vim には、全部見えている段（上下の端で欠けた段を除く。[`Screen::full_rows`]）の行だけを渡す（`H` `L` や
+/// Vim には、全部見えている段（上下の端で欠けた段を除く。[`zz_core::app::screen::Screen::full_rows`]）の行だけを渡す（`H` `L` や
 /// `Ctrl-Y` が欠けた行へカーソルを置くと、[`DocumentView::reveal_cursor`] が見える所へスクロールし直す）。
 /// 余白（`scroll_margin`）は、キーで動いたあとに空ける段の数と同じ。折り返した行は、端の段が見えていれば
 /// 見えている行に数え、行ごとに全部見えている段の数と、一番上の行の頭が隠れているかも渡す（`H` `M` `L` は、
@@ -126,7 +126,7 @@ impl VimSide {
 /// 段ごとの見えている文字（折り返さない長い行を横にスクロールしていれば、見えている所だけ）。段ごとに位置を
 /// 当てて求めるので、キーのたびには求めない（Vim が要るとき: [`zz_core::vim::Vim::needs_visible_text`]）
 pub(super) fn viewport(state: &EditorState, with_text: bool) -> Viewport {
-    let Some(screen) = Screen::of(state) else {
+    let Some(screen) = screen_of(state) else {
         return Viewport::default();
     };
     let map = state.display_map();
@@ -145,7 +145,7 @@ pub(super) fn viewport(state: &EditorState, with_text: bool) -> Viewport {
     Viewport {
         page_lines: lines.as_ref().map_or(1, |lines| lines.lines().count()),
         visible_lines: lines,
-        scroll_margin: super::editor::scroll_margin(screen.rows()),
+        scroll_margin: zz_core::app::screen::scroll_margin(screen.rows()),
         visible_text,
     }
 }

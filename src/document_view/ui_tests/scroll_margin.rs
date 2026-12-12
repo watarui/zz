@@ -17,9 +17,10 @@ use gpui_kit::base::input::{Redo, Undo};
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{Entity, ScrollDelta, TestAppContext, VisualTestContext};
 use zz_core::app::find::BarState;
+use zz_core::app::screen::SCROLL_MARGIN;
 
 use super::super::DocumentView;
-use super::super::editor::{SCROLL_MARGIN, display_row};
+use super::super::editor::display_row;
 use super::super::status_bar::MODE_BADGE_ID;
 use super::find_bar::find_and_replace;
 use super::{act, keys, open, open_untitled, press, primary, summary, without_vim};

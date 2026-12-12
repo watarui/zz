@@ -21,6 +21,7 @@ pub mod preview;
 pub mod recent_commands;
 pub mod recent_files;
 pub mod records;
+pub mod screen;
 pub mod search_everywhere;
 pub mod selection_summary;
 pub mod setup;
