@@ -243,7 +243,8 @@ const fn command_text(command: KeyCommand) -> &'static str {
         KeyCommand::CommandLine(CommandLineKind::SearchBackward) => crate::text!("Search backward"),
         KeyCommand::CommandLine(CommandLineKind::Ex) => crate::text!("Type an Ex command"),
         KeyCommand::ToggleRecording => crate::text!("Record a macro (again to stop recording)"),
-        KeyCommand::ToggleCursor
+        KeyCommand::PlaceAtMatches
+        | KeyCommand::ToggleCursor
         | KeyCommand::PlaceCursorsOnLines
         | KeyCommand::ClearCursors
         | KeyCommand::RestoreCursors
@@ -311,9 +312,12 @@ const fn search_text(command: KeyCommand) -> &'static str {
     }
 }
 
-/// `Q` `gQ` `Ctrl-L` `]C` `[C`（ほかのコマンドには文がない）
+/// `zq` `Q` `gQ` `Ctrl-L` `]C` `[C`（ほかのコマンドには文がない）
 const fn cursors_text(command: KeyCommand) -> &'static str {
     match command {
+        KeyCommand::PlaceAtMatches => crate::text!(
+            "Place a cursor at every match of the search typed next: n N gn (the last search), * # (the word under the cursor)"
+        ),
         KeyCommand::ToggleCursor => crate::text!(
             "Place a cursor at the cursor, or remove the one there (1Q only places, 2Q only removes). A change made at the cursor is made at each placed cursor too"
         ),

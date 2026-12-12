@@ -30,8 +30,8 @@ use super::keymap::{self, Binding, Bound, Lead, Leader, Place, VimKey, place};
 
 pub(crate) mod overview;
 use super::state::{
-    CharCommand, Continuation, Mark, Memory, Mode, Operator, Pending, READ_ONLY_REGISTERS,
-    Register, ReplayStep,
+    CharCommand, Continuation, Mark, MatchesKeyWait, Memory, Mode, Operator, Pending,
+    READ_ONLY_REGISTERS, Register, ReplayStep,
 };
 
 /// 続きのキーを待ち始めてからキーガイドを出すまでの間。すぐ次を打つ人には見えない
@@ -100,8 +100,10 @@ pub enum Waiting {
     G(Place),
     /// `Z`（`ZZ` `ZQ`）
     Close,
-    /// `z`（`zt` `zz` `zb`）
-    Scroll,
+    /// `z`（`zt` `zz` `zb`。Normal では `zq` も）
+    Scroll(Place),
+    /// `zq`（どの一致にカーソルを置くかの検索のキー）
+    PlaceAtMatches,
     /// オペレータ（`d` `c` `y` `>` `<` `gu` `gU` `g~`）のあと
     Operator(Operator),
     /// オペレータ・Visual モードのあとの `i` `a`
@@ -225,7 +227,8 @@ fn sources<'a>(
         }
         Waiting::G(_)
         | Waiting::Close
-        | Waiting::Scroll
+        | Waiting::Scroll(_)
+        | Waiting::PlaceAtMatches
         | Waiting::Operator(_)
         | Waiting::TextObject
         | Waiting::SetMark
@@ -362,7 +365,7 @@ fn waiting(mode: &Mode, pending: &Pending) -> Option<Waiting> {
         Some(Continuation::Lead(Lead::Z)) => Waiting::Close,
         // オペレータのあとの `z`（`dz`）は、次のキーが何でも打ちかけごと捨てるだけなので、キーガイドに出すものがない
         Some(Continuation::Lead(Lead::Scroll)) if operator.is_some() => return None,
-        Some(Continuation::Lead(Lead::Scroll)) => Waiting::Scroll,
+        Some(Continuation::Lead(Lead::Scroll)) => Waiting::Scroll(place),
         Some(Continuation::Lead(Lead::Bracket(direction))) => Waiting::Bracket(direction, place),
         Some(Continuation::Lead(Lead::Leader)) => Waiting::Leader(place),
         Some(Continuation::TextObject(_)) => Waiting::TextObject,
@@ -374,6 +377,9 @@ fn waiting(mode: &Mode, pending: &Pending) -> Option<Waiting> {
             CharCommand::Play => Waiting::Play,
             CharCommand::Replace | CharCommand::Find(_) => return None,
         },
+        Some(Continuation::PlaceAtMatches(MatchesKeyWait::First)) => Waiting::PlaceAtMatches,
+        // `zqg` のあとは `n`（`gN` も）だけなので、出さない
+        Some(Continuation::PlaceAtMatches(MatchesKeyWait::AfterG)) => return None,
         None => Waiting::Operator(operator?),
     })
 }
@@ -452,6 +458,16 @@ pub const RECORD: &[GuideEntry] = &[
     entry("A-Z", crate::text!("Append to a macro")),
 ];
 
+/// `zq` のあと: 一致すべてにカーソルを置く検索のキー
+pub const PLACE_AT_MATCHES: &[GuideEntry] = &[
+    entry("n N", crate::text!("Every match of the last search")),
+    entry(
+        "* #",
+        crate::text!("Every match of the word under the cursor"),
+    ),
+    entry("g", crate::text!("gn: every match of the last search")),
+];
+
 pub const PLAY: &[GuideEntry] = &[
     entry("a-z", crate::text!("Play a macro")),
     entry("@", crate::text!("Play the last macro again")),
@@ -528,9 +544,10 @@ impl Waiting {
             |lead: Lead, place: Place| KeyGuide::listing(after_lead(bindings, lead, place), None);
         match self {
             Self::G(place) => after(Lead::G, place),
-            // `Z` は Normal でだけ待つ。`z` はどこで打っても同じキーを受け付ける
+            // `Z` は Normal でだけ待つ
             Self::Close => after(Lead::Z, Place::Normal),
-            Self::Scroll => after(Lead::Scroll, Place::Normal),
+            Self::Scroll(place) => after(Lead::Scroll, place),
+            Self::PlaceAtMatches => listed(&[PLACE_AT_MATCHES]),
             Self::Bracket(direction, place) => after(Lead::Bracket(direction), place),
             Self::Operator(operator) => KeyGuide::listing(
                 match operator {

@@ -30,6 +30,7 @@ use super::edit_history::UndoDirection;
 use super::editor::TextChange;
 use super::menu_parts;
 use super::notices::Shown;
+use super::placed_cursors::{self, ClickedAt};
 use super::preview::PreviewClip;
 use super::table::{Clip, TableOp};
 use super::{Body, DocumentView, DocumentViewEvent};
@@ -222,6 +223,10 @@ impl DocumentView {
     /// マウスのボタンを押した。本文の 4 回続けてのクリックは、すべてを選ぶ
     /// （エディタコンポーネントは 2 回で語、3 回以上で行を選ぶ。4 回目はエディタコンポーネントが行を選んだあとに選び直す）
     fn mouse_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.toggle_cursor_by_click(event, window, cx) {
+            cx.stop_propagation();
+            return;
+        }
         self.focus.press_mouse();
         // 表表示とプレビューでは、本文はその下に隠れている
         let on_text = matches!(self.body, Body::Text | Body::DiffListing(_))
@@ -235,6 +240,29 @@ impl DocumentView {
             window.defer(cx, move |window, cx| {
                 handle.dispatch_action(&SelectAll, window, cx);
             });
+        }
+    }
+
+    /// Vim の Normal モードの Alt-クリック（macOS は Option-クリック）: 本文の文字の上なら、そこにカーソルを置く。もう
+    /// 置いてあれば外す（Vim の `Q` と同じで、主のカーソルは動かさない。[`Event::CursorToggledAt`]）。行番号・ガターの
+    /// 上では何もしない。どちらもエディタコンポーネントには渡さない（渡すと、上流が自分のカーソルを足す）。
+    /// 受けたら true（捕捉の段で止める）。Insert モードと Vim を使わないときは受けない（上流の Alt-クリックのまま）
+    fn toggle_cursor_by_click(
+        &mut self,
+        event: &MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !matches!(self.body, Body::Text)
+            || self.active_vim_mode() != Some(ModeKind::Normal)
+            || !placed_cursors::toggles_a_cursor(event)
+        {
+            return false;
+        }
+        match placed_cursors::clicked_at(self.editor.read(cx), event.position) {
+            None => false,
+            Some(ClickedAt::Margin) => true,
+            Some(ClickedAt::Text(at)) => self.send_to_vim(Event::CursorToggledAt(at), window, cx),
         }
     }
 

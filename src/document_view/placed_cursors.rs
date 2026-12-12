@@ -1,4 +1,5 @@
-//! 置いたカーソル（Vim の `Q` で置いた、主のカーソルのほかの編集の場所）を本文に重ねて描く。ログもここで書く。
+//! 置いたカーソル（Vim の `Q` で置いた、主のカーソルのほかの編集の場所）を本文に重ねて描く。ログと、Normal モードの
+//! Alt-クリックで押した所の読み取りもここ（受けるのは `focus.rs` の `mouse_down`）。
 //!
 //! 位置は Core が持つ（[`Vim::placed_cursors`]。Shell は状態を持たない）。ここは見えている行にあるものだけを、
 //! Normal モードのブロックカーソルの色を薄めた四角で描く（点滅させない。下の字は透けて見える）。主のカーソルと
@@ -7,11 +8,11 @@
 //! 長い行（[`zz_core::layout::LONG_LINE_BYTES`] より長い行）の上のものは描かない（位置を尋ねる手間が行頭からの長さに比例し、
 //! カーソルの数だけ尋ねると、描くたびに止まる）。
 
-use gpui_kit::base::input::EditorState;
+use gpui_kit::base::input::{EditorState, InputHitArea};
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::{
-    AnyElement, App, Bounds, ContentMask, Entity, IntoElement as _, Styled as _, Window, canvas,
-    fill, size,
+    AnyElement, App, Bounds, ContentMask, Entity, IntoElement as _, MouseButton, MouseDownEvent,
+    Pixels, Point, Styled as _, Window, canvas, fill, size,
 };
 use zz_core::layout::has_long_line;
 use zz_core::text::{TextSource as _, floor_char_boundary, next_char};
@@ -95,6 +96,36 @@ pub(super) fn render(
     )
 }
 
+/// Alt-クリック（macOS は Option-クリック）で押した所
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum ClickedAt {
+    /// 本文の文字の上（押すとカーソルが来るバイト位置）
+    Text(usize),
+    /// エディタコンポーネントの中の、本文の文字でない所（行番号・ガター・行の間の空き）
+    Margin,
+}
+
+/// カーソルを置く・外すクリックか: 左ボタンを、修飾キーは Alt（macOS は Option）だけで押した。Alt と Shift
+/// （Linux は Ctrl と Alt も）は、エディタコンポーネントの矩形の選択なので含めない
+pub(super) fn toggles_a_cursor(event: &MouseDownEvent) -> bool {
+    let modifiers = event.modifiers;
+    event.button == MouseButton::Left
+        && modifiers.alt
+        && !modifiers.shift
+        && !modifiers.control
+        && !modifiers.platform
+        && !modifiers.function
+}
+
+/// `at`（ウインドウの座標）がエディタコンポーネントのどこか（エディタの外・まだ描いていなければ `None`）
+pub(super) fn clicked_at(state: &EditorState, at: Point<Pixels>) -> Option<ClickedAt> {
+    let hit = state.hit_test(at)?;
+    Some(match hit.area {
+        InputHitArea::Text { offset, .. } if !hit.spacer => ClickedAt::Text(offset),
+        _ => ClickedAt::Margin,
+    })
+}
+
 /// 置いたカーソルに起きたことを debug に書く（数と決まった語だけ。位置もテキストも書かない）
 pub(super) fn log_event(event: CursorsEvent) {
     match event {
@@ -102,6 +133,8 @@ pub(super) fn log_event(event: CursorsEvent) {
             let by = match by {
                 PlacedBy::Key => "key",
                 PlacedBy::Lines => "lines",
+                PlacedBy::Matches => "matches",
+                PlacedBy::Click => "click",
             };
             log::debug!("cursors.placed count={count} by={by}");
         }

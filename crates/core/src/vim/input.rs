@@ -27,6 +27,9 @@ pub enum Event<'a> {
     },
     /// OS のクリップボードの今の中身（ウインドウに戻ったとき・エディタでコピーしたときに Shell が読む）
     ClipboardRead(UserText<&'a str>),
+    /// Normal モードの Alt-クリック（macOS は Option-クリック）で、本文のこのバイト位置を押した: そこにカーソルを
+    /// 置く。もう置いてあれば外す（`Q` と同じ。主のカーソルは動かさない）。Normal モードでなければ受けない
+    CursorToggledAt(usize),
     /// Shell の `:norm` がキーを押し終えた（押し始めは [`crate::vim::Vim::normal_keys_started`]）。Insert モードの
     /// `Ctrl-O` で打った `:norm` なら、ここで Insert モードへ戻る
     NormalKeysFinished,

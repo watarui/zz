@@ -129,12 +129,14 @@ impl DocumentView {
             None => pending,
         };
         // 置いたカーソルがあれば、その数をいちばん前に出す
-        let pending = match vim.map(|vim| vim.placed_cursors().len()) {
-            Some(count) if count > 0 => {
-                let cursors = crate::i18n::tf!("{} cursors", count);
-                format!("{cursors} {pending}").trim_end().to_string()
-            }
-            _ => pending,
+        let cursors = match vim.map(|vim| vim.placed_cursors().len()) {
+            Some(0) | None => None,
+            Some(1) => Some(crate::i18n::t("1 cursor").to_string()),
+            Some(count) => Some(crate::i18n::tf!("{} cursors", count)),
+        };
+        let pending = match cursors {
+            Some(cursors) => format!("{cursors} {pending}").trim_end().to_string(),
+            None => pending,
         };
         status_text(pending, self.notices.text())
     }

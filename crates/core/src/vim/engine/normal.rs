@@ -6,12 +6,16 @@
 
 use crate::key::{Key, MAX_COUNT};
 use crate::text::TextSource;
+use crate::vim::effect::Notice;
 use crate::vim::effect::VimEffect;
 use crate::vim::keymap::{self, Bound, KeyCommand, Lead, Motion, Place, VimKey};
-use crate::vim::state::{CharCommand, Continuation, Operator, RegisterName, VisualKind};
+use crate::vim::state::{
+    CharCommand, Continuation, MatchesKeyWait, Operator, RegisterName, VisualKind,
+};
 use crate::vim::{UsePlace, VimUse};
 
 use super::Step;
+use super::placed_cursors::MatchesOf;
 
 /// 表（と `<Leader>`）を引いて当たったもの: 割り当て先と、引いた前置き・キー・場所（使った行を覚えるのに使う）
 #[derive(Debug, Clone, Copy)]
@@ -152,9 +156,48 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         match self.vim.pending.continuation {
             Some(Continuation::Lead(lead)) => self.lead_key(lead, ch),
             Some(Continuation::TextObject(scope)) => self.text_object(scope, ch),
+            Some(Continuation::PlaceAtMatches(wait)) => self.place_at_matches_key(wait, ch),
             Some(Continuation::Char(_)) | None => return false,
         }
         true
+    }
+
+    /// `zq` のあとのキー: 表で引いて、検索のキー（`n` `N` の直前の検索・`*` `#` のカーソルの語・`g` のあとの
+    /// `gn` `gN`）なら、その一致すべてにカーソルを置く。`g` なら続きを待つ。ほかのキーは知らせて何もしない（失敗）
+    fn place_at_matches_key(&mut self, wait: MatchesKeyWait, ch: char) {
+        self.vim.pending.continuation = None;
+        let lead = match wait {
+            MatchesKeyWait::First => None,
+            MatchesKeyWait::AfterG => Some(Lead::G),
+        };
+        let bound = keymap::lookup(
+            self.vim.settings.bindings,
+            lead,
+            VimKey::Char(ch),
+            Place::Normal,
+        );
+        let source = match (wait, bound) {
+            (MatchesKeyWait::First, Some(Bound::Lead(Lead::G))) => {
+                self.vim.pending.continuation =
+                    Some(Continuation::PlaceAtMatches(MatchesKeyWait::AfterG));
+                return;
+            }
+            (MatchesKeyWait::First, Some(Bound::Command(KeyCommand::SearchAgain { .. })))
+            | (MatchesKeyWait::AfterG, Some(Bound::Command(KeyCommand::SelectMatch(_)))) => {
+                MatchesOf::LastSearch
+            }
+            (MatchesKeyWait::First, Some(Bound::Command(KeyCommand::SearchWord(direction)))) => {
+                MatchesOf::Word(direction)
+            }
+            _ => {
+                self.notify(Notice::NotASearchAfterZq);
+                self.vim.failed = true;
+                self.clear_pending();
+                return;
+            }
+        };
+        self.place_cursors_at_matches(source);
+        self.clear_pending();
     }
 
     /// `g` `Z` `z` `]` `[` `<Leader>` のあとのキー: 表で引いて実行する。表にないキーは前置きごと捨てる。
@@ -165,6 +208,8 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         let hit = self.lookup(Some(lead), VimKey::Char(ch));
         self.run_bound(hit);
         match lead {
+            // `zq` は次のキー（どの一致に置くか）を待つ
+            Lead::Scroll if self.vim.pending.continuation.is_some() => {}
             Lead::Z | Lead::Scroll | Lead::Leader => self.clear_pending(),
             Lead::G | Lead::Bracket(_) => {}
         }
@@ -213,7 +258,12 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         let chord = VimKey::Control(ch);
         let after_lead = match self.vim.pending.continuation {
             Some(Continuation::Lead(lead)) => self.lookup(Some(lead), chord),
-            Some(Continuation::TextObject(_) | Continuation::Char(_)) | None => None,
+            Some(
+                Continuation::TextObject(_)
+                | Continuation::Char(_)
+                | Continuation::PlaceAtMatches(_),
+            )
+            | None => None,
         };
         let hit = after_lead.or_else(|| self.lookup(None, chord));
         // ジャンプリストをたどるキーは Normal モードだけのもの。Visual モードとオペレータのあとでは何もせずに失敗する

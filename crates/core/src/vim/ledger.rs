@@ -22,7 +22,9 @@ use super::ex_catalog::ExEntry;
 use super::keymap::{Binding, Lead, Origin, Places, VimKey};
 
 /// 待ちのキーガイドの一覧（テキストオブジェクト・レジスタ・印・マクロ）。台帳はこれも並べる
-pub use super::guide::{JUMP_MARK, PLAY, RECORD, REGISTERS, SET_MARK, TEXT_OBJECTS};
+pub use super::guide::{
+    JUMP_MARK, PLACE_AT_MATCHES, PLAY, RECORD, REGISTERS, SET_MARK, TEXT_OBJECTS,
+};
 
 /// 表に載らないキー 1 つ（文法・引数・Insert など、エンジンのコードが受けるもの）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -390,6 +392,16 @@ pub const UNBOUND_KEYS: &[UnboundKey] = &[
         crate::text!("Start or extend a selection"),
         Origin::Differs(crate::text!(
             "Selects like other apps (Neovim moves by word or screen)"
+        )),
+    ),
+    unbound(
+        &["Alt-click"],
+        NORMAL,
+        crate::text!(
+            "Place a cursor where you click, or remove the one there (Option-click on macOS). The cursor stays where it is"
+        ),
+        Origin::Differs(crate::text!(
+            "Neovim uses Ctrl-click, which is a right click on macOS. zz uses Alt-click as VS Code does"
         )),
     ),
     unbound(

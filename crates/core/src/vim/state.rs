@@ -812,6 +812,17 @@ pub enum Continuation {
     TextObject(Scope),
     /// `r` `f` などのあとで、次の 1 文字を待つ
     Char(CharCommand),
+    /// `zq` のあとで、どの一致にカーソルを置くかの検索のキー（`n` `N` `*` `#` `gn`）を待つ
+    PlaceAtMatches(MatchesKeyWait),
+}
+
+/// `zq` のあとの待ち（[`Continuation::PlaceAtMatches`]）が、どこまで打ったか
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum MatchesKeyWait {
+    /// `zq` だけ
+    First,
+    /// `zqg`（`gn` の `n` を待つ）
+    AfterG,
 }
 
 /// 入力途中のキー（`2d3` `dg` `di` `"a2` など）
@@ -863,6 +874,8 @@ impl Pending {
             Some(Continuation::Char(CharCommand::Record)) => result.push('q'),
             Some(Continuation::Char(CharCommand::Play)) => result.push('@'),
             Some(Continuation::Char(CharCommand::Register)) => result.push('"'),
+            Some(Continuation::PlaceAtMatches(MatchesKeyWait::First)) => result.push_str("zq"),
+            Some(Continuation::PlaceAtMatches(MatchesKeyWait::AfterG)) => result.push_str("zqg"),
             None => {}
         }
         result

@@ -229,6 +229,10 @@ pub enum PlacedBy {
     Key,
     /// Visual の `Q`（選んだ行ごと）
     Lines,
+    /// `zq` と検索のキー（一致ごと）
+    Matches,
+    /// Normal モードの Alt-クリック（macOS は Option-クリック）
+    Click,
 }
 
 /// 置かなかった・戻さなかったわけ

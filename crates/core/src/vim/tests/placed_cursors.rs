@@ -363,3 +363,236 @@ proptest! {
         prop_assert_eq!(vim.text.as_str(), lines.join("\n"));
     }
 }
+
+/// `zq` と検索のキーは、一致すべての頭に置く。主のカーソルは動かさない（主のカーソルの所の一致にも置く）。
+/// 置く所は Neovim 0.13.0 の `zq*` `zqn` `zqgn` と同じ（Neovim は `zqn` で主のカーソルを動かすが、zz は動かさない）
+#[test]
+fn zq_places_a_cursor_at_every_match() {
+    let text = "|foo bar foo\nbaz foo foox";
+    let words: &[Position] = &[(1, 0), (1, 8), (2, 4)];
+    let all: &[Position] = &[(1, 0), (1, 8), (2, 4), (2, 8)];
+    // `gg` は列を保つ（Neovim の既定の `nostartofline`）ので、主のカーソルは 1 行目の 2 つ目の foo
+    let found = "foo bar |foo\nbaz foo foox";
+    check(&[
+        (text, "zq*", text, words),
+        (text, "zq#", text, words),
+        (text, "/foo<CR>ggzqn", found, all),
+        (text, "/foo<CR>ggzqN", found, all),
+        (text, "/foo<CR>ggzqgn", found, all),
+        (text, "/foo<CR>ggzqgN", found, all),
+        // カーソルの上か後ろの語（`*` と同じ）
+        (
+            "foo |bar foo bar",
+            "zq*",
+            "foo |bar foo bar",
+            &[(1, 4), (1, 12)],
+        ),
+        // もう置いてある所はそのまま、ほかに置き足す
+        (
+            "|foo bar foo",
+            "wQbzq*",
+            "|foo bar foo",
+            &[(1, 0), (1, 4), (1, 8)],
+        ),
+        // 行末の改行に当たる一致は、その行の最後の文字に置く
+        ("|ab\ncd", "/\\n<CR>zqn", "a|b\ncd", &[(1, 1), (2, 1)]),
+    ]);
+}
+
+/// `zq*` `zq#` は `*` `#` と同じく、カーソルの語を直前の検索にして強調を出す（そのあと `n` が効く）。`zqn` は
+/// `:noh` で消した強調をまた出す（`n` と同じ）
+#[test]
+fn zq_star_sets_the_last_search_and_its_highlight() {
+    let mut vim = Harness::new("|foo bar foo");
+    vim.keys("zq*");
+    let search = vim.vim.memory.last_search.clone().unwrap();
+    assert_eq!(search.pattern, r"(?-u:\b)foo(?-u:\b)");
+    assert_eq!(search.direction, crate::pattern::Direction::Forward);
+    assert!(vim.vim.search_highlight().is_some());
+    vim.keys("n");
+    assert_eq!(vim.marked(), "foo bar |foo");
+
+    let mut vim = Harness::new("|foo bar foo");
+    vim.keys("zq#");
+    let search = vim.vim.memory.last_search.clone().unwrap();
+    assert_eq!(search.direction, crate::pattern::Direction::Backward);
+
+    let mut vim = Harness::new("|foo bar foo");
+    vim.keys("/bar<CR>:noh<CR>");
+    assert!(vim.vim.search_highlight().is_none());
+    vim.keys("zqn");
+    assert!(vim.vim.search_highlight().is_some());
+    assert_eq!(placed(&vim), [(1, 4)]);
+}
+
+/// `zq*` のあとの変更は、すべての語で繰り返す
+#[test]
+fn a_change_after_zq_star_is_made_at_every_match() {
+    check(&[
+        (
+            "|foo bar foo\nbaz foo foox",
+            "zq*ciwnew<Esc>",
+            "ne|w bar new\nbaz new foox",
+            &[(1, 2), (1, 10), (2, 6)],
+        ),
+        ("|ab ab ab", "zq*x", "|b b b", &[(1, 0), (1, 2), (1, 4)]),
+    ]);
+}
+
+/// 検索がない・一致がない・カーソルの後ろに語がないときは、知らせて置かない
+#[test]
+fn zq_without_a_match_places_nothing() {
+    for (text, keys, message) in [
+        ("|foo bar", "zqn", "E35: No previous regular expression"),
+        ("|foo bar", "zqgn", "E35: No previous regular expression"),
+        ("|   ", "zq*", "E348: No string under cursor"),
+    ] {
+        let mut vim = Harness::new(text);
+        vim.keys(keys);
+        assert_eq!(vim.messages, [message], "{keys:?}");
+        assert_eq!(vim.vim.placed_cursors(), [], "{keys:?}");
+        assert!(vim.vim.pending.is_idle(), "{keys:?}");
+    }
+    let mut vim = Harness::new("|foo bar");
+    vim.keys("/bar<CR>");
+    vim.keys(":s/bar/baz/<CR>");
+    vim.messages.clear();
+    vim.keys("zqn");
+    assert_eq!(vim.messages, ["E486: Pattern not found: bar"]);
+    assert_eq!(vim.vim.placed_cursors(), []);
+}
+
+/// `zq` のあとの検索でないキー（`zqw` `zqj`）は、知らせて何もしない。次のキーはふつうに効く
+#[test]
+fn zq_with_another_key_tells_and_does_nothing() {
+    let refused = "zq places cursors at search matches: type n, N, gn, * or # after it";
+    for keys in ["zqw", "zqj", "zq3", "zqgg", "zqgw"] {
+        let mut vim = Harness::new("|foo bar foo");
+        vim.keys(keys);
+        assert_eq!(vim.messages, [refused], "{keys:?}");
+        assert_eq!(vim.marked(), "|foo bar foo", "{keys:?}");
+        assert_eq!(vim.vim.placed_cursors(), [], "{keys:?}");
+        assert!(vim.vim.pending.is_idle(), "{keys:?}");
+    }
+    let mut vim = Harness::new("|foo bar foo");
+    vim.keys("zqww");
+    assert_eq!(vim.marked(), "foo |bar foo");
+    // Esc は打ちかけをやめるだけ
+    let mut vim = Harness::new("|foo bar foo");
+    vim.keys("zq<Esc>*");
+    assert_eq!(vim.messages, Vec::<String>::new());
+    assert_eq!(vim.marked(), "foo bar |foo");
+    assert_eq!(vim.vim.placed_cursors(), []);
+}
+
+/// Visual モードの `zq` はない（`z` のあとの `q` は Normal だけ）
+#[test]
+fn visual_zq_does_nothing() {
+    let mut vim = Harness::new("|foo bar foo");
+    vim.keys("vzq*");
+    assert_eq!(vim.vim.placed_cursors(), []);
+}
+
+/// 打ちかけのキーとして `zq` `zqg` を出す
+#[test]
+fn zq_shows_as_pending_keys() {
+    let mut vim = Harness::new("|foo");
+    vim.keys("zq");
+    assert_eq!(vim.vim.pending_keys(), "zq");
+    vim.keys("g");
+    assert_eq!(vim.vim.pending_keys(), "zqg");
+}
+
+/// 置くと 10,000 個を超えるなら、1 つも置かずに知らせる
+#[test]
+fn zq_places_nothing_past_the_limit() {
+    let text = format!("|{}", "a ".repeat(crate::vim::PlacedCursors::MAX + 1));
+    let mut vim = Harness::new(&text);
+    vim.keys("zq*");
+    assert_eq!(
+        vim.messages,
+        ["That would be more than 10000 cursors, so none were placed"]
+    );
+    assert_eq!(vim.vim.placed_cursors(), []);
+    // ちょうど上限なら置く
+    let text = format!("|{}", "a ".repeat(crate::vim::PlacedCursors::MAX));
+    let mut vim = Harness::new(&text);
+    vim.keys("zq*");
+    assert_eq!(
+        vim.vim.placed_cursors().len(),
+        crate::vim::PlacedCursors::MAX
+    );
+}
+
+/// マクロの記録中・再生中は置かず、知らせる（`*` の検索も変えない）
+#[test]
+fn zq_is_refused_while_a_macro_runs() {
+    let mut vim = Harness::new("|foo bar foo");
+    vim.keys("qazq*q");
+    assert_eq!(
+        vim.messages,
+        ["Cursors are not placed while a macro is recorded or played"]
+    );
+    assert_eq!(vim.vim.placed_cursors(), []);
+    assert!(vim.vim.memory.last_search.is_none());
+}
+
+/// Normal モードの Alt-クリック（Shell が押したバイト位置を渡す）は、その所に置き、もう置いてあれば外す。主のカーソルは
+/// 動かさない。行末（改行の上）を押したら、行の最後の文字に置く。打ちかけのキーはやめる
+#[test]
+fn a_click_toggles_a_cursor_where_it_is_pressed() {
+    use crate::vim::{Event, Reaction};
+    let mut vim = Harness::new(LINES);
+    assert!(matches!(
+        vim.handle(Event::CursorToggledAt(5)),
+        Reaction::Handled(_)
+    ));
+    assert_eq!(placed(&vim), [(2, 1)]);
+    assert_eq!(vim.marked(), LINES);
+    vim.handle(Event::CursorToggledAt(3));
+    assert_eq!(placed(&vim), [(1, 2), (2, 1)]);
+    vim.handle(Event::CursorToggledAt(5));
+    assert_eq!(placed(&vim), [(1, 2)]);
+    // 打ちかけの `d` はやめる（次の `w` はただの移動）
+    vim.keys("d");
+    vim.handle(Event::CursorToggledAt(9));
+    vim.keys("l");
+    assert_eq!(vim.marked(), "ab|c\ndef\nghi\njkl");
+    assert_eq!(placed(&vim), [(1, 2), (3, 1)]);
+    assert!(vim.vim.pending.is_idle());
+}
+
+/// Normal モードでなければ、Alt-クリックは受けない（Insert モードはエディタコンポーネントに任せる）。マクロの記録中は
+/// 断って知らせる
+#[test]
+fn a_click_outside_normal_mode_is_not_taken() {
+    use crate::vim::{Event, Reaction};
+    for keys in ["i", "v", "V"] {
+        let mut vim = Harness::new(LINES);
+        vim.keys(keys);
+        assert_eq!(
+            vim.handle(Event::CursorToggledAt(5)),
+            Reaction::PassThrough,
+            "{keys:?}"
+        );
+        assert_eq!(vim.vim.placed_cursors(), [], "{keys:?}");
+    }
+    let mut vim = Harness::new(LINES);
+    vim.keys("qa");
+    vim.handle(Event::CursorToggledAt(5));
+    assert_eq!(
+        vim.messages,
+        ["Cursors are not placed while a macro is recorded or played"]
+    );
+    assert_eq!(vim.vim.placed_cursors(), []);
+}
+
+/// Alt-クリックで置いたカーソルでも、主のカーソルの変更を繰り返す
+#[test]
+fn a_change_is_repeated_at_a_clicked_cursor() {
+    use crate::vim::Event;
+    let mut vim = Harness::new(LINES);
+    vim.handle(Event::CursorToggledAt(5));
+    vim.keys("x");
+    assert_eq!(vim.marked(), "a|c\ndf\nghi\njkl");
+}

@@ -359,6 +359,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 self.vim.normal_keys_finished();
                 true
             }
+            Event::CursorToggledAt(at) => self.toggle_cursor_by_click(at),
         }
     }
 

@@ -155,7 +155,7 @@ pub enum Lead {
     G,
     /// `Z`（`ZZ` `ZQ`）
     Z,
-    /// `z`（`zt` `zz` `zb`）
+    /// `z`（`zt` `zz` `zb` `zq`）
     Scroll,
     /// `]`（Forward）`[`（Backward）
     Bracket(Direction),
@@ -374,6 +374,8 @@ pub enum KeyCommand {
     CommandLine(CommandLineKind),
     /// マクロの記録を止める。記録中でなければ、記録先のレジスタを待つ（`q`）
     ToggleRecording,
+    /// 次に打つ検索のキー（`n` `N` `*` `#` `gn`）の一致すべてにカーソルを置く（`zq`。主のカーソルは動かさない）
+    PlaceAtMatches,
     /// 主のカーソルの所にカーソルを置く。もう置いてあれば外す（`Q`。`1Q` は置くだけ、`2Q` は外すだけ）
     ToggleCursor,
     /// 選択のかかる各行に、主のカーソルの列でカーソルを置いて Normal モードへ（Visual の `Q`）
@@ -876,6 +878,12 @@ pub const VIM: &[Binding] = &[
     scroll_to('t', ScreenPosition::Top),
     scroll_to('z', ScreenPosition::Center),
     scroll_to('b', ScreenPosition::Bottom),
+    // 検索の一致すべてにカーソルを置く（Normal だけ。続けて打つ検索のキーを待つ）
+    command('q', NORMAL, KeyCommand::PlaceAtMatches)
+        .after(Lead::Scroll)
+        .differs(crate::text!(
+            "Neovim takes any motion after zq (zqw places a cursor at every word) and also has Visual zq. zz takes only the searches n, N, gn, * and #, which place a cursor at every match, and the cursor stays where it is; Visual Q places one on each line"
+        )),
     // `]` `[` のあと
     motion('c', Motion::DiffChange(Direction::Forward))
         .after(Lead::Bracket(Direction::Forward))

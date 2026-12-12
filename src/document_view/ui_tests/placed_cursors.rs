@@ -5,10 +5,11 @@
 //! 置いたカーソルの位置は Core が持つ（`Vim::placed_cursors`）。ここでは、Shell が編集を漏れなく知らせていることを
 //! 確かめる（知らせが漏れると、置いたカーソルがずれたまま変更を繰り返し、違う所を書き換える）。
 
-use gpui_kit::{Entity, TestAppContext, VisualTestContext};
+use gpui_kit::base::input::InputHitArea;
+use gpui_kit::{Entity, Modifiers, Pixels, Point, TestAppContext, VisualTestContext, point, px};
 use zz_core::vim::ModeKind;
 
-use super::{DocumentView, mode, open, open_in, text};
+use super::{DocumentView, mode, open, open_in, text, text_cursor, without_vim};
 use crate::actions::SelectNextOccurrence;
 use crate::host::memory::MemoryHost;
 use crate::test_support::{act, clipboard_key, input, keys, press, render, set_clipboard};
@@ -144,6 +145,115 @@ fn the_status_bar_shows_the_count(cx: &mut TestAppContext) {
     assert_eq!(status(&view, cx), "3 cursors");
     keys(cx, "<c-l>");
     assert_eq!(status(&view, cx), "");
+    // 1 つなら単数の形
+    keys(cx, "Q");
+    assert_eq!(status(&view, cx), "1 cursor");
+}
+
+/// Alt キー（macOS は Option キー）
+fn alt() -> Modifiers {
+    Modifiers {
+        alt: true,
+        ..Modifiers::none()
+    }
+}
+
+/// 押すと本文の `offset` にカーソルが来る所（その文字の左の端。ウインドウの座標。描いてから読む）。Alt-クリックで置く所は、
+/// Alt なしのクリックで主のカーソルが来る所と同じ（文字の右の半分を押すと、上流の当たりの判定で次の文字になる）
+fn point_of(
+    view: &Entity<DocumentView>,
+    cx: &mut VisualTestContext,
+    offset: usize,
+) -> Point<Pixels> {
+    render(cx);
+    view.read_with(cx, |view, cx| {
+        view.editor
+            .read(cx)
+            .range_to_bounds(&(offset..offset))
+            .expect("the offset is laid out")
+            .center()
+    })
+}
+
+/// 1 行目の行番号の上（ウインドウの座標。本文の左端から左へ探す）
+fn line_number_point(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> Point<Pixels> {
+    render(cx);
+    view.read_with(cx, |view, cx| {
+        let state = view.editor.read(cx);
+        let y = state
+            .row_bounds(0)
+            .expect("the first row is laid out")
+            .center()
+            .y;
+        let left = state.input_bounds().left();
+        let x = (1..400_u16)
+            .map(|dx| left - px(f32::from(dx)))
+            .find(|&x| {
+                state
+                    .hit_test(point(x, y))
+                    .is_some_and(|hit| matches!(hit.area, InputHitArea::Gutter { .. }))
+            })
+            .expect("the line numbers are laid out");
+        point(x, y)
+    })
+}
+
+/// `at` を、修飾キー `modifiers` を付けて押して離す
+fn click(cx: &mut VisualTestContext, at: Point<Pixels>, modifiers: Modifiers) {
+    cx.simulate_click(at, modifiers);
+    cx.run_until_parked();
+}
+
+/// Normal モードの Alt-クリック（macOS は Option-クリック）は、押した文字にカーソルを置き、同じ所でもう一度押すと
+/// 外す。主のカーソルもモードも動かない。置いたカーソルでも、主のカーソルの変更を繰り返す
+#[gpui_kit::test]
+fn alt_click_places_and_removes_a_cursor(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "abc\ndef\nghi\n", |_| {});
+    let e = point_of(&view, cx, 5);
+    click(cx, e, alt());
+    assert_eq!(placed(&view, cx), [5]);
+    assert_eq!(text_cursor(&view, cx), 0);
+    assert_eq!(mode(&view, cx), ModeKind::Normal);
+    let h = point_of(&view, cx, 9);
+    click(cx, h, alt());
+    assert_eq!(placed(&view, cx), [5, 9]);
+    click(cx, e, alt());
+    assert_eq!(placed(&view, cx), [9]);
+    assert_eq!(text_cursor(&view, cx), 0);
+    keys(cx, "x");
+    assert_eq!(text(&view, cx), "bc\ndef\ngi\n");
+    // Alt のない Normal モードのクリックは、今のとおり主のカーソルを動かす
+    let f = point_of(&view, cx, 5);
+    click(cx, f, Modifiers::none());
+    assert_eq!(text_cursor(&view, cx), 5);
+}
+
+/// 行番号の上の Alt-クリックは何もしない（置かず、主のカーソルも動かさない）
+#[gpui_kit::test]
+fn alt_click_on_the_line_numbers_does_nothing(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "abc\ndef\n", |_| {});
+    keys(cx, "jl");
+    let numbers = line_number_point(&view, cx);
+    click(cx, numbers, alt());
+    assert_eq!(placed(&view, cx), Vec::<usize>::new());
+    assert_eq!(text_cursor(&view, cx), 5);
+    assert_eq!(mode(&view, cx), ModeKind::Normal);
+}
+
+/// Insert モードと Vim を使わないときは、Alt-クリックを受けない（エディタコンポーネントの Alt-クリックのまま）
+#[gpui_kit::test]
+fn alt_click_outside_normal_mode_is_left_to_the_editor(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "abc\ndef\n", |_| {});
+    keys(cx, "i");
+    let e = point_of(&view, cx, 5);
+    click(cx, e, alt());
+    assert_eq!(placed(&view, cx), Vec::<usize>::new());
+    assert_eq!(mode(&view, cx), ModeKind::Insert);
+
+    let (view, cx) = open(cx, "b.txt", "abc\ndef\n", without_vim);
+    let e = point_of(&view, cx, 5);
+    click(cx, e, alt());
+    assert_eq!(placed(&view, cx), Vec::<usize>::new());
 }
 
 /// 「次の同じ語を選ぶ」を始めたら、置いたカーソルは消す（`gQ` で戻せる）

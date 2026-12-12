@@ -67,6 +67,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     (", ", "、"),
     (", then ", " → "),
     ("1 character", "1 文字"),
+    ("1 cursor", "カーソル 1"),
     (
         ": opens like the command palette and lists matching Ex commands as you type",
         ": はコマンドパレットのように開き、打つたびに合う Ex コマンドを並べる",
@@ -857,6 +858,11 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Esc で閉じる。ほかのキーを打つと、閉じてそのキーがそのまま効く",
     ),
     ("Esc: close", "Esc: 閉じる"),
+    ("Every match of the last search", "直前の検索の一致すべて"),
+    (
+        "Every match of the word under the cursor",
+        "カーソルの語の一致すべて",
+    ),
     ("Ex commands", "Ex コマンド"),
     ("Ex commands in the table", "表の Ex コマンド"),
     (
@@ -1491,6 +1497,14 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Neovim はコマンドごとに置く位置が違う（`yw` `dw` `cw` `p` `>>`）ので、オペレータ・貼り付け・Insert のそれぞれに処理が要る",
     ),
     (
+        "Neovim takes any motion after zq (zqw places a cursor at every word) and also has Visual zq. zz takes only the searches n, N, gn, * and #, which place a cursor at every match, and the cursor stays where it is; Visual Q places one on each line",
+        "Neovim は zq のあとにどのモーションも受け（zqw はすべての語に置く）、Visual の zq もある。zz が受けるのは一致すべてに置く検索の n・N・gn・*・# だけで、カーソルは動かない。行ごとに置くのは Visual の Q",
+    ),
+    (
+        "Neovim uses Ctrl-click, which is a right click on macOS. zz uses Alt-click as VS Code does",
+        "Neovim は Ctrl-クリックで、macOS では右クリックになる。zz は VS Code と同じく Alt-クリック",
+    ),
+    (
         "Neovim's :goto goes to a byte of the buffer. zz reads it only in the table view, as a cell",
         "Neovim の :goto はバッファの何バイト目かへ移る。zz は表表示でだけ、セルとして読む",
     ),
@@ -1749,6 +1763,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Permissions: {}  {}", "アクセス権: {}  {}"),
     ("Pin", "ピン留め"),
     (
+        "Place a cursor at every match of the search typed next: n N gn (the last search), * # (the word under the cursor)",
+        "続けて打つ検索の一致すべてにカーソルを置く: n N gn（直前の検索）、* #（カーソルの語）",
+    ),
+    (
         "Place a cursor at the cursor, or remove the one there (1Q only places, 2Q only removes). A change made at the cursor is made at each placed cursor too",
         "カーソルの所にカーソルを置く。置いてあれば外す（1Q は置くだけ、2Q は外すだけ）。カーソルでした変更は、置いたカーソルのそれぞれでも起きる",
     ),
@@ -1757,8 +1775,16 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "選んだ各行の、カーソルの列にカーソルを置く",
     ),
     (
+        "Place a cursor where you click, or remove the one there (Option-click on macOS). The cursor stays where it is",
+        "クリックした所にカーソルを置く。もう置いてあれば外す（macOS は Option-クリック）。主のカーソルは動かない",
+    ),
+    (
         "Place again the cursors removed last, and go back to where the cursor was then",
         "最後に消したカーソルを置き直し、そのときのカーソルの所へ戻る",
+    ),
+    (
+        "Place cursors at every match (after zq)",
+        "一致すべてにカーソルを置く（zq のあと）",
     ),
     ("Plain Text", "プレーンテキスト"),
     ("Play a macro", "マクロを再生する"),
@@ -3082,6 +3108,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "gc is the commented lines around the cursor (gcgc uncomments them; nothing if the line is not a comment)",
         "gc はカーソルのまわりのコメントの行（gcgc はそのコメントを外す。コメントの行でなければ空）",
     ),
+    (
+        "gn: every match of the last search",
+        "gn: 直前の検索の一致すべて",
+    ),
     ("keep", "今のまま"),
     ("lines off: {}", "合わない行: {}"),
     ("macOS", "macOS"),
@@ -3092,6 +3122,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("recently used", "最近使用"),
     ("rejected", "入れない"),
     ("same", "同じ"),
+    (
+        "zq places cursors at search matches: type n, N, gn, * or # after it",
+        "zq は検索の一致にカーソルを置きます。続けて n・N・gn・*・# を打ってください",
+    ),
     (
         "zz always turns Tab into spaces and moves by the indent width. They need new settings (`:set ts`, `:set sw` and the settings file cover the widths)",
         "zz は Tab をいつも空白にし、字下げの幅だけ動く。新しい設定の項目が要る（幅は `:set ts` `:set sw` と設定ファイルで変えられる）",

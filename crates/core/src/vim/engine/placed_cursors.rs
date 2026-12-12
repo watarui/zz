@@ -1,8 +1,8 @@
 //! 置いたカーソル（[`crate::vim::placed_cursors`]）のキーと、主のカーソルの変更をそれぞれで繰り返す cascade。
 //!
-//! - **キー**: `Q`（置く・外す。`1Q` `2Q`）・Visual の `Q`（選んだ各行に）・`Ctrl-L`（消して前の組に）・`gQ`（前の組を
-//!   戻す）・`]C` `[C`（主のカーソルを移す）。置く・戻すは、マクロの記録中・再生中・`:normal` の中では断る
-//!   （Neovim と同じ）
+//! - **キー**: `Q`（置く・外す。`1Q` `2Q`）・Visual の `Q`（選んだ各行に）・`zq` と検索のキー（一致すべてに）・
+//!   `Ctrl-L`（消して前の組に）・`gQ`（前の組を戻す）・`]C` `[C`（主のカーソルを移す）と、Normal モードの
+//!   Alt-クリック（押した所に置く・外す）。置く・戻すは、マクロの記録中・再生中・`:normal` の中では断る（Neovim と同じ）
 //! - **追従**: 打ったキーの依頼のうち、Vim が頼んだ置き換え（[`VimEffect::Replace`]）の分は、キーを処理し終えたときに
 //!   ここで追う（[`Step::follow_requested_edits`]）。ほかの編集はエディタが知らせる（[`crate::vim::Vim::text_edited`]）
 //! - **cascade**: 主のカーソルで `.` で繰り返せる変更を終えたら（Normal の変更・Insert や置換モードを抜けた・Visual の
@@ -20,10 +20,19 @@ use crate::vim::placed_cursors::{
     CursorsEvent, Force, LastPlaced, PlacedBy, PlacedCursors, Refusal, Toggled, narrowed, pushed,
     shifted,
 };
-use crate::vim::state::{Mode, Pending};
+use crate::vim::state::{Continuation, Highlight, MatchesKeyWait, Mode, Pending, SmartCase};
 
 use super::Step;
 use super::repeat::{Replay, cursor_after, replacements, retype};
+
+/// `zq` で置く一致のパターンの出どころ
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum MatchesOf {
+    /// 直前の検索（`zqn` `zqN` `zqgn`）
+    LastSearch,
+    /// カーソルの語（`zq*` `zq#`。`*` `#` と同じく、直前の検索にする）
+    Word(Direction),
+}
 
 /// 外側の入口（打ったキーなど。中の再生でない）で受ける前: 前の出来事を消し、打ちかけのない Normal モードで受けた
 /// キーなら、次の変更を始めるときの主のカーソルとして覚える（そこに置いたカーソルは、主のカーソルと一緒に動いた
@@ -78,15 +87,40 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             Some(2) => Some(Force::Remove),
             _ => None,
         };
+        let at = self.cursor();
+        self.toggle_cursor_at(at, force, PlacedBy::Key);
+    }
+
+    /// `zq`: どの一致に置くかの検索のキー（`n` `N` `*` `#` `gn`）を待つ（打ちかけを残す）
+    pub(super) fn wait_for_matches_key(&mut self) {
+        self.vim.pending.continuation = Some(Continuation::PlaceAtMatches(MatchesKeyWait::First));
+    }
+
+    /// Normal モードの Alt-クリック: 押した所（Normal モードで置ける位置に丸める）に置く。もう置いてあれば外す。
+    /// 主のカーソルは動かさず、打ちかけのキーと 2 文字で跳ぶ途中はやめる。Normal モードでない（Insert モードの
+    /// `Ctrl-O` のコマンドの途中も）なら受けない（false）
+    pub(super) fn toggle_cursor_by_click(&mut self, at: usize) -> bool {
+        if !matches!(self.vim.mode, Mode::Normal) || self.vim.one_command.is_some() {
+            return false;
+        }
+        self.clear_pending();
+        self.vim.label_jump = None;
+        let at = self.normal_position(at);
+        self.toggle_cursor_at(at, None, PlacedBy::Click);
+        true
+    }
+
+    /// `at` に置く。もう置いてあれば外す（`force` があれば、置くだけ・外すだけ）。マクロの記録中・再生中・
+    /// `:normal` の中なら断る
+    fn toggle_cursor_at(&mut self, at: usize, force: Option<Force>, by: PlacedBy) {
         if self.refuses_cursors() {
             return;
         }
-        let at = self.cursor();
         let placed = &mut self.vim.memory.placed;
         let event = match placed.toggle(at, force) {
             Toggled::Placed => CursorsEvent::Placed {
                 count: placed.len(),
-                by: PlacedBy::Key,
+                by,
             },
             Toggled::Removed => CursorsEvent::Removed {
                 count: placed.len(),
@@ -129,6 +163,55 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         };
         self.vim.cursors_event = Some(event);
         self.exit_visual();
+    }
+
+    /// `zq` のあとの検索のキー: その一致すべての頭にカーソルを置く（もう置いてある所はそのまま。主のカーソルの所の
+    /// 一致にも）。主のカーソルは動かさない。`*` `#` は `*` と同じく、カーソルの語を直前の検索にする（強調も出す）。
+    /// `n` `N` `gn` は直前の検索のパターンで、`:noh` で消した強調もまた出す（`n` と同じ）。マクロの記録中・再生中・
+    /// `:normal` の中なら断る。検索がない・一致がない・上限を超えるなら、知らせて置かない
+    pub(super) fn place_cursors_at_matches(&mut self, source: MatchesOf) {
+        if self.refuses_cursors() {
+            return;
+        }
+        let (pattern, smart_case) = match source {
+            MatchesOf::LastSearch => {
+                let Some(search) = self.vim.memory.last_search.as_mut() else {
+                    self.notify(Notice::NoPreviousPattern);
+                    self.vim.failed = true;
+                    return;
+                };
+                search.highlight = Highlight::Shown;
+                (search.pattern.clone(), search.smart_case)
+            }
+            MatchesOf::Word(direction) => {
+                let Some((pattern, _)) = self.search_for_word(direction, true) else {
+                    self.vim.failed = true;
+                    return;
+                };
+                (pattern, SmartCase::Ignored)
+            }
+        };
+        // 正しくないパターンは、探す用意で知らせた
+        let Some(positions) = self.match_positions(&pattern, smart_case, PlacedCursors::MAX) else {
+            self.vim.failed = true;
+            return;
+        };
+        if positions.is_empty() {
+            self.notify(Notice::PatternNotFound(pattern.as_str().into()));
+            self.vim.failed = true;
+            return;
+        }
+        let placed = &mut self.vim.memory.placed;
+        let event = if placed.place_all(positions).is_ok() {
+            CursorsEvent::Placed {
+                count: placed.len(),
+                by: PlacedBy::Matches,
+            }
+        } else {
+            self.notify(Notice::TooManyCursors);
+            CursorsEvent::Refused(Refusal::Limit)
+        };
+        self.vim.cursors_event = Some(event);
     }
 
     /// `Ctrl-L`: 置いたカーソルを消し、消した組と主のカーソルの位置を前の組として覚える（`gQ` で戻す）。検索の強調も

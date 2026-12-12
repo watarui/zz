@@ -401,7 +401,7 @@ impl Doc {
             ],
             &rows,
         );
-        let lists: [(&'static str, &[GuideEntry]); 6] = [
+        let lists: [(&'static str, &[GuideEntry]); 7] = [
             (
                 crate::text!("Text objects (after i or a)"),
                 ledger::TEXT_OBJECTS,
@@ -414,6 +414,10 @@ impl Doc {
             ),
             (crate::text!("Record a macro (after q)"), ledger::RECORD),
             (crate::text!("Play a macro (after @)"), ledger::PLAY),
+            (
+                crate::text!("Place cursors at every match (after zq)"),
+                ledger::PLACE_AT_MATCHES,
+            ),
         ];
         for (title, hints) in lists {
             self.heading(3, title);

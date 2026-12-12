@@ -112,8 +112,9 @@ const CASES: &[Case] = &[
         )
     },
     case("Z", Waiting::Close),
-    case("z", Waiting::Scroll),
-    case("vz", Waiting::Scroll),
+    case("z", Waiting::Scroll(Place::Normal)),
+    case("vz", Waiting::Scroll(Place::Visual)),
+    case("zq", Waiting::PlaceAtMatches),
     operator("d", Operator::Delete),
     operator("2d", Operator::Delete),
     operator("d2", Operator::Delete),
