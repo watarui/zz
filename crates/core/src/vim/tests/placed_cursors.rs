@@ -269,6 +269,38 @@ fn one_undo_takes_back_the_change_at_every_cursor() {
     assert_eq!(vim.text.as_str(), "abc\ndef\nghi\njkl");
 }
 
+/// 隣り合う字に置いたカーソル: 前のカーソルで入れた文字列は、次のカーソルの字の前に入るので、次のカーソルは元の
+/// 字の上に残る（入った文字列の頭に残ると、そこで繰り返す変更が 1 文字ずれる）
+#[test]
+fn cursors_on_adjacent_characters_stay_on_their_characters() {
+    check(&[
+        ("|abc", "QlQla-<Esc>", "a-b-c|-", &[(1, 1), (1, 3)]),
+        ("|abc", "QlQli-<Esc>", "-a-b|-c", &[(1, 0), (1, 2)]),
+    ]);
+}
+
+/// 元に戻したあと、置いたカーソルは変更の前と同じ字の上に戻る（戻した文字列が置いたカーソルの位置ちょうどに
+/// 入っても）
+#[test]
+fn undo_puts_the_cursors_back_on_their_characters() {
+    check(&[
+        ("|abc", "lQhxu", "|abc", &[(1, 1)]),
+        ("|abc", "Qllxu", "ab|c", &[(1, 0)]),
+        ("|abc", "QlQlxu", "ab|c", &[(1, 0), (1, 1)]),
+    ]);
+}
+
+/// 変更のあとで置いたり外したりしたら、元に戻しても段の前の組には戻さない（置いたカーソルは戻した編集に追従する
+/// だけ。あとから置いたカーソルを消さない）
+#[test]
+fn undo_keeps_cursors_placed_after_the_change() {
+    check(&[
+        ("|abcd", "Qlllxhu", "abc|d", &[(1, 0)]),
+        // `x` のあと（`bcd`、置いたカーソルは `b`）に `c` へも置く。戻すと、置いたカーソルは `a` と `c` の上
+        ("|abcde", "QllllxhQu", "abcd|e", &[(1, 0), (1, 2)]),
+    ]);
+}
+
 /// `:s` と、置いたカーソルの外での編集（マクロの再生）は主のカーソルの所だけを変え、置いたカーソルは追従する
 #[test]
 fn substitute_and_macros_change_only_at_the_main_cursor() {

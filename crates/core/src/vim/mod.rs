@@ -167,6 +167,8 @@ pub struct Vim {
     rewind_jumps: usize,
     /// 直前の [`Vim::handle`] で、置いたカーソルに起きたこと（[`Vim::cursors_event`]）
     cursors_event: Option<CursorsEvent>,
+    /// 直前の [`Vim::handle`] を始めたときの置いたカーソル（[`Vim::placed_cursors_before_key`]）
+    placed_before_key: PlacedCursors,
     /// 打ち始めのカーソル（[`ChangeOrigin`]）。そのコマンドの最初の編集の前に、エディタへ伝えたら捨てる
     /// （[`VimEffect::CursorBeforeChange`]）
     change_origin: Option<ChangeOrigin>,
@@ -200,6 +202,7 @@ impl Vim {
             rewind_column: text::DisplayColumn::At(0),
             rewind_jumps: 0,
             cursors_event: None,
+            placed_before_key: PlacedCursors::default(),
             change_origin: None,
         }
     }
@@ -397,6 +400,22 @@ impl Vim {
     #[must_use]
     pub fn placed_cursors(&self) -> &[usize] {
         self.memory.placed.as_slice()
+    }
+
+    /// 直前のキー（[`Vim::handle`]）を始めたときの置いたカーソル。エディタは、キーの依頼を当てる前に、元に戻す段の
+    /// 変える前の組として預ける（[`crate::text::history::EditHistory::set_placed_before`]。cascade で変わる前の組）
+    #[must_use]
+    pub fn placed_cursors_before_key(&self) -> &[usize] {
+        self.placed_before_key.as_slice()
+    }
+
+    /// 元に戻した・やり直したあと、置いたカーソルを段が覚えていた組にする
+    /// （[`crate::text::history::Replay::restored_placed`]。Neovim は、消した所にあった置いたカーソルも元の字の上へ
+    /// 戻す）。エディタは、パッチを当てて置いたカーソルを追従させたあとに呼ぶ
+    pub fn restore_placed_cursors(&mut self, positions: &[usize]) {
+        if let Ok(placed) = PlacedCursors::new(positions.iter().copied()) {
+            self.memory.placed = placed;
+        }
     }
 
     /// 置いたカーソルか前の組（`gQ` で戻すもの）を持っていて、Vim の外の編集を知らせてほしいか
@@ -632,6 +651,7 @@ impl Vim {
         event: Event<'_>,
         view: &View<'_, T>,
     ) -> Reaction {
+        self.placed_before_key.clone_from(&self.memory.placed);
         engine::handle(self, event, view)
     }
 }

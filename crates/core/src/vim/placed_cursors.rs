@@ -28,6 +28,21 @@ pub fn shifted(position: usize, replaced: &Range<usize>, inserted: usize) -> usi
     }
 }
 
+/// 字の上にある、これから変更を繰り返す置いたカーソルの、`replaced` を長さ `inserted` の文字列に置き換えたあとの
+/// 位置。ちょうどその位置に入れた文字列はカーソルの字の前に入るので、カーソルは字と一緒に後ろへずれる（隣の字に
+/// 置いたカーソルで `a` を繰り返すと、次のカーソルの位置ちょうどに入る）。ほかは [`shifted`] と同じ。
+///
+/// 元に戻すで入れ直した字には使わない（消した字の上にあったカーソルが、入れ直した字から外れる。元に戻すは、段が
+/// 覚えていた組に戻す: [`crate::vim::Vim::restore_placed_cursors`]）
+#[must_use]
+pub fn pushed(position: usize, replaced: &Range<usize>, inserted: usize) -> usize {
+    if replaced.is_empty() && position == replaced.start {
+        position + inserted
+    } else {
+        shifted(position, replaced, inserted)
+    }
+}
+
 /// `replaced` にあった `old` を `new` に置き換えた編集を、前後の同じ所を除いた、本当に変わった所（範囲と、入れる
 /// 文字列の長さ）に狭める。行ごと置き換える編集（`J`・`:s`・字下げ）でも、変わらない字の上の置いたカーソルは動かない
 #[must_use]

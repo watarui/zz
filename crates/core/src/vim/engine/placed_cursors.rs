@@ -17,7 +17,8 @@ use crate::vim::Vim;
 use crate::vim::effect::{Notice, VimEffect};
 use crate::vim::input::Event;
 use crate::vim::placed_cursors::{
-    CursorsEvent, Force, LastPlaced, PlacedBy, PlacedCursors, Refusal, Toggled, narrowed, shifted,
+    CursorsEvent, Force, LastPlaced, PlacedBy, PlacedCursors, Refusal, Toggled, narrowed, pushed,
+    shifted,
 };
 use crate::vim::state::{Mode, Pending};
 
@@ -264,7 +265,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 let (effects, failed) = retype(self.vim, &mut replay, change.clone(), at);
                 for (range, inserted) in replay.take_edits() {
                     for position in targets[next + 1..].iter_mut().chain(done.iter_mut()) {
-                        *position = shifted(*position, &range, inserted);
+                        *position = pushed(*position, &range, inserted);
                     }
                     main = shifted(main, &range, inserted);
                     if let Some(last) = &mut last_placed {

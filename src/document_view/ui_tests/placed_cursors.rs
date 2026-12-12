@@ -102,6 +102,24 @@ fn a_normal_change_is_repeated_and_undo_keeps_the_cursors(cx: &mut TestAppContex
     assert_eq!(under(&view, cx), ['o', 'a']);
 }
 
+/// 隣り合う字に置いたカーソルでも、変更はそれぞれの字の後ろで繰り返す。消して 1 か所に重なったカーソルも、元に
+/// 戻せば元の字の上に戻る（元に戻すの段が覚えた組。エディタが当てた元に戻すでも同じ）
+#[gpui_kit::test]
+fn cursors_on_adjacent_characters_and_undo(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "abc\n", |_| {});
+    keys(cx, "QlQla-<esc>");
+    assert_eq!(text(&view, cx), "a-b-c-\n");
+    assert_eq!(under(&view, cx), ['-', '-']);
+    keys(cx, "u");
+    assert_eq!(text(&view, cx), "abc\n");
+    assert_eq!(under(&view, cx), ['a', 'b']);
+    keys(cx, "x");
+    assert_eq!(text(&view, cx), "\n");
+    keys(cx, "u");
+    assert_eq!(text(&view, cx), "abc\n");
+    assert_eq!(under(&view, cx), ['a', 'b']);
+}
+
 /// `Ctrl-L` で消し、`gQ` で戻す。`:e!` で読み直したら、置いたカーソルも前の組も消える
 #[gpui_kit::test]
 fn ctrl_l_and_gq_and_reloading(cx: &mut TestAppContext) {

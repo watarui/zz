@@ -486,9 +486,13 @@ impl DocumentView {
         self.catch_up_history(cx);
         let mode = self.active_vim_mode();
         let recorder = &mut self.history;
-        recorder
-            .groups
-            .before_effects(&mut recorder.history, mode, edits, cut);
+        recorder.groups.before_effects(
+            &mut recorder.history,
+            mode,
+            edits,
+            cut,
+            self.vim.machine.placed_cursors_before_key(),
+        );
     }
 
     /// Vim に渡したキーの依頼を当てたあとに、段のまとまりを閉じる（[`UndoGroups::after_effects`]）。まとまりの中の
@@ -502,9 +506,13 @@ impl DocumentView {
         self.catch_up_history(cx);
         let mode = self.active_vim_mode();
         let recorder = &mut self.history;
-        recorder
-            .groups
-            .after_effects(&mut recorder.history, mode, edits, cut);
+        recorder.groups.after_effects(
+            &mut recorder.history,
+            mode,
+            edits,
+            cut,
+            self.vim.machine.placed_cursors(),
+        );
     }
 
     /// Vim が伝えた変える前のカーソル（[`zz_core::vim::VimEffect::CursorBeforeChange`]。打ち始めのカーソルなど）を、
@@ -627,8 +635,12 @@ impl DocumentView {
                 replace_in(state, range, text, window, cx);
             }
         });
+        let placed = self.vim.machine.placed_cursors().to_vec();
         for patch in replay.patches() {
             follow_edit(&mut self.vim.machine, patch);
+        }
+        if let Some(restored) = replay.restored_placed(&placed) {
+            self.vim.machine.restore_placed_cursors(restored);
         }
         let actual = self.editor.read(cx).text().clone();
         let as_expected = self.history.applied(&expected, actual);

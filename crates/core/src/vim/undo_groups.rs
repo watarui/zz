@@ -36,13 +36,16 @@ pub struct UndoGroups {
 impl UndoGroups {
     /// キー 1 つの依頼を当てる前に呼ぶ。`mode` は依頼を返したあとの Vim のモード（Vim を使っていなければ `None`）、
     /// `edits` は依頼にテキストを変えるものがあるか、`cut` は Vim が知らせた段を切る所。打つモードに入ったなら、
-    /// 抜けるまでのまとまりを開く。テキストを変えるなら、依頼の全部のまとまりを開く
+    /// 抜けるまでのまとまりを開く。テキストを変えるなら、依頼の全部のまとまりを開く。開いたまとまりの段がまだ
+    /// 始まっていなければ、`placed`（キーを始めたときの置いたカーソル。[`crate::vim::Vim::placed_cursors_before_key`]）
+    /// を変える前の組として預ける
     pub fn before_effects(
         &mut self,
         history: &mut EditHistory,
         mode: Option<ModeKind>,
         edits: bool,
         cut: Option<StepCut>,
+        placed: &[usize],
     ) {
         if cut == Some(StepCut::Before) {
             self.cut(history);
@@ -54,17 +57,21 @@ impl UndoGroups {
         if edits {
             history.begin_group();
         }
+        history.set_placed_before(placed);
     }
 
     /// キー 1 つの依頼を当てたあとに呼ぶ（引数は [`Self::before_effects`] と同じ。`mode` は当てたあとのもの）。
-    /// 依頼のまとまりを閉じ、打つモードを抜けていたら、打つモードのまとまりも閉じる
+    /// 依頼のまとまりを閉じ、打つモードを抜けていたら、打つモードのまとまりも閉じる。閉じる前に、`placed`（依頼を
+    /// 当て終えたときの置いたカーソル）を、まとまりの段の変えた後の組にする
     pub fn after_effects(
         &mut self,
         history: &mut EditHistory,
         mode: Option<ModeKind>,
         edits: bool,
         cut: Option<StepCut>,
+        placed: &[usize],
     ) {
+        history.set_placed_after(placed);
         if edits {
             history.end_group();
         }
@@ -117,18 +124,18 @@ mod tests {
         let mut history = EditHistory::new();
         let mut text = String::from("abc\n");
         // `cw` の消す分と、打った文字と、抜ける Esc
-        groups.before_effects(&mut history, Some(ModeKind::Insert), true, None);
+        groups.before_effects(&mut history, Some(ModeKind::Insert), true, None, &[]);
         type_in(&mut text, &mut history, 0, "x");
-        groups.after_effects(&mut history, Some(ModeKind::Insert), true, None);
+        groups.after_effects(&mut history, Some(ModeKind::Insert), true, None, &[]);
         type_in(&mut text, &mut history, 1, " y");
-        groups.before_effects(&mut history, Some(ModeKind::Normal), false, None);
-        groups.after_effects(&mut history, Some(ModeKind::Normal), false, None);
+        groups.before_effects(&mut history, Some(ModeKind::Normal), false, None, &[]);
+        groups.after_effects(&mut history, Some(ModeKind::Normal), false, None, &[]);
         assert_eq!(history.undo_steps(), 1);
         // Normal モードのキー 1 つ（2 か所を変えても 1 段）
-        groups.before_effects(&mut history, Some(ModeKind::Normal), true, None);
+        groups.before_effects(&mut history, Some(ModeKind::Normal), true, None, &[]);
         type_in(&mut text, &mut history, 0, "a");
         type_in(&mut text, &mut history, 5, "b");
-        groups.after_effects(&mut history, Some(ModeKind::Normal), true, None);
+        groups.after_effects(&mut history, Some(ModeKind::Normal), true, None, &[]);
         assert_eq!(history.undo_steps(), 2);
         assert!(!history.is_open());
     }
@@ -139,24 +146,25 @@ mod tests {
         let mut groups = UndoGroups::default();
         let mut history = EditHistory::new();
         let mut text = String::from("abc\n");
-        groups.before_effects(&mut history, Some(ModeKind::Insert), false, None);
-        groups.after_effects(&mut history, Some(ModeKind::Insert), false, None);
+        groups.before_effects(&mut history, Some(ModeKind::Insert), false, None, &[]);
+        groups.after_effects(&mut history, Some(ModeKind::Insert), false, None, &[]);
         type_in(&mut text, &mut history, 0, "x");
         // `Ctrl-O` で Normal モードのコマンドを待つ
-        groups.before_effects(&mut history, Some(ModeKind::Normal), false, None);
-        groups.after_effects(&mut history, Some(ModeKind::Normal), false, None);
+        groups.before_effects(&mut history, Some(ModeKind::Normal), false, None, &[]);
+        groups.after_effects(&mut history, Some(ModeKind::Normal), false, None, &[]);
         // `Ctrl-O` の `x`。編集して Insert モードへ戻る
-        groups.before_effects(&mut history, Some(ModeKind::Insert), true, None);
+        groups.before_effects(&mut history, Some(ModeKind::Insert), true, None, &[]);
         type_in(&mut text, &mut history, 1, "y");
         groups.after_effects(
             &mut history,
             Some(ModeKind::Insert),
             true,
             Some(StepCut::After),
+            &[],
         );
         type_in(&mut text, &mut history, 2, "z");
-        groups.before_effects(&mut history, Some(ModeKind::Normal), false, None);
-        groups.after_effects(&mut history, Some(ModeKind::Normal), false, None);
+        groups.before_effects(&mut history, Some(ModeKind::Normal), false, None, &[]);
+        groups.after_effects(&mut history, Some(ModeKind::Normal), false, None, &[]);
         assert_eq!(history.undo_steps(), 3);
         assert!(!history.is_open());
     }
@@ -167,14 +175,15 @@ mod tests {
         let mut groups = UndoGroups::default();
         let mut history = EditHistory::new();
         let mut text = String::from("abc\n");
-        groups.before_effects(&mut history, Some(ModeKind::Insert), false, None);
-        groups.after_effects(&mut history, Some(ModeKind::Insert), false, None);
+        groups.before_effects(&mut history, Some(ModeKind::Insert), false, None, &[]);
+        groups.after_effects(&mut history, Some(ModeKind::Insert), false, None, &[]);
         type_in(&mut text, &mut history, 0, "x");
         groups.before_effects(
             &mut history,
             Some(ModeKind::Insert),
             true,
             Some(StepCut::Before),
+            &[],
         );
         type_in(&mut text, &mut history, 1, "y");
         groups.after_effects(
@@ -182,10 +191,11 @@ mod tests {
             Some(ModeKind::Insert),
             true,
             Some(StepCut::Before),
+            &[],
         );
         type_in(&mut text, &mut history, 2, "z");
-        groups.before_effects(&mut history, Some(ModeKind::Normal), false, None);
-        groups.after_effects(&mut history, Some(ModeKind::Normal), false, None);
+        groups.before_effects(&mut history, Some(ModeKind::Normal), false, None, &[]);
+        groups.after_effects(&mut history, Some(ModeKind::Normal), false, None, &[]);
         assert_eq!(history.undo_steps(), 2);
         assert!(!history.is_open());
     }
@@ -196,8 +206,8 @@ mod tests {
         let mut groups = UndoGroups::default();
         let mut history = EditHistory::new();
         let mut text = String::from("abc\n");
-        groups.before_effects(&mut history, Some(ModeKind::Insert), false, None);
-        groups.after_effects(&mut history, Some(ModeKind::Insert), false, None);
+        groups.before_effects(&mut history, Some(ModeKind::Insert), false, None, &[]);
+        groups.after_effects(&mut history, Some(ModeKind::Insert), false, None, &[]);
         type_in(&mut text, &mut history, 0, "x");
         assert!(groups.cut(&mut history));
         type_in(&mut text, &mut history, 1, "y");

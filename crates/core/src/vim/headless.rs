@@ -474,12 +474,22 @@ impl HeadlessEditor {
             let edits = effects.iter().any(VimEffect::edits_text);
             let mode = Some(self.mode());
             let cut = self.vim.step_cut();
-            self.groups
-                .before_effects(&mut self.history, mode, edits, cut);
+            self.groups.before_effects(
+                &mut self.history,
+                mode,
+                edits,
+                cut,
+                self.vim.placed_cursors_before_key(),
+            );
             self.apply(effects, &mut requests, &mut uses);
             let mode = Some(self.mode());
-            self.groups
-                .after_effects(&mut self.history, mode, edits, cut);
+            self.groups.after_effects(
+                &mut self.history,
+                mode,
+                edits,
+                cut,
+                self.vim.placed_cursors(),
+            );
         }
         Handled {
             reaction,
@@ -537,6 +547,7 @@ impl HeadlessEditor {
         };
         let mut tracker =
             replay.cursor_tracker(&self.text, self.selection.start, self.vim.empty_last_line());
+        let placed = self.vim.placed_cursors().to_vec();
         for patch in replay.patches() {
             if patch.check(&self.text).is_err() {
                 self.history.clear();
@@ -552,6 +563,9 @@ impl HeadlessEditor {
                 self.vim
                     .text_edited(&patch.old_range(), &old, patch.new_text());
             }
+        }
+        if let Some(restored) = replay.restored_placed(&placed) {
+            self.vim.restore_placed_cursors(restored);
         }
         let at = self
             .vim

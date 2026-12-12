@@ -16,6 +16,9 @@
 //!   （明示の区切りの中なら、区切りに預けたカーソル: [`EditHistory::set_cursor_before`]。Vim がコマンドを打ち始めた
 //!   所）。元に戻したあとは、そこへ戻す。やり直したあとにカーソルを置く所は、それと当てるパッチから
 //!   [`CursorTracker`] が決める（どちらも Neovim と同じきまり）
+//! - **前後の置いたカーソル**: Vim の置いたカーソル（主のカーソルのほかの編集の場所）を、段の
+//!   前と後で 1 組ずつ覚える（[`EditHistory::set_placed_before`]・[`EditHistory::set_placed_after`]）。元に戻す・
+//!   やり直すで、置いたカーソルが段の後・前のままなら、反対側の組に戻す（[`Replay::restored_placed`]）
 //!
 //! 1 回の編集は、カーソルの数だけのパッチ（当てた順）。複数のカーソルの編集は、後ろの位置から当てる
 //! （前の位置は後ろの編集でずれない）。
@@ -23,6 +26,7 @@
 use std::collections::VecDeque;
 use std::fmt;
 use std::ops::Range;
+use std::sync::Arc;
 
 use super::{
     COMPARE_BLOCK, TextSource, common_prefix, common_suffix, floor_char_boundary, same_head,
@@ -615,9 +619,27 @@ pub struct Replay {
     direction: Direction,
     patches: Vec<TextPatch>,
     cursor: CursorBefore,
+    /// 段が覚えていた置いたカーソル
+    placed: Option<PlacedSwap>,
+}
+
+/// 元に戻す・やり直すで入れ替える置いたカーソルの組: 当てる前に `expected` なら、当てたあとは `restored` にする
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct PlacedSwap {
+    expected: Arc<[usize]>,
+    restored: Arc<[usize]>,
 }
 
 impl Replay {
+    /// 当てたあとの置いたカーソル。`current`（当てる前の置いたカーソル）が、段が覚えていた当てる前の側の組と同じ
+    /// ときだけ、反対側の組を返す（元に戻すなら段の前の組、やり直すなら後の組）。違えば `None`: 段のあとで
+    /// 置いたり外したりしたので、置いたカーソルは当てた編集に追従させるだけにする
+    #[must_use]
+    pub fn restored_placed(&self, current: &[usize]) -> Option<&[usize]> {
+        let swap = self.placed.as_ref()?;
+        (*swap.expected == *current).then_some(&*swap.restored)
+    }
+
     /// 当てるパッチ（当てる順）
     #[must_use]
     pub fn patches(&self) -> &[TextPatch] {
@@ -877,10 +899,26 @@ struct Step {
     bytes: usize,
     /// 変える前のカーソル（この段を始めた編集のもの）
     cursor: CursorBefore,
+    /// 前後の置いたカーソル（段を始める前に預けたときだけ。[`EditHistory::set_placed_before`]）
+    placed: Option<PlacedAround>,
+}
+
+/// 段の前後の置いたカーソル（Vim の、主のカーソルのほかの編集の場所）。どちらも、そのときのテキストのバイト位置の
+/// 昇順。元に戻したらテキストは段の前に戻るので、前の組の位置はそのまま使える（やり直したときの後の組も同じ）
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct PlacedAround {
+    before: Arc<[usize]>,
+    after: Arc<[usize]>,
 }
 
 impl Step {
-    fn new(edit: Vec<TextPatch>, before: Revision, after: Revision, cursor: CursorBefore) -> Self {
+    fn new(
+        edit: Vec<TextPatch>,
+        before: Revision,
+        after: Revision,
+        cursor: CursorBefore,
+        placed: Option<Arc<[usize]>>,
+    ) -> Self {
         Self {
             last_edit: edit.len(),
             bytes: edit.iter().map(TextPatch::bytes).sum(),
@@ -888,6 +926,10 @@ impl Step {
             before,
             after,
             cursor,
+            placed: placed.map(|before| PlacedAround {
+                after: before.clone(),
+                before,
+            }),
         }
     }
 
@@ -909,6 +951,8 @@ pub struct EditHistory {
     issued: u64,
     /// 次の編集をどこに足すか
     tail: Tail,
+    /// 明示の区切りの、まだ始まっていない段に預けた、変える前の置いたカーソル（[`Self::set_placed_before`]）
+    placed_before: Option<Arc<[usize]>>,
     /// 段が持つ文字列のバイト数の合計（元に戻せる段とやり直せる段）
     bytes: usize,
     /// バイト数の上限
@@ -947,6 +991,7 @@ impl EditHistory {
             revision: Revision::default(),
             issued: 0,
             tail: Tail::Sealed,
+            placed_before: None,
             bytes: 0,
             limit,
         }
@@ -1001,11 +1046,14 @@ impl EditHistory {
                 started,
                 opened_at,
             },
-            Tail::Sealed | Tail::Run(_) => Tail::Group {
-                depth: 1,
-                started: false,
-                opened_at: None,
-            },
+            Tail::Sealed | Tail::Run(_) => {
+                self.placed_before = None;
+                Tail::Group {
+                    depth: 1,
+                    started: false,
+                    opened_at: None,
+                }
+            }
         };
     }
 
@@ -1021,7 +1069,10 @@ impl EditHistory {
                 started,
                 opened_at,
             },
-            Tail::Group { .. } => Tail::Sealed,
+            Tail::Group { .. } => {
+                self.placed_before = None;
+                Tail::Sealed
+            }
             other => other,
         };
     }
@@ -1052,6 +1103,32 @@ impl EditHistory {
         } = &mut self.tail
         {
             *opened_at = Some(cursor);
+        }
+    }
+
+    /// 明示の区切りが開いていて、区切りの段がまだ始まっていなければ、次に始める段の変える前の置いたカーソルを
+    /// `placed`（今のテキストのバイト位置の昇順）にする（Vim がコマンドを打ち始めたときの組）。ほかのときと、
+    /// 置いたカーソルがないときは何もしない
+    pub fn set_placed_before(&mut self, placed: &[usize]) {
+        if matches!(self.tail, Tail::Group { started: false, .. }) && !placed.is_empty() {
+            self.placed_before = Some(Arc::from(placed));
+        }
+    }
+
+    /// 明示の区切りの段を始めていて、その段が変える前の置いたカーソルを覚えていれば、変えた後の置いたカーソルを
+    /// `placed`（今のテキストのバイト位置の昇順）にする（Vim が、キーの依頼を当て終えたときの組）。ほかのときは
+    /// 何もしない
+    pub fn set_placed_after(&mut self, placed: &[usize]) {
+        if let (
+            Tail::Group { started: true, .. },
+            Some(Step {
+                placed: Some(around),
+                ..
+            }),
+        ) = (self.tail, self.undo.back_mut())
+            && *around.after != *placed
+        {
+            around.after = Arc::from(placed);
         }
     }
 
@@ -1103,6 +1180,11 @@ impl EditHistory {
             } => opened_at,
             _ => cursor,
         };
+        let placed = if matches!(self.tail, Tail::Group { started: false, .. }) {
+            self.placed_before.take()
+        } else {
+            None
+        };
         for step in self.redo.drain(..) {
             self.bytes -= step.bytes;
         }
@@ -1132,7 +1214,9 @@ impl EditHistory {
                 step.after = after;
                 step.bytes += added;
             }
-            _ => self.undo.push_back(Step::new(edit, before, after, cursor)),
+            _ => self
+                .undo
+                .push_back(Step::new(edit, before, after, cursor, placed)),
         }
         self.revision = after;
         self.bytes += added;
@@ -1175,15 +1259,21 @@ impl EditHistory {
     /// （Neovim の `:norm` やマクロ・Insert モードの `Ctrl-O` の中の `u` と同じ）
     pub fn undo(&mut self) -> Option<Replay> {
         self.tail = self.restarted();
+        self.placed_before = None;
         let step = self.undo.pop_back()?;
         self.revision = step.before;
         let patches = step.patches.iter().rev().map(TextPatch::inverse).collect();
         let cursor = step.cursor;
+        let placed = step.placed.clone().map(|around| PlacedSwap {
+            expected: around.after,
+            restored: around.before,
+        });
         self.redo.push(step);
         Some(Replay {
             direction: Direction::Undo,
             patches,
             cursor,
+            placed,
         })
     }
 
@@ -1191,21 +1281,28 @@ impl EditHistory {
     /// 明示の区切りが開いていれば、[`Self::undo`] と同じく開いたまま、あとの編集を新しい段にする
     pub fn redo(&mut self) -> Option<Replay> {
         self.tail = self.restarted();
+        self.placed_before = None;
         let step = self.redo.pop()?;
         self.revision = step.after;
         let patches = step.patches.clone();
         let cursor = step.cursor;
+        let placed = step.placed.clone().map(|around| PlacedSwap {
+            expected: around.before,
+            restored: around.after,
+        });
         self.undo.push_back(step);
         Some(Replay {
             direction: Direction::Redo,
             patches,
             cursor,
+            placed,
         })
     }
 
     /// 履歴を捨てる（テキストを履歴の外で置き換えたとき）。今のテキストには新しい版を振る。
     /// 開いている区切りは開いたまま
     pub fn clear(&mut self) {
+        self.placed_before = None;
         self.undo.clear();
         self.redo.clear();
         self.bytes = 0;

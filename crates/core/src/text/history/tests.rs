@@ -1312,3 +1312,36 @@ proptest! {
         prop_assert_eq!(applied, expected);
     }
 }
+
+/// 区切りの段を始める前に預けた置いたカーソルは段が覚え、元に戻すなら段の後の組のときだけ前の組を、やり直すなら
+/// 前の組のときだけ後の組を返す（段のあとで置いたり外したりしていたら返さない）
+#[test]
+fn a_group_step_remembers_the_placed_cursors_around_it() {
+    let mut typist = Typist::new("abc");
+    typist.history.begin_group();
+    typist.history.set_placed_before(&[0, 1]);
+    typist.replace(2..3, "");
+    typist.replace(0..1, "");
+    typist.history.set_placed_after(&[0]);
+    typist.history.end_group();
+    let undo = typist.history.undo().unwrap();
+    assert_eq!(undo.restored_placed(&[0]), Some(&[0, 1][..]));
+    assert_eq!(undo.restored_placed(&[0, 1]), None);
+    let redo = typist.history.redo().unwrap();
+    assert_eq!(redo.restored_placed(&[0, 1]), Some(&[0][..]));
+    assert_eq!(redo.restored_placed(&[]), None);
+}
+
+/// 置いたカーソルを預けるのは、区切りの段がまだ始まっていない間だけ。預けなかった段と、区切りの外の段は覚えない
+#[test]
+fn placed_cursors_are_kept_only_by_a_group_step_not_yet_started() {
+    let mut typist = Typist::new("abc");
+    typist.history.set_placed_before(&[1]);
+    typist.replace(0..1, "");
+    typist.history.begin_group();
+    typist.replace(0..1, "");
+    typist.history.set_placed_before(&[0]);
+    typist.history.end_group();
+    assert_eq!(typist.history.undo().unwrap().restored_placed(&[0]), None);
+    assert_eq!(typist.history.undo().unwrap().restored_placed(&[1]), None);
+}
