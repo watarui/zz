@@ -735,6 +735,20 @@ fn norm_runs_keys_on_each_line(cx: &mut TestAppContext) {
     assert_eq!(text(&view, cx), "c;\nc;\n");
 }
 
+/// Insert モードの `Ctrl-O` で打った `:norm` は、キーを押し終えたら Insert モードへ戻る（Neovim と同じ）
+#[gpui_kit::test]
+fn norm_typed_after_ctrl_o_comes_back_to_insert_mode(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "abc\n", text_view);
+    keys(cx, "li");
+    crate::test_support::press(cx, "ctrl-o");
+    keys(cx, ":norm x<enter>");
+    assert_eq!(mode(&view, cx), ModeKind::Insert);
+    keys(cx, "y");
+    crate::test_support::press(cx, "escape");
+    assert_eq!(text(&view, cx), "ayc\n");
+    assert_eq!(mode(&view, cx), ModeKind::Normal);
+}
+
 /// 範囲のない `:norm` は、今のカーソルのままキーを押す（行頭へ動かない。`$` で決めた上下に動く列も保つ）。範囲が
 /// あれば（`:.norm` `:1norm` `:%norm`、Visual モードから開いた `:norm`、`:g/…/norm`）、各行の行頭から押す。
 /// `@:` で繰り返しても同じ。期待値は Neovim で確かめた

@@ -468,15 +468,15 @@ impl Vim {
         self.macro_depth > 0 || self.retyping
     }
 
-    /// Shell の `:norm` がキーを押し始めた（押し終えたら [`Vim::normal_keys_finished`]。マクロの中の `:norm` で
+    /// Shell の `:norm` がキーを押し始めた（押し終えたら [`Event::NormalKeysFinished`]。マクロの中の `:norm` で
     /// 入れ子になる）。押している間のキーは、記録中のマクロに入れない（Neovim と同じ。記録に残るのは、打った
     /// `:norm …` の確定だけ）。`:norm` の中の `q` で記録を始める・止めるのは、打ったときと同じ
     pub fn normal_keys_started(&mut self) {
         self.pressing_normal += 1;
     }
 
-    /// Shell の `:norm` がキーを押し終えた（[`Vim::normal_keys_started`]）
-    pub fn normal_keys_finished(&mut self) {
+    /// Shell の `:norm` がキーを押し終えた（[`Event::NormalKeysFinished`]）
+    fn normal_keys_finished(&mut self) {
         self.pressing_normal = self.pressing_normal.saturating_sub(1);
     }
 

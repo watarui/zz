@@ -116,6 +116,10 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         let Some(one) = self.vim.one_command else {
             return;
         };
+        // `:norm` のキーを Shell が押している間は待つ（押し終えたら [`Event::NormalKeysFinished`]）
+        if self.vim.pressing_normal() {
+            return;
+        }
         let done = match (&self.vim.mode, event) {
             // Vim を入れ直した・コマンドが自分で Insert・置換モードに入った（`o` `cw` `R`）: 戻らない
             (_, Event::Activated) | (Mode::Insert(_) | Mode::Replace(_), _) => {
@@ -124,7 +128,10 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             }
             (
                 Mode::Normal,
-                Event::Key(_) | Event::CommandLineSubmitted(_) | Event::CommandLineCancelled,
+                Event::Key(_)
+                | Event::CommandLineSubmitted(_)
+                | Event::CommandLineCancelled
+                | Event::NormalKeysFinished,
             ) => self.vim.pending.is_idle(),
             // Visual モード・コマンドラインの間と、マウスで選んだときは待つ
             _ => false,
@@ -132,8 +139,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         if !done {
             return;
         }
-        self.vim.one_command = None;
-        // `:normal` のキーは Shell が Normal モードの Vim に送るので、戻らない
+        // `:normal` のキーは Shell が Normal モードの Vim に送るので、押し終えるまで待つ
         if self
             .out
             .iter()
@@ -141,6 +147,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         {
             return;
         }
+        self.vim.one_command = None;
         // 貼るキー（`p` `P` `gp` `gP`）か。オペレータのあとの `ip` `ap` と、`rp` `fp` の `p` は貼るキーでない
         let put_key = match event {
             Event::Key(input) if pending.operator.is_none() => matches!(

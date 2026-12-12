@@ -27,6 +27,9 @@ pub enum Event<'a> {
     },
     /// OS のクリップボードの今の中身（ウインドウに戻ったとき・エディタでコピーしたときに Shell が読む）
     ClipboardRead(UserText<&'a str>),
+    /// Shell の `:norm` がキーを押し終えた（押し始めは [`crate::vim::Vim::normal_keys_started`]）。Insert モードの
+    /// `Ctrl-O` で打った `:norm` なら、ここで Insert モードへ戻る
+    NormalKeysFinished,
 }
 
 /// 画面に見えている範囲

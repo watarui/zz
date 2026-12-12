@@ -372,7 +372,8 @@ impl DocumentView {
         if let Some(kept) = global_jumps {
             self.vim.machine.restore_jumps(kept);
         }
-        self.vim.machine.normal_keys_finished();
+        // `Ctrl-O` で打った `:norm` なら、ここで Insert モードへ戻る
+        self.send_to_vim(Event::NormalKeysFinished, window, cx);
         self.vim.uncounted -= 1;
         self.commit_history_step(cx);
     }

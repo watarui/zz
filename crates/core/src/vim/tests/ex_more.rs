@@ -379,7 +379,7 @@ fn keys_pressed_by_normal_stay_out_of_the_macro_being_recorded() {
         vim.vim.normal_keys_started();
         assert!(vim.vim.pressing_normal());
         vim.keys(keys);
-        vim.vim.normal_keys_finished();
+        vim.handle(crate::vim::Event::NormalKeysFinished);
         assert!(!vim.vim.pressing_normal());
     };
     let mut vim = Harness::new("|a\nb\nc");
