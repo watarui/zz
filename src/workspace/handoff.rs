@@ -5,6 +5,8 @@
 //! （`on_open_urls`。[`super::arguments`]）と同じく、`main` が受け口のスレッドからチャネルに送り、ここが画面の
 //! スレッドで受ける。画面を出さないテストは、受け口を開かずにチャネルへ直に送る。
 //!
+//! - 受けたら、開く前に渡し役へ `ok` を返す（[`Arrival::accept`]。開くのに時間がかかっても、渡し役が `ok` を待つ
+//!   時間を使わない）。返せなければ開かない。受けるウインドウがなくて捨てた頼みには `ok` を返さない
 //! - 開き方は起動の引数と同じ（[`Workspace::open_arguments`]: 開く・開いていれば選ぶ・位置・開けない知らせ）。
 //!   起動のときにあった無題のタブを閉じるかは起動のときに決め終えているので、ここでは閉じない
 //! - 待ちは Core の [`Waits`]。開き終えたら、各ファイルを引数と同じに読み解いてタブの ID にし（開く前に尋ねて
@@ -42,7 +44,8 @@ impl Workspace {
     ) {
         cx.spawn_in(window, async move |this, cx| {
             while let Ok(arrival) = arrivals.recv().await {
-                // ウインドウがもうなければ、頼みは捨てる（`wait` の渡し役には切れたと見える）
+                // ウインドウがもうなければ、頼みは受けずに捨てる（`ok` を返さないので、渡し役は返事がないとして
+                // 1 で終わる）
                 let taken = this.update_in(cx, |this, window, cx| {
                     this.take_handoff(arrival, window, cx);
                 });
@@ -54,9 +57,12 @@ impl Workspace {
         .detach();
     }
 
-    /// 頼み 1 つを開いて、ウインドウを前に出す。`wait` の頼みなら待ちを始める
+    /// 頼み 1 つを受けて（渡し役に `ok` を返して）開き、ウインドウを前に出す。`wait` の頼みなら待ちを始める。
+    /// `ok` を返せなければ（渡し役が待つのをやめた・切れた）開かない
     fn take_handoff(&mut self, arrival: Arrival, window: &mut Window, cx: &mut Context<Self>) {
-        let Arrival { handoff, answer } = arrival;
+        let Some((handoff, answer)) = arrival.accept() else {
+            return;
+        };
         self.open_arguments(&handoff.requests(), window, cx);
         match handoff.wait {
             // 待たない頼みの返事の口は使わない（捨てると渡し役とのつながりが切れる。渡し役はもう終わっている）

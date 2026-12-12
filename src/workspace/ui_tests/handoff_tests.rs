@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 use smol::channel::Sender;
 use zz_core::app::tabs::{CloseMode, TabId, TabsEvent};
-use zz_core::cli::handoff::{HandedFile, Handoff, WaitOutcome};
+use zz_core::cli::handoff::{HandedFile, Handoff, Reply, WaitOutcome};
 use zz_core::cli::{Launch, Place, Wait};
 use zz_core::config::AppConfig;
 
@@ -27,8 +27,8 @@ use crate::workspace::Workspace;
 
 const TEXT: &str = "one\ntwo words\nthree\n";
 
-/// 返事を覚える口（返事は届いた順）
-type Answers = Arc<Mutex<Vec<WaitOutcome>>>;
+/// 返事を覚える口（`ok` も含めて、書いた順）
+type Answers = Arc<Mutex<Vec<Reply>>>;
 
 /// 本物の起動と同じ順で始める: ウインドウを作り、起動の引数（なし）を開いてから、頼みを受け始める。頼みを送る口を返す
 fn launch<'a>(
@@ -70,23 +70,40 @@ fn handoff(wait: Wait, files: &[(&str, Place)]) -> Handoff {
 fn hand(sender: &Sender<Arrival>, cx: &mut VisualTestContext, handoff: Handoff) -> Answers {
     let answers = Answers::default();
     let kept = answers.clone();
-    let answer = Answer::new(move |outcome| {
+    let answer = Answer::new(move |reply| {
         kept.lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .push(outcome);
+            .push(reply);
+        Ok(())
     });
     sender
-        .try_send(Arrival { handoff, answer })
+        .try_send(Arrival::new(handoff, answer))
         .expect("the window receives handoffs");
     cx.run_until_parked();
     answers
 }
 
-fn answered(answers: &Answers) -> Vec<WaitOutcome> {
+/// 書いた返事の全部（`ok` も）
+fn replies(answers: &Answers) -> Vec<Reply> {
     answers
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .clone()
+}
+
+/// `wait` の頼みの返事（受けた `ok` のあとに書いたもの）
+fn answered(answers: &Answers) -> Vec<WaitOutcome> {
+    let replies = replies(answers);
+    let (first, rest) = replies.split_first().expect("the window accepted it");
+    assert_eq!(*first, Reply::Accepted, "{replies:?}");
+    rest.iter()
+        .map(|reply| match reply {
+            Reply::Done(outcome) => *outcome,
+            Reply::Accepted | Reply::Refused => {
+                unreachable!("only one ok comes first: {replies:?}")
+            }
+        })
+        .collect()
 }
 
 /// タブの名前（並びの順）
@@ -139,8 +156,36 @@ fn a_handed_file_opens_in_a_tab_and_the_startup_untitled_tab_stays(cx: &mut Test
         selected_document_text(&workspace, cx).as_deref(),
         Some(TEXT)
     );
-    // 待たない頼みには返事をしない
-    assert_eq!(answered(&answers), []);
+    // 受けたら `ok` だけを返し、待たない頼みにはそれ以上返事をしない
+    assert_eq!(replies(&answers), [Reply::Accepted]);
+}
+
+/// ウインドウがもうなければ（終了の途中）、届いた頼みは受けずに捨てる（`ok` を返さないので、渡し役は返事が
+/// ないとして 1 で終わる）
+#[gpui_kit::test]
+fn a_handoff_after_the_window_is_gone_is_not_accepted(cx: &mut TestAppContext) {
+    let host = host();
+    let (workspace, cx, sender) = launch(cx, &host, None);
+    drop(workspace);
+    cx.update(|window, _| window.remove_window());
+    cx.run_until_parked();
+    for wait in [Wait::No, Wait::UntilClosed] {
+        let answers = Answers::default();
+        let kept = answers.clone();
+        let answer = Answer::new(move |reply| {
+            kept.lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(reply);
+            Ok(())
+        });
+        // 受け始めた処理がもう止まっていれば、送れずに捨てる（どちらでも `ok` は返らない）
+        let _ = sender.try_send(Arrival::new(
+            handoff(wait, &[("/w/a.txt", Place::FromName)]),
+            answer,
+        ));
+        cx.run_until_parked();
+        assert_eq!(replies(&answers), [], "{wait:?}");
+    }
 }
 
 /// ウインドウを作る前に届いていた頼みも、受け始めたら開く
@@ -151,10 +196,7 @@ fn a_handoff_sent_before_the_window_is_ready_is_opened(cx: &mut TestAppContext) 
     let (sender, arrivals) = smol::channel::unbounded();
     let early = handoff(Wait::No, &[("/w/a.txt", Place::FromName)]);
     sender
-        .try_send(Arrival {
-            handoff: early,
-            answer: Answer::new(|_| {}),
-        })
+        .try_send(Arrival::new(early, Answer::new(|_| Ok(()))))
         .expect("the channel is open");
     cx.update(|window, cx| {
         workspace.update(cx, |_, cx| {

@@ -3,9 +3,12 @@
 //! - 持ち主（[`Claim`]）は、受け口のフォルダの `zz.sock.lock` を `File::try_lock` でつかんだプロセス（セッションの
 //!   持ち主の `session.lock` と同じ口）。つかめたら、前の持ち主が落ちて残したソケットを消して bind し、0600 にする。
 //!   つかめなければ、同時に起動したほかの zz が持ち主になる（[`Listening::Held`]。その zz に渡し直す）
-//! - 待つスレッドが 1 行読み（[`LINE_LIMIT`]・[`READ_LIMIT`] まで）、`ok` か `refused` をすぐ返して（画面のスレッドを
-//!   待たない）、受けた頼みを [`Arrival`] にして渡す。壊れた行・読めない相手を断っても、次の頼みを待ち続ける
-//! - `wait` の頼みの返事は [`Answer`]（あとで画面のスレッドから 1 行だけ、[`WRITE_LIMIT`] の期限つきで書く）
+//! - 待つスレッドが 1 行読み（[`LINE_LIMIT`]・[`READ_LIMIT`] まで）、読めた頼みを [`Arrival`] にして渡す。読めない
+//!   頼み（壊れた行・違う版・読めない相手）には、そのスレッドで `refused` を返す。断っても、次の頼みを待ち続ける
+//! - `ok` は、ウインドウが頼みを受けたときに画面のスレッドから返す（[`Arrival::accept`]）。受けるウインドウがなくて
+//!   捨てた頼み（終了の途中など）には `ok` を返さないので、渡し役は返事がないとして 1 で終わる
+//! - `wait` の頼みの返事は [`Answer`]（あとで画面のスレッドから 1 行だけ）。画面のスレッドから書くのは、どれも
+//!   [`WRITE_LIMIT`] の期限つき
 //! - 終了するときにソケットを消す（[`Claim::release`]）。`lock` はプロセスが終われば OS が放す
 //!
 //! 受け口を開くのは `main` の通常の起動だけ（差分ビューア・場面の再生・画面を出さないテストは開かない）。
@@ -75,32 +78,58 @@ pub enum FailedAt {
     Thread,
 }
 
-/// 受けた頼みと、その返事の口（`wait` の頼みのとき使う。使わずに捨てると、渡し役には切れたと見える）
+/// 届いた頼みと、渡し役への返事の口。ウインドウが受けたら [`Self::accept`] で `ok` を返してから開く。受けずに捨てると
+/// （受けるウインドウがない）、渡し役には返事がないと見える
 pub struct Arrival {
     pub handoff: Handoff,
-    pub answer: Answer,
+    answer: Answer,
 }
 
-/// `wait` の頼みに返事を 1 行書く口（本物はソケットに書く。テストは返事を覚えるものを作る）
-pub struct Answer(Box<dyn FnOnce(WaitOutcome) + Send>);
-
-impl Answer {
-    pub fn new(send: impl FnOnce(WaitOutcome) + Send + 'static) -> Self {
-        Self(Box::new(send))
+impl Arrival {
+    pub fn new(handoff: Handoff, answer: Answer) -> Self {
+        Self { handoff, answer }
     }
 
-    /// 返事を書く（書けなければ debug の行に残す。渡し役が Ctrl-C で消えたなど）
-    pub fn send(self, outcome: WaitOutcome) {
-        (self.0)(outcome);
+    /// ウインドウが頼みを受ける: 渡し役に `ok` を返し、頼みと返事の口（`wait` の頼みのとき使う。使わずに捨てると、
+    /// 渡し役には切れたと見える）を返す。`ok` を返せなければ `None`（渡し役が待つのをやめた・切れた。渡し役は
+    /// 受けなかったと見るので、開かない）
+    pub fn accept(self) -> Option<(Handoff, Answer)> {
+        let Self {
+            handoff,
+            mut answer,
+        } = self;
+        answer.write(Reply::Accepted).then_some((handoff, answer))
+    }
+}
+
+/// 渡し役に返事を 1 行ずつ書く口（本物はソケットに書く。テストは返事を覚えるものを作る）。受けた `ok` は
+/// [`Arrival::accept`] が、`wait` の頼みの返事は [`Self::send`] が書く
+pub struct Answer(Box<dyn FnMut(Reply) -> std::io::Result<()> + Send>);
+
+impl Answer {
+    pub fn new(write: impl FnMut(Reply) -> std::io::Result<()> + Send + 'static) -> Self {
+        Self(Box::new(write))
+    }
+
+    /// `wait` の頼みの返事を書く
+    pub fn send(mut self, outcome: WaitOutcome) {
+        self.write(Reply::Done(outcome));
+    }
+
+    /// 1 行書く。書けなければ debug の行に残して `false`（渡し役が Ctrl-C で消えた・待つのをやめたなど）
+    fn write(&mut self, reply: Reply) -> bool {
+        match (self.0)(reply) {
+            Ok(()) => true,
+            Err(error) => {
+                log::debug!("handoff.answer_failed error={}", logger::value(&error));
+                false
+            }
+        }
     }
 
     /// 渡し役につながったストリームに書く口
     fn to(stream: UnixStream) -> Self {
-        Self::new(move |outcome| {
-            if let Err(error) = write_reply(&stream, Reply::Done(outcome)) {
-                log::debug!("handoff.answer_failed error={}", logger::value(&error));
-            }
-        })
+        Self::new(move |reply| write_reply(&stream, reply))
     }
 }
 
@@ -241,25 +270,17 @@ fn serve(listener: &UnixListener, deliver: &impl Fn(Arrival)) {
     }
 }
 
-/// 1 行読んで、受けたら `ok`、読めなければ `refused` を返す
+/// 1 行読んで、読めたら頼みにして返す（`ok` は、ウインドウが受けたときに返す）。読めなければ `refused` を返す
 fn receive(stream: UnixStream) -> Option<Arrival> {
     let decoded = read_line(&stream).map_or(Err(Refusal::Broken), |line| handoff::decode(&line));
     match decoded {
         Ok(handoff) => {
-            if let Err(error) = write_reply(&stream, Reply::Accepted) {
-                // `ok` を返せなければ、渡し役は受けなかったと見るので開かない
-                log::debug!("handoff.answer_failed error={}", logger::value(&error));
-                return None;
-            }
             let wait = match handoff.wait {
                 Wait::No => "no",
                 Wait::UntilClosed => "yes",
             };
             log::info!("handoff.received files={} wait={wait}", handoff.files.len());
-            Some(Arrival {
-                handoff,
-                answer: Answer::to(stream),
-            })
+            Some(Arrival::new(handoff, Answer::to(stream)))
         }
         Err(refusal) => {
             let reason = match refusal {

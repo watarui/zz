@@ -163,7 +163,7 @@ fn start(
         return handoff::finish(handoff::follow(&dir, &handoff));
     }
     let listening = Claim::take(&dir, move |arrival| {
-        // 受けるウインドウがもうなければ捨てる（`wait` の渡し役には切れたと見える）
+        // 受けるウインドウがもうなければ、受けずに捨てる（`ok` を返さないので、渡し役は返事がないとして 1 で終わる）
         let _ = sender.try_send(arrival);
     });
     // 同時に起動したほかの zz が持ち主になった: その zz が受け口を開くのを待って渡す

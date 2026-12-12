@@ -1064,8 +1064,8 @@ fn a_handoff_neither_repeats_nor_clears_the_startup_problems(cx: &mut TestAppCon
                 place: Place::AsIs,
             }],
         };
-        let answer = crate::handoff::listen::Answer::new(|_| {});
-        handed = Some(sender.try_send(crate::handoff::listen::Arrival { handoff, answer }));
+        let answer = crate::handoff::listen::Answer::new(|_| Ok(()));
+        handed = Some(sender.try_send(crate::handoff::listen::Arrival::new(handoff, answer)));
         cx.run_until_parked();
     });
     assert!(handed.is_some_and(|sent| sent.is_ok()));

@@ -38,11 +38,16 @@ impl Drop for Folder {
     }
 }
 
-/// 受け口を開き、受けた頼みを受け取る口と一緒に返す
-fn listen(dir: &Path) -> (Claim, mpsc::Receiver<Arrival>) {
+/// ウインドウが受けた頼みと、その返事の口
+type Taken = (Handoff, Answer);
+
+/// 受け口を開き、ウインドウと同じく届いた頼みを受けて（`ok` を返して）、受けた頼みを受け取る口と一緒に返す
+fn listen(dir: &Path) -> (Claim, mpsc::Receiver<Taken>) {
     let (sender, receiver) = mpsc::channel();
-    let listening = Claim::take(dir, move |arrival| {
-        let _ = sender.send(arrival);
+    let listening = Claim::take(dir, move |arrival: Arrival| {
+        if let Some(taken) = arrival.accept() {
+            let _ = sender.send(taken);
+        }
     });
     let Listening::Open(claim) = listening else {
         unreachable!("the folder is free to listen in: {}", dir.display());
@@ -80,15 +85,32 @@ fn a_handoff_reaches_the_listener_and_the_giver_ends() {
     let (claim, arrivals) = listen(&folder.0);
     let sent = handoff(Wait::No, &["/w/a b.txt", "/w/c.rs:3"]);
     assert_eq!(deliver(&folder.0, &sent), Ok(Given::Done));
-    let arrival = arrivals.recv_timeout(ARRIVAL).expect("the handoff arrives");
-    assert_eq!(arrival.handoff, sent);
+    let (received, _) = arrivals.recv_timeout(ARRIVAL).expect("the handoff arrives");
+    assert_eq!(received, sent);
     // 引数なしの `zz` は、前に出すだけの頼み
     let empty = handoff(Wait::No, &[]);
     assert_eq!(deliver(&folder.0, &empty), Ok(Given::Done));
-    let arrival = arrivals.recv_timeout(ARRIVAL).expect("the handoff arrives");
-    assert_eq!(arrival.handoff, empty);
+    let (received, _) = arrivals.recv_timeout(ARRIVAL).expect("the handoff arrives");
+    assert_eq!(received, empty);
     claim.release();
     assert!(!folder.0.join(SOCKET).exists());
+}
+
+/// 届いた頼みを受けるウインドウがなければ（終了の途中で、頼みを受けずに捨てる）、`ok` を返さない。渡し役は
+/// 返事がないとして、終了コード 1 で終わる
+#[test]
+fn a_handoff_no_window_takes_is_not_answered_ok() {
+    let folder = Folder::new("gone");
+    let Listening::Open(_claim) = Claim::take(&folder.0, drop) else {
+        unreachable!("the folder is free to listen in");
+    };
+    for wait in [Wait::No, Wait::UntilClosed] {
+        assert_eq!(
+            deliver(&folder.0, &handoff(wait, &["/w/a"])),
+            Ok(Given::Failed(Failure::NoAnswer)),
+            "{wait:?}"
+        );
+    }
 }
 
 /// 受け口がなければ渡さない（ソケットのファイルが残っていても、つながらない）
@@ -119,13 +141,13 @@ fn a_waiting_giver_returns_with_the_answer() {
         let dir = folder.0.clone();
         let giver =
             std::thread::spawn(move || deliver(&dir, &handoff(Wait::UntilClosed, &["/w/a"])));
-        let arrival = arrivals.recv_timeout(ARRIVAL).expect("the handoff arrives");
-        assert_eq!(arrival.handoff.wait, Wait::UntilClosed);
+        let (received, answer) = arrivals.recv_timeout(ARRIVAL).expect("the handoff arrives");
+        assert_eq!(received.wait, Wait::UntilClosed);
         std::thread::sleep(Duration::from_millis(100));
         assert!(!giver.is_finished(), "the giver waits for {outcome:?}");
         match outcome {
-            Some(outcome) => arrival.answer.send(outcome),
-            None => drop(arrival),
+            Some(outcome) => answer.send(outcome),
+            None => drop(answer),
         }
         assert_eq!(giver.join().expect("the giver ends"), Ok(expected));
     }
@@ -136,8 +158,10 @@ fn a_waiting_giver_returns_with_the_answer() {
 #[test]
 fn an_answer_right_after_ok_is_read_even_if_the_listener_hangs_up() {
     let folder = Folder::new("quick");
-    let Listening::Open(_claim) = Claim::take(&folder.0, |arrival| {
-        arrival.answer.send(WaitOutcome::Unopened);
+    let Listening::Open(_claim) = Claim::take(&folder.0, |arrival: Arrival| {
+        if let Some((_, answer)) = arrival.accept() {
+            answer.send(WaitOutcome::Unopened);
+        }
     }) else {
         unreachable!("the folder is free to listen in");
     };
@@ -178,8 +202,8 @@ fn another_version_and_broken_lines_are_refused_and_the_listener_goes_on() {
         send_raw(&folder.0, b"zz-handoff 1 nowait name /w/a\n"),
         "ok\n"
     );
-    let arrival = arrivals.recv_timeout(ARRIVAL).expect("the handoff arrives");
-    assert_eq!(arrival.handoff, handoff(Wait::No, &["/w/a"]));
+    let (received, _) = arrivals.recv_timeout(ARRIVAL).expect("the handoff arrives");
+    assert_eq!(received, handoff(Wait::No, &["/w/a"]));
     assert!(arrivals.try_recv().is_err(), "nothing else arrived");
 }
 
@@ -240,9 +264,7 @@ fn the_loser_of_the_lock_does_not_listen() {
         Ok(Given::Done)
     );
     assert_eq!(
-        arrivals
-            .recv_timeout(ARRIVAL)
-            .map(|arrival| arrival.handoff),
+        arrivals.recv_timeout(ARRIVAL).map(|(received, _)| received),
         Ok(sent)
     );
 }
@@ -282,9 +304,9 @@ fn after_detaching_only_a_wait_is_handed_again() {
     let opener = std::thread::spawn(move || {
         std::thread::sleep(Duration::from_millis(200));
         let (claim, arrivals) = listen(&dir);
-        let arrival = arrivals.recv_timeout(ARRIVAL).expect("the wait arrives");
-        arrival.answer.send(WaitOutcome::Closed);
-        (claim, arrival.handoff)
+        let (received, answer) = arrivals.recv_timeout(ARRIVAL).expect("the wait arrives");
+        answer.send(WaitOutcome::Closed);
+        (claim, received)
     });
     let sent = handoff(Wait::UntilClosed, &["/w/a"]);
     assert_eq!(follow(&folder.0, &sent), Given::Done);
@@ -310,15 +332,26 @@ fn the_socket_is_only_for_its_owner() {
     assert_eq!(mode(&folder.0.join(SOCKET)), 0o600);
 }
 
-/// 返事の口は、テストで作るものも本物と同じく 1 回だけ呼べる
+/// 受けると `ok` を書き、`wait` の頼みの返事はそのあとに 1 行書く。`ok` を書けなければ、受けない（開かない）
 #[test]
-fn an_answer_is_sent_once() {
-    let (sender, receiver) = mpsc::channel();
-    let answer = Answer::new(move |outcome| {
-        let _ = sender.send(outcome);
+fn accepting_writes_ok_before_the_answer() {
+    let (sender, replies) = mpsc::channel();
+    let answer = Answer::new(move |reply| {
+        let _ = sender.send(reply);
+        Ok(())
     });
+    let sent = handoff(Wait::UntilClosed, &["/w/a"]);
+    let (received, answer) = Arrival::new(sent.clone(), answer)
+        .accept()
+        .expect("the ok is written");
+    assert_eq!(received, sent);
     answer.send(WaitOutcome::Closed);
-    assert_eq!(receiver.try_recv(), Ok(WaitOutcome::Closed));
+    assert_eq!(
+        replies.try_iter().collect::<Vec<_>>(),
+        [Reply::Accepted, Reply::Done(WaitOutcome::Closed)]
+    );
+    let unwritable = Answer::new(|_| Err(std::io::Error::from(std::io::ErrorKind::BrokenPipe)));
+    assert!(Arrival::new(sent, unwritable).accept().is_none());
 }
 
 /// 渡し役（このファイル）は、ログ・GPUI・smol を使わず、使う crate のモジュールは `paths` と Core の `cli` だけ
