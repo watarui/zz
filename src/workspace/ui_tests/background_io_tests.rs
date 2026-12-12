@@ -12,7 +12,7 @@ use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 use zz_core::app::document::FileWork;
 
 use super::{
-    act, input, last_notice, open_path, open_with, press, save_skipped_lines,
+    AFTER_PERSIST, act, input, last_notice, open_path, open_with, press, save_skipped_lines,
     selected_document_text, selected_path, tab_ids, with_vim,
 };
 use crate::actions::CloseTab;
@@ -49,6 +49,51 @@ fn quitting_waits_for_the_writes(cx: &mut TestAppContext) {
     assert!(host.writes_awaited() >= 1);
     assert_eq!(host.bytes("/w/a.txt").as_deref(), Some(&b"bc\n"[..]));
     drop(workspace);
+}
+
+/// 書いている間に `:w` し、書き出しを待つ時間をすぎても、セッションを書き出さないことを確かめてから書き終える。
+/// 書き出したセッションで本文を書いたタブの ID を返す
+fn session_texts_around_a_write(host: &Arc<MemoryHost>, cx: &mut TestAppContext) -> Vec<u128> {
+    let (workspace, cx) = open_with(cx, host, None, with_vim());
+    open_path(&workspace, cx, "/w/a.txt");
+    cx.executor().advance_clock(AFTER_PERSIST);
+    cx.run_until_parked();
+    let (sessions, texts) = (host.sessions().len(), host.session_text_writes().len());
+    host.hold_writes();
+    input(cx, "x");
+    run_command(cx, "w");
+    cx.executor().advance_clock(AFTER_PERSIST * 4);
+    cx.run_until_parked();
+    assert_eq!(host.sessions().len(), sessions, "書いている間に書き出した");
+    assert_eq!(host.release_writes(), 1);
+    cx.run_until_parked();
+    cx.executor().advance_clock(AFTER_PERSIST);
+    cx.run_until_parked();
+    assert_eq!(
+        host.sessions().len(),
+        sessions + 1,
+        "書き終えても書き出さない"
+    );
+    host.session_text_writes()[texts..].to_vec()
+}
+
+/// 書いている間はセッションを書き出さない（書きかけの間に、保存していない本文を書き出さない）。書き終えたら、
+/// 保存済みのファイルとして書き出す（本文は書かない）
+#[gpui_kit::test]
+fn the_session_waits_for_the_writes(cx: &mut TestAppContext) {
+    let host = host();
+    assert_eq!(session_texts_around_a_write(&host, cx), Vec::<u128>::new());
+}
+
+/// 書けなかったときも、書き終えたら書き出す（保存していない本文を書く）
+#[gpui_kit::test]
+fn the_session_is_written_after_a_failed_write(cx: &mut TestAppContext) {
+    let host = Arc::new(
+        MemoryHost::default()
+            .with_file("/w/a.txt", "abc\n")
+            .with_unwritable("/w/a.txt"),
+    );
+    assert_eq!(session_texts_around_a_write(&host, cx), [2]);
 }
 
 /// ウインドウを閉じるとき（最後のウインドウなら、このあと終了する）も、書き終えるまで待つ

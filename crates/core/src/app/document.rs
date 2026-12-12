@@ -1624,12 +1624,14 @@ impl Document {
         Vec::new()
     }
 
-    /// 書けなかった: 保存していない変更のまま、書いていない状態に戻る
+    /// 書けなかった: 保存していない変更のまま、書いていない状態に戻る。書いている間に止めていたセッションの
+    /// 書き出しを、頼み直す（保存していない本文を残す）
     fn write_failed(&mut self) -> Vec<DocumentEffect> {
-        if matches!(self.busy, Busy::Writing { .. }) {
-            self.busy = Busy::Idle;
+        if !matches!(self.busy, Busy::Writing { .. }) {
+            return Vec::new();
         }
-        Vec::new()
+        self.busy = Busy::Idle;
+        vec![DocumentEffect::Persist]
     }
 
     /// 頼んだ読み込みが終わった（読めた・読めなかった）。書いている途中なら、書き終えるまでそのまま

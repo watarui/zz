@@ -4376,11 +4376,19 @@ fn a_failed_write_stays_unsaved() {
     let mut file = read_with(Some(read));
     let _ = file.handle(edited(1), &config());
     let _ = file.handle(DocumentEvent::WriteStarted, &config());
-    let _ = file.handle(DocumentEvent::WriteFailed, &config());
+    // 書いている間に止めていたセッションの書き出しを頼み直す（書いていなければ頼まない）
+    assert_eq!(
+        file.handle(DocumentEvent::WriteFailed, &config()),
+        [DocumentEffect::Persist]
+    );
     assert_eq!(file.changes(), Changes::Unsaved);
     assert_eq!(
         file.judge_save(SaveForce::Guarded, Some(read)),
         SaveVerdict::Write
+    );
+    assert_eq!(
+        file.handle(DocumentEvent::WriteFailed, &config()),
+        Vec::<DocumentEffect>::new()
     );
 }
 

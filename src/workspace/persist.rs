@@ -15,7 +15,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use gpui_kit::{App, Context};
-use zz_core::app::document::{Document, Location, Snapshot};
+use zz_core::app::document::{Document, FileWork, Location, Snapshot};
 use zz_core::app::tabs::{TabId, Tabs};
 use zz_core::encoding::{
     DecodedFile, OriginalBytes, OriginalLineEndings, TextEncoding, original_bytes,
@@ -51,16 +51,22 @@ impl Workspace {
         let delay = persist_delay(self.session_persister.last_took());
         self.persisting = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(delay).await;
-            let Ok((session, ticket, host, writer)) = this.update(cx, |this, cx| {
+            let Ok(Some((session, ticket, host, writer))) = this.update(cx, |this, cx| {
                 // 次の変更で、また予約できるようにする。この処理の `Task` は捨てると取り消されて、
                 // 下の書き出しまでたどり着かない。捨てずに手放す（detach）ので、最後まで走る
                 if let Some(running) = this.persisting.take() {
                     running.detach();
                 }
+                // 裏で書いている保存があれば書き出さない（保存していない本文を書きかけの間に書き出さない）。
+                // 書き終えたら、そのタブが書き出しを頼み直す
+                if this.writing(cx) {
+                    log::debug!("session.persist_postponed reason=writing");
+                    return None;
+                }
                 this.remember_open_files(cx);
                 let ticket = this.session_persister.ticket();
                 let (host, writer) = (this.host.clone(), this.session_persister.clone());
-                (this.session(cx), ticket, host, writer)
+                Some((this.session(cx), ticket, host, writer))
             }) else {
                 return;
             };
@@ -76,6 +82,12 @@ impl Workspace {
                 });
             }
         }));
+    }
+
+    /// 裏で書いている保存があるか（[`FileWork::Writing`]）
+    fn writing(&self, cx: &App) -> bool {
+        self.documents()
+            .any(|(_, view)| view.read(cx).file_work() == Some(FileWork::Writing))
     }
 
     /// すぐに書き出す（ウインドウが消えるとき・終了するとき。最後のタブを閉じたときは、ウインドウが消えるとき）。

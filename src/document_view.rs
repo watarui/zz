@@ -327,8 +327,7 @@ impl DocumentView {
         self.document.is_new_file()
     }
 
-    /// 裏のスレッドでしている読み書き（[`Document::file_work`]。ウインドウのテストで見る）
-    #[cfg(test)]
+    /// 裏のスレッドでしている読み書き（[`Document::file_work`]）
     pub fn file_work(&self) -> Option<zz_core::app::document::FileWork> {
         self.document.file_work()
     }
