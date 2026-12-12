@@ -1173,8 +1173,8 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "いちばん長い行が {} MB あります。開くのも、カーソルを動かすのも、打つのも遅くなります。避けるには、先に整形してください（例: jq . 元.json > 新.json）",
     ),
     (
-        "Japanese has no clear word breaks, so searching inside longer words reaches what you look for. ASCII words are found at word boundaries, as in Neovim",
-        "日本語は語の切れ目がはっきりしないので、長い語の中まで探すほうが探しものに届く。ASCII の語は Neovim と同じく語の境目で探す",
+        "Japanese has no clear word breaks, so searching inside longer words reaches what you look for. Taking only ASCII word characters for boundaries also finds an English word right before Japanese (zz in zzは), and makes letters such as é end a word",
+        "日本語は語の切れ目がはっきりしないので、長い語の中まで探すほうが探しものに届く。語の境目を ASCII の語の文字だけで決めるので、日本語のすぐ前の英語の語も見つかり（zzは の中の zz）、é などの英字では語が切れる",
     ),
     (
         "Japanese puts no space between sentences",
@@ -1659,8 +1659,8 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "「失敗したモーションは何もしない」の 1 つの規則のほうが分かりやすい",
     ),
     (
-        "Only ASCII word characters count for boundaries. A Japanese word is found even inside a longer one (`*` on 日本 also stops in 日本語)",
-        "語の境目に数えるのは ASCII の語の文字だけ。日本語の語は長い語の中でも見つかる（日本 の上の `*` は 日本語 の中でも止まる）",
+        "Only ASCII word characters count for boundaries, and there is no `iskeyword`. `*` on caf also stops in café, and a word with other characters is found even inside a longer one (`*` on café also stops in cafés, and `*` on 日本 in 日本語)",
+        "語の境目に数えるのは ASCII の語の文字だけで、`iskeyword` はない。caf の上の `*` は café の中でも止まり、ほかの文字を含む語は長い語の中でも見つかる（café の上の `*` は cafés の中でも、日本 の上の `*` は 日本語 の中でも止まる）",
     ),
     (
         "Only CSV / TSV can be shown as a table",
@@ -2989,8 +2989,8 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "`'[` `']` は、最後に変更かコピーをした文字の最初と最後の行へ飛ぶ（`yip` のあとの `'[` は段落の最初の行）",
     ),
     (
-        "`*` and `#` find only matches with word boundaries on both sides. Japanese counts a run of one kind of character (kanji, hiragana, katakana) as one word, so `*` on 日本 skips the 日本 inside 日本語",
-        "`*` `#` は、前後が語の境目になっている所だけを探す。日本語は同じ種類の文字（漢字・ひらがな・カタカナ）の続きを 1 語と数えるので、日本 の上の `*` は 日本語 の中の 日本 を飛ばす",
+        "`*` and `#` find only matches with word boundaries on both sides. `iskeyword` (by default `@,48-57,_,192-255`) makes Latin-1 letters such as é word characters, so `*` on caf skips the caf inside café. Japanese counts a run of one kind of character (kanji, hiragana, katakana) as one word, so `*` on 日本 skips the 日本 inside 日本語",
+        "`*` `#` は、前後が語の境目になっている所だけを探す。`iskeyword`（既定は `@,48-57,_,192-255`）は é などの Latin-1 の英字も語の文字にするので、caf の上の `*` は café の中の caf を飛ばす。日本語は同じ種類の文字（漢字・ひらがな・カタカナ）の続きを 1 語と数えるので、日本 の上の `*` は 日本語 の中の 日本 を飛ばす",
     ),
     (
         "`.` and `\".p` (or `Ctrl-R .` in Insert mode) type the last insert again, so a line break that `Ctrl-R` typed gets the indent of the line where it is repeated, and the blanks after the cursor go away (on c of `  ab` and `cd`: `kyyjI<C-r>\"<Esc>` puts `  ab` above `cd`, and `gg.` then indents the new second line by 4 spaces)",

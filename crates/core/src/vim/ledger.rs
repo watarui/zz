@@ -224,8 +224,9 @@ pub enum Skip {
     /// 全角の `。` `！` `？` があるテキストで、文のモーション・テキストオブジェクト（`(` `)` `is` `as`。繰り返す
     /// `.` も）を使う。zz は文の終わりの記号とし（後ろに空白がなくても）、Neovim はしない
     WideSentenceEnd,
-    /// ASCII でない語の文字（全角の英字・漢字・かななど）がある行で、Normal の `*` `#`（オペレータのあとも）を打つ。
-    /// zz は ASCII の語の文字だけを語の境目に数えるので長い語の途中でも止まり、Neovim は止まらない（`ｆｏ` の中の `ｏ`）
+    /// ASCII でない語の文字（`é`・全角の英字・漢字・かななど）がある行で、Normal の `*` `#`（オペレータのあとも）を
+    /// 打つ。zz は ASCII の語の文字だけを語の境目に数えるので長い語の途中でも止まり、Neovim は止まらない（`ｆｏ` の
+    /// 中の `ｏ`。Neovim の `iskeyword` は `é` も語の文字にするので、`café` の中の `caf`）
     WideWordStar,
     /// Insert モードの `Ctrl-R` で、矩形のレジスタか、自動で入れた字下げに何も打っていない行（`o` の直後）・
     /// 回数付きの入力に行単位のレジスタを貼る（打たずに貼るもの）。矩形の `c` の中で何行かを入れる。
@@ -1310,14 +1311,14 @@ pub const NOTES: &[Note] = &[
     differs(
         &["*", "#"],
         crate::text!(
-            "`*` and `#` find only matches with word boundaries on both sides. Japanese counts a run of one kind of character (kanji, hiragana, katakana) as one word, so `*` on 日本 skips the 日本 inside 日本語"
+            "`*` and `#` find only matches with word boundaries on both sides. `iskeyword` (by default `@,48-57,_,192-255`) makes Latin-1 letters such as é word characters, so `*` on caf skips the caf inside café. Japanese counts a run of one kind of character (kanji, hiragana, katakana) as one word, so `*` on 日本 skips the 日本 inside 日本語"
         ),
         crate::text!(
-            "Only ASCII word characters count for boundaries. A Japanese word is found even inside a longer one (`*` on 日本 also stops in 日本語)"
+            "Only ASCII word characters count for boundaries, and there is no `iskeyword`. `*` on caf also stops in café, and a word with other characters is found even inside a longer one (`*` on café also stops in cafés, and `*` on 日本 in 日本語)"
         ),
         skipped(Skip::WideWordStar),
         crate::text!(
-            "Japanese has no clear word breaks, so searching inside longer words reaches what you look for. ASCII words are found at word boundaries, as in Neovim"
+            "Japanese has no clear word breaks, so searching inside longer words reaches what you look for. Taking only ASCII word characters for boundaries also finds an English word right before Japanese (zz in zzは), and makes letters such as é end a word"
         ),
     )
     .on(&[Row::key('*'), Row::key('#')]),
