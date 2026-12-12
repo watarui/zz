@@ -1054,7 +1054,7 @@ fn the_key_that_closed_the_overview_is_logged_only_at_trace(cx: &mut TestAppCont
             ),
             (
                 log::Level::Trace,
-                "key_guide.overview_closed by=key key=\"j\" used_up=false"
+                "key_guide.overview_closed by=key key=j used_up=false"
             ),
         ]
     );

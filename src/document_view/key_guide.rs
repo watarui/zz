@@ -314,8 +314,8 @@ impl DocumentView {
         // 打ったキーは入力なので trace の行に分ける
         log::debug!("key_guide.overview_closed by=key used_up={used_up}");
         log::trace!(
-            "key_guide.overview_closed by=key key={:?} used_up={used_up}",
-            keystroke.key
+            "key_guide.overview_closed by=key key={} used_up={used_up}",
+            crate::logger::value(&keystroke.key)
         );
         used_up
     }
