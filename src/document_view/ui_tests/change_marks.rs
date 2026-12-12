@@ -102,7 +102,7 @@ fn the_strip_stays_without_line_numbers(cx: &mut TestAppContext) {
     assert_eq!(text_origin(&view, cx) - without, STRIP_WIDTH);
 }
 
-/// タブを開いただけでは、印を出していないわけ（`change_marks.withheld`）をログに書かない。そのあと設定を切ると、
+/// タブを開いただけでは、マークを出していないわけ（`change_marks.withheld`）をログに書かない。そのあと設定を切ると、
 /// `reason=disabled` を 1 行書く
 #[gpui_kit::test]
 fn opening_a_tab_logs_no_withheld_reason(cx: &mut TestAppContext) {

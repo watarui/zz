@@ -1,4 +1,4 @@
-//! 右クリックメニュー（本文・表のセル・変更箇所の印・タブ）の項目の並べ方（タブの画面とウインドウが共に使う）。
+//! 右クリックメニュー（本文・表のセル・変更箇所のマーク・タブ）の項目の並べ方（タブの画面とウインドウが共に使う）。
 
 use gpui_kit::Action;
 use gpui_kit::component::native_menu::NativeMenu;
@@ -22,7 +22,7 @@ pub(crate) enum Entry {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Look {
     Plain,
-    /// 印を付ける
+    /// チェックマークを付ける
     Checked,
     /// 選べない
     Disabled,

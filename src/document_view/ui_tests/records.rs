@@ -1495,7 +1495,7 @@ fn turning_change_marks_on_raises_the_length_marks(cx: &mut TestAppContext) {
     assert_eq!(raised(&view, cx), 2);
 }
 
-/// 長さの印は赤紫で、配色の明るい・暗いに付いてくる（範囲はそのまま）。色が変わったときだけ印を出し直し、
+/// 長さのマークは赤紫で、配色の明るい・暗いに付いてくる（範囲はそのまま）。色が変わったときだけマークを出し直し、
 /// 同じ外観を当て直しても出し直さない
 #[gpui_kit::test]
 fn length_marks_follow_the_appearance(cx: &mut TestAppContext) {

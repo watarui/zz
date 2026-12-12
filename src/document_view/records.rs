@@ -302,7 +302,7 @@ pub(super) struct RecordsView {
     /// 長さの印を上に出し直した回数（テストで見る）
     #[cfg(test)]
     raised: usize,
-    /// 長さの印を新しい色で出し直した回数（テストで見る。上流の印の collection からは色を読めないため）
+    /// 長さのマークを新しい色で出し直した回数（テストで見る。上流のマークの collection からは色を読めないため）
     #[cfg(test)]
     recolored: usize,
     /// 最後にバーを描いたときのカーソル（描いているカーソルを渡されたかを、テストで見る）
@@ -553,7 +553,7 @@ impl RecordsView {
         self.mark_color
     }
 
-    /// 長さの印を新しい色で出し直した回数（テストで確かめる）
+    /// 長さのマークを新しい色で出し直した回数（テストで確かめる）
     #[cfg(test)]
     pub(super) const fn recolored(&self) -> usize {
         self.recolored

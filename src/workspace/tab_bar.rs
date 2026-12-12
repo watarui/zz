@@ -57,7 +57,7 @@ mod corner_marks;
 /// 使えないので、数で持って下の 2 つを作る
 const TAB_HEIGHT_PX: f32 = 32.;
 
-/// タブの高さ（隅の印の箱の高さ）
+/// タブの高さ（ピン留めのマーク（タブの左上の隅の三角）の箱の高さ）
 const TAB_HEIGHT: Pixels = px(TAB_HEIGHT_PX);
 
 /// タイトルバーの高さ（タブの高さと下の線 1px）
