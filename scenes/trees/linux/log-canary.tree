@@ -1,0 +1,155 @@
+fonts: ui=Noto Sans CJK JP, mono=Noto Sans Mono CJK JP; fontconfig: monospace -> Noto Sans Mono CJK JP, sans-serif -> Noto Sans CJK JP, monospace:lang=ja -> Noto Sans Mono CJK JP, monospace:lang=zh-cn -> Noto Sans Mono CJK JP, monospace:lang=ko -> Noto Sans Mono CJK JP, sans-serif:lang=ja -> Noto Sans CJK JP, sans-serif:lang=zh-cn -> Noto Sans CJK JP, sans-serif:lang=ko -> Noto Sans CJK JP
+== 40-external
+window-backdrop.root.title-bar @0,0 1280x33
+window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.0 @36,1 105x32 role=Tab selected=true focused=false
+window-backdrop.root.title-bar.bar.tabs-left @1202,6 20x20 role=Button description="Scroll Tabs Left" disabled=true
+window-backdrop.root.title-bar.bar.tabs-right @1224,6 20x20 role=Button description="Scroll Tabs Right" disabled=true
+window-backdrop.root.title-bar.bar.new-tab @1246,6 20x20 role=Button description="New Tab" focused=false
+window-backdrop.root.title-bar.bar.app-menu @16,6.5 20x20 role=Button description="Menu" focused=false
+window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.0.close-2 @120,7 20x20 role=Button focused=false
+window-backdrop.root.title-bar.window-controls-start @12,16.5 0x0 hidden
+window-backdrop.root.title-bar.window-controls @1280,16.5 0x0 hidden
+window-backdrop.root.input-4294967310 @0,39 1280x733 focused=false
+window-backdrop.root.input-4294967310.input-state @10,39 1270x733 role=MultilineTextInput value="# note\n\nZZCANARYNEW in the text.ZZCANARY\nZZCANARYBNEW typedZZCANARY\n" focused=false
+window-backdrop.root.input-4294967310.input-state.fold-0.fold-icon-0 @46,51 14x14 hidden role=Button focused=false
+window-backdrop.root.input-4294967310.input-state.fold-1.fold-icon-1 @46,95 14x14 hidden role=Button focused=false
+window-backdrop.root.status-bar.mode @0,773 71x27
+window-backdrop.root.status-bar.status-right @980,773 300x27
+window-backdrop.root.status-bar.status-right.key-guide-hint @1215,773 65x27
+window-backdrop.root.status-bar.status-right.status-fixed @980,776.5 227x20
+window-backdrop.root.status-bar.status-right.status-fixed.read-only @1010,776.5 20x20 role=Button description="Editable (click to make read-only)" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.wrap @1038,776.5 20x20 role=Button description="Wrapping at the window width (click to turn off)" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.dropdown-menu:Name("language").popover:dropdown-menu:Name("language").language @1066,776.5 64x20 role=Button label="Markdown" description="Language" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.dropdown-menu:Name("line-ending").popover:dropdown-menu:Name("line-ending").line-ending @1138,776.5 21x20 role=Button label="LF" description="Line ending for saving" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.dropdown-menu:Name("encoding").popover:dropdown-menu:Name("encoding").encoding @1167,776.5 40x20 role=Button label="UTF-8" description="Encoding for saving" focused=false
+== 61-preview-find
+window-backdrop.root.title-bar @0,0 1280x33
+window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.0 @36,1 105x32 role=Tab selected=true focused=false
+window-backdrop.root.title-bar.bar.tabs-left @1202,6 20x20 role=Button description="Scroll Tabs Left" disabled=true
+window-backdrop.root.title-bar.bar.tabs-right @1224,6 20x20 role=Button description="Scroll Tabs Right" disabled=true
+window-backdrop.root.title-bar.bar.new-tab @1246,6 20x20 role=Button description="New Tab" focused=false
+window-backdrop.root.title-bar.bar.app-menu @16,6.5 20x20 role=Button description="Menu" focused=false
+window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.0.close-2 @120,7 20x20 role=Button focused=false
+window-backdrop.root.title-bar.window-controls-start @12,16.5 0x0 hidden
+window-backdrop.root.title-bar.window-controls @1280,16.5 0x0 hidden
+window-backdrop.root.find-bar.find-pattern @12,37 320x24
+window-backdrop.root.find-bar.find-pattern.input-4294967312 @12,37 320x24 focused=true
+window-backdrop.root.find-bar.find-pattern.input-4294967312.input-state @21,39 280x20 role=TextInput label="Find" placeholder="Find" value="ZZCANARY" focused=true
+window-backdrop.root.find-bar.case @336,39 22x20 role=Button label="Aa" description="Match case" focused=false
+window-backdrop.root.find-bar.regex @362,39 15x20 role=Button label=".*" description="Regular expression" focused=false
+window-backdrop.root.find-bar.previous @381,39 20x20 role=Button focused=false
+window-backdrop.root.find-bar.next @405,39 20x20 role=Button focused=false
+window-backdrop.root.find-bar.hide @1248,39 20x20 role=Button focused=false
+window-backdrop.root.find-bar.find-replacement @12,65 320x24
+window-backdrop.root.find-bar.find-replacement.input-4294967314 @12,65 320x24 focused=false
+window-backdrop.root.find-bar.find-replacement.input-4294967314.input-state @21,67 302x20 role=TextInput label="Replace" placeholder="Replace" value="ZZCANARYNEW" focused=false
+window-backdrop.root.find-bar.replace @336,67 50x20 role=Button label="Replace" focused=false
+window-backdrop.root.find-bar.replace-all @390,67 66x20 role=Button label="Replace All" focused=false
+window-backdrop.root.input-4294967310 @0,94 1280x678 focused=false
+window-backdrop.root.input-4294967310.input-state @10,94 1270x678 role=MultilineTextInput value=<114 chars #306d37044ec8ed44> focused=false
+window-backdrop.root.input-4294967310.input-state.fold-0.fold-icon-0 @46,106 14x14 hidden role=Button focused=false
+window-backdrop.root.input-4294967310.input-state.fold-1.fold-icon-1 @46,150 14x14 hidden role=Button focused=false
+window-backdrop.root.status-bar.mode @0,773 71x27
+window-backdrop.root.status-bar.status-right @986,773 294x27
+window-backdrop.root.status-bar.status-right.key-guide-hint @1215,773 65x27
+window-backdrop.root.status-bar.status-right.status-fixed @986,776.5 221x20
+window-backdrop.root.status-bar.status-right.status-fixed.read-only @1010,776.5 20x20 role=Button description="Editable (click to make read-only)" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.wrap @1038,776.5 20x20 role=Button description="Wrapping at the window width (click to turn off)" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.dropdown-menu:Name("language").popover:dropdown-menu:Name("language").language @1066,776.5 64x20 role=Button label="Markdown" description="Language" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.dropdown-menu:Name("line-ending").popover:dropdown-menu:Name("line-ending").line-ending @1138,776.5 21x20 role=Button label="LF" description="Line ending for saving" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.dropdown-menu:Name("encoding").popover:dropdown-menu:Name("encoding").encoding @1167,776.5 40x20 role=Button label="UTF-8" description="Encoding for saving" focused=false
+== 70-table-filter
+window-backdrop.root.title-bar @0,0 1280x33
+window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.0 @36,1 105x32 role=Tab selected=false focused=false
+window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.1 @141,1 103x32 role=Tab selected=true focused=false
+window-backdrop.root.title-bar.bar.tabs-left @1202,6 20x20 role=Button description="Scroll Tabs Left" disabled=true
+window-backdrop.root.title-bar.bar.tabs-right @1224,6 20x20 role=Button description="Scroll Tabs Right" disabled=true
+window-backdrop.root.title-bar.bar.new-tab @1246,6 20x20 role=Button description="New Tab" focused=false
+window-backdrop.root.title-bar.bar.app-menu @16,6.5 20x20 role=Button description="Menu" focused=false
+window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.0.close-2 @120,7 20x20 role=Button focused=false
+window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.1.close-3 @223,7 20x20 role=Button focused=false
+window-backdrop.root.title-bar.window-controls-start @12,16.5 0x0 hidden
+window-backdrop.root.title-bar.window-controls @1280,16.5 0x0 hidden
+window-backdrop.root.input-4294967367 @12,37 1232x24 focused=true
+window-backdrop.root.input-4294967367.input-state @21,39 1159x20 role=TextInput label="Filter (e.g. tokyo  B:osaka  C=abc  D>=100  -draft  /^h\\d/  a OR b)" placeholder="Filter (e.g. tokyo  B:osaka  C=abc  D>=100  -draft  /^h\\d/  a OR b)" value="ZZCANARY" focused=true
+window-backdrop.root.filter-hide @1248,39 20x20 role=Button description="Clear Filter" focused=false
+window-backdrop.root.input-107374182405 @0,66 1280x706 focused=false
+window-backdrop.root.table-pane @0,66 1280x706
+window-backdrop.root.table-pane.table @0,66 1280x706 role=Table focused=false
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner @0,66 1280x706
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.header.col-header-0 @0,66 35.5x55 role=ColumnHeader label=""
+window-backdrop.root.input-107374182405.input-state @10,66 1270x706 role=MultilineTextInput value="name,value\nZZCANARYZZCANARY cell,1\nother,2\n" focused=false
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.header.table-head.col-header-1 @35.5,66 87.5x55 role=ColumnHeader label=""
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.header.table-head.col-header-1.table-pane-column-0 @35.5,66 87.5x27
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.header.table-head.col-header-2 @123,66 61.5x55 role=ColumnHeader label=""
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.header.table-head.col-header-2.table-pane-column-1 @123,66 61.5x27
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.header.col-header-0.table-pane-row-0 @0,94 35.5x27
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.header.table-head.col-header-1.table-pane-cell-0 @35.5,94 87.5x27
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.header.table-head.col-header-2.table-pane-cell-1 @123,94 61.5x27
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.table-body.table-scroll-bounce.table-uniform-list.row-0 @0,122 1280x28 role=Row selected=false
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.table-body.table-scroll-bounce.table-uniform-list.row-0.table-cell-0 @0,122 35.5x27 role=Cell
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.table-body.table-scroll-bounce.table-uniform-list.row-0.table-cell-0.table-pane-row-1 @0,122 35.5x27
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.table-body.table-scroll-bounce.table-uniform-list.row-0.0.table-cell-1 @35.5,122 87.5x27 role=Cell
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.table-body.table-scroll-bounce.table-uniform-list.row-0.0.table-cell-1.table-pane-cell-4294967296 @35.5,122 87.5x27
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.table-body.table-scroll-bounce.table-uniform-list.row-0.0.table-cell-2 @123,122 61.5x27 role=Cell
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.table-body.table-scroll-bounce.table-uniform-list.row-0.0.table-cell-2.table-pane-cell-4294967297 @123,122 61.5x27
+window-backdrop.root.status-bar.mode @0,773 71x27
+window-backdrop.root.status-bar.status-right @1051,773 229x27
+window-backdrop.root.status-bar.status-right.key-guide-hint @1215,773 65x27
+window-backdrop.root.status-bar.status-right.status-fixed @1051,776.5 156x20
+window-backdrop.root.status-bar.status-right.status-fixed.read-only @1073,776.5 20x20 role=Button description="Editable (click to make read-only)" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.dropdown-menu:Name("language").popover:dropdown-menu:Name("language").language @1101,776.5 29x20 role=Button label="CSV" description="Language" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.dropdown-menu:Name("line-ending").popover:dropdown-menu:Name("line-ending").line-ending @1138,776.5 21x20 role=Button label="LF" description="Line ending for saving" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.dropdown-menu:Name("encoding").popover:dropdown-menu:Name("encoding").encoding @1167,776.5 40x20 role=Button label="UTF-8" description="Encoding for saving" focused=false
+== 77-diff
+window-backdrop.root.title-bar @0,0 1280x33
+window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.0 @36,1 105x32 role=Tab selected=false focused=false
+window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.1 @141,1 212x32 role=Tab selected=true focused=false
+window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.2 @353,1 103x32 role=Tab selected=false focused=false
+window-backdrop.root.title-bar.bar.tabs-left @1202,6 20x20 role=Button description="Scroll Tabs Left" disabled=true
+window-backdrop.root.title-bar.bar.tabs-right @1224,6 20x20 role=Button description="Scroll Tabs Right" disabled=true
+window-backdrop.root.title-bar.bar.new-tab @1246,6 20x20 role=Button description="New Tab" focused=false
+window-backdrop.root.title-bar.bar.app-menu @16,6.5 20x20 role=Button description="Menu" focused=false
+window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.0.close-2 @120,7 20x20 role=Button focused=false
+window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.1.close-4 @332,7 20x20 role=Button focused=false
+window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.2.close-3 @435,7 20x20 role=Button focused=false
+window-backdrop.root.title-bar.window-controls-start @12,16.5 0x0 hidden
+window-backdrop.root.title-bar.window-controls @1280,16.5 0x0 hidden
+window-backdrop.root.diff-reverse @101,37 20x20 role=Button description="The left side is the original. Click to swap sides" focused=false
+window-backdrop.root.diff-wrap @1168,37 20x20 role=Button description="Wrap Lines (Unified Only)" focused=false
+window-backdrop.root.diff-unified @1196,37 20x20 role=Button description="Unified View" focused=false
+window-backdrop.root.diff-split @1224,37 20x20 role=Button description="Split View" focused=false
+window-backdrop.root.diff-scope @1252,37 20x20 role=Button description="Show Changes Only" focused=false
+window-backdrop.root.input-115964116999 @0,68 1280x704 focused=false
+window-backdrop.root.input-115964116999.input-state @61,68 1219x704 role=MultilineTextInput value=<99 chars #e0aa585d661c1350> focused=false
+window-backdrop.root.status-bar.mode @0,773 71x27
+window-backdrop.root.status-bar.status-right @1207,773 73x27
+window-backdrop.root.status-bar.status-right.key-guide-hint @1215,773 65x27
+window-backdrop.root.status-bar.status-right.status-fixed @1207,776.5 0x19.5 hidden
+== 85-end
+window-backdrop.root.title-bar @0,0 1280x33
+window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.0 @36,1 105x32 role=Tab selected=true focused=false
+window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.1 @141,1 212x32 role=Tab selected=false focused=false
+window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.2 @353,1 103x32 role=Tab selected=false focused=false
+window-backdrop.root.title-bar.bar.tabs-left @1202,6 20x20 role=Button description="Scroll Tabs Left" disabled=true
+window-backdrop.root.title-bar.bar.tabs-right @1224,6 20x20 role=Button description="Scroll Tabs Right" disabled=true
+window-backdrop.root.title-bar.bar.new-tab @1246,6 20x20 role=Button description="New Tab" focused=false
+window-backdrop.root.title-bar.bar.app-menu @16,6.5 20x20 role=Button description="Menu" focused=false
+window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.0.close-2 @120,7 20x20 role=Button focused=false
+window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.1.close-4 @332,7 20x20 role=Button focused=false
+window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.2.close-3 @435,7 20x20 role=Button focused=false
+window-backdrop.root.title-bar.window-controls-start @12,16.5 0x0 hidden
+window-backdrop.root.title-bar.window-controls @1280,16.5 0x0 hidden
+window-backdrop.root.input-4294967310 @0,39 1280x733 focused=false
+window-backdrop.root.input-4294967310.input-state @10,39 1270x733 role=MultilineTextInput value="# note\n\nZZCANARY written by another app.\n" focused=false
+window-backdrop.root.input-4294967310.input-state.fold-0.fold-icon-0 @46,51 14x14 hidden role=Button focused=false
+window-backdrop.root.input-4294967310.input-state.fold-1.fold-icon-1 @46,95 14x14 role=Button focused=false
+window-backdrop.root.status-bar.mode @0,773 71x27
+window-backdrop.root.status-bar.status-right @980,773 300x27
+window-backdrop.root.status-bar.status-right.key-guide-hint @1215,773 65x27
+window-backdrop.root.status-bar.status-right.status-fixed @980,776.5 227x20
+window-backdrop.root.status-bar.status-right.status-fixed.read-only @1010,776.5 20x20 role=Button description="Editable (click to make read-only)" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.wrap @1038,776.5 20x20 role=Button description="Wrapping at the window width (click to turn off)" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.dropdown-menu:Name("language").popover:dropdown-menu:Name("language").language @1066,776.5 64x20 role=Button label="Markdown" description="Language" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.dropdown-menu:Name("line-ending").popover:dropdown-menu:Name("line-ending").line-ending @1138,776.5 21x20 role=Button label="LF" description="Line ending for saving" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.dropdown-menu:Name("encoding").popover:dropdown-menu:Name("encoding").encoding @1167,776.5 40x20 role=Button label="UTF-8" description="Encoding for saving" focused=false

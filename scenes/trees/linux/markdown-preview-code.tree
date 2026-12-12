@@ -1,0 +1,34 @@
+fonts: ui=Noto Sans CJK JP, mono=Noto Sans Mono CJK JP; fontconfig: monospace -> Noto Sans Mono CJK JP, sans-serif -> Noto Sans CJK JP, monospace:lang=ja -> Noto Sans Mono CJK JP, monospace:lang=zh-cn -> Noto Sans Mono CJK JP, monospace:lang=ko -> Noto Sans Mono CJK JP, sans-serif:lang=ja -> Noto Sans CJK JP, sans-serif:lang=zh-cn -> Noto Sans CJK JP, sans-serif:lang=ko -> Noto Sans CJK JP
+== 02-dark
+window-backdrop.root.title-bar @0,0 1280x33
+window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.0 @36,1 107x32 role=Tab selected=true focused=false
+window-backdrop.root.title-bar.bar.tabs-left @1202,6 20x20 role=Button description="Scroll Tabs Left" disabled=true
+window-backdrop.root.title-bar.bar.tabs-right @1224,6 20x20 role=Button description="Scroll Tabs Right" disabled=true
+window-backdrop.root.title-bar.bar.new-tab @1246,6 20x20 role=Button description="New Tab" focused=false
+window-backdrop.root.title-bar.bar.app-menu @16,6.5 20x20 role=Button description="Menu" focused=false
+window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.0.close-2 @122,7 20x20 role=Button focused=false
+window-backdrop.root.title-bar.window-controls-start @12,16.5 0x0 hidden
+window-backdrop.root.title-bar.window-controls @1280,16.5 0x0 hidden
+window-backdrop.root.input-4294967310 @0,33 1280x839 focused=false
+window-backdrop.root.input-4294967310.input-state @10,33 1270x839 role=MultilineTextInput value=<376 chars #67420d5cc409b935> focused=false
+window-backdrop.root.input-4294967310.input-state.fold-0.fold-icon-0 @46,45 14x14 role=Button focused=false
+window-backdrop.root.input-4294967310.input-state.fold-1.fold-icon-1 @46,89 14x14 hidden role=Button focused=false
+window-backdrop.root.input-4294967310.input-state.fold-2.fold-icon-2 @46,111 14x14 hidden role=Button focused=false
+window-backdrop.root.input-4294967310.input-state.fold-3.fold-icon-3 @46,265 14x14 hidden role=Button focused=false
+window-backdrop.root.input-4294967310.input-state.fold-4.fold-icon-4 @46,287 14x14 hidden role=Button focused=false
+window-backdrop.root.input-4294967310.input-state.fold-5.fold-icon-5 @46,375 14x14 hidden role=Button focused=false
+window-backdrop.root.input-4294967310.input-state.fold-6.fold-icon-6 @46,463 14x14 hidden role=Button focused=false
+window-backdrop.root.input-4294967310.input-state.fold-7.fold-icon-7 @46,551 14x14 hidden role=Button focused=false
+window-backdrop.root.input-4294967310.input-state.fold-8.fold-icon-8 @46,573 14x14 hidden role=Button focused=false
+window-backdrop.root.input-4294967310.input-state.fold-9.fold-icon-9 @46,683 14x14 hidden role=Button focused=false
+window-backdrop.root.input-4294967310.input-state.fold-10.fold-icon-10 @46,705 14x14 hidden role=Button focused=false
+window-backdrop.root.input-4294967310.input-state.fold-11.fold-icon-11 @46,793 14x14 hidden role=Button focused=false
+window-backdrop.root.status-bar.mode @0,873 71x27
+window-backdrop.root.status-bar.status-right @986,873 294x27
+window-backdrop.root.status-bar.status-right.key-guide-hint @1215,873 65x27
+window-backdrop.root.status-bar.status-right.status-fixed @986,876.5 221x20
+window-backdrop.root.status-bar.status-right.status-fixed.read-only @1010,876.5 20x20 role=Button description="Editable (click to make read-only)" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.wrap @1038,876.5 20x20 role=Button description="Wrapping at the window width (click to turn off)" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.dropdown-menu:Name("language").popover:dropdown-menu:Name("language").language @1066,876.5 64x20 role=Button label="Markdown" description="Language" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.dropdown-menu:Name("line-ending").popover:dropdown-menu:Name("line-ending").line-ending @1138,876.5 21x20 role=Button label="LF" description="Line ending for saving" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.dropdown-menu:Name("encoding").popover:dropdown-menu:Name("encoding").encoding @1167,876.5 40x20 role=Button label="UTF-8" description="Encoding for saving" focused=false

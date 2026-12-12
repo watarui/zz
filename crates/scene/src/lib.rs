@@ -2,12 +2,13 @@
 //!
 //! 1 場面 = zz の 1 回の起動。起動の前に作るファイルと設定、起動したあとに順に行う手順を書く。
 //! 場面の書き方は [`scene`]、キーの書き方は [`keys`]、流したあとのログの確かめは [`log_check`]、
-//! 流したときの時間の表は [`perf`]。
+//! 流したときの時間の表は [`perf`]、画面の要素のツリーと基準との比べ方は [`element_tree`]。
 //! 場面を TOML に書き出すのは [`mod@write`]、記録した入力を場面の手順に畳むのは [`record`]（入力の記録が使う）。
 //!
 //! 流すのは `cargo xtask shot`（Linux と macOS）。zz のプロセスの中でウインドウを出さずに描いて撮り、押す所は
 //! コンポーネントの名前で指す（zz の `scene_player`）。
 
+pub mod element_tree;
 pub mod keys;
 pub mod log_check;
 pub mod perf;
@@ -95,6 +96,48 @@ mod tests {
         assert_ne!(scenes.len(), 0);
         for (name, scene) in &scenes {
             assert!(!scene.about.is_empty(), "{name}: about is empty");
+        }
+    }
+
+    /// 要素のツリーの基準（`scenes/trees/<OS>/<シナリオ>.tree`）は、どれもリポジトリのシナリオのもので、画像の名前が
+    /// そのシナリオの手順 `shot` と同じ並びであること（消したシナリオの基準が残る・名前を変えた画像を、シナリオを
+    /// 実行せずに見つける）
+    #[test]
+    fn every_element_tree_baseline_matches_its_scene() {
+        let dir = scenes_dir().join(element_tree::BASELINE_DIR);
+        let scenes = load_dir(&scenes_dir(), &[]).unwrap();
+        let Ok(oses) = fs::read_dir(&dir) else {
+            return;
+        };
+        for os in oses {
+            let os = os.unwrap().path();
+            for file in fs::read_dir(&os).unwrap() {
+                let path = file.unwrap().path();
+                assert_eq!(
+                    path.extension().and_then(|extension| extension.to_str()),
+                    Some(element_tree::BASELINE_EXTENSION),
+                    "{}",
+                    path.display()
+                );
+                let name = path.file_stem().unwrap().to_str().unwrap();
+                let found = scenes.iter().find(|(scene, _)| scene == name);
+                assert!(found.is_some(), "{}: no scene {name}", path.display());
+                let (_, scene) = found.unwrap();
+                let expected: Vec<String> = scene
+                    .steps
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(index, step)| match step {
+                        Step::Shot(shot) => Some(scene::shot_stem(index + 1, shot)),
+                        _ => None,
+                    })
+                    .collect();
+                let text = fs::read_to_string(&path).unwrap();
+                let shots = element_tree::shots(&text)
+                    .map_err(|error| format!("{}: {error}", path.display()))
+                    .unwrap();
+                assert_eq!(shots, expected, "{}", path.display());
+            }
         }
     }
 

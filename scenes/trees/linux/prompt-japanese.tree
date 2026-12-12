@@ -1,0 +1,50 @@
+fonts: ui=Noto Sans CJK JP, mono=Noto Sans Mono CJK JP; fontconfig: monospace -> Noto Sans Mono CJK JP, sans-serif -> Noto Sans CJK JP, monospace:lang=ja -> Noto Sans Mono CJK JP, monospace:lang=zh-cn -> Noto Sans Mono CJK JP, monospace:lang=ko -> Noto Sans Mono CJK JP, sans-serif:lang=ja -> Noto Sans CJK JP, sans-serif:lang=zh-cn -> Noto Sans CJK JP, sans-serif:lang=ko -> Noto Sans CJK JP
+== 04-asked
+prompt @0,0 900x480 focused=missed
+window-backdrop.root.title-bar @0,0 900x33
+window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.0 @36,1 100x32 role=Tab selected=false focused=false
+window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.1 @136,1 105x32 role=Tab selected=true focused=false
+window-backdrop.root.title-bar.bar.tabs-left @822,6 20x20 role=Button description="左のタブを見る" disabled=true
+window-backdrop.root.title-bar.bar.tabs-right @844,6 20x20 role=Button description="右のタブを見る" disabled=true
+window-backdrop.root.title-bar.bar.new-tab @866,6 20x20 role=Button description="新しいタブ" focused=false
+window-backdrop.root.title-bar.bar.app-menu @16,6.5 20x20 role=Button description="メニュー" focused=false
+window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.0.close-2 @115,7 20x20 role=Button focused=false
+window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.1.close-3 @220,7 20x20 role=Button focused=false
+window-backdrop.root.title-bar.window-controls-start @12,16.5 0x0 hidden
+window-backdrop.root.title-bar.window-controls @900,16.5 0x0 hidden
+window-backdrop.root.input-4294967321 @0,39 900x413 focused=false
+window-backdrop.root.input-4294967321.input-state @10,39 890x413 role=MultilineTextInput value=<261 chars #7f55806887f6eefb> focused=false
+window-backdrop.root.input-4294967321.input-state.fold-0.fold-icon-0 @46,51 14x14 role=Button focused=false
+prompt.dialog @321.5,166.5 257x146.5
+prompt.dialog.button-0 @371.5,258 74x36
+prompt.dialog.button-1 @453.5,258 106x36
+window-backdrop.root.status-bar.mode @0,453 71x27
+window-backdrop.root.status-bar.status-right @600,453 300x27
+window-backdrop.root.status-bar.status-right.key-guide-hint @835,453 65x27
+window-backdrop.root.status-bar.status-right.status-fixed @600,456.5 227x20
+window-backdrop.root.status-bar.status-right.status-fixed.read-only @630,456.5 20x20 role=Button description="編集できる（押すと読み取り専用にする）" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.wrap @658,456.5 20x20 role=Button description="ウインドウの幅で折り返す（押すとやめる）" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.dropdown-menu:Name("language").popover:dropdown-menu:Name("language").language @686,456.5 64x20 role=Button label="Markdown" description="言語" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.dropdown-menu:Name("line-ending").popover:dropdown-menu:Name("line-ending").line-ending @758,456.5 21x20 role=Button label="LF" description="保存する改行コード" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.dropdown-menu:Name("encoding").popover:dropdown-menu:Name("encoding").encoding @787,456.5 40x20 role=Button label="UTF-8" description="保存する文字コード" focused=false
+== 11-closed
+window-backdrop.root.title-bar @0,0 900x33
+window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.0 @36,1 100x32 role=Tab selected=true focused=false
+window-backdrop.root.title-bar.bar.tabs-left @822,6 20x20 role=Button description="左のタブを見る" disabled=true
+window-backdrop.root.title-bar.bar.tabs-right @844,6 20x20 role=Button description="右のタブを見る" disabled=true
+window-backdrop.root.title-bar.bar.new-tab @866,6 20x20 role=Button description="新しいタブ" focused=false
+window-backdrop.root.title-bar.bar.app-menu @16,6.5 20x20 role=Button description="メニュー" focused=false
+window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.0.close-2 @115,7 20x20 role=Button focused=false
+window-backdrop.root.title-bar.window-controls-start @12,16.5 0x0 hidden
+window-backdrop.root.title-bar.window-controls @900,16.5 0x0 hidden
+window-backdrop.root.input-4294967310 @0,39 900x413 focused=false
+window-backdrop.root.input-4294967310.input-state @10,39 890x413 role=MultilineTextInput value=<260 chars #f729f4efe6e73e19> focused=false
+window-backdrop.root.status-bar.mode @0,453 71x27
+window-backdrop.root.status-bar.status-right @566,453 334x27
+window-backdrop.root.status-bar.status-right.key-guide-hint @835,453 65x27
+window-backdrop.root.status-bar.status-right.status-fixed @566,456.5 261x20
+window-backdrop.root.status-bar.status-right.status-fixed.read-only @590,456.5 20x20 role=Button description="編集できる（押すと読み取り専用にする）" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.wrap @618,456.5 20x20 role=Button description="ウインドウの幅で折り返す（押すとやめる）" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.dropdown-menu:Name("language").popover:dropdown-menu:Name("language").language @646,456.5 104x20 role=Button label="プレーンテキスト" description="言語" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.dropdown-menu:Name("line-ending").popover:dropdown-menu:Name("line-ending").line-ending @758,456.5 21x20 role=Button label="LF" description="保存する改行コード" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.dropdown-menu:Name("encoding").popover:dropdown-menu:Name("encoding").encoding @787,456.5 40x20 role=Button label="UTF-8" description="保存する文字コード" focused=false

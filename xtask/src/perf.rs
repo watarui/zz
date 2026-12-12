@@ -404,6 +404,8 @@ impl Runner {
             &self.binary,
             &out,
             &temp,
+            // 利用者と同じ描き方の時間を測るので、手元のフォントのまま
+            shot::Fonts::System,
         );
         if let Err(error) = fs::remove_dir_all(&temp)
             && error.kind() != std::io::ErrorKind::NotFound

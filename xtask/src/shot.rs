@@ -7,6 +7,7 @@
 //! cargo xtask shot --dir <フォルダ> …   # scenes/ でなく、そのフォルダの場面を流す（書きかけの場面を試す）
 //! cargo xtask shot --replay record-replay  # 場面の中で記録した入力の場面を 2 本目として流し、ファイルを比べる
 //! cargo xtask shot --jobs 8          # 8 本ずつ同時に流す（既定は 1 本ずつ。lavapipe で同時に流すと描き遅れが増える）
+//! cargo xtask shot --accept …        # 要素のツリーを比べずに、通ったシナリオの今のツリーをこの OS の基準として書く
 //! ```
 //!
 //! 流れ（1 場面 = zz の 1 回の起動）: zz を `scene-player` の feature 付きで作る → 一時フォルダにファイルと設定を書く →
@@ -17,14 +18,29 @@
 //! 描画は macOS は Metal、Linux は Vulkan。GPU のない Linux では、Mesa の CPU の Vulkan（lavapipe）に向ける
 //! （`VK_DRIVER_FILES=<lvp_icd の json>`。環境変数はそのまま zz に渡る）。
 //!
-//! 出力は `target/shots/<場面>/`: `NN-<名前>.png`（倍率 2）、`zz.log`、`result.txt`、`zz.stderr.txt`。
-//! ログの確かめが 1 つでも落ちた・ログに ERROR の行があった・途中で止まった場面があれば、終了コードは 0 以外。
-//! 画面のスレッドが止まった回数（`perf.stall`）は場面を落とさず、終わりに全部の場面の分を足して出す。
+//! 出力は `target/shots/<場面>/`: `NN-<名前>.png`（倍率 2）、`zz.log`、`result.txt`、`zz.stderr.txt`、要素のツリー
+//! `elements.tree`。ログの確かめが 1 つでも落ちた・ログに ERROR の行があった・途中で止まった・要素のツリーが基準と
+//! 違った場面があれば、終了コードは 0 以外。画面のスレッドが止まった回数（`perf.stall`）は場面を落とさず、終わりに
+//! 全部の場面の分を足して出す。
+//!
+//! 要素のツリー（[`zz_scene::element_tree`]）は、シナリオのフォルダの `trees/<OS>/<シナリオ>.tree`（OS は `linux`・
+//! `mac`）と比べる。違えば、違う行を `target/shots/<シナリオ>/tree-diff.txt` に書いて、そのシナリオを落とす。
+//! - その OS のフォルダがなければ、どのシナリオも比べず、終わりに 1 行出す（その OS の基準をまだ作っていない）
+//! - フォルダはあるのに、シナリオの基準がなければ落とす（足したシナリオの基準を作り忘れた）
+//! - 基準とフォントが違えば、比べずに終わりに数を出す（要素の場所と大きさはフォントで変わるので、基準を作った
+//!   機械とフォントが違う機械では比べられない）
+//! - 画像は比べない（人と作業エージェントが目で見るために撮る）
+//!
+//! Linux では、シナリオの zz は手元に入っているフォントでなく、devShell が渡すフォルダ（[`SCENE_FONTS_ENV`]）の
+//! フォントだけで描く（fontconfig の設定を一時フォルダに書いて渡す）。どの機械でも同じフォントになるので、同じ
+//! 基準と比べられる。基準にも、手元の機械のフォントは書かれない。`cargo xtask perf` は、利用者と同じ描き方の時間を
+//! 測るので、手元のフォントのまま。
 //!
 //! `--replay` を付けると、場面が通ったあと、その場面の中で入力の記録（`zz: record a scene`）が書き出した場面
 //! （一時フォルダの `recordings*/<日時>/scene.toml`）を 2 本目として流す（出力は `target/shots/<場面>.replay/`）。
 //! 2 本目も通り、2 本の終わりの作業フォルダで、記録した場面の `[[file]]` のファイルがバイト単位で同じなら通る。
 
+use std::fmt::Write as _;
 use std::fs;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
@@ -35,11 +51,34 @@ use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 use zz_scene::Scene;
+use zz_scene::element_tree::{self, Comparison};
 use zz_scene::log_check::STALLS_IN_RESULT;
-use zz_scene::scene::FileContent;
+use zz_scene::scene::{FileContent, Os};
 
 /// 使い方
-pub const USAGE: &str = "usage: cargo xtask shot [--keep] [--replay] [--shard <i/n>] [--jobs <n>] [--dir <folder>] [scene…]";
+pub const USAGE: &str = "usage: cargo xtask shot [--keep] [--replay] [--accept] [--shard <i/n>] [--jobs <n>] [--dir <folder>] [scene…]";
+
+/// 要素のツリーの基準を選ぶ OS（`trees/linux/`・`trees/mac/`）
+const OS: Os = if cfg!(target_os = "macos") {
+    Os::Mac
+} else {
+    Os::Linux
+};
+
+/// シナリオの zz が使うフォントのフォルダ（`:` 区切り）を渡す環境変数（devShell が nixpkgs のフォントを指す。Linux だけ）
+const SCENE_FONTS_ENV: &str = "ZZ_SCENE_FONTS";
+
+/// フォントを [`SCENE_FONTS_ENV`] のフォルダに限ったときの、等幅（`monospace`）と UI（`sans-serif`）のフォント
+const SCENE_FONT_FAMILIES: [(&str, &str); 2] = [
+    ("monospace", "Noto Sans Mono CJK JP"),
+    ("sans-serif", "Noto Sans CJK JP"),
+];
+
+/// 要素のツリーが基準と違ったときに、違う行を書くファイル（シナリオの出力のフォルダの中）
+const TREE_DIFF: &str = "tree-diff.txt";
+
+/// 要素のツリーが基準と違ったとき、端末に出す違う行の数の上限（全部は [`TREE_DIFF`] にある）
+const TREE_DIFF_SHOWN: usize = 20;
 
 /// 場面の上限（`timeout`）に足す、起動と後始末の分
 const STARTUP_ALLOWANCE: Duration = Duration::from_secs(60);
@@ -75,6 +114,9 @@ pub fn run(args: &[String]) -> Result<bool, String> {
         }
         None => all,
     };
+    let trees = Trees::new(&scenes_dir, options.accept);
+    let fonts_dir = scene_fonts();
+    let fonts = fonts_dir.as_deref().map_or(Fonts::System, Fonts::Only);
     let binary = build_zz(&root, Profile::Debug)?;
     let temp_base = std::env::temp_dir();
     let jobs = options.jobs.min(scenes.len()).max(1);
@@ -83,14 +125,16 @@ pub fn run(args: &[String]) -> Result<bool, String> {
     }
     // 次に流すシナリオの番号。手の空いた働き手が 1 つずつ取る
     let next = AtomicUsize::new(0);
-    // シナリオごとの（通ったか、画面のスレッドが止まった回数）。番号の順に並べ直すため、番号の所に入れる
-    let results: Mutex<Vec<Option<(bool, usize)>>> = Mutex::new(vec![None; scenes.len()]);
+    // シナリオごとの結果。番号の順に並べ直すため、番号の所に入れる
+    let results: Mutex<Vec<Option<Finished>>> = Mutex::new(vec![None; scenes.len()]);
     let shared = Shared {
         scenes_dir: &scenes_dir,
         binary: &binary,
         root: &root,
         temp_base: &temp_base,
         options: &options,
+        trees: &trees,
+        fonts,
     };
     let run_next = || {
         loop {
@@ -98,11 +142,11 @@ pub fn run(args: &[String]) -> Result<bool, String> {
             let Some((name, scene)) = scenes.get(index) else {
                 return;
             };
-            let (passed, line, stalled) = run_one(name, scene, index, &shared);
+            let (line, finished) = run_one(name, scene, index, &shared);
             // 終わった順に 1 行ずつ出す（並列でも行は混ざらない）
             println!("{line}");
             if let Ok(mut results) = results.lock() {
-                results[index] = Some((passed, stalled));
+                results[index] = Some(finished);
             }
         }
     };
@@ -121,14 +165,26 @@ pub fn run(args: &[String]) -> Result<bool, String> {
     let mut all_passed = true;
     // 画面のスレッドが止まった回数と、止まったシナリオ（名前の順）
     let mut stalls = (0, Vec::new());
+    // フォントが基準と違って、要素のツリーを比べなかったシナリオ（名前の順）
+    let mut other_fonts = Vec::new();
     for ((name, _), result) in scenes.iter().zip(&results) {
         // 結果のないシナリオ（働き手が途中で落ちた）は落ちたことにする
-        let (passed, stalled) = result.unwrap_or((false, 0));
-        all_passed &= passed;
-        if stalled > 0 {
-            stalls.0 += stalled;
+        let finished = result.unwrap_or(Finished {
+            passed: false,
+            stalls: 0,
+            other_fonts: false,
+        });
+        all_passed &= finished.passed;
+        if finished.stalls > 0 {
+            stalls.0 += finished.stalls;
             stalls.1.push(name.as_str());
         }
+        if finished.other_fonts {
+            other_fonts.push(name.as_str());
+        }
+    }
+    if let Some(note) = trees.note(&other_fonts) {
+        println!("{note}");
     }
     // 止まっても場面は落とさない（GPU のない機械の描画では、製品の不具合でなくても止まりうる）。数だけ出す
     println!(
@@ -150,11 +206,24 @@ struct Shared<'a> {
     root: &'a Path,
     temp_base: &'a Path,
     options: &'a Options,
+    trees: &'a Trees,
+    fonts: Fonts<'a>,
 }
 
-/// シナリオを 1 本流し（`--replay` なら 2 本目も）、（通ったか、出す 1 行、画面のスレッドが止まった回数）を返す。
+/// 1 本のシナリオの結果
+#[derive(Debug, Clone, Copy)]
+struct Finished {
+    /// 通ったか
+    passed: bool,
+    /// 画面のスレッドが止まり始めた回数
+    stalls: usize,
+    /// 基準とフォントが違って、要素のツリーを比べなかったか
+    other_fonts: bool,
+}
+
+/// シナリオを 1 本流し（`--replay` なら 2 本目も）、（出す行、結果）を返す。
 /// 一時フォルダは番号 `index` で分けるので、並列に流しても重ならない
-fn run_one(name: &str, scene: &Scene, index: usize, shared: &Shared<'_>) -> (bool, String, usize) {
+fn run_one(name: &str, scene: &Scene, index: usize, shared: &Shared<'_>) -> (String, Finished) {
     let out = shared.root.join("target").join("shots").join(name);
     let temp = shared
         .temp_base
@@ -167,14 +236,27 @@ fn run_one(name: &str, scene: &Scene, index: usize, shared: &Shared<'_>) -> (boo
         shared.binary,
         &out,
         &temp,
+        shared.fonts,
     )
     .map(|ran| (ran.passed, ran.summary));
+    // 要素のツリーは 1 本目だけ（記録から作った 2 本目には基準がない）
+    let mut tree = None;
+    let outcome = outcome.map(|(passed, summary)| {
+        let checked = shared.trees.check(name, passed, &out);
+        let joined = match checked.summary() {
+            Some(part) => format!("{summary}; {part}"),
+            None => summary,
+        };
+        let passed = passed && !checked.is_failure();
+        tree = Some(checked);
+        (passed, joined)
+    });
     let outcome = match outcome {
         Ok((true, summary)) if shared.options.replay => {
             let second = shared
                 .temp_base
                 .join(format!("zz-shot-replay-{}-{index}", std::process::id()));
-            let replayed = replay(name, &temp, shared.binary, shared.root, &second);
+            let replayed = replay(name, &temp, shared, &second);
             finish_temp(&second, shared.options.keep);
             replayed.map(|(passed, replayed)| (passed, format!("{summary}; {replayed}")))
         }
@@ -185,13 +267,175 @@ fn run_one(name: &str, scene: &Scene, index: usize, shared: &Shared<'_>) -> (boo
         Ok(result) => result,
         Err(error) => (false, error),
     };
-    let line = format!(
+    let mut line = format!(
         "{} {name}: {summary} ({:.1} s) -> {}",
         if passed { "ok  " } else { "FAIL" },
         started.elapsed().as_secs_f64(),
         out.display()
     );
-    (passed, line, stalls_in(&out))
+    if let Some(TreeCheck::Differs(report)) = &tree {
+        for shown in report.lines().take(TREE_DIFF_SHOWN) {
+            line.push_str("\n      ");
+            line.push_str(shown);
+        }
+    }
+    let finished = Finished {
+        passed,
+        stalls: stalls_in(&out),
+        other_fonts: matches!(tree, Some(TreeCheck::OtherFonts)),
+    };
+    (line, finished)
+}
+
+/// 要素のツリーの基準（シナリオのフォルダの `trees/<OS>/`）の扱い
+struct Trees {
+    /// この OS の基準のフォルダ
+    dir: PathBuf,
+    /// 比べ方
+    mode: TreeMode,
+}
+
+/// 要素のツリーの比べ方
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TreeMode {
+    /// 基準と比べる
+    Compare,
+    /// この OS の基準のフォルダがないので、比べない
+    NoBaselines,
+    /// 比べずに、通ったシナリオの今のツリーを基準として書く（`--accept`）
+    Accept,
+}
+
+/// 1 本のシナリオの要素のツリーの結果
+#[derive(Debug, PartialEq, Eq)]
+enum TreeCheck {
+    /// 基準と同じ
+    Same,
+    /// この OS の基準のフォルダがないので、比べなかった
+    NotCompared,
+    /// 基準とフォントが違うので、比べなかった（違うフォントは [`TREE_DIFF`] に書いた）
+    OtherFonts,
+    /// 基準と違う（違う行。[`TREE_DIFF`] にも書いた）
+    Differs(String),
+    /// シナリオの基準がない
+    NoBaseline,
+    /// 今のツリーを基準として書いた（`--accept`）
+    Accepted,
+    /// シナリオが落ちたので、基準として書かなかった（`--accept`）
+    NotAccepted,
+    /// 読み書きできなかった（わけ）
+    Broken(String),
+}
+
+impl Trees {
+    /// シナリオのフォルダ `scenes_dir` の、この OS の基準を使う（`accept` なら書く）
+    fn new(scenes_dir: &Path, accept: bool) -> Self {
+        let dir = scenes_dir.join(element_tree::BASELINE_DIR).join(OS.name());
+        let mode = if accept {
+            TreeMode::Accept
+        } else if dir.is_dir() {
+            TreeMode::Compare
+        } else {
+            TreeMode::NoBaselines
+        };
+        Self { dir, mode }
+    }
+
+    /// シナリオ `name` の基準のファイル
+    fn baseline(&self, name: &str) -> PathBuf {
+        self.dir
+            .join(format!("{name}.{}", element_tree::BASELINE_EXTENSION))
+    }
+
+    /// シナリオ `name`（通ったかは `passed`）の、出力のフォルダ `out` の要素のツリーを、基準と比べる（`--accept` なら
+    /// 基準として書く）
+    fn check(&self, name: &str, passed: bool, out: &Path) -> TreeCheck {
+        let now_path = out.join(element_tree::FILE);
+        let baseline_path = self.baseline(name);
+        match self.mode {
+            TreeMode::NoBaselines => TreeCheck::NotCompared,
+            TreeMode::Accept if !passed => TreeCheck::NotAccepted,
+            TreeMode::Accept => fs::create_dir_all(&self.dir)
+                .and_then(|()| fs::copy(&now_path, &baseline_path))
+                .map_or_else(
+                    |error| TreeCheck::Broken(format!("cannot accept the element tree: {error}")),
+                    |_| TreeCheck::Accepted,
+                ),
+            TreeMode::Compare => {
+                let Ok(baseline) = fs::read_to_string(&baseline_path) else {
+                    return TreeCheck::NoBaseline;
+                };
+                let now = match fs::read_to_string(&now_path) {
+                    Ok(now) => now,
+                    Err(error) => {
+                        return TreeCheck::Broken(format!("{}: {error}", now_path.display()));
+                    }
+                };
+                match element_tree::compare(&baseline, &now) {
+                    Err(error) => TreeCheck::Broken(error),
+                    Ok(Comparison::Same) => TreeCheck::Same,
+                    Ok(compared) => {
+                        let report = compared.report();
+                        let diff = out.join(TREE_DIFF);
+                        if let Err(error) = fs::write(&diff, &report) {
+                            return TreeCheck::Broken(format!("{}: {error}", diff.display()));
+                        }
+                        match compared {
+                            Comparison::FontsDiffer { .. } => TreeCheck::OtherFonts,
+                            _ => TreeCheck::Differs(report),
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// 終わりに出す 1 行（比べなかったシナリオがあるとき）。`other_fonts` はフォントが基準と違ったシナリオ
+    fn note(&self, other_fonts: &[&str]) -> Option<String> {
+        match self.mode {
+            TreeMode::NoBaselines => Some(format!(
+                "element trees: no baselines for {} in {}; not compared (write them with `cargo xtask shot --accept`)",
+                OS.name(),
+                self.dir.display()
+            )),
+            _ if !other_fonts.is_empty() => Some(format!(
+                "element trees: not compared in {} scene(s), as the fonts differ from the baselines' \
+                 (see {TREE_DIFF} in each): {}",
+                other_fonts.len(),
+                other_fonts.join(", ")
+            )),
+            _ => None,
+        }
+    }
+}
+
+impl TreeCheck {
+    /// シナリオを落とすか
+    fn is_failure(&self) -> bool {
+        matches!(self, Self::Differs(_) | Self::NoBaseline | Self::Broken(_))
+    }
+
+    /// 1 行のまとめに足す言葉（足さないなら `None`）
+    fn summary(&self) -> Option<String> {
+        match self {
+            Self::NotCompared => None,
+            Self::Same => Some("the same element tree".to_string()),
+            Self::OtherFonts => {
+                Some("element tree not compared (the fonts differ from the baseline's)".to_string())
+            }
+            Self::Differs(_) => Some(format!(
+                "the element tree differs from the baseline (see {TREE_DIFF}; to take this one, \
+                 run `cargo xtask shot --accept <scene>`)"
+            )),
+            Self::NoBaseline => Some(
+                "no element-tree baseline (write it with `cargo xtask shot --accept <scene>`)"
+                    .to_string(),
+            ),
+            Self::Accepted => Some("element tree accepted as the baseline".to_string()),
+            Self::NotAccepted => Some("element tree not accepted (the scene failed)".to_string()),
+            Self::Broken(reason) => Some(format!("element tree: {reason}")),
+        }
+    }
 }
 
 /// `--shard i/n` の i 組目。名前の順に 1 つずつ配る（続きで切ると、重い場面が 1 つの組に偏る）。
@@ -219,8 +463,7 @@ fn finish_temp(temp: &Path, keep: bool) {
 fn replay(
     name: &str,
     first: &Path,
-    binary: &Path,
-    root: &Path,
+    shared: &Shared<'_>,
     second: &Path,
 ) -> Result<(bool, String), String> {
     let scene_file = find_recording(first)?;
@@ -228,13 +471,22 @@ fn replay(
         .map_err(|error| format!("{}: {error}", scene_file.display()))?;
     let scene =
         zz_scene::scene::parse(&source).map_err(|error| format!("the recorded scene: {error}"))?;
-    let out = root
+    let out = shared
+        .root
         .join("target")
         .join("shots")
         .join(format!("{name}.replay"));
     let Ran {
         passed, summary, ..
-    } = run_scene(&scene, &scene_file, None, binary, &out, second)?;
+    } = run_scene(
+        &scene,
+        &scene_file,
+        None,
+        shared.binary,
+        &out,
+        second,
+        shared.fonts,
+    )?;
     if !passed {
         return Ok((false, format!("the replay failed: {summary}")));
     }
@@ -315,6 +567,8 @@ struct Options {
     keep: bool,
     /// 場面の中で記録した入力の場面を、2 本目として流して比べる
     replay: bool,
+    /// 要素のツリーを比べずに、通ったシナリオの今のツリーを基準として書く
+    accept: bool,
     /// 場面のフォルダ（`None` なら `scenes/`）
     dir: Option<PathBuf>,
     /// 全体を n 組に分けたうちの i 組目だけを流す（`--shard i/n`。1 から n）
@@ -329,6 +583,7 @@ impl Options {
         let mut options = Self {
             keep: false,
             replay: false,
+            accept: false,
             dir: None,
             shard: None,
             jobs: 1,
@@ -339,6 +594,7 @@ impl Options {
             match arg.as_str() {
                 "--keep" => options.keep = true,
                 "--replay" => options.replay = true,
+                "--accept" => options.accept = true,
                 "--dir" => {
                     let dir = args
                         .next()
@@ -445,6 +701,58 @@ pub struct Ran {
     pub peak_kib: Option<u64>,
 }
 
+/// シナリオの zz が使うフォント
+#[derive(Debug, Clone, Copy)]
+pub enum Fonts<'a> {
+    /// 手元に入っているフォント
+    System,
+    /// これらのフォルダのフォントだけ（fontconfig の設定を一時フォルダに書いて、`FONTCONFIG_FILE` で渡す）
+    Only(&'a [PathBuf]),
+}
+
+/// シナリオの zz が使うフォントのフォルダ（Linux で [`SCENE_FONTS_ENV`] があるときだけ）。Linux でないときは、
+/// 手元のフォントで描くことと、そのわけを出す
+fn scene_fonts() -> Option<Vec<PathBuf>> {
+    if OS != Os::Linux {
+        return None;
+    }
+    let dirs = std::env::var_os(SCENE_FONTS_ENV).filter(|dirs| !dirs.is_empty());
+    if dirs.is_none() {
+        println!(
+            "{SCENE_FONTS_ENV} is not set: the scenes use this machine's fonts, so the element trees \
+             are not compared (run through the devShell)"
+        );
+    }
+    dirs.map(|dirs| std::env::split_paths(&dirs).collect())
+}
+
+/// フォントをフォルダ `dirs` に限る fontconfig の設定（手元の設定は読まない。等幅と UI のフォントを決める）。
+/// 読んだフォントの控えは `cache` に置く
+fn fontconfig_file(dirs: &[PathBuf], cache: &Path) -> String {
+    let escape = |path: &Path| {
+        path.display()
+            .to_string()
+            .replace('&', "&amp;")
+            .replace('<', "&lt;")
+            .replace('>', "&gt;")
+    };
+    let mut text = String::from(
+        "<?xml version=\"1.0\"?>\n<!DOCTYPE fontconfig SYSTEM \"urn:fontconfig:fonts.dtd\">\n<fontconfig>\n",
+    );
+    for dir in dirs {
+        let _ = writeln!(text, "  <dir>{}</dir>", escape(dir));
+    }
+    let _ = writeln!(text, "  <cachedir>{}</cachedir>", escape(cache));
+    for (generic, family) in SCENE_FONT_FAMILIES {
+        let _ = writeln!(
+            text,
+            "  <alias binding=\"same\"><family>{generic}</family><prefer><family>{family}</family></prefer></alias>"
+        );
+    }
+    text.push_str("</fontconfig>\n");
+    text
+}
+
 /// 1 場面を流す。`generated` があれば、`gen/` で始まる `source` はそのフォルダから探す（作った入力の置き場）
 pub fn run_scene(
     scene: &Scene,
@@ -453,6 +761,7 @@ pub fn run_scene(
     binary: &Path,
     out: &Path,
     temp: &Path,
+    fonts: Fonts<'_>,
 ) -> Result<Ran, String> {
     remove_dir(out)?;
     fs::create_dir_all(out).map_err(|error| format!("{}: {error}", out.display()))?;
@@ -464,6 +773,15 @@ pub fn run_scene(
     let mut command = Command::new(binary);
     for name in CLEARED_ENV {
         command.env_remove(name);
+    }
+    if let Fonts::Only(dir) = fonts {
+        let config = temp.join("fonts.conf");
+        fs::write(
+            &config,
+            fontconfig_file(dir, &temp.join(".cache/fontconfig")),
+        )
+        .map_err(|error| format!("{}: {error}", config.display()))?;
+        command.env("FONTCONFIG_FILE", &config);
     }
     let child = command
         .args(&scene.open)
@@ -667,11 +985,70 @@ mod tests {
         fs::remove_dir_all(&base).unwrap();
     }
 
+    /// 要素のツリーは、この OS の基準と比べる。違えば違う行を書いて落とし、基準がなければ落とし、フォントが違えば
+    /// 比べない。`--accept` なら、通ったシナリオだけ基準に書く
+    #[test]
+    fn element_trees_are_compared_with_this_os_baseline() {
+        let base = std::env::temp_dir().join(format!("zz-xtask-trees-{}", std::process::id()));
+        remove_dir(&base).unwrap();
+        let (scenes, out) = (base.join("scenes"), base.join("out"));
+        fs::create_dir_all(&scenes).unwrap();
+        fs::create_dir_all(&out).unwrap();
+        let tree = |fonts: &str, line: &str| format!("fonts: {fonts}\n== 01-a\n{line}\n");
+        fs::write(out.join(element_tree::FILE), tree("A", "a @0,0 1x1")).unwrap();
+        // 基準のフォルダがなければ比べない
+        let trees = Trees::new(&scenes, false);
+        assert_eq!(trees.check("s", true, &out), TreeCheck::NotCompared);
+        assert!(trees.note(&[]).unwrap().contains("no baselines for"));
+        // 書くのは通ったシナリオだけ
+        let accepting = Trees::new(&scenes, true);
+        assert_eq!(accepting.check("s", false, &out), TreeCheck::NotAccepted);
+        assert!(!accepting.baseline("s").exists());
+        assert_eq!(accepting.check("s", true, &out), TreeCheck::Accepted);
+        let trees = Trees::new(&scenes, false);
+        assert_eq!(trees.check("s", true, &out), TreeCheck::Same);
+        assert_eq!(trees.check("t", true, &out), TreeCheck::NoBaseline);
+        assert!(trees.check("t", true, &out).is_failure());
+        assert_eq!(trees.note(&[]), None);
+        // 要素が 1 つ消えたら落ちる
+        fs::write(out.join(element_tree::FILE), tree("A", "")).unwrap();
+        let differs = trees.check("s", true, &out);
+        assert!(differs.is_failure());
+        let diff = fs::read_to_string(out.join(TREE_DIFF)).unwrap();
+        assert!(diff.contains("- a @0,0 1x1"), "{diff}");
+        // フォントが違えば比べない（落とさない）
+        fs::write(out.join(element_tree::FILE), tree("B", "")).unwrap();
+        let other = trees.check("s", true, &out);
+        assert_eq!(other, TreeCheck::OtherFonts);
+        assert!(!other.is_failure());
+        assert!(trees.note(&["s"]).unwrap().contains("1 scene(s)"));
+        remove_dir(&base).unwrap();
+    }
+
+    /// フォントを限る設定は、フォルダと控えの置き場と、等幅・UI のフォントだけを書く（パスの記号は XML の書き方にする）
+    #[test]
+    fn the_fontconfig_file_lists_only_the_scene_fonts() {
+        let dirs = [PathBuf::from("/fonts/a&b"), PathBuf::from("/fonts/c")];
+        let text = fontconfig_file(&dirs, Path::new("/tmp/cache"));
+        assert!(
+            text.contains("<dir>/fonts/a&amp;b</dir>\n  <dir>/fonts/c</dir>"),
+            "{text}"
+        );
+        assert!(text.contains("<cachedir>/tmp/cache</cachedir>"), "{text}");
+        assert!(
+            text.contains(
+                "<family>monospace</family><prefer><family>Noto Sans Mono CJK JP</family>"
+            ),
+            "{text}"
+        );
+        assert!(!text.contains("<include"), "{text}");
+    }
+
     #[test]
     fn options() {
-        let args = ["--keep", "a.toml", "--replay", "b"].map(String::from);
+        let args = ["--keep", "a.toml", "--replay", "b", "--accept"].map(String::from);
         let options = Options::parse(&args).unwrap();
-        assert!(options.keep && options.replay);
+        assert!(options.keep && options.replay && options.accept);
         assert_eq!(options.names, ["a", "b"]);
         assert_eq!(options.shard, None);
         assert_eq!(options.jobs, 1);

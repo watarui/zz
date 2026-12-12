@@ -434,7 +434,13 @@ impl Step {
 /// 絵のファイル名（`NN-<名前>.png`。`NN` は手順の番号で、1 から数える）
 #[must_use]
 pub fn shot_file_name(step_number: usize, name: &str) -> String {
-    format!("{step_number:02}-{name}.png")
+    format!("{}.png", shot_stem(step_number, name))
+}
+
+/// 画像の名前（`NN-<名前>`。画像のファイル名から拡張子を除いたもの。要素のツリーの区切りにも使う）
+#[must_use]
+pub fn shot_stem(step_number: usize, name: &str) -> String {
+    format!("{step_number:02}-{name}")
 }
 
 /// TOML の形そのまま（読み取ったあと [`Scene`] に直す）

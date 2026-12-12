@@ -1,0 +1,129 @@
+fonts: ui=Noto Sans CJK JP, mono=Noto Sans Mono CJK JP; fontconfig: monospace -> Noto Sans Mono CJK JP, sans-serif -> Noto Sans CJK JP, monospace:lang=ja -> Noto Sans Mono CJK JP, monospace:lang=zh-cn -> Noto Sans Mono CJK JP, monospace:lang=ko -> Noto Sans Mono CJK JP, sans-serif:lang=ja -> Noto Sans CJK JP, sans-serif:lang=zh-cn -> Noto Sans CJK JP, sans-serif:lang=ko -> Noto Sans CJK JP
+== 01-opened
+window-backdrop.root.title-bar @0,0 1280x33
+window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.0 @36,1 149x32 role=Tab selected=true focused=false
+window-backdrop.root.title-bar.bar.tabs-left @1202,6 20x20 role=Button description="Scroll Tabs Left" disabled=true
+window-backdrop.root.title-bar.bar.tabs-right @1224,6 20x20 role=Button description="Scroll Tabs Right" disabled=true
+window-backdrop.root.title-bar.bar.new-tab @1246,6 20x20 role=Button description="New Tab" focused=false
+window-backdrop.root.title-bar.bar.app-menu @16,6.5 20x20 role=Button description="Menu" focused=false
+window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.0.close-2 @164,7 20x20 role=Button focused=false
+window-backdrop.root.title-bar.window-controls-start @12,16.5 0x0 hidden
+window-backdrop.root.title-bar.window-controls @1280,16.5 0x0 hidden
+window-backdrop.root.diff-reverse @46,37 20x20 role=Button description="The left side is the original. Click to swap sides" focused=false
+window-backdrop.root.diff-wrap @1168,37 20x20 role=Button description="Wrap Lines (Unified Only)" focused=false
+window-backdrop.root.diff-unified @1196,37 20x20 role=Button description="Unified View" focused=false
+window-backdrop.root.diff-split @1224,37 20x20 role=Button description="Split View" focused=false
+window-backdrop.root.diff-scope @1252,37 20x20 role=Button description="Show Changes Only" focused=false
+window-backdrop.root.input-12884901894 @0,68 1280x704 focused=false
+window-backdrop.root.input-12884901894.input-state @95.5,68 1184.5x704 role=MultilineTextInput value=<817 chars #1dce336b260e2b64> focused=false
+window-backdrop.root.status-bar.mode @0,773 71x27
+window-backdrop.root.status-bar.status-right @1207,773 73x27
+window-backdrop.root.status-bar.status-right.key-guide-hint @1215,773 65x27
+window-backdrop.root.status-bar.status-right.status-fixed @1207,776.5 0x19.5 hidden
+== 04-all-lines
+window-backdrop.root.title-bar @0,0 1280x33
+window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.0 @36,1 149x32 role=Tab selected=true focused=false
+window-backdrop.root.title-bar.bar.tabs-left @1202,6 20x20 role=Button description="Scroll Tabs Left" disabled=true
+window-backdrop.root.title-bar.bar.tabs-right @1224,6 20x20 role=Button description="Scroll Tabs Right" disabled=true
+window-backdrop.root.title-bar.bar.new-tab @1246,6 20x20 role=Button description="New Tab" focused=false
+window-backdrop.root.title-bar.bar.app-menu @16,6.5 20x20 role=Button description="Menu" focused=false
+window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.0.close-2 @164,7 20x20 role=Button focused=false
+window-backdrop.root.title-bar.window-controls-start @12,16.5 0x0 hidden
+window-backdrop.root.title-bar.window-controls @1280,16.5 0x0 hidden
+window-backdrop.root.diff-reverse @46,37 20x20 role=Button description="The left side is the original. Click to swap sides" focused=false
+window-backdrop.root.diff-wrap @1168,37 20x20 role=Button description="Wrap Lines (Unified Only)" focused=false
+window-backdrop.root.diff-unified @1196,37 20x20 role=Button description="Unified View" focused=false
+window-backdrop.root.diff-split @1224,37 20x20 role=Button description="Split View" focused=false
+window-backdrop.root.diff-scope @1252,37 20x20 role=Button description="Show Changes Only" focused=false
+window-backdrop.root.input-21474836486 @0,68 1280x704 focused=false
+window-backdrop.root.input-21474836486.input-state @95.5,68 1184.5x704 role=MultilineTextInput value=<10726 chars #ac932869b2cb2aab> focused=false
+window-backdrop.root.status-bar.mode @0,773 71x27
+window-backdrop.root.status-bar.status-right @1191,773 89x27
+window-backdrop.root.status-bar.status-right.key-guide-hint @1215,773 65x27
+window-backdrop.root.status-bar.status-right.status-fixed @1191,776.5 16x19.5
+== 07-next-1
+window-backdrop.root.title-bar @0,0 1280x33
+window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.0 @36,1 149x32 role=Tab selected=true focused=false
+window-backdrop.root.title-bar.bar.tabs-left @1202,6 20x20 role=Button description="Scroll Tabs Left" disabled=true
+window-backdrop.root.title-bar.bar.tabs-right @1224,6 20x20 role=Button description="Scroll Tabs Right" disabled=true
+window-backdrop.root.title-bar.bar.new-tab @1246,6 20x20 role=Button description="New Tab" focused=false
+window-backdrop.root.title-bar.bar.app-menu @16,6.5 20x20 role=Button description="Menu" focused=false
+window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.0.close-2 @164,7 20x20 role=Button focused=false
+window-backdrop.root.title-bar.window-controls-start @12,16.5 0x0 hidden
+window-backdrop.root.title-bar.window-controls @1280,16.5 0x0 hidden
+window-backdrop.root.diff-reverse @46,37 20x20 role=Button description="The left side is the original. Click to swap sides" focused=false
+window-backdrop.root.diff-wrap @1168,37 20x20 role=Button description="Wrap Lines (Unified Only)" focused=false
+window-backdrop.root.diff-unified @1196,37 20x20 role=Button description="Unified View" focused=false
+window-backdrop.root.diff-split @1224,37 20x20 role=Button description="Split View" focused=false
+window-backdrop.root.diff-scope @1252,37 20x20 role=Button description="Show Changes Only" focused=false
+window-backdrop.root.input-21474836486 @0,68 1280x704 focused=false
+window-backdrop.root.input-21474836486.input-state @95.5,68 1184.5x704 role=MultilineTextInput value=<10726 chars #ac932869b2cb2aab> focused=false
+window-backdrop.root.status-bar.mode @0,773 71x27
+window-backdrop.root.status-bar.status-right @1185,773 95x27
+window-backdrop.root.status-bar.status-right.key-guide-hint @1215,773 65x27
+window-backdrop.root.status-bar.status-right.status-fixed @1185,776.5 22x19.5
+== 10-next-2
+window-backdrop.root.title-bar @0,0 1280x33
+window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.0 @36,1 149x32 role=Tab selected=true focused=false
+window-backdrop.root.title-bar.bar.tabs-left @1202,6 20x20 role=Button description="Scroll Tabs Left" disabled=true
+window-backdrop.root.title-bar.bar.tabs-right @1224,6 20x20 role=Button description="Scroll Tabs Right" disabled=true
+window-backdrop.root.title-bar.bar.new-tab @1246,6 20x20 role=Button description="New Tab" focused=false
+window-backdrop.root.title-bar.bar.app-menu @16,6.5 20x20 role=Button description="Menu" focused=false
+window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.0.close-2 @164,7 20x20 role=Button focused=false
+window-backdrop.root.title-bar.window-controls-start @12,16.5 0x0 hidden
+window-backdrop.root.title-bar.window-controls @1280,16.5 0x0 hidden
+window-backdrop.root.diff-reverse @46,37 20x20 role=Button description="The left side is the original. Click to swap sides" focused=false
+window-backdrop.root.diff-wrap @1168,37 20x20 role=Button description="Wrap Lines (Unified Only)" focused=false
+window-backdrop.root.diff-unified @1196,37 20x20 role=Button description="Unified View" focused=false
+window-backdrop.root.diff-split @1224,37 20x20 role=Button description="Split View" focused=false
+window-backdrop.root.diff-scope @1252,37 20x20 role=Button description="Show Changes Only" focused=false
+window-backdrop.root.input-21474836486 @0,68 1280x704 focused=false
+window-backdrop.root.input-21474836486.input-state @95.5,68 1184.5x704 role=MultilineTextInput value=<10726 chars #ac932869b2cb2aab> focused=false
+window-backdrop.root.status-bar.mode @0,773 71x27
+window-backdrop.root.status-bar.status-right @1179,773 101x27
+window-backdrop.root.status-bar.status-right.key-guide-hint @1215,773 65x27
+window-backdrop.root.status-bar.status-right.status-fixed @1179,776.5 28x19.5
+== 13-previous
+window-backdrop.root.title-bar @0,0 1280x33
+window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.0 @36,1 149x32 role=Tab selected=true focused=false
+window-backdrop.root.title-bar.bar.tabs-left @1202,6 20x20 role=Button description="Scroll Tabs Left" disabled=true
+window-backdrop.root.title-bar.bar.tabs-right @1224,6 20x20 role=Button description="Scroll Tabs Right" disabled=true
+window-backdrop.root.title-bar.bar.new-tab @1246,6 20x20 role=Button description="New Tab" focused=false
+window-backdrop.root.title-bar.bar.app-menu @16,6.5 20x20 role=Button description="Menu" focused=false
+window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.0.close-2 @164,7 20x20 role=Button focused=false
+window-backdrop.root.title-bar.window-controls-start @12,16.5 0x0 hidden
+window-backdrop.root.title-bar.window-controls @1280,16.5 0x0 hidden
+window-backdrop.root.diff-reverse @46,37 20x20 role=Button description="The left side is the original. Click to swap sides" focused=false
+window-backdrop.root.diff-wrap @1168,37 20x20 role=Button description="Wrap Lines (Unified Only)" focused=false
+window-backdrop.root.diff-unified @1196,37 20x20 role=Button description="Unified View" focused=false
+window-backdrop.root.diff-split @1224,37 20x20 role=Button description="Split View" focused=false
+window-backdrop.root.diff-scope @1252,37 20x20 role=Button description="Show Changes Only" focused=false
+window-backdrop.root.input-21474836486 @0,68 1280x704 focused=false
+window-backdrop.root.input-21474836486.input-state @95.5,68 1184.5x704 role=MultilineTextInput value=<10726 chars #ac932869b2cb2aab> focused=false
+window-backdrop.root.status-bar.mode @0,773 71x27
+window-backdrop.root.status-bar.status-right @1185,773 95x27
+window-backdrop.root.status-bar.status-right.key-guide-hint @1215,773 65x27
+window-backdrop.root.status-bar.status-right.status-fixed @1185,776.5 22x19.5
+== 16-split
+window-backdrop.root.title-bar @0,0 1280x33
+window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.0 @36,1 149x32 role=Tab selected=true focused=false
+window-backdrop.root.title-bar.bar.tabs-left @1202,6 20x20 role=Button description="Scroll Tabs Left" disabled=true
+window-backdrop.root.title-bar.bar.tabs-right @1224,6 20x20 role=Button description="Scroll Tabs Right" disabled=true
+window-backdrop.root.title-bar.bar.new-tab @1246,6 20x20 role=Button description="New Tab" focused=false
+window-backdrop.root.title-bar.bar.app-menu @16,6.5 20x20 role=Button description="Menu" focused=false
+window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.0.close-2 @164,7 20x20 role=Button focused=false
+window-backdrop.root.title-bar.window-controls-start @12,16.5 0x0 hidden
+window-backdrop.root.title-bar.window-controls @1280,16.5 0x0 hidden
+window-backdrop.root.diff-reverse @46,37 20x20 role=Button description="The left side is the original. Click to swap sides" focused=false
+window-backdrop.root.diff-wrap @1168,37 20x20 role=Button description="Wrap Lines (Unified Only)" disabled=true
+window-backdrop.root.diff-unified @1196,37 20x20 role=Button description="Unified View" focused=false
+window-backdrop.root.diff-split @1224,37 20x20 role=Button description="Split View" focused=false
+window-backdrop.root.diff-scope @1252,37 20x20 role=Button description="Show Changes Only" focused=false
+window-backdrop.root.diff-left.input-47244640264 @0,68 639.5x704 focused=false
+window-backdrop.root.diff-left.input-47244640264.input-state @61,68 578.5x704 role=MultilineTextInput value=<10691 chars #a22bd5f9e9581837> focused=false
+window-backdrop.root.diff-right.input-4294967347 @640.5,68 639.5x704 focused=false
+window-backdrop.root.diff-right.input-4294967347.input-state @701.5,68 578.5x704 role=MultilineTextInput value=<10619 chars #690965c5ccf66369> focused=false
+window-backdrop.root.status-bar.mode @0,773 71x27
+window-backdrop.root.status-bar.status-right @1185,773 95x27
+window-backdrop.root.status-bar.status-right.key-guide-hint @1215,773 65x27
+window-backdrop.root.status-bar.status-right.status-fixed @1185,776.5 22x19.5

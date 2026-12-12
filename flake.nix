@@ -160,6 +160,11 @@
           LD_LIBRARY_PATH = pkgs.lib.makeLibraryPath (runtimeLibs pkgs);
           # Neovim と比べる差分テスト（zz-core の against_nvim）が使う。zz の Vim は Neovim 0.13 を基準にする
           ZZ_NVIM_BIN = "${nvim pkgs}/bin/nvim";
+          # シナリオ（`cargo xtask shot`）が使うフォントのフォルダ（`:` 区切り）。シナリオは、手元に入っているフォントで
+          # なく、ここのフォントだけで描く（要素の場所と大きさはフォントで変わるので、どの機械でも同じ基準と比べられる
+          # ように）。等幅と UI は Noto Sans CJK。DejaVu は、GPUI が最後に頼るフォントの一覧（`DejaVu Sans` など）に
+          # 当たるものが 1 つもないと止まるので入れる
+          ZZ_SCENE_FONTS = "${pkgs.noto-fonts-cjk-sans}/share/fonts:${pkgs.dejavu_fonts}/share/fonts";
           # **devShell は外の道具を一切拾わない**: PATH を devShell が足した分（`/nix/store` の下）だけにする。
           # 手元の `nvim`（0.12.7）を拾って、差分テストの基準（0.13.0）と版が食い違い、手で確かめた結果を
           # 読み違えたことがあった（2026-12-11）。要る道具は上の `packages` に足す（入れ忘れは、その道具を

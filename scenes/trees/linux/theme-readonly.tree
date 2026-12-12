@@ -1,0 +1,51 @@
+fonts: ui=Noto Sans CJK JP, mono=Noto Sans Mono CJK JP; fontconfig: monospace -> Noto Sans Mono CJK JP, sans-serif -> Noto Sans CJK JP, monospace:lang=ja -> Noto Sans Mono CJK JP, monospace:lang=zh-cn -> Noto Sans Mono CJK JP, monospace:lang=ko -> Noto Sans Mono CJK JP, sans-serif:lang=ja -> Noto Sans CJK JP, sans-serif:lang=zh-cn -> Noto Sans CJK JP, sans-serif:lang=ko -> Noto Sans CJK JP
+== 04-read-only
+window-backdrop.root.title-bar @0,0 1280x33
+window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.0 @36,1 103x32 role=Tab selected=false focused=false
+window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.1 @139,1 120x32 role=Tab selected=true focused=false
+window-backdrop.root.title-bar.bar.tabs-left @1202,6 20x20 role=Button description="Scroll Tabs Left" disabled=true
+window-backdrop.root.title-bar.bar.tabs-right @1224,6 20x20 role=Button description="Scroll Tabs Right" disabled=true
+window-backdrop.root.title-bar.bar.new-tab @1246,6 20x20 role=Button description="New Tab" focused=false
+window-backdrop.root.title-bar.bar.app-menu @16,6.5 20x20 role=Button description="Menu" focused=false
+window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.0.close-1 @118,7 20x20 role=Button focused=false
+window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.1.close-2 @238,7 20x20 role=Button focused=false
+window-backdrop.root.title-bar.window-controls-start @12,16.5 0x0 hidden
+window-backdrop.root.title-bar.window-controls @1280,16.5 0x0 hidden
+window-backdrop.root.input-4294967342 @0,39 1280x733 focused=false
+window-backdrop.root.input-4294967342.input-state @10,39 1270x733 role=MultilineTextInput value="[log]\nlevel = \"debug\"\n\n[theme]\npreset = \"zz\"\n" focused=false
+window-backdrop.root.input-4294967342.input-state.fold-0.fold-icon-0 @46,51 14x14 role=Button focused=false
+window-backdrop.root.input-4294967342.input-state.fold-1.fold-icon-1 @46,117 14x14 hidden role=Button focused=false
+window-backdrop.root.status-bar.mode @0,773 71x27
+window-backdrop.root.status-bar.status-right @1011,773 269x27
+window-backdrop.root.status-bar.status-right.key-guide-hint @1215,773 65x27
+window-backdrop.root.status-bar.status-right.status-fixed @1011,776.5 196x20
+window-backdrop.root.status-bar.status-right.status-fixed.read-only @1035,776.5 20x20 role=Button description="Read-only (click to make editable)" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.wrap @1063,776.5 20x20 role=Button description="Wrapping at the window width (click to turn off)" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.dropdown-menu:Name("language").popover:dropdown-menu:Name("language").language @1091,776.5 39x20 role=Button label="TOML" description="Language" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.dropdown-menu:Name("line-ending").popover:dropdown-menu:Name("line-ending").line-ending @1138,776.5 21x20 role=Button label="LF" description="Line ending for saving" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.dropdown-menu:Name("encoding").popover:dropdown-menu:Name("encoding").encoding @1167,776.5 40x20 role=Button label="UTF-8" description="Encoding for saving" focused=false
+== 08-refused
+window-backdrop.root.title-bar @0,0 1280x33
+window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.0 @36,1 103x32 role=Tab selected=false focused=false
+window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.1 @139,1 120x32 role=Tab selected=true focused=false
+window-backdrop.root.title-bar.bar.tabs-left @1202,6 20x20 role=Button description="Scroll Tabs Left" disabled=true
+window-backdrop.root.title-bar.bar.tabs-right @1224,6 20x20 role=Button description="Scroll Tabs Right" disabled=true
+window-backdrop.root.title-bar.bar.new-tab @1246,6 20x20 role=Button description="New Tab" focused=false
+window-backdrop.root.title-bar.bar.app-menu @16,6.5 20x20 role=Button description="Menu" focused=false
+window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.0.close-1 @118,7 20x20 role=Button focused=false
+window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.1.close-2 @238,7 20x20 role=Button focused=false
+window-backdrop.root.title-bar.window-controls-start @12,16.5 0x0 hidden
+window-backdrop.root.title-bar.window-controls @1280,16.5 0x0 hidden
+window-backdrop.root.input-4294967342 @0,39 1280x733 focused=false
+window-backdrop.root.input-4294967342.input-state @10,39 1270x733 role=MultilineTextInput value="[log]\nlevel = \"debug\"\n\n[theme]\npreset = \"zz\"\n" focused=false
+window-backdrop.root.input-4294967342.input-state.fold-0.fold-icon-0 @46,51 14x14 role=Button focused=false
+window-backdrop.root.input-4294967342.input-state.fold-1.fold-icon-1 @46,117 14x14 hidden role=Button focused=false
+window-backdrop.root.status-bar.mode @0,773 71x27
+window-backdrop.root.status-bar.status-right @1011,773 269x27
+window-backdrop.root.status-bar.status-right.key-guide-hint @1215,773 65x27
+window-backdrop.root.status-bar.status-right.status-fixed @1011,776.5 196x20
+window-backdrop.root.status-bar.status-right.status-fixed.read-only @1035,776.5 20x20 role=Button description="Read-only (click to make editable)" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.wrap @1063,776.5 20x20 role=Button description="Wrapping at the window width (click to turn off)" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.dropdown-menu:Name("language").popover:dropdown-menu:Name("language").language @1091,776.5 39x20 role=Button label="TOML" description="Language" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.dropdown-menu:Name("line-ending").popover:dropdown-menu:Name("line-ending").line-ending @1138,776.5 21x20 role=Button label="LF" description="Line ending for saving" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.dropdown-menu:Name("encoding").popover:dropdown-menu:Name("encoding").encoding @1167,776.5 40x20 role=Button label="UTF-8" description="Encoding for saving" focused=false

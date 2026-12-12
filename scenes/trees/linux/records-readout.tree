@@ -1,0 +1,476 @@
+fonts: ui=Noto Sans CJK JP, mono=Noto Sans Mono CJK JP; fontconfig: monospace -> Noto Sans Mono CJK JP, sans-serif -> Noto Sans CJK JP, monospace:lang=ja -> Noto Sans Mono CJK JP, monospace:lang=zh-cn -> Noto Sans Mono CJK JP, monospace:lang=ko -> Noto Sans Mono CJK JP, sans-serif:lang=ja -> Noto Sans CJK JP, sans-serif:lang=zh-cn -> Noto Sans CJK JP, sans-serif:lang=ko -> Noto Sans CJK JP
+== 04-light-date
+window-backdrop.root.title-bar @0,0 760x33
+window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.0 @36,1 119x32 role=Tab selected=true focused=false
+window-backdrop.root.title-bar.bar.tabs-left @682,6 20x20 role=Button description="Scroll Tabs Left" disabled=true
+window-backdrop.root.title-bar.bar.tabs-right @704,6 20x20 role=Button description="Scroll Tabs Right" disabled=true
+window-backdrop.root.title-bar.bar.new-tab @726,6 20x20 role=Button description="New Tab" focused=false
+window-backdrop.root.title-bar.bar.app-menu @16,6.5 20x20 role=Button description="Menu" focused=false
+window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.0.close-2 @134,7 20x20 role=Button focused=false
+window-backdrop.root.title-bar.window-controls-start @12,16.5 0x0 hidden
+window-backdrop.root.title-bar.window-controls @760,16.5 0x0 hidden
+window-backdrop.root.input-4294967310 @0,39 760x209 focused=false
+window-backdrop.root.input-4294967310.input-state @10,39 750x209 role=MultilineTextInput value=<310 chars #139dff7fdf8e070e> focused=false
+window-backdrop.root.records-bar @0,248 760x24
+window-backdrop.root.records-bar.field-readout @12,250.5 220x19.5
+window-backdrop.root.records-bar.line-length @640,250.5 108x19.5
+window-backdrop.root.status-bar.mode @0,273 71x27
+window-backdrop.root.status-bar.status-right @236,273 524x27
+window-backdrop.root.status-bar.status-right.key-guide-hint @695,273 65x27
+window-backdrop.root.status-bar.status-right.status-fixed @236,276.5 451x20
+window-backdrop.root.status-bar.status-right.status-fixed.read-only @260,276.5 20x20 role=Button description="Editable (click to make read-only)" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.wrap @288,276.5 20x20 role=Button description="Wrapping at the window width (click to turn off)" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.dropdown-menu:Name("language").popover:dropdown-menu:Name("language").language @316,276.5 94x20 role=Button label="Sample Records" description="Language" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.dropdown-menu:Name("line-ending").popover:dropdown-menu:Name("line-ending").line-ending @418,276.5 35x20 role=Button label="CRLF" description="Line ending for saving" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.dropdown-menu:Name("encoding").popover:dropdown-menu:Name("encoding").encoding @461,276.5 40x20 role=Button label="UTF-8" description="Encoding for saving" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.records @509,276.5 178x19.5
+== 06-light-year-day
+window-backdrop.root.title-bar @0,0 760x33
+window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.0 @36,1 119x32 role=Tab selected=true focused=false
+window-backdrop.root.title-bar.bar.tabs-left @682,6 20x20 role=Button description="Scroll Tabs Left" disabled=true
+window-backdrop.root.title-bar.bar.tabs-right @704,6 20x20 role=Button description="Scroll Tabs Right" disabled=true
+window-backdrop.root.title-bar.bar.new-tab @726,6 20x20 role=Button description="New Tab" focused=false
+window-backdrop.root.title-bar.bar.app-menu @16,6.5 20x20 role=Button description="Menu" focused=false
+window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.0.close-2 @134,7 20x20 role=Button focused=false
+window-backdrop.root.title-bar.window-controls-start @12,16.5 0x0 hidden
+window-backdrop.root.title-bar.window-controls @760,16.5 0x0 hidden
+window-backdrop.root.input-4294967310 @0,39 760x209 focused=false
+window-backdrop.root.input-4294967310.input-state @10,39 750x209 role=MultilineTextInput value=<310 chars #139dff7fdf8e070e> focused=false
+window-backdrop.root.records-bar @0,248 760x24
+window-backdrop.root.records-bar.field-readout @12,250.5 336x19.5
+window-backdrop.root.records-bar.line-length @640,250.5 108x19.5
+window-backdrop.root.status-bar.mode @0,273 71x27
+window-backdrop.root.status-bar.status-right @236,273 524x27
+window-backdrop.root.status-bar.status-right.key-guide-hint @695,273 65x27
+window-backdrop.root.status-bar.status-right.status-fixed @236,276.5 451x20
+window-backdrop.root.status-bar.status-right.status-fixed.read-only @260,276.5 20x20 role=Button description="Editable (click to make read-only)" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.wrap @288,276.5 20x20 role=Button description="Wrapping at the window width (click to turn off)" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.dropdown-menu:Name("language").popover:dropdown-menu:Name("language").language @316,276.5 94x20 role=Button label="Sample Records" description="Language" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.dropdown-menu:Name("line-ending").popover:dropdown-menu:Name("line-ending").line-ending @418,276.5 35x20 role=Button label="CRLF" description="Line ending for saving" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.dropdown-menu:Name("encoding").popover:dropdown-menu:Name("encoding").encoding @461,276.5 40x20 role=Button label="UTF-8" description="Encoding for saving" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.records @509,276.5 178x19.5
+== 08-light-day-366
+window-backdrop.root.title-bar @0,0 760x33
+window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.0 @36,1 119x32 role=Tab selected=true focused=false
+window-backdrop.root.title-bar.bar.tabs-left @682,6 20x20 role=Button description="Scroll Tabs Left" disabled=true
+window-backdrop.root.title-bar.bar.tabs-right @704,6 20x20 role=Button description="Scroll Tabs Right" disabled=true
+window-backdrop.root.title-bar.bar.new-tab @726,6 20x20 role=Button description="New Tab" focused=false
+window-backdrop.root.title-bar.bar.app-menu @16,6.5 20x20 role=Button description="Menu" focused=false
+window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.0.close-2 @134,7 20x20 role=Button focused=false
+window-backdrop.root.title-bar.window-controls-start @12,16.5 0x0 hidden
+window-backdrop.root.title-bar.window-controls @760,16.5 0x0 hidden
+window-backdrop.root.input-4294967310 @0,39 760x209 focused=false
+window-backdrop.root.input-4294967310.input-state @10,39 750x209 role=MultilineTextInput value=<310 chars #139dff7fdf8e070e> focused=false
+window-backdrop.root.records-bar @0,248 760x24
+window-backdrop.root.records-bar.field-readout @12,250.5 312x19.5
+window-backdrop.root.records-bar.line-length @640,250.5 108x19.5
+window-backdrop.root.status-bar.mode @0,273 71x27
+window-backdrop.root.status-bar.status-right @236,273 524x27
+window-backdrop.root.status-bar.status-right.key-guide-hint @695,273 65x27
+window-backdrop.root.status-bar.status-right.status-fixed @236,276.5 451x20
+window-backdrop.root.status-bar.status-right.status-fixed.read-only @260,276.5 20x20 role=Button description="Editable (click to make read-only)" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.wrap @288,276.5 20x20 role=Button description="Wrapping at the window width (click to turn off)" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.dropdown-menu:Name("language").popover:dropdown-menu:Name("language").language @316,276.5 94x20 role=Button label="Sample Records" description="Language" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.dropdown-menu:Name("line-ending").popover:dropdown-menu:Name("line-ending").line-ending @418,276.5 35x20 role=Button label="CRLF" description="Line ending for saving" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.dropdown-menu:Name("encoding").popover:dropdown-menu:Name("encoding").encoding @461,276.5 40x20 role=Button label="UTF-8" description="Encoding for saving" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.records @509,276.5 178x19.5
+== 10-light-values
+window-backdrop.root.title-bar @0,0 760x33
+window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.0 @36,1 119x32 role=Tab selected=true focused=false
+window-backdrop.root.title-bar.bar.tabs-left @682,6 20x20 role=Button description="Scroll Tabs Left" disabled=true
+window-backdrop.root.title-bar.bar.tabs-right @704,6 20x20 role=Button description="Scroll Tabs Right" disabled=true
+window-backdrop.root.title-bar.bar.new-tab @726,6 20x20 role=Button description="New Tab" focused=false
+window-backdrop.root.title-bar.bar.app-menu @16,6.5 20x20 role=Button description="Menu" focused=false
+window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.0.close-2 @134,7 20x20 role=Button focused=false
+window-backdrop.root.title-bar.window-controls-start @12,16.5 0x0 hidden
+window-backdrop.root.title-bar.window-controls @760,16.5 0x0 hidden
+window-backdrop.root.input-4294967310 @0,39 760x209 focused=false
+window-backdrop.root.input-4294967310.input-state @10,39 750x209 role=MultilineTextInput value=<310 chars #139dff7fdf8e070e> focused=false
+window-backdrop.root.records-bar @0,248 760x24
+window-backdrop.root.records-bar.field-readout @12,250.5 168x19.5
+window-backdrop.root.records-bar.line-length @640,250.5 108x19.5
+window-backdrop.root.status-bar.mode @0,273 71x27
+window-backdrop.root.status-bar.status-right @236,273 524x27
+window-backdrop.root.status-bar.status-right.key-guide-hint @695,273 65x27
+window-backdrop.root.status-bar.status-right.status-fixed @236,276.5 451x20
+window-backdrop.root.status-bar.status-right.status-fixed.read-only @260,276.5 20x20 role=Button description="Editable (click to make read-only)" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.wrap @288,276.5 20x20 role=Button description="Wrapping at the window width (click to turn off)" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.dropdown-menu:Name("language").popover:dropdown-menu:Name("language").language @316,276.5 94x20 role=Button label="Sample Records" description="Language" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.dropdown-menu:Name("line-ending").popover:dropdown-menu:Name("line-ending").line-ending @418,276.5 35x20 role=Button label="CRLF" description="Line ending for saving" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.dropdown-menu:Name("encoding").popover:dropdown-menu:Name("encoding").encoding @461,276.5 40x20 role=Button label="UTF-8" description="Encoding for saving" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.records @509,276.5 178x19.5
+== 12-light-decimal2
+window-backdrop.root.title-bar @0,0 760x33
+window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.0 @36,1 119x32 role=Tab selected=true focused=false
+window-backdrop.root.title-bar.bar.tabs-left @682,6 20x20 role=Button description="Scroll Tabs Left" disabled=true
+window-backdrop.root.title-bar.bar.tabs-right @704,6 20x20 role=Button description="Scroll Tabs Right" disabled=true
+window-backdrop.root.title-bar.bar.new-tab @726,6 20x20 role=Button description="New Tab" focused=false
+window-backdrop.root.title-bar.bar.app-menu @16,6.5 20x20 role=Button description="Menu" focused=false
+window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.0.close-2 @134,7 20x20 role=Button focused=false
+window-backdrop.root.title-bar.window-controls-start @12,16.5 0x0 hidden
+window-backdrop.root.title-bar.window-controls @760,16.5 0x0 hidden
+window-backdrop.root.input-4294967310 @0,39 760x209 focused=false
+window-backdrop.root.input-4294967310.input-state @10,39 750x209 role=MultilineTextInput value=<310 chars #139dff7fdf8e070e> focused=false
+window-backdrop.root.records-bar @0,248 760x24
+window-backdrop.root.records-bar.field-readout @12,250.5 303x19.5
+window-backdrop.root.records-bar.line-length @634,250.5 114x19.5
+window-backdrop.root.status-bar.mode @0,273 71x27
+window-backdrop.root.status-bar.status-right @230,273 530x27
+window-backdrop.root.status-bar.status-right.key-guide-hint @695,273 65x27
+window-backdrop.root.status-bar.status-right.status-fixed @230,276.5 457x20
+window-backdrop.root.status-bar.status-right.status-fixed.read-only @260,276.5 20x20 role=Button description="Editable (click to make read-only)" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.wrap @288,276.5 20x20 role=Button description="Wrapping at the window width (click to turn off)" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.dropdown-menu:Name("language").popover:dropdown-menu:Name("language").language @316,276.5 94x20 role=Button label="Sample Records" description="Language" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.dropdown-menu:Name("line-ending").popover:dropdown-menu:Name("line-ending").line-ending @418,276.5 35x20 role=Button label="CRLF" description="Line ending for saving" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.dropdown-menu:Name("encoding").popover:dropdown-menu:Name("encoding").encoding @461,276.5 40x20 role=Button label="UTF-8" description="Encoding for saving" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.records @509,276.5 178x19.5
+== 14-light-unnamed
+window-backdrop.root.title-bar @0,0 760x33
+window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.0 @36,1 119x32 role=Tab selected=true focused=false
+window-backdrop.root.title-bar.bar.tabs-left @682,6 20x20 role=Button description="Scroll Tabs Left" disabled=true
+window-backdrop.root.title-bar.bar.tabs-right @704,6 20x20 role=Button description="Scroll Tabs Right" disabled=true
+window-backdrop.root.title-bar.bar.new-tab @726,6 20x20 role=Button description="New Tab" focused=false
+window-backdrop.root.title-bar.bar.app-menu @16,6.5 20x20 role=Button description="Menu" focused=false
+window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.0.close-2 @134,7 20x20 role=Button focused=false
+window-backdrop.root.title-bar.window-controls-start @12,16.5 0x0 hidden
+window-backdrop.root.title-bar.window-controls @760,16.5 0x0 hidden
+window-backdrop.root.input-4294967310 @0,39 760x209 focused=false
+window-backdrop.root.input-4294967310.input-state @10,39 750x209 role=MultilineTextInput value=<310 chars #139dff7fdf8e070e> focused=false
+window-backdrop.root.records-bar @0,248 760x24
+window-backdrop.root.records-bar.field-readout @12,250.5 181x19.5
+window-backdrop.root.records-bar.line-length @634,250.5 114x19.5
+window-backdrop.root.status-bar.mode @0,273 71x27
+window-backdrop.root.status-bar.status-right @230,273 530x27
+window-backdrop.root.status-bar.status-right.key-guide-hint @695,273 65x27
+window-backdrop.root.status-bar.status-right.status-fixed @230,276.5 457x20
+window-backdrop.root.status-bar.status-right.status-fixed.read-only @260,276.5 20x20 role=Button description="Editable (click to make read-only)" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.wrap @288,276.5 20x20 role=Button description="Wrapping at the window width (click to turn off)" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.dropdown-menu:Name("language").popover:dropdown-menu:Name("language").language @316,276.5 94x20 role=Button label="Sample Records" description="Language" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.dropdown-menu:Name("line-ending").popover:dropdown-menu:Name("line-ending").line-ending @418,276.5 35x20 role=Button label="CRLF" description="Line ending for saving" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.dropdown-menu:Name("encoding").popover:dropdown-menu:Name("encoding").encoding @461,276.5 40x20 role=Button label="UTF-8" description="Encoding for saving" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.records @509,276.5 178x19.5
+== 16-light-short
+window-backdrop.root.title-bar @0,0 760x33
+window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.0 @36,1 119x32 role=Tab selected=true focused=false
+window-backdrop.root.title-bar.bar.tabs-left @682,6 20x20 role=Button description="Scroll Tabs Left" disabled=true
+window-backdrop.root.title-bar.bar.tabs-right @704,6 20x20 role=Button description="Scroll Tabs Right" disabled=true
+window-backdrop.root.title-bar.bar.new-tab @726,6 20x20 role=Button description="New Tab" focused=false
+window-backdrop.root.title-bar.bar.app-menu @16,6.5 20x20 role=Button description="Menu" focused=false
+window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.0.close-2 @134,7 20x20 role=Button focused=false
+window-backdrop.root.title-bar.window-controls-start @12,16.5 0x0 hidden
+window-backdrop.root.title-bar.window-controls @760,16.5 0x0 hidden
+window-backdrop.root.input-4294967310 @0,39 760x209 focused=false
+window-backdrop.root.input-4294967310.input-state @10,39 750x209 role=MultilineTextInput value=<310 chars #139dff7fdf8e070e> focused=false
+window-backdrop.root.records-bar @0,248 760x24
+window-backdrop.root.records-bar.field-readout @12,250.5 171x19.5
+window-backdrop.root.records-bar.line-length @634,250.5 114x19.5
+window-backdrop.root.status-bar.mode @0,273 71x27
+window-backdrop.root.status-bar.status-right @230,273 530x27
+window-backdrop.root.status-bar.status-right.key-guide-hint @695,273 65x27
+window-backdrop.root.status-bar.status-right.status-fixed @230,276.5 457x20
+window-backdrop.root.status-bar.status-right.status-fixed.read-only @260,276.5 20x20 role=Button description="Editable (click to make read-only)" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.wrap @288,276.5 20x20 role=Button description="Wrapping at the window width (click to turn off)" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.dropdown-menu:Name("language").popover:dropdown-menu:Name("language").language @316,276.5 94x20 role=Button label="Sample Records" description="Language" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.dropdown-menu:Name("line-ending").popover:dropdown-menu:Name("line-ending").line-ending @418,276.5 35x20 role=Button label="CRLF" description="Line ending for saving" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.dropdown-menu:Name("encoding").popover:dropdown-menu:Name("encoding").encoding @461,276.5 40x20 role=Button label="UTF-8" description="Encoding for saving" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.records @509,276.5 178x19.5
+== 18-light-past-width
+window-backdrop.root.title-bar @0,0 760x33
+window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.0 @36,1 119x32 role=Tab selected=true focused=false
+window-backdrop.root.title-bar.bar.tabs-left @682,6 20x20 role=Button description="Scroll Tabs Left" disabled=true
+window-backdrop.root.title-bar.bar.tabs-right @704,6 20x20 role=Button description="Scroll Tabs Right" disabled=true
+window-backdrop.root.title-bar.bar.new-tab @726,6 20x20 role=Button description="New Tab" focused=false
+window-backdrop.root.title-bar.bar.app-menu @16,6.5 20x20 role=Button description="Menu" focused=false
+window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.0.close-2 @134,7 20x20 role=Button focused=false
+window-backdrop.root.title-bar.window-controls-start @12,16.5 0x0 hidden
+window-backdrop.root.title-bar.window-controls @760,16.5 0x0 hidden
+window-backdrop.root.input-4294967310 @0,39 760x209 focused=false
+window-backdrop.root.input-4294967310.input-state @10,39 750x209 role=MultilineTextInput value=<310 chars #139dff7fdf8e070e> focused=false
+window-backdrop.root.records-bar @0,248 760x24
+window-backdrop.root.records-bar.field-readout @12,250.5 110x19.5
+window-backdrop.root.records-bar.line-length @634,250.5 114x19.5
+window-backdrop.root.status-bar.mode @0,273 71x27
+window-backdrop.root.status-bar.status-right @230,273 530x27
+window-backdrop.root.status-bar.status-right.key-guide-hint @695,273 65x27
+window-backdrop.root.status-bar.status-right.status-fixed @230,276.5 457x20
+window-backdrop.root.status-bar.status-right.status-fixed.read-only @260,276.5 20x20 role=Button description="Editable (click to make read-only)" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.wrap @288,276.5 20x20 role=Button description="Wrapping at the window width (click to turn off)" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.dropdown-menu:Name("language").popover:dropdown-menu:Name("language").language @316,276.5 94x20 role=Button label="Sample Records" description="Language" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.dropdown-menu:Name("line-ending").popover:dropdown-menu:Name("line-ending").line-ending @418,276.5 35x20 role=Button label="CRLF" description="Line ending for saving" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.dropdown-menu:Name("encoding").popover:dropdown-menu:Name("encoding").encoding @461,276.5 40x20 role=Button label="UTF-8" description="Encoding for saving" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.records @509,276.5 178x19.5
+== 20-light-unknown-kind
+window-backdrop.root.title-bar @0,0 760x33
+window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.0 @36,1 119x32 role=Tab selected=true focused=false
+window-backdrop.root.title-bar.bar.tabs-left @682,6 20x20 role=Button description="Scroll Tabs Left" disabled=true
+window-backdrop.root.title-bar.bar.tabs-right @704,6 20x20 role=Button description="Scroll Tabs Right" disabled=true
+window-backdrop.root.title-bar.bar.new-tab @726,6 20x20 role=Button description="New Tab" focused=false
+window-backdrop.root.title-bar.bar.app-menu @16,6.5 20x20 role=Button description="Menu" focused=false
+window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.0.close-2 @134,7 20x20 role=Button focused=false
+window-backdrop.root.title-bar.window-controls-start @12,16.5 0x0 hidden
+window-backdrop.root.title-bar.window-controls @760,16.5 0x0 hidden
+window-backdrop.root.input-4294967310 @0,39 760x209 focused=false
+window-backdrop.root.input-4294967310.input-state @10,39 750x209 role=MultilineTextInput value=<310 chars #139dff7fdf8e070e> focused=false
+window-backdrop.root.records-bar @0,248 760x24
+window-backdrop.root.records-bar.field-readout @12,250.5 114x19.5
+window-backdrop.root.records-bar.line-length @640,250.5 108x19.5
+window-backdrop.root.status-bar.mode @0,273 71x27
+window-backdrop.root.status-bar.status-right @236,273 524x27
+window-backdrop.root.status-bar.status-right.key-guide-hint @695,273 65x27
+window-backdrop.root.status-bar.status-right.status-fixed @236,276.5 451x20
+window-backdrop.root.status-bar.status-right.status-fixed.read-only @260,276.5 20x20 role=Button description="Editable (click to make read-only)" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.wrap @288,276.5 20x20 role=Button description="Wrapping at the window width (click to turn off)" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.dropdown-menu:Name("language").popover:dropdown-menu:Name("language").language @316,276.5 94x20 role=Button label="Sample Records" description="Language" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.dropdown-menu:Name("line-ending").popover:dropdown-menu:Name("line-ending").line-ending @418,276.5 35x20 role=Button label="CRLF" description="Line ending for saving" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.dropdown-menu:Name("encoding").popover:dropdown-menu:Name("encoding").encoding @461,276.5 40x20 role=Button label="UTF-8" description="Encoding for saving" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.records @509,276.5 178x19.5
+== 23-light-narrow
+window-backdrop.root.title-bar @0,0 420x33
+window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.0 @36,1 119x32 role=Tab selected=true focused=false
+window-backdrop.root.title-bar.bar.tabs-left @342,6 20x20 role=Button description="Scroll Tabs Left" disabled=true
+window-backdrop.root.title-bar.bar.tabs-right @364,6 20x20 role=Button description="Scroll Tabs Right" disabled=true
+window-backdrop.root.title-bar.bar.new-tab @386,6 20x20 role=Button description="New Tab" focused=false
+window-backdrop.root.title-bar.bar.app-menu @16,6.5 20x20 role=Button description="Menu" focused=false
+window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.0.close-2 @134,7 20x20 role=Button focused=false
+window-backdrop.root.title-bar.window-controls-start @12,16.5 0x0 hidden
+window-backdrop.root.title-bar.window-controls @420,16.5 0x0 hidden
+window-backdrop.root.input-4294967310 @0,39 420x209 focused=false
+window-backdrop.root.input-4294967310.input-state @10,39 410x209 role=MultilineTextInput value=<310 chars #139dff7fdf8e070e> focused=false
+window-backdrop.root.records-bar @0,248 420x24
+window-backdrop.root.records-bar.field-readout @12,250.5 272x19.5
+window-backdrop.root.records-bar.line-length @300,250.5 108x19.5
+window-backdrop.root.status-bar.mode @0,273 71x27
+window-backdrop.root.status-bar.status-right @95,273 325x27
+window-backdrop.root.status-bar.status-right.key-guide-hint @554,273 65x27 hidden
+window-backdrop.root.status-bar.status-right.status-fixed @95,276.5 451x20
+window-backdrop.root.status-bar.status-right.status-fixed.read-only @119,276.5 20x20 role=Button description="Editable (click to make read-only)" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.wrap @147,276.5 20x20 role=Button description="Wrapping at the window width (click to turn off)" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.dropdown-menu:Name("language").popover:dropdown-menu:Name("language").language @175,276.5 94x20 role=Button label="Sample Records" description="Language" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.dropdown-menu:Name("line-ending").popover:dropdown-menu:Name("line-ending").line-ending @277,276.5 35x20 role=Button label="CRLF" description="Line ending for saving" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.dropdown-menu:Name("encoding").popover:dropdown-menu:Name("encoding").encoding @320,276.5 40x20 role=Button label="UTF-8" description="Encoding for saving" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.records @368,276.5 178x19.5
+== 29-dark-date
+window-backdrop.root.title-bar @0,0 760x33
+window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.0 @36,1 119x32 role=Tab selected=true focused=false
+window-backdrop.root.title-bar.bar.tabs-left @682,6 20x20 role=Button description="Scroll Tabs Left" disabled=true
+window-backdrop.root.title-bar.bar.tabs-right @704,6 20x20 role=Button description="Scroll Tabs Right" disabled=true
+window-backdrop.root.title-bar.bar.new-tab @726,6 20x20 role=Button description="New Tab" focused=false
+window-backdrop.root.title-bar.bar.app-menu @16,6.5 20x20 role=Button description="Menu" focused=false
+window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.0.close-2 @134,7 20x20 role=Button focused=false
+window-backdrop.root.title-bar.window-controls-start @12,16.5 0x0 hidden
+window-backdrop.root.title-bar.window-controls @760,16.5 0x0 hidden
+window-backdrop.root.input-4294967310 @0,39 760x209 focused=false
+window-backdrop.root.input-4294967310.input-state @10,39 750x209 role=MultilineTextInput value=<310 chars #139dff7fdf8e070e> focused=false
+window-backdrop.root.records-bar @0,248 760x24
+window-backdrop.root.records-bar.field-readout @12,250.5 220x19.5
+window-backdrop.root.records-bar.line-length @640,250.5 108x19.5
+window-backdrop.root.status-bar.mode @0,273 71x27
+window-backdrop.root.status-bar.status-right @236,273 524x27
+window-backdrop.root.status-bar.status-right.key-guide-hint @695,273 65x27
+window-backdrop.root.status-bar.status-right.status-fixed @236,276.5 451x20
+window-backdrop.root.status-bar.status-right.status-fixed.read-only @260,276.5 20x20 role=Button description="Editable (click to make read-only)" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.wrap @288,276.5 20x20 role=Button description="Wrapping at the window width (click to turn off)" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.dropdown-menu:Name("language").popover:dropdown-menu:Name("language").language @316,276.5 94x20 role=Button label="Sample Records" description="Language" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.dropdown-menu:Name("line-ending").popover:dropdown-menu:Name("line-ending").line-ending @418,276.5 35x20 role=Button label="CRLF" description="Line ending for saving" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.dropdown-menu:Name("encoding").popover:dropdown-menu:Name("encoding").encoding @461,276.5 40x20 role=Button label="UTF-8" description="Encoding for saving" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.records @509,276.5 178x19.5
+== 31-dark-year-day
+window-backdrop.root.title-bar @0,0 760x33
+window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.0 @36,1 119x32 role=Tab selected=true focused=false
+window-backdrop.root.title-bar.bar.tabs-left @682,6 20x20 role=Button description="Scroll Tabs Left" disabled=true
+window-backdrop.root.title-bar.bar.tabs-right @704,6 20x20 role=Button description="Scroll Tabs Right" disabled=true
+window-backdrop.root.title-bar.bar.new-tab @726,6 20x20 role=Button description="New Tab" focused=false
+window-backdrop.root.title-bar.bar.app-menu @16,6.5 20x20 role=Button description="Menu" focused=false
+window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.0.close-2 @134,7 20x20 role=Button focused=false
+window-backdrop.root.title-bar.window-controls-start @12,16.5 0x0 hidden
+window-backdrop.root.title-bar.window-controls @760,16.5 0x0 hidden
+window-backdrop.root.input-4294967310 @0,39 760x209 focused=false
+window-backdrop.root.input-4294967310.input-state @10,39 750x209 role=MultilineTextInput value=<310 chars #139dff7fdf8e070e> focused=false
+window-backdrop.root.records-bar @0,248 760x24
+window-backdrop.root.records-bar.field-readout @12,250.5 336x19.5
+window-backdrop.root.records-bar.line-length @640,250.5 108x19.5
+window-backdrop.root.status-bar.mode @0,273 71x27
+window-backdrop.root.status-bar.status-right @236,273 524x27
+window-backdrop.root.status-bar.status-right.key-guide-hint @695,273 65x27
+window-backdrop.root.status-bar.status-right.status-fixed @236,276.5 451x20
+window-backdrop.root.status-bar.status-right.status-fixed.read-only @260,276.5 20x20 role=Button description="Editable (click to make read-only)" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.wrap @288,276.5 20x20 role=Button description="Wrapping at the window width (click to turn off)" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.dropdown-menu:Name("language").popover:dropdown-menu:Name("language").language @316,276.5 94x20 role=Button label="Sample Records" description="Language" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.dropdown-menu:Name("line-ending").popover:dropdown-menu:Name("line-ending").line-ending @418,276.5 35x20 role=Button label="CRLF" description="Line ending for saving" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.dropdown-menu:Name("encoding").popover:dropdown-menu:Name("encoding").encoding @461,276.5 40x20 role=Button label="UTF-8" description="Encoding for saving" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.records @509,276.5 178x19.5
+== 33-dark-day-366
+window-backdrop.root.title-bar @0,0 760x33
+window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.0 @36,1 119x32 role=Tab selected=true focused=false
+window-backdrop.root.title-bar.bar.tabs-left @682,6 20x20 role=Button description="Scroll Tabs Left" disabled=true
+window-backdrop.root.title-bar.bar.tabs-right @704,6 20x20 role=Button description="Scroll Tabs Right" disabled=true
+window-backdrop.root.title-bar.bar.new-tab @726,6 20x20 role=Button description="New Tab" focused=false
+window-backdrop.root.title-bar.bar.app-menu @16,6.5 20x20 role=Button description="Menu" focused=false
+window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.0.close-2 @134,7 20x20 role=Button focused=false
+window-backdrop.root.title-bar.window-controls-start @12,16.5 0x0 hidden
+window-backdrop.root.title-bar.window-controls @760,16.5 0x0 hidden
+window-backdrop.root.input-4294967310 @0,39 760x209 focused=false
+window-backdrop.root.input-4294967310.input-state @10,39 750x209 role=MultilineTextInput value=<310 chars #139dff7fdf8e070e> focused=false
+window-backdrop.root.records-bar @0,248 760x24
+window-backdrop.root.records-bar.field-readout @12,250.5 312x19.5
+window-backdrop.root.records-bar.line-length @640,250.5 108x19.5
+window-backdrop.root.status-bar.mode @0,273 71x27
+window-backdrop.root.status-bar.status-right @236,273 524x27
+window-backdrop.root.status-bar.status-right.key-guide-hint @695,273 65x27
+window-backdrop.root.status-bar.status-right.status-fixed @236,276.5 451x20
+window-backdrop.root.status-bar.status-right.status-fixed.read-only @260,276.5 20x20 role=Button description="Editable (click to make read-only)" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.wrap @288,276.5 20x20 role=Button description="Wrapping at the window width (click to turn off)" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.dropdown-menu:Name("language").popover:dropdown-menu:Name("language").language @316,276.5 94x20 role=Button label="Sample Records" description="Language" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.dropdown-menu:Name("line-ending").popover:dropdown-menu:Name("line-ending").line-ending @418,276.5 35x20 role=Button label="CRLF" description="Line ending for saving" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.dropdown-menu:Name("encoding").popover:dropdown-menu:Name("encoding").encoding @461,276.5 40x20 role=Button label="UTF-8" description="Encoding for saving" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.records @509,276.5 178x19.5
+== 35-dark-values
+window-backdrop.root.title-bar @0,0 760x33
+window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.0 @36,1 119x32 role=Tab selected=true focused=false
+window-backdrop.root.title-bar.bar.tabs-left @682,6 20x20 role=Button description="Scroll Tabs Left" disabled=true
+window-backdrop.root.title-bar.bar.tabs-right @704,6 20x20 role=Button description="Scroll Tabs Right" disabled=true
+window-backdrop.root.title-bar.bar.new-tab @726,6 20x20 role=Button description="New Tab" focused=false
+window-backdrop.root.title-bar.bar.app-menu @16,6.5 20x20 role=Button description="Menu" focused=false
+window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.0.close-2 @134,7 20x20 role=Button focused=false
+window-backdrop.root.title-bar.window-controls-start @12,16.5 0x0 hidden
+window-backdrop.root.title-bar.window-controls @760,16.5 0x0 hidden
+window-backdrop.root.input-4294967310 @0,39 760x209 focused=false
+window-backdrop.root.input-4294967310.input-state @10,39 750x209 role=MultilineTextInput value=<310 chars #139dff7fdf8e070e> focused=false
+window-backdrop.root.records-bar @0,248 760x24
+window-backdrop.root.records-bar.field-readout @12,250.5 168x19.5
+window-backdrop.root.records-bar.line-length @640,250.5 108x19.5
+window-backdrop.root.status-bar.mode @0,273 71x27
+window-backdrop.root.status-bar.status-right @236,273 524x27
+window-backdrop.root.status-bar.status-right.key-guide-hint @695,273 65x27
+window-backdrop.root.status-bar.status-right.status-fixed @236,276.5 451x20
+window-backdrop.root.status-bar.status-right.status-fixed.read-only @260,276.5 20x20 role=Button description="Editable (click to make read-only)" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.wrap @288,276.5 20x20 role=Button description="Wrapping at the window width (click to turn off)" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.dropdown-menu:Name("language").popover:dropdown-menu:Name("language").language @316,276.5 94x20 role=Button label="Sample Records" description="Language" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.dropdown-menu:Name("line-ending").popover:dropdown-menu:Name("line-ending").line-ending @418,276.5 35x20 role=Button label="CRLF" description="Line ending for saving" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.dropdown-menu:Name("encoding").popover:dropdown-menu:Name("encoding").encoding @461,276.5 40x20 role=Button label="UTF-8" description="Encoding for saving" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.records @509,276.5 178x19.5
+== 37-dark-decimal2
+window-backdrop.root.title-bar @0,0 760x33
+window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.0 @36,1 119x32 role=Tab selected=true focused=false
+window-backdrop.root.title-bar.bar.tabs-left @682,6 20x20 role=Button description="Scroll Tabs Left" disabled=true
+window-backdrop.root.title-bar.bar.tabs-right @704,6 20x20 role=Button description="Scroll Tabs Right" disabled=true
+window-backdrop.root.title-bar.bar.new-tab @726,6 20x20 role=Button description="New Tab" focused=false
+window-backdrop.root.title-bar.bar.app-menu @16,6.5 20x20 role=Button description="Menu" focused=false
+window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.0.close-2 @134,7 20x20 role=Button focused=false
+window-backdrop.root.title-bar.window-controls-start @12,16.5 0x0 hidden
+window-backdrop.root.title-bar.window-controls @760,16.5 0x0 hidden
+window-backdrop.root.input-4294967310 @0,39 760x209 focused=false
+window-backdrop.root.input-4294967310.input-state @10,39 750x209 role=MultilineTextInput value=<310 chars #139dff7fdf8e070e> focused=false
+window-backdrop.root.records-bar @0,248 760x24
+window-backdrop.root.records-bar.field-readout @12,250.5 303x19.5
+window-backdrop.root.records-bar.line-length @634,250.5 114x19.5
+window-backdrop.root.status-bar.mode @0,273 71x27
+window-backdrop.root.status-bar.status-right @230,273 530x27
+window-backdrop.root.status-bar.status-right.key-guide-hint @695,273 65x27
+window-backdrop.root.status-bar.status-right.status-fixed @230,276.5 457x20
+window-backdrop.root.status-bar.status-right.status-fixed.read-only @260,276.5 20x20 role=Button description="Editable (click to make read-only)" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.wrap @288,276.5 20x20 role=Button description="Wrapping at the window width (click to turn off)" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.dropdown-menu:Name("language").popover:dropdown-menu:Name("language").language @316,276.5 94x20 role=Button label="Sample Records" description="Language" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.dropdown-menu:Name("line-ending").popover:dropdown-menu:Name("line-ending").line-ending @418,276.5 35x20 role=Button label="CRLF" description="Line ending for saving" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.dropdown-menu:Name("encoding").popover:dropdown-menu:Name("encoding").encoding @461,276.5 40x20 role=Button label="UTF-8" description="Encoding for saving" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.records @509,276.5 178x19.5
+== 39-dark-unnamed
+window-backdrop.root.title-bar @0,0 760x33
+window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.0 @36,1 119x32 role=Tab selected=true focused=false
+window-backdrop.root.title-bar.bar.tabs-left @682,6 20x20 role=Button description="Scroll Tabs Left" disabled=true
+window-backdrop.root.title-bar.bar.tabs-right @704,6 20x20 role=Button description="Scroll Tabs Right" disabled=true
+window-backdrop.root.title-bar.bar.new-tab @726,6 20x20 role=Button description="New Tab" focused=false
+window-backdrop.root.title-bar.bar.app-menu @16,6.5 20x20 role=Button description="Menu" focused=false
+window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.0.close-2 @134,7 20x20 role=Button focused=false
+window-backdrop.root.title-bar.window-controls-start @12,16.5 0x0 hidden
+window-backdrop.root.title-bar.window-controls @760,16.5 0x0 hidden
+window-backdrop.root.input-4294967310 @0,39 760x209 focused=false
+window-backdrop.root.input-4294967310.input-state @10,39 750x209 role=MultilineTextInput value=<310 chars #139dff7fdf8e070e> focused=false
+window-backdrop.root.records-bar @0,248 760x24
+window-backdrop.root.records-bar.field-readout @12,250.5 181x19.5
+window-backdrop.root.records-bar.line-length @634,250.5 114x19.5
+window-backdrop.root.status-bar.mode @0,273 71x27
+window-backdrop.root.status-bar.status-right @230,273 530x27
+window-backdrop.root.status-bar.status-right.key-guide-hint @695,273 65x27
+window-backdrop.root.status-bar.status-right.status-fixed @230,276.5 457x20
+window-backdrop.root.status-bar.status-right.status-fixed.read-only @260,276.5 20x20 role=Button description="Editable (click to make read-only)" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.wrap @288,276.5 20x20 role=Button description="Wrapping at the window width (click to turn off)" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.dropdown-menu:Name("language").popover:dropdown-menu:Name("language").language @316,276.5 94x20 role=Button label="Sample Records" description="Language" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.dropdown-menu:Name("line-ending").popover:dropdown-menu:Name("line-ending").line-ending @418,276.5 35x20 role=Button label="CRLF" description="Line ending for saving" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.dropdown-menu:Name("encoding").popover:dropdown-menu:Name("encoding").encoding @461,276.5 40x20 role=Button label="UTF-8" description="Encoding for saving" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.records @509,276.5 178x19.5
+== 41-dark-short
+window-backdrop.root.title-bar @0,0 760x33
+window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.0 @36,1 119x32 role=Tab selected=true focused=false
+window-backdrop.root.title-bar.bar.tabs-left @682,6 20x20 role=Button description="Scroll Tabs Left" disabled=true
+window-backdrop.root.title-bar.bar.tabs-right @704,6 20x20 role=Button description="Scroll Tabs Right" disabled=true
+window-backdrop.root.title-bar.bar.new-tab @726,6 20x20 role=Button description="New Tab" focused=false
+window-backdrop.root.title-bar.bar.app-menu @16,6.5 20x20 role=Button description="Menu" focused=false
+window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.0.close-2 @134,7 20x20 role=Button focused=false
+window-backdrop.root.title-bar.window-controls-start @12,16.5 0x0 hidden
+window-backdrop.root.title-bar.window-controls @760,16.5 0x0 hidden
+window-backdrop.root.input-4294967310 @0,39 760x209 focused=false
+window-backdrop.root.input-4294967310.input-state @10,39 750x209 role=MultilineTextInput value=<310 chars #139dff7fdf8e070e> focused=false
+window-backdrop.root.records-bar @0,248 760x24
+window-backdrop.root.records-bar.field-readout @12,250.5 171x19.5
+window-backdrop.root.records-bar.line-length @634,250.5 114x19.5
+window-backdrop.root.status-bar.mode @0,273 71x27
+window-backdrop.root.status-bar.status-right @230,273 530x27
+window-backdrop.root.status-bar.status-right.key-guide-hint @695,273 65x27
+window-backdrop.root.status-bar.status-right.status-fixed @230,276.5 457x20
+window-backdrop.root.status-bar.status-right.status-fixed.read-only @260,276.5 20x20 role=Button description="Editable (click to make read-only)" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.wrap @288,276.5 20x20 role=Button description="Wrapping at the window width (click to turn off)" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.dropdown-menu:Name("language").popover:dropdown-menu:Name("language").language @316,276.5 94x20 role=Button label="Sample Records" description="Language" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.dropdown-menu:Name("line-ending").popover:dropdown-menu:Name("line-ending").line-ending @418,276.5 35x20 role=Button label="CRLF" description="Line ending for saving" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.dropdown-menu:Name("encoding").popover:dropdown-menu:Name("encoding").encoding @461,276.5 40x20 role=Button label="UTF-8" description="Encoding for saving" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.records @509,276.5 178x19.5
+== 43-dark-past-width
+window-backdrop.root.title-bar @0,0 760x33
+window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.0 @36,1 119x32 role=Tab selected=true focused=false
+window-backdrop.root.title-bar.bar.tabs-left @682,6 20x20 role=Button description="Scroll Tabs Left" disabled=true
+window-backdrop.root.title-bar.bar.tabs-right @704,6 20x20 role=Button description="Scroll Tabs Right" disabled=true
+window-backdrop.root.title-bar.bar.new-tab @726,6 20x20 role=Button description="New Tab" focused=false
+window-backdrop.root.title-bar.bar.app-menu @16,6.5 20x20 role=Button description="Menu" focused=false
+window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.0.close-2 @134,7 20x20 role=Button focused=false
+window-backdrop.root.title-bar.window-controls-start @12,16.5 0x0 hidden
+window-backdrop.root.title-bar.window-controls @760,16.5 0x0 hidden
+window-backdrop.root.input-4294967310 @0,39 760x209 focused=false
+window-backdrop.root.input-4294967310.input-state @10,39 750x209 role=MultilineTextInput value=<310 chars #139dff7fdf8e070e> focused=false
+window-backdrop.root.records-bar @0,248 760x24
+window-backdrop.root.records-bar.field-readout @12,250.5 110x19.5
+window-backdrop.root.records-bar.line-length @634,250.5 114x19.5
+window-backdrop.root.status-bar.mode @0,273 71x27
+window-backdrop.root.status-bar.status-right @230,273 530x27
+window-backdrop.root.status-bar.status-right.key-guide-hint @695,273 65x27
+window-backdrop.root.status-bar.status-right.status-fixed @230,276.5 457x20
+window-backdrop.root.status-bar.status-right.status-fixed.read-only @260,276.5 20x20 role=Button description="Editable (click to make read-only)" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.wrap @288,276.5 20x20 role=Button description="Wrapping at the window width (click to turn off)" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.dropdown-menu:Name("language").popover:dropdown-menu:Name("language").language @316,276.5 94x20 role=Button label="Sample Records" description="Language" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.dropdown-menu:Name("line-ending").popover:dropdown-menu:Name("line-ending").line-ending @418,276.5 35x20 role=Button label="CRLF" description="Line ending for saving" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.dropdown-menu:Name("encoding").popover:dropdown-menu:Name("encoding").encoding @461,276.5 40x20 role=Button label="UTF-8" description="Encoding for saving" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.records @509,276.5 178x19.5
+== 45-dark-unknown-kind
+window-backdrop.root.title-bar @0,0 760x33
+window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.0 @36,1 119x32 role=Tab selected=true focused=false
+window-backdrop.root.title-bar.bar.tabs-left @682,6 20x20 role=Button description="Scroll Tabs Left" disabled=true
+window-backdrop.root.title-bar.bar.tabs-right @704,6 20x20 role=Button description="Scroll Tabs Right" disabled=true
+window-backdrop.root.title-bar.bar.new-tab @726,6 20x20 role=Button description="New Tab" focused=false
+window-backdrop.root.title-bar.bar.app-menu @16,6.5 20x20 role=Button description="Menu" focused=false
+window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.0.close-2 @134,7 20x20 role=Button focused=false
+window-backdrop.root.title-bar.window-controls-start @12,16.5 0x0 hidden
+window-backdrop.root.title-bar.window-controls @760,16.5 0x0 hidden
+window-backdrop.root.input-4294967310 @0,39 760x209 focused=false
+window-backdrop.root.input-4294967310.input-state @10,39 750x209 role=MultilineTextInput value=<310 chars #139dff7fdf8e070e> focused=false
+window-backdrop.root.records-bar @0,248 760x24
+window-backdrop.root.records-bar.field-readout @12,250.5 114x19.5
+window-backdrop.root.records-bar.line-length @640,250.5 108x19.5
+window-backdrop.root.status-bar.mode @0,273 71x27
+window-backdrop.root.status-bar.status-right @236,273 524x27
+window-backdrop.root.status-bar.status-right.key-guide-hint @695,273 65x27
+window-backdrop.root.status-bar.status-right.status-fixed @236,276.5 451x20
+window-backdrop.root.status-bar.status-right.status-fixed.read-only @260,276.5 20x20 role=Button description="Editable (click to make read-only)" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.wrap @288,276.5 20x20 role=Button description="Wrapping at the window width (click to turn off)" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.dropdown-menu:Name("language").popover:dropdown-menu:Name("language").language @316,276.5 94x20 role=Button label="Sample Records" description="Language" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.dropdown-menu:Name("line-ending").popover:dropdown-menu:Name("line-ending").line-ending @418,276.5 35x20 role=Button label="CRLF" description="Line ending for saving" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.dropdown-menu:Name("encoding").popover:dropdown-menu:Name("encoding").encoding @461,276.5 40x20 role=Button label="UTF-8" description="Encoding for saving" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.records @509,276.5 178x19.5

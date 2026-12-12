@@ -19,6 +19,9 @@
 //! - 文字（手順 `text`）: 選んでいるタブの本文の入力欄に、日本語入力の確定と同じ口で入れる（キーの割り当てを通らない）。
 //!   本文の入力欄にフォーカスがなければ場面を止める
 //! - 絵: 倍率 2。`NN-<名前>.png` と `result.txt`・`zz.log` を出力のフォルダに書く
+//! - 要素のツリー: 画像を撮るたびに、そのフレームで上流の試験の仕組みが覚えていた要素（ID の並び・場所・大きさ・
+//!   役割・ラベル・値・フォーカスなど）を、出力のフォルダの `elements.tree` に書き足す（[`zz_scene::element_tree`]。
+//!   頭の行は、使っているフォントの名前。基準と比べるのは `cargo xtask shot`）
 //! - 時間: 起動から最初の手順の前までと、手順ごとにかかった本物の時間、スパン（[`crate::instrument`]）の回数・合計・
 //!   最大を、出力のフォルダの `perf.tsv` に書く（[`zz_scene::perf`]。どの手順が重いかを見る・前の値と比べるため。
 //!   入るのは決まった語・手順の番号・スパンの名前・数だけで、場面の説明もファイルの名前も本文も入れない）
@@ -50,13 +53,14 @@ use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use gpui_kit::test::TestWindowExt;
+use gpui_kit::test::{ElementSnapshot, TestQueryExt as _, TestWindowExt};
 use gpui_kit::{
     AnyWindowHandle, AppContext as _, ElementId, Entity, HeadlessAppContext, InputEvent as _,
     Keystroke, Modifiers, ModifiersChangedEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
     MouseUpEvent, Pixels, Point, ScrollDelta, ScrollEvent, Window, point, px, size,
 };
 use zz_core::cli::{self, Invocation, Request};
+use zz_scene::element_tree::{self, Focus, State};
 use zz_scene::keys::{KeyPress, Modifier, Press};
 use zz_scene::log_check::{self, Allowance};
 use zz_scene::scene::{self, Button, Os, Scene, Step, Target};
@@ -552,6 +556,9 @@ impl Player {
     /// 手順を順に行う。途中で続けられなくなったら `Err`（ログの確かめが落ちても続ける）
     fn play(&mut self, scene: &Scene, out: &Path, report: &mut Report) -> Result<(), String> {
         let deadline = Instant::now() + Duration::from_secs(scene.timeout_secs);
+        // 要素のツリーの頭は、使っているフォント（要素の場所と大きさはフォントで変わるので、基準と同じときだけ比べる）
+        let fonts = self.cx.update(|cx| crate::theme::fonts_in_use(cx));
+        write_file(&out.join(element_tree::FILE), &element_tree::header(&fonts))?;
         // `allow_log` が許すのは、1 つ前の手順を始めたとき（最初の手順なら起動したとき）からあとに書かれた行。
         // 手順を始めたときのログの行の数を覚えておく（`allow_log` のない場面では数えない）
         let allows = scene
@@ -643,7 +650,7 @@ impl Player {
             Step::Wait(ms) => self.pass(Duration::from_millis(*ms))?,
             Step::Shot(name) => {
                 let file = scene::shot_file_name(number, name);
-                self.shot(&out.join(&file))?;
+                self.shot(&out.join(&file), out, &scene::shot_stem(number, name))?;
                 return Ok(Ok(format!(" -> {file}")));
             }
             Step::Log(text) => {
@@ -858,12 +865,24 @@ impl Player {
         Ok(())
     }
 
-    /// 絵を撮って PNG に書く
-    fn shot(&mut self, path: &Path) -> Result<(), String> {
+    /// 絵を撮って PNG（`path`）に書き、同じフレームの要素を、出力のフォルダ `out` の要素のツリーに `stem` の区切りで
+    /// 書き足す
+    fn shot(&mut self, path: &Path, out: &Path, stem: &str) -> Result<(), String> {
         self.settle()?;
         self.with_window(TestWindowExt::render_frame)?;
         // 絵を撮って書くのは道具の仕事なので、止まりに数えない
         self.heartbeat.rest();
+        let elements = self.with_window(|window, _| {
+            window
+                .elements()
+                .iter()
+                .map(tree_element)
+                .collect::<Vec<_>>()
+        })?;
+        append_file(
+            &out.join(element_tree::FILE),
+            &element_tree::section(stem, &elements),
+        )?;
         let saved = self
             .cx
             .capture_screenshot(self.window)
@@ -913,6 +932,88 @@ impl Player {
             .simulate_window_scale_factor_change(self.window, SCALE);
         self.settle()
     }
+}
+
+/// 上流の試験の仕組みが覚えていた要素を、要素のツリーの 1 要素にする
+fn tree_element(element: &ElementSnapshot) -> element_tree::Element {
+    let bounds = element.bounds();
+    element_tree::Element {
+        path: element.path().iter().filter_map(id_in_tree).collect(),
+        bounds: [
+            bounds.origin.x,
+            bounds.origin.y,
+            bounds.size.width,
+            bounds.size.height,
+        ]
+        .map(Pixels::as_f32),
+        visible: element.visible(),
+        role: element.role().map(|role| format!("{role:?}")),
+        label: element.label().map(str::to_string),
+        description: element.description().map(str::to_string),
+        placeholder: element.placeholder().map(str::to_string),
+        value: element.value().map(str::to_string),
+        states: [
+            (State::Checked, element.checked()),
+            (State::Indeterminate, element.indeterminate()),
+            (State::Selected, element.selected()),
+            (State::Expanded, element.expanded()),
+            (State::Disabled, element.disabled()),
+        ]
+        .into_iter()
+        .filter_map(|(state, on)| on.map(|on| (state, on)))
+        .collect(),
+        focus: focus_of(element),
+    }
+}
+
+/// 要素のツリーに書く ID。ビューの番号と、上流のコンポーネントが自分の型の名前で付ける ID
+/// （`gpui_base::button::Button` のような `::` を含む名前）は書かない（ビューの番号は作った順で決まり、型の名前は
+/// 上流の中の都合で、どちらも画面の形ではないため。残りは、シナリオで押す所の名前と同じ語の並びになる）
+fn id_in_tree(id: &ElementId) -> Option<String> {
+    match id {
+        ElementId::View(_) => None,
+        ElementId::Name(name) if name.contains("::") => None,
+        id => Some(id.to_string()),
+    }
+}
+
+/// 要素のフォーカス。上流の `ElementSnapshot::focused` は、フォーカスを受ける要素なのに結び付けを見られなかった
+/// ときに panic するので、上流の `Debug` の書き方（`focused: Some(true)`・`focused: <binding missed>`）から読む。
+/// 場所と見えているかの欄のすぐ後ろを読むので、ラベルや値の文字には惑わされない
+fn focus_of(element: &ElementSnapshot) -> Focus {
+    let debug = format!("{element:?}");
+    let marker = format!(
+        "{:?}, visible: {}, focused: ",
+        element.bounds(),
+        element.visible()
+    );
+    let Some((_, focused)) = debug.split_once(&marker) else {
+        return Focus::Unknown;
+    };
+    if focused.starts_with("Some(true)") {
+        Focus::Focused
+    } else if focused.starts_with("Some(false)") {
+        Focus::Unfocused
+    } else if focused.starts_with("<binding missed>") {
+        Focus::Missed
+    } else {
+        Focus::Unknown
+    }
+}
+
+/// ファイルを書く（あれば置き換える）
+fn write_file(path: &Path, text: &str) -> Result<(), String> {
+    std::fs::write(path, text).map_err(|error| format!("{}: {error}", path.display()))
+}
+
+/// ファイルの終わりに書き足す
+fn append_file(path: &Path, text: &str) -> Result<(), String> {
+    use std::io::Write as _;
+    std::fs::OpenOptions::new()
+        .append(true)
+        .open(path)
+        .and_then(|mut file| file.write_all(text.as_bytes()))
+        .map_err(|error| format!("{}: {error}", path.display()))
 }
 
 /// 名前（`status-bar.read-only`）の要素の真ん中。名前の最後の語がその要素の id で、前の語はその上に順に並ぶ

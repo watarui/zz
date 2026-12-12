@@ -1,0 +1,269 @@
+fonts: ui=Noto Sans CJK JP, mono=Noto Sans Mono CJK JP; fontconfig: monospace -> Noto Sans Mono CJK JP, sans-serif -> Noto Sans CJK JP, monospace:lang=ja -> Noto Sans Mono CJK JP, monospace:lang=zh-cn -> Noto Sans Mono CJK JP, monospace:lang=ko -> Noto Sans Mono CJK JP, sans-serif:lang=ja -> Noto Sans CJK JP, sans-serif:lang=zh-cn -> Noto Sans CJK JP, sans-serif:lang=ko -> Noto Sans CJK JP
+== 03-over-table
+window-backdrop.root.title-bar @0,0 1280x33
+window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.0 @36,1 119x32 role=Tab selected=true focused=false
+window-backdrop.root.title-bar.bar.tabs-left @1202,6 20x20 role=Button description="Scroll Tabs Left" disabled=true
+window-backdrop.root.title-bar.bar.tabs-right @1224,6 20x20 role=Button description="Scroll Tabs Right" disabled=true
+window-backdrop.root.title-bar.bar.new-tab @1246,6 20x20 role=Button description="New Tab" focused=false
+window-backdrop.root.title-bar.bar.app-menu @16,6.5 20x20 role=Button description="Menu" focused=false
+window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.0.close-2 @134,7 20x20 role=Button focused=false
+window-backdrop.root.title-bar.window-controls-start @12,16.5 0x0 hidden
+window-backdrop.root.title-bar.window-controls @1280,16.5 0x0 hidden
+window-backdrop.root.input-4294967310 @0,33 1280x739 focused=false
+window-backdrop.root.table-pane @0,33 1280x739
+window-backdrop.root.table-pane.table @0,33 1280x739 role=Table focused=false
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner @0,33 1280x739
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.header.col-header-0 @0,33 35.5x55 role=ColumnHeader label=""
+window-backdrop.root.input-4294967310.input-state @10,33 1270x739 role=MultilineTextInput value="id,name,price\n1,apple,120\n2,banana,80\n3,cherry,300\n" focused=false
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.header.table-head.col-header-1 @35.5,33 56x55 role=ColumnHeader label=""
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.header.table-head.col-header-1.table-pane-column-0 @35.5,33 56x27
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.header.table-head.col-header-2 @91.5,33 70x55 role=ColumnHeader label=""
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.header.table-head.col-header-2.table-pane-column-1 @91.5,33 70x27
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.header.table-head.col-header-3 @161.5,33 61.5x55 role=ColumnHeader label=""
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.header.table-head.col-header-3.table-pane-column-2 @161.5,33 61.5x27
+window-backdrop.root.palette-backdrop.palette @280,44 720x144.5
+window-backdrop.root.palette-backdrop.palette.palette-heading @281,45 718x32.5
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.header.col-header-0.table-pane-row-0 @0,61 35.5x27
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.header.table-head.col-header-1.table-pane-cell-0 @35.5,61 56x27
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.header.table-head.col-header-2.table-pane-cell-1 @91.5,61 70x27
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.header.table-head.col-header-3.table-pane-cell-2 @161.5,61 61.5x27
+window-backdrop.root.palette-backdrop.palette.command @281,77.5 718x110 focused=true
+window-backdrop.root.palette-backdrop.palette.command.input-4294967330 @293,77.5 694x32 focused=true
+window-backdrop.root.palette-backdrop.palette.command.input-4294967330.input-state @313,77.5 674x32 role=TextInput value="" focused=true
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.table-body.table-scroll-bounce.table-uniform-list.row-0 @0,89 1280x28 role=Row selected=false
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.table-body.table-scroll-bounce.table-uniform-list.row-0.table-cell-0 @0,89 35.5x27 role=Cell
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.table-body.table-scroll-bounce.table-uniform-list.row-0.table-cell-0.table-pane-row-1 @0,89 35.5x27
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.table-body.table-scroll-bounce.table-uniform-list.row-0.0.table-cell-1 @35.5,89 56x27 role=Cell
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.table-body.table-scroll-bounce.table-uniform-list.row-0.0.table-cell-1.table-pane-cell-4294967296 @35.5,89 56x27
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.table-body.table-scroll-bounce.table-uniform-list.row-0.0.table-cell-2 @91.5,89 70x27 role=Cell
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.table-body.table-scroll-bounce.table-uniform-list.row-0.0.table-cell-2.table-pane-cell-4294967297 @91.5,89 70x27
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.table-body.table-scroll-bounce.table-uniform-list.row-0.0.table-cell-3 @161.5,89 61.5x27 role=Cell
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.table-body.table-scroll-bounce.table-uniform-list.row-0.0.table-cell-3.table-pane-cell-4294967298 @161.5,89 61.5x27
+window-backdrop.root.palette-backdrop.palette.command.command-list-container.command-scroll-bounce.command-list.index-path(0,0,0) @285,114.5 710x34.5 role=ListBoxOption label="English" selected=true
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.table-body.table-scroll-bounce.table-uniform-list.row-1 @0,117 1280x28 role=Row selected=false
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.table-body.table-scroll-bounce.table-uniform-list.row-1.table-cell-4294967296 @0,117 35.5x27 role=Cell
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.table-body.table-scroll-bounce.table-uniform-list.row-1.table-cell-4294967296.table-pane-row-2 @0,117 35.5x27
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.table-body.table-scroll-bounce.table-uniform-list.row-1.1.table-cell-4294967297 @35.5,117 56x27 role=Cell
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.table-body.table-scroll-bounce.table-uniform-list.row-1.1.table-cell-4294967297.table-pane-cell-8589934592 @35.5,117 56x27
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.table-body.table-scroll-bounce.table-uniform-list.row-1.1.table-cell-4294967298 @91.5,117 70x27 role=Cell
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.table-body.table-scroll-bounce.table-uniform-list.row-1.1.table-cell-4294967298.table-pane-cell-8589934593 @91.5,117 70x27
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.table-body.table-scroll-bounce.table-uniform-list.row-1.1.table-cell-4294967299 @161.5,117 61.5x27 role=Cell
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.table-body.table-scroll-bounce.table-uniform-list.row-1.1.table-cell-4294967299.table-pane-cell-8589934594 @161.5,117 61.5x27
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.table-body.table-scroll-bounce.table-uniform-list.row-2 @0,145 1280x28 role=Row selected=false
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.table-body.table-scroll-bounce.table-uniform-list.row-2.table-cell-8589934592 @0,145 35.5x27 role=Cell
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.table-body.table-scroll-bounce.table-uniform-list.row-2.table-cell-8589934592.table-pane-row-3 @0,145 35.5x27
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.table-body.table-scroll-bounce.table-uniform-list.row-2.2.table-cell-8589934593 @35.5,145 56x27 role=Cell
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.table-body.table-scroll-bounce.table-uniform-list.row-2.2.table-cell-8589934593.table-pane-cell-12884901888 @35.5,145 56x27
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.table-body.table-scroll-bounce.table-uniform-list.row-2.2.table-cell-8589934594 @91.5,145 70x27 role=Cell
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.table-body.table-scroll-bounce.table-uniform-list.row-2.2.table-cell-8589934594.table-pane-cell-12884901889 @91.5,145 70x27
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.table-body.table-scroll-bounce.table-uniform-list.row-2.2.table-cell-8589934595 @161.5,145 61.5x27 role=Cell
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.table-body.table-scroll-bounce.table-uniform-list.row-2.2.table-cell-8589934595.table-pane-cell-12884901890 @161.5,145 61.5x27
+window-backdrop.root.palette-backdrop.palette.command.command-list-container.command-scroll-bounce.command-list.index-path(0,1,0) @285,149 710x34.5 role=ListBoxOption label="日本語" selected=false
+window-backdrop.root.status-bar.mode @0,773 38x27
+window-backdrop.root.status-bar.status-right @1112,773 168x27
+window-backdrop.root.status-bar.status-right.status-fixed @1112,776.5 156x20
+window-backdrop.root.status-bar.status-right.status-fixed.read-only @1134,776.5 20x20 role=Button description="Editable (click to make read-only)" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.dropdown-menu:Name("language").popover:dropdown-menu:Name("language").language @1162,776.5 29x20 role=Button label="CSV" description="Language" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.dropdown-menu:Name("line-ending").popover:dropdown-menu:Name("line-ending").line-ending @1199,776.5 21x20 role=Button label="LF" description="Line ending for saving" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.dropdown-menu:Name("encoding").popover:dropdown-menu:Name("encoding").encoding @1228,776.5 40x20 role=Button label="UTF-8" description="Encoding for saving" focused=false
+== 05-keys
+window-backdrop.root.title-bar @0,0 1280x33
+window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.0 @36,1 119x32 role=Tab selected=true focused=false
+window-backdrop.root.title-bar.bar.tabs-left @1202,6 20x20 role=Button description="Scroll Tabs Left" disabled=true
+window-backdrop.root.title-bar.bar.tabs-right @1224,6 20x20 role=Button description="Scroll Tabs Right" disabled=true
+window-backdrop.root.title-bar.bar.new-tab @1246,6 20x20 role=Button description="New Tab" focused=false
+window-backdrop.root.title-bar.bar.app-menu @16,6.5 20x20 role=Button description="Menu" focused=false
+window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.0.close-2 @134,7 20x20 role=Button focused=false
+window-backdrop.root.title-bar.window-controls-start @12,16.5 0x0 hidden
+window-backdrop.root.title-bar.window-controls @1280,16.5 0x0 hidden
+window-backdrop.root.input-4294967310 @0,33 1280x739 focused=false
+window-backdrop.root.table-pane @0,33 1280x739
+window-backdrop.root.table-pane.table @0,33 1280x739 role=Table focused=false
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner @0,33 1280x739
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.header.col-header-0 @0,33 35.5x55 role=ColumnHeader label=""
+window-backdrop.root.input-4294967310.input-state @10,33 1270x739 role=MultilineTextInput value="id,name,price\n1,apple,120\n2,banana,80\n3,cherry,300\n" focused=false
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.header.table-head.col-header-1 @35.5,33 56x55 role=ColumnHeader label=""
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.header.table-head.col-header-1.table-pane-column-0 @35.5,33 56x27
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.header.table-head.col-header-2 @91.5,33 70x55 role=ColumnHeader label=""
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.header.table-head.col-header-2.table-pane-column-1 @91.5,33 70x27
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.header.table-head.col-header-3 @161.5,33 61.5x55 role=ColumnHeader label=""
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.header.table-head.col-header-3.table-pane-column-2 @161.5,33 61.5x27
+window-backdrop.root.palette-backdrop.palette @280,44 720x144.5
+window-backdrop.root.palette-backdrop.palette.palette-heading @281,45 718x32.5
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.header.col-header-0.table-pane-row-0 @0,61 35.5x27
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.header.table-head.col-header-1.table-pane-cell-0 @35.5,61 56x27
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.header.table-head.col-header-2.table-pane-cell-1 @91.5,61 70x27
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.header.table-head.col-header-3.table-pane-cell-2 @161.5,61 61.5x27
+window-backdrop.root.palette-backdrop.palette.command @281,77.5 718x110 focused=true
+window-backdrop.root.palette-backdrop.palette.command.input-12884901900 @293,77.5 694x32 focused=true
+window-backdrop.root.palette-backdrop.palette.command.input-12884901900.input-state @313,77.5 674x32 role=TextInput value="" focused=true
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.table-body.table-scroll-bounce.table-uniform-list.row-0 @0,89 1280x28 role=Row selected=false
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.table-body.table-scroll-bounce.table-uniform-list.row-0.table-cell-0 @0,89 35.5x27 role=Cell
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.table-body.table-scroll-bounce.table-uniform-list.row-0.table-cell-0.table-pane-row-1 @0,89 35.5x27
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.table-body.table-scroll-bounce.table-uniform-list.row-0.0.table-cell-1 @35.5,89 56x27 role=Cell
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.table-body.table-scroll-bounce.table-uniform-list.row-0.0.table-cell-1.table-pane-cell-4294967296 @35.5,89 56x27
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.table-body.table-scroll-bounce.table-uniform-list.row-0.0.table-cell-2 @91.5,89 70x27 role=Cell
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.table-body.table-scroll-bounce.table-uniform-list.row-0.0.table-cell-2.table-pane-cell-4294967297 @91.5,89 70x27
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.table-body.table-scroll-bounce.table-uniform-list.row-0.0.table-cell-3 @161.5,89 61.5x27 role=Cell
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.table-body.table-scroll-bounce.table-uniform-list.row-0.0.table-cell-3.table-pane-cell-4294967298 @161.5,89 61.5x27
+window-backdrop.root.palette-backdrop.palette.command.command-list-container.command-scroll-bounce.command-list.index-path(0,0,0) @285,114.5 710x34.5 role=ListBoxOption label="Standard keys" selected=true
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.table-body.table-scroll-bounce.table-uniform-list.row-1 @0,117 1280x28 role=Row selected=false
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.table-body.table-scroll-bounce.table-uniform-list.row-1.table-cell-4294967296 @0,117 35.5x27 role=Cell
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.table-body.table-scroll-bounce.table-uniform-list.row-1.table-cell-4294967296.table-pane-row-2 @0,117 35.5x27
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.table-body.table-scroll-bounce.table-uniform-list.row-1.1.table-cell-4294967297 @35.5,117 56x27 role=Cell
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.table-body.table-scroll-bounce.table-uniform-list.row-1.1.table-cell-4294967297.table-pane-cell-8589934592 @35.5,117 56x27
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.table-body.table-scroll-bounce.table-uniform-list.row-1.1.table-cell-4294967298 @91.5,117 70x27 role=Cell
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.table-body.table-scroll-bounce.table-uniform-list.row-1.1.table-cell-4294967298.table-pane-cell-8589934593 @91.5,117 70x27
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.table-body.table-scroll-bounce.table-uniform-list.row-1.1.table-cell-4294967299 @161.5,117 61.5x27 role=Cell
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.table-body.table-scroll-bounce.table-uniform-list.row-1.1.table-cell-4294967299.table-pane-cell-8589934594 @161.5,117 61.5x27
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.table-body.table-scroll-bounce.table-uniform-list.row-2 @0,145 1280x28 role=Row selected=false
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.table-body.table-scroll-bounce.table-uniform-list.row-2.table-cell-8589934592 @0,145 35.5x27 role=Cell
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.table-body.table-scroll-bounce.table-uniform-list.row-2.table-cell-8589934592.table-pane-row-3 @0,145 35.5x27
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.table-body.table-scroll-bounce.table-uniform-list.row-2.2.table-cell-8589934593 @35.5,145 56x27 role=Cell
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.table-body.table-scroll-bounce.table-uniform-list.row-2.2.table-cell-8589934593.table-pane-cell-12884901888 @35.5,145 56x27
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.table-body.table-scroll-bounce.table-uniform-list.row-2.2.table-cell-8589934594 @91.5,145 70x27 role=Cell
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.table-body.table-scroll-bounce.table-uniform-list.row-2.2.table-cell-8589934594.table-pane-cell-12884901889 @91.5,145 70x27
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.table-body.table-scroll-bounce.table-uniform-list.row-2.2.table-cell-8589934595 @161.5,145 61.5x27 role=Cell
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.table-body.table-scroll-bounce.table-uniform-list.row-2.2.table-cell-8589934595.table-pane-cell-12884901890 @161.5,145 61.5x27
+window-backdrop.root.palette-backdrop.palette.command.command-list-container.command-scroll-bounce.command-list.index-path(0,1,0) @285,149 710x34.5 role=ListBoxOption label="Vim keys" selected=false
+window-backdrop.root.status-bar.mode @0,773 38x27
+window-backdrop.root.status-bar.status-right @1112,773 168x27
+window-backdrop.root.status-bar.status-right.status-fixed @1112,776.5 156x20
+window-backdrop.root.status-bar.status-right.status-fixed.read-only @1134,776.5 20x20 role=Button description="Editable (click to make read-only)" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.dropdown-menu:Name("language").popover:dropdown-menu:Name("language").language @1162,776.5 29x20 role=Button label="CSV" description="Language" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.dropdown-menu:Name("line-ending").popover:dropdown-menu:Name("line-ending").line-ending @1199,776.5 21x20 role=Button label="LF" description="Line ending for saving" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.dropdown-menu:Name("encoding").popover:dropdown-menu:Name("encoding").encoding @1228,776.5 40x20 role=Button label="UTF-8" description="Encoding for saving" focused=false
+== 08-theme
+window-backdrop.root.title-bar @0,0 1280x33
+window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.0 @36,1 119x32 role=Tab selected=true focused=false
+window-backdrop.root.title-bar.bar.tabs-left @1202,6 20x20 role=Button description="Scroll Tabs Left" disabled=true
+window-backdrop.root.title-bar.bar.tabs-right @1224,6 20x20 role=Button description="Scroll Tabs Right" disabled=true
+window-backdrop.root.title-bar.bar.new-tab @1246,6 20x20 role=Button description="New Tab" focused=false
+window-backdrop.root.title-bar.bar.app-menu @16,6.5 20x20 role=Button description="Menu" focused=false
+window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.0.close-2 @134,7 20x20 role=Button focused=false
+window-backdrop.root.title-bar.window-controls-start @12,16.5 0x0 hidden
+window-backdrop.root.title-bar.window-controls @1280,16.5 0x0 hidden
+window-backdrop.root.input-4294967310 @0,33 1280x739 focused=false
+window-backdrop.root.table-pane @0,33 1280x739
+window-backdrop.root.table-pane.table @0,33 1280x739 role=Table focused=false
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner @0,33 1280x739
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.header.col-header-0 @0,33 35.5x55 role=ColumnHeader label=""
+window-backdrop.root.input-4294967310.input-state @10,33 1270x739 role=MultilineTextInput value="id,name,price\n1,apple,120\n2,banana,80\n3,cherry,300\n" focused=false
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.header.table-head.col-header-1 @35.5,33 56x55 role=ColumnHeader label=""
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.header.table-head.col-header-1.table-pane-column-0 @35.5,33 56x27
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.header.table-head.col-header-2 @91.5,33 70x55 role=ColumnHeader label=""
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.header.table-head.col-header-2.table-pane-column-1 @91.5,33 70x27
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.header.table-head.col-header-3 @161.5,33 61.5x55 role=ColumnHeader label=""
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.header.table-head.col-header-3.table-pane-column-2 @161.5,33 61.5x27
+window-backdrop.root.palette-backdrop.palette @280,44 720x351.5
+window-backdrop.root.palette-backdrop.palette.palette-heading @281,45 718x32.5
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.header.col-header-0.table-pane-row-0 @0,61 35.5x27
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.header.table-head.col-header-1.table-pane-cell-0 @35.5,61 56x27
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.header.table-head.col-header-2.table-pane-cell-1 @91.5,61 70x27
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.header.table-head.col-header-3.table-pane-cell-2 @161.5,61 61.5x27
+window-backdrop.root.palette-backdrop.palette.command @281,77.5 718x317 focused=true
+window-backdrop.root.palette-backdrop.palette.command.input-12884901958 @293,77.5 694x32 focused=true
+window-backdrop.root.palette-backdrop.palette.command.input-12884901958.input-state @313,77.5 674x32 role=TextInput label="Select Theme" placeholder="Select Theme" value="" focused=true
+window-backdrop.root.palette-backdrop.palette.command.command-list-container.command-scroll-bounce.command-list.index-path(0,2,0) @285,80 710x34.5 role=ListBoxOption label="One Dark" selected=false
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.table-body.table-scroll-bounce.table-uniform-list.row-0 @0,89 1280x28 role=Row selected=false
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.table-body.table-scroll-bounce.table-uniform-list.row-0.table-cell-0 @0,89 35.5x27 role=Cell
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.table-body.table-scroll-bounce.table-uniform-list.row-0.table-cell-0.table-pane-row-1 @0,89 35.5x27
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.table-body.table-scroll-bounce.table-uniform-list.row-0.0.table-cell-1 @35.5,89 56x27 role=Cell
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.table-body.table-scroll-bounce.table-uniform-list.row-0.0.table-cell-1.table-pane-cell-4294967296 @35.5,89 56x27
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.table-body.table-scroll-bounce.table-uniform-list.row-0.0.table-cell-2 @91.5,89 70x27 role=Cell
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.table-body.table-scroll-bounce.table-uniform-list.row-0.0.table-cell-2.table-pane-cell-4294967297 @91.5,89 70x27
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.table-body.table-scroll-bounce.table-uniform-list.row-0.0.table-cell-3 @161.5,89 61.5x27 role=Cell
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.table-body.table-scroll-bounce.table-uniform-list.row-0.0.table-cell-3.table-pane-cell-4294967298 @161.5,89 61.5x27
+window-backdrop.root.palette-backdrop.palette.command.command-list-container.command-scroll-bounce.command-list.index-path(0,3,0) @285,114.5 710x34.5 role=ListBoxOption label="Tokyo Moon" selected=false
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.table-body.table-scroll-bounce.table-uniform-list.row-1 @0,117 1280x28 role=Row selected=false
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.table-body.table-scroll-bounce.table-uniform-list.row-1.table-cell-4294967296 @0,117 35.5x27 role=Cell
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.table-body.table-scroll-bounce.table-uniform-list.row-1.table-cell-4294967296.table-pane-row-2 @0,117 35.5x27
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.table-body.table-scroll-bounce.table-uniform-list.row-1.1.table-cell-4294967297 @35.5,117 56x27 role=Cell
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.table-body.table-scroll-bounce.table-uniform-list.row-1.1.table-cell-4294967297.table-pane-cell-8589934592 @35.5,117 56x27
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.table-body.table-scroll-bounce.table-uniform-list.row-1.1.table-cell-4294967298 @91.5,117 70x27 role=Cell
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.table-body.table-scroll-bounce.table-uniform-list.row-1.1.table-cell-4294967298.table-pane-cell-8589934593 @91.5,117 70x27
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.table-body.table-scroll-bounce.table-uniform-list.row-1.1.table-cell-4294967299 @161.5,117 61.5x27 role=Cell
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.table-body.table-scroll-bounce.table-uniform-list.row-1.1.table-cell-4294967299.table-pane-cell-8589934594 @161.5,117 61.5x27
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.table-body.table-scroll-bounce.table-uniform-list.row-2 @0,145 1280x28 role=Row selected=false
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.table-body.table-scroll-bounce.table-uniform-list.row-2.table-cell-8589934592 @0,145 35.5x27 role=Cell
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.table-body.table-scroll-bounce.table-uniform-list.row-2.table-cell-8589934592.table-pane-row-3 @0,145 35.5x27
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.table-body.table-scroll-bounce.table-uniform-list.row-2.2.table-cell-8589934593 @35.5,145 56x27 role=Cell
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.table-body.table-scroll-bounce.table-uniform-list.row-2.2.table-cell-8589934593.table-pane-cell-12884901888 @35.5,145 56x27
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.table-body.table-scroll-bounce.table-uniform-list.row-2.2.table-cell-8589934594 @91.5,145 70x27 role=Cell
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.table-body.table-scroll-bounce.table-uniform-list.row-2.2.table-cell-8589934594.table-pane-cell-12884901889 @91.5,145 70x27
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.table-body.table-scroll-bounce.table-uniform-list.row-2.2.table-cell-8589934595 @161.5,145 61.5x27 role=Cell
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.table-body.table-scroll-bounce.table-uniform-list.row-2.2.table-cell-8589934595.table-pane-cell-12884901890 @161.5,145 61.5x27
+window-backdrop.root.palette-backdrop.palette.command.command-list-container.command-scroll-bounce.command-list.index-path(0,4,0) @285,149 710x34.5 role=ListBoxOption label="Tokyo Night" selected=false
+window-backdrop.root.palette-backdrop.palette.command.command-list-container.command-scroll-bounce.command-list.index-path(0,5,0) @285,183.5 710x34.5 role=ListBoxOption label="Tokyo Storm" selected=false
+window-backdrop.root.palette-backdrop.palette.command.command-list-container.command-scroll-bounce.command-list.index-path(0,6,0) @285,218 710x34.5 role=ListBoxOption label="zz Dark" selected=false
+window-backdrop.root.palette-backdrop.palette.command.command-list-container.command-scroll-bounce.command-list.index-path(0,7,0) @285,252.5 710x34.5 role=ListBoxOption label="Ayu Light" selected=false
+window-backdrop.root.palette-backdrop.palette.command.command-list-container.command-scroll-bounce.command-list.index-path(0,8,0) @285,287 710x34.5 role=ListBoxOption label="One Light" selected=true
+window-backdrop.root.palette-backdrop.palette.command.command-list-container.command-scroll-bounce.command-list.index-path(0,9,0) @285,321.5 710x34.5 role=ListBoxOption label="Tokyo Day" selected=false
+window-backdrop.root.palette-backdrop.palette.command.command-list-container.command-scroll-bounce.command-list.index-path(0,10,0) @285,356 710x34.5 role=ListBoxOption label="zz Light" selected=false
+window-backdrop.root.status-bar.mode @0,773 38x27
+window-backdrop.root.status-bar.status-right @1112,773 168x27
+window-backdrop.root.status-bar.status-right.status-fixed @1112,776.5 156x20
+window-backdrop.root.status-bar.status-right.status-fixed.read-only @1134,776.5 20x20 role=Button description="Editable (click to make read-only)" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.dropdown-menu:Name("language").popover:dropdown-menu:Name("language").language @1162,776.5 29x20 role=Button label="CSV" description="Language" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.dropdown-menu:Name("line-ending").popover:dropdown-menu:Name("line-ending").line-ending @1199,776.5 21x20 role=Button label="LF" description="Line ending for saving" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.dropdown-menu:Name("encoding").popover:dropdown-menu:Name("encoding").encoding @1228,776.5 40x20 role=Button label="UTF-8" description="Encoding for saving" focused=false
+== 11-closed
+window-backdrop.root.title-bar @0,0 1280x33
+window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.0 @36,1 119x32 role=Tab selected=true focused=false
+window-backdrop.root.title-bar.bar.tabs-left @1202,6 20x20 role=Button description="Scroll Tabs Left" disabled=true
+window-backdrop.root.title-bar.bar.tabs-right @1224,6 20x20 role=Button description="Scroll Tabs Right" disabled=true
+window-backdrop.root.title-bar.bar.new-tab @1246,6 20x20 role=Button description="New Tab" focused=false
+window-backdrop.root.title-bar.bar.app-menu @16,6.5 20x20 role=Button description="Menu" focused=false
+window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.0.close-2 @134,7 20x20 role=Button focused=false
+window-backdrop.root.title-bar.window-controls-start @12,16.5 0x0 hidden
+window-backdrop.root.title-bar.window-controls @1280,16.5 0x0 hidden
+window-backdrop.root.input-4294967310 @0,33 1280x739 focused=false
+window-backdrop.root.table-pane @0,33 1280x739
+window-backdrop.root.table-pane.table @0,33 1280x739 role=Table focused=false
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner @0,33 1280x739
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.header.col-header-0 @0,33 35.5x55 role=ColumnHeader label=""
+window-backdrop.root.input-4294967310.input-state @10,33 1270x739 role=MultilineTextInput value="id,name,price\n1,apple,120\n2,banana,80\n3,cherry,300\n" focused=false
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.header.table-head.col-header-1 @35.5,33 56x55 role=ColumnHeader label=""
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.header.table-head.col-header-1.table-pane-column-0 @35.5,33 56x27
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.header.table-head.col-header-2 @91.5,33 70x55 role=ColumnHeader label=""
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.header.table-head.col-header-2.table-pane-column-1 @91.5,33 70x27
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.header.table-head.col-header-3 @161.5,33 61.5x55 role=ColumnHeader label=""
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.header.table-head.col-header-3.table-pane-column-2 @161.5,33 61.5x27
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.header.col-header-0.table-pane-row-0 @0,61 35.5x27
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.header.table-head.col-header-1.table-pane-cell-0 @35.5,61 56x27
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.header.table-head.col-header-2.table-pane-cell-1 @91.5,61 70x27
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.header.table-head.col-header-3.table-pane-cell-2 @161.5,61 61.5x27
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.table-body.table-scroll-bounce.table-uniform-list.row-0 @0,89 1280x28 role=Row selected=false
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.table-body.table-scroll-bounce.table-uniform-list.row-0.table-cell-0 @0,89 35.5x27 role=Cell
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.table-body.table-scroll-bounce.table-uniform-list.row-0.table-cell-0.table-pane-row-1 @0,89 35.5x27
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.table-body.table-scroll-bounce.table-uniform-list.row-0.0.table-cell-1 @35.5,89 56x27 role=Cell
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.table-body.table-scroll-bounce.table-uniform-list.row-0.0.table-cell-1.table-pane-cell-4294967296 @35.5,89 56x27
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.table-body.table-scroll-bounce.table-uniform-list.row-0.0.table-cell-2 @91.5,89 70x27 role=Cell
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.table-body.table-scroll-bounce.table-uniform-list.row-0.0.table-cell-2.table-pane-cell-4294967297 @91.5,89 70x27
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.table-body.table-scroll-bounce.table-uniform-list.row-0.0.table-cell-3 @161.5,89 61.5x27 role=Cell
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.table-body.table-scroll-bounce.table-uniform-list.row-0.0.table-cell-3.table-pane-cell-4294967298 @161.5,89 61.5x27
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.table-body.table-scroll-bounce.table-uniform-list.row-1 @0,117 1280x28 role=Row selected=false
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.table-body.table-scroll-bounce.table-uniform-list.row-1.table-cell-4294967296 @0,117 35.5x27 role=Cell
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.table-body.table-scroll-bounce.table-uniform-list.row-1.table-cell-4294967296.table-pane-row-2 @0,117 35.5x27
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.table-body.table-scroll-bounce.table-uniform-list.row-1.1.table-cell-4294967297 @35.5,117 56x27 role=Cell
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.table-body.table-scroll-bounce.table-uniform-list.row-1.1.table-cell-4294967297.table-pane-cell-8589934592 @35.5,117 56x27
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.table-body.table-scroll-bounce.table-uniform-list.row-1.1.table-cell-4294967298 @91.5,117 70x27 role=Cell
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.table-body.table-scroll-bounce.table-uniform-list.row-1.1.table-cell-4294967298.table-pane-cell-8589934593 @91.5,117 70x27
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.table-body.table-scroll-bounce.table-uniform-list.row-1.1.table-cell-4294967299 @161.5,117 61.5x27 role=Cell
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.table-body.table-scroll-bounce.table-uniform-list.row-1.1.table-cell-4294967299.table-pane-cell-8589934594 @161.5,117 61.5x27
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.table-body.table-scroll-bounce.table-uniform-list.row-2 @0,145 1280x28 role=Row selected=false
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.table-body.table-scroll-bounce.table-uniform-list.row-2.table-cell-8589934592 @0,145 35.5x27 role=Cell
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.table-body.table-scroll-bounce.table-uniform-list.row-2.table-cell-8589934592.table-pane-row-3 @0,145 35.5x27
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.table-body.table-scroll-bounce.table-uniform-list.row-2.2.table-cell-8589934593 @35.5,145 56x27 role=Cell
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.table-body.table-scroll-bounce.table-uniform-list.row-2.2.table-cell-8589934593.table-pane-cell-12884901888 @35.5,145 56x27
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.table-body.table-scroll-bounce.table-uniform-list.row-2.2.table-cell-8589934594 @91.5,145 70x27 role=Cell
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.table-body.table-scroll-bounce.table-uniform-list.row-2.2.table-cell-8589934594.table-pane-cell-12884901889 @91.5,145 70x27
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.table-body.table-scroll-bounce.table-uniform-list.row-2.2.table-cell-8589934595 @161.5,145 61.5x27 role=Cell
+window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.table-body.table-scroll-bounce.table-uniform-list.row-2.2.table-cell-8589934595.table-pane-cell-12884901890 @161.5,145 61.5x27
+window-backdrop.root.status-bar.mode @0,773 38x27
+window-backdrop.root.status-bar.status-right @1112,773 168x27
+window-backdrop.root.status-bar.status-right.status-fixed @1112,776.5 156x20
+window-backdrop.root.status-bar.status-right.status-fixed.read-only @1134,776.5 20x20 role=Button description="Editable (click to make read-only)" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.dropdown-menu:Name("language").popover:dropdown-menu:Name("language").language @1162,776.5 29x20 role=Button label="CSV" description="Language" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.dropdown-menu:Name("line-ending").popover:dropdown-menu:Name("line-ending").line-ending @1199,776.5 21x20 role=Button label="LF" description="Line ending for saving" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.dropdown-menu:Name("encoding").popover:dropdown-menu:Name("encoding").encoding @1228,776.5 40x20 role=Button label="UTF-8" description="Encoding for saving" focused=false
