@@ -671,3 +671,29 @@ fn the_saved_line_of_a_sensitive_tab_closed_while_writing_hides_the_name(cx: &mu
         .collect();
     assert_eq!(saved, ["file.saved name=<sensitive> bytes=3"]);
 }
+
+/// マクロの `x:w`（同じ処理の中の編集と保存）は、書いている間に編集したことにしない: そのあと `:q` しても尋ねずに
+/// 書き終えるのを待ち、書けたら閉じる
+#[gpui_kit::test]
+fn quitting_after_a_macro_that_edits_and_writes_closes_once_written(cx: &mut TestAppContext) {
+    let host = host();
+    let (workspace, cx) = open_with(cx, &host, None, with_vim());
+    open_path(&workspace, cx, "/w/a.txt");
+    open_path(&workspace, cx, "/w/b.txt");
+    input(cx, "qqx");
+    run_command(cx, "w");
+    input(cx, "q");
+    cx.run_until_parked();
+    assert_eq!(host.bytes("/w/b.txt").as_deref(), Some(&b"ef\n"[..]));
+    host.hold_writes();
+    input(cx, "@q");
+    cx.run_until_parked();
+    let tabs = tab_ids(&workspace, cx);
+    run_command(cx, "q");
+    assert!(!cx.has_pending_prompt(), "{:?}", cx.pending_prompt());
+    assert_eq!(host.release_writes(), 1);
+    cx.run_until_parked();
+    assert!(!cx.has_pending_prompt(), "{:?}", cx.pending_prompt());
+    assert_eq!(tab_ids(&workspace, cx), tabs[..tabs.len() - 1]);
+    assert_eq!(host.bytes("/w/b.txt").as_deref(), Some(&b"f\n"[..]));
+}

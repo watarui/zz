@@ -359,8 +359,9 @@ pub enum DocumentEvent {
     ReadFailed,
     /// このタブの保存で、裏で書き始めた（名前を付けて保存も）。書き終える（[`Self::Saved`]・[`Self::WriteFailed`]）まで
     /// 保存済みにせず、タブに戻ったときの確かめもしない（自分の書き込みで印が変わっていく）。保存の依頼は、書き終えて
-    /// から受け直す（[`SaveVerdict::AfterWriting`]）。裏で尋ねているディスクの印・読み直しの結果は古くなる
-    WriteStarted,
+    /// から受け直す（[`SaveVerdict::AfterWriting`]）。裏で尋ねているディスクの印・読み直しの結果は古くなる。
+    /// 書くテキストの版を添える（変化の知らせより先に届くことがある。マクロの `x:w`）
+    WriteStarted(Revision),
     /// 書けなかった（知らせるのは Shell）
     WriteFailed,
 }
@@ -777,10 +778,12 @@ enum Busy {
         read: u64,
         purpose: ReadPurpose,
     },
-    /// 保存のために書いている。書き始めたときのテキストの世代と、文字コード・改行コードの既定（書いている間に
-    /// 編集した・変えたなら、書き終えても今の版・今の文字コードを保ち、保存していない変更を残す）
+    /// 保存のために書いている。書き始めたときのテキストの世代と、書くテキストの版と、文字コード・改行コードの既定
+    /// （書いている間に編集した・変えたなら、書き終えても今の版・今の文字コードを保ち、保存していない変更を残す。
+    /// 編集したかは [`Document::edited_while_writing`]）
     Writing {
         generation: u64,
+        revision: Revision,
         encoding: TextEncoding,
         line_endings: DefaultLineEndings,
     },
@@ -1631,7 +1634,7 @@ impl Document {
             DocumentEvent::ReadStarted => self.read_started(ReadPurpose::Rereading),
             DocumentEvent::OpeningStarted => self.read_started(ReadPurpose::Opening),
             DocumentEvent::ReadFailed => self.read_ended(),
-            DocumentEvent::WriteStarted => self.write_started(),
+            DocumentEvent::WriteStarted(revision) => self.write_started(revision),
             DocumentEvent::WriteFailed => self.write_failed(),
         }
     }
@@ -1651,10 +1654,11 @@ impl Document {
     }
 
     /// 保存で書き始めた: 書き始めたときの世代と文字コード・改行コードを覚え、裏で尋ねている印・読み直しを古くする
-    fn write_started(&mut self) -> Vec<DocumentEffect> {
+    fn write_started(&mut self, revision: Revision) -> Vec<DocumentEffect> {
         self.saves += 1;
         self.busy = Busy::Writing {
             generation: self.generation,
+            revision,
             encoding: self.encoding,
             line_endings: self.line_endings,
         };
@@ -1733,10 +1737,11 @@ impl Document {
         let (edited, format_kept) = match std::mem::replace(&mut self.busy, Busy::Idle) {
             Busy::Writing {
                 generation,
+                revision: written,
                 encoding: before,
                 line_endings,
             } => (
-                generation != self.generation,
+                self.edited_while_writing(generation, written),
                 before == self.encoding && line_endings == self.line_endings,
             ),
             Busy::Idle | Busy::Reading { .. } => (false, true),
@@ -2273,16 +2278,24 @@ impl Document {
         }
     }
 
+    /// 書き始めたとき（世代 `generation`、書く版 `written`）から、テキストを変えたか。書き始めてから変化の知らせが
+    /// 届き、今の版が書く版と違うときだけ変えたとする（同じ処理の中の編集と保存（マクロの `x:w`）は、編集の知らせが
+    /// 書き始めたあとに届くが、届いた版は書く版と同じ。変えて元に戻したときも、版が同じならテキストも同じ）
+    fn edited_while_writing(&self, generation: u64, written: Revision) -> bool {
+        generation != self.generation && self.revision != written
+    }
+
     /// 書いている保存が書けたら、保存していない変更がなくなるか（書き始めてから、編集も文字コード・改行コードの変更も
     /// ない。[`Self::saved`] が今の版・今の文字コードを保たずに、書いたものを保存済みにする）
     fn writing_saves_everything(&self) -> bool {
         match self.busy {
             Busy::Writing {
                 generation,
+                revision,
                 encoding,
                 line_endings,
             } => {
-                generation == self.generation
+                !self.edited_while_writing(generation, revision)
                     && encoding == self.encoding
                     && line_endings == self.line_endings
             }

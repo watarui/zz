@@ -563,6 +563,12 @@ impl DocumentView {
         recorder.groups.cut(&mut recorder.history);
     }
 
+    /// 今のテキストの版（履歴を今のテキストに追いつかせてから読む。区切りは付けない）
+    pub(super) fn current_revision(&mut self, cx: &mut Context<Self>) -> Revision {
+        self.catch_up_history(cx);
+        self.history.revision()
+    }
+
     /// 次の編集を新しい段にする（保存した。区切りの中では何もしない）。それまでの編集を記録してから切り、
     /// 今の版を返す（保存したテキストの版）
     pub(super) fn seal_history(&mut self, cx: &mut Context<Self>) -> Revision {

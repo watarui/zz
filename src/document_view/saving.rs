@@ -90,10 +90,8 @@ impl QueuedSave {
 /// 書き始めたときに決めて、書き終えたときに使うもの（[`DocumentView::write_ended`]）
 struct Writing {
     path: PathBuf,
-    /// 書いたテキストの版
+    /// 書いたテキストの版（書き終えたときの版と比べて、書いている間に編集したかを見る）
     revision: Revision,
-    /// 書き始めたときのテキストの世代（書いている間に編集したか）
-    generation: u64,
     encoding: zz_core::encoding::TextEncoding,
     /// 末尾に改行を足して書いた（本文にも足す）
     final_newline: bool,
@@ -484,7 +482,6 @@ impl DocumentView {
         };
         let writing = Writing {
             revision,
-            generation: self.document.generation(),
             encoding,
             final_newline,
             original_line_endings,
@@ -494,7 +491,7 @@ impl DocumentView {
             after,
             path,
         };
-        self.send_document(DocumentEvent::WriteStarted, window, cx);
+        self.send_document(DocumentEvent::WriteStarted(revision), window, cx);
         let outcome = WriteOutcome::default();
         let watched = self.watch_write(&writing.path, &outcome);
         // 名前を伏せるかは今決める（書き終える前にタブを閉じると、ログの切り替えが戻っていることがある）
@@ -567,7 +564,9 @@ impl DocumentView {
         else {
             return;
         };
-        let edited = self.document.generation() != writing.generation;
+        // 書いている間に編集したか: 今のテキストの版が、書いた版と違うか（同じ処理の中の編集と保存（マクロの
+        // `x:w`）は、編集の知らせが書き始めたあとに届いても、版は書いた版と同じ）
+        let edited = self.current_revision(cx) != writing.revision;
         match outcome.take() {
             Some(Ok(disk)) => {
                 // 本文を書いた中身にそろえる。保存した版は、足した改行まで入れた版（書いている間に編集していたら

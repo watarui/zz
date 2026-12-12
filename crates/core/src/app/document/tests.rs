@@ -4359,7 +4359,7 @@ fn returning_while_reading_or_writing_does_nothing() {
         Vec::<DocumentEffect>::new()
     );
     let _ = file.handle(DocumentEvent::ReadFailed, &config());
-    let _ = file.handle(DocumentEvent::WriteStarted, &config());
+    let _ = file.handle(DocumentEvent::WriteStarted(Revision::default()), &config());
     assert_eq!(
         file.handle(returned(elsewhere), &config()),
         Vec::<DocumentEffect>::new()
@@ -4376,7 +4376,7 @@ fn writing_becomes_saved_only_when_it_ends() {
     let mut file = read_with(Some(read));
     let _ = file.handle(edited(1), &config());
     let ticket = file.disk_ticket();
-    let _ = file.handle(DocumentEvent::WriteStarted, &config());
+    let _ = file.handle(DocumentEvent::WriteStarted(Revision::default()), &config());
     assert_eq!(file.file_work(), Some(FileWork::Writing));
     assert!(!file.is_current(ticket));
     assert_eq!(file.changes(), Changes::Unsaved);
@@ -4397,7 +4397,7 @@ fn a_failed_write_stays_unsaved() {
     let read = stamp(1, 4);
     let mut file = read_with(Some(read));
     let _ = file.handle(edited(1), &config());
-    let _ = file.handle(DocumentEvent::WriteStarted, &config());
+    let _ = file.handle(DocumentEvent::WriteStarted(Revision::default()), &config());
     // 書いている間に止めていたセッションの書き出しを頼み直す（書いていなければ頼まない）
     assert_eq!(
         file.handle(DocumentEvent::WriteFailed, &config()),
@@ -4420,7 +4420,7 @@ fn a_failed_write_stays_unsaved() {
 fn editing_while_writing_stays_unsaved() {
     let mut file = read_with(Some(stamp(1, 4)));
     let _ = file.handle(edited(1), &config());
-    let _ = file.handle(DocumentEvent::WriteStarted, &config());
+    let _ = file.handle(DocumentEvent::WriteStarted(Revision::default()), &config());
     let _ = file.handle(edited(2), &config());
     let _ = file.handle(saved_at(1, Some(stamp(2, 4))), &config());
     assert_eq!(file.changes(), Changes::Unsaved);
@@ -4434,7 +4434,7 @@ fn editing_while_writing_stays_unsaved() {
 fn the_saved_revision_may_arrive_before_its_change() {
     let mut file = read_with(Some(stamp(1, 4)));
     let _ = file.handle(edited(1), &config());
-    let _ = file.handle(DocumentEvent::WriteStarted, &config());
+    let _ = file.handle(DocumentEvent::WriteStarted(Revision::default()), &config());
     let _ = file.handle(saved_at(2, Some(stamp(2, 5))), &config());
     assert_eq!(file.changes(), Changes::Saved);
     let _ = file.handle(edited(2), &config());
@@ -4445,7 +4445,7 @@ fn the_saved_revision_may_arrive_before_its_change() {
 #[test]
 fn changing_the_encoding_while_writing_stays_unsaved() {
     let mut file = read_with(Some(stamp(1, 4)));
-    let _ = file.handle(DocumentEvent::WriteStarted, &config());
+    let _ = file.handle(DocumentEvent::WriteStarted(Revision::default()), &config());
     let _ = file.handle(
         DocumentEvent::SetEncoding(TextEncoding::ShiftJis),
         &config(),
@@ -4462,7 +4462,7 @@ fn closing_while_writing_decides_after_the_write() {
     let text = StringText::new("x");
     let mut file = read_with(Some(stamp(1, 4)));
     let _ = file.handle(edited(1), &config());
-    let _ = file.handle(DocumentEvent::WriteStarted, &config());
+    let _ = file.handle(DocumentEvent::WriteStarted(Revision::default()), &config());
     assert_eq!(
         file.close_check(&text),
         CloseCheck::AfterWriting(Loss::UnsavedChanges)
@@ -4472,12 +4472,28 @@ fn closing_while_writing_decides_after_the_write() {
 
     let mut failing = read_with(Some(stamp(1, 4)));
     let _ = failing.handle(edited(1), &config());
-    let _ = failing.handle(DocumentEvent::WriteStarted, &config());
+    let _ = failing.handle(DocumentEvent::WriteStarted(Revision::default()), &config());
     let _ = failing.handle(DocumentEvent::WriteFailed, &config());
     assert_eq!(
         failing.close_check(&text),
         CloseCheck::Confirm(Loss::UnsavedChanges)
     );
+}
+
+/// 同じ処理の中の編集と保存（マクロの `x:w`）: 書く版を添えた書き始めが編集の知らせより先に届いても、書いている間に
+/// 編集したことにしない（閉じるのは書き終えてから決め、書けたら保存済み）
+#[test]
+fn an_edit_noticed_after_its_write_started_is_not_an_edit_while_writing() {
+    let text = StringText::new("x");
+    let mut file = read_with(Some(stamp(1, 4)));
+    let _ = file.handle(DocumentEvent::WriteStarted(revision(1)), &config());
+    let _ = file.handle(edited(1), &config());
+    assert_eq!(
+        file.close_check(&text),
+        CloseCheck::AfterWriting(Loss::UnsavedChanges)
+    );
+    let _ = file.handle(saved_at(1, Some(stamp(2, 4))), &config());
+    assert_eq!(file.changes(), Changes::Saved);
 }
 
 /// 書いている間に編集した・文字コードを変えたら、書けても保存していない変更が残るので、待たずに確かめる
@@ -4486,7 +4502,7 @@ fn closing_after_changes_made_while_writing_asks_at_once() {
     let text = StringText::new("x");
     let mut file = read_with(Some(stamp(1, 4)));
     let _ = file.handle(edited(1), &config());
-    let _ = file.handle(DocumentEvent::WriteStarted, &config());
+    let _ = file.handle(DocumentEvent::WriteStarted(Revision::default()), &config());
     let _ = file.handle(edited(2), &config());
     assert_eq!(
         file.close_check(&text),
@@ -4494,7 +4510,7 @@ fn closing_after_changes_made_while_writing_asks_at_once() {
     );
 
     let mut encoded = read_with(Some(stamp(1, 4)));
-    let _ = encoded.handle(DocumentEvent::WriteStarted, &config());
+    let _ = encoded.handle(DocumentEvent::WriteStarted(Revision::default()), &config());
     let _ = encoded.handle(
         DocumentEvent::SetEncoding(TextEncoding::ShiftJis),
         &config(),
@@ -4524,12 +4540,12 @@ fn only_unsaved_changes_are_decided_once_written() {
 #[test]
 fn closing_while_writing_without_a_loss_closes_at_once() {
     let mut file = read_with(Some(stamp(1, 4)));
-    let _ = file.handle(DocumentEvent::WriteStarted, &config());
+    let _ = file.handle(DocumentEvent::WriteStarted(Revision::default()), &config());
     assert_eq!(file.close_check(&StringText::new("x")), CloseCheck::Close);
 
     let mut untitled = Document::untitled();
     let _ = untitled.handle(edited(1), &config());
-    let _ = untitled.handle(DocumentEvent::WriteStarted, &config());
+    let _ = untitled.handle(DocumentEvent::WriteStarted(Revision::default()), &config());
     assert_eq!(
         untitled.close_check(&StringText::new("memo")),
         CloseCheck::AfterWriting(Loss::UntitledContent)
@@ -4557,7 +4573,7 @@ fn saved_at(edits: usize, disk: Option<DiskStamp>) -> DocumentEvent {
 #[test]
 fn reading_does_not_start_while_writing() {
     let mut file = read_with(Some(stamp(1, 4)));
-    let _ = file.handle(DocumentEvent::WriteStarted, &config());
+    let _ = file.handle(DocumentEvent::WriteStarted(Revision::default()), &config());
     let _ = file.handle(DocumentEvent::ReadStarted, &config());
     assert_eq!(file.file_work(), Some(FileWork::Writing));
     assert_eq!(file.read_ticket(), None);
