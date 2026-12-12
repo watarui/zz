@@ -176,8 +176,10 @@ pub(super) struct ChangeMarksView {
     reading: Option<Task<()>>,
     /// 待ってから計算する途中（捨てると止まる）
     computing: Option<Task<()>>,
-    /// 最後に見た、印を出しているか（出していないわけが変わったときだけログに書く）
-    display: ChangeMarksDisplay,
+    /// 最後に見た、印を出しているか（出していないわけが変わったときだけログに書く）。まだ 1 度も起きたことを
+    /// 渡していなければ `None`。状態機械は設定を切った形で始まり、最初に置いたときに設定が入るので、作ったときの
+    /// 形と比べると、タブを開くたびに「まだ」の行を書いてしまうため
+    display: Option<ChangeMarksDisplay>,
     /// 最後に見た印の色（配色のグローバルが触られても、印の色が変わっていなければ出し直さない）
     palette: Palette,
     /// 帯の印の始まりの行の覚え（`]c` `[c` とパレットの「次の変更」の行き先。`None` = 古い）。状態機械に起きたことが
@@ -203,7 +205,7 @@ impl ChangeMarksView {
         };
         let machine = ChangeMarks::new(file, text_len);
         Self {
-            display: machine.display(),
+            display: None,
             machine,
             editor: editor.clone(),
             host: host.clone(),
@@ -435,7 +437,8 @@ impl ChangeMarksView {
             self.machine.display()
         );
         let display = self.machine.display();
-        if display != std::mem::replace(&mut self.display, display)
+        if let Some(seen) = self.display.replace(display)
+            && seen != display
             && let ChangeMarksDisplay::Withheld(reason) = display
         {
             log::debug!("change_marks.withheld reason={}", withheld_name(reason));

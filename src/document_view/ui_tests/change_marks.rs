@@ -102,6 +102,25 @@ fn the_strip_stays_without_line_numbers(cx: &mut TestAppContext) {
     assert_eq!(text_origin(&view, cx) - without, STRIP_WIDTH);
 }
 
+/// タブを開いただけでは、印を出していないわけ（`change_marks.withheld`）をログに書かない。そのあと設定を切ると、
+/// `reason=disabled` を 1 行書く
+#[gpui_kit::test]
+fn opening_a_tab_logs_no_withheld_reason(cx: &mut TestAppContext) {
+    let withheld = |lines: &[LogLine]| -> Vec<String> {
+        lines
+            .iter()
+            .filter(|line| line.text.starts_with("change_marks.withheld"))
+            .map(|line| line.text.clone())
+            .collect()
+    };
+    let mut opened = None;
+    let logged = capture_log(|| opened = Some(open(cx, "a.txt", "abc\n", |_| {})));
+    let (view, cx) = opened.expect("タブを開いた");
+    assert_eq!(withheld(&logged), [] as [&str; 0]);
+    let logged = capture_log(|| set_change_marks(&view, false, cx));
+    assert_eq!(withheld(&logged), ["change_marks.withheld reason=disabled"]);
+}
+
 /// 設定を切って開いたタブには帯がない
 #[gpui_kit::test]
 fn a_tab_opened_with_the_setting_off_has_no_strip(cx: &mut TestAppContext) {
