@@ -101,7 +101,12 @@ pub fn matches_sensitive(languages: &Languages, path: &Path) -> bool {
 ///
 /// ファイルシステムに問うので、機微な定義があって、字面で当たらないときだけ使う（その判断は [`matches_sensitive`]
 /// と `crate::languages` の当て方）。開いたときに付いた守りは下がらない
-/// （`zz_core::app::document` の `detected_sensitive`）
+/// （`zz_core::app::document` の `detected_sensitive`）。
+///
+/// ファイルシステムに `crate::host::Host` を通さずに問う（決まりの例外）。ログの受け口がパスをファイルの名前に
+/// するときにも、機微な定義に当たるかを見るために呼ばれ（`crate::logger::file_value` → [`matches_sensitive`]）、
+/// ロガーは `Host` を持たないため。読むだけで、何も書かない。動きは、本当の一時フォルダにリンクを作るテストで
+/// 確かめる
 pub fn resolved(path: &Path) -> Option<String> {
     zz_core::real_path::resolved(path, |path| std::fs::canonicalize(path).ok())
         .map(|path| path.to_string_lossy().into_owned())
