@@ -219,6 +219,35 @@ mod tests {
         );
     }
 
+    /// セルの中のタブ文字は空白に広げずにそのまま出し、幅は 1 と数える（制限: プレーンテキストでは列がずれうる）
+    #[test]
+    fn tabs_in_cells_are_kept_and_count_as_one_column() {
+        assert_eq!(
+            markdown(&["k", "v"], &[&["a\tb", "x"], &["abcd", "\t"]]),
+            "| k    | v   |\n\
+             | ---- | --- |\n\
+             | a\tb  | x   |\n\
+             | abcd | \t   |\n"
+        );
+    }
+
+    /// セルの中の文字どおりの `<br>` と HTML のタグは、エスケープせずにそのまま出す（貼った先の Markdown では、
+    /// 改行やタグとして働く。セルの中の改行を書いた `<br>` と見分けられない）
+    #[test]
+    fn literal_br_and_html_tags_are_not_escaped() {
+        assert_eq!(
+            markdown(
+                &["<b>h</b>"],
+                &[&["a<br>b"], &["<span class=\"x\">&amp;</span>"], &["x\ny"]]
+            ),
+            "| <b>h</b>                     |\n\
+             | ---------------------------- |\n\
+             | a<br>b                       |\n\
+             | <span class=\"x\">&amp;</span> |\n\
+             | x<br>y                       |\n"
+        );
+    }
+
     /// `|` のすぐ前の `\` は 2 倍にする（そのまま `\|` を足すと `\\|` になり、`\\` が 1 つの `\` と読まれて
     /// 次の `|` が列の区切りになる）。`|` の前でない `\` はそのまま
     #[test]
