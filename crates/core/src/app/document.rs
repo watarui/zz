@@ -1863,7 +1863,14 @@ impl Document {
     /// 読んだあとの言語: 今の言語がファイルの名前と読む前の中身から決めたもの（`detected_before`）なら、読んだ
     /// 中身から決めたもの（`detected`）にする。違えば（言語のメニューで選んだ）今の言語を保つ。ただし読んだ中身が
     /// 機微な定義に当たれば、今の言語によらずそれにする（[`Language::overridden_by_sensitive`]。機微が勝つ）
+    ///
+    /// ファイルが機微な定義に当たったタブは、今の言語が機微な間、機微でない言語へは替えない（[`Self::language_is_kept`]。
+    /// 1 行目だけで当たっていた定義に、ほかのアプリが書き換えた 1 行目・書きかけの空のファイル・別の文字コードで
+    /// 読んだ中身が当たらなくなっても、守りを下げない）
     fn language_after_reading(&self, detected: Language, detected_before: &Language) -> Language {
+        if !detected.is_sensitive() && self.language_is_kept(&detected) {
+            return self.language.clone();
+        }
         if self.language == *detected_before {
             return detected;
         }

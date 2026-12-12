@@ -4310,6 +4310,63 @@ fn reading_content_that_matches_a_sensitive_definition_wins_over_a_chosen_langua
     assert!(kept_notice(&effects));
 }
 
+/// 1 行目（`first_line`）だけで機微な定義に当たったタブは、読み直した中身が当たらなくなっても（ほかのアプリが 1 行目を
+/// 書き換えた・書きかけの空のファイルを読んだ・別の文字コードで読み直した）、機微な言語のままにする（守りを下げない。
+/// 言語を選び直すときと同じ決まり）。読み直した中身が別の機微な定義に当たれば、そちらにする
+#[test]
+fn a_tab_that_matched_a_sensitive_first_line_stays_sensitive_after_reading_again() {
+    let head = sample_language("Sample Secret Head", true, "first_line = '^ZZHEAD'\n");
+    let other_secret = sample_language("Sample Other Secret", true, "");
+    let plain = Languages::builtin().plain();
+    let reloaded = |text: &str, language: &Language| DocumentEvent::Loaded {
+        path: PathBuf::from("/tmp/a.txt").into(),
+        document: loaded(text, TextEncoding::Utf8, LineEnding::Lf),
+        language: language.clone(),
+        detected_before: head.clone(),
+        disk: None,
+        reading: ASKED,
+    };
+    let mut document = Document::from_file(
+        PathBuf::from("/tmp/a.txt"),
+        &loaded("ZZHEAD x\n", TextEncoding::Utf8, LineEnding::Lf),
+        head.clone(),
+        KnownDisk::Unknown,
+    );
+    assert!(document.is_sensitive());
+    for text in ["x\n", ""] {
+        document.handle(reloaded(text, &plain), &config());
+        assert_eq!(document.language(), &head, "{text:?}");
+        assert!(document.is_sensitive(), "{text:?}");
+    }
+    document.handle(reloaded("y\n", &other_secret), &config());
+    assert_eq!(document.language(), &other_secret);
+    // 定義から `sensitive` を外したあとは、読み直した中身の言語に従う
+    let mut document = Document::from_file(
+        PathBuf::from("/tmp/a.txt"),
+        &loaded("ZZHEAD x\n", TextEncoding::Utf8, LineEnding::Lf),
+        head.clone(),
+        KnownDisk::Unknown,
+    );
+    let unmarked = sample_language("Sample Secret Head", false, "first_line = '^ZZHEAD'\n");
+    document.handle(
+        DocumentEvent::DefinitionReloaded(unmarked.clone()),
+        &config(),
+    );
+    document.handle(
+        DocumentEvent::Loaded {
+            path: PathBuf::from("/tmp/a.txt").into(),
+            document: loaded("x\n", TextEncoding::Utf8, LineEnding::Lf),
+            language: plain.clone(),
+            detected_before: unmarked,
+            disk: None,
+            reading: ASKED,
+        },
+        &config(),
+    );
+    assert_eq!(document.language(), &plain);
+    assert!(!document.is_sensitive());
+}
+
 /// ファイルが機微な定義に当たるタブの守りは、保存・読み直し・Shell の引き直しで当たれば付き、そのあと機微でない
 /// 名前で保存し直しても・読み直しで機微でない言語になっても・引き直した言語が機微でなくても外れない（タブは機微の
 /// ままなので）。外れるのは、定義から `sensitive` を外して今の言語が機微でなくなったときだけ。言語を替える別の
