@@ -88,6 +88,14 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         lines.map(|line| self.text.line_text(line)).collect()
     }
 
+    /// 行 `lines`（空でない）の中身を、間の改行でつないだもの（最後の行の改行は含まない）。行ごとに写さずに、
+    /// テキストから 1 回で写す
+    fn joined_lines(&self, lines: Range<usize>) -> String {
+        let start = self.text.line_range(lines.start).start;
+        let end = self.text.line_range(lines.end - 1).end;
+        self.text.substring(start..end)
+    }
+
     /// 行をまとめて置き換え、`cursor_line` 行の `landing` にカーソルを置く（`saved` は元に戻す段が保存する行）
     fn replace_lines(
         &mut self,
@@ -123,43 +131,43 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         });
     }
 
-    /// `:m`。`to` は移した先の上にある行の数。カーソルは移した最後の行の、保っていた列へ（Neovim と同じ）
+    /// `:m`。`to` は移した先の上にある行の数。カーソルは移した最後の行の、保っていた列へ（Neovim と同じ）。
+    ///
+    /// 動かす行と飛び越える行を入れ替えた、1 つの置き換えにする。飛び越える行は多い（`:g/x/m0` では、印の行ごとに
+    /// 先頭までの全部の行）ので、行ごとに写さず、テキストからまとめて写す
     pub(super) fn move_lines(&mut self, lines: Range<usize>, to: usize) {
         // `:m` `:t` `:retab` `:d` のあとは `U` で戻さない（Neovim と同じ）
         self.forget_line_undo();
         let landing = self.kept_landing(self.cursor());
-        let moved = self.line_contents(lines.clone());
         // 同じ中身の行どうしを入れ替えて何も変わらなくても、動かしたなら Neovim は段を作り、やり直せる段を捨てる
         // （動かない `:m` は段を作らない）
         let goes_elsewhere = to < lines.start || to > lines.end;
-        if to <= lines.start {
-            let mut new_lines = moved;
-            let count = new_lines.len();
-            new_lines.extend(self.line_contents(to..lines.start));
-            if goes_elsewhere && new_lines == self.line_contents(to..lines.end) {
-                self.drop_redo();
-            }
-            self.replace_lines(
+        let (region, first, second, cursor_line) = if to <= lines.start {
+            let count = lines.len();
+            (
                 to..lines.end,
-                &new_lines,
-                SavedLines::Changed,
+                lines.clone(),
+                to..lines.start,
                 to + count - 1,
-                landing,
-            );
+            )
         } else {
-            let mut new_lines = self.line_contents(lines.end..to);
-            new_lines.extend(moved);
-            if goes_elsewhere && new_lines == self.line_contents(lines.start..to) {
-                self.drop_redo();
-            }
-            self.replace_lines(
-                lines.start..to,
-                &new_lines,
-                SavedLines::Changed,
-                to - 1,
-                landing,
-            );
+            (lines.start..to, lines.end..to, lines.clone(), to - 1)
+        };
+        let mut new_lines = self.joined_lines(first);
+        if !second.is_empty() {
+            new_lines.push('\n');
+            new_lines.push_str(&self.joined_lines(second));
         }
+        if goes_elsewhere && new_lines == self.joined_lines(region.clone()) {
+            self.drop_redo();
+        }
+        self.replace_lines(
+            region,
+            std::slice::from_ref(&new_lines),
+            SavedLines::Changed,
+            cursor_line,
+            landing,
+        );
     }
 
     /// `:t` `:co`。カーソルは写した最後の行の、保っていた列へ（Neovim と同じ）
