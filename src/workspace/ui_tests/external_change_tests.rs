@@ -441,3 +441,106 @@ fn a_diff_tab_is_not_checked(cx: &mut TestAppContext) {
         Some(CHANGED_ELSEWHERE_VIM)
     );
 }
+
+// ---- 同じファイルを 2 つのタブで開いている ----
+
+/// `abc` の `/w/a.txt` のタブ（2 つ目）を開いて `before` を打ち、新しい無題のタブ（3 つ目）に `new` と書いて
+/// `:sav!` で同じファイルへ保存した（名前を付けて保存で、同じファイルのタブが 2 つになる）。3 つ目を選んだまま
+fn two_tabs_of_the_same_file<'a>(
+    cx: &'a mut TestAppContext,
+    host: &Arc<MemoryHost>,
+    before: &str,
+) -> (Entity<Workspace>, &'a mut VisualTestContext) {
+    let (workspace, cx) = open_with(cx, host, None, with_vim());
+    open_path(&workspace, cx, "/w/a.txt");
+    input(cx, before);
+    act(cx, crate::actions::NewTab);
+    input(cx, "inew");
+    press(cx, "escape");
+    run_command(cx, "sav! /w/a.txt");
+    assert_eq!(host.bytes("/w/a.txt").as_deref(), Some(&b"new"[..]));
+    (workspace, cx)
+}
+
+/// 同じファイルのもう 1 つのタブが保存したら、保存していない変更のあるタブは、選んだときに知らせ、保存は止める
+/// （もう 1 つのタブが書いたものを黙って上書きしない）。保存したタブは、そのまま続けて保存できる
+#[gpui_kit::test]
+fn a_save_in_the_other_tab_of_the_same_file_stops_the_save_with_changes(cx: &mut TestAppContext) {
+    let host = host();
+    let (workspace, cx) = two_tabs_of_the_same_file(cx, &host, "x");
+
+    act(cx, SelectTab2);
+    assert_eq!(
+        selected_document_text(&workspace, cx).as_deref(),
+        Some("bc\n")
+    );
+    assert_eq!(
+        notice_text(&workspace, cx).as_deref(),
+        Some(CHANGED_ELSEWHERE_VIM)
+    );
+    run_command(cx, "w");
+    assert_eq!(host.bytes("/w/a.txt").as_deref(), Some(&b"new"[..]));
+    assert_eq!(
+        notice_text(&workspace, cx).as_deref(),
+        Some(CHANGED_ELSEWHERE_VIM)
+    );
+
+    act(cx, crate::actions::SelectLastTab);
+    input(cx, "x");
+    run_command(cx, "w");
+    assert_eq!(host.bytes("/w/a.txt").as_deref(), Some(&b"ne"[..]));
+}
+
+/// 同じファイルのもう 1 つのタブが保存したら、保存していない変更のないタブは、選んだときに読み直す。読み直した
+/// ものと比べるので、そのあとは保存できる（行き来しても同じ）
+#[gpui_kit::test]
+fn a_save_in_the_other_tab_of_the_same_file_reloads_the_tab_without_changes(
+    cx: &mut TestAppContext,
+) {
+    let host = host();
+    let (workspace, cx) = two_tabs_of_the_same_file(cx, &host, "");
+
+    act(cx, SelectTab2);
+    assert_eq!(
+        selected_document_text(&workspace, cx).as_deref(),
+        Some("new")
+    );
+    input(cx, "0x");
+    run_command(cx, "w");
+    assert_eq!(host.bytes("/w/a.txt").as_deref(), Some(&b"ew"[..]));
+
+    act(cx, crate::actions::SelectLastTab);
+    assert_eq!(
+        selected_document_text(&workspace, cx).as_deref(),
+        Some("ew")
+    );
+    input(cx, "0x");
+    run_command(cx, "w");
+    assert_eq!(host.bytes("/w/a.txt").as_deref(), Some(&b"w"[..]));
+}
+
+/// ほかのアプリが書き換えたら、同じファイルのどちらのタブの保存も止める
+#[gpui_kit::test]
+fn a_change_elsewhere_stops_both_tabs_of_the_same_file(cx: &mut TestAppContext) {
+    let host = host();
+    let (workspace, cx) = two_tabs_of_the_same_file(cx, &host, "");
+    act(cx, SelectTab2);
+    input(cx, "x");
+    act(cx, crate::actions::SelectLastTab);
+    input(cx, "x");
+    host.write_file("/w/a.txt", "from vim\n");
+
+    run_command(cx, "w");
+    assert_eq!(host.bytes("/w/a.txt").as_deref(), Some(ELSEWHERE));
+    assert_eq!(
+        notice_text(&workspace, cx).as_deref(),
+        Some(CHANGED_ELSEWHERE_VIM)
+    );
+    act(cx, SelectTab2);
+    run_command(cx, "w");
+    assert_eq!(host.bytes("/w/a.txt").as_deref(), Some(ELSEWHERE));
+    assert_eq!(
+        notice_text(&workspace, cx).as_deref(),
+        Some(CHANGED_ELSEWHERE_VIM)
+    );
+}
