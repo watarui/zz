@@ -1307,7 +1307,18 @@ fn other_keys_close_the_preview_overview_and_still_work(cx: &mut TestAppContext)
     assert!(!previews(&view, cx), "q はいつもどおり効く");
 }
 
-/// プレビューの `g` のあとで間が空くと、テキストと同じく待ちのキーガイドを出す（`gg` の `g` だけ）。続けて
+/// プレビューの `g` のあとに打てるキー（`gg` と `gs` の続き）
+fn preview_after_g() -> Vec<(String, &'static str)> {
+    vec![
+        row("g", "Go to the top"),
+        row(
+            "s",
+            "Jump to a place on the screen: type its first characters, then its label",
+        ),
+    ]
+}
+
+/// プレビューの `g` のあとで間が空くと、テキストと同じく待ちのキーガイドを出す（`gg` と `gs` の続き）。続けて
 /// `g` を打てば消える
 #[gpui_kit::test]
 fn pausing_after_g_in_the_preview_shows_gg(cx: &mut TestAppContext) {
@@ -1315,7 +1326,7 @@ fn pausing_after_g_in_the_preview_shows_gg(cx: &mut TestAppContext) {
     keys(cx, "g");
     assert!(!drawn(cx), "打った直後は出さない");
     pause(cx);
-    assert_eq!(hints(&view, cx), Some(vec![row("g", "Go to the top")]));
+    assert_eq!(hints(&view, cx), Some(preview_after_g()));
     assert!(drawn(cx));
     keys(cx, "g");
     assert_eq!(hints(&view, cx), None);
@@ -1344,7 +1355,7 @@ fn the_preview_key_guide_works_without_vim(cx: &mut TestAppContext) {
     assert_eq!(titles(&sections), [PREVIEW_TITLE]);
     keys(cx, "<esc>g");
     pause(cx);
-    assert_eq!(hints(&view, cx), Some(vec![row("g", "Go to the top")]));
+    assert_eq!(hints(&view, cx), Some(preview_after_g()));
     // テキストに戻れば、今までどおり出さない
     keys(cx, "<esc>q");
     assert!(!previews(&view, cx));

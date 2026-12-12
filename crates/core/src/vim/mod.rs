@@ -19,7 +19,7 @@ mod highlight;
 mod input;
 mod jumplist;
 pub mod keymap;
-mod label_jump;
+pub(crate) mod label_jump;
 pub mod ledger;
 mod number;
 mod placed_cursors;

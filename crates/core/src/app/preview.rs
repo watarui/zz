@@ -11,6 +11,7 @@
 //! | `gg` `Home` / `G` `End` | 先頭 / 末尾へ |
 //! | `/` | 検索バーを開く（探すのは描いた文字） |
 //! | `n` / `N` | 次 / 前の一致へ |
+//! | `gs` | 2 文字で跳ぶ（打った文字に合う見えている所に札を出し、札を打つとそこを画面の上の端へ。[`jump`]） |
 //! | `q` | プレビューをやめる（使い捨てのタブなら閉じる。決めるのは Shell） |
 //! | `:` | Vim のコマンドラインを開く（Vim を使うときだけ） |
 //! | `?` | キーガイド（このキーの一覧）を開く / 閉じる（帯はテキストと同じ。出すのは Shell） |
@@ -27,6 +28,7 @@
 //! 設定から引く。待ちのキーガイドもテキストと同じコマンドの一覧）と、打ちかけの `g` をやめる Esc（台帳に出さない）。
 
 pub mod blocks;
+pub mod jump;
 
 use std::borrow::Cow;
 
@@ -89,6 +91,11 @@ pub const KEYS: &[PreviewKeyRow] = &[
             key("N", PreviewEffect::FindNext(Direction::Backward)),
         ],
         crate::text!("Next / previous match"),
+    ),
+    // 設定 `vim.label_jump` を切っていれば、Shell が何もしない（表の行は残す）
+    row(
+        &[key("gs", PreviewEffect::LabelJump)],
+        crate::text!("Jump to a place on the screen: type its first characters, then its label"),
     ),
     row(
         &[key("q", PreviewEffect::Leave)],
@@ -281,6 +288,8 @@ pub enum PreviewEffect {
     Find,
     /// 次 / 前の一致へ（`n` / `N`）
     FindNext(Direction),
+    /// 2 文字で跳ぶ途中に入る（`gs`。途中のキーは [`jump::PreviewJump`] が受ける）
+    LabelJump,
     /// プレビューをやめる（`q`）
     Leave,
     /// Vim のコマンドラインを開く（`:`）
@@ -516,8 +525,9 @@ mod tests {
             for &RowKey { name, does } in row.keys {
                 let mut keys = PreviewKeys::default();
                 let mut typed = vec![input(name)];
-                if name == "gg" {
-                    typed.push(input(name));
+                // `gg` `gs` は `g` を打ってから
+                if after_g_name(name).is_some() {
+                    typed.insert(0, key(Key::Char('g')));
                 }
                 let expected = match does {
                     Does::Effect(effect) => effect,
@@ -593,7 +603,16 @@ mod tests {
             .iter()
             .map(|entry| (entry.keys.as_ref(), entry.description))
             .collect();
-        assert_eq!(rows, [("g", "Go to the top")]);
+        assert_eq!(
+            rows,
+            [
+                ("g", "Go to the top"),
+                (
+                    "s",
+                    "Jump to a place on the screen: type its first characters, then its label"
+                )
+            ]
+        );
         assert_eq!(scrolls(&mut keys, key(Key::Char('g'))), Some(Scroll::Top));
         assert_eq!(keys.waiting(), None);
         assert_eq!(keys.key_guide(&leader()), None);

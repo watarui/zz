@@ -41,6 +41,7 @@ mod multi_cursor;
 mod normal_mode_selection;
 mod os_notices;
 mod placed_cursors;
+mod preview_label_jump;
 mod read_only_entries;
 mod records;
 mod records_save;
