@@ -416,6 +416,32 @@ fn the_save_as_dialog_on_its_own_file_stops_like_saving(cx: &mut TestAppContext)
     assert_eq!(host.bytes("/w/a.txt").as_deref(), Some(ELSEWHERE));
 }
 
+/// `:e!` で読み直し、`u` で読み直す前のテキストに戻してから `:w` すると、読み直したファイルと比べる: 読み直した
+/// あとにまた書き換えられていれば止め、書き換えられていなければ書く（ほかの変更は読み直したときに見ている。
+/// Neovim も警告せずに書く）
+#[gpui_kit::test]
+fn writing_after_undoing_a_revert_compares_with_the_reread_file(cx: &mut TestAppContext) {
+    let (host, view, cx) = edited_then_changed_elsewhere(cx);
+    keys(cx, ":e!<enter>");
+    assert_eq!(text(&view, cx), "from vim\n");
+    keys(cx, "u");
+    assert_eq!(text(&view, cx), "bc\n");
+    assert!(unsaved(&view, cx));
+    host.write_file("/w/a.txt", "again\n");
+    keys(cx, ":w<enter>");
+    assert_eq!(host.bytes("/w/a.txt"), Some(b"again\n".to_vec()));
+    assert_eq!(message(&view, cx), (CHANGED_ELSEWHERE.to_string(), true));
+
+    keys(cx, ":e!<enter>");
+    assert_eq!(text(&view, cx), "again\n");
+    keys(cx, "u");
+    assert_eq!(text(&view, cx), "bc\n");
+    keys(cx, ":w<enter>");
+    assert_eq!(host.bytes("/w/a.txt"), Some(b"bc\n".to_vec()));
+    let (shown, error) = message(&view, cx);
+    assert!(shown.starts_with("Saved") && !error, "{shown}");
+}
+
 // MARK: タブに戻ったとき
 
 /// 戻ったときに読み直した知らせ
