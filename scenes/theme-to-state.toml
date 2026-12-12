@@ -43,4 +43,4 @@ wait = 2500
 no_log = "config.reloaded"
 
 [[step]]
-no_log = "external_change."
+no_log = "external_change.reloaded"
