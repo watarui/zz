@@ -438,8 +438,13 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     /// Insert モードで、Vim の外（矢印キー・マウス）でテキストを変えずにカーソルが `from` から動いた（Neovim の
     /// `start_arrow` と `stop_arrow`）: 回数付きの入力の残りはもう足さず、`.` の記録と `".` を `from` までの入力で
     /// 確定する。そのあと打ち始めたら、そこから `i` の入力として記録し直す（何も打たずに抜けたら、確定したもの
-    /// のまま）。何も打たずに続けて動いたなら、確定し直さない
+    /// のまま）。何も打たずに続けて動いたなら、確定し直さない。置換モードなら、動いた先から入力を始め直す
+    /// （[`Self::restart_replace`]）
     pub(super) fn insert_cursor_moved(&mut self, from: usize) {
+        if matches!(self.vim.mode, Mode::Replace(_)) {
+            self.restart_replace(self.view.selection.start);
+            return;
+        }
         let Mode::Insert(insert) = &mut self.vim.mode else {
             return;
         };

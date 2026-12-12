@@ -545,7 +545,7 @@ impl DocumentView {
 
     /// Vim の Insert・置換モードで、Vim の外（矢印キー・マウス）でテキストを変えずにカーソルが `from` から動いた:
     /// 元に戻す段を切る（まとまりは開いたまま、次の編集から新しい段。Neovim と同じく、動く前と後の入力は別々に
-    /// 戻る）。Insert モードなら Vim にも知らせる（`.` の記録を区切る）
+    /// 戻る）。Vim にも知らせる（Insert モードなら `.` の記録を区切り、置換モードなら入力を始め直す）
     pub(super) fn moved_while_typing(&mut self, from: usize, cx: &mut Context<Self>) {
         let recorder = &mut self.history;
         if !recorder.groups.cut(&mut recorder.history) {

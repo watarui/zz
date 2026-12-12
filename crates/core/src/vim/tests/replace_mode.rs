@@ -151,6 +151,12 @@ fn arrows_start_a_new_input() {
     ]);
 }
 
+/// 矢印で動いて元の位置へ戻っても、そこから入力を始め直す（Neovim と同じ）
+#[test]
+fn arrows_back_to_the_same_place_start_a_new_input() {
+    check(&[("|abcdef", "Rx<Left><Right>y<BS><BS><Esc>", "|xbcdef")]);
+}
+
 /// 回数: 抜けるときに、打ったキーを残りの回数だけ打ち直す（上書きを続け、行末では足す。Tab は列で決め直す）
 #[test]
 fn a_count_types_the_keys_again() {

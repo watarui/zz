@@ -386,7 +386,7 @@ impl HeadlessEditor {
     }
 
     /// エディタの打鍵でカーソルを `from` から `to` へ動かす。動いたら、Shell と同じく打つモードの元に戻す段を切り、
-    /// Insert モードなら Vim に知らせる（`.` の記録を区切る）
+    /// Vim に知らせる（Insert モードなら `.` の記録を区切り、置換モードなら入力を始め直す）
     fn move_while_typing(
         &mut self,
         from: usize,
@@ -395,7 +395,10 @@ impl HeadlessEditor {
         uses: &mut Vec<VimUse>,
     ) {
         self.selection = to..to;
-        if to != from && self.groups.cut(&mut self.history) && self.mode() == ModeKind::Insert {
+        if to != from
+            && self.groups.cut(&mut self.history)
+            && matches!(self.mode(), ModeKind::Insert | ModeKind::Replace)
+        {
             let moved = self.handle(Event::InsertCursorMoved { from });
             requests.extend(moved.requests);
             uses.extend(moved.uses);

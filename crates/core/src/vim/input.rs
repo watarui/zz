@@ -20,8 +20,8 @@ pub enum Event<'a> {
     Activated,
     /// マウスなどで、Vim の外から選択範囲が変わった
     SelectionChanged,
-    /// Insert モードで、Vim の外（矢印キー・マウス）でテキストを変えずにカーソルが動いた。`from` は動く前の
-    /// カーソル（そこまでの入力で `.` の記録を区切る）
+    /// Insert・置換モードで、Vim の外（矢印キー・マウス）でテキストを変えずにカーソルが動いた。`from` は動く前の
+    /// カーソル（Insert モードなら、そこまでの入力で `.` の記録を区切る。置換モードなら、動いた先から入力を始め直す）
     InsertCursorMoved {
         from: usize,
     },

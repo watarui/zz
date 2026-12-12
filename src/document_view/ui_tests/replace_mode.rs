@@ -45,6 +45,15 @@ fn typed_characters_overwrite_and_backspace_restores(cx: &mut TestAppContext) {
     assert_eq!(text_cursor(&view, cx), 3);
 }
 
+/// 矢印で動いて元の所へ戻っても、そこから入力を始め直す（前に打った文字は Backspace で戻さない。Neovim と同じ）
+#[gpui_kit::test]
+fn arrows_back_to_the_same_place_start_a_new_input(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "abcdef\n", |_| {});
+    keys(cx, "Rx<left><right>y<bs><bs><esc>");
+    assert_eq!(text(&view, cx), "xbcdef\n");
+    assert_eq!(text_cursor(&view, cx), 0);
+}
+
 /// 行末では足し、Enter は上書きせずに改行する。回数と `.` も効く
 #[gpui_kit::test]
 fn line_ends_counts_and_dot(cx: &mut TestAppContext) {

@@ -123,13 +123,23 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     /// 戻すものを捨て、今の位置から入力を始め直す。`.` で繰り返すのも、ここから打ったものだけにする
     /// （Vim も矢印で動くと入力を区切る）。回数も捨てる
     fn follow_outside_moves(&mut self, cursor: usize) {
-        let start = self.replace_start(cursor);
-        let Mode::Replace(replace) = &mut self.vim.mode else {
+        let Mode::Replace(replace) = &self.vim.mode else {
             return;
         };
         if cursor == replace.cursor && self.view.selection.is_empty() {
             return;
         }
+        self.restart_replace(cursor);
+    }
+
+    /// 置換モードで、Vim の外でカーソルが `cursor` へ動いた: 戻すものと回数を捨て、そこから入力を始め直す
+    /// （[`Self::follow_outside_moves`] と、Shell が知らせる [`Event::InsertCursorMoved`](crate::vim::Event)。
+    /// 動いて元の所へ戻っても始め直す。Neovim も矢印で動くと入力を区切る）
+    pub(super) fn restart_replace(&mut self, cursor: usize) {
+        let start = self.replace_start(cursor);
+        let Mode::Replace(replace) = &mut self.vim.mode else {
+            return;
+        };
         // 外で動いた（矢印など）ので、次に打つときにその行を覚える（Neovim の `arrow_used`）
         self.vim.memory.line_undo.on_next_change = true;
         *replace = Replace {

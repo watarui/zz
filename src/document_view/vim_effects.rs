@@ -453,11 +453,15 @@ impl DocumentView {
         reaction
     }
 
-    /// Insert モードの Vim に、Vim の外（矢印キー・マウス）でテキストを変えずにカーソルが `from` から動いたことを
-    /// 知らせる（[`Event::InsertCursorMoved`]。`.` の記録を区切るだけで、依頼は返らない）。[`Self::send_to_vim`] と違い、
-    /// 選択の見張り・フォーカスには触らない（マウスで選んでいる途中にも呼ぶ。離したときに選択の変化を見る）
+    /// Insert・置換モードの Vim に、Vim の外（矢印キー・マウス）でテキストを変えずにカーソルが `from` から動いたことを
+    /// 知らせる（[`Event::InsertCursorMoved`]。`.` の記録を区切る・置換モードの入力を始め直すだけで、依頼は返らない）。
+    /// [`Self::send_to_vim`] と違い、選択の見張り・フォーカスには触らない（マウスで選んでいる途中にも呼ぶ。離したときに
+    /// 選択の変化を見る）
     pub(super) fn tell_vim_insert_moved(&mut self, from: usize, cx: &mut Context<Self>) {
-        if self.active_vim_mode() != Some(ModeKind::Insert) {
+        if !matches!(
+            self.active_vim_mode(),
+            Some(ModeKind::Insert | ModeKind::Replace)
+        ) {
             return;
         }
         let reaction = self.handle_in_vim(Event::InsertCursorMoved { from }, cx);
