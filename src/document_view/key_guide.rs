@@ -641,6 +641,7 @@ fn entry_element(keys: String, description: String, cx: &App) -> AnyElement {
                 .min_w(px(KEYS_WIDTH))
                 .flex_none()
                 .font_family(theme.mono_font_family.clone())
+                .font_weight(crate::theme::mono_font_weight(cx))
                 .mono_fallbacks(cx)
                 .text_color(theme.foreground)
                 .child(keys),
