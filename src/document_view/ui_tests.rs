@@ -161,6 +161,23 @@ fn open_in<'a>(
     })
 }
 
+/// 外界（記憶だけのファイル）に `path` のファイル 1 つだけを置いて開いた画面を、見えないウインドウに出す。外界も
+/// 返す（保存したバイト・ほかのアプリの書き換え・消したファイルを、テストが外界で見たり作ったりするため）
+fn open_with_host<'a>(
+    cx: &'a mut TestAppContext,
+    path: &str,
+    text: &str,
+    configure: impl FnOnce(&mut AppConfig),
+) -> (
+    Arc<MemoryHost>,
+    Entity<DocumentView>,
+    &'a mut VisualTestContext,
+) {
+    let host = Arc::new(MemoryHost::default().with_file(path, text));
+    let (view, cx) = open_in(cx, &host, path, configure);
+    (host, view, cx)
+}
+
 /// セッションから戻したタブ（付帯情報・テキスト・カーソルの位置）を、見えないウインドウに出す
 fn open_restored<'a>(
     cx: &'a mut TestAppContext,

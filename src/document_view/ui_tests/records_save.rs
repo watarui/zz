@@ -12,7 +12,7 @@ use zz_core::app::document::DocumentEvent;
 use zz_core::syntax::{Language, LanguageDefinition, Languages};
 
 use super::super::DocumentView;
-use super::{count_close_requests, message, open_in, open_untitled, text};
+use super::{count_close_requests, message, open_untitled, open_with_host, text};
 use crate::host::memory::MemoryHost;
 use crate::test_support::{LogLine, capture_log, keys};
 
@@ -68,8 +68,7 @@ fn open_records<'a>(
     Entity<DocumentView>,
     &'a mut VisualTestContext,
 ) {
-    let host = Arc::new(MemoryHost::default().with_file(PATH, TEXT));
-    let (view, cx) = open_in(cx, &host, PATH, |_| {});
+    let (host, view, cx) = open_with_host(cx, PATH, TEXT, |_| {});
     set_language(&view, records(definition), cx);
     (host, view, cx)
 }
@@ -151,8 +150,7 @@ fn records_that_match_are_saved_without_asking(cx: &mut TestAppContext) {
 fn unchanged_tabs_are_saved_without_asking_even_after_undoing_back_to_the_saved_version(
     cx: &mut TestAppContext,
 ) {
-    let host = Arc::new(MemoryHost::default().with_file(PATH, "02AB1\n02CD34\n"));
-    let (view, cx) = open_in(cx, &host, PATH, |_| {});
+    let (host, view, cx) = open_with_host(cx, PATH, "02AB1\n02CD34\n", |_| {});
     set_language(&view, records(DEFINITION), cx);
     let closes = count_close_requests(&view, cx);
     let lines = capture_log(|| keys(cx, ":w<enter>"));

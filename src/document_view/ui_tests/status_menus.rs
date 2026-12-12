@@ -11,7 +11,7 @@ use zz_core::config::AppConfig;
 use zz_core::encoding::{FileMode, LineEnding, TextEncoding};
 
 use super::super::{DocumentView, FileOp};
-use super::{keys, message, open, open_in, open_untitled, save, table, text};
+use super::{keys, message, open, open_in, open_untitled, open_with_host, save, table, text};
 use crate::host::Host as _;
 use crate::host::memory::MemoryHost;
 
@@ -61,16 +61,11 @@ fn unsaved(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> bool {
     view.read_with(cx, |view, _| view.has_unsaved_changes())
 }
 
-fn host_with(path: &str, text: &str) -> Arc<MemoryHost> {
-    Arc::new(MemoryHost::default().with_file(path, text))
-}
-
 // MARK: 改行コード・文字コード
 
 #[gpui_kit::test]
 fn the_line_ending_menu_chooses_how_the_file_is_saved(cx: &mut TestAppContext) {
-    let host = host_with("/w/a.txt", "a\nb\n");
-    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    let (host, view, cx) = open_with_host(cx, "/w/a.txt", "a\nb\n", |_| {});
     choose(cx, "line-ending", index_of(&LINE_ENDINGS, LineEnding::Crlf));
     assert_eq!(line_ending(&view, cx), LineEnding::Crlf);
     assert!(
@@ -83,8 +78,7 @@ fn the_line_ending_menu_chooses_how_the_file_is_saved(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn the_encoding_menu_chooses_how_the_file_is_saved(cx: &mut TestAppContext) {
-    let host = host_with("/w/a.txt", "あ\n");
-    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    let (host, view, cx) = open_with_host(cx, "/w/a.txt", "あ\n", |_| {});
     choose(cx, "encoding", save_encoding_item(TextEncoding::ShiftJis));
     assert_eq!(encoding(&view, cx), TextEncoding::ShiftJis);
     assert!(unsaved(&view, cx));
@@ -124,8 +118,7 @@ fn the_encoding_tooltip_tells_how_many_lines_are_written_as_read(cx: &mut TestAp
 /// ふつうのファイル（記録がない）のツールチップは、今までどおりの 1 行
 #[gpui_kit::test]
 fn the_encoding_tooltip_of_a_plain_file_is_unchanged(cx: &mut TestAppContext) {
-    let host = host_with("/w/a.txt", "あ\n");
-    let (_view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    let (_, _view, cx) = open_with_host(cx, "/w/a.txt", "あ\n", |_| {});
     assert_eq!(encoding_tooltip(cx).as_deref(), Some("Encoding for saving"));
 }
 
@@ -198,8 +191,7 @@ fn choosing_crlf_for_a_mixed_file_makes_every_line_crlf(cx: &mut TestAppContext)
 /// メニューで選んだあとも、キーは本文（Vim）に届く
 #[gpui_kit::test]
 fn keys_reach_the_text_again_after_choosing_from_a_menu(cx: &mut TestAppContext) {
-    let host = host_with("/w/a.txt", "abc\n");
-    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    let (_, view, cx) = open_with_host(cx, "/w/a.txt", "abc\n", |_| {});
     choose(cx, "line-ending", index_of(&LINE_ENDINGS, LineEnding::Crlf));
     keys(cx, "x");
     assert_eq!(text(&view, cx), "bc\n");
@@ -227,8 +219,7 @@ fn reopening_with_an_encoding_from_the_menu_reads_the_file_again(cx: &mut TestAp
 /// 読んだ結果の文字コードで出す
 #[gpui_kit::test]
 fn reopening_tells_the_encoding_it_read_with(cx: &mut TestAppContext) {
-    let host = host_with("/w/a.txt", "abc\n");
-    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    let (_, view, cx) = open_with_host(cx, "/w/a.txt", "abc\n", |_| {});
     choose(cx, "encoding", reopen_encoding_item(TextEncoding::Utf8Bom));
     assert_eq!(encoding(&view, cx), TextEncoding::Utf8);
     assert_eq!(
@@ -253,8 +244,7 @@ fn reopening_with_an_encoding_that_cannot_read_the_file_keeps_the_text(cx: &mut 
 /// 保存していない変更があれば、開き直す前に確かめる。やめれば変更は残る
 #[gpui_kit::test]
 fn reopening_with_unsaved_changes_asks_first(cx: &mut TestAppContext) {
-    let host = host_with("/w/a.txt", "abc\n");
-    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    let (_, view, cx) = open_with_host(cx, "/w/a.txt", "abc\n", |_| {});
     keys(cx, "x");
     choose(cx, "encoding", reopen_encoding_item(TextEncoding::ShiftJis));
     assert!(cx.has_pending_prompt());
@@ -272,8 +262,7 @@ fn reopening_with_unsaved_changes_asks_first(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn reopening_a_removed_file_keeps_the_text_and_reports_why(cx: &mut TestAppContext) {
-    let host = host_with("/w/a.txt", "abc\n");
-    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    let (host, view, cx) = open_with_host(cx, "/w/a.txt", "abc\n", |_| {});
     host.remove_file("/w/a.txt");
     choose(cx, "encoding", reopen_encoding_item(TextEncoding::ShiftJis));
     let (shown, error) = message(&view, cx);
@@ -312,15 +301,13 @@ fn show_permissions(config: &mut AppConfig) {
 /// アクセス権は、設定で出すと決めたときだけステータスバーに出す（既定は出さない）
 #[gpui_kit::test]
 fn the_permission_menu_is_shown_only_when_turned_on(cx: &mut TestAppContext) {
-    let host = host_with("/w/run.sh", "echo\n");
-    let (_view, cx) = open_in(cx, &host, "/w/run.sh", |_| {});
+    let (_, _view, cx) = open_with_host(cx, "/w/run.sh", "echo\n", |_| {});
     cx.update(|window, cx| {
         window.render_frame(cx);
         assert!(window.try_find("file-mode").is_none());
         assert!(window.try_find("encoding").is_some());
     });
-    let host = host_with("/w/run.sh", "echo\n");
-    let (_view, cx) = open_in(cx, &host, "/w/run.sh", show_permissions);
+    let (_, _view, cx) = open_with_host(cx, "/w/run.sh", "echo\n", show_permissions);
     cx.update(|window, cx| {
         window.render_frame(cx);
         assert!(window.try_find("file-mode").is_some());
@@ -329,8 +316,7 @@ fn the_permission_menu_is_shown_only_when_turned_on(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn the_permission_menu_sets_the_chosen_mode(cx: &mut TestAppContext) {
-    let host = host_with("/w/run.sh", "echo\n");
-    let (view, cx) = open_in(cx, &host, "/w/run.sh", show_permissions);
+    let (host, view, cx) = open_with_host(cx, "/w/run.sh", "echo\n", show_permissions);
     choose(cx, "file-mode", mode_item(FileMode::from_bits(0o600)));
     assert_eq!(
         host.file_mode(Path::new("/w/run.sh")).ok(),
@@ -349,8 +335,7 @@ fn the_permission_menu_sets_the_chosen_mode(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn a_permission_change_that_fails_is_reported(cx: &mut TestAppContext) {
-    let host = host_with("/w/run.sh", "echo\n");
-    let (view, cx) = open_in(cx, &host, "/w/run.sh", show_permissions);
+    let (host, view, cx) = open_with_host(cx, "/w/run.sh", "echo\n", show_permissions);
     host.remove_file("/w/run.sh");
     choose(cx, "file-mode", mode_item(FileMode::from_bits(0o755)));
     let (shown, error) = message(&view, cx);
