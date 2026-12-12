@@ -197,7 +197,10 @@ impl DocumentView {
             self.config.cursor.blinking,
             CursorBlinking::Smooth | CursorBlinking::Phase | CursorBlinking::Expand
         );
-        (self.typing_directly() && custom && editor_focused && self.occurrences.len() <= 1)
+        // 選択が複数あるときは、足したカーソルもエディタコンポーネントに描かせる（ここで描けるのは主のカーソルだけ）。
+        // 足した範囲の覚え（`occurrences`）は打つと消えるが、エディタコンポーネントの選択は残るので、そちらで数える
+        let single = || self.editor.read(cx).selections().len() <= 1;
+        (self.typing_directly() && custom && editor_focused && single())
             .then(|| (Look::Line, window.is_window_active()))
     }
 

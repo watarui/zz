@@ -1,8 +1,12 @@
 //! 次の同じ語を選ぶ（Cmd-D。Linux は Ctrl-D）: 同じ文字列の選択を足していき、
 //! 打つとまとめて書き換える。
 
-use gpui_kit::{TestAppContext, VisualTestContext};
+use gpui_kit::{Entity, TestAppContext, VisualTestContext};
+use zz_core::config::CursorBlinking;
 use zz_core::vim::ModeKind;
+
+use super::super::DocumentView;
+use super::super::cursor::Look;
 
 use super::{act, keys, message, mode, open, press, primary, selected, text, without_vim};
 use crate::actions::SelectNextOccurrence;
@@ -162,4 +166,56 @@ fn leaving_insert_mode_with_jk_removes_the_j_at_every_cursor(cx: &mut TestAppCon
     assert_eq!(text(&view, cx), "x bar x\n");
     // Esc で抜けたときと同じく、主のカーソル（最初の選択）で打った `x` の上に 1 つにまとまる
     assert_eq!(selected(&view, cx), 0..0);
+}
+
+// MARK: 足したカーソルの見え方
+
+/// エディタコンポーネントの選択の数と、zz が自分で描くカーソルの形（`None` ならエディタコンポーネントが描く）
+fn selections_and_look(
+    view: &Entity<DocumentView>,
+    cx: &mut VisualTestContext,
+) -> (usize, Option<Look>) {
+    cx.update(|window, cx| {
+        let view = view.read(cx);
+        (
+            view.editor.read(cx).selections().len(),
+            view.cursor_look(window, cx).map(|(look, _)| look),
+        )
+    })
+}
+
+/// 点滅が独自のもの（`smooth` など）でも、選択を足して打ったあとは、足したカーソルもエディタコンポーネントが描く
+/// （zz は主のカーソルしか描けないので、エディタコンポーネントのカーソルを透明にすると足したほうが消える）
+#[gpui_kit::test]
+fn added_cursors_stay_visible_after_typing_with_a_custom_blink(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "foo bar foo\n", |config| {
+        without_vim(config);
+        config.cursor.blinking = CursorBlinking::Smooth;
+    });
+    assert_eq!(selections_and_look(&view, cx), (1, Some(Look::Line)));
+    select_next(cx);
+    select_next(cx);
+    assert_eq!(selections_and_look(&view, cx), (2, None));
+    keys(cx, "x");
+    assert_eq!(text(&view, cx), "x bar x\n");
+    assert_eq!(selections_and_look(&view, cx), (2, None));
+}
+
+/// Vim の Insert モードでも同じ
+#[gpui_kit::test]
+fn added_cursors_stay_visible_after_typing_in_vim_insert_mode_with_a_custom_blink(
+    cx: &mut TestAppContext,
+) {
+    let (view, cx) = open(cx, "a.txt", "foo bar foo\n", |config| {
+        config.cursor.blinking = CursorBlinking::Phase;
+    });
+    keys(cx, "i");
+    select_next_in_insert(cx);
+    select_next_in_insert(cx);
+    keys(cx, "x");
+    assert_eq!(text(&view, cx), "x bar x\n");
+    assert_eq!(selections_and_look(&view, cx), (2, None));
+    // Esc でカーソルが 1 つに戻ったら、また zz が描く（Normal モードのブロック）
+    keys(cx, "<esc>");
+    assert_eq!(selections_and_look(&view, cx), (1, Some(Look::Block)));
 }
