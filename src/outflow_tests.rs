@@ -15,6 +15,8 @@
 //!   OS のダイアログは `window.prompt` で数える（`prompt` だけでは、`loss_prompt` や同じ名前の変数と見分けられない）。
 //!   確かめの問いは `window.prompt` を呼ぶ口が `prompt.rs` の 1 つだけで、問いを出す所はその口（`prompt::ask`）で数える
 //! - `crates/core/src/` には 1 つもないこと（Core はファイルにもプロセスにも触らない）も確かめる
+//! - `fs::write` のように `fs::` を付けて数える関数は、`use std::fs::write` で名前だけを取り込むと数えられないので、
+//!   そう取り込んでいないことも確かめる（[`bare_fs_writers`]）
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -40,6 +42,7 @@ const WORDS: &[&str] = &[
     "symlink",
     "create_dir",
     "create_dir_all",
+    "DirBuilder",
     // ほかのプロセス
     "Command::new",
     "UnixStream",
@@ -65,6 +68,7 @@ const WORDS: &[&str] = &[
     "show_system_notification",
     "notify_os",
     "start_drag",
+    "start_external_drag",
     "add_recent_document",
     "set_window_title",
     "open_url",
@@ -200,6 +204,12 @@ const OUTFLOWS: &[(&str, &str, usize, &str)] = &[
         "File::options",
         1,
         "端末の zz を受ける口の錠のファイル（中身は書かない）",
+    ),
+    (
+        "handoff/listen.rs",
+        "DirBuilder",
+        2,
+        "端末の zz を受ける口のフォルダ（決まった名前。文書の中身もパスも入らない）",
     ),
     // ほかのプロセス
     (
@@ -586,6 +596,43 @@ fn count_word(code: &str, word: &str) -> usize {
         .count()
 }
 
+/// `use` で `fs` から名前だけを取り込んだ、`fs::` を付けて数える関数（[`WORDS`] の `fs::…`）と `*`。取り込むと
+/// `fs::` を付けずに呼べて、数えられない
+fn bare_fs_writers(code: &str) -> Vec<String> {
+    let writers: Vec<&str> = WORDS
+        .iter()
+        .filter_map(|word| word.strip_prefix("fs::"))
+        .collect();
+    let mut found = Vec::new();
+    for (at, _) in code.match_indices("use ") {
+        if code[..at].chars().next_back().is_some_and(is_identifier) {
+            continue;
+        }
+        let tree = code[at..].split(';').next().unwrap_or_default();
+        for (at, _) in tree.match_indices("fs::") {
+            if tree[..at].chars().next_back().is_some_and(is_identifier) {
+                continue;
+            }
+            let rest = &tree[at + "fs::".len()..];
+            let names = match rest.strip_prefix('{') {
+                Some(group) => group.split('}').next().unwrap_or_default(),
+                None => rest,
+            };
+            for name in names.split(',') {
+                let name: String = name
+                    .trim_start()
+                    .chars()
+                    .take_while(|&c| is_identifier(c) || c == '*')
+                    .collect();
+                if name == "*" || writers.contains(&name.as_str()) {
+                    found.push(name);
+                }
+            }
+        }
+    }
+    found
+}
+
 /// 製品のファイル（`base` からの相対パス）ごとの、拾う語の数（0 のものは入れない）
 fn outflows_in(base: &Path, root: &Path) -> BTreeMap<(String, &'static str), usize> {
     let mut found = BTreeMap::new();
@@ -693,4 +740,40 @@ fn words_are_counted_in_production_code_only() {
     assert_eq!(count_word(&code, "create_dir_all"), 1);
     assert_eq!(count_word(&code, "create_dir"), 0);
     assert_eq!(declared_modules(&code), Vec::<String>::new());
+}
+
+/// 製品のコードは、`fs::` を付けて数える関数を、名前だけで取り込まない
+#[test]
+fn fs_writers_are_not_imported_bare() {
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let problems: Vec<String> = production_files(&src.join("main.rs"))
+        .into_iter()
+        .filter_map(|(file, code)| {
+            let names = bare_fs_writers(&code);
+            (!names.is_empty()).then(|| format!("{}: {names:?}", file.display()))
+        })
+        .collect();
+    assert!(
+        problems.is_empty(),
+        "fs の関数を名前だけで取り込んでいる（`fs::` を付けて呼ぶ。付けないと外へ出す口の数に入らない）:\n{}",
+        problems.join("\n")
+    );
+}
+
+/// 名前だけの取り込みは、1 つでも、まとめた中でも、別名でも、`*` でも見つける。`fs::` を付けて呼ぶ所と、書かない
+/// 名前の取り込みは見ない
+#[test]
+fn bare_fs_writers_are_found_in_use_trees() {
+    let code = code_only(
+        r"
+        use std::fs::write;
+        use std::fs::{self, DirBuilder, File, copy};
+        use smol::fs::{rename as move_file};
+        use std::fs::*;
+        use std::fs::{File, Permissions};
+        use my_fs::write;
+        fn f() { std::fs::write(path, bytes)?; fs::rename(a, b)?; }
+        ",
+    );
+    assert_eq!(bare_fs_writers(&code), ["write", "copy", "rename", "*"]);
 }
