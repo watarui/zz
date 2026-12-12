@@ -19,7 +19,8 @@
 //!
 //! 数えた一致は、スクロールバーの溝（ルーラー。overview ruler）の真ん中の 3 分の 1（レーン `Center`）にも、
 //! 本文の一致の塗りと同じ色のマークとして出す（[`FindBarView::sync_ruler`]。描くのは gpui-kit）。出すのは、数えた
-//! 上限までの一致だけ。数え直しを待っている間は、前のマーク（上流が編集に追従させたもの）のまま。バーを閉じたら
+//! 上限までの一致だけ。近い一致は、Core が数えるときに 1 つのマークにまとめておく（まとめた一致の間はルーラーの上で
+//! 1 ピクセルに満たない。[`zz_core::app::find::RULER_RESOLUTION`]）。数え直しを待っている間は、前のマーク（上流が編集に追従させたもの）のまま。バーを閉じたら
 //! 放す。プレビューの一致（描いた文字の位置）は出さない。
 //!
 //! 開いた・閉じた・一致を選んだ・すべて置換した・ボタンを押した（断らなかったか断ったか）は、`find_bar.` で始まる debug の
@@ -286,7 +287,7 @@ impl FindBarView {
     }
 
     /// ルーラーの一致のマークを、今の状態にそろえる（`color` は本文の一致の塗りの色）。閉じていれば放す。開いていて、
-    /// 今の検索語とテキストで数えた一覧があれば、それを出す（今のマークと範囲も色も同じなら出し直さない。上流が
+    /// 今の検索語とテキストで数えた一覧があれば、そのマーク（近い一致をまとめたもの）を出す（今のマークと範囲も色も同じなら出し直さない。上流が
     /// テキストを入れ替えてマークを空にしたときも、範囲が違うので出し直す）。数え直しを待っている間は触らない
     pub(super) fn sync_ruler(&mut self, editor: &Entity<EditorState>, color: Hsla, cx: &mut App) {
         if !self.is_open() {
@@ -296,14 +297,14 @@ impl FindBarView {
         if !self.machine.is_counted() {
             return;
         }
-        let matches = self.machine.matches();
+        let ranges = self.machine.ruler_marks();
         if let Some(ruler) = &self.ruler
             && ruler.color == color
-            && ruler.marks.get_ranges(cx) == matches
+            && ruler.marks.get_ranges(cx) == ranges
         {
             return;
         }
-        let marks = matches
+        let marks = ranges
             .iter()
             .map(|range| {
                 // 色を渡さないと本文の文字の色になる
@@ -312,7 +313,7 @@ impl FindBarView {
                     .with_color(color)
             })
             .collect();
-        let count = matches.len();
+        let count = ranges.len();
         if let Some(ruler) = &mut self.ruler {
             ruler.marks.set(marks, cx);
             ruler.color = color;
@@ -458,7 +459,7 @@ impl FindBarView {
                 // テキストだけ）。数えていたエディタのテキストの一致は、もう要らない
                 FindEffect::Count { generation, query } => {
                     self.counting = None;
-                    let matches = count(&query, &text.whole(), COUNT_LIMIT);
+                    let matches = count(&query, &text.whole(), text.line_count(), COUNT_LIMIT);
                     let counted = FindEvent::Counted {
                         generation,
                         matches,
@@ -528,7 +529,7 @@ impl FindBarView {
                 .spawn(async move {
                     let _span = crate::instrument::span("find.count");
                     let text = crate::rope_text::whole(&rope);
-                    count(&query, &text, COUNT_LIMIT)
+                    count(&query, &text, rope.lines_len(), COUNT_LIMIT)
                 })
                 .await;
             let _ = this.update_in(cx, |this, window, cx| {

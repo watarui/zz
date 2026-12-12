@@ -159,11 +159,13 @@ impl std::fmt::Display for FindNotice {
     }
 }
 
-/// 数えた一致: 前から上限までの一致（昇順で重ならず、空でない）と、上限より後ろにもまだあるか
+/// 数えた一致: 前から上限までの一致（昇順で重ならず、空でない）と、上限より後ろにもまだあるか。ルーラー
+/// （スクロールバーの溝）に出すマーク（近い一致をまとめたもの。[`RULER_RESOLUTION`]）も持つ
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Counted {
     ranges: Vec<Range<usize>>,
     more: bool,
+    ruler: Vec<Range<usize>>,
 }
 
 impl Counted {
@@ -178,16 +180,61 @@ impl Counted {
     pub fn more(&self) -> bool {
         self.more
     }
+
+    /// ルーラーに出すマーク（数えた一致のうち近いものを 1 つにまとめた範囲。昇順で重ならない）
+    #[must_use]
+    pub fn ruler(&self) -> &[Range<usize>] {
+        &self.ruler
+    }
 }
 
-/// `text` で `query` に一致する範囲を、前から `limit` 個まで数える（純粋。テキスト全体をなめるので、Shell は
-/// 画面のスレッドの外で呼ぶ）。範囲は [`Pattern::matches`] の前から `limit` 個
+/// `text` で `query` に一致する範囲を、前から `limit` 個まで数え、ルーラーに出すマークにまとめる（純粋。テキスト
+/// 全体を走査するので、Shell は画面のスレッドの外で呼ぶ）。範囲は [`Pattern::matches`] の前から `limit` 個。
+/// `line_count` は `text` の行の数（マークをまとめる目安。Shell は Rope から数えずに読む）
 #[must_use]
-pub fn count(query: &Pattern, text: &str, limit: usize) -> Counted {
+pub fn count(query: &Pattern, text: &str, line_count: usize, limit: usize) -> Counted {
     let mut matches = query.matches(text);
     let ranges: Vec<_> = matches.by_ref().take(limit).collect();
     let more = ranges.len() == limit && matches.next().is_some();
-    Counted { ranges, more }
+    let ruler = ruler_marks(text, line_count, &ranges);
+    Counted {
+        ranges,
+        more,
+        ruler,
+    }
+}
+
+/// ルーラーのマークをまとめる細かさ。一致と前の一致の間が、バイト数でテキストのこの分の 1 以下で、かつ改行の数で
+/// 行の数のこの分の 1 以下なら、2 つを 1 つのマークにまとめる。
+///
+/// 値は、ルーラーの溝の高さ（論理ピクセル）より十分に大きくする。そうすると、まとめた一致の間はルーラーの上で
+/// 1 ピクセルに満たず、まとめないときと見た目が変わらない（ルーラーを描く gpui-kit も、1 ピクセルの内に続くマークを
+/// 1 つに描く）。まとめるのは、マークの数に比例して gpui-kit が位置を求め直す時間がかかるため（上限の 2 万個の一致を
+/// そのまま渡すと、大きいテキストでは数え終わるたびに描くのが目に見えて遅れる）
+pub const RULER_RESOLUTION: usize = 4096;
+
+/// 数えた一致（昇順で重ならない）を、ルーラーに出すマークにまとめる（[`RULER_RESOLUTION`]）。まとめたマークは、
+/// 最初の一致の頭から最後の一致の終わりまで。同じ行の一致でも、間が遠ければまとめない
+fn ruler_marks(text: &str, line_count: usize, matches: &[Range<usize>]) -> Vec<Range<usize>> {
+    let byte_gap = text.len() / RULER_RESOLUTION;
+    let line_gap = line_count / RULER_RESOLUTION;
+    let mut marks: Vec<Range<usize>> = Vec::new();
+    for range in matches {
+        let close = marks.last().is_some_and(|last| {
+            range.start.saturating_sub(last.end) <= byte_gap
+                && text
+                    .get(last.end..range.start)
+                    .unwrap_or_default()
+                    .matches('\n')
+                    .count()
+                    <= line_gap
+        });
+        match marks.last_mut() {
+            Some(last) if close => last.end = range.end,
+            _ => marks.push(range.clone()),
+        }
+    }
+    marks
 }
 
 /// 組み立てたクエリ（読めないパターンなら、そのエラー）
@@ -287,6 +334,12 @@ impl FindBar {
     #[must_use]
     pub fn more(&self) -> bool {
         self.counted.more()
+    }
+
+    /// ルーラーに出すマーク（[`Self::matches`] の近い一致をまとめたもの。[`RULER_RESOLUTION`]）
+    #[must_use]
+    pub fn ruler_marks(&self) -> &[Range<usize>] {
+        self.counted.ruler()
     }
 
     /// 一致がないと分かっているか（読めない正規表現・空の検索語・数え終えて 0 件）。数え直しを待っている間は
@@ -715,7 +768,12 @@ mod tests {
             for effect in effects {
                 match effect {
                     FindEffect::Count { generation, query } => {
-                        let matches = count(&query, self.text.as_str(), COUNT_LIMIT);
+                        let matches = count(
+                            &query,
+                            self.text.as_str(),
+                            self.text.line_count(),
+                            COUNT_LIMIT,
+                        );
                         self.send_raw(FindEvent::Counted {
                             generation,
                             matches,
@@ -808,7 +866,7 @@ mod tests {
         assert_eq!(query.text(), "a2");
         assert_eq!(h.bar.matches(), [0..1, 3..4, 6..7, 9..10], "前の一覧のまま");
         assert!(!h.bar.has_no_matches());
-        let matches = count(&query, h.text.as_str(), COUNT_LIMIT);
+        let matches = count(&query, h.text.as_str(), h.text.line_count(), COUNT_LIMIT);
         h.send_raw(FindEvent::Counted {
             generation,
             matches,
@@ -900,12 +958,12 @@ mod tests {
     #[test]
     fn counting_stops_at_the_limit() {
         let query = Pattern::new("a", PatternKind::Literal, CaseSensitivity::Sensitive).unwrap();
-        let at_limit = count(&query, "aaa", 3);
+        let at_limit = count(&query, "aaa", 1, 3);
         assert_eq!(
             (at_limit.ranges(), at_limit.more()),
             (&[0..1, 1..2, 2..3][..], false)
         );
-        let over = count(&query, "aaaa", 3);
+        let over = count(&query, "aaaa", 1, 3);
         assert_eq!(
             (over.ranges(), over.more()),
             (&[0..1, 1..2, 2..3][..], true)
@@ -914,6 +972,40 @@ mod tests {
         h.send(FindEvent::Show);
         h.send(FindEvent::PatternChanged("a".into()));
         assert_eq!((h.bar.matches().len(), h.bar.more()), (COUNT_LIMIT, true));
+    }
+
+    /// ルーラーのマーク: 検索語 `ab` で `text`（行の数は `line_count`）を数えたもの
+    fn ruler_of(text: &str, line_count: usize) -> Vec<Range<usize>> {
+        let query = Pattern::new("ab", PatternKind::Literal, CaseSensitivity::Sensitive).unwrap();
+        count(&query, text, line_count, COUNT_LIMIT)
+            .ruler()
+            .to_vec()
+    }
+
+    /// 小さいテキストでは、間のない一致だけを 1 つのマークにまとめる（まとめる目安が 0 バイト・0 行）
+    #[test]
+    fn small_texts_merge_only_touching_matches_on_the_ruler() {
+        assert_eq!(ruler_of("abab ab\nab", 2), [0..4, 5..7, 8..10]);
+    }
+
+    /// 間がテキストの `1/RULER_RESOLUTION` のバイト数以下の一致は、1 つのマークにまとめる
+    #[test]
+    fn close_matches_share_one_ruler_mark() {
+        // 1 行で 40,960 バイトなので、目安は 10 バイト
+        let mut text = format!("ab{}ab{}ab", ".".repeat(10), ".".repeat(11));
+        text.push_str(&".".repeat(RULER_RESOLUTION * 10 - text.len()));
+        assert_eq!(ruler_of(&text, 1), [0..14, 25..27]);
+    }
+
+    /// バイト数で近くても、間の改行が行の数の `1/RULER_RESOLUTION` より多ければまとめない
+    #[test]
+    fn matches_with_many_lines_between_get_their_own_ruler_marks() {
+        // 8,192 行なので、目安は 2 行
+        let mut text = String::from("ab\n\nab\n\n\nab");
+        let line_count = RULER_RESOLUTION * 2;
+        text.push_str(&"\n".repeat(line_count - 1 - text.matches('\n').count()));
+        text.push_str(&".".repeat(RULER_RESOLUTION * 10));
+        assert_eq!(ruler_of(&text, line_count), [0..6, 9..11]);
     }
 
     #[test]
@@ -1383,7 +1475,7 @@ mod tests {
         assert_eq!(h.send(FindEvent::Hide), [FindEffect::FocusEditor]);
         assert_eq!(h.bar.state(), BarState::Hidden);
         let (generation, query) = count_request(&asked);
-        let matches = count(&query, h.text.as_str(), COUNT_LIMIT);
+        let matches = count(&query, h.text.as_str(), h.text.line_count(), COUNT_LIMIT);
         h.send_raw(FindEvent::Counted {
             generation,
             matches,
@@ -1603,7 +1695,7 @@ mod tests {
                 return Ok(());
             };
             let all = query.find_all(&text);
-            let counted = count(&query, &text, limit);
+            let counted = count(&query, &text, StringText::new(&text).line_count(), limit);
             proptest::prop_assert_eq!(counted.ranges(), &all[..all.len().min(limit)]);
             proptest::prop_assert_eq!(counted.more(), all.len() > limit);
             let mut h = Harness::new(&text);
@@ -1613,6 +1705,32 @@ mod tests {
             h.send(FindEvent::Show);
             h.send(FindEvent::PatternChanged(UserText::new(&pattern)));
             proptest::prop_assert_eq!(h.bar.matches(), &all[..]);
+        }
+
+        /// ルーラーのマークは昇順で重ならず、どれも一致の頭で始まり一致の終わりで終わり、どの一致もどれか 1 つの
+        /// マークに入る
+        #[test]
+        fn ruler_marks_cover_every_match(
+            text in "[ab\n.]{0,80}",
+            pattern in "[ab]{1,2}",
+            line_count in 0usize..20_000,
+        ) {
+            let query = Pattern::new(&pattern, PatternKind::Literal, CaseSensitivity::Sensitive).unwrap();
+            let counted = count(&query, &text, line_count, COUNT_LIMIT);
+            let (matches, marks) = (counted.ranges(), counted.ruler());
+            proptest::prop_assert!(marks.len() <= matches.len());
+            proptest::prop_assert!(marks.windows(2).all(|pair| pair[0].end <= pair[1].start));
+            for mark in marks {
+                proptest::prop_assert!(matches.iter().any(|range| range.start == mark.start));
+                proptest::prop_assert!(matches.iter().any(|range| range.end == mark.end));
+            }
+            for range in matches {
+                let holders = marks
+                    .iter()
+                    .filter(|mark| mark.start <= range.start && range.end <= mark.end)
+                    .count();
+                proptest::prop_assert_eq!(holders, 1);
+            }
         }
 
         /// 今の世代でない数えの結果は、状態を変えない（一覧・もっとあるか・今いる一致・一致がないと分かっているか）
@@ -1638,7 +1756,7 @@ mod tests {
             let ranges = stale.iter().map(|&(start, len)| start..start + len).collect();
             h.send_raw(FindEvent::Counted {
                 generation,
-                matches: Counted { ranges, more },
+                matches: Counted { ranges, more, ..Counted::default() },
             });
             let after = (
                 h.bar.matches().to_vec(),
