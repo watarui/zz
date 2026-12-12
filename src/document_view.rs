@@ -996,8 +996,13 @@ impl DocumentView {
                         window,
                         cx,
                     ),
-                    self.records
-                        .render_masks(masking, self.applied.fade_is_plugged(), window, cx),
+                    self.records.render_masks(
+                        masking,
+                        self.applied.fade_is_plugged(),
+                        self.corner_ground(cx),
+                        window,
+                        cx,
+                    ),
                     self.render_selection_corners(window, cx),
                     placed_cursors::render(self.active_vim(), &self.editor, window, cx),
                     self.render_cursor(window, cx),

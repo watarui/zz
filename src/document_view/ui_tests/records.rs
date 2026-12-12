@@ -40,8 +40,8 @@ use zz_core::vim::{KEY_GUIDE_DELAY, LEADER_GUIDE_DELAY, Toggle, VimOption};
 use super::super::cursor::shape;
 use super::super::layout_memo::text_left;
 use super::super::records::{
-    BAR_ID, LENGTH_ID, MASKING_OFF_ID, MaskCell, MaskLayer, MaskedText, READOUT_ID, STATUS_ID,
-    mask_layer, masking_layout,
+    BAR_ID, BandLine, LENGTH_ID, MASKING_OFF_ID, MaskCell, MaskLayer, MaskedText, READOUT_ID,
+    STATUS_ID, mask_layer, masking_layout,
 };
 use super::super::status_bar::MODE_BADGE_ID;
 use super::super::{Body, DocumentView, DocumentViewEvent};
@@ -269,6 +269,11 @@ fn layer(
     })
 }
 
+/// 重ね描きの帯の場所
+fn band_bounds(layer: &MaskLayer) -> Vec<Bounds<Pixels>> {
+    layer.bands.iter().map(|band| band.bounds).collect()
+}
+
 /// タブが今頼んでいる差し込みのままの重ね描き
 fn drawn_layer(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> MaskLayer {
     let plugged = view.read_with(cx, |view, _| view.applied.fade_is_plugged());
@@ -323,8 +328,9 @@ fn draws_masks(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> bool 
         let masking = super::super::records::masking_layout(&view.document)
             .cloned()
             .map(Rc::new);
+        let ground = view.corner_ground(cx);
         view.records
-            .render_masks(masking, view.applied.fade_is_plugged(), window, cx)
+            .render_masks(masking, view.applied.fade_is_plugged(), ground, window, cx)
             .is_some()
     })
 }
@@ -476,7 +482,7 @@ fn mask_layer_covers_masked_fields(cx: &mut TestAppContext) {
             .collect::<Vec<_>>()
     };
     let top = drawn_layer(&view, cx);
-    assert_eq!(top.bands, Vec::new());
+    assert_eq!(band_bounds(&top), Vec::new());
     assert_eq!(visible_rows(&view, cx).start, 0);
     assert_eq!(cells(&top), expected(&view, cx));
     let space = cx.update(|window, cx| shape(window, " ", Hsla::default(), cx).width);
@@ -490,7 +496,7 @@ fn mask_layer_covers_masked_fields(cx: &mut TestAppContext) {
     keys(cx, "60G");
     let scrolled = drawn_layer(&view, cx);
     assert!(visible_rows(&view, cx).start > 0);
-    assert_eq!(scrolled.bands, Vec::new());
+    assert_eq!(band_bounds(&scrolled), Vec::new());
     assert_eq!(cells(&scrolled), expected(&view, cx));
     assert!(draws_masks(&view, cx));
     keys(cx, ":set nomask<enter>");
@@ -513,11 +519,11 @@ fn a_long_line_is_banded(cx: &mut TestAppContext) {
     keys(cx, ":set nowrap<enter>");
     let layer = drawn_layer(&view, cx);
     assert_eq!(
-        layer.bands,
+        band_bounds(&layer),
         [row_band(&view, cx, 1), row_band(&view, cx, 4)]
     );
     let line_height = view.read_with(cx, |view, cx| view.editor.read(cx).line_height().unwrap());
-    assert_eq!(layer.bands[0].size.height, line_height);
+    assert_eq!(layer.bands[0].bounds.size.height, line_height);
     let cells: Vec<_> = layer.cells.iter().map(|cell| cell.cell).collect();
     let mut fields: Vec<_> = [0, 2, 3]
         .into_iter()
@@ -531,12 +537,46 @@ fn a_long_line_is_banded(cx: &mut TestAppContext) {
     let scrolled = drawn_layer(&view, cx);
     let body = body(&view, cx);
     assert_eq!(
-        scrolled.bands,
+        band_bounds(&scrolled),
         [row_band(&view, cx, 1), row_band(&view, cx, 4)]
     );
-    for band in &scrolled.bands {
+    for band in band_bounds(&scrolled) {
         assert_eq!((band.left(), band.right()), (body.left(), body.right()));
     }
+}
+
+/// カーソルの行の帯は、エディタコンポーネントが今の行に塗る背景と同じ地の色で塗る（ほかの行の帯は本文の背景の色）。
+/// 本文の全部を覆う帯は、本文の背景の色
+#[gpui_kit::test]
+fn a_band_on_the_cursor_line_takes_the_current_line_ground(cx: &mut TestAppContext) {
+    let long = format!("05AB{CANARY}{}", "x".repeat(MASKABLE_LINE_BYTES));
+    let (view, cx) = open_masked(cx, &format!("{long}\n{long}\n"));
+    keys(cx, ":set nowrap<enter>2G");
+    let layer = drawn_layer(&view, cx);
+    let lines: Vec<_> = layer.bands.iter().map(|band| band.line).collect();
+    assert_eq!(lines, [BandLine::Other, BandLine::Current]);
+    let ground = view.read_with(cx, DocumentView::corner_ground);
+    assert_ne!(ground.current, ground.plain, "今の行に背景を塗るテーマ");
+    assert_eq!(layer.bands[0].color(&ground), ground.plain);
+    assert_eq!(layer.bands[1].color(&ground), ground.current);
+    keys(cx, "gg");
+    let lines: Vec<_> = drawn_layer(&view, cx)
+        .bands
+        .iter()
+        .map(|band| band.line)
+        .collect();
+    assert_eq!(lines, [BandLine::Current, BandLine::Other]);
+    let unplugged = layer_lines(&view, cx);
+    assert_eq!(unplugged, [BandLine::Other]);
+}
+
+/// 字を消すハイライタがないときの帯の、地の種類
+fn layer_lines(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> Vec<BandLine> {
+    layer(view, cx, false)
+        .bands
+        .iter()
+        .map(|band| band.line)
+        .collect()
 }
 
 /// 折り返した長い行は、見えている段の全部が 1 つの帯に入る。行の頭が画面より上にあるときは、帯は本文の上端から
@@ -552,7 +592,7 @@ fn a_wrapped_long_line_is_banded_over_all_its_rows(cx: &mut TestAppContext) {
     let layer = drawn_layer(&view, cx);
     let line_height = view.read_with(cx, |view, cx| view.editor.read(cx).line_height().unwrap());
     let band = row_band(&view, cx, 1);
-    assert_eq!(layer.bands, [band]);
+    assert_eq!(band_bounds(&layer), [band]);
     assert!(band.size.height > line_height * 2., "{band:?}");
     assert_eq!(band.bottom(), body(&view, cx).bottom(), "画面の下まで続く");
     // 行の頭を画面の上へ出す
@@ -561,8 +601,8 @@ fn a_wrapped_long_line_is_banded_over_all_its_rows(cx: &mut TestAppContext) {
     assert_eq!(visible_rows(&view, cx).start, 1);
     let body = body(&view, cx);
     assert_eq!(scrolled.bands.len(), 1);
-    assert_eq!(scrolled.bands[0].top(), body.top());
-    assert_eq!(scrolled.bands[0].left(), body.left());
+    assert_eq!(scrolled.bands[0].bounds.top(), body.top());
+    assert_eq!(scrolled.bands[0].bounds.left(), body.left());
 }
 
 /// 折り返しで伏せる項目が 2 段にまたがる行は、その行の全部の段を帯にする（字ごとに位置を尋ねない）
@@ -581,7 +621,7 @@ fn a_masked_field_split_by_wrapping_bands_its_line(cx: &mut TestAppContext) {
     let layer = drawn_layer(&view, cx);
     assert_eq!(layer.cells, Vec::new());
     assert_eq!(
-        layer.bands,
+        band_bounds(&layer),
         [row_band(&view, cx, 0), row_band(&view, cx, 1)]
     );
 }
@@ -592,7 +632,7 @@ fn a_masked_field_split_by_wrapping_bands_its_line(cx: &mut TestAppContext) {
 fn the_whole_body_is_banded_until_the_fade_is_plugged(cx: &mut TestAppContext) {
     let (view, cx) = open_masked(cx, &format!("{}\n", member()));
     let unplugged = layer(&view, cx, false);
-    assert_eq!(unplugged.bands, [body(&view, cx)]);
+    assert_eq!(band_bounds(&unplugged), [body(&view, cx)]);
     assert_eq!(unplugged.cells, Vec::new());
     let area = Bounds::new(Point::new(px(0.), px(0.)), size(px(400.), px(300.)));
     let before = cx.update(|window, cx| {
@@ -600,7 +640,7 @@ fn the_whole_body_is_banded_until_the_fade_is_plugged(cx: &mut TestAppContext) {
         let layout = language_of(MASKED_DEFINITION);
         mask_layer(state.read(cx), layout.records().unwrap(), true, area)
     });
-    assert_eq!(before.bands, [area]);
+    assert_eq!(band_bounds(&before), [area]);
     assert_eq!(before.cells, Vec::new());
 }
 

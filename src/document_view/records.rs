@@ -49,8 +49,8 @@ use zz_core::text::{TextSource, floor_char_boundary};
 
 use super::cursor::shape;
 use super::layout_memo::text_left;
+use super::selection_corners::Ground;
 use super::{Body, DocumentView};
-use crate::highlight::editor_background;
 use crate::highlight::readable_misfit_color;
 use crate::rope_text::RopeText;
 
@@ -62,10 +62,37 @@ pub(super) const MASK_GLYPH: &str = "●";
 pub(super) struct MaskLayer {
     /// 伏せる項目・読めない行の場所（字はハイライタが消している。`●` を並べるだけ）
     pub(super) cells: Vec<MaskCell>,
-    /// 本文の背景の色で覆ってから `●` を並べる帯（長い行・位置が読めない行・字を消すハイライタがないとき）
-    pub(super) bands: Vec<Bounds<Pixels>>,
+    /// 地の色で覆ってから `●` を並べる帯（長い行・位置が読めない行・字を消すハイライタがないとき）
+    pub(super) bands: Vec<MaskBand>,
     /// 1 行の高さ（帯に `●` を並べる間隔）
     pub(super) line_height: Pixels,
+}
+
+/// 地の色で覆ってから `●` を並べる帯 1 つ
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct MaskBand {
+    pub(super) bounds: Bounds<Pixels>,
+    /// どの行の上か（塗る地の色を決める）
+    pub(super) line: BandLine,
+}
+
+/// 帯がどの行の上にあるか
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum BandLine {
+    /// カーソルの行（エディタコンポーネントが今の行に背景を塗っていれば、その色にそろえる）
+    Current,
+    /// ほかの行と、本文の全部を覆う帯（本文の背景の色）
+    Other,
+}
+
+impl MaskBand {
+    /// 帯を塗る地の色（選択の角を削る色と同じ: [`DocumentView::corner_ground`]）
+    pub(super) const fn color(&self, ground: &Ground) -> Hsla {
+        match self.line {
+            BandLine::Current => ground.current,
+            BandLine::Other => ground.plain,
+        }
+    }
 }
 
 /// 伏せる範囲 1 つの場所
@@ -217,7 +244,10 @@ pub(super) fn mask_layer(
     let line_height = state.line_height().unwrap_or(px(16.));
     let whole = MaskLayer {
         cells: Vec::new(),
-        bands: vec![body],
+        bands: vec![MaskBand {
+            bounds: body,
+            line: BandLine::Other,
+        }],
         line_height,
     };
     let (true, Some(rows), Some(line_height)) = (
@@ -228,6 +258,8 @@ pub(super) fn mask_layer(
         return whole;
     };
     let text = state.text();
+    // エディタコンポーネントが今の行の背景を塗る行（選択の角と同じく、カーソルのある行の段の全部）
+    let current_row = text.offset_to_point(state.cursor()).row;
     let mut layer = MaskLayer {
         line_height,
         ..MaskLayer::default()
@@ -235,12 +267,17 @@ pub(super) fn mask_layer(
     for row in rows {
         // 行の段の上下だけを読み、左右は本文の場所の幅いっぱい（エディタコンポーネントの枠の右の余白にも字が出る）
         let band = || {
-            state.row_bounds(row).map(|bounds| {
-                Bounds::from_corners(
+            state.row_bounds(row).map(|bounds| MaskBand {
+                bounds: Bounds::from_corners(
                     point(body.left(), bounds.top()),
                     point(body.right(), bounds.bottom()),
                 )
-                .intersect(&body)
+                .intersect(&body),
+                line: if row == current_row {
+                    BandLine::Current
+                } else {
+                    BandLine::Other
+                },
             })
         };
         let start = text.line_start_offset(row);
@@ -686,19 +723,19 @@ impl RecordsView {
     }
 
     /// 伏せているタブで、伏せている所に重ねて描くもの（伏せていなければ `None`）。セルには `●` を並べ（字は
-    /// ハイライタが消している）、帯は本文の背景の色で塗ってから `●` を並べる。`masking` は伏せているレコードの形
-    /// （[`masking_layout`]）、`fade_is_plugged` は、字を消すハイライタを差し込むよう頼んであるか（偽なら本文の
-    /// 全部を帯にする）
+    /// ハイライタが消している）、帯は地の色（`ground`。カーソルの行ではエディタコンポーネントが塗る今の行の背景に
+    /// そろえる）で塗ってから `●` を並べる。`masking` は伏せているレコードの形（[`masking_layout`]）、
+    /// `fade_is_plugged` は、字を消すハイライタを差し込むよう頼んであるか（偽なら本文の全部を帯にする）
     pub(super) fn render_masks(
         &self,
         masking: Option<Rc<RecordLayout>>,
         fade_is_plugged: bool,
+        ground: Ground,
         window: &mut Window,
         cx: &App,
     ) -> Option<AnyElement> {
         let layout = masking?;
         let color = cx.theme().muted_foreground;
-        let background = editor_background(cx);
         let bullet = shape(window, MASK_GLYPH, color, cx);
         let state = self.editor.clone();
         Some(
@@ -710,7 +747,7 @@ impl RecordsView {
                         .cells
                         .iter()
                         .map(|cell| cell.cell.size.width)
-                        .chain(layer.bands.iter().map(|band| band.size.width))
+                        .chain(layer.bands.iter().map(|band| band.bounds.size.width))
                         .fold(px(0.), Pixels::max);
                     // 本文の幅に入る `●` の数（小さい正の数）
                     #[expect(
@@ -722,8 +759,10 @@ impl RecordsView {
                     let row = shape(window, &MASK_GLYPH.repeat(count), color, cx);
                     let line_height = layer.line_height;
                     for band in &layer.bands {
-                        window.paint_quad(fill(*band, background));
-                        window.with_content_mask(Some(ContentMask { bounds: *band }), |window| {
+                        let background = band.color(&ground);
+                        let band = band.bounds;
+                        window.paint_quad(fill(band, background));
+                        window.with_content_mask(Some(ContentMask { bounds: band }), |window| {
                             let mut y = band.top();
                             while y < band.bottom() {
                                 let _ = row.paint(
