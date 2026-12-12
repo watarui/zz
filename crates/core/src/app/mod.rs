@@ -6,6 +6,7 @@
 pub mod change_marks;
 pub mod clipboard_expiry;
 pub mod closed;
+pub mod deferred_load;
 pub mod diff;
 pub mod document;
 pub mod double_shift;
