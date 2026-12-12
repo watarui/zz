@@ -5,6 +5,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
+use zz_core::app::setup::SetupChoice;
+use zz_core::app::state_file::StateFile;
 use zz_core::app::tabs::TabId;
 use zz_core::config::{AppConfig, Appearance, KeyStyle};
 
@@ -281,6 +283,33 @@ fn a_theme_written_in_the_settings_file_wins_over_the_choice(cx: &mut TestAppCon
     host.write_config(&appearance_only(""));
     reload_settings(cx);
     assert_eq!(current_theme(cx), chosen);
+}
+
+/// アプリの中でも選べるキー（言語・キー・テーマ）を設定ファイルに読めない値で書くと、書いていないのと同じに扱い、
+/// 状態ファイルの値を使う。読めないキーは、名前を並べてステータスバーで知らせる（表示の言語はプロセスに 1 つなので、
+/// 状態ファイルには言語を入れない）
+#[gpui_kit::test]
+fn unreadable_choices_in_the_settings_file_yield_to_the_saved_values_and_are_told(
+    cx: &mut TestAppContext,
+) {
+    let saved = StateFile::default().with_choices(&[
+        SetupChoice::Keys(KeyStyle::Plain),
+        SetupChoice::Theme("Ayu Dark".into()),
+    ]);
+    let host = Arc::new(MemoryHost::default().with_config("").with_state(saved));
+    let (workspace, cx) = open(cx, &host, None);
+    host.write_config("keymap = \"emacs\"\n[ui]\nlanguage = \"fr\"\n[theme]\npreset = \"\"\n");
+    reload_settings(cx);
+    assert_eq!(keymap(&workspace, cx), KeyStyle::Plain);
+    let preset = workspace.read_with(cx, |w, _| w.config.theme.preset.to_string());
+    assert_eq!(preset, "Ayu Dark");
+    let notice = last_notice(&workspace, cx).unwrap_or_default();
+    for key in ["keymap", "ui.language", "theme.preset"] {
+        assert!(
+            notice.contains(&format!("config.toml: {key}: ")),
+            "{key} が知らせにない: {notice}"
+        );
+    }
 }
 
 /// 設定ファイルをタブで開いて、保存していない変更があっても、タブの文もディスクも書き換えない（状態ファイルに書く）
