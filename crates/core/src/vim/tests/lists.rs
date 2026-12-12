@@ -124,6 +124,16 @@ fn repeating_undoing_and_macros_open_items_again() {
     }
 }
 
+/// 回数付きの挿入（`3A`・`3i`）で Enter を打つと、打った文字列（Enter で入れた印も、同じ番号のまま）を回数の分だけ
+/// 繰り返す。番号は進めない（回数付きの挿入は打った文字列を入れ直す。回数付きの `o` `O` とは違う）
+#[test]
+fn counted_insert_repeats_the_typed_marker() {
+    check(&[
+        ("1. |a", "3A<CR>x<Esc>", "1. a\n2. x\n2. x\n2. |x"),
+        ("- |a", "2A<CR>x<Esc>", "- a\n- x\n- |x"),
+    ]);
+}
+
 /// 柵（```` ``` ```` `~~~`）で囲んだコードブロックの中では、項目に見える行でも Enter・Tab・`o` `O` はふつうのキー
 #[test]
 fn list_keys_in_a_fenced_code_block_are_plain_keys() {
