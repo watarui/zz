@@ -5,6 +5,7 @@
 //! 飾る。テキスト全体は探さないので、大きなファイルで一致が多くても（`/a`）、手間は見えている行の長さで決まる。
 
 use std::ops::Range;
+use std::sync::OnceLock;
 
 use crate::pattern::match_marks::{self, MatchMark};
 use crate::pattern::{CaseSensitivity, Pattern, PatternKind};
@@ -13,14 +14,28 @@ use crate::text::TextSource;
 /// 強調表示するパターンと、大文字小文字の区別（ignorecase と smartcase を当てたもの）と、どの一致を
 /// 今いる一致として濃くするか。
 ///
-/// 正規表現は [`Self::ranges`] のたびに組み立てる。画面は、これと見えている行とテキストの版が変わったときだけ
-/// 求め直すので、毎回の描画では組み立てない
+/// 正規表現は、はじめて [`Self::ranges`] を呼んだときに組み立てて控える。画面は、前に塗ったときと同じ強調表示
+/// なら控えた方で求め直すので、テキストが変わるたびには組み立てない
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SearchHighlight {
     pattern: String,
     case: CaseSensitivity,
     current: Current,
+    built: Built,
 }
+
+/// 組み立てた正規表現（読めないパターンなら `None`）。パターンと大文字小文字の区別から決まる控えなので、
+/// 強調表示を比べるときは比べない（いつも等しい）
+#[derive(Debug, Clone, Default)]
+struct Built(OnceLock<Option<Pattern>>);
+
+impl PartialEq for Built {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for Built {}
 
 /// どの一致を今いる一致として濃くするか（Neovim と同じ。`nvim --clean` で確かめた）
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -45,6 +60,7 @@ impl SearchHighlight {
             pattern: pattern.to_string(),
             case,
             current,
+            built: Built::default(),
         })
     }
 
@@ -87,7 +103,11 @@ impl SearchHighlight {
         let Some(span) = match_marks::line_span(text, lines) else {
             return Vec::new();
         };
-        let Ok(query) = Pattern::new(&self.pattern, PatternKind::Regex, self.case) else {
+        let built = self
+            .built
+            .0
+            .get_or_init(|| Pattern::new(&self.pattern, PatternKind::Regex, self.case).ok());
+        let Some(query) = built else {
             return Vec::new();
         };
         let start = span.start;
@@ -143,6 +163,19 @@ mod tests {
         assert_eq!(highlight("a").ranges(&text, 1..2, 100), [6..7]);
         assert_eq!(highlight("a").ranges(&text, 2..2, 100), NONE);
         assert_eq!(highlight("a").ranges(&text, 5..9, 100), NONE);
+    }
+
+    /// 正規表現は 1 回だけ組み立て、写した強調表示も控えた方を使う。控えがあってもなくても等しい
+    #[test]
+    fn builds_the_pattern_once() {
+        let text = StringText::new("a b\nb a\n");
+        let fresh = highlight("a");
+        assert!(fresh.built.0.get().is_none());
+        assert_eq!(fresh.ranges(&text, 0..2, 100), [0..1, 6..7]);
+        let copy = fresh.clone();
+        assert!(copy.built.0.get().is_some_and(Option::is_some));
+        assert_eq!(copy.ranges(&text, 1..2, 100), [6..7]);
+        assert_eq!(copy, highlight("a"));
     }
 
     #[test]

@@ -263,9 +263,13 @@ impl MatchMarks {
         };
         let (vim, marks) = match source {
             Source::Vim { highlight, cursor } => {
-                let cached = drawn
-                    .as_ref()
-                    .and_then(|drawn| drawn.vim.as_ref())
+                let drawn_vim = drawn.as_ref().and_then(|drawn| drawn.vim.as_ref());
+                // 前に塗ったときと同じ強調表示なら、そちらで求める（組み立てた正規表現を控えている）
+                let highlight = drawn_vim
+                    .map(|(drawn_highlight, _, _)| drawn_highlight)
+                    .filter(|drawn_highlight| *drawn_highlight == highlight)
+                    .unwrap_or(highlight);
+                let cached = drawn_vim
                     .filter(|(drawn_highlight, drawn_generation, _)| {
                         drawn_highlight == highlight && *drawn_generation == generation
                     })
