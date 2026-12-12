@@ -34,12 +34,30 @@ use super::notices::Shown;
 use crate::file::LoadError;
 use crate::rope_text::{RopeText, same_text};
 
+/// タブに戻ったときに取るディスクの印を、裏で取っている途中か。取っている途中に戻っても新しく取り始めず、届いて
+/// から 1 回だけ取り直す（応答しないファイルシステムの上のファイルで、戻るたびに呼び出しを積み重ねない。届いた印は
+/// 戻る前のものかもしれないので、取り直さないと、その間の書き換えを次に戻るまで見落とす）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum StampCheck {
+    Idle,
+    Taking,
+    /// 取っている途中にまた戻った（届いたら取り直す）
+    TakingThenAgain,
+}
+
 impl DocumentView {
-    /// タブに戻った: ファイルのタブなら、ディスクの今の印を裏で取り、届いたら付帯情報に渡す
+    /// タブに戻った: ファイルのタブなら、ディスクの今の印を裏で取り、届いたら付帯情報に渡す（取っている途中なら、
+    /// 届いてから取り直す。[`StampCheck`]）
     pub(super) fn check_disk(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(path) = self.document.path() else {
             return;
         };
+        if self.stamp_check != StampCheck::Idle {
+            log::debug!("external_change.stamp_pending");
+            self.stamp_check = StampCheck::TakingThenAgain;
+            return;
+        }
+        self.stamp_check = StampCheck::Taking;
         let ticket = self.document.disk_ticket();
         let stamp = self.host.disk_stamp_in_background(path);
         cx.spawn_in(window, async move |this, cx| {
@@ -49,9 +67,14 @@ impl DocumentView {
                 return;
             }
             let _ = this.update_in(cx, |this, window, cx| {
+                let again = this.stamp_check == StampCheck::TakingThenAgain;
+                this.stamp_check = StampCheck::Idle;
                 if !this.is_stale(ticket, "disk_stamp") {
                     let can_redo = this.history.history().can_redo();
                     this.send_document(DocumentEvent::Returned { disk, can_redo }, window, cx);
+                }
+                if again {
+                    this.check_disk(window, cx);
                 }
             });
         })

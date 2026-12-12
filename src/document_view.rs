@@ -265,6 +265,8 @@ pub struct DocumentView {
     file_mode: Option<zz_core::encoding::FileMode>,
     /// 開いているファイルの git の情報
     git: GitStatus,
+    /// タブに戻ったときのディスクの印を、裏で取っている途中か
+    stamp_check: external_change::StampCheck,
     /// 書いている間に頼まれた保存（書き終えてから、保存の段取りをはじめからする）
     queued_save: Option<saving::QueuedSave>,
     /// 裏で書いている保存（書き始めたときに決めたものと、結果の置き場）
@@ -456,6 +458,7 @@ impl DocumentView {
             git: GitStatus::default(),
             queued_save: None,
             in_flight: None,
+            stamp_check: external_change::StampCheck::Idle,
             write_watches: Vec::new(),
             find,
             layout_watch: editor::LayoutWatch::default(),

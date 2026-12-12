@@ -651,6 +651,24 @@ fn returning_reads_the_stamp_in_the_background(cx: &mut TestAppContext) {
     assert_eq!(message(&view, cx), (RELOADED.to_string(), false));
 }
 
+/// 印が届く前に何度戻っても、新しく取り始めない（応答しないファイルシステムの上のファイルで、呼び出しを積み
+/// 重ねない）。届いてから 1 回だけ取り直すので、その間の書き換えにも気づく
+#[gpui_kit::test]
+fn returning_again_before_the_stamp_arrives_does_not_take_another(cx: &mut TestAppContext) {
+    let (host, view, cx) = open_with_host(cx, "/w/a.txt", "abc\n", |_| {});
+    let path = Path::new("/w/a.txt");
+    host.hold_background();
+    return_to(&view, cx);
+    let taken = host.stamps(path);
+    return_to(&view, cx);
+    return_to(&view, cx);
+    assert_eq!(host.stamps(path), taken);
+    host.write_file("/w/a.txt", "from vim\n");
+    release_background(&host, cx);
+    assert_eq!(host.stamps(path), taken + 1);
+    assert_eq!(text(&view, cx), "from vim\n");
+}
+
 /// 戻ったときに取り始めた印が、保存のあとで届いても、保存した自分の書き込みをほかの書き換えと見誤らない
 /// （保存の前の印なので捨てる）: 読み直さず、次の保存も止めない
 #[gpui_kit::test]
