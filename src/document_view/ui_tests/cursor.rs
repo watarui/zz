@@ -645,6 +645,11 @@ fn undo_and_redo_land_like_neovim(cx: &mut TestAppContext) {
                 "{before:?} {typed}: {found}（Neovim は {expected}）"
             ));
         }
+        // この件のウインドウを閉じる。閉じずにためると、次の件で配色を当てるたびに、たまったウインドウのどれにも
+        // 知らせが届き、件数の 2 乗で遅くなる（`against_core` と同じ）
+        drop(view);
+        cx.update(|window, _| window.remove_window());
+        cx.run_until_parked();
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }

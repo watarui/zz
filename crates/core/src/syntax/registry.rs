@@ -1192,11 +1192,16 @@ scope = "keyword"
         );
     }
 
+    /// 性質テストが使う、組み込みの言語の一覧。1 例ごとに作ると、組み込みの定義を毎回読み直して 1 例に 20 ms ほど
+    /// かかるので、1 度だけ作る
+    static BUILTIN_LANGUAGES: std::sync::LazyLock<Languages> =
+        std::sync::LazyLock::new(Languages::builtin);
+
     proptest! {
         /// 拡張子の大文字小文字は問わない
         #[test]
         fn extension_is_case_insensitive(stem in "[a-z]{1,6}", extension in "[a-zA-Z0-9]{1,8}") {
-            let languages = Languages::builtin();
+            let languages = &*BUILTIN_LANGUAGES;
             prop_assert_eq!(
                 languages.detect_path(&format!("{stem}.{extension}")),
                 languages.detect_path(&format!("{stem}.{}", extension.to_uppercase()))
@@ -1209,7 +1214,7 @@ scope = "keyword"
             directory in "(/[a-z]{1,8}){0,3}",
             name in "[a-zA-Z0-9_-]{1,10}\\.[a-z]{1,5}",
         ) {
-            let languages = Languages::builtin();
+            let languages = &*BUILTIN_LANGUAGES;
             prop_assume!(!directory.ends_with("/config.d") && !directory.ends_with("_config.d"));
             prop_assert_eq!(
                 languages.detect_path(&format!("{directory}/{name}")),
