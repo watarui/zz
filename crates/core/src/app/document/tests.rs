@@ -4274,3 +4274,166 @@ fn whether_a_file_matches_a_sensitive_definition_follows_saves_and_reloads() {
     let mut restored = Document::restore(sensitive_file().snapshot(), "x");
     assert!(!choose_markdown(&mut restored));
 }
+
+// MARK: 裏のスレッドでの読み書き（読んでいる間・書いている間）
+
+/// 頼んで読んでいる間は、テキストを変える編集と保存を止め（読み込み中と知らせる）、エディタコンポーネントも
+/// 読み取り専用にする。読み終えた・読めなかったら元に戻る
+#[test]
+fn reading_blocks_edits_and_saves_until_it_ends() {
+    let read = stamp(1, 4);
+    let mut file = read_with(Some(read));
+    assert_eq!(file.file_work(), None);
+    assert_eq!(
+        file.handle(DocumentEvent::ReadStarted, &config()),
+        Vec::<DocumentEffect>::new()
+    );
+    assert_eq!(file.file_work(), Some(FileWork::Reading));
+    assert_eq!(file.judge_edit(), Verdict::Block);
+    assert!(file.editor_read_only());
+    assert_eq!(file.blocked_edit_notice(), DocumentNotice::FileLoading);
+    assert_eq!(
+        file.judge_save(SaveForce::Forced, Some(read)),
+        SaveVerdict::Reading
+    );
+    let _ = file.handle(reloaded_with(Some(stamp(2, 4))), &config());
+    assert_eq!(file.file_work(), None);
+    assert_eq!(file.judge_edit(), Verdict::Allow);
+    assert!(!file.editor_read_only());
+
+    let _ = file.handle(DocumentEvent::ReadStarted, &config());
+    let _ = file.handle(DocumentEvent::ReadFailed, &config());
+    assert_eq!(file.file_work(), None);
+    assert_eq!(
+        file.judge_save(SaveForce::Guarded, Some(stamp(2, 4))),
+        SaveVerdict::Write
+    );
+}
+
+/// もう 1 度頼むと、前に頼んだ読み込みの番号は古くなる。裏で尋ねていたディスクの印・読み直しの結果も古くなる
+#[test]
+fn asking_to_read_again_makes_the_earlier_reading_stale() {
+    let mut file = read_with(Some(stamp(1, 4)));
+    let ticket = file.disk_ticket();
+    let _ = file.handle(DocumentEvent::ReadStarted, &config());
+    assert!(!file.is_current(ticket));
+    let first = file.read_ticket();
+    assert!(first.is_some());
+    let _ = file.handle(DocumentEvent::ReadStarted, &config());
+    assert_ne!(file.read_ticket(), first);
+    let _ = file.handle(reloaded_with(Some(stamp(2, 4))), &config());
+    assert_eq!(file.read_ticket(), None);
+}
+
+/// 読んでいる間・書いている間にタブに戻っても、ほかで書き換えられたかを確かめない（何もしない）。終わったあとは
+/// ふつうどおり確かめる
+#[test]
+fn returning_while_reading_or_writing_does_nothing() {
+    let mut file = read_with(Some(stamp(1, 4)));
+    let elsewhere = Some(stamp(2, 9));
+    let _ = file.handle(DocumentEvent::ReadStarted, &config());
+    assert_eq!(
+        file.handle(returned(elsewhere), &config()),
+        Vec::<DocumentEffect>::new()
+    );
+    let _ = file.handle(DocumentEvent::ReadFailed, &config());
+    let _ = file.handle(DocumentEvent::WriteStarted, &config());
+    assert_eq!(
+        file.handle(returned(elsewhere), &config()),
+        Vec::<DocumentEffect>::new()
+    );
+    let _ = file.handle(DocumentEvent::WriteFailed, &config());
+    assert_eq!(file.file_work(), None);
+    assert_eq!(file.handle(returned(elsewhere), &config()).len(), 1);
+}
+
+/// 書いている間は保存済みにしない。保存の依頼は、書き終えてから受け直す（今は判定しない）。書き終えたら保存済み
+#[test]
+fn writing_becomes_saved_only_when_it_ends() {
+    let read = stamp(1, 4);
+    let mut file = read_with(Some(read));
+    let _ = file.handle(edited(1), &config());
+    let ticket = file.disk_ticket();
+    let _ = file.handle(DocumentEvent::WriteStarted, &config());
+    assert_eq!(file.file_work(), Some(FileWork::Writing));
+    assert!(!file.is_current(ticket));
+    assert_eq!(file.changes(), Changes::Unsaved);
+    assert_eq!(
+        file.judge_save(SaveForce::Guarded, Some(read)),
+        SaveVerdict::AfterWriting
+    );
+    // 書いている間も編集は通す
+    assert_eq!(file.judge_edit(), Verdict::Allow);
+    let _ = file.handle(saved_at(1, Some(stamp(2, 4))), &config());
+    assert_eq!(file.file_work(), None);
+    assert_eq!(file.changes(), Changes::Saved);
+}
+
+/// 書けなかったら、保存していない変更のまま。印も覚え直さない
+#[test]
+fn a_failed_write_stays_unsaved() {
+    let read = stamp(1, 4);
+    let mut file = read_with(Some(read));
+    let _ = file.handle(edited(1), &config());
+    let _ = file.handle(DocumentEvent::WriteStarted, &config());
+    let _ = file.handle(DocumentEvent::WriteFailed, &config());
+    assert_eq!(file.changes(), Changes::Unsaved);
+    assert_eq!(
+        file.judge_save(SaveForce::Guarded, Some(read)),
+        SaveVerdict::Write
+    );
+}
+
+/// 書いている間に編集したら、書き終えても今の版を保つ（保存していない変更が残る）。元に戻して書いた版に戻れば、
+/// 保存していない変更はない
+#[test]
+fn editing_while_writing_stays_unsaved() {
+    let mut file = read_with(Some(stamp(1, 4)));
+    let _ = file.handle(edited(1), &config());
+    let _ = file.handle(DocumentEvent::WriteStarted, &config());
+    let _ = file.handle(edited(2), &config());
+    let _ = file.handle(saved_at(1, Some(stamp(2, 4))), &config());
+    assert_eq!(file.changes(), Changes::Unsaved);
+    let _ = file.handle(edited(1), &config());
+    assert_eq!(file.changes(), Changes::Saved);
+}
+
+/// 保存したという知らせが、末尾に足した改行の変化の知らせより先に届いても、保存した版を今の版にする（書いている
+/// 間に利用者は編集していない）
+#[test]
+fn the_saved_revision_may_arrive_before_its_change() {
+    let mut file = read_with(Some(stamp(1, 4)));
+    let _ = file.handle(edited(1), &config());
+    let _ = file.handle(DocumentEvent::WriteStarted, &config());
+    let _ = file.handle(saved_at(2, Some(stamp(2, 5))), &config());
+    assert_eq!(file.changes(), Changes::Saved);
+    let _ = file.handle(edited(2), &config());
+    assert_eq!(file.changes(), Changes::Saved);
+}
+
+/// 書いている間に文字コードを変えたら、書き終えても今の文字コードを保ち、保存していない変更を残す
+#[test]
+fn changing_the_encoding_while_writing_stays_unsaved() {
+    let mut file = read_with(Some(stamp(1, 4)));
+    let _ = file.handle(DocumentEvent::WriteStarted, &config());
+    let _ = file.handle(
+        DocumentEvent::SetEncoding(TextEncoding::ShiftJis),
+        &config(),
+    );
+    let _ = file.handle(saved_at(0, Some(stamp(2, 4))), &config());
+    assert_eq!(file.encoding(), TextEncoding::ShiftJis);
+    assert_eq!(file.changes(), Changes::Unsaved);
+}
+
+/// 版 `revision(edits)` を保存して、書いたあとに `disk` の印を取った
+fn saved_at(edits: usize, disk: Option<DiskStamp>) -> DocumentEvent {
+    DocumentEvent::Saved {
+        path: PathBuf::from("/tmp/a.txt").into(),
+        revision: revision(edits),
+        encoding: TextEncoding::Utf8,
+        original_line_endings: None,
+        original_bytes: None,
+        detected: Language::default(),
+        disk,
+    }
+}

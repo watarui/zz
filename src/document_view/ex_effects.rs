@@ -68,7 +68,7 @@ impl DocumentView {
         }
         // 書けなかったことは、書く関数がステータスバーに知らせる。固定長のレコードの形に合わなければ、先に尋ねる
         let write = move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
-            let _saved = this.write_to(path, overwrite, window, cx);
+            this.write_to(path, overwrite, AfterSave::Stay, window, cx);
         };
         self.confirm_records_then(overwrite, write, window, cx);
     }
@@ -97,7 +97,7 @@ impl DocumentView {
         }
         // 書けなかったことは、書く関数がステータスバーに知らせる。固定長のレコードの形に合わなければ、先に尋ねる
         let write = move |this: &mut Self, _: &mut Window, cx: &mut Context<Self>| {
-            let _written = this.write_copy_to(&path, cx);
+            this.write_copy_to(path, cx);
         };
         self.confirm_records_then(overwrite, write, window, cx);
     }

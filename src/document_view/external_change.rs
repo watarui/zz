@@ -188,7 +188,7 @@ const COMPOSITION_POLL: Duration = Duration::from_millis(100);
 ///
 /// 見るのは印があるかだけで、フォーカスは見ない（[`DocumentView::is_composing`] と違う）。上流はフォーカスが
 /// 外れても印を消さず、印が残っていれば、置き換えはフォーカスによらず印の範囲に当たるため
-async fn composition_ended(
+pub(super) async fn composition_ended(
     this: &WeakEntity<DocumentView>,
     what: &str,
     cx: &mut AsyncWindowContext,

@@ -105,13 +105,29 @@ impl KnownDisk {
 pub struct DiskTicket {
     /// テキストの世代（編集・読み直しで進む）
     pub(super) generation: u64,
-    /// 保存した回数
+    /// 保存を始めた回数と、保存した回数の和（書いている間に届いた結果も古い）
     pub(super) saves: u64,
     /// 保存していない変更があるか（文字コード・改行コードを変えても、テキストの世代は進まない）
     pub(super) changes: super::Changes,
-    /// 読み直しを頼んだ回数（[`super::DocumentEffect::ReadAgain`]）
+    /// 読み直しを頼んだ回数（[`super::DocumentEffect::ReadAgain`] と、利用者が頼んだ読み込み
+    /// [`super::DocumentEvent::ReadStarted`]）
     pub(super) reads: u64,
 }
+
+/// 裏のスレッドでしている、このタブのファイルの読み書き（[`super::Document::file_work`]）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FileWork {
+    /// 利用者が頼んで読んでいる（`:e!`・読み直す・文字コードを指定して開き直す）。読み終えるまで、テキストを変える
+    /// 編集と保存を止める
+    Reading,
+    /// 保存のために書いている。書き終えたら保存済みにする
+    Writing,
+}
+
+/// 利用者が頼んだ読み込み（[`super::DocumentEvent::ReadStarted`]）の番号。読んだものが届いたときに今の番号と違えば
+/// （[`super::Document::read_ticket`]）、あとでもう 1 度頼んだので、届いたものは古い
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ReadTicket(pub(super) u64);
 
 /// 自分のファイルへの保存で、何を押し切るか
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -164,6 +180,11 @@ pub enum SaveVerdict {
     ReadOnly,
     /// 読んだあとにほかで書き換えられたので書かない
     ChangedElsewhere,
+    /// 利用者が頼んだ読み込みの途中なので書かない（読み終えてから保存し直す。[`FileWork::Reading`]）
+    Reading,
+    /// 書いている途中なので、書き終えてから保存の段取りをはじめからする（Shell が依頼を預かる。書き終えるまで、
+    /// ディスクの印は自分の書き込みで変わっていくので、今は判定しない。[`FileWork::Writing`]）
+    AfterWriting,
 }
 
 impl SaveVerdict {

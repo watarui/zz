@@ -130,6 +130,61 @@ pub fn save(path: &Path, bytes: &[u8]) -> Result<(), SaveError> {
     std::fs::write(path, bytes).map_err(SaveError::Io)
 }
 
+/// 裏のスレッドで書いている保存の数（[`Writing`]）と、0 になったことを知らせる合図
+static WRITES: (std::sync::Mutex<usize>, std::sync::Condvar) =
+    (std::sync::Mutex::new(0), std::sync::Condvar::new());
+
+/// 裏のスレッドで書いている保存 1 つ（作ったときに数え、捨てたときに数から引く。[`wait_for_writes`] が待つ）
+pub struct Writing(());
+
+impl Writing {
+    /// 書き始める（頼んだ時に作る。裏のスレッドが動き出す前に終了しても待つ）
+    pub fn start() -> Self {
+        *WRITES
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) += 1;
+        Self(())
+    }
+}
+
+impl Drop for Writing {
+    fn drop(&mut self) {
+        let mut count = WRITES
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        *count = count.saturating_sub(1);
+        if *count == 0 {
+            WRITES.1.notify_all();
+        }
+    }
+}
+
+/// 裏のスレッドで書いている保存が、すべて終わるまで待つ（終了するとき。書きかけのファイルを残さない）。
+/// 待った時間をログに書く（待たなかったら書かない）
+pub fn wait_for_writes() {
+    let started = std::time::Instant::now();
+    let mut count = WRITES
+        .0
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if *count == 0 {
+        return;
+    }
+    let writes = *count;
+    while *count > 0 {
+        count = WRITES
+            .1
+            .wait(count)
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+    }
+    log::info!(
+        "file.writes_awaited count={writes} ms={}",
+        started.elapsed().as_millis()
+    );
+}
+
 /// 書き出しごとに違う一時ファイルの名前を作るための通し番号
 static TEMPORARY_SERIAL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
@@ -168,6 +223,24 @@ pub fn write_replacing_with(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 終了するときは、裏のスレッドで書いている保存が終わるまで待つ（書き終える前に戻らない）
+    #[test]
+    fn waiting_for_writes_returns_after_the_writes_end() {
+        let writing = Writing::start();
+        let ended = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let thread = {
+            let ended = ended.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(50));
+                ended.store(true, std::sync::atomic::Ordering::SeqCst);
+                drop(writing);
+            })
+        };
+        wait_for_writes();
+        assert!(ended.load(std::sync::atomic::Ordering::SeqCst));
+        thread.join().unwrap();
+    }
 
     /// 2 つのスレッドが同じファイルへ書き出しを繰り返しても、どの書き出しも成功し、最後は片方の中身がそろって残る
     #[test]

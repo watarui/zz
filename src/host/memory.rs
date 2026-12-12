@@ -124,6 +124,11 @@ pub struct MemoryHost {
     /// git の情報を待たせているなら、渡すのを待っている結果（頼まれた順。[`MemoryHost::hold_git_status`]）。
     /// `None` ならすぐ渡す
     held_git_status: Mutex<Option<Vec<Delivery>>>,
+    /// 裏で書く保存を待たせているなら、まだ書いていない保存（頼まれた順。[`MemoryHost::hold_writes`]）。`None` なら
+    /// すぐ書く
+    held_writes: Mutex<Option<Vec<HeldWrite>>>,
+    /// 裏で書いている保存が終わるのを待った回数（[`Host::wait_for_writes`]）
+    writes_awaited: AtomicUsize,
     /// 最後のコミット（`HEAD`）に入っている中身（開いたパスごと）。置いていないファイルは `HEAD` にない
     git_head: Mutex<HashMap<PathBuf, Vec<u8>>>,
     /// ホームフォルダ（既定は決まっていない）
@@ -146,6 +151,16 @@ pub struct MemoryHost {
 
 /// 待たせている裏の結果を、待っている側に渡す仕事（[`MemoryHost::release_background`]）
 type Delivery = Box<dyn FnOnce() + Send>;
+
+/// 裏で書く保存の結果（書けたら、書いたあとのディスクの印）
+type WriteResult = Result<Option<DiskStamp>, SaveError>;
+
+/// 待たせている保存（[`MemoryHost::hold_writes`]）: 書く先と中身と、結果を待っている側
+struct HeldWrite {
+    path: PathBuf,
+    bytes: Arc<[u8]>,
+    sender: smol::channel::Sender<WriteResult>,
+}
 
 /// 書き出された入力の記録（[`MemoryHost::recordings`]）
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -598,6 +613,43 @@ impl MemoryHost {
         deliver_held(&self.held_git_status)
     }
 
+    /// 裏で書く保存（[`Host::save_file_in_background`]）を、[`Self::release_writes`] まで書かずに待たせる（書いている
+    /// 間の操作を確かめる）。書くのは渡すとき
+    pub fn hold_writes(&self) {
+        lock(&self.held_writes).get_or_insert_with(Vec::new);
+    }
+
+    /// 待たせていた保存を、頼まれた順に書いて結果を渡す（そのあとに頼まれたものも、また待たせる）。書いた数を返す
+    pub fn release_writes(&self) -> usize {
+        let pending = lock(&self.held_writes)
+            .as_mut()
+            .map_or_else(Vec::new, std::mem::take);
+        let count = pending.len();
+        for write in pending {
+            let result = self.write_now(&write.path, &write.bytes);
+            // 待っている側がもういなければ（タブを閉じた）捨てる（書くことは書く）
+            let _ = write.sender.try_send(result);
+        }
+        count
+    }
+
+    /// 書いている保存が終わるのを待った回数（[`Host::wait_for_writes`]）
+    pub fn writes_awaited(&self) -> usize {
+        self.writes_awaited.load(Ordering::Relaxed)
+    }
+
+    /// 保存を書き、書けたら書いたあとの印を取る（書けないファイル: [`Self::with_unwritable`]。シンボリックリンクは、
+    /// リンク先に書く）
+    fn write_now(&self, path: &Path, bytes: &[u8]) -> WriteResult {
+        if lock(&self.unwritable).contains(path) {
+            return Err(SaveError::Io(std::io::Error::from(
+                std::io::ErrorKind::PermissionDenied,
+            )));
+        }
+        self.write_bytes(&self.resolve(path), bytes.to_vec());
+        Ok(self.disk_stamp(path))
+    }
+
     /// 裏で読んだ結果 `value` を待つ Future（待たせていれば、[`Self::release_background`] で渡すまで届かない）
     fn in_background<T: Send + 'static>(&self, value: T) -> HostFuture<T> {
         deliver_later(&self.held, value)
@@ -699,17 +751,6 @@ impl Host for MemoryHost {
         zz_core::encoding::decode_as(&bytes, encoding).map_err(|_| LoadError::NotEncoding(encoding))
     }
 
-    fn save_file(&self, path: &Path, bytes: &[u8]) -> Result<(), SaveError> {
-        if lock(&self.unwritable).contains(path) {
-            return Err(SaveError::Io(std::io::Error::from(
-                std::io::ErrorKind::PermissionDenied,
-            )));
-        }
-        // シンボリックリンクは、リンク先に書く
-        self.write_bytes(&self.resolve(path), bytes.to_vec());
-        Ok(())
-    }
-
     /// 更新時刻は、書いたときの時計の秒
     fn disk_stamp(&self, path: &Path) -> Option<DiskStamp> {
         let resolved = self.resolve(path);
@@ -738,6 +779,48 @@ impl Host for MemoryHost {
         encoding: TextEncoding,
     ) -> HostFuture<Result<DecodedFile, LoadError>> {
         self.in_background(self.load_file_as(path, encoding))
+    }
+
+    /// 頼まれたときに印を取って読む（数える）。待たせていれば、渡すまで届かない
+    fn read_file_in_background(
+        &self,
+        path: &Path,
+        encoding: Option<TextEncoding>,
+    ) -> HostFuture<(Option<DiskStamp>, Result<DecodedFile, LoadError>)> {
+        let disk = self.disk_stamp(path);
+        let loaded = match encoding {
+            Some(encoding) => self.load_file_as(path, encoding),
+            None => self.load_file(path).map(|(_, document)| document),
+        };
+        self.in_background((disk, loaded))
+    }
+
+    /// 待たせていなければ、頼まれたときに書く。待たせていれば、[`MemoryHost::release_writes`] で書くまで届かない
+    fn save_file_in_background(&self, path: &Path, bytes: Arc<[u8]>) -> HostFuture<WriteResult> {
+        let mut held = lock(&self.held_writes);
+        let Some(pending) = held.as_mut() else {
+            drop(held);
+            return Box::pin(std::future::ready(self.write_now(path, &bytes)));
+        };
+        let (sender, receiver) = smol::channel::bounded(1);
+        pending.push(HeldWrite {
+            path: path.to_path_buf(),
+            bytes,
+            sender,
+        });
+        Box::pin(async move {
+            match receiver.recv().await {
+                Ok(result) => result,
+                // 書かないまま捨てた（テストが終わった）: 届かない
+                Err(_) => std::future::pending().await,
+            }
+        })
+    }
+
+    /// 本物は書き終えるまで待つので、待たせていた保存をここで書く
+    fn wait_for_writes(&self) {
+        self.writes_awaited.fetch_add(1, Ordering::Relaxed);
+        self.release_writes();
     }
 
     fn file_mode(&self, path: &Path) -> std::io::Result<FileMode> {

@@ -27,7 +27,7 @@ use unicode_segmentation::UnicodeSegmentation;
 mod disk;
 mod weight;
 
-pub use disk::{DiskStamp, DiskTicket, KnownDisk, SaveForce, SaveVerdict};
+pub use disk::{DiskStamp, DiskTicket, FileWork, KnownDisk, ReadTicket, SaveForce, SaveVerdict};
 pub use weight::{HugeLine, LARGE_TEXT_BYTES, LineLength, TextSize, TextWeight};
 
 /// 重いので切ったもの（[`DocumentNotice::LargeText`]。[`Document::opening_notice`] は、どれかが `true` のときだけ
@@ -347,6 +347,18 @@ pub enum DocumentEvent {
     /// git の状態を待つ上限を過ぎた（[`DocumentEffect::WaitForGit`] の `wait` だけ待って、Shell が渡す）。まだ
     /// 届いていなければ編集を通す（あとで届いて管理されていれば、それでも読み取り専用にする）
     GitWaitOver,
+    /// 利用者が頼んで、このタブのファイルを裏で読み始めた（`:e!`・読み直す・文字コードを指定して開き直す）。読み終える
+    /// （[`Self::Loaded`]・[`Self::ReadFailed`]）まで、テキストを変える編集と保存を止め、タブに戻ったときの確かめも
+    /// しない。前に頼んだ読み込み（[`Document::read_ticket`]）と、裏で尋ねているディスクの印・読み直しの結果は古くなる
+    ReadStarted,
+    /// 頼んで読み始めたファイルを読めなかった（知らせるのは Shell）
+    ReadFailed,
+    /// このタブの保存で、裏で書き始めた（名前を付けて保存も）。書き終える（[`Self::Saved`]・[`Self::WriteFailed`]）まで
+    /// 保存済みにせず、タブに戻ったときの確かめもしない（自分の書き込みで印が変わっていく）。保存の依頼は、書き終えて
+    /// から受け直す（[`SaveVerdict::AfterWriting`]）。裏で尋ねているディスクの印・読み直しの結果は古くなる
+    WriteStarted,
+    /// 書けなかった（知らせるのは Shell）
+    WriteFailed,
 }
 
 /// 設定の `files.read_only_tracked` が ON のとき、開いたファイルの git の状態が届くまで、テキストを変える編集を
@@ -490,6 +502,11 @@ pub enum DocumentNotice {
     LongLine(KeyStyle),
     /// 項目の伏せ字を切り替えようとしたが、このタブの言語の定義に伏せる項目がない
     NoMaskedFields,
+    /// 利用者が頼んだ読み込みの途中に、編集・保存しようとした（読み終えるまで止める）
+    FileLoading,
+    /// 書いている途中に、名前を付けて保存しようとした（書き終えるまで止める。このタブのファイルへの保存は、書き終えて
+    /// から受け直す）
+    FileSaving,
 }
 
 impl DocumentNotice {
@@ -503,6 +520,8 @@ impl DocumentNotice {
             | Self::SaveBlocked
             | Self::FileExists
             | Self::SensitiveLanguageKept
+            | Self::FileLoading
+            | Self::FileSaving
             | Self::ChangedOnDisk(_) => true,
             Self::ReadOnly
             | Self::Editable
@@ -551,6 +570,8 @@ impl DocumentNotice {
                 "Long lines: soft wrap is off. To wrap: \"Toggle Soft Wrap\" in the command palette",
             ),
             Self::NoMaskedFields => Message::new("No masked fields in this file"),
+            Self::FileLoading => Message::new("The file is still loading"),
+            Self::FileSaving => Message::new("The file is still being saved"),
         }
     }
 }
@@ -739,6 +760,25 @@ pub struct Document {
     emptied_newline: EmptiedNewline,
     /// 項目の伏せ字（タブごと。言語を選び直しても変えない。セッションには書かない）
     field_masking: FieldMasking,
+    /// 裏のスレッドでしている、このタブのファイルの読み書き
+    busy: Busy,
+}
+
+/// 裏のスレッドでしている、このタブのファイルの読み書き（[`Document::busy`]。外から見える形は [`FileWork`]）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Busy {
+    Idle,
+    /// 利用者が頼んで読んでいる。`read` は頼んだ読み込みの番号（[`ReadTicket`]）
+    Reading {
+        read: u64,
+    },
+    /// 保存のために書いている。書き始めたときのテキストの世代と、文字コード・改行コードの既定（書いている間に
+    /// 編集した・変えたなら、書き終えても今の版・今の文字コードを保ち、保存していない変更を残す）
+    Writing {
+        generation: u64,
+        encoding: TextEncoding,
+        line_endings: DefaultLineEndings,
+    },
 }
 
 /// タブに戻ったときに、ほかの書き換えにどう応じたか（[`Document::noticed`]）
@@ -831,6 +871,7 @@ impl Document {
             noticed: None,
             emptied_newline: EmptiedNewline::default(),
             field_masking: FieldMasking::default(),
+            busy: Busy::Idle,
         }
     }
 
@@ -1172,6 +1213,26 @@ impl Document {
         self.disk_ticket() == ticket
     }
 
+    /// 裏のスレッドでしている、このタブのファイルの読み書き（していなければ `None`。ステータスバーに出す）
+    #[must_use]
+    pub const fn file_work(&self) -> Option<FileWork> {
+        match self.busy {
+            Busy::Idle => None,
+            Busy::Reading { .. } => Some(FileWork::Reading),
+            Busy::Writing { .. } => Some(FileWork::Writing),
+        }
+    }
+
+    /// 利用者が頼んで読んでいる読み込みの番号（読んでいなければ `None`）。頼んだときに受け取ったものと違えば、
+    /// 読んだものは古いので捨てる（あとでもう 1 度頼んだ）
+    #[must_use]
+    pub const fn read_ticket(&self) -> Option<ReadTicket> {
+        match self.busy {
+            Busy::Reading { read } => Some(ReadTicket(read)),
+            Busy::Idle | Busy::Writing { .. } => None,
+        }
+    }
+
     /// CSV / TSV の見出しにする行（0 始まり。ふつうは 1 行目）。`None` は見出しなし
     #[must_use]
     pub fn header_row(&self) -> Option<usize> {
@@ -1465,6 +1526,7 @@ impl Document {
             } => {
                 self.detected_sensitive |= language.is_sensitive();
                 let language = self.language_after_reading(language, &detected_before);
+                let _ = self.read_ended();
                 self.loaded(path.into_inner(), document, language, disk, reading, config)
             }
             DocumentEvent::Returned { disk, can_redo } => self.returned(disk, can_redo, config),
@@ -1533,7 +1595,45 @@ impl Document {
                 }
                 Vec::new()
             }
+            DocumentEvent::ReadStarted => self.read_started(),
+            DocumentEvent::ReadFailed => self.read_ended(),
+            DocumentEvent::WriteStarted => self.write_started(),
+            DocumentEvent::WriteFailed => self.write_failed(),
         }
+    }
+
+    /// 利用者が頼んで読み始めた: 前に頼んだ読み込みと、裏で尋ねている印・読み直しを古くする
+    fn read_started(&mut self) -> Vec<DocumentEffect> {
+        self.reads += 1;
+        self.busy = Busy::Reading { read: self.reads };
+        Vec::new()
+    }
+
+    /// 保存で書き始めた: 書き始めたときの世代と文字コード・改行コードを覚え、裏で尋ねている印・読み直しを古くする
+    fn write_started(&mut self) -> Vec<DocumentEffect> {
+        self.saves += 1;
+        self.busy = Busy::Writing {
+            generation: self.generation,
+            encoding: self.encoding,
+            line_endings: self.line_endings,
+        };
+        Vec::new()
+    }
+
+    /// 書けなかった: 保存していない変更のまま、書いていない状態に戻る
+    fn write_failed(&mut self) -> Vec<DocumentEffect> {
+        if matches!(self.busy, Busy::Writing { .. }) {
+            self.busy = Busy::Idle;
+        }
+        Vec::new()
+    }
+
+    /// 頼んだ読み込みが終わった（読めた・読めなかった）。書いている途中なら、書き終えるまでそのまま
+    fn read_ended(&mut self) -> Vec<DocumentEffect> {
+        if matches!(self.busy, Busy::Reading { .. }) {
+            self.busy = Busy::Idle;
+        }
+        Vec::new()
     }
 
     /// git の状態を読み始めた: ファイルを開いてから初めてなら、設定が ON のときは届くまで編集を止め、上限を待つよう
@@ -1585,12 +1685,30 @@ impl Document {
         use DocumentEffect::{Highlight, Persist};
         let was_untitled = self.location == Location::Untitled;
         self.location = Location::File(path);
-        self.encoding = encoding;
+        // 書いている間に編集した・文字コードや改行コードを変えたなら、今の版・今の文字コードを保つ（保存していない
+        // 変更が残る）
+        let (edited, format_kept) = match std::mem::replace(&mut self.busy, Busy::Idle) {
+            Busy::Writing {
+                generation,
+                encoding: before,
+                line_endings,
+            } => (
+                generation != self.generation,
+                before == self.encoding && line_endings == self.line_endings,
+            ),
+            Busy::Idle | Busy::Reading { .. } => (false, true),
+        };
+        if format_kept {
+            self.encoding = encoding;
+            self.format_changed = false;
+        }
         (self.original_line_endings, self.original_bytes) = written;
-        // 保存したテキストの版が今の版（変化の知らせより先に届くことがある）
-        self.revision = revision;
+        // 保存したテキストの版が今の版（変化の知らせより先に届くことがある）。書いている間に編集していれば、今の版は
+        // その編集のもの
+        if !edited {
+            self.revision = revision;
+        }
         self.saved = Some(revision);
-        self.format_changed = false;
         self.saves += 1;
         // 次の保存は、いま書いたものと比べる
         self.disk = KnownDisk::from(disk);
@@ -1716,6 +1834,11 @@ impl Document {
         can_redo: bool,
         config: &AppConfig,
     ) -> Vec<DocumentEffect> {
+        // 読み書きの途中なら確かめない（書いている間は自分の書き込みで印が変わっていく。読んでいる間は、読み終えたら
+        // 印を覚え直す）
+        if self.busy != Busy::Idle {
+            return Vec::new();
+        }
         let Some(now) = now.filter(|&now| self.changed_elsewhere(Some(now))) else {
             return Vec::new();
         };
@@ -1903,6 +2026,8 @@ impl Document {
     fn edit_lock(&self) -> Option<DocumentNotice> {
         if self.previews() {
             Some(DocumentNotice::PreviewBlocksEdit)
+        } else if matches!(self.busy, Busy::Reading { .. }) {
+            Some(DocumentNotice::FileLoading)
         } else if self.access == Access::ReadOnly {
             Some(DocumentNotice::EditBlocked)
         } else {
@@ -1910,18 +2035,21 @@ impl Document {
         }
     }
 
-    /// 編集を止めることがあるか（プレビューで見せている間・読み取り専用のタブ・git の状態を待っている間）。Shell は、
-    /// Vim の操作を止めたときに戻せるよう、そのときだけ操作の前の Vim を取っておく
+    /// 編集を止めることがあるか（プレビューで見せている間・頼んだ読み込みの途中・読み取り専用のタブ・git の状態を
+    /// 待っている間）。Shell は、Vim の操作を止めたときに戻せるよう、そのときだけ操作の前の Vim を取っておく
     #[must_use]
     pub fn guards_edits(&self) -> bool {
         self.edit_lock().is_some()
     }
 
     /// エディタコンポーネントを読み取り専用にするか（利用者がエディタコンポーネントで直にする編集を捨てさせる。
-    /// 読み取り専用のタブと、git の状態を待っている間。プレビューの間はエディタコンポーネントを出さない）
+    /// 読み取り専用のタブと、git の状態を待っている間と、頼んだ読み込みの途中。プレビューの間はエディタコンポーネントを
+    /// 出さない）
     #[must_use]
     pub fn editor_read_only(&self) -> bool {
-        self.access == Access::ReadOnly || self.tracked_check == TrackedCheck::Holding
+        self.access == Access::ReadOnly
+            || self.tracked_check == TrackedCheck::Holding
+            || matches!(self.busy, Busy::Reading { .. })
     }
 
     /// 止めた編集の知らせ（[`Self::judge_vim`]・[`Self::judge_edit`] が止めたとき）
@@ -1989,6 +2117,11 @@ impl Document {
     /// 保存の前に Shell が取ったディスクの今の印（ファイルがなければ `None`。消えていれば書いて作り直す）
     #[must_use]
     pub fn judge_save(&self, force: SaveForce, now: Option<DiskStamp>) -> SaveVerdict {
+        match self.busy {
+            Busy::Reading { .. } => return SaveVerdict::Reading,
+            Busy::Writing { .. } => return SaveVerdict::AfterWriting,
+            Busy::Idle => {}
+        }
         if self.judge_write(WriteTarget::OwnFile, force.overwrite()) == Verdict::Block {
             return SaveVerdict::ReadOnly;
         }

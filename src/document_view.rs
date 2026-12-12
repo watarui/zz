@@ -266,6 +266,8 @@ pub struct DocumentView {
     file_mode: Option<zz_core::encoding::FileMode>,
     /// 開いているファイルの git の情報
     git: GitStatus,
+    /// 書いている間に頼まれた保存（書き終えてから、保存の段取りをはじめからする）
+    queued_save: Option<saving::QueuedSave>,
 
     /// 検索・置換バー
     find: FindBarView,
@@ -443,6 +445,7 @@ impl DocumentView {
             status_bar_owner: StatusBarOwner::Own,
             file_mode: None,
             git: GitStatus::default(),
+            queued_save: None,
             find,
             layout_watch: editor::LayoutWatch::default(),
             body: Body::Text,

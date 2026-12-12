@@ -225,9 +225,9 @@ pub enum Open {
         /// 読む前に取ったディスクの印か、ファイルがなかった（新しいファイル。`loaded` は空の中身）こと
         disk: KnownDisk,
     },
-    /// 保存しておいたタブ
+    /// 保存しておいたタブ（付帯情報は大きいので箱に入れる。ほかの形の大きさをそろえる）
     Restored {
-        document: Document,
+        document: Box<Document>,
         text: Arc<str>,
         cursor: usize,
     },
@@ -363,6 +363,8 @@ impl Workspace {
             // セッションと使用回数を書き出し、聞いている途中の初期設定で決めた分を書き、機微なタブから写した
             // クリップボードを消す
             cx.on_release(|this, cx| {
+                // 裏で書いている保存を、書き終えるまで待つ（最後のウインドウなら、このあとすぐ終了する）
+                this.host.wait_for_writes();
                 this.close_all_waits();
                 this.stop_recording_on_exit(cx);
                 this.persist_now(cx);
@@ -371,6 +373,7 @@ impl Workspace {
                 this.clipboard_quitting(cx);
             }),
             cx.on_app_quit(|this, cx| {
+                this.host.wait_for_writes();
                 this.close_all_waits();
                 this.stop_recording_on_exit(cx);
                 this.persist_now(cx);
@@ -829,7 +832,7 @@ impl Workspace {
                 document,
                 text,
                 cursor,
-            } => DocumentView::restored(config, host, document, text, cursor, window, cx),
+            } => DocumentView::restored(config, host, *document, text, cursor, window, cx),
         });
         view.update(cx, |view, _| view.use_ex_palette());
         let subscriptions = vec![
@@ -1177,6 +1180,7 @@ impl Workspace {
         let mut writes = Vec::new();
         let mut skipped = Vec::new();
         let mut changed = Vec::new();
+        let mut loading = Vec::new();
         for (tab, slot) in self.slots_in_order() {
             if !slot.has_unsaved_changes(cx) {
                 continue;
@@ -1199,7 +1203,14 @@ impl Workspace {
                     skip("changed_elsewhere");
                     changed.push(slot.title(cx));
                 }
-                SaveVerdict::Write | SaveVerdict::WriteOverOtherChanges => writes.push(tab.id),
+                SaveVerdict::Reading => {
+                    skip("loading");
+                    loading.push(slot.title(cx));
+                }
+                // 書いている途中のタブは、書き終えてから保存し直す（タブの画面が預かる）
+                SaveVerdict::Write
+                | SaveVerdict::WriteOverOtherChanges
+                | SaveVerdict::AfterWriting => writes.push(tab.id),
             }
         }
         for &id in &writes {
@@ -1230,6 +1241,12 @@ impl Workspace {
             problems.push(message!(
                 "Files changed elsewhere were not saved (:wa! to overwrite): {}",
                 changed.join(", ")
+            ));
+        }
+        if !loading.is_empty() {
+            problems.push(message!(
+                "Tabs still loading were not saved: {}",
+                loading.join(", ")
             ));
         }
         if !unmatched.is_empty() {

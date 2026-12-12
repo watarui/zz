@@ -12,9 +12,9 @@ use gpui_kit::component::{
 };
 use gpui_kit::{AnyElement, App, Context, IntoElement as _, Styled as _, WeakEntity, Window, px};
 use zz_core::app::document::{
-    Access, Changes, DocumentEvent, LanguageChoice, LineEndingStatus, Reading,
+    Access, Changes, DiskStamp, DocumentEvent, LanguageChoice, LineEndingStatus, Reading,
 };
-use zz_core::encoding::{FileMode, KeptCounts, LineEnding, TextEncoding};
+use zz_core::encoding::{DecodedFile, FileMode, KeptCounts, LineEnding, TextEncoding};
 use zz_core::i18n::{Message, UiLanguage};
 use zz_core::message;
 use zz_core::prompt::Choices;
@@ -22,6 +22,7 @@ use zz_core::vim::{Toggle, VimOption};
 
 use super::DocumentView;
 use super::notices::Shown;
+use crate::file::LoadError;
 use crate::i18n::{t, tf};
 use crate::prompt;
 
@@ -114,6 +115,8 @@ impl DocumentView {
         .detach();
     }
 
+    /// `encoding` で裏で読み直す（`:e!`・パレットの「ファイルを読み直す」・文字コードを指定して開き直す）。読み終える
+    /// までは編集と保存を止め、読んだら置き換える。読んでいる間にもう 1 度頼んだら、前の読み込みは捨てる
     pub(super) fn reopen(
         &mut self,
         encoding: TextEncoding,
@@ -123,26 +126,63 @@ impl DocumentView {
         let Some(path) = self.document.path().map(std::path::Path::to_path_buf) else {
             return;
         };
+        // 読み終えるまで、テキストを変える編集と保存を止める（ステータスバーに読み込み中と出す）
+        self.send_document(DocumentEvent::ReadStarted, window, cx);
+        let Some(ticket) = self.document.read_ticket() else {
+            return;
+        };
         // ディスクの印は読む前に取る（次の保存は、読み直したものと比べる）
-        let disk = self.host.disk_stamp(&path);
-        // 読んだあとにほかで書き換えられていたか（ログに書く）。いま取った印と比べる（取り直すと、
-        // 間に書き換えられたとき、読み直しの印とログの値が食い違う）
-        let changed = self.document.changed_elsewhere(disk);
-        match self.host.load_file_as(&path, encoding) {
+        let reading = self.host.read_file_in_background(&path, Some(encoding));
+        cx.notify();
+        cx.spawn_in(window, async move |this, cx| {
+            let (disk, loaded) = reading.await;
+            // タブを閉じていれば何もしない
+            if !super::external_change::composition_ended(&this, "reopen", cx).await {
+                return;
+            }
+            let _ = this.update_in(cx, |this, window, cx| {
+                // あとでもう 1 度頼んだなら、そちらを待つ
+                if this.document.read_ticket() != Some(ticket) {
+                    log::debug!("file.read_dropped reason=superseded");
+                    return;
+                }
+                this.apply_reopen(path, disk, loaded, window, cx);
+            });
+        })
+        .detach();
+    }
+
+    /// 裏で読んだもので開き直す（読めなければ知らせる）。`disk` は読む前に取った印
+    fn apply_reopen(
+        &mut self,
+        path: std::path::PathBuf,
+        disk: Option<DiskStamp>,
+        loaded: Result<DecodedFile, LoadError>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match loaded {
             Ok(document) => {
+                // 読んだあとにほかで書き換えられていたか（ログに書く）。読む前に取った印と比べる（取り直すと、
+                // 間に書き換えられたとき、読み直しの印とログの値が食い違う）
+                let changed = self.document.changed_elsewhere(disk);
                 // 知らせとログは読んだ結果の文字コードで（UTF-8 の BOM のあり・なしは、指定よりファイルに従う）
                 let read_as = document.encoding.display_name();
                 log::debug!(
                     "external_change.reloaded_as encoding={} changed_elsewhere={changed}",
                     crate::logger::value(read_as)
                 );
+                // カーソルは、読み終えたときのもの（読んでいる間に動かしたなら、動かした所）を保つ
                 let reading = Reading::Asked {
                     cursor: self.kept_cursor(cx),
                 };
                 self.apply_reading(path, document, disk, reading, window, cx);
                 self.show_notice(Shown::info(&message!("Reopened with {}", read_as)));
             }
-            Err(error) => self.show_notice(Shown::error(&message!("Cannot reopen: {}", error))),
+            Err(error) => {
+                self.send_document(DocumentEvent::ReadFailed, window, cx);
+                self.show_notice(Shown::error(&message!("Cannot reopen: {}", error)));
+            }
         }
         cx.notify();
     }

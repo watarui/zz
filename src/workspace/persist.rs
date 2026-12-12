@@ -338,7 +338,7 @@ pub(super) fn open_from_session<E: Display>(
     document.set_original_line_endings(original);
     document.set_original_bytes(original_bytes);
     Ok(Open::Restored {
-        document,
+        document: Box::new(document),
         text,
         cursor: session_tab.cursor,
     })

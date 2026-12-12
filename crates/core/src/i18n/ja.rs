@@ -1352,6 +1352,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "印の一覧（m で付け、' で移る）",
     ),
     ("Lists", "一覧"),
+    ("Loading", "読み込み中"),
     ("Logging is not available", "ログを書けない環境です"),
     // 長い行のあるテキストを開いたとき（直すなら `DocumentNotice::message` と一緒に）
     (
@@ -1592,6 +1593,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     (
         "Not accepted (the digit drops the pending keys)",
         "受け付けない（数字で打ちかけを捨てる）",
+    ),
+    (
+        "Not closed: the text changed while saving",
+        "閉じませんでした: 保存している間に本文が変わりました",
     ),
     ("Not counted", "数えていないもの"),
     ("Not found", "見つかりません"),
@@ -2066,6 +2071,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Saved {} ({} characters written in the standard code)",
         "{} を保存しました（{} 字を標準の符号で書きました）",
     ),
+    ("Saving", "保存中"),
     (
         "Says nothing and keeps the tab as it is (saving creates the file again. `:x` and `ZZ` with no changes close the tab without creating it, and say so)",
         "何も言わず、タブはそのまま（保存すればファイルを作り直す。変更のない `:x` `ZZ` は、作り直さずにタブを閉じ、そのことを知らせる）",
@@ -2389,6 +2395,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Table: Unfreeze Columns", "表: 列の固定をやめる"),
     ("Table: Use This Row as Header", "表: この行を見出しにする"),
     (
+        "Tabs still loading were not saved: {}",
+        "読み込み中のタブは保存していません: {}",
+    ),
+    (
         "Tabs that do not match the record layout were not saved (:wa! to save anyway): {}",
         "レコードの形に合わないタブは保存していません（保存するには :wa!）: {}",
     ),
@@ -2497,6 +2507,8 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "文字コードが {} です（定義は {}）",
     ),
     ("The file has not been saved", "保存していないファイルです"),
+    ("The file is still being saved", "ファイルを保存しています"),
+    ("The file is still loading", "ファイルを読み込んでいます"),
     (
         "The find bar covers both: it shows every match, and replaces the current one or moves on to the next",
         "検索バーで足りる: 合う所をすべて見せ、今の 1 つを置き換えるか、次へ進むかを選べる",

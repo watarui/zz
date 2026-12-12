@@ -9,19 +9,35 @@
 //!
 //! 設定で、本文の末尾に改行を足して書く（[`Document::adds_final_newline`](zz_core::app::document::Document::adds_final_newline)）。
 //! 本文に足すのは書けたあと（止めた保存・書けなかった保存では本文を変えない）。
+//!
+//! 書くのは裏のスレッド（[`Host::save_file_in_background`](crate::host::Host::save_file_in_background)）。書くバイト列は
+//! 画面のスレッドで作り、書き終えたら保存済みにする（付帯情報の `WriteStarted` から `Saved` まで）。書いている間の
+//! 操作:
+//!
+//! - 編集は通す。書き終えても、その編集は保存していない変更のまま（末尾の改行は、書いている間に編集しなかったときだけ
+//!   本文に足す）。
+//! - このタブのファイルへの保存（保存・`:w`・`:wq`・`:x`・`:wa`）は 1 つだけ預かり、書き終えてから段取りをはじめから
+//!   する（判定はそのときのディスクの印で）。名前を付けて保存は、書き終えるまで止めて知らせる。
+//! - `:wq` で書いている間に編集していたら、書き終えても閉じずに知らせる（打った文字を失わない）。
+//! - タブに戻ったときのほかの書き換えの確かめはしない（自分の書き込みで印が変わっていく）。
+//! - タブを閉じても、書くことは書く（結果は知らせない）。終了するときは書き終えるまで待つ（Workspace）。
 
 use std::borrow::Cow;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Instant;
 
 use gpui_kit::{Context, Window};
 use zz_core::app::document::{
-    Changes, CloseCheck, DiskStamp, DocumentEvent, DocumentNotice, SaveForce, SaveVerdict, Verdict,
-    WriteTarget,
+    Changes, CloseCheck, DiskStamp, DocumentEvent, DocumentNotice, FileWork, SaveForce,
+    SaveVerdict, Verdict, WriteTarget,
 };
+use zz_core::encoding::{OriginalBytes, OriginalLineEndings};
 use zz_core::message;
+use zz_core::syntax::Language;
 use zz_core::text::history::EmptyLastLine;
+use zz_core::text::history::Revision;
 use zz_core::vim::{ModeKind, Overwrite};
 
 use super::editor::TextChange;
@@ -46,6 +62,50 @@ pub(super) enum AfterSave {
     Stay,
     Close,
 }
+
+/// 書いている間に頼まれた、このタブのファイルへの保存（書き終えてから、保存の段取りをはじめからする）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct QueuedSave {
+    after: AfterSave,
+    force: SaveForce,
+}
+
+impl QueuedSave {
+    /// 預かっている依頼に、あとの依頼を重ねる: 押し切り方はあとの依頼のもの、閉じるかは、どちらかが閉じるなら閉じる
+    fn merged(self, later: Self) -> Self {
+        let after = if self.after == AfterSave::Close {
+            AfterSave::Close
+        } else {
+            later.after
+        };
+        Self {
+            after,
+            force: later.force,
+        }
+    }
+}
+
+/// 書き始めたときに決めて、書き終えたときに使うもの（[`DocumentView::write_ended`]）
+struct Writing {
+    path: PathBuf,
+    /// 書いたテキストの版
+    revision: Revision,
+    /// 書き始めたときのテキストの世代（書いている間に編集したか）
+    generation: u64,
+    encoding: zz_core::encoding::TextEncoding,
+    /// 末尾に改行を足して書いた（本文にも足す）
+    final_newline: bool,
+    original_line_endings: Option<OriginalLineEndings>,
+    original_bytes: Option<OriginalBytes>,
+    /// 標準の符号に書き換えた字の数（知らせに添える）
+    standardized: usize,
+    /// 保存先のパスから判定した言語
+    detected: Language,
+    after: AfterSave,
+}
+
+/// `:wq` で、書いている間に本文が変わったので閉じなかった、の知らせ（英語。対訳表のキー）
+const NOT_CLOSED_TEXT_CHANGED: &str = zz_core::text!("Not closed: the text changed while saving");
 
 impl DocumentView {
     /// 今の文字コード・改行コードで保存する（保存のショートカット・メニュー・パレット）。
@@ -129,6 +189,11 @@ impl DocumentView {
             return;
         };
         let (verdict, now) = self.judge_save_now(force);
+        // 書いている間なら、書き終えてからはじめからする（閉じるかもそのとき決める）
+        if verdict == SaveVerdict::AfterWriting {
+            self.queue_save(QueuedSave { after, force });
+            return;
+        }
         // `:wq` で、読み取り専用・ほかで書き換えられていて書けないが、書くもの（保存していない変更）もないなら、
         // 書かずに閉じる（`:x` `ZZ` は変更がなければここへ来ずに閉じる。ディスクのほかの変更はそのまま残る）
         if after == AfterSave::Close
@@ -138,7 +203,7 @@ impl DocumentView {
             Self::after_save(after, cx);
             return;
         }
-        if self.refuse_save(verdict, &path, now) {
+        if self.refuse_save(verdict, &path, now, QueuedSave { after, force }) {
             return;
         }
         // 固定長のレコードの形を確かめて尋ねたなら、答えるまでの間にほかで書き換えられたかもしれないので、
@@ -159,25 +224,41 @@ impl DocumentView {
         cx: &mut Context<Self>,
     ) {
         let (verdict, now) = self.judge_save_now(force);
-        if self.refuse_save(verdict, &path, now) {
+        if self.refuse_save(verdict, &path, now, QueuedSave { after, force }) {
             return;
         }
-        if self.write_to(path, force.overwrite(), window, cx) {
-            if verdict == SaveVerdict::WriteOverOtherChanges {
-                log::debug!("external_change.overwritten");
-            }
-            Self::after_save(after, cx);
+        if verdict == SaveVerdict::WriteOverOtherChanges {
+            log::debug!("external_change.overwritten");
         }
+        self.write_to(path, force.overwrite(), after, window, cx);
     }
 
-    /// 読み取り専用・ほかで書き換えられていて書かないなら、知らせて真（`now` は判定に使ったディスクの今の印）
-    fn refuse_save(&mut self, verdict: SaveVerdict, path: &Path, now: Option<DiskStamp>) -> bool {
+    /// 読み取り専用・ほかで書き換えられた・読んでいる途中で書かないなら、知らせて真（`now` は判定に使ったディスクの
+    /// 今の印）。書いている途中なら、`queued` を預かって真（書き終えてから、はじめからする）
+    fn refuse_save(
+        &mut self,
+        verdict: SaveVerdict,
+        path: &Path,
+        now: Option<DiskStamp>,
+        queued: QueuedSave,
+    ) -> bool {
         match verdict {
             SaveVerdict::ReadOnly => self.show_notice(&DocumentNotice::SaveBlocked),
             SaveVerdict::ChangedElsewhere => self.show_changed_on_disk(path, now),
+            SaveVerdict::Reading => self.show_notice(&DocumentNotice::FileLoading),
+            SaveVerdict::AfterWriting => self.queue_save(queued),
             SaveVerdict::Write | SaveVerdict::WriteOverOtherChanges => return false,
         }
         true
+    }
+
+    /// 書いている間に頼まれた保存を預かる（預かっていれば重ねる。[`QueuedSave::merged`]）
+    fn queue_save(&mut self, queued: QueuedSave) {
+        log::debug!("file.save_queued");
+        self.queued_save = Some(match self.queued_save {
+            Some(earlier) => earlier.merged(queued),
+            None => queued,
+        });
     }
 
     /// このタブのファイルに保存するか（ディスクの今の印を 1 度だけ取って、付帯情報が決める。`:wa` も使う）
@@ -246,9 +327,7 @@ impl DocumentView {
                     return;
                 }
                 let write = move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
-                    if this.write_to(path, overwrite, window, cx) {
-                        Self::after_save(after, cx);
-                    }
+                    this.write_to(path, overwrite, after, window, cx);
                 };
                 this.confirm_records_then(overwrite, write, window, cx);
             });
@@ -276,18 +355,32 @@ impl DocumentView {
         }
     }
 
-    /// `path` に書く。書けたら true（書けなければステータスバーに知らせる。
-    /// 読み取り専用のタブのファイルへは、`Overwrite::Forced` でなければ書かない）
+    /// `path` に裏で書き始め、書けたら `after` をする（書けなければステータスバーに知らせる。
+    /// 読み取り専用のタブのファイルへは、`Overwrite::Forced` でなければ書かない）。書くバイト列はここで作り、
+    /// 保存済みにするのは書き終えてから（[`Self::write_ended`]）
     pub(super) fn write_to(
         &mut self,
         path: PathBuf,
         overwrite: Overwrite,
+        after: AfterSave,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> bool {
+    ) {
         if self.judge_write(&path, overwrite) == Verdict::Block {
             self.show_notice(&DocumentNotice::SaveBlocked);
-            return false;
+            return;
+        }
+        // 書いている・読んでいる途中は、名前を付けて保存も止める（このタブのファイルへの保存は、判定で預かる）
+        match self.document.file_work() {
+            Some(FileWork::Writing) => {
+                self.show_notice(&DocumentNotice::FileSaving);
+                return;
+            }
+            Some(FileWork::Reading) => {
+                self.show_notice(&DocumentNotice::FileLoading);
+                return;
+            }
+            None => {}
         }
         let encoding = self.document.encoding();
         // 保存の前と後の打鍵を 1 段にまとめない（保存した版を履歴に残し、元に戻して保存した時に戻れるように）
@@ -319,44 +412,102 @@ impl DocumentView {
         }
         // 書くバイト列を作り、そのバイト列から次の「もと」の記録を作る（書いたあとに符号化し直さない。
         // 記録は書けたときだけ使い、書けなければ捨てる）
-        let saved = match zz_core::encoding::encode_with(&written, encoding, &line_endings, &bytes)
-        {
-            Ok(encoded) => {
-                let record = self.document.after_save_bytes(&encoded, &written, &bytes);
-                self.make_parent_of_new_file(&path)
-                    .and_then(|()| self.host.save_file(&path, &encoded))
-                    .map(|()| record)
-            }
-            Err(error) => Err(crate::file::SaveError::Encode(error)),
+        let encoded =
+            match zz_core::encoding::encode_with(&written, encoding, &line_endings, &bytes) {
+                Ok(encoded) => encoded,
+                Err(error) => {
+                    let error = crate::file::SaveError::Encode(error);
+                    self.show_notice(Shown::error(&message!("Cannot save: {}", error)));
+                    return;
+                }
+            };
+        let original_bytes = self.document.after_save_bytes(&encoded, &written, &bytes);
+        let original_line_endings = self.document.after_save(&written, &line_endings);
+        if let Err(error) = self.make_parent_of_new_file(&path) {
+            self.show_notice(Shown::error(&message!("Cannot save: {}", error)));
+            return;
+        }
+        let encoded = match encoded {
+            Cow::Owned(encoded) => Some(encoded),
+            Cow::Borrowed(_) => None,
         };
-        match saved {
-            Ok(original_bytes) => {
-                // 本文を書いた中身にそろえる。保存した版は、足した改行まで入れた版
-                let revision = if final_newline {
+        // UTF-8・LF で末尾に足すものもなければ、全文の写しをそのまま渡す（写し直さない）
+        let payload: Arc<[u8]> = match (encoded, written) {
+            (Some(encoded), _) => Arc::from(encoded),
+            (None, Cow::Owned(written)) => Arc::from(written.into_bytes()),
+            (None, Cow::Borrowed(_)) => Arc::<[u8]>::from(text),
+        };
+        let writing = Writing {
+            revision,
+            generation: self.document.generation(),
+            encoding,
+            final_newline,
+            original_line_endings,
+            original_bytes,
+            standardized: bytes.standardized(),
+            detected,
+            after,
+            path,
+        };
+        self.send_document(DocumentEvent::WriteStarted, window, cx);
+        let written = self.host.save_file_in_background(&writing.path, payload);
+        cx.notify();
+        cx.spawn_in(window, async move |this, cx| {
+            let result = written.await;
+            // タブを閉じていれば何もしない（書くことは書いた）
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.write_ended(writing, result, window, cx);
+            });
+        })
+        .detach();
+    }
+
+    /// 裏で書き終えた: 書けたら保存済みにして `after` をし、書けなければ知らせる。書いている間に頼まれた保存があれば、
+    /// そのあとで段取りをはじめからする
+    fn write_ended(
+        &mut self,
+        writing: Writing,
+        result: Result<Option<DiskStamp>, crate::file::SaveError>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let edited = self.document.generation() != writing.generation;
+        match result {
+            Ok(disk) => {
+                // 本文を書いた中身にそろえる。保存した版は、足した改行まで入れた版（書いている間に編集していたら
+                // 足さない: 打っている所の後ろを変えない。その編集は保存していない変更のまま）
+                let revision = if writing.final_newline && !edited {
                     self.append_final_newline(window, cx);
                     // 足した改行が最後の行の終わりの印になる（数えていた終わりの空の行は、その前の行になった）
                     self.vim.machine.final_newline_added();
                     self.seal_history(cx)
                 } else {
-                    revision
+                    writing.revision
                 };
-                let original_line_endings = self.document.after_save(&written, &line_endings);
-                let standardized = bytes.standardized();
                 // 読んだときのバイト列のまま書いた行があれば、数だけを残す（字・符号・行の番号・名前は出さない）
-                if let Some(kept) = original_bytes.as_ref().map(|kept| kept.counts().lines) {
-                    log::debug!("file.kept_bytes lines={kept} standardized={standardized}");
+                if let Some(kept) = writing
+                    .original_bytes
+                    .as_ref()
+                    .map(|kept| kept.counts().lines)
+                {
+                    log::debug!(
+                        "file.kept_bytes lines={kept} standardized={}",
+                        writing.standardized
+                    );
                 }
-                self.show_notice(Shown::info(&saved_notice(&path, standardized)));
-                // 次の保存は、いま書いたものと比べる
-                let disk = self.host.disk_stamp(&path);
+                self.show_notice(Shown::info(&saved_notice(
+                    &writing.path,
+                    writing.standardized,
+                )));
+                // 次の保存は、いま書いたものと比べる（印は書いたあとに裏で取った）
                 self.send_document(
                     DocumentEvent::Saved {
-                        path: path.into(),
+                        path: writing.path.into(),
                         revision,
-                        encoding,
-                        original_line_endings,
-                        original_bytes,
-                        detected,
+                        encoding: writing.encoding,
+                        original_line_endings: writing.original_line_endings,
+                        original_bytes: writing.original_bytes,
+                        detected: writing.detected,
                         disk,
                     },
                     window,
@@ -364,20 +515,31 @@ impl DocumentView {
                 );
                 self.refresh_file_mode();
                 self.refresh_git(window, cx);
-                true
+                match writing.after {
+                    // 書いている間に打った文字があれば、閉じて失わない
+                    AfterSave::Close if edited => {
+                        log::debug!("file.close_dropped reason=text_changed");
+                        self.show_notice(Shown::error(&Message::new(NOT_CLOSED_TEXT_CHANGED)));
+                    }
+                    after => Self::after_save(after, cx),
+                }
             }
             Err(error) => {
+                self.send_document(DocumentEvent::WriteFailed, window, cx);
                 self.show_notice(Shown::error(&message!("Cannot save: {}", error)));
-                false
             }
+        }
+        cx.notify();
+        if let Some(queued) = self.queued_save.take() {
+            self.save_checked(queued.after, queued.force, window, cx);
         }
     }
 
-    /// テキストを `path`（このタブのファイルでない）に書く。書けたら true（書けなければステータスバーに知らせる）。
+    /// テキストを `path`（このタブのファイルでない）に裏で書く（書けなければステータスバーに知らせる）。
     ///
     /// 書くバイト列は保存と同じ（末尾に足す改行・改行コード・文字コード）。このタブのファイル・保存した版・
     /// 元に戻す履歴・本文は変えない（末尾の改行も、書いたものにだけ足す）。`:w ファイル`
-    pub(super) fn write_copy_to(&mut self, path: &Path, cx: &mut Context<Self>) -> bool {
+    pub(super) fn write_copy_to(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         let text = self.text(cx);
         let counts_trailing_line = self
             .active_vim()
@@ -393,30 +555,43 @@ impl DocumentView {
             };
         let line_endings = self.document.save_line_endings(&written);
         let bytes = self.document.save_bytes(&written);
-        let saved = zz_core::encoding::encode_with(
+        let encoded = match zz_core::encoding::encode_with(
             &written,
             self.document.encoding(),
             &line_endings,
             &bytes,
-        )
-        .map_err(crate::file::SaveError::Encode)
-        .and_then(|encoded| self.host.save_file(path, &encoded).map(|()| encoded.len()));
-        match saved {
-            Ok(written_bytes) => {
-                // 機微な定義に当たる名前へ書いたなら、知らせの全文をログに出さない（タブが機微かは、あとの見直しが
-                // 正しい値に戻す）
-                if crate::languages::detect_path_resolving(path).is_sensitive() {
-                    crate::logger::set_sensitive_open(true);
-                }
-                log::debug!("file.copy_written bytes={written_bytes}");
-                self.show_notice(Shown::info(&saved_notice(path, bytes.standardized())));
-                true
-            }
+        ) {
+            Ok(encoded) => Arc::<[u8]>::from(encoded.as_ref()),
             Err(error) => {
+                let error = crate::file::SaveError::Encode(error);
                 self.show_notice(Shown::error(&message!("Cannot save: {}", error)));
-                false
+                return;
             }
-        }
+        };
+        let standardized = bytes.standardized();
+        let written_bytes = encoded.len();
+        let writing = self.host.save_file_in_background(&path, encoded);
+        cx.spawn(async move |this, cx| {
+            let result = writing.await;
+            let _ = this.update(cx, |this, cx| {
+                match result {
+                    Ok(_) => {
+                        // 機微な定義に当たる名前へ書いたなら、知らせの全文をログに出さない（タブが機微かは、
+                        // あとの見直しが正しい値に戻す）
+                        if crate::languages::detect_path_resolving(&path).is_sensitive() {
+                            crate::logger::set_sensitive_open(true);
+                        }
+                        log::debug!("file.copy_written bytes={written_bytes}");
+                        this.show_notice(Shown::info(&saved_notice(&path, standardized)));
+                    }
+                    Err(error) => {
+                        this.show_notice(Shown::error(&message!("Cannot save: {}", error)));
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// 書けたあとで、本文の末尾にも改行を足す（ふつうの編集なので元に戻せる。Vim の Insert モードの途中なら、
@@ -702,6 +877,31 @@ fn records_save_detail(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 書いている間に預かった保存に、あとの依頼を重ねる: 閉じる依頼はどちらからでも残り、押し切り方はあとの依頼のもの
+    #[test]
+    fn queued_saves_keep_closing_and_take_the_later_force() {
+        let stay = |force| QueuedSave {
+            after: AfterSave::Stay,
+            force,
+        };
+        let close = |force| QueuedSave {
+            after: AfterSave::Close,
+            force,
+        };
+        assert_eq!(
+            close(SaveForce::Forced).merged(stay(SaveForce::Guarded)),
+            close(SaveForce::Guarded)
+        );
+        assert_eq!(
+            stay(SaveForce::Guarded).merged(close(SaveForce::Forced)),
+            close(SaveForce::Forced)
+        );
+        assert_eq!(
+            stay(SaveForce::Forced).merged(stay(SaveForce::OtherChanges)),
+            stay(SaveForce::OtherChanges)
+        );
+    }
 
     /// 標準の符号に書き換えた字があったときだけ、保存の知らせに数を添える（英語と日本語）
     #[test]

@@ -47,9 +47,6 @@ pub trait Host: Send + Sync {
     /// 文字コードを指定して読み直す（判別を間違えたとき）
     fn load_file_as(&self, path: &Path, encoding: TextEncoding) -> Result<DecodedFile, LoadError>;
 
-    /// 文字コード・改行コードを変えて保存する（シンボリックリンクはリンク先に書き、アクセス権は変えない）
-    fn save_file(&self, path: &Path, bytes: &[u8]) -> Result<(), SaveError>;
-
     /// ファイルのディスクの印（更新時刻と大きさと inode。シンボリックリンクはリンク先のもの）。ない・調べられなければ
     /// `None`。読む前と書いたあとに取り、保存の前の今の印と比べて、ほかで書き換えられたかを見る
     fn disk_stamp(&self, path: &Path) -> Option<DiskStamp>;
@@ -64,6 +61,27 @@ pub trait Host: Send + Sync {
         path: &Path,
         encoding: TextEncoding,
     ) -> HostFuture<Result<DecodedFile, LoadError>>;
+
+    /// ディスクの印を取ってから、ファイルを読む（裏のスレッドで。`:e!`・文字コードを指定して開き直す）。`encoding`
+    /// を指定しなければ判別する。印は読む前に取る（次の保存は、読んだものと比べる）
+    fn read_file_in_background(
+        &self,
+        path: &Path,
+        encoding: Option<TextEncoding>,
+    ) -> HostFuture<(Option<DiskStamp>, Result<DecodedFile, LoadError>)>;
+
+    /// 文字コード・改行コードを変えたバイト列を裏のスレッドで保存し（シンボリックリンクはリンク先に書き、アクセス権は
+    /// 変えない）、書けたらディスクの印を取って返す（取れなければ `None`）。
+    /// 書き終える前に終了しても、[`Self::wait_for_writes`] で待てる（頼んだ時から数える）
+    fn save_file_in_background(
+        &self,
+        path: &Path,
+        bytes: Arc<[u8]>,
+    ) -> HostFuture<Result<Option<DiskStamp>, SaveError>>;
+
+    /// 裏で書いている保存（[`Self::save_file_in_background`]）が、すべて終わるまで待つ（終了するとき・ウインドウを
+    /// 閉じるとき。書きかけのファイルを残さない）
+    fn wait_for_writes(&self);
 
     /// ファイルのアクセス権
     fn file_mode(&self, path: &Path) -> std::io::Result<FileMode>;
@@ -243,10 +261,6 @@ impl Host for Disk {
         crate::file::load_as(path, encoding)
     }
 
-    fn save_file(&self, path: &Path, bytes: &[u8]) -> Result<(), SaveError> {
-        crate::file::save(path, bytes)
-    }
-
     fn disk_stamp(&self, path: &Path) -> Option<DiskStamp> {
         crate::file::stamp(path)
     }
@@ -263,6 +277,41 @@ impl Host for Disk {
     ) -> HostFuture<Result<DecodedFile, LoadError>> {
         let path = path.to_path_buf();
         Box::pin(smol::unblock(move || crate::file::load_as(&path, encoding)))
+    }
+
+    fn read_file_in_background(
+        &self,
+        path: &Path,
+        encoding: Option<TextEncoding>,
+    ) -> HostFuture<(Option<DiskStamp>, Result<DecodedFile, LoadError>)> {
+        let path = path.to_path_buf();
+        Box::pin(smol::unblock(move || {
+            let disk = crate::file::stamp(&path);
+            let loaded = match encoding {
+                Some(encoding) => crate::file::load_as(&path, encoding),
+                None => crate::file::load(&path).map(|(_, document)| document),
+            };
+            (disk, loaded)
+        }))
+    }
+
+    fn save_file_in_background(
+        &self,
+        path: &Path,
+        bytes: Arc<[u8]>,
+    ) -> HostFuture<Result<Option<DiskStamp>, SaveError>> {
+        let path = path.to_path_buf();
+        // 頼んだ時から数える（裏のスレッドが動き出す前に終了しても待つ）
+        let writing = crate::file::Writing::start();
+        Box::pin(smol::unblock(move || {
+            let saved = crate::file::save(&path, &bytes).map(|()| crate::file::stamp(&path));
+            drop(writing);
+            saved
+        }))
+    }
+
+    fn wait_for_writes(&self) {
+        crate::file::wait_for_writes();
     }
 
     fn file_mode(&self, path: &Path) -> std::io::Result<FileMode> {

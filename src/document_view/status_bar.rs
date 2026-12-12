@@ -12,6 +12,7 @@ use gpui_kit::{
     ParentElement, StatefulInteractiveElement as _, Styled, TestSupportExt as _, Window, div, px,
     rgb,
 };
+use zz_core::app::document::FileWork;
 use zz_core::command::CommandId;
 use zz_core::config::mode_colors::Badge;
 use zz_core::text::TextSource as _;
@@ -47,6 +48,9 @@ pub(super) const KEY_GUIDE_HINT_ID: &str = "key-guide-hint";
 
 /// 新しいファイル（まだファイルのないタブ）の印（保存するまで描く。テストで描いたかを見る）
 pub(super) const NEW_FILE_ID: &str = "new-file";
+
+/// 裏のスレッドで読んでいる・書いている間の印（読み込み中・保存中。テストで描いたかを見る）
+pub(super) const FILE_WORK_ID: &str = "file-work";
 
 /// ステータスバー全体（場面が `status-bar.<中の名前>` で押す所を探すときの、コンポーネントの名前）
 const STATUS_BAR_ID: &str = "status-bar";
@@ -292,6 +296,20 @@ impl DocumentView {
                 .child(t("New File"))
                 .test_support()
         });
+        // 裏のスレッドで読んでいる・書いている間は、そう出す（保存済みにするのは書き終えてから）
+        let file_work = self.document.file_work().map(|work| {
+            let label = match work {
+                FileWork::Reading => t("Loading"),
+                FileWork::Writing => t("Saving"),
+            };
+            div()
+                .id(FILE_WORK_ID)
+                .flex()
+                .items_center()
+                .text_color(cx.theme().muted_foreground)
+                .child(label)
+                .test_support()
+        });
         let theme = cx.theme();
         let status_color =
             if self.notices.shows_error() && self.vim.machine.command_line().is_none() {
@@ -337,6 +355,7 @@ impl DocumentView {
                 .child(mode_badge)
                 .children(git)
                 .children(new_file)
+                .children(file_work)
                 .child(h_flex().text_color(status_color).child(self.status(cx)))
                 .into_any_element(),
         };
