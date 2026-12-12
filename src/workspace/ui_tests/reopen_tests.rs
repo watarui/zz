@@ -2,7 +2,7 @@
 //!
 //! 覚える規則（新しい順・同じファイルは 1 つ・上限）は `zz-core` の `app::closed` のテストにある。
 //! ここでは、どのタブを覚えるか（ファイルのあるタブだけ。まだ画面を作っていないタブも）・まとめて閉じたときの順・
-//! 開き直せないときの知らせ・キーが Vim と表表示に取られないことを確かめる。
+//! 開き直せないときの知らせ・キーが Vim と表表示に取られないこと・一覧がウインドウごとに分かれていることを確かめる。
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -17,7 +17,7 @@ use super::{
 };
 use crate::actions::{
     CloseOtherTabs, CloseTab, CloseTabsToRight, CompareWithClipboard, NewTab, OpenFind,
-    ReopenClosedTab, SaveAs, SelectTab1, ToggleCommandPalette,
+    ReopenClosedTab, SaveAs, SelectTab1, SelectTab2, ToggleCommandPalette,
 };
 use crate::host::memory::MemoryHost;
 use crate::test_support::set_clipboard;
@@ -432,6 +432,59 @@ fn cancelling_the_confirmation_remembers_only_the_tabs_that_closed(cx: &mut Test
     cx.run_until_parked();
     assert_eq!(tab_ids(&workspace, cx), [1, 3]);
     assert_eq!(reopen_all(&workspace, cx), paths(&["/w/c.txt", "/w/a.txt"]));
+}
+
+/// 確認が出ている間にほかのタブを閉じても、まとめて閉じたタブは閉じ終えた時にまとめて積み、右から戻る。
+/// 確認の間に閉じたタブは、まとめて閉じたタブより前に閉じたものとして、そのあとに戻る
+#[gpui_kit::test]
+fn a_tab_closed_while_confirming_comes_back_after_the_tabs_closed_together(
+    cx: &mut TestAppContext,
+) {
+    let host = three_files();
+    let (workspace, cx) = with_unsaved(cx, &host, &["/w/b.txt"]);
+    act(cx, SelectTab2);
+    act(cx, CloseTabsToRight);
+    // 変更のない `c` だけ先に閉じ、`b` は確かめている
+    assert_eq!(tab_ids(&workspace, cx), [1, 2, 3]);
+    assert!(cx.has_pending_prompt());
+    // 確かめている間に、選んでいる `a` を閉じる
+    act(cx, CloseTab);
+    assert_eq!(tab_ids(&workspace, cx), [1, 3]);
+    cx.simulate_prompt_answer("Close");
+    cx.run_until_parked();
+    assert_eq!(tab_ids(&workspace, cx), [1]);
+    assert_eq!(
+        reopen_all(&workspace, cx),
+        paths(&["/w/c.txt", "/w/b.txt", "/w/a.txt"])
+    );
+}
+
+/// 閉じたタブの一覧はウインドウごと: ほかのウインドウで閉じたタブは開き直さない
+#[gpui_kit::test]
+fn each_window_reopens_only_the_tabs_closed_in_it(cx: &mut TestAppContext) {
+    let host = three_files();
+    let mut other = cx.clone();
+    let (first, first_cx) = open(cx, &host, None);
+    let (second, second_cx) = open(&mut other, &host, None);
+    open_path(&first, first_cx, "/w/a.txt");
+    act(first_cx, CloseTab);
+    // 2 つ目のウインドウでは、何も閉じていない
+    act(second_cx, ReopenClosedTab);
+    assert_eq!(last_notice(&second, second_cx).as_deref(), Some(NOTHING));
+    assert_eq!(open_files(&second, second_cx), paths(&[]));
+    open_path(&second, second_cx, "/w/b.txt");
+    act(second_cx, CloseTab);
+    // それぞれ、自分で閉じたものだけが戻る
+    assert_eq!(reopen_all(&first, first_cx), paths(&["/w/a.txt"]));
+    assert_eq!(open_files(&first, first_cx), paths(&["/w/a.txt"]));
+    // 2 つ目のウインドウには前の知らせが残っているので、`reopen_all` は使わない
+    act(second_cx, ReopenClosedTab);
+    assert_eq!(
+        selected_path(&second, second_cx),
+        Some(PathBuf::from("/w/b.txt"))
+    );
+    act(second_cx, ReopenClosedTab);
+    assert_eq!(open_files(&second, second_cx), paths(&["/w/b.txt"]));
 }
 
 /// 「右を閉じる」も左から順に積むので、開き直すと右のものから戻る
