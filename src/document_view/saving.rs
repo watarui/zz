@@ -116,6 +116,37 @@ pub(super) struct InFlight {
     finished: (smol::channel::Sender<()>, smol::channel::Receiver<()>),
 }
 
+/// 裏で書いている保存（`:w ファイル` の写しも）の書く先と、書き終えた合図と結果。書いている間にタブを閉じたら、
+/// 書けなかったことを Workspace が知らせるのに使う（[`DocumentView::take_write_watches`]）
+pub struct WriteWatch {
+    pub path: PathBuf,
+    pub outcome: WriteOutcome,
+    /// 書き終えたら閉じる受け口（送る側は、書き終えたときに落ちる）。タブの画面がまだあれば、そちらが先に結果を
+    /// 取り出して知らせる（Workspace には残らない）
+    pub written: smol::channel::Receiver<()>,
+}
+
+impl DocumentView {
+    /// 書いている保存と写しの合図と結果を渡す（タブを閉じるとき。Workspace が、書けなかったら知らせる）
+    pub fn take_write_watches(&mut self) -> Vec<WriteWatch> {
+        std::mem::take(&mut self.write_watches)
+    }
+
+    /// 書く先 `path` と結果の置き場 `outcome` を、書き終えるまで覚える。書き終えたら落とす送る側を返す
+    fn watch_write(&mut self, path: &Path, outcome: &WriteOutcome) -> smol::channel::Sender<()> {
+        // 書き終えたものは忘れる
+        self.write_watches
+            .retain(|watch| !watch.written.is_closed());
+        let (sender, written) = smol::channel::bounded(1);
+        self.write_watches.push(WriteWatch {
+            path: path.to_path_buf(),
+            outcome: outcome.clone(),
+            written,
+        });
+        sender
+    }
+}
+
 /// `:wq` で、書いている間に本文が変わったので閉じなかった、の知らせ（英語。対訳表のキー）
 const NOT_CLOSED_TEXT_CHANGED: &str = zz_core::text!("Not closed: the text changed while saving");
 
@@ -465,6 +496,7 @@ impl DocumentView {
         };
         self.send_document(DocumentEvent::WriteStarted, window, cx);
         let outcome = WriteOutcome::default();
+        let watched = self.watch_write(&writing.path, &outcome);
         let written = self
             .host
             .save_file_in_background(&writing.path, payload, outcome.clone());
@@ -476,7 +508,8 @@ impl DocumentView {
         cx.notify();
         cx.spawn_in(window, async move |this, cx| {
             written.await;
-            // タブを閉じていれば何もしない（書くことは書いた）
+            drop(watched);
+            // タブを閉じていれば何もしない（書くことは書いた。書けなかったら Workspace が知らせる）
             let _ = this.update_in(cx, Self::write_ended);
         })
         .detach();
@@ -637,11 +670,14 @@ impl DocumentView {
         let standardized = bytes.standardized();
         let written_bytes = encoded.len();
         let outcome = WriteOutcome::default();
+        let watched = self.watch_write(&path, &outcome);
         let writing = self
             .host
             .save_file_in_background(&path, encoded, outcome.clone());
         cx.spawn(async move |this, cx| {
             writing.await;
+            drop(watched);
+            // タブを閉じていれば何もしない（書けなかったら Workspace が知らせる）
             let _ = this.update(cx, |this, cx| {
                 match outcome.take() {
                     // 置き場は書き終えてから Future が終わるので、`None` にはならない

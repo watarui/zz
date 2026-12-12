@@ -496,6 +496,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Cannot save the usage counts: {}",
         "使用回数を保存できません: {}",
     ),
+    ("Cannot save {}: {}", "{} を保存できません: {}"),
     (
         "Cannot save: the tab is read-only",
         "読み取り専用のため保存できません",

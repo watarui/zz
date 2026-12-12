@@ -1443,9 +1443,17 @@ impl Workspace {
                 }
                 TabsEffect::Show(_) => self.focus_selected(window, cx),
                 TabsEffect::Discard(id) => {
+                    let slot = self.slots.remove(&id);
+                    if let Some(view) = slot
+                        .as_ref()
+                        .and_then(TabSlot::content)
+                        .and_then(TabContent::document)
+                    {
+                        Self::report_writes_after_close(view, cx);
+                    }
                     // ファイルのあるタブなら、開き直せるように覚える（まだ画面を作っていないタブも。
                     // 無題のタブと差分ビューアにはパスがない）
-                    if let Some(path) = self.slots.remove(&id).and_then(|slot| slot.path(cx)) {
+                    if let Some(path) = slot.and_then(|slot| slot.path(cx)) {
                         self.closed.push(&path);
                     }
                     self.sensitive_diffs.remove(&id);
@@ -1585,6 +1593,30 @@ impl Workspace {
     /// 選んでいるタブのステータスバーに、うまくいかなかったことを知らせる
     fn show_error(&self, message: &Message, cx: &mut Context<Self>) {
         self.post_notice(Shown::error(message), cx);
+    }
+
+    /// 閉じるタブ `view` が裏で書いている保存（`:w ファイル` の写しも）を引き取り、書けなかったらログに書いて、
+    /// 選んでいるタブで知らせる（閉じたタブの画面には出せない。書いたつもりで本文を捨てたままにしない）
+    fn report_writes_after_close(view: &Entity<DocumentView>, cx: &mut Context<Self>) {
+        for watch in view.update(cx, |view, _| view.take_write_watches()) {
+            cx.spawn(async move |this, cx| {
+                // 送る側は送らずに、書き終えたときに落ちる
+                let _ = watch.written.recv().await;
+                // タブの画面がまだあって、結果を取り出して知らせたなら何もしない
+                let Some(Err(error)) = watch.outcome.take() else {
+                    return;
+                };
+                log::warn!("file.write_failed_after_close");
+                let name = watch
+                    .path
+                    .file_name()
+                    .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
+                let _ = this.update(cx, |this, cx| {
+                    this.show_error(&message!("Cannot save {}: {}", name, error), cx);
+                });
+            })
+            .detach();
+        }
     }
 
     /// 選んでいるタブのステータスバーに、したことを知らせる

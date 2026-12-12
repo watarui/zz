@@ -122,10 +122,14 @@ pub fn stamp(path: &Path) -> Option<DiskStamp> {
 /// 開いているファイルに書くので、シンボリックリンクはそのままでリンク先に書き、アクセス権も変わらない。
 ///
 /// 保存したことのログは、書き終えて書けてから書く（裏のスレッドで書くので、書く前に書くと、書き終えていない保存を
-/// 保存したと読み違える。書けなかったことは、呼び出し元の知らせがログに残す）
+/// 保存したと読み違える）。書けなかったことも、ここでログに書く（書いている間にタブを閉じても残る。知らせは
+/// 呼び出し元）
 pub fn save(path: &Path, bytes: &[u8]) -> Result<(), SaveError> {
     let _span = crate::instrument::span("file.save");
-    std::fs::write(path, bytes).map_err(SaveError::Io)?;
+    if let Err(error) = std::fs::write(path, bytes) {
+        log::warn!("file.save_failed kind={:?}", error.kind());
+        return Err(SaveError::Io(error));
+    }
     log::info!(
         "file.saved name={} bytes={}",
         crate::logger::file_value(path),
@@ -263,6 +267,23 @@ mod tests {
             .filter(|text| text.starts_with("file.saved"))
             .collect();
         assert_eq!(saved, ["file.saved name=a.txt bytes=4"]);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// 書けなかった保存は、ここでログに書く（書いている間にタブを閉じても残る）。名前は書かない
+    #[test]
+    fn a_failed_write_is_logged_without_the_name() {
+        let dir = temp_dir("failed-line");
+        let unwritable = dir.join("missing").join("b.txt");
+        let lines = crate::test_support::capture_log(|| {
+            assert!(save(&unwritable, b"x\n").is_err());
+        });
+        let failed: Vec<&str> = lines
+            .iter()
+            .map(|line| line.text.as_str())
+            .filter(|text| text.starts_with("file.save_failed"))
+            .collect();
+        assert_eq!(failed, ["file.save_failed kind=NotFound"]);
         std::fs::remove_dir_all(dir).unwrap();
     }
 

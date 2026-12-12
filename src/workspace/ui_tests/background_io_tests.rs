@@ -587,3 +587,62 @@ fn a_failed_revert_while_opening_does_not_let_the_empty_tab_be_written(cx: &mut 
     cx.run_until_parked();
     assert_eq!(host.bytes("/w/a.txt").as_deref(), Some(&b"abc\n"[..]));
 }
+
+/// 書けないファイル b.txt を開いて `x` と `:w` で書き始め（書くのは待たせる）、`command` でタブを捨てて閉じてから
+/// 書かせる。捕まえたログを返す
+fn discard_while_a_failing_write<'a>(
+    command: &str,
+    copy: bool,
+    cx: &'a mut TestAppContext,
+) -> (
+    Entity<Workspace>,
+    Vec<crate::test_support::LogLine>,
+    &'a mut VisualTestContext,
+) {
+    let host = Arc::new(
+        MemoryHost::default()
+            .with_file("/w/a.txt", "abc\n")
+            .with_file("/w/b.txt", "def\n")
+            .with_unwritable("/w/b.txt")
+            .with_unwritable("/w/copy.txt"),
+    );
+    let (workspace, cx) = open_with(cx, &host, None, with_vim());
+    open_path(&workspace, cx, "/w/a.txt");
+    open_path(&workspace, cx, "/w/b.txt");
+    host.hold_writes();
+    input(cx, "x");
+    run_command(cx, if copy { "w /w/copy.txt" } else { "w" });
+    run_command(cx, command);
+    assert_eq!(
+        selected_path(&workspace, cx),
+        Some(PathBuf::from("/w/a.txt"))
+    );
+    let logged = capture_log(|| {
+        assert_eq!(host.release_writes(), 1);
+        cx.run_until_parked();
+    });
+    (workspace, logged, cx)
+}
+
+/// 書いている間に `:q!` でタブを捨てて閉じ、書けなかったら、残ったタブで知らせてログにも書く（書いたつもりで本文を
+/// 失わない）
+#[gpui_kit::test]
+fn a_write_that_fails_after_its_tab_is_discarded_is_reported(cx: &mut TestAppContext) {
+    let (workspace, logged, cx) = discard_while_a_failing_write("q!", false, cx);
+    let notice = last_notice(&workspace, cx).unwrap_or_default();
+    assert!(notice.starts_with("Cannot save b.txt: "), "{notice}");
+    assert!(
+        logged
+            .iter()
+            .any(|line| line.text.starts_with("file.write_failed_after_close")),
+        "{logged:?}"
+    );
+}
+
+/// `:w ファイル` の写しも、書いている間にタブを捨てて閉じ、書けなかったら知らせる
+#[gpui_kit::test]
+fn a_copy_that_fails_after_its_tab_is_discarded_is_reported(cx: &mut TestAppContext) {
+    let (workspace, _, cx) = discard_while_a_failing_write("q!", true, cx);
+    let notice = last_notice(&workspace, cx).unwrap_or_default();
+    assert!(notice.starts_with("Cannot save copy.txt: "), "{notice}");
+}
