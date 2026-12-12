@@ -61,11 +61,11 @@ impl Step<'_, '_> {
         self.put(&values, span.rect);
     }
 
-    /// 値を範囲の左上から書く。値が 1 つで範囲が広ければ、範囲をその値で埋める
+    /// 値を範囲の左上から書く。値が 1 つなら、範囲をその値で埋める（1 つのセルの範囲なら、そのセルに書く）
     pub(super) fn put(&mut self, values: &[Vec<String>], rect: Rect) {
         let (sheet, text) = (self.view.sheet, self.view.text);
         let replacement = match single_value(values) {
-            Some(value) if rect.area() > 1 => {
+            Some(value) => {
                 let rows = self.displayed_within(rect.rows());
                 edit::fill(sheet, text, &rows, &rect.columns(), value)
             }
