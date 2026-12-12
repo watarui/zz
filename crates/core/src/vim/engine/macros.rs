@@ -250,7 +250,9 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             if self.vim.mode.visual().is_some() {
                 out.extend(replay.run(self.vim, escape()));
             }
-            let line = line.min(replay.line_count().saturating_sub(1));
+            // 改行で終わるテキストの後ろの空の行は、Vim が行として数えていなければ数えない（Neovim の行は、
+            // どれも改行で終わる）
+            let line = line.min(replay.last_line(self.vim.remembers_trailing_line()));
             out.push(replay.move_to_line(line));
             self.vim.failed = false;
             play_once(self.vim, &mut replay, &steps, &mut out, &mut played);

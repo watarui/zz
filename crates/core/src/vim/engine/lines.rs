@@ -271,6 +271,26 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             self.notify(Notice::PatternNotFound(pattern.into()));
             return;
         }
+        // Vim が数える行を全部消すとき、最後の行が空なら、その行は残す（Neovim は行ごとに `:d` を当て、空の 1 行
+        // だけになったバッファの `:d` は何もしない。レジスタには入る）
+        let last_line = self.text.last_line();
+        let keeps_last = kept.is_empty()
+            && lines.start == 0
+            && lines.end > last_line
+            && self.text.line_range(last_line).is_empty();
+        if keeps_last {
+            kept.push(String::new());
+            cursor_line = 0;
+            // 空の 1 行だけのテキストなら、何も変えない
+            if last_line == 0 {
+                let register = self.linewise_register(0, 0);
+                let from = self.lines_span(0, 0);
+                self.store_register(register, Taken::Delete(Removal::LINES), vec![from]);
+                self.vim.mode = Mode::Normal;
+                self.move_cursor(0);
+                return;
+            }
+        }
         self.forget_line_undo();
         let from = self.ex_cursor();
         let cursor_deleted = deleted.contains(&self.text.line(from));

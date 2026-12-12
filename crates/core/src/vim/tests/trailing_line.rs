@@ -149,6 +149,64 @@ fn an_edit_of_a_text_ending_with_a_newline_adds_no_empty_line() {
     }
 }
 
+/// Visual Line の `@` で、マクロが行を消して選んだ行の番号がテキストより後ろになったら、Vim が数える最後の行で
+/// 再生する（数えていない終わりの空の行では再生しない。Neovim は改行で終わるファイルの `qqddqVG@q` で全部消す）
+#[test]
+fn a_macro_over_lines_does_not_play_on_the_uncounted_empty_last_line() {
+    for (before, keys, expected) in [
+        ("|a\nb\nc\n", "qqddqVG@q", "|"),
+        ("  |//\n\n(b\n", "qqddqVj@q", "|"),
+        ("|a\nb\nc\nd\n", "qqddqVG@q", "|"),
+    ] {
+        let mut vim = Harness::new(before);
+        vim.keys(keys);
+        assert_eq!(vim.marked(), expected, "{keys} on {before:?}");
+    }
+}
+
+/// Vim が数える行が空の 1 行だけなら、行単位の `d` はテキストを変えず、元に戻す段も作らない。レジスタには
+/// 空の行が入る（Neovim の `del_lines` は空のバッファでは何もしない。改行で終わるファイルの `\n` に `dd` を
+/// しても `\n` のまま書き出し、`changenr()` は 0 のまま）
+#[test]
+fn dd_on_the_only_empty_line_leaves_it() {
+    let mut vim = Harness::new("|\n");
+    vim.keys("dd");
+    assert_eq!(vim.marked(), "|\n");
+    vim.keys("p");
+    assert_eq!(vim.marked(), "\n|\n");
+    vim.keys("uu");
+    assert_eq!(vim.marked(), "|\n");
+}
+
+/// `:d` も、Vim が数える行が空の 1 行だけなら何もしない（Neovim の `:d` は `dd` と同じ `del_lines`）
+#[test]
+fn ex_delete_on_the_only_empty_line_leaves_it() {
+    let mut vim = Harness::new("|\n");
+    vim.keys(":d<CR>");
+    assert_eq!(vim.marked(), "|\n");
+}
+
+/// `:g/…/d` で Vim が数える行を全部消すとき、最後の行が空なら、その行は残す（Neovim は行ごとに `:d` を当て、
+/// 空の 1 行だけになったバッファの `:d` は何もしない。改行で終わるファイルの `a\n\n` に `:g/^/d` で `\n`、
+/// `\na\n` なら空のファイル）
+#[test]
+fn global_delete_of_every_line_keeps_an_empty_last_line() {
+    for (before, expected) in [("|\n", "|\n"), ("|a\n\n", "|\n"), ("|\na\n", "|")] {
+        let mut vim = Harness::new(before);
+        vim.keys(":g/^/d<CR>");
+        assert_eq!(vim.marked(), expected, "{before:?}");
+    }
+}
+
+/// マクロで行を消していって空の 1 行だけになったら、残りの行の `dd` は何もしない（Neovim は改行で終わる
+/// ファイルの `"\n\nx"` に `qqddqVgg@q` で `\n` を書き出す）
+#[test]
+fn a_macro_over_lines_leaves_the_only_empty_line() {
+    let mut vim = Harness::new("\n\n|x\n");
+    vim.keys("qqddqVgg@q");
+    assert_eq!(vim.marked(), "|\n");
+}
+
 /// 元に戻す・やり直すは Vim の編集に数えない。やり直して改行で終わっても、カーソルが乗るまでは後ろの空の行を
 /// 行として数えない（Neovim は `]<Space>u<C-r>j` で 2 行目へ動く。台帳の決めごと）
 #[test]

@@ -1052,7 +1052,7 @@ fn trailing_line_case(rng: &mut Rng) -> Case {
         };
         let mut commands = vec![keys];
         if rng.chance(40) {
-            commands.push(rng.pick(&["p", "P", "]<Space>", "o<Esc>", "u"]).to_string());
+            commands.push(rng.pick(&["p", "P", "] ", "o<Esc>", "u"]).to_string());
         }
         commands
     })
@@ -4139,10 +4139,8 @@ fn inner_blocks_back_to_the_open_bracket_are_compared() {
 /// 違ってよいと決めた差は、ここでなく [`Skip`] に書く（比べない）。
 ///
 /// 改行で終わるテキストのときだけ出る違いは、ここに置けない（改行で終わるかは `ZZ_VIM_EOL` で決まり、
-/// テストは並んで走るので 1 件ずつ切り替えられない）。いまある 1 つは **最後の空の行の数え方**で、
-/// 重点モード（`ZZ_VIM_FOCUS=trailing-line ZZ_VIM_EOL=1`）で流す:
-/// - 全部消したあと、Neovim は空の行 1 つを残し、zz は空にする（`Vasd`・`qqddqVgg2@q`）
-/// - 録った `dd` を Visual の範囲に流すと、zz は 1 行多く残す（`"  |//\n\n(b"` に `qqddqVj@q`）
+/// テストは並んで走るので 1 件ずつ切り替えられない）。**最後の空の行の数え方**は、重点モード
+/// （`ZZ_VIM_FOCUS=trailing-line ZZ_VIM_EOL=1`）を実行して確かめる
 const UNFIXED_DIFFERENCES: &[(&str, &str, &str)] = &[(
     "やり直し（`<C-r>`）のあとのカーソルが、変えた所でなく 1 行目の頭",
     "|\n- a",

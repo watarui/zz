@@ -1040,9 +1040,10 @@ impl<'a> Replay<'a> {
         }
     }
 
-    /// 今のテキストの行の数
-    pub(super) fn line_count(&self) -> usize {
-        self.buffer.line_count()
+    /// 今のテキストの、Vim が数える最後の行（改行で終わるテキストの後ろの空の行は、覚えている（`remembered`）か、
+    /// カーソルがその上にあるときだけ数える。[`VimText::at_cursor`]）
+    pub(super) fn last_line(&self, remembered: bool) -> usize {
+        VimText::at_cursor(&self.buffer, self.selection.start, remembered).last_line()
     }
 
     /// 今のテキストとカーソル

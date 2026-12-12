@@ -438,6 +438,14 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 let target = self.text.clamp_normal(cursor);
                 self.move_cursor(target);
             }
+            // Vim が数える行が空の 1 行だけなら消さない（Neovim の `del_lines` は空のバッファでは何もしない。
+            // 改行で終わるテキストの `\n` は `\n` のまま）
+            Operator::Delete
+                if self.text.last_line() == 0 && self.text.line_range(0).is_empty() =>
+            {
+                self.vim.mode = Mode::Normal;
+                self.move_cursor(0);
+            }
             Operator::Delete => {
                 self.vim.mode = Mode::Normal;
                 let start = self.text.line_range_with_newline(first).start;
