@@ -248,8 +248,9 @@ pub enum Skip {
     /// （マッピング）で、失敗したコマンドが先読みして置き換えた `gc` を捨てる（`beep_flush`）
     MappingAfterFailure,
     /// テキストが空のとき（すべての行を消したあと）か空の 1 行だけのときに行を消す・変える（`dd` `cc` `S`）。
-    /// Neovim は行のないバッファとして何も消さず、番号のレジスタをずらさない（`op_delete` の `ML_EMPTY`）。zz は空の行を
-    /// 1 つ消したとして `"1` に入れる。空の 1 行だけのテキストの `dd` は、Neovim は保存すると改行を 1 つ書き、zz は
+    /// Neovim は行のないバッファとして何も消さず、番号のレジスタをずらさない（`op_delete` の `ML_EMPTY`）。zz は、`cc`
+    /// `S` では空の行を 1 つ消したとして `"1` に入れる。`d` は、テキストが空（`""`）ならレジスタを変えない（Neovim と
+    /// 同じ）が、ほかのキーで 1 行だけの行を空にしたあとも同じなので、空の 1 行をレジスタに入れる Neovim と違う。空の 1 行だけのテキストの `dd` は、Neovim は保存すると改行を 1 つ書き、zz は
     /// 何も書かない。そこへ行単位の Visual の `p` `P` で何も貼らないか空の行を 1 つだけ貼ると、Neovim は空の行を
     /// 1 つ持つバッファになって改行を 1 つ書き、zz は空のテキストのままで何も書かない。空の 1 行に行を貼ると、Neovim は
     /// 貼った行の後ろに空の行を残し、zz は残さない。文字単位の Visual の `p` `P` で行を貼ると、Neovim は貼ったあとの
@@ -924,12 +925,12 @@ pub const NOTES: &[Note] = &[
     )
     .on(&[Row::after(G, 'c')]),
     differs(
-        &["ddS<C-r>1", "ddV\"_P", "ddvp", "yyDVp"],
+        &["ddS<C-r>1", "ddV\"_P", "ddvp", "yyDVp", "xddp"],
         crate::text!(
-            "When every line is deleted, the text has no line, and `dd`, `cc` and `S` there leave the registers alone (on the one line `ab`: `ddS<C-r>1` puts `ab` back). Visual `p` `P` there drop the empty line left at the end: putting nothing or one empty line over a linewise selection leaves one empty line, and saving writes one line break (`ddV\"_P` on `ab`); putting lines over a characterwise selection leaves no empty line after them (`ddvp` on `ab`: an empty line and `ab`). When the text is one empty line, `dd` there leaves it (saving writes one line break), and putting lines over it with Visual `p` keeps an empty line after them (`yyDVp` on `ab`: `ab` and an empty line)"
+            "When every line is deleted, the text has no line, and `dd`, `cc` and `S` there leave the registers alone (on the one line `ab`: `ddS<C-r>1` puts `ab` back). Visual `p` `P` there drop the empty line left at the end: putting nothing or one empty line over a linewise selection leaves one empty line, and saving writes one line break (`ddV\"_P` on `ab`); putting lines over a characterwise selection leaves no empty line after them (`ddvp` on `ab`: an empty line and `ab`). When the text is one empty line, `dd` there puts the empty line into the registers and leaves it (saving writes one line break; `xddp` on `a` gives one empty line), and putting lines over it with Visual `p` keeps an empty line after them (`yyDVp` on `ab`: `ab` and an empty line)"
         ),
         crate::text!(
-            "The text always has a line, so `S` there puts the empty line into `\"1` (the same keys put an empty line). After `ddV\"_P` the text stays empty and saving writes nothing; after `ddvp` an empty last line stays after `ab`. `dd` on one empty line leaves an empty text (saving writes nothing), and the same `yyDVp` gives `ab` only"
+            "The text always has a line, so `S` there puts the empty line into `\"1` (the same keys put an empty line). Deleting in an empty text leaves the registers alone, also when other keys emptied its one line (`xddp` on `a` puts `a` back). After `ddV\"_P` the text stays empty and saving writes nothing; after `ddvp` an empty last line stays after `ab`. `dd` on one empty line leaves an empty text (saving writes nothing), and the same `yyDVp` gives `ab` only"
         ),
         skipped(Skip::EmptyText),
         crate::text!("Rarely met. Gives the same result unless the text has no line or only one empty line"),

@@ -3699,6 +3699,35 @@ fn keys_after_the_last_line_becomes_empty_are_compared() {
     assert!(found.is_empty(), "{}", found.join("\n"));
 }
 
+/// すべての行を消したあとの `d` は、レジスタを変えない（Neovim は行のないバッファでは何もしない）。ランダムな例では、
+/// 空のテキストで `d` を打ち始めたら比べない（[`Skip::EmptyText`]。zz は行のないバッファと空の 1 行を見分けない）
+/// ので、ここでは比べない見分けを使わずに比べる
+#[test]
+fn deleting_after_every_line_is_deleted_is_compared() {
+    let Some(dir) = nvim_temp_dir("empty-text-delete") else {
+        return;
+    };
+    let mut found = Vec::new();
+    for (marked, keys) in [
+        ("|a", "ddddp"),
+        ("|a", "dd:d<CR>p"),
+        ("|a", "ddVdp"),
+        ("|a", "ddxp"),
+        ("|a\nb", "dddddd\"2p"),
+    ] {
+        let case = Case::from_marked(marked, keys);
+        let expected = run_nvim(&case, &dir).map(|nvim| nvim.marked());
+        let actual = run_zz_noting(&case).map(|(zz, _)| zz.marked());
+        if expected != actual {
+            found.push(format!(
+                "keys {keys:?} before {marked:?} nvim {expected:?} zz {actual:?}"
+            ));
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(found.is_empty(), "{}", found.join("\n"));
+}
+
 /// `%` は Neovim に組み込みの `%` と比べる（matchit を読み込まない。モジュールの説明）。Neovim があるときだけ
 #[test]
 fn percent_is_compared_with_the_builtin_percent() {

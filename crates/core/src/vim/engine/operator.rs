@@ -426,6 +426,14 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         cursor: usize,
         landing: Landing,
     ) {
+        // テキストが空（`""`）なら、行単位の `d` はレジスタも変えずに何もしない（失敗にもしない。Neovim の
+        // `op_delete` は行のないバッファでは何もしない）。改行だけのテキストは空の行が 1 つあるので、下で空の行を
+        // レジスタに入れる
+        if operator == Operator::Delete && self.text.is_empty() {
+            self.vim.mode = Mode::Normal;
+            self.move_cursor(0);
+            return;
+        }
         let register = self.linewise_register(first, last);
         let from = self.lines_span(first, last);
         let taken = self.taken(operator, true);

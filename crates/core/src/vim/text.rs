@@ -180,6 +180,10 @@ impl<'a, T: TextSource + ?Sized> VimText<'a, T> {
         self.source.len()
     }
 
+    pub fn is_empty(&self) -> bool {
+        self.source.is_empty()
+    }
+
     fn with_line<R>(&self, line: usize, f: impl FnOnce(&str) -> R) -> R {
         let mut cache = self.cache.borrow_mut();
         match &*cache {

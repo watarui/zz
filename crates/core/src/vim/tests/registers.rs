@@ -105,6 +105,35 @@ fn behaves_like_neovim() {
     }
 }
 
+/// テキストが空（`""`）なら、`d` はレジスタを変えない（Neovim は行のないバッファでは何もしない）。改行だけの
+/// テキストは空の行が 1 つあるので、行単位の `d` は空の行をレジスタに入れる
+#[test]
+fn deleting_lines_in_an_empty_text_leaves_the_registers() {
+    for (before, keys, after) in [
+        ("|a", "ddddp", "\n|a"),
+        ("|a", "dd:d<CR>p", "\n|a"),
+        ("|a", "ddVdp", "\n|a"),
+        ("|a\nb", "dddddd\"2p", "\n|a"),
+        ("|a", "dd\"bdd\"bp", "|"),
+        ("|a", "ddxp", "\n|a"),
+        ("|a", "dddwp", "\n|a"),
+        ("|a", "ddDp", "\n|a"),
+        ("|a", "ddd$p", "\n|a"),
+        ("|a", "ddvdp", "\n|a"),
+        ("|a", "dddjp", "\n|a"),
+        ("|a", "dd2ddp", "\n|a"),
+    ] {
+        let mut vim = Harness::new(before);
+        vim.keys(keys);
+        assert_eq!(vim.marked(), after, "{keys:?} on {before:?}");
+    }
+    // ほかのキーで 1 行だけの行を空にしたあとも同じ（Neovim は空の 1 行をレジスタに入れて `p` で空の行を貼る。
+    // キーの一覧の、空のテキストの項目）
+    let mut vim = Harness::new("|a");
+    vim.keys("xddp");
+    assert_eq!(vim.marked(), "|a");
+}
+
 fn named(vim: &Harness, letter: char) -> Option<&str> {
     vim.vim
         .memory
