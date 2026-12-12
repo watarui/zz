@@ -705,20 +705,38 @@ fn broken_path(path: &Path) -> PathBuf {
     path.with_file_name(name)
 }
 
-/// 今の版の `session.json` の中身なら、指す本文のファイルの名前（`<持ち分>/<ファイル>`）。ほかの版・読めない
-/// ものなら空
-fn text_names(bytes: &[u8]) -> Vec<String> {
-    let Ok(VersionOnly { version: VERSION }) = serde_json::from_slice(bytes) else {
-        return Vec::new();
-    };
-    let Ok(file) = serde_json::from_slice::<SessionFile<TextRef>>(bytes) else {
-        return Vec::new();
-    };
-    file.tabs
-        .into_iter()
-        .filter_map(|entry| entry.text)
-        .map(|text| text.file)
-        .collect()
+/// `session.json`（か、読めずに退避した `session.json.broken`）の中身が指す本文のファイルの名前
+/// （`<持ち分>/<ファイル>`）。版は見ずに、タブの並びの本文の名前（`tabs[].text.file`）だけを読む（退避したものは、
+/// 今の zz が読めない版のことが多い）。名前を読めなければ（JSON でない・形が違う）、どの本文を指すか分からないので
+/// `None`（呼ぶ側は、指しうる本文を消さない）
+fn text_names(bytes: &[u8]) -> Option<Vec<String>> {
+    let file: NamesOnly = serde_json::from_slice(bytes).ok()?;
+    Some(
+        file.tabs
+            .into_iter()
+            .filter_map(|tab| tab.text)
+            .map(|text| text.file)
+            .collect(),
+    )
+}
+
+/// 本文の名前だけを読む形（[`text_names`]。ほかの項目は読まない）
+#[derive(Deserialize)]
+struct NamesOnly {
+    tabs: Vec<TabNames>,
+}
+
+/// タブ 1 つの、本文の名前だけ（本文を持たないタブは `None`）
+#[derive(Deserialize)]
+struct TabNames {
+    #[serde(default)]
+    text: Option<TextName>,
+}
+
+/// 本文のファイルの名前（`session/` からの名前）
+#[derive(Deserialize)]
+struct TextName {
+    file: String,
 }
 
 /// 読めなかったファイルを隣の `….broken` に移す（前に移したものがあれば置き換える）

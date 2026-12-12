@@ -27,14 +27,14 @@ fn kept(name: &str) -> Kind {
     }
 }
 
-fn names(names: &[&str]) -> HashSet<String> {
-    names.iter().map(|name| (*name).to_string()).collect()
+fn names(names: &[&str]) -> References {
+    References::Known(names.iter().map(|name| (*name).to_string()).collect())
 }
 
 /// 指されていないものは、最後に変わってから 30 日を超えたら消す（29 日・ちょうど 30 日は残す）
 #[test]
 fn leftovers_are_removed_after_30_days() {
-    let none = HashSet::new();
+    let none = names(&[]);
     for kind in [Kind::BrokenIndex, kept("o/1-1.txt")] {
         let expired = |age| aged(kind.clone(), age).expired(&none, now());
         assert!(!expired(DAY * 29), "{kind:?}");
@@ -55,19 +55,28 @@ fn referenced_leftovers_are_kept_however_old() {
     assert!(aged(Kind::BrokenIndex, old).expired(&referenced, now()));
 }
 
+/// どの本文を指すか分からない（`session.json.broken` から本文の名前を読めなかった）ときは、古くても本文を消さない。
+/// `session.json.broken` そのものは古ければ消す（消したあとの片付けでは、ほかの決まりで本文も消える）
+#[test]
+fn unknown_references_keep_every_text_but_not_the_broken_index() {
+    let old = DAY * 365;
+    assert!(!aged(kept("o/1-1.txt"), old).expired(&References::Unknown, now()));
+    assert!(aged(Kind::BrokenIndex, old).expired(&References::Unknown, now()));
+}
+
 /// 時計が戻った（最後に変わった時刻が今より先）ものは古くない
 #[test]
 fn a_time_in_the_future_is_not_old() {
     let mut leftover = aged(Kind::BrokenIndex, DAY);
     leftover.times = vec![now() + DAY * 365];
-    assert!(!leftover.expired(&HashSet::new(), now()));
+    assert!(!leftover.expired(&names(&[]), now()));
 }
 
 /// 古さは、時刻の組（更新時刻・名前を付け替えた時刻・入っているフォルダの時刻）のいちばん新しいもので数える。
 /// 時刻が 1 つも分からなければ古くない
 #[test]
 fn the_newest_time_counts() {
-    let none = HashSet::new();
+    let none = names(&[]);
     let with_times = |times: &[Duration]| Leftover {
         path: PathBuf::from("/data/x"),
         kind: kept("o/1-1.txt"),
@@ -213,8 +222,13 @@ fn what_was_just_moved_with_an_old_time_is_not_removed() {
     assert!(broken_path(&dir.join(FILE_NAME)).exists());
     assert!(kept.join("o/1-1.txt").exists());
     assert!(kept.join("p/2-1.txt").exists());
-    // 30 日を超えたあとの片付けでは消える
-    assert_eq!(clean_up_at(&dir, SystemTime::now() + DAY * 31), 3);
+    // 30 日を超えたあとの片付けで消える。移した `session.json.broken` は JSON でなく、どの本文を指すか分からない
+    // ので、先にそれだけを消し、本文は次の片付けで消す
+    let later = SystemTime::now() + DAY * 31;
+    assert_eq!(clean_up_at(&dir, later), 1);
+    assert!(!broken_path(&dir.join(FILE_NAME)).exists());
+    assert!(kept.join("o/1-1.txt").exists());
+    assert_eq!(clean_up_at(&dir, later), 2);
     assert!(!kept.exists());
     let _ = std::fs::remove_dir_all(&dir);
 }

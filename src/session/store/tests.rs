@@ -920,6 +920,58 @@ fn texts_named_by_the_kept_session_are_not_removed() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+/// 退避して残した `session.json.broken` が今と違う版でも、版を見ずに本文の名前を読み、指す本文は片付けで消さない
+#[test]
+fn texts_named_by_a_kept_session_of_another_version_are_not_removed() {
+    let dir = temp_dir("kept-session-version");
+    let mut first = claimed(&dir);
+    first
+        .persist(&session(vec![untitled(1, live("precious", 1, 0))]))
+        .unwrap();
+    let precious = dir.join(TEXT_FOLDER).join(&named_texts(&dir)[0]);
+    drop(first);
+    let kept = broken_path(&dir.join(FILE_NAME));
+    let json = std::fs::read_to_string(dir.join(FILE_NAME)).unwrap();
+    let other_version = json.replacen(
+        &format!("\"version\":{}", crate::session::VERSION),
+        "\"version\":999",
+        1,
+    );
+    assert_ne!(json, other_version, "{json}");
+    std::fs::write(&kept, other_version).unwrap();
+    std::fs::remove_file(dir.join(FILE_NAME)).unwrap();
+    let mut next = claimed(&dir);
+    next.persist(&session(vec![untitled(2, live("new", 2, 0))]))
+        .unwrap();
+    assert!(precious.exists());
+    drop(next);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// 退避して残した `session.json.broken` から本文の名前を読めなければ（JSON でない）、どの本文を指すか分からない
+/// ので、前の起動の残りを消さない
+#[test]
+fn texts_are_not_removed_while_the_kept_session_names_nothing_readable() {
+    let dir = temp_dir("kept-session-not-json");
+    let mut finished = claimed(&dir);
+    finished
+        .persist(&session(vec![untitled(1, live("precious", 1, 0))]))
+        .unwrap();
+    let precious = dir.join(TEXT_FOLDER).join(&named_texts(&dir)[0]);
+    let stray = precious.with_file_name("9-1.txt");
+    std::fs::write(&stray, "stray").unwrap();
+    drop(finished);
+    std::fs::write(broken_path(&dir.join(FILE_NAME)), "{").unwrap();
+    std::fs::remove_file(dir.join(FILE_NAME)).unwrap();
+    let mut next = claimed(&dir);
+    next.persist(&session(vec![untitled(2, live("new", 2, 0))]))
+        .unwrap();
+    assert!(precious.exists());
+    assert!(stray.exists());
+    drop(next);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 /// 退避して残した `session.json.broken` があるのに読めなければ、どの本文を指すか分からないので、前の起動の残りを
 /// 消さない。読めるようになれば、指さない残りだけを消す
 #[test]
@@ -1089,9 +1141,11 @@ fn what_is_kept_aside_is_not_cleaned_up_right_away() {
         assert!(dir.join(BROKEN_FOLDER).join(name).exists(), "{name}");
     }
     assert!(broken_path(&dir.join(FILE_NAME)).exists());
-    // 30 日を超えたあとの片付けでは消える
+    // 30 日を超えたあとの片付けで消える（移した `session.json.broken` は JSON でなく、どの本文を指すか分からない
+    // ので、本文はそれを消したあとの片付けで消える）
     let later =
         std::time::SystemTime::now() + cleanup::KEEP_FOR + std::time::Duration::from_mins(1);
+    assert_eq!(clean_up(&dir, later), 1);
     assert!(clean_up(&dir, later) > 0);
     assert!(!dir.join(BROKEN_FOLDER).exists());
     assert!(!broken_path(&dir.join(FILE_NAME)).exists());

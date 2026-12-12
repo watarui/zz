@@ -13,7 +13,8 @@
 //! `session.broken`・`session.json.broken` そのものがシンボリックリンクなら、その先には触らない。
 //!
 //! `session.json.broken` を消しても、それが指していた本文はその回は残す（指していたかは消す前に読む）。次の
-//! 片付けで、ほかの決まりに従って消える。
+//! 片付けで、ほかの決まりに従って消える。指していたかは版を見ずに本文の名前だけで読み、名前を読めなければ（JSON で
+//! ないなど）、その回は本文を 1 つも消さない（[`References::Unknown`]）。
 //!
 //! 途中で落ちて残った書きかけの `session.json.<pid>.<番号>.tmp` は、錠をつかんだ持ち主なら、自分のプロセスの番号で
 //! ないものを古さによらず消す（[`Temporaries`]。中に開いていたファイルのパスが入っている）。`session.json` を書くのは
@@ -49,9 +50,18 @@ pub(super) enum Kind {
     Kept { name: String },
 }
 
+/// 今の `session.json` と `session.json.broken` が指す本文の名前
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum References {
+    /// どちらも名前を読めた（ないものは何も指さない）
+    Known(HashSet<String>),
+    /// どちらかの名前を読めなかった（JSON でないなど）。どの本文を指すか分からない
+    Unknown,
+}
+
 impl Leftover {
-    /// `now` に消してよいか。`referenced` は今の `session.json` と `session.json.broken` が指す本文の名前
-    pub(super) fn expired(&self, referenced: &HashSet<String>, now: SystemTime) -> bool {
+    /// `now` に消してよいか。指されているかもしれない本文（名前が分からないときは、どの本文も）は消さない
+    pub(super) fn expired(&self, referenced: &References, now: SystemTime) -> bool {
         // 時刻が分からない・最後に変わった時刻が今より先（時計が戻った）なら古くない
         let old = self
             .times
@@ -60,7 +70,10 @@ impl Leftover {
             .is_some_and(|&newest| now.duration_since(newest).is_ok_and(|age| age > KEEP_FOR));
         old && match &self.kind {
             Kind::BrokenIndex => true,
-            Kind::Kept { name } => !referenced.contains(name),
+            Kind::Kept { name } => match referenced {
+                References::Known(names) => !names.contains(name),
+                References::Unknown => false,
+            },
         }
     }
 }
@@ -139,11 +152,23 @@ fn temporary_writer(name: &str) -> Option<u32> {
 fn remove_leftovers(data_dir: &Path, now: SystemTime) -> usize {
     let index = data_dir.join(FILE_NAME);
     // 指しているかは、消す前に読む（消した `session.json.broken` が指していた本文は、この回は残す）
-    // あるのに読めなければ、どの本文を指すか分からないので、この回は何も片付けない
-    let mut referenced = HashSet::new();
+    // あるのに読めなければ、どの本文を指すか分からないので、この回は何も片付けない。読めても本文の名前を読めなければ
+    // （JSON でないなど）、この回は本文を消さない（古い `session.json.broken` そのものは消すので、次の回からは
+    // ほかの決まりで片付く）
+    let mut referenced = References::Known(HashSet::new());
     for path in [index.clone(), broken_path(&index)] {
         match std::fs::read(&path) {
-            Ok(bytes) => referenced.extend(text_names(&bytes)),
+            Ok(bytes) => match (text_names(&bytes), &mut referenced) {
+                (Some(names), References::Known(known)) => known.extend(names),
+                (Some(_), References::Unknown) => {}
+                (None, _) => {
+                    log::info!(
+                        "session.cleanup_texts_kept reason=unnamed name={}",
+                        crate::logger::file_value(&path)
+                    );
+                    referenced = References::Unknown;
+                }
+            },
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Err(error) => {
                 // 読めないので、今回は古い残りを片付けない

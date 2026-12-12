@@ -350,8 +350,8 @@ impl Store {
             .map(|text| text.file.clone())
             .collect();
         // 退避して残した `session.json.broken` が指す本文も消さない（読めなかった `session.json` の本文を
-        // `session.broken/` へ移せずに残したとき）。あるのに読めなければ、どれを指すか分からないので、自分のほかの
-        // 持ち分を消さない（自分の持ち分は消す。今の起動が書いたものだけなので）
+        // `session.broken/` へ移せずに残したとき）。版は見ない。あるのに読めない・本文の名前を読めなければ、どれを
+        // 指すか分からないので、自分のほかの持ち分を消さない（自分の持ち分は消す。今の起動が書いたものだけなので）
         let known = match kept_text_names(&self.index) {
             Some(names) => {
                 referenced.extend(names);
@@ -573,11 +573,18 @@ fn read_owner_folders(folder: &Path) -> std::io::Result<Vec<(PathBuf, String)>> 
     Ok(folders)
 }
 
-/// `index`（`session.json`）を退避して残した `session.json.broken` が指す本文の名前。なければ空、あるのに読めなければ
-/// `None`。めったにないので、書き出しのたびに読む
+/// `index`（`session.json`）を退避して残した `session.json.broken` が指す本文の名前。なければ空、あるのに読めない・
+/// 本文の名前を読めなければ `None`。めったにないので、書き出しのたびに読む
 fn kept_text_names(index: &Path) -> Option<Vec<String>> {
     match std::fs::read(broken_path(index)) {
-        Ok(bytes) => Some(text_names(&bytes)),
+        Ok(bytes) => {
+            let names = text_names(&bytes);
+            if names.is_none() {
+                // 書き出しのたびに出るので debug
+                log::debug!("session.cleanup_skipped reason=broken_unnamed");
+            }
+            names
+        }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Some(Vec::new()),
         Err(error) => {
             // 書き出しのたびに出るので debug
