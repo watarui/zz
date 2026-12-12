@@ -52,9 +52,15 @@ pub struct LedgerKey {
     pub reason: Option<&'static str>,
 }
 
-/// キーの台帳（Markdown）。`shortcuts` と `leader` は、出す設定で効いているもの
+/// キーの台帳（Markdown）。`shortcuts` と `leader` は、出す設定で効いているもの。`label_jump` は設定
+/// `vim.label_jump`（切っていれば、Markdown のプレビューの節に `gs` の行を出さない）
 #[must_use]
-pub fn markdown(language: UiLanguage, shortcuts: &[AppCommandKeys], leader: &Leader) -> String {
+pub fn markdown(
+    language: UiLanguage,
+    shortcuts: &[AppCommandKeys],
+    leader: &Leader,
+    label_jump: bool,
+) -> String {
     let mut doc = Doc {
         language,
         out: String::new(),
@@ -66,7 +72,7 @@ pub fn markdown(language: UiLanguage, shortcuts: &[AppCommandKeys], leader: &Lea
     doc.other_vim_keys();
     doc.table_view(leader);
     doc.ex_commands();
-    doc.shortcuts(shortcuts);
+    doc.shortcuts(shortcuts, label_jump);
     doc.leader_keys(leader);
     doc.differences();
     doc.not_in_zz();
@@ -569,7 +575,7 @@ impl Doc {
         );
     }
 
-    fn shortcuts(&mut self, shortcuts: &[AppCommandKeys]) {
+    fn shortcuts(&mut self, shortcuts: &[AppCommandKeys], label_jump: bool) {
         self.chapter(Chapter::Shortcuts);
         self.paragraph(crate::text!(
             "Keys are written as the app reads them (cmd = Command, alt = Option on macOS). The view toggles share one family: ctrl-cmd on macOS, ctrl-alt on Linux. Commands without keys are in the command palette."
@@ -627,8 +633,7 @@ impl Doc {
         self.paragraph(crate::text!(
             "In the preview (Toggle Markdown Preview, :set preview) nothing is typed, so these keys read on with or without Vim. <Leader> and the key after it run app commands there as in the text. Keys opens in the preview."
         ));
-        let rows: Vec<Vec<String>> = super::preview::KEYS
-            .iter()
+        let rows: Vec<Vec<String>> = super::preview::shown_rows(label_jump)
             .map(|row| vec![codes(&row.names()), self.cell(row.description)])
             .collect();
         self.table(&[crate::text!("Key"), crate::text!("Does")], &rows);
@@ -878,7 +883,7 @@ mod tests {
 
     /// 既定の設定の台帳
     fn ledger(language: UiLanguage) -> String {
-        markdown(language, &shortcuts(), &leader())
+        markdown(language, &shortcuts(), &leader(), true)
     }
 
     /// 章の、見出し（`## 6. …`）のあとから次の章の前まで
@@ -1293,7 +1298,7 @@ mod tests {
     #[test]
     fn the_leader_key_is_shown_in_the_vim_keys_chapter() {
         let rows = |leader: &Leader| -> Vec<Vec<String>> {
-            let text = markdown(UiLanguage::En, &shortcuts(), leader);
+            let text = markdown(UiLanguage::En, &shortcuts(), leader, true);
             let first = chapter(&text, Chapter::VimKeys).to_string();
             first
                 .lines()
@@ -1364,7 +1369,7 @@ mod tests {
             command: CommandId::Save,
             label: "Save",
         });
-        let text = markdown(UiLanguage::En, &shortcuts(), &changed);
+        let text = markdown(UiLanguage::En, &shortcuts(), &changed, true);
         assert!(
             chapter(&text, Chapter::LeaderKeys)
                 .starts_with("`<Leader>` is `,` (changed in settings), set with vim.leader.")
@@ -1397,7 +1402,7 @@ mod tests {
             key: None,
             ..leader()
         };
-        let text = markdown(UiLanguage::En, &shortcuts(), &off);
+        let text = markdown(UiLanguage::En, &shortcuts(), &off, true);
         assert!(chapter(&text, Chapter::LeaderKeys).starts_with("`<Leader>` is not used"));
         assert_eq!(rows(&text), Vec::<Vec<String>>::new());
     }
@@ -1415,7 +1420,7 @@ mod tests {
         let row = "| `shift shift` | `shift shift` | Anywhere | Shift alone, twice within 350 ms, with no other key, click or scroll between. Not counted while an input method is composing text. Turn off with double_shift = false under [palette] in the settings |";
         let mut list = shortcuts();
         list.push(everywhere(Vec::new(), false));
-        let text = markdown(UiLanguage::En, &list, &leader());
+        let text = markdown(UiLanguage::En, &list, &leader(), true);
         let rows: Vec<&str> = chapter(&text, Chapter::Shortcuts)
             .lines()
             .filter(|line| line.contains("shift shift"))
@@ -1436,7 +1441,7 @@ mod tests {
         };
         let mut list = shortcuts();
         list.push(everywhere(vec![key], true));
-        let text = markdown(UiLanguage::En, &list, &leader());
+        let text = markdown(UiLanguage::En, &list, &leader(), true);
         let fifth: Vec<&str> = chapter(&text, Chapter::Shortcuts)
             .lines()
             .map(without_number)
@@ -1454,7 +1459,7 @@ mod tests {
         );
         assert_eq!(fifth[at + 1], format!("| — {row}"));
         // 日本語
-        let japanese = markdown(UiLanguage::Ja, &list, &leader());
+        let japanese = markdown(UiLanguage::Ja, &list, &leader(), true);
         assert!(
             chapter(&japanese, Chapter::Shortcuts).contains(
                 "| `shift shift` | `shift shift` | どこでも | Shift だけを 350 ms 以内に 2 回"
@@ -1470,14 +1475,14 @@ mod tests {
     fn shortcuts_changed_in_settings_are_marked() {
         let mut changed = shortcuts();
         changed[1].changed = true;
-        let text = markdown(UiLanguage::En, &changed, &leader());
+        let text = markdown(UiLanguage::En, &changed, &leader(), true);
         let fifth = chapter(&text, Chapter::Shortcuts);
         assert!(
             fifth.contains("| Keys `zz.show_keys` (changed in settings) |"),
             "{fifth}"
         );
         assert!(fifth.contains("| New Tab `workspace.new_tab` |"));
-        let japanese = markdown(UiLanguage::Ja, &changed, &leader());
+        let japanese = markdown(UiLanguage::Ja, &changed, &leader(), true);
         assert!(chapter(&japanese, Chapter::Shortcuts).contains("（設定で変更）"));
     }
 
@@ -1570,6 +1575,21 @@ mod tests {
         for row in rows {
             assert_ne!(row[0], "—", "{row:?}");
         }
+    }
+
+    /// 設定 `vim.label_jump` を切った台帳は、Markdown のプレビューの節に `gs` の行を出さない
+    #[test]
+    fn the_preview_section_leaves_out_gs_when_label_jump_is_off() {
+        let gs_rows = |label_jump| {
+            let text = markdown(UiLanguage::En, &shortcuts(), &leader(), label_jump);
+            let (_, preview) = text.split_once("### Markdown preview").unwrap();
+            preview
+                .lines()
+                .filter(|line| without_number(line).starts_with("| `gs` |"))
+                .count()
+        };
+        assert_eq!(gs_rows(true), 1);
+        assert_eq!(gs_rows(false), 0);
     }
 
     /// 日本語で作ると、見出し・説明・理由が訳で出る

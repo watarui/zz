@@ -1339,6 +1339,20 @@ fn pausing_after_g_in_the_preview_shows_gg(cx: &mut TestAppContext) {
     assert!(!drawn(cx));
 }
 
+/// 設定 `vim.label_jump` を切ると、プレビューの一覧にも `g` の待ちにも `gs` の行を出さない（テキストと同じ）
+#[gpui_kit::test]
+fn the_preview_key_guide_leaves_out_gs_when_label_jump_is_off(cx: &mut TestAppContext) {
+    let (view, cx) = open_preview(cx, NOTES, |config| config.vim.label_jump = false);
+    keys(cx, "?");
+    let sections = overview(&view, cx).expect("the overview is shown");
+    let listed = section_keys(&sections, PREVIEW_TITLE);
+    assert!(!listed.iter().any(|keys| keys == "gs"), "{listed:?}");
+    assert!(listed.iter().any(|keys| keys == "gg Home"), "{listed:?}");
+    keys(cx, "<esc>g");
+    pause(cx);
+    assert_eq!(hints(&view, cx), Some(vec![row("g", "Go to the top")]));
+}
+
 /// 設定でキーガイドを切ると、プレビューの `g` の待ちでも出さない（一覧は頼まれたものなので出す）
 #[gpui_kit::test]
 fn the_setting_turns_the_preview_hints_off(cx: &mut TestAppContext) {

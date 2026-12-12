@@ -795,13 +795,14 @@ impl Workspace {
         }
     }
 
-    /// キーの台帳を今の表示言語と今の設定のキー（`[keys]` と `vim.leader`）で開く。同じ中身の台帳のタブ
-    /// （使い捨てのまま）があれば、新しく開かずにそのタブを選ぶ
+    /// キーの台帳を今の表示言語と今の設定のキー（`[keys]` と `vim.leader`・`vim.label_jump`）で開く。同じ中身の
+    /// 台帳のタブ（使い捨てのまま）があれば、新しく開かずにそのタブを選ぶ
     fn open_keys(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let text = key_ledger::markdown(
             crate::i18n::language(),
             &crate::shortcuts::app_command_keys(&self.config.keys.shortcuts),
             &crate::registry::leader(&self.config),
+            self.config.vim.label_jump,
         );
         self.open_disposable(text, window, cx);
     }

@@ -20,7 +20,8 @@
 //! キーの表（[`KEYS`]）が正本で、キーの台帳の節も、キーガイドも、キーを受け取るのもこの表から引く（表にキーを足せば、
 //! 台帳とキーガイドに出て、打てば効く）:
 //! - キーガイドの一覧（[`key_guide_overview`]）は表をそのまま 1 段に、`g` の待ち（[`PreviewKeys::key_guide`]）は
-//!   表の `g` で始まるキー（`gg`）の続きを並べる
+//!   表の `g` で始まるキー（`gg`）の続きを並べる。設定 `vim.label_jump` を切っていれば、どちらにも台帳にも `gs` の
+//!   行を出さない（[`shown_rows`]。テキストのキーガイドと同じく、効かないキーを出さない）
 //! - [`PreviewKeys::handle`] は、打ったキーを台帳の書き方（`j` `Ctrl-D` `PageDown`。`g` のあとなら `gg`）にして
 //!   表を引く。`g` を打って続きを待つのは、表に `g` で始まるキーがあるとき
 //!
@@ -93,7 +94,7 @@ pub const KEYS: &[PreviewKeyRow] = &[
         ],
         crate::text!("Next / previous match"),
     ),
-    // 設定 `vim.label_jump` を切っていれば、Shell が何もしない（表の行は残す）
+    // 設定 `vim.label_jump` を切っていれば、Shell が何もしない（キーガイドと台帳にも出さない。[`shown_rows`]）
     row(
         &[key("gs", PreviewEffect::LabelJump)],
         crate::text!("Jump to a place on the screen: type its first characters, then its label"),
@@ -134,6 +135,20 @@ impl PreviewKeyRow {
     pub fn names(&self) -> Vec<&'static str> {
         self.keys.iter().map(|key| key.name).collect()
     }
+
+    /// ラベルジャンプ（`gs`）の行か
+    fn is_label_jump(&self) -> bool {
+        self.keys
+            .iter()
+            .any(|key| key.does == Does::Effect(PreviewEffect::LabelJump))
+    }
+}
+
+/// キーガイドとキーの台帳に出す、表（[`KEYS`]）の行（表の順）。`label_jump` は設定 `vim.label_jump` で、切って
+/// いればラベルジャンプ（`gs`）の行を除く
+pub fn shown_rows(label_jump: bool) -> impl Iterator<Item = &'static PreviewKeyRow> {
+    KEYS.iter()
+        .filter(move |row| label_jump || !row.is_label_jump())
 }
 
 /// 表の行のキー 1 つ
@@ -227,11 +242,10 @@ const fn key_label(key: Key) -> Option<&'static str> {
 }
 
 /// プレビューの基本のキーの一覧（F1・[`KEY_GUIDE_KEY`]）: キーの台帳と同じ表を、見出しつきの 1 段にする
-/// （テキストの一覧と同じく、最後に閉じ方を添える）
+/// （テキストの一覧と同じく、最後に閉じ方を添える）。`label_jump` は設定 `vim.label_jump`（[`shown_rows`]）
 #[must_use]
-pub fn key_guide_overview() -> KeyGuide {
-    let entries = KEYS
-        .iter()
+pub fn key_guide_overview(label_jump: bool) -> KeyGuide {
+    let entries = shown_rows(label_jump)
         .map(|row| GuideEntry {
             keys: Cow::Owned(row.names().join(" ")),
             description: row.description,
@@ -247,9 +261,9 @@ pub fn key_guide_overview() -> KeyGuide {
     }
 }
 
-/// `g` のあとに打てるキー: 表の `g` で始まるキー（`gg`）の続きと、その行の説明
-fn after_g() -> Vec<GuideEntry> {
-    KEYS.iter()
+/// `g` のあとに打てるキー: 表の `g` で始まるキー（`gg`）の続きと、その行の説明（`label_jump` は [`shown_rows`]）
+fn after_g(label_jump: bool) -> Vec<GuideEntry> {
+    shown_rows(label_jump)
         .flat_map(|row| {
             row.keys.iter().filter_map(move |key| {
                 Some(GuideEntry {
@@ -369,11 +383,12 @@ impl PreviewKeys {
         }
     }
 
-    /// 今の待ちで出すキーガイド（`g` のあとに打てるキーか、`<Leader>` のあとのコマンド）
+    /// 今の待ちで出すキーガイド（`g` のあとに打てるキーか、`<Leader>` のあとのコマンド）。`label_jump` は設定
+    /// `vim.label_jump`（[`shown_rows`]）
     #[must_use]
-    pub fn key_guide(self, leader: &Leader) -> Option<KeyGuide> {
+    pub fn key_guide(self, leader: &Leader, label_jump: bool) -> Option<KeyGuide> {
         match self.waiting()? {
-            Waiting::G(_) => Some(KeyGuide::listing(after_g(), None)),
+            Waiting::G(_) => Some(KeyGuide::listing(after_g(label_jump), None)),
             waiting => Some(waiting.guide(&[], leader)),
         }
     }
@@ -568,7 +583,7 @@ mod tests {
     /// 一覧は、キーの台帳と同じ表をそのまま 1 段に並べ、テキストの一覧と同じ閉じ方を添える
     #[test]
     fn the_overview_lists_the_ledger_keys_in_one_section() {
-        let guide = key_guide_overview();
+        let guide = key_guide_overview(true);
         assert_eq!(guide.sections.len(), 1, "1 段");
         let section = guide.sections.first().unwrap();
         let rows: Vec<(&str, &str)> = section
@@ -602,10 +617,10 @@ mod tests {
     fn the_key_guide_after_g_lists_what_follows_g() {
         let mut keys = PreviewKeys::default();
         assert_eq!(keys.waiting(), None);
-        assert_eq!(keys.key_guide(&leader()), None);
+        assert_eq!(keys.key_guide(&leader(), true), None);
         press(&mut keys, key(Key::Char('g')));
         assert_eq!(keys.waiting(), Some(Waiting::G(Place::Normal)));
-        let guide = keys.key_guide(&leader()).expect("g を待っている");
+        let guide = keys.key_guide(&leader(), true).expect("g を待っている");
         let rows: Vec<(&str, &str)> = guide
             .entries
             .iter()
@@ -623,11 +638,34 @@ mod tests {
         );
         assert_eq!(scrolls(&mut keys, key(Key::Char('g'))), Some(Scroll::Top));
         assert_eq!(keys.waiting(), None);
-        assert_eq!(keys.key_guide(&leader()), None);
+        assert_eq!(keys.key_guide(&leader(), true), None);
         // ほかのキーでも待ちは消える
         press(&mut keys, key(Key::Char('g')));
         press(&mut keys, key(Key::Escape));
         assert_eq!(keys.waiting(), None);
+    }
+
+    /// 設定 `vim.label_jump` を切ると、一覧にも `g` の待ちにも `gs` の行を出さない（ほかの行は同じ）
+    #[test]
+    fn the_key_guide_leaves_out_gs_when_label_jump_is_off() {
+        let listed = |guide: &KeyGuide| -> Vec<String> {
+            guide
+                .sections
+                .iter()
+                .flat_map(|section| &section.entries)
+                .chain(&guide.entries)
+                .map(|entry| entry.keys.to_string())
+                .collect()
+        };
+        let on = listed(&key_guide_overview(true));
+        let off = listed(&key_guide_overview(false));
+        assert!(on.iter().any(|keys| keys == "gs"), "{on:?}");
+        let without_gs: Vec<String> = on.into_iter().filter(|keys| keys != "gs").collect();
+        assert_eq!(off, without_gs);
+        let mut keys = PreviewKeys::default();
+        press(&mut keys, key(Key::Char('g')));
+        let after_g = keys.key_guide(&leader(), false).expect("g を待っている");
+        assert_eq!(listed(&after_g), ["g"]);
     }
 
     /// アプリのショートカット（Cmd・Ctrl-Tab など）と、プレビューで使わないキーは渡す。`Ctrl-D` は Ctrl と `d` で、
@@ -668,7 +706,7 @@ mod tests {
             Reaction::Handled(Vec::new())
         );
         assert_eq!(keys.waiting(), Some(Waiting::Leader(Place::Normal)));
-        let guide = keys.key_guide(&leader()).expect("キーガイド");
+        let guide = keys.key_guide(&leader(), true).expect("キーガイド");
         let listed: Vec<&str> = guide
             .entries
             .iter()

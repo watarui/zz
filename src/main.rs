@@ -132,6 +132,7 @@ fn print_keys(language: Option<UiLanguage>) {
         language,
         &shortcuts::app_command_keys(&defaults.keys.shortcuts),
         &registry::leader(&defaults),
+        defaults.vim.label_jump,
     );
     let _ = write!(std::io::stdout(), "{markdown}");
 }
