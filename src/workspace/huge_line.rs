@@ -90,8 +90,23 @@ impl Workspace {
         Opening::Asked
     }
 
-    /// 列の先頭のファイルを尋ねる（尋ねている間・列が空なら何もしない）
+    /// 列の先頭のファイルを尋ねる（尋ねている間・列が空なら何もしない）。ほかの問い（閉じる前の問いなど）が出て
+    /// いれば、その答えのあとで尋ねる（端末から開いたときなど、利用者が問いに答えている最中にも並ぶので、取り消し
+    /// として開かずに終えない）
     fn ask_next_huge_line(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if window.has_active_prompt() {
+            if !self.huge_lines.is_empty() {
+                let answered = prompt::answered(window, cx);
+                cx.spawn_in(window, async move |this, cx| {
+                    answered.await;
+                    let _ = this.update_in(cx, |this, window, cx| {
+                        this.ask_next_huge_line(window, cx);
+                    });
+                })
+                .detach();
+            }
+            return;
+        }
         let Some(waiting) = self.huge_lines.ask() else {
             return;
         };

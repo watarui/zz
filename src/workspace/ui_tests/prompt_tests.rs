@@ -76,6 +76,64 @@ fn ask_to_close(cx: &mut VisualTestContext) {
     assert!(prompt_shown(cx), "閉じる前に尋ねる");
 }
 
+/// 窓を入れて、中身が `first` の無題のタブ（1）と `memo` の無題のタブ（2。選んでいる）で始め、2 を閉じる問いを
+/// 出す。外界には、とても長い行のある `/w/huge.txt` を置く
+fn ask_to_close_with_a_huge_file<'a>(
+    cx: &'a mut TestAppContext,
+    first: &str,
+) -> (Entity<Workspace>, &'a mut VisualTestContext) {
+    let huge = format!("{}\n", "x".repeat(zz_core::layout::HUGE_LINE_BYTES + 10));
+    let host = Arc::new(MemoryHost::default().with_file("/w/huge.txt", &huge));
+    let session = Session {
+        tabs: vec![untitled(1, first), untitled(2, "memo")],
+        selected: Some(TabId::new(2)),
+    };
+    let (workspace, cx) = open_with(cx, &host, Some(session), with_vim());
+    cx.update(|_, cx| crate::prompt::install(cx));
+    ask_to_close(cx);
+    (workspace, cx)
+}
+
+/// 閉じる問いを出している間に、とても長い行のあるファイルを開こうとしたら（端末の `zz` など）、開く前の問いは
+/// 閉じる問いに答えたあとで出す（先の問いの間は出せないので、待たせる。取り消しとして黙って開かないのではない）
+#[gpui_kit::test]
+fn a_huge_line_file_opened_during_a_prompt_is_asked_about_afterwards(cx: &mut TestAppContext) {
+    let (workspace, cx) = ask_to_close_with_a_huge_file(cx, "");
+    open_path(&workspace, cx, "/w/huge.txt");
+    assert_eq!(tab_ids(&workspace, cx), [1, 2]);
+    // 閉じる問いを取り消すと、開く前の問いが出る
+    press(cx, "escape");
+    render(cx);
+    assert!(prompt_shown(cx), "開く前に尋ねる");
+    assert_eq!(tab_ids(&workspace, cx), [1, 2]);
+    // 開くを選べば開く（フォーカスは取り消しにあるので、隣へ移る）
+    press(cx, "h");
+    press(cx, "enter");
+    assert!(!prompt_shown(cx));
+    assert_eq!(tab_ids(&workspace, cx), [1, 2, 3]);
+}
+
+/// 閉じる問いでタブを閉じたあとに出た、開く前の問いを取り消すと、フォーカスは残ったタブの本文にある（閉じた
+/// タブに戻らない）
+#[gpui_kit::test]
+fn keys_reach_the_remaining_tab_after_both_prompts(cx: &mut TestAppContext) {
+    let (workspace, cx) = ask_to_close_with_a_huge_file(cx, "one");
+    open_path(&workspace, cx, "/w/huge.txt");
+    // 閉じる
+    press(cx, "h");
+    press(cx, "enter");
+    render(cx);
+    assert_eq!(tab_ids(&workspace, cx), [1]);
+    assert!(prompt_shown(cx), "開く前に尋ねる");
+    press(cx, "escape");
+    render(cx);
+    assert!(!prompt_shown(cx));
+    assert_eq!(tab_ids(&workspace, cx), [1]);
+    keys(cx, "x");
+    let view = document(&workspace, cx);
+    assert_eq!(body(&view, cx).0, "ne");
+}
+
 /// 取り消せばタブは残り、隣へ移って Enter なら閉じる（キーは本物と同じ道で、窓に届く）
 #[gpui_kit::test]
 fn the_close_prompt_is_answered_with_keys(cx: &mut TestAppContext) {
