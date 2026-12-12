@@ -119,15 +119,19 @@ pub fn stamp(path: &Path) -> Option<DiskStamp> {
 }
 
 /// 文字コード・改行コードを変えて保存する（UTF-8・LF ならテキストを写さずに書く）。
-/// 開いているファイルに書くので、シンボリックリンクはそのままでリンク先に書き、アクセス権も変わらない
+/// 開いているファイルに書くので、シンボリックリンクはそのままでリンク先に書き、アクセス権も変わらない。
+///
+/// 保存したことのログは、書き終えて書けてから書く（裏のスレッドで書くので、書く前に書くと、書き終えていない保存を
+/// 保存したと読み違える。書けなかったことは、呼び出し元の知らせがログに残す）
 pub fn save(path: &Path, bytes: &[u8]) -> Result<(), SaveError> {
     let _span = crate::instrument::span("file.save");
+    std::fs::write(path, bytes).map_err(SaveError::Io)?;
     log::info!(
         "file.saved name={} bytes={}",
         crate::logger::file_value(path),
         bytes.len()
     );
-    std::fs::write(path, bytes).map_err(SaveError::Io)
+    Ok(())
 }
 
 /// 裏のスレッドで書いている保存の数（[`Writing`]）と、0 になったことを知らせる合図
@@ -240,6 +244,26 @@ mod tests {
         wait_for_writes();
         assert!(ended.load(std::sync::atomic::Ordering::SeqCst));
         thread.join().unwrap();
+    }
+
+    /// 保存したことのログ（`file.saved`）は、書き終えて書けたときにだけ書く。書けなかった保存では書かない（裏の
+    /// スレッドで書くので、書く前に書くと、まだ書き終えていない保存を保存したと読み違える）
+    #[test]
+    fn the_saved_line_is_written_only_after_a_successful_write() {
+        let dir = temp_dir("saved-line");
+        let path = dir.join("a.txt");
+        let unwritable = dir.join("missing").join("b.txt");
+        let lines = crate::test_support::capture_log(|| {
+            assert!(save(&unwritable, b"x\n").is_err());
+            save(&path, b"abc\n").unwrap();
+        });
+        let saved: Vec<&str> = lines
+            .iter()
+            .map(|line| line.text.as_str())
+            .filter(|text| text.starts_with("file.saved"))
+            .collect();
+        assert_eq!(saved, ["file.saved name=a.txt bytes=4"]);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// 2 つのスレッドが同じファイルへ書き出しを繰り返しても、どの書き出しも成功し、最後は片方の中身がそろって残る

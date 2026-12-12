@@ -76,8 +76,9 @@ log = 'notice.shown kind=info shape="Substitutions'
 [[step]]
 log = "ex.ran name=w"
 
+# 保存のログは裏で書き終えてから出る（終わりの絵の時には、まだ書いていることがある）ので待つ
 [[step]]
-log = "file.saved name=big.txt"
+wait_log = "file.saved name=big.txt"
 
 [[step]]
 no_log = "notice.shown kind=error"
