@@ -1,0 +1,106 @@
+fonts: ui=Noto Sans CJK JP, mono=Noto Sans Mono CJK JP; fontconfig: monospace -> Noto Sans Mono CJK JP, sans-serif -> Noto Sans CJK JP, monospace:lang=ja -> Noto Sans Mono CJK JP, monospace:lang=zh-cn -> Noto Sans Mono CJK JP, monospace:lang=ko -> Noto Sans Mono CJK JP, sans-serif:lang=ja -> Noto Sans CJK JP, sans-serif:lang=zh-cn -> Noto Sans CJK JP, sans-serif:lang=ko -> Noto Sans CJK JP
+== 05-replacement-composing
+window-backdrop.root.title-bar @0,0 900x33
+window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.0 @36,1 115x32 role=Tab selected=true focused=false
+window-backdrop.root.title-bar.bar.tabs-left @822,6 20x20 role=Button description="Scroll Tabs Left" disabled=true
+window-backdrop.root.title-bar.bar.tabs-right @844,6 20x20 role=Button description="Scroll Tabs Right" disabled=true
+window-backdrop.root.title-bar.bar.new-tab @866,6 20x20 role=Button description="New Tab" focused=false
+window-backdrop.root.title-bar.bar.app-menu @16,6.5 20x20 role=Button description="Menu" focused=false
+window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.0.close-2 @130,7 20x20 role=Button focused=false
+window-backdrop.root.title-bar.window-controls-start @12,16.5 0x0 hidden
+window-backdrop.root.title-bar.window-controls @900,16.5 0x0 hidden
+window-backdrop.root.find-bar.find-pattern @12,37 320x24
+window-backdrop.root.find-bar.find-pattern.input-4294967312 @12,37 320x24 focused=false
+window-backdrop.root.find-bar.find-pattern.input-4294967312.input-state @21,39 280x20 role=TextInput label="Find" placeholder="Find" value="fox" focused=false
+window-backdrop.root.find-bar.case @336,39 22x20 role=Button label="Aa" description="Match case" focused=false
+window-backdrop.root.find-bar.regex @362,39 15x20 role=Button label=".*" description="Regular expression" focused=false
+window-backdrop.root.find-bar.previous @381,39 20x20 role=Button focused=false
+window-backdrop.root.find-bar.next @405,39 20x20 role=Button focused=false
+window-backdrop.root.find-bar.hide @868,39 20x20 role=Button focused=false
+window-backdrop.root.find-bar.find-replacement @12,65 320x24
+window-backdrop.root.find-bar.find-replacement.input-4294967314 @12,65 320x24 focused=true
+window-backdrop.root.find-bar.find-replacement.input-4294967314.input-state @21,67 302x20 role=TextInput label="Replace" placeholder="Replace" value="ちかん" focused=true
+window-backdrop.root.find-bar.replace @336,67 50x20 role=Button label="Replace" focused=false
+window-backdrop.root.find-bar.replace-all @390,67 66x20 role=Button label="Replace All" focused=false
+window-backdrop.root.input-4294967310 @0,100 900x352 focused=false
+window-backdrop.root.input-4294967310.input-state @10,100 890x352 role=MultilineTextInput value=<260 chars #f729f4efe6e73e19> focused=false
+window-backdrop.root.status-bar.mode @0,453 71x27
+window-backdrop.root.status-bar.status-right @533,453 367x27
+window-backdrop.root.status-bar.status-right.key-guide-hint @835,453 65x27
+window-backdrop.root.status-bar.status-right.selection-summary @533,456.5 64x19.5
+window-backdrop.root.status-bar.status-right.status-fixed @605,456.5 222x20
+window-backdrop.root.status-bar.status-right.status-fixed.read-only @635,456.5 20x20 role=Button description="Editable (click to make read-only)" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.wrap @663,456.5 20x20 role=Button description="Wrapping at the window width (click to turn off)" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.dropdown-menu:Name("language").popover:dropdown-menu:Name("language").language @691,456.5 59x20 role=Button label="Plain Text" description="Language" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.dropdown-menu:Name("line-ending").popover:dropdown-menu:Name("line-ending").line-ending @758,456.5 21x20 role=Button label="LF" description="Line ending for saving" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.dropdown-menu:Name("encoding").popover:dropdown-menu:Name("encoding").encoding @787,456.5 40x20 role=Button label="UTF-8" description="Encoding for saving" focused=false
+== 09-replacement-committed
+window-backdrop.root.title-bar @0,0 900x33
+window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.0 @36,1 115x32 role=Tab selected=true focused=false
+window-backdrop.root.title-bar.bar.tabs-left @822,6 20x20 role=Button description="Scroll Tabs Left" disabled=true
+window-backdrop.root.title-bar.bar.tabs-right @844,6 20x20 role=Button description="Scroll Tabs Right" disabled=true
+window-backdrop.root.title-bar.bar.new-tab @866,6 20x20 role=Button description="New Tab" focused=false
+window-backdrop.root.title-bar.bar.app-menu @16,6.5 20x20 role=Button description="Menu" focused=false
+window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.0.close-2 @130,7 20x20 role=Button focused=false
+window-backdrop.root.title-bar.window-controls-start @12,16.5 0x0 hidden
+window-backdrop.root.title-bar.window-controls @900,16.5 0x0 hidden
+window-backdrop.root.find-bar.find-pattern @12,37 320x24
+window-backdrop.root.find-bar.find-pattern.input-4294967312 @12,37 320x24 focused=false
+window-backdrop.root.find-bar.find-pattern.input-4294967312.input-state @21,39 280x20 role=TextInput label="Find" placeholder="Find" value="fox" focused=false
+window-backdrop.root.find-bar.case @336,39 22x20 role=Button label="Aa" description="Match case" focused=false
+window-backdrop.root.find-bar.regex @362,39 15x20 role=Button label=".*" description="Regular expression" focused=false
+window-backdrop.root.find-bar.previous @381,39 20x20 role=Button focused=false
+window-backdrop.root.find-bar.next @405,39 20x20 role=Button focused=false
+window-backdrop.root.find-bar.hide @868,39 20x20 role=Button focused=false
+window-backdrop.root.find-bar.find-replacement @12,65 320x24
+window-backdrop.root.find-bar.find-replacement.input-4294967314 @12,65 320x24 focused=true
+window-backdrop.root.find-bar.find-replacement.input-4294967314.input-state @21,67 302x20 role=TextInput label="Replace" placeholder="Replace" value="置換" focused=true
+window-backdrop.root.find-bar.replace @336,67 50x20 role=Button label="Replace" focused=false
+window-backdrop.root.find-bar.replace-all @390,67 66x20 role=Button label="Replace All" focused=false
+window-backdrop.root.input-4294967310 @0,100 900x352 focused=false
+window-backdrop.root.input-4294967310.input-state @10,100 890x352 role=MultilineTextInput value=<260 chars #f729f4efe6e73e19> focused=false
+window-backdrop.root.status-bar.mode @0,453 71x27
+window-backdrop.root.status-bar.status-right @533,453 367x27
+window-backdrop.root.status-bar.status-right.key-guide-hint @835,453 65x27
+window-backdrop.root.status-bar.status-right.selection-summary @533,456.5 64x19.5
+window-backdrop.root.status-bar.status-right.status-fixed @605,456.5 222x20
+window-backdrop.root.status-bar.status-right.status-fixed.read-only @635,456.5 20x20 role=Button description="Editable (click to make read-only)" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.wrap @663,456.5 20x20 role=Button description="Wrapping at the window width (click to turn off)" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.dropdown-menu:Name("language").popover:dropdown-menu:Name("language").language @691,456.5 59x20 role=Button label="Plain Text" description="Language" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.dropdown-menu:Name("line-ending").popover:dropdown-menu:Name("line-ending").line-ending @758,456.5 21x20 role=Button label="LF" description="Line ending for saving" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.dropdown-menu:Name("encoding").popover:dropdown-menu:Name("encoding").encoding @787,456.5 40x20 role=Button label="UTF-8" description="Encoding for saving" focused=false
+== 12-replaced-one
+window-backdrop.root.title-bar @0,0 900x33
+window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.0 @36,1 115x32 role=Tab selected=true focused=false
+window-backdrop.root.title-bar.bar.tabs-left @822,6 20x20 role=Button description="Scroll Tabs Left" disabled=true
+window-backdrop.root.title-bar.bar.tabs-right @844,6 20x20 role=Button description="Scroll Tabs Right" disabled=true
+window-backdrop.root.title-bar.bar.new-tab @866,6 20x20 role=Button description="New Tab" focused=false
+window-backdrop.root.title-bar.bar.app-menu @16,6.5 20x20 role=Button description="Menu" focused=false
+window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.0.close-2 @130,7 20x20 role=Button focused=false
+window-backdrop.root.title-bar.window-controls-start @12,16.5 0x0 hidden
+window-backdrop.root.title-bar.window-controls @900,16.5 0x0 hidden
+window-backdrop.root.find-bar.find-pattern @12,37 320x24
+window-backdrop.root.find-bar.find-pattern.input-4294967312 @12,37 320x24 focused=false
+window-backdrop.root.find-bar.find-pattern.input-4294967312.input-state @21,39 280x20 role=TextInput label="Find" placeholder="Find" value="fox" focused=false
+window-backdrop.root.find-bar.case @336,39 22x20 role=Button label="Aa" description="Match case" focused=false
+window-backdrop.root.find-bar.regex @362,39 15x20 role=Button label=".*" description="Regular expression" focused=false
+window-backdrop.root.find-bar.previous @381,39 20x20 role=Button focused=false
+window-backdrop.root.find-bar.next @405,39 20x20 role=Button focused=false
+window-backdrop.root.find-bar.hide @868,39 20x20 role=Button focused=false
+window-backdrop.root.find-bar.find-replacement @12,65 320x24
+window-backdrop.root.find-bar.find-replacement.input-4294967314 @12,65 320x24 focused=true
+window-backdrop.root.find-bar.find-replacement.input-4294967314.input-state @21,67 302x20 role=TextInput label="Replace" placeholder="Replace" value="置換" focused=true
+window-backdrop.root.find-bar.replace @336,67 50x20 role=Button label="Replace" focused=false
+window-backdrop.root.find-bar.replace-all @390,67 66x20 role=Button label="Replace All" focused=false
+window-backdrop.root.input-4294967310 @0,100 900x352 focused=false
+window-backdrop.root.input-4294967310.input-state @10,100 890x352 role=MultilineTextInput value=<259 chars #7187f87185e8fa24> focused=false
+window-backdrop.root.status-bar.mode @0,453 71x27
+window-backdrop.root.status-bar.status-right @533,453 367x27
+window-backdrop.root.status-bar.status-right.key-guide-hint @835,453 65x27
+window-backdrop.root.status-bar.status-right.selection-summary @533,456.5 64x19.5
+window-backdrop.root.status-bar.status-right.status-fixed @605,456.5 222x20
+window-backdrop.root.status-bar.status-right.status-fixed.read-only @635,456.5 20x20 role=Button description="Editable (click to make read-only)" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.wrap @663,456.5 20x20 role=Button description="Wrapping at the window width (click to turn off)" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.dropdown-menu:Name("language").popover:dropdown-menu:Name("language").language @691,456.5 59x20 role=Button label="Plain Text" description="Language" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.dropdown-menu:Name("line-ending").popover:dropdown-menu:Name("line-ending").line-ending @758,456.5 21x20 role=Button label="LF" description="Line ending for saving" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.dropdown-menu:Name("encoding").popover:dropdown-menu:Name("encoding").encoding @787,456.5 40x20 role=Button label="UTF-8" description="Encoding for saving" focused=false

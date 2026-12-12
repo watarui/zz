@@ -611,6 +611,8 @@ fn set_after(step: &mut Step, after: u64) {
     match step {
         Step::Keys { after_ms, .. }
         | Step::Text { after_ms, .. }
+        | Step::Preedit { after_ms, .. }
+        | Step::Commit { after_ms, .. }
         | Step::Click { after_ms, .. }
         | Step::Move { after_ms, .. }
         | Step::Wheel { after_ms, .. }

@@ -18,6 +18,11 @@
 //!   OS やフォントで配置が違うと外れ、外れても場面は気づけないため）
 //! - 文字（手順 `text`）: 選んでいるタブの本文の入力欄に、日本語入力の確定と同じ口で入れる（キーの割り当てを通らない）。
 //!   本文の入力欄にフォーカスがなければ場面を止める
+//! - 日本語入力（手順 `preedit`・`commit`）: OS の日本語入力の代わりに、選んでいるタブのフォーカスのある入力欄
+//!   （本文・Vim のコマンドライン・検索バー・レコードの項目）へ、変換の途中の文字（`replace_and_mark_text_in_range`）と
+//!   確定（`replace_text_in_range`）を入れる。間に `keys` を挟むと、変換の途中に押したキーはそのままウインドウへ渡る
+//!   （本物の日本語入力は、変換の途中のキーを先に受け取る。ここではそれをまねない）。入れられる入力欄にフォーカスが
+//!   なければ場面を止める
 //! - 絵: 倍率 2。`NN-<名前>.png` と `result.txt`・`zz.log` を出力のフォルダに書く
 //! - 要素のツリー: 画像を撮るたびに、そのフレームで上流の試験の仕組みが覚えていた要素（ID の並び・場所・大きさ・
 //!   役割・ラベル・値・フォーカスなど）を、出力のフォルダの `elements.tree` に書き足す（[`zz_scene::element_tree`]。
@@ -619,7 +624,17 @@ impl Player {
                 self.pass(Duration::from_millis(*after_ms))?;
             }
             Step::Text { text, after_ms } => {
-                self.type_text(text.as_str())?;
+                self.put_text(text.as_str(), DocumentView::type_text)?;
+                self.pass(STROKE_GAP)?;
+                self.pass(Duration::from_millis(*after_ms))?;
+            }
+            Step::Preedit { text, after_ms } => {
+                self.put_text(text, DocumentView::compose)?;
+                self.pass(STROKE_GAP)?;
+                self.pass(Duration::from_millis(*after_ms))?;
+            }
+            Step::Commit { text, after_ms } => {
+                self.put_text(text.as_str(), DocumentView::commit)?;
                 self.pass(STROKE_GAP)?;
                 self.pass(Duration::from_millis(*after_ms))?;
             }
@@ -750,13 +765,17 @@ impl Player {
         }
     }
 
-    /// 文字を、選んでいるタブの本文の入力欄に入れる（日本語入力の確定と同じ口。[`DocumentView::type_text`]）
-    fn type_text(&mut self, text: &str) -> Result<(), String> {
+    /// 文字を、選んでいるタブの入力欄に `put` で入れる（手順 `text` は本文に確定と同じ口で
+    /// [`DocumentView::type_text`]、`preedit` はフォーカスのある入力欄に変換の途中の文字で [`DocumentView::compose`]、
+    /// `commit` は確定で [`DocumentView::commit`]）
+    fn put_text(
+        &mut self,
+        text: &str,
+        put: fn(&Entity<DocumentView>, &str, &mut Window, &mut gpui_kit::App) -> Result<(), String>,
+    ) -> Result<(), String> {
         self.settle()?;
         let workspace = self.workspace.clone();
-        self.with_window(|window, cx| {
-            DocumentView::type_text(&selected_document(&workspace, cx)?, text, window, cx)
-        })??;
+        self.with_window(|window, cx| put(&selected_document(&workspace, cx)?, text, window, cx))??;
         self.settle()
     }
 

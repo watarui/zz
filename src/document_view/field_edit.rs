@@ -264,8 +264,8 @@ impl FieldEditView {
         self.input.read(cx).presentation().is_masked()
     }
 
-    /// 入力欄（テストが日本語入力の確定前の文字を入れる）
-    #[cfg(test)]
+    /// 入力欄（テストと場面が日本語入力の確定前の文字を入れる）
+    #[cfg(any(test, feature = "scene-player"))]
     pub(super) const fn input(&self) -> &Entity<InputState> {
         &self.input
     }

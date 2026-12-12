@@ -167,6 +167,27 @@ pub enum Step {
         /// 入れたあとの待ち（ms）
         after_ms: u64,
     },
+    /// 日本語入力などの変換の途中の文字（下線の付いた、確定する前の文字）を入れ、`after_ms` 待つ（入れたあと
+    /// [`STROKE_GAP_MS`] 進めてから）。`preedit = "へんかん"`。OS の日本語入力と同じく、フォーカスのある入力欄の、
+    /// 今の変換の途中の文字（なければ選択）を置き換える。空なら変換をやめる（変換の途中の文字を消す）。
+    /// キーの割り当ても Vim のキーも通らない。入れられる入力欄（[`Step::Commit`] と同じ）にフォーカスがなければ、
+    /// 再生器は場面を止める
+    Preedit {
+        /// 変換の途中の文字（空なら変換をやめる）
+        text: String,
+        /// 入れたあとの待ち（ms）
+        after_ms: u64,
+    },
+    /// 変換を確定して、`after_ms` 待つ（入れたあと [`STROKE_GAP_MS`] 進めてから）。`commit = "変換"`。
+    /// フォーカスのある入力欄の、変換の途中の文字（なければ選択）を、この文字で置き換える。入れられるのは、本文・
+    /// Vim のコマンドライン・検索バーの 2 つの欄・レコードの項目の入力欄。ほか（表のセルなど）にフォーカスがあれば、
+    /// 再生器は場面を止める。手順 `text` と違い、本文の入力欄に限らない
+    Commit {
+        /// 確定する文字（空でない）
+        text: TypedText,
+        /// 入れたあとの待ち（ms）
+        after_ms: u64,
+    },
     /// マウスのボタンを押して離し、`after_ms` 待つ
     Click {
         /// 押す所
@@ -400,6 +421,9 @@ impl Step {
             } => format!("keys {}", keys.describe()),
             Self::Keys { keys, repeat, .. } => format!("keys {} x{repeat}", keys.describe()),
             Self::Text { text, .. } => format!("text {:?}", text.as_str()),
+            Self::Preedit { text, .. } if text.is_empty() => "preedit \"\" (cancel)".to_string(),
+            Self::Preedit { text, .. } => format!("preedit {text:?}"),
+            Self::Commit { text, .. } => format!("commit {:?}", text.as_str()),
             Self::Click { target, button, .. } => format!("click {button:?} {target}"),
             Self::Resize { size, .. } => format!("resize to {size:?}"),
             Self::Copy { from, to, .. } => format!("copy {from:?} to {to:?}"),
@@ -667,6 +691,8 @@ pub(crate) fn check_size(item: &str, size: [u32; 2]) -> Result<(), String> {
 struct RawStep {
     keys: Option<RawKeys>,
     text: Option<String>,
+    preedit: Option<String>,
+    commit: Option<String>,
     click: Option<RawClick>,
     #[serde(rename = "move")]
     move_to: Option<[f64; 2]>,
@@ -879,10 +905,7 @@ fn step(raw: RawStep) -> Result<Step, String> {
     } else if raw.repeat.is_some() {
         return Err("`repeat` goes with `keys`".to_string());
     }
-    if let Some(text) = raw.text {
-        let text = TypedText::new(text).ok_or("`text` must not be empty")?;
-        actions.push(Step::Text { text, after_ms });
-    }
+    typing(raw.text, raw.preedit, raw.commit, after_ms, &mut actions)?;
     if let Some(click) = raw.click {
         actions.push(Step::Click {
             target: target_of(click)?,
@@ -961,6 +984,29 @@ fn step(raw: RawStep) -> Result<Step, String> {
     only_action(actions, raw.after.is_some())
 }
 
+/// 文字を入れる動作（`text`・`preedit`・`commit`）を `actions` に足す。`text` と `commit` の空の文字は書き間違い
+/// （`preedit` の空は変換をやめる）
+fn typing(
+    text: Option<String>,
+    preedit: Option<String>,
+    commit: Option<String>,
+    after_ms: u64,
+    actions: &mut Vec<Step>,
+) -> Result<(), String> {
+    if let Some(text) = text {
+        let text = TypedText::new(text).ok_or("`text` must not be empty")?;
+        actions.push(Step::Text { text, after_ms });
+    }
+    if let Some(text) = preedit {
+        actions.push(Step::Preedit { text, after_ms });
+    }
+    if let Some(text) = commit {
+        let text = TypedText::new(text).ok_or("`commit` must not be empty")?;
+        actions.push(Step::Commit { text, after_ms });
+    }
+    Ok(())
+}
+
 /// 手順の動作がちょうど 1 つで、`after` を書いたならそれが待ちのある動作であること
 fn only_action(mut actions: Vec<Step>, after_written: bool) -> Result<Step, String> {
     if after_written
@@ -969,6 +1015,8 @@ fn only_action(mut actions: Vec<Step>, after_written: bool) -> Result<Step, Stri
                 action,
                 Step::Keys { .. }
                     | Step::Text { .. }
+                    | Step::Preedit { .. }
+                    | Step::Commit { .. }
                     | Step::Click { .. }
                     | Step::Move { .. }
                     | Step::Wheel { .. }
@@ -978,15 +1026,16 @@ fn only_action(mut actions: Vec<Step>, after_written: bool) -> Result<Step, Stri
         })
     {
         return Err(
-            "`after` goes with `keys`, `text`, `click`, `move`, `wheel`, `resize` or `copy`"
+            "`after` goes with `keys`, `text`, `preedit`, `commit`, `click`, `move`, `wheel`, `resize` \
+             or `copy`"
                 .to_string(),
         );
     }
     match actions.len() {
         1 => Ok(actions.remove(0)),
         0 => Err(
-            "write one of keys, text, click, move, wheel, wait, shot, log, no_log, wait_log, \
-             allow_log, resize, copy"
+            "write one of keys, text, preedit, commit, click, move, wheel, wait, shot, log, no_log, \
+             wait_log, allow_log, resize, copy"
                 .to_string(),
         ),
         _ => Err("write only one action per step".to_string()),
@@ -1571,6 +1620,40 @@ resize = [400, 600]
         assert!(empty.contains("`text` must not be empty"), "{empty}");
         assert!(step("text = \"a\"\nkeys = \"j\"").is_err());
         assert!(step("text = \"a\"\nrepeat = 2").is_err());
+    }
+
+    #[test]
+    fn reads_preedit_and_commit_steps() {
+        let scene = parse(
+            "about = \"x\"\n\
+             [[step]]\npreedit = \"へんかん\"\n\
+             [[step]]\nkeys = \"<CR>\"\n\
+             [[step]]\ncommit = \"変換\"\nafter = 50\n\
+             [[step]]\npreedit = \"\"",
+        )
+        .unwrap();
+        assert_eq!(
+            scene.steps[0],
+            Step::Preedit {
+                text: "へんかん".to_string(),
+                after_ms: DEFAULT_AFTER_MS
+            }
+        );
+        assert_eq!(scene.steps[0].describe(), "preedit \"へんかん\"");
+        assert!(matches!(
+            &scene.steps[2],
+            Step::Commit { text, after_ms: 50 } if text.as_str() == "変換"
+        ));
+        assert_eq!(scene.steps[2].describe(), "commit \"変換\"");
+        // 空の変換の途中の文字は、変換をやめる
+        assert_eq!(scene.steps[3].describe(), "preedit \"\" (cancel)");
+        let step = |body: &str| parse(&format!("about = \"x\"\n[[step]]\n{body}"));
+        // 空の確定は書き間違い。ほかの動作と同じ手順には書けない
+        let empty = step("commit = \"\"").unwrap_err();
+        assert!(empty.contains("`commit` must not be empty"), "{empty}");
+        assert!(step("preedit = \"a\"\ncommit = \"b\"").is_err());
+        assert!(step("commit = \"a\"\nkeys = \"j\"").is_err());
+        assert!(step("preedit = \"a\"\nrepeat = 2").is_err());
     }
 
     /// 入れる文字は利用者の文字なので、`Debug` には長さだけを出す

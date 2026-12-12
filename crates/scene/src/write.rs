@@ -223,6 +223,14 @@ fn step_table(out: &mut String, step: &Step) {
             line(out, "text", &basic(text.as_str()));
             after(out, *after_ms);
         }
+        Step::Preedit { text, after_ms } => {
+            line(out, "preedit", &basic(text));
+            after(out, *after_ms);
+        }
+        Step::Commit { text, after_ms } => {
+            line(out, "commit", &basic(text.as_str()));
+            after(out, *after_ms);
+        }
         Step::Click {
             target,
             button,
@@ -283,6 +291,8 @@ fn step_kind(step: &Step) -> &'static str {
     match step {
         Step::Keys { .. } => "keys",
         Step::Text { .. } => "text",
+        Step::Preedit { .. } => "preedit",
+        Step::Commit { .. } => "commit",
         Step::Click { .. } => "click",
         Step::Move { .. } => "move",
         Step::Wheel { .. } => "wheel",

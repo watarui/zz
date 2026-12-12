@@ -219,6 +219,15 @@ impl FindBarView {
         })
     }
 
+    /// フォーカスのある入力欄の中身（場面が日本語入力の文字を入れる）
+    #[cfg(feature = "scene-player")]
+    pub(super) fn focused_input(&self, window: &Window, cx: &App) -> Option<&Entity<InputState>> {
+        self.focused_field(window, cx).map(|field| match field {
+            Field::Pattern => &self.pattern,
+            Field::Replacement => &self.replacement,
+        })
+    }
+
     /// フォーカスのある入力欄
     fn focused_field(&self, window: &Window, cx: &App) -> Option<Field> {
         let focused = |input: &Entity<InputState>| {

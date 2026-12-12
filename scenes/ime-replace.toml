@@ -1,0 +1,49 @@
+# 日本語入力で置換の文字を入れる（cargo xtask shot ime-replace）。OS の日本語入力の代わりに、手順 preedit（変換の途中の
+# 文字）と commit（確定）で入れる。本物の日本語入力では、変換の途中の Enter は日本語入力が受け取って確定にし、zz には
+# 届かない。ここでは、その Enter を commit で書き、置き換えが起きないことを、置き換えたログがないことで確かめる
+# （keys で Enter を送ると、日本語入力を通らずにウインドウへ渡り、確定した分で置き換える）
+about = "検索バーの置換欄で、変換の途中の文字（ちかん）は下線付きで置換欄に出て、本文は変わらない。確定（置換）しても置き換えは起きず、そのあとの Enter で 1 行目の fox を置換に置き換えて、2 行目の一致を選ぶ"
+size = [900, 480]
+open = ["sample.txt"]
+
+[[file]]
+name = "sample.txt"
+lines = 5
+
+[[step]]
+keys = "<Space>/"
+
+[[step]]
+wait_log = "find_bar.opened focus=search"
+
+[[step]]
+keys = "fox<Tab>"
+
+[[step]]
+preedit = "ちかん"
+
+[[step]]
+shot = "replacement-composing"
+
+# 本物の日本語入力なら、ここで押す Enter は確定になる
+[[step]]
+commit = "置換"
+after = 500
+
+[[step]]
+no_log = "find_bar.replaced_one"
+
+[[step]]
+no_log = "find_bar.replaced_all"
+
+[[step]]
+shot = "replacement-committed"
+
+[[step]]
+keys = "<CR>"
+
+[[step]]
+wait_log = "find_bar.replaced_one next=2:25"
+
+[[step]]
+shot = "replaced-one"
