@@ -543,11 +543,15 @@ impl DocumentView {
         self.invisibles
             .set_shown(invisibles, view, &self.config.invisibles, cx);
         // 言語を変えて表示が移るとき: プレビューから表へは、プレビューをしまってから表を出す。表からプレビューへは、
-        // 表をしまって（テキストに戻して）からプレビューを出す
+        // 表をしまって（テキストに戻して）からプレビューを出す。表が本文の種類を替えなかったら、プレビューは 1 回目で
+        // 合っているので、もう 1 度は合わせない（プレビューのままなら、列の色を作り直して比べるのを 2 回しない）
         let shown = std::mem::discriminant(&self.body);
         self.sync_preview(window, cx);
+        let before_table = std::mem::discriminant(&self.body);
         self.sync_table(window, cx);
-        self.sync_preview(window, cx);
+        if std::mem::discriminant(&self.body) != before_table {
+            self.sync_preview(window, cx);
+        }
         // 帯の場所は、本文の種類が決まってから合わせる（差分の一覧には帯を置かない）
         self.change_marks.place(
             self.config.editor.change_marks,
