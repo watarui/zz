@@ -19,7 +19,7 @@ use crate::transform::lists::Lists;
 pub const PLAIN_NAME: &str = crate::text!("Plain Text");
 
 /// 組み込みの言語の定義（メニューに並べる順）
-pub(crate) const BUILTIN: [&str; 32] = [
+pub(crate) const BUILTIN: [&str; 25] = [
     include_str!("../../syntaxes/csv.toml"),
     include_str!("../../syntaxes/tsv.toml"),
     include_str!("../../syntaxes/json.toml"),
@@ -39,16 +39,9 @@ pub(crate) const BUILTIN: [&str; 32] = [
     include_str!("../../syntaxes/go.toml"),
     include_str!("../../syntaxes/rust.toml"),
     include_str!("../../syntaxes/python.toml"),
-    include_str!("../../syntaxes/ruby.toml"),
     include_str!("../../syntaxes/c.toml"),
     include_str!("../../syntaxes/cpp.toml"),
-    include_str!("../../syntaxes/java.toml"),
-    include_str!("../../syntaxes/kotlin.toml"),
-    include_str!("../../syntaxes/php.toml"),
     include_str!("../../syntaxes/lua.toml"),
-    include_str!("../../syntaxes/zig.toml"),
-    include_str!("../../syntaxes/scala.toml"),
-    include_str!("../../syntaxes/elixir.toml"),
     include_str!("../../syntaxes/nix.toml"),
     include_str!("../../syntaxes/diff.toml"),
     include_str!("../../syntaxes/make.toml"),
@@ -602,7 +595,23 @@ mod tests {
         for (info, expected) in cases {
             assert_eq!(name(info).as_deref(), Some(expected), "{info}");
         }
-        for unknown in ["", "  ", "text", "Plain Text", "txt", "mermaid", "swift"] {
+        for unknown in [
+            "",
+            "  ",
+            "text",
+            "Plain Text",
+            "txt",
+            "mermaid",
+            "swift",
+            "ruby",
+            "rb",
+            "java",
+            "kotlin",
+            "php",
+            "zig",
+            "scala",
+            "elixir",
+        ] {
             assert_eq!(name(unknown), None, "{unknown:?}");
         }
     }
@@ -639,6 +648,15 @@ mod tests {
             ("schema.graphql", "Plain Text"),
             ("query.gql", "Plain Text"),
             ("api.proto", "Plain Text"),
+            // 組み込みから外した言語（設定フォルダの `syntax/` に定義を置けば足せる）
+            ("app.rb", "Plain Text"),
+            ("Gemfile", "Plain Text"),
+            ("Main.java", "Plain Text"),
+            ("Main.kt", "Plain Text"),
+            ("index.php", "Plain Text"),
+            ("main.zig", "Plain Text"),
+            ("Main.scala", "Plain Text"),
+            ("mix.exs", "Plain Text"),
         ];
         for (name, expected) in cases {
             assert_eq!(name_of(name), expected, "{name}");
@@ -700,6 +718,9 @@ mod tests {
             ("#!/usr/bin/env fish", Some("Shell")),
             ("#!/usr/bin/env node", Some("JavaScript")),
             ("#!/usr/bin/env python3", Some("Python")),
+            // 組み込みから外した言語
+            ("#!/usr/bin/env ruby", None),
+            ("#!/usr/bin/env php", None),
             ("echo", None),
             ("", None),
         ];
@@ -711,6 +732,41 @@ mod tests {
         assert_eq!(languages.detect("/p/a.json", "#!/bin/sh").name(), "JSON");
         assert_eq!(languages.detect("/p/run", "#!/bin/sh").name(), "Shell");
         assert_eq!(languages.detect("/p/run", "hello").name(), "Plain Text");
+    }
+
+    /// 組み込みから外した言語は、利用者が正規表現のルールの定義を置けば足せる（利用者向けの文書の例と同じ定義）
+    #[test]
+    fn a_removed_language_comes_back_with_a_rules_definition() {
+        const RUBY: &str = r##"
+name = "Ruby"
+extensions = ["rb", "rake", "gemspec"]
+file_names = ["Gemfile", "Rakefile"]
+first_line = '^#!.*\bruby\b'
+line_comment = "#"
+
+[[rules]]
+match = '#.*'
+scope = "comment"
+
+[[rules]]
+begin = '"'
+end = '"'
+skip = '\\.'
+scope = "string"
+
+[[rules]]
+match = '\b(def|end|class|module|if|elsif|else|unless|while|do|return|yield)\b'
+scope = "keyword"
+"##;
+        let mut languages = Languages::builtin();
+        assert_eq!(languages.detect_path("app.rb").name(), "Plain Text");
+        languages.add(LanguageDefinition::parse(RUBY).unwrap());
+        let ruby = languages.detect_path("app.rb");
+        assert_eq!(ruby.name(), "Ruby");
+        assert!(ruby.rules().is_some());
+        assert_eq!(languages.detect_path("Gemfile").name(), "Ruby");
+        let found = languages.detect_content("#!/usr/bin/env ruby\nputs 1");
+        assert_eq!(found.as_ref().map(Language::name), Some("Ruby"));
     }
 
     #[test]

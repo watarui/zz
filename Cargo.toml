@@ -11,9 +11,9 @@ default-members = [".", "crates/core", "crates/scene", "xtask"]
 
 [dependencies]
 # GPUI とコンポーネント集（gpui-component）をまとめた crate。中の GPUI（gpui-pre）は版が固定されている。
-# Tree-sitter の文法は全部入りの `tree-sitter-languages` から、選んでも色が付かない（エディタコンポーネントに
-# 色の付け方がない）C#・Swift・CMake・GraphQL・Protocol Buffers を除いて並べる。メニューにない Astro・Svelte・
-# EJS・ERB・JSDoc（JavaScript の埋め込み）も、全部入りと同じく入れておく
+# Tree-sitter の文法は、組み込みの言語（crates/core/syntaxes/）が使うものだけを、全部入りの `tree-sitter-languages`
+# から選んで並べる。メニューにない Astro・Svelte・EJS・ERB・JSDoc（JavaScript の埋め込み）も、全部入りと同じく
+# 入れておく
 gpui-kit = { version = "=0.13.0", features = [
     "tree-sitter-astro",
     "tree-sitter-bash",
@@ -22,29 +22,22 @@ gpui-kit = { version = "=0.13.0", features = [
     "tree-sitter-css",
     "tree-sitter-diff",
     "tree-sitter-ejs",
-    "tree-sitter-elixir",
     "tree-sitter-erb",
     "tree-sitter-go",
     "tree-sitter-html",
-    "tree-sitter-java",
     "tree-sitter-javascript",
     "tree-sitter-jsdoc",
-    "tree-sitter-kotlin",
     "tree-sitter-lua",
     "tree-sitter-make",
     "tree-sitter-markdown",
-    "tree-sitter-php",
     "tree-sitter-python",
-    "tree-sitter-ruby",
     "tree-sitter-rust",
-    "tree-sitter-scala",
     "tree-sitter-sql",
     "tree-sitter-svelte",
     "tree-sitter-toml",
     "tree-sitter-tsx",
     "tree-sitter-typescript",
     "tree-sitter-yaml",
-    "tree-sitter-zig",
 ] }
 # gpui-kit の文法の一覧にない Nix の文法（Tree-sitter）。起動のときに登録する（src/highlight.rs の register_grammars）
 tree-sitter-nix = "0.3.0"
