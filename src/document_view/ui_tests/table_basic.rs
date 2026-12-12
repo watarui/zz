@@ -9,6 +9,7 @@ use std::rc::Rc;
 use gpui_kit::base::input::{Copy, Cut, Paste, SelectAll};
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{ClipboardItem, TestAppContext, VisualTestContext};
+use zz_core::cli::Position;
 use zz_core::config::AppConfig;
 use zz_core::vim::{ModeKind, TabRequest};
 
@@ -16,7 +17,7 @@ use super::super::DocumentViewEvent;
 use super::super::table::{TABLE_ID, column_label_id, row_number_id, sheet_parses};
 use super::{
     TABLE, big, cell, cursor, draft, mode, open, open_restored, plain_table, selection, shows,
-    table, text, text_view,
+    table, text, text_cursor, text_view,
 };
 use crate::actions::{DeleteColumns, InsertRowBelow, ToggleTable};
 use crate::test_support::{act, capture_log, clipboard, clipboard_key, keys, primary};
@@ -610,6 +611,30 @@ fn right_click_moves_to_cell(cx: &mut TestAppContext) {
 }
 
 // MARK: 表の外で起きたこと
+
+/// 表で開いたファイルの行と桁へ跳ぶ（端末の `zz a.csv:2:99`）と、エディタのカーソルを置いてから Vim に直させる。
+/// 行の長さを超える桁は行の終わり（改行の前）に丸まり、Normal モードの Vim がそれを行の最後の文字へ直す。表の
+/// カーソルは、そのセルへ移る
+#[gpui_kit::test]
+fn going_to_a_position_in_the_table_lets_vim_fix_the_editor_cursor(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.csv", TABLE, table);
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.go_to_position(
+                Position {
+                    line: 2,
+                    column: 99,
+                },
+                window,
+                cx,
+            );
+        });
+    });
+    cx.run_until_parked();
+    // 2 行目の "d,e,f" は 6 から始まり、改行は 11、最後の文字 f は 10
+    assert_eq!(text_cursor(&view, cx), 10);
+    assert_eq!(cursor(&view, cx), (1, 2));
+}
 
 #[gpui_kit::test]
 fn table_commits_pending_edit_while_search_bar_open(cx: &mut TestAppContext) {
