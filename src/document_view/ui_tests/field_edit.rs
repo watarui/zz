@@ -390,6 +390,35 @@ fn composing_in_the_input_counts_as_composing(cx: &mut TestAppContext) {
     assert_eq!(value(&view, cx), "12亜");
 }
 
+/// 日本語入力の確定前の文字も、入力欄の値として桁を数える（バーの右の文に入る）。数字の項目（`Amount`。4 桁）に
+/// `12` と変換途中の「あ」（`Shift_JIS` で 2 桁）があれば残り 0、もう 1 字の変換途中の「い」で 2 桁はみ出し、注意の色に
+/// なる。確定する前から注意の色が出るのが今の動き
+#[gpui_kit::test]
+fn composing_text_counts_toward_the_room(cx: &mut TestAppContext) {
+    let (view, cx) = open_records(cx, |_| {});
+    keys(cx, AMOUNT);
+    keys(cx, "<space>e");
+    let room = |cx: &mut VisualTestContext| {
+        let (_, room, warns) = bar_text(&view, cx);
+        (room, warns)
+    };
+    assert_eq!(room(cx), ("2 left".to_string(), false));
+    let input = view.read_with(cx, |view, _| view.field_edit.input().clone());
+    let compose = |text: &str, cx: &mut VisualTestContext| {
+        cx.update(|window, cx| {
+            input.update(cx, |state, cx| {
+                state.replace_and_mark_text_in_range(None, text, None, window, cx);
+            });
+        });
+        cx.run_until_parked();
+    };
+    compose("あ", cx);
+    assert!(cx.update(|window, cx| view.read(cx).is_composing(window, cx)));
+    assert_eq!(room(cx), ("0 left".to_string(), false));
+    compose("あい", cx);
+    assert_eq!(room(cx), ("2 over".to_string(), true));
+}
+
 /// 開いている間に検索バーを開くと、入力欄は閉じ、フォーカスは検索バーに残る（閉じた入力欄が本文へ取り戻さない）
 #[gpui_kit::test]
 fn opening_the_find_bar_closes_the_input_and_leaves_the_focus_there(cx: &mut TestAppContext) {
