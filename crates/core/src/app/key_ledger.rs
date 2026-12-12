@@ -625,7 +625,7 @@ impl Doc {
         );
         self.heading(3, crate::text!("Markdown preview"));
         self.paragraph(crate::text!(
-            "In the preview (Toggle Markdown Preview, :set preview) nothing is typed, so these keys read on with or without Vim. <Leader> keys do not work there. Keys opens in the preview."
+            "In the preview (Toggle Markdown Preview, :set preview) nothing is typed, so these keys read on with or without Vim. <Leader> and the key after it run app commands there as in the text. Keys opens in the preview."
         ));
         let rows: Vec<Vec<String>> = super::preview::KEYS
             .iter()

@@ -1,7 +1,8 @@
 //! 不可視文字を本文に重ねて描く。
 //!
-//! スペースとタブは、エディタコンポーネントと同じ記号を、見えている所のその文字に重ねて描く（エディタコンポーネント
-//! にも描く口があるが、行の全部の空白の場所を毎回求めるので、折り返さない長い行で固まる。片方だけも選べない）。
+//! スペースとタブは、記号（スペースは中点 `·`、タブは `→`）を、見えている所のその文字に重ねて描く（エディタ
+//! コンポーネントにも描く API があるが、行の全部の空白の場所を毎回求めるので、折り返さない長い行で固まる。片方だけも
+//! 選べない）。記号は、Core の [`zz_core::layout::invisibles`] と設定のひな形の説明と同じにする。
 //! 全角スペースと制御文字は範囲の装飾（枠）で示し、改行の記号は見えている行の行末に重ねて描く。
 //!
 //! 記号を置く位置を尋ねる手間は行頭からの長さに比例するので、長い行（[`zz_core::layout::LONG_LINE_BYTES`] より長い行）には
@@ -39,8 +40,8 @@ const MARK_DELAY: Duration = Duration::from_millis(150);
 /// 改行の記号
 const NEWLINE_MARK: &str = "↵";
 
-/// 半角スペースの記号（エディタコンポーネントと同じ。字の半分の大きさで、スペースの幅の真ん中に置く）
-const SPACE_MARK: &str = "•";
+/// 半角スペースの記号（中点。字の大きさで、スペースの幅の真ん中に置く）
+const SPACE_MARK: &str = "·";
 /// タブの記号（エディタコンポーネントと同じ。字の大きさで、タブの幅の左端に置き、はみ出す所は切る）
 const TAB_MARK: &str = "→";
 
@@ -404,7 +405,7 @@ impl InvisibleMarks {
                 .text_system()
                 .shape_line(SharedString::new_static(text), size, &[run], None)
         };
-        let space_mark = shape_mark(SPACE_MARK, theme.mono_font_size / 2.);
+        let space_mark = shape_mark(SPACE_MARK, theme.mono_font_size);
         let tab_mark = shape_mark(TAB_MARK, theme.mono_font_size);
         let space = shape(window, " ", color, cx).width;
         let state = editor.clone();

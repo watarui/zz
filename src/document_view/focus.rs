@@ -368,7 +368,7 @@ impl DocumentView {
     }
 
     /// `target` の印の変更を、比べる相手の中身に戻す（確かめない。元に戻す 1 回で戻る）。本文がテキストでなければ
-    /// 何もしない。読み取り専用・プレビューなら止めて知らせる。カーソルの行に印がなければ知らせる（押した印が
+    /// （表・プレビュー）何もしない。読み取り専用なら止めて知らせる。カーソルの行に印がなければ知らせる（押した印が
     /// なくなっていたときは知らせない）。押した印を戻すときは、カーソルを動かさない
     fn revert_mark(&mut self, target: MarkTarget, window: &mut Window, cx: &mut Context<Self>) {
         if !matches!(self.body, Body::Text) || self.admit_edit(cx) == Verdict::Block {

@@ -1079,8 +1079,8 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "矩形では左右の角を入れ替える（ほかは o と同じ）",
     ),
     (
-        "In the preview (Toggle Markdown Preview, :set preview) nothing is typed, so these keys read on with or without Vim. <Leader> keys do not work there. Keys opens in the preview.",
-        "プレビュー（「Markdown のプレビューを切り替え」・:set preview）では文字を打たないので、Vim を使うときも使わないときも、これらのキーで読み進める。プレビューでは <Leader> のキーは効かない。キーの台帳はプレビューで開く。",
+        "In the preview (Toggle Markdown Preview, :set preview) nothing is typed, so these keys read on with or without Vim. <Leader> and the key after it run app commands there as in the text. Keys opens in the preview.",
+        "プレビュー（「Markdown のプレビューを切り替え」・:set preview）では文字を打たないので、Vim を使うときも使わないときも、これらのキーで読み進める。<Leader> とそのあとのキーは、テキストと同じくアプリのコマンドを呼ぶ。キーの台帳はプレビューで開く。",
     ),
     ("In zz", "zz では"),
     ("Indent", "字下げする"),
@@ -3234,7 +3234,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("{} cells", "{} セル"),
     ("{} characters", "{} 文字"),
     ("{} cursors", "カーソル {}"),
-    ("{} fewer rows", "{} fewer rows"),
     (
         "{} in the settings file takes precedence",
         "設定ファイルの {} が効いています",
@@ -3249,7 +3248,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("{} lines, {} characters", "{} 行、{} 文字"),
     ("{} matches", "{} 件"),
     ("{} more", "ほか {} 件"),
-    ("{} more rows", "{} more rows"),
     (
         "{} must be an array of strings",
         "{} は文字列の配列を指定してください",
@@ -3265,7 +3263,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("{} over", "{} 桁はみ出す"),
     ("{} replaced", "{} 件置換しました"),
     ("{} rows", "{} 行"),
-    ("{} rows yanked", "{} rows yanked"),
     (
         "{} tabs have unsaved changes. Close them?",
         "保存していない変更のあるタブが {} 個あります。閉じますか？",

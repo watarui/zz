@@ -307,9 +307,11 @@ impl Notice {
             Self::UnclosedQuote => {
                 Message::new("Cannot edit in the table: unclosed \" (fix it in the text view)")
             }
-            Self::RowsYanked(count) => crate::message!("{} rows yanked", count),
-            Self::FewerRows(count) => crate::message!("{} fewer rows", count),
-            Self::MoreRows(count) => crate::message!("{} more rows", count),
+            // 行の数の 3 つは、テキストの Vim の `3 lines yanked` などと同じく、対訳表を通さず英語のまま出す
+            // （`message!` でなく `Message::with` で作るので、対訳表のテストも訳を求めない）
+            Self::RowsYanked(count) => Message::with("{} rows yanked", vec![count.to_string()]),
+            Self::FewerRows(count) => Message::with("{} fewer rows", vec![count.to_string()]),
+            Self::MoreRows(count) => Message::with("{} more rows", vec![count.to_string()]),
             Self::NoSuchCell { cell, last } => crate::message!(
                 "No such cell: {} (the last cell is {})",
                 cell.to_a1(),

@@ -6,11 +6,11 @@
 
 use crate::config::InvisiblesConfig;
 
-/// 改行の記号
-pub(crate) const NEWLINE: char = '↩';
+/// 改行の記号（Shell が描く記号と設定のひな形の説明と同じ）
+pub(crate) const NEWLINE: char = '↵';
 /// タブの記号
 pub(crate) const TAB: char = '→';
-/// 半角スペースの記号
+/// 半角スペースの記号（Shell が描く記号と設定のひな形の説明と同じ）
 pub(crate) const SPACE: char = '·';
 /// 全角スペースの記号
 pub(crate) const FULL_WIDTH_SPACE: char = '□';
@@ -135,7 +135,7 @@ mod tests {
 
     #[test]
     fn symbol_per_kind() {
-        assert_eq!(symbol_of('\n'), Some('↩'));
+        assert_eq!(symbol_of('\n'), Some('↵'));
         assert_eq!(symbol_of('\t'), Some('→'));
         assert_eq!(symbol_of(' '), Some('·'));
         assert_eq!(symbol_of('\u{3000}'), Some('□'));
