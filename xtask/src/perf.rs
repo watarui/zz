@@ -1780,6 +1780,7 @@ mod tests {
                 "line-10m",
                 "line-256k",
                 "line-ja-1m",
+                "marks-1m",
                 "md-20m",
                 "md-500k",
                 "rust-500k",

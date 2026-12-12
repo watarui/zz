@@ -1,0 +1,108 @@
+# 1 MiB の境目の手前（1,000,000 バイト）の、行の多いテキストを 3 つのタブで開き、変更箇所のマークの計算を測る。
+# 場面のファイルはリポジトリの外にあるので、比べる相手は保存済みの中身。マークは打ってから 300 ms 待って計算するので、
+# 書き換えのあとに時計を 400 ms 進めて、計算とマークを出すまでを区切りに入れる。
+# 区切り: substitute = 選んでいるタブで :%s（どの行にも order か DEBUG などの語があり、多くの行が変わる。短くなるので
+# 1 MiB を超えない）・marks = 計算してマークを出すまで・themes = テーマを選ぶパレットで候補を 5 つ動く（候補を試しに
+# 当てるたびにマークの色が変わり、開いている 3 つのタブが 1 回ずつ計算し直す）
+# 計算そのものの時間は、スパン change_marks.compute の合計に出る
+about = "1,000,000 バイトのテキストで、:%s のあとの変更箇所のマークの計算と、テーマの候補を動くたびの計算し直しを測る"
+open = ["a.txt", "b.txt", "c.txt"]
+log_level = "debug"
+timeout = 300
+config = '''
+[ui]
+language = "en"
+
+[cursor]
+blinking = "solid"
+
+[theme]
+appearance = "light"
+'''
+
+[[file]]
+name = "a.txt"
+source = "gen/log-1m.txt"
+
+[[file]]
+name = "b.txt"
+source = "gen/log-1m.txt"
+
+[[file]]
+name = "c.txt"
+source = "gen/log-1m.txt"
+
+# 開いたときの計算（どのタブも変更 0）を、区切りの外で済ませる
+[[step]]
+wait = 400
+
+[[step]]
+keys = ":%s/order/item/g<CR>"
+
+[[step]]
+shot = "substitute"
+
+[[step]]
+wait = 400
+
+[[step]]
+shot = "marks"
+
+[[step]]
+keys.linux = "<C-S-p>"
+keys.mac = "<D-S-p>"
+
+[[step]]
+keys = "select theme<CR>"
+
+[[step]]
+keys = "<Down>"
+
+[[step]]
+wait = 100
+
+[[step]]
+keys = "<Down>"
+
+[[step]]
+wait = 100
+
+[[step]]
+keys = "<Down>"
+
+[[step]]
+wait = 100
+
+[[step]]
+keys = "<Down>"
+
+[[step]]
+wait = 100
+
+[[step]]
+keys = "<Down>"
+
+[[step]]
+wait = 100
+
+[[step]]
+shot = "themes"
+
+# 測った操作が走ったことを、ログで確かめる（区切りの時間に入れないよう、終わりの絵のあとで見る）。
+# 計算は、開いたときの 3 回・:%s のあとの 1 回と、候補を試しに当ててマークの色が変わるたびに 3 回。色が同じ候補も
+# あるので、候補で計算し直したことは「少なくとも 2 回の色の変化」（3 + 1 + 6 = 10 回）で見る
+[[step]]
+log = "config.loaded problems=0"
+
+[[step]]
+log = "file.opened name=a.txt"
+
+[[step]]
+log = "palette.opened kind=themes"
+
+[[step]]
+wait_log = "change_marks.computed"
+count = 10
+
+[[step]]
+no_log = "notice.shown kind=error"
