@@ -7,9 +7,9 @@
 //! 英字は 1 つめのフォント、日本語は 2 つめのフォント、と書き分けられる。
 //! GPUI は見つからない名前のフォントで文字を並べようとすると落ちるので、入っていない名前は使わない。
 //!
-//! 書いていないときは、先に使うフォント（[`PREFERRED_MONO_FONTS`]。Zed の既定の本文のフォントと IBM Plex Mono）の
-//! うち入っている最初のものを使う（[`preferred_mono_font`]。フォントは同梱しない）。どれも入っていないときと、
-//! 候補の `monospace` は、OS が等幅に選ぶフォントを使う（macOS は SF Mono、Linux は fontconfig の `monospace`
+//! 書いていないとき（と候補の `monospace`）は、先に使うフォント（[`PREFERRED_MONO_FONTS`]。Zed の既定の本文の
+//! フォントと IBM Plex Mono）のうち入っている最初のものを使う（[`preferred_mono_font`]。フォントは同梱しない）。
+//! どれも入っていなければ、OS が等幅に選ぶフォントを使う（macOS は SF Mono、Linux は fontconfig の `monospace`
 //! （[`system_font`]）。引くのは Shell）。使えなければエディタコンポーネントの既定のフォント。
 //! UI のフォントも、テーマが決めていなければ Linux では OS が UI 向きに選ぶもの（fontconfig の `sans-serif`）。
 //!
