@@ -383,3 +383,30 @@ fn restoring_kept_jumps_forgets_later_jumps() {
         assert_eq!(at, line, "{keys:?}");
     }
 }
+
+/// ジャンプリストをたどるキーの向き（Shell がログに書くため）: Normal モードで前置きなしに打った `Ctrl-O` `Ctrl-I`
+/// だけ。回数は付けてよい
+#[test]
+fn jump_key_tells_the_direction_of_ctrl_o_and_ctrl_i() {
+    use crate::key::{Key, KeyInput, Millis, Modifier};
+    use crate::pattern::Direction;
+    let control = |ch| KeyInput {
+        key: Key::Char(ch),
+        modifier: Modifier::Control,
+        at: Millis(0),
+    };
+    let mut vim = Harness::new("|abc\ndef");
+    assert_eq!(vim.vim.jump_key(control('o')), Some(Direction::Backward));
+    assert_eq!(vim.vim.jump_key(control('i')), Some(Direction::Forward));
+    assert_eq!(vim.vim.jump_key(control('d')), None);
+    assert_eq!(
+        vim.vim.jump_key(KeyInput::plain(Key::Char('o'), Millis(0))),
+        None
+    );
+    vim.keys("3");
+    assert_eq!(vim.vim.jump_key(control('o')), Some(Direction::Backward));
+    vim.keys("<Esc>g");
+    assert_eq!(vim.vim.jump_key(control('o')), None);
+    vim.keys("<Esc>i");
+    assert_eq!(vim.vim.jump_key(control('o')), None);
+}

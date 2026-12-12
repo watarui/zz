@@ -64,6 +64,7 @@ pub(crate) use ex::{ExCommand, Lines};
 
 use std::ops::Range;
 
+use crate::key::{Key, KeyInput, Modifier, VimKey};
 use crate::pattern::Direction;
 use crate::text::TextSource;
 use state::{
@@ -599,6 +600,24 @@ impl Vim {
         match self.one_command {
             Some(_) => format!("(insert) {keys}").trim_end().to_string(),
             None => keys,
+        }
+    }
+
+    /// 次に `input` を受けると、Normal モードで前置きなしに（回数は付けてよい）打ったジャンプリストをたどるキー
+    /// （`Ctrl-O` `Ctrl-I`）になるなら、その向き（Shell が、たどれたかを Vim に渡したあとでログに書く）
+    #[must_use]
+    pub fn jump_key(&self, input: KeyInput) -> Option<Direction> {
+        let (Key::Char(ch), Modifier::Control) = (input.key, input.modifier) else {
+            return None;
+        };
+        if self.mode() != ModeKind::Normal
+            || !self.pending_keys().chars().all(|ch| ch.is_ascii_digit())
+        {
+            return None;
+        }
+        match keymap::lookup(keymap::VIM, None, VimKey::Control(ch), Place::Normal) {
+            Some(keymap::Bound::Command(keymap::KeyCommand::Jump(direction))) => Some(direction),
+            _ => None,
         }
     }
 

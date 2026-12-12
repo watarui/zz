@@ -18,12 +18,12 @@ use gpui_kit::{
 use zz_core::app::document::Verdict;
 use zz_core::command::CommandId;
 use zz_core::config::ShortcutKey;
-use zz_core::key::{Key, KeyInput, Millis, Modifier, VimKey};
+use zz_core::key::{Key, KeyInput, Millis, Modifier};
 use zz_core::pattern::Direction;
 use zz_core::text::TextSource as _;
 use zz_core::transform::lists::{Around, Lists};
-use zz_core::vim::keymap::{self, Bound, KeyCommand};
-use zz_core::vim::{Event, ModeKind, Place};
+use zz_core::vim::keymap;
+use zz_core::vim::{Event, ModeKind};
 
 use super::DocumentView;
 use super::edit_history::UndoDirection;
@@ -427,7 +427,7 @@ impl DocumentView {
                 // ジャンプリストのキーかは、ログに書くためだけに見る（前置きの文字列を作り、キーの表を引くので、
                 // debug のログが切れていれば見ない）
                 let jump = if log::log_enabled!(log::Level::Debug) {
-                    self.jump_key(input)
+                    self.vim.machine.jump_key(input)
                 } else {
                     None
                 };
@@ -479,22 +479,6 @@ impl DocumentView {
             _ => return false,
         }
         true
-    }
-
-    /// Normal モードで、前置きなしに（回数は付けてよい）打ったジャンプリストをたどるキー（`Ctrl-O` `Ctrl-I`）なら、
-    /// その向き（たどれたかを、Vim に渡したあとでログに書く）
-    fn jump_key(&self, input: KeyInput) -> Option<Direction> {
-        let (Key::Char(ch), Modifier::Control) = (input.key, input.modifier) else {
-            return None;
-        };
-        let pending = self.vim.machine.pending_keys();
-        if self.vim.mode() != ModeKind::Normal || !pending.chars().all(|ch| ch.is_ascii_digit()) {
-            return None;
-        }
-        match keymap::lookup(keymap::VIM, None, VimKey::Control(ch), Place::Normal) {
-            Some(Bound::Command(KeyCommand::Jump(direction))) => Some(direction),
-            _ => None,
-        }
     }
 
     /// ジャンプリストをたどるキーで動いたか、たどれなかったかと、そのあとのカーソル（`行:列`）を debug のログに書く。
