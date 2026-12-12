@@ -51,8 +51,9 @@ pub fn generated(scene: &Scene) -> Result<Vec<GenSpec>, String> {
 
 /// 測る場面として使えるか: 区切り（絵）が 1 つ以上あり、区切りの名前がどれも違い、`open` でなく、作る入力の名前が
 /// 読める。さらに、測った操作が走ったことをログで確かめる手順（`log`・`wait_log`）が終わりの絵のあとにあり、ログを
-/// 確かめる手順（`no_log` も）は終わりの絵の前にない（区切りの時間に入れない）。確かめがないと、操作が走らずに
-/// 終わった（コマンドの名前が変わった・キーが効かなくなった）回が「速くなった」と読める
+/// 確かめる手順（`log`・`no_log`）は終わりの絵の前にない（区切りの時間に入れない）。確かめがないと、操作が走らずに
+/// 終わった（コマンドの名前が変わった・キーが効かなくなった）回が「速くなった」と読める。`wait_log` は終わりの絵の
+/// 前にも置ける。裏のスレッドの仕事（読み直し・保存）が終わるのを待つ手順で、待つ間も区切りの時間に入れたいため
 pub fn check_case(scene: &Scene) -> Result<(), String> {
     let marks = marks(scene);
     if marks.is_empty() {
@@ -75,7 +76,7 @@ pub fn check_case(scene: &Scene) -> Result<(), String> {
     let (measured, after) = scene.steps.split_at(last_shot);
     if measured
         .iter()
-        .any(|step| matches!(step, Step::Log(_) | Step::NoLog(_) | Step::WaitLog { .. }))
+        .any(|step| matches!(step, Step::Log(_) | Step::NoLog(_)))
     {
         return Err(
             "a log check before the last shot (it would be timed into a segment; check after the last shot)"
@@ -263,7 +264,8 @@ mod tests {
         );
     }
 
-    /// 測った操作が走ったことを、終わりの絵のあとでログで確かめる（ない・`no_log` だけ・終わりの絵の前にあるのは誤り）
+    /// 測った操作が走ったことを、終わりの絵のあとでログで確かめる（ない・`no_log` だけ・終わりの絵の前にあるのは誤り。
+    /// 裏の仕事を待つ `wait_log` は、終わりの絵の前にも置ける）
     #[test]
     fn a_case_checks_the_log_after_its_last_shot() {
         let case = |steps: &str| check_case(&scene(&format!("[[step]]\nshot = \"a\"\n{steps}")));
@@ -287,6 +289,8 @@ mod tests {
                 .unwrap_err()
                 .contains("before the last shot")
         );
+        let wait_before = format!("[[step]]\nwait_log = \"x\"\n[[step]]\nshot = \"b\"\n{CHECK}");
+        assert!(case(&wait_before).is_ok());
     }
 
     /// 回ごとの値は値ごとに貯まり、行は場面の順・初めて出た順。込んでいた場面に印、測れなかった場面は入れない

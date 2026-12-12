@@ -1,6 +1,6 @@
 # 行の多い 10 MiB のテキストで、全体を書き換える操作と検索と保存。どの行にも order か DEBUG などの語がある。
 # 区切り: substitute = :%s・undo・global = :g・undo-global・find-first = 検索バーの 1 字目・find-enter = 残りの字と Enter・
-# n = Vim の側の直前の検索（:g の DEBUG）の次の一致へ 3 回・save = 1 字消して :w
+# n = Vim の側の直前の検索（:g の DEBUG）の次の一致へ 3 回・save = 1 字消して :w（書き終えるまで）
 about = "行の多い 10 MiB のテキストで、:%s・:g・検索バー・n・保存を測る"
 open = ["big.txt"]
 log_level = "debug"
@@ -72,6 +72,11 @@ keys = "ggx"
 [[step]]
 keys = ":w<CR>"
 
+# 保存は裏のスレッドで書くので、書き終えたことのログを待ってから撮る（待つ間も save に入る。待たないと、書き終える前に
+# 撮り、書く時間がどの区切りにも入らない）
+[[step]]
+wait_log = "file.saved name=big.txt"
+
 [[step]]
 shot = "save"
 
@@ -104,10 +109,6 @@ log = "find_bar.match_selected"
 
 [[step]]
 log = "ex.ran name=w"
-
-# 保存のログは裏で書き終えてから出る（終わりの絵の時には、まだ書いていることがある）ので待つ
-[[step]]
-wait_log = "file.saved name=big.txt"
 
 [[step]]
 no_log = "notice.shown kind=error"

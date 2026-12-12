@@ -1,5 +1,5 @@
 # 行の多い 100 MiB のテキスト（基準の側。大きくても操作が止まらないこと）。
-# 区切り: G・find-first = 検索バーの 1 字目・find-enter = 残りの字と Enter・substitute = :%s・save = :w
+# 区切り: G・find-first = 検索バーの 1 字目・find-enter = 残りの字と Enter・substitute = :%s・save = :w（書き終えるまで）
 about = "行の多い 100 MiB のテキストで、終わりへの移動・検索バー・:%s・保存を測る"
 open = ["big.txt"]
 log_level = "debug"
@@ -49,6 +49,11 @@ shot = "substitute"
 [[step]]
 keys = ":w<CR>"
 
+# 保存は裏のスレッドで書くので、書き終えたことのログを待ってから撮る（待つ間も save に入る。待たないと、書き終える前に
+# 撮り、書く時間がどの区切りにも入らない）
+[[step]]
+wait_log = "file.saved name=big.txt"
+
 [[step]]
 shot = "save"
 
@@ -75,10 +80,6 @@ log = 'notice.shown kind=info shape="Substitutions'
 
 [[step]]
 log = "ex.ran name=w"
-
-# 保存のログは裏で書き終えてから出る（終わりの絵の時には、まだ書いていることがある）ので待つ
-[[step]]
-wait_log = "file.saved name=big.txt"
 
 [[step]]
 no_log = "notice.shown kind=error"

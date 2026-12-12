@@ -919,7 +919,10 @@ impl Player {
     /// 両方で `timeout_ms` を過ぎたとき。時計だけだと、本物の時間がかかる仕事（外のプロセス・ファイルの
     /// 書き込み・別のスレッドの読み込み）を待ちきれずに落ちる（1 回の見直しで本物の時間は
     /// [`LOG_POLL_REAL`] しか待たないので、時計の `timeout_ms` は本物の時間ではその 1/5 ほどで尽きる）。
-    /// 本物の時間だけだと、時計で動くもの（`after` のような遅らせた仕事）が進まない
+    /// 本物の時間だけだと、時計で動くもの（`after` のような遅らせた仕事）が進まない。
+    ///
+    /// 見つけたら、落ち着くまで流してから返す。ログを書いた仕事の続き（読み終えた本文を描くなど）を、この手順の
+    /// 時間に入れるため（流さないと、続きが次の手順で走る。次が `shot` なら、どの区切りの時間にも入らない）
     fn wait_log(&mut self, text: &str, count: usize, timeout_ms: u64) -> StepOutcome {
         let limit = Duration::from_millis(timeout_ms);
         let started = Instant::now();
@@ -927,6 +930,7 @@ impl Player {
         loop {
             let found = log_lines_with(text);
             if found >= count {
+                self.settle()?;
                 return Ok(Ok(format!(" (after {} ms)", waited.as_millis())));
             }
             if waited > limit && started.elapsed() > limit {
