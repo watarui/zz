@@ -972,6 +972,69 @@ fn clears_to_the_end_of_the_row() {
     assert_eq!(table.text, "a,b,c\n");
 }
 
+/// Normal の `|` は回数の列へ動く（`5|` は E 列）。回数がなければ A 列、表より右なら右の端の列
+#[test]
+fn bar_moves_to_the_column_of_the_count() {
+    let mut table = Harness::new("a,b,c,d,e,f\n");
+    table.keys("5|");
+    assert_eq!(table.cursor(), (0, 4));
+    table.keys("20|");
+    assert_eq!(table.cursor(), (0, 5));
+}
+
+/// 回数のない `|` は A 列へ動く
+#[test]
+fn bar_without_a_count_moves_to_column_a() {
+    let mut table = Harness::new("a,b,c,d,e,f\n");
+    table.keys("$|");
+    assert_eq!(table.cursor(), (0, 0));
+}
+
+/// Visual の `|` は、選択の端を回数の列へ動かす
+#[test]
+fn bar_in_visual_moves_the_end_of_the_selection() {
+    let mut table = Harness::new("a,b,c,d,e,f\ng,h,i,j,k,l\n");
+    table.keys("lvj4|");
+    assert_eq!(table.selection(), Some((0, 1, 1, 3)));
+    table.keys("|");
+    assert_eq!(table.selection(), Some((0, 0, 1, 1)));
+}
+
+/// オペレータのあとの `|` は、テキストと同じく、カーソルと回数の列の間のセルに当てる。右へなら回数の列を、
+/// 左へならカーソルのセルを含まない。カーソルは範囲の左の端へ
+#[test]
+fn bar_after_an_operator_spans_up_to_the_column() {
+    let mut table = Harness::new("a,b,c,d,e,f\n");
+    table.keys("ld5|");
+    assert_eq!(table.text, "a,,,,e,f\n");
+    assert_eq!(table.cursor(), (0, 1));
+    let mut table = Harness::new("a,b,c,d,e,f\n");
+    table.keys("$d3|");
+    assert_eq!(table.text, "a,b,,,,f\n");
+    assert_eq!(table.cursor(), (0, 2));
+    let mut table = Harness::new("a,b,c,d,e,f\ng,h,i,j,k,l\n");
+    table.keys("y3|jp");
+    assert_eq!(table.text, "a,b,c,d,e,f\na,b,i,j,k,l\n");
+}
+
+/// 回数のない `|` をオペレータのあとに打つと A 列まで。カーソルが A 列なら範囲は空で、テキストの Vim と同じく
+/// `d` `y` は何もせず、`c` はそのセルを先頭から書き始める
+#[test]
+fn bar_without_a_count_after_an_operator_reaches_column_a() {
+    let mut table = Harness::new("a,b,c\n");
+    table.keys("$d|");
+    assert_eq!(table.text, ",,c\n");
+    assert_eq!(table.cursor(), (0, 0));
+    let mut table = Harness::new("a,b,c\n");
+    table.keys("d|y|");
+    assert_eq!(table.text, "a,b,c\n");
+    assert_eq!(table.table.pending_keys(), "");
+    assert_eq!(table.editor, None);
+    table.keys("c|");
+    assert_eq!(table.editor, Some(("a".to_string(), 0)));
+    assert_eq!(table.text, "a,b,c\n");
+}
+
 /// 設定を変えたら、入力途中のキーは捨てる
 #[test]
 fn changing_settings_clears_pending_keys() {
@@ -1239,6 +1302,7 @@ fn operator_hints_come_from_the_table_reading() {
         ("j", "This row and the next"),
         ("$", "To the end of the row"),
         ("G", "To the last row"),
+        ("|", "To the column of the count (not the rightmost cell)"),
         ("g", "More commands follow"),
     ];
     let cases = [
@@ -1267,10 +1331,12 @@ fn operator_hints_come_from_the_table_reading() {
 }
 
 /// オペレータのあとのキーガイドに出るキーは受け付け、出ない ASCII の 1 文字は受け付けない。数字（回数）と、
-/// そのあとに受けるキーのない `]` `[` だけは、受け付けるが出さない
+/// そのあとに受けるキーのない `]` `[` だけは、受け付けるが出さない。
+/// 回数を前に置く形は `3d` で見る（`2d|` は始めのカーソルの列（B）までで範囲が空になり、テキストの Vim と同じく
+/// 何も変えないので、受け付けないのと見分けられない）
 #[test]
 fn operator_hints_match_the_keys_the_table_takes() {
-    for prefix in ["d", "2d", "y", "c"] {
+    for prefix in ["d", "3d", "y", "c"] {
         let mut table = Harness::new(TABLE);
         table.keys(prefix);
         let mut listed: Vec<char> = guide_keys(&table)
@@ -1363,12 +1429,12 @@ fn g_hints_match_the_keys_the_table_takes() {
 #[test]
 fn keys_the_table_takes_from_the_text_bindings() {
     let cases = [
-        ("", "$/0123456789:?ABCDEGINOPSVWY[]^abcdeghijklnopsuvwxy"),
-        ("vk", "$/0123456789:?BCDEGNOPSVWXY[]^bcdeghjklnopsvwxy"),
-        ("Vk", "$/0123456789:?BCDEGNOPSVWXY[]^bcdeghjklnopsvwxy"),
-        ("d", "$123456789EGW[]degjklw"),
-        ("y", "$123456789EGW[]egjklwy"),
-        ("c", "$123456789EGW[]cegjklw"),
+        ("", "$/0123456789:?ABCDEGINOPSVWY[]^abcdeghijklnopsuvwxy|"),
+        ("vk", "$/0123456789:?BCDEGNOPSVWXY[]^bcdeghjklnopsvwxy|"),
+        ("Vk", "$/0123456789:?BCDEGNOPSVWXY[]^bcdeghjklnopsvwxy|"),
+        ("d", "$123456789EGW[]degjklw|"),
+        ("y", "$123456789EGW[]egjklwy|"),
+        ("c", "$123456789EGW[]cegjklw|"),
     ];
     for (prefix, taken) in cases {
         let accepted: String = (' '..='~')

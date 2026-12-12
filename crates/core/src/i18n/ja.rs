@@ -586,6 +586,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "尋ねずに、書かずに閉じ、変更を捨てる（`:qa!` はすべてのバッファの変更）",
     ),
     ("Column given twice: {}", "同じ列を 2 度書いています: {}"),
+    (
+        "Column of the count (5| is column E, without a count column A)",
+        "回数の列へ（5| は E 列、回数がなければ A 列）",
+    ),
     ("Command", "コマンド"),
     ("Command Palette", "コマンドパレット"),
     ("Command Palette…", "コマンドパレット…"),
@@ -672,6 +676,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     (
         "Cut cells from the cursor rightward (they are emptied)",
         "カーソルから右のセルを切り取る（セルは空になる）",
+    ),
+    (
+        "Cut cells to the column of the count (not the rightmost one; they are emptied)",
+        "回数の列までのセルを切り取る（右の端のセルは含まない。セルは空になる）",
     ),
     (
         "Cut the cell (it is emptied)",
@@ -2652,6 +2660,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("To that percentage of the file", "ファイルのその割合の行へ"),
     ("To the bottom line of the screen", "画面のいちばん下の行へ"),
     ("To the column given by the count", "回数の桁へ"),
+    (
+        "To the column of the count (not the rightmost cell)",
+        "回数の列まで（右の端のセルは含まない）",
+    ),
     ("To the enclosing )", "カーソルを囲む ) へ"),
     ("To the enclosing }", "カーソルを囲む } へ"),
     ("To the end of the WORD", "WORD の終わりまで"),

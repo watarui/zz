@@ -14,14 +14,16 @@
 mod guide;
 pub(super) mod ledger;
 
+use std::cmp::Ordering;
 use std::iter;
 
-use super::motion::{Motion, first_row, last_row};
+use super::motion::{Motion, column_of, first_row, last_row};
 use super::operator::Operator;
 use super::{Caret, FindRequest, Mode, Selection, Shape, Step, Table, TableEffect, TableUse};
 use crate::command::CommandId;
 use crate::key::{Key, KeyInput, MAX_COUNT, Modifier};
 use crate::pattern::Direction;
+use crate::sheet::{CellPos, Rect};
 use crate::vim::keymap::{
     self, Binding, Bound, InsertAt, KeyCommand, Lead, Leader, PutSide, TabMove, VimKey, VisualKind,
 };
@@ -83,6 +85,9 @@ enum Span {
     Cells,
     /// カーソルから行の終わりまで（`D` `d$`）
     RowEnd,
+    /// カーソルの行の、カーソルと回数の列（`d5|` は E 列）の間のセル。テキストの `|` と同じく、右へなら回数の列を、
+    /// 左へならカーソルのセルを含まない。同じ列なら空
+    ToColumn,
     /// カーソルの行から下へ回数分の行（`dd` `Y`）
     Rows,
     /// 選んでいる範囲にかかる行（Visual の `Y`。セルを選んでいても行ごと）
@@ -151,6 +156,7 @@ const fn moved(motion: keymap::Motion) -> Option<Motion> {
         M::WordBackward { .. } => Motion::PreviousCell,
         M::LineStart | M::FirstNonBlank => Motion::RowStart,
         M::LineEnd => Motion::RowEnd,
+        M::Column => Motion::Column,
         M::FirstLine(_) => Motion::FirstRow,
         M::LastLine(_) => Motion::LastRow,
         _ => return None,
@@ -163,6 +169,7 @@ const fn reach(motion: keymap::Motion) -> Option<Span> {
     Some(match motion {
         M::Right | M::WordForward { .. } | M::WordEnd { .. } => Span::Cells,
         M::LineEnd => Span::RowEnd,
+        M::Column => Span::ToColumn,
         M::Down => Span::Down,
         M::Up => Span::Up,
         M::LastLine(_) => Span::ToLastRow,
@@ -439,10 +446,13 @@ impl Step<'_, '_> {
                 self.table.pending.operator = Some((operator, count));
             }
             TableMeaning::Move(motion) => self.move_by(motion, count),
-            TableMeaning::Apply(operator, span) => {
-                let span = self.span(span, count);
-                self.operate(operator, span);
-            }
+            TableMeaning::Apply(operator, span) => match self.span(span, count) {
+                Some(span) => self.operate(operator, span),
+                // 範囲が空（カーソルの列での `d|`）: テキストの Vim と同じく、`c` はそのセルを先頭から書き始め、
+                // `d` `y` は何もしない
+                None if operator == Operator::Change => self.start_editing(None, Caret::Start),
+                None => {}
+            },
             TableMeaning::Edit(caret) => self.start_editing(None, caret),
             TableMeaning::OpenRow(side) => self.open_row(side, count),
             TableMeaning::Paste(side) => self.paste(side, count),
@@ -486,11 +496,11 @@ impl Step<'_, '_> {
         self.out.extend(iter::repeat_n(effect, count.unwrap_or(1)));
     }
 
-    /// オペレータを当てる範囲
-    fn span(&self, span: Span, count: Option<usize>) -> Selection {
+    /// オペレータを当てる範囲（空なら `None`）
+    fn span(&self, span: Span, count: Option<usize>) -> Option<Selection> {
         let row = self.table.cursor.row;
         let times = count.unwrap_or(1);
-        match span {
+        Some(match span {
             Span::Selection => self.target(),
             Span::Cell => self.cells(1),
             Span::Cells => self.cells(times),
@@ -504,7 +514,26 @@ impl Step<'_, '_> {
             Span::Up => self.rows(self.shown().above(row, times), row),
             Span::ToLastRow => self.rows(row, last_row(self.view, count)),
             Span::ToFirstRow => self.rows(first_row(self.view, count), row),
-        }
+            Span::ToColumn => return self.to_column(count),
+        })
+    }
+
+    /// カーソルの行の、カーソルと回数の列の間のセル（[`Span::ToColumn`]。同じ列なら `None`）
+    fn to_column(&self, count: Option<usize>) -> Option<Selection> {
+        let cursor = self.table.cursor;
+        let target = column_of(self.view, count);
+        let (left, right) = match target.cmp(&cursor.column) {
+            Ordering::Greater => (cursor.column, target - 1),
+            Ordering::Less => (target, cursor.column - 1),
+            Ordering::Equal => return None,
+        };
+        Some(Selection {
+            rect: Rect::new(
+                CellPos::new(cursor.row, left),
+                CellPos::new(cursor.row, right),
+            ),
+            shape: Shape::Cells,
+        })
     }
 }
 

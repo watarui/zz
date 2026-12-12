@@ -18,6 +18,8 @@ pub(super) enum Motion {
     RowStart,
     /// その行の最後のセル
     RowEnd,
+    /// 回数の列（`5|` は E 列。回数がなければ A 列。表の右の端までにする）
+    Column,
     /// `gg`（回数があればその行）
     FirstRow,
     /// `G`（回数があればその行）
@@ -44,6 +46,14 @@ pub(super) fn last_row(view: &View<'_>, count: Option<usize>) -> usize {
     count
         .map_or(bottom, |count| count.saturating_sub(1))
         .min(last)
+}
+
+/// `|` の列: 回数の列（1 始まり。`5|` は E 列）、なければ A 列。表の右の端までにする
+pub(super) fn column_of(view: &View<'_>, count: Option<usize>) -> usize {
+    count
+        .unwrap_or(1)
+        .saturating_sub(1)
+        .min(view.sheet.last().column)
 }
 
 /// `cursor` から `motion` で `count` 回動いた先
@@ -89,6 +99,7 @@ pub(super) fn destination(
         }),
         Motion::RowStart => CellPos::new(row, 0),
         Motion::RowEnd => CellPos::new(row, view.sheet.row_cell_count(row).saturating_sub(1)),
+        Motion::Column => CellPos::new(row, column_of(view, count)),
         Motion::FirstRow => CellPos::new(first_row(view, count), column),
         Motion::LastRow => CellPos::new(last_row(view, count), column),
         Motion::PageDown => down(page),
@@ -119,7 +130,7 @@ mod tests {
     use crate::sheet::shown::Shown;
     use crate::sheet::{Delimiter, Sheet};
 
-    const MOTIONS: [Motion; 14] = [
+    const MOTIONS: [Motion; 15] = [
         Motion::Left,
         Motion::Right,
         Motion::Up,
@@ -128,6 +139,7 @@ mod tests {
         Motion::PreviousCell,
         Motion::RowStart,
         Motion::RowEnd,
+        Motion::Column,
         Motion::FirstRow,
         Motion::LastRow,
         Motion::PageDown,

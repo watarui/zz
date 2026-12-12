@@ -252,6 +252,7 @@ const fn span_text(span: Span) -> Option<&'static str> {
         Span::Cell => crate::text!("The cell"),
         Span::Cells => crate::text!("The cell (with a count, more to the right)"),
         Span::RowEnd => crate::text!("To the end of the row"),
+        Span::ToColumn => crate::text!("To the column of the count (not the rightmost cell)"),
         Span::Down => crate::text!("This row and the next"),
         Span::Up => crate::text!("This row and the previous"),
         Span::ToLastRow => crate::text!("To the last row"),

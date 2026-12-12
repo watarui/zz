@@ -156,6 +156,9 @@ const fn motion_text(motion: Motion) -> &'static str {
         Motion::PreviousCell => crate::text!("Previous cell (back to the previous row)"),
         Motion::RowStart => crate::text!("First cell of the row"),
         Motion::RowEnd => crate::text!("Last cell of the row"),
+        Motion::Column => {
+            crate::text!("Column of the count (5| is column E, without a count column A)")
+        }
         Motion::FirstRow => crate::text!("First row (with a count, that row)"),
         Motion::LastRow => crate::text!("Last row (with a count, that row)"),
         Motion::PageDown => crate::text!("Scroll down a screen"),
@@ -178,6 +181,11 @@ const fn apply_text(operator: Operator, span: Span) -> &'static str {
         }
         (Operator::Delete, Span::RowEnd) => {
             crate::text!("Cut to the end of the row (the cells are emptied)")
+        }
+        (Operator::Delete, Span::ToColumn) => {
+            crate::text!(
+                "Cut cells to the column of the count (not the rightmost one; they are emptied)"
+            )
         }
         (Operator::Delete, Span::Rows) => crate::text!("Delete the row (a count deletes more)"),
         (Operator::Delete, Span::Down) => crate::text!("Delete this row and the row below"),
