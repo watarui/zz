@@ -190,11 +190,7 @@ impl Files {
                         h_flex()
                             .w_full()
                             .gap_2()
-                            .child(
-                                div()
-                                    .flex_shrink_0()
-                                    .child(name.styled(Colors::matched_title())),
-                            )
+                            .child(div().flex_shrink_0().child(name.styled(colors.matched())))
                             .child(
                                 div()
                                     .flex_1()
@@ -202,7 +198,7 @@ impl Files {
                                     .truncate()
                                     .text_xs()
                                     .text_color(colors.muted)
-                                    .child(folder.styled(colors.matched_detail())),
+                                    .child(folder.styled(colors.matched())),
                             )
                             .child(
                                 Icon::new(icon)

@@ -7,8 +7,8 @@
 //! 並べ替えたあとの何番目か（[`Commands::chosen`] で項目に戻す）。
 //!
 //! 一致した文字は、あいまい検索が返した位置（[`fuzzy::emphasis`] で書記素の境界に広げたもの）を
-//! 少し太くして見せる（[`Marked`]）。色は増やさない: 名前は行の文字の色のまま、薄い添え書きは
-//! 一覧の文字の色まで濃くする。ファイルの検索とテーマの選択も同じ形で強調する。
+//! 一致の色（[`crate::theme::palette_match_color`]）で見せる（[`Marked`]）。太さは変えない（太さの段が少ない
+//! フォントでは見分けにくい）。名前も薄い添え書きも同じ色にする。ファイルの検索とテーマの選択も同じ形で強調する。
 
 #[cfg(test)]
 use std::fmt::Write as _;
@@ -21,8 +21,8 @@ use gpui_kit::component::{
     kbd::Kbd,
 };
 use gpui_kit::{
-    Action, AnyElement, FontWeight, HighlightStyle, Hsla, IntoElement as _, ParentElement as _,
-    SharedString, Styled as _, StyledText, div,
+    Action, AnyElement, HighlightStyle, Hsla, IntoElement as _, ParentElement as _, SharedString,
+    Styled as _, StyledText, div,
 };
 use zz_core::app::fuzzy::{self, FuzzyQuery};
 use zz_core::app::search_everywhere::{Candidates, Listed, Query, Row};
@@ -31,27 +31,19 @@ use super::PaletteEvent;
 use crate::i18n::t;
 use crate::palette_entries;
 
-/// 一覧の文字の色（添え書きの薄い色と、一覧のふつうの文字の色）
+/// 一覧の文字の色（添え書きの薄い色と、一致した文字の色）
 #[derive(Clone, Copy)]
 pub(super) struct Colors {
     pub(super) muted: Hsla,
-    pub(super) text: Hsla,
+    pub(super) matched: Hsla,
 }
 
 impl Colors {
-    /// 名前の中の一致した文字（太さだけ変え、色は行の文字の色のまま。選んでいる行でも同じ）
-    pub(super) fn matched_title() -> HighlightStyle {
+    /// 名前と添え書きの中の一致した文字（色だけ変える。選んでいる行でも同じ）
+    pub(super) fn matched(self) -> HighlightStyle {
         HighlightStyle {
-            font_weight: Some(FontWeight::SEMIBOLD),
+            color: Some(self.matched),
             ..HighlightStyle::default()
-        }
-    }
-
-    /// 薄い添え書きの中の一致した文字（太くして、一覧のふつうの文字の色まで濃くする）
-    pub(super) fn matched_detail(self) -> HighlightStyle {
-        HighlightStyle {
-            color: Some(self.text),
-            ..Self::matched_title()
         }
     }
 }
@@ -283,18 +275,14 @@ pub(super) fn row(
                         .min_w_0()
                         .gap_3()
                         .items_baseline()
-                        .child(
-                            div()
-                                .flex_shrink_0()
-                                .child(title.styled(Colors::matched_title())),
-                        )
+                        .child(div().flex_shrink_0().child(title.styled(colors.matched())))
                         .child(
                             div()
                                 .min_w_0()
                                 .truncate()
                                 .text_xs()
                                 .text_color(colors.muted)
-                                .child(detail.styled(colors.matched_detail())),
+                                .child(detail.styled(colors.matched())),
                         ),
                 )
                 .children(note.map(|note| {

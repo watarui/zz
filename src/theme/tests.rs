@@ -642,6 +642,39 @@ fn every_bundled_theme_colors_csv_columns_readably(cx: &mut gpui_kit::TestAppCon
     }
 }
 
+/// 同梱のどのテーマでも、パレットの一致した文字の色は、一覧の地と選んでいる行の地のどちらの上でも読め（AA）、
+/// ふつうの候補の文字の色と見分けられる
+#[gpui_kit::test]
+fn every_bundled_theme_colors_palette_matches_readably(cx: &mut gpui_kit::TestAppContext) {
+    let cx = bundled_only(cx);
+    let names = cx.update(|_, cx| names(cx));
+    assert_eq!(names.len(), 11);
+    for name in names {
+        badges_with(cx, &name, |_| {});
+        let (matched, list, selected, text) = cx.update(|_, cx| {
+            let theme = Theme::global(cx);
+            (
+                to_color(palette_match_color(cx)),
+                to_color(theme.popover),
+                to_color(theme.popover.blend(theme.list_active)),
+                to_color(theme.popover_foreground),
+            )
+        });
+        assert!(
+            matched.contrast_ratio(list) >= mode_colors::MIN_CONTRAST,
+            "{name}: 一致の色 {matched} が一覧の地 {list} に埋もれる"
+        );
+        assert!(
+            matched.contrast_ratio(selected) >= mode_colors::MIN_CONTRAST,
+            "{name}: 一致の色 {matched} が選んでいる行の地 {selected} に埋もれる"
+        );
+        assert!(
+            far_apart(matched, text),
+            "{name}: 一致の色 {matched} がふつうの文字の色 {text} と見分けにくい"
+        );
+    }
+}
+
 /// 問いを出すときに窓を覆う層は、同梱のどのテーマでも「覆った」と分かる（コンポーネントの既定の黒の α だと、
 /// 暗いテーマでは `#141414` → `#101010` しか変わらなかった）。暗いテーマは明るく、明るいテーマは暗くなる
 #[gpui_kit::test]

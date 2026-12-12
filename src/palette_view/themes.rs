@@ -83,7 +83,7 @@ impl Themes {
             .collect()
     }
 
-    pub(super) fn list(&self, command: Command) -> AnyElement {
+    pub(super) fn list(&self, command: Command, colors: Colors) -> AnyElement {
         let items = self.shown.iter().filter_map(|ranked| {
             let (name, marked) = self.marked(ranked)?;
             // 行の中身を自分で描いても、今のテーマの印（右端の印）は一覧のコンポーネントが付ける
@@ -95,7 +95,7 @@ impl Themes {
                         h_flex()
                             .flex_1()
                             .items_center()
-                            .child(marked.styled(Colors::matched_title()))
+                            .child(marked.styled(colors.matched()))
                     }),
             )
         });

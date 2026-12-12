@@ -433,7 +433,7 @@ impl Render for PaletteView {
         let top = self.placement.top();
         let colors = commands::Colors {
             muted: cx.theme().muted_foreground,
-            text: cx.theme().popover_foreground,
+            matched: crate::theme::palette_match_color(cx),
         };
         let list_height = list_height::in_window(window);
         let command = self.command(list_height, cx);
@@ -450,7 +450,7 @@ impl Render for PaletteView {
             ),
             // すべてを検索はプレビューを出さない（コマンドと混ざるので、行ごとに出たり消えたりして落ち着かない）
             OpenContent::Everywhere(everywhere) => (everywhere.list(command, colors), None),
-            OpenContent::Themes(themes) => (themes.list(command), None),
+            OpenContent::Themes(themes) => (themes.list(command, colors), None),
             OpenContent::Choices(choices) => (choices.list(command, colors), None),
             OpenContent::Ex(ex) => {
                 // 打つたびに（描くたびに）入力欄の文字から候補を作り直す

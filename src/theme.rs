@@ -686,6 +686,22 @@ pub fn csv_columns(cx: &App) -> Option<Rc<[Hsla]>> {
     cx.try_global::<ThemeColumns>()?.0.clone()
 }
 
+/// パレットの候補で、打った文字に一致した文字の色。
+///
+/// テーマの `list.highlight.foreground`（書いていなければテーマの青）を、一覧の地（`popover.background`）と、
+/// 選んでいる行の地（`list.active.background` を一覧の地に重ねた色）のどちらの上でも読める濃さに直す
+/// （コントラスト比 [`mode_colors::MIN_CONTRAST`] 以上。白か黒へ寄せるだけなので、色相は残る）。
+/// 太さで見せないのは、太さの段が少ないフォントでは差が見えにくいから
+pub fn palette_match_color(cx: &App) -> Hsla {
+    let theme = Theme::global(cx);
+    let list = theme.popover;
+    let selected = list.blend(theme.list_active);
+    let color = to_color(list.blend(theme.list_highlight_foreground))
+        .separated_from(to_color(list), mode_colors::MIN_CONTRAST)
+        .separated_from(to_color(selected), mode_colors::MIN_CONTRAST);
+    Hsla::from(rgb(color.to_u32()))
+}
+
 /// 本文の文字の太さ（設定の `editor.font_weight`。当てる前は標準の太さ）
 pub fn mono_font_weight(cx: &App) -> FontWeight {
     cx.try_global::<MonoFontExtras>()
