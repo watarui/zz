@@ -153,10 +153,14 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         } else {
             (lines.start..to, lines.end..to, lines.clone(), to - 1)
         };
-        let mut new_lines = self.joined_lines(first);
-        if !second.is_empty() {
-            new_lines.push('\n');
-            new_lines.push_str(&self.joined_lines(second));
+        // 動かない `:m` では、片方が空の範囲になる（空の範囲を読んで改行でつなぐと、空の行が 1 つ増える）
+        let mut new_lines = String::new();
+        let parts = [first, second].into_iter().filter(|part| !part.is_empty());
+        for (index, part) in parts.enumerate() {
+            if index > 0 {
+                new_lines.push('\n');
+            }
+            new_lines.push_str(&self.joined_lines(part));
         }
         if goes_elsewhere && new_lines == self.joined_lines(region.clone()) {
             self.drop_redo();

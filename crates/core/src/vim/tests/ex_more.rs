@@ -36,6 +36,17 @@ fn move_lines() {
     assert_eq!(vim.messages.len(), 1);
 }
 
+/// 動かない `:m`（移す先が範囲のすぐ上かすぐ下）はテキストを変えない。カーソルは範囲の最後の行の、保っていた列へ
+/// （Neovim と同じ。`nvim --clean` に `feedkeys` で打って確かめた）
+#[test]
+fn moving_lines_to_where_they_are_changes_nothing() {
+    for command in ["m.", "2m1", "1,2m2"] {
+        let vim = run("a\nb|x\nc", command);
+        assert_eq!(vim.marked(), "a\nb|x\nc", "{command}");
+    }
+    assert_eq!(run("a\nb|x\nc", "2,3m3").marked(), "a\nbx\n|c");
+}
+
 #[test]
 fn copy_lines() {
     assert_eq!(run("|a\nb", "t.").marked(), "a\n|a\nb");
