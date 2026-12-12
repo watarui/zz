@@ -57,6 +57,8 @@ pub(super) enum TabText {
     View(Entity<DocumentView>),
     /// まだ画面を作っていないタブの、保存しておいた本文（ファイルにある本文は先頭だけ）
     FromSession(Arc<str>),
+    /// まだ画面を作っていない機微なタブ（中身を見せない。見直しで開こうとして読めずに残したタブなど）
+    Sensitive,
 }
 
 /// まだ画面を作っていないタブの、保存しておいた中身
@@ -460,6 +462,7 @@ impl TabSlot {
     pub(super) fn tab_text(&self) -> Option<TabText> {
         match self {
             Self::Shown { content, .. } => content.document().cloned().map(TabText::View),
+            Self::Deferred(deferred) if deferred.is_sensitive() => Some(TabText::Sensitive),
             Self::Deferred(deferred) => deferred
                 .session_tab
                 .text

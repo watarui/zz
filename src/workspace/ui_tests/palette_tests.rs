@@ -27,7 +27,7 @@ use super::{
 use crate::actions::{CloseTab, GoToFile, OpenFind, SelectTheme, ToggleCommandPalette};
 use crate::host::Host as _;
 use crate::host::memory::MemoryHost;
-use crate::session::Session;
+use crate::session::{Session, SessionText, TextFile, TextRef};
 use crate::test_support::{LogLine, capture_log};
 use crate::workspace::Workspace;
 
@@ -667,6 +667,68 @@ fn go_to_file_shows_no_preview_of_a_file_sensitive_only_by_its_first_line(cx: &m
         .expect("the definition is valid"),
     );
     assert_eq!(preview(cx).as_deref(), Some(""));
+}
+
+/// 開いているタブの候補を `query` で選んだときの、ファイルの検索のプレビュー（パレットは閉じて返す）
+fn tab_preview(
+    workspace: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+    query: &str,
+) -> Option<String> {
+    act(cx, GoToFile);
+    input(cx, query);
+    let preview = workspace.read_with(cx, |workspace, cx| {
+        let open = workspace.palette.as_ref()?;
+        open.view.read(cx).preview_text(cx)
+    });
+    press(cx, "escape");
+    preview
+}
+
+/// セッションから戻して、まだ画面を作っていないタブも、本文の 1 行目だけで機微な定義に当たれば、ファイルの検索の
+/// プレビューに中身を出さない（画面を作れば、1 行目で機微なタブになるのと同じ）。ディスクのファイルはふつうの
+/// 中身にしておき、プレビューがディスクに回って出すのでもないことを見る
+#[gpui_kit::test]
+fn go_to_file_shows_no_preview_of_a_restored_tab_sensitive_only_by_its_first_line(
+    cx: &mut TestAppContext,
+) {
+    let host = Arc::new(MemoryHost::default().with_file("/w/zzdeferred-memo.txt", "plain\n"));
+    let mut restored = file(2, "/w/zzdeferred-memo.txt");
+    restored.text = Some("ZZDEFERRED secret\n".into());
+    let (workspace, cx) = open(cx, &host, Some(session(vec![untitled(1, ""), restored], 1)));
+    // 定義を足す前は、ふつうのタブとして保存前の本文が出る
+    assert_eq!(
+        tab_preview(&workspace, cx, "zzdeferred").as_deref(),
+        Some("ZZDEFERRED secret")
+    );
+    crate::languages::keep_for_tests(
+        LanguageDefinition::parse(
+            "name = \"Sample Deferred Secret\"\nfirst_line = '^ZZDEFERRED'\nsensitive = true\n",
+        )
+        .expect("the definition is valid"),
+    );
+    assert_eq!(
+        tab_preview(&workspace, cx, "zzdeferred").as_deref(),
+        Some("")
+    );
+}
+
+/// 機微なタブとして開こうとして本文を読めず、画面を作らないまま残したタブは、ファイルの検索のプレビューに、
+/// 読んでおいた本文の先頭を出さない（パスは機微な定義に当たらず、言語だけが機微なタブ）
+#[gpui_kit::test]
+fn go_to_file_shows_no_preview_of_a_sensitive_tab_kept_unread(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let mut kept = file(2, "/w/zzkept-memo.txt");
+    kept.snapshot.language = super::sensitive_tests::sample_secret();
+    // 本文のファイル（/s/2.txt）は host にないので、見直しで開こうとしても読めない
+    kept.text = Some(SessionText::File(TextFile::new(
+        PathBuf::from("/s/2.txt"),
+        TextRef::new("/s/2.txt".to_string(), 14),
+        "ZZKEPT secret\n",
+    )));
+    let (workspace, cx) = open(cx, &host, Some(session(vec![untitled(1, ""), kept], 1)));
+    assert_eq!(tab_ids(&workspace, cx), [1, 2]);
+    assert_eq!(tab_preview(&workspace, cx, "zzkept").as_deref(), Some(""));
 }
 
 #[gpui_kit::test]
