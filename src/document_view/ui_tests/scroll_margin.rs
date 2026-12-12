@@ -598,6 +598,91 @@ fn closing_the_bar_in_the_middle_of_a_long_file_does_not_scroll(cx: &mut TestApp
     );
 }
 
+/// 折り返した長い行のある文書の終わりで同じことをしても、段（画面の見た目の行）で数えて、カーソルの下に
+/// ちょうど 3 段を残すところまで詰める（最後の行も折り返していて、カーソルはその頭の段にある）
+#[gpui_kit::test]
+fn closing_the_bar_at_the_end_of_wrapped_lines_keeps_just_the_margin(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let lines: Vec<String> = (1..=120)
+        .map(|line| format!("l{line} {}", "wrapping words ".repeat(20)))
+        .collect();
+    let content = lines.join("\n") + "\n";
+    let (view, cx) = open_untitled(cx, &host, &content);
+    assert_wraps(&view, cx);
+    act(cx, OpenFind);
+    keys(cx, "l120 ");
+    let opened = room(&view, cx);
+    let last_row = view.read_with(cx, |view, cx| {
+        view.editor.read(cx).display_map().display_row_count() - 1
+    });
+    // カーソルは最後の行の頭の段で、その下に最後の行の続きの段と、最後の改行のあとの空の段がある（この確かめの前提）
+    assert!(
+        opened.row + 1 < last_row && opened.below == SCROLL_MARGIN,
+        "バーを開いたまま: {opened:?}（最後の段は {last_row}）\n{}",
+        summary(&view, cx)
+    );
+    keys(cx, "<esc>");
+    let closed = room(&view, cx);
+    assert_eq!(
+        (closed.row, closed.below),
+        (opened.row, SCROLL_MARGIN),
+        "バーを閉じたあと: {closed:?}\n{}",
+        summary(&view, cx)
+    );
+}
+
+/// 画面に収まる、折り返した長い行のある短いファイルで、バーを開いたまま最後の一致へ動いてから閉じると、段で
+/// 数えて詰め、ファイルの頭から見せる（[`closing_the_bar_in_a_short_file_shows_the_head_again`] の、頭に折り返した
+/// 行があるもの）
+#[gpui_kit::test]
+fn closing_the_bar_in_a_short_file_with_wrapped_lines_shows_the_head_again(
+    cx: &mut TestAppContext,
+) {
+    let host = Arc::new(MemoryHost::default());
+    // バーを閉じた本文の段の数と、頭に置く折り返した行の段の数を測る
+    let (view, cx) = open_untitled(cx, &host, &numbered(200));
+    let rows = room(&view, cx).below + 1;
+    let head = format!("head {}\n", "wrapping words ".repeat(20));
+    let (view, cx) = open_untitled(cx, &host, &head);
+    let head_rows = view.read_with(cx, |view, cx| {
+        let map = view.editor.read(cx).display_map();
+        map.display_row_count() - map.buffer_line_count()
+    }) + 1;
+    assert!(head_rows > 1, "頭の行が折り返していない");
+    // 最後の行の下に 3 段を空けると、バーを閉じた本文にちょうど収まる段の数にする
+    let short = rows - SCROLL_MARGIN - head_rows;
+    let marks: Vec<usize> = (0..short).collect();
+    let content = head + &with_marks(short, &marks);
+    let (view, cx) = open_untitled(cx, &host, &content);
+    assert_wraps(&view, cx);
+    bar_at_the_last_match(cx);
+    let opened = room(&view, cx);
+    let last_row = head_rows + short - 1;
+    assert!(
+        opened.row == last_row && opened.top > 0,
+        "バーを開いたまま: {opened:?}\n{}",
+        summary(&view, cx)
+    );
+    keys(cx, "<esc>");
+    let closed = room(&view, cx);
+    assert_eq!(
+        (closed.row, closed.top),
+        (last_row, 0),
+        "バーを閉じたあと: {closed:?}\n{}",
+        summary(&view, cx)
+    );
+    assert!(closed.below >= SCROLL_MARGIN, "{closed:?}");
+}
+
+/// 長い行が折り返していること（折り返しのテストの前提）
+fn assert_wraps(view: &Entity<DocumentView>, cx: &mut VisualTestContext) {
+    let wraps = view.read_with(cx, |view, cx| {
+        let map = view.editor.read(cx).display_map();
+        map.display_row_count() > map.buffer_line_count()
+    });
+    assert!(wraps, "長い行が折り返していない");
+}
+
 /// Vim を使わないとき、同じ語を選ぶ（Cmd-D）で画面の外の次の出現を足すと、足した出現の上下に 3 段を空けて見せる
 #[gpui_kit::test]
 fn selecting_the_next_occurrence_off_the_screen_shows_it_with_the_margin(cx: &mut TestAppContext) {

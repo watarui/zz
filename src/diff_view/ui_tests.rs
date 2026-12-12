@@ -1039,6 +1039,33 @@ fn the_palette_shows_a_change_off_the_screen_with_the_margin(cx: &mut TestAppCon
     assert_eq!(above.above, 3, "{above:?}");
 }
 
+/// 差分の一覧でも、検索バーを開いて終わりの一致へ動いてから閉じると、本文が高くなった分だけ最後の行より下の
+/// 空きを詰め、カーソルの下にちょうど 3 段を残す（ふつうの文書と同じ。`document_view::ui_tests::scroll_margin`）
+#[gpui_kit::test]
+fn closing_the_find_bar_at_the_end_of_the_listing_keeps_just_the_margin(cx: &mut TestAppContext) {
+    let old = lines("line", 200);
+    let new = old.replace("line 200\n", "changed 200\n");
+    let (view, cx) = open(cx, &old, &new);
+    // 全行を見せて、一覧を画面より長くする（最後の行が変えた行）
+    act(cx, ToggleDiffScope);
+    let listing = view.read_with(cx, |view, _| view.views()[0].clone());
+    let cursor = |view: &crate::document_view::DocumentView, cx: &gpui_kit::App| {
+        view.editor().read(cx).cursor()
+    };
+    act(cx, crate::actions::OpenFind);
+    keys(cx, "changed 200");
+    let opened = room_at(&listing, cx, cursor);
+    assert_eq!(cursor_lines(&view, cx), ["changed 200"]);
+    assert_eq!(opened.below, 3, "バーを開いたまま: {opened:?}");
+    keys(cx, "<esc>");
+    let closed = room_at(&listing, cx, cursor);
+    assert_eq!(
+        (closed.row, closed.below),
+        (opened.row, 3),
+        "バーを閉じたあと: {closed:?}"
+    );
+}
+
 #[gpui_kit::test]
 fn switching_keeps_the_line_of_the_cursor(cx: &mut TestAppContext) {
     let (old, new) = thirty();
