@@ -397,7 +397,7 @@ fn a_wait_for_files_that_cannot_be_opened_is_answered_at_once(cx: &mut TestAppCo
 fn a_wait_starts_after_the_handed_files_are_read(cx: &mut TestAppContext) {
     let host = host();
     let (workspace, cx, sender) = launch(cx, &host, None);
-    host.hold_background();
+    host.hold_lane("/w/locked.txt");
     let answers = hand(
         &sender,
         cx,
@@ -405,7 +405,7 @@ fn a_wait_starts_after_the_handed_files_are_read(cx: &mut TestAppContext) {
     );
     assert_eq!(answered(&answers), []);
     assert_eq!(titles(&workspace, cx), ["Untitled", "locked.txt"]);
-    release_reads(&host, cx);
+    release_reads(&host, "/w/locked.txt", cx);
     assert_eq!(answered(&answers), [WaitOutcome::Unopened]);
     assert_eq!(titles(&workspace, cx), ["Untitled"]);
 }
@@ -415,13 +415,13 @@ fn a_wait_starts_after_the_handed_files_are_read(cx: &mut TestAppContext) {
 fn a_wait_for_a_file_read_in_the_background_lasts_until_its_tab_is_closed(cx: &mut TestAppContext) {
     let host = host();
     let (workspace, cx, sender) = launch(cx, &host, None);
-    host.hold_background();
+    host.hold_lane("/w/a.txt");
     let answers = hand(
         &sender,
         cx,
         handoff(Wait::UntilClosed, &[("/w/a.txt", Place::FromName)]),
     );
-    release_reads(&host, cx);
+    release_reads(&host, "/w/a.txt", cx);
     assert_eq!(answered(&answers), []);
     assert_eq!(
         selected_document_text(&workspace, cx).as_deref(),
@@ -431,11 +431,10 @@ fn a_wait_for_a_file_read_in_the_background_lasts_until_its_tab_is_closed(cx: &m
     assert_eq!(answered(&answers), [WaitOutcome::Closed]);
 }
 
-/// 待たせていた裏の読み込みを、待っているものがなくなるまで渡す
-fn release_reads(host: &MemoryHost, cx: &mut VisualTestContext) {
-    while host.release_background() > 0 {
-        cx.run_until_parked();
-    }
+/// 止めていたレーン `path` を離し、預かっていた仕事（開くときに解く・読む）を実行して結果を渡す
+fn release_reads(host: &MemoryHost, path: &str, cx: &mut VisualTestContext) {
+    host.release_lane(path);
+    cx.run_until_parked();
 }
 
 /// ウインドウを閉じたら（`Workspace` が消える）、待っている頼みのどれにも `closed` を返す

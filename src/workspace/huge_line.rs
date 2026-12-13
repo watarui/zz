@@ -40,11 +40,11 @@ pub(super) enum Opening {
 }
 
 impl Workspace {
-    /// 同じファイルかを比べるパス（[`OpenQueue`] の列のパス）: 実体のパス。解けなければそのまま
+    /// 同じファイルかを比べるパス（[`OpenQueue`] の列のパス）: 絶対パスにして、解いたパスを覚えていればそれ
+    /// （[`Workspace::real_paths`]。ファイルシステムには触らない）
     fn same_file(&self, path: &Path) -> PathBuf {
-        self.host
-            .canonical_path(path)
-            .unwrap_or_else(|| path.to_path_buf())
+        let path = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+        self.real_path(&path).to_path_buf()
     }
 
     /// `path` を尋ねているなら、開いたときの位置を `position` にして `true`（読み直さない）

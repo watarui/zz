@@ -363,12 +363,11 @@ fn a_file_read_while_asking_leaves_the_keys_in_the_palette(cx: &mut TestAppConte
             .with_file("/w/t.csv", "id,name\n1,apple\n"),
     );
     let (workspace, cx) = open(cx, &host, None);
-    host.hold_background();
+    host.hold_lane("/w/t.csv");
     open_arguments(&workspace, cx, &["/w/t.csv"]);
     start_first_run(&workspace, cx);
-    while host.release_background() > 0 {
-        cx.run_until_parked();
-    }
+    host.release_lane("/w/t.csv");
+    cx.run_until_parked();
     assert_eq!(
         selected_document_text(&workspace, cx).as_deref(),
         Some("id,name\n1,apple\n")
@@ -397,12 +396,11 @@ fn a_file_that_cannot_be_read_while_asking_keeps_the_setup(cx: &mut TestAppConte
     );
     host.set_readable("/w/t.csv", false);
     let (workspace, cx) = open(cx, &host, None);
-    host.hold_background();
+    host.hold_lane("/w/t.csv");
     open_arguments(&workspace, cx, &["/w/t.csv"]);
     start_first_run(&workspace, cx);
-    while host.release_background() > 0 {
-        cx.run_until_parked();
-    }
+    host.release_lane("/w/t.csv");
+    cx.run_until_parked();
     assert_eq!(
         heading(&workspace, cx).as_deref(),
         Some("Setup 1/3 · Language / 言語")

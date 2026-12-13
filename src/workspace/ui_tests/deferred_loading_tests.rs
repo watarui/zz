@@ -3,7 +3,8 @@
 //! 選ぶとタブをすぐ見せ、読み終えるまでは空の中身で読み込み中と出して、編集と保存を止める。読み終えたら同じタブの
 //! 画面を作り直す。読んでいる間も、セッションの書き出し・閉じる前の確認・タブの名前は、保存しておいた中身から答える。
 //! 読めなければ、選んだときと同じく閉じて知らせる。`:wa` と、ほかのタブと比べるときは、まだ読んでいないタブを裏で
-//! 読んでから書く・比べる。読むのを待たせるのは [`MemoryHost::hold_background`]。
+//! 読んでから書く・比べる。読むのを待たせるのは [`MemoryHost::hold_lane`]（読むファイルのレーンと、セッションの本文の
+//! ファイルのフォルダ `/s` のレーン）。
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -40,19 +41,33 @@ fn host() -> Arc<MemoryHost> {
     )
 }
 
-/// 保存していない変更 `text` を残したファイルのタブ
-fn edited(id: u128, path: &str, text: &str) -> SessionTab {
+/// 保存していない変更 `text` を残したファイルのタブ（本文は、セッションの本文のファイルに置く: [`saved_text`]）
+fn edited(host: &MemoryHost, id: u128, path: &str, text: &str) -> SessionTab {
     let mut session_tab = file(id, path);
     session_tab.snapshot.changes = Changes::Unsaved;
-    session_tab.text = Some(text.into());
+    session_tab.text = Some(saved_text(host, id, text));
     session_tab
 }
 
-/// 待たせていた裏の読み込みを、待っているものがなくなるまで渡す
-fn release_reads(host: &MemoryHost, cx: &mut VisualTestContext) {
-    while host.release_background() > 0 {
-        cx.run_until_parked();
+/// セッションの本文のファイル `/s/<id>.txt` に置いた本文 `text`（読むのは `/s` のレーン）
+fn saved_text(host: &MemoryHost, id: u128, text: &str) -> SessionText {
+    let path = format!("/s/{id}.txt");
+    host.put_session_text(&path, text.as_bytes());
+    let len = u64::try_from(text.len()).expect("a short text");
+    let reference = crate::host::TextRef::new(path.clone(), len);
+    SessionText::File(crate::host::TextFile::new(
+        PathBuf::from(path),
+        reference,
+        text,
+    ))
+}
+
+/// 止めていたレーン `lanes` を離し、預かっていた仕事を実行して結果を渡す（そのあとに頼んだ仕事は、その場で実行する）
+fn release_reads(host: &MemoryHost, lanes: &[&str], cx: &mut VisualTestContext) {
+    for lane in lanes {
+        host.release_lane(lane);
     }
+    cx.run_until_parked();
 }
 
 /// 選んでいるタブの、裏のスレッドでしている読み書き
@@ -112,7 +127,7 @@ fn compare_with_tab(workspace: &Entity<Workspace>, cx: &mut VisualTestContext, i
 #[gpui_kit::test]
 fn the_selected_tab_is_shown_at_once_and_read_in_the_background(cx: &mut TestAppContext) {
     let host = host();
-    host.hold_background();
+    host.hold_lane("/w/a.txt");
     let session = session(vec![file(1, "/w/a.txt"), file(2, "/w/b.txt")], 1);
     let (workspace, cx) = open_with(cx, &host, Some(session), with_vim());
     assert_eq!(tab_ids(&workspace, cx), [1, 2]);
@@ -127,7 +142,7 @@ fn the_selected_tab_is_shown_at_once_and_read_in_the_background(cx: &mut TestApp
     press(cx, "escape");
     assert_eq!(selected_document_text(&workspace, cx).as_deref(), Some(""));
 
-    release_reads(&host, cx);
+    release_reads(&host, &["/w/a.txt"], cx);
     assert_eq!(tab_ids(&workspace, cx), [1, 2]);
     assert_eq!(
         selected_document_text(&workspace, cx).as_deref(),
@@ -146,12 +161,12 @@ fn the_selected_tab_is_shown_at_once_and_read_in_the_background(cx: &mut TestApp
 #[gpui_kit::test]
 fn a_tab_read_while_the_palette_is_open_leaves_the_keys_in_the_palette(cx: &mut TestAppContext) {
     let host = host();
-    host.hold_background();
+    host.hold_lane("/w/a.txt");
     let session = session(vec![file(1, "/w/a.txt"), file(2, "/w/b.txt")], 1);
     let (workspace, cx) = open_with(cx, &host, Some(session), with_vim());
     act(cx, ToggleCommandPalette);
     assert!(palette_open(&workspace, cx));
-    release_reads(&host, cx);
+    release_reads(&host, &["/w/a.txt"], cx);
     // パレットの検索欄に打つ（タブに届けば、Vim の `x` で 1 文字消える）
     input(cx, "x");
     assert_eq!(
@@ -171,15 +186,17 @@ fn a_tab_read_while_the_palette_is_open_leaves_the_keys_in_the_palette(cx: &mut 
 #[gpui_kit::test]
 fn selecting_a_restored_tab_shows_it_at_once_and_reads_in_the_background(cx: &mut TestAppContext) {
     let host = host();
-    let session = session(vec![file(1, "/w/a.txt"), untitled(2, "memo\nmore")], 1);
+    let mut memo = untitled(2, "");
+    memo.text = Some(saved_text(&host, 2, "memo\nmore"));
+    let session = session(vec![file(1, "/w/a.txt"), memo], 1);
     let (workspace, cx) = open_with(cx, &host, Some(session), with_vim());
-    host.hold_background();
+    host.hold_lane("/s");
     act(cx, SelectTab2);
     assert_eq!(selected(&workspace, cx), 2);
     assert_eq!(selected_document_text(&workspace, cx).as_deref(), Some(""));
     assert_eq!(selected_file_work(&workspace, cx), Some(FileWork::Reading));
     assert_eq!(titles(&workspace, cx), ["a.txt", "memo"]);
-    release_reads(&host, cx);
+    release_reads(&host, &["/s"], cx);
     assert_eq!(
         selected_document_text(&workspace, cx).as_deref(),
         Some("memo\nmore")
@@ -204,7 +221,7 @@ fn the_session_keeps_the_saved_text_of_a_tab_being_read(cx: &mut TestAppContext)
         reference,
         "unsaved\n",
     )));
-    host.hold_background();
+    host.hold_lane("/s");
     let (workspace, cx) = open_with(cx, &host, Some(session(vec![tab], 1)), with_vim());
     assert_eq!(selected_file_work(&workspace, cx), Some(FileWork::Reading));
     let written = persist_now(&workspace, &host, cx);
@@ -215,7 +232,7 @@ fn the_session_keeps_the_saved_text_of_a_tab_being_read(cx: &mut TestAppContext)
         "{:?}",
         kept.text
     );
-    release_reads(&host, cx);
+    release_reads(&host, &["/s"], cx);
     assert_eq!(
         selected_document_text(&workspace, cx).as_deref(),
         Some("unsaved\n")
@@ -227,15 +244,17 @@ fn the_session_keeps_the_saved_text_of_a_tab_being_read(cx: &mut TestAppContext)
 #[gpui_kit::test]
 fn closing_a_tab_being_read_asks_if_its_text_would_be_lost(cx: &mut TestAppContext) {
     let host = host();
-    host.hold_background();
-    let session = session(vec![untitled(1, "memo"), file(2, "/w/a.txt")], 1);
+    host.hold_lane("/s");
+    let mut memo = untitled(1, "");
+    memo.text = Some(saved_text(&host, 1, "memo"));
+    let session = session(vec![memo, file(2, "/w/a.txt")], 1);
     let (workspace, cx) = open_with(cx, &host, Some(session), with_vim());
     act(cx, CloseTab);
     assert!(cx.has_pending_prompt());
     cx.simulate_prompt_answer("Cancel");
     cx.run_until_parked();
     assert_eq!(tab_ids(&workspace, cx), [1, 2]);
-    release_reads(&host, cx);
+    release_reads(&host, &["/s"], cx);
     assert_eq!(
         selected_document_text(&workspace, cx).as_deref(),
         Some("memo")
@@ -246,12 +265,12 @@ fn closing_a_tab_being_read_asks_if_its_text_would_be_lost(cx: &mut TestAppConte
 #[gpui_kit::test]
 fn closing_a_tab_being_read_opens_nothing_once_read(cx: &mut TestAppContext) {
     let host = host();
-    host.hold_background();
+    host.hold_lane("/w/b.txt");
     let session = session(vec![file(1, "/w/a.txt"), file(2, "/w/b.txt")], 2);
     let (workspace, cx) = open_with(cx, &host, Some(session), with_vim());
     act(cx, CloseTab);
     assert_eq!(tab_ids(&workspace, cx), [1]);
-    release_reads(&host, cx);
+    release_reads(&host, &["/w/b.txt"], cx);
     assert_eq!(tab_ids(&workspace, cx), [1]);
     assert_eq!(
         selected_document_text(&workspace, cx).as_deref(),
@@ -263,8 +282,8 @@ fn closing_a_tab_being_read_opens_nothing_once_read(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn saving_a_tab_being_read_is_refused(cx: &mut TestAppContext) {
     let host = host();
-    host.hold_background();
-    let session = session(vec![edited(1, "/w/a.txt", "unsaved\n")], 1);
+    host.hold_lane("/s");
+    let session = session(vec![edited(&host, 1, "/w/a.txt", "unsaved\n")], 1);
     let (workspace, cx) = open_with(cx, &host, Some(session), with_vim());
     run_command(cx, "w");
     assert_eq!(host.bytes("/w/a.txt").as_deref(), Some(&b"alpha\n"[..]));
@@ -278,11 +297,11 @@ fn saving_a_tab_being_read_is_refused(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn write_all_skips_a_tab_being_read_and_writes_one_not_read_yet_once_read(cx: &mut TestAppContext) {
     let host = host();
-    host.hold_background();
+    host.hold_lane("/s");
     let session = session(
         vec![
-            edited(1, "/w/a.txt", "unsaved\n"),
-            edited(2, "/w/b.txt", "changed\n"),
+            edited(&host, 1, "/w/a.txt", "unsaved\n"),
+            edited(&host, 2, "/w/b.txt", "changed\n"),
         ],
         1,
     );
@@ -293,7 +312,7 @@ fn write_all_skips_a_tab_being_read_and_writes_one_not_read_yet_once_read(cx: &m
         Some("Tabs still loading were not saved: a.txt")
     );
     assert_eq!(host.bytes("/w/b.txt").as_deref(), Some(&b"beta\n"[..]));
-    release_reads(&host, cx);
+    release_reads(&host, &["/s"], cx);
     assert_eq!(host.bytes("/w/b.txt").as_deref(), Some(&b"changed\n"[..]));
     assert_eq!(host.bytes("/w/a.txt").as_deref(), Some(&b"alpha\n"[..]));
     assert_eq!(selected(&workspace, cx), 1);
@@ -305,16 +324,19 @@ fn write_all_skips_a_tab_being_read_and_writes_one_not_read_yet_once_read(cx: &m
 fn write_quit_all_waits_for_a_restored_tab_to_be_read_and_written(cx: &mut TestAppContext) {
     let host = host();
     let session = session(
-        vec![file(1, "/w/a.txt"), edited(2, "/w/b.txt", "changed\n")],
+        vec![
+            file(1, "/w/a.txt"),
+            edited(&host, 2, "/w/b.txt", "changed\n"),
+        ],
         1,
     );
     let (workspace, cx) = open_with(cx, &host, Some(session), with_vim());
-    host.hold_background();
+    host.hold_lane("/s");
     run_command(cx, "wqa");
     assert!(!cx.has_pending_prompt(), "{:?}", cx.pending_prompt());
     assert_eq!(tab_ids(&workspace, cx), [2]);
     drop(workspace);
-    release_reads(&host, cx);
+    release_reads(&host, &["/s"], cx);
     assert!(!cx.has_pending_prompt(), "{:?}", cx.pending_prompt());
     assert_eq!(host.bytes("/w/b.txt").as_deref(), Some(&b"changed\n"[..]));
     assert_eq!(cx.windows(), Vec::<gpui_kit::AnyWindowHandle>::new());
@@ -330,14 +352,17 @@ fn write_quit_all_asks_when_the_restored_tab_cannot_be_written(cx: &mut TestAppC
             .with_unwritable("/w/b.txt"),
     );
     let session = session(
-        vec![file(1, "/w/a.txt"), edited(2, "/w/b.txt", "changed\n")],
+        vec![
+            file(1, "/w/a.txt"),
+            edited(&host, 2, "/w/b.txt", "changed\n"),
+        ],
         1,
     );
     let (workspace, cx) = open_with(cx, &host, Some(session), with_vim());
-    host.hold_background();
+    host.hold_lane("/s");
     run_command(cx, "wqa");
     assert!(!cx.has_pending_prompt(), "{:?}", cx.pending_prompt());
-    release_reads(&host, cx);
+    release_reads(&host, &["/s"], cx);
     assert_eq!(
         cx.pending_prompt().map(|(message, _)| message),
         Some("Close \"b.txt\"?".to_string())
@@ -353,10 +378,10 @@ fn comparing_with_a_restored_tab_opens_the_diff_once_it_is_read(cx: &mut TestApp
     let host = host();
     let session = session(vec![file(1, "/w/a.txt"), file(2, "/w/b.txt")], 1);
     let (workspace, cx) = open_with(cx, &host, Some(session), with_vim());
-    host.hold_background();
+    host.hold_lane("/w/b.txt");
     compare_with_tab(&workspace, cx, 2);
     assert_eq!(tab_ids(&workspace, cx), [1, 2]);
-    release_reads(&host, cx);
+    release_reads(&host, &["/w/b.txt"], cx);
     let diff = selected_diff(&workspace, cx).expect("the diff tab is selected");
     let (old, new) = diff.read_with(cx, |view, _| {
         (view.diff().old().clone(), view.diff().new_side().clone())
@@ -370,7 +395,7 @@ fn comparing_with_a_tab_being_read_says_it_is_loading(cx: &mut TestAppContext) {
     let host = host();
     let session = session(vec![file(1, "/w/a.txt"), file(2, "/w/b.txt")], 1);
     let (workspace, cx) = open_with(cx, &host, Some(session), with_vim());
-    host.hold_background();
+    host.hold_lane("/w/b.txt");
     act(cx, SelectTab2);
     act(cx, SelectTab1);
     compare_with_tab(&workspace, cx, 2);
@@ -381,12 +406,12 @@ fn comparing_with_a_tab_being_read_says_it_is_loading(cx: &mut TestAppContext) {
     );
 }
 
-/// 読み込み中の戻したタブの `:e!` は、読み直さずに読み込み中と知らせる。先に読み直しが終わって打った文字を、あとから
-/// 届いた戻す読み込みが消さない
+/// 読み込み中の戻したタブの `:e!` は、読み直さずに読み込み中と知らせる（読む仕事を頼まない）。読み終えてから打った
+/// 文字は残る
 #[gpui_kit::test]
 fn reverting_while_restoring_keeps_what_is_typed_after_the_tab_is_read(cx: &mut TestAppContext) {
     let host = host();
-    host.hold_background();
+    host.hold_lane("/w/a.txt");
     let session = session(vec![file(1, "/w/a.txt"), file(2, "/w/b.txt")], 1);
     let (workspace, cx) = open_with(cx, &host, Some(session), with_vim());
     run_command(cx, "e!");
@@ -394,15 +419,11 @@ fn reverting_while_restoring_keeps_what_is_typed_after_the_tab_is_read(cx: &mut 
         document_notice(&workspace, cx).as_deref(),
         Some("The file is still loading")
     );
-    // 後に頼んだものから、読み終えるまで渡す（読み直しがあれば、それが先に終わる）
-    while selected_file_work(&workspace, cx) == Some(FileWork::Reading)
-        && host.release_last_background()
-    {
-        cx.run_until_parked();
-    }
+    assert_eq!(host.queued("/w/a.txt"), [crate::host::JobKind::Read]);
+    release_reads(&host, &["/w/a.txt"], cx);
+    assert_eq!(selected_file_work(&workspace, cx), None);
     input(cx, "ix");
     press(cx, "escape");
-    release_reads(&host, cx);
     assert_eq!(
         selected_document_text(&workspace, cx).as_deref(),
         Some("xalpha\n")
@@ -417,11 +438,11 @@ fn a_restored_file_that_is_gone_closes_its_tab_once_read(cx: &mut TestAppContext
     let host = host();
     let session = session(vec![file(1, "/w/a.txt"), file(2, "/w/gone.txt")], 1);
     let (workspace, cx) = open_with(cx, &host, Some(session), with_vim());
-    host.hold_background();
+    host.hold_lane("/w/gone.txt");
     act(cx, SelectTab2);
     assert_eq!(tab_ids(&workspace, cx), [1, 2]);
     assert_eq!(selected_file_work(&workspace, cx), Some(FileWork::Reading));
-    release_reads(&host, cx);
+    release_reads(&host, &["/w/gone.txt"], cx);
     assert_eq!(tab_ids(&workspace, cx), [1]);
     assert_eq!(selected(&workspace, cx), 1);
     let notice = last_notice(&workspace, cx).unwrap_or_default();
@@ -444,10 +465,10 @@ fn a_tab_left_while_it_is_read_is_closed_when_it_cannot_be_opened(cx: &mut TestA
         1,
     );
     let (workspace, cx) = open_with(cx, &host, Some(session), with_vim());
-    host.hold_background();
+    host.hold_lane("/w/gone.txt");
     act(cx, SelectTab2);
     act(cx, SelectTab1);
-    release_reads(&host, cx);
+    release_reads(&host, &["/w/gone.txt"], cx);
     assert_eq!(tab_ids(&workspace, cx), [1, 3]);
     assert_eq!(selected(&workspace, cx), 1);
     let notice = last_notice(&workspace, cx).unwrap_or_default();
@@ -467,7 +488,8 @@ fn startup_notices_wait_until_the_selected_tab_is_read(cx: &mut TestAppContext) 
             .with_file("/w/locked.txt", "locked\n"),
     );
     host.set_readable("/w/locked.txt", false);
-    host.hold_background();
+    host.hold_lane("/w/gone.txt");
+    host.hold_lane("/w/locked.txt");
     cx.update(|cx| {
         gpui_kit::init(cx);
         crate::shortcuts::bind(cx);
@@ -495,7 +517,7 @@ fn startup_notices_wait_until_the_selected_tab_is_read(cx: &mut TestAppContext) 
         "開けなかったことは端末に返さない"
     );
     assert_eq!(notices_shown(&workspace, cx), Vec::<String>::new());
-    release_reads(&host, cx);
+    release_reads(&host, &["/w/gone.txt", "/w/locked.txt"], cx);
     assert_eq!(tab_ids(&workspace, cx), [2]);
     let shown = notices_shown(&workspace, cx);
     let [notice] = &shown[..] else {

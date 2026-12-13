@@ -19,6 +19,7 @@ use zz_core::encoding::{DecodedFile, TextEncoding};
 use zz_core::i18n::Message;
 
 use super::file::{self, LoadError, Probed, TemporaryFolders};
+use super::session::{self, SessionTextRead, TextFile};
 use super::state_store;
 use super::{HostFuture, WriteOutcome};
 
@@ -35,6 +36,13 @@ pub enum FileJob {
         reply: Reply<FileRead>,
     },
     /// 利用者のファイルに保存し、結果を `outcome` に置く（[`super::Host::save_file_in_background`] と同じ）
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "保存の入口を I/O ワーカーに移すまで、製品のコードからは使わない（一時的）"
+        )
+    )]
     Save {
         path: PathBuf,
         bytes: Arc<[u8]>,
@@ -51,21 +59,47 @@ pub enum FileJob {
         reply: Reply<Option<DiskStamp>>,
     },
     /// ファイルの先頭を `limit` バイトまで読む
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "パレットのファイルの一覧とプレビューを I/O ワーカーに移すまで、製品のコードからは使わない（一時的）"
+        )
+    )]
     ReadHead {
         path: PathBuf,
         limit: u64,
         reply: Reply<Option<Vec<u8>>>,
     },
     /// フォルダの中のファイルを `limit` 個まで並べる
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "パレットのファイルの一覧とプレビューを I/O ワーカーに移すまで、製品のコードからは使わない（一時的）"
+        )
+    )]
     List {
         dir: PathBuf,
         limit: usize,
         reply: Reply<Vec<PathBuf>>,
     },
     /// 状態ファイルを書く（中身を丸ごと置き換える書く仕事）
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "状態ファイルの書き出しを I/O ワーカーに移すまで、製品のコードからは使わない（一時的）"
+        )
+    )]
     SaveState {
         state: StateFile,
         reply: Reply<Result<(), Message>>,
+    },
+    /// セッションに残した本文を読む（戻したタブを選んだとき。壊れていれば移す: [`session::read_text_to_restore`]）
+    ReadSessionText {
+        file: TextFile,
+        reply: Reply<SessionTextRead>,
     },
 }
 
@@ -79,6 +113,7 @@ pub enum JobKind {
     ReadHead,
     List,
     SaveState,
+    ReadSessionText,
 }
 
 /// 読むときの文字コードの決め方
@@ -97,6 +132,8 @@ pub enum ReadAs {
 pub struct FileRead {
     /// 読む前のディスクの印（次の保存は、読んだものと比べる）
     pub stamp: Option<DiskStamp>,
+    /// 同じファイルかを比べるための名前（シンボリックリンクと `.` `..` を解いた絶対パス。解けなければ `None`）
+    pub real_path: Option<PathBuf>,
     pub file: Result<DecodedFile, LoadError>,
 }
 
@@ -147,6 +184,7 @@ impl FileJob {
             Self::ReadHead { .. } => JobKind::ReadHead,
             Self::List { .. } => JobKind::List,
             Self::SaveState { .. } => JobKind::SaveState,
+            Self::ReadSessionText { .. } => JobKind::ReadSessionText,
         }
     }
 
@@ -160,6 +198,10 @@ impl FileJob {
             | Self::ReadHead { path, .. } => Some(LaneKey::of(path)),
             Self::List { dir, .. } => Some(LaneKey::of(dir)),
             Self::SaveState { .. } => places.state_file.as_deref().map(LaneKey::of),
+            // 本文のファイルのフォルダ（持ち分のフォルダ。セッションの書き出しと同じ所を扱う）
+            Self::ReadSessionText { file, .. } => {
+                Some(LaneKey::of(file.path().parent().unwrap_or(file.path())))
+            }
         }
     }
 
@@ -171,6 +213,7 @@ impl FileJob {
             Self::Stamp { reply, .. } => reply.is_closed(),
             Self::ReadHead { reply, .. } => reply.is_closed(),
             Self::List { reply, .. } => reply.is_closed(),
+            Self::ReadSessionText { reply, .. } => reply.is_closed(),
             Self::Save { .. } | Self::SaveState { .. } => false,
         }
     }
@@ -201,7 +244,12 @@ pub fn enqueue(queue: &mut VecDeque<FileJob>, running: Option<JobKind>, job: Fil
                 return;
             }
         }
-        JobKind::Read | JobKind::Save | JobKind::Probe | JobKind::ReadHead | JobKind::List => {}
+        JobKind::Read
+        | JobKind::Save
+        | JobKind::Probe
+        | JobKind::ReadHead
+        | JobKind::List
+        | JobKind::ReadSessionText => {}
     }
     queue.push_back(job);
 }
@@ -306,6 +354,7 @@ fn run(job: FileJob, context: &Context) {
             };
             let _ = reply.try_send(FileRead {
                 stamp,
+                real_path: file::canonical(&path),
                 file: loaded,
             });
         }
@@ -343,6 +392,9 @@ fn run(job: FileJob, context: &Context) {
         FileJob::SaveState { state, reply } => {
             let saved = state_store::save_to(context.places.state_file.as_deref(), &state);
             let _ = reply.try_send(saved);
+        }
+        FileJob::ReadSessionText { file, reply } => {
+            let _ = reply.try_send(session::read_text_to_restore(&file));
         }
     }
 }

@@ -15,15 +15,15 @@
 //! 保存していない変更を残したタブ（ファイルを読まない）は、セッションに残したディスクの印（前の起動で読んだ・
 //! 保存したときのもの）を持ったまま戻し、選ばれて画面を作るときも、選ぶまでの `:wa` も、それと比べる
 //! （閉じている間・戻してから選ぶまでにほかで書き換えられたら気づく。今の印を取ると、ほかで書き換えられた中身を
-//! 読んだものとみなし、黙って上書きしてしまう）。ファイルを読み直すタブは、読む前に印を取り直す。
+//! 読んだものとみなし、黙って上書きしてしまう）。ファイルを読み直すタブは、読む前に取った印にする
+//! （`persist::open_from_session`）。
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use gpui_kit::{App, Entity, Subscription};
 use zz_core::app::document::{
-    Access, Changes, CloseCheck, Document, KnownDisk, Location, Loss, SaveForce, SaveVerdict,
-    TabName,
+    Access, Changes, CloseCheck, Document, Location, Loss, SaveForce, SaveVerdict, TabName,
 };
 use zz_core::app::tabs::Tab;
 use zz_core::config::TabStyle;
@@ -34,7 +34,7 @@ use zz_core::text::StringText;
 
 use crate::document_view::DocumentView;
 use crate::host::Host;
-use crate::host::{SessionTab, SessionText, TextProblem};
+use crate::host::{SessionTab, SessionText, SessionTextRead, TextFile};
 use crate::tab_content::TabContent;
 
 /// タブに載せているもの
@@ -145,24 +145,31 @@ impl Deferred {
         self.sensitive_opening = SensitiveOpening::Unreadable;
     }
 
-    /// 画面を作るための中身。ファイルにある本文はここで読む。ファイルを読み直すタブは、ディスクの印を今
-    /// （読む前に）取ったものにする。本文を持つタブは、セッションに残した印のまま。
+    /// 画面を作る前に読む本文のファイル（本文がファイルにあって、まだ読んでいないタブ）
+    pub(super) fn text_file(&self) -> Option<&TextFile> {
+        match &self.session_tab.text {
+            Some(SessionText::File(file)) => Some(file),
+            _ => None,
+        }
+    }
+
+    /// 画面を作るための中身。`text` は本文のファイル（[`Self::text_file`]）を読んだ結果で、読まないタブは `None`。
+    /// ディスクの印は、本文を持つタブはセッションに残したもののまま（ファイルを読み直すタブは、読む前に取ったものに
+    /// する: `persist::open_from_session`）。
     ///
     /// 本文のファイルがない・壊れていれば、ファイルのタブは保存済みとしてディスクのファイルを開き直し（保存して
     /// いない変更は戻せない）、無題のタブは空（壊れていたら読めた所まで）で開く。どちらも知らせる文を添える。
-    /// 壊れた本文のファイルは、開く前に `session.broken/` へ移す。
+    /// 壊れた本文のファイルは、読む仕事が `session.broken/` へ移してある。
     ///
     /// 開かないとき（今は本文を読めない・壊れた本文のファイルを移せない）は、知らせる文を `Err` で返す
     /// （本文のファイルは指したまま。もう 1 度選ばれたら読み直す）
-    pub(super) fn opening(&self, host: &dyn Host) -> Result<Opening, Message> {
+    pub(super) fn opening(&self, text: Option<SessionTextRead>) -> Result<Opening, Message> {
         let mut session_tab = self.session_tab.clone();
         let mut problem = None;
-        if let Some(SessionText::File(file)) = &self.session_tab.text {
-            match host.load_session_text(file) {
-                Ok(text) => session_tab.text = Some(SessionText::Stored(text)),
-                Err(TextProblem::Unreadable(error))
-                    if error.kind() != std::io::ErrorKind::NotFound =>
-                {
+        if let Some(text) = text {
+            match text {
+                SessionTextRead::Read(text) => session_tab.text = Some(SessionText::Stored(text)),
+                SessionTextRead::Unreadable(error) => {
                     log::warn!(
                         "session.text_read_failed error={}",
                         crate::logger::value(&error)
@@ -174,8 +181,8 @@ impl Deferred {
                     ));
                 }
                 // 前に壊れていて移した（移したあとで開けなかった・落ちた）なら、移した先を知らせる
-                Err(TextProblem::Unreadable(error)) => {
-                    problem = Some(if let Some(kept) = host.kept_session_text_path(file) {
+                SessionTextRead::Missing { error, kept } => {
+                    problem = Some(if let Some(kept) = kept {
                         log::warn!(
                             "session.text_kept_aside_before error={}",
                             crate::logger::value(&error)
@@ -189,9 +196,9 @@ impl Deferred {
                         Self::missing(&mut session_tab)
                     });
                 }
-                Err(TextProblem::Damaged(text)) => {
+                SessionTextRead::Damaged { text, kept } => {
                     log::warn!("session.text_damaged readable_bytes={}", text.len());
-                    let kept = host.keep_session_text_aside(file).map_err(|error| {
+                    let kept = kept.map_err(|error| {
                         log::warn!("session.text_keep_aside_failed error={}", crate::logger::value(&error));
                         message!(
                             "Cannot keep the damaged saved text of {} aside, so the tab is not opened: {}",
@@ -202,10 +209,6 @@ impl Deferred {
                     problem = Some(Self::damaged(&mut session_tab, Some(&text), &kept));
                 }
             }
-        }
-        if session_tab.text.is_none() {
-            session_tab.snapshot.disk =
-                KnownDisk::from(self.path().and_then(|path| host.disk_stamp(path)));
         }
         Ok(Opening {
             session_tab,
@@ -616,7 +619,7 @@ impl TabSlot {
 
 #[cfg(test)]
 mod tests {
-    use zz_core::app::document::Location;
+    use zz_core::app::document::{KnownDisk, Location};
     use zz_core::app::tabs::{Pin, TabId};
 
     use super::*;
@@ -634,6 +637,15 @@ mod tests {
             text: text.map(SessionText::from),
             cursor: 3,
         }
+    }
+
+    /// 画面を作るための中身を、本物と同じく本文のファイルを読む仕事を頼んでから決める（レーンを止めていなければ、
+    /// テストの `Host` はその場で読む）
+    fn open_deferred(deferred: &Deferred, host: &MemoryHost) -> Result<Opening, Message> {
+        let text = deferred
+            .text_file()
+            .map(|file| smol::block_on(host.read_session_text(file)));
+        deferred.opening(text)
     }
 
     /// 本文を戻せなかったときの知らせ（英語の文）
@@ -660,37 +672,29 @@ mod tests {
         assert_eq!(blank.title, TabName::Untitled);
     }
 
-    /// 画面を作るとき、ファイルを読み直すタブだけ今（読む前に）の印を取る。保存していない変更を残したタブは、
-    /// セッションに残した印のまま（閉じている間にほかで書き換えられたことに気づく）
+    /// 画面を作るための中身は、ディスクの印をセッションに残したもののままにする（ファイルを読み直すタブの印は、
+    /// 読む前に取ったものを `persist::open_from_session` が入れる）
     #[test]
-    fn only_a_tab_that_reads_its_file_again_takes_the_stamp_now() {
+    fn opening_keeps_the_stamp_from_the_session() {
         let host = MemoryHost::default().with_file("/w/a.txt", "abc\n");
         let kept = host.disk_stamp(Path::new("/w/a.txt"));
         assert!(kept.is_some());
-        let restored = |location, text| {
-            let mut session_tab = session_tab(location, text);
+        let restored = |text| {
+            let mut session_tab = session_tab(Location::File(PathBuf::from("/w/a.txt")), text);
             session_tab.snapshot.disk = KnownDisk::from(kept);
             Deferred::new(session_tab)
         };
-        let path = || Location::File(PathBuf::from("/w/a.txt"));
-        let unsaved = restored(path(), Some("edited\n"));
-        let saved = restored(path(), None);
         host.write_file("/w/a.txt", "from elsewhere\n");
-        let now = host.disk_stamp(Path::new("/w/a.txt"));
-        assert_ne!(now, kept);
-        assert_eq!(
-            unsaved.opening(&host).unwrap().session_tab.snapshot.disk,
-            KnownDisk::from(kept)
-        );
-        assert_eq!(
-            saved.opening(&host).unwrap().session_tab.snapshot.disk,
-            KnownDisk::from(now)
-        );
-        let untitled = Deferred::new(session_tab(Location::Untitled, Some("memo")));
-        assert_eq!(
-            untitled.opening(&host).unwrap().session_tab.snapshot.disk,
-            KnownDisk::Unknown
-        );
+        for deferred in [restored(Some("edited\n")), restored(None)] {
+            assert_eq!(
+                open_deferred(&deferred, &host)
+                    .unwrap()
+                    .session_tab
+                    .snapshot
+                    .disk,
+                KnownDisk::from(kept)
+            );
+        }
     }
 
     /// セッションから戻したタブと、定義を読み直したタブの引き直しは、開くときと同じようにシンボリックリンクを
@@ -818,9 +822,11 @@ mod tests {
     #[test]
     fn the_text_is_read_when_the_tab_is_opened() {
         let host = MemoryHost::default().with_session_text("/s/1.txt", "memo\nrest".as_bytes());
-        let opening = filed(Location::Untitled, "/s/1.txt", 9, "memo\nrest")
-            .opening(&host)
-            .unwrap();
+        let opening = open_deferred(
+            &filed(Location::Untitled, "/s/1.txt", 9, "memo\nrest"),
+            &host,
+        )
+        .unwrap();
         assert_eq!(
             opening.session_tab.text,
             Some(SessionText::from("memo\nrest"))
@@ -832,9 +838,8 @@ mod tests {
     #[test]
     fn an_untitled_tab_without_its_text_opens_empty_with_a_notice() {
         let host = MemoryHost::default();
-        let opening = filed(Location::Untitled, "/s/1.txt", 4, "memo")
-            .opening(&host)
-            .unwrap();
+        let opening =
+            open_deferred(&filed(Location::Untitled, "/s/1.txt", 4, "memo"), &host).unwrap();
         assert_eq!(opening.session_tab.text, Some(SessionText::from("")));
         assert_eq!(
             problem(&opening).as_deref(),
@@ -850,9 +855,7 @@ mod tests {
     fn an_untitled_tab_with_a_damaged_text_keeps_it_aside_and_opens_what_could_be_read() {
         let saved = "/data/session/o/1-1.txt";
         let host = MemoryHost::default().with_session_text(saved, b"me\xffmo");
-        let opening = filed(Location::Untitled, saved, 9, "me")
-            .opening(&host)
-            .unwrap();
+        let opening = open_deferred(&filed(Location::Untitled, saved, 9, "me"), &host).unwrap();
         assert_eq!(
             opening.session_tab.text,
             Some(SessionText::from("me\u{fffd}mo"))
@@ -871,7 +874,7 @@ mod tests {
     }
 
     /// 保存していない変更の本文のファイルがないファイルのタブは、保存済みとしてディスクのファイルを開き直して
-    /// 知らせる（ディスクの印は今のもの）
+    /// 知らせる（ディスクの印は、読む前に取ったものを `persist::open_from_session` が入れる）
     #[test]
     fn a_file_tab_without_its_text_reopens_the_file_with_a_notice() {
         let host = MemoryHost::default().with_file("/w/a.txt", "on disk\n");
@@ -882,13 +885,9 @@ mod tests {
             "edited",
         );
         deferred.session_tab.snapshot.changes = Changes::Unsaved;
-        let opening = deferred.opening(&host).unwrap();
+        let opening = open_deferred(&deferred, &host).unwrap();
         assert_eq!(opening.session_tab.text, None);
         assert_eq!(opening.session_tab.snapshot.changes, Changes::Saved);
-        assert_eq!(
-            opening.session_tab.snapshot.disk,
-            KnownDisk::from(host.disk_stamp(Path::new("/w/a.txt")))
-        );
         assert_eq!(
             problem(&opening).as_deref(),
             Some(
@@ -907,7 +906,7 @@ mod tests {
             .with_session_text(saved, b"edi");
         let mut deferred = filed(Location::File(PathBuf::from("/w/a.txt")), saved, 6, "edi");
         deferred.session_tab.snapshot.changes = Changes::Unsaved;
-        let opening = deferred.opening(&host).unwrap();
+        let opening = open_deferred(&deferred, &host).unwrap();
         assert_eq!(opening.session_tab.text, None);
         assert_eq!(opening.session_tab.snapshot.changes, Changes::Saved);
         let kept = kept_path(saved);
@@ -930,8 +929,8 @@ mod tests {
             .with_session_text(saved, b"me\xffmo");
         let kept = kept_path(saved);
         let untitled = filed(Location::Untitled, saved, 9, "me");
-        untitled.opening(&host).unwrap();
-        let opening = untitled.opening(&host).unwrap();
+        open_deferred(&untitled, &host).unwrap();
+        let opening = open_deferred(&untitled, &host).unwrap();
         assert_eq!(opening.session_tab.text, Some(SessionText::from("")));
         assert_eq!(
             problem(&opening),
@@ -941,7 +940,7 @@ mod tests {
         );
         let mut file = filed(Location::File(PathBuf::from("/w/a.txt")), saved, 9, "me");
         file.session_tab.snapshot.changes = Changes::Unsaved;
-        let opening = file.opening(&host).unwrap();
+        let opening = open_deferred(&file, &host).unwrap();
         assert_eq!(opening.session_tab.text, None);
         assert_eq!(opening.session_tab.snapshot.changes, Changes::Saved);
         assert_eq!(
@@ -959,8 +958,7 @@ mod tests {
         let host = MemoryHost::default().with_session_text("/s/1.txt", b"memo\n");
         host.set_session_text_error("/s/1.txt", Some(std::io::ErrorKind::PermissionDenied));
         let deferred = filed(Location::Untitled, "/s/1.txt", 5, "memo\n");
-        let message = deferred
-            .opening(&host)
+        let message = open_deferred(&deferred, &host)
             .err()
             .map_or_else(String::new, |message| message.to_string());
         assert!(
@@ -968,7 +966,7 @@ mod tests {
             "{message}"
         );
         host.set_session_text_error("/s/1.txt", None);
-        let opening = deferred.opening(&host).unwrap();
+        let opening = open_deferred(&deferred, &host).unwrap();
         assert_eq!(opening.session_tab.text, Some(SessionText::from("memo\n")));
     }
 
@@ -979,8 +977,7 @@ mod tests {
         let saved = "/data/session/o/1-1.txt";
         let host = MemoryHost::default().with_session_text(saved, b"me\xffmo");
         host.set_session_texts_movable(false);
-        let message = filed(Location::Untitled, saved, 9, "me")
-            .opening(&host)
+        let message = open_deferred(&filed(Location::Untitled, saved, 9, "me"), &host)
             .err()
             .map_or_else(String::new, |message| message.to_string());
         assert!(

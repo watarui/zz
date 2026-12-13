@@ -43,13 +43,6 @@ use usage_store::UsageStore;
 
 mod config_file;
 mod file;
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "画面の入口を I/O ワーカーに移すまで、製品のコードからは使わない（一時的）"
-    )
-)]
 mod io_worker;
 mod recent_store;
 mod recording_store;
@@ -62,73 +55,40 @@ pub use config_file::{Loaded, UnusableReason, log_loaded};
 #[cfg(test)]
 pub use file::PathKind;
 pub use file::{LoadError, Probed, SaveError};
+#[cfg(test)]
+pub use io_worker::JobKind;
 pub use io_worker::{Answer, FileJob, FileRead, ReadAs};
 pub use recording_store::{BodyFile, RecordingFiles, folder_name};
-pub use session::{Session, SessionTab, SessionText, TextFile, TextProblem, TextVersion};
+pub use session::{Session, SessionTab, SessionText, SessionTextRead, TextFile, TextVersion};
 #[cfg(test)]
 pub use session::{TextRef, kept_text_path};
 pub use zz_command::{Installed, NotInstalled};
 
 /// 画面が外界に頼むこと。裏のスレッド（セッションの書き出し）からも呼ぶので `Send + Sync`
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "I/O ワーカーの入口（submit と型の付いた入口）は、画面の入口を移すまで使わない（一時的）"
-    )
-)]
 pub trait Host: Send + Sync {
-    /// ファイルを読み、文字コード・改行コードを判別する。返すパスは絶対パス
+    /// ファイルを読み、文字コード・改行コードを判別する。返すパスは絶対パス。ファイルに触る同期の関数で、`:r` と
+    /// 比べるファイルの読み込み（`--diff`・ファイルと比べる）を I/O ワーカーに移したら消す（ほかの読む所は
+    /// [`Self::read_file`]）
     fn load_file(&self, path: &Path) -> Result<(PathBuf, DecodedFile), LoadError>;
 
     /// 同じファイルかを比べるための名前: `.` と `..` を解き、シンボリックリンクをたどった絶対パス。
-    /// 解けなければ（ファイルが消えたなど）`None`。開いたパス（保存先）は変えず、比べるためだけに使う
+    /// 解けなければ（ファイルが消えたなど）`None`。開いたパス（保存先）は変えず、比べるためだけに使う。画面の
+    /// スレッドでファイルに触る同期の関数で、保存先の確かめと引数の `ファイル:行` を I/O ワーカーに移したら消す
+    /// （開くときは [`Self::probe`] で解く）
     fn canonical_path(&self, path: &Path) -> Option<PathBuf>;
 
-    /// 文字コードを指定して読み直す（判別を間違えたとき）
-    fn load_file_as(&self, path: &Path, encoding: TextEncoding) -> Result<DecodedFile, LoadError>;
-
     /// タブと同じファイルの別の版（保存されているもの）を、タブの文字コード `encoding` で読む。その文字コードとして
-    /// 読めなければ、判別して読む（[`zz_core::encoding::decode_like`] と同じ決まり。読み直すのはそのときだけ）
-    fn load_file_like(
-        &self,
-        path: &Path,
-        encoding: TextEncoding,
-    ) -> Result<DecodedFile, LoadError> {
-        match self.load_file_as(path, encoding) {
-            Err(LoadError::NotEncoding(_)) => self.load_file(path).map(|(_, file)| file),
-            read => read,
-        }
-    }
+    /// 読めなければ、判別して読む（[`zz_core::encoding::decode_like`] と同じ決まり。読み直すのはそのときだけ）。
+    /// ファイルに触る同期の関数で、比べるファイルの読み込み（ファイルと比べる）を I/O ワーカーに移したら消す（ほかの
+    /// 読む所は [`ReadAs::Like`] で [`Self::read_file`]）
+    fn load_file_like(&self, path: &Path, encoding: TextEncoding)
+    -> Result<DecodedFile, LoadError>;
 
     /// ファイルのディスクの印（更新時刻と大きさと inode。シンボリックリンクはリンク先のもの）。ない・調べられなければ
-    /// `None`。読む前と書いたあとに取り、保存の前の今の印と比べて、ほかで書き換えられたかを見る
+    /// `None`。保存の前の今の印と比べて、ほかで書き換えられたかを見る。画面のスレッドでファイルに触る同期の関数で、
+    /// 保存を I/O ワーカーに移したら消す（タブに戻ったときは [`Self::check_stamp`]、読む前の印は
+    /// [`Self::read_file`] の結果）
     fn disk_stamp(&self, path: &Path) -> Option<DiskStamp>;
-
-    /// [`Self::disk_stamp`] を裏のスレッドで取る（タブに戻ったときに確かめる。つながらないネットワークのファイル
-    /// システムでも、タブを選ぶ・ウインドウに戻るたびに画面を止めない）
-    fn disk_stamp_in_background(&self, path: &Path) -> HostFuture<Option<DiskStamp>>;
-
-    /// [`Self::load_file_as`] を裏のスレッドで読む（タブに戻ったときに、ほかで書き換えられたファイルを読み直す）
-    fn load_file_as_in_background(
-        &self,
-        path: &Path,
-        encoding: TextEncoding,
-    ) -> HostFuture<Result<DecodedFile, LoadError>>;
-
-    /// ディスクの印を取ってから、ファイルを読む（裏のスレッドで。`:e!`・文字コードを指定して開き直す）。`encoding`
-    /// を指定しなければ判別する。印は読む前に取る（次の保存は、読んだものと比べる）
-    fn read_file_in_background(
-        &self,
-        path: &Path,
-        encoding: Option<TextEncoding>,
-    ) -> HostFuture<(Option<DiskStamp>, Result<DecodedFile, LoadError>)>;
-
-    /// 外界を読む仕事 `read` を裏のスレッドで動かす（セッションから戻したタブを読み込む）。返す Future は、`read` が
-    /// 終わったあとに終わる。`read` は、この入口の読み書き（本文のファイル・ディスクの印・ファイル）を続けて呼び、
-    /// 結果を自分で置く。本文のファイルがないときに保存済みのファイルを読み直すなど、読んだものを見て次に読むものを
-    /// 決めるので、読むものごとの入口でなく 1 つの仕事として渡す
-    fn read_in_background(&self, read: BackgroundRead) -> HostFuture<()>;
 
     /// 文字コード・改行コードを変えたバイト列を裏のスレッドで保存し（ふだんは一時ファイルに書いてから名前を替え、
     /// 名前を替えると壊れるものがあればその場で書く。シンボリックリンクはリンク先を替え、持ち主とアクセス権は保つ）、
@@ -154,7 +114,8 @@ pub trait Host: Send + Sync {
     /// 下の型の付いた入口（既定の実装）を使う
     fn submit(&self, job: FileJob);
 
-    /// 読む前のディスクの印を取ってから、ファイルを読む（I/O ワーカーで）
+    /// 読む前のディスクの印を取ってから、ファイルを読み、解いたパスも取る（I/O ワーカーで。開く・読み直す・
+    /// 戻したタブ・比べる相手）
     fn read_file(&self, path: &Path, how: ReadAs) -> HostFuture<FileRead> {
         let (reply, answer) = smol::channel::bounded(1);
         self.submit(FileJob::Read {
@@ -167,6 +128,13 @@ pub trait Host: Send + Sync {
 
     /// 利用者のファイルに保存し、結果を `outcome` に置く（I/O ワーカーで。書き方と `outcome` の扱いは
     /// [`Self::save_file_in_background`] と同じ）。返す Future は、置いたあとに終わる
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "保存の入口を I/O ワーカーに移すまで、製品のコードからは使わない（一時的）"
+        )
+    )]
     fn save_file(
         &self,
         path: &Path,
@@ -207,6 +175,13 @@ pub trait Host: Send + Sync {
     }
 
     /// ファイルの先頭を `limit` バイトまで読む（I/O ワーカーで）。読めなければ `None`
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "パレットのファイルの一覧とプレビューを I/O ワーカーに移すまで、製品のコードからは使わない（一時的）"
+        )
+    )]
     fn read_file_head(&self, path: &Path, limit: u64) -> HostFuture<Option<Vec<u8>>> {
         let (reply, answer) = smol::channel::bounded(1);
         self.submit(FileJob::ReadHead {
@@ -218,6 +193,13 @@ pub trait Host: Send + Sync {
     }
 
     /// フォルダの中のファイルを `limit` 個まで並べる（I/O ワーカーで）。読めなければ空
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "パレットのファイルの一覧とプレビューを I/O ワーカーに移すまで、製品のコードからは使わない（一時的）"
+        )
+    )]
     fn list_folder(&self, dir: &Path, limit: usize) -> HostFuture<Vec<PathBuf>> {
         let (reply, answer) = smol::channel::bounded(1);
         self.submit(FileJob::List {
@@ -230,10 +212,28 @@ pub trait Host: Send + Sync {
 
     /// 状態ファイルを書く（I/O ワーカーで）。まだ書き始めていない前の頼みがあれば、その中身をこれに替え、前の頼みには
     /// [`Answer::Merged`] を返す
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "状態ファイルの書き出しを I/O ワーカーに移すまで、製品のコードからは使わない（一時的）"
+        )
+    )]
     fn write_state(&self, state: StateFile) -> HostFuture<Answer<Result<(), Message>>> {
         let (reply, answer) = smol::channel::bounded(1);
         self.submit(FileJob::SaveState { state, reply });
         merged_answer_of(answer)
+    }
+
+    /// セッションに残した本文を読む（I/O ワーカーで。戻したタブを選んだとき）。壊れていれば `session.broken/` へ
+    /// 移し、なければ前に移した先を探す（[`SessionTextRead`]）
+    fn read_session_text(&self, file: &TextFile) -> HostFuture<SessionTextRead> {
+        let (reply, answer) = smol::channel::bounded(1);
+        self.submit(FileJob::ReadSessionText {
+            file: file.clone(),
+            reply,
+        });
+        answer_of(answer)
     }
 
     /// 前の起動が残した保存の一時ファイル `paths`（セッションの `save_temporaries`）を、裏のスレッドで消す。消すのは、
@@ -307,17 +307,6 @@ pub trait Host: Send + Sync {
     /// タブの並びと無題のタブを書き出す
     fn persist_session(&self, session: &Session) -> std::io::Result<()>;
 
-    /// セッションに残した本文を読む（戻したタブが選ばれたとき）
-    fn load_session_text(&self, file: &TextFile) -> Result<Arc<str>, TextProblem>;
-
-    /// セッションに残した本文のうち、壊れていて戻せなかったものを `session.broken/` へ移す（次の書き出しで
-    /// 消さない）。返すのは移した先
-    fn keep_session_text_aside(&self, file: &TextFile) -> std::io::Result<PathBuf>;
-
-    /// セッションに残した本文が `session.broken/` へ移してあれば、その場所（前に壊れていて移した。移していなければ
-    /// `None`）
-    fn kept_session_text_path(&self, file: &TextFile) -> Option<PathBuf>;
-
     /// 最近使ったファイルを読む（ない・読めないときは空）
     fn load_recent(&self, limit: usize) -> RecentFiles;
 
@@ -375,9 +364,6 @@ pub trait Host: Send + Sync {
 
 /// 外界の結果を待つ Future。画面のスレッドで待つ（`Send` でなくてよい）
 pub type HostFuture<T> = Pin<Box<dyn Future<Output = T>>>;
-
-/// 裏のスレッドで動かす、外界を読む仕事（[`Host::read_in_background`]）
-pub type BackgroundRead = Box<dyn FnOnce() + Send>;
 
 /// 裏で書いた保存の結果（書けたら書いたあとのディスクの印）
 pub type WriteResult = Result<Option<DiskStamp>, SaveError>;
@@ -555,13 +541,6 @@ pub struct Disk {
     /// 一時フォルダ（直下のファイルはその場で書く）。初めて保存するときに、裏のスレッドで 1 度だけ調べる
     temporary_folders: Arc<OnceLock<TemporaryFolders>>,
     /// ファイルとデータフォルダの仕事を実行する I/O ワーカー
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "画面の入口を I/O ワーカーに移すまで、製品のコードからは使わない（一時的）"
-        )
-    )]
     worker: IoWorker,
 }
 
@@ -599,46 +578,19 @@ impl Host for Disk {
         file::canonical(path)
     }
 
-    fn load_file_as(&self, path: &Path, encoding: TextEncoding) -> Result<DecodedFile, LoadError> {
-        file::load_as(path, encoding)
+    fn load_file_like(
+        &self,
+        path: &Path,
+        encoding: TextEncoding,
+    ) -> Result<DecodedFile, LoadError> {
+        match file::load_as(path, encoding) {
+            Err(LoadError::NotEncoding(_)) => file::load(path).map(|(_, file)| file),
+            read => read,
+        }
     }
 
     fn disk_stamp(&self, path: &Path) -> Option<DiskStamp> {
         file::stamp(path)
-    }
-
-    fn disk_stamp_in_background(&self, path: &Path) -> HostFuture<Option<DiskStamp>> {
-        let path = path.to_path_buf();
-        Box::pin(smol::unblock(move || file::stamp(&path)))
-    }
-
-    fn load_file_as_in_background(
-        &self,
-        path: &Path,
-        encoding: TextEncoding,
-    ) -> HostFuture<Result<DecodedFile, LoadError>> {
-        let path = path.to_path_buf();
-        Box::pin(smol::unblock(move || file::load_as(&path, encoding)))
-    }
-
-    fn read_file_in_background(
-        &self,
-        path: &Path,
-        encoding: Option<TextEncoding>,
-    ) -> HostFuture<(Option<DiskStamp>, Result<DecodedFile, LoadError>)> {
-        let path = path.to_path_buf();
-        Box::pin(smol::unblock(move || {
-            let disk = file::stamp(&path);
-            let loaded = match encoding {
-                Some(encoding) => file::load_as(&path, encoding),
-                None => file::load(&path).map(|(_, document)| document),
-            };
-            (disk, loaded)
-        }))
-    }
-
-    fn read_in_background(&self, read: BackgroundRead) -> HostFuture<()> {
-        Box::pin(smol::unblock(read))
     }
 
     fn save_file_in_background(
@@ -780,18 +732,6 @@ impl Host for Disk {
 
     fn persist_session(&self, session: &Session) -> std::io::Result<()> {
         session::persist(session)
-    }
-
-    fn load_session_text(&self, file: &TextFile) -> Result<Arc<str>, TextProblem> {
-        session::read_text(file)
-    }
-
-    fn keep_session_text_aside(&self, file: &TextFile) -> std::io::Result<PathBuf> {
-        session::keep_text_aside(file)
-    }
-
-    fn kept_session_text_path(&self, file: &TextFile) -> Option<PathBuf> {
-        session::kept_text(file)
     }
 
     fn load_recent(&self, limit: usize) -> RecentFiles {

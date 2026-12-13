@@ -406,19 +406,19 @@ fn write_from_the_command_line_does_not_wait_for_the_check_and_does_not_overwrit
     let (workspace, cx) = open_with(cx, &host, None, with_vim());
     open_path(&workspace, cx, "/w/a.txt");
     host.write_file("/w/a.txt", "from vim\n");
-    host.hold_background();
+    host.hold_lane("/w/a.txt");
     let stamps = host.stamps(Path::new("/w/a.txt"));
     run_command(cx, "w");
-    // 閉じたときの確かめ（裏）と、`:w` の判定（画面のスレッド）の 2 回
-    assert_eq!(host.stamps(Path::new("/w/a.txt")) - stamps, 2);
+    // 閉じたときの確かめは I/O ワーカーに頼んで待っている。`:w` の判定は自分で取った 1 回
+    assert_eq!(host.queued("/w/a.txt"), [crate::host::JobKind::Stamp]);
+    assert_eq!(host.stamps(Path::new("/w/a.txt")) - stamps, 1);
     assert_eq!(host.bytes("/w/a.txt").as_deref(), Some(ELSEWHERE));
     assert_eq!(
         notice_text(&workspace, cx).as_deref(),
         Some(CHANGED_ELSEWHERE_VIM)
     );
-    while host.release_background() > 0 {
-        cx.run_until_parked();
-    }
+    host.release_lane("/w/a.txt");
+    cx.run_until_parked();
     assert_eq!(
         selected_document_text(&workspace, cx).as_deref(),
         Some("from vim\n")

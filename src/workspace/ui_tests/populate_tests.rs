@@ -2,7 +2,8 @@
 //!
 //! 読み終えても画面を作り直さず、仮の画面に読んだものを入れる（`Workspace::populate`）。ファイルを開く途中と、戻した
 //! タブを読む途中の 2 つの入口ごとに、読み込み中に開いたものごとの `#[test]` にする（下の `carried_over!` の呼び出しが
-//! その一覧）。読み込み中を作るのは [`MemoryHost::hold_background`]、読み終えさせるのは [`Loading::finish`]。
+//! その一覧）。読み込み中を作るのは [`MemoryHost::hold_lane`]（読むファイルのレーンを止める）、読み終えさせるのは
+//! [`Loading::finish`]。
 //!
 //! 確認ダイアログを出している間に読み終えるテストは、ダイアログの窓を入れる `prompt_tests` にある（窓を入れるのは
 //! そのファイルだけ）。
@@ -45,13 +46,15 @@ struct Loading<'a> {
     workspace: Entity<Workspace>,
     /// 読み込み中と出している仮の画面
     view: Entity<DocumentView>,
+    /// 止めているレーン（読むファイル・本文のファイルのフォルダ）
+    lane: &'static str,
     cx: &'a mut VisualTestContext,
 }
 
 /// `path` に `text` を置き、`entry` の入口で読み込み中のタブを作る（読むのは止めたまま）
 fn loading<'a>(
     entry: Entry,
-    path: &str,
+    path: &'static str,
     text: &str,
     config: AppConfig,
     cx: &'a mut TestAppContext,
@@ -60,12 +63,12 @@ fn loading<'a>(
     let (workspace, cx) = match entry {
         Entry::OpeningAFile => {
             let (workspace, cx) = open_with(cx, &host, None, config);
-            host.hold_background();
+            host.hold_lane(path);
             open_path(&workspace, cx, path);
             (workspace, cx)
         }
         Entry::ReadingARestoredTab => {
-            host.hold_background();
+            host.hold_lane(path);
             // 前の起動で開いていたときの言語を残したタブ
             let mut tab = file(1, path);
             tab.snapshot.language = crate::languages::detect(Path::new(path), text);
@@ -82,6 +85,7 @@ fn loading<'a>(
         host,
         workspace,
         view,
+        lane: path,
         cx,
     }
 }
@@ -89,9 +93,8 @@ fn loading<'a>(
 impl Loading<'_> {
     /// 止めていた読み込みを渡して読み終えさせる。タブの画面は、読む前と同じ Entity のまま（作り直さない）
     fn finish(&mut self) {
-        while self.host.release_background() > 0 {
-            self.cx.run_until_parked();
-        }
+        self.host.release_lane(self.lane);
+        self.cx.run_until_parked();
         let view = selected_document(&self.workspace, self.cx);
         assert_eq!(
             view.entity_id(),
@@ -405,11 +408,21 @@ fn undo_right_after_reading_a_restored_tab_does_nothing(cx: &mut TestAppContext)
 /// 保存していない変更を残した戻したタブは、読み終えても保存していない変更のまま。直後の `u` は何もしない
 #[gpui_kit::test]
 fn a_restored_tab_with_unsaved_changes_stays_unsaved(cx: &mut TestAppContext) {
-    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", TEXT));
-    host.hold_background();
+    let host = Arc::new(
+        MemoryHost::default()
+            .with_file("/w/a.txt", TEXT)
+            .with_session_text("/s/1.txt", b"edited\n"),
+    );
+    // 本文はセッションの本文のファイルにある（読むのは、そのフォルダのレーン）
+    host.hold_lane("/s");
     let mut edited = file(1, "/w/a.txt");
     edited.snapshot.changes = Changes::Unsaved;
-    edited.text = Some("edited\n".into());
+    let reference = crate::host::TextRef::new("/s/1.txt".to_string(), 7);
+    edited.text = Some(crate::host::SessionText::File(crate::host::TextFile::new(
+        std::path::PathBuf::from("/s/1.txt"),
+        reference,
+        "edited\n",
+    )));
     let (workspace, cx) = open_with(cx, &host, Some(session(vec![edited], 1)), with_vim());
     let view = selected_document(&workspace, cx);
     assert_eq!(text_of(&view, cx), "");
@@ -417,6 +430,7 @@ fn a_restored_tab_with_unsaved_changes_stays_unsaved(cx: &mut TestAppContext) {
         host,
         workspace,
         view,
+        lane: "/s",
         cx,
     };
     tab.finish();
@@ -437,13 +451,14 @@ fn a_file_line_argument_with_the_find_bar_open_selects_the_match_after_the_line(
 ) {
     let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "alpha\nbeta\nalpha\nbeta\n"));
     let (workspace, cx) = open_with(cx, &host, None, with_vim());
-    host.hold_background();
+    host.hold_lane("/w/a.txt");
     open_arguments(&workspace, cx, &["/w/a.txt:3"]);
     let view = selected_document(&workspace, cx);
     let mut tab = Loading {
         host,
         workspace,
         view,
+        lane: "/w/a.txt",
         cx,
     };
     act(tab.cx, OpenFind);

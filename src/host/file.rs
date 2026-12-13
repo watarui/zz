@@ -48,13 +48,6 @@ pub struct Probed {
 
 /// パスにあるものの種類（シンボリックリンクはたどる）
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "調べる仕事を画面の入口から頼むまで、製品のコードからは使わない（一時的）"
-    )
-)]
 pub enum PathKind {
     /// 何もない（切れたシンボリックリンクも）
     Missing,
@@ -184,13 +177,6 @@ pub fn list_files(dir: &Path, limit: usize) -> Vec<PathBuf> {
 }
 
 /// パスにあるものを調べ、ついでに解いたパスを取る
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "調べる仕事を画面の入口から頼むまで、製品のコードからは使わない（一時的）"
-    )
-)]
 pub fn probe(path: &Path) -> Probed {
     use std::os::unix::fs::PermissionsExt as _;
     let kind = match std::fs::metadata(path) {

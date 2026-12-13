@@ -1447,11 +1447,13 @@ fn closing_a_window_without_the_session_asks_first(cx: &mut TestAppContext) {
 
 // ---- 裏で読む ----
 
-/// 待たせていた裏の読み込みを、待っているものがなくなるまで渡す
-fn release_reads(host: &MemoryHost, cx: &mut VisualTestContext) {
-    while host.release_background() > 0 {
-        cx.run_until_parked();
+/// 止めていたレーン `paths` を離し、預かっていた仕事（開くときに解く・読む）を実行して結果を渡す（そのあとに頼んだ
+/// 仕事は、その場で実行する）
+fn release_reads(host: &MemoryHost, paths: &[&str], cx: &mut VisualTestContext) {
+    for path in paths {
+        host.release_lane(path);
     }
+    cx.run_until_parked();
 }
 
 /// 引数のファイルも、タブをすぐ出して裏で読む（読み込み中と出す）。起動のときの無題のタブを閉じるか・開けなかった
@@ -1463,7 +1465,8 @@ fn argument_files_show_their_tabs_at_once_and_are_read_in_the_background(cx: &mu
         &["/w/gone.txt"],
     );
     let (workspace, cx) = open_launched(cx, &host, None, AppConfig::default(), Launch::Normal);
-    host.hold_background();
+    host.hold_lane("/w/a.txt");
+    host.hold_lane("/w/gone.txt");
     let failures = open_arguments(&workspace, cx, &["/w/a.txt:2", "/w/gone.txt"]);
     assert_eq!(failures, Vec::<String>::new());
     assert_eq!(titles(&workspace, cx), ["Untitled", "a.txt", "gone.txt"]);
@@ -1474,7 +1477,7 @@ fn argument_files_show_their_tabs_at_once_and_are_read_in_the_background(cx: &mu
         "読み終えるまで知らせない"
     );
 
-    release_reads(&host, cx);
+    release_reads(&host, &["/w/a.txt", "/w/gone.txt"], cx);
     assert_eq!(titles(&workspace, cx), ["a.txt"]);
     assert_eq!(
         selected_path(&workspace, cx),
@@ -1493,11 +1496,11 @@ fn argument_files_show_their_tabs_at_once_and_are_read_in_the_background(cx: &mu
 fn closing_an_argument_tab_while_it_is_read_keeps_the_untitled_tab(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", TEXT));
     let (workspace, cx) = open_launched(cx, &host, None, AppConfig::default(), Launch::Normal);
-    host.hold_background();
+    host.hold_lane("/w/a.txt");
     open_arguments(&workspace, cx, &["/w/a.txt"]);
     assert_eq!(titles(&workspace, cx), ["Untitled", "a.txt"]);
     act(cx, CloseTab);
-    release_reads(&host, cx);
+    release_reads(&host, &["/w/a.txt"], cx);
     assert_eq!(titles(&workspace, cx), ["Untitled"]);
     assert_eq!(notice_text(&workspace, cx), None);
 }

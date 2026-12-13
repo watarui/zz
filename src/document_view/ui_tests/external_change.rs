@@ -26,6 +26,7 @@ use super::{
     without_vim,
 };
 use crate::actions::{OpenFind, ToggleReadOnly};
+use crate::host::JobKind;
 use crate::host::memory::MemoryHost;
 use crate::test_support::{act, capture_log, primary};
 
@@ -721,11 +722,17 @@ fn returning_tells_a_tab_with_changes_once_and_keeps_its_text(cx: &mut TestAppCo
 
 // MARK: 裏で取る印と読み直しの順
 
-/// 待たせていた裏の結果（ディスクの印・読み直し）を、待っているものがなくなるまで渡す
-fn release_background(host: &MemoryHost, cx: &mut VisualTestContext) {
-    while host.release_background() > 0 {
-        cx.run_until_parked();
-    }
+/// 止めていた `/w/a.txt` のレーンを離し、預かっていた仕事（ディスクの印・読み直し）を実行して結果を渡す（そのあとに
+/// 頼んだ仕事は、その場で実行する）
+fn release_lane(host: &MemoryHost, cx: &mut VisualTestContext) {
+    host.release_lane("/w/a.txt");
+    cx.run_until_parked();
+}
+
+/// 止めている `/w/a.txt` のレーンの先頭の仕事だけを実行して結果を渡す（レーンは止めたまま）
+fn release_next(host: &MemoryHost, cx: &mut VisualTestContext) {
+    assert!(host.release_next("/w/a.txt"));
+    cx.run_until_parked();
 }
 
 /// 戻ったときの印は裏で取り、届くまで画面は待たない。届いてから読み直す
@@ -733,10 +740,10 @@ fn release_background(host: &MemoryHost, cx: &mut VisualTestContext) {
 fn returning_reads_the_stamp_in_the_background(cx: &mut TestAppContext) {
     let (host, view, cx) = open_with_host(cx, "/w/a.txt", "abc\n", |_| {});
     host.write_file("/w/a.txt", "from vim\n");
-    host.hold_background();
+    host.hold_lane("/w/a.txt");
     return_to(&view, cx);
     assert_eq!(text(&view, cx), "abc\n");
-    release_background(&host, cx);
+    release_lane(&host, cx);
     assert_eq!(text(&view, cx), "from vim\n");
     assert_eq!(message(&view, cx), (RELOADED.to_string(), false));
 }
@@ -746,16 +753,15 @@ fn returning_reads_the_stamp_in_the_background(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn returning_again_before_the_stamp_arrives_does_not_take_another(cx: &mut TestAppContext) {
     let (host, view, cx) = open_with_host(cx, "/w/a.txt", "abc\n", |_| {});
-    let path = Path::new("/w/a.txt");
-    host.hold_background();
-    return_to(&view, cx);
-    let taken = host.stamps(path);
+    host.hold_lane("/w/a.txt");
     return_to(&view, cx);
     return_to(&view, cx);
-    assert_eq!(host.stamps(path), taken);
+    return_to(&view, cx);
+    assert_eq!(host.queued("/w/a.txt"), [JobKind::Stamp]);
+    release_next(&host, cx);
+    assert_eq!(host.queued("/w/a.txt"), [JobKind::Stamp]);
     host.write_file("/w/a.txt", "from vim\n");
-    release_background(&host, cx);
-    assert_eq!(host.stamps(path), taken + 1);
+    release_lane(&host, cx);
     assert_eq!(text(&view, cx), "from vim\n");
 }
 
@@ -765,12 +771,12 @@ fn returning_again_before_the_stamp_arrives_does_not_take_another(cx: &mut TestA
 fn a_stamp_taken_before_a_save_is_dropped(cx: &mut TestAppContext) {
     let (host, view, cx) = open_with_host(cx, "/w/a.txt", "abc\n", |_| {});
     keys(cx, "x");
-    host.hold_background();
+    host.hold_lane("/w/a.txt");
     return_to(&view, cx);
     keys(cx, ":w<enter>");
     assert_eq!(host.bytes("/w/a.txt"), Some(b"bc\n".to_vec()));
     let loads = host.loads(Path::new("/w/a.txt"));
-    release_background(&host, cx);
+    release_lane(&host, cx);
     assert_eq!(host.loads(Path::new("/w/a.txt")), loads);
     assert!(message(&view, cx).0.starts_with("Saved"));
     keys(cx, "x:w<enter>");
@@ -784,17 +790,17 @@ fn a_stamp_taken_before_a_save_is_dropped(cx: &mut TestAppContext) {
 fn typing_before_a_reload_arrives_keeps_the_typed_text(cx: &mut TestAppContext) {
     let (host, view, cx) = open_with_host(cx, "/w/a.txt", "abc\n", |_| {});
     host.write_file("/w/a.txt", "from vim\n");
-    host.hold_background();
+    host.hold_lane("/w/a.txt");
     return_to(&view, cx);
     // 印が届き、読み直しを頼んだ（読んだものはまだ届かない）
-    assert_eq!(host.release_background(), 1);
-    cx.run_until_parked();
+    release_next(&host, cx);
+    assert_eq!(host.queued("/w/a.txt"), [JobKind::Read]);
     keys(cx, "x");
-    release_background(&host, cx);
+    release_lane(&host, cx);
     assert_eq!(text(&view, cx), "bc\n");
     assert!(unsaved(&view, cx));
     return_to(&view, cx);
-    release_background(&host, cx);
+    release_lane(&host, cx);
     assert_eq!(message(&view, cx), (CHANGED_ELSEWHERE.to_string(), true));
     assert_eq!(text(&view, cx), "bc\n");
 }
@@ -805,39 +811,33 @@ fn typing_before_a_reload_arrives_keeps_the_typed_text(cx: &mut TestAppContext) 
 fn a_dropped_reload_is_answered_again_on_the_next_return(cx: &mut TestAppContext) {
     let (host, view, cx) = open_with_host(cx, "/w/a.txt", "abc\n", |_| {});
     host.write_file("/w/a.txt", "from vim\n");
-    host.hold_background();
+    host.hold_lane("/w/a.txt");
     return_to(&view, cx);
-    assert_eq!(host.release_background(), 1);
-    cx.run_until_parked();
+    release_next(&host, cx);
     keys(cx, "xu");
-    release_background(&host, cx);
+    release_lane(&host, cx);
     assert_eq!(text(&view, cx), "abc\n");
     assert!(!unsaved(&view, cx));
     return_to(&view, cx);
-    release_background(&host, cx);
+    release_lane(&host, cx);
     assert_eq!(text(&view, cx), "abc\n");
     assert_eq!(message(&view, cx), (CHANGED_ELSEWHERE.to_string(), true));
 }
 
-/// 読み直しを 2 度頼み（1 度目が届く前に、また時刻だけ変わった）、あとで頼んだものが先に届いた: 先に頼んだものは
-/// 古いので捨て、覚える印は新しいまま（次の保存を止めない）
+/// 読み直しが届く前に、また時刻だけ変わって戻った: 同じファイルの仕事は頼んだ順に実行するので、1 度目の読み直し、
+/// 新しい印、2 度目の読み直しの順に届く。覚える印は新しいもの（次の保存を止めない）
 #[gpui_kit::test]
-fn an_earlier_reload_arriving_last_is_dropped(cx: &mut TestAppContext) {
+fn a_return_while_reloading_ends_with_the_newer_stamp(cx: &mut TestAppContext) {
     let (host, view, cx) = open_with_host(cx, "/w/a.txt", "abc\n", |_| {});
     host.touch_file("/w/a.txt");
-    host.hold_background();
+    host.hold_lane("/w/a.txt");
     return_to(&view, cx);
     // 印が届き、1 度目の読み直しを頼んだ
-    assert!(host.release_last_background());
-    cx.run_until_parked();
+    release_next(&host, cx);
     host.touch_file("/w/a.txt");
     return_to(&view, cx);
-    // 新しい印が届き、2 度目の読み直しを頼んだ。それが先に届く
-    assert!(host.release_last_background());
-    cx.run_until_parked();
-    assert!(host.release_last_background());
-    cx.run_until_parked();
-    release_background(&host, cx);
+    assert_eq!(host.queued("/w/a.txt"), [JobKind::Read, JobKind::Stamp]);
+    release_lane(&host, cx);
     keys(cx, "x:w<enter>");
     assert_eq!(host.bytes("/w/a.txt"), Some(b"bc\n".to_vec()));
 }
@@ -848,12 +848,12 @@ fn an_earlier_reload_arriving_last_is_dropped(cx: &mut TestAppContext) {
 fn writing_before_the_stamp_arrives_still_checks_the_disk(cx: &mut TestAppContext) {
     let (host, view, cx) = open_with_host(cx, "/w/a.txt", "abc\n", |_| {});
     host.write_file("/w/a.txt", "from vim\n");
-    host.hold_background();
+    host.hold_lane("/w/a.txt");
     return_to(&view, cx);
     keys(cx, ":w<enter>");
     assert_eq!(host.bytes("/w/a.txt").as_deref(), Some(ELSEWHERE));
     assert_eq!(message(&view, cx), (CHANGED_ELSEWHERE.to_string(), true));
-    release_background(&host, cx);
+    release_lane(&host, cx);
     assert_eq!(text(&view, cx), "from vim\n");
     assert_eq!(message(&view, cx), (RELOADED.to_string(), false));
 }
@@ -1402,16 +1402,14 @@ fn a_reload_that_arrives_while_composing_is_applied_once_the_composition_is_canc
     cx: &mut TestAppContext,
 ) {
     let (host, view, cx) = open_with_host(cx, "/w/a.txt", "abc\n", |_| {});
-    host.hold_background();
+    host.hold_lane("/w/a.txt");
     host.write_file("/w/a.txt", "from vim\n");
     return_to(&view, cx);
     // 印が届き、読み直しを頼む（読んだものはまだ待たせている）
-    assert_eq!(host.release_background(), 1);
-    cx.run_until_parked();
+    release_next(&host, cx);
     keys(cx, "A");
     mark(&view, cx, "ね");
-    assert_eq!(host.release_background(), 1);
-    cx.run_until_parked();
+    release_next(&host, cx);
     assert_eq!(text(&view, cx), "abcね\n");
     assert!(composing(&view, cx));
     cancel_composition(&view, cx);

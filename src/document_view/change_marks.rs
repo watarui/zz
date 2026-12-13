@@ -21,7 +21,6 @@
 //! （[`ChangeMarksView::restoration`]。当てるのはタブの画面）。戻す所は帯の印の今の範囲（編集に追従させたもの）、
 //! 中身はその印を計算したときの相手の行で、計算し直すのを待たない。
 
-use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -41,8 +40,7 @@ use zz_core::app::ruler::RulerKind;
 use super::ruler::{ChangeColors, RulerChanges};
 use super::{Body, DocumentView};
 use crate::actions::{OpenDiffHere, RevertChangeHere};
-use crate::host::LoadError;
-use crate::host::{Host, HostFuture};
+use crate::host::{FileRead, Host, HostFuture, LoadError, ReadAs};
 use crate::i18n::t;
 use crate::menu_parts::{Entry, Look};
 use crate::rope_text::RopeText;
@@ -106,8 +104,9 @@ enum BaseReading {
     Head(HostFuture<Result<Vec<u8>, String>>),
     /// 保存していない変更がないので、今のテキストが保存済みの中身（ディスクは読まない）
     Copy(Rope),
-    /// 保存していない変更があるので、ディスクの保存済みの中身を読む
-    Disk(PathBuf),
+    /// 保存していない変更があるので、ディスクの保存済みの中身を読む（I/O ワーカーで。タブの文字コードで読み、
+    /// 読めなければ判別する）
+    Disk(HostFuture<FileRead>),
     /// ファイルに結び付いていない（状態機械は頼まないので、来ない）
     NoFile,
 }
@@ -479,18 +478,19 @@ impl ChangeMarksView {
         document: &Document,
         cx: &mut Context<DocumentView>,
     ) {
+        // 比べる相手は同じファイルの別の版なので、タブの文字コードで読む（読めなければ判別する。文字コードを指定して
+        // 開き直したタブで、判別し直して読み違えないため）
+        let encoding = document.encoding();
         let reading = match (source, document.path()) {
             (_, None) => BaseReading::NoFile,
             (BaseSource::Head, Some(path)) => BaseReading::Head(self.host.git_head_contents(path)),
             (BaseSource::Saved, Some(_)) if document.changes() == Changes::Saved => {
                 BaseReading::Copy(self.editor.read(cx).text().clone())
             }
-            (BaseSource::Saved, Some(path)) => BaseReading::Disk(path.to_path_buf()),
+            (BaseSource::Saved, Some(path)) => {
+                BaseReading::Disk(self.host.read_file(path, ReadAs::Like(encoding)))
+            }
         };
-        let host = self.host.clone();
-        // 比べる相手は同じファイルの別の版なので、タブの文字コードで読む（読めなければ判別する。文字コードを指定して
-        // 開き直したタブで、判別し直して読み違えないため）
-        let encoding = document.encoding();
         self.reading = Some(cx.spawn(async move |view, cx| {
             let background = cx.background_executor().clone();
             let read = match reading {
@@ -510,15 +510,13 @@ impl ChangeMarksView {
                 BaseReading::Copy(rope) => Ok(background
                     .spawn(async move { Arc::<str>::from(crate::rope_text::whole(&rope)) })
                     .await),
-                BaseReading::Disk(path) => {
-                    background
-                        .spawn(async move {
-                            host.load_file_like(&path, encoding)
-                                .map(|file| Arc::<str>::from(file.text.into_inner()))
-                                .map_err(Unreadable::from)
-                        })
-                        .await
-                }
+                BaseReading::Disk(read) => match read.await.file {
+                    // 写しは中身の長さに比例するので、画面のスレッドでしない
+                    Ok(file) => Ok(background
+                        .spawn(async move { Arc::<str>::from(file.text.into_inner()) })
+                        .await),
+                    Err(error) => Err(Unreadable::from(error)),
+                },
                 BaseReading::NoFile => Err(Unreadable::NoFile),
             };
             let _ = view.update(cx, |this, cx| {

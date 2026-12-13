@@ -6,7 +6,7 @@
 //! 同じ）。ここはディスクの今の印と、元に戻す履歴にやり直せる段があるかを渡し、頼まれたら読んで中身を比べて渡す。
 //!
 //! ファイルの見張り（watcher）は使わない。印を取る（stat する）のは、ファイルのタブに戻るたびに 1 回。印を取るのも
-//! 読み直すのも裏のスレッドでする（つながらないネットワークのファイルシステムでも、ウインドウを切り替えるだけで
+//! 読み直すのも I/O ワーカーでする（つながらないネットワークのファイルシステムでも、ウインドウを切り替えるだけで
 //! 画面が止まらない）。結果には取り始めたときの付帯情報の世代（[`DiskTicket`]）を添え、届くまでに保存・読み直し・
 //! 編集を挟んでいたら捨てる（保存の前に取った印を保存のあとで比べると、保存した自分の書き込みをほかの書き換えと
 //! 見誤る。読み直しが届くまでに打った文字を、読み直しで消してしまう）。古いかを決めるのは付帯情報
@@ -32,7 +32,7 @@ use zz_core::vim::ModeKind;
 
 use super::DocumentView;
 use super::notices::Shown;
-use crate::host::LoadError;
+use crate::host::{Answer, LoadError, ReadAs};
 use crate::rope_text::{RopeText, same_text};
 
 /// タブに戻ったときに取るディスクの印を、裏で取っている途中か。取っている途中に戻っても新しく取り始めず、届いて
@@ -47,12 +47,20 @@ pub(super) enum StampCheck {
 }
 
 impl DocumentView {
-    /// タブに戻った: ファイルのタブなら、ディスクの今の印を裏で取り、届いたら付帯情報に渡す（取っている途中なら、
-    /// 届いてから取り直す。[`StampCheck`]）
+    /// タブに戻った: ファイルのタブなら、ディスクの今の印を I/O ワーカーで取り、届いたら付帯情報に渡す（取っている
+    /// 途中なら、届いてから取り直す。[`StampCheck`]）。同じファイルの印を取る仕事がまだ終わっていなければ（同じ
+    /// ファイルのほかのタブ）、I/O ワーカーは仕事を足さずにまとめたことを返すので、何も渡さない
+    /// （[`Answer::Merged`]。次に戻ったときに確かめる）
     pub(super) fn check_disk(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(path) = self.document.path() else {
             return;
         };
+        // 読み書きの途中は取らない（付帯情報も応じず、読み終えた・書き終えたときに印を覚え直す）。応じない印を取る
+        // 仕事を、同じファイルのレーンの読み書きの後ろに積まない
+        if self.document.file_work().is_some() {
+            log::debug!("external_change.stamp_skipped reason=busy");
+            return;
+        }
         if self.stamp_check != StampCheck::Idle {
             log::debug!("external_change.stamp_pending");
             self.stamp_check = StampCheck::TakingThenAgain;
@@ -60,9 +68,9 @@ impl DocumentView {
         }
         self.stamp_check = StampCheck::Taking;
         let ticket = self.document.disk_ticket();
-        let stamp = self.host.disk_stamp_in_background(path);
+        let stamp = self.host.check_stamp(path);
         cx.spawn_in(window, async move |this, cx| {
-            let disk = stamp.await;
+            let answer = stamp.await;
             // タブを閉じていれば何もしない
             let held = || log::debug!("external_change.held what=disk_stamp reason=composing");
             if !composition_ended(&this, held, cx).await {
@@ -71,9 +79,13 @@ impl DocumentView {
             let _ = this.update_in(cx, |this, window, cx| {
                 let again = this.stamp_check == StampCheck::TakingThenAgain;
                 this.stamp_check = StampCheck::Idle;
-                if !this.is_stale(ticket, "disk_stamp") {
-                    let can_redo = this.history.history().can_redo();
-                    this.send_document(DocumentEvent::Returned { disk, can_redo }, window, cx);
+                match answer {
+                    Answer::Done(disk) if !this.is_stale(ticket, "disk_stamp") => {
+                        let can_redo = this.history.history().can_redo();
+                        this.send_document(DocumentEvent::Returned { disk, can_redo }, window, cx);
+                    }
+                    Answer::Done(_) => {}
+                    Answer::Merged => log::debug!("external_change.stamp_merged"),
                 }
                 if again {
                     this.check_disk(window, cx);
@@ -83,7 +95,7 @@ impl DocumentView {
         .detach();
     }
 
-    /// ほかで書き換えられた、保存していない変更のないタブのファイルを、今の文字コードで裏で読み直す
+    /// ほかで書き換えられた、保存していない変更のないタブのファイルを、今の文字コードで I/O ワーカーで読み直す
     /// （[`DocumentEffect::ReadAgain`](zz_core::app::document::DocumentEffect::ReadAgain)）。`disk` は読む前に
     /// 取った印、`ticket` は頼まれたときの世代
     pub(super) fn read_again(
@@ -98,9 +110,9 @@ impl DocumentView {
         };
         let loading = self
             .host
-            .load_file_as_in_background(&path, self.document.encoding());
+            .read_file(&path, ReadAs::Exactly(self.document.encoding()));
         cx.spawn_in(window, async move |this, cx| {
-            let loaded = loading.await;
+            let loaded = loading.await.file;
             let held = || log::debug!("external_change.held what=reload reason=composing");
             if !composition_ended(&this, held, cx).await {
                 return;

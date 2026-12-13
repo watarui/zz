@@ -600,17 +600,17 @@ fn keys_reach_a_file_read_while_asking_about_another(cx: &mut TestAppContext) {
     );
     let (workspace, cx) = open_with(cx, &host, None, with_vim());
     cx.update(|_, cx| crate::prompt::install(cx));
-    host.hold_background();
+    host.hold_lane("/w/slow.txt");
+    host.hold_lane("/w/huge.txt");
     open_path(&workspace, cx, "/w/slow.txt");
     open_path(&workspace, cx, "/w/huge.txt");
     // 長い行のファイルから先に読み終える
-    assert!(host.release_last_background());
+    host.release_lane("/w/huge.txt");
     cx.run_until_parked();
     render(cx);
     assert!(prompt_shown(cx), "開く前に尋ねる");
-    while host.release_background() > 0 {
-        cx.run_until_parked();
-    }
+    host.release_lane("/w/slow.txt");
+    cx.run_until_parked();
     render(cx);
     press(cx, "escape");
     render(cx);
@@ -629,14 +629,13 @@ fn read_while_asking(
     let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "one alpha\n"));
     let (workspace, cx) = open_with(cx, &host, None, with_vim());
     cx.update(|_, cx| crate::prompt::install(cx));
-    host.hold_background();
+    host.hold_lane("/w/a.txt");
     open_path(&workspace, cx, "/w/a.txt");
     let loading = document(&workspace, cx);
     prepare(cx);
     let answer = ask_directly(cx);
-    while host.release_background() > 0 {
-        cx.run_until_parked();
-    }
+    host.release_lane("/w/a.txt");
+    cx.run_until_parked();
     render(cx);
     assert!(prompt_shown(cx), "読み終えても尋ねたまま");
     let view = document(&workspace, cx);

@@ -281,8 +281,7 @@ impl TextFile {
         }
     }
 
-    /// 読むファイル（テストで確かめる。書き出しはファイルを読み直さずに参照だけを指す）
-    #[cfg(test)]
+    /// 読むファイル（読む仕事のレーンを決める。書き出しはファイルを読み直さずに参照だけを指す）
     pub fn path(&self) -> &Path {
         &self.path
     }
@@ -305,6 +304,25 @@ pub enum TextProblem {
     /// 長さが書いたときと違う・UTF-8 として読めない（書き終える前に止まった・外で書き換えられた）。
     /// 持つのは読めた所まで（読めない字は置き換える）
     Damaged(String),
+}
+
+/// 戻すタブの本文を読んだ結果（[`read_text_to_restore`]）。読めなければ、次に何をしたか（壊れていれば移した・
+/// なければ前に移した先を探した）も持つ。どう知らせるかは画面のコードが決める
+#[derive(Debug)]
+pub enum SessionTextRead {
+    Read(Arc<str>),
+    /// 今は読めない（ないのではない。一時的かもしれない）
+    Unreadable(std::io::Error),
+    /// ない。前に壊れていて `session.broken/` へ移してあれば、移した先
+    Missing {
+        error: std::io::Error,
+        kept: Option<PathBuf>,
+    },
+    /// 壊れていた（読めた所 `text`）ので `session.broken/` へ移した。`kept` は移した先か、移せなかったわけ
+    Damaged {
+        text: String,
+        kept: std::io::Result<PathBuf>,
+    },
 }
 
 /// ログに書く文（読めた中身は書かない）
@@ -558,6 +576,25 @@ pub fn read_text(file: &TextFile) -> Result<Arc<str>, TextProblem> {
     let _span = crate::instrument::span("session.read_text");
     let bytes = std::fs::read(&file.path).map_err(TextProblem::Unreadable)?;
     decode_text(bytes, file.written_len())
+}
+
+/// 戻すタブの本文を読む（選ばれたとき。I/O ワーカーで）。壊れていれば `session.broken/` へ移し（読めた所も捨てない）、
+/// なければ前に移した先を探す（[`SessionTextRead`]）
+pub fn read_text_to_restore(file: &TextFile) -> SessionTextRead {
+    match read_text(file) {
+        Ok(text) => SessionTextRead::Read(text),
+        Err(TextProblem::Unreadable(error)) if error.kind() == std::io::ErrorKind::NotFound => {
+            SessionTextRead::Missing {
+                error,
+                kept: kept_text(file),
+            }
+        }
+        Err(TextProblem::Unreadable(error)) => SessionTextRead::Unreadable(error),
+        Err(TextProblem::Damaged(text)) => SessionTextRead::Damaged {
+            text,
+            kept: keep_text_aside(file),
+        },
+    }
 }
 
 /// 本文のファイルの中身を、書いたときの長さ `len` と比べて UTF-8 として読む

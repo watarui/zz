@@ -1,8 +1,8 @@
 //! ファイルを読み直す（`:e!`・文字コードを指定して開き直す）・保存するのを、裏のスレッドでする。読んでいる間・
 //! 書いている間の画面（ステータスバーの読み込み中・保存中）と、その間に来た操作を確かめる。
 //!
-//! 外界は記憶だけの [`MemoryHost`]。読み込みは [`MemoryHost::hold_background`] で、保存は
-//! [`MemoryHost::hold_writes`] で止めておき、渡すまでの間に操作を挟む。終了とウインドウを閉じるときに書き終えるまで
+//! 外界は記憶だけの [`MemoryHost`]。読み込みはファイルのレーンを [`MemoryHost::hold_lane`] で、保存は
+//! [`MemoryHost::hold_writes`] で止めておき、離すまでの間に操作を挟む。終了とウインドウを閉じるときに書き終えるまで
 //! 待つのは `workspace` の `background_io_tests`。
 
 use std::sync::Arc;
@@ -15,6 +15,7 @@ use zz_core::encoding::TextEncoding;
 use super::super::DocumentView;
 use super::super::status_menus::FileOp;
 use super::{count_close_requests, keys, message, open_in, save, text, text_cursor};
+use crate::host::JobKind;
 use crate::host::memory::MemoryHost;
 
 /// 読んでいる間に編集・保存しようとしたときの知らせ
@@ -65,11 +66,10 @@ fn bytes(host: &MemoryHost, path: &str) -> String {
     String::from_utf8(host.bytes(path).unwrap_or_default()).unwrap_or_default()
 }
 
-/// 待たせていた読み込み（とディスクの印）を、待っているものがなくなるまで渡す
+/// 止めていた `/w/a.txt` のレーンを離し、預かっていた読み込み（とディスクの印）を実行して渡す
 fn release_reads(host: &MemoryHost, cx: &mut VisualTestContext) {
-    while host.release_background() > 0 {
-        cx.run_until_parked();
-    }
+    host.release_lane("/w/a.txt");
+    cx.run_until_parked();
 }
 
 /// 待たせていた保存を 1 回分書いて、結果を渡す（書いた数を返す）
@@ -93,7 +93,7 @@ fn return_to(view: &Entity<DocumentView>, cx: &mut VisualTestContext) {
 fn revert_reads_in_the_background_and_blocks_edits_until_read(cx: &mut TestAppContext) {
     let (host, view, cx) = opened(cx);
     host.write_file("/w/a.txt", "from vim\n");
-    host.hold_background();
+    host.hold_lane("/w/a.txt");
     keys(cx, ":e!<enter>");
     assert_eq!(file_work(&view, cx), Some(FileWork::Reading));
     assert!(shows_file_work(cx));
@@ -120,7 +120,7 @@ fn revert_reads_in_the_background_and_blocks_edits_until_read(cx: &mut TestAppCo
 fn reopening_with_an_encoding_reads_in_the_background(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default().with_bytes("/w/a.txt", b"\x82\xa0\n"));
     let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
-    host.hold_background();
+    host.hold_lane("/w/a.txt");
     cx.update(|window, cx| {
         view.update(cx, |view, cx| {
             view.file_op(FileOp::Reopen(TextEncoding::ShiftJis), window, cx);
@@ -133,26 +133,25 @@ fn reopening_with_an_encoding_reads_in_the_background(cx: &mut TestAppContext) {
     assert_eq!(file_work(&view, cx), None);
 }
 
-/// 読んでいる間にもう 1 度頼んだら、あとの読み込みを当てる（先の読み込みは、どちらの順で届いても捨てる）
+/// 読んでいる間にもう 1 度頼んだら、あとの読み込みを当てる（先の読み込みは、届いても捨てる。同じファイルの
+/// 読み込みは I/O ワーカーが頼んだ順に実行するので、先に届くのは先の読み込み）
 #[gpui_kit::test]
 fn reverting_again_while_reading_applies_the_later_reading(cx: &mut TestAppContext) {
-    for later_first in [false, true] {
-        let (host, view, cx) = opened(cx);
-        host.write_file("/w/a.txt", "first\n");
-        host.hold_background();
-        keys(cx, ":e!<enter>");
-        host.write_file("/w/a.txt", "second\n");
-        keys(cx, ":e!<enter>");
-        if later_first {
-            assert!(host.release_last_background());
-            cx.run_until_parked();
-            assert_eq!(text(&view, cx), "second\n");
-        }
-        release_reads(&host, cx);
-        assert_eq!(text(&view, cx), "second\n", "later first: {later_first}");
-        assert_eq!(file_work(&view, cx), None);
-        assert!(!unsaved(&view, cx));
-    }
+    let (host, view, cx) = opened(cx);
+    host.write_file("/w/a.txt", "first\n");
+    host.hold_lane("/w/a.txt");
+    keys(cx, ":e!<enter>");
+    keys(cx, ":e!<enter>");
+    assert_eq!(host.queued("/w/a.txt"), [JobKind::Read, JobKind::Read]);
+    assert!(host.release_next("/w/a.txt"));
+    cx.run_until_parked();
+    assert_eq!(text(&view, cx), "abc\n");
+    assert_eq!(file_work(&view, cx), Some(FileWork::Reading));
+    host.write_file("/w/a.txt", "second\n");
+    release_reads(&host, cx);
+    assert_eq!(text(&view, cx), "second\n");
+    assert_eq!(file_work(&view, cx), None);
+    assert!(!unsaved(&view, cx));
 }
 
 /// 読めなかったら知らせて、編集を通すのに戻る
@@ -160,7 +159,7 @@ fn reverting_again_while_reading_applies_the_later_reading(cx: &mut TestAppConte
 fn a_failed_reading_lets_edits_through_again(cx: &mut TestAppContext) {
     let (host, view, cx) = opened(cx);
     host.remove_file("/w/a.txt");
-    host.hold_background();
+    host.hold_lane("/w/a.txt");
     keys(cx, ":e!<enter>");
     assert_eq!(file_work(&view, cx), Some(FileWork::Reading));
     release_reads(&host, cx);
@@ -178,7 +177,7 @@ fn the_cursor_moved_while_reading_is_kept(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "abc\ndef\n"));
     let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
     host.write_file("/w/a.txt", "xyz\nuvw\n");
-    host.hold_background();
+    host.hold_lane("/w/a.txt");
     keys(cx, ":e!<enter>");
     keys(cx, "jl");
     release_reads(&host, cx);
@@ -191,12 +190,13 @@ fn the_cursor_moved_while_reading_is_kept(cx: &mut TestAppContext) {
 fn returning_while_reading_does_not_read_again(cx: &mut TestAppContext) {
     let (host, view, cx) = opened(cx);
     host.write_file("/w/a.txt", "from vim\n");
-    host.hold_background();
+    host.hold_lane("/w/a.txt");
     keys(cx, ":e!<enter>");
     let loads = host.loads(std::path::Path::new("/w/a.txt"));
     return_to(&view, cx);
+    assert_eq!(host.queued("/w/a.txt"), [JobKind::Read]);
     release_reads(&host, cx);
-    assert_eq!(host.loads(std::path::Path::new("/w/a.txt")), loads);
+    assert_eq!(host.loads(std::path::Path::new("/w/a.txt")), loads + 1);
     assert_eq!(text(&view, cx), "from vim\n");
 }
 

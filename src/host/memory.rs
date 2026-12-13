@@ -21,12 +21,12 @@ use zz_core::git::GitInfo;
 use zz_core::i18n::Message;
 
 use super::io_worker::{self, FileJob, FileRead, JobKind, LaneKey, Places, ReadAs};
-use super::{BackgroundRead, Host, HostFuture, Reveal, WriteOutcome, WriteResult};
+use super::{Host, HostFuture, Reveal, WriteOutcome, WriteResult};
 use crate::external_command::CommandFailure;
 use crate::host::config_file::Loaded;
 use crate::host::file::{LoadError, PathKind, Probed, SaveError};
 use crate::host::recording_store::RecordingFiles;
-use crate::host::session::{Ledger, Session, TextFile, TextProblem, TextRef};
+use crate::host::session::{Ledger, Session, SessionTextRead, TextFile, TextProblem, TextRef};
 use crate::host::zz_command::{Installed, NotInstalled};
 
 /// 書き出されたセッションの要点（タブの ID の並びと、選んでいるタブ）
@@ -139,9 +139,6 @@ pub struct MemoryHost {
     loads: Mutex<HashMap<PathBuf, usize>>,
     /// ディスクの印を取った（stat した）回数（たどったあとのパスごと。ファイルがなかったときも数える）
     stamps: Mutex<HashMap<PathBuf, usize>>,
-    /// 裏で読むもの（ディスクの印・読み直し）を待たせているなら、渡すのを待っている結果（頼まれた順。
-    /// [`MemoryHost::hold_background`]）。`None` ならすぐ渡す
-    held: Mutex<Option<Vec<Delivery>>>,
     /// 止めているレーン（鍵 → 預かっている仕事。頼まれた順。[`MemoryHost::hold_lane`]）。ないレーンの仕事は、
     /// 頼まれたときに実行する
     held_lanes: Mutex<HashMap<LaneKey, VecDeque<FileJob>>>,
@@ -177,7 +174,7 @@ pub struct MemoryHost {
     clipboard_reads: AtomicUsize,
 }
 
-/// 待たせている裏の結果を、待っている側に渡す仕事（[`MemoryHost::release_background`]）
+/// 待たせている裏の結果を、待っている側に渡す仕事（[`MemoryHost::release_git_status`]）
 type Delivery = Box<dyn FnOnce() + Send>;
 
 /// 裏で書く保存の結果（書けたら、書いたあとのディスクの印）
@@ -556,8 +553,13 @@ impl MemoryHost {
 
     /// セッションに残した本文のファイルを置く（中身はバイト列のまま。壊れたものも置ける）
     pub fn with_session_text(self, path: &str, bytes: &[u8]) -> Self {
-        lock(&self.session_texts).insert(PathBuf::from(path), bytes.to_vec());
+        self.put_session_text(path, bytes);
         self
+    }
+
+    /// セッションに残した本文のファイルを、作ったあとで置く（[`Self::with_session_text`]）
+    pub fn put_session_text(&self, path: &str, bytes: &[u8]) {
+        lock(&self.session_texts).insert(PathBuf::from(path), bytes.to_vec());
     }
 
     /// セッションに残した本文のファイルを、読むと `error` で失敗するようにする（`None` なら直す）
@@ -714,23 +716,6 @@ impl MemoryHost {
             .unwrap_or(0)
     }
 
-    /// 裏で読むもの（ディスクの印・読み直し）を、[`Self::release_background`] まで渡さずに待たせる。渡す値は頼まれた
-    /// ときのもの（印を取った・読んだあとで、結果が届くまでの間に保存・編集を挟む順を作る）
-    pub fn hold_background(&self) {
-        lock(&self.held).get_or_insert_with(Vec::new);
-    }
-
-    /// 待たせていた裏の結果を、頼まれた順に渡す（そのあとに頼まれたものも、また待たせる）。渡した数を返す
-    pub fn release_background(&self) -> usize {
-        deliver_held(&self.held)
-    }
-
-    /// 待たせていた裏の結果のうち、最後に頼まれたものだけを渡す（あとで頼んだものが先に届く順を作る）。渡したか
-    pub fn release_last_background(&self) -> bool {
-        let last = lock(&self.held).as_mut().and_then(Vec::pop);
-        last.map(|deliver| deliver()).is_some()
-    }
-
     /// レーン `path` の仕事（[`Host::submit`]）を、実行せずに預かる（応答しないディスクの代わり。ほかのレーンの仕事は
     /// 頼まれたときに実行する）
     pub fn hold_lane(&self, path: &str) {
@@ -787,10 +772,15 @@ impl MemoryHost {
                 let stamp = self.disk_stamp(&path);
                 let file = match how {
                     ReadAs::Detect => self.load_file(&path).map(|(_, document)| document),
-                    ReadAs::Exactly(encoding) => self.load_file_as(&path, encoding),
+                    ReadAs::Exactly(encoding) => self.load_as_now(&path, encoding),
                     ReadAs::Like(encoding) => self.load_file_like(&path, encoding),
                 };
-                let _ = reply.try_send(FileRead { stamp, file });
+                let real_path = self.canonical_path(&path);
+                let _ = reply.try_send(FileRead {
+                    stamp,
+                    real_path,
+                    file,
+                });
             }
             FileJob::Save {
                 path,
@@ -818,7 +808,75 @@ impl MemoryHost {
             FileJob::SaveState { state, reply } => {
                 let _ = reply.try_send(self.save_state(&state));
             }
+            FileJob::ReadSessionText { file, reply } => {
+                let _ = reply.try_send(self.read_session_text_now(&file));
+            }
         }
+    }
+
+    /// 文字コードを指定して読む（読んだ回数を数える）
+    fn load_as_now(&self, path: &Path, encoding: TextEncoding) -> Result<DecodedFile, LoadError> {
+        self.readable(path).map_err(LoadError::Io)?;
+        *lock(&self.loads).entry(self.resolve(path)).or_default() += 1;
+        let bytes = lock(&self.files)
+            .get(&self.resolve(path))
+            .cloned()
+            .unwrap_or_default();
+        zz_core::encoding::decode_as(&bytes, encoding).map_err(|_| LoadError::NotEncoding(encoding))
+    }
+
+    /// セッションに残した本文を読む（本物と同じく、壊れていれば移し、なければ前に移した先を探す:
+    /// [`crate::host::session::read_text_to_restore`]）
+    fn read_session_text_now(&self, file: &TextFile) -> SessionTextRead {
+        match self.load_session_text(file) {
+            Ok(text) => SessionTextRead::Read(text),
+            Err(TextProblem::Unreadable(error)) if error.kind() == std::io::ErrorKind::NotFound => {
+                SessionTextRead::Missing {
+                    error,
+                    kept: self.kept_session_text_path(file),
+                }
+            }
+            Err(TextProblem::Unreadable(error)) => SessionTextRead::Unreadable(error),
+            Err(TextProblem::Damaged(text)) => SessionTextRead::Damaged {
+                text,
+                kept: self.keep_session_text_aside(file),
+            },
+        }
+    }
+
+    /// セッションに残した本文を読む（読もうとした回数を数える）
+    fn load_session_text(&self, file: &TextFile) -> Result<Arc<str>, TextProblem> {
+        *lock(&self.session_text_reads)
+            .entry(file.path().to_path_buf())
+            .or_default() += 1;
+        if let Some(&error) = lock(&self.session_text_errors).get(file.path()) {
+            return Err(TextProblem::Unreadable(std::io::Error::from(error)));
+        }
+        let bytes = lock(&self.session_texts).get(file.path()).cloned();
+        let bytes = bytes.ok_or_else(|| {
+            TextProblem::Unreadable(std::io::Error::from(std::io::ErrorKind::NotFound))
+        })?;
+        crate::host::session::decode_text(bytes, file.written_len())
+    }
+
+    /// 壊れていた本文を `session.broken/` へ移す
+    fn keep_session_text_aside(&self, file: &TextFile) -> std::io::Result<PathBuf> {
+        if *lock(&self.session_texts_unmovable) {
+            return Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied));
+        }
+        let kept = crate::host::session::kept_text_path(file.path())
+            .ok_or_else(|| std::io::Error::from(std::io::ErrorKind::InvalidInput))?;
+        let bytes = lock(&self.session_texts)
+            .remove(file.path())
+            .ok_or_else(|| std::io::Error::from(std::io::ErrorKind::NotFound))?;
+        lock(&self.kept_session_texts).insert(kept.clone(), bytes);
+        Ok(kept)
+    }
+
+    /// 前に `session.broken/` へ移してあれば、移した先
+    fn kept_session_text_path(&self, file: &TextFile) -> Option<PathBuf> {
+        crate::host::session::kept_text_path(file.path())
+            .filter(|kept| lock(&self.kept_session_texts).contains_key(kept))
     }
 
     /// パスにあるものを調べる（置いたファイルはファイル、置いたファイルのあるフォルダはフォルダ）
@@ -1091,11 +1149,6 @@ impl MemoryHost {
         Ok(None)
     }
 
-    /// 裏で読んだ結果 `value` を待つ Future（待たせていれば、[`Self::release_background`] で渡すまで届かない）
-    fn in_background<T: Send + 'static>(&self, value: T) -> HostFuture<T> {
-        deliver_later(&self.held, value)
-    }
-
     /// そのファイルのディスクの印を取った回数
     pub fn stamps(&self, path: &Path) -> usize {
         lock(&self.stamps)
@@ -1182,14 +1235,15 @@ impl Host for MemoryHost {
         Some(self.resolve(path))
     }
 
-    fn load_file_as(&self, path: &Path, encoding: TextEncoding) -> Result<DecodedFile, LoadError> {
-        self.readable(path).map_err(LoadError::Io)?;
-        *lock(&self.loads).entry(self.resolve(path)).or_default() += 1;
-        let bytes = lock(&self.files)
-            .get(&self.resolve(path))
-            .cloned()
-            .unwrap_or_default();
-        zz_core::encoding::decode_as(&bytes, encoding).map_err(|_| LoadError::NotEncoding(encoding))
+    fn load_file_like(
+        &self,
+        path: &Path,
+        encoding: TextEncoding,
+    ) -> Result<DecodedFile, LoadError> {
+        match self.load_as_now(path, encoding) {
+            Err(LoadError::NotEncoding(_)) => self.load_file(path).map(|(_, file)| file),
+            read => read,
+        }
     }
 
     /// 更新時刻は、書いたときの時計の秒
@@ -1206,40 +1260,6 @@ impl Host for MemoryHost {
             len: u64::try_from(len).unwrap_or(u64::MAX),
             inode: lock(&self.inodes).get(&resolved).copied(),
         })
-    }
-
-    /// 頼まれたときに取る（数える）。待たせていれば、渡すまで届かない（[`MemoryHost::hold_background`]）
-    fn disk_stamp_in_background(&self, path: &Path) -> HostFuture<Option<DiskStamp>> {
-        self.in_background(self.disk_stamp(path))
-    }
-
-    /// 頼まれたときに読む（数える）。待たせていれば、渡すまで届かない
-    fn load_file_as_in_background(
-        &self,
-        path: &Path,
-        encoding: TextEncoding,
-    ) -> HostFuture<Result<DecodedFile, LoadError>> {
-        self.in_background(self.load_file_as(path, encoding))
-    }
-
-    /// 頼まれたときに印を取って読む（数える）。待たせていれば、渡すまで届かない
-    fn read_file_in_background(
-        &self,
-        path: &Path,
-        encoding: Option<TextEncoding>,
-    ) -> HostFuture<(Option<DiskStamp>, Result<DecodedFile, LoadError>)> {
-        let disk = self.disk_stamp(path);
-        let loaded = match encoding {
-            Some(encoding) => self.load_file_as(path, encoding),
-            None => self.load_file(path).map(|(_, document)| document),
-        };
-        self.in_background((disk, loaded))
-    }
-
-    /// 頼まれたときに動かす（読むものを数える）。待たせていれば、終わったことは渡すまで届かない
-    fn read_in_background(&self, read: BackgroundRead) -> HostFuture<()> {
-        read();
-        self.in_background(())
     }
 
     /// 待たせていなければ、頼まれたときに書く。待たせていれば、[`MemoryHost::release_writes`] で書くまで届かない
@@ -1497,38 +1517,6 @@ impl Host for MemoryHost {
         });
         *lock(&self.last_session) = Some(session.clone());
         Ok(())
-    }
-
-    fn load_session_text(&self, file: &TextFile) -> Result<Arc<str>, TextProblem> {
-        *lock(&self.session_text_reads)
-            .entry(file.path().to_path_buf())
-            .or_default() += 1;
-        if let Some(&error) = lock(&self.session_text_errors).get(file.path()) {
-            return Err(TextProblem::Unreadable(std::io::Error::from(error)));
-        }
-        let bytes = lock(&self.session_texts).get(file.path()).cloned();
-        let bytes = bytes.ok_or_else(|| {
-            TextProblem::Unreadable(std::io::Error::from(std::io::ErrorKind::NotFound))
-        })?;
-        crate::host::session::decode_text(bytes, file.written_len())
-    }
-
-    fn keep_session_text_aside(&self, file: &TextFile) -> std::io::Result<PathBuf> {
-        if *lock(&self.session_texts_unmovable) {
-            return Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied));
-        }
-        let kept = crate::host::session::kept_text_path(file.path())
-            .ok_or_else(|| std::io::Error::from(std::io::ErrorKind::InvalidInput))?;
-        let bytes = lock(&self.session_texts)
-            .remove(file.path())
-            .ok_or_else(|| std::io::Error::from(std::io::ErrorKind::NotFound))?;
-        lock(&self.kept_session_texts).insert(kept.clone(), bytes);
-        Ok(kept)
-    }
-
-    fn kept_session_text_path(&self, file: &TextFile) -> Option<PathBuf> {
-        crate::host::session::kept_text_path(file.path())
-            .filter(|kept| lock(&self.kept_session_texts).contains_key(kept))
     }
 
     fn load_recent(&self, limit: usize) -> RecentFiles {

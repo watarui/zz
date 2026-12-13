@@ -156,10 +156,16 @@ impl DocumentView {
             return;
         };
         // ディスクの印は読む前に取る（次の保存は、読み直したものと比べる）
-        let reading = self.host.read_file_in_background(&path, Some(encoding));
+        let reading = self
+            .host
+            .read_file(&path, crate::host::ReadAs::Exactly(encoding));
         cx.notify();
         cx.spawn_in(window, async move |this, cx| {
-            let (disk, loaded) = reading.await;
+            let crate::host::FileRead {
+                stamp: disk,
+                file: loaded,
+                ..
+            } = reading.await;
             // タブを閉じていれば何もしない
             let held = || log::debug!("external_change.held what=reopen reason=composing");
             if !super::external_change::composition_ended(&this, held, cx).await {

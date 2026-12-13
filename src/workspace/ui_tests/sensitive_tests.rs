@@ -457,16 +457,15 @@ fn a_definition_made_sensitive_while_restoring_reaches_the_tab_once_read(cx: &mu
     vault.snapshot.language = language(definition(name, extension, false));
     let restored = session(vec![untitled(1, "memo"), vault], 1);
     let (workspace, cx) = open(cx, &host, Some(restored));
-    host.hold_background();
+    host.hold_lane("/w/v.zzloadingvault");
     act(cx, SelectTab2);
     crate::languages::keep_for_tests(definition(name, extension, true));
     host.write_config("");
     super::reload_settings(cx);
     // 読んでいる間も、保存しておいた中身から答えるタブは機微になる（ログを切り替える）
     assert!(logs_switched(&workspace, cx));
-    while host.release_background() > 0 {
-        cx.run_until_parked();
-    }
+    host.release_lane("/w/v.zzloadingvault");
+    cx.run_until_parked();
     let sensitive = workspace.read_with(cx, |workspace, cx| {
         workspace
             .selected_document()

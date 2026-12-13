@@ -173,12 +173,11 @@ fn a_file_that_cannot_be_read_keeps_the_theme_palette(cx: &mut TestAppContext) {
     let session = session(vec![untitled(1, "")], 1);
     let (workspace, cx) = open_with(cx, &host, Some(session), dark_theme());
     let configured = theme(cx);
-    host.hold_background();
+    host.hold_lane("/w/a.txt");
     open_path(&workspace, cx, "/w/a.txt");
     act(cx, SelectTheme);
-    while host.release_background() > 0 {
-        cx.run_until_parked();
-    }
+    host.release_lane("/w/a.txt");
+    cx.run_until_parked();
     assert_eq!(tab_ids(&workspace, cx), [1]);
     assert!(shown(&workspace, cx, |scope| matches!(
         scope,
@@ -198,12 +197,11 @@ fn a_file_that_cannot_be_read_closes_the_command_palette(cx: &mut TestAppContext
     let host = unreadable("/w/a.txt");
     let session = session(vec![untitled(1, "abc")], 1);
     let (workspace, cx) = open_with(cx, &host, Some(session), without_vim());
-    host.hold_background();
+    host.hold_lane("/w/a.txt");
     open_path(&workspace, cx, "/w/a.txt");
     act(cx, ToggleCommandPalette);
-    while host.release_background() > 0 {
-        cx.run_until_parked();
-    }
+    host.release_lane("/w/a.txt");
+    cx.run_until_parked();
     assert_eq!(tab_ids(&workspace, cx), [1]);
     assert!(!palette_open(&workspace, cx));
     input(cx, "x");

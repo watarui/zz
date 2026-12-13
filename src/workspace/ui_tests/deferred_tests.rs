@@ -862,8 +862,8 @@ fn restoring_the_session_logs_counts_and_postponed_tabs_without_names(cx: &mut T
     assert_eq!(
         texts,
         [
-            (log::Level::Warn, "session.tab_postponed tab=1"),
             (log::Level::Info, "session.restored tabs=3 deferred=2"),
+            (log::Level::Warn, "session.tab_postponed tab=1"),
         ]
     );
     let leaks: Vec<_> = lines
