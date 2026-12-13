@@ -3111,8 +3111,8 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "回数付きの入力（`3A<C-t>x<Esc>`、`2o`、回数付きの `.`）の中の `Ctrl-T` `Ctrl-D` は、打ったキーを繰り返すたびに行をずらし直す。矩形の挿入（`<C-v>jI`）では字下げの一部をほかの行に写す",
     ),
     (
-        "`Delete` in a counted insert (`3ix<Del><Esc>`) deletes again each time the typed keys are repeated",
-        "回数付きの入力（`3ix<Del><Esc>`）の中の `Delete` は、打ったキーを繰り返すたびにまた消す",
+        "`Delete` in a counted insert (`3ix<Del><Esc>`), and Backspace there before where typing started (`3A<BS>x<Esc>`), delete again each time the typed keys are repeated",
+        "回数付きの入力（`3ix<Del><Esc>`）の中の `Delete` と、入力の始まりより前を消す Backspace（`3A<BS>x<Esc>`）は、打ったキーを繰り返すたびにまた消す",
     ),
     (
         "`]a` `[a` go to the next or previous file, and `]A` `[A` to the last or first, of the argument list (the files given on the command line) (defaults of Neovim only)",

@@ -169,6 +169,24 @@ fn open_line_continues_items_unless_turned_off(cx: &mut TestAppContext) {
     );
 }
 
+/// `o` が入れた印を Backspace で消してから打った入力を `.` で繰り返すと、印を消したところまで同じことをする
+/// （印のない行。Backspace は Vim が受けて `.` に残す）
+#[gpui_kit::test]
+fn erasing_the_marker_after_open_line_is_repeated_by_dot(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.md", "- cat\n- dog\n", |_| {});
+    keys(cx, "o<backspace><backspace>owl<esc>j.");
+    assert_eq!(
+        text(&view, cx),
+        "- cat\nowl\n- dog\nowl\n",
+        "{}",
+        summary(&view, cx)
+    );
+    // 入る前からあった字を消す Backspace も、繰り返す
+    let (view, cx) = open(cx, "a.txt", "abcd\nefgh\n", |_| {});
+    keys(cx, "A<backspace><backspace>x<esc>j.");
+    assert_eq!(text(&view, cx), "abx\nefx\n", "{}", summary(&view, cx));
+}
+
 /// Tab は上の項目の中身の始まりまで下げ（`- ` の下は 2、`1. ` の下は 3）、Shift-Tab は親の字下げへ戻す。
 /// 字下げの幅の設定（既定 4）にはよらない
 #[gpui_kit::test]

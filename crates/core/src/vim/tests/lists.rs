@@ -124,6 +124,20 @@ fn repeating_undoing_and_macros_open_items_again() {
     }
 }
 
+/// `o` `O` が入れた項目の印を Insert モードの Backspace で消してから打った入力は、`.` もマクロも同じことをする
+/// （印を消した Backspace も打ち直すので、印のない行ができる）
+#[test]
+fn erasing_the_marker_after_open_line_is_repeated() {
+    check(&[
+        ("- |a\n- b", "o<BS><BS>x<Esc>j.", "- a\nx\n- b\n|x"),
+        ("- a\n- |b", "O<BS><BS>x<Esc>j.", "- a\nx\n|x\n- b"),
+        ("1. |a\n2. b", "o<BS><BS><BS>x<Esc>j.", "1. a\nx\n2. b\n|x"),
+        ("- |a\n- b", "qqo<BS><BS>x<Esc>jq@q", "- a\nx\n- b\n|x"),
+        // 印の空白だけを消した入力も、そのとおりに繰り返す
+        ("- |a\n- b", "o<BS>x<Esc>j.", "- a\n-x\n- b\n-|x"),
+    ]);
+}
+
 /// 回数付きの挿入（`3A`・`3i`）で Enter を打つと、打った文字列（Enter で入れた印も、同じ番号のまま）を回数の分だけ
 /// 繰り返す。番号は進めない（回数付きの挿入は打った文字列を入れ直す。回数付きの `o` `O` とは違う）
 #[test]

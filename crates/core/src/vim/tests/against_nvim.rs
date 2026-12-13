@@ -4282,6 +4282,32 @@ fn neovim_defaults_are_compared() {
     assert!(found.is_empty(), "{}", found.join("\n"));
 }
 
+/// Insert モードの Backspace で、入力の始まりより前（入る前からあった字・`o` の自動の字下げ・改行）を消した入力の
+/// `.` とマクロ: 消した Backspace も打ち直す（Neovim と同じ）
+#[test]
+fn backspace_before_typing_is_repeated() {
+    let Some(dir) = nvim_temp_dir("backspace-before-typing") else {
+        return;
+    };
+    let found = differences(
+        &[
+            ("abc|d\nefgh", "A<BS><BS>x<Esc>j."),
+            ("abc|d\nefgh", "A<BS><BS><Esc>j."),
+            ("abc|d\nefgh", "Ay<BS><BS><BS>x<Esc>j."),
+            ("ab|c\ndef", "i<BS>x<Esc>j."),
+            ("a|b\nc", "o<BS>x<Esc>j."),
+            ("    a|b\nc", "o<BS>x<Esc>j."),
+            ("    a|b\nc", "o<BS><BS>x<Esc>j."),
+            ("abc|d\nefgh", "qqA<BS><BS>x<Esc>jq@q"),
+            ("a|b\nc", "qqo<BS>x<Esc>jq@q"),
+            ("abc|d\nefgh", "A<BS><BS>x<Esc>u"),
+        ],
+        &dir,
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(found.is_empty(), "{}", found.join("\n"));
+}
+
 /// Insert モードの `Ctrl-O`: 戻る位置（行末で押した・上下に動くときの列・消して行末に残った・`~`・貼った後ろ・
 /// 矩形の挿入・自動の字下げ）と、`.`・マクロ
 #[test]

@@ -167,7 +167,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             return self.insert_delete(cursor, input);
         }
         let (Key::Char(ch), false) = (key, control) else {
-            return self.insert_other_key(key, control, cursor);
+            return self.insert_other_key(key, control, cursor, input.at);
         };
         let Mode::Insert(insert) = &mut self.vim.mode else {
             return false;
@@ -250,7 +250,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     ///
     /// 自動で入れた字下げに何も打たずに Enter を押したら、改行はエディタに任せ（[`VimEffect::BreakLine`]）、
     /// その行の字下げを消す。字下げは新しい行へ移る（Vim と同じ）
-    fn insert_other_key(&mut self, key: Key, control: bool, cursor: usize) -> bool {
+    fn insert_other_key(&mut self, key: Key, control: bool, cursor: usize, at: Millis) -> bool {
         if control && key == Key::Char('r') {
             self.wait_for_register();
             return true;
@@ -306,6 +306,10 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             match key {
                 Key::Tab => {
                     self.insert_tab(cursor);
+                    return true;
+                }
+                Key::Backspace if self.erases_before_typing(cursor) => {
+                    self.backspace_before_typing(cursor, at);
                     return true;
                 }
                 Key::Backspace if self.backspace_in_indent(cursor) => return true,
@@ -561,6 +565,16 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     /// 字下げの中の Backspace（`smarttab`）: 1 つ前の字下げの幅の倍数の列まで消す（タブを消して行き過ぎたら
     /// 空白で埋める。[`VimEffect::IndentBackspace`]）。カーソルの前が空白だけでなければ消さずに false（エディタが 1 文字消す）
     fn backspace_in_indent(&mut self, cursor: usize) -> bool {
+        let Some((start, fill)) = self.indent_backspace(cursor) else {
+            return false;
+        };
+        self.out.push(VimEffect::IndentBackspace { start, fill });
+        true
+    }
+
+    /// 字下げの中の Backspace（`smarttab`）で消す所: 消す範囲の頭と、行き過ぎたら埋める空白の数（[`Self::backspace_in_indent`]）。
+    /// カーソルの前が空白だけでなければ `None`
+    fn indent_backspace(&self, cursor: usize) -> Option<(usize, usize)> {
         let line_start = self.text.line_range(self.text.line(cursor)).start;
         let in_indent = cursor > line_start
             && self
@@ -569,7 +583,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 .chars()
                 .all(|ch| matches!(ch, ' ' | '\t'));
         if !in_indent {
-            return false;
+            return None;
         }
         let width = self.vim.settings.shift_width;
         let target = (self.text.display_column(cursor, width) - 1) / width.get() * width.get();
@@ -577,9 +591,63 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         while start > line_start && self.text.display_column(start, width) > target {
             start = self.text.previous(start);
         }
-        let fill = target.saturating_sub(self.text.display_column(start, width));
-        self.out.push(VimEffect::IndentBackspace { start, fill });
-        true
+        Some((
+            start,
+            target.saturating_sub(self.text.display_column(start, width)),
+        ))
+    }
+
+    /// Insert の Backspace が、入力の始まり（`.` かマクロが、抜けるときに打った文字列を読み始める所）より前を消すか。
+    /// カーソルが始まりにあって、前に字があるとき
+    fn erases_before_typing(&self, cursor: usize) -> bool {
+        let at_start = |start: Option<usize>| start.is_some_and(|start| cursor <= start);
+        let dot = self
+            .vim
+            .memory
+            .recording
+            .as_ref()
+            .and_then(|recording| recording.insert_start);
+        let in_macro = self
+            .vim
+            .memory
+            .macro_recording
+            .as_ref()
+            .filter(|_| self.recording_macro())
+            .and_then(|recording| recording.insert_start);
+        cursor > 0 && (at_start(dot) || at_start(in_macro))
+    }
+
+    /// Insert の Backspace で、入力の始まりより前（入る前からあった字・`o` `O` が入れた字下げとリストの印・改行）を
+    /// 消す: エディタに任せずに消し（字下げの中なら [`Self::backspace_in_indent`] と同じく）、`.` とマクロに、ここまでに
+    /// 打った文字列と Backspace のキーを残す。繰り返すときに打ち直すので、消してから打った入力も、した編集と同じ
+    /// 結果になる（Neovim と同じ。エディタに任せると、抜けるときに読む範囲が逆さまになり、打った文字列が空になる）。
+    /// 入力の始まりは、消したあとのカーソルへ置き直す
+    fn backspace_before_typing(&mut self, cursor: usize, at: Millis) {
+        let key = KeyInput {
+            key: Key::Backspace,
+            modifier: Modifier::None,
+            at,
+        };
+        self.record_insert_keys(cursor, &[key]);
+        self.record_macro_insert_keys(cursor, &[key]);
+        let (start, fill) = if let Some((start, fill)) = self.indent_backspace(cursor) {
+            self.out.push(VimEffect::IndentBackspace { start, fill });
+            (start, fill)
+        } else {
+            let start = self.text.previous(cursor);
+            self.replace(start..cursor, String::new());
+            self.move_cursor(start);
+            (start, 0)
+        };
+        self.shift_insert_starts(&(start..cursor), fill);
+        let landed = start + fill;
+        self.restart_recorded_insert(landed);
+        self.record_macro_insert_start(landed);
+        if let Mode::Insert(insert) = &mut self.vim.mode
+            && let Some(start) = &mut insert.start
+        {
+            *start = (*start).min(landed);
+        }
     }
 
     /// 今の Insert モードが回数付きなら、抜けるときに足す回数と場所

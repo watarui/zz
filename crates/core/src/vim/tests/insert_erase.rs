@@ -137,3 +137,25 @@ fn delete_in_insert_mode_is_repeated() {
         assert_eq!(vim.marked(), after, "{keys:?} on {before:?}");
     }
 }
+
+/// Insert モードの Backspace で入力の始まりより前を消したら、`.` とマクロは Backspace も打ち直す（Neovim と同じ。
+/// `Ctrl-W` `Ctrl-U` は打ち直さない: [`repeating_after_erasing_before_the_insert_repeats_the_typed_text`]）。
+/// 期待値は Neovim 0.13 で確かめた（差分テストの `backspace_before_typing_is_repeated` も比べる）
+#[test]
+fn backspace_before_the_insert_is_repeated() {
+    for (before, keys, after) in [
+        ("abc|d\nefgh", "A<BS><BS>x<Esc>j.", "abx\nef|x"),
+        ("a|b\nc", "o<BS>x<Esc>j.", "abx\nc|x"),
+        ("abc|d\nefgh", "qqA<BS><BS>x<Esc>jq@q", "abx\nef|x"),
+        // 打った文字を消して、さらに前を消す
+        ("abc|d\nefgh", "Ay<BS><BS><BS>x<Esc>j.", "abx\nef|x"),
+        // 元に戻すは 1 回で入る前に戻る
+        ("abc|d", "A<BS><BS>x<Esc>u", "abc|d"),
+        // 回数付きの入力は、打った文字列だけを繰り返す（Neovim は Backspace も繰り返して `x`。台帳に書いた）
+        ("abc|d", "3A<BS><BS>x<Esc>", "abxx|x"),
+    ] {
+        let mut vim = Harness::new(before);
+        vim.keys(keys);
+        assert_eq!(vim.marked(), after, "{keys:?} on {before:?}");
+    }
+}
