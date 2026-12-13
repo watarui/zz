@@ -825,6 +825,11 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Drop a half-typed command and the selection",
         "打ちかけのコマンドと選択をやめる",
     ),
+    ("Drops the next key", "次のキーを捨てる"),
+    (
+        "Drops the next key and says macros cannot be played",
+        "次のキーを捨て、マクロを再生できないと知らせる",
+    ),
     (
         "Drops the next key and says macros cannot be recorded",
         "次のキーを捨て、マクロを記録できないと知らせる",
@@ -1402,6 +1407,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     (
         "Losing what you copied when nothing was deleted is a loss. One rule then covers d and c: nothing deleted, registers unchanged",
         "何も消していないのにコピーしたものを失うのは損。d と c を「消さなければレジスタは変わらない」の 1 つの規則にできる",
+    ),
+    (
+        "Macros cannot be played in the table",
+        "表ではマクロを再生できません",
     ),
     (
         "Macros cannot be recorded in the table",
@@ -2653,12 +2662,20 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "表には |（回数の列まで）のほかに左へ向けた範囲がない。ほかは要望が出たら足す",
     ),
     (
+        "The table has no replay of typed keys (. and macros). Without this, the a of @a started editing the cell",
+        "表にはキーを打ち直す再生（. とマクロ）がない。これがないと、@a の a でセルを書き始めていた",
+    ),
+    (
         "The table has no replay of typed keys (. and macros). Without this, the a of qa started editing the cell",
         "表にはキーを打ち直す再生（. とマクロ）がない。これがないと、qa の a でセルを書き始めていた",
     ),
     (
         "The table has nothing that rewrites whole rows",
         "表には行の全体を書き直す操作がない",
+    ),
+    (
+        "The table has one register and no marks, and does not find or replace characters in a cell. Without this, the next key ran as a command (the a of ra started editing the cell)",
+        "表にはレジスタが 1 つしかなく、印もない。セルの中の文字を探したり置き換えたりもしない。これがないと、次のキーがコマンドとして効いていた（ra の a でセルを書き始めた）",
     ),
     (
         "The table view has no focused text field, so the editor's own shortcuts would not work there",
@@ -2889,6 +2906,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ),
     ("WORD (up to whitespace)", "WORD（空白まで）"),
     ("Wait", "待つ"),
+    (
+        "Wait for the next key (a register, a mark or a character)",
+        "次のキー（レジスタ・印・文字）を待つ",
+    ),
     (
         "What you type in Insert mode goes to the other cursors when you leave Insert mode, as `.` would repeat it. The registers are shared, motions move only the main cursor, and `@`, `:s`, `:g` and undo change only at the main cursor",
         "Insert モードで打ったものは、Insert モードを抜けたときに、`.` が繰り返すのと同じくほかのカーソルにも入る。レジスタは共通で、モーションは主のカーソルだけを動かし、`@`・`:s`・`:g`・元に戻すは主のカーソルの所だけを変える",

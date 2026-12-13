@@ -7,8 +7,12 @@
 //!
 //! 文はどれも英語の `crate::text!`（台帳を出すときに今の言語に訳す）。
 
-use super::{Caret, FindRequest, Motion, Operator, Shape, Span, TableMeaning, meaning, translated};
-use crate::vim::keymap::{self, Binding, Bound, KeyCommand, Lead, Leader, PutSide, VimKey};
+use super::{
+    Caret, FindRequest, Motion, Operator, Shape, Skip, Span, TableMeaning, meaning, translated,
+};
+use crate::vim::keymap::{
+    self, Binding, Bound, CharCommand, KeyCommand, Lead, Leader, PutSide, VimKey,
+};
 
 /// キー 1 つの、テキストでの意味と表での意味（場所ごと）
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -143,12 +147,18 @@ const fn describe(key: TableMeaning) -> &'static str {
         TableMeaning::CommandLine => crate::text!("Type an Ex command"),
         TableMeaning::Tab(tab) => keymap::describe(Bound::Command(KeyCommand::Tab(tab))),
         TableMeaning::App(command) => keymap::describe(Bound::App(command)),
-        TableMeaning::RefuseRecording => REFUSE_RECORDING,
+        TableMeaning::Skip(Skip::MacroRegister | Skip::CharOf(CharCommand::Record)) => {
+            REFUSE_RECORDING
+        }
+        TableMeaning::Skip(Skip::CharOf(CharCommand::Play)) => REFUSE_PLAYING,
+        TableMeaning::Skip(Skip::CharOf(_)) => DROPS_NEXT_KEY,
     }
 }
 
 const REFUSE_RECORDING: &str =
     crate::text!("Drops the next key and says macros cannot be recorded");
+const REFUSE_PLAYING: &str = crate::text!("Drops the next key and says macros cannot be played");
+const DROPS_NEXT_KEY: &str = crate::text!("Drops the next key");
 
 const fn motion_text(motion: Motion) -> &'static str {
     match motion {
@@ -401,6 +411,26 @@ pub const TABLE_NOTES: &[TableNote] = &[
         TableVerdict::Keep,
         crate::text!(
             "The table has no replay of typed keys (. and macros). Without this, the a of qa started editing the cell"
+        ),
+    ),
+    note(
+        &["@"],
+        crate::text!("Normal / Visual"),
+        keymap::describe(Bound::Char(CharCommand::Play)),
+        REFUSE_PLAYING,
+        TableVerdict::Keep,
+        crate::text!(
+            "The table has no replay of typed keys (. and macros). Without this, the a of @a started editing the cell"
+        ),
+    ),
+    note(
+        &["\"", "m", "'", "`", "f", "F", "t", "T", "r"],
+        ANYWHERE,
+        crate::text!("Wait for the next key (a register, a mark or a character)"),
+        DROPS_NEXT_KEY,
+        TableVerdict::Keep,
+        crate::text!(
+            "The table has one register and no marks, and does not find or replace characters in a cell. Without this, the next key ran as a command (the a of ra started editing the cell)"
         ),
     ),
     note(

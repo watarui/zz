@@ -1270,7 +1270,9 @@ fn a_digit_after_g_drops_the_pending_keys() {
     let mut table = Harness::new(TABLE);
     table.keys("jlg3t");
     assert_eq!(tab_requests(&mut table), []);
-    assert_eq!(table.table.pending_keys(), "");
+    // `t` は 1 文字待ち（次の 1 文字を捨てる）
+    assert_eq!(table.table.pending_keys(), "t");
+    table.keys("<Esc>");
     assert_eq!(table.cursor(), (1, 1));
     table.keys("2g0gt");
     assert_eq!(tab_requests(&mut table), [TabRequest::Next]);
@@ -1378,7 +1380,8 @@ fn operator_hints_come_from_the_table_reading() {
 }
 
 /// オペレータのあとのキーガイドに出るキーは受け付け、出ない ASCII の 1 文字は受け付けない。数字（回数）と、
-/// そのあとに受けるキーのない `]` `[` だけは、受け付けるが出さない。
+/// そのあとに受けるキーのない `]` `[` と、次の 1 文字を捨てるだけの 1 文字待ち（`f` `F` `t` `T` `'` `` ` ``）だけは、
+/// 受け付けるが出さない。
 /// 回数を前に置く形は `3d` で見る（`2d|` は始めのカーソルの列（B）までで範囲が空になり、テキストの Vim と同じく
 /// 何も変えないので、受け付けないのと見分けられない）
 #[test]
@@ -1392,6 +1395,7 @@ fn operator_hints_match_the_keys_the_table_takes() {
             .filter(|ch| *ch != ' ')
             .chain('1'..='9')
             .chain(['[', ']'])
+            .chain(['f', 'F', 't', 'T', '\'', '`'])
             .collect();
         listed.sort_unstable();
         let accepted: String = (' '..='~')
@@ -1476,12 +1480,21 @@ fn g_hints_match_the_keys_the_table_takes() {
 #[test]
 fn keys_the_table_takes_from_the_text_bindings() {
     let cases = [
-        ("", "$/0123456789:?ABCDEGINOPSVWY[]^abcdeghijklnopqsuvwxy|"),
-        ("vk", "$/0123456789:?BCDEGNOPSVWXY[]^bcdeghjklnopqsvwxy|"),
-        ("Vk", "$/0123456789:?BCDEGNOPSVWXY[]^bcdeghjklnopqsvwxy|"),
-        ("d", "$123456789EGW[]degjklw|"),
-        ("y", "$123456789EGW[]egjklwy|"),
-        ("c", "$123456789EGW[]cegjklw|"),
+        (
+            "",
+            "\"$'/0123456789:?@ABCDEFGINOPSTVWY[]^`abcdefghijklmnopqrstuvwxy|",
+        ),
+        (
+            "vk",
+            "\"$'/0123456789:?@BCDEFGNOPSTVWXY[]^`bcdefghjklmnopqrstvwxy|",
+        ),
+        (
+            "Vk",
+            "\"$'/0123456789:?@BCDEFGNOPSTVWXY[]^`bcdefghjklmnopqrstvwxy|",
+        ),
+        ("d", "$'123456789EFGTW[]`defgjkltw|"),
+        ("y", "$'123456789EFGTW[]`efgjkltwy|"),
+        ("c", "$'123456789EFGTW[]`cefgjkltw|"),
     ];
     for (prefix, taken) in cases {
         let accepted: String = (' '..='~')
@@ -1553,6 +1566,105 @@ fn q_refuses_to_record_a_macro_and_drops_the_register() {
     assert!(table.editor.is_some());
 }
 
+/// テキストの Vim で次の 1 文字を待つキー `key` を、`prefix` のあとで打つ: 表では受けて、次の 1 文字も捨てる
+/// （`ra` `@a` の `a` でセルを書き始めない）。待っている間はステータスバーにそのキーを出し、捨てたときに `told` を
+/// 知らせる。モード・カーソル・選択・本文は変えず、捨てたあとのキーはふつうに効く
+fn drops_the_next_key(prefix: &str, key: &str, told: &[Notice]) {
+    let mut table = Harness::new(TABLE);
+    table.keys(prefix);
+    let mode = table.table.mode();
+    let cursor = table.cursor();
+    let selection = table.selection();
+    table.keys(key);
+    assert_eq!(table.table.pending_keys(), key);
+    assert_eq!(table.notices(), []);
+    table.keys("a");
+    assert_eq!(table.notices(), told);
+    assert_eq!(table.editor, None);
+    assert_eq!(table.table.pending_keys(), "");
+    assert_eq!(table.table.mode(), mode);
+    assert_eq!(table.cursor(), cursor);
+    assert_eq!(table.selection(), selection);
+    assert_eq!(table.text, TABLE);
+    table.keys("<Esc>a");
+    assert!(table.editor.is_some());
+}
+
+/// 表ではマクロを再生できない（`q` と同じく、キーを打ち直す再生がない）ので、`@` は知らせる
+#[test]
+fn at_drops_the_register_and_says_macros_cannot_be_played() {
+    drops_the_next_key("", "@", &[Notice::NoMacroPlaying]);
+}
+
+#[test]
+fn at_in_visual_drops_the_register_and_says_macros_cannot_be_played() {
+    drops_the_next_key("vj", "@", &[Notice::NoMacroPlaying]);
+}
+
+/// 表のレジスタは 1 つなので、`"` で選ぶレジスタは捨てる（知らせない。続く `y` `p` は表のレジスタを使う）
+#[test]
+fn double_quote_drops_the_register() {
+    drops_the_next_key("", "\"", &[]);
+}
+
+/// 表には印がないので、`m` `'` `` ` `` の印の名前は捨てる（知らせない）
+#[test]
+fn m_drops_the_mark() {
+    drops_the_next_key("", "m", &[]);
+}
+
+#[test]
+fn quote_drops_the_mark() {
+    drops_the_next_key("", "'", &[]);
+}
+
+#[test]
+fn backtick_drops_the_mark() {
+    drops_the_next_key("", "`", &[]);
+}
+
+/// 表ではセルの中の文字を探さない・置き換えないので、`f` `F` `t` `T` `r` の文字は捨てる（知らせない）
+#[test]
+fn f_drops_the_character() {
+    drops_the_next_key("", "f", &[]);
+}
+
+#[test]
+fn capital_f_drops_the_character() {
+    drops_the_next_key("", "F", &[]);
+}
+
+#[test]
+fn t_drops_the_character() {
+    drops_the_next_key("", "t", &[]);
+}
+
+#[test]
+fn capital_t_drops_the_character() {
+    drops_the_next_key("", "T", &[]);
+}
+
+#[test]
+fn r_drops_the_character() {
+    drops_the_next_key("", "r", &[]);
+}
+
+#[test]
+fn r_in_visual_drops_the_character() {
+    drops_the_next_key("vj", "r", &[]);
+}
+
+/// オペレータのあとの `f` `'` も、オペレータを捨てて次の 1 文字を捨てる（`dfa` の `a` でセルを書き始めない）
+#[test]
+fn f_after_an_operator_drops_the_operator_and_the_character() {
+    drops_the_next_key("d", "f", &[]);
+}
+
+#[test]
+fn quote_after_an_operator_drops_the_operator_and_the_mark() {
+    drops_the_next_key("y", "'", &[]);
+}
+
 /// `<Leader>` を Space にした表（`<Leader>f` でファイルを探す）
 fn with_leader(key: char) -> Harness {
     let mut table = Harness::new(TABLE);
@@ -1596,7 +1708,7 @@ fn leader_runs_app_commands_in_the_table() {
     assert_eq!(table.cursor(), (1, 0), "回数は残らない");
 
     // 割り当てのないキー・数字は打ちかけごと捨てる
-    for keys in [" x", " 3", " <Esc>f"] {
+    for keys in [" x", " 3", " <Esc>f<Esc>"] {
         let mut table = with_leader(' ');
         table.keys(keys);
         assert!(table.log.is_empty(), "{keys:?}");
@@ -2689,7 +2801,8 @@ fn table_keys_name_the_rows_they_ran() {
 }
 
 /// 表が受け付けないキーは数えない: 回数・表のための矢印や Enter や Tab・Esc・読み替えられない割り当て
-/// （1 文字待ち・テキストオブジェクト）・前置きのあとの数字・Vim を使わないときのキー
+/// （テキストオブジェクト）・受けて次の 1 文字を捨てるだけの 1 文字待ち（`q` も）・前置きのあとの数字・Vim を使わない
+/// ときのキー
 #[test]
 fn keys_the_table_does_not_take_name_no_row() {
     for keys in [
@@ -2701,6 +2814,8 @@ fn keys_the_table_does_not_take_name_no_row() {
         "<PgDn>",
         "<Del>",
         "fz",
+        "qa",
+        "@a",
     ] {
         assert_eq!(table_uses(keys), Vec::<String>::new(), "{keys:?}");
     }

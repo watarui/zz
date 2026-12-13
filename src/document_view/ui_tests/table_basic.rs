@@ -451,6 +451,38 @@ fn q_says_macros_cannot_be_recorded_and_does_not_edit_the_cell(cx: &mut TestAppC
     assert_eq!(mode(&view, cx), ModeKind::Normal);
 }
 
+/// 表ではマクロを再生できない: `@a` は知らせるだけで、`a` でセルを書き始めない（続けて打った `x` はセルに入らず、
+/// 表のキーとして効く（セルを消す））
+#[gpui_kit::test]
+fn at_says_macros_cannot_be_played_and_does_not_edit_the_cell(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.csv", TABLE, table);
+    keys(cx, "@a");
+    assert_eq!(draft(&view, cx), None);
+    assert_eq!(mode(&view, cx), ModeKind::Normal);
+    assert_eq!(
+        message(&view, cx),
+        ("Macros cannot be played in the table".to_string(), true)
+    );
+    keys(cx, "x");
+    assert_eq!(draft(&view, cx), None);
+    assert_eq!(text(&view, cx).lines().next(), Some(",b,c"));
+}
+
+/// 次の 1 文字を待つキー（ここでは `r`）のあとの文字は捨てる: `ra` の `a` でセルを書き始めず、続けて打った `x` は
+/// 表のキーとして効く（セルを消す）
+#[gpui_kit::test]
+fn r_drops_the_next_key_and_does_not_edit_the_cell(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.csv", TABLE, table);
+    keys(cx, "ra");
+    assert_eq!(draft(&view, cx), None);
+    assert_eq!(mode(&view, cx), ModeKind::Normal);
+    assert_eq!(text(&view, cx), TABLE);
+    assert_eq!(cursor(&view, cx), (0, 0));
+    keys(cx, "x");
+    assert_eq!(draft(&view, cx), None);
+    assert_eq!(text(&view, cx).lines().next(), Some(",b,c"));
+}
+
 // MARK: 配置
 
 #[gpui_kit::test]

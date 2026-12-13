@@ -4,7 +4,9 @@
 //! 割り当てを替えれば表のキーも変わり、`gt` `gT` も同じ `g` の行から、`]b` `[b` も同じ `]` `[` の行から効く。
 //!
 //! 回数・オペレータ（`d` `y` `c`）・前置き（`g` `]` `[`）は [`Pending`] に貯める。読み替えられない
-//! 割り当て先（テキストオブジェクト・`f` などの 1 文字待ち・`z` `Z`・語の終わりへ戻るなど）は受け付けず、打ちかけを捨てる。
+//! 割り当て先（テキストオブジェクト・`z` `Z`・語の終わりへ戻るなど）は受け付けず、打ちかけを捨てる。テキストで次の 1 文字を
+//! 待つキー（`q` `@` `"` `m` `'` `` ` `` `f` `F` `t` `T` `r`）は、受けて次の 1 文字も捨てる（[`Skip`]。捨てた文字で
+//! セルを書き始めない）。
 //! 読み替えると今の表の動きと違ってしまう少しのキーは、表を引く前に見る（[`meaning`]）。
 //!
 //! キーガイド（[`Table::key_guide`]。`guide`）も同じ表から作り、読み替えられる行だけを出す。
@@ -27,7 +29,8 @@ use crate::key::{Key, KeyInput, MAX_COUNT, Modifier};
 use crate::pattern::Direction;
 use crate::sheet::{CellPos, Rect};
 use crate::vim::keymap::{
-    self, Binding, Bound, InsertAt, KeyCommand, Lead, Leader, PutSide, TabMove, VimKey, VisualKind,
+    self, Binding, Bound, CharCommand, CharFind, CharFindStop, InsertAt, KeyCommand, Lead, Leader,
+    MarkJump, PutSide, TabMove, VimKey, VisualKind,
 };
 use crate::vim::{CommandLineKind, UsePlace};
 
@@ -43,11 +46,61 @@ pub(super) struct Pending {
     skip: Option<Skip>,
 }
 
-/// 受け付けずに捨てるために待つ、次の 1 文字
+/// 受け付けずに捨てるために待つ、次の 1 文字（テキストの Vim で次の 1 文字を待つキーのあと。`qa` `@a` `ra` の `a` で
+/// セルを書き始めない）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Skip {
-    /// `q` のあとのマクロのレジスタ（表ではマクロを記録できない。`qa` の `a` でセルを書き始めない）
+    /// `q` のあとのマクロのレジスタ（表ではマクロを記録できない）
     MacroRegister,
+    /// 1 文字を待つキー（`@` `"` `m` `'` `` ` `` `f` `F` `t` `T` `r`）のあとの 1 文字。表にはマクロの再生・選べる
+    /// レジスタ・印・セルの中の文字を探す動きがない
+    CharOf(CharCommand),
+}
+
+impl Skip {
+    /// 待っている間にステータスバーに出すキー（既定の割り当ての字）
+    const fn key(self) -> char {
+        match self {
+            Self::MacroRegister => 'q',
+            Self::CharOf(command) => match command {
+                CharCommand::Replace => 'r',
+                CharCommand::Find(CharFind {
+                    direction: Direction::Forward,
+                    stop: CharFindStop::On,
+                }) => 'f',
+                CharCommand::Find(CharFind {
+                    direction: Direction::Backward,
+                    stop: CharFindStop::On,
+                }) => 'F',
+                CharCommand::Find(CharFind {
+                    direction: Direction::Forward,
+                    stop: CharFindStop::Before,
+                }) => 't',
+                CharCommand::Find(CharFind {
+                    direction: Direction::Backward,
+                    stop: CharFindStop::Before,
+                }) => 'T',
+                CharCommand::SetMark => 'm',
+                CharCommand::JumpMark(MarkJump::Line) => '\'',
+                CharCommand::JumpMark(MarkJump::Exact) => '`',
+                CharCommand::Record => 'q',
+                CharCommand::Play => '@',
+                CharCommand::Register => '"',
+            },
+        }
+    }
+
+    /// 捨てたときの知らせ。マクロ（`q` `@`）だけ知らせる（表にはキーを打ち直す再生がなく、記録・再生したつもりで
+    /// 続けないように）。ほかは知らせない（受け付けないほかのキーと同じ。効かないことがすぐ見える）
+    fn notice(self) -> Option<Notice> {
+        match self {
+            Self::MacroRegister | Self::CharOf(CharCommand::Record) => {
+                Some(Notice::NoMacroRecording)
+            }
+            Self::CharOf(CharCommand::Play) => Some(Notice::NoMacroPlaying),
+            Self::CharOf(_) => None,
+        }
+    }
 }
 
 /// 表でのキーの意味（テキストの割り当て先を読み替えたもの）
@@ -83,8 +136,8 @@ enum TableMeaning {
     Tab(TabMove),
     /// アプリのコマンドを呼ぶ（`<Leader>` のあとのキー）
     App(CommandId),
-    /// マクロを記録しない（`q`）: 次の 1 文字（レジスタ）を待って捨て、記録できないと知らせる
-    RefuseRecording,
+    /// 次の 1 文字を待って捨てる（`q` `@` などテキストで次の 1 文字を待つキー。[`Skip`]）
+    Skip(Skip),
 }
 
 /// オペレータを当てる範囲
@@ -146,13 +199,14 @@ fn translated(bound: Bound, place: keymap::Place) -> Option<TableMeaning> {
         (Bound::App(command), Normal | Visual) => Some(TableMeaning::App(command)),
         (Bound::Command(command), Normal) => normal_command(command),
         (Bound::Command(command), Visual) => visual_command(command),
-        // オペレータのあとは、範囲を決めるキー（と `g` `]` `[`）だけ。ほかの前置き・1 文字待ち・テキストオブジェクトは
-        // 使わない
+        // 1 文字待ちは、どこでも次の 1 文字を待って捨てる（オペレータのあとの `f` `'` は、オペレータも捨てる）
+        (Bound::Char(command), _) => Some(TableMeaning::Skip(Skip::CharOf(command))),
+        // オペレータのあとは、範囲を決めるキー（と `g` `]` `[`）だけ。ほかの前置き・テキストオブジェクトは使わない
         (
             Bound::Operator(_) | Bound::Command(_) | Bound::App(_) | Bound::Lead(Lead::Leader),
             AfterOperator(_),
         )
-        | (Bound::Lead(Lead::Z | Lead::Scroll) | Bound::Char(_) | Bound::TextObject(_), _) => None,
+        | (Bound::Lead(Lead::Z | Lead::Scroll) | Bound::TextObject(_), _) => None,
     }
 }
 
@@ -260,7 +314,7 @@ const fn either_command(command: KeyCommand) -> Option<TableMeaning> {
         }),
         KeyCommand::Tab(tab) => TableMeaning::Tab(tab),
         // 表にはキーを打ち直す再生（`.`・マクロ）がない
-        KeyCommand::ToggleRecording => TableMeaning::RefuseRecording,
+        KeyCommand::ToggleRecording => TableMeaning::Skip(Skip::MacroRegister),
         _ => return None,
     })
 }
@@ -327,7 +381,7 @@ impl Table {
         }
         keys.extend(self.pending.count.map(|count| count.to_string()));
         keys.extend(self.pending.lead.map(Lead::key));
-        keys.extend(self.pending.skip.map(|Skip::MacroRegister| "q"));
+        keys.extend(self.pending.skip.map(Skip::key));
         keys
     }
 
@@ -398,11 +452,13 @@ impl Step<'_, '_> {
 
     fn vim_char(&mut self, ch: char) {
         let pending = self.table.pending;
-        // `q` のあとのレジスタ: 捨てて、記録できないと知らせる（Shell は打つたびに知らせを消すので、知らせるのは
+        // 1 文字待ちのあとの 1 文字: 捨てて、キーによっては知らせる（Shell は打つたびに知らせを消すので、知らせるのは
         // 待っていた 1 文字を受けたとき）
-        if let Some(Skip::MacroRegister) = pending.skip {
+        if let Some(skip) = pending.skip {
             self.table.pending = Pending::default();
-            self.notify(Notice::NoMacroRecording);
+            if let Some(notice) = skip.notice() {
+                self.notify(notice);
+            }
             return;
         }
         match (ch.to_digit(10), pending.lead) {
@@ -433,7 +489,8 @@ impl Step<'_, '_> {
     }
 
     /// 表で引いて受け付けた行（前置き `lead`・キー `chord`・引いた場所 `place`）を使った（[`Table::used`]）。
-    /// `<Leader>` とそのあとのキーは表の行でないので数えない（呼んだアプリのコマンドで数える）
+    /// `<Leader>` とそのあとのキーは表の行でないので数えない（呼んだアプリのコマンドで数える）。次の 1 文字を捨てる
+    /// だけのキー（[`Skip`]）も、効かないので数えない
     fn note_key(
         &mut self,
         key: TableMeaning,
@@ -441,7 +498,10 @@ impl Step<'_, '_> {
         chord: VimKey,
         place: keymap::Place,
     ) {
-        if matches!(key, TableMeaning::Lead(Lead::Leader) | TableMeaning::App(_)) {
+        if matches!(
+            key,
+            TableMeaning::Lead(Lead::Leader) | TableMeaning::App(_) | TableMeaning::Skip(_)
+        ) {
             return;
         }
         self.note_use(TableUse::Key {
@@ -511,7 +571,7 @@ impl Step<'_, '_> {
             }
             // テキストと同じく、Visual の選択はそのまま
             TableMeaning::App(command) => self.out.push(TableEffect::RunApp(command)),
-            TableMeaning::RefuseRecording => self.table.pending.skip = Some(Skip::MacroRegister),
+            TableMeaning::Skip(skip) => self.table.pending.skip = Some(skip),
         }
     }
 

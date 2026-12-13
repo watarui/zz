@@ -286,6 +286,8 @@ pub enum Notice {
     FrozenColumnsTooWide,
     /// マクロを記録しようとした（`q`）。表にはキーを打ち直す再生（`.`・マクロ）がない
     NoMacroRecording,
+    /// マクロを再生しようとした（`@`）。表にはキーを打ち直す再生がない
+    NoMacroPlaying,
 }
 
 impl Notice {
@@ -299,6 +301,7 @@ impl Notice {
                 | Self::NoSuchCell { .. }
                 | Self::FrozenColumnsTooWide
                 | Self::NoMacroRecording
+                | Self::NoMacroPlaying
         )
     }
 
@@ -324,6 +327,7 @@ impl Notice {
                 Message::new("Cannot freeze: the columns up to here are wider than the table")
             }
             Self::NoMacroRecording => Message::new("Macros cannot be recorded in the table"),
+            Self::NoMacroPlaying => Message::new("Macros cannot be played in the table"),
         }
     }
 }
