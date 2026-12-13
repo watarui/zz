@@ -114,11 +114,25 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         self.finish_visual_command_line(&line, true);
     }
 
+    /// コマンドラインを閉じる（Esc・空の入力欄での Backspace）。開いた所へ戻る。Visual モードから開いた `/` `?` は
+    /// Visual モードに戻る。Visual モードから開いた `:` は、確定したときと同じく Normal モードになり、カーソルは
+    /// 選択の始まり（Neovim と同じ。Neovim は Visual モードの `:` をオペレータとして扱うので、`:` を打った時点で
+    /// Visual モードを抜けている）
     pub(super) fn cancel_command_line(&mut self) {
-        if let Some(line) = self.close_command_line() {
-            self.restore_cursor(line.origin);
-            self.finish_visual_command_line(&line, false);
+        let Some(line) = self.close_command_line() else {
+            return;
+        };
+        match (line.prompt, line.visual) {
+            (CommandLineKind::Ex, Some(visual)) => {
+                let start = self.visual_change_from(visual);
+                self.vim.mode = Mode::Normal;
+                self.restore_cursor(start);
+            }
+            _ => {
+                self.restore_cursor(line.origin);
+            }
         }
+        self.finish_visual_command_line(&line, false);
     }
 
     /// コマンドラインを閉じて、開く前のモードに戻す

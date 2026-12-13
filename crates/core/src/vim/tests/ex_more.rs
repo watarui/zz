@@ -520,6 +520,47 @@ fn colon_from_visual_mode_puts_the_selection_range_in_the_command_line() {
     assert_eq!(vim.vim.memory.last_ex, None);
 }
 
+/// Visual モードから開いた `:` を Esc（空の入力欄での Backspace も）で閉じたら、Normal モードに戻り、カーソルは
+/// 選択の始まり（`:` を確定したときと同じ所。行単位なら起点の行の行頭とカーソルの前の方、矩形なら左上の角）。
+/// `gv` で同じ選択に戻れる（Neovim 0.13 と同じ。Neovim は Visual モードの `:` をオペレータとして扱う）
+#[test]
+fn closing_colon_from_visual_mode_leaves_it_at_the_selection_start() {
+    let closed = |keys: &str| {
+        let mut vim = Harness::new("a|bc\ndef\nghi\njkl");
+        vim.keys(keys);
+        (vim.mode(), vim.marked())
+    };
+    let normal = |marked: &str| (ModeKind::Normal, marked.to_string());
+    assert_eq!(closed("Vj:<Esc>"), normal("|abc\ndef\nghi\njkl"));
+    assert_eq!(closed("jVk:<Esc>"), normal("a|bc\ndef\nghi\njkl"));
+    assert_eq!(closed("jjVk:<Esc>"), normal("abc\nd|ef\nghi\njkl"));
+    assert_eq!(closed("lvj:<Esc>"), normal("ab|c\ndef\nghi\njkl"));
+    assert_eq!(closed("jlvkh:<Esc>"), normal("a|bc\ndef\nghi\njkl"));
+    assert_eq!(closed("jl<C-v>kh:<Esc>"), normal("a|bc\ndef\nghi\njkl"));
+    assert_eq!(closed("l<C-v>jh:<Esc>"), normal("a|bc\ndef\nghi\njkl"));
+    assert_eq!(
+        closed("Vj:<BS><BS><BS><BS><BS><BS>"),
+        normal("|abc\ndef\nghi\njkl")
+    );
+    assert_eq!(
+        closed("Vj:s<BS><BS><BS><BS><BS><BS><BS>"),
+        normal("|abc\ndef\nghi\njkl")
+    );
+    let mut vim = Harness::new("a|bc\ndef\nghi\njkl");
+    vim.keys("Vj:<Esc>gvd");
+    assert_eq!(vim.marked(), "g|hi\njkl");
+}
+
+/// Visual モードから開いた `/` `?` を閉じたときは、Visual モードに戻る（Neovim と同じ）
+#[test]
+fn closing_a_search_from_visual_mode_returns_to_it() {
+    let mut vim = Harness::new("a|bc\ndef\nghi\njkl");
+    vim.keys("Vj/<Esc>");
+    assert_eq!(vim.mode(), ModeKind::VisualLine);
+    vim.keys("d");
+    assert_eq!(vim.marked(), "g|hi\njkl");
+}
+
 /// Visual モードから `:` で打った `!コマンド` は、選んだ行をコマンドに通して置き換える（`:'<,'>!sort -r`。
 /// Neovim 0.13 と同じ）。`'<,'>` を消して打てば、範囲のない `:!` としてコマンドを動かすだけ
 #[test]

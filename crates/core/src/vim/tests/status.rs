@@ -89,7 +89,8 @@ fn unused_control_keys_are_left_to_app_shortcuts() {
 }
 
 /// 今の行の印は、Visual の選択が画面に残っている間は出さない: Visual の 3 つのモード（キーを待っている途中も）と、
-/// Visual から開いたコマンドライン（閉じると Visual に戻る）。Normal・Insert・Normal から開いたコマンドラインでは出す
+/// Visual から開いたコマンドライン。Normal・Insert・Normal から開いたコマンドラインでは出す（Visual から開いた `:` を
+/// 閉じると Normal、`/` `?` を閉じると Visual に戻る）
 #[test]
 fn the_current_line_is_unmarked_while_the_visual_selection_shows() {
     let marks = |keys: &str| {
@@ -100,10 +101,11 @@ fn the_current_line_is_unmarked_while_the_visual_selection_shows() {
     for keys in ["v", "Vj", "<C-v>j", "vi", "v\"", "vjr"] {
         assert!(!marks(keys).1, "{keys}");
     }
-    for keys in ["Vj:", "vj/", "<C-v>j?", "Vj:s", "Vj:<Esc>"] {
+    for keys in ["Vj:", "vj/", "<C-v>j?", "Vj:s", "vj/<Esc>"] {
         assert!(!marks(keys).1, "{keys}");
     }
-    assert_eq!(marks("Vj:<Esc><Esc>"), (ModeKind::Normal, true));
+    assert_eq!(marks("Vj:<Esc>"), (ModeKind::Normal, true));
+    assert_eq!(marks("vj/<Esc><Esc>"), (ModeKind::Normal, true));
     assert_eq!(marks("Vj:<CR>"), (ModeKind::Normal, true));
     assert_eq!(marks(":"), (ModeKind::CommandLine, true));
     assert_eq!(marks("/"), (ModeKind::CommandLine, true));

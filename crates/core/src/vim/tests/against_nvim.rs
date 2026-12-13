@@ -4666,6 +4666,32 @@ fn colon_register_after_visual_mode_is_compared() {
     );
 }
 
+/// Visual モードから開いた `:` を Esc（空の入力欄での Backspace も）で閉じたあとのモードとカーソル（Normal モードで
+/// 選択の始まり）と、そのあとの `gv`・`j`。Visual モードから開いた `/` を閉じたときは、Visual モードに戻る
+#[test]
+fn closing_colon_from_visual_mode_is_compared() {
+    let letters = "a|bcd\nefgh\nijkl\nmnop";
+    assert_compared(
+        "visual-colon-close",
+        &[
+            (letters, "Vj:<Esc>x"),
+            (letters, "jVk:<Esc>x"),
+            (letters, "jjVk:<Esc>x"),
+            (letters, "lvj:<Esc>x"),
+            (letters, "jlvkh:<Esc>x"),
+            (letters, "jl<C-v>kh:<Esc>x"),
+            (letters, "l<C-v>jh:<Esc>x"),
+            (letters, "v$j:<Esc>x"),
+            (letters, "Vj:<BS><BS><BS><BS><BS><BS>x"),
+            (letters, "Vj:s<BS><BS><BS><BS><BS><BS><BS>x"),
+            (letters, "Vj:<Esc>gvd"),
+            (letters, "lllvjh:<Esc>jx"),
+            (letters, "Vj/<Esc>d"),
+            (letters, "vj?<Esc>d"),
+        ],
+    );
+}
+
 /// 範囲を受けない Ex コマンドに範囲（Visual モードから開いた `:` の `'<,'>` も）を付けると、E481 で断って何もしない。
 /// 最後の行を越える範囲でも E481。名前のない `:w` に一部の行の範囲を付けると E140 で、書かない。どれも Normal
 /// モードに戻り、カーソルは選択の始まり。`:w!` は Neovim が範囲の行だけを書く（zz は E140）ので比べない
