@@ -677,6 +677,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Cursors are placed, so gQ does nothing (Ctrl-L removes them)",
         "カーソルを置いてあるので、gQ は何もしません（Ctrl-L で消せます）",
     ),
+    (
+        "Cursors that meet always become one, and it does not make the change again if one of them moved with the main cursor (the same `0QwQdd` deletes one line). `r` leaves the cursor just after it (`ZZcd`). The change is made from the top cursor down (`2lQ0Qj2lde` leaves `q\"`), and a cursor left past the end of its line goes onto its last character",
+        "寄ったカーソルはいつも 1 つにまとめ、その中に主のカーソルと一緒に動いたものがあれば、もう一度は変更しない（同じ `0QwQdd` は 1 行消す）。`r` は、すぐ後ろのカーソルを動かさない（`ZZcd`）。変更は上のカーソルから順に行い（`2lQ0Qj2lde` は `q\"` を残す）、行末より後ろに残ったカーソルは、行の最後の文字へ寄せる",
+    ),
     ("Cut", "カット"),
     (
         "Cut cells from the cursor rightward (they are emptied)",
@@ -699,6 +703,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "行の終わりまで切り取る（セルは空になる）",
     ),
     ("Cycle Tab Bar Style", "タブバーのスタイルを切り替え"),
+    (
+        "Decided when the cursors were made, with no recorded reason",
+        "置いたカーソルを作ったときに決まったもので、理由の記録はない",
+    ),
     ("Decision", "決めたこと"),
     ("Delete", "消す"),
     (
@@ -1405,6 +1413,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "オペレータを矩形に当てる",
     ),
     ("Make uppercase", "大文字にする"),
+    (
+        "Makes the change at the other cursors all the same (the same keys make `Bc`). A cursor placed where the main cursor is moves with it",
+        "それでも、ほかのカーソルで変更を行う（同じキーで `Bc` になる）。主のカーソルの所に置いたカーソルは、主のカーソルと一緒に動く",
+    ),
     (
         "Many matches in a large file must not freeze the screen",
         "大きなファイルの大量の一致で画面を止めない",
@@ -2579,6 +2591,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "次の `j` `k` は、カーソルが動いた先の列から続ける（同じキーで 5 文字目、字下げしたあとのカーソルの列へ）",
     ),
     (
+        "The order of placing is not shown on the screen, so a result that depends on it cannot be foreseen. Cursors are always on a character, like the main cursor, and cursors that meet always become one",
+        "置いた順は画面に見えないので、それで変わる結果は予想できない。置いたカーソルも主のカーソルと同じくいつも字の上にあり、寄ったカーソルはいつも 1 つにまとめる",
+    ),
+    (
         "The point of `gj` and `gk` is to move by the rows you see",
         "`gj` `gk` は、見えている行で動くためのキー",
     ),
@@ -2876,6 +2892,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "すべての行を消すとテキストに行がなくなり、そこでの `dd` `cc` `S` はレジスタを変えない（1 行の `ab` で `ddS<C-r>1` は `ab` を戻す）。そこでの Visual の `p` `P` は、終わりに残る空の行を消す: 行単位の選択に何も貼らないか空の行を 1 つだけ貼ると空の行が 1 つ残り、保存すると改行を 1 つ書く（`ab` で `ddV\"_P`）。文字単位の選択に行を貼ると、貼った行の後ろに空の行が残らない（`ab` で `ddvp` は、空の行と `ab`）。テキストが空の行 1 つだけなら、そこでの `dd` は空の行をレジスタに入れてその行を残し（保存すると改行を 1 つ書く。`a` で `xddp` は空の行 1 つ）、Visual の `p` で行を貼ると、貼った行の後ろに空の行が残る（`ab` で `yyDVp` は、`ab` と空の行）。行のないテキストに `p` で行を貼ると、貼った行の上に空の行が残り、貼った行をまた消すとその空の行が残る（保存すると改行を 1 つ書く。`ab` で `ddpdd`）",
     ),
     (
+        "When the change at one cursor reaches another cursor, cursors that meet keep the one before, so the change is made again where a cursor before the main cursor met it (on the lines `  foo bar` and a space, from a of bar: `0QwQdd` deletes both lines). `r` also moves the cursor just after it (on `abcd`: `lQ0QrZ` gives `Zbcd`). The change is made at the cursors in the order they were placed (on the lines `'s'` and `\"q r\"`: `2lQ0Qj2lde` leaves `\"`), and a cursor left past the end of its line by another cursor's change stays there",
+        "あるカーソルの変更がほかのカーソルに届くと、寄ったカーソルは前にあったほうを残すので、主のカーソルより前にあったカーソルが寄った所では、もう一度変更を行う（`  foo bar` と空白 1 つの 2 行で、bar の a から `0QwQdd` は 2 行とも消す）。`r` も、すぐ後ろのカーソルを寄せる（`abcd` で `lQ0QrZ` は `Zbcd`）。変更は置いた順にカーソルで行い（`'s'` と `\"q r\"` の 2 行で `2lQ0Qj2lde` は `\"` を残す）、ほかのカーソルの変更で行末より後ろに残ったカーソルは、そこに残る",
+    ),
+    (
         "When the file was changed elsewhere (by another app) after it was read, `:w` and `:wa` warn that it has changed and ask whether to write anyway (y/n). `:wq` always writes, so it asks even when there are no changes to save",
         "読んだあとにほかで（ほかのアプリが）書き換えたファイルに `:w` `:wa` を打つと、書き換えられたと知らせ、それでも書くかを聞く（y/n）。`:wq` はいつも書くので、保存する変更がなくても聞く",
     ),
@@ -2932,6 +2952,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     (
         "With cursors placed (Neovim 0.13), what you type in Insert mode shows at every cursor as you type, each cursor has its own registers, Visual `Q` also makes motions move every cursor, and a macro played with `@` runs at every cursor",
         "カーソルを置くと（Neovim 0.13）、Insert モードで打つそばから各カーソルに出て、レジスタはカーソルごとで、Visual の `Q` はモーションも各カーソルを動かすようにし、`@` で再生したマクロも各カーソルで動く",
+    ),
+    (
+        "With cursors placed, a change that changes nothing at the main cursor (`~` on `!`) is not made at the other cursors (on `!` of the lines `!a` and `bc`: `jQk~` leaves `bc`)",
+        "カーソルを置いているとき、主のカーソルで何も変えなかった変更（`!` の上の `~`）は、ほかのカーソルでは行わない（`!a` と `bc` の 2 行の `!` で `jQk~` は `bc` のまま）",
     ),
     (
         "With the cursor at the line start, a case operator (`gu` `gU` `g~` `g?`) with a motion that goes nowhere (`gu0`, `g~h`, `gU^`, or `g~{` at the start of the text), with a range made empty by `v` (`g~v~`), or with `gc` on a line that is not a comment (`gUgc`) changes the character under the cursor on line 1 and the whole line on later lines",

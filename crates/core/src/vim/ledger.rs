@@ -287,6 +287,14 @@ pub enum Skip {
     /// オペレータのあとの検索が失敗すると（`c/語<CR>`）、Insert モードで打つつもりのキーが Normal モードに届いて
     /// この形になる
     ControlAfterPrefix,
+    /// 置いたカーソルがあるときに、主のカーソルではテキストを変えなかった変更（記号の上の `~`、大文字だけの語の
+    /// `gUiw`、空にした行の `D`）。Neovim はほかのカーソルで繰り返さず、zz は繰り返す。主のカーソルの所に置いた
+    /// カーソルも、zz は主のカーソルと一緒に動かす
+    MainCursorChangedNothing,
+    /// 置いたカーソルがあるときの変更で、あるカーソルの変更がほかのカーソルに届く（ほかのカーソルの字・行・すぐ
+    /// 後ろの字を消す・変える。2 つのカーソルの変更が重なる）。同じ所に寄ったカーソルのどれを残すか、繰り返す順、
+    /// 行末より後ろに残ったカーソルの扱いが、Neovim と zz で違う
+    CursorsReachEachOther,
 }
 
 impl Skip {
@@ -322,6 +330,8 @@ impl Skip {
         Self::EmptyUndoStep,
         Self::EmptyLastLineRewound,
         Self::ControlAfterPrefix,
+        Self::MainCursorChangedNothing,
+        Self::CursorsReachEachOther,
     ];
 }
 
@@ -987,6 +997,38 @@ pub const NOTES: &[Note] = &[
         skipped(Skip::ControlAfterPrefix),
         crate::text!("Only typed by mistake. Matching it gains nothing"),
     ),
+    differs(
+        &["jQk~"],
+        crate::text!(
+            "With cursors placed, a change that changes nothing at the main cursor (`~` on `!`) is not made at the other cursors (on `!` of the lines `!a` and `bc`: `jQk~` leaves `bc`)"
+        ),
+        crate::text!(
+            "Makes the change at the other cursors all the same (the same keys make `Bc`). A cursor placed where the main cursor is moves with it"
+        ),
+        skipped(Skip::MainCursorChangedNothing),
+        crate::text!("Decided when the cursors were made, with no recorded reason"),
+    )
+    .on(&[
+        Row::key_in('Q', Places::NORMAL),
+        Row::key_in('Q', Places::VISUAL),
+    ]),
+    differs(
+        &["0QwQdd", "lQ0QrZ", "2lQ0Qj2lde"],
+        crate::text!(
+            "When the change at one cursor reaches another cursor, cursors that meet keep the one before, so the change is made again where a cursor before the main cursor met it (on the lines `  foo bar` and a space, from a of bar: `0QwQdd` deletes both lines). `r` also moves the cursor just after it (on `abcd`: `lQ0QrZ` gives `Zbcd`). The change is made at the cursors in the order they were placed (on the lines `'s'` and `\"q r\"`: `2lQ0Qj2lde` leaves `\"`), and a cursor left past the end of its line by another cursor's change stays there"
+        ),
+        crate::text!(
+            "Cursors that meet always become one, and it does not make the change again if one of them moved with the main cursor (the same `0QwQdd` deletes one line). `r` leaves the cursor just after it (`ZZcd`). The change is made from the top cursor down (`2lQ0Qj2lde` leaves `q\"`), and a cursor left past the end of its line goes onto its last character"
+        ),
+        skipped(Skip::CursorsReachEachOther),
+        crate::text!(
+            "The order of placing is not shown on the screen, so a result that depends on it cannot be foreseen. Cursors are always on a character, like the main cursor, and cursors that meet always become one"
+        ),
+    )
+    .on(&[
+        Row::key_in('Q', Places::NORMAL),
+        Row::key_in('Q', Places::VISUAL),
+    ]),
     // Neovim と違う。差分テストはそのキーを作らない
     differs(
         &["q", "@a"],
