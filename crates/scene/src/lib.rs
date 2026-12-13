@@ -83,6 +83,8 @@ fn scene_names(dir: &Path) -> Result<Vec<String>, String> {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
+
     use super::*;
 
     fn scenes_dir() -> std::path::PathBuf {
@@ -193,6 +195,38 @@ mod tests {
                 .unwrap();
             assert_eq!(stale, Vec::<String>::new(), "{}", path.display());
         }
+    }
+
+    /// Linux だけにある要素の表（`element_tree::LINUX_ONLY_ELEMENTS`）の頭は、どれも要素のツリーの基準の、見えている
+    /// 要素に当たる（製品で ID を変えたのに表を直し忘れると、macOS の違いがその要素の行で埋まる。それを macOS で
+    /// 実行する前に見つける）
+    #[test]
+    fn every_linux_only_element_is_in_a_baseline() {
+        let dir = scenes_dir().join(element_tree::BASELINE_DIR);
+        let mut found = BTreeSet::new();
+        for file in fs::read_dir(&dir).unwrap() {
+            let path = file.unwrap().path();
+            if path.is_dir() {
+                continue;
+            }
+            let text = fs::read_to_string(&path).unwrap();
+            found.extend(
+                text.lines()
+                    .filter_map(element_tree::structure_line)
+                    .filter_map(|line| element_tree::linux_only_head(&line)),
+            );
+        }
+        let missing: Vec<&str> = element_tree::LINUX_ONLY_ELEMENTS
+            .iter()
+            .copied()
+            .filter(|head| !found.contains(head))
+            .collect();
+        assert_eq!(
+            missing,
+            Vec::<&str>::new(),
+            "no visible element in {} (fix the table)",
+            dir.display()
+        );
     }
 
     #[test]

@@ -312,7 +312,8 @@ impl Workspace {
         }
     }
 
-    /// タブの並びの左の ≡ ボタン（Linux だけ）。押すと、アプリのメニューを出す
+    /// タブの並びの左の ≡ ボタン（Linux だけ）。押すと、アプリのメニューを出す。
+    /// シナリオの macOS の比べで、このボタンを基準から除く表: `zz_scene::element_tree::LINUX_ONLY_ELEMENTS`
     fn render_app_menu_button(cx: &mut Context<Self>) -> impl IntoElement + use<> {
         div().flex_none().pl_1().child(
             Button::new("app-menu")

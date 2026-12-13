@@ -11,7 +11,8 @@
 //!   （[`Places::FontsDiffer`]）
 //! - macOS は、基準の構造に macOS の違い（[`MAC_DIR`] のファイル。macOS の構造が基準の構造と違う所だけ）を当てた
 //!   ものと、構造だけを比べる（[`Side::Mac`]）。macOS の違いは macOS の `--accept` が書き（[`mac_deviations`]）、
-//!   Linux の `--accept` が新しい基準に合わなくなった行を消す（[`drop_stale_deviations`]）
+//!   Linux の `--accept` が新しい基準に合わなくなった行を消す（[`drop_stale_deviations`]）。Linux だけにある要素
+//!   （[`LINUX_ONLY_ELEMENTS`]）は、macOS では基準の構造から除いてから使うので、macOS の違いに出ない
 //! - 画像ごとの区切りの行に、ウインドウの大きさを書く（`== 10-typed 1280x800`）
 //! - 画像のピクセルは比べない（画像は人と作業エージェントが目で見るために撮る）
 //! - 長い値（本文の入力欄の値は本文そのもの）は、長さとハッシュだけを書く（[`LONGEST_SHOWN_VALUE`]）
@@ -41,6 +42,18 @@ pub const DEVIATION_MISSING: &str = "- ";
 
 /// macOS の違いのファイルの、macOS にだけある構造の行の頭
 pub const DEVIATION_EXTRA: &str = "+ ";
+
+/// Linux だけにある要素（macOS にはない要素）の ID の並びの頭。macOS で比べるとき（[`compare`] の [`Side::Mac`]）と、
+/// macOS の違いを書くとき・消すとき（[`mac_deviations`]・[`drop_stale_deviations`]）は、基準の構造から、この要素と
+/// その下の要素の行を除いてから使う。Linux の基準のほとんどの画像にある要素を macOS の違いに書くと、macOS の違いが
+/// その行で埋まり、Linux でその行が変わるたびに macOS のシナリオがまとめて落ちるため
+///
+/// - 見分け方は、シナリオの `allow_overflow` と同じ（`.` でつないだ ID が、構造の行の ID の並びのどこかに続けて
+///   出てくれば当たる。上流が頭に付ける `window-backdrop.root` は書かない）
+/// - macOS の今の構造からは除かない（macOS にこの要素が出れば、基準にない行として落ちる）
+/// - 製品の「Linux だけ」の所と手で合わせる。`title-bar.bar.app-menu` は、タブの並びの左の ≡ ボタン
+///   （`src/workspace/tab_bar.rs` の `render_app_menu_button`）
+pub const LINUX_ONLY_ELEMENTS: &[&str] = &["title-bar.bar.app-menu"];
 
 /// 基準のファイルの拡張子（`<シナリオ>.tree`）
 pub const BASELINE_EXTENSION: &str = "tree";
@@ -444,10 +457,6 @@ pub fn layout_problems(
     elements: &[Element],
     allow_overflow: &[String],
 ) -> Vec<LayoutProblem> {
-    let allowed: Vec<Vec<&str>> = allow_overflow
-        .iter()
-        .map(|head| head.split('.').collect())
-        .collect();
     let mut problems = Vec::new();
     for element in elements.iter().filter(|element| element.visible) {
         let parts = element.part_texts();
@@ -459,12 +468,9 @@ pub fn layout_problems(
             };
             name.ends_with(SCROLLED_SUFFIX) || name.starts_with(TABLE_HEAD_PREFIX)
         });
-        let excused = allowed.iter().any(|head| {
-            !head.is_empty()
-                && parts
-                    .windows(head.len())
-                    .any(|run| run.iter().zip(head).all(|(part, id)| part.as_str() == *id))
-        });
+        let excused = allow_overflow
+            .iter()
+            .any(|head| is_within(&as_strs(&parts), head));
         if scrolled || excused || width <= 0.0 || height <= 0.0 {
             continue;
         }
@@ -513,6 +519,24 @@ pub fn layout_problems(
         }
     }
     problems
+}
+
+/// ID の並び `parts` の要素が、`head`（`.` でつないだ ID の並びの頭）の要素か、その下の要素か。`head` の ID が
+/// `parts` のどこかに続けて出てくれば当たる（シナリオの `allow_overflow` と [`LINUX_ONLY_ELEMENTS`] の見分け方）
+fn is_within(parts: &[&str], head: &str) -> bool {
+    let head: Vec<&str> = head.split('.').collect();
+    parts.windows(head.len()).any(|run| run == head.as_slice())
+}
+
+/// 構造の行 `line` の要素が、Linux だけにある要素（[`LINUX_ONLY_ELEMENTS`]）か、その下の要素なら、表のその頭
+#[must_use]
+pub fn linux_only_head(line: &str) -> Option<&'static str> {
+    let path = line.split_once(' ').map_or(line, |(path, _)| path);
+    let parts: Vec<&str> = path.split('.').collect();
+    LINUX_ONLY_ELEMENTS
+        .iter()
+        .copied()
+        .find(|head| is_within(&parts, head))
 }
 
 /// 入力の記録のフォルダの時刻（[`TIME_SHAPE`] の形）を、[`MASKED_TIME`] に置き換える
@@ -754,16 +778,17 @@ pub struct Moved {
 pub enum Side<'a> {
     /// Linux。基準とフォントが同じなら場所と大きさまで、違えば構造だけを比べる
     Linux,
-    /// macOS。構造だけを、基準の構造に macOS の違い（[`MAC_DIR`] のファイルの中身。なければ `None`）を当てたものと
-    /// 比べる
+    /// macOS。構造だけを、基準の構造から Linux だけにある要素（[`LINUX_ONLY_ELEMENTS`]）を除き、macOS の違い
+    /// （[`MAC_DIR`] のファイルの中身。なければ `None`）を当てたものと比べる
     Mac(Option<&'a str>),
 }
 
 /// 基準のファイルの中身と、今のファイルの中身を、OS `side` の要素のツリーとして比べる。画像は名前で対にし、要素の
 /// 行は並びによらず比べる（並びは場所で決まるので、場所が同じなら行も同じ）。Linux で基準とフォントが同じなら、
 /// 場所と大きさまで比べ、場所と大きさを除けば同じ行は [`Moved`] にまとめる。それ以外は、構造の行
-/// （[`structure_line`]）だけを比べる。macOS では、基準の構造に macOS の違いを当ててから比べ、当てられなかった
-/// 違いの行は [`Comparison::stale`] に入れる（合否は、当てられた行だけで比べた結果で決める）
+/// （[`structure_line`]）だけを比べる。macOS では、基準の構造から Linux だけにある要素（[`LINUX_ONLY_ELEMENTS`]）
+/// を除き、macOS の違いを当ててから比べ、当てられなかった違いの行は [`Comparison::stale`] に入れる（合否は、当て
+/// られた行だけで比べた結果で決める）
 ///
 /// # Errors
 ///
@@ -804,7 +829,11 @@ pub fn compare(baseline: &str, now: &str, side: Side<'_>) -> Result<Comparison, 
             pair_moved(missing, extra)
         } else {
             let deviation = deviations.iter().find(|shot| shot.name == expected.name);
-            let (structure, left) = deviated(&structure_of(&expected.elements), deviation);
+            let structure = match side {
+                Side::Mac(_) => mac_structure_of(&expected.elements),
+                Side::Linux => structure_of(&expected.elements),
+            };
+            let (structure, left) = deviated(&structure, deviation);
             stale.extend(left);
             let found = structure_of(&found.elements);
             let (missing, extra) = line_differences(&as_strs(&structure), &as_strs(&found));
@@ -836,6 +865,15 @@ fn structure_of(lines: &[&str]) -> Vec<String> {
     lines
         .iter()
         .filter_map(|line| structure_line(line))
+        .collect()
+}
+
+/// 基準の要素の行の並びの、macOS で使う構造の行（[`structure_of`] から、Linux だけにある要素とその下の要素の行を
+/// 除いたもの。[`LINUX_ONLY_ELEMENTS`]）
+fn mac_structure_of(lines: &[&str]) -> Vec<String> {
+    structure_of(lines)
+        .into_iter()
+        .filter(|line| linux_only_head(line).is_none())
         .collect()
 }
 
@@ -960,8 +998,9 @@ fn stale_shots(baseline: &Tree<'_>, deviations: &[ShotDeviation<'_>]) -> Vec<Str
         .collect()
 }
 
-/// macOS の今の要素のツリー `now` の構造が、基準 `baseline` の構造と違う所を、macOS の違いのファイルの中身にする
-/// （macOS の `--accept`）:（中身。違いがなければ `None`: ファイルを置かない、違いの行の数）
+/// macOS の今の要素のツリー `now` の構造が、基準 `baseline` の構造（Linux だけにある要素を除いたもの。
+/// [`LINUX_ONLY_ELEMENTS`]）と違う所を、macOS の違いのファイルの中身にする（macOS の `--accept`）:（中身。違いが
+/// なければ `None`: ファイルを置かない、違いの行の数）
 ///
 /// # Errors
 ///
@@ -995,7 +1034,7 @@ pub fn mac_deviations(baseline: &str, now: &str) -> Result<(Option<String>, usiz
         .iter()
         .zip(&now.shots)
         .map(|(expected, found)| {
-            let structure = structure_of(&expected.elements);
+            let structure = mac_structure_of(&expected.elements);
             let (missing, extra) = line_differences(
                 &as_strs(&structure),
                 &as_strs(&structure_of(&found.elements)),
@@ -1029,8 +1068,9 @@ pub fn mac_deviations(baseline: &str, now: &str) -> Result<(Option<String>, usiz
     Ok((write_deviations(&shots), count))
 }
 
-/// 新しい基準 `baseline` に当てられなくなった macOS の違いの行を `deviations` から除く（Linux の `--accept`）:
-/// （除いたあとのファイルの中身。行が残らなければ `None`、除いた行）
+/// 新しい基準 `baseline` の構造（Linux だけにある要素を除いたもの。[`LINUX_ONLY_ELEMENTS`]）に当てられなくなった
+/// macOS の違いの行を `deviations` から除く（Linux の `--accept`）:（除いたあとのファイルの中身。行が残らなければ
+/// `None`、除いた行）
 ///
 /// # Errors
 ///
@@ -1048,7 +1088,7 @@ pub fn drop_stale_deviations(
         let Some(deviation) = shots.iter().find(|shot| shot.name == expected.name) else {
             continue;
         };
-        let structure = structure_of(&expected.elements);
+        let structure = mac_structure_of(&expected.elements);
         let (_, left) = deviated(&structure, Some(deviation));
         let applies =
             |sign: &str, line: &str| !left.contains(&format!("{} {sign}{line}", deviation.name));
@@ -2008,6 +2048,141 @@ mod tests {
         let twice = tree_text("M", &[("01-a 100x50", "a @0,9 1x1\na @0,0 1x1\n")]);
         let error = mac_deviations(&baseline, &twice).unwrap_err();
         assert!(error.contains("01-a + a"), "{error}");
+    }
+
+    /// Linux だけにある要素（`title-bar.bar.app-menu`）と、その下の要素の基準の行
+    const LINUX_ONLY_LINES: &str = "window-backdrop.root.title-bar.bar.app-menu @4,4 24x24 role=Button description=\"Menu\" focused=false\n\
+         window-backdrop.root.title-bar.bar.app-menu.icon @8,8 16x16\n";
+
+    /// macOS で比べるときは、基準の構造から Linux だけにある要素とその下の要素の行を除く。Linux では除かない
+    #[test]
+    fn linux_only_elements_and_their_children_are_left_out_on_macos() {
+        let baseline = tree_text(
+            "A",
+            &[("01-a 100x50", &format!("{LINUX_ONLY_LINES}a @0,9 1x1\n"))],
+        );
+        let now = tree_text("M", &[("01-a 100x50", "a @0,0 1x1\n")]);
+        assert_eq!(
+            compare(&baseline, &now, Side::Mac(None)),
+            Ok(same(Places::Mac))
+        );
+        let linux = compare(&baseline, &now, Side::Linux).unwrap();
+        assert_eq!(
+            linux.differences,
+            [Difference::Elements {
+                shot: "01-a".to_string(),
+                moved: Vec::new(),
+                missing: vec![
+                    "window-backdrop.root.title-bar.bar.app-menu role=Button description=\"Menu\" focused=false"
+                        .to_string(),
+                    "window-backdrop.root.title-bar.bar.app-menu.icon".to_string(),
+                ],
+                extra: Vec::new(),
+            }]
+        );
+    }
+
+    /// Linux だけにある要素の表に当たらない要素（親・同じ親の下のほかの要素・名前の頭だけが同じ ID・表の ID の
+    /// 並びの一部だけを持つ要素）は、macOS でも基準の構造に残る
+    #[test]
+    fn elements_outside_the_linux_only_table_are_kept_on_macos() {
+        let kept = [
+            "window-backdrop.root.title-bar.bar",
+            "window-backdrop.root.title-bar.bar.new-tab",
+            "window-backdrop.root.title-bar.bar.app-menu-more",
+            "window-backdrop.root.status-bar.bar.app-menu",
+            "app-menu",
+        ];
+        let mut lines = String::new();
+        for path in kept {
+            let _ = writeln!(lines, "{path} @0,0 1x1");
+        }
+        let baseline = tree_text("A", &[("01-a 100x50", &lines)]);
+        let now = tree_text("M", &[("01-a 100x50", "")]);
+        let compared = compare(&baseline, &now, Side::Mac(None)).unwrap();
+        assert_eq!(
+            compared.differences,
+            [Difference::Elements {
+                shot: "01-a".to_string(),
+                moved: Vec::new(),
+                missing: kept.iter().map(ToString::to_string).collect(),
+                extra: Vec::new(),
+            }]
+        );
+        for path in kept {
+            assert_eq!(linux_only_head(path), None, "{path}");
+        }
+        assert_eq!(
+            linux_only_head("window-backdrop.root.title-bar.bar.app-menu.icon role=Img"),
+            Some("title-bar.bar.app-menu")
+        );
+    }
+
+    /// macOS の今の構造からは、Linux だけにある要素を除かない（macOS に出れば、基準にない行として落ちる）
+    #[test]
+    fn a_linux_only_element_shown_on_macos_differs() {
+        let baseline = tree_text(
+            "A",
+            &[("01-a 100x50", &format!("{LINUX_ONLY_LINES}a @0,9 1x1\n"))],
+        );
+        let compared = compare(&baseline, &baseline, Side::Mac(None)).unwrap();
+        assert_eq!(
+            compared.differences,
+            [Difference::Elements {
+                shot: "01-a".to_string(),
+                moved: Vec::new(),
+                missing: Vec::new(),
+                extra: vec![
+                    "window-backdrop.root.title-bar.bar.app-menu role=Button description=\"Menu\" focused=false"
+                        .to_string(),
+                    "window-backdrop.root.title-bar.bar.app-menu.icon".to_string(),
+                ],
+            }]
+        );
+    }
+
+    /// macOS の `--accept` は、Linux だけにある要素とその下の要素を macOS の違いに書かない
+    #[test]
+    fn macos_deviations_leave_out_linux_only_elements() {
+        let baseline = tree_text(
+            "A",
+            &[
+                ("01-a 100x50", &format!("{LINUX_ONLY_LINES}a @0,9 1x1\n")),
+                ("02-b 100x50", &format!("{LINUX_ONLY_LINES}a @0,9 1x1\n")),
+            ],
+        );
+        let now = tree_text(
+            "M",
+            &[
+                ("01-a 100x50", "a @0,0 1x1\n"),
+                ("02-b 100x50", "a @0,0 1x1\nmac @0,2 1x1\n"),
+            ],
+        );
+        assert_eq!(
+            mac_deviations(&baseline, &now),
+            Ok((Some("== 02-b\n+ mac\n".to_string()), 1))
+        );
+    }
+
+    /// Linux だけにある要素を消す `- ` の行は、macOS の基準の構造に当てられない（比べるときも、単体テストと Linux の
+    /// `--accept` が見る合わなくなった行も同じ）
+    #[test]
+    fn a_deviation_removing_a_linux_only_element_is_stale() {
+        let baseline = tree_text(
+            "A",
+            &[("01-a 100x50", &format!("{LINUX_ONLY_LINES}a @0,9 1x1\n"))],
+        );
+        let now = tree_text("M", &[("01-a 100x50", "a @0,0 1x1\n")]);
+        let deviations = "== 01-a\n- window-backdrop.root.title-bar.bar.app-menu.icon\n";
+        let stale = vec!["01-a - window-backdrop.root.title-bar.bar.app-menu.icon".to_string()];
+        let compared = compare(&baseline, &now, Side::Mac(Some(deviations))).unwrap();
+        assert!(compared.is_same(), "{compared:?}");
+        assert_eq!(compared.stale, stale);
+        assert_eq!(stale_deviations(&baseline, deviations), Ok(stale.clone()));
+        assert_eq!(
+            drop_stale_deviations(&baseline, deviations),
+            Ok((None, stale))
+        );
     }
 
     /// macOS の違いのファイルは、区切りの行（画像の名前だけ）のあとに `- `・`+ ` の行だけを置く
