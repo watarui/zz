@@ -56,11 +56,11 @@ pub use definitions::Definitions;
 #[cfg(test)]
 pub use file::PathKind;
 pub use file::{LoadError, Probed, SaveError};
-#[cfg(test)]
-pub use io_worker::JobKind;
 pub use io_worker::{
     Answer, FileJob, FileRead, OpenedSession, ReadAs, SessionWritten, StateChange,
 };
+#[cfg(test)]
+pub use io_worker::{DataKind, JobKind};
 pub use recording_store::{BodyFile, RecordingFiles, folder_name};
 pub use session::{Session, SessionTab, SessionText, SessionTextRead, TextFile, TextVersion};
 #[cfg(test)]

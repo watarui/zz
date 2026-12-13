@@ -70,6 +70,7 @@ mod clipboard_expiry_tests;
 mod clipboard_keys_tests;
 mod compare_tests;
 mod cursor_blink_tests;
+mod data_lane_tests;
 mod deferred_loading_tests;
 mod deferred_tests;
 mod double_shift_tests;

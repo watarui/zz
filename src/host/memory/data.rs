@@ -16,7 +16,7 @@ use super::{
 };
 use crate::host::config_file::Loaded;
 use crate::host::definitions::Definitions;
-use crate::host::io_worker::{DataJob, OpenedSession, Places, SessionWritten};
+use crate::host::io_worker::{DataJob, DataKind, OpenedSession, Places, SessionWritten};
 use crate::host::recording_store::RecordingFiles;
 use crate::host::session::{Session, TextRef};
 
@@ -33,6 +33,12 @@ impl MemoryHost {
             config_file: Some(config_file),
             data_dir: Some(PathBuf::from(DATA_DIR)),
         }
+    }
+
+    /// その種類の仕事が入るレーン（[`Self::hold_lane`]・[`Self::queued`] に渡す）
+    pub fn data_lane(&self, kind: DataKind) -> String {
+        kind.lane_path(&self.places())
+            .map_or_else(String::new, |path| path.display().to_string())
     }
 
     /// 設定・データのフォルダの仕事を 1 つ記憶の上で実行して、結果を返す
