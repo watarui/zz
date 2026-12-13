@@ -502,6 +502,22 @@ pub(super) fn retype(
     change: LastChange,
     at: Millis,
 ) -> (Vec<VimEffect>, bool) {
+    let (mut out, failed) = retype_keys(vim, replay, &change);
+    if failed {
+        return (out, true);
+    }
+    let (typed, failed) = retype_insert(vim, replay, change, at);
+    out.extend(typed);
+    (out, failed)
+}
+
+/// [`retype`] の前半: 変更 `change` のキーを打ち直す（Insert モードに入る変更なら、入ったところで止まる）。出た依頼と、
+/// どれかのキーが失敗したかを返す
+pub(super) fn retype_keys(
+    vim: &mut Vim,
+    replay: &mut Replay<'_>,
+    change: &LastChange,
+) -> (Vec<VimEffect>, bool) {
     let mut out = Vec::new();
     // オペレータのあとの検索（`d/foo<CR>`）は、コマンドラインに打った文字をため、Enter で確定する
     // （入力欄は開かない）
@@ -527,6 +543,18 @@ pub(super) fn retype(
         }
     }
     out.retain(|effect| !matches!(effect, VimEffect::OpenCommandLine(_)));
+    (out, false)
+}
+
+/// [`retype`] の後半: [`retype_keys`] で Insert モードに入っていたら、入力した文字列を打って抜ける。出た依頼と、
+/// 抜けるのに失敗したかを返す
+pub(super) fn retype_insert(
+    vim: &mut Vim,
+    replay: &mut Replay<'_>,
+    change: LastChange,
+    at: Millis,
+) -> (Vec<VimEffect>, bool) {
+    let mut out = Vec::new();
     let mut failed = false;
     if matches!(vim.mode, Mode::Insert(_)) {
         let inserted = change.inserted.unwrap_or_default();

@@ -10,6 +10,8 @@
 //!   元に戻すのは 1 回。マクロの再生・`:s` `:g`・`:normal`・元に戻す・やり直す・Insert の `Ctrl-O` のコマンドは
 //!   繰り返さない（主のカーソルだけ。置いたカーソルは追従するだけ）
 
+use std::ops::Range;
+
 use crate::key::Millis;
 use crate::pattern::Direction;
 use crate::text::TextSource;
@@ -20,10 +22,13 @@ use crate::vim::placed_cursors::{
     CursorsEvent, Force, LastPlaced, PlacedBy, PlacedCursors, Refusal, Toggled, narrowed, pushed,
     shifted,
 };
-use crate::vim::state::{Continuation, Highlight, MatchesKeyWait, Mode, Pending, SmartCase};
+use crate::vim::state::{
+    Continuation, Highlight, LastChange, MatchesKeyWait, Mode, Pending, SmartCase,
+};
+use crate::vim::text::DisplayColumn;
 
 use super::Step;
-use super::repeat::{Replay, cursor_after, replacements, retype};
+use super::repeat::{Replay, cursor_after, replacements, retype_insert, retype_keys};
 
 /// `zq` で置く一致のパターンの出どころ
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -35,12 +40,13 @@ pub(super) enum MatchesOf {
 }
 
 /// 外側の入口（打ったキーなど。中の再生でない）で受ける前: 前の出来事を消し、打ちかけのない Normal モードで受けた
-/// キーなら、次の変更を始めるときの主のカーソルとして覚える（そこに置いたカーソルは、主のカーソルと一緒に動いた
-/// ものとする。[`Step::cascade`]）
+/// キーなら、主のカーソルの所に置いたカーソルがあるかを覚える（あれば、そのカーソルは主のカーソルと一緒に動いた
+/// ものとする。[`Step::cascade`]）。ほかの置いたカーソルが、変更で消えた所に寄せられて主のカーソルの所へ来ても、
+/// 一緒に動いたものとはしない（それぞれで繰り返す）
 pub(super) fn begin_key(vim: &mut Vim, event: &Event<'_>, cursor: usize) {
     vim.cursors_event = None;
     if super::starts_command(vim, event) {
-        vim.memory.cascade_origin = Some(cursor);
+        vim.memory.cascade_origin = vim.memory.placed.contains(cursor).then_some(cursor);
     }
 }
 
@@ -129,8 +135,9 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         self.vim.cursors_event = Some(event);
     }
 
-    /// Visual の `Q`: 選択のかかる各行（主のカーソルの行も）に、主のカーソルの見た目の列で置いて（短い行では行の
-    /// 最後の文字。`$` のあとは各行の最後の文字）、Normal モードへ。Neovim 0.13 と同じく、矩形でも主のカーソルの列
+    /// Visual の `Q`: 選択のかかる各行（主のカーソルの行も）に、主のカーソルが今いる所の見た目の列で置いて（短い行
+    /// では行の最後の文字。`$` のあとも、主のカーソルの行の最後の文字の列）、Normal モードへ。Neovim 0.13 と同じく、
+    /// 矩形でも主のカーソルの列
     pub(super) fn place_cursors_on_lines(&mut self) {
         let Some(visual) = self.vim.mode.visual() else {
             return;
@@ -138,8 +145,11 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         if self.refuses_cursors() {
             return;
         }
-        let column = self.kept_column(visual.head);
+        // 列は主のカーソルが今いる所の見た目の列（保ちたい列でない。短い行へ動いて詰めた列なら、その列で置く。
+        // Visual モードで行末の改行の上にいても、Normal モードで置ける位置で数える。Neovim と同じ）
         let width = self.tab_width();
+        let head = self.text.clamp_normal(visual.head);
+        let column = DisplayColumn::At(self.text.cursor_display_column(head, width));
         let lines = self.text.line(visual.lower())..=self.text.line(visual.upper());
         let positions: Vec<usize> = lines
             .map(|line| {
@@ -286,7 +296,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             }
         };
         for (range, inserted) in edits {
-            self.vim.shift_cursors(&range, inserted);
+            self.vim.follow_requested_edit(&range, inserted);
         }
     }
 
@@ -327,53 +337,158 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         let mut last_placed = memory.last_placed.clone();
         let total = targets.len();
         let mut done = Vec::with_capacity(total);
+        let mut failures = 0;
         let mut edits = Vec::new();
+        // 入力した範囲（主のカーソルと、先に繰り返したカーソル）と、入力した長さ。入力を始める所がどれかに重なった
+        // カーソルは、そこで入力した主のカーソルか先のカーソルとまとめ、入力を打たない（`A` で同じ行の行末へ来た・
+        // `I` で同じ行の頭へ来た。Neovim も、入力を始めたところで重なったカーソルを 1 つにする）。ただし、入力した
+        // 文字列がほかのカーソルの変更で消えていたら、まとめずに打つ（入力が 1 つも残らないことがないように）
+        let mut typed: Vec<(Range<usize>, usize)> = self
+            .left_insert
+            .clone()
+            .map(|range| {
+                let length = range.len();
+                (range, length)
+            })
+            .into_iter()
+            .collect();
         if total > 0 {
             let main_vim = self.vim.clone();
             let mut replay = Replay::new(self);
             replay.apply(&self.out);
             replay.log_edits();
             self.vim.retyping = true;
-            let at = Millis(0);
             for next in 0..total {
-                self.vim.mode = Mode::Normal;
-                self.vim.pending = Pending::default();
-                self.vim.one_command = None;
-                self.vim.label_jump = None;
-                replay.place_cursor(targets[next]);
-                let (effects, failed) = retype(self.vim, &mut replay, change.clone(), at);
-                for (range, inserted) in replay.take_edits() {
-                    for position in targets[next + 1..].iter_mut().chain(done.iter_mut()) {
-                        *position = pushed(*position, &range, inserted);
-                    }
-                    main = shifted(main, &range, inserted);
-                    if let Some(last) = &mut last_placed {
-                        last.shift(&range, inserted);
-                    }
-                }
+                let target = targets[next];
+                let (_, later) = targets.split_at_mut(next + 1);
+                let mut followers = Followers {
+                    later,
+                    done: &mut done,
+                    typed: &mut typed,
+                    main: &mut main,
+                    last_placed: &mut last_placed,
+                };
+                let (effects, retyped) =
+                    retype_at(self.vim, &mut replay, &change, target, &mut followers);
                 edits.extend(
                     effects
                         .into_iter()
                         .filter(|effect| matches!(effect, VimEffect::Replace { .. })),
                 );
-                if !failed {
-                    done.push(replay.cursor());
+                match retyped {
+                    Retyped::Done(cursor) => done.push(cursor),
+                    Retyped::Merged => {}
+                    Retyped::Failed => failures += 1,
+                }
+            }
+            // ほかのカーソルの変更で行が縮むと、主のカーソルと先に繰り返したカーソルが行末より後ろに残ることがある。
+            // Normal モードで置ける位置に寄せる
+            if main_vim.mode == Mode::Normal {
+                let (text, _) = replay.text_and_cursor();
+                main = text.clamp_normal(main);
+                for position in &mut done {
+                    *position = text.clamp_normal(*position);
                 }
             }
             *self.vim = main_vim;
         }
-        let dropped = total - done.len();
         let placed = done.into_iter().chain(moved_with_main.then_some(main));
         self.vim.memory.placed = PlacedCursors::new(placed).unwrap_or_default();
         self.vim.memory.last_placed = last_placed;
         self.vim.memory.cascade_origin = None;
         self.vim.cursors_event = Some(CursorsEvent::Cascaded {
             count: total,
-            dropped,
+            dropped: failures,
         });
         if !edits.is_empty() {
             self.out.extend(edits);
             self.out.push(VimEffect::MoveCursor(main));
+        }
+    }
+}
+
+/// cascade で、置いたカーソル `target` で変更 `change` を打ち直す（写し `replay` の上で）。打ち直した編集に
+/// `followers` を追従させ、出た依頼と、どうなったかを返す。
+///
+/// Insert モードに入る変更は、入ったところで、入力を始める所が先に入力した範囲（`followers` の `typed`）に重なって
+/// いないかを見る。重なっていたらまとめて、入力を打たない。重ならなければ入力を打ち、その範囲を足す
+fn retype_at(
+    vim: &mut Vim,
+    replay: &mut Replay<'_>,
+    change: &LastChange,
+    target: usize,
+    followers: &mut Followers<'_>,
+) -> (Vec<VimEffect>, Retyped) {
+    vim.mode = Mode::Normal;
+    vim.pending = Pending::default();
+    vim.one_command = None;
+    vim.label_jump = None;
+    replay.place_cursor(target);
+    let (mut effects, failed) = retype_keys(vim, replay, change);
+    followers.follow(replay.take_edits());
+    if failed {
+        return (effects, Retyped::Failed);
+    }
+    let landing = matches!(vim.mode, Mode::Insert(_)).then(|| replay.cursor());
+    if let Some(landing) = landing {
+        let merged = followers.typed.iter().any(|(range, length)| {
+            range.len() == *length && (range.contains(&landing) || range.end == landing)
+        });
+        if merged {
+            return (effects, Retyped::Merged);
+        }
+    }
+    let (inserted, failed) = retype_insert(vim, replay, change.clone(), Millis(0));
+    effects.extend(inserted);
+    followers.follow(replay.take_edits());
+    if let Some(landing) = landing {
+        let length = change.inserted.as_ref().map_or(0, String::len);
+        followers.typed.push((landing..landing + length, length));
+    }
+    let retyped = if failed {
+        Retyped::Failed
+    } else {
+        Retyped::Done(replay.cursor())
+    };
+    (effects, retyped)
+}
+
+/// 置いたカーソルで打ち直した結果
+enum Retyped {
+    /// 打ち直した（打ち直したあとのカーソル）
+    Done(usize),
+    /// 入力を始める所が先に入力した範囲に重なったので、まとめた（入力を打たない）
+    Merged,
+    /// どれかのキーが失敗した（そのカーソルは外す）
+    Failed,
+}
+
+/// cascade で、置いたカーソルが打ち直した編集に追従させる位置
+struct Followers<'f> {
+    /// これから打ち直す置いたカーソル（ちょうどその位置に入った文字列の後ろへずれる。[`pushed`]）
+    later: &'f mut [usize],
+    /// 打ち直し終えた置いたカーソル（同じく [`pushed`]）
+    done: &'f mut Vec<usize>,
+    /// 入力した範囲と、入力した長さ
+    typed: &'f mut Vec<(Range<usize>, usize)>,
+    main: &'f mut usize,
+    last_placed: &'f mut Option<LastPlaced>,
+}
+
+impl Followers<'_> {
+    fn follow(&mut self, edits: Vec<(Range<usize>, usize)>) {
+        for (range, inserted) in edits {
+            for position in self.later.iter_mut().chain(self.done.iter_mut()) {
+                *position = pushed(*position, &range, inserted);
+            }
+            for (typed, _) in self.typed.iter_mut() {
+                *typed =
+                    shifted(typed.start, &range, inserted)..shifted(typed.end, &range, inserted);
+            }
+            *self.main = shifted(*self.main, &range, inserted);
+            if let Some(last) = self.last_placed {
+                last.shift(&range, inserted);
+            }
         }
     }
 }

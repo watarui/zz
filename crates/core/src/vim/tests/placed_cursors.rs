@@ -57,12 +57,38 @@ fn q_places_and_removes_a_cursor() {
     ]);
 }
 
-/// Visual の `Q`: 選んだ各行（主のカーソルの行も）の、主のカーソルの見た目の列に置いて Normal モードへ。矩形でも
-/// 主のカーソルの列で、短い行では行の最後の文字
+/// Visual の `Q`: 選んだ各行（主のカーソルの行も）の、主のカーソルが今いる所の見た目の列に置いて Normal モードへ。
+/// 矩形でも主のカーソルの列で、短い行では行の最後の文字。主のカーソルが短い行へ動いて列を詰めたなら、詰めた列
+/// （保ちたい列でない）。`$` のあとも、主のカーソルの行の最後の文字の列
 #[test]
 fn visual_q_places_a_cursor_on_each_selected_line() {
     let text = "|abcdef\nab\nabcdef";
     check(&[
+        (
+            "foo.bar (|b c)\nok!) x1",
+            "VjQ",
+            "foo.bar (b c)\nok!) x|1",
+            &[(1, 6), (2, 6)],
+        ),
+        (
+            "foo.bar (|b c)\nok!) x1\nabcdefghijkl",
+            "VjjQ",
+            "foo.bar (b c)\nok!) x1\nabcdefghi|jkl",
+            &[(1, 9), (2, 6), (3, 9)],
+        ),
+        (
+            "|abcdefgh\nab\nabcdef",
+            "$VjjQ",
+            "abcdefgh\nab\nabcde|f",
+            &[(1, 5), (2, 1), (3, 5)],
+        ),
+        // 置いてある組に重ねる。`G` は列を保ち（`nostartofline`）、短い 2 行目で詰めた列（3）で置く
+        (
+            "foo.bar\n | !?",
+            "bQvGQgUiw",
+            "foo.BAR\n  |!?",
+            &[(1, 3), (1, 4), (2, 2)],
+        ),
         (
             LINES,
             "VjjQ",
@@ -276,6 +302,46 @@ fn cursors_on_adjacent_characters_stay_on_their_characters() {
     check(&[
         ("|abc", "QlQla-<Esc>", "a-b-c|-", &[(1, 1), (1, 3)]),
         ("|abc", "QlQli-<Esc>", "-a-b|-c", &[(1, 0), (1, 2)]),
+    ]);
+}
+
+/// 繰り返したあとの主のカーソルと置いたカーソルは、Normal モードで置ける位置に寄せる（ほかのカーソルの変更で
+/// 行が縮んでも、行末より後ろに残さない）。置いたカーソルは、Neovim では行末の後ろ（`(1, 4)`）に残る
+#[test]
+fn cursors_stay_within_the_line_after_a_repeat() {
+    check(&[
+        ("foo| bar", "*Nzq*lQD", "foo| ", &[(1, 3)]),
+        (" fo|o", "*Nzqgn$QD", "| ", &[(1, 0)]),
+    ]);
+}
+
+/// 変更を始めたときに主のカーソルの所になかった置いたカーソルは、主のカーソルの変更で消えた所に寄せられて主の
+/// カーソルの所へ来ても、そこで変更を繰り返す（Neovim 0.13 と同じ）
+#[test]
+fn a_cursor_moved_onto_the_main_cursor_by_the_change_repeats_it() {
+    check(&[("ab|c\nd", "Q0dd", "|", &[(1, 0)])]);
+}
+
+/// 入力を始める所が、主のカーソルか先に繰り返したカーソルの入力に重なった置いたカーソルは、そのカーソルとまとめ、
+/// 入力を打たない（同じ行の `A`・`I`。Neovim 0.13 と同じ）
+#[test]
+fn cursors_starting_to_type_at_the_same_place_are_merged() {
+    check(&[
+        ("  foo fo|o", "*Nzq*AZ<Esc>", "  foo foo|Z", &[(1, 9)]),
+        ("xy|z", "Q0AZ<Esc>", "xyz|Z", &[]),
+        ("ab|c de", "Q0wQI-<Esc>", "|-abc de", &[(1, 0)]),
+        ("a|b\ncd", "QjAZ<Esc>", "abZ\ncd|Z", &[(1, 2)]),
+    ]);
+}
+
+/// 主のカーソルの変更で、置いたカーソルの位置ちょうどに入った文字列（`a` `i` で打った文字・`O` で開いた行）は、
+/// 置いたカーソルの字の前に入る。置いたカーソルは元の字の上に残り、そこで繰り返す（Neovim 0.13 と同じ）
+#[test]
+fn text_the_main_cursor_puts_at_a_cursor_goes_before_it() {
+    check(&[
+        ("|abc", "lQha-<Esc>", "a|-b-c", &[(1, 3)]),
+        ("|abc", "lQhi-<Esc>", "|-a-bc", &[(1, 2)]),
+        ("a|bc", "0QlOZ<Esc>", "|Z\nZ\nabc", &[(2, 0)]),
     ]);
 }
 

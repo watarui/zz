@@ -760,7 +760,16 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     fn leave_insert(&mut self, end: usize) -> Option<usize> {
         self.remember_insert(end);
         self.record_macro_insert(end);
-        self.finished_change |= self.record_inserted_text(end);
+        let start = self
+            .vim
+            .memory
+            .recording
+            .as_ref()
+            .and_then(|recording| recording.insert_start);
+        if self.record_inserted_text(end) {
+            self.finished_change = true;
+            self.left_insert = start.map(|start| start..end);
+        }
         self.replicate_block_insert(end)
     }
 

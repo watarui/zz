@@ -443,22 +443,39 @@ impl Vim {
     /// 貼り付け・元に戻す・やり直す・エディタに任せた Enter や Tab など）。置いたカーソルと前の組を、前後の同じ所を
     /// 除いた変わった所（`placed_cursors::narrowed`）に追従させる。
     ///
-    /// Vim が頼んだ置き換え（[`VimEffect::Replace`]）は Vim が自分で数えるので、知らせない（2 度ずらす）
+    /// Vim が頼んだ置き換え（[`VimEffect::Replace`]）は Vim が自分で数えるので、知らせない（2 度ずらす）。
+    /// Insert モードで打った文字列は、ちょうどその位置の置いたカーソルの字の前に入る（`Follow::Push`）
     pub fn text_edited(&mut self, replaced: &Range<usize>, old: &str, new: &str) {
         let (span, inserted) = placed_cursors::narrowed(replaced, old, new);
-        self.shift_cursors(&span, inserted);
+        let follow = if matches!(self.mode, Mode::Insert(_)) {
+            Follow::Push
+        } else {
+            Follow::Shift
+        };
+        self.shift_cursors(&span, inserted, follow);
     }
 
     /// 置いたカーソル・前の組・変更を始めたときの主のカーソルを、編集に追従させる
-    fn shift_cursors(&mut self, replaced: &Range<usize>, inserted: usize) {
+    fn shift_cursors(&mut self, replaced: &Range<usize>, inserted: usize, follow: Follow) {
         let memory = &mut self.memory;
-        memory.placed.shift(replaced, inserted);
+        match follow {
+            Follow::Shift => memory.placed.shift(replaced, inserted),
+            Follow::Push => memory
+                .placed
+                .push(replaced, inserted, memory.cascade_origin),
+        }
         if let Some(last) = &mut memory.last_placed {
             last.shift(replaced, inserted);
         }
         if let Some(origin) = &mut memory.cascade_origin {
             *origin = placed_cursors::shifted(*origin, replaced, inserted);
         }
+    }
+
+    /// Vim が頼んだ置き換え（主のカーソルの変更）に、置いたカーソルを追従させる。ちょうどその位置に入った文字列は、
+    /// 置いたカーソルの字の前に入る（[`Follow::Push`]。`O` で開いた行の上の行頭のカーソルは、元の行と一緒に下がる）
+    fn follow_requested_edit(&mut self, replaced: &Range<usize>, inserted: usize) {
+        self.shift_cursors(replaced, inserted, Follow::Push);
     }
 
     /// 置いたカーソルを消す（Vim の外で複数の選択を作った: 「次の同じ語を選ぶ」。2 つの仕組みを同時に持たない）。
@@ -698,4 +715,14 @@ impl Vim {
         self.placed_before_key.clone_from(&self.memory.placed);
         engine::handle(self, event, view)
     }
+}
+
+/// 編集への置いたカーソルの追従のしかた
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Follow {
+    /// ちょうどその位置に入った文字列の前に残る（[`placed_cursors::shifted`]。元に戻す・貼り付けなど）
+    Shift,
+    /// ちょうどその位置に入った文字列の後ろへずれる（[`placed_cursors::pushed`]。主のカーソルの変更と、Insert モードで
+    /// 打った文字列。変更を始めたときに主のカーソルの所にあったカーソルは、主のカーソルと一緒に動くので前に残る）
+    Push,
 }

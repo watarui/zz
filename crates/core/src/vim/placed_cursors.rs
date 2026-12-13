@@ -166,6 +166,19 @@ impl PlacedCursors {
         self.0.dedup();
     }
 
+    /// [`Self::shift`] と同じだが、ちょうどその位置に入った文字列の後ろへずらす（`pushed`）。`keep` の位置の
+    /// カーソル（主のカーソルと一緒に動くもの）だけは `shifted` で前に残す
+    pub fn push(&mut self, replaced: &Range<usize>, inserted: usize, keep: Option<usize>) {
+        for position in &mut self.0 {
+            *position = if Some(*position) == keep {
+                shifted(*position, replaced, inserted)
+            } else {
+                pushed(*position, replaced, inserted)
+            };
+        }
+        self.0.dedup();
+    }
+
     /// `]C` `[C`: `from` から `direction` の向きに `count` 個目の置いたカーソル（端では反対の端へ回る。Neovim と
     /// 同じ）。置いたカーソルがなければ `None`
     #[must_use]

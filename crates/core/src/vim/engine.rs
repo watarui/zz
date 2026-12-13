@@ -145,6 +145,7 @@ pub(super) fn handle<T: TextSource + ?Sized>(
         out: Vec::new(),
         finished_change: false,
         escaped_visual: false,
+        left_insert: None,
     };
     let handled = step.dispatch(event, rewind_jumps);
     if !handled {
@@ -330,6 +331,10 @@ struct Step<'v, 'a, T: TextSource + ?Sized> {
     /// このキーで、オペレータを当てずに Visual モードを抜けた（Esc・同じ `v`・`gt`・選択の語を探す `*`、行ごとの
     /// マクロなど）。回数付きの `v` が選び直す大きさ（[`super::state::Reselect`]）を覚えない
     escaped_visual: bool,
+    /// このキーで Insert モードを抜けて変更を終えたなら、入力した範囲（入力の始まりから、抜ける前のカーソルまで）。
+    /// 置いたカーソルのそれぞれで繰り返すとき、入力を始める所がここに重なったカーソルは、主のカーソルとまとめる
+    /// （[`Step::cascade`]）
+    left_insert: Option<std::ops::Range<usize>>,
 }
 
 impl<T: TextSource + ?Sized> Step<'_, '_, T> {
