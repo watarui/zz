@@ -24,7 +24,7 @@ use zz_core::layering::{
 const LAYERS: &[&[&str]] = &[
     // 土台（ほかのモジュールを使わない）: Action の定義・同梱の資産・訳・ログインシェルの PATH・
     // 開くよう頼まれた URL・フォルダの場所・Rope を読む型・計装・使用回数と入力の記録を貯める所・
-    // 右クリックメニューの項目の並べ方
+    // 最近実行した Ex コマンドを貯める所・右クリックメニューの項目の並べ方
     &[
         "actions",
         "assets",
@@ -34,6 +34,7 @@ const LAYERS: &[&[&str]] = &[
         "menu_parts",
         "open_urls",
         "paths",
+        "recent_ex_commands",
         "recording",
         "rope_text",
         "usage",

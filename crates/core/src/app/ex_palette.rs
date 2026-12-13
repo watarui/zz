@@ -3,8 +3,9 @@
 //! 候補は次の順に並べる。
 //! 1. 打った Ex コマンドをそのまま実行（何か打っていて、一覧の行とそのまま同じでないとき）。
 //!    一覧の行の名前か同じコマンドのほかの名前とそのまま同じなら、代わりにその行を先頭に出す（Enter で打ったとおりに走る）
-//! 2. Vim の Ex コマンドの一覧（[`ex_catalog`]。打ったコマンド名で絞り込む）
-//! 3. ふつうのコマンド（コマンドパレットの項目。打った文字を含むもの）
+//! 2. 最近実行した Ex コマンド（[`RecentExCommands`]。新しい順に、打った文字で始まるもの。何も打っていなければ全部）
+//! 3. Vim の Ex コマンドの一覧（[`ex_catalog`]。打ったコマンド名で絞り込む）
+//! 4. ふつうのコマンド（コマンドパレットの項目。打った文字を含むもの）
 //!
 //! 範囲（`.,.+2` `%` など）を打ってから一覧の行を選んだら、範囲を受け付けるコマンド（[`Ranged::Takes`]）のときだけ
 //! 範囲を残す（`.,.+2` のあとで `:d` の行を選ぶと `.,.+2d`）。受け付けないコマンドでは範囲を落とす。
@@ -13,8 +14,36 @@
 //! 受け取り、候補は渡された並びの番号（[`ExItem::AppCommand`]）で指す。番号で指すので、Shell は項目を
 //! そのまま引ける（参照の同一性で探し直さなくてよい）。
 
+use std::collections::VecDeque;
+
 use crate::user_text::UserText;
 use crate::vim::ex_catalog::{self, ExEntry, Ranged};
+
+/// 最近実行した Ex コマンド（新しい順）。打ったとおりの文字（前後の空白と、先頭の `:` を 1 つ除く）で持ち、同じものは
+/// 1 つにまとめて新しい所へ動かす。[`Self::LIMIT`] 件まで。覚えるのはアプリを閉じるまで（ファイルに残さない）
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RecentExCommands(VecDeque<UserText>);
+
+impl RecentExCommands {
+    /// 覚えておく数
+    pub const LIMIT: usize = 10;
+
+    /// 実行した Ex コマンドを覚える。空なら覚えない
+    pub fn remember(&mut self, text: &str) {
+        let text = ex_text(text).trim();
+        if text.is_empty() {
+            return;
+        }
+        self.0.retain(|known| known.as_str() != text);
+        self.0.push_front(text.into());
+        self.0.truncate(Self::LIMIT);
+    }
+
+    /// 新しい順
+    pub fn iter(&self) -> impl Iterator<Item = &UserText> {
+        self.0.iter()
+    }
+}
 
 /// ふつうのコマンドを探すための語（主の名前・添え書き・探すための語）。
 ///
@@ -43,6 +72,8 @@ impl SearchTerms {
 pub enum ExItem {
     /// 打ったもの（前後の空白を除く）をそのまま実行
     Run(UserText),
+    /// 最近実行した Ex コマンド（そのまま実行する）
+    Recent(UserText),
     /// Vim の Ex コマンドの一覧の行
     Catalog(&'static ExEntry),
     /// ふつうのコマンド（[`ExPalette::new`] に渡した並びの何番目か）
@@ -66,7 +97,7 @@ impl ExItem {
     #[must_use]
     pub fn choice(&self, range: &str) -> ExChoice {
         match self {
-            Self::Run(text) => ExChoice::Submit(text.clone()),
+            Self::Run(text) | Self::Recent(text) => ExChoice::Submit(text.clone()),
             Self::Catalog(entry) => {
                 let range = match entry.ranged {
                     Ranged::Takes => range,
@@ -82,17 +113,27 @@ impl ExItem {
     }
 }
 
-/// `:` のパレットの候補を作るもの（開いている間、ふつうのコマンドの探すための語を持つ）
+/// `:` のパレットの候補を作るもの（開いている間、ふつうのコマンドの探すための語と、開いたときの最近の Ex コマンドを持つ）
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ExPalette {
     commands: Vec<SearchTerms>,
+    recent: RecentExCommands,
 }
 
 impl ExPalette {
     /// `commands` はふつうのコマンドの探すための語（並べる順）
     #[must_use]
     pub fn new(commands: Vec<SearchTerms>) -> Self {
-        Self { commands }
+        Self {
+            commands,
+            recent: RecentExCommands::default(),
+        }
+    }
+
+    /// 一覧に並べる最近の Ex コマンド
+    #[must_use]
+    pub fn with_recent(self, recent: RecentExCommands) -> Self {
+        Self { recent, ..self }
     }
 
     /// 入力欄の文字から候補を並べる。先頭の `:` は癖で打っても無いものとして扱う
@@ -113,6 +154,15 @@ impl ExPalette {
             None if !trimmed.is_empty() => items.push(ExItem::Run(trimmed.into())),
             None => {}
         }
+        // 最近のものは、打った文字（後ろの空白は残す: `e ` は `e a.txt` に合い、`earlier` には合わない）で始まるもの。
+        // 打ったものと同じものは、上の行と同じことをするので出さない
+        let typed = text.trim_start();
+        items.extend(
+            self.recent
+                .iter()
+                .filter(|recent| recent.starts_with(typed) && recent.as_str() != trimmed)
+                .map(|recent| ExItem::Recent(recent.clone())),
+        );
         items.extend(catalog.into_iter().map(ExItem::Catalog));
         let needle = trimmed.to_lowercase();
         items.extend(
@@ -218,6 +268,92 @@ mod tests {
         assert!(matches!(palette.items("bN")[0], ExItem::Catalog(entry) if entry.name == "bp"));
         // 行の番号だけの行（`10`）は、範囲として読むので一覧の全部が並ぶ。その中でも先頭に来る
         assert!(matches!(palette.items("10")[0], ExItem::Catalog(entry) if entry.name == "10"));
+    }
+
+    /// `texts` を古い順に実行した、最近の Ex コマンド
+    fn recent(texts: &[&str]) -> RecentExCommands {
+        let mut recent = RecentExCommands::default();
+        for text in texts {
+            recent.remember(text);
+        }
+        recent
+    }
+
+    fn recent_rows(items: &[ExItem]) -> Vec<&str> {
+        items
+            .iter()
+            .filter_map(|item| match item {
+                ExItem::Recent(text) => Some(text.as_str()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// 同じものは 1 つにまとめて新しい所へ動かし、前後の空白と先頭の `:` は除き、空は覚えず、上限を超えたら古いものを忘れる
+    #[test]
+    fn recent_commands_keep_the_newest_once() {
+        let commands = recent(&["w", " %s/a/b/g ", ":sort", "w", "  "]);
+        let texts: Vec<&str> = commands.iter().map(UserText::as_str).collect();
+        assert_eq!(texts, ["w", "sort", "%s/a/b/g"]);
+        let many: Vec<String> = (0..=RecentExCommands::LIMIT)
+            .map(|n| n.to_string())
+            .collect();
+        let many: Vec<&str> = many.iter().map(String::as_str).collect();
+        let commands = recent(&many);
+        assert_eq!(commands.iter().count(), RecentExCommands::LIMIT);
+        assert_eq!(commands.iter().last().map(UserText::as_str), Some("1"));
+    }
+
+    /// 何も打っていなければ、最近のものを新しい順に一覧の頭に並べ、そのあとに一覧の全部が続く
+    #[test]
+    fn recent_commands_come_first_when_nothing_is_typed() {
+        let palette = palette().with_recent(recent(&["w", "%s/a/b/g"]));
+        let items = palette.items("");
+        assert_eq!(
+            items[..2],
+            [
+                ExItem::Recent("%s/a/b/g".into()),
+                ExItem::Recent("w".into())
+            ]
+        );
+        assert_eq!(
+            catalog_names(&items),
+            catalog_names(&self::palette().items(""))
+        );
+        assert_eq!(items.len(), ex_catalog::EX_COMMANDS.len() + 3 + 2);
+    }
+
+    /// 打ったら、打った文字で始まる最近のものを、そのまま実行する行（か、そのまま同じ一覧の行）のすぐ後ろに並べる。
+    /// 打ったものと同じものは出さない
+    #[test]
+    fn recent_commands_starting_with_the_typed_text_follow_the_first_row() {
+        let palette =
+            palette().with_recent(recent(&["w", "s/x/y/", "e a.txt", "earlier 1f", "s/a/b/g"]));
+        let items = palette.items("s");
+        assert_eq!(items[0], ExItem::Run("s".into()));
+        assert_eq!(recent_rows(&items[1..3]), ["s/a/b/g", "s/x/y/"]);
+        assert!(matches!(items[3], ExItem::Catalog(_)));
+        assert_eq!(recent_rows(&palette.items("s/a/b/g")), [] as [&str; 0]);
+        assert_eq!(recent_rows(&palette.items("s/x")), ["s/x/y/"]);
+        // 後ろの空白は残して比べる
+        assert_eq!(recent_rows(&palette.items("e ")), ["e a.txt"]);
+        assert_eq!(recent_rows(&palette.items("e")), ["earlier 1f", "e a.txt"]);
+        // そのまま同じ一覧の行が先頭のときも、同じものは出さない
+        let items = palette.items("w");
+        assert!(matches!(items[0], ExItem::Catalog(entry) if entry.name == "w"));
+        assert_eq!(recent_rows(&items), [] as [&str; 0]);
+        assert_eq!(recent_rows(&palette.items("x")), [] as [&str; 0]);
+    }
+
+    /// 最近のものを選ぶと、打ってある範囲によらず、覚えたとおりに実行する
+    #[test]
+    fn choosing_a_recent_command_submits_it_as_it_was() {
+        let palette = palette().with_recent(recent(&["'<,'>s/a/b/", "w"]));
+        assert_eq!(palette.choose("", 0), Some(ExChoice::Submit("w".into())));
+        assert_eq!(
+            palette.choose("'<,'>", 1),
+            Some(ExChoice::Submit("'<,'>s/a/b/".into()))
+        );
     }
 
     #[test]
@@ -406,6 +542,10 @@ mod tests {
         prop::collection::vec(prop::collection::vec("[a-zA-Z :]{0,8}", 0..3), 0..8)
     }
 
+    fn recent_texts() -> impl Strategy<Value = Vec<String>> {
+        prop::collection::vec(query(), 0..15)
+    }
+
     proptest! {
         /// 先頭の `:` は 1 つなら打っても打たなくても同じ候補になる（除くのは 1 つだけなので、
         /// `:` で始まる文字列に足すと 2 つになり、別のものになる）
@@ -447,10 +587,45 @@ mod tests {
             }
         }
 
+        /// 最近のものは、そのまま実行する行（か、そのまま同じ一覧の行）の後ろ、一覧の行の前に、新しい順で続けて並び、
+        /// どれも打った文字で始まって、打ったものと同じではなく、重ならない
+        #[test]
+        fn recent_rows_follow_the_first_row(text in query(), texts in recent_texts()) {
+            let texts: Vec<&str> = texts.iter().map(String::as_str).collect();
+            let commands = recent(&texts);
+            let palette = ExPalette::new(Vec::new()).with_recent(commands.clone());
+            let items = palette.items(&text);
+            let rows: Vec<usize> = items
+                .iter()
+                .enumerate()
+                .filter(|(_, item)| matches!(item, ExItem::Recent(_)))
+                .map(|(row, _)| row)
+                .collect();
+            // 何か打っていれば、先頭はそのまま実行する行か、そのまま同じ一覧の行
+            let first = usize::from(!ex_text(&text).trim().is_empty());
+            prop_assert!(rows.iter().enumerate().all(|(n, row)| *row == first + n), "{:?}", rows);
+            let listed = recent_rows(&items);
+            let typed = ex_text(&text).trim_start();
+            prop_assert!(listed.iter().all(|row| row.starts_with(typed) && *row != ex_text(&text).trim()));
+            let expected: Vec<&str> = commands
+                .iter()
+                .map(UserText::as_str)
+                .filter(|row| listed.contains(row))
+                .collect();
+            prop_assert_eq!(listed, expected);
+        }
+
         /// 並んだ行はどれも選べ、並びの外は選べない
         #[test]
-        fn every_listed_row_can_be_chosen(text in query(), terms in terms(), extra in 0usize..5) {
-            let palette = ExPalette::new(terms.iter().map(SearchTerms::new).collect());
+        fn every_listed_row_can_be_chosen(
+            text in query(),
+            terms in terms(),
+            texts in recent_texts(),
+            extra in 0usize..5,
+        ) {
+            let texts: Vec<&str> = texts.iter().map(String::as_str).collect();
+            let palette = ExPalette::new(terms.iter().map(SearchTerms::new).collect())
+                .with_recent(recent(&texts));
             let items = palette.items(&text);
             for (row, item) in items.iter().enumerate() {
                 let range = ex_catalog::typed_range(ex_text(&text));

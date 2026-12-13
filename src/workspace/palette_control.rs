@@ -207,6 +207,7 @@ impl Workspace {
             |this, _, cx| PaletteContent::Ex {
                 text,
                 entries: this.palette_entries(cx),
+                recent: crate::recent_ex_commands::current(cx),
             },
             window,
             cx,

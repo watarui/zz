@@ -902,6 +902,38 @@ fn vim_colon_palette_runs_the_set_command_as_typed(cx: &mut TestAppContext) {
     assert_eq!(soft_wraps(&workspace, cx), [true], "set wrap");
 }
 
+/// `:` のパレットの頭に、最近実行した Ex コマンドを新しい順に並べる。何も打たずに Enter でいちばん新しいものを、
+/// 下へ 1 つ動いてから Enter でその前のものを、もう 1 度実行する
+#[gpui_kit::test]
+fn vim_colon_palette_lists_recent_commands_first(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let (workspace, cx) = open_vim(cx, &host);
+    for command in ["s/a/x/", "s/b/y/"] {
+        press(cx, ":");
+        input(cx, command);
+        press(cx, "enter");
+    }
+    assert_eq!(
+        selected_document_text(&workspace, cx).as_deref(),
+        Some("xyc")
+    );
+    press(cx, "u");
+    press(cx, "u");
+    press(cx, ":");
+    press(cx, "enter");
+    assert_eq!(
+        selected_document_text(&workspace, cx).as_deref(),
+        Some("ayc")
+    );
+    press(cx, ":");
+    press(cx, "down");
+    press(cx, "enter");
+    assert_eq!(
+        selected_document_text(&workspace, cx).as_deref(),
+        Some("xyc")
+    );
+}
+
 #[gpui_kit::test]
 fn vim_colon_palette_hands_the_command_to_vim(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());

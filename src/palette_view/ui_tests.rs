@@ -13,6 +13,7 @@ use gpui_kit::test::{ElementSnapshot, TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{
     Action as _, App, Bounds, Entity, Pixels, Role, TestAppContext, VisualTestContext, px,
 };
+use zz_core::app::ex_palette::RecentExCommands;
 use zz_core::app::go_to_file::{Candidate, Preview, Source};
 use zz_core::app::tabs::TabId;
 
@@ -515,6 +516,7 @@ fn ex_starts_with_the_text_from_vim_and_submits_typed_commands(cx: &mut TestAppC
     let content = PaletteContent::Ex {
         text: "'<,'>".to_string(),
         entries: commands(),
+        recent: RecentExCommands::default(),
     };
     let (view, events, cx) = open(cx, content);
     assert_eq!(query(&view, cx), "'<,'>");
@@ -530,6 +532,7 @@ fn ex_writes_one_handled_line_per_enter(cx: &mut TestAppContext) {
     let content = PaletteContent::Ex {
         text: String::new(),
         entries: commands(),
+        recent: RecentExCommands::default(),
     };
     let (_, events, cx) = open(cx, content);
     let lines = capture_log(|| {
@@ -556,6 +559,7 @@ fn ex_fills_commands_that_take_an_argument(cx: &mut TestAppContext) {
     let content = PaletteContent::Ex {
         text: String::new(),
         entries: commands(),
+        recent: RecentExCommands::default(),
     };
     let (view, events, cx) = open(cx, content);
     // 先頭は打ったものをそのまま実行する行、2 行目が引数を打つ `:e`（別名 `edit`）
@@ -572,6 +576,7 @@ fn ex_ctrl_m_and_ctrl_j_choose_like_enter(cx: &mut TestAppContext) {
     let content = PaletteContent::Ex {
         text: String::new(),
         entries: commands(),
+        recent: RecentExCommands::default(),
     };
     let (view, events, cx) = open(cx, content);
     input(cx, "sort");
@@ -597,6 +602,7 @@ fn ex_keeps_a_typed_range_only_for_a_command_that_takes_it(cx: &mut TestAppConte
     let content = PaletteContent::Ex {
         text: ".,.+2".to_string(),
         entries: commands(),
+        recent: RecentExCommands::default(),
     };
     let (view, events, cx) = open(cx, content);
     // 先頭は打ったものをそのまま実行する行、2 行目が `:d`（別名 `delete`）
@@ -622,6 +628,7 @@ fn ex_runs_ordinary_commands(cx: &mut TestAppContext) {
     let content = PaletteContent::Ex {
         text: String::new(),
         entries: commands(),
+        recent: RecentExCommands::default(),
     };
     let (_, events, cx) = open(cx, content);
     // 先頭は打ったものをそのまま実行する行、そのあと `:enew`（別名 `new`）、そのあとふつうのコマンド
@@ -640,6 +647,7 @@ fn ex_enter_hands_over_the_command_as_typed(cx: &mut TestAppContext) {
     let content = PaletteContent::Ex {
         text: String::new(),
         entries: commands(),
+        recent: RecentExCommands::default(),
     };
     let (view, events, cx) = open(cx, content);
     for (typed, handed) in [
@@ -991,6 +999,7 @@ fn no_row_is_cut_in_the_ex_palette(cx: &mut TestAppContext) {
     let content = PaletteContent::Ex {
         text: String::new(),
         entries: twenty_commands(),
+        recent: RecentExCommands::default(),
     };
     let (_, _, cx) = open(cx, content);
     assert_no_row_is_cut_while_moving(cx);

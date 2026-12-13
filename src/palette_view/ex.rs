@@ -8,7 +8,7 @@
 
 use gpui_kit::component::command::Command;
 use gpui_kit::{AnyElement, IntoElement as _};
-use zz_core::app::ex_palette::{ExChoice, ExItem, ExPalette, SearchTerms};
+use zz_core::app::ex_palette::{ExChoice, ExItem, ExPalette, RecentExCommands, SearchTerms};
 
 use super::PaletteEvent;
 use super::commands::{self, Colors, Marked, entry_row, row};
@@ -22,7 +22,7 @@ pub(super) struct Ex {
 }
 
 impl Ex {
-    pub(super) fn new(entries: Vec<palette_entries::Entry>) -> Self {
+    pub(super) fn new(entries: Vec<palette_entries::Entry>, recent: RecentExCommands) -> Self {
         let palette = ExPalette::new(
             entries
                 .iter()
@@ -32,7 +32,8 @@ impl Ex {
                     )
                 })
                 .collect(),
-        );
+        )
+        .with_recent(recent);
         Self { entries, palette }
     }
 
@@ -55,6 +56,13 @@ impl Ex {
                 ExItem::Run(text) => Some(row(
                     Marked::plain(format!(":{}", text.as_str())),
                     Marked::plain(""),
+                    None,
+                    None,
+                    colors,
+                )),
+                ExItem::Recent(text) => Some(row(
+                    Marked::plain(format!(":{}", text.as_str())),
+                    Marked::plain(t("recently used")),
                     None,
                     None,
                     colors,

@@ -46,6 +46,7 @@ mod palette_entries;
 mod palette_view;
 mod paths;
 mod prompt;
+mod recent_ex_commands;
 mod recent_store;
 mod recording;
 mod recording_store;

@@ -16,8 +16,8 @@ use zz_core::cli::Launch;
 use zz_core::syntax::{Language, LanguageDefinition, Languages};
 
 use super::{
-    act, file, input, last_notice, open, open_arguments, open_launched, open_path, open_with,
-    press, primary, render, selected_diff, session, set_clipboard, tab_ids, untitled,
+    act, file, input, last_notice, open, open_arguments, open_launched, open_path, open_vim,
+    open_with, press, primary, render, selected_diff, session, set_clipboard, tab_ids, untitled,
     wait_for_persist, with_vim, without_vim,
 };
 use crate::actions::{
@@ -121,6 +121,41 @@ fn palette_rows(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Ve
             .palette
             .as_ref()
             .map_or_else(Vec::new, |open| open.view.read(cx).marked_rows())
+    })
+}
+
+/// 機微なタブで実行した Ex コマンドは、`:` のパレットに並べるために覚えない（ほかのタブのパレットに出さない）。
+/// ふつうのタブで実行したものは覚える
+#[gpui_kit::test]
+fn ex_commands_run_in_a_sensitive_tab_are_not_remembered(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let (workspace, cx) = open_vim(cx, &host);
+    let run = |cx: &mut VisualTestContext, command: &str| {
+        press(cx, ":");
+        input(cx, command);
+        press(cx, "enter");
+    };
+    choose(&workspace, cx, &sample_secret());
+    run(cx, "s/a/x/");
+    assert_eq!(recent_ex_commands(cx), [] as [&str; 0]);
+    choose(&workspace, cx, &Languages::builtin().plain());
+    run(cx, "s/b/y/");
+    assert_eq!(recent_ex_commands(cx), ["s/b/y/"]);
+    assert_eq!(
+        workspace.read_with(cx, |workspace, cx| workspace
+            .selected_document()
+            .map(|view| view.read(cx).text(cx).to_string())),
+        Some("xyc".to_string())
+    );
+}
+
+/// `:` のパレットに並べるために覚えている Ex コマンド（新しい順）
+fn recent_ex_commands(cx: &mut VisualTestContext) -> Vec<String> {
+    cx.update(|_, cx| {
+        crate::recent_ex_commands::current(cx)
+            .iter()
+            .map(|text| text.as_str().to_string())
+            .collect()
     })
 }
 

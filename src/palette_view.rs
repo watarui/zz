@@ -31,7 +31,7 @@ use gpui_kit::{
     SharedString, Styled as _, Subscription, TestSupportExt as _, Window, div, px,
 };
 use std::path::PathBuf;
-use zz_core::app::ex_palette::ExChoice;
+use zz_core::app::ex_palette::{ExChoice, RecentExCommands};
 use zz_core::app::go_to_file::Candidate;
 use zz_core::app::tabs::TabId;
 use zz_core::command::CommandId;
@@ -104,10 +104,12 @@ pub enum PaletteContent {
         names: Vec<SharedString>,
         current: SharedString,
     },
-    /// Vim の `:`。`text` は Vim が入れた最初の文字（Visual からなら `'<,'>`）、`entries` はふつうのコマンド
+    /// Vim の `:`。`text` は Vim が入れた最初の文字（Visual からなら `'<,'>`）、`entries` はふつうのコマンド、
+    /// `recent` は一覧の頭に並べる最近実行した Ex コマンド
     Ex {
         text: String,
         entries: Vec<palette_entries::Entry>,
+        recent: RecentExCommands,
     },
     /// 決まった行から 1 つを選ぶ。`current` は今の値の行（印を付け、その行から始める）、`placeholder` は
     /// 検索欄が空のときに出す薄い字
@@ -200,9 +202,13 @@ impl PaletteView {
                 initial_row = themes.current_row();
                 OpenContent::Themes(themes)
             }
-            PaletteContent::Ex { text, entries } => {
+            PaletteContent::Ex {
+                text,
+                entries,
+                recent,
+            } => {
                 state.update(cx, |state, cx| state.set_query(text, window, cx));
-                OpenContent::Ex(ex::Ex::new(entries))
+                OpenContent::Ex(ex::Ex::new(entries, recent))
             }
             PaletteContent::Choices {
                 rows,

@@ -114,6 +114,10 @@ impl DocumentView {
             self.vim.machine.command_line(),
             Some((CommandLineKind::Ex, _))
         );
+        // `:` のパレットの頭に並べるために覚える。機微なタブで打ったものは、ほかのタブのパレットに出さないので覚えない
+        if ex && !self.document.is_sensitive() {
+            crate::recent_ex_commands::remember(text, cx);
+        }
         if ex && self.table_ex(text, window, cx) {
             return;
         }
