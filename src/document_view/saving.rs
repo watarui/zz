@@ -639,13 +639,15 @@ impl DocumentView {
                 }
             }
             Some(Err(error)) => {
-                self.send_document(DocumentEvent::WriteFailed, window, cx);
+                let disk = self.disk_after_failed_write(&writing.path);
+                self.send_document(DocumentEvent::WriteFailed { disk }, window, cx);
                 self.show_notice(Shown::error(&message!("Cannot save: {}", error)));
             }
             // 置き場は書き終えてから Future が終わるので、ここへは来ない（来たら書けなかったものとして扱う）
             None => {
                 log::warn!("file.write_outcome_missing");
-                self.send_document(DocumentEvent::WriteFailed, window, cx);
+                let disk = self.disk_after_failed_write(&writing.path);
+                self.send_document(DocumentEvent::WriteFailed { disk }, window, cx);
             }
         }
         cx.notify();
@@ -775,6 +777,16 @@ impl DocumentView {
             let _ = this.update_in(cx, then);
         })
         .detach();
+    }
+
+    /// 書けなかった保存のあとの、このタブのファイルのディスクの今の印（ファイルがない・取れない・`path` がほかの
+    /// ファイルなら `None`）。その場で書く保存が途中で失敗すると、書きかけでファイルが変わるので、取り直して覚え
+    /// 直させる（[`DocumentEvent::WriteFailed`]。次の `:w` を「ほかで書き換えられた」と止めない）
+    fn disk_after_failed_write(&self, path: &Path) -> Option<DiskStamp> {
+        if self.write_target(path) == WriteTarget::OtherFile {
+            return None;
+        }
+        self.host.disk_stamp(path)
     }
 
     /// `path` がこのタブのファイルか。別の名前（`..` を含むパス・シンボリックリンク）で指していても、

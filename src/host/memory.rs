@@ -72,6 +72,8 @@ pub struct MemoryHost {
     temporary_folders: Mutex<Vec<PathBuf>>,
     /// 次の保存で失敗させる手順とエラー（たどったあとのパス → 手順とエラーの種類）
     save_failures: Mutex<HashMap<PathBuf, (FailedStep, std::io::ErrorKind)>>,
+    /// 次のその場で書く保存を、途中で失敗させる（たどったあとのパス → 書けたことにする頭のバイト数）
+    torn_writes: Mutex<HashMap<PathBuf, usize>>,
     /// 書けた保存の書き方（書けた順）
     save_methods: Mutex<Vec<SaveMethod>>,
     /// 保存の一時ファイルの名前に入れる通し番号
@@ -389,6 +391,13 @@ impl MemoryHost {
     pub fn fail_next_save(&self, path: &str, step: FailedStep, kind: std::io::ErrorKind) {
         let resolved = self.resolve(Path::new(path));
         lock(&self.save_failures).insert(resolved, (step, kind));
+    }
+
+    /// `path` への次のその場で書く保存を、頭の `kept` バイトだけ書いたところで、ディスクがいっぱいで失敗させる
+    /// （本物のその場で書く保存は、ファイルを空にしてから書くので、書きかけが残る）
+    pub fn tear_next_write(&self, path: &str, kept: usize) {
+        let resolved = self.resolve(Path::new(path));
+        lock(&self.torn_writes).insert(resolved, kept);
     }
 
     /// 消せない保存の一時ファイルにする（[`Host::remove_save_temporaries`] が残ったものとして返す）
@@ -909,7 +918,15 @@ impl MemoryHost {
                 std::io::ErrorKind::PermissionDenied,
             )));
         }
-        self.write_bytes(&self.resolve(path), bytes.to_vec());
+        let resolved = self.resolve(path);
+        let torn = lock(&self.torn_writes).remove(&resolved);
+        if let Some(kept) = torn {
+            self.write_bytes(&resolved, bytes.get(..kept).unwrap_or(bytes).to_vec());
+            return Err(SaveError::Io(std::io::Error::from(
+                std::io::ErrorKind::StorageFull,
+            )));
+        }
+        self.write_bytes(&resolved, bytes.to_vec());
         log::info!(
             "file.saved name={logged_name} bytes={} method=in_place reason={}",
             bytes.len(),

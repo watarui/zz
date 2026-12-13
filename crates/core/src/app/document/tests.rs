@@ -4629,7 +4629,7 @@ fn returning_while_reading_or_writing_does_nothing() {
         file.handle(returned(elsewhere), &config()),
         Vec::<DocumentEffect>::new()
     );
-    let _ = file.handle(DocumentEvent::WriteFailed, &config());
+    let _ = file.handle(DocumentEvent::WriteFailed { disk: None }, &config());
     assert_eq!(file.file_work(), None);
     assert_eq!(file.handle(returned(elsewhere), &config()).len(), 1);
 }
@@ -4656,7 +4656,42 @@ fn writing_becomes_saved_only_when_it_ends() {
     assert_eq!(file.changes(), Changes::Saved);
 }
 
-/// 書けなかったら、保存していない変更のまま。印も覚え直さない
+/// 書けなかったあとに Shell がこのタブのファイルの印を取り直して渡したら、その印を覚え直す（その場で書く保存が
+/// 途中で失敗して変わったファイルは、自分の書きかけなので、次の保存は止めずに書き直す）。そのあとにまた変われば止める
+#[test]
+fn a_failed_write_remembers_the_stamp_taken_after_it() {
+    let read = stamp(1, 4);
+    let torn = stamp(2, 2);
+    let mut file = read_with(Some(read));
+    let _ = file.handle(edited(1), &config());
+    let _ = file.handle(DocumentEvent::WriteStarted(Revision::default()), &config());
+    assert_eq!(
+        file.handle(DocumentEvent::WriteFailed { disk: Some(torn) }, &config()),
+        [DocumentEffect::Persist]
+    );
+    assert_eq!(file.changes(), Changes::Unsaved);
+    assert_eq!(
+        file.judge_save(SaveForce::Unforced, Some(torn)),
+        SaveVerdict::Write
+    );
+    assert_eq!(
+        file.judge_save(SaveForce::Unforced, Some(stamp(3, 9))),
+        SaveVerdict::ChangedElsewhere
+    );
+    // 書いていないときに届いた「書けなかった」の印は覚えない
+    let _ = file.handle(
+        DocumentEvent::WriteFailed {
+            disk: Some(stamp(3, 9)),
+        },
+        &config(),
+    );
+    assert_eq!(
+        file.judge_save(SaveForce::Unforced, Some(stamp(3, 9))),
+        SaveVerdict::ChangedElsewhere
+    );
+}
+
+/// 書けなかったら、保存していない変更のまま。印を渡されなければ、印も覚え直さない
 #[test]
 fn a_failed_write_stays_unsaved() {
     let read = stamp(1, 4);
@@ -4665,7 +4700,7 @@ fn a_failed_write_stays_unsaved() {
     let _ = file.handle(DocumentEvent::WriteStarted(Revision::default()), &config());
     // 書いている間に止めていたセッションの書き出しを頼み直す（書いていなければ頼まない）
     assert_eq!(
-        file.handle(DocumentEvent::WriteFailed, &config()),
+        file.handle(DocumentEvent::WriteFailed { disk: None }, &config()),
         [DocumentEffect::Persist]
     );
     assert_eq!(file.changes(), Changes::Unsaved);
@@ -4674,7 +4709,7 @@ fn a_failed_write_stays_unsaved() {
         SaveVerdict::Write
     );
     assert_eq!(
-        file.handle(DocumentEvent::WriteFailed, &config()),
+        file.handle(DocumentEvent::WriteFailed { disk: None }, &config()),
         Vec::<DocumentEffect>::new()
     );
 }
@@ -4738,7 +4773,7 @@ fn closing_while_writing_decides_after_the_write() {
     let mut failing = read_with(Some(stamp(1, 4)));
     let _ = failing.handle(edited(1), &config());
     let _ = failing.handle(DocumentEvent::WriteStarted(Revision::default()), &config());
-    let _ = failing.handle(DocumentEvent::WriteFailed, &config());
+    let _ = failing.handle(DocumentEvent::WriteFailed { disk: None }, &config());
     assert_eq!(
         failing.close_check(&text),
         CloseCheck::Confirm(Loss::UnsavedChanges)

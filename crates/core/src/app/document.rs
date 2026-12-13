@@ -388,8 +388,13 @@ pub enum DocumentEvent {
     /// から受け直す（[`SaveVerdict::AfterWriting`]）。裏で尋ねているディスクの印・読み直しの結果は古くなる。
     /// 書くテキストの版を添える（変化の知らせより先に届くことがある。マクロの `x:w`）
     WriteStarted(Revision),
-    /// 書けなかった（知らせるのは Shell）
-    WriteFailed,
+    /// 書けなかった（知らせるのは Shell）。`disk` は、このタブのファイルに書こうとして書けなかったあとに Shell が
+    /// 取った、ディスクの今の印（ファイルがない・取れない・ほかのファイルに書こうとしたなら `None`）。書く直前に
+    /// ほかで書き換えられていないことは確かめたので、そのあとの変化は自分の書きかけとみなして、この印を覚え直す
+    /// （その場で書く保存が途中で失敗してファイルが変わっても、次の保存は止めずに書き直す）
+    WriteFailed {
+        disk: Option<DiskStamp>,
+    },
 }
 
 /// 設定の `files.read_only_tracked` が ON のとき、開いたファイルの git の状態が届くまで、テキストを変える編集を
@@ -1716,7 +1721,7 @@ impl Document {
             } => self.opened(*document, text, cursor, config),
             DocumentEvent::ReadFailed => self.read_ended(),
             DocumentEvent::WriteStarted(revision) => self.write_started(revision),
-            DocumentEvent::WriteFailed => self.write_failed(),
+            DocumentEvent::WriteFailed { disk } => self.write_failed(disk),
         }
     }
 
@@ -1765,13 +1770,17 @@ impl Document {
         Vec::new()
     }
 
-    /// 書けなかった: 保存していない変更のまま、書いていない状態に戻る。書いている間に止めていたセッションの
-    /// 書き出しを、頼み直す（保存していない本文を残す）
-    fn write_failed(&mut self) -> Vec<DocumentEffect> {
+    /// 書けなかった: 保存していない変更のまま、書いていない状態に戻る。`disk`（書けなかったあとのこのタブのファイルの
+    /// 印）があれば覚え直す（[`DocumentEvent::WriteFailed`]）。書いている間に止めていたセッションの書き出しを、
+    /// 頼み直す（保存していない本文を残す）
+    fn write_failed(&mut self, disk: Option<DiskStamp>) -> Vec<DocumentEffect> {
         if !matches!(self.busy, Busy::Writing { .. }) {
             return Vec::new();
         }
         self.busy = Busy::Idle;
+        if let Some(stamp) = disk {
+            self.disk = KnownDisk::Stamp(stamp);
+        }
         vec![DocumentEffect::Persist]
     }
 

@@ -171,6 +171,55 @@ fn a_save_that_cannot_write_its_temporary_fails_and_the_next_write_works(cx: &mu
     assert_eq!(host.save_methods(), [SaveMethod::Rename]);
 }
 
+/// ハードリンクのある（その場で書く）`/w/a.txt`（`abcdef`）を開いて 1 文字消し、`:w` を頭の 2 バイトを書いた
+/// ところで失敗させる。ディスクには書きかけが残る
+fn tear_an_in_place_save(
+    cx: &mut TestAppContext,
+) -> (
+    Arc<MemoryHost>,
+    Entity<DocumentView>,
+    &mut VisualTestContext,
+) {
+    let host = Arc::new(
+        MemoryHost::default()
+            .with_file("/w/a.txt", "abcdef\n")
+            .with_hard_link("/w/a.txt"),
+    );
+    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    host.tear_next_write("/w/a.txt", 2);
+    keys(cx, "x:w<enter>");
+    assert_eq!(host.bytes("/w/a.txt"), Some(b"bc".to_vec()));
+    assert_eq!(
+        message(&view, cx),
+        ("Cannot save: no storage space".to_string(), true)
+    );
+    assert!(unsaved(&view, cx));
+    (host, view, cx)
+}
+
+/// その場で書く保存が途中で失敗して、ファイルが書きかけで変わっても、次の `:w` は「ほかで書き換えられた」と止めず
+/// に書き直す（書く直前に確かめたあとの変化は、自分の書きかけ）
+#[gpui_kit::test]
+fn the_write_after_a_torn_in_place_save_rewrites_the_file(cx: &mut TestAppContext) {
+    let (host, view, cx) = tear_an_in_place_save(cx);
+    keys(cx, ":w<enter>");
+    assert_eq!(host.bytes("/w/a.txt"), Some(b"bcdef\n".to_vec()));
+    let (shown, error) = message(&view, cx);
+    assert!(shown.starts_with("Saved") && !error, "{shown}");
+    assert!(!unsaved(&view, cx));
+}
+
+/// 途中で失敗した保存のあとに、ほかのアプリがファイルを書き換えたら、次の `:w` は止める（印は失敗したときに
+/// 取り直したもので、そのあとの変化は見る）
+#[gpui_kit::test]
+fn a_change_elsewhere_after_a_torn_save_still_stops_the_write(cx: &mut TestAppContext) {
+    let (host, view, cx) = tear_an_in_place_save(cx);
+    host.write_file("/w/a.txt", "from vim\n");
+    keys(cx, ":w<enter>");
+    assert_eq!(host.bytes("/w/a.txt").as_deref(), Some(ELSEWHERE));
+    assert_eq!(message(&view, cx), (CHANGED_ELSEWHERE.to_string(), true));
+}
+
 /// 末尾に改行を足す設定でも、ほかで書き換えられて止めた保存では本文を変えない（足すのは書くと決めたあと）。
 /// `:w!` で書くときに足す。変更のないタブに戻って読み直すときは足さない（ファイルのまま）
 #[gpui_kit::test]
