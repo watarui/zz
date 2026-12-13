@@ -1013,6 +1013,57 @@ fn reading_again_turns_off_soft_wrap_before_the_text_is_replaced_only_when_the_w
     assert!(!reload(&mut chosen, "/tmp/a.txt", &large));
 }
 
+/// 読み直して色付けをやめるとき（大きくなった）だけ、テキストを置き換える前に色付けを合わせてもらう（`Highlight` を
+/// `Reload` の前に）。色を付けたまま置き換えると、エディタコンポーネントは新しい全文を解析する。色付けを続けるとき・
+/// 始めるとき（小さくなった）・もともと付けないときは、今までどおり置き換えたあと（先に合わせると、色付けを始める
+/// ときに今の全文を解析する）
+#[test]
+fn reading_again_turns_off_highlighting_before_the_text_is_replaced_only_when_it_ends() {
+    let config = config();
+    // 置き換えの前に色付けを合わせてもらうか（色付けは、置き換えの前か後のどちらか 1 回だけ頼む）
+    let reload = |document: &mut Document, text: &str| {
+        let path = "/tmp/a.rs";
+        let effects = document.handle(
+            DocumentEvent::Loaded {
+                path: PathBuf::from(path).into(),
+                document: decoded(text),
+                language: Languages::builtin().detect(path, text),
+                detected_before: document.language().clone(),
+                disk: None,
+                reading: ASKED,
+            },
+            &config,
+        );
+        let position = |wanted: fn(&DocumentEffect) -> bool| {
+            let found: Vec<usize> = (0..effects.len())
+                .filter(|&at| wanted(&effects[at]))
+                .collect();
+            assert_eq!(found.len(), 1, "{effects:?}");
+            found[0]
+        };
+        let reload = position(|effect| matches!(effect, DocumentEffect::Reload { .. }));
+        let highlight = position(|effect| *effect == DocumentEffect::Highlight);
+        highlight < reload
+    };
+    let small = "fn f() {}\n";
+    let large = format!("{small}{}", text_of(LARGE_TEXT_BYTES + 1));
+    let mut document = from_file("/tmp/a.rs", &decoded(small));
+    assert!(document.highlights());
+    assert!(!reload(&mut document, small), "付けたまま");
+    assert!(reload(&mut document, &large), "大きくなった");
+    assert!(!document.highlights());
+    assert!(!reload(&mut document, &large), "もう切れている");
+    assert!(!reload(&mut document, small), "付けるようになる");
+    assert!(document.highlights());
+    // このタブで選んだ色付けは、大きくなっても続く
+    document.handle(
+        DocumentEvent::SetOption(VimOption::Highlight, Toggle::On),
+        &config,
+    );
+    assert!(!reload(&mut document, &large));
+    assert!(document.highlights());
+}
+
 /// 大きいテキストに、あとから折り返しを入れるときだけ先に知らせる（エディタコンポーネントがまだ折り返しておらず、
 /// このタブは折り返す）。普通の大きさ・折り返しを切るとき・もう折り返しているときは知らせない
 #[test]

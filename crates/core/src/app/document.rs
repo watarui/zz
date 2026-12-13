@@ -507,7 +507,9 @@ pub enum DocumentEffect {
         disk: DiskStamp,
         ticket: DiskTicket,
     },
-    /// シンタックスハイライトをやり直す（間引くのは Shell）
+    /// シンタックスハイライトをやり直す（間引くのは Shell）。読み直して色付けをやめるとき（大きいテキストを読んだ）
+    /// だけ、[`Self::Reload`] の前に返す（色を付けたまま置き換えると、エディタコンポーネントは新しい全文を解析する）。
+    /// ほかの読み直しでは `Reload` のあと
     Highlight,
     /// セッション（タブの並びと無題のタブ）を書き出す（persist。間引くのは Shell）
     Persist,
@@ -1889,7 +1891,9 @@ impl Document {
 
     /// ファイルを読み込んだ: 付帯情報をファイルのものにし、テキストを置き換えてもらう（[`Reading::Unchanged`] なら
     /// 置き換えない）。読んだテキストの大きさ・言語で折り返さなくなるなら、置き換える前に折り返しを切ってもらう
-    /// （[`DocumentEffect::TurnOffSoftWrap`]）。カーソルと知らせは、何のために読んだか（`reading`）で決める
+    /// （[`DocumentEffect::TurnOffSoftWrap`]）。色付けをやめるなら、置き換える前に色付けを合わせてもらう
+    /// （[`DocumentEffect::Highlight`]。ほかのときは置き換えたあと）。カーソルと知らせは、何のために読んだか
+    /// （`reading`）で決める
     fn loaded(
         &mut self,
         path: PathBuf,
@@ -1936,10 +1940,18 @@ impl Document {
             }
         };
         let wrapped = self.soft_wraps(config);
+        let highlighted = self.highlights();
         let before = self.weight;
         self.set_file(path, &document, language, KnownDisk::from(disk));
         let turn_off =
             (wrapped && !self.soft_wraps(config)).then_some(DocumentEffect::TurnOffSoftWrap);
+        // 色付けをやめるなら、置き換える前に合わせてもらう（色を付けたまま置き換えると、エディタコンポーネントは新しい
+        // 全文を解析する）。続ける・始めるなら置き換えたあと（先に合わせると、始めるときに今の全文を解析する）
+        let (highlight_before, highlight_after) = if highlighted && !self.highlights() {
+            (Some(DocumentEffect::Highlight), None)
+        } else {
+            (None, Some(DocumentEffect::Highlight))
+        };
         // 重くなったら、切ったものを知らせる（読み直したという知らせより後に出して、そちらを見せる）
         let heavier = self
             .weight
@@ -1956,14 +1968,15 @@ impl Document {
         let cursor = cursor.offset_in(&text);
         turn_off
             .into_iter()
+            .chain(highlight_before)
             .chain([
                 DocumentEffect::Reload {
                     text: text.into_string().into(),
                 },
                 DocumentEffect::MoveCursor(cursor),
-                DocumentEffect::Highlight,
-                DocumentEffect::Persist,
             ])
+            .chain(highlight_after)
+            .chain([DocumentEffect::Persist])
             .chain(after)
             .chain(heavier)
             .collect()

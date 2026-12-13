@@ -534,6 +534,24 @@ fn reading_the_file_again_decides_the_highlighting_again(cx: &mut TestAppContext
     assert_eq!(message(&view, cx).0, LARGE_TEXT, "重くなったので知らせる");
 }
 
+/// 読み直して大きくなるときは、置き換える前に色付けを切る（色を付けたまま置き換えると、エディタコンポーネントは
+/// 新しい全文を解析する）。置き換えたあとの見た目は切る順によらないので、置き換えた直後にエディタコンポーネントへ
+/// 渡してあった言語の名前を見る。小さいまま読み直すときは色を付けたまま置き換え、小さくなるときは置き換えたあとで
+/// 色付けを戻す
+#[gpui_kit::test]
+fn the_highlighting_is_cut_before_a_large_text_replaces_the_text(cx: &mut TestAppContext) {
+    let (host, view, cx) = open_with_host(cx, "/w/a.rs", SMALL_RUST, |_| {});
+    host.write_file("/w/a.rs", &format!("{SMALL_RUST}// more\n"));
+    keys(cx, ":e!<enter>");
+    host.write_file("/w/a.rs", &large_rust());
+    keys(cx, ":e!<enter>");
+    host.write_file("/w/a.rs", SMALL_RUST);
+    keys(cx, ":e!<enter>");
+    let names = view.read_with(cx, |view, _| view.applied.reload_highlighters().to_vec());
+    assert_eq!(names, ["rust", "zz-plain:rust", "zz-plain:rust"]);
+    assert_eq!(editor_language(&view, cx), "rust");
+}
+
 /// 設定を読み直しても（config.toml を保存した・テーマを選んだ。言語の定義も読み直す）、大きさで切った色付けは
 /// 戻らない。`:set syntax` で選んだものも保つ
 #[gpui_kit::test]

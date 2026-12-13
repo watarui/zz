@@ -48,6 +48,10 @@ pub(super) struct Applied {
     /// 確かめる）
     #[cfg(test)]
     reloads: Vec<bool>,
+    /// 読み直した中身で全文を置き換えた直後に、エディタコンポーネントに渡してあった言語の名前（古い順。[`Self::reloads`]
+    /// と同じく、置き換えの途中を確かめる）
+    #[cfg(test)]
+    reload_highlighters: Vec<String>,
     /// 読み込み中のタブに読んだ中身を入れた直後に、エディタコンポーネントがその中身を折り返していたか（古い順。
     /// [`Self::reloads`] と同じく、入れる途中を確かめる）
     #[cfg(test)]
@@ -94,6 +98,8 @@ impl Applied {
             tinted: document.highlights(),
             #[cfg(test)]
             reloads: Vec::new(),
+            #[cfg(test)]
+            reload_highlighters: Vec::new(),
             #[cfg(test)]
             populates: Vec::new(),
         }
@@ -147,11 +153,19 @@ impl Applied {
         &self.reloads
     }
 
-    /// 読み直した中身（と JSON を置き直したもの）で置き換えた直後の、エディタコンポーネントの折り返しを覚える
-    /// （折り返していれば、段が行より多い）
+    /// 読み直した中身で置き換えた直後に、エディタコンポーネントに渡してあった言語の名前（古い順。テストで確かめる）
+    #[cfg(test)]
+    pub(super) fn reload_highlighters(&self) -> &[String] {
+        &self.reload_highlighters
+    }
+
+    /// 読み直した中身（と JSON を置き直したもの）で置き換えた直後の、エディタコンポーネントの折り返し（折り返して
+    /// いれば、段が行より多い）と、渡してあった言語の名前を覚える
     #[cfg(test)]
     pub(super) fn record_reload(&mut self, state: &gpui_kit::component::input::EditorState) {
         self.reloads.push(wraps(state));
+        self.reload_highlighters
+            .push(state.language_name().to_string());
     }
 
     /// 読み込み中のタブに読んだ中身を入れた直後に、エディタコンポーネントが折り返していたか（古い順。テストで
