@@ -13,9 +13,17 @@
 //! - キー: 場面の `keys.linux` / `keys.mac`（流している OS のほう。どの OS でも同じなら `keys`）をそのまま渡す。
 //!   読み替えはせず、キーの割り当てもふつうの起動と同じまま。流している OS のキーがなければ場面を止める
 //! - クリック: 押す所は名前で指す（[`zz_scene::scene::Target`]）。`status-bar.read-only` は、`status-bar` の id を持つ
-//!   要素の下の `read-only` の id の要素（上流の試験の道具が、描いた要素の id と場所を覚えている）。本文の行と桁・表の
+//!   要素の下の `read-only` の id の要素（上流の試験の道具が、描いた要素の id と場所を覚えている）。数字だけの語は、
+//!   上流が番号で付けた id に当たる（`tab-strip.2` はタブの並びの 3 つ目のタブ）。本文の行と桁・表の
 //!   セルは、選んでいるタブの画面に場所を聞く。見つからない・2 つ以上ある・画面の外なら場面を止める（座標では押さない。
-//!   OS やフォントで配置が違うと外れ、外れても場面は気づけないため）
+//!   OS やフォントで配置が違うと外れ、外れても場面は気づけないため）。続けて押す（`clicks`）2 回目からは、押した回数を
+//!   2・3 と増やして渡す
+//! - ドラッグ: 押す所と離す所を、押す前の画面で決める。押す所でボタンを押し、押したまま 8 回に分けて離す所まで動かして
+//!   離す（上流の試験の道具の `drag` と同じ動かし方）
+//! - ホイール: 縦は `ScrollDelta` の y、横は x に、1 目盛りずつ [`zz_scene::scene::WHEEL_LINES`] 行を渡す
+//! - ウインドウ（手順 `window`）: 前から外すときは、何も描かない 2 つ目のウインドウ（最初に使うときに作る）を前に
+//!   する。試験用のプラットフォームが、zz のウインドウに「前から外れた」を知らせる（本物の OS と同じ入口。
+//!   `observe_window_activation` が受ける）。戻すときは zz のウインドウを前にする
 //! - 文字（手順 `text`）: 選んでいるタブの本文の入力欄に、日本語入力の確定と同じ口で入れる（キーの割り当てを通らない）。
 //!   本文の入力欄にフォーカスがなければ場面を止める
 //! - 日本語入力（手順 `preedit`・`commit`）: OS の日本語入力の代わりに、選んでいるタブのフォーカスのある入力欄
@@ -63,15 +71,16 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use gpui_kit::test::{ElementSnapshot, TestQueryExt as _, TestWindowExt};
 use gpui_kit::{
-    AnyWindowHandle, AppContext as _, ElementId, Entity, HeadlessAppContext, InputEvent as _,
-    Keystroke, Modifiers, ModifiersChangedEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, Pixels, Point, ScrollDelta, ScrollEvent, Window, point, px, size,
+    AnyWindowHandle, AppContext as _, Context, ElementId, Entity, HeadlessAppContext,
+    InputEvent as _, IntoElement, Keystroke, Modifiers, ModifiersChangedEvent, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Render, ScrollDelta, ScrollEvent,
+    Window, div, point, px, size,
 };
 use zz_core::cli::{self, Invocation, Request};
 use zz_scene::element_tree::{self, Focus, PathPart, State};
 use zz_scene::keys::{KeyPress, Modifier, Press};
 use zz_scene::log_check::{self, Allowance};
-use zz_scene::scene::{self, Button, Os, Scene, Step, Target};
+use zz_scene::scene::{self, Axis, Button, Os, Scene, Step, Target, WindowChange};
 
 use crate::document_view::{DocumentView, ROW_NUMBER_ID};
 use crate::workspace::Workspace;
@@ -97,6 +106,9 @@ const LOG_POLL_REAL: Duration = Duration::from_millis(10);
 
 /// 打鍵や時計を進めたあと、次のフレームの仕事がなくなるまで描く回数の上限（点滅などで仕事が尽きないときのため）
 const MAX_FRAMES: usize = 8;
+
+/// ドラッグで、押す所から離す所までを分けて動かす回数（上流の試験の道具の `drag` と同じ）
+const DRAG_MOVES: u8 = 8;
 
 /// 場面の再生を頼まれていれば流して、終了コードを返す（頼まれていなければ `None`）
 pub fn run_if_requested() -> Option<ExitCode> {
@@ -487,6 +499,17 @@ struct Player {
     masks: element_tree::Masks,
     /// 並びの確かめで、窓からはみ出してよい要素の ID の並びの頭（シナリオの `allow_overflow`）
     allow_overflow: Vec<String>,
+    /// 手順 `window` で zz のウインドウを前から外すために前にする、何も描かないウインドウ（最初に使うときに作る）
+    elsewhere: Option<AnyWindowHandle>,
+}
+
+/// 手順 `window` で前にする、何も描かないウインドウの中身（ほかのアプリのウインドウの代わり）
+struct Elsewhere;
+
+impl Render for Elsewhere {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+    }
 }
 
 impl Player {
@@ -560,6 +583,7 @@ impl Player {
             heartbeat,
             masks: tree_masks(scene),
             allow_overflow: scene.allow_overflow.clone(),
+            elsewhere: None,
         };
         player.with_window(|window, _| window.activate_window())?;
         player.settle()?;
@@ -647,28 +671,15 @@ impl Player {
                 self.pass(STROKE_GAP)?;
                 self.pass(Duration::from_millis(*after_ms))?;
             }
-            Step::Click {
-                target,
-                button,
-                after_ms,
-            } => {
-                let at = self.point_of(target)?;
-                self.click(at, *button)?;
+            mouse @ (Step::Click { after_ms, .. }
+            | Step::Drag { after_ms, .. }
+            | Step::Move { after_ms, .. }
+            | Step::Wheel { after_ms, .. }) => {
+                self.mouse(mouse)?;
                 self.pass(Duration::from_millis(*after_ms))?;
             }
-            Step::Move { at, after_ms } => {
-                self.move_to(*at)?;
-                self.pass(Duration::from_millis(*after_ms))?;
-            }
-            Step::Wheel {
-                notches,
-                at,
-                after_ms,
-            } => {
-                if let Some(at) = at {
-                    self.move_to(*at)?;
-                }
-                self.wheel(*notches)?;
+            Step::Window { change, after_ms } => {
+                self.change_window(*change)?;
                 self.pass(Duration::from_millis(*after_ms))?;
             }
             Step::Wait(ms) => self.pass(Duration::from_millis(*ms))?,
@@ -711,6 +722,36 @@ impl Player {
             Step::AllowLog(_) => {}
         }
         Ok(Ok(String::new()))
+    }
+
+    /// マウスの手順（押す・ドラッグ・動かす・ホイール）の入力を送る（`after` の時計は呼ぶ側が進める）
+    fn mouse(&mut self, step: &Step) -> Result<(), String> {
+        match step {
+            Step::Click {
+                target,
+                button,
+                clicks,
+                ..
+            } => {
+                let at = self.point_of(target)?;
+                self.click(at, *button, *clicks)
+            }
+            Step::Drag { from, to, .. } => {
+                let from = self.point_of(from)?;
+                let to = self.point_of(to)?;
+                self.drag(from, to)
+            }
+            Step::Move { at, .. } => self.move_to(*at),
+            Step::Wheel {
+                notches, axis, at, ..
+            } => {
+                if let Some(at) = at {
+                    self.move_to(*at)?;
+                }
+                self.wheel(*notches, *axis)
+            }
+            _ => Ok(()),
+        }
     }
 
     /// ウインドウに触る（ウインドウがなくなっていれば `Err`）
@@ -830,15 +871,20 @@ impl Player {
         })?
     }
 
-    /// マウスをそこへ動かし、ボタンを押して離す
-    fn click(&mut self, at: Point<Pixels>, button: Button) -> Result<(), String> {
+    /// マウスをそこへ動かし、ボタンを `clicks` 回押して離す（2 回目からは押した回数を 2・3 と増やして渡す）
+    fn click(&mut self, at: Point<Pixels>, button: Button, clicks: usize) -> Result<(), String> {
         self.move_to([f64::from(at.x.as_f32()), f64::from(at.y.as_f32())])?;
+        let button = mouse_button(button);
+        for click_count in 1..=clicks {
+            self.button_down(button, click_count)?;
+            self.button_up(button, click_count)?;
+        }
+        Ok(())
+    }
+
+    /// 今のマウスの場所でボタンを押す（OS が数えた、続けて押した回数 `click_count` を添える）
+    fn button_down(&mut self, button: MouseButton, click_count: usize) -> Result<(), String> {
         let position = self.mouse;
-        let button = match button {
-            Button::Left => MouseButton::Left,
-            Button::Right => MouseButton::Right,
-            Button::Middle => MouseButton::Middle,
-        };
         self.with_window(|window, cx| {
             let modifiers = window.modifiers();
             window.dispatch_event(
@@ -846,22 +892,8 @@ impl Player {
                     button,
                     position,
                     modifiers,
-                    click_count: 1,
+                    click_count,
                     first_mouse: false,
-                }
-                .to_platform_input(),
-                cx,
-            );
-        })?;
-        self.settle()?;
-        self.with_window(|window, cx| {
-            let modifiers = window.modifiers();
-            window.dispatch_event(
-                MouseUpEvent {
-                    button,
-                    position,
-                    modifiers,
-                    click_count: 1,
                 }
                 .to_platform_input(),
                 cx,
@@ -870,13 +902,79 @@ impl Player {
         self.settle()
     }
 
-    /// 今のマウスの場所でホイールを回す（正は下へ。1 目盛りずつ）
-    fn wheel(&mut self, notches: i32) -> Result<(), String> {
+    /// 今のマウスの場所でボタンを離す
+    fn button_up(&mut self, button: MouseButton, click_count: usize) -> Result<(), String> {
         let position = self.mouse;
+        self.with_window(|window, cx| {
+            let modifiers = window.modifiers();
+            window.dispatch_event(
+                MouseUpEvent {
+                    button,
+                    position,
+                    modifiers,
+                    click_count,
+                }
+                .to_platform_input(),
+                cx,
+            );
+        })?;
+        self.settle()
+    }
+
+    /// `from` で左ボタンを押し、押したまま [`DRAG_MOVES`] 回に分けて `to` まで動かして離す
+    fn drag(&mut self, from: Point<Pixels>, to: Point<Pixels>) -> Result<(), String> {
+        self.move_to([f64::from(from.x.as_f32()), f64::from(from.y.as_f32())])?;
+        self.button_down(MouseButton::Left, 1)?;
+        for step in 1..=DRAG_MOVES {
+            let fraction = f32::from(step) / f32::from(DRAG_MOVES);
+            let position = point(
+                from.x + (to.x - from.x) * fraction,
+                from.y + (to.y - from.y) * fraction,
+            );
+            self.mouse = position;
+            self.with_window(|window, cx| {
+                let modifiers = window.modifiers();
+                window.dispatch_event(
+                    MouseMoveEvent {
+                        position,
+                        pressed_button: Some(MouseButton::Left),
+                        modifiers,
+                    }
+                    .to_platform_input(),
+                    cx,
+                );
+            })?;
+            self.settle()?;
+        }
+        self.button_up(MouseButton::Left, 1)
+    }
+
+    /// 手順 `window` で前にする、何も描かないウインドウ（なければ作る）
+    fn elsewhere(&mut self) -> Result<AnyWindowHandle, String> {
+        if let Some(elsewhere) = self.elsewhere {
+            return Ok(elsewhere);
+        }
+        let elsewhere: AnyWindowHandle = self
+            .cx
+            .open_window(size(px(200.), px(100.)), |_, cx| cx.new(|_| Elsewhere))
+            .map_err(|error| format!("cannot open the other window: {error}"))?
+            .into();
+        self.elsewhere = Some(elsewhere);
+        Ok(elsewhere)
+    }
+
+    /// 今のマウスの場所でホイールを回す（縦は正が下へ、横は正が右へ。1 目盛りずつ）
+    fn wheel(&mut self, notches: i32, axis: Axis) -> Result<(), String> {
+        let position = self.mouse;
+        // GPUI は上へ・左へ回すと正（場面の向きと逆）
         let lines = if notches > 0 {
             -scene::WHEEL_LINES
         } else {
             scene::WHEEL_LINES
+        };
+        let delta = match axis {
+            Axis::Vertical => point(0., lines),
+            Axis::Sideways => point(lines, 0.),
         };
         for _ in 0..notches.unsigned_abs() {
             self.with_window(|window, cx| {
@@ -884,7 +982,7 @@ impl Player {
                 window.dispatch_event(
                     ScrollEvent {
                         position,
-                        delta: ScrollDelta::Lines(point(0., lines)),
+                        delta: ScrollDelta::Lines(delta),
                         modifiers,
                         ..ScrollEvent::default()
                     }
@@ -895,6 +993,18 @@ impl Player {
             self.settle()?;
         }
         Ok(())
+    }
+
+    /// zz のウインドウを前から外す（何も描かないウインドウを前にする）か、前に戻す
+    fn change_window(&mut self, change: WindowChange) -> Result<(), String> {
+        let front = match change {
+            WindowChange::Deactivate => self.elsewhere()?,
+            WindowChange::Activate => self.window,
+        };
+        self.cx
+            .update_window(front, |_, window, _| window.activate_window())
+            .map_err(|error| format!("the window is gone: {error}"))?;
+        self.settle()
     }
 
     /// 絵を撮って PNG（`path`）に書き、同じフレームの要素を、置き換えて（[`element_tree::Masks`]）出力のフォルダ
@@ -1130,11 +1240,15 @@ fn append_file(path: &Path, text: &str) -> Result<(), String> {
 }
 
 /// 名前（`status-bar.read-only`）の要素の真ん中。名前の最後の語がその要素の id で、前の語はその上に順に並ぶ
-/// 要素の id（間にほかの要素があってもよい）。見えているものだけを探し、ちょうど 1 つでなければ `Err`
+/// 要素の id（間にほかの要素があってもよい）。数字だけの語は、上流が番号で付けた id（`tab-strip.2` の `2`。要素の
+/// ツリーにも数字で出る）。見えているものだけを探し、ちょうど 1 つでなければ `Err`
 fn named_point(window: &Window, name: &str) -> Result<Point<Pixels>, String> {
     let words: Vec<ElementId> = name
         .split('.')
-        .map(|word| ElementId::Name(word.to_string().into()))
+        .map(|word| match word.parse::<u64>() {
+            Ok(number) => ElementId::Integer(number),
+            Err(_) => ElementId::Name(word.to_string().into()),
+        })
         .collect();
     let Some((last, scope)) = words.split_last() else {
         return Err(format!("no element named {name:?}"));
@@ -1282,6 +1396,15 @@ fn copy_in_home(from: &str, to: &str) -> Result<(), String> {
     std::fs::read(&from)
         .and_then(|bytes| std::fs::write(&to, bytes))
         .map_err(|error| format!("copy {} {}: {error}", from.display(), to.display()))
+}
+
+/// 場面のボタンを GPUI のボタンにする
+fn mouse_button(button: Button) -> MouseButton {
+    match button {
+        Button::Left => MouseButton::Left,
+        Button::Right => MouseButton::Right,
+        Button::Middle => MouseButton::Middle,
+    }
 }
 
 /// 場面の座標（論理ピクセル）

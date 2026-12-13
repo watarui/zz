@@ -271,6 +271,8 @@ impl TableDelegate {
             })
             .on_mouse_move(move |event: &MouseMoveEvent, window, cx| {
                 if event.pressed_button == Some(MouseButton::Left) {
+                    // 入力の記録: 捕まえる段で見たドラッグの終わりの押す所を、このセルにする
+                    crate::recording::Recorder::dragged_over_cell(pos, cx);
                     let _ =
                         drag.update(cx, |pane, cx| pane.report_ui(Ui::Dragged(pos), window, cx));
                 }

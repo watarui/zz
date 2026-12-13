@@ -1,0 +1,105 @@
+# 確かめの問いを出している間のウインドウの出入りとマウス（cargo xtask shot prompt-window-and-mouse）。問いの後ろの
+# 本文の上でドラッグし、ホイールを回しても、後ろの本文は選ばれず、送られない。問いを出したまま手順 window で
+# ウインドウを前から外して戻しても、問いはキーを受けて答えられる
+about = "見出しの多い a.md の頭の 1 文字を消して閉じようとすると問いが出る。問いの後ろの本文の上でドラッグし、ホイールを下へ 3 目盛り回しても、本文は選ばれず、送られない（絵とツリーは問いが出たときと同じ）。ウインドウを前から外して戻しても問いは出たままで、y で答えるとタブが閉じる"
+size = [900, 480]
+open = ["a.md", "b.txt"]
+config = '''
+[log]
+level = "debug"
+'''
+
+[[file]]
+name = "a.md"
+text = '''
+# Section 1
+
+Body text of section 1.
+
+# Section 2
+
+Body text of section 2.
+
+# Section 3
+
+Body text of section 3.
+
+# Section 4
+
+Body text of section 4.
+
+# Section 5
+
+Body text of section 5.
+
+# Section 6
+
+Body text of section 6.
+
+# Section 7
+
+Body text of section 7.
+
+# Section 8
+
+Body text of section 8.
+
+# Section 9
+
+Body text of section 9.
+
+# Section 10
+
+Body text of section 10.
+
+'''
+
+[[file]]
+name = "b.txt"
+text = "b\n"
+
+[[step]]
+keys = "1gtx"
+
+[[step]]
+keys.linux = "<C-w>"
+keys.mac = "<D-w>"
+
+[[step]]
+wait_log = "tabs.close_asked count=1 loss=unsaved"
+
+[[step]]
+shot = "asked"
+
+[[step]]
+drag = { on = "editor", line = 3 }
+to = { on = "editor", line = 9, column = 5 }
+
+[[step]]
+wheel = 3
+
+# 後ろの本文は選ばれない（選んでいれば、Vim の外で選択が変わったとログに出る）
+[[step]]
+no_log = "selection.changed_outside_vim"
+
+[[step]]
+shot = "mouse-behind"
+
+[[step]]
+window = "deactivate"
+after = 300
+
+[[step]]
+window = "activate"
+
+[[step]]
+shot = "returned"
+
+[[step]]
+keys = "y"
+
+[[step]]
+wait_log = "tabs.close_answered close=true"
+
+[[step]]
+shot = "closed"

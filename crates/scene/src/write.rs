@@ -213,18 +213,7 @@ fn step_table(out: &mut String, step: &Step) {
             repeat,
             after_ms,
         } => {
-            match keys {
-                Keys::Shared(text) => line(out, "keys", &basic(&text.source)),
-                Keys::PerOs { linux, mac } => {
-                    let mut per_os = |os: &str, text: Option<&KeyText>| {
-                        if let Some(text) = text {
-                            line(out, &format!("keys.{os}"), &basic(&text.source));
-                        }
-                    };
-                    per_os("linux", linux.as_ref());
-                    per_os("mac", mac.as_ref());
-                }
-            }
+            keys_lines(out, keys);
             if *repeat != 1 {
                 line(out, "repeat", &repeat.to_string());
             }
@@ -245,12 +234,21 @@ fn step_table(out: &mut String, step: &Step) {
         Step::Click {
             target,
             button,
+            clicks,
             after_ms,
         } => {
             line(out, "click", &click_target(target));
             if *button != Button::Left {
                 line(out, "button", &basic(button_name(*button)));
             }
+            if *clicks != 1 {
+                line(out, "clicks", &clicks.to_string());
+            }
+            after(out, *after_ms);
+        }
+        Step::Drag { from, to, after_ms } => {
+            line(out, "drag", &click_target(from));
+            line(out, "to", &click_target(to));
             after(out, *after_ms);
         }
         Step::Move { at, after_ms } => {
@@ -259,13 +257,18 @@ fn step_table(out: &mut String, step: &Step) {
         }
         Step::Wheel {
             notches,
+            axis,
             at,
             after_ms,
         } => {
-            line(out, "wheel", &notches.to_string());
+            line(out, axis.name(), &notches.to_string());
             if let Some(at) = at {
                 line(out, "at", &point(*at));
             }
+            after(out, *after_ms);
+        }
+        Step::Window { change, after_ms } => {
+            line(out, "window", &basic(change.name()));
             after(out, *after_ms);
         }
         Step::Wait(ms) => line(out, "wait", &ms.to_string()),
@@ -297,6 +300,22 @@ fn step_table(out: &mut String, step: &Step) {
     }
 }
 
+/// 手順 `keys` のキー（どの OS でも同じなら `keys`、OS ごとなら `keys.linux`・`keys.mac`）
+fn keys_lines(out: &mut String, keys: &Keys) {
+    match keys {
+        Keys::Shared(text) => line(out, "keys", &basic(&text.source)),
+        Keys::PerOs { linux, mac } => {
+            let mut per_os = |os: &str, text: Option<&KeyText>| {
+                if let Some(text) = text {
+                    line(out, &format!("keys.{os}"), &basic(&text.source));
+                }
+            };
+            per_os("linux", linux.as_ref());
+            per_os("mac", mac.as_ref());
+        }
+    }
+}
+
 /// 手順の種類の名前（[`Entry`] の `Debug` に出す。中身は出さない）
 fn step_kind(step: &Step) -> &'static str {
     match step {
@@ -305,8 +324,10 @@ fn step_kind(step: &Step) -> &'static str {
         Step::Preedit { .. } => "preedit",
         Step::Commit { .. } => "commit",
         Step::Click { .. } => "click",
+        Step::Drag { .. } => "drag",
         Step::Move { .. } => "move",
-        Step::Wheel { .. } => "wheel",
+        Step::Wheel { axis, .. } => axis.name(),
+        Step::Window { .. } => "window",
         Step::Wait(_) => "wait",
         Step::Shot(_) => "shot",
         Step::Log(_) => "log",
@@ -441,7 +462,7 @@ mod tests {
     use std::path::Path;
 
     use super::*;
-    use crate::scene::{Mask, Os, TypedText, parse};
+    use crate::scene::{Axis, Mask, Os, TypedText, WindowChange, parse};
 
     fn scenes_dir() -> std::path::PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scenes")
@@ -480,6 +501,7 @@ mod tests {
             Step::Click {
                 target: Target::Line { line: 2, column: 1 },
                 button: Button::Left,
+                clicks: 1,
                 after_ms: 40,
             },
         ];
@@ -517,6 +539,7 @@ mod tests {
                     column: 12,
                 },
                 button: Button::Right,
+                clicks: 1,
                 after_ms: DEFAULT_AFTER_MS,
             },
         ];
@@ -530,6 +553,63 @@ mod tests {
                 "click = { on = \"editor\", line = 3, column = 12 }\nbutton = \"right\"\n"
             ),
             "{written}"
+        );
+    }
+
+    /// 続けて押すクリック・ドラッグ・横のホイール・ウインドウの手順も往復する
+    #[test]
+    fn mouse_and_window_steps_round_trip() {
+        let mut scene = Scene::new("x".to_string());
+        scene.steps = vec![
+            Step::Click {
+                target: Target::Cell("B2".to_string()),
+                button: Button::Left,
+                clicks: 2,
+                after_ms: DEFAULT_AFTER_MS,
+            },
+            Step::Drag {
+                from: Target::Line { line: 1, column: 3 },
+                to: Target::Named("tab-strip.2".to_string()),
+                after_ms: 40,
+            },
+            Step::Wheel {
+                notches: -2,
+                axis: Axis::Sideways,
+                at: Some([640.0, 16.5]),
+                after_ms: DEFAULT_AFTER_MS,
+            },
+            Step::Window {
+                change: WindowChange::Deactivate,
+                after_ms: DEFAULT_AFTER_MS,
+            },
+            Step::Window {
+                change: WindowChange::Activate,
+                after_ms: 0,
+            },
+        ];
+        assert_eq!(
+            round_trip(&scene),
+            "about = \"x\"\n\
+             \n\
+             [[step]]\n\
+             click = { on = \"table\", cell = \"B2\" }\n\
+             clicks = 2\n\
+             \n\
+             [[step]]\n\
+             drag = { on = \"editor\", line = 1, column = 3 }\n\
+             to = \"tab-strip.2\"\n\
+             after = 40\n\
+             \n\
+             [[step]]\n\
+             wheel_sideways = -2\n\
+             at = [640.0, 16.5]\n\
+             \n\
+             [[step]]\n\
+             window = \"deactivate\"\n\
+             \n\
+             [[step]]\n\
+             window = \"activate\"\n\
+             after = 0\n"
         );
     }
 
@@ -728,11 +808,13 @@ mod tests {
                 Step::Move { at, after_ms: 1 },
                 Step::Wheel {
                     notches: -2,
+                    axis: Axis::Vertical,
                     at: Some(at),
                     after_ms: DEFAULT_AFTER_MS,
                 },
                 Step::Wheel {
                     notches: 3,
+                    axis: Axis::Vertical,
                     at: None,
                     after_ms: 0,
                 },

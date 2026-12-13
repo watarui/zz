@@ -1,0 +1,35 @@
+# 表表示のマウス（cargo xtask shot table-mouse）。手順 click の clicks = 2（ダブルクリック）でセルを書き始め、手順
+# drag でセルの範囲を選ぶ。どちらも本物のマウスのイベントの経路（セルの押下と、ボタンを押したままの動き）を通る
+about = "CSV を表で開き、B2 をダブルクリックすると、セルの入力欄が開き、中身の 2 の後ろにカーソルが来る（Insert モード）。9 と打って Enter で決めると B2 が 29 になる。A2 から C3 までドラッグすると、その 2 行 3 列が選ばれ（Visual モード。ステータスバーに数の個数 4・合計 234・平均 58.5）、カーソルは C3 に来る。Escape で選択をやめ、:w で保存すると、ファイルが 1 バイト長くなる"
+open = ["t.csv"]
+size = [700, 400]
+
+[[file]]
+name = "t.csv"
+text = "name,qty,price\napple,2,120\npear,5,80\nplum,7,60\n"
+
+[[step]]
+click = { on = "table", cell = "B2" }
+clicks = 2
+
+[[step]]
+shot = "editing"
+
+[[step]]
+keys = "9<CR>"
+
+[[step]]
+shot = "edited"
+
+[[step]]
+drag = { on = "table", cell = "A2" }
+to = { on = "table", cell = "C3" }
+
+[[step]]
+shot = "selected"
+
+[[step]]
+keys = "<Esc>:w<CR>"
+
+[[step]]
+wait_log = "file.saved name=t.csv bytes=48"

@@ -16,7 +16,7 @@ use gpui_kit::base::input::Rope;
 use gpui_kit::{App, Global, Keystroke, Modifiers};
 use zz_core::sheet::CellPos;
 use zz_scene::keys::{KeyPress, Modifier, Press};
-use zz_scene::record::{Input, RecordedInput};
+use zz_scene::record::{Click, DragEnd, Input, RecordedInput};
 use zz_scene::scene::{Button, Target};
 
 /// 記録している間の入力（アプリに 1 つ）。呼び名は「貯める所」
@@ -118,29 +118,53 @@ impl Recorder {
         Self::push(key_input(keystroke), cx);
     }
 
-    /// マウスの見張りから: ボタンを押したままマウスが動いた。最後の入力が押した所から [`DRAG_SLOP`] より離れた
-    /// クリックなら、ドラッグがあったことにする（ボタンを押している間の動きは、この 1 つにまとめる）
+    /// マウスの見張りから: ボタンを押したままマウスが動いた。最後の入力のクリックの押した所から [`DRAG_SLOP`] より
+    /// 離れたら、ドラッグがあったことにする（ボタンを押している間の動きは、このクリック 1 つにまとめる）。ドラッグの
+    /// 終わりの所は、動くたびに今の所にし、押す所の名前は忘れる（表のセルがあとで直す。[`Recorder::dragged_over_cell`]）
     pub fn dragged_to(at: [f64; 2], cx: &mut App) {
-        if let Some(Some(capture)) = capture_mut(cx)
-            && let Some(RecordedInput {
-                input: Input::Click(click),
-                ..
-            }) = capture.inputs.last_mut()
-            && !click.dragged
-            && (at[0] - click.at[0]).hypot(at[1] - click.at[1]) > DRAG_SLOP
+        let Some(click) = last_click(cx) else {
+            return;
+        };
+        match &mut click.drag {
+            Some(end) => {
+                end.at = at;
+                end.target = None;
+            }
+            None if (at[0] - click.at[0]).hypot(at[1] - click.at[1]) > DRAG_SLOP => {
+                click.drag = Some(DragEnd { at, target: None });
+            }
+            None => {}
+        }
+    }
+
+    /// 表のセルの上での、左ボタンを押したままの動きから（マウスの見張りが捕まえる段で動きを見たあとに呼ばれる）:
+    /// 最後の入力が左ボタンのドラッグなら、終わりの押す所をそのセルにする
+    pub fn dragged_over_cell(pos: CellPos, cx: &mut App) {
+        if let Some(click) = last_click(cx)
+            && click.button == Button::Left
+            && let Some(end) = &mut click.drag
         {
-            click.dragged = true;
+            end.target = Some(Target::Cell(pos.to_a1()));
+        }
+    }
+
+    /// マウスの見張りから: ボタンを離した。最後の入力がドラッグなら、終わりの所を離した所にする。離した所を押す所の
+    /// 名前（本文の行と桁）に直せたら、それにする（直せなければ、表のセルが直した名前を残す）
+    pub fn released(at: [f64; 2], target: Option<Target>, cx: &mut App) {
+        if let Some(click) = last_click(cx)
+            && let Some(end) = &mut click.drag
+        {
+            end.at = at;
+            if target.is_some() {
+                end.target = target;
+            }
         }
     }
 
     /// 表のセルの押下から（マウスの見張りが捕まえる段で足したクリックのあとに呼ばれる）: 最後の入力が、押す所に
     /// 直せていない左ボタンのクリックなら、押す所をそのセル（`B3` の形）にする
     pub fn clicked_cell(pos: CellPos, cx: &mut App) {
-        if let Some(Some(capture)) = capture_mut(cx)
-            && let Some(RecordedInput {
-                input: Input::Click(click),
-                ..
-            }) = capture.inputs.last_mut()
+        if let Some(click) = last_click(cx)
             && click.target.is_none()
             && click.button == Button::Left
         {
@@ -171,14 +195,6 @@ impl Recorder {
     /// 変換を始める前の本文を取り出す（変換していなければ `None`）
     pub fn take_composing_from(cx: &mut App) -> Option<Rope> {
         capture_mut(cx)?.as_mut()?.composing_from.take()
-    }
-
-    /// 最後の入力が、説明 `note` の手順にできない入力か（同じ覚え書きを続けて足さないため）
-    pub fn last_is_unplayable(note: &str, cx: &App) -> bool {
-        cx.try_global::<Self>()
-            .and_then(|recorder| recorder.capture.as_ref())
-            .and_then(|capture| capture.inputs.last())
-            .is_some_and(|last| matches!(&last.input, Input::Unplayable(text) if text == note))
     }
 
     /// `REC` の印の押下から: 捕まえる段で足した、その押下のクリックを落とす（印の押下は記録しない）
@@ -248,6 +264,17 @@ impl Recorder {
 }
 
 /// 記録している間の入力（記録していなければ `None`）
+/// 記録している間なら、最後の入力がクリックのとき、そのクリック
+fn last_click(cx: &mut App) -> Option<&mut Click> {
+    match capture_mut(cx)?.as_mut()?.inputs.last_mut() {
+        Some(RecordedInput {
+            input: Input::Click(click),
+            ..
+        }) => Some(click),
+        _ => None,
+    }
+}
+
 fn capture_mut(cx: &mut App) -> Option<&mut Option<Capture>> {
     if cx.has_global::<Recorder>() {
         Some(&mut cx.global_mut::<Recorder>().capture)

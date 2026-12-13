@@ -26,14 +26,15 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use gpui_kit::component::{ActiveTheme as _, h_flex};
 use gpui_kit::{
     App, AppContext as _, Context, DispatchPhase, InteractiveElement as _, IntoElement,
-    MouseButton, MouseDownEvent, MouseMoveEvent, ParentElement as _, Pixels, Point, ScrollDelta,
-    ScrollEvent, Styled as _, Subscription, Task, TestSupportExt as _, Window, canvas, div, px,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, Point,
+    ScrollDelta, ScrollEvent, Styled as _, Subscription, Task, TestSupportExt as _, Window, canvas,
+    div, px,
 };
 use zz_core::config::{ConfigEnum as _, KeyStyle, non_default};
 use zz_core::i18n::Message;
 use zz_core::message;
 use zz_scene::record::{Click, FoldRules, Input, Stop, Wheel, WheelAmount, fold};
-use zz_scene::scene::{Button, File, FileContent, Os, Scene};
+use zz_scene::scene::{Axis, Button, File, FileContent, Os, Scene, Target, WindowChange};
 use zz_scene::write::{SceneDraft, write};
 
 use super::Workspace;
@@ -51,9 +52,9 @@ const OS: Os = if cfg!(target_os = "macos") {
 
 /// 場面の頭に、いつも書く覚え書き: 流し直しても同じにならないもの
 const NOT_REPLAYED: &str = "not replayed: other tabs and files, the output of external commands, \
-the clipboard, file dialogs, the menu bar (macOS), focus moving in and out, changes made outside zz, \
-the time and random numbers, Vim registers, search history, marks and undo history, the scroll \
-position and the selection, and an encoding chosen by hand";
+the clipboard, file dialogs, the menu bar (macOS), changes made outside zz, the time and random \
+numbers, Vim registers, search history, marks and undo history, the scroll position and the \
+selection, and an encoding chosen by hand";
 
 /// 記録している間の、記録係の持ち物（呼び名は「入力の記録係」）
 pub(super) struct Recording {
@@ -71,6 +72,8 @@ pub(super) struct Recording {
     _keys: Subscription,
     /// ウインドウの大きさの見張り（落とすと外れる）
     _bounds: Subscription,
+    /// ウインドウが前から外れた・戻ったことの見張り（落とすと外れる）
+    _activation: Subscription,
     /// 上限と途中の書き出しを見る見張り（落とすと止まる）
     _watching: Task<()>,
 }
@@ -98,9 +101,6 @@ pub(super) enum StopBy {
     Limit,
 }
 
-/// 横だけのスクロールの覚え書き
-const SIDEWAYS: &str = "wheel sideways";
-
 /// 記録の長さの上限。超えたら止めて知らせる（記録のファイルが際限なく大きくならないように）
 const LONGEST_RECORDING: Duration = Duration::from_mins(10);
 
@@ -112,6 +112,16 @@ const IDLE_BEFORE_WRITE: Duration = Duration::from_secs(1);
 
 /// 見張りが上限と途中の書き出しを見る間隔
 const WATCH_INTERVAL: Duration = Duration::from_millis(250);
+
+/// ウインドウが前から外れた・戻ったら貯める（前にあれば戻った）
+fn record_activation(_: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace>) {
+    let change = if window.is_window_active() {
+        WindowChange::Activate
+    } else {
+        WindowChange::Deactivate
+    };
+    Recorder::push(Input::Window(change), cx);
+}
 
 /// 記録を始めないわけ（ログの `reason=` と、利用者に見せる文）
 struct Refused {
@@ -247,6 +257,7 @@ impl Workspace {
         });
         let watching = Self::spawn_recording_watch(cx);
         let bounds = cx.observe_window_bounds(window, Self::record_resize);
+        let activation = cx.observe_window_activation(window, record_activation);
         self.recording = Some(Recording {
             draft,
             folder,
@@ -255,6 +266,7 @@ impl Workspace {
             size: scene_size,
             _keys: keys,
             _bounds: bounds,
+            _activation: activation,
             _watching: watching,
         });
         log::info!("recording.started");
@@ -404,8 +416,8 @@ impl Workspace {
         })
     }
 
-    /// 根のいちばん前の子に置く、マウスの押下・ドラッグ・ホイールを捕まえる段で見る要素（何も描かない。場所も
-    /// 取らない）。記録している間だけ置く（置かなければ何も登録しない）
+    /// 根のいちばん前の子に置く、マウスの押下・ドラッグ・離す・ホイールを捕まえる段で見る要素（何も描かない。
+    /// 場所も取らない）。記録している間だけ置く（置かなければ何も登録しない）
     pub(super) fn render_recording_mouse(
         &self,
         cx: &mut Context<Self>,
@@ -417,6 +429,7 @@ impl Workspace {
                 |_, _, _| {},
                 move |_, (), window, _| {
                     let scrolled = workspace.clone();
+                    let released = workspace.clone();
                     window.on_mouse_event(move |event: &MouseDownEvent, phase, _, cx| {
                         if phase == DispatchPhase::Capture {
                             let _ =
@@ -426,6 +439,11 @@ impl Workspace {
                     window.on_mouse_event(|event: &MouseMoveEvent, phase, _, cx| {
                         if phase == DispatchPhase::Capture && event.pressed_button.is_some() {
                             Recorder::dragged_to(window_point(event.position), cx);
+                        }
+                    });
+                    window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
+                        if phase == DispatchPhase::Capture {
+                            let _ = released.update(cx, |this, cx| this.record_mouse_up(event, cx));
                         }
                     });
                     window.on_mouse_event(move |event: &ScrollEvent, phase, _, cx| {
@@ -454,58 +472,68 @@ impl Workspace {
                 return;
             }
         };
-        let target = if self.palette.is_some() {
-            None
-        } else {
-            self.selected_document()
-                .and_then(|view| view.read(cx).line_target(event.position, cx))
-        };
         let click = Click {
             at: window_point(event.position),
-            target,
+            target: self.text_target(event.position, cx),
             button,
             count: event.click_count,
             modifiers: held_modifiers(event.modifiers),
-            dragged: false,
+            drag: None,
         };
         Recorder::push(Input::Click(click), cx);
     }
 
-    /// ホイールを貯める。向きは場面に合わせて逆にする（GPUI は上へ回すと正、場面は下へが正）。トラックパッドの
-    /// ピクセルの量は、選んでいるタブの本文の行の高さとともに渡す（行に直して丸めるのは畳み込み）。横だけの
-    /// スクロールは手順にできない（続けたものは 1 つの覚え書きにする）
-    fn record_wheel(&mut self, event: &ScrollEvent, cx: &mut Context<Self>) {
-        let (amount, sideways) = match event.delta {
-            ScrollDelta::Lines(delta) => (
-                WheelAmount::Lines(-f64::from(delta.y)),
-                delta.y == 0.0 && delta.x != 0.0,
-            ),
-            ScrollDelta::Pixels(delta) => {
-                let line_height = self
-                    .selected_document()
-                    .and_then(|view| view.read(cx).body_line_height(cx))
-                    .unwrap_or(0.0);
-                let (x, y) = (delta.x.as_f32(), delta.y.as_f32());
-                (
-                    WheelAmount::Pixels {
-                        pixels: -f64::from(y),
-                        line_height,
-                    },
-                    y == 0.0 && x != 0.0,
-                )
-            }
-        };
-        if sideways {
-            if !Recorder::last_is_unplayable(SIDEWAYS, cx) {
-                Recorder::push(Input::Unplayable(SIDEWAYS.to_string()), cx);
-            }
-            return;
+    /// マウスのボタンを離した所を、ドラッグの終わりとして貯める（ドラッグでなければ何もしない）
+    fn record_mouse_up(&mut self, event: &MouseUpEvent, cx: &mut Context<Self>) {
+        let target = self.text_target(event.position, cx);
+        Recorder::released(window_point(event.position), target, cx);
+    }
+
+    /// 押した所・離した所が選んでいるタブの本文なら、その行と桁。パレットを開いている間は、下の本文に当たっても
+    /// 直さない
+    fn text_target(&self, position: Point<Pixels>, cx: &App) -> Option<Target> {
+        if self.palette.is_some() {
+            return None;
         }
-        let wheel = Wheel {
-            at: window_point(event.position),
-            amount,
+        self.selected_document()
+            .and_then(|view| view.read(cx).line_target(position, cx))
+    }
+
+    /// ホイールを貯める。向きは場面に合わせて逆にする（GPUI は上へ・左へ回すと正、場面は下へ・右へが正）。
+    /// トラックパッドのピクセルの量は、選んでいるタブの本文の行の高さとともに渡す（行に直して丸めるのは畳み込み。
+    /// 横も同じ行の高さで割る。GPUI が行の量を横のピクセルに直すときも行の高さを掛ける）。縦と横を一度に回した
+    /// ものは、縦・横の 2 つの入力にする
+    fn record_wheel(&mut self, event: &ScrollEvent, cx: &mut Context<Self>) {
+        let (x, y, line_height) = match event.delta {
+            ScrollDelta::Lines(delta) => (delta.x, delta.y, None),
+            ScrollDelta::Pixels(delta) => (
+                delta.x.as_f32(),
+                delta.y.as_f32(),
+                Some(
+                    self.selected_document()
+                        .and_then(|view| view.read(cx).body_line_height(cx))
+                        .unwrap_or(0.0),
+                ),
+            ),
         };
-        Recorder::push(Input::Wheel(wheel), cx);
+        let at = window_point(event.position);
+        let mut push = |axis, turned: f32| {
+            let amount = match line_height {
+                None => WheelAmount::Lines(-f64::from(turned)),
+                Some(line_height) => WheelAmount::Pixels {
+                    pixels: -f64::from(turned),
+                    line_height,
+                },
+            };
+            Recorder::push(Input::Wheel(Wheel { at, axis, amount }), cx);
+        };
+        // どちらも 0 のものは縦として貯める（畳み込みが覚え書きにする）
+        if y != 0.0 || x == 0.0 {
+            push(Axis::Vertical, y);
+        }
+        if x != 0.0 {
+            push(Axis::Sideways, x);
+        }
     }
 
     /// ウインドウの大きさが変わったら貯める（動かしただけ・同じ大きさなら貯めない）

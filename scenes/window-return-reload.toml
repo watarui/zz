@@ -1,0 +1,60 @@
+# ウインドウが前に戻ったときの読み直し（cargo xtask shot window-return-reload）。手順 window でウインドウを前から
+# 外し、その間にほかのアプリがファイルを書き換える（copy。パスは HOME からなので、作業フォルダは work/）。戻すと、
+# 試験用のプラットフォームが本物の OS と同じ入口でウインドウに知らせ、zz が選んでいるタブを見直す
+about = "sample.txt を開いたまま、ウインドウを前から外している間に、ほかのアプリが書き換える。ウインドウを戻すと、保存していない変更がないので黙って読み直し、ほかのアプリの中身になる。x で 1 文字消してから、また前から外している間に書き換えられると、戻したときに読み直さず、保存のときと同じ知らせを出す（中身は消したあとのまま）"
+open = ["sample.txt"]
+
+[[file]]
+name = "sample.txt"
+text = "first line, as zz read it\nsecond line\n"
+
+[[file]]
+name = "changed.txt"
+text = "written by another app\nwhile zz was behind\n"
+
+[[file]]
+name = "changed-again.txt"
+text = "written by another app again\n"
+
+[[step]]
+window = "deactivate"
+
+[[step]]
+copy = ["work/changed.txt", "work/sample.txt"]
+after = 500
+
+# 前にない間は見直さない
+[[step]]
+no_log = "external_change.reloaded"
+
+[[step]]
+shot = "behind"
+
+[[step]]
+window = "activate"
+
+[[step]]
+wait_log = "external_change.reloaded"
+
+[[step]]
+shot = "reloaded-on-return"
+
+# 保存していない変更があれば読み直さず、保存のときと同じ知らせを出す
+[[step]]
+keys = "x"
+
+[[step]]
+window = "deactivate"
+
+[[step]]
+copy = ["work/changed-again.txt", "work/sample.txt"]
+after = 500
+
+[[step]]
+window = "activate"
+
+[[step]]
+wait_log = "notice.shown kind=error template=\"This file was changed"
+
+[[step]]
+shot = "told-on-return"

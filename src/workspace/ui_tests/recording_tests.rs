@@ -10,9 +10,10 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{
-    Entity, Modifiers, MouseButton, Pixels, Point, ScrollDelta, ScrollEvent, TestAppContext,
-    VisualTestContext, point, px, size,
+    ElementId, Entity, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point,
+    ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext, point, px, size,
 };
 use zz_scene::record::Input;
 use zz_scene::scene::{self, FileContent, Scene};
@@ -341,7 +342,10 @@ fn too_many_inputs_stop_the_recording(cx: &mut TestAppContext) {
     run(cx, "zz: record a scene");
     cx.update(|_, cx| {
         for _ in 0..4999 {
-            Recorder::push(Input::Unplayable("focus left the window".to_string()), cx);
+            Recorder::push(
+                Input::Unplayable("click with a side button".to_string()),
+                cx,
+            );
         }
     });
     wait(cx, 500);
@@ -412,7 +416,7 @@ fn text_point(
     })
 }
 
-/// 本文を押すと、行と桁の手順になる。ドラッグ・ダブルクリック・本文の外・修飾キーつきは、座標つきの覚え書きになる
+/// 本文を押すと、行と桁の手順になる。本文の外・修飾キーつきは、座標つきの覚え書きになる
 #[gpui_kit::test]
 fn clicks_in_the_text_become_lines_and_columns(cx: &mut TestAppContext) {
     let host = host_with_file();
@@ -423,12 +427,7 @@ fn clicks_in_the_text_become_lines_and_columns(cx: &mut TestAppContext) {
     let at = text_point(&workspace, cx, 5);
     cx.simulate_click(at, Modifiers::none());
     wait(cx, 400);
-    // ドラッグ（押したまま 1 行目へ動かす）
     let from = text_point(&workspace, cx, 1);
-    cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
-    cx.simulate_mouse_move(at, Some(MouseButton::Left), Modifiers::none());
-    cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
-    wait(cx, 400);
     // 修飾キーつき
     cx.simulate_click(from, Modifiers::shift());
     wait(cx, 400);
@@ -453,10 +452,142 @@ fn clicks_in_the_text_become_lines_and_columns(cx: &mut TestAppContext) {
         .lines()
         .filter(|line| line.starts_with("# not recorded: click"))
         .collect();
-    assert_eq!(notes.len(), 3, "{}", saved.scene);
-    assert!(notes[0].ends_with("(dragged)"), "{notes:?}");
-    assert!(notes[1].ends_with("(with shift)"), "{notes:?}");
-    assert!(notes[2].ends_with("(outside the text)"), "{notes:?}");
+    assert_eq!(notes.len(), 2, "{}", saved.scene);
+    assert!(notes[0].ends_with("(with shift)"), "{notes:?}");
+    assert!(notes[1].ends_with("(outside the text)"), "{notes:?}");
+}
+
+/// ID の付いた要素の真ん中
+fn center(cx: &mut VisualTestContext, id: impl Into<ElementId>) -> Point<Pixels> {
+    let id = id.into();
+    cx.update(|window, _| window.find(id).bounds().center())
+}
+
+/// 左ボタンを `from` で押し、`to` まで動かして離す（OS が送る順）
+fn drag(cx: &mut VisualTestContext, from: Point<Pixels>, to: Point<Pixels>) {
+    cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_move(to, Some(MouseButton::Left), Modifiers::none());
+    cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+}
+
+/// 本文の上のドラッグは、押した所と離した所の行と桁の手順 `drag` になる。本文の外で離したものは覚え書き
+#[gpui_kit::test]
+fn drags_in_the_text_become_drag_steps(cx: &mut TestAppContext) {
+    let host = host_with_file();
+    let (workspace, cx) = open_with(cx, &host, None, with_vim());
+    open_path(&workspace, cx, "/w/a.txt");
+    run(cx, "zz: record a scene");
+    let from = text_point(&workspace, cx, 1);
+    let to = text_point(&workspace, cx, 5);
+    drag(cx, from, to);
+    wait(cx, 400);
+    let outside = cx.update(|window, _| {
+        let size = window.viewport_size();
+        point(px(2.), size.height - px(4.))
+    });
+    drag(cx, from, outside);
+    wait(cx, 400);
+    click(cx, "recording-mark");
+    let saved = only_recording(&host);
+    assert_eq!(
+        steps(&read_scene(&saved)),
+        ["drag editor line 1 column 2 to editor line 2 column 2"],
+        "{}",
+        saved.scene
+    );
+    assert!(
+        saved.scene.contains("# not recorded: drag left from ")
+            && saved.scene.contains("(to no named place)"),
+        "{}",
+        saved.scene
+    );
+}
+
+/// 表のセルの上のドラッグは、押したセルと離したセルの名前の手順 `drag` になる
+#[gpui_kit::test]
+fn drags_over_table_cells_become_drag_steps(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_file("/w/t.csv", "a,b,c\n1,2,3\n4,5,6\n"));
+    let (workspace, cx) = open_with(cx, &host, None, with_vim());
+    open_path(&workspace, cx, "/w/t.csv");
+    run(cx, "zz: record a scene");
+    // A2（行 1・列 0）から C3（行 2・列 2）へ
+    let cell = |cx: &mut VisualTestContext, row: usize, column: usize| {
+        center(cx, ("table-pane-cell", (row << 32) | column))
+    };
+    let from = cell(cx, 1, 0);
+    let to = cell(cx, 2, 2);
+    drag(cx, from, to);
+    wait(cx, 400);
+    click(cx, "recording-mark");
+    let saved = only_recording(&host);
+    assert_eq!(
+        steps(&read_scene(&saved)),
+        ["drag table cell A2 to table cell C3"],
+        "{}",
+        saved.scene
+    );
+}
+
+/// 左ボタンを、OS が数えた続けて押した回数 `count` とともに押して離す
+fn press_counted(cx: &mut VisualTestContext, at: Point<Pixels>, count: usize) {
+    cx.simulate_event(MouseDownEvent {
+        button: MouseButton::Left,
+        position: at,
+        modifiers: Modifiers::none(),
+        click_count: count,
+        first_mouse: false,
+    });
+    cx.simulate_event(MouseUpEvent {
+        button: MouseButton::Left,
+        position: at,
+        modifiers: Modifiers::none(),
+        click_count: count,
+    });
+}
+
+/// 本文のダブルクリックは、1 回目の行と桁の手順 `click` に `clicks = 2` を添えたものになる
+#[gpui_kit::test]
+fn double_clicks_in_the_text_become_two_clicks(cx: &mut TestAppContext) {
+    let host = host_with_file();
+    let (workspace, cx) = open_with(cx, &host, None, with_vim());
+    open_path(&workspace, cx, "/w/a.txt");
+    run(cx, "zz: record a scene");
+    let at = text_point(&workspace, cx, 4);
+    press_counted(cx, at, 1);
+    wait(cx, 200);
+    press_counted(cx, at, 2);
+    wait(cx, 400);
+    click(cx, "recording-mark");
+    let saved = only_recording(&host);
+    assert_eq!(
+        steps(&read_scene(&saved)),
+        ["click Left editor line 2 x2"],
+        "{}",
+        saved.scene
+    );
+    assert!(saved.scene.contains("clicks = 2\n"), "{}", saved.scene);
+}
+
+/// 表のセルのダブルクリックは、セルの名前の手順 `click` に `clicks = 2` を添えたものになる
+#[gpui_kit::test]
+fn double_clicks_on_table_cells_become_two_clicks(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_file("/w/t.csv", "a,b,c\n1,2,3\n4,5,6\n"));
+    let (workspace, cx) = open_with(cx, &host, None, with_vim());
+    open_path(&workspace, cx, "/w/t.csv");
+    run(cx, "zz: record a scene");
+    let at = center(cx, ("table-pane-cell", (1_usize << 32) | 1));
+    press_counted(cx, at, 1);
+    press_counted(cx, at, 2);
+    wait(cx, 400);
+    cx.simulate_keystrokes("escape");
+    click(cx, "recording-mark");
+    let saved = only_recording(&host);
+    assert_eq!(
+        steps(&read_scene(&saved)),
+        ["click Left table cell B2 x2", "keys \"<Esc>\""],
+        "{}",
+        saved.scene
+    );
 }
 
 /// 表のセルを押すと、セルの名前の手順になる
@@ -474,8 +605,7 @@ fn clicks_on_table_cells_become_cell_names(cx: &mut TestAppContext) {
     assert_eq!(steps(&scene), ["click Left table cell B2"]);
 }
 
-/// ホイールは、場面の向き（下が正）の目盛りになる。続けて回したものは 1 つにまとめる。横だけのスクロールは
-/// 1 つの覚え書き
+/// ホイールは、場面の向き（下が正）の目盛りになる。続けて回したものは 1 つにまとめる
 #[gpui_kit::test]
 fn wheels_become_notches_downward(cx: &mut TestAppContext) {
     let host = host_with_file();
@@ -496,9 +626,6 @@ fn wheels_become_notches_downward(cx: &mut TestAppContext) {
     wait(cx, 400);
     scroll(cx, ScrollDelta::Lines(point(0., 3.)));
     wait(cx, 400);
-    scroll(cx, ScrollDelta::Lines(point(2., 0.)));
-    scroll(cx, ScrollDelta::Lines(point(2., 0.)));
-    wait(cx, 400);
     click(cx, "recording-mark");
     let saved = only_recording(&host);
     let scene = read_scene(&saved);
@@ -512,15 +639,66 @@ fn wheels_become_notches_downward(cx: &mut TestAppContext) {
         "{}",
         saved.scene
     );
+}
+
+/// 横のホイールは、場面の向き（右が正）の手順 `wheel_sideways` になる。縦と横を一度に回したものは、縦と横の
+/// 2 つの手順になる
+#[gpui_kit::test]
+fn sideways_wheels_become_wheel_sideways_steps(cx: &mut TestAppContext) {
+    let host = host_with_file();
+    let (workspace, cx) = open_with(cx, &host, None, with_vim());
+    open_path(&workspace, cx, "/w/a.txt");
+    run(cx, "zz: record a scene");
+    let at = text_point(&workspace, cx, 0);
+    let scroll = |cx: &mut VisualTestContext, delta: ScrollDelta| {
+        cx.simulate_event(ScrollEvent {
+            position: at,
+            delta,
+            ..ScrollEvent::default()
+        });
+    };
+    // GPUI の負は右（場面の正）
+    scroll(cx, ScrollDelta::Lines(point(-3., 0.)));
+    scroll(cx, ScrollDelta::Lines(point(-3., 0.)));
+    wait(cx, 400);
+    scroll(cx, ScrollDelta::Lines(point(3., -3.)));
+    wait(cx, 400);
+    click(cx, "recording-mark");
+    let saved = only_recording(&host);
+    let [x, y] = [at.x, at.y].map(|side| f64::from(side.as_f32()));
     assert_eq!(
-        saved
-            .scene
-            .matches("# not recorded: wheel sideways")
-            .count(),
-        1,
+        steps(&read_scene(&saved)),
+        [
+            format!("wheel_sideways 2 at {:?}", [x, y]),
+            format!("wheel 1 at {:?}", [x, y]),
+            format!("wheel_sideways -1 at {:?}", [x, y]),
+        ],
         "{}",
         saved.scene
     );
+    assert!(!saved.scene.contains("not recorded"), "{}", saved.scene);
+}
+
+/// ウインドウが前から外れた・戻ったことは、手順 `window` になる
+#[gpui_kit::test]
+fn window_focus_changes_become_window_steps(cx: &mut TestAppContext) {
+    let host = host_with_file();
+    let (workspace, cx) = open_with(cx, &host, None, with_vim());
+    open_path(&workspace, cx, "/w/a.txt");
+    run(cx, "zz: record a scene");
+    cx.deactivate_window();
+    wait(cx, 1000);
+    cx.update(|window, _| window.activate_window());
+    wait(cx, 400);
+    click(cx, "recording-mark");
+    let saved = only_recording(&host);
+    assert_eq!(
+        steps(&read_scene(&saved)),
+        ["window deactivate", "window activate"],
+        "{}",
+        saved.scene
+    );
+    assert!(saved.scene.contains("after = 1000\n"), "{}", saved.scene);
 }
 
 /// ウインドウの大きさを変えると、大きさの手順になる（続けて変えたら最後の大きさ）

@@ -227,13 +227,26 @@ pub enum Step {
         /// 入れたあとの待ち（ms）
         after_ms: u64,
     },
-    /// マウスのボタンを押して離し、`after_ms` 待つ
+    /// マウスのボタンを `clicks` 回続けて押して離し（2 ならダブルクリック）、`after_ms` 待つ。続けて押す 2 回目からは、
+    /// OS が数えるのと同じく、押した回数（`click_count`）を 2・3 と増やして渡す
     Click {
         /// 押す所
         target: Target,
         /// 押すボタン
         button: Button,
+        /// 続けて押す回数（1 以上）
+        clicks: usize,
         /// 押したあとの待ち（ms）
+        after_ms: u64,
+    },
+    /// 左ボタンを `from` で押し、押したまま `to` まで動かして離し（ドラッグ）、`after_ms` 待つ。押す所の書き方は
+    /// クリックと同じで、どちらの場所も押す前の画面で決める
+    Drag {
+        /// 押す所
+        from: Target,
+        /// 離す所
+        to: Target,
+        /// 離したあとの待ち（ms）
         after_ms: u64,
     },
     /// マウスを動かすだけ（ホバー）
@@ -243,13 +256,22 @@ pub enum Step {
         /// 動かしたあとの待ち（ms）
         after_ms: u64,
     },
-    /// マウスのホイールを縦に回す（正は下へ、負は上へ。1 は 1 目盛りで [`WHEEL_LINES`] 行）
+    /// マウスのホイールを回す（縦は正が下へ、横は正が右へ。1 は 1 目盛りで [`WHEEL_LINES`] 行）
     Wheel {
         /// 回す目盛りの数
         notches: i32,
+        /// 回す向き（縦か横か）
+        axis: Axis,
         /// 先にマウスを動かす先（論理ピクセル）。`None` ならその場で
         at: Option<[f64; 2]>,
         /// 回したあとの待ち（ms）
+        after_ms: u64,
+    },
+    /// ウインドウを前から外す（ほかのアプリへ移った）か、前に戻し（zz に戻った）、`after_ms` 待つ
+    Window {
+        /// どちらにするか
+        change: WindowChange,
+        /// 変えたあとの待ち（ms）
         after_ms: u64,
     },
     /// 決まった時間だけ待つ（ms）
@@ -454,6 +476,47 @@ pub enum Button {
     Middle,
 }
 
+/// ホイールを回す向き（手順 `wheel` は縦、`wheel_sideways` は横）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Axis {
+    /// 縦（正は下へ）
+    Vertical,
+    /// 横（正は右へ。横に回せるホイール・トラックパッドの横の送り）
+    Sideways,
+}
+
+impl Axis {
+    /// 場面の TOML での名前（手順の項目の名前）
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Vertical => "wheel",
+            Self::Sideways => "wheel_sideways",
+        }
+    }
+}
+
+/// ウインドウを前から外すか、前に戻すか（手順 `window`）
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum WindowChange {
+    /// 前から外す（ほかのアプリのウインドウが前に来た）
+    Deactivate,
+    /// 前に戻す（zz のウインドウに戻った）
+    Activate,
+}
+
+impl WindowChange {
+    /// 場面の TOML での値
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Deactivate => "deactivate",
+            Self::Activate => "activate",
+        }
+    }
+}
+
 impl Step {
     /// `result.txt` に書く 1 行の説明
     #[must_use]
@@ -467,18 +530,35 @@ impl Step {
             Self::Preedit { text, .. } if text.is_empty() => "preedit \"\" (cancel)".to_string(),
             Self::Preedit { text, .. } => format!("preedit {text:?}"),
             Self::Commit { text, .. } => format!("commit {:?}", text.as_str()),
-            Self::Click { target, button, .. } => format!("click {button:?} {target}"),
+            Self::Click {
+                target,
+                button,
+                clicks: 1,
+                ..
+            } => format!("click {button:?} {target}"),
+            Self::Click {
+                target,
+                button,
+                clicks,
+                ..
+            } => format!("click {button:?} {target} x{clicks}"),
+            Self::Drag { from, to, .. } => format!("drag {from} to {to}"),
             Self::Resize { size, .. } => format!("resize to {size:?}"),
             Self::Copy { from, to, .. } => format!("copy {from:?} to {to:?}"),
             Self::Move { at, .. } => format!("move to {at:?}"),
             Self::Wheel {
-                notches, at: None, ..
-            } => format!("wheel {notches}"),
+                notches,
+                axis,
+                at: None,
+                ..
+            } => format!("{} {notches}", axis.name()),
             Self::Wheel {
                 notches,
+                axis,
                 at: Some(at),
                 ..
-            } => format!("wheel {notches} at {at:?}"),
+            } => format!("{} {notches} at {at:?}", axis.name()),
+            Self::Window { change, .. } => format!("window {}", change.name()),
             Self::Wait(ms) => format!("wait {ms} ms"),
             Self::Shot(name) => format!("shot {name:?}"),
             Self::Log(text) => format!("log {text:?}"),
@@ -610,15 +690,16 @@ struct RawClickOn {
     cell: Option<String>,
 }
 
-fn target_of(raw: RawClick) -> Result<Target, String> {
+/// 押す所の TOML の形を読む（`item` は失敗の文の頭に書く項目の名前: `click`・`drag`・`to`）
+fn target_of(item: &str, raw: RawClick) -> Result<Target, String> {
     match raw {
         // 座標で押すと、OS やフォントで配置が違うと外れる（外れても場面は気づけない）
         RawClick::At(at) => Err(format!(
-            "click: {at:?} is a position; click by name (`click = \"status-bar.read-only\"`)"
+            "{item}: {at:?} is a position; {item} by name (`{item} = \"status-bar.read-only\"`)"
         )),
         RawClick::Named(name) if is_element_name(&name) => Ok(Target::Named(name)),
         RawClick::Named(name) => Err(format!(
-            "click: {name:?} is not a name like \"status-bar.read-only\" \
+            "{item}: {name:?} is not a name like \"status-bar.read-only\" \
              (kebab-case words, `.` between the component and its part)"
         )),
         RawClick::On(RawClickOn {
@@ -628,9 +709,9 @@ fn target_of(raw: RawClick) -> Result<Target, String> {
             cell: None,
         }) if on == "editor" => {
             if line == 0 {
-                Err("click: `line` counts from 1".to_string())
+                Err(format!("{item}: `line` counts from 1"))
             } else if column == Some(0) {
-                Err("click: `column` counts from 1".to_string())
+                Err(format!("{item}: `column` counts from 1"))
             } else {
                 Ok(Target::Line {
                     line,
@@ -647,14 +728,13 @@ fn target_of(raw: RawClick) -> Result<Target, String> {
             if is_cell_name(&cell) {
                 Ok(Target::Cell(cell.to_ascii_uppercase()))
             } else {
-                Err(format!("click: {cell:?} is not a cell name like \"B3\""))
+                Err(format!("{item}: {cell:?} is not a cell name like \"B3\""))
             }
         }
-        RawClick::On(_) => Err(
-            "click: write `{ on = \"editor\", line = N }` (`column = M` too if not the line's head) \
-             or `{ on = \"table\", cell = \"B3\" }`"
-                .to_string(),
-        ),
+        RawClick::On(_) => Err(format!(
+            "{item}: write `{{ on = \"editor\", line = N }}` (`column = M` too if not the line's head) \
+             or `{{ on = \"table\", cell = \"B3\" }}`"
+        )),
     }
 }
 
@@ -742,6 +822,7 @@ struct RawStep {
     preedit: Option<String>,
     commit: Option<String>,
     click: Option<RawClick>,
+    drag: Option<RawClick>,
     #[serde(rename = "move")]
     move_to: Option<[f64; 2]>,
     wait: Option<u64>,
@@ -753,8 +834,12 @@ struct RawStep {
     resize: Option<[u32; 2]>,
     copy: Option<[String; 2]>,
     wheel: Option<i32>,
+    wheel_sideways: Option<i32>,
+    window: Option<WindowChange>,
     // 動作に添える項目
     button: Option<Button>,
+    clicks: Option<usize>,
+    to: Option<RawClick>,
     after: Option<u64>,
     timeout: Option<u64>,
     count: Option<usize>,
@@ -839,6 +924,7 @@ pub fn parse(source: &str) -> Result<Scene, String> {
         .map(|(index, raw)| step(raw).map_err(|error| format!("step {}: {error}", index + 1)))
         .collect::<Result<Vec<_>, _>>()?;
     check_composing(&steps)?;
+    check_window(&steps)?;
     Ok(Scene {
         about: raw.about,
         size,
@@ -893,8 +979,11 @@ fn check_composing(steps: &[Step]) -> Result<(), String> {
             Step::Keys { .. } => "keys",
             Step::Text { .. } => "text",
             Step::Click { .. } => "click",
+            Step::Drag { .. } => "drag",
             Step::Move { .. } => "move",
-            Step::Wheel { .. } => "wheel",
+            Step::Wheel { axis, .. } => axis.name(),
+            // フォーカスが移ったときに変換の途中の文字を確定するか消すかは、OS の日本語入力が決める（再生器はまねない）
+            Step::Window { .. } => "window",
             Step::Resize { .. } => "resize",
             Step::Copy { .. } => "copy",
         };
@@ -906,6 +995,38 @@ fn check_composing(steps: &[Step]) -> Result<(), String> {
                 index + 1,
                 start + 1
             ));
+        }
+    }
+    Ok(())
+}
+
+/// 手順 `window` が、ウインドウの今の状態を変えること（前にあるウインドウを前に戻す・前にないウインドウを
+/// 前から外す手順は、何も起きないのに確かめたつもりになるので断る）。ウインドウは前にある状態で始まる
+fn check_window(steps: &[Step]) -> Result<(), String> {
+    // 前から外した手順の番号（0 から）。前にあれば `None`
+    let mut inactive_since: Option<usize> = None;
+    for (index, step) in steps.iter().enumerate() {
+        let Step::Window { change, .. } = step else {
+            continue;
+        };
+        match (change, inactive_since) {
+            (WindowChange::Deactivate, None) => inactive_since = Some(index),
+            (WindowChange::Activate, Some(_)) => inactive_since = None,
+            (WindowChange::Deactivate, Some(since)) => {
+                return Err(format!(
+                    "step {}: `window = \"deactivate\"` but the window is not in front since step {}; \
+                     write `window = \"activate\"` first",
+                    index + 1,
+                    since + 1
+                ));
+            }
+            (WindowChange::Activate, None) => {
+                return Err(format!(
+                    "step {}: `window = \"activate\"` but the window is in front (a scene starts with \
+                     the window in front); write `window = \"deactivate\"` first",
+                    index + 1
+                ));
+            }
         }
     }
     Ok(())
@@ -1038,14 +1159,19 @@ fn step(raw: RawStep) -> Result<Step, String> {
         return Err("`repeat` goes with `keys`".to_string());
     }
     typing(raw.text, raw.preedit, raw.commit, after_ms, &mut actions)?;
-    if let Some(click) = raw.click {
-        actions.push(Step::Click {
-            target: target_of(click)?,
-            button: raw.button.unwrap_or(Button::Left),
-            after_ms,
-        });
-    } else if raw.button.is_some() {
-        return Err("`button` goes with `click`".to_string());
+    pressing(
+        Pressing {
+            click: raw.click,
+            button: raw.button,
+            clicks: raw.clicks,
+            drag: raw.drag,
+            to: raw.to,
+        },
+        after_ms,
+        &mut actions,
+    )?;
+    if let Some(change) = raw.window {
+        actions.push(Step::Window { change, after_ms });
     }
     if let Some(at) = raw.move_to {
         actions.push(Step::Move { at, after_ms });
@@ -1101,19 +1227,86 @@ fn step(raw: RawStep) -> Result<Step, String> {
         check_home_path(&to)?;
         actions.push(Step::Copy { from, to, after_ms });
     }
-    if let Some(notches) = raw.wheel {
-        if notches == 0 {
-            return Err("`wheel` must not be 0".to_string());
+    wheeling(
+        [
+            (Axis::Vertical, raw.wheel),
+            (Axis::Sideways, raw.wheel_sideways),
+        ],
+        raw.at,
+        after_ms,
+        &mut actions,
+    )?;
+    only_action(actions, raw.after.is_some())
+}
+
+/// ホイールを回す動作（`wheel`・`wheel_sideways`。添える `at` はどちらにも効く）を `actions` に足す
+fn wheeling(
+    wheels: [(Axis, Option<i32>); 2],
+    at: Option<[f64; 2]>,
+    after_ms: u64,
+    actions: &mut Vec<Step>,
+) -> Result<(), String> {
+    let mut turned = false;
+    for (axis, notches) in wheels {
+        if let Some(notches) = notches {
+            if notches == 0 {
+                return Err(format!("`{}` must not be 0", axis.name()));
+            }
+            turned = true;
+            actions.push(Step::Wheel {
+                notches,
+                axis,
+                at,
+                after_ms,
+            });
         }
-        actions.push(Step::Wheel {
-            notches,
-            at: raw.at,
+    }
+    if at.is_some() && !turned {
+        return Err("`at` goes with `wheel` or `wheel_sideways`".to_string());
+    }
+    Ok(())
+}
+
+/// ボタンを押す動作の項目（`click` と、添える `button`・`clicks`。`drag` と、添える `to`）
+struct Pressing {
+    click: Option<RawClick>,
+    button: Option<Button>,
+    clicks: Option<usize>,
+    drag: Option<RawClick>,
+    to: Option<RawClick>,
+}
+
+/// ボタンを押す動作（`click`・`drag`）を `actions` に足す。添える項目だけを書いたものは書き間違い
+fn pressing(raw: Pressing, after_ms: u64, actions: &mut Vec<Step>) -> Result<(), String> {
+    if let Some(click) = raw.click {
+        let clicks = raw.clicks.unwrap_or(1);
+        if clicks == 0 {
+            return Err("`clicks` must be 1 or more".to_string());
+        }
+        actions.push(Step::Click {
+            target: target_of("click", click)?,
+            button: raw.button.unwrap_or(Button::Left),
+            clicks,
             after_ms,
         });
-    } else if raw.at.is_some() {
-        return Err("`at` goes with `wheel`".to_string());
+    } else if raw.button.is_some() {
+        return Err("`button` goes with `click`".to_string());
+    } else if raw.clicks.is_some() {
+        return Err("`clicks` goes with `click`".to_string());
     }
-    only_action(actions, raw.after.is_some())
+    match (raw.drag, raw.to) {
+        (Some(from), Some(to)) => actions.push(Step::Drag {
+            from: target_of("drag", from)?,
+            to: target_of("to", to)?,
+            after_ms,
+        }),
+        (Some(_), None) => {
+            return Err("`drag` needs `to` (the place to release the button)".to_string());
+        }
+        (None, Some(_)) => return Err("`to` goes with `drag`".to_string()),
+        (None, None) => {}
+    }
+    Ok(())
 }
 
 /// 文字を入れる動作（`text`・`preedit`・`commit`）を `actions` に足す。`text` と `commit` の空の文字は書き間違い
@@ -1150,24 +1343,26 @@ fn only_action(mut actions: Vec<Step>, after_written: bool) -> Result<Step, Stri
                     | Step::Preedit { .. }
                     | Step::Commit { .. }
                     | Step::Click { .. }
+                    | Step::Drag { .. }
                     | Step::Move { .. }
                     | Step::Wheel { .. }
+                    | Step::Window { .. }
                     | Step::Resize { .. }
                     | Step::Copy { .. }
             )
         })
     {
         return Err(
-            "`after` goes with `keys`, `text`, `preedit`, `commit`, `click`, `move`, `wheel`, `resize` \
-             or `copy`"
+            "`after` goes with `keys`, `text`, `preedit`, `commit`, `click`, `drag`, `move`, `wheel`, \
+             `wheel_sideways`, `window`, `resize` or `copy`"
                 .to_string(),
         );
     }
     match actions.len() {
         1 => Ok(actions.remove(0)),
         0 => Err(
-            "write one of keys, text, preedit, commit, click, move, wheel, wait, shot, log, no_log, \
-             wait_log, allow_log, resize, copy"
+            "write one of keys, text, preedit, commit, click, drag, move, wheel, wheel_sideways, \
+             window, wait, shot, log, no_log, wait_log, allow_log, resize, copy"
                 .to_string(),
         ),
         _ => Err("write only one action per step".to_string()),
@@ -1274,6 +1469,7 @@ resize = [400, 600]
             Step::Click {
                 target: Target::Named("status-bar.read-only".to_string()),
                 button: Button::Right,
+                clicks: 1,
                 after_ms: DEFAULT_AFTER_MS
             }
         );
@@ -1412,6 +1608,7 @@ resize = [400, 600]
             scene.steps[1],
             Step::Wheel {
                 notches: -2,
+                axis: Axis::Vertical,
                 at: Some([640.0, 400.0]),
                 after_ms: 100
             }
@@ -1421,6 +1618,7 @@ resize = [400, 600]
             scene.steps[2],
             Step::Wheel {
                 notches: 3,
+                axis: Axis::Vertical,
                 at: None,
                 after_ms: DEFAULT_AFTER_MS
             }
@@ -1439,6 +1637,186 @@ resize = [400, 600]
         assert!(step("wheel = 0").is_err());
         assert!(step("click = [1, 2]\nat = [1, 2]").is_err());
         assert!(step("wheel = 1\nkeys = \"j\"").is_err());
+    }
+
+    /// 手順 `click` の `clicks`（続けて押す回数。2 ならダブルクリック）
+    #[test]
+    fn reads_clicks_in_a_row() {
+        let scene = parse(
+            "about = \"x\"\n\
+             [[step]]\nclick = { on = \"table\", cell = \"B2\" }\nclicks = 2\n\
+             [[step]]\nclick = \"status-bar.mode\"\nclicks = 3\nbutton = \"right\"",
+        )
+        .unwrap();
+        assert_eq!(
+            scene.steps[0],
+            Step::Click {
+                target: Target::Cell("B2".to_string()),
+                button: Button::Left,
+                clicks: 2,
+                after_ms: DEFAULT_AFTER_MS,
+            }
+        );
+        assert_eq!(scene.steps[0].describe(), "click Left table cell B2 x2");
+        assert!(matches!(
+            &scene.steps[1],
+            Step::Click {
+                button: Button::Right,
+                clicks: 3,
+                ..
+            }
+        ));
+        let step = |body: &str| parse(&format!("about = \"x\"\n[[step]]\n{body}"));
+        assert!(step("click = \"status-bar.mode\"\nclicks = 0").is_err());
+        assert_eq!(
+            step("keys = \"j\"\nclicks = 2").unwrap_err(),
+            "step 1: `clicks` goes with `click`"
+        );
+    }
+
+    /// 手順 `drag`（押す所）と `to`（離す所）。書き方はクリックの押す所と同じ
+    #[test]
+    fn reads_drags() {
+        let scene = parse(
+            "about = \"x\"\n\
+             [[step]]\ndrag = { on = \"editor\", line = 1, column = 3 }\n\
+             to = { on = \"editor\", line = 2 }\nafter = 100\n\
+             [[step]]\ndrag = \"tab-strip.0\"\nto = \"tab-strip.2\"",
+        )
+        .unwrap();
+        assert_eq!(
+            scene.steps[0],
+            Step::Drag {
+                from: Target::Line { line: 1, column: 3 },
+                to: Target::Line { line: 2, column: 1 },
+                after_ms: 100,
+            }
+        );
+        assert_eq!(
+            scene.steps[0].describe(),
+            "drag editor line 1 column 3 to editor line 2"
+        );
+        assert_eq!(
+            scene.steps[1],
+            Step::Drag {
+                from: Target::Named("tab-strip.0".to_string()),
+                to: Target::Named("tab-strip.2".to_string()),
+                after_ms: DEFAULT_AFTER_MS,
+            }
+        );
+    }
+
+    #[test]
+    fn rejects_bad_drags() {
+        let step = |body: &str| parse(&format!("about = \"x\"\n[[step]]\n{body}"));
+        assert_eq!(
+            step("drag = \"tab-strip.0\"").unwrap_err(),
+            "step 1: `drag` needs `to` (the place to release the button)"
+        );
+        assert_eq!(
+            step("click = \"tab-strip.0\"\nto = \"tab-strip.2\"").unwrap_err(),
+            "step 1: `to` goes with `drag`"
+        );
+        // 座標では押せない（離す所も）
+        assert!(
+            step("drag = [1, 2]\nto = \"tab-strip.2\"")
+                .unwrap_err()
+                .contains("drag by name")
+        );
+        assert!(
+            step("drag = \"tab-strip.0\"\nto = [1, 2]")
+                .unwrap_err()
+                .contains("to by name")
+        );
+        assert!(step("drag = \"tab-strip.0\"\nto = { on = \"editor\", line = 0 }").is_err());
+        assert!(step("drag = \"a\"\nto = \"b\"\nbutton = \"right\"").is_err());
+    }
+
+    /// 手順 `wheel_sideways`（横のホイール。正は右へ）。`at` も書ける
+    #[test]
+    fn reads_sideways_wheels() {
+        let scene = parse(
+            "about = \"x\"\n\
+             [[step]]\nwheel_sideways = 2\nat = [640, 16]\n\
+             [[step]]\nwheel_sideways = -1",
+        )
+        .unwrap();
+        assert_eq!(
+            scene.steps[0],
+            Step::Wheel {
+                notches: 2,
+                axis: Axis::Sideways,
+                at: Some([640.0, 16.0]),
+                after_ms: DEFAULT_AFTER_MS,
+            }
+        );
+        assert_eq!(
+            scene.steps[0].describe(),
+            "wheel_sideways 2 at [640.0, 16.0]"
+        );
+        assert_eq!(scene.steps[1].describe(), "wheel_sideways -1");
+        let step = |body: &str| parse(&format!("about = \"x\"\n[[step]]\n{body}"));
+        assert_eq!(
+            step("wheel_sideways = 0").unwrap_err(),
+            "step 1: `wheel_sideways` must not be 0"
+        );
+        assert_eq!(
+            step("wheel = 1\nwheel_sideways = 1").unwrap_err(),
+            "step 1: write only one action per step"
+        );
+    }
+
+    /// 手順 `window`（ウインドウを前から外す・戻す）
+    #[test]
+    fn reads_window_changes() {
+        let scene = parse(
+            "about = \"x\"\n\
+             [[step]]\nwindow = \"deactivate\"\n\
+             [[step]]\nwindow = \"activate\"\nafter = 50",
+        )
+        .unwrap();
+        assert_eq!(
+            scene.steps,
+            [
+                Step::Window {
+                    change: WindowChange::Deactivate,
+                    after_ms: DEFAULT_AFTER_MS,
+                },
+                Step::Window {
+                    change: WindowChange::Activate,
+                    after_ms: 50,
+                },
+            ]
+        );
+        assert_eq!(scene.steps[0].describe(), "window deactivate");
+        let step = |body: &str| parse(&format!("about = \"x\"\n[[step]]\n{body}"));
+        assert!(step("window = \"blur\"").is_err());
+    }
+
+    /// 手順 `window` は、ウインドウの今の状態を変えるものだけ（シナリオは前にある状態で始まる）
+    #[test]
+    fn rejects_window_changes_that_change_nothing() {
+        let parse_steps = |steps: &[&str]| {
+            let source = steps
+                .iter()
+                .fold("about = \"x\"\n".to_string(), |source, step| {
+                    format!("{source}[[step]]\nwindow = \"{step}\"\n")
+                });
+            parse(&source).map(|_| ())
+        };
+        assert!(
+            parse_steps(&["activate"])
+                .unwrap_err()
+                .starts_with("step 1: `window = \"activate\"` but the window is in front")
+        );
+        assert!(
+            parse_steps(&["deactivate", "deactivate"])
+                .unwrap_err()
+                .starts_with(
+                    "step 2: `window = \"deactivate\"` but the window is not in front since step 1"
+                )
+        );
+        assert!(parse_steps(&["deactivate", "activate", "deactivate"]).is_ok());
     }
 
     #[test]
@@ -1892,6 +2270,13 @@ resize = [400, 600]
             => Order::Rejects("step 2: `move` cannot come while composing (after the `preedit` of step 1)");
         a_wheel_while_composing_is_rejected: ["preedit = \"か\"", "wheel = 3"]
             => Order::Rejects("step 2: `wheel` cannot come while composing (after the `preedit` of step 1)");
+        a_sideways_wheel_while_composing_is_rejected: ["preedit = \"か\"", "wheel_sideways = 1"]
+            => Order::Rejects("step 2: `wheel_sideways` cannot come while composing (after the `preedit` of step 1)");
+        a_drag_while_composing_is_rejected:
+            ["preedit = \"か\"", "drag = \"tab-strip.0\"\nto = \"tab-strip.1\""]
+            => Order::Rejects("step 2: `drag` cannot come while composing (after the `preedit` of step 1)");
+        a_window_change_while_composing_is_rejected: ["preedit = \"か\"", "window = \"deactivate\""]
+            => Order::Rejects("step 2: `window` cannot come while composing (after the `preedit` of step 1)");
         a_resize_while_composing_is_rejected: ["preedit = \"か\"", "resize = [400, 600]"]
             => Order::Rejects("step 2: `resize` cannot come while composing (after the `preedit` of step 1)");
         a_copy_while_composing_is_rejected:

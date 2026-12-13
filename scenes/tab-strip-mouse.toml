@@ -1,0 +1,59 @@
+# タブの並びのマウス（cargo xtask shot tab-strip-mouse）。手順 drag でタブを並べ替え、手順 wheel_sideways で
+# はみ出したタブの並びを横に送る。押す所は、タブの並びの中の番号（tab-strip.0 は左から 1 つ目のタブ）
+about = "幅の狭いウインドウに 6 つのタブを開くと、並びは右の端まで送られていて、1 つ目のタブは見えない。2 つ目のタブを押して選び、並びの上で横のホイールを左へ 2 目盛り回すと、並びが左の端まで戻り、左へ送る矢印が押せなくなる。1 つ目のタブ（a.txt）を 3 つ目の所へドラッグすると、a.txt が 3 番目に移る。横のホイールを右へ 2 目盛り回すと、並びがまた右へ送られ、左へ送る矢印が押せるようになる"
+open = ["a.txt", "b.txt", "c.txt", "d.txt", "e.txt", "f.txt"]
+size = [520, 300]
+
+[[file]]
+name = "a.txt"
+text = "a\n"
+
+[[file]]
+name = "b.txt"
+text = "b\n"
+
+[[file]]
+name = "c.txt"
+text = "c\n"
+
+[[file]]
+name = "d.txt"
+text = "d\n"
+
+[[file]]
+name = "e.txt"
+text = "e\n"
+
+[[file]]
+name = "f.txt"
+text = "f\n"
+
+[[step]]
+shot = "opened"
+
+[[step]]
+click = "tab-strip.1"
+
+# ホイールは、押したタブの上で回す（負は左へ）
+[[step]]
+wheel_sideways = -2
+
+[[step]]
+shot = "scrolled-left"
+
+[[step]]
+drag = "tab-strip.0"
+to = "tab-strip.2"
+
+[[step]]
+log = "tabs.handled Move { id: TabId(2), to: 2 }"
+
+[[step]]
+shot = "moved"
+
+# ホイールは、ドラッグを離した所（3 つ目のタブの上）で回す
+[[step]]
+wheel_sideways = 2
+
+[[step]]
+shot = "scrolled-right"

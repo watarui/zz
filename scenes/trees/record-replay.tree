@@ -21,7 +21,7 @@ window-backdrop.root.status-bar.status-right.status-fixed.wrap @1029,776.5 20x20
 window-backdrop.root.status-bar.status-right.status-fixed.dropdown-menu:Name("language").popover:dropdown-menu:Name("language").language @1057,776.5 59x20 role=Button label="Plain Text" description="Language" focused=false
 window-backdrop.root.status-bar.status-right.status-fixed.dropdown-menu:Name("line-ending").popover:dropdown-menu:Name("line-ending").line-ending @1124,776.5 35x20 role=Button label="CRLF" description="Line ending for saving" focused=false
 window-backdrop.root.status-bar.status-right.status-fixed.dropdown-menu:Name("encoding").popover:dropdown-menu:Name("encoding").encoding @1167,776.5 40x20 role=Button label="UTF-8" description="Encoding for saving" focused=false
-== 15-stopped 1280x800
+== 20-stopped 1280x800
 window-backdrop.root.title-bar @0,0 1280x33
 window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.0 @36,1 81x32 role=Tab selected=true focused=false
 window-backdrop.root.title-bar.bar.tabs-left @1202,6 20x20 role=Button description="Scroll Tabs Left" disabled=true
@@ -32,7 +32,7 @@ window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.0.close-2 @96,
 window-backdrop.root.title-bar.window-controls-start @12,16.5 0x0 hidden
 window-backdrop.root.title-bar.window-controls @1280,16.5 0x0 hidden
 window-backdrop.root.input-#1 @0,39 1280x733 focused=false
-window-backdrop.root.input-#1.input-state @10,39 1270x733 role=MultilineTextInput value="irst line 日本語\nsecond 行 added\nthird\n" focused=false
+window-backdrop.root.input-#1.input-state @10,39 1270x733 role=MultilineTextInput value="irst line 日本語\nsecond 行 added\nird\n" focused=false
 window-backdrop.root.status-bar.mode @0,773 71x27
 window-backdrop.root.status-bar.status-right @977,773 303x27
 window-backdrop.root.status-bar.status-right.key-guide-hint @1215,773 65x27
