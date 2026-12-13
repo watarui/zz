@@ -1,4 +1,4 @@
-//! ファイルの読み書き（IO はこのファイルと、利用者のファイルへの保存 [`save()`] に集める）。
+//! ファイルの読み書き（IO はこのファイルと、利用者のファイルへの保存 [`save_if`] に集める）。
 
 #![expect(
     clippy::disallowed_methods,
@@ -44,6 +44,24 @@ pub struct Probed {
     pub kind: PathKind,
     /// 同じファイルかを比べるための名前（[`canonical`]）。解けなければ `None`
     pub resolved: Option<PathBuf>,
+}
+
+impl Probed {
+    /// ファイルのディスクの印（ない・フォルダ・調べられない・印が取れなければ `None`）
+    pub const fn stamp(&self) -> Option<DiskStamp> {
+        match self.kind {
+            PathKind::File { stamp, .. } => stamp,
+            PathKind::Missing | PathKind::Folder | PathKind::Unknown(_) => None,
+        }
+    }
+
+    /// ファイルのアクセス権（ない・フォルダ・調べられなければ `None`）
+    pub const fn mode(&self) -> Option<FileMode> {
+        match self.kind {
+            PathKind::File { mode, .. } => Some(mode),
+            PathKind::Missing | PathKind::Folder | PathKind::Unknown(_) => None,
+        }
+    }
 }
 
 /// パスにあるものの種類（シンボリックリンクはたどる）
@@ -197,11 +215,6 @@ pub fn probe(path: &Path) -> Probed {
 /// フォルダがあるか
 pub fn is_dir(path: &Path) -> bool {
     path.is_dir()
-}
-
-/// その名前に何か（ファイル・フォルダ）あるか。シンボリックリンクはたどり、切れていればない
-pub fn exists(path: &Path) -> bool {
-    path.exists()
 }
 
 /// フォルダを作る（途中のフォルダも。あれば何もしない）

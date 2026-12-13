@@ -20,7 +20,6 @@ use super::{
 use crate::actions::{
     CompareWithSaved, ReloadFile, Save, SaveOverwriting, SelectTab2, ToggleCommandPalette,
 };
-use crate::host::Host as _;
 use crate::host::Session;
 use crate::host::memory::MemoryHost;
 use crate::test_support::capture_log;
@@ -162,6 +161,34 @@ fn write_all_skips_files_changed_elsewhere(cx: &mut TestAppContext) {
     assert_eq!(host.bytes("/w/a.txt").as_deref(), Some(&b"bc\n"[..]));
 }
 
+/// `:wqa` でほかで書き換えられたファイルのタブは、書く仕事が書かずに返すので、閉じる前に尋ねる（ほかのタブは書いて
+/// 閉じる。書かなかったことは `:wa` と同じくまとめて知らせる）
+#[gpui_kit::test]
+fn write_quit_all_asks_about_a_file_changed_elsewhere(cx: &mut TestAppContext) {
+    let host = Arc::new(
+        MemoryHost::default()
+            .with_file("/w/a.txt", "abc\n")
+            .with_file("/w/b.txt", "def\n"),
+    );
+    let (workspace, cx) = open_with(cx, &host, None, with_vim());
+    open_path(&workspace, cx, "/w/a.txt");
+    input(cx, "x");
+    open_path(&workspace, cx, "/w/b.txt");
+    input(cx, "x");
+    host.write_file("/w/a.txt", "from vim\n");
+    run_command(cx, "wqa");
+    assert_eq!(host.bytes("/w/a.txt").as_deref(), Some(ELSEWHERE));
+    assert_eq!(host.bytes("/w/b.txt").as_deref(), Some(&b"ef\n"[..]));
+    assert_eq!(
+        cx.pending_prompt().map(|(message, _)| message),
+        Some("Close \"a.txt\"?".to_string())
+    );
+    assert_eq!(
+        last_notice(&workspace, cx).as_deref(),
+        Some("Files changed elsewhere were not saved (:wa! to overwrite): a.txt")
+    );
+}
+
 /// セッションから戻したタブは、戻したときの印と比べる（戻したあとにほかで書き換えられたら止める）
 #[gpui_kit::test]
 fn a_restored_tab_blocks_saves_from_when_it_was_restored(cx: &mut TestAppContext) {
@@ -187,7 +214,7 @@ fn a_restored_tab_blocks_saves_from_when_it_was_restored(cx: &mut TestAppContext
 fn unsaved_tab_not_selected(host: &MemoryHost) -> Session {
     let mut edited = file(2, "/w/a.txt");
     edited.snapshot.changes = Changes::Unsaved;
-    edited.snapshot.disk = KnownDisk::from(host.disk_stamp(Path::new("/w/a.txt")));
+    edited.snapshot.disk = KnownDisk::from(host.stamp("/w/a.txt"));
     edited.text = Some("unsaved\n".into());
     session(vec![untitled(1, ""), edited], 1)
 }
@@ -396,10 +423,11 @@ fn returning_to_the_window_checks_the_selected_tab_and_selecting_checks_the_othe
     );
 }
 
-/// `:` を閉じると、Ex のコマンドより先に戻ったときの確かめを始める（印は裏で取る）。`:w` はその結果を待たずに
-/// 自分で今の印を取るので、届く前でもほかの書き換えを上書きしない。届いたら、変更のないタブなので読み直す
+/// `:` を閉じると、Ex のコマンドより先に戻ったときの確かめを始める（印は裏で取る）。`:w` の書く仕事は、同じ
+/// レーンでその確かめのあとに並び、書く直前に今の印で確かめるので、ほかの書き換えを上書きしない（画面のスレッドでは
+/// 印を取らない）
 #[gpui_kit::test]
-fn write_from_the_command_line_does_not_wait_for_the_check_and_does_not_overwrite(
+fn write_from_the_command_line_does_not_overwrite_a_change_found_right_before_writing(
     cx: &mut TestAppContext,
 ) {
     let host = host();
@@ -409,19 +437,17 @@ fn write_from_the_command_line_does_not_wait_for_the_check_and_does_not_overwrit
     host.hold_lane("/w/a.txt");
     let stamps = host.stamps(Path::new("/w/a.txt"));
     run_command(cx, "w");
-    // 閉じたときの確かめは I/O ワーカーに頼んで待っている。`:w` の判定は自分で取った 1 回
-    assert_eq!(host.queued("/w/a.txt"), [crate::host::JobKind::Stamp]);
-    assert_eq!(host.stamps(Path::new("/w/a.txt")) - stamps, 1);
+    assert_eq!(
+        host.queued("/w/a.txt"),
+        [crate::host::JobKind::Stamp, crate::host::JobKind::Save]
+    );
+    assert_eq!(host.stamps(Path::new("/w/a.txt")), stamps);
+    host.release_lane("/w/a.txt");
+    cx.run_until_parked();
     assert_eq!(host.bytes("/w/a.txt").as_deref(), Some(ELSEWHERE));
     assert_eq!(
         notice_text(&workspace, cx).as_deref(),
         Some(CHANGED_ELSEWHERE_VIM)
-    );
-    host.release_lane("/w/a.txt");
-    cx.run_until_parked();
-    assert_eq!(
-        selected_document_text(&workspace, cx).as_deref(),
-        Some("from vim\n")
     );
 }
 

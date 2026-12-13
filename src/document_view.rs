@@ -88,6 +88,7 @@ pub(crate) use command_line::is_enter_alias;
 pub use focus::FocusPlace;
 pub(crate) use notices::Shown;
 pub use recording_parts::{MAX_BODY_BYTES, Refusal};
+pub use saving::{BatchReport, Skipped};
 pub use status_menus::FileOp;
 #[cfg(feature = "scene-player")]
 pub(crate) use table::ROW_NUMBER_ID;
@@ -544,7 +545,8 @@ impl DocumentView {
         ]
     }
 
-    /// 作った直後: Vim と付帯情報に知らせ、表示の設定とアクセス権を合わせる
+    /// 作った直後: Vim と付帯情報に知らせ、表示の設定を合わせる（ファイルのタブのアクセス権は、読んだものを入れる
+    /// ときに読む: [`Self::populate`]）
     fn start(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // エディタコンポーネントは自分にフォーカスがあるときしか選択を描かない。Insert 以外ではフォーカスを
         // 置き場所に移すので、そこにフォーカスがあるときも選択（Visual・マウス）を描かせる
@@ -557,7 +559,6 @@ impl DocumentView {
         self.send_document(DocumentEvent::CursorMoved(0), window, cx);
         self.sync_view_options(window, cx);
         self.tell_weight(cx);
-        self.refresh_file_mode();
         self.refresh_git(window, cx);
     }
 }
@@ -673,7 +674,7 @@ impl DocumentView {
         self.table_follow_editor(window, cx);
         self.reveal_cursor(cx);
         self.log_weight(cx);
-        self.refresh_file_mode();
+        self.refresh_file_mode(cx);
         cx.notify();
         true
     }

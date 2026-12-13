@@ -33,7 +33,6 @@ use zz_core::syntax::Languages;
 use zz_core::text::StringText;
 
 use crate::document_view::DocumentView;
-use crate::host::Host;
 use crate::host::{SessionTab, SessionText, SessionTextRead, TextFile};
 use crate::tab_content::TabContent;
 
@@ -518,24 +517,18 @@ impl TabSlot {
         }
     }
 
-    /// `:wa` で自分のファイルに書くか（読み取り専用・読んだあとにほかで書き換えられたなら、`!` がなければ止める。
-    /// 画面と同じ判定）。まだ作っていないタブは、持っている中身（セッションに残した印も）と、`host` で取った
-    /// ディスクの今の印から答える（書くと決まったタブだけ画面を作る）。読み込んでいるタブは書かない（読み込み中の
-    /// 空の中身で書かない。ファイルを読んでいるタブと同じ）
-    pub(super) fn judge_save(&self, force: SaveForce, host: &dyn Host, cx: &App) -> SaveVerdict {
+    /// `:wa` で自分のファイルに書くか（読み取り専用なら、`!` がなければ止める。画面と同じ判定で、ディスクは見ない。
+    /// ほかで書き換えられたかは、書く仕事が書く直前に確かめる）。まだ作っていないタブは、持っている中身から答える
+    /// （書くと決まったタブだけ画面を作る。画面を作ったタブの付帯情報は、セッションに残した印を覚えたままなので、
+    /// 書く仕事はその印と比べる）。読み込んでいるタブは書かない（読み込み中の空の中身で書かない。ファイルを読んで
+    /// いるタブと同じ）
+    pub(super) fn judge_save(&self, force: SaveForce, cx: &App) -> SaveVerdict {
         match self {
             Self::Loading { .. } => SaveVerdict::Reading,
             Self::Shown { content, .. } => content
                 .document()
                 .map_or(SaveVerdict::Write, |view| view.read(cx).judge_save(force)),
-            Self::Deferred(deferred) => {
-                // `:wa!` は、ほかで書き換えられていても書くので、ディスクの印を取らない
-                let now = deferred
-                    .path()
-                    .filter(|_| force.stops_for_other_changes())
-                    .and_then(|path| host.disk_stamp(path));
-                document(&deferred.session_tab).judge_save(force, now)
-            }
+            Self::Deferred(deferred) => document(&deferred.session_tab).judge_save(force),
         }
     }
 
@@ -623,6 +616,7 @@ mod tests {
     use zz_core::app::tabs::{Pin, TabId};
 
     use super::*;
+    use crate::host::Host as _;
     use crate::host::memory::MemoryHost;
 
     fn session_tab(location: Location, text: Option<&str>) -> SessionTab {
@@ -677,7 +671,7 @@ mod tests {
     #[test]
     fn opening_keeps_the_stamp_from_the_session() {
         let host = MemoryHost::default().with_file("/w/a.txt", "abc\n");
-        let kept = host.disk_stamp(Path::new("/w/a.txt"));
+        let kept = host.stamp("/w/a.txt");
         assert!(kept.is_some());
         let restored = |text| {
             let mut session_tab = session_tab(Location::File(PathBuf::from("/w/a.txt")), text);

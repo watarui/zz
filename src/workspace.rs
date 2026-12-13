@@ -39,9 +39,7 @@ use gpui_kit::{
 };
 use zz_core::app::closed::ClosedTabs;
 use zz_core::app::deferred_load::{self, FailedTab, LoadFailure, LoadPurpose, Selection, Tell};
-use zz_core::app::document::{
-    DiskStamp, Document, DocumentEvent, HugeLine, KnownDisk, ReadTicket, SaveForce, SaveVerdict,
-};
+use zz_core::app::document::{DiskStamp, Document, DocumentEvent, HugeLine, KnownDisk, ReadTicket};
 use zz_core::app::key_ledger;
 use zz_core::app::recent_commands::RecentCommands;
 use zz_core::app::recent_files::RecentFiles;
@@ -90,6 +88,7 @@ mod tab_slot;
 #[cfg(test)]
 mod ui_tests;
 mod usage_write;
+mod write_all;
 mod zz_command;
 
 use double_shift::DoubleShiftWatch;
@@ -157,8 +156,8 @@ enum AfterLoad {
     /// 機微なタブの見直しで、本文をメモリーに読む（読めたら、次の書き出しでセッションから外れる:
     /// [`Workspace::review_sensitive`]）
     Review,
-    /// `:wa`（`:wa!`）で書く
-    Write(Overwrite),
+    /// `:wa`（`:wa!`）で書く。書かなかったら `:wa` がまとめて知らせる
+    Write(Overwrite, crate::document_view::BatchReport),
     /// 比べる相手にする: 読めたら、頼んだときの選んでいたタブ（変更後）の中身と比べて、差分ビューアを開く
     Compare(compare::Compared),
 }
@@ -169,7 +168,7 @@ impl AfterLoad {
         match self {
             Self::Show => LoadPurpose::Show,
             Self::Review => LoadPurpose::Review { has_text },
-            Self::Write(_) | Self::Compare(_) => LoadPurpose::Command,
+            Self::Write(..) | Self::Compare(_) => LoadPurpose::Command,
         }
     }
 }
@@ -1276,7 +1275,7 @@ impl Workspace {
                 TabContent::Document(placeholder.clone()),
                 subscriptions,
                 deferred,
-                if matches!(then, AfterLoad::Write(_)) {
+                if matches!(then, AfterLoad::Write(..)) {
                     tab_slot::LoadingFor::Writing
                 } else {
                     tab_slot::LoadingFor::Other
@@ -1366,18 +1365,10 @@ impl Workspace {
         }
         match then {
             AfterLoad::Show | AfterLoad::Review => {}
-            AfterLoad::Write(overwrite) => {
-                // 固定長のレコードの形に合わないタブは、尋ねずに飛ばす（`:wa!` なら書く）
-                if !view.update(cx, |view, cx| view.write_in_batch(overwrite, window, cx)) {
-                    let title = view.read(cx).title(cx);
-                    self.show_error(
-                        &message!(
-                            "Tabs that do not match the record layout were not saved (:wa! to save anyway): {}",
-                            title
-                        ),
-                        cx,
-                    );
-                }
+            AfterLoad::Write(overwrite, report) => {
+                view.update(cx, |view, cx| {
+                    view.write_in_batch(overwrite, report, window, cx);
+                });
             }
             AfterLoad::Compare(new) => self.compare_with_loaded(&view, new, id, window, cx),
         }
@@ -2069,98 +2060,6 @@ impl Workspace {
             view.update(cx, |view, cx| {
                 view.file_op(FileOp::Reload, window, cx);
             });
-        }
-    }
-
-    /// `:wa` `:wa!`。保存先のあるタブのうち、変更のあるものを保存する（無題のタブは尋ねないので除く）。
-    /// 読み取り専用のタブと、読んだあとにほかで書き換えられたファイルのタブは、`!` がなければ書かずに飛ばし、
-    /// 飛ばしたタブを知らせる（Vim と同じく書かない。ログにも 1 つずつ `file.save_skipped` を書く）。
-    /// まだ画面を作っていないタブも、保存するものがあれば裏で読み込んで（本文のファイルを読む。保存済みのファイルは
-    /// 読まない）、読み終えてから保存する。読み込んでいるタブは飛ばす（[`SaveVerdict::Reading`]）
-    fn write_all(&mut self, overwrite: Overwrite, window: &mut Window, cx: &mut Context<Self>) {
-        let force = SaveForce::from(overwrite);
-        let mut writes = Vec::new();
-        let mut skipped = Vec::new();
-        let mut changed = Vec::new();
-        let mut loading = Vec::new();
-        for (tab, slot) in self.slots_in_order() {
-            if !slot.has_unsaved_changes(cx) {
-                continue;
-            }
-            let Some(path) = slot.path(cx) else {
-                continue;
-            };
-            let skip = |reason: &str| {
-                log::debug!(
-                    "file.save_skipped name={} reason={reason}",
-                    crate::logger::file_value(&path)
-                );
-            };
-            match slot.judge_save(force, self.host.as_ref(), cx) {
-                SaveVerdict::ReadOnly => {
-                    skip("read_only");
-                    skipped.push(slot.title(cx));
-                }
-                SaveVerdict::ChangedElsewhere => {
-                    skip("changed_elsewhere");
-                    changed.push(slot.title(cx));
-                }
-                SaveVerdict::Reading => {
-                    skip("loading");
-                    loading.push(slot.title(cx));
-                }
-                // 書いている途中のタブは、書き終えてから保存し直す（タブの画面が預かる）
-                SaveVerdict::Write
-                | SaveVerdict::WriteOverOtherChanges
-                | SaveVerdict::AfterWriting => writes.push(tab.id),
-            }
-        }
-        // まだ画面を作っていないタブは、読み終えてから書く（[`Self::show_loaded`]）
-        let mut deferred = Vec::new();
-        for &id in &writes {
-            if self.load_deferred(id, AfterLoad::Write(overwrite), window, cx) {
-                deferred.push(id);
-            }
-        }
-        let views: Vec<_> = self
-            .documents()
-            .filter(|(tab, _)| writes.contains(&tab.id) && !deferred.contains(&tab.id))
-            .map(|(_, view)| view.clone())
-            .collect();
-        // 固定長のレコードの形に合わないタブは、尋ねずに飛ばす（`:wa!` なら書く）
-        let mut unmatched = Vec::new();
-        for view in views {
-            if !view.update(cx, |view, cx| view.write_in_batch(overwrite, window, cx)) {
-                unmatched.push(view.read(cx).title(cx));
-            }
-        }
-        let mut problems = Vec::new();
-        if !skipped.is_empty() {
-            problems.push(message!(
-                "Read-only tabs were not saved: {}",
-                skipped.join(", ")
-            ));
-        }
-        if !changed.is_empty() {
-            problems.push(message!(
-                "Files changed elsewhere were not saved (:wa! to overwrite): {}",
-                changed.join(", ")
-            ));
-        }
-        if !loading.is_empty() {
-            problems.push(message!(
-                "Tabs still loading were not saved: {}",
-                loading.join(", ")
-            ));
-        }
-        if !unmatched.is_empty() {
-            problems.push(message!(
-                "Tabs that do not match the record layout were not saved (:wa! to save anyway): {}",
-                unmatched.join(", ")
-            ));
-        }
-        if !problems.is_empty() {
-            self.post_notice(Shown::joined(&problems, Severity::Error), cx);
         }
     }
 

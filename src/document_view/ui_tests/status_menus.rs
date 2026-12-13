@@ -12,7 +12,6 @@ use zz_core::encoding::{FileMode, LineEnding, TextEncoding};
 
 use super::super::{DocumentView, FileOp};
 use super::{keys, message, open, open_in, open_untitled, open_with_host, save, table, text};
-use crate::host::Host as _;
 use crate::host::memory::MemoryHost;
 
 /// 改行コードのメニューの並び

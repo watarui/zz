@@ -260,6 +260,30 @@ fn a_file_changed_elsewhere_while_asking_is_not_overwritten(cx: &mut TestAppCont
     );
 }
 
+/// 尋ねる前に、ほかで書き換えられていないかを調べる仕事で確かめる。書き換えられていれば尋ねずに止めて知らせる
+/// （書かないと決まっているファイルについて尋ねない）。調べる仕事が届くまでは尋ねない
+#[gpui_kit::test]
+fn a_file_changed_elsewhere_before_asking_is_not_asked_about(cx: &mut TestAppContext) {
+    let (host, view, cx) = open_records(cx, DEFINITION);
+    host.write_file(PATH, "from vim\n");
+    host.hold_lane(PATH);
+    keys(cx, "x:w<enter>");
+    assert!(!cx.has_pending_prompt());
+    host.release_lane(PATH);
+    cx.run_until_parked();
+    assert!(!cx.has_pending_prompt(), "{:?}", cx.pending_prompt());
+    assert_eq!(on_disk(&host, PATH).as_deref(), Some("from vim\n"));
+    assert!(unsaved(&view, cx));
+    assert_eq!(
+        message(&view, cx),
+        (
+            "This file was changed elsewhere after it was opened. To overwrite: :w!, to reload: :e!"
+                .to_string(),
+            true
+        )
+    );
+}
+
 /// 保存先を選ぶ保存（無題のタブ）と `:sav` も、書く前に尋ねる（直したあと。中身を渡して作った無題のタブは、
 /// 渡した中身を保存した版とみなすので、直さなければ尋ねない）
 #[gpui_kit::test]

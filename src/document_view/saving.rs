@@ -1,9 +1,11 @@
 //! 保存と、名前を付けて保存。
 //!
 //! 自分のファイルへの保存（保存・`:w`・`:wq`・`:wa`、名前を付けて保存で今のファイルを選んだとき）を通すかは、付帯情報が 1 か所で決める
-//! （[`Document::judge_save`](zz_core::app::document::Document::judge_save)）: 読み取り専用のタブは書かず、
-//! 読んだあと（保存したあと）にほかで書き換えられていたら書かずに止めて知らせる。押し切るのは、`!` を付けた
-//! `:w!` など（両方）と、パレットの「保存（ほかの変更を上書き）」（ほかの変更だけ）。
+//! （[`Document::judge_save`](zz_core::app::document::Document::judge_save)。ディスクを見ずに決まる）: 読み取り専用の
+//! タブは書かない。読んだあと（保存したあと）にほかで書き換えられていたら、書く仕事が書く直前に確かめて書かずに返し、
+//! 止めたと知らせる（[`Document::write_if`](zz_core::app::document::Document::write_if)）。押し切るのは、`!` を付けた
+//! `:w!` など（両方）と、パレットの「保存（ほかの変更を上書き）」（ほかの変更だけ）。画面のスレッドではディスクの印を
+//! 取らない（尋ねてから書くときも、印は調べる仕事で取る）。
 //! 別のファイルへの名前を付けて保存は、読み取り専用のタブでも通し、ほかで書き換えられたかも確かめない
 //! （[`Document::judge_write`](zz_core::app::document::Document::judge_write)）。
 //!
@@ -46,7 +48,7 @@ use super::editor::TextChange;
 use super::external_change::composition_ended;
 use super::notices::Shown;
 use super::{DocumentView, DocumentViewEvent};
-use crate::host::{NotSaved, ParentFolder, SaveHow, WriteOutcome};
+use crate::host::{NotSaved, ParentFolder, Probed, SaveHow, WriteOutcome};
 use crate::rope_text::RopeText;
 
 // 固定長のレコードの保存の前の確かめ（ファイルの終わりの塊）
@@ -106,6 +108,50 @@ struct Writing {
     /// 書いてよい条件（押し切って書いたなら、ほかの変更を上書きしたかをログに書く）
     condition: WriteIf,
     after: AfterSave,
+    /// `:wa` で書いているなら、書かなかったことを送る口（ほかで書き換えられていて書かなかったら、このタブでは
+    /// 知らせずに `:wa` がまとめて知らせる）
+    report: Option<BatchReport>,
+}
+
+/// `:wa` で書かなかったタブ（理由ごと。名前はタブの名前）
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Skipped {
+    ReadOnly(String),
+    ChangedElsewhere(String),
+    Loading(String),
+    /// 固定長のレコードの形に合わない（`:wa!` なら書く）
+    Unmatched(String),
+}
+
+/// `:wa` で書かなかったタブを、まとめて知らせる所へ送る口。`:wa` で書くタブ（まだ画面を作っていないタブの読み込みも）
+/// が、書き終えるまで写しを持つ。写しが全部落ちたら（全部のタブを書き終えた・書かなかった）、受け口が閉じる。
+/// 送るものには、タブの並びの順を添える（書き終える順は、タブの並びの順と限らない）
+#[derive(Debug, Clone)]
+pub struct BatchReport {
+    sender: smol::channel::Sender<(usize, Skipped)>,
+    order: usize,
+}
+
+impl BatchReport {
+    /// 送る口と、書かなかったタブを受け取る口
+    pub fn new() -> (Self, smol::channel::Receiver<(usize, Skipped)>) {
+        let (sender, receiver) = smol::channel::unbounded();
+        (Self { sender, order: 0 }, receiver)
+    }
+
+    /// タブの並びで `order` 番目のタブの口
+    #[must_use]
+    pub fn for_tab(&self, order: usize) -> Self {
+        Self {
+            sender: self.sender.clone(),
+            order,
+        }
+    }
+
+    /// 書かなかったタブを送る（受け取る側がもういなければ捨てる）
+    pub fn skip(&self, skipped: Skipped) {
+        let _ = self.sender.try_send((self.order, skipped));
+    }
 }
 
 /// 裏で書いている保存: 書き始めたときに決めたものと、結果の置き場（[`DocumentView::write_ended`]・
@@ -205,30 +251,48 @@ impl DocumentView {
     /// 決めるのは、今の処理が終わって変化の知らせが届いてから（`:norm xZZ`・マクロの `xZZ` は、編集と同じ処理の
     /// 中で来る。その場で決めると、付帯情報の版がまだ古く、変更がないとして書かずに閉じる）
     pub(super) fn exit(overwrite: Overwrite, window: &mut Window, cx: &mut Context<Self>) {
-        cx.defer_in(window, move |this, window, cx| {
-            match this.close_check(cx) {
-                // 読んだ・保存したことのあるファイルがほかで消えていたら、作り直さずに、知らせて閉じる
-                CloseCheck::Close if this.file_gone() => {
-                    log::debug!("file.exit_unwritten reason=gone");
-                    cx.emit(DocumentViewEvent::CloseWithNotice(
-                        DocumentNotice::ClosedFileGone,
-                    ));
-                }
-                CloseCheck::Close => cx.emit(DocumentViewEvent::CloseRequested),
-                CloseCheck::Confirm(_) | CloseCheck::AfterWriting(_) => {
-                    this.save_then(AfterSave::Close, overwrite, window, cx);
-                }
+        cx.defer_in(window, move |this, window, cx| match this.close_check(cx) {
+            CloseCheck::Close => this.close_unless_gone(window, cx),
+            CloseCheck::Confirm(_) | CloseCheck::AfterWriting(_) => {
+                this.save_then(AfterSave::Close, overwrite, window, cx);
             }
         });
     }
 
-    /// 読んだ・保存したことのあるファイルが、今はディスクにない（[`Document::file_gone`](zz_core::app::document::Document::file_gone)）
-    fn file_gone(&self) -> bool {
-        let now = self
+    /// `:x` `ZZ` で失うものがないときに閉じる。読んだ・保存したことのあるファイルがほかで消えていたら、作り直さずに、
+    /// 知らせて閉じる（[`Document::file_gone`](zz_core::app::document::Document::file_gone)）。消えたかは調べる仕事で
+    /// 確かめ、届いてから閉じる（印を覚えていないタブは、調べずにすぐ閉じる）。待っている間に本文が変わったら、
+    /// 閉じずに `:x` をやめる（打った文字を失わない）
+    fn close_unless_gone(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let path = self
             .document
             .path()
-            .and_then(|path| self.host.disk_stamp(path));
-        self.document.file_gone(now)
+            .filter(|_| self.document.disk().stamp().is_some())
+            .map(Path::to_path_buf);
+        let Some(path) = path else {
+            cx.emit(DocumentViewEvent::CloseRequested);
+            return;
+        };
+        let probed = self.host.probe(&path);
+        let generation = self.document.generation();
+        cx.spawn_in(window, async move |this, cx| {
+            let probed = probed.await;
+            let _ = this.update_in(cx, |this, _, cx| {
+                if this.document.generation() != generation {
+                    log::debug!("file.exit_dropped reason=text_changed");
+                    return;
+                }
+                if this.document.file_gone(probed.stamp()) {
+                    log::debug!("file.exit_unwritten reason=gone");
+                    cx.emit(DocumentViewEvent::CloseWithNotice(
+                        DocumentNotice::ClosedFileGone,
+                    ));
+                } else {
+                    cx.emit(DocumentViewEvent::CloseRequested);
+                }
+            });
+        })
+        .detach();
     }
 
     /// `:wq`: 書けてから閉じる。変更がなく書けないなら書かずに閉じる（[`Self::save_checked`]）が、変更があるかを
@@ -253,14 +317,15 @@ impl DocumentView {
             self.ask_and_save(after, force.overwrite(), window, cx);
             return;
         };
-        let (verdict, now) = self.judge_save_now(force);
+        let verdict = self.document.judge_save(force);
         // 書いている間なら、書き終えてからはじめからする（閉じるかもそのとき決める）
         if verdict == SaveVerdict::AfterWriting {
             self.queue_save(QueuedSave { after, force });
             return;
         }
-        // `:wq` で、読み取り専用・ほかで書き換えられていて書けないが、書くもの（保存していない変更）もないなら、
-        // 書かずに閉じる（`:x` `ZZ` は変更がなければここへ来ずに閉じる。ディスクのほかの変更はそのまま残る）
+        // `:wq` で、読み取り専用・読み込み中で書けないが、書くもの（保存していない変更）もないなら、書かずに閉じる
+        // （`:x` `ZZ` は変更がなければここへ来ずに閉じる。ほかで書き換えられていたときは、書く仕事が書かずに返して
+        // から閉じる: [`Self::refused`]）
         if after == AfterSave::Close
             && self.document.changes() == Changes::Saved
             && !verdict.writes()
@@ -268,18 +333,20 @@ impl DocumentView {
             Self::after_save(after, cx);
             return;
         }
-        if self.refuse_save(verdict, &path, now, QueuedSave { after, force }) {
+        if self.refuse_save(verdict, QueuedSave { after, force }) {
             return;
         }
-        // 固定長のレコードの形を確かめて尋ねたなら、答えるまでの間にほかで書き換えられたかもしれないので、
-        // 書く直前の印でもう 1 度決める
+        // 固定長のレコードの形を確かめて尋ねるなら、その前に調べる仕事で、ほかで書き換えられていないかを確かめる
+        // （書かないと決まっているファイルについて尋ねない）。答えるまでの間の書き換えは、書く仕事が書く直前に確かめる
+        let checked = (path.clone(), self.document.write_if(force));
         let write = move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
             this.judge_then_write(path, after, force, window, cx);
         };
-        self.confirm_records_then(force.overwrite(), write, window, cx);
+        self.confirm_records_then(force.overwrite(), Some(checked), write, window, cx);
     }
 
-    /// ディスクの今の印で決め直して、書けるなら `path` に書き、書けたら `after` をする（書けないなら知らせる）
+    /// 決め直して（尋ねている間に読み取り専用にした・書き始めたなどを拾う）、書けるなら `path` に書き、書けたら
+    /// `after` をする（書けないなら知らせる）。ほかで書き換えられたかは、書く仕事が書く直前に確かめる
     fn judge_then_write(
         &mut self,
         path: PathBuf,
@@ -288,29 +355,22 @@ impl DocumentView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let (verdict, now) = self.judge_save_now(force);
-        if self.refuse_save(verdict, &path, now, QueuedSave { after, force }) {
+        let verdict = self.document.judge_save(force);
+        if self.refuse_save(verdict, QueuedSave { after, force }) {
             return;
         }
         let condition = self.document.write_if(force);
         self.write_to(path, condition, force.overwrite(), after, window, cx);
     }
 
-    /// 読み取り専用・ほかで書き換えられた・読んでいる途中で書かないなら、知らせて真（`now` は判定に使ったディスクの
-    /// 今の印）。書いている途中なら、`queued` を預かって真（書き終えてから、はじめからする）
-    fn refuse_save(
-        &mut self,
-        verdict: SaveVerdict,
-        path: &Path,
-        now: Option<DiskStamp>,
-        queued: QueuedSave,
-    ) -> bool {
+    /// 読み取り専用・読んでいる途中で書かないなら、知らせて真。書いている途中なら、`queued` を預かって真（書き終えて
+    /// から、はじめからする）
+    fn refuse_save(&mut self, verdict: SaveVerdict, queued: QueuedSave) -> bool {
         match verdict {
             SaveVerdict::ReadOnly => self.show_notice(&DocumentNotice::SaveBlocked),
-            SaveVerdict::ChangedElsewhere => self.show_changed_on_disk(path, now),
             SaveVerdict::Reading => self.show_notice(&DocumentNotice::FileLoading),
             SaveVerdict::AfterWriting => self.queue_save(queued),
-            SaveVerdict::Write | SaveVerdict::WriteOverOtherChanges => return false,
+            SaveVerdict::Write => return false,
         }
         true
     }
@@ -324,29 +384,12 @@ impl DocumentView {
         });
     }
 
-    /// このタブのファイルに保存するか（ディスクの今の印を 1 度だけ取って、付帯情報が決める。`:wa` も使う）
+    /// このタブのファイルに保存するか（付帯情報が、ディスクを見ずに決める。`:wa` も使う）
     pub fn judge_save(&self, force: SaveForce) -> SaveVerdict {
-        self.judge_save_now(force).0
+        self.document.judge_save(force)
     }
 
-    /// [`Self::judge_save`] と、比べたディスクの今の印（止めたときにログに書く）。
-    ///
-    /// 印は画面のスレッドで取る（タブに戻ったときの確かめと違い、裏に回さない）: 書く直前の印と比べないと、その間の
-    /// ほかの書き換えを黙って上書きする。タブに戻ったときに裏で取り始めた印は待たず、ここで取り直す。固定長のレコードの
-    /// 形を尋ねたときは、答えを待つ間があくので、書く前にもう 1 度取る（[`Self::judge_then_write`]）。
-    /// 押し切る保存では、印は押し切ったかを debug のログに書くためだけに要るので、ログが debug でなければ取らない
-    /// （印がないので、押し切ったと判定されることがあるが、書くことに変わりはなく、ログにも書かれない）
-    fn judge_save_now(&self, force: SaveForce) -> (SaveVerdict, Option<DiskStamp>) {
-        let needs_stamp = force.stops_for_other_changes() || log::log_enabled!(log::Level::Debug);
-        let now = self
-            .document
-            .path()
-            .filter(|_| needs_stamp)
-            .and_then(|path| self.host.disk_stamp(path));
-        (self.document.judge_save(force, now), now)
-    }
-
-    /// ほかで書き換えられていたので書かなかった、と知らせる（ログにも残す。`now` は判定に使ったディスクの今の印。
+    /// ほかで書き換えられていたので書かなかった、と知らせる（ログにも残す。`now` は確かめたディスクの今の印。
     /// ログはふだんも残る info の行なので、ファイルの名前だけにしてフォルダの名前は書かない）
     fn show_changed_on_disk(&mut self, path: &Path, now: Option<DiskStamp>) {
         log::info!(
@@ -383,17 +426,28 @@ impl DocumentView {
                 return;
             };
             let _ = this.update_in(cx, |this, window, cx| {
-                // 今のファイル（別の名前で指していても）を選んだら、保存と同じ段取りで書く（ほかで書き換えられて
-                // いれば、書かずに止める。`:sav` で今のファイルを指したときと同じ）
-                if this.write_target(&path) == WriteTarget::OwnFile {
-                    this.save_then(after, overwrite, window, cx);
+                if this.document.path() != Some(path.as_path()) && this.refuse_while_busy() {
                     return;
                 }
-                // 名前にもう何かあれば、保存先のダイアログが上書きするかを尋ねた
-                let write = move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
-                    this.write_to(path, WriteIf::Always, overwrite, after, window, cx);
+                // 今のファイル（別の名前で指していても）を選んだら、保存と同じ段取りで書く（ほかで書き換えられて
+                // いれば、書かずに止める。`:sav` で今のファイルを指したときと同じ）
+                let named = path.clone();
+                let then = move |this: &mut Self,
+                                 target: WriteTarget,
+                                 window: &mut Window,
+                                 cx: &mut Context<Self>| {
+                    if target == WriteTarget::OwnFile {
+                        this.save_then(after, overwrite, window, cx);
+                        return;
+                    }
+                    // 名前にもう何かあれば、保存先のダイアログが上書きするかを尋ねた
+                    let write =
+                        move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+                            this.write_to(path, WriteIf::Always, overwrite, after, window, cx);
+                        };
+                    this.confirm_records_then(overwrite, None, write, window, cx);
                 };
-                this.confirm_records_then(overwrite, write, window, cx);
+                this.with_write_target(&named, then, window, cx);
             });
         })
         .detach();
@@ -416,6 +470,18 @@ impl DocumentView {
         }
     }
 
+    /// 書いている・読んでいる途中なら、知らせて真（名前を付けて保存は、書き終えるまで・読み終えるまで止める）。
+    /// 別の名前に保存するときは、自分のファイルかを調べる前に確かめる（自分のファイルを調べる仕事は、同じレーンで
+    /// 書いている・読んでいる仕事のあとに並ぶので、待たずに知らせる）
+    pub(super) fn refuse_while_busy(&mut self) -> bool {
+        match self.document.file_work() {
+            Some(FileWork::Writing) => self.show_notice(&DocumentNotice::FileSaving),
+            Some(FileWork::Reading) => self.show_notice(&DocumentNotice::FileLoading),
+            None => return false,
+        }
+        true
+    }
+
     /// `path` に裏で書き始め、書けたら `after` をする（書けなければステータスバーに知らせる。
     /// 読み取り専用のタブのファイルへは、`Overwrite::Forced` でなければ書かない）。書くバイト列はここで作り、
     /// 保存済みにするのは書き終えてから（[`Self::write_ended`]）。I/O ワーカーが、書く直前に `condition` を確かめる
@@ -433,16 +499,8 @@ impl DocumentView {
             return;
         }
         // 書いている・読んでいる途中は、名前を付けて保存も止める（このタブのファイルへの保存は、判定で預かる）
-        match self.document.file_work() {
-            Some(FileWork::Writing) => {
-                self.show_notice(&DocumentNotice::FileSaving);
-                return;
-            }
-            Some(FileWork::Reading) => {
-                self.show_notice(&DocumentNotice::FileLoading);
-                return;
-            }
-            None => {}
+        if self.refuse_while_busy() {
+            return;
         }
         let encoding = self.document.encoding();
         // 保存の前と後の打鍵を 1 段にまとめない（保存した版を履歴に残し、元に戻して保存した時に戻れるように）
@@ -506,6 +564,7 @@ impl DocumentView {
             detected,
             condition,
             after,
+            report: None,
             path,
         };
         self.send_document(DocumentEvent::WriteStarted(revision), window, cx);
@@ -651,7 +710,17 @@ impl DocumentView {
             // 書く直前の確かめで書かなかった: 覚えている印は覚え直さない（次の保存も止める）
             Some(Err(NotSaved::Refused { reason, now })) => {
                 self.send_document(DocumentEvent::WriteFailed { disk: None }, window, cx);
-                self.refused(reason, &writing, now, edited, cx);
+                match (&writing.report, reason) {
+                    // `:wa` がまとめて知らせる
+                    (Some(report), NotWritten::ChangedElsewhere) => {
+                        log::debug!(
+                            "file.save_skipped name={} reason=changed_elsewhere",
+                            crate::logger::file_value(&writing.path)
+                        );
+                        report.skip(Skipped::ChangedElsewhere(self.title(cx)));
+                    }
+                    _ => self.refused(reason, &writing, now, edited, cx),
+                }
             }
             Some(Err(NotSaved::Failed { error, disk })) => {
                 // このタブのファイルに書こうとしたときだけ、書けなかったあとの印を覚え直す
@@ -810,10 +879,15 @@ impl DocumentView {
         log::debug!("file.final_newline_added");
     }
 
-    /// `path` に書くのを通すか（読み取り専用のタブのファイルへの上書きを止める）
+    /// `path` に書くのを通すか（読み取り専用のタブのファイルへの上書きを止める）。このタブのファイルを別の名前で
+    /// 指していれば、呼ぶ前に保存の段取りへ回している（[`Self::with_write_target`]）ので、字面で比べる
     fn judge_write(&self, path: &Path, overwrite: Overwrite) -> Verdict {
-        self.document
-            .judge_write(self.write_target(path), overwrite)
+        let target = if self.document.path() == Some(path) {
+            WriteTarget::OwnFile
+        } else {
+            WriteTarget::OtherFile
+        };
+        self.document.judge_write(target, overwrite)
     }
 
     /// 本文で日本語入力の変換をしている途中の保存: 変換が終わる（確定するか取り消す）のを待ってから `then`（保存の
@@ -838,21 +912,36 @@ impl DocumentView {
         .detach();
     }
 
-    /// `path` がこのタブのファイルか。別の名前（`..` を含むパス・シンボリックリンク）で指していても、
-    /// 同じファイルならこのタブのファイル
-    pub(super) fn write_target(&self, path: &Path) -> WriteTarget {
-        let Some(own) = self.document.path() else {
-            return WriteTarget::OtherFile;
+    /// `path` がこのタブのファイルかを確かめてから `then` をする。別の名前（`..` を含むパス・シンボリックリンク）で
+    /// 指していても、同じファイルならこのタブのファイル。字面で同じならすぐ決まり、違えば調べる仕事で両方を解いて
+    /// 比べ、届いてから続ける（待っている間にタブを閉じたら何もしない）
+    pub(super) fn with_write_target(
+        &mut self,
+        path: &Path,
+        then: impl FnOnce(&mut Self, WriteTarget, &mut Window, &mut Context<Self>) + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let own = match self.document.path() {
+            None => return then(self, WriteTarget::OtherFile, window, cx),
+            Some(own) if own == path => return then(self, WriteTarget::OwnFile, window, cx),
+            Some(own) => own.to_path_buf(),
         };
-        let same = own == path || {
-            let canonical = self.host.canonical_path(path);
-            canonical.is_some() && canonical == self.host.canonical_path(own)
-        };
-        if same {
-            WriteTarget::OwnFile
-        } else {
-            WriteTarget::OtherFile
-        }
+        let probed = self.host.probe(path);
+        let probed_own = self.host.probe(&own);
+        cx.spawn_in(window, async move |this, cx| {
+            let target = same_file(&probed.await, &probed_own.await);
+            let _ = this.update_in(cx, |this, window, cx| then(this, target, window, cx));
+        })
+        .detach();
+    }
+}
+
+/// 調べた 2 つのパスが同じファイルか（どちらも解けて、解いたパスが同じ）
+fn same_file(path: &Probed, own: &Probed) -> WriteTarget {
+    match (&path.resolved, &own.resolved) {
+        (Some(resolved), Some(own)) if resolved == own => WriteTarget::OwnFile,
+        _ => WriteTarget::OtherFile,
     }
 }
 
@@ -889,17 +978,21 @@ impl DocumentView {
     /// 尋ねている間に本文が変わったら、確かめた中身が古いので書かずに知らせる
     ///
     /// 本文で日本語入力の変換をしている途中なら、変換が終わってから確かめて書く（[`Self::after_composition`]。ここは
-    /// 書くどの保存も通る）
+    /// 書くどの保存も通る）。
+    ///
+    /// `checked`（書く先と、書いてよい条件）があれば、尋ねる前に調べる仕事でディスクの印を取って条件を確かめ、合わ
+    /// なければ尋ねずに止めて知らせる（書かないと決まっているファイルについて尋ねない）
     pub(super) fn confirm_records_then(
         &mut self,
         overwrite: Overwrite,
+        checked: Option<(PathBuf, WriteIf)>,
         write: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) + 'static,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if self.editor.read(cx).is_composing() {
             let then = move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
-                this.confirm_records_then(overwrite, write, window, cx);
+                this.confirm_records_then(overwrite, checked, write, window, cx);
             };
             Self::after_composition(then, window, cx);
             return;
@@ -914,14 +1007,55 @@ impl DocumentView {
             write(self, window, cx);
             return;
         };
-        let (wrong_length, unencodable, encoding, line_ending) = concern_counts(&concerns);
+        match checked {
+            Some((path, condition)) if condition != WriteIf::Always => {
+                let probed = self.host.probe(&path);
+                let generation = self.document.generation();
+                cx.spawn_in(window, async move |this, cx| {
+                    let now = probed.await.stamp();
+                    let _ = this.update_in(cx, |this, window, cx| {
+                        // 調べている間に打った・読み直したなら、確かめた中身は古いので、はじめから確かめ直す
+                        if this.document.generation() != generation {
+                            log::debug!("records.save_rechecked reason=text_changed");
+                            let checked = Some((path, condition));
+                            this.confirm_records_then(overwrite, checked, write, window, cx);
+                            return;
+                        }
+                        match condition.check(now) {
+                            Ok(()) => this.ask_records(&concerns, started, write, window, cx),
+                            Err(NotWritten::ChangedElsewhere) => {
+                                this.show_changed_on_disk(&path, now);
+                            }
+                            Err(NotWritten::Exists) => {
+                                log::debug!("records.save_refused reason=exists");
+                                this.show_notice(&DocumentNotice::FileExists);
+                            }
+                        }
+                    });
+                })
+                .detach();
+            }
+            Some(_) | None => self.ask_records(&concerns, started, write, window, cx),
+        }
+    }
+
+    /// 固定長のレコードの形に合わない所 `concerns` を尋ね、「保存する」なら `write` をする（[`Self::confirm_records_then`]）
+    fn ask_records(
+        &mut self,
+        concerns: &SaveConcerns,
+        started: Instant,
+        write: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (wrong_length, unencodable, encoding, line_ending) = concern_counts(concerns);
         log::debug!(
             "records.save_asked wrong_length={wrong_length} unencodable={unencodable} \
              encoding={encoding} line_ending={line_ending} ms={}",
             started.elapsed().as_millis()
         );
         let detail = records_save_detail(
-            &concerns,
+            concerns,
             self.document.language().records(),
             self.document.encoding(),
             crate::i18n::language(),
@@ -957,15 +1091,17 @@ impl DocumentView {
         .detach();
     }
 
-    /// `:wa` から: 固定長のレコードの形に合わない所があれば書かずに偽を返す（尋ねない。飛ばしたことは `:wa` が
-    /// まとめて知らせる）。なければ・`Overwrite::Forced` なら書いて真（確かめ済み・`!` は確かめないので、書く前に
-    /// もう 1 度は全行を測らない。読み取り専用・ほかで書き換えられた、は書く直前に決め直す）
+    /// `:wa` から: 固定長のレコードの形に合わない所があれば書かずに `report` へ送る（尋ねない。飛ばしたことは `:wa` が
+    /// まとめて知らせる）。なければ・`Overwrite::Forced` なら書く（確かめ済み・`!` は確かめないので、書く前に
+    /// もう 1 度は全行を測らない。読み取り専用は書く前に決め直し、ほかで書き換えられたかは書く仕事が書く直前に
+    /// 確かめる。書かなかったら、このタブでは知らせずに `report` へ送る）
     pub fn write_in_batch(
         &mut self,
         overwrite: Overwrite,
+        report: BatchReport,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> bool {
+    ) {
         // 本文で日本語入力の変換をしている途中なら、変換が終わってから `:w` と同じ段取りで書く（固定長のレコードの形は
         // そのときに確かめ、合わなければ尋ねる。変換が終わると本文が変わるので、ここでは確かめない）
         if self.editor.read(cx).is_composing() {
@@ -973,7 +1109,7 @@ impl DocumentView {
                 this.write(overwrite, window, cx);
             };
             Self::after_composition(then, window, cx);
-            return true;
+            return;
         }
         let started = Instant::now();
         if overwrite == Overwrite::Unforced
@@ -985,20 +1121,22 @@ impl DocumentView {
                  encoding={encoding} line_ending={line_ending} ms={}",
                 started.elapsed().as_millis()
             );
-            return false;
+            report.skip(Skipped::Unmatched(self.title(cx)));
+            return;
         }
-        match self.document.path().map(Path::to_path_buf) {
-            Some(path) => self.judge_then_write(
-                path,
-                AfterSave::Stay,
-                SaveForce::from(overwrite),
-                window,
-                cx,
-            ),
+        let Some(path) = self.document.path().map(Path::to_path_buf) else {
             // `:wa` は無題のタブを渡さない
-            None => self.write(overwrite, window, cx),
+            self.write(overwrite, window, cx);
+            return;
+        };
+        let writing_before = self.in_flight.is_some();
+        let force = SaveForce::from(overwrite);
+        self.judge_then_write(path, AfterSave::Stay, force, window, cx);
+        // 書き始めたら、書かなかったときに `:wa` へ送れるよう、口の写しを持たせる（書いている途中のタブは、書き
+        // 終えてからの保存を預かる。その保存は、このタブで知らせる）
+        if !writing_before && let Some(in_flight) = self.in_flight.as_mut() {
+            in_flight.writing.report = Some(report);
         }
-        true
     }
 
     /// 今の本文が固定長のレコードの形に合わない所（レコードの言語でない・合わない所がなければ `None`）。レコードの

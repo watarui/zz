@@ -44,12 +44,25 @@ pub enum FileOp {
 const MENU_HEIGHT: f32 = 360.;
 
 impl DocumentView {
-    /// 開いているファイルのアクセス権を読み直す（開いたとき・保存したとき）
-    pub(super) fn refresh_file_mode(&mut self) {
-        self.file_mode = self
-            .document
-            .path()
-            .and_then(|path| self.host.file_mode(path).ok());
+    /// 開いているファイルのアクセス権を、調べる仕事で読み直す（開いた・読み直した・外の変更を当てた・アクセス権を
+    /// 変えたとき。保存したときは、書く仕事の結果で受ける）。届いたときに別のファイルのタブになっていれば捨てる
+    /// （同じファイルの仕事は頼んだ順に終わるので、古い結果が新しい結果のあとに届くことはない）
+    pub(super) fn refresh_file_mode(&mut self, cx: &mut Context<Self>) {
+        let Some(path) = self.document.path().map(std::path::Path::to_path_buf) else {
+            self.file_mode = None;
+            return;
+        };
+        let probed = self.host.probe(&path);
+        cx.spawn(async move |this, cx| {
+            let mode = probed.await.mode();
+            let _ = this.update(cx, |this, cx| {
+                if this.document.path() == Some(path.as_path()) && this.file_mode != mode {
+                    this.file_mode = mode;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     pub fn file_op(&mut self, op: FileOp, window: &mut Window, cx: &mut Context<Self>) {
@@ -59,10 +72,10 @@ impl DocumentView {
             return;
         };
         match op {
-            FileOp::SetMode(mode) => self.set_file_mode(&path, mode),
+            FileOp::SetMode(mode) => self.set_file_mode(&path, mode, cx),
             FileOp::ToggleExecutable => {
                 if let Some(mode) = self.file_mode {
-                    self.set_file_mode(&path, mode.toggling_executable());
+                    self.set_file_mode(&path, mode.toggling_executable(), cx);
                 }
             }
             FileOp::Reopen(encoding) => self.confirm_reopen(encoding, window, cx),
@@ -71,10 +84,10 @@ impl DocumentView {
         cx.notify();
     }
 
-    fn set_file_mode(&mut self, path: &std::path::Path, mode: FileMode) {
+    fn set_file_mode(&mut self, path: &std::path::Path, mode: FileMode, cx: &mut Context<Self>) {
         match self.host.set_file_mode(path, mode) {
             Ok(()) => {
-                self.refresh_file_mode();
+                self.refresh_file_mode(cx);
                 self.show_notice(Shown::info(&message!(
                     "Permissions set to {} ({})",
                     mode.octal(),

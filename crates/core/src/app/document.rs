@@ -2374,7 +2374,7 @@ impl Document {
     }
 
     /// ディスクの今の印 `now` が、読んだとき・保存したときの印と違うか（読んだあとにほかで書き換えられたか）。
-    /// 保存の前（[`Self::judge_save`]）もタブに戻ったとき（[`DocumentEvent::Returned`]）も、これで比べる。
+    /// 書く直前の確かめ（[`Self::write_if`]）もタブに戻ったとき（[`DocumentEvent::Returned`]）も、同じ比べ方をする。
     /// 印を持たない（無題のタブ・取れなかった）・今はファイルがない（消えた）ときは、書き換えられたとしない
     #[must_use]
     pub fn changed_elsewhere(&self, now: Option<DiskStamp>) -> bool {
@@ -2382,11 +2382,11 @@ impl Document {
     }
 
     /// このタブのファイルに保存するか（保存・`:w`・`:wq`・`:wa`・パレットの上書き。名前を付けて保存は
-    /// [`Self::judge_write`] だけで、ほかで書き換えられたかは見ない）。先に読み取り専用を見て、次にほかで
-    /// 書き換えられたかを見る（どちらでも止めるなら、読み取り専用と答える）。何を押し切るかは `force`。`now` は
-    /// 保存の前に Shell が取ったディスクの今の印（ファイルがなければ `None`。消えていれば書いて作り直す）
+    /// [`Self::judge_write`] だけ）。ディスクを見ずに決まる: 読んでいる・書いている途中か、読み取り専用か（何を押し切るかは
+    /// `force`）。ほかで書き換えられたかは、書く仕事が書く直前の印で確かめる（[`Self::write_if`]。押し切らない保存で、
+    /// 確かめてから尋ねるときは Shell が先に調べて同じ条件で確かめる）
     #[must_use]
-    pub fn judge_save(&self, force: SaveForce, now: Option<DiskStamp>) -> SaveVerdict {
+    pub fn judge_save(&self, force: SaveForce) -> SaveVerdict {
         match self.busy {
             Busy::Reading { .. } => return SaveVerdict::Reading,
             Busy::Writing { .. } => return SaveVerdict::AfterWriting,
@@ -2395,13 +2395,7 @@ impl Document {
         if self.judge_write(WriteTarget::OwnFile, force.overwrite()) == Verdict::Block {
             return SaveVerdict::ReadOnly;
         }
-        match (self.changed_elsewhere(now), force) {
-            (false, _) => SaveVerdict::Write,
-            (true, SaveForce::Unforced) => SaveVerdict::ChangedElsewhere,
-            (true, SaveForce::OtherChanges | SaveForce::Forced) => {
-                SaveVerdict::WriteOverOtherChanges
-            }
-        }
+        SaveVerdict::Write
     }
 
     /// このタブのファイルへの保存の書く仕事に添える、書いてよい条件。押し切らなければ、読んだとき・保存したときの

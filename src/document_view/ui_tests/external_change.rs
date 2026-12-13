@@ -393,8 +393,8 @@ fn a_blocked_save_reads_the_disk_stamp_once(cx: &mut TestAppContext) {
     assert_eq!(host.stamps(path) - before, 1);
 }
 
-/// `:e!` で読み直すとき、ディスクの印は 1 度だけ取る（読み直したあとの印と、ほかで書き換えられていたかの
-/// ログは、同じ印から出す）
+/// `:e!` で読み直すとき、読む仕事はディスクの印を 1 度だけ取る（読み直したあとの印と、ほかで書き換えられていたかの
+/// ログは、同じ印から出す）。もう 1 度は、読み直したあとにアクセス権を読み直す調べる仕事（どちらも I/O ワーカーで）
 #[gpui_kit::test]
 fn revert_reads_the_disk_stamp_once(cx: &mut TestAppContext) {
     let (host, view, cx) = edited_then_changed_elsewhere(cx);
@@ -402,7 +402,7 @@ fn revert_reads_the_disk_stamp_once(cx: &mut TestAppContext) {
     let before = host.stamps(path);
     keys(cx, ":e!<enter>");
     assert_eq!(text(&view, cx), "from vim\n");
-    assert_eq!(host.stamps(path) - before, 1);
+    assert_eq!(host.stamps(path) - before, 2);
 }
 
 /// 読んだ本文の全部を持つ Event（`:e!` の `Loaded`）でも、Event → Effect の行（`document.handled`）は、Event と
@@ -872,8 +872,8 @@ fn a_return_while_reloading_ends_with_the_newer_stamp(cx: &mut TestAppContext) {
     assert_eq!(host.bytes("/w/a.txt"), Some(b"bc\n".to_vec()));
 }
 
-/// 戻ったときの印が届く前に `:w` しても、`:w` は自分で今の印を取って決める（ほかの書き換えを上書きしない）。
-/// 届いたら、変更のないタブなので読み直す
+/// 戻ったときの印が届く前に `:w` しても、`:w` の書く仕事が書く直前に今の印で確かめる（ほかの書き換えを上書き
+/// しない）。届いた印は保存を挟んだので捨て、次に戻ったときに、変更のないタブなので読み直す
 #[gpui_kit::test]
 fn writing_before_the_stamp_arrives_still_checks_the_disk(cx: &mut TestAppContext) {
     let (host, view, cx) = open_with_host(cx, "/w/a.txt", "abc\n", |_| {});
@@ -881,9 +881,12 @@ fn writing_before_the_stamp_arrives_still_checks_the_disk(cx: &mut TestAppContex
     host.hold_lane("/w/a.txt");
     return_to(&view, cx);
     keys(cx, ":w<enter>");
+    assert_eq!(host.queued("/w/a.txt"), [JobKind::Stamp, JobKind::Save]);
+    release_lane(&host, cx);
     assert_eq!(host.bytes("/w/a.txt").as_deref(), Some(ELSEWHERE));
     assert_eq!(message(&view, cx), (CHANGED_ELSEWHERE.to_string(), true));
-    release_lane(&host, cx);
+    assert_eq!(text(&view, cx), "abc\n");
+    return_to(&view, cx);
     assert_eq!(text(&view, cx), "from vim\n");
     assert_eq!(message(&view, cx), (RELOADED.to_string(), false));
 }

@@ -25,7 +25,6 @@ use super::{
     shown, tab_ids, untitled, with_vim, without_vim,
 };
 use crate::actions::{CloseTab, GoToFile, OpenFind, SelectTheme, ToggleCommandPalette};
-use crate::host::Host as _;
 use crate::host::memory::MemoryHost;
 use crate::host::{Session, SessionText, TextFile, TextRef};
 use crate::test_support::{LogLine, capture_log};

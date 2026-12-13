@@ -293,7 +293,8 @@ fn saving_a_tab_being_read_is_refused(cx: &mut TestAppContext) {
     );
 }
 
-/// `:wa` は、読んでいる途中の戻したタブを飛ばして知らせ、まだ読んでいない戻したタブは裏で読んでから書く
+/// `:wa` は、読んでいる途中の戻したタブを飛ばし、まだ読んでいない戻したタブは裏で読んでから書く。飛ばしたタブは、
+/// 書くタブを全部書き終えてから、まとめて知らせる
 #[gpui_kit::test]
 fn write_all_skips_a_tab_being_read_and_writes_one_not_read_yet_once_read(cx: &mut TestAppContext) {
     let host = host();
@@ -307,12 +308,13 @@ fn write_all_skips_a_tab_being_read_and_writes_one_not_read_yet_once_read(cx: &m
     );
     let (workspace, cx) = open_with(cx, &host, Some(session), with_vim());
     run_command(cx, "wa");
+    assert_eq!(last_notice(&workspace, cx), None);
+    assert_eq!(host.bytes("/w/b.txt").as_deref(), Some(&b"beta\n"[..]));
+    release_reads(&host, &["/s"], cx);
     assert_eq!(
         last_notice(&workspace, cx).as_deref(),
         Some("Tabs still loading were not saved: a.txt")
     );
-    assert_eq!(host.bytes("/w/b.txt").as_deref(), Some(&b"beta\n"[..]));
-    release_reads(&host, &["/s"], cx);
     assert_eq!(host.bytes("/w/b.txt").as_deref(), Some(&b"changed\n"[..]));
     assert_eq!(host.bytes("/w/a.txt").as_deref(), Some(&b"alpha\n"[..]));
     assert_eq!(selected(&workspace, cx), 1);

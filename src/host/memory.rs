@@ -1331,6 +1331,21 @@ impl MemoryHost {
         })
     }
 
+    /// 仕事がディスクの印を取る（更新時刻は、書いたときの時計の秒。取った回数を数える）
+    fn disk_stamp(&self, path: &Path) -> Option<DiskStamp> {
+        *lock(&self.stamps).entry(self.resolve(path)).or_default() += 1;
+        self.stamp(&path.to_string_lossy())
+    }
+
+    /// ファイルのアクセス権（決めていなければ `0o644`）
+    pub fn file_mode(&self, path: &Path) -> std::io::Result<FileMode> {
+        self.exists(path)?;
+        Ok(lock(&self.modes)
+            .get(&self.resolve(path))
+            .copied()
+            .unwrap_or(FileMode::from_bits(0o644)))
+    }
+
     /// そのファイルのディスクの印を取った回数
     pub fn stamps(&self, path: &Path) -> usize {
         lock(&self.stamps)
@@ -1428,12 +1443,6 @@ impl Host for MemoryHost {
         }
     }
 
-    /// 更新時刻は、書いたときの時計の秒（取った回数を数える）
-    fn disk_stamp(&self, path: &Path) -> Option<DiskStamp> {
-        *lock(&self.stamps).entry(self.resolve(path)).or_default() += 1;
-        self.stamp(&path.to_string_lossy())
-    }
-
     /// 本物は上限まで書き終えるのを待つので、止めているレーンで書き始めて止まっている保存のうち `writes` にあるものは、
     /// 待った時間の合計が書く時間（[`MemoryHost::writes_take`]）に届いたらここで書く。ほかの保存（ほかのウインドウの
     /// もの）は待たない。書き終えたレーンは止めたまま、次の保存を書き始める
@@ -1504,14 +1513,6 @@ impl Host for MemoryHost {
         Box::pin(std::future::ready(kept))
     }
 
-    fn file_mode(&self, path: &Path) -> std::io::Result<FileMode> {
-        self.exists(path)?;
-        Ok(lock(&self.modes)
-            .get(&self.resolve(path))
-            .copied()
-            .unwrap_or(FileMode::from_bits(0o644)))
-    }
-
     fn set_file_mode(&self, path: &Path, mode: FileMode) -> std::io::Result<()> {
         self.exists(path)?;
         lock(&self.modes).insert(self.resolve(path), mode);
@@ -1539,11 +1540,6 @@ impl Host for MemoryHost {
         lock(&self.files)
             .keys()
             .any(|file| file.ancestors().skip(1).any(|folder| folder == path))
-    }
-
-    /// 置いたファイル（シンボリックリンクはたどる）か、置いたファイルのあるフォルダ
-    fn path_exists(&self, path: &Path) -> bool {
-        self.exists(path).is_ok() || self.is_dir(path)
     }
 
     fn create_dir(&self, path: &Path) -> std::io::Result<()> {

@@ -9,7 +9,7 @@ use std::time::Instant;
 
 use gpui_kit::base::input::RopeExt as _;
 use gpui_kit::{App, Context, Window};
-use zz_core::app::document::{DocumentNotice, Verdict, WriteIf, WriteTarget};
+use zz_core::app::document::{Verdict, WriteIf, WriteTarget};
 use zz_core::i18n::Message;
 use zz_core::key::{Key, KeyInput};
 use zz_core::message;
@@ -53,29 +53,31 @@ impl DocumentView {
     ) {
         let home = self.host.home_dir();
         let path = crate::paths::resolve(name, &self.base_directory(), home.as_deref());
-        // 今のファイルと同じ名前（リンクを通しても）は、`:w` と同じ段取りで書く（ほかで書き換えられた・ほかで
-        // 作り直されたファイルには、`!` なしで書かない。Neovim も `:w` と同じく止める）
-        if self.write_target(&path) == WriteTarget::OwnFile {
-            self.save_then(AfterSave::Stay, overwrite, window, cx);
+        if self.document.path() != Some(path.as_path()) && self.refuse_while_busy() {
             return;
         }
-        // ほかの名前で、もう何かあるなら `!` なしで書かない（Neovim の E13）。書かないと決まったら、固定長の
-        // レコードの形も尋ねない。知らせとログに名前を出さない
-        if overwrite == Overwrite::Unforced && self.host.path_exists(&path) {
-            log::debug!("file.save_as_refused reason=exists");
-            self.show_notice(&DocumentNotice::FileExists);
-            return;
-        }
-        // 書けなかったことは、書く関数がステータスバーに知らせる。固定長のレコードの形に合わなければ、先に尋ねる。
-        // `!` がなければ、書く直前にも名前に何もないかを確かめる（尋ねている間にできたものも上書きしない）
-        let condition = match overwrite {
-            Overwrite::Unforced => WriteIf::Vacant,
-            Overwrite::Forced => WriteIf::Always,
+        let named = path.clone();
+        let then = move |this: &mut Self,
+                         target: WriteTarget,
+                         window: &mut Window,
+                         cx: &mut Context<Self>| {
+            // 今のファイルと同じ名前（リンクを通しても）は、`:w` と同じ段取りで書く（ほかで書き換えられた・ほかで
+            // 作り直されたファイルには、`!` なしで書かない。Neovim も `:w` と同じく止める）
+            if target == WriteTarget::OwnFile {
+                this.save_then(AfterSave::Stay, overwrite, window, cx);
+                return;
+            }
+            // ほかの名前で、もう何かあるなら `!` なしで書かない（Neovim の E13）: 書く仕事が書く直前に確かめる。
+            // 固定長のレコードの形に合わず尋ねるなら、その前にも調べて確かめる（書かないと決まったら尋ねない）。
+            // 書けなかったこと・書かなかったことは、書く関数がステータスバーに知らせる（名前は出さない）
+            let condition = vacant_unless_forced(overwrite);
+            let checked = Some((path.clone(), condition));
+            let write = move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+                this.write_to(path, condition, overwrite, AfterSave::Stay, window, cx);
+            };
+            this.confirm_records_then(overwrite, checked, write, window, cx);
         };
-        let write = move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
-            this.write_to(path, condition, overwrite, AfterSave::Stay, window, cx);
-        };
-        self.confirm_records_then(overwrite, write, window, cx);
+        self.with_write_target(&named, then, window, cx);
     }
 
     /// `:w ファイル` `:w! ファイル`: このタブの名前を変えずに、テキストをそのファイルに書く（Neovim と同じ）。
@@ -95,21 +97,24 @@ impl DocumentView {
         }
         let home = self.host.home_dir();
         let path = crate::paths::resolve(name, &self.base_directory(), home.as_deref());
-        if self.write_target(&path) == WriteTarget::OwnFile {
-            self.save_then(AfterSave::Stay, overwrite, window, cx);
-            return;
-        }
-        // 知らせとログに名前を出さない
-        if overwrite == Overwrite::Unforced && self.host.path_exists(&path) {
-            log::debug!("file.copy_refused reason=exists");
-            self.show_notice(&DocumentNotice::FileExists);
-            return;
-        }
-        // 書けなかったことは、書く関数がステータスバーに知らせる。固定長のレコードの形に合わなければ、先に尋ねる
-        let write = move |this: &mut Self, _: &mut Window, cx: &mut Context<Self>| {
-            this.write_copy_to(path, overwrite, cx);
+        let named = path.clone();
+        let then = move |this: &mut Self,
+                         target: WriteTarget,
+                         window: &mut Window,
+                         cx: &mut Context<Self>| {
+            if target == WriteTarget::OwnFile {
+                this.save_then(AfterSave::Stay, overwrite, window, cx);
+                return;
+            }
+            // もう何かあるかは、書く仕事が書く直前に確かめる（`:sav` と同じ）。書けなかったこと・書かなかったことは、
+            // 書く関数がステータスバーに知らせる（名前は出さない）
+            let checked = Some((path.clone(), vacant_unless_forced(overwrite)));
+            let write = move |this: &mut Self, _: &mut Window, cx: &mut Context<Self>| {
+                this.write_copy_to(path, overwrite, cx);
+            };
+            this.confirm_records_then(overwrite, checked, write, window, cx);
         };
-        self.confirm_records_then(overwrite, write, window, cx);
+        self.with_write_target(&named, then, window, cx);
     }
 
     /// `:e!`
@@ -517,5 +522,13 @@ fn finished(result: Result<String, CommandFailure>, started: Instant) -> Result<
             );
             Err(failure.message.into_inner())
         }
+    }
+}
+
+/// ほかの名前に書くときの、書いてよい条件: `!` がなければ、名前に何もないときだけ書く（Neovim の E13）
+const fn vacant_unless_forced(overwrite: Overwrite) -> WriteIf {
+    match overwrite {
+        Overwrite::Unforced => WriteIf::Vacant,
+        Overwrite::Forced => WriteIf::Always,
     }
 }

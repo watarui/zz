@@ -2,15 +2,14 @@
 //!
 //! 付帯情報（[`super::Document`]）は、ファイルを読んだとき・保存したときのディスクの印を覚えておく（新しいファイルを
 //! 開いたときは「なかった」と覚える: [`KnownDisk`]）。Shell がディスクの今の印を取って渡し、覚えているものと違えば
-//! 「ほかで書き換えられた」とする（比べるのは [`super::Document::changed_elsewhere`] の 1 か所）。比べるのは 2 つの時:
+//! 「ほかで書き換えられた」とする（比べ方は [`KnownDisk::changed_since`] の 1 か所）。比べるのは 2 つの時:
 //!
-//! - 保存の前（[`super::Document::judge_save`]）: 書かずに止める（Vim の
+//! - 書く直前（[`WriteIf`]。I/O ワーカーが確かめる）: 書かずに止める（Vim の
 //!   "WARNING: The file has been changed since reading it"）。
 //! - タブに戻ったとき（[`super::DocumentEvent::Returned`]。タブを選んだ・ウインドウにフォーカスが戻った）:
 //!   保存していない変更もやり直せる段もなければ読み直し、あれば知らせる（Vim の 'autoread' と W12）。
 //!
-//! 印を取るのは Shell（`Host`）で、ここは比べるだけ。書く仕事は、書いてよい条件（[`WriteIf`]）を添えて頼み、
-//! I/O ワーカーが書く直前の印で確かめる（ほかで書き換えられていれば書かない。比べ方は同じ）。
+//! 印を取るのは Shell（`Host`）で、ここは比べるだけ。
 //!
 //! 中身（ハッシュ）は比べない（大きなファイルで保存が遅くなる）。比べるのは時刻と大きさとファイルの番号（Unix の
 //! inode）。時刻は粗い時計で進む（Linux の ext4 でも数ミリ秒の刻み）ので、同じ刻みの中に同じ大きさで書き換え
@@ -162,25 +161,21 @@ impl SaveForce {
         }
     }
 
-    /// 読んだあとにほかで書き換えられていたら止めるか。止めないなら、書くかどうかの判定にディスクの今の印は要らない
-    /// （押し切ったかをログに書くときだけ要る）
+    /// 読んだあとにほかで書き換えられていたら止めるか（[`super::Document::write_if`]）
     #[must_use]
     pub const fn stops_for_other_changes(self) -> bool {
         matches!(self, Self::Unforced)
     }
 }
 
-/// 自分のファイルに保存するか（[`super::Document::judge_save`]）
+/// 自分のファイルに保存するか（[`super::Document::judge_save`]。ディスクを見ずに決まる。ほかで書き換えられたかは、
+/// 書く仕事が書く直前に確かめる: [`WriteIf`]）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SaveVerdict {
-    /// 書く
+    /// 書く（書く仕事が、書く直前に書いてよい条件を確かめる）
     Write,
-    /// 書く。読んだあとにほかで書き換えられたものを、押し切って上書きする（Shell がログに書く）
-    WriteOverOtherChanges,
     /// 読み取り専用のタブなので書かない
     ReadOnly,
-    /// 読んだあとにほかで書き換えられたので書かない
-    ChangedElsewhere,
     /// 利用者が頼んだ読み込みの途中なので書かない（読み終えてから保存し直す。[`FileWork::Reading`]）
     Reading,
     /// 書いている途中なので、書き終えてから保存の段取りをはじめからする（Shell が依頼を預かる。書き終えるまで、
@@ -192,7 +187,7 @@ impl SaveVerdict {
     /// 書くか
     #[must_use]
     pub const fn writes(self) -> bool {
-        matches!(self, Self::Write | Self::WriteOverOtherChanges)
+        matches!(self, Self::Write)
     }
 }
 

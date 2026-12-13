@@ -105,7 +105,7 @@ fn permissions_are_changed_through_the_file_menu(cx: &mut TestAppContext) {
     act_on_file(FileOp::SetMode(FileMode::from_bits(0o600)), cx);
     assert_eq!(mode(cx), Some(FileMode::from_bits(0o600)));
     assert_eq!(
-        crate::host::Host::file_mode(host.as_ref(), std::path::Path::new("/w/run.sh")).ok(),
+        host.file_mode(std::path::Path::new("/w/run.sh")).ok(),
         Some(FileMode::from_bits(0o600))
     );
 }

@@ -609,6 +609,36 @@ fn vim_quit_all_with_a_bang_closes_every_unpinned_tab_without_asking(cx: &mut Te
     assert_eq!(tab_ids(&workspace, cx), [1]);
 }
 
+/// 変更のない `ZZ` は、ファイルが消えていないかを調べる仕事が届いてから閉じる（応答しないディスクでも画面は
+/// 止まらず、タブは開いたまま）。待っている間に打ったら、閉じない（打った文字を失わない）
+#[gpui_kit::test]
+fn exit_waits_for_the_check_of_the_file_and_keeps_what_is_typed_meanwhile(cx: &mut TestAppContext) {
+    let host = Arc::new(
+        MemoryHost::default()
+            .with_file("/w/a.txt", "abc\n")
+            .with_file("/w/b.txt", "def\n"),
+    );
+    let session = session(vec![file(1, "/w/a.txt"), file(2, "/w/b.txt")], 1);
+    let (workspace, cx) = open_with(cx, &host, Some(session), with_vim());
+    host.hold_lane("/w/a.txt");
+    keys(cx, "ZZ");
+    assert_eq!(tab_ids(&workspace, cx), [1, 2]);
+    host.release_lane("/w/a.txt");
+    cx.run_until_parked();
+    assert_eq!(tab_ids(&workspace, cx), [2]);
+
+    act(cx, SelectTab1);
+    host.hold_lane("/w/b.txt");
+    keys(cx, "ZZx");
+    host.release_lane("/w/b.txt");
+    cx.run_until_parked();
+    assert_eq!(tab_ids(&workspace, cx), [2]);
+    assert_eq!(
+        selected_document_text(&workspace, cx).as_deref(),
+        Some("ef\n")
+    );
+}
+
 /// 読んだファイルがほかで消えていたら、変更のない `ZZ` `:x` は、ファイルを作り直さずにタブを閉じ、閉じたあとに
 /// 選ばれたタブに知らせる（Neovim の E211 と同じ考え。名前は出さない）。ピン留めしたタブは閉じず、知らせもしない
 #[gpui_kit::test]

@@ -75,8 +75,8 @@ pub trait Host: Send + Sync {
 
     /// 同じファイルかを比べるための名前: `.` と `..` を解き、シンボリックリンクをたどった絶対パス。
     /// 解けなければ（ファイルが消えたなど）`None`。開いたパス（保存先）は変えず、比べるためだけに使う。画面の
-    /// スレッドでファイルに触る同期の関数で、保存先の確かめと引数の `ファイル:行` を I/O ワーカーに移したら消す
-    /// （開くときは [`Self::probe`] で解く）
+    /// スレッドでファイルに触る同期の関数で、引数の `ファイル:行` を I/O ワーカーに移したら消す（開くとき・保存先を
+    /// 確かめるときは [`Self::probe`] で解く）
     fn canonical_path(&self, path: &Path) -> Option<PathBuf>;
 
     /// タブと同じファイルの別の版（保存されているもの）を、タブの文字コード `encoding` で読む。その文字コードとして
@@ -85,12 +85,6 @@ pub trait Host: Send + Sync {
     /// 読む所は [`ReadAs::Like`] で [`Self::read_file`]）
     fn load_file_like(&self, path: &Path, encoding: TextEncoding)
     -> Result<DecodedFile, LoadError>;
-
-    /// ファイルのディスクの印（更新時刻と大きさと inode。シンボリックリンクはリンク先のもの）。ない・調べられなければ
-    /// `None`。保存の前の今の印と比べて、ほかで書き換えられたかを見る。画面のスレッドでファイルに触る同期の関数で、
-    /// 保存を I/O ワーカーに移したら消す（タブに戻ったときは [`Self::check_stamp`]、読む前の印は
-    /// [`Self::read_file`] の結果）
-    fn disk_stamp(&self, path: &Path) -> Option<DiskStamp>;
 
     /// 裏で書いている保存 `writes`（[`Self::save_file`] に渡した結果の置き場）が終わるのを、`limit`
     /// まで画面のスレッドで待つ（終了するとき・ウインドウを閉じるとき。閉じるウインドウの保存だけを渡す）。返すのは、
@@ -337,9 +331,6 @@ pub trait Host: Send + Sync {
     /// 消す。[`file::remove_temporaries`]）
     fn remove_save_temporaries(&self, paths: Vec<PathBuf>) -> HostFuture<Vec<PathBuf>>;
 
-    /// ファイルのアクセス権
-    fn file_mode(&self, path: &Path) -> std::io::Result<FileMode>;
-
     /// アクセス権を変える
     fn set_file_mode(&self, path: &Path, mode: FileMode) -> std::io::Result<()>;
 
@@ -351,10 +342,6 @@ pub trait Host: Send + Sync {
 
     /// フォルダがあるか（外部コマンドを動かす作業フォルダにできるか）
     fn is_dir(&self, path: &Path) -> bool;
-
-    /// その名前に何か（ファイル・フォルダ）あるか。シンボリックリンクはたどり、切れていればない（`:sav` が `!` なしで
-    /// 上書きしないため。Neovim と同じく、切れたリンクには書く）
-    fn path_exists(&self, path: &Path) -> bool;
 
     /// フォルダを作る（途中のフォルダも。あれば何もしない）
     fn create_dir(&self, path: &Path) -> std::io::Result<()>;
@@ -669,10 +656,6 @@ impl Host for Disk {
         }
     }
 
-    fn disk_stamp(&self, path: &Path) -> Option<DiskStamp> {
-        file::stamp(path)
-    }
-
     fn wait_for_writes(&self, writes: &[WriteOutcome], limit: Duration) -> Vec<WriteOutcome> {
         wait_for(writes, limit)
     }
@@ -683,10 +666,6 @@ impl Host for Disk {
 
     fn remove_save_temporaries(&self, paths: Vec<PathBuf>) -> HostFuture<Vec<PathBuf>> {
         Box::pin(smol::unblock(move || file::remove_temporaries(&paths)))
-    }
-
-    fn file_mode(&self, path: &Path) -> std::io::Result<FileMode> {
-        file::mode(path)
     }
 
     fn set_file_mode(&self, path: &Path, mode: FileMode) -> std::io::Result<()> {
@@ -703,10 +682,6 @@ impl Host for Disk {
 
     fn is_dir(&self, path: &Path) -> bool {
         file::is_dir(path)
-    }
-
-    fn path_exists(&self, path: &Path) -> bool {
-        file::exists(path)
     }
 
     fn create_dir(&self, path: &Path) -> std::io::Result<()> {
