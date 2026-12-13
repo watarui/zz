@@ -11,8 +11,6 @@ pub struct Lines {
     pub current: usize,
     /// 最後の行（テキストが改行で終わるなら、その後ろの空の行は数えない）
     pub last: usize,
-    /// Visual モードから `:` を押したときの選択行（範囲を省略したときに使う）
-    pub visual: Option<Range<usize>>,
     /// マーク（`m` で付けた `a`〜`z` など。直前の Visual モードの選択の始まりと終わりの `<` `>` も）と、その行
     /// （`:'a,'b` `:'<,'>` に使う）
     pub marks: Vec<(char, usize)>,

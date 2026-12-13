@@ -1544,10 +1544,10 @@ fn colon_and_slash_registers_hold_the_last_command_and_pattern() {
     ]);
 }
 
-/// Visual モードから `:` で実行したコマンドは、`'<,'>` を前に付けて `":` に覚える。`@:` と `@@` は、直前の Visual
-/// モードの選択の行にもう一度当てる（どれも Neovim 0.13 と同じ。Neovim は `:` でコマンドラインに `'<,'>` を入れる）。
-/// 範囲を書いて実行したら（`%s/a/b/`）、選択を使わなかったので、打ったまま覚える（zz の決め。Neovim では
-/// `'<,'>` の後ろに打つことになる）
+/// Visual モードから開いた `:` はコマンドラインに `'<,'>` を入れるので、実行したコマンドは `'<,'>` の付いたまま
+/// `":` に覚える。`@:` と `@@` は、直前の Visual モードの選択の行にもう一度当てる。`:` だけの Enter（`:'<,'>`）は
+/// `'>` の行へ動き、`":` を `'<,'>` にする。範囲を打ち足したもの（`'<,'>%s/a/b/`）は読めないコマンドで、テキストは
+/// 変えずに打ったまま覚える（どれも Neovim 0.13 と同じ）
 #[test]
 fn colon_register_after_visual_mode_holds_the_selected_lines() {
     let lines = "|aaa\naaa\naaa\naaa";
@@ -1562,7 +1562,14 @@ fn colon_register_after_visual_mode_holds_the_selected_lines() {
         (lines, "Vj:s/a/b/<CR>G2@:", "bbb\n|bbb\naaa\naaa"),
         (lines, "Vj:s/a/b/<CR>G@:@@", "bbb\n|bbb\naaa\naaa"),
         (lines, "Vj:s/a/b/<CR>GVk<Esc>@:", "baa\nbaa\nbaa\n|baa"),
-        (lines, "Vj:%s/a/b/<CR>\":p", "baa\nbaa\nbaa\nb%s/a/b|/aa"),
+        (
+            lines,
+            "Vj:%s/a/b/<CR>\":p",
+            "a'<,'>%s/a/b|/aa\naaa\naaa\naaa",
+        ),
+        (lines, "Vj:<CR>\":p", "aaa\na'<,'|>aa\naaa\naaa"),
+        (lines, "jVk:<CR>\":p", "aaa\na'<,'|>aa\naaa\naaa"),
+        (lines, "Vj:<C-u><CR>\":p", "|aaa\naaa\naaa\naaa"),
     ]);
 }
 

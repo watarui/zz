@@ -617,6 +617,23 @@ fn filter_on_some_lines_leaves_the_other_lines(cx: &mut TestAppContext) {
     assert_eq!(text_cursor(&view, cx), 2);
 }
 
+/// Visual モードから開いた `:` は入力欄に `'<,'>` を入れて開くので、続けて打った `!sort -r` は選んだ行だけを
+/// コマンドに通して置き換える（`:'<,'>!sort -r`。カーソルは置き換えた範囲の先頭。Neovim 0.13 と同じ）
+#[gpui_kit::test]
+fn filter_from_visual_mode_replaces_the_selected_lines(cx: &mut TestAppContext) {
+    let (host, view, cx) = open_with_host(cx, "/w/a.txt", "a\nb\nc\n", |_| {});
+    keys(cx, "jVj:");
+    let line = view.read_with(cx, |view, cx| view.vim.command_line.read(cx).value());
+    assert_eq!(line.as_str(), "'<,'>");
+    keys(cx, "!sort -r<enter>");
+    assert_eq!(host.commands(), ["sort -r"]);
+    assert_eq!(host.command_input(0).as_deref(), Some("b\nc\n"));
+    assert!(host.finish_command(0, Ok("c\nb\n".to_string())));
+    cx.run_until_parked();
+    assert_eq!(text(&view, cx), "a\nc\nb\n");
+    assert_eq!(text_cursor(&view, cx), 2, "置き換えた範囲の先頭へ");
+}
+
 /// 入力と同じ中身を返したフィルタも、やり直せる段を捨てる（Neovim は何も変えなくても段を作り、やり直せる段を
 /// 捨てる。zz は段を作らない）。期待値は Neovim で確かめた
 #[gpui_kit::test]

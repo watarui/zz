@@ -745,7 +745,6 @@ mod tests {
         let lines = super::super::ex::Lines {
             current: 0,
             last: 20,
-            visual: None,
             marks: Vec::new(),
         };
         for entry in EX_COMMANDS.iter().filter(|entry| entry.argument.is_none()) {
@@ -800,7 +799,6 @@ mod tests {
         Lines {
             current: 2,
             last: 20,
-            visual: Some(1..3),
             marks: vec![('a', 4), ('<', 1), ('>', 2)],
         }
     }

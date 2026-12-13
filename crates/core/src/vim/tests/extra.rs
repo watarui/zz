@@ -501,7 +501,7 @@ mod ex_command {
         let mut vim = Harness::new("|c\nb\na\nz");
         vim.keys("Vjj:");
         assert_eq!(vim.mode(), ModeKind::CommandLine);
-        vim.command_line("sort");
+        vim.keys("sort<CR>");
         assert_eq!(vim.text.as_str(), "a\nb\nc\nz");
         assert_eq!(vim.mode(), ModeKind::Normal);
         let mut vim2 = Harness::new("|foo\nfoo\nfoo");
@@ -509,12 +509,12 @@ mod ex_command {
         vim2.command_line("'<,'>s/foo/bar/");
         assert_eq!(vim2.text.as_str(), "bar\nbar\nfoo");
         let mut vim3 = Harness::new("|foo\nfoo\nfoo");
-        vim3.keys("Vj:");
+        vim3.keys("jVj:");
         vim3.command_line("s/foo/bar/");
         assert_eq!(
             vim3.text.as_str(),
-            "bar\nbar\nfoo",
-            "範囲を省略したら選択した行"
+            "foo\nbar\nfoo",
+            "`'<,'>` を消して打てば、選択の始まりの行（Neovim と同じ）"
         );
         // Visual モードを一度も使っていなければ、`'<` `'>` のマークがない（Neovim と同じく E20）
         let mut vim4 = Harness::new("|a");
@@ -570,8 +570,7 @@ mod ex_command {
         );
         // Visual から開いた `:`（`:'<,'>q!`）も範囲つき
         let mut vim = Harness::new("|a\nb");
-        vim.keys("V:");
-        vim.command_line("q!");
+        vim.keys("V:q!<CR>");
         assert_eq!(vim.others.last(), Some(&VimEffect::Close));
         assert!(
             run("|a", "qa!")

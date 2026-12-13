@@ -7,7 +7,6 @@ fn lines(current: usize, last: usize) -> Lines {
         marks: Vec::new(),
         current,
         last,
-        visual: None,
     }
 }
 
@@ -85,8 +84,8 @@ fn parses_ranges_with_marks() {
     assert_eq!(parse("'zd"), None);
 }
 
-/// 直前の Visual モードの選択のマーク（`'<` `'>`）も、ほかのマークと同じく範囲と行き先に使える。Visual モードから開いた
-/// ときの選択の行（`visual`）は、範囲を省いたときにだけ使う
+/// 直前の Visual モードの選択のマーク（`'<` `'>`）も、ほかのマークと同じく範囲と行き先に使える（Visual モードから
+/// 開いた `:` が入れる `'<,'>` も同じに読む）
 #[test]
 fn parses_ranges_with_visual_marks() {
     let with_marks = Lines {
@@ -99,13 +98,6 @@ fn parses_ranges_with_visual_marks() {
     assert_eq!(parse("'>d"), Some(ExCommand::Delete(3..4)));
     assert_eq!(parse("'>+1d"), Some(ExCommand::Delete(4..5)));
     assert_eq!(parse("m'>"), Some(ExCommand::Move { lines: 0..1, to: 4 }));
-    let from_visual = Lines {
-        visual: Some(5..7),
-        ..with_marks.clone()
-    };
-    let parse = |input| ExCommand::parse(input, &from_visual).ok();
-    assert_eq!(parse("'<,'>d"), Some(ExCommand::Delete(1..4)));
-    assert_eq!(parse("d"), Some(ExCommand::Delete(5..7)));
 }
 
 /// 範囲に付いていないマークを使うと E20（Neovim と同じく、コマンドを読む前に範囲で断る）。行き先のマークは
@@ -407,13 +399,11 @@ mod never_panics {
             input in ex_input(),
             current in 0usize..20,
             last in 0usize..20,
-            visual in proptest::option::of((0usize..25, 0usize..25)),
         ) {
             let lines = Lines {
                 marks: vec![('a', current / 2)],
                 current: current.min(last),
                 last,
-                visual: visual.map(|(a, b)| a.min(b)..a.max(b) + 1),
             };
             let _ = ExCommand::parse(&input, &lines);
         }

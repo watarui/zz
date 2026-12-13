@@ -4612,12 +4612,16 @@ fn visual_marks_in_ex_commands_from_normal_mode_are_compared() {
     );
 }
 
-/// Visual モードから `:` で実行したコマンドの `":` と `@:` `@@`（Neovim は `'<,'>` を前に付けて覚えるので、`@:` は
-/// 直前の選択の行にもう一度当たる）。`:norm` は Shell がキーを押すので、ここでは比べない（`vim/tests/ex_more.rs` の
-/// `repeating_normal_from_visual_mode_runs_on_the_selected_lines` が、選んだ行に頼むことを確かめる）
+/// Visual モードから開いた `:`（コマンドラインに `'<,'>` を入れて開く）で実行したコマンドと、`":` と `@:` `@@`
+/// （`'<,'>` の付いたまま覚えるので、`@:` は直前の選択の行にもう一度当たる）。`:` だけの Enter（`'>` の行へ動く）、
+/// `'<,'>` を消して打ったコマンド（選択の始まりの行に当たる）、範囲のまま打ったコマンドのあとのカーソル（選択の
+/// 始まり）も比べる。`:norm` と `:!` は Shell が動かすので、ここでは比べない（`vim/tests/ex_more.rs` の
+/// `repeating_normal_from_visual_mode_runs_on_the_selected_lines`・`bang_from_visual_mode_filters_the_selected_lines`
+/// が、選んだ行に頼むことを確かめる）
 #[test]
 fn colon_register_after_visual_mode_is_compared() {
     let lines = "|aaa\naaa\naaa\naaa";
+    let letters = "|abcd\nefgh\nijkl\nmnop";
     assert_compared(
         "visual-colon-register",
         &[
@@ -4637,6 +4641,27 @@ fn colon_register_after_visual_mode_is_compared() {
             (lines, "Vj:s/a/b/<CR>G@:u"),
             (lines, "Vj:s/a/b/<CR>G@:u<C-r>"),
             (lines, "Vj:y<CR>G@:p"),
+            (lines, "Vj:%s/a/b/<CR>\":p"),
+            (lines, "Vj3:s/a/b/<CR>\":p"),
+            (lines, "Vj:<CR>\":p"),
+            (lines, "jVk:<CR>\":p"),
+            (lines, "Vj:<Esc>\":p"),
+            (lines, "Vj:<C-u><CR>\":p"),
+            (lines, "Vj:<BS><BS><BS><BS><BS><CR>\":p"),
+            (lines, "Vj:<C-u>2,3s/a/b/<CR>@:"),
+            (lines, "Vj:<BS><BS><BS><BS><BS>3s/a/b/<CR>\":p"),
+            (letters, "jjVk:<C-u>s/./Z/<CR>"),
+            (letters, "jll<C-v>jh:<C-u>s/./Z/<CR>"),
+            (letters, "jjVk:<C-u>.,+1d<CR>"),
+            (letters, "jllVj:y<CR>x"),
+            (letters, "jjllVk:y<CR>x"),
+            (letters, "jlvjl:y<CR>x"),
+            (letters, "jll<C-v>jh:y<CR>x"),
+            (letters, "jjll<C-v>kh:y<CR>x"),
+            (letters, "jjll<C-v>kh:<CR>x"),
+            (letters, "jVj:s/z/b/<CR>x"),
+            (letters, "llvj$:<CR>x"),
+            (letters, "v$j:<CR>x"),
         ],
     );
 }

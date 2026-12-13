@@ -21,13 +21,12 @@ use super::repeat::{Replay, replacements};
 use crate::vim::state::Taken;
 
 impl<T: TextSource + ?Sized> Step<'_, '_, T> {
-    /// `visual_lines` は Visual モードから `:` を開いたときに選んでいた行（`'<,'>`）
     #[expect(
         clippy::too_many_lines,
         reason = "Ex コマンドごとの分岐を 1 つの match に並べる"
     )]
-    pub(super) fn execute_ex(&mut self, input: &str, visual_lines: Option<Range<usize>>) {
-        let lines = self.ex_lines(visual_lines);
+    pub(super) fn execute_ex(&mut self, input: &str) {
+        let lines = self.ex_lines();
         let command = match ExCommand::parse(input, &lines) {
             Ok(command) => command,
             Err(ParseError::Unknown) => {
@@ -214,10 +213,10 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         Some((pattern, smart_case))
     }
 
-    /// 行番号を解析するための文脈（今の行・最終行・Visual モードから開いたときの選択の行・マーク）。マークには、直前の
-    /// Visual モードの選択の始まりと終わり（`'<` `'>`）も入れる（Normal モードで打った `:'<,'>` も、Neovim と同じく
-    /// 直前の選択の行にする）
-    fn ex_lines(&self, visual_lines: Option<Range<usize>>) -> Lines {
+    /// 行番号を解析するための文脈（今の行・最終行・マーク）。マークには、直前の Visual モードの選択の始まりと終わり
+    /// （`'<` `'>`）も入れる（Visual モードから開いた `:` に入れる `'<,'>` も、Normal モードで打った `:'<,'>` も、
+    /// Neovim と同じく直前の選択の行にする）
+    fn ex_lines(&self) -> Lines {
         let last = self.text.last_line();
         let visual_marks = ['<', '>']
             .into_iter()
@@ -225,7 +224,6 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         Lines {
             current: self.text.line(self.view.selection.start).min(last),
             last,
-            visual: visual_lines,
             marks: self
                 .vim
                 .memory

@@ -661,7 +661,8 @@ impl HeadlessEditor {
                 VimEffect::Undo => self.rewind(true, requests, uses),
                 VimEffect::Redo => self.rewind(false, requests, uses),
                 VimEffect::DropRedo => self.history.drop_redo(),
-                // 画面の側の入力欄と同じく、Vim が入れておく入力（`3:` の `.,.+2`）から打ち始める
+                // 画面の側の入力欄と同じく、Vim が入れておく入力（Visual モードの `:` の `'<,'>`、`3:` の `.,.+2`）
+                // から打ち始める
                 VimEffect::OpenCommandLine(_) => {
                     self.typed_command = self
                         .vim

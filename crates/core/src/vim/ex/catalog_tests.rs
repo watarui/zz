@@ -218,7 +218,6 @@ fn every_listed_name_with_an_argument_parses() {
     let lines = Lines {
         current: 0,
         last: 20,
-        visual: None,
         marks: Vec::new(),
     };
     let mut without_example = Vec::new();
@@ -253,7 +252,6 @@ fn the_range_mark_of_every_row_agrees_with_parse() {
     let lines = Lines {
         current: 0,
         last: 20,
-        visual: None,
         marks: Vec::new(),
     };
     for entry in EX_COMMANDS {

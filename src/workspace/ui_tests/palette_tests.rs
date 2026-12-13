@@ -934,6 +934,45 @@ fn vim_colon_palette_lists_recent_commands_first(cx: &mut TestAppContext) {
     );
 }
 
+/// Visual モードから開いた `:` のパレットは、入力欄に `'<,'>` を入れて開く。範囲が入っていても一覧の行は出て、
+/// 選んだ行（`:sort`）は範囲を残して選んだ行に当たる。打った文字は `'<,'>` の付いたまま、最近実行した Ex コマンドに
+/// 並ぶ
+#[gpui_kit::test]
+fn vim_colon_palette_from_visual_mode_starts_with_the_selection_range(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let session = session(vec![untitled(1, "c\nb\na\nz")], 1);
+    let (workspace, cx) = open_with(cx, &host, Some(session), with_vim());
+    press(cx, "V");
+    press(cx, "j");
+    press(cx, "j");
+    press(cx, ":");
+    let query = |workspace: &Entity<Workspace>, cx: &mut VisualTestContext| {
+        workspace.read_with(cx, |workspace, cx| {
+            workspace
+                .palette
+                .as_ref()
+                .map(|open| open.view.read(cx).query_text(cx))
+        })
+    };
+    assert_eq!(query(&workspace, cx).as_deref(), Some("'<,'>"));
+    // 先頭は打ったものをそのまま実行する行、2 行目が一覧の `:sort`
+    input(cx, "sor");
+    press(cx, "down");
+    press(cx, "enter");
+    assert!(!palette_open(&workspace, cx));
+    assert_eq!(
+        selected_document_text(&workspace, cx).as_deref(),
+        Some("a\nb\nc\nz")
+    );
+    let recent: Vec<String> = cx.update(|_, cx| {
+        crate::recent_ex_commands::current(cx)
+            .iter()
+            .map(|text| text.as_str().to_string())
+            .collect()
+    });
+    assert_eq!(recent, ["'<,'>sort"]);
+}
+
 #[gpui_kit::test]
 fn vim_colon_palette_hands_the_command_to_vim(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());

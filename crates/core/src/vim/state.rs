@@ -508,7 +508,8 @@ pub enum ShortLines {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CommandLine {
     pub prompt: CommandLineKind,
-    /// 入力中の文字列。開いたときは、回数を付けた `:` なら範囲（`3:` は `.,.+2`）、ほかは空
+    /// 入力中の文字列。開いたときは、Visual モードから開いた `:` なら `'<,'>`、回数を付けた `:` なら範囲（`3:` は
+    /// `.,.+2`）、ほかは空
     pub text: String,
     /// 開く前のカーソル位置（取り消したときに戻す・インクリメンタル検索の起点）
     pub origin: usize,

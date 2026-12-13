@@ -423,7 +423,6 @@ mod tests {
         let lines = Lines {
             current: 0,
             last: 1,
-            visual: None,
             marks: Vec::new(),
         };
         report(

@@ -7,7 +7,6 @@ use crate::key::{Key, KeyInput, Millis};
 use crate::pattern::Direction;
 use crate::text::TextSource;
 use crate::vim::effect::{CommandLineKind, VimEffect};
-use crate::vim::ex_catalog;
 use crate::vim::state::{CommandLine, CommandLineEdit, Mode, Operator, SmartCase};
 
 use super::Step;
@@ -15,8 +14,8 @@ use super::search::{Quiet, split_search};
 
 impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     /// `operator` は、オペレータのあとの `/` `?`（`d/foo`）で、確定したら見つけた所までに当てる。`/` `?` は
-    /// 前に打った回数を取っておく（`3/foo`）。`:` は前に打った回数を範囲にして入力に入れておく（`3:` は `.,.+2`。
-    /// Shell は開いた入力欄に入れる）
+    /// 前に打った回数を取っておく（`3/foo`）。`:` は範囲を入力に入れておく: Visual モードからなら選んだ行の `'<,'>`、
+    /// ほかは前に打った回数（`3:` は `.,.+2`）。Shell は開いた入力欄に入れる（どれも Neovim と同じ）
     pub(super) fn open_command_line(
         &mut self,
         prompt: CommandLineKind,
@@ -27,11 +26,12 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             CommandLineKind::SearchForward | CommandLineKind::SearchBackward => {
                 (self.take_count(), String::new())
             }
-            // Visual モードからは回数を使わず、選んだ行に当てる（Neovim も回数によらず `'<,'>`）
+            // Visual モードからは回数を使わない（Neovim も回数によらず `'<,'>`）
             CommandLineKind::Ex => {
                 let range = match (self.vim.pending.count, visual) {
+                    (_, Some(_)) => "'<,'>".to_string(),
                     (Some(count), None) => counted_range(count),
-                    _ => String::new(),
+                    (None, None) => String::new(),
                 };
                 (1, range)
             }
@@ -98,10 +98,10 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         match line.prompt {
             CommandLineKind::Ex => {
                 self.submit_ex(&line, input);
-                // `":` は実行したあとに変える（`:reg` は前のコマンドを出す）。`:` だけの Enter では変えない
-                // （どちらも Neovim と同じ）
+                // `":` は打ったとおりの文字で、実行したあとに変える（`:reg` は前のコマンドを出す）。何も打たない
+                // Enter では変えない（どれも Neovim と同じ。Visual モードから開いた `:` だけの Enter は `'<,'>`）
                 if !input.is_empty() {
-                    self.vim.memory.last_ex = Some(remembered_ex(&line, input));
+                    self.vim.memory.last_ex = Some(input.to_string());
                 }
             }
             CommandLineKind::SearchForward => {
@@ -131,21 +131,22 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         Some(line)
     }
 
-    /// `:` で確定した。Visual モードから開いたなら、選んでいた行を範囲にして Normal モードへ戻る
+    /// `:` で確定した。Visual モードから開いたなら、Normal モードへ戻り、カーソルを選択の始まり（行単位なら起点の行の
+    /// 行頭とカーソルの前の方、矩形なら左上の角）に置いてから実行する。範囲を書かないコマンド（`'<,'>` を消して
+    /// 打ったもの）はその行に当たり、カーソルを動かさないコマンド（`:y`）のあともそこに残る（Neovim は Visual モードの
+    /// `:` をオペレータとして扱うので、ほかのオペレータと同じく選択の始まりへ動く）
     fn submit_ex(&mut self, line: &CommandLine, input: &str) {
-        let mut visual_lines = None;
-        if line.visual.is_some()
-            && let Some(last) = self.vim.memory.last_visual
-        {
-            self.vim.mode = Mode::Normal;
-            let last_line = self.text.raw_last_line();
-            let first = last.anchor.line.min(last.head.line).min(last_line);
-            let last = last.anchor.line.max(last.head.line).min(last_line);
-            visual_lines = Some(first..last + 1);
-        }
+        let origin = match line.visual {
+            Some(visual) => {
+                let start = self.visual_change_from(visual);
+                self.vim.mode = Mode::Normal;
+                start
+            }
+            None => line.origin,
+        };
         // Ex コマンドが飛ぶ前の位置として覚えるのは、ここで戻したカーソル（[`Self::ex_cursor`]）
-        self.ex_origin = Some(self.restore_cursor(line.origin));
-        self.execute_ex(input, visual_lines);
+        self.ex_origin = Some(self.restore_cursor(origin));
+        self.execute_ex(input);
     }
 
     /// 開く前のカーソル（Visual モードなら選択）に戻す。戻したカーソルを返す
@@ -158,18 +159,6 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             self.move_cursor(target);
             target
         }
-    }
-}
-
-/// `":` に覚える Ex コマンド（`@:` が実行し直すもの）。Visual モードから開いて範囲を書かずに実行したら、選んでいた
-/// 行を指す `'<,'>` を前に付ける。Neovim は `:` でコマンドラインに `'<,'>` を入れるので、`":` にもそれが残り、`@:` は
-/// 直前の Visual モードの選択の行にもう一度当たる（zz はコマンドラインに `'<,'>` を書かずに選んだ行に当てるので、
-/// 覚えるときに足す）。範囲を書いていれば（`%s/a/b/`）選んだ行を使わずに実行したので、打ったまま覚える
-fn remembered_ex(line: &CommandLine, input: &str) -> String {
-    if line.visual.is_some() && ex_catalog::typed_range(input).is_empty() {
-        format!("'<,'>{input}")
-    } else {
-        input.to_string()
     }
 }
 

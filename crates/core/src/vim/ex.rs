@@ -99,7 +99,7 @@ pub enum ExCommand {
         lines: Range<usize>,
         to: usize,
     },
-    /// `:norm キー`。範囲がなければ（Visual モードから開いたのでもなければ）`lines` は `None`
+    /// `:norm キー`。範囲がなければ `lines` は `None`
     Normal {
         lines: Option<Range<usize>>,
         keys: UserText,
@@ -228,10 +228,7 @@ impl ExCommand {
         rest: &str,
         lines: &Lines,
     ) -> Option<Self> {
-        let current = lines
-            .visual
-            .clone()
-            .unwrap_or(lines.current..lines.current + 1);
+        let current = lines.current..lines.current + 1;
         let whole = 0..lines.last + 1;
         let body = rest.trim_matches(is_space);
 
@@ -250,9 +247,7 @@ impl ExCommand {
         let bare = |command: Self| (argument.is_empty() || argument == "!").then_some(command);
         // `:q!` `:qa!` を尋ねずに捨てる頼みにするのは、名前のすぐあとが `!` で、範囲がないときだけ（`:q !` は
         // Neovim の E488、`:2,3q!` `:'<,'>q!` は E16 で何もしない。zz は `:q` `:qa` と同じく、失うものがあれば尋ねる）
-        let discards = after_name.trim_end_matches(is_space) == "!"
-            && explicit.is_none()
-            && lines.visual.is_none();
+        let discards = after_name.trim_end_matches(is_space) == "!" && explicit.is_none();
         // 書くコマンドの `!` は、読み取り専用のタブのファイルにも書く（`:w!` `:wq!` `:wa!`）
         let overwrite = || match argument {
             "" => Some(Overwrite::Unforced),
@@ -324,7 +319,7 @@ impl ExCommand {
                 let keys = after_name.strip_prefix('!').unwrap_or(after_name);
                 let keys = keys.strip_prefix(is_space).unwrap_or(keys);
                 (!keys.is_empty()).then(|| Self::Normal {
-                    lines: explicit.or_else(|| lines.visual.clone()),
+                    lines: explicit,
                     keys: keys.into(),
                 })
             }
@@ -339,7 +334,7 @@ impl ExCommand {
                     Some(tab_width(width)?)
                 };
                 Some(Self::Retab {
-                    lines: explicit.unwrap_or_else(|| lines.visual.clone().unwrap_or(whole)),
+                    lines: explicit.unwrap_or(whole),
                     width,
                 })
             }
@@ -426,7 +421,7 @@ impl ExCommand {
                     unique: letters.contains(&'u'),
                     ignore_case: letters.contains(&'i'),
                 };
-                let lines = explicit.unwrap_or_else(|| lines.visual.clone().unwrap_or(whole));
+                let lines = explicit.unwrap_or(whole);
                 Some(Self::Sort(lines, options))
             }
             "g" | "global" | "v" | "vglobal" => {
@@ -442,7 +437,7 @@ impl ExCommand {
                 }
                 let (pattern, command) = spec[delimiter.len_utf8()..].split_once(delimiter)?;
                 let command = command.trim_matches(is_space);
-                let range = explicit.unwrap_or_else(|| lines.visual.clone().unwrap_or(whole));
+                let range = explicit.unwrap_or(whole);
                 let matching = if invert {
                     Matching::NonMatching
                 } else {
@@ -458,11 +453,10 @@ impl ExCommand {
                 // 中のコマンドは、印の行ごとにその行をカーソルの行として読み直す（Vim と同じ。`.` `+1` `$` は
                 // その行から）。ここでは読めるかと種類だけを決めるので、どの行からの範囲と行き先も届くよう、
                 // 長いテキストの中ほどにいるものとして読む（`:g` を打った行で読むと、最後の行で打った `m+1` を
-                // 範囲の外として断ってしまう）。Visual の選択は、行ごとに読み直すときと同じくないものとする
+                // 範囲の外として断ってしまう）
                 let anywhere = Lines {
                     current: usize::MAX / 4,
                     last: usize::MAX / 2,
-                    visual: None,
                     marks: lines.marks.clone(),
                 };
                 // コマンドがなければ Vim は一致した行を並べて見せる（`:p`）。zz では読めないコマンドにする。

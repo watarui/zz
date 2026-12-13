@@ -380,7 +380,15 @@ fn write_to_a_command_or_appending_or_a_range_is_not_taken() {
             ":{command}"
         );
     }
-    // Visual モードから開いて `'<,'>` を残したままでも受けない。消してから打てば、テキスト全体を書く
+    // Visual モードから開いた `:` は `'<,'>` が入っているので、`Vj:w 名前` も受けない（Neovim は選んだ行だけを書く）。
+    // `'<,'>` を消してから打てば、テキスト全体を書く
+    let mut vim = Harness::new("|a\nb");
+    vim.keys("Vj:w b.txt<CR>");
+    assert_eq!(
+        vim.others,
+        [VimEffect::OpenCommandLine(CommandLineKind::Ex)]
+    );
+    assert_eq!(vim.messages, ["E492: Not an editor command: '<,'>w b.txt"]);
     let mut vim = Harness::new("|a\nb");
     vim.keys("Vj:");
     vim.command_line("'<,'>w b.txt");
@@ -458,8 +466,8 @@ fn read_file_or_command_output() {
 }
 
 /// 回数を付けて `:` を打つと、範囲を入れてコマンドラインを開く（Neovim の `N:`。`3:` は `.,.+2`、`1:` は `.`）。
-/// Visual モードからは回数を使わない（選んだ行に当てる。Neovim も回数によらず `'<,'>`）。Insert モードの `Ctrl-O` の
-/// あとも同じ。回数は使い切る（Esc で閉じても、次のキーに残らない）。期待値は Neovim で確かめた
+/// Visual モードからは回数を使わず、選んだ行の `'<,'>` を入れる（Neovim も回数によらず `'<,'>`）。Insert モードの
+/// `Ctrl-O` のあとも同じ。回数は使い切る（Esc で閉じても、次のキーに残らない）。期待値は Neovim で確かめた
 #[test]
 fn a_count_before_colon_puts_a_range_in_the_command_line() {
     let opened = |keys: &str| {
@@ -474,8 +482,8 @@ fn a_count_before_colon_puts_a_range_in_the_command_line() {
     assert_eq!(opened("1:"), ex("."));
     assert_eq!(opened("10:"), ex(".,.+9"));
     assert_eq!(opened(":"), ex(""));
-    assert_eq!(opened("vj3:"), ex(""));
-    assert_eq!(opened("V3:"), ex(""));
+    assert_eq!(opened("vj3:"), ex("'<,'>"));
+    assert_eq!(opened("V3:"), ex("'<,'>"));
     assert_eq!(opened("i<C-o>3:"), ex(".,.+2"));
     // 検索は回数を数として持つ（`3/` は 3 つ目の一致）
     assert_eq!(
@@ -491,7 +499,56 @@ fn a_count_before_colon_puts_a_range_in_the_command_line() {
     assert_eq!(vim.marked(), "a|c\ndef\nghi\njkl\n");
 }
 
-/// 範囲があれば（Visual モードから開いたなら選んだ行）各行の行頭から、なければ今のカーソルのまま押す（Neovim と同じ）
+/// Visual モードから `:` を開くと、コマンドラインに選んだ行の `'<,'>` を入れて開く（どの Visual モードでも、上へ
+/// 選んでも）。Esc で閉じれば、テキストも `":` も変えない（Neovim 0.13 と同じ）
+#[test]
+fn colon_from_visual_mode_puts_the_selection_range_in_the_command_line() {
+    let opened = |keys: &str| {
+        let mut vim = Harness::new("a|bc\ndef\nghi\njkl\n");
+        vim.keys(keys);
+        vim.vim
+            .command_line()
+            .map(|(prompt, text)| (prompt, text.to_string()))
+    };
+    let ex = |text: &str| Some((CommandLineKind::Ex, text.to_string()));
+    for keys in ["Vj:", "vj:", "<C-v>j:", "jVk:", "v:"] {
+        assert_eq!(opened(keys), ex("'<,'>"), "{keys}");
+    }
+    let mut vim = Harness::new("|aaa\naaa\naaa");
+    vim.keys("Vj:<Esc>");
+    assert_eq!(vim.text.as_str(), "aaa\naaa\naaa");
+    assert_eq!(vim.vim.memory.last_ex, None);
+}
+
+/// Visual モードから `:` で打った `!コマンド` は、選んだ行をコマンドに通して置き換える（`:'<,'>!sort -r`。
+/// Neovim 0.13 と同じ）。`'<,'>` を消して打てば、範囲のない `:!` としてコマンドを動かすだけ
+#[test]
+fn bang_from_visual_mode_filters_the_selected_lines() {
+    let mut vim = Harness::new("|b\na\nc");
+    vim.keys("Vj:!sort -r<CR>");
+    assert_eq!(
+        vim.others,
+        [
+            VimEffect::OpenCommandLine(CommandLineKind::Ex),
+            VimEffect::FilterThroughExternal {
+                range: 0..4,
+                command: "sort -r".into(),
+            }
+        ]
+    );
+    let mut vim = Harness::new("|b\na\nc");
+    vim.keys("Vj:<C-u>!date<CR>");
+    assert_eq!(
+        vim.others,
+        [
+            VimEffect::OpenCommandLine(CommandLineKind::Ex),
+            VimEffect::RunExternal("date".into())
+        ]
+    );
+}
+
+/// 範囲があれば各行の行頭から、なければ今のカーソルのまま押す（Neovim と同じ）。Visual モードから開いた `:` は
+/// `'<,'>` が入っているので、選んだ行に押す
 #[test]
 fn normal_runs_keys_on_each_line() {
     assert_eq!(
@@ -519,15 +576,17 @@ fn normal_runs_keys_on_each_line() {
         }]
     );
     let mut vim = Harness::new("|a\nb\nc");
-    vim.keys("Vj");
-    run_on(&mut vim, "norm x");
+    vim.keys("Vj:norm x<CR>");
     assert_eq!(
         vim.others,
-        [VimEffect::RunNormal {
-            lines: NormalLines::Starts(vec![0, 1]),
-            keys: "x".into(),
-            global_jumps: None,
-        }]
+        [
+            VimEffect::OpenCommandLine(CommandLineKind::Ex),
+            VimEffect::RunNormal {
+                lines: NormalLines::Starts(vec![0, 1]),
+                keys: "x".into(),
+                global_jumps: None,
+            }
+        ]
     );
 }
 

@@ -450,7 +450,6 @@ mod tests {
         let lines = Lines {
             current: 0,
             last: 20,
-            visual: None,
             marks: Vec::new(),
         };
         let parse = |text: &str| ExCommand::parse(text, &lines).ok();
