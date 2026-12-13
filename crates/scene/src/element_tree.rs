@@ -2,11 +2,14 @@
 //!
 //! zz の `scene_player` は、手順 `shot` で画像を撮るたびに、そのフレームで上流の試験の仕組みが覚えていた要素
 //! （ID の並び・場所・大きさ・役割・ラベル・値・フォーカスなど）を 1 要素 1 行で、出力のフォルダの [`FILE`] に書く。
-//! `cargo xtask shot` は、その中身を OS ごとの基準（`scenes/trees/<OS>/<シナリオ>.tree`）と [`compare`] で比べる。
+//! `cargo xtask shot` は、その中身を基準（`scenes/trees/<シナリオ>.tree`。Linux で devShell のフォントで作り、
+//! どの OS も同じものと比べる）と [`compare`] で比べる。
 //!
 //! - 要素の場所と大きさは、描画のドライバー（GPU か CPU か）には左右されないが、フォントには左右される。そのため
-//!   ファイルの頭に、そのとき使えたフォントを書く（[`FONTS`] の行）。基準とフォントが違えば比べない
-//!   （[`Comparison::FontsDiffer`]）
+//!   ファイルの頭に、そのとき使えたフォントを書く（[`FONTS`] の行）。基準とフォントが違えば、場所と大きさは比べず、
+//!   構造の行（[`structure_line`]。場所と大きさを除いた行で、見えていない要素は入れない）だけを比べる
+//!   （[`Places::FontsDiffer`]）
+//! - 画像ごとの区切りの行に、ウインドウの大きさを書く（`== 10-typed 1280x800`）
 //! - 画像のピクセルは比べない（画像は人と作業エージェントが目で見るために撮る）
 //! - 長い値（本文の入力欄の値は本文そのもの）は、長さとハッシュだけを書く（[`LONGEST_SHOWN_VALUE`]）
 //! - 上流がエンティティの番号から作る ID（`input-12884901938`）は、番号が走らせるたびに変わるので、画像 1 枚の中で
@@ -23,8 +26,12 @@ use crate::scene::Mask;
 /// シナリオの出力のフォルダに書くファイルの名前（基準も同じ書き方）
 pub const FILE: &str = "elements.tree";
 
-/// 基準を置くフォルダ（シナリオのフォルダからの相対。この下に OS の名前のフォルダを置く）
+/// 基準を置くフォルダ（シナリオのフォルダからの相対）
 pub const BASELINE_DIR: &str = "trees";
+
+/// macOS の違いを置くフォルダ（[`BASELINE_DIR`] の下。macOS の構造が基準の構造と違う所だけを、シナリオごとの
+/// `<シナリオ>.tree` に書く）
+pub const MAC_DIR: &str = "mac";
 
 /// 基準のファイルの拡張子（`<シナリオ>.tree`）
 pub const BASELINE_EXTENSION: &str = "tree";
@@ -32,7 +39,8 @@ pub const BASELINE_EXTENSION: &str = "tree";
 /// フォントの行の頭（ファイルの 1 行目）
 pub const FONTS: &str = "fonts: ";
 
-/// 画像 1 枚ぶんの区切りの行の頭（`== 10-typed`。あとは画像のファイル名から `.png` を除いたもの）
+/// 画像 1 枚ぶんの区切りの行の頭（`== 10-typed 1280x800`。あとは画像のファイル名から `.png` を除いたものと、
+/// ウインドウの大きさ）
 pub const SHOT: &str = "== ";
 
 /// 値をそのまま書く長さの上限（文字の数）。超える値は、長さとハッシュだけを書く（本文の入力欄の値は本文そのもので、
@@ -387,11 +395,12 @@ pub fn header(fonts: &str) -> String {
     format!("{FONTS}{fonts}\n")
 }
 
-/// 画像 1 枚ぶん（区切りの行と、要素の行）。要素は上から、同じ高さなら左から、同じ場所なら番号を振り直す前の行
-/// （[`Element::line`]）の順に並べる（上流が覚えている順は、描いた順や内部の番号で変わりうるため）。番号を振り直す
-/// ID には、この並びで初めて出てきた順に、名前ごとに 1 から番号を振る
+/// 画像 1 枚ぶん（区切りの行と、要素の行）。区切りの行は、画像の名前とウインドウの大きさ `size`（論理ピクセル。
+/// 幅・高さ）。要素は上から、同じ高さなら左から、同じ場所なら番号を振り直す前の行（[`Element::line`]）の順に並べる
+/// （上流が覚えている順は、描いた順や内部の番号で変わりうるため）。番号を振り直す ID には、この並びで初めて出てきた
+/// 順に、名前ごとに 1 から番号を振る
 #[must_use]
-pub fn section(shot: &str, elements: &[Element]) -> String {
+pub fn section(shot: &str, size: [f32; 2], elements: &[Element]) -> String {
     let mut ordered: Vec<(&Element, String)> = elements
         .iter()
         .map(|element| (element, element.line()))
@@ -413,7 +422,8 @@ pub fn section(shot: &str, elements: &[Element]) -> String {
         });
         numbered_id(name, index)
     };
-    let mut text = format!("{SHOT}{shot}\n");
+    let [width, height] = size.map(number);
+    let mut text = format!("{SHOT}{shot} {width}x{height}\n");
     for (element, _) in ordered {
         text.push_str(&element.line_with(&element.path_text(&mut renumber)));
         text.push('\n');
@@ -421,13 +431,46 @@ pub fn section(shot: &str, elements: &[Element]) -> String {
     text
 }
 
+/// 要素の行を、（場所と大きさを除いた行、場所と大きさ `0,773 82x27`）に分ける。行の形でなければ `None`
+fn split_place(line: &str) -> Option<(String, &str)> {
+    let (path, after) = line.split_once(" @")?;
+    let mut parts = after.splitn(3, ' ');
+    let origin = parts.next()?;
+    let size = parts.next()?;
+    let place = after.get(..origin.len() + 1 + size.len())?;
+    Some(match parts.next() {
+        Some(rest) => (format!("{path} {rest}"), place),
+        None => (path.to_string(), place),
+    })
+}
+
+/// 要素の行から作る構造の行（場所と大きさを除いたもの）。見えていない要素（` hidden` の行）は構造に入れないので
+/// `None`。構造はフォントで変わらないので、どの OS の要素のツリーからも同じ処理で作り、比べられる
+#[must_use]
+pub fn structure_line(line: &str) -> Option<String> {
+    let (structure, _) = split_place(line)?;
+    let rest = structure.split_once(' ').map_or("", |(_, rest)| rest);
+    (rest != "hidden" && !rest.starts_with("hidden ")).then_some(structure)
+}
+
 /// 読んだファイル
 #[derive(Debug, PartialEq, Eq)]
 struct Tree<'a> {
     /// フォントの行の中身
     fonts: &'a str,
-    /// 画像ごとの（名前、要素の行）。書いた順
-    shots: Vec<(&'a str, Vec<&'a str>)>,
+    /// 画像ごとの区切りと要素の行。書いた順
+    shots: Vec<Shot<'a>>,
+}
+
+/// 読んだファイルの、画像 1 枚ぶん
+#[derive(Debug, PartialEq, Eq)]
+struct Shot<'a> {
+    /// 画像の名前（`10-typed`）
+    name: &'a str,
+    /// ウインドウの大きさ（`1280x800`）
+    size: &'a str,
+    /// 要素の行
+    elements: Vec<&'a str>,
 }
 
 /// ファイルを読む
@@ -437,12 +480,25 @@ fn read(text: &str) -> Result<Tree<'_>, String> {
         .next()
         .and_then(|line| line.strip_prefix(FONTS))
         .ok_or_else(|| format!("the first line is not `{FONTS}…`"))?;
-    let mut shots: Vec<(&str, Vec<&str>)> = Vec::new();
+    let mut shots: Vec<Shot> = Vec::new();
     for line in lines {
         if let Some(shot) = line.strip_prefix(SHOT) {
-            shots.push((shot, Vec::new()));
-        } else if let Some((_, elements)) = shots.last_mut() {
-            elements.push(line);
+            let (name, size) = shot
+                .rsplit_once(' ')
+                .filter(|(name, size)| !name.is_empty() && size.contains('x'))
+                .ok_or_else(|| {
+                    format!("no window size in `{line}` (`{SHOT}<shot> <width>x<height>`)")
+                })?;
+            shots.push(Shot {
+                name,
+                size,
+                elements: Vec::new(),
+            });
+        } else if let Some(shot) = shots.last_mut() {
+            if split_place(line).is_none() {
+                return Err(format!("not an element line: {line}"));
+            }
+            shot.elements.push(line);
         } else {
             return Err(format!(
                 "an element before the first `{SHOT}…` line: {line}"
@@ -461,24 +517,31 @@ pub fn shots(text: &str) -> Result<Vec<&str>, String> {
     Ok(read(text)?
         .shots
         .into_iter()
-        .map(|(shot, _)| shot)
+        .map(|shot| shot.name)
         .collect())
 }
 
 /// 基準と比べた結果
 #[derive(Debug, PartialEq, Eq)]
-pub enum Comparison {
-    /// 同じ
-    Same,
-    /// 基準とフォントが違うので比べなかった（要素の場所と大きさはフォントで変わる）
+pub struct Comparison {
+    /// 場所と大きさを比べたか
+    pub places: Places,
+    /// 基準と違う所（同じなら空）
+    pub differences: Vec<Difference>,
+}
+
+/// 場所と大きさを比べたか
+#[derive(Debug, PartialEq, Eq)]
+pub enum Places {
+    /// 比べた（基準とフォントが同じ）
+    Compared,
+    /// 基準とフォントが違うので、比べなかった（構造だけを比べた。要素の場所と大きさはフォントで変わる）
     FontsDiffer {
         /// 基準のフォントの行の中身
         baseline: String,
         /// 今のフォントの行の中身
         now: String,
     },
-    /// 違う（違う所。1 つ以上）
-    Differs(Vec<Difference>),
 }
 
 /// 基準と違う所 1 つ
@@ -488,19 +551,42 @@ pub enum Difference {
     MissingShot(String),
     /// 今ある画像が、基準にない
     ExtraShot(String),
-    /// 同じ画像で、要素の行が違う
+    /// 同じ画像で、ウインドウの大きさが違う
+    WindowSize {
+        /// 画像の名前
+        shot: String,
+        /// 基準の大きさ
+        baseline: String,
+        /// 今の大きさ
+        now: String,
+    },
+    /// 同じ画像で、要素が違う
     Elements {
         /// 画像の名前
         shot: String,
-        /// 基準にあって、今はない行
+        /// 場所と大きさを除けば同じで、場所か大きさだけが違う要素（場所と大きさを比べたときだけ）
+        moved: Vec<Moved>,
+        /// 基準にあって、今はない行（場所と大きさを比べないときは、構造の行）
         missing: Vec<String>,
-        /// 今あって、基準にない行
+        /// 今あって、基準にない行（場所と大きさを比べないときは、構造の行）
         extra: Vec<String>,
     },
 }
 
+/// 場所か大きさだけが違う要素
+#[derive(Debug, PartialEq, Eq)]
+pub struct Moved {
+    /// 場所と大きさを除いた行
+    pub line: String,
+    /// 基準の場所と大きさ（`0,773 82x27`）
+    pub baseline: String,
+    /// 今の場所と大きさ
+    pub now: String,
+}
+
 /// 基準のファイルの中身と、今のファイルの中身を比べる。画像は名前で対にし、要素の行は並びによらず比べる
-/// （並びは場所で決まるので、場所が同じなら行も同じ）
+/// （並びは場所で決まるので、場所が同じなら行も同じ）。フォントが同じなら、場所と大きさまで比べ、場所と大きさを
+/// 除けば同じ行は [`Moved`] にまとめる。フォントが違えば、構造の行（[`structure_line`]）だけを比べる
 ///
 /// # Errors
 ///
@@ -508,38 +594,101 @@ pub enum Difference {
 pub fn compare(baseline: &str, now: &str) -> Result<Comparison, String> {
     let baseline = read(baseline).map_err(|error| format!("the baseline: {error}"))?;
     let now = read(now).map_err(|error| format!("this run: {error}"))?;
-    if baseline.fonts != now.fonts {
-        return Ok(Comparison::FontsDiffer {
+    let places = if baseline.fonts == now.fonts {
+        Places::Compared
+    } else {
+        Places::FontsDiffer {
             baseline: baseline.fonts.to_string(),
             now: now.fonts.to_string(),
-        });
-    }
+        }
+    };
     let mut differences = Vec::new();
-    for (shot, expected) in &baseline.shots {
-        match now.shots.iter().find(|(name, _)| name == shot) {
-            None => differences.push(Difference::MissingShot((*shot).to_string())),
-            Some((_, found)) => {
-                let (missing, extra) = line_differences(expected, found);
-                if !missing.is_empty() || !extra.is_empty() {
-                    differences.push(Difference::Elements {
-                        shot: (*shot).to_string(),
-                        missing,
-                        extra,
-                    });
-                }
+    for expected in &baseline.shots {
+        let Some(found) = now.shots.iter().find(|shot| shot.name == expected.name) else {
+            differences.push(Difference::MissingShot(expected.name.to_string()));
+            continue;
+        };
+        if expected.size != found.size {
+            differences.push(Difference::WindowSize {
+                shot: expected.name.to_string(),
+                baseline: expected.size.to_string(),
+                now: found.size.to_string(),
+            });
+        }
+        let (moved, missing, extra) = match places {
+            Places::Compared => {
+                let (missing, extra) = line_differences(&expected.elements, &found.elements);
+                pair_moved(missing, extra)
             }
+            Places::FontsDiffer { .. } => {
+                let structure = |lines: &[&str]| -> Vec<String> {
+                    lines
+                        .iter()
+                        .filter_map(|line| structure_line(line))
+                        .collect()
+                };
+                let (expected, found) = (structure(&expected.elements), structure(&found.elements));
+                let (missing, extra) = line_differences(
+                    &expected.iter().map(String::as_str).collect::<Vec<_>>(),
+                    &found.iter().map(String::as_str).collect::<Vec<_>>(),
+                );
+                (Vec::new(), missing, extra)
+            }
+        };
+        if !moved.is_empty() || !missing.is_empty() || !extra.is_empty() {
+            differences.push(Difference::Elements {
+                shot: expected.name.to_string(),
+                moved,
+                missing,
+                extra,
+            });
         }
     }
-    for (shot, _) in &now.shots {
-        if !baseline.shots.iter().any(|(name, _)| name == shot) {
-            differences.push(Difference::ExtraShot((*shot).to_string()));
+    for found in &now.shots {
+        if !baseline.shots.iter().any(|shot| shot.name == found.name) {
+            differences.push(Difference::ExtraShot(found.name.to_string()));
         }
     }
-    Ok(if differences.is_empty() {
-        Comparison::Same
-    } else {
-        Comparison::Differs(differences)
+    Ok(Comparison {
+        places,
+        differences,
     })
+}
+
+/// 基準にだけある行 `missing` と今だけある行 `extra` のうち、場所と大きさを除けば同じものを、出てきた順に対にして
+/// [`Moved`] にする:（対になったもの、残りの基準にだけある行、残りの今だけある行）
+fn pair_moved(missing: Vec<String>, extra: Vec<String>) -> (Vec<Moved>, Vec<String>, Vec<String>) {
+    let mut extra: Vec<Option<String>> = extra.into_iter().map(Some).collect();
+    let mut moved = Vec::new();
+    let mut left = Vec::new();
+    for line in missing {
+        let Some((key, place)) = split_place(&line) else {
+            left.push(line);
+            continue;
+        };
+        let found = extra
+            .iter_mut()
+            .find(|candidate| {
+                candidate
+                    .as_deref()
+                    .and_then(split_place)
+                    .is_some_and(|(found, _)| found == key)
+            })
+            .and_then(Option::take);
+        match found {
+            Some(found) => {
+                let now =
+                    split_place(&found).map_or_else(String::new, |(_, place)| place.to_string());
+                moved.push(Moved {
+                    line: key,
+                    baseline: place.to_string(),
+                    now,
+                });
+            }
+            None => left.push(line),
+        }
+    }
+    (moved, left, extra.into_iter().flatten().collect())
 }
 
 /// 基準の行 `expected` と今の行 `found` の差（同じ行が何度あってもよい。並びによらない）:
@@ -578,49 +727,69 @@ fn take(counts: &mut BTreeMap<&str, isize>, line: &str, sign: isize) -> bool {
 }
 
 impl Comparison {
-    /// 違う所を人が読む形で（`- ` は基準にあって今はない行、`+ ` は今あって基準にない行）。同じなら空
+    /// 基準と違う所がないか
+    #[must_use]
+    pub fn is_same(&self) -> bool {
+        self.differences.is_empty()
+    }
+
+    /// 人が読む形（`~ ` は場所か大きさだけが違う要素、`- ` は基準にあって今はない行、`+ ` は今あって基準にない行）。
+    /// 場所と大きさを比べなかったときは、頭にそのことと 2 つのフォントの行を書く。同じで、場所と大きさも比べたなら空
     #[must_use]
     pub fn report(&self) -> String {
         let mut text = String::new();
-        match self {
-            Self::Same => {}
-            Self::FontsDiffer { baseline, now } => {
-                let _ = writeln!(
-                    text,
-                    "the fonts differ from the baseline's, so the element tree is not compared"
-                );
-                let _ = writeln!(text, "- {FONTS}{baseline}");
-                let _ = writeln!(text, "+ {FONTS}{now}");
-            }
-            Self::Differs(differences) => {
-                for difference in differences {
-                    match difference {
-                        Difference::MissingShot(shot) => {
-                            let _ =
-                                writeln!(text, "{shot}: in the baseline, but not taken this time");
-                        }
-                        Difference::ExtraShot(shot) => {
-                            let _ =
-                                writeln!(text, "{shot}: taken this time, but not in the baseline");
-                        }
-                        Difference::Elements {
-                            shot,
-                            missing,
-                            extra,
-                        } => {
-                            let _ = writeln!(
-                                text,
-                                "{shot}: {} line(s) only in the baseline, {} line(s) only this time",
-                                missing.len(),
-                                extra.len()
-                            );
-                            for line in missing {
-                                let _ = writeln!(text, "- {line}");
-                            }
-                            for line in extra {
-                                let _ = writeln!(text, "+ {line}");
-                            }
-                        }
+        if let Places::FontsDiffer { baseline, now } = &self.places {
+            let _ = writeln!(
+                text,
+                "the fonts differ from the baseline's, so only the structure is compared (not the places and sizes)"
+            );
+            let _ = writeln!(text, "- {FONTS}{baseline}");
+            let _ = writeln!(text, "+ {FONTS}{now}");
+        }
+        for difference in &self.differences {
+            match difference {
+                Difference::MissingShot(shot) => {
+                    let _ = writeln!(text, "{shot}: in the baseline, but not taken this time");
+                }
+                Difference::ExtraShot(shot) => {
+                    let _ = writeln!(text, "{shot}: taken this time, but not in the baseline");
+                }
+                Difference::WindowSize {
+                    shot,
+                    baseline,
+                    now,
+                } => {
+                    let _ = writeln!(
+                        text,
+                        "{shot}: the window is {now} this time, but {baseline} in the baseline"
+                    );
+                }
+                Difference::Elements {
+                    shot,
+                    moved,
+                    missing,
+                    extra,
+                } => {
+                    let _ = writeln!(
+                        text,
+                        "{shot}: {} element(s) moved or resized, {} line(s) only in the baseline, \
+                         {} line(s) only this time",
+                        moved.len(),
+                        missing.len(),
+                        extra.len()
+                    );
+                    for moved in moved {
+                        let _ = writeln!(
+                            text,
+                            "~ {} @{} -> @{}",
+                            moved.line, moved.baseline, moved.now
+                        );
+                    }
+                    for line in missing {
+                        let _ = writeln!(text, "- {line}");
+                    }
+                    for line in extra {
+                        let _ = writeln!(text, "+ {line}");
                     }
                 }
             }
@@ -733,7 +902,7 @@ mod tests {
         assert_eq!(fnv1a("a"), 0xaf63_dc4c_8601_ec8c);
     }
 
-    /// 要素は上から、同じ高さなら左から並べる（渡した順によらない）
+    /// 区切りの行は画像の名前とウインドウの大きさ。要素は上から、同じ高さなら左から並べる（渡した順によらない）
     #[test]
     fn a_section_lists_the_elements_from_the_top_left() {
         let elements = [
@@ -742,8 +911,8 @@ mod tests {
             element("a", [9.0, 0.0, 1.0, 1.0]),
         ];
         assert_eq!(
-            section("10-typed", &elements),
-            "== 10-typed\na @9,0 1x1\nb @0,10 1x1\nc @5,10 1x1\n"
+            section("10-typed", [1280.0, 800.5], &elements),
+            "== 10-typed 1280x800.5\na @9,0 1x1\nb @0,10 1x1\nc @5,10 1x1\n"
         );
     }
 
@@ -767,6 +936,7 @@ mod tests {
         let shown = |first: u64, second: u64| {
             section(
                 "01-a",
+                [10.0, 70.0],
                 &[
                     numbered("input", second, Some("input-state"), [0.0, 50.0, 9.0, 1.0]),
                     numbered("input", first, None, [0.0, 10.0, 9.0, 1.0]),
@@ -776,7 +946,7 @@ mod tests {
                 ],
             )
         };
-        let expected = "== 01-a\n\
+        let expected = "== 01-a 10x70\n\
                         root.input-#1 @0,10 9x1\n\
                         root.input-#1.input-state @0,10 9x1\n\
                         root.input-#2 @0,50 9x1\n\
@@ -929,19 +1099,44 @@ mod tests {
         );
     }
 
+    /// 画像はどれも 100x50 のウインドウ
     fn tree(fonts: &str, shots: &[(&str, &[Element])]) -> String {
         let mut text = header(fonts);
         for (shot, elements) in shots {
-            text.push_str(&section(shot, elements));
+            text.push_str(&section(shot, [100.0, 50.0], elements));
         }
         text
+    }
+
+    fn same(places: Places) -> Comparison {
+        Comparison {
+            places,
+            differences: Vec::new(),
+        }
+    }
+
+    fn differs(differences: Vec<Difference>) -> Comparison {
+        Comparison {
+            places: Places::Compared,
+            differences,
+        }
+    }
+
+    fn other_fonts() -> Places {
+        Places::FontsDiffer {
+            baseline: "mono -> A".to_string(),
+            now: "mono -> B".to_string(),
+        }
     }
 
     #[test]
     fn the_same_tree_is_the_same() {
         let elements = [element("a", [0.0, 0.0, 1.0, 1.0])];
         let text = tree("mono", &[("01-a", &elements), ("02-b", &[])]);
-        assert_eq!(compare(&text, &text), Ok(Comparison::Same));
+        let compared = compare(&text, &text).unwrap();
+        assert_eq!(compared, same(Places::Compared));
+        assert!(compared.is_same());
+        assert_eq!(compared.report(), "");
         assert_eq!(shots(&text), Ok(vec!["01-a", "02-b"]));
     }
 
@@ -955,40 +1150,78 @@ mod tests {
         let compared = compare(&baseline, &now).unwrap();
         assert_eq!(
             compared,
-            Comparison::Differs(vec![Difference::Elements {
+            differs(vec![Difference::Elements {
                 shot: "01-a".to_string(),
+                moved: Vec::new(),
                 missing: vec![b.line()],
                 extra: Vec::new(),
             }])
         );
         assert_eq!(
             compared.report(),
-            "01-a: 1 line(s) only in the baseline, 0 line(s) only this time\n- b @0,5 1x1\n"
+            "01-a: 0 element(s) moved or resized, 1 line(s) only in the baseline, 0 line(s) only this time\n\
+             - b @0,5 1x1\n"
         );
     }
 
-    /// 動いた要素は、基準の行と今の行の両方を出す。同じ行が 2 つあれば、数で比べる
+    /// 場所か大きさだけが違う要素は、場所と大きさを除いた行と、基準と今の場所と大きさの 1 行にまとめる。同じ行が
+    /// 2 つあれば、数で比べる
     #[test]
     fn a_moved_or_duplicated_element_differs() {
-        let a = element("a", [0.0, 0.0, 1.0, 1.0]);
-        let moved = element("a", [0.0, 1.0, 1.0, 1.0]);
+        let mut a = element("a", [0.0, 0.0, 1.0, 1.0]);
+        a.role = Some("Button".to_string());
+        let mut moved = a.clone();
+        moved.bounds = [0.0, 1.0, 1.0, 2.0];
         let baseline = tree("mono", &[("01-a", std::slice::from_ref(&a))]);
         let now = tree("mono", &[("01-a", std::slice::from_ref(&moved))]);
+        let compared = compare(&baseline, &now).unwrap();
         assert_eq!(
-            compare(&baseline, &now),
-            Ok(Comparison::Differs(vec![Difference::Elements {
+            compared,
+            differs(vec![Difference::Elements {
                 shot: "01-a".to_string(),
-                missing: vec![a.line()],
-                extra: vec![moved.line()],
-            }]))
+                moved: vec![Moved {
+                    line: "a role=Button".to_string(),
+                    baseline: "0,0 1x1".to_string(),
+                    now: "0,1 1x2".to_string(),
+                }],
+                missing: Vec::new(),
+                extra: Vec::new(),
+            }])
+        );
+        assert!(
+            compared
+                .report()
+                .ends_with("\n~ a role=Button @0,0 1x1 -> @0,1 1x2\n"),
+            "{}",
+            compared.report()
         );
         let twice = tree("mono", &[("01-a", &[a.clone(), a.clone()])]);
         assert_eq!(
             compare(&baseline, &twice),
-            Ok(Comparison::Differs(vec![Difference::Elements {
+            Ok(differs(vec![Difference::Elements {
                 shot: "01-a".to_string(),
+                moved: Vec::new(),
                 missing: Vec::new(),
                 extra: vec![a.line()],
+            }]))
+        );
+    }
+
+    /// 場所と大きさを除いても違う行は、対にしない
+    #[test]
+    fn a_changed_element_is_not_paired_as_moved() {
+        let a = element("a", [0.0, 0.0, 1.0, 1.0]);
+        let mut focused = element("a", [0.0, 1.0, 1.0, 1.0]);
+        focused.focus = Focus::Focused;
+        let baseline = tree("mono", &[("01-a", std::slice::from_ref(&a))]);
+        let now = tree("mono", &[("01-a", std::slice::from_ref(&focused))]);
+        assert_eq!(
+            compare(&baseline, &now),
+            Ok(differs(vec![Difference::Elements {
+                shot: "01-a".to_string(),
+                moved: Vec::new(),
+                missing: vec![a.line()],
+                extra: vec![focused.line()],
             }]))
         );
     }
@@ -999,26 +1232,88 @@ mod tests {
         let now = tree("mono", &[("01-a", &[]), ("03-c", &[])]);
         assert_eq!(
             compare(&baseline, &now),
-            Ok(Comparison::Differs(vec![
+            Ok(differs(vec![
                 Difference::MissingShot("02-b".to_string()),
                 Difference::ExtraShot("03-c".to_string()),
             ]))
         );
     }
 
-    /// フォントが違えば、要素が違っても比べない
     #[test]
-    fn other_fonts_are_not_compared() {
-        let baseline = tree(
-            "mono -> A",
-            &[("01-a", &[element("a", [0.0, 0.0, 1.0, 1.0])])],
+    fn another_window_size_differs() {
+        let baseline = tree("mono", &[("01-a", &[])]);
+        let now = format!("{}{}", header("mono"), section("01-a", [100.0, 60.0], &[]));
+        let compared = compare(&baseline, &now).unwrap();
+        assert_eq!(
+            compared,
+            differs(vec![Difference::WindowSize {
+                shot: "01-a".to_string(),
+                baseline: "100x50".to_string(),
+                now: "100x60".to_string(),
+            }])
         );
-        let now = tree("mono -> B", &[("01-a", &[])]);
+        assert_eq!(
+            compared.report(),
+            "01-a: the window is 100x60 this time, but 100x50 in the baseline\n"
+        );
+    }
+
+    /// 構造の行は、場所と大きさを除いた行。見えていない要素は入れない
+    #[test]
+    fn a_structure_line_is_the_line_without_the_place() {
+        let mut button = element("status-bar.read-only", [972.0, 776.5, 20.0, 20.0]);
+        button.role = Some("Button".to_string());
+        button.label = Some("a @1,2 3x4 hidden".to_string());
+        assert_eq!(
+            structure_line(&button.line()).as_deref(),
+            Some("status-bar.read-only role=Button label=\"a @1,2 3x4 hidden\"")
+        );
+        assert_eq!(
+            structure_line(&element("a", [0.0, 0.0, 1.0, 1.0]).line()).as_deref(),
+            Some("a")
+        );
+        button.visible = false;
+        assert_eq!(structure_line(&button.line()), None);
+        let mut hidden = element("a", [0.0, 0.0, 0.0, 0.0]);
+        hidden.visible = false;
+        assert_eq!(structure_line(&hidden.line()), None);
+        assert_eq!(structure_line("not a line"), None);
+    }
+
+    /// フォントが違えば、場所と大きさは比べずに構造だけを比べる（動いた要素・見えていない要素の違いは出ない）
+    #[test]
+    fn other_fonts_compare_only_the_structure() {
+        let a = element("a", [0.0, 0.0, 1.0, 1.0]);
+        let mut hidden = element("h", [0.0, 0.0, 0.0, 0.0]);
+        hidden.visible = false;
+        let baseline = tree("mono -> A", &[("01-a", &[a.clone(), hidden])]);
+        let moved = element("a", [3.0, 4.0, 5.0, 6.0]);
+        let now = tree("mono -> B", &[("01-a", std::slice::from_ref(&moved))]);
+        let compared = compare(&baseline, &now).unwrap();
+        assert_eq!(compared, same(other_fonts()));
+        assert_eq!(
+            compared.report(),
+            "the fonts differ from the baseline's, so only the structure is compared (not the places and sizes)\n\
+             - fonts: mono -> A\n\
+             + fonts: mono -> B\n"
+        );
+        // 構造が違えば、構造の行で出す
+        let mut focused = moved.clone();
+        focused.focus = Focus::Focused;
+        let now = tree(
+            "mono -> B",
+            &[("01-a", &[focused, element("b", [0.0, 9.0, 1.0, 1.0])])],
+        );
         assert_eq!(
             compare(&baseline, &now),
-            Ok(Comparison::FontsDiffer {
-                baseline: "mono -> A".to_string(),
-                now: "mono -> B".to_string(),
+            Ok(Comparison {
+                places: other_fonts(),
+                differences: vec![Difference::Elements {
+                    shot: "01-a".to_string(),
+                    moved: Vec::new(),
+                    missing: vec!["a".to_string()],
+                    extra: vec!["a focused=true".to_string(), "b".to_string()],
+                }],
             })
         );
     }
@@ -1026,7 +1321,7 @@ mod tests {
     #[test]
     fn a_file_without_the_fonts_line_or_with_a_stray_element_is_an_error() {
         assert!(
-            compare("== 01-a\n", &header("mono"))
+            compare("== 01-a 1x1\n", &header("mono"))
                 .unwrap_err()
                 .contains("the baseline")
         );
@@ -1036,5 +1331,16 @@ mod tests {
                 .unwrap_err()
                 .contains("this run")
         );
+    }
+
+    /// 区切りの行にウインドウの大きさのない古い形と、要素の行の形でない行は読まない
+    #[test]
+    fn a_shot_line_without_the_window_size_or_a_broken_line_is_an_error() {
+        let old = format!("{}== 01-a\na @0,0 1x1\n", header("mono"));
+        let error = shots(&old).unwrap_err();
+        assert!(error.contains("no window size in `== 01-a`"), "{error}");
+        let broken = format!("{}== 01-a 1x1\nno place\n", header("mono"));
+        let error = shots(&broken).unwrap_err();
+        assert!(error.contains("not an element line: no place"), "{error}");
     }
 }

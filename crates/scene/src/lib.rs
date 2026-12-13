@@ -99,45 +99,49 @@ mod tests {
         }
     }
 
-    /// 要素のツリーの基準（`scenes/trees/<OS>/<シナリオ>.tree`）は、どれもリポジトリのシナリオのもので、画像の名前が
+    /// 要素のツリーの基準（`scenes/trees/<シナリオ>.tree`）は、どれもリポジトリのシナリオのもので、画像の名前が
     /// そのシナリオの手順 `shot` と同じ並びであること（消したシナリオの基準が残る・名前を変えた画像を、シナリオを
-    /// 実行せずに見つける）
+    /// 実行せずに見つける）。基準のフォルダには、基準のファイルと、macOS の違いのフォルダ（`mac/`）のほかは置かない
     #[test]
     fn every_element_tree_baseline_matches_its_scene() {
         let dir = scenes_dir().join(element_tree::BASELINE_DIR);
         let scenes = load_dir(&scenes_dir(), &[]).unwrap();
-        let Ok(oses) = fs::read_dir(&dir) else {
-            return;
-        };
-        for os in oses {
-            let os = os.unwrap().path();
-            for file in fs::read_dir(&os).unwrap() {
-                let path = file.unwrap().path();
+        for file in fs::read_dir(&dir).unwrap() {
+            let path = file.unwrap().path();
+            if path.is_dir() {
                 assert_eq!(
-                    path.extension().and_then(|extension| extension.to_str()),
-                    Some(element_tree::BASELINE_EXTENSION),
-                    "{}",
-                    path.display()
+                    path.file_name().and_then(|name| name.to_str()),
+                    Some(element_tree::MAC_DIR),
+                    "{}: no other folder in {}",
+                    path.display(),
+                    dir.display()
                 );
-                let name = path.file_stem().unwrap().to_str().unwrap();
-                let found = scenes.iter().find(|(scene, _)| scene == name);
-                assert!(found.is_some(), "{}: no scene {name}", path.display());
-                let (_, scene) = found.unwrap();
-                let expected: Vec<String> = scene
-                    .steps
-                    .iter()
-                    .enumerate()
-                    .filter_map(|(index, step)| match step {
-                        Step::Shot(shot) => Some(scene::shot_stem(index + 1, shot)),
-                        _ => None,
-                    })
-                    .collect();
-                let text = fs::read_to_string(&path).unwrap();
-                let shots = element_tree::shots(&text)
-                    .map_err(|error| format!("{}: {error}", path.display()))
-                    .unwrap();
-                assert_eq!(shots, expected, "{}", path.display());
+                continue;
             }
+            assert_eq!(
+                path.extension().and_then(|extension| extension.to_str()),
+                Some(element_tree::BASELINE_EXTENSION),
+                "{}",
+                path.display()
+            );
+            let name = path.file_stem().unwrap().to_str().unwrap();
+            let found = scenes.iter().find(|(scene, _)| scene == name);
+            assert!(found.is_some(), "{}: no scene {name}", path.display());
+            let (_, scene) = found.unwrap();
+            let expected: Vec<String> = scene
+                .steps
+                .iter()
+                .enumerate()
+                .filter_map(|(index, step)| match step {
+                    Step::Shot(shot) => Some(scene::shot_stem(index + 1, shot)),
+                    _ => None,
+                })
+                .collect();
+            let text = fs::read_to_string(&path).unwrap();
+            let shots = element_tree::shots(&text)
+                .map_err(|error| format!("{}: {error}", path.display()))
+                .unwrap();
+            assert_eq!(shots, expected, "{}", path.display());
         }
     }
 

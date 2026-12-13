@@ -900,7 +900,7 @@ impl Player {
     }
 
     /// 絵を撮って PNG（`path`）に書き、同じフレームの要素を、置き換えて（[`element_tree::Masks`]）出力のフォルダ
-    /// `out` の要素のツリーに `stem` の区切りで書き足す。置き換えたあとも残った、実行するたびに変わる値を返す
+    /// `out` の要素のツリーに `stem` とウインドウの大きさの区切りで書き足す。置き換えたあとも残った、実行するたびに変わる値を返す
     fn shot(
         &mut self,
         path: &Path,
@@ -911,17 +911,21 @@ impl Player {
         self.with_window(TestWindowExt::render_frame)?;
         // 絵を撮って書くのは道具の仕事なので、止まりに数えない
         self.heartbeat.rest();
-        let mut elements = self.with_window(|window, _| {
-            window
-                .elements()
-                .iter()
-                .map(tree_element)
-                .collect::<Vec<_>>()
+        let (size, mut elements) = self.with_window(|window, _| {
+            let size = window.viewport_size();
+            (
+                [size.width, size.height].map(Pixels::as_f32),
+                window
+                    .elements()
+                    .iter()
+                    .map(tree_element)
+                    .collect::<Vec<_>>(),
+            )
         })?;
         let left = self.masks.apply(&mut elements);
         append_file(
             &out.join(element_tree::FILE),
-            &element_tree::section(stem, &elements),
+            &element_tree::section(stem, size, &elements),
         )?;
         let saved = self
             .cx
