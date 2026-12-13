@@ -28,7 +28,7 @@ fn visible(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> Range<usi
     cx.run_until_parked();
     let lines = view
         .read_with(cx, |view, cx| {
-            viewport(view.editor.read(cx), false).visible_lines
+            viewport(view.editor.read(cx), None).visible_lines
         })
         .expect("the editor has been laid out")
         .lines();

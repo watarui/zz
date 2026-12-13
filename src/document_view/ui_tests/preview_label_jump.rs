@@ -5,9 +5,11 @@
 
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{
-    Bounds, Entity, Pixels, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext, point,
+    Background, Bounds, Entity, Hsla, Pixels, ScrollDelta, ScrollEvent, TestAppContext,
+    VisualTestContext, point, rgb,
 };
 
+use super::super::label_jump::MATCH_ALPHA;
 use super::super::{Body, DocumentView};
 use super::{message, open, without_vim};
 use crate::test_support::{keys, press};
@@ -104,6 +106,23 @@ fn a_label_scrolls_its_place_to_the_top(cx: &mut TestAppContext) {
     assert!(!jumping(&view, cx));
     let top = block_top(&view, cx, 8).expect("跳んだ段落が見えていない");
     assert!(top.abs() < 1., "跳んだ段落が上の端にない: {top}");
+}
+
+/// 一致は、テキストの `gs` と同じく、ラベルの色を薄めた色で塗る
+#[gpui_kit::test]
+fn matches_are_painted_in_the_label_color_made_faint(cx: &mut TestAppContext) {
+    let (view, cx) = preview(cx, &notes(200, 8), true);
+    let badge = cx.update(|_, cx| crate::theme::label_badge(cx).expect("the theme is applied"));
+    let fill = Background::from(Hsla::from(rgb(badge.background.to_u32())).opacity(MATCH_ALPHA));
+    keys(cx, "gsZe");
+    let painted = read_pane(&view, cx, |_, window, _| {
+        window
+            .painted_quads()
+            .iter()
+            .filter(|quad| quad.background == fill)
+            .count()
+    });
+    assert_eq!(painted, 1);
 }
 
 /// 見えていない所の一致にはラベルを付けない（跳ぶ途中に入ったときに見えていた所だけを探す）

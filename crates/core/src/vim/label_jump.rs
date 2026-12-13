@@ -2,7 +2,8 @@
 //!
 //! `gs` のあとに打った文字の並び（打った文字そのまま。正規表現ではない）に合う所（候補）を、画面に見えている所から
 //! 全部探し（カーソルの前も後ろも）、候補ごとにラベル（1 文字か 2 文字）を配る。ラベルを打つと、その候補の頭へ跳ぶ。
-//! 候補は頭から終わりまで見えているものだけ（折り返した行の、見えていない所にかかる一致にはラベルを描けない）。
+//! 候補は頭から終わりまで見えていて、ラベルを重ねるすぐ後ろの文字（行末なら改行の所）も見えているものだけ（折り返した
+//! 行の見えていない所にかかる一致と、右の端ちょうどで終わる一致には、ラベルを描けない）。
 //! ここは画面に触らない関数だけ。キーの受け方は `engine/label_jump.rs`、描くのは Shell。
 //!
 //! ラベルの決まり:
@@ -85,7 +86,9 @@ struct Found {
 }
 
 /// 打った文字の並び `typed` に合う所を、見えている所 `visible`（テキストのバイトの範囲の並び。重なっても、
-/// 順が前後してもよい）から探してラベルを配る（オフセットの順）。候補は頭から終わりまで、つながって見えているもの。
+/// 順が前後してもよい）から探してラベルを配る（オフセットの順）。候補は頭から終わりまで、つながって見えていて、すぐ後ろの
+/// 文字（行末なら改行）も見えているもの。テキストの終わりで終わる一致は、終わりまで見えていれば候補（ラベルは最後の文字の
+/// 右に描く）。
 ///
 /// `case` は大文字・小文字の区別（`/` の検索と同じく ignorecase と smartcase で決めたもの）。`cursor` はカーソル
 /// （Visual モードなら選択の動く側の端）で、近い候補からラベルを配る。`previous` は 1 つ前の候補（文字を足す・消す前）で、
@@ -169,7 +172,14 @@ fn find_in<T: TextSource + ?Sized>(
         if start >= end {
             continue;
         }
-        let searched = end.min(start + LINE_LIMIT);
+        // 一致は、ラベルを重ねるすぐ後ろの文字まで見えているものだけ。見えている所が行末より前（改行の所も含めて）で
+        // 終わるなら、その終わりで終わる一致は外す。テキストの終わりで終わる一致は外さない
+        let last_end = if end == to && to < text.len() {
+            end - 1
+        } else {
+            end
+        };
+        let searched = last_end.min(start + LINE_LIMIT);
         // 続く文字は、見えている所の外でも読む（ラベルにしない文字を決めるため）
         let mut read = line_end.min(searched + NEXT_CHAR_BYTES);
         while !text.is_char_boundary(read) {
@@ -567,10 +577,33 @@ mod tests {
         assert_eq!(starts(&[3..6, 12..15]), [3, 12]);
         assert_eq!(starts(&[12..15, 3..6]), [3, 12]);
         assert_eq!(starts(&[3..5, 4..6]), [3]);
-        assert_eq!(starts(&[3..4, 4..5]), [3]);
+        assert_eq!(starts(&[3..4, 4..6]), [3]);
         // 一致の途中で切れて、間が見えていない
-        assert_eq!(starts(&[0..4, 5..8]), [0, 6]);
+        assert_eq!(starts(&[0..4, 5..9]), [0, 6]);
         assert_eq!(starts(&[]), Vec::<usize>::new());
+    }
+
+    /// ラベルを重ねるすぐ後ろの文字（行末なら改行）が見えていない一致は外す（右の端ちょうどで終わる一致）。
+    /// テキストの終わりで終わる一致は、終わりまで見えていれば候補
+    #[test]
+    fn a_match_needs_the_character_after_it_to_be_visible() {
+        let text = StringText::new("ab ab ab\nab ab ab");
+        let case = CaseSensitivity::Insensitive;
+        let starts = |visible: &[Range<usize>]| -> Vec<usize> {
+            targets(&text, visible, "ab", case, 0, &[])
+                .iter()
+                .map(|target| target.range.start)
+                .collect()
+        };
+        // 3 の「ab」のすぐ後ろの空白が見えていない
+        assert_eq!(starts(&[0..5]), [0]);
+        assert_eq!(starts(&[0..6]), [0, 3]);
+        // 行末の「ab」は、改行の所まで見えていれば候補
+        assert_eq!(starts(&[0..8]), [0, 3]);
+        assert_eq!(starts(&[0..9]), [0, 3, 6]);
+        // テキストの終わりの「ab」
+        assert_eq!(starts(&[9..17]), [9, 12, 15]);
+        assert_eq!(starts(&[9..16]), [9, 12]);
     }
 
     #[test]
@@ -664,7 +697,8 @@ mod tests {
 
     proptest! {
         /// ラベルは重ならず、どのラベルも候補に続く文字（区別しないなら小文字にしたもの）と同じでない。候補は見えている所に
-        /// 収まる、打った並びに合う文字の境界の所。見えている所の中の合う所は全部候補にする
+        /// すぐ後ろの文字まで収まる（テキストの終わりで終わるものは終わりまで）、打った並びに合う文字の境界の所。見えている所の
+        /// 中のそういう所は全部候補にする
         #[test]
         fn labels_are_unique_and_never_continue_a_target(
             (text, typed, _, cursor, first, count) in case_strategy()
@@ -722,18 +756,23 @@ mod tests {
             }
             for target in &targets {
                 prop_assert!(text.is_char_boundary(target.range.start));
-                prop_assert!(visible.start <= target.range.start && target.range.end <= visible.end);
+                prop_assert!(visible.start <= target.range.start);
+                prop_assert!(
+                    target.range.end < visible.end
+                        || (target.range.end == visible.end && visible.end == text.len())
+                );
                 let matched = text.slice(target.range.clone());
                 match case {
                     CaseSensitivity::Sensitive => prop_assert_eq!(&matched, &typed),
                     CaseSensitivity::Insensitive => prop_assert!(matched.eq_ignore_ascii_case(&typed)),
                 }
             }
-            // 見落としがない（見えている所に収まる合う所は全部候補。テキストは短いので行の長さの上限は効かない）
+            // 見落としがない（見えている所にすぐ後ろの文字まで収まる合う所は全部候補。テキストは短いので行の長さの上限は
+            // 効かない）
             let all = text.slice(0..text.len());
             let end = visible.end.min(text.len());
             let expected: Vec<usize> = (visible.start..end)
-                .filter(|&at| at + typed.len() <= end)
+                .filter(|&at| at + typed.len() < end || at + typed.len() == text.len())
                 .filter(|&at| all.is_char_boundary(at) && all.is_char_boundary(at + typed.len()))
                 .filter(|&at| {
                     let candidate = &all[at..at + typed.len()];

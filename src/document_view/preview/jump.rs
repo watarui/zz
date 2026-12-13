@@ -5,8 +5,8 @@
 //!   Markdown の元の文字の範囲を決め、その中の 1 文字ずつ、描いた文字の位置（`RenderedText::range_for_source`）と、
 //!   描いた所（`TextViewState::bounds_for_source_offset`）を求める。描いた所が見えている所に収まる文字だけを、
 //!   探す相手にする（上流は描いた文字の位置から元の文字の位置へ戻す API を持たないので、元の文字の側から対応を作る）
-//! - 描く: 一致を検索の印と同じ色（テーマの `warning` を薄くしたもの）で塗り、ラベルを一致のすぐ後ろに、テキストの `gs` と
-//!   同じラベルの色の地で重ねる
+//! - 描く: ラベルを一致のすぐ後ろに、テキストの `gs` と同じラベルの色の地で重ね、一致をその地の色を薄めた色（テキストの
+//!   `gs` と同じ濃さ）で塗る
 //! - 跳ぶ: 一致の頭の描いた所が見えている所の上の端に来るまで、一覧をスクロールする
 //! - やめる: 跳ぶ途中に入ったあとで見えている所が動いた（ホイール）か、描いた文字が変わったら、次のキーでやめて知らせる
 //!   （テキストの `gs` と同じ。新しく見えた所にはラベルがない）
@@ -28,7 +28,7 @@ use zz_core::text::StringText;
 use zz_core::vim::{JumpTarget, Notice};
 
 use super::super::cursor::shape;
-use super::super::match_marks::FOUND_ALPHA;
+use super::super::label_jump::MATCH_ALPHA;
 use super::PreviewPane;
 
 /// ラベルの角の丸み（テキストの `gs` と同じ）
@@ -149,7 +149,6 @@ impl PreviewPane {
             return None;
         }
         let theme = cx.theme();
-        let found = theme.warning.opacity(FOUND_ALPHA);
         let (ground, ink) = crate::theme::label_badge(cx).map_or(
             (theme.primary, theme.primary_foreground),
             |badge| {
@@ -159,6 +158,7 @@ impl PreviewPane {
                 )
             },
         );
+        let found = ground.opacity(MATCH_ALPHA);
         let labels: Vec<(JumpTarget, Option<ShapedLine>)> = shown
             .into_iter()
             .map(|target| {

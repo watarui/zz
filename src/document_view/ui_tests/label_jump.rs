@@ -19,6 +19,7 @@ use zz_core::config::AppConfig;
 use zz_core::vim::{KEY_GUIDE_DELAY, ModeKind};
 
 use super::super::DocumentView;
+use super::super::label_jump::MATCH_ALPHA;
 use super::super::layout_memo::text_left;
 use super::super::vim_effects::viewport;
 use super::{TABLE, act, keys, message, mode, open, table, text, text_cursor, without_vim};
@@ -198,6 +199,36 @@ fn labels_are_painted_in_their_own_color(cx: &mut TestAppContext) {
     });
 }
 
+/// 一致は、ラベルの色を薄めた色で塗る（検索の一致の色と見分けられる。テーマに色を足さない）
+#[gpui_kit::test]
+fn matches_are_painted_in_the_label_color_made_faint(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", TEXT, |_| {});
+    let badge = cx.update(|_, cx| crate::theme::label_badge(cx).expect("the theme is applied"));
+    let fill = Background::from(Hsla::from(rgb(badge.background.to_u32())).opacity(MATCH_ALPHA));
+    keys(cx, "gsba");
+    let found = targets(&view, cx);
+    assert_eq!(found.len(), 3);
+    places(&view, cx);
+    cx.update(|window, cx| {
+        let quads = window.painted_quads();
+        let state = view.read(cx).editor.read(cx);
+        for (start, _) in &found {
+            let bounds = state
+                .range_to_bounds(&(*start..start + 2))
+                .expect("the match is laid out")
+                .scale(window.scale_factor());
+            let near = |a: ScaledPixels, b: ScaledPixels| (a.0 - b.0).abs() <= 1.;
+            let painted = quads.iter().any(|quad| {
+                quad.background == fill
+                    && near(quad.bounds.left(), bounds.left())
+                    && near(quad.bounds.right(), bounds.right())
+                    && near(quad.bounds.top(), bounds.top())
+            });
+            assert!(painted, "{start}: {bounds:?}");
+        }
+    });
+}
+
 /// 候補がなくなる文字は受け取らず、見つからないとエラーの色で知らせる（跳ぶ途中のまま）
 #[gpui_kit::test]
 fn a_character_that_leaves_no_target_is_told(cx: &mut TestAppContext) {
@@ -266,7 +297,7 @@ fn only_what_is_visible_gets_targets(cx: &mut TestAppContext) {
     let found = targets(&view, cx);
     let lines = view
         .read_with(cx, |view, cx| {
-            viewport(view.editor.read(cx), false).visible_lines
+            viewport(view.editor.read(cx), None).visible_lines
         })
         .expect("the editor has been laid out")
         .lines();
@@ -289,7 +320,7 @@ fn a_long_wrapped_line_is_searched_only_where_it_is_seen(cx: &mut TestAppContext
     keys(cx, "45000|");
     cx.update(TestWindowExt::render_frame);
     let lines = view.read_with(cx, |view, cx| {
-        viewport(view.editor.read(cx), false)
+        viewport(view.editor.read(cx), None)
             .visible_lines
             .map(|visible| visible.lines())
     });
@@ -324,7 +355,8 @@ fn text_columns(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> (Pix
 }
 
 /// 折り返さない長い行では、横にはみ出して見えていない一致（右の外・横にスクロールしたときの左の外）を候補にしない。
-/// 候補はどれも頭から終わりまで本文の中に描かれ、候補の隣の一致は外に出ている
+/// 候補はどれも頭から、ラベルを重ねるすぐ後ろの文字まで本文の中に描かれ、候補の隣の一致は外に出ている（右の隣は、
+/// すぐ後ろの文字が外に出ている）
 #[gpui_kit::test]
 fn a_long_unwrapped_line_is_searched_only_where_it_is_seen(cx: &mut TestAppContext) {
     let content = format!("{}\nend\n", "ab ".repeat(300));
@@ -337,9 +369,9 @@ fn a_long_unwrapped_line_is_searched_only_where_it_is_seen(cx: &mut TestAppConte
         let (left, right) = text_columns(view, cx);
         for (start, label) in &found {
             assert_eq!(start % 3, 0, "{start}");
-            // 一致の「a」の頭と終わり
+            // 一致の「a」の頭と、すぐ後ろの「b」の終わり
             assert!(origin_of(view, *start, cx).x >= left, "{start} {label}");
-            assert!(origin_of(view, start + 1, cx).x <= right, "{start} {label}");
+            assert!(origin_of(view, start + 2, cx).x <= right, "{start} {label}");
             assert_ne!(label, "-", "{start}");
         }
         let (first, last) = (found[0].0, found[found.len() - 1].0);
@@ -350,9 +382,9 @@ fn a_long_unwrapped_line_is_searched_only_where_it_is_seen(cx: &mut TestAppConte
             );
         }
         assert!(
-            origin_of(view, last + 4, cx).x > right,
+            origin_of(view, last + 5, cx).x > right,
             "{} は見えている",
-            last + 3
+            last + 4
         );
         keys(cx, "<esc>");
         first
@@ -362,6 +394,64 @@ fn a_long_unwrapped_line_is_searched_only_where_it_is_seen(cx: &mut TestAppConte
     // 行の真ん中へ動かして横にスクロールする: 左に隠れた一致も外す
     keys(cx, "450|");
     assert!(check(&view, cx) > 0);
+}
+
+/// 折り返さない長い行で、右の端ちょうどで終わる一致は、ラベルを重ねるすぐ後ろの文字が見えないので候補にしない。
+/// 候補はどれも、すぐ後ろの文字まで本文の中に描かれ、ラベルの頭の字も本文の中に描く（2 文字のラベルの 2 文字目は、
+/// 右の端にかかることがある）
+#[gpui_kit::test]
+fn a_match_whose_label_would_be_past_the_right_edge_is_not_a_target(cx: &mut TestAppContext) {
+    let content = format!("{}\nend\n", "x".repeat(400));
+    let unwrapped = |config: &mut AppConfig| config.editor.soft_wrap = false;
+    let (view, cx) = open(cx, "a.txt", &content, unwrapped);
+    let (_, right) = text_columns(&view, cx);
+    let slack = gpui_kit::px(0.5);
+    // 頭から終わりまで見えている最後の「x」
+    let last_whole = (0..400)
+        .take_while(|&at| origin_of(&view, at + 1, cx).x <= right + slack)
+        .last()
+        .expect("some characters are visible");
+    keys(cx, "gsx");
+    let found = targets(&view, cx);
+    for (start, label) in &found {
+        assert!(
+            *start < last_whole,
+            "{start} {label}: すぐ後ろの文字が欠けている"
+        );
+    }
+    assert_eq!(found.last().map(|(start, _)| *start), Some(last_whole - 1));
+    for (label, bounds) in places(&view, cx) {
+        let head = if label.len() == 2 {
+            bounds.size.width / 2.
+        } else {
+            bounds.size.width
+        };
+        assert!(bounds.left() + head <= right + slack, "{label} {bounds:?}");
+    }
+}
+
+/// 行末が右の端にかかる行では、行末で終わる一致は、ラベルを重ねる行末（改行の上の半角の枠）が欠けるので候補にしない
+#[gpui_kit::test]
+fn a_match_at_a_line_end_on_the_right_edge_is_not_a_target(cx: &mut TestAppContext) {
+    let content = format!("{}\nend\n", "x".repeat(400));
+    let unwrapped = |config: &mut AppConfig| config.editor.soft_wrap = false;
+    let (view, cx) = open(cx, "a.txt", &content, unwrapped);
+    let (_, right) = text_columns(&view, cx);
+    let slack = gpui_kit::px(0.5);
+    let fitting = (0..400)
+        .take_while(|&at| origin_of(&view, at + 1, cx).x <= right + slack)
+        .count();
+    // 見えている最後の列で終わる行にする（最後の字は「y」）。Insert モードで行末へ出たときの横のスクロールは、行頭へ
+    // 戻して元に戻す
+    keys(cx, &format!("{fitting}|Day<esc>0"));
+    assert_eq!(text(&view, cx).lines().next().map(str::len), Some(fitting));
+    let space = origin_of(&view, 1, cx).x - origin_of(&view, 0, cx).x;
+    let line_end = origin_of(&view, fitting, cx).x;
+    assert!(line_end <= right + slack, "行の最後の字は見えている");
+    assert!(line_end + space > right + slack, "行末の枠は欠けている");
+    keys(cx, "gsy");
+    assert_eq!(targets(&view, cx), []);
+    assert_eq!(places(&view, cx), []);
 }
 
 /// 跳ぶ途中に見えている所が変わったら（ここではホイールの代わりに、Vim を通さずにスクロールする）、次のキーは

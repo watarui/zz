@@ -427,7 +427,7 @@ fn without_the_screen_it_tells_and_does_nothing() {
     assert_eq!(vim.marked(), "foo |bar\nbaz bar");
 }
 
-/// 見えている所だけを探す（折り返した行の途中までしか見えていなければ、見えている所に収まる一致だけ）
+/// 見えている所だけを探す（折り返した行の途中までしか見えていなければ、見えている所にすぐ後ろの文字まで収まる一致だけ）
 #[test]
 fn only_what_is_visible_is_searched() {
     let mut vim = on_screen("|bar\nbar\nbar\nbar");
@@ -438,8 +438,9 @@ fn only_what_is_visible_is_searched() {
     let mut vim = on_screen("|ab ab ab ab");
     vim.viewport.visible_text = Some(vec![1..10]);
     vim.keys("gsa");
-    assert_eq!(labels(&vim), [(3, 'a'), (6, 's'), (9, 'd')]);
-    // 「ab」なら、末尾の一致は「b」が見えていないので外す
+    // 末尾の「a」は、ラベルを重ねるすぐ後ろの「b」が見えていないので外す
+    assert_eq!(labels(&vim), [(3, 'a'), (6, 's')]);
+    // 「ab」でも、末尾の一致は「b」が見えていないので外す
     vim.keys("b");
     assert_eq!(labels(&vim), [(3, 'a'), (6, 's')]);
 }

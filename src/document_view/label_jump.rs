@@ -1,9 +1,9 @@
 //! ラベルジャンプ（`gs`）の一致とラベルを、本文に重ねて描く。
 //!
-//! 候補とラベルは Vim が決める（[`Vim::label_jump_targets`]）。ここは描くだけ: 一致を検索の印と同じ色（テーマの `warning` を
-//! 薄くしたもの）で塗り、ラベルを一致のすぐ後ろの文字（2 文字のラベルなら 2 文字）の上に、ラベルの色（[`crate::theme::label_badge`]。
-//! カーソルとも検索の印とも見分けられる濃い桃色）の地で重ねる（一致の文字は隠さない）。本文の上に重ねて塗るので、
-//! 一致の文字には少し色が付く。2 文字のラベルの頭を打ったあとは、残った候補だけを塗り、ラベルは 2 文字目だけを描く
+//! 候補とラベルは Vim が決める（[`Vim::label_jump_targets`]）。ここは描くだけ: ラベルを一致のすぐ後ろの文字（2 文字の
+//! ラベルなら 2 文字）の上に、ラベルの色（[`crate::theme::label_badge`]。カーソルとも検索の印とも見分けられる濃い桃色）の
+//! 地で重ね（一致の文字は隠さない）、一致をその地の色を薄めた色で塗る（検索の一致の色と見分けられ、テーマに色を
+//! 足さない）。本文の上に重ねて塗るので、一致の文字には少し色が付く。2 文字のラベルの頭を打ったあとは、残った候補だけを塗り、ラベルは 2 文字目だけを描く
 //! （Vim が見せる候補と、あと打つラベルをそう渡す）。
 //!
 //! 位置はエディタコンポーネントが配置したあと（`canvas` の prepaint）に読む（改行の記号・カーソルと同じやり方）。
@@ -18,7 +18,7 @@ use std::ops::Range;
 use gpui_kit::base::input::EditorState;
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::{
-    AnyElement, Bounds, ContentMask, Context, Corners, FocusHandle, IntoElement as _, Pixels,
+    AnyElement, App, Bounds, ContentMask, Context, Corners, FocusHandle, IntoElement as _, Pixels,
     ShapedLine, Styled as _, Subscription, TextAlign, Window, canvas, fill, point, px, rgb, size,
 };
 use zz_core::pattern::match_marks::touching;
@@ -28,12 +28,14 @@ use zz_core::vim::{Label, ModeKind, Vim};
 use super::DocumentView;
 use super::cursor::shape;
 use super::layout_memo::visible_bytes;
-use super::match_marks::FOUND_ALPHA;
 use super::selection_corners::layout_shapes;
 use crate::rope_text::RopeText;
 
 /// ラベルの角の丸み
 const LABEL_RADIUS: Pixels = px(2.);
+
+/// 一致を塗る、ラベルの地の色の濃さ
+pub(super) const MATCH_ALPHA: f32 = 0.25;
 
 impl DocumentView {
     /// タブがフォーカスを失ったら（ほかのタブを選んだ・パレットを開いた）、跳ぶ途中をやめる。戻ってきたときにラベルが
@@ -58,7 +60,6 @@ impl DocumentView {
     ) -> Option<AnyElement> {
         let vim = self.jumping_vim()?;
         let theme = cx.theme();
-        let found = theme.warning.opacity(FOUND_ALPHA);
         // 配色を当てる前（テストのウインドウなど）は、テーマの `primary` の地に `primary_foreground` で書く
         let (ground, ink) = crate::theme::label_badge(cx).map_or(
             (theme.primary, theme.primary_foreground),
@@ -69,6 +70,7 @@ impl DocumentView {
                 )
             },
         );
+        let found = ground.opacity(MATCH_ALPHA);
         let space = shape(window, " ", ink, cx).width;
         let (matches, spots) = spots(vim, &RopeText(self.editor.read(cx).text()));
         let labels: Vec<(Vec<Range<usize>>, ShapedLine)> = spots
@@ -174,6 +176,16 @@ impl DocumentView {
             })
             .collect()
     }
+}
+
+/// 本文の半角の幅（行末とテキストの終わりに重ねるラベルの幅。候補を探す所を求めるときに、行末が右の端にかかるかを見る）。
+/// フォントを読めなければ 0
+pub(super) fn half_width(cx: &App) -> Pixels {
+    let text_system = cx.text_system();
+    let font = text_system.resolve_font(&crate::theme::mono_font(cx));
+    text_system
+        .advance(font, cx.theme().mono_font_size, ' ')
+        .map_or(px(0.), |advance| advance.width)
 }
 
 /// ラベルと、それを重ねる文字の範囲（ラベルの字の数だけ）
