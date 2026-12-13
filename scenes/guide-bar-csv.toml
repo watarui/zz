@@ -1,0 +1,68 @@
+# 案内バーの CSV / TSV の種類（cargo xtask shot guide-bar-csv）。見出しのある 4 列の CSV をテキスト表示で開き、
+# カーソルをセルからセルへ動かしながら、本文の下の案内バーを撮る。明るいテーマで撮ってから、暗いテーマに替えて
+# 同じ所を撮る
+about = "CSV をテキスト表示で開くと、本文の下（ステータスバーの上）に案内バーが出る。左は「列の名前 · 列の英字」（2 行目の 1200 の上で amount · C）、右は「列の番号 / この行のセルの数」（3 / 4）。見出しの行よりセルの多い 3 行目の extra の上では、見出しにない列なので左は英字の E だけ、右の 5 / 5 は注意の色になる。暗いテーマでも、バーはステータスバーと同じ地の色で、文が読める"
+size = [760, 300]
+open = ["orders.csv"]
+never_log = ["customer", "amount", "Alpha", "extra"]
+config = '''
+[log]
+level = "debug"
+
+[csv]
+table = false
+
+[theme]
+# preset は書かない（書くと、パレットで選んだテーマより設定ファイルの値が勝つ）。zz の明るいほうで始める
+appearance = "light"
+'''
+
+[[file]]
+name = "orders.csv"
+text = """
+id,customer,amount,city
+1,Alpha,1200,Tokyo
+2,Beta,980,Osaka,extra
+3,Gamma,450,Nagoya
+"""
+
+# テキスト表示の CSV では、案内バーを置いて、すぐ索引を作る（列の名前は書かない）
+[[step]]
+wait_log = "guide.indexed kind=table"
+
+# 2 行目の 3 列目（見出しのある列）
+[[step]]
+keys = "2G02f,l"
+
+[[step]]
+shot = "light-named"
+
+# 3 行目の 5 列目（見出しの行にない列。セルの数が見出しの行と違う）
+[[step]]
+keys = "3G04f,l"
+
+[[step]]
+shot = "light-extra-cell"
+
+[[step]]
+keys.linux = "<C-S-p>"
+keys.mac = "<D-S-p>"
+
+[[step]]
+keys = "select theme<CR>"
+
+[[step]]
+keys = "zz dark<CR>"
+after = 800
+
+[[step]]
+keys = "2G02f,l"
+
+[[step]]
+shot = "dark-named"
+
+[[step]]
+keys = "3G04f,l"
+
+[[step]]
+shot = "dark-extra-cell"
