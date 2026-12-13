@@ -13,7 +13,6 @@ macOS では rustup の下でそのまま動き、どちらも `rust-toolchain.t
 ./x cargo clippy --all-targets -- -D warnings
 ./x cargo test
 ./x cargo test -p zz ui_tests                 # 画面を出さない GUI のテスト
-./x cargo test -p zz-core i18n                # 対訳表の整合
 RUSTDOCFLAGS="-D warnings" ./x cargo doc --no-deps --document-private-items
 nix build                                     # Linux のパッケージ（./x は要らない）
 ```
@@ -21,10 +20,12 @@ nix build                                     # Linux のパッケージ（./x �
 変えたら、少なくとも fmt・clippy・触った crate のテストを実行する。並行して作業しているときは
 `cargo fmt` をワークスペース全体にかけず、触ったファイルだけ `./x rustfmt <ファイル>` にかける。
 
-## push の前の検証
+## main に入れるまで
 
-push の前に、worktree を渡して検証の台本を実行し、最後の `RESULT:` の行で判断する。台本の場所と使い方は、
-決まりの文書の「Git」の節にある。
+main へは直接 push しない。手元で検証の台本（fmt・clippy・doc・触った crate のテスト）を実行し、最後の
+`RESULT:` の行で判断する。通ったら、入れる台本が commit を main 以外のブランチに push し、CI と Scenes が
+全部通るのを待って、同じ commit を main へ fast-forward で進める。台本の場所と使い方は、決まりの文書の「Git」の
+節にある。
 
 ## 決まりの文書
 

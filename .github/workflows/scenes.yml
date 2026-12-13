@@ -1,24 +1,22 @@
 name: Scenes
 
-# シナリオ（決まった操作を実行して、手順・ログ・要素のツリーで合否を決め、人が見る画像を撮る）を Linux でも実行する。
-# 要素のツリー（画面の要素の ID・場所・大きさ・役割・ラベル・値・フォーカス）は、scenes/trees/ の基準と、構造と
-# 場所と大きさまで比べる。画像ごとに、窓からのはみ出しと、役割のある要素どうしの重なりも確かめる（並びの確かめ）。
-# シナリオは devShell が渡すフォント（ZZ_SCENE_FONTS）だけで描くので、どの機械で作った基準ともここで比べられる。
-# 描画のドライバー（GPU か lavapipe か）では、要素のツリーは変わらない。画像は比べない。
-# main への push と、手で動かしたとき（`gh workflow run Scenes`）だけ。プルリクエストでは流さない:
-# 数分で返ってくる CI（ci.yml）の待ちを長くしない。
+# シナリオ（決まった操作を実行して、手順とログで合否を決め、人が見る画像を撮る）を Linux でも実行する。
+# シナリオは devShell が渡すフォント（ZZ_SCENE_FONTS）だけで描くので、どの機械で撮った画像とも見た目がそろう。
+# 画像は比べない（人が見る）。
+# CI（ci.yml）と同じく、main 以外のブランチへの push と、手で動かしたとき（`gh workflow run Scenes`）に動く。
+# ここと CI が全部通った commit だけを main に入れる。
 #
-# 場面は 74 本あって、1 本 2〜39 秒かかる（2026-12-11 の実測で、全部で約 15 分）。
+# 場面は 84 本あって、1 本 2〜39 秒かかる（2026-12-11 の実測で、74 本で約 15 分）。
 # **1 つの job の中では 1 本ずつ流す**（同時に流すと CPU の描画が互いに遅れて、描き遅れの数が運任せになる）。
 # 代わりに job を 4 つに分け、`--shard i/4` で 1 本ずつ配って同時に流す。
 # `cargo xtask shot --jobs n`（1 つの job の中で同時に流す）は、GPU で描く手元の機械のためのもので、ここでは使わない。
 #
 # 描くのは CPU（lavapipe）で、GPU も画面も要らない（DISPLAY も WAYLAND_DISPLAY もない所で流れる）。
-# **時間は測らない**（共有の機械なので数字に意味がない。性能の数字は手元の夜の計測で取る）。
+# **時間は測らない**（共有の機械なので数字に意味がない。性能の数字は手元の計測で取る）。
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches-ignore: [main]
 
 permissions:
   contents: read
@@ -59,6 +57,13 @@ jobs:
           ls -l "$icd/share/vulkan/icd.d/lvp_icd.x86_64.json"
           VK_DRIVER_FILES="$icd/share/vulkan/icd.d/lvp_icd.x86_64.json" \
             nix develop --command cargo xtask shot --shard ${{ matrix.shard }}/4
+      # 入力の記録を再生する確かめ（記録したシナリオを 2 本目として実行し、終わりのファイルが同じか）。1 組目だけ
+      - name: replay the recorded input
+        if: matrix.shard == 1
+        run: |
+          icd=$(nix build --no-link --print-out-paths --inputs-from . nixpkgs#mesa)
+          VK_DRIVER_FILES="$icd/share/vulkan/icd.d/lvp_icd.x86_64.json" \
+            nix develop --command cargo xtask shot --replay record-replay
       # 落ちた場面の絵とログを見られるように残す（落ちたとき・時間切れや取り消しのときも）
       - uses: actions/upload-artifact@v7
         if: failure() || cancelled()

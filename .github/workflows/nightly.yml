@@ -41,10 +41,9 @@ jobs:
       - run: cargo clippy --locked -p zz --features scene-player --all-targets -- -D warnings
       - run: cargo test --locked
 
-  # macOS のシナリオ（要素のツリーの構造と並びの確かめ。場所と大きさは比べない）。試しの間は、手で
-  # `gh workflow run Nightly -f mac_scenes=true` としたときだけ実行する。GitHub の macOS の機械で、画面のない
-  # ウインドウを Metal で描けるかを、まだ確かめていないため。描けて、macOS の違い（scenes/trees/mac/）が手元の Mac と
-  # 同じになると分かったら、`if` を外して毎晩実行する。clippy・テストの macos の job と分けるのは、シナリオの落ちと
+  # macOS のシナリオ（手順とログで合否を決める）。試しの間は、手で `gh workflow run Nightly -f mac_scenes=true` と
+  # したときだけ実行する。GitHub の macOS の機械で、画面のないウインドウを Metal で描けるかを、まだ確かめていないため。
+  # 描けると分かったら、`if` を外して毎晩実行する。clippy・テストの macos の job と分けるのは、シナリオの落ちと
   # clippy・テストの落ちを見分けるため
   macos-scenes:
     if: github.event_name == 'workflow_dispatch' && inputs.mac_scenes
