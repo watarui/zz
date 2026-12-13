@@ -47,6 +47,32 @@ fn moving_lines_to_where_they_are_changes_nothing() {
     assert_eq!(run("a\nb|x\nc", "2,3m3").marked(), "a\nbx\n|c");
 }
 
+/// 再生（マクロ・`:g`）の中の `:m` は、移した先に足す置き換えと元の行を消す置き換えの 2 つにする。テキストと
+/// カーソルは、再生の外の `:m`（1 つの置き換え）と同じ
+#[test]
+fn moving_lines_in_a_macro_matches_moving_them_directly() {
+    for (text, command) in [
+        ("a\nb\nc\n|d", "m0"),
+        ("a\nb\nc\n|d\n", "m0"),
+        ("|a\nb\nc\nd", "m$"),
+        ("|a\nb\nc\nd\n", "m$"),
+        ("a\nb|x\nc\nd", "2,3m0"),
+        ("a\nb|x\nc\nd", "1,2m$"),
+        ("a\nb\nc|x\nd", "3m1"),
+        ("a\nb|x\nc\nd", "m+1"),
+        ("a\n|b\nc\nd", "m-2"),
+        ("|a\nb\nc\nd", "4m0"),
+        ("a\na\n|a", "m0"),
+        ("a\n\n|d", "m1"),
+        ("|\na\nb", "m$"),
+    ] {
+        let direct = run(text, command);
+        let mut replayed = Harness::new(text);
+        replayed.keys(&format!("qq:{command}<CR>qu@q"));
+        assert_eq!(replayed.marked(), direct.marked(), "{text:?} {command}");
+    }
+}
+
 #[test]
 fn copy_lines() {
     assert_eq!(run("|a\nb", "t.").marked(), "a\n|a\nb");

@@ -667,11 +667,13 @@ struct Rewind {
 
 #[cfg(test)]
 thread_local! {
-    /// 再生のテキストとタグで、動かしたり見たりした量の合計（テストで、行数の 2 乗にならないかを見る）
+    /// 再生のテキストとタグで、動かしたり写したり見たり比べたりした量の合計（テストで、行数の 2 乗にならないかを見る）
     static TALLY: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// [`TALLY`] のうち、置き換えた所より後ろをその場でずらした量（`memmove`。写したり比べたりするより十分速い）
+    static SHIFTED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-/// 再生のテキストとタグで、動かしたり見たりした量を数える（テストのときだけ）
+/// 再生のテキストとタグで、動かしたり写したり見たり比べたりした量を数える（テストのときだけ）
 #[cfg(test)]
 fn tally(amount: usize) {
     TALLY.with(|tally| tally.set(tally.get() + amount));
@@ -679,6 +681,16 @@ fn tally(amount: usize) {
 
 #[cfg(not(test))]
 fn tally(_: usize) {}
+
+/// 置き換えた所より後ろを、その場でずらした量を数える（[`tally`] にも足す。テストのときだけ）
+#[cfg(test)]
+fn tally_shift(amount: usize) {
+    tally(amount);
+    SHIFTED.with(|shifted| shifted.set(shifted.get() + amount));
+}
+
+#[cfg(not(test))]
+fn tally_shift(_: usize) {}
 
 /// 再生で依頼を当てていくテキスト。
 ///
@@ -782,7 +794,8 @@ impl ReplayText {
         let end = self.floor_char_boundary(range.end);
         let start = self.floor_char_boundary(range.start.min(end));
         self.unchanged.replaced(&(start..end), self.len());
-        tally(self.head.len() - end);
+        tally_shift(self.head.len() - end);
+        tally(text.len());
         self.head.replace(start..end, text);
     }
 
@@ -1022,6 +1035,7 @@ impl LineTags {
         let after = format!("{head}{text}{tail}");
         let old: Vec<&str> = before.split('\n').collect();
         let new: Vec<&str> = after.split('\n').collect();
+        tally(old.len() + new.len());
         let Some(span) = self.tags.get(first..=last).map(<[usize]>::to_vec) else {
             return;
         };
@@ -1044,7 +1058,7 @@ impl LineTags {
         }
         let (removed, added) = (span.len(), replaced.len());
         if added != removed {
-            tally(self.tags.len() - last - 1);
+            tally_shift(self.tags.len() - last - 1);
         }
         self.tags.splice(first..=last, replaced);
         // 探し始める所を、置き換えた行の数の違いだけずらす（置き換えた行の中なら、その頭へ）
@@ -1569,6 +1583,45 @@ mod tests {
     fn global_substitute_takes_time_proportional_to_the_lines() {
         let small = tally_of_global_substitute(2_000);
         let large = tally_of_global_substitute(4_000);
+        assert!(large < small * 3, "2,000 行で {small}、4,000 行で {large}");
+    }
+
+    /// `:g` で印の行ごとに `:m0` を動かしたときの、再生のテキストとタグで写したり見たり比べたりした量（その場で
+    /// ずらした量は除く）
+    fn tally_of_global_move_to_the_top(lines: usize) -> usize {
+        let text = numbered_lines(lines);
+        let mut harness = Harness::new(&format!("|{text}"));
+        let tallies = || {
+            (
+                TALLY.with(std::cell::Cell::get),
+                SHIFTED.with(std::cell::Cell::get),
+            )
+        };
+        let (tally, shifted) = tallies();
+        harness.keys(":g/9: /m0<CR>");
+        let (tally_after, shifted_after) = tallies();
+        let (marked, rest): (Vec<&str>, Vec<&str>) =
+            text.lines().partition(|line| line.contains("9: "));
+        let mut expected = marked
+            .iter()
+            .rev()
+            .chain(&rest)
+            .copied()
+            .collect::<Vec<_>>()
+            .join("\n");
+        expected.push('\n');
+        assert_eq!(harness.text.as_str(), expected);
+        (tally_after - tally) - (shifted_after - shifted)
+    }
+
+    /// `:g/x/m0` の印の行ごとの、写したり見たり比べたりする仕事は、テキストの大きさによらない（行数を 2 倍にしても、
+    /// 合計は 2 倍ほど。動かす行と飛び越える行を入れ替えた 1 つの置き換えにすると、印の行ごとに先頭までの全部の行を
+    /// 写して比べるので 4 倍になる）。頭の前に行を足すので、頭をその場でずらす量は、印の行ごとに頭の長さになる
+    /// （`memmove`。再生のテキストの持ち方を変えない限り避けられず、写したり比べたりするより十分速い）
+    #[test]
+    fn global_move_to_the_top_copies_in_proportion_to_the_lines() {
+        let small = tally_of_global_move_to_the_top(2_000);
+        let large = tally_of_global_move_to_the_top(4_000);
         assert!(large < small * 3, "2,000 行で {small}、4,000 行で {large}");
     }
 

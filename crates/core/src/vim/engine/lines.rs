@@ -1,6 +1,7 @@
 //! 行をまとめて書き換える Ex コマンド（`:m` `:t` `:sort` `:g` `:retab`）
 //!
-//! どれも新しい行の並びを作り、[`Step::replace_lines`] で 1 つの置き換えにする。
+//! どれも新しい行の並びを作り、[`Step::replace_lines`] で 1 つの置き換えにする（再生の中の `:m` だけは、足すと
+//! 消すの 2 つ）。
 
 use std::collections::HashSet;
 use std::ops::Range;
@@ -9,11 +10,12 @@ use std::sync::LazyLock;
 use regex::Regex;
 
 use crate::config::TabWidth;
-use crate::text::TextSource;
 use crate::text::history::SavedLines;
+use crate::text::{Patched, TextSource};
 use crate::vim::effect::Notice;
 use crate::vim::ex::{Matching, SortOptions};
 use crate::vim::state::Mode;
+use crate::vim::text::VimText;
 
 use super::Step;
 use super::operator::Landing;
@@ -133,45 +135,130 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
 
     /// `:m`。`to` は移した先の上にある行の数。カーソルは移した最後の行の、保っていた列へ（Neovim と同じ）。
     ///
-    /// 動かす行と飛び越える行を入れ替えた、1 つの置き換えにする。飛び越える行は多い（`:g/x/m0` では、印の行ごとに
-    /// 先頭までの全部の行）ので、行ごとに写さず、テキストからまとめて写す
+    /// 動かす行と飛び越える行を入れ替えた、1 つの置き換えにする。再生（`:g` やマクロ）の中では、移した先に足す
+    /// 置き換えと元の行を消す置き換えの 2 つにする。入れ替える形だと、飛び越える行（`:g/x/m0` では、印の行ごとに
+    /// 先頭までの全部の行）を写して比べるので、行数の 2 乗の時間になる。再生の外で 2 つにしないのは、やり直したあとの
+    /// カーソルが Neovim と変わるため（`"a\nb\nc\n|d"` に `:m0<CR>u<C-r>`）。再生の置き換えは 1 つにまとめて
+    /// 返すので（[`super::repeat::Replay::coalesce`]）、元に戻す段には残らない
     pub(super) fn move_lines(&mut self, lines: Range<usize>, to: usize) {
         // `:m` `:t` `:retab` `:d` のあとは `U` で戻さない（Neovim と同じ）
         self.forget_line_undo();
         let landing = self.kept_landing(self.cursor());
-        // 同じ中身の行どうしを入れ替えて何も変わらなくても、動かしたなら Neovim は段を作り、やり直せる段を捨てる
-        // （動かない `:m` は段を作らない）
-        let goes_elsewhere = to < lines.start || to > lines.end;
-        let (region, first, second, cursor_line) = if to <= lines.start {
-            let count = lines.len();
-            (
-                to..lines.end,
-                lines.clone(),
-                to..lines.start,
-                to + count - 1,
-            )
+        let (skipped, cursor_line) = if to <= lines.start {
+            (to..lines.start, to + lines.len() - 1)
         } else {
-            (lines.start..to, lines.end..to, lines.clone(), to - 1)
+            (lines.end..to, to - 1)
         };
-        // 動かない `:m` では、片方が空の範囲になる（空の範囲を読んで改行でつなぐと、空の行が 1 つ増える）
-        let mut new_lines = String::new();
-        let parts = [first, second].into_iter().filter(|part| !part.is_empty());
-        for (index, part) in parts.enumerate() {
-            if index > 0 {
-                new_lines.push('\n');
+        // 動かない `:m` は置き換えない。同じ中身の行どうしを入れ替えて何も変わらなくても、動かしたなら Neovim は段を
+        // 作り、やり直せる段を捨てる（zz は何も変えない段を作らないが、やり直せる段は同じく捨てる）
+        if skipped.is_empty() || self.swap_keeps_text(&lines, &skipped) {
+            if !skipped.is_empty() {
+                self.drop_redo();
             }
-            new_lines.push_str(&self.joined_lines(part));
+            self.vim.mode = Mode::Normal;
+            self.remove_cursor_moves();
+            let ended_with_newline = self.text.ends_with_newline();
+            let target = landing.on(
+                &self.text,
+                cursor_line.min(self.text.last_line_for_cursor(ended_with_newline)),
+            );
+            self.move_cursor(target);
+            return;
         }
-        if goes_elsewhere && new_lines == self.joined_lines(region.clone()) {
-            self.drop_redo();
+        if self.vim.replaying() {
+            self.move_lines_in_two(&lines, to, cursor_line, landing);
+            return;
         }
+        let (region, first, second) = if to <= lines.start {
+            (to..lines.end, lines, skipped)
+        } else {
+            (lines.start..to, skipped, lines)
+        };
+        let swapped = format!(
+            "{}\n{}",
+            self.joined_lines(first),
+            self.joined_lines(second)
+        );
         self.replace_lines(
             region,
-            std::slice::from_ref(&new_lines),
+            std::slice::from_ref(&swapped),
             SavedLines::Changed,
             cursor_line,
             landing,
         );
+    }
+
+    /// 再生の中の `:m`（[`Self::move_lines`]）: 移した先に足す置き換えと、元の行を消す置き換えの 2 つにする
+    fn move_lines_in_two(
+        &mut self,
+        lines: &Range<usize>,
+        to: usize,
+        cursor_line: usize,
+        landing: Landing,
+    ) {
+        self.vim.mode = Mode::Normal;
+        self.remove_cursor_moves();
+        let ended_with_newline = self.text.ends_with_newline();
+        let [(added_at, added), (removed, removed_text)] = self.move_edits(lines, to);
+        let once = self.text.patched(added_at.clone(), &added);
+        let twice = Patched::new(&once, removed.clone(), &removed_text);
+        let moved = VimText::new(&twice);
+        let target = landing.on(
+            &moved,
+            cursor_line.min(moved.last_line_for_cursor(ended_with_newline)),
+        );
+        self.replace(added_at, added);
+        self.replace(removed, removed_text);
+        self.move_cursor(target);
+    }
+
+    /// 行 `lines` を、上に `to` 行がある所へ移す 2 つの置き換え（当てる順）: 移した先に足すものと、足したあとの
+    /// テキストで元の行を消すもの
+    fn move_edits(&self, lines: &Range<usize>, to: usize) -> [(Range<usize>, String); 2] {
+        let moved = self.joined_lines(lines.clone());
+        let last = lines.end - 1;
+        let start = self.text.line_range_with_newline(lines.start).start;
+        let end = self.text.line_range_with_newline(last).end;
+        // 移す行が最後の行で改行がなければ、前の行の改行と一緒に消す（上へ移すときだけ。前の行がある）
+        let removed = if end == self.text.line_range(last).end {
+            start - 1..end
+        } else {
+            start..end
+        };
+        if to <= lines.start {
+            // 上の行の頭に足す。消す範囲は、足した分だけ後ろへずれる
+            let at = self.text.line_range(to).start;
+            let added = format!("{moved}\n");
+            let shift = added.len();
+            [
+                (at..at, added),
+                (removed.start + shift..removed.end + shift, String::new()),
+            ]
+        } else {
+            // 下の行の後ろに足す（その行が改行で終わらなければ、改行を入れてから）
+            let above = self.text.line_range_with_newline(to - 1);
+            let added = if above.end == self.text.line_range(to - 1).end {
+                format!("\n{moved}")
+            } else {
+                format!("{moved}\n")
+            };
+            [(above.end..above.end, added), (removed, String::new())]
+        }
+    }
+
+    /// 隣り合う行 `lines` と `skipped` を入れ替えても、テキストが変わらないか。前の行から比べ、違う行で止める（ふつうは
+    /// 最初の行で止まるので、飛び越える行を全部は読まない）
+    fn swap_keeps_text(&self, lines: &Range<usize>, skipped: &Range<usize>) -> bool {
+        let (first, second) = if skipped.start < lines.start {
+            (skipped.clone(), lines.clone())
+        } else {
+            (lines.clone(), skipped.clone())
+        };
+        (first.start..second.end)
+            .zip(second.chain(first))
+            .all(|(line, swapped)| {
+                line == swapped || self.text.line_text(line) == self.text.line_text(swapped)
+            })
     }
 
     /// `:t` `:co`。カーソルは写した最後の行の、保っていた列へ（Neovim と同じ）
