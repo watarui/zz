@@ -2,7 +2,8 @@
 //! 回数を付けたテキストオブジェクト（`3daw` `2ip`）。Neovim の `textobject.c`（`current_word` `current_block`
 //! `current_par` `current_tagblock`）の、Visual の道と回数のループを写したもの。選択が 1 文字なら、回数の
 //! ない単語・括弧・タグは、ふつうのテキストオブジェクト（`object.rs`）が選ぶ（括弧の中身が広くなければ
-//! 外側へ広げるのは、選択が 1 文字でも同じ）。引用符は写していない。
+//! 外側へ広げるのは、選択が 1 文字でも同じ）。引用符（`current_quote`）は、選択が 1 文字より広いときの道だけを
+//! 写す（選択が 1 文字なら、zz の組み方で選ぶ `object.rs` の `quote_object`）。
 //!
 //! 位置は Vim と同じく「行と列」で考える。行末（Vim の NUL）は改行の位置（最後の行ならテキストの終わり）に
 //! 当たり、Vim と同じく空白の 1 文字として数える。単語の動き（`fwd_word` など）は、モーションの `w` `e` と
@@ -395,6 +396,118 @@ impl<T: TextSource + ?Sized> VimText<'_, T> {
             }
             // タグの間に何もなければ、その位置の 1 文字
             return Some((start, if end < start { start } else { end }));
+        }
+    }
+
+    /// `i"` `a"` などを、選択が 1 文字より広い Visual で重ねる（Neovim の `current_quote` の Visual の道）。
+    /// 選択が 1 行の中になければ選べない。選ぶ範囲の両端（反対の端・動く側の端）を返す。
+    ///
+    /// - 動く側の端が引用符の上なら、次の文字列（前へ選んでいれば前の文字列）を選ぶ（`va"` のあとに `f"` で
+    ///   閉じ側へ動いてからの `i"`）
+    /// - そうでなければ、動く側の端から後ろ（前へ選んでいれば前）の最初の引用符を含む組を、行頭から前の順に
+    ///   組んで探す（`va"` で後ろの空白まで選んだあとの `a"` は、次の文字列まで広げる）
+    /// - 選択がちょうど引用符の中身なら（`vi"` のあと）、`i"` は引用符も含める
+    /// - 反対の端は、選択に引用符がなく、反対の端が引用符の上でも引用符のすぐ後ろ（前へ選んでいればすぐ前）でも
+    ///   ないときだけ、選ぶ範囲の端へ動かす
+    ///
+    /// 選択がちょうど引用符の中身かは、文字で数える（Neovim はバイトで数え、中身の最後が複数バイトの文字だと
+    /// 中身と見ない）
+    pub fn grow_quote(
+        &self,
+        anchor: usize,
+        head: usize,
+        quote: char,
+        scope: Scope,
+        count: usize,
+    ) -> Option<(usize, usize)> {
+        let line_number = self.line(head);
+        if self.line(anchor) != line_number {
+            return None;
+        }
+        let line = self.line_range(line_number);
+        let include = scope == Scope::Around;
+        let forward = anchor < head;
+        let (lower, upper) = if forward {
+            (anchor, head)
+        } else {
+            (head, anchor)
+        };
+        let is_quote = |at: usize| at < line.end && self.char_at(at) == Some(quote);
+        let inside =
+            lower > line.start && is_quote(self.previous(lower)) && is_quote(self.next(upper));
+        let mut at = lower;
+        let mut quote_selected = false;
+        while at <= upper && at < line.end {
+            if is_quote(at) {
+                quote_selected = true;
+                break;
+            }
+            at = self.next(at);
+        }
+        let quotes = self.quotes_on(&line, quote);
+        let (mut start, mut end) = if is_quote(head) {
+            // 引用符の上: 次の文字列（後ろに 1 つしかなければ、動く側の端からその引用符まで）
+            if forward {
+                let start = *quotes.iter().find(|&&at| at > head)?;
+                match quotes.iter().find(|&&at| at > start) {
+                    Some(&end) => (start, end),
+                    None => (head, start),
+                }
+            } else {
+                let end = *quotes.iter().rev().find(|&&at| at < head)?;
+                match quotes.iter().rev().find(|&&at| at < end) {
+                    Some(&start) => (start, end),
+                    None => (end, head),
+                }
+            }
+        } else {
+            let first = if forward {
+                *quotes.iter().find(|&&at| at >= head)?
+            } else {
+                *quotes.iter().rev().find(|&&at| at < head)?
+            };
+            let &[open, close] = quotes
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .find(|[_, close]| first <= *close)?;
+            if open > first {
+                return None;
+            }
+            (open, close)
+        };
+        // `a"` は後ろの空白を含める。なければ前の空白を含める
+        if include {
+            let blank = |at: usize| at < line.end && self.class(at) == CharClass::Blank;
+            if blank(self.next(end)) {
+                while blank(self.next(end)) {
+                    end = self.next(end);
+                }
+            } else {
+                while start > line.start && blank(self.previous(start)) {
+                    start = self.previous(start);
+                }
+            }
+        }
+        if !include && count < 2 && !inside {
+            start = self.next(start);
+        }
+        // 動く側の端（`a"`・回数付き・中身を選んでいたなら引用符か空白まで、そうでなければ閉じる引用符の手前）
+        let last = if include || count > 1 || inside {
+            end
+        } else {
+            self.previous(end)
+        };
+        if forward {
+            let moves = !quote_selected
+                && (inside
+                    || (!is_quote(anchor)
+                        && (anchor == line.start || !is_quote(self.previous(anchor)))));
+            Some((if moves { start } else { anchor }, last))
+        } else {
+            let moves =
+                inside || (!quote_selected && !is_quote(anchor) && !is_quote(self.next(anchor)));
+            Some((if moves { last } else { anchor }, start))
         }
     }
 

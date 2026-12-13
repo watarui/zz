@@ -1916,7 +1916,7 @@ fn known_difference(vim: &Harness, key: &str, typed: Typed) -> Option<Skip> {
         && matches!(vim.vim.mode, Mode::Visual(_))
         && vim.vim.pending.continuation.is_none()
         && matches!(key, "*" | "#");
-    let checks: [(Skip, bool); 20] = [
+    let checks: [(Skip, bool); 21] = [
         (
             Skip::BlockOverWideCharacters,
             block_over_wide_characters(vim),
@@ -1943,6 +1943,7 @@ fn known_difference(vim: &Harness, key: &str, typed: Typed) -> Option<Skip> {
         (Skip::RegisterPutInInsert, register_put_in_insert(vim, key)),
         (Skip::CountedInsertShift, counted_insert_shift(vim, key)),
         (Skip::QuoteBetweenStrings, quote_between_strings(vim, key)),
+        (Skip::WideQuoteInside, wide_quote_inside(vim, key)),
         (
             Skip::ReplaceKeysRetyped,
             typed.inserted.erasing_replace && reads_last_inserted(vim, key),
@@ -3059,7 +3060,7 @@ fn register_put_in_insert(vim: &Harness, key: &str) -> bool {
 
 /// 次に `key` を打つと、引用符のテキストオブジェクトを 2 つの文字列の間で当てる（[`Skip::QuoteBetweenStrings`]）:
 /// カーソルが引用符の上になく、その前に（行頭から数えて。`\` のあとの引用符は数えない）偶数個の引用符があり、
-/// 後ろにも引用符がある
+/// 後ろにも引用符がある。選択が 1 文字より広い Visual で重ねるときは除く（Neovim も行頭から組む）
 fn quote_between_strings(vim: &Harness, key: &str) -> bool {
     let mut chars = key.chars();
     let (Some(Continuation::TextObject(_)), Some(quote @ ('"' | '\'' | '`')), None) =
@@ -3067,11 +3068,11 @@ fn quote_between_strings(vim: &Harness, key: &str) -> bool {
     else {
         return false;
     };
-    let cursor = vim
-        .vim
-        .mode
-        .visual()
-        .map_or(vim.selection.start, |visual| visual.head);
+    let cursor = match vim.vim.mode.visual() {
+        Some(visual) if visual.anchor != visual.head => return false,
+        Some(visual) => visual.head,
+        None => vim.selection.start,
+    };
     let text = VimText::new(&vim.text);
     let line = text.line_range(text.line(cursor));
     let column = cursor - line.start;
@@ -3091,6 +3092,25 @@ fn quote_between_strings(vim: &Harness, key: &str) -> bool {
         }
     }
     before > 0 && before.is_multiple_of(2) && after > 0
+}
+
+/// 次に `key` を打つと、選択が 1 文字より広い Visual で、後ろの端の ASCII でない文字のすぐ後ろが引用符のときに、
+/// 引用符のテキストオブジェクトを重ねる（[`Skip::WideQuoteInside`]）
+fn wide_quote_inside(vim: &Harness, key: &str) -> bool {
+    let mut chars = key.chars();
+    let (Some(Continuation::TextObject(_)), Some(quote @ ('"' | '\'' | '`')), None, Some(visual)) = (
+        vim.vim.pending.continuation,
+        chars.next(),
+        chars.next(),
+        vim.vim.mode.visual(),
+    ) else {
+        return false;
+    };
+    let text = VimText::new(&vim.text);
+    let upper = visual.upper();
+    visual.anchor != visual.head
+        && text.char_at(upper).is_some_and(|ch| !ch.is_ascii())
+        && text.char_at(text.next(upper)) == Some(quote)
 }
 
 /// 次に `key` を打つと、Insert モードの `Ctrl-T` `Ctrl-D` を回数付きの入力か矩形の挿入の中で打つか、それを含む
@@ -3455,6 +3475,7 @@ fn every_skip_has_a_case() {
             Skip::RegisterPutInInsert => ("|a\nb", "<C-v>jy$a<C-r>0<Esc>"),
             Skip::CountedInsertShift => ("|ab", "3A<C-t>Z<Esc>"),
             Skip::QuoteBetweenStrings => ("\"a\" |b \"c\"", "di\""),
+            Skip::WideQuoteInside => ("\"|あい\"", "vi\"i\""),
             Skip::ReplaceKeysRetyped => ("a|bc", "R<BS>Z<Esc>\".p"),
             Skip::MappingAfterFailure => ("a|bc\nd", "t(gcc"),
             Skip::EmptyText => ("a|b", "ddS<C-r>1<Esc>"),
@@ -4629,6 +4650,85 @@ fn tag_objects_from_the_indent_are_compared() {
             ("<b>\n  |  \n<i>t</i></b>", "dat"),
             ("<b>\n |  </b>", "dit"),
             ("<b>\n |  \n</b>", "vat<Esc>"),
+        ],
+    );
+}
+
+/// オペレータのあとの `v` `Ctrl-V` で形を決めた引用符のテキストオブジェクトは、範囲の後ろの文字まで含める
+/// （Neovim の `i"` `a"` は、行の終わりで終わるのでなければ、その文字の手前までの排他的な範囲なので、`v` で包含に
+/// 替わる。回数のない `dvi"` は閉じる引用符まで消す）
+#[test]
+fn forced_quote_objects_are_compared() {
+    assert_compared(
+        "forced-quote",
+        &[
+            ("(|b c) 's'", "dvi'"),
+            ("x '|sa'", "dvi'"),
+            ("x '|sa' y", "dvi'"),
+            ("x '|sa'", "cvi'Z<Esc>"),
+            ("x '|sa'", "d<C-v>i'"),
+            ("x '|sa' y", "yvi'P"),
+            ("x |'' y", "dvi'"),
+            ("x '|sa' y", "dv2i'"),
+            ("x '|sa' y", "dva'"),
+            ("x '|sa'", "dv2i'"),
+            ("x '|sa'", "dva'"),
+            ("x '|sa'", "d<C-v>a'"),
+            ("x '|sa' y", "d<C-v>a'"),
+            ("x '|sa' y", "d<C-v>2i'"),
+            ("x '|sa'  y", "cva'Z<Esc>"),
+            ("x '|sa'  ", "dva'"),
+            ("x '|sa'  ", "d<C-v>a'"),
+            ("'|sa'", "dv2i'"),
+            ("x \"|sa\" y", "dvi\""),
+            ("|x `sa` y", "dvi`"),
+        ],
+    );
+}
+
+/// Visual モードで重ねた引用符のテキストオブジェクトは、選択を広げる（`vi"` のあとの `i"` は引用符も、
+/// `va"` のあとの `a"` は次の文字列も含める）
+#[test]
+fn quote_objects_grow_in_visual_mode_are_compared() {
+    assert_compared(
+        "visual-quote-grow",
+        &[
+            ("x \"|ab\" \"cd\" y", "vi\"i\"d"),
+            ("x \"|ab\" \"cd\" y", "vi\"i\"i\"d"),
+            ("x \"|ab\" \"cd\" y", "va\"a\"d"),
+            ("x \"|ab\" \"cd\" y", "va\"a\"a\"d"),
+            ("x \"|ab\" \"cd\" y", "vi\"a\"d"),
+            ("x \"|ab\" \"cd\" y", "va\"i\"d"),
+            ("x \"|ab\" \"cd\" y", "vi\"i\"a\"d"),
+            ("x \"|ab\" \"cd\" y", "vi\"oi\"d"),
+            ("x \"|ab\" \"cd\" y", "va\"oa\"d"),
+            ("x \"|ab\" \"cd\" y", "va\"oi\"d"),
+            ("x \"a|b\" \"cd\" y", "vhi\"d"),
+            ("x \"a|b\" \"cd\" y", "vha\"d"),
+            ("x \"|abc\" \"cd\" y", "vli\"d"),
+            ("x \"|abc\" \"cd\" y", "vla\"d"),
+            ("x \"|ab\" \"cd\" y", "vf\"i\"d"),
+            ("x \"|ab\" \"cd\" y", "vf\"a\"d"),
+            ("x \"ab\" \"c|d\" y", "vF\"i\"d"),
+            ("x \"ab\" \"c|d\" y", "vF\"a\"d"),
+            ("x \"ab\"| \"cd\" y", "vli\"d"),
+            ("x \"ab\"| \"cd\" y", "vla\"d"),
+            ("x \"ab\"| \"cd\" y", "vhi\"d"),
+            ("|x \"ab\" \"cd\" y", "vli\"d"),
+            ("|x \"ab\" \"cd\" y", "vla\"d"),
+            ("x \"ab\" \"cd\" |y", "vhi\"d"),
+            ("x \"|ab\" \"cd\" y", "vi\"2i\"d"),
+            ("x \"|ab\" \"cd\" y", "va\"2a\"d"),
+            ("x \"|ab\"\ny", "vji\"d"),
+            ("x \"|ab\" \"cd\" y", "Vli\"d"),
+            ("x \"|ab\" \"cd\" y", "<C-v>li\"d"),
+            ("x \"|ab\" \"cd\" y", "<C-v>i\"i\"d"),
+            ("x \"|a\\\"b\" \"cd\" y", "vi\"i\"d"),
+            ("x \"|\" \"cd\" y", "vli\"d"),
+            ("x '|ab' 'cd' y", "vi'i'd"),
+            ("x '|ab' 'cd' y", "va'a'd"),
+            ("x \"|ab\" \"cd\" y", "vi\"i\"<Esc>"),
+            ("x \"|ab\" \"cd\" y", "va\"a\"<Esc>"),
         ],
     );
 }

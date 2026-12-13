@@ -666,6 +666,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Counts columns by characters (a full-width character or a tab is 1 column) and never splits a character (the same keys delete only b and ス, leaving `acde` and `テト`)",
         "列を文字の数で数え（全角もタブ文字も 1 列）、文字を割らない（同じキーで b と ス だけを消し、`acde` と `テト` になる）",
     ),
+    (
+        "Counts it as the inside, as with any other character, so `vi\"i\"` takes the quotes too",
+        "ほかの文字と同じく中身と見るので、`vi\"i\"` は引用符も含める",
+    ),
     ("Curly braces", "波括弧"),
     (
         "Cursors are not placed while a macro is recorded or played",
@@ -1091,8 +1095,8 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Visual モードの `gt` `gT` は、ほかのタブページへ移るときに Visual モードを終える。タブページが変わらないとき（タブページが 1 つだけ・1 つ目で `1gt`・最後のタブページより大きい回数）は、Visual モードのまま",
     ),
     (
-        "In Visual mode, a quote object again grows the selection: `vi\"` then `i\"` takes the quotes too, and `va\"` then `a\"` adds the next string (on a of `\"ab\" \"cd\"`, `va\"a\"` selects both strings)",
-        "Visual で引用符のテキストオブジェクトをもう一度打つと、選択を広げる: `vi\"` に続く `i\"` は引用符も含め、`va\"` に続く `a\"` は次の文字列まで足す（`\"ab\" \"cd\"` の a の上で `va\"a\"` は 2 つの文字列を選ぶ）",
+        "In Visual mode, when the selection ends with a character of more than one byte (like い) right before a quote, a quote object does not count the selection as the inside of the quotes: on あ of `\"あい\"`, `vi\"i\"` keeps the selection",
+        "Visual モードで、選択の最後の文字が引用符のすぐ前の複数バイトの文字（い など）なら、引用符のテキストオブジェクトは選択を引用符の中身と見ない: `\"あい\"` の あ の上で `vi\"i\"` は選択をそのままにする",
     ),
     (
         "In a Markdown list, the next item is what you open a line for. It follows the same rules as Enter in Insert mode, so `o` and Enter give the same marker",
@@ -1538,6 +1542,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Neovim はオペレータごと捨てて何もしない。めったに打たないので、zz は Ctrl-R だけのときと同じくやり直す",
     ),
     (
+        "Neovim checks the bytes there. How many bytes a character takes should not change what gets selected",
+        "Neovim はそこをバイトで確かめる。文字が何バイトかで、選ぶ範囲が変わるべきではない",
+    ),
+    (
         "Neovim expands its `*` mapping while `f` reads its character. A quirk of its mappings",
         "Neovim は `f` が文字を読むときに `*` の割り当てを展開する。割り当ての癖",
     ),
@@ -1658,10 +1666,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     (
         "Not wrapping (click to wrap at the window width)",
         "折り返さない（押すとウインドウの幅で折り返す）",
-    ),
-    (
-        "Now `i\"` again keeps the selection, and `a\"` again moves to the next string. zz pairs quotes in its own way (see the `ci\"` row), so growing needs rules of its own",
-        "今は、もう一度の `i\"` は選択をそのままにし、もう一度の `a\"` は次の文字列へ移る。zz は引用符の組を独自に決める（`ci\"` の行）ので、広げ方にも独自の決まりが要る",
     ),
     (
         "Numbered registers keep the last deletes of lines, newest first; \"- keeps the last delete within a line",

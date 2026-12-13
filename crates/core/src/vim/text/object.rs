@@ -153,20 +153,7 @@ impl<T: TextSource + ?Sized> VimText<'_, T> {
     /// `i"` `a"` など。同じ行の中で、カーソルを囲む（なければカーソルより後ろの）引用符の組を探す。
     pub fn quote_object(&self, offset: usize, quote: char, scope: Scope) -> Option<Range<usize>> {
         let line = self.line_range(self.line(offset));
-        let mut quotes = Vec::new();
-        let mut position = line.start;
-        let mut escaped = false;
-        while position < line.end {
-            let ch = self.char_at(position);
-            if escaped {
-                escaped = false;
-            } else if ch == Some('\\') {
-                escaped = true;
-            } else if ch == Some(quote) {
-                quotes.push(position);
-            }
-            position = self.next(position);
-        }
+        let quotes = self.quotes_on(&line, quote);
         // 組は前から順に作る。カーソルを囲む組か、カーソルより後ろの最初の組（どちらも閉じ側がカーソル以降）
         let &[open, close] = quotes
             .as_chunks::<2>()
@@ -188,6 +175,25 @@ impl<T: TextSource + ?Sized> VimText<'_, T> {
             }
         }
         Some(lower..upper)
+    }
+
+    /// 行 `line` の中の引用符 `quote` の位置（前から順。`\\` のあとの引用符は数えない）
+    pub(super) fn quotes_on(&self, line: &Range<usize>, quote: char) -> Vec<usize> {
+        let mut quotes = Vec::new();
+        let mut position = line.start;
+        let mut escaped = false;
+        while position < line.end {
+            let ch = self.char_at(position);
+            if escaped {
+                escaped = false;
+            } else if ch == Some('\\') {
+                escaped = true;
+            } else if ch == Some(quote) {
+                quotes.push(position);
+            }
+            position = self.next(position);
+        }
+        quotes
     }
 
     /// `it` `at`: カーソルを囲むタグの組の、内側から数えて `count` 番目（1 なら一番内側。足りなければ `None`。

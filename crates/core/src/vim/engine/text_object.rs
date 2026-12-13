@@ -5,7 +5,8 @@
 //! 字下げだけなら閉じ括弧の行の頭までを排他的に渡す（中身が行全体なら、排他的なモーションの規則で行単位になる）。
 //! 回数を付けると（`3daw` `d2i(` `2ip`）、単語・文・段落はその数だけ続けて選び、括弧・タグはその数だけ外側の組を
 //! 選び、`i"` は引用符も含める（Neovim と同じ）。Visual モードで重ねると、文・単語・括弧・段落・タグは今の選択を
-//! 広げる（Neovim と同じ。[`VimText::grow_word`](crate::vim::text::VimText::grow_word) など）。引用符は広げない。
+//! 広げる（Neovim と同じ。[`VimText::grow_word`](crate::vim::text::VimText::grow_word) など）。引用符は、`i"` で
+//! 引用符も含め、`a"` で次の文字列まで広げる。
 //! 括弧・タグ・文は、選ぶ前の位置を `''` とジャンプリストに覚える（Neovim と同じ。[`Step::settle_jumps`]）。
 
 use std::ops::Range;
@@ -79,6 +80,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             match ch {
                 'w' | 'W' => return self.grow_word(visual, scope, ch == 'W', count),
                 't' => return self.grow_tag(visual, scope, count),
+                '"' | '\'' | '`' => return self.grow_quote(visual, scope, ch, count),
                 _ => {}
             }
         }
@@ -131,7 +133,20 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             if operator == Operator::Delete && range.is_empty() && ch != 'w' && ch != 'W' {
                 self.drop_redo();
             }
-            self.apply_to_object(operator, range.start, range.end);
+            // 引用符は、行の終わりで終わるのでなければ、範囲の後ろの文字の手前までの排他的な範囲（オペレータの
+            // あとの `v` で、その文字まで含める。回数のない `di"` なら閉じる引用符まで。Neovim と同じ）
+            let line_end = self.text.line_range(self.text.line(range.start)).end;
+            if matches!(ch, '"' | '\'' | '`') && range.end < line_end {
+                self.apply_operator(
+                    operator,
+                    range.start,
+                    range.end,
+                    MotionKind::Exclusive,
+                    false,
+                );
+            } else {
+                self.apply_to_object(operator, range.start, range.end);
+            }
         }
     }
 
@@ -435,6 +450,25 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             head,
             ..visual
         });
+    }
+
+    /// `i"` `a"` などを、選択が 1 文字より広い Visual で重ねる（[`VimText::grow_quote`](crate::vim::text::VimText::grow_quote)）:
+    /// `i"` は引用符も含め、`a"` は次の文字列まで広げる。行単位の選択は文字単位になる。選べなければ何もしない
+    /// （Neovim と同じ）
+    fn grow_quote(&mut self, visual: Visual, scope: Scope, quote: char, count: usize) {
+        self.clear_pending();
+        let grown = self
+            .text
+            .grow_quote(visual.anchor, visual.head, quote, scope, count);
+        let Some((anchor, head)) = grown else {
+            return;
+        };
+        let kind = if visual.kind == VisualKind::Line {
+            VisualKind::Char
+        } else {
+            visual.kind
+        };
+        self.set_visual(Visual { kind, anchor, head });
     }
 
     /// `it` `at` を、選択が 1 文字より広い Visual で重ねる: 選択を囲むタグの組（回数を付けたら、その数だけ外側）の

@@ -242,8 +242,13 @@ pub enum Skip {
     /// ほかの行に写す
     CountedInsertShift,
     /// 2 つの文字列の間（行頭から数えて偶数個の引用符のあとで、後ろにも引用符がある所）で引用符のテキストオブジェクト
-    /// を当てる。zz は次の文字列を、Neovim は前の文字列の閉じ側から次の引用符までを選ぶ
+    /// を当てる。zz は次の文字列を、Neovim は前の文字列の閉じ側から次の引用符までを選ぶ（選択が 1 文字より広い
+    /// Visual で重ねるときは、どちらも行頭から組むので同じ）
     QuoteBetweenStrings,
+    /// 選択が 1 文字より広い Visual で、選択の後ろの端が ASCII でない文字で、そのすぐ後ろが引用符のときに、引用符の
+    /// テキストオブジェクトを重ねる（`"あい"` の中身を選んで `i"`）。選択が引用符の中身かを、Neovim はバイトで
+    /// 確かめるので中身と見ず、zz は文字で確かめて中身と見る
+    WideQuoteInside,
     /// Backspace・`Ctrl-W`・`Ctrl-U`・Tab を打った置換モードの入力を、`".`（`".p`、Insert モードの `Ctrl-R .`）で
     /// 入力し直す。zz は上書きした文字列を入れ、Neovim は打ったキーを Insert モードで打ち直す（Backspace は前の
     /// 文字を消し、Tab は次のタブ位置まで埋める）
@@ -323,6 +328,7 @@ impl Skip {
         Self::RegisterPutInInsert,
         Self::CountedInsertShift,
         Self::QuoteBetweenStrings,
+        Self::WideQuoteInside,
         Self::ReplaceKeysRetyped,
         Self::MappingAfterFailure,
         Self::EmptyText,
@@ -906,6 +912,20 @@ pub const NOTES: &[Note] = &[
         skipped(Skip::QuoteBetweenStrings),
         crate::text!(
             "Changing what lies outside the strings is of no use. Taking the next string is more natural"
+        ),
+    )
+    .on(TEXT_OBJECT),
+    differs(
+        &["vi\"i\""],
+        crate::text!(
+            "In Visual mode, when the selection ends with a character of more than one byte (like い) right before a quote, a quote object does not count the selection as the inside of the quotes: on あ of `\"あい\"`, `vi\"i\"` keeps the selection"
+        ),
+        crate::text!(
+            "Counts it as the inside, as with any other character, so `vi\"i\"` takes the quotes too"
+        ),
+        skipped(Skip::WideQuoteInside),
+        crate::text!(
+            "Neovim checks the bytes there. How many bytes a character takes should not change what gets selected"
         ),
     )
     .on(TEXT_OBJECT),
@@ -1567,16 +1587,6 @@ pub const NOTES: &[Note] = &[
     )
     .on(&[Row::Ex("e!")]),
     // 入れるつもり
-    note(
-        &["vi\"i\"", "va\"a\""],
-        crate::text!(
-            "In Visual mode, a quote object again grows the selection: `vi\"` then `i\"` takes the quotes too, and `va\"` then `a\"` adds the next string (on a of `\"ab\" \"cd\"`, `va\"a\"` selects both strings)"
-        ),
-        Stance::Planned,
-        crate::text!(
-            "Now `i\"` again keeps the selection, and `a\"` again moves to the next string. zz pairs quotes in its own way (see the `ci\"` row), so growing needs rules of its own"
-        ),
-    ),
     note(
         &["dgs", "."],
         crate::text!(
