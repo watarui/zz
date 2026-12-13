@@ -135,11 +135,13 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
 
     /// `:m`。`to` は移した先の上にある行の数。カーソルは移した最後の行の、保っていた列へ（Neovim と同じ）。
     ///
-    /// 動かす行と飛び越える行を入れ替えた、1 つの置き換えにする。再生（`:g` やマクロ）の中では、移した先に足す
-    /// 置き換えと元の行を消す置き換えの 2 つにする。入れ替える形だと、飛び越える行（`:g/x/m0` では、印の行ごとに
-    /// 先頭までの全部の行）を写して比べるので、行数の 2 乗の時間になる。再生の外で 2 つにしないのは、やり直したあとの
-    /// カーソルが Neovim と変わるため（`"a\nb\nc\n|d"` に `:m0<CR>u<C-r>`）。再生の置き換えは 1 つにまとめて
-    /// 返すので（[`super::repeat::Replay::coalesce`]）、元に戻す段には残らない
+    /// 動かす行と飛び越える行を入れ替えた、1 つの置き換えにする。元に戻す段には、動かした行と飛び越えた行の数を
+    /// 渡し（[`SavedLines::MovedUp`] `MovedDown`）、やり直したカーソルを、Neovim が保存する 2 つの段（足す段と
+    /// 消す段）として決めさせる。再生（`:g` やマクロ）の中では、移した先に足す置き換えと元の行を消す置き換えの
+    /// 2 つにする。入れ替える形だと、飛び越える行（`:g/x/m0` では、印の行ごとに先頭までの全部の行）を写して比べるので、
+    /// 行数の 2 乗の時間になる。再生の外で 2 つにしないのは、やり直したあとのカーソルが Neovim と変わるため
+    /// （`"a\nb\nc\n|d"` に `:m0<CR>u<C-r>`。2 つの置き換えの段は、ほかの置き換えと同じきまりで見るので）。再生の
+    /// 置き換えは 1 つにまとめて返すので（[`super::repeat::Replay::coalesce`]）、元に戻す段には残らない
     pub(super) fn move_lines(&mut self, lines: Range<usize>, to: usize) {
         // `:m` `:t` `:retab` `:d` のあとは `U` で戻さない（Neovim と同じ）
         self.forget_line_undo();
@@ -169,10 +171,19 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             self.move_lines_in_two(&lines, to, cursor_line, landing);
             return;
         }
-        let (region, first, second) = if to <= lines.start {
-            (to..lines.end, lines, skipped)
+        let (moved, skipped_count) = (lines.len(), skipped.len());
+        let (region, first, second, saved) = if to <= lines.start {
+            let saved = SavedLines::MovedUp {
+                moved,
+                skipped: skipped_count,
+            };
+            (to..lines.end, lines, skipped, saved)
         } else {
-            (lines.start..to, skipped, lines)
+            let saved = SavedLines::MovedDown {
+                moved,
+                skipped: skipped_count,
+            };
+            (lines.start..to, skipped, lines, saved)
         };
         let swapped = format!(
             "{}\n{}",
@@ -182,7 +193,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         self.replace_lines(
             region,
             std::slice::from_ref(&swapped),
-            SavedLines::Changed,
+            saved,
             cursor_line,
             landing,
         );

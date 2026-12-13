@@ -59,6 +59,12 @@ pub enum SavedLines {
     /// 置き換える範囲にかかる行の全部（Neovim は、変わらない行も含めて範囲の全部を保存する: `>` `<` `g~` `gu`
     /// `gU` `g?`、Visual の `r` `p` `Ctrl-A`、`:>` `:<` `:sort`）。置き換えは頼んだ範囲のまま記録する
     Range,
+    /// `:m` で `moved` 行を、その上の `skipped` 行の上へ動かした（範囲は飛び越える行と動かす行の全部を、入れ替えた
+    /// 1 つの置き換え）。置き換えは頼んだ範囲のまま記録する。Neovim は、移した先に足す段と元の行を消す段の 2 つを
+    /// 保存するので、やり直したカーソルはその 2 つの段として決める（[`CursorTracker`]）
+    MovedUp { moved: usize, skipped: usize },
+    /// `:m` で `moved` 行を、その下の `skipped` 行の下へ動かした（[`Self::MovedUp`] と同じく、入れ替えた 1 つの置き換え）
+    MovedDown { moved: usize, skipped: usize },
 }
 
 /// パッチを作れない・当てられないわけ
@@ -105,9 +111,9 @@ impl TextPatch {
     }
 
     /// `text` の `range` を `new` に置き換えると頼んで当てた編集（zz が当てた置き換え）。段が保存する行が範囲の全部
-    /// （[`SavedLines::Range`]）なら、頼んだ範囲のまま持つ。変わった行だけ（[`SavedLines::Changed`]）なら、変えない所を
-    /// 削って持つが、頭は頼んだ所から動かしすぎない（元に戻したカーソルを置く行と所の元。[`Replay::cursor_tracker`]・
-    /// [`Replay::change_start`]）:
+    /// （[`SavedLines::Range`]）か、`:m` で入れ替えた行（[`SavedLines::MovedUp`] `MovedDown`）なら、頼んだ範囲の
+    /// まま持つ。変わった行だけ（[`SavedLines::Changed`]）なら、変えない所を削って持つが、頭は頼んだ所から動かし
+    /// すぎない（元に戻したカーソルを置く行と所の元。[`Replay::cursor_tracker`]・[`Replay::change_start`]）:
     ///
     /// - 前と後で頭から同じ行（改行まで同じ所）は削る（`:s` は範囲の行の全部を置き換えるが、変わった最初の行から）
     /// - そこが行頭なら、前と後で同じ字下げ（空白とタブ）も削る（`cc` は字下げの後から）
@@ -126,7 +132,7 @@ impl TextPatch {
         new: &str,
         saved: SavedLines,
     ) -> Result<Self, PatchError> {
-        if saved == SavedLines::Range {
+        if saved != SavedLines::Changed {
             return Ok(Self {
                 saved,
                 ..Self::new(text, range, new)?
@@ -414,6 +420,9 @@ pub enum EmptyLastLine {
 /// 決めた行より下から保存した行は見ない。決めた行が変える前のカーソルの 1 つ下なら 1 つ上にし、変える前のカーソルの行に
 /// なれば変える前のカーソルへ、ならなければその行の保ちたい列へ置く。
 ///
+/// `:m` を 1 つにした置き換え（[`SavedLines::MovedUp`] `MovedDown`）は、やり直すとき、Neovim が保存する 2 つの段
+/// （移した先に足す段と、元の行を消す段）として見る（[`Self::before_patch`] の中の `before_move`）。
+///
 /// 終わりの空の行を行に数えないなら（[`EmptyLastLine::Uncounted`]）、その行だけを変えるかたまり（終わりの改行を足した・
 /// 消しただけ）は見ない（Neovim の行は改行で終わり、終わりの改行は行でない）。どのかたまりでも決まらなければ、元に戻す前の
 /// カーソルのまま（[`CursorAfter::Unmoved`]）
@@ -440,11 +449,17 @@ impl CursorTracker {
         if patch.is_noop() {
             return;
         }
+        if self.direction == Direction::Redo
+            && let Some(steps) = MoveSteps::of(patch.saved, text.line_of(patch.offset))
+        {
+            self.before_move(steps);
+            return;
+        }
         let (first, lines) = changed_lines(patch, text);
         // 段が保存した行（Neovim の `u_save` の範囲。範囲の全部なら、変わらない頭と末尾の行も）
         let (top, size) = match patch.saved {
             SavedLines::Changed => (first, lines),
-            SavedLines::Range => (
+            SavedLines::Range | SavedLines::MovedUp { .. } | SavedLines::MovedDown { .. } => (
                 text.line_of(patch.offset),
                 patch.new.matches('\n').count() + 1,
             ),
@@ -462,6 +477,26 @@ impl CursorTracker {
         } else if lines > 0 || (self.remaining == 0 && self.limit.is_none()) {
             self.line = first;
             self.limit = Some(first);
+        }
+    }
+
+    /// `:m` を 1 つにした置き換えを、Neovim が保存する 2 つの段（足す段・消す段の順）としてやり直す。どちらかの段の
+    /// 保存した行かその上下 1 行の中に、変える前のカーソルの行があれば、そこに決める（Neovim は、足す段で変わった
+    /// 最初の行に決めたあとでも、消す段でこれを見る）。なければ、足す段で変わった最初の行（足した最初の行。消す段で
+    /// 上の行が消えても、ずらさない）
+    fn before_move(&mut self, steps: MoveSteps) {
+        let remembered = self.remembered.line;
+        // ほかのパッチで決めた行より下から保存した段は見ない（[`Self::before_patch`] と同じ）
+        let seen = |top: usize| self.limit.is_none_or(|limit| top < limit);
+        let near = |top: usize, size: usize| top <= remembered + 1 && remembered <= top + size;
+        if (seen(steps.added) && near(steps.added, steps.moved))
+            || (seen(steps.removed) && near(steps.removed, 0))
+        {
+            self.line = remembered;
+            self.limit = Some(remembered);
+        } else if seen(steps.added) {
+            self.line = steps.added;
+            self.limit = Some(steps.added);
         }
     }
 
@@ -502,6 +537,39 @@ impl CursorBefore {
             at -= 1;
         }
         at
+    }
+}
+
+/// `:m` を 1 つにした置き換え（[`SavedLines::MovedUp`] `MovedDown`）を、Neovim の `do_move` が保存する 2 つの段に
+/// したもの。段の行は、その段を当てる前のテキストで、保存した最初の行（Neovim の `ue_top` と同じ数）
+#[derive(Debug, Clone, Copy)]
+struct MoveSteps {
+    /// 移した先に足す段（先に当てる）。当てたあとは、動かした行の数だけ行がある
+    added: usize,
+    /// 元の行を消す段（足す段のあとのテキストで）。当てたあとは行がない
+    removed: usize,
+    /// 動かした行の数
+    moved: usize,
+}
+
+impl MoveSteps {
+    /// `saved` が `:m` なら、置き換えの範囲の最初の行が `first` のときの 2 つの段
+    fn of(saved: SavedLines, first: usize) -> Option<Self> {
+        match saved {
+            // 飛び越える行の上に足し、足したあとの元の行を消す
+            SavedLines::MovedUp { moved, skipped } => Some(Self {
+                added: first,
+                removed: first + skipped + moved,
+                moved,
+            }),
+            // 飛び越える行の下に足し、元の行を消す
+            SavedLines::MovedDown { moved, skipped } => Some(Self {
+                added: first + moved + skipped,
+                removed: first,
+                moved,
+            }),
+            SavedLines::Changed | SavedLines::Range => None,
+        }
     }
 }
 

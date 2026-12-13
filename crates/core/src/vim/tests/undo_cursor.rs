@@ -836,3 +836,45 @@ fn a_macro_failing_on_a_line_before_any_change_forgets_where_visual_began() {
         ("|abc\n\nefg", "qqlxqulVjj@qu", "ab|c\n\nefg"),
     ]);
 }
+
+/// `:m` をやり直したあとのカーソルの行（1 から数える）。Neovim は `:m` を、移した先に足す段と元の行を消す段の 2 つで
+/// 保存し、やり直すときはその順に `u_undoredo` のきまりを当てる。zz は 1 つの置き換えのまま、その 2 つの段として
+/// 置く所を決める。`(コマンド, 7 行のテキストの 1〜7 行目から打ったときの行)`。期待値は Neovim 0.13.0 で確かめた
+const MOVE_REDO_LINES: &[(&str, [usize; 7])] = &[
+    ("2m6", [1, 2, 7, 7, 7, 6, 7]),
+    ("6m1", [1, 2, 3, 2, 2, 6, 7]),
+    ("2,3m6", [1, 2, 7, 7, 7, 6, 7]),
+    ("5,6m1", [1, 2, 3, 4, 2, 6, 7]),
+    ("m0", [1, 2, 3, 4, 5, 6, 7]),
+    ("m$", [1, 2, 3, 4, 5, 6, 7]),
+    ("1m$", [1, 7, 7, 7, 7, 6, 7]),
+    ("7m0", [1, 2, 1, 1, 1, 1, 7]),
+    ("3m4", [5, 2, 3, 4, 5, 6, 5]),
+    ("4m2", [3, 2, 3, 4, 5, 3, 3]),
+];
+
+#[test]
+fn redoing_a_move_lands_where_neovim_does() {
+    const LINES: &str = "a\nb\nc\nd\ne\nf\ng";
+    let mut failures = Vec::new();
+    for &(command, expected) in MOVE_REDO_LINES {
+        for (from, want) in (1..=7).zip(expected) {
+            let mut marked = LINES.to_string();
+            marked.insert(2 * (from - 1), '|');
+            let mut vim = Harness::new(&marked);
+            vim.keys(&format!(":{command}<CR>"));
+            let moved = vim.text.clone();
+            vim.keys("u<C-r>");
+            let line = vim.text.as_str()[..vim.selection.start]
+                .matches('\n')
+                .count()
+                + 1;
+            if vim.text != moved || line != want {
+                failures.push(format!(
+                    ":{command}（{from} 行目から）: 期待 {want}、実際 {line}"
+                ));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}

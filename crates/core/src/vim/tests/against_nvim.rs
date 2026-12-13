@@ -4654,6 +4654,42 @@ fn global_commands_read_on_each_marked_line_are_compared() {
     );
 }
 
+/// `:m` を戻してやり直したあとのカーソル（Neovim が保存する、足す段と消す段の 2 つとして置く。動かす行・飛び越える
+/// 行・その外から打ったもの）
+#[test]
+fn redo_after_moving_lines_is_compared() {
+    let lines = "a\nb\nc\nd\ne\nf\ng";
+    let at = |line: usize| {
+        let mut marked = lines.to_string();
+        marked.insert(2 * line, '|');
+        marked
+    };
+    let cases: Vec<(String, &str)> = vec![
+        (at(3), ":6m1<CR>u<C-r>"),
+        (at(4), ":6m1<CR>u<C-r>"),
+        (at(5), ":6m1<CR>u<C-r>"),
+        (at(6), ":6m1<CR>u<C-r>"),
+        (at(3), ":2m6<CR>u<C-r>"),
+        (at(0), ":3m4<CR>u<C-r>"),
+        (at(5), ":3m4<CR>u<C-r>"),
+        (at(1), ":1m$<CR>u<C-r>"),
+        (at(5), ":1m$<CR>u<C-r>"),
+        (at(2), ":7m0<CR>u<C-r>"),
+        (at(4), ":5,6m1<CR>u<C-r>"),
+        (at(2), ":2,3m6<CR>u<C-r>"),
+        (at(3), ":m0<CR>u<C-r>"),
+        (at(3), ":m$<CR>u<C-r>"),
+        (at(3), ":6m1<CR>u"),
+        ("  ab\n  c|d\nef\ngh".to_string(), ":4m0<CR>u<C-r>"),
+        ("ab\n|ab\nab\ncd".to_string(), ":4m0<CR>u<C-r>"),
+    ];
+    let cases: Vec<(&str, &str)> = cases
+        .iter()
+        .map(|(marked, keys)| (marked.as_str(), *keys))
+        .collect();
+    assert_compared("move-redo", &cases);
+}
+
 /// 最初の行だけの記号（`-` `•`）で終わるコメントの行への `J`（記号を飛ばして、その前の記号でコメントの中と見る）
 #[test]
 fn joins_after_a_first_line_only_leader_are_compared() {
