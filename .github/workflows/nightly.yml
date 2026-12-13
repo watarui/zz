@@ -14,6 +14,11 @@ on:
     # （取り消しが続くようなら、runner の混み具合が違う時刻に替える）
     - cron: "0 20 * * *"
   workflow_dispatch:
+    inputs:
+      mac_scenes:
+        description: "macOS のシナリオ（macos-scenes）も実行する（試しの間だけ。毎晩はまだ実行しない）"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -35,6 +40,28 @@ jobs:
       # 場面を流す仕組み（`scene-player` の feature）は、ふつうのビルドには入らないので別に見る
       - run: cargo clippy --locked -p zz --features scene-player --all-targets -- -D warnings
       - run: cargo test --locked
+
+  # macOS のシナリオ（要素のツリーの構造と並びの確かめ。場所と大きさは比べない）。試しの間は、手で
+  # `gh workflow run Nightly -f mac_scenes=true` としたときだけ実行する。GitHub の macOS の機械で、画面のない
+  # ウインドウを Metal で描けるかを、まだ確かめていないため。描けて、macOS の違い（scenes/trees/mac/）が手元の Mac と
+  # 同じになると分かったら、`if` を外して毎晩実行する。clippy・テストの macos の job と分けるのは、シナリオの落ちと
+  # clippy・テストの落ちを見分けるため
+  macos-scenes:
+    if: github.event_name == 'workflow_dispatch' && inputs.mac_scenes
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: Swatinem/rust-cache@v2
+      # GitHub の macOS の機械は 3 コア
+      - run: cargo xtask shot --jobs 3
+      # 落ちたシナリオの画像とログを見られるように残す（落ちたとき・時間切れや取り消しのときも）
+      - uses: actions/upload-artifact@v7
+        if: failure() || cancelled()
+        with:
+          name: shots-macos
+          path: target/shots/
+          retention-days: 7
 
   # テストがどの行を通っているかを測る（`cargo-llvm-cov`。道具は flake の devShell に入れてあり、手元と同じもの。
   # `rust-toolchain.toml` は触らない = macOS の rustup に余分な部品を取らせない）。
