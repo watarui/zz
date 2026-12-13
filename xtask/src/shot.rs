@@ -7,7 +7,7 @@
 //! cargo xtask shot --dir <フォルダ> …   # scenes/ でなく、そのフォルダの場面を流す（書きかけの場面を試す）
 //! cargo xtask shot --replay record-replay  # 場面の中で記録した入力の場面を 2 本目として流し、ファイルを比べる
 //! cargo xtask shot --jobs 8          # 8 本ずつ同時に流す（既定は 1 本ずつ。lavapipe で同時に流すと描き遅れが増える）
-//! cargo xtask shot --accept …        # 要素のツリーを比べずに、通ったシナリオの今のツリーを基準として書く（Linux の devShell だけ）
+//! cargo xtask shot --accept …        # 要素のツリーを比べずに、通ったシナリオの今のツリーを書く（Linux は基準、macOS は macOS の違い）
 //! ```
 //!
 //! 流れ（1 場面 = zz の 1 回の起動）: zz を `scene-player` の feature 付きで作る → 一時フォルダにファイルと設定を書く →
@@ -19,8 +19,9 @@
 //! （`VK_DRIVER_FILES=<lvp_icd の json>`。環境変数はそのまま zz に渡る）。
 //!
 //! 出力は `target/shots/<場面>/`: `NN-<名前>.png`（倍率 2）、`zz.log`、`result.txt`、`zz.stderr.txt`、要素のツリー
-//! `elements.tree`。ログの確かめが 1 つでも落ちた・ログに ERROR の行があった・途中で止まった・要素のツリーが基準と
-//! 違った場面があれば、終了コードは 0 以外。画面のスレッドが止まった回数（`perf.stall`）は場面を落とさず、終わりに
+//! `elements.tree`。ログの確かめが 1 つでも落ちた・ログに ERROR の行があった・途中で止まった・並びの確かめ（窓からの
+//! はみ出しと、役割のある要素どうしの重なり。zz の `scene_player` が画像ごとに行う）に合わなかった・要素のツリーが
+//! 基準と違った場面があれば、終了コードは 0 以外。落ちた場面は、`result.txt` の落ちた手順の行を端末にも出す。画面のスレッドが止まった回数（`perf.stall`）は場面を落とさず、終わりに
 //! 全部の場面の分を足して出す。
 //!
 //! 要素のツリー（[`zz_scene::element_tree`]）は、シナリオのフォルダの `trees/<シナリオ>.tree` と比べる（どの OS も
