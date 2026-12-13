@@ -6,7 +6,8 @@
 //!
 //! 最初の行だけの記号（`f` の `-` `•`）は、`J` ではコメントの記号として扱わない。Neovim は 0.13 で
 //! そう変わった（0.12 は `- a` と `- b` をつなぐと 2 行目の `-` を消していた）。期待値は 0.13.0 で確かめ、
-//! 0.12.7 と並べて違いを押さえた。
+//! 0.12.7 と並べて違いを押さえた。前の行がコメントの中で終わるかを後ろから探すときも、この記号を飛ばして
+//! その前の記号を探す（`// a -` はコメントの中で終わる。Neovim の `get_last_leader_offset` の `skip_first`）。
 
 /// 3 部分のコメント（`/*` `*` `*/`）のどこか。ほかは 1 行のコメント
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -14,7 +15,8 @@ pub(super) enum Kind {
     Line,
     /// 最初の行だけの記号（`f`。`-` `•`）。`gq` で折り返した行には付けず、同じ幅の空白にする。
     /// `J` では、この記号はコメントの記号として扱わない（次の行に付いていれば別の項目の始まりなので、
-    /// つなぐときに消さない。[`ends_in_comment`] と [`leader_to_remove`]）
+    /// つなぐときに消さない。前の行の最後にあれば飛ばして、その前の記号を見る。[`ends_in_comment`] と
+    /// [`leader_to_remove`]）
     FirstOnly,
     Start,
     Middle,
@@ -147,8 +149,9 @@ pub(super) fn leader_to_remove(line: &str, with_space: bool) -> usize {
     }
 }
 
-/// 行がコメントの中で終わる（行の中の最後のコメントの記号が、3 部分のコメントの終わり `*/` でも、
-/// 最初の行だけの記号 `-` `•` でもない）。Neovim の `get_last_leader_offset`。
+/// 行がコメントの中で終わる（行の中の最後のコメントの記号が、3 部分のコメントの終わり `*/` でない）。
+/// 最初の行だけの記号 `-` `•` は記号として見ず、飛ばしてその前を探す（`// a -` はコメントの中で終わり、
+/// `a -` は終わらない）。Neovim の `get_last_leader_offset` に `skip_first` を渡したもの。
 /// この行に `J` でつなぐ次の行だけ、記号を消す
 pub(super) fn ends_in_comment(line: &str) -> bool {
     let bytes = line.as_bytes();
@@ -159,7 +162,8 @@ pub(super) fn ends_in_comment(line: &str) -> bool {
     while at > lower {
         at -= 1;
         let Some(part) = PARTS.iter().find(|part| {
-            matches_at(bytes, at, part)
+            part.kind != Kind::FirstOnly
+                && matches_at(bytes, at, part)
                 // 途中（`*`）は行頭の空白のあとだけ（`a * b` の `*` はコメントではない）
                 && (part.kind != Kind::Middle || bytes[..at].iter().copied().all(is_white))
         }) else {
@@ -183,7 +187,7 @@ pub(super) fn ends_in_comment(line: &str) -> bool {
             }
         }
     }
-    last.is_some_and(|part| !matches!(part.kind, Kind::End | Kind::FirstOnly))
+    last.is_some_and(|part| part.kind != Kind::End)
 }
 
 #[cfg(test)]
@@ -230,6 +234,18 @@ mod tests {
             !ends_in_comment("a -"),
             "最初の行だけの記号は、`J` のコメントの記号として扱わない（Neovim 0.13）"
         );
+    }
+
+    /// 最初の行だけの記号（`-` `•`）は飛ばして、その前の記号を見る（Neovim の `get_last_leader_offset` の
+    /// `skip_first`）。期待値は Neovim 0.13.0（`nvim --clean`、filetype なし）の `J` で確かめた
+    #[test]
+    fn a_first_line_only_leader_at_the_end_is_skipped() {
+        for line in ["// a -", "// a - b", "//-", "// a •", "- a // b -", "# a -"] {
+            assert!(ends_in_comment(line), "{line:?}");
+        }
+        for line in ["a -", "-", "/* a */ -"] {
+            assert!(!ends_in_comment(line), "{line:?}");
+        }
     }
 
     /// 見つけた記号の頭がほかの記号の終わりと重なるなら、重なる分だけ前も探し、前の記号を最後の記号とする。

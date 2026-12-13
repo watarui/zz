@@ -4630,6 +4630,24 @@ fn inner_blocks_back_to_the_open_bracket_are_compared() {
     );
 }
 
+/// 最初の行だけの記号（`-` `•`）で終わるコメントの行への `J`（記号を飛ばして、その前の記号でコメントの中と見る）
+#[test]
+fn joins_after_a_first_line_only_leader_are_compared() {
+    assert_compared(
+        "join-first-only",
+        &[
+            ("    // テスト。| -\n    //", "J"),
+            ("|// a -\n// b", "J"),
+            ("|// a - b\n// c", "J"),
+            ("|//-\n// b", "J"),
+            ("|// a •\n// b", "J"),
+            ("|- a // b -\n// c", "J"),
+            ("|a -\n// b", "J"),
+            ("|/* a */ -\n// b", "J"),
+        ],
+    );
+}
+
 /// まだ直していない、Neovim との違い（`(何が違うか, テキスト, キー)`）
 ///
 /// 広く流して見つかった食い違いを、**直すまでここに置く**。[`the_differences_we_have_not_fixed_are_still_there`]
