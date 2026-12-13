@@ -19,7 +19,7 @@ use zz_core::vim::ModeKind;
 use super::super::DocumentView;
 use super::super::FocusPlace;
 use super::super::field_edit::{INPUT_ID, NAME_ID, ROOM_ID};
-use super::super::records::{BAR_ID, READOUT_ID};
+use super::super::guide_bar::{GUIDE_BAR_ID, GUIDE_LEFT_ID};
 use super::{message, mode, open, text, text_cursor, without_vim};
 use crate::actions::{EditRecordField, OpenFind, ToggleReadOnly};
 use crate::test_support::{act, capture_log, keys, press, primary, summary};
@@ -165,17 +165,21 @@ fn leader_e_edits_the_field_keeping_the_columns(cx: &mut TestAppContext) {
     assert_eq!(text(&view, cx), TEXT);
 }
 
-/// 開いている間は、本文の下のレコードのバーが入力欄になる（左に項目、まん中に入力欄、右に残りの桁）。バーの高さと
+/// 開いている間は、本文の下の案内バーが入力欄になる（左に項目、まん中に入力欄、右に残りの桁）。バーの高さと
 /// 場所は変わらない。閉じると案内のバーに戻る
 #[gpui_kit::test]
 fn the_records_bar_becomes_the_input(cx: &mut TestAppContext) {
     let (view, cx) = open_records(cx, |_| {});
     keys(cx, AMOUNT);
-    let closed = bounds(cx, BAR_ID).expect("the records bar");
-    assert!(bounds(cx, READOUT_ID).is_some());
+    let closed = bounds(cx, GUIDE_BAR_ID).expect("the guide bar");
+    assert!(bounds(cx, GUIDE_LEFT_ID).is_some());
     keys(cx, "<space>e");
-    assert_eq!(bounds(cx, BAR_ID), Some(closed), "バーは同じ場所と高さ");
-    assert_eq!(bounds(cx, READOUT_ID), None, "案内は入力欄に差し替わる");
+    assert_eq!(
+        bounds(cx, GUIDE_BAR_ID),
+        Some(closed),
+        "バーは同じ場所と高さ"
+    );
+    assert_eq!(bounds(cx, GUIDE_LEFT_ID), None, "案内は入力欄に差し替わる");
     let input = bounds(cx, INPUT_ID).expect("the input");
     assert!(closed.contains(&input.center()), "{closed:?} {input:?}");
     for id in [NAME_ID, ROOM_ID] {
@@ -192,8 +196,8 @@ fn the_records_bar_becomes_the_input(cx: &mut TestAppContext) {
     keys(cx, "<esc>");
     assert!(!is_open(&view, cx));
     assert_eq!(bounds(cx, INPUT_ID), None);
-    assert_eq!(bounds(cx, BAR_ID), Some(closed));
-    assert!(bounds(cx, READOUT_ID).is_some());
+    assert_eq!(bounds(cx, GUIDE_BAR_ID), Some(closed));
+    assert!(bounds(cx, GUIDE_LEFT_ID).is_some());
 }
 
 /// 項目に入らない値（長すぎる・`Shift_JIS` で書けない字）は打てるが、Enter を押しても本文は変わらず、開いたまま。

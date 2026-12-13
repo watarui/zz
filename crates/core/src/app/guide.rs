@@ -10,6 +10,8 @@
 //!
 //! 列の名前・キー・値は本文の文字なので、ログには書かない（書くのは種類と数だけ）。
 
+use std::time::Duration;
+
 use crate::app::records::RecordReadout;
 use crate::config::WindowConfig;
 use crate::json_outline::{JsonOutline, JsonStep};
@@ -19,6 +21,10 @@ use crate::syntax::Language;
 
 /// 本文が 1 MiB を超える JSON で、経路の代わりに薄い色で出す文（Shell が今の言語にする）
 pub const TOO_LARGE: &str = crate::text!("Path not shown for a text over 1 MiB");
+
+/// 打ち終えてから、CSV / TSV と JSON の索引を作り直すまで待つ時間。待つ間は前の案内のまま出す（打つたびに案内が
+/// 消えて点滅しないように。固定長の長さの確かめ（[`crate::app::records::CHECK_DELAY`]）と同じ長さ）
+pub const INDEX_DELAY: Duration = Duration::from_millis(300);
 
 /// JSON の経路で出す段の数の上限。超えたら頭を `…` にして、終わりのこの数の段だけを出す（深い所では、終わりの
 /// ほうがカーソルの所を表すため）

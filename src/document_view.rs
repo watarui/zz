@@ -51,6 +51,7 @@ mod field_edit;
 mod find_bar;
 mod focus;
 mod git_menu;
+mod guide_bar;
 mod invisibles;
 mod key_guide;
 mod key_input;
@@ -255,9 +256,11 @@ pub struct DocumentView {
     change_marks: ChangeMarksView,
     /// ルーラー（スクロールバーの溝）
     ruler: ruler::RulerView,
-    /// 固定長のレコードの言語のタブで、本文の下に出すレコードのバー
+    /// 固定長のレコードの言語のタブの、ステータスバーの項目・長さの印
     records: records::RecordsView,
-    /// 固定長のレコードの項目の入力欄（開いている間は、レコードのバーの中身になる）
+    /// 本文の下に出す案内バー（固定長のレコード・CSV / TSV・JSON で、カーソルの所が何か）
+    guide_bar: guide_bar::GuideBarView,
+    /// 固定長のレコードの項目の入力欄（開いている間は、案内バーの中身になる）
     field_edit: field_edit::FieldEditView,
     /// Vim の検索の強調表示（'hlsearch'）
     match_marks: MatchMarks,
@@ -476,6 +479,7 @@ impl DocumentView {
             ),
             ruler,
             records: records::RecordsView::new(state.clone(), cx),
+            guide_bar: guide_bar::GuideBarView::new(state.clone()),
             field_edit: field_edit::FieldEditView::new(window, cx),
             match_marks: MatchMarks::new(&state, cx),
             notices: Notices::default(),
@@ -715,6 +719,7 @@ impl DocumentView {
         self.change_marks
             .send(ChangeMarksEvent::TextChanged { len }, &self.document, cx);
         self.records.text_changed(cx);
+        self.guide_bar.text_changed(cx);
         if self.field_edit.is_open() {
             self.send_field_edit(FieldEditEvent::TextChanged, window, cx);
         }
@@ -1100,14 +1105,7 @@ impl Render for DocumentView {
         let status_bar = (self.status_bar_owner == StatusBarOwner::Own)
             .then(|| self.render_status_bar(window, cx));
         let (top_margin, body, overlays) = self.render_body(window, cx);
-        let records_bar = self.render_field_edit_bar(cx).or_else(|| {
-            self.records.render_bar(
-                self.shown_cursor(cx),
-                self.document.field_masking(),
-                &self.document.code_widths(),
-                cx,
-            )
-        });
+        let guide_bar = self.render_guide_bar(cx);
         // 本文の場所: 上の余白・本文・本文に重ねて描くもの・キーガイドの帯。GPUI はあとの子を上に描くので、帯は
         // いちばんあとに置き、本文の場所の上の端か下の端に重ねる（本文の行は動かさない）
         let body_area = v_flex()
@@ -1137,7 +1135,7 @@ impl Render for DocumentView {
             .children(filter_bar)
             .children(sort_bar)
             .child(body_area)
-            .children(records_bar)
+            .children(guide_bar)
             .children(status_bar)
             .children(ex_bar)
     }
@@ -1390,13 +1388,17 @@ impl DocumentView {
         self.field_edit.is_open() && self.field_edit.has_focus(window, cx)
     }
 
-    /// 項目の入力欄を開いていれば、レコードのバーの中身を入力欄に差し替えたバー
-    fn render_field_edit_bar(&self, cx: &Context<Self>) -> Option<AnyElement> {
-        let layout = self.document.language().records();
-        let content = self
-            .field_edit
-            .render_bar(layout, &self.document.code_widths(), cx)?;
-        self.records
-            .render_bar_with(content, self.document.field_masking(), cx)
+    /// 案内バー（出さないタブなら `None`）。出す種類を決め直してから、描いているカーソルの所を描く。項目の入力欄を
+    /// 開いていれば、中身を入力欄にする
+    fn render_guide_bar(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        self.guide_bar
+            .place(&self.document, &self.body, self.config.window, cx);
+        let cursor = self.shown_cursor(cx);
+        let editing = self.field_edit.render_bar(
+            self.document.language().records(),
+            &self.document.code_widths(),
+            cx,
+        );
+        self.guide_bar.render(&self.document, cursor, editing, cx)
     }
 }

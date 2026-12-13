@@ -1,5 +1,5 @@
 //! 固定長のレコードの言語のタブ: 項目の色を、エディタコンポーネントのハイライトの差し込み口につなぐ。本文の下に
-//! レコードのバー（カーソルの項目の案内）を、ステータスバーにレコードの長さの項目（裏で確かめた、形の合わない行の
+//! 案内バー（カーソルの項目の案内）を、ステータスバーにレコードの長さの項目（裏で確かめた、形の合わない行の
 //! 数）を、行番号の左の帯に長さの違う行の印を出す。
 //!
 //! 項目の分け方と色の種類は `zz-core`（`syntax::record_fields`）、色を背景に塗ることと色の決め方は
@@ -38,10 +38,11 @@ use zz_core::text::TextSource as _;
 use zz_core::vim::{KEY_GUIDE_DELAY, LEADER_GUIDE_DELAY, Toggle, VimOption};
 
 use super::super::cursor::shape;
+use super::super::guide_bar::{GUIDE_BAR_ID, GUIDE_LEFT_ID, GUIDE_RIGHT_ID};
 use super::super::layout_memo::text_left;
 use super::super::records::{
-    BAR_ID, BandLine, LENGTH_ID, MASKING_OFF_ID, MaskCell, MaskLayer, MaskedText, READOUT_ID,
-    STATUS_ID, mask_layer, masking_layout,
+    BandLine, MASKING_OFF_ID, MaskCell, MaskLayer, MaskedText, STATUS_ID, mask_layer,
+    masking_layout,
 };
 use super::super::status_bar::MODE_BADGE_ID;
 use super::super::{Body, DocumentView, DocumentViewEvent};
@@ -153,10 +154,14 @@ fields = [
 ]
 "#;
 
-/// 描いてから、バーの左の文を読む
+/// 描いてから、案内バーの左の文を読む
 fn drawn_left(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> String {
     render(cx);
-    view.read_with(cx, |view, _| view.records.drawn_left())
+    view.read_with(cx, |view, _| {
+        view.guide_bar
+            .drawn()
+            .map_or_else(String::new, |(_, text)| text.left.clone())
+    })
 }
 
 /// 描いてから、バーの右に見せている間の印があるかを読む
@@ -1129,17 +1134,14 @@ fn brackets_and_quotes_are_not_closed(cx: &mut TestAppContext) {
     assert_eq!(text(&view, cx), format!("{TEXT}([{{\"'\n"));
 }
 
-// MARK: レコードのバー
+// MARK: 案内バーの固定長の種類
 
-/// 描いているカーソルの位置の案内（バーを出していなければ `None`）
+/// 描いてから、描いているカーソルの位置の案内（案内バーの固定長の種類を出していなければ `None`）
 fn readout(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> Option<RecordReadout> {
+    render(cx);
     view.read_with(cx, |view, cx| {
-        view.records.readout(
-            view.shown_cursor(cx),
-            view.document.field_masking(),
-            &view.document.code_widths(),
-            cx,
-        )
+        view.guide_bar
+            .readout(&view.document, view.shown_cursor(cx), cx)
     })
 }
 
@@ -1165,7 +1167,7 @@ fn detail(name: &str, at: usize, len: usize, value: ReadoutValue) -> ReadoutPlac
 /// 描いてから、バーの場所を読む（出していなければ `None`）
 fn bar(cx: &mut VisualTestContext) -> Option<Bounds<Pixels>> {
     render(cx);
-    cx.update(|window, _| window.try_find(BAR_ID).map(|bar| bar.bounds()))
+    cx.update(|window, _| window.try_find(GUIDE_BAR_ID).map(|bar| bar.bounds()))
 }
 
 /// ログのうち、`event`（`records.watching` など）の行
@@ -1237,7 +1239,10 @@ fn the_bar_reads_the_field_under_the_cursor(cx: &mut TestAppContext) {
     render(cx);
     let second_line = TEXT.find('\n').unwrap() + 1;
     assert_eq!(
-        view.read_with(cx, |view, _| view.records.drawn_cursor()),
+        view.read_with(cx, |view, _| view
+            .guide_bar
+            .drawn()
+            .map(|(cursor, _)| *cursor)),
         Some(second_line + 11)
     );
 }
@@ -1352,8 +1357,8 @@ fn a_narrow_window_truncates_only_the_readout(cx: &mut TestAppContext) {
         cx.update(|window, _| {
             (
                 window.viewport_size().width,
-                window.find(READOUT_ID).bounds(),
-                window.find(LENGTH_ID).bounds(),
+                window.find(GUIDE_LEFT_ID).bounds(),
+                window.find(GUIDE_RIGHT_ID).bounds(),
             )
         })
     };

@@ -24,6 +24,7 @@ mod find_bar;
 mod find_bar_tab;
 mod find_ruler;
 mod git_menu;
+mod guide_bar;
 mod insert_mode;
 mod invisibles;
 mod key_guide;

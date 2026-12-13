@@ -1,8 +1,8 @@
-//! 固定長のレコードの言語のタブで出すもの: 本文の下（ステータスバーの上）のレコードのバー（カーソルの位置の項目の
-//! 案内と、カーソルの桁と行の長さ）と、ステータスバーのレコードの長さの項目（形の合わない行の数と、定義と違う
-//! 文字コード・改行コード）。
+//! 固定長のレコードの言語のタブで出すもの: ステータスバーのレコードの長さの項目（形の合わない行の数と、定義と違う
+//! 文字コード・改行コード）・長さの違う行の印・伏せ字と、案内バー（[`super::guide_bar`]）の固定長の種類に出す文
+//! （[`ReadoutText`]。カーソルの位置の項目の案内と、カーソルの桁と行の長さ）。
 //!
-//! 案内を作るのは Core（[`zz_core::app::records::readout`]）で、ここは今の言語の文にして描くだけ。読むのは描くたびに
+//! 案内を作るのは Core（[`zz_core::app::records::readout`]）で、ここは今の言語の文にするだけ。読むのは描くたびに
 //! カーソルの行 1 行だけ（その行の桁の対応表を作る。覚えない）で、テキスト全体は読まない。
 //!
 //! 形の合わない行は、テキスト全体を裏で確かめて数える（[`zz_core::app::records::check`]）。見張り始めたとき・定義が
@@ -16,8 +16,7 @@
 //! 押す受け口がない: 押した行に変更箇所の印があれば、長さの印に隠れていても変更箇所の印として受け（差分を開く・
 //! 印のメニュー）、なければ帯の印のない行と同じく、エディタコンポーネントが受ける（その行にカーソルを置く）。
 //!
-//! 出すのは、言語にレコードの形（`records()`）があり、本文がテキストのタブだけ（[`RecordsView::place`]）。
-//! レコードでない行（最後の改行のあとの空の行）でも、本文の高さが動かないよう、バーは出したまま左右を空にする。
+//! 見張るのは、言語にレコードの形（`records()`）があり、本文がテキストのタブだけ（[`RecordsView::place`]）。
 //!
 //! 項目の名前・値・意味は定義ファイルの中身か本文なので、ログには出さない（見張っているかと、数だけを書く）。
 
@@ -27,7 +26,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui_kit::base::input::{GutterDecoration, GutterDecorationCollection, Rope, RopeExt as _};
-use gpui_kit::component::{ActiveTheme as _, h_flex, input::EditorState, tooltip::Tooltip};
+use gpui_kit::component::{ActiveTheme as _, input::EditorState, tooltip::Tooltip};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, Bounds, ContentMask, Context, Entity, Hsla, InteractiveElement as _,
@@ -36,10 +35,9 @@ use gpui_kit::{
 };
 use zz_core::app::document::{Document, LineEndingStatus};
 use zz_core::app::records::{
-    CHECK_DELAY, FieldMasking, LengthCheck, ReadoutPlace, ReadoutValue, RecordReadout, check_with,
-    line_bytes, readout_with,
+    CHECK_DELAY, LengthCheck, ReadoutPlace, ReadoutValue, RecordReadout, check_with, line_bytes,
 };
-use zz_core::encoding::{CodeWidths, TextEncoding};
+use zz_core::encoding::TextEncoding;
 use zz_core::i18n::{Message, UiLanguage};
 use zz_core::layout::status_fit::TextFit;
 use zz_core::records::{ColumnSpan, ColumnUnit, FieldReading, RecordLayout};
@@ -317,18 +315,12 @@ pub(super) fn mask_layer(
     layer
 }
 
-/// レコードのバー（テストと場面が探す名前）
-pub(super) const BAR_ID: &str = "records-bar";
-/// バーの左（項目の案内）
-pub(super) const READOUT_ID: &str = "field-readout";
-/// バーの右（桁と行の長さ）
-pub(super) const LENGTH_ID: &str = "line-length";
-/// ステータスバーのレコードの長さの項目
+/// ステータスバーのレコードの長さの項目（テストと場面が探す名前）
 pub(super) const STATUS_ID: &str = "records";
-/// バーの右の、伏せる項目を見せている間の印
+/// 案内バーの右の、伏せる項目を見せている間の印
 pub(super) const MASKING_OFF_ID: &str = "masking-off";
 
-/// レコードのバーとステータスバーの項目の状態
+/// ステータスバーの項目・長さの印の状態
 pub(super) struct RecordsView {
     /// エディタコンポーネント（テキストを読み、長さの印の帯を置く）
     editor: Entity<EditorState>,
@@ -343,12 +335,6 @@ pub(super) struct RecordsView {
     /// 長さのマークを新しい色で出し直した回数（テストで見る。上流のマークの collection からは色を読めないため）
     #[cfg(test)]
     recolored: usize,
-    /// 最後にバーを描いたときのカーソル（描いているカーソルを渡されたかを、テストで見る）
-    #[cfg(test)]
-    drawn_cursor: std::cell::Cell<Option<usize>>,
-    /// 最後に描いたバーの左の文（伏せた値が出ていないかを、テストで見る）
-    #[cfg(test)]
-    drawn_left: std::cell::RefCell<String>,
 }
 
 /// レコードの形のある言語を見ているか
@@ -378,10 +364,6 @@ impl RecordsView {
             raised: 0,
             #[cfg(test)]
             recolored: 0,
-            #[cfg(test)]
-            drawn_cursor: std::cell::Cell::new(None),
-            #[cfg(test)]
-            drawn_left: std::cell::RefCell::default(),
         }
     }
 
@@ -597,99 +579,6 @@ impl RecordsView {
         self.recolored
     }
 
-    /// `cursor` の項目の案内（見張っていなければ `None`）。読むのはカーソルの行だけ。`masking` はタブの項目の伏せ字
-    /// （伏せていれば、伏せる項目の値を出さない）。`codes` はファイルの符号の表（表にある外字・補助漢字は、
-    /// そのファイルの符号のバイト数で数えるので、桁が数えられる）
-    pub(super) fn readout(
-        &self,
-        cursor: usize,
-        masking: FieldMasking,
-        codes: &CodeWidths,
-        cx: &App,
-    ) -> Option<RecordReadout> {
-        let Watching::On { language, .. } = &self.state else {
-            return None;
-        };
-        let layout = language.records()?;
-        Some(readout_with(
-            layout,
-            &RopeText(self.editor.read(cx).text()),
-            cursor,
-            masking,
-            codes,
-        ))
-    }
-
-    /// レコードのバー（見張っていなければ `None`）。`cursor` は描いているカーソル、`masking` はタブの項目の伏せ字
-    pub(super) fn render_bar(
-        &self,
-        cursor: usize,
-        masking: FieldMasking,
-        codes: &CodeWidths,
-        cx: &App,
-    ) -> Option<AnyElement> {
-        let readout = self.readout(cursor, masking, codes, cx)?;
-        let unmasked = self.shows_masked_fields(masking);
-        #[cfg(test)]
-        self.drawn_cursor.set(Some(cursor));
-        let text = BarText::of(&readout, crate::i18n::language());
-        #[cfg(test)]
-        self.drawn_left.replace(text.left.clone());
-        let theme = cx.theme();
-        let color = |warns: bool| -> Hsla {
-            if warns {
-                theme.warning
-            } else {
-                theme.muted_foreground
-            }
-        };
-        // 幅が足りなければ、左を折り返さずに切り詰める（右は縮めない）
-        let bar = h_flex()
-            .id(BAR_ID)
-            .h(px(24.))
-            .flex_none()
-            .px_3()
-            .gap_4()
-            .justify_between()
-            .text_xs()
-            .border_t_1()
-            .border_color(theme.border)
-            .bg(theme.status_bar)
-            .text_color(theme.muted_foreground)
-            .child(
-                div()
-                    .id(READOUT_ID)
-                    .min_w_0()
-                    .truncate()
-                    .text_color(color(text.left_warns))
-                    .child(text.left)
-                    .test_support(),
-            )
-            .child(
-                h_flex()
-                    .flex_none()
-                    .gap_4()
-                    .when(unmasked, |this| {
-                        this.child(
-                            div()
-                                .id(MASKING_OFF_ID)
-                                .text_color(theme.warning)
-                                .child(crate::i18n::t("Masked fields shown"))
-                                .test_support(),
-                        )
-                    })
-                    .child(
-                        div()
-                            .id(LENGTH_ID)
-                            .text_color(color(text.right_warns))
-                            .child(text.right)
-                            .test_support(),
-                    ),
-            )
-            .test_support();
-        Some(bar.into_any_element())
-    }
-
     /// `offset` が伏せている所か（カーソルの字を描くかを決める）。読むのは `offset` の 1 行だけ（長い行は中身を
     /// 読まずに伏せる）
     pub(super) fn is_masked_at(&self, offset: usize, document: &Document, cx: &App) -> bool {
@@ -802,18 +691,6 @@ impl RecordsView {
         )
     }
 
-    /// 最後にバーを描いたときのカーソル
-    #[cfg(test)]
-    pub(super) fn drawn_cursor(&self) -> Option<usize> {
-        self.drawn_cursor.get()
-    }
-
-    /// 最後に描いたバーの左の文
-    #[cfg(test)]
-    pub(super) fn drawn_left(&self) -> String {
-        self.drawn_left.borrow().clone()
-    }
-
     /// ステータスバーの項目の文と、注意の色にするか（見張っていなければ `None`）
     pub(super) fn status(&self, document: &Document) -> Option<(String, bool)> {
         let Watching::On {
@@ -853,52 +730,6 @@ impl RecordsView {
             .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
             .test_support();
         Some(item.into_any_element())
-    }
-
-    /// レコードのバーの中身を `content` に差し替えて描く（項目の入力欄を開いている間。見張っていなければ `None`）。
-    /// 入れ物（名前・高さ・縁・地の色）は [`Self::render_bar`] と同じにする（差し替えても本文の高さが動かない）
-    pub(super) fn render_bar_with(
-        &self,
-        content: impl IntoElement,
-        masking: FieldMasking,
-        cx: &App,
-    ) -> Option<AnyElement> {
-        let Watching::On { .. } = &self.state else {
-            return None;
-        };
-        let unmasked = self.shows_masked_fields(masking);
-        let theme = cx.theme();
-        let bar = h_flex()
-            .id(BAR_ID)
-            .h(px(24.))
-            .flex_none()
-            .px_3()
-            .gap_4()
-            .text_xs()
-            .border_t_1()
-            .border_color(theme.border)
-            .bg(theme.status_bar)
-            .text_color(theme.muted_foreground)
-            .child(content)
-            .when(unmasked, |this| {
-                this.child(
-                    div()
-                        .id(MASKING_OFF_ID)
-                        .flex_none()
-                        .text_color(theme.warning)
-                        .child(crate::i18n::t("Masked fields shown"))
-                        .test_support(),
-                )
-            })
-            .test_support();
-        Some(bar.into_any_element())
-    }
-
-    /// 伏せる項目のある定義で、見せているか（バーの右に印を出す）
-    fn shows_masked_fields(&self, masking: FieldMasking) -> bool {
-        masking == FieldMasking::Unmasked
-            && matches!(&self.state, Watching::On { language, .. }
-                if language.records().is_some_and(RecordLayout::has_masked_field))
     }
 }
 
@@ -965,20 +796,20 @@ fn length_tooltip(unit: ColumnUnit, language: UiLanguage) -> String {
     }
 }
 
-/// バーに出す文（左: 項目の案内、右: 桁と行の長さ）と、どちらを注意の色にするか
+/// 案内バーの固定長の種類に出す文（左: 項目の案内、右: 桁と行の長さ）と、どちらを注意の色にするか
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-struct BarText {
-    left: String,
-    right: String,
-    left_warns: bool,
-    right_warns: bool,
+pub(super) struct ReadoutText {
+    pub(super) left: String,
+    pub(super) right: String,
+    pub(super) left_warns: bool,
+    pub(super) right_warns: bool,
 }
 
-impl BarText {
+impl ReadoutText {
     /// 案内を `language` の文にする。右は桁を数えられた行だけに出し（種類の分からない行にも出す）、行の長さが
     /// `width` と違えば注意の色にする。左は、知らない値・`format` に合わない値・種類の分からない行・桁を数えられない
     /// 行・長すぎる行を注意の色にする
-    fn of(readout: &RecordReadout, language: UiLanguage) -> Self {
+    pub(super) fn of(readout: &RecordReadout, language: UiLanguage) -> Self {
         let render = |message: Message| message.render(language);
         match readout {
             RecordReadout::Outside => Self::default(),
@@ -1164,10 +995,10 @@ mod tests {
     }
 
     /// 英語と日本語のバーの文
-    fn shown(readout: &RecordReadout) -> [BarText; 2] {
+    fn shown(readout: &RecordReadout) -> [ReadoutText; 2] {
         [
-            BarText::of(readout, UiLanguage::En),
-            BarText::of(readout, UiLanguage::Ja),
+            ReadoutText::of(readout, UiLanguage::En),
+            ReadoutText::of(readout, UiLanguage::Ja),
         ]
     }
 
@@ -1392,7 +1223,7 @@ mod tests {
         }
         assert_eq!(
             shown(&RecordReadout::Outside),
-            [BarText::default(), BarText::default()]
+            [ReadoutText::default(), ReadoutText::default()]
         );
     }
 
