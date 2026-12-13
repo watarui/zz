@@ -70,6 +70,7 @@ mod zz_command;
 
 use std::ffi::OsString;
 use std::io::Write as _;
+use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
 
@@ -79,7 +80,7 @@ use smol::channel::Receiver;
 
 use zz_core::app::setup::{self, SetupOrigin};
 use zz_core::app::state_file::{SetupMark, StateFile};
-use zz_core::cli::handoff::{Handoff, Plan};
+use zz_core::cli::handoff::{Handoff, Launcher, OPENED_FILES_WAIT, Plan};
 use zz_core::cli::{self, Invocation, Launch, Request, Run};
 use zz_core::config::{ConfigEnum, SettingChoices};
 use zz_core::i18n::UiLanguage;
@@ -151,6 +152,10 @@ fn print_keys(language: Option<UiLanguage>) {
 ///
 /// 今のフォルダが消えていて、引数の相対パスを解けなければ、わけを端末に書いて終了コード 1 で終わる（渡さず、
 /// ウインドウも出さない）。絶対パスだけなら、今までどおり渡すか、自分がウインドウを出す
+///
+/// macOS の Finder などが引数なしで起こしたときは、開くファイルが起動のあとで届く（[`Handoff::awaits_opened_files`]）。
+/// すぐには渡さず、受け口の持ち主になれるかを先に見る。なれればウインドウを出して届いたものを開き、ほかの zz が
+/// 持ち主なら、届くのを待ってから渡す（[`hand_over_opened_files`]）
 fn start(
     Run {
         requests,
@@ -177,7 +182,12 @@ fn start(
         run(requests, Listening::Skipped, arrivals);
         return ExitCode::SUCCESS;
     };
-    if let Ok(given) = handoff::deliver(&dir, &handoff) {
+    let launcher = Launcher::of(
+        cfg!(target_os = "macos"),
+        std::os::unix::process::parent_id() == 1,
+    );
+    let awaits_opened_files = handoff.awaits_opened_files(launcher);
+    if !awaits_opened_files && let Ok(given) = handoff::deliver(&dir, &handoff) {
         return handoff::finish(given);
     }
     // 起こせなければ、離さずに自分がウインドウを出す
@@ -188,6 +198,10 @@ fn start(
         // 受けるウインドウがもうなければ、受けずに捨てる（`ok` を返さないので、渡し役は返事がないとして 1 で終わる）
         let _ = sender.try_send(arrival);
     });
+    // ほかの zz が持ち主: 開くファイルが起動のあとで届くなら、届くのを待ってから渡す
+    if matches!(listening, Listening::Held) && awaits_opened_files {
+        return hand_over_opened_files(dir, handoff);
+    }
     // 同時に起動したほかの zz が持ち主になった: その zz が受け口を開くのを待って渡す
     if matches!(listening, Listening::Held)
         && let Ok(given) = handoff::deliver_within(&dir, &handoff, handoff::RACE_LIMIT)
@@ -195,6 +209,41 @@ fn start(
         return handoff::finish(given);
     }
     run(requests, listening, arrivals);
+    ExitCode::SUCCESS
+}
+
+/// macOS の Finder などが引数なしで起こした zz が、ほかの zz に渡す側になったとき: ウインドウを出さずに起動を終え、
+/// 開くファイルが Apple Event で届くのを [`OPENED_FILES_WAIT`] だけ待ち、届いたファイルを足して渡して終わる（何も
+/// 届かなければ空の頼みを渡し、動いている zz を前に出す）。ほかの zz が受け口を開く途中なら、[`handoff::RACE_LIMIT`]
+/// まで待つ。渡し役なので、ログは書かない（届いたかは、受けた zz のログの `handoff.received` の `files` で分かる）。
+/// 渡せなかったわけは端末に出す（Finder から起こしたときは誰も読まない）
+fn hand_over_opened_files(dir: PathBuf, handoff: Handoff) -> ExitCode {
+    let (sender, receiver) = smol::channel::unbounded::<Vec<String>>();
+    let app = gpui_kit::application();
+    app.on_open_urls(move |urls| {
+        let _ = sender.try_send(urls);
+    });
+    app.run(move |cx: &mut App| {
+        cx.spawn(async move |cx| {
+            cx.background_executor().timer(OPENED_FILES_WAIT).await;
+            let opened: Vec<PathBuf> = std::iter::from_fn(|| receiver.try_recv().ok())
+                .flatten()
+                .filter_map(|url| open_urls::file_path(&url))
+                .collect();
+            let handoff = handoff.with_opened_files(opened);
+            let given = cx
+                .background_spawn(async move {
+                    handoff::deliver_within(&dir, &handoff, handoff::RACE_LIMIT)
+                })
+                .await;
+            // 終了コードは返せない（GPUI を終えるとプロセスが終わる）。起こした Finder や `open` は読まない
+            let _ = handoff::finish(
+                given.unwrap_or(handoff::Given::Failed(handoff::Failure::NoAnswer)),
+            );
+            cx.update(|cx| cx.quit());
+        })
+        .detach();
+    });
     ExitCode::SUCCESS
 }
 

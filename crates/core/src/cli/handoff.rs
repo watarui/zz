@@ -19,10 +19,16 @@
 //!   `line:N` は `+N`、`asis` は名前のまま
 //!
 //! [`decode`] は total function（どんなバイト列にも、頼みか断るわけを返す）。
+//!
+//! macOS の Finder（`LaunchServices`）が起こした zz は、開くファイルを引数でなく、起動のあとで Apple Event で受ける。
+//! 引数にファイルがないので、そのまま渡すと空の頼みを渡して終わり、届くファイルを落とす。そういう起動は、届くのを
+//! [`OPENED_FILES_WAIT`] だけ待ってから、届いたファイルを足して渡す（[`Handoff::awaits_opened_files`]・
+//! [`Handoff::with_opened_files`]）。
 
 use std::ffi::OsString;
 use std::os::unix::ffi::{OsStrExt as _, OsStringExt as _};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use super::{Place, Request, Wait};
 use crate::user_text::UserPath;
@@ -32,6 +38,34 @@ pub const VERSION: u32 = 1;
 
 /// 頼みの行の頭の語
 const MAGIC: &[u8] = b"zz-handoff";
+
+/// 引数にファイルがない、`LaunchServices` が起こした起動で、開くファイルが Apple Event で届くのを待つ長さ。macOS は
+/// 起動を終える前（GPUI が起動の続きを呼ぶ前）に届けるので、起動を終えてから少し待てば足りる。待つのは、ほかの zz が
+/// 受け口の持ち主で、渡す側になったときだけ（自分がウインドウを出すなら、届いたものをそのまま開く）
+pub const OPENED_FILES_WAIT: Duration = Duration::from_millis(300);
+
+/// zz を起こしたもの（開くファイルが引数で渡るか、起動のあとで届くか）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Launcher {
+    /// 端末・スクリプト・テスト・Linux のデスクトップ。開くファイルは引数で渡る
+    Arguments,
+    /// macOS の Finder・`open` コマンドなど（`LaunchServices`）。開くファイルは、起動のあとで Apple Event で届く
+    LaunchServices,
+}
+
+impl Launcher {
+    /// macOS（`macos`）で、親のプロセスが launchd（`parent_is_launchd`。プロセス番号 1）なら `LaunchServices` が
+    /// 起こしたとみなす（Finder や `open` コマンドで起こしたアプリの親は launchd）。端末やテストから起こした `zz` の
+    /// 親はシェルやテストのプロセスなので、引数なしでも待たずに渡す
+    #[must_use]
+    pub const fn of(macos: bool, parent_is_launchd: bool) -> Self {
+        if macos && parent_is_launchd {
+            Self::LaunchServices
+        } else {
+            Self::Arguments
+        }
+    }
+}
 
 /// 動いている zz に渡す頼み: 開くファイル（並べた順に開く）と、タブを閉じるまで待つか
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -119,6 +153,24 @@ impl Handoff {
             Some(files) => Plan::Hand(Self { wait, files }),
             None => Plan::NoFolder,
         }
+    }
+
+    /// 渡す前に、開くファイルが起動のあとで届くのを待つか: 引数にファイルがなく、`LaunchServices` が起こしたとき
+    /// （[`OPENED_FILES_WAIT`]）
+    #[must_use]
+    pub fn awaits_opened_files(&self, launcher: Launcher) -> bool {
+        self.files.is_empty() && launcher == Launcher::LaunchServices
+    }
+
+    /// 起動のあとで届いた開くファイル（Finder などから渡された、実際にあるファイルのパス）を足す。名前はそのまま使う
+    /// （[`Place::AsIs`]。自分がウインドウを出すときに、起動のときに届いたファイルを開くのと同じ）
+    #[must_use]
+    pub fn with_opened_files(mut self, paths: impl IntoIterator<Item = PathBuf>) -> Self {
+        self.files.extend(paths.into_iter().map(|path| HandedFile {
+            path: path.into(),
+            place: Place::AsIs,
+        }));
+        self
     }
 
     /// 受ける側で開くもの（引数と同じ道で開く）
@@ -303,6 +355,55 @@ mod tests {
             path: PathBuf::from(path).into(),
             place,
         }
+    }
+
+    /// 引数にファイルがなく、`LaunchServices` が起こした起動だけ、開くファイルが届くのを待つ
+    #[test]
+    fn only_a_launch_without_files_by_launch_services_awaits_opened_files() {
+        let empty = Handoff {
+            wait: Wait::No,
+            files: Vec::new(),
+        };
+        assert!(empty.awaits_opened_files(Launcher::LaunchServices));
+        assert!(!empty.awaits_opened_files(Launcher::Arguments));
+        let with_file = Handoff {
+            wait: Wait::No,
+            files: vec![file(b"/w/a.txt", Place::FromName)],
+        };
+        assert!(!with_file.awaits_opened_files(Launcher::LaunchServices));
+    }
+
+    /// macOS で親が launchd なら `LaunchServices`。端末やテストからの起動と Linux は引数で渡る
+    #[test]
+    fn launch_services_is_macos_started_by_launchd() {
+        assert_eq!(Launcher::of(true, true), Launcher::LaunchServices);
+        assert_eq!(Launcher::of(true, false), Launcher::Arguments);
+        assert_eq!(Launcher::of(false, true), Launcher::Arguments);
+        assert_eq!(Launcher::of(false, false), Launcher::Arguments);
+    }
+
+    /// 届いたファイルは、名前のまま（`:3` を位置として読まない）頼みの後ろに足す
+    #[test]
+    fn opened_files_are_added_as_they_are() {
+        let handoff = Handoff {
+            wait: Wait::No,
+            files: Vec::new(),
+        }
+        .with_opened_files([PathBuf::from("/w/e.txt"), PathBuf::from("/w/f.rs:3")]);
+        assert_eq!(
+            handoff,
+            Handoff {
+                wait: Wait::No,
+                files: vec![
+                    file(b"/w/e.txt", Place::AsIs),
+                    file(b"/w/f.rs:3", Place::AsIs)
+                ],
+            }
+        );
+        assert_eq!(
+            encode(&handoff),
+            b"zz-handoff 1 nowait asis /w/e.txt asis /w/f.rs:3\n"
+        );
     }
 
     #[test]
