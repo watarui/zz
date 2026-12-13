@@ -32,20 +32,11 @@ pub fn load() -> StateFile {
     path().map_or_else(StateFile::default, |path| load_at(&path))
 }
 
-/// 状態ファイルを書く（なければフォルダごと作る。置き換え書き）。
+/// 状態ファイル `path`（決まらなければ `None`）に書く（なければフォルダごと作る。置き換え書き）。
 ///
 /// # Errors
 ///
 /// 状態フォルダが決まらない（HOME がない）・フォルダを作れない・書けない。返すのは知らせる文
-pub fn save(state: &StateFile) -> Result<(), Message> {
-    save_to(path().as_deref(), state)
-}
-
-/// 状態ファイル `path`（決まらなければ `None`）に書く（[`save`]）。
-///
-/// # Errors
-///
-/// [`save`] と同じ
 pub fn save_to(path: Option<&Path>, state: &StateFile) -> Result<(), Message> {
     let path =
         path.ok_or_else(|| Message::new("Cannot locate the state file (HOME is not set)"))?;
@@ -58,7 +49,7 @@ pub fn path() -> Option<PathBuf> {
 }
 
 /// `path` の状態ファイルを読む（ない・読めない・壊れているときは空）
-fn load_at(path: &Path) -> StateFile {
+pub(super) fn load_at(path: &Path) -> StateFile {
     let text = match std::fs::read_to_string(path) {
         Ok(text) => text,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return StateFile::default(),

@@ -301,7 +301,7 @@ mod tests {
         use crate::host::Host as _;
         let host = crate::host::memory::MemoryHost::default().with_config_path("/zz/config.toml");
         assert_eq!(
-            host.ensure_config().expect("作れる"),
+            smol::block_on(host.make_config()).expect("作れる"),
             PathBuf::from("/zz/config.toml")
         );
         assert_eq!(
@@ -309,11 +309,10 @@ mod tests {
             Some(zz_core::config::TEMPLATE)
         );
         host.write_config("keymap = \"plain\"\n");
-        host.ensure_config().expect("ある");
+        smol::block_on(host.make_config()).expect("ある");
         assert_eq!(host.config_text().as_deref(), Some("keymap = \"plain\"\n"));
         // 置き場所が決まらなければ、作らない
-        crate::host::memory::MemoryHost::default()
-            .ensure_config()
+        smol::block_on(crate::host::memory::MemoryHost::default().make_config())
             .expect_err("置き場所がない");
     }
 

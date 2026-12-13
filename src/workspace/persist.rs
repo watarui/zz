@@ -1,9 +1,10 @@
 //! セッション（タブの並びと無題のタブ）の書き出しと復元。
 //!
-//! 変わってから少し待って `session.json` と本文のファイルに書き出す（`crate::host::session`。本文は変わったタブ
-//! だけ書く）。待つのは、前回の書き出しにかかった時間の 10 倍（最低 0.5 秒。[`persist_delay`]）。大きい本文を
-//! 打ち続けても、書き出しに使う時間が 1 割を超えない。終了するとき・ウインドウを閉じるときにも書き出すので、終了の確認はしない。重なった書き出しは
-//! [`SessionPersister`] が順に通す。
+//! 変わってから少し待って `session.json` と本文のファイルに書き出す（I/O ワーカーで。本文は変わったタブだけ
+//! 書く）。待つのは、前回の書き出しにかかった時間の 10 倍（最低 0.5 秒。[`persist_delay`]）。大きい本文を
+//! 打ち続けても、書き出しに使う時間が 1 割を超えない。終了するとき・ウインドウを閉じるときにも書き出すので、終了の確認はしない。
+//! 書き出しは I/O ワーカーのデータフォルダのレーンに頼んだ順に並び、まだ書き始めていない書き出しは、あとで頼んだ
+//! 中身に替わる（古い中身で新しい中身を上書きしない）。結果は [`SessionPersister`] が受け取る。
 //!
 //! 裏で保存を書いているタブは、書き終えるまで、前に書き出した中身のまま書き出す（[`WritingTabs::AsLastWritten`]。
 //! 保存と同じ量の本文をもう 1 度書かない。ほかのタブは書き出す）。終了するとき・ウインドウを閉じるときは、保存して
@@ -16,7 +17,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use gpui_kit::{App, Context};
 use zz_core::app::document::{Document, FileWork, KnownDisk, Location, Snapshot};
@@ -31,7 +32,7 @@ use zz_core::message;
 
 use super::{Open, Workspace};
 use crate::document_view::Shown;
-use crate::host::{FileRead, Host, LoadError, WriteOutcome};
+use crate::host::{Answer, FileRead, LoadError, SessionWritten, WriteOutcome};
 use crate::host::{Session, SessionTab, SessionText};
 use crate::tab_content::TabContent;
 
@@ -70,51 +71,42 @@ impl Workspace {
         let delay = persist_delay(self.session_persister.last_took());
         self.persisting = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(delay).await;
-            let Ok(Some((session, ticket, host, writer))) = this.update(cx, |this, cx| {
+            let Ok(writing) = this.update(cx, |this, cx| {
                 // 次の変更で、また予約できるようにする。この処理の `Task` は捨てると取り消されて、
-                // 下の書き出しまでたどり着かない。捨てずに手放す（detach）ので、最後まで走る
+                // 下の書き出しの結果までたどり着かない。捨てずに手放す（detach）ので、最後まで走る
                 if let Some(running) = this.persisting.take() {
                     running.detach();
                 }
                 this.remember_open_files(cx);
-                let ticket = this.session_persister.ticket();
-                let (host, writer) = (this.host.clone(), this.session_persister.clone());
-                Some((
-                    this.session(WritingTabs::AsLastWritten, cx),
-                    ticket,
-                    host,
-                    writer,
-                ))
+                let session = this.session(WritingTabs::AsLastWritten, cx);
+                this.host.write_session(session)
             }) else {
                 return;
             };
-            let failure = cx
-                .background_executor()
-                .spawn(async move {
-                    writer.write(ticket, host.as_ref(), &session, WrittenOn::Background)
-                })
-                .await;
-            if let Some(message) = failure {
-                let _ = this.update(cx, |this, cx| {
+            let written = writing.await;
+            let _ = this.update(cx, |this, cx| {
+                if let Some(message) = this.session_persister.written(written) {
                     this.post_notice(Shown::error(&message), cx);
-                });
-            }
+                }
+            });
         }));
     }
 
-    /// すぐに書き出す（ウインドウが消えるとき・終了するとき・その前に裏の保存を待つとき。最後のタブを閉じたときは、
-    /// ウインドウが消えるとき）。裏で保存を書いているタブは、保存していない変更として本文ごと書き出す
-    /// （[`WritingTabs::WithText`]）。書けなくても知らせる先がない（ウインドウを閉じている）ので、ログに残すだけ
+    /// すぐに書き出すよう頼む（ウインドウが消えるとき・終了するとき・その前に裏の保存を待つとき。最後のタブを
+    /// 閉じたときは、ウインドウが消えるとき）。書き終えるのは、終わる前の待ち（[`Self::wait_for_data_writes`]）。
+    /// 裏で保存を書いているタブは、保存していない変更として本文ごと書き出す（[`WritingTabs::WithText`]）。書けなくても
+    /// 知らせる先がない（ウインドウを閉じている）ので、ログに残すだけ
     pub(super) fn persist_now(&mut self, cx: &App) {
         self.persisting = None;
         if !self.launch.keeps_session() {
             return;
         }
-        let ticket = self.session_persister.ticket();
         let session = self.session(WritingTabs::WithText, cx);
-        let _ =
-            self.session_persister
-                .write(ticket, self.host.as_ref(), &session, WrittenOn::UiThread);
+        let writing = self.host.write_session(session);
+        let persister = self.session_persister.clone();
+        self.exit_data_writes.push(Box::pin(async move {
+            let _ = persister.written(writing.await);
+        }));
     }
 
     /// 開いているファイルで、最近使ったファイルにまだないものを足す（機微なタブと新しいファイルのタブのファイルは
@@ -220,47 +212,13 @@ impl Workspace {
     }
 }
 
-/// セッションの書き出しを 1 つずつ、中身を作った順に通す。
-///
-/// 書き出しは裏のスレッド（変わってから少し待って）と前面（終了するとき）の両方から走るので、重なることがある。
-/// 中身を作るときに番号（[`Self::ticket`]）を取り、書くときは前に書いたものより新しい中身だけを書く。
-/// 古い中身で新しい中身を上書きしない。
-/// 書けなかったことは、続けて失敗している間は 1 度だけ知らせる（書ければ、次の失敗でまた知らせる）
+/// セッションの書き出しの結果を受け取る: かかった時間を覚え（次の書き出しまでの待ち時間を決める）、書けなかった
+/// ことは、続けて失敗している間は 1 度だけ知らせる（書ければ、次の失敗でまた知らせる）
 #[derive(Default)]
 pub(super) struct SessionPersister {
-    /// 最後に渡した番号
-    issued: AtomicU64,
-    /// 前回の書き出しにかかった時間（マイクロ秒）。次の書き出しまでの待ち時間を決める（[`persist_delay`]）。
-    /// 書いている間も画面のスレッドが待たずに読めるよう、`state` の外に置く
+    /// 前回の書き出しにかかった時間（マイクロ秒）。次の書き出しまでの待ち時間を決める（[`persist_delay`]）
     last_took_micros: AtomicU64,
-    state: Mutex<WriterState>,
-}
-
-#[derive(Default)]
-struct WriterState {
-    /// 最後に書こうとした中身の番号
-    last: u64,
-    health: Health,
-}
-
-/// 書き出しをどのスレッドで書くか。書くときのスパンの名前を分ける。場面の再生では、止まりの見張りが
-/// 裏のスレッドの書き出しの間を止まりに数えない（`watchdog::OFF_UI_SPANS`）ので、同じ名前だと、画面のスレッドの
-/// 書き出しが遅くても数えなくなる
-#[derive(Clone, Copy)]
-pub(super) enum WrittenOn {
-    /// 変わってから少し待って、裏のスレッドで書く（`session.persist`）
-    Background,
-    /// 終了するとき・ウインドウを閉じるときに、画面のスレッドですぐ書く（`session.persist_now`）
-    UiThread,
-}
-
-impl WrittenOn {
-    fn span_name(self) -> &'static str {
-        match self {
-            Self::Background => "session.persist",
-            Self::UiThread => "session.persist_now",
-        }
-    }
+    health: Mutex<Health>,
 }
 
 /// 書き出しがうまくいっているか
@@ -273,11 +231,6 @@ enum Health {
 }
 
 impl SessionPersister {
-    /// 書き出す中身を作るときに取る番号（あとで取ったものほど大きい）
-    pub(super) fn ticket(&self) -> u64 {
-        self.issued.fetch_add(1, Ordering::Relaxed) + 1
-    }
-
     /// 前回の書き出しにかかった時間（まだ書いていなければ 0）
     fn last_took(&self) -> Duration {
         Duration::from_micros(self.last_took_micros.load(Ordering::Relaxed))
@@ -290,47 +243,30 @@ impl SessionPersister {
         self.last_took_micros.store(micros, Ordering::Relaxed);
     }
 
-    /// `ticket` を取ったときの中身を書き出す。もっと新しい中身をもう書いていれば何もしない。
-    /// 返すのは、利用者に知らせること（書けなかった最初の 1 度だけ）
-    pub(super) fn write(
-        &self,
-        ticket: u64,
-        host: &dyn Host,
-        session: &Session,
-        on: WrittenOn,
-    ) -> Option<Message> {
-        let mut state = self
-            .state
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if ticket <= state.last {
-            log::debug!(
-                "session.save_skipped reason=older ticket={ticket} last={}",
-                state.last
-            );
+    /// 書き出しの結果を受け取る。返すのは、利用者に知らせること（書けなかった最初の 1 度だけ）。あとで頼んだ
+    /// 書き出しにまとめられたもの（[`Answer::Merged`]）は何もしない
+    pub(super) fn written(&self, answer: Answer<SessionWritten>) -> Option<Message> {
+        let Answer::Done(SessionWritten { result, took }) = answer else {
             return None;
-        }
-        state.last = ticket;
-        let started = Instant::now();
-        let written = {
-            let _span = crate::instrument::span(on.span_name());
-            host.persist_session(session)
         };
-        // テストでは測った時間を使わない（混んだ機械で止められていた時間まで数えると、続けて書くテストの待ち時間が
-        // 延びて揺れる。書き出しが遅かったことにするテストは `set_last_took` で入れる）
+        // テストでは測った時間を使わない（書き出しが遅かったことにするテストは `set_last_took` で入れる）
         if cfg!(not(test)) {
-            let took = u64::try_from(started.elapsed().as_micros()).unwrap_or(u64::MAX);
+            let took = u64::try_from(took.as_micros()).unwrap_or(u64::MAX);
             self.last_took_micros.store(took, Ordering::Relaxed);
         }
-        match written {
+        let mut health = self
+            .health
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        match result {
             Ok(()) => {
-                state.health = Health::Writing;
+                *health = Health::Writing;
                 None
             }
             Err(error) => {
                 log::warn!("session.save_failed error={}", crate::logger::value(&error));
-                let first = state.health == Health::Writing;
-                state.health = Health::Failing;
+                let first = *health == Health::Writing;
+                *health = Health::Failing;
                 first.then(|| {
                     message!(
                         "Cannot save the session (open tabs and untitled tabs): {}",
@@ -687,30 +623,6 @@ mod tests {
             .iter()
             .map(|session_tab| session_tab.tab.id.get())
             .collect()
-    }
-
-    /// 裏のスレッドの書き出しが、あとから作った中身の書き出し（終了するとき）に遅れても、新しい中身が残る
-    #[test]
-    fn an_older_session_does_not_overwrite_a_newer_one() {
-        let host = crate::host::memory::MemoryHost::default();
-        let writer = SessionPersister::default();
-        let older = writer.ticket();
-        let newer = writer.ticket();
-        let session = |n: u128| Session {
-            tabs: vec![untitled(n, "", 0)],
-            selected: None,
-            save_temporaries: Vec::new(),
-        };
-        assert_eq!(
-            writer.write(newer, &host, &session(2), WrittenOn::UiThread),
-            None
-        );
-        assert_eq!(
-            writer.write(older, &host, &session(1), WrittenOn::Background),
-            None
-        );
-        let written: Vec<_> = host.sessions().into_iter().map(|s| s.tabs).collect();
-        assert_eq!(written, [vec![2]]);
     }
 
     /// セッションがなければ、ID 1 のタブ 1 つ（中身は呼び出し側が空の無題のタブにする）

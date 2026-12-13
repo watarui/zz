@@ -19,7 +19,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use zz_core::app::usage::{UsageDelta, UsageTotals, utc_date};
 
 /// 使用回数のファイルの名前（データフォルダの中）
-const FILE_NAME: &str = if cfg!(debug_assertions) {
+pub(super) const FILE_NAME: &str = if cfg!(debug_assertions) {
     "usage.dev.toml"
 } else {
     "usage.toml"

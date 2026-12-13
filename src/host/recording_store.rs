@@ -18,7 +18,7 @@ use std::path::{Component, Path, PathBuf};
 use zz_core::app::usage::utc_date;
 
 /// 記録を置くフォルダの名前（データフォルダの中）
-const DIR_NAME: &str = if cfg!(debug_assertions) {
+pub(super) const DIR_NAME: &str = if cfg!(debug_assertions) {
     "recordings.dev"
 } else {
     "recordings"
@@ -33,7 +33,7 @@ const MAX_SUFFIX: u32 = 99;
 /// 1 日の秒数
 const SECONDS_PER_DAY: u64 = 86_400;
 
-/// 記録のファイル（呼び名は「記録のファイル」）。`Host::save_recording` に渡す
+/// 記録のファイル（呼び名は「記録のファイル」）。`Host::write_recording` に渡す
 #[derive(Clone, PartialEq, Eq)]
 pub struct RecordingFiles {
     /// フォルダの名前（記録を始めた日時。[`folder_name`]）。重なれば `-2` などを付けて作る

@@ -552,12 +552,12 @@ impl Player {
                     config,
                     problems,
                     launch,
-                    session,
+                    remembered,
                     offer_setup,
                 } = startup;
                 let workspace = cx.new(|cx| {
                     let mut workspace =
-                        Workspace::new(config, session, launch, &problems, host, window, cx);
+                        Workspace::new(config, remembered, launch, &problems, host, window, cx);
                     for failure in workspace.open_on_launch(&requests, receiver, window, cx) {
                         eprintln!("zz: {failure}");
                     }

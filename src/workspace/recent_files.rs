@@ -11,7 +11,7 @@ use gpui_kit::App;
 use zz_core::app::recent_files::RecentFiles;
 use zz_core::config::AppConfig;
 
-use crate::host::Host;
+use crate::host::{Answer, Host};
 
 pub(super) struct RecentFilesTracker {
     list: RecentFiles,
@@ -20,22 +20,19 @@ pub(super) struct RecentFilesTracker {
 }
 
 impl RecentFilesTracker {
-    /// 保存しておいた一覧を読む（なければ空）。パスが機微な定義に当たるものは落とす（定義にあとから
+    /// 起動のときに読んでおいた一覧 `list` で始める。パスが機微な定義に当たるものは落とす（定義にあとから
     /// `sensitive` を足したときの、前の一覧のため）。落としたら書き出す。
     ///
     /// 当て方は開くときと同じで、シンボリックリンクも解く（[`crate::paths::matches_sensitive`]。足した定義に、
     /// リンクの先だけが当たることがあるため。機微な定義があって、字面で当たらないときだけ問う）
-    pub(super) fn load(config: &AppConfig, host: Arc<dyn Host>) -> Self {
-        let mut tracker = Self {
-            list: host.load_recent(limit(config)),
-            host,
-        };
+    pub(super) fn new(list: RecentFiles, host: Arc<dyn Host>, cx: &mut App) -> Self {
+        let mut tracker = Self { list, host };
         let languages = crate::languages::current();
         if tracker
             .list
             .retain(|path| !crate::paths::matches_sensitive(&languages, path))
         {
-            tracker.save();
+            tracker.save(cx);
         }
         tracker
     }
@@ -83,24 +80,29 @@ impl RecentFilesTracker {
 
     /// 変わった: 書き出して、メニューを作り直す（書けなくても続ける）
     fn changed(&self, cx: &mut App) {
-        self.save();
+        self.save(cx);
         self.refresh_menus(cx);
     }
 
-    /// 書き出す（書けなくても続ける）
-    fn save(&self) {
+    /// 書き出すよう頼む（I/O ワーカーで。まだ書き始めていない前の頼みは、これに替わる）。書けなくても続ける
+    /// （書けなかったことは、届いたらログに残す）
+    fn save(&self, cx: &mut App) {
         log::debug!("recent.files_saved count={}", self.list.paths().len());
-        if let Err(error) = self.host.save_recent(&self.list) {
-            log::warn!(
-                "recent.files_save_failed error={}",
-                crate::logger::value(error)
-            );
-        }
+        let writing = self.host.write_recent(self.list.clone());
+        cx.spawn(async move |_| {
+            if let Answer::Done(Err(error)) = writing.await {
+                log::warn!(
+                    "recent.files_save_failed error={}",
+                    crate::logger::value(error)
+                );
+            }
+        })
+        .detach();
     }
 }
 
 /// 最近使ったファイルを覚えておく数（設定の `files.recent_limit`）
-fn limit(config: &AppConfig) -> usize {
+pub(super) fn limit(config: &AppConfig) -> usize {
     usize::try_from(config.files.recent_limit).unwrap_or(RecentFiles::DEFAULT_LIMIT)
 }
 
@@ -115,8 +117,10 @@ mod tests {
     /// リンクのフォルダは本物の一時フォルダに作り（判定はファイルシステムに問うので）、一覧はメモリーの
     /// 外界が持つ。定義のフォルダの名前は、ほかのテストに当たらないもの
     #[cfg(unix)]
-    #[test]
-    fn loading_drops_a_path_that_is_sensitive_only_through_a_link() {
+    #[gpui_kit::test]
+    fn loading_drops_a_path_that_is_sensitive_only_through_a_link(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
         let folder = format!("zzrecent-{}", std::process::id());
         let dir = std::env::temp_dir().join(format!("zz-recent-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -133,9 +137,9 @@ mod tests {
         let kept = PathBuf::from("/w/a.txt");
         let host = Arc::new(MemoryHost::default());
         let saved = [through_link, as_written, kept.clone()];
-        host.save_recent(&RecentFiles::from_saved(saved, 10))
-            .expect("the memory host saves");
-        let tracker = RecentFilesTracker::load(&AppConfig::default(), host.clone());
+        let read = RecentFiles::from_saved(saved, limit(&AppConfig::default()));
+        let shared: Arc<dyn Host> = host.clone();
+        let tracker = cx.update(|cx| RecentFilesTracker::new(read, shared, cx));
         assert_eq!(tracker.paths(), std::slice::from_ref(&kept));
         // 落としたら書き出す（次の起動にも残らない）
         assert_eq!(host.recent(), [kept]);

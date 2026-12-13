@@ -745,6 +745,10 @@ const FILESYSTEM_ALLOWED: &[(&str, &str)] = &[
         "src/host/config_file.rs",
         "設定ファイルを読む・ひな形を書く",
     ),
+    (
+        "src/host/definitions.rs",
+        "テーマと言語の定義のフォルダを読む・同梱のテーマを書き出す",
+    ),
     ("src/host/state_store.rs", "状態ファイルを読み書きする"),
     (
         "src/host/recent_store.rs",
@@ -765,11 +769,6 @@ const FILESYSTEM_ALLOWED: &[(&str, &str)] = &[
         "シナリオの再生（feature `scene-player` のときだけ）",
     ),
     // 一部の関数だけが触るファイル（その関数で許す）
-    (
-        "src/theme.rs",
-        "テーマのファイルを読む・同梱のテーマを書き出す・SF Mono のファイルを読む（一時的）",
-    ),
-    ("src/languages.rs", "言語の定義のファイルを読む（一時的）"),
     ("src/paths.rs", "機微かを決めるのにパスを解く（一時的）"),
     (
         "src/logger.rs",

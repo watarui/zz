@@ -5,8 +5,10 @@ use std::future::Future;
 use std::time::{Duration, Instant};
 
 use zz_core::app::setup::SetupChoice;
+use zz_core::app::state_file::StateFile;
 use zz_core::config::KeyStyle;
 use zz_core::encoding::TextEncoding;
+use zz_core::i18n::Message;
 
 use super::*;
 use crate::host::file::PathKind;
@@ -65,6 +67,7 @@ fn worker_in(dir: &Path) -> IoWorker {
     IoWorker::new(
         Places {
             state_file: Some(dir.join("state.toml")),
+            ..Places::default()
         },
         Arc::default(),
     )
@@ -91,7 +94,7 @@ fn probe(worker: &IoWorker, path: &Path) -> HostFuture<Probed> {
 
 fn save_state(worker: &IoWorker, state: StateFile) -> HostFuture<Answer<Result<(), Message>>> {
     let (reply, answer) = smol::channel::bounded(1);
-    worker.submit(FileJob::SaveState { state, reply });
+    worker.submit(FileJob::Data(DataJob::SaveState { state, reply }));
     merged_answer_of(answer)
 }
 
@@ -248,8 +251,11 @@ fn stamp_job() -> (FileJob, smol::channel::Receiver<Option<DiskStamp>>) {
 
 fn state_job(state: StateFile) -> (FileJob, smol::channel::Receiver<Result<(), Message>>) {
     let (reply, answer) = smol::channel::bounded(1);
-    (FileJob::SaveState { state, reply }, answer)
+    (FileJob::Data(DataJob::SaveState { state, reply }), answer)
 }
+
+/// 状態ファイルを書く仕事の種類
+const SAVE_STATE: JobKind = JobKind::Data(DataKind::SaveState);
 
 fn kinds(queue: &VecDeque<FileJob>) -> Vec<JobKind> {
     queue.iter().map(FileJob::kind).collect()
@@ -278,17 +284,17 @@ fn a_stamp_check_is_not_added_while_the_same_check_runs_or_waits() {
 fn a_whole_replace_write_takes_the_place_of_the_waiting_one() {
     let mut queue = VecDeque::new();
     let (first, first_answer) = state_job(state_with(KeyStyle::Plain));
-    enqueue(&mut queue, Some(JobKind::SaveState), first);
+    enqueue(&mut queue, Some(SAVE_STATE), first);
     let (stamp, _stamp_answer) = stamp_job();
     enqueue(&mut queue, None, stamp);
     let (last, last_answer) = state_job(state_with(KeyStyle::Vim));
     enqueue(&mut queue, None, last);
 
-    assert_eq!(kinds(&queue), [JobKind::SaveState, JobKind::Stamp]);
+    assert_eq!(kinds(&queue), [SAVE_STATE, JobKind::Stamp]);
     assert!(first_answer.is_closed());
     assert!(!last_answer.is_closed());
     assert!(
-        matches!(queue.front(), Some(FileJob::SaveState { state, .. }) if *state == state_with(KeyStyle::Vim)),
+        matches!(queue.front(), Some(FileJob::Data(DataJob::SaveState { state, .. })) if *state == state_with(KeyStyle::Vim)),
         "先頭は、あとで頼んだ中身の状態ファイルを書く仕事"
     );
 }

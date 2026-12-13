@@ -38,10 +38,10 @@ use zz_core::i18n::Message;
 
 use crate::external_command::CommandFailure;
 use file::TemporaryFolders;
-use io_worker::{IoWorker, Places, answer_of, merged_answer_of};
-use usage_store::UsageStore;
+use io_worker::{DataJob, IoWorker, Places, answer_of, merged_answer_of};
 
 mod config_file;
+mod definitions;
 mod file;
 mod io_worker;
 mod recent_store;
@@ -52,12 +52,15 @@ mod usage_store;
 mod zz_command;
 
 pub use config_file::{Loaded, UnusableReason, log_loaded};
+pub use definitions::Definitions;
 #[cfg(test)]
 pub use file::PathKind;
 pub use file::{LoadError, Probed, SaveError};
 #[cfg(test)]
 pub use io_worker::JobKind;
-pub use io_worker::{Answer, FileJob, FileRead, ReadAs};
+pub use io_worker::{
+    Answer, FileJob, FileRead, OpenedSession, ReadAs, SessionWritten, StateChange,
+};
 pub use recording_store::{BodyFile, RecordingFiles, folder_name};
 pub use session::{Session, SessionTab, SessionText, SessionTextRead, TextFile, TextVersion};
 #[cfg(test)]
@@ -175,13 +178,6 @@ pub trait Host: Send + Sync {
     }
 
     /// ファイルの先頭を `limit` バイトまで読む（I/O ワーカーで）。読めなければ `None`
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "パレットのファイルの一覧とプレビューを I/O ワーカーに移すまで、製品のコードからは使わない（一時的）"
-        )
-    )]
     fn read_file_head(&self, path: &Path, limit: u64) -> HostFuture<Option<Vec<u8>>> {
         let (reply, answer) = smol::channel::bounded(1);
         self.submit(FileJob::ReadHead {
@@ -210,19 +206,131 @@ pub trait Host: Send + Sync {
         answer_of(answer)
     }
 
-    /// 状態ファイルを書く（I/O ワーカーで）。まだ書き始めていない前の頼みがあれば、その中身をこれに替え、前の頼みには
+    // ---- 設定フォルダ・状態フォルダ・データフォルダ（I/O ワーカーで。場所は I/O ワーカーが決める） ----
+
+    /// 設定ファイルの更新日時（ないときは `None`）。確かめるだけの仕事なので、前の頼みがまだ終わっていなければ足さず、
     /// [`Answer::Merged`] を返す
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "状態ファイルの書き出しを I/O ワーカーに移すまで、製品のコードからは使わない（一時的）"
-        )
-    )]
+    fn check_config(&self) -> HostFuture<Answer<Option<SystemTime>>> {
+        merged_answer_of(ask(self, |reply| DataJob::ConfigModified { reply }))
+    }
+
+    /// 設定ファイルを読む（ないときはデフォルト値）
+    fn read_config(&self) -> HostFuture<Loaded> {
+        answer_of(ask(self, |reply| DataJob::ReadConfig { reply }))
+    }
+
+    /// 設定ファイルの生の文字列（ファイルがなければ `None`。入力の記録が、既定と違う所を場面に写す）
+    fn read_config_text(&self) -> HostFuture<std::io::Result<Option<String>>> {
+        answer_of(ask(self, |reply| DataJob::ReadConfigText { reply }))
+    }
+
+    /// 設定ファイルがなければひな形を書く。設定ファイルの場所を返す（書けなければ知らせる文）。zz が設定ファイルに
+    /// 書くのはここだけで、あるファイルは書き換えない
+    fn make_config(&self) -> HostFuture<Result<PathBuf, Message>> {
+        answer_of(ask(self, |reply| DataJob::MakeConfig { reply }))
+    }
+
+    /// 設定フォルダのテーマと言語の定義を読む（言語の定義は解析して一覧にする。登録は画面のスレッドで）
+    fn read_definitions(&self) -> HostFuture<Definitions> {
+        answer_of(ask(self, |reply| DataJob::ReadDefinitions { reply }))
+    }
+
+    /// 同梱のテーマを、設定フォルダにないものだけ書き出す（起動のとき）。返すのは書けなかったことを知らせる文
+    fn write_bundled_themes(&self) -> HostFuture<Vec<Message>> {
+        answer_of(ask(self, |reply| DataJob::WriteBundledThemes { reply }))
+    }
+
+    /// 状態ファイル（アプリの中で選んだ言語・キー・テーマと、初期設定を済ませた印）を読む。ない・読めない・壊れて
+    /// いるときは空
+    fn read_state(&self) -> HostFuture<StateFile> {
+        answer_of(ask(self, |reply| DataJob::ReadState { reply }))
+    }
+
+    /// 状態ファイルを書く（置き換え書き）。まだ書き始めていない前の頼みがあれば、その中身をこれに替え、前の頼みには
+    /// [`Answer::Merged`] を返す。書けなければ知らせる文
     fn write_state(&self, state: StateFile) -> HostFuture<Answer<Result<(), Message>>> {
-        let (reply, answer) = smol::channel::bounded(1);
-        self.submit(FileJob::SaveState { state, reply });
-        merged_answer_of(answer)
+        merged_answer_of(ask(self, |reply| DataJob::SaveState { state, reply }))
+    }
+
+    /// 状態ファイルを読み、選んだ値を入れて書く（1 つの仕事として。ほかの zz が書いた分を落とさない）。書けなければ
+    /// 知らせる文
+    fn change_state(&self, change: StateChange) -> HostFuture<Result<(), Message>> {
+        answer_of(ask(self, |reply| DataJob::ChangeState { change, reply }))
+    }
+
+    /// 最近使ったファイルを `limit` 個まで読む（ない・読めないときは空）
+    fn read_recent(&self, limit: usize) -> HostFuture<RecentFiles> {
+        answer_of(ask(self, |reply| DataJob::ReadRecent { limit, reply }))
+    }
+
+    /// 最近使ったファイルを書き出す。まだ書き始めていない前の頼みがあれば、その中身をこれに替える
+    fn write_recent(&self, recent: RecentFiles) -> HostFuture<Answer<std::io::Result<()>>> {
+        merged_answer_of(ask(self, |reply| DataJob::SaveRecent { recent, reply }))
+    }
+
+    /// コマンドパレットで最近使ったコマンドを読む（ない・読めないときは空）
+    fn read_recent_commands(&self) -> HostFuture<RecentCommands> {
+        answer_of(ask(self, |reply| DataJob::ReadRecentCommands { reply }))
+    }
+
+    /// コマンドパレットで最近使ったコマンドを書き出す。まだ書き始めていない前の頼みがあれば、その中身をこれに替える
+    fn write_recent_commands(
+        &self,
+        recent: RecentCommands,
+    ) -> HostFuture<Answer<std::io::Result<()>>> {
+        merged_answer_of(ask(self, |reply| DataJob::SaveRecentCommands {
+            recent,
+            reply,
+        }))
+    }
+
+    /// 使用回数の累計を読む（ない・読めない・壊れているときは空。壊れたファイルは、次に書き戻すときに退ける）
+    fn read_usage(&self) -> HostFuture<UsageTotals> {
+        answer_of(ask(self, |reply| DataJob::ReadUsage { reply }))
+    }
+
+    /// 使用回数の増分を累計に足して書き戻し（読む → 足す → 書く。ファイルがなければ作り、壊れていれば退けて
+    /// 作り直す）、足したあとの累計を返す。数え始めた日がまだなければ今日にする（空の増分でも）
+    fn add_usage(&self, delta: UsageDelta) -> HostFuture<std::io::Result<UsageTotals>> {
+        answer_of(ask(self, |reply| DataJob::AddUsage { delta, reply }))
+    }
+
+    /// 入力の記録を、データフォルダの `recordings` の下の新しいフォルダ（名前は `files.name`。同じ名前があれば
+    /// `-2` などを付ける）に書き出し、作ったフォルダを返す
+    fn write_recording(&self, files: RecordingFiles) -> HostFuture<std::io::Result<PathBuf>> {
+        answer_of(ask(self, |reply| DataJob::SaveRecording { files, reply }))
+    }
+
+    /// [`Host::write_recording`] で作ったフォルダの `scene.toml` を書き直す
+    fn rewrite_recording(&self, folder: &Path, scene: String) -> HostFuture<std::io::Result<()>> {
+        let folder = folder.to_path_buf();
+        answer_of(ask(self, |reply| DataJob::RewriteRecording {
+            folder,
+            scene,
+            reply,
+        }))
+    }
+
+    /// [`Host::write_recording`] で作ったフォルダを、中のファイルごと消す（記録を捨てる時。機微なタブが開いた）
+    fn remove_recording(&self, folder: &Path) -> HostFuture<std::io::Result<()>> {
+        let folder = folder.to_path_buf();
+        answer_of(ask(self, |reply| DataJob::RemoveRecording {
+            folder,
+            reply,
+        }))
+    }
+
+    /// タブの並びと無題のタブを書き出す。まだ書き始めていない前の頼みがあれば、その中身をこれに替える
+    fn write_session(&self, session: Session) -> HostFuture<Answer<SessionWritten>> {
+        merged_answer_of(ask(self, |reply| DataJob::PersistSession {
+            session: Box::new(session),
+            reply,
+        }))
+    }
+
+    /// 起動のときに、セッションの持ち主になって読む（[`session::open`]。起動の準備から 1 度だけ）
+    fn open_session(&self, launch: Launch) -> HostFuture<OpenedSession> {
+        answer_of(ask(self, |reply| DataJob::OpenSession { launch, reply }))
     }
 
     /// セッションに残した本文を読む（I/O ワーカーで。戻したタブを選んだとき）。壊れていれば `session.broken/` へ
@@ -281,63 +389,8 @@ pub trait Host: Send + Sync {
     /// OS で）。出せない OS・利用者が通知を許していないときは何もしない
     fn notify_os(&self, title: &str, body: &str, cx: &App);
 
-    /// 設定ファイルを読む（ないときはデフォルト値）
-    fn load_config(&self) -> Loaded;
-
-    /// 設定ファイルの更新日時（変わったかを見るため。ないときは `None`）
-    fn config_modified(&self) -> Option<SystemTime>;
-
-    /// 設定フォルダのテーマと言語の定義ファイルを読み直す（設定を読み直したとき）。返すのは知らせること
-    fn reload_definitions(&self, cx: &mut App) -> Vec<zz_core::i18n::Message>;
-
-    /// 設定ファイルがなければひな形を書く。設定ファイルの場所を返す（書けなければ知らせる文）。zz が設定ファイルに
-    /// 書くのはここだけで、あるファイルは書き換えない
-    fn ensure_config(&self) -> Result<PathBuf, zz_core::i18n::Message>;
-
-    /// 状態ファイル（アプリの中で選んだ言語・キー・テーマと、初期設定を済ませた印）を読む。ない・読めない・壊れて
-    /// いるときは空
-    fn load_state(&self) -> StateFile;
-
-    /// 状態ファイルを書く（置き換え書き）。書けなければ知らせる文
-    fn save_state(&self, state: &StateFile) -> Result<(), zz_core::i18n::Message>;
-
     /// OS の言語（`ja-JP` のような名前。分からなければ `None`）。初めての起動で、表示の言語を決めるのに読む
     fn os_locale(&self) -> Option<String>;
-
-    /// タブの並びと無題のタブを書き出す
-    fn persist_session(&self, session: &Session) -> std::io::Result<()>;
-
-    /// 最近使ったファイルを読む（ない・読めないときは空）
-    fn load_recent(&self, limit: usize) -> RecentFiles;
-
-    /// 最近使ったファイルを書き出す
-    fn save_recent(&self, recent: &RecentFiles) -> std::io::Result<()>;
-
-    /// コマンドパレットで最近使ったコマンドを読む（ない・読めないときは空）
-    fn load_recent_commands(&self) -> RecentCommands;
-
-    /// コマンドパレットで最近使ったコマンドを書き出す
-    fn save_recent_commands(&self, recent: &RecentCommands) -> std::io::Result<()>;
-
-    /// 使用回数の累計を読む（ない・読めない・壊れているときは空。壊れたファイルは、次に書き戻すときに退ける）
-    fn load_usage(&self) -> UsageTotals;
-
-    /// 使用回数の増分を累計に足して書き戻し（読む → 足す → 書く。ファイルがなければ作り、壊れていれば退けて
-    /// 作り直す）、足したあとの累計を返す。数え始めた日がまだなければ今日にする（空の増分でも）
-    fn merge_usage(&self, delta: &UsageDelta) -> std::io::Result<UsageTotals>;
-
-    /// 入力の記録を、データフォルダの `recordings` の下の新しいフォルダ（名前は `files.name`。同じ名前があれば
-    /// `-2` などを付ける）に書き出し、作ったフォルダを返す
-    fn save_recording(&self, files: &RecordingFiles) -> std::io::Result<PathBuf>;
-
-    /// [`Host::save_recording`] で作ったフォルダの `scene.toml` を書き直す
-    fn rewrite_recording(&self, folder: &Path, scene: &str) -> std::io::Result<()>;
-
-    /// [`Host::save_recording`] で作ったフォルダを、中のファイルごと消す（記録を捨てる時。機微なタブが開いた）
-    fn remove_recording(&self, folder: &Path) -> std::io::Result<()>;
-
-    /// 設定ファイルの生の文字列（ファイルがなければ `None`。入力の記録が、既定と違う所を場面に写す）
-    fn config_text(&self) -> std::io::Result<Option<String>>;
 
     /// 外部コマンド（Vim の `:!` `:r !`）を `directory` で動かし、`input` を標準入力に渡す。
     /// 返した Future を捨てるとプロセスも止まる
@@ -364,6 +417,16 @@ pub trait Host: Send + Sync {
 
 /// 外界の結果を待つ Future。画面のスレッドで待つ（`Send` でなくてよい）
 pub type HostFuture<T> = Pin<Box<dyn Future<Output = T>>>;
+
+/// 設定・データのフォルダの仕事を作って `host` に渡し、結果の受け口を返す
+fn ask<T, H: Host + ?Sized>(
+    host: &H,
+    job: impl FnOnce(io_worker::Reply<T>) -> DataJob,
+) -> smol::channel::Receiver<T> {
+    let (reply, answer) = smol::channel::bounded(1);
+    host.submit(FileJob::Data(job(reply)));
+    answer
+}
 
 /// 裏で書いた保存の結果（書けたら書いたあとのディスクの印）
 pub type WriteResult = Result<Option<DiskStamp>, SaveError>;
@@ -536,8 +599,6 @@ pub enum Reveal {
 pub struct Disk {
     /// 外部コマンドに渡す環境（macOS の GUI 起動ではログインシェルの `PATH`）
     child_env: crate::login_path::ChildEnv,
-    /// 使用回数のファイル（書き戻すのを 1 つずつ通す）
-    usage: UsageStore,
     /// 一時フォルダ（直下のファイルはその場で書く）。初めて保存するときに、裏のスレッドで 1 度だけ調べる
     temporary_folders: Arc<OnceLock<TemporaryFolders>>,
     /// ファイルとデータフォルダの仕事を実行する I/O ワーカー
@@ -550,22 +611,9 @@ impl Disk {
         let temporary_folders = Arc::default();
         Self {
             child_env: crate::login_path::ChildEnv::detect(),
-            usage: UsageStore::default(),
             worker: IoWorker::new(Places::of_environment(), Arc::clone(&temporary_folders)),
             temporary_folders,
         }
-    }
-
-    /// 設定ファイルと状態ファイルを読む（`zz --keys` が、ウインドウも外界への入口も作らずに表示の言語を決める）。
-    /// `Disk` を作るのは `main.rs` だけなので、画面のコードからは呼ばない
-    pub fn read_settings() -> (Loaded, StateFile) {
-        (config_file::load(), state_store::load())
-    }
-
-    /// 起動のとき、ウインドウを作る前に、持ち主になれたらセッションを読む（[`session::open`]）。ウインドウを出す前に
-    /// `main.rs` だけが呼ぶ
-    pub fn open_session(launch: Launch, problems: &mut Vec<Message>) -> (Launch, Option<Session>) {
-        session::open(launch, session::claim, session::load, problems)
     }
 }
 
@@ -700,78 +748,8 @@ impl Host for Disk {
         });
     }
 
-    fn load_config(&self) -> Loaded {
-        config_file::load()
-    }
-
-    fn config_modified(&self) -> Option<SystemTime> {
-        config_file::modified()
-    }
-
-    fn reload_definitions(&self, cx: &mut App) -> Vec<zz_core::i18n::Message> {
-        let mut problems = crate::theme::load(cx);
-        problems.extend(crate::languages::load());
-        problems
-    }
-
-    fn ensure_config(&self) -> Result<PathBuf, zz_core::i18n::Message> {
-        config_file::ensure()
-    }
-
-    fn load_state(&self) -> StateFile {
-        state_store::load()
-    }
-
-    fn save_state(&self, state: &StateFile) -> Result<(), zz_core::i18n::Message> {
-        state_store::save(state)
-    }
-
     fn os_locale(&self) -> Option<String> {
         sys_locale::get_locale()
-    }
-
-    fn persist_session(&self, session: &Session) -> std::io::Result<()> {
-        session::persist(session)
-    }
-
-    fn load_recent(&self, limit: usize) -> RecentFiles {
-        recent_store::load(limit)
-    }
-
-    fn save_recent(&self, recent: &RecentFiles) -> std::io::Result<()> {
-        recent_store::save(recent)
-    }
-
-    fn load_recent_commands(&self) -> RecentCommands {
-        recent_store::load_commands()
-    }
-
-    fn save_recent_commands(&self, recent: &RecentCommands) -> std::io::Result<()> {
-        recent_store::save_commands(recent)
-    }
-
-    fn load_usage(&self) -> UsageTotals {
-        usage_store::load()
-    }
-
-    fn merge_usage(&self, delta: &UsageDelta) -> std::io::Result<UsageTotals> {
-        self.usage.merge(delta)
-    }
-
-    fn save_recording(&self, files: &RecordingFiles) -> std::io::Result<PathBuf> {
-        recording_store::save(files)
-    }
-
-    fn rewrite_recording(&self, folder: &Path, scene: &str) -> std::io::Result<()> {
-        recording_store::rewrite_scene(folder, scene)
-    }
-
-    fn remove_recording(&self, folder: &Path) -> std::io::Result<()> {
-        recording_store::remove(folder)
-    }
-
-    fn config_text(&self) -> std::io::Result<Option<String>> {
-        config_file::text()
     }
 
     fn run_external_command(
@@ -828,7 +806,6 @@ mod tests {
     fn disk_posts_os_notifications_that_replace_each_other(cx: &mut TestAppContext) {
         let disk = Disk {
             child_env: crate::login_path::ChildEnv::default(),
-            usage: super::usage_store::UsageStore::default(),
             temporary_folders: std::sync::Arc::default(),
             worker: super::IoWorker::new(super::Places::default(), std::sync::Arc::default()),
         };
@@ -900,17 +877,16 @@ mod tests {
         let host = MemoryHost::default();
         let mut delta = UsageDelta::default();
         delta.add(UsageSection::App, "file.save", 2);
-        let merged = host.merge_usage(&delta).unwrap();
+        let add = |delta: &UsageDelta| smol::block_on(host.add_usage(delta.clone()));
+        let merged = add(&delta).unwrap();
         assert_eq!(merged.since(), Some(USAGE_TODAY));
         assert_eq!(
-            host.merge_usage(&delta)
-                .unwrap()
-                .count(UsageSection::App, "file.save"),
+            add(&delta).unwrap().count(UsageSection::App, "file.save"),
             4
         );
         host.set_usage_writable(false);
-        assert!(host.merge_usage(&delta).is_err());
-        assert_eq!(host.load_usage(), host.usage());
+        assert!(add(&delta).is_err());
+        assert_eq!(smol::block_on(host.read_usage()), host.usage());
         assert_eq!(host.usage().count(UsageSection::App, "file.save"), 4);
     }
 
@@ -930,8 +906,12 @@ mod tests {
                 bytes: b"x\r\n".to_vec(),
             }),
         };
-        let first = host.save_recording(&files).unwrap();
-        let second = host.save_recording(&files).unwrap();
+        let save = |files: &RecordingFiles| smol::block_on(host.write_recording(files.clone()));
+        let rewrite = |folder: &std::path::Path, scene: &str| {
+            smol::block_on(host.rewrite_recording(folder, scene.to_string()))
+        };
+        let first = save(&files).unwrap();
+        let second = save(&files).unwrap();
         assert_eq!(
             first,
             std::path::Path::new(RECORDINGS_DIR).join("2026-12-10T04-08-33Z")
@@ -940,7 +920,7 @@ mod tests {
             second,
             std::path::Path::new(RECORDINGS_DIR).join("2026-12-10T04-08-33Z-2")
         );
-        host.rewrite_recording(&first, "about = \"b\"\n").unwrap();
+        rewrite(&first, "about = \"b\"\n").unwrap();
         let saved = host.recordings();
         assert_eq!(saved[0].scene, "about = \"b\"\n");
         assert_eq!(saved[0].rewrites, 1);
@@ -948,15 +928,12 @@ mod tests {
             saved[0].body,
             Some(("note.md".to_string(), b"x\r\n".to_vec()))
         );
-        assert!(
-            host.rewrite_recording(std::path::Path::new("/nowhere"), "")
-                .is_err()
-        );
+        assert!(rewrite(std::path::Path::new("/nowhere"), "").is_err());
         host.set_recordings_writable(false);
-        assert!(host.save_recording(&files).is_err());
-        assert!(host.rewrite_recording(&first, "").is_err());
+        assert!(save(&files).is_err());
+        assert!(rewrite(&first, "").is_err());
         assert_eq!(host.recordings().len(), 2);
-        assert_eq!(super::Host::config_text(&host).unwrap(), None);
+        assert_eq!(smol::block_on(host.read_config_text()).unwrap(), None);
     }
 
     /// テストの環境は、出すよう頼まれた通知を覚えておく（出した順）

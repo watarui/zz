@@ -26,7 +26,7 @@ use crate::actions::{CloseTab, NewTab, Quit};
 use crate::host::Session;
 use crate::host::memory::MemoryHost;
 use crate::test_support::{render, room_at};
-use crate::workspace::Workspace;
+use crate::workspace::{Remembered, Workspace};
 
 const TEXT: &str = "one\ntwo words\nthree\n";
 
@@ -305,9 +305,10 @@ fn startup_problems_stay_visible_after_a_diff_opens(cx: &mut TestAppContext) {
     let problems = [zz_core::i18n::Message::from("config.toml: bad value")];
     let (workspace, cx) = cx.add_window_view(|window, cx| {
         let config = AppConfig::default();
+        let remembered = Remembered::read(None, &config, shared.as_ref());
         Workspace::new(
             config,
-            None,
+            remembered,
             Launch::DiffOnly,
             &problems,
             shared,
@@ -887,7 +888,16 @@ fn startup_problems_stay_visible_after_a_file_opens(cx: &mut TestAppContext) {
     let problems = [zz_core::i18n::Message::from("config.toml: bad value")];
     let (workspace, cx) = cx.add_window_view(|window, cx| {
         let config = AppConfig::default();
-        Workspace::new(config, None, Launch::Normal, &problems, shared, window, cx)
+        let remembered = Remembered::read(None, &config, shared.as_ref());
+        Workspace::new(
+            config,
+            remembered,
+            Launch::Normal,
+            &problems,
+            shared,
+            window,
+            cx,
+        )
     });
     cx.run_until_parked();
     let failures = open_arguments(&workspace, cx, &["/w/a.txt", "/w/gone.txt"]);
@@ -935,9 +945,10 @@ fn launch_with_problems<'a>(
         .collect();
     let (workspace, cx) = cx.add_window_view(|window, cx| {
         let config = AppConfig::default();
+        let remembered = Remembered::read(session, &config, shared.as_ref());
         Workspace::new(
             config,
-            session,
+            remembered,
             Launch::Normal,
             &problems,
             shared,

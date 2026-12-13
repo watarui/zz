@@ -68,7 +68,7 @@ mod workspace;
 
 use std::ffi::OsString;
 use std::io::Write as _;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
 
@@ -85,7 +85,8 @@ use zz_core::i18n::UiLanguage;
 
 use actions::Quit;
 use handoff::listen::{Arrival, Claim, Listening};
-use workspace::Workspace;
+use host::{Answer, Host as _};
+use workspace::{Remembered, Workspace};
 
 /// 使い方の誤りの終了コード（`diff` `grep` などと同じく 2）
 const USAGE_ERROR: u8 = 2;
@@ -121,7 +122,10 @@ fn main() -> ExitCode {
 /// なければ状態ファイルの言語（どちらも読めなければ既定）。設定ファイルのひな形は書かない
 fn print_keys(language: Option<UiLanguage>) {
     let language = language.unwrap_or_else(|| {
-        let (config, state) = host::Disk::read_settings();
+        // ウインドウを出さないので、I/O ワーカーの仕事をそのまま待つ
+        let host = host::Disk::new();
+        let (config, state) =
+            smol::block_on(async { (host.read_config().await, host.read_state().await) });
         let (_, written, _) = config.or_defaults();
         written
             .language
@@ -318,7 +322,7 @@ fn run(requests: Vec<Request>, listening: Listening, arrivals: Receiver<Arrival>
             config,
             problems,
             launch,
-            session,
+            remembered,
             offer_setup,
         } = Startup::prepare(&requests, FirstRun::Detect, cx);
         let options = WindowOptions {
@@ -333,7 +337,7 @@ fn run(requests: Vec<Request>, listening: Listening, arrivals: Receiver<Arrival>
         let opened = gpui_kit::open_window(options, cx, move |window, cx| {
             cx.new(|cx| {
                 let mut workspace =
-                    Workspace::new(config, session, launch, &problems, host, window, cx);
+                    Workspace::new(config, remembered, launch, &problems, host, window, cx);
                 // 比べられなかった差分の引数は端末にも出す（開けなかったファイルは、裏で読み終えてからウインドウで
                 // だけ知らせる）
                 for failure in workspace.open_on_launch(&requests, receiver, window, cx) {
@@ -371,7 +375,8 @@ struct Startup {
     /// 起動のときに知らせること（設定やセッションを読めなかったなど）
     problems: Vec<zz_core::i18n::Message>,
     launch: Launch,
-    session: Option<host::Session>,
+    /// 前の起動から残っているもの（セッション・最近使ったファイルとコマンド）
+    remembered: Remembered,
     /// ウインドウを作ったら、初期設定（言語・キー・テーマ）を自動で始めるか（初期設定をまだ済ませていないときだけ）
     offer_setup: bool,
 }
@@ -423,8 +428,9 @@ impl Startup {
     fn prepare(requests: &[Request], first_run: FirstRun, cx: &mut App) -> Self {
         shortcuts::bind(cx);
         let host: Arc<dyn host::Host> = Arc::new(host::Disk::new());
-        // 設定ファイルがなければ、ひな形を書いておく（書けなくても動く。あるファイルは書き換えない）
-        let created = host.ensure_config();
+        // ここで読み書きするものは I/O ワーカーに頼み、ウインドウを出す前なので、そのまま待つ（止まって困る画面が
+        // まだない）。設定ファイルがなければ、ひな形を書いておく（書けなくても動く。あるファイルは書き換えない）
+        let created = smol::block_on(host.make_config());
         let Settings {
             config,
             written,
@@ -441,19 +447,25 @@ impl Startup {
         if let Err(message) = created {
             problems.push(message);
         }
-        problems.extend(theme::install_bundled());
-        problems.extend(theme::load(cx));
+        problems.extend(smol::block_on(host.write_bundled_themes()));
+        let definitions = smol::block_on(host.read_definitions());
+        problems.extend(theme::register_read(definitions.themes, cx));
         // セッションを読む前に（保存した言語の名前を、利用者の定義からも引けるように）
-        problems.extend(languages::load());
+        languages::install(definitions.languages);
+        problems.extend(definitions.problems);
+        theme::keep_sf_mono(read_sf_mono(host.as_ref()));
         // 持ち主になれたときだけ読む。差分ビューアは錠もつかまない。ほかの zz がセッションを使っていれば、読まずに
-        // 知らせてセッションなしで開く（[`host::Disk::open_session`]）
-        let (launch, session) = host::Disk::open_session(Launch::of(requests), &mut problems);
+        // 知らせてセッションなしで開く（[`host::OpenedSession`]）
+        let opened = smol::block_on(host.open_session(Launch::of(requests)));
+        problems.extend(opened.problems);
+        let launch = opened.launch;
+        let remembered = Remembered::read(opened.session, &config, host.as_ref());
         Self {
             host,
             config,
             problems,
             launch,
-            session,
+            remembered,
             offer_setup: first_run && setup::offers(mark, &written, launch),
         }
     }
@@ -482,10 +494,10 @@ struct Settings {
 /// 設定ファイルを先に置いた人にも、まだ書いていないキーを聞く）。初めての起動なら、重ねる前に最初の値を状態
 /// ファイルに入れる（[`seed_state`]）
 fn load_settings(host: &dyn host::Host, first_run: FirstRun) -> Settings {
-    let loaded = host.load_config();
+    let loaded = smol::block_on(host.read_config());
     let unusable = loaded.unusable_reason();
     let (mut config, written, problems) = loaded.or_defaults();
-    let mut state = host.load_state();
+    let mut state = smol::block_on(host.read_state());
     let first_run = (state.setup == SetupMark::NotDone && first_run.applies())
         .then(|| first_run.os_locale(host));
     if let Some(os_locale) = &first_run {
@@ -515,15 +527,27 @@ fn seed_state(
     if seeded == *state {
         return seeded;
     }
-    match host.save_state(&seeded) {
-        Ok(()) => log::info!(
+    match smol::block_on(host.write_state(seeded.clone())) {
+        Answer::Done(Ok(())) => log::info!(
             "setup.seeded language={} keymap={}",
             seeded.choices.language.map_or("none", config_name),
             seeded.choices.keymap.map_or("none", config_name)
         ),
-        Err(_) => log::warn!("setup.seed_failed reason=io"),
+        Answer::Done(Err(_)) | Answer::Merged => log::warn!("setup.seed_failed reason=io"),
     }
     seeded
+}
+
+/// macOS に入っている SF Mono のファイルを読む（テーマを当てるときに登録する。ほかの OS では読まない。読めない
+/// ものは除く）
+fn read_sf_mono(host: &dyn host::Host) -> Vec<Vec<u8>> {
+    if !cfg!(target_os = "macos") {
+        return Vec::new();
+    }
+    theme::SF_MONO_FILES
+        .iter()
+        .filter_map(|path| smol::block_on(host.read_file_head(Path::new(path), u64::MAX)))
+        .collect()
 }
 
 /// 設定ファイルに書く名前（ログの値）

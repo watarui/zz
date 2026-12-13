@@ -24,7 +24,7 @@ use crate::actions::{CloseTab, SelectTab1, SelectTab2, ToggleCommandPalette};
 use crate::host::memory::MemoryHost;
 use crate::host::{Session, SessionTab, SessionText};
 use crate::registry::Compare;
-use crate::workspace::Workspace;
+use crate::workspace::{Remembered, Workspace};
 use zz_core::config::AppConfig;
 
 fn run_command(cx: &mut VisualTestContext, command: &str) {
@@ -498,10 +498,12 @@ fn startup_notices_wait_until_the_selected_tab_is_read(cx: &mut TestAppContext) 
     let dyn_host: Arc<dyn crate::host::Host> = host.clone();
     let problems = [Message::new("Logging is not available")];
     let tabs = vec![file(1, "/w/gone.txt"), untitled(2, "memo")];
+    let config = AppConfig::default();
+    let remembered = Remembered::read(Some(session(tabs, 1)), &config, dyn_host.as_ref());
     let (workspace, cx) = cx.add_window_view(|window, cx| {
         Workspace::new(
-            AppConfig::default(),
-            Some(session(tabs, 1)),
+            config,
+            remembered,
             Launch::Normal,
             &problems,
             dyn_host,

@@ -54,8 +54,8 @@ use zz_core::app::tabs::{Pin, Tab, TabId};
 use zz_core::cli::Launch;
 use zz_core::config::{AppConfig, KeyStyle};
 
-use super::Workspace;
 use super::palette_control::PaletteScope;
+use super::{Remembered, Workspace};
 use crate::actions::{CloseOtherTabs, CloseTab, NewTab, SelectLastTab, SelectTab1, TogglePin};
 use crate::diff_view::DiffView;
 use crate::host::memory::MemoryHost;
@@ -142,8 +142,9 @@ fn open_launched<'a>(
         crate::theme::load(cx);
     });
     let host: Arc<dyn crate::host::Host> = host.clone();
+    let remembered = Remembered::read(session, &config, host.as_ref());
     let (workspace, cx) = cx.add_window_view(|window, cx| {
-        Workspace::new(config, session, launch, &[], host, window, cx)
+        Workspace::new(config, remembered, launch, &[], host, window, cx)
     });
     cx.update(|window, _| window.activate_window());
     cx.run_until_parked();
@@ -177,9 +178,10 @@ fn open_wrapped<'a, V: Render>(
     let host: Arc<dyn crate::host::Host> = host.clone();
     let built = Rc::new(RefCell::new(None));
     let slot = built.clone();
+    let remembered = Remembered::read(session, &config, host.as_ref());
     let (_root, cx) = cx.add_window_view(move |window, cx| {
         let workspace =
-            cx.new(|cx| Workspace::new(config, session, Launch::Normal, &[], host, window, cx));
+            cx.new(|cx| Workspace::new(config, remembered, Launch::Normal, &[], host, window, cx));
         *slot.borrow_mut() = Some(workspace.clone());
         wrap(workspace, window, cx)
     });

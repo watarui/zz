@@ -29,7 +29,7 @@
 
 use std::borrow::Cow;
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::rc::Rc;
 use std::sync::{Arc, OnceLock};
 
@@ -55,7 +55,7 @@ use zz_core::message;
 use zz_core::vim::ModeKind;
 
 /// 同梱のテーマ（設定フォルダに書き出すときのファイル名と中身）
-const BUNDLED: [(&str, &str); 4] = [
+pub(crate) const BUNDLED: [(&str, &str); 4] = [
     ("zz.jsonc", include_str!("../themes/zz.jsonc")),
     ("ayu.json", include_str!("../themes/ayu.json")),
     ("one.json", include_str!("../themes/one.json")),
@@ -373,8 +373,9 @@ fn ask_fontconfig() -> SystemFonts {
     SystemFonts::default()
 }
 
-/// macOS に入っている SF Mono。ふつうのフォントとしては登録されていないので、ファイルを読み込んで使う
-const SF_MONO_FILES: [&str; 2] = [
+/// macOS に入っている SF Mono。ふつうのフォントとしては登録されていないので、起動のときにファイルを読んでおき
+/// （[`keep_sf_mono`]）、使うときに登録する
+pub const SF_MONO_FILES: [&str; 2] = [
     "/System/Library/Fonts/SFNSMono.ttf",
     "/System/Library/Fonts/SFNSMonoItalic.ttf",
 ];
@@ -390,20 +391,20 @@ fn font_resolves(name: &str, cx: &App) -> bool {
         .is_some_and(|found| found.family == name)
 }
 
-/// SF Mono を読み込めて、その名前で引けたら名前を返す（macOS 以外や、読めないときは `None`）
-#[expect(
-    clippy::disallowed_methods,
-    reason = "OS のフォントのファイルを、テーマを当てるときに画面のスレッドで読む（一時的な許し）"
-)]
+/// 起動のときに読んだ SF Mono のファイルの中身（[`keep_sf_mono`]）
+static SF_MONO: OnceLock<Vec<Vec<u8>>> = OnceLock::new();
+
+/// 起動のときに読んだ SF Mono のファイルの中身を覚えておく（ウインドウを出す前に、I/O ワーカーで読んだもの。
+/// 読めなかったものは除く。macOS 以外では空）
+pub fn keep_sf_mono(fonts: Vec<Vec<u8>>) {
+    let _ = SF_MONO.set(fonts);
+}
+
+/// SF Mono を読み込めて、その名前で引けたら名前を返す（macOS 以外や、読めていないときは `None`）
 fn sf_mono_font(cx: &App) -> Option<SharedString> {
-    if !cfg!(target_os = "macos") {
-        return None;
-    }
-    let fonts: Vec<Cow<'static, [u8]>> = SF_MONO_FILES
-        .iter()
-        .filter_map(|path| std::fs::read(path).ok())
-        .map(Cow::Owned)
-        .collect();
+    let fonts: Vec<Cow<'static, [u8]>> = SF_MONO.get().map_or_else(Vec::new, |fonts| {
+        fonts.iter().cloned().map(Cow::Owned).collect()
+    });
     if fonts.is_empty() {
         return None;
     }
@@ -493,24 +494,24 @@ struct UiFontFallbacks(Option<FontFallbacks>);
 
 impl Global for UiFontFallbacks {}
 
-/// テーマを読み込む。読めなかったファイルは知らせる文にして返す。
-///
-/// 何度呼んでもよい。テーマの一覧を開くたびに呼べば、置いたばかりのファイルも選べる
-/// （登録済みの名前のテーマは置き換わらない）
-pub fn load(cx: &mut App) -> Vec<Message> {
-    load_from(crate::paths::themes_dir().as_deref(), cx)
+/// 利用者のテーマファイル 1 つの、I/O ワーカーで読んだ中身（読めなければ OS のエラー）と場所
+#[derive(Debug)]
+pub struct ThemeText {
+    pub path: std::path::PathBuf,
+    pub text: std::io::Result<String>,
 }
 
-/// `dir` のテーマファイル、同梱のテーマの順に登録する（同じ名前ならフォルダのものが勝つ）
-#[expect(
-    clippy::disallowed_methods,
-    reason = "設定を読み直すときに画面のスレッドでテーマのファイルを読む。読む仕事と登録を分けるまでの一時的な許し"
-)]
-fn load_from(dir: Option<&Path>, cx: &mut App) -> Vec<Message> {
+/// I/O ワーカーで読んだ利用者のテーマファイル（名前順）、同梱のテーマの順に登録する（同じ名前なら利用者のものが
+/// 勝つ。登録済みの名前のテーマは置き換わらない）。読めなかったファイルは知らせる文にして返す。
+///
+/// 起動のとき・設定を読み直したとき・テーマの一覧を開いて読み直したときに呼ぶ
+pub fn register_read(themes: Vec<ThemeText>, cx: &mut App) -> Vec<Message> {
     let _span = crate::instrument::span("theme.load");
     let mut problems = Vec::new();
-    for path in theme_files(dir) {
-        let loaded = std::fs::read_to_string(&path)
+    for file in themes {
+        let path = file.path;
+        let loaded = file
+            .text
             .map_err(ThemeError::Io)
             .and_then(|text| register(&text, cx));
         if let Err(error) = loaded {
@@ -551,22 +552,10 @@ fn load_from(dir: Option<&Path>, cx: &mut App) -> Vec<Message> {
     problems
 }
 
-/// `dir` にあるテーマファイル（名前順）
-#[expect(
-    clippy::disallowed_methods,
-    reason = "設定を読み直すときに画面のスレッドでテーマのフォルダを読む。読む仕事と登録を分けるまでの一時的な許し"
-)]
-fn theme_files(dir: Option<&Path>) -> Vec<PathBuf> {
-    let Some(entries) = dir.and_then(|dir| std::fs::read_dir(dir).ok()) else {
-        return Vec::new();
-    };
-    let mut paths: Vec<_> = entries
-        .filter_map(Result::ok)
-        .map(|entry| entry.path())
-        .filter(|path| is_theme_file(path))
-        .collect();
-    paths.sort();
-    paths
+/// 同梱のテーマだけを登録する（テスト。設定フォルダは読まない）
+#[cfg(test)]
+pub fn load(cx: &mut App) -> Vec<Message> {
+    register_read(Vec::new(), cx)
 }
 
 /// 同梱のテーマの名前か（ログに名前を書いてよいかを決める。利用者が置いたテーマの名前は書かない）。
@@ -579,7 +568,7 @@ pub(crate) fn is_bundled(name: &str) -> bool {
     })
 }
 
-/// テーマファイルを読めなかったわけ（[`load_from`]）。知らせの文には全文（[`std::fmt::Display`]）を入れ、ログの
+/// テーマファイルを読めなかったわけ（[`register_read`]）。知らせの文には全文（[`std::fmt::Display`]）を入れ、ログの
 /// `debug` 以上の行には種類と位置（[`Self::log_reason`]）だけを書く
 #[derive(Debug)]
 pub(crate) enum ThemeError {
@@ -821,40 +810,6 @@ pub trait UiFallbacks: Styled + Sized {
 }
 
 impl<E: Styled> UiFallbacks for E {}
-
-/// 同梱のテーマを、設定フォルダにないものだけ書き出す（利用者が書き換えたものは上書きしない）。
-/// 起動のときに 1 度呼ぶ。書けなかったものは知らせる文にして返す
-pub fn install_bundled() -> Vec<Message> {
-    crate::paths::themes_dir().map_or_else(Vec::new, |dir| export_bundled(&dir))
-}
-
-#[expect(
-    clippy::disallowed_methods,
-    reason = "起動のとき、ウインドウを出す前に同梱のテーマを書き出す（一時的な許し）"
-)]
-fn export_bundled(dir: &Path) -> Vec<Message> {
-    let mut problems = Vec::new();
-    for (name, text) in BUNDLED {
-        let path = dir.join(name);
-        if path.exists() {
-            continue;
-        }
-        let written = std::fs::create_dir_all(dir).and_then(|()| std::fs::write(&path, text));
-        if let Err(error) = written {
-            problems.push(message!("Cannot write {}: {}", path.display(), error));
-        }
-    }
-    problems
-}
-
-/// テーマファイルとして読む拡張子か
-fn is_theme_file(path: &Path) -> bool {
-    path.extension()
-        .and_then(|extension| extension.to_str())
-        .is_some_and(|extension| {
-            extension.eq_ignore_ascii_case("json") || extension.eq_ignore_ascii_case("jsonc")
-        })
-}
 
 /// 設定の配色を当てる。`system` なら今のウインドウの外観に合わせる
 ///

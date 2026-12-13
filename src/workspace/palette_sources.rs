@@ -24,7 +24,7 @@ use zz_core::config::NonBlank;
 use zz_core::message;
 
 use super::Workspace;
-use super::config_watch::SavedBy;
+use super::config_watch::{Saved, SavedBy};
 use super::palette_control::PaletteScope;
 use super::tab_slot::TabText;
 use crate::host::Host;
@@ -126,6 +126,7 @@ impl Workspace {
     }
 
     pub(super) fn select_theme(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.reread_themes(window, cx);
         self.open_palette(
             PaletteScope::Themes,
             |_, _, cx| theme_choices(cx),
@@ -183,37 +184,51 @@ impl Workspace {
     ) {
         self.config.theme.preset = name.clone();
         self.push_config(window, cx);
-        let choices = [SetupChoice::Theme(name.as_str().into())];
-        if let Err(message) = self.save_choices(&choices, SavedBy::Theme) {
-            self.show_error(&message, cx);
-            return;
-        }
-        match self.follow_settings_file(&choices, window, cx) {
-            Some(precedence) => self.show_info(&precedence, cx),
-            None => self.show_info(&message!("Theme set to {}", name), cx),
-        }
+        let choices = vec![SetupChoice::Theme(name.as_str().into())];
+        let name = name.clone();
+        self.save_choices(
+            choices,
+            SavedBy::Theme,
+            window,
+            cx,
+            move |this, saved, _, cx| match saved {
+                Saved::Failed(message) => this.show_error(&message, cx),
+                Saved::Written(Some(precedence)) => this.show_info(&precedence, cx),
+                Saved::Written(None) => this.show_info(&message!("Theme set to {}", name), cx),
+            },
+        );
+    }
+
+    /// 設定フォルダのテーマを読み直すよう頼み（I/O ワーカーで）、届いたら登録する（テーマの一覧を開いたとき。置いた
+    /// ばかりのテーマも選べるように）。読めなかったものは読むときにファイルの名前だけでログに書く
+    /// （`theme.load_failed`）。ここでは数だけを debug に、フォルダの名前を含む文面は trace に書く
+    pub(super) fn reread_themes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let reading = self.host.read_definitions();
+        cx.spawn_in(window, async move |this, cx| {
+            let definitions = reading.await;
+            let _ = this.update_in(cx, |_, _, cx| {
+                let problems = crate::theme::register_read(definitions.themes, cx);
+                if !problems.is_empty() {
+                    log::debug!(
+                        "palette.source_failed source=themes problems={}",
+                        problems.len()
+                    );
+                }
+                for problem in problems {
+                    log::trace!(
+                        "palette.source_failed source=themes problem={}",
+                        crate::logger::value(crate::i18n::render(&problem))
+                    );
+                }
+            });
+        })
+        .detach();
     }
 }
 
-/// テーマの一覧（テーマの選択と、初期設定の 3 つ目）。
-///
-/// 設定フォルダに置いたばかりのテーマも選べるように、開くたびに読み直す。読めなかったものは読むときに
-/// ファイルの名前だけでログに書く（`theme.load_failed`）。ここでは数だけを debug に、フォルダの名前を含む文面は
-/// trace に書く
+/// テーマの一覧（テーマの選択と、初期設定の 3 つ目）: 登録してあるテーマ（起動のとき・設定を読み直したとき・
+/// 前に一覧を開いたときに読んだもの。[`Workspace::reread_themes`]）
 pub(super) fn theme_choices(cx: &mut App) -> PaletteContent {
-    let problems = crate::theme::load(cx);
-    if !problems.is_empty() {
-        log::debug!(
-            "palette.source_failed source=themes problems={}",
-            problems.len()
-        );
-    }
-    for problem in problems {
-        log::trace!(
-            "palette.source_failed source=themes problem={}",
-            crate::logger::value(crate::i18n::render(&problem))
-        );
-    }
     PaletteContent::Themes {
         names: crate::theme::names(cx),
         current: crate::theme::current(cx),

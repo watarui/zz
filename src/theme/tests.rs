@@ -1,3 +1,5 @@
+use std::path::PathBuf;
+
 use super::*;
 
 fn hsl(l: f32) -> Hsla {
@@ -72,22 +74,6 @@ fn only_bundled_theme_names_are_bundled() {
     for name in ["My Theme", "zz", "One", "zz dark", ""] {
         assert!(!is_bundled(name), "{name}");
     }
-}
-
-#[test]
-fn exports_missing_bundled_themes_without_overwriting() {
-    let dir = std::env::temp_dir().join(format!("zz-theme-export-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    assert_eq!(export_bundled(&dir), Vec::<zz_core::i18n::Message>::new());
-    for (name, text) in BUNDLED {
-        assert_eq!(std::fs::read_to_string(dir.join(name)).unwrap(), text);
-    }
-    let path = dir.join("zz.jsonc");
-    // 書き換えたものはそのまま残す
-    std::fs::write(&path, "{}").unwrap();
-    assert_eq!(export_bundled(&dir), Vec::<zz_core::i18n::Message>::new());
-    assert_eq!(std::fs::read_to_string(&path).unwrap(), "{}");
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 fn hex(text: &str) -> Color {
@@ -344,6 +330,25 @@ fn bundled_zz_themes_write_the_built_in_csv_columns() {
         rgb_of(&written[1].1),
         rgb_of(&ColumnColors::built_in(false).colors())
     );
+}
+
+/// `dir` のファイル（名前順。`None` なら置かない）を、I/O ワーカーが読んだテーマファイルとして登録する
+fn load_from(dir: Option<&Path>, cx: &mut App) -> Vec<Message> {
+    let mut paths: Vec<PathBuf> = dir.map_or_else(Vec::new, |dir| {
+        std::fs::read_dir(dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .collect()
+    });
+    paths.sort();
+    let themes = paths
+        .into_iter()
+        .map(|path| super::ThemeText {
+            text: std::fs::read_to_string(&path),
+            path,
+        })
+        .collect();
+    register_read(themes, cx)
 }
 
 /// 同梱のテーマだけを読み込み、見えないウインドウを 1 つ開く
@@ -1179,14 +1184,6 @@ fn ui_fallbacks_reach_elements_and_mono_replaces_them(cx: &mut gpui_kit::TestApp
         let mut element = gpui_kit::div().ui_fallbacks(cx);
         assert_eq!(element.text_style().font_fallbacks, None);
     });
-}
-
-#[test]
-fn theme_files_are_json_or_jsonc() {
-    assert!(is_theme_file(Path::new("/t/zz.jsonc")));
-    assert!(is_theme_file(Path::new("/t/One.JSON")));
-    assert!(!is_theme_file(Path::new("/t/notes.txt")));
-    assert!(!is_theme_file(Path::new("/t/json")));
 }
 
 /// fontconfig が選んだフォント（ファイルと番号）を GPUI が呼ぶ名前にする所（[`FaceNames`]）。

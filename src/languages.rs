@@ -4,21 +4,20 @@
 //! 同じ一覧を見るよう、引数で持ち回らずにここに置く。Core は一覧を持たず、判定した結果（`Language`）だけを
 //! 引数で受け取る。
 //!
-//! 設定を読み直すと一覧も作り直す（[`load`]）。作り直しても、開いているタブが持つ `Language` はそのまま使える
+//! 起動のとき・設定を読み直すときに、I/O ワーカーが読んで作った一覧に入れ替える（[`install`]）。作り直しても、開いているタブが持つ `Language` はそのまま使える
 //! （定義への参照を自分で持っている）。
 
 use std::path::Path;
 use std::sync::{Arc, LazyLock, PoisonError, RwLock};
 
 use zz_core::app::document::LanguageChoice;
-use zz_core::syntax::{Language, LanguageDefinition, Languages};
+#[cfg(test)]
+use zz_core::syntax::LanguageDefinition;
+use zz_core::syntax::{Language, Languages};
 
-use zz_core::i18n::Message;
-use zz_core::message;
+use crate::i18n::t;
 
-use crate::i18n::{render, t};
-
-/// 今の一覧。[`load`] を呼ぶまでは組み込みの言語だけ
+/// 今の一覧。[`install`] を呼ぶまでは組み込みの言語だけ
 static CURRENT: LazyLock<RwLock<Arc<Languages>>> =
     LazyLock::new(|| RwLock::new(Arc::new(Languages::builtin())));
 
@@ -31,20 +30,6 @@ pub fn current() -> Arc<Languages> {
         .clone()
 }
 
-/// 言語の定義を読み込む。読めなかったファイルは知らせる文にして返す。
-///
-/// 何度呼んでもよい（毎回、組み込みの言語から作り直す。消した定義ファイルの言語は一覧から消える）
-pub fn load() -> Vec<Message> {
-    let _span = crate::instrument::span("languages.load");
-    let mut languages = Languages::builtin();
-    let problems =
-        crate::paths::syntax_dir().map_or_else(Vec::new, |dir| add_from_dir(&mut languages, &dir));
-    #[cfg(test)]
-    let _kept = add_kept_for_tests(&mut languages);
-    replace(languages);
-    problems
-}
-
 /// 今の一覧を入れ替える。ログにも渡す（パスが機微な言語の定義に当たるファイルの名前を伏せる。ログはこの
 /// モジュールより下の層なので、一覧を自分で引かない）
 fn replace(languages: Languages) {
@@ -53,9 +38,14 @@ fn replace(languages: Languages) {
     *CURRENT.write().unwrap_or_else(PoisonError::into_inner) = languages;
 }
 
-/// 一覧を入れ替える（画面を出さないテストで、定義ファイルを読み直したことにする）
-#[cfg(test)]
-pub fn install(mut languages: Languages) {
+/// 一覧を入れ替える（I/O ワーカーが読んだ定義の一覧。組み込みの言語に、利用者の定義を足したもの）。
+///
+/// 開いているタブが持つ `Language` はそのまま使える（定義への参照を自分で持っている）。テストでは、覚えさせた定義
+/// （`keep_for_tests`）も足し直す
+pub fn install(languages: Languages) {
+    #[cfg(test)]
+    let mut languages = languages;
+    #[cfg(test)]
     let _kept = add_kept_for_tests(&mut languages);
     replace(languages);
 }
@@ -65,7 +55,7 @@ pub fn install(mut languages: Languages) {
 static KEPT_FOR_TESTS: std::sync::Mutex<Vec<LanguageDefinition>> =
     std::sync::Mutex::new(Vec::new());
 
-/// 定義を今の一覧に足し、このあと一覧を入れ替えても（[`install`]・[`load`]）足し直す。
+/// 定義を今の一覧に足し、このあと一覧を入れ替えても（[`install`]）足し直す。
 ///
 /// 一覧はプロセスに 1 つで、並べて動くほかのテストが組み込みの一覧に戻すので、ファイルを開くときの判定に作り話の
 /// 言語を当てたいテストはこれを使う（名前と拡張子がほかに当たらない作り話の定義だけを渡す）
@@ -160,69 +150,6 @@ pub fn label(choice: &LanguageChoice) -> String {
     }
 }
 
-/// フォルダの `*.toml` を名前順に読んで足す。読めなかったファイルは知らせる文にして返す。
-/// フォルダがなければ何もしない
-#[expect(
-    clippy::disallowed_methods,
-    reason = "設定を読み直すときに画面のスレッドで言語の定義を読む。読む仕事と登録を分けるまでの一時的な許し"
-)]
-fn add_from_dir(languages: &mut Languages, dir: &Path) -> Vec<Message> {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return Vec::new();
-    };
-    let mut paths: Vec<_> = entries
-        .filter_map(Result::ok)
-        .map(|entry| entry.path())
-        .filter(|path| is_definition_file(path))
-        .collect();
-    paths.sort();
-    let mut problems = Vec::new();
-    for path in paths {
-        let text = match std::fs::read_to_string(&path) {
-            Ok(text) => text,
-            Err(error) => {
-                log::warn!(
-                    "syntax.load_failed name={} reason=io error={}",
-                    crate::logger::file_value(&path),
-                    crate::logger::value(&error)
-                );
-                problems.push(message!("Cannot read syntax {}: {}", path.display(), error));
-                continue;
-            }
-        };
-        match LanguageDefinition::parse(&text) {
-            Ok(syntax) => languages.add(syntax),
-            Err(error) => {
-                // 誤りの文は、書いたキーの名前や TOML の誤った所を引くので trace の行にだけ
-                let name = crate::logger::file_value(&path);
-                let message = render(&error.message());
-                log::warn!("syntax.load_failed name={name} reason={}", error.kind());
-                log::trace!(
-                    "syntax.load_failed name={name} error={}",
-                    crate::logger::value(&message)
-                );
-                problems.push(message!(
-                    "Cannot read syntax {}: {}",
-                    path.display(),
-                    message
-                ));
-            }
-        }
-    }
-    problems
-}
-
-#[expect(
-    clippy::disallowed_methods,
-    reason = "言語の定義のフォルダを読むときに、ファイルかを調べる（add_from_dir と同じ一時的な許し）"
-)]
-fn is_definition_file(path: &Path) -> bool {
-    path.is_file()
-        && path
-            .extension()
-            .is_some_and(|extension| extension.eq_ignore_ascii_case("toml"))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -276,79 +203,6 @@ mod tests {
         assert_eq!(detect_path_resolving(&missing).name(), "Sample Vault");
         assert!(!detect_path(&missing).is_sensitive());
         std::fs::remove_dir_all(&dir).unwrap();
-    }
-
-    const LOG: &str = r#"
-name = "Log"
-extensions = ["log"]
-
-[[rules]]
-match = "ERROR"
-scope = "keyword"
-"#;
-
-    #[test]
-    fn readable_definitions_are_added_and_broken_ones_are_reported() {
-        let dir = temporary_dir("mixed");
-        std::fs::write(dir.join("log.toml"), LOG).unwrap();
-        std::fs::write(dir.join("broken.toml"), "name = ").unwrap();
-        std::fs::write(dir.join("notes.txt"), "not a definition").unwrap();
-        let mut languages = Languages::builtin();
-        let before = languages.all().len();
-        let (problems, lines) = {
-            let mut problems = Vec::new();
-            let lines = crate::test_support::capture_log(|| {
-                problems = add_from_dir(&mut languages, &dir);
-            });
-            (problems, lines)
-        };
-        assert_eq!(problems.len(), 1, "{problems:?}");
-        assert!(problems[0].to_string().contains("broken.toml"));
-        // ログの warn の行は種類だけ。誤りの文（TOML の誤った所）は trace の行にだけ
-        let failed: Vec<_> = lines
-            .iter()
-            .filter(|line| line.text.starts_with("syntax.load_failed"))
-            .map(|line| (line.level, line.text.as_str()))
-            .collect();
-        assert_eq!(
-            failed[0],
-            (
-                log::Level::Warn,
-                "syntax.load_failed name=broken.toml reason=toml"
-            )
-        );
-        assert_eq!(failed[1].0, log::Level::Trace);
-        assert_eq!(failed.len(), 2);
-        assert_eq!(languages.all().len(), before + 1);
-        let log = languages.by_name("Log").unwrap();
-        assert!(log.rules().is_some());
-        assert_eq!(languages.detect_path("/var/log/app.log"), log);
-        std::fs::remove_dir_all(&dir).unwrap();
-    }
-
-    #[test]
-    fn user_definition_replaces_builtin_of_same_name() {
-        let dir = temporary_dir("override");
-        std::fs::write(
-            dir.join("json.toml"),
-            "name = \"JSON\"\nextensions = [\"json\"]\n\n[[rules]]\nmatch = \"true\"\nscope = \"keyword\"\n",
-        )
-        .unwrap();
-        let mut languages = Languages::builtin();
-        let before = languages.all().len();
-        assert_eq!(add_from_dir(&mut languages, &dir), Vec::<Message>::new());
-        assert_eq!(languages.all().len(), before);
-        let json = languages.detect_path("/tmp/a.json");
-        assert_eq!(json.name(), "JSON");
-        assert!(json.rules().is_some(), "利用者の定義（ルール）に置き換わる");
-        std::fs::remove_dir_all(&dir).unwrap();
-    }
-
-    #[test]
-    fn missing_folder_is_not_a_problem() {
-        let dir = temporary_dir("missing").join("nowhere");
-        let mut languages = Languages::builtin();
-        assert_eq!(add_from_dir(&mut languages, &dir), Vec::<Message>::new());
     }
 
     #[test]

@@ -664,8 +664,7 @@ fn go_to_file_shows_no_preview_of_a_file_sensitive_only_through_a_link(cx: &mut 
     host.save_recent(&zz_core::app::recent_files::RecentFiles::from_saved(
         [path.clone()],
         10,
-    ))
-    .expect("the memory host saves");
+    ));
     let (workspace, cx) = open(cx, &host, None);
     let preview = |cx: &mut VisualTestContext| {
         act(cx, GoToFile);
@@ -701,8 +700,7 @@ fn go_to_file_shows_no_preview_of_a_file_sensitive_only_by_its_first_line(cx: &m
     host.save_recent(&zz_core::app::recent_files::RecentFiles::from_saved(
         [path],
         10,
-    ))
-    .expect("the memory host saves");
+    ));
     let (workspace, cx) = open(cx, &host, None);
     let preview = |cx: &mut VisualTestContext| {
         act(cx, GoToFile);

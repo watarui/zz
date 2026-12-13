@@ -44,6 +44,7 @@ use zz_core::app::document::{
 };
 use zz_core::app::key_ledger;
 use zz_core::app::recent_commands::RecentCommands;
+use zz_core::app::recent_files::RecentFiles;
 use zz_core::app::status_notice::Severity;
 use zz_core::app::tab_queries::Others;
 use zz_core::app::tabs::{CloseMode, Tab, TabId, Tabs, TabsEffect, TabsEvent};
@@ -63,7 +64,7 @@ use crate::actions::{
     ToggleVim,
 };
 use crate::document_view::{DocumentView, DocumentViewEvent, FileOp, Shown};
-use crate::host::{FileRead, Host, Probed, ReadAs, Reveal, WriteOutcome};
+use crate::host::{FileRead, Host, HostFuture, Probed, ReadAs, Reveal, WriteOutcome};
 use crate::host::{Session, SessionTab};
 use crate::registry::OnCommand as _;
 use crate::tab_content::TabContent;
@@ -336,6 +337,9 @@ pub struct Workspace {
     /// 終了するとき・ウインドウを閉じるときに、裏で書いている保存を待つか（「終了する」を選んだらもう待たない。
     /// [`close`]）
     exit_writes: close::ExitWrites,
+    /// 終了するとき・ウインドウを閉じるときに頼んだ、設定・データのフォルダの書く仕事の終わり（終わる前にまとめて待つ:
+    /// [`Self::wait_for_data_writes`]）
+    exit_data_writes: Vec<HostFuture<()>>,
     /// 前の起動が残した保存の一時ファイルのうち、まだ消せていないもの（はじめは戻したセッションのもの。消し終えたら
     /// 消せずに残ったもの）。セッションに書き出し、次の起動でもう 1 度消す（[`persist`]）
     save_temporaries: Vec<PathBuf>,
@@ -494,6 +498,30 @@ async fn read_deferred(
     (loaded, resolved)
 }
 
+/// 起動のときに読んだ、前の起動から残っているもの（[`Workspace::new`] に渡す）
+pub struct Remembered {
+    /// 戻すセッション（読まなかった・なかったときは `None`）
+    pub session: Option<Session>,
+    /// 最近使ったファイル
+    pub recent: RecentFiles,
+    /// パレットで最近実行したコマンド
+    pub recent_commands: RecentCommands,
+}
+
+impl Remembered {
+    /// 最近使ったファイルとコマンドを読み（I/O ワーカーの仕事を待つ）、`session` と合わせる。待つので、ウインドウを
+    /// 出す前の起動の準備（とテスト）だけが呼ぶ
+    pub fn read(session: Option<Session>, config: &AppConfig, host: &dyn Host) -> Self {
+        smol::block_on(async {
+            Self {
+                session,
+                recent: host.read_recent(recent_files::limit(config)).await,
+                recent_commands: host.read_recent_commands().await,
+            }
+        })
+    }
+}
+
 impl Workspace {
     /// 保存しておいたセッションがあれば戻し、なければ空の無題のタブで始める（中身が空の無題のタブは、
     /// 戻したものも作ったものも、引数で開けたものがあれば閉じる: [`Self::open_arguments`]）。
@@ -503,7 +531,7 @@ impl Workspace {
     /// ステータスバーに出す
     pub fn new(
         config: AppConfig,
-        session: Option<Session>,
+        remembered: Remembered,
         launch: Launch,
         problems: &[Message],
         host: Arc<dyn Host>,
@@ -512,6 +540,11 @@ impl Workspace {
     ) -> Self {
         // 並びを戻して、選んでいるタブの画面を作り終えるまで
         let restoring = crate::instrument::span("session.restore");
+        let Remembered {
+            session,
+            recent,
+            recent_commands,
+        } = remembered;
         let session = session.filter(|_| launch.keeps_session());
         let from_session = session.is_some();
         let save_temporaries = session
@@ -534,8 +567,8 @@ impl Workspace {
             last_id,
             tab_bar: TabBarState::new(),
             palette: None,
-            recent: RecentFilesTracker::load(&config, host.clone()),
-            recent_commands: host.load_recent_commands(),
+            recent: RecentFilesTracker::new(recent, host.clone(), cx),
+            recent_commands,
             double_shift: DoubleShiftWatch::new(window, cx),
             closed: ClosedTabs::default(),
             persisting: None,
@@ -558,6 +591,7 @@ impl Workspace {
             closing_after_writing: Vec::new(),
             writes_after_close: Vec::new(),
             exit_writes: close::ExitWrites::default(),
+            exit_data_writes: Vec::new(),
             save_temporaries,
             last_session_tabs: HashMap::new(),
             clipboard: clipboard_expiry::ClipboardWatch::default(),
@@ -650,6 +684,7 @@ impl Workspace {
                 this.write_usage_now("close", cx);
                 this.write_setup_on_exit();
                 this.clipboard_quitting(cx);
+                this.wait_for_data_writes();
             }),
             cx.on_app_quit(|this, cx| {
                 // 終了を直に頼まれた（閉じてよいかを確かめずに来た）なら、ここで上限まで待つ（書き終えなかった名前を
@@ -662,6 +697,7 @@ impl Workspace {
                 this.write_usage_now("quit", cx);
                 this.write_setup_on_exit();
                 this.clipboard_quitting(cx);
+                this.wait_for_data_writes();
                 async {}
             }),
         ]
@@ -1044,28 +1080,38 @@ impl Workspace {
     /// 数えないことにしていれば、書き戻さずに今の累計を読むだけ。書き戻せなければ、取り出したものを貯める所へ戻し
     /// （次に書き戻すときに入る）、表は開かずに知らせる
     fn open_usage(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let totals = match crate::usage::tally(cx).take() {
-            Some(taken) => match self.host.merge_usage(&taken.delta()) {
+        // 書き戻す・読むのは I/O ワーカー。届いてから表を開く
+        let taken = crate::usage::tally(cx).take();
+        let host = self.host.clone();
+        cx.spawn_in(window, async move |this, cx| {
+            let totals = match taken {
+                Some(taken) => match host.add_usage(taken.delta()).await {
+                    Ok(totals) => {
+                        usage_write::log_saved("table", &taken);
+                        Ok(totals)
+                    }
+                    Err(error) => Err((taken, error)),
+                },
+                None => Ok(host.read_usage().await),
+            };
+            let _ = this.update_in(cx, |this, window, cx| match totals {
                 Ok(totals) => {
-                    usage_write::log_saved("table", &taken);
-                    totals
+                    let text = zz_core::app::usage::markdown(
+                        crate::i18n::language(),
+                        &totals,
+                        &crate::registry::usage_commands(),
+                        &crate::registry::leader(&this.config),
+                    );
+                    this.open_disposable(text, window, cx);
                 }
-                Err(error) => {
+                Err((taken, error)) => {
                     crate::usage::tally(cx).put_back(taken);
                     log::warn!("usage.save_failed error={}", crate::logger::value(&error));
-                    self.show_error(&message!("Cannot save the usage counts: {}", error), cx);
-                    return;
+                    this.show_error(&message!("Cannot save the usage counts: {}", error), cx);
                 }
-            },
-            None => self.host.load_usage(),
-        };
-        let text = zz_core::app::usage::markdown(
-            crate::i18n::language(),
-            &totals,
-            &crate::registry::usage_commands(),
-            &crate::registry::leader(&self.config),
-        );
-        self.open_disposable(text, window, cx);
+            });
+        })
+        .detach();
     }
 
     /// zz が作った Markdown（キーの台帳・使用回数の表）を、読むだけの使い捨てのタブで開く。同じ中身のタブ
@@ -1083,10 +1129,15 @@ impl Workspace {
 
     /// 設定ファイルをタブで開く（なければひな形を作る）
     fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        match self.host.ensure_config() {
-            Ok(path) => self.open_path(&path, window, cx),
-            Err(message) => self.show_error(&message, cx),
-        }
+        let making = self.host.make_config();
+        cx.spawn_in(window, async move |this, cx| {
+            let made = making.await;
+            let _ = this.update_in(cx, |this, window, cx| match made {
+                Ok(path) => this.open_path(&path, window, cx),
+                Err(message) => this.show_error(&message, cx),
+            });
+        })
+        .detach();
     }
 
     /// ログファイルをタブで開く。開く前に、ここまでの処理時間の集計を書き足しておく

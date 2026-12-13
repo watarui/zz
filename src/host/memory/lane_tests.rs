@@ -11,7 +11,7 @@ use zz_core::encoding::TextEncoding;
 use zz_core::syntax::Sensitivity;
 
 use super::{MemoryHost, STATE_FILE};
-use crate::host::io_worker::JobKind;
+use crate::host::io_worker::{DataKind, JobKind};
 use crate::host::{Answer, Host as _, HostFuture, PathKind, ReadAs, WriteOutcome};
 
 /// 届いていれば結果（テストのスレッドで 1 度だけ確かめる。待たない）
@@ -138,7 +138,10 @@ fn kept_state_writes_are_merged_into_the_last() {
     host.hold_lane(STATE_FILE);
     let mut first = host.write_state(state_with(KeyStyle::Plain));
     let mut last = host.write_state(state_with(KeyStyle::Vim));
-    assert_eq!(host.queued(STATE_FILE), [JobKind::SaveState]);
+    assert_eq!(
+        host.queued(STATE_FILE),
+        [JobKind::Data(DataKind::SaveState)]
+    );
     assert_eq!(now(&mut first), Some(Answer::Merged));
     assert_eq!(host.release_lane(STATE_FILE), 1);
     assert_eq!(now(&mut last), Some(Answer::Done(Ok(()))));

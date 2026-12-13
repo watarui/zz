@@ -6,27 +6,22 @@ use std::time::{Duration, SystemTime};
 
 use zz_core::app::clipboard_expiry::ClipboardReach;
 use zz_core::app::document::DiskStamp;
-use zz_core::app::recent_commands::RecentCommands;
-use zz_core::app::recent_files::RecentFiles;
 use zz_core::app::save_method::{
     self, AfterFailure, FailedStep, FileFacts, FileKind, FolderKind, InPlaceReason, Ownership,
     Proceed, SaveMethod, TemporaryId, WriteAccess, WritePhase,
 };
 use zz_core::app::state_file::StateFile;
-use zz_core::app::tabs::TabId;
-use zz_core::app::usage::{UsageDelta, UsageTotals};
+use zz_core::app::usage::UsageTotals;
 use zz_core::command::CommandId;
 use zz_core::encoding::{DecodedFile, FileMode, TextEncoding};
 use zz_core::git::GitInfo;
 use zz_core::i18n::Message;
 
-use super::io_worker::{self, FileJob, FileRead, JobKind, LaneKey, Places, ReadAs};
+use super::io_worker::{self, FileJob, FileRead, JobKind, LaneKey, ReadAs};
 use super::{Host, HostFuture, Reveal, WriteOutcome, WriteResult};
 use crate::external_command::CommandFailure;
-use crate::host::config_file::Loaded;
 use crate::host::file::{LoadError, PathKind, Probed, SaveError};
-use crate::host::recording_store::RecordingFiles;
-use crate::host::session::{Ledger, Session, SessionTextRead, TextFile, TextProblem, TextRef};
+use crate::host::session::{Ledger, Session, SessionTextRead, TextFile, TextProblem};
 use crate::host::zz_command::{Installed, NotInstalled};
 
 /// 書き出されたセッションの要点（タブの ID の並びと、選んでいるタブ）
@@ -224,15 +219,14 @@ pub struct SavedRecording {
 /// テストの環境で入力の記録を置くフォルダ
 pub const RECORDINGS_DIR: &str = "/data/recordings";
 
-/// テストの環境の状態ファイル（状態ファイルを書く仕事のレーン）
+/// テストの環境の状態ファイル（状態ファイルを読み書きする仕事のレーン）
 pub const STATE_FILE: &str = "/state/state.toml";
 
-/// テストの環境のデータフォルダと設定フォルダのファイルの場所
-fn places() -> Places {
-    Places {
-        state_file: Some(PathBuf::from(STATE_FILE)),
-    }
-}
+/// テストの環境の設定ファイル（置き場所を決めていない設定ファイルの仕事のレーン。決めていればそのパス）
+pub const CONFIG_FILE: &str = "/config/zz/config.toml";
+
+/// テストの環境のデータフォルダ（セッションの書き出しのレーン。最近使ったものなどのレーンは、この中のファイル）
+pub const DATA_DIR: &str = "/data";
 
 /// テストの環境の今日（時計を読まない。使用回数の数え始めた日になる）
 pub const USAGE_TODAY: &str = "2026-12-10";
@@ -805,12 +799,10 @@ impl MemoryHost {
             FileJob::List { dir, limit, reply } => {
                 let _ = reply.try_send(self.list_files(&dir, limit));
             }
-            FileJob::SaveState { state, reply } => {
-                let _ = reply.try_send(self.save_state(&state));
-            }
             FileJob::ReadSessionText { file, reply } => {
                 let _ = reply.try_send(self.read_session_text_now(&file));
             }
+            FileJob::Data(job) => self.run_data(job),
         }
     }
 
@@ -1332,7 +1324,7 @@ impl Host for MemoryHost {
 
     /// 止めているレーン（[`MemoryHost::hold_lane`]）の仕事は預かり、ほかは頼まれたときにこのスレッドで実行する
     fn submit(&self, job: FileJob) {
-        let key = job.lane(&places());
+        let key = job.lane(&self.places());
         {
             let mut held = lock(&self.held_lanes);
             if let Some(queue) = key.and_then(|key| held.get_mut(&key)) {
@@ -1438,174 +1430,9 @@ impl Host for MemoryHost {
         lock(&self.os_notifications).push((title.to_string(), body.to_string()));
     }
 
-    fn load_config(&self) -> Loaded {
-        match &lock(&self.config).text {
-            Some(text) => crate::host::config_file::from_text(text),
-            None => crate::host::config_file::defaults(),
-        }
-    }
-
-    fn config_modified(&self) -> Option<SystemTime> {
-        let config = lock(&self.config);
-        config.text.as_ref()?;
-        Some(SystemTime::UNIX_EPOCH + Duration::from_secs(config.revision))
-    }
-
-    /// 利用者の設定フォルダは読まない（組み込みのテーマと言語だけ）
-    fn reload_definitions(&self, _: &mut gpui_kit::App) -> Vec<zz_core::i18n::Message> {
-        Vec::new()
-    }
-
-    /// 置き場所を決めていれば（[`MemoryHost::with_config_file`]）、本物と同じく、なければひな形を書いて
-    /// その場所を返す（あれば中身を変えない）
-    fn ensure_config(&self) -> Result<PathBuf, zz_core::i18n::Message> {
-        let (path, exists) = {
-            let config = lock(&self.config);
-            (config.path.clone(), config.text.is_some())
-        };
-        let path = path.ok_or(zz_core::i18n::Message::from("no settings file in tests"))?;
-        if !exists {
-            self.write_config(zz_core::config::TEMPLATE);
-        }
-        Ok(path)
-    }
-
-    fn load_state(&self) -> StateFile {
-        lock(&self.state).clone().unwrap_or_default()
-    }
-
-    fn save_state(&self, state: &StateFile) -> Result<(), zz_core::i18n::Message> {
-        self.state_writes.fetch_add(1, Ordering::Relaxed);
-        if *lock(&self.state_unwritable) {
-            return Err(zz_core::message!(
-                "Cannot write {}: {}",
-                "state.toml",
-                std::io::Error::from(std::io::ErrorKind::PermissionDenied)
-            ));
-        }
-        *lock(&self.state) = Some(state.clone());
-        Ok(())
-    }
-
     /// 分からない（初めての起動の値は、Core のテストと場面で見る）
     fn os_locale(&self) -> Option<String> {
         None
-    }
-
-    fn persist_session(&self, session: &Session) -> std::io::Result<()> {
-        lock(&self.session_spans).push(crate::instrument::running());
-        if *lock(&self.session_unwritable) {
-            return Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied));
-        }
-        let mut ledger = lock(&self.session_ledger);
-        let written = ledger.write(session, |id, text| {
-            let mut writes = lock(&self.session_text_writes);
-            writes.push(id.get());
-            Ok(TextRef::new(
-                format!("{:x}-{}.txt", id.get(), writes.len()),
-                text.len(),
-            ))
-        })?;
-        ledger.commit(written);
-        lock(&self.sessions).push(PersistedSession {
-            tabs: session
-                .tabs
-                .iter()
-                .map(|session_tab| session_tab.tab.id.get())
-                .collect(),
-            selected: session.selected.map(TabId::get),
-        });
-        *lock(&self.last_session) = Some(session.clone());
-        Ok(())
-    }
-
-    fn load_recent(&self, limit: usize) -> RecentFiles {
-        RecentFiles::from_saved(lock(&self.recent).clone(), limit)
-    }
-
-    fn save_recent(&self, recent: &RecentFiles) -> std::io::Result<()> {
-        *lock(&self.recent) = recent.paths().to_vec();
-        Ok(())
-    }
-
-    fn load_recent_commands(&self) -> RecentCommands {
-        RecentCommands::from_saved(lock(&self.recent_commands).clone())
-    }
-
-    fn save_recent_commands(&self, recent: &RecentCommands) -> std::io::Result<()> {
-        *lock(&self.recent_commands) = recent.ids().to_vec();
-        Ok(())
-    }
-
-    fn load_usage(&self) -> UsageTotals {
-        lock(&self.usage).clone()
-    }
-
-    /// 本物と同じく、空の増分でも数え始めた日を入れる。今日はいつも [`USAGE_TODAY`]
-    fn merge_usage(&self, delta: &UsageDelta) -> std::io::Result<UsageTotals> {
-        if *lock(&self.usage_unwritable) {
-            return Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied));
-        }
-        let mut usage = lock(&self.usage);
-        usage.merge(delta, USAGE_TODAY);
-        Ok(usage.clone())
-    }
-
-    /// 本物と同じく、同じ名前のフォルダがあれば `-2` などを付ける
-    fn save_recording(&self, files: &RecordingFiles) -> std::io::Result<PathBuf> {
-        if *lock(&self.recordings_unwritable) {
-            return Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied));
-        }
-        let mut recordings = lock(&self.recordings);
-        let taken = |folder: &Path| recordings.iter().any(|saved| saved.folder == folder);
-        let mut folder = Path::new(RECORDINGS_DIR).join(&files.name);
-        let mut suffix = 1;
-        while taken(&folder) {
-            suffix += 1;
-            folder = Path::new(RECORDINGS_DIR).join(format!("{}-{suffix}", files.name));
-        }
-        recordings.push(SavedRecording {
-            folder: folder.clone(),
-            name: files.name.clone(),
-            scene: files.scene.clone(),
-            rewrites: 0,
-            body: files
-                .body
-                .as_ref()
-                .map(|body| (body.name.clone(), body.bytes.clone())),
-        });
-        Ok(folder)
-    }
-
-    fn rewrite_recording(&self, folder: &Path, scene: &str) -> std::io::Result<()> {
-        if *lock(&self.recordings_unwritable) {
-            return Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied));
-        }
-        let mut recordings = lock(&self.recordings);
-        let saved = recordings
-            .iter_mut()
-            .find(|saved| saved.folder == folder)
-            .ok_or_else(|| std::io::Error::from(std::io::ErrorKind::NotFound))?;
-        saved.scene = scene.to_string();
-        saved.rewrites += 1;
-        Ok(())
-    }
-
-    fn remove_recording(&self, folder: &Path) -> std::io::Result<()> {
-        if *lock(&self.recordings_unwritable) {
-            return Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied));
-        }
-        let mut recordings = lock(&self.recordings);
-        let before = recordings.len();
-        recordings.retain(|saved| saved.folder != folder);
-        if recordings.len() == before {
-            return Err(std::io::Error::from(std::io::ErrorKind::NotFound));
-        }
-        Ok(())
-    }
-
-    fn config_text(&self) -> std::io::Result<Option<String>> {
-        Ok(lock(&self.config).text.clone())
     }
 
     fn run_external_command(
@@ -1650,3 +1477,5 @@ impl Host for MemoryHost {
 
 #[cfg(test)]
 mod lane_tests;
+
+mod data;

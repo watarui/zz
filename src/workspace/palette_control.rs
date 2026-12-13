@@ -26,6 +26,7 @@ use super::actions::{
 };
 use super::tab_bar::TITLE_BAR_HEIGHT;
 use crate::document_view::DocumentView;
+use crate::host::Answer;
 use crate::i18n::t;
 use crate::palette_entries;
 use crate::palette_view::{self, PaletteContent, PaletteEvent, PaletteView, Placement};
@@ -169,16 +170,24 @@ impl Workspace {
         (entries, recent)
     }
 
-    /// パレットから実行したコマンドを最近使ったものとして覚え、並びが変わったら保存する
-    fn remember_command(&mut self, id: CommandId) {
-        if self.recent_commands.ran(id)
-            && let Err(error) = self.host.save_recent_commands(&self.recent_commands)
-        {
-            log::warn!(
-                "recent.commands_save_failed error={}",
-                crate::logger::value(error)
-            );
+    /// パレットから実行したコマンドを最近使ったものとして覚え、並びが変わったら保存するよう頼む（I/O ワーカーで。
+    /// まだ書き始めていない前の頼みは、これに替わる。書けなかったことは、届いたらログに残す）
+    fn remember_command(&mut self, id: CommandId, cx: &mut Context<Self>) {
+        if !self.recent_commands.ran(id) {
+            return;
         }
+        let writing = self
+            .host
+            .write_recent_commands(self.recent_commands.clone());
+        cx.spawn(async move |_, _| {
+            if let Answer::Done(Err(error)) = writing.await {
+                log::warn!(
+                    "recent.commands_save_failed error={}",
+                    crate::logger::value(error)
+                );
+            }
+        })
+        .detach();
     }
 
     /// パレットに並べる操作（選んでいるタブで効くものだけ）
@@ -266,7 +275,7 @@ impl Workspace {
                 }
                 self.close_palette(PaletteClosedBy::Chosen, window, cx);
                 if let Some(id) = *id {
-                    self.remember_command(id);
+                    self.remember_command(id, cx);
                     count_palette_run(run, id, cx);
                 }
                 self.run_command(run.clone(), window, cx);

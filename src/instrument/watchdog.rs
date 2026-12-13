@@ -85,10 +85,10 @@ pub fn start_for_scene(cx: &mut App) -> Heartbeat {
     heartbeat
 }
 
-/// 製品では裏のスレッドで流すスパン（変わったあとに間を置いて書く、セッションの書き出し）。場面の再生では、これが
-/// 走っている間を止まりに数えない。製品で画面のスレッドに移したら、ここから外す。
-/// 終了するとき・ウインドウを閉じるときに画面のスレッドで書くセッションの書き出しは、別の名前
-/// （`session.persist_now`）で測るので、ここに入れず、遅ければ止まりに数える
+/// 製品では裏のスレッドで流すスパン（I/O ワーカーで書く、セッションの書き出し。テストの環境は画面のスレッドで
+/// 書く）。場面の再生では、これが走っている間を止まりに数えない。製品で画面のスレッドに移したら、ここから外す。
+/// 終了するとき・ウインドウを閉じるときに、頼んだ書き出しを画面のスレッドで待つ間は、別の名前
+/// （`app.exit_wait`）で測るので、ここに入れず、遅ければ止まりに数える
 #[cfg(any(test, feature = "scene-player"))]
 const OFF_UI_SPANS: [&str; 1] = ["session.persist"];
 
@@ -488,7 +488,7 @@ mod tests {
         assert!(runs_off_ui_work(&["session.persist"]));
         assert!(runs_off_ui_work(&["frame", "session.persist"]));
         assert!(!runs_off_ui_work(&["vim.key", "session.restore"]));
-        assert!(!runs_off_ui_work(&["session.persist_now"]));
+        assert!(!runs_off_ui_work(&["app.exit_wait"]));
         assert!(!runs_off_ui_work(&[]));
     }
 

@@ -16,8 +16,8 @@ use zz_core::app::recent_commands::RecentCommands;
 use zz_core::app::recent_files::RecentFiles;
 use zz_core::command::CommandId;
 
-const FILE_NAME: &str = "recent.json";
-const COMMANDS_FILE_NAME: &str = "recent_commands.json";
+pub(super) const FILE_NAME: &str = "recent.json";
+pub(super) const COMMANDS_FILE_NAME: &str = "recent_commands.json";
 
 fn path(name: &str) -> Option<PathBuf> {
     crate::paths::data_dir().map(|dir| dir.join(name))

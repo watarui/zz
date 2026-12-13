@@ -14,14 +14,16 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use zz_core::app::document::DiskStamp;
-use zz_core::app::state_file::StateFile;
 use zz_core::encoding::{DecodedFile, TextEncoding};
-use zz_core::i18n::Message;
 
 use super::file::{self, LoadError, Probed, TemporaryFolders};
 use super::session::{self, SessionTextRead, TextFile};
-use super::state_store;
+use super::usage_store::UsageStore;
 use super::{HostFuture, WriteOutcome};
+
+mod data;
+
+pub use data::{DataJob, DataKind, Merging, OpenedSession, SessionWritten, StateChange};
 
 /// 仕事の結果の返し先（容量 1 の一度きりのチャネル）。待つ側がいなくなると閉じる
 pub type Reply<T> = smol::channel::Sender<T>;
@@ -59,13 +61,6 @@ pub enum FileJob {
         reply: Reply<Option<DiskStamp>>,
     },
     /// ファイルの先頭を `limit` バイトまで読む
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "パレットのファイルの一覧とプレビューを I/O ワーカーに移すまで、製品のコードからは使わない（一時的）"
-        )
-    )]
     ReadHead {
         path: PathBuf,
         limit: u64,
@@ -84,23 +79,13 @@ pub enum FileJob {
         limit: usize,
         reply: Reply<Vec<PathBuf>>,
     },
-    /// 状態ファイルを書く（中身を丸ごと置き換える書く仕事）
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "状態ファイルの書き出しを I/O ワーカーに移すまで、製品のコードからは使わない（一時的）"
-        )
-    )]
-    SaveState {
-        state: StateFile,
-        reply: Reply<Result<(), Message>>,
-    },
     /// セッションに残した本文を読む（戻したタブを選んだとき。壊れていれば移す: [`session::read_text_to_restore`]）
     ReadSessionText {
         file: TextFile,
         reply: Reply<SessionTextRead>,
     },
+    /// 設定フォルダ・状態フォルダ・データフォルダの仕事
+    Data(DataJob),
 }
 
 /// 仕事の種類（テストが、何を頼んだかを確かめる。まとめる仕事を見分ける）
@@ -112,8 +97,8 @@ pub enum JobKind {
     Stamp,
     ReadHead,
     List,
-    SaveState,
     ReadSessionText,
+    Data(DataKind),
 }
 
 /// 読むときの文字コードの決め方
@@ -158,18 +143,32 @@ impl LaneKey {
     }
 }
 
-/// データフォルダと設定フォルダのファイルの場所（パスを持たない仕事のレーンと、書く先を決める）
+/// データフォルダと設定フォルダのファイルの場所（パスを持たない仕事のレーンと、書く先を決める）。どれも、HOME が
+/// なければ `None`
 #[derive(Debug, Clone, Default)]
 pub struct Places {
-    /// 状態ファイル（HOME がなければ `None`）
+    /// 状態ファイル
     pub state_file: Option<PathBuf>,
+    /// 設定ファイル
+    pub config_file: Option<PathBuf>,
+    /// 設定フォルダ（テーマと言語の定義を読む仕事のレーン）
+    pub config_dir: Option<PathBuf>,
+    /// データフォルダ（セッションの書き出しのレーン。最近使ったものなどのファイルは、この中の名前で決める）
+    pub data_dir: Option<PathBuf>,
 }
 
 impl Places {
     /// 本物の環境の場所
     pub fn of_environment() -> Self {
+        let config_file = crate::paths::config_file();
         Self {
-            state_file: state_store::path(),
+            state_file: super::state_store::path(),
+            config_dir: config_file
+                .as_deref()
+                .and_then(Path::parent)
+                .map(Path::to_path_buf),
+            config_file,
+            data_dir: crate::paths::data_dir(),
         }
     }
 }
@@ -183,8 +182,8 @@ impl FileJob {
             Self::Stamp { .. } => JobKind::Stamp,
             Self::ReadHead { .. } => JobKind::ReadHead,
             Self::List { .. } => JobKind::List,
-            Self::SaveState { .. } => JobKind::SaveState,
             Self::ReadSessionText { .. } => JobKind::ReadSessionText,
+            Self::Data(job) => JobKind::Data(job.kind()),
         }
     }
 
@@ -197,11 +196,11 @@ impl FileJob {
             | Self::Stamp { path, .. }
             | Self::ReadHead { path, .. } => Some(LaneKey::of(path)),
             Self::List { dir, .. } => Some(LaneKey::of(dir)),
-            Self::SaveState { .. } => places.state_file.as_deref().map(LaneKey::of),
             // 本文のファイルのフォルダ（持ち分のフォルダ。セッションの書き出しと同じ所を扱う）
             Self::ReadSessionText { file, .. } => {
                 Some(LaneKey::of(file.path().parent().unwrap_or(file.path())))
             }
+            Self::Data(job) => job.lane(places),
         }
     }
 
@@ -214,42 +213,51 @@ impl FileJob {
             Self::ReadHead { reply, .. } => reply.is_closed(),
             Self::List { reply, .. } => reply.is_closed(),
             Self::ReadSessionText { reply, .. } => reply.is_closed(),
-            Self::Save { .. } | Self::SaveState { .. } => false,
+            Self::Data(job) => job.abandoned(),
+            Self::Save { .. } => false,
+        }
+    }
+}
+
+impl JobKind {
+    /// 同じレーンに同じ種類の仕事が待っているときのまとめ方
+    const fn merging(self) -> Merging {
+        match self {
+            Self::Stamp => Merging::CheckOnly,
+            Self::Data(kind) => kind.merging(),
+            Self::Read
+            | Self::Save
+            | Self::Probe
+            | Self::ReadHead
+            | Self::List
+            | Self::ReadSessionText => Merging::Never,
         }
     }
 }
 
 /// まだ始まっていない仕事の並び `queue` に `job` を足す（`running` は、そのレーンで今実行している仕事の種類）。
 ///
-/// - 確かめるだけの仕事（[`JobKind::Stamp`]）は、同じ仕事が実行中か並んでいれば足さない（`job` を捨てるので、
-///   頼んだ側には [`Answer::Merged`] が届く）
-/// - 中身を丸ごと置き換える書く仕事（[`JobKind::SaveState`]）は、まだ始まっていない同じ仕事があれば、それを
-///   `job` に替える（替えられた仕事を頼んだ側には [`Answer::Merged`] が届く）。並びの位置は前の仕事のまま
+/// - 確かめるだけの仕事（[`Merging::CheckOnly`]: 印を取る・設定ファイルの更新日時を取る）は、同じ仕事が実行中か
+///   並んでいれば足さない（`job` を捨てるので、頼んだ側には [`Answer::Merged`] が届く）
+/// - 中身を丸ごと置き換える書く仕事（[`Merging::Replace`]: 状態・最近使ったもの・セッション）は、まだ始まって
+///   いない同じ仕事があれば、それを `job` に替える（替えられた仕事を頼んだ側には [`Answer::Merged`] が届く）。
+///   並びの位置は前の仕事のまま
 /// - ほかは後ろに足す
 pub fn enqueue(queue: &mut VecDeque<FileJob>, running: Option<JobKind>, job: FileJob) {
-    match job.kind() {
-        JobKind::Stamp => {
-            if running == Some(JobKind::Stamp)
-                || queue.iter().any(|queued| queued.kind() == JobKind::Stamp)
-            {
+    let kind = job.kind();
+    match kind.merging() {
+        Merging::CheckOnly => {
+            if running == Some(kind) || queue.iter().any(|queued| queued.kind() == kind) {
                 return;
             }
         }
-        JobKind::SaveState => {
-            if let Some(queued) = queue
-                .iter_mut()
-                .find(|queued| queued.kind() == JobKind::SaveState)
-            {
+        Merging::Replace => {
+            if let Some(queued) = queue.iter_mut().find(|queued| queued.kind() == kind) {
                 *queued = job;
                 return;
             }
         }
-        JobKind::Read
-        | JobKind::Save
-        | JobKind::Probe
-        | JobKind::ReadHead
-        | JobKind::List
-        | JobKind::ReadSessionText => {}
+        Merging::Never => {}
     }
     queue.push_back(job);
 }
@@ -259,6 +267,8 @@ struct Context {
     places: Places,
     /// 一時フォルダ（直下のファイルはその場で書く）。初めて保存するときに 1 度だけ調べる
     temporary_folders: Arc<OnceLock<TemporaryFolders>>,
+    /// 使用回数のファイルの書き戻し
+    usage: UsageStore,
 }
 
 /// 本物の I/O ワーカー（[`super::Disk`] が持つ）
@@ -288,6 +298,7 @@ impl IoWorker {
                 context: Context {
                     places,
                     temporary_folders,
+                    usage: UsageStore::default(),
                 },
             }),
         }
@@ -389,13 +400,10 @@ fn run(job: FileJob, context: &Context) {
         FileJob::List { dir, limit, reply } => {
             let _ = reply.try_send(file::list_files(&dir, limit));
         }
-        FileJob::SaveState { state, reply } => {
-            let saved = state_store::save_to(context.places.state_file.as_deref(), &state);
-            let _ = reply.try_send(saved);
-        }
         FileJob::ReadSessionText { file, reply } => {
             let _ = reply.try_send(session::read_text_to_restore(&file));
         }
+        FileJob::Data(job) => data::run(job, context),
     }
 }
 

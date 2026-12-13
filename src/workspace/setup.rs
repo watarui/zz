@@ -22,9 +22,10 @@ use zz_core::app::setup::{
 };
 use zz_core::app::status_notice::Severity;
 use zz_core::config::NonBlank;
+use zz_core::i18n::Message;
 
 use super::Workspace;
-use super::config_watch::{SavedBy, choice_name};
+use super::config_watch::{Saved, SavedBy, choice_name, log_saved};
 use super::palette_control::{OpenPalette, PaletteScope};
 use super::palette_sources::theme_choices;
 use crate::document_view::Shown;
@@ -32,10 +33,29 @@ use crate::i18n::{t, tf};
 use crate::palette_view::{Choice, PaletteContent};
 
 impl Workspace {
-    /// 初期設定を始める（聞いている途中なら、1 つ目からやり直す）
+    /// 初期設定を始める（聞いている途中なら、1 つ目からやり直す）。設定ファイルにキーが書いてある段を知るため、
+    /// 書く直前と同じく設定ファイルを読み（I/O ワーカーで）、読み終えてから始める
     pub(crate) fn start_setup(
         &mut self,
         origin: SetupOrigin,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let reading = self.host.read_config();
+        cx.spawn_in(window, async move |this, cx| {
+            let written = SetupStep::written_in(&reading.await.written());
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.begin_setup(origin, written, window, cx);
+            });
+        })
+        .detach();
+    }
+
+    /// 初期設定を始める（`written` は、設定ファイルにキーが書いてある段。自動で出したときは、その段を尋ねない）
+    fn begin_setup(
+        &mut self,
+        origin: SetupOrigin,
+        written: Vec<SetupStep>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -60,8 +80,6 @@ impl Workspace {
             keys: self.config.keymap,
             theme: self.config.theme.preset.as_str().into(),
         };
-        // 設定ファイルにキーが書いてある段（自動で出したときは、その段を尋ねない）。書く直前と同じく、ディスクから読む
-        let written = SetupStep::written_in(&self.host.load_config().written());
         self.setup_event(
             SetupEvent::Started {
                 origin,
@@ -94,10 +112,8 @@ impl Workspace {
                 crate::logger::shape(&effects)
             );
         }
-        // 終わりの依頼は「書く」→「知らせる」の順に来る
-        let mut chosen = 0;
-        let mut failure = None;
-        let mut precedence = None;
+        // 終わりの依頼は「書く」→「知らせる」の順に来る。知らせるのは、書き終えてから
+        let mut write = None;
         for effect in effects {
             match effect {
                 SetupEffect::Ask {
@@ -107,29 +123,52 @@ impl Workspace {
                     selected,
                 } => self.ask_setup(step, index, of, &selected, window, cx),
                 SetupEffect::Apply(choice) => self.apply_setup(&choice, window, cx),
-                SetupEffect::Write { choices, mark } => {
-                    chosen = choices.len();
-                    match self.save_choices(&choices, SavedBy::Setup(mark)) {
-                        Ok(()) => precedence = self.follow_settings_file(&choices, window, cx),
-                        Err(message) => failure = Some(message),
+                SetupEffect::Write { choices, mark } => write = Some((choices, mark)),
+                SetupEffect::Notify(message) => match write.take() {
+                    Some((choices, mark)) => {
+                        let chosen = choices.len();
+                        self.save_choices(
+                            choices,
+                            SavedBy::Setup(mark),
+                            window,
+                            cx,
+                            move |this, saved, _, cx| {
+                                this.finish_setup(by, chosen, saved, message, cx);
+                            },
+                        );
                     }
-                }
-                SetupEffect::Notify(message) => {
-                    let written = if failure.is_some() { 0 } else { chosen };
-                    log::debug!("setup.finished by={by} chosen={chosen} written={written}");
-                    match (failure.take(), precedence.take()) {
-                        (Some(failure), _) => self.show_error(&failure, cx),
-                        (None, None) => self.show_info(&message, cx),
-                        // 設定ファイルの値が勝って効かなかったキーも、終わりの知らせに並べる
-                        (None, Some(precedence)) => self
-                            .post_notice(Shown::joined(&[message, precedence], Severity::Info), cx),
-                    }
-                }
+                    None => self.finish_setup(by, 0, Saved::Written(None), message, cx),
+                },
             }
         }
     }
 
-    /// zz が終わる・ウインドウが閉じるときに、聞いている途中なら、決めた分と済ませた印を状態ファイルへ 1 回で書く。
+    /// 終わりに選んだ値を書いたあと（`saved`）、開き直し方の知らせ `message`（書けなかったら、そのわけ）を出す
+    fn finish_setup(
+        &mut self,
+        by: &str,
+        chosen: usize,
+        saved: Saved,
+        message: Message,
+        cx: &mut Context<Self>,
+    ) {
+        let written = match saved {
+            Saved::Written(_) => chosen,
+            Saved::Failed(_) => 0,
+        };
+        log::debug!("setup.finished by={by} chosen={chosen} written={written}");
+        match saved {
+            Saved::Failed(failure) => self.show_error(&failure, cx),
+            Saved::Written(None) => self.show_info(&message, cx),
+            // 設定ファイルの値が勝って効かなかったキーも、終わりの知らせに並べる
+            Saved::Written(Some(precedence)) => {
+                self.post_notice(Shown::joined(&[message, precedence], Severity::Info), cx);
+            }
+        }
+    }
+
+    /// zz が終わる・ウインドウが閉じるときに、聞いている途中なら、決めた分と済ませた印を状態ファイルへ 1 回で書くよう
+    /// 頼む（書き終えるのは、終わる前の待ち: [`Self::wait_for_data_writes`]）。
     ///
     /// 知らせる先（画面）はもう閉じるので、知らせは出さずログだけ残す。決めた値が 1 つもなくても、印は書く
     pub(super) fn write_setup_on_exit(&mut self) {
@@ -137,12 +176,17 @@ impl Workspace {
             let SetupEffect::Write { choices, mark } = effect else {
                 continue;
             };
-            let written = self.save_choices(&choices, SavedBy::Setup(mark));
-            log::debug!(
-                "setup.finished by=exited chosen={} written={}",
-                choices.len(),
-                if written.is_ok() { choices.len() } else { 0 }
-            );
+            let by = SavedBy::Setup(mark);
+            let chosen = choices.len();
+            let saving = self.host.change_state(by.change(&choices));
+            self.exit_data_writes.push(Box::pin(async move {
+                let saved = saving.await;
+                log_saved(by, chosen, &saved);
+                log::debug!(
+                    "setup.finished by=exited chosen={chosen} written={}",
+                    if saved.is_ok() { chosen } else { 0 }
+                );
+            }));
         }
     }
 
@@ -188,7 +232,10 @@ impl Workspace {
                 placeholder: SharedString::default(),
             },
             // テーマの選択と同じ一覧（今当たっているテーマの行から始まり、動かすと仮に当たる）
-            SetupStep::Theme => theme_choices(cx),
+            SetupStep::Theme => {
+                self.reread_themes(window, cx);
+                theme_choices(cx)
+            }
         };
         self.open_palette(PaletteScope::Setup(step), |_, _, _| content, window, cx);
         // 1 つ目の題だけは訳さない（言語を選ぶ前なので、両方の言語で書いてある）

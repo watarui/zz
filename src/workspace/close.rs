@@ -345,6 +345,34 @@ impl Workspace {
         abandon_writes(&unfinished);
     }
 
+    /// 終了するとき・ウインドウを閉じるときに頼んだ、設定・データのフォルダの書く仕事（[`Self::exit_data_writes`]。
+    /// セッション・状態ファイルなど）を、まとめて [`EXIT_WAIT_LIMIT`] まで画面のスレッドで待つ（尋ねる先はもうない。
+    /// GPUI は終了の Future を少ししか待たないので、ブロックして待つ）。書き終えなかった数はログに残す
+    pub(super) fn wait_for_data_writes(&mut self) {
+        let writes = std::mem::take(&mut self.exit_data_writes);
+        let count = writes.len();
+        if count == 0 {
+            return;
+        }
+        let _span = crate::instrument::span("app.exit_wait");
+        let finished = std::cell::Cell::new(0);
+        smol::block_on(smol::future::or(
+            async {
+                for write in writes {
+                    write.await;
+                    finished.set(finished.get() + 1);
+                }
+            },
+            async {
+                smol::Timer::after(EXIT_WAIT_LIMIT).await;
+            },
+        ));
+        let unfinished = count - finished.get();
+        if unfinished > 0 {
+            log::warn!("app.data_writes_unfinished count={unfinished}");
+        }
+    }
+
     /// 待っても書き終えない保存が `count` 個あると尋ねる（「待つ」「終了する」）。ほかの問いが出ていれば、それに
     /// 答えてから尋ねる（出さずに取り消しと答えると、「待つ」と読んで待ち続けるため）
     fn ask_about_unfinished_writes(count: usize, window: &mut Window, cx: &mut Context<Self>) {

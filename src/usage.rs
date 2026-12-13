@@ -5,7 +5,7 @@
 //! 呼ばれるので、文字列を作らず、`Copy` の鍵で `HashMap` を 1 回足すだけにする。名前の文字列（ファイルの鍵）に
 //! するのは、書く時に増分（[`UsageDelta`]）を作る [`TakenUsage::delta`] だけ。
 //!
-//! 書き戻すのは、貯めたものを取り出して（[`UsageTally::take`]）外界に渡す所（`Host::merge_usage`）。書けなければ
+//! 書き戻すのは、貯めたものを取り出して（[`UsageTally::take`]）外界に渡す所（`Host::add_usage`）。書けなければ
 //! 取り出したものを戻し（[`UsageTally::put_back`]）、次に書くときに足す。累計の読み書きと見せる表は Core の
 //! `app::usage`。
 

@@ -10,23 +10,25 @@
 //! アプリの中で選んだ値（初期設定・テーマの選択）は、状態ファイルへ書く（[`Workspace::save_choices`]。zz は
 //! 設定ファイルを書き換えない）。設定ファイルに違う値が書いてあるキーは、そちらが勝つので、設定ファイルの値に
 //! 当て直す（[`Workspace::follow_settings_file`]）。
+//!
+//! 設定ファイル・状態ファイル・テーマと言語の定義は、どれも I/O ワーカーが読み書きする（画面のスレッドでは
+//! ファイルに触らない）。更新日時を見るのは確かめるだけの仕事で、前の回が終わっていなければ次を頼まない。
 
 use std::sync::Arc;
 use std::time::Duration;
 
 use gpui_kit::{Context, Task, Window};
 use zz_core::app::setup::{self, SetupChoice};
-use zz_core::app::state_file::SetupMark;
+use zz_core::app::state_file::{SetupMark, StateFile};
 use zz_core::app::status_notice::Severity;
-use zz_core::config::{AppConfig, ConfigEnum, KeyStyle, NonBlank};
+use zz_core::config::{AppConfig, ConfigEnum, KeyStyle, NonBlank, SettingChoices};
 use zz_core::i18n::Message;
 use zz_core::message;
 
 use super::Workspace;
 use super::tab_slot::TabSlot;
 use crate::document_view::Shown;
-use crate::host::Host;
-use crate::host::Loaded;
+use crate::host::{Answer, Definitions, Host, Loaded, StateChange, UnusableReason};
 use crate::tab_content::TabContent;
 
 /// 選んだ値を状態ファイルに書く入口（ログの `by=` の値）
@@ -46,30 +48,88 @@ impl SavedBy {
             Self::Theme => "theme",
         }
     }
+
+    /// 状態ファイルに入れるもの（`choices` は選んだ値）
+    pub(super) fn change(self, choices: &[SetupChoice]) -> StateChange {
+        match self {
+            Self::Setup(SetupMark::Done) => StateChange::FinishSetup(choices.to_vec()),
+            Self::Setup(SetupMark::NotDone) | Self::Theme => StateChange::Choose(choices.to_vec()),
+        }
+    }
+}
+
+/// 選んだ値を状態ファイルへ書いた結果（[`Workspace::save_choices`]）
+pub(super) enum Saved {
+    /// 書けた。設定ファイルに違う値が書いてあって当て直したキーがあれば、それを知らせる文
+    Written(Option<Message>),
+    /// 書けなかった（知らせる文）
+    Failed(Message),
+}
+
+/// 状態ファイルへ書いた・書けなかったことをログに書く（`count` は選んだ値の数）
+pub(super) fn log_saved(by: SavedBy, count: usize, saved: &Result<(), Message>) {
+    match saved {
+        Ok(()) => log::debug!("state.written by={} count={count}", by.name()),
+        Err(_) => log::warn!("state.write_failed by={}", by.name()),
+    }
+}
+
+/// 読み直したもの: 使える設定と、状態ファイルと、テーマと言語の定義
+struct Reread {
+    config: AppConfig,
+    /// 設定ファイルに書いてあるキー
+    written: SettingChoices,
+    /// 設定ファイルの問題（知らせること）
+    problems: Vec<Message>,
+    state: StateFile,
+    definitions: Definitions,
 }
 
 /// 設定ファイルが変わったかを見る間隔
 pub(super) const CONFIG_POLL: Duration = Duration::from_secs(1);
 
-/// 設定ファイルの更新日時を見続け、変わったら読み直してすべてのタブに反映する。
-/// 返した `Task` を捨てると止まる
+/// 設定ファイルの更新日時を見続け、変わったら読み直してすべてのタブに反映する（読むのは I/O ワーカー。更新日時を
+/// 見る仕事が終わるまで、次の回を頼まない）。返した `Task` を捨てると止まる
 pub(super) fn watch_config(
     host: Arc<dyn Host>,
     window: &mut Window,
     cx: &mut Context<Workspace>,
 ) -> Task<()> {
     cx.spawn_in(window, async move |this, cx| {
-        let mut last = host.config_modified();
+        let mut last = match host.check_config().await {
+            Answer::Done(modified) => modified,
+            Answer::Merged => None,
+        };
         loop {
             cx.background_executor().timer(CONFIG_POLL).await;
-            let now = host.config_modified();
+            let Answer::Done(now) = host.check_config().await else {
+                continue;
+            };
             if now == last {
                 continue;
             }
             last = now;
-            let loaded = host.load_config();
-            let applied =
-                this.update_in(cx, |this, window, cx| this.apply_config(loaded, window, cx));
+            let applied = match host.read_config().await {
+                Loaded::Unusable { problem, reason } => this.update_in(cx, |this, _, cx| {
+                    this.keep_config(&problem, &reason, cx);
+                }),
+                Loaded::Usable {
+                    config,
+                    written,
+                    problems,
+                } => {
+                    let state = host.read_state().await;
+                    let definitions = host.read_definitions().await;
+                    let reread = Reread {
+                        config: *config,
+                        written,
+                        problems,
+                        state,
+                        definitions,
+                    };
+                    this.update_in(cx, |this, window, cx| this.apply_config(reread, window, cx))
+                }
+            };
             if applied.is_err() {
                 break;
             }
@@ -136,32 +196,30 @@ impl Workspace {
         self.push_config(window, cx);
     }
 
-    /// 読み直した設定を当て、結果（問題があればその中身）を選んでいるタブで知らせる。
-    /// 使えない設定（構文の誤りなど）なら、今の設定のままにして知らせるだけにする
-    fn apply_config(&mut self, loaded: Loaded, window: &mut Window, cx: &mut Context<Self>) {
-        let (mut config, written, mut problems) = match loaded {
-            Loaded::Usable {
-                config,
-                problems,
-                written,
-            } => (*config, written, problems),
-            Loaded::Unusable { problem, reason } => {
-                log::warn!("config.reload_failed reason={reason}");
-                self.show_error(
-                    &message!(
-                        "Settings not reloaded (keeping the current ones): {}",
-                        crate::i18n::render(&problem)
-                    ),
-                    cx,
-                );
-                return;
-            }
-        };
+    /// 読み直した設定が使えない（構文の誤りなど）: 今の設定のままにして知らせる
+    fn keep_config(&mut self, problem: &Message, reason: &UnusableReason, cx: &mut Context<Self>) {
+        log::warn!("config.reload_failed reason={reason}");
+        self.show_error(
+            &message!(
+                "Settings not reloaded (keeping the current ones): {}",
+                crate::i18n::render(problem)
+            ),
+            cx,
+        );
+    }
+
+    /// 読み直した設定を当て、結果（問題があればその中身）を選んでいるタブで知らせる
+    fn apply_config(&mut self, reread: Reread, window: &mut Window, cx: &mut Context<Self>) {
+        let Reread {
+            mut config,
+            written,
+            mut problems,
+            state,
+            definitions,
+        } = reread;
         // 状態ファイルの値は、設定ファイルに書いていないキーにだけ重ねる（設定ファイルから消したキーは、状態
         // ファイルの値に戻る）。実行中に切り替えたキーの流儀は、その上に重ねる
-        written
-            .or(&self.host.load_state().choices)
-            .apply_to(&mut config);
+        written.or(&state.choices).apply_to(&mut config);
         config.keymap = self.keymap.unwrap_or(config.keymap);
         let changed = Changed::between(&self.config, &config);
         let config_problems = problems.len();
@@ -175,9 +233,11 @@ impl Workspace {
         crate::shortcuts::apply_shortcuts(&self.config.keys.shortcuts, cx);
         // 言語・キーが変わったかもしれないので、メニューを作り直す
         self.recent.refresh_menus(cx);
-        // 置いたばかりのテーマファイルも使えるように、テーマと言語の定義ファイルも読み直す
+        // 置いたばかりのテーマファイルも使えるように、テーマと言語の定義も読み直してある。ここで登録する
         // （開いているタブは、下の push_config で新しい定義に差し替わる）
-        problems.extend(self.host.reload_definitions(cx));
+        problems.extend(crate::theme::register_read(definitions.themes, cx));
+        crate::languages::install(definitions.languages);
+        problems.extend(definitions.problems);
         // 定義に `sensitive` を足した・外したかもしれない。まだ画面を作っていないタブ（読み込んでいるタブも。
         // 読み終えるまでは保存しておいた中身から答える）には設定が届かないので、言語をここで今の定義に差し替える。
         // 最近使ったファイルからは、パスが機微な定義に当たるものを消す（どちらも、開くときと同じく、字面で当たら
@@ -225,45 +285,60 @@ impl Workspace {
         }
     }
 
-    /// 選んだ値（テーマの選択の 1 つ・初期設定で選んだ分）を、状態ファイルへ 1 回で書く。
+    /// 選んだ値（テーマの選択の 1 つ・初期設定で選んだ分）を、状態ファイルへ 1 回で書き（I/O ワーカーで）、書き終えたら
+    /// 結果を `then` に渡す。
     ///
-    /// 書くのは、書く直前に読んだ状態ファイルに、選んだ値を入れたもの（覚えている中身には入れない。ほかの zz が
-    /// 書いた分を落とさないため）。初期設定の終わりで `SetupMark::Done` なら、済ませた印も付ける（1 つも選んで
-    /// いなくても）。キーを選んで書けたら、実行中の切り替えの覚え（[`Self::keymap`]）を消す（キーは状態ファイルの
-    /// 値になった）。書けなかったら覚えを残して、この起動の間は選んだとおりにし、知らせる文を返す
+    /// 書くのは、書く直前に読んだ状態ファイルに、選んだ値を入れたもの（読むのと書くのを 1 つの仕事にする。覚えている
+    /// 中身には入れない。ほかの zz が書いた分を落とさないため）。初期設定の終わりで `SetupMark::Done` なら、済ませた印
+    /// も付ける（1 つも選んでいなくても）。書けたら、キーを選んでいれば実行中の切り替えの覚え（[`Self::keymap`]）を
+    /// 消し（キーは状態ファイルの値になった）、設定ファイルを読み直して、違う値が書いてあるキーを当て直す
+    /// （[`Self::follow_settings_file`]）。書けなかったら覚えを残して、この起動の間は選んだとおりにする
     pub(super) fn save_choices(
         &mut self,
-        choices: &[SetupChoice],
+        choices: Vec<SetupChoice>,
         by: SavedBy,
-    ) -> Result<(), Message> {
-        let state = self.host.load_state();
-        let state = match by {
-            SavedBy::Setup(SetupMark::Done) => state.finished_setup(choices),
-            SavedBy::Setup(SetupMark::NotDone) | SavedBy::Theme => state.with_choices(choices),
-        };
-        if let Err(message) = self.host.save_state(&state) {
-            log::warn!("state.write_failed by={}", by.name());
-            return Err(message);
-        }
-        log::debug!("state.written by={} count={}", by.name(), choices.len());
-        if choices
-            .iter()
-            .any(|choice| matches!(choice, SetupChoice::Keys(_)))
-        {
-            self.keymap = None;
-        }
-        Ok(())
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        then: impl FnOnce(&mut Self, Saved, &mut Window, &mut Context<Self>) + 'static,
+    ) {
+        let saving = self.host.change_state(by.change(&choices));
+        let host = self.host.clone();
+        cx.spawn_in(window, async move |this, cx| {
+            let saved = saving.await;
+            log_saved(by, choices.len(), &saved);
+            let written = match saved {
+                Ok(()) => Ok(host.read_config().await.written()),
+                Err(message) => Err(message),
+            };
+            let _ = this.update_in(cx, |this, window, cx| {
+                let saved = match written {
+                    Ok(written) => {
+                        if choices
+                            .iter()
+                            .any(|choice| matches!(choice, SetupChoice::Keys(_)))
+                        {
+                            this.keymap = None;
+                        }
+                        Saved::Written(this.follow_settings_file(&written, &choices, window, cx))
+                    }
+                    Err(message) => Saved::Failed(message),
+                };
+                then(this, saved, window, cx);
+            });
+        })
+        .detach();
     }
 
-    /// 選んで状態ファイルに書いた値のうち、設定ファイルに違う値が書いてあって効かないものを、設定ファイルの値に
-    /// 当て直す（設定ファイルは、書く直前と同じくディスクから読む）。当て直したら、そのキーを知らせる文を返す
-    pub(super) fn follow_settings_file(
+    /// 選んで状態ファイルに書いた値のうち、設定ファイル（`written` はそこに書いてあるキー）に違う値が書いてあって
+    /// 効かないものを、設定ファイルの値に当て直す。当て直したら、そのキーを知らせる文を返す
+    fn follow_settings_file(
         &mut self,
+        written: &SettingChoices,
         choices: &[SetupChoice],
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<Message> {
-        let overridden = setup::overridden(&self.host.load_config().written(), choices);
+        let overridden = setup::overridden(written, choices);
         if overridden.is_empty() {
             return None;
         }

@@ -12,6 +12,9 @@
 //! 場面を裏で書き直す（落ちても、そこまでの場面が残る）。ウインドウを閉じる時・終了する時も止めて書き出す
 //! （[`Workspace::stop_recording_on_exit`]）。
 //!
+//! 記録のフォルダを作る・書き直す・消すのは I/O ワーカーで、どれも記録を置くフォルダのレーンに頼んだ順に並ぶ。
+//! そのため、途中の書き出しが止めた時の書き出しを追い越すことも、消したあとに書くこともない。
+//!
 //! ログには数と記録のフォルダの名前（日時）だけを書く。打った文字・本文・パスは、どの細かさにも書かない。
 //!
 //! 機微なタブ（言語の定義に `sensitive = true`）が 1 つでも開いている間は始めない（選んでいるタブが機微でなくても。
@@ -20,15 +23,13 @@
 //! 書いたフォルダも消す）。
 
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use gpui_kit::component::{ActiveTheme as _, h_flex};
 use gpui_kit::{
-    App, AppContext as _, Context, DispatchPhase, InteractiveElement as _, IntoElement,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, Point,
-    ScrollDelta, ScrollEvent, Styled as _, Subscription, Task, TestSupportExt as _, Window, canvas,
-    div, px,
+    App, Context, DispatchPhase, InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, Point, ScrollDelta, ScrollEvent,
+    Styled as _, Subscription, Task, TestSupportExt as _, Window, canvas, div, px,
 };
 use zz_core::config::{ConfigEnum as _, KeyStyle, non_default};
 use zz_core::i18n::Message;
@@ -39,8 +40,7 @@ use zz_scene::write::{SceneDraft, write};
 
 use super::Workspace;
 use crate::document_view::{MAX_BODY_BYTES, Refusal};
-use crate::host::Host;
-use crate::host::{BodyFile, RecordingFiles, folder_name};
+use crate::host::{BodyFile, HostFuture, RecordingFiles, folder_name};
 use crate::recording::{Recorder, Taken, held_modifiers};
 
 /// 記録した OS（Ctrl・Super の付く打鍵を、この OS のキーとして書く）
@@ -62,8 +62,6 @@ pub(super) struct Recording {
     draft: SceneDraft,
     /// 記録のフォルダ（始めた時に作った）
     folder: PathBuf,
-    /// 書き出しの順（[`Written`]）
-    written: Arc<Mutex<Written>>,
     /// 最後に途中の書き出しを頼んだときの入力の数
     copied_inputs: usize,
     /// 最後に記録したウインドウの大きさ（動かしただけでは記録しない）
@@ -76,18 +74,6 @@ pub(super) struct Recording {
     _activation: Subscription,
     /// 上限と途中の書き出しを見る見張り（落とすと止まる）
     _watching: Task<()>,
-}
-
-/// 書き出した場面の版。途中の書き出し（裏のスレッド）が、止めた時の書き出しより後に届いても、古い場面で
-/// 上書きしないよう、版の大きいものだけを書く
-#[derive(Default)]
-struct Written {
-    /// 次に頼む版
-    next: u64,
-    /// 書いた版
-    done: u64,
-    /// 記録を捨てた（[`Workspace::discard_recording`]）。裏で待っている書き出しも、もう書かない
-    discarded: bool,
 }
 
 /// どこから止めたか
@@ -170,25 +156,14 @@ impl Workspace {
         }
     }
 
-    /// 断るわけを見て、始めの状態を写し、記録のフォルダを作って、キーの横取りを登録する
+    /// 断るわけを見て、始めの状態を写し、記録のフォルダを作るよう頼む（I/O ワーカーで。設定ファイルも読む）。作り
+    /// 終えたら、キーの横取りを登録する（[`Self::start_recording`]）
     fn begin_recording(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<(), Refused> {
-        if self.recording.is_some() || Recorder::is_recording(cx) {
-            return Err(Refused::new(
-                "recording",
-                Message::new("Already recording a scene"),
-            ));
-        }
-        // 選んでいるタブが機微でなくても断る（記録は全部のタブのキーを拾う）
-        if self.has_sensitive_tab(cx) {
-            return Err(Refused::new(
-                Refusal::Sensitive.reason(),
-                sensitive_refusal(),
-            ));
-        }
+        self.recording_refusal(cx)?;
         let Some(view) = self.selected_document().cloned() else {
             return Err(Refused::new(
                 "diff",
@@ -214,11 +189,6 @@ impl Workspace {
                 .to_string(),
         ];
         notes.extend(tab.notes);
-        match self.recorded_config() {
-            Ok(config) => scene.config = config,
-            Err(note) => notes.push(note),
-        }
-        notes.push(NOT_REPLAYED.to_string());
         let body = tab.bytes.map(|bytes| BodyFile {
             name: tab.name.clone(),
             bytes,
@@ -231,17 +201,66 @@ impl Workspace {
             });
             scene.open = vec![format!("{}:{}:{}", tab.name, tab.line, tab.column)];
         }
-        let draft = SceneDraft {
-            notes,
-            scene,
-            entries: Vec::new(),
-        };
-        let files = RecordingFiles {
-            name,
-            scene: write(&draft),
-            body,
-        };
-        let folder = match self.host.save_recording(&files) {
+        let reading = self.host.read_config_text();
+        let keymap = self.keymap;
+        let host = self.host.clone();
+        cx.spawn_in(window, async move |this, cx| {
+            match recorded_config(reading.await, keymap) {
+                Ok(config) => scene.config = config,
+                Err(note) => notes.push(note),
+            }
+            notes.push(NOT_REPLAYED.to_string());
+            let draft = SceneDraft {
+                notes,
+                scene,
+                entries: Vec::new(),
+            };
+            let files = RecordingFiles {
+                name,
+                scene: write(&draft),
+                body,
+            };
+            let written = host.write_recording(files).await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                if let Err(refused) = this.start_recording(draft, written, scene_size, window, cx) {
+                    log::debug!("recording.refused reason={}", refused.reason);
+                    this.show_error(&refused.message, cx);
+                }
+            });
+        })
+        .detach();
+        Ok(())
+    }
+
+    /// 記録を始められないわけ: もう記録している・機微なタブが開いている（選んでいるタブが機微でなくても断る。
+    /// 記録は全部のタブのキーを拾う）
+    fn recording_refusal(&self, cx: &App) -> Result<(), Refused> {
+        if self.recording.is_some() || Recorder::is_recording(cx) {
+            return Err(Refused::new(
+                "recording",
+                Message::new("Already recording a scene"),
+            ));
+        }
+        if self.has_sensitive_tab(cx) {
+            return Err(Refused::new(
+                Refusal::Sensitive.reason(),
+                sensitive_refusal(),
+            ));
+        }
+        Ok(())
+    }
+
+    /// 記録のフォルダを作り終えたら（`written`）、キーの横取りを登録して記録を始める。作っている間に記録を始めた・
+    /// 機微なタブが開いたなら、始めずに作ったフォルダを消す
+    fn start_recording(
+        &mut self,
+        draft: SceneDraft,
+        written: std::io::Result<PathBuf>,
+        scene_size: [u32; 2],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), Refused> {
+        let folder = match written {
             Ok(folder) => folder,
             Err(error) => {
                 log::warn!("recording.save_failed error={:?}", error.kind());
@@ -251,6 +270,16 @@ impl Workspace {
                 ));
             }
         };
+        if let Err(refused) = self.recording_refusal(cx) {
+            let removing = self.host.remove_recording(&folder);
+            cx.spawn(async move |_, _| {
+                if let Err(error) = removing.await {
+                    log::warn!("recording.discard_failed error={:?}", error.kind());
+                }
+            })
+            .detach();
+            return Err(refused);
+        }
         Recorder::start(cx);
         let keys = cx.intercept_keystrokes(|event, _, cx| {
             Recorder::push_keystroke(&event.keystroke, cx);
@@ -261,7 +290,6 @@ impl Workspace {
         self.recording = Some(Recording {
             draft,
             folder,
-            written: Arc::default(),
             copied_inputs: 0,
             size: scene_size,
             _keys: keys,
@@ -278,108 +306,98 @@ impl Workspace {
         Ok(())
     }
 
-    /// 場面の `config` に写す設定: 設定ファイルの既定と違う所（実行中に切り替えたキーの流儀も）。全部が既定なら
-    /// `None`。読めない設定ファイルなら写さず、覚え書きにする文を `Err` で返す
-    fn recorded_config(&self) -> Result<Option<String>, String> {
-        let text = self
-            .host
-            .config_text()
-            .map_err(|error| {
-                format!(
-                    "the config file could not be read ({:?}): the scene uses the default settings",
-                    error.kind()
-                )
-            })?
-            .unwrap_or_default();
-        let keymap = self.keymap.and_then(|style| {
-            KeyStyle::CHOICES
-                .iter()
-                .find(|(_, choice)| *choice == style)
-                .map(|(name, _)| *name)
-        });
-        let overrides: Vec<(&str, &str)> =
-            keymap.map(|name| ("keymap", name)).into_iter().collect();
-        let left = non_default(&text, &overrides).map_err(|_| {
-            "the config file is broken: the scene uses the default settings".to_string()
-        })?;
-        Ok((!left.is_empty()).then_some(left))
-    }
-
-    /// 記録を止めて場面を書き出す（`zz: stop recording`・`REC` の印・上限）。記録していなければ知らせるだけ
+    /// 記録を止めて場面を書き出す（`zz: stop recording`・`REC` の印・上限）。書き終えたら知らせる。記録していなければ
+    /// 知らせるだけ
     pub(super) fn stop_recording(&mut self, by: StopBy, cx: &mut Context<Self>) {
-        match self.finish_recording(by, cx) {
-            None => self.show_info(&Message::new("Not recording a scene"), cx),
-            Some(Ok((steps, folder))) => {
-                let shown = self.shown_path(&folder);
-                let message = if by == StopBy::Limit {
-                    message!(
-                        "Recording stopped at the limit ({} minutes or {} inputs). Recorded {} steps: {}",
-                        LONGEST_RECORDING.as_secs() / 60,
-                        MOST_INPUTS,
-                        steps,
-                        shown
-                    )
-                } else {
-                    message!("Recorded {} steps: {}", steps, shown)
-                };
-                self.show_info(&message, cx);
-            }
-            Some(Err(error)) => {
-                self.show_error(&message!("Cannot save the recording: {}", error), cx);
-            }
-        }
+        let Some(finishing) = self.finish_recording(by, cx) else {
+            self.show_info(&Message::new("Not recording a scene"), cx);
+            cx.notify();
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            let finished = finishing.await;
+            let _ = this.update(cx, |this, cx| {
+                match finished {
+                    Ok((steps, folder)) => {
+                        let shown = this.shown_path(&folder);
+                        let message = if by == StopBy::Limit {
+                            message!(
+                                "Recording stopped at the limit ({} minutes or {} inputs). Recorded {} steps: {}",
+                                LONGEST_RECORDING.as_secs() / 60,
+                                MOST_INPUTS,
+                                steps,
+                                shown
+                            )
+                        } else {
+                            message!("Recorded {} steps: {}", steps, shown)
+                        };
+                        this.show_info(&message, cx);
+                    }
+                    Err(error) => {
+                        this.show_error(&message!("Cannot save the recording: {}", error), cx);
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
         cx.notify();
     }
 
     /// 記録を止めて捨てる（機微なタブが開いた。`Workspace::review_sensitive`）。記録していなければ何もしない。
     ///
     /// それまでの入力には、機微なタブを開くために打ったキー（パス）が入っているかもしれないので、場面を書かず、
-    /// 始めた時に書いたフォルダ（本文と始めの場面・途中の書き出し）も中のファイルごと消して、そう知らせる。
-    /// 裏で待っている途中の書き出しも、あとから書かない（[`Written::discarded`]）。ログには入力の数だけを書く
+    /// 始めた時に書いたフォルダ（本文と始めの場面・途中の書き出し）も中のファイルごと消すよう頼み、消し終えたら
+    /// そう知らせる。消すのは、先に頼んだ途中の書き出しのあと（同じレーン）。ログには入力の数だけを書く
     pub(super) fn discard_recording(&mut self, cx: &mut Context<Self>) {
         let Some(recording) = self.recording.take() else {
             return;
         };
         let inputs = Recorder::stop(cx).map_or(0, |taken| taken.inputs.len());
-        let removed = {
-            // 裏の書き出しが書いている間は待ち、消したあとに来たものは書かせない
-            let mut written = recording
-                .written
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner);
-            written.discarded = true;
-            self.host.remove_recording(&recording.folder)
-        };
-        match removed {
-            Ok(()) => {
-                log::info!("recording.discarded reason=sensitive_tab inputs={inputs}");
-                self.show_info(
-                    &Message::new("Recording discarded because a sensitive tab was opened"),
-                    cx,
-                );
-            }
-            Err(error) => {
-                log::warn!(
-                    "recording.discard_failed reason=sensitive_tab inputs={inputs} error={:?}",
-                    error.kind()
-                );
-                self.show_error(&message!("Cannot delete the recording: {}", error), cx);
-            }
-        }
+        let removing = self.host.remove_recording(&recording.folder);
+        cx.spawn(async move |this, cx| {
+            let removed = removing.await;
+            let _ = this.update(cx, |this, cx| {
+                match removed {
+                    Ok(()) => {
+                        log::info!("recording.discarded reason=sensitive_tab inputs={inputs}");
+                        this.show_info(
+                            &Message::new("Recording discarded because a sensitive tab was opened"),
+                            cx,
+                        );
+                    }
+                    Err(error) => {
+                        log::warn!(
+                            "recording.discard_failed reason=sensitive_tab inputs={inputs} error={:?}",
+                            error.kind()
+                        );
+                        this.show_error(&message!("Cannot delete the recording: {}", error), cx);
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
         cx.notify();
     }
 
-    /// ウインドウを閉じる時・終了する時: 記録していれば止めて書き出す（知らせる先はもうない）
+    /// ウインドウを閉じる時・終了する時: 記録していれば止めて書き出すよう頼む（知らせる先はもうない。書き終えるのは、
+    /// 終わる前の待ち: [`Self::wait_for_data_writes`]）
     pub(super) fn stop_recording_on_exit(&mut self, cx: &mut App) {
-        let _ = self.finish_recording(StopBy::Mark, cx);
+        if let Some(finishing) = self.finish_recording(StopBy::Mark, cx) {
+            self.exit_data_writes.push(Box::pin(async move {
+                let _ = finishing.await;
+            }));
+        }
     }
 
-    /// 記録を止めて、畳んだ場面を書き直す（記録していなければ `None`）。書けたら手順の数とフォルダ
+    /// 記録を止めて、畳んだ場面を書き直すよう頼む（記録していなければ `None`）。返すのは、書き終えたら手順の数と
+    /// フォルダを返す Future
     fn finish_recording(
         &mut self,
         by: StopBy,
         cx: &mut App,
-    ) -> Option<std::io::Result<(usize, PathBuf)>> {
+    ) -> Option<HostFuture<std::io::Result<(usize, PathBuf)>>> {
         let recording = self.recording.take()?;
         let taken = Recorder::stop(cx)?;
         let stop = match (by, taken.palette_mark) {
@@ -393,27 +411,23 @@ impl Workspace {
             "recording.stopped inputs={} steps={steps} unplayable={unplayable}",
             taken.inputs.len()
         );
-        let version = next_version(&recording.written);
-        let written = write_version(
-            self.host.as_ref(),
-            &recording.folder,
-            &scene,
-            &recording.written,
-            version,
-        );
-        Some(match written {
-            Ok(()) => {
-                log::info!(
-                    "recording.saved folder={} steps={steps} unplayable={unplayable}",
-                    folder_label(&recording.folder)
-                );
-                Ok((steps, recording.folder))
+        let writing = self.host.rewrite_recording(&recording.folder, scene);
+        let folder = recording.folder;
+        Some(Box::pin(async move {
+            match writing.await {
+                Ok(()) => {
+                    log::info!(
+                        "recording.saved folder={} steps={steps} unplayable={unplayable}",
+                        folder_label(&folder)
+                    );
+                    Ok((steps, folder))
+                }
+                Err(error) => {
+                    log::warn!("recording.save_failed error={:?}", error.kind());
+                    Err(error)
+                }
             }
-            Err(error) => {
-                log::warn!("recording.save_failed error={:?}", error.kind());
-                Err(error)
-            }
-        })
+        }))
     }
 
     /// 根のいちばん前の子に置く、マウスの押下・ドラッグ・離す・ホイールを捕まえる段で見る要素（何も描かない。
@@ -585,17 +599,10 @@ impl Workspace {
                 at_ms: taken.ended_ms,
             },
         );
-        let version = next_version(&recording.written);
-        let (host, folder, written) = (
-            self.host.clone(),
-            recording.folder.clone(),
-            recording.written.clone(),
-        );
-        cx.background_spawn(async move {
-            match write_version(host.as_ref(), &folder, &scene, &written, version) {
-                Ok(()) => log::debug!("recording.written steps={steps}"),
-                Err(error) => log::warn!("recording.save_failed error={:?}", error.kind()),
-            }
+        let writing = self.host.rewrite_recording(&recording.folder, scene);
+        cx.spawn(async move |_, _| match writing.await {
+            Ok(()) => log::debug!("recording.written steps={steps}"),
+            Err(error) => log::warn!("recording.save_failed error={:?}", error.kind()),
         })
         .detach();
     }
@@ -678,28 +685,31 @@ fn folded_scene(draft: &SceneDraft, taken: &Taken, stop: Stop) -> (String, usize
     (write(&draft), steps, unplayable)
 }
 
-/// 次に書き出す版
-fn next_version(written: &Mutex<Written>) -> u64 {
-    let mut written = written.lock().unwrap_or_else(PoisonError::into_inner);
-    written.next += 1;
-    written.next
-}
-
-/// 版 `version` の場面を書く。もっと新しい版をもう書いていれば書かない
-fn write_version(
-    host: &dyn Host,
-    folder: &Path,
-    scene: &str,
-    written: &Mutex<Written>,
-    version: u64,
-) -> std::io::Result<()> {
-    let mut written = written.lock().unwrap_or_else(PoisonError::into_inner);
-    if written.discarded || written.done > version {
-        return Ok(());
-    }
-    host.rewrite_recording(folder, scene)?;
-    written.done = version;
-    Ok(())
+/// 場面の `config` に写す設定: 設定ファイル（`text`。読めなければ OS のエラー）の既定と違う所（実行中に切り替えた
+/// キーの流儀 `keymap` も）。全部が既定なら `None`。読めない設定ファイルなら写さず、覚え書きにする文を `Err` で返す
+fn recorded_config(
+    text: std::io::Result<Option<String>>,
+    keymap: Option<KeyStyle>,
+) -> Result<Option<String>, String> {
+    let text = text
+        .map_err(|error| {
+            format!(
+                "the config file could not be read ({:?}): the scene uses the default settings",
+                error.kind()
+            )
+        })?
+        .unwrap_or_default();
+    let keymap = keymap.and_then(|style| {
+        KeyStyle::CHOICES
+            .iter()
+            .find(|(_, choice)| *choice == style)
+            .map(|(name, _)| *name)
+    });
+    let overrides: Vec<(&str, &str)> = keymap.map(|name| ("keymap", name)).into_iter().collect();
+    let left = non_default(&text, &overrides).map_err(|_| {
+        "the config file is broken: the scene uses the default settings".to_string()
+    })?;
+    Ok((!left.is_empty()).then_some(left))
 }
 
 /// ログに書く記録のフォルダの名前（日時だけ。利用者の名前を含むフォルダは書かない）
@@ -707,52 +717,4 @@ fn folder_label(folder: &Path) -> String {
     folder
         .file_name()
         .map_or_else(String::new, |name| name.to_string_lossy().into_owned())
-}
-
-#[cfg(test)]
-mod tests {
-    use std::sync::Mutex;
-
-    use super::{Written, next_version, write_version};
-    use crate::host::Host as _;
-    use crate::host::RecordingFiles;
-    use crate::host::memory::MemoryHost;
-
-    /// 裏の書き出しが、あとから頼んだ書き出しより遅れて届いても、古い場面で上書きしない
-    #[test]
-    fn an_older_scene_does_not_overwrite_a_newer_one() {
-        let host = MemoryHost::default();
-        let folder = host
-            .save_recording(&RecordingFiles {
-                name: "2026-12-10T04-08-33Z".to_string(),
-                scene: "head".to_string(),
-                body: None,
-            })
-            .unwrap();
-        let written = Mutex::new(Written::default());
-        let older = next_version(&written);
-        let newer = next_version(&written);
-        write_version(&host, &folder, "newer", &written, newer).unwrap();
-        write_version(&host, &folder, "older", &written, older).unwrap();
-        let saved = &host.recordings()[0];
-        assert_eq!((saved.scene.as_str(), saved.rewrites), ("newer", 1));
-    }
-
-    /// 記録を捨てたあとに届いた裏の書き出しは、書かない（消したフォルダを作り直さない）
-    #[test]
-    fn a_discarded_recording_is_not_written_again() {
-        let host = MemoryHost::default();
-        let folder = host
-            .save_recording(&RecordingFiles {
-                name: "2026-12-10T04-08-33Z".to_string(),
-                scene: "head".to_string(),
-                body: None,
-            })
-            .unwrap();
-        let written = Mutex::new(Written::default());
-        let version = next_version(&written);
-        written.lock().unwrap().discarded = true;
-        write_version(&host, &folder, "late", &written, version).unwrap();
-        assert_eq!(host.recordings()[0].rewrites, 0);
-    }
 }

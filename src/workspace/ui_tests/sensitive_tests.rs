@@ -25,7 +25,6 @@ use crate::actions::{
     SelectTab3, TogglePin,
 };
 use crate::document_view::Refusal;
-use crate::host::Host as _;
 use crate::host::memory::MemoryHost;
 use crate::host::{SessionTab, SessionText, TextFile, TextRef};
 use crate::test_support::{LogLine, capture_log, keys};
@@ -376,8 +375,7 @@ fn recent_files_drop_sensitive_paths_saved_before(cx: &mut TestAppContext) {
     crate::languages::keep_for_tests(definition("Sample Secret", "zzsecret", true));
     let host = Arc::new(MemoryHost::default());
     let saved = [PathBuf::from("/s/data.zzsecret"), PathBuf::from("/w/a.txt")];
-    host.save_recent(&RecentFiles::from_saved(saved, 10))
-        .expect("the memory host saves");
+    host.save_recent(&RecentFiles::from_saved(saved, 10));
     let (_workspace, _cx) = open(cx, &host, None);
     assert_eq!(host.recent(), [PathBuf::from("/w/a.txt")]);
 }
@@ -420,8 +418,7 @@ fn a_definition_made_sensitive_on_reload_reaches_tabs_not_shown_yet(cx: &mut Tes
         PathBuf::from("/w/closed.zzvault"),
         PathBuf::from("/w/a.txt"),
     ];
-    host.save_recent(&RecentFiles::from_saved(recent.clone(), 10))
-        .expect("the memory host saves");
+    host.save_recent(&RecentFiles::from_saved(recent.clone(), 10));
     let mut vault = super::file(2, "/w/v.zzvault");
     vault.snapshot.language = language(definition(name, extension, false));
     let restored = session(vec![untitled(1, "memo"), vault], 1);
@@ -502,8 +499,7 @@ fn a_definition_matching_only_through_a_link_reaches_an_open_tab(cx: &mut TestAp
     // 開いていない（閉じた）ファイルも、最近使ったファイルに残っている
     let closed = dir.join("link").join("closed.txt");
     let kept = PathBuf::from("/w/a.txt");
-    host.save_recent(&RecentFiles::from_saved([closed.clone(), kept.clone()], 10))
-        .expect("the memory host saves");
+    host.save_recent(&RecentFiles::from_saved([closed.clone(), kept.clone()], 10));
     let (workspace, cx) = open(cx, &host, None);
     open_path(&workspace, cx, &name);
     assert_eq!(host.recent(), [path.clone(), closed, kept.clone()]);

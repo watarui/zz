@@ -1,9 +1,11 @@
-//! 使用回数の書き戻し（貯める所 [`crate::usage`] から、外界の累計 `Host::merge_usage` へ）。
+//! 使用回数の書き戻し（貯める所 [`crate::usage`] から、外界の累計 `Host::add_usage` へ）。読む・足す・書くは
+//! I/O ワーカーで。
 //!
 //! 書くのは次の時:
 //!
-//! - 一定の間隔（[`USAGE_WRITE_INTERVAL`]）ごと。貯めたものがなければ書かない。読む・足す・書くは裏のスレッドで
-//! - ウインドウを閉じた時（`Workspace` が消える時）と終了する時。その場で書く（セッションの書き出しと同じ所）
+//! - 一定の間隔（[`USAGE_WRITE_INTERVAL`]）ごと。貯めたものがなければ書かない
+//! - ウインドウを閉じた時（`Workspace` が消える時）と終了する時。頼んで、終わる前の待ちで書き終えるのを待つ
+//!   （セッションの書き出しと同じ所）
 //! - 使用回数の表を開く直前（`Workspace::open_usage`。空でも書く）
 //!
 //! 数えないことにしていれば、何も書かない（取り出せない）。書いたら debug の行（`usage.saved at= names=`。名前の数で、
@@ -39,41 +41,34 @@ pub(super) fn write_usage_periodically(
             let Some(taken) = taken else {
                 continue;
             };
-            let host = host.clone();
-            let failed = cx
-                .background_executor()
-                .spawn(async move {
-                    match host.merge_usage(&taken.delta()) {
-                        Ok(_) => {
-                            log_saved("interval", &taken);
-                            None
-                        }
-                        Err(error) => Some((taken, error)),
-                    }
-                })
-                .await;
-            if let Some((taken, error)) = failed {
-                log::warn!("usage.save_failed error={}", crate::logger::value(&error));
-                cx.update(|cx| crate::usage::tally(cx).put_back(taken));
+            match host.add_usage(taken.delta()).await {
+                Ok(_) => log_saved("interval", &taken),
+                Err(error) => {
+                    log::warn!("usage.save_failed error={}", crate::logger::value(&error));
+                    cx.update(|cx| crate::usage::tally(cx).put_back(taken));
+                }
             }
         }
     })
 }
 
 impl Workspace {
-    /// 貯めた使用回数を、その場で書き戻す（`at` はログに書く時の名前。ウインドウを閉じる時は `close`、終了する時は
-    /// `quit`）。貯めたものがなければ書かない。書けなければ貯める所へ戻し、ログに残す
-    pub(super) fn write_usage_now(&self, at: &'static str, cx: &mut App) {
+    /// 貯めた使用回数を書き戻すよう頼む（`at` はログに書く時の名前。ウインドウを閉じる時は `close`、終了する時は
+    /// `quit`）。書き終えるのは、終わる前の待ち（[`Self::wait_for_data_writes`]）。貯めたものがなければ書かない。
+    /// 書けなければログに残す（このあと終わるので、貯める所へは戻さない）
+    pub(super) fn write_usage_now(&mut self, at: &'static str, cx: &mut App) {
         let Some(taken) = take_usage(cx) else {
             return;
         };
-        match self.host.merge_usage(&taken.delta()) {
-            Ok(_) => log_saved(at, &taken),
-            Err(error) => {
-                log::warn!("usage.save_failed error={}", crate::logger::value(&error));
-                crate::usage::tally(cx).put_back(taken);
+        let adding = self.host.add_usage(taken.delta());
+        self.exit_data_writes.push(Box::pin(async move {
+            match adding.await {
+                Ok(_) => log_saved(at, &taken),
+                Err(error) => {
+                    log::warn!("usage.save_failed error={}", crate::logger::value(&error));
+                }
             }
-        }
+        }));
     }
 }
 
