@@ -48,7 +48,8 @@ use super::editor::TextChange;
 use super::external_change::composition_ended;
 use super::notices::Shown;
 use super::{DocumentView, DocumentViewEvent};
-use crate::host::{NotSaved, ParentFolder, Probed, SaveHow, WriteOutcome};
+use crate::host::{HostFuture, NotSaved, ParentFolder, Probed, SaveHow, WriteOutcome};
+use crate::paths::RealPath;
 use crate::rope_text::RopeText;
 
 // 固定長のレコードの保存の前の確かめ（ファイルの終わりの塊）
@@ -923,8 +924,12 @@ impl DocumentView {
     }
 
     /// `path` がこのタブのファイルかを確かめてから `then` をする。別の名前（`..` を含むパス・シンボリックリンク）で
-    /// 指していても、同じファイルならこのタブのファイル。字面で同じならすぐ決まり、違えば調べる仕事で両方を解いて
-    /// 比べ、届いてから続ける（待っている間にタブを閉じたら何もしない）
+    /// 指していても、同じファイルならこのタブのファイル。字面で同じならすぐ決まり、違えば調べる仕事で `path` を解き、
+    /// 届いてから続ける（待っている間にタブを閉じたら何もしない）。
+    ///
+    /// 自分のファイルは、解いたパスの表の値（読む・書く仕事が覚えた）と比べ、自分のレーンを待たない（自分のファイルの
+    /// レーンが止まっていても、別のファイルへの保存は進む）。表にまだなければ、自分のファイルも調べる仕事で解く。
+    /// 解けなかったなら、別のファイルとみなす
     pub(super) fn with_write_target(
         &mut self,
         path: &Path,
@@ -937,20 +942,37 @@ impl DocumentView {
             Some(own) if own == path => return then(self, WriteTarget::OwnFile, window, cx),
             Some(own) => own.to_path_buf(),
         };
+        let own = match crate::paths::real_path(&own) {
+            RealPath::Resolved(real) => OwnReal::Known(Some(real)),
+            RealPath::Unresolvable => OwnReal::Known(None),
+            RealPath::Unknown => OwnReal::Probing(self.host.probe(&own)),
+        };
         let probed = self.host.probe(path);
-        let probed_own = self.host.probe(&own);
         cx.spawn_in(window, async move |this, cx| {
-            let target = same_file(&probed.await, &probed_own.await);
+            let resolved = probed.await.resolved;
+            let own = match own {
+                OwnReal::Known(real) => real,
+                OwnReal::Probing(probing) => probing.await.resolved,
+            };
+            let target = same_file(resolved.as_deref(), own.as_deref());
             let _ = this.update_in(cx, |this, window, cx| then(this, target, window, cx));
         })
         .detach();
     }
 }
 
-/// 調べた 2 つのパスが同じファイルか（どちらも解けて、解いたパスが同じ）
-fn same_file(path: &Probed, own: &Probed) -> WriteTarget {
-    match (&path.resolved, &own.resolved) {
-        (Some(resolved), Some(own)) if resolved == own => WriteTarget::OwnFile,
+/// 保存先が自分のファイルかを比べる、自分のファイルの解いたパス（[`DocumentView::with_write_target`]）
+enum OwnReal {
+    /// 解いたパスの表にあった（解けなかったなら `None`）
+    Known(Option<PathBuf>),
+    /// 表になかったので、調べる仕事で解いている
+    Probing(HostFuture<Probed>),
+}
+
+/// 解いた 2 つのパスが同じファイルか（どちらも解けて、同じ）
+fn same_file(path: Option<&Path>, own: Option<&Path>) -> WriteTarget {
+    match (path, own) {
+        (Some(path), Some(own)) if path == own => WriteTarget::OwnFile,
         _ => WriteTarget::OtherFile,
     }
 }

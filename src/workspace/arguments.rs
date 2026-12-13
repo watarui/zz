@@ -27,7 +27,7 @@ use zz_core::i18n::Message;
 use super::{IfMissing, Opening, StartupNotices, Workspace};
 use crate::document_view::Shown;
 use crate::handoff::listen::Answer;
-use crate::host::{HostFuture, Probed};
+use crate::host::{HostFuture, PathKind, Probed};
 use crate::open_urls;
 
 /// 引数のまとまり 1 つの番号（[`ArgumentBatches`] の中で振る）
@@ -452,7 +452,7 @@ impl Workspace {
         }
     }
 
-    /// 引数の名前を、開くファイルとカーソルの位置にする: 候補のうち、ファイルがある（調べた結果 `probed` で解けた）
+    /// 引数の名前を、開くファイルとカーソルの位置にする: 候補のうち、ファイル・フォルダがある（調べた結果 `probed` の種類で見る。解いたパスは、まだ無いファイルでも祖先から作るので使えない）
     /// か、タブで開いている最初のもの。どれでもなければ最初の候補（名前そのもの）
     fn pick(&self, naming: Naming, probed: &[Probed], cx: &Context<Self>) -> Argument {
         let (candidates, missing) = match naming {
@@ -468,7 +468,8 @@ impl Workspace {
             .zip(probed)
             // ディスクから消えていても、タブで開いていれば「ある」
             .position(|((path, _), probed)| {
-                probed.resolved.is_some() || self.find_file(path, cx).is_some()
+                matches!(probed.kind, PathKind::File { .. } | PathKind::Folder)
+                    || self.find_file(path, cx).is_some()
             })
             .unwrap_or(0);
         let (path, position) = candidates.into_iter().nth(index).unwrap_or_default();

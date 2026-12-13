@@ -236,6 +236,50 @@ fn saving_a_file_on_a_held_lane_leaves_other_tabs_working(cx: &mut TestAppContex
     assert!(unsaved);
 }
 
+/// 自分のファイル（`a.txt`）のレーンが止まっていても、`:w 別の名前` は待たずに書く。保存先が自分のファイルかは、
+/// 自分のファイルを解いたパスの表の値（読んだときに覚えた）と、保存先を調べる仕事の結果で比べる（自分のファイルを
+/// 調べる仕事は、止まっている自分のレーンに並べない）
+#[gpui_kit::test]
+fn writing_a_copy_does_not_wait_for_the_lane_of_its_own_file(cx: &mut TestAppContext) {
+    let host = host();
+    let (workspace, cx) = open_with(cx, &host, None, with_vim());
+    open_path(&workspace, cx, "/w/a.txt");
+    host.hold_lane("/w/a.txt");
+    press(cx, ":");
+    input(cx, "w /w/copy.txt");
+    press(cx, "enter");
+    assert_eq!(host.bytes("/w/copy.txt").as_deref(), Some(&b"abc\n"[..]));
+    // 自分のレーンに並ぶのは、タブに戻ったときの確かめ（ディスクの印）だけ
+    assert!(
+        !host.queued("/w/a.txt").contains(&JobKind::Probe),
+        "{:?}",
+        host.queued("/w/a.txt")
+    );
+    assert_eq!(selected_file_work(&workspace, cx), None);
+}
+
+/// 自分のファイルのレーンが止まっていても、シンボリックリンク越しに自分のファイルを指す `:w 名前` は、待たずに
+/// 自分のファイルと分かり、`:w` と同じ段取りで書き始める（自分のレーンに調べる仕事を並べない）
+#[gpui_kit::test]
+fn writing_to_a_link_to_its_own_file_is_told_without_waiting_for_its_lane(cx: &mut TestAppContext) {
+    let host = host();
+    let (workspace, cx) = open_with(cx, &host, None, with_vim());
+    open_path(&workspace, cx, "/w/a.txt");
+    host.hold_lane("/w/a.txt");
+    input(cx, "x");
+    press(cx, ":");
+    input(cx, "w /w/link.txt");
+    press(cx, "enter");
+    assert_eq!(selected_file_work(&workspace, cx), Some(FileWork::Writing));
+    let queued = host.queued("/w/a.txt");
+    assert!(queued.contains(&JobKind::Save), "{queued:?}");
+    assert!(!queued.contains(&JobKind::Probe), "{queued:?}");
+    host.release_lane("/w/a.txt");
+    cx.run_until_parked();
+    assert_eq!(host.bytes("/w/a.txt").as_deref(), Some(&b"bc\n"[..]));
+    assert_eq!(selected_file_work(&workspace, cx), None);
+}
+
 /// 選んでいるタブのステータスバーに出ている知らせ
 fn document_notice(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Option<String> {
     workspace.read_with(cx, |workspace, cx| {

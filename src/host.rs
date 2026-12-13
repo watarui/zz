@@ -52,9 +52,7 @@ mod zz_command;
 
 pub use config_file::{Loaded, UnusableReason, log_loaded};
 pub use definitions::Definitions;
-#[cfg(test)]
-pub use file::PathKind;
-pub use file::{LoadError, Probed, SaveError};
+pub use file::{LoadError, PathKind, Probed, SaveError};
 pub use io_worker::{
     Answer, FileJob, FileRead, OpenedSession, ReadAs, SessionWritten, StateChange,
 };
