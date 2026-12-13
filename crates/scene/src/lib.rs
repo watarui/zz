@@ -99,6 +99,28 @@ mod tests {
         }
     }
 
+    /// リポジトリのシナリオは、実行する OS（`os`）のどれでも、どの手順 `keys` にもキーがあること（片方の OS の
+    /// キーだけを書いたシナリオは、`os` でその OS だけを書く。ほかの OS で「no keys for …」で落ちるのを、その OS で
+    /// 実行する前に見つける）
+    #[test]
+    fn every_scene_has_keys_for_each_os_it_runs_on() {
+        for (name, scene) in load_dir(&scenes_dir(), &[]).unwrap() {
+            for os in &scene.os {
+                for (index, step) in scene.steps.iter().enumerate() {
+                    if let Step::Keys { keys, .. } = step {
+                        let found = keys.for_os(*os);
+                        assert!(
+                            found.is_ok(),
+                            "{name}: step {}: {} (or run the scene only on the other OS with `os`)",
+                            index + 1,
+                            found.unwrap_err()
+                        );
+                    }
+                }
+            }
+        }
+    }
+
     /// 要素のツリーの基準（`scenes/trees/<シナリオ>.tree`）は、どれもリポジトリのシナリオのもので、画像の名前が
     /// そのシナリオの手順 `shot` と同じ並びであること（消したシナリオの基準が残る・名前を変えた画像を、シナリオを
     /// 実行せずに見つける）。基準のフォルダには、基準のファイルと、macOS の違いのフォルダ（`mac/`）のほかは置かない

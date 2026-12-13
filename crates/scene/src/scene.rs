@@ -73,6 +73,9 @@ pub struct Scene {
     /// 要素のツリーの並びの確かめで、窓からはみ出してよい要素の ID の並びの頭（`allow_overflow =
     /// ["status-bar.status-right"]`。[`crate::element_tree::layout_problems`]）。わけはシナリオのコメントに書く
     pub allow_overflow: Vec<String>,
+    /// シナリオを実行する OS（`os = ["linux"]`。書いた順で、同じものは 2 度ない。書かなければ [`Os::ALL`]）。
+    /// ほかの OS の `cargo xtask shot` は、実行せずに名前を出す
+    pub os: Vec<Os>,
     /// zz の引数（作業フォルダからの相対パス）
     pub open: Vec<String>,
     /// 場面全体の上限（秒）
@@ -102,6 +105,7 @@ impl Scene {
             kept: Vec::new(),
             masks: Vec::new(),
             allow_overflow: Vec::new(),
+            os: Os::ALL.to_vec(),
             open: Vec::new(),
             timeout_secs: DEFAULT_TIMEOUT_SECS,
             startup_wait_ms: DEFAULT_STARTUP_WAIT_MS,
@@ -109,6 +113,12 @@ impl Scene {
             syntaxes: Vec::new(),
             steps: Vec::new(),
         }
+    }
+
+    /// OS `os` で実行するシナリオか
+    #[must_use]
+    pub fn runs_on(&self, os: Os) -> bool {
+        self.os.contains(&os)
     }
 }
 
@@ -311,13 +321,17 @@ impl std::fmt::Debug for TypedText {
 }
 
 /// 場面を流す OS。アプリのショートカットは OS で違う（Linux は Ctrl、macOS は Cmd）ので、キーを書き分ける
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Os {
     Linux,
     Mac,
 }
 
 impl Os {
+    /// どの OS も（シナリオの `os` を書かないとき）
+    pub const ALL: [Self; 2] = [Self::Linux, Self::Mac];
+
     /// 場面の TOML での名前（`keys.linux` / `keys.mac`）
     #[must_use]
     pub fn name(self) -> &'static str {
@@ -515,6 +529,7 @@ struct RawScene {
     mask: Vec<Mask>,
     #[serde(default)]
     allow_overflow: Vec<String>,
+    os: Option<Vec<Os>>,
     #[serde(default)]
     open: Vec<String>,
     timeout: Option<u64>,
@@ -779,6 +794,20 @@ pub fn parse(source: &str) -> Result<Scene, String> {
     {
         return Err(format!("`mask` has {:?} twice", twice.name()));
     }
+    let os = raw.os.unwrap_or_else(|| Os::ALL.to_vec());
+    if os.is_empty() {
+        return Err(
+            "`os` needs at least one OS (\"linux\" or \"mac\"); leave it out for every OS"
+                .to_string(),
+        );
+    }
+    if let Some(twice) = os
+        .iter()
+        .enumerate()
+        .find_map(|(index, one)| os[..index].contains(one).then_some(one))
+    {
+        return Err(format!("`os` has {:?} twice", twice.name()));
+    }
     if let Some(wrong) = raw
         .allow_overflow
         .iter()
@@ -823,6 +852,7 @@ pub fn parse(source: &str) -> Result<Scene, String> {
         kept: raw.kept,
         masks: raw.mask,
         allow_overflow: raw.allow_overflow,
+        os,
         open: raw.open,
         timeout_secs: raw.timeout.unwrap_or(DEFAULT_TIMEOUT_SECS),
         startup_wait_ms: raw.startup_wait.unwrap_or(DEFAULT_STARTUP_WAIT_MS),
@@ -1261,6 +1291,8 @@ resize = [400, 600]
         assert_eq!(scene.never_kept, Vec::<String>::new());
         assert_eq!(scene.masks, []);
         assert_eq!(scene.allow_overflow, Vec::<String>::new());
+        assert_eq!(scene.os, Os::ALL);
+        assert!(scene.runs_on(Os::Linux) && scene.runs_on(Os::Mac));
         assert_eq!(scene.timeout_secs, DEFAULT_TIMEOUT_SECS);
         assert_eq!(scene.startup_wait_ms, DEFAULT_STARTUP_WAIT_MS);
         assert!(scene.files.is_empty() && scene.steps.is_empty() && scene.open.is_empty());
@@ -1495,6 +1527,21 @@ resize = [400, 600]
         let twice = parse("about = \"x\"\nmask = [\"today\", \"today\"]").unwrap_err();
         assert!(twice.contains("`mask` has \"today\" twice"), "{twice}");
         assert!(parse("about = \"x\"\n[[step]]\nmask = [\"today\"]").is_err());
+    }
+
+    /// 実行する OS は、`os = ["linux"]` のように 1 つ以上を 1 度ずつ書く
+    #[test]
+    fn reads_the_oses_to_run_on() {
+        let scene = parse("about = \"x\"\nos = [\"linux\"]").unwrap();
+        assert_eq!(scene.os, [Os::Linux]);
+        assert!(scene.runs_on(Os::Linux));
+        assert!(!scene.runs_on(Os::Mac));
+        let empty = parse("about = \"x\"\nos = []").unwrap_err();
+        assert!(empty.contains("`os` needs at least one OS"), "{empty}");
+        let twice = parse("about = \"x\"\nos = [\"mac\", \"mac\"]").unwrap_err();
+        assert!(twice.contains("`os` has \"mac\" twice"), "{twice}");
+        let unknown = parse("about = \"x\"\nos = [\"windows\"]").unwrap_err();
+        assert!(unknown.contains("windows"), "{unknown}");
     }
 
     /// はみ出してよい要素は、`.` でつないだ空でない ID で書く

@@ -15,8 +15,8 @@ use std::fmt::Write as _;
 
 use crate::scene::{
     Button, DEFAULT_AFTER_MS, DEFAULT_LOG_LEVEL, DEFAULT_SIZE, DEFAULT_STARTUP_WAIT_MS,
-    DEFAULT_TIMEOUT_SECS, DEFAULT_WAIT_LOG_MS, File, FileContent, Kept, KeyText, Keys, Scene, Step,
-    SyntaxFile, Target,
+    DEFAULT_TIMEOUT_SECS, DEFAULT_WAIT_LOG_MS, File, FileContent, Kept, KeyText, Keys, Os, Scene,
+    Step, SyntaxFile, Target,
 };
 
 /// 書き出す場面の手順の並びの 1 つ: 手順か、覚え書き（読むと捨てる TOML のコメント）
@@ -153,6 +153,10 @@ fn head(out: &mut String, scene: &Scene) {
     if !scene.kept.is_empty() {
         let items: Vec<String> = scene.kept.iter().map(kept).collect();
         line(out, "kept", &format!("[{}]", items.join(", ")));
+    }
+    if scene.os != Os::ALL {
+        let names: Vec<String> = scene.os.iter().map(|os| basic(os.name())).collect();
+        line(out, "os", &format!("[{}]", names.join(", ")));
     }
     if !scene.allow_overflow.is_empty() {
         line(out, "allow_overflow", &strings(&scene.allow_overflow));
@@ -437,7 +441,7 @@ mod tests {
     use std::path::Path;
 
     use super::*;
-    use crate::scene::{Mask, TypedText, parse};
+    use crate::scene::{Mask, Os, TypedText, parse};
 
     fn scenes_dir() -> std::path::PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scenes")
@@ -668,6 +672,7 @@ mod tests {
                 files: vec![format!("{text},"), "session".to_string()],
             }];
             scene.masks = vec![Mask::Today];
+            scene.os = vec![Os::Mac];
             scene.allow_overflow = vec![format!("a{}.b", text.replace('.', ""))];
             scene.open = vec![text.to_string()];
             scene.files = vec![File {

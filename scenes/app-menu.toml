@@ -1,7 +1,8 @@
 # Linux のアプリのメニュー（cargo xtask shot app-menu）。F10 で開き、File に乗せる。macOS には ≡ ボタンも F10 の
-# 割り当てもない（OS のメニューバーがある）ので、キーは Linux だけに書く（macOS で撮ると、メニューは出ない）
+# 割り当てもない（OS のメニューバーがある）ので、キーは Linux だけに書き、Linux だけで実行する
 about = "Linux: タブの並びの左に ≡ ボタンがある。F10 で、メニューバーと同じ 6 つ（zz・File・Edit・View・Tab・Help）が ≡ の下に出る。File に乗せると中身が右に開き、項目の右にキーが出る。Esc で閉じる"
 size = [1280, 640]
+os = ["linux"]
 open = ["notes.md"]
 
 [[file]]

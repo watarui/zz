@@ -43,6 +43,9 @@
 //!   書かない
 //! - 画像は比べない（人と作業エージェントが目で見るために撮る）
 //!
+//! シナリオの `os`（`os = ["linux"]`）にこの OS がなければ、そのシナリオは実行せず、`skip <シナリオ>: …` の行と、
+//! 終わりに数と名前を出す（落とさない）
+//!
 //! Linux では、シナリオの zz は手元に入っているフォントでなく、devShell が渡すフォルダ（[`SCENE_FONTS_ENV`]）の
 //! フォントだけで描く（fontconfig の設定を一時フォルダに書いて渡す）。どの機械でも同じフォントになるので、同じ
 //! 基準と比べられる。基準にも、手元の機械のフォントは書かれない。`cargo xtask perf` は、利用者と同じ描き方の時間を
@@ -92,6 +95,9 @@ const TREE_DIFF: &str = "tree-diff.txt";
 /// 要素のツリーが基準と違ったとき、端末に出す違う行の数の上限（全部は [`TREE_DIFF`] にある）
 const TREE_DIFF_SHOWN: usize = 20;
 
+/// この OS で実行しないシナリオ（シナリオの `os`）の、端末の行の頭（`skip app-menu: not run on mac …`）
+const SKIPPED_PREFIX: &str = "skip ";
+
 /// シナリオが落ちたとき、端末に出す落ちた手順の行（`result.txt` の `FAIL` の行）の数の上限
 const FAILED_STEPS_SHOWN: usize = 5;
 
@@ -117,7 +123,14 @@ pub fn run(args: &[String]) -> Result<bool, String> {
     let options = Options::parse(args)?;
     let root = super::root();
     let scenes_dir = options.dir.clone().unwrap_or_else(|| root.join("scenes"));
-    let all = zz_scene::load_dir(&scenes_dir, &options.names)?;
+    let (all, skipped) = for_os(zz_scene::load_dir(&scenes_dir, &options.names)?, OS);
+    let skipped_note = skipped_note(&skipped, OS);
+    if all.is_empty() && options.shard.is_none() {
+        if let Some(note) = &skipped_note {
+            println!("{note}");
+        }
+        return Ok(true);
+    }
     let scenes = match options.shard {
         Some(shard) => {
             let scenes = in_shard(all, shard);
@@ -200,6 +213,9 @@ pub fn run(args: &[String]) -> Result<bool, String> {
     for note in trees.notes(&tree_notes) {
         println!("{note}");
     }
+    if let Some(note) = &skipped_note {
+        println!("{note}");
+    }
     // 止まっても場面は落とさない（GPU のない機械の描画では、製品の不具合でなくても止まりうる）。数だけ出す
     println!(
         "{STALLS_IN_RESULT}{} (UI thread stalls; not failures){}",
@@ -211,6 +227,33 @@ pub fn run(args: &[String]) -> Result<bool, String> {
         }
     );
     Ok(all_passed)
+}
+
+/// シナリオ `scenes` を、OS `os` で実行するものと、実行しないもの（シナリオの `os`）の名前に分ける。実行しない
+/// ものは、1 本ずつ `skip <シナリオ>: …` の行を出す
+fn for_os(scenes: Vec<(String, Scene)>, os: Os) -> (Vec<(String, Scene)>, Vec<String>) {
+    let (run, skipped): (Vec<_>, Vec<_>) =
+        scenes.into_iter().partition(|(_, scene)| scene.runs_on(os));
+    let skipped: Vec<String> = skipped.into_iter().map(|(name, _)| name).collect();
+    for name in &skipped {
+        println!(
+            "{SKIPPED_PREFIX}{name}: not run on {} (see the scene's `os`)",
+            os.name()
+        );
+    }
+    (run, skipped)
+}
+
+/// OS `os` で実行しなかったシナリオ `skipped` の、終わりに出す 1 行（なければ `None`）
+fn skipped_note(skipped: &[String], os: Os) -> Option<String> {
+    (!skipped.is_empty()).then(|| {
+        format!(
+            "skipped {} scene(s) that do not run on {}: {}",
+            skipped.len(),
+            os.name(),
+            skipped.join(", ")
+        )
+    })
 }
 
 /// シナリオを流す働き手が分け合うもの
@@ -1399,6 +1442,29 @@ mod tests {
         );
         assert!(!deviations.exists());
         remove_dir(&base).unwrap();
+    }
+
+    /// シナリオの `os` にこの OS がないシナリオは、実行せずに、終わりに数と名前を出す
+    #[test]
+    fn scenes_for_another_os_are_skipped() {
+        let scene = |os: &str| zz_scene::scene::parse(&format!("about = \"x\"\n{os}")).unwrap();
+        let scenes = vec![
+            ("both".to_string(), scene("")),
+            ("linux-only".to_string(), scene("os = [\"linux\"]")),
+        ];
+        let (run, skipped) = for_os(scenes.clone(), Os::Mac);
+        let run: Vec<&str> = run.iter().map(|(name, _)| name.as_str()).collect();
+        assert_eq!(
+            (run, skipped.clone()),
+            (vec!["both"], vec!["linux-only".to_string()])
+        );
+        assert_eq!(
+            skipped_note(&skipped, Os::Mac).as_deref(),
+            Some("skipped 1 scene(s) that do not run on mac: linux-only")
+        );
+        let (run, skipped) = for_os(scenes, Os::Linux);
+        assert_eq!(run.len(), 2);
+        assert_eq!(skipped_note(&skipped, Os::Linux), None);
     }
 
     /// 落ちたシナリオの端末の行には、`result.txt` の `FAIL` の行を頭から 5 行まで足す
