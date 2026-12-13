@@ -29,6 +29,7 @@
 //! | `notices` | ステータスバーに一時的に出す知らせ（重さと、消すタイマー） |
 //! | `cursor` `selection_corners` `invisibles` `diff_listing` | 本文に重ねて描くもの（カーソル・選択の角・不可視文字・差分の印。差分の一覧は `Body::DiffListing`） |
 //! | `change_marks` | 行番号の左の帯に出す変更箇所の印（足した・変えた・消した行） |
+//! | `ruler` | ルーラー（スクロールバーの溝）。上流のスクロールバーを zz の要素の中に置いて描く |
 //! | `label_jump` | ラベルジャンプ（`gs`）の一致とラベルを本文に重ねて描く。テキストが変わった・タブがフォーカスを失ったら跳ぶ途中をやめる |
 //! | `key_guide` | キーガイド（続きのキーを待ったまま間が空いたら、ステータスバーのすぐ上に出す帯） |
 //! | `selection_summary` | 選択の要約（ステータスバーの位置の左に出す行数・文字数、表の個数・合計・平均） |
@@ -62,6 +63,7 @@ mod placed_cursors;
 mod preview;
 mod recording_parts;
 mod records;
+mod ruler;
 mod saving;
 #[cfg(feature = "scene-player")]
 mod scene_points;
@@ -251,6 +253,12 @@ pub struct DocumentView {
     invisibles: InvisibleMarks,
     /// 行番号の左の帯に出す変更箇所の印
     change_marks: ChangeMarksView,
+    /// ルーラー（スクロールバーの溝）
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "溝のマークを描くまで、読むのはテストだけ")
+    )]
+    ruler: ruler::RulerView,
     /// 固定長のレコードの言語のタブで、本文の下に出すレコードのバー
     records: records::RecordsView,
     /// 固定長のレコードの項目の入力欄（開いている間は、レコードのバーの中身になる）
@@ -462,6 +470,7 @@ impl DocumentView {
                 state.read(cx).text().len(),
                 cx,
             ),
+            ruler: ruler::RulerView::new(&state, cx),
             records: records::RecordsView::new(state.clone(), cx),
             field_edit: field_edit::FieldEditView::new(window, cx),
             match_marks: MatchMarks::new(&state, cx),

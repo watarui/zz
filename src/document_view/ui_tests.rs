@@ -47,6 +47,7 @@ mod records;
 mod records_save;
 mod replace_mode;
 mod right_click_menus;
+mod ruler;
 mod saving;
 mod scroll_margin;
 mod search_line;
