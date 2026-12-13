@@ -14,7 +14,8 @@ use zz_core::app::document::{
 use zz_core::app::records::FieldMasking;
 use zz_core::config::{AppConfig, TabWidth};
 use zz_core::syntax::Language;
-use zz_core::text::{TextSource as _, line_end};
+use zz_core::syntax::registry::first_line_head;
+use zz_core::text::TextSource as _;
 
 use super::editor::{TextChange, editor_language, indent_guides, plugs_in, tab_size};
 use super::{DocumentView, DocumentViewEvent};
@@ -189,18 +190,42 @@ fn wraps(state: &gpui_kit::component::input::EditorState) -> bool {
     map.wrap_row_count() > map.buffer_line_count()
 }
 
+#[cfg(test)]
+thread_local! {
+    /// このスレッドで、設定を読み直して言語を引き直すときに、今のテキストから写したバイト数の合計
+    /// （とても長い 1 行を丸ごと写していないかを数える）
+    static DETECTION_COPIED_BYTES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// このスレッドで、エディタコンポーネントのハイライトを入れ直した回数（[`DocumentView::sync_language`] が
+    /// 同じ言語・同じ色で作り直していないかを数える）
+    static HIGHLIGHTER_REBUILDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// このスレッドで、設定を読み直して言語を引き直すときに、今のテキストから写したバイト数の合計
+#[cfg(test)]
+pub(super) fn detection_copied_bytes() -> usize {
+    DETECTION_COPIED_BYTES.with(std::cell::Cell::get)
+}
+
+/// このスレッドで、エディタコンポーネントのハイライトを入れ直した回数
+#[cfg(test)]
+pub(super) fn highlighter_rebuilds() -> usize {
+    HIGHLIGHTER_REBUILDS.with(std::cell::Cell::get)
+}
+
 impl DocumentView {
     /// ファイルの言語を、今の言語の一覧で、パスと今のテキストの 1 行目から引き直す（無題のタブは `None`）。
     /// パスだけで引き直すと、中身（1 行目）で機微な定義に当たるファイルが当たらないため（[`DocumentEvent::Redetected`]）。
     /// 当て方は開くときと同じで、シンボリックリンクも解く（読み直した定義に、リンクの先だけが当たることが
-    /// あるため。機微な定義があって、字面で当たらないときだけ問う。開いたときに解いて付いた守りは下がらない）
+    /// あるため。機微な定義があって、字面で当たらないときだけ問う。開いたときに解いて付いた守りは下がらない）。
+    /// 写すのは、言語の判定が見る 1 行目の頭（[`first_line_head`]）だけ。設定を保存するたびに開いているタブごとに
+    /// 呼ぶので、とても長い 1 行のファイルを丸ごと写さない
     pub(super) fn detected_now(&self, cx: &App) -> Option<Language> {
         let path = self.document.path()?;
         let text = RopeText(self.editor.read(cx).text());
-        Some(crate::languages::detect(
-            path,
-            &text.slice(0..line_end(&text, 0)),
-        ))
+        let head = text.slice(first_line_head(&text));
+        #[cfg(test)]
+        DETECTION_COPIED_BYTES.with(|copied| copied.set(copied.get() + head.len()));
+        Some(crate::languages::detect(path, &head))
     }
 
     /// 設定ファイルが変わった: 折り返し・行番号・タブ幅・Vim の設定を合わせる
@@ -379,6 +404,9 @@ impl DocumentView {
                 && tinted == self.applied.tinted);
         // エディタコンポーネントの言語の名前が変わるか（定義を読み直しただけ・列の色が変わっただけなら同じ名前）
         let renamed = name != self.applied.highlighter;
+        // テキストを変えるたびに呼ぶので、何も変わっていなければここで戻る。差し込む言語のハイライトを作り直すと、
+        // 行ごとの状態を忘れて、見えている行まで先頭の行から読み直す（900 KiB の CSV の終わりで、1 打鍵あたり
+        // 約 3.3 ms が約 5.3 ms になった）
         if language.same_definition(&self.applied.language) && !renamed && same_colors {
             return;
         }
@@ -406,6 +434,8 @@ impl DocumentView {
         if !renamed && !plugs_in {
             return;
         }
+        #[cfg(test)]
+        HIGHLIGHTER_REBUILDS.with(|count| count.set(count.get() + 1));
         self.editor.update(cx, |state, cx| {
             if plugs_in {
                 state.set_highlighter_factory(

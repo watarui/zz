@@ -152,3 +152,27 @@ fn column_colors_follow_the_appearance_and_the_palette(cx: &mut TestAppContext) 
     keys(cx, "x");
     assert_eq!(text(&view, cx), ",b,c\nd,e,f\ng,h,i\nj,k,l\n");
 }
+
+/// 差し込んだハイライトは、テキストを変えても、同じ設定を読み直しても作り直さない（作り直すと、行ごとの状態を
+/// 忘れて、見えている行まで先頭の行から読み直す）。列の色が変わったら作り直す
+#[gpui_kit::test]
+fn the_plugged_highlighter_is_kept_across_edits_and_the_same_config(cx: &mut TestAppContext) {
+    use super::super::sync::highlighter_rebuilds;
+    let (view, cx) = open(cx, "a.csv", TABLE, text_view);
+    let config = view.read_with(cx, |view, _| view.config.clone());
+    let reload = |config: AppConfig, cx: &mut VisualTestContext| {
+        cx.update(|window, cx| view.update(cx, |view, cx| view.set_config(config, window, cx)));
+        cx.run_until_parked();
+    };
+    let before = highlighter_rebuilds();
+    keys(cx, "x");
+    keys(cx, "ia<esc>");
+    reload(config.clone(), cx);
+    assert_eq!(highlighter_rebuilds(), before);
+    assert_eq!(text(&view, cx), TABLE);
+
+    let mut colored = config;
+    colored.theme.csv_palette = Some(palette(&["#778899"]));
+    reload(colored, cx);
+    assert_eq!(highlighter_rebuilds(), before + 1);
+}

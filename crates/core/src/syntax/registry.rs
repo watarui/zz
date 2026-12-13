@@ -7,16 +7,36 @@
 //! 判定の強さは `paths` > `file_names` > `extensions` > `file_patterns` > `first_line`。
 //! 同じ強さなら、後から足した定義（利用者のもの）が勝つ。
 
+use std::ops::Range;
 use std::sync::Arc;
 
 use super::definition::{Engine, LanguageDefinition, Sensitivity};
 use super::rules::RuleSet;
 use crate::records::RecordLayout;
 use crate::sheet::Delimiter;
+use crate::text::{TextSource, floor_char_boundary, line_end};
 use crate::transform::lists::Lists;
 
 /// 色を付けない言語の名前（画面では訳して出す）
 pub const PLAIN_NAME: &str = crate::text!("Plain Text");
+
+/// 言語の判定が中身で見る長さの上限（1 行目の頭から数えたバイト）。とても長い 1 行のファイルでも、判定のために
+/// 写すのはここまでにする。後回しのタブとファイルの検索のプレビューが持つ先頭の長さ（64 KiB）とそろえ、同じ
+/// ファイルで判定の答えが食い違わないようにする
+pub const FIRST_LINE_BYTES: usize = 64 * 1024;
+
+/// 言語の判定が中身で見る範囲（[`Languages::detect`]）: 1 行目の頭から [`FIRST_LINE_BYTES`] まで（文字の境目で
+/// 切る）。Shell が画面の本文から言語を決め直すとき、本文の全部や 1 行目の全部でなく、この範囲だけを写すために使う
+#[must_use]
+pub fn first_line_head<T: TextSource + ?Sized>(text: &T) -> Range<usize> {
+    0..floor_char_boundary(text, line_end(text, 0).min(FIRST_LINE_BYTES))
+}
+
+/// `text` のうち、言語の判定が中身で見る所（[`first_line_head`] と同じ範囲）
+fn first_line_of(text: &str) -> &str {
+    let line = text.split('\n').next().unwrap_or("");
+    &line[..line.floor_char_boundary(FIRST_LINE_BYTES)]
+}
 
 /// 組み込みの言語の定義（メニューに並べる順）
 pub(crate) const BUILTIN: [&str; 25] = [
@@ -258,15 +278,15 @@ impl Languages {
         self.find_by_path(path).unwrap_or_else(|| self.plain())
     }
 
-    /// パスから決め、決まらなければ中身の 1 行目から決める。パスで機微でない言語に当たっても、1 行目が機微な定義に
-    /// 当たれば、そちらにする（機微が勝つ）
+    /// パスから決め、決まらなければ中身の 1 行目（頭から [`FIRST_LINE_BYTES`] まで）から決める。パスで機微でない
+    /// 言語に当たっても、1 行目が機微な定義に当たれば、そちらにする（機微が勝つ）
     #[must_use]
     pub fn detect(&self, path: &str, text: &str) -> Language {
         let found = self.find_by_path(path);
         if found.as_ref().is_some_and(Language::is_sensitive) {
             return found.unwrap_or_else(|| self.plain());
         }
-        let first_line = text.split('\n').next().unwrap_or("");
+        let first_line = first_line_of(text);
         let by_content = |sensitive_only: bool| {
             self.newest_first()
                 .find(|language| {
@@ -281,10 +301,10 @@ impl Languages {
             .unwrap_or_else(|| self.plain())
     }
 
-    /// 中身の 1 行目（`#!` や `<?xml`）から決める。決まらなければ `None`
+    /// 中身の 1 行目（`#!` や `<?xml`）から決める（頭から [`FIRST_LINE_BYTES`] まで）。決まらなければ `None`
     #[must_use]
     pub fn detect_content(&self, text: &str) -> Option<Language> {
-        let first_line = text.split('\n').next().unwrap_or("");
+        let first_line = first_line_of(text);
         self.newest_first()
             .find(|language| first_line_matches(language, first_line))
             .cloned()
@@ -539,6 +559,7 @@ fn glob_matches(pattern: &str, name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::text::StringText;
     use proptest::prelude::*;
 
     fn name_of(path: &str) -> String {
@@ -732,6 +753,47 @@ mod tests {
         assert_eq!(languages.detect("/p/a.json", "#!/bin/sh").name(), "JSON");
         assert_eq!(languages.detect("/p/run", "#!/bin/sh").name(), "Shell");
         assert_eq!(languages.detect("/p/run", "hello").name(), "Plain Text");
+    }
+
+    /// 1 行目の判定は、1 行目の頭から `FIRST_LINE_BYTES` までを見る（それより後ろに当たる正規表現は当たらない）
+    #[test]
+    fn the_first_line_rule_looks_at_the_head_of_the_first_line_only() {
+        let mut languages = Languages::builtin();
+        languages.add(
+            LanguageDefinition::parse("name = \"Sample Tail\"\nfirst_line = 'ZZTAIL'\n").unwrap(),
+        );
+        let found = |text: &str| {
+            languages
+                .detect_content(text)
+                .map(|language| language.name().to_string())
+        };
+        let filler = |bytes: usize| "x".repeat(bytes);
+        let within = format!("{}ZZTAIL", filler(FIRST_LINE_BYTES - "ZZTAIL".len()));
+        assert_eq!(found(&within).as_deref(), Some("Sample Tail"));
+        let past = format!("{}ZZTAIL", filler(FIRST_LINE_BYTES - "ZZTAIL".len() + 1));
+        assert_eq!(found(&past), None);
+        assert_eq!(languages.detect("/p/run", &past).name(), "Plain Text");
+        assert_eq!(languages.detect("/p/run", &within).name(), "Sample Tail");
+    }
+
+    /// 言語の判定が見る範囲は、1 行目の頭から `FIRST_LINE_BYTES` まで。境目にかかる文字は含めない
+    #[test]
+    fn the_first_line_head_ends_at_the_line_end_or_the_limit_on_a_character_boundary() {
+        let head = |text: &str| {
+            let range = first_line_head(&StringText::new(text));
+            assert_eq!(&text[range.clone()], first_line_of(text), "{range:?}");
+            range
+        };
+        assert_eq!(head(""), 0..0);
+        assert_eq!(head("ab\ncd"), 0..2);
+        assert_eq!(head("ab"), 0..2);
+        let long = "x".repeat(FIRST_LINE_BYTES + 10);
+        assert_eq!(head(&long), 0..FIRST_LINE_BYTES);
+        // 2 バイトの文字が上限をまたぐ
+        let straddling = format!("{}é\nz", "x".repeat(FIRST_LINE_BYTES - 1));
+        assert_eq!(head(&straddling), 0..FIRST_LINE_BYTES - 1);
+        let ending = format!("{}é\nz", "x".repeat(FIRST_LINE_BYTES - 2));
+        assert_eq!(head(&ending), 0..FIRST_LINE_BYTES);
     }
 
     /// 組み込みから外した言語は、利用者が正規表現のルールの定義を置けば足せる（利用者向けの文書の例と同じ定義）

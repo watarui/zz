@@ -176,11 +176,11 @@ impl DocumentView {
     /// 読む前の中身から決めた言語（[`DocumentEvent::Loaded`] の `detected_before`。今の言語を言語のメニューで選んだか
     /// を、付帯情報がこれで見分ける）。`read` は読んだ中身、`detected` はファイルの名前と読んだ中身から決めた言語。
     ///
-    /// 決め直すのに読む前のテキストの 1 行目を写すのは、`detected` が今の言語と違い、1 行目も読んだ中身の 1 行目と
-    /// 違うときだけ。とても長い 1 行のファイルを、読み直すたびに丸ごと写さないため。どちらかが同じなら、写さずに
-    /// `detected` を返す: 1 行目が同じなら、決め直した言語は `detected` そのもの。`detected` が今の言語と同じ名前なら、
-    /// 付帯情報は `detected_before` によらず同じ名前の言語のままにする（どちらを渡しても名前は変わらない。`detected`
-    /// を渡すと、言語の定義を読み直したあとでも、読んだときの今の定義になる）
+    /// 決め直すのに読む前のテキストの 1 行目の頭を写すのは、`detected` が今の言語と違い、1 行目も読んだ中身の
+    /// 1 行目と違うときだけ。とても長い 1 行のファイルを、読み直すたびに丸ごと写さないため。どちらかが同じなら、
+    /// 写さずに `detected` を返す: 1 行目が同じなら、決め直した言語は `detected` そのもの。`detected` が今の言語と
+    /// 同じ名前なら、付帯情報は `detected_before` によらず同じ名前の言語のままにする（どちらを渡しても名前は
+    /// 変わらない。`detected` を渡すと、言語の定義を読み直したあとでも、読んだときの今の定義になる）
     fn detected_before(
         &self,
         path: &Path,
@@ -201,7 +201,9 @@ impl DocumentView {
         }
         #[cfg(test)]
         FIRST_LINE_COPIES.with(|copies| copies.set(copies.get() + 1));
-        crate::languages::detect(path, &text.slice(first_line))
+        // 写すのは、言語の判定が見る 1 行目の頭だけ
+        let head = zz_core::syntax::registry::first_line_head(&text);
+        crate::languages::detect(path, &text.slice(head))
     }
 
     /// 読んだファイルを付帯情報に渡し、テキストを置き換える（`:e!`・文字コードを指定して開き直す・ほかで
