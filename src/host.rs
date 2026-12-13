@@ -936,6 +936,21 @@ mod tests {
         assert_eq!(smol::block_on(host.read_config_text()).unwrap(), None);
     }
 
+    /// macOS の SF Mono のファイルは、先頭を読む仕事で丸ごと読める（起動のときに I/O ワーカーで読んでテーマに渡す）
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn disk_reads_the_sf_mono_files_whole() {
+        let disk = Disk {
+            child_env: crate::login_path::ChildEnv::default(),
+            temporary_folders: std::sync::Arc::default(),
+            worker: super::IoWorker::new(super::Places::default(), std::sync::Arc::default()),
+        };
+        for path in crate::theme::SF_MONO_FILES {
+            let read = smol::block_on(disk.read_file_head(std::path::Path::new(path), u64::MAX));
+            assert!(read.is_some_and(|bytes| !bytes.is_empty()), "{path}");
+        }
+    }
+
     /// テストの環境は、出すよう頼まれた通知を覚えておく（出した順）
     #[gpui_kit::test]
     fn memory_host_records_os_notifications(cx: &mut TestAppContext) {
