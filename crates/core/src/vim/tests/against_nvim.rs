@@ -1528,6 +1528,8 @@ fn run_zz_noting(case: &Case) -> Option<(Outcome, Option<Skip>)> {
                 from == vim_cursor(&vim) && kept_column_at_cursor(&vim) != DisplayColumn::At(0)
             });
             known = known.or(in_place.then_some(Skip::ScreenLineStartInPlace));
+            let emptied = emptied_with_an_empty_line(&text_before, vim.text.as_str());
+            known = known.or(emptied.then_some(Skip::EmptyText));
             failed_before = vim.vim.failed;
             let failed = on_failure
                 .is_some_and(|on_failure| vim.vim.failed && kept_column_differs(&vim, on_failure));
@@ -1619,12 +1621,32 @@ struct InsertedTyped {
 /// 今の置換モードで打ったもの
 #[derive(Debug, Clone, Copy, Default)]
 struct ReplaceTyped {
-    /// Backspace・`Ctrl-W`・`Ctrl-U`・Tab を打った（[`Skip::ReplaceKeysRetyped`]）
-    erased: bool,
-    /// `Ctrl-W` `Ctrl-U` を打った（[`Skip::WordEraseCombination`]）
-    word_erased: bool,
+    erased: Erased,
     /// 直前のキーが、行頭から前の行へ戻った `Ctrl-W` `Ctrl-U`（[`Skip::WordEraseCombination`]）
     word_erase_back: bool,
+    line_break: LineBreak,
+}
+
+/// 今の置換モードで打った改行（[`Skip::CountedReplaceLineJoin`]）
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+enum LineBreak {
+    #[default]
+    None,
+    /// Enter で改行を打った
+    Typed,
+    /// 打った改行を、消すキーで前の行へ戻って消した
+    TakenBack,
+}
+
+/// 今の置換モードで、消すキーと Tab を打ったか（打ったもののうち強いもの）
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
+enum Erased {
+    #[default]
+    Nothing,
+    /// Backspace・Tab を打った（[`Skip::ReplaceKeysRetyped`]）
+    Chars,
+    /// `Ctrl-W` `Ctrl-U` も打った（[`Skip::ReplaceKeysRetyped`] と [`Skip::WordEraseCombination`]）
+    Words,
 }
 
 impl Typed {
@@ -1634,7 +1656,7 @@ impl Typed {
         self.replaced_char |= key == "r" && matches!(mode, Mode::Normal | Mode::Visual(_));
         match mode {
             Mode::Replace(_) if key == "<Esc>" => {
-                self.inserted.erasing_replace = self.replace.erased;
+                self.inserted.erasing_replace = self.replace.erased != Erased::Nothing;
             }
             Mode::Insert(insert) if insert.register.is_some() && key == "." => {
                 self.inserted.retyped_in_insert = true;
@@ -1666,9 +1688,19 @@ impl ReplaceTyped {
     fn after(self, vim: &Harness, key: &str) -> Self {
         let word_erase = matches!(key, "<C-w>" | "<C-u>");
         Self {
-            erased: self.erased || erases(key) || key == "<Tab>",
-            word_erased: self.word_erased || word_erase,
+            erased: self.erased.max(if word_erase {
+                Erased::Words
+            } else if erases(key) || key == "<Tab>" {
+                Erased::Chars
+            } else {
+                Erased::Nothing
+            }),
             word_erase_back: word_erase && back_to_line_above(vim),
+            line_break: match self.line_break {
+                LineBreak::None if key == "<CR>" => LineBreak::Typed,
+                LineBreak::Typed if erases(key) && back_to_line_above(vim) => LineBreak::TakenBack,
+                line_break => line_break,
+            },
         }
     }
 }
@@ -2315,6 +2347,16 @@ fn one_empty_line(text: &str, ends_with_newline: bool) -> bool {
     text.is_empty() || ends_with_newline && text == "\n"
 }
 
+/// 改行で終わるテキストとして比べるときに、空の行を含むテキスト `before` を空にした（[`Skip::EmptyText`]）。
+/// Neovim は、消さなかった空の行を 1 つ持つバッファになって保存で改行を 1 つ書くことがあり（行のないテキストに
+/// 貼った行をまた消す `ddpdd`）、zz は空のテキストにして何も書かない
+fn emptied_with_an_empty_line(before: &str, after: &str) -> bool {
+    ends_with_newline()
+        && after.is_empty()
+        && !one_empty_line(before, true)
+        && (before.starts_with('\n') || before.contains("\n\n"))
+}
+
 /// 次に `key` を打つと、空の 1 行だけのテキスト（[`one_empty_line`]）で行を消す・変えるオペレータを始める
 /// （[`Skip::EmptyText`]。行単位になるかは分からないので、`d` `c` `S` を打ち始めたら比べない）
 fn deletes_lines_in_empty_text(vim: &Harness, key: &str) -> bool {
@@ -2846,15 +2888,22 @@ fn put_kind(vim: &Harness, how: RegisterInsert, name: char) -> Option<RegisterKi
 ///   違う。差分テストの seed 7 で見つけた `3R<C-u><Tab><BS><Esc>`。回数が 2 の形は比べて同じ）
 fn replace_quirk(vim: &Harness, key: &str, typed: Typed) -> Option<Skip> {
     let erases = erases(key);
-    let counted = matches!(&vim.vim.mode, Mode::Replace(replace) if replace.count > 2);
-    if key == "<Esc>" && counted && typed.replace.word_erased {
+    let count = match &vim.vim.mode {
+        Mode::Replace(replace) => replace.count,
+        _ => 1,
+    };
+    let word_erased = typed.replace.erased == Erased::Words;
+    if key == "<Esc>" && count > 2 && word_erased {
         return Some(Skip::WordEraseCombination);
+    }
+    if key == "<Esc>" && count > 1 && typed.replace.line_break == LineBreak::TakenBack {
+        return Some(Skip::CountedReplaceLineJoin);
     }
     if erases && typed.replaced_char {
         Some(Skip::ReplaceAfterChar)
     } else if erases
         && (typed.replace.word_erase_back
-            || back_to_blank_line(vim) && (key != "<BS>" || typed.replace.word_erased))
+            || back_to_blank_line(vim) && (key != "<BS>" || word_erased))
     {
         Some(Skip::WordEraseCombination)
     } else {
@@ -3138,6 +3187,7 @@ fn every_skip_has_a_case() {
             Skip::FailedMotion => ("|a\nbcd", "$bj"),
             Skip::ReplaceAfterChar => ("|abc", "rQlRZ<BS><BS>"),
             Skip::WordEraseCombination => (" | ", "R<CR><C-w><BS>"),
+            Skip::CountedReplaceLineJoin => ("  |abc", "3R<CR><BS><BS><Esc>"),
             Skip::ScreenLineStartInPlace => ("  |ab\n0123", "g^j"),
             Skip::ShiftCommandColumn => ("  a|bc", ":<<CR>"),
             Skip::ChangedNothing => ("|\nab", "CZ<Esc>p"),
@@ -3560,12 +3610,20 @@ fn only_a_screen_line_start_in_place_is_skipped() {
 }
 
 /// 置換モードは、`r` のあとの `R` で消すキーと、行頭から前の行へ戻った `Ctrl-W` `Ctrl-U` のすぐあとの消すキー・
-/// `Ctrl-W` `Ctrl-U` がからんで空白だけの行へ戻る消すキーだけ比べない
+/// `Ctrl-W` `Ctrl-U` がからんで空白だけの行へ戻る消すキー・回数付きの `R` で打った改行を消して抜けるキーだけ比べない
 #[test]
 fn only_replace_quirks_are_skipped() {
     assert_eq!(
         skipped("|abc", "rQlRZ<BS><Esc>"),
         Some(Skip::ReplaceAfterChar)
+    );
+    // 差分テスト（`:g` のあとの `''` で行頭の字下げの後ろへ戻ってからの `3R`）で見つけた形
+    assert_eq!(
+        skipped(
+            "  //- x.] \"q r|\"",
+            "2gg:g/o/s/o/Q/<CR>``3R<CR><BS><BS><Esc>"
+        ),
+        Some(Skip::CountedReplaceLineJoin)
     );
     // 差分テスト（seed 7・11 × 5000）で見つけた形（前の行へ戻った `Ctrl-W` のすぐあとの Backspace、Backspace で
     // 戻ってから空白だけの行へ戻る `Ctrl-U`）

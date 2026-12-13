@@ -126,7 +126,10 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             }
         }
         self.save_line_for_operator(Operator::Comment, kind, (lower, upper), last_line, visual);
-        self.toggle_comments(first_line, last_line, lower);
+        // 範囲の始まりは Normal モードで置ける位置（`k` `gg` で短い行へ移ったら、行末でなく最後の文字。
+        // Neovim の `'[`）
+        let start = self.text.clamp_normal(lower);
+        self.toggle_comments(first_line, last_line, start);
     }
 
     /// `first`〜`last` 行のコメントを付け外しして、カーソルを `start`（範囲の始まり）の行と列へ置く
@@ -142,9 +145,8 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             .collect();
         let toggled = toggle(&lines, &mark).join("\n");
         let range = self.text.line_range(first).start..self.text.line_range(last).end;
-        // 範囲の始まりは Normal モードで置ける位置（`k` `gg` で短い行へ移ったら、行末でなく最後の文字。
-        // Neovim の `'[`）
-        let start = self.text.clamp_normal(start);
+        // Visual モードで短い行へ `k` で上がった動く側の端なら、`start` は改行の位置（Neovim の Visual のカーソルは
+        // 行末の後ろに乗り、付け外ししたあともその列に置く）
         let line = self.text.line(start);
         let column = start - self.text.line_range(line).start;
         self.replace_changed_and_move(range, toggled, SavedLines::Changed, |after| {
@@ -160,7 +162,8 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     }
 
     /// Visual の `gc`: 選んだ行のコメントを付け外しする（矩形でも行に当てる）。カーソルは選択の始まり（行単位なら
-    /// 起点の行の行頭とカーソルの前の方、矩形なら左上の角。Neovim の `g@`）
+    /// 起点の行の行頭とカーソルの前の方、矩形なら左上の角。Neovim の `g@`）。上へ選んで、動く側の端が短い行の
+    /// 改行の位置にあれば、付け外ししたあとの行のその列（Neovim と同じ）
     pub(super) fn comment_selection(&mut self, visual: Visual) {
         self.clear_pending();
         self.vim.memory.desired_column = None;

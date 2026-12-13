@@ -1805,6 +1805,10 @@ fn visual_gc_toggles_the_selected_lines() {
                 "j<C-v>kgc",
                 "  /|/ abc d\n  // ef\ngh",
             ),
+            // 短い行へ上へ選ぶと、動く側の端は行末の後ろ。付け外ししたあともその列
+            ("-\n a| {d}", "Vkgc", "/|/ -\n//  a {d}"),
+            ("-\n a| {d}", "vkgc", "/|/ -\n//  a {d}"),
+            ("-\n a| {d}", "<C-v>kgc", "/|/ -\n//  a {d}"),
             (
                 "  ab|c d\n  ef\ngh\nij",
                 "Vjgcjj.",

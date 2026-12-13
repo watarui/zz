@@ -202,6 +202,10 @@ pub enum Skip {
     /// 行へ戻る。Neovim は前の行へ戻ると replace stack がずれ、そのあとに消すと元の文字や空白だけの行の扱いが変わる。
     /// 回数が 3 以上の置換モード（`3R`）で `Ctrl-W` `Ctrl-U` を打ってから抜けるときも（抜けるときに打ち直した分で起きる）
     WordEraseCombination,
+    /// 回数付きの置換モード（`2R` から）で、消すキーで改行を消して前の行へ戻ってから抜ける。Neovim は抜けるときに
+    /// 打ち直した分でも、自動の字下げと改行を足して消し直す。zz は、打ち直した分でカーソルの前の字下げを消す
+    /// （行頭の空白のあとで `<CR><BS><BS>`）
+    CountedReplaceLineJoin,
     /// カーソルがもう行（折り返さないので画面の行も同じ）の最初の空白でない文字にあって動かない `g^`（Normal・Visual）。
     /// Neovim は `j` `k` で保ちたい列を 0 にする（動いたときは zz と同じく今の列）
     ScreenLineStartInPlace,
@@ -295,6 +299,7 @@ impl Skip {
         Self::FailedMotion,
         Self::ReplaceAfterChar,
         Self::WordEraseCombination,
+        Self::CountedReplaceLineJoin,
         Self::ScreenLineStartInPlace,
         Self::ShiftCommandColumn,
         Self::ChangedNothing,
@@ -722,6 +727,20 @@ pub const NOTES: &[Note] = &[
     )
     .on(REPLACE_MODE),
     differs(
+        &["3R<CR><BS><BS>"],
+        crate::text!(
+            "In a counted Replace mode (`3R`), Enter right after the indent and two Backspaces (taking back the automatic indent and the line break) undo each other, also when the count repeats them (on the first non-blank of `  abc`: `3R<CR><BS><BS><Esc>` leaves `  abc`)"
+        ),
+        crate::text!(
+            "The repeats for the count delete the indent before the cursor (the same keys leave `abc`)"
+        ),
+        skipped(Skip::CountedReplaceLineJoin),
+        crate::text!(
+            "Rarely typed: the keys take back what they typed, so the count has nothing to repeat. Matching it gains nothing"
+        ),
+    )
+    .on(REPLACE_MODE),
+    differs(
         &["g^"],
         crate::text!(
             "A `g^` that does not move (the cursor is already on the first non-blank) sets the column that `j` and `k` keep to the start of the line (on a of `    abc` with a longer line below: `g^j` lands at the start of the line below)"
@@ -925,12 +944,12 @@ pub const NOTES: &[Note] = &[
     )
     .on(&[Row::after(G, 'c')]),
     differs(
-        &["ddS<C-r>1", "ddV\"_P", "ddvp", "yyDVp", "xddp"],
+        &["ddS<C-r>1", "ddV\"_P", "ddvp", "yyDVp", "xddp", "ddpdd"],
         crate::text!(
-            "When every line is deleted, the text has no line, and `dd`, `cc` and `S` there leave the registers alone (on the one line `ab`: `ddS<C-r>1` puts `ab` back). Visual `p` `P` there drop the empty line left at the end: putting nothing or one empty line over a linewise selection leaves one empty line, and saving writes one line break (`ddV\"_P` on `ab`); putting lines over a characterwise selection leaves no empty line after them (`ddvp` on `ab`: an empty line and `ab`). When the text is one empty line, `dd` there puts the empty line into the registers and leaves it (saving writes one line break; `xddp` on `a` gives one empty line), and putting lines over it with Visual `p` keeps an empty line after them (`yyDVp` on `ab`: `ab` and an empty line)"
+            "When every line is deleted, the text has no line, and `dd`, `cc` and `S` there leave the registers alone (on the one line `ab`: `ddS<C-r>1` puts `ab` back). Visual `p` `P` there drop the empty line left at the end: putting nothing or one empty line over a linewise selection leaves one empty line, and saving writes one line break (`ddV\"_P` on `ab`); putting lines over a characterwise selection leaves no empty line after them (`ddvp` on `ab`: an empty line and `ab`). When the text is one empty line, `dd` there puts the empty line into the registers and leaves it (saving writes one line break; `xddp` on `a` gives one empty line), and putting lines over it with Visual `p` keeps an empty line after them (`yyDVp` on `ab`: `ab` and an empty line). Putting lines with `p` into the text with no line leaves an empty line above them, and deleting the put lines again leaves that empty line (saving writes one line break; `ddpdd` on `ab`)"
         ),
         crate::text!(
-            "The text always has a line, so `S` there puts the empty line into `\"1` (the same keys put an empty line). Deleting in an empty text leaves the registers alone, also when other keys emptied its one line (`xddp` on `a` puts `a` back). After `ddV\"_P` the text stays empty and saving writes nothing; after `ddvp` an empty last line stays after `ab`. `dd` on one empty line leaves an empty text (saving writes nothing), and the same `yyDVp` gives `ab` only"
+            "The text always has a line, so `S` there puts the empty line into `\"1` (the same keys put an empty line). Deleting in an empty text leaves the registers alone, also when other keys emptied its one line (`xddp` on `a` puts `a` back). After `ddV\"_P` the text stays empty and saving writes nothing; after `ddvp` an empty last line stays after `ab`. `dd` on one empty line leaves an empty text (saving writes nothing), and the same `yyDVp` gives `ab` only. The same `ddpdd` leaves an empty text (saving writes nothing)"
         ),
         skipped(Skip::EmptyText),
         crate::text!("Rarely met. Gives the same result unless the text has no line or only one empty line"),
