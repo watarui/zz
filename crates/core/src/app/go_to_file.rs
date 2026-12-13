@@ -53,23 +53,36 @@ pub fn candidates(
             source: Source::Tab(tab.id),
         })
         .collect();
+    for path in recent {
+        push_new(&mut out, path, Source::Recent);
+    }
+    add_directory(&mut out, directory);
+    out
+}
+
+/// 並べた候補の後ろに、同じフォルダのファイル（並びは問わない。名前順にする）を足す（もう候補にあるファイルは
+/// 足さない）。フォルダの一覧があとから届いたときに使う。足す前の候補の並びと番号は変わらない
+pub fn add_directory(candidates: &mut Vec<Candidate>, directory: &[PathBuf]) {
     let mut sorted: Vec<&PathBuf> = directory.iter().collect();
     sorted.sort_by_key(|path| file_name(path).map(|name| name.to_lowercase()));
-    let files = recent
-        .iter()
-        .map(|path| (path, Source::Recent))
-        .chain(sorted.into_iter().map(|path| (path, Source::Directory)));
-    for (path, source) in files {
-        if out.iter().any(|known| known.path.as_ref() == Some(path)) {
-            continue;
-        }
-        out.push(Candidate {
-            name: file_name(path).unwrap_or_else(|| path.display().to_string()),
-            path: Some(path.clone()),
-            source,
-        });
+    for path in sorted {
+        push_new(candidates, path, Source::Directory);
     }
-    out
+}
+
+/// まだ候補にないファイルなら、後ろに足す
+fn push_new(candidates: &mut Vec<Candidate>, path: &Path, source: Source) {
+    if candidates
+        .iter()
+        .any(|known| known.path.as_deref() == Some(path))
+    {
+        return;
+    }
+    candidates.push(Candidate {
+        name: file_name(path).unwrap_or_else(|| path.display().to_string()),
+        path: Some(path.to_path_buf()),
+        source,
+    });
 }
 
 fn file_name(path: &Path) -> Option<String> {
@@ -164,6 +177,19 @@ mod tests {
     }
 
     proptest! {
+        /// 同じフォルダのファイルをあとから足しても、一度に並べたのと同じ（足す前の候補の番号は変わらない）
+        #[test]
+        fn adding_the_folder_later_gives_the_same_candidates(
+            recent in prop::collection::vec(0u8..10, 0..10),
+            directory in prop::collection::vec(0u8..10, 0..10),
+        ) {
+            let recent: Vec<PathBuf> = recent.iter().map(|n| path(&format!("/d/{n}"))).collect();
+            let directory: Vec<PathBuf> = directory.iter().map(|n| path(&format!("/d/{n}"))).collect();
+            let mut later = candidates(&[], &recent, &[]);
+            add_directory(&mut later, &directory);
+            prop_assert_eq!(later, candidates(&[], &recent, &directory));
+        }
+
         /// 候補のパスに重複がなく、プレビューの行は上限まで
         #[test]
         fn no_duplicates_and_preview_lines_capped(names in prop::collection::vec(0u8..10, 0..30), lines in 0usize..400) {
