@@ -26,7 +26,7 @@ use super::{
     act, input, open_path, open_with, open_wrapped, palette_open, press, tab_ids, untitled,
     with_vim, without_vim,
 };
-use crate::actions::{CloseTab, NewTab, ToggleCommandPalette};
+use crate::actions::{CloseTab, NewTab, OpenFind, ToggleCommandPalette};
 use crate::document_view::DocumentView;
 use crate::host::memory::MemoryHost;
 use crate::session::Session;
@@ -614,4 +614,57 @@ fn keys_reach_a_file_read_while_asking_about_another(cx: &mut TestAppContext) {
     keys(cx, "x");
     let view = document(&workspace, cx);
     assert_eq!(body(&view, cx).0, "low\n");
+}
+
+/// 読み込み中のタブ（`/w/a.txt`。中身は `one alpha`）で `prepare` をし、問いを直に出している間に読み終えて、問いを
+/// 取り消す。読み終えても、タブの画面は読み込み中に出した画面のまま（作り直さない）
+fn read_while_asking(
+    cx: &mut TestAppContext,
+    prepare: impl FnOnce(&mut VisualTestContext),
+) -> (Entity<DocumentView>, &mut VisualTestContext) {
+    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "one alpha\n"));
+    let (workspace, cx) = open_with(cx, &host, None, with_vim());
+    cx.update(|_, cx| crate::prompt::install(cx));
+    host.hold_background();
+    open_path(&workspace, cx, "/w/a.txt");
+    let loading = document(&workspace, cx);
+    prepare(cx);
+    let answer = ask_directly(cx);
+    while host.release_background() > 0 {
+        cx.run_until_parked();
+    }
+    render(cx);
+    assert!(prompt_shown(cx), "読み終えても尋ねたまま");
+    let view = document(&workspace, cx);
+    assert_eq!(view.entity_id(), loading.entity_id(), "画面を作り直さない");
+    assert_eq!(body(&view, cx).0, "one alpha\n");
+    press(cx, "escape");
+    render(cx);
+    assert!(!prompt_shown(cx));
+    assert_eq!(*answer.borrow(), Some(Role::Cancel));
+    (view, cx)
+}
+
+/// 問いを出している間に読み終えても、答えたあとは、検索欄にフォーカスがあれば検索欄に打てる
+#[gpui_kit::test]
+fn keys_reach_the_find_field_after_a_prompt_answered_while_reading(cx: &mut TestAppContext) {
+    let (view, cx) = read_while_asking(cx, |cx| {
+        act(cx, OpenFind);
+        keys(cx, "al");
+    });
+    keys(cx, "pha");
+    let fields = cx.update(|window, cx| view.read(cx).find_fields(window, cx));
+    assert_eq!(
+        fields,
+        (Some("pattern"), "alpha".to_string(), String::new())
+    );
+    assert_eq!(body(&view, cx).0, "one alpha\n");
+}
+
+/// 問いを出している間に読み終えても、答えたあとは、本文にフォーカスがあれば本文に打てる
+#[gpui_kit::test]
+fn keys_reach_the_body_after_a_prompt_answered_while_reading(cx: &mut TestAppContext) {
+    let (view, cx) = read_while_asking(cx, |_| {});
+    keys(cx, "x");
+    assert_eq!(body(&view, cx).0, "ne alpha\n");
 }

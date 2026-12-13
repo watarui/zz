@@ -85,6 +85,7 @@ mod new_file_tests;
 mod notice_log_tests;
 mod palette_runs_tests;
 mod palette_tests;
+mod populate_tests;
 mod prompt_tests;
 mod recording_tests;
 mod reopen_tests;

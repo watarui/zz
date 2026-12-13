@@ -657,14 +657,14 @@ impl DocumentView {
     }
 
     /// スクロールする本体に並べている行（固定した行と、絞り込みで隠した行を除く）
-    pub(in crate::document_view) fn table_body_rows(&self, cx: &App) -> Vec<usize> {
+    pub(crate) fn table_body_rows(&self, cx: &App) -> Vec<usize> {
         self.body.table().map_or_else(Vec::new, |pane| {
             pane.read(cx).data_table.read(cx).delegate().body_rows()
         })
     }
 
     /// 絞り込みの条件（入力欄の文字列）
-    pub(in crate::document_view) fn table_filter(&self, cx: &App) -> Option<String> {
+    pub(crate) fn table_filter(&self, cx: &App) -> Option<String> {
         self.body
             .table()
             .map(|pane| pane.read(cx).filter.query().to_string())

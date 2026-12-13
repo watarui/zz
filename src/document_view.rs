@@ -847,6 +847,20 @@ impl DocumentView {
         self.find.machine().state()
     }
 
+    /// テストが読む、検索バーのフォーカスのある欄（`"pattern"` か `"replacement"`）と、2 つの欄の中身（検索語・
+    /// 置換文字列）
+    #[cfg(test)]
+    pub fn find_fields(&self, window: &Window, cx: &App) -> (Option<&'static str>, String, String) {
+        self.find.fields(window, cx)
+    }
+
+    /// テストが読む、検索バーの一致の数と、選んでいる一致の番号
+    #[cfg(test)]
+    pub fn find_matches(&self) -> (usize, Option<usize>) {
+        let machine = self.find.machine();
+        (machine.matches().len(), machine.current())
+    }
+
     /// テストが読む、カーソルの点滅を数え始めた時
     #[cfg(test)]
     pub fn blink_started(&self) -> std::time::Instant {

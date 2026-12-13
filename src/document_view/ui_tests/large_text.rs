@@ -9,16 +9,19 @@
 //! テストのウインドウは自分ではフレームを進めないので、[`next_frame`] で 1 フレームずつ（`settle_frames` で
 //! 仕事がなくなるまで）進めて確かめる
 
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
-use zz_core::app::document::{Document, LARGE_TEXT_BYTES};
+use zz_core::app::document::{Document, KnownDisk, LARGE_TEXT_BYTES};
 use zz_core::config::AppConfig;
 
 use super::super::DocumentView;
 use super::super::editor::TextChange;
-use super::{keys, message, open, open_restored, open_untitled, open_with_host, text, without_vim};
+use super::{
+    keys, message, open, open_restored, open_untitled, open_with_host, show, text, without_vim,
+};
 use crate::actions::{ToggleHighlight, ToggleSoftWrap};
 use crate::host::memory::MemoryHost;
 use crate::test_support::{act, settle_frames};
@@ -302,6 +305,53 @@ fn a_large_tab_restored_from_the_session_opens_without_wrapping(cx: &mut TestApp
     let (view, cx) = open_restored(cx, snapshot, &large_text(), 0);
     assert!(!soft_wraps(&view, cx));
     assert_eq!(first_line_rows(&view, cx), 1);
+}
+
+/// 読み込み中のタブ（仮の画面）を出して描いてから、外界の `path` のファイル（中身 `text`）を読んだものを入れる
+/// （裏で読み終えたときと同じ順）
+fn populated<'a>(
+    cx: &'a mut TestAppContext,
+    path: &str,
+    text: &str,
+) -> (Entity<DocumentView>, &'a mut VisualTestContext) {
+    let host = Arc::new(MemoryHost::default().with_file(path, text));
+    let shared: Arc<dyn crate::host::Host> = host.clone();
+    let placeholder = super::super::file_placeholder(PathBuf::from(path));
+    let (view, cx) = show(cx, AppConfig::default(), move |config, window, cx| {
+        let mut view = DocumentView::placeholder(config, shared, placeholder, window, cx);
+        view.start_loading(window, cx);
+        view
+    });
+    let (path, loaded) = crate::host::Host::load_file(host.as_ref(), Path::new(path))
+        .expect("the file is in the memory host");
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.populate_file(path, loaded, KnownDisk::Unknown, None, window, cx);
+        });
+    });
+    cx.run_until_parked();
+    (view, cx)
+}
+
+/// 大きいテキストを開く途中（読み込み中のタブを描いたあと）で読み終えると、折り返しを切ってから中身を入れ、色を
+/// 付けずに、そう知らせる。普通の大きさのテキストは、折り返したまま入れる
+#[gpui_kit::test]
+fn a_large_text_read_into_a_loading_tab_goes_in_without_wrapping(cx: &mut TestAppContext) {
+    {
+        let (small, cx) = populated(cx, "/w/small.txt", &long_first_line());
+        let populates = small.read_with(cx, |view, _| view.applied.populates().to_vec());
+        assert_eq!(populates, [true], "折り返したまま入れる");
+        assert!(soft_wraps(&small, cx));
+    }
+    let large = format!("// {}{}", long_first_line(), large_rust());
+    let (view, cx) = populated(cx, "/w/large.rs", &large);
+    let populates = view.read_with(cx, |view, _| view.applied.populates().to_vec());
+    assert_eq!(populates, [false], "折り返しを切ってから入れる");
+    assert_eq!(text(&view, cx).len(), large.len());
+    assert!(!soft_wraps(&view, cx));
+    assert_eq!(first_line_rows(&view, cx), 1);
+    assert_eq!(editor_language(&view, cx), "zz-plain:rust");
+    assert_eq!(message(&view, cx), (LARGE_TEXT.to_string(), false));
 }
 
 // MARK: 色付け

@@ -48,6 +48,10 @@ pub(super) struct Applied {
     /// 確かめる）
     #[cfg(test)]
     reloads: Vec<bool>,
+    /// 読み込み中のタブに読んだ中身を入れた直後に、エディタコンポーネントがその中身を折り返していたか（古い順。
+    /// [`Self::reloads`] と同じく、入れる途中を確かめる）
+    #[cfg(test)]
+    populates: Vec<bool>,
 }
 
 /// まだ入れていない折り返しの待ち（[`DocumentView::wrap_after_notice`]）
@@ -90,6 +94,8 @@ impl Applied {
             tinted: document.highlights(),
             #[cfg(test)]
             reloads: Vec::new(),
+            #[cfg(test)]
+            populates: Vec::new(),
         }
     }
 
@@ -145,10 +151,28 @@ impl Applied {
     /// （折り返していれば、段が行より多い）
     #[cfg(test)]
     pub(super) fn record_reload(&mut self, state: &gpui_kit::component::input::EditorState) {
-        let map = state.display_map();
-        self.reloads
-            .push(map.wrap_row_count() > map.buffer_line_count());
+        self.reloads.push(wraps(state));
     }
+
+    /// 読み込み中のタブに読んだ中身を入れた直後に、エディタコンポーネントが折り返していたか（古い順。テストで
+    /// 確かめる）
+    #[cfg(test)]
+    pub(super) fn populates(&self) -> &[bool] {
+        &self.populates
+    }
+
+    /// 読み込み中のタブに読んだ中身を入れた直後の、エディタコンポーネントの折り返しを覚える
+    #[cfg(test)]
+    pub(super) fn record_populate(&mut self, state: &gpui_kit::component::input::EditorState) {
+        self.populates.push(wraps(state));
+    }
+}
+
+/// エディタコンポーネントが今の中身を折り返しているか（段が行より多い）
+#[cfg(test)]
+fn wraps(state: &gpui_kit::component::input::EditorState) -> bool {
+    let map = state.display_map();
+    map.wrap_row_count() > map.buffer_line_count()
 }
 
 impl DocumentView {
@@ -278,6 +302,8 @@ impl DocumentView {
                 // 読み込み中のタブに、読んだ中身を入れる（利用者の編集ではないので、元に戻す履歴は入れた中身から始める）
                 DocumentEffect::Populate { text } => {
                     self.populate_text(text.into_inner(), window, cx);
+                    #[cfg(test)]
+                    self.applied.record_populate(self.editor.read(cx));
                 }
                 DocumentEffect::MoveCursor(offset) => self.select(offset..offset, cx),
                 DocumentEffect::CenterCursorLine => {
