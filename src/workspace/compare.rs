@@ -1,7 +1,8 @@
 //! 比較: 選んでいるタブ（変更後）をほかのもの（変更前）と比べて、差分ビューアを新しいタブで開く。
 //!
 //! 相手は [`Compare`]（保存されているファイル・git の HEAD・クリップボード・ほかのタブ・選んだファイル）。
-//! 起動の引数からは、タブを通さずに 2 つのファイルを比べる（`compare_files`）。
+//! 起動の引数からは、タブを通さずに 2 つのファイルを比べる（`compare_files`。差分のタブを読み込み中で先に開く）。
+//! ファイルは I/O ワーカーで読み、届いてから比べる。
 //!
 //! 比べる 2 つがどちらも同じ区切り文字の CSV / TSV なら、行の中の変わった所をセルごとに比べる
 //! （[`Granularity::between`]）。区切り文字は、タブならその言語、ファイルならパスと中身から決めた言語のもの。
@@ -28,10 +29,11 @@ use zz_core::message;
 use zz_core::sheet::Delimiter;
 
 use super::actions::{CompareWithClipboard, CompareWithFile, CompareWithHead, CompareWithSaved};
+use super::arguments::{ArgumentRead, Outcome};
 use super::{AfterLoad, Workspace};
 use crate::diff_view::{DiffEvent, DiffView};
 use crate::document_view::DocumentView;
-use crate::host::Host;
+use crate::host::{FileRead, ReadAs};
 use crate::i18n::t;
 use crate::registry::{Compare, OnCommand as _};
 use crate::tab_content::TabContent;
@@ -176,7 +178,7 @@ impl Workspace {
         }
     }
 
-    /// 最後のコミットに入っている中身を git から（[`Host`] 越しに）読み、裏で文字コードを
+    /// 最後のコミットに入っている中身を git から（[`crate::host::Host`] 越しに）読み、裏で文字コードを
     /// 判別してから差分ビューアを開く（`open_at` は [`Self::open_diff`]）
     fn compare_with_head(
         &self,
@@ -236,8 +238,8 @@ impl Workspace {
         });
     }
 
-    /// ファイルを裏で読んで（[`read_side`]）から差分ビューアを開く（`open_at` は [`Self::open_diff`]）。読めなければ
-    /// 理由を知らせる
+    /// ファイルを I/O ワーカーで読んで（[`read_side`]）から差分ビューアを開く（`open_at` は [`Self::open_diff`]）。
+    /// 読めなければ理由を知らせる
     #[expect(
         clippy::too_many_arguments,
         reason = "変更箇所の印から開くときだけ、読み終えたあとに差分のタブへ渡す行を運ぶ"
@@ -252,53 +254,135 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let host = self.host.clone();
         // タブと同じファイルの別の版なら、タブの文字コードで読む（読めなければ判別する）
-        let encoding = match reading {
-            Reading::LikeTheTab => new.encoding,
-            Reading::ByItself => None,
+        let how = match (reading, new.encoding) {
+            (Reading::LikeTheTab, Some(encoding)) => ReadAs::Like(encoding),
+            (Reading::LikeTheTab, None) | (Reading::ByItself, _) => ReadAs::Detect,
         };
-        let read = cx
-            .background_executor()
-            .spawn(async move { read_side(host.as_ref(), &path, title, encoding) });
+        let read = self.host.read_file(&path, how);
         // タブと同じファイルの別の版なら保存されているもの、ほかは選んだファイル
         let with = match reading {
             Reading::LikeTheTab => Compare::Saved,
             Reading::ByItself => Compare::File,
         };
         cx.spawn_in(window, async move |this, cx| {
-            let old = read.await.map(|old| match reading {
-                Reading::LikeTheTab => old.read_like(&new),
-                Reading::ByItself => old,
-            });
+            let read = read.await;
             let _ = this.update_in(cx, |this, window, cx| {
+                let old = read_side(&path, title, read).map(|old| match reading {
+                    Reading::LikeTheTab => old.read_like(&new),
+                    Reading::ByItself => old,
+                });
                 this.open_diff_or_tell(old, new, with, open_at, window, cx);
             });
         })
         .detach();
     }
 
-    /// 2 つのファイル（`old` が変更前、`new` が変更後）を比べて差分ビューアを開く。読めなければ理由。
-    /// 名前が同じなら（`a/x.txt` と `b/x.txt`）、見分けられるように渡されたパスをそのまま見出しにする。
+    /// 2 つのファイル（`old` が変更前、`new` が変更後）を比べる差分のタブを、読み込み中で開く。2 つを I/O ワーカーで
+    /// 読み終えたら比べ始める（[`Self::compared_files`]）。名前が同じなら（`a/x.txt` と `b/x.txt`）、見分けられる
+    /// ように渡されたパスをそのまま見出しにする。
     ///
-    /// 起動の引数から呼ぶ。読めなかった理由を呼んだ側へ返すので、ファイルはここで（画面のスレッドで）読む
+    /// 起動の引数から呼ぶ。結果は読み終えてから引数のまとまりに返す（`argument`）。パスが機微な定義に当たれば、
+    /// 読む前から機微な差分のタブとして数える（タブの名前にファイルの名前が出る）
     pub(super) fn compare_files(
         &mut self,
         old: &Path,
         new: &Path,
+        argument: ArgumentRead,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Result<(), Message> {
+    ) {
         let (old_title, new_title) = match (file_name(old), file_name(new)) {
             (old_name, new_name) if old_name == new_name => {
                 (old.display().to_string(), new.display().to_string())
             }
             names => names,
         };
-        let old = read_side(self.host.as_ref(), old, old_title.into(), None)?;
-        let new = read_side(self.host.as_ref(), new, new_title.into(), None)?;
-        self.open_diff(old, new, Compare::File, None, window, cx);
-        Ok(())
+        let titles = (SideTitle::from(old_title), SideTitle::from(new_title));
+        let id = self.next_id();
+        if argument.sensitive {
+            // 差分の画面を作る前にログを切り替える（タブを開いたあとの見直しが正しい値に直す）
+            crate::logger::set_sensitive_open(true);
+            self.sensitive_diffs.insert(id);
+        }
+        let (config, host) = (self.config.clone(), self.host.clone());
+        let (old_shown, new_shown) = titles.clone();
+        let view = cx.new(|cx| DiffView::reading(old_shown, new_shown, config, host, cx));
+        self.attach_diff(id, view, window, cx);
+        let reads = (
+            self.host.read_file(old, ReadAs::Detect),
+            self.host.read_file(new, ReadAs::Detect),
+        );
+        let paths = (old.to_path_buf(), new.to_path_buf());
+        cx.spawn_in(window, async move |this, cx| {
+            let read = (reads.0.await, reads.1.await);
+            let _ = this.update_in(cx, |this, window, cx| {
+                let files = ReadFiles {
+                    id,
+                    paths,
+                    titles,
+                    read,
+                    argument,
+                };
+                this.compared_files(files, window, cx);
+            });
+        })
+        .detach();
+    }
+
+    /// 起動の引数の 2 つのファイルを読み終えた（[`Self::compare_files`]）: 読み込み中の差分のタブで比べ始める。
+    /// 読めなければタブを閉じる（知らせるのは、引数を全部読み終えてから）。読んでいる間にタブを閉じていたら、比べない。
+    /// どれも、結果を引数のまとまりに返す
+    fn compared_files(&mut self, files: ReadFiles, window: &mut Window, cx: &mut Context<Self>) {
+        let ReadFiles {
+            id,
+            paths: (old_path, new_path),
+            titles: (old_title, new_title),
+            read: (old_read, new_read),
+            argument,
+        } = files;
+        let Some(TabContent::Diff(view)) = self.content(id).cloned() else {
+            log::debug!("diff.read_dropped reason=closed");
+            self.review_sensitive(window, cx);
+            self.argument_read(argument, Outcome::Dropped, window, cx);
+            return;
+        };
+        let compared = read_side(&old_path, old_title, old_read)
+            .and_then(|old| Ok((old, read_side(&new_path, new_title, new_read)?)));
+        let outcome = match compared {
+            Ok((old, new)) => {
+                let granularity = Granularity::between(old.delimiter, new.delimiter);
+                if old.sensitive || new.sensitive {
+                    crate::logger::set_sensitive_open(true);
+                    self.sensitive_diffs.insert(id);
+                }
+                log::debug!(
+                    "diff.opened old={} granularity={}",
+                    old_name(Compare::File),
+                    granularity_name(granularity)
+                );
+                view.update(cx, |view, cx| {
+                    view.load(old.side, new.side, granularity, window, cx);
+                });
+                self.review_sensitive(window, cx);
+                Outcome::Opened
+            }
+            Err(message) => {
+                // 文面はフォルダの名前を含むので、ふだんも残る行にはファイルの名前だけを書く。比べられないのは
+                // 外の事情（ない・読めない）なので warn
+                log::warn!(
+                    "diff.compare_failed old={} new={}",
+                    crate::logger::file_value(&old_path),
+                    crate::logger::file_value(&new_path)
+                );
+                self.close_placeholder(id, window, cx);
+                Outcome::Failed {
+                    message,
+                    sensitive: argument.sensitive,
+                }
+            }
+        };
+        self.argument_read(argument, outcome, window, cx);
     }
 
     /// 変更前が用意できていれば差分ビューアを開き、できなければ理由を知らせる（`with` は変更前の種類。`open_at` は
@@ -350,6 +434,28 @@ impl Workspace {
         if let Some(anchor) = open_at {
             view.update(cx, |view, _| view.opening_at(anchor));
         }
+        if sensitive {
+            self.sensitive_diffs.insert(id);
+        }
+        // 元のタブがあとで機微になっても、差分のタブを機微として数えるために覚える（[`Workspace::review_sensitive`]）
+        let sources: Vec<_> = [old.tab.clone(), new.tab.clone()]
+            .into_iter()
+            .flatten()
+            .collect();
+        if !sources.is_empty() {
+            self.diff_sources.insert(id, sources);
+        }
+        self.attach_diff(id, view, window, cx);
+    }
+
+    /// 差分のタブ `id` を足して選ぶ（差分ビューアからの知らせをつなぐ）
+    fn attach_diff(
+        &mut self,
+        id: TabId,
+        view: Entity<DiffView>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let subscriptions = vec![
             cx.observe(&view, |_, _, cx| cx.notify()),
             cx.subscribe_in(
@@ -368,17 +474,6 @@ impl Workspace {
                 },
             ),
         ];
-        if sensitive {
-            self.sensitive_diffs.insert(id);
-        }
-        // 元のタブがあとで機微になっても、差分のタブを機微として数えるために覚える（[`Workspace::review_sensitive`]）
-        let sources: Vec<_> = [old.tab.clone(), new.tab.clone()]
-            .into_iter()
-            .flatten()
-            .collect();
-        if !sources.is_empty() {
-            self.diff_sources.insert(id, sources);
-        }
         self.attach_content(id, TabContent::Diff(view), subscriptions);
         self.send(TabsEvent::Open(id), window, cx);
     }
@@ -415,33 +510,33 @@ enum Reading {
     ByItself,
 }
 
-/// ファイルを読んで、比べる片側にする（区切り文字はパスと中身から決める）。読めなければ理由。`encoding` があれば
-/// その文字コードで読み、読めなければ判別する（タブと同じファイルの別の版）。なければ判別する。
-/// 読むのも判別もファイルの長さに比例するので、どのスレッドで呼んでもよい
-fn read_side(
-    host: &dyn Host,
-    path: &Path,
-    title: SideTitle,
-    encoding: Option<TextEncoding>,
-) -> Result<Compared, Message> {
-    match encoding {
-        Some(encoding) => host.load_file_like(path, encoding),
-        None => host.load_file(path).map(|(_, loaded)| loaded),
-    }
-    .map(|loaded| {
-        let language = crate::languages::detect(path, &loaded.text);
-        Compared {
-            delimiter: language.delimiter(),
-            sensitive: language.is_sensitive(),
-            tab: None,
-            encoding: None,
-            side: diff::DiffInput {
-                title,
-                text: loaded.text.into_inner().into(),
-            },
-        }
-    })
-    .map_err(|error| message!("Cannot read {}: {}", path.display(), error))
+/// 起動の引数の 2 つのファイルを読み終えたもの（[`Workspace::compared_files`]。どれも変更前・変更後の順）
+struct ReadFiles {
+    /// 読み込み中の差分のタブ
+    id: TabId,
+    paths: (PathBuf, PathBuf),
+    titles: (SideTitle, SideTitle),
+    read: (FileRead, FileRead),
+    argument: ArgumentRead,
+}
+
+/// 読んだファイルを、比べる片側にする（区切り文字と機微かは、パスと中身から決めた言語のもの）。読めなければ理由
+fn read_side(path: &Path, title: SideTitle, read: FileRead) -> Result<Compared, Message> {
+    read.file
+        .map(|loaded| {
+            let language = crate::languages::detect(path, &loaded.text);
+            Compared {
+                delimiter: language.delimiter(),
+                sensitive: language.is_sensitive(),
+                tab: None,
+                encoding: None,
+                side: diff::DiffInput {
+                    title,
+                    text: loaded.text.into_inner().into(),
+                },
+            }
+        })
+        .map_err(|error| message!("Cannot read {}: {}", path.display(), error))
 }
 
 impl Compared {

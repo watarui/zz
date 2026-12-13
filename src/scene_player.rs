@@ -558,9 +558,7 @@ impl Player {
                 let workspace = cx.new(|cx| {
                     let mut workspace =
                         Workspace::new(config, remembered, launch, &problems, host, window, cx);
-                    for failure in workspace.open_on_launch(&requests, receiver, window, cx) {
-                        eprintln!("zz: {failure}");
-                    }
+                    workspace.open_on_launch(&requests, receiver, window, cx);
                     if offer_setup {
                         workspace.start_setup(
                             zz_core::app::setup::SetupOrigin::FirstRun,

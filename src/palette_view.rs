@@ -37,6 +37,7 @@ use zz_core::app::tabs::TabId;
 use zz_core::command::CommandId;
 use zz_core::config::NonBlank;
 
+use crate::host::HostFuture;
 use crate::palette_entries;
 
 mod choices;
@@ -50,7 +51,7 @@ mod themes;
 mod ui_tests;
 
 pub use choices::Choice;
-pub use files::PreviewSource;
+pub use files::{PreviewSource, Previewed};
 
 /// パレットの幅。どの種類も検索欄が同じ位置に来るようそろえる
 pub const WIDTH: Pixels = px(720.);
@@ -87,10 +88,12 @@ pub enum PaletteContent {
         entries: Vec<palette_entries::Entry>,
         recent: Vec<usize>,
     },
-    /// ファイルの検索の候補と、候補の中身を読む入口
+    /// ファイルの検索の候補と、候補の中身を読む入口。`directory` は並べている同じフォルダのファイル（届いたら
+    /// 候補の後ろに足す。選んでいるファイルがなければ `None`）
     Files {
         candidates: Vec<Candidate>,
         previews: Box<dyn PreviewSource>,
+        directory: Option<HostFuture<Vec<PathBuf>>>,
     },
     /// すべてを検索: コマンドの一覧と最近使ったものの番号（コマンドパレットと同じ）と、ファイルの候補
     /// （開いているタブと最近開いたファイル。`zz_core::app::search_everywhere::file_candidates` で作ったもの）
@@ -151,8 +154,9 @@ pub struct PaletteView {
     /// 中身を並べた入力欄の文字（[`Self::narrow_to_query`]）
     query: String,
     placement: Placement,
-    /// 開いた直後に選ぶ行（テーマの選択の今のテーマ・決まった行から選ぶ一覧の今の値）。一覧のコンポーネントは描くときに行を受け取って
-    /// 先頭を選ぶので、最初に描いたあとで選び直す（[`Self::select_initial_row`]）
+    /// 次に描いたあとに選ぶ行（開いた直後のテーマの選択の今のテーマ・決まった行から選ぶ一覧の今の値、ファイルの
+    /// 検索の候補が増えて並べ直したあとの、選んでいた候補）。一覧のコンポーネントは描くときに行を受け取って
+    /// 選び直すので、描いたあとで選ぶ（[`Self::select_initial_row`]）
     initial_row: Option<usize>,
     /// いちばん上に出す見出しの行（左・右）。初期設定の「何番目の何を聞いているか」と、閉じ方
     heading: Option<(SharedString, SharedString)>,
@@ -191,7 +195,10 @@ impl PaletteView {
             PaletteContent::Files {
                 candidates,
                 previews,
-            } => OpenContent::Files(files::Files::new(candidates, previews, window, cx)),
+                directory,
+            } => OpenContent::Files(files::Files::new(
+                candidates, previews, directory, window, cx,
+            )),
             PaletteContent::Everywhere {
                 entries,
                 recent,
@@ -245,8 +252,8 @@ impl PaletteView {
             .map(|(left, right)| (left.to_string(), right.to_string()))
     }
 
-    /// 開いた直後に選ぶ行があれば、この描画が終わってから選ぶ（一覧のコンポーネントは、この描画で
-    /// 行を受け取る。受け取る前に選んでも、一覧にない行として捨てられる）。先頭の行なら何も起きない
+    /// 選ぶ行があれば、この描画が終わってから選ぶ（一覧のコンポーネントは、この描画で行を受け取る。受け取る前に
+    /// 選んでも、一覧にない行として捨てられる）。選んでいる行なら何も起きない
     fn select_initial_row(&mut self, window: &Window, cx: &mut Context<Self>) {
         let Some(row) = self.initial_row.take() else {
             return;
@@ -353,6 +360,27 @@ impl PaletteView {
             | OpenContent::Ex(_)
             | OpenContent::Choices(_) => {}
         }
+    }
+
+    /// ファイルの検索に、届いた同じフォルダのファイルを候補として足す。選んでいた候補は、並べ直したあとも選んで
+    /// おく（届く前に選んで Enter を押そうとしている候補が、ほかのファイルに替わらないように）
+    fn add_directory(
+        &mut self,
+        directory: &[PathBuf],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.narrow_to_query(cx);
+        let selected = self.state.read(cx).selected_index().map(|index| index.row);
+        let OpenContent::Files(files) = &mut self.content else {
+            return;
+        };
+        let row = files.add_directory(directory, &self.query, selected);
+        files.show_preview(row, window, cx);
+        if files.has_candidates() && selected != Some(row) {
+            self.initial_row = Some(row);
+        }
+        cx.notify();
     }
 
     /// 入力欄の文字が変わった: 並べ直して描き直す。

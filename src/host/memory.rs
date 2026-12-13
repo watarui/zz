@@ -214,8 +214,6 @@ enum Start {
     InPlace(InPlaceReason),
     /// 一時ファイルを作れずに失敗する
     Fail(std::io::ErrorKind),
-    /// 親のフォルダを作れずに失敗する
-    NoParent,
     /// 書く直前の確かめで、書かない
     Refused(NotWritten),
 }
@@ -883,11 +881,11 @@ impl MemoryHost {
             FileJob::Read { path, how, reply } => {
                 let stamp = self.disk_stamp(&path);
                 let file = match how {
-                    ReadAs::Detect => self.load_file(&path).map(|(_, document)| document),
+                    ReadAs::Detect => self.load_now(&path).map(|(_, document)| document),
                     ReadAs::Exactly(encoding) => self.load_as_now(&path, encoding),
-                    ReadAs::Like(encoding) => self.load_file_like(&path, encoding),
+                    ReadAs::Like(encoding) => self.load_like_now(&path, encoding),
                 };
-                let real_path = self.canonical_path(&path);
+                let real_path = self.canonical_now(&path);
                 let _ = reply.try_send(FileRead {
                     stamp,
                     real_path,
@@ -912,10 +910,17 @@ impl MemoryHost {
                 let _ = reply.try_send(self.disk_stamp(&path));
             }
             FileJob::ReadHead { path, limit, reply } => {
-                let _ = reply.try_send(self.read_head(&path, limit));
+                let _ = reply.try_send(self.read_head_now(&path, limit));
             }
             FileJob::List { dir, limit, reply } => {
-                let _ = reply.try_send(self.list_files(&dir, limit));
+                let _ = reply.try_send(self.list_files_now(&dir, limit));
+            }
+            FileJob::SetMode { path, mode, reply } => {
+                let _ = reply.try_send(self.set_mode_now(&path, mode));
+            }
+            FileJob::CreateDir { path, reply } => {
+                self.create_dir_now(&path);
+                let _ = reply.try_send(Ok(()));
             }
             FileJob::ReadSessionText { file, reply } => {
                 let _ = reply.try_send(self.read_session_text_now(&file));
@@ -933,6 +938,70 @@ impl MemoryHost {
             .cloned()
             .unwrap_or_default();
         zz_core::encoding::decode_as(&bytes, encoding).map_err(|_| LoadError::NotEncoding(encoding))
+    }
+
+    /// 読んで、文字コード・改行コードを判別する（読んだ回数を数える）。本物と同じく、開いたパスのまま返す（`..` も
+    /// シンボリックリンクも解かない）
+    fn load_now(&self, path: &Path) -> Result<(PathBuf, DecodedFile), LoadError> {
+        self.readable(path).map_err(LoadError::Io)?;
+        *lock(&self.loads).entry(self.resolve(path)).or_default() += 1;
+        let bytes = lock(&self.files)
+            .get(&self.resolve(path))
+            .cloned()
+            .unwrap_or_default();
+        let document = zz_core::encoding::decode(&bytes).map_err(|_| LoadError::UnknownEncoding)?;
+        Ok((path.to_path_buf(), document))
+    }
+
+    /// `encoding` として読み、読めなければ判別して読む（本物の [`ReadAs::Like`]）
+    fn load_like_now(&self, path: &Path, encoding: TextEncoding) -> Result<DecodedFile, LoadError> {
+        match self.load_as_now(path, encoding) {
+            Err(LoadError::NotEncoding(_)) => self.load_now(path).map(|(_, file)| file),
+            read => read,
+        }
+    }
+
+    /// 同じファイルかを比べるための名前（置いたファイルだけ。`.` `..` を解き、シンボリックリンクをたどる）
+    fn canonical_now(&self, path: &Path) -> Option<PathBuf> {
+        self.exists(path).ok()?;
+        Some(self.resolve(path))
+    }
+
+    /// アクセス権を変える（置いたファイルだけ）
+    fn set_mode_now(&self, path: &Path, mode: FileMode) -> std::io::Result<()> {
+        self.exists(path)?;
+        lock(&self.modes).insert(self.resolve(path), mode);
+        Ok(())
+    }
+
+    /// ファイルの先頭を `limit` バイトまで読む（ないファイルは `None`）
+    fn read_head_now(&self, path: &Path, limit: u64) -> Option<Vec<u8>> {
+        let files = lock(&self.files);
+        let bytes = files.get(&self.resolve(path))?.as_slice();
+        let end = usize::try_from(limit).map_or(bytes.len(), |limit| limit.min(bytes.len()));
+        Some(bytes[..end].to_vec())
+    }
+
+    /// フォルダの直下に置いたファイルを `limit` 個まで
+    fn list_files_now(&self, dir: &Path, limit: usize) -> Vec<PathBuf> {
+        lock(&self.files)
+            .keys()
+            .filter(|path| path.parent() == Some(dir))
+            .take(limit)
+            .cloned()
+            .collect()
+    }
+
+    /// 置いたファイルのどれかが入っているフォルダ（とその上のフォルダ）はある
+    fn is_dir_now(&self, path: &Path) -> bool {
+        lock(&self.files)
+            .keys()
+            .any(|file| file.ancestors().skip(1).any(|folder| folder == path))
+    }
+
+    /// フォルダを作る（作ったフォルダとして覚えるだけ。いつも作れる）
+    fn create_dir_now(&self, path: &Path) {
+        lock(&self.folders).push(path.to_path_buf());
     }
 
     /// セッションに残した本文を読む（本物と同じく、壊れていれば移し、なければ前に移した先を探す:
@@ -996,7 +1065,7 @@ impl MemoryHost {
                 stamp: self.disk_stamp(path),
                 mode: self.file_mode(path).unwrap_or(FileMode::from_bits(0o644)),
             }
-        } else if self.is_dir(path) {
+        } else if self.is_dir_now(path) {
             PathKind::Folder
         } else {
             PathKind::Missing
@@ -1101,12 +1170,8 @@ impl MemoryHost {
             && let Some(parent) = path
                 .parent()
                 .filter(|parent| !parent.as_os_str().is_empty())
-            && self.create_dir(parent).is_err()
         {
-            return Started {
-                before: None,
-                start: Start::NoParent,
-            };
+            self.create_dir_now(parent);
         }
         let before = self.stamp_before_write(path);
         if let Err(reason) = how.condition.check(before) {
@@ -1132,7 +1197,7 @@ impl MemoryHost {
     /// 書く直前に取る印（本物はフォルダにも印がある。記憶のフォルダは、置いたファイルのあるフォルダ）
     fn stamp_before_write(&self, path: &Path) -> Option<DiskStamp> {
         self.disk_stamp(path).or_else(|| {
-            self.is_dir(path).then_some(DiskStamp {
+            self.is_dir_now(path).then_some(DiskStamp {
                 modified: SystemTime::UNIX_EPOCH,
                 len: 0,
                 inode: None,
@@ -1221,7 +1286,7 @@ impl MemoryHost {
                 before: started.before,
                 disk,
                 mode: self.file_mode(path).ok(),
-                real_path: self.canonical_path(path),
+                real_path: self.canonical_now(path),
             }),
             Err(SaveError::Abandoned) => Err(NotSaved::Failed {
                 error: SaveError::Abandoned,
@@ -1246,11 +1311,6 @@ impl MemoryHost {
     ) -> Result<Option<DiskStamp>, SaveError> {
         let reason = match start {
             Start::Fail(kind) => return Err(SaveError::Io(std::io::Error::from(*kind))),
-            Start::NoParent => {
-                return Err(SaveError::Io(std::io::Error::from(
-                    std::io::ErrorKind::PermissionDenied,
-                )));
-            }
             Start::Refused(_) => return Err(SaveError::Abandoned),
             Start::InPlace(reason) => *reason,
             Start::ViaTemporary => match self.rename(path, bytes, logged_name, outcome)? {
@@ -1314,6 +1374,12 @@ impl MemoryHost {
         );
         lock(&self.save_methods).push(SaveMethod::Rename);
         Ok(None)
+    }
+
+    /// 置いたファイルを読んで判別したもの（本物の開き方と同じく、読んだ回数に数える）。テストが、読み終えた画面を
+    /// 作る。置いていない・読めない・判別できないファイルは誤り
+    pub fn decoded(&self, path: &str) -> Result<(PathBuf, DecodedFile), LoadError> {
+        self.load_now(Path::new(path))
     }
 
     /// そのファイルの今のディスクの印（ないファイルは `None`。取った回数には数えない。テストが、覚えている印を作る）
@@ -1415,34 +1481,6 @@ impl MemoryHost {
 }
 
 impl Host for MemoryHost {
-    fn load_file(&self, path: &Path) -> Result<(PathBuf, DecodedFile), LoadError> {
-        self.readable(path).map_err(LoadError::Io)?;
-        *lock(&self.loads).entry(self.resolve(path)).or_default() += 1;
-        let bytes = lock(&self.files)
-            .get(&self.resolve(path))
-            .cloned()
-            .unwrap_or_default();
-        let document = zz_core::encoding::decode(&bytes).map_err(|_| LoadError::UnknownEncoding)?;
-        // 本物と同じく、開いたパスのまま返す（`..` もシンボリックリンクも解かない）
-        Ok((path.to_path_buf(), document))
-    }
-
-    fn canonical_path(&self, path: &Path) -> Option<PathBuf> {
-        self.exists(path).ok()?;
-        Some(self.resolve(path))
-    }
-
-    fn load_file_like(
-        &self,
-        path: &Path,
-        encoding: TextEncoding,
-    ) -> Result<DecodedFile, LoadError> {
-        match self.load_as_now(path, encoding) {
-            Err(LoadError::NotEncoding(_)) => self.load_file(path).map(|(_, file)| file),
-            read => read,
-        }
-    }
-
     /// 本物は上限まで書き終えるのを待つので、止めているレーンで書き始めて止まっている保存のうち `writes` にあるものは、
     /// 待った時間の合計が書く時間（[`MemoryHost::writes_take`]）に届いたらここで書く。ほかの保存（ほかのウインドウの
     /// もの）は待たない。書き終えたレーンは止めたまま、次の保存を書き始める
@@ -1511,40 +1549,6 @@ impl Host for MemoryHost {
             })
             .collect();
         Box::pin(std::future::ready(kept))
-    }
-
-    fn set_file_mode(&self, path: &Path, mode: FileMode) -> std::io::Result<()> {
-        self.exists(path)?;
-        lock(&self.modes).insert(self.resolve(path), mode);
-        Ok(())
-    }
-
-    fn read_head(&self, path: &Path, limit: u64) -> Option<Vec<u8>> {
-        let files = lock(&self.files);
-        let bytes = files.get(&self.resolve(path))?.as_slice();
-        let end = usize::try_from(limit).map_or(bytes.len(), |limit| limit.min(bytes.len()));
-        Some(bytes[..end].to_vec())
-    }
-
-    fn list_files(&self, dir: &Path, limit: usize) -> Vec<PathBuf> {
-        lock(&self.files)
-            .keys()
-            .filter(|path| path.parent() == Some(dir))
-            .take(limit)
-            .cloned()
-            .collect()
-    }
-
-    /// 置いたファイルのどれかが入っているフォルダ（とその上のフォルダ）はある
-    fn is_dir(&self, path: &Path) -> bool {
-        lock(&self.files)
-            .keys()
-            .any(|file| file.ancestors().skip(1).any(|folder| folder == path))
-    }
-
-    fn create_dir(&self, path: &Path) -> std::io::Result<()> {
-        lock(&self.folders).push(path.to_path_buf());
-        Ok(())
     }
 
     fn reveal(&self, path: &Path, how: Reveal, _: &gpui_kit::App) {

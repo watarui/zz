@@ -1,16 +1,17 @@
 //! ファイルの検索（Cmd-P）。
 //!
-//! 候補（開いているタブ・最近使ったファイル・同じフォルダのファイル）はウインドウが集めて渡す。
-//! ここは一覧と、一覧の下のプレビュー（色分けつき）を出し、選ばれたら開いているタブなら
+//! 候補（開いているタブ・最近使ったファイル・同じフォルダのファイル）はウインドウが集めて渡す。同じフォルダの
+//! ファイルは I/O ワーカーが並べるので、届いてから候補の後ろに足す（届くまでは、開いているタブと最近使った
+//! ファイルだけ）。ここは一覧と、一覧の下のプレビュー（色分けつき）を出し、選ばれたら開いているタブなら
 //! [`PaletteEvent::SelectTab`]、そうでなければ [`PaletteEvent::OpenPath`] を返す。
 //!
 //! 候補の中身はパレットからは読めない（開いているタブの保存前の中身・ディスクのファイル）ので、
-//! 読む入口（[`PreviewSource`]）も一緒に受け取る。
+//! 読む入口（[`PreviewSource`]）も一緒に受け取る。ディスクのファイルの中身は届いてから出す（届くまでは空）。
 //!
 //! 打った文字での絞り込みと並べ替えはコマンドの一覧と同じく `zz-core` のあいまい検索
 //! （ファイル名・フォルダ・出どころの語と比べる）。一覧が返す行の番号は、並べ替えたあとの何番目か。
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
@@ -21,13 +22,14 @@ use gpui_kit::component::{
 };
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement as _,
-    ParentElement as _, Pixels, Styled as _, TestSupportExt as _, Window, div, px, relative,
+    ParentElement as _, Pixels, Styled as _, Task, TestSupportExt as _, Window, div, px, relative,
 };
 use zz_core::app::fuzzy::{self, FuzzyQuery, Ranked};
-use zz_core::app::go_to_file::{Candidate, Preview, Source};
+use zz_core::app::go_to_file::{self, Candidate, Preview, Source};
 
 use super::commands::{Colors, Marked};
-use super::{PaletteEvent, PaletteView};
+use super::{OpenContent, PaletteEvent, PaletteView};
+use crate::host::HostFuture;
 use crate::i18n::t;
 use crate::theme::MonoFallbacks as _;
 
@@ -46,8 +48,16 @@ const PLAIN: &str = "text";
 ///
 /// パレットはウインドウの型もタブの画面も知らないので、読み方は trait で受け取る
 pub trait PreviewSource {
-    /// 候補の中身の先頭。開いているタブなら保存前の中身。読めなければ `None`
-    fn preview(&self, candidate: &Candidate, cx: &App) -> Option<Preview>;
+    /// 候補の中身の先頭。開いているタブなら保存前の中身（すぐ決まる）、ディスクのファイルなら読んでから届く
+    fn preview(&self, candidate: &Candidate, cx: &App) -> Previewed;
+}
+
+/// 候補の中身の先頭（[`PreviewSource::preview`]）
+pub enum Previewed {
+    /// すぐ決まった。読めない・出さないなら `None`
+    Now(Option<Preview>),
+    /// ディスクから読むので、届いてから出す（届くまでプレビューは空）。読めない・出さないなら `None` が届く
+    Later(HostFuture<Option<Preview>>),
 }
 
 /// 開いているファイルの検索
@@ -62,13 +72,18 @@ pub(super) struct Files {
     previewing: Option<usize>,
     /// プレビュー（エディタコンポーネントを読み取り専用で使い、言語の色分けをそのまま借りる）
     editor: Entity<EditorState>,
+    /// 読んでいるプレビュー（届いたら出す。ほかの候補を選んだら捨てる）
+    reading: Option<Task<()>>,
+    /// 並べている同じフォルダのファイル（届いたら候補に足す。パレットを閉じたら捨てる）
+    _listing: Option<Task<()>>,
 }
 
 impl Files {
-    /// 先頭の候補をプレビューに出した状態で作る
+    /// 先頭の候補をプレビューに出した状態で作る。`directory` は並べている同じフォルダのファイル（届いたら候補に足す）
     pub(super) fn new(
         candidates: Vec<Candidate>,
         previews: Box<dyn PreviewSource>,
+        directory: Option<HostFuture<Vec<PathBuf>>>,
         window: &mut Window,
         cx: &mut Context<PaletteView>,
     ) -> Self {
@@ -82,6 +97,14 @@ impl Files {
             editor
         });
         let folders = candidates.iter().map(folder).collect();
+        let listing = directory.map(|listing| {
+            cx.spawn_in(window, async move |this, cx| {
+                let directory = listing.await;
+                let _ = this.update_in(cx, |this, window, cx| {
+                    this.add_directory(&directory, window, cx);
+                });
+            })
+        });
         let mut files = Self {
             candidates,
             folders,
@@ -89,10 +112,31 @@ impl Files {
             previews,
             previewing: None,
             editor,
+            reading: None,
+            _listing: listing,
         };
         files.narrow("");
         files.show_preview(0, window, cx);
         files
+    }
+
+    /// 同じフォルダのファイルを候補の後ろに足し、`query` で並べ直す。並べた `selected` 行目で選んでいた候補が、
+    /// 並べ直したあとに何行目かを返す（選んでいなければ先頭）
+    pub(super) fn add_directory(
+        &mut self,
+        directory: &[PathBuf],
+        query: &str,
+        selected: Option<usize>,
+    ) -> usize {
+        let chosen = selected.and_then(|row| self.index_at(row));
+        go_to_file::add_directory(&mut self.candidates, directory);
+        let known = self.folders.len();
+        self.folders
+            .extend(self.candidates.iter().skip(known).map(folder));
+        self.narrow(query);
+        chosen
+            .and_then(|index| self.shown.iter().position(|ranked| ranked.index == index))
+            .unwrap_or(0)
     }
 
     /// 打った文字で絞り込み、一致の良い順に並べ直す（同点なら元の順: 開いているタブ・最近使ったもの・同じフォルダ）
@@ -121,8 +165,14 @@ impl Files {
         open_event(self.candidates.get(self.index_at(row)?)?)
     }
 
-    /// 並べた `row` 行目の候補をプレビューに出す（出している候補なら何もしない）
-    pub(super) fn show_preview(&mut self, row: usize, window: &mut Window, cx: &mut App) {
+    /// 並べた `row` 行目の候補をプレビューに出す（出している候補なら何もしない）。ディスクのファイルは、届くまで空に
+    /// しておき、届いたときにまだその候補を選んでいれば出す
+    pub(super) fn show_preview(
+        &mut self,
+        row: usize,
+        window: &mut Window,
+        cx: &mut Context<PaletteView>,
+    ) {
         let Some(index) = self.index_at(row) else {
             return;
         };
@@ -130,11 +180,44 @@ impl Files {
             return;
         }
         self.previewing = Some(index);
-        let candidate = self.candidates.get(index);
+        self.reading = None;
+        let Some(candidate) = self.candidates.get(index) else {
+            self.set_preview(None, PLAIN.to_string(), window, cx);
+            return;
+        };
         let language = candidate
-            .and_then(|candidate| candidate.path.as_deref())
+            .path
+            .as_deref()
             .map_or_else(|| PLAIN.to_string(), preview_language);
-        let (text, language) = match candidate.and_then(|c| self.previews.preview(c, cx)) {
+        match self.previews.preview(candidate, cx) {
+            Previewed::Now(preview) => self.set_preview(preview, language, window, cx),
+            Previewed::Later(reading) => {
+                // 前の候補の中身を残さない
+                self.set_preview(None, PLAIN.to_string(), window, cx);
+                self.reading = Some(cx.spawn_in(window, async move |this, cx| {
+                    let preview = reading.await;
+                    let _ = this.update_in(cx, |this, window, cx| {
+                        if let OpenContent::Files(files) = &mut this.content
+                            && files.previewing == Some(index)
+                        {
+                            files.set_preview(preview, language, window, cx);
+                            cx.notify();
+                        }
+                    });
+                }));
+            }
+        }
+    }
+
+    /// プレビューに中身を出す（`None` なら空）
+    fn set_preview(
+        &self,
+        preview: Option<Preview>,
+        language: String,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let (text, language) = match preview {
             Some(Preview::Text(lines)) => (lines.join("\n"), language),
             Some(Preview::Binary) => (
                 t("(Not text, so there is no preview)").to_string(),

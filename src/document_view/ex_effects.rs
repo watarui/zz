@@ -1,10 +1,11 @@
 //! Vim の Ex コマンドのうち、ファイル・外部コマンドに触れる依頼を当てる。
 //!
 //! `:sav` `:w ファイル` `:e!` `:pwd` `:r` `:!` `:{範囲}!` `:norm`。外部コマンドは今のファイルのフォルダで、
-//! 裏で動かす（待っている間も打てる）。
+//! 裏で動かす（待っている間も打てる）。基準のフォルダがあるか・ファイルの中身は I/O ワーカーに頼み、届いてから
+//! 続ける。
 
 use std::ops::Range;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use gpui_kit::base::input::RopeExt as _;
@@ -24,6 +25,7 @@ use super::editor::TextChange;
 use super::notices::Shown;
 use super::saving::AfterSave;
 use crate::external_command::CommandFailure;
+use crate::host::{HostFuture, ReadAs};
 use crate::rope_text::RopeText;
 
 /// 外部コマンドを待っている間にテキストが変わって、結果を当てなかったときの知らせ（英語。対訳表のキー）
@@ -32,18 +34,58 @@ const TEXT_CHANGED_WHILE_WAITING: &str =
 
 impl DocumentView {
     /// 相対パス（`:e` `:sav` `:r`）・外部コマンド・保存先を尋ねるダイアログの基準にするフォルダ（今のファイルの
-    /// フォルダ。なければ・消えていればホーム、ホームも決まっていなければ `/`）
-    pub(crate) fn base_directory(&self) -> PathBuf {
-        self.document
+    /// フォルダ。なければ・消えていればホーム、ホームも決まっていなければ `/`）。フォルダがあるかは I/O ワーカーで
+    /// 調べるので、決まったら届く（頼んだときのファイルのフォルダで決める）
+    pub(crate) fn base_directory(&self) -> HostFuture<PathBuf> {
+        let folder = self
+            .document
             .path()
-            .and_then(std::path::Path::parent)
-            .filter(|folder| self.host.is_dir(folder))
-            .map(std::path::Path::to_path_buf)
-            .or_else(|| self.host.home_dir())
-            .unwrap_or_else(|| PathBuf::from("/"))
+            .and_then(Path::parent)
+            .map(Path::to_path_buf);
+        let fallback = self.host.home_dir().unwrap_or_else(|| PathBuf::from("/"));
+        let Some(folder) = folder else {
+            return Box::pin(std::future::ready(fallback));
+        };
+        let probing = self.host.probe(&folder);
+        Box::pin(async move {
+            if probing.await.is_folder() {
+                folder
+            } else {
+                fallback
+            }
+        })
     }
 
-    /// `:sav ファイル` `:sav! ファイル`
+    /// `:e` `:sav` `:r` に書かれた名前をパスにする（[`crate::paths::resolve`]）。相対パスなら、基準のフォルダ
+    /// （[`Self::base_directory`]）が届いてから決まる。絶対パス（`~/` も）なら基準のフォルダを調べない（今のファイルの
+    /// フォルダのレーンが止まっていても進む）
+    pub(crate) fn resolve_name(&self, name: &str) -> HostFuture<PathBuf> {
+        let home = self.host.home_dir();
+        let named = crate::paths::resolve(name, Path::new(""), home.as_deref());
+        if named.is_absolute() {
+            return Box::pin(std::future::ready(named));
+        }
+        let base = self.base_directory();
+        Box::pin(async move { base.await.join(named) })
+    }
+
+    /// 書かれた名前をパスにし（[`Self::resolve_name`]）、届いたら `then` をする（閉じたタブには何もしない）
+    fn with_resolved_name(
+        &self,
+        name: &str,
+        then: impl FnOnce(&mut Self, PathBuf, &mut Window, &mut Context<Self>) + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let resolving = self.resolve_name(name);
+        cx.spawn_in(window, async move |this, cx| {
+            let path = resolving.await;
+            let _ = this.update_in(cx, |this, window, cx| then(this, path, window, cx));
+        })
+        .detach();
+    }
+
+    /// `:sav ファイル` `:sav! ファイル`（名前をパスにしてから続ける）
     pub(super) fn save_as_name(
         &mut self,
         name: &str,
@@ -51,8 +93,22 @@ impl DocumentView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let home = self.host.home_dir();
-        let path = crate::paths::resolve(name, &self.base_directory(), home.as_deref());
+        self.with_resolved_name(
+            name,
+            move |this, path, window, cx| this.save_as_path(path, overwrite, window, cx),
+            window,
+            cx,
+        );
+    }
+
+    /// `:sav` の、パスにしたあと
+    fn save_as_path(
+        &mut self,
+        path: PathBuf,
+        overwrite: Overwrite,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.document.path() != Some(path.as_path()) && self.refuse_while_busy() {
             return;
         }
@@ -95,8 +151,22 @@ impl DocumentView {
             self.save_as_name(name, overwrite, window, cx);
             return;
         }
-        let home = self.host.home_dir();
-        let path = crate::paths::resolve(name, &self.base_directory(), home.as_deref());
+        self.with_resolved_name(
+            name,
+            move |this, path, window, cx| this.write_copy_path(path, overwrite, window, cx),
+            window,
+            cx,
+        );
+    }
+
+    /// `:w ファイル` の、パスにしたあと
+    fn write_copy_path(
+        &mut self,
+        path: PathBuf,
+        overwrite: Overwrite,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let named = path.clone();
         let then = move |this: &mut Self,
                          target: WriteTarget,
@@ -126,14 +196,22 @@ impl DocumentView {
         self.reopen(self.document.encoding(), window, cx);
     }
 
-    /// `:pwd`
-    pub(super) fn show_directory(&mut self) {
-        let directory =
-            crate::paths::abbreviate(&self.base_directory(), self.host.home_dir().as_deref());
-        self.show_notice(Shown::info(&message!("{}", directory)));
+    /// `:pwd`（基準のフォルダが届いてから出す）
+    pub(super) fn show_directory(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let directory = self.base_directory();
+        cx.spawn_in(window, async move |this, cx| {
+            let directory = directory.await;
+            let _ = this.update(cx, |this, cx| {
+                let shown = crate::paths::abbreviate(&directory, this.host.home_dir().as_deref());
+                this.show_notice(Shown::info(&message!("{}", shown)));
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
-    /// `:r ファイル` `:r !コマンド`
+    /// `:r ファイル` `:r !コマンド`。ファイルは I/O ワーカーで読み、外部コマンドは裏で動かす。どちらも、届いたときに
+    /// 待っている間にテキストが変わっていれば差し込まない
     pub(super) fn insert_from(
         &mut self,
         source: InsertSource,
@@ -142,62 +220,45 @@ impl DocumentView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let directory = self.base_directory();
+        // 待っている間に打った分で差し込む位置がずれていないか、届いてから比べる（Rope の写しは安い）
+        let before = self.editor.read(cx).text().clone();
         match source {
             InsertSource::File(name) => {
-                let home = self.host.home_dir();
-                let path = crate::paths::resolve(&name, &directory, home.as_deref());
-                match self.host.load_file(&path) {
-                    Ok((_, document)) => {
-                        self.insert_lines_at(&document.text, at, newline_before, window, cx);
-                    }
-                    Err(error) => {
-                        self.show_notice(Shown::error(&message!(
-                            "Cannot read {}: {}",
-                            name,
-                            error
-                        )));
-                    }
-                }
+                let resolving = self.resolve_name(&name);
+                let host = self.host.clone();
+                cx.spawn_in(window, async move |this, cx| {
+                    let path = resolving.await;
+                    let read = host.read_file(&path, ReadAs::Detect).await;
+                    let _ = this.update_in(cx, |this, window, cx| match read.file {
+                        Ok(document) => {
+                            this.insert_arrived(
+                                &before,
+                                &document.text,
+                                at,
+                                newline_before,
+                                window,
+                                cx,
+                            );
+                        }
+                        Err(error) => {
+                            this.show_notice(Shown::error(&message!(
+                                "Cannot read {}: {}",
+                                name,
+                                error
+                            )));
+                            cx.notify();
+                        }
+                    });
+                })
+                .detach();
             }
             InsertSource::External(command) => {
-                // 待っている間に打った分で差し込む位置がずれていないか、終わってから比べる（Rope の写しは安い）
-                let before = self.editor.read(cx).text().clone();
                 self.spawn_command(
                     External::Read,
                     command,
                     String::new(),
                     move |this, output, window, cx| {
-                        // 日本語入力で変換している途中なら、変換中の文字（履歴にまだ入っていない）と入れ替わるので、
-                        // 待っている間に変わったのと同じく差し込まない
-                        let editor = this.editor.read(cx);
-                        let now = RopeText(editor.text());
-                        if editor.is_composing()
-                            || !still_insertable(&RopeText(&before), &now, at, newline_before)
-                        {
-                            this.show_notice(Shown::error(&Message::new(
-                                TEXT_CHANGED_WHILE_WAITING,
-                            )));
-                            cx.notify();
-                            return;
-                        }
-                        // 出力は Vim の外から届く（待っている間に Insert モードで打っているかもしれない）。
-                        // 待っている間に読み取り専用になっていれば、差し込まない（知らせるのは `admit_edit`）
-                        let insertion = inserted_lines(&output, at, newline_before);
-                        let typing = this.typing_at(cx);
-                        let change = TextChange::Replace {
-                            range: at..at,
-                            text: &insertion.text,
-                        };
-                        if this.change_text_outside_vim(change, window, cx) == Verdict::Allow {
-                            // カーソルは差し込んだ最初の行へ（Vim と同じ）。打っている途中（Insert・置換モード）なら、
-                            // 打っている所のまま
-                            let cursor = typing.map_or(insertion.cursor, |typing| {
-                                moved_through(typing, &(at..at), insertion.text.len())
-                            });
-                            this.select(cursor..cursor, cx);
-                            cx.notify();
-                        }
+                        this.insert_arrived(&before, &output, at, newline_before, window, cx);
                     },
                     window,
                     cx,
@@ -206,26 +267,43 @@ impl DocumentView {
         }
     }
 
-    /// 読んだファイルを行として差し込む（Vim のキーの依頼の中で当てる。段は依頼のまとまりが決める）
-    fn insert_lines_at(
+    /// `:r` で届いた中身を行として差し込む。待っている間にテキストが変わって差し込む位置がずれたら（`before` は頼んだ
+    /// ときのテキスト）、差し込まずに知らせる
+    fn insert_arrived(
         &mut self,
+        before: &gpui_kit::base::input::Rope,
         content: &str,
         at: usize,
         newline_before: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // 日本語入力で変換している途中なら、変換中の文字（履歴にまだ入っていない）と入れ替わるので、
+        // 待っている間に変わったのと同じく差し込まない
+        let editor = self.editor.read(cx);
+        let now = RopeText(editor.text());
+        if editor.is_composing() || !still_insertable(&RopeText(before), &now, at, newline_before) {
+            self.show_notice(Shown::error(&Message::new(TEXT_CHANGED_WHILE_WAITING)));
+            cx.notify();
+            return;
+        }
+        // 中身は Vim の外から届く（待っている間に Insert モードで打っているかもしれない）。
+        // 待っている間に読み取り専用になっていれば、差し込まない（知らせるのは `admit_edit`）
         let insertion = inserted_lines(content, at, newline_before);
+        let typing = self.typing_at(cx);
         let change = TextChange::Replace {
             range: at..at,
             text: &insertion.text,
         };
-        if self.change_text(change, window, cx) == Verdict::Block {
-            return;
+        if self.change_text_outside_vim(change, window, cx) == Verdict::Allow {
+            // カーソルは差し込んだ最初の行へ（Vim と同じ）。打っている途中（Insert・置換モード）なら、
+            // 打っている所のまま
+            let cursor = typing.map_or(insertion.cursor, |typing| {
+                moved_through(typing, &(at..at), insertion.text.len())
+            });
+            self.select(cursor..cursor, cx);
+            cx.notify();
         }
-        // カーソルは差し込んだ最初の行へ（Vim と同じ）
-        self.select(insertion.cursor..insertion.cursor, cx);
-        cx.notify();
     }
 
     /// `:!コマンド`
@@ -341,10 +419,12 @@ impl DocumentView {
         let directory = self.base_directory();
         self.show_notice(Shown::info(&message!("Running: {}", command)));
         cx.notify();
-        let job = self.host.run_external_command(&command, input, &directory);
+        let host = self.host.clone();
         // 持っておく（`detach` しない）。タブを閉じる・次のコマンドを動かすと捨てられ、プロセスも止まる。
-        // 前のコマンドの結果が、あとから当たることもない
+        // 前のコマンドの結果が、あとから当たることもない。作業フォルダが届くまでは動かさない
         self.vim.run(cx.spawn_in(window, async move |this, cx| {
+            let directory = directory.await;
+            let job = host.run_external_command(&command, input, &directory);
             let result = finished(job.await, started);
             let _ = this.update_in(cx, |this, window, cx| {
                 // 終わった。このあとに `.await` はないので、ここで自分を捨てても取り消しにはならない

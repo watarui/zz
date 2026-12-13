@@ -452,7 +452,8 @@ fn a_file_line_argument_with_the_find_bar_open_selects_the_match_after_the_line(
     let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "alpha\nbeta\nalpha\nbeta\n"));
     let (workspace, cx) = open_with(cx, &host, None, with_vim());
     host.hold_lane("/w/a.txt");
-    open_arguments(&workspace, cx, &["/w/a.txt:3"]);
+    // `+行` の位置は名前を調べずに決まるので、タブはすぐ出る（`ファイル:行` の形は、先に名前を調べる）
+    open_arguments(&workspace, cx, &["+3", "/w/a.txt"]);
     let view = selected_document(&workspace, cx);
     let mut tab = Loading {
         host,

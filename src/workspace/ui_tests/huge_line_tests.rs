@@ -113,8 +113,7 @@ fn files_opened_together_are_asked_about_one_at_a_time(cx: &mut TestAppContext) 
 #[gpui_kit::test]
 fn a_file_given_at_launch_is_asked_about_too(cx: &mut TestAppContext) {
     let (workspace, cx) = open(cx, &host(), None);
-    let failures = open_arguments(&workspace, cx, &["/w/huge.txt:2"]);
-    assert_eq!(failures, Vec::<String>::new());
+    open_arguments(&workspace, cx, &["/w/huge.txt:2"]);
     assert_eq!(tab_ids(&workspace, cx), [1]);
     answer(cx, "Open");
     // 読み込み中のタブが 2 番を使った

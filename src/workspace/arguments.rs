@@ -2,12 +2,13 @@
 //! Finder などから「このアプリで開く」で渡されたファイル（`file://` の URL）も、ここで受ける。
 //!
 //! 引数の読み方は `zz_core::cli`。ここは「その名前のファイルがあるか」を [`Host`](crate::host::Host) に
-//! 尋ねて候補を選び、タブを開く。
+//! 尋ねて（I/O ワーカーで調べて）候補を選び、タブを開く。調べるのは `ファイル:行` の形の名前だけで、そのときは
+//! 全部の名前を調べ終えてから、渡された順にタブを開く。
 //!
-//! ファイルは、ほかの入口と同じく、タブをすぐ出して裏で読む（`Workspace::open_in_background`）。1 回に渡された
-//! 引数を 1 つのまとまり（[`ArgumentBatch`]）にし、全部読み終えてから、起動のときの無題のタブを片付け、開けなかった
-//! ものをウインドウで知らせ、`zz --wait` の待ちを始める（[`Workspace::finish_arguments`]）。開けなかったことは
-//! 端末に返さない（返すのは、その場で読む差分の引数だけ）。
+//! ファイルは、ほかの入口と同じく、タブをすぐ出して裏で読む（`Workspace::open_in_background`）。差分の引数も、
+//! 読み込み中の差分のタブを出して裏で読む（`Workspace::compare_files`）。1 回に渡された引数を 1 つのまとまり
+//! （[`ArgumentBatch`]）にし、全部読み終えてから、起動のときの無題のタブを片付け、開けなかったものをウインドウで
+//! 知らせ、`zz --wait` の待ちを始める（[`Workspace::finish_arguments`]）。開けなかったことは端末に返さない。
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -18,7 +19,6 @@ use zz_core::app::open_queue::Startup;
 use zz_core::app::status_notice::Severity;
 use zz_core::app::tab_queries;
 use zz_core::app::tabs::{CloseMode, Pin, TabId, TabsEvent};
-use zz_core::cli::handoff::Handoff;
 use zz_core::cli::{
     self, AfterArguments, Place, Position, Request, StartupUntitled, UntitledState,
 };
@@ -27,6 +27,7 @@ use zz_core::i18n::Message;
 use super::{IfMissing, Opening, StartupNotices, Workspace};
 use crate::document_view::Shown;
 use crate::handoff::listen::Answer;
+use crate::host::{HostFuture, Probed};
 use crate::open_urls;
 
 /// 引数のまとまり 1 つの番号（[`ArgumentBatches`] の中で振る）
@@ -45,6 +46,8 @@ pub(super) struct ArgumentBatches {
 struct ArgumentBatch {
     /// 引数ごとの結果（渡された順。知らせもこの順に並べる）
     outcomes: Vec<Outcome>,
+    /// 開くファイルの引数の、名前を読んで決めたパス（渡された順。差分の引数は入らない）
+    paths: Vec<PathBuf>,
     /// 起動のときにあった無題のタブ（最初に呼んだときだけ。ほかは空）
     untitled: Vec<TabId>,
     /// 最初に呼んだときのまとまり（起動の引数）か
@@ -72,15 +75,14 @@ pub(super) enum ArgumentsThen {
     Nothing,
     /// `zz --wait` の頼み: 開いたタブで待ちを始める（[`Workspace::start_wait`]）
     Wait {
-        handoff: Handoff,
         answer: Answer,
     },
 }
 
 impl Workspace {
     /// 起動のときに開くもの: 引数と、Finder などから「このアプリで開く」で渡されたファイル（`on_open_urls` が
-    /// `handed` に送る）。比べられなかった差分の引数は文面を返す（端末にも出すため。開けなかったファイルは
-    /// ウインドウでだけ知らせる: [`Self::open_arguments`]）。
+    /// `handed` に送る）。開けなかったもの（比べられなかった差分の引数も）は、ウインドウでだけ知らせる
+    /// （[`Self::open_arguments`]）。
     ///
     /// ウインドウを作るまでに届いていたファイルは、このアプリで開いて起動したときのもの（macOS は、起動を終える前に
     /// 開くファイルを渡す。ウインドウを作るのは、起動を終えたときに GPUI が呼ぶ `run` の続き）。引数のあとに足して、
@@ -93,7 +95,7 @@ impl Workspace {
         handed: Receiver<Vec<String>>,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Vec<Message> {
+    ) {
         let arrived: Vec<_> = std::iter::from_fn(|| handed.try_recv().ok())
             .flatten()
             .filter_map(|url| open_urls::file_path(&url))
@@ -105,7 +107,7 @@ impl Workspace {
         if !arrived.is_empty() {
             log::info!("app.files_handed_over count={}", arrived.len());
         }
-        let failures = self.open_arguments(&[requests, &arrived].concat(), window, cx);
+        self.open_arguments(&[requests, &arrived].concat(), window, cx);
         cx.spawn_in(window, async move |this, cx| {
             while let Ok(urls) = handed.recv().await {
                 let opened =
@@ -116,7 +118,6 @@ impl Workspace {
             }
         })
         .detach();
-        failures
     }
 
     /// 動いている zz に Finder などから渡されたファイル（`file://` の URL）を、それぞれタブで開く（開いていれば
@@ -135,16 +136,12 @@ impl Workspace {
         requests: &[Request],
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Vec<Message> {
-        self.open_arguments_then(requests, ArgumentsThen::Nothing, window, cx)
+    ) {
+        self.open_arguments_then(requests, ArgumentsThen::Nothing, window, cx);
     }
 
-    /// 渡されたものを順に開き、全部開き終えたら `then` に従う。戻したタブで開いているファイルは、読み直さずに
-    /// そのタブを選ぶ。ほかのファイルは、タブをすぐ出して裏で読む（[`Self::open_or_select`]）。
-    ///
-    /// 返すのは、比べられなかった差分の引数の文面だけ（端末にも出すため。差分はその場で読む。機微な定義に当たる
-    /// パスは、パスを書かない文 [`SENSITIVE_FAILURE`] にする。端末の出力は、端末のログやスクロールの記録に残るため）。
-    /// 開けなかったファイルは端末に返さず、全部読み終えてからウインドウで知らせる（[`Self::finish_arguments`]）。
+    /// 渡されたものを順に開き、全部開き終えたら `then` に従う。`ファイル:行` の形の名前があれば、どの読み方の
+    /// ファイルがあるかを I/O ワーカーで調べ終えてから、全部を渡された順に開く（[`Self::naming`]）。
     ///
     /// 起動のときにあった無題のタブを閉じるかを決めるのは、最初に呼んだときだけ（本物の起動では 1 回だけ呼ぶ）
     pub(super) fn open_arguments_then(
@@ -153,54 +150,101 @@ impl Workspace {
         then: ArgumentsThen,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Vec<Message> {
+    ) {
         self.argument_batches.last += 1;
-        let batch = BatchId(self.argument_batches.last);
-        let mut failures = Vec::new();
+        let start = BatchStart {
+            batch: BatchId(self.argument_batches.last),
+            untitled: std::mem::take(&mut self.startup_untitled_tabs),
+            then,
+        };
+        let namings: Vec<Naming> = requests
+            .iter()
+            .map(|request| self.naming(request))
+            .collect();
+        if namings.iter().all(Naming::is_known) {
+            let arguments = namings
+                .into_iter()
+                .map(|naming| self.pick(naming, &[], cx))
+                .collect();
+            self.open_batch(start, arguments, window, cx);
+            return;
+        }
+        cx.spawn_in(window, async move |this, cx| {
+            let mut probed = Vec::with_capacity(namings.len());
+            for mut naming in namings {
+                let mut found = Vec::new();
+                for probe in naming.take_probes() {
+                    found.push(probe.await);
+                }
+                probed.push((naming, found));
+            }
+            let _ = this.update_in(cx, |this, window, cx| {
+                let arguments = probed
+                    .into_iter()
+                    .map(|(naming, found)| this.pick(naming, &found, cx))
+                    .collect();
+                this.open_batch(start, arguments, window, cx);
+            });
+        })
+        .detach();
+    }
+
+    /// 名前を決めた引数を順に開く（[`Self::open_arguments_then`]）。戻したタブで開いているファイルは、読み直さずに
+    /// そのタブを選ぶ。ほかのファイルは、タブをすぐ出して裏で読む（[`Self::open_or_select`]）。差分の引数は、
+    /// 読み込み中の差分のタブを出して裏で読む（[`Self::compare_files`]）。開けなかったものは、全部読み終えてから
+    /// ウインドウで知らせる（[`Self::finish_arguments`]）
+    fn open_batch(
+        &mut self,
+        start: BatchStart,
+        arguments: Vec<Argument>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let BatchStart {
+            batch,
+            untitled,
+            then,
+        } = start;
         let mut outcomes = Vec::new();
-        for (index, request) in requests.iter().enumerate() {
-            let outcome = match request {
-                Request::Open { path, place } => {
-                    let (path, position) = self.resolve(path, *place, cx);
+        let mut paths = Vec::new();
+        for (index, argument) in arguments.into_iter().enumerate() {
+            let outcome = match argument {
+                Argument::Open {
+                    path,
+                    position,
+                    missing,
+                } => {
                     let reading = ArgumentRead {
                         batch,
                         index,
                         position,
                         sensitive: is_sensitive_path(&path),
                     };
-                    match self.open_or_select(&path, if_missing(*place), reading, window, cx) {
+                    let opening = self.open_or_select(&path, missing, reading, window, cx);
+                    paths.push(path);
+                    match opening {
                         Some(Opening::Opened) => Outcome::Opened,
                         Some(Opening::Asked) => Outcome::Asked,
                         None => Outcome::Reading,
                     }
                 }
-                Request::Diff { old, new } => match self.compare_files(old, new, window, cx) {
-                    Ok(()) => Outcome::Opened,
-                    Err(message) => {
-                        // 文面はフォルダの名前を含むので、ふだんも残る行にはファイルの名前だけを書く。比べられない
-                        // のは外の事情（ない・読めない）なので warn
-                        log::warn!(
-                            "diff.compare_failed old={} new={}",
-                            crate::logger::file_value(old),
-                            crate::logger::file_value(new)
-                        );
-                        // 機微な定義に当たるパスは、端末に出す文にパスを書かない（ウインドウの知らせには、わけと
-                        // パスを出す）
-                        let sensitive = is_sensitive_path(old) || is_sensitive_path(new);
-                        failures.push(if sensitive {
-                            Message::new(SENSITIVE_FAILURE)
-                        } else {
-                            message.clone()
-                        });
-                        Outcome::Failed { message, sensitive }
-                    }
-                },
+                Argument::Diff { old, new } => {
+                    let reading = ArgumentRead {
+                        batch,
+                        index,
+                        position: None,
+                        sensitive: is_sensitive_path(&old) || is_sensitive_path(&new),
+                    };
+                    self.compare_files(&old, &new, reading, window, cx);
+                    Outcome::Reading
+                }
             };
             outcomes.push(outcome);
         }
         let batch_state = ArgumentBatch {
             outcomes,
-            untitled: std::mem::take(&mut self.startup_untitled_tabs),
+            paths,
+            untitled,
             startup: batch == BatchId(1),
             then,
         };
@@ -209,7 +253,6 @@ impl Workspace {
         } else {
             self.argument_batches.batches.insert(batch, batch_state);
         }
-        failures
     }
 
     /// 裏で読んでいた引数 1 つの結果を、そのまとまりに入れる。全部そろったら片付ける（[`Self::finish_arguments`]）
@@ -304,7 +347,7 @@ impl Workspace {
         }
         match batch.then {
             ArgumentsThen::Nothing => {}
-            ArgumentsThen::Wait { handoff, answer } => self.start_wait(&handoff, answer, cx),
+            ArgumentsThen::Wait { answer } => self.start_wait(&batch.paths, answer, cx),
         }
     }
 
@@ -379,26 +422,116 @@ impl Workspace {
         }
     }
 
-    /// 引数の名前を、開くファイルとカーソルの位置にする。その名前のファイルがあれば名前のまま。
-    /// なくて、末尾の `:行` `:行:列` を取った名前のファイルがあれば、位置付き（[`Place::FromName`] のとき）
-    pub(super) fn resolve(
-        &self,
-        path: &Path,
-        place: Place,
-        cx: &Context<Self>,
-    ) -> (PathBuf, Option<Position>) {
-        match place {
-            Place::Line(line) => (path.to_path_buf(), Some(Position { line, column: 1 })),
-            Place::AsIs => (path.to_path_buf(), None),
-            Place::FromName => cli::candidates(path)
-                .into_iter()
-                // ディスクから消えていても、タブで開いていれば「ある」
-                .find(|(path, _)| {
-                    self.host.canonical_path(path).is_some() || self.find_file(path, cx).is_some()
-                })
-                .unwrap_or_else(|| (path.to_path_buf(), None)),
+    /// 引数 1 つの名前の決め方: 開くファイルなら、名前の読み方の候補と、それぞれを調べる仕事。調べるのは
+    /// `ファイル:行` の形の名前（[`Place::FromName`] で、読み方がいくつもある）だけ
+    fn naming(&self, request: &Request) -> Naming {
+        let (path, place) = match request {
+            Request::Open { path, place } => (path, *place),
+            Request::Diff { old, new } => {
+                return Naming::Diff {
+                    old: old.to_path_buf(),
+                    new: new.to_path_buf(),
+                };
+            }
+        };
+        let candidates = match place {
+            Place::Line(line) => vec![(path.to_path_buf(), Some(Position { line, column: 1 }))],
+            Place::AsIs => vec![(path.to_path_buf(), None)],
+            Place::FromName => cli::candidates(path),
+        };
+        let probes = if candidates.len() > 1 {
+            candidates
+                .iter()
+                .map(|(path, _)| self.host.probe(path))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        Naming::Open {
+            candidates,
+            probes,
+            missing: if_missing(place),
         }
     }
+
+    /// 引数の名前を、開くファイルとカーソルの位置にする: 候補のうち、ファイルがある（調べた結果 `probed` で解けた）
+    /// か、タブで開いている最初のもの。どれでもなければ最初の候補（名前そのもの）
+    fn pick(&self, naming: Naming, probed: &[Probed], cx: &Context<Self>) -> Argument {
+        let (candidates, missing) = match naming {
+            Naming::Open {
+                candidates,
+                missing,
+                ..
+            } => (candidates, missing),
+            Naming::Diff { old, new } => return Argument::Diff { old, new },
+        };
+        let index = candidates
+            .iter()
+            .zip(probed)
+            // ディスクから消えていても、タブで開いていれば「ある」
+            .position(|((path, _), probed)| {
+                probed.resolved.is_some() || self.find_file(path, cx).is_some()
+            })
+            .unwrap_or(0);
+        let (path, position) = candidates.into_iter().nth(index).unwrap_or_default();
+        Argument::Open {
+            path,
+            position,
+            missing,
+        }
+    }
+}
+
+/// 引数 1 つの名前の決め方（[`Workspace::naming`]）
+enum Naming {
+    /// 開くファイル: 名前の読み方の候補（優先する順。[`cli::candidates`]）と、それぞれを調べる仕事（候補が 1 つなら
+    /// 調べない）
+    Open {
+        candidates: Vec<(PathBuf, Option<Position>)>,
+        probes: Vec<HostFuture<Probed>>,
+        missing: IfMissing,
+    },
+    /// 2 つのファイルの差分（名前はそのまま使う）
+    Diff { old: PathBuf, new: PathBuf },
+}
+
+impl Naming {
+    /// 調べずに決まるか
+    fn is_known(&self) -> bool {
+        match self {
+            Self::Open { probes, .. } => probes.is_empty(),
+            Self::Diff { .. } => true,
+        }
+    }
+
+    /// 調べる仕事を取り出す（待つのは呼んだ側）
+    fn take_probes(&mut self) -> Vec<HostFuture<Probed>> {
+        match self {
+            Self::Open { probes, .. } => std::mem::take(probes),
+            Self::Diff { .. } => Vec::new(),
+        }
+    }
+}
+
+/// 名前を決めた引数 1 つ（[`Workspace::pick`]）
+enum Argument {
+    /// ファイルを開き、`position` があればカーソルを置く。ないときは `missing` に従う
+    Open {
+        path: PathBuf,
+        position: Option<Position>,
+        missing: IfMissing,
+    },
+    Diff {
+        old: PathBuf,
+        new: PathBuf,
+    },
+}
+
+/// 引数のまとまりを始めるのに要るもの（名前を調べている間、持っておく）
+struct BatchStart {
+    batch: BatchId,
+    untitled: Vec<TabId>,
+    then: ArgumentsThen,
 }
 
 /// 裏で読む引数 1 つ（読み終えたら、まとまりの `index` 番目に結果を入れる: [`Workspace::argument_read`]）
@@ -430,11 +563,6 @@ const fn if_missing(place: Place) -> IfMissing {
         Place::AsIs => IfMissing::Notify,
     }
 }
-
-/// 機微な定義に当たるパスを開けなかったときに、端末に出す文（英語。対訳表のキー。パスもわけも書かない。わけは
-/// ウインドウの知らせに出す）
-const SENSITIVE_FAILURE: &str =
-    zz_core::text!("Cannot open a sensitive file (the reason is shown in the window)");
 
 /// パスが機微な言語の定義に当たるか（今の言語の一覧で、パスから引く。絶対パスにできなければ機微に倒す:
 /// [`crate::paths::matches_sensitive`]）

@@ -2,7 +2,7 @@
 //!
 //! それぞれクリックするとメニューが開き、選ぶと変えられる。同じ操作はコマンドパレットにも並べる。
 //! 付帯情報（言語・改行コード・文字コード・読み取り専用）は [`DocumentEvent`] で付帯情報の状態機械に渡す。
-//! アクセス権と開き直しはファイルに触れるので、ここ（Shell）で行う。
+//! アクセス権と開き直しはファイルに触れるので、ここ（Shell）で I/O ワーカーに頼み、届いてから当てる。
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
@@ -84,23 +84,33 @@ impl DocumentView {
         cx.notify();
     }
 
+    /// アクセス権を変える仕事を頼み、届いたら知らせる（変えられたら、アクセス権を読み直す）。待っている間は何も出さず、
+    /// 閉じたタブには知らせない
     fn set_file_mode(&mut self, path: &std::path::Path, mode: FileMode, cx: &mut Context<Self>) {
-        match self.host.set_file_mode(path, mode) {
-            Ok(()) => {
-                self.refresh_file_mode(cx);
-                self.show_notice(Shown::info(&message!(
-                    "Permissions set to {} ({})",
-                    mode.octal(),
-                    mode.symbolic()
-                )));
-            }
-            Err(error) => {
-                self.show_notice(Shown::error(&message!(
-                    "Cannot change permissions: {}",
-                    error
-                )));
-            }
-        }
+        let setting = self.host.set_file_mode(path, mode);
+        cx.spawn(async move |this, cx| {
+            let set = setting.await;
+            let _ = this.update(cx, |this, cx| {
+                match set {
+                    Ok(()) => {
+                        this.refresh_file_mode(cx);
+                        this.show_notice(Shown::info(&message!(
+                            "Permissions set to {} ({})",
+                            mode.octal(),
+                            mode.symbolic()
+                        )));
+                    }
+                    Err(error) => {
+                        this.show_notice(Shown::error(&message!(
+                            "Cannot change permissions: {}",
+                            error
+                        )));
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// 保存していない変更があれば確かめてから開き直す

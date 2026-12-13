@@ -415,13 +415,19 @@ impl DocumentView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // ダイアログの始めのフォルダは、基準のフォルダが届いてから決まる（それまでダイアログは出さない）
         let directory = self.base_directory();
         let suggested = self.document.suggested_name(
             &RopeText(self.editor.read(cx).text()),
             crate::i18n::language(),
         );
-        let answer = cx.prompt_for_new_path(&directory, Some(&suggested));
         cx.spawn_in(window, async move |this, cx| {
+            let directory = directory.await;
+            let Ok(answer) = this.update(cx, |_, cx| {
+                cx.prompt_for_new_path(&directory, Some(&suggested))
+            }) else {
+                return;
+            };
             let Ok(Ok(Some(path))) = answer.await else {
                 return;
             };

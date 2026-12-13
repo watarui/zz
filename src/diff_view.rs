@@ -7,7 +7,8 @@
 //! 並べ方などを切り替えたら、差分を作り直して画面ごと入れ替える。
 //!
 //! 差分の計算（[`Job::run`]）は大きなテキストでは時間がかかるので、裏のスレッドで動かす。タブは先に開いて
-//! 「計算中」を出し、済んだら一覧の画面を作る。一覧（全行なら比べたテキストと同じくらいの長さ）も、計算と一緒に裏で作る
+//! 「計算中」を出し、済んだら一覧の画面を作る。起動の引数の 2 つのファイルは、読み終える前に「読み込み中」で開き、
+//! 読み終えたら計算を始める（[`DiffView::reading`]・[`DiffView::load`]）。一覧（全行なら比べたテキストと同じくらいの長さ）も、計算と一緒に裏で作る
 //! （[`Job::listed_in`]）。計算中に向きや範囲を切り替えたら、前の計算の結果は当てない
 //! （[`Diff::finish`] が世代で見分ける）。タブを閉じたら、待っている仕事（`Task`）ごと捨てる。
 //!
@@ -30,7 +31,7 @@ use zz_core::app::diff::{
     self, Anchor, Diff, DiffLayout, DiffProgress, Granularity, Job, LineInfo, Listings,
 };
 use zz_core::app::document::{Override, TextSize};
-use zz_core::config::{AppConfig, TabTitle};
+use zz_core::config::{AppConfig, SideTitle, TabTitle};
 use zz_core::pattern::Direction;
 use zz_core::transform::line_diff::Precision;
 use zz_core::vim::TabRequest;
@@ -63,6 +64,8 @@ pub enum DiffEvent {
 
 /// 差分を見せている画面
 enum DiffBody {
+    /// 比べるファイルを読んでいる（読むのはウインドウ。読み終えたら [`DiffView::load`]）
+    Reading,
     /// 計算を待っている（仕事を捨てると、結果を受け取らない）
     Computing { _work: Task<()> },
     /// 上下に並べた一覧。`size` は一覧のテキストの大きさ（作るたびに決める。大きければ、作るときは選んだものにも
@@ -78,11 +81,11 @@ enum DiffBody {
 }
 
 impl DiffBody {
-    /// フォーカスを置く画面（左右なら左。計算中はない）
+    /// フォーカスを置く画面（左右なら左。読み込み中・計算中はない）
     fn first(&self) -> Option<&Entity<DocumentView>> {
         match self {
             Self::Unified { view, .. } | Self::Split { left: view, .. } => Some(view),
-            Self::Computing { .. } => None,
+            Self::Reading | Self::Computing { .. } => None,
         }
     }
 }
@@ -150,6 +153,42 @@ impl DiffView {
         Self::start(diff, config, host, window, cx)
     }
 
+    /// 比べる 2 つのファイル（見出しが `old`・`new`）を読み込み中の差分ビューア。読み終えたら [`Self::load`] で
+    /// 比べ始める。それまでは、並べ方などの切り替えを受け付けない
+    pub fn reading(
+        old: SideTitle,
+        new: SideTitle,
+        config: AppConfig,
+        host: Arc<dyn Host>,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let empty = |title| diff::DiffInput {
+            title,
+            text: Arc::from(""),
+        };
+        // 見出しだけの差分（計算はしない）
+        let (diff, _) = Diff::new(empty(old), empty(new));
+        Self::with_body(diff, DiffBody::Reading, config, host, cx)
+    }
+
+    /// 読み込み中の差分ビューア（[`Self::reading`]）に、読み終えた 2 つを入れて計算を始める。フォーカスは動かさない
+    /// （ほかのタブを選んでいるかもしれない。このビューアにあれば、計算が済んだときに一覧へ移す）
+    pub fn load(
+        &mut self,
+        old: diff::DiffInput,
+        new: diff::DiffInput,
+        granularity: Granularity,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (diff, job) = Diff::with_granularity(old, new, granularity);
+        self.diff = diff;
+        self.body = DiffBody::Computing {
+            _work: compute(job, window, cx),
+        };
+        cx.notify();
+    }
+
     /// 作ったばかりの差分（計算中）と、その計算から作る
     fn start(
         (diff, job): (Diff, Job),
@@ -161,6 +200,16 @@ impl DiffView {
         let body = DiffBody::Computing {
             _work: compute(job, window, cx),
         };
+        Self::with_body(diff, body, config, host, cx)
+    }
+
+    fn with_body(
+        diff: Diff,
+        body: DiffBody,
+        config: AppConfig,
+        host: Arc<dyn Host>,
+        cx: &mut Context<Self>,
+    ) -> Self {
         Self {
             diff,
             config,
@@ -215,10 +264,10 @@ impl DiffView {
     /// ウインドウからの知らせを、一覧の画面のステータスバーに出す（ログは一覧の画面の口が書く）。上下なら一覧の画面、
     /// 左右ならステータスバーを出している側（フォーカスのある側。なければ最後にあった側）。ウインドウを持たずに
     /// 呼ばれるので、今のフォーカスは読まず、最後に描いたとき（か選び直したとき）に決めた側に出す。
-    /// 計算中で一覧の画面がなければ、出さずにそのまま返す
+    /// 読み込み中・計算中で一覧の画面がなければ、出さずにそのまま返す
     pub fn post_notice(&mut self, shown: Shown, cx: &mut Context<Self>) -> Result<(), Shown> {
         let view = match &self.body {
-            DiffBody::Computing { .. } => return Err(shown),
+            DiffBody::Reading | DiffBody::Computing { .. } => return Err(shown),
             DiffBody::Unified { view, .. } => view,
             DiffBody::Split { left, right } => match self.focused_half {
                 Half::Left => left,
@@ -251,7 +300,7 @@ impl DiffView {
     /// 一覧を見せている画面（上下なら 1 つ、左右なら左・右の順）
     fn views(&self) -> Vec<Entity<DocumentView>> {
         match &self.body {
-            DiffBody::Computing { .. } => Vec::new(),
+            DiffBody::Reading | DiffBody::Computing { .. } => Vec::new(),
             DiffBody::Unified { view, .. } => vec![view.clone()],
             DiffBody::Split { left, right } => vec![left.clone(), right.clone()],
         }
@@ -261,6 +310,12 @@ impl DiffView {
     #[cfg(test)]
     pub fn is_computing(&self) -> bool {
         matches!(self.body, DiffBody::Computing { .. })
+    }
+
+    /// 比べるファイルを読み込み中か（ウインドウの画面を出さないテストで確かめる）
+    #[cfg(test)]
+    pub fn is_reading(&self) -> bool {
+        matches!(self.body, DiffBody::Reading)
     }
 
     /// 設定が変わった。上下の一覧の折り返しは、ボタンで選んでいなければ設定に合わせる（CSV / TSV どうしは表のタブと
@@ -346,6 +401,9 @@ impl DiffView {
 
     /// 並べ方を切り替える（一覧を作り直すのは [`Self::settle`]。それまでに来た切り替えとまとめる）
     fn toggle_layout(&mut self, _: &ToggleDiffLayout, window: &mut Window, cx: &mut Context<Self>) {
+        if matches!(self.body, DiffBody::Reading) {
+            return;
+        }
         // まとめて当てるまで見せている一覧は前のままなので、その一覧でのカーソルの行を覚える
         self.keep = self.cursor_anchor(window, cx);
         self.diff.toggle_layout();
@@ -370,7 +428,7 @@ impl DiffView {
         self.settling = None;
         let chosen = self.choose_pending_soft_wrap();
         let shown = match &self.body {
-            DiffBody::Computing { .. } => return,
+            DiffBody::Reading | DiffBody::Computing { .. } => return,
             DiffBody::Unified { .. } => DiffLayout::Unified,
             DiffBody::Split { .. } => DiffLayout::Split,
         };
@@ -417,6 +475,9 @@ impl DiffView {
     }
 
     fn toggle_scope(&mut self, _: &ToggleDiffScope, window: &mut Window, cx: &mut Context<Self>) {
+        if matches!(self.body, DiffBody::Reading) {
+            return;
+        }
         self.keep = self.cursor_anchor(window, cx);
         let job = self.diff.toggle_scope();
         self.recompute(job, window, cx);
@@ -424,6 +485,9 @@ impl DiffView {
 
     /// 比べる向きを逆にする（名前の並びはそのままで、矢印が逆を向く）
     fn reverse(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if matches!(self.body, DiffBody::Reading) {
+            return;
+        }
         // 変更前と変更後が入れ替わるので、同じ行は反対側の行番号になる
         self.keep = self.cursor_anchor(window, cx).map(Anchor::reversed);
         let job = self.diff.reverse();
@@ -433,7 +497,7 @@ impl DiffView {
     /// カーソルのある一覧の画面（左右ならフォーカスのある側。なければ最後にあった側）
     fn cursor_view(&self, window: &Window, cx: &App) -> Option<Entity<DocumentView>> {
         match &self.body {
-            DiffBody::Computing { .. } => None,
+            DiffBody::Reading | DiffBody::Computing { .. } => None,
             DiffBody::Unified { view, .. } => Some(view.clone()),
             DiffBody::Split { left, right } => {
                 Some(match self.half_in_focus(left, right, window, cx) {
@@ -747,7 +811,7 @@ impl Render for DiffView {
         let border = cx.theme().border;
         // 左右に並べているときのステータスバー: フォーカスのある側（なければ最後にあった側）のもの
         let status_bar = match &self.body {
-            DiffBody::Unified { .. } | DiffBody::Computing { .. } => None,
+            DiffBody::Unified { .. } | DiffBody::Reading | DiffBody::Computing { .. } => None,
             DiffBody::Split { left, right } => {
                 self.focused_half = self.half_in_focus(left, right, window, cx);
                 let view = match self.focused_half {
@@ -760,6 +824,13 @@ impl Render for DiffView {
             }
         };
         let body: AnyElement = match &self.body {
+            DiffBody::Reading => div()
+                .id("diff-reading")
+                .p_4()
+                .text_color(cx.theme().muted_foreground)
+                .child(t("Loading"))
+                .test_support()
+                .into_any_element(),
             DiffBody::Computing { .. } => div()
                 .id("diff-computing")
                 .p_4()

@@ -236,8 +236,7 @@ fn a_startup_file_of_a_tab_not_yet_created_selects_that_tab(cx: &mut TestAppCont
         &host,
         Some(session(vec![edited, file(2, "/w/b.txt")], 2)),
     );
-    let failures = open_arguments(&workspace, cx, &["/w/a.txt"]);
-    assert!(failures.is_empty(), "{failures:?}");
+    open_arguments(&workspace, cx, &["/w/a.txt"]);
     assert_eq!(tab_ids(&workspace, cx), [1, 2]);
     assert_eq!(selected(&workspace, cx), 1);
     assert_eq!(

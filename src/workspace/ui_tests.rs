@@ -465,23 +465,18 @@ fn restores_tabs_from_the_session_and_skips_files_that_are_gone(cx: &mut TestApp
 }
 
 /// 起動のときに渡された引数（コマンドラインに書いたまま）を開く
-fn open_arguments(
-    workspace: &Entity<Workspace>,
-    cx: &mut VisualTestContext,
-    arguments: &[&str],
-) -> Vec<String> {
+fn open_arguments(workspace: &Entity<Workspace>, cx: &mut VisualTestContext, arguments: &[&str]) {
     let arguments: Vec<_> = arguments.iter().map(std::ffi::OsString::from).collect();
     let parsed = zz_core::cli::parse(&arguments).expect("the arguments are valid");
     let zz_core::cli::Invocation::Run(zz_core::cli::Run { requests, .. }) = parsed else {
         unreachable!("the arguments open a window: {arguments:?}");
     };
-    let failures = cx.update(|window, cx| {
+    cx.update(|window, cx| {
         workspace.update(cx, |workspace, cx| {
-            workspace.open_arguments(&requests, window, cx)
-        })
+            workspace.open_arguments(&requests, window, cx);
+        });
     });
     cx.run_until_parked();
-    failures.iter().map(crate::i18n::render).collect()
 }
 
 /// 起動引数のファイルがセッションにもあれば、戻したタブを選ぶだけで、ファイルは 1 回しか読まない
@@ -497,7 +492,7 @@ fn a_startup_file_already_in_the_session_is_read_only_once(cx: &mut TestAppConte
     host.set_readable("/w/gone.txt", false);
     let session = session(vec![file(3, "/w/a.txt"), untitled(5, "memo")], 5);
     let (workspace, cx) = open(cx, &host, Some(session));
-    let failures = open_arguments(&workspace, cx, &["/w/a.txt", "/w/b.txt", "/w/gone.txt"]);
+    open_arguments(&workspace, cx, &["/w/a.txt", "/w/b.txt", "/w/gone.txt"]);
     assert_eq!(host.loads(Path::new("/w/a.txt")), 1);
     assert_eq!(host.loads(Path::new("/w/b.txt")), 1);
     // セッションのタブを選び直し、セッションになかったファイルは新しいタブで開く（選んでいるタブの右）
@@ -508,7 +503,6 @@ fn a_startup_file_already_in_the_session_is_read_only_once(cx: &mut TestAppConte
         Some(PathBuf::from("/w/b.txt"))
     );
     // 読めなかったものはウインドウで知らせ、端末には返さない
-    assert_eq!(failures, Vec::<String>::new());
     assert!(
         notices_shown(&workspace, cx)
             .iter()

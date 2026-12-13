@@ -45,8 +45,7 @@ fn open_in_root<'a>(
     let host = Arc::new(MemoryHost::default().with_file(&path, text));
     let mut config = AppConfig::default();
     configure(&mut config);
-    let (path, loaded) = crate::host::Host::load_file(host.as_ref(), std::path::Path::new(&path))
-        .expect("the file is in the memory host");
+    let (path, loaded) = host.decoded(&path).expect("the file is in the memory host");
     let host: Arc<dyn crate::host::Host> = host;
     cx.update(|cx| {
         gpui_kit::init(cx);

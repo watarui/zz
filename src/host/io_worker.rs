@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use zz_core::app::document::DiskStamp;
-use zz_core::encoding::{DecodedFile, TextEncoding};
+use zz_core::encoding::{DecodedFile, FileMode, TextEncoding};
 
 use super::file::{self, LoadError, Probed, TemporaryFolders};
 use super::session::{self, SessionTextRead, TextFile};
@@ -60,17 +60,21 @@ pub enum FileJob {
         reply: Reply<Option<Vec<u8>>>,
     },
     /// フォルダの中のファイルを `limit` 個まで並べる
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "パレットのファイルの一覧とプレビューを I/O ワーカーに移すまで、製品のコードからは使わない（一時的）"
-        )
-    )]
     List {
         dir: PathBuf,
         limit: usize,
         reply: Reply<Vec<PathBuf>>,
+    },
+    /// アクセス権を変える
+    SetMode {
+        path: PathBuf,
+        mode: FileMode,
+        reply: Reply<std::io::Result<()>>,
+    },
+    /// フォルダを作る（途中のフォルダも。あれば何もしない）
+    CreateDir {
+        path: PathBuf,
+        reply: Reply<std::io::Result<()>>,
     },
     /// セッションに残した本文を読む（戻したタブを選んだとき。壊れていれば移す: [`session::read_text_to_restore`]）
     ReadSessionText {
@@ -90,6 +94,8 @@ pub enum JobKind {
     Stamp,
     ReadHead,
     List,
+    SetMode,
+    CreateDir,
     ReadSessionText,
     Data(DataKind),
 }
@@ -101,7 +107,8 @@ pub enum ReadAs {
     Detect,
     /// この文字コードとして読む（読めなければ [`LoadError::NotEncoding`]）
     Exactly(TextEncoding),
-    /// この文字コードとして読み、読めなければ判別する（タブと同じファイルの別の版。[`super::Host::load_file_like`]）
+    /// この文字コードとして読み、読めなければ判別する（タブと同じファイルの別の版。読み直すのは、その文字コードとして
+    /// 読めなかったときだけ: [`zz_core::encoding::decode_like`] と同じ決まり）
     Like(TextEncoding),
 }
 
@@ -175,6 +182,8 @@ impl FileJob {
             Self::Stamp { .. } => JobKind::Stamp,
             Self::ReadHead { .. } => JobKind::ReadHead,
             Self::List { .. } => JobKind::List,
+            Self::SetMode { .. } => JobKind::SetMode,
+            Self::CreateDir { .. } => JobKind::CreateDir,
             Self::ReadSessionText { .. } => JobKind::ReadSessionText,
             Self::Data(job) => JobKind::Data(job.kind()),
         }
@@ -187,7 +196,9 @@ impl FileJob {
             | Self::Save { path, .. }
             | Self::Probe { path, .. }
             | Self::Stamp { path, .. }
-            | Self::ReadHead { path, .. } => Some(LaneKey::of(path)),
+            | Self::ReadHead { path, .. }
+            | Self::SetMode { path, .. }
+            | Self::CreateDir { path, .. } => Some(LaneKey::of(path)),
             Self::List { dir, .. } => Some(LaneKey::of(dir)),
             // 本文のファイルのフォルダ（持ち分のフォルダ。セッションの書き出しと同じ所を扱う）
             Self::ReadSessionText { file, .. } => {
@@ -197,7 +208,8 @@ impl FileJob {
         }
     }
 
-    /// 始める前に捨ててよいか: 読む・調べる仕事で、結果を待つ側がもういない。書く仕事は捨てない
+    /// 始める前に捨ててよいか: 読む・調べる仕事で、結果を待つ側がもういない。書く仕事（アクセス権を変える・フォルダを
+    /// 作るも）は捨てない
     pub fn abandoned(&self) -> bool {
         match self {
             Self::Read { reply, .. } => reply.is_closed(),
@@ -207,7 +219,7 @@ impl FileJob {
             Self::List { reply, .. } => reply.is_closed(),
             Self::ReadSessionText { reply, .. } => reply.is_closed(),
             Self::Data(job) => job.abandoned(),
-            Self::Save { .. } => false,
+            Self::Save { .. } | Self::SetMode { .. } | Self::CreateDir { .. } => false,
         }
     }
 }
@@ -223,6 +235,8 @@ impl JobKind {
             | Self::Probe
             | Self::ReadHead
             | Self::List
+            | Self::SetMode
+            | Self::CreateDir
             | Self::ReadSessionText => Merging::Never,
         }
     }
@@ -392,6 +406,12 @@ fn run(job: FileJob, context: &Context) {
         }
         FileJob::List { dir, limit, reply } => {
             let _ = reply.try_send(file::list_files(&dir, limit));
+        }
+        FileJob::SetMode { path, mode, reply } => {
+            let _ = reply.try_send(file::set_mode(&path, mode));
+        }
+        FileJob::CreateDir { path, reply } => {
+            let _ = reply.try_send(file::create_dir(&path));
         }
         FileJob::ReadSessionText { file, reply } => {
             let _ = reply.try_send(session::read_text_to_restore(&file));

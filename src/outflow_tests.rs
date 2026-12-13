@@ -339,8 +339,8 @@ const OUTFLOWS: &[(&str, &str, usize, &str)] = &[
     (
         "main.rs",
         "eprintln",
-        2,
-        "起動の引数で開けなかったわけ（機微なファイルは、パスのない決まった文。workspace/arguments.rs）と、ウインドウを作れなかった誤り",
+        1,
+        "ウインドウを作れなかった誤り（GPUI が返す文だけで、パスも本文も入らない）",
     ),
     (
         "main.rs",
@@ -414,7 +414,7 @@ const OUTFLOWS: &[(&str, &str, usize, &str)] = &[
     (
         "scene_player.rs",
         "eprintln",
-        4,
+        3,
         "場面を流せなかったわけを出す（場面を流す道具だけ）",
     ),
     (
@@ -446,8 +446,14 @@ const OUTFLOWS: &[(&str, &str, usize, &str)] = &[
     (
         "host.rs",
         "create_dir",
-        3,
-        "フォルダを作る口（Host::create_dir の宣言と本物と、本物が呼ぶ file::create_dir）。呼ぶのは設定フォルダの中のフォルダ（テーマ・言語の定義）を開くとき",
+        1,
+        "フォルダを作る口（Host::create_dir。仕事を I/O ワーカーに渡すだけ）。呼ぶのは設定フォルダの中のフォルダ（テーマ・言語の定義）を開くとき",
+    ),
+    (
+        "host/io_worker.rs",
+        "create_dir",
+        1,
+        "I/O ワーカーのフォルダを作る仕事（FileJob::CreateDir）が呼ぶ file::create_dir",
     ),
     (
         "host/file.rs",

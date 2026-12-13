@@ -514,12 +514,7 @@ fn startup_notices_wait_until_the_selected_tab_is_read(cx: &mut TestAppContext) 
         )
     });
     cx.run_until_parked();
-    let failures = open_arguments(&workspace, cx, &["/w/locked.txt"]);
-    assert_eq!(
-        failures,
-        Vec::<String>::new(),
-        "開けなかったことは端末に返さない"
-    );
+    open_arguments(&workspace, cx, &["/w/locked.txt"]);
     assert_eq!(notices_shown(&workspace, cx), Vec::<String>::new());
     release_reads(&host, &["/w/gone.txt", "/w/locked.txt"], cx);
     assert_eq!(tab_ids(&workspace, cx), [2]);

@@ -472,6 +472,8 @@ fn save_as_does_not_check_and_follows_the_new_file(cx: &mut TestAppContext) {
 /// 名前を付けて保存のダイアログで選ぶ
 fn save_as_dialog(view: &Entity<DocumentView>, cx: &mut VisualTestContext, to: &str) {
     cx.update(|window, cx| view.update(cx, |view, cx| view.save_as(window, cx)));
+    // ダイアログは、基準のフォルダが届いてから出る
+    cx.run_until_parked();
     let to = std::path::PathBuf::from(to);
     cx.simulate_new_path_selection(move |_| Some(to));
     cx.run_until_parked();

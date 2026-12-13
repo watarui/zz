@@ -410,10 +410,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Cannot locate the state file (HOME is not set)",
         "状態ファイルの場所が分かりません（HOME がありません）",
     ),
-    (
-        "Cannot open a sensitive file (the reason is shown in the window)",
-        "機微なファイルを開けません（わけはウインドウに出します）",
-    ),
     ("Cannot open {}: {}", "{} を開けません: {}"),
     ("Cannot pass the input: {}", "入力を渡せません: {}"),
     ("Cannot read as {}", "{} として読めません"),

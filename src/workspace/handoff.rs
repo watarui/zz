@@ -9,18 +9,18 @@
 //!   時間を使わない）。返せなければ開かない。受けるウインドウがなくて捨てた頼みには `ok` を返さない
 //! - 開き方は起動の引数と同じ（[`Workspace::open_arguments`]: 開く・開いていれば選ぶ・位置・開けない知らせ）。
 //!   起動のときにあった無題のタブを閉じるかは起動のときに決め終えているので、ここでは閉じない
-//! - 待ちは Core の [`Waits`]。開き終えたら、各ファイルを引数と同じに読み解いてタブの ID にし（開く前に尋ねて
+//! - 待ちは Core の [`Waits`]。開き終えたら、各ファイルを開くときに読み解いたパスでタブの ID にし（開く前に尋ねて
 //!   いるファイルは、まだタブがないので開けなかった扱い）、タブを閉じるたび・ウインドウを閉じた・終了するときに
 //!   知らせる。返事の口（[`Answer`]）は待ちの ID ごとに預かり、返事の依頼で取り出して 1 行書く
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 
 use gpui_kit::{App, Context, Window};
 use smol::channel::Receiver;
 use zz_core::app::tabs::{TabId, TabsEffect};
 use zz_core::app::waits::{WaitEffect, WaitEvent, WaitId, Waits};
 use zz_core::cli::Wait;
-use zz_core::cli::handoff::Handoff;
 
 use super::Workspace;
 use super::arguments::ArgumentsThen;
@@ -72,22 +72,19 @@ impl Workspace {
                 ArgumentsThen::Nothing
             }
             // 待ちは、裏で読むファイルを全部読み終えてから始める（開けなかったファイルにはタブがない）
-            Wait::UntilClosed => ArgumentsThen::Wait { handoff, answer },
+            Wait::UntilClosed => ArgumentsThen::Wait { answer },
         };
         self.open_arguments_then(&requests, then, window, cx);
         bring_to_front(window, cx);
     }
 
-    /// 開いた頼みのファイルのタブで待ちを始める（1 つもなければ、すぐ開けなかったと返事をする）。頼みのファイルを
-    /// 全部読み終えてから呼ぶ（[`Workspace::finish_arguments`]）
-    pub(super) fn start_wait(&mut self, handoff: &Handoff, answer: Answer, cx: &mut Context<Self>) {
-        let tabs: Vec<TabId> = handoff
-            .files
+    /// 開いた頼みのファイルのタブで待ちを始める（1 つもなければ、すぐ開けなかったと返事をする）。`paths` は頼みの
+    /// ファイルの、名前を読んで決めたパス（開くときに決めたもの）。頼みのファイルを全部読み終えてから呼ぶ
+    /// （[`Workspace::finish_arguments`]）
+    pub(super) fn start_wait(&mut self, paths: &[PathBuf], answer: Answer, cx: &mut Context<Self>) {
+        let tabs: Vec<TabId> = paths
             .iter()
-            .filter_map(|file| {
-                let (path, _) = self.resolve(&file.path, file.place, cx);
-                self.find_file(&path, cx).map(|(id, _)| id)
-            })
+            .filter_map(|path| self.find_file(path, cx).map(|(id, _)| id))
             .collect();
         self.waiting.last_id += 1;
         let wait = WaitId::new(self.waiting.last_id);

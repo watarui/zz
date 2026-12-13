@@ -1149,7 +1149,8 @@ impl Workspace {
         }
     }
 
-    /// 設定フォルダの中のフォルダ（テーマ・言語の定義）を、なければ作ってファイルマネージャで開く
+    /// 設定フォルダの中のフォルダ（テーマ・言語の定義）を、なければ作ってファイルマネージャで開く（作るのは I/O
+    /// ワーカーで、作り終えてから開く。待っている間は何も出さない）
     fn open_folder(&self, dir: Option<PathBuf>, cx: &mut Context<Self>) {
         let Some(dir) = dir else {
             self.show_error(
@@ -1158,12 +1159,17 @@ impl Workspace {
             );
             return;
         };
-        match self.host.create_dir(&dir) {
-            Ok(()) => self.host.reveal(&dir, Reveal::Open, cx),
-            Err(error) => {
-                self.show_error(&message!("Cannot create {}: {}", dir.display(), error), cx);
-            }
-        }
+        let creating = self.host.create_dir(&dir);
+        cx.spawn(async move |this, cx| {
+            let created = creating.await;
+            let _ = this.update(cx, |this, cx| match created {
+                Ok(()) => this.host.reveal(&dir, Reveal::Open, cx),
+                Err(error) => {
+                    this.show_error(&message!("Cannot create {}: {}", dir.display(), error), cx);
+                }
+            });
+        })
+        .detach();
     }
 
     /// ファイルを尋ねて、選ばれたら `then` に渡す（取り消されたら何もしない）
@@ -1884,13 +1890,20 @@ impl Workspace {
             .map(Path::to_path_buf)
     }
 
-    /// `:e` の相対パスの基準にするフォルダ。選んでいるタブが文書なら `:sav` `:r` と同じ
-    /// [`DocumentView::base_directory`]、差分のタブならホームフォルダ（決まっていなければ `/`）
-    fn base_directory(&self, cx: &App) -> PathBuf {
-        self.selected_document().map_or_else(
-            || self.host.home_dir().unwrap_or_else(|| PathBuf::from("/")),
-            |view| view.read(cx).base_directory(),
-        )
+    /// `:e` に書かれた名前をパスにする。選んでいるタブが文書なら `:sav` `:r` と同じ
+    /// [`DocumentView::resolve_name`]（相対パスは、基準のフォルダが届いてから決まる）、差分のタブなら相対パスは
+    /// ホームフォルダ（決まっていなければ `/`）から
+    fn resolve_name(&self, name: &str, cx: &App) -> HostFuture<PathBuf> {
+        if let Some(view) = self.selected_document() {
+            return view.read(cx).resolve_name(name);
+        }
+        let home = self.host.home_dir();
+        let base = home.clone().unwrap_or_else(|| PathBuf::from("/"));
+        Box::pin(std::future::ready(crate::paths::resolve(
+            name,
+            &base,
+            home.as_deref(),
+        )))
     }
 
     /// `skipped` でないタブのうち、選んでいるタブにいちばん近いものを選ぶ（右を先に見る）。なければ空の無題の
@@ -2102,10 +2115,15 @@ impl Workspace {
             TabRequest::Alternate => self.send(TabsEvent::SelectAlternate, window, cx),
             TabRequest::New => self.open(Open::Untitled, window, cx),
             TabRequest::Edit(name) => {
-                let home = self.host.home_dir();
-                let path = crate::paths::resolve(&name, &self.base_directory(cx), home.as_deref());
-                // Neovim と同じく、ない名前は新しいファイルとして開く（`[New]`）
-                self.open_path_or(&path, IfMissing::OpenNew, window, cx);
+                let resolving = self.resolve_name(&name, cx);
+                cx.spawn_in(window, async move |this, cx| {
+                    let path = resolving.await;
+                    // Neovim と同じく、ない名前は新しいファイルとして開く（`[New]`）
+                    let _ = this.update_in(cx, |this, window, cx| {
+                        this.open_path_or(&path, IfMissing::OpenNew, window, cx);
+                    });
+                })
+                .detach();
             }
             TabRequest::WriteAll(overwrite) => self.write_all(overwrite, window, cx),
             TabRequest::CloseAll => self.close_unpinned(window, cx),

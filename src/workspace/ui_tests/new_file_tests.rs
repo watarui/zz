@@ -48,8 +48,7 @@ fn ex(cx: &mut VisualTestContext, command: &str) {
 fn a_missing_argument_opens_an_empty_new_file_tab(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
     let (workspace, cx) = open(cx, &host, None);
-    let failures = open_arguments(&workspace, cx, &["/w/new.txt"]);
-    assert_eq!(failures, Vec::<String>::new());
+    open_arguments(&workspace, cx, &["/w/new.txt"]);
     assert_eq!(
         selected_path(&workspace, cx),
         Some(PathBuf::from("/w/new.txt"))
@@ -81,9 +80,8 @@ fn an_edited_new_file_is_not_remembered_as_recent_when_the_session_is_written(
 fn a_missing_name_ending_with_a_slash_is_told(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
     let (workspace, cx) = open(cx, &host, None);
-    let failures = open_arguments(&workspace, cx, &["/w/newdir/"]);
+    open_arguments(&workspace, cx, &["/w/newdir/"]);
     assert_eq!(tab_ids(&workspace, cx), [1]);
-    assert_eq!(failures, Vec::<String>::new(), "端末には返さない");
     let notice = super::last_notice(&workspace, cx).unwrap_or_default();
     assert!(notice.starts_with("Cannot open /w/newdir/: "), "{notice}");
 }

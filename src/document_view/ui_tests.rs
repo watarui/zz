@@ -148,8 +148,7 @@ fn open_in<'a>(
     configure(&mut config);
     // 本物の開き方（`Workspace::read_file`）と同じく、ディスクの印は読む前に取る
     let disk = host.stamp(path);
-    let (path, loaded) = crate::host::Host::load_file(host.as_ref(), std::path::Path::new(path))
-        .expect("the file is in the memory host");
+    let (path, loaded) = host.decoded(path).expect("the file is in the memory host");
     let host: Arc<dyn crate::host::Host> = host.clone();
     show(cx, config, |config, window, cx| {
         DocumentView::file(

@@ -9,7 +9,7 @@
 //! テストのウインドウは自分ではフレームを進めないので、[`next_frame`] で 1 フレームずつ（`settle_frames` で
 //! 仕事がなくなるまで）進めて確かめる
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use gpui_kit::test::TestWindowExt;
@@ -322,8 +322,7 @@ fn populated<'a>(
         view.start_loading(window, cx);
         view
     });
-    let (path, loaded) = crate::host::Host::load_file(host.as_ref(), Path::new(path))
-        .expect("the file is in the memory host");
+    let (path, loaded) = host.decoded(path).expect("the file is in the memory host");
     cx.update(|window, cx| {
         view.update(cx, |view, cx| {
             view.populate_file(path, loaded, KnownDisk::Unknown, None, window, cx);

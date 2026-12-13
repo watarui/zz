@@ -20,6 +20,8 @@ const HOME: &str = "/home/u";
 /// 名前を付けて保存のダイアログを開き、最初に見せたフォルダを返す（ダイアログはやめる）
 fn save_dialog_folder(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> PathBuf {
     cx.update(|window, cx| view.update(cx, |view, cx| view.save_as(window, cx)));
+    // ダイアログは、基準のフォルダが届いてから出る
+    cx.run_until_parked();
     let shown = Rc::new(RefCell::new(None));
     let record = shown.clone();
     cx.simulate_new_path_selection(move |folder| {

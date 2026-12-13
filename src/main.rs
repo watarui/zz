@@ -338,11 +338,8 @@ fn run(requests: Vec<Request>, listening: Listening, arrivals: Receiver<Arrival>
             cx.new(|cx| {
                 let mut workspace =
                     Workspace::new(config, remembered, launch, &problems, host, window, cx);
-                // 比べられなかった差分の引数は端末にも出す（開けなかったファイルは、裏で読み終えてからウインドウで
-                // だけ知らせる）
-                for failure in workspace.open_on_launch(&requests, receiver, window, cx) {
-                    eprintln!("zz: {}", i18n::render(&failure));
-                }
+                // 開けなかったもの（比べられなかった差分の引数も）は、裏で読み終えてからウインドウでだけ知らせる
+                workspace.open_on_launch(&requests, receiver, window, cx);
                 // 初めての起動: 開いたファイルの上に、初期設定の 1 つ目のパレットを出す
                 if offer_setup {
                     workspace.start_setup(SetupOrigin::FirstRun, window, cx);

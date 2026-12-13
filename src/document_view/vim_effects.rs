@@ -661,7 +661,7 @@ impl DocumentView {
                 self.save_as_name(&name, overwrite, window, cx);
             }
             VimEffect::Revert => self.revert(window, cx),
-            VimEffect::ShowDirectory => self.show_directory(),
+            VimEffect::ShowDirectory => self.show_directory(window, cx),
             VimEffect::InsertLines {
                 source,
                 at,

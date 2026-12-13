@@ -55,6 +55,11 @@ impl Probed {
         }
     }
 
+    /// フォルダか（シンボリックリンクはたどる）
+    pub const fn is_folder(&self) -> bool {
+        matches!(self.kind, PathKind::Folder)
+    }
+
     /// ファイルのアクセス権（ない・フォルダ・調べられなければ `None`）
     pub const fn mode(&self) -> Option<FileMode> {
         match self.kind {
@@ -210,11 +215,6 @@ pub fn probe(path: &Path) -> Probed {
         kind,
         resolved: canonical(path),
     }
-}
-
-/// フォルダがあるか
-pub fn is_dir(path: &Path) -> bool {
-    path.is_dir()
 }
 
 /// フォルダを作る（途中のフォルダも。あれば何もしない）

@@ -29,7 +29,7 @@ use zz_core::app::recent_files::RecentFiles;
 use zz_core::app::save_method::{Abandon, WritePhase};
 use zz_core::app::state_file::StateFile;
 use zz_core::app::usage::{UsageDelta, UsageTotals};
-use zz_core::encoding::{DecodedFile, FileMode, TextEncoding};
+use zz_core::encoding::FileMode;
 use zz_core::git::GitInfo;
 use zz_core::syntax::Sensitivity;
 
@@ -68,24 +68,6 @@ pub use zz_command::{Installed, NotInstalled};
 
 /// 画面が外界に頼むこと。裏のスレッド（セッションの書き出し）からも呼ぶので `Send + Sync`
 pub trait Host: Send + Sync {
-    /// ファイルを読み、文字コード・改行コードを判別する。返すパスは絶対パス。ファイルに触る同期の関数で、`:r` と
-    /// 比べるファイルの読み込み（`--diff`・ファイルと比べる）を I/O ワーカーに移したら消す（ほかの読む所は
-    /// [`Self::read_file`]）
-    fn load_file(&self, path: &Path) -> Result<(PathBuf, DecodedFile), LoadError>;
-
-    /// 同じファイルかを比べるための名前: `.` と `..` を解き、シンボリックリンクをたどった絶対パス。
-    /// 解けなければ（ファイルが消えたなど）`None`。開いたパス（保存先）は変えず、比べるためだけに使う。画面の
-    /// スレッドでファイルに触る同期の関数で、引数の `ファイル:行` を I/O ワーカーに移したら消す（開くとき・保存先を
-    /// 確かめるときは [`Self::probe`] で解く）
-    fn canonical_path(&self, path: &Path) -> Option<PathBuf>;
-
-    /// タブと同じファイルの別の版（保存されているもの）を、タブの文字コード `encoding` で読む。その文字コードとして
-    /// 読めなければ、判別して読む（[`zz_core::encoding::decode_like`] と同じ決まり。読み直すのはそのときだけ）。
-    /// ファイルに触る同期の関数で、比べるファイルの読み込み（ファイルと比べる）を I/O ワーカーに移したら消す（ほかの
-    /// 読む所は [`ReadAs::Like`] で [`Self::read_file`]）
-    fn load_file_like(&self, path: &Path, encoding: TextEncoding)
-    -> Result<DecodedFile, LoadError>;
-
     /// 裏で書いている保存 `writes`（[`Self::save_file`] に渡した結果の置き場）が終わるのを、`limit`
     /// まで画面のスレッドで待つ（終了するとき・ウインドウを閉じるとき。閉じるウインドウの保存だけを渡す）。返すのは、
     /// 待ち終えても書き終えていない保存（応答しないディスク）
@@ -170,19 +152,34 @@ pub trait Host: Send + Sync {
         answer_of(answer)
     }
 
-    /// フォルダの中のファイルを `limit` 個まで並べる（I/O ワーカーで）。読めなければ空
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "パレットのファイルの一覧とプレビューを I/O ワーカーに移すまで、製品のコードからは使わない（一時的）"
-        )
-    )]
+    /// フォルダの中のファイル（フォルダは除く。並びは決まっていない）を `limit` 個まで並べる（I/O ワーカーで）。
+    /// 読めなければ空
     fn list_folder(&self, dir: &Path, limit: usize) -> HostFuture<Vec<PathBuf>> {
         let (reply, answer) = smol::channel::bounded(1);
         self.submit(FileJob::List {
             dir: dir.to_path_buf(),
             limit,
+            reply,
+        });
+        answer_of(answer)
+    }
+
+    /// アクセス権を変える（I/O ワーカーで）
+    fn set_file_mode(&self, path: &Path, mode: FileMode) -> HostFuture<std::io::Result<()>> {
+        let (reply, answer) = smol::channel::bounded(1);
+        self.submit(FileJob::SetMode {
+            path: path.to_path_buf(),
+            mode,
+            reply,
+        });
+        answer_of(answer)
+    }
+
+    /// フォルダを作る（途中のフォルダも。あれば何もしない。I/O ワーカーで）
+    fn create_dir(&self, path: &Path) -> HostFuture<std::io::Result<()>> {
+        let (reply, answer) = smol::channel::bounded(1);
+        self.submit(FileJob::CreateDir {
+            path: path.to_path_buf(),
             reply,
         });
         answer_of(answer)
@@ -330,21 +327,6 @@ pub trait Host: Send + Sync {
     /// 名前が保存の一時ファイルの形で、ふつうのファイルのものだけ。返すのは、消せずに残ったもの（次の起動でもう 1 度
     /// 消す。[`file::remove_temporaries`]）
     fn remove_save_temporaries(&self, paths: Vec<PathBuf>) -> HostFuture<Vec<PathBuf>>;
-
-    /// アクセス権を変える
-    fn set_file_mode(&self, path: &Path, mode: FileMode) -> std::io::Result<()>;
-
-    /// ファイルの先頭を `limit` バイトまで読む（ファイルの検索のプレビュー）。読めなければ `None`
-    fn read_head(&self, path: &Path, limit: u64) -> Option<Vec<u8>>;
-
-    /// フォルダの中のファイル（フォルダは除く。並びは決まっていない）を `limit` 個まで。読めなければ空
-    fn list_files(&self, dir: &Path, limit: usize) -> Vec<PathBuf>;
-
-    /// フォルダがあるか（外部コマンドを動かす作業フォルダにできるか）
-    fn is_dir(&self, path: &Path) -> bool;
-
-    /// フォルダを作る（途中のフォルダも。あれば何もしない）
-    fn create_dir(&self, path: &Path) -> std::io::Result<()>;
 
     /// ファイルマネージャで見せる。`Reveal::Open` はフォルダを開き、`Reveal::Select` は親のフォルダで選ぶ
     fn reveal(&self, path: &Path, how: Reveal, cx: &App);
@@ -637,25 +619,6 @@ impl Disk {
 }
 
 impl Host for Disk {
-    fn load_file(&self, path: &Path) -> Result<(PathBuf, DecodedFile), LoadError> {
-        file::load(path)
-    }
-
-    fn canonical_path(&self, path: &Path) -> Option<PathBuf> {
-        file::canonical(path)
-    }
-
-    fn load_file_like(
-        &self,
-        path: &Path,
-        encoding: TextEncoding,
-    ) -> Result<DecodedFile, LoadError> {
-        match file::load_as(path, encoding) {
-            Err(LoadError::NotEncoding(_)) => file::load(path).map(|(_, file)| file),
-            read => read,
-        }
-    }
-
     fn wait_for_writes(&self, writes: &[WriteOutcome], limit: Duration) -> Vec<WriteOutcome> {
         wait_for(writes, limit)
     }
@@ -666,26 +629,6 @@ impl Host for Disk {
 
     fn remove_save_temporaries(&self, paths: Vec<PathBuf>) -> HostFuture<Vec<PathBuf>> {
         Box::pin(smol::unblock(move || file::remove_temporaries(&paths)))
-    }
-
-    fn set_file_mode(&self, path: &Path, mode: FileMode) -> std::io::Result<()> {
-        file::set_mode(path, mode)
-    }
-
-    fn read_head(&self, path: &Path, limit: u64) -> Option<Vec<u8>> {
-        file::read_head(path, limit)
-    }
-
-    fn list_files(&self, dir: &Path, limit: usize) -> Vec<PathBuf> {
-        file::list_files(dir, limit)
-    }
-
-    fn is_dir(&self, path: &Path) -> bool {
-        file::is_dir(path)
-    }
-
-    fn create_dir(&self, path: &Path) -> std::io::Result<()> {
-        file::create_dir(path)
     }
 
     fn reveal(&self, path: &Path, how: Reveal, cx: &App) {

@@ -390,6 +390,8 @@ fn save_as_dialog_from_a_read_only_tab_refuses_its_own_file(cx: &mut TestAppCont
     act(cx, ToggleReadOnly);
     let save_as = |cx: &mut VisualTestContext, to: &str| {
         cx.update(|window, cx| view.update(cx, |view, cx| view.save_as(window, cx)));
+        // ダイアログは、基準のフォルダが届いてから出る
+        cx.run_until_parked();
         let to = PathBuf::from(to);
         cx.simulate_new_path_selection(move |_| Some(to));
         cx.run_until_parked();

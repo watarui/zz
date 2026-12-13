@@ -18,7 +18,9 @@ use zz_core::app::go_to_file::{Candidate, Preview, Source};
 use zz_core::app::tabs::TabId;
 
 use super::list_height::{self, VISIBLE_ROWS};
-use super::{Choice, PaletteContent, PaletteEvent, PaletteView, Placement, PreviewSource};
+use super::{
+    Choice, PaletteContent, PaletteEvent, PaletteView, Placement, PreviewSource, Previewed,
+};
 use crate::actions::{CloseTab, CycleTabStyle, NewTab};
 use crate::palette_entries::{Entry, Run};
 use crate::test_support::{capture_log, input, press, primary};
@@ -331,11 +333,11 @@ fn themes_mark_the_matched_characters(cx: &mut TestAppContext) {
 struct NamePreviews;
 
 impl PreviewSource for NamePreviews {
-    fn preview(&self, candidate: &Candidate, _: &App) -> Option<Preview> {
-        Some(Preview::Text(vec![format!(
+    fn preview(&self, candidate: &Candidate, _: &App) -> Previewed {
+        Previewed::Now(Some(Preview::Text(vec![format!(
             "contents of {}",
             candidate.name
-        )]))
+        )])))
     }
 }
 
@@ -360,6 +362,7 @@ fn files_preview_the_selected_candidate_and_open_it(cx: &mut TestAppContext) {
     let content = PaletteContent::Files {
         candidates,
         previews: Box::new(NamePreviews),
+        directory: None,
     };
     let (view, events, cx) = open(cx, content);
     assert_eq!(preview_text(&view, cx), "contents of memo");
@@ -386,6 +389,7 @@ fn two_files() -> PaletteContent {
     PaletteContent::Files {
         candidates,
         previews: Box::new(NamePreviews),
+        directory: None,
     }
 }
 
@@ -434,6 +438,7 @@ fn files_mark_the_matched_characters(cx: &mut TestAppContext) {
     let content = PaletteContent::Files {
         candidates,
         previews: Box::new(NamePreviews),
+        directory: None,
     };
     let (view, _, cx) = open(cx, content);
     input(cx, "btx");
@@ -472,8 +477,8 @@ fn files_hide_the_preview_when_nothing_matches(cx: &mut TestAppContext) {
 fn files_say_that_a_binary_file_has_no_preview(cx: &mut TestAppContext) {
     struct BinaryPreviews;
     impl PreviewSource for BinaryPreviews {
-        fn preview(&self, _: &Candidate, _: &App) -> Option<Preview> {
-            Some(Preview::Binary)
+        fn preview(&self, _: &Candidate, _: &App) -> Previewed {
+            Previewed::Now(Some(Preview::Binary))
         }
     }
     let content = PaletteContent::Files {
@@ -483,6 +488,7 @@ fn files_say_that_a_binary_file_has_no_preview(cx: &mut TestAppContext) {
             source: Source::Directory,
         }],
         previews: Box::new(BinaryPreviews),
+        directory: None,
     };
     let (view, _, cx) = open(cx, content);
     assert_eq!(
@@ -501,6 +507,7 @@ fn files_choose_an_open_tab(cx: &mut TestAppContext) {
     let content = PaletteContent::Files {
         candidates,
         previews: Box::new(NamePreviews),
+        directory: None,
     };
     let (_, events, cx) = open(cx, content);
     press(cx, "enter");
@@ -977,6 +984,7 @@ fn no_row_is_cut_in_go_to_file(cx: &mut TestAppContext) {
     let content = PaletteContent::Files {
         candidates,
         previews: Box::new(NamePreviews),
+        directory: None,
     };
     let (_, _, cx) = open(cx, content);
     assert_no_row_is_cut_while_moving(cx);

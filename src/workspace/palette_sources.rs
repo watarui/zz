@@ -1,7 +1,9 @@
 //! パレットで選ぶ 3 つの材料集めと、選ばれたことの反映: ファイルの検索（Cmd-P）・すべてを検索・テーマの選択。
 //!
 //! - ファイルの検索: 開いているタブ・最近使ったファイル・同じフォルダのファイルを候補にしてパレットに渡す。
-//!   プレビューのために、候補の中身を読む入口（[`FilePreviews`]）も一緒に渡す。
+//!   同じフォルダのファイルは I/O ワーカーに並べてもらい、届いたらパレットが候補に足す。
+//!   プレビューのために、候補の中身を読む入口（[`FilePreviews`]。ディスクのファイルは I/O ワーカーで読む）も
+//!   一緒に渡す。
 //!   選ばれたファイルが開いていればそのタブに移り、開いていなければ新しいタブで開く（[`super::palette_control`]）。
 //! - すべてを検索: コマンドパレットと同じ項目と、開いているタブ・最近使ったファイルを渡す（同じフォルダのファイルと
 //!   プレビューはない）。選ばれたことの反映はコマンドパレット・ファイルの検索と同じ（[`super::palette_control`]）。
@@ -16,7 +18,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use gpui_kit::{App, Context, Window};
-use zz_core::app::go_to_file::{self, Candidate, OpenTab, Preview, Source};
+use zz_core::app::go_to_file::{self, Candidate, OpenTab, Source};
 use zz_core::app::search_everywhere;
 use zz_core::app::setup::SetupChoice;
 use zz_core::app::tabs::TabId;
@@ -28,7 +30,7 @@ use super::config_watch::{Saved, SavedBy};
 use super::palette_control::PaletteScope;
 use super::tab_slot::TabText;
 use crate::host::Host;
-use crate::palette_view::{PaletteContent, PreviewSource};
+use crate::palette_view::{PaletteContent, PreviewSource, Previewed};
 
 /// プレビューのために読む先頭の大きさ
 const PREVIEW_BYTES: u64 = 64 * 1024;
@@ -49,36 +51,44 @@ struct FilePreviews {
 }
 
 impl PreviewSource for FilePreviews {
-    fn preview(&self, candidate: &Candidate, cx: &App) -> Option<Preview> {
+    fn preview(&self, candidate: &Candidate, cx: &App) -> Previewed {
         if candidate
             .path
             .as_deref()
             .is_some_and(|path| crate::languages::detect_path_resolving(path).is_sensitive())
         {
-            return None;
+            return Previewed::Now(None);
         }
         match (&candidate.source, &candidate.path) {
-            (Source::Tab(id), _) if self.tabs.contains_key(id) => match self.tabs.get(id)? {
-                TabText::View(view) => {
-                    let view = view.read(cx);
-                    (!view.is_sensitive()).then(|| go_to_file::preview_text(&view.text(cx)))
-                }
-                // 画面を作れば 1 行目で機微なタブになる本文もあるので、パスのあるタブは本文でも当て直す
-                TabText::FromSession(text) => (!candidate
-                    .path
-                    .as_deref()
-                    .is_some_and(|path| crate::languages::detect(path, text).is_sensitive()))
-                .then(|| go_to_file::preview_text(text)),
-                TabText::Sensitive => None,
-            },
-            // まだ画面を作っていない保存済みのファイルのタブは、ディスクの先頭（タブは作らない）。1 行目だけで
-            // 機微な定義に当たるファイルもあるので、読んだ先頭でも当て直す（タブで開くときと同じ判定）
-            (_, Some(path)) => {
-                let bytes = self.host.read_head(path, PREVIEW_BYTES)?;
-                (!crate::languages::detect(path, &String::from_utf8_lossy(&bytes)).is_sensitive())
-                    .then(|| go_to_file::preview(&bytes))
+            (Source::Tab(id), _) if let Some(text) = self.tabs.get(id) => {
+                Previewed::Now(match text {
+                    TabText::View(view) => {
+                        let view = view.read(cx);
+                        (!view.is_sensitive()).then(|| go_to_file::preview_text(&view.text(cx)))
+                    }
+                    // 画面を作れば 1 行目で機微なタブになる本文もあるので、パスのあるタブは本文でも当て直す
+                    TabText::FromSession(text) => (!candidate
+                        .path
+                        .as_deref()
+                        .is_some_and(|path| crate::languages::detect(path, text).is_sensitive()))
+                    .then(|| go_to_file::preview_text(text)),
+                    TabText::Sensitive => None,
+                })
             }
-            (_, None) => None,
+            // まだ画面を作っていない保存済みのファイルのタブは、ディスクの先頭（タブは作らない。I/O ワーカーで
+            // 読む）。1 行目だけで機微な定義に当たるファイルもあるので、読んだ先頭でも当て直す（タブで開くときと
+            // 同じ判定）
+            (_, Some(path)) => {
+                let reading = self.host.read_file_head(path, PREVIEW_BYTES);
+                let path = path.clone();
+                Previewed::Later(Box::pin(async move {
+                    let bytes = reading.await?;
+                    (!crate::languages::detect(&path, &String::from_utf8_lossy(&bytes))
+                        .is_sensitive())
+                    .then(|| go_to_file::preview(&bytes))
+                }))
+            }
+            (_, None) => Previewed::Now(None),
         }
     }
 }
@@ -91,6 +101,9 @@ impl Workspace {
                 let _span = crate::instrument::span("go_to_file.candidates");
                 PaletteContent::Files {
                     candidates: this.go_to_file_candidates(cx),
+                    directory: this
+                        .selected_folder(cx)
+                        .map(|dir| this.host.list_folder(&dir, DIRECTORY_LIMIT)),
                     previews: Box::new(FilePreviews {
                         host: this.host.clone(),
                         tabs: this
@@ -135,13 +148,11 @@ impl Workspace {
         );
     }
 
-    /// 候補: 開いているタブ（並び順）・最近使ったファイル・選んでいるファイルと同じフォルダのファイル
+    /// すぐ並べる候補: 開いているタブ（並び順）・最近使ったファイル（選んでいるファイルと同じフォルダのファイルは、
+    /// I/O ワーカーが並べてから、パレットが後ろに足す）
     fn go_to_file_candidates(&self, cx: &App) -> Vec<Candidate> {
-        let directory = self
-            .selected_folder(cx)
-            .map_or_else(Vec::new, |dir| self.host.list_files(&dir, DIRECTORY_LIMIT));
         self.with_open_tabs(cx, |open| {
-            go_to_file::candidates(open, self.recent.paths(), &directory)
+            go_to_file::candidates(open, self.recent.paths(), &[])
         })
     }
 

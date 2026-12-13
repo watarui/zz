@@ -1178,25 +1178,23 @@ fn a_restored_sensitive_tab_without_text_that_cannot_be_read_is_closed(cx: &mut 
     assert!(!cx.has_pending_prompt());
 }
 
-/// 起動の引数で開けなかったファイルは、端末に返さない（ウインドウの知らせには、パスとわけを出す）。比べられなかった
-/// 差分の引数は端末に返し、パスが機微な定義に当たれば、端末に出す文にパスを書かない
+/// 起動の引数で開けなかったファイルは、端末に返さず、ウインドウの知らせにパスとわけを出す（機微な定義に当たる
+/// パスも。比べられなかった差分の引数も）
 #[gpui_kit::test]
-fn a_sensitive_file_that_cannot_be_opened_keeps_its_path_off_the_terminal(cx: &mut TestAppContext) {
+fn a_sensitive_file_that_cannot_be_opened_is_reported_only_in_the_window(cx: &mut TestAppContext) {
     crate::languages::keep_for_tests(definition("Sample Secret", "zzsecret", true));
     let host = Arc::new(MemoryHost::default());
     unreadable(&host, &["/w/ZZSECRETgone.zzsecret", "/w/gone.txt"]);
     let (workspace, cx) = open(cx, &host, None);
-    let hidden = ["Cannot open a sensitive file (the reason is shown in the window)"];
-    let failures = open_arguments(&workspace, cx, &["/w/ZZSECRETgone.zzsecret"]);
-    assert_eq!(failures, Vec::<String>::new());
+    open_arguments(&workspace, cx, &["/w/ZZSECRETgone.zzsecret"]);
     let notice = last_notice(&workspace, cx).unwrap_or_default();
     assert!(notice.contains("/w/ZZSECRETgone.zzsecret"), "{notice}");
-    let failures = open_arguments(&workspace, cx, &["/w/gone.txt"]);
-    assert_eq!(failures, Vec::<String>::new());
+    open_arguments(&workspace, cx, &["/w/gone.txt"]);
     let notice = last_notice(&workspace, cx).unwrap_or_default();
     assert!(notice.contains("/w/gone.txt"), "{notice}");
-    let failures = open_arguments(&workspace, cx, &["--diff", "/w/gone.txt", "/w/b.zzsecret"]);
-    assert_eq!(failures, hidden);
+    open_arguments(&workspace, cx, &["--diff", "/w/gone.txt", "/w/b.zzsecret"]);
+    let notice = last_notice(&workspace, cx).unwrap_or_default();
+    assert!(notice.contains("/w/gone.txt"), "{notice}");
 }
 
 /// 2 成分の `paths`（今のフォルダの名前 `/*.zzrel`）の機微な定義に当たるファイルを、相対パスの引数で渡して開け
@@ -1225,11 +1223,7 @@ fn a_relative_argument_is_judged_as_an_absolute_path(cx: &mut TestAppContext) {
             "./ZZSECRETgone.zzrel",
             "sub/../ZZSECRETgone.zzrel",
         ] {
-            assert_eq!(
-                open_arguments(&workspace, cx, &[path]),
-                Vec::<String>::new(),
-                "{path}"
-            );
+            open_arguments(&workspace, cx, &[path]);
         }
     });
     assert_eq!(
@@ -1248,10 +1242,7 @@ fn a_missing_sensitive_argument_opens_a_sensitive_new_file_without_logging_its_n
     let host = Arc::new(MemoryHost::default());
     let (workspace, cx) = open_with(cx, &host, None, without_vim());
     let lines = capture_log(|| {
-        assert_eq!(
-            open_arguments(&workspace, cx, &["/w/ZZSECRETnew.zzsecret"]),
-            Vec::<String>::new()
-        );
+        open_arguments(&workspace, cx, &["/w/ZZSECRETnew.zzsecret"]);
     });
     assert!(logs_switched(&workspace, cx));
     assert_not_logged_above_trace(&lines, "ZZSECRET");
@@ -1281,11 +1272,7 @@ fn a_missing_argument_with_a_place_is_judged_without_the_place(cx: &mut TestAppC
             "/w/ZZSECRETgone.zzsecret:3:4",
             "ZZSECRETgone.zzsecret:7",
         ] {
-            assert_eq!(
-                open_arguments(&workspace, cx, &[path]),
-                Vec::<String>::new(),
-                "{path}"
-            );
+            open_arguments(&workspace, cx, &[path]);
         }
     });
     assert_eq!(

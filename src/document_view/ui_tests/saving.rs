@@ -1134,6 +1134,8 @@ fn save_as_while_composing_writes_once_committed(cx: &mut TestAppContext) {
     keys(cx, "A<enter>");
     mark(&view, cx, "ね");
     cx.update(|window, cx| view.update(cx, |view, cx| view.save_as(window, cx)));
+    // ダイアログは、基準のフォルダが届いてから出る
+    cx.run_until_parked();
     cx.simulate_new_path_selection(|_| Some(std::path::PathBuf::from("/w/b.txt")));
     cx.run_until_parked();
     written_once_committed(&host, &view, cx, "/w/b.txt", None);
