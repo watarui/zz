@@ -44,6 +44,8 @@ window-backdrop.root.title-bar.window-controls-start @12,16.5 0x0 hidden
 window-backdrop.root.title-bar.window-controls @1280,16.5 0x0 hidden
 window-backdrop.root.input-#1 @0,39 1280x293 focused=false
 window-backdrop.root.input-#1.input-state @10,39 1270x293 role=MultilineTextInput value="ZZSECRET first linex\nsecond line\n" focused=false
+window-backdrop.root.input-#1.input-state.editor-scrollbar.ruler @1264,39 16x293
+window-backdrop.root.input-#1.input-state.editor-scrollbar.ruler.ruler-change-0 @1264,47 5.5x22
 window-backdrop.root.status-bar.mode @0,333 71x27
 window-backdrop.root.status-bar.status-right @959,333 321x27
 window-backdrop.root.status-bar.status-right.key-guide-hint @1215,333 65x27
@@ -98,6 +100,8 @@ window-backdrop.root.title-bar.window-controls-start @12,16.5 0x0 hidden
 window-backdrop.root.title-bar.window-controls @1280,16.5 0x0 hidden
 window-backdrop.root.input-#1 @0,39 1280x293 focused=false
 window-backdrop.root.input-#1.input-state @10,39 1270x293 role=MultilineTextInput value="ZZSECRET first linex\nsecond line\n" focused=false
+window-backdrop.root.input-#1.input-state.editor-scrollbar.ruler @1264,39 16x293
+window-backdrop.root.input-#1.input-state.editor-scrollbar.ruler.ruler-change-0 @1264,47 5.5x22
 window-backdrop.root.status-bar.mode @0,333 71x27
 window-backdrop.root.status-bar.status-right @959,333 321x27
 window-backdrop.root.status-bar.status-right.key-guide-hint @1215,333 65x27
@@ -152,6 +156,8 @@ window-backdrop.root.title-bar.window-controls-start @12,16.5 0x0 hidden
 window-backdrop.root.title-bar.window-controls @1280,16.5 0x0 hidden
 window-backdrop.root.input-#1 @0,39 1280x269 focused=false
 window-backdrop.root.input-#1.input-state @10,39 1270x269 role=MultilineTextInput value="01ZZSECRET record AZ\n01ZZSECRET short\n01ZZSECRET record CD\n" focused=false
+window-backdrop.root.input-#1.input-state.editor-scrollbar.ruler @1264,39 16x269
+window-backdrop.root.input-#1.input-state.editor-scrollbar.ruler.ruler-change-0 @1264,47 5.5x22
 window-backdrop.root.records-bar @0,308 1280x24
 window-backdrop.root.records-bar.field-readout @12,310.5 149x19.5
 window-backdrop.root.records-bar.line-length @1154,310.5 114x19.5
@@ -181,6 +187,8 @@ window-backdrop.root.title-bar.window-controls-start @12,16.5 0x0 hidden
 window-backdrop.root.title-bar.window-controls @1280,16.5 0x0 hidden
 window-backdrop.root.input-#1 @0,39 1280x293 focused=false
 window-backdrop.root.input-#1.input-state @10,39 1270x293 role=MultilineTextInput value="ZZSECRET notes changed by another app\nZZSECRET unsaved\n" focused=false
+window-backdrop.root.input-#1.input-state.editor-scrollbar.ruler @1264,39 16x293
+window-backdrop.root.input-#1.input-state.editor-scrollbar.ruler.ruler-change-0 @1264,69 5.5x22
 window-backdrop.root.status-bar.mode @0,333 71x27
 window-backdrop.root.status-bar.status-right @959,333 321x27
 window-backdrop.root.status-bar.status-right.key-guide-hint @1215,333 65x27

@@ -15,6 +15,8 @@ window-backdrop.root.title-bar.window-controls-start @12,16.5 0x0 hidden
 window-backdrop.root.title-bar.window-controls @900,16.5 0x0 hidden
 window-backdrop.root.input-#1 @0,39 900x413 focused=false
 window-backdrop.root.input-#1.input-state @10,39 890x413 role=MultilineTextInput value=<261 chars #7f55806887f6eefb> focused=false
+window-backdrop.root.input-#1.input-state.editor-scrollbar.ruler @884,39 16x413
+window-backdrop.root.input-#1.input-state.editor-scrollbar.ruler.ruler-change-0 @884,47 5.5x22
 window-backdrop.root.input-#1.input-state.fold-0.fold-icon-0 @46,51 14x14 role=Button focused=false
 prompt.dialog @230,153.5 440x172.5
 prompt.dialog.button-0 @504,271 65x36
@@ -42,6 +44,8 @@ window-backdrop.root.title-bar.window-controls-start @12,16.5 0x0 hidden
 window-backdrop.root.title-bar.window-controls @900,16.5 0x0 hidden
 window-backdrop.root.input-#1 @0,39 900x413 focused=false
 window-backdrop.root.input-#1.input-state @10,39 890x413 role=MultilineTextInput value=<261 chars #7f55806887f6eefb> focused=false
+window-backdrop.root.input-#1.input-state.editor-scrollbar.ruler @884,39 16x413
+window-backdrop.root.input-#1.input-state.editor-scrollbar.ruler.ruler-change-0 @884,47 5.5x22
 window-backdrop.root.input-#1.input-state.fold-0.fold-icon-0 @46,51 14x14 role=Button focused=false
 window-backdrop.root.status-bar.mode @0,453 71x27
 window-backdrop.root.status-bar.status-right @600,453 300x27
@@ -68,6 +72,8 @@ window-backdrop.root.title-bar.window-controls-start @12,16.5 0x0 hidden
 window-backdrop.root.title-bar.window-controls @900,16.5 0x0 hidden
 window-backdrop.root.input-#1 @0,39 900x413 focused=false
 window-backdrop.root.input-#1.input-state @10,39 890x413 role=MultilineTextInput value=<261 chars #7f55806887f6eefb> focused=false
+window-backdrop.root.input-#1.input-state.editor-scrollbar.ruler @884,39 16x413
+window-backdrop.root.input-#1.input-state.editor-scrollbar.ruler.ruler-change-0 @884,47 5.5x22
 window-backdrop.root.input-#1.input-state.fold-0.fold-icon-0 @46,51 14x14 role=Button focused=false
 prompt.dialog @230,153.5 440x172.5
 prompt.dialog.button-0 @504,271 65x36

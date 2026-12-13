@@ -11,8 +11,13 @@ window-backdrop.root.title-bar.window-controls-start @12,16.5 0x0 hidden
 window-backdrop.root.title-bar.window-controls @1000,16.5 0x0 hidden
 window-backdrop.root.input-#1 @0,39 1000x413 focused=false
 window-backdrop.root.input-#1.input-state @10,39 990x413 role=MultilineTextInput value=<216 chars #dcc8e36f61af56f3> focused=false
+window-backdrop.root.input-#1.input-state.editor-scrollbar.ruler @984,39 16x413
 window-backdrop.root.input-#1.input-state.fold-0.fold-icon-0 @46,73 14x14 hidden role=Button focused=false
+window-backdrop.root.input-#1.input-state.editor-scrollbar.ruler.ruler-change-0 @984,80 5.5x17.5
+window-backdrop.root.input-#1.input-state.editor-scrollbar.ruler.ruler-change-1 @984,132.5 5.5x17.5
 window-backdrop.root.input-#1.input-state.fold-1.fold-icon-1 @46,183 14x14 hidden role=Button focused=false
+window-backdrop.root.input-#1.input-state.editor-scrollbar.ruler.ruler-change-2 @984,233.5 5.5x6
+window-backdrop.root.input-#1.input-state.editor-scrollbar.ruler.ruler-change-3 @984,268.5 5.5x6
 window-backdrop.root.input-#1.input-state.fold-2.fold-icon-2 @46,271 14x14 hidden role=Button focused=false
 window-backdrop.root.status-bar.mode @0,453 71x27
 window-backdrop.root.status-bar.status-right @732,453 268x27
@@ -35,8 +40,13 @@ window-backdrop.root.title-bar.window-controls-start @12,16.5 0x0 hidden
 window-backdrop.root.title-bar.window-controls @1000,16.5 0x0 hidden
 window-backdrop.root.input-#1 @0,39 1000x413 focused=false
 window-backdrop.root.input-#1.input-state @10,39 990x413 role=MultilineTextInput value=<216 chars #dcc8e36f61af56f3> focused=false
+window-backdrop.root.input-#1.input-state.editor-scrollbar.ruler @984,39 16x413
 window-backdrop.root.input-#1.input-state.fold-0.fold-icon-0 @46,73 14x14 hidden role=Button focused=false
+window-backdrop.root.input-#1.input-state.editor-scrollbar.ruler.ruler-change-0 @984,80 5.5x17.5
+window-backdrop.root.input-#1.input-state.editor-scrollbar.ruler.ruler-change-1 @984,132.5 5.5x17.5
 window-backdrop.root.input-#1.input-state.fold-1.fold-icon-1 @46,183 14x14 hidden role=Button focused=false
+window-backdrop.root.input-#1.input-state.editor-scrollbar.ruler.ruler-change-2 @984,233.5 5.5x6
+window-backdrop.root.input-#1.input-state.editor-scrollbar.ruler.ruler-change-3 @984,268.5 5.5x6
 window-backdrop.root.input-#1.input-state.fold-2.fold-icon-2 @46,271 14x14 hidden role=Button focused=false
 window-backdrop.root.status-bar.mode @0,453 71x27
 window-backdrop.root.status-bar.status-right @732,453 268x27

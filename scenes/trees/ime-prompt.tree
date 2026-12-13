@@ -13,6 +13,8 @@ window-backdrop.root.title-bar.window-controls-start @12,16.5 0x0 hidden
 window-backdrop.root.title-bar.window-controls @900,16.5 0x0 hidden
 window-backdrop.root.input-#1 @0,39 900x413 focused=true
 window-backdrop.root.input-#1.input-state @10,39 890x413 role=MultilineTextInput value=<265 chars #e36e8392d380d8aa> focused=true
+window-backdrop.root.input-#1.input-state.editor-scrollbar.ruler @884,39 16x413
+window-backdrop.root.input-#1.input-state.editor-scrollbar.ruler.ruler-change-0 @884,47 5.5x22
 window-backdrop.root.input-#1.input-state.fold-0.fold-icon-0 @46,51 14x14 role=Button focused=false
 window-backdrop.root.status-bar.mode @0,453 63x27
 window-backdrop.root.status-bar.status-right @600,453 300x27
@@ -39,6 +41,8 @@ window-backdrop.root.title-bar.window-controls-start @12,16.5 0x0 hidden
 window-backdrop.root.title-bar.window-controls @900,16.5 0x0 hidden
 window-backdrop.root.input-#1 @0,39 900x413 focused=false
 window-backdrop.root.input-#1.input-state @10,39 890x413 role=MultilineTextInput value=<263 chars #918ca4225f90f84f> focused=false
+window-backdrop.root.input-#1.input-state.editor-scrollbar.ruler @884,39 16x413
+window-backdrop.root.input-#1.input-state.editor-scrollbar.ruler.ruler-change-0 @884,47 5.5x22
 window-backdrop.root.input-#1.input-state.fold-0.fold-icon-0 @46,51 14x14 role=Button focused=false
 prompt.dialog @343,166.5 214x146.5
 prompt.dialog.button-0 @391,258 65x36
@@ -66,6 +70,8 @@ window-backdrop.root.title-bar.window-controls-start @12,16.5 0x0 hidden
 window-backdrop.root.title-bar.window-controls @900,16.5 0x0 hidden
 window-backdrop.root.input-#1 @0,39 900x413 focused=true
 window-backdrop.root.input-#1.input-state @10,39 890x413 role=MultilineTextInput value=<268 chars #bd5602debacb2e92> focused=true
+window-backdrop.root.input-#1.input-state.editor-scrollbar.ruler @884,39 16x413
+window-backdrop.root.input-#1.input-state.editor-scrollbar.ruler.ruler-change-0 @884,47 5.5x22
 window-backdrop.root.input-#1.input-state.fold-0.fold-icon-0 @46,51 14x14 role=Button focused=false
 window-backdrop.root.status-bar.mode @0,453 63x27
 window-backdrop.root.status-bar.status-right @600,453 300x27
@@ -90,6 +96,8 @@ window-backdrop.root.title-bar.window-controls-start @12,16.5 0x0 hidden
 window-backdrop.root.title-bar.window-controls @900,16.5 0x0 hidden
 window-backdrop.root.input-#1 @0,39 900x413 focused=true
 window-backdrop.root.input-#1.input-state @10,39 890x413 role=MultilineTextInput value=<267 chars #d7e4011e57154a31> focused=true
+window-backdrop.root.input-#1.input-state.editor-scrollbar.ruler @884,39 16x413
+window-backdrop.root.input-#1.input-state.editor-scrollbar.ruler.ruler-change-0 @884,47 5.5x22
 window-backdrop.root.input-#1.input-state.fold-0.fold-icon-0 @46,51 14x14 role=Button focused=false
 window-backdrop.root.status-bar.mode @0,453 63x27
 window-backdrop.root.status-bar.status-right @600,453 300x27

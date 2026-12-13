@@ -24,6 +24,9 @@ window-backdrop.root.find-bar.replace @336,67 50x20 role=Button label="Replace" 
 window-backdrop.root.find-bar.replace-all @390,67 66x20 role=Button label="Replace All" focused=false
 window-backdrop.root.input-#3 @0,100 1280x672 focused=false
 window-backdrop.root.input-#3.input-state @10,100 1270x672 role=MultilineTextInput value=<10614 chars #89a88a2f2a59f1f1> focused=false
+window-backdrop.root.input-#3.input-state.editor-scrollbar.ruler @1264,100 16x672
+window-backdrop.root.input-#3.input-state.editor-scrollbar.ruler.ruler-match-0 @1269.5,158.5 5.5x6
+window-backdrop.root.input-#3.input-state.editor-scrollbar.ruler.ruler-match-1 @1269.5,531 5.5x6
 window-backdrop.root.status-bar.mode @0,773 71x27
 window-backdrop.root.status-bar.status-right @900,773 380x27
 window-backdrop.root.status-bar.status-right.key-guide-hint @1215,773 65x27
@@ -59,6 +62,9 @@ window-backdrop.root.find-bar.replace @336,67 50x20 role=Button label="Replace" 
 window-backdrop.root.find-bar.replace-all @390,67 66x20 role=Button label="Replace All" focused=false
 window-backdrop.root.input-#3 @0,100 1280x672 focused=false
 window-backdrop.root.input-#3.input-state @10,100 1270x672 role=MultilineTextInput value=<10614 chars #89a88a2f2a59f1f1> focused=false
+window-backdrop.root.input-#3.input-state.editor-scrollbar.ruler @1264,100 16x672
+window-backdrop.root.input-#3.input-state.editor-scrollbar.ruler.ruler-match-0 @1269.5,158.5 5.5x6
+window-backdrop.root.input-#3.input-state.editor-scrollbar.ruler.ruler-match-1 @1269.5,531 5.5x6
 window-backdrop.root.status-bar.mode @0,773 71x27
 window-backdrop.root.status-bar.status-right @907,773 373x27
 window-backdrop.root.status-bar.status-right.key-guide-hint @1215,773 65x27
@@ -94,6 +100,9 @@ window-backdrop.root.find-bar.replace @336,67 50x20 role=Button label="Replace" 
 window-backdrop.root.find-bar.replace-all @390,67 66x20 role=Button label="Replace All" focused=false
 window-backdrop.root.input-#3 @0,100 1280x672 focused=false
 window-backdrop.root.input-#3.input-state @10,100 1270x672 role=MultilineTextInput value=<10614 chars #89a88a2f2a59f1f1> focused=false
+window-backdrop.root.input-#3.input-state.editor-scrollbar.ruler @1264,100 16x672
+window-backdrop.root.input-#3.input-state.editor-scrollbar.ruler.ruler-match-0 @1269.5,158.5 5.5x6
+window-backdrop.root.input-#3.input-state.editor-scrollbar.ruler.ruler-match-1 @1269.5,531 5.5x6
 window-backdrop.root.status-bar.mode @0,773 71x27
 window-backdrop.root.status-bar.status-right @900,773 380x27
 window-backdrop.root.status-bar.status-right.key-guide-hint @1215,773 65x27

@@ -24,6 +24,8 @@ window-backdrop.root.find-bar.replace @336,67 50x20 role=Button label="Replace" 
 window-backdrop.root.find-bar.replace-all @390,67 66x20 role=Button label="Replace All" focused=false
 window-backdrop.root.input-#3 @0,100 1280x672 focused=false
 window-backdrop.root.input-#3.input-state @10,100 1270x672 role=MultilineTextInput value=<1528 chars #6e7eab7ec9c550cb> focused=false
+window-backdrop.root.input-#3.input-state.editor-scrollbar.ruler @1264,100 16x672
+window-backdrop.root.input-#3.input-state.editor-scrollbar.ruler.ruler-match-0 @1269.5,105.5 5.5x427
 window-backdrop.root.status-bar.mode @0,773 71x27
 window-backdrop.root.status-bar.status-right @907,773 373x27
 window-backdrop.root.status-bar.status-right.key-guide-hint @1215,773 65x27
@@ -81,6 +83,8 @@ window-backdrop.root.find-bar.replace @336,67 50x20 role=Button label="Replace" 
 window-backdrop.root.find-bar.replace-all @390,67 66x20 role=Button label="Replace All" disabled=true
 window-backdrop.root.input-#3 @0,100 1280x672 focused=false
 window-backdrop.root.input-#3.input-state @10,100 1270x672 role=MultilineTextInput value=<1528 chars #241fe6310f3a5fc4> focused=false
+window-backdrop.root.input-#3.input-state.editor-scrollbar.ruler @1264,100 16x672
+window-backdrop.root.input-#3.input-state.editor-scrollbar.ruler.ruler-change-0 @1264,105.5 5.5x427
 window-backdrop.root.status-bar.mode @0,773 71x27
 window-backdrop.root.status-bar.status-right @985,773 295x27
 window-backdrop.root.status-bar.status-right.key-guide-hint @1215,773 65x27
@@ -102,6 +106,8 @@ window-backdrop.root.title-bar.window-controls-start @12,16.5 0x0 hidden
 window-backdrop.root.title-bar.window-controls @1280,16.5 0x0 hidden
 window-backdrop.root.input-#1 @0,39 1280x733 focused=false
 window-backdrop.root.input-#1.input-state @10,39 1270x733 role=MultilineTextInput value=<1528 chars #241fe6310f3a5fc4> focused=false
+window-backdrop.root.input-#1.input-state.editor-scrollbar.ruler @1264,39 16x733
+window-backdrop.root.input-#1.input-state.editor-scrollbar.ruler.ruler-change-0 @1264,44.5 5.5x452
 window-backdrop.root.status-bar.mode @0,773 71x27
 window-backdrop.root.status-bar.status-right @985,773 295x27
 window-backdrop.root.status-bar.status-right.key-guide-hint @1215,773 65x27

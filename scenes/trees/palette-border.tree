@@ -29,6 +29,8 @@ window-backdrop.root.find-bar.replace-all @390,67 66x20 role=Button label="Repla
 window-backdrop.root.palette-backdrop.palette.command.command-list-container.command-scroll-bounce.command-list.index-path(0,0,0) @285,82 710x34.5 role=ListBoxOption label="workspace: new tab" selected=true
 window-backdrop.root.input-#4 @0,100 1280x672 focused=false
 window-backdrop.root.input-#4.input-state @10,100 1270x672 role=MultilineTextInput value=<2111 chars #256624cc333b3b8f> focused=false
+window-backdrop.root.input-#4.input-state.editor-scrollbar.ruler @1264,100 16x672
+window-backdrop.root.input-#4.input-state.editor-scrollbar.ruler.ruler-match-0 @1269.5,104.5 5.5x474.5
 window-backdrop.root.palette-backdrop.palette.command.command-list-container.command-scroll-bounce.command-list.index-path(0,1,0) @285,116.5 710x34.5 role=ListBoxOption label="workspace: open file" selected=false
 window-backdrop.root.palette-backdrop.palette.command.command-list-container.command-scroll-bounce.command-list.index-path(0,2,0) @285,151 710x34.5 role=ListBoxOption label="palette: go to file" selected=false
 window-backdrop.root.palette-backdrop.palette.command.command-list-container.command-scroll-bounce.command-list.index-path(0,3,0) @285,185.5 710x34.5 role=ListBoxOption label="palette: search everywhere" selected=false
@@ -78,6 +80,8 @@ window-backdrop.root.find-bar.replace-all @390,67 66x20 role=Button label="Repla
 window-backdrop.root.palette-backdrop.palette.command.command-list-container.command-scroll-bounce.command-list.index-path(0,0,0) @285,82 710x34.5 role=ListBoxOption label="sample.txt" selected=true
 window-backdrop.root.input-#4 @0,100 1280x672 focused=false
 window-backdrop.root.input-#4.input-state @10,100 1270x672 role=MultilineTextInput value=<2111 chars #256624cc333b3b8f> focused=false
+window-backdrop.root.input-#4.input-state.editor-scrollbar.ruler @1264,100 16x672
+window-backdrop.root.input-#4.input-state.editor-scrollbar.ruler.ruler-match-0 @1269.5,104.5 5.5x474.5
 window-backdrop.root.palette-backdrop.palette.go-to-file-preview @281,120.5 718x368
 window-backdrop.root.palette-backdrop.palette.go-to-file-preview.input-#5 @281,121.5 718x367 focused=false
 window-backdrop.root.palette-backdrop.palette.go-to-file-preview.input-#5.input-state @281,121.5 718x367 role=MultilineTextInput value=<2110 chars #42452e291389d8bf> focused=false

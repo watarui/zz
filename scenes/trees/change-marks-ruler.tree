@@ -11,6 +11,9 @@ window-backdrop.root.title-bar.window-controls-start @12,16.5 0x0 hidden
 window-backdrop.root.title-bar.window-controls @480,16.5 0x0 hidden
 window-backdrop.root.input-#1 @0,39 480x413 focused=false
 window-backdrop.root.input-#1.input-state @10,39 470x413 role=MultilineTextInput value=<10641 chars #d54b22176dc6991e> focused=false
+window-backdrop.root.input-#1.input-state.editor-scrollbar.ruler @464,39 16x413
+window-backdrop.root.input-#1.input-state.editor-scrollbar.ruler.ruler-change-0 @464,76 5.5x6
+window-backdrop.root.input-#1.input-state.editor-scrollbar.ruler.ruler-change-1 @464,370 5.5x6
 window-backdrop.root.status-bar.mode @0,453 71x27
 window-backdrop.root.status-bar.status-right @185,453 295x27
 window-backdrop.root.status-bar.status-right.key-guide-hint @415,453 65x27
@@ -32,6 +35,9 @@ window-backdrop.root.title-bar.window-controls-start @12,16.5 0x0 hidden
 window-backdrop.root.title-bar.window-controls @480,16.5 0x0 hidden
 window-backdrop.root.input-#1 @0,39 480x413 focused=false
 window-backdrop.root.input-#1.input-state @10,39 470x413 role=MultilineTextInput value=<10641 chars #d54b22176dc6991e> focused=false
+window-backdrop.root.input-#1.input-state.editor-scrollbar.ruler @464,39 16x413
+window-backdrop.root.input-#1.input-state.editor-scrollbar.ruler.ruler-change-0 @464,76 5.5x6
+window-backdrop.root.input-#1.input-state.editor-scrollbar.ruler.ruler-change-1 @464,370 5.5x6
 window-backdrop.root.status-bar.mode @0,453 71x27
 window-backdrop.root.status-bar.status-right @246,453 234x27
 window-backdrop.root.status-bar.status-right.status-fixed @246,456.5 222x20
@@ -52,6 +58,9 @@ window-backdrop.root.title-bar.window-controls-start @12,16.5 0x0 hidden
 window-backdrop.root.title-bar.window-controls @480,16.5 0x0 hidden
 window-backdrop.root.input-#1 @0,39 480x413 focused=false
 window-backdrop.root.input-#1.input-state @10,39 470x413 role=MultilineTextInput value=<10641 chars #d54b22176dc6991e> focused=false
+window-backdrop.root.input-#1.input-state.editor-scrollbar.ruler @464,39 16x413
+window-backdrop.root.input-#1.input-state.editor-scrollbar.ruler.ruler-change-0 @464,75 5.5x6
+window-backdrop.root.input-#1.input-state.editor-scrollbar.ruler.ruler-change-1 @464,369.5 5.5x6
 window-backdrop.root.status-bar.mode @0,453 71x27
 window-backdrop.root.status-bar.status-right @185,453 295x27
 window-backdrop.root.status-bar.status-right.key-guide-hint @415,453 65x27

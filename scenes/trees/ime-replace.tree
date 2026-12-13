@@ -24,6 +24,8 @@ window-backdrop.root.find-bar.replace @336,67 50x20 role=Button label="Replace" 
 window-backdrop.root.find-bar.replace-all @390,67 66x20 role=Button label="Replace All" focused=false
 window-backdrop.root.input-#3 @0,100 900x352 focused=false
 window-backdrop.root.input-#3.input-state @10,100 890x352 role=MultilineTextInput value=<260 chars #f729f4efe6e73e19> focused=false
+window-backdrop.root.input-#3.input-state.editor-scrollbar.ruler @884,100 16x352
+window-backdrop.root.input-#3.input-state.editor-scrollbar.ruler.ruler-match-0 @889.5,108 5.5x110
 window-backdrop.root.status-bar.mode @0,453 71x27
 window-backdrop.root.status-bar.status-right @533,453 367x27
 window-backdrop.root.status-bar.status-right.key-guide-hint @835,453 65x27
@@ -59,6 +61,8 @@ window-backdrop.root.find-bar.replace @336,67 50x20 role=Button label="Replace" 
 window-backdrop.root.find-bar.replace-all @390,67 66x20 role=Button label="Replace All" focused=false
 window-backdrop.root.input-#3 @0,100 900x352 focused=false
 window-backdrop.root.input-#3.input-state @10,100 890x352 role=MultilineTextInput value=<260 chars #f729f4efe6e73e19> focused=false
+window-backdrop.root.input-#3.input-state.editor-scrollbar.ruler @884,100 16x352
+window-backdrop.root.input-#3.input-state.editor-scrollbar.ruler.ruler-match-0 @889.5,108 5.5x110
 window-backdrop.root.status-bar.mode @0,453 71x27
 window-backdrop.root.status-bar.status-right @533,453 367x27
 window-backdrop.root.status-bar.status-right.key-guide-hint @835,453 65x27
@@ -94,6 +98,9 @@ window-backdrop.root.find-bar.replace @336,67 50x20 role=Button label="Replace" 
 window-backdrop.root.find-bar.replace-all @390,67 66x20 role=Button label="Replace All" focused=false
 window-backdrop.root.input-#3 @0,100 900x352 focused=false
 window-backdrop.root.input-#3.input-state @10,100 890x352 role=MultilineTextInput value=<259 chars #7187f87185e8fa24> focused=false
+window-backdrop.root.input-#3.input-state.editor-scrollbar.ruler @884,100 16x352
+window-backdrop.root.input-#3.input-state.editor-scrollbar.ruler.ruler-change-0 @884,108 5.5x22
+window-backdrop.root.input-#3.input-state.editor-scrollbar.ruler.ruler-match-0 @889.5,130 5.5x88
 window-backdrop.root.status-bar.mode @0,453 71x27
 window-backdrop.root.status-bar.status-right @533,453 367x27
 window-backdrop.root.status-bar.status-right.key-guide-hint @835,453 65x27
