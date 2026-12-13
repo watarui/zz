@@ -345,8 +345,11 @@ fn same_tail_in<T: TextSource + ?Sized>(
 }
 
 /// テキストの状態の番号（[`EditHistory::revision`]）。番号が同じならテキストも同じ（違う番号で同じテキストのことはある）。
-/// 既定は、空の履歴の最初のテキストの版
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+/// 既定は、空の履歴の最初のテキストの版。
+///
+/// 番号は振った順に大きくなる（比べると、どちらの版を先に振ったかが分かる）。元に戻す・やり直すでは前に振った番号に
+/// 戻るので、今の版より大きい番号は、やり直すとたどり着く版か、元に戻してから新しく編集して、もうたどり着けない版
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct Revision(u64);
 
 /// 変える前のカーソル: 段の最初の編集を記録したときのカーソル（その編集を当てる前のテキストでの行と、行頭からの

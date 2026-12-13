@@ -4109,6 +4109,37 @@ fn a_text_emptied_and_filled_again_gets_back_its_final_newline() {
     assert!(!document.adds_final_newline("x", false, &keep));
 }
 
+/// 空にした編集を元に戻している間は改行を戻さず、やり直して空にした版以後に戻ったら、また戻す（空にして入れ直した
+/// 1 段は、やり直すと空を通らずに入れ直したテキストに戻る）。元に戻してから新しく編集したら、空にした段はもう
+/// やり直せないので忘れる
+#[test]
+fn undoing_the_emptying_stops_getting_back_the_final_newline_until_it_is_redone() {
+    let keep = config();
+    let mut document = opened();
+    let change = |document: &mut Document, changed: &str, edits: usize| {
+        document.note_text(&StringText::new(changed.to_string()));
+        document.handle(edited(edits), &keep);
+    };
+    document.note_text(&StringText::new("ab\n".to_string()));
+    change(&mut document, "b\n", 1);
+    change(&mut document, "", 2);
+    change(&mut document, "x", 3);
+    assert!(document.adds_final_newline("x", false, &keep));
+    // 2 段を元に戻して、空にする前の版へ
+    change(&mut document, "b\n", 1);
+    assert!(!document.adds_final_newline("b\n", true, &keep));
+    // やり直すと、空を通らずに入れ直したテキストへ戻ることもある
+    change(&mut document, "x", 3);
+    assert!(document.adds_final_newline("x", false, &keep));
+    // 元に戻してから新しく編集した（末尾の改行を消した）
+    change(&mut document, "b\n", 1);
+    change(&mut document, "b", 4);
+    assert!(!document.adds_final_newline("b", false, &keep));
+    change(&mut document, "b\n", 1);
+    change(&mut document, "b", 4);
+    assert!(!document.adds_final_newline("b", false, &keep));
+}
+
 /// 空にしたテキストに改行を戻すのは、Vim を使うときだけ（Neovim に合わせたもの。Vim を使わないときは、全部選んで
 /// 貼ったときと同じくテキストのまま書く）。元に戻して読んだ・保存した版に戻ったら、空にしたことを忘れる
 #[test]

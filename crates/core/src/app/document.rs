@@ -1617,6 +1617,8 @@ impl Document {
             DocumentEvent::TextChanged(revision) => {
                 self.generation += 1;
                 self.revision = revision;
+                // 空にした版を元に戻している間は、改行を戻さない（[`EmptiedNewline::revise`]）
+                self.emptied_newline.revise(revision);
                 // 元に戻して読んだ・保存した版に戻ったら、空にしたことを忘れる（ファイルと同じ中身）
                 if self.saved == Some(revision) {
                     self.emptied_newline.forget();

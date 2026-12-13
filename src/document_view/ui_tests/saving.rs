@@ -364,6 +364,26 @@ fn an_emptied_file_filled_again_gets_back_its_final_newline(cx: &mut TestAppCont
     }
 }
 
+/// 空にした編集を元に戻したら、終わりの改行を戻さない（元に戻してから末尾の改行を消したら、改行なしで書く）。
+/// やり直して空にしたあとの版に戻ったら、また戻す
+#[gpui_kit::test]
+fn undoing_the_emptying_stops_getting_back_the_final_newline(cx: &mut TestAppContext) {
+    for (typed, written) in [
+        ("xddiy<esc>uuA<right><bs><esc>", "b"),
+        ("xddiy<esc>uu<c-r><c-r>", "y\n"),
+        ("xggcGy<esc>u<c-r>", "y\n"),
+    ] {
+        let (host, view, cx) = open_with_host(cx, "/w/a.txt", "ab\n", |_| {});
+        keys(cx, typed);
+        save(&view, cx);
+        assert_eq!(
+            host.bytes("/w/a.txt"),
+            Some(written.as_bytes().to_vec()),
+            "{typed}"
+        );
+    }
+}
+
 /// Vim を使わないときは、全部選んで消してから打ち直しても、改行を戻さずにテキストのまま書く（全部選んだまま打った
 /// ときと同じ）
 #[gpui_kit::test]
