@@ -20,8 +20,9 @@ use gpui_kit::base::input::{OverviewRulerDecoration, OverviewRulerLane};
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{
-    AppContext as _, Bounds, ElementId, Entity, Hsla, Modifiers, MouseButton, Pixels, Point,
-    ScaledPixels, TestAppContext, VisualTestContext, hsla, point, px, size,
+    AppContext as _, Bounds, ElementId, Entity, Hsla, Modifiers, MouseButton, MouseDownEvent,
+    MouseUpEvent, Pixels, Point, ScaledPixels, TestAppContext, VisualTestContext, hsla, point, px,
+    size,
 };
 use zz_core::app::diff::DiffInput;
 use zz_core::app::document::LARGE_TEXT_BYTES;
@@ -725,6 +726,37 @@ fn a_press_on_a_mark_does_not_reach_the_scrollbar(cx: &mut TestAppContext) {
     );
     assert_eq!(scroll_y(&view, cx), pressed);
     assert_eq!(cursor_row(&view, cx), 201);
+}
+
+/// マークの上の 2 回目のクリック（ダブルクリックの 2 回目）も、1 回目と同じく受ける（上流のスクロールバーへ渡ると、
+/// 押した所へつまみが飛び、移った行が見えなくなる）
+#[gpui_kit::test]
+fn a_second_click_on_a_mark_moves_like_the_first(cx: &mut TestAppContext) {
+    cx.update(|cx| cx.set_reduce_motion(true));
+    let (view, cx) = open_changed_with(cx, |_| {});
+    reveal_thumb(cx);
+    let added = middle(marks(cx, "change")[1]);
+    press(cx, added);
+    let (row, scroll) = (cursor_row(&view, cx), scroll_y(&view, cx));
+    assert_eq!(row, 201);
+    // 移ったあとはつまみがマークの上に来るので、もう一度見せるため先頭へ戻ってから押す
+    keys(cx, "gg");
+    reveal_thumb(cx);
+    cx.simulate_mouse_move(added, None, Modifiers::none());
+    cx.simulate_event(MouseDownEvent {
+        button: MouseButton::Left,
+        position: added,
+        modifiers: Modifiers::none(),
+        click_count: 2,
+        first_mouse: false,
+    });
+    cx.simulate_event(MouseUpEvent {
+        button: MouseButton::Left,
+        position: added,
+        modifiers: Modifiers::none(),
+        click_count: 2,
+    });
+    assert_eq!((cursor_row(&view, cx), scroll_y(&view, cx)), (row, scroll));
 }
 
 /// 名前でマークを押しても（シナリオの `click` と同じ）、同じ行へ移る。消した所のマークは、境目のすぐ下の行
