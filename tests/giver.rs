@@ -9,6 +9,11 @@
 //! つながらないと本物のウインドウが出てしまうので、受け口を必ず先に開き、どの `zz` も期限（[`LIMIT`]）で殺す。
 //! 標準入力は端末でないので、端末から離す道には入らない。
 
+#![expect(
+    clippy::disallowed_methods,
+    reason = "テスト（一時フォルダに受け口を作る）"
+)]
+
 use std::io::{BufRead as _, BufReader, ErrorKind, Read as _, Write as _};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};

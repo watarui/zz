@@ -104,6 +104,10 @@ impl ChildEnv {
 }
 
 /// ログインシェルに `PATH` を出させる。読めなければ、今の `PATH` によく使う場所を足したもの
+#[expect(
+    clippy::disallowed_methods,
+    reason = "ログインシェルの PATH を読むスレッドで、足す場所があるかを調べる（画面のスレッドでは呼ばない）"
+)]
 fn resolve() -> OsString {
     let started = Instant::now();
     if let Some(path) = login_shell_path() {

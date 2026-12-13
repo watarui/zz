@@ -7,6 +7,11 @@
 //!
 //! 累計の形（読み方・足し方・書き方）は Core の `app::usage`。ここはファイルと時計だけを扱う。
 
+#![expect(
+    clippy::disallowed_methods,
+    reason = "I/O 層: 使用回数のファイルを読み書きする"
+)]
+
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};

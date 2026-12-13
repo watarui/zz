@@ -391,6 +391,10 @@ fn font_resolves(name: &str, cx: &App) -> bool {
 }
 
 /// SF Mono を読み込めて、その名前で引けたら名前を返す（macOS 以外や、読めないときは `None`）
+#[expect(
+    clippy::disallowed_methods,
+    reason = "OS のフォントのファイルを、テーマを当てるときに画面のスレッドで読む（一時的な許し）"
+)]
 fn sf_mono_font(cx: &App) -> Option<SharedString> {
     if !cfg!(target_os = "macos") {
         return None;
@@ -498,6 +502,10 @@ pub fn load(cx: &mut App) -> Vec<Message> {
 }
 
 /// `dir` のテーマファイル、同梱のテーマの順に登録する（同じ名前ならフォルダのものが勝つ）
+#[expect(
+    clippy::disallowed_methods,
+    reason = "設定を読み直すときに画面のスレッドでテーマのファイルを読む。読む仕事と登録を分けるまでの一時的な許し"
+)]
 fn load_from(dir: Option<&Path>, cx: &mut App) -> Vec<Message> {
     let _span = crate::instrument::span("theme.load");
     let mut problems = Vec::new();
@@ -544,6 +552,10 @@ fn load_from(dir: Option<&Path>, cx: &mut App) -> Vec<Message> {
 }
 
 /// `dir` にあるテーマファイル（名前順）
+#[expect(
+    clippy::disallowed_methods,
+    reason = "設定を読み直すときに画面のスレッドでテーマのフォルダを読む。読む仕事と登録を分けるまでの一時的な許し"
+)]
 fn theme_files(dir: Option<&Path>) -> Vec<PathBuf> {
     let Some(entries) = dir.and_then(|dir| std::fs::read_dir(dir).ok()) else {
         return Vec::new();
@@ -816,6 +828,10 @@ pub fn install_bundled() -> Vec<Message> {
     crate::paths::themes_dir().map_or_else(Vec::new, |dir| export_bundled(&dir))
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "起動のとき、ウインドウを出す前に同梱のテーマを書き出す（一時的な許し）"
+)]
 fn export_bundled(dir: &Path) -> Vec<Message> {
     let mut problems = Vec::new();
     for (name, text) in BUNDLED {

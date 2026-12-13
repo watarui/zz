@@ -1,5 +1,10 @@
 //! ファイルの読み書き（IO はこのファイルと、利用者のファイルへの保存 [`save()`] に集める）。
 
+#![expect(
+    clippy::disallowed_methods,
+    reason = "I/O 層: 利用者のファイルを読み書きする"
+)]
+
 mod attributes;
 mod save;
 
@@ -118,6 +123,49 @@ pub fn set_mode(path: &Path, mode: FileMode) -> std::io::Result<()> {
 /// ない・調べられない・更新時刻のないファイルシステムなら `None`（保存の前に確かめない）
 pub fn stamp(path: &Path) -> Option<DiskStamp> {
     stamp_of(&std::fs::metadata(path).ok()?)
+}
+
+/// 同じファイルかを比べるための名前（`.` と `..` を解き、シンボリックリンクをたどった絶対パス）。解けなければ
+/// `None`
+pub fn canonical(path: &Path) -> Option<PathBuf> {
+    std::fs::canonicalize(path).ok()
+}
+
+/// ファイルの先頭を `limit` バイトまで読む。読めなければ `None`
+pub fn read_head(path: &Path, limit: u64) -> Option<Vec<u8>> {
+    use std::io::Read as _;
+    let file = std::fs::File::open(path).ok()?;
+    let mut bytes = Vec::new();
+    file.take(limit).read_to_end(&mut bytes).ok()?;
+    Some(bytes)
+}
+
+/// フォルダの中のファイル（フォルダは除く。並びは決まっていない）を `limit` 個まで。読めなければ空
+pub fn list_files(dir: &Path, limit: usize) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    entries
+        .filter_map(Result::ok)
+        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_file()))
+        .map(|entry| entry.path())
+        .take(limit)
+        .collect()
+}
+
+/// フォルダがあるか
+pub fn is_dir(path: &Path) -> bool {
+    path.is_dir()
+}
+
+/// その名前に何か（ファイル・フォルダ）あるか。シンボリックリンクはたどり、切れていればない
+pub fn exists(path: &Path) -> bool {
+    path.exists()
+}
+
+/// フォルダを作る（途中のフォルダも。あれば何もしない）
+pub fn create_dir(path: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(path)
 }
 
 /// 調べた `metadata` のディスクの印（更新時刻のないファイルシステムなら `None`）

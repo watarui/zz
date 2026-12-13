@@ -4,6 +4,11 @@
 //!
 //! 並びのきまり（重複なし・上限）は `zz-core` の [`RecentFiles`] と [`RecentCommands`] が持つ。
 
+#![expect(
+    clippy::disallowed_methods,
+    reason = "I/O 層: 最近使ったファイルとコマンドを読み書きする"
+)]
+
 use std::path::{Path, PathBuf};
 
 use serde::de::DeserializeOwned;

@@ -154,6 +154,10 @@ fn to_json<'a>(entries: impl IntoIterator<Item = (&'a str, &'a Histogram)>) -> s
 }
 
 /// 環境変数 [`REPORT_JSON_ENV`] があれば、そこへ集計の JSON を書く（書けなければログに残すだけ）
+#[expect(
+    clippy::disallowed_methods,
+    reason = "終了のときに集計の JSON を書く（シナリオと計測のときだけ）"
+)]
 pub fn write_report_json() {
     let Some(path) = std::env::var_os(REPORT_JSON_ENV) else {
         return;

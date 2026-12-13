@@ -23,6 +23,11 @@
 //! 持ち主の zz だけ（[`claim`]）。ほかの zz が持ち主なら、そのウインドウはセッションを戻さず、書き出しもしない
 //! （`Launch::SessionHeld`）。錠を使えないファイルシステムでは、守りなしで持ち主として動く。
 
+#![expect(
+    clippy::disallowed_methods,
+    reason = "I/O 層: セッションのファイルを読み書きする"
+)]
+
 mod ledger;
 mod store;
 

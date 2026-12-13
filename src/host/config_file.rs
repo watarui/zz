@@ -8,6 +8,11 @@
 //! `config.reload_failed`（`workspace::config_watch`）の行に書く。どれも問題の数と使えないわけ（構文の誤りの
 //! 行と列）だけで、設定の中身（キーの名前・値・TOML の誤りの文）は書かない（知らせの文にだけ入る）
 
+#![expect(
+    clippy::disallowed_methods,
+    reason = "I/O 層: 設定ファイルを読む・ひな形を書く"
+)]
+
 use std::fmt;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
@@ -117,6 +122,18 @@ pub fn load() -> Loaded {
             problem: message!("Cannot read {}: {}", path.display(), error),
             reason: UnusableReason::Unreadable(error.to_string()),
         },
+    }
+}
+
+/// 設定ファイルの生の文字列（ファイルがなければ `None`）
+pub fn text() -> std::io::Result<Option<String>> {
+    let Some(path) = crate::paths::config_file() else {
+        return Ok(None);
+    };
+    match std::fs::read_to_string(path) {
+        Ok(text) => Ok(Some(text)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
     }
 }
 

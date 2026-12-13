@@ -2,6 +2,14 @@
 //!
 //! オフセットはすべて UTF-8 のバイトオフセット。
 
+#![cfg_attr(
+    test,
+    expect(
+        clippy::disallowed_methods,
+        reason = "テストは Neovim の一時ファイルとソースを読み書きする。製品のコードは、テストでないビルドで確かめる"
+    )
+)]
+
 pub mod app;
 pub mod cli;
 pub mod command;

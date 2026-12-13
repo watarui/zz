@@ -62,6 +62,11 @@
 //!
 //! Mac の描画は main スレッドでしか作れないので、libtest の `#[test]` からは流せない。
 
+#![expect(
+    clippy::disallowed_methods,
+    reason = "シナリオの再生（開発のツール）: シナリオと基準を読み、絵と結果を書く"
+)]
+
 use std::ffi::OsString;
 use std::fmt::Write as _;
 use std::path::Path;

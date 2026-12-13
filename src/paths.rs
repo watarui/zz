@@ -107,6 +107,10 @@ pub fn matches_sensitive(languages: &Languages, path: &Path) -> bool {
 /// するときにも、機微な定義に当たるかを見るために呼ばれ（`crate::logger::file_value` → [`matches_sensitive`]）、
 /// ロガーは `Host` を持たないため。読むだけで、何も書かない。動きは、本当の一時フォルダにリンクを作るテストで
 /// 確かめる
+#[expect(
+    clippy::disallowed_methods,
+    reason = "機微かを決めるのに、画面のスレッドでもパスを解く。解いたパスの表を作るまでの一時的な許し"
+)]
 pub fn resolved(path: &Path) -> Option<String> {
     zz_core::real_path::resolved(path, |path| std::fs::canonicalize(path).ok())
         .map(|path| path.to_string_lossy().into_owned())

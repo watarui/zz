@@ -715,3 +715,159 @@ fn only_the_listed_files_write_impls_for_the_tab_view() {
     }
     assert!(problems.is_empty(), "{}", problems.join("\n\n"));
 }
+
+// ---- ファイルシステムに触ってよい所 ----
+
+/// ファイルシステムに触る関数（`.clippy.toml` の `disallowed-methods`）を呼んでよいファイルと、そのわけ。
+/// ここに載せたファイルだけが `expect(clippy::disallowed_methods, …)` を書ける。許す所を増やすときは、ここにも
+/// 足して、わけを書く（画面のスレッドでファイルシステムに触らないため）
+const FILESYSTEM_ALLOWED: &[(&str, &str)] = &[
+    // テストのビルドだけ許す（crate の根の `cfg_attr(test, …)`。製品のコードはテストでないビルドで確かめる）
+    (
+        "src/main.rs",
+        "テストは一時フォルダのファイルとソースを読み書きする",
+    ),
+    (
+        "crates/core/src/lib.rs",
+        "テストは Neovim の一時ファイルとソースを読み書きする",
+    ),
+    ("tests/giver.rs", "結合テスト（一時フォルダに受け口を作る）"),
+    // I/O 層（`host` の下の非公開のモジュール。モジュールの頭で許す）
+    (
+        "src/host/file.rs",
+        "利用者のファイルを読み書きする（下の save.rs・attributes.rs も）",
+    ),
+    (
+        "src/host/session.rs",
+        "セッションのファイルを読み書きする（下の store.rs なども）",
+    ),
+    (
+        "src/host/config_file.rs",
+        "設定ファイルを読む・ひな形を書く",
+    ),
+    ("src/host/state_store.rs", "状態ファイルを読み書きする"),
+    (
+        "src/host/recent_store.rs",
+        "最近使ったファイルとコマンドを読み書きする",
+    ),
+    (
+        "src/host/usage_store.rs",
+        "使用回数のファイルを読み書きする",
+    ),
+    ("src/host/recording_store.rs", "入力の記録を書き出す"),
+    ("src/host/zz_command.rs", "端末の zz コマンドのリンクを置く"),
+    (
+        "src/handoff/listen.rs",
+        "起動と終了のときに、受け口のソケットと錠のファイルを作る・消す",
+    ),
+    (
+        "src/scene_player.rs",
+        "シナリオの再生（feature `scene-player` のときだけ）",
+    ),
+    // 一部の関数だけが触るファイル（その関数で許す）
+    (
+        "src/theme.rs",
+        "テーマのファイルを読む・同梱のテーマを書き出す・SF Mono のファイルを読む（一時的）",
+    ),
+    ("src/languages.rs", "言語の定義のファイルを読む（一時的）"),
+    ("src/paths.rs", "機微かを決めるのにパスを解く（一時的）"),
+    ("src/logger.rs", "ログのファイルを開いて回す（一時的）"),
+    (
+        "src/instrument.rs",
+        "終了のときに集計の JSON を書く（シナリオと計測のときだけ）",
+    ),
+    (
+        "src/login_path.rs",
+        "ログインシェルの PATH を読むスレッドで、足す場所があるかを調べる",
+    ),
+    // 開発のツール（crate の根で許す）
+    ("crates/scene/src/lib.rs", "シナリオのファイルを読む"),
+    ("xtask/src/main.rs", "配布物を作る・シナリオを実行する"),
+];
+
+/// `rustix::fs` を名指ししてよい所（ファイルの拡張属性と、書けるかの問い合わせ。clippy の表に全部は書けない）
+const RUSTIX_FS_ALLOWED: &str = "src/host/file";
+
+/// 調べるソース（Shell・Core・シナリオ・xtask・結合テスト）。リポジトリの根からのパスと、コードだけにした中身
+fn workspace_sources() -> Vec<(String, String)> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut files = Vec::new();
+    for dir in ["src", "crates", "xtask/src", "tests"] {
+        crate::retired_names_tests::rust_files(&root.join(dir), &mut files);
+    }
+    assert!(
+        files.len() > 300,
+        "ソースをたどれていない（{} 個）",
+        files.len()
+    );
+    files
+        .iter()
+        .map(|file| {
+            let relative = file
+                .strip_prefix(root)
+                .unwrap_or(file)
+                .display()
+                .to_string();
+            (relative, code_only(&fs::read_to_string(file).unwrap()))
+        })
+        .collect()
+}
+
+/// ファイルシステムに触ることを許す属性を書いているか（`cfg_attr` の中や、折り返した形も見る）
+fn allows_filesystem(code: &str) -> bool {
+    let packed: String = code.chars().filter(|c| !c.is_whitespace()).collect();
+    packed.contains("expect(clippy::disallowed_methods")
+}
+
+#[test]
+fn only_listed_files_may_touch_the_filesystem() {
+    let sources = workspace_sources();
+    let listed: BTreeSet<&str> = FILESYSTEM_ALLOWED.iter().map(|(file, _)| *file).collect();
+    let writers: BTreeSet<&str> = sources
+        .iter()
+        .filter(|(_, code)| allows_filesystem(code))
+        .map(|(file, _)| file.as_str())
+        .collect();
+    let strays: Vec<&&str> = writers.difference(&listed).collect();
+    assert!(
+        strays.is_empty(),
+        "FILESYSTEM_ALLOWED にないファイルが、ファイルシステムに触ることを許している: {strays:?}\n\
+         画面のスレッドではファイルシステムに触らない。ファイルの仕事は外界への入口（host）に頼む。\
+         I/O 層に置くべきものなら、表に足してわけを書く"
+    );
+    let stale: Vec<&&str> = listed.difference(&writers).collect();
+    assert!(
+        stale.is_empty(),
+        "FILESYSTEM_ALLOWED のファイルが、もう許していない（ないファイルも）。表から消す: {stale:?}"
+    );
+}
+
+#[test]
+fn only_the_file_layer_names_rustix_fs() {
+    let strays: Vec<String> = workspace_sources()
+        .into_iter()
+        .filter(|(file, code)| !file.starts_with(RUSTIX_FS_ALLOWED) && code.contains("rustix::fs"))
+        .map(|(file, _)| file)
+        .collect();
+    assert!(
+        strays.is_empty(),
+        "`rustix::fs` を名指ししてよいのは {RUSTIX_FS_ALLOWED} とその下だけ: {strays:?}"
+    );
+}
+
+/// 折り返した属性も、`cfg_attr` の中の属性も、許す属性として見る。コメントの中のものは見ない
+#[test]
+fn filesystem_allowances_are_found_in_any_layout() {
+    assert!(allows_filesystem(&code_only(
+        "#![expect(clippy::disallowed_methods, reason = \"a\")]"
+    )));
+    assert!(allows_filesystem(&code_only(
+        "#![cfg_attr(\n    test,\n    expect(\n        clippy::disallowed_methods,\n        reason = \"a\"\n    )\n)]"
+    )));
+    assert!(allows_filesystem(&code_only(
+        "#[expect(\n    clippy::disallowed_methods,\n    reason = \"a\"\n)]\nfn f() {}"
+    )));
+    assert!(!allows_filesystem(&code_only(
+        "// #[expect(clippy::disallowed_methods)]\n/// `expect(clippy::disallowed_methods`\nfn f() {}"
+    )));
+}

@@ -551,6 +551,10 @@ const fn filter(level: LogLevel) -> LevelFilter {
 }
 
 /// 前の起動までのログを 1 つずつ後ろへ送り、新しいファイルを開く
+#[expect(
+    clippy::disallowed_methods,
+    reason = "ログのファイルを開いて回す。ログの書き手のスレッドを作るまでの一時的な許し"
+)]
 fn rotate_and_open(dir: &Path) -> std::io::Result<File> {
     std::fs::create_dir_all(dir)?;
     // いちばん古いものは、次の名前に上書きされて消える。ないファイルは飛ばす

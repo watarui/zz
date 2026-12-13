@@ -162,6 +162,10 @@ pub fn label(choice: &LanguageChoice) -> String {
 
 /// フォルダの `*.toml` を名前順に読んで足す。読めなかったファイルは知らせる文にして返す。
 /// フォルダがなければ何もしない
+#[expect(
+    clippy::disallowed_methods,
+    reason = "設定を読み直すときに画面のスレッドで言語の定義を読む。読む仕事と登録を分けるまでの一時的な許し"
+)]
 fn add_from_dir(languages: &mut Languages, dir: &Path) -> Vec<Message> {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return Vec::new();
@@ -208,6 +212,10 @@ fn add_from_dir(languages: &mut Languages, dir: &Path) -> Vec<Message> {
     problems
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "言語の定義のフォルダを読むときに、ファイルかを調べる（add_from_dir と同じ一時的な許し）"
+)]
 fn is_definition_file(path: &Path) -> bool {
     path.is_file()
         && path

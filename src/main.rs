@@ -13,6 +13,14 @@
 //! 引数の読み方（`--diff` `--help` `パス:行:列` など）は `zz_core::cli`。
 //! zz が動いていれば、ウインドウを作らずにファイルをその zz に渡して終わる（[`handoff`]）。
 
+#![cfg_attr(
+    test,
+    expect(
+        clippy::disallowed_methods,
+        reason = "テストは一時フォルダのファイルとソースを読み書きする。製品のコードは、テストでないビルドで確かめる"
+    )
+)]
+
 mod actions;
 mod assets;
 mod diff_view;

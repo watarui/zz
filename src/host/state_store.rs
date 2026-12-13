@@ -9,6 +9,11 @@
 //! 開発のビルド（debug）は別のファイル `state.dev.toml` に書く。開発中の起動が、入れてある zz の初期設定の印と
 //! 選んだ値を変えないため。
 
+#![expect(
+    clippy::disallowed_methods,
+    reason = "I/O 層: 状態ファイルを読み書きする"
+)]
+
 use std::path::{Path, PathBuf};
 
 use zz_core::app::state_file::{StateFile, StateFileProblem};

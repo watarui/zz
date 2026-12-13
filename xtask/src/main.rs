@@ -16,6 +16,8 @@
 //!
 //! シェルスクリプトにしない理由: 版の取り出しや失敗の扱いを型で書け、依存は cargo だけで済む。
 
+#![expect(clippy::disallowed_methods, reason = "開発のツール")]
+
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 

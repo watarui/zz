@@ -14,6 +14,11 @@
 //! 受け口を開くのは `main` の通常の起動だけ（差分ビューア・場面の再生・画面を出さないテストは開かない）。
 //! テストはフォルダを引数で渡す。結果のログ（[`Listening::logged`]）は、ログを始めてから書く。
 
+#![expect(
+    clippy::disallowed_methods,
+    reason = "起動と終了のときに、受け口のソケットと錠のファイルを作る・消す"
+)]
+
 use std::fs::{DirBuilder, File, Permissions, TryLockError};
 use std::io::{ErrorKind, Read as _, Write as _};
 use std::os::unix::fs::{DirBuilderExt as _, PermissionsExt as _};

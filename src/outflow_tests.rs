@@ -446,10 +446,21 @@ const OUTFLOWS: &[(&str, &str, usize, &str)] = &[
     (
         "host.rs",
         "create_dir",
-        2,
-        "フォルダを作る口（Host::create_dir の宣言と本物）。呼ぶのは設定フォルダの中のフォルダ（テーマ・言語の定義）を開くときと、新しいファイルのタブを保存するとき",
+        3,
+        "フォルダを作る口（Host::create_dir の宣言と本物と、本物が呼ぶ file::create_dir）。呼ぶのは設定フォルダの中のフォルダ（テーマ・言語の定義）を開くときと、新しいファイルのタブを保存するとき",
     ),
-    ("host.rs", "create_dir_all", 1, "Host::create_dir の本物"),
+    (
+        "host/file.rs",
+        "create_dir",
+        1,
+        "Host::create_dir の本物（file::create_dir の定義）",
+    ),
+    (
+        "host/file.rs",
+        "create_dir_all",
+        1,
+        "Host::create_dir の本物（file::create_dir）",
+    ),
     (
         "workspace.rs",
         "create_dir",

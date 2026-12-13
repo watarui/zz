@@ -16,7 +16,6 @@
 //! 公開する。
 
 use std::future::Future;
-use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::{Arc, Condvar, Mutex, OnceLock, PoisonError};
@@ -481,7 +480,7 @@ impl Host for Disk {
     }
 
     fn canonical_path(&self, path: &Path) -> Option<PathBuf> {
-        std::fs::canonicalize(path).ok()
+        file::canonical(path)
     }
 
     fn load_file_as(&self, path: &Path, encoding: TextEncoding) -> Result<DecodedFile, LoadError> {
@@ -564,34 +563,23 @@ impl Host for Disk {
     }
 
     fn read_head(&self, path: &Path, limit: u64) -> Option<Vec<u8>> {
-        let file = std::fs::File::open(path).ok()?;
-        let mut bytes = Vec::new();
-        file.take(limit).read_to_end(&mut bytes).ok()?;
-        Some(bytes)
+        file::read_head(path, limit)
     }
 
     fn list_files(&self, dir: &Path, limit: usize) -> Vec<PathBuf> {
-        let Ok(entries) = std::fs::read_dir(dir) else {
-            return Vec::new();
-        };
-        entries
-            .filter_map(Result::ok)
-            .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_file()))
-            .map(|entry| entry.path())
-            .take(limit)
-            .collect()
+        file::list_files(dir, limit)
     }
 
     fn is_dir(&self, path: &Path) -> bool {
-        path.is_dir()
+        file::is_dir(path)
     }
 
     fn path_exists(&self, path: &Path) -> bool {
-        path.exists()
+        file::exists(path)
     }
 
     fn create_dir(&self, path: &Path) -> std::io::Result<()> {
-        std::fs::create_dir_all(path)
+        file::create_dir(path)
     }
 
     fn reveal(&self, path: &Path, how: Reveal, cx: &App) {
@@ -723,14 +711,7 @@ impl Host for Disk {
     }
 
     fn config_text(&self) -> std::io::Result<Option<String>> {
-        let Some(path) = crate::paths::config_file() else {
-            return Ok(None);
-        };
-        match std::fs::read_to_string(path) {
-            Ok(text) => Ok(Some(text)),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-            Err(error) => Err(error),
-        }
+        config_file::text()
     }
 
     fn run_external_command(

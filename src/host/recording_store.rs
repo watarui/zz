@@ -11,6 +11,8 @@
 //! 中身は利用者の打った文字と本文そのものなので、ここの型の `Debug` は長さだけを出し、ログにはフォルダの名前
 //! （日時だけ）しか書かない。
 
+#![expect(clippy::disallowed_methods, reason = "I/O 層: 入力の記録を書き出す")]
+
 use std::path::{Component, Path, PathBuf};
 
 use zz_core::app::usage::utc_date;

@@ -8,6 +8,11 @@
 //! 流すのは `cargo xtask shot`（Linux と macOS）。zz のプロセスの中でウインドウを出さずに描いて撮り、押す所は
 //! コンポーネントの名前で指す（zz の `scene_player`）。
 
+#![expect(
+    clippy::disallowed_methods,
+    reason = "開発のツール（シナリオのファイルを読む）"
+)]
+
 pub mod element_tree;
 pub mod keys;
 pub mod log_check;

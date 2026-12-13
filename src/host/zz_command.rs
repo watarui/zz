@@ -17,6 +17,11 @@
 //! 入れられなかったときの知らせは自前の文にし、OS や `osascript` の文は入れない（利用者には意味がない）。わけは
 //! ログの `zz_command.install_failed` に書く（[`Failure`]）。
 
+#![expect(
+    clippy::disallowed_methods,
+    reason = "I/O 層: 端末の zz コマンドのリンクを置く"
+)]
+
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Command;
