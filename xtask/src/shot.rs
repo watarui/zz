@@ -108,6 +108,13 @@ const STARTUP_ALLOWANCE: Duration = Duration::from_secs(60);
 /// zz が終わったかを見直す間
 const POLL: Duration = Duration::from_millis(50);
 
+/// macOS で zz を包むコマンド。zz が終わると、最大メモリーを含む rusage を `-o` のファイルに書く（[`max_rss_kib`]）。
+/// PATH にある別の `time`（GNU の time は `-l` を知らない）を拾わないよう、場所で指す
+const MAC_TIME: &str = "/usr/bin/time";
+
+/// [`MAC_TIME`] が rusage を書くファイル（シナリオの出力のフォルダの中）
+const TIME_REPORT: &str = "zz.time.txt";
+
 /// 子のプロセスに渡さない環境変数（利用者の設定・データのフォルダやログの細かさを、一時フォルダのものにするため）
 const CLEARED_ENV: &[&str] = &[
     "XDG_CONFIG_HOME",
@@ -991,7 +998,8 @@ pub struct Ran {
     pub passed: bool,
     /// 1 行のまとめ
     pub summary: String,
-    /// zz のプロセスの最大メモリー（KiB。取れない OS・取る前に終わったときは `None`）
+    /// zz のプロセスの最大メモリー（KiB。Linux は動いている間に、macOS は終わったあとに [`MAC_TIME`] の報告から
+    /// 読む。取れない OS・読めなかったときは `None`）
     pub peak_kib: Option<u64>,
 }
 
@@ -1064,7 +1072,17 @@ pub fn run_scene(
     let stderr_path = out.join("zz.stderr.txt");
     let stderr = fs::File::create(&stderr_path)
         .map_err(|error| format!("{}: {error}", stderr_path.display()))?;
-    let mut command = Command::new(binary);
+    // macOS には、動いているプロセスの最大メモリーを読む口（Linux の `/proc/<pid>/status`）がないので、
+    // `/usr/bin/time -l` で包んで、終わったときにカーネルが数えた最大値を書かせる
+    let time_report = (OS == Os::Mac).then(|| out.join(TIME_REPORT));
+    let mut command = match &time_report {
+        Some(report) => {
+            let mut command = Command::new(MAC_TIME);
+            command.args(["-l", "-o"]).arg(report).arg(binary);
+            command
+        }
+        None => Command::new(binary),
+    };
     for name in CLEARED_ENV {
         command.env_remove(name);
     }
@@ -1092,7 +1110,9 @@ pub fn run_scene(
     let limit = Duration::from_secs(scene.timeout_secs) + STARTUP_ALLOWANCE;
     let waited = wait_with_limit(child, limit);
     keep_log(temp, out);
-    let (status, peak_kib) = waited.map_err(|error| format!("{error} (see {})", out.display()))?;
+    let (status, polled_kib) =
+        waited.map_err(|error| format!("{error} (see {})", out.display()))?;
+    let peak_kib = polled_kib.or_else(|| max_rss_kib(&fs::read_to_string(time_report?).ok()?));
     let result = fs::read_to_string(out.join("result.txt")).unwrap_or_default();
     let summary = result
         .lines()
@@ -1146,8 +1166,8 @@ fn keep_log(temp: &Path, out: &Path) {
     }
 }
 
-/// 子が終わるのを待つ。上限を過ぎたら止める。見直すたびに子の最大メモリーを読み、最後に読めた値も返す
-/// （山の値なので、最後に読めた値が最大。終わる直前の見直しの間 1 つぶんは取りこぼしうる）
+/// 子が終わるのを待つ。上限を過ぎたら、子の子から止める。見直すたびに子の最大メモリーを読み、最後に読めた値も返す
+/// （Linux だけ。山の値なので、最後に読めた値が最大。終わる直前の見直しの間 1 つぶんは取りこぼしうる）
 fn wait_with_limit(
     mut child: Child,
     limit: Duration,
@@ -1160,12 +1180,43 @@ fn wait_with_limit(
         }
         peak_kib = peak_kib_of(child.id()).or(peak_kib);
         if started.elapsed() > limit {
+            // macOS の子は zz を包んだ `/usr/bin/time` で、time だけを止めると、zz は親を失って動き続ける
+            kill_children(child.id());
             let _ = child.kill();
             let _ = child.wait();
             return Err(format!("zz did not finish in {} s", limit.as_secs()));
         }
         sleep(POLL);
     }
+}
+
+/// プロセス `parent` の子を止める（`pgrep -P` で探して `kill -KILL`）。探せなければ何もしない
+fn kill_children(parent: u32) {
+    let Ok(found) = Command::new("pgrep")
+        .args(["-P", &parent.to_string()])
+        .stderr(Stdio::null())
+        .output()
+    else {
+        return;
+    };
+    for pid in String::from_utf8_lossy(&found.stdout).split_whitespace() {
+        let _ = Command::new("kill")
+            .args(["-KILL", pid])
+            .stderr(Stdio::null())
+            .status();
+    }
+}
+
+/// `/usr/bin/time -l`（macOS）が書いた rusage から、最大の常駐メモリー（`maximum resident set size`。バイト）を
+/// KiB で読む
+fn max_rss_kib(report: &str) -> Option<u64> {
+    let bytes: u64 = report
+        .lines()
+        .find_map(|line| line.trim().strip_suffix("maximum resident set size"))?
+        .trim()
+        .parse()
+        .ok()?;
+    Some(bytes / 1024)
 }
 
 /// 動いているプロセスの最大メモリー（KiB）。Linux の `/proc/<pid>/status` の `VmHWM`。ほかの OS では `None`
@@ -1664,6 +1715,67 @@ mod tests {
         assert_eq!(vm_hwm_kib(status), Some(123_456));
         assert_eq!(vm_hwm_kib("Name:\tzz\n"), None);
         assert_eq!(vm_hwm_kib("VmHWM:\t many kB\n"), None);
+    }
+
+    /// macOS の `/usr/bin/time -l` は、最大の常駐メモリーをバイトで書く
+    #[test]
+    fn reads_the_peak_memory_that_time_reports() {
+        let report = "        0.31 real         0.20 user         0.08 sys\n\
+                      \x20          177664000  maximum resident set size\n\
+                      \x20                  0  average shared memory size\n\
+                      \x20          242642944  peak memory footprint\n";
+        assert_eq!(max_rss_kib(report), Some(173_500));
+        assert_eq!(
+            max_rss_kib("        0.31 real         0.20 user         0.08 sys\n"),
+            None
+        );
+        assert_eq!(max_rss_kib("  many  maximum resident set size\n"), None);
+    }
+
+    /// 上限で止めるときは、子の子（macOS では、`/usr/bin/time` が包んだ zz）も残さない
+    #[test]
+    fn stopping_at_the_limit_leaves_no_grandchild() {
+        let alive = |pid: &str| {
+            Command::new("ps")
+                .args(["-o", "stat=", "-p", pid])
+                .output()
+                .is_ok_and(|found| {
+                    // 止めたあと、親が拾うまでのゾンビ（`Z`）は数えない
+                    let stat = String::from_utf8_lossy(&found.stdout);
+                    found.status.success() && !stat.trim().starts_with('Z')
+                })
+        };
+        // 最後のコマンドでないので、sh は sleep を exec せず、子として起こす
+        let child = Command::new("sh")
+            .args(["-c", "sleep 30; true"])
+            .spawn()
+            .unwrap();
+        let parent = child.id().to_string();
+        let started = Instant::now();
+        let grandchild = loop {
+            let found = Command::new("pgrep")
+                .args(["-P", &parent])
+                .output()
+                .unwrap();
+            let found = String::from_utf8_lossy(&found.stdout).trim().to_string();
+            if !found.is_empty() {
+                break found;
+            }
+            assert!(
+                started.elapsed() < Duration::from_secs(5),
+                "sleep did not start"
+            );
+            sleep(POLL);
+        };
+        assert!(wait_with_limit(child, Duration::from_millis(200)).is_err());
+        let stopped = Instant::now();
+        while alive(&grandchild) {
+            assert!(
+                stopped.elapsed() < Duration::from_secs(5),
+                "the grandchild {grandchild} is left running"
+            );
+            sleep(POLL);
+        }
     }
 
     /// 言語の定義ファイル（`[[syntax]]`）は、設定フォルダの `syntax/` に書く（設定ファイルがなくても）
