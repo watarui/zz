@@ -29,12 +29,13 @@
 
 use std::borrow::Cow;
 use std::collections::HashMap;
-use std::path::Path;
 use std::rc::Rc;
 use std::sync::{Arc, OnceLock};
 
 #[cfg(target_os = "linux")]
 use std::ffi::CStr;
+#[cfg(any(target_os = "linux", test))]
+use std::path::Path;
 
 use gpui_kit::base::input::CursorBlink;
 use gpui_kit::component::{
