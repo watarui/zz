@@ -28,19 +28,55 @@ impl CellSummary {
     }
 }
 
-/// セルの値の並びを要約する
+/// セルの値の並びを要約する。合計は Neumaier 法で足す（[`CompensatedSum`]。`1e300, 1, -1e300` は 1）
 #[must_use]
 pub fn summarize<V: AsRef<str>>(values: impl IntoIterator<Item = V>) -> CellSummary {
-    values
-        .into_iter()
-        .fold(CellSummary::default(), |summary, value| {
-            let found = number(value.as_ref());
-            CellSummary {
-                cells: summary.cells + 1,
-                numbers: summary.numbers + usize::from(found.is_some()),
-                sum: summary.sum + found.unwrap_or(0.),
-            }
-        })
+    let mut cells = 0;
+    let mut numbers = 0;
+    let mut sum = CompensatedSum::default();
+    for value in values {
+        cells += 1;
+        if let Some(found) = number(value.as_ref()) {
+            numbers += 1;
+            sum.add(found);
+        }
+    }
+    CellSummary {
+        cells,
+        numbers,
+        sum: sum.total(),
+    }
+}
+
+/// 足すたびに丸めで落ちた分を別に貯めておく和（Neumaier 法。Kahan 法を、足す値のほうが大きいときにも効くように
+/// したもの）。そのまま足すと、`1e300 + 1` で 1 が落ち、`- 1e300` のあとの合計が 0 になる
+#[derive(Debug, Clone, Copy, Default)]
+struct CompensatedSum {
+    sum: f64,
+    /// 丸めで落ちた分の合計
+    compensation: f64,
+}
+
+impl CompensatedSum {
+    fn add(&mut self, value: f64) {
+        let next = self.sum + value;
+        // 大きいほうから引くと、落ちた分がちょうど求まる
+        self.compensation += if self.sum.abs() >= value.abs() {
+            (self.sum - next) + value
+        } else {
+            (value - next) + self.sum
+        };
+        self.sum = next;
+    }
+
+    /// 合計。あふれていたら（有限でなければ）、落ちた分は足さない（無限大から無限大を引いて NaN にしない）
+    fn total(self) -> f64 {
+        if self.sum.is_finite() {
+            self.sum + self.compensation
+        } else {
+            self.sum
+        }
+    }
 }
 
 /// 合計・平均として出す値の上限（絶対値がこれ以上なら出さない）。
@@ -106,6 +142,18 @@ mod tests {
     fn empty_cells_are_cells_but_not_numbers() {
         assert_eq!(summary(&["", "5", " ", ""]), (4, 1, 5.));
         assert_eq!(summary(&["", ""]), (2, 0, 0.));
+    }
+
+    /// 合計は、途中で丸めて落ちた分も足す（Neumaier 法）。大きな数が打ち消し合っても、小さな数が残る
+    #[test]
+    fn small_numbers_survive_large_ones_that_cancel_out() {
+        assert_eq!(summary(&["1e300", "1", "-1e300"]), (3, 3, 1.));
+        assert_eq!(summary(&["1", "1e100", "1", "-1e100"]), (4, 4, 2.));
+        assert_eq!(summary(&["1e16", "1", "-1e16"]), (3, 3, 1.));
+        assert_eq!(
+            format_number(summarize(["1e300", "1", "-1e300"]).sum).as_deref(),
+            Some("1")
+        );
     }
 
     #[test]
@@ -322,6 +370,19 @@ mod tests {
             let expected: i64 = values.iter().sum();
             prop_assert_eq!(found.numbers, values.len());
             prop_assert_eq!(format_number(found.sum), Some(expected.to_string()));
+        }
+
+        /// 大きな数とその符号を替えた数のあいだに整数を挟むと、合計はちょうどその整数になる（そのまま足すと、
+        /// 大きな数に足したときに整数が丸めで落ちる）
+        #[test]
+        fn a_large_number_and_its_negation_leave_the_number_between(
+            large in -1e300f64..1e300,
+            between in -1_000_000i64..1_000_000,
+        ) {
+            let cells = [format!("{large:e}"), between.to_string(), format!("{:e}", -large)];
+            let found = summarize(&cells);
+            prop_assert_eq!(found.numbers, 3);
+            prop_assert_eq!(format_number(found.sum), Some(between.to_string()));
         }
 
         /// 表記は数として読み直せて、元の値との差は小数点以下 6 桁目に収まる
