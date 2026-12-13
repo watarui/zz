@@ -13,6 +13,7 @@
 //! | [`tabs_tests`] | タブの操作の Action（番号・次 / 前・ピン留め・まとめて閉じる・パスのコピー・開く・落とす・Vim の `:wa` など）。ラベルジャンプの途中にタブを替えて戻る |
 //! | [`tab_bar_tests`] | タブバーのマウスの操作（選ぶ・閉じる・ピンを外す・中ボタン・右クリックとそのメニュー・並べ替え・左右のスクロール） |
 //! | [`palette_tests`] | パレットの開閉と実行（コマンド・ファイルの検索・テーマ・Vim の `:`・常に出す入力欄） |
+//! | [`palette_runs_tests`] | パレットに並ぶコマンドを 1 つずつパレットから実行すると、使用回数が 1 になる（コマンドごとの `#[test]`。足し忘れの見張り） |
 //! | [`everywhere_tests`] | すべてを検索の開閉（同じ操作で閉じる・Normal の Space 2 回）と選んだ行の実行、コマンドパレットの `recently used`、パレットの Undo / Redo |
 //! | [`double_shift_tests`] | Shift 2 回ですべてを検索を開く・閉じる（時刻・挟んだキー・マウス・スクロール・設定・変換中・前面でないとき・タブがいくつでも 1 回） |
 //! | [`arguments_tests`] | 起動の引数（`--diff`・`パス:行:列`・`+行`。開けないときの知らせ・始めの無題のタブを閉じるか） |
@@ -82,6 +83,7 @@ mod keys_tests;
 mod measure_tests;
 mod new_file_tests;
 mod notice_log_tests;
+mod palette_runs_tests;
 mod palette_tests;
 mod prompt_tests;
 mod recording_tests;
