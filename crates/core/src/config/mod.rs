@@ -202,7 +202,11 @@ impl ConfigEnum for FinalNewline {
 }
 
 /// ウインドウの枠まわり
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "設定ファイルの独立した ON / OFF の項目をそのまま持つ"
+)]
 pub struct WindowConfig {
     /// タイトルバーにコマンドパレットの入力欄を常に出す（`false` なら小さなアイコンだけ）
     pub command_bar: bool,
@@ -215,6 +219,22 @@ pub struct WindowConfig {
     pub status_bar_permissions: bool,
     /// エラーの知らせを OS の通知にも出す（既定は出さない。ステータスバーにはいつも出す。[`crate::app::os_notice`]）
     pub os_notifications: bool,
+    /// CSV / TSV と JSON のテキストのタブに、案内バー（カーソルの所が何かを出す 1 行）を出す（既定は出す。固定長の
+    /// レコードの案内バーは、設定によらず出す。[`crate::app::guide`]）
+    pub guide_bar: bool,
+}
+
+impl Default for WindowConfig {
+    fn default() -> Self {
+        Self {
+            command_bar: false,
+            tab_style: TabStyle::default(),
+            text_rendering: TextRendering::default(),
+            status_bar_permissions: false,
+            os_notifications: false,
+            guide_bar: true,
+        }
+    }
 }
 
 /// 文字の描き方（`window.text_rendering`）。字の縁を灰色の濃淡でぼかすか、画素の赤・緑・青を別々に使って

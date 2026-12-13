@@ -15,6 +15,7 @@ pub mod field_edit;
 pub mod find;
 pub mod fuzzy;
 pub mod go_to_file;
+pub mod guide;
 pub mod key_ledger;
 pub mod open_queue;
 pub mod os_notice;

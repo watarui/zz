@@ -1779,6 +1779,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ),
     ("Paste over the selection", "選んだ範囲に貼る"),
     (
+        "Path not shown for a text over 1 MiB",
+        "1 MiB を超えるテキストでは経路を出しません",
+    ),
+    (
         "Patterns use the Rust regex syntax (as in the find bar), not the Vim one",
         "パターンは Vim の書き方でなく、Rust の regex の書き方（検索バーと同じ）",
     ),
