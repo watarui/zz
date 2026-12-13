@@ -14,11 +14,10 @@ window-backdrop.root.title-bar.window-controls @1280,16.5 0x0 hidden
 window-backdrop.root.input-#1 @0,39 1280x293 focused=false
 window-backdrop.root.input-#1.input-state @10,39 1270x293 role=MultilineTextInput value=<156 chars #d2eb611af56a609a> focused=false
 window-backdrop.root.status-bar.mode @0,333 71x27
-window-backdrop.root.status-bar.status-right @1388,333 0x27 hidden
-window-backdrop.root.status-bar.status-right.key-guide-hint @1612,333 65x27 hidden
-window-backdrop.root.status-bar.status-right.status-fixed @1388,336.5 216x20 hidden
-window-backdrop.root.status-bar.status-right.status-fixed.read-only @1412,336.5 20x20 hidden role=Button description="Editable (click to make read-only)" focused=false
-window-backdrop.root.status-bar.status-right.status-fixed.wrap @1440,336.5 20x20 hidden role=Button description="Wrapping at the window width (click to turn off)" focused=false
-window-backdrop.root.status-bar.status-right.status-fixed.dropdown-menu:Name("language").popover:dropdown-menu:Name("language").language @1468,336.5 59x20 hidden role=Button label="Plain Text" description="Language" focused=false
-window-backdrop.root.status-bar.status-right.status-fixed.dropdown-menu:Name("line-ending").popover:dropdown-menu:Name("line-ending").line-ending @1535,336.5 21x20 hidden role=Button label="LF" description="Line ending for saving" focused=false
-window-backdrop.root.status-bar.status-right.status-fixed.dropdown-menu:Name("encoding").popover:dropdown-menu:Name("encoding").encoding @1564,336.5 40x20 hidden role=Button label="UTF-8" description="Encoding for saving" focused=false
+window-backdrop.root.status-bar.status-right @1052,333 228x27
+window-backdrop.root.status-bar.status-right.status-fixed @1052,336.5 216x20
+window-backdrop.root.status-bar.status-right.status-fixed.read-only @1076,336.5 20x20 role=Button description="Editable (click to make read-only)" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.wrap @1104,336.5 20x20 role=Button description="Wrapping at the window width (click to turn off)" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.dropdown-menu:Name("language").popover:dropdown-menu:Name("language").language @1132,336.5 59x20 role=Button label="Plain Text" description="Language" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.dropdown-menu:Name("line-ending").popover:dropdown-menu:Name("line-ending").line-ending @1199,336.5 21x20 role=Button label="LF" description="Line ending for saving" focused=false
+window-backdrop.root.status-bar.status-right.status-fixed.dropdown-menu:Name("encoding").popover:dropdown-menu:Name("encoding").encoding @1228,336.5 40x20 role=Button label="UTF-8" description="Encoding for saving" focused=false

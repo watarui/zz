@@ -241,14 +241,13 @@ window-backdrop.root.records-bar.field-readout @12,250.5 272x19.5
 window-backdrop.root.records-bar.line-length @300,250.5 108x19.5
 window-backdrop.root.status-bar.mode @0,273 71x27
 window-backdrop.root.status-bar.status-right @95,273 325x27
-window-backdrop.root.status-bar.status-right.key-guide-hint @554,273 65x27 hidden
-window-backdrop.root.status-bar.status-right.status-fixed @95,276.5 451x20
+window-backdrop.root.status-bar.status-right.status-fixed @95,276.5 313x20
 window-backdrop.root.status-bar.status-right.status-fixed.read-only @119,276.5 20x20 role=Button description="Editable (click to make read-only)" focused=false
 window-backdrop.root.status-bar.status-right.status-fixed.wrap @147,276.5 20x20 role=Button description="Wrapping at the window width (click to turn off)" focused=false
 window-backdrop.root.status-bar.status-right.status-fixed.dropdown-menu:Name("language").popover:dropdown-menu:Name("language").language @175,276.5 94x20 role=Button label="Sample Records" description="Language" focused=false
 window-backdrop.root.status-bar.status-right.status-fixed.dropdown-menu:Name("line-ending").popover:dropdown-menu:Name("line-ending").line-ending @277,276.5 35x20 role=Button label="CRLF" description="Line ending for saving" focused=false
 window-backdrop.root.status-bar.status-right.status-fixed.dropdown-menu:Name("encoding").popover:dropdown-menu:Name("encoding").encoding @320,276.5 40x20 role=Button label="UTF-8" description="Encoding for saving" focused=false
-window-backdrop.root.status-bar.status-right.status-fixed.records @368,276.5 178x19.5
+window-backdrop.root.status-bar.status-right.status-fixed.records @368,276.5 40x19.5
 == 29-dark-date
 window-backdrop.root.title-bar @0,0 760x33
 window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.0 @36,1 119x32 role=Tab selected=true focused=false
