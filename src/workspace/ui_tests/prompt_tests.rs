@@ -672,3 +672,84 @@ fn keys_reach_the_body_after_a_prompt_answered_while_reading(cx: &mut TestAppCon
     keys(cx, "x");
     assert_eq!(body(&view, cx).0, "ne alpha\n");
 }
+
+/// 作り話の固定長のレコードの定義（幅 6）。言語の一覧には入れず、開いたタブにだけ渡す
+const RECORDS: &str = "name = \"Sample Records\"\nextensions = [\"smp\"]\n\n[records]\nwidth = 6\n\
+                       encoding = \"UTF-8\"\n\n[[records.kind]]\nname = \"Detail\"\n\
+                       when = [{ at = 1, len = 2, is = [\"02\"] }]\n\
+                       fields = [{ name = \"Kind\", at = 1, len = 2 }]\n";
+
+/// 窓を入れて、固定長のレコードのファイル `/w/a.smp`（どの行も 6 桁）を開き、2 行目を 1 桁短くする
+fn open_unmatched_records(
+    cx: &mut TestAppContext,
+) -> (Entity<DocumentView>, &mut VisualTestContext) {
+    use zz_core::app::document::DocumentEvent;
+    use zz_core::syntax::{LanguageDefinition, Languages};
+
+    let mut languages = Languages::builtin();
+    languages.add(LanguageDefinition::parse(RECORDS).unwrap());
+    let language = languages.by_name("Sample Records").unwrap();
+    let host = Arc::new(MemoryHost::default().with_file("/w/a.smp", "02AB12\n02CD34\n"));
+    let (workspace, cx) = open_with(cx, &host, None, with_vim());
+    cx.update(|_, cx| crate::prompt::install(cx));
+    open_path(&workspace, cx, "/w/a.smp");
+    let view = document(&workspace, cx);
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.send_document(DocumentEvent::SetLanguage(language), window, cx);
+        });
+    });
+    cx.run_until_parked();
+    keys(cx, "jx");
+    assert_eq!(body(&view, cx).0, "02AB12\n2CD34\n");
+    (view, cx)
+}
+
+/// `:` のパレットから `command` を実行して固定長のレコードの形の問いを出し、Escape で取り消したあとは、本文に
+/// フォーカスが戻り、Vim のキーが効く（パレットの入力欄は閉じてもうないので、問いはその前に本文へフォーカスを移して
+/// から出す）
+fn keys_reach_the_body_after_cancelling_the_records_prompt(cx: &mut TestAppContext, command: &str) {
+    let (view, cx) = open_unmatched_records(cx);
+    keys(cx, &format!(":{command}<enter>"));
+    render(cx);
+    assert!(prompt_shown(cx), "形に合わないまま書く前に尋ねる");
+    press(cx, "escape");
+    render(cx);
+    assert!(!prompt_shown(cx));
+    keys(cx, "x");
+    assert_eq!(body(&view, cx).0, "02AB12\nCD34\n");
+}
+
+/// 固定長のレコードの形の問いを出す `:` のコマンドごとに、取り消したあとに本文へキーが届くことを確かめる
+macro_rules! records_prompt_entries {
+    ($($name:ident: $command:literal;)*) => {$(
+        #[gpui_kit::test]
+        fn $name(cx: &mut TestAppContext) {
+            keys_reach_the_body_after_cancelling_the_records_prompt(cx, $command);
+        }
+    )*};
+}
+
+records_prompt_entries! {
+    keys_reach_the_body_after_cancelling_the_records_prompt_of_write: "w";
+    keys_reach_the_body_after_cancelling_the_records_prompt_of_write_quit: "wq";
+    keys_reach_the_body_after_cancelling_the_records_prompt_of_exit: "x";
+    keys_reach_the_body_after_cancelling_the_records_prompt_of_save_as: "sav /w/b.smp";
+}
+
+/// `:w` の固定長のレコードの形の問いで「保存する」を選んで書いたあとも、本文にキーが届く
+#[gpui_kit::test]
+fn keys_reach_the_body_after_saving_from_the_records_prompt(cx: &mut TestAppContext) {
+    let (view, cx) = open_unmatched_records(cx);
+    keys(cx, ":w<enter>");
+    render(cx);
+    assert!(prompt_shown(cx), "形に合わないまま書く前に尋ねる");
+    // フォーカスは取り消しにあるので、隣の「保存する」へ移って Enter
+    press(cx, "h");
+    press(cx, "enter");
+    render(cx);
+    assert!(!prompt_shown(cx));
+    assert!(!view.read_with(cx, |view, _| view.has_unsaved_changes()));
+    keys(cx, "x");
+    assert_eq!(body(&view, cx).0, "02AB12\nCD34\n");
+}

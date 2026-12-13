@@ -865,6 +865,9 @@ impl DocumentView {
             self.document.encoding(),
             crate::i18n::language(),
         );
+        // 問いは、出した時のフォーカスへ答えたあとに戻す。`:w` `:sav` は `:` のパレット（か浮かせたバー）を閉じた
+        // 同じ処理の中で来て、フォーカスはまだ閉じた入力欄にあるので、先に本文へ移す（`:q` の問いと同じ）
+        self.sync_focus(window, cx);
         let answer = prompt::ask(
             t(SAVE_UNMATCHED_RECORDS),
             Some(&detail),
