@@ -489,6 +489,39 @@ impl DocumentView {
         }
     }
 
+    /// 読み込み中のタブに中身を入れた（[`DocumentView::populate`]）: Vim に置いたカーソル `cursor` を知らせ
+    /// （[`Vim::text_populated`]）、返ったカーソルか選択を置く。Vim を使わないときは置かない（行の終わりにも置ける）。
+    ///
+    /// `Event::SelectionChanged` は渡さない（打ちかけのキーが消え、空の選択では Visual モードを抜ける）。`/` `?` の
+    /// コマンドラインを開いていれば、入力欄の今の文字をもう 1 度渡し、読んだ中身で探し直してもらう
+    pub(super) fn vim_text_populated(
+        &mut self,
+        cursor: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let effects = self
+            .vim
+            .machine
+            .text_populated(&RopeText(self.editor.read(cx).text()), cursor);
+        if self.active_vim().is_some() {
+            self.apply_all(effects, window, cx);
+        }
+        self.expect_current_selection(cx);
+        self.sync_cursor(cx);
+        let searching = matches!(
+            self.vim.machine.command_line(),
+            Some((
+                CommandLineKind::SearchForward | CommandLineKind::SearchBackward,
+                _
+            ))
+        );
+        if searching && self.active_vim().is_some() {
+            let text = self.vim.command_line.read(cx).value();
+            self.send_to_vim(Event::CommandLineChanged(text.as_str().into()), window, cx);
+        }
+    }
+
     /// Vim の依頼を並んだ順に当てる
     fn apply_all(&mut self, effects: Vec<VimEffect>, window: &mut Window, cx: &mut Context<Self>) {
         let mut effects = effects.into_iter().peekable();

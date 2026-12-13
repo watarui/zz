@@ -215,7 +215,7 @@ impl DocumentView {
     /// 付帯情報の状態機械に起きたことを渡し、返った依頼を当てる。
     ///
     /// Event → Effect の行（`document.handled`）を書く。打つたび・動くたびに来るもの（テキストが変わった・カーソルが
-    /// 動いた）は trace だけ、ほかは debug。Event は渡すと無くなるので、形は渡す前に取る（書かない細かさなら作らない。
+    /// 動いた）と、読み込み中のタブに入れる本文の全部を持つもの（読み終えた）は trace だけ、ほかは debug。Event は渡すと無くなるので、形は渡す前に取る（書かない細かさなら作らない。
     /// 読んだ本文の全部を持つ `Loaded` も、形は上限で切れる）
     pub fn send_document(
         &mut self,
@@ -223,9 +223,13 @@ impl DocumentView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // 読み終えた（`Opened`）は、読んだ本文と、読んだもので作った付帯情報（パスを含む）を持つ。入れたことは、画面が
+        // debug の行に数だけ書く
         let quiet = matches!(
             event,
-            DocumentEvent::TextChanged(_) | DocumentEvent::CursorMoved(_)
+            DocumentEvent::TextChanged(_)
+                | DocumentEvent::CursorMoved(_)
+                | DocumentEvent::Opened { .. }
         );
         let level = if quiet {
             log::Level::Trace

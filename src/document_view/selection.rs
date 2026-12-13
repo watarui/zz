@@ -31,6 +31,7 @@ impl SelectionWatch {
     }
 
     /// 保存しておいたカーソルの位置に戻した（付帯情報にも、もう知らせたものとして覚える）
+    #[cfg(test)]
     fn restore(&mut self, offset: usize) {
         self.expected = offset..offset;
         self.reported_cursor = offset;
@@ -68,7 +69,9 @@ impl DocumentView {
         self.selection.expect(offset..offset);
     }
 
-    /// 保存しておいたカーソルの位置に戻す（付帯情報にも、もう知らせたものとして覚える）
+    /// 保存しておいたカーソルの位置に戻す（付帯情報にも、もう知らせたものとして覚える。テストが、開いたあとに
+    /// カーソルを置くのに使う）
+    #[cfg(test)]
     pub(super) fn restore_cursor(&mut self, offset: usize, cx: &mut Context<Self>) {
         self.select(offset..offset, cx);
         self.selection.restore(offset);

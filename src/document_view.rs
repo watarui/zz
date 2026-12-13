@@ -345,7 +345,35 @@ impl DocumentView {
         self.document.remembers_as_recent()
     }
 
-    /// 読み込んだファイル（`disk` は読む前に取ったディスクの印。新しいファイルなら [`KnownDisk::Absent`] と空の中身）
+    /// 読み込み中と出す仮の画面: 付帯情報 `document` と空の中身で作る。読み終えたら、画面を作り直さずに、同じ画面へ
+    /// 読んだものを入れる（[`Self::populate_file`]・[`Self::populate_restored`]）。読み込みを始めるのは呼び出し側
+    /// （[`Self::start_loading`]）
+    pub fn placeholder(
+        config: AppConfig,
+        host: Arc<dyn Host>,
+        document: Document,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        Self::new(config, host, document, SharedString::default(), window, cx)
+    }
+
+    /// ファイル `path` を読む間の仮の画面（[`Self::placeholder`]）。言語はパスで決める（ディスクの印はまだ知らない）
+    pub fn file_placeholder(
+        config: AppConfig,
+        host: Arc<dyn Host>,
+        path: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let empty = DecodedFile::empty();
+        let language = crate::languages::detect(&path, "");
+        let document = Document::from_file(path, &empty, language, KnownDisk::Unknown);
+        Self::placeholder(config, host, document, window, cx)
+    }
+
+    /// 読み込んだファイル（`disk` は読む前に取ったディスクの印。新しいファイルなら [`KnownDisk::Absent`] と空の中身）。
+    /// 裏で読むときと同じく、仮の画面を作って読み込みを始め、その場で中身を入れる
     pub fn file(
         config: AppConfig,
         host: Arc<dyn Host>,
@@ -355,19 +383,14 @@ impl DocumentView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let language = crate::languages::detect(&path, &loaded.text);
-        let document = Document::from_file(path, &loaded, language, disk);
-        Self::new(
-            config,
-            host,
-            document,
-            loaded.text.into_inner().into(),
-            window,
-            cx,
-        )
+        let mut this = Self::file_placeholder(config, host, path.clone(), window, cx);
+        this.start_loading(window, cx);
+        this.populate_file(path, loaded, disk, None, window, cx);
+        this
     }
 
-    /// 保存しておいた付帯情報とテキストから戻す（テキストはセッションから読んだものを写さずに渡す）
+    /// 保存しておいた付帯情報とテキストから戻す（テキストはセッションから読んだものを写さずに渡す）。裏で読むときと
+    /// 同じく、残した付帯情報と空の中身で仮の画面を作って読み込みを始め、その場で中身を入れる
     pub fn restored(
         config: AppConfig,
         host: Arc<dyn Host>,
@@ -377,17 +400,10 @@ impl DocumentView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let mut this = Self::new(config, host, document, text.into(), window, cx);
-        // ファイルが機微な定義に当たるかを、今の言語の一覧で引き直して渡す（言語を選び直せるかに使う）
-        if let Some(detected) = this.detected_now(cx) {
-            this.send_document(DocumentEvent::Redetected(detected), window, cx);
-        }
-        let cursor =
-            zz_core::text::floor_char_boundary(&RopeText(this.editor.read(cx).text()), cursor);
-        this.restore_cursor(cursor, cx);
-        this.send_to_vim(Event::SelectionChanged, window, cx);
-        // 表で開いたなら、戻したカーソルのセルから始める
-        this.table_follow_editor(window, cx);
+        let placeholder = Document::restore(document.snapshot(), "");
+        let mut this = Self::placeholder(config, host, placeholder, window, cx);
+        this.start_loading(window, cx);
+        this.populate_restored(document, text, cursor, None, window, cx);
         this
     }
 
@@ -532,6 +548,123 @@ impl DocumentView {
         self.tell_weight(cx);
         self.refresh_file_mode();
         self.refresh_git(window, cx);
+    }
+}
+
+/// 読み込み中のタブ（仮の画面）に、読んだものを入れる
+impl DocumentView {
+    /// 読んだファイルを入れる（[`Self::populate`]。言語はパスと中身で決める。カーソルは `position` がなければ先頭）
+    pub fn populate_file(
+        &mut self,
+        path: PathBuf,
+        loaded: DecodedFile,
+        disk: KnownDisk,
+        position: Option<zz_core::cli::Position>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let language = crate::languages::detect(&path, &loaded.text);
+        let read = Document::from_file(path, &loaded, language, disk);
+        let text = Arc::from(loaded.text.into_inner());
+        self.populate(read, text, 0, position, window, cx);
+    }
+
+    /// 戻したタブの付帯情報 `document` とテキストを入れる（[`Self::populate`]。カーソルは `position` がなければ
+    /// 残した `cursor`）。ファイルが機微な定義に当たるかを、今の言語の一覧で引き直して渡す（言語を選び直せるかに使う）
+    pub fn populate_restored(
+        &mut self,
+        document: Document,
+        text: Arc<str>,
+        cursor: usize,
+        position: Option<zz_core::cli::Position>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.populate(document, text, cursor, position, window, cx) {
+            return;
+        }
+        if let Some(detected) = self.detected_now(cx) {
+            self.send_document(DocumentEvent::Redetected(detected), window, cx);
+        }
+    }
+
+    /// 読み込み中のタブ（空の中身の仮の画面）に、読んだ中身 `text` を入れる（[`DocumentEffect::Populate`]）。
+    ///
+    /// 利用者の編集ではないので、元に戻す履歴は入れた中身から始め直す（空の中身へは戻れない。付帯情報も入れた中身を
+    /// 最初の版にしている）。エディタコンポーネントは入れても変化を知らせないので、テキストから描く機能には自分で
+    /// 配る。検索バーには、カーソルを置いてから画面が知らせる（[`DocumentView::populate`]）
+    ///
+    /// [`DocumentEffect::Populate`]: zz_core::app::document::DocumentEffect::Populate
+    pub(super) fn populate_text(
+        &mut self,
+        text: std::sync::Arc<str>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let _span = crate::instrument::span("editor.populate");
+        self.forget_text_copy();
+        // ラベルジャンプの途中なら、やめる（候補が空の中身の所を指す）
+        self.vim.machine.stop_label_jump();
+        self.editor
+            .update(cx, |state, cx| state.set_value(text, window, cx));
+        let rope = self.editor.read(cx).text().clone();
+        self.history = edit_history::EditRecorder::new(rope);
+        // 改行で終わっているかを、付帯情報が追う（保存で終わりの改行を戻す）
+        self.document
+            .note_text(&RopeText(self.editor.read(cx).text()));
+        self.distribute_text(window, cx);
+    }
+
+    /// 読んだもので作った付帯情報 `read` と中身 `text` を入れる。画面を作り直さないので、Vim のモード・打ちかけの
+    /// キー・開いているコマンドライン・検索バー・フォーカスはそのまま続く。中身で決まるもの（言語・重さ・折り返し・
+    /// 色付け・表・プレビュー）は付帯情報が決め直す（[`DocumentEvent::Opened`]）。
+    ///
+    /// カーソルは、位置 `position`（起動の引数の `ファイル:行`）があればそこ、なければ `cursor`（文字の境目に丸める）。
+    /// そのあとで Vim に知らせ（[`Self::vim_text_populated`]）、検索バーに一致を選び直してもらい、表表示なら表の
+    /// カーソルをそのセルへ動かし、カーソルを見せる。開く読み込みの途中でなければ（仮の画面でない・もう入れた）、
+    /// 何もせずに `false`
+    fn populate(
+        &mut self,
+        read: Document,
+        text: Arc<str>,
+        cursor: usize,
+        position: Option<zz_core::cli::Position>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !self.document.is_opening() {
+            log::debug!("document.populate_skipped reason=not_opening");
+            return false;
+        }
+        let _span = crate::instrument::span("document.populate");
+        let event = DocumentEvent::Opened {
+            document: Box::new(read),
+            text: zz_core::user_text::UserText::new(text),
+            cursor,
+        };
+        self.send_document(event, window, cx);
+        log::debug!(
+            "document.populated bytes={} generation={}",
+            self.editor.read(cx).text().len(),
+            self.document.generation()
+        );
+        let cursor = match position {
+            Some(position) => {
+                let text = RopeText(self.editor.read(cx).text());
+                let offset = zz_core::cli::offset_at(&text, position);
+                self.select(offset..offset, cx);
+                offset
+            }
+            None => self.editor.read(cx).cursor(),
+        };
+        self.vim_text_populated(cursor, window, cx);
+        self.send_find(FindEvent::TextPopulated, window, cx);
+        self.table_follow_editor(window, cx);
+        self.reveal_cursor(cx);
+        self.log_weight(cx);
+        self.refresh_file_mode();
+        cx.notify();
+        true
     }
 }
 

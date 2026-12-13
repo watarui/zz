@@ -420,33 +420,6 @@ impl DocumentView {
         Verdict::Allow
     }
 
-    /// 読み込み中のタブ（空の中身の仮の画面）に、読んだ中身 `text` を入れる（[`DocumentEffect::Populate`]）。
-    ///
-    /// 利用者の編集ではないので、元に戻す履歴は入れた中身から始め直す（空の中身へは戻れない。付帯情報も入れた中身を
-    /// 最初の版にしている）。エディタコンポーネントは入れても変化を知らせないので、テキストから描く機能には自分で
-    /// 配る。検索バーには、カーソルを置いてから画面が知らせる（[`DocumentView::populate`]）
-    ///
-    /// [`DocumentEffect::Populate`]: zz_core::app::document::DocumentEffect::Populate
-    pub(super) fn populate_text(
-        &mut self,
-        text: std::sync::Arc<str>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let _span = crate::instrument::span("editor.populate");
-        self.forget_text_copy();
-        // ラベルジャンプの途中なら、やめる（候補が空の中身の所を指す）
-        self.vim.machine.stop_label_jump();
-        self.editor
-            .update(cx, |state, cx| state.set_value(text, window, cx));
-        let rope = self.editor.read(cx).text().clone();
-        self.history = super::edit_history::EditRecorder::new(rope);
-        // 改行で終わっているかを、付帯情報が追う（保存で終わりの改行を戻す）
-        self.document
-            .note_text(&RopeText(self.editor.read(cx).text()));
-        self.distribute_text(window, cx);
-    }
-
     /// `range` を `text` に置き換え、頼んだ置き換えとして、置き換える前のカーソルと一緒に記録する（差分で記録すると、
     /// 前と後で同じ頭の文字が削られ、元に戻したカーソルが置き換えた所の頭からずれる。`saved` は元に戻す段が
     /// 保存する行）。カーソルは置き換えた文字列の後ろ。
