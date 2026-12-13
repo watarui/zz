@@ -833,6 +833,34 @@ fn norm_tells_the_text_change_once(cx: &mut TestAppContext) {
     assert_eq!(generation(cx), before + 2);
 }
 
+/// テキストの変化の知らせを受けて履歴を追いつかせる（今のテキストと履歴の写しを比べる。10 MB で約 1 万の塊）
+/// のは、前に配った版のままで配るのを省くときだけ。版が上がった変化（Vim の編集・元に戻す）と、同期で追いついた
+/// あとの古い知らせ（`:norm` と `:g` は行ごとに知らせが来る）では追いつかせない
+#[gpui_kit::test]
+fn vim_edits_do_not_catch_up_the_history_before_distributing(cx: &mut TestAppContext) {
+    use super::super::catch_ups_before_distributing;
+    let (view, cx) = open(cx, "a.txt", "a\nb\nc\n", |_| {});
+    let before = catch_ups_before_distributing();
+    keys(cx, "xihello<esc>u");
+    assert_eq!(text(&view, cx), "\nb\nc\n");
+    keys(cx, ":%norm Ax<enter>");
+    assert_eq!(text(&view, cx), "x\nbx\ncx\n");
+    keys(cx, ":g/x/s/$/y/<enter>");
+    assert_eq!(text(&view, cx), "xy\nbxy\ncxy\n");
+    assert_eq!(catch_ups_before_distributing() - before, 0);
+}
+
+/// Vim を使わずに打った字（エディタコンポーネントが自分で書いた変化）でも、配るときは履歴を追いつかせない
+#[gpui_kit::test]
+fn typing_without_vim_does_not_catch_up_the_history(cx: &mut TestAppContext) {
+    use super::super::catch_ups_before_distributing;
+    let (view, cx) = open(cx, "a.txt", "abc\n", without_vim);
+    let before = catch_ups_before_distributing();
+    keys(cx, "xy<bs>z");
+    assert_eq!(text(&view, cx), "xzabc\n");
+    assert_eq!(catch_ups_before_distributing() - before, 0);
+}
+
 // MARK: 保存していない変更
 
 /// 元に戻して、保存したときのテキスト（の版）に戻れば、保存していない変更はない

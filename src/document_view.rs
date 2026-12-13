@@ -679,14 +679,30 @@ impl DocumentView {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    /// このスレッドで、テキストの変化の知らせを受けて、配る前に履歴を追いつかせた回数（配るときに追いつかせて
+    /// いないかを数える）
+    static CATCH_UPS_BEFORE_DISTRIBUTING: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// このスレッドで、テキストの変化の知らせを受けて、配る前に履歴を追いつかせた回数
+#[cfg(test)]
+pub(crate) fn catch_ups_before_distributing() -> usize {
+    CATCH_UPS_BEFORE_DISTRIBUTING.with(std::cell::Cell::get)
+}
+
 /// 起きたことを機能に配る
 impl DocumentView {
     /// テキストが変わった。前に配ったときと同じ版（同じテキスト）なら配らない（`:norm` は行ごとに変化の知らせが
     /// 来るが、全部の行を当ててから届くので、配るのは 1 回）
     fn text_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let _span = crate::instrument::span("document.text_changed");
-        // 版が同じならテキストも同じ、に頼って省くので、省く前に記録し損ねた編集を記録する
+        // 版が同じならテキストも同じ、に頼って省くので、省く前に記録し損ねた編集を記録する（省かないときは追いつかせ
+        // ない。追いつかせるには、今のテキストと履歴の写しを比べる手間がかかる）
         if self.history.unchanged_since_distributed() {
+            #[cfg(test)]
+            CATCH_UPS_BEFORE_DISTRIBUTING.with(|count| count.set(count.get() + 1));
             self.catch_up_history(cx);
         }
         let Some(revision) = self.history.revision_to_distribute() else {
