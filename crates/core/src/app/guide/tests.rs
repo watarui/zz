@@ -365,6 +365,85 @@ fn a_tsv_cell_is_found_by_tabs() {
     assert_eq!((shown.column, shown.name()), (1, Some("label")));
 }
 
+// JSON の案内
+
+fn key(name: &str) -> JsonStep {
+    JsonStep::Key(name.to_string())
+}
+
+#[test]
+fn the_json_guide_is_the_path_to_the_cursor() {
+    let text = r#"{"servers": [{"name": "a"}]}"#;
+    assert_eq!(
+        json_guide(&JsonOutline::scan(text), at(text, "\"a\"")),
+        JsonGuide {
+            steps: vec![key("servers"), JsonStep::Index(0), key("name")],
+            skipped: 0,
+        }
+    );
+}
+
+#[test]
+fn the_json_guide_outside_the_root_is_empty() {
+    let text = "{\"a\": 1}\n";
+    assert_eq!(
+        json_guide(&JsonOutline::scan(text), text.len()),
+        JsonGuide::default()
+    );
+}
+
+#[test]
+fn a_path_of_six_steps_is_shown_whole() {
+    let text = r#"{"a": {"b": {"c": {"d": {"e": {"f": 1}}}}}}"#;
+    let shown = json_guide(&JsonOutline::scan(text), at(text, "1"));
+    assert_eq!(shown.skipped, 0);
+    assert_eq!(
+        shown.steps,
+        ["a", "b", "c", "d", "e", "f"].map(key).to_vec()
+    );
+}
+
+#[test]
+fn a_path_over_six_steps_keeps_the_last_six() {
+    let text = r#"{"a": {"b": {"c": {"d": {"e": {"f": {"g": [1]}}}}}}}"#;
+    let shown = json_guide(&JsonOutline::scan(text), at(text, "1"));
+    assert_eq!(shown.skipped, 2);
+    assert_eq!(
+        shown.steps,
+        [
+            key("c"),
+            key("d"),
+            key("e"),
+            key("f"),
+            key("g"),
+            JsonStep::Index(0)
+        ]
+    );
+}
+
+#[test]
+fn a_json_line_is_read_alone() {
+    let line = r#"{"user": {"id": 7}}"#;
+    assert_eq!(
+        json_line_guide(line, at(line, "7")).steps,
+        [key("user"), key("id")]
+    );
+}
+
+#[test]
+fn a_json_line_past_its_end_is_empty() {
+    let line = r#"{"a": 1}"#;
+    assert_eq!(json_line_guide(line, line.len() + 4), JsonGuide::default());
+}
+
+#[test]
+fn a_json_line_over_the_long_line_limit_is_empty() {
+    let line = format!(r#"{{"a": "{}"}}"#, "x".repeat(LONG_LINE_BYTES));
+    assert_eq!(json_line_guide(&line, 3), JsonGuide::default());
+    let line = format!(r#"{{"a": "{}"}}"#, "x".repeat(LONG_LINE_BYTES - 10));
+    assert_eq!(json_line_guide(&line, 3).steps, [key("a")]);
+}
+
 proptest! {
     /// どのオフセットでも答えを返し、列はその行のセルの中にある。見出しなしのタブでは名前も注意もない
     #[test]

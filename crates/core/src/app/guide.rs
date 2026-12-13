@@ -5,16 +5,24 @@
 //!
 //! - 固定長のレコード: レコードの案内（[`crate::app::records::readout`]）をそのまま使う。設定によらず出す
 //! - CSV / TSV: 表表示と同じ索引（[`Sheet`]）から、列の名前・列・この行のセルの数を求める（[`table_guide`]）
+//! - JSON: 値の範囲の表（[`JsonOutline`]）から、キーと配列の番号の経路を求める（[`json_guide`]）。JSON Lines は
+//!   カーソルの行だけから求める（[`json_line_guide`]）
 //!
 //! 列の名前・キー・値は本文の文字なので、ログには書かない（書くのは種類と数だけ）。
 
 use crate::app::records::RecordReadout;
 use crate::config::WindowConfig;
+use crate::json_outline::{JsonOutline, JsonStep};
+use crate::layout::LONG_LINE_BYTES;
 use crate::sheet::{CellPos, Delimiter, Sheet};
 use crate::syntax::Language;
 
 /// 本文が 1 MiB を超える JSON で、経路の代わりに薄い色で出す文（Shell が今の言語にする）
 pub const TOO_LARGE: &str = crate::text!("Path not shown for a text over 1 MiB");
+
+/// JSON の経路で出す段の数の上限。超えたら頭を `…` にして、終わりのこの数の段だけを出す（深い所では、終わりの
+/// ほうがカーソルの所を表すため）
+pub const JSON_PATH_STEPS: usize = 6;
 
 /// JSON の言語の文法の名前（言語の定義の `grammar`）。ほかの拡張子に JSON の文法を当てた言語も JSON として扱う
 const JSON_GRAMMAR: &str = "json";
@@ -91,6 +99,8 @@ pub enum Guide {
     Records(RecordReadout),
     /// CSV / TSV の、カーソルのセルの列
     Table(TableGuide),
+    /// JSON の、カーソルの所までのキーと配列の番号の経路
+    Json(JsonGuide),
     /// 本文が大きいので JSON の経路を求めない（[`TOO_LARGE`] を薄い色で出す）
     TooLarge,
 }
@@ -175,6 +185,35 @@ pub fn table_guide(
 fn column_name(sheet: &Sheet, text: &str, pos: CellPos) -> Option<String> {
     let value = sheet.value(text, pos);
     (!value.trim().is_empty()).then(|| value.replace('\n', " "))
+}
+
+/// JSON の案内: 左に、根からカーソルの所までのキーと配列の番号の経路（`servers › 0 › name`）。右はなし
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct JsonGuide {
+    /// 出す経路の段（終わりの [`JSON_PATH_STEPS`] 段まで）。空なら左は空（根の値の外・根の値そのものの上・壊れた所
+    /// より後ろ）
+    pub steps: Vec<JsonStep>,
+    /// 頭で省いた段の数（0 でなければ、頭に `…` を出す）
+    pub skipped: usize,
+}
+
+/// `cursor`（テキストの中の UTF-8 のオフセット）の JSON の経路。`outline` はテキスト全体から作った値の範囲の表
+#[must_use]
+pub fn json_guide(outline: &JsonOutline, cursor: usize) -> JsonGuide {
+    let mut steps = outline.path_at(cursor);
+    let skipped = steps.len().saturating_sub(JSON_PATH_STEPS);
+    steps.drain(..skipped);
+    JsonGuide { steps, skipped }
+}
+
+/// JSON Lines の 1 行（改行を含まない）の、`column`（行の頭からの UTF-8 のオフセット）の経路。テキストの大きさに
+/// よらず求める。行が [`LONG_LINE_BYTES`] を超えたら空
+#[must_use]
+pub fn json_line_guide(line: &str, column: usize) -> JsonGuide {
+    if line.len() > LONG_LINE_BYTES {
+        return JsonGuide::default();
+    }
+    json_guide(&JsonOutline::scan(line), column)
 }
 
 #[cfg(test)]

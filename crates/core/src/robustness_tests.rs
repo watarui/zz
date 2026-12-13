@@ -9,12 +9,14 @@
 use proptest::prelude::*;
 
 use crate::app::field_edit::{FieldEdit, FieldEditEvent};
+use crate::app::guide::json_line_guide;
 use crate::app::records::{FieldMasking, check, line_bytes, readout, save_concerns};
 use crate::config::TEMPLATE;
 use crate::encoding::{
     CodeWidths, LineEnding, OriginalBytes, SaveLineEndings, TextEncoding, decode, decode_as,
     encode_with, original_bytes,
 };
+use crate::json_outline::JsonOutline;
 use crate::jsonc;
 use crate::records::{FieldFormat, RecordKind};
 use crate::sheet::{CellPos, Delimiter, Sheet};
@@ -145,6 +147,13 @@ proptest! {
     #[test]
     fn jsonc_never_panics(text in tricky_text(80)) {
         let _ = jsonc::to_json(&text);
+    }
+
+    #[test]
+    fn json_outline_never_panics(text in tricky_text(80), offset in 0..100_usize) {
+        let outline = JsonOutline::scan(&text);
+        let _ = outline.path_at(offset);
+        let _ = json_line_guide(&text, offset);
     }
 
     #[test]
