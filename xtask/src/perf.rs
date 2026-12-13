@@ -536,12 +536,20 @@ fn running(pid: u32) -> bool {
         .is_none_or(|status| status.success())
 }
 
-/// 1 分の load（100 倍した整数）。Linux の `/proc/loadavg`。ほかの OS では `None`
+/// 1 分の load（100 倍した整数）。Linux は `/proc/loadavg`、macOS は `sysctl -n vm.loadavg`。ほかの OS では `None`
 fn load_hundredths() -> Option<u32> {
-    if !cfg!(target_os = "linux") {
-        return None;
+    if cfg!(target_os = "linux") {
+        parse_load(&fs::read_to_string("/proc/loadavg").ok()?)
+    } else if cfg!(target_os = "macos") {
+        let output = Command::new("/usr/sbin/sysctl")
+            .args(["-n", "vm.loadavg"])
+            .stderr(Stdio::null())
+            .output()
+            .ok()?;
+        parse_sysctl_load(&String::from_utf8_lossy(&output.stdout))
+    } else {
+        None
     }
-    parse_load(&fs::read_to_string("/proc/loadavg").ok()?)
 }
 
 /// `/proc/loadavg` の中身（`2.10 1.50 1.20 3/900 12345`）の頭の値を、100 倍した整数にする
@@ -549,6 +557,11 @@ fn parse_load(text: &str) -> Option<u32> {
     let (whole, fraction) = text.split_whitespace().next()?.split_once('.')?;
     let fraction = fraction.get(..2)?;
     Some(whole.parse::<u32>().ok()? * 100 + fraction.parse::<u32>().ok()?)
+}
+
+/// macOS の `sysctl -n vm.loadavg` の出力（`{ 2.10 1.50 1.20 }`）の頭の値を、100 倍した整数にする
+fn parse_sysctl_load(text: &str) -> Option<u32> {
+    parse_load(text.trim_start().strip_prefix('{')?)
 }
 
 /// 1970-01-01 からの秒を、UTC の日付（`2026-12-10`）にする
@@ -1518,6 +1531,18 @@ mod tests {
         assert_eq!(parse_load("12.00 8.00 4.00 2/300 9\n"), Some(1_200));
         assert_eq!(parse_load(""), None);
         assert_eq!(parse_load("busy"), None);
+    }
+
+    /// macOS の `sysctl -n vm.loadavg` は、3 つの値を波括弧で囲んで出す
+    #[test]
+    fn the_load_on_macos_is_read_in_hundredths() {
+        assert_eq!(parse_sysctl_load("{ 2.10 1.50 1.20 }\n"), Some(210));
+        assert_eq!(parse_sysctl_load("{ 15.11 8.40 5.48 }\n"), Some(1_511));
+        assert_eq!(parse_sysctl_load("{ 0.00 0.01 0.05 }"), Some(0));
+        assert_eq!(parse_sysctl_load(""), None);
+        assert_eq!(parse_sysctl_load("{ }\n"), None);
+        // 囲みのない形（Linux の形）は読まない
+        assert_eq!(parse_sysctl_load("2.10 1.50 1.20 3/900 12345\n"), None);
     }
 
     #[test]
