@@ -4,6 +4,7 @@ pub mod cursor;
 pub mod invisibles;
 pub mod selection;
 pub mod status_column;
+pub mod status_fit;
 
 use std::ops::Range;
 

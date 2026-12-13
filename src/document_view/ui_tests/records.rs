@@ -89,7 +89,7 @@ fn language_of(definition: &str) -> Language {
 }
 
 /// プレーンテキストで開いたタブを、作り話のレコードの言語にする
-fn open_records(
+pub(super) fn open_records(
     cx: &mut TestAppContext,
     configure: impl FnOnce(&mut AppConfig),
 ) -> (Entity<DocumentView>, &mut VisualTestContext) {

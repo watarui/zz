@@ -70,6 +70,7 @@ mod selection_corners;
 mod selection_summary;
 mod shared_text;
 mod status_bar;
+mod status_fit;
 mod status_menus;
 mod sync;
 mod table;
@@ -230,6 +231,8 @@ pub struct DocumentView {
     selection_summary: SummaryMemo,
     /// ステータスバーに出す行と列の覚え（同じテキストの同じ所を描くたびに数え直さない）
     status_position: PositionMemo,
+    /// ステータスバーの幅の覚え（狭いウインドウで、何をどこまで出すかを決める）
+    status_measure: Rc<status_fit::StatusMeasure>,
     /// エディタコンポーネントに最後に入れた値（変わったときだけ入れ直すための覚え）
     applied: Applied,
     /// 元に戻す履歴（テキストに起きた編集の記録）
@@ -430,6 +433,7 @@ impl DocumentView {
             text_copy: TextCopy::default(),
             selection_summary: SummaryMemo::default(),
             status_position: PositionMemo::default(),
+            status_measure: Rc::default(),
             applied: Applied::new(&config, &document, column_colors, field_tints),
             history: edit_history::EditRecorder::new(state.read(cx).text().clone()),
             vim: VimSide::new(

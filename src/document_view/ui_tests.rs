@@ -53,6 +53,7 @@ mod search_line;
 mod selection_summary;
 mod shared_text;
 mod status_menus;
+mod status_fit;
 mod status_position;
 mod table_a1;
 mod table_basic;

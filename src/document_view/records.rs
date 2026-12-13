@@ -41,6 +41,7 @@ use zz_core::app::records::{
 };
 use zz_core::encoding::{CodeWidths, TextEncoding};
 use zz_core::i18n::{Message, UiLanguage};
+use zz_core::layout::status_fit::TextFit;
 use zz_core::records::{ColumnSpan, ColumnUnit, FieldReading, RecordLayout};
 use zz_core::syntax::Language;
 use zz_core::syntax::lines::LineScanner as _;
@@ -830,9 +831,14 @@ impl RecordsView {
         ))
     }
 
-    /// ステータスバーのレコードの長さの項目（見張っていなければ `None`）。押しても何も起きない（ボタンにしない）
-    pub(super) fn render_status(&self, document: &Document, cx: &App) -> Option<AnyElement> {
-        let (text, warns) = self.status(document)?;
+    /// ステータスバーのレコードの長さの項目（見張っていなければ `None`）。押しても何も起きない（ボタンにしない）。
+    /// `fit` が切り詰めると決めたら、その幅に切り詰めて終わりを `…` にする
+    pub(super) fn render_status(
+        &self,
+        (text, warns): (String, bool),
+        fit: TextFit,
+        cx: &App,
+    ) -> Option<AnyElement> {
         let Watching::On { language, .. } = &self.state else {
             return None;
         };
@@ -842,6 +848,7 @@ impl RecordsView {
             .id(STATUS_ID)
             .flex_none()
             .when(warns, |this| this.text_color(warning))
+            .when_some(fit.limit(), |this, width| this.max_w(px(width)).truncate())
             .child(text)
             .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
             .test_support();
