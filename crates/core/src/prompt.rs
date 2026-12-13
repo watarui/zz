@@ -55,22 +55,6 @@ impl Choices {
         Self::of(label, Role::Lose)
     }
 
-    /// 失う側の肯定（`label`）と、`cancel` と名付けた取り消し（「終了する」と「待つ」のように、取り消すと今の
-    /// ことを続ける問い）
-    #[must_use]
-    pub fn lose_or(label: &'static str, cancel: &'static str) -> Self {
-        Self(vec![
-            Choice {
-                label,
-                role: Role::Lose,
-            },
-            Choice {
-                label: cancel,
-                role: Role::Cancel,
-            },
-        ])
-    }
-
     fn of(label: &'static str, role: Role) -> Self {
         Self(vec![
             Choice { label, role },
@@ -292,26 +276,6 @@ mod tests {
                 },
             ]
         );
-    }
-
-    /// 取り消しに名前を付けた問いも、失う側の肯定が左、取り消しが右。取り消しのボタンは付けた名前で出す
-    #[test]
-    fn the_cancel_button_can_be_named() {
-        let choices = Choices::lose_or("Quit", "Wait");
-        assert_eq!(
-            choices.as_slice(),
-            [
-                Choice {
-                    label: "Quit",
-                    role: Role::Lose
-                },
-                Choice {
-                    label: "Wait",
-                    role: Role::Cancel
-                },
-            ]
-        );
-        assert_eq!(choices.role_of(None), Role::Cancel);
     }
 
     /// 答えた番号を役割に読む。答えずに消えた・並びの外は取り消し
