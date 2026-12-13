@@ -9,7 +9,8 @@
 //! - タブに戻ったとき（[`super::DocumentEvent::Returned`]。タブを選んだ・ウインドウにフォーカスが戻った）:
 //!   保存していない変更もやり直せる段もなければ読み直し、あれば知らせる（Vim の 'autoread' と W12）。
 //!
-//! 印を取るのは Shell（`Host`）で、ここは比べるだけ。
+//! 印を取るのは Shell（`Host`）で、ここは比べるだけ。書く仕事は、書いてよい条件（[`WriteIf`]）を添えて頼み、
+//! I/O ワーカーが書く直前の印で確かめる（ほかで書き換えられていれば書かない。比べ方は同じ）。
 //!
 //! 中身（ハッシュ）は比べない（大きなファイルで保存が遅くなる）。比べるのは時刻と大きさとファイルの番号（Unix の
 //! inode）。時刻は粗い時計で進む（Linux の ext4 でも数ミリ秒の刻み）ので、同じ刻みの中に同じ大きさで書き換え
@@ -195,6 +196,47 @@ impl SaveVerdict {
     }
 }
 
+/// 書く仕事に添える、書いてよい条件。I/O ワーカーが、書く直前に取ったディスクの印で確かめ（[`Self::check`]）、
+/// 合わなければ書かずにわけを返す。画面の側で尋ねた結果だけで決めないのは、尋ねてから書くまでの間のほかの書き換えを
+/// 見落とさないため
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WriteIf {
+    /// 覚えているディスクの状態のまま（読んだあと・保存したあとに、ほかで書き換えられていない）なら書く。このタブの
+    /// ファイルへの保存（保存・`:w`・`:wq`・`:wa`）
+    Unchanged(KnownDisk),
+    /// 書く先に何もなければ書く。別の名前への `:sav` `:w ファイル`（Neovim の E13）
+    Vacant,
+    /// いつでも書く（`!`・パレットの「保存（ほかの変更を上書き）」・保存先のダイアログで選んだ名前）
+    Always,
+}
+
+/// 書く直前に確かめて、書かなかったわけ（[`WriteIf::check`]）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NotWritten {
+    /// 覚えている状態のあとに、ほかで書き換えられた（新しいファイルなら、ほかで作られた）
+    ChangedElsewhere,
+    /// 書く先にもう何かある
+    Exists,
+}
+
+impl WriteIf {
+    /// 書く直前のディスクの印 `now`（書く先に何もない・調べられなければ `None`）で、書いてよいか。
+    ///
+    /// 覚えている状態との比べ方は [`KnownDisk::changed_since`] と同じ（今はファイルがない・覚えている状態が
+    /// 分からないなら、書く）。書く先にあるものがフォルダでも印はあるので、[`Self::Vacant`] は書かない
+    ///
+    /// # Errors
+    ///
+    /// 条件に合わなければ、書かなかったわけ
+    pub fn check(self, now: Option<DiskStamp>) -> Result<(), NotWritten> {
+        match self {
+            Self::Unchanged(known) if known.changed_since(now) => Err(NotWritten::ChangedElsewhere),
+            Self::Vacant if now.is_some() => Err(NotWritten::Exists),
+            Self::Unchanged(_) | Self::Vacant | Self::Always => Ok(()),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::time::Duration;
@@ -288,5 +330,95 @@ mod tests {
         fn absent_is_changed_exactly_when_a_file_is_there(now in proptest::option::of(any_stamp())) {
             prop_assert_eq!(KnownDisk::Absent.changed_since(now), now.is_some());
         }
+
+        /// 覚えている印のままでなければ、ほかで書き換えられたものを上書きしない: 書くと答えたなら、今の印は
+        /// 覚えている印と同じか、今はファイルがない（消えた。書けば作り直す）
+        #[test]
+        fn unchanged_never_writes_over_a_different_stamp(
+            known in any_stamp(),
+            now in proptest::option::of(any_stamp()),
+        ) {
+            let checked = WriteIf::Unchanged(KnownDisk::Stamp(known)).check(now);
+            if checked.is_ok() {
+                prop_assert!(now.is_none_or(|now| now == known));
+            } else {
+                prop_assert_eq!(checked, Err(NotWritten::ChangedElsewhere));
+            }
+            prop_assert_eq!(checked.is_ok(), now.is_none_or(|now| now == known));
+        }
+
+        /// 覚えている状態のままなら書くかは、ほかで書き換えられたかの判定（[`KnownDisk::changed_since`]）の
+        /// ちょうど逆
+        #[test]
+        fn unchanged_writes_exactly_when_not_changed_since(
+            known in prop_oneof![
+                any_stamp().prop_map(KnownDisk::Stamp),
+                Just(KnownDisk::Absent),
+                Just(KnownDisk::Unknown),
+            ],
+            now in proptest::option::of(any_stamp()),
+        ) {
+            prop_assert_eq!(
+                WriteIf::Unchanged(known).check(now).is_ok(),
+                !known.changed_since(now)
+            );
+        }
+
+        /// 何もなければ書く、は書く先に何かあれば（印が取れれば）決して書かない
+        #[test]
+        fn vacant_never_writes_over_something(now in proptest::option::of(any_stamp())) {
+            let expected = match now {
+                Some(_) => Err(NotWritten::Exists),
+                None => Ok(()),
+            };
+            prop_assert_eq!(WriteIf::Vacant.check(now), expected);
+        }
+
+        /// いつでも書く、はどんな印でも書く
+        #[test]
+        fn always_writes(now in proptest::option::of(any_stamp())) {
+            prop_assert_eq!(WriteIf::Always.check(now), Ok(()));
+        }
+    }
+
+    /// 覚えている印と同じなら書き、違えば書かない。今はファイルがない（消えた）なら書いて作り直す
+    #[test]
+    fn unchanged_writes_over_the_same_stamp_or_a_missing_file() {
+        let read = WriteIf::Unchanged(KnownDisk::Stamp(stamp(10, 100)));
+        assert_eq!(read.check(Some(stamp(10, 100))), Ok(()));
+        assert_eq!(
+            read.check(Some(stamp(11, 100))),
+            Err(NotWritten::ChangedElsewhere)
+        );
+        assert_eq!(read.check(None), Ok(()));
+    }
+
+    /// 新しいファイルのタブは、ほかでファイルが作られていたら書かない（Neovim の W13）
+    #[test]
+    fn a_new_file_is_not_written_over_a_file_made_elsewhere() {
+        let new_file = WriteIf::Unchanged(KnownDisk::Absent);
+        assert_eq!(new_file.check(None), Ok(()));
+        assert_eq!(
+            new_file.check(Some(stamp(10, 0))),
+            Err(NotWritten::ChangedElsewhere)
+        );
+    }
+
+    /// 覚えている状態が分からなければ（印を取れなかった）、確かめずに書く
+    #[test]
+    fn an_unknown_disk_is_written_without_checking() {
+        let unknown = WriteIf::Unchanged(KnownDisk::Unknown);
+        assert_eq!(unknown.check(Some(stamp(10, 100))), Ok(()));
+        assert_eq!(unknown.check(None), Ok(()));
+    }
+
+    /// 別の名前への保存は、何もなければ書き、何かあれば書かない
+    #[test]
+    fn vacant_writes_only_where_nothing_is() {
+        assert_eq!(WriteIf::Vacant.check(None), Ok(()));
+        assert_eq!(
+            WriteIf::Vacant.check(Some(stamp(10, 100))),
+            Err(NotWritten::Exists)
+        );
     }
 }

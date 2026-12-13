@@ -29,7 +29,10 @@ use unicode_segmentation::UnicodeSegmentation;
 mod disk;
 mod weight;
 
-pub use disk::{DiskStamp, DiskTicket, FileWork, KnownDisk, ReadTicket, SaveForce, SaveVerdict};
+pub use disk::{
+    DiskStamp, DiskTicket, FileWork, KnownDisk, NotWritten, ReadTicket, SaveForce, SaveVerdict,
+    WriteIf,
+};
 pub use weight::{HugeLine, LARGE_TEXT_BYTES, LineLength, TextSize, TextWeight};
 
 /// 重いので切ったもの（[`DocumentNotice::LargeText`]。[`Document::opening_notice`] は、どれかが `true` のときだけ
