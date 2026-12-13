@@ -70,6 +70,9 @@ pub struct Scene {
     /// 要素のツリーを書くときに、シナリオが頼む置き換え（`mask = ["today"]`。書いた順で、同じものは 2 度ない）。
     /// 実行するたびに変わる値を画面に出すシナリオだけが書く（[`crate::element_tree::Masks`]）
     pub masks: Vec<Mask>,
+    /// 要素のツリーの並びの確かめで、窓からはみ出してよい要素の ID の並びの頭（`allow_overflow =
+    /// ["status-bar.status-right"]`。[`crate::element_tree::layout_problems`]）。わけはシナリオのコメントに書く
+    pub allow_overflow: Vec<String>,
     /// zz の引数（作業フォルダからの相対パス）
     pub open: Vec<String>,
     /// 場面全体の上限（秒）
@@ -98,6 +101,7 @@ impl Scene {
             never_kept: Vec::new(),
             kept: Vec::new(),
             masks: Vec::new(),
+            allow_overflow: Vec::new(),
             open: Vec::new(),
             timeout_secs: DEFAULT_TIMEOUT_SECS,
             startup_wait_ms: DEFAULT_STARTUP_WAIT_MS,
@@ -510,6 +514,8 @@ struct RawScene {
     #[serde(default)]
     mask: Vec<Mask>,
     #[serde(default)]
+    allow_overflow: Vec<String>,
+    #[serde(default)]
     open: Vec<String>,
     timeout: Option<u64>,
     startup_wait: Option<u64>,
@@ -773,6 +779,15 @@ pub fn parse(source: &str) -> Result<Scene, String> {
     {
         return Err(format!("`mask` has {:?} twice", twice.name()));
     }
+    if let Some(wrong) = raw
+        .allow_overflow
+        .iter()
+        .find(|head| head.split('.').any(str::is_empty))
+    {
+        return Err(format!(
+            "`allow_overflow` needs IDs joined with `.` (like \"status-bar.status-right\"), not {wrong:?}"
+        ));
+    }
     if raw.first_run.as_deref() == Some("") {
         return Err("`first_run` needs the name of a locale (like \"ja-JP\")".to_string());
     }
@@ -807,6 +822,7 @@ pub fn parse(source: &str) -> Result<Scene, String> {
         never_kept: raw.never_kept,
         kept: raw.kept,
         masks: raw.mask,
+        allow_overflow: raw.allow_overflow,
         open: raw.open,
         timeout_secs: raw.timeout.unwrap_or(DEFAULT_TIMEOUT_SECS),
         startup_wait_ms: raw.startup_wait.unwrap_or(DEFAULT_STARTUP_WAIT_MS),
@@ -1244,6 +1260,7 @@ resize = [400, 600]
         assert_eq!(scene.never_log, Vec::<String>::new());
         assert_eq!(scene.never_kept, Vec::<String>::new());
         assert_eq!(scene.masks, []);
+        assert_eq!(scene.allow_overflow, Vec::<String>::new());
         assert_eq!(scene.timeout_secs, DEFAULT_TIMEOUT_SECS);
         assert_eq!(scene.startup_wait_ms, DEFAULT_STARTUP_WAIT_MS);
         assert!(scene.files.is_empty() && scene.steps.is_empty() && scene.open.is_empty());
@@ -1478,6 +1495,22 @@ resize = [400, 600]
         let twice = parse("about = \"x\"\nmask = [\"today\", \"today\"]").unwrap_err();
         assert!(twice.contains("`mask` has \"today\" twice"), "{twice}");
         assert!(parse("about = \"x\"\n[[step]]\nmask = [\"today\"]").is_err());
+    }
+
+    /// はみ出してよい要素は、`.` でつないだ空でない ID で書く
+    #[test]
+    fn reads_allow_overflow() {
+        let scene =
+            parse("about = \"x\"\nallow_overflow = [\"status-bar.status-right\", \"input-#\"]")
+                .unwrap();
+        assert_eq!(scene.allow_overflow, ["status-bar.status-right", "input-#"]);
+        for wrong in ["", "a..b", ".a", "a."] {
+            let error = parse(&format!("about = \"x\"\nallow_overflow = [{wrong:?}]")).unwrap_err();
+            assert!(
+                error.contains("`allow_overflow` needs IDs"),
+                "{wrong}: {error}"
+            );
+        }
     }
 
     #[test]

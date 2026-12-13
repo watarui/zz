@@ -32,7 +32,8 @@
 //!   基準を作った機械とフォントが違う機械では比べられない。Linux では、場所と大きさを比べなかったシナリオの数と
 //!   名前を終わりに出す
 //! - シナリオの基準がなければ、Linux では落とす（足したシナリオの基準を作り忘れた）。macOS では基準を作れないので、
-//!   落とさずに終わりに名前を出す
+//!   落とさずに終わりに名前を出す。基準のフォルダそのものがなければ（`--dir` の書きかけのシナリオ）、Linux でも
+//!   落とさずに名前を出す
 //! - `--accept` は、Linux で devShell のフォントを使っているときだけ受ける（手元のフォントの場所と大きさを基準に
 //!   書かない）
 //! - 画像は比べない（人と作業エージェントが目で見るために撮る）
@@ -85,6 +86,9 @@ const TREE_DIFF: &str = "tree-diff.txt";
 
 /// 要素のツリーが基準と違ったとき、端末に出す違う行の数の上限（全部は [`TREE_DIFF`] にある）
 const TREE_DIFF_SHOWN: usize = 20;
+
+/// シナリオが落ちたとき、端末に出す落ちた手順の行（`result.txt` の `FAIL` の行）の数の上限
+const FAILED_STEPS_SHOWN: usize = 5;
 
 /// 場面の上限（`timeout`）に足す、起動と後始末の分
 const STARTUP_ALLOWANCE: Duration = Duration::from_secs(60);
@@ -275,6 +279,9 @@ fn run_one(name: &str, scene: &Scene, index: usize, shared: &Shared<'_>) -> (Str
         started.elapsed().as_secs_f64(),
         out.display()
     );
+    if !passed {
+        line.push_str(&failed_steps(&out));
+    }
     if let Some(TreeCheck::Differs(report)) = &tree {
         for shown in report.lines().take(TREE_DIFF_SHOWN) {
             line.push_str("\n      ");
@@ -287,6 +294,21 @@ fn run_one(name: &str, scene: &Scene, index: usize, shared: &Shared<'_>) -> (Str
         tree: tree.as_ref().map_or(TreeNote::Nothing, TreeCheck::note),
     };
     (line, finished)
+}
+
+/// 出力のフォルダ `out` の `result.txt` の、落ちた手順の行（頭の [`FAILED_STEPS_SHOWN`] 行。1 行ずつ字下げした改行の
+/// あとに置く）。並びの確かめ・実行するたびに変わる値の監視・ログの確かめのどれで落ちたかを、端末で読めるようにする
+fn failed_steps(out: &Path) -> String {
+    let result = fs::read_to_string(out.join("result.txt")).unwrap_or_default();
+    let mut shown = String::new();
+    for line in result
+        .lines()
+        .filter(|line| line.starts_with("FAIL "))
+        .take(FAILED_STEPS_SHOWN)
+    {
+        let _ = write!(shown, "\n      {line}");
+    }
+    shown
 }
 
 /// 要素のツリーの基準（シナリオのフォルダの `trees/`。どの OS も同じ基準と比べる）の扱い
@@ -319,7 +341,8 @@ enum TreeCheck {
     Differs(String),
     /// シナリオの基準がない（Linux。足したシナリオの基準の作り忘れなので落とす）
     NoBaseline,
-    /// シナリオの基準がないので、比べなかった（macOS。macOS では基準を作れないので落とさない）
+    /// シナリオの基準がないので、比べなかった（macOS では基準を作れないので落とさない。Linux でも、基準のフォルダ
+    /// そのものがなければ落とさない: `--dir` で実行した書きかけのシナリオ）
     NotCompared,
     /// 今のツリーを基準として書いた（`--accept`）
     Accepted,
@@ -392,9 +415,10 @@ impl Trees {
                 ),
             TreeMode::Compare => {
                 let Ok(baseline) = fs::read_to_string(&baseline_path) else {
+                    // 基準のフォルダそのものがないのは、`--dir` で書きかけのシナリオを実行したとき
                     return match self.os {
-                        Os::Linux => TreeCheck::NoBaseline,
-                        Os::Mac => TreeCheck::NotCompared,
+                        Os::Linux if self.dir.is_dir() => TreeCheck::NoBaseline,
+                        Os::Linux | Os::Mac => TreeCheck::NotCompared,
                     };
                 };
                 let now = match fs::read_to_string(&now_path) {
@@ -1071,7 +1095,10 @@ mod tests {
         assert!(scenes.join("trees").join("s.tree").exists());
         let trees = Trees::new(&scenes, Os::Linux, false);
         assert_eq!(trees.check("s", true, &out), TreeCheck::Same);
-        // 基準がなければ、Linux では落とし、macOS では落とさずに名前を出す
+        // 基準がなければ、Linux では落とし、macOS では落とさずに名前を出す。基準のフォルダそのものがなければ
+        // （`--dir` の書きかけのシナリオ）、Linux でも落とさない
+        let drafts = Trees::new(&base.join("drafts"), Os::Linux, false);
+        assert_eq!(drafts.check("s", true, &out), TreeCheck::NotCompared);
         assert_eq!(trees.check("t", true, &out), TreeCheck::NoBaseline);
         assert!(trees.check("t", true, &out).is_failure());
         let mac = Trees::new(&scenes, Os::Mac, false);
@@ -1114,6 +1141,26 @@ mod tests {
         let diff = fs::read_to_string(out.join(TREE_DIFF)).unwrap();
         assert!(diff.contains("\n- a\n"), "{diff}");
         remove_dir(&base).unwrap();
+    }
+
+    /// 落ちたシナリオの端末の行には、`result.txt` の `FAIL` の行を頭から 5 行まで足す
+    #[test]
+    fn failed_steps_are_shown_from_the_result() {
+        let out = std::env::temp_dir().join(format!("zz-xtask-failed-{}", std::process::id()));
+        remove_dir(&out).unwrap();
+        fs::create_dir_all(&out).unwrap();
+        assert_eq!(failed_steps(&out), "");
+        let mut result = "ok    01 keys \"j\"\n".to_string();
+        for number in 2..9 {
+            let _ = writeln!(result, "FAIL  {number:02} shot \"a\": layout");
+        }
+        result.push_str("result: FAIL (7 of 8 steps failed)\n");
+        fs::write(out.join("result.txt"), result).unwrap();
+        let shown = failed_steps(&out);
+        assert_eq!(shown.lines().count(), 1 + FAILED_STEPS_SHOWN, "{shown}");
+        assert!(shown.starts_with("\n      FAIL  02 shot"), "{shown}");
+        assert!(!shown.contains("result:"), "{shown}");
+        remove_dir(&out).unwrap();
     }
 
     /// `--accept` は、Linux で devShell のフォントを使っているときだけ受ける

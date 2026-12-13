@@ -28,7 +28,8 @@
 //!   役割・ラベル・値・フォーカスなど）を、出力のフォルダの `elements.tree` に書き足す（[`zz_scene::element_tree`]。
 //!   頭の行は、使っているフォントの名前。基準と比べるのは `cargo xtask shot`）。実行するたびに変わる値（HOME のパス・
 //!   入力の記録の時刻、シナリオが `mask` で頼んだときは今日の日付）は、書く前に決まった文字に置き換える。置き換えたあとも
-//!   今日の日付か HOME のフォルダの名前が残っていれば、その `shot` の手順を落とす
+//!   今日の日付か HOME のフォルダの名前が残っていれば、その `shot` の手順を落とす。並びの確かめ（窓からのはみ出しと、
+//!   役割のある要素どうしの重なり。[`zz_scene::element_tree::layout_problems`]）に合わなくても落とす
 //! - 時間: 起動から最初の手順の前までと、手順ごとにかかった本物の時間、スパン（[`crate::instrument`]）の回数・合計・
 //!   最大を、出力のフォルダの `perf.tsv` に書く（[`zz_scene::perf`]。どの手順が重いかを見る・前の値と比べるため。
 //!   入るのは決まった語・手順の番号・スパンの名前・数だけで、場面の説明もファイルの名前も本文も入れない）
@@ -484,6 +485,8 @@ struct Player {
     heartbeat: crate::instrument::watchdog::Heartbeat,
     /// 要素のツリーを書くときの置き換えと見張り
     masks: element_tree::Masks,
+    /// 並びの確かめで、窓からはみ出してよい要素の ID の並びの頭（シナリオの `allow_overflow`）
+    allow_overflow: Vec<String>,
 }
 
 impl Player {
@@ -556,6 +559,7 @@ impl Player {
             mouse: point(width / 2., height / 2.),
             heartbeat,
             masks: tree_masks(scene),
+            allow_overflow: scene.allow_overflow.clone(),
         };
         player.with_window(|window, _| window.activate_window())?;
         player.settle()?;
@@ -670,17 +674,11 @@ impl Player {
             Step::Wait(ms) => self.pass(Duration::from_millis(*ms))?,
             Step::Shot(name) => {
                 let file = scene::shot_file_name(number, name);
-                let left = self.shot(&out.join(&file), out, &scene::shot_stem(number, name))?;
-                return Ok(if left.is_empty() {
+                let problems = self.shot(&out.join(&file), out, &scene::shot_stem(number, name))?;
+                return Ok(if problems.is_empty() {
                     Ok(format!(" -> {file}"))
                 } else {
-                    let left: Vec<String> =
-                        left.iter().map(element_tree::Leftover::describe).collect();
-                    Err(format!(
-                        "values that change on every run are in the element tree after masking: {} \
-                         (keep them out of the tree, or mask them with the scene's `mask`)",
-                        left.join(", ")
-                    ))
+                    Err(format!("{file}: {}", problems.join("; ")))
                 });
             }
             Step::Log(text) => {
@@ -900,13 +898,9 @@ impl Player {
     }
 
     /// 絵を撮って PNG（`path`）に書き、同じフレームの要素を、置き換えて（[`element_tree::Masks`]）出力のフォルダ
-    /// `out` の要素のツリーに `stem` とウインドウの大きさの区切りで書き足す。置き換えたあとも残った、実行するたびに変わる値を返す
-    fn shot(
-        &mut self,
-        path: &Path,
-        out: &Path,
-        stem: &str,
-    ) -> Result<Vec<element_tree::Leftover>, String> {
+    /// `out` の要素のツリーに `stem` とウインドウの大きさの区切りで書き足す。置き換えたあとも残った、実行するたびに
+    /// 変わる値と、並びの確かめ（[`element_tree::layout_problems`]）に合わなかったことを、人が読む形で返す
+    fn shot(&mut self, path: &Path, out: &Path, stem: &str) -> Result<Vec<String>, String> {
         self.settle()?;
         self.with_window(TestWindowExt::render_frame)?;
         // 絵を撮って書くのは道具の仕事なので、止まりに数えない
@@ -923,6 +917,27 @@ impl Player {
             )
         })?;
         let left = self.masks.apply(&mut elements);
+        let layout = element_tree::layout_problems(size, &elements, &self.allow_overflow);
+        let mut problems = Vec::new();
+        if !left.is_empty() {
+            let left: Vec<String> = left.iter().map(element_tree::Leftover::describe).collect();
+            problems.push(format!(
+                "values that change on every run are in the element tree after masking: {} \
+                 (keep them out of the tree, or mask them with the scene's `mask`)",
+                left.join(", ")
+            ));
+        }
+        if !layout.is_empty() {
+            let layout: Vec<String> = layout
+                .iter()
+                .map(element_tree::LayoutProblem::describe)
+                .collect();
+            problems.push(format!(
+                "the layout check failed: {} (fix it, or allow an overflow with the scene's \
+                 `allow_overflow`)",
+                layout.join(", ")
+            ));
+        }
         append_file(
             &out.join(element_tree::FILE),
             &element_tree::section(stem, size, &elements),
@@ -937,7 +952,7 @@ impl Player {
                     .map_err(|error| format!("{}: {error}", path.display()))
             });
         self.heartbeat.beat();
-        saved.map(|()| left)
+        saved.map(|()| problems)
     }
 
     /// ログにその文字列を含む行が `count` 行になるまで待つ。あきらめるのは、試験用の時計と本物の時間の

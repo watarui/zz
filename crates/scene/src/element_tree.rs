@@ -156,6 +156,17 @@ impl Element {
             .join(".")
     }
 
+    /// ID の並びの 1 つずつ（番号を振り直す ID は、番号を書かずに `input-#`）
+    fn part_texts(&self) -> Vec<String> {
+        self.path
+            .iter()
+            .map(|part| match part {
+                PathPart::Fixed(id) => id.clone(),
+                PathPart::Numbered { name, .. } => numbered_id(name, ""),
+            })
+            .collect()
+    }
+
     /// ID の並びを `path` と書いた 1 行
     fn line_with(&self, path: &str) -> String {
         let [left, top, width, height] = self.bounds.map(number);
@@ -320,7 +331,7 @@ impl Masks {
     pub fn apply(&self, elements: &mut [Element]) -> Vec<Leftover> {
         let mut left = Vec::new();
         for element in elements {
-            let path = element.path_text(&mut |name, _| numbered_id(name, ""));
+            let path = element.part_texts().join(".");
             for (field, text) in [
                 ("label", &mut element.label),
                 ("description", &mut element.description),
@@ -353,6 +364,146 @@ impl Leftover {
     pub fn describe(&self) -> String {
         format!("{} {} has {:?}", self.path, self.field, self.found)
     }
+}
+
+/// 並びの確かめで、はみ出し・重なりとみなす長さ（論理ピクセル）。これより多く出た・重なったら合わない
+/// （場所は小数第 2 位まで書くので、丸めの分を許す）
+pub const LAYOUT_SLACK: f32 = 0.5;
+
+/// はみ出しの決まりで除く、スクロールする一覧の中の要素の見分け方: ID の並びに、名前がこれで終わる ID がある
+/// （上流が一覧のスクロールに付ける ID。`gpui_base::ScrollBounce::new("table-scroll-bounce", …)` など）
+const SCROLLED_SUFFIX: &str = "-scroll-bounce";
+
+/// はみ出しの決まりで除く、表の列見出しの見分け方: ID の並びに、名前がこれで始まる ID がある（列見出しは表の
+/// 横のスクロールで窓の外へ出る）
+const TABLE_HEAD_PREFIX: &str = "table-head";
+
+/// 並びの確かめ（基準を持たない決まり）で合わなかったこと 1 つ
+#[derive(Debug, Clone, PartialEq)]
+pub enum LayoutProblem {
+    /// 見えている要素が、窓の外へ [`LAYOUT_SLACK`] より多く出た
+    Overflow {
+        /// 要素の ID の並び（番号を振り直す ID は `input-#`）
+        path: String,
+        /// いちばん多く出た向きの、出た長さ
+        by: f32,
+    },
+    /// 同じ親の下の、見えていて役割のある 2 つの要素が、縦横とも [`LAYOUT_SLACK`] より多く重なった
+    Overlap {
+        /// 1 つ目の要素の ID の並び
+        first: String,
+        /// 2 つ目の要素の ID の並び
+        second: String,
+        /// 重なった幅と高さ
+        size: [f32; 2],
+    },
+}
+
+impl LayoutProblem {
+    /// 人が読む形（`status-bar.status-right overflows the window by 126 px`）
+    #[must_use]
+    pub fn describe(&self) -> String {
+        match self {
+            Self::Overflow { path, by } => {
+                format!("{path} overflows the window by {} px", number(*by))
+            }
+            Self::Overlap {
+                first,
+                second,
+                size: [width, height],
+            } => format!(
+                "{first} and {second} overlap by {}x{} px",
+                number(*width),
+                number(*height)
+            ),
+        }
+    }
+}
+
+/// 並びの確かめ: 大きさ `window`（論理ピクセル。幅・高さ）の窓の要素 `elements` が、窓からはみ出していないことと、
+/// 同じ親の下の役割のある要素どうしが重なっていないこと。`allow_overflow` はシナリオの `allow_overflow`（はみ出して
+/// よい要素の ID の並びの頭。`.` でつないだ ID が、要素の ID の並びのどこかに続けて出てくれば、その要素は除く）。
+/// 合わなかったことを、要素の並びの順に返す
+///
+/// - はみ出しは、見えている要素だけを見る。スクロールする一覧の中の要素（[`SCROLLED_SUFFIX`]・
+///   [`TABLE_HEAD_PREFIX`]）と、大きさ 0 の要素は除く（一覧の行は窓の端で切れるのがふつう）
+/// - 重なりは、見えていて役割のある要素どうしで、親（ID の並びの最後を除いたもの）が同じものだけを見る。役割の
+///   ない箱（キーガイド・メニュー・表）は、本文の上に重ねて出すのがふつうなので見ない
+#[must_use]
+pub fn layout_problems(
+    window: [f32; 2],
+    elements: &[Element],
+    allow_overflow: &[String],
+) -> Vec<LayoutProblem> {
+    let allowed: Vec<Vec<&str>> = allow_overflow
+        .iter()
+        .map(|head| head.split('.').collect())
+        .collect();
+    let mut problems = Vec::new();
+    for element in elements.iter().filter(|element| element.visible) {
+        let parts = element.part_texts();
+        let [left, top, width, height] = element.bounds;
+        let scrolled = element.path.iter().any(|part| {
+            let name = match part {
+                PathPart::Fixed(id) => id,
+                PathPart::Numbered { name, .. } => name,
+            };
+            name.ends_with(SCROLLED_SUFFIX) || name.starts_with(TABLE_HEAD_PREFIX)
+        });
+        let excused = allowed.iter().any(|head| {
+            !head.is_empty()
+                && parts
+                    .windows(head.len())
+                    .any(|run| run.iter().zip(head).all(|(part, id)| part.as_str() == *id))
+        });
+        if scrolled || excused || width <= 0.0 || height <= 0.0 {
+            continue;
+        }
+        let by = [
+            -left,
+            -top,
+            left + width - window[0],
+            top + height - window[1],
+        ]
+        .into_iter()
+        .fold(0.0_f32, f32::max);
+        if by > LAYOUT_SLACK {
+            problems.push(LayoutProblem::Overflow {
+                path: parts.join("."),
+                by,
+            });
+        }
+    }
+    let roled: Vec<&Element> = elements
+        .iter()
+        .filter(|element| element.visible && element.role.is_some())
+        .collect();
+    for (index, first) in roled.iter().enumerate() {
+        for second in roled.iter().skip(index + 1) {
+            if first.path.split_last().map(|(_, parent)| parent)
+                != second.path.split_last().map(|(_, parent)| parent)
+            {
+                continue;
+            }
+            let overlap = |start_a: f32, length_a: f32, start_b: f32, length_b: f32| {
+                (start_a + length_a).min(start_b + length_b) - start_a.max(start_b)
+            };
+            let [a_left, a_top, a_width, a_height] = first.bounds;
+            let [b_left, b_top, b_width, b_height] = second.bounds;
+            let size = [
+                overlap(a_left, a_width, b_left, b_width),
+                overlap(a_top, a_height, b_top, b_height),
+            ];
+            if size.iter().all(|length| *length > LAYOUT_SLACK) {
+                problems.push(LayoutProblem::Overlap {
+                    first: first.part_texts().join("."),
+                    second: second.part_texts().join("."),
+                    size,
+                });
+            }
+        }
+    }
+    problems
 }
 
 /// 入力の記録のフォルダの時刻（[`TIME_SHAPE`] の形）を、[`MASKED_TIME`] に置き換える
@@ -1096,6 +1247,128 @@ mod tests {
             )),
             "{}",
             line("/tmp/x")
+        );
+    }
+
+    /// 役割のある要素
+    fn roled(path: &str, bounds: [f32; 4]) -> Element {
+        let mut element = element(path, bounds);
+        element.role = Some("Button".to_string());
+        element
+    }
+
+    fn described(problems: &[LayoutProblem]) -> Vec<String> {
+        problems.iter().map(LayoutProblem::describe).collect()
+    }
+
+    /// 窓の外へ 0.5 px より多く出た見えている要素は、いちばん多く出た向きの長さとともに返す
+    #[test]
+    fn an_element_out_of_the_window_overflows() {
+        let elements = [
+            element("root.right", [90.0, 0.0, 136.0, 10.0]),
+            element("root.left", [-3.0, 0.0, 10.0, 10.0]),
+            element("root.bottom", [0.0, 45.0, 10.0, 6.0]),
+            element("root.edge", [90.5, 49.5, 10.0, 1.0]),
+            element("root.inside", [0.0, 0.0, 100.0, 50.0]),
+        ];
+        assert_eq!(
+            described(&layout_problems([100.0, 50.0], &elements, &[])),
+            [
+                "root.right overflows the window by 126 px",
+                "root.left overflows the window by 3 px",
+                "root.bottom overflows the window by 1 px",
+            ]
+        );
+    }
+
+    /// 見えていない要素・大きさ 0 の要素・スクロールする一覧の中の要素・表の列見出しは、はみ出しを見ない
+    #[test]
+    fn hidden_empty_or_scrolled_elements_do_not_overflow() {
+        let mut hidden = element("root.hidden", [200.0, 0.0, 10.0, 10.0]);
+        hidden.visible = false;
+        let mut numbered_row = numbered(
+            "table-scroll-bounce",
+            5_000_000_000,
+            Some("row"),
+            [0.0, 0.0, 1.0, 1.0],
+        );
+        numbered_row.bounds = [0.0, 40.0, 10.0, 30.0];
+        let elements = [
+            hidden,
+            element("root.controls", [100.0, 16.5, 0.0, 0.0]),
+            element("root.table-scroll-bounce.row-9", [0.0, 45.0, 10.0, 20.0]),
+            element("root.table-head-3.cell", [95.0, 0.0, 30.0, 10.0]),
+            numbered_row,
+        ];
+        assert_eq!(layout_problems([100.0, 50.0], &elements, &[]), []);
+    }
+
+    /// シナリオの `allow_overflow` は、要素の ID の並びのどこかに続けて出てくる ID の並びで、その下の要素も除く
+    #[test]
+    fn allowed_heads_may_overflow() {
+        let elements = [
+            element("window.status-bar.status-right", [90.0, 0.0, 30.0, 10.0]),
+            element(
+                "window.status-bar.status-right.fixed",
+                [95.0, 0.0, 30.0, 10.0],
+            ),
+            element("window.status-bar.status-left", [90.0, 0.0, 30.0, 10.0]),
+            element("window.other.status-right", [90.0, 20.0, 30.0, 10.0]),
+        ];
+        let allowed = ["status-bar.status-right".to_string()];
+        assert_eq!(
+            described(&layout_problems([100.0, 50.0], &elements, &allowed)),
+            [
+                "window.status-bar.status-left overflows the window by 20 px",
+                "window.other.status-right overflows the window by 20 px",
+            ]
+        );
+    }
+
+    /// 同じ親の下の、見えていて役割のある要素どうしが、縦横とも 0.5 px より多く重なれば返す
+    #[test]
+    fn roled_siblings_must_not_overlap() {
+        let elements = [
+            roled("bar.a", [0.0, 0.0, 20.0, 10.0]),
+            roled("bar.b", [18.0, 2.0, 20.0, 10.0]),
+            // 0.5 px までは重なってよい
+            roled("bar.c", [37.5, 0.0, 10.0, 10.0]),
+            // 縦にずれていれば重ならない
+            roled("bar.d", [0.0, 12.0, 20.0, 10.0]),
+        ];
+        assert_eq!(
+            described(&layout_problems([100.0, 50.0], &elements, &[])),
+            ["bar.a and bar.b overlap by 2x8 px"]
+        );
+    }
+
+    /// 親の違う要素・役割のない要素・見えていない要素は、重なりを見ない
+    #[test]
+    fn other_parents_plain_or_hidden_elements_may_overlap() {
+        let mut hidden = roled("bar.hidden", [0.0, 0.0, 20.0, 10.0]);
+        hidden.visible = false;
+        let elements = [
+            roled("bar.a", [0.0, 0.0, 20.0, 10.0]),
+            roled("menu.item", [0.0, 0.0, 20.0, 10.0]),
+            roled("bar.a.inner", [0.0, 0.0, 20.0, 10.0]),
+            element("bar.box", [0.0, 0.0, 20.0, 10.0]),
+            hidden,
+        ];
+        assert_eq!(layout_problems([100.0, 50.0], &elements, &[]), []);
+        // 番号を振り直す ID は、上流の番号で親を見分ける
+        let first = numbered("input", 5_000_000_000, Some("x"), [0.0, 0.0, 9.0, 9.0]);
+        let second = numbered("input", 6_000_000_000, Some("x"), [0.0, 0.0, 9.0, 9.0]);
+        let [mut first, mut second] = [first, second];
+        first.role = Some("Button".to_string());
+        second.role = Some("Button".to_string());
+        assert_eq!(
+            layout_problems([100.0, 50.0], &[first.clone(), second], &[]),
+            []
+        );
+        let twin = first.clone();
+        assert_eq!(
+            described(&layout_problems([100.0, 50.0], &[first, twin], &[])),
+            ["root.input-#.x and root.input-#.x overlap by 9x9 px"]
         );
     }
 

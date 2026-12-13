@@ -154,6 +154,9 @@ fn head(out: &mut String, scene: &Scene) {
         let items: Vec<String> = scene.kept.iter().map(kept).collect();
         line(out, "kept", &format!("[{}]", items.join(", ")));
     }
+    if !scene.allow_overflow.is_empty() {
+        line(out, "allow_overflow", &strings(&scene.allow_overflow));
+    }
     if !scene.masks.is_empty() {
         let names: Vec<String> = scene.masks.iter().map(|mask| basic(mask.name())).collect();
         line(out, "mask", &format!("[{}]", names.join(", ")));
@@ -665,6 +668,7 @@ mod tests {
                 files: vec![format!("{text},"), "session".to_string()],
             }];
             scene.masks = vec![Mask::Today];
+            scene.allow_overflow = vec![format!("a{}.b", text.replace('.', ""))];
             scene.open = vec![text.to_string()];
             scene.files = vec![File {
                 name: "a.txt".to_string(),
