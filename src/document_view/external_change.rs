@@ -26,6 +26,7 @@ use zz_core::app::document::{
 };
 use zz_core::encoding::DecodedFile;
 use zz_core::message;
+use zz_core::syntax::Language;
 use zz_core::text::{TextSource as _, line_end};
 use zz_core::vim::ModeKind;
 
@@ -172,6 +173,37 @@ impl DocumentView {
         stale
     }
 
+    /// 読む前の中身から決めた言語（[`DocumentEvent::Loaded`] の `detected_before`。今の言語を言語のメニューで選んだか
+    /// を、付帯情報がこれで見分ける）。`read` は読んだ中身、`detected` はファイルの名前と読んだ中身から決めた言語。
+    ///
+    /// 決め直すのに読む前のテキストの 1 行目を写すのは、`detected` が今の言語と違い、1 行目も読んだ中身の 1 行目と
+    /// 違うときだけ。とても長い 1 行のファイルを、読み直すたびに丸ごと写さないため。どちらかが同じなら、写さずに
+    /// `detected` を返す: 1 行目が同じなら、決め直した言語は `detected` そのもの。`detected` が今の言語と同じ名前なら、
+    /// 付帯情報は `detected_before` によらず同じ名前の言語のままにする（どちらを渡しても名前は変わらない。`detected`
+    /// を渡すと、言語の定義を読み直したあとでも、読んだときの今の定義になる）
+    fn detected_before(
+        &self,
+        path: &Path,
+        read: &str,
+        detected: &Language,
+        cx: &Context<Self>,
+    ) -> Language {
+        if self.document.language() == detected {
+            return detected.clone();
+        }
+        let rope = self.editor.read(cx).text();
+        let text = RopeText(rope);
+        let first_line = 0..line_end(&text, 0);
+        let read_first_line = read.split('\n').next().unwrap_or_default();
+        // 塊ごとに比べるので写さない
+        if rope.slice(first_line.clone()) == read_first_line {
+            return detected.clone();
+        }
+        #[cfg(test)]
+        FIRST_LINE_COPIES.with(|copies| copies.set(copies.get() + 1));
+        crate::languages::detect(path, &text.slice(first_line))
+    }
+
     /// 読んだファイルを付帯情報に渡し、テキストを置き換える（`:e!`・文字コードを指定して開き直す・ほかで
     /// 書き換えられたときの読み直し）。`disk` は読む前に取ったディスクの印
     pub(super) fn apply_reading(
@@ -186,10 +218,7 @@ impl DocumentView {
         // 言語は、ファイルの名前と読んだ中身から決めたものと、読む前の中身から決めたもの（中身で見るのは 1 行目
         // だけ）を渡し、どちらにするかは付帯情報が決める（言語のメニューで選んだものは保つ）
         let language = crate::languages::detect(&path, &document.text);
-        let detected_before = {
-            let text = RopeText(self.editor.read(cx).text());
-            crate::languages::detect(&path, &text.slice(0..line_end(&text, 0)))
-        };
+        let detected_before = self.detected_before(&path, &document.text, &language, cx);
         self.send_document(
             DocumentEvent::Loaded {
                 path: path.into(),
@@ -205,6 +234,18 @@ impl DocumentView {
         self.log_weight(cx);
         self.refresh_file_mode();
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// このスレッドで、読み直すときに読む前のテキストの 1 行目を写した回数（とても長い 1 行を写していないかを数える）
+    static FIRST_LINE_COPIES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// このスレッドで、読み直すときに読む前のテキストの 1 行目を写した回数
+#[cfg(test)]
+pub(super) fn first_line_copies() -> usize {
+    FIRST_LINE_COPIES.with(std::cell::Cell::get)
 }
 
 /// 変換が終わったかを見直す間隔（[`composition_ended`]）

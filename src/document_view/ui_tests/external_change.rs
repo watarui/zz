@@ -1124,6 +1124,51 @@ fn reloading_detects_the_language_again_unless_chosen(cx: &mut TestAppContext) {
     assert_eq!(language(&view, cx), "Plain Text");
 }
 
+/// 読み直して言語を決め直すとき、読む前の 1 行目を写すのは、読んだ中身から決めた言語が今の言語と違い、1 行目も
+/// 違うときだけ（とても長い 1 行のファイルを、読み直すたびに丸ごと写さない）。写さなくても、選んでいない言語は
+/// 決め直し、選んだ言語は保つ
+#[gpui_kit::test]
+fn reloading_copies_the_first_line_only_when_the_language_may_change(cx: &mut TestAppContext) {
+    use zz_core::app::document::{DocumentEvent, LanguageChoice};
+
+    use super::super::external_change::first_line_copies;
+
+    fn language(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> String {
+        view.read_with(cx, |view, _| view.document.language().name().to_string())
+    }
+
+    let long = |end: &str| format!("{}{end}", "x".repeat(200_000));
+    let (host, view, cx) = open_with_host(cx, "/w/a.txt", &long("1"), |_| {});
+    let before = first_line_copies();
+    host.write_file("/w/a.txt", &long("2"));
+    return_to(&view, cx);
+    assert_eq!(text(&view, cx), long("2"));
+    host.write_file("/w/a.txt", &long("3"));
+    keys(cx, ":e!<enter>");
+    assert_eq!(text(&view, cx), long("3"));
+    assert_eq!(first_line_copies() - before, 0, "言語は変わらない");
+    assert_eq!(language(&view, cx), "Plain Text");
+
+    // 選んだ言語（JSON）と読んだ中身から決めた言語（Plain Text）が違っても、1 行目が同じなら写さない
+    let json = crate::languages::current().by_name("JSON").unwrap();
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            let choice = LanguageChoice::of(&json, false);
+            view.send_document(DocumentEvent::Choose(choice), window, cx);
+        });
+    });
+    cx.run_until_parked();
+    host.write_file("/w/a.txt", &format!("{}\nsecond\n", long("3")));
+    return_to(&view, cx);
+    assert_eq!(first_line_copies() - before, 0, "1 行目は同じ");
+    assert_eq!(language(&view, cx), "JSON");
+    // 1 行目も違えば写して決め直し、選んだ言語を保つ
+    host.write_file("/w/a.txt", &format!("{}\nsecond\n", long("4")));
+    return_to(&view, cx);
+    assert_eq!(first_line_copies() - before, 1);
+    assert_eq!(language(&view, cx), "JSON");
+}
+
 /// 読み取り専用のタブも、変更がなければ読み直す（読み直しは編集ではない）。読み取り専用のまま
 #[gpui_kit::test]
 fn returning_reloads_a_read_only_tab(cx: &mut TestAppContext) {
