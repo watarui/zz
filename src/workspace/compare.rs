@@ -352,9 +352,12 @@ impl Workspace {
         let outcome = match compared {
             Ok((old, new)) => {
                 let granularity = Granularity::between(old.delimiter, new.delimiter);
+                // 読む前は、まだ解いていないパスを機微に倒して数えていた。読んで解いたパスで決め直す
                 if old.sensitive || new.sensitive {
                     crate::logger::set_sensitive_open(true);
                     self.sensitive_diffs.insert(id);
+                } else {
+                    self.sensitive_diffs.remove(&id);
                 }
                 log::debug!(
                     "diff.opened old={} granularity={}",
