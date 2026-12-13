@@ -41,6 +41,23 @@ const CASES: &[(&str, &str, &str)] = &[
     ("|a\nxb\nc\nxd", ":g/x/s//Y/<CR>n", "a\nYb\nc\n|Yd"),
     ("|a\nxb\nc\nxd", ":g/x/s/x/Y/<CR>@:", "a\nYb\nc\n|Yd"),
     ("|a\nb\nc\nd", ":g/[bc]/d<CR>", "a\n|d"),
+    // 中のコマンドの範囲と行き先は、印の行ごとにその行から読む（`:g` を打った行は関係ない）。中のコマンドが
+    // エラーになったら、その行で止める（`:s` の見つからないはエラーにしない）。期待値は Neovim 0.13.0 で確かめた
+    ("a\nxb\nc\nxd\n|e", ":g/x/m+1<CR>", "a\nc\nxb\ne\n|xd"),
+    ("xa\nxb\nc\n|xd", ":g/x/m+2<CR>", "c\nxa\nxb\n|xd"),
+    ("xa\nb\nxc\nd\n|xe", ":g/x/.,+1d<CR>", "|xe"),
+    ("|xa\nb\nxc\nd\nxe", ":g/x/m+1<CR>", "b\nxa\nd\nxc\n|xe"),
+    ("xa\nb\n|xc\nd", ":g/x/m-2<CR>", "|xa\nb\nxc\nd"),
+    (
+        "  xa\n  b\n  |xc\n  d",
+        ":g/x/m-2<CR>",
+        "|  xa\n  b\n  xc\n  d",
+    ),
+    (
+        "|b\nxa\nc\nxd\ne\nxf",
+        ":g/x/s/a/Q/<CR>",
+        "b\nxQ\nc\nxd\ne\n|xf",
+    ),
     // マクロ（`q` で記録、`@` で再生、`@@` `@:`、`q{A-Z}` で足す）。キーが失敗したら再生を止める（`100@a`）
     ("|a,b\nc,d\ne,f", "qa0f,r;jq@a", "a;b\nc;d\ne|,f"),
     ("|a,b\nc,d\ne,f", "qa0f,r;jq100@a", "a;b\nc;d\ne|;f"),

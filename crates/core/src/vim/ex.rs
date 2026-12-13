@@ -453,9 +453,19 @@ impl ExCommand {
                         delete: matching,
                     });
                 }
+                // 中のコマンドは、印の行ごとにその行をカーソルの行として読み直す（Vim と同じ。`.` `+1` `$` は
+                // その行から）。ここでは読めるかと種類だけを決めるので、どの行からの範囲と行き先も届くよう、
+                // 長いテキストの中ほどにいるものとして読む（`:g` を打った行で読むと、最後の行で打った `m+1` を
+                // 範囲の外として断ってしまう）。Visual の選択は、行ごとに読み直すときと同じくないものとする
+                let anywhere = Lines {
+                    current: usize::MAX / 4,
+                    last: usize::MAX / 2,
+                    visual: None,
+                    marks: lines.marks.clone(),
+                };
                 // コマンドがなければ Vim は一致した行を並べて見せる（`:p`）。zz では読めないコマンドにする。
                 // `:g` の中の `:g` は Vim でも使えない（E147）
-                let command = match Self::parse(command, lines) {
+                let command = match Self::parse(command, &anywhere) {
                     _ if command.is_empty() => return None,
                     Ok(Self::Normal { keys, .. }) => GlobalCommand::Normal(keys),
                     Ok(Self::Global { .. } | Self::DeleteMatching { .. }) | Err(_) => return None,

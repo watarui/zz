@@ -4630,6 +4630,30 @@ fn inner_blocks_back_to_the_open_bracket_are_compared() {
     );
 }
 
+/// `:g` の中のコマンドの範囲と行き先（印の行ごとにその行から読む。`:g` を打った行からは読まない）と、中のコマンドが
+/// エラーになった行で止めること（`:s` の見つからないでは止めない）
+#[test]
+fn global_commands_read_on_each_marked_line_are_compared() {
+    assert_compared(
+        "global-each-line",
+        &[
+            ("a\nxb\nc\nxd\n|e", ":g/x/m+1<CR>"),
+            ("a\nxb\nc\nxd\n|e", ":g/x/m+1<CR>u"),
+            ("a\nxb\nc\nxd\n|e", ":g/x/m+1<CR>u<C-r>"),
+            ("xa\nxb\nc\n|xd", ":g/x/m+2<CR>"),
+            ("xa\nb\nxc\nd\n|xe", ":g/x/.,+1d<CR>"),
+            ("xa\nb\nxc\nd\n|xe", ":g/x/.,+1d<CR>u"),
+            ("|xa\nb\nxc\nd\nxe", ":g/x/m+1<CR>"),
+            ("|xa\nb\nxc\nd\nxe", ":g/x/m+1<CR>u<C-r>"),
+            ("xa\nb\n|xc\nd", ":g/x/m-2<CR>"),
+            ("  xa\n  b\n  |xc\n  d", ":g/x/m-2<CR>"),
+            ("a\nb\n  xc\nd\n  |xe", ":g/x/.,+1d<CR>"),
+            ("|b\nxa\nc\nxd\ne\nxf", ":g/x/s/a/Q/<CR>"),
+            ("|b\nc\nd\nxa", "qq:g/x/m-3<CR>Aq<Esc>q@q"),
+        ],
+    );
+}
+
 /// 最初の行だけの記号（`-` `•`）で終わるコメントの行への `J`（記号を飛ばして、その前の記号でコメントの中と見る）
 #[test]
 fn joins_after_a_first_line_only_leader_are_compared() {

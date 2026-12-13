@@ -154,6 +154,35 @@ fn global_takes_any_command_but_another_global() {
     ));
 }
 
+/// `:g` の中のコマンドは、印の行ごとにその行から読み直すので、`:g` を打った行（最後の行・先頭の行）から範囲や
+/// 行き先が外れても断らない
+#[test]
+fn global_does_not_read_its_command_from_the_cursor_line() {
+    let global = |command| {
+        Some(ExCommand::Global {
+            lines: 0..4,
+            pattern: "x".into(),
+            matching: Matching::Matching,
+            command,
+        })
+    };
+    let on_last = |input| ExCommand::parse(input, &lines(3, 3)).ok();
+    let on_first = |input| ExCommand::parse(input, &lines(0, 3)).ok();
+    assert_eq!(on_last("g/x/m+1"), global(GlobalCommand::Ex("m+1".into())));
+    assert_eq!(
+        on_last("g/x/.,+1d"),
+        global(GlobalCommand::Ex(".,+1d".into()))
+    );
+    assert_eq!(on_first("g/x/m-2"), global(GlobalCommand::Ex("m-2".into())));
+    assert_eq!(on_first("g/x/-2d"), global(GlobalCommand::Ex("-2d".into())));
+    assert_eq!(
+        on_last("g/x/.+1norm A;"),
+        global(GlobalCommand::Normal("A;".into()))
+    );
+    assert_eq!(on_last("g/x/.+1g/y/s/a/b/"), None, "`:g` の中の `:g`");
+    assert_eq!(on_last("g/x/+1zzz"), None);
+}
+
 /// `:` の候補のうち、引数を続けて打たないものは、そのまま実行できる（候補と読み取りが食い違わない）
 #[test]
 fn every_catalog_entry_without_an_argument_parses() {

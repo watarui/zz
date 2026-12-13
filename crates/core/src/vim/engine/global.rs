@@ -71,13 +71,17 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         }
     }
 
-    /// 印を付けた行ごとに Ex コマンドを動かす。行ごとの知らせ（置換の数など）は出さない
+    /// 印を付けた行ごとに Ex コマンドを動かす。行ごとの知らせ（置換の数など）は出さない。
+    ///
+    /// 中のコマンドがエラーを知らせたら、その行で止めて、そのエラーだけを知らせる（Neovim の `global_busy`。
+    /// カーソルは止めた行の頭）。`:s` の見つからない（E486）は、`:g` の中ではエラーにしない（Neovim の `do_sub`）
     fn global_ex(&mut self, marked: &[usize], command: &str) {
         let last_ex = self.vim.memory.last_ex.clone();
         // 当て直すキーは、記録中のマクロや `.` に入れない（再生中と同じ扱い）
         self.vim.macro_depth += 1;
         let mut replay = Replay::new(self);
         let mut out = Vec::new();
+        let mut stopped_by = None;
         // タグは始めたときの行番号。印の行を前から順に尋ねる
         replay.track_lines();
         for &tag in marked {
@@ -88,11 +92,20 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             let colon = KeyInput::plain(Key::Char(':'), Millis(0));
             let mut effects = replay.run(self.vim, Event::Key(colon));
             effects.extend(replay.run(self.vim, Event::CommandLineSubmitted(command.into())));
+            stopped_by = effects.iter().find_map(|effect| match effect {
+                VimEffect::Notify(notice)
+                    if notice.is_error() && !matches!(notice, Notice::PatternNotFound(_)) =>
+                {
+                    Some(notice.clone())
+                }
+                _ => None,
+            });
             out.extend(effects.into_iter().filter(|effect| {
                 !matches!(effect, VimEffect::OpenCommandLine(_) | VimEffect::Notify(_))
             }));
-            // 元に戻すを当てられなかったら、次の行へ進まない（違うテキストの上で続きを当てない）
-            if replay.diverged() {
+            // エラーで止めたときと、元に戻すを当てられなかったときは、次の行へ進まない（後者は、違うテキストの
+            // 上で続きを当てないため）
+            if stopped_by.is_some() || replay.diverged() {
                 break;
             }
         }
@@ -101,5 +114,8 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         self.vim.memory.last_ex = last_ex;
         self.vim.memory.recording = None;
         self.vim.failed = false;
+        if let Some(notice) = stopped_by {
+            self.notify(notice);
+        }
     }
 }
