@@ -1783,6 +1783,7 @@ mod tests {
                 "marks-1m",
                 "md-20m",
                 "md-500k",
+                "ruler-10m",
                 "rust-500k",
                 "text-100m",
                 "text-10m",
