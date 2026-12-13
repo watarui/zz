@@ -463,8 +463,8 @@ fn a_text_over_the_limit_shows_no_marks(cx: &mut TestAppContext) {
     );
 }
 
-/// 打って今のテキストが上限を超えたら、左右の帯の印を消す（計算し直さずに消すだけ）。上限の内に戻れば、読み直して
-/// また出す
+/// 打って今のテキストが上限を超えたら、左の変更箇所のマークと右のルーラーの印を消す（計算し直さずに消すだけ）。
+/// 上限の内に戻れば、読み直してまた出す
 #[gpui_kit::test]
 fn a_text_grown_over_the_limit_clears_the_marks_on_both_sides(cx: &mut TestAppContext) {
     // 上限まであと 2 バイト。1 行目だけが違う

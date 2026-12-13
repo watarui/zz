@@ -641,7 +641,7 @@ impl DocumentView {
             &self.document,
             cx,
         );
-        // レコードのバーと長さの印も、言語と本文の種類が決まってから。変更箇所の印が帯を取り直したら、長さの印を
+        // 案内バーと長さの印も、言語と本文の種類が決まってから。変更箇所の印が帯を取り直したら、長さの印を
         // 上に出し直す
         let change_strip = self.change_marks.has_strip();
         self.records
