@@ -14,11 +14,12 @@ use crate::vim::effect::VimEffect;
 use crate::vim::ex::Joining;
 use crate::vim::input::SelectionHead;
 use crate::vim::keymap::{BlockReach, Motion};
-use crate::vim::state::{LastVisual, Mode, Operator, Reselect, Visual, VisualKind};
+use crate::vim::state::{Mark, Mode, Operator, Reselect, Visual, VisualKind};
 use crate::vim::text::{Column, DisplayColumn, VimText};
 
 use super::Step;
 use super::format::FormatCursor;
+use super::marks::char_start_at_or_before;
 use super::motion::MotionKind;
 use super::operator::shift_direction;
 
@@ -121,24 +122,26 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         let Some(last) = self.vim.memory.last_visual else {
             return;
         };
-        if let Some(current) = self.vim.visual_to_remember() {
+        if let Some(current) = self.vim.visual_to_remember(&self.text) {
             self.vim.memory.last_visual = Some(current);
         }
-        let len = self.text.len();
-        // Visual モードでは改行の位置にも置ける（`v$` で選んだ改行も選び直す）。ほかは Normal モードで置ける位置へ
-        let place = |offset: usize| {
-            let offset = offset.min(len);
-            if offset == self.text.line_range(self.text.line(offset)).end {
+        // 覚えた行と列の所（行がなくなっていれば最後の行、列が行より長ければ行末）。Visual モードでは改行の位置にも
+        // 置ける（`v$` で選んだ改行も選び直す）。ほかは Normal モードで置ける位置へ
+        let place = |Mark { line, column }: Mark| {
+            let line = line.min(self.text.raw_last_line());
+            let start = self.text.line_range(line).start;
+            let offset = start + char_start_at_or_before(&self.text.line_text(line), column);
+            if offset == self.text.line_range(line).end {
                 offset
             } else {
                 self.text.clamp_normal(offset)
             }
         };
-        let (anchor, head) = (place(last.selection.anchor), place(last.selection.head));
+        let (anchor, head) = (place(last.anchor), place(last.head));
         self.vim.memory.desired_column = last.column;
         self.vim.selected_through_final_newline = last.through_final_newline;
         self.set_visual(Visual {
-            kind: last.selection.kind,
+            kind: last.kind,
             anchor,
             head,
         });
@@ -216,10 +219,9 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             (reselect.column == DisplayColumn::End).then_some(DisplayColumn::End);
     }
 
-    /// Visual モードのオペレータが当たった選択 `last` の大きさ（[`Reselect`]。Neovim の `do_pending_operator` が
-    /// 覚えるのと同じ）
-    pub(super) fn reselect_of(&self, last: LastVisual) -> Reselect {
-        let visual = last.selection;
+    /// Visual モードのオペレータが当たった選択 `visual` の大きさ（[`Reselect`]。Neovim の `do_pending_operator` が
+    /// 覚えるのと同じ）。`column` は、そのとき保っていた列
+    pub(super) fn reselect_of(&self, visual: Visual, column: Option<DisplayColumn>) -> Reselect {
         let tab_width = self.tab_width();
         let (lower, upper) = (visual.lower(), visual.upper());
         let lines = self.text.line(upper) - self.text.line(lower) + 1;
@@ -234,7 +236,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             _ => end,
         };
         let column = match visual.kind {
-            _ if last.column == Some(DisplayColumn::End) => DisplayColumn::End,
+            _ if column == Some(DisplayColumn::End) => DisplayColumn::End,
             VisualKind::Block => {
                 let (left, right) = self.block_columns(visual);
                 DisplayColumn::At(right.unwrap_or(left) + 1 - left)
@@ -492,7 +494,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         if selection.is_empty() {
             // マウスのクリックなどで Visual モードを抜けた: 検索バーで抜けたときと同じく、`gv` のために覚える。
             // Insert モードの `Ctrl-O` から入った Visual モードなら Insert モードへ戻るので、押した所（行末も）から打つ
-            self.vim.drop_visual();
+            self.vim.drop_visual(self.view.text);
             self.clear_pending();
             if self.vim.mode == Mode::Normal {
                 let clamped = self.text.clamp_normal(selection.start);

@@ -481,11 +481,14 @@ impl DocumentView {
     /// 抜ける Esc までの 1 段にする）。マウスのクリックで抜けるときは、Vim の知らせ（[`Self::send_to_vim`]）で開く
     pub(super) fn drop_visual_outside_vim(
         &mut self,
-        drop_visual: fn(&mut Vim),
+        drop_visual: impl FnOnce(&mut Vim, &RopeText<'_>),
         cx: &mut Context<Self>,
     ) {
         let before = self.vim.mode();
-        drop_visual(&mut self.vim.machine);
+        drop_visual(
+            &mut self.vim.machine,
+            &RopeText(self.editor.read(cx).text()),
+        );
         if before != ModeKind::Insert && self.vim.mode() == ModeKind::Insert {
             self.begin_vim_effects(false, None, cx);
             self.end_vim_effects(false, None, cx);

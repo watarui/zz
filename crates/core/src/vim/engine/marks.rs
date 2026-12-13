@@ -17,7 +17,7 @@ use crate::text::TextSource;
 use crate::vim::effect::{Notice, VimEffect};
 use crate::vim::jumplist::KeptJumps;
 use crate::vim::keymap::Motion;
-use crate::vim::state::{Mark, MarkJump, Mode, Visual, VisualKind};
+use crate::vim::state::{LastVisual, Mark, MarkJump, Mode, VisualKind};
 
 use super::Step;
 
@@ -33,7 +33,7 @@ const fn context_mark(name: char) -> char {
 }
 
 /// 行の `column` バイト目に一番近い、それより前の文字の頭。行が短くなっていれば行末
-fn char_start_at_or_before(content: &str, column: usize) -> usize {
+pub(super) fn char_start_at_or_before(content: &str, column: usize) -> usize {
     let mut column = column.min(content.len());
     while !content.is_char_boundary(column) {
         column -= 1;
@@ -268,13 +268,14 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     /// `'<` `'>`: 直前の Visual モードの選択（`gv` で選び直すもの）の始まり・終わり。行単位なら、始まりは行頭、
     /// 終わりは行末（Neovim の `getmark` と同じ）
     fn visual_mark(&self, start: bool) -> Option<Mark> {
-        let Visual { kind, anchor, head } = self.vim.memory.last_visual?.selection;
-        let at = if start {
+        let LastVisual {
+            kind, anchor, head, ..
+        } = self.vim.memory.last_visual?;
+        let mut mark = if start {
             anchor.min(head)
         } else {
             anchor.max(head)
         };
-        let mut mark = self.mark_at(at.min(self.text.len()));
         if kind == VisualKind::Line {
             mark.column = if start { 0 } else { usize::MAX };
         }

@@ -219,7 +219,7 @@ fn leaving_visual_entered_with_ctrl_o_from_outside_comes_back_to_insert() {
     // 検索バー: Shell が Visual モードを抜けさせ、一致を選ぶ（ここではカーソルを置く）
     let mut vim = Harness::new("ab|cd ef");
     vim.keys("i<C-o>vl");
-    vim.vim.drop_visual();
+    vim.drop_visual();
     vim.selection = 5..5;
     assert_eq!(vim.mode(), ModeKind::Insert);
     assert_eq!(vim.vim.pending_keys(), "");

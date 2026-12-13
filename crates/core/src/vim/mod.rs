@@ -368,8 +368,8 @@ impl Vim {
     /// マウスのクリックなど Vim の外で選択が空になったとき（[`Event::SelectionChanged`]）も、Vim がここを通る。
     /// カーソルは動かさない（Normal モードのカーソルは、次に渡すエディタの選択の頭）。打ちかけのキーは捨てる。
     /// `gv` と `'<` `'>` のために、抜ける前の選択を覚える（キーで抜けたときと同じ。Neovim はどう抜けても覚える）
-    pub fn drop_visual(&mut self) {
-        let Some(last) = self.visual_to_remember() else {
+    pub fn drop_visual<T: TextSource + ?Sized>(&mut self, text: &T) {
+        let Some(last) = self.visual_to_remember(&text::VimText::new(text)) else {
             return;
         };
         self.memory.last_visual = Some(last);
@@ -384,10 +384,10 @@ impl Vim {
 
     /// ほかのタブへ移ったので、Visual モードを抜ける（[`Self::drop_visual`]）。Visual の `gt` と同じく、上下に動く
     /// ときの列は保つ（`vj$` で移り、戻って `j` を打つと行末へ。Neovim と同じ）
-    pub fn drop_visual_for_tab(&mut self) {
+    pub fn drop_visual_for_tab<T: TextSource + ?Sized>(&mut self, text: &T) {
         let column = self.memory.desired_column;
         let visual = self.mode.visual().is_some();
-        self.drop_visual();
+        self.drop_visual(text);
         if visual && self.mode == Mode::Normal {
             self.memory.desired_column = column;
         }
@@ -413,11 +413,23 @@ impl Vim {
         });
     }
 
-    /// Visual モードを抜けるとき（`gv` で選び直すとき）に覚えるもの: 今の選択と、そのとき保っていた列。
+    /// Visual モードを抜けるとき（`gv` で選び直すとき）に覚えるもの: 今の選択の両端の行と列と、そのとき保っていた列。
     /// Visual モードでなければ `None`
-    fn visual_to_remember(&self) -> Option<state::LastVisual> {
+    fn visual_to_remember<T: TextSource + ?Sized>(
+        &self,
+        text: &text::VimText<'_, T>,
+    ) -> Option<state::LastVisual> {
+        let mark = |offset: usize| {
+            let line = text.line(offset);
+            state::Mark {
+                line,
+                column: offset - text.line_range(line).start,
+            }
+        };
         self.mode.visual().map(|selection| state::LastVisual {
-            selection,
+            kind: selection.kind,
+            anchor: mark(selection.anchor),
+            head: mark(selection.head),
             column: self.memory.desired_column,
             through_final_newline: self.selected_through_final_newline,
         })

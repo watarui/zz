@@ -186,6 +186,12 @@ impl HeadlessEditor {
         &self.vim
     }
 
+    /// Vim の外で Visual モードを捨てる（[`Vim::drop_visual`]。Shell が選択を置くときの代わり。テストが使う）
+    #[cfg(test)]
+    pub(crate) fn drop_visual(&mut self) {
+        self.vim.drop_visual(&self.text);
+    }
+
     /// 矩形選択で選んだ範囲（行ごと。上の行から）
     #[must_use]
     pub fn block_selections(&self) -> &[Range<usize>] {

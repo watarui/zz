@@ -56,7 +56,7 @@ use zz_core::pattern::match_marks::MatchMark;
 use zz_core::pattern::{CaseSensitivity, Direction, Pattern, PatternKind};
 use zz_core::text::TextSource;
 use zz_core::user_text::UserText;
-use zz_core::vim::{ModeKind, Vim};
+use zz_core::vim::ModeKind;
 
 use super::editor::TextChange;
 use super::notices::Shown;
@@ -590,7 +590,7 @@ impl DocumentView {
                     // 残すと、見えていない Visual モードの選択にキーが効く。Insert モードの `Ctrl-O` から入った
                     // Visual モードなら Insert モードへ）
                     if self.active_vim().is_some() {
-                        self.drop_visual_outside_vim(Vim::drop_visual, cx);
+                        self.drop_visual_outside_vim(|vim, text| vim.drop_visual(text), cx);
                     }
                     if logged.logs_selection() {
                         self.log_selected_match(range.start, replaced, cx);
@@ -671,7 +671,7 @@ impl DocumentView {
     /// Visual モードなら、Insert モードへ戻るので直さない）
     fn expect_replaced_selection(&mut self, cx: &mut Context<Self>) {
         if self.vim_places_cursor() {
-            self.drop_visual_outside_vim(Vim::drop_visual, cx);
+            self.drop_visual_outside_vim(|vim, text| vim.drop_visual(text), cx);
             if self.vim.mode() == ModeKind::Normal {
                 let (start, placed) = {
                     let state = self.editor.read(cx);

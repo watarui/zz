@@ -4565,6 +4565,26 @@ fn comment_ranges_are_compared() {
     );
 }
 
+/// Visual モードを抜けたあと、ほかの行や選んだ行の中で文字を足し消ししてからの `gv` と `` `< `` `` `> ``（Neovim は行と列で
+/// 覚えていて、同じ行と列を選び直す）。行を足し消しする編集は、行を追いかけない違い（キーの一覧）なので入れない
+#[test]
+fn reselecting_after_editing_characters_is_compared() {
+    assert_compared(
+        "gv-after-edit",
+        &[
+            ("ab\n|cd\nef", "vl<Esc>ggix<Esc>gvd"),
+            ("ab\n|cd\nef", "vl<Esc>ggxgvd"),
+            ("ab\nc|def\ngh", "vl<Esc>0xxgvd"),
+            ("ab\n|cd\nef", "Vj<Esc>ggix<Esc>gvd"),
+            ("ab\nc|de\nfgh", "<C-v>jl<Esc>ggix<Esc>gvd"),
+            ("ab\ncd|ef\ngh", "v$<Esc>ggix<Esc>gvd"),
+            ("ab\n|cd\nef", "vl<Esc>ggix<Esc>vgvd"),
+            ("ab\n|cd\nef", "vl<Esc>ggix<Esc>`>x"),
+            ("ab\n|cd\nef", "vl<Esc>ggix<Esc>`<x"),
+        ],
+    );
+}
+
 /// 置換モードで同じ文字を打って上書きしたあと・空の括弧や引用符やタグへの `di(` `di"` `dit` のあとの `Ctrl-R`
 /// （Neovim は何も変えなくても段を作り、やり直せる段を捨てる。zz も捨てる）
 #[test]

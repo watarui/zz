@@ -1009,7 +1009,7 @@ mod leaving_visual {
     fn leaving_visual_returns_to_normal_and_keeps_the_selection_for_gv() {
         let mut vim = Harness::new("|abc\ndef\nghi");
         vim.keys("vj2");
-        vim.vim.drop_visual();
+        vim.drop_visual();
         // 検索バーが選んだ一致（`gh`）
         vim.selection = 8..10;
         assert_eq!(vim.mode(), ModeKind::Normal);
@@ -1024,7 +1024,7 @@ mod leaving_visual {
     fn leaving_visual_does_nothing_in_normal_mode() {
         let mut vim = Harness::new("a|bc");
         vim.keys("2");
-        vim.vim.drop_visual();
+        vim.drop_visual();
         // 打ちかけの回数も残る（`2x`）
         vim.keys("x");
         assert_eq!(vim.marked(), "|a");

@@ -975,7 +975,7 @@ pub const NOTES: &[Note] = &[
             "Marks (`ma`), the place before a jump (`''`), the places in the jump list (`Ctrl-O`) and the selection that `gv` selects again move with lines added or deleted above them, so they keep pointing at the same text. `gc` forgets `''` when it is on a line that `gc` comments or uncomments"
         ),
         crate::text!(
-            "They stay put (the same line and column, or the same character position for `gv`), so after `dd` above them they point elsewhere"
+            "They stay put (the same line and column), so after `dd` above them they point elsewhere"
         ),
         skipped(Skip::MarkMovedByEdit),
         crate::text!(

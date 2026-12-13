@@ -489,7 +489,7 @@ fn outside_changes_stop_the_jump() {
     assert_eq!(labels(&vim), []);
     let mut vim = on_screen(TEXT);
     vim.keys("vgsba");
-    vim.vim.drop_visual();
+    vim.drop_visual();
     assert_eq!(labels(&vim), []);
     // Shell がやめさせる（選択の動かないテキストの変更・タブがフォーカスを失った）。カーソルも選択もそのまま
     let mut vim = on_screen(TEXT);

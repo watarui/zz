@@ -137,9 +137,9 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             && let Some(last) = self.vim.memory.last_visual
         {
             self.vim.mode = Mode::Normal;
-            let len = self.text.len();
-            let first = self.text.line(last.selection.lower().min(len));
-            let last = self.text.line(last.selection.upper().min(len));
+            let last_line = self.text.raw_last_line();
+            let first = last.anchor.line.min(last.head.line).min(last_line);
+            let last = last.anchor.line.max(last.head.line).min(last_line);
             visual_lines = Some(first..last + 1);
         }
         // Ex コマンドが飛ぶ前の位置として覚えるのは、ここで戻したカーソル（[`Self::ex_cursor`]）

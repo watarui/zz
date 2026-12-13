@@ -485,12 +485,13 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                     return true;
                 }
                 self.record_key(key, control, input);
-                let before = self.vim.visual_to_remember();
-                let visual_from = before.map(|last| self.visual_change_from(last.selection));
+                let visual_before = self.vim.mode.visual();
+                let before = self.vim.visual_to_remember(&self.text);
+                let visual_from = visual_before.map(|visual| self.visual_change_from(visual));
                 let out_from = self.out.len();
                 self.normal_key(key, control);
-                if let Some(before) = before {
-                    self.finish_visual_command(before.selection.head, out_from);
+                if let Some(visual) = visual_before {
+                    self.finish_visual_command(visual.head, out_from);
                 }
                 // Visual モードの選択を変えたなら、元に戻す段が覚えるカーソルは選択の頭（オペレータは自分で出す）
                 if let Some(from) = visual_from
@@ -501,14 +502,14 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 {
                     self.change_from_before_edits(from);
                 }
-                if let Some(before) = before
+                if let (Some(before), Some(visual)) = (before, visual_before)
                     && self.vim.mode.visual().is_none()
                 {
                     // `gv` と `:'<,'>` のために、抜ける直前の選択を覚えておく
                     self.vim.memory.last_visual = Some(before);
                     // オペレータを当てたなら（Ex コマンドは除く）、回数付きの `v` のために選択の大きさを覚える
                     if !self.escaped_visual && !matches!(self.vim.mode, Mode::CommandLine(_)) {
-                        self.vim.memory.reselect = Some(self.reselect_of(before));
+                        self.vim.memory.reselect = Some(self.reselect_of(visual, before.column));
                     }
                     self.record_visual_selection(input.at);
                 }

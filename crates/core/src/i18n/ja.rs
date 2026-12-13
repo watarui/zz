@@ -2709,8 +2709,8 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "`'<,'>` の付かないコマンドを持つ（そのあとの `@:` はカーソルの行に当てる）",
     ),
     (
-        "They stay put (the same line and column, or the same character position for `gv`), so after `dd` above them they point elsewhere",
-        "動かない（同じ行と列、`gv` は同じ文字の位置のまま）ので、上で `dd` をすると別の所を指す",
+        "They stay put (the same line and column), so after `dd` above them they point elsewhere",
+        "動かない（同じ行と列のまま）ので、上で `dd` をすると別の所を指す",
     ),
     // 外で書き換えられたファイルを保存しようとして止めたとき（直すなら `DocumentNotice::message` と一緒に）
     (

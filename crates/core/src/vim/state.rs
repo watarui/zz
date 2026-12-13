@@ -100,10 +100,15 @@ impl Visual {
     }
 }
 
-/// 抜ける直前の Visual モードの選択と、そのとき保っていた列（`gv` はどちらも戻す。`v$` のあとなら行末）
+/// 抜ける直前の Visual モードの選択と、そのとき保っていた列（`gv` はどちらも戻す。`v$` のあとなら行末）。
+///
+/// 選択の両端は、[`Mark`] と同じく行と行頭からのバイト数で持つ（Neovim の `'<` `'>` と同じ。ほかの行や選んだ行の
+/// 中で文字を足し消ししても、同じ行と列を選び直す。編集で行がずれても追いかけない）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LastVisual {
-    pub selection: Visual,
+    pub kind: VisualKind,
+    pub anchor: Mark,
+    pub head: Mark,
     pub column: Option<DisplayColumn>,
     /// Vim の外で最後の改行まで選んだ（すべてを選択）選択だったか（[`super::Vim`] の
     /// `selected_through_final_newline`）。`gv` で選び直したら、`d` はまた最後の改行まで消す
@@ -671,7 +676,7 @@ pub enum MarkJump {
 }
 
 /// `m` で付けた位置。行と、行頭からのバイト数で持つ（編集で行がずれても追いかけない）
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Mark {
     pub line: usize,
     pub column: usize,
