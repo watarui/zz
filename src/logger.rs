@@ -234,7 +234,17 @@ thread_local! {
 pub const SENSITIVE_NAME: &str = "<sensitive>";
 
 /// パスを機微な言語の定義に当てるための、今の言語の一覧（[`use_languages`]。渡されるまでは `None`）
+#[cfg(not(test))]
 static LANGUAGES: RwLock<Option<Arc<Languages>>> = RwLock::new(None);
+/// テストでは、はじめから、いつもある機微な定義を足した一覧（`test_support::always_sensitive_definition`。
+/// 機微な定義があるかがテストの順で変わらないように）
+#[cfg(test)]
+static LANGUAGES: std::sync::LazyLock<RwLock<Option<Arc<Languages>>>> =
+    std::sync::LazyLock::new(|| {
+        let mut languages = Languages::builtin();
+        languages.add(crate::test_support::always_sensitive_definition());
+        RwLock::new(Some(Arc::new(languages)))
+    });
 
 /// ログを書き始める（起動のはじめに 1 度だけ呼ぶ）。
 ///
@@ -357,7 +367,9 @@ pub fn value(text: impl std::fmt::Display) -> String {
 /// `info` 以上のログに書くファイルの値: ファイルの名前だけ（[`name_of`]）を [`value`] の形にしたもの。
 ///
 /// 機微なタブが開いている間（[`set_sensitive_open`]）と、パスが機微な言語の定義に当たるファイルは、名前も伏せて
-/// [`SENSITIVE_NAME`] にする（開く前・開けなかったとき・閉じたあとの行は、タブがないのでパスで決める）
+/// [`SENSITIVE_NAME`] にする（開く前・開けなかったとき・閉じたあとの行は、タブがないのでパスで決める）。パスは、
+/// 字面と、解いたパスの表の解いたパスで当て、ファイルシステムには触らない。まだ解いていないパス（表にない）は、
+/// 機微な定義が 1 つでもあれば伏せる（[`crate::paths::matches_sensitive`]）
 pub fn file_value(path: &Path) -> String {
     if sensitive_open() {
         // 言語の一覧は引かない
@@ -381,7 +393,8 @@ fn file_value_in(languages: Option<&Languages>, sensitive_open: bool, path: &Pat
 }
 
 /// パスが機微な言語の定義に当たるか。相対パスは絶対パスにしてから当てる（2 成分以上の `paths` に、相対パスで
-/// 開いても当たるように）。絶対パスにできなければ、機微な定義があれば当たるとみなす（[`crate::paths::matches_sensitive`]）
+/// 開いても当たるように）。絶対パスにできないパスと、まだ解いていないパスは、機微な定義があれば当たるとみなす
+/// （[`crate::paths::matches_sensitive`]）
 fn matches_sensitive(languages: Option<&Languages>, path: &Path) -> bool {
     languages.is_some_and(|languages| crate::paths::matches_sensitive(languages, path))
 }
@@ -1332,10 +1345,9 @@ mod tests {
         assert_eq!(value("a=b"), "\"a=b\"");
         assert_eq!(value("say \"hi\""), "\"say \\\"hi\\\"\"");
         assert_eq!(value("two\nlines"), "\"two\\nlines\"");
-        assert_eq!(
-            file_value(Path::new("/home/someone/my notes.txt")),
-            "\"my notes.txt\""
-        );
+        let spaced = Path::new("/home/someone/my notes.txt");
+        crate::paths::remember_real_path(spaced, Some(spaced.to_path_buf()));
+        assert_eq!(file_value(spaced), "\"my notes.txt\"");
     }
 
     /// 機微なタブが開いた・閉じたときに細かさを当て直しても止まらない（設定の細かさの錠を持ったまま、同じ錠を
@@ -1405,6 +1417,8 @@ mod tests {
         );
         let secret = Path::new("/home/someone/ZZSECRETname.zzsecret");
         let plain = Path::new("/home/someone/my notes.txt");
+        // 名前を見せるのは、解いたパスの表で当たらないと分かるファイルだけ
+        crate::paths::remember_real_path(plain, Some(plain.to_path_buf()));
         let languages = Some(&languages);
         assert_eq!(file_value_in(languages, false, secret), "<sensitive>");
         assert_eq!(file_value_in(languages, false, plain), "\"my notes.txt\"");
@@ -1452,9 +1466,39 @@ mod tests {
             );
         }
         let elsewhere = Path::new("/elsewhere/ZZSECRETa.zzrel");
+        crate::paths::remember_real_path(elsewhere, Some(elsewhere.to_path_buf()));
         assert_eq!(
             file_value_in(languages, false, elsewhere),
             "ZZSECRETa.zzrel"
+        );
+    }
+
+    /// 字面で当たらなくても、解いたパスの表の解いたパス（リンクの先）が機微な定義に当たるファイルは名前を伏せる。
+    /// まだ解いていないファイル（表にない）は、機微な定義が 1 つでもあれば伏せ、なければ見せる。ファイルシステムには
+    /// 触らない（表に覚えたパスは、どれも本物のディスクにない）
+    #[test]
+    fn file_value_hides_a_name_whose_real_path_is_sensitive_or_not_yet_resolved() {
+        let mut languages = Languages::builtin();
+        languages.add(
+            zz_core::syntax::LanguageDefinition::parse(
+                "name = \"Sample Secret\"\nextensions = [\"zzsecret\"]\nsensitive = true\n",
+            )
+            .expect("the definition is valid"),
+        );
+        let link = Path::new("/nonexistent/zz/link.txt");
+        crate::paths::remember_real_path(
+            link,
+            Some(PathBuf::from("/nonexistent/zz/ZZSECRETreal.zzsecret")),
+        );
+        let unknown = Path::new("/nonexistent/zz/never-resolved.txt");
+        assert_eq!(file_value_in(Some(&languages), false, link), "<sensitive>");
+        assert_eq!(
+            file_value_in(Some(&languages), false, unknown),
+            "<sensitive>"
+        );
+        assert_eq!(
+            file_value_in(Some(&Languages::builtin()), false, unknown),
+            "never-resolved.txt"
         );
     }
 
@@ -1504,12 +1548,17 @@ mod tests {
     #[test]
     fn the_switch_in_tests_hides_names_on_this_thread_only() {
         let path = Path::new("/w/a.txt");
+        // 解いたパスの表もテストのスレッドごとなので、どちらのスレッドでも解いてあることにする
+        crate::paths::remember_real_path(path, Some(path.to_path_buf()));
         let lines = crate::test_support::capture_log(|| {
             set_sensitive_open(true);
             log::info!("file.opened name={}", file_value(path));
-            let other = std::thread::spawn(move || file_value(path))
-                .join()
-                .expect("the thread ends");
+            let other = std::thread::spawn(move || {
+                crate::paths::remember_real_path(path, Some(path.to_path_buf()));
+                file_value(path)
+            })
+            .join()
+            .expect("the thread ends");
             log::trace!("file.opened name={other}");
             set_sensitive_open(false);
             log::info!("file.opened name={}", file_value(path));

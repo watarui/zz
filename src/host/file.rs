@@ -42,7 +42,7 @@ impl std::fmt::Display for LoadError {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Probed {
     pub kind: PathKind,
-    /// 同じファイルかを比べるための名前（[`canonical`]）。解けなければ `None`
+    /// 解いたパス（[`resolve`]。同じファイルかを比べる）。解けなければ `None`
     pub resolved: Option<PathBuf>,
 }
 
@@ -111,9 +111,11 @@ impl std::fmt::Display for SaveError {
     }
 }
 
-/// ファイルを読み、文字コード・改行コードを判別して LF にそろえる。パスが機微な定義に当たれば、読む前にログを
-/// 切り替える（[`crate::logger::switch_ahead`]。読む・判別する間と、開けなかった知らせの行に、中身もパスも出さない）
+/// ファイルを読み、文字コード・改行コードを判別して LF にそろえる。読む前にパスを解いて表に覚え（[`resolve`]）、
+/// パスが機微な定義に当たれば、ログを切り替える（[`crate::logger::switch_ahead`]。読む・判別する間と、開けなかった
+/// 知らせの行に、中身もパスも出さない）
 pub fn load(path: &Path) -> Result<(PathBuf, DecodedFile), LoadError> {
+    resolve(path);
     crate::logger::switch_ahead(path);
     let _span = crate::instrument::span("file.load");
     log::info!("file.opened name={}", crate::logger::file_value(path));
@@ -141,8 +143,10 @@ fn log_original_bytes(document: &DecodedFile) {
     }
 }
 
-/// 文字コードを指定して読み直す（判別を間違えたとき用。機微な定義に当たるパスは [`load`] と同じく先に切り替える）
+/// 文字コードを指定して読み直す（判別を間違えたとき用。[`load`] と同じく、先にパスを解いて表に覚え、機微な定義に
+/// 当たるパスはログを切り替える）
 pub fn load_as(path: &Path, encoding: TextEncoding) -> Result<DecodedFile, LoadError> {
+    resolve(path);
     crate::logger::switch_ahead(path);
     let _span = crate::instrument::span("file.load_as");
     let bytes = std::fs::read(path).map_err(LoadError::Io)?;
@@ -171,15 +175,31 @@ pub fn stamp(path: &Path) -> Option<DiskStamp> {
     stamp_of(&std::fs::metadata(path).ok()?)
 }
 
-/// 同じファイルかを比べるための名前（`.` と `..` を解き、シンボリックリンクをたどった絶対パス）。解けなければ
-/// `None`
-pub fn canonical(path: &Path) -> Option<PathBuf> {
-    std::fs::canonicalize(path).ok()
+/// 解いたパス（シンボリックリンクと `.` `..` を解いた絶対パス）を取り、解いたパスの表に覚える
+/// （[`crate::paths::remember_real_path`]。解けなかったことも覚える）。まだ無いファイルは、あるところまでの祖先を
+/// 解いて残りの成分を継ぎ足す（[`zz_core::real_path::resolved`]。リンクのフォルダの下の、まだ無いファイルも本当の
+/// 置き場で機微な定義に当て、同じファイルを指す別の名前と比べるため）。どの祖先も解けなければ `None`。
+///
+/// ファイルに触る I/O 層の関数（読む・先頭を読む・調べる・書く）が、触ったついでに呼ぶ。画面のスレッドは表を引く
+/// だけで、ファイルシステムに問わない
+pub fn resolve(path: &Path) -> Option<PathBuf> {
+    let real = zz_core::real_path::resolved(path, |path| std::fs::canonicalize(path).ok());
+    crate::paths::remember_real_path(path, real.clone());
+    real
 }
 
-/// ファイルの先頭を `limit` バイトまで読む。読めなければ `None`
+/// I/O 層がログに書くファイルの値（[`crate::logger::file_value`]）。先にパスを解いて表に覚えてから決める
+/// （[`resolve`]。表にないパスは、機微な定義が 1 つでもあれば伏せられる。I/O 層は、触ったファイルのパスを解ける）
+pub fn logged_name(path: &Path) -> String {
+    resolve(path);
+    crate::logger::file_value(path)
+}
+
+/// ファイルの先頭を `limit` バイトまで読む。読めなければ `None`。読む前にパスを解いて表に覚える（[`resolve`]。
+/// 読んだ先頭で言語を決めるときに、リンクの先でも機微な定義に当てる）
 pub fn read_head(path: &Path, limit: u64) -> Option<Vec<u8>> {
     use std::io::Read as _;
+    resolve(path);
     let file = std::fs::File::open(path).ok()?;
     let mut bytes = Vec::new();
     file.take(limit).read_to_end(&mut bytes).ok()?;
@@ -199,7 +219,7 @@ pub fn list_files(dir: &Path, limit: usize) -> Vec<PathBuf> {
         .collect()
 }
 
-/// パスにあるものを調べ、ついでに解いたパスを取る
+/// パスにあるものを調べ、ついでに解いたパスを取って表に覚える（[`resolve`]）
 pub fn probe(path: &Path) -> Probed {
     use std::os::unix::fs::PermissionsExt as _;
     let kind = match std::fs::metadata(path) {
@@ -213,7 +233,7 @@ pub fn probe(path: &Path) -> Probed {
     };
     Probed {
         kind,
-        resolved: canonical(path),
+        resolved: resolve(path),
     }
 }
 
@@ -372,6 +392,43 @@ mod tests {
             load_as(&path, TextEncoding::Utf8),
             Err(LoadError::NotEncoding(TextEncoding::Utf8))
         ));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// 調べる・読む・先頭を読む仕事は、触ったパスを解いて解いたパスの表に覚える（シンボリックリンクの先。まだ無い
+    /// ファイルは、ある祖先まで解いて残りを継ぎ足す）。画面のスレッドは、この表を引いて機微かと同じファイルかを
+    /// 決める（ファイルシステムに触らない）
+    #[cfg(unix)]
+    #[test]
+    fn touching_a_path_remembers_its_real_path() {
+        use crate::paths::RealPath;
+        let dir = temp_dir("real-path");
+        let real_dir = std::fs::canonicalize(&dir).unwrap();
+        std::fs::create_dir_all(dir.join("vault")).unwrap();
+        std::fs::write(dir.join("vault/a.txt"), "a").unwrap();
+        std::os::unix::fs::symlink(dir.join("vault"), dir.join("link")).unwrap();
+        let read = dir.join("link/a.txt");
+        let probed = dir.join("link/new.txt");
+        let head = dir.join("link/./a.txt");
+        assert_eq!(crate::paths::real_path(&read), RealPath::Unknown);
+        load(&read).unwrap();
+        assert_eq!(
+            crate::paths::real_path(&read),
+            RealPath::Resolved(real_dir.join("vault/a.txt"))
+        );
+        assert_eq!(
+            probe(&probed).resolved,
+            Some(real_dir.join("vault/new.txt"))
+        );
+        assert_eq!(
+            crate::paths::real_path(&probed),
+            RealPath::Resolved(real_dir.join("vault/new.txt"))
+        );
+        read_head(&head, 1);
+        assert_eq!(
+            crate::paths::real_path(&head),
+            RealPath::Resolved(real_dir.join("vault/a.txt"))
+        );
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

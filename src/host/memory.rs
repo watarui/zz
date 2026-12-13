@@ -695,17 +695,31 @@ impl MemoryHost {
             .cloned()
     }
 
-    /// ファイルの本当の場所: `.` と `..` を解き、シンボリックリンクをたどる（輪になっていても止まる）
+    /// ファイルの本当の場所: `.` と `..` を解き、シンボリックリンクをたどる（パスの途中のフォルダのリンクも。
+    /// まだ無いファイルも、リンクのフォルダの下なら本当の置き場になる。輪になっていても止まる）
     fn resolve(&self, path: &Path) -> PathBuf {
         let symlinks = lock(&self.symlinks);
         let mut resolved = normalize(path);
         for _ in 0..8 {
-            match symlinks.get(&resolved) {
-                Some(target) => resolved = normalize(target),
-                None => break,
-            }
+            // いちばん長い、リンクになっている先頭の部分を、指す先に替える
+            let Some((link, target)) = resolved
+                .ancestors()
+                .find_map(|prefix| symlinks.get(prefix).map(|target| (prefix, target)))
+            else {
+                break;
+            };
+            let rest = resolved.strip_prefix(link).unwrap_or(Path::new(""));
+            resolved = normalize(&target.join(rest));
         }
         resolved
+    }
+
+    /// 本物の I/O 層と同じく、パスを解いて解いたパスの表に覚える（[`crate::paths::remember_real_path`]。テストの
+    /// スレッドの表）。本物は、まだ無いファイルもある祖先まで解くので、ここもいつも解ける
+    fn remember_real_path(&self, path: &Path) -> PathBuf {
+        let real = self.resolve(path);
+        crate::paths::remember_real_path(path, Some(real.clone()));
+        real
     }
 
     fn exists(&self, path: &Path) -> std::io::Result<()> {
@@ -879,18 +893,14 @@ impl MemoryHost {
     fn run_job(&self, job: FileJob) {
         match job {
             FileJob::Read { path, how, reply } => {
+                self.remember_real_path(&path);
                 let stamp = self.disk_stamp(&path);
                 let file = match how {
                     ReadAs::Detect => self.load_now(&path).map(|(_, document)| document),
                     ReadAs::Exactly(encoding) => self.load_as_now(&path, encoding),
                     ReadAs::Like(encoding) => self.load_like_now(&path, encoding),
                 };
-                let real_path = self.canonical_now(&path);
-                let _ = reply.try_send(FileRead {
-                    stamp,
-                    real_path,
-                    file,
-                });
+                let _ = reply.try_send(FileRead { stamp, file });
             }
             FileJob::Save {
                 path,
@@ -959,12 +969,6 @@ impl MemoryHost {
             Err(LoadError::NotEncoding(_)) => self.load_now(path).map(|(_, file)| file),
             read => read,
         }
-    }
-
-    /// 同じファイルかを比べるための名前（置いたファイルだけ。`.` `..` を解き、シンボリックリンクをたどる）
-    fn canonical_now(&self, path: &Path) -> Option<PathBuf> {
-        self.exists(path).ok()?;
-        Some(self.resolve(path))
     }
 
     /// アクセス権を変える（置いたファイルだけ）
@@ -1058,7 +1062,7 @@ impl MemoryHost {
             .filter(|kept| lock(&self.kept_session_texts).contains_key(kept))
     }
 
-    /// パスにあるものを調べる（置いたファイルはファイル、置いたファイルのあるフォルダはフォルダ）
+    /// パスにあるものを調べ、解いたパスを表に覚える（置いたファイルはファイル、置いたファイルのあるフォルダはフォルダ）
     fn probe_now(&self, path: &Path) -> Probed {
         let kind = if self.exists(path).is_ok() {
             PathKind::File {
@@ -1070,8 +1074,10 @@ impl MemoryHost {
         } else {
             PathKind::Missing
         };
-        let resolved = (kind != PathKind::Missing).then(|| self.resolve(path));
-        Probed { kind, resolved }
+        Probed {
+            kind,
+            resolved: Some(self.remember_real_path(path)),
+        }
     }
 
     /// git の情報を、[`Self::release_git_status`] まで渡さずに待たせる（git の状態が届く前の編集を確かめる）。
@@ -1265,8 +1271,9 @@ impl MemoryHost {
         }
     }
 
-    /// 決めた書き方で書き、書けたら書いたあとの印とアクセス権と解いたパスを添える。書けなければ書けなかったあとの印を
-    /// 添える（手放したときは取らない）。書く直前の確かめで書かないと決めていたら書かない
+    /// 決めた書き方で書き、書けたら書いたあとの印とアクセス権を添える。書けなければ書けなかったあとの印を
+    /// 添える（手放したときは取らない）。書く直前の確かめで書かないと決めていたら書かない。書いたら（書けなくても）、
+    /// 本物と同じく書く先のパスを解いて表に覚える
     fn finish(
         &self,
         path: &Path,
@@ -1281,12 +1288,13 @@ impl MemoryHost {
                 now: started.before,
             });
         }
-        match self.write_started(path, bytes, logged_name, &started.start, outcome) {
+        let written = self.write_started(path, bytes, logged_name, &started.start, outcome);
+        self.remember_real_path(path);
+        match written {
             Ok(disk) => Ok(Written {
                 before: started.before,
                 disk,
                 mode: self.file_mode(path).ok(),
-                real_path: self.canonical_now(path),
             }),
             Err(SaveError::Abandoned) => Err(NotSaved::Failed {
                 error: SaveError::Abandoned,

@@ -300,7 +300,7 @@ impl Workspace {
         };
         let titles = (SideTitle::from(old_title), SideTitle::from(new_title));
         let id = self.next_id();
-        if argument.sensitive {
+        if super::arguments::is_sensitive_path(old) || super::arguments::is_sensitive_path(new) {
             // 差分の画面を作る前にログを切り替える（タブを開いたあとの見直しが正しい値に直す）
             crate::logger::set_sensitive_open(true);
             self.sensitive_diffs.insert(id);
@@ -378,7 +378,9 @@ impl Workspace {
                 self.close_placeholder(id, window, cx);
                 Outcome::Failed {
                     message,
-                    sensitive: argument.sensitive,
+                    // 開けなかった時点で決める（まだ解いていない方は機微に倒す）
+                    sensitive: super::arguments::is_sensitive_path(&old_path)
+                        || super::arguments::is_sensitive_path(&new_path),
                 }
             }
         };

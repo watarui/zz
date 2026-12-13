@@ -112,13 +112,11 @@ pub enum ReadAs {
     Like(TextEncoding),
 }
 
-/// 読んだ結果
+/// 読んだ結果（読んだパスの解いたパスは、読む前に解いたパスの表に覚えてある: [`crate::paths::real_path`]）
 #[derive(Debug)]
 pub struct FileRead {
     /// 読む前のディスクの印（次の保存は、読んだものと比べる）
     pub stamp: Option<DiskStamp>,
-    /// 同じファイルかを比べるための名前（シンボリックリンクと `.` `..` を解いた絶対パス。解けなければ `None`）
-    pub real_path: Option<PathBuf>,
     pub file: Result<DecodedFile, LoadError>,
 }
 
@@ -372,7 +370,6 @@ fn run(job: FileJob, context: &Context) {
             };
             let _ = reply.try_send(FileRead {
                 stamp,
-                real_path: file::canonical(&path),
                 file: loaded,
             });
         }

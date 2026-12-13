@@ -769,7 +769,6 @@ const FILESYSTEM_ALLOWED: &[(&str, &str)] = &[
         "シナリオの再生（feature `scene-player` のときだけ）",
     ),
     // 一部の関数だけが触るファイル（その関数で許す）
-    ("src/paths.rs", "機微かを決めるのにパスを解く（一時的）"),
     (
         "src/logger.rs",
         "ログの書き手のスレッドで、ログのファイルを開いて回す",

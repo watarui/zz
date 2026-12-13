@@ -416,8 +416,6 @@ pub struct Written {
     pub disk: Option<DiskStamp>,
     /// 書いたあとのアクセス権（取れなければ `None`）
     pub mode: Option<FileMode>,
-    /// 書いたファイルの解いたパス（シンボリックリンクと `.` `..` を解いた絶対パス。解けなければ `None`）
-    pub real_path: Option<PathBuf>,
 }
 
 /// 書かなかった・書けなかった保存

@@ -43,13 +43,17 @@ pub fn read() -> Definitions {
     }
 }
 
-/// `dir` のテーマファイル（拡張子が `json`・`jsonc`）を名前順に読む。フォルダがなければ空
+/// `dir` のテーマファイル（拡張子が `json`・`jsonc`）を名前順に読む。フォルダがなければ空。読んだファイルのパスは
+/// 解いて表に覚える（画面のスレッドが登録できなかったテーマのファイルの名前をログに書くとき、表で伏せるかを決める）
 fn read_themes(dir: &Path) -> Vec<ThemeText> {
     files_in(dir, is_theme_file)
         .into_iter()
-        .map(|path| ThemeText {
-            text: std::fs::read_to_string(&path),
-            path,
+        .map(|path| {
+            super::file::resolve(&path);
+            ThemeText {
+                text: std::fs::read_to_string(&path),
+                path,
+            }
         })
         .collect()
 }
@@ -64,7 +68,7 @@ fn add_languages(languages: &mut Languages, dir: &Path) -> Vec<Message> {
             Err(error) => {
                 log::warn!(
                     "syntax.load_failed name={} reason=io error={}",
-                    crate::logger::file_value(&path),
+                    super::file::logged_name(&path),
                     crate::logger::value(&error)
                 );
                 problems.push(message!("Cannot read syntax {}: {}", path.display(), error));
@@ -75,7 +79,7 @@ fn add_languages(languages: &mut Languages, dir: &Path) -> Vec<Message> {
             Ok(syntax) => languages.add(syntax),
             Err(error) => {
                 // 誤りの文は、書いたキーの名前や TOML の誤った所を引くので trace の行にだけ
-                let name = crate::logger::file_value(&path);
+                let name = super::file::logged_name(&path);
                 let message = render(&error.message());
                 log::warn!("syntax.load_failed name={name} reason={}", error.kind());
                 log::trace!(

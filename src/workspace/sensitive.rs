@@ -8,18 +8,24 @@
 //! 覚える（`compare.rs`）。開いたあとで元のタブが機微になれば（機微な名前で保存した・機微な言語を選んだ）、見直しの
 //! ときに覚える（[`Workspace::diff_sources`]）。元のタブを閉じても、差分のタブが開いている間はログの切り替えが効く。
 //!
+//! 機微かは、パスの字面と、解いたパスの表（`crate::paths::real_path`）の解いたパスで決め、画面のスレッドでは
+//! ファイルシステムに触らない。表にないパス（戻したタブ・最近使ったファイルの、この起動でまだ触っていないもの）は、
+//! 機微な定義があれば I/O ワーカーの調べる仕事で解き、届いてから決め直す（[`Workspace::resolve_for_sensitive`]）。
+//!
 //! ログに書く行: 切り替えが変わったとき `document.logs_switched on=true|false`（debug）・戻した機微なタブを
 //! 読めなかったとき `session.sensitive_tab_kept reason=unreadable`（本文を持つので残す）か
 //! `session.sensitive_tab_closed reason=unreadable`（本文を持たないので閉じる）（どちらも warn）。
 
 use std::collections::HashSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use gpui_kit::{App, Context, Window};
 use zz_core::app::tabs::{CloseMode, TabId, TabsEvent};
 
 use super::tab_slot::TabSlot;
 use super::{AfterLoad, Open, Workspace};
+use crate::paths::SensitiveMatch;
+use crate::tab_content::TabContent;
 
 impl Workspace {
     /// 機微なタブ・機微な差分のタブが 1 つでもあるか（まだ画面を作っていないタブも数える）
@@ -80,6 +86,73 @@ impl Workspace {
         if !paths.is_empty() {
             self.recent.forget(|path| paths.contains(path), cx);
         }
+    }
+
+    /// 機微な定義があれば、まだ解いていないパス（まだ画面を作っていないタブ・画面を作ったタブ・最近使ったファイルの
+    /// パスのうち、字面では当たらず、解いたパスの表にないもの）を、I/O ワーカーの調べる仕事で 1 つずつ解く（解いた
+    /// パスは表に入る）。届いたら、そのパスで機微かを決め直す（[`Self::resolved_for_sensitive`]）。起動のときと、
+    /// 定義を読み直したときに呼ぶ。
+    ///
+    /// 画面のスレッドはファイルシステムに触らず、届くまでは字面で決めたまま（最近使ったファイルからも消さない。
+    /// 分からないものを消すと、機微な定義があるだけで一覧が空になる）。パスごとに別のレーンなので、応答しない
+    /// ファイルがあっても、ほかのパスは届く。読んでいるタブは、読む仕事が解くので頼まない。解いている途中のパスも
+    /// 重ねて頼まない
+    pub(super) fn resolve_for_sensitive(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let languages = crate::languages::current();
+        if !crate::paths::has_sensitive(&languages) {
+            return;
+        }
+        let mut paths: Vec<PathBuf> = self
+            .slots_in_order()
+            .filter(|(_, slot)| !matches!(slot, TabSlot::Loading { .. }))
+            .filter_map(|(_, slot)| slot.path(cx))
+            .collect();
+        paths.extend(self.recent.paths().iter().cloned());
+        for path in paths {
+            if crate::paths::sensitive_match(&languages, &path) != SensitiveMatch::Unknown
+                || !self.resolving.insert(path.clone())
+            {
+                continue;
+            }
+            let probing = self.host.probe(&path);
+            cx.spawn_in(window, async move |this, cx| {
+                probing.await;
+                let _ = this.update_in(cx, |this, window, cx| {
+                    this.resolved_for_sensitive(&path, window, cx);
+                });
+            })
+            .detach();
+        }
+    }
+
+    /// まだ解いていなかったパス `path` を解いた（解いたパスの表に入った。[`Self::resolve_for_sensitive`]）: そのパスの
+    /// タブの言語を決め直し（解いたパスで機微な定義に当たれば、その言語にする）、最近使ったファイルから機微なものを
+    /// 消して、機微なタブを見直す
+    fn resolved_for_sensitive(&mut self, path: &Path, window: &mut Window, cx: &mut Context<Self>) {
+        self.resolving.remove(path);
+        let languages = crate::languages::current();
+        let mut views = Vec::new();
+        for slot in self.slots.values_mut() {
+            match slot {
+                TabSlot::Deferred(deferred) | TabSlot::Loading { deferred, .. }
+                    if deferred.path() == Some(path) =>
+                {
+                    deferred.recheck_sensitive(&languages);
+                }
+                TabSlot::Shown {
+                    content: TabContent::Document(view),
+                    ..
+                } => views.push(view.clone()),
+                TabSlot::Deferred(_) | TabSlot::Loading { .. } | TabSlot::Shown { .. } => {}
+            }
+        }
+        for view in views {
+            if view.read(cx).path() == Some(path) {
+                view.update(cx, |view, cx| view.redetect_language(window, cx));
+            }
+        }
+        self.recent.forget_sensitive(&languages, cx);
+        self.review_sensitive(window, cx);
     }
 
     /// 読めなかった、本文を持たない機微なタブ（まだ画面を作っていない）を閉じる。最後のタブなら、空の無題の

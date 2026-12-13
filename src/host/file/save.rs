@@ -74,8 +74,9 @@ const PERMISSION_BITS: u32 = 0o777;
 /// I/O ワーカーの書く仕事: 頼まれたら親のフォルダを作り、書いてよい条件（`how.condition`）を書く直前のディスクの
 /// 印で確かめてから、[`save`] で書く。条件に合わなければ書かない（一時ファイルも作らない）。
 ///
-/// 書けたら、書いたあとの印に、アクセス権と解いたパスを添える（画面の側で取り直さない）。書けなければ、書けなかった
-/// あとの印を添える（その場で書く保存が途中で失敗すると、書きかけでファイルが変わる。手放したときは取らない）
+/// 書けたら、書いたあとの印に、アクセス権を添える（画面の側で取り直さない）。書けなければ、書けなかった
+/// あとの印を添える（その場で書く保存が途中で失敗すると、書きかけでファイルが変わる。手放したときは取らない）。
+/// 書く先のパスは、書いたあとに解いて表に覚える（[`super::resolve`]）
 pub fn save_if(
     path: &Path,
     bytes: &[u8],
@@ -100,12 +101,15 @@ pub fn save_if(
         log::debug!("file.save_refused reason={reason:?}");
         return Err(NotSaved::Refused { reason, now });
     }
-    match save(path, bytes, &how.logged_name, folders, phase) {
+    let saved = save(path, bytes, &how.logged_name, folders, phase);
+    // 書いたファイル（まだ無かったファイルも）の解いたパスを表に覚える。名前を付けて保存した先を、画面のスレッドが
+    // 表だけで機微な定義に当てる
+    super::resolve(path);
+    match saved {
         Ok(disk) => Ok(Written {
             before: now,
             disk,
             mode: super::mode(path).ok(),
-            real_path: super::canonical(path),
         }),
         Err(SaveError::Abandoned) => Err(NotSaved::Failed {
             error: SaveError::Abandoned,

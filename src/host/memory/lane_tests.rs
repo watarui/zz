@@ -175,7 +175,7 @@ fn a_kept_stamp_check_is_not_added_twice() {
     assert!(matches!(now(&mut first), Some(Answer::Done(Some(_)))));
 }
 
-/// 調べる仕事: 置いたファイルはファイル、置いたファイルのあるフォルダはフォルダ、ほかは何もない
+/// 調べる仕事: 置いたファイルはファイル、置いたファイルのあるフォルダはフォルダ、ほかは何もない。どれも解いたパスを返す
 #[test]
 fn probing_tells_files_folders_and_missing_paths() {
     let host = MemoryHost::default().with_file("/w/sub/a.txt", "a");
@@ -186,7 +186,8 @@ fn probing_tells_files_folders_and_missing_paths() {
     assert_eq!(folder.kind, PathKind::Folder);
     let missing = now(&mut host.probe(Path::new("/w/none.txt"))).unwrap();
     assert_eq!(missing.kind, PathKind::Missing);
-    assert_eq!(missing.resolved, None);
+    // まだ無いファイルも、ある祖先まで解いて残りを継ぎ足す（本物のディスクと同じ）
+    assert_eq!(missing.resolved.as_deref(), Some(Path::new("/w/none.txt")));
 }
 
 /// 止めたレーンの先頭に来た保存は、書き始めたところで止まる（書き方を決めて、書いている状態を見せる）。後ろの保存は

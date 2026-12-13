@@ -230,7 +230,8 @@ impl DocumentView {
         cx: &mut Context<Self>,
     ) {
         // 言語は、ファイルの名前と読んだ中身から決めたものと、読む前の中身から決めたもの（中身で見るのは 1 行目
-        // だけ）を渡し、どちらにするかは付帯情報が決める（言語のメニューで選んだものは保つ）
+        // だけ）を渡し、どちらにするかは付帯情報が決める（言語のメニューで選んだものは保つ）。名前は字面と、読む
+        // 仕事が解いて表に覚えた解いたパスで当て、ファイルシステムには触らない
         let language = crate::languages::detect(&path, &document.text);
         let detected_before = self.detected_before(&path, &document.text, &language, cx);
         self.send_document(

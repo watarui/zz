@@ -472,44 +472,33 @@ fn a_definition_made_sensitive_while_restoring_reaches_the_tab_once_read(cx: &mu
     assert!(logs_switched(&workspace, cx));
 }
 
-/// 定義を読み直したとき、開いているタブと最近使ったファイルも、開くときと同じようにシンボリックリンクを解いて
+/// 定義を読み直したとき、開いているタブと最近使ったファイルも、開くときと同じように解いたパス（リンクの先）でも
 /// 当てる（足した定義にリンクの先だけが当たるタブを機微にし、最近使ったファイルからもセッションからも消す）。
-///
-/// リンクのフォルダは本物の一時フォルダに作り（判定はファイルシステムに問うので）、ファイルの中身は
-/// `MemoryHost` が持つ。リンクの下のファイルは本物のディスクには無いので、まだ無いファイルの解き方も通る
-#[cfg(unix)]
+/// リンクは `MemoryHost` が持ち、解いたパスは I/O ワーカーの仕事が解いて表に入れる（開いたファイルは読む仕事が、
+/// 閉じたファイルは機微な定義があるときの調べる仕事が解く）。定義のフォルダの名前は、ほかのテストに当たらないもの
 #[gpui_kit::test]
 fn a_definition_matching_only_through_a_link_reaches_an_open_tab(cx: &mut TestAppContext) {
-    // ほかのテストに当たらないよう、このテストだけの名前にする
-    let folder = format!("zzlinked-{}", std::process::id());
-    let dir = std::env::temp_dir().join(format!("zz-sensitive-link-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(dir.join(&folder)).expect("the temporary folder is made");
-    std::os::unix::fs::symlink(dir.join(&folder), dir.join("link")).expect("the link is made");
-    let path = dir.join("link").join("data.txt");
-    let name = path
-        .to_str()
-        .expect("the temporary path is UTF-8")
-        .to_string();
     let host = Arc::new(
         MemoryHost::default()
             .with_config("")
-            .with_file(&name, "secret\n"),
+            .with_symlink("/w/link", "/w/zzlinkedvault")
+            .with_file("/w/zzlinkedvault/data.txt", "secret\n"),
     );
+    let path = PathBuf::from("/w/link/data.txt");
     // 開いていない（閉じた）ファイルも、最近使ったファイルに残っている
-    let closed = dir.join("link").join("closed.txt");
+    let closed = PathBuf::from("/w/link/closed.txt");
     let kept = PathBuf::from("/w/a.txt");
     host.save_recent(&RecentFiles::from_saved([closed.clone(), kept.clone()], 10));
     let (workspace, cx) = open(cx, &host, None);
-    open_path(&workspace, cx, &name);
+    open_path(&workspace, cx, "/w/link/data.txt");
     assert_eq!(host.recent(), [path.clone(), closed, kept.clone()]);
     wait_for_persist(cx);
     assert_eq!(session_tabs(&host).1, std::slice::from_ref(&path));
     assert!(!logs_switched(&workspace, cx));
     crate::languages::keep_for_tests(
-        LanguageDefinition::parse(&format!(
-            "name = \"Sample Linked Vault\"\npaths = [\"{folder}/*\"]\nsensitive = true\n"
-        ))
+        LanguageDefinition::parse(
+            "name = \"Sample Linked Vault\"\npaths = [\"zzlinkedvault/*\"]\nsensitive = true\n",
+        )
         .expect("the definition is valid"),
     );
     host.write_config("");
@@ -519,7 +508,44 @@ fn a_definition_matching_only_through_a_link_reaches_an_open_tab(cx: &mut TestAp
     assert_eq!(host.recent(), [kept]);
     wait_for_persist(cx);
     assert_eq!(session_tabs(&host).1, Vec::<PathBuf>::new());
-    std::fs::remove_dir_all(&dir).expect("the temporary folder is removed");
+}
+
+/// 機微な定義があれば、起動のときに、最近使ったファイルと戻したタブのまだ解いていないパスを I/O ワーカーの調べる
+/// 仕事で解き、解いたパス（リンクの先）で機微な定義に当たるものを、最近使ったファイルから消し、まだ画面を作って
+/// いないタブは機微なタブにする（すぐ読んでセッションから外す）。画面のスレッドはファイルシステムに触らない。
+/// 定義のフォルダの名前は、ほかのテストに当たらないもの
+#[gpui_kit::test]
+fn paths_sensitive_only_through_a_link_are_resolved_at_launch(cx: &mut TestAppContext) {
+    crate::languages::keep_for_tests(
+        LanguageDefinition::parse(
+            "name = \"Sample Launch Vault\"\npaths = [\"zzlaunchvault/*\"]\nsensitive = true\n",
+        )
+        .expect("the definition is valid"),
+    );
+    let host = Arc::new(
+        MemoryHost::default()
+            .with_symlink("/w/launch", "/w/zzlaunchvault")
+            .with_file("/w/zzlaunchvault/restored.txt", "ZZSECRET\n")
+            .with_file("/w/a.txt", "alpha\n"),
+    );
+    let kept = PathBuf::from("/w/a.txt");
+    host.save_recent(&RecentFiles::from_saved(
+        [PathBuf::from("/w/launch/closed.txt"), kept.clone()],
+        10,
+    ));
+    let restored = session(
+        vec![
+            untitled(1, "memo"),
+            super::file(2, "/w/launch/restored.txt"),
+        ],
+        1,
+    );
+    let (workspace, cx) = open(cx, &host, Some(restored));
+    assert_eq!(host.recent(), [kept]);
+    assert!(!is_deferred(&workspace, cx, 2));
+    assert!(logs_switched(&workspace, cx));
+    wait_for_persist(cx);
+    assert_eq!(session_tabs(&host).0, [1]);
 }
 
 /// 終了・ウインドウを閉じるときに、機微なタブについて尋ねる説明
@@ -1035,24 +1061,23 @@ fn selected_is_sensitive(workspace: &Entity<Workspace>, cx: &mut VisualTestConte
 }
 
 /// 機微なファイルを指すシンボリックリンク（字面は機微でない名前）へ保存すると、書く前にログを切り替え、タブを機微に
-/// する（保存の行にも名前を出さず、セッションにも最近使ったファイルにも残さない）。リンクは一時フォルダに本物を
-/// 作る（保存の中身はメモリーの host に書く）。定義の拡張子は、ほかのテストに当たらないもの
-#[cfg(unix)]
+/// する（保存の行にも名前を出さず、セッションにも最近使ったファイルにも残さない）。リンクは `MemoryHost` が持ち、
+/// 書く仕事が解いて表に入れる。定義の拡張子は、ほかのテストに当たらないもの
 #[gpui_kit::test]
 fn saving_to_a_link_to_a_sensitive_file_makes_the_tab_sensitive(cx: &mut TestAppContext) {
     crate::languages::keep_for_tests(definition("Sample Link Save", "zzlinksave", true));
-    let dir = std::env::temp_dir().join(format!("zz-link-save-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).expect("the folder is made");
-    let real = dir.join("ZZSECRETreal.zzlinksave");
-    std::fs::write(&real, "x").expect("the file is written");
-    let link = dir.join("ZZSECRETlink.txt");
-    std::os::unix::fs::symlink(&real, &link).expect("the link is made");
-    let host = Arc::new(MemoryHost::default().with_file("/w/a.md", "# a\n"));
+    let host = Arc::new(
+        MemoryHost::default()
+            .with_file("/w/a.md", "# a\n")
+            .with_file("/s/ZZSECRETreal.zzlinksave", "x")
+            .with_symlink("/s/ZZSECRETlink.txt", "/s/ZZSECRETreal.zzlinksave"),
+    );
+    let link = PathBuf::from("/s/ZZSECRETlink.txt");
     let (workspace, cx) = open(cx, &host, None);
     open_path(&workspace, cx, "/w/a.md");
+    // リンクの先のファイルはあるので、上書きする `:sav!` で保存する
     let lines = capture_log(|| {
-        keys(cx, &format!(":sav {}<enter>", link.display()));
+        keys(cx, &format!(":sav! {}<enter>", link.display()));
     });
     assert_eq!(super::selected_path(&workspace, cx), Some(link.clone()));
     assert!(selected_is_sensitive(&workspace, cx));
@@ -1064,7 +1089,6 @@ fn saving_to_a_link_to_a_sensitive_file_makes_the_tab_sensitive(cx: &mut TestApp
     assert!(paths.is_empty(), "{paths:?}");
     assert_eq!(host.recent(), [PathBuf::from("/w/a.md")]);
     assert_not_logged_above_trace(&lines, "ZZSECRET");
-    std::fs::remove_dir_all(&dir).expect("the folder is removed");
 }
 
 /// 言語のあるタブ（Markdown）を機微な定義に当たる名前で保存すると、今の言語によらず機微になる（機微が勝つ）:

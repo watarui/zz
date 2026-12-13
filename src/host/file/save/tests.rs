@@ -881,7 +881,10 @@ fn a_file_changed_after_the_known_stamp_is_not_overwritten() {
     assert_eq!(written.disk, super::super::stamp(&path));
     assert_eq!(written.before, now.stamp());
     assert_eq!(written.mode, super::super::mode(&path).ok());
-    assert_eq!(written.real_path, std::fs::canonicalize(&path).ok());
+    assert_eq!(
+        crate::paths::real_path(&path),
+        crate::paths::RealPath::Resolved(std::fs::canonicalize(&path).unwrap())
+    );
 }
 
 /// 何もなければ書く保存は、もう何かある名前（ファイル・フォルダ）には書かない

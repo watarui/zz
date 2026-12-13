@@ -1,6 +1,8 @@
-//! 設定ファイル・状態ファイル・保存先の場所。
+//! 設定ファイル・状態ファイル・保存先の場所と、解いたパスの表。
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::{PoisonError, RwLock};
 
 use zz_core::syntax::{Language, Languages};
 
@@ -79,41 +81,149 @@ pub fn for_detection(path: &Path) -> Option<String> {
         .map(|path| path.to_string_lossy().into_owned())
 }
 
-/// パスが `languages` の機微な定義に当たるか。相対パスは絶対パスにしてから当てる（[`for_detection`]）。
-/// 絶対パスにできなければ、当たるかが分からないので、機微な定義が 1 つでもあれば当たるとみなす（名前を伏せる
-/// 側に倒す。そのパスのファイルは、どのみち読めない）。字面で当たらなければ、シンボリックリンクを解いたパスでも
-/// 当てる（[`resolved`]。機微な定義がなければ解かない）
-pub fn matches_sensitive(languages: &Languages, path: &Path) -> bool {
-    if !languages.all().iter().any(Language::is_sensitive) {
-        return false;
-    }
-    let Some(written) = for_detection(path) else {
-        return true;
-    };
-    languages.detect_path(&written).is_sensitive()
-        || resolved(path).is_some_and(|real| languages.detect_path(&real).is_sensitive())
+/// 機微な定義が 1 つでもあるか（なければ、どのパスも機微な定義に当たらないので、解いたパスの表も引かない）
+pub fn has_sensitive(languages: &Languages) -> bool {
+    languages.all().iter().any(Language::is_sensitive)
 }
 
-/// シンボリックリンクを解いたパス（`/` 区切りの字。`std::fs::canonicalize`）。まだ無いファイルは、あるところ
-/// までの祖先を解いて残りの成分を継ぎ足す（[`zz_core::real_path::resolved`]。リンクのフォルダの下の、まだ無い
-/// ファイルも本当の置き場で当てるため）。どの祖先も解けなければ（読む許しのないフォルダなど）`None` で、
-/// 字面だけで当てる。
+/// パスが機微な定義に当たるか（[`sensitive_match`]）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SensitiveMatch {
+    /// 当たる（字面か、解いたパスで）。絶対パスにできないパスも、機微な定義が 1 つでもあれば当たるとみなす
+    Matches,
+    /// 当たらない（機微な定義がない・字面でも解いたパスでも当たらない・解けなかったので字面だけで当てて当たらない）
+    Misses,
+    /// 字面では当たらず、まだ解いていない（解いたパスの表にない）
+    Unknown,
+}
+
+/// パスが `languages` の機微な定義に当たるか。相対パスは絶対パスにしてから当てる（[`for_detection`]）。
+/// 絶対パスにできなければ、当たるかが分からないので、機微な定義が 1 つでもあれば当たるとみなす（名前を伏せる
+/// 側に倒す。そのパスのファイルは、どのみち読めない）。字面で当たらなければ、解いたパスの表（[`real_path`]）の
+/// 解いたパスでも当てる。ファイルシステムには触らない
+pub fn sensitive_match(languages: &Languages, path: &Path) -> SensitiveMatch {
+    if !has_sensitive(languages) {
+        return SensitiveMatch::Misses;
+    }
+    let Some(written) = for_detection(path) else {
+        return SensitiveMatch::Matches;
+    };
+    if languages.detect_path(&written).is_sensitive() {
+        return SensitiveMatch::Matches;
+    }
+    match real_path(path) {
+        RealPath::Resolved(real)
+            if languages
+                .detect_path(&real.to_string_lossy())
+                .is_sensitive() =>
+        {
+            SensitiveMatch::Matches
+        }
+        RealPath::Resolved(_) | RealPath::Unresolvable => SensitiveMatch::Misses,
+        RealPath::Unknown => SensitiveMatch::Unknown,
+    }
+}
+
+/// パスが `languages` の機微な定義に当たるか（[`sensitive_match`]）。まだ解いていないパス（解いたパスの表にない）は、
+/// 機微な定義が 1 つでもあれば当たるとみなす（名前を伏せる側に倒す）
+pub fn matches_sensitive(languages: &Languages, path: &Path) -> bool {
+    sensitive_match(languages, path) != SensitiveMatch::Misses
+}
+
+/// 解いたパスの表を引いた結果（[`real_path`]）
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RealPath {
+    /// 解いたパス（シンボリックリンクと `.` `..` を解いた絶対パス。まだ無いファイルは、ある祖先まで解いて残りの
+    /// 成分を継ぎ足したもの: [`zz_core::real_path::resolved`]）
+    Resolved(PathBuf),
+    /// 解こうとしたが解けなかった（どの祖先も解けない・末尾が `..`）。字面だけで当てる
+    Unresolvable,
+    /// まだ解いていない（表にない）
+    Unknown,
+}
+
+/// 解いたパスの表: 開いたパス（絶対パスにしただけ。シンボリックリンクも `..` も解かない）から、I/O ワーカーが
+/// 解いたパス（解けなければ `None`）へ。
 ///
-/// ファイルシステムに問うので、機微な定義があって、字面で当たらないときだけ使う（その判断は [`matches_sensitive`]
-/// と `crate::languages` の当て方）。開いたときに付いた守りは下がらない
-/// （`zz_core::app::document` の `detected_sensitive`）。
+/// I/O 層がファイルに触ったついでにパスを解き、そのたびに書く（[`remember_real_path`]）。どのスレッドからも
+/// 引け（[`real_path`]）、引くのにファイルシステムには触らない。画面のスレッドで機微かを決める所（言語を決める・
+/// ログの名前を伏せるか決める・最近使ったファイルから機微なものを外す）と、同じファイルのタブを探す所が使う。
+/// タブの付帯情報でなくここに置くのは、タブも `Host` も持たないロガーからも引くため。
 ///
-/// ファイルシステムに `crate::host::Host` を通さずに問う（決まりの例外）。ログの受け口がパスをファイルの名前に
-/// するときにも、機微な定義に当たるかを見るために呼ばれ（`crate::logger::file_value` → [`matches_sensitive`]）、
-/// ロガーは `Host` を持たないため。読むだけで、何も書かない。動きは、本当の一時フォルダにリンクを作るテストで
-/// 確かめる
-#[expect(
-    clippy::disallowed_methods,
-    reason = "機微かを決めるのに、画面のスレッドでもパスを解く。解いたパスの表を作るまでの一時的な許し"
-)]
-pub fn resolved(path: &Path) -> Option<String> {
-    zz_core::real_path::resolved(path, |path| std::fs::canonicalize(path).ok())
-        .map(|path| path.to_string_lossy().into_owned())
+/// 表はプロセスに 1 つ（テストでは、テストのスレッドごとに 1 つ。画面を出さないテストの仕事は、テストと同じ
+/// スレッドで動き、並べて動くほかのテストの同じ名前のパスと混ざらない）
+#[derive(Default)]
+pub struct RealPaths {
+    known: RwLock<HashMap<PathBuf, Option<PathBuf>>>,
+}
+
+impl RealPaths {
+    fn remember(&self, path: &Path, real: Option<PathBuf>) {
+        self.known
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(table_key(path), real);
+    }
+
+    fn get(&self, path: &Path) -> RealPath {
+        match self
+            .known
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(&table_key(path))
+        {
+            Some(Some(real)) => RealPath::Resolved(real.clone()),
+            Some(None) => RealPath::Unresolvable,
+            None => RealPath::Unknown,
+        }
+    }
+}
+
+/// 表の鍵: 絶対パスにしただけのパス（ファイルシステムには触らない。I/O ワーカーのレーンの鍵と同じ作り方）
+fn table_key(path: &Path) -> PathBuf {
+    std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf())
+}
+
+/// プロセスに 1 つの解いたパスの表
+#[cfg(not(test))]
+static REAL_PATHS: std::sync::LazyLock<RealPaths> = std::sync::LazyLock::new(RealPaths::default);
+
+#[cfg(test)]
+thread_local! {
+    /// テストでの解いたパスの表（テストのスレッドごと）
+    static REAL_PATHS_HERE: RealPaths = RealPaths::default();
+}
+
+/// 解いたパスの表で `use_table` をする
+fn with_real_paths<T>(use_table: impl FnOnce(&RealPaths) -> T) -> T {
+    #[cfg(not(test))]
+    {
+        use_table(&REAL_PATHS)
+    }
+    #[cfg(test)]
+    {
+        REAL_PATHS_HERE.with(use_table)
+    }
+}
+
+/// `path` を解いたパス `real`（解けなければ `None`）を、解いたパスの表に覚える（I/O 層が、ファイルに触ったついでに
+/// 解いたときに呼ぶ。前に覚えたものは替える）
+pub fn remember_real_path(path: &Path, real: Option<PathBuf>) {
+    with_real_paths(|table| table.remember(path, real));
+}
+
+/// 解いたパスの表で、`path` の解いたパスを引く（ファイルシステムには触らない）
+pub fn real_path(path: &Path) -> RealPath {
+    with_real_paths(|table| table.get(path))
+}
+
+/// 同じファイルかを比べるパス: 絶対パスにして、解いたパスを覚えていればそれ（解いていなければ・解けなければ
+/// 絶対パスのまま。ファイルシステムには触らない）
+pub fn real_or_absolute(path: &Path) -> PathBuf {
+    match real_path(path) {
+        RealPath::Resolved(real) => real,
+        RealPath::Unresolvable | RealPath::Unknown => table_key(path),
+    }
 }
 
 /// 見せるためのパス（ホームフォルダの下なら `~/…` に縮める）
@@ -148,16 +258,7 @@ pub fn resolve(name: &str, base: &Path, home: Option<&Path>) -> PathBuf {
 mod tests {
     use super::*;
 
-    /// 空の一時フォルダ（テストごとに別の名前）
-    fn temporary_dir(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("zz-paths-{}-{name}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
-    }
-
-    /// `name` のフォルダの下の何にでも当たる、作り話の機微な定義（ほかのテストに当たらないよう、フォルダの
-    /// 名前にプロセスの番号を入れる）
+    /// `name` のフォルダの下の何にでも当たる、作り話の機微な定義
     fn under_folder(name: &str) -> Languages {
         let mut languages = Languages::builtin();
         languages.add(
@@ -182,69 +283,84 @@ mod tests {
             )
             .unwrap(),
         );
+        // 当たらないことを確かめるパスは、解いたパスの表に入れておく（入っていなければ、分からないので当たるとみなす）
+        remember_real_path(Path::new("/w/a.txt"), Some(PathBuf::from("/w/a.txt")));
         assert!(matches_sensitive(&languages, Path::new("")));
         assert!(matches_sensitive(&languages, Path::new("/w/a.zzsecret")));
         assert!(!matches_sensitive(&languages, Path::new("/w/a.txt")));
-        assert!(!matches_sensitive(&languages, Path::new("a.txt")));
     }
 
-    /// リンクのフォルダの下の、まだ無いファイルも、本当の置き場（リンクの先）で `paths` の定義に当てる。
-    /// まるごとは解けないので、あるところまでの祖先を解いて残りの成分を継ぎ足す（[`resolved`]）
-    #[cfg(unix)]
+    /// 字面で当たらなくても、解いたパスの表の解いたパス（リンクの先）が機微な定義に当たれば機微。リンクのフォルダの
+    /// 下の、まだ無いファイルも、I/O 層が本当の置き場まで解いて覚えたパスで当てる
     #[test]
-    fn a_missing_file_under_a_linked_folder_counts_as_sensitive() {
-        let dir = temporary_dir("missing-under-link");
-        let folder = format!("zzvault-{}", std::process::id());
-        let secrets = dir.join(&folder);
-        std::fs::create_dir_all(&secrets).unwrap();
-        std::os::unix::fs::symlink(&secrets, dir.join("link")).unwrap();
-        let languages = under_folder(&folder);
-        // 字面では当たらない（成分に機微なフォルダの名前がない）
-        let missing = dir.join("link").join("new.csv");
+    fn a_path_whose_real_path_is_sensitive_counts_as_sensitive() {
+        let languages = under_folder("zzvault");
+        let missing = Path::new("/w/link/new.csv");
         assert!(
             !languages
                 .detect_path(&missing.to_string_lossy())
                 .is_sensitive()
         );
-        assert!(matches_sensitive(&languages, &missing));
-        // もうあるファイルも、リンクでないフォルダの下の、まだ無いファイルは当たらない
-        std::fs::write(secrets.join("real.csv"), "x").unwrap();
-        assert!(matches_sensitive(
-            &languages,
-            &dir.join("link").join("real.csv")
-        ));
-        assert!(!matches_sensitive(&languages, &dir.join("plain.csv")));
-        std::fs::remove_dir_all(&dir).unwrap();
+        remember_real_path(missing, Some(PathBuf::from("/w/zzvault/new.csv")));
+        assert_eq!(
+            sensitive_match(&languages, missing),
+            SensitiveMatch::Matches
+        );
+        assert!(matches_sensitive(&languages, missing));
+        // 解いたパスが当たらないパス・解けなかったパスは、字面だけで当てる
+        remember_real_path(
+            Path::new("/w/plain.csv"),
+            Some(PathBuf::from("/w/plain.csv")),
+        );
+        remember_real_path(Path::new("/w/gone.csv"), None);
+        assert_eq!(
+            sensitive_match(&languages, Path::new("/w/plain.csv")),
+            SensitiveMatch::Misses
+        );
+        assert_eq!(
+            sensitive_match(&languages, Path::new("/w/gone.csv")),
+            SensitiveMatch::Misses
+        );
     }
 
-    /// 字面で当たらなくても、シンボリックリンクを解いたパスが機微な定義に当たれば機微。まだ無いファイルは、
-    /// あるフォルダの下にあれば解け（[`resolved`]）、当たらなければ機微でない
-    #[cfg(unix)]
+    /// まだ解いていないパス（解いたパスの表にない）は、機微な定義があれば分からない（`Unknown`）で、伏せる側の判定
+    /// （[`matches_sensitive`]）では当たるとみなす。機微な定義がなければ当たらない。字面で当たれば、表を引かずに当たる
     #[test]
-    fn a_link_to_a_sensitive_file_counts_as_sensitive() {
-        let dir = temporary_dir("link");
-        std::fs::write(dir.join("real.zzsecret"), "x").unwrap();
-        std::os::unix::fs::symlink(dir.join("real.zzsecret"), dir.join("link.txt")).unwrap();
-        std::fs::write(dir.join("plain.txt"), "x").unwrap();
-        let mut languages = Languages::builtin();
-        languages.add(
-            zz_core::syntax::LanguageDefinition::parse(
-                "name = \"Sample Secret\"\nextensions = [\"zzsecret\"]\nsensitive = true\n",
-            )
-            .unwrap(),
-        );
-        assert!(matches_sensitive(&languages, &dir.join("link.txt")));
-        assert!(!matches_sensitive(&languages, &dir.join("plain.txt")));
-        assert!(!matches_sensitive(&languages, &dir.join("gone.txt")));
-        // まだ無いファイルは、あるフォルダ（ここでは一時フォルダ）まで解いて名前を継ぎ足す。リンクのない所の
-        // 絶対パスは、根まで解いても字面のまま（当たり方は変わらない）
-        let real = resolved(&dir.join("gone.txt")).unwrap();
-        assert!(real.ends_with("/gone.txt"), "{real}");
+    fn a_path_not_yet_resolved_counts_as_sensitive_only_when_a_sensitive_definition_exists() {
+        let unknown = Path::new("/w/never-resolved.csv");
+        assert_eq!(real_path(unknown), RealPath::Unknown);
         assert_eq!(
-            resolved(Path::new("/gone/gone.txt")).as_deref(),
-            Some("/gone/gone.txt")
+            sensitive_match(&Languages::builtin(), unknown),
+            SensitiveMatch::Misses
         );
-        std::fs::remove_dir_all(&dir).unwrap();
+        let languages = under_folder("zzvault");
+        assert_eq!(
+            sensitive_match(&languages, unknown),
+            SensitiveMatch::Unknown
+        );
+        assert!(matches_sensitive(&languages, unknown));
+        assert_eq!(
+            sensitive_match(&languages, Path::new("/w/zzvault/a.csv")),
+            SensitiveMatch::Matches
+        );
+    }
+
+    /// 表は絶対パスにしたパスで引く（相対パスで覚えても、絶対パスで引ける）。覚え直せば替わる。同じファイルかを
+    /// 比べるパスは、解いていれば解いたパス、なければ絶対パスのまま
+    #[test]
+    fn the_table_is_keyed_by_the_absolute_path() {
+        let relative = Path::new("zz-paths-relative.txt");
+        let absolute = std::path::absolute(relative).unwrap();
+        assert_eq!(real_or_absolute(relative), absolute);
+        remember_real_path(relative, Some(PathBuf::from("/w/real.txt")));
+        assert_eq!(
+            real_path(&absolute),
+            RealPath::Resolved(PathBuf::from("/w/real.txt"))
+        );
+        assert_eq!(real_or_absolute(relative), Path::new("/w/real.txt"));
+        remember_real_path(&absolute, None);
+        assert_eq!(real_path(relative), RealPath::Unresolvable);
+        assert_eq!(real_or_absolute(relative), absolute);
     }
 
     #[test]

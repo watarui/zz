@@ -86,7 +86,7 @@ impl UsageStore {
                 std::fs::rename(path, &kept)?;
                 log::warn!(
                     "usage.kept_aside name={} problem={}",
-                    crate::logger::file_value(&kept),
+                    super::file::logged_name(&kept),
                     crate::logger::value(problem)
                 );
                 UsageTotals::default()
@@ -147,7 +147,7 @@ fn load_at(path: &Path) -> UsageTotals {
         Ok(Stored::Broken(problem)) => {
             log::warn!(
                 "usage.read_failed name={} problem={}",
-                crate::logger::file_value(path),
+                super::file::logged_name(path),
                 crate::logger::value(problem)
             );
             UsageTotals::default()
@@ -155,7 +155,7 @@ fn load_at(path: &Path) -> UsageTotals {
         Err(error) => {
             log::warn!(
                 "usage.read_failed name={} error={}",
-                crate::logger::file_value(path),
+                super::file::logged_name(path),
                 crate::logger::value(error)
             );
             UsageTotals::default()

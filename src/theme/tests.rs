@@ -341,11 +341,15 @@ fn load_from(dir: Option<&Path>, cx: &mut App) -> Vec<Message> {
             .collect()
     });
     paths.sort();
+    // 本物の読む仕事と同じく、読んだファイルのパスは解いたパスの表に入れる（ログの名前を伏せるかを表で決める）
     let themes = paths
         .into_iter()
-        .map(|path| super::ThemeText {
-            text: std::fs::read_to_string(&path),
-            path,
+        .map(|path| {
+            crate::paths::remember_real_path(&path, Some(path.clone()));
+            super::ThemeText {
+                text: std::fs::read_to_string(&path),
+                path,
+            }
         })
         .collect();
     register_read(themes, cx)

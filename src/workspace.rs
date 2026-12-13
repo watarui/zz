@@ -62,7 +62,7 @@ use crate::actions::{
     ToggleVim,
 };
 use crate::document_view::{DocumentView, DocumentViewEvent, FileOp, Shown};
-use crate::host::{FileRead, Host, HostFuture, Probed, ReadAs, Reveal, WriteOutcome};
+use crate::host::{FileRead, Host, HostFuture, ReadAs, Reveal, WriteOutcome};
 use crate::host::{Session, SessionTab};
 use crate::registry::OnCommand as _;
 use crate::tab_content::TabContent;
@@ -206,8 +206,6 @@ struct DeferredRead {
     placeholder: Placeholder,
     then: AfterLoad,
     loaded: Result<Loaded, Unopened>,
-    /// 読んだファイルのパスと、その解いたパス（[`Workspace::real_paths`] に覚える）
-    resolved: Option<(PathBuf, PathBuf)>,
 }
 
 /// 読めた、まだ画面を作っていなかったタブ: 開くものと、残した本文を戻せなかったなら知らせる文
@@ -307,10 +305,6 @@ pub struct Workspace {
     startup_untitled_tabs: Vec<TabId>,
     /// 開く前に尋ねるファイル（いちばん長い行がとても長いもの）の列
     huge_lines: HugeLineQueue,
-    /// 開いたパス（絶対パスにしただけ）から、その解いたパス（`.` `..` とシンボリックリンクを解いたもの）。開くときに
-    /// パスを解いた・ファイルを読んだ仕事の結果で覚える。同じファイルのタブを、ファイルシステムに触らずに探すのに
-    /// 使う（[`Self::tabs_of_file`]）
-    real_paths: HashMap<PathBuf, PathBuf>,
     /// 入力の記録（記録している間だけ）
     recording: Option<recording::Recording>,
     /// 端末の `zz --wait` の待ち（[`handoff`]）
@@ -326,6 +320,8 @@ pub struct Workspace {
         TabId,
         Vec<gpui_kit::WeakEntity<crate::document_view::DocumentView>>,
     >,
+    /// 機微かを決め直すために、調べる仕事で解いているパス（同じパスの仕事を重ねて頼まない。[`sensitive`]）
+    resolving: std::collections::HashSet<PathBuf>,
     /// ログの切り替え（[`crate::logger::set_sensitive_open`]）に最後に渡した値。変わったときだけログに書く
     logs_switched: bool,
     /// 書いている保存を書き終えるのを待っている、閉じる依頼（[`close`]）
@@ -459,12 +455,12 @@ impl Open {
 /// まだ画面を作っていなかったタブを読む（I/O ワーカーで: [`Workspace::load_deferred`]）。本文のファイルを読み、
 /// 本文を持たないタブは保存済みのファイルを読み直す（保存していない変更のあるタブも、記録を作り直すために読むことが
 /// ある: [`persist::file_to_read`]）。ディスクの印は読む前に取る（保存していない変更を残したタブは、セッションに
-/// 残した印のまま）。読んだファイルがあれば、そのパスと解いたパスも返す
+/// 残した印のまま）。読んだファイルの解いたパスは、読む仕事が解いたパスの表に覚える
 async fn read_deferred(
     host: &dyn Host,
     id: TabId,
     deferred: &Deferred,
-) -> (Result<Loaded, Unopened>, Option<(PathBuf, PathBuf)>) {
+) -> Result<Loaded, Unopened> {
     let text = match deferred.text_file() {
         Some(file) => Some(host.read_session_text(file).await),
         None => None,
@@ -473,19 +469,15 @@ async fn read_deferred(
         Ok(opening) => opening,
         Err(message) => {
             log::warn!("session.tab_postponed tab={}", id.get());
-            return (Err(Unopened::Postponed(message)), None);
+            return Err(Unopened::Postponed(message));
         }
     };
     let problem = opening.problem;
-    let (read, resolved) = match persist::file_to_read(&opening.session_tab) {
-        Some((path, encoding)) => {
-            let read = host.read_file(&path, ReadAs::Like(encoding)).await;
-            let resolved = read.real_path.clone().map(|real| (path, real));
-            (Some(read), resolved)
-        }
-        None => (None, None),
+    let read = match persist::file_to_read(&opening.session_tab) {
+        Some((path, encoding)) => Some(host.read_file(&path, ReadAs::Like(encoding)).await),
+        None => None,
     };
-    let loaded = match persist::open_from_session(opening.session_tab, read) {
+    match persist::open_from_session(opening.session_tab, read) {
         Ok(open) => Ok(Loaded { open, problem }),
         // 残した本文を戻せず（壊れていて移した・なかった）、ディスクのファイルも開けなかった: 戻せなかったこと（移した
         // 先）も知らせる
@@ -493,8 +485,7 @@ async fn read_deferred(
             message,
             kept: problem,
         }),
-    };
-    (loaded, resolved)
+    }
 }
 
 /// 起動のときに読んだ、前の起動から残っているもの（[`Workspace::new`] に渡す）
@@ -580,12 +571,12 @@ impl Workspace {
             positions_after_load: HashMap::new(),
             startup_untitled_tabs: Vec::new(),
             huge_lines: HugeLineQueue::default(),
-            real_paths: HashMap::new(),
             recording: None,
             waiting: handoff::Waiting::default(),
             argument_batches: arguments::ArgumentBatches::default(),
             sensitive_diffs: std::collections::HashSet::new(),
             diff_sources: std::collections::HashMap::new(),
+            resolving: std::collections::HashSet::new(),
             logs_switched: false,
             closing_after_writing: Vec::new(),
             writes_after_close: Vec::new(),
@@ -618,6 +609,8 @@ impl Workspace {
         this.load_selected(window, cx);
         // 戻したタブに機微なタブがあれば、今すぐ裏で読み始め、読めたらセッションから外す
         this.review_sensitive(window, cx);
+        // 機微な定義があれば、戻したタブと最近使ったファイルのまだ解いていないパスを裏で解き、機微かを決め直す
+        this.resolve_for_sensitive(window, cx);
         // 前の起動が残した保存の一時ファイルを、裏で消す
         this.remove_save_temporaries(cx);
         if from_session {
@@ -819,9 +812,10 @@ impl Workspace {
         let host = self.host.clone();
         let probing = host.probe(&path);
         cx.spawn_in(window, async move |this, cx| {
-            let probed = probing.await;
+            // 調べる仕事が、解いたパスを解いたパスの表に覚える
+            probing.await;
             let reads = this.update_in(cx, |this, window, cx| {
-                this.probed(id, placeholder, &path, probed, purpose, window, cx)
+                this.probed(id, placeholder, &path, purpose, window, cx)
             });
             if !matches!(reads, Ok(true)) {
                 return;
@@ -852,28 +846,20 @@ impl Workspace {
         .detach();
     }
 
-    /// 開くファイル `path` のパスを解き終えた（[`Self::open_in_background`]）: 解いたパスを覚え、同じファイルを別の名前で
-    /// 開いているタブがあれば、仮のタブを閉じてそのタブにする（仮のタブを選んでいたなら選び、最近使ったファイルの先頭に
-    /// 出し、引数の位置があればカーソルを置く）。尋ねているファイル（いちばん長い行がとても長い）なら、位置だけを覚え
-    /// 直して仮のタブを閉じる。どちらでもなければ、読む仕事を頼むので `true`。解いている間に仮のタブを閉じていたら、
-    /// 何もせずに `false`
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "仮のタブと、開くものの中身と、GPUI の文脈"
-    )]
+    /// 開くファイル `path` のパスを解き終えた（[`Self::open_in_background`]。解いたパスは解いたパスの表にある）: 同じ
+    /// ファイルを別の名前で開いているタブがあれば、仮のタブを閉じてそのタブにする（仮のタブを選んでいたなら選び、最近
+    /// 使ったファイルの先頭に出し、引数の位置があればカーソルを置く）。尋ねているファイル（いちばん長い行がとても長い）
+    /// なら、位置だけを覚え直して仮のタブを閉じる。どちらでもなければ、読む仕事を頼むので `true`。解いている間に仮の
+    /// タブを閉じていたら、何もせずに `false`
     fn probed(
         &mut self,
         id: TabId,
         placeholder: Placeholder,
         path: &Path,
-        probed: Probed,
         purpose: ReadFor,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if let Some(real) = probed.resolved {
-            self.real_paths.insert(path.to_path_buf(), real);
-        }
         if !placeholder.awaited_by(self.content(id), cx) {
             self.open_dropped(purpose, window, cx);
             return false;
@@ -926,9 +912,6 @@ impl Workspace {
     /// 仮のタブを閉じていたら、何もしない。渡された引数なら、知らせずに結果を引数のまとまりに返す
     /// （[`Self::argument_read`]。読めたらカーソルも置く）
     fn read_in_background(&mut self, read: Read, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(real) = read.result.real_path {
-            self.real_paths.insert(read.path.clone(), real);
-        }
         if !read.placeholder.awaited_by(self.content(read.id), cx) {
             self.open_dropped(read.purpose, window, cx);
             return;
@@ -979,8 +962,10 @@ impl Workspace {
                         );
                     }
                 }
+                // 機微な定義に当たるかは、読む仕事がパスを解いて表に覚えたあとに決める（開けなかった知らせの前に、
+                // ログを切り替える）
                 let sensitive = match read.purpose {
-                    ReadFor::Argument(argument) => argument.sensitive,
+                    ReadFor::Argument(_) => arguments::is_sensitive_path(&read.path),
                     ReadFor::Open => false,
                 };
                 arguments::Outcome::Failed { message, sensitive }
@@ -1217,8 +1202,8 @@ impl Workspace {
     }
 
     /// そのファイルを開いているタブと、そのタブで開いたパス。ファイルシステムには触らない。
-    /// 別の名前（`..` を含むパス・シンボリックリンク）で開いていても、解いたパスを覚えていれば見つける
-    /// （[`Self::real_paths`]）。まだ画面を作っていないタブも探す（選ぶと、そのタブで読み込む）
+    /// 別の名前（`..` を含むパス・シンボリックリンク）で開いていても、解いたパスの表に解いたパスがあれば見つける
+    /// （[`crate::paths::real_or_absolute`]）。まだ画面を作っていないタブも探す（選ぶと、そのタブで読み込む）
     fn find_file(&self, path: &Path, cx: &App) -> Option<(TabId, PathBuf)> {
         self.tabs_of_file(path, cx).next()
     }
@@ -1235,17 +1220,12 @@ impl Workspace {
         cx: &'a App,
     ) -> impl Iterator<Item = (TabId, PathBuf)> + 'a {
         let path = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
-        let real = self.real_path(&path).to_path_buf();
+        let real = crate::paths::real_or_absolute(&path);
         self.slots_in_order().filter_map(move |(tab, slot)| {
             let opened = slot.path(cx)?;
-            let same = opened == path || self.real_path(&opened) == real;
+            let same = opened == path || crate::paths::real_or_absolute(&opened) == real;
             same.then_some((tab.id, opened))
         })
-    }
-
-    /// 開いたパス `path`（絶対パス）の解いたパス。覚えていなければ `path` のまま（[`Self::real_paths`]）
-    fn real_path<'a>(&'a self, path: &'a Path) -> &'a Path {
-        self.real_paths.get(path).map_or(path, PathBuf::as_path)
     }
 
     /// まだ画面を作っていないタブを、裏のスレッドで読み込み始める（選ばずに）: 読み込み中と出す仮の画面に替え
@@ -1292,14 +1272,13 @@ impl Workspace {
         let host = self.host.clone();
         let placeholder = started;
         cx.spawn_in(window, async move |this, cx| {
-            let (loaded, resolved) = read_deferred(host.as_ref(), id, &reading).await;
+            let loaded = read_deferred(host.as_ref(), id, &reading).await;
             let _ = this.update_in(cx, |this, window, cx| {
                 let read = DeferredRead {
                     id,
                     placeholder,
                     then,
                     loaded,
-                    resolved,
                 };
                 this.deferred_read(read, window, cx);
             });
@@ -1312,9 +1291,6 @@ impl Workspace {
     /// 作ったタブ（[`TabSlot::Shown`]）にし、同じ画面に読んだものを入れて `then` に従う（[`Self::show_loaded`]）。読めなければ、まだ作っていないタブに戻し、閉じるか・ほかを
     /// 選ぶか・知らせるかを Core に決めてもらう（[`Self::load_failed`]）。読んでいる間にタブを閉じていたら、何もしない
     fn deferred_read(&mut self, read: DeferredRead, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some((path, real)) = read.resolved {
-            self.real_paths.insert(path, real);
-        }
         self.selection_loads.pending.retain(|&id| id != read.id);
         let waiting = matches!(
             self.slots.get(&read.id),

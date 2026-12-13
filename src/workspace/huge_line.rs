@@ -8,7 +8,7 @@
 //! 列の決まり（1 つずつ尋ねる・同じファイルは 1 回・起動のときの無題のタブを答えのあとで片付ける）は Core の
 //! [`OpenQueue`]。ここはダイアログを出して、答えのとおりに開く
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use gpui_kit::{Context, Window};
 use zz_core::app::document::HugeLine;
@@ -40,16 +40,10 @@ pub(super) enum Opening {
 }
 
 impl Workspace {
-    /// 同じファイルかを比べるパス（[`OpenQueue`] の列のパス）: 絶対パスにして、解いたパスを覚えていればそれ
-    /// （[`Workspace::real_paths`]。ファイルシステムには触らない）
-    fn same_file(&self, path: &Path) -> PathBuf {
-        let path = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
-        self.real_path(&path).to_path_buf()
-    }
-
     /// `path` を尋ねているなら、開いたときの位置を `position` にして `true`（読み直さない）
     pub(super) fn waiting_to_open(&mut self, path: &Path, position: Option<Position>) -> bool {
-        let path = self.same_file(path);
+        // 列のパスは、同じファイルかを比べるパス（解いたパスの表に解いたパスがあればそれ。ファイルシステムには触らない）
+        let path = crate::paths::real_or_absolute(path);
         self.huge_lines.wait_again(&path, position)
     }
 
@@ -82,7 +76,7 @@ impl Workspace {
             huge.bytes()
         );
         self.huge_lines.push(Waiting {
-            path: self.same_file(&path),
+            path: crate::paths::real_or_absolute(&path),
             item: Pending { open, huge },
             position,
         });

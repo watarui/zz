@@ -218,7 +218,6 @@ impl Workspace {
                         batch,
                         index,
                         position,
-                        sensitive: is_sensitive_path(&path),
                     };
                     let opening = self.open_or_select(&path, missing, reading, window, cx);
                     paths.push(path);
@@ -233,7 +232,6 @@ impl Workspace {
                         batch,
                         index,
                         position: None,
-                        sensitive: is_sensitive_path(&old) || is_sensitive_path(&new),
                     };
                     self.compare_files(&old, &new, reading, window, cx);
                     Outcome::Reading
@@ -541,8 +539,6 @@ pub(super) struct ArgumentRead {
     index: usize,
     /// 読み終えたら置くカーソル
     pub(super) position: Option<Position>,
-    /// パスが機微な定義に当たるか（開けなかった知らせの前に、ログを切り替える）
-    pub(super) sensitive: bool,
 }
 
 impl ArgumentBatch {
@@ -564,8 +560,9 @@ const fn if_missing(place: Place) -> IfMissing {
     }
 }
 
-/// パスが機微な言語の定義に当たるか（今の言語の一覧で、パスから引く。絶対パスにできなければ機微に倒す:
-/// [`crate::paths::matches_sensitive`]）
-fn is_sensitive_path(path: &Path) -> bool {
+/// パスが機微な言語の定義に当たるか（今の言語の一覧で、パスと解いたパスの表から引く。ファイルシステムには触らない。
+/// 絶対パスにできないパスと、まだ解いていないパスは機微に倒す: [`crate::paths::matches_sensitive`]）。開けなかった
+/// 引数は、読む仕事がパスを解いてから尋ねる
+pub(super) fn is_sensitive_path(path: &Path) -> bool {
     crate::paths::matches_sensitive(&crate::languages::current(), path)
 }

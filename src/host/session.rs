@@ -807,7 +807,7 @@ fn keep_broken(path: &Path) -> Option<PathBuf> {
         Ok(()) => {
             log::warn!(
                 "session.kept_aside name={}",
-                crate::logger::file_value(&kept)
+                super::file::logged_name(&kept)
             );
             Some(kept)
         }

@@ -298,7 +298,8 @@ pub struct DocumentView {
 impl EventEmitter<DocumentViewEvent> for DocumentView {}
 
 /// ファイル `path` を読む間の仮の画面の付帯情報（[`DocumentView::placeholder`]）: 言語はパスで決め、中身は空。
-/// ディスクの印はまだ知らない
+/// ディスクの印はまだ知らない。パスは字面と解いたパスの表で当て、ファイルシステムには触らない（まだ解いていなければ
+/// 字面だけ。読み終えたら、読む仕事が解いたパスと読んだ中身で決め直す: [`DocumentView::populate_file`]）
 pub fn file_placeholder(path: PathBuf) -> Document {
     let language = crate::languages::detect(&path, "");
     Document::from_file(path, &DecodedFile::empty(), language, KnownDisk::Unknown)
@@ -565,7 +566,8 @@ impl DocumentView {
 
 /// 読み込み中のタブ（仮の画面）に、読んだものを入れる
 impl DocumentView {
-    /// 読んだファイルを入れる（[`Self::populate`]。言語はパスと中身で決める。カーソルは `position` がなければ先頭）
+    /// 読んだファイルを入れる（[`Self::populate`]。言語はパスと中身で決める。パスは字面と、読む仕事が解いて表に覚えた
+    /// 解いたパスで当て、ファイルシステムには触らない。カーソルは `position` がなければ先頭）
     pub fn populate_file(
         &mut self,
         path: PathBuf,

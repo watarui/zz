@@ -164,7 +164,7 @@ fn remove_leftovers(data_dir: &Path, now: SystemTime) -> usize {
                 (None, _) => {
                     log::info!(
                         "session.cleanup_texts_kept reason=unnamed name={}",
-                        crate::logger::file_value(&path)
+                        crate::host::file::logged_name(&path)
                     );
                     referenced = References::Unknown;
                 }
@@ -174,7 +174,7 @@ fn remove_leftovers(data_dir: &Path, now: SystemTime) -> usize {
                 // 読めないので、今回は古い残りを片付けない
                 log::warn!(
                     "session.cleanup_skipped reason=unreadable name={} error={}",
-                    crate::logger::file_value(&path),
+                    crate::host::file::logged_name(&path),
                     crate::logger::value(&error)
                 );
                 return 0;
@@ -296,7 +296,7 @@ fn remove(leftover: &Leftover) -> bool {
         Ok(()) => {
             log::debug!(
                 "session.leftover_removed name={}",
-                crate::logger::file_value(&leftover.path)
+                crate::host::file::logged_name(&leftover.path)
             );
             true
         }

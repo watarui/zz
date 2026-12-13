@@ -215,8 +215,8 @@ pub(super) fn highlighter_rebuilds() -> usize {
 impl DocumentView {
     /// ファイルの言語を、今の言語の一覧で、パスと今のテキストの 1 行目から引き直す（無題のタブは `None`）。
     /// パスだけで引き直すと、中身（1 行目）で機微な定義に当たるファイルが当たらないため（[`DocumentEvent::Redetected`]）。
-    /// 当て方は開くときと同じで、シンボリックリンクも解く（読み直した定義に、リンクの先だけが当たることが
-    /// あるため。機微な定義があって、字面で当たらないときだけ問う。開いたときに解いて付いた守りは下がらない）。
+    /// 当て方は開くときと同じで、解いたパスの表の解いたパス（リンクの先）でも当てる（読み直した定義に、リンクの先
+    /// だけが当たることがあるため。ファイルシステムには触らない。開いたときに付いた守りは下がらない）。
     /// 写すのは、言語の判定が見る 1 行目の頭（[`first_line_head`]）だけ。設定を保存するたびに開いているタブごとに
     /// 呼ぶので、とても長い 1 行のファイルを丸ごと写さない
     pub(super) fn detected_now(&self, cx: &App) -> Option<Language> {
@@ -226,6 +226,16 @@ impl DocumentView {
         #[cfg(test)]
         DETECTION_COPIED_BYTES.with(|copied| copied.set(copied.get() + head.len()));
         Some(crate::languages::detect(path, &head))
+    }
+
+    /// まだ解いていなかったこのタブのパスを解いた（解いたパスの表に入った。読まずに作ったタブ）: パスと今の 1 行目
+    /// から言語を引き直して渡す（[`Self::detected_now`]。解いたパスで機微な定義に当たるなら、今の言語によらずその
+    /// 言語にする。決めるのは Core）
+    pub fn redetect_language(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(detected) = self.detected_now(cx) {
+            self.send_document(DocumentEvent::Redetected(detected), window, cx);
+            self.sync_language(cx);
+        }
     }
 
     /// 設定ファイルが変わった: 折り返し・行番号・タブ幅・Vim の設定を合わせる

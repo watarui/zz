@@ -39,7 +39,7 @@ use zz_core::app::document::{
 };
 use zz_core::encoding::{OriginalBytes, OriginalLineEndings};
 use zz_core::message;
-use zz_core::syntax::{Language, Sensitivity};
+use zz_core::syntax::Sensitivity;
 use zz_core::text::history::EmptyLastLine;
 use zz_core::text::history::Revision;
 use zz_core::vim::Overwrite;
@@ -103,8 +103,6 @@ struct Writing {
     original_bytes: Option<OriginalBytes>,
     /// 標準の符号に書き換えた字の数（知らせに添える）
     standardized: usize,
-    /// 保存先のパスから判定した言語
-    detected: Language,
     /// 書いてよい条件（押し切って書いたなら、ほかの変更を上書きしたかをログに書く）
     condition: WriteIf,
     after: AfterSave,
@@ -189,9 +187,13 @@ impl DocumentView {
     }
 
     /// `path` への保存が機微か: 機微なタブの保存か、機微な定義に当たる名前への保存（保存の一時ファイルのパスを
-    /// セッションに書かない: [`WriteOutcome::session_temporary`]）
+    /// セッションに書かない: [`WriteOutcome::session_temporary`]）。名前は字面と解いたパスの表で当て、まだ解いて
+    /// いない名前は、機微な定義が 1 つでもあれば機微に倒す（[`crate::paths::matches_sensitive`]。ファイルシステムには
+    /// 触らない）
     fn save_sensitivity(&self, path: &Path) -> Sensitivity {
-        if self.is_sensitive() || crate::languages::detect_path_resolving(path).is_sensitive() {
+        if self.is_sensitive()
+            || crate::paths::matches_sensitive(&crate::languages::current(), path)
+        {
             Sensitivity::Sensitive
         } else {
             Sensitivity::Ordinary
@@ -530,10 +532,10 @@ impl DocumentView {
         // 変えていない行は、読んだとき・保存したときのバイト列のまま書く（Shift_JIS・EUC-JP のときだけ計画がある）
         let bytes = self.document.save_bytes(&written);
         // 機微な定義に当たる名前へ保存するなら、書く前にログを切り替える（保存の知らせの全文・保存したことを
-        // 伝える Event の行に、パスを出さない）。機微なファイルを指すシンボリックリンクへの保存も同じ。タブが
-        // 機微になったかは、あとの見直しが正しい値にする
-        let detected = crate::languages::detect_path_resolving(&path);
-        if detected.is_sensitive() {
+        // 伝える Event の行に、パスを出さない）。機微なファイルを指すシンボリックリンクへの保存も同じ（解いたパスの
+        // 表で当てる）。まだ解いていない名前は、機微な定義があれば切り替えておく。タブが機微になったかは、あとの
+        // 見直しが正しい値にする
+        if crate::paths::matches_sensitive(&crate::languages::current(), &path) {
             crate::logger::set_sensitive_open(true);
         }
         // 書くバイト列を作り、そのバイト列から次の「もと」の記録を作る（書いたあとに符号化し直さない。
@@ -567,7 +569,6 @@ impl DocumentView {
             original_line_endings,
             original_bytes,
             standardized: bytes.standardized(),
-            detected,
             condition,
             after,
             report: None,
@@ -615,6 +616,7 @@ impl DocumentView {
             return;
         };
         log::debug!("file.write_settled_on_quit");
+        let detected = crate::languages::detect_path_resolving(&writing.path);
         let _ = self.document.handle(
             DocumentEvent::Saved {
                 path: writing.path.into(),
@@ -622,7 +624,7 @@ impl DocumentView {
                 encoding: writing.encoding,
                 original_line_endings: writing.original_line_endings,
                 original_bytes: writing.original_bytes,
-                detected: writing.detected,
+                detected,
                 disk: written.disk,
             },
             &self.config,
@@ -688,7 +690,9 @@ impl DocumentView {
                     &writing.path,
                     writing.standardized,
                 )));
-                // 次の保存は、いま書いたものと比べる（印は書いたあとに裏で取った）
+                // 次の保存は、いま書いたものと比べる（印は書いたあとに裏で取った）。言語は保存先のパスで決め直す
+                // （書く仕事が、書いた先のパスを解いて表に覚えた。機微なファイルを指すリンクへ保存したタブも機微にする）
+                let detected = crate::languages::detect_path_resolving(&writing.path);
                 self.send_document(
                     DocumentEvent::Saved {
                         path: writing.path.into(),
@@ -696,7 +700,7 @@ impl DocumentView {
                         encoding: writing.encoding,
                         original_line_endings: writing.original_line_endings,
                         original_bytes: writing.original_bytes,
-                        detected: writing.detected,
+                        detected,
                         disk: written.disk,
                     },
                     window,
@@ -836,8 +840,8 @@ impl DocumentView {
                     // 置き場は書き終えてから Future が終わるので、`None` にはならない
                     None => {}
                     Some(Ok(_)) => {
-                        // 機微な定義に当たる名前へ書いたなら、知らせの全文をログに出さない（タブが機微かは、
-                        // あとの見直しが正しい値に戻す）
+                        // 機微な定義に当たる名前へ書いたなら、知らせの全文をログに出さない（書く仕事が、書いた先の
+                        // パスを解いて表に覚えた。タブが機微かは、あとの見直しが正しい値に戻す）
                         if crate::languages::detect_path_resolving(&path).is_sensitive() {
                             crate::logger::set_sensitive_open(true);
                         }

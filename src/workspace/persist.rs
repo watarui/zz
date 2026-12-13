@@ -491,17 +491,20 @@ mod tests {
     }
 
     /// 本物と同じく、読むファイルを決めて（[`file_to_read`]）`read` で読み、開く。`read` には残した文字コードを
-    /// `Some` で渡し、その文字コードで読めなければ `None` で読み直す（判別する）
+    /// `Some` で渡し、その文字コードで読めなければ `None` で読み直す（判別する）。本物の読む仕事と同じく、読む前に
+    /// パスを解いたパスの表に入れる
     fn open_with(
         session_tab: SessionTab,
         read: impl Fn(&Path, Option<TextEncoding>) -> Result<DecodedFile, String>,
     ) -> Result<Open, Message> {
-        let read = file_to_read(&session_tab).map(|(path, encoding)| FileRead {
-            stamp: None,
-            real_path: None,
-            file: read(&path, Some(encoding))
-                .or_else(|_| read(&path, None))
-                .map_err(|error| LoadError::Io(std::io::Error::other(error))),
+        let read = file_to_read(&session_tab).map(|(path, encoding)| {
+            crate::paths::remember_real_path(&path, Some(path.clone()));
+            FileRead {
+                stamp: None,
+                file: read(&path, Some(encoding))
+                    .or_else(|_| read(&path, None))
+                    .map_err(|error| LoadError::Io(std::io::Error::other(error))),
+            }
         });
         open_from_session(session_tab, read)
     }
@@ -598,7 +601,6 @@ mod tests {
             session_tab.snapshot.disk = KnownDisk::from(Some(stamp(1)));
             let read = file_to_read(&session_tab).map(|(path, encoding)| FileRead {
                 stamp: Some(stamp(2)),
-                real_path: None,
                 file: read(&path, Some(encoding))
                     .map_err(|error| LoadError::Io(std::io::Error::other(error))),
             });

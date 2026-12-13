@@ -10,8 +10,10 @@ use std::sync::Arc;
 use gpui_kit::App;
 use zz_core::app::recent_files::RecentFiles;
 use zz_core::config::AppConfig;
+use zz_core::syntax::Languages;
 
 use crate::host::{Answer, Host};
+use crate::paths::SensitiveMatch;
 
 pub(super) struct RecentFilesTracker {
     list: RecentFiles,
@@ -21,20 +23,22 @@ pub(super) struct RecentFilesTracker {
 
 impl RecentFilesTracker {
     /// 起動のときに読んでおいた一覧 `list` で始める。パスが機微な定義に当たるものは落とす（定義にあとから
-    /// `sensitive` を足したときの、前の一覧のため）。落としたら書き出す。
-    ///
-    /// 当て方は開くときと同じで、シンボリックリンクも解く（[`crate::paths::matches_sensitive`]。足した定義に、
-    /// リンクの先だけが当たることがあるため。機微な定義があって、字面で当たらないときだけ問う）
+    /// `sensitive` を足したときの、前の一覧のため。[`Self::forget_sensitive`]）。落としたら書き出す
     pub(super) fn new(list: RecentFiles, host: Arc<dyn Host>, cx: &mut App) -> Self {
         let mut tracker = Self { list, host };
-        let languages = crate::languages::current();
-        if tracker
-            .list
-            .retain(|path| !crate::paths::matches_sensitive(&languages, path))
-        {
-            tracker.save(cx);
-        }
+        tracker.forget_sensitive(&crate::languages::current(), cx);
         tracker
+    }
+
+    /// パスが `languages` の機微な定義に当たるものを一覧から消す（順は保つ）。当て方は開くときと同じで、解いたパスの
+    /// 表の解いたパス（リンクの先）でも当てる（[`crate::paths::sensitive_match`]。足した定義に、リンクの先だけが当たる
+    /// ことがあるため）。ファイルシステムには触らない。まだ解いていないパスは消さずに残し（分からないものを消すと、
+    /// 機微な定義があるだけで一覧が空になる）、解いてから当て直す（`Workspace::resolve_for_sensitive`）
+    pub(super) fn forget_sensitive(&mut self, languages: &Languages, cx: &mut App) {
+        self.forget(
+            |path| crate::paths::sensitive_match(languages, path) == SensitiveMatch::Matches,
+            cx,
+        );
     }
 
     pub(super) fn paths(&self) -> &[PathBuf] {
@@ -111,38 +115,35 @@ mod tests {
     use super::*;
     use crate::host::memory::MemoryHost;
 
-    /// 起動のときの見直しは、開くときと同じようにシンボリックリンクを解いて当てる（足した定義に、リンクの
-    /// 先だけが当たるパスも落として書き出す）。字面で当たるパスは今までどおり落とす。
-    ///
-    /// リンクのフォルダは本物の一時フォルダに作り（判定はファイルシステムに問うので）、一覧はメモリーの
-    /// 外界が持つ。定義のフォルダの名前は、ほかのテストに当たらないもの
-    #[cfg(unix)]
+    /// 起動のときの見直しは、開くときと同じように解いたパスの表の解いたパス（リンクの先）でも当てる（足した定義に、
+    /// リンクの先だけが当たるパスも落として書き出す）。字面で当たるパスは今までどおり落とす。まだ解いていないパスは
+    /// 落とさない（解いてから当て直す）。定義のフォルダの名前は、ほかのテストに当たらないもの
     #[gpui_kit::test]
     fn loading_drops_a_path_that_is_sensitive_only_through_a_link(
         cx: &mut gpui_kit::TestAppContext,
     ) {
-        let folder = format!("zzrecent-{}", std::process::id());
-        let dir = std::env::temp_dir().join(format!("zz-recent-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(dir.join(&folder)).unwrap();
-        std::os::unix::fs::symlink(dir.join(&folder), dir.join("link")).unwrap();
         crate::languages::keep_for_tests(
-            zz_core::syntax::LanguageDefinition::parse(&format!(
-                "name = \"Sample Recent\"\npaths = [\"{folder}/*\"]\nsensitive = true\n"
-            ))
+            zz_core::syntax::LanguageDefinition::parse(
+                "name = \"Sample Recent\"\npaths = [\"zzrecentvault/*\"]\nsensitive = true\n",
+            )
             .unwrap(),
         );
-        let through_link = dir.join("link").join("data.zzrecent");
-        let as_written = dir.join(&folder).join("plain.zzrecent");
+        let through_link = PathBuf::from("/w/link/data.zzrecent");
+        crate::paths::remember_real_path(
+            &through_link,
+            Some(PathBuf::from("/w/zzrecentvault/data.zzrecent")),
+        );
+        let as_written = PathBuf::from("/w/zzrecentvault/plain.zzrecent");
         let kept = PathBuf::from("/w/a.txt");
+        crate::paths::remember_real_path(&kept, Some(kept.clone()));
+        let unknown = PathBuf::from("/w/never-resolved.txt");
         let host = Arc::new(MemoryHost::default());
-        let saved = [through_link, as_written, kept.clone()];
+        let saved = [through_link, as_written, kept.clone(), unknown.clone()];
         let read = RecentFiles::from_saved(saved, limit(&AppConfig::default()));
         let shared: Arc<dyn Host> = host.clone();
         let tracker = cx.update(|cx| RecentFilesTracker::new(read, shared, cx));
-        assert_eq!(tracker.paths(), std::slice::from_ref(&kept));
+        assert_eq!(tracker.paths(), [kept.clone(), unknown.clone()]);
         // 落としたら書き出す（次の起動にも残らない）
-        assert_eq!(host.recent(), [kept]);
-        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(host.recent(), [kept, unknown]);
     }
 }

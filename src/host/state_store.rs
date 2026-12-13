@@ -56,7 +56,7 @@ pub(super) fn load_at(path: &Path) -> StateFile {
         Err(error) => {
             log::warn!(
                 "state.read_failed name={} error={}",
-                crate::logger::file_value(path),
+                super::file::logged_name(path),
                 crate::logger::value(error)
             );
             return StateFile::default();
@@ -65,7 +65,7 @@ pub(super) fn load_at(path: &Path) -> StateFile {
     StateFile::parse(&text).unwrap_or_else(|StateFileProblem::Syntax { line }| {
         log::warn!(
             "state.read_failed name={} reason=syntax line={line}",
-            crate::logger::file_value(path)
+            super::file::logged_name(path)
         );
         StateFile::default()
     })

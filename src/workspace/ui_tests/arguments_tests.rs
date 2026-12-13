@@ -229,7 +229,8 @@ fn notice_text(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Opt
 }
 
 /// 開けた差分のあとの差分が開けなかったら、始めの無題のタブを残して選び、そこで知らせる
-/// （選んでいるタブが差分のままだと、知らせを出す場所がない）
+/// （選んでいるタブが差分のままだと、知らせを出す場所がない）。開けない方を変更後にして、変更前も読む（読まなかった
+/// パスはまだ解いていないので、機微な定義があると、端末に出す文でパスを伏せる）
 #[gpui_kit::test]
 fn a_diff_that_fails_after_one_that_opened_is_reported_on_the_untitled_tab(
     cx: &mut TestAppContext,
@@ -240,8 +241,8 @@ fn a_diff_that_fails_after_one_that_opened_is_reported_on_the_untitled_tab(
         "/w/old.txt",
         "/w/new.txt",
         "--diff",
-        "/w/gone.txt",
         "/w/c.txt",
+        "/w/gone.txt",
     ];
     let (workspace, cx) = launch(cx, &host, None, &arguments);
     // 開けなかった差分の読み込み中のタブ（3）は閉じた
@@ -251,7 +252,8 @@ fn a_diff_that_fails_after_one_that_opened_is_reported_on_the_untitled_tab(
     assert!(notice.starts_with("Cannot read /w/gone.txt: "), "{notice}");
 }
 
-/// 開けなかった差分のあとの差分が開けても、知らせは消えない（始めの無題のタブを閉じない）
+/// 開けなかった差分のあとの差分が開けても、知らせは消えない（始めの無題のタブを閉じない）。開けない方を変更後に
+/// する（前のテストと同じわけ）
 #[gpui_kit::test]
 fn a_diff_that_fails_before_one_that_opens_is_still_reported(cx: &mut TestAppContext) {
     let host = two_files();
@@ -259,8 +261,8 @@ fn a_diff_that_fails_before_one_that_opens_is_still_reported(cx: &mut TestAppCon
     host.set_readable("/w/missing.txt", false);
     let arguments = [
         "--diff",
-        "/w/gone.txt",
         "/w/c.txt",
+        "/w/gone.txt",
         "--diff",
         "/w/old.txt",
         "/w/new.txt",

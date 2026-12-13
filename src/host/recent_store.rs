@@ -63,7 +63,7 @@ enum ReadError {
 /// 読めなかったことを書く: `warn` の行には種類と、JSON なら行・列だけ（`reason=syntax line=1 column=12`）。
 /// JSON の誤りの文（パスを引くことがある）は `trace` の行にだけ書く
 fn log_read_failed(path: &Path, error: &ReadError) {
-    let name = crate::logger::file_value(path);
+    let name = super::file::logged_name(path);
     match error {
         ReadError::Io(error) => log::warn!(
             "recent.read_failed name={name} reason=io error={}",
