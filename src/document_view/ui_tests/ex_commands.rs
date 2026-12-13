@@ -629,6 +629,29 @@ fn filter_that_changes_nothing_drops_the_steps_to_redo(cx: &mut TestAppContext) 
     assert_eq!(text(&view, cx), "ba\nc\n");
 }
 
+/// 待っている間に読み取り専用にしたら、入力と同じ中身を返したフィルタも、ほかの出力のときと同じく止めたと知らせ、
+/// やり直せる段を捨てず、カーソルも動かさない
+#[gpui_kit::test]
+fn filter_that_changes_nothing_after_turning_read_only_while_waiting_keeps_the_steps_to_redo(
+    cx: &mut TestAppContext,
+) {
+    let (host, view, cx) = open_with_host(cx, "/w/a.txt", "c\nba\n", |_| {});
+    keys(cx, "jxu:1!cat<enter>");
+    act(cx, ToggleReadOnly);
+    assert!(host.finish_command(0, Ok("c\n".to_string())));
+    cx.run_until_parked();
+    assert_eq!(
+        message(&view, cx),
+        ("Cannot edit: the tab is read-only".to_string(), true),
+        "{}",
+        summary(&view, cx)
+    );
+    assert_eq!(text_cursor(&view, cx), 2, "{}", summary(&view, cx));
+    act(cx, ToggleReadOnly);
+    keys(cx, "<c-r>");
+    assert_eq!(text(&view, cx), "c\na\n");
+}
+
 /// 出力の末尾に改行がなくても、次の行とつながらない
 #[gpui_kit::test]
 fn filter_output_without_a_final_newline_keeps_the_next_line_apart(cx: &mut TestAppContext) {

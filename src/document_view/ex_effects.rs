@@ -267,6 +267,11 @@ impl DocumentView {
                 let output = fit_filter_output(output, had_newline);
                 let typing = this.typing_at(cx);
                 if output == input {
+                    // 待っている間に読み取り専用になっていれば、ほかの出力のときと同じく何もしない（知らせるのは
+                    // `admit_edit`）
+                    if this.admit_edit(cx) == Verdict::Block {
+                        return;
+                    }
                     // 何も変えなくても、Neovim は段を作り、やり直せる段を捨てる（zz は段を作らないが、同じく捨てる）
                     this.drop_redo(cx);
                 } else {
