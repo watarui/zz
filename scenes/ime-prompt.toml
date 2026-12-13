@@ -1,7 +1,9 @@
-# 変換の途中に確かめの問いに答える（cargo xtask shot ime-prompt）。OS の日本語入力の代わりに、手順 preedit（変換の途中の
-# 文字）と commit（確定）で本文に入れる。問いには文字の入力欄（InputHandler）がないので、本物の日本語入力は問いの間は
-# 変換を始めず、キーはそのまま問いに届く（ここでも、問いが出ている間に preedit を書くと、入れる所がなく場面が止まる）
-about = "保存していない変更のあるタブの本文で、変換の途中（へんかん。下線付き）に閉じるキーを押すと問いが出る（後ろの本文には変換の途中の文字が下線のまま見える）。Ctrl-C でやめるとタブが残り、変換の途中の文字もそのまま。続けて確定（変換）すると、変換の途中の文字は確定した文字に置き換わり、本文に残らない。もう一度変換の途中（もういちど）に閉じようとして y で答えるとタブが閉じる"
+# 日本語入力で確定した変更のあるタブを閉じ、確かめの問いに答える（cargo xtask shot ime-prompt）。OS の日本語入力の代わりに、
+# 手順 preedit（変換の途中の文字）と commit（確定）で本文に入れる。本物の日本語入力は、変換の途中のキーを先に受け取り、
+# zz には確定か取り消しだけを渡すので、変換の途中にはキーを書かない（書くと場面の読み取りで断る）。閉じるキーは確定してから押す。
+# 問いには文字の入力欄（InputHandler）がないので、問いの間は変換を始められない（問いが出ている間に preedit を書くと、入れる所が
+# なく場面が止まる）
+about = "保存していない変更のあるタブの本文で、変換の途中（へんかん。下線付き）の文字を確定（変換）してから閉じるキーを押すと、問いが出る。Ctrl-C でやめるとタブが残る。もう一度変換して（もういちど）確定（もう一度）し、閉じようとして y で答えるとタブが閉じる"
 size = [900, 480]
 open = ["todo.txt", "メモ.md"]
 
@@ -23,37 +25,39 @@ preedit = "へんかん"
 shot = "composing"
 
 [[step]]
-keys.linux = "<C-w>"
-keys.mac = "<D-w>"
+commit = "変換"
 
+# Insert モードの Ctrl-W は前の単語を消すので、Normal モードに戻ってから閉じる
 [[step]]
-wait_log = "tabs.close_asked count=1 loss=unsaved"
+keys.linux = "<Esc><C-w>"
+keys.mac = "<Esc><D-w>"
 
 [[step]]
 shot = "asked"
 
-# Ctrl-C はやめる（タブは残る。Escape と同じ）
+# Ctrl-C はやめる（タブは残る。Escape と同じ）。続けて A で、また行の終わりに入力を始める
 [[step]]
-keys = "<C-c>"
+keys = "<C-c>A"
 
+# タブが残り、また変換を始められる
 [[step]]
-wait_log = "tabs.close_answered close=false"
+preedit = "もういちど"
 
 [[step]]
 shot = "kept-composing"
 
 [[step]]
-commit = "変換"
+commit = "もう一度"
 
 [[step]]
 shot = "committed"
 
 [[step]]
-preedit = "もういちど"
+wait_log = "tabs.close_answered close=false"
 
 [[step]]
-keys.linux = "<C-w>"
-keys.mac = "<D-w>"
+keys.linux = "<Esc><C-w>"
+keys.mac = "<Esc><D-w>"
 
 [[step]]
 wait_log = "tabs.close_asked count=1 loss=unsaved"

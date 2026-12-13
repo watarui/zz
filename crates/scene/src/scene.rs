@@ -760,6 +760,7 @@ pub fn parse(source: &str) -> Result<Scene, String> {
         .enumerate()
         .map(|(index, raw)| step(raw).map_err(|error| format!("step {}: {error}", index + 1)))
         .collect::<Result<Vec<_>, _>>()?;
+    check_composing(&steps)?;
     Ok(Scene {
         about: raw.about,
         size,
@@ -778,6 +779,45 @@ pub fn parse(source: &str) -> Result<Scene, String> {
         syntaxes,
         steps,
     })
+}
+
+/// 変換の途中（空でない `preedit` のあと、`commit` か空の `preedit` の前）に、キー（`keys`）とクリック（`click`）を
+/// 書いていないこと。本物の日本語入力は、変換の途中のキー（Enter・Escape・矢印など）とクリックを先に受け取り、zz には
+/// 確定か取り消しだけを渡す。再生器はこれをまねず、キーとクリックをウインドウへ直に渡すので、変換の途中に書くと、
+/// 実物では起きない並びを確かめてしまう。変換の途中に書けるのは、待ち・絵・ログの確かめなど、入力でない手順と、
+/// 変換の途中の文字を替える `preedit`
+fn check_composing(steps: &[Step]) -> Result<(), String> {
+    // 変換を始めた手順の番号（0 から）。変換の途中でなければ `None`
+    let mut composing: Option<usize> = None;
+    for (index, step) in steps.iter().enumerate() {
+        let kind = match step {
+            Step::Preedit { text, .. } if text.is_empty() => {
+                composing = None;
+                continue;
+            }
+            Step::Preedit { .. } => {
+                composing = composing.or(Some(index));
+                continue;
+            }
+            Step::Commit { .. } => {
+                composing = None;
+                continue;
+            }
+            Step::Keys { .. } => "keys",
+            Step::Click { .. } => "click",
+            _ => continue,
+        };
+        if let Some(start) = composing {
+            return Err(format!(
+                "step {}: `{kind}` cannot come while composing (after the `preedit` of step {}): an input \
+                 method takes keys and clicks while composing and gives the app only the result, so write \
+                 `commit` (or an empty `preedit` to cancel) first",
+                index + 1,
+                start + 1
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// 言語の定義ファイル（`[[syntax]]`）。名前は、設定フォルダの `syntax/` にじかに置く `.toml` のファイル名
@@ -1628,7 +1668,7 @@ resize = [400, 600]
         let scene = parse(
             "about = \"x\"\n\
              [[step]]\npreedit = \"へんかん\"\n\
-             [[step]]\nkeys = \"<CR>\"\n\
+             [[step]]\nshot = \"composing\"\n\
              [[step]]\ncommit = \"変換\"\nafter = 50\n\
              [[step]]\npreedit = \"\"",
         )
@@ -1655,6 +1695,83 @@ resize = [400, 600]
         assert!(step("preedit = \"a\"\ncommit = \"b\"").is_err());
         assert!(step("commit = \"a\"\nkeys = \"j\"").is_err());
         assert!(step("preedit = \"a\"\nrepeat = 2").is_err());
+    }
+
+    /// 変換の途中の手順の並びを読んだ結果
+    enum Order {
+        /// 読める
+        Passes,
+        /// 断る（失敗の文の頭）
+        Rejects(&'static str),
+    }
+
+    /// 手順を並べた場面を読み、`order` のとおりかを確かめる
+    fn check_order(steps: &[&str], order: &Order) {
+        let source = steps
+            .iter()
+            .fold("about = \"x\"\n".to_string(), |source, step| {
+                format!("{source}[[step]]\n{step}\n")
+            });
+        let result = parse(&source).map(|_| ());
+        match order {
+            Order::Passes => assert!(result.is_ok(), "{result:?}\n{source}"),
+            Order::Rejects(head) => assert!(
+                result.as_ref().is_err_and(|error| error.starts_with(head)),
+                "{result:?}\n{source}"
+            ),
+        }
+    }
+
+    /// 変換の途中（空でない `preedit` のあと、`commit` か空の `preedit` の前）の並びを、並びごとの `#[test]` にする
+    macro_rules! composing_orders {
+        ($($name:ident: [$($step:literal),* $(,)?] => $order:expr;)*) => {
+            $(
+                #[test]
+                fn $name() {
+                    check_order(&[$($step),*], &$order);
+                }
+            )*
+        };
+    }
+
+    composing_orders! {
+        keys_while_composing_are_rejected: ["preedit = \"か\"", "keys = \"<CR>\""]
+            => Order::Rejects("step 2: `keys` cannot come while composing (after the `preedit` of step 1)");
+        keys_per_os_while_composing_are_rejected:
+            ["preedit = \"か\"", "keys.linux = \"<C-w>\"\nkeys.mac = \"<D-w>\""]
+            => Order::Rejects("step 2: `keys` cannot come while composing (after the `preedit` of step 1)");
+        a_click_while_composing_is_rejected:
+            ["keys = \"i\"", "preedit = \"か\"", "click = \"status-bar.mode\""]
+            => Order::Rejects("step 3: `click` cannot come while composing (after the `preedit` of step 2)");
+        keys_after_changing_the_preedit_are_rejected:
+            ["preedit = \"か\"", "preedit = \"かん\"", "keys = \"<Esc>\""]
+            => Order::Rejects("step 3: `keys` cannot come while composing (after the `preedit` of step 1)");
+        keys_after_watching_while_composing_are_rejected:
+            ["preedit = \"か\"", "shot = \"composing\"", "wait = 100", "keys = \"y\""]
+            => Order::Rejects("step 4: `keys` cannot come while composing (after the `preedit` of step 1)");
+        keys_after_a_commit_pass: ["preedit = \"か\"", "commit = \"火\"", "keys = \"<CR>\""]
+            => Order::Passes;
+        keys_after_cancelling_pass: ["preedit = \"か\"", "preedit = \"\"", "keys = \"<Esc>\""]
+            => Order::Passes;
+        a_click_after_a_commit_passes:
+            ["preedit = \"か\"", "commit = \"火\"", "click = \"status-bar.mode\""]
+            => Order::Passes;
+        keys_before_composing_pass: ["keys = \"i\"", "preedit = \"か\"", "commit = \"火\""]
+            => Order::Passes;
+        watching_while_composing_passes: [
+            "preedit = \"か\"",
+            "shot = \"composing\"",
+            "log = \"input.\"",
+            "no_log = \"find_bar.replaced_one\"",
+            "wait_log = \"input.\"",
+            "wait = 100",
+            "commit = \"火\"",
+        ] => Order::Passes;
+        a_scene_may_end_while_composing: ["keys = \"i\"", "preedit = \"か\"", "shot = \"composing\""]
+            => Order::Passes;
+        an_empty_preedit_without_composing_ends_nothing:
+            ["preedit = \"\"", "keys = \"i\"", "preedit = \"か\"", "commit = \"火\"", "keys = \"<Esc>\""]
+            => Order::Passes;
     }
 
     /// 入れる文字は利用者の文字なので、`Debug` には長さだけを出す
