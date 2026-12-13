@@ -115,13 +115,13 @@ pub fn detect(path: &Path, text: &str) -> Language {
 /// パスだけから言語を決め、機微でない言語になれば、解いたパスの表の解いたパスでも当てる（[`detect`] と同じ
 /// 当て方）。中身を読んでいないときに呼ぶ: 保存するとき（機微なファイルを指すリンクへ保存したタブも機微にし、
 /// 書く前にログを切り替える）と、セッションから戻したタブ・定義を読み直したタブの引き直し
-pub fn detect_path_resolving(path: &Path) -> Language {
-    detect_path_resolving_in(&current(), path)
+pub fn detect_path_with_real_path(path: &Path) -> Language {
+    detect_path_with_real_path_in(&current(), path)
 }
 
-/// [`detect_path_resolving`] と同じ当て方で、渡された言語の一覧から決める（定義を読み直して、新しい一覧で
+/// [`detect_path_with_real_path`] と同じ当て方で、渡された言語の一覧から決める（定義を読み直して、新しい一覧で
 /// まだ画面を作っていないタブを引き直すとき。名前の引き直しと機微の判定が、同じ一覧を見る）
-pub fn detect_path_resolving_in(languages: &Languages, path: &Path) -> Language {
+pub fn detect_path_with_real_path_in(languages: &Languages, path: &Path) -> Language {
     with_real_path(languages, path, Languages::detect_path)
 }
 
@@ -190,7 +190,7 @@ mod tests {
     }
 
     /// リンクのフォルダの下の、まだ無いファイル（`~/link/new.dat`）も、表に覚えた本当の置き場で機微な定義に当てる
-    /// （[`detect`] = 開く・読み直す、[`detect_path_resolving`] = 保存する・タブを引き直す。どちらも同じ当て方）。
+    /// （[`detect`] = 開く・読み直す、[`detect_path_with_real_path`] = 保存する・タブを引き直す。どちらも同じ当て方）。
     /// 定義のフォルダの名前は、ほかのテストに当たらないもの
     #[test]
     fn a_missing_file_under_a_linked_folder_detects_the_sensitive_language() {
@@ -206,7 +206,7 @@ mod tests {
             Some(std::path::PathBuf::from("/w/zzlangvault/new.dat")),
         );
         assert_eq!(detect(missing, "").name(), "Sample Vault");
-        assert_eq!(detect_path_resolving(missing).name(), "Sample Vault");
+        assert_eq!(detect_path_with_real_path(missing).name(), "Sample Vault");
         assert!(!detect_path(missing).is_sensitive());
     }
 

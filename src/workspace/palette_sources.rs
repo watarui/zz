@@ -41,10 +41,10 @@ const DIRECTORY_LIMIT: usize = 2000;
 /// 定義に当たるファイル（パスか、ディスクから読んだ先頭・保存しておいた本文の 1 行目で当たるもの）は、中身を出さない
 /// （素の本文には、伏せる項目の値も出る）。
 ///
-/// プレビューを出すのは選んだ 1 件だけなので、ここはシンボリックリンクを解いて当てる
-/// （[`crate::languages::detect_path_resolving`]。リンクの先だけが機微な定義に当たるファイルの中身を出さない。
-/// 解くのは機微な定義があって字面で当たらないときだけなので、問うのは 1 回）。候補の一覧そのものは字面だけで
-/// 当てる（打つたびに何十件も引くので解かない）
+/// プレビューを出すのは選んだ 1 件だけなので、ここは解いたパスの表の解いたパス（リンクの先）でも当てる
+/// （[`crate::languages::detect_path_with_real_path`]。リンクの先だけが機微な定義に当たるファイルの中身を出さない。
+/// 表を引くのは機微な定義があって字面で当たらないときだけで、ファイルシステムには触らない）。候補の一覧そのものは
+/// 字面だけで当てる（打つたびに何十件も引くので表も引かない）
 struct FilePreviews {
     host: Arc<dyn Host>,
     tabs: HashMap<TabId, TabText>,
@@ -55,7 +55,7 @@ impl PreviewSource for FilePreviews {
         if candidate
             .path
             .as_deref()
-            .is_some_and(|path| crate::languages::detect_path_resolving(path).is_sensitive())
+            .is_some_and(|path| crate::languages::detect_path_with_real_path(path).is_sensitive())
         {
             return Previewed::Now(None);
         }

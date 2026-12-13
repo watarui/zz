@@ -328,7 +328,7 @@ impl Deferred {
 /// [`zz_core::syntax::Language::overridden_by_sensitive`]）。
 ///
 /// 当て方は開くときと同じで、解いたパスの表の解いたパス（リンクの先）でも当てる
-/// （[`crate::languages::detect_path_resolving_in`]。前のセッションのあとで足した定義に、リンクの先だけが当たることが
+/// （[`crate::languages::detect_path_with_real_path_in`]。前のセッションのあとで足した定義に、リンクの先だけが当たることが
 /// あるため）。ファイルシステムには触らない。まだ解いていないパスは字面だけで当て、解いたら当て直す
 /// （`Workspace::resolve_for_sensitive`）。当てるのは `languages` の定義
 fn prefer_sensitive(session_tab: &mut SessionTab, languages: &Languages) {
@@ -336,7 +336,7 @@ fn prefer_sensitive(session_tab: &mut SessionTab, languages: &Languages) {
     let Some(path) = snapshot.location.path() else {
         return;
     };
-    let detected = crate::languages::detect_path_resolving_in(languages, path);
+    let detected = crate::languages::detect_path_with_real_path_in(languages, path);
     if let Some(language) = snapshot.language.overridden_by_sensitive(&detected) {
         snapshot.language = language;
     }

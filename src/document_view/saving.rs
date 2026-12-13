@@ -617,7 +617,7 @@ impl DocumentView {
             return;
         };
         log::debug!("file.write_settled_on_quit");
-        let detected = crate::languages::detect_path_resolving(&writing.path);
+        let detected = crate::languages::detect_path_with_real_path(&writing.path);
         let _ = self.document.handle(
             DocumentEvent::Saved {
                 path: writing.path.into(),
@@ -693,7 +693,7 @@ impl DocumentView {
                 )));
                 // 次の保存は、いま書いたものと比べる（印は書いたあとに裏で取った）。言語は保存先のパスで決め直す
                 // （書く仕事が、書いた先のパスを解いて表に覚えた。機微なファイルを指すリンクへ保存したタブも機微にする）
-                let detected = crate::languages::detect_path_resolving(&writing.path);
+                let detected = crate::languages::detect_path_with_real_path(&writing.path);
                 self.send_document(
                     DocumentEvent::Saved {
                         path: writing.path.into(),
@@ -843,7 +843,7 @@ impl DocumentView {
                     Some(Ok(_)) => {
                         // 機微な定義に当たる名前へ書いたなら、知らせの全文をログに出さない（書く仕事が、書いた先の
                         // パスを解いて表に覚えた。タブが機微かは、あとの見直しが正しい値に戻す）
-                        if crate::languages::detect_path_resolving(&path).is_sensitive() {
+                        if crate::languages::detect_path_with_real_path(&path).is_sensitive() {
                             crate::logger::set_sensitive_open(true);
                         }
                         log::debug!("file.copy_written bytes={written_bytes}");

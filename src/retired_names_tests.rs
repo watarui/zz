@@ -289,6 +289,8 @@ const RETIRED: &[(&str, &str)] = &[
     ("Platform", "Primary"),
     ("Prompt", "CommandLineKind"),
     ("Title", "TabName"),
+    // パスだけから言語を決めるときに、解いたパスの表も引く（もとは画面のスレッドでシンボリックリンクを解いていた）
+    ("detect_path_resolving", "detect_path_with_real_path"),
 ];
 
 /// やめた名前を、上流の crate の名前として名指ししてよいファイル（根からのパス）と、その名前
