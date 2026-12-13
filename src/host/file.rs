@@ -38,6 +38,36 @@ impl std::fmt::Display for LoadError {
     }
 }
 
+/// 調べた結果（[`probe`]）: パスにあるものの種類と、解いたパス
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Probed {
+    pub kind: PathKind,
+    /// 同じファイルかを比べるための名前（[`canonical`]）。解けなければ `None`
+    pub resolved: Option<PathBuf>,
+}
+
+/// パスにあるものの種類（シンボリックリンクはたどる）
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "調べる仕事を画面の入口から頼むまで、製品のコードからは使わない（一時的）"
+    )
+)]
+pub enum PathKind {
+    /// 何もない（切れたシンボリックリンクも）
+    Missing,
+    Folder,
+    /// フォルダでないもの（ふつうのファイルのほか、名前付きパイプなども）と、そのディスクの印とアクセス権
+    File {
+        stamp: Option<DiskStamp>,
+        mode: FileMode,
+    },
+    /// 調べられない（アクセス権がないなど）
+    Unknown(std::io::ErrorKind),
+}
+
 /// 保存できなかった理由
 #[derive(Debug)]
 pub enum SaveError {
@@ -151,6 +181,31 @@ pub fn list_files(dir: &Path, limit: usize) -> Vec<PathBuf> {
         .map(|entry| entry.path())
         .take(limit)
         .collect()
+}
+
+/// パスにあるものを調べ、ついでに解いたパスを取る
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "調べる仕事を画面の入口から頼むまで、製品のコードからは使わない（一時的）"
+    )
+)]
+pub fn probe(path: &Path) -> Probed {
+    use std::os::unix::fs::PermissionsExt as _;
+    let kind = match std::fs::metadata(path) {
+        Ok(metadata) if metadata.is_dir() => PathKind::Folder,
+        Ok(metadata) => PathKind::File {
+            stamp: stamp_of(&metadata),
+            mode: FileMode::from_bits(metadata.permissions().mode()),
+        },
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => PathKind::Missing,
+        Err(error) => PathKind::Unknown(error.kind()),
+    };
+    Probed {
+        kind,
+        resolved: canonical(path),
+    }
 }
 
 /// フォルダがあるか

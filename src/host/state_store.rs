@@ -38,13 +38,22 @@ pub fn load() -> StateFile {
 ///
 /// 状態フォルダが決まらない（HOME がない）・フォルダを作れない・書けない。返すのは知らせる文
 pub fn save(state: &StateFile) -> Result<(), Message> {
-    let path =
-        path().ok_or_else(|| Message::new("Cannot locate the state file (HOME is not set)"))?;
-    save_at(&path, state).map_err(|error| message!("Cannot write {}: {}", path.display(), error))
+    save_to(path().as_deref(), state)
 }
 
-/// 状態フォルダの状態ファイル
-fn path() -> Option<PathBuf> {
+/// 状態ファイル `path`（決まらなければ `None`）に書く（[`save`]）。
+///
+/// # Errors
+///
+/// [`save`] と同じ
+pub fn save_to(path: Option<&Path>, state: &StateFile) -> Result<(), Message> {
+    let path =
+        path.ok_or_else(|| Message::new("Cannot locate the state file (HOME is not set)"))?;
+    save_at(path, state).map_err(|error| message!("Cannot write {}: {}", path.display(), error))
+}
+
+/// 状態フォルダの状態ファイル（HOME がなければ `None`）
+pub fn path() -> Option<PathBuf> {
     crate::paths::state_dir().map(|dir| dir.join(FILE_NAME))
 }
 

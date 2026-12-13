@@ -38,10 +38,19 @@ use zz_core::i18n::Message;
 
 use crate::external_command::CommandFailure;
 use file::TemporaryFolders;
+use io_worker::{IoWorker, Places, answer_of, merged_answer_of};
 use usage_store::UsageStore;
 
 mod config_file;
 mod file;
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "画面の入口を I/O ワーカーに移すまで、製品のコードからは使わない（一時的）"
+    )
+)]
+mod io_worker;
 mod recent_store;
 mod recording_store;
 mod session;
@@ -50,7 +59,10 @@ mod usage_store;
 mod zz_command;
 
 pub use config_file::{Loaded, UnusableReason, log_loaded};
-pub use file::{LoadError, SaveError};
+#[cfg(test)]
+pub use file::PathKind;
+pub use file::{LoadError, Probed, SaveError};
+pub use io_worker::{Answer, FileJob, FileRead, ReadAs};
 pub use recording_store::{BodyFile, RecordingFiles, folder_name};
 pub use session::{Session, SessionTab, SessionText, TextFile, TextProblem, TextVersion};
 #[cfg(test)]
@@ -58,6 +70,13 @@ pub use session::{TextRef, kept_text_path};
 pub use zz_command::{Installed, NotInstalled};
 
 /// 画面が外界に頼むこと。裏のスレッド（セッションの書き出し）からも呼ぶので `Send + Sync`
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "I/O ワーカーの入口（submit と型の付いた入口）は、画面の入口を移すまで使わない（一時的）"
+    )
+)]
 pub trait Host: Send + Sync {
     /// ファイルを読み、文字コード・改行コードを判別する。返すパスは絶対パス
     fn load_file(&self, path: &Path) -> Result<(PathBuf, DecodedFile), LoadError>;
@@ -130,6 +149,92 @@ pub trait Host: Send + Sync {
     /// まで画面のスレッドで待つ（終了するとき・ウインドウを閉じるとき。閉じるウインドウの保存だけを渡す）。返すのは、
     /// 待ち終えても書き終えていない保存（応答しないディスク）
     fn wait_for_writes(&self, writes: &[WriteOutcome], limit: Duration) -> Vec<WriteOutcome>;
+
+    /// ファイルとデータフォルダの仕事を I/O ワーカーに渡して、すぐ戻る。結果は仕事の返し先に届く。画面のコードは、
+    /// 下の型の付いた入口（既定の実装）を使う
+    fn submit(&self, job: FileJob);
+
+    /// 読む前のディスクの印を取ってから、ファイルを読む（I/O ワーカーで）
+    fn read_file(&self, path: &Path, how: ReadAs) -> HostFuture<FileRead> {
+        let (reply, answer) = smol::channel::bounded(1);
+        self.submit(FileJob::Read {
+            path: path.to_path_buf(),
+            how,
+            reply,
+        });
+        answer_of(answer)
+    }
+
+    /// 利用者のファイルに保存し、結果を `outcome` に置く（I/O ワーカーで。書き方と `outcome` の扱いは
+    /// [`Self::save_file_in_background`] と同じ）。返す Future は、置いたあとに終わる
+    fn save_file(
+        &self,
+        path: &Path,
+        bytes: Arc<[u8]>,
+        logged_name: String,
+        outcome: WriteOutcome,
+    ) -> HostFuture<()> {
+        let (reply, answer) = smol::channel::bounded(1);
+        self.submit(FileJob::Save {
+            path: path.to_path_buf(),
+            bytes,
+            logged_name,
+            outcome,
+            reply,
+        });
+        answer_of(answer)
+    }
+
+    /// パスにあるものを調べ、解いたパスも取る（I/O ワーカーで）
+    fn probe(&self, path: &Path) -> HostFuture<Probed> {
+        let (reply, answer) = smol::channel::bounded(1);
+        self.submit(FileJob::Probe {
+            path: path.to_path_buf(),
+            reply,
+        });
+        answer_of(answer)
+    }
+
+    /// ディスクの印を取る（I/O ワーカーで。確かめるだけの仕事なので、同じパスの印をまだ取っている途中なら足さず、
+    /// [`Answer::Merged`] を返す）
+    fn check_stamp(&self, path: &Path) -> HostFuture<Answer<Option<DiskStamp>>> {
+        let (reply, answer) = smol::channel::bounded(1);
+        self.submit(FileJob::Stamp {
+            path: path.to_path_buf(),
+            reply,
+        });
+        merged_answer_of(answer)
+    }
+
+    /// ファイルの先頭を `limit` バイトまで読む（I/O ワーカーで）。読めなければ `None`
+    fn read_file_head(&self, path: &Path, limit: u64) -> HostFuture<Option<Vec<u8>>> {
+        let (reply, answer) = smol::channel::bounded(1);
+        self.submit(FileJob::ReadHead {
+            path: path.to_path_buf(),
+            limit,
+            reply,
+        });
+        answer_of(answer)
+    }
+
+    /// フォルダの中のファイルを `limit` 個まで並べる（I/O ワーカーで）。読めなければ空
+    fn list_folder(&self, dir: &Path, limit: usize) -> HostFuture<Vec<PathBuf>> {
+        let (reply, answer) = smol::channel::bounded(1);
+        self.submit(FileJob::List {
+            dir: dir.to_path_buf(),
+            limit,
+            reply,
+        });
+        answer_of(answer)
+    }
+
+    /// 状態ファイルを書く（I/O ワーカーで）。まだ書き始めていない前の頼みがあれば、その中身をこれに替え、前の頼みには
+    /// [`Answer::Merged`] を返す
+    fn write_state(&self, state: StateFile) -> HostFuture<Answer<Result<(), Message>>> {
+        let (reply, answer) = smol::channel::bounded(1);
+        self.submit(FileJob::SaveState { state, reply });
+        merged_answer_of(answer)
+    }
 
     /// 前の起動が残した保存の一時ファイル `paths`（セッションの `save_temporaries`）を、裏のスレッドで消す。消すのは、
     /// 名前が保存の一時ファイルの形で、ふつうのファイルのものだけ。返すのは、消せずに残ったもの（次の起動でもう 1 度
@@ -449,15 +554,26 @@ pub struct Disk {
     usage: UsageStore,
     /// 一時フォルダ（直下のファイルはその場で書く）。初めて保存するときに、裏のスレッドで 1 度だけ調べる
     temporary_folders: Arc<OnceLock<TemporaryFolders>>,
+    /// ファイルとデータフォルダの仕事を実行する I/O ワーカー
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "画面の入口を I/O ワーカーに移すまで、製品のコードからは使わない（一時的）"
+        )
+    )]
+    worker: IoWorker,
 }
 
 impl Disk {
     /// 作るときに、外部コマンドに渡す `PATH` を要るなら裏で取りに行く（画面を出すのを待たせない）
     pub fn new() -> Self {
+        let temporary_folders = Arc::default();
         Self {
             child_env: crate::login_path::ChildEnv::detect(),
             usage: UsageStore::default(),
-            temporary_folders: Arc::default(),
+            worker: IoWorker::new(Places::of_environment(), Arc::clone(&temporary_folders)),
+            temporary_folders,
         }
     }
 
@@ -548,6 +664,10 @@ impl Host for Disk {
 
     fn wait_for_writes(&self, writes: &[WriteOutcome], limit: Duration) -> Vec<WriteOutcome> {
         wait_for(writes, limit)
+    }
+
+    fn submit(&self, job: FileJob) {
+        self.worker.submit(job);
     }
 
     fn remove_save_temporaries(&self, paths: Vec<PathBuf>) -> HostFuture<Vec<PathBuf>> {
@@ -770,6 +890,7 @@ mod tests {
             child_env: crate::login_path::ChildEnv::default(),
             usage: super::usage_store::UsageStore::default(),
             temporary_folders: std::sync::Arc::default(),
+            worker: super::IoWorker::new(super::Places::default(), std::sync::Arc::default()),
         };
         cx.update(|cx| {
             cx.set_app_identity("zz", "zz");

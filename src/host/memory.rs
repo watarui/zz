@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -20,10 +20,11 @@ use zz_core::encoding::{DecodedFile, FileMode, TextEncoding};
 use zz_core::git::GitInfo;
 use zz_core::i18n::Message;
 
+use super::io_worker::{self, FileJob, FileRead, JobKind, LaneKey, Places, ReadAs};
 use super::{BackgroundRead, Host, HostFuture, Reveal, WriteOutcome, WriteResult};
 use crate::external_command::CommandFailure;
 use crate::host::config_file::Loaded;
-use crate::host::file::{LoadError, SaveError};
+use crate::host::file::{LoadError, PathKind, Probed, SaveError};
 use crate::host::recording_store::RecordingFiles;
 use crate::host::session::{Ledger, Session, TextFile, TextProblem, TextRef};
 use crate::host::zz_command::{Installed, NotInstalled};
@@ -141,6 +142,9 @@ pub struct MemoryHost {
     /// 裏で読むもの（ディスクの印・読み直し）を待たせているなら、渡すのを待っている結果（頼まれた順。
     /// [`MemoryHost::hold_background`]）。`None` ならすぐ渡す
     held: Mutex<Option<Vec<Delivery>>>,
+    /// 止めているレーン（鍵 → 預かっている仕事。頼まれた順。[`MemoryHost::hold_lane`]）。ないレーンの仕事は、
+    /// 頼まれたときに実行する
+    held_lanes: Mutex<HashMap<LaneKey, VecDeque<FileJob>>>,
     /// git の情報（開いたパスごと）。置いていないファイルはリポジトリの外
     git_status: Mutex<HashMap<PathBuf, GitInfo>>,
     /// git の情報を待たせているなら、渡すのを待っている結果（頼まれた順。[`MemoryHost::hold_git_status`]）。
@@ -222,6 +226,16 @@ pub struct SavedRecording {
 
 /// テストの環境で入力の記録を置くフォルダ
 pub const RECORDINGS_DIR: &str = "/data/recordings";
+
+/// テストの環境の状態ファイル（状態ファイルを書く仕事のレーン）
+pub const STATE_FILE: &str = "/state/state.toml";
+
+/// テストの環境のデータフォルダと設定フォルダのファイルの場所
+fn places() -> Places {
+    Places {
+        state_file: Some(PathBuf::from(STATE_FILE)),
+    }
+}
 
 /// テストの環境の今日（時計を読まない。使用回数の数え始めた日になる）
 pub const USAGE_TODAY: &str = "2026-12-10";
@@ -717,6 +731,112 @@ impl MemoryHost {
         last.map(|deliver| deliver()).is_some()
     }
 
+    /// レーン `path` の仕事（[`Host::submit`]）を、実行せずに預かる（応答しないディスクの代わり。ほかのレーンの仕事は
+    /// 頼まれたときに実行する）
+    pub fn hold_lane(&self, path: &str) {
+        lock(&self.held_lanes)
+            .entry(LaneKey::of(Path::new(path)))
+            .or_default();
+    }
+
+    /// 止めているレーン `path` の先頭の仕事を 1 つ実行して、結果を返す（レーンは止めたまま）。待つ側がいなくなった
+    /// 読む・調べる仕事は、実行せずに捨てて次へ進む。実行したか
+    pub fn release_next(&self, path: &str) -> bool {
+        let key = LaneKey::of(Path::new(path));
+        loop {
+            let job = lock(&self.held_lanes)
+                .get_mut(&key)
+                .and_then(VecDeque::pop_front);
+            let Some(job) = job else {
+                return false;
+            };
+            if !job.abandoned() {
+                self.run_job(job);
+                return true;
+            }
+        }
+    }
+
+    /// レーン `path` を離す: 預かっていた仕事を、頼まれた順に全部実行して結果を返す（待つ側がいなくなった読む・
+    /// 調べる仕事は捨てる）。そのあとの仕事は、頼まれたときに実行する。実行した数を返す
+    pub fn release_lane(&self, path: &str) -> usize {
+        let queue = lock(&self.held_lanes)
+            .remove(&LaneKey::of(Path::new(path)))
+            .unwrap_or_default();
+        let mut ran = 0;
+        for job in queue {
+            if !job.abandoned() {
+                self.run_job(job);
+                ran += 1;
+            }
+        }
+        ran
+    }
+
+    /// 止めているレーン `path` に預かっている仕事の種類（頼まれた順）
+    pub fn queued(&self, path: &str) -> Vec<JobKind> {
+        lock(&self.held_lanes)
+            .get(&LaneKey::of(Path::new(path)))
+            .map_or_else(Vec::new, |queue| queue.iter().map(FileJob::kind).collect())
+    }
+
+    /// 仕事を 1 つ記憶の上で実行して、結果を返す（このスレッドで。待つ側がもういなければ、結果は捨てる）
+    fn run_job(&self, job: FileJob) {
+        match job {
+            FileJob::Read { path, how, reply } => {
+                let stamp = self.disk_stamp(&path);
+                let file = match how {
+                    ReadAs::Detect => self.load_file(&path).map(|(_, document)| document),
+                    ReadAs::Exactly(encoding) => self.load_file_as(&path, encoding),
+                    ReadAs::Like(encoding) => self.load_file_like(&path, encoding),
+                };
+                let _ = reply.try_send(FileRead { stamp, file });
+            }
+            FileJob::Save {
+                path,
+                bytes,
+                logged_name,
+                outcome,
+                reply,
+            } => {
+                let start = self.start(&path, &outcome);
+                outcome.put(self.finish(&path, &bytes, &logged_name, &start, &outcome));
+                let _ = reply.try_send(());
+            }
+            FileJob::Probe { path, reply } => {
+                let _ = reply.try_send(self.probe_now(&path));
+            }
+            FileJob::Stamp { path, reply } => {
+                let _ = reply.try_send(self.disk_stamp(&path));
+            }
+            FileJob::ReadHead { path, limit, reply } => {
+                let _ = reply.try_send(self.read_head(&path, limit));
+            }
+            FileJob::List { dir, limit, reply } => {
+                let _ = reply.try_send(self.list_files(&dir, limit));
+            }
+            FileJob::SaveState { state, reply } => {
+                let _ = reply.try_send(self.save_state(&state));
+            }
+        }
+    }
+
+    /// パスにあるものを調べる（置いたファイルはファイル、置いたファイルのあるフォルダはフォルダ）
+    fn probe_now(&self, path: &Path) -> Probed {
+        let kind = if self.exists(path).is_ok() {
+            PathKind::File {
+                stamp: self.disk_stamp(path),
+                mode: self.file_mode(path).unwrap_or(FileMode::from_bits(0o644)),
+            }
+        } else if self.is_dir(path) {
+            PathKind::Folder
+        } else {
+            PathKind::Missing
+        };
+        let resolved = (kind != PathKind::Missing).then(|| self.resolve(path));
+        Probed { kind, resolved }
+    }
+
     /// git の情報を、[`Self::release_git_status`] まで渡さずに待たせる（git の状態が届く前の編集を確かめる）。
     /// 渡す値は頼まれたときのもの
     pub fn hold_git_status(&self) {
@@ -1190,6 +1310,19 @@ impl Host for MemoryHost {
             .collect()
     }
 
+    /// 止めているレーン（[`MemoryHost::hold_lane`]）の仕事は預かり、ほかは頼まれたときにこのスレッドで実行する
+    fn submit(&self, job: FileJob) {
+        let key = job.lane(&places());
+        {
+            let mut held = lock(&self.held_lanes);
+            if let Some(queue) = key.and_then(|key| held.get_mut(&key)) {
+                io_worker::enqueue(queue, None, job);
+                return;
+            }
+        }
+        self.run_job(job);
+    }
+
     fn remove_save_temporaries(&self, paths: Vec<PathBuf>) -> HostFuture<Vec<PathBuf>> {
         lock(&self.temporary_removals).push(paths.clone());
         let unremovable = lock(&self.unremovable);
@@ -1526,3 +1659,6 @@ impl Host for MemoryHost {
         Box::pin(std::future::ready(result))
     }
 }
+
+#[cfg(test)]
+mod lane_tests;
