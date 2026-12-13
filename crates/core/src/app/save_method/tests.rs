@@ -7,6 +7,7 @@ const PLAIN: FileKind = FileKind::Regular {
     links: 1,
     mode: 0o100_644,
     flags: 0,
+    write: WriteAccess::Allowed,
 };
 
 fn facts(file: FileKind) -> FileFacts {
@@ -24,7 +25,12 @@ fn in_temporary_top(file: FileKind) -> FileFacts {
 }
 
 fn regular(links: u64, mode: u32, flags: u32) -> FileKind {
-    FileKind::Regular { links, mode, flags }
+    FileKind::Regular {
+        links,
+        mode,
+        flags,
+        write: WriteAccess::Allowed,
+    }
 }
 
 // どちらで書くか（条件ごとに 1 つ）
@@ -127,6 +133,86 @@ fn the_first_matching_condition_decides() {
         choose(&in_temporary_top(regular(1, 0o100_644, 0x2))),
         SaveMethod::InPlace(InPlaceReason::FileFlags)
     );
+}
+
+/// 書けないファイル（`r--r--r--` など）はその場で書く（名前を替えると書けてしまう。その場で書いて、今と同じく止める）
+#[test]
+fn a_file_that_cannot_be_written_is_written_in_place() {
+    let read_only = FileKind::Regular {
+        links: 1,
+        mode: 0o100_444,
+        flags: 0,
+        write: WriteAccess::Denied,
+    };
+    assert_eq!(
+        choose(&facts(read_only)),
+        SaveMethod::InPlace(InPlaceReason::NotWritable)
+    );
+}
+
+/// 書けないのは、ほかの条件より先に見る（どのわけでも、その場で書いたときのエラーで止まる）
+#[test]
+fn a_file_that_cannot_be_written_is_reported_before_other_conditions() {
+    let read_only = FileKind::Regular {
+        links: 2,
+        mode: 0o104_444,
+        flags: 0x2,
+        write: WriteAccess::Denied,
+    };
+    assert_eq!(
+        choose(&in_temporary_top(read_only)),
+        SaveMethod::InPlace(InPlaceReason::NotWritable)
+    );
+}
+
+/// 書く先を調べられなければ、その場で書く（今と同じ動き。失敗にしない）
+#[test]
+fn a_file_that_cannot_be_inspected_is_written_in_place() {
+    assert_eq!(
+        choose(&facts(FileKind::NotInspected)),
+        SaveMethod::InPlace(InPlaceReason::NotInspected)
+    );
+}
+
+/// 調べられないのは、一時フォルダの直下かより先に見る（フォルダを比べるには、ファイルを調べる必要がある）
+#[test]
+fn a_file_that_cannot_be_inspected_right_under_a_temporary_folder_is_written_in_place() {
+    assert_eq!(
+        choose(&in_temporary_top(FileKind::NotInspected)),
+        SaveMethod::InPlace(InPlaceReason::NotInspected)
+    );
+}
+
+/// その場で書くわけのログの名前は、どれも違い、小文字と `_` だけ
+#[test]
+fn in_place_reasons_have_distinct_log_names() {
+    let reasons = [
+        InPlaceReason::NotInspected,
+        InPlaceReason::DanglingLink,
+        InPlaceReason::NotWritable,
+        InPlaceReason::NotRegular,
+        InPlaceReason::HardLinks,
+        InPlaceReason::SpecialBits,
+        InPlaceReason::FileFlags,
+        InPlaceReason::TemporaryFolder,
+        InPlaceReason::TemporaryNotCreated,
+        InPlaceReason::OwnerNotKept,
+        InPlaceReason::PermissionsNotKept,
+        InPlaceReason::AttributesNotKept,
+        InPlaceReason::RenameFailed,
+    ];
+    let names: std::collections::BTreeSet<&str> =
+        reasons.iter().map(|reason| reason.name()).collect();
+    assert_eq!(names.len(), reasons.len());
+    for name in names {
+        assert!(
+            !name.is_empty()
+                && name
+                    .bytes()
+                    .all(|byte| byte.is_ascii_lowercase() || byte == b'_'),
+            "{name}"
+        );
+    }
 }
 
 // 一時ファイルに持ち主とアクセス権が当たったか

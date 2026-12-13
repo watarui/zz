@@ -14,7 +14,7 @@ use std::future::Future;
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
-use std::sync::{Arc, Condvar, Mutex, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
 
 use gpui_kit::{App, ClipboardItem};
@@ -22,6 +22,7 @@ use zz_core::app::clipboard_expiry::ClipboardReach;
 use zz_core::app::document::DiskStamp;
 use zz_core::app::recent_commands::RecentCommands;
 use zz_core::app::recent_files::RecentFiles;
+use zz_core::app::save_method::WritePhase;
 use zz_core::app::state_file::StateFile;
 use zz_core::app::usage::{UsageDelta, UsageTotals};
 use zz_core::encoding::{DecodedFile, FileMode, TextEncoding};
@@ -29,7 +30,7 @@ use zz_core::git::GitInfo;
 
 use crate::config_file::Loaded;
 use crate::external_command::CommandFailure;
-use crate::file::{LoadError, SaveError};
+use crate::file::{LoadError, SaveError, TemporaryFolders};
 use crate::recording_store::RecordingFiles;
 use crate::session::{Session, TextFile, TextProblem};
 use crate::usage_store::UsageStore;
@@ -89,8 +90,9 @@ pub trait Host: Send + Sync {
     /// 決めるので、読むものごとの入口でなく 1 つの仕事として渡す
     fn read_in_background(&self, read: BackgroundRead) -> HostFuture<()>;
 
-    /// 文字コード・改行コードを変えたバイト列を裏のスレッドで保存し（シンボリックリンクはリンク先に書き、アクセス権は
-    /// 変えない）、書けたらディスクの印を取って、結果を `outcome` に置く（印が取れなければ `None`）。返す Future は、
+    /// 文字コード・改行コードを変えたバイト列を裏のスレッドで保存し（ふだんは一時ファイルに書いてから名前を替え、
+    /// 名前を替えると壊れるものがあればその場で書く。シンボリックリンクはリンク先を替え、持ち主とアクセス権は保つ）、
+    /// 書けたらディスクの印を取って、結果を `outcome` に置く（印が取れなければ `None`）。返す Future は、
     /// 置いたあとに終わる。書き終える前に終了しても、`outcome` を [`Self::wait_for_writes`] に渡して待て、待ったあとは
     /// `outcome` から待たずに取り出せる（`outcome` は頼んだ時から書いている途中）。`logged_name` は、書けたときの
     /// 保存したことのログに書く名前（伏せるかは、頼んだときに画面のスレッドで決める: [`crate::logger::file_value`]。
@@ -255,11 +257,14 @@ pub type WriteResult = Result<Option<DiskStamp>, SaveError>;
 #[derive(Debug, Clone, Default)]
 pub struct WriteOutcome(Arc<OutcomeSlot>);
 
-/// 置き場の中身と、書き終えたことを待っている側を起こす合図
+/// 置き場の中身と、書き終えたことを待っている側を起こす合図と、書いている状態
 #[derive(Debug, Default)]
 struct OutcomeSlot {
     state: Mutex<OutcomeState>,
     ended: Condvar,
+    /// 書いている状態（名前を替える保存か、その場で書く保存か）。裏のスレッドが移し、終了のときに画面のスレッドが
+    /// 手放す（[`crate::file::save`]）
+    phase: Mutex<WritePhase>,
 }
 
 /// 置き場の状態
@@ -325,6 +330,11 @@ impl WriteOutcome {
     fn lock(&self) -> std::sync::MutexGuard<'_, OutcomeState> {
         self.0.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
+
+    /// 書いている状態（裏のスレッドが [`crate::file::save`] で移す）
+    fn phase(&self) -> &Mutex<WritePhase> {
+        &self.0.phase
+    }
 }
 
 /// 書いている保存 `writes` が終わるのを `limit` まで待ち、書き終えていないものを返す（本物の環境の
@@ -368,6 +378,8 @@ pub struct Disk {
     child_env: crate::login_path::ChildEnv,
     /// 使用回数のファイル（書き戻すのを 1 つずつ通す）
     usage: UsageStore,
+    /// 一時フォルダ（直下のファイルはその場で書く）。初めて保存するときに、裏のスレッドで 1 度だけ調べる
+    temporary_folders: Arc<OnceLock<TemporaryFolders>>,
 }
 
 impl Disk {
@@ -376,6 +388,7 @@ impl Disk {
         Self {
             child_env: crate::login_path::ChildEnv::detect(),
             usage: UsageStore::default(),
+            temporary_folders: Arc::default(),
         }
     }
 }
@@ -439,10 +452,16 @@ impl Host for Disk {
         outcome: WriteOutcome,
     ) -> HostFuture<()> {
         let path = path.to_path_buf();
+        let folders = Arc::clone(&self.temporary_folders);
         Box::pin(smol::unblock(move || {
-            outcome.put(
-                crate::file::save(&path, &bytes, &logged_name).map(|()| crate::file::stamp(&path)),
-            );
+            let folders = folders.get_or_init(TemporaryFolders::of_environment);
+            outcome.put(crate::file::save(
+                &path,
+                &bytes,
+                &logged_name,
+                folders,
+                outcome.phase(),
+            ));
         }))
     }
 
@@ -683,6 +702,7 @@ mod tests {
         let disk = Disk {
             child_env: crate::login_path::ChildEnv::default(),
             usage: crate::usage_store::UsageStore::default(),
+            temporary_folders: std::sync::Arc::default(),
         };
         cx.update(|cx| {
             cx.set_app_identity("zz", "zz");

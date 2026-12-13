@@ -2338,6 +2338,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "その行の中にとどまる（行末の空白だけを消して `ab`）",
     ),
     ("Stop Recording", "記録を止める"),
+    ("Stopped when closing", "閉じるときに止めました"),
     (
         "Stops at the end of the line (Neovim goes on to the next line). Rarely relied on",
         "行末で止まる（Neovim は次の行へ進む）。めったに頼らない",

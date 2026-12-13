@@ -29,6 +29,9 @@ pub struct FileFacts {
 /// 書く先のファイルの種類（`lstat` と `stat` で調べたもの）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FileKind {
+    /// 調べられない（`lstat`・`stat`・`canonicalize` が「ない」のほかのわけで失敗した。親のフォルダを読めない・
+    /// 入出力のエラーなど）
+    NotInspected,
     /// ない（新しいファイル）
     Missing,
     /// 切れたシンボリックリンク（リンク先がない）
@@ -43,7 +46,17 @@ pub enum FileKind {
         mode: u32,
         /// macOS のファイルのフラグ（`st_flags`。Linux では 0）
         flags: u32,
+        /// 自分が書けるか（`access(W_OK)`）
+        write: WriteAccess,
     },
+}
+
+/// 元のファイルに、自分が書けるか（アクセス権・ACL・読み取り専用のファイルシステムで決まる）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WriteAccess {
+    Allowed,
+    /// 書けない（名前を替えれば書けてしまうので、その場で書いて、今と同じく書けずに止める）
+    Denied,
 }
 
 /// 書く先のファイルの親のフォルダ（リンクをたどった先の親）
@@ -67,8 +80,12 @@ pub enum SaveMethod {
 /// その場で書くわけ（名前を替える保存をやめた条件。条件ごとに 1 つ）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InPlaceReason {
+    /// 書く先を調べられない（今と同じく、その場で書く。調べられなくても書ける場合を、失敗にしない）
+    NotInspected,
     /// 切れたシンボリックリンク（今と同じく、リンク先にファイルを作る）
     DanglingLink,
+    /// 元のファイルに書けない（名前を替えれば、フォルダに書ければ書けてしまう。その場で書いて、今と同じく止める）
+    NotWritable,
     /// ふつうのファイルでない（名前を替えると、FIFO やデバイスがふつうのファイルに替わる）
     NotRegular,
     /// ハードリンクが 2 つ以上ある（名前を替えると、ほかのリンクが前の中身を指したまま残る）
@@ -91,6 +108,28 @@ pub enum InPlaceReason {
     RenameFailed,
 }
 
+impl InPlaceReason {
+    /// ログに書く名前（`file.saved … method=in_place reason=<名前>`）
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::NotInspected => "not_inspected",
+            Self::DanglingLink => "dangling_link",
+            Self::NotWritable => "not_writable",
+            Self::NotRegular => "not_regular",
+            Self::HardLinks => "hard_links",
+            Self::SpecialBits => "special_bits",
+            Self::FileFlags => "file_flags",
+            Self::TemporaryFolder => "temporary_folder",
+            Self::TemporaryNotCreated => "temporary_not_created",
+            Self::OwnerNotKept => "owner_not_kept",
+            Self::PermissionsNotKept => "permissions_not_kept",
+            Self::AttributesNotKept => "attributes_not_kept",
+            Self::RenameFailed => "rename_failed",
+        }
+    }
+}
+
 /// アクセス権のうち比べるビット（持ち主・グループ・ほかの人の読み書き実行）
 const PERMISSION_BITS: u32 = 0o777;
 
@@ -98,16 +137,26 @@ const PERMISSION_BITS: u32 = 0o777;
 const SPECIAL_BITS: u32 = 0o7000;
 
 /// 書く前に調べた結果から、書き方を決める。条件を順に調べ、最初に当たったもので決める（どれにも当たらなければ
-/// 名前を替える）。新しいファイルは、一時フォルダの直下でも名前を替える（開いたまま待つプログラムがない）
+/// 名前を替える）。新しいファイルは、一時フォルダの直下でも名前を替える（開いたまま待つプログラムがない）。
+/// 調べられない・元のファイルに書けないときは、その場で書く（今と同じ動き。書けないわけがあれば、その場で書いたときの
+/// エラーで知らせる）
 #[must_use]
 pub const fn choose(facts: &FileFacts) -> SaveMethod {
-    let (links, mode, flags) = match facts.file {
+    let (links, mode, flags, write) = match facts.file {
+        FileKind::NotInspected => return SaveMethod::InPlace(InPlaceReason::NotInspected),
         FileKind::Missing => return SaveMethod::Rename,
         FileKind::DanglingLink => return SaveMethod::InPlace(InPlaceReason::DanglingLink),
         FileKind::NotRegular => return SaveMethod::InPlace(InPlaceReason::NotRegular),
-        FileKind::Regular { links, mode, flags } => (links, mode, flags),
+        FileKind::Regular {
+            links,
+            mode,
+            flags,
+            write,
+        } => (links, mode, flags, write),
     };
-    if links > 1 {
+    if matches!(write, WriteAccess::Denied) {
+        SaveMethod::InPlace(InPlaceReason::NotWritable)
+    } else if links > 1 {
         SaveMethod::InPlace(InPlaceReason::HardLinks)
     } else if mode & SPECIAL_BITS != 0 {
         SaveMethod::InPlace(InPlaceReason::SpecialBits)

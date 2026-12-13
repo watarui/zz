@@ -1,4 +1,8 @@
-//! ファイルの読み書き（IO はこのファイルに集める）。
+//! ファイルの読み書き（IO はこのファイルと、利用者のファイルへの保存 [`save()`] に集める）。
+
+mod save;
+
+pub use save::{TemporaryFolders, save};
 
 use crate::i18n::{t, tf};
 use std::io::Write as _;
@@ -33,6 +37,8 @@ impl std::fmt::Display for LoadError {
 pub enum SaveError {
     Io(std::io::Error),
     Encode(EncodeError),
+    /// 終了のとき・ウインドウを閉じるときに、書き終える前に手放した（ファイルは前のまま）
+    Abandoned,
 }
 
 impl std::fmt::Display for SaveError {
@@ -48,6 +54,7 @@ impl std::fmt::Display for SaveError {
                 character,
                 encoding.display_name()
             )),
+            Self::Abandoned => f.write_str(t("Stopped when closing")),
         }
     }
 }
@@ -109,30 +116,17 @@ pub fn set_mode(path: &Path, mode: FileMode) -> std::io::Result<()> {
 /// ファイルのディスクの印（更新時刻と大きさと inode。シンボリックリンクならリンク先のもの）。
 /// ない・調べられない・更新時刻のないファイルシステムなら `None`（保存の前に確かめない）
 pub fn stamp(path: &Path) -> Option<DiskStamp> {
+    stamp_of(&std::fs::metadata(path).ok()?)
+}
+
+/// 調べた `metadata` のディスクの印（更新時刻のないファイルシステムなら `None`）
+fn stamp_of(metadata: &std::fs::Metadata) -> Option<DiskStamp> {
     use std::os::unix::fs::MetadataExt as _;
-    let metadata = std::fs::metadata(path).ok()?;
     Some(DiskStamp {
         modified: metadata.modified().ok()?,
         len: metadata.len(),
         inode: Some(metadata.ino()),
     })
-}
-
-/// 文字コード・改行コードを変えて保存する（UTF-8・LF ならテキストを写さずに書く）。
-/// 開いているファイルに書くので、シンボリックリンクはそのままでリンク先に書き、アクセス権も変わらない。
-///
-/// 保存したことのログは、書き終えて書けてから書く（裏のスレッドで書くので、書く前に書くと、書き終えていない保存を
-/// 保存したと読み違える）。名前は `logged_name`（伏せるかは、頼んだときに画面のスレッドで決めたもの。書き終えたときの
-/// ログの切り替えでは決めない）。書けなかったことも、ここでログに書く（書いている間にタブを閉じても残る。知らせは
-/// 呼び出し元）
-pub fn save(path: &Path, bytes: &[u8], logged_name: &str) -> Result<(), SaveError> {
-    let _span = crate::instrument::span("file.save");
-    if let Err(error) = std::fs::write(path, bytes) {
-        log::warn!("file.save_failed kind={:?}", error.kind());
-        return Err(SaveError::Io(error));
-    }
-    log::info!("file.saved name={logged_name} bytes={}", bytes.len());
-    Ok(())
 }
 
 /// 書き出しごとに違う一時ファイルの名前を作るための通し番号
@@ -173,43 +167,6 @@ pub fn write_replacing_with(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// 保存したことのログ（`file.saved`）は、書き終えて書けたときにだけ書く。書けなかった保存では書かない（裏の
-    /// スレッドで書くので、書く前に書くと、まだ書き終えていない保存を保存したと読み違える）
-    #[test]
-    fn the_saved_line_is_written_only_after_a_successful_write() {
-        let dir = temp_dir("saved-line");
-        let path = dir.join("a.txt");
-        let unwritable = dir.join("missing").join("b.txt");
-        let lines = crate::test_support::capture_log(|| {
-            assert!(save(&unwritable, b"x\n", "b.txt").is_err());
-            save(&path, b"abc\n", "a.txt").unwrap();
-        });
-        let saved: Vec<&str> = lines
-            .iter()
-            .map(|line| line.text.as_str())
-            .filter(|text| text.starts_with("file.saved"))
-            .collect();
-        assert_eq!(saved, ["file.saved name=a.txt bytes=4"]);
-        std::fs::remove_dir_all(dir).unwrap();
-    }
-
-    /// 書けなかった保存は、ここでログに書く（書いている間にタブを閉じても残る）。名前は書かない
-    #[test]
-    fn a_failed_write_is_logged_without_the_name() {
-        let dir = temp_dir("failed-line");
-        let unwritable = dir.join("missing").join("b.txt");
-        let lines = crate::test_support::capture_log(|| {
-            assert!(save(&unwritable, b"x\n", "b.txt").is_err());
-        });
-        let failed: Vec<&str> = lines
-            .iter()
-            .map(|line| line.text.as_str())
-            .filter(|text| text.starts_with("file.save_failed"))
-            .collect();
-        assert_eq!(failed, ["file.save_failed kind=NotFound"]);
-        std::fs::remove_dir_all(dir).unwrap();
-    }
 
     /// 2 つのスレッドが同じファイルへ書き出しを繰り返しても、どの書き出しも成功し、最後は片方の中身がそろって残る
     #[test]
@@ -297,26 +254,6 @@ mod tests {
         assert_eq!(mode(&path).unwrap(), FileMode::from_bits(0o600));
         set_mode(&path, FileMode::from_bits(0o755)).unwrap();
         assert_eq!(mode(&path).unwrap(), FileMode::from_bits(0o755));
-        std::fs::remove_dir_all(dir).unwrap();
-    }
-
-    #[test]
-    fn saving_symlink_writes_target_and_keeps_permissions() {
-        let dir = temp_dir("link");
-        let target = dir.join("target.txt");
-        let link = dir.join("link.txt");
-        std::fs::write(&target, "old\n").unwrap();
-        set_mode(&target, FileMode::from_bits(0o640)).unwrap();
-        std::os::unix::fs::symlink(&target, &link).unwrap();
-        save(&link, b"new\n", "link.txt").unwrap();
-        assert!(
-            std::fs::symlink_metadata(&link)
-                .unwrap()
-                .file_type()
-                .is_symlink()
-        );
-        assert_eq!(std::fs::read_to_string(&target).unwrap(), "new\n");
-        assert_eq!(mode(&target).unwrap(), FileMode::from_bits(0o640));
         std::fs::remove_dir_all(dir).unwrap();
     }
 
