@@ -373,7 +373,7 @@ pub enum DocumentEvent {
     /// 入れる（[`DocumentEffect::Populate`]）。`document` は読んだもので作った付帯情報（ファイルなら
     /// [`Document::from_file`]、戻したタブならセッションから戻したもの）、`text` は読んだ中身、`cursor` は入れたあとの
     /// カーソル（Shell が決めた `text` の中のバイトオフセット）。付帯情報は、読んだものから決まるものを `document` から、
-    /// 読み込み中に利用者が変えられるものを今のものから取る（[`Document::opened`]）。読み込み中のタブでなければ
+    /// 読み込み中に利用者が変えられるものを今のものから取る（`Document::opened`）。読み込み中のタブでなければ
     /// 何もしない
     Opened {
         document: Box<Document>,
