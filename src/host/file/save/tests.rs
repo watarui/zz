@@ -9,7 +9,9 @@ use zz_core::app::save_method::{self, WritePhase};
 
 use zz_core::app::document::{KnownDisk, NotWritten, WriteIf};
 
-use super::{SaveError, TemporaryFolders, remove_temporaries, save, save_if, save_with};
+use super::{
+    SaveError, TemporaryFolders, remove_temporary, save, save_if, save_with, tally_removals,
+};
 use crate::host::{NotSaved, ParentFolder, SaveHow};
 
 /// テストごとの空のフォルダ（落とすと中身ごと消す。書けないようにしたフォルダも、書けるように戻してから消す）
@@ -758,6 +760,16 @@ fn temporary_in(folder: &Folder, serial: u64) -> PathBuf {
         )
         .to_str()
         .unwrap(),
+    )
+}
+
+/// `paths` を 1 つずつ消して数える（起動のときに I/O ワーカーが 1 つずつ消し、画面のスレッドが数えるのと同じ）
+fn remove_temporaries(paths: &[PathBuf]) -> Vec<PathBuf> {
+    tally_removals(
+        paths
+            .iter()
+            .map(|path| (path.clone(), remove_temporary(path)))
+            .collect(),
     )
 }
 

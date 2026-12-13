@@ -8,7 +8,7 @@
 mod attributes;
 mod save;
 
-pub use save::{TemporaryFolders, remove_temporaries, save_if};
+pub use save::{Removal, TemporaryFolders, remove_temporary, save_if, tally_removals};
 
 use crate::i18n::{t, tf};
 use std::io::Write as _;

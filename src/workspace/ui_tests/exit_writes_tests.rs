@@ -31,7 +31,7 @@ use super::{
 };
 use crate::actions::{NewTab, Quit};
 use crate::host::memory::MemoryHost;
-use crate::host::{DataKind, Session};
+use crate::host::{DataKind, JobKind, Session};
 use crate::test_support::{capture_log, click, render};
 use crate::workspace::Workspace;
 use crate::workspace::close::EXIT_WAIT_LIMIT;
@@ -663,16 +663,42 @@ fn leftover_temporaries_are_removed_on_startup_and_only_the_kept_ones_stay(
     cx.run_until_parked();
     assert_eq!(
         host.temporary_removals(),
-        [vec![
+        [
             PathBuf::from("/w/.a.txt.zz-1-0.tmp"),
             PathBuf::from("/w/.b.txt.zz-1-0.tmp")
-        ]]
+        ]
     );
     assert_eq!(host.bytes("/w/.a.txt.zz-1-0.tmp"), None);
     assert_eq!(
         session_temporaries(&host),
         [PathBuf::from("/w/.b.txt.zz-1-0.tmp")]
     );
+}
+
+/// 一時ファイルは、それぞれのパスのレーンで消す: 応答しないフォルダの一時ファイルがあっても、ほかの一時ファイルは
+/// 消える。全部消し終えるまでは、セッションに読んだ一覧をそのまま残す
+#[gpui_kit::test]
+fn a_stuck_temporary_does_not_keep_the_others_from_being_removed(cx: &mut TestAppContext) {
+    let host = Arc::new(
+        MemoryHost::default()
+            .with_file("/w/.a.txt.zz-1-0.tmp", "half")
+            .with_file("/far/.b.txt.zz-1-0.tmp", "half"),
+    );
+    host.hold_lane("/far/.b.txt.zz-1-0.tmp");
+    let session = session_with_temporaries(&["/w/.a.txt.zz-1-0.tmp", "/far/.b.txt.zz-1-0.tmp"]);
+    let (_workspace, cx) = open_with(cx, &host, Some(session), with_vim());
+    cx.executor().advance_clock(AFTER_PERSIST);
+    cx.run_until_parked();
+    assert_eq!(host.bytes("/w/.a.txt.zz-1-0.tmp"), None);
+    assert_eq!(
+        host.queued("/far/.b.txt.zz-1-0.tmp"),
+        [JobKind::RemoveTemporary]
+    );
+    host.release_lane("/far/.b.txt.zz-1-0.tmp");
+    cx.executor().advance_clock(AFTER_PERSIST);
+    cx.run_until_parked();
+    assert_eq!(host.bytes("/far/.b.txt.zz-1-0.tmp"), None);
+    assert_eq!(session_temporaries(&host), Vec::<PathBuf>::new());
 }
 
 /// セッションを持たないウインドウ（ほかの zz がセッションを使っている）は、一時ファイルを消さない（持ち主の zz が
@@ -689,7 +715,7 @@ fn a_window_without_the_session_does_not_remove_temporaries(cx: &mut TestAppCont
         zz_core::cli::Launch::SessionHeld,
     );
     cx.run_until_parked();
-    assert_eq!(host.temporary_removals(), Vec::<Vec<PathBuf>>::new());
+    assert_eq!(host.temporary_removals(), Vec::<PathBuf>::new());
 }
 
 /// セッションに残す一時ファイルは、新しいほうから 100 個まで（消せないものが増え続けない）

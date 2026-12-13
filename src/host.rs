@@ -322,10 +322,30 @@ pub trait Host: Send + Sync {
         answer_of(answer)
     }
 
-    /// 前の起動が残した保存の一時ファイル `paths`（セッションの `save_temporaries`）を、裏のスレッドで消す。消すのは、
-    /// 名前が保存の一時ファイルの形で、ふつうのファイルのものだけ。返すのは、消せずに残ったもの（次の起動でもう 1 度
-    /// 消す。[`file::remove_temporaries`]）
-    fn remove_save_temporaries(&self, paths: Vec<PathBuf>) -> HostFuture<Vec<PathBuf>>;
+    /// 前の起動が残した保存の一時ファイル `paths`（セッションの `save_temporaries`）を、I/O ワーカーで 1 つずつ消す
+    /// （それぞれのパスのレーンで。応答しないフォルダの 1 つが、ほかを止めない）。消すのは、名前が保存の一時ファイルの
+    /// 形で、ふつうのファイルのものだけ。全部消し終えたら届き、消せずに残ったものを返す（次の起動でもう 1 度
+    /// 消す。[`file::remove_temporary`]・[`file::tally_removals`]）
+    fn remove_save_temporaries(&self, paths: Vec<PathBuf>) -> HostFuture<Vec<PathBuf>> {
+        let removals: Vec<_> = paths
+            .into_iter()
+            .map(|path| {
+                let (reply, answer) = smol::channel::bounded(1);
+                self.submit(FileJob::RemoveTemporary {
+                    path: path.clone(),
+                    reply,
+                });
+                (path, answer_of(answer))
+            })
+            .collect();
+        Box::pin(async move {
+            let mut removed = Vec::with_capacity(removals.len());
+            for (path, removal) in removals {
+                removed.push((path, removal.await));
+            }
+            file::tally_removals(removed)
+        })
+    }
 
     /// ファイルマネージャで見せる。`Reveal::Open` はフォルダを開き、`Reveal::Select` は親のフォルダで選ぶ
     fn reveal(&self, path: &Path, how: Reveal, cx: &App);
@@ -647,10 +667,6 @@ impl Host for Disk {
 
     fn submit(&self, job: FileJob) {
         self.worker.submit(job);
-    }
-
-    fn remove_save_temporaries(&self, paths: Vec<PathBuf>) -> HostFuture<Vec<PathBuf>> {
-        Box::pin(smol::unblock(move || file::remove_temporaries(&paths)))
     }
 
     fn reveal(&self, path: &Path, how: Reveal, cx: &App) {

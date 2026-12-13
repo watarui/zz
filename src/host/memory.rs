@@ -22,7 +22,7 @@ use super::{
     Host, HostFuture, NotSaved, ParentFolder, Reveal, SaveHow, WriteOutcome, WriteResult, Written,
 };
 use crate::external_command::CommandFailure;
-use crate::host::file::{LoadError, PathKind, Probed, SaveError};
+use crate::host::file::{LoadError, PathKind, Probed, Removal, SaveError};
 use crate::host::session::{Ledger, Session, SessionTextRead, TextFile, TextProblem};
 use crate::host::zz_command::{Installed, NotInstalled};
 
@@ -76,8 +76,8 @@ pub struct MemoryHost {
     save_methods: Mutex<Vec<SaveMethod>>,
     /// 保存の一時ファイルの名前に入れる通し番号
     temporary_serial: AtomicU64,
-    /// 消すよう頼まれた、前の起動が残した保存の一時ファイル（頼まれた順。1 回分が 1 つ）
-    temporary_removals: Mutex<Vec<Vec<PathBuf>>>,
+    /// 消すよう頼まれた、前の起動が残した保存の一時ファイル（消す仕事を実行した順）
+    temporary_removals: Mutex<Vec<PathBuf>>,
     /// 消せない保存の一時ファイル（頼まれたら、残ったものとして返す）
     unremovable: Mutex<HashSet<PathBuf>>,
     /// 読めないファイル（読むと失敗する。ディスクの印は取れる。たどったあとのパス）
@@ -426,14 +426,15 @@ impl MemoryHost {
         lock(&self.torn_writes).insert(resolved, kept);
     }
 
-    /// 消せない保存の一時ファイルにする（[`Host::remove_save_temporaries`] が残ったものとして返す）
+    /// 消せない保存の一時ファイルにする（消す仕事が消せなかったと返し、[`Host::remove_save_temporaries`] が残ったものと
+    /// して返す）
     pub fn with_unremovable(self, path: &str) -> Self {
         lock(&self.unremovable).insert(PathBuf::from(path));
         self
     }
 
-    /// 消すよう頼まれた、前の起動が残した保存の一時ファイル（頼まれた順。1 回分が 1 つ）
-    pub fn temporary_removals(&self) -> Vec<Vec<PathBuf>> {
+    /// 消すよう頼まれた、前の起動が残した保存の一時ファイル（消す仕事を実行した順）
+    pub fn temporary_removals(&self) -> Vec<PathBuf> {
         lock(&self.temporary_removals).clone()
     }
 
@@ -932,10 +933,27 @@ impl MemoryHost {
                 self.create_dir_now(&path);
                 let _ = reply.try_send(Ok(()));
             }
+            FileJob::RemoveTemporary { path, reply } => {
+                let _ = reply.try_send(self.remove_temporary_now(path));
+            }
             FileJob::ReadSessionText { file, reply } => {
                 let _ = reply.try_send(self.read_session_text_now(&file));
             }
             FileJob::Data(job) => self.run_data(job),
+        }
+    }
+
+    /// 前の起動が残した保存の一時ファイルを消す（消せないことにしたものは残す: [`MemoryHost::with_unremovable`]）
+    fn remove_temporary_now(&self, path: PathBuf) -> Removal {
+        let kept = lock(&self.unremovable).contains(&path);
+        if !kept {
+            lock(&self.files).remove(&path);
+        }
+        lock(&self.temporary_removals).push(path);
+        if kept {
+            Removal::Kept(std::io::ErrorKind::PermissionDenied)
+        } else {
+            Removal::Removed
         }
     }
 
@@ -1541,22 +1559,6 @@ impl Host for MemoryHost {
             }
         }
         self.run_job(job);
-    }
-
-    fn remove_save_temporaries(&self, paths: Vec<PathBuf>) -> HostFuture<Vec<PathBuf>> {
-        lock(&self.temporary_removals).push(paths.clone());
-        let unremovable = lock(&self.unremovable);
-        let kept: Vec<PathBuf> = paths
-            .into_iter()
-            .filter(|path| {
-                let kept = unremovable.contains(path);
-                if !kept {
-                    lock(&self.files).remove(path);
-                }
-                kept
-            })
-            .collect();
-        Box::pin(std::future::ready(kept))
     }
 
     fn reveal(&self, path: &Path, how: Reveal, _: &gpui_kit::App) {

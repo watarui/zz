@@ -16,7 +16,7 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use zz_core::app::document::DiskStamp;
 use zz_core::encoding::{DecodedFile, FileMode, TextEncoding};
 
-use super::file::{self, LoadError, Probed, TemporaryFolders};
+use super::file::{self, LoadError, Probed, Removal, TemporaryFolders};
 use super::session::{self, SessionTextRead, TextFile};
 use super::usage_store::UsageStore;
 use super::{HostFuture, SaveHow, WriteOutcome};
@@ -76,6 +76,11 @@ pub enum FileJob {
         path: PathBuf,
         reply: Reply<std::io::Result<()>>,
     },
+    /// 前の起動が残した保存の一時ファイルを消す（起動のとき、1 つずつ。[`file::remove_temporary`]）
+    RemoveTemporary {
+        path: PathBuf,
+        reply: Reply<Removal>,
+    },
     /// セッションに残した本文を読む（戻したタブを選んだとき。壊れていれば移す: [`session::read_text_to_restore`]）
     ReadSessionText {
         file: TextFile,
@@ -96,6 +101,7 @@ pub enum JobKind {
     List,
     SetMode,
     CreateDir,
+    RemoveTemporary,
     ReadSessionText,
     Data(DataKind),
 }
@@ -182,6 +188,7 @@ impl FileJob {
             Self::List { .. } => JobKind::List,
             Self::SetMode { .. } => JobKind::SetMode,
             Self::CreateDir { .. } => JobKind::CreateDir,
+            Self::RemoveTemporary { .. } => JobKind::RemoveTemporary,
             Self::ReadSessionText { .. } => JobKind::ReadSessionText,
             Self::Data(job) => JobKind::Data(job.kind()),
         }
@@ -196,7 +203,8 @@ impl FileJob {
             | Self::Stamp { path, .. }
             | Self::ReadHead { path, .. }
             | Self::SetMode { path, .. }
-            | Self::CreateDir { path, .. } => Some(LaneKey::of(path)),
+            | Self::CreateDir { path, .. }
+            | Self::RemoveTemporary { path, .. } => Some(LaneKey::of(path)),
             Self::List { dir, .. } => Some(LaneKey::of(dir)),
             // 本文のファイルのフォルダ（持ち分のフォルダ。セッションの書き出しと同じ所を扱う）
             Self::ReadSessionText { file, .. } => {
@@ -207,7 +215,7 @@ impl FileJob {
     }
 
     /// 始める前に捨ててよいか: 読む・調べる仕事で、結果を待つ側がもういない。書く仕事（アクセス権を変える・フォルダを
-    /// 作るも）は捨てない
+    /// 作る・保存の一時ファイルを消すも）は捨てない
     pub fn abandoned(&self) -> bool {
         match self {
             Self::Read { reply, .. } => reply.is_closed(),
@@ -217,7 +225,10 @@ impl FileJob {
             Self::List { reply, .. } => reply.is_closed(),
             Self::ReadSessionText { reply, .. } => reply.is_closed(),
             Self::Data(job) => job.abandoned(),
-            Self::Save { .. } | Self::SetMode { .. } | Self::CreateDir { .. } => false,
+            Self::Save { .. }
+            | Self::SetMode { .. }
+            | Self::CreateDir { .. }
+            | Self::RemoveTemporary { .. } => false,
         }
     }
 }
@@ -235,6 +246,7 @@ impl JobKind {
             | Self::List
             | Self::SetMode
             | Self::CreateDir
+            | Self::RemoveTemporary
             | Self::ReadSessionText => Merging::Never,
         }
     }
@@ -409,6 +421,9 @@ fn run(job: FileJob, context: &Context) {
         }
         FileJob::CreateDir { path, reply } => {
             let _ = reply.try_send(file::create_dir(&path));
+        }
+        FileJob::RemoveTemporary { path, reply } => {
+            let _ = reply.try_send(file::remove_temporary(&path));
         }
         FileJob::ReadSessionText { file, reply } => {
             let _ = reply.try_send(session::read_text_to_restore(&file));
