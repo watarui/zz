@@ -43,9 +43,10 @@ fn quitting_waits_for_the_writes(cx: &mut TestAppContext) {
     let host = host();
     let (workspace, cx) = open_with(cx, &host, None, with_vim());
     open_path(&workspace, cx, "/w/a.txt");
-    host.hold_writes();
+    host.hold_lane("/w/a.txt");
     input(cx, "x");
     run_command(cx, "w");
+    host.release_until_writing("/w/a.txt");
     assert_eq!(host.bytes("/w/a.txt").as_deref(), Some(&b"abc\n"[..]));
     // この `cx`（ウインドウの文脈）は終了の処理の中で解放されるので、複製から呼ぶ（このあと `cx` は使わない）
     cx.cx.clone().quit();
@@ -63,9 +64,10 @@ fn session_texts_around_a_write(host: &Arc<MemoryHost>, cx: &mut TestAppContext)
     cx.run_until_parked();
     let before = host.last_session();
     let texts = host.session_text_writes().len();
-    host.hold_writes();
+    host.hold_lane("/w/a.txt");
     input(cx, "x");
     run_command(cx, "w");
+    host.release_until_writing("/w/a.txt");
     cx.executor().advance_clock(AFTER_PERSIST * 4);
     cx.run_until_parked();
     assert_eq!(
@@ -82,7 +84,7 @@ fn session_texts_around_a_write(host: &Arc<MemoryHost>, cx: &mut TestAppContext)
         tabs(before.clone()),
         "書いているタブは前に書き出した中身のまま"
     );
-    assert_eq!(host.release_writes(), 1);
+    assert_eq!(host.release_lane("/w/a.txt"), 1);
     cx.run_until_parked();
     cx.executor().advance_clock(AFTER_PERSIST);
     cx.run_until_parked();
@@ -107,9 +109,10 @@ fn other_tabs_are_persisted_while_a_tab_is_written(cx: &mut TestAppContext) {
     open_path(&workspace, cx, "/w/b.txt");
     cx.executor().advance_clock(AFTER_PERSIST);
     cx.run_until_parked();
-    host.hold_writes();
+    host.hold_lane("/w/b.txt");
     input(cx, "x");
     run_command(cx, "w");
+    host.release_until_writing("/w/b.txt");
     let before = host.session_text_writes().len();
     let tabs = tab_ids(&workspace, cx);
     // a.txt（ID 2）を選んで打つ
@@ -122,7 +125,7 @@ fn other_tabs_are_persisted_while_a_tab_is_written(cx: &mut TestAppContext) {
     assert_eq!(b.tab.id.get(), tabs[tabs.len() - 1]);
     assert_eq!(b.snapshot.changes, Changes::Saved, "b.txt は前の中身のまま");
     assert!(b.text.is_none());
-    host.release_writes();
+    host.release_lane("/w/b.txt");
 }
 
 /// 最後に書き出したセッションの、`path` のファイルのタブ
@@ -158,9 +161,10 @@ fn session_texts_on_quit(
     cx.executor().advance_clock(AFTER_PERSIST);
     cx.run_until_parked();
     let texts = host.session_text_writes().len();
-    host.hold_writes();
+    host.hold_lane("/w/a.txt");
     input(cx, "x");
     run_command(cx, "w");
+    host.release_until_writing("/w/a.txt");
     input(cx, typed_after);
     // この `cx`（ウインドウの文脈）は終了の処理の中で解放されるので、複製から呼ぶ（このあと `cx` は使わない）
     cx.cx.clone().quit();
@@ -208,9 +212,10 @@ fn closing_the_window_waits_for_the_writes(cx: &mut TestAppContext) {
     let host = host();
     let (workspace, cx) = open_with(cx, &host, None, with_vim());
     open_path(&workspace, cx, "/w/a.txt");
-    host.hold_writes();
+    host.hold_lane("/w/a.txt");
     input(cx, "x");
     run_command(cx, "w");
+    host.release_until_writing("/w/a.txt");
     drop(workspace);
     cx.update(|window, _| window.remove_window());
     cx.run_until_parked();
@@ -235,9 +240,10 @@ fn open_and_write_b<'a>(
     let (workspace, cx) = open_with(cx, host, None, with_vim());
     open_path(&workspace, cx, "/w/a.txt");
     open_path(&workspace, cx, "/w/b.txt");
-    host.hold_writes();
+    host.hold_lane("/w/b.txt");
     input(cx, "x");
     run_command(cx, "w");
+    host.release_until_writing("/w/b.txt");
     (workspace, cx)
 }
 
@@ -251,7 +257,7 @@ fn quitting_a_tab_while_writing_closes_it_once_written(cx: &mut TestAppContext) 
     run_command(cx, "q");
     assert!(!cx.has_pending_prompt(), "{:?}", cx.pending_prompt());
     assert_eq!(tab_ids(&workspace, cx), tabs, "閉じるのは書き終えてから");
-    assert_eq!(host.release_writes(), 1);
+    assert_eq!(host.release_lane("/w/b.txt"), 1);
     cx.run_until_parked();
     assert!(!cx.has_pending_prompt(), "{:?}", cx.pending_prompt());
     assert_eq!(tab_ids(&workspace, cx), tabs[..tabs.len() - 1]);
@@ -267,7 +273,7 @@ fn closing_a_tab_while_writing_closes_it_once_written(cx: &mut TestAppContext) {
     act(cx, CloseTab);
     assert!(!cx.has_pending_prompt(), "{:?}", cx.pending_prompt());
     assert_eq!(tab_ids(&workspace, cx), tabs);
-    host.release_writes();
+    host.release_lane("/w/b.txt");
     cx.run_until_parked();
     assert!(!cx.has_pending_prompt(), "{:?}", cx.pending_prompt());
     assert_eq!(tab_ids(&workspace, cx), tabs[..tabs.len() - 1]);
@@ -286,7 +292,7 @@ fn quitting_a_tab_while_a_failing_write_asks_once_it_fails(cx: &mut TestAppConte
     let tabs = tab_ids(&workspace, cx);
     run_command(cx, "q");
     assert!(!cx.has_pending_prompt(), "{:?}", cx.pending_prompt());
-    host.release_writes();
+    host.release_lane("/w/b.txt");
     cx.run_until_parked();
     assert_eq!(
         cx.pending_prompt(),
@@ -311,7 +317,7 @@ fn quitting_a_tab_typed_in_while_writing_asks_at_once(cx: &mut TestAppContext) {
     );
     cx.simulate_prompt_answer("Cancel");
     cx.run_until_parked();
-    host.release_writes();
+    host.release_lane("/w/b.txt");
     cx.run_until_parked();
     assert_eq!(tab_ids(&workspace, cx), tabs);
 }
@@ -330,7 +336,7 @@ fn quitting_all_while_writing_closes_the_tab_once_written(cx: &mut TestAppContex
         Some(Path::new("/w/b.txt"))
     );
     drop(workspace);
-    host.release_writes();
+    host.release_lane("/w/b.txt");
     cx.run_until_parked();
     assert!(!cx.has_pending_prompt(), "{:?}", cx.pending_prompt());
     assert_eq!(cx.windows(), Vec::<AnyWindowHandle>::new());
@@ -345,14 +351,15 @@ fn close_window_while_writing_a_sensitive_tab(
     let (workspace, cx) = open_with(cx, host, None, with_vim());
     open_path(&workspace, cx, "/w/b.txt");
     choose(&workspace, cx, &sample_secret());
-    host.hold_writes();
+    host.hold_lane("/w/b.txt");
     input(cx, "x");
     run_command(cx, "w");
+    host.release_until_writing("/w/b.txt");
     drop(workspace);
     assert!(!cx.simulate_close(), "the window must wait for the write");
     assert!(!cx.has_pending_prompt(), "{:?}", cx.pending_prompt());
     assert_eq!(cx.windows().len(), 1);
-    host.release_writes();
+    host.release_lane("/w/b.txt");
     cx.run_until_parked();
     cx.pending_prompt()
 }
@@ -382,26 +389,29 @@ fn closing_the_window_while_a_failing_write_of_a_sensitive_tab_asks(cx: &mut Tes
     assert_eq!(cx.windows().len(), 1);
 }
 
-/// `:wa` は、書いている途中のタブを、書き終えてから保存し直す（ほかのタブはすぐ書く）
+/// `:wa` は、書いている途中のタブを、書き終えてから保存し直す（ほかのタブは、書いている途中のタブのレーンが
+/// 止まっていてもすぐ書く）
 #[gpui_kit::test]
 fn write_all_saves_a_tab_being_written_once_written(cx: &mut TestAppContext) {
     let host = host();
     let (workspace, cx) = open_with(cx, &host, None, with_vim());
     open_path(&workspace, cx, "/w/a.txt");
-    host.hold_writes();
+    host.hold_lane("/w/a.txt");
     input(cx, "x");
     run_command(cx, "w");
+    host.release_until_writing("/w/a.txt");
     input(cx, "x");
     open_path(&workspace, cx, "/w/b.txt");
     input(cx, "x");
     run_command(cx, "wa");
-    // a.txt の最初の保存と b.txt の保存
-    assert_eq!(host.release_writes(), 2);
+    assert_eq!(host.bytes("/w/b.txt").as_deref(), Some(&b"ef\n"[..]));
+    assert_eq!(host.bytes("/w/a.txt").as_deref(), Some(&b"abc\n"[..]));
+    // a.txt の最初の保存
+    assert!(host.release_save("/w/a.txt"));
     cx.run_until_parked();
     assert_eq!(host.bytes("/w/a.txt").as_deref(), Some(&b"bc\n"[..]));
-    assert_eq!(host.bytes("/w/b.txt").as_deref(), Some(&b"ef\n"[..]));
     // 預かった a.txt の保存
-    assert_eq!(host.release_writes(), 1);
+    assert!(host.release_save("/w/a.txt"));
     cx.run_until_parked();
     assert_eq!(host.bytes("/w/a.txt").as_deref(), Some(&b"c\n"[..]));
 }
@@ -706,16 +716,18 @@ fn discard_while_a_failing_write<'a>(
     let (workspace, cx) = open_with(cx, &host, None, with_vim());
     open_path(&workspace, cx, "/w/a.txt");
     open_path(&workspace, cx, "/w/b.txt");
-    host.hold_writes();
+    let held = if copy { "/w/copy.txt" } else { "/w/b.txt" };
+    host.hold_lane(held);
     input(cx, "x");
     run_command(cx, if copy { "w /w/copy.txt" } else { "w" });
+    host.release_until_writing(held);
     run_command(cx, command);
     assert_eq!(
         selected_path(&workspace, cx),
         Some(PathBuf::from("/w/a.txt"))
     );
     let logged = capture_log(|| {
-        assert_eq!(host.release_writes(), 1);
+        assert_eq!(host.release_lane(held), 1);
         cx.run_until_parked();
     });
     (workspace, logged, cx)
@@ -753,12 +765,13 @@ fn the_saved_line_of_a_sensitive_tab_closed_while_writing_hides_the_name(cx: &mu
     open_path(&workspace, cx, "/w/a.txt");
     open_path(&workspace, cx, "/w/b.txt");
     choose(&workspace, cx, &sample_secret());
-    host.hold_writes();
+    host.hold_lane("/w/b.txt");
     input(cx, "x");
     run_command(cx, "w");
+    host.release_until_writing("/w/b.txt");
     run_command(cx, "q!");
     let logged = capture_log(|| {
-        assert_eq!(host.release_writes(), 1);
+        assert_eq!(host.release_lane("/w/b.txt"), 1);
         cx.run_until_parked();
     });
     let saved: Vec<&str> = logged
@@ -782,13 +795,13 @@ fn quitting_after_a_macro_that_edits_and_writes_closes_once_written(cx: &mut Tes
     input(cx, "q");
     cx.run_until_parked();
     assert_eq!(host.bytes("/w/b.txt").as_deref(), Some(&b"ef\n"[..]));
-    host.hold_writes();
+    host.hold_lane("/w/b.txt");
     input(cx, "@q");
     cx.run_until_parked();
     let tabs = tab_ids(&workspace, cx);
     run_command(cx, "q");
     assert!(!cx.has_pending_prompt(), "{:?}", cx.pending_prompt());
-    assert_eq!(host.release_writes(), 1);
+    assert_eq!(host.release_lane("/w/b.txt"), 1);
     cx.run_until_parked();
     assert!(!cx.has_pending_prompt(), "{:?}", cx.pending_prompt());
     assert_eq!(tab_ids(&workspace, cx), tabs[..tabs.len() - 1]);

@@ -339,9 +339,8 @@ fn save_overwriting(view: &Entity<DocumentView>, cx: &mut VisualTestContext) {
     cx.run_until_parked();
 }
 
-/// 押し切る保存（`:w!`・パレットの「保存（ほかの変更を上書き）」）は、書く前にディスクの印を取らない。ほかの変更が
-/// あっても書くので、書く前の印は押し切ったかを debug のログに書くためだけに要る（ログが debug でなければ要らない）。
-/// 書いたあとの印（次の保存で比べるもの）だけを取る
+/// 押し切る保存（`:w!`・パレットの「保存（ほかの変更を上書き）」）は、画面のスレッドではディスクの印を取らない。
+/// 書く仕事が、書く直前の印（押し切ったかをログに書く）と、書いたあとの印（次の保存で比べるもの）を 1 回ずつ取る
 #[gpui_kit::test]
 fn forced_saves_read_the_disk_only_after_writing(cx: &mut TestAppContext) {
     let (host, view, cx) = open_with_host(cx, "/w/a.txt", "abc\n", |_| {});
@@ -351,14 +350,14 @@ fn forced_saves_read_the_disk_only_after_writing(cx: &mut TestAppContext) {
     let before = host.stamps(path);
     keys(cx, "x:w!<enter>");
     assert_eq!(host.bytes("/w/a.txt"), Some(b"bc\n".to_vec()));
-    assert_eq!(host.stamps(path) - before, 1, ":w!");
+    assert_eq!(host.stamps(path) - before, 2, ":w!");
 
     host.write_file("/w/a.txt", "from vim\n");
     let before = host.stamps(path);
     keys(cx, "x");
     save_overwriting(&view, cx);
     assert_eq!(host.bytes("/w/a.txt"), Some(b"c\n".to_vec()));
-    assert_eq!(host.stamps(path) - before, 1, "saving overwriting");
+    assert_eq!(host.stamps(path) - before, 2, "saving overwriting");
 }
 
 /// ログが debug なら、押し切る保存も書く前にディスクの印を取り、ほかの変更を押し切ったことをログに書く
@@ -773,15 +772,46 @@ fn a_stamp_taken_before_a_save_is_dropped(cx: &mut TestAppContext) {
     keys(cx, "x");
     host.hold_lane("/w/a.txt");
     return_to(&view, cx);
+    // 保存は同じレーンの印を取る仕事のあとに並ぶ
     keys(cx, ":w<enter>");
-    assert_eq!(host.bytes("/w/a.txt"), Some(b"bc\n".to_vec()));
+    assert_eq!(host.queued("/w/a.txt"), [JobKind::Stamp, JobKind::Save]);
     let loads = host.loads(Path::new("/w/a.txt"));
     release_lane(&host, cx);
+    assert_eq!(host.bytes("/w/a.txt"), Some(b"bc\n".to_vec()));
     assert_eq!(host.loads(Path::new("/w/a.txt")), loads);
     assert!(message(&view, cx).0.starts_with("Saved"));
     keys(cx, "x:w<enter>");
     assert_eq!(host.bytes("/w/a.txt"), Some(b"c\n".to_vec()));
     assert!(message(&view, cx).0.starts_with("Saved"));
+}
+
+/// 保存を頼んだあと、書く直前までにほかで書き換えられたら（同じレーンの前の仕事を待っている間）、書く仕事が
+/// 書かずに返す: ほかの書き換えを上書きせず、止めたと知らせる。保存していない変更は残り、`:w!` で押し切れる
+#[gpui_kit::test]
+fn a_file_changed_right_before_writing_is_not_overwritten(cx: &mut TestAppContext) {
+    let (host, view, cx) = open_with_host(cx, "/w/a.txt", "abc\n", |_| {});
+    keys(cx, "x");
+    host.hold_lane("/w/a.txt");
+    return_to(&view, cx);
+    keys(cx, ":w<enter>");
+    assert_eq!(host.queued("/w/a.txt"), [JobKind::Stamp, JobKind::Save]);
+    host.write_file("/w/a.txt", "from vim\n");
+    let lines = capture_log(|| release_lane(&host, cx));
+    assert_eq!(host.bytes("/w/a.txt").as_deref(), Some(ELSEWHERE));
+    assert_eq!(message(&view, cx), (CHANGED_ELSEWHERE.to_string(), true));
+    assert!(
+        lines.iter().any(|line| line
+            .text
+            .starts_with("external_change.save_refused name=a.txt ")),
+        "{lines:#?}"
+    );
+    assert!(unsaved(&view, cx));
+    assert_eq!(
+        view.read_with(cx, |view, _| view.document.file_work()),
+        None
+    );
+    keys(cx, ":w!<enter>");
+    assert_eq!(host.bytes("/w/a.txt"), Some(b"bc\n".to_vec()));
 }
 
 /// 読み直しが届くまでに打った文字は、読み直しで消さない（届いた読み直しは捨てる）。次に戻ったときは、変更が

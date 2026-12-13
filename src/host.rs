@@ -18,12 +18,12 @@
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
-use std::sync::{Arc, Condvar, Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
 
 use gpui_kit::{App, ClipboardItem};
 use zz_core::app::clipboard_expiry::ClipboardReach;
-use zz_core::app::document::DiskStamp;
+use zz_core::app::document::{DiskStamp, NotWritten, WriteIf};
 use zz_core::app::recent_commands::RecentCommands;
 use zz_core::app::recent_files::RecentFiles;
 use zz_core::app::save_method::{Abandon, WritePhase};
@@ -37,7 +37,6 @@ use zz_core::cli::Launch;
 use zz_core::i18n::Message;
 
 use crate::external_command::CommandFailure;
-use file::TemporaryFolders;
 use io_worker::{DataJob, IoWorker, Places, answer_of, merged_answer_of};
 
 mod config_file;
@@ -93,22 +92,7 @@ pub trait Host: Send + Sync {
     /// [`Self::read_file`] の結果）
     fn disk_stamp(&self, path: &Path) -> Option<DiskStamp>;
 
-    /// 文字コード・改行コードを変えたバイト列を裏のスレッドで保存し（ふだんは一時ファイルに書いてから名前を替え、
-    /// 名前を替えると壊れるものがあればその場で書く。シンボリックリンクはリンク先を替え、持ち主とアクセス権は保つ）、
-    /// 書けたらディスクの印を取って、結果を `outcome` に置く（印が取れなければ `None`）。返す Future は、
-    /// 置いたあとに終わる。書き終える前に終了しても、`outcome` を [`Self::wait_for_writes`] に渡して待て、待ったあとは
-    /// `outcome` から待たずに取り出せる（`outcome` は頼んだ時から書いている途中）。`logged_name` は、書けたときの
-    /// 保存したことのログに書く名前（伏せるかは、頼んだときに画面のスレッドで決める: [`crate::logger::file_value`]。
-    /// 書き終える前にタブを閉じると、ログの切り替えが戻っていることがある）
-    fn save_file_in_background(
-        &self,
-        path: &Path,
-        bytes: Arc<[u8]>,
-        logged_name: String,
-        outcome: WriteOutcome,
-    ) -> HostFuture<()>;
-
-    /// 裏で書いている保存 `writes`（[`Self::save_file_in_background`] に渡した結果の置き場）が終わるのを、`limit`
+    /// 裏で書いている保存 `writes`（[`Self::save_file`] に渡した結果の置き場）が終わるのを、`limit`
     /// まで画面のスレッドで待つ（終了するとき・ウインドウを閉じるとき。閉じるウインドウの保存だけを渡す）。返すのは、
     /// 待ち終えても書き終えていない保存（応答しないディスク）
     fn wait_for_writes(&self, writes: &[WriteOutcome], limit: Duration) -> Vec<WriteOutcome>;
@@ -129,27 +113,31 @@ pub trait Host: Send + Sync {
         answer_of(answer)
     }
 
-    /// 利用者のファイルに保存し、結果を `outcome` に置く（I/O ワーカーで。書き方と `outcome` の扱いは
-    /// [`Self::save_file_in_background`] と同じ）。返す Future は、置いたあとに終わる
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "保存の入口を I/O ワーカーに移すまで、製品のコードからは使わない（一時的）"
-        )
-    )]
+    /// 文字コード・改行コードを変えたバイト列を、利用者のファイルに保存し（I/O ワーカーで）、結果を `outcome` に
+    /// 置く。返す Future は、置いたあとに終わる。
+    ///
+    /// - 書く直前に取ったディスクの印で `condition` を確かめ、合わなければ書かない（[`NotSaved::Refused`]）。
+    /// - `parent` が [`ParentFolder::Create`] なら、確かめる前に親のフォルダを作る（途中のフォルダも）。
+    /// - ふだんは一時ファイルに書いてから名前を替え、名前を替えると壊れるものがあればその場で書く。シンボリック
+    ///   リンクはリンク先を替え、持ち主とアクセス権は保つ。
+    /// - 書けたら、書いたあとのディスクの印・アクセス権・解いたパスを返す（[`Written`]）。書けなければ、書けなかった
+    ///   あとの印を添える（その場で書く保存が途中で失敗すると、書きかけでファイルが変わる）。
+    /// - 書き終える前に終了しても、`outcome` を [`Self::wait_for_writes`] に渡して待て、待ったあとは `outcome` から
+    ///   待たずに取り出せる（`outcome` は頼んだ時から書いている途中）。
+    /// - `logged_name` は、書けたときの保存したことのログに書く名前（伏せるかは、頼んだときに画面のスレッドで決める:
+    ///   [`crate::logger::file_value`]。書き終える前にタブを閉じると、ログの切り替えが戻っていることがある）。
     fn save_file(
         &self,
         path: &Path,
         bytes: Arc<[u8]>,
-        logged_name: String,
+        how: SaveHow,
         outcome: WriteOutcome,
     ) -> HostFuture<()> {
         let (reply, answer) = smol::channel::bounded(1);
         self.submit(FileJob::Save {
             path: path.to_path_buf(),
             bytes,
-            logged_name,
+            how,
             outcome,
             reply,
         });
@@ -428,10 +416,57 @@ fn ask<T, H: Host + ?Sized>(
     answer
 }
 
-/// 裏で書いた保存の結果（書けたら書いたあとのディスクの印）
-pub type WriteResult = Result<Option<DiskStamp>, SaveError>;
+/// 保存の頼み方（[`Host::save_file`]）
+#[derive(Debug, Clone)]
+pub struct SaveHow {
+    /// 書いてよい条件（書く直前に確かめる）
+    pub condition: WriteIf,
+    pub parent: ParentFolder,
+    /// 書けたときの保存したことのログに書く名前（伏せるかは、頼んだときに決める）
+    pub logged_name: String,
+}
 
-/// 裏で書いた保存の結果の置き場（[`Host::save_file_in_background`] が、書き終えたら置く）。作った時から、置くまでは
+/// 書く先の親のフォルダを作るか
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ParentFolder {
+    /// 作る（途中のフォルダも。あれば何もしない）。新しいファイルのタブを、そのファイルへ保存するとき
+    Create,
+    /// 作らない（なければ書けずに失敗する）。読んだことのあるファイルと、別のファイルへの保存
+    Existing,
+}
+
+/// 裏で書いた保存の結果
+pub type WriteResult = Result<Written, NotSaved>;
+
+/// 書けた保存
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Written {
+    /// 書く直前のディスクの印（押し切った保存が、ほかの変更を上書きしたかをログに書く）
+    pub before: Option<DiskStamp>,
+    /// 書いたあとの印（次の保存は、これと比べる。取れなければ `None`）
+    pub disk: Option<DiskStamp>,
+    /// 書いたあとのアクセス権（取れなければ `None`）
+    pub mode: Option<FileMode>,
+    /// 書いたファイルの解いたパス（シンボリックリンクと `.` `..` を解いた絶対パス。解けなければ `None`）
+    pub real_path: Option<PathBuf>,
+}
+
+/// 書かなかった・書けなかった保存
+#[derive(Debug)]
+pub enum NotSaved {
+    /// 書く直前に確かめた、書いてよい条件に合わなかったので書かなかった（ファイルは前のまま）。`now` は確かめた印
+    Refused {
+        reason: NotWritten,
+        now: Option<DiskStamp>,
+    },
+    /// 書けなかった。`disk` は書けなかったあとの印（ない・取れない・手放したなら `None`）
+    Failed {
+        error: SaveError,
+        disk: Option<DiskStamp>,
+    },
+}
+
+/// 裏で書いた保存の結果の置き場（[`Host::save_file`] が、書き終えたら置く）。作った時から、置くまでは
 /// 書いている途中（裏のスレッドが動き出す前に終了しても待てる）。終了するときは、[`Host::wait_for_writes`] で待った
 /// あと、画面のスレッドの続きを待たずに取り出す。写しは同じ置き場を指す
 #[derive(Debug, Clone, Default)]
@@ -443,7 +478,7 @@ struct OutcomeSlot {
     state: Mutex<OutcomeState>,
     ended: Condvar,
     /// 書いている状態（名前を替える保存か、その場で書く保存か）。裏のスレッドが移し、終了のときに画面のスレッドが
-    /// 手放す（[`file::save`]）
+    /// 手放す（[`file::save_if`]）
     phase: Mutex<WritePhase>,
     /// 機微なタブの保存か、機微な定義に当たる名前への保存か（頼んだときに決める）。機微なら、一時ファイルのパスを
     /// セッションに書かない（[`WriteOutcome::session_temporary`]）
@@ -550,7 +585,7 @@ impl WriteOutcome {
         self.0.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// 書いている状態（裏のスレッドが [`file::save`] で移す）
+    /// 書いている状態（裏のスレッドが [`file::save_if`] で移す）
     fn phase_mutex(&self) -> &Mutex<WritePhase> {
         &self.0.phase
     }
@@ -599,8 +634,6 @@ pub enum Reveal {
 pub struct Disk {
     /// 外部コマンドに渡す環境（macOS の GUI 起動ではログインシェルの `PATH`）
     child_env: crate::login_path::ChildEnv,
-    /// 一時フォルダ（直下のファイルはその場で書く）。初めて保存するときに、裏のスレッドで 1 度だけ調べる
-    temporary_folders: Arc<OnceLock<TemporaryFolders>>,
     /// ファイルとデータフォルダの仕事を実行する I/O ワーカー
     worker: IoWorker,
 }
@@ -608,11 +641,10 @@ pub struct Disk {
 impl Disk {
     /// 作るときに、外部コマンドに渡す `PATH` を要るなら裏で取りに行く（画面を出すのを待たせない）
     pub fn new() -> Self {
-        let temporary_folders = Arc::default();
         Self {
             child_env: crate::login_path::ChildEnv::detect(),
-            worker: IoWorker::new(Places::of_environment(), Arc::clone(&temporary_folders)),
-            temporary_folders,
+            // 一時フォルダ（直下のファイルはその場で書く）は、初めて保存するときに I/O ワーカーで 1 度だけ調べる
+            worker: IoWorker::new(Places::of_environment(), Arc::default()),
         }
     }
 }
@@ -639,27 +671,6 @@ impl Host for Disk {
 
     fn disk_stamp(&self, path: &Path) -> Option<DiskStamp> {
         file::stamp(path)
-    }
-
-    fn save_file_in_background(
-        &self,
-        path: &Path,
-        bytes: Arc<[u8]>,
-        logged_name: String,
-        outcome: WriteOutcome,
-    ) -> HostFuture<()> {
-        let path = path.to_path_buf();
-        let folders = Arc::clone(&self.temporary_folders);
-        Box::pin(smol::unblock(move || {
-            let folders = folders.get_or_init(TemporaryFolders::of_environment);
-            outcome.put(file::save(
-                &path,
-                &bytes,
-                &logged_name,
-                folders,
-                outcome.phase_mutex(),
-            ));
-        }))
     }
 
     fn wait_for_writes(&self, writes: &[WriteOutcome], limit: Duration) -> Vec<WriteOutcome> {
@@ -806,7 +817,6 @@ mod tests {
     fn disk_posts_os_notifications_that_replace_each_other(cx: &mut TestAppContext) {
         let disk = Disk {
             child_env: crate::login_path::ChildEnv::default(),
-            temporary_folders: std::sync::Arc::default(),
             worker: super::IoWorker::new(super::Places::default(), std::sync::Arc::default()),
         };
         cx.update(|cx| {
@@ -839,12 +849,12 @@ mod tests {
             let outcome = outcome.clone();
             std::thread::spawn(move || {
                 std::thread::sleep(Duration::from_millis(50));
-                outcome.put(Ok(None));
+                outcome.put(Ok(super::Written::default()));
             })
         };
         let unfinished = super::wait_for(std::slice::from_ref(&outcome), Duration::from_secs(10));
         assert!(unfinished.is_empty());
-        assert!(matches!(outcome.take(), Some(Ok(None))));
+        assert!(matches!(outcome.take(), Some(Ok(_))));
         assert!(!outcome.is_writing());
         thread.join().unwrap();
     }
@@ -857,7 +867,7 @@ mod tests {
             super::WriteOutcome::default(),
             super::WriteOutcome::default(),
         );
-        ended.put(Ok(None));
+        ended.put(Ok(super::Written::default()));
         let started = std::time::Instant::now();
         let unfinished = super::wait_for(&[stuck.clone(), ended], Duration::from_millis(30));
         assert!(started.elapsed() >= Duration::from_millis(30));
@@ -942,7 +952,6 @@ mod tests {
     fn disk_reads_the_sf_mono_files_whole() {
         let disk = Disk {
             child_env: crate::login_path::ChildEnv::default(),
-            temporary_folders: std::sync::Arc::default(),
             worker: super::IoWorker::new(super::Places::default(), std::sync::Arc::default()),
         };
         for path in crate::theme::SF_MONO_FILES {

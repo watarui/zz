@@ -971,10 +971,11 @@ fn a_held_save_shows_how_it_writes(cx: &mut TestAppContext) {
             .with_hard_link("/w/b.txt"),
     );
     let (renamed, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
-    host.hold_writes();
+    host.hold_lane("/w/a.txt");
     keys(cx, "x");
     save(&renamed, cx);
     let (in_place, cx) = open_in(cx, &host, "/w/b.txt", |_| {});
+    host.hold_lane("/w/b.txt");
     keys(cx, "x");
     save(&in_place, cx);
     let phases = host.held_write_phases();
@@ -989,7 +990,10 @@ fn a_held_save_shows_how_it_writes(cx: &mut TestAppContext) {
         "{temporary:?}"
     );
     assert_eq!(phases[1], WritePhase::InPlace);
-    assert_eq!(host.release_writes(), 2);
+    assert_eq!(
+        host.release_lane("/w/a.txt") + host.release_lane("/w/b.txt"),
+        2
+    );
     cx.run_until_parked();
     assert_eq!(host.bytes("/w/a.txt"), Some(b"bc\n".to_vec()));
     assert_eq!(host.bytes("/w/b.txt"), Some(b"bc\n".to_vec()));

@@ -9,7 +9,7 @@ use std::time::Instant;
 
 use gpui_kit::base::input::RopeExt as _;
 use gpui_kit::{App, Context, Window};
-use zz_core::app::document::{DocumentNotice, Verdict, WriteTarget};
+use zz_core::app::document::{DocumentNotice, Verdict, WriteIf, WriteTarget};
 use zz_core::i18n::Message;
 use zz_core::key::{Key, KeyInput};
 use zz_core::message;
@@ -66,9 +66,14 @@ impl DocumentView {
             self.show_notice(&DocumentNotice::FileExists);
             return;
         }
-        // 書けなかったことは、書く関数がステータスバーに知らせる。固定長のレコードの形に合わなければ、先に尋ねる
+        // 書けなかったことは、書く関数がステータスバーに知らせる。固定長のレコードの形に合わなければ、先に尋ねる。
+        // `!` がなければ、書く直前にも名前に何もないかを確かめる（尋ねている間にできたものも上書きしない）
+        let condition = match overwrite {
+            Overwrite::Unforced => WriteIf::Vacant,
+            Overwrite::Forced => WriteIf::Always,
+        };
         let write = move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
-            this.write_to(path, overwrite, AfterSave::Stay, window, cx);
+            this.write_to(path, condition, overwrite, AfterSave::Stay, window, cx);
         };
         self.confirm_records_then(overwrite, write, window, cx);
     }
@@ -102,7 +107,7 @@ impl DocumentView {
         }
         // 書けなかったことは、書く関数がステータスバーに知らせる。固定長のレコードの形に合わなければ、先に尋ねる
         let write = move |this: &mut Self, _: &mut Window, cx: &mut Context<Self>| {
-            this.write_copy_to(path, cx);
+            this.write_copy_to(path, overwrite, cx);
         };
         self.confirm_records_then(overwrite, write, window, cx);
     }

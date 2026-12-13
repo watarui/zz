@@ -184,3 +184,48 @@ fn checking_a_file_on_a_held_lane_leaves_the_window_working(cx: &mut TestAppCont
         Some("from vim\n")
     );
 }
+
+/// 止めた `a.txt` を保存している間も、`a.txt` のタブで打て、`b.txt` を開いて打って保存できる。`a.txt` は保存中の
+/// まま（ファイルは前のまま）。離すと書き終え、書いている間に打ったものは保存していない変更のまま残る
+#[gpui_kit::test]
+fn saving_a_file_on_a_held_lane_leaves_other_tabs_working(cx: &mut TestAppContext) {
+    let host = host();
+    let (workspace, cx) = open_with(cx, &host, None, with_vim());
+    open_path(&workspace, cx, "/w/a.txt");
+    host.hold_lane("/w/a.txt");
+    input(cx, "x");
+    press(cx, ":");
+    input(cx, "w");
+    press(cx, "enter");
+    assert_eq!(selected_file_work(&workspace, cx), Some(FileWork::Writing));
+    input(cx, "x");
+    assert_eq!(
+        selected_document_text(&workspace, cx).as_deref(),
+        Some("c\n")
+    );
+
+    open_path(&workspace, cx, "/w/b.txt");
+    input(cx, "x");
+    press(cx, ":");
+    input(cx, "w");
+    press(cx, "enter");
+    assert_eq!(host.bytes("/w/b.txt").as_deref(), Some(&b"ef\n"[..]));
+    assert_eq!(host.bytes("/w/a.txt").as_deref(), Some(&b"abc\n"[..]));
+    assert!(host.queued("/w/a.txt").contains(&JobKind::Save));
+
+    host.release_lane("/w/a.txt");
+    cx.run_until_parked();
+    assert_eq!(host.bytes("/w/a.txt").as_deref(), Some(&b"bc\n"[..]));
+    act(cx, SelectTab2);
+    assert_eq!(selected_file_work(&workspace, cx), None);
+    assert_eq!(
+        selected_document_text(&workspace, cx).as_deref(),
+        Some("c\n")
+    );
+    let unsaved = workspace.read_with(cx, |workspace, cx| {
+        workspace
+            .selected_document()
+            .is_some_and(|view| view.read(cx).has_unsaved_changes())
+    });
+    assert!(unsaved);
+}

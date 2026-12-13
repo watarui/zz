@@ -3234,6 +3234,24 @@ fn saving_stops_when_the_file_was_changed_elsewhere() {
     );
 }
 
+/// 保存の書く仕事に添える条件: 押し切らなければ覚えている状態のまま（新しいファイルなら、まだないまま）なら書き、
+/// ほかの変更を押し切るならいつでも書く
+#[test]
+fn the_write_condition_keeps_the_known_disk_unless_forced() {
+    let read = stamp(1, 4);
+    let file = read_with(Some(read));
+    assert_eq!(
+        file.write_if(SaveForce::Unforced),
+        WriteIf::Unchanged(KnownDisk::Stamp(read))
+    );
+    assert_eq!(file.write_if(SaveForce::OtherChanges), WriteIf::Always);
+    assert_eq!(file.write_if(SaveForce::Forced), WriteIf::Always);
+    assert_eq!(
+        new_file().write_if(SaveForce::Unforced),
+        WriteIf::Unchanged(KnownDisk::Absent)
+    );
+}
+
 /// 新しいファイルとして開いた（ファイルがなかった）タブ: 空の中身
 fn new_file() -> Document {
     Document::from_file(

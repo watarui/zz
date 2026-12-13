@@ -7,7 +7,10 @@ use std::sync::Mutex;
 
 use zz_core::app::save_method::{self, WritePhase};
 
-use super::{SaveError, TemporaryFolders, remove_temporaries, save, save_with};
+use zz_core::app::document::{KnownDisk, NotWritten, WriteIf};
+
+use super::{SaveError, TemporaryFolders, remove_temporaries, save, save_if, save_with};
+use crate::host::{NotSaved, ParentFolder, SaveHow};
 
 /// テストごとの空のフォルダ（落とすと中身ごと消す。書けないようにしたフォルダも、書けるように戻してから消す）
 struct Folder(PathBuf);
@@ -817,4 +820,145 @@ fn temporaries_that_cannot_be_removed_are_kept() {
     );
     set_mode(&folder.0, 0o755).unwrap();
     assert!(leftover.exists());
+}
+
+// MARK: 書く直前の確かめ（書く仕事）
+
+/// 書いてよい条件が `condition` で、親のフォルダを `parent` にして書く仕事を実行する
+fn save_checked(
+    path: &Path,
+    bytes: &[u8],
+    condition: WriteIf,
+    parent: ParentFolder,
+) -> crate::host::WriteResult {
+    let how = SaveHow {
+        condition,
+        parent,
+        logged_name: "a.txt".to_string(),
+    };
+    save_if(
+        path,
+        bytes,
+        &how,
+        &TemporaryFolders::default(),
+        &Mutex::default(),
+    )
+}
+
+/// 覚えている印のあとにほかで書き換えられていたら、書かずに返す（ファイルは書き換えられたまま、一時ファイルも
+/// 作らない）。同じ印なら書き、書いたあとの印・アクセス権・解いたパスを返す
+#[test]
+fn a_file_changed_after_the_known_stamp_is_not_overwritten() {
+    let folder = Folder::new("changed-elsewhere");
+    let path = folder.join("a.txt");
+    std::fs::write(&path, "old\n").unwrap();
+    let known = KnownDisk::from(super::super::stamp(&path));
+    // 時刻が粗いファイルシステムでも違う印になるよう、大きさも変える
+    std::fs::write(&path, "from another app\n").unwrap();
+    let refused = save_checked(
+        &path,
+        b"mine\n",
+        WriteIf::Unchanged(known),
+        ParentFolder::Existing,
+    );
+    let Err(NotSaved::Refused { reason, now }) = refused else {
+        unreachable!("written over the change: {refused:?}");
+    };
+    assert_eq!(reason, NotWritten::ChangedElsewhere);
+    assert_eq!(now, super::super::stamp(&path));
+    assert_eq!(std::fs::read(&path).unwrap(), b"from another app\n");
+    assert_eq!(folder.names(), ["a.txt"]);
+
+    let now = KnownDisk::from(super::super::stamp(&path));
+    let written = save_checked(
+        &path,
+        b"mine\n",
+        WriteIf::Unchanged(now),
+        ParentFolder::Existing,
+    )
+    .unwrap();
+    assert_eq!(std::fs::read(&path).unwrap(), b"mine\n");
+    assert_eq!(written.disk, super::super::stamp(&path));
+    assert_eq!(written.before, now.stamp());
+    assert_eq!(written.mode, super::super::mode(&path).ok());
+    assert_eq!(written.real_path, std::fs::canonicalize(&path).ok());
+}
+
+/// 何もなければ書く保存は、もう何かある名前（ファイル・フォルダ）には書かない
+#[test]
+fn a_vacant_save_does_not_write_over_something() {
+    let folder = Folder::new("vacant");
+    let path = folder.join("b.txt");
+    std::fs::write(&path, "there\n").unwrap();
+    let refused = save_checked(&path, b"mine\n", WriteIf::Vacant, ParentFolder::Existing);
+    assert!(matches!(
+        refused,
+        Err(NotSaved::Refused {
+            reason: NotWritten::Exists,
+            ..
+        })
+    ));
+    assert_eq!(std::fs::read(&path).unwrap(), b"there\n");
+    let sub = folder.join("sub");
+    std::fs::create_dir(&sub).unwrap();
+    assert!(matches!(
+        save_checked(&sub, b"mine\n", WriteIf::Vacant, ParentFolder::Existing),
+        Err(NotSaved::Refused {
+            reason: NotWritten::Exists,
+            ..
+        })
+    ));
+    let new = folder.join("new.txt");
+    save_checked(&new, b"mine\n", WriteIf::Vacant, ParentFolder::Existing).unwrap();
+    assert_eq!(std::fs::read(&new).unwrap(), b"mine\n");
+}
+
+/// 新しいファイルのタブの保存は、親のフォルダを作ってから書く。作らない保存は、親がなければ書けずに失敗する
+#[test]
+fn the_parent_folder_is_made_only_when_asked() {
+    let folder = Folder::new("parent");
+    let path = folder.join("sub/dir/a.txt");
+    let failed = save_checked(
+        &path,
+        b"new\n",
+        WriteIf::Unchanged(KnownDisk::Absent),
+        ParentFolder::Existing,
+    );
+    assert!(matches!(
+        failed,
+        Err(NotSaved::Failed {
+            error: SaveError::Io(_),
+            disk: None,
+        })
+    ));
+    save_checked(
+        &path,
+        b"new\n",
+        WriteIf::Unchanged(KnownDisk::Absent),
+        ParentFolder::Create,
+    )
+    .unwrap();
+    assert_eq!(std::fs::read(&path).unwrap(), b"new\n");
+}
+
+/// 新しいファイルのタブは、ほかでファイルが作られていたら書かない（Neovim の W13）
+#[test]
+fn a_new_file_made_elsewhere_is_not_overwritten() {
+    let folder = Folder::new("made-elsewhere");
+    let path = folder.join("a.txt");
+    std::fs::write(&path, "made elsewhere\n").unwrap();
+    let refused = save_checked(
+        &path,
+        b"mine\n",
+        WriteIf::Unchanged(KnownDisk::Absent),
+        ParentFolder::Create,
+    );
+    assert!(matches!(
+        refused,
+        Err(NotSaved::Refused {
+            reason: NotWritten::ChangedElsewhere,
+            ..
+        })
+    ));
+    assert_eq!(std::fs::read(&path).unwrap(), b"made elsewhere\n");
 }

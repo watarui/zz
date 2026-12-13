@@ -4,6 +4,8 @@ use std::path::Path;
 use std::sync::Arc;
 
 use smol::future::poll_once;
+use zz_core::app::document::{KnownDisk, NotWritten, WriteIf};
+use zz_core::app::save_method::WritePhase;
 use zz_core::app::setup::SetupChoice;
 use zz_core::app::state_file::StateFile;
 use zz_core::config::KeyStyle;
@@ -12,7 +14,9 @@ use zz_core::syntax::Sensitivity;
 
 use super::{MemoryHost, STATE_FILE};
 use crate::host::io_worker::{DataKind, JobKind};
-use crate::host::{Answer, Host as _, HostFuture, PathKind, ReadAs, WriteOutcome};
+use crate::host::{
+    Answer, Host as _, HostFuture, NotSaved, ParentFolder, PathKind, ReadAs, SaveHow, WriteOutcome,
+};
 
 /// 届いていれば結果（テストのスレッドで 1 度だけ確かめる。待たない）
 fn now<T>(future: &mut HostFuture<T>) -> Option<T> {
@@ -22,6 +26,15 @@ fn now<T>(future: &mut HostFuture<T>) -> Option<T> {
 fn text_of(host: &MemoryHost, path: &str) -> Option<String> {
     host.bytes(path)
         .map(|bytes| String::from_utf8(bytes).unwrap())
+}
+
+/// 書いてよい条件が `condition` の、`a.txt` の保存の頼み方
+fn how(condition: WriteIf) -> SaveHow {
+    SaveHow {
+        condition,
+        parent: ParentFolder::Existing,
+        logged_name: "a.txt".to_string(),
+    }
 }
 
 fn state_with(keys: KeyStyle) -> StateFile {
@@ -54,7 +67,7 @@ fn a_held_lane_runs_its_jobs_in_the_order_asked() {
     let mut saved = host.save_file(
         Path::new("/w/a.txt"),
         Arc::from(&b"b"[..]),
-        "a.txt".to_string(),
+        how(WriteIf::Always),
         outcome.clone(),
     );
     let mut read = host.read_file(Path::new("/w/a.txt"), ReadAs::Detect);
@@ -64,7 +77,7 @@ fn a_held_lane_runs_its_jobs_in_the_order_asked() {
 
     assert!(host.release_next("/w/a.txt"));
     assert_eq!(now(&mut saved), Some(()));
-    assert!(matches!(outcome.take(), Some(Ok(Some(_)))));
+    assert!(matches!(outcome.take(), Some(Ok(written)) if written.disk.is_some()));
     assert_eq!(text_of(&host, "/w/a.txt").as_deref(), Some("b"));
     assert!(now(&mut read).is_none(), "後ろの仕事はまだ実行しない");
 
@@ -124,7 +137,7 @@ fn a_kept_save_whose_waiter_is_gone_still_writes() {
     drop(host.save_file(
         Path::new("/w/a.txt"),
         Arc::from(&b"b"[..]),
-        "a.txt".to_string(),
+        how(WriteIf::Always),
         WriteOutcome::new(Sensitivity::Ordinary),
     ));
     assert_eq!(host.release_lane("/w/a.txt"), 1);
@@ -174,4 +187,93 @@ fn probing_tells_files_folders_and_missing_paths() {
     let missing = now(&mut host.probe(Path::new("/w/none.txt"))).unwrap();
     assert_eq!(missing.kind, PathKind::Missing);
     assert_eq!(missing.resolved, None);
+}
+
+/// 止めたレーンの先頭に来た保存は、書き始めたところで止まる（書き方を決めて、書いている状態を見せる）。後ろの保存は
+/// まだ始まらず、前の保存を書き終えてから書き始める
+#[test]
+fn a_held_lane_starts_the_save_at_its_head_and_keeps_the_rest_waiting() {
+    let host = MemoryHost::default().with_file("/w/a.txt", "a");
+    host.hold_lane("/w/a.txt");
+    let first = WriteOutcome::new(Sensitivity::Ordinary);
+    let second = WriteOutcome::new(Sensitivity::Ordinary);
+    drop(host.save_file(
+        Path::new("/w/a.txt"),
+        Arc::from(&b"b"[..]),
+        how(WriteIf::Always),
+        first.clone(),
+    ));
+    drop(host.save_file(
+        Path::new("/w/a.txt"),
+        Arc::from(&b"c"[..]),
+        how(WriteIf::Always),
+        second.clone(),
+    ));
+    assert_eq!(host.queued("/w/a.txt"), [JobKind::Save, JobKind::Save]);
+    assert!(matches!(first.phase(), WritePhase::ViaTemporary(_)));
+    assert_eq!(second.phase(), WritePhase::Preparing);
+    assert_eq!(host.held_write_phases().len(), 1);
+
+    assert!(host.release_next("/w/a.txt"));
+    assert_eq!(text_of(&host, "/w/a.txt").as_deref(), Some("b"));
+    assert!(matches!(second.phase(), WritePhase::ViaTemporary(_)));
+    assert!(second.is_writing());
+    assert_eq!(host.release_lane("/w/a.txt"), 1);
+    assert_eq!(text_of(&host, "/w/a.txt").as_deref(), Some("c"));
+}
+
+/// 書いてよい条件は、頼んだときでなく書き始めるときに確かめる: 前の仕事を待っている間にほかで書き換えられたら、
+/// 覚えている状態のままなら書く保存は書かない（ファイルは書き換えられたまま）
+#[test]
+fn the_write_condition_is_checked_when_the_save_starts() {
+    let host = MemoryHost::default().with_file("/w/a.txt", "a");
+    let known = host.stamp("/w/a.txt");
+    host.hold_lane("/w/a.txt");
+    let mut ahead = host.probe(Path::new("/w/a.txt"));
+    let outcome = WriteOutcome::new(Sensitivity::Ordinary);
+    drop(host.save_file(
+        Path::new("/w/a.txt"),
+        Arc::from(&b"mine"[..]),
+        how(WriteIf::Unchanged(KnownDisk::from(known))),
+        outcome.clone(),
+    ));
+    assert_eq!(host.queued("/w/a.txt"), [JobKind::Probe, JobKind::Save]);
+    host.write_file("/w/a.txt", "elsewhere");
+    assert_eq!(host.release_lane("/w/a.txt"), 2);
+    assert!(now(&mut ahead).is_some());
+    assert!(matches!(
+        outcome.take(),
+        Some(Err(NotSaved::Refused {
+            reason: NotWritten::ChangedElsewhere,
+            now: Some(_),
+        }))
+    ));
+    assert_eq!(text_of(&host, "/w/a.txt").as_deref(), Some("elsewhere"));
+    assert_eq!(host.save_methods(), []);
+}
+
+/// 何もなければ書く保存も、書き始めるときに確かめる: 前の仕事を待っている間にほかで作られたら書かない
+#[test]
+fn a_vacant_save_is_not_written_over_a_file_made_while_waiting() {
+    let host = MemoryHost::default();
+    host.hold_lane("/w/b.txt");
+    let mut ahead = host.probe(Path::new("/w/b.txt"));
+    let outcome = WriteOutcome::new(Sensitivity::Ordinary);
+    drop(host.save_file(
+        Path::new("/w/b.txt"),
+        Arc::from(&b"mine"[..]),
+        how(WriteIf::Vacant),
+        outcome.clone(),
+    ));
+    host.write_file("/w/b.txt", "elsewhere");
+    assert_eq!(host.release_lane("/w/b.txt"), 2);
+    assert!(now(&mut ahead).is_some());
+    assert!(matches!(
+        outcome.take(),
+        Some(Err(NotSaved::Refused {
+            reason: NotWritten::Exists,
+            ..
+        }))
+    ));
+    assert_eq!(text_of(&host, "/w/b.txt").as_deref(), Some("elsewhere"));
 }

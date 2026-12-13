@@ -2,8 +2,8 @@
 //!
 //! 待つのは閉じるウインドウの保存だけで、上限（[`EXIT_WAIT_LIMIT`]）まで。待つ前に 1 度セッションを書き出し（書いて
 //! いるタブは、保存していない変更として本文ごと）、上限を過ぎても書き終えなければ「保存がまだ終わっていません」と
-//! 尋ねる。待たせた保存が待たれてから書き終えるまでの時間は [`MemoryHost::writes_take`] で決める（本物の時間は
-//! 進めない）。
+//! 尋ねる。保存は、ファイルのレーンを止めて（[`MemoryHost::hold_lane`]）書き始めたところで止め、待たれてから
+//! 書き終えるまでの時間を [`MemoryHost::writes_take`] で決める（本物の時間は進めない）。
 //!
 //! 上限を過ぎて、残りがどれも名前を替える保存なら、尋ねずに手放して閉じる（元のファイルは前のまま、変更と一時
 //! ファイルのパスはセッションに残る）。尋ねるのは、その場で書いている保存があるときだけ。そのため、問いを確かめる
@@ -92,10 +92,11 @@ fn write_a<'a>(
     open_path(&workspace, cx, "/w/a.txt");
     cx.executor().advance_clock(AFTER_PERSIST);
     cx.run_until_parked();
-    host.hold_writes();
+    host.hold_lane("/w/a.txt");
     host.writes_take(takes);
     input(cx, "x");
     run_command(cx, "w");
+    host.release_until_writing("/w/a.txt");
     (workspace, cx)
 }
 
@@ -273,15 +274,21 @@ fn only_the_writes_of_the_closing_window_are_awaited(cx: &mut TestAppContext) {
     let first_window = first_cx.update(|window, _| window.window_handle());
     let (second, second_cx) = open_with(cx, &host, None, with_vim());
     open_path(&second, second_cx, "/w/b.txt");
+    host.hold_lane("/w/b.txt");
     input(second_cx, "x");
     run_command(second_cx, "w");
+    host.release_until_writing("/w/b.txt");
     drop(second);
     assert!(close_window(second_cx));
     assert!(!second_cx.has_pending_prompt());
     assert_eq!(host.bytes("/w/b.txt").as_deref(), Some(&b"ef\n"[..]));
     assert_eq!(host.bytes("/w/a.txt").as_deref(), Some(&b"abc\n"[..]));
     assert_eq!(second_cx.windows(), [first_window]);
-    assert_eq!(host.release_writes(), 1, "a.txt の保存はまだ書いている途中");
+    assert_eq!(
+        host.release_lane("/w/a.txt"),
+        1,
+        "a.txt の保存はまだ書いている途中"
+    );
     assert_eq!(host.bytes("/w/a.txt").as_deref(), Some(&b"bc\n"[..]));
 }
 
@@ -320,7 +327,7 @@ fn a_rename_save_that_outlasts_the_limit_is_abandoned_without_asking(cx: &mut Te
             temporary: temporaries.first().cloned()
         }]
     );
-    assert_eq!(host.release_writes(), 1);
+    assert_eq!(host.release_lane("/w/a.txt"), 1);
     assert_eq!(host.bytes("/w/a.txt").as_deref(), Some(&b"abc\n"[..]));
     assert_eq!(host.save_methods(), []);
 }
@@ -375,8 +382,10 @@ fn quitting_abandons_only_the_rename_saves(cx: &mut TestAppContext) {
     let host = host();
     let (workspace, cx) = write_a(&host, cx, NEVER);
     open_path(&workspace, cx, "/w/b.txt");
+    host.hold_lane("/w/b.txt");
     input(cx, "x");
     run_command(cx, "w");
+    host.release_until_writing("/w/b.txt");
     drop(workspace);
     let temporaries = held_temporaries(&host);
     assert_eq!(temporaries.len(), 1, "{:?}", host.held_write_phases());
@@ -411,8 +420,10 @@ fn waiting_does_not_abandon_the_rename_saves(cx: &mut TestAppContext) {
     let host = host();
     let (workspace, cx) = write_a(&host, cx, NEVER);
     open_path(&workspace, cx, "/w/b.txt");
+    host.hold_lane("/w/b.txt");
     input(cx, "x");
     run_command(cx, "w");
+    host.release_until_writing("/w/b.txt");
     drop(workspace);
     assert!(!close_window(cx));
     cx.simulate_prompt_answer("Wait");
@@ -435,9 +446,10 @@ fn the_temporary_of_a_sensitive_tab_is_not_written_to_the_session(cx: &mut TestA
     open_path(&workspace, cx, "/w/a.txt");
     open_path(&workspace, cx, "/w/b.txt");
     choose(&workspace, cx, &sample_secret());
-    host.hold_writes();
+    host.hold_lane("/w/b.txt");
     input(cx, "x");
     run_command(cx, "w");
+    host.release_until_writing("/w/b.txt");
     // ほかのタブを変えて、書き出しを起こす
     act(cx, crate::actions::SelectTab2);
     input(cx, "x");
@@ -446,7 +458,7 @@ fn the_temporary_of_a_sensitive_tab_is_not_written_to_the_session(cx: &mut TestA
     assert_eq!(held_temporaries(&host).len(), 1);
     assert!(host.last_session().is_some());
     assert_eq!(session_temporaries(&host), Vec::<PathBuf>::new());
-    host.release_writes();
+    host.release_lane("/w/b.txt");
 }
 
 /// 書き出しの合間でも、一時ファイルに書いている保存の一時ファイルはセッションに書く（落ちたときに残ったものを、
@@ -537,14 +549,15 @@ fn at_most_a_hundred_temporaries_are_kept_in_the_session(cx: &mut TestAppContext
         with_vim(),
     );
     open_path(&workspace, cx, "/w/a.txt");
-    host.hold_writes();
+    host.hold_lane("/w/a.txt");
     input(cx, "x");
     run_command(cx, "w");
+    host.release_until_writing("/w/a.txt");
     cx.executor().advance_clock(AFTER_PERSIST);
     cx.run_until_parked();
     let kept = session_temporaries(&host);
     assert_eq!(kept.len(), 100);
     assert_eq!(kept.first(), Some(&PathBuf::from("/w/.a.txt.zz-1-1.tmp")));
     assert_eq!(kept.last(), held_temporaries(&host).first());
-    host.release_writes();
+    host.release_lane("/w/a.txt");
 }

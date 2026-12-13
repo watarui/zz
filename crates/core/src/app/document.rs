@@ -2404,6 +2404,18 @@ impl Document {
         }
     }
 
+    /// このタブのファイルへの保存の書く仕事に添える、書いてよい条件。押し切らなければ、読んだとき・保存したときの
+    /// ディスクの状態のままなら書く（書く直前にほかで書き換えられていたら書かない）。ほかの変更を押し切るなら
+    /// いつでも書く
+    #[must_use]
+    pub fn write_if(&self, force: SaveForce) -> WriteIf {
+        if force.stops_for_other_changes() {
+            WriteIf::Unchanged(self.disk)
+        } else {
+            WriteIf::Always
+        }
+    }
+
     /// 固定長のレコードの言語なら、保存の前に気になる所（[`save_concerns_with`]。文書の文字コードと、そろっていれば
     /// その改行で比べる）。気になる所がない・レコードの言語でなければ `None`。`text` は今の本文で、レコードの言語なら
     /// 全部読む（[`Self::judge_save`] と違い、書くか止めるかは決めない。尋ねるかは Shell が決める）。

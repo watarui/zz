@@ -19,7 +19,7 @@ use zz_core::encoding::{DecodedFile, TextEncoding};
 use super::file::{self, LoadError, Probed, TemporaryFolders};
 use super::session::{self, SessionTextRead, TextFile};
 use super::usage_store::UsageStore;
-use super::{HostFuture, WriteOutcome};
+use super::{HostFuture, SaveHow, WriteOutcome};
 
 mod data;
 
@@ -37,19 +37,12 @@ pub enum FileJob {
         how: ReadAs,
         reply: Reply<FileRead>,
     },
-    /// 利用者のファイルに保存し、結果を `outcome` に置く（[`super::Host::save_file_in_background`] と同じ）
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "保存の入口を I/O ワーカーに移すまで、製品のコードからは使わない（一時的）"
-        )
-    )]
+    /// 書いてよい条件を書く直前に確かめてから、利用者のファイルに保存し、結果を `outcome` に置く
+    /// （[`super::Host::save_file`]）
     Save {
         path: PathBuf,
         bytes: Arc<[u8]>,
-        /// 書けたときのログに書く名前（伏せるかは、頼んだときに決める）
-        logged_name: String,
+        how: SaveHow,
         outcome: WriteOutcome,
         reply: Reply<()>,
     },
@@ -372,17 +365,17 @@ fn run(job: FileJob, context: &Context) {
         FileJob::Save {
             path,
             bytes,
-            logged_name,
+            how,
             outcome,
             reply,
         } => {
             let folders = context
                 .temporary_folders
                 .get_or_init(TemporaryFolders::of_environment);
-            outcome.put(file::save(
+            outcome.put(file::save_if(
                 &path,
                 &bytes,
-                &logged_name,
+                &how,
                 folders,
                 outcome.phase_mutex(),
             ));

@@ -10,9 +10,10 @@
 //! 設定で、本文の末尾に改行を足して書く（[`Document::adds_final_newline`](zz_core::app::document::Document::adds_final_newline)）。
 //! 本文に足すのは書けたあと（止めた保存・書けなかった保存では本文を変えない）。
 //!
-//! 書くのは裏のスレッド（[`Host::save_file_in_background`](crate::host::Host::save_file_in_background)）。書くバイト列は
-//! 画面のスレッドで作り、書き終えたら保存済みにする（付帯情報の `WriteStarted` から `Saved` まで）。書いている間の
-//! 操作:
+//! 書くのは I/O ワーカー（[`Host::save_file`](crate::host::Host::save_file)）。書くバイト列は画面のスレッドで作り、
+//! 書いてよい条件（[`WriteIf`]）を添えて頼む。I/O ワーカーが書く直前のディスクの印で条件を確かめ、合わなければ
+//! 書かずに返す（ほかで書き換えられていれば知らせる）。書き終えたら保存済みにする（付帯情報の `WriteStarted` から
+//! `Saved` まで）。書いている間の操作:
 //!
 //! - 編集は通す。書き終えても、その編集は保存していない変更のまま（末尾の改行は、書いている間に編集しなかったときだけ
 //!   本文に足す）。
@@ -31,8 +32,8 @@ use std::time::Instant;
 
 use gpui_kit::{Context, Window};
 use zz_core::app::document::{
-    Changes, CloseCheck, DiskStamp, DocumentEvent, DocumentNotice, FileWork, SaveForce,
-    SaveVerdict, Verdict, WriteTarget,
+    Changes, CloseCheck, DiskStamp, DocumentEvent, DocumentNotice, FileWork, NotWritten, SaveForce,
+    SaveVerdict, Verdict, WriteIf, WriteTarget,
 };
 use zz_core::encoding::{OriginalBytes, OriginalLineEndings};
 use zz_core::message;
@@ -45,7 +46,7 @@ use super::editor::TextChange;
 use super::external_change::composition_ended;
 use super::notices::Shown;
 use super::{DocumentView, DocumentViewEvent};
-use crate::host::WriteOutcome;
+use crate::host::{NotSaved, ParentFolder, SaveHow, WriteOutcome};
 use crate::rope_text::RopeText;
 
 // 固定長のレコードの保存の前の確かめ（ファイルの終わりの塊）
@@ -102,6 +103,8 @@ struct Writing {
     standardized: usize,
     /// 保存先のパスから判定した言語
     detected: Language,
+    /// 書いてよい条件（押し切って書いたなら、ほかの変更を上書きしたかをログに書く）
+    condition: WriteIf,
     after: AfterSave,
 }
 
@@ -289,10 +292,8 @@ impl DocumentView {
         if self.refuse_save(verdict, &path, now, QueuedSave { after, force }) {
             return;
         }
-        if verdict == SaveVerdict::WriteOverOtherChanges {
-            log::debug!("external_change.overwritten");
-        }
-        self.write_to(path, force.overwrite(), after, window, cx);
+        let condition = self.document.write_if(force);
+        self.write_to(path, condition, force.overwrite(), after, window, cx);
     }
 
     /// 読み取り専用・ほかで書き換えられた・読んでいる途中で書かないなら、知らせて真（`now` は判定に使ったディスクの
@@ -388,8 +389,9 @@ impl DocumentView {
                     this.save_then(after, overwrite, window, cx);
                     return;
                 }
+                // 名前にもう何かあれば、保存先のダイアログが上書きするかを尋ねた
                 let write = move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
-                    this.write_to(path, overwrite, after, window, cx);
+                    this.write_to(path, WriteIf::Always, overwrite, after, window, cx);
                 };
                 this.confirm_records_then(overwrite, write, window, cx);
             });
@@ -404,25 +406,23 @@ impl DocumentView {
         }
     }
 
-    /// 新しいファイルのタブを自分のファイルへ保存するなら、親のフォルダを作る（途中のフォルダも。あれば何もしない）。
+    /// 書く先 `path` の親のフォルダを作るか: 新しいファイルのタブを自分のファイルへ保存するなら作る（途中のフォルダも）。
     /// 読んだことのあるファイルと、別のファイルへの保存（名前を付けて保存）は作らない（なければ書けずに失敗する）
-    fn make_parent_of_new_file(&self, path: &Path) -> Result<(), crate::host::SaveError> {
-        let own_new_file = self.document.is_new_file() && self.document.path() == Some(path);
-        match path.parent() {
-            Some(parent) if own_new_file && !parent.as_os_str().is_empty() => self
-                .host
-                .create_dir(parent)
-                .map_err(crate::host::SaveError::Io),
-            _ => Ok(()),
+    fn parent_folder(&self, path: &Path) -> ParentFolder {
+        if self.document.is_new_file() && self.document.path() == Some(path) {
+            ParentFolder::Create
+        } else {
+            ParentFolder::Existing
         }
     }
 
     /// `path` に裏で書き始め、書けたら `after` をする（書けなければステータスバーに知らせる。
     /// 読み取り専用のタブのファイルへは、`Overwrite::Forced` でなければ書かない）。書くバイト列はここで作り、
-    /// 保存済みにするのは書き終えてから（[`Self::write_ended`]）
+    /// 保存済みにするのは書き終えてから（[`Self::write_ended`]）。I/O ワーカーが、書く直前に `condition` を確かめる
     pub(super) fn write_to(
         &mut self,
         path: PathBuf,
+        condition: WriteIf,
         overwrite: Overwrite,
         after: AfterSave,
         window: &mut Window,
@@ -485,10 +485,7 @@ impl DocumentView {
             };
         let original_bytes = self.document.after_save_bytes(&encoded, &written, &bytes);
         let original_line_endings = self.document.after_save(&written, &line_endings);
-        if let Err(error) = self.make_parent_of_new_file(&path) {
-            self.show_notice(Shown::error(&message!("Cannot save: {}", error)));
-            return;
-        }
+        let parent = self.parent_folder(&path);
         let encoded = match encoded {
             Cow::Owned(encoded) => Some(encoded),
             Cow::Borrowed(_) => None,
@@ -507,6 +504,7 @@ impl DocumentView {
             original_bytes,
             standardized: bytes.standardized(),
             detected,
+            condition,
             after,
             path,
         };
@@ -514,10 +512,14 @@ impl DocumentView {
         let outcome = WriteOutcome::new(self.save_sensitivity(&writing.path));
         let watched = self.watch_write(&writing.path, &outcome);
         // 名前を伏せるかは今決める（書き終える前にタブを閉じると、ログの切り替えが戻っていることがある）
-        let logged_name = crate::logger::file_value(&writing.path);
-        let written =
-            self.host
-                .save_file_in_background(&writing.path, payload, logged_name, outcome.clone());
+        let how = SaveHow {
+            condition,
+            parent,
+            logged_name: crate::logger::file_value(&writing.path),
+        };
+        let written = self
+            .host
+            .save_file(&writing.path, payload, how, outcome.clone());
         self.in_flight = Some(InFlight {
             writing,
             outcome,
@@ -544,7 +546,7 @@ impl DocumentView {
         else {
             return;
         };
-        let Some(Ok(disk)) = outcome.take() else {
+        let Some(Ok(written)) = outcome.take() else {
             return;
         };
         log::debug!("file.write_settled_on_quit");
@@ -556,7 +558,7 @@ impl DocumentView {
                 original_line_endings: writing.original_line_endings,
                 original_bytes: writing.original_bytes,
                 detected: writing.detected,
-                disk,
+                disk: written.disk,
             },
             &self.config,
         );
@@ -587,7 +589,15 @@ impl DocumentView {
         // `x:w`）は、編集の知らせが書き始めたあとに届いても、版は書いた版と同じ）
         let edited = self.current_revision(cx) != writing.revision;
         match outcome.take() {
-            Some(Ok(disk)) => {
+            Some(Ok(written)) => {
+                // 押し切って書いたなら、ほかの変更を上書きしたかをログに書く（比べるのは、書く直前の印と、まだ
+                // 保存済みにしていない付帯情報が覚えている状態）
+                if writing.condition == WriteIf::Always
+                    && self.document.path() == Some(writing.path.as_path())
+                    && self.document.changed_elsewhere(written.before)
+                {
+                    log::debug!("external_change.overwritten");
+                }
                 // 本文を書いた中身にそろえる。保存した版は、足した改行まで入れた版（書いている間に編集していたら
                 // 足さない: 打っている所の後ろを変えない。その編集は保存していない変更のまま）
                 let revision = if writing.final_newline && !edited {
@@ -622,12 +632,12 @@ impl DocumentView {
                         original_line_endings: writing.original_line_endings,
                         original_bytes: writing.original_bytes,
                         detected: writing.detected,
-                        disk,
+                        disk: written.disk,
                     },
                     window,
                     cx,
                 );
-                self.refresh_file_mode();
+                self.file_mode = written.mode;
                 self.refresh_git(window, cx);
                 match writing.after {
                     // 書いている間に打った文字があれば、閉じて失わない
@@ -638,16 +648,22 @@ impl DocumentView {
                     after => Self::after_save(after, cx),
                 }
             }
-            Some(Err(error)) => {
-                let disk = self.disk_after_failed_write(&writing.path);
+            // 書く直前の確かめで書かなかった: 覚えている印は覚え直さない（次の保存も止める）
+            Some(Err(NotSaved::Refused { reason, now })) => {
+                self.send_document(DocumentEvent::WriteFailed { disk: None }, window, cx);
+                self.refused(reason, &writing, now, edited, cx);
+            }
+            Some(Err(NotSaved::Failed { error, disk })) => {
+                // このタブのファイルに書こうとしたときだけ、書けなかったあとの印を覚え直す
+                let own = self.document.path() == Some(writing.path.as_path());
+                let disk = disk.filter(|_| own);
                 self.send_document(DocumentEvent::WriteFailed { disk }, window, cx);
                 self.show_notice(Shown::error(&message!("Cannot save: {}", error)));
             }
             // 置き場は書き終えてから Future が終わるので、ここへは来ない（来たら書けなかったものとして扱う）
             None => {
                 log::warn!("file.write_outcome_missing");
-                let disk = self.disk_after_failed_write(&writing.path);
-                self.send_document(DocumentEvent::WriteFailed { disk }, window, cx);
+                self.send_document(DocumentEvent::WriteFailed { disk: None }, window, cx);
             }
         }
         cx.notify();
@@ -656,11 +672,44 @@ impl DocumentView {
         }
     }
 
+    /// 書く直前の確かめで書かなかった保存を知らせる。ほかで書き換えられていたら止めたと知らせる（`now` は確かめた印）。
+    /// ただし `:wq` で、書くもの（保存していない変更）もなければ、書かずに閉じる（ディスクのほかの変更はそのまま
+    /// 残る）。名前にもう何かあれば、`!` なしでは書かないと知らせる（知らせとログに名前を出さない）
+    fn refused(
+        &mut self,
+        reason: NotWritten,
+        writing: &Writing,
+        now: Option<DiskStamp>,
+        edited: bool,
+        cx: &mut Context<Self>,
+    ) {
+        match reason {
+            NotWritten::ChangedElsewhere
+                if writing.after == AfterSave::Close
+                    && !edited
+                    && self.document.changes() == Changes::Saved =>
+            {
+                Self::after_save(AfterSave::Close, cx);
+            }
+            NotWritten::ChangedElsewhere => self.show_changed_on_disk(&writing.path, now),
+            NotWritten::Exists => {
+                log::debug!("file.save_as_refused reason=exists");
+                self.show_notice(&DocumentNotice::FileExists);
+            }
+        }
+    }
+
     /// テキストを `path`（このタブのファイルでない）に裏で書く（書けなければステータスバーに知らせる）。
     ///
     /// 書くバイト列は保存と同じ（末尾に足す改行・改行コード・文字コード）。このタブのファイル・保存した版・
-    /// 元に戻す履歴・本文は変えない（末尾の改行も、書いたものにだけ足す）。`:w ファイル`
-    pub(super) fn write_copy_to(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+    /// 元に戻す履歴・本文は変えない（末尾の改行も、書いたものにだけ足す）。`:w ファイル`。`!` がなければ、書く直前に
+    /// 名前にもう何かあれば書かない（Neovim の E13）
+    pub(super) fn write_copy_to(
+        &mut self,
+        path: PathBuf,
+        overwrite: Overwrite,
+        cx: &mut Context<Self>,
+    ) {
         let text = self.text(cx);
         let counts_trailing_line = self
             .active_vim()
@@ -693,11 +742,16 @@ impl DocumentView {
         let written_bytes = encoded.len();
         let outcome = WriteOutcome::new(self.save_sensitivity(&path));
         let watched = self.watch_write(&path, &outcome);
-        // 名前を伏せるかは今決める（機微な定義に当たる名前なら、パスで伏せる）
-        let logged_name = crate::logger::file_value(&path);
-        let writing =
-            self.host
-                .save_file_in_background(&path, encoded, logged_name, outcome.clone());
+        let how = SaveHow {
+            condition: match overwrite {
+                Overwrite::Unforced => WriteIf::Vacant,
+                Overwrite::Forced => WriteIf::Always,
+            },
+            parent: ParentFolder::Existing,
+            // 名前を伏せるかは今決める（機微な定義に当たる名前なら、パスで伏せる）
+            logged_name: crate::logger::file_value(&path),
+        };
+        let writing = self.host.save_file(&path, encoded, how, outcome.clone());
         cx.spawn(async move |this, cx| {
             writing.await;
             drop(watched);
@@ -715,7 +769,12 @@ impl DocumentView {
                         log::debug!("file.copy_written bytes={written_bytes}");
                         this.show_notice(Shown::info(&saved_notice(&path, standardized)));
                     }
-                    Some(Err(error)) => {
+                    // 知らせとログに名前を出さない
+                    Some(Err(NotSaved::Refused { .. })) => {
+                        log::debug!("file.copy_refused reason=exists");
+                        this.show_notice(&DocumentNotice::FileExists);
+                    }
+                    Some(Err(NotSaved::Failed { error, .. })) => {
                         this.show_notice(Shown::error(&message!("Cannot save: {}", error)));
                     }
                 }
@@ -777,16 +836,6 @@ impl DocumentView {
             let _ = this.update_in(cx, then);
         })
         .detach();
-    }
-
-    /// 書けなかった保存のあとの、このタブのファイルのディスクの今の印（ファイルがない・取れない・`path` がほかの
-    /// ファイルなら `None`）。その場で書く保存が途中で失敗すると、書きかけでファイルが変わるので、取り直して覚え
-    /// 直させる（[`DocumentEvent::WriteFailed`]。次の `:w` を「ほかで書き換えられた」と止めない）
-    fn disk_after_failed_write(&self, path: &Path) -> Option<DiskStamp> {
-        if self.write_target(path) == WriteTarget::OtherFile {
-            return None;
-        }
-        self.host.disk_stamp(path)
     }
 
     /// `path` がこのタブのファイルか。別の名前（`..` を含むパス・シンボリックリンク）で指していても、

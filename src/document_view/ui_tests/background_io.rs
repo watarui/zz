@@ -1,8 +1,8 @@
 //! ファイルを読み直す（`:e!`・文字コードを指定して開き直す）・保存するのを、裏のスレッドでする。読んでいる間・
 //! 書いている間の画面（ステータスバーの読み込み中・保存中）と、その間に来た操作を確かめる。
 //!
-//! 外界は記憶だけの [`MemoryHost`]。読み込みはファイルのレーンを [`MemoryHost::hold_lane`] で、保存は
-//! [`MemoryHost::hold_writes`] で止めておき、離すまでの間に操作を挟む。終了とウインドウを閉じるときに書き終えるまで
+//! 外界は記憶だけの [`MemoryHost`]。ファイルのレーンを [`MemoryHost::hold_lane`] で止めておき（保存は書き始めた
+//! ところで止まる）、離すまでの間に操作を挟む。終了とウインドウを閉じるときに書き終えるまで
 //! 待つのは `workspace` の `background_io_tests`。
 
 use std::sync::Arc;
@@ -72,9 +72,10 @@ fn release_reads(host: &MemoryHost, cx: &mut VisualTestContext) {
     cx.run_until_parked();
 }
 
-/// 待たせていた保存を 1 回分書いて、結果を渡す（書いた数を返す）
+/// 止めている `/w/a.txt` のレーンで、次の保存を書き終えて結果を渡す（前に並んでいるタブに戻ったときの印を取る仕事も
+/// 実行する。レーンは止めたまま。書き終えた保存の数を返す）
 fn release_writes(host: &MemoryHost, cx: &mut VisualTestContext) -> usize {
-    let released = host.release_writes();
+    let released = usize::from(host.release_save("/w/a.txt"));
     cx.run_until_parked();
     released
 }
@@ -207,7 +208,7 @@ fn returning_while_reading_does_not_read_again(cx: &mut TestAppContext) {
 fn saving_writes_in_the_background_and_is_saved_once_written(cx: &mut TestAppContext) {
     let (host, view, cx) = opened(cx);
     keys(cx, "x");
-    host.hold_writes();
+    host.hold_lane("/w/a.txt");
     keys(cx, ":w<enter>");
     assert_eq!(file_work(&view, cx), Some(FileWork::Writing));
     assert!(shows_file_work(cx));
@@ -227,7 +228,7 @@ fn saving_writes_in_the_background_and_is_saved_once_written(cx: &mut TestAppCon
 fn the_save_action_writes_in_the_background(cx: &mut TestAppContext) {
     let (host, view, cx) = opened(cx);
     keys(cx, "x");
-    host.hold_writes();
+    host.hold_lane("/w/a.txt");
     save(&view, cx);
     assert_eq!(file_work(&view, cx), Some(FileWork::Writing));
     assert_eq!(release_writes(&host, cx), 1);
@@ -238,7 +239,7 @@ fn the_save_action_writes_in_the_background(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn typing_while_writing_stays_unsaved(cx: &mut TestAppContext) {
     let (host, view, cx) = opened(cx);
-    host.hold_writes();
+    host.hold_lane("/w/a.txt");
     keys(cx, "x:w<enter>x");
     assert_eq!(text(&view, cx), "c\n");
     assert_eq!(release_writes(&host, cx), 1);
@@ -255,7 +256,7 @@ fn typing_while_writing_stays_unsaved(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn saving_again_while_writing_saves_once_written(cx: &mut TestAppContext) {
     let (host, view, cx) = opened(cx);
-    host.hold_writes();
+    host.hold_lane("/w/a.txt");
     keys(cx, "x:w<enter>x:w<enter>:w<enter>");
     assert_eq!(release_writes(&host, cx), 1);
     assert_eq!(bytes(&host, "/w/a.txt"), "bc\n");
@@ -271,7 +272,7 @@ fn saving_again_while_writing_saves_once_written(cx: &mut TestAppContext) {
 fn write_quit_closes_once_written(cx: &mut TestAppContext) {
     let (host, view, cx) = opened(cx);
     let closes = count_close_requests(&view, cx);
-    host.hold_writes();
+    host.hold_lane("/w/a.txt");
     keys(cx, "x:wq<enter>");
     assert_eq!(closes.get(), 0);
     assert_eq!(release_writes(&host, cx), 1);
@@ -284,7 +285,7 @@ fn write_quit_closes_once_written(cx: &mut TestAppContext) {
 fn write_quit_stays_open_when_typed_while_writing(cx: &mut TestAppContext) {
     let (host, view, cx) = opened(cx);
     let closes = count_close_requests(&view, cx);
-    host.hold_writes();
+    host.hold_lane("/w/a.txt");
     keys(cx, "x:wq<enter>x");
     assert_eq!(release_writes(&host, cx), 1);
     assert_eq!(closes.get(), 0);
@@ -298,7 +299,7 @@ fn write_quit_stays_open_when_typed_while_writing(cx: &mut TestAppContext) {
 fn write_quit_while_writing_writes_and_closes_afterwards(cx: &mut TestAppContext) {
     let (host, view, cx) = opened(cx);
     let closes = count_close_requests(&view, cx);
-    host.hold_writes();
+    host.hold_lane("/w/a.txt");
     keys(cx, "x:w<enter>x:wq<enter>");
     assert_eq!(release_writes(&host, cx), 1);
     assert_eq!(closes.get(), 0);
@@ -316,7 +317,7 @@ fn a_failed_write_says_so_and_stays_unsaved(cx: &mut TestAppContext) {
             .with_unwritable("/w/a.txt"),
     );
     let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
-    host.hold_writes();
+    host.hold_lane("/w/a.txt");
     keys(cx, "x:w<enter>");
     assert_eq!(release_writes(&host, cx), 1);
     let (notice, error) = message(&view, cx);
@@ -333,16 +334,18 @@ fn a_failed_write_says_so_and_stays_unsaved(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn returning_while_writing_does_not_check_the_disk(cx: &mut TestAppContext) {
     let (host, view, cx) = opened(cx);
-    host.hold_writes();
+    host.hold_lane("/w/a.txt");
     keys(cx, "x:w<enter>");
     host.write_file("/w/a.txt", "from vim\n");
     return_to(&view, cx);
     assert_ne!(message(&view, cx).0, CHANGED_ELSEWHERE);
     assert_eq!(release_writes(&host, cx), 1);
     assert_eq!(bytes(&host, "/w/a.txt"), "bc\n");
+    // タブに戻ったときの印を取る仕事のあとに、保存が並ぶ
     return_to(&view, cx);
     keys(cx, "x:w<enter>");
-    assert_eq!(release_writes(&host, cx), 1);
+    assert_eq!(host.release_lane("/w/a.txt"), 2);
+    cx.run_until_parked();
     assert_eq!(bytes(&host, "/w/a.txt"), "c\n");
 }
 
@@ -350,7 +353,7 @@ fn returning_while_writing_does_not_check_the_disk(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn save_as_while_writing_is_refused(cx: &mut TestAppContext) {
     let (host, view, cx) = opened(cx);
-    host.hold_writes();
+    host.hold_lane("/w/a.txt");
     keys(cx, "x:w<enter>:sav /w/b.txt<enter>");
     assert_eq!(message(&view, cx), (SAVING.to_string(), true));
     assert_eq!(release_writes(&host, cx), 1);
@@ -361,11 +364,12 @@ fn save_as_while_writing_is_refused(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn writing_a_copy_writes_in_the_background(cx: &mut TestAppContext) {
     let (host, view, cx) = opened(cx);
-    host.hold_writes();
+    host.hold_lane("/w/b.txt");
     keys(cx, "x:w /w/b.txt<enter>");
     assert_eq!(file_work(&view, cx), None);
     assert_eq!(host.bytes("/w/b.txt"), None);
-    assert_eq!(release_writes(&host, cx), 1);
+    assert_eq!(host.release_lane("/w/b.txt"), 1);
+    cx.run_until_parked();
     assert_eq!(bytes(&host, "/w/b.txt"), "bc\n");
     assert_eq!(message(&view, cx).0, "Saved /w/b.txt");
     assert!(unsaved(&view, cx));
@@ -382,7 +386,7 @@ fn the_final_newline_is_added_to_the_text_only_when_not_typed_while_writing(
         let (view, cx) = open_in(cx, &host, "/w/a.txt", |config| {
             config.files.final_newline = FinalNewline::Add;
         });
-        host.hold_writes();
+        host.hold_lane("/w/a.txt");
         keys(cx, "x:w<enter>");
         if typed {
             keys(cx, "x");
@@ -403,13 +407,14 @@ fn the_final_newline_is_added_to_the_text_only_when_not_typed_while_writing(
 #[gpui_kit::test]
 fn revert_while_writing_is_refused(cx: &mut TestAppContext) {
     let (host, view, cx) = opened(cx);
-    host.hold_writes();
+    host.hold_lane("/w/a.txt");
     keys(cx, "x:w<enter>:e!<enter>");
     assert_eq!(message(&view, cx), (SAVING.to_string(), true));
     assert_eq!(file_work(&view, cx), Some(FileWork::Writing));
     assert_eq!(release_writes(&host, cx), 1);
     assert_eq!(file_work(&view, cx), None);
     assert!(!unsaved(&view, cx));
+    host.release_lane("/w/a.txt");
     keys(cx, ":e!<enter>");
     assert_eq!(text(&view, cx), "bc\n");
     assert_eq!(message(&view, cx).0, "Reopened with UTF-8");

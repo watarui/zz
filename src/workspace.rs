@@ -1957,6 +1957,8 @@ impl Workspace {
     /// 選んでいるタブで知らせる（閉じたタブの画面には出せない。書いたつもりで本文を捨てたままにしない）。書いている
     /// 途中の保存は、終了するとき・ウインドウを閉じるときに待つものとして覚える
     fn report_writes_after_close(&mut self, view: &Entity<DocumentView>, cx: &mut Context<Self>) {
+        use crate::host::NotSaved;
+        use zz_core::app::document::{DocumentNotice, NotWritten};
         for watch in view.update(cx, |view, _| view.take_write_watches()) {
             if watch.outcome.is_writing() {
                 self.writes_after_close.push(watch.outcome.clone());
@@ -1965,16 +1967,29 @@ impl Workspace {
                 // 送る側は送らずに、書き終えたときに落ちる
                 let _ = watch.written.recv().await;
                 // タブの画面がまだあって、結果を取り出して知らせたなら何もしない
-                let Some(Err(error)) = watch.outcome.take() else {
+                let Some(Err(not_saved)) = watch.outcome.take() else {
                     return;
                 };
-                log::warn!("file.write_failed_after_close");
                 let name = watch
                     .path
                     .file_name()
                     .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
-                let _ = this.update(cx, |this, cx| {
-                    this.show_error(&message!("Cannot save {}: {}", name, error), cx);
+                let _ = this.update(cx, |this, cx| match not_saved {
+                    NotSaved::Failed { error, .. } => {
+                        log::warn!("file.write_failed_after_close");
+                        this.show_error(&message!("Cannot save {}: {}", name, error), cx);
+                    }
+                    // 書く直前の確かめで書かなかった（ファイルは前のまま）
+                    NotSaved::Refused { reason, .. } => {
+                        log::warn!("file.write_refused_after_close reason={reason:?}");
+                        let notice = match reason {
+                            NotWritten::ChangedElsewhere => {
+                                DocumentNotice::ChangedOnDisk(this.config.keymap)
+                            }
+                            NotWritten::Exists => DocumentNotice::FileExists,
+                        };
+                        this.post_notice(Shown::from(&notice), cx);
+                    }
                 });
             })
             .detach();

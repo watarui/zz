@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
 use zz_core::app::clipboard_expiry::ClipboardReach;
-use zz_core::app::document::DiskStamp;
+use zz_core::app::document::{DiskStamp, NotWritten};
 use zz_core::app::save_method::{
     self, AfterFailure, FailedStep, FileFacts, FileKind, FolderKind, InPlaceReason, Ownership,
     Proceed, SaveMethod, TemporaryId, WriteAccess, WritePhase,
@@ -17,8 +17,10 @@ use zz_core::encoding::{DecodedFile, FileMode, TextEncoding};
 use zz_core::git::GitInfo;
 use zz_core::i18n::Message;
 
-use super::io_worker::{self, FileJob, FileRead, JobKind, LaneKey, ReadAs};
-use super::{Host, HostFuture, Reveal, WriteOutcome, WriteResult};
+use super::io_worker::{self, FileJob, FileRead, JobKind, LaneKey, ReadAs, Reply};
+use super::{
+    Host, HostFuture, NotSaved, ParentFolder, Reveal, SaveHow, WriteOutcome, WriteResult, Written,
+};
 use crate::external_command::CommandFailure;
 use crate::host::file::{LoadError, PathKind, Probed, SaveError};
 use crate::host::session::{Ledger, Session, SessionTextRead, TextFile, TextProblem};
@@ -134,17 +136,16 @@ pub struct MemoryHost {
     loads: Mutex<HashMap<PathBuf, usize>>,
     /// ディスクの印を取った（stat した）回数（たどったあとのパスごと。ファイルがなかったときも数える）
     stamps: Mutex<HashMap<PathBuf, usize>>,
-    /// 止めているレーン（鍵 → 預かっている仕事。頼まれた順。[`MemoryHost::hold_lane`]）。ないレーンの仕事は、
-    /// 頼まれたときに実行する
-    held_lanes: Mutex<HashMap<LaneKey, VecDeque<FileJob>>>,
+    /// 止めているレーン（鍵 → 書き始めて止まっている保存と、預かっている仕事。[`MemoryHost::hold_lane`]）。ないレーンの
+    /// 仕事は、頼まれたときに実行する
+    held_lanes: Mutex<HashMap<LaneKey, HeldLane>>,
+    /// 止めているレーンで書き始めた保存の通し番号（書き始めた順を見せる。[`MemoryHost::held_write_phases`]）
+    held_write_serial: AtomicU64,
     /// git の情報（開いたパスごと）。置いていないファイルはリポジトリの外
     git_status: Mutex<HashMap<PathBuf, GitInfo>>,
     /// git の情報を待たせているなら、渡すのを待っている結果（頼まれた順。[`MemoryHost::hold_git_status`]）。
     /// `None` ならすぐ渡す
     held_git_status: Mutex<Option<Vec<Delivery>>>,
-    /// 裏で書く保存を待たせているなら、まだ書いていない保存（頼まれた順。[`MemoryHost::hold_writes`]）。`None` なら
-    /// すぐ書く
-    held_writes: Mutex<Option<Vec<HeldWrite>>>,
     /// 待たせている保存が、待たれてから書き終えるまでの時間（[`Self::writes_take`]。既定は 0: 待てばすぐ書き終える）
     write_time: Mutex<Duration>,
     /// 裏で書いている保存を待つよう頼まれた上限（頼まれた順。[`Host::wait_for_writes`]）
@@ -172,21 +173,39 @@ pub struct MemoryHost {
 /// 待たせている裏の結果を、待っている側に渡す仕事（[`MemoryHost::release_git_status`]）
 type Delivery = Box<dyn FnOnce() + Send>;
 
-/// 裏で書く保存の結果（書けたら、書いたあとのディスクの印）
-/// 待たせている保存（[`MemoryHost::hold_writes`]）: 書く先と中身と、結果の置き場と、書き終えるのを待っている側
+/// 止めているレーン（[`MemoryHost::hold_lane`]）
+#[derive(Default)]
+struct HeldLane {
+    /// 書き始めて止まっている保存（レーンの先頭。書く直前の確かめをして書き方を決め、一時ファイルを作ったところで
+    /// 止まる。応答しなくなったディスクの代わり）
+    writing: Option<HeldWrite>,
+    /// まだ始まっていない仕事（頼まれた順）
+    queue: VecDeque<FileJob>,
+}
+
+/// 止めているレーンで、書き始めて止まっている保存: 書く先と中身と、書き始めたときに決めたことと、結果の置き場と返し先
 struct HeldWrite {
     path: PathBuf,
     bytes: Arc<[u8]>,
     logged_name: String,
-    /// 頼まれたときに決めた書き方
-    start: Start,
+    started: Started,
     outcome: WriteOutcome,
-    sender: smol::channel::Sender<()>,
+    reply: Reply<()>,
+    /// 書き始めた順（[`MemoryHost::held_write_phases`]）
+    order: u64,
     /// 待たれた時間の合計（[`Host::wait_for_writes`] の上限を足していく。[`MemoryHost::writes_take`] に届いたら書く）
     waited: Duration,
 }
 
-/// 頼まれたときに決めた保存の書き方（本物の裏のスレッドが、書く先を調べて一時ファイルを作るまで）
+/// 書き始めたときに決めたこと: 書く直前の印と、書き方
+#[derive(Debug)]
+struct Started {
+    /// 書く直前の印（確かめに使ったもの）
+    before: Option<DiskStamp>,
+    start: Start,
+}
+
+/// 書き始めたときに決めた保存の書き方（本物の裏のスレッドが、書く先を調べて一時ファイルを作るまで）
 #[derive(Debug)]
 enum Start {
     /// 一時ファイル（このパス）に書いてから名前を替える
@@ -195,6 +214,10 @@ enum Start {
     InPlace(InPlaceReason),
     /// 一時ファイルを作れずに失敗する
     Fail(std::io::ErrorKind),
+    /// 親のフォルダを作れずに失敗する
+    NoParent,
+    /// 書く直前の確かめで、書かない
+    Refused(NotWritten),
 }
 
 /// テストの環境の自分の番号と、ほかの人の番号（持ち主を比べる）
@@ -427,15 +450,18 @@ impl MemoryHost {
         lock(&self.inodes).get(&resolved).copied()
     }
 
-    /// 待たせている保存の、書いている状態（頼まれた順）
+    /// 止めているレーンで書き始めて止まっている保存の、書いている状態（書き始めた順）
     pub fn held_write_phases(&self) -> Vec<WritePhase> {
-        lock(&self.held_writes)
-            .as_ref()
-            .map_or_else(Vec::new, |held| {
-                held.iter()
-                    .map(|write| phase_of(&write.outcome).clone())
-                    .collect()
-            })
+        let lanes = lock(&self.held_lanes);
+        let mut writes: Vec<&HeldWrite> = lanes
+            .values()
+            .filter_map(|lane| lane.writing.as_ref())
+            .collect();
+        writes.sort_by_key(|write| write.order);
+        writes
+            .into_iter()
+            .map(|write| phase_of(&write.outcome).clone())
+            .collect()
     }
 
     /// 読めないファイルにする・読めるファイルに戻す（ほかのアプリがアクセス権を変えた。ディスクの印は取れる）
@@ -711,39 +737,85 @@ impl MemoryHost {
     }
 
     /// レーン `path` の仕事（[`Host::submit`]）を、実行せずに預かる（応答しないディスクの代わり。ほかのレーンの仕事は
-    /// 頼まれたときに実行する）
+    /// 頼まれたときに実行する）。レーンの先頭に来た保存は、書き始めたところで止まる: 書く直前の確かめをして書き方を
+    /// 決め、一時ファイルを作り、書いている状態を見せる（[`Self::held_write_phases`]）。書き終えるのは、離すときか、
+    /// 終了のときに待たれて [`Self::writes_take`] の時間が過ぎたとき
     pub fn hold_lane(&self, path: &str) {
         lock(&self.held_lanes)
             .entry(LaneKey::of(Path::new(path)))
             .or_default();
     }
 
-    /// 止めているレーン `path` の先頭の仕事を 1 つ実行して、結果を返す（レーンは止めたまま）。待つ側がいなくなった
-    /// 読む・調べる仕事は、実行せずに捨てて次へ進む。実行したか
+    /// 止めているレーン `path` の先頭の仕事を 1 つ実行して（書き始めて止まっている保存なら書き終えて）、結果を返す
+    /// （レーンは止めたまま）。待つ側がいなくなった読む・調べる仕事は、実行せずに捨てて次へ進む。実行したか
     pub fn release_next(&self, path: &str) -> bool {
         let key = LaneKey::of(Path::new(path));
-        loop {
-            let job = lock(&self.held_lanes)
-                .get_mut(&key)
-                .and_then(VecDeque::pop_front);
+        let ran = loop {
+            let (writing, job) = {
+                let mut lanes = lock(&self.held_lanes);
+                let Some(lane) = lanes.get_mut(&key) else {
+                    return false;
+                };
+                match lane.writing.take() {
+                    Some(writing) => (Some(writing), None),
+                    None => (None, lane.queue.pop_front()),
+                }
+            };
+            if let Some(writing) = writing {
+                self.finish_held(writing);
+                break true;
+            }
             let Some(job) = job else {
-                return false;
+                break false;
             };
             if !job.abandoned() {
                 self.run_job(job);
-                return true;
+                break true;
             }
+        };
+        self.start_held_head(&key);
+        ran
+    }
+
+    /// 止めているレーン `path` で、保存より前に並んでいる仕事（`:` のパレットを閉じてタブに戻ったときの印を取る仕事
+    /// など）を実行し、先頭の保存を書き始めたところで止める（レーンは止めたまま）。実行した数を返す
+    pub fn release_until_writing(&self, path: &str) -> usize {
+        let key = LaneKey::of(Path::new(path));
+        let mut ran = 0;
+        loop {
+            let ahead = lock(&self.held_lanes)
+                .get(&key)
+                .is_some_and(|lane| lane.writing.is_none() && !lane.queue.is_empty());
+            if !ahead || !self.release_next(path) {
+                return ran;
+            }
+            ran += 1;
         }
     }
 
-    /// レーン `path` を離す: 預かっていた仕事を、頼まれた順に全部実行して結果を返す（待つ側がいなくなった読む・
-    /// 調べる仕事は捨てる）。そのあとの仕事は、頼まれたときに実行する。実行した数を返す
+    /// 止めているレーン `path` で、次の保存を書き終える（前に並んでいる仕事も実行する。レーンは止めたまま）。書き終えた
+    /// 保存があったか
+    pub fn release_save(&self, path: &str) -> bool {
+        self.release_until_writing(path);
+        let writing = lock(&self.held_lanes)
+            .get(&LaneKey::of(Path::new(path)))
+            .is_some_and(|lane| lane.writing.is_some());
+        writing && self.release_next(path)
+    }
+
+    /// レーン `path` を離す: 書き始めて止まっている保存を書き終え、預かっていた仕事を頼まれた順に全部実行して結果を
+    /// 返す（待つ側がいなくなった読む・調べる仕事は捨てる）。そのあとの仕事は、頼まれたときに実行する。実行した数を
+    /// 返す
     pub fn release_lane(&self, path: &str) -> usize {
-        let queue = lock(&self.held_lanes)
+        let lane = lock(&self.held_lanes)
             .remove(&LaneKey::of(Path::new(path)))
             .unwrap_or_default();
         let mut ran = 0;
-        for job in queue {
+        if let Some(writing) = lane.writing {
+            self.finish_held(writing);
+            ran += 1;
+        }
+        for job in lane.queue {
             if !job.abandoned() {
                 self.run_job(job);
                 ran += 1;
@@ -752,11 +824,57 @@ impl MemoryHost {
         ran
     }
 
-    /// 止めているレーン `path` に預かっている仕事の種類（頼まれた順）
+    /// 止めているレーン `path` にある仕事の種類（書き始めて止まっている保存が先頭。あとは頼まれた順）
     pub fn queued(&self, path: &str) -> Vec<JobKind> {
         lock(&self.held_lanes)
             .get(&LaneKey::of(Path::new(path)))
-            .map_or_else(Vec::new, |queue| queue.iter().map(FileJob::kind).collect())
+            .map_or_else(Vec::new, |lane| {
+                lane.writing
+                    .iter()
+                    .map(|_| JobKind::Save)
+                    .chain(lane.queue.iter().map(FileJob::kind))
+                    .collect()
+            })
+    }
+
+    /// 止めているレーン `key` の先頭が、まだ始まっていない保存なら、書き始めて止める
+    fn start_held_head(&self, key: &LaneKey) {
+        let job = {
+            let mut lanes = lock(&self.held_lanes);
+            let Some(lane) = lanes.get_mut(key) else {
+                return;
+            };
+            if lane.writing.is_some()
+                || lane.queue.front().map(FileJob::kind) != Some(JobKind::Save)
+            {
+                return;
+            }
+            lane.queue.pop_front()
+        };
+        let Some(FileJob::Save {
+            path,
+            bytes,
+            how,
+            outcome,
+            reply,
+        }) = job
+        else {
+            return;
+        };
+        let started = self.start(&path, &how, &outcome);
+        let writing = HeldWrite {
+            path,
+            bytes,
+            logged_name: how.logged_name,
+            started,
+            outcome,
+            reply,
+            order: self.held_write_serial.fetch_add(1, Ordering::Relaxed),
+            waited: Duration::ZERO,
+        };
+        if let Some(lane) = lock(&self.held_lanes).get_mut(key) {
+            lane.writing = Some(writing);
+        }
     }
 
     /// 仕事を 1 つ記憶の上で実行して、結果を返す（このスレッドで。待つ側がもういなければ、結果は捨てる）
@@ -779,12 +897,12 @@ impl MemoryHost {
             FileJob::Save {
                 path,
                 bytes,
-                logged_name,
+                how,
                 outcome,
                 reply,
             } => {
-                let start = self.start(&path, &outcome);
-                outcome.put(self.finish(&path, &bytes, &logged_name, &start, &outcome));
+                let started = self.start(&path, &how, &outcome);
+                outcome.put(self.finish(&path, &bytes, &how.logged_name, &started, &outcome));
                 let _ = reply.try_send(());
             }
             FileJob::Probe { path, reply } => {
@@ -898,27 +1016,9 @@ impl MemoryHost {
         deliver_held(&self.held_git_status)
     }
 
-    /// 裏で書く保存（[`Host::save_file_in_background`]）を、[`Self::release_writes`] まで書かずに待たせる（書いている
-    /// 間の操作を確かめる）。書くのは渡すとき
-    pub fn hold_writes(&self) {
-        lock(&self.held_writes).get_or_insert_with(Vec::new);
-    }
-
-    /// 待たせていた保存を、頼まれた順に書いて結果を渡す（そのあとに頼まれたものも、また待たせる）。書いた数を返す
-    pub fn release_writes(&self) -> usize {
-        let pending = lock(&self.held_writes)
-            .as_mut()
-            .map_or_else(Vec::new, std::mem::take);
-        let count = pending.len();
-        for write in pending {
-            self.finish_held(&write);
-        }
-        count
-    }
-
-    /// 待たせている保存が、終了するとき・ウインドウを閉じるときに待たれてから書き終えるまでの時間（本物の時間は
-    /// 進めない。[`Host::wait_for_writes`] の上限を足していき、届いたら書く）。上限より長くすると、待ち終えても
-    /// 書き終えない（応答しないディスク）。待たれる前に [`Self::release_writes`] で書くこともできる
+    /// 止めているレーンで書き始めて止まっている保存が、終了するとき・ウインドウを閉じるときに待たれてから書き終える
+    /// までの時間（本物の時間は進めない。[`Host::wait_for_writes`] の上限を足していき、届いたら書く）。上限より長く
+    /// すると、待ち終えても書き終えない（応答しないディスク）。待たれる前に [`Self::release_lane`] で書くこともできる
     pub fn writes_take(&self, time: Duration) {
         *lock(&self.write_time) = time;
     }
@@ -933,20 +1033,23 @@ impl MemoryHost {
         lock(&self.write_waits).clone()
     }
 
-    /// 待たせていた保存 1 つを書いて、結果を渡す
-    fn finish_held(&self, write: &HeldWrite) {
-        write.outcome.put(self.finish(
-            &write.path,
-            &write.bytes,
-            &write.logged_name,
-            &write.start,
-            &write.outcome,
-        ));
+    /// 書き始めて止まっている保存 1 つを書き終えて、結果を渡す
+    fn finish_held(&self, write: HeldWrite) {
+        let HeldWrite {
+            path,
+            bytes,
+            logged_name,
+            started,
+            outcome,
+            reply,
+            ..
+        } = write;
+        outcome.put(self.finish(&path, &bytes, &logged_name, &started, &outcome));
         // 待っている側がもういなければ（タブを閉じた）知らせない（書くことは書く）
-        let _ = write.sender.try_send(());
+        let _ = reply.try_send(());
     }
 
-    /// 書く先を調べた結果（本物の `file::save` が `lstat`・`stat` で調べるもの）
+    /// 書く先を調べた結果（本物の `file::save_if` が `lstat`・`stat` で調べるもの）
     fn facts(&self, path: &Path) -> FileFacts {
         let resolved = self.resolve(path);
         let exists = lock(&self.files).contains_key(&resolved);
@@ -990,19 +1093,51 @@ impl MemoryHost {
         }
     }
 
-    /// 保存を頼まれたときに、書き方を決めて、書いている状態を移す（本物の裏のスレッドが、書く先を調べて一時ファイルを
-    /// 作り、持ち主を当てて確かめるまで。待たせている保存も、決めた書き方の状態を見せる）
-    fn start(&self, path: &Path, outcome: &WriteOutcome) -> Start {
+    /// 書き始める: 頼まれたら親のフォルダを作り、書く直前の印で書いてよい条件を確かめ、書き方を決めて、書いている状態を
+    /// 移す（本物の裏のスレッドが、書く先を調べて一時ファイルを作り、持ち主を当てて確かめるまで。止めているレーンで
+    /// 書き始めた保存も、決めた書き方の状態を見せる）
+    fn start(&self, path: &Path, how: &SaveHow, outcome: &WriteOutcome) -> Started {
+        if how.parent == ParentFolder::Create
+            && let Some(parent) = path
+                .parent()
+                .filter(|parent| !parent.as_os_str().is_empty())
+            && self.create_dir(parent).is_err()
+        {
+            return Started {
+                before: None,
+                start: Start::NoParent,
+            };
+        }
+        let before = self.stamp_before_write(path);
+        if let Err(reason) = how.condition.check(before) {
+            return Started {
+                before,
+                start: Start::Refused(reason),
+            };
+        }
         let resolved = self.resolve(path);
-        let reason = match save_method::choose(&self.facts(path)) {
-            SaveMethod::InPlace(reason) => reason,
+        let start = match save_method::choose(&self.facts(path)) {
+            SaveMethod::InPlace(reason) => {
+                let _ = phase_of(outcome).enter_in_place();
+                Start::InPlace(reason)
+            }
             SaveMethod::Rename => match self.via_temporary(path, &resolved, outcome) {
-                Ok(()) => return Start::ViaTemporary,
-                Err(start) => return start,
+                Ok(()) => Start::ViaTemporary,
+                Err(start) => start,
             },
         };
-        let _ = phase_of(outcome).enter_in_place();
-        Start::InPlace(reason)
+        Started { before, start }
+    }
+
+    /// 書く直前に取る印（本物はフォルダにも印がある。記憶のフォルダは、置いたファイルのあるフォルダ）
+    fn stamp_before_write(&self, path: &Path) -> Option<DiskStamp> {
+        self.disk_stamp(path).or_else(|| {
+            self.is_dir(path).then_some(DiskStamp {
+                modified: SystemTime::UNIX_EPOCH,
+                len: 0,
+                inode: None,
+            })
+        })
     }
 
     /// 名前を替える保存の一時ファイルを作り、持ち主を当てて確かめる。作れない・当てられないなら、その場で書くか失敗
@@ -1065,18 +1200,58 @@ impl MemoryHost {
         }
     }
 
+    /// 決めた書き方で書き、書けたら書いたあとの印とアクセス権と解いたパスを添える。書けなければ書けなかったあとの印を
+    /// 添える（手放したときは取らない）。書く直前の確かめで書かないと決めていたら書かない
+    fn finish(
+        &self,
+        path: &Path,
+        bytes: &[u8],
+        logged_name: &str,
+        started: &Started,
+        outcome: &WriteOutcome,
+    ) -> WriteResult {
+        if let Start::Refused(reason) = started.start {
+            return Err(NotSaved::Refused {
+                reason,
+                now: started.before,
+            });
+        }
+        match self.write_started(path, bytes, logged_name, &started.start, outcome) {
+            Ok(disk) => Ok(Written {
+                before: started.before,
+                disk,
+                mode: self.file_mode(path).ok(),
+                real_path: self.canonical_path(path),
+            }),
+            Err(SaveError::Abandoned) => Err(NotSaved::Failed {
+                error: SaveError::Abandoned,
+                disk: None,
+            }),
+            Err(error) => Err(NotSaved::Failed {
+                error,
+                disk: self.disk_stamp(path),
+            }),
+        }
+    }
+
     /// 決めた書き方で書き、書けたら書いたあとの印を取る（本物と同じく、名前を替える保存は inode を新しくし、その場で
     /// 書く保存は保つ。書けてから保存したことのログを書く）。手放されていたら書かない
-    fn finish(
+    fn write_started(
         &self,
         path: &Path,
         bytes: &[u8],
         logged_name: &str,
         start: &Start,
         outcome: &WriteOutcome,
-    ) -> WriteResult {
+    ) -> Result<Option<DiskStamp>, SaveError> {
         let reason = match start {
             Start::Fail(kind) => return Err(SaveError::Io(std::io::Error::from(*kind))),
+            Start::NoParent => {
+                return Err(SaveError::Io(std::io::Error::from(
+                    std::io::ErrorKind::PermissionDenied,
+                )));
+            }
+            Start::Refused(_) => return Err(SaveError::Abandoned),
             Start::InPlace(reason) => *reason,
             Start::ViaTemporary => match self.rename(path, bytes, logged_name, outcome)? {
                 Some(reason) => reason,
@@ -1139,6 +1314,21 @@ impl MemoryHost {
         );
         lock(&self.save_methods).push(SaveMethod::Rename);
         Ok(None)
+    }
+
+    /// そのファイルの今のディスクの印（ないファイルは `None`。取った回数には数えない。テストが、覚えている印を作る）
+    pub fn stamp(&self, path: &str) -> Option<DiskStamp> {
+        let resolved = self.resolve(Path::new(path));
+        let len = lock(&self.files).get(&resolved)?.len();
+        let tick = lock(&self.modified)
+            .get(&resolved)
+            .copied()
+            .unwrap_or_default();
+        Some(DiskStamp {
+            modified: SystemTime::UNIX_EPOCH + Duration::from_secs(tick),
+            len: u64::try_from(len).unwrap_or(u64::MAX),
+            inode: lock(&self.inodes).get(&resolved).copied(),
+        })
     }
 
     /// そのファイルのディスクの印を取った回数
@@ -1238,82 +1428,38 @@ impl Host for MemoryHost {
         }
     }
 
-    /// 更新時刻は、書いたときの時計の秒
+    /// 更新時刻は、書いたときの時計の秒（取った回数を数える）
     fn disk_stamp(&self, path: &Path) -> Option<DiskStamp> {
-        let resolved = self.resolve(path);
-        *lock(&self.stamps).entry(resolved.clone()).or_default() += 1;
-        let len = lock(&self.files).get(&resolved)?.len();
-        let tick = lock(&self.modified)
-            .get(&resolved)
-            .copied()
-            .unwrap_or_default();
-        Some(DiskStamp {
-            modified: SystemTime::UNIX_EPOCH + Duration::from_secs(tick),
-            len: u64::try_from(len).unwrap_or(u64::MAX),
-            inode: lock(&self.inodes).get(&resolved).copied(),
-        })
+        *lock(&self.stamps).entry(self.resolve(path)).or_default() += 1;
+        self.stamp(&path.to_string_lossy())
     }
 
-    /// 待たせていなければ、頼まれたときに書く。待たせていれば、[`MemoryHost::release_writes`] で書くまで届かない
-    fn save_file_in_background(
-        &self,
-        path: &Path,
-        bytes: Arc<[u8]>,
-        logged_name: String,
-        outcome: WriteOutcome,
-    ) -> HostFuture<()> {
-        let start = self.start(path, &outcome);
-        let mut held = lock(&self.held_writes);
-        let Some(pending) = held.as_mut() else {
-            drop(held);
-            outcome.put(self.finish(path, &bytes, &logged_name, &start, &outcome));
-            return Box::pin(std::future::ready(()));
-        };
-        let (sender, receiver) = smol::channel::bounded(1);
-        pending.push(HeldWrite {
-            path: path.to_path_buf(),
-            bytes,
-            logged_name,
-            start,
-            outcome,
-            sender,
-            waited: Duration::ZERO,
-        });
-        Box::pin(async move {
-            // 書かないまま捨てた（テストが終わった）: 終わらない
-            if receiver.recv().await.is_err() {
-                std::future::pending::<()>().await;
-            }
-        })
-    }
-
-    /// 本物は上限まで書き終えるのを待つので、待たせていた保存のうち `writes` にあるものは、待った時間の合計が書く
-    /// 時間（[`MemoryHost::writes_take`]）に届いたらここで書く。ほかの保存（ほかのウインドウのもの）は待たない
+    /// 本物は上限まで書き終えるのを待つので、止めているレーンで書き始めて止まっている保存のうち `writes` にあるものは、
+    /// 待った時間の合計が書く時間（[`MemoryHost::writes_take`]）に届いたらここで書く。ほかの保存（ほかのウインドウの
+    /// もの）は待たない。書き終えたレーンは止めたまま、次の保存を書き始める
     fn wait_for_writes(&self, writes: &[WriteOutcome], limit: Duration) -> Vec<WriteOutcome> {
         lock(&self.write_waits).push(limit);
         let write_time = *lock(&self.write_time);
-        let finished: Vec<HeldWrite> = {
-            let mut held = lock(&self.held_writes);
-            let pending = held.as_mut().map_or_else(Vec::new, std::mem::take);
-            let (finished, still): (Vec<_>, Vec<_>) = pending
-                .into_iter()
-                .map(|mut write| {
-                    if writes.iter().any(|waited| waited.same(&write.outcome)) {
-                        write.waited = write.waited.saturating_add(limit);
+        let finished: Vec<(LaneKey, HeldWrite)> = {
+            let mut lanes = lock(&self.held_lanes);
+            lanes
+                .iter_mut()
+                .filter_map(|(key, lane)| {
+                    let write = lane.writing.as_mut()?;
+                    if !writes.iter().any(|waited| waited.same(&write.outcome)) {
+                        return None;
                     }
-                    write
+                    write.waited = write.waited.saturating_add(limit);
+                    if write.waited < write_time {
+                        return None;
+                    }
+                    lane.writing.take().map(|write| (key.clone(), write))
                 })
-                .partition(|write| {
-                    writes.iter().any(|waited| waited.same(&write.outcome))
-                        && write.waited >= write_time
-                });
-            if let Some(pending) = held.as_mut() {
-                *pending = still;
-            }
-            finished
+                .collect()
         };
-        for write in finished {
-            self.finish_held(&write);
+        for (key, write) in finished {
+            self.finish_held(write);
+            self.start_held_head(&key);
         }
         writes
             .iter()
@@ -1322,13 +1468,20 @@ impl Host for MemoryHost {
             .collect()
     }
 
-    /// 止めているレーン（[`MemoryHost::hold_lane`]）の仕事は預かり、ほかは頼まれたときにこのスレッドで実行する
+    /// 止めているレーン（[`MemoryHost::hold_lane`]）の仕事は預かり（先頭に来た保存は書き始めて止める）、ほかは
+    /// 頼まれたときにこのスレッドで実行する
     fn submit(&self, job: FileJob) {
-        let key = job.lane(&self.places());
+        let Some(key) = job.lane(&self.places()) else {
+            self.run_job(job);
+            return;
+        };
         {
             let mut held = lock(&self.held_lanes);
-            if let Some(queue) = key.and_then(|key| held.get_mut(&key)) {
-                io_worker::enqueue(queue, None, job);
+            if let Some(lane) = held.get_mut(&key) {
+                let running = lane.writing.as_ref().map(|_| JobKind::Save);
+                io_worker::enqueue(&mut lane.queue, running, job);
+                drop(held);
+                self.start_held_head(&key);
                 return;
             }
         }
