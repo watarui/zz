@@ -67,6 +67,9 @@ pub struct Scene {
     /// 場面の終わりに、データフォルダに残っているはずの目印（[`crate::log_check::missing`]）。`never_kept` が
     /// 素通りしない（セッションや最近開いたファイルが書かれ、見張りがそれを読んでいる）ことを確かめる
     pub kept: Vec<Kept>,
+    /// 要素のツリーを書くときに、シナリオが頼む置き換え（`mask = ["today"]`。書いた順で、同じものは 2 度ない）。
+    /// 実行するたびに変わる値を画面に出すシナリオだけが書く（[`crate::element_tree::Masks`]）
+    pub masks: Vec<Mask>,
     /// zz の引数（作業フォルダからの相対パス）
     pub open: Vec<String>,
     /// 場面全体の上限（秒）
@@ -94,6 +97,7 @@ impl Scene {
             never_log: Vec::new(),
             never_kept: Vec::new(),
             kept: Vec::new(),
+            masks: Vec::new(),
             open: Vec::new(),
             timeout_secs: DEFAULT_TIMEOUT_SECS,
             startup_wait_ms: DEFAULT_STARTUP_WAIT_MS,
@@ -113,6 +117,26 @@ pub struct Kept {
     /// データフォルダからの相対パスの頭（`session` なら `session.json` も `session.dev.json` も）。頭ごとに、
     /// そこで始まるファイルのどれかの相対パスか中身に `mark` があるはず（1 つ以上・空でない）
     pub files: Vec<String>,
+}
+
+/// シナリオが頼む、要素のツリーの置き換え（シナリオの頭の `mask = ["today"]`）。実行するたびに変わる値を画面に出す
+/// シナリオが、その値を決まった文字にして基準と比べられるようにする。頼まなければ、その値は置き換えたあとの見張り
+/// （[`crate::element_tree::Masks::apply`]）に当たってシナリオが落ちる
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Mask {
+    /// 今日の日付（前後 1 日まで。[`crate::element_tree::MASKED_TODAY`] にする）。使用回数の表の、数え始めた日
+    Today,
+}
+
+impl Mask {
+    /// シナリオの TOML での名前
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Today => "today",
+        }
+    }
 }
 
 /// 起動の前に設定フォルダの `syntax/` へ置く言語の定義ファイル（`[[syntax]]`）。場面の中だけの言語を作る
@@ -484,6 +508,8 @@ struct RawScene {
     #[serde(default)]
     kept: Vec<Kept>,
     #[serde(default)]
+    mask: Vec<Mask>,
+    #[serde(default)]
     open: Vec<String>,
     timeout: Option<u64>,
     startup_wait: Option<u64>,
@@ -739,6 +765,14 @@ pub fn parse(source: &str) -> Result<Scene, String> {
             "`kept` needs a mark and the heads of the files that keep it (none empty)".to_string(),
         );
     }
+    if let Some(twice) = raw
+        .mask
+        .iter()
+        .enumerate()
+        .find_map(|(index, mask)| raw.mask[..index].contains(mask).then_some(mask))
+    {
+        return Err(format!("`mask` has {:?} twice", twice.name()));
+    }
     if raw.first_run.as_deref() == Some("") {
         return Err("`first_run` needs the name of a locale (like \"ja-JP\")".to_string());
     }
@@ -772,6 +806,7 @@ pub fn parse(source: &str) -> Result<Scene, String> {
         never_log: raw.never_log,
         never_kept: raw.never_kept,
         kept: raw.kept,
+        masks: raw.mask,
         open: raw.open,
         timeout_secs: raw.timeout.unwrap_or(DEFAULT_TIMEOUT_SECS),
         startup_wait_ms: raw.startup_wait.unwrap_or(DEFAULT_STARTUP_WAIT_MS),
@@ -1208,6 +1243,7 @@ resize = [400, 600]
         assert_eq!(scene.log_level, DEFAULT_LOG_LEVEL);
         assert_eq!(scene.never_log, Vec::<String>::new());
         assert_eq!(scene.never_kept, Vec::<String>::new());
+        assert_eq!(scene.masks, []);
         assert_eq!(scene.timeout_secs, DEFAULT_TIMEOUT_SECS);
         assert_eq!(scene.startup_wait_ms, DEFAULT_STARTUP_WAIT_MS);
         assert!(scene.files.is_empty() && scene.steps.is_empty() && scene.open.is_empty());
@@ -1431,6 +1467,17 @@ resize = [400, 600]
             "{empty}"
         );
         assert!(parse("about = \"x\"\n[[step]]\nnever_kept = [\"a\"]").is_err());
+    }
+
+    /// 置き換えは、知っている名前だけを、1 度ずつ書ける
+    #[test]
+    fn reads_masks() {
+        let scene = parse("about = \"x\"\nmask = [\"today\"]").unwrap();
+        assert_eq!(scene.masks, [Mask::Today]);
+        assert!(parse("about = \"x\"\nmask = [\"now\"]").is_err());
+        let twice = parse("about = \"x\"\nmask = [\"today\", \"today\"]").unwrap_err();
+        assert!(twice.contains("`mask` has \"today\" twice"), "{twice}");
+        assert!(parse("about = \"x\"\n[[step]]\nmask = [\"today\"]").is_err());
     }
 
     #[test]

@@ -154,6 +154,10 @@ fn head(out: &mut String, scene: &Scene) {
         let items: Vec<String> = scene.kept.iter().map(kept).collect();
         line(out, "kept", &format!("[{}]", items.join(", ")));
     }
+    if !scene.masks.is_empty() {
+        let names: Vec<String> = scene.masks.iter().map(|mask| basic(mask.name())).collect();
+        line(out, "mask", &format!("[{}]", names.join(", ")));
+    }
     if !scene.open.is_empty() {
         line(out, "open", &strings(&scene.open));
     }
@@ -430,7 +434,7 @@ mod tests {
     use std::path::Path;
 
     use super::*;
-    use crate::scene::{TypedText, parse};
+    use crate::scene::{Mask, TypedText, parse};
 
     fn scenes_dir() -> std::path::PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scenes")
@@ -660,6 +664,7 @@ mod tests {
                 mark: format!("{text}."),
                 files: vec![format!("{text},"), "session".to_string()],
             }];
+            scene.masks = vec![Mask::Today];
             scene.open = vec![text.to_string()];
             scene.files = vec![File {
                 name: "a.txt".to_string(),

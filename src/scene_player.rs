@@ -26,7 +26,9 @@
 //! - 絵: 倍率 2。`NN-<名前>.png` と `result.txt`・`zz.log` を出力のフォルダに書く
 //! - 要素のツリー: 画像を撮るたびに、そのフレームで上流の試験の仕組みが覚えていた要素（ID の並び・場所・大きさ・
 //!   役割・ラベル・値・フォーカスなど）を、出力のフォルダの `elements.tree` に書き足す（[`zz_scene::element_tree`]。
-//!   頭の行は、使っているフォントの名前。基準と比べるのは `cargo xtask shot`）
+//!   頭の行は、使っているフォントの名前。基準と比べるのは `cargo xtask shot`）。実行するたびに変わる値（HOME のパス・
+//!   入力の記録の時刻、シナリオが `mask` で頼んだときは今日の日付）は、書く前に決まった文字に置き換える。置き換えたあとも
+//!   今日の日付か HOME のフォルダの名前が残っていれば、その `shot` の手順を落とす
 //! - 時間: 起動から最初の手順の前までと、手順ごとにかかった本物の時間、スパン（[`crate::instrument`]）の回数・合計・
 //!   最大を、出力のフォルダの `perf.tsv` に書く（[`zz_scene::perf`]。どの手順が重いかを見る・前の値と比べるため。
 //!   入るのは決まった語・手順の番号・スパンの名前・数だけで、場面の説明もファイルの名前も本文も入れない）
@@ -56,7 +58,7 @@ use std::fmt::Write as _;
 use std::path::Path;
 use std::process::ExitCode;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use gpui_kit::test::{ElementSnapshot, TestQueryExt as _, TestWindowExt};
 use gpui_kit::{
@@ -480,6 +482,8 @@ struct Player {
     mouse: Point<Pixels>,
     /// 止まりの見張りに、画面のスレッドが動いている印を残す先
     heartbeat: crate::instrument::watchdog::Heartbeat,
+    /// 要素のツリーを書くときの置き換えと見張り
+    masks: element_tree::Masks,
 }
 
 impl Player {
@@ -551,6 +555,7 @@ impl Player {
             workspace,
             mouse: point(width / 2., height / 2.),
             heartbeat,
+            masks: tree_masks(scene),
         };
         player.with_window(|window, _| window.activate_window())?;
         player.settle()?;
@@ -665,8 +670,18 @@ impl Player {
             Step::Wait(ms) => self.pass(Duration::from_millis(*ms))?,
             Step::Shot(name) => {
                 let file = scene::shot_file_name(number, name);
-                self.shot(&out.join(&file), out, &scene::shot_stem(number, name))?;
-                return Ok(Ok(format!(" -> {file}")));
+                let left = self.shot(&out.join(&file), out, &scene::shot_stem(number, name))?;
+                return Ok(if left.is_empty() {
+                    Ok(format!(" -> {file}"))
+                } else {
+                    let left: Vec<String> =
+                        left.iter().map(element_tree::Leftover::describe).collect();
+                    Err(format!(
+                        "values that change on every run are in the element tree after masking: {} \
+                         (keep them out of the tree, or mask them with the scene's `mask`)",
+                        left.join(", ")
+                    ))
+                });
             }
             Step::Log(text) => {
                 return Ok(if log_lines_with(text) > 0 {
@@ -884,20 +899,26 @@ impl Player {
         Ok(())
     }
 
-    /// 絵を撮って PNG（`path`）に書き、同じフレームの要素を、出力のフォルダ `out` の要素のツリーに `stem` の区切りで
-    /// 書き足す
-    fn shot(&mut self, path: &Path, out: &Path, stem: &str) -> Result<(), String> {
+    /// 絵を撮って PNG（`path`）に書き、同じフレームの要素を、置き換えて（[`element_tree::Masks`]）出力のフォルダ
+    /// `out` の要素のツリーに `stem` の区切りで書き足す。置き換えたあとも残った、実行するたびに変わる値を返す
+    fn shot(
+        &mut self,
+        path: &Path,
+        out: &Path,
+        stem: &str,
+    ) -> Result<Vec<element_tree::Leftover>, String> {
         self.settle()?;
         self.with_window(TestWindowExt::render_frame)?;
         // 絵を撮って書くのは道具の仕事なので、止まりに数えない
         self.heartbeat.rest();
-        let elements = self.with_window(|window, _| {
+        let mut elements = self.with_window(|window, _| {
             window
                 .elements()
                 .iter()
                 .map(tree_element)
                 .collect::<Vec<_>>()
         })?;
+        let left = self.masks.apply(&mut elements);
         append_file(
             &out.join(element_tree::FILE),
             &element_tree::section(stem, &elements),
@@ -912,7 +933,7 @@ impl Player {
                     .map_err(|error| format!("{}: {error}", path.display()))
             });
         self.heartbeat.beat();
-        saved
+        saved.map(|()| left)
     }
 
     /// ログにその文字列を含む行が `count` 行になるまで待つ。あきらめるのは、試験用の時計と本物の時間の
@@ -956,6 +977,30 @@ impl Player {
         self.settle()
     }
 }
+
+/// 要素のツリーを書くときの置き換えと見張り（[`element_tree::Masks`]）。HOME のパスと、リンクをたどった本当の場所
+/// （macOS の一時フォルダは `/var` → `/private/var` のリンクの下）、今日と前後 1 日の UTC の日付、シナリオの `mask`
+fn tree_masks(scene: &Scene) -> element_tree::Masks {
+    let homes: Vec<String> = crate::paths::home()
+        .into_iter()
+        .flat_map(|home| {
+            let real = home.canonicalize().ok();
+            [Some(home), real]
+        })
+        .flatten()
+        .map(|path| path.to_string_lossy().into_owned())
+        .collect();
+    let today = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs())
+        / SECONDS_PER_DAY;
+    let dates = [today.saturating_sub(1), today, today.saturating_add(1)]
+        .map(zz_core::app::usage::utc_date);
+    element_tree::Masks::new(&homes, &dates, &scene.masks)
+}
+
+/// 1 日の秒数
+const SECONDS_PER_DAY: u64 = 86_400;
 
 /// 上流の試験の仕組みが覚えていた要素を、要素のツリーの 1 要素にする。役割のない要素は OS のアクセシビリティの木に
 /// 入らない（名前も値も OS へ渡らない）ので、上流が覚えていても名前・説明・入力の案内・値を書かない

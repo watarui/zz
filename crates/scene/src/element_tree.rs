@@ -11,9 +11,14 @@
 //! - 長い値（本文の入力欄の値は本文そのもの）は、長さとハッシュだけを書く（[`LONGEST_SHOWN_VALUE`]）
 //! - 上流がエンティティの番号から作る ID（`input-12884901938`）は、番号が走らせるたびに変わるので、画像 1 枚の中で
 //!   並べた順に振り直す（`input-#1`。[`PathPart::Numbered`]）
+//! - ラベル・説明・案内・値のうち実行するたびに変わるもの（シナリオの HOME のパス・入力の記録の時刻、シナリオが
+//!   頼んだときは今日の日付）は、書く前に決まった文字に置き換える（[`Masks`]）。置き換えたあとも今日の日付か
+//!   HOME のフォルダの名前が残っていれば、再生器はシナリオを落とす（[`Masks::apply`]）
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
+
+use crate::scene::Mask;
 
 /// シナリオの出力のフォルダに書くファイルの名前（基準も同じ書き方）
 pub const FILE: &str = "elements.tree";
@@ -33,6 +38,18 @@ pub const SHOT: &str = "== ";
 /// 値をそのまま書く長さの上限（文字の数）。超える値は、長さとハッシュだけを書く（本文の入力欄の値は本文そのもので、
 /// 1 行が長くなりすぎるため。違えばハッシュが変わるので、比べることはできる）
 pub const LONGEST_SHOWN_VALUE: usize = 80;
+
+/// シナリオの HOME（一時フォルダ）のパスを置き換えた文字
+pub const MASKED_HOME: &str = "<home>";
+
+/// 入力の記録のフォルダの時刻（`2026-12-11T23-03-34Z`）を置き換えた文字
+pub const MASKED_TIME: &str = "<time>";
+
+/// 今日の日付を置き換えた文字（シナリオが [`Mask::Today`] を頼んだときだけ）
+pub const MASKED_TODAY: &str = "<today>";
+
+/// 入力の記録のフォルダの時刻の形（`2026-12-11T23-03-34Z`。`9` は数字、ほかはその文字）
+const TIME_SHAPE: &[u8] = b"9999-99-99T99-99-99Z";
 
 /// 画面の要素 1 つ（上流の試験の仕組みが、最後に描いたフレームで覚えていたもの）
 #[derive(Debug, Clone, PartialEq)]
@@ -201,6 +218,167 @@ fn number(value: f32) -> String {
     } else {
         text.to_string()
     }
+}
+
+/// 要素のツリーを書くときの置き換え（mask）と、置き換えたあとの見張り。実行するたびに変わる値を、要素のラベル・
+/// 説明・案内・値の中で決まった文字に置き換える（ID は、エンティティの番号の振り直しのほかは置き換えない）。
+///
+/// 置き換える順:
+/// 1. シナリオの HOME のパス（[`MASKED_HOME`]）。長いものから（正規化したパスは、元のパスを中に含むことがある）
+/// 2. 入力の記録のフォルダの時刻（[`MASKED_TIME`]）。日付を含むので、今日の日付より先
+/// 3. シナリオが [`Mask::Today`] を頼んだときだけ、今日の日付（[`MASKED_TODAY`]）
+///
+/// 値が [`LONGEST_SHOWN_VALUE`] を超えるときの長さとハッシュは、置き換えたあとの値で求める（[`section`] は
+/// 置き換えたあとの要素を受け取る）。
+///
+/// 置き換えたあとも、今日の日付（前後 1 日まで、`2026-12-13` と `20261213` の形）か、HOME のフォルダの名前
+/// （`zz-shot-app-…`）が残っていれば、[`Masks::apply`] がそれを返す（再生器はシナリオを落とす）。新しく足した表示が
+/// 実行するたびに違う行を出し始めたことを、不安定なテストになる前に見つけるため
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Masks {
+    /// HOME のパス（長いものから。空のものはない）
+    homes: Vec<String>,
+    /// 今日の日付を置き換えるときの、置き換える日付の形（シナリオが頼んでいなければ空）
+    today: Vec<String>,
+    /// 置き換えたあとも残っていれば返す文字列（同じものは 2 度ない）
+    watched: Vec<String>,
+}
+
+/// 置き換えたあとも残っていた、実行するたびに変わる値
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Leftover {
+    /// 要素の ID の並び（番号を振り直す ID は `input-#`）
+    pub path: String,
+    /// どの欄か（`label`・`description`・`placeholder`・`value`）
+    pub field: &'static str,
+    /// 残っていた文字列
+    pub found: String,
+}
+
+impl Masks {
+    /// `homes` は、シナリオの HOME の絶対パスと、それを正規化したパス（macOS の `/private/var/…`）。
+    /// `dates` は、今日と前後 1 日の UTC の日付（`2026-12-13` の形）。現地時刻の日付は、UTC との時差が 1 日より
+    /// 小さいので、この中に入る。`requested` は、シナリオの `mask`
+    #[must_use]
+    pub fn new(homes: &[String], dates: &[String], requested: &[Mask]) -> Self {
+        let mut homes: Vec<String> = homes
+            .iter()
+            .filter(|home| !home.is_empty())
+            .cloned()
+            .collect();
+        homes.sort_by(|a, b| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
+        homes.dedup();
+        let date_forms: Vec<String> = dates
+            .iter()
+            .flat_map(|date| [date.clone(), date.replace('-', "")])
+            .collect();
+        let today = if requested.contains(&Mask::Today) {
+            date_forms.clone()
+        } else {
+            Vec::new()
+        };
+        let folders = homes
+            .iter()
+            .filter_map(|home| home.rsplit('/').find(|part| !part.is_empty()))
+            .map(str::to_string);
+        let mut watched: Vec<String> = Vec::new();
+        for text in date_forms.into_iter().chain(folders) {
+            if !watched.contains(&text) {
+                watched.push(text);
+            }
+        }
+        Self {
+            homes,
+            today,
+            watched,
+        }
+    }
+
+    /// 文字列 1 つを置き換える
+    fn mask(&self, text: &str) -> String {
+        let mut text = text.to_string();
+        for home in &self.homes {
+            text = text.replace(home.as_str(), MASKED_HOME);
+        }
+        text = mask_times(&text);
+        for date in &self.today {
+            text = text.replace(date.as_str(), MASKED_TODAY);
+        }
+        text
+    }
+
+    /// 要素のラベル・説明・案内・値を置き換える。置き換えたあとも見張りの文字列が残っていれば、それを返す
+    /// （要素の並び、欄の並びの順）
+    pub fn apply(&self, elements: &mut [Element]) -> Vec<Leftover> {
+        let mut left = Vec::new();
+        for element in elements {
+            let path = element.path_text(&mut |name, _| numbered_id(name, ""));
+            for (field, text) in [
+                ("label", &mut element.label),
+                ("description", &mut element.description),
+                ("placeholder", &mut element.placeholder),
+                ("value", &mut element.value),
+            ] {
+                let Some(text) = text else {
+                    continue;
+                };
+                *text = self.mask(text);
+                left.extend(
+                    self.watched
+                        .iter()
+                        .filter(|watched| text.contains(watched.as_str()))
+                        .map(|watched| Leftover {
+                            path: path.clone(),
+                            field,
+                            found: watched.clone(),
+                        }),
+                );
+            }
+        }
+        left
+    }
+}
+
+impl Leftover {
+    /// 人が読む形（`status-bar.message value has "2026-12-13"`）
+    #[must_use]
+    pub fn describe(&self) -> String {
+        format!("{} {} has {:?}", self.path, self.field, self.found)
+    }
+}
+
+/// 入力の記録のフォルダの時刻（[`TIME_SHAPE`] の形）を、[`MASKED_TIME`] に置き換える
+fn mask_times(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut masked = String::with_capacity(text.len());
+    // 写し終えた所と、見ている所（どちらも文字の境目: 時刻の形はどれも ASCII の文字なので、合った所の頭と終わりは
+    // 文字の境目）
+    let mut copied = 0;
+    let mut at = 0;
+    while let Some(window) = bytes.get(at..at + TIME_SHAPE.len()) {
+        if is_time(window) {
+            masked.push_str(text.get(copied..at).unwrap_or_default());
+            masked.push_str(MASKED_TIME);
+            at += TIME_SHAPE.len();
+            copied = at;
+        } else {
+            at += 1;
+        }
+    }
+    masked.push_str(text.get(copied..).unwrap_or_default());
+    masked
+}
+
+/// `bytes` が時刻の形（[`TIME_SHAPE`]）か
+fn is_time(bytes: &[u8]) -> bool {
+    bytes.len() == TIME_SHAPE.len()
+        && bytes.iter().zip(TIME_SHAPE).all(|(byte, shape)| {
+            if *shape == b'9' {
+                byte.is_ascii_digit()
+            } else {
+                byte == shape
+            }
+        })
 }
 
 /// ファイルの頭（フォントの行）
@@ -610,6 +788,144 @@ mod tests {
         assert_eq!(
             numbered("input", 7, None, [0.0; 4]).line(),
             "root.input-# @0,0 0x0"
+        );
+    }
+
+    const HOME: &str = "/tmp/nix-shell.ab12/zz-shot-app-901-3";
+
+    /// HOME と、それを正規化したパス（元のパスを中に含む）と、今日と前後 1 日
+    fn masks(requested: &[Mask]) -> Masks {
+        Masks::new(
+            &[HOME.to_string(), format!("/private{HOME}")],
+            &["2026-12-12", "2026-12-13", "2026-12-14"].map(String::from),
+            requested,
+        )
+    }
+
+    /// ラベル・説明・案内・値を持つ要素
+    fn with_texts(path: &str, text: &str) -> Element {
+        let mut element = element(path, [0.0, 0.0, 1.0, 1.0]);
+        element.label = Some(text.to_string());
+        element.description = Some(text.to_string());
+        element.placeholder = Some(text.to_string());
+        element.value = Some(text.to_string());
+        element
+    }
+
+    /// HOME のパスは、正規化したもの（元のパスを中に含む）も `<home>` になる。ID は置き換えない
+    #[test]
+    fn home_paths_are_masked_longest_first() {
+        let mut elements = [with_texts(
+            "zz-shot-app-901-3",
+            &format!("Saved {HOME}/work/a.txt and /private{HOME}/b.txt"),
+        )];
+        assert_eq!(masks(&[]).apply(&mut elements), []);
+        assert_eq!(
+            elements[0].line(),
+            "zz-shot-app-901-3 @0,0 1x1 label=\"Saved <home>/work/a.txt and <home>/b.txt\" \
+             description=\"Saved <home>/work/a.txt and <home>/b.txt\" \
+             placeholder=\"Saved <home>/work/a.txt and <home>/b.txt\" \
+             value=\"Saved <home>/work/a.txt and <home>/b.txt\""
+        );
+    }
+
+    /// 入力の記録のフォルダの時刻は、どの日付でも `<time>` になる。形の違うもの（秒がない・`Z` がない）はそのまま
+    #[test]
+    fn recording_times_are_masked() {
+        let mut elements = [with_texts(
+            "a",
+            "Recorded: 2001-02-03T04-05-06Z, 1999-12-31T23-59-59Zx, 2001-02-03T04-05 2001-02-03T04-05-06",
+        )];
+        assert_eq!(masks(&[]).apply(&mut elements), []);
+        assert_eq!(
+            elements[0].label.as_deref(),
+            Some("Recorded: <time>, <time>x, 2001-02-03T04-05 2001-02-03T04-05-06")
+        );
+        // 今日の時刻も、今日の日付より先に時刻として置き換える
+        let mut today = [with_texts("a", "あ2026-12-13T00-00-01Zい")];
+        assert_eq!(masks(&[Mask::Today]).apply(&mut today), []);
+        assert_eq!(today[0].value.as_deref(), Some("あ<time>い"));
+    }
+
+    /// 頼まれていなければ、今日の日付（前後 1 日、2 つの形）は置き換えずに、残ったものとして返す
+    #[test]
+    fn todays_date_is_left_and_reported_unless_requested() {
+        let mut elements = [
+            with_texts("a", "Counted since 2026-12-13."),
+            element("b", [0.0, 5.0, 1.0, 1.0]),
+        ];
+        elements[1].value = Some("20261214 and 2026-12-12".to_string());
+        let left = masks(&[]).apply(&mut elements);
+        let described: Vec<String> = left.iter().map(Leftover::describe).collect();
+        assert_eq!(
+            described,
+            [
+                "a label has \"2026-12-13\"",
+                "a description has \"2026-12-13\"",
+                "a placeholder has \"2026-12-13\"",
+                "a value has \"2026-12-13\"",
+                "b value has \"2026-12-12\"",
+                "b value has \"20261214\"",
+            ]
+        );
+        assert_eq!(
+            elements[0].value.as_deref(),
+            Some("Counted since 2026-12-13.")
+        );
+        // 前後 1 日より離れた日付は、見張らない
+        let mut far = [with_texts("a", "2026-12-15 2026-12-11 20261215")];
+        assert_eq!(masks(&[]).apply(&mut far), []);
+    }
+
+    /// シナリオが頼めば、今日の日付（前後 1 日、2 つの形）を `<today>` にする
+    #[test]
+    fn todays_date_is_masked_when_requested() {
+        let mut elements = [with_texts("a", "since 2026-12-13, 2026-12-14, 20261212")];
+        assert_eq!(masks(&[Mask::Today]).apply(&mut elements), []);
+        assert_eq!(
+            elements[0].value.as_deref(),
+            Some("since <today>, <today>, <today>")
+        );
+        let mut far = [with_texts("a", "2026-12-15")];
+        assert_eq!(masks(&[Mask::Today]).apply(&mut far), []);
+        assert_eq!(far[0].value.as_deref(), Some("2026-12-15"));
+    }
+
+    /// HOME のパスの形でなく HOME のフォルダの名前だけが出ていれば、残ったものとして返す（番号を振り直す ID は
+    /// `input-#` と書く）
+    #[test]
+    fn the_home_folder_name_is_reported() {
+        let mut input = numbered("input", 12_884_901_938, None, [0.0, 0.0, 1.0, 1.0]);
+        input.value = Some("~/../zz-shot-app-901-3/a.txt".to_string());
+        let left = masks(&[]).apply(std::slice::from_mut(&mut input));
+        assert_eq!(
+            left.iter().map(Leftover::describe).collect::<Vec<_>>(),
+            ["root.input-# value has \"zz-shot-app-901-3\""]
+        );
+    }
+
+    /// 長い値の長さとハッシュは、置き換えたあとの値で求める（HOME が違っても同じ行になる）
+    #[test]
+    fn a_long_value_is_hashed_after_masking() {
+        let line = |home: &str| {
+            let long = format!("{home}/{}", "a".repeat(LONGEST_SHOWN_VALUE));
+            let mut elements = [with_texts("a", &long)];
+            Masks::new(&[home.to_string()], &[], &[]).apply(&mut elements);
+            elements[0].line()
+        };
+        assert_eq!(
+            line("/tmp/x/zz-shot-app-1-2"),
+            line("/var/y/zz-shot-app-30-40")
+        );
+        let masked = format!("<home>/{}", "a".repeat(LONGEST_SHOWN_VALUE));
+        assert!(
+            line("/tmp/x").contains(&format!(
+                "value=<{} chars #{:016x}>",
+                masked.chars().count(),
+                fnv1a(&masked)
+            )),
+            "{}",
+            line("/tmp/x")
         );
     }
 
