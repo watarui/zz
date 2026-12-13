@@ -144,16 +144,40 @@ fn is_refused_in_vim_normal_mode(cx: &mut TestAppContext) {
     assert_eq!(mode(&view, cx), ModeKind::Normal);
 }
 
-/// 字下げだけの行で Enter を押しても、どのカーソルにも改行が入る（前の行の字下げを消すために選択を 1 つにしない）
+/// 字下げだけの行で Enter を押すと、どのカーソルにも改行が入り、それぞれの改行した行の字下げを消す
+/// （1 つのカーソルのときと同じ。Neovim の 'autoindent'）。選択は 1 つにならない
 #[gpui_kit::test]
-fn enter_on_blank_lines_breaks_at_every_cursor(cx: &mut TestAppContext) {
+fn enter_on_blank_lines_breaks_and_strips_the_indent_at_every_cursor(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.txt", "  foo\n  foo\n", |_| {});
     keys(cx, "wi");
     select_next_in_insert(cx);
     select_next_in_insert(cx);
     // 1 回目の Enter で選んだ語を改行と字下げに置き換え、2 回目は字下げだけの行で押す
     keys(cx, "<enter><enter>x<esc>");
-    assert_eq!(text(&view, cx), "  \n  \n  x\n  \n  \n  x\n");
+    assert_eq!(text(&view, cx), "  \n\n  x\n  \n\n  x\n");
+    // Insert 1 回分を 1 回で戻す
+    keys(cx, "u");
+    assert_eq!(text(&view, cx), "  foo\n  foo\n");
+}
+
+/// 比べる元: Vim の Insert の 1 つのカーソルでは、字下げだけの行の Enter は改行した行の字下げを消す
+#[gpui_kit::test]
+fn enter_on_a_blank_line_strips_the_indent_with_one_cursor(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "  foo\n  foo\n", |_| {});
+    keys(cx, "wcw<enter><enter>x<esc>");
+    assert_eq!(text(&view, cx), "  \n\n  x\n  foo\n");
+}
+
+/// 主のカーソルの行が字下げだけでも、行の途中で改行したカーソルの行の字下げは消さない（1 つのカーソルで行の途中で
+/// 改行したときと同じ）
+#[gpui_kit::test]
+fn enter_at_many_cursors_keeps_the_indent_where_the_line_goes_on(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "  foo\n  foo.bar\n", |_| {});
+    keys(cx, "wi");
+    select_next_in_insert(cx);
+    select_next_in_insert(cx);
+    keys(cx, "<enter><enter>x<esc>");
+    assert_eq!(text(&view, cx), "  \n\n  x\n  \n  \n  x.bar\n");
 }
 
 /// `jk` で Insert モードを抜けると、どの選択の場所でも打った `j` が消え、カーソルは 1 つになる

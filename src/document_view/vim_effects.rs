@@ -18,7 +18,9 @@ use zz_core::encoding::LineEnding;
 use zz_core::i18n::Message;
 use zz_core::key::Millis;
 use zz_core::text::{TextSource as _, floor_char_boundary, next_char, previous_char};
-use zz_core::transform::typing::{Fixup, after_indent_backspace, after_line_break, after_tab};
+use zz_core::transform::typing::{
+    Fixup, after_indent_backspace, after_line_break, after_line_break_at_cursors, after_tab,
+};
 use zz_core::user_text::UserText;
 use zz_core::vim::{
     CommandLineKind, Event, ModeKind, Notice, Reaction, ScreenRow, ScreenRows, SelectionHead,
@@ -653,7 +655,8 @@ impl DocumentView {
     }
 
     /// Insert モードの Enter をエディタに任せ（次の行の字下げはエディタが決める）、改行した行に残った字下げ
-    /// （`strip`。改行した位置より前）を消す（[`after_line_break`]）。カーソルは新しい行のまま
+    /// （`strip`。改行した位置より前）を消す（[`after_line_break`]）。カーソルは新しい行のまま。
+    /// 複数のカーソルで打っていれば、カーソルごとに改行した行の字下げを消す（[`Self::strip_at_cursors`]）
     fn break_line(&mut self, strip: Range<usize>, window: &mut Window, cx: &mut Context<Self>) {
         let before = self.editor.read(cx).text().len();
         let enter = Enter {
@@ -661,6 +664,10 @@ impl DocumentView {
             shift: false,
         };
         self.change_text(TextChange::Action(&enter), window, cx);
+        if self.editor.read(cx).selections().len() > 1 {
+            self.strip_at_cursors(window, cx);
+            return;
+        }
         let (grown, cursor, new_line) = {
             let state = self.editor.read(cx);
             let text = RopeText(state.text());
@@ -670,6 +677,38 @@ impl DocumentView {
         };
         let fixup = after_line_break(strip, grown, cursor, new_line);
         self.apply_fixup(fixup, window, cx);
+    }
+
+    /// 複数のカーソルで改行したあと: カーソルごとに、改行した行に残った字下げを消し（[`after_line_break_at_cursors`]）、
+    /// どのカーソルも残す（エディタコンポーネントは置き換えた所へカーソルを寄せて 1 つにするので、置き直す）
+    fn strip_at_cursors(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (selections, strips, cursors) = {
+            let state = self.editor.read(cx);
+            let selections = state.selections();
+            let cursors: Vec<usize> = selections
+                .iter()
+                .map(|(range, head)| if *head { range.start } else { range.end })
+                .collect();
+            let (strips, cursors) = after_line_break_at_cursors(&RopeText(state.text()), &cursors);
+            (selections, strips, cursors)
+        };
+        if strips.is_empty() {
+            return;
+        }
+        // 後ろから消す（前の位置がずれない）
+        for range in strips.into_iter().rev() {
+            let change = TextChange::Replace { range, text: "" };
+            if self.change_text(change, window, cx) == Verdict::Block {
+                return;
+            }
+        }
+        let selections = selections
+            .into_iter()
+            .zip(cursors)
+            .map(|((_, head), cursor)| (cursor..cursor, head))
+            .collect();
+        self.editor
+            .update(cx, |state, cx| state.set_selections(selections, cx));
     }
 
     /// Insert モードの Tab（[`VimEffect::InsertTab`]）。エディタの Tab を当て、入れた空白を次の字下げの位置までの
