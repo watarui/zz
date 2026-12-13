@@ -30,13 +30,14 @@ pub struct ExEntry {
     pub origin: Origin,
 }
 
-/// Ex コマンドが範囲（`.,.+2` `%` `'<,'>` など）を受け付けるか。`:` のパレットで範囲を打ってから一覧の行を
-/// 選んだとき、受け付けるコマンドなら打った範囲を残す（`app::ex_palette`）
+/// Ex コマンドが範囲（`.,.+2` `%` `'<,'>` など）を受け付けるか。読み取り（`ExCommand::parse`）は、受け付けない
+/// コマンドに範囲を付けたら E481 で断る（名前のない `:w` `:wq` `:x` は E140）。`:` のパレットで範囲を打ってから
+/// 一覧の行を選んだとき、受け付けるコマンドなら打った範囲を残す（`app::ex_palette`）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Ranged {
     /// 範囲の行に当てる（`:d` `:s` `:norm` など。`:r` は範囲の最後の行の下に入れる）
     Takes,
-    /// 範囲を使わない（`:w` `:e` など）。見せる名前に範囲を含む行（`:%s`・`:10`）もこちら（打った範囲は落とす）
+    /// 範囲を使わない（`:w` `:e` など）。見せる名前に範囲を含む行（`:%s`・`:10`）もこちら（パレットでは打った範囲を落とす）
     Without,
 }
 
@@ -629,6 +630,14 @@ pub(super) fn usage_name(input: &str, command: &ExCommand) -> Option<&'static st
     })
 }
 
+/// 読んだ Ex コマンド `command`（打ったもの `input` を読んだもの）が範囲を受けるか。[`usage_name`] と同じ行の
+/// [`ExEntry::ranged`] で決める（受けるかどうかの表は、この一覧の 1 つだけ）
+pub(super) fn ranged(input: &str, command: &ExCommand) -> Ranged {
+    usage_name(input, command)
+        .and_then(|name| EX_COMMANDS.iter().find(|entry| entry.name == name))
+        .map_or(Ranged::Without, |entry| entry.ranged)
+}
+
 /// 2 つの行（見せる名前）のうち、`typed` に合う名前（見せる名前かほかの名前）を持つ行。2 つ目の行が持たなければ
 /// 1 つ目の行
 fn named(rows: [&'static str; 2], typed: impl Fn(&str) -> bool) -> &'static str {
@@ -894,8 +903,7 @@ mod tests {
             ("close", "q"),
             ("bd!", "bd"),
             ("tabc", "bd"),
-            ("3 bd", "bd"),
-            (".,+1bd", "bd"),
+            ("3 y", "y"),
             ("-1&&", "&"),
             ("set ts=8", "set tabstop=4"),
             ("se tabstop=2", "set tabstop=4"),

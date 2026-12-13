@@ -555,9 +555,9 @@ mod ex_command {
                 .others
                 .ends_with(&[VimEffect::Tabs(TabRequest::DiscardAll)])
         );
-        // 名前と `!` の間に空白・範囲つき（Neovim は E488・E16）と、`:close!` `:bd!` `:tabc!` は捨てない
+        // 名前と `!` の間に空白（Neovim は E488）と、`:close!` `:bd!` `:tabc!` は捨てない
         // （`:q` と同じく、失うものがあれば Shell が尋ねる）
-        for command in ["q !", "1,2q!", "2q!", "close!", "bd!", "tabc!"] {
+        for command in ["q !", "close!", "bd!", "tabc!"] {
             assert_eq!(
                 run("|a\nb\nc", command).others.last(),
                 Some(&VimEffect::Close),
@@ -568,10 +568,20 @@ mod ex_command {
             run("|a", "qa !").others.last(),
             Some(&VimEffect::Tabs(TabRequest::CloseAll))
         );
-        // Visual から開いた `:`（`:'<,'>q!`）も範囲つき
+        // 範囲つき（Visual から開いた `:'<,'>q!` も）は、閉じも捨てもせず E481 で断る（Neovim は E16）
+        for command in ["1,2q!", "2q!", "2q"] {
+            let vim = run("|a\nb\nc", command);
+            assert!(
+                !vim.others
+                    .iter()
+                    .any(|effect| matches!(effect, VimEffect::Close | VimEffect::Discard)),
+                ":{command}"
+            );
+            assert_eq!(vim.messages, ["E481: No range allowed"], ":{command}");
+        }
         let mut vim = Harness::new("|a\nb");
         vim.keys("V:q!<CR>");
-        assert_eq!(vim.others.last(), Some(&VimEffect::Close));
+        assert_eq!(vim.messages, ["E481: No range allowed"]);
         assert!(
             run("|a", "qa!")
                 .others

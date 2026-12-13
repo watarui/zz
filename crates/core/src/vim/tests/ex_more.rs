@@ -4,7 +4,7 @@ use super::Harness;
 use crate::config::TabWidth;
 use crate::text::history::SavedLines;
 use crate::vim::{
-    CommandLineKind, Event, InsertSource, NormalLines, Overwrite, TabRequest, VimEffect,
+    CommandLineKind, Event, InsertSource, ModeKind, NormalLines, Overwrite, TabRequest, VimEffect,
 };
 
 fn run(marked: &str, command: &str) -> Harness {
@@ -544,6 +544,48 @@ fn bang_from_visual_mode_filters_the_selected_lines() {
             VimEffect::OpenCommandLine(CommandLineKind::Ex),
             VimEffect::RunExternal("date".into())
         ]
+    );
+}
+
+/// Visual モードから開いた `:` に入った `'<,'>` のまま、範囲を受けないコマンドを打つと E481 で断り、何も頼まない
+/// （`Vj:e!` は保存していない変更を捨てない）。Normal モードに戻り、カーソルは選択の始まり（Neovim 0.13 と同じ）
+#[test]
+fn a_range_from_visual_mode_on_a_command_that_takes_none_is_refused() {
+    for command in ["e!", "noh", "set ic", "reg", "wa", "q!", "ls"] {
+        let mut vim = Harness::new("a\n|b\nc");
+        vim.keys(&format!("xVj:{command}<CR>"));
+        assert_eq!(
+            vim.others.last(),
+            Some(&VimEffect::OpenCommandLine(CommandLineKind::Ex)),
+            ":{command}"
+        );
+        assert_eq!(vim.messages, ["E481: No range allowed"], ":{command}");
+        assert_eq!(vim.marked(), "a\n|\nc", ":{command}");
+        assert_eq!(vim.mode(), ModeKind::Normal, ":{command}");
+    }
+}
+
+/// Visual モードから開いた `:` に入った `'<,'>` のまま `:w` `:w!` を打つと E140 で断り、書かない。テキスト全体の
+/// 範囲（`:%w`）なら範囲のないときと同じに書く（Neovim 0.13 と同じ）
+#[test]
+fn a_partial_range_on_a_write_is_refused_with_e140() {
+    for command in ["w", "w!", "wq", "x"] {
+        let mut vim = Harness::new("|a\nb\nc");
+        vim.keys(&format!("Vj:{command}<CR>"));
+        assert_eq!(
+            vim.others,
+            [VimEffect::OpenCommandLine(CommandLineKind::Ex)],
+            ":{command}"
+        );
+        assert_eq!(
+            vim.messages,
+            ["E140: Use ! to write partial buffer"],
+            ":{command}"
+        );
+    }
+    assert_eq!(
+        run("|a\nb\nc", "%w").others,
+        [VimEffect::Write(Overwrite::Unforced)]
     );
 }
 

@@ -71,6 +71,40 @@ fn ranges_beyond_the_last_line_are_invalid_except_for_goto() {
     assert_eq!(parse("'<,'>d"), Err(ParseError::MarkNotSet));
 }
 
+/// 範囲を受けないコマンド（`:` の候補の一覧の `Ranged::Without` の行）に範囲を付けたら E481 で断る。最後の行を
+/// 越える範囲でも E481 が先（Neovim 0.13 と同じ）。一覧の行の全部は `catalog_tests.rs` が確かめる
+#[test]
+fn a_range_on_a_command_that_takes_none_is_refused() {
+    let parse = |input| ExCommand::parse(input, &lines(0, 3));
+    assert_eq!(parse("1,2noh"), Err(ParseError::NoRangeAllowed));
+    assert_eq!(parse("1,2e!"), Err(ParseError::NoRangeAllowed));
+    assert_eq!(parse("2set ic"), Err(ParseError::NoRangeAllowed));
+    assert_eq!(parse("%reg"), Err(ParseError::NoRangeAllowed));
+    assert_eq!(parse("1,2wa"), Err(ParseError::NoRangeAllowed));
+    assert_eq!(parse("1,2q!"), Err(ParseError::NoRangeAllowed));
+    assert_eq!(parse("2,1noh"), Err(ParseError::NoRangeAllowed));
+    assert_eq!(parse("1,9noh"), Err(ParseError::NoRangeAllowed));
+    assert_eq!(parse("noh"), Ok(ExCommand::NoHighlight));
+    assert_eq!(parse("1,2d"), Ok(ExCommand::Delete(0..2)));
+}
+
+/// 範囲を付けた名前のない `:w` `:wq` `:x` は、一部の行なら E140 で断る（`!` を付けても。範囲の行だけを書く処理は
+/// ない）。テキスト全体の範囲（`:%w`）なら範囲のないときと同じに書く。最後の行を越える範囲は E16 が先（Neovim 0.13 と同じ）
+#[test]
+fn a_partial_range_on_a_write_is_refused() {
+    let parse = |input| ExCommand::parse(input, &lines(0, 3));
+    assert_eq!(parse("1,2w"), Err(ParseError::PartialWrite));
+    assert_eq!(parse("1,2w!"), Err(ParseError::PartialWrite));
+    assert_eq!(parse("2write"), Err(ParseError::PartialWrite));
+    assert_eq!(parse("1,2wq"), Err(ParseError::PartialWrite));
+    assert_eq!(parse("1,2x"), Err(ParseError::PartialWrite));
+    assert_eq!(parse("1,9w"), Err(ParseError::InvalidRange));
+    assert_eq!(parse("%w"), Ok(ExCommand::Write(Overwrite::Unforced)));
+    assert_eq!(parse("1,$w!"), Ok(ExCommand::Write(Overwrite::Forced)));
+    assert_eq!(parse("%wq"), Ok(ExCommand::WriteQuit(Overwrite::Unforced)));
+    assert_eq!(parse("%x"), Ok(ExCommand::Exit(Overwrite::Unforced)));
+}
+
 /// 印（`'a`）の行を範囲に使える。ない印なら読まない
 #[test]
 fn parses_ranges_with_marks() {

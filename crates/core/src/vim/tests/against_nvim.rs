@@ -4666,6 +4666,33 @@ fn colon_register_after_visual_mode_is_compared() {
     );
 }
 
+/// 範囲を受けない Ex コマンドに範囲（Visual モードから開いた `:` の `'<,'>` も）を付けると、E481 で断って何もしない。
+/// 最後の行を越える範囲でも E481。名前のない `:w` に一部の行の範囲を付けると E140 で、書かない。どれも Normal
+/// モードに戻り、カーソルは選択の始まり。`:w!` は Neovim が範囲の行だけを書く（zz は E140）ので比べない
+#[test]
+fn a_range_on_a_command_that_takes_none_is_compared() {
+    let lines = "a|bc\ndef\nghi\njkl";
+    assert_compared(
+        "no-range-allowed",
+        &[
+            (lines, "xjVj:noh<CR>"),
+            (lines, "xjVj:set ic<CR>"),
+            (lines, "xjVj:reg<CR>"),
+            (lines, "xjVj:marks<CR>"),
+            (lines, "xjVj:e!<CR>"),
+            (lines, "xjVj:red<CR>"),
+            (lines, "xjVj:wa<CR>"),
+            (lines, "xjVj:w<CR>"),
+            (lines, "xjlvj:w<CR>"),
+            (lines, "x:1,2noh<CR>"),
+            (lines, "x:2,9noh<CR>"),
+            (lines, "x:3,2set ic<CR>"),
+            (lines, "x:1,2w<CR>"),
+            (lines, "x:2w<CR>"),
+        ],
+    );
+}
+
 /// 置換モードで同じ文字を打って上書きしたあと・空の括弧や引用符やタグへの `di(` `di"` `dit` のあとの `Ctrl-R`
 /// （Neovim は何も変えなくても段を作り、やり直せる段を捨てる。zz も捨てる）
 #[test]

@@ -12,7 +12,7 @@ use std::path::Path;
 
 use regex::Regex;
 
-use super::{ExCommand, Lines};
+use super::{ExCommand, Lines, ParseError};
 use crate::vim::ex_catalog::{EX_COMMANDS, Ranged, typed_range};
 
 /// 読み取りは受けるが、一覧に載せないコマンドの名前と、そのわけ
@@ -245,8 +245,8 @@ fn every_listed_name_with_an_argument_parses() {
 }
 
 /// 一覧の行の、範囲を受け付けるか（[`Ranged`]）は、読み取りと合っている: 範囲（`2,3`）を付けて読むと、受け付ける
-/// 行は付けないときと違うコマンド（範囲の行に当てるもの）になり、受け付けない行は同じコマンドになる。見せる名前に
-/// 範囲を含む行（`%s` `10`）は除く。引数を続ける行は [`ARGUMENTS`] の例を続けて読む
+/// 行は付けないときと違うコマンド（範囲の行に当てるもの）になり、受け付けない行は E481 で断る（名前のない `:w`
+/// `:wq` `:x` は E140）。見せる名前に範囲を含む行（`%s` `10`）は除く。引数を続ける行は [`ARGUMENTS`] の例を続けて読む
 #[test]
 fn the_range_mark_of_every_row_agrees_with_parse() {
     let lines = Lines {
@@ -264,12 +264,19 @@ fn the_range_mark_of_every_row_agrees_with_parse() {
             .map_or("", |(_, argument)| argument);
         let plain = ExCommand::parse(&format!("{}{argument}", entry.name), &lines);
         let ranged = ExCommand::parse(&format!("2,3{}{argument}", entry.name), &lines);
-        let takes = ranged.is_ok() && ranged != plain;
-        assert_eq!(
-            takes,
-            entry.ranged == Ranged::Takes,
-            ":{}（範囲なし {plain:?}、範囲つき {ranged:?}）",
-            entry.name
+        let refused = if matches!(entry.name, "w" | "wq" | "x") {
+            ParseError::PartialWrite
+        } else {
+            ParseError::NoRangeAllowed
+        };
+        let agrees = match entry.ranged {
+            Ranged::Takes => ranged.is_ok() && ranged != plain,
+            Ranged::Without => plain.is_ok() && ranged == Err(refused),
+        };
+        assert!(
+            agrees,
+            ":{}（{:?}。範囲なし {plain:?}、範囲つき {ranged:?}）",
+            entry.name, entry.ranged
         );
     }
 }

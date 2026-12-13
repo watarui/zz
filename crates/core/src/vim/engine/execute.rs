@@ -42,6 +42,14 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 self.notify(Notice::MarkNotSet);
                 return;
             }
+            Err(ParseError::NoRangeAllowed) => {
+                self.notify(Notice::NoRangeAllowed);
+                return;
+            }
+            Err(ParseError::PartialWrite) => {
+                self.notify(Notice::PartialWrite);
+                return;
+            }
         };
         self.note_ex(input, &command);
         match command {

@@ -821,7 +821,9 @@ fn the_find_bar_does_not_take_a_masked_selection(cx: &mut TestAppContext) {
     keys(cx, "<esc>2|vl");
     act(cx, OpenFind);
     assert_eq!(pattern(&view, cx), "5A", "伏せていない所");
-    keys(cx, "<esc>:set nomask<enter>5|vll");
+    // 検索バーを閉じても Visual モードのまま。もう一度の Esc で抜けてから `:` を開く（Visual モードから開くと
+    // `'<,'>` が入り、範囲を受けない `:set` は断られる）
+    keys(cx, "<esc><esc>:set nomask<enter>5|vll");
     act(cx, OpenFind);
     assert_eq!(pattern(&view, cx), &CANARY[..3], "見せている間は入れる");
 }

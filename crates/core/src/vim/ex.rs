@@ -9,6 +9,7 @@ use crate::config::{ConfigEnum as _, TabStyle, TabWidth};
 use crate::user_text::UserText;
 
 use super::effect::{InsertSource, Overwrite, TabRequest, Toggle, VimOption};
+use super::ex_catalog::{self, Ranged};
 
 mod address;
 mod substitute;
@@ -193,6 +194,10 @@ pub enum ParseError {
     InvalidRange,
     /// 範囲に使ったマークが付いていない（Vim の E20）
     MarkNotSet,
+    /// 範囲を受けないコマンドに範囲を付けた（Vim の E481）
+    NoRangeAllowed,
+    /// 名前のない `:w` `:wq` `:x` に、テキストの一部の行の範囲を付けた（Vim の E140。範囲の行だけを書く処理はない）
+    PartialWrite,
 }
 
 impl ExCommand {
@@ -202,6 +207,19 @@ impl ExCommand {
         let (explicit, rest) = parse_range(trimmed, lines)?;
         let command =
             Self::parse_body(trimmed, explicit.clone(), rest, lines).ok_or(ParseError::Unknown)?;
+        let writes_part = match (&explicit, &command) {
+            (None, _) | (Some(_), Self::Goto(_)) => false,
+            // 書くコマンドは、テキスト全体の範囲（`:%w`）なら範囲のないときと同じに書く。一部の行なら、最後の行を
+            // 越えるか（E16）を見てから断る（Neovim と同じ順）
+            (Some(range), Self::Write(_) | Self::WriteQuit(_) | Self::Exit(_)) => {
+                *range != (0..lines.last + 1)
+            }
+            // 範囲を受けるかは `:` の候補の一覧の行で決める。受けないなら、範囲の正しさより先に断る（Neovim と同じ）
+            (Some(_), _) => match ex_catalog::ranged(trimmed, &command) {
+                Ranged::Takes => false,
+                Ranged::Without => return Err(ParseError::NoRangeAllowed),
+            },
+        };
         // 行番号だけ（`:99`）は最後の行へ動く。ほかのコマンドは、最後の行を越える範囲なら何もしない
         // （`:4d` の打ち間違いで最後の行を消さない。Vim の E16 と同じ）
         // `:m` `:t` の行き先も同じ（`:m+1` を最後の行で）
@@ -209,6 +227,9 @@ impl ExCommand {
             || matches!(command, Self::Move { to, .. } | Self::Copy { to, .. } if to > lines.last + 1);
         if beyond && !matches!(command, Self::Goto(_)) {
             return Err(ParseError::InvalidRange);
+        }
+        if writes_part {
+            return Err(ParseError::PartialWrite);
         }
         Ok(command)
     }
@@ -245,9 +266,9 @@ impl ExCommand {
         let (name, after_name) = body.split_at(name_len);
         let argument = after_name.trim_matches(is_space);
         let bare = |command: Self| (argument.is_empty() || argument == "!").then_some(command);
-        // `:q!` `:qa!` を尋ねずに捨てる頼みにするのは、名前のすぐあとが `!` で、範囲がないときだけ（`:q !` は
-        // Neovim の E488、`:2,3q!` `:'<,'>q!` は E16 で何もしない。zz は `:q` `:qa` と同じく、失うものがあれば尋ねる）
-        let discards = after_name.trim_end_matches(is_space) == "!" && explicit.is_none();
+        // `:q!` `:qa!` を尋ねずに捨てる頼みにするのは、名前のすぐあとが `!` のときだけ（`:q !` は Neovim の E488。
+        // zz は `:q` `:qa` と同じく、失うものがあれば尋ねる）。範囲を付けたもの（`:'<,'>q!`）は、`parse` が E481 で断る
+        let discards = after_name.trim_end_matches(is_space) == "!";
         // 書くコマンドの `!` は、読み取り専用のタブのファイルにも書く（`:w!` `:wq!` `:wa!`）
         let overwrite = || match argument {
             "" => Some(Overwrite::Unforced),

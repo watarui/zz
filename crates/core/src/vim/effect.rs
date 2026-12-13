@@ -403,6 +403,10 @@ pub enum Notice {
     },
     /// E20
     MarkNotSet,
+    /// E481（範囲を受けない Ex コマンドに範囲を付けた）
+    NoRangeAllowed,
+    /// E140（名前のない `:w` `:wq` `:x` に、テキストの一部の行の範囲を付けた）
+    PartialWrite,
     /// E35 と同じく、`:&` で繰り返す置換がない
     NoPreviousSubstitute,
     /// E353（貼るレジスタが空。レジスタの名前）
@@ -516,6 +520,8 @@ impl fmt::Display for Notice {
                 write!(f, "{count} {substitutions} on {lines} {line_word}")
             }
             Self::MarkNotSet => f.write_str("E20: Mark not set"),
+            Self::NoRangeAllowed => f.write_str("E481: No range allowed"),
+            Self::PartialWrite => f.write_str("E140: Use ! to write partial buffer"),
             Self::NoPreviousSubstitute => f.write_str("E35: No previous substitute"),
             Self::NothingInRegister(name) => write!(f, "E353: Nothing in register {name}"),
             Self::InvalidRegister(name) => write!(f, "E354: Invalid register name: '{name}'"),
@@ -642,6 +648,8 @@ mod tests {
             Notice::NotAnEditorCommand("zz".into()),
             Notice::InvalidRange,
             Notice::MarkNotSet,
+            Notice::NoRangeAllowed,
+            Notice::PartialWrite,
             Notice::NoPreviousSubstitute,
             Notice::NothingInRegister('a'),
             Notice::InvalidRegister('1'),
