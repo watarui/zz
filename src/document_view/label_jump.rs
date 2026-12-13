@@ -3,8 +3,9 @@
 //! 候補とラベルは Vim が決める（[`Vim::label_jump_targets`]）。ここは描くだけ: ラベルを一致のすぐ後ろの文字（2 文字の
 //! ラベルなら 2 文字）の上に、ラベルの色（[`crate::theme::label_badge`]。カーソルとも検索の印とも見分けられる濃い桃色）の
 //! 地で重ね（一致の文字は隠さない）、一致をその地の色を薄めた色で塗る（検索の一致の色と見分けられ、テーマに色を
-//! 足さない）。本文の上に重ねて塗るので、一致の文字には少し色が付く。2 文字のラベルの頭を打ったあとは、残った候補だけを塗り、ラベルは 2 文字目だけを描く
-//! （Vim が見せる候補と、あと打つラベルをそう渡す）。
+//! 足さない）。本文の上に重ねて塗るので、一致の文字には少し色が付く。2 文字のラベルの枠が本文の右の端にかかるときだけは、
+//! 1 字左へずらして一致の最後の文字に重ねる（[`label_place`]）。2 文字のラベルの頭を打ったあとは、残った候補だけを塗り、
+//! ラベルは 2 文字目だけを描く（Vim が見せる候補と、あと打つラベルをそう渡す）。
 //!
 //! 位置はエディタコンポーネントが配置したあと（`canvas` の prepaint）に読む（改行の記号・カーソルと同じやり方）。
 //! 候補は Vim が見えている所から選ぶ（`vim_effects::viewport` が渡す、全部見えている段の見えている文字）。
@@ -22,7 +23,7 @@ use gpui_kit::{
     ShapedLine, Styled as _, Subscription, TextAlign, Window, canvas, fill, point, px, rgb, size,
 };
 use zz_core::pattern::match_marks::touching;
-use zz_core::text::{TextSource as _, next_char};
+use zz_core::text::{TextSource as _, next_char, previous_char};
 use zz_core::vim::{Label, ModeKind, Vim};
 
 use super::DocumentView;
@@ -73,9 +74,12 @@ impl DocumentView {
         let found = ground.opacity(MATCH_ALPHA);
         let space = shape(window, " ", ink, cx).width;
         let (matches, spots) = spots(vim, &RopeText(self.editor.read(cx).text()));
-        let labels: Vec<(Vec<Range<usize>>, ShapedLine)> = spots
+        let labels: Vec<(LabelSpot, ShapedLine)> = spots
             .into_iter()
-            .map(|(label, under)| (under, shape(window, &label.to_string(), ink, cx)))
+            .map(|spot| {
+                let glyph = shape(window, &spot.label.to_string(), ink, cx);
+                (spot, glyph)
+            })
             .collect();
         let editor = self.editor.clone();
         Some(
@@ -101,8 +105,8 @@ impl DocumentView {
                         layout_shapes(state, &shown, false, space, window, cx)?;
                     let places: Vec<(Bounds<Pixels>, ShapedLine)> = labels
                         .into_iter()
-                        .filter_map(|(under, glyph)| {
-                            Some((label_bounds(state, &under, space)?, glyph))
+                        .filter_map(|(spot, glyph)| {
+                            Some((label_place(state, &spot, space)?, glyph))
                         })
                         .collect();
                     Some((rows, line_height, input, places))
@@ -171,9 +175,7 @@ impl DocumentView {
         let (_, spots) = spots(vim, &RopeText(state.text()));
         spots
             .into_iter()
-            .filter_map(|(label, under)| {
-                Some((label.to_string(), label_bounds(state, &under, space)?))
-            })
+            .filter_map(|spot| Some((spot.label.to_string(), label_place(state, &spot, space)?)))
             .collect()
     }
 }
@@ -188,11 +190,17 @@ pub(super) fn half_width(cx: &App) -> Pixels {
         .map_or(px(0.), |advance| advance.width)
 }
 
-/// ラベルと、それを重ねる文字の範囲（ラベルの字の数だけ）
-type LabelSpot = (Label, Vec<Range<usize>>);
+/// ラベルと、それを重ねる文字
+struct LabelSpot {
+    label: Label,
+    /// 一致のすぐ後ろからラベルの字の数だけの文字（行末なら改行、テキストの終わりなら空）
+    under: Vec<Range<usize>>,
+    /// 一致の最後の文字（ラベルの枠が右の端にかかるときに、1 字左へずらして重ねる）
+    last: Range<usize>,
+}
 
-/// 塗る一致と、ラベルとそれを重ねる文字（一致のすぐ後ろからラベルの字の数だけ。行末なら改行、テキストの終わりなら空）。
-/// テキストが変わったら跳ぶ途中はやめるが、やめる前に描くことがあっても読み出しを越えないよう、テキストの外の候補は除く
+/// 塗る一致と、ラベルとそれを重ねる文字。テキストが変わったら跳ぶ途中はやめるが、やめる前に描くことがあっても
+/// 読み出しを越えないよう、テキストの外の候補は除く
 fn spots(vim: &Vim, text: &RopeText<'_>) -> (Vec<Range<usize>>, Vec<LabelSpot>) {
     let length = text.len();
     let shown: Vec<_> = vim
@@ -205,7 +213,8 @@ fn spots(vim: &Vim, text: &RopeText<'_>) -> (Vec<Range<usize>>, Vec<LabelSpot>) 
         .iter()
         .filter_map(|target| {
             let label = target.label?;
-            let mut at = target.range.end;
+            let end = target.range.end;
+            let mut at = end;
             let under = (0..label.char_count())
                 .map(|_| {
                     let next = next_char(text, at);
@@ -214,13 +223,35 @@ fn spots(vim: &Vim, text: &RopeText<'_>) -> (Vec<Range<usize>>, Vec<LabelSpot>) 
                     under
                 })
                 .collect();
-            Some((label, under))
+            let last = previous_char(text, end).max(target.range.start)..end;
+            Some(LabelSpot { label, under, last })
         })
         .collect();
     (matches, labels)
 }
 
-/// ラベルの枠: 一致のすぐ後ろの文字（`under`。ラベルの字の数だけ）の上。頭の文字の所から、文字ごとの幅を足した幅。
+/// ラベルの枠（ウインドウの座標）。ふだんは一致のすぐ後ろの文字の上（[`label_bounds`]）。枠が本文の右の端にかかるときは、
+/// 枠を 1 字左へずらす: 1 文字目を一致の最後の文字の上に、2 文字目を一致のすぐ後ろの文字の上に重ねる。
+///
+/// 端にかかるのは、2 文字のラベルの 2 文字目だけ。Vim は、すぐ後ろの文字が端の中に見えている一致だけを候補にし、
+/// 候補を決めたあとでラベルの字の数を決めるため。ずらした枠はすぐ後ろの文字の右で終わるので、端の中に収まる。頭の字を
+/// 打ったあとの 2 文字目は、すぐ後ろの文字の上に出る（ずらした枠で 2 文字目を描いていた所と同じ）。配置されていなければ
+/// `None`
+fn label_place(state: &EditorState, spot: &LabelSpot, space: Pixels) -> Option<Bounds<Pixels>> {
+    // 描いた位置を 1 画素より細かく丸めたずれは、端にかかったとみなさない（候補を決めるときと同じ）
+    let slack = px(0.5);
+    let bounds = label_bounds(state, &spot.under, space)?;
+    if bounds.right() <= state.input_bounds().right() + slack {
+        return Some(bounds);
+    }
+    let (_, kept) = spot.under.split_last()?;
+    let moved: Vec<Range<usize>> = std::iter::once(spot.last.clone())
+        .chain(kept.iter().cloned())
+        .collect();
+    label_bounds(state, &moved, space)
+}
+
+/// 文字の並び（`under`）の上の枠。頭の文字の所から、文字ごとの幅を足した幅。
 /// 2 つ目からは、前の文字と同じ段の右に続くときだけその文字の幅で、前の文字が行末（改行）・テキストの終わり・
 /// 折り返しの境目なら半角の幅（`space`）。配置されていなければ `None`
 fn label_bounds(

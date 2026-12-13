@@ -397,8 +397,7 @@ fn a_long_unwrapped_line_is_searched_only_where_it_is_seen(cx: &mut TestAppConte
 }
 
 /// 折り返さない長い行で、右の端ちょうどで終わる一致は、ラベルを重ねるすぐ後ろの文字が見えないので候補にしない。
-/// 候補はどれも、すぐ後ろの文字まで本文の中に描かれ、ラベルの頭の字も本文の中に描く（2 文字のラベルの 2 文字目は、
-/// 右の端にかかることがある）
+/// 候補はどれも、すぐ後ろの文字まで本文の中に描かれ、ラベルも 2 文字とも本文の中に描く
 #[gpui_kit::test]
 fn a_match_whose_label_would_be_past_the_right_edge_is_not_a_target(cx: &mut TestAppContext) {
     let content = format!("{}\nend\n", "x".repeat(400));
@@ -421,13 +420,54 @@ fn a_match_whose_label_would_be_past_the_right_edge_is_not_a_target(cx: &mut Tes
     }
     assert_eq!(found.last().map(|(start, _)| *start), Some(last_whole - 1));
     for (label, bounds) in places(&view, cx) {
-        let head = if label.len() == 2 {
-            bounds.size.width / 2.
-        } else {
-            bounds.size.width
-        };
-        assert!(bounds.left() + head <= right + slack, "{label} {bounds:?}");
+        assert!(bounds.right() <= right + slack, "{label} {bounds:?}");
     }
+}
+
+/// 折り返さない長い行で、2 文字のラベルの枠が右の端にかかるときは、枠を 1 字左へずらして一致の最後の文字に重ねる
+/// （2 文字とも本文の中に描く）。端にかからない 2 文字のラベルは、一致のすぐ後ろのまま。頭の字を打つと、2 文字目は
+/// ずらす前と同じく一致のすぐ後ろの文字の上に出て、そのまま跳べる
+#[gpui_kit::test]
+fn a_two_letter_label_on_the_right_edge_moves_one_character_left(cx: &mut TestAppContext) {
+    let content = format!("{}\nend\n", "x".repeat(400));
+    let unwrapped = |config: &mut AppConfig| config.editor.soft_wrap = false;
+    let (view, cx) = open(cx, "a.txt", &content, unwrapped);
+    let (_, right) = text_columns(&view, cx);
+    let slack = gpui_kit::px(0.5);
+    keys(cx, "gsx");
+    let found = targets(&view, cx);
+    // 右の端の候補（すぐ後ろの文字が見えている最後の「x」の 1 つ前）は、行頭のカーソルからいちばん遠いので 2 文字のラベル
+    let (edge, edge_label) = found.last().cloned().expect("there are targets");
+    let (inner, inner_label) = found[found.len() - 2].clone();
+    assert_eq!((edge_label.len(), inner_label.len()), (2, 2), "{found:?}");
+    let shown = places(&view, cx);
+    assert_eq!(shown.len(), found.len());
+    let cell = origin_of(&view, 1, cx).x - origin_of(&view, 0, cx).x;
+    let (shown_label, bounds) = shown.last().cloned().expect("labels are drawn");
+    assert_eq!(shown_label, edge_label);
+    // 一致の最後の文字（ここでは一致の「x」そのもの）の頭から、半角の 2 文字ぶん
+    assert_eq!(bounds.origin, origin_of(&view, edge, cx), "{bounds:?}");
+    assert!(
+        (bounds.size.width - cell * 2.).abs() < slack,
+        "{bounds:?} {cell:?}"
+    );
+    assert!(bounds.right() <= right + slack, "{bounds:?}");
+    // 1 つ内側の候補の 2 文字のラベルは、端にかからないのでずらさない
+    let (shown_label, bounds) = shown[shown.len() - 2].clone();
+    assert_eq!(shown_label, inner_label);
+    assert_eq!(bounds.origin, origin_of(&view, inner + 1, cx), "{bounds:?}");
+    // 頭の字を打つと、2 文字目は一致のすぐ後ろの文字の上
+    keys(cx, &edge_label[..1]);
+    let narrowed = targets(&view, cx);
+    let at = narrowed
+        .iter()
+        .position(|(start, _)| *start == edge)
+        .expect("the edge target is left");
+    let (shown_label, bounds) = places(&view, cx)[at].clone();
+    assert_eq!(shown_label, edge_label[1..]);
+    assert_eq!(bounds.origin, origin_of(&view, edge + 1, cx), "{bounds:?}");
+    keys(cx, &edge_label[1..]);
+    assert_eq!(text_cursor(&view, cx), edge);
 }
 
 /// 行末が右の端にかかる行では、行末で終わる一致は、ラベルを重ねる行末（改行の上の半角の枠）が欠けるので候補にしない
