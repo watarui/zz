@@ -23,8 +23,8 @@ use super::{
     untitled, wait_for_persist, without_vim,
 };
 use crate::actions::{CloseTab, NewTab, Quit};
+use crate::host::Session;
 use crate::host::memory::MemoryHost;
-use crate::session::Session;
 use crate::test_support::{render, room_at};
 use crate::workspace::Workspace;
 

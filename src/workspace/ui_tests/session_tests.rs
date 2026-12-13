@@ -16,7 +16,7 @@ use crate::actions::{
     NewTab, SelectLastTab, SelectTab1, SelectTab2, ToggleHighlight, TogglePreview,
 };
 use crate::host::memory::{MemoryHost, PersistedSession};
-use crate::session::{Session, SessionText};
+use crate::host::{Session, SessionText};
 use crate::workspace::Workspace;
 
 #[gpui_kit::test]
@@ -394,7 +394,7 @@ fn large_rust() -> String {
 }
 
 /// Rust のファイルのタブ（セッションに残した言語が Rust）
-fn rust_file(id: u128, path: &str) -> crate::session::SessionTab {
+fn rust_file(id: u128, path: &str) -> crate::host::SessionTab {
     let mut tab = file(id, path);
     tab.snapshot.language = zz_core::syntax::Languages::builtin()
         .by_name("Rust")

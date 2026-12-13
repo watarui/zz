@@ -27,7 +27,7 @@ use super::{
 use crate::actions::{CloseTab, GoToFile, OpenFind, SelectTheme, ToggleCommandPalette};
 use crate::host::Host as _;
 use crate::host::memory::MemoryHost;
-use crate::session::{Session, SessionText, TextFile, TextRef};
+use crate::host::{Session, SessionText, TextFile, TextRef};
 use crate::test_support::{LogLine, capture_log};
 use crate::workspace::Workspace;
 

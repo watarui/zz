@@ -64,8 +64,8 @@ use crate::actions::{
 };
 use crate::document_view::{DocumentView, DocumentViewEvent, FileOp, Shown};
 use crate::host::{Host, Reveal, WriteOutcome};
+use crate::host::{Session, SessionTab};
 use crate::registry::OnCommand as _;
-use crate::session::{Session, SessionTab};
 use crate::tab_content::TabContent;
 use crate::theme::UiFallbacks as _;
 
@@ -374,7 +374,7 @@ struct Read {
     purpose: ReadFor,
     /// 読む前に取ったディスクの印
     disk: Option<DiskStamp>,
-    loaded: Result<DecodedFile, crate::file::LoadError>,
+    loaded: Result<DecodedFile, crate::host::LoadError>,
     /// 名前で当たる固定長のレコードの定義の文字コード（新しいファイルもこれで開く）
     records_encoding: Option<TextEncoding>,
 }
@@ -668,7 +668,7 @@ impl Workspace {
         path: &Path,
         missing: IfMissing,
         disk: Option<DiskStamp>,
-        loaded: Result<DecodedFile, crate::file::LoadError>,
+        loaded: Result<DecodedFile, crate::host::LoadError>,
         records_encoding: Option<TextEncoding>,
     ) -> Result<Open, Message> {
         let failed =
@@ -680,7 +680,7 @@ impl Workspace {
                 loaded,
                 disk: KnownDisk::from(disk),
             }),
-            Err(crate::file::LoadError::Io(error))
+            Err(crate::host::LoadError::Io(error))
                 if missing == IfMissing::OpenNew
                     && error.kind() == std::io::ErrorKind::NotFound
                     && names_a_file(path) =>
@@ -752,7 +752,7 @@ impl Workspace {
         cx.spawn_in(window, async move |this, cx| {
             let (mut disk, mut loaded) = reading.await;
             // 定義の文字コードとして読めなければ、判別して読み直す（ステータスバーと保存の問いが、定義と違うと知らせる）
-            if let Err(crate::file::LoadError::NotEncoding(encoding)) = &loaded {
+            if let Err(crate::host::LoadError::NotEncoding(encoding)) = &loaded {
                 log::debug!(
                     "file.records_encoding_unreadable encoding={}",
                     encoding.display_name()

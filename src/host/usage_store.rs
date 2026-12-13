@@ -91,7 +91,7 @@ impl UsageStore {
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?;
         }
-        crate::file::write_replacing(path, totals.to_toml().as_bytes())?;
+        crate::host::file::write_replacing(path, totals.to_toml().as_bytes())?;
         Ok(totals)
     }
 }

@@ -20,8 +20,8 @@ use super::{
 };
 use crate::actions::CloseTab;
 use crate::handoff::listen::{Answer, Arrival};
+use crate::host::Session;
 use crate::host::memory::MemoryHost;
-use crate::session::Session;
 use crate::test_support::act;
 use crate::workspace::Workspace;
 

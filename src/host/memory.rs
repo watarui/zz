@@ -21,12 +21,12 @@ use zz_core::git::GitInfo;
 use zz_core::i18n::Message;
 
 use super::{BackgroundRead, Host, HostFuture, Reveal, WriteOutcome, WriteResult};
-use crate::config_file::Loaded;
 use crate::external_command::CommandFailure;
-use crate::file::{LoadError, SaveError};
-use crate::recording_store::RecordingFiles;
-use crate::session::{Ledger, Session, TextFile, TextProblem, TextRef};
-use crate::zz_command::{Installed, NotInstalled};
+use crate::host::config_file::Loaded;
+use crate::host::file::{LoadError, SaveError};
+use crate::host::recording_store::RecordingFiles;
+use crate::host::session::{Ledger, Session, TextFile, TextProblem, TextRef};
+use crate::host::zz_command::{Installed, NotInstalled};
 
 /// 書き出されたセッションの要点（タブの ID の並びと、選んでいるタブ）
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1287,8 +1287,8 @@ impl Host for MemoryHost {
 
     fn load_config(&self) -> Loaded {
         match &lock(&self.config).text {
-            Some(text) => crate::config_file::from_text(text),
-            None => crate::config_file::defaults(),
+            Some(text) => crate::host::config_file::from_text(text),
+            None => crate::host::config_file::defaults(),
         }
     }
 
@@ -1377,14 +1377,14 @@ impl Host for MemoryHost {
         let bytes = bytes.ok_or_else(|| {
             TextProblem::Unreadable(std::io::Error::from(std::io::ErrorKind::NotFound))
         })?;
-        crate::session::decode_text(bytes, file.written_len())
+        crate::host::session::decode_text(bytes, file.written_len())
     }
 
     fn keep_session_text_aside(&self, file: &TextFile) -> std::io::Result<PathBuf> {
         if *lock(&self.session_texts_unmovable) {
             return Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied));
         }
-        let kept = crate::session::kept_text_path(file.path())
+        let kept = crate::host::session::kept_text_path(file.path())
             .ok_or_else(|| std::io::Error::from(std::io::ErrorKind::InvalidInput))?;
         let bytes = lock(&self.session_texts)
             .remove(file.path())
@@ -1394,7 +1394,7 @@ impl Host for MemoryHost {
     }
 
     fn kept_session_text_path(&self, file: &TextFile) -> Option<PathBuf> {
-        crate::session::kept_text_path(file.path())
+        crate::host::session::kept_text_path(file.path())
             .filter(|kept| lock(&self.kept_session_texts).contains_key(kept))
     }
 

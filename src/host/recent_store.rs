@@ -105,7 +105,7 @@ fn save_list<T: serde::Serialize>(name: &str, items: &[T]) -> std::io::Result<()
         std::fs::create_dir_all(dir)?;
     }
     let json = serde_json::to_string(items).map_err(std::io::Error::other)?;
-    crate::file::write_replacing(&path, json.as_bytes())
+    crate::host::file::write_replacing(&path, json.as_bytes())
 }
 
 #[cfg(test)]

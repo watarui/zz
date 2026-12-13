@@ -1,6 +1,6 @@
 //! パレットの「シェルコマンドを入れる」（`zz: install shell command`）。
 //!
-//! リンクの置き方（macOS の `/usr/local/bin/zz`・管理者の権限・Linux は何もしない）は `crate::zz_command` のテストが
+//! リンクの置き方（macOS の `/usr/local/bin/zz`・管理者の権限・Linux は何もしない）は `crate::host::zz_command` のテストが
 //! 一時フォルダで確かめる。ここでは、パレットか Action でコマンドを送ると外界（`MemoryHost`）に 1 回だけ頼み、
 //! 返った結果ごとの知らせ（入れた・もう入っている・パッケージが入れている・入れられない）が今の知らせの口から出ること
 //! （管理者のパスワードのダイアログを取り消したら何も出ないこと）
@@ -18,10 +18,10 @@ use zz_core::message;
 use super::{act, input, last_notice, open_with, press, session, untitled, with_vim};
 use crate::actions::{InstallShellCommand, ToggleCommandPalette};
 use crate::host::memory::{MemoryHost, USAGE_TODAY};
+use crate::host::{Installed, NotInstalled};
 use crate::palette_entries::{PaletteGroupScope, entries};
 use crate::test_support::{LogLine, capture_log};
 use crate::workspace::Workspace;
-use crate::zz_command::{Installed, NotInstalled};
 
 /// 置く所（テストでは本物には置かない。`MemoryHost` が返すだけ）
 const LINK: &str = "/usr/local/bin/zz";

@@ -1026,11 +1026,8 @@ impl DocumentView {
     /// テキストは無題のタブと保存していないファイルだけ。エディタコンポーネントの Rope の clone（O(1)）を渡し、
     /// 画面のスレッドでは全文を写さない（書くのは裏のスレッドで、塊ごとに流す）。
     /// 版（この画面の番号と文書の世代）を添え、前に書いたときから本文が変わっていなければ書き直させない
-    pub fn session_parts(
-        &self,
-        cx: &App,
-    ) -> (Snapshot, Option<crate::session::SessionText>, usize) {
-        use crate::session::{SessionText, TextVersion};
+    pub fn session_parts(&self, cx: &App) -> (Snapshot, Option<crate::host::SessionText>, usize) {
+        use crate::host::{SessionText, TextVersion};
         let snapshot = self.document.snapshot();
         let keep_text =
             snapshot.location == Location::Untitled || snapshot.changes == Changes::Unsaved;
@@ -1050,8 +1047,8 @@ impl DocumentView {
     pub fn session_parts_while_writing(
         &self,
         cx: &App,
-    ) -> (Snapshot, Option<crate::session::SessionText>, usize) {
-        use crate::session::{SessionText, TextVersion};
+    ) -> (Snapshot, Option<crate::host::SessionText>, usize) {
+        use crate::host::{SessionText, TextVersion};
         let (mut snapshot, text, cursor) = self.session_parts(cx);
         snapshot.changes = Changes::Unsaved;
         let text = text.or_else(|| {

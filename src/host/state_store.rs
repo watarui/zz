@@ -71,7 +71,7 @@ fn save_at(path: &Path, state: &StateFile) -> std::io::Result<()> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    crate::file::write_replacing(path, state.to_toml().as_bytes())
+    crate::host::file::write_replacing(path, state.to_toml().as_bytes())
 }
 
 #[cfg(test)]

@@ -3,13 +3,11 @@
 //! - [`workspace`] — ウインドウ（タイトルバーのタブ）
 //! - [`document_view`] — タブ 1 つ分の画面（エディタ・Vim・ステータスバー）
 //! - [`actions`] — ウインドウが受ける Action（タブの画面・メニュー・キーの割り当てからも送る）
-//! - [`mod@file`] — ファイルの読み書き
-//! - [`session`] — タブの並びと無題のタブの保存・復元
-//! - [`config_file`] — 設定ファイルを読む
 //! - [`registry`] — コマンドの表（ID・Action・既定のキー・パレットとメニューバーの項目。
 //!   キーの割り当て・パレット・メニューバーはここから作る）
 //! - [`shortcuts`] — キーの割り当て
-//! - [`host`] — ウインドウが外界（ファイル・設定・データフォルダ）に頼むことの入口（テストでは差し替える）
+//! - [`host`] — ウインドウが外界（ファイル・設定・データフォルダ）に頼むことの入口（テストでは差し替える）。
+//!   ファイルの読み書き・セッションの保存と復元・設定ファイルを読むのは、この下の非公開のモジュール
 //!
 //! `cargo run -- <ファイル>...` で、前回のタブを戻したうえでファイルをタブで開く。
 //! 引数の読み方（`--diff` `--help` `パス:行:列` など）は `zz_core::cli`。
@@ -17,11 +15,9 @@
 
 mod actions;
 mod assets;
-mod config_file;
 mod diff_view;
 mod document_view;
 mod external_command;
-mod file;
 mod git;
 mod handoff;
 mod highlight;
@@ -47,26 +43,20 @@ mod palette_view;
 mod paths;
 mod prompt;
 mod recent_ex_commands;
-mod recent_store;
 mod recording;
-mod recording_store;
 mod registry;
 #[cfg(test)]
 mod retired_names_tests;
 mod rope_text;
 #[cfg(feature = "scene-player")]
 mod scene_player;
-mod session;
 mod shortcuts;
-mod state_store;
 mod tab_content;
 #[cfg(test)]
 mod test_support;
 mod theme;
 mod usage;
-mod usage_store;
 mod workspace;
-mod zz_command;
 
 use std::ffi::OsString;
 use std::io::Write as _;
@@ -123,10 +113,11 @@ fn main() -> ExitCode {
 /// なければ状態ファイルの言語（どちらも読めなければ既定）。設定ファイルのひな形は書かない
 fn print_keys(language: Option<UiLanguage>) {
     let language = language.unwrap_or_else(|| {
-        let (_, written, _) = config_file::load().or_defaults();
+        let (config, state) = host::Disk::read_settings();
+        let (_, written, _) = config.or_defaults();
         written
             .language
-            .or(state_store::load().choices.language)
+            .or(state.choices.language)
             .unwrap_or_default()
     });
     let defaults = zz_core::config::AppConfig::default();
@@ -371,7 +362,7 @@ struct Startup {
     /// 起動のときに知らせること（設定やセッションを読めなかったなど）
     problems: Vec<zz_core::i18n::Message>,
     launch: Launch,
-    session: Option<session::Session>,
+    session: Option<host::Session>,
     /// ウインドウを作ったら、初期設定（言語・キー・テーマ）を自動で始めるか（初期設定をまだ済ませていないときだけ）
     offer_setup: bool,
 }
@@ -435,7 +426,7 @@ impl Startup {
         } = load_settings(host.as_ref(), first_run);
         logger::set_level(config.log.level);
         // 細かさを設定に合わせてから書く
-        config_file::log_loaded(problems.len(), unusable.as_ref());
+        host::log_loaded(problems.len(), unusable.as_ref());
         i18n::set_language(config.ui.language);
         shortcuts::apply_shortcuts(&config.keys.shortcuts, cx);
         if let Err(message) = created {
@@ -446,13 +437,8 @@ impl Startup {
         // セッションを読む前に（保存した言語の名前を、利用者の定義からも引けるように）
         problems.extend(languages::load());
         // 持ち主になれたときだけ読む。差分ビューアは錠もつかまない。ほかの zz がセッションを使っていれば、読まずに
-        // 知らせてセッションなしで開く（[`session::open`]）
-        let (launch, session) = session::open(
-            Launch::of(requests),
-            session::claim,
-            session::load,
-            &mut problems,
-        );
+        // 知らせてセッションなしで開く（[`host::Disk::open_session`]）
+        let (launch, session) = host::Disk::open_session(Launch::of(requests), &mut problems);
         Self {
             host,
             config,
@@ -477,7 +463,7 @@ struct Settings {
     /// 設定ファイルの問題（知らせること）
     problems: Vec<zz_core::i18n::Message>,
     /// 設定ファイルを使えなかったわけ（ログに書く）
-    unusable: Option<config_file::UnusableReason>,
+    unusable: Option<host::UnusableReason>,
 }
 
 /// 設定ファイルを読み、状態ファイルの値（アプリの中で選んだ言語・キー・テーマ）を、設定ファイルに書いていない

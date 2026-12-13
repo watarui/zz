@@ -14,7 +14,7 @@ use zz_core::app::document::Document;
 use zz_core::app::tabs::{Pin, Tab};
 
 use super::*;
-use crate::session::{SessionTab, TextProblem, TextVersion, read_text};
+use crate::host::session::{SessionTab, TextProblem, TextVersion, read_text};
 
 /// 持ち分のフォルダにある、本文の名前の形でないファイル（指されないので、片付けで消える）
 const OTHER_FILE: &str = "notes";
@@ -934,7 +934,7 @@ fn texts_named_by_a_kept_session_of_another_version_are_not_removed() {
     let kept = broken_path(&dir.join(FILE_NAME));
     let json = std::fs::read_to_string(dir.join(FILE_NAME)).unwrap();
     let other_version = json.replacen(
-        &format!("\"version\":{}", crate::session::VERSION),
+        &format!("\"version\":{}", crate::host::session::VERSION),
         "\"version\":999",
         1,
     );

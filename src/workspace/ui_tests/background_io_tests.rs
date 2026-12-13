@@ -17,8 +17,8 @@ use super::{
     save_skipped_lines, selected_document_text, selected_path, tab_ids, with_vim,
 };
 use crate::actions::{CloseTab, ToggleCommandPalette};
+use crate::host::SessionTab;
 use crate::host::memory::MemoryHost;
-use crate::session::SessionTab;
 use crate::test_support::capture_log;
 use crate::workspace::Workspace;
 use crate::workspace::close::EXIT_WAIT_LIMIT;
@@ -74,7 +74,7 @@ fn session_texts_around_a_write(host: &Arc<MemoryHost>, cx: &mut TestAppContext)
         "書いている間に本文を書き出した"
     );
     // 書いている保存の一時ファイルは足す（次の起動で消すため）
-    let tabs = |session: Option<crate::session::Session>| {
+    let tabs = |session: Option<crate::host::Session>| {
         session.map(|session| (session.tabs, session.selected))
     };
     assert_eq!(

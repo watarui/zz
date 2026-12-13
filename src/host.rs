@@ -9,6 +9,11 @@
 //!
 //! 1 つの trait にまとめたのは、差し替える単位が「本物の環境か、テストの環境か」の 1 つだけだから
 //! （ファイルだけ本物で設定は偽物、という組み合わせは要らない）。
+//!
+//! ファイルシステムに触る層（ファイル・セッション・設定ファイル・状態ファイル・最近使ったもの・使用回数・入力の
+//! 記録・`zz` コマンド）は、このモジュールの下の非公開のモジュールに置く。画面のコードからはブロックする関数が
+//! 見えないので、呼ぶとコンパイルが通らない。画面のコードが使う型と、ファイルに触らない関数だけを、ここから
+//! 公開する。
 
 use std::future::Future;
 use std::io::Read as _;
@@ -29,13 +34,29 @@ use zz_core::encoding::{DecodedFile, FileMode, TextEncoding};
 use zz_core::git::GitInfo;
 use zz_core::syntax::Sensitivity;
 
-use crate::config_file::Loaded;
+use zz_core::cli::Launch;
+use zz_core::i18n::Message;
+
 use crate::external_command::CommandFailure;
-use crate::file::{LoadError, SaveError, TemporaryFolders};
-use crate::recording_store::RecordingFiles;
-use crate::session::{Session, TextFile, TextProblem};
-use crate::usage_store::UsageStore;
-use crate::zz_command::{Installed, NotInstalled};
+use file::TemporaryFolders;
+use usage_store::UsageStore;
+
+mod config_file;
+mod file;
+mod recent_store;
+mod recording_store;
+mod session;
+mod state_store;
+mod usage_store;
+mod zz_command;
+
+pub use config_file::{Loaded, UnusableReason, log_loaded};
+pub use file::{LoadError, SaveError};
+pub use recording_store::{BodyFile, RecordingFiles, folder_name};
+pub use session::{Session, SessionTab, SessionText, TextFile, TextProblem, TextVersion};
+#[cfg(test)]
+pub use session::{TextRef, kept_text_path};
+pub use zz_command::{Installed, NotInstalled};
 
 /// 画面が外界に頼むこと。裏のスレッド（セッションの書き出し）からも呼ぶので `Send + Sync`
 pub trait Host: Send + Sync {
@@ -113,7 +134,7 @@ pub trait Host: Send + Sync {
 
     /// 前の起動が残した保存の一時ファイル `paths`（セッションの `save_temporaries`）を、裏のスレッドで消す。消すのは、
     /// 名前が保存の一時ファイルの形で、ふつうのファイルのものだけ。返すのは、消せずに残ったもの（次の起動でもう 1 度
-    /// 消す。[`crate::file::remove_temporaries`]）
+    /// 消す。[`file::remove_temporaries`]）
     fn remove_save_temporaries(&self, paths: Vec<PathBuf>) -> HostFuture<Vec<PathBuf>>;
 
     /// ファイルのアクセス権
@@ -243,7 +264,7 @@ pub trait Host: Send + Sync {
 
     /// 端末から zz を開く `zz` コマンドを入れる（パレットの「シェルコマンドを入れる」）。macOS は
     /// `/usr/local/bin/zz` にこの実行ファイルへのリンクを置き（書けなければ OS の管理者のパスワードのダイアログを
-    /// 出す）、Linux はパッケージが入れているので何もしない（[`crate::zz_command`]）。入れなかったら、取り消したのか
+    /// 出す）、Linux はパッケージが入れているので何もしない（[`zz_command`]）。入れなかったら、取り消したのか
     /// 知らせる文か
     fn install_zz_command(&self) -> HostFuture<Result<Installed, NotInstalled>>;
 }
@@ -269,7 +290,7 @@ struct OutcomeSlot {
     state: Mutex<OutcomeState>,
     ended: Condvar,
     /// 書いている状態（名前を替える保存か、その場で書く保存か）。裏のスレッドが移し、終了のときに画面のスレッドが
-    /// 手放す（[`crate::file::save`]）
+    /// 手放す（[`file::save`]）
     phase: Mutex<WritePhase>,
     /// 機微なタブの保存か、機微な定義に当たる名前への保存か（頼んだときに決める）。機微なら、一時ファイルのパスを
     /// セッションに書かない（[`WriteOutcome::session_temporary`]）
@@ -376,7 +397,7 @@ impl WriteOutcome {
         self.0.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// 書いている状態（裏のスレッドが [`crate::file::save`] で移す）
+    /// 書いている状態（裏のスレッドが [`file::save`] で移す）
     fn phase_mutex(&self) -> &Mutex<WritePhase> {
         &self.0.phase
     }
@@ -440,11 +461,23 @@ impl Disk {
             temporary_folders: Arc::default(),
         }
     }
+
+    /// 設定ファイルと状態ファイルを読む（`zz --keys` が、ウインドウも外界への入口も作らずに表示の言語を決める）。
+    /// `Disk` を作るのは `main.rs` だけなので、画面のコードからは呼ばない
+    pub fn read_settings() -> (Loaded, StateFile) {
+        (config_file::load(), state_store::load())
+    }
+
+    /// 起動のとき、ウインドウを作る前に、持ち主になれたらセッションを読む（[`session::open`]）。ウインドウを出す前に
+    /// `main.rs` だけが呼ぶ
+    pub fn open_session(launch: Launch, problems: &mut Vec<Message>) -> (Launch, Option<Session>) {
+        session::open(launch, session::claim, session::load, problems)
+    }
 }
 
 impl Host for Disk {
     fn load_file(&self, path: &Path) -> Result<(PathBuf, DecodedFile), LoadError> {
-        crate::file::load(path)
+        file::load(path)
     }
 
     fn canonical_path(&self, path: &Path) -> Option<PathBuf> {
@@ -452,16 +485,16 @@ impl Host for Disk {
     }
 
     fn load_file_as(&self, path: &Path, encoding: TextEncoding) -> Result<DecodedFile, LoadError> {
-        crate::file::load_as(path, encoding)
+        file::load_as(path, encoding)
     }
 
     fn disk_stamp(&self, path: &Path) -> Option<DiskStamp> {
-        crate::file::stamp(path)
+        file::stamp(path)
     }
 
     fn disk_stamp_in_background(&self, path: &Path) -> HostFuture<Option<DiskStamp>> {
         let path = path.to_path_buf();
-        Box::pin(smol::unblock(move || crate::file::stamp(&path)))
+        Box::pin(smol::unblock(move || file::stamp(&path)))
     }
 
     fn load_file_as_in_background(
@@ -470,7 +503,7 @@ impl Host for Disk {
         encoding: TextEncoding,
     ) -> HostFuture<Result<DecodedFile, LoadError>> {
         let path = path.to_path_buf();
-        Box::pin(smol::unblock(move || crate::file::load_as(&path, encoding)))
+        Box::pin(smol::unblock(move || file::load_as(&path, encoding)))
     }
 
     fn read_file_in_background(
@@ -480,10 +513,10 @@ impl Host for Disk {
     ) -> HostFuture<(Option<DiskStamp>, Result<DecodedFile, LoadError>)> {
         let path = path.to_path_buf();
         Box::pin(smol::unblock(move || {
-            let disk = crate::file::stamp(&path);
+            let disk = file::stamp(&path);
             let loaded = match encoding {
-                Some(encoding) => crate::file::load_as(&path, encoding),
-                None => crate::file::load(&path).map(|(_, document)| document),
+                Some(encoding) => file::load_as(&path, encoding),
+                None => file::load(&path).map(|(_, document)| document),
             };
             (disk, loaded)
         }))
@@ -504,7 +537,7 @@ impl Host for Disk {
         let folders = Arc::clone(&self.temporary_folders);
         Box::pin(smol::unblock(move || {
             let folders = folders.get_or_init(TemporaryFolders::of_environment);
-            outcome.put(crate::file::save(
+            outcome.put(file::save(
                 &path,
                 &bytes,
                 &logged_name,
@@ -519,17 +552,15 @@ impl Host for Disk {
     }
 
     fn remove_save_temporaries(&self, paths: Vec<PathBuf>) -> HostFuture<Vec<PathBuf>> {
-        Box::pin(smol::unblock(move || {
-            crate::file::remove_temporaries(&paths)
-        }))
+        Box::pin(smol::unblock(move || file::remove_temporaries(&paths)))
     }
 
     fn file_mode(&self, path: &Path) -> std::io::Result<FileMode> {
-        crate::file::mode(path)
+        file::mode(path)
     }
 
     fn set_file_mode(&self, path: &Path, mode: FileMode) -> std::io::Result<()> {
-        crate::file::set_mode(path, mode)
+        file::set_mode(path, mode)
     }
 
     fn read_head(&self, path: &Path, limit: u64) -> Option<Vec<u8>> {
@@ -610,11 +641,11 @@ impl Host for Disk {
     }
 
     fn load_config(&self) -> Loaded {
-        crate::config_file::load()
+        config_file::load()
     }
 
     fn config_modified(&self) -> Option<SystemTime> {
-        crate::config_file::modified()
+        config_file::modified()
     }
 
     fn reload_definitions(&self, cx: &mut App) -> Vec<zz_core::i18n::Message> {
@@ -624,15 +655,15 @@ impl Host for Disk {
     }
 
     fn ensure_config(&self) -> Result<PathBuf, zz_core::i18n::Message> {
-        crate::config_file::ensure()
+        config_file::ensure()
     }
 
     fn load_state(&self) -> StateFile {
-        crate::state_store::load()
+        state_store::load()
     }
 
     fn save_state(&self, state: &StateFile) -> Result<(), zz_core::i18n::Message> {
-        crate::state_store::save(state)
+        state_store::save(state)
     }
 
     fn os_locale(&self) -> Option<String> {
@@ -640,39 +671,39 @@ impl Host for Disk {
     }
 
     fn persist_session(&self, session: &Session) -> std::io::Result<()> {
-        crate::session::persist(session)
+        session::persist(session)
     }
 
     fn load_session_text(&self, file: &TextFile) -> Result<Arc<str>, TextProblem> {
-        crate::session::read_text(file)
+        session::read_text(file)
     }
 
     fn keep_session_text_aside(&self, file: &TextFile) -> std::io::Result<PathBuf> {
-        crate::session::keep_text_aside(file)
+        session::keep_text_aside(file)
     }
 
     fn kept_session_text_path(&self, file: &TextFile) -> Option<PathBuf> {
-        crate::session::kept_text(file)
+        session::kept_text(file)
     }
 
     fn load_recent(&self, limit: usize) -> RecentFiles {
-        crate::recent_store::load(limit)
+        recent_store::load(limit)
     }
 
     fn save_recent(&self, recent: &RecentFiles) -> std::io::Result<()> {
-        crate::recent_store::save(recent)
+        recent_store::save(recent)
     }
 
     fn load_recent_commands(&self) -> RecentCommands {
-        crate::recent_store::load_commands()
+        recent_store::load_commands()
     }
 
     fn save_recent_commands(&self, recent: &RecentCommands) -> std::io::Result<()> {
-        crate::recent_store::save_commands(recent)
+        recent_store::save_commands(recent)
     }
 
     fn load_usage(&self) -> UsageTotals {
-        crate::usage_store::load()
+        usage_store::load()
     }
 
     fn merge_usage(&self, delta: &UsageDelta) -> std::io::Result<UsageTotals> {
@@ -680,15 +711,15 @@ impl Host for Disk {
     }
 
     fn save_recording(&self, files: &RecordingFiles) -> std::io::Result<PathBuf> {
-        crate::recording_store::save(files)
+        recording_store::save(files)
     }
 
     fn rewrite_recording(&self, folder: &Path, scene: &str) -> std::io::Result<()> {
-        crate::recording_store::rewrite_scene(folder, scene)
+        recording_store::rewrite_scene(folder, scene)
     }
 
     fn remove_recording(&self, folder: &Path) -> std::io::Result<()> {
-        crate::recording_store::remove(folder)
+        recording_store::remove(folder)
     }
 
     fn config_text(&self) -> std::io::Result<Option<String>> {
@@ -731,7 +762,7 @@ impl Host for Disk {
 
     /// 裏のスレッドで入れる（管理者のパスワードのダイアログに答えるまで、画面を止めない）
     fn install_zz_command(&self) -> HostFuture<Result<Installed, NotInstalled>> {
-        Box::pin(smol::unblock(crate::zz_command::install))
+        Box::pin(smol::unblock(zz_command::install))
     }
 }
 
@@ -756,7 +787,7 @@ mod tests {
     fn disk_posts_os_notifications_that_replace_each_other(cx: &mut TestAppContext) {
         let disk = Disk {
             child_env: crate::login_path::ChildEnv::default(),
-            usage: crate::usage_store::UsageStore::default(),
+            usage: super::usage_store::UsageStore::default(),
             temporary_folders: std::sync::Arc::default(),
         };
         cx.update(|cx| {
@@ -846,7 +877,7 @@ mod tests {
     #[test]
     fn memory_host_keeps_recordings() {
         use super::memory::RECORDINGS_DIR;
-        use crate::recording_store::{BodyFile, RecordingFiles};
+        use super::{BodyFile, RecordingFiles};
 
         let host = MemoryHost::default();
         let files = RecordingFiles {

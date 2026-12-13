@@ -59,7 +59,7 @@ use super::palette_control::PaletteScope;
 use crate::actions::{CloseOtherTabs, CloseTab, NewTab, SelectLastTab, SelectTab1, TogglePin};
 use crate::diff_view::DiffView;
 use crate::host::memory::MemoryHost;
-use crate::session::{Session, SessionTab};
+use crate::host::{Session, SessionTab};
 use crate::tab_content::TabContent;
 use crate::test_support::{act, input, press, primary, render, set_clipboard};
 

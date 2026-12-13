@@ -4,7 +4,7 @@ use std::fs::{File, FileTimes};
 use std::time::UNIX_EPOCH;
 
 use super::*;
-use crate::session::TEXT_FOLDER;
+use crate::host::session::TEXT_FOLDER;
 
 const DAY: Duration = Duration::from_hours(24);
 
@@ -137,7 +137,7 @@ fn index_naming(files: &[&str]) -> String {
         .collect();
     format!(
         r#"{{"version":{},"tabs":[{}]}}"#,
-        crate::session::VERSION,
+        crate::host::session::VERSION,
         tabs.join(",")
     )
 }

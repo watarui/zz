@@ -406,13 +406,13 @@ impl DocumentView {
 
     /// 新しいファイルのタブを自分のファイルへ保存するなら、親のフォルダを作る（途中のフォルダも。あれば何もしない）。
     /// 読んだことのあるファイルと、別のファイルへの保存（名前を付けて保存）は作らない（なければ書けずに失敗する）
-    fn make_parent_of_new_file(&self, path: &Path) -> Result<(), crate::file::SaveError> {
+    fn make_parent_of_new_file(&self, path: &Path) -> Result<(), crate::host::SaveError> {
         let own_new_file = self.document.is_new_file() && self.document.path() == Some(path);
         match path.parent() {
             Some(parent) if own_new_file && !parent.as_os_str().is_empty() => self
                 .host
                 .create_dir(parent)
-                .map_err(crate::file::SaveError::Io),
+                .map_err(crate::host::SaveError::Io),
             _ => Ok(()),
         }
     }
@@ -478,7 +478,7 @@ impl DocumentView {
             match zz_core::encoding::encode_with(&written, encoding, &line_endings, &bytes) {
                 Ok(encoded) => encoded,
                 Err(error) => {
-                    let error = crate::file::SaveError::Encode(error);
+                    let error = crate::host::SaveError::Encode(error);
                     self.show_notice(Shown::error(&message!("Cannot save: {}", error)));
                     return;
                 }
@@ -684,7 +684,7 @@ impl DocumentView {
         ) {
             Ok(encoded) => Arc::<[u8]>::from(encoded.as_ref()),
             Err(error) => {
-                let error = crate::file::SaveError::Encode(error);
+                let error = crate::host::SaveError::Encode(error);
                 self.show_notice(Shown::error(&message!("Cannot save: {}", error)));
                 return;
             }

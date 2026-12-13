@@ -1,6 +1,6 @@
 //! パレットの「シェルコマンドを入れる」（`zz: install shell command`）: 端末から zz を開く `zz` コマンドを外界
 //! （[`crate::host::Host::install_zz_command`]）に入れてもらい、どうなったかをステータスバーで知らせる。
-//! 置き方（macOS のリンクと管理者の権限・Linux は何もしない）は [`crate::zz_command`]。
+//! 置き方（macOS のリンクと管理者の権限・Linux は何もしない）は `crate::host::zz_command`。
 //!
 //! 知らせは今の口（`show_info` / `show_error`）を通す（ログの `notice.shown` はその口が書く。パスは知らせの値なので、
 //! ログの debug の行には出ない）。利用者が管理者のパスワードのダイアログを取り消したときは、何も知らせない（自分で
@@ -12,7 +12,7 @@ use zz_core::message;
 
 use super::Workspace;
 use super::actions::InstallShellCommand;
-use crate::zz_command::{Installed, NotInstalled};
+use crate::host::{Installed, NotInstalled};
 
 impl Workspace {
     /// `zz` コマンドを入れて（裏で。管理者のパスワードを尋ねている間も画面を止めない）、どうなったかを知らせる

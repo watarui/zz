@@ -27,7 +27,7 @@ use crate::actions::{
 use crate::document_view::Refusal;
 use crate::host::Host as _;
 use crate::host::memory::MemoryHost;
-use crate::session::{SessionTab, SessionText, TextFile, TextRef};
+use crate::host::{SessionTab, SessionText, TextFile, TextRef};
 use crate::test_support::{LogLine, capture_log, keys};
 use crate::workspace::Workspace;
 use crate::workspace::tab_slot::TabSlot;
@@ -241,7 +241,7 @@ fn a_restored_sensitive_tab_is_opened_at_once_and_dropped(cx: &mut TestAppContex
 }
 
 /// 本文のファイルを今は読めない、戻した機微なタブ（本文は `secret`。選んでいるのは無題のタブ 1）
-fn unreadable_sensitive_session(host: &MemoryHost, saved: &str) -> crate::session::Session {
+fn unreadable_sensitive_session(host: &MemoryHost, saved: &str) -> crate::host::Session {
     host.set_session_text_error(saved, Some(std::io::ErrorKind::PermissionDenied));
     let mut snapshot = untitled(2, "").snapshot;
     snapshot.language = sample_secret();

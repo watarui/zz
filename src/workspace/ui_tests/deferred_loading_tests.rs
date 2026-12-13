@@ -21,8 +21,8 @@ use super::{
 };
 use crate::actions::{CloseTab, SelectTab1, SelectTab2, ToggleCommandPalette};
 use crate::host::memory::MemoryHost;
+use crate::host::{Session, SessionTab, SessionText};
 use crate::registry::Compare;
-use crate::session::{Session, SessionTab, SessionText};
 use crate::workspace::Workspace;
 use zz_core::config::AppConfig;
 
@@ -198,8 +198,8 @@ fn the_session_keeps_the_saved_text_of_a_tab_being_read(cx: &mut TestAppContext)
     );
     let mut tab = file(1, "/w/a.txt");
     tab.snapshot.changes = Changes::Unsaved;
-    let reference = crate::session::TextRef::new("/s/1.txt".to_string(), 8);
-    tab.text = Some(SessionText::File(crate::session::TextFile::new(
+    let reference = crate::host::TextRef::new("/s/1.txt".to_string(), 8);
+    tab.text = Some(SessionText::File(crate::host::TextFile::new(
         PathBuf::from("/s/1.txt"),
         reference,
         "unsaved\n",

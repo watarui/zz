@@ -40,8 +40,8 @@ use zz_scene::write::{SceneDraft, write};
 use super::Workspace;
 use crate::document_view::{MAX_BODY_BYTES, Refusal};
 use crate::host::Host;
+use crate::host::{BodyFile, RecordingFiles, folder_name};
 use crate::recording::{Recorder, Taken, held_modifiers};
-use crate::recording_store::{BodyFile, RecordingFiles, folder_name};
 
 /// 記録した OS（Ctrl・Super の付く打鍵を、この OS のキーとして書く）
 const OS: Os = if cfg!(target_os = "macos") {
@@ -715,8 +715,8 @@ mod tests {
 
     use super::{Written, next_version, write_version};
     use crate::host::Host as _;
+    use crate::host::RecordingFiles;
     use crate::host::memory::MemoryHost;
-    use crate::recording_store::RecordingFiles;
 
     /// 裏の書き出しが、あとから頼んだ書き出しより遅れて届いても、古い場面で上書きしない
     #[test]

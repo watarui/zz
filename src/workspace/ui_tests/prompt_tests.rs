@@ -28,8 +28,8 @@ use super::{
 };
 use crate::actions::{CloseTab, NewTab, OpenFind, ToggleCommandPalette};
 use crate::document_view::DocumentView;
+use crate::host::Session;
 use crate::host::memory::MemoryHost;
-use crate::session::Session;
 use crate::test_support::{click, keys, primary, render};
 use crate::workspace::Workspace;
 

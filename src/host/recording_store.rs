@@ -94,7 +94,7 @@ pub fn save(files: &RecordingFiles) -> std::io::Result<PathBuf> {
 ///
 /// 書けない
 pub fn rewrite_scene(folder: &Path, scene: &str) -> std::io::Result<()> {
-    crate::file::write_replacing(&folder.join(SCENE_FILE), scene.as_bytes())
+    crate::host::file::write_replacing(&folder.join(SCENE_FILE), scene.as_bytes())
 }
 
 /// [`save`] で作った記録のフォルダを、中のファイルごと消す（記録を捨てる時）。記録を置くフォルダのすぐ下の
@@ -123,7 +123,7 @@ fn root() -> std::io::Result<PathBuf> {
 fn save_in(root: &Path, files: &RecordingFiles) -> std::io::Result<PathBuf> {
     let folder = new_folder(root, &files.name)?;
     if let Some(body) = &files.body {
-        crate::file::write_replacing(&folder.join(file_name(&body.name)?), &body.bytes)?;
+        crate::host::file::write_replacing(&folder.join(file_name(&body.name)?), &body.bytes)?;
     }
     rewrite_scene(&folder, &files.scene)?;
     Ok(folder)

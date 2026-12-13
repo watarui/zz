@@ -23,7 +23,7 @@ use zz_core::vim::{Toggle, VimOption};
 
 use super::notices::Shown;
 use super::{Body, DocumentView};
-use crate::file::LoadError;
+use crate::host::LoadError;
 use crate::i18n::{t, tf};
 use crate::prompt;
 

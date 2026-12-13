@@ -29,7 +29,7 @@ use std::time::{Duration, SystemTime};
 use super::{BROKEN_FOLDER, FILE_NAME, broken_path, owner_folders, text_names};
 
 /// 残しておく長さ（30 日）。最後に変わってからこれを超えたものを消す
-pub(in crate::session) const KEEP_FOR: Duration = Duration::from_hours(30 * 24);
+pub(in crate::host::session) const KEEP_FOR: Duration = Duration::from_hours(30 * 24);
 
 /// 片付けの候補（ディスクから集めたもの）
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -80,7 +80,7 @@ impl Leftover {
 
 /// 片付けてよいという証。セッションの持ち主の置き場だけが渡す（[`super::Store::cleanup_permit`]）。持ち主でない
 /// zz は、呼ぶ側を間違えても片付けを始められない
-pub(in crate::session) struct Permit {
+pub(in crate::host::session) struct Permit {
     /// 片付けるデータフォルダ
     data_dir: PathBuf,
     temporaries: Temporaries,
@@ -88,7 +88,7 @@ pub(in crate::session) struct Permit {
 
 /// 書きかけのまま残った `session.json` の一時ファイルを消すか
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(in crate::session) enum Temporaries {
+pub(in crate::host::session) enum Temporaries {
     /// 錠をつかんだ持ち主: ほかのプロセスの番号のものは終わったプロセスのものなので消す
     RemoveOthers,
     /// 守りなしの持ち主（錠を使えない）: ほかの zz も書いているかもしれないので消さない
@@ -107,7 +107,7 @@ impl Permit {
 
 /// 証のデータフォルダの、書きかけのまま残った一時ファイル（証が消してよいとするとき）と古い残りものを消す
 /// （`now` は今の時刻）。消した数を返す
-pub(in crate::session) fn clean_up(permit: &Permit, now: SystemTime) -> usize {
+pub(in crate::host::session) fn clean_up(permit: &Permit, now: SystemTime) -> usize {
     let data_dir = permit.data_dir.as_path();
     let temporaries = match permit.temporaries {
         Temporaries::RemoveOthers => remove_temporaries(data_dir),
@@ -321,7 +321,7 @@ fn remove_file(path: &Path) -> std::io::Result<()> {
 
 /// 移して残したファイル `path` の最後に変わった時刻を今にする（[`KEEP_FOR`] を移したときから数える）。
 /// できなくても移したものは残る（早めに片付けられるだけ）
-pub(in crate::session) fn mark_kept(path: &Path) {
+pub(in crate::host::session) fn mark_kept(path: &Path) {
     let marked = std::fs::OpenOptions::new()
         .append(true)
         .open(path)

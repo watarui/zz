@@ -21,8 +21,8 @@ use crate::actions::{
     CompareWithSaved, ReloadFile, Save, SaveOverwriting, SelectTab2, ToggleCommandPalette,
 };
 use crate::host::Host as _;
+use crate::host::Session;
 use crate::host::memory::MemoryHost;
-use crate::session::Session;
 use crate::test_support::capture_log;
 use crate::workspace::Workspace;
 

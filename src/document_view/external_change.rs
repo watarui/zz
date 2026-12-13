@@ -32,7 +32,7 @@ use zz_core::vim::ModeKind;
 
 use super::DocumentView;
 use super::notices::Shown;
-use crate::file::LoadError;
+use crate::host::LoadError;
 use crate::rope_text::{RopeText, same_text};
 
 /// タブに戻ったときに取るディスクの印を、裏で取っている途中か。取っている途中に戻っても新しく取り始めず、届いて

@@ -1,6 +1,6 @@
 //! セッション（タブの並びと無題のタブ）の書き出しと復元。
 //!
-//! 変わってから少し待って `session.json` と本文のファイルに書き出す（[`crate::session`]。本文は変わったタブ
+//! 変わってから少し待って `session.json` と本文のファイルに書き出す（`crate::host::session`。本文は変わったタブ
 //! だけ書く）。待つのは、前回の書き出しにかかった時間の 10 倍（最低 0.5 秒。[`persist_delay`]）。大きい本文を
 //! 打ち続けても、書き出しに使う時間が 1 割を超えない。終了するとき・ウインドウを閉じるときにも書き出すので、終了の確認はしない。重なった書き出しは
 //! [`SessionPersister`] が順に通す。
@@ -32,7 +32,7 @@ use zz_core::message;
 use super::{Open, Workspace};
 use crate::document_view::Shown;
 use crate::host::{Host, WriteOutcome};
-use crate::session::{Session, SessionTab};
+use crate::host::{Session, SessionTab};
 use crate::tab_content::TabContent;
 
 /// セッションに書く保存の一時ファイルの数の上限（消せずに残ったものが増え続けないよう、新しいほうから残す）
@@ -134,7 +134,7 @@ impl Workspace {
     /// （[`WritingTabs`]）。作った中身は、次に書いているタブの前の中身として覚える。
     ///
     /// 保存していないタブの全文は、エディタコンポーネントの Rope の clone（O(1)。
-    /// [`SessionText::Live`](crate::session::SessionText::Live)）で渡し、画面のスレッドでは写さない
+    /// [`SessionText::Live`](crate::host::SessionText::Live)）で渡し、画面のスレッドでは写さない
     /// （書くのは裏のスレッドで、本文が変わったタブだけ塊ごとに流す。`session.snapshot` のスパンで測る）
     fn session(&mut self, writing: WritingTabs, cx: &App) -> Session {
         let _span = crate::instrument::span("session.snapshot");
@@ -484,7 +484,7 @@ fn reread_records<E: Display>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::session::SessionText;
+    use crate::host::SessionText;
     use zz_core::app::document::{LARGE_TEXT_BYTES, LineEndingStatus};
     use zz_core::app::tabs::{self, Pin};
     use zz_core::encoding::LineEnding;

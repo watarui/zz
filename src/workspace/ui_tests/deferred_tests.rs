@@ -19,8 +19,8 @@ use super::{
 };
 use crate::actions::{CloseOtherTabs, SelectLastTab, SelectTab1, SelectTab2};
 use crate::host::memory::MemoryHost;
+use crate::host::{Session, SessionTab, SessionText};
 use crate::registry::Compare;
-use crate::session::{Session, SessionTab, SessionText};
 use crate::test_support::capture_log;
 use crate::workspace::Workspace;
 use crate::workspace::tab_slot::TabSlot;
@@ -664,8 +664,8 @@ fn write_all_skips_records_that_do_not_match_unless_forced(cx: &mut TestAppConte
 
 /// 本文のファイル `path`（書いたときの長さ `len`、読んでおいた先頭 `head`）を指すタブにする
 fn with_text_file(mut session_tab: SessionTab, path: &str, len: u64, head: &str) -> SessionTab {
-    let reference = crate::session::TextRef::new(path.to_string(), len);
-    let file = crate::session::TextFile::new(PathBuf::from(path), reference, head);
+    let reference = crate::host::TextRef::new(path.to_string(), len);
+    let file = crate::host::TextFile::new(PathBuf::from(path), reference, head);
     session_tab.text = Some(SessionText::File(file));
     session_tab
 }
@@ -885,7 +885,7 @@ fn a_damaged_restored_text_is_kept_aside_when_its_tab_opens(cx: &mut TestAppCont
         Some("on")
     );
     // 移す先は置き場と同じ決め方で作る（開発のビルドでは `session.broken` の名前が違う）
-    let kept = crate::session::kept_text_path(std::path::Path::new(saved))
+    let kept = crate::host::kept_text_path(std::path::Path::new(saved))
         .expect("a saved text in the data folder")
         .display()
         .to_string();
@@ -916,7 +916,7 @@ fn a_damaged_restored_text_of_a_missing_file_tells_both(cx: &mut TestAppContext)
     let (workspace, cx) = open_with(cx, &host, Some(session(tabs, 1)), without_vim());
     act(cx, SelectTab2);
     assert_eq!(tab_ids(&workspace, cx), [1]);
-    let kept = crate::session::kept_text_path(std::path::Path::new(saved))
+    let kept = crate::host::kept_text_path(std::path::Path::new(saved))
         .expect("a saved text in the data folder")
         .display()
         .to_string();

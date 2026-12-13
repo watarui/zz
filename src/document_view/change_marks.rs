@@ -41,7 +41,7 @@ use zz_core::app::ruler::RulerKind;
 use super::ruler::{ChangeColors, RulerChanges};
 use super::{Body, DocumentView};
 use crate::actions::{OpenDiffHere, RevertChangeHere};
-use crate::file::LoadError;
+use crate::host::LoadError;
 use crate::host::{Host, HostFuture};
 use crate::i18n::t;
 use crate::menu_parts::{Entry, Look};

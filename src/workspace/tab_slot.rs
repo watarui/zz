@@ -34,7 +34,7 @@ use zz_core::text::StringText;
 
 use crate::document_view::DocumentView;
 use crate::host::Host;
-use crate::session::{SessionTab, SessionText, TextProblem};
+use crate::host::{SessionTab, SessionText, TextProblem};
 use crate::tab_content::TabContent;
 
 /// タブに載せているもの
@@ -643,7 +643,7 @@ mod tests {
 
     /// 本文のファイル `saved` を移す先（置き場と同じ決め方。開発のビルドでは `session.broken` の名前が違う）
     fn kept_path(saved: &str) -> String {
-        crate::session::kept_text_path(Path::new(saved))
+        crate::host::kept_text_path(Path::new(saved))
             .expect("a saved text in the data folder")
             .display()
             .to_string()
@@ -751,8 +751,8 @@ mod tests {
 
     /// 本文のファイル `path`（書いたときの長さ `len`、読んでおいた先頭 `head`）を指すタブ
     fn filed(location: Location, path: &str, len: u64, head: &str) -> Deferred {
-        let reference = crate::session::TextRef::new(path.to_string(), len);
-        let file = crate::session::TextFile::new(PathBuf::from(path), reference, head);
+        let reference = crate::host::TextRef::new(path.to_string(), len);
+        let file = crate::host::TextFile::new(PathBuf::from(path), reference, head);
         Deferred::new(SessionTab {
             text: Some(SessionText::File(file)),
             ..session_tab(location, None)

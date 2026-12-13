@@ -15,8 +15,8 @@ use super::{
     selected, selected_document_text, selected_path, untitled, without_vim,
 };
 use crate::actions::{OpenSettings, SelectTheme};
+use crate::host::Session;
 use crate::host::memory::MemoryHost;
-use crate::session::Session;
 use crate::test_support::{LogLine, capture_log};
 use crate::workspace::Workspace;
 

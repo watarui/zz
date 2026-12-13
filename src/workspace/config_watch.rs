@@ -24,9 +24,9 @@ use zz_core::message;
 
 use super::Workspace;
 use super::tab_slot::TabSlot;
-use crate::config_file::Loaded;
 use crate::document_view::Shown;
 use crate::host::Host;
+use crate::host::Loaded;
 use crate::tab_content::TabContent;
 
 /// 選んだ値を状態ファイルに書く入口（ログの `by=` の値）

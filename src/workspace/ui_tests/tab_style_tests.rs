@@ -16,8 +16,8 @@ use super::{
 use crate::actions::{
     CompareWithSaved, CycleTabStyle, SelectTab1, SelectTab2, ToggleCommandPalette,
 };
+use crate::host::Session;
 use crate::host::memory::MemoryHost;
-use crate::session::Session;
 use crate::workspace::Workspace;
 
 const LONG: &str = "very-long-file-name.rs";
