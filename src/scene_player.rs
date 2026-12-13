@@ -156,6 +156,7 @@ fn play(scene_file: &Path, out: &Path, arguments: &[OsString]) -> Result<bool, S
             }
             // 手順のあとの後始末（ウインドウを捨てる・ログを確かめる）は、止まりに数えない
             player.heartbeat.rest();
+            wake_fifos(&scene);
         }
         Err(error) => {
             let _ = writeln!(report.text, "ABORT {error}");
@@ -1399,6 +1400,24 @@ fn copy_in_home(from: &str, to: &str) -> Result<(), String> {
     std::fs::read(&from)
         .and_then(|bytes| std::fs::write(&to, bytes))
         .map_err(|error| format!("copy {} {}: {error}", from.display(), to.display()))
+}
+
+/// 場面の名前付きパイプ（`fifo = true`）を書く側で開いてすぐ閉じ、読む側の `open` で止まっている I/O ワーカーの
+/// スレッドを起こす（場面の終わり。読む側は空のファイルとして読み終える）。読む側がいなければ、書く側の `open` が
+/// 戻らないので、パイプごとに自分のスレッドで開く（プロセスが終わると一緒に消える）。名前は作業フォルダ（今の
+/// フォルダ）からの相対パス
+fn wake_fifos(scene: &Scene) {
+    for file in &scene.files {
+        if file.content != scene::FileContent::Fifo {
+            continue;
+        }
+        let path = std::path::PathBuf::from(&file.name);
+        let _ = std::thread::Builder::new()
+            .name("scene fifo".to_string())
+            .spawn(move || {
+                let _ = std::fs::OpenOptions::new().write(true).open(path);
+            });
+    }
 }
 
 /// 場面のボタンを GPUI のボタンにする

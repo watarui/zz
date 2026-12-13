@@ -1237,7 +1237,8 @@ fn vm_hwm_kib(status: &str) -> Option<u64> {
 
 /// 一時フォルダ（zz の `HOME`）を作り、作業フォルダ（`~/work`）に場面のファイルを、`~/.config/zz/` に設定を、
 /// `~/.config/zz/syntax/` に言語の定義ファイルを書く。`source` のファイルは、場面のファイルのあるフォルダ
-/// `scene_dir` から、バイト列をそのまま写す（`generated` があれば、`gen/` で始まるものはそこから）。作業フォルダを返す
+/// `scene_dir` から、バイト列をそのまま写す（`generated` があれば、`gen/` で始まるものはそこから）。`fifo` の
+/// ファイルは、`mkfifo` で名前付きパイプにする。作業フォルダを返す
 fn prepare(
     scene: &Scene,
     scene_dir: &Path,
@@ -1260,6 +1261,10 @@ fn prepare(
                     .unwrap_or(scene_dir);
                 let source = from.join(source);
                 fs::read(&source).map_err(|error| format!("{}: {error}", source.display()))?
+            }
+            FileContent::Fifo => {
+                make_fifo(&path)?;
+                continue;
             }
         };
         fs::write(&path, bytes).map_err(|error| format!("{}: {error}", path.display()))?;
@@ -1285,6 +1290,19 @@ fn prepare(
         }
     }
     Ok(work)
+}
+
+/// `path` に名前付きパイプを作る（`mkfifo`。macOS にも Linux にもある）
+fn make_fifo(path: &Path) -> Result<(), String> {
+    let status = Command::new("mkfifo")
+        .arg(path)
+        .status()
+        .map_err(|error| format!("mkfifo {}: {error}", path.display()))?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(format!("mkfifo {}: {status}", path.display()))
+    }
 }
 
 /// フォルダを消す（なければ何もしない）
@@ -1776,6 +1794,23 @@ mod tests {
             );
             sleep(POLL);
         }
+    }
+
+    /// `fifo = true` のファイルは、作業フォルダに名前付きパイプとして作る（途中のフォルダも作る）
+    #[test]
+    fn prepare_makes_fifo_files_named_pipes() {
+        use std::os::unix::fs::FileTypeExt as _;
+        let base = std::env::temp_dir().join(format!("zz-xtask-fifo-{}", std::process::id()));
+        let scene = zz_scene::scene::parse(
+            "about = \"x\"\n[[file]]\nname = \"dir/stuck.txt\"\nfifo = true",
+        )
+        .unwrap();
+        let work = prepare(&scene, &base, None, &base.join("home")).unwrap();
+        let kind = fs::symlink_metadata(work.join("dir/stuck.txt"))
+            .unwrap()
+            .file_type();
+        assert!(kind.is_fifo());
+        remove_dir(&base).unwrap();
     }
 
     /// 言語の定義ファイル（`[[syntax]]`）は、設定フォルダの `syntax/` に書く（設定ファイルがなくても）

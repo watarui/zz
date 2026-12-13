@@ -44,7 +44,7 @@ pub fn generated(scene: &Scene) -> Result<Vec<GenSpec>, String> {
         .iter()
         .filter_map(|file| match &file.content {
             FileContent::Source(source) => GenSpec::from_source(source),
-            FileContent::Text(_) => None,
+            FileContent::Text(_) | FileContent::Fifo => None,
         })
         .collect()
 }

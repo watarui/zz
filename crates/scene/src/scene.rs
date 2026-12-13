@@ -183,6 +183,10 @@ pub enum FileContent {
     /// （UTF-8 でない文字コード・改行コードを保つため。入力の記録が、記録を始めたときのタブの本文を置く）。
     /// 場面のフォルダの外を指すもの（`..`・絶対パス）は読み取りで断る
     Source(String),
+    /// 名前付きパイプ（`fifo = true`。`mkfifo` で作る）。書く側が開くまで、読む側の `open` が戻らないので、読むと
+    /// 応答しないファイルになる（画面のスレッドが止まらないことを確かめる）。再生器は、場面の終わりに書く側を開いて、
+    /// 止まっている読む側を起こす
+    Fifo,
 }
 
 /// 手順 1 つ
@@ -641,6 +645,8 @@ struct RawFile {
     line: BTreeMap<String, String>,
     #[serde(default)]
     read_only: bool,
+    #[serde(default)]
+    fifo: bool,
 }
 
 /// `keys` の TOML の形（文字列か、`linux`・`mac` の表）
@@ -1061,6 +1067,9 @@ fn file(raw: RawFile) -> Result<File, String> {
             raw.name
         ));
     }
+    if raw.fifo {
+        return fifo(raw);
+    }
     let content = match (raw.text, raw.lines, raw.source) {
         (Some(_), None, None) | (None, None, Some(_)) if !raw.line.is_empty() => {
             return Err(format!(
@@ -1085,7 +1094,7 @@ fn file(raw: RawFile) -> Result<File, String> {
         }
         _ => {
             return Err(format!(
-                "file {:?}: write exactly one of `text`, `lines` and `source`",
+                "file {:?}: write exactly one of `text`, `lines`, `source` and `fifo`",
                 raw.name
             ));
         }
@@ -1094,6 +1103,27 @@ fn file(raw: RawFile) -> Result<File, String> {
         name: raw.name,
         content,
         read_only: raw.read_only,
+    })
+}
+
+/// `fifo = true` のファイル: 中身（`text`・`lines`・`line.N`・`source`）と `read_only` は並べられない（中身は
+/// 書けず、場面の終わりに書く側で開くので書き込みも禁じない）
+fn fifo(raw: RawFile) -> Result<File, String> {
+    if raw.text.is_some()
+        || raw.lines.is_some()
+        || raw.source.is_some()
+        || !raw.line.is_empty()
+        || raw.read_only
+    {
+        return Err(format!(
+            "file {:?}: `fifo` goes alone, without `text`, `lines`, `line`, `source` or `read_only`",
+            raw.name
+        ));
+    }
+    Ok(File {
+        name: raw.name,
+        content: FileContent::Fifo,
+        read_only: false,
     })
 }
 
@@ -1373,11 +1403,11 @@ fn only_action(mut actions: Vec<Step>, after_written: bool) -> Result<Step, Stri
 mod tests {
     use super::*;
 
-    /// 場面に書いた中身（`text`・`lines`）のファイルの中身（`source` なら空）
+    /// 場面に書いた中身（`text`・`lines`）のファイルの中身（`source`・`fifo` なら空）
     fn text_of(file: &File) -> &str {
         match &file.content {
             FileContent::Text(text) => text,
-            FileContent::Source(_) => "",
+            FileContent::Source(_) | FileContent::Fifo => "",
         }
     }
 
@@ -2387,6 +2417,43 @@ resize = [400, 600]
         assert!(file("source = \"a\"\nlines = 3").is_err());
         let line = file("source = \"a\"\nline.1 = \"x\"").unwrap_err();
         assert!(line.contains("`line` goes with `lines`"), "{line}");
+    }
+
+    /// `fifo = true` は名前付きパイプ。中身と `read_only` は並べられない
+    #[test]
+    fn reads_fifo_files() {
+        let scene = parse("about = \"x\"\n[[file]]\nname = \"stuck.txt\"\nfifo = true").unwrap();
+        assert_eq!(
+            scene.files[0],
+            File {
+                name: "stuck.txt".to_string(),
+                content: FileContent::Fifo,
+                read_only: false,
+            }
+        );
+        let file = |extra: &str| {
+            parse(&format!(
+                "about = \"x\"\n[[file]]\nname = \"a\"\nfifo = true\n{extra}"
+            ))
+        };
+        for extra in [
+            "text = \"b\"",
+            "lines = 3",
+            "line.1 = \"x\"",
+            "source = \"a\"",
+            "read_only = true",
+        ] {
+            let error = file(extra).unwrap_err();
+            assert!(error.contains("`fifo` goes alone"), "{extra}: {error}");
+        }
+        // `fifo = false` は書かないのと同じ（中身を書く）
+        assert_eq!(
+            parse("about = \"x\"\n[[file]]\nname = \"a\"\nfifo = false\ntext = \"b\"")
+                .unwrap()
+                .files[0]
+                .content,
+            FileContent::Text("b".to_string())
+        );
     }
 
     /// 言語の定義ファイルは、名前と中身を書いた順に持つ

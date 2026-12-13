@@ -186,6 +186,7 @@ fn file_table(out: &mut String, file: &File) {
     match &file.content {
         FileContent::Text(text) => line(out, "text", &multiline(text)),
         FileContent::Source(source) => line(out, "source", &basic(source)),
+        FileContent::Fifo => line(out, "fifo", "true"),
     }
     if file.read_only {
         line(out, "read_only", "true");

@@ -1,0 +1,45 @@
+# 応答しないファイル（cargo xtask shot unresponsive-file）。stuck.txt は名前付きパイプで、書く側が開くまで読む側の
+# open が戻らない（つながらないネットワークのファイルシステムの代わり）。読むのは I/O ワーカーのスレッドなので、
+# 画面のスレッドは止まらない。stuck.txt のタブは読み込み中のまま（ステータスバーの file-work）で、plain.txt の
+# タブで打てる。画面のスレッドが止まらなかったことは、perf.stall の行がないことで見る。止まった読む側は、場面の
+# 終わりに再生器が書く側を開いて起こす
+about = "読むと応答しないファイルと普通のファイルを開くと、応答しないファイルのタブは読み込み中のままで、普通のファイルのタブで打てる。画面は止まらない"
+open = ["stuck.txt", "plain.txt"]
+
+[[file]]
+name = "stuck.txt"
+fifo = true
+
+[[file]]
+name = "plain.txt"
+text = "plain file\n"
+
+# 応答しないファイルは、読み始めて（open で）止まっている
+[[step]]
+wait_log = "file.opened name=stuck.txt"
+
+[[step]]
+wait_log = "document.populated bytes=11"
+
+# 普通のファイルのタブで打つ
+[[step]]
+keys = "i"
+
+[[step]]
+text = "typed "
+
+[[step]]
+keys = "<Esc>"
+
+[[step]]
+shot = "typed"
+
+# 応答しないファイルのタブは、読み込み中のまま
+[[step]]
+keys = "gT"
+
+[[step]]
+shot = "stuck"
+
+[[step]]
+no_log = "perf.stall"
