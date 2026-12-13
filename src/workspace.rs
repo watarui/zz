@@ -382,8 +382,6 @@ enum TabShown {
     /// ファイル・引数を開く途中の結果で、ほかのタブを選び直した（開けなかった仮のタブを閉じた・起動のときの無題の
     /// タブを片付けた）
     Reselected,
-    /// 裏で読み終えて、選んでいるタブの画面を作り直した（読み込み中と出す仮の画面から）
-    Rebuilt,
 }
 
 /// 裏で読んで開くファイルを、何のために開いたか（[`Workspace::open_in_background`]）
@@ -414,6 +412,25 @@ pub enum Open {
         text: Arc<str>,
         cursor: usize,
     },
+    /// 読み込み中と出す仮の画面（空の中身。[`DocumentView::placeholder`]）。付帯情報は、ファイルを開くならパスで
+    /// 決めた言語で作ったもの、戻したタブなら保存しておいたもの。読み終えたら、同じ画面に読んだもの（[`Self::File`]・
+    /// [`Self::Restored`]）を入れる（[`Workspace::populate`]）
+    Placeholder(Box<Document>),
+}
+
+impl Open {
+    /// 機微な文書を開くか（画面を作る前・中身を入れる前に、ログを切り替える）
+    fn is_sensitive(&self) -> bool {
+        match self {
+            Self::File { path, loaded, .. } => {
+                crate::languages::detect(path, &loaded.text).is_sensitive()
+            }
+            Self::Restored { document, .. } | Self::Placeholder(document) => {
+                document.is_sensitive()
+            }
+            Self::Untitled | Self::Keys(_) => false,
+        }
+    }
 }
 
 /// まだ画面を作っていなかったタブを読む（裏のスレッドで: [`Workspace::load_deferred`]）。本文のファイルを読み、
@@ -687,7 +704,7 @@ impl Workspace {
     }
 
     /// タブをすぐ出し（読み終えるまでは、空の中身で読み込み中と出し、編集と保存を止める仮の画面）、ファイルを裏で
-    /// 読む。読めたら、同じタブの画面を読んだもので作り直す（[`Self::read_in_background`]）
+    /// 読む。読めたら、同じ画面に読んだものを入れる（[`Self::read_in_background`]）
     fn open_in_background(
         &mut self,
         path: &Path,
@@ -698,11 +715,9 @@ impl Workspace {
     ) {
         let path = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
         let id = self.next_id();
-        let placeholder = Open::File {
-            path: path.clone(),
-            loaded: DecodedFile::empty(),
-            disk: KnownDisk::Unknown,
-        };
+        let placeholder = Open::Placeholder(Box::new(crate::document_view::file_placeholder(
+            path.clone(),
+        )));
         self.insert_document(id, placeholder, window, cx);
         let Some(placeholder) = self.content(id).and_then(TabContent::document).cloned() else {
             return;
@@ -729,7 +744,8 @@ impl Workspace {
         .detach();
     }
 
-    /// 裏で読み終えた（[`Self::open_in_background`]）: 仮の画面のタブを、読んだもので作り直す。読めなければ仮のタブを
+    /// 裏で読み終えた（[`Self::open_in_background`]）: 仮の画面に、読んだものを入れる（[`Self::populate`]。画面は
+    /// 作り直さず、フォーカスも置き直さない）。読めなければ仮のタブを
     /// 閉じて知らせる。いちばん長い行がとても長ければ、仮のタブを閉じて尋ねる（開くのは答えのあと）。読んでいる間に
     /// 仮のタブを閉じていたら、何もしない。渡された引数なら、知らせずに結果を引数のまとまりに返す
     /// （[`Self::argument_read`]。読めたらカーソルも置く）
@@ -752,24 +768,15 @@ impl Workspace {
         };
         let outcome = match opened {
             Ok(open) if !huge => {
-                self.insert_document(read.id, open, window, cx);
-                if let Some(position) = position
-                    && let Some(view) = self
-                        .content(read.id)
-                        .and_then(TabContent::document)
-                        .cloned()
-                {
-                    view.update(cx, |view, cx| view.go_to_position(position, window, cx));
-                }
-                let remembers = self
+                let view = self
                     .content(read.id)
                     .and_then(TabContent::document)
-                    .is_some_and(|view| view.read(cx).remembers_as_recent());
-                if remembers {
-                    self.recent.touch(&read.path, cx);
+                    .cloned();
+                if let Some(view) = &view {
+                    self.populate(read.id, view, open, position, window, cx);
                 }
-                if self.tabs.selected() == read.id {
-                    self.show_selected(TabShown::Rebuilt, window, cx);
+                if view.is_some_and(|view| view.read(cx).remembers_as_recent()) {
+                    self.recent.touch(&read.path, cx);
                 }
                 self.review_sensitive(window, cx);
                 self.schedule_persist(cx);
@@ -1103,8 +1110,8 @@ impl Workspace {
         true
     }
 
-    /// 裏で読み終えた、まだ画面を作っていなかったタブ（[`Self::load_deferred`]）: 読めたら、同じタブの画面を読んだもので
-    /// 作り直して `then` に従う（[`Self::show_loaded`]）。読めなければ、まだ作っていないタブに戻し、閉じるか・ほかを
+    /// 裏で読み終えた、まだ画面を作っていなかったタブ（[`Self::load_deferred`]）: 読めたら、仮の画面のタブを画面を
+    /// 作ったタブ（[`TabSlot::Shown`]）にし、同じ画面に読んだものを入れて `then` に従う（[`Self::show_loaded`]）。読めなければ、まだ作っていないタブに戻し、閉じるか・ほかを
     /// 選ぶか・知らせるかを Core に決めてもらう（[`Self::load_failed`]）。読んでいる間にタブを閉じていたら、何もしない
     fn deferred_read(&mut self, read: DeferredRead, window: &mut Window, cx: &mut Context<Self>) {
         self.selection_loads.pending.retain(|&id| id != read.id);
@@ -1112,9 +1119,20 @@ impl Workspace {
             self.slots.get(&read.id),
             Some(TabSlot::Loading { content, .. }) if read.placeholder.awaited_by(Some(content), cx)
         );
-        if waiting && let Some(TabSlot::Loading { deferred, .. }) = self.slots.remove(&read.id) {
+        if waiting
+            && let Some(TabSlot::Loading {
+                content,
+                _subscriptions: subscriptions,
+                deferred,
+                ..
+            }) = self.slots.remove(&read.id)
+        {
             match read.loaded {
-                Ok(loaded) => self.show_loaded(read.id, loaded, read.then, window, cx),
+                // 仮の画面と購読をそのまま使う（読み終えたことの合図は、ここで落ちる）
+                Ok(loaded) => {
+                    self.attach_content(read.id, content, subscriptions);
+                    self.show_loaded(read.id, loaded, read.then, window, cx);
+                }
                 Err(unopened) => {
                     self.positions_after_load.remove(&read.id);
                     self.load_failed(read.id, deferred, unopened, &read.then, window, cx);
@@ -1131,8 +1149,8 @@ impl Workspace {
         cx.notify();
     }
 
-    /// 読めた、まだ画面を作っていなかったタブ `id` の画面を作り、選んでいればフォーカスを置いて
-    /// （[`Self::show_selected`]）、`then` に従う
+    /// 読めた、まだ画面を作っていなかったタブ `id` の仮の画面に、読んだものを入れ（[`Self::populate`]。画面は作り直さず、
+    /// フォーカスも置き直さない。読み込み中に置くよう頼まれた位置があれば置く）、`then` に従う
     fn show_loaded(
         &mut self,
         id: TabId,
@@ -1141,22 +1159,15 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.insert_document(id, loaded.open, window, cx);
-        if let Some(position) = self.positions_after_load.remove(&id)
-            && let Some(view) = self.content(id).and_then(TabContent::document).cloned()
-        {
-            view.update(cx, |view, cx| view.go_to_position(position, window, cx));
-        }
+        let Some(view) = self.content(id).and_then(TabContent::document).cloned() else {
+            return;
+        };
+        let position = self.positions_after_load.remove(&id);
+        self.populate(id, &view, loaded.open, position, window, cx);
         // 残した本文を戻せなかった（ファイルのタブはディスクのファイルで、無題のタブは空で開いた）
         if let Some(problem) = loaded.problem {
             self.post_notice(Shown::error(&problem), cx);
         }
-        if self.tabs.selected() == id {
-            self.show_selected(TabShown::Rebuilt, window, cx);
-        }
-        let Some(view) = self.content(id).and_then(TabContent::document).cloned() else {
-            return;
-        };
         match then {
             AfterLoad::Show | AfterLoad::Review => {}
             AfterLoad::Write(overwrite) => {
@@ -1176,52 +1187,27 @@ impl Workspace {
         }
     }
 
-    /// 選んでいるタブを見せる（`shown` はきっかけ）。パレットを出していなければ、フォーカスを置く（画面を作り直した
-    /// ときに問いを出していれば、問いがなくなってから置き直す）。パレットを出していれば、閉じるかを決める:
+    /// 選んでいるタブを見せる（`shown` はきっかけ）。パレットを出していなければ、フォーカスを置く。パレットを出して
+    /// いれば、閉じるかを決める:
     /// - ほかのタブへ移った: 閉じる（閉じるとフォーカスを置く）。開いたままだと、フォーカスは移った先のタブにあるのに
     ///   パレットが残り、`:` のパレットなら前のタブの Vim がコマンドラインのまま、テーマなら試しに当てたテーマのまま
     ///   になる
     /// - ファイル・引数を開く途中の結果で選び直した: タブによらないパレット（初期設定・テーマ）は閉じずに、キーを
     ///   届けたままにする。ほかは閉じる（並べた中身が、前に選んでいたタブのもの）
-    /// - 画面を作り直した: どのパレットも閉じずに、キーを届けたままにする
     ///
     /// 閉じずにおいたパレットは、閉じたときに選んでいるタブへフォーカスを置く（[`Self::close_palette`]）
     fn show_selected(&mut self, shown: TabShown, window: &mut Window, cx: &mut Context<Self>) {
         let Some(open) = &self.palette else {
             self.focus_selected(window, cx);
-            if shown == TabShown::Rebuilt && window.has_active_prompt() {
-                Self::refocus_after_prompts(self.tabs.selected(), window, cx);
-            }
             return;
         };
         let closes = match shown {
             TabShown::Switched => true,
             TabShown::Reselected => open.scope.belongs_to_tab(),
-            TabShown::Rebuilt => false,
         };
         if closes {
             self.close_palette(palette_control::PaletteClosedBy::TabSwitch, window, cx);
         }
-    }
-
-    /// 問いを出している間に、選んでいるタブ `id` の画面を作り直した（読み込み中と出す仮の画面から）: 問いは、答えた
-    /// あとで問いの前のフォーカス（もうない仮の画面）に戻すので、問いがなくなってから、そのタブにフォーカスを置き直す
-    fn refocus_after_prompts(id: TabId, window: &mut Window, cx: &mut Context<Self>) {
-        let answered = crate::prompt::answered(window, cx);
-        cx.spawn_in(window, async move |this, cx| {
-            answered.await;
-            let _ = this.update_in(cx, |this, window, cx| {
-                // 答えを受けた所が、次の問いを出していることがある
-                if window.has_active_prompt() {
-                    Self::refocus_after_prompts(id, window, cx);
-                } else if this.tabs.selected() == id
-                    && let Some(content) = this.selected_content()
-                {
-                    content.on_selected(window, cx);
-                }
-            });
-        })
-        .detach();
     }
 
     /// 読めなかった、まだ画面を作っていなかったタブ `id` を、まだ作っていないタブに戻し、Core の決めたとおりに閉じる・
@@ -1385,6 +1371,44 @@ impl Workspace {
         self.attach_content(id, TabContent::Document(view), subscriptions);
     }
 
+    /// タブ `id` の読み込み中と出した仮の画面 `view` に、読んだもの `open`（[`Open::File`]・[`Open::Restored`]）を入れ、
+    /// `position` があればカーソルを置く（[`DocumentView::populate_file`]・[`DocumentView::populate_restored`]）。
+    /// 機微な文書なら、入れる前にログを切り替える（入れる途中の行に本文や名前を出さない。正しい値には、あとの見直しが
+    /// 直す）。
+    ///
+    /// フォーカスは置き直さない（同じ画面の中か、パレット・問いにあるまま）。選んでいるタブなら、戻ってきたときと
+    /// 同じく、ほかで書き換えられていないかを確かめる（[`DocumentView::returned`]。仮の画面は付帯情報が違うので、
+    /// 選んだときに確かめたものは古い）
+    fn populate(
+        &self,
+        id: TabId,
+        view: &Entity<DocumentView>,
+        open: Open,
+        position: Option<cli::Position>,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        if open.is_sensitive() {
+            crate::logger::set_sensitive_open(true);
+        }
+        let selected = self.tabs.selected() == id;
+        view.update(cx, |view, cx| match open {
+            Open::File { path, loaded, disk } => {
+                view.populate_file(path, loaded, disk, position, window, cx);
+            }
+            Open::Restored {
+                document,
+                text,
+                cursor,
+            } => view.populate_restored(*document, text, cursor, position, window, cx),
+            // 読んで開くものではない
+            Open::Untitled | Open::Keys(_) | Open::Placeholder(_) => {}
+        });
+        if selected {
+            view.update(cx, |view, cx| view.returned(window, cx));
+        }
+    }
+
     /// 文書の画面と、画面からの知らせの購読を作る（載せるのは呼び出し側）
     fn document_view(
         &mut self,
@@ -1396,14 +1420,7 @@ impl Workspace {
         let (config, host) = (self.config.clone(), self.host.clone());
         // 機微な文書なら、画面を作る前にログを切り替える（作る途中の行に本文や名前を出さない）。正しい値には、
         // タブを開いたあとの見直し（`review_sensitive`）が直す
-        let sensitive = match &open {
-            Open::File { path, loaded, .. } => {
-                crate::languages::detect(path, &loaded.text).is_sensitive()
-            }
-            Open::Restored { document, .. } => document.is_sensitive(),
-            Open::Untitled | Open::Keys(_) => false,
-        };
-        if sensitive {
+        if open.is_sensitive() {
             crate::logger::set_sensitive_open(true);
         }
         let view = cx.new(|cx| match open {
@@ -1429,6 +1446,9 @@ impl Workspace {
                 text,
                 cursor,
             } => DocumentView::restored(config, host, *document, text, cursor, window, cx),
+            Open::Placeholder(document) => {
+                DocumentView::placeholder(config, host, *document, window, cx)
+            }
         });
         view.update(cx, |view, _| view.use_ex_palette());
         let subscriptions = vec![

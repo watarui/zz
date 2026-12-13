@@ -289,6 +289,13 @@ pub struct DocumentView {
 
 impl EventEmitter<DocumentViewEvent> for DocumentView {}
 
+/// ファイル `path` を読む間の仮の画面の付帯情報（[`DocumentView::placeholder`]）: 言語はパスで決め、中身は空。
+/// ディスクの印はまだ知らない
+pub fn file_placeholder(path: PathBuf) -> Document {
+    let language = crate::languages::detect(&path, "");
+    Document::from_file(path, &DecodedFile::empty(), language, KnownDisk::Unknown)
+}
+
 /// 作り方
 impl DocumentView {
     /// 空の無題のタブ
@@ -358,20 +365,6 @@ impl DocumentView {
         Self::new(config, host, document, SharedString::default(), window, cx)
     }
 
-    /// ファイル `path` を読む間の仮の画面（[`Self::placeholder`]）。言語はパスで決める（ディスクの印はまだ知らない）
-    pub fn file_placeholder(
-        config: AppConfig,
-        host: Arc<dyn Host>,
-        path: PathBuf,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Self {
-        let empty = DecodedFile::empty();
-        let language = crate::languages::detect(&path, "");
-        let document = Document::from_file(path, &empty, language, KnownDisk::Unknown);
-        Self::placeholder(config, host, document, window, cx)
-    }
-
     /// 読み込んだファイル（`disk` は読む前に取ったディスクの印。新しいファイルなら [`KnownDisk::Absent`] と空の中身）。
     /// 裏で読むときと同じく、仮の画面を作って読み込みを始め、その場で中身を入れる
     pub fn file(
@@ -383,7 +376,8 @@ impl DocumentView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let mut this = Self::file_placeholder(config, host, path.clone(), window, cx);
+        let placeholder = file_placeholder(path.clone());
+        let mut this = Self::placeholder(config, host, placeholder, window, cx);
         this.start_loading(window, cx);
         this.populate_file(path, loaded, disk, None, window, cx);
         this

@@ -243,6 +243,8 @@ impl DocumentView {
                 Some(ChangeMarksEvent::SavedChanged)
             }
             DocumentEvent::Saved { .. } => Some(ChangeMarksEvent::Located(FileKind::File)),
+            // 読み込み中のタブに中身を入れた: 保存済みのタブは、比べる相手をエディタのテキストの写しで作るので、仮の
+            // 画面の空の中身で作った相手を作り直す
             DocumentEvent::Loaded { .. } | DocumentEvent::Opened { .. } => {
                 Some(ChangeMarksEvent::SavedChanged)
             }

@@ -49,7 +49,8 @@ pub(super) enum TabSlot {
     /// まだ画面を作っていなかったタブを、裏のスレッドで読み込んでいる（`Workspace::load_deferred`）。読み込み中と出す
     /// 仮の画面（空の中身で、編集と保存を止める）を見せ、ほか（名前・閉じる前の確認・セッションの書き出しなど）は、
     /// まだ作っていないタブと同じく保存しておいた中身から答える（空の中身で答えて、保存していない本文を失わない）。
-    /// 読み終えたら画面を作り直し（[`Self::Shown`]）、読めなければまだ作っていないタブに戻す
+    /// 読み終えたら、同じ画面に読んだものを入れて画面を作ったタブにし（[`Self::Shown`]。画面は作り直さない）、
+    /// 読めなければまだ作っていないタブに戻す
     Loading {
         content: TabContent,
         _subscriptions: Vec<Subscription>,
@@ -130,11 +131,7 @@ impl Deferred {
 
     /// 読み込み中と出す仮の画面に開くもの: 付帯情報（言語・文字コード・機微かなど）は保存しておいたもので、中身は空
     pub(super) fn placeholder(&self) -> super::Open {
-        super::Open::Restored {
-            document: Box::new(document(&self.session_tab)),
-            text: Arc::from(""),
-            cursor: 0,
-        }
+        super::Open::Placeholder(Box::new(document(&self.session_tab)))
     }
 
     /// 機微なタブで、見直しでまだ開こうとしていないか（開こうとして読めなかったタブは `false`）

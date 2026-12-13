@@ -435,7 +435,10 @@ fn write_all_saves_tabs_not_yet_created(cx: &mut TestAppContext) {
     edited.snapshot.changes = Changes::Unsaved;
     edited.text = Some("unsaved\n".into());
     let session = session(vec![edited, file(2, "/w/b.txt"), file(3, "/w/b.txt")], 2);
-    let (workspace, cx) = open_with(cx, &host, Some(session), with_vim());
+    // 変更箇所の印は、保存したファイルを比べる相手として読み直すので、出さない（数えるのは、タブを読む所だけ）
+    let mut config = with_vim();
+    config.editor.change_marks = false;
+    let (workspace, cx) = open_with(cx, &host, Some(session), config);
     press(cx, ":");
     input(cx, "wa");
     press(cx, "enter");
