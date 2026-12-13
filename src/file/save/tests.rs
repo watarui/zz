@@ -7,7 +7,7 @@ use std::sync::Mutex;
 
 use zz_core::app::save_method::{self, WritePhase};
 
-use super::{SaveError, TemporaryFolders, save, save_with};
+use super::{SaveError, TemporaryFolders, remove_temporaries, save, save_with};
 
 /// テストごとの空のフォルダ（落とすと中身ごと消す。書けないようにしたフォルダも、書けるように戻してから消す）
 struct Folder(PathBuf);
@@ -742,4 +742,79 @@ fn a_file_with_flags_is_written_in_place() {
         "file.saved name=a.txt bytes=4 method=in_place reason=file_flags"
     );
     assert_eq!(inode(&path), before);
+}
+
+// MARK: 前の起動が残した一時ファイルを消す
+
+/// 保存の一時ファイルの名前（番号 `serial`）
+fn temporary_in(folder: &Folder, serial: u64) -> PathBuf {
+    folder.join(
+        save_method::temporary_name(
+            std::ffi::OsStr::new("a.txt"),
+            save_method::TemporaryId { process: 1, serial },
+        )
+        .to_str()
+        .unwrap(),
+    )
+}
+
+/// 保存の一時ファイルを消し、もうないものも消せたものと同じに扱う（どちらも残さない）
+#[test]
+fn leftover_temporaries_are_removed() {
+    let folder = Folder::new("remove-leftover");
+    let leftover = temporary_in(&folder, 1);
+    write(&leftover, "half");
+    let gone = temporary_in(&folder, 2);
+    let lines = crate::test_support::capture_log(|| {
+        assert_eq!(
+            remove_temporaries(&[leftover.clone(), gone.clone()]),
+            Vec::<PathBuf>::new()
+        );
+    });
+    assert!(!leftover.exists());
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.text == "session.save_temporaries_removed removed=2 skipped=0 kept=0"),
+        "{lines:?}"
+    );
+}
+
+/// 名前が保存の一時ファイルの形でないものと、ふつうのファイルでないもの（シンボリックリンク・フォルダ）は、消さず、
+/// 残しもしない（セッションを書き換えられても、利用者のファイルを消さない）
+#[test]
+fn only_regular_files_named_like_temporaries_are_removed() {
+    let folder = Folder::new("remove-only-ours");
+    let plain = folder.join("a.txt");
+    write(&plain, "keep");
+    let link = temporary_in(&folder, 1);
+    std::os::unix::fs::symlink(&plain, &link).unwrap();
+    let dir = temporary_in(&folder, 2);
+    std::fs::create_dir(&dir).unwrap();
+    assert_eq!(
+        remove_temporaries(&[plain.clone(), link.clone(), dir.clone()]),
+        Vec::<PathBuf>::new()
+    );
+    assert_eq!(std::fs::read(&plain).unwrap(), b"keep");
+    assert!(link.symlink_metadata().is_ok());
+    assert!(dir.is_dir());
+}
+
+/// 消せなかったもの（フォルダに書けない）は返す（次の起動でもう 1 度消す）
+#[test]
+fn temporaries_that_cannot_be_removed_are_kept() {
+    let folder = Folder::new("remove-kept");
+    let leftover = temporary_in(&folder, 1);
+    write(&leftover, "half");
+    set_mode(&folder.0, 0o555).unwrap();
+    // root で動かしていて書けてしまうときは確かめない
+    if std::fs::File::create(folder.join("probe")).is_ok() {
+        return;
+    }
+    assert_eq!(
+        remove_temporaries(std::slice::from_ref(&leftover)),
+        std::slice::from_ref(&leftover)
+    );
+    set_mode(&folder.0, 0o755).unwrap();
+    assert!(leftover.exists());
 }

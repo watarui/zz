@@ -588,6 +588,7 @@ fn go_to_file_selects_an_open_tab_and_previews_its_unsaved_text(cx: &mut TestApp
             untitled(3, ""),
         ],
         selected: Some(TabId::new(3)),
+        save_temporaries: Vec::new(),
     };
     let (workspace, cx) = open(cx, &host, Some(session));
     act(cx, GoToFile);
@@ -611,6 +612,7 @@ fn go_to_file_shows_no_preview_of_a_sensitive_tab(cx: &mut TestAppContext) {
     let session = Session {
         tabs: vec![untitled(1, "memo text"), untitled(2, "")],
         selected: Some(TabId::new(1)),
+        save_temporaries: Vec::new(),
     };
     let (workspace, cx) = open(cx, &host, Some(session));
     let preview = |cx: &mut VisualTestContext| {

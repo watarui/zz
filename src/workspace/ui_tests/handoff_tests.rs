@@ -445,6 +445,7 @@ fn closing_the_window_answers_every_wait(cx: &mut TestAppContext) {
     let session = Session {
         tabs: vec![untitled(1, "memo")],
         selected: Some(TabId::new(1)),
+        save_temporaries: Vec::new(),
     };
     let (workspace, cx, sender) = launch(cx, &host, Some(session));
     let first = hand(

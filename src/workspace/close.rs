@@ -21,10 +21,12 @@
 //!
 //! 閉じてよいと決まったウインドウ（終了も）は、そのウインドウのタブ（閉じたタブも）が裏で書いている保存を、
 //! 画面のスレッドで [`EXIT_WAIT_LIMIT`] まで待ってから閉じる（[`Workspace::writes_let_window_close`]）。待つ前に 1 度
-//! セッションを書き出す（書いているタブは、保存していない変更として本文ごと）。待っても書き終えなければ「保存が
-//! まだ終わっていません」と尋ね、「待つ」ならもう 1 度上限まで待ち、「終了する」なら待たずに閉じる（その場で書いている
-//! 保存は、プロセスが終わると書きかけになりうる）。ほかのウインドウの保存は待たない。尋ねたことと答えはログに書く:
-//! `file.writes_unfinished_asked count=`・`file.writes_unfinished_answered quit=`。
+//! セッションを書き出す（書いているタブは、保存していない変更として本文ごと）。待っても書き終えず、残りがどれも名前を
+//! 替える保存なら、尋ねずに手放して閉じる（元のファイルは前のまま。一時ファイルのパスはセッションに書き、次の起動で
+//! 消す）。その場で書いている保存が 1 つでもあれば「保存がまだ終わっていません」と尋ね、「待つ」ならもう 1 度上限まで
+//! 待ち、「終了する」なら名前を替える保存を手放して、待たずに閉じる（その場で書いている保存は、プロセスが終わると
+//! 書きかけになりうる）。ほかのウインドウの保存は待たない。尋ねたことと答えと手放した数はログに書く:
+//! `file.writes_unfinished_asked count=`・`file.writes_unfinished_answered quit=`・`file.writes_abandoned count=`。
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -32,6 +34,7 @@ use std::time::Duration;
 use gpui_kit::base::Root;
 use gpui_kit::{AnyView, App, Context, Entity, Window};
 use zz_core::app::document::{CloseCheck, Loss};
+use zz_core::app::save_method::{Abandon, WritePhase};
 use zz_core::app::tab_queries::{self, Others};
 use zz_core::app::tabs::{CloseMode, Pin, TabId, TabsEvent};
 use zz_core::cli::Launch;
@@ -51,8 +54,22 @@ pub(super) enum ExitWrites {
     /// 上限まで待つ
     #[default]
     Await,
-    /// 待っても書き終えず、尋ねられて「終了する」を選んだ（もう待たない）
+    /// 待っても書き終えず、名前を替える保存だけが残って手放した・尋ねられて「終了する」を選んだ（もう待たない）
     Abandoned,
+}
+
+/// 書き終えなかった保存 `writes` のうち、名前を替える保存を手放す（[`WriteOutcome::abandon`]。名前を替えず、その場
+/// でも書かずに、一時ファイルを消して終わる）。手放した数をログに書き（`file.writes_abandoned count=`）、手放せ
+/// なかった（その場で書いている）保存の数を返す
+fn abandon_writes(writes: &[WriteOutcome]) -> usize {
+    let (abandoned, in_place): (Vec<Abandon>, Vec<Abandon>) = writes
+        .iter()
+        .map(WriteOutcome::abandon)
+        .partition(|answer| matches!(answer, Abandon::Abandoned { .. }));
+    if !abandoned.is_empty() {
+        log::info!("file.writes_abandoned count={}", abandoned.len());
+    }
+    in_place.len()
 }
 
 /// 何のために尋ねるか（何を失うタブとして数えるかと、説明の文が変わる）
@@ -270,7 +287,7 @@ impl Workspace {
     }
 
     /// このウインドウのタブ（閉じたタブも）が、裏で書いている途中の保存（書き終えた閉じたタブの保存は忘れる）
-    fn writes_in_flight(&mut self, cx: &App) -> Vec<WriteOutcome> {
+    pub(super) fn writes_in_flight(&mut self, cx: &App) -> Vec<WriteOutcome> {
         self.writes_after_close.retain(WriteOutcome::is_writing);
         let mut writes: Vec<WriteOutcome> = self
             .documents()
@@ -308,8 +325,24 @@ impl Workspace {
         if unfinished.is_empty() {
             return true;
         }
+        // 残りがどれも名前を替える保存なら、尋ねずに手放して閉じる（元のファイルは前のまま。変更は待つ前に書き出した
+        // セッションに残る）。手放す間にその場で書き始めた保存があれば尋ねる
+        let abandonable = unfinished
+            .iter()
+            .all(|write| write.phase() != WritePhase::InPlace);
+        if abandonable && abandon_writes(&unfinished) == 0 {
+            self.exit_writes = ExitWrites::Abandoned;
+            return true;
+        }
         Self::ask_about_unfinished_writes(unfinished.len(), window, cx);
         false
+    }
+
+    /// 閉じる前に待っていないウインドウ（直に消した・終了を直に頼まれた）の、裏で書いている保存を上限まで待ち
+    /// （[`Self::await_writes_on_exit`]）、書き終えなかった名前を替える保存を手放す（尋ねる先はもうない）
+    pub(super) fn finish_writes_on_exit(&mut self, cx: &App) {
+        let unfinished = self.await_writes_on_exit(cx);
+        abandon_writes(&unfinished);
     }
 
     /// 待っても書き終えない保存が `count` 個あると尋ねる（「待つ」「終了する」）。ほかの問いが出ていれば、それに
@@ -341,6 +374,9 @@ impl Workspace {
             log::info!("file.writes_unfinished_answered quit={quit}");
             let _ = this.update_in(cx, |this, window, cx| {
                 if quit {
+                    // 名前を替える保存は手放す（その場で書いている保存は、プロセスの終わりで止まる）
+                    let writes = this.writes_in_flight(cx);
+                    abandon_writes(&writes);
                     this.exit_writes = ExitWrites::Abandoned;
                     window.remove_window();
                 } else if this.writes_let_window_close(window, cx) {

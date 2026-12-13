@@ -330,6 +330,9 @@ pub struct Workspace {
     /// 終了するとき・ウインドウを閉じるときに、裏で書いている保存を待つか（「終了する」を選んだらもう待たない。
     /// [`close`]）
     exit_writes: close::ExitWrites,
+    /// 前の起動が残した保存の一時ファイルのうち、まだ消せていないもの（はじめは戻したセッションのもの。消し終えたら
+    /// 消せずに残ったもの）。セッションに書き出し、次の起動でもう 1 度消す（[`persist`]）
+    save_temporaries: Vec<PathBuf>,
     /// 最後に書き出したセッションの、タブごとの中身。裏で保存を書いているタブは、書き終えるまでこれを書き出す
     /// （[`persist`]）
     last_session_tabs: HashMap<TabId, SessionTab>,
@@ -477,6 +480,9 @@ impl Workspace {
         let restoring = crate::instrument::span("session.restore");
         let session = session.filter(|_| launch.keeps_session());
         let from_session = session.is_some();
+        let save_temporaries = session
+            .as_ref()
+            .map_or_else(Vec::new, |session| session.save_temporaries.clone());
         let (tabs, restored) = persist::restore(session);
         let restored_tabs = restored.len();
         crate::theme::apply(&config, window, cx);
@@ -517,6 +523,7 @@ impl Workspace {
             closing_after_writing: Vec::new(),
             writes_after_close: Vec::new(),
             exit_writes: close::ExitWrites::default(),
+            save_temporaries,
             last_session_tabs: HashMap::new(),
             clipboard: clipboard_expiry::ClipboardWatch::default(),
             _lifecycle: Self::lifecycle(window, cx),
@@ -543,6 +550,8 @@ impl Workspace {
         this.load_selected(window, cx);
         // 戻したタブに機微なタブがあれば、今すぐ裏で読み始め、読めたらセッションから外す
         this.review_sensitive(window, cx);
+        // 前の起動が残した保存の一時ファイルを、裏で消す
+        this.remove_save_temporaries(cx);
         if from_session {
             // 戻したタブの数と、そのうちまだ読み込んでいない（選ばれたときに読む）タブの数
             let deferred = this
@@ -597,8 +606,8 @@ impl Workspace {
             // クリップボードを消す
             cx.on_release(|this, cx| {
                 // 閉じる前に待っていなければ（ウインドウを直に消した）、裏で書いている保存をここで上限まで待つ（尋ねる
-                // 先はもうない。最後のウインドウなら、このあとすぐ終了する）
-                this.await_writes_on_exit(cx);
+                // 先はもうない。最後のウインドウなら、このあとすぐ終了する）。書き終えなかった名前を替える保存は手放す
+                this.finish_writes_on_exit(cx);
                 this.settle_writes_on_quit(cx);
                 this.close_all_waits();
                 this.stop_recording_on_exit(cx);
@@ -608,8 +617,9 @@ impl Workspace {
                 this.clipboard_quitting(cx);
             }),
             cx.on_app_quit(|this, cx| {
-                // 終了を直に頼まれた（閉じてよいかを確かめずに来た）なら、ここで上限まで待つ
-                this.await_writes_on_exit(cx);
+                // 終了を直に頼まれた（閉じてよいかを確かめずに来た）なら、ここで上限まで待つ（書き終えなかった名前を
+                // 替える保存は手放す）
+                this.finish_writes_on_exit(cx);
                 this.settle_writes_on_quit(cx);
                 this.close_all_waits();
                 this.stop_recording_on_exit(cx);

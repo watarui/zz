@@ -76,6 +76,10 @@ pub struct MemoryHost {
     save_methods: Mutex<Vec<SaveMethod>>,
     /// 保存の一時ファイルの名前に入れる通し番号
     temporary_serial: AtomicU64,
+    /// 消すよう頼まれた、前の起動が残した保存の一時ファイル（頼まれた順。1 回分が 1 つ）
+    temporary_removals: Mutex<Vec<Vec<PathBuf>>>,
+    /// 消せない保存の一時ファイル（頼まれたら、残ったものとして返す）
+    unremovable: Mutex<HashSet<PathBuf>>,
     /// 読めないファイル（読むと失敗する。ディスクの印は取れる。たどったあとのパス）
     unreadable: Mutex<HashSet<PathBuf>>,
     /// 作ったフォルダ
@@ -385,6 +389,17 @@ impl MemoryHost {
     pub fn fail_next_save(&self, path: &str, step: FailedStep, kind: std::io::ErrorKind) {
         let resolved = self.resolve(Path::new(path));
         lock(&self.save_failures).insert(resolved, (step, kind));
+    }
+
+    /// 消せない保存の一時ファイルにする（[`Host::remove_save_temporaries`] が残ったものとして返す）
+    pub fn with_unremovable(self, path: &str) -> Self {
+        lock(&self.unremovable).insert(PathBuf::from(path));
+        self
+    }
+
+    /// 消すよう頼まれた、前の起動が残した保存の一時ファイル（頼まれた順。1 回分が 1 つ）
+    pub fn temporary_removals(&self) -> Vec<Vec<PathBuf>> {
+        lock(&self.temporary_removals).clone()
     }
 
     /// 書けた保存の書き方（書けた順）
@@ -1156,6 +1171,22 @@ impl Host for MemoryHost {
             .filter(|write| write.is_writing())
             .cloned()
             .collect()
+    }
+
+    fn remove_save_temporaries(&self, paths: Vec<PathBuf>) -> HostFuture<Vec<PathBuf>> {
+        lock(&self.temporary_removals).push(paths.clone());
+        let unremovable = lock(&self.unremovable);
+        let kept: Vec<PathBuf> = paths
+            .into_iter()
+            .filter(|path| {
+                let kept = unremovable.contains(path);
+                if !kept {
+                    lock(&self.files).remove(path);
+                }
+                kept
+            })
+            .collect();
+        Box::pin(std::future::ready(kept))
     }
 
     fn file_mode(&self, path: &Path) -> std::io::Result<FileMode> {

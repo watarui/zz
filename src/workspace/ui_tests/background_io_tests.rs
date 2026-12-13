@@ -73,9 +73,13 @@ fn session_texts_around_a_write(host: &Arc<MemoryHost>, cx: &mut TestAppContext)
         texts,
         "書いている間に本文を書き出した"
     );
+    // 書いている保存の一時ファイルは足す（次の起動で消すため）
+    let tabs = |session: Option<crate::session::Session>| {
+        session.map(|session| (session.tabs, session.selected))
+    };
     assert_eq!(
-        host.last_session(),
-        before,
+        tabs(host.last_session()),
+        tabs(before.clone()),
         "書いているタブは前に書き出した中身のまま"
     );
     assert_eq!(host.release_writes(), 1);

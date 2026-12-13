@@ -2,8 +2,8 @@
 //!
 //! ふだんは名前を替える保存で書く: 書く先と同じフォルダに一時ファイル（保存の一時ファイル）を作り、元のファイルの
 //! 持ち主・アクセス権・拡張属性を当て（[`super::attributes`]）、中身を書いてディスクまで書き切ってから、元の名前へ
-//! 名前を替える。元の名前には、いつも前の中身か新しい中身のどちらかがそろって残る。名前を替えると壊れるもの（ハードリンク・持ち主など）があるときだけ、
-//! その場で書く（開いたファイルを空にして書き直す）。
+//! 名前を替える。元の名前には、いつも前の中身か新しい中身のどちらかがそろって残る。名前を替えると壊れるもの
+//! （ハードリンク・持ち主など）があるときだけ、その場で書く（開いたファイルを空にして書き直す）。
 //!
 //! どちらで書くか・失敗したらどうするかは Core（[`zz_core::app::save_method`]）が答え、ここは OS を呼んで答えに従う。
 //! 裏のスレッドで動く。書いている状態（[`WritePhase`]）は、保存の結果の置き場が `Mutex` で持ち、終了のときに画面の
@@ -378,6 +378,64 @@ fn in_place(
 
 fn lock(phase: &Mutex<WritePhase>) -> MutexGuard<'_, WritePhase> {
     phase.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// 前の起動が残した保存の一時ファイル `paths` を消し、消せずに残ったものを返す（起動のとき、裏のスレッドで）。
+///
+/// 消すのは、名前が保存の一時ファイルの形で（[`save_method::parse_temporary_name`]）、`lstat` でふつうのファイルの
+/// ものだけ。ほかのもの（形の違う名前・シンボリックリンク・フォルダ）は、消さず、残しもしない。もうない（名前を
+/// 替え終えていた・利用者が消した）ものは、消せたものと同じに扱う。消した数・飛ばした数・残した数をログに書く
+/// （パスは書かない）
+pub fn remove_temporaries(paths: &[PathBuf]) -> Vec<PathBuf> {
+    let (mut removed, mut skipped) = (0, 0);
+    let mut kept = Vec::new();
+    for path in paths {
+        match remove_temporary(path) {
+            Removal::Removed => removed += 1,
+            Removal::Skipped => skipped += 1,
+            Removal::Kept(kind) => {
+                log::debug!("session.save_temporary_kept kind={kind:?}");
+                kept.push(path.clone());
+            }
+        }
+    }
+    log::info!(
+        "session.save_temporaries_removed removed={removed} skipped={skipped} kept={}",
+        kept.len()
+    );
+    kept
+}
+
+/// 保存の一時ファイル 1 つを消した結果
+enum Removal {
+    /// 消した（もうなかった）
+    Removed,
+    /// 保存の一時ファイルでないので、消さない
+    Skipped,
+    /// 消せなかった（次の起動でもう 1 度）
+    Kept(ErrorKind),
+}
+
+/// 保存の一時ファイル `path` を消す（[`remove_temporaries`]）
+fn remove_temporary(path: &Path) -> Removal {
+    let ours = path
+        .file_name()
+        .and_then(save_method::parse_temporary_name)
+        .is_some();
+    if !ours {
+        return Removal::Skipped;
+    }
+    match std::fs::symlink_metadata(path) {
+        Err(error) if error.kind() == ErrorKind::NotFound => return Removal::Removed,
+        Err(error) => return Removal::Kept(error.kind()),
+        Ok(metadata) if !metadata.is_file() => return Removal::Skipped,
+        Ok(_) => {}
+    }
+    match std::fs::remove_file(path) {
+        Ok(()) => Removal::Removed,
+        Err(error) if error.kind() == ErrorKind::NotFound => Removal::Removed,
+        Err(error) => Removal::Kept(error.kind()),
+    }
 }
 
 #[cfg(test)]

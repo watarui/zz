@@ -26,6 +26,7 @@ fn vim_toggled_at_runtime_stays_after_the_settings_are_reloaded(cx: &mut TestApp
     let session = Session {
         tabs: vec![untitled(1, "abc")],
         selected: Some(TabId::new(1)),
+        save_temporaries: Vec::new(),
     };
     let (workspace, cx) = open(cx, &host, Some(session));
     // デフォルトは ON

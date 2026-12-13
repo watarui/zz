@@ -93,6 +93,9 @@ struct SessionFile<'a, T> {
     selected: Option<String>,
     #[serde(borrow)]
     tabs: Vec<TabEntry<'a, T>>,
+    /// 書いている途中だった保存の一時ファイル（次の起動で消す。[`Session::save_temporaries`]）
+    #[serde(default)]
+    save_temporaries: Vec<Cow<'a, Path>>,
 }
 
 /// 版だけを先に読む（版で読み方を変える）
@@ -400,6 +403,9 @@ impl From<&str> for SessionText {
 pub struct Session {
     pub tabs: Vec<SessionTab>,
     pub selected: Option<TabId>,
+    /// 書いている途中だった名前を替える保存の一時ファイル（機微な保存のものは入れない）と、前の起動から消せずに
+    /// 残っているもの。次の起動で、セッションの持ち主が消す（[`crate::host::Host::remove_save_temporaries`]）
+    pub save_temporaries: Vec<PathBuf>,
 }
 
 /// データフォルダの置き場所（プロセスに 1 つ。データフォルダが決まらなければ `None`）
@@ -666,6 +672,11 @@ fn session_of<T>(
             .into_iter()
             .filter_map(|entry| from_entry(entry, languages, &mut text))
             .collect(),
+        save_temporaries: file
+            .save_temporaries
+            .into_iter()
+            .map(Cow::into_owned)
+            .collect(),
     }
 }
 
@@ -693,6 +704,11 @@ fn write_json(
             .iter()
             .zip(texts)
             .map(|(session_tab, text)| to_entry(session_tab, text.as_ref()))
+            .collect(),
+        save_temporaries: session
+            .save_temporaries
+            .iter()
+            .map(|path| Cow::Borrowed(path.as_path()))
             .collect(),
     };
     serde_json::to_writer(out, &file).map_err(std::io::Error::other)

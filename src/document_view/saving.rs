@@ -36,7 +36,7 @@ use zz_core::app::document::{
 };
 use zz_core::encoding::{OriginalBytes, OriginalLineEndings};
 use zz_core::message;
-use zz_core::syntax::Language;
+use zz_core::syntax::{Language, Sensitivity};
 use zz_core::text::history::EmptyLastLine;
 use zz_core::text::history::Revision;
 use zz_core::vim::Overwrite;
@@ -136,6 +136,16 @@ impl DocumentView {
             .iter()
             .filter(|watch| watch.outcome.is_writing())
             .map(|watch| watch.outcome.clone())
+    }
+
+    /// `path` への保存が機微か: 機微なタブの保存か、機微な定義に当たる名前への保存（保存の一時ファイルのパスを
+    /// セッションに書かない: [`WriteOutcome::session_temporary`]）
+    fn save_sensitivity(&self, path: &Path) -> Sensitivity {
+        if self.is_sensitive() || crate::languages::detect_path_resolving(path).is_sensitive() {
+            Sensitivity::Sensitive
+        } else {
+            Sensitivity::Ordinary
+        }
     }
 
     /// 書く先 `path` と結果の置き場 `outcome` を、書き終えるまで覚える。書き終えたら落とす送る側を返す
@@ -500,7 +510,7 @@ impl DocumentView {
             path,
         };
         self.send_document(DocumentEvent::WriteStarted(revision), window, cx);
-        let outcome = WriteOutcome::default();
+        let outcome = WriteOutcome::new(self.save_sensitivity(&writing.path));
         let watched = self.watch_write(&writing.path, &outcome);
         // 名前を伏せるかは今決める（書き終える前にタブを閉じると、ログの切り替えが戻っていることがある）
         let logged_name = crate::logger::file_value(&writing.path);
@@ -678,7 +688,7 @@ impl DocumentView {
         };
         let standardized = bytes.standardized();
         let written_bytes = encoded.len();
-        let outcome = WriteOutcome::default();
+        let outcome = WriteOutcome::new(self.save_sensitivity(&path));
         let watched = self.watch_write(&path, &outcome);
         // 名前を伏せるかは今決める（機微な定義に当たる名前なら、パスで伏せる）
         let logged_name = crate::logger::file_value(&path);

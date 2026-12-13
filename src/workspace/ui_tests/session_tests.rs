@@ -309,6 +309,7 @@ fn a_change_that_keeps_the_length_is_written(cx: &mut TestAppContext) {
         let session = host.last_session().unwrap_or_else(|| Session {
             tabs: Vec::new(),
             selected: None,
+            save_temporaries: Vec::new(),
         });
         let text = session.tabs.first().and_then(|tab| tab.text.as_ref());
         text.and_then(SessionText::loaded)

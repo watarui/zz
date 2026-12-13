@@ -53,6 +53,7 @@ fn session(tabs: Vec<SessionTab>) -> Session {
     Session {
         tabs,
         selected: None,
+        save_temporaries: Vec::new(),
     }
 }
 

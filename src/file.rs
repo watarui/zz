@@ -3,7 +3,7 @@
 mod attributes;
 mod save;
 
-pub use save::{TemporaryFolders, save};
+pub use save::{TemporaryFolders, remove_temporaries, save};
 
 use crate::i18n::{t, tf};
 use std::io::Write as _;

@@ -22,11 +22,12 @@ use zz_core::app::clipboard_expiry::ClipboardReach;
 use zz_core::app::document::DiskStamp;
 use zz_core::app::recent_commands::RecentCommands;
 use zz_core::app::recent_files::RecentFiles;
-use zz_core::app::save_method::WritePhase;
+use zz_core::app::save_method::{Abandon, WritePhase};
 use zz_core::app::state_file::StateFile;
 use zz_core::app::usage::{UsageDelta, UsageTotals};
 use zz_core::encoding::{DecodedFile, FileMode, TextEncoding};
 use zz_core::git::GitInfo;
+use zz_core::syntax::Sensitivity;
 
 use crate::config_file::Loaded;
 use crate::external_command::CommandFailure;
@@ -109,6 +110,11 @@ pub trait Host: Send + Sync {
     /// まで画面のスレッドで待つ（終了するとき・ウインドウを閉じるとき。閉じるウインドウの保存だけを渡す）。返すのは、
     /// 待ち終えても書き終えていない保存（応答しないディスク）
     fn wait_for_writes(&self, writes: &[WriteOutcome], limit: Duration) -> Vec<WriteOutcome>;
+
+    /// 前の起動が残した保存の一時ファイル `paths`（セッションの `save_temporaries`）を、裏のスレッドで消す。消すのは、
+    /// 名前が保存の一時ファイルの形で、ふつうのファイルのものだけ。返すのは、消せずに残ったもの（次の起動でもう 1 度
+    /// 消す。[`crate::file::remove_temporaries`]）
+    fn remove_save_temporaries(&self, paths: Vec<PathBuf>) -> HostFuture<Vec<PathBuf>>;
 
     /// ファイルのアクセス権
     fn file_mode(&self, path: &Path) -> std::io::Result<FileMode>;
@@ -265,6 +271,9 @@ struct OutcomeSlot {
     /// 書いている状態（名前を替える保存か、その場で書く保存か）。裏のスレッドが移し、終了のときに画面のスレッドが
     /// 手放す（[`crate::file::save`]）
     phase: Mutex<WritePhase>,
+    /// 機微なタブの保存か、機微な定義に当たる名前への保存か（頼んだときに決める）。機微なら、一時ファイルのパスを
+    /// セッションに書かない（[`WriteOutcome::session_temporary`]）
+    sensitivity: Sensitivity,
 }
 
 /// 置き場の状態
@@ -280,6 +289,42 @@ enum OutcomeState {
 }
 
 impl WriteOutcome {
+    /// 書いている途中の置き場。`sensitivity` は、機微なタブの保存か、機微な定義に当たる名前への保存か
+    pub fn new(sensitivity: Sensitivity) -> Self {
+        Self(Arc::new(OutcomeSlot {
+            sensitivity,
+            ..OutcomeSlot::default()
+        }))
+    }
+
+    /// 書いている状態（名前を替える保存なら一時ファイルのパスつき）
+    pub fn phase(&self) -> WritePhase {
+        self.phase_lock().clone()
+    }
+
+    /// 終了のときに手放す（その場で書いていれば手放せない。[`WritePhase::abandon`]）。手放した保存は、名前を替えず、
+    /// その場でも書かずに、一時ファイルを消して終わる（結果は [`SaveError::Abandoned`]）
+    pub fn abandon(&self) -> Abandon {
+        self.phase_lock().abandon()
+    }
+
+    /// セッションに書く一時ファイルのパス: 一時ファイルに書いている・手放したときに一時ファイルがあった保存のもの。
+    /// 機微な保存のものは書かない（機微なファイルのパスはセッションに残さない）
+    pub fn session_temporary(&self) -> Option<PathBuf> {
+        if self.0.sensitivity == Sensitivity::Sensitive {
+            return None;
+        }
+        match self.phase() {
+            WritePhase::ViaTemporary(temporary)
+            | WritePhase::Abandoned {
+                temporary: Some(temporary),
+            } => Some(temporary),
+            WritePhase::Preparing
+            | WritePhase::InPlace
+            | WritePhase::Abandoned { temporary: None } => None,
+        }
+    }
+
     /// 結果を置き、待っている側を起こす（裏のスレッドから）
     pub fn put(&self, result: WriteResult) {
         *self.lock() = OutcomeState::Ended(result);
@@ -334,6 +379,10 @@ impl WriteOutcome {
     /// 書いている状態（裏のスレッドが [`crate::file::save`] で移す）
     fn phase_mutex(&self) -> &Mutex<WritePhase> {
         &self.0.phase
+    }
+
+    fn phase_lock(&self) -> std::sync::MutexGuard<'_, WritePhase> {
+        self.0.phase.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -467,6 +516,12 @@ impl Host for Disk {
 
     fn wait_for_writes(&self, writes: &[WriteOutcome], limit: Duration) -> Vec<WriteOutcome> {
         wait_for(writes, limit)
+    }
+
+    fn remove_save_temporaries(&self, paths: Vec<PathBuf>) -> HostFuture<Vec<PathBuf>> {
+        Box::pin(smol::unblock(move || {
+            crate::file::remove_temporaries(&paths)
+        }))
     }
 
     fn file_mode(&self, path: &Path) -> std::io::Result<FileMode> {

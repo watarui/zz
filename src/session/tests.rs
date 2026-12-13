@@ -232,6 +232,7 @@ mod round_trip {
             let session = Session {
                 tabs,
                 selected: selected.map(TabId::new),
+                save_temporaries: Vec::new(),
             };
             let folder = Path::new("/data/zz/session");
             let (expected, texts) = as_referenced(&session, folder);
@@ -255,6 +256,7 @@ mod round_trip {
             let session = Session {
                 tabs,
                 selected: selected.map(TabId::new),
+                save_temporaries: Vec::new(),
             };
             let dir = case_dir();
             claimed(&dir).persist(&session).unwrap();
@@ -279,6 +281,7 @@ mod round_trip {
                     },
                 ],
                 selected: None,
+                save_temporaries: Vec::new(),
             };
             store.persist(&session).unwrap();
             drop(store);
@@ -325,6 +328,7 @@ fn a_rope_spanning_many_chunks_reads_back_the_same() {
             ..session_tab(Location::Untitled, None)
         }],
         selected: None,
+        save_temporaries: Vec::new(),
     };
     let dir = temp_dir("chunks");
     claimed(&dir).persist(&session).unwrap();
@@ -358,6 +362,7 @@ fn written_session_is_read_back() {
     let session = Session {
         tabs: vec![session_tab(Location::Untitled, Some("memo"))],
         selected: Some(TabId::new(0xabc)),
+        save_temporaries: Vec::new(),
     };
     claimed(&dir).persist(&session).unwrap();
     let back = read_texts(claimed(&dir).load(&Languages::builtin()).unwrap().unwrap());
@@ -365,6 +370,32 @@ fn written_session_is_read_back() {
     assert_eq!(back.tabs.len(), 1);
     assert_eq!(back.tabs[0].text, Some(SessionText::from("memo")));
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// 書いている途中だった保存の一時ファイルのパスも、書いて読める（次の起動で消す）
+#[test]
+fn save_temporaries_are_read_back() {
+    let dir = temp_dir("save-temporaries");
+    let session = Session {
+        tabs: Vec::new(),
+        selected: None,
+        save_temporaries: vec![
+            PathBuf::from("/w/.a.txt.zz-1-0.tmp"),
+            PathBuf::from("/w/日本語/.b.txt.zz-1-1.tmp"),
+        ],
+    };
+    claimed(&dir).persist(&session).unwrap();
+    let back = claimed(&dir).load(&Languages::builtin()).unwrap().unwrap();
+    assert_eq!(back.save_temporaries, session.save_temporaries);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// 保存の一時ファイルの項目がない `session.json`（項目を足す前に書いたもの）も読め、一時ファイルはないと読む
+#[test]
+fn a_session_without_save_temporaries_reads_as_none() {
+    let json = format!(r#"{{"version":{VERSION},"selected":null,"tabs":[]}}"#);
+    let session = read_json(json.as_bytes(), Path::new("/s"), &Languages::builtin()).unwrap();
+    assert_eq!(session.save_temporaries, Vec::<PathBuf>::new());
 }
 
 /// 保存していない大きなタブを持つセッションを初めて書き出す（本文をすべて書く）時間を測る（落とさない）。
@@ -398,6 +429,7 @@ fn measure_session_save() {
                     })
                     .collect(),
                 selected: None,
+                save_temporaries: Vec::new(),
             };
             let label = format!("{kind} {tabs} x {megabytes} MB");
             for _ in 0..3 {
@@ -449,6 +481,7 @@ fn measure_session_save_after_typing() {
         .persist(&Session {
             tabs: vec![tab(1, large.clone(), 0), tab(2, small.clone(), 0)],
             selected: None,
+            save_temporaries: Vec::new(),
         })
         .unwrap();
     for typed in 1..=3 {
@@ -456,6 +489,7 @@ fn measure_session_save_after_typing() {
         let session = Session {
             tabs: vec![tab(1, large.clone(), 0), tab(2, small.clone(), typed)],
             selected: None,
+            save_temporaries: Vec::new(),
         };
         let before = bytes_written_so_far();
         let started = std::time::Instant::now();
@@ -494,6 +528,7 @@ fn only_a_normal_launch_that_holds_the_session_reads_it() {
     let saved = || Session {
         tabs: vec![session_tab(Location::Untitled, Some("memo"))],
         selected: None,
+        save_temporaries: Vec::new(),
     };
     let quiet = |launch: Launch, holder: Holder| Case {
         launch,

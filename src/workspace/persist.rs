@@ -31,9 +31,12 @@ use zz_core::message;
 
 use super::{Open, Workspace};
 use crate::document_view::Shown;
-use crate::host::Host;
+use crate::host::{Host, WriteOutcome};
 use crate::session::{Session, SessionTab};
 use crate::tab_content::TabContent;
+
+/// セッションに書く保存の一時ファイルの数の上限（消せずに残ったものが増え続けないよう、新しいほうから残す）
+const SAVE_TEMPORARIES_KEPT: usize = 100;
 
 /// 最初に変わってから書き出すまでの、いちばん短い待ち時間。待っている間の変化はまとめて 1 回で書く（続けて
 /// 変わっていても、止まるのを待たずにこの間隔で書く間引き）
@@ -178,7 +181,42 @@ impl Workspace {
         Session {
             selected: self.tabs.nearest_selected(kept),
             tabs,
+            save_temporaries: self.session_save_temporaries(cx),
         }
+    }
+
+    /// セッションに書く保存の一時ファイル: 前の起動から消せずに残っているものと、このウインドウで一時ファイルに
+    /// 書いている・終了で手放した保存のもの（機微な保存のものは入れない: [`WriteOutcome::session_temporary`]）。
+    /// 新しいほうから [`SAVE_TEMPORARIES_KEPT`] 個まで
+    fn session_save_temporaries(&mut self, cx: &App) -> Vec<PathBuf> {
+        let mut temporaries = self.save_temporaries.clone();
+        temporaries.extend(
+            self.writes_in_flight(cx)
+                .iter()
+                .filter_map(WriteOutcome::session_temporary),
+        );
+        let excess = temporaries.len().saturating_sub(SAVE_TEMPORARIES_KEPT);
+        temporaries.drain(..excess);
+        temporaries
+    }
+
+    /// 前の起動が残した保存の一時ファイル（戻したセッションの `save_temporaries`）を、裏のスレッドで消すよう頼む
+    /// （起動のとき。セッションの持ち主だけ）。消し終えたら、消せずに残ったものを覚えて書き出す（次の起動でもう 1 度）
+    pub(super) fn remove_save_temporaries(&mut self, cx: &mut Context<Self>) {
+        if self.save_temporaries.is_empty() {
+            return;
+        }
+        let removing = self
+            .host
+            .remove_save_temporaries(self.save_temporaries.clone());
+        cx.spawn(async move |this, cx| {
+            let kept = removing.await;
+            let _ = this.update(cx, |this, cx| {
+                this.save_temporaries = kept;
+                this.schedule_persist(cx);
+            });
+        })
+        .detach();
     }
 }
 
@@ -595,6 +633,7 @@ mod tests {
         let session = |n: u128| Session {
             tabs: vec![untitled(n, "", 0)],
             selected: None,
+            save_temporaries: Vec::new(),
         };
         assert_eq!(
             writer.write(newer, &host, &session(2), WrittenOn::UiThread),
@@ -622,6 +661,7 @@ mod tests {
         let session = Session {
             tabs: vec![file(1, "/gone/a.txt"), untitled(2, "memo", 2)],
             selected: Some(TabId::new(1)),
+            save_temporaries: Vec::new(),
         };
         let (tabs, session_tabs) = restore(Some(session));
         assert_eq!(tabs.tabs(), [tab(1), tab(2)]);
@@ -843,6 +883,7 @@ mod tests {
         let session = Session {
             tabs: vec![untitled(1, "first", 0), untitled(1, "second", 0)],
             selected: None,
+            save_temporaries: Vec::new(),
         };
         let (tabs, session_tabs) = restore(Some(session));
         assert_eq!(tabs.tabs(), [tab(1)]);
@@ -865,6 +906,7 @@ mod tests {
                 untitled(3, "again", 0),
             ],
             selected: Some(TabId::new(2)),
+            save_temporaries: Vec::new(),
         };
         let (tabs, session_tabs) = restore(Some(session));
         let in_tabs: Vec<u128> = tabs.tabs().iter().map(|tab| tab.id.get()).collect();

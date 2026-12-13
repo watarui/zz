@@ -198,6 +198,7 @@ fn open_vim<'a>(
     let session = Session {
         tabs: vec![untitled(1, "abc")],
         selected: Some(TabId::new(1)),
+        save_temporaries: Vec::new(),
     };
     open_with(cx, host, Some(session), with_vim())
 }
@@ -389,6 +390,7 @@ fn session(tabs: Vec<SessionTab>, selected: u128) -> Session {
     Session {
         tabs,
         selected: Some(TabId::new(selected)),
+        save_temporaries: Vec::new(),
     }
 }
 
@@ -433,6 +435,7 @@ fn restores_tabs_from_the_session_and_skips_files_that_are_gone(cx: &mut TestApp
             file(9, "/w/gone.txt"),
         ],
         selected: Some(TabId::new(7)),
+        save_temporaries: Vec::new(),
     };
     let (workspace, cx) = open(cx, &host, Some(session));
     // 選ぶまで読まないので、消えたファイルのタブもまだある
@@ -564,6 +567,7 @@ fn untitled_tab_with_text_asks_before_closing(cx: &mut TestAppContext) {
     let session = Session {
         tabs: vec![untitled(1, ""), untitled(2, "memo")],
         selected: Some(TabId::new(2)),
+        save_temporaries: Vec::new(),
     };
     let (workspace, cx) = open(cx, &host, Some(session));
     // 取り消せば残る

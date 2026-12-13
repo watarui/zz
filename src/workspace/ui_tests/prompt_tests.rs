@@ -39,6 +39,7 @@ fn open_prompting(cx: &mut TestAppContext) -> (Entity<Workspace>, &mut VisualTes
     let session = Session {
         tabs: vec![untitled(1, ""), untitled(2, "memo")],
         selected: Some(TabId::new(2)),
+        save_temporaries: Vec::new(),
     };
     let (workspace, cx) = open_with(cx, &host, Some(session), with_vim());
     cx.update(|_, cx| crate::prompt::install(cx));
@@ -88,6 +89,7 @@ fn ask_to_close_with_a_huge_file<'a>(
     let session = Session {
         tabs: vec![untitled(1, first), untitled(2, "memo")],
         selected: Some(TabId::new(2)),
+        save_temporaries: Vec::new(),
     };
     let (workspace, cx) = open_with(cx, &host, Some(session), with_vim());
     cx.update(|_, cx| crate::prompt::install(cx));
@@ -201,6 +203,7 @@ fn the_wheel_does_not_scroll_the_body_behind_a_prompt(cx: &mut TestAppContext) {
     let session = Session {
         tabs: vec![untitled(1, ""), untitled(2, &long)],
         selected: Some(TabId::new(2)),
+        save_temporaries: Vec::new(),
     };
     let (workspace, cx) = open_with(cx, &host, Some(session), with_vim());
     cx.update(|_, cx| crate::prompt::install(cx));
@@ -355,6 +358,7 @@ fn open_prompting_in_root(cx: &mut TestAppContext) -> (Entity<Workspace>, &mut V
     let session = Session {
         tabs: vec![untitled(1, ""), untitled(2, "memo")],
         selected: Some(TabId::new(2)),
+        save_temporaries: Vec::new(),
     };
     let (workspace, cx) = open_wrapped(
         cx,
