@@ -438,16 +438,31 @@ pub enum NotSaved {
 pub struct WriteOutcome(Arc<OutcomeSlot>);
 
 /// 置き場の中身と、書き終えたことを待っている側を起こす合図と、書いている状態
-#[derive(Debug, Default)]
+#[derive(Debug)]
 struct OutcomeSlot {
     state: Mutex<OutcomeState>,
+    /// 書き終えたことの合図（ブロックして待つ側: [`WriteOutcome::wait_until`]）
     ended: Condvar,
+    /// 書き終えたら閉じるチャネル（何も送らない。ブロックせずに待つ側: [`WriteOutcome::ended`]）
+    closed_on_end: (smol::channel::Sender<()>, smol::channel::Receiver<()>),
     /// 書いている状態（名前を替える保存か、その場で書く保存か）。裏のスレッドが移し、終了のときに画面のスレッドが
     /// 手放す（[`file::save_if`]）
     phase: Mutex<WritePhase>,
     /// 機微なタブの保存か、機微な定義に当たる名前への保存か（頼んだときに決める）。機微なら、一時ファイルのパスを
     /// セッションに書かない（[`WriteOutcome::session_temporary`]）
     sensitivity: Sensitivity,
+}
+
+impl Default for OutcomeSlot {
+    fn default() -> Self {
+        Self {
+            state: Mutex::default(),
+            ended: Condvar::new(),
+            closed_on_end: smol::channel::bounded(1),
+            phase: Mutex::default(),
+            sensitivity: Sensitivity::default(),
+        }
+    }
 }
 
 /// 置き場の状態
@@ -503,6 +518,7 @@ impl WriteOutcome {
     pub fn put(&self, result: WriteResult) {
         *self.lock() = OutcomeState::Ended(result);
         self.0.ended.notify_all();
+        self.0.closed_on_end.0.close();
     }
 
     /// 置いた結果を取り出す（まだ置いていない・取り出したあとなら `None`）
@@ -521,6 +537,15 @@ impl WriteOutcome {
     /// まだ書いている途中か（結果を置いていない）
     pub fn is_writing(&self) -> bool {
         matches!(*self.lock(), OutcomeState::Writing)
+    }
+
+    /// 書き終えたら（結果を置いたら）終わる Future（画面のスレッドが、ブロックせずに書き終えるのを待つ）
+    pub fn ended(&self) -> impl Future<Output = ()> + use<> {
+        let closed = self.0.closed_on_end.1.clone();
+        async move {
+            // 何も送られないので、`recv` は書き終えて閉じたときに `Err` で終わる
+            let _ = closed.recv().await;
+        }
     }
 
     /// 同じ置き場か（写しどうしも同じ。テストの環境が、待つよう頼まれた保存を見分ける）
@@ -771,6 +796,23 @@ mod tests {
         assert!(matches!(outcome.take(), Some(Ok(_))));
         assert!(!outcome.is_writing());
         thread.join().unwrap();
+    }
+
+    /// 書き終えるのを待つ Future（終了の待ち）は、結果を置くまで終わらず、置いたら終わる。置いたあとに作った
+    /// Future は、すぐ終わる
+    #[test]
+    fn the_end_of_a_write_can_be_awaited() {
+        use std::future::Future as _;
+        use std::task::{Context, Waker};
+
+        let outcome = super::WriteOutcome::default();
+        let mut ended = std::pin::pin!(outcome.ended());
+        let mut cx = Context::from_waker(Waker::noop());
+        assert!(ended.as_mut().poll(&mut cx).is_pending());
+        outcome.put(Ok(super::Written::default()));
+        assert!(ended.as_mut().poll(&mut cx).is_ready());
+        let mut later = std::pin::pin!(outcome.ended());
+        assert!(later.as_mut().poll(&mut cx).is_ready());
     }
 
     /// 上限まで待っても書き終えない保存（応答しないディスク）は、待ち終えたあとに書き終えていないものとして返す。
