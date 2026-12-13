@@ -1,0 +1,79 @@
+# 10 MiB のテキストで、検索バーに 20,000 個（数える上限）の一致を出したまま、本文に打つ。ルーラー（スクロールバーの溝）は、
+# Core が近い一致をまとめた範囲を表示上の行に直して描く。1 MiB を超えるテキストでは、打ち終えて 150 ms 待ってから数え直す
+# ので、1 字ごとに時計を 300 ms 進めて、数え直しと溝のマークを出し直すまでを区切りに入れる。
+# 区切り: find = 検索バーで order を打ち、数えて溝に描くまで・type = 本文の行を押して、1 字ずつ 5 字を打つ
+# 表示上の行に直す時間はスパン ruler.rows、描く時間はスパン ruler.render の合計に出る
+about = "10 MiB のテキストで、検索バーに 20,000 個の一致を出したまま本文に打ち、溝の一致のマークを直して描く時間を測る"
+open = ["big.txt"]
+log_level = "debug"
+timeout = 300
+config = '''
+[ui]
+language = "en"
+
+[cursor]
+blinking = "solid"
+'''
+
+[[file]]
+name = "big.txt"
+source = "gen/log-10m.txt"
+
+[[step]]
+keys = "<Space>/"
+
+[[step]]
+keys = "order"
+
+[[step]]
+wait = 300
+
+[[step]]
+shot = "find"
+
+[[step]]
+click = { on = "editor", line = 5 }
+
+[[step]]
+keys = "i"
+
+[[step]]
+keys = "x"
+after = 300
+
+[[step]]
+keys = "x"
+after = 300
+
+[[step]]
+keys = "x"
+after = 300
+
+[[step]]
+keys = "x"
+after = 300
+
+[[step]]
+keys = "x"
+after = 300
+
+[[step]]
+shot = "type"
+
+# 測った操作が走ったことを、ログで確かめる（区切りの時間に入れないよう、終わりの絵のあとで見る）
+
+[[step]]
+log = "config.loaded problems=0"
+
+[[step]]
+log = "file.opened name=big.txt"
+
+[[step]]
+log = "find_bar.opened focus=search"
+
+# 数えた一致を溝に出し直した（打つたびに数え直すので、1 字目の検索語のときと合わせて 6 行以上）
+[[step]]
+log = "find_bar.ruler marks="
+
+[[step]]
+no_log = "notice.shown kind=error"
