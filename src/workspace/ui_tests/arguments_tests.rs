@@ -52,7 +52,7 @@ fn compared(
 
 fn side(title: &str, text: &str) -> DiffInput {
     DiffInput {
-        title: title.to_string(),
+        title: title.into(),
         text: text.into(),
     }
 }

@@ -26,7 +26,7 @@ use zz_core::app::document::{
     TabName,
 };
 use zz_core::app::tabs::Tab;
-use zz_core::config::{TabStyle, TabTitle};
+use zz_core::config::TabStyle;
 use zz_core::i18n::Message;
 use zz_core::message;
 use zz_core::syntax::Languages;
@@ -413,15 +413,28 @@ impl TabSlot {
         }
     }
 
-    /// タブバーに出す名前（`style` に合わせて切り詰める。選んでいるタブは全部。差分のタブは左右を別々に切る）
+    /// タブバーに出す名前（`style` に合わせて切り詰める。差分のタブは左右を別々に切る。無題のタブの行は、
+    /// 切り詰める前の行を末尾で 1 度だけ切る）
     pub(super) fn label(&self, style: TabStyle, selected: bool, cx: &App) -> String {
-        if let Some(TabContent::Diff(view)) = self.content() {
-            return style
+        let language = crate::i18n::language();
+        match self {
+            Self::Shown {
+                content: TabContent::Diff(view),
+                ..
+            } => style
                 .label(view.read(cx).tab_title(), selected)
-                .into_owned();
+                .into_owned(),
+            Self::Shown {
+                content: TabContent::Document(view),
+                ..
+            } => {
+                let name = view.read(cx).tab_name(cx);
+                style.label(name.tab_title(language), selected).into_owned()
+            }
+            Self::Deferred(deferred) | Self::Loading { deferred, .. } => style
+                .label(deferred.title.tab_title(language), selected)
+                .into_owned(),
         }
-        let title = self.title(cx);
-        style.label(TabTitle::Name(&title), selected).into_owned()
     }
 
     /// 開いているファイル（無題のタブ・差分ビューアなら `None`）
@@ -640,9 +653,9 @@ mod tests {
     fn the_title_of_a_deferred_tab_is_decided_like_a_shown_one() {
         let deferred = |location, text| Deferred::new(session_tab(location, text));
         let file = deferred(Location::File(PathBuf::from("/w/a.txt")), None);
-        assert_eq!(file.title, TabName::Text("a.txt".to_string()));
+        assert_eq!(file.title, TabName::File("a.txt".to_string()));
         let untitled = deferred(Location::Untitled, Some("\n  memo  \nrest"));
-        assert_eq!(untitled.title, TabName::Text("memo".to_string()));
+        assert_eq!(untitled.title, TabName::Line("memo".to_string()));
         let blank = deferred(Location::Untitled, Some(" \n"));
         assert_eq!(blank.title, TabName::Untitled);
     }
@@ -751,7 +764,7 @@ mod tests {
     #[gpui_kit::test]
     fn a_text_not_read_yet_answers_from_its_head_and_length(cx: &mut gpui_kit::TestAppContext) {
         let memo = filed(Location::Untitled, "/s/1.txt", 100_000, "\n  memo  \nrest");
-        assert_eq!(memo.title, TabName::Text("memo".to_string()));
+        assert_eq!(memo.title, TabName::Line("memo".to_string()));
         let empty = filed(Location::Untitled, "/s/2.txt", 0, "");
         let blank_head = filed(Location::Untitled, "/s/3.txt", 100_000, "   \n");
         let blank = filed(Location::Untitled, "/s/4.txt", 4, "   \n");

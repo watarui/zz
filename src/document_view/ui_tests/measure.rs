@@ -123,7 +123,7 @@ impl Render for Holder {
 /// 差分のタブを開いて「計算中」を描くまでと、裏の計算が済んで一覧を描くまでを測る
 fn compare(cx: &mut TestAppContext, label: &str, old: &Arc<str>, new: Arc<str>) {
     let side = |title: &str, text: Arc<str>| DiffInput {
-        title: title.to_string(),
+        title: title.into(),
         text,
     };
     let (old, new) = (side("old.csv", old.clone()), side("new.csv", new));

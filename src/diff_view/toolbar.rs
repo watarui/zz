@@ -14,6 +14,7 @@ use gpui_kit::{
     StatefulInteractiveElement as _, Styled, TestSupportExt as _, Window, div, px,
 };
 use zz_core::app::diff::{CompareDirection, Diff, DiffLayout, DiffProgress, DiffScope};
+use zz_core::config::SideTitle;
 use zz_core::transform::line_diff::Precision;
 
 use crate::i18n::t;
@@ -79,7 +80,7 @@ pub fn toolbar<T: DiffToolbar>(this: &T, soft_wrap: SoftWrapButton, cx: &mut Con
             t("The right side is the original. Click to swap sides"),
         ),
     };
-    let name = |title: &str| {
+    let name = |title: &SideTitle| {
         div()
             .flex_shrink(1.)
             .min_w_0()

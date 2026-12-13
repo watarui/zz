@@ -12,6 +12,7 @@ use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 use zz_core::app::diff::{DiffInput, DiffLayout};
 use zz_core::app::tabs::TabId;
+use zz_core::config::SideTitle;
 
 use super::{
     act, diff_highlights, file, input, last_notice, notices_shown, open, open_path, open_vim,
@@ -29,7 +30,15 @@ use crate::workspace::Workspace;
 
 fn side(title: &str, text: &str) -> DiffInput {
     DiffInput {
-        title: title.to_string(),
+        title: title.into(),
+        text: text.into(),
+    }
+}
+
+/// 版の目印（`version`）を添えた名前の片側
+fn versioned(name: &str, version: &str, text: &str) -> DiffInput {
+    DiffInput {
+        title: SideTitle::versioned(name, version),
         text: text.into(),
     }
 }
@@ -80,7 +89,7 @@ fn comparing_with_the_saved_file_shows_unsaved_edits_in_a_new_tab(cx: &mut TestA
     assert_eq!(tab_ids(&workspace, cx), [1, 2, 3]);
     assert_eq!(selected(&workspace, cx), 3);
     let (old, new) = compared(&workspace, cx).expect("the diff tab is selected");
-    assert_eq!(old, side("a.txt (saved)", "alpha\n"));
+    assert_eq!(old, versioned("a.txt", " (saved)", "alpha\n"));
     assert_eq!(new, side("a.txt", "xalpha\n"));
 }
 
@@ -529,7 +538,7 @@ fn the_saved_file_is_read_in_the_background(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(tab_ids(&workspace, cx), [1, 2, 3]);
     let (old, _) = compared(&workspace, cx).expect("the diff tab is selected");
-    assert_eq!(old, side("a.txt (saved)", "alpha\n"));
+    assert_eq!(old, versioned("a.txt", " (saved)", "alpha\n"));
 }
 
 /// 計算中にタブを閉じたら、計算の結果は当てずに捨てる（差分ビューアは残らず、知らせも出ない）

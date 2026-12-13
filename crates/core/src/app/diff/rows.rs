@@ -225,12 +225,13 @@ mod tests {
 
     use super::*;
     use crate::app::diff::{Diff, DiffInput, DiffLayout, DiffScope, Listing, Listings};
+    use crate::config::SideTitle;
     use crate::i18n::UiLanguage;
     use crate::text::StringText;
 
     fn side(text: &str) -> DiffInput {
         DiffInput {
-            title: String::new(),
+            title: SideTitle::default(),
             text: Arc::from(text),
         }
     }

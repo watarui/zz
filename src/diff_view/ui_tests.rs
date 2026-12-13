@@ -28,7 +28,7 @@ use crate::test_support::{
 
 fn side(title: &str, text: &str) -> DiffInput {
     DiffInput {
-        title: title.to_string(),
+        title: title.into(),
         text: text.into(),
     }
 }
@@ -263,7 +263,7 @@ fn the_reverse_button_swaps_old_and_new_but_keeps_the_names_in_place(cx: &mut Te
             view.diff.old().title.clone(),
         )
     });
-    assert_eq!((left.as_str(), old.as_str()), ("old.txt", "new.txt"));
+    assert_eq!((left.name(), old.name()), ("old.txt", "new.txt"));
     assert_eq!(
         view.read_with(cx, |view, _| view.title()),
         "old.txt ↔ new.txt"

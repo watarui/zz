@@ -106,12 +106,12 @@ fn the_drawn_tabs_get_narrower_with_the_style(cx: &mut TestAppContext) {
     assert_eq!([flexible[2], minimal[2]], [full[2], full[2]]);
 }
 
-/// 無題のタブの名前（先頭の行）も同じように短くする
+/// 無題のタブの名前（先頭の行）も短くする。ファイル名と違って末尾を切る（文の中の `.` を拡張子として残さない）
 #[gpui_kit::test]
-fn untitled_tab_names_are_shortened_too(cx: &mut TestAppContext) {
+fn untitled_tab_names_are_cut_at_the_end(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
     let tabs = vec![
-        untitled(1, "a memo about the tab bar\nmore"),
+        untitled(1, "a memo about the tab bar v1.2.md\nmore"),
         untitled(2, ""),
     ];
     let (workspace, cx) = open_with(
@@ -120,7 +120,25 @@ fn untitled_tab_names_are_shortened_too(cx: &mut TestAppContext) {
         Some(session(tabs, 2)),
         with_style(TabStyle::Flexible),
     );
-    assert_eq!(labels(&workspace, cx)[0], "a memo a…tab bar");
+    assert_eq!(labels(&workspace, cx)[0], "a memo about th…");
+}
+
+/// 長い先頭の行は、タブバーが幅で末尾を 1 度だけ切る（40 文字に切ってからもう 1 度真ん中を切らない）。
+/// 画面を作ったタブ（2）も、まだ作っていないタブ（1）も同じ
+#[gpui_kit::test]
+fn a_long_untitled_line_is_cut_once_at_the_end(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    // 30 文字で 60 桁の行と、50 文字で 50 桁の行
+    let wide = "あ".repeat(30);
+    let narrow = "a".repeat(50);
+    let tabs = vec![untitled(1, &wide), untitled(2, &wide), untitled(3, &narrow)];
+    let (workspace, cx) = open(cx, &host, Some(session(tabs, 2)));
+    let cut_wide = format!("{}…", "あ".repeat(19));
+    let cut_narrow = format!("{}…", "a".repeat(39));
+    assert_eq!(
+        labels(&workspace, cx),
+        [cut_wide.clone(), cut_wide, cut_narrow]
+    );
 }
 
 /// 差分のタブの名前は、左右を別々に短くし、間の `↔` は残す
@@ -140,11 +158,12 @@ fn diff_tab_names_keep_the_arrow_between_both_sides(cx: &mut TestAppContext) {
     assert_eq!(labels(&workspace, cx)[1], "ver…ed) ↔ ve….rs");
     act(cx, CycleTabStyle);
     assert_eq!(labels(&workspace, cx)[1], "v…) ↔ v…");
-    // 選べば上限の幅（40 桁）まで出す。全部（55 桁）は収まらないので、左右をそれぞれ切る
+    // 選べば上限の幅（40 桁）まで出す。全部（55 桁）は収まらないので、左右をそれぞれ切る。
+    // 保存されているほうは名前だけを切り、拡張子と ` (saved)` を残す
     act(cx, SelectTab2);
     assert_eq!(
         labels(&workspace, cx)[1],
-        "very-long…s (saved) ↔ very-long…-name.rs"
+        "very-…me.rs (saved) ↔ very-long…-name.rs"
     );
 }
 

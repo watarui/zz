@@ -17,7 +17,7 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use super::document::{Override, TextSize};
-use crate::config::{AppConfig, TabTitle};
+use crate::config::{AppConfig, SideTitle, TabTitle};
 use crate::i18n::UiLanguage;
 use crate::sheet::{self, Delimiter};
 use crate::transform::line_diff::{
@@ -80,8 +80,8 @@ impl Granularity {
 /// 比べるテキストの片方
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DiffInput {
-    /// タブなどに出す名前
-    pub title: String,
+    /// タブなどに出す名前（版の目印を添えられる）
+    pub title: SideTitle,
     /// 全文（タブの版ごとの写しをそのまま共有する。写さない）
     pub text: Arc<str>,
 }

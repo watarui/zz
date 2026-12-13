@@ -1315,7 +1315,7 @@ fn a_diff_listing_has_no_bar(cx: &mut TestAppContext) {
     use crate::host::memory::MemoryHost;
 
     let side = |title: &str| DiffInput {
-        title: title.to_string(),
+        title: title.into(),
         text: TEXT.into(),
     };
     let host: Arc<dyn crate::host::Host> = Arc::new(MemoryHost::default());

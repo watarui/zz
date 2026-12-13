@@ -35,7 +35,7 @@ pub use non_default::non_default;
 pub use template::TEMPLATE;
 
 pub use parser::{ConfigError, ConfigWarning, ParseOutcome, parse};
-pub use tab_style::{TabStyle, TabTitle};
+pub use tab_style::{SideTitle, TabStyle, TabTitle};
 pub use types::{Color, EscapeSequence, FontWeight, NonBlank, Palette, TabWidth};
 
 use crate::i18n::UiLanguage;

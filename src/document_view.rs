@@ -108,7 +108,7 @@ use gpui_kit::{
 use zz_core::app::change_marks::ChangeMarksEvent;
 use zz_core::app::document::Verdict;
 use zz_core::app::document::{
-    Access, Changes, CloseCheck, Document, DocumentEvent, KnownDisk, Location, Snapshot,
+    Access, Changes, CloseCheck, Document, DocumentEvent, KnownDisk, Location, Snapshot, TabName,
 };
 use zz_core::app::field_edit::{EditRefusal, FieldEditEffect, FieldEditEvent, FieldEditNotice};
 use zz_core::app::find::FindEvent;
@@ -946,9 +946,12 @@ impl DocumentView {
 
     /// タブやウインドウのタイトル
     pub fn title(&self, cx: &App) -> String {
-        self.document
-            .title(&RopeText(self.editor.read(cx).text()))
-            .render(crate::i18n::language())
+        self.tab_name(cx).render(crate::i18n::language())
+    }
+
+    /// タブの名前（訳す前。無題のタブの行は切り詰めていない: タブバーは幅で切る）
+    pub fn tab_name(&self, cx: &App) -> TabName {
+        self.document.title(&RopeText(self.editor.read(cx).text()))
     }
 
     /// 今の版の全文。版が同じなら前と同じ写し（同じ `Arc`）を貸すので、何度呼んでも写すのは版ごとに 1 回。

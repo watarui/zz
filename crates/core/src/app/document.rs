@@ -19,6 +19,7 @@
 //!   あれば知らせる（[`DocumentEvent::Returned`]）。
 
 use crate::i18n::Message;
+use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -104,7 +105,7 @@ impl TurnedOff {
 }
 
 use crate::app::records::{FieldMasking, SaveConcerns, save_concerns_with};
-use crate::config::{AppConfig, FinalNewline, KeyStyle, TabWidth};
+use crate::config::{AppConfig, FinalNewline, KeyStyle, TabTitle, TabWidth};
 use crate::encoding::{
     CodeWidths, DecodedFile, DefaultLineEndings, KeptCounts, LineEnding, OriginalBytes,
     OriginalLineEndings, SaveBytes, SaveLineEndings, TextEncoding, original_bytes,
@@ -637,11 +638,15 @@ impl std::fmt::Display for DocumentNotice {
 /// タブやウィンドウのタイトル。
 ///
 /// 空の無題のタブの「Untitled」は画面の言語で見せるので、文字列にせず区別して返す
-/// （ファイル名や本文の行は訳さない。同じ文字列の行を訳してしまわないよう、型で分ける）
+/// （ファイル名や本文の行は訳さない。同じ文字列の行を訳してしまわないよう、型で分ける）。
+/// 無題のタブの最初の行は切り詰めずに持ち、見せる所ごとに 1 度だけ切る（タブバーは幅で末尾を切る:
+/// [`Self::tab_title`]。ほかは [`Self::LINE_LIMIT`] 文字で切る: [`Self::render`]）
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TabName {
-    /// ファイル名か、無題のタブの最初の空でない行
-    Text(String),
+    /// ファイル名
+    File(String),
+    /// 無題のタブの最初の空でない行（前後の空白を除く。行の頭の 4 KiB まで）
+    Line(String),
     /// 空の無題のタブ
     Untitled,
 }
@@ -654,13 +659,37 @@ const UNTITLED: &str = crate::text!("Untitled");
 const TITLE_LOOKS_AT: usize = 400;
 
 impl TabName {
-    /// 見せる文。`Untitled` は `language` に訳す
+    /// タブバーの外（ウインドウのタイトル・ダイアログ・パレット・保存先の名前の候補）に出す、無題のタブの行の
+    /// 長さの上限（書記素クラスタの数）。超える行は、ここで切って `…` を付ける
+    pub const LINE_LIMIT: usize = 40;
+
+    /// 見せる文。`Untitled` は `language` に訳し、無題のタブの行は [`Self::LINE_LIMIT`] 文字で切る
     #[must_use]
     pub fn render(self, language: crate::i18n::UiLanguage) -> String {
         match self {
-            Self::Text(text) => text,
+            Self::File(name) => name,
+            Self::Line(line) => limited(&line).into_owned(),
             Self::Untitled => crate::i18n::translate(language, UNTITLED).to_string(),
         }
+    }
+
+    /// タブバーに出す名前（切り詰める前）。無題のタブの行は切らずに渡し、タブバーが幅で末尾を 1 度だけ切る
+    #[must_use]
+    pub fn tab_title(&self, language: crate::i18n::UiLanguage) -> TabTitle<'_> {
+        match self {
+            Self::File(name) => TabTitle::Name(name),
+            Self::Line(line) => TabTitle::Line(line),
+            Self::Untitled => TabTitle::Name(crate::i18n::translate(language, UNTITLED)),
+        }
+    }
+}
+
+/// 無題のタブの行を [`TabName::LINE_LIMIT`] 文字に切る（超えたら `…` を付ける）
+fn limited(line: &str) -> Cow<'_, str> {
+    let mut graphemes = line.grapheme_indices(true);
+    match graphemes.nth(TabName::LINE_LIMIT) {
+        Some((at, _)) => Cow::Owned(format!("{}…", line.get(..at).unwrap_or(line))),
+        None => Cow::Borrowed(line),
     }
 }
 
@@ -668,7 +697,8 @@ impl TabName {
 impl std::fmt::Display for TabName {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Text(text) => f.write_str(text),
+            Self::File(name) => f.write_str(name),
+            Self::Line(line) => f.write_str(&limited(line)),
             Self::Untitled => f.write_str(UNTITLED),
         }
     }
@@ -1509,17 +1539,17 @@ impl Document {
         self.language.is_markdown() && self.options.preview.resolve(false)
     }
 
-    /// タブやウィンドウのタイトル。無題のタブは最初の空でない行（40 文字まで）。項目を伏せている無題のタブは、
-    /// 本文から作らない（[`TabName::Untitled`]。行の頭の項目の値を、タブバー・ダイアログ・パレットに出さない）。
+    /// タブやウィンドウのタイトル。無題のタブは最初の空でない行（切り詰めずに返す: [`TabName`]）。項目を伏せている
+    /// 無題のタブは、本文から作らない（[`TabName::Untitled`]。行の頭の項目の値を、タブバー・ダイアログ・パレットに
+    /// 出さない）。
     ///
     /// 行は頭の 4 KiB だけを読む（描くたびに呼ぶので、100 MB の 1 行を貼った無題のタブでも行を丸ごと読まない。
     /// 4 KiB の先にしか字がない行は、空白だけの行とみなす）
     #[must_use]
     pub fn title<T: TextSource + ?Sized>(&self, text: &T) -> TabName {
-        const LIMIT: usize = 40;
         const READS: usize = 4 * 1024;
         if let Some(name) = self.path().and_then(Path::file_name) {
-            return TabName::Text(name.to_string_lossy().into_owned());
+            return TabName::File(name.to_string_lossy().into_owned());
         }
         if self.masks_fields() {
             return TabName::Untitled;
@@ -1536,14 +1566,7 @@ impl Document {
         let Some(line) = first else {
             return TabName::Untitled;
         };
-        let trimmed = line.trim();
-        let mut graphemes = trimmed.graphemes(true);
-        let head: String = graphemes.by_ref().take(LIMIT).collect();
-        if graphemes.next().is_some() {
-            TabName::Text(format!("{head}…"))
-        } else {
-            TabName::Text(head)
-        }
+        TabName::Line(line.trim().to_string())
     }
 
     /// 保存先を尋ねるときに入れておく名前の候補。ファイルがあればその名前、無題のタブはタイトルに言語の拡張子

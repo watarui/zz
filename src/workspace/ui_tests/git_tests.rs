@@ -9,6 +9,7 @@ use std::sync::Arc;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 use zz_core::app::diff::DiffInput;
+use zz_core::config::SideTitle;
 use zz_core::encoding::{LineEnding, SaveLineEndings, TextEncoding};
 use zz_core::git::{Commit, FileStatus, GitInfo, Head};
 
@@ -36,7 +37,15 @@ fn info(branch: &str, file: FileStatus) -> GitInfo {
 
 fn side(title: &str, text: &str) -> DiffInput {
     DiffInput {
-        title: title.to_string(),
+        title: title.into(),
+        text: text.into(),
+    }
+}
+
+/// 版の目印（`version`）を添えた名前の片側
+fn versioned(name: &str, version: &str, text: &str) -> DiffInput {
+    DiffInput {
+        title: SideTitle::versioned(name, version),
         text: text.into(),
     }
 }
@@ -139,7 +148,7 @@ fn comparing_with_head_opens_the_committed_text_in_a_new_tab(cx: &mut TestAppCon
     assert_eq!(tab_ids(&workspace, cx), [1, 2, 3]);
     assert_eq!(selected(&workspace, cx), 3);
     let (old, new) = compared(&workspace, cx).expect("the diff tab is selected");
-    assert_eq!(old, side("a.txt (HEAD)", "first\n"));
+    assert_eq!(old, versioned("a.txt", " (HEAD)", "first\n"));
     assert_eq!(new, side("a.txt", "xalpha\n"));
 }
 
@@ -198,7 +207,10 @@ fn head_contents_are_decoded_like_a_file(cx: &mut TestAppContext) {
     open_path(&workspace, cx, "/w/a.txt");
     act(cx, CompareWithHead);
     let (old, _) = compared(&workspace, cx).expect("the diff tab is selected");
-    assert_eq!(old, side("a.txt (HEAD)", "日本語のテキスト\n二行目\n"));
+    assert_eq!(
+        old,
+        versioned("a.txt", " (HEAD)", "日本語のテキスト\n二行目\n")
+    );
 }
 
 /// 文字コードを指定して開き直したタブを HEAD と比べるときは、HEAD の中身もタブの文字コードで読む（判別し直すと
@@ -230,7 +242,7 @@ fn head_contents_are_read_in_the_encoding_the_tab_was_reopened_with(cx: &mut Tes
     act(cx, CompareWithHead);
     let (old, new) = compared(&workspace, cx).expect("the diff tab is selected");
     assert_eq!(new, side("a.txt", "､｢､､\n"));
-    assert_eq!(old, side("a.txt (HEAD)", "､｢､､\n"));
+    assert_eq!(old, versioned("a.txt", " (HEAD)", "､｢､､\n"));
 }
 
 /// 文字コードが分からない HEAD は、理由を知らせてタブを開かない
@@ -275,6 +287,6 @@ fn compare_with_head_in_the_git_menu_opens_the_diff(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(tab_ids(&workspace, cx), [1, 2, 3]);
     let (old, new) = compared(&workspace, cx).expect("the diff tab is selected");
-    assert_eq!(old, side("a.txt (HEAD)", "first\n"));
+    assert_eq!(old, versioned("a.txt", " (HEAD)", "first\n"));
     assert_eq!(new, side("a.txt", "alpha\n"));
 }

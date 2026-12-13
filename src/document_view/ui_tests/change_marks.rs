@@ -148,7 +148,7 @@ fn a_table_keeps_the_strip(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn the_diff_listing_has_no_strip(cx: &mut TestAppContext) {
     let side = |title: &str, text: &str| DiffInput {
-        title: title.to_string(),
+        title: title.into(),
         text: text.into(),
     };
     let host: Arc<dyn crate::host::Host> = Arc::new(MemoryHost::default());

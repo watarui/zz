@@ -36,13 +36,13 @@ pub fn shorten_middle(name: &str, max: usize) -> Cow<'_, str> {
     if display_width(name) <= max {
         return Cow::Borrowed(name);
     }
+    // すでに末尾を `…` で切ってある名前（無題のタブの名前を写した差分の片側）は、もう一度末尾で切る
+    // （中ほどで切ると `…` が 2 つになる）
+    if name.ends_with(ELLIPSIS) {
+        return shorten_end(name, max);
+    }
     // `…` の分を除いた、名前に使える幅
     let budget = max.saturating_sub(1);
-    // すでに末尾を `…` で切ってある名前（無題のタブの長い 1 行目）は、もう一度末尾で切る
-    // （中ほどで切ると `…` が 2 つになる）
-    if let Some(cut) = name.strip_suffix(ELLIPSIS) {
-        return Cow::Owned(format!("{}{ELLIPSIS}", prefix_within(cut, budget)));
-    }
     let (stem, extension) = split_extension(name)
         .filter(|(_, extension)| display_width(extension) < budget)
         .unwrap_or((name, ""));
@@ -51,6 +51,23 @@ pub fn shorten_middle(name: &str, max: usize) -> Cow<'_, str> {
     let tail = suffix_within(stem, (budget / 2).saturating_sub(display_width(extension)));
     let head = prefix_within(stem, kept - display_width(tail));
     Cow::Owned(format!("{head}{ELLIPSIS}{tail}{extension}"))
+}
+
+/// `text` の表示幅が `max` を超えるなら、末尾を `…` にして `max` 以下にする。超えないならそのまま返す。
+///
+/// 無題のタブの名前（本文の最初の行）のための切り方で、拡張子を探さない（文の中の `.` は拡張子ではない）。
+/// すでに末尾を `…` で切ってある文は、その `…` を除いてから切る（`…` は 1 つ）。
+/// `max` が 0 でも `…` は出す（幅 1）
+#[must_use]
+pub fn shorten_end(text: &str, max: usize) -> Cow<'_, str> {
+    if display_width(text) <= max {
+        return Cow::Borrowed(text);
+    }
+    let kept = text.strip_suffix(ELLIPSIS).unwrap_or(text);
+    Cow::Owned(format!(
+        "{}{ELLIPSIS}",
+        prefix_within(kept, max.saturating_sub(1))
+    ))
 }
 
 /// 名前を、拡張子の前と拡張子（`.` を含む）に分ける。拡張子がなければ `None`。
@@ -173,6 +190,20 @@ mod tests {
         assert_eq!(shorten_middle("memo…", 8), "memo…");
     }
 
+    /// 末尾で切る: 拡張子を探さず、先頭から幅の許すところまで残す
+    #[test]
+    fn shorten_end_keeps_the_head() {
+        assert_eq!(shorten_end("Release note v1.2.md", 16), "Release note v1…");
+        assert_eq!(shorten_end("議事録の下書きその二", 8), "議事録…");
+        assert_eq!(shorten_end("memo", 8), "memo");
+        assert_eq!(shorten_end("abcdef", 0), "…");
+        // すでに `…` で切ってある文も、`…` は 1 つ
+        assert_eq!(
+            shorten_end("Hello, this is a long first line…", 16),
+            "Hello, this is …"
+        );
+    }
+
     /// 最後の `.` のあとが数字だけなら拡張子ではない（`v1.2`）。英字を含むものは拡張子（`7z` `mp3`）
     #[test]
     fn digits_after_the_last_dot_are_not_an_extension() {
@@ -211,6 +242,20 @@ mod tests {
         fn any_string_is_accepted(name in any::<String>(), max in 0usize..40) {
             let shown = shorten_middle(&name, max);
             prop_assert!(display_width(&shown) <= max.max(1), "{shown:?}");
+        }
+
+        /// 末尾で切る: 収まる文は変えない。収まらない文は、元の先頭に `…` を 1 つ付けたもので、幅は上限を超えない
+        #[test]
+        fn shorten_end_keeps_a_head_within_the_limit(name in name(), max in 0usize..40) {
+            let shown = shorten_end(&name, max);
+            prop_assert!(display_width(&shown) <= max.max(1), "{shown:?}");
+            if display_width(&name) <= max {
+                prop_assert_eq!(shown.as_ref(), name.as_str());
+            } else {
+                let head = shown.strip_suffix(ELLIPSIS).unwrap();
+                prop_assert!(name.starts_with(head), "{shown:?}");
+                prop_assert!(!head.contains(ELLIPSIS), "{shown:?}");
+            }
         }
 
         /// 収まる名前は変えない。収まらない名前は `…` を 1 つ入れ、先頭と末尾は元の名前のまま

@@ -416,7 +416,7 @@ fn the_text_left_formula_matches_the_search_in_a_diff_listing(cx: &mut TestAppCo
     use crate::host::memory::MemoryHost;
 
     let side = |title: &str, text: String| DiffInput {
-        title: title.to_string(),
+        title: title.into(),
         text: text.into(),
     };
     let old = side("old.txt", "abc\n".repeat(30));

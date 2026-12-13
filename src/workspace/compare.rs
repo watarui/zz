@@ -21,6 +21,7 @@ use gpui_kit::{App, AppContext as _, Context, Div, Entity, WeakEntity, Window};
 use zz_core::app::diff::{self, Granularity};
 use zz_core::app::document::{DocumentNotice, FileWork};
 use zz_core::app::tabs::{TabId, TabsEvent};
+use zz_core::config::SideTitle;
 use zz_core::encoding::{LineEnding, TextEncoding};
 use zz_core::i18n::Message;
 use zz_core::message;
@@ -31,7 +32,7 @@ use super::{AfterLoad, Workspace};
 use crate::diff_view::{DiffEvent, DiffView};
 use crate::document_view::DocumentView;
 use crate::host::Host;
-use crate::i18n::{t, tf};
+use crate::i18n::t;
 use crate::registry::{Compare, OnCommand as _};
 use crate::tab_content::TabContent;
 
@@ -63,7 +64,7 @@ impl Workspace {
             Compare::Saved => {
                 match saved_path(&view, cx) {
                     Ok(path) => {
-                        let title = tf!("{} (saved)", file_name(&path));
+                        let title = SideTitle::versioned(file_name(&path), t(" (saved)"));
                         self.compare_with_file(
                             path,
                             title,
@@ -91,7 +92,7 @@ impl Workspace {
                 .and_then(|item| item.text())
                 .map(|text| Compared {
                     side: diff::DiffInput {
-                        title: t("Clipboard").to_string(),
+                        title: t("Clipboard").into(),
                         text: LineEnding::normalize(&text).into(),
                     },
                     delimiter: None,
@@ -166,7 +167,7 @@ impl Workspace {
         let (new, at) = (side_of(view, cx), Some(diff::Anchor::New(line)));
         match with {
             Compare::Saved => {
-                let title = tf!("{} (saved)", file_name(&path));
+                let title = SideTitle::versioned(file_name(&path), t(" (saved)"));
                 self.compare_with_file(path, title, new, Reading::LikeTheTab, at, window, cx);
             }
             Compare::Head => self.compare_with_head(path, new, at, window, cx),
@@ -212,7 +213,7 @@ impl Workspace {
                     tab: None,
                     encoding: None,
                     side: diff::DiffInput {
-                        title: tf!("{} (HEAD)", file_name(&path)),
+                        title: SideTitle::versioned(file_name(&path), t(" (HEAD)")),
                         text,
                     },
                 })
@@ -230,7 +231,7 @@ impl Workspace {
             let Some(path) = paths.into_iter().next() else {
                 return;
             };
-            let title = file_name(&path);
+            let title = file_name(&path).into();
             this.compare_with_file(path, title, new, Reading::ByItself, None, window, cx);
         });
     }
@@ -244,7 +245,7 @@ impl Workspace {
     fn compare_with_file(
         &self,
         path: PathBuf,
-        title: String,
+        title: SideTitle,
         new: Compared,
         reading: Reading,
         open_at: Option<diff::Anchor>,
@@ -294,8 +295,8 @@ impl Workspace {
             }
             names => names,
         };
-        let old = read_side(self.host.as_ref(), old, old_title, None)?;
-        let new = read_side(self.host.as_ref(), new, new_title, None)?;
+        let old = read_side(self.host.as_ref(), old, old_title.into(), None)?;
+        let new = read_side(self.host.as_ref(), new, new_title.into(), None)?;
         self.open_diff(old, new, Compare::File, None, window, cx);
         Ok(())
     }
@@ -420,7 +421,7 @@ enum Reading {
 fn read_side(
     host: &dyn Host,
     path: &Path,
-    title: String,
+    title: SideTitle,
     encoding: Option<TextEncoding>,
 ) -> Result<Compared, Message> {
     match encoding {
@@ -473,7 +474,7 @@ fn side_of(entity: &Entity<DocumentView>, cx: &App) -> Compared {
     let snapshot = view.session_parts(cx).0;
     Compared {
         side: diff::DiffInput {
-            title: view.title(cx),
+            title: view.title(cx).into(),
             text: view.text(cx),
         },
         delimiter: snapshot.language.delimiter(),

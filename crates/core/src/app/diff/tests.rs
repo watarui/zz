@@ -38,7 +38,7 @@ impl Diff {
 
 fn side(title: &str, text: &str) -> DiffInput {
     DiffInput {
-        title: title.to_string(),
+        title: title.into(),
         text: Arc::from(text),
     }
 }
@@ -242,9 +242,9 @@ fn reverse_swaps_old_and_new_but_keeps_title_order() {
     finish(&mut diff, job);
     assert_eq!(diff.direction(), CompareDirection::RightToLeft);
     assert_eq!((diff.counts().added, diff.counts().removed), (0, 1));
-    assert_eq!(diff.old().title, "後");
+    assert_eq!(diff.old().title.name(), "後");
     assert_eq!(
-        (diff.left().title.as_str(), diff.right().title.as_str()),
+        (diff.left().title.name(), diff.right().title.name()),
         ("前", "後")
     );
     assert_eq!(diff.title(), "前 ↔ 後");

@@ -484,7 +484,7 @@ fn measure_huge_table(cx: &mut TestAppContext) {
 fn measure_diff(cx: &mut TestAppContext, old: &str) {
     eprintln!("csv: {} bytes, {} lines", old.len(), old.lines().count());
     let side = |title: &str, text: Arc<str>| DiffInput {
-        title: title.to_string(),
+        title: title.into(),
         text,
     };
     let new = super::measure::edited(old);
@@ -654,7 +654,7 @@ fn measure_toggles(cx: &mut TestAppContext, old: String, new: String) {
         new.lines().count()
     );
     let side = |title: &str, text: String| DiffInput {
-        title: title.to_string(),
+        title: title.into(),
         text: text.into(),
     };
     let (old, new) = (side("old.csv", old), side("new.csv", new));

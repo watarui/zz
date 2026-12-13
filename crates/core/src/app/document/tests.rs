@@ -1772,13 +1772,42 @@ fn untitled_tab_title_is_first_line() {
     assert_eq!(title(""), TabName::Untitled);
     assert_eq!(
         title("\n  \n  hello world \nnext"),
-        TabName::Text("hello world".to_string())
+        TabName::Line("hello world".to_string())
+    );
+    // 行は切り詰めずに持ち、タブバーの外に出す文は 40 文字で切る
+    assert_eq!(title(&"あ".repeat(50)), TabName::Line("あ".repeat(50)));
+    assert_eq!(
+        title(&"あ".repeat(50)).render(crate::i18n::UiLanguage::En),
+        format!("{}…", "あ".repeat(40))
     );
     assert_eq!(
-        title(&"あ".repeat(50)),
-        TabName::Text(format!("{}…", "あ".repeat(40)))
+        title(&"あ".repeat(40)).render(crate::i18n::UiLanguage::En),
+        "あ".repeat(40)
     );
-    assert_eq!(title(&"あ".repeat(40)), TabName::Text("あ".repeat(40)));
+}
+
+/// 無題のタブの行は、タブバーには切らずに渡す（タブバーが幅で末尾を 1 度だけ切る）。ファイル名は真ん中を切る
+/// 名前として、空の無題のタブは訳した「Untitled」として渡す
+#[test]
+fn tab_titles_tell_lines_from_file_names() {
+    use crate::config::TabTitle;
+    use crate::i18n::UiLanguage;
+    let line = TabName::Line("あ".repeat(50));
+    assert_eq!(
+        line.tab_title(UiLanguage::En),
+        TabTitle::Line(&"あ".repeat(50))
+    );
+    assert_eq!(line.to_string(), format!("{}…", "あ".repeat(40)));
+    let file = TabName::File("a.txt".to_string());
+    assert_eq!(file.tab_title(UiLanguage::En), TabTitle::Name("a.txt"));
+    assert_eq!(
+        TabName::Untitled.tab_title(UiLanguage::En),
+        TabTitle::Name("Untitled")
+    );
+    assert_eq!(
+        TabName::Untitled.tab_title(UiLanguage::Ja),
+        TabTitle::Name("無題")
+    );
 }
 
 /// 項目を伏せている無題のタブは、本文からタイトルを作らない（保存先の名前の候補も）。見せると本文の行に戻る
@@ -1805,7 +1834,7 @@ fn a_masked_untitled_tab_is_not_named_after_its_text() {
     );
     assert_eq!(
         document.title(&text),
-        TabName::Text("ZZMASKED7".to_string())
+        TabName::Line("ZZMASKED7".to_string())
     );
 }
 
@@ -2367,7 +2396,7 @@ fn untitled_tab_title_looks_only_near_the_top() {
     let early = format!("{}abc", "\n".repeat(399));
     assert_eq!(
         document.title(&StringText::new(early)),
-        TabName::Text("abc".into())
+        TabName::Line("abc".into())
     );
 }
 
@@ -2468,8 +2497,10 @@ fn the_title_of_a_long_single_line_reads_only_its_head() {
     let text = ReadCounter::new(&line);
     let head: String = line.trim().chars().take(40).collect();
     assert_eq!(
-        Document::untitled().title(&text),
-        TabName::Text(format!("{head}…"))
+        Document::untitled()
+            .title(&text)
+            .render(crate::i18n::UiLanguage::En),
+        format!("{head}…")
     );
     assert!(
         text.read.get() <= 4 * 1024,
@@ -2489,7 +2520,7 @@ fn a_line_blank_for_its_first_4_kib_counts_as_blank() {
     let early = format!("{}x", " ".repeat(4 * 1024 - 1));
     assert_eq!(
         Document::untitled().title(&StringText::new(early)),
-        TabName::Text("x".into())
+        TabName::Line("x".into())
     );
 }
 
@@ -2507,13 +2538,7 @@ mod title_reads_heads {
         let Some(line) = first else {
             return TabName::Untitled;
         };
-        let mut graphemes = line.trim().graphemes(true);
-        let head: String = graphemes.by_ref().take(40).collect();
-        if graphemes.next().is_some() {
-            TabName::Text(format!("{head}…"))
-        } else {
-            TabName::Text(head)
-        }
+        TabName::Line(line.trim().to_string())
     }
 
     /// 行の頭の `bytes` バイトまで（文字の途中なら手前で切る）
