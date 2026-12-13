@@ -280,6 +280,73 @@ impl Vim {
         self.memory.cascade_origin = None;
     }
 
+    /// 読み込み中のタブ（仮の画面）に、読んだ中身を入れた（`text` は入れたあとのテキスト、`cursor` は入れたあとの
+    /// カーソル）。画面を作り直さないので、モード・打ちかけのキー・開いているコマンドライン・レジスタ・マクロ・検索の語・
+    /// 直前の変更（`.`）はそのまま続く。
+    ///
+    /// - 読み直したとき（[`Self::text_reloaded`]）と同じく、終わりの空の行の覚え・ラベルジャンプの途中・置いたカーソルを
+    ///   捨てる
+    /// - 開いているコマンドラインの起点（取り消したときに戻す所・インクリメンタル検索の起点）と、Visual モードの選択
+    ///   （コマンドラインが覚えている Visual も）を、入れたあとのカーソルに置き直す。打ち始めのカーソルも置き直す
+    /// - 空の中身で覚えた場所（マーク・飛ぶ前の位置・最後に Insert モードを抜けた位置・直前の Visual の選択・ジャンプの
+    ///   一覧・`U` で戻す行・保ちたい列）を捨てる。どれも空の中身の先頭を指していて、読んだ中身の場所ではない
+    ///
+    /// 置き直す所は、Normal モードでカーソルを置ける位置に丸めた `cursor`（終わりの空の行なら最後の行の頭）。返すのは、
+    /// エディタに置いてほしいカーソルか選択（Visual モードと、Visual から開いたコマンドラインなら選択）。Shell は、
+    /// [`Event::SelectionChanged`] を渡す代わりにこれを当てる（渡すと、打ちかけのキーを捨て、空の選択を見て Visual
+    /// モードを抜ける）
+    pub fn text_populated<T: TextSource + ?Sized>(
+        &mut self,
+        text: &T,
+        cursor: usize,
+    ) -> Vec<VimEffect> {
+        self.text_reloaded();
+        let vim_text = text::VimText::new(text);
+        let at = vim_text.clamp_normal(vim_text.off_trailing_line(cursor));
+        let memory = &mut self.memory;
+        memory.marks.clear();
+        memory.previous_context = None;
+        memory.last_visual = None;
+        memory.jumps = jumplist::JumpList::default();
+        memory.line_undo.saved = None;
+        memory.desired_column = None;
+        if let Some(origin) = &mut self.undo_origin {
+            origin.at = at;
+        }
+        let collapsed = |visual: &mut state::Visual| {
+            visual.anchor = at;
+            visual.head = at;
+            *visual
+        };
+        let visual = match &mut self.mode {
+            Mode::Visual(visual) => Some(collapsed(visual)),
+            Mode::CommandLine(line) => {
+                line.origin = at;
+                line.visual.as_mut().map(collapsed)
+            }
+            Mode::Normal => None,
+            // 読み込み中は打つモードに入らない（入るのを止めている）。入っていたら、そのままの所に置く
+            Mode::Insert(_) | Mode::Replace(_) => return vec![VimEffect::MoveCursor(cursor)],
+        };
+        let Some(visual) = visual else {
+            return vec![VimEffect::MoveCursor(at)];
+        };
+        let char_at = at..vim_text.next(at).min(vim_text.len());
+        let effect = match visual.kind {
+            state::VisualKind::Char => VimEffect::Select(char_at),
+            state::VisualKind::Line => {
+                VimEffect::Select(vim_text.line_range_with_newline(vim_text.line(at)))
+            }
+            // 矩形は行の中の文字だけを選ぶ（空の行なら選ぶ文字がなく、カーソルの所だけ）
+            state::VisualKind::Block => {
+                let in_line = char_at.end.min(vim_text.line_range(vim_text.line(at)).end);
+                let block = at..in_line.max(at);
+                VimEffect::SelectBlock(vec![block])
+            }
+        };
+        vec![effect]
+    }
+
     /// 保存で、空にしてから入れ直したテキストの末尾に改行を足した（[`crate::app::document::Document::adds_final_newline`]）:
     /// 終わりの空の行を行として覚えていたら忘れる（足した改行が、その行の終わりの印になる）
     pub fn final_newline_added(&mut self) {
