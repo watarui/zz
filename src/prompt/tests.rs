@@ -111,7 +111,7 @@ fn keystrokes_become_prompt_keys() {
 fn only_the_app_the_scene_player_and_the_prompt_tests_install_the_window() {
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let mut files = Vec::new();
-    crate::retired_names_tests::rust_files(&src, &mut files);
+    crate::layering_tests::rust_files(&src, &mut files);
     let installing: Vec<String> = files
         .iter()
         .filter(|file| {

@@ -224,7 +224,7 @@ mod tests {
 
     use zz_core::layering::code_only;
 
-    use crate::retired_names_tests::rust_files;
+    use crate::layering_tests::rust_files;
 
     /// 書いたことの知らせ: タブの画面・差分のタブ・表の頼み（`ClipboardWritten`）か、`Workspace` の中で直に
     /// （`clipboard_written(`）

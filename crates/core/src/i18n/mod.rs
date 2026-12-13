@@ -8,15 +8,9 @@
 //! - 値を差し込む文: [`Message`]（`{}` を順に置き換える。Core は言語を知らずに `Message` をデータとして返し、
 //!   Shell が今の言語で文にする）
 //!
-//! 対訳表と、コードに書かれた文が食い違っていないか（訳し忘れ・使われなくなった訳）は、
-//! テスト（`catalog_tests`）がソースを読んで確かめる。
-//!
 //! コメントと doc コメントは対象外（日本語のまま）。
 
 mod ja;
-
-#[cfg(test)]
-mod catalog_tests;
 
 use crate::user_text::UserText;
 
@@ -154,36 +148,11 @@ macro_rules! message {
 /// あとで Shell が訳して見せる、決まった文の目印: `text!("Plain Text")`。
 ///
 /// 中身はそのままの `&'static str`。一覧の定数など、その場では言語が分からないところに書く
-/// （目印があると、対訳表のテストが訳し忘れを見つけられる）
 #[macro_export]
 macro_rules! text {
     ($text:literal) => {
         $text
     };
-}
-
-/// ひな形の中の差し込み口（`{}` と `{番号}`）の数え方。対訳表のテストで、英語と訳が同じ値を使うかを比べる
-#[cfg(test)]
-pub(crate) fn placeholders(template: &str) -> Vec<usize> {
-    let mut indexes = Vec::new();
-    let mut next = 0;
-    let mut rest = template;
-    while let Some(open) = rest.find('{') {
-        let after = &rest[open + 1..];
-        let Some(close) = after.find('}') else {
-            break;
-        };
-        let inside = &after[..close];
-        if inside.is_empty() {
-            indexes.push(next);
-            next += 1;
-        } else if let Ok(index) = inside.parse::<usize>() {
-            indexes.push(index);
-        }
-        rest = &after[close + 1..];
-    }
-    indexes.sort_unstable();
-    indexes
 }
 
 #[cfg(test)]

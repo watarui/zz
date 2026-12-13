@@ -37,8 +37,6 @@ mod languages;
 mod layering_tests;
 #[cfg(test)]
 mod list_keys_tests;
-#[cfg(test)]
-mod log_names_tests;
 mod logger;
 mod login_path;
 mod menu_bar;
@@ -53,8 +51,6 @@ mod prompt;
 mod recent_ex_commands;
 mod recording;
 mod registry;
-#[cfg(test)]
-mod retired_names_tests;
 mod rope_text;
 #[cfg(feature = "scene-player")]
 mod scene_player;

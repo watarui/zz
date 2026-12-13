@@ -789,12 +789,28 @@ const FILESYSTEM_ALLOWED: &[(&str, &str)] = &[
 /// `rustix::fs` を名指ししてよい所（ファイルの拡張属性と、書けるかの問い合わせ。clippy の表に全部は書けない）
 const RUSTIX_FS_ALLOWED: &str = "src/host/file";
 
+/// フォルダの下の `.rs` すべて
+pub(crate) fn rust_files(dir: &Path, files: &mut Vec<PathBuf>) {
+    let mut entries: Vec<PathBuf> = fs::read_dir(dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect();
+    entries.sort();
+    for path in entries {
+        if path.is_dir() {
+            rust_files(&path, files);
+        } else if path.extension().is_some_and(|extension| extension == "rs") {
+            files.push(path);
+        }
+    }
+}
+
 /// 調べるソース（Shell・Core・シナリオ・xtask・結合テスト）。リポジトリの根からのパスと、コードだけにした中身
 fn workspace_sources() -> Vec<(String, String)> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut files = Vec::new();
     for dir in ["src", "crates", "xtask/src", "tests"] {
-        crate::retired_names_tests::rust_files(&root.join(dir), &mut files);
+        rust_files(&root.join(dir), &mut files);
     }
     assert!(
         files.len() > 300,
