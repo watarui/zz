@@ -77,7 +77,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     /// [`Self::block_ranges`]。上下に動くときの列を消す前に求めたもの。行を改行でつなぐ）。矩形の左端に届かない
     /// 短い行は、矩形の幅の空白にする（Neovim の `block_prep` と同じ。左端でちょうど終わる行は空のまま。`$` の
     /// 矩形の幅は、いちばん長い行の終わりから左端までより 1 つ多い）
-    fn block_register_text(
+    pub(super) fn block_register_text(
         &self,
         visual: Visual,
         (left, right): (usize, Option<usize>),

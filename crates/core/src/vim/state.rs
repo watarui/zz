@@ -1043,6 +1043,10 @@ pub struct Registers {
     /// `"+`: OS のクリップボードの、最後に知っている中身（自分で書いたもの・Shell が知らせたもの）。
     /// これと違う中身を知らされたら、ほかでコピーされたとみなして名前のないレジスタにも入れる
     pub clipboard: Option<Register>,
+    /// Vim の外（アプリのコピー・カットのキーとメニュー）で写した Visual モードの選択を、Vim のキーで写したときの
+    /// 形（文字列と種類）にしたもの（[`Self::selection_copied`]）。次に知らされたクリップボードの中身が同じ文字列なら、
+    /// この種類で入れる（矩形を矩形で貼る）。違えば捨てる
+    pub copied_selection: Option<Register>,
 }
 
 /// レジスタに入れた文字列の出どころ（`"0` に入るのはヤンクだけ。`vim.clipboard = "yank"` ではヤンクだけ
@@ -1210,6 +1214,7 @@ impl Registers {
     /// クリップボードとつなぐ設定（`sync` が [`ClipboardSync::Never`] 以外）なら、`p` で貼れるよう
     /// 名前のないレジスタにも入れる
     pub fn clipboard_read(&mut self, text: &str, sync: ClipboardSync) {
+        let copied = self.copied_selection.take();
         if self
             .clipboard
             .as_ref()
@@ -1221,11 +1226,20 @@ impl Registers {
             self.clipboard = None;
             return;
         }
-        let register = Register::from_clipboard(text);
+        let register = copied
+            .filter(|copied| copied.text == text)
+            .unwrap_or_else(|| Register::from_clipboard(text));
         if sync != ClipboardSync::Never {
             self.unnamed = Some(register.clone());
         }
         self.clipboard = Some(register);
+    }
+
+    /// Vim の外（アプリのコピー・カット）で Visual モードの選択を写す: `register` は、その選択を Vim のキーで写した
+    /// ときの文字列と種類。エディタコンポーネントが書いたクリップボードを次に読んだとき（[`Self::clipboard_read`]）に
+    /// 使う（書いた直後には読まないので、ここでは覚えるだけ）
+    pub fn selection_copied(&mut self, register: Register) {
+        self.copied_selection = Some(register);
     }
 
     /// `:reg` に並べる中身（`""` `"0` `"1`〜`"9` `"a`〜`"z` `"-` `"+` の順。Neovim と同じ。空のものは出さない）。

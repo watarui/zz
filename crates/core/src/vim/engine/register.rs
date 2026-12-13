@@ -232,6 +232,34 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         self.vim.memory.registers.clipboard_read(text, sync);
     }
 
+    /// Vim の外で Visual モードの選択を写す（[`Event::SelectionCopied`](crate::vim::Event::SelectionCopied)）:
+    /// その選択を Vim のキーで写したときの文字列と種類を覚える（矩形は行ごとの文字列を改行でつなぐ。エディタ
+    /// コンポーネントも選択ごとの文字列を改行でつないで書くので、届かない短い行がなければ同じ文字列になる）
+    pub(super) fn selection_copied(&mut self) {
+        let Some(visual) = self.vim.mode.visual() else {
+            return;
+        };
+        let register = match visual.kind {
+            VisualKind::Block => {
+                let ranges = self.block_ranges(visual);
+                let columns = self.block_columns(visual);
+                Register {
+                    text: self.block_register_text(visual, columns, &ranges),
+                    kind: RegisterKind::Blockwise,
+                }
+            }
+            VisualKind::Line => Register {
+                text: self.text.substring(self.visual_selection(visual)),
+                kind: RegisterKind::Linewise,
+            },
+            VisualKind::Char => Register {
+                text: self.text.substring(self.visual_selection(visual)),
+                kind: RegisterKind::Charwise,
+            },
+        };
+        self.vim.memory.registers.selection_copied(register);
+    }
+
     /// `p`（`after`）`P`: レジスタの内容を回数分貼る。行単位なら行の下 / 上に貼る。`gp` `gP` はカーソルを
     /// 貼ったものの後ろへ（[`PutCursor`]）
     pub(super) fn put(&mut self, after: bool, count: usize, put_cursor: PutCursor) {

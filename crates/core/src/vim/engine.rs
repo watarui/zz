@@ -386,6 +386,10 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 self.clipboard_read(text.into_inner());
                 true
             }
+            Event::SelectionCopied => {
+                self.selection_copied();
+                true
+            }
             Event::NormalKeysFinished => {
                 self.vim.normal_keys_finished();
                 true

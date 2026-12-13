@@ -50,6 +50,46 @@ fn cut_key_removes_the_visual_line_selection_and_copies_it(cx: &mut TestAppConte
     assert_eq!(clipboard(cx).as_deref(), Some("def\n"));
 }
 
+/// 矩形をアプリのキーで切り取ると、Vim の `p` は矩形で貼る（Vim のキーで切り取ったときと同じ。期待値は Neovim の
+/// `l<C-v>jld$p` で確かめた）
+#[gpui_kit::test]
+fn cut_block_is_put_as_a_block_by_vim(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "abcd\nefgh\n", |_| {});
+    cx.write_to_clipboard(ClipboardItem::new_string("old".to_string()));
+    keys(cx, "l<c-v>jl");
+    press(cx, &clipboard_key("x"));
+    keys(cx, "$p");
+    assert_eq!(text(&view, cx), "adbc\nehfg\n", "{}", summary(&view, cx));
+}
+
+/// 矩形をアプリのキーで写しても、Vim の `p` は矩形で貼る（期待値は Neovim の `l<C-v>jly<Esc>gg$p` で確かめた）
+#[gpui_kit::test]
+fn copied_block_is_put_as_a_block_by_vim(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "abcd\nefgh\n", |_| {});
+    cx.write_to_clipboard(ClipboardItem::new_string("old".to_string()));
+    keys(cx, "l<c-v>jl");
+    press(cx, &clipboard_key("c"));
+    keys(cx, "<esc>gg$p");
+    assert_eq!(
+        text(&view, cx),
+        "abcdbc\nefghfg\n",
+        "{}",
+        summary(&view, cx)
+    );
+}
+
+/// 改行まで選んだ文字単位の選択（`v$`）をアプリのキーで切り取っても、Vim の `p` は文字単位で貼る（行単位にしない。
+/// 期待値は Neovim の `v$d$p` で確かめた）
+#[gpui_kit::test]
+fn cut_characters_through_the_newline_are_put_as_characters_by_vim(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "ab\ncd\nef\n", |_| {});
+    cx.write_to_clipboard(ClipboardItem::new_string("old".to_string()));
+    keys(cx, "v$");
+    press(cx, &clipboard_key("x"));
+    keys(cx, "$p");
+    assert_eq!(text(&view, cx), "cdab\n\nef\n", "{}", summary(&view, cx));
+}
+
 /// Visual で写したものを、Normal で貼る（別の所に 1 回だけ入る。カーソルの文字の後ろ）
 #[gpui_kit::test]
 fn copied_visual_selection_pastes_once_elsewhere(cx: &mut TestAppContext) {

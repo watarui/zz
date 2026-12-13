@@ -678,6 +678,42 @@ fn rereading_own_clipboard_keeps_register() {
     assert_eq!(vim.text.as_str(), "aba\ncdc\n");
 }
 
+/// Vim の外（アプリのコピー・カット）で写した Visual モードの選択は、次に読んだクリップボードが同じ文字列なら、
+/// Vim のキーで写したときの種類で入る（矩形は矩形、改行まで選んだ文字単位は文字単位）
+#[test]
+fn a_selection_copied_outside_vim_keeps_its_kind_when_read_back() {
+    let mut vim = Harness::new("|ab\ncd\n");
+    vim.control('v');
+    vim.keys("j");
+    vim.handle(Event::SelectionCopied);
+    vim.keys("<Esc>");
+    vim.handle(Event::ClipboardRead("a\nc".into()));
+    vim.keys("gg$p");
+    assert_eq!(vim.text.as_str(), "aba\ncdc\n");
+    let mut vim = Harness::new("|ab\ncd\n");
+    vim.keys("v$");
+    vim.handle(Event::SelectionCopied);
+    vim.keys("<Esc>");
+    vim.handle(Event::ClipboardRead("ab\n".into()));
+    vim.keys("j0p");
+    assert_eq!(vim.text.as_str(), "ab\ncab\nd\n");
+}
+
+/// 読んだクリップボードが写した選択と違えば（ほかでコピーした・書けなかった）、ほかでコピーしたものとして入り、
+/// 覚えた選択は捨てる
+#[test]
+fn a_selection_copied_outside_vim_is_dropped_when_the_clipboard_differs() {
+    let mut vim = Harness::new("|ab\ncd\n");
+    vim.control('v');
+    vim.keys("j");
+    vim.handle(Event::SelectionCopied);
+    vim.keys("<Esc>");
+    vim.handle(Event::ClipboardRead("x\ny".into()));
+    vim.handle(Event::ClipboardRead("a\nc".into()));
+    vim.keys("gg$p");
+    assert_eq!(vim.text.as_str(), "aba\nc\ncd\n");
+}
+
 /// 差分の一覧の代わり: 1〜10 行目で、3・4 行目、7 行目、10 行目が変わった
 fn with_changes(cursor_line: usize, column: usize) -> Harness {
     let lines = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "1234567890"];

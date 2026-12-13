@@ -612,6 +612,27 @@ impl DocumentView {
             }))
     }
 
+    /// このタブでコピー・カットする直前（捕捉の段。エディタコンポーネントがクリップボードに書く前）: Vim の Visual
+    /// モードの選択を本文で写すなら、写す選択を Vim に知らせる（[`Event::SelectionCopied`]）。次に読むクリップボードが
+    /// その選択なら、Vim は Vim のキーで写したときの種類で入れる（矩形は矩形で、改行まで選んだ文字単位は文字単位で
+    /// `p` が貼る）。バーの入力欄などで写すときは知らせない
+    pub(super) fn tell_vim_selection_copied(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let visual = self
+            .active_vim()
+            .is_some_and(|vim| vim.visual_head().is_some());
+        let in_body = matches!(
+            self.body_focus(window, cx),
+            Some(BodyFocus::Holder | BodyFocus::Editor)
+        );
+        if visual && in_body {
+            self.send_to_vim(Event::SelectionCopied, window, cx);
+        }
+    }
+
     /// 編集のアクション（メニューやショートカットから来る）を受ける。元に戻す・やり直すは本文なら Core の履歴で
     /// 当て、切り取り・貼り付けなどは表表示なら表に、そうでなければエディタに回す
     pub(super) fn with_edit_actions(element: Div, cx: &mut Context<Self>) -> Div {
@@ -626,13 +647,16 @@ impl DocumentView {
             // エディタや入力欄でコピー・カットしたら、次のキーの前にクリップボードを読み直す
             // （エディタに回すときは、回したアクションがここをもう一度通ったときの読み直しだけが読む）。
             // 差分の一覧では、省略の行・空き行を除いて自分で写す（エディタコンポーネントには回さない）
+            // Vim の Visual モードなら、写す前に選択を Vim に知らせる（`p` が矩形を矩形で貼る）
             .capture_action(cx.listener(|this, _: &Copy, window, cx| {
+                this.tell_vim_selection_copied(window, cx);
                 if this.copy_listing_selection(cx) {
                     cx.stop_propagation();
                 }
                 Self::read_clipboard_before_next_key(window, cx);
             }))
-            .capture_action(cx.listener(|_, _: &Cut, window, cx| {
+            .capture_action(cx.listener(|this, _: &Cut, window, cx| {
+                this.tell_vim_selection_copied(window, cx);
                 Self::read_clipboard_before_next_key(window, cx);
             }))
             .on_action(cx.listener(|this, action: &Cut, w, cx| {
