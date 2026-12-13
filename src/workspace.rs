@@ -249,6 +249,17 @@ enum StartupNotices {
     Posted,
 }
 
+/// まだ読んでいるもの 1 つ（[`Workspace::still_reading`]）
+#[cfg(any(test, feature = "scene-player"))]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum StillReading {
+    /// 起動の引数を、まだタブに出していない（`ファイル:行` の形の名前を I/O ワーカーで調べている）
+    Arguments,
+    /// 読み込み中のタブ（ファイルを開く・戻したタブを読む・差分の引数のファイルを読む途中と、頼んだ読み直し）。
+    /// 文書のタブは読んでいるファイルのパス（無題のタブを戻しているときは `None`）、差分のタブは `None`
+    Tab(Option<PathBuf>),
+}
+
 pub struct Workspace {
     /// 今の設定（設定ファイルの値に、実行中に切り替えた [`Self::keymap`] を重ねたもの）
     config: AppConfig,
@@ -1825,6 +1836,29 @@ impl Workspace {
     /// 選んでいるタブが文書なら、その画面
     pub(crate) fn selected_document(&self) -> Option<&Entity<DocumentView>> {
         self.selected_content()?.document()
+    }
+
+    /// まだ読んでいるもの（起動の引数をまだタブに出していなければ頭に [`StillReading::Arguments`]、続けて読み込み中の
+    /// タブを並びの順に。なければ空）。シナリオの再生が、最初の手順の前に、開いたファイルを読み終えるのを待つのに使う
+    #[cfg(any(test, feature = "scene-player"))]
+    pub(crate) fn still_reading(&self, cx: &App) -> Vec<StillReading> {
+        let arguments = self
+            .startup_arguments_unplaced()
+            .then_some(StillReading::Arguments);
+        let tabs = self
+            .contents_in_order()
+            .filter_map(|(_, content)| match content {
+                TabContent::Document(view) => {
+                    let view = view.read(cx);
+                    (view.file_work() == Some(zz_core::app::document::FileWork::Reading))
+                        .then(|| StillReading::Tab(view.path().map(Path::to_path_buf)))
+                }
+                TabContent::Diff(view) => view
+                    .read(cx)
+                    .is_reading()
+                    .then_some(StillReading::Tab(None)),
+            });
+        arguments.into_iter().chain(tabs).collect()
     }
 
     /// 選んでいるタブのファイルの場所（無題のタブや差分なら `None`）

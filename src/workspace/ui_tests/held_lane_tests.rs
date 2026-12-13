@@ -4,6 +4,9 @@
 //! 止めたファイルの仕事を待つのは、そのファイルのタブだけ。ほかのファイルを開く・打つ・パレットを開くのは待たない。
 //! `MemoryHost` は止まらないので、画面のスレッドでブロックしないことそのものは、ここでは確かめない（`Host` に同期の
 //! 入口がないことと clippy で守る）。
+//!
+//! まだ読んでいるもの（[`Workspace::still_reading`]。シナリオの再生が、最初の手順の前に読み終えるのを待つ）も、
+//! 読み込み中を作る入口ごとにここで確かめる。
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -24,7 +27,7 @@ use crate::actions::{
 use crate::document_view::FileOp;
 use crate::host::JobKind;
 use crate::host::memory::MemoryHost;
-use crate::workspace::Workspace;
+use crate::workspace::{StillReading, Workspace};
 
 fn host() -> Arc<MemoryHost> {
     Arc::new(
@@ -632,4 +635,77 @@ fn a_name_with_a_line_opens_after_its_probe(cx: &mut TestAppContext) {
         selected_path(&workspace, cx),
         Some(PathBuf::from("/w/b.txt"))
     );
+}
+
+/// まだ読んでいるもの
+fn still_reading(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Vec<StillReading> {
+    workspace.read_with(cx, Workspace::still_reading)
+}
+
+/// 起動の引数のファイルを読んでいる間は、そのタブがまだ読んでいるもの（パス付き）。読み終えれば何もない
+#[gpui_kit::test]
+fn an_argument_file_being_read_is_still_reading_until_it_arrives(cx: &mut TestAppContext) {
+    let host = host();
+    let (workspace, cx) = open_with(cx, &host, None, with_vim());
+    host.hold_lane("/w/a.txt");
+    open_arguments(&workspace, cx, &["/w/a.txt", "/w/b.txt"]);
+    assert_eq!(
+        still_reading(&workspace, cx),
+        [StillReading::Tab(Some(PathBuf::from("/w/a.txt")))]
+    );
+
+    host.release_lane("/w/a.txt");
+    cx.run_until_parked();
+    assert_eq!(still_reading(&workspace, cx), []);
+}
+
+/// 起動のときに選んでいた戻したタブを読んでいる間は、そのタブがまだ読んでいるもの。選んでいない戻したタブ（まだ
+/// 読まない）は入らない。読み終えれば何もない
+#[gpui_kit::test]
+fn a_restored_tab_being_read_is_still_reading_until_it_arrives(cx: &mut TestAppContext) {
+    let host = host();
+    host.hold_lane("/w/a.txt");
+    let restored = session(vec![file(1, "/w/a.txt"), file(2, "/w/b.txt")], 1);
+    let (workspace, cx) = open_with(cx, &host, Some(restored), with_vim());
+    open_arguments(&workspace, cx, &[]);
+    assert_eq!(
+        still_reading(&workspace, cx),
+        [StillReading::Tab(Some(PathBuf::from("/w/a.txt")))]
+    );
+
+    host.release_lane("/w/a.txt");
+    cx.run_until_parked();
+    assert_eq!(still_reading(&workspace, cx), []);
+}
+
+/// `--diff` の比べるファイルを読んでいる間は、差分のタブがまだ読んでいるもの（パスなし）。読み終えれば何もない
+#[gpui_kit::test]
+fn a_diff_argument_being_read_is_still_reading_until_it_arrives(cx: &mut TestAppContext) {
+    let host = host();
+    let (workspace, cx) = open_launched(cx, &host, None, with_vim(), Launch::DiffOnly);
+    host.hold_lane("/w/b.txt");
+    open_arguments(&workspace, cx, &["--diff", "/w/a.txt", "/w/b.txt"]);
+    assert_eq!(still_reading(&workspace, cx), [StillReading::Tab(None)]);
+
+    host.release_lane("/w/b.txt");
+    cx.run_until_parked();
+    assert_eq!(still_reading(&workspace, cx), []);
+}
+
+/// 起動の引数を開き始める前と、`ファイル:行` の形の名前を調べている間（まだタブがない）は、起動の引数がまだ読んで
+/// いるもの。調べ終えてタブに出し、読み終えれば何もない
+#[gpui_kit::test]
+fn startup_arguments_being_probed_are_still_reading_until_they_arrive(cx: &mut TestAppContext) {
+    let host = host();
+    let (workspace, cx) = open_with(cx, &host, None, with_vim());
+    assert_eq!(still_reading(&workspace, cx), [StillReading::Arguments]);
+    host.hold_lane("/w/a.txt");
+    open_arguments(&workspace, cx, &["/w/b.txt", "/w/a.txt:1"]);
+    assert_eq!(tab_ids(&workspace, cx), [1]);
+    assert_eq!(still_reading(&workspace, cx), [StillReading::Arguments]);
+
+    host.release_lane("/w/a.txt");
+    cx.run_until_parked();
+    assert_eq!(tab_ids(&workspace, cx), [2, 3]);
+    assert_eq!(still_reading(&workspace, cx), []);
 }

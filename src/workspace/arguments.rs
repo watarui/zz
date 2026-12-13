@@ -274,6 +274,15 @@ impl Workspace {
         }
     }
 
+    /// 起動の引数を、まだタブに出していないか（[`super::Workspace::still_reading`]）。開き始める前と、`ファイル:行` の
+    /// 形の名前を I/O ワーカーで調べている間（[`Self::open_arguments_then`]）。タブに出したあとは、引数のまとまりが
+    /// 読み終えるのを待っている（[`ArgumentBatches`] にある）か、開き終えた（起動のときの知らせを決めた）
+    #[cfg(any(test, feature = "scene-player"))]
+    pub(super) fn startup_arguments_unplaced(&self) -> bool {
+        matches!(self.startup_notices, StartupNotices::BeforeArguments)
+            && !self.argument_batches.batches.contains_key(&BatchId(1))
+    }
+
     /// 引数を全部開き終えた（裏で読むものも読み終えた）: 起動のときにあった無題のタブを片付け、開けなかったものを
     /// 知らせ、`zz --wait` の頼みなら待ちを始める。
     ///

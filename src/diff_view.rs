@@ -312,8 +312,9 @@ impl DiffView {
         matches!(self.body, DiffBody::Computing { .. })
     }
 
-    /// 比べるファイルを読み込み中か（ウインドウの画面を出さないテストで確かめる）
-    #[cfg(test)]
+    /// 比べるファイルを読み込み中か（ウインドウの画面を出さないテストで確かめる。シナリオの再生は、最初の手順の前に
+    /// 読み終えるのを待つ）
+    #[cfg(any(test, feature = "scene-player"))]
     pub fn is_reading(&self) -> bool {
         matches!(self.body, DiffBody::Reading)
     }

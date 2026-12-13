@@ -35,7 +35,7 @@ pub const WHEEL_LINES: f32 = 3.0;
 /// `wait_log` の既定の上限（ms）
 pub(crate) const DEFAULT_WAIT_LOG_MS: u64 = 5000;
 
-/// ウインドウが出てから最初の手順までの既定の待ち（ms）
+/// 開いたファイルを読み終えてから最初の手順までの既定の待ち（ms）
 pub(crate) const DEFAULT_STARTUP_WAIT_MS: u64 = 500;
 
 /// 場面全体の既定の上限（秒）。これを過ぎると zz は場面を止める（xtask もそれより長くは待たない）
@@ -78,9 +78,10 @@ pub struct Scene {
     pub os: Vec<Os>,
     /// zz の引数（作業フォルダからの相対パス）
     pub open: Vec<String>,
-    /// 場面全体の上限（秒）
+    /// 場面全体の上限（秒。開いたファイルを読み終えるのを待つ間も入る）
     pub timeout_secs: u64,
-    /// ウインドウが出てから最初の手順までの待ち（ms）
+    /// 開いたファイルを読み終えてから（再生器は、ウインドウが出たあと、読み終えるまで時計を進めずに待つ。名前付き
+    /// パイプは待たない）最初の手順までの待ち（ms）
     pub startup_wait_ms: u64,
     /// 起動の前に作業フォルダへ作るファイル
     pub files: Vec<File>,

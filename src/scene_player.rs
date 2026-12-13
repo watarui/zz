@@ -7,7 +7,11 @@
 //! 画面には出ない。OS へキーやクリックを送らず、ウインドウへ直に渡す。
 //!
 //! - 時間: 時計は試験用の時計（`advance_clock` で進める）。キーの間・`after`・`wait` は時計を進めて待つ。
-//!   本物の時間を待つのは `wait_log` の見直しの間だけ（外のプロセスやファイルを待つため）
+//!   本物の時間を待つのは、開いたファイルを読み終えるまでと、`wait_log` の見直しの間だけ（I/O ワーカー・外の
+//!   プロセス・ファイルを待つため）
+//! - 開くまで: 最初の手順の前に、開いたファイル（引数・戻したタブ・差分の引数）を読み終えて中身を入れるまで
+//!   待ち、それから起動の待ち（`startup_wait`）だけ時計を進める（[`Player::finish_opening`]）。名前付きパイプ
+//!   （`fifo = true`）のタブは、読み終えないのが期待どおりなので待たない
 //! - キーの間（Vim の挿入モードの `jk` と表の `escape_timeout_ms`）とカーソルの点滅は GPUI の時計で測るので、
 //!   時計を進めた分だけ間が空いたと見える（実機と同じに再現する）
 //! - キー: 場面の `keys.linux` / `keys.mac`（流している OS のほう。どの OS でも同じなら `keys`）をそのまま渡す。
@@ -38,9 +42,10 @@
 //!   入力の記録の時刻、シナリオが `mask` で頼んだときは今日の日付）は、書く前に決まった文字に置き換える。置き換えたあとも
 //!   今日の日付か HOME のフォルダの名前が残っていれば、その `shot` の手順を落とす。並びの確かめ（窓からのはみ出しと、
 //!   役割のある要素どうしの重なり。[`zz_scene::element_tree::layout_problems`]）に合わなくても落とす
-//! - 時間: 起動から最初の手順の前までと、手順ごとにかかった本物の時間、スパン（[`crate::instrument`]）の回数・合計・
-//!   最大を、出力のフォルダの `perf.tsv` に書く（[`zz_scene::perf`]。どの手順が重いかを見る・前の値と比べるため。
-//!   入るのは決まった語・手順の番号・スパンの名前・数だけで、場面の説明もファイルの名前も本文も入れない）
+//! - 時間: 起動から最初の手順の前まで（開いたファイルを読み終えるのを待つ間と起動の待ちも入る）と、手順ごとに
+//!   かかった本物の時間、スパン（[`crate::instrument`]）の回数・合計・最大を、出力のフォルダの `perf.tsv` に書く
+//!   （[`zz_scene::perf`]。どの手順が重いかを見る・前の値と比べるため。入るのは決まった語・手順の番号・スパンの
+//!   名前・数だけで、場面の説明もファイルの名前も本文も入れない）
 //! - ログ: 場面の終わりに確かめる（[`zz_scene::log_check`]）。ERROR の行（panic も）が 1 つでもあれば、手順の
 //!   確かめが全部通っても場面を落とす（`allow_log` の手順で許した行は除く）。場面の頭の `never_log` の目印を含む行も、
 //!   1 つでもあれば落とす（`result.txt` には行の頭だけを書く）。画面のスレッドが止まった回数（`perf.stall`）は、
@@ -69,7 +74,7 @@
 
 use std::ffi::OsString;
 use std::fmt::Write as _;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -88,7 +93,7 @@ use zz_scene::log_check::{self, Allowance};
 use zz_scene::scene::{self, Axis, Button, Os, Scene, Step, Target, WindowChange};
 
 use crate::document_view::{DocumentView, ROW_NUMBER_ID};
-use crate::workspace::Workspace;
+use crate::workspace::{StillReading, Workspace};
 
 /// 流している OS（場面のキーの `keys.linux` / `keys.mac` のどちらを使うか）
 const OS: Os = if cfg!(target_os = "macos") {
@@ -108,6 +113,9 @@ const LOG_POLL: Duration = Duration::from_millis(50);
 
 /// `wait_log` でログを見直す間に、本物の時間を待つ分（外のプロセスやファイルの書き込みを待つ）
 const LOG_POLL_REAL: Duration = Duration::from_millis(10);
+
+/// 最初の手順の前に、開いたファイルを読み終えたかを見直す間に、本物の時間を待つ分（I/O ワーカーが読むのを待つ）
+const OPEN_POLL_REAL: Duration = Duration::from_millis(10);
 
 /// 打鍵や時計を進めたあと、次のフレームの仕事がなくなるまで描く回数の上限（点滅などで仕事が尽きないときのため）
 const MAX_FRAMES: usize = 8;
@@ -138,6 +146,8 @@ fn play(scene_file: &Path, out: &Path, arguments: &[OsString]) -> Result<bool, S
     let began = Instant::now();
     check_home()?;
     let scene = zz_scene::load_file(scene_file)?;
+    // 場面全体の上限（開いたファイルを読み終えるのを待つ間も入れる）
+    let deadline = began + Duration::from_secs(scene.timeout_secs);
     let requests = match cli::parse(arguments) {
         Ok(Invocation::Run(run)) => run.requests,
         Ok(_) => return Err("the scene's `open` must open files".to_string()),
@@ -149,8 +159,14 @@ fn play(scene_file: &Path, out: &Path, arguments: &[OsString]) -> Result<bool, S
     let mut report = Report::new(&scene);
     match check_user_text(&mut report).and_then(|()| Player::start(&scene, &requests)) {
         Ok(mut player) => {
-            report.opened = Some(began.elapsed());
-            if let Err(error) = player.play(&scene, out, &mut report) {
+            let outcome = match player.finish_opening(&scene, deadline) {
+                Ok(()) => {
+                    report.opened = Some(began.elapsed());
+                    player.play(&scene, out, &mut report, deadline)
+                }
+                Err(error) => Err(error),
+            };
+            if let Err(error) = outcome {
                 let _ = writeln!(report.text, "ABORT {error}");
                 report.aborted = Some(error);
             }
@@ -284,7 +300,8 @@ struct Report {
     missing: usize,
     /// 画面のスレッドが止まり始めた回数（場面の終わりに数える。場面は落とさない）
     stalls: usize,
-    /// 起動から最初の手順の前までにかかった本物の時間（ウインドウを作れなかったら `None`）
+    /// 起動から最初の手順の前まで（開いたファイルを読み終えるのを待つ間と、起動の待ちも入る）にかかった本物の時間
+    /// （ウインドウを作れなかった・読み終える前に止めたら `None`）
     opened: Option<Duration>,
     /// 手順ごとにかかった本物の時間（行った順。途中で止まったら、止まった手順の前まで）
     step_times: Vec<Duration>,
@@ -591,13 +608,61 @@ impl Player {
         };
         player.with_window(|window, _| window.activate_window())?;
         player.settle()?;
-        player.pass(Duration::from_millis(scene.startup_wait_ms))?;
         Ok(player)
     }
 
-    /// 手順を順に行う。途中で続けられなくなったら `Err`（ログの確かめが落ちても続ける）
-    fn play(&mut self, scene: &Scene, out: &Path, report: &mut Report) -> Result<(), String> {
-        let deadline = Instant::now() + Duration::from_secs(scene.timeout_secs);
+    /// 開いたファイルを読み終えて中身を入れるまで待ち、それから起動の待ち（`startup_wait`）だけ時計を進める
+    /// （ここまでが `open` の時間）。
+    ///
+    /// まだ読んでいるもの（[`Workspace::still_reading`]: 起動の引数の名前を調べている途中と、読み込み中のタブ）が
+    /// なくなるまで、落ち着くまで流しながら本物の時間で待つ。I/O ワーカーは本物のスレッドで読むので、時計を進めても
+    /// 読み終えない。時計は進めない（中身を入れたあとに時計で動く仕事は、起動の待ちの中で走らせる）。待たないと、
+    /// 読み込み中のタブに最初の手順のキーが届き（テキストを変えるキーは止められる）、中身を入れる時間が最初の区切りに
+    /// 移る。名前付きパイプ（`fifo = true`）のタブは、読み終えないのが期待どおりなので待たない（パスで除く）。
+    /// `deadline`（場面の `timeout`）を過ぎても読み終えなければ `Err`
+    fn finish_opening(&mut self, scene: &Scene, deadline: Instant) -> Result<(), String> {
+        let fifos: Vec<PathBuf> = scene
+            .files
+            .iter()
+            .filter(|file| file.content == scene::FileContent::Fifo)
+            .filter_map(|file| std::path::absolute(&file.name).ok())
+            .collect();
+        loop {
+            let workspace = self.workspace.clone();
+            let reading: Vec<StillReading> = self
+                .cx
+                .update(|cx| workspace.read(cx).still_reading(cx))
+                .into_iter()
+                .filter(|reading| {
+                    !matches!(reading, StillReading::Tab(Some(path)) if fifos.contains(path))
+                })
+                .collect();
+            if reading.is_empty() {
+                break;
+            }
+            if Instant::now() > deadline {
+                let reading: Vec<String> = reading.iter().map(describe_reading).collect();
+                return Err(format!(
+                    "the files to open were not read within the scene's timeout ({} s): still \
+                     reading {}",
+                    scene.timeout_secs,
+                    reading.join(", ")
+                ));
+            }
+            std::thread::sleep(OPEN_POLL_REAL);
+            self.settle()?;
+        }
+        self.pass(Duration::from_millis(scene.startup_wait_ms))
+    }
+
+    /// 手順を順に行う。途中で続けられなくなったら `Err`（ログの確かめが落ちても続ける）。`deadline` は場面全体の上限
+    fn play(
+        &mut self,
+        scene: &Scene,
+        out: &Path,
+        report: &mut Report,
+        deadline: Instant,
+    ) -> Result<(), String> {
         // 要素のツリーの頭は、使っているフォント（要素の場所と大きさはフォントで変わるので、基準と同じときだけ比べる）
         let fonts = self.cx.update(|cx| crate::theme::fonts_in_use(cx));
         write_file(&out.join(element_tree::FILE), &element_tree::header(&fonts))?;
@@ -1417,6 +1482,18 @@ fn wake_fifos(scene: &Scene) {
             .spawn(move || {
                 let _ = std::fs::OpenOptions::new().write(true).open(path);
             });
+    }
+}
+
+/// まだ読んでいるもの 1 つを、場面を止める文に入れる形にする（ファイルは名前だけ）
+fn describe_reading(reading: &StillReading) -> String {
+    match reading {
+        StillReading::Arguments => "the names of the arguments".to_string(),
+        StillReading::Tab(Some(path)) => path.file_name().map_or_else(
+            || path.display().to_string(),
+            |name| name.to_string_lossy().into_owned(),
+        ),
+        StillReading::Tab(None) => "an untitled or diff tab".to_string(),
     }
 }
 
