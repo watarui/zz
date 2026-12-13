@@ -1575,8 +1575,10 @@ fn colon_register_after_visual_mode_holds_the_selected_lines() {
 
 /// 読むだけのレジスタには書けない: ヤンク・削除は鳴らして何もせず、カーソルは範囲の始まりへ（行単位の削除は
 /// 保っていた列、Visual の行単位のヤンクは行頭）。変更は消さずに範囲の始まりから入力を始める（`cc` `S` は字下げの
-/// 後ろ、Visual の行単位は行頭、矩形は各行に入れる）。削除は `.` に残り、`.` は入力を始めたところで止まる。ほかの
-/// オペレータはレジスタを使わずに当てる（どれも Neovim の `op_delete` `op_yank` と同じ）
+/// 後ろ、矩形は各行に入れる）。Visual の行単位の変更（`c` と、行全体に当てる `S` `R` `C`）は、起点の行の行頭と
+/// カーソルの前の方から入れる: 下へ選んだら行頭、上へ選んだらカーソルの所（`$` で行末より後ろにあれば行末）。
+/// 削除は `.` に残り、`.` は入力を始めたところで止まる。ほかのオペレータはレジスタを使わずに当てる（どれも
+/// Neovim の `op_delete` `op_yank` と同じ。期待値は Neovim 0.13 で確かめた）
 #[test]
 fn read_only_registers_refuse_writes() {
     check(&[
@@ -1600,6 +1602,18 @@ fn read_only_registers_refuse_writes() {
         ("ab|c d", "\"/sZ<Esc>", "ab|Zc d"),
         ("ab|c d", "vh\".cZ<Esc>", "a|Zbc d"),
         ("  ab|c d\nef", "V\".cZ<Esc>", "|Z  abc d\nef"),
+        ("a|bc\nabc", "Vj\"/cZ<Esc>", "|Zabc\nabc"),
+        ("abc\nab|c", "Vk\"/cZ<Esc>", "ab|Zc\nabc"),
+        ("ab\nc|d", "Vk$\"/c<Esc>", "a|b\ncd"),
+        ("abc\nabc|d", "Vk\"/cZ<Esc>", "abc|Z\nabcd"),
+        ("    abc\n  ab|c", "Vk\"/c<Esc>", "   | abc\n  abc"),
+        ("abc\nab|c", "vk\"/SZ<Esc>", "ab|Zc\nabc"),
+        ("abc\nab|c", "Vk\"/RZ<Esc>", "ab|Zc\nabc"),
+        ("abc\nab|c", "vk\"/CZ<Esc>", "ab|Zc\nabc"),
+        ("abc\nab|c", "<C-v>k\"/SZ<Esc>", "ab|Zc\nabc"),
+        ("abc\nab|c", "<C-v>k$\"/S<Esc>", "ab|c\nabc"),
+        ("abc\nab|c", "Vk\".c<Esc>", "a|bc\nabc"),
+        ("abc\nabc\nab|c", "Vk\"/cQ<Esc>ll.<Esc>", "ab|c\nabQc\nabc"),
         ("ab|c d\nefgh", "l<C-v>j\".cZ<Esc>", "abc|Z d\nefgZh"),
         ("ab|c d", "ixy<Esc>\".dd.", "abx|yc d"),
         ("ab|c d", "\".cwZ<Esc>.Q<Esc>", "ab|QZc d"),

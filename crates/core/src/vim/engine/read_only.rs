@@ -298,21 +298,19 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     }
 
     /// 読むだけのレジスタに書くオペレータ（範囲 `lower..upper`、形 `kind`）を断る（[`Self::refuse_read_only`]）。
-    /// カーソルは範囲の始まり（Visual の行単位の変更は行頭、行単位の削除は保っていた列 `landing`。排他的な
-    /// モーションの終わりを縮めて行単位にした削除は `None` で、範囲の始まり）。消すものがない範囲の削除は鳴らさない
+    /// カーソルは範囲の始まり（行単位の削除は保っていた列 `landing`。排他的なモーションの終わりを縮めて行単位に
+    /// した削除は `None` で、範囲の始まり）。Visual の行単位の範囲の始まりは、起点の行の行頭とカーソルの前の方
+    /// （[`Step::visual_start`]。上へ選んだ変更は、`$` で行末より後ろにあるカーソルの所から入れる。Neovim と同じ）。
+    /// 消すものがない範囲の削除は鳴らさない
     pub(super) fn refuse_read_only_range(
         &mut self,
         operator: Operator,
         kind: MotionKind,
-        visual: bool,
         (lower, upper): (usize, usize),
         landing: Option<Landing>,
     ) {
         let first_line = self.text.line(lower);
         let at = match (operator, kind, landing) {
-            (Operator::Change, MotionKind::Linewise, _) if visual => {
-                self.text.line_range(first_line).start
-            }
             (Operator::Delete, MotionKind::Linewise, Some(landing)) => {
                 landing.on(&self.text, first_line)
             }

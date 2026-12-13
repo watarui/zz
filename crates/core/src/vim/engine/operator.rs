@@ -330,7 +330,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         // 読むだけのレジスタには書けない（`read_only.rs`）
         if self.writes_read_only(operator) {
             let landing = (!end_adjusted).then_some(landing);
-            self.refuse_read_only_range(operator, kind, visual, (lower, upper), landing);
+            self.refuse_read_only_range(operator, kind, (lower, upper), landing);
             return;
         }
         if operator == Operator::Comment {

@@ -2032,13 +2032,19 @@ enum OnFailure {
 /// 次に `key` を打つと、失敗しても Neovim が保ちたい列を変えるモーションで動くなら、変えた先: `$` `g_`（`D` `C` `Y`
 /// の中の `$` も。最後の行で回数を付けると失敗する）、`b` `B` `ge` `gE`（テキストの先頭で失敗する）、検索（`/` `?` の
 /// コマンドラインの Enter と `n` `N`。見つからない・パターンがないと失敗する）。zz は失敗したモーションは何も変えない（そのあとの `j` `k` の
-/// 行き先が変わることがある。失敗したかと、保ちたい列が違ってしまったかは、打ったあとに確かめる）
+/// 行き先が変わることがある。失敗したかと、保ちたい列が違ってしまったかは、打ったあとに確かめる）。Visual モードの
+/// `D` `C` `Y` は `$` を使わない（選んだ行全体に当てる）ので、保ちたい列を行末にするのは矩形の `D` `C` だけ
+/// （Neovim の `v_visop`）
 fn column_on_failure(vim: &Harness, key: &str) -> Option<OnFailure> {
     let pending = &vim.vim.pending;
+    let to_line_end = match vim.vim.mode.visual() {
+        None => matches!(key, "D" | "C" | "Y"),
+        Some(visual) => visual.kind == VisualKind::Block && matches!(key, "D" | "C"),
+    };
     match &vim.vim.mode {
         Mode::Normal | Mode::Visual(_) => match (pending.continuation, key) {
             (None, "$") | (Some(Continuation::Lead(Lead::G)), "_") => Some(OnFailure::LineEnd),
-            (None, "D" | "C" | "Y") if pending.operator.is_none() => Some(OnFailure::LineEnd),
+            (None, _) if to_line_end && pending.operator.is_none() => Some(OnFailure::LineEnd),
             (None, "b" | "B" | "n" | "N") | (Some(Continuation::Lead(Lead::G)), "e" | "E") => {
                 Some(OnFailure::Cursor)
             }
@@ -5078,6 +5084,30 @@ fn joins_after_a_first_line_only_leader_are_compared() {
             ("|- a // b -\n// c", "J"),
             ("|a -\n// b", "J"),
             ("|/* a */ -\n// b", "J"),
+        ],
+    );
+}
+
+/// 行単位の Visual で、読むだけのレジスタを付けた変更（`c` と、行全体に当てる `S` `R` `C`）。Neovim は消さずに、
+/// 起点の行の行頭とカーソルの前の方から入力を始める（上へ選んだらカーソルの所。`$` なら行末より後ろ）
+#[test]
+fn read_only_register_changes_over_selected_lines_are_compared() {
+    assert_compared(
+        "read-only-visual-change",
+        &[
+            ("ab\nc|d", "Vk$\"/c<Esc>"),
+            ("a|bc\nabc", "Vj\"/cZ<Esc>"),
+            ("abc\nab|c", "Vk\"/cZ<Esc>"),
+            ("abc\nabc|d", "Vk\"/cZ<Esc>"),
+            ("    abc\n  ab|c", "Vk\"/c<Esc>"),
+            ("abc\nab|c", "vk\"/SZ<Esc>"),
+            ("abc\nab|c", "Vk\"/RZ<Esc>"),
+            ("abc\nab|c", "vk\"/CZ<Esc>"),
+            ("abc\nab|c", "<C-v>k\"/SZ<Esc>"),
+            ("abc\nab|c", "<C-v>k$\"/S<Esc>"),
+            ("abc\nab|c", "Vk\".c<Esc>"),
+            ("abcd\nab|cd\nx", "Vjk\"/cZ<Esc>"),
+            ("abc\nabc\nab|c", "Vk\"/cQ<Esc>ll.<Esc>"),
         ],
     );
 }
