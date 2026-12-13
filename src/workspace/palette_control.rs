@@ -75,6 +75,16 @@ impl PaletteScope {
         )
     }
 
+    /// 並べた中身が、開いたときのタブによるか（コマンドは選んでいるタブで効くもの、ファイルの検索は開いているタブと
+    /// 選んでいるタブのフォルダのファイル、すべてを検索はコマンドと開いているタブ、`:` は押したタブに渡す）。テーマと
+    /// 初期設定は、どのタブにもよらない
+    pub(super) const fn belongs_to_tab(&self) -> bool {
+        match self {
+            Self::Commands | Self::Files | Self::Everywhere | Self::Ex(_) => true,
+            Self::Themes | Self::Setup(_) => false,
+        }
+    }
+
     /// ログの名前（`palette.opened kind=`）
     const fn name(&self) -> &'static str {
         match self {

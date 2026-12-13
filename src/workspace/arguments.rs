@@ -343,7 +343,8 @@ impl Workspace {
     }
 
     /// 起動のときにあった無題のタブを、引数を開き終えたあとに閉じる・選ぶ
-    /// （決めるのは [`zz_core::cli::Launch::startup_untitled`]）。もうなければ何もしない
+    /// （決めるのは [`zz_core::cli::Launch::startup_untitled`]）。もうなければ何もしない。選び直しても、タブによらない
+    /// パレットは閉じない（[`Self::send_after_read`]）
     fn settle_startup_untitled(
         &mut self,
         untitled: TabId,
@@ -369,9 +370,11 @@ impl Workspace {
         };
         match self.launch.startup_untitled(after) {
             StartupUntitled::Close => {
-                self.send(TabsEvent::Close(untitled, CloseMode::Normal), window, cx);
+                self.send_after_read(TabsEvent::Close(untitled, CloseMode::Normal), window, cx);
             }
-            StartupUntitled::Select => self.send(TabsEvent::Select(untitled), window, cx),
+            StartupUntitled::Select => {
+                self.send_after_read(TabsEvent::Select(untitled), window, cx);
+            }
             StartupUntitled::Keep => {}
         }
     }

@@ -158,6 +158,61 @@ fn switching_tabs_from_the_vim_command_palette_leaves_its_command_line(cx: &mut 
     );
 }
 
+/// 読めないファイル `path` だけを置いた環境
+fn unreadable(path: &str) -> Arc<MemoryHost> {
+    let host = Arc::new(MemoryHost::default().with_file(path, "abc\n"));
+    host.set_readable(path, false);
+    host
+}
+
+/// テーマのパレットを出している間に、開いている途中のファイルを読めずにタブを選び直しても、パレットは閉じず、
+/// キーはパレットに届く（テーマはどのタブにもよらない）
+#[gpui_kit::test]
+fn a_file_that_cannot_be_read_keeps_the_theme_palette(cx: &mut TestAppContext) {
+    let host = unreadable("/w/a.txt");
+    let session = session(vec![untitled(1, "")], 1);
+    let (workspace, cx) = open_with(cx, &host, Some(session), dark_theme());
+    let configured = theme(cx);
+    host.hold_background();
+    open_path(&workspace, cx, "/w/a.txt");
+    act(cx, SelectTheme);
+    while host.release_background() > 0 {
+        cx.run_until_parked();
+    }
+    assert_eq!(tab_ids(&workspace, cx), [1]);
+    assert!(shown(&workspace, cx, |scope| matches!(
+        scope,
+        PaletteScope::Themes
+    )));
+    press(cx, "down");
+    assert_eq!(theme(cx), next_theme(cx, &configured));
+    press(cx, "escape");
+    assert!(!palette_open(&workspace, cx));
+    assert_eq!(theme(cx), configured);
+}
+
+/// コマンドパレットを出している間に、開いている途中のファイルを読めずにタブを選び直したら、パレットを閉じる
+/// （並べたコマンドは、閉じたタブのもの）。選び直したタブで打てる
+#[gpui_kit::test]
+fn a_file_that_cannot_be_read_closes_the_command_palette(cx: &mut TestAppContext) {
+    let host = unreadable("/w/a.txt");
+    let session = session(vec![untitled(1, "abc")], 1);
+    let (workspace, cx) = open_with(cx, &host, Some(session), without_vim());
+    host.hold_background();
+    open_path(&workspace, cx, "/w/a.txt");
+    act(cx, ToggleCommandPalette);
+    while host.release_background() > 0 {
+        cx.run_until_parked();
+    }
+    assert_eq!(tab_ids(&workspace, cx), [1]);
+    assert!(!palette_open(&workspace, cx));
+    input(cx, "x");
+    assert_eq!(
+        selected_document_text(&workspace, cx).as_deref(),
+        Some("xabc")
+    );
+}
+
 /// テーマを試しているときにタブを移ると、パレットを閉じて設定のテーマに戻す
 #[gpui_kit::test]
 fn switching_tabs_while_previewing_a_theme_restores_the_configured_one(cx: &mut TestAppContext) {

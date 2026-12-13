@@ -365,6 +365,18 @@ struct Read {
     loaded: Result<DecodedFile, crate::file::LoadError>,
 }
 
+/// 選んでいるタブを見せたきっかけ（パレットを閉じるか・フォーカスを置くかを決める: [`Workspace::show_selected`]）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TabShown {
+    /// ほかのタブへ移った・タブを開いた・閉じた（下の 2 つでないもの）
+    Switched,
+    /// ファイル・引数を開く途中の結果で、ほかのタブを選び直した（開けなかった仮のタブを閉じた・起動のときの無題の
+    /// タブを片付けた）
+    Reselected,
+    /// 裏で読み終えて、選んでいるタブの画面を作り直した（読み込み中と出す仮の画面から）
+    Rebuilt,
+}
+
 /// 裏で読んで開くファイルを、何のために開いたか（[`Workspace::open_in_background`]）
 #[derive(Debug, Clone, Copy)]
 enum ReadFor {
@@ -742,7 +754,9 @@ impl Workspace {
                 if remembers {
                     self.recent.touch(&read.path, cx);
                 }
-                self.focus_rebuilt(read.id, window, cx);
+                if self.tabs.selected() == read.id {
+                    self.show_selected(TabShown::Rebuilt, window, cx);
+                }
                 self.review_sensitive(window, cx);
                 self.schedule_persist(cx);
                 cx.notify();
@@ -787,13 +801,13 @@ impl Workspace {
         if self.tabs.tabs().len() == 1 {
             let untitled = self.next_id();
             self.insert_document(untitled, Open::Untitled, window, cx);
-            self.send(TabsEvent::Open(untitled), window, cx);
+            self.send_after_read(TabsEvent::Open(untitled), window, cx);
         } else if self.tabs.selected() == id {
-            self.send(TabsEvent::SelectAlternate, window, cx);
+            self.send_after_read(TabsEvent::SelectAlternate, window, cx);
         }
         // 画面を先に外す（閉じたタブの一覧に入れない）
         self.slots.remove(&id);
-        self.send(TabsEvent::Close(id, CloseMode::Force), window, cx);
+        self.send_after_read(TabsEvent::Close(id, CloseMode::Force), window, cx);
     }
 
     /// 渡された引数のファイルを開く: 開いているファイルなら、読み直さずにそのタブを選び（ディスクから消えていても、
@@ -1104,7 +1118,7 @@ impl Workspace {
     }
 
     /// 読めた、まだ画面を作っていなかったタブ `id` の画面を作り、選んでいればフォーカスを置いて
-    /// （[`Self::focus_rebuilt`]）、`then` に従う
+    /// （[`Self::show_selected`]）、`then` に従う
     fn show_loaded(
         &mut self,
         id: TabId,
@@ -1123,7 +1137,9 @@ impl Workspace {
         if let Some(problem) = loaded.problem {
             self.post_notice(Shown::error(&problem), cx);
         }
-        self.focus_rebuilt(id, window, cx);
+        if self.tabs.selected() == id {
+            self.show_selected(TabShown::Rebuilt, window, cx);
+        }
         let Some(view) = self.content(id).and_then(TabContent::document).cloned() else {
             return;
         };
@@ -1146,16 +1162,31 @@ impl Workspace {
         }
     }
 
-    /// 読み込み中と出す仮の画面のタブ `id` を、読んだもので作り直した: 選んでいれば、フォーカスを置く。パレットを
-    /// 出している間は置かず、キーはパレットに届けたままにする（閉じたときに選んでいるタブへ置く:
-    /// [`Self::close_palette`]）。問いを出している間は、問いがなくなってから置き直す
-    fn focus_rebuilt(&mut self, id: TabId, window: &mut Window, cx: &mut Context<Self>) {
-        if self.tabs.selected() != id || self.palette.is_some() {
+    /// 選んでいるタブを見せる（`shown` はきっかけ）。パレットを出していなければ、フォーカスを置く（画面を作り直した
+    /// ときに問いを出していれば、問いがなくなってから置き直す）。パレットを出していれば、閉じるかを決める:
+    /// - ほかのタブへ移った: 閉じる（閉じるとフォーカスを置く）。開いたままだと、フォーカスは移った先のタブにあるのに
+    ///   パレットが残り、`:` のパレットなら前のタブの Vim がコマンドラインのまま、テーマなら試しに当てたテーマのまま
+    ///   になる
+    /// - ファイル・引数を開く途中の結果で選び直した: タブによらないパレット（初期設定・テーマ）は閉じずに、キーを
+    ///   届けたままにする。ほかは閉じる（並べた中身が、前に選んでいたタブのもの）
+    /// - 画面を作り直した: どのパレットも閉じずに、キーを届けたままにする
+    ///
+    /// 閉じずにおいたパレットは、閉じたときに選んでいるタブへフォーカスを置く（[`Self::close_palette`]）
+    fn show_selected(&mut self, shown: TabShown, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(open) = &self.palette else {
+            self.focus_selected(window, cx);
+            if shown == TabShown::Rebuilt && window.has_active_prompt() {
+                Self::refocus_after_prompts(self.tabs.selected(), window, cx);
+            }
             return;
-        }
-        self.focus_selected(window, cx);
-        if window.has_active_prompt() {
-            Self::refocus_after_prompts(id, window, cx);
+        };
+        let closes = match shown {
+            TabShown::Switched => true,
+            TabShown::Reselected => open.scope.belongs_to_tab(),
+            TabShown::Rebuilt => false,
+        };
+        if closes {
+            self.close_palette(palette_control::PaletteClosedBy::TabSwitch, window, cx);
         }
     }
 
@@ -1464,8 +1495,26 @@ impl Workspace {
 
     /// タブの状態機械に入力を渡し、返った依頼を当てる
     fn send(&mut self, event: TabsEvent, window: &mut Window, cx: &mut Context<Self>) {
+        self.send_shown(event, TabShown::Switched, window, cx);
+    }
+
+    /// ファイル・引数を開く途中の結果（開けなかった仮のタブを閉じる・起動のときの無題のタブを片付ける）で、タブの
+    /// 状態機械に入力を渡し、返った依頼を当てる。ほかのタブを選び直しても、タブによらないパレットは閉じない
+    /// （[`Self::show_selected`]）
+    fn send_after_read(&mut self, event: TabsEvent, window: &mut Window, cx: &mut Context<Self>) {
+        self.send_shown(event, TabShown::Reselected, window, cx);
+    }
+
+    /// タブの状態機械に入力を渡し、返った依頼を当てる（選んでいるタブを見せるきっかけは `shown`）
+    fn send_shown(
+        &mut self,
+        event: TabsEvent,
+        shown: TabShown,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let effects = self.handle_tabs(event, window, cx);
-        self.apply(effects, window, cx);
+        self.apply(effects, shown, window, cx);
         self.schedule_persist(cx);
     }
 
@@ -1505,17 +1554,17 @@ impl Workspace {
         }
     }
 
-    /// タブの並びの依頼を当てる
-    fn apply(&mut self, effects: Vec<TabsEffect>, window: &mut Window, cx: &mut Context<Self>) {
+    /// タブの並びの依頼を当てる（選んでいるタブを見せるきっかけは `shown`）
+    fn apply(
+        &mut self,
+        effects: Vec<TabsEffect>,
+        shown: TabShown,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         for effect in effects {
             match effect {
-                // パレットを開いたままタブを移った（キーで選んだ・閉じた）なら、パレットを閉じる。
-                // 開いたままだと、フォーカスは移った先のタブにあるのにパレットが残り、`:` のパレットなら
-                // 前のタブの Vim がコマンドラインのまま、テーマなら試しに当てたテーマのままになる
-                TabsEffect::Show(_) if self.palette.is_some() => {
-                    self.close_palette(palette_control::PaletteClosedBy::TabSwitch, window, cx);
-                }
-                TabsEffect::Show(_) => self.focus_selected(window, cx),
+                TabsEffect::Show(_) => self.show_selected(shown, window, cx),
                 TabsEffect::Discard(id) => {
                     let slot = self.slots.remove(&id);
                     if let Some(view) = slot

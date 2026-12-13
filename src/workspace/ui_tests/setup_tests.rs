@@ -354,6 +354,45 @@ fn a_file_read_while_asking_leaves_the_keys_in_the_palette(cx: &mut TestAppConte
     assert!(cx.update(|window, cx| view.read(cx).has_focus(window, cx)));
 }
 
+/// 初めての起動に渡したファイルを、パレットを出したあとで読めずに閉じ、ほかのタブを選び直しても、初期設定は
+/// 終わらない（何も書かない）。開けなかったことは知らせ、キーはパレットに届く
+#[gpui_kit::test]
+fn a_file_that_cannot_be_read_while_asking_keeps_the_setup(cx: &mut TestAppContext) {
+    let host = Arc::new(
+        MemoryHost::default()
+            .with_config("")
+            .with_file("/w/t.csv", "id,name\n1,apple\n"),
+    );
+    host.set_readable("/w/t.csv", false);
+    let (workspace, cx) = open(cx, &host, None);
+    host.hold_background();
+    open_arguments(&workspace, cx, &["/w/t.csv"]);
+    start_first_run(&workspace, cx);
+    while host.release_background() > 0 {
+        cx.run_until_parked();
+    }
+    assert_eq!(
+        heading(&workspace, cx).as_deref(),
+        Some("Setup 1/3 · Language / 言語")
+    );
+    assert_eq!(saved(&host), [] as [&str; 0]);
+    assert_eq!(
+        notices_shown(&workspace, cx),
+        ["Cannot open /w/t.csv: permission denied"]
+    );
+    press(cx, "enter");
+    assert_eq!(
+        heading(&workspace, cx).as_deref(),
+        Some("Setup 2/3 · Key style")
+    );
+    press(cx, "escape");
+    assert!(!palette_open(&workspace, cx));
+    assert_eq!(saved(&host), ["setup=done", "ui.language=en"]);
+    let view = workspace.read_with(cx, |workspace, _| workspace.selected_document().cloned());
+    let view = view.expect("the untitled tab is selected");
+    assert!(cx.update(|window, cx| view.read(cx).has_focus(window, cx)));
+}
+
 /// 聞いている途中でもう一度始めると、1 つ目からやり直す。選び終えた分は、終わりに書く
 #[gpui_kit::test]
 fn starting_again_while_asking_goes_back_to_the_first_step(cx: &mut TestAppContext) {
