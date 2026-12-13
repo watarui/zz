@@ -781,11 +781,11 @@ pub fn parse(source: &str) -> Result<Scene, String> {
     })
 }
 
-/// 変換の途中（空でない `preedit` のあと、`commit` か空の `preedit` の前）に、キー（`keys`）とクリック（`click`）を
-/// 書いていないこと。本物の日本語入力は、変換の途中のキー（Enter・Escape・矢印など）とクリックを先に受け取り、zz には
-/// 確定か取り消しだけを渡す。再生器はこれをまねず、キーとクリックをウインドウへ直に渡すので、変換の途中に書くと、
-/// 実物では起きない並びを確かめてしまう。変換の途中に書けるのは、待ち・絵・ログの確かめなど、入力でない手順と、
-/// 変換の途中の文字を替える `preedit`
+/// 変換の途中（空でない `preedit` のあと、`commit` か空の `preedit` の前）に書けるのは、待ち・絵・ログの確かめなど、
+/// 入力でない手順と、変換の途中の文字を替える `preedit` だけであること。本物の日本語入力は、変換の途中のキー
+/// （Enter・Escape・矢印など）とクリックを先に受け取り、zz には確定か取り消しだけを渡す。再生器はこれをまねず、
+/// 入力をウインドウへ直に渡すので、変換の途中に書くと、実物では起きない並びを確かめてしまう。書けるものを並べる
+/// 形にして、手順の種類を足したら、変換の途中に書けるかを決めないとビルドが通らないようにしている
 fn check_composing(steps: &[Step]) -> Result<(), String> {
     // 変換を始めた手順の番号（0 から）。変換の途中でなければ `None`
     let mut composing: Option<usize> = None;
@@ -803,15 +803,25 @@ fn check_composing(steps: &[Step]) -> Result<(), String> {
                 composing = None;
                 continue;
             }
+            Step::Wait(_)
+            | Step::Shot(_)
+            | Step::Log(_)
+            | Step::NoLog(_)
+            | Step::WaitLog { .. }
+            | Step::AllowLog(_) => continue,
             Step::Keys { .. } => "keys",
+            Step::Text { .. } => "text",
             Step::Click { .. } => "click",
-            _ => continue,
+            Step::Move { .. } => "move",
+            Step::Wheel { .. } => "wheel",
+            Step::Resize { .. } => "resize",
+            Step::Copy { .. } => "copy",
         };
         if let Some(start) = composing {
             return Err(format!(
-                "step {}: `{kind}` cannot come while composing (after the `preedit` of step {}): an input \
-                 method takes keys and clicks while composing and gives the app only the result, so write \
-                 `commit` (or an empty `preedit` to cancel) first",
+                "step {}: `{kind}` cannot come while composing (after the `preedit` of step {}): while \
+                 composing, only `preedit` and steps that only watch (`shot`, `log`, `no_log`, `wait_log`, \
+                 `allow_log`, `wait`) may come, so write `commit` (or an empty `preedit` to cancel) first",
                 index + 1,
                 start + 1
             ));
@@ -1749,6 +1759,20 @@ resize = [400, 600]
         keys_after_watching_while_composing_are_rejected:
             ["preedit = \"か\"", "shot = \"composing\"", "wait = 100", "keys = \"y\""]
             => Order::Rejects("step 4: `keys` cannot come while composing (after the `preedit` of step 1)");
+        text_while_composing_is_rejected: ["preedit = \"か\"", "text = \"火\""]
+            => Order::Rejects("step 2: `text` cannot come while composing (after the `preedit` of step 1)");
+        a_move_while_composing_is_rejected: ["preedit = \"か\"", "move = [1, 2]"]
+            => Order::Rejects("step 2: `move` cannot come while composing (after the `preedit` of step 1)");
+        a_wheel_while_composing_is_rejected: ["preedit = \"か\"", "wheel = 3"]
+            => Order::Rejects("step 2: `wheel` cannot come while composing (after the `preedit` of step 1)");
+        a_resize_while_composing_is_rejected: ["preedit = \"か\"", "resize = [400, 600]"]
+            => Order::Rejects("step 2: `resize` cannot come while composing (after the `preedit` of step 1)");
+        a_copy_while_composing_is_rejected:
+            ["preedit = \"か\"", "copy = [\"work/changed.txt\", \"work/sample.txt\"]"]
+            => Order::Rejects("step 2: `copy` cannot come while composing (after the `preedit` of step 1)");
+        allowing_errors_while_composing_passes:
+            ["preedit = \"か\"", "allow_log = \"window not found\"", "commit = \"火\""]
+            => Order::Passes;
         keys_after_a_commit_pass: ["preedit = \"か\"", "commit = \"火\"", "keys = \"<CR>\""]
             => Order::Passes;
         keys_after_cancelling_pass: ["preedit = \"か\"", "preedit = \"\"", "keys = \"<Esc>\""]
