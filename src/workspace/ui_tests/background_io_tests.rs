@@ -747,7 +747,7 @@ fn the_saved_line_of_a_sensitive_tab_closed_while_writing_hides_the_name(cx: &mu
         .map(|line| line.text.as_str())
         .filter(|text| text.starts_with("file.saved"))
         .collect();
-    assert_eq!(saved, ["file.saved name=<sensitive> bytes=3"]);
+    assert_eq!(saved, ["file.saved name=<sensitive> bytes=3 method=rename"]);
 }
 
 /// マクロの `x:w`（同じ処理の中の編集と保存）は、書いている間に編集したことにしない: そのあと `:q` しても尋ねずに

@@ -5,6 +5,7 @@
 use std::sync::Arc;
 
 use gpui_kit::{TestAppContext, VisualTestContext};
+use zz_core::app::save_method::{FailedStep, InPlaceReason, SaveMethod, WritePhase};
 use zz_core::config::{AppConfig, FinalNewline};
 use zz_core::encoding::{FileMode, TextEncoding};
 use zz_core::vim::ModeKind;
@@ -819,4 +820,156 @@ fn a_new_file_says_so_in_the_status_bar_until_it_is_saved(cx: &mut TestAppContex
     assert_eq!(host.bytes("/w/sub/new.txt"), Some(Vec::new()));
     assert_eq!(host.created_folders(), [std::path::PathBuf::from("/w/sub")]);
     assert!(!shows_new_file(cx));
+}
+
+// MARK: 名前を替える保存と、その場で書く保存（書き方は Core の `save_method` が決める）
+
+/// ふつうのファイルは名前を替えて保存する（ファイルの番号が新しくなる）
+#[gpui_kit::test]
+fn a_plain_file_is_saved_by_renaming(cx: &mut TestAppContext) {
+    let (host, view, cx) = open_with_host(cx, "/w/a.txt", "abc\n", |_| {});
+    let before = host.inode("/w/a.txt");
+    keys(cx, "x");
+    save(&view, cx);
+    assert_eq!(host.bytes("/w/a.txt"), Some(b"bc\n".to_vec()));
+    assert_eq!(host.save_methods(), [SaveMethod::Rename]);
+    assert_ne!(host.inode("/w/a.txt"), before);
+    assert!(message(&view, cx).0.starts_with("Saved"));
+}
+
+/// ハードリンクのあるファイルはその場で書く（ファイルの番号は変わらない）
+#[gpui_kit::test]
+fn a_file_with_hard_links_is_saved_in_place(cx: &mut TestAppContext) {
+    let host = Arc::new(
+        MemoryHost::default()
+            .with_file("/w/a.txt", "abc\n")
+            .with_hard_link("/w/a.txt"),
+    );
+    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    let before = host.inode("/w/a.txt");
+    keys(cx, "x");
+    save(&view, cx);
+    assert_eq!(host.bytes("/w/a.txt"), Some(b"bc\n".to_vec()));
+    assert_eq!(
+        host.save_methods(),
+        [SaveMethod::InPlace(InPlaceReason::HardLinks)]
+    );
+    assert_eq!(host.inode("/w/a.txt"), before);
+}
+
+/// 持ち主がほかの人のファイルは、一時ファイルに持ち主を当てられないので、その場で書く
+#[gpui_kit::test]
+fn a_file_owned_by_someone_else_is_saved_in_place(cx: &mut TestAppContext) {
+    let host = Arc::new(
+        MemoryHost::default()
+            .with_file("/w/a.txt", "abc\n")
+            .with_other_owner("/w/a.txt"),
+    );
+    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    keys(cx, "x");
+    save(&view, cx);
+    assert_eq!(host.bytes("/w/a.txt"), Some(b"bc\n".to_vec()));
+    assert_eq!(
+        host.save_methods(),
+        [SaveMethod::InPlace(InPlaceReason::OwnerNotKept)]
+    );
+}
+
+/// 一時フォルダの直下のファイルはその場で書き（`crontab -e` のように開いたまま待つプログラムのため）、下の深い所は
+/// 名前を替える
+#[gpui_kit::test]
+fn only_a_file_right_under_a_temporary_folder_is_saved_in_place(cx: &mut TestAppContext) {
+    let host = Arc::new(
+        MemoryHost::default()
+            .with_file("/tmp/crontab.abc", "abc\n")
+            .with_file("/tmp/repo/a.txt", "abc\n")
+            .with_temporary_folder("/tmp"),
+    );
+    let (top, cx) = open_in(cx, &host, "/tmp/crontab.abc", |_| {});
+    keys(cx, "x");
+    save(&top, cx);
+    let (deep, cx) = open_in(cx, &host, "/tmp/repo/a.txt", |_| {});
+    keys(cx, "x");
+    save(&deep, cx);
+    assert_eq!(
+        host.save_methods(),
+        [
+            SaveMethod::InPlace(InPlaceReason::TemporaryFolder),
+            SaveMethod::Rename
+        ]
+    );
+}
+
+/// シンボリックリンクへの保存は、リンク先を名前を替えて保存する（リンクは残り、リンク先の番号が新しくなる）
+#[gpui_kit::test]
+fn a_symlink_is_saved_by_renaming_its_target(cx: &mut TestAppContext) {
+    let host = Arc::new(
+        MemoryHost::default()
+            .with_file("/w/real.txt", "abc\n")
+            .with_symlink("/w/link.txt", "/w/real.txt"),
+    );
+    let (view, cx) = open_in(cx, &host, "/w/link.txt", |_| {});
+    let before = host.inode("/w/real.txt");
+    keys(cx, "x");
+    save(&view, cx);
+    assert_eq!(host.bytes("/w/real.txt"), Some(b"bc\n".to_vec()));
+    assert_eq!(host.save_methods(), [SaveMethod::Rename]);
+    assert_ne!(host.inode("/w/real.txt"), before);
+}
+
+/// 名前を替えるのを断られたら（権限など）、その場で書き直し、保存は成功する
+#[gpui_kit::test]
+fn a_refused_rename_is_saved_in_place(cx: &mut TestAppContext) {
+    let (host, view, cx) = open_with_host(cx, "/w/a.txt", "abc\n", |_| {});
+    host.fail_next_save(
+        "/w/a.txt",
+        FailedStep::Rename,
+        std::io::ErrorKind::PermissionDenied,
+    );
+    let before = host.inode("/w/a.txt");
+    keys(cx, "x");
+    save(&view, cx);
+    assert_eq!(host.bytes("/w/a.txt"), Some(b"bc\n".to_vec()));
+    assert_eq!(
+        host.save_methods(),
+        [SaveMethod::InPlace(InPlaceReason::RenameFailed)]
+    );
+    assert_eq!(host.inode("/w/a.txt"), before);
+    assert!(!view.read_with(cx, |view, _| view.has_unsaved_changes()));
+    assert!(message(&view, cx).0.starts_with("Saved"));
+}
+
+/// 書いている間（待たせている保存）は、決めた書き方の状態を見せる: 名前を替える保存は、同じフォルダの保存の一時
+/// ファイルのパスを添え、その場で書く保存は、その場で書いている
+#[gpui_kit::test]
+fn a_held_save_shows_how_it_writes(cx: &mut TestAppContext) {
+    let host = Arc::new(
+        MemoryHost::default()
+            .with_file("/w/a.txt", "abc\n")
+            .with_file("/w/b.txt", "abc\n")
+            .with_hard_link("/w/b.txt"),
+    );
+    let (renamed, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    host.hold_writes();
+    keys(cx, "x");
+    save(&renamed, cx);
+    let (in_place, cx) = open_in(cx, &host, "/w/b.txt", |_| {});
+    keys(cx, "x");
+    save(&in_place, cx);
+    let phases = host.held_write_phases();
+    assert_eq!(phases.len(), 2, "{phases:?}");
+    let WritePhase::ViaTemporary(temporary) = &phases[0] else {
+        unreachable!("not via a temporary: {phases:?}");
+    };
+    assert_eq!(temporary.parent(), Some(std::path::Path::new("/w")));
+    assert!(
+        zz_core::app::save_method::parse_temporary_name(temporary.file_name().unwrap_or_default())
+            .is_some(),
+        "{temporary:?}"
+    );
+    assert_eq!(phases[1], WritePhase::InPlace);
+    assert_eq!(host.release_writes(), 2);
+    cx.run_until_parked();
+    assert_eq!(host.bytes("/w/a.txt"), Some(b"bc\n".to_vec()));
+    assert_eq!(host.bytes("/w/b.txt"), Some(b"bc\n".to_vec()));
 }

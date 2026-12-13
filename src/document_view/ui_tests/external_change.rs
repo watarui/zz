@@ -14,6 +14,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
+use zz_core::app::save_method::{FailedStep, SaveMethod};
 use zz_core::config::{AppConfig, FinalNewline};
 use zz_core::i18n::Message;
 use zz_core::vim::ModeKind;
@@ -128,6 +129,46 @@ fn saving_an_untouched_file_works_as_before(cx: &mut TestAppContext) {
     save(&view, cx);
     let (shown, error) = message(&view, cx);
     assert!(shown.starts_with("Saved") && !error, "{shown}");
+}
+
+/// 名前を替えて保存すると、ファイルの番号が新しくなるが、保存のあとの印は名前を替えたファイルのものなので、自分の
+/// 保存をほかでの書き換えと取り違えない（続けて保存でき、タブに戻っても読み直さない）
+#[gpui_kit::test]
+fn a_rename_save_is_not_taken_for_a_change_elsewhere(cx: &mut TestAppContext) {
+    let (host, view, cx) = open_with_host(cx, "/w/a.txt", "abc\n", |_| {});
+    let before = host.inode("/w/a.txt");
+    keys(cx, "x:w<enter>");
+    assert_ne!(host.inode("/w/a.txt"), before);
+    assert_eq!(host.save_methods(), [SaveMethod::Rename]);
+    let loads = host.loads(Path::new("/w/a.txt"));
+    return_to(&view, cx);
+    assert_eq!(host.loads(Path::new("/w/a.txt")), loads);
+    keys(cx, "x:w<enter>");
+    assert_eq!(host.bytes("/w/a.txt"), Some(b"c\n".to_vec()));
+    let (shown, error) = message(&view, cx);
+    assert!(shown.starts_with("Saved") && !error, "{shown}");
+}
+
+/// 名前を替える保存で一時ファイルに書けなかったら（ディスクがいっぱいなど）、その場で書かずに保存を失敗にする。
+/// ファイルは前のまま残るので、次の `:w` は「ほかで書き換えられた」と止まらずに書ける
+#[gpui_kit::test]
+fn a_save_that_cannot_write_its_temporary_fails_and_the_next_write_works(cx: &mut TestAppContext) {
+    let (host, view, cx) = open_with_host(cx, "/w/a.txt", "abc\n", |_| {});
+    host.fail_next_save(
+        "/w/a.txt",
+        FailedStep::WriteTemporary,
+        std::io::ErrorKind::StorageFull,
+    );
+    keys(cx, "x:w<enter>");
+    assert_eq!(host.bytes("/w/a.txt"), Some(b"abc\n".to_vec()));
+    let (shown, error) = message(&view, cx);
+    assert!(shown.starts_with("Cannot save") && error, "{shown}");
+    assert!(unsaved(&view, cx));
+    keys(cx, ":w<enter>");
+    assert_eq!(host.bytes("/w/a.txt"), Some(b"bc\n".to_vec()));
+    let (shown, error) = message(&view, cx);
+    assert!(shown.starts_with("Saved") && !error, "{shown}");
+    assert_eq!(host.save_methods(), [SaveMethod::Rename]);
 }
 
 /// 末尾に改行を足す設定でも、ほかで書き換えられて止めた保存では本文を変えない（足すのは書くと決めたあと）。

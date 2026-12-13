@@ -332,7 +332,7 @@ impl WriteOutcome {
     }
 
     /// 書いている状態（裏のスレッドが [`crate::file::save`] で移す）
-    fn phase(&self) -> &Mutex<WritePhase> {
+    fn phase_mutex(&self) -> &Mutex<WritePhase> {
         &self.0.phase
     }
 }
@@ -460,7 +460,7 @@ impl Host for Disk {
                 &bytes,
                 &logged_name,
                 folders,
-                outcome.phase(),
+                outcome.phase_mutex(),
             ));
         }))
     }

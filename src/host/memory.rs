@@ -8,6 +8,10 @@ use zz_core::app::clipboard_expiry::ClipboardReach;
 use zz_core::app::document::DiskStamp;
 use zz_core::app::recent_commands::RecentCommands;
 use zz_core::app::recent_files::RecentFiles;
+use zz_core::app::save_method::{
+    self, AfterFailure, FailedStep, FileFacts, FileKind, FolderKind, InPlaceReason, Ownership,
+    Proceed, SaveMethod, TemporaryId, WriteAccess, WritePhase,
+};
 use zz_core::app::state_file::StateFile;
 use zz_core::app::tabs::TabId;
 use zz_core::app::usage::{UsageDelta, UsageTotals};
@@ -60,6 +64,18 @@ pub struct MemoryHost {
     modes: Mutex<HashMap<PathBuf, FileMode>>,
     /// 書けないファイル（保存すると失敗する）
     unwritable: Mutex<HashSet<PathBuf>>,
+    /// ハードリンクが 2 つ以上あるファイル（たどったあとのパス。その場で書く）
+    hard_links: Mutex<HashSet<PathBuf>>,
+    /// 持ち主がほかの人のファイル（たどったあとのパス。一時ファイルに持ち主を当てられないので、その場で書く）
+    other_owners: Mutex<HashSet<PathBuf>>,
+    /// 一時フォルダ（直下のファイルはその場で書く）
+    temporary_folders: Mutex<Vec<PathBuf>>,
+    /// 次の保存で失敗させる手順とエラー（たどったあとのパス → 手順とエラーの種類）
+    save_failures: Mutex<HashMap<PathBuf, (FailedStep, std::io::ErrorKind)>>,
+    /// 書けた保存の書き方（書けた順）
+    save_methods: Mutex<Vec<SaveMethod>>,
+    /// 保存の一時ファイルの名前に入れる通し番号
+    temporary_serial: AtomicU64,
     /// 読めないファイル（読むと失敗する。ディスクの印は取れる。たどったあとのパス）
     unreadable: Mutex<HashSet<PathBuf>>,
     /// 作ったフォルダ
@@ -160,11 +176,28 @@ struct HeldWrite {
     path: PathBuf,
     bytes: Arc<[u8]>,
     logged_name: String,
+    /// 頼まれたときに決めた書き方
+    start: Start,
     outcome: WriteOutcome,
     sender: smol::channel::Sender<()>,
     /// 待たれた時間の合計（[`Host::wait_for_writes`] の上限を足していく。[`MemoryHost::writes_take`] に届いたら書く）
     waited: Duration,
 }
+
+/// 頼まれたときに決めた保存の書き方（本物の裏のスレッドが、書く先を調べて一時ファイルを作るまで）
+#[derive(Debug)]
+enum Start {
+    /// 一時ファイル（このパス）に書いてから名前を替える
+    ViaTemporary,
+    /// その場で書く
+    InPlace(InPlaceReason),
+    /// 一時ファイルを作れずに失敗する
+    Fail(std::io::ErrorKind),
+}
+
+/// テストの環境の自分の番号と、ほかの人の番号（持ち主を比べる）
+const OWN_ID: u32 = 1000;
+const OTHER_ID: u32 = 1001;
 
 /// 書き出された入力の記録（[`MemoryHost::recordings`]）
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -200,6 +233,11 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// 保存の結果の置き場の、書いている状態
+fn phase_of(outcome: &WriteOutcome) -> std::sync::MutexGuard<'_, WritePhase> {
+    lock(outcome.phase_mutex())
 }
 
 /// `value` を待つ Future。`held` で待たせていれば、`held` から渡すまで届かない
@@ -320,6 +358,55 @@ impl MemoryHost {
     pub fn with_unwritable(self, path: &str) -> Self {
         lock(&self.unwritable).insert(PathBuf::from(path));
         self
+    }
+
+    /// ハードリンクが 2 つ以上あるファイルにする（保存はその場で書く）
+    pub fn with_hard_link(self, path: &str) -> Self {
+        let resolved = self.resolve(Path::new(path));
+        lock(&self.hard_links).insert(resolved);
+        self
+    }
+
+    /// 持ち主がほかの人のファイルにする（一時ファイルに持ち主を当てられないので、保存はその場で書く）
+    pub fn with_other_owner(self, path: &str) -> Self {
+        let resolved = self.resolve(Path::new(path));
+        lock(&self.other_owners).insert(resolved);
+        self
+    }
+
+    /// 一時フォルダを置く（直下のファイルの保存はその場で書く）
+    pub fn with_temporary_folder(self, dir: &str) -> Self {
+        lock(&self.temporary_folders).push(PathBuf::from(dir));
+        self
+    }
+
+    /// `path` への次の名前を替える保存を、手順 `step` でエラー `kind` にする（どうなるかは Core の
+    /// [`save_method::after_failure`] が答える: その場で書く保存に戻るか、失敗する）
+    pub fn fail_next_save(&self, path: &str, step: FailedStep, kind: std::io::ErrorKind) {
+        let resolved = self.resolve(Path::new(path));
+        lock(&self.save_failures).insert(resolved, (step, kind));
+    }
+
+    /// 書けた保存の書き方（書けた順）
+    pub fn save_methods(&self) -> Vec<SaveMethod> {
+        lock(&self.save_methods).clone()
+    }
+
+    /// ファイルの番号（inode。たどったあとのパスのもの。ないファイルは `None`）
+    pub fn inode(&self, path: &str) -> Option<u64> {
+        let resolved = self.resolve(Path::new(path));
+        lock(&self.inodes).get(&resolved).copied()
+    }
+
+    /// 待たせている保存の、書いている状態（頼まれた順）
+    pub fn held_write_phases(&self) -> Vec<WritePhase> {
+        lock(&self.held_writes)
+            .as_ref()
+            .map_or_else(Vec::new, |held| {
+                held.iter()
+                    .map(|write| phase_of(&write.outcome).clone())
+                    .collect()
+            })
     }
 
     /// 読めないファイルにする・読めるファイルに戻す（ほかのアプリがアクセス権を変えた。ディスクの印は取れる）
@@ -654,25 +741,202 @@ impl MemoryHost {
 
     /// 待たせていた保存 1 つを書いて、結果を渡す
     fn finish_held(&self, write: &HeldWrite) {
-        write
-            .outcome
-            .put(self.write_now(&write.path, &write.bytes, &write.logged_name));
+        write.outcome.put(self.finish(
+            &write.path,
+            &write.bytes,
+            &write.logged_name,
+            &write.start,
+            &write.outcome,
+        ));
         // 待っている側がもういなければ（タブを閉じた）知らせない（書くことは書く）
         let _ = write.sender.try_send(());
     }
 
-    /// 保存を書き、書けたら書いたあとの印を取る（書けないファイル: [`Self::with_unwritable`]。シンボリックリンクは、
-    /// リンク先に書く）
-    fn write_now(&self, path: &Path, bytes: &[u8], logged_name: &str) -> WriteResult {
+    /// 書く先を調べた結果（本物の `file::save` が `lstat`・`stat` で調べるもの）
+    fn facts(&self, path: &Path) -> FileFacts {
+        let resolved = self.resolve(path);
+        let exists = lock(&self.files).contains_key(&resolved);
+        let file = if exists {
+            let mode = lock(&self.modes)
+                .get(&resolved)
+                .map_or(0o644, |mode| mode.bits());
+            let unwritable = lock(&self.unwritable);
+            let denied = unwritable.contains(path) || unwritable.contains(&resolved);
+            FileKind::Regular {
+                links: if lock(&self.hard_links).contains(&resolved) {
+                    2
+                } else {
+                    1
+                },
+                mode: 0o100_000 | mode,
+                flags: 0,
+                write: if denied {
+                    WriteAccess::Denied
+                } else {
+                    WriteAccess::Allowed
+                },
+            }
+        } else if lock(&self.symlinks).contains_key(&normalize(path)) {
+            FileKind::DanglingLink
+        } else {
+            FileKind::Missing
+        };
+        let top = resolved.parent().is_some_and(|parent| {
+            lock(&self.temporary_folders)
+                .iter()
+                .any(|dir| dir == parent)
+        });
+        FileFacts {
+            file,
+            folder: if top {
+                FolderKind::TemporaryTop
+            } else {
+                FolderKind::Other
+            },
+        }
+    }
+
+    /// 保存を頼まれたときに、書き方を決めて、書いている状態を移す（本物の裏のスレッドが、書く先を調べて一時ファイルを
+    /// 作り、持ち主を当てて確かめるまで。待たせている保存も、決めた書き方の状態を見せる）
+    fn start(&self, path: &Path, outcome: &WriteOutcome) -> Start {
+        let resolved = self.resolve(path);
+        let reason = match save_method::choose(&self.facts(path)) {
+            SaveMethod::InPlace(reason) => reason,
+            SaveMethod::Rename => match self.via_temporary(path, &resolved, outcome) {
+                Ok(()) => return Start::ViaTemporary,
+                Err(start) => return start,
+            },
+        };
+        let _ = phase_of(outcome).enter_in_place();
+        Start::InPlace(reason)
+    }
+
+    /// 名前を替える保存の一時ファイルを作り、持ち主を当てて確かめる。作れない・当てられないなら、その場で書くか失敗
+    /// する書き方（`Err`）
+    fn via_temporary(
+        &self,
+        path: &Path,
+        resolved: &Path,
+        outcome: &WriteOutcome,
+    ) -> Result<(), Start> {
+        // 書けない名前（ないファイル）は、フォルダに書けないものとして、一時ファイルを作れない
+        let refused = lock(&self.unwritable)
+            .contains(path)
+            .then_some(std::io::ErrorKind::PermissionDenied);
+        let failure = refused.or_else(|| self.take_failure(resolved, FailedStep::CreateTemporary));
+        if let Some(kind) = failure {
+            return match save_method::after_failure(FailedStep::CreateTemporary, kind) {
+                AfterFailure::InPlace(reason) => {
+                    let _ = phase_of(outcome).enter_in_place();
+                    Err(Start::InPlace(reason))
+                }
+                AfterFailure::Fail => Err(Start::Fail(kind)),
+            };
+        }
+        let id = TemporaryId {
+            process: std::process::id(),
+            serial: self.temporary_serial.fetch_add(1, Ordering::Relaxed),
+        };
+        let name = resolved.file_name().unwrap_or_default();
+        let mut phase = phase_of(outcome);
+        let _ = phase.created(resolved.with_file_name(save_method::temporary_name(name, id)));
+        let original = Ownership {
+            owner: if lock(&self.other_owners).contains(resolved) {
+                OTHER_ID
+            } else {
+                OWN_ID
+            },
+            group: OWN_ID,
+            mode: 0o644,
+        };
+        let made = Ownership {
+            owner: OWN_ID,
+            ..original
+        };
+        save_method::check_prepared(original, made).map_err(|reason| {
+            let _ = phase.enter_in_place();
+            Start::InPlace(reason)
+        })
+    }
+
+    /// 次の保存で失敗させる手順が `step` なら、そのエラーの種類（一度だけ）
+    fn take_failure(&self, resolved: &Path, step: FailedStep) -> Option<std::io::ErrorKind> {
+        let mut failures = lock(&self.save_failures);
+        match failures.get(resolved) {
+            Some(&(failing, kind)) if failing == step => {
+                failures.remove(resolved);
+                Some(kind)
+            }
+            _ => None,
+        }
+    }
+
+    /// 決めた書き方で書き、書けたら書いたあとの印を取る（本物と同じく、名前を替える保存は inode を新しくし、その場で
+    /// 書く保存は保つ。書けてから保存したことのログを書く）。手放されていたら書かない
+    fn finish(
+        &self,
+        path: &Path,
+        bytes: &[u8],
+        logged_name: &str,
+        start: &Start,
+        outcome: &WriteOutcome,
+    ) -> WriteResult {
+        let reason = match start {
+            Start::Fail(kind) => return Err(SaveError::Io(std::io::Error::from(*kind))),
+            Start::InPlace(reason) => *reason,
+            Start::ViaTemporary => match self.rename(path, bytes, logged_name, outcome)? {
+                Some(reason) => reason,
+                None => return Ok(self.disk_stamp(path)),
+            },
+        };
         if lock(&self.unwritable).contains(path) {
             return Err(SaveError::Io(std::io::Error::from(
                 std::io::ErrorKind::PermissionDenied,
             )));
         }
         self.write_bytes(&self.resolve(path), bytes.to_vec());
-        // 本物（`file::save`）と同じく、書けてから保存したことのログを書く
-        log::info!("file.saved name={logged_name} bytes={}", bytes.len());
+        log::info!(
+            "file.saved name={logged_name} bytes={} method=in_place reason={}",
+            bytes.len(),
+            reason.name()
+        );
+        lock(&self.save_methods).push(SaveMethod::InPlace(reason));
         Ok(self.disk_stamp(path))
+    }
+
+    /// 一時ファイルに書いてから名前を替える（ファイルの番号が新しくなる）。名前を替えられずにその場で書く保存へ戻るなら、
+    /// そのわけ
+    fn rename(
+        &self,
+        path: &Path,
+        bytes: &[u8],
+        logged_name: &str,
+        outcome: &WriteOutcome,
+    ) -> Result<Option<InPlaceReason>, SaveError> {
+        let resolved = self.resolve(path);
+        if let Some(kind) = self.take_failure(&resolved, FailedStep::WriteTemporary) {
+            return Err(SaveError::Io(std::io::Error::from(kind)));
+        }
+        if phase_of(outcome).may_rename() == Proceed::Stop {
+            return Err(SaveError::Abandoned);
+        }
+        if let Some(kind) = self.take_failure(&resolved, FailedStep::Rename) {
+            return match save_method::after_failure(FailedStep::Rename, kind) {
+                AfterFailure::InPlace(_) if phase_of(outcome).enter_in_place() == Proceed::Stop => {
+                    Err(SaveError::Abandoned)
+                }
+                AfterFailure::InPlace(reason) => Ok(Some(reason)),
+                AfterFailure::Fail => Err(SaveError::Io(std::io::Error::from(kind))),
+            };
+        }
+        lock(&self.inodes).insert(resolved.clone(), self.new_inode());
+        self.write_bytes(&resolved, bytes.to_vec());
+        log::info!(
+            "file.saved name={logged_name} bytes={} method=rename",
+            bytes.len()
+        );
+        lock(&self.save_methods).push(SaveMethod::Rename);
+        Ok(None)
     }
 
     /// 裏で読んだ結果 `value` を待つ Future（待たせていれば、[`Self::release_background`] で渡すまで届かない）
@@ -834,10 +1098,11 @@ impl Host for MemoryHost {
         logged_name: String,
         outcome: WriteOutcome,
     ) -> HostFuture<()> {
+        let start = self.start(path, &outcome);
         let mut held = lock(&self.held_writes);
         let Some(pending) = held.as_mut() else {
             drop(held);
-            outcome.put(self.write_now(path, &bytes, &logged_name));
+            outcome.put(self.finish(path, &bytes, &logged_name, &start, &outcome));
             return Box::pin(std::future::ready(()));
         };
         let (sender, receiver) = smol::channel::bounded(1);
@@ -845,6 +1110,7 @@ impl Host for MemoryHost {
             path: path.to_path_buf(),
             bytes,
             logged_name,
+            start,
             outcome,
             sender,
             waited: Duration::ZERO,

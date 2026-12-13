@@ -465,6 +465,11 @@ fn two_tabs_of_the_same_file<'a>(
     press(cx, "escape");
     run_command(cx, "sav! /w/a.txt");
     assert_eq!(host.bytes("/w/a.txt").as_deref(), Some(&b"new"[..]));
+    // 名前を替える保存（ファイルの番号が新しくなる）にも、もう 1 つのタブが気づく
+    assert_eq!(
+        host.save_methods(),
+        [zz_core::app::save_method::SaveMethod::Rename]
+    );
     (workspace, cx)
 }
 
