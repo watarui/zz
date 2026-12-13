@@ -372,10 +372,16 @@ impl Runner {
                 );
                 match outcome {
                     Ok((values, slow)) => {
+                        let peak = values
+                            .iter()
+                            .find(|(name, ..)| name == collect::RSS_PEAK)
+                            .map_or_else(String::new, |&(_, kind, kib)| {
+                                format!(", {} {}", collect::RSS_PEAK, kind.unit().show(kib))
+                            });
                         measured.samples.add(&case.name, values);
                         measured.slow.insert(case.name.clone(), slow);
                         println!(
-                            "ok   {} #{number} ({:.1} s, {load})",
+                            "ok   {} #{number} ({:.1} s, {load}{peak})",
                             case.name,
                             took.as_secs_f64()
                         );
