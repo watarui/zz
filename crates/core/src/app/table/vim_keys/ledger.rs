@@ -143,8 +143,12 @@ const fn describe(key: TableMeaning) -> &'static str {
         TableMeaning::CommandLine => crate::text!("Type an Ex command"),
         TableMeaning::Tab(tab) => keymap::describe(Bound::Command(KeyCommand::Tab(tab))),
         TableMeaning::App(command) => keymap::describe(Bound::App(command)),
+        TableMeaning::RefuseRecording => REFUSE_RECORDING,
     }
 }
+
+const REFUSE_RECORDING: &str =
+    crate::text!("Drops the next key and says macros cannot be recorded");
 
 const fn motion_text(motion: Motion) -> &'static str {
     match motion {
@@ -388,6 +392,16 @@ pub const TABLE_NOTES: &[TableNote] = &[
         crate::text!("W as w, B as b, e and E as the next cell"),
         TableVerdict::Aligned,
         crate::text!("Cells have no words or WORDs. Aliases keep the fingers going"),
+    ),
+    note(
+        &["q"],
+        crate::text!("Normal / Visual"),
+        keymap::describe(Bound::Command(KeyCommand::ToggleRecording)),
+        REFUSE_RECORDING,
+        TableVerdict::Keep,
+        crate::text!(
+            "The table has no replay of typed keys (. and macros). Without this, the a of qa started editing the cell"
+        ),
     ),
     note(
         &["dh", "db", "d0", "d^"],

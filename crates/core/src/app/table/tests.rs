@@ -1476,9 +1476,9 @@ fn g_hints_match_the_keys_the_table_takes() {
 #[test]
 fn keys_the_table_takes_from_the_text_bindings() {
     let cases = [
-        ("", "$/0123456789:?ABCDEGINOPSVWY[]^abcdeghijklnopsuvwxy|"),
-        ("vk", "$/0123456789:?BCDEGNOPSVWXY[]^bcdeghjklnopsvwxy|"),
-        ("Vk", "$/0123456789:?BCDEGNOPSVWXY[]^bcdeghjklnopsvwxy|"),
+        ("", "$/0123456789:?ABCDEGINOPSVWY[]^abcdeghijklnopqsuvwxy|"),
+        ("vk", "$/0123456789:?BCDEGNOPSVWXY[]^bcdeghjklnopqsvwxy|"),
+        ("Vk", "$/0123456789:?BCDEGNOPSVWXY[]^bcdeghjklnopqsvwxy|"),
         ("d", "$123456789EGW[]degjklw|"),
         ("y", "$123456789EGW[]egjklwy|"),
         ("c", "$123456789EGW[]cegjklw|"),
@@ -1519,6 +1519,38 @@ fn keys_kept_unlike_the_text_vim() {
     assert_eq!(table.selection(), Some((0, 1, 1, 2)));
     table.keys("h");
     assert_eq!(table.selection(), Some((0, 0, 1, 2)));
+}
+
+/// 表ではマクロを記録できない: Normal でも Visual でも、`q` は次の 1 文字（レジスタ）を待って捨て、記録できないと
+/// 知らせる（`qa` の `a` でセルを書き始めない）。待っている間はステータスバーに `q` を出す。捨てたあとのキーは、
+/// ふつうに効く
+#[test]
+fn q_refuses_to_record_a_macro_and_drops_the_register() {
+    for prefix in ["", "vj"] {
+        let mut table = Harness::new(TABLE);
+        table.keys(prefix);
+        let mode = table.table.mode();
+        let selection = table.selection();
+        table.keys("q");
+        assert_eq!(table.table.pending_keys(), "q", "{prefix:?}");
+        assert_eq!(table.notices(), [], "{prefix:?}");
+        table.keys("a");
+        assert_eq!(table.notices(), [Notice::NoMacroRecording], "{prefix:?}");
+        assert_eq!(table.editor, None, "{prefix:?}");
+        assert_eq!(table.table.pending_keys(), "", "{prefix:?}");
+        assert_eq!(table.table.mode(), mode, "{prefix:?}");
+        assert_eq!(table.selection(), selection, "{prefix:?}");
+        assert_eq!(table.text, TABLE, "{prefix:?}");
+        table.keys("<Esc>a");
+        assert!(table.editor.is_some(), "{prefix:?}");
+    }
+    // Esc で待つのをやめる（知らせない）
+    let mut table = Harness::new(TABLE);
+    table.keys("q<Esc>");
+    assert_eq!(table.table.pending_keys(), "");
+    assert_eq!(table.notices(), []);
+    table.keys("a");
+    assert!(table.editor.is_some());
 }
 
 /// `<Leader>` を Space にした表（`<Leader>f` でファイルを探す）

@@ -16,8 +16,8 @@ use zz_core::vim::{ModeKind, TabRequest};
 use super::super::table::{TABLE_ID, column_label_id, row_number_id, sheet_parses};
 use super::super::{DocumentView, DocumentViewEvent};
 use super::{
-    TABLE, big, cell, cursor, draft, mode, open, open_restored, plain_table, selection, shows,
-    table, text, text_cursor, text_view,
+    TABLE, big, cell, cursor, draft, message, mode, open, open_restored, plain_table, selection,
+    shows, table, text, text_cursor, text_view,
 };
 use crate::actions::{DeleteColumns, InsertRowBelow, ToggleTable};
 use crate::test_support::{act, capture_log, clipboard, clipboard_key, keys, primary};
@@ -431,6 +431,23 @@ fn gt_and_capital_gt_ask_for_the_next_and_previous_tab(cx: &mut TestAppContext) 
     assert_eq!(asked.take(), [TabRequest::Previous, TabRequest::Previous]);
     assert_eq!(cursor(&view, cx), (1, 1));
     assert_eq!(text(&view, cx), TABLE);
+    assert_eq!(mode(&view, cx), ModeKind::Normal);
+}
+
+/// 表ではマクロを記録できない: `qa` は知らせるだけで、`a` でセルを書き始めない（`qa:C3<CR>q` で A1 を書き換えない）
+#[gpui_kit::test]
+fn q_says_macros_cannot_be_recorded_and_does_not_edit_the_cell(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.csv", TABLE, table);
+    keys(cx, "qa");
+    assert_eq!(draft(&view, cx), None);
+    assert_eq!(mode(&view, cx), ModeKind::Normal);
+    assert_eq!(
+        message(&view, cx),
+        ("Macros cannot be recorded in the table".to_string(), true)
+    );
+    keys(cx, ":C3<enter>q");
+    assert_eq!(text(&view, cx), TABLE);
+    assert_eq!(cursor(&view, cx), (2, 2));
     assert_eq!(mode(&view, cx), ModeKind::Normal);
 }
 

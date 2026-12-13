@@ -826,6 +826,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "打ちかけのコマンドと選択をやめる",
     ),
     (
+        "Drops the next key and says macros cannot be recorded",
+        "次のキーを捨て、マクロを記録できないと知らせる",
+    ),
+    (
         "E13: File exists (add ! to override)",
         "E13: もうあるファイル（! を付けると上書きする）",
     ),
@@ -1398,6 +1402,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     (
         "Losing what you copied when nothing was deleted is a loss. One rule then covers d and c: nothing deleted, registers unchanged",
         "何も消していないのにコピーしたものを失うのは損。d と c を「消さなければレジスタは変わらない」の 1 つの規則にできる",
+    ),
+    (
+        "Macros cannot be recorded in the table",
+        "表ではマクロを記録できません",
     ),
     ("Make Executable", "実行できるようにする"),
     ("Make Non-Executable", "実行できないようにする"),
@@ -2643,6 +2651,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     (
         "The table has no leftward span other than | (to the column of the count). The rest to be added when asked for",
         "表には |（回数の列まで）のほかに左へ向けた範囲がない。ほかは要望が出たら足す",
+    ),
+    (
+        "The table has no replay of typed keys (. and macros). Without this, the a of qa started editing the cell",
+        "表にはキーを打ち直す再生（. とマクロ）がない。これがないと、qa の a でセルを書き始めていた",
     ),
     (
         "The table has nothing that rewrites whole rows",

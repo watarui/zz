@@ -19,7 +19,9 @@ use std::iter;
 
 use super::motion::{Motion, column_of, first_row, last_row};
 use super::operator::Operator;
-use super::{Caret, FindRequest, Mode, Selection, Shape, Step, Table, TableEffect, TableUse};
+use super::{
+    Caret, FindRequest, Mode, Notice, Selection, Shape, Step, Table, TableEffect, TableUse,
+};
 use crate::command::CommandId;
 use crate::key::{Key, KeyInput, MAX_COUNT, Modifier};
 use crate::pattern::Direction;
@@ -37,6 +39,15 @@ pub(super) struct Pending {
     operator: Option<(Operator, Option<usize>)>,
     /// 前置き（表で待つのは `g` `]` `[` `<Leader>`）
     lead: Option<Lead>,
+    /// 捨てるために待っている次の 1 文字
+    skip: Option<Skip>,
+}
+
+/// 受け付けずに捨てるために待つ、次の 1 文字
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Skip {
+    /// `q` のあとのマクロのレジスタ（表ではマクロを記録できない。`qa` の `a` でセルを書き始めない）
+    MacroRegister,
 }
 
 /// 表でのキーの意味（テキストの割り当て先を読み替えたもの）
@@ -72,6 +83,8 @@ enum TableMeaning {
     Tab(TabMove),
     /// アプリのコマンドを呼ぶ（`<Leader>` のあとのキー）
     App(CommandId),
+    /// マクロを記録しない（`q`）: 次の 1 文字（レジスタ）を待って捨て、記録できないと知らせる
+    RefuseRecording,
 }
 
 /// オペレータを当てる範囲
@@ -246,6 +259,8 @@ const fn either_command(command: KeyCommand) -> Option<TableMeaning> {
             (false, Direction::Backward) => Motion::PageUp,
         }),
         KeyCommand::Tab(tab) => TableMeaning::Tab(tab),
+        // 表にはキーを打ち直す再生（`.`・マクロ）がない
+        KeyCommand::ToggleRecording => TableMeaning::RefuseRecording,
         _ => return None,
     })
 }
@@ -312,6 +327,7 @@ impl Table {
         }
         keys.extend(self.pending.count.map(|count| count.to_string()));
         keys.extend(self.pending.lead.map(Lead::key));
+        keys.extend(self.pending.skip.map(|Skip::MacroRegister| "q"));
         keys
     }
 
@@ -382,6 +398,13 @@ impl Step<'_, '_> {
 
     fn vim_char(&mut self, ch: char) {
         let pending = self.table.pending;
+        // `q` のあとのレジスタ: 捨てて、記録できないと知らせる（Shell は打つたびに知らせを消すので、知らせるのは
+        // 待っていた 1 文字を受けたとき）
+        if let Some(Skip::MacroRegister) = pending.skip {
+            self.table.pending = Pending::default();
+            self.notify(Notice::NoMacroRecording);
+            return;
+        }
         match (ch.to_digit(10), pending.lead) {
             // 前置き（`g`）のあとの数字は受け付けず、打ちかけを捨てる（Vim と同じく `g3` は効かない。回数は `3gt` の
             // ように前置きの前に打つ）
@@ -488,6 +511,7 @@ impl Step<'_, '_> {
             }
             // テキストと同じく、Visual の選択はそのまま
             TableMeaning::App(command) => self.out.push(TableEffect::RunApp(command)),
+            TableMeaning::RefuseRecording => self.table.pending.skip = Some(Skip::MacroRegister),
         }
     }
 
