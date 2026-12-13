@@ -2131,6 +2131,11 @@ struct UndoSteps {
     /// 捨てる（[`crate::vim::VimEffect::DropRedo`]）ので、残るのは何も変えないマクロ（差分テストは、マクロを動かしたら
     /// 何も変えなくても段を作ったと見る）など
     redo_kept: bool,
+    /// Visual モードの `@`（選んだ行ごとにマクロを動かす）で、テキストを変え、マクロに `r` `~` があった段のうち、
+    /// いちばん後ろの段の番号（zz の元に戻せる段の数）。Neovim は、`r` `~` が変える文字がなくて失敗した行も段に
+    /// 数えるので、元に戻す・やり直すのあとのカーソルが、何も変わらなかった行に置かれることがある。zz は実際に
+    /// 変わった行に置く（何も変えない段と同じ根の違い）。どの行で失敗したかは見ず、`r` `~` があれば見分ける
+    char_change_step: Option<usize>,
 }
 
 /// 今のコマンド（Normal モードで何も待っていないときから打ったもの）について
@@ -2144,8 +2149,19 @@ struct CommandTyped {
     entered: bool,
     /// Insert・置換モードで、Neovim なら段を始めるキー（テキストを変えたキーと `Ctrl-D` `Ctrl-T`）を打った
     typed: bool,
-    /// マクロを動かした（`@`）
-    played: bool,
+    /// マクロを動かしたか（`@`）
+    played: Played,
+}
+
+/// コマンドの中でマクロを動かしたか（`@`）
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+enum Played {
+    #[default]
+    No,
+    /// Normal モードの `@`
+    Once,
+    /// Visual モードの `@`（選んだ行ごとに動かす）
+    OnLines,
 }
 
 /// 次に打つキーについて
@@ -2177,9 +2193,13 @@ impl UndoSteps {
             };
         }
         command.keys.push_str(key);
-        command.played |= matches!(mode, Mode::Normal | Mode::Visual(_))
-            && vim.vim.pending.continuation.is_none()
-            && key == "@";
+        if vim.vim.pending.continuation.is_none() && key == "@" {
+            match mode {
+                Mode::Normal if command.played == Played::No => command.played = Played::Once,
+                Mode::Visual(_) => command.played = Played::OnLines,
+                _ => {}
+            }
+        }
         let typing = matches!(mode, Mode::Insert(_) | Mode::Replace(_));
         command.entered |= typing;
         let erasing = matches!(mode, Mode::Replace(_))
@@ -2217,17 +2237,24 @@ impl UndoSteps {
             self.change_keys.clone_from(&command.keys);
         }
         let repeated = key == "." && last_change.is_some();
-        let played = command.played && !vim.vim.failed;
+        let played = command.played != Played::No && !vim.vim.failed;
         let change = recorded
             || played
             || repeated
             || typed.steps_anyway
             || command.keys == self.change_keys;
+        let char_change_on_lines =
+            command.played == Played::OnLines && text != command.start && played_char_change(vim);
         if change && text == command.start && (command.typed || !command.entered) {
             self.reach(vim.undo_steps());
             self.redo_kept |= vim.redo_steps() > 0;
         }
         self.redo_kept &= vim.redo_steps() > 0;
+        if char_change_on_lines {
+            let step = vim.undo_steps();
+            self.reach(step);
+            self.char_change_step = Some(self.char_change_step.map_or(step, |last| last.max(step)));
+        }
     }
 
     /// zz の元に戻せる段が `steps` より多くないときに `u` を打つと、Neovim と違う段を戻す
@@ -2244,8 +2271,35 @@ impl UndoSteps {
                 "u" => self
                     .reaches
                     .is_some_and(|reaches| vim.undo_steps() < reaches + count),
-                _ => self.redo_kept && vim.redo_steps() > 0,
+                _ => {
+                    vim.redo_steps() > 0
+                        && (self.redo_kept
+                            || self
+                                .char_change_step
+                                .is_some_and(|step| vim.undo_steps() < step))
+                }
             }
+    }
+}
+
+/// 最後に動かしたマクロに `r` か `~` のキーがある（[`UndoSteps::char_change_step`]）。マクロとして記録していない
+/// レジスタ（ヤンクした文字列）を動かしたなら、ありうるものとして見る。`@:`（Ex コマンドの繰り返し）は見ない
+fn played_char_change(vim: &Harness) -> bool {
+    let memory = &vim.vim.memory;
+    match memory.last_macro {
+        None | Some(':') => false,
+        Some(name) => memory.macros.get(&name).is_none_or(|steps| {
+            steps.iter().any(|step| {
+                matches!(
+                    step,
+                    ReplayStep::Key(KeyInput {
+                        key: Key::Char('r' | '~'),
+                        modifier: Modifier::None,
+                        ..
+                    })
+                )
+            })
+        }),
     }
 }
 
@@ -3449,6 +3503,11 @@ fn only_undo_after_unchanged_edits_is_skipped() {
         ("\n|\na", ":m0<CR>u"),
         ("ab\n|ab", ":m0<CR>Gu"),
         ("ab\n|ab", "ma:'am0<CR>Gu"),
+        // Visual モードの `@` で、`r` `~` が失敗した行のある段（Neovim はその行も段に数え、カーソルを置く）
+        ("|\n009", "qqrXqVG@qu"),
+        ("|\n009", "qqrXqVG@qu<C-r>"),
+        ("|\n009", "qq~qVG@qu"),
+        ("|\n009", "qqrXqVG@qxuu"),
     ] {
         assert_eq!(
             skipped(marked, keys),
@@ -3483,6 +3542,10 @@ fn only_undo_after_unchanged_edits_is_skipped() {
         ("|ab", ":marks<CR>u"),
         // オペレータのあとの `Ctrl-A` はオペレータを捨てるだけ
         ("|ab", "d<C-a>u"),
+        // Visual モードの `@` でも、`r` `~` のないマクロと、範囲でなく 1 行で動かしたマクロは比べる
+        ("|\n009", "qqxqVG@qu"),
+        ("|\n009", "qqrXqj@qggu<C-r>"),
+        ("|a\n009", "qqrXqVG@qxu"),
     ] {
         assert_eq!(skipped(marked, keys), None, "{marked:?} {keys:?}");
     }
@@ -4500,6 +4563,24 @@ fn register_puts_right_after_insert_ctrl_o_are_compared() {
             ("a|b\ncd", "yiwiX<C-o>0Y<C-r><C-o>0<Esc>G\".p"),
             ("a|b\ncd\nef", "iR<C-o>dj<C-r>1<Esc>G\".p"),
             ("a|b\ncd", "iR<C-o>dG<C-r>1<Esc>G\".p"),
+        ],
+    );
+}
+
+/// Insert モードの `Ctrl-O` のあとの Visual モードの `~` `g~` は、行の最後の文字を変えても選択の始まりへ戻る
+/// （Normal モードの `~` はカーソルを右へ進めるので、行の最後の文字を変えたら行末へ）
+#[test]
+fn case_toggle_in_visual_mode_after_insert_ctrl_o_is_compared() {
+    assert_compared(
+        "insert-ctrl-o-visual-tilde",
+        &[
+            ("b|ar", "a<C-o>v~x<Esc>"),
+            ("b|ar", "a<C-o>vg~x<Esc>"),
+            ("b|ar", "a<C-o>vhg~x<Esc>"),
+            ("b|arz", "a<C-o>v~x<Esc>"),
+            ("b|ar", "a<C-o>~x<Esc>"),
+            ("b|ar", "a<C-o>vU x<Esc>"),
+            ("b|ar", "aa0<C-d><C-o>vgNgngg~a0<C-d><Esc>"),
         ],
     );
 }

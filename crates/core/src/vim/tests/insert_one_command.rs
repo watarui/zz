@@ -57,6 +57,12 @@ const CASES: &[(&str, &str, &str)] = &[
     ("ab\nc|d\nef\n\ngh", "A<C-o>ddy<Esc>", "ab\nef|y\n\ngh"),
     ("abc\nd|e", "A<C-o>ddy<Esc>", "ab|yc"),
     ("ab|cd\nef gh", "i<C-o>~y<Esc>", "abC|yd\nef gh"),
+    // `~` で行の最後の文字を変えたら行末から。Visual モードの `~` `g~` はカーソルを選択の始まりに置くだけなので、
+    // 選択の始まりから
+    ("b|ar", "a<C-o>~x<Esc>", "baR|x"),
+    ("b|ar", "a<C-o>v~x<Esc>", "ba|xR"),
+    ("b|ar", "a<C-o>vg~x<Esc>", "ba|xR"),
+    ("b|arz", "a<C-o>v~x<Esc>", "ba|xRz"),
     ("ab\nc|d\nef\n\ngh", "i<C-o>3~y<Esc>", "ab\ncD|y\nef\n\ngh"),
     ("ab|cd\nef gh", "ix<C-o>rZy<Esc>", "abx|yZd\nef gh"),
     ("ab|cd\nef gh", "A<C-o>rZy<Esc>", "abcZ|y\nef gh"),

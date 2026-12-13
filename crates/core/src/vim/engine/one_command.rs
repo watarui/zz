@@ -264,7 +264,9 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             let deleted = self.text.substring(range.clone());
             let end = if replaced.is_empty() && !deleted.is_empty() && !deleted.starts_with('\n') {
                 Some(range.start)
-            } else if typed('~') {
+            } else if typed('~') && visual.is_none() {
+                // Normal モードの `~` はカーソルを右へ進めるので、行の最後の文字を変えたら行末へ。Visual モードの
+                // `~` `g~` はカーソルを選択の始まりに置くだけ（Neovim と同じ）
                 Some(range.start + replaced.len())
             } else {
                 None
