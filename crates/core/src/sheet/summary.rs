@@ -28,7 +28,7 @@ impl CellSummary {
     }
 }
 
-/// セルの値の並びを要約する。合計は Neumaier 法で足す（[`CompensatedSum`]。`1e300, 1, -1e300` は 1）
+/// セルの値の並びを要約する。合計は、丸めで落ちた分も足す Neumaier 法で足す（`1e300, 1, -1e300` は 1）
 #[must_use]
 pub fn summarize<V: AsRef<str>>(values: impl IntoIterator<Item = V>) -> CellSummary {
     let mut cells = 0;
