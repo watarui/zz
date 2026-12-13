@@ -145,6 +145,34 @@ mod tests {
         }
     }
 
+    /// macOS の違いのファイル（`scenes/trees/mac/<シナリオ>.tree`）は、どれも基準のあるシナリオのもので、どの行も基準に
+    /// 当てられる（画像の名前が基準にある・`-` の行が基準の構造にある・`+` の行が基準の構造にない）
+    #[test]
+    fn every_macos_deviation_fits_its_baseline() {
+        let dir = scenes_dir().join(element_tree::BASELINE_DIR);
+        let Ok(files) = fs::read_dir(dir.join(element_tree::MAC_DIR)) else {
+            return;
+        };
+        for file in files {
+            let path = file.unwrap().path();
+            assert_eq!(
+                path.extension().and_then(|extension| extension.to_str()),
+                Some(element_tree::BASELINE_EXTENSION),
+                "{}",
+                path.display()
+            );
+            let baseline_path = dir.join(path.file_name().unwrap());
+            let baseline = fs::read_to_string(&baseline_path)
+                .map_err(|error| format!("{}: no baseline ({error})", path.display()))
+                .unwrap();
+            let deviations = fs::read_to_string(&path).unwrap();
+            let stale = element_tree::stale_deviations(&baseline, &deviations)
+                .map_err(|error| format!("{}: {error}", path.display()))
+                .unwrap();
+            assert_eq!(stale, Vec::<String>::new(), "{}", path.display());
+        }
+    }
+
     #[test]
     fn unknown_scene_names_are_errors() {
         let error = load_dir(&scenes_dir(), &["no-such-scene".to_string()]).unwrap_err();

@@ -9,6 +9,9 @@
 //!   ファイルの頭に、そのとき使えたフォントを書く（[`FONTS`] の行）。基準とフォントが違えば、場所と大きさは比べず、
 //!   構造の行（[`structure_line`]。場所と大きさを除いた行で、見えていない要素は入れない）だけを比べる
 //!   （[`Places::FontsDiffer`]）
+//! - macOS は、基準の構造に macOS の違い（[`MAC_DIR`] のファイル。macOS の構造が基準の構造と違う所だけ）を当てた
+//!   ものと、構造だけを比べる（[`Side::Mac`]）。macOS の違いは macOS の `--accept` が書き（[`mac_deviations`]）、
+//!   Linux の `--accept` が新しい基準に合わなくなった行を消す（[`drop_stale_deviations`]）
 //! - 画像ごとの区切りの行に、ウインドウの大きさを書く（`== 10-typed 1280x800`）
 //! - 画像のピクセルは比べない（画像は人と作業エージェントが目で見るために撮る）
 //! - 長い値（本文の入力欄の値は本文そのもの）は、長さとハッシュだけを書く（[`LONGEST_SHOWN_VALUE`]）
@@ -32,6 +35,12 @@ pub const BASELINE_DIR: &str = "trees";
 /// macOS の違いを置くフォルダ（[`BASELINE_DIR`] の下。macOS の構造が基準の構造と違う所だけを、シナリオごとの
 /// `<シナリオ>.tree` に書く）
 pub const MAC_DIR: &str = "mac";
+
+/// macOS の違いのファイルの、基準の構造にあって macOS にない構造の行の頭
+pub const DEVIATION_MISSING: &str = "- ";
+
+/// macOS の違いのファイルの、macOS にだけある構造の行の頭
+pub const DEVIATION_EXTRA: &str = "+ ";
 
 /// 基準のファイルの拡張子（`<シナリオ>.tree`）
 pub const BASELINE_EXTENSION: &str = "tree";
@@ -425,8 +434,8 @@ impl LayoutProblem {
 /// よい要素の ID の並びの頭。`.` でつないだ ID が、要素の ID の並びのどこかに続けて出てくれば、その要素は除く）。
 /// 合わなかったことを、要素の並びの順に返す
 ///
-/// - はみ出しは、見えている要素だけを見る。スクロールする一覧の中の要素（[`SCROLLED_SUFFIX`]・
-///   [`TABLE_HEAD_PREFIX`]）と、大きさ 0 の要素は除く（一覧の行は窓の端で切れるのがふつう）
+/// - はみ出しは、見えている要素だけを見る。スクロールする一覧の中の要素（ID の並びに、名前が `-scroll-bounce` で
+///   終わる ID か `table-head` で始まる ID があるもの）と、大きさ 0 の要素は除く（一覧の行は窓の端で切れるのがふつう）
 /// - 重なりは、見えていて役割のある要素どうしで、親（ID の並びの最後を除いたもの）が同じものだけを見る。役割の
 ///   ない箱（キーガイド・メニュー・表）は、本文の上に重ねて出すのがふつうなので見ない
 #[must_use]
@@ -679,6 +688,8 @@ pub struct Comparison {
     pub places: Places,
     /// 基準と違う所（同じなら空）
     pub differences: Vec<Difference>,
+    /// 当てられなかった macOS の違いの行（合わなくなった macOS の違い。`<画像> - <行>` の形）
+    pub stale: Vec<String>,
 }
 
 /// 場所と大きさを比べたか
@@ -693,6 +704,9 @@ pub enum Places {
         /// 今のフォントの行の中身
         now: String,
     },
+    /// macOS なので、比べなかった（構造だけを、macOS の違いを当てた基準の構造と比べた。macOS ではフォントを
+    /// 固定できない）
+    Mac,
 }
 
 /// 基準と違う所 1 つ
@@ -735,25 +749,44 @@ pub struct Moved {
     pub now: String,
 }
 
-/// 基準のファイルの中身と、今のファイルの中身を比べる。画像は名前で対にし、要素の行は並びによらず比べる
-/// （並びは場所で決まるので、場所が同じなら行も同じ）。フォントが同じなら、場所と大きさまで比べ、場所と大きさを
-/// 除けば同じ行は [`Moved`] にまとめる。フォントが違えば、構造の行（[`structure_line`]）だけを比べる
+/// どの OS の要素のツリーとして比べるか
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Side<'a> {
+    /// Linux。基準とフォントが同じなら場所と大きさまで、違えば構造だけを比べる
+    Linux,
+    /// macOS。構造だけを、基準の構造に macOS の違い（[`MAC_DIR`] のファイルの中身。なければ `None`）を当てたものと
+    /// 比べる
+    Mac(Option<&'a str>),
+}
+
+/// 基準のファイルの中身と、今のファイルの中身を、OS `side` の要素のツリーとして比べる。画像は名前で対にし、要素の
+/// 行は並びによらず比べる（並びは場所で決まるので、場所が同じなら行も同じ）。Linux で基準とフォントが同じなら、
+/// 場所と大きさまで比べ、場所と大きさを除けば同じ行は [`Moved`] にまとめる。それ以外は、構造の行
+/// （[`structure_line`]）だけを比べる。macOS では、基準の構造に macOS の違いを当ててから比べ、当てられなかった
+/// 違いの行は [`Comparison::stale`] に入れる（合否は、当てられた行だけで比べた結果で決める）
 ///
 /// # Errors
 ///
-/// どちらかがファイルの形でないときは、どちらのどこがおかしいかを書いた文
-pub fn compare(baseline: &str, now: &str) -> Result<Comparison, String> {
+/// どれかがファイルの形でないときは、どれのどこがおかしいかを書いた文
+pub fn compare(baseline: &str, now: &str, side: Side<'_>) -> Result<Comparison, String> {
     let baseline = read(baseline).map_err(|error| format!("the baseline: {error}"))?;
     let now = read(now).map_err(|error| format!("this run: {error}"))?;
-    let places = if baseline.fonts == now.fonts {
-        Places::Compared
-    } else {
-        Places::FontsDiffer {
+    let deviations = match side {
+        Side::Mac(Some(text)) => {
+            read_deviations(text).map_err(|error| format!("the macOS deviations: {error}"))?
+        }
+        Side::Linux | Side::Mac(None) => Vec::new(),
+    };
+    let places = match side {
+        Side::Mac(_) => Places::Mac,
+        Side::Linux if baseline.fonts == now.fonts => Places::Compared,
+        Side::Linux => Places::FontsDiffer {
             baseline: baseline.fonts.to_string(),
             now: now.fonts.to_string(),
-        }
+        },
     };
     let mut differences = Vec::new();
+    let mut stale = stale_shots(&baseline, &deviations);
     for expected in &baseline.shots {
         let Some(found) = now.shots.iter().find(|shot| shot.name == expected.name) else {
             differences.push(Difference::MissingShot(expected.name.to_string()));
@@ -766,25 +799,16 @@ pub fn compare(baseline: &str, now: &str) -> Result<Comparison, String> {
                 now: found.size.to_string(),
             });
         }
-        let (moved, missing, extra) = match places {
-            Places::Compared => {
-                let (missing, extra) = line_differences(&expected.elements, &found.elements);
-                pair_moved(missing, extra)
-            }
-            Places::FontsDiffer { .. } => {
-                let structure = |lines: &[&str]| -> Vec<String> {
-                    lines
-                        .iter()
-                        .filter_map(|line| structure_line(line))
-                        .collect()
-                };
-                let (expected, found) = (structure(&expected.elements), structure(&found.elements));
-                let (missing, extra) = line_differences(
-                    &expected.iter().map(String::as_str).collect::<Vec<_>>(),
-                    &found.iter().map(String::as_str).collect::<Vec<_>>(),
-                );
-                (Vec::new(), missing, extra)
-            }
+        let (moved, missing, extra) = if places == Places::Compared {
+            let (missing, extra) = line_differences(&expected.elements, &found.elements);
+            pair_moved(missing, extra)
+        } else {
+            let deviation = deviations.iter().find(|shot| shot.name == expected.name);
+            let (structure, left) = deviated(&structure_of(&expected.elements), deviation);
+            stale.extend(left);
+            let found = structure_of(&found.elements);
+            let (missing, extra) = line_differences(&as_strs(&structure), &as_strs(&found));
+            (Vec::new(), missing, extra)
         };
         if !moved.is_empty() || !missing.is_empty() || !extra.is_empty() {
             differences.push(Difference::Elements {
@@ -803,7 +827,259 @@ pub fn compare(baseline: &str, now: &str) -> Result<Comparison, String> {
     Ok(Comparison {
         places,
         differences,
+        stale,
     })
+}
+
+/// 要素の行の並びの、構造の行（見えていない要素は除く）
+fn structure_of(lines: &[&str]) -> Vec<String> {
+    lines
+        .iter()
+        .filter_map(|line| structure_line(line))
+        .collect()
+}
+
+fn as_strs(lines: &[String]) -> Vec<&str> {
+    lines.iter().map(String::as_str).collect()
+}
+
+/// 画像 1 枚ぶんの macOS の違い（[`MAC_DIR`] のファイルの、区切りの行のあとの `- `・`+ ` の行）
+#[derive(Debug, PartialEq, Eq)]
+struct ShotDeviation<'a> {
+    /// 画像の名前
+    name: &'a str,
+    /// 基準の構造にあって、macOS にない構造の行（`- `）
+    missing: Vec<&'a str>,
+    /// macOS にだけある構造の行（`+ `）
+    extra: Vec<&'a str>,
+}
+
+/// macOS の違いのファイルを読む（区切りの行は `== <画像の名前>`。ウインドウの大きさは書かない）
+fn read_deviations(text: &str) -> Result<Vec<ShotDeviation<'_>>, String> {
+    let mut shots: Vec<ShotDeviation> = Vec::new();
+    for line in text.lines() {
+        if let Some(name) = line.strip_prefix(SHOT) {
+            if name.is_empty() || name.contains(' ') {
+                return Err(format!("not a shot line: {line}"));
+            }
+            shots.push(ShotDeviation {
+                name,
+                missing: Vec::new(),
+                extra: Vec::new(),
+            });
+            continue;
+        }
+        let Some(shot) = shots.last_mut() else {
+            return Err(format!("a line before the first `{SHOT}…` line: {line}"));
+        };
+        match (
+            line.strip_prefix(DEVIATION_MISSING),
+            line.strip_prefix(DEVIATION_EXTRA),
+        ) {
+            (Some(missing), _) if !missing.is_empty() => shot.missing.push(missing),
+            (_, Some(extra)) if !extra.is_empty() => shot.extra.push(extra),
+            _ => {
+                return Err(format!(
+                    "not `{DEVIATION_MISSING}<structure line>` or `{DEVIATION_EXTRA}<structure line>`: {line}"
+                ));
+            }
+        }
+    }
+    Ok(shots)
+}
+
+/// macOS の違いのファイルの中身（違いのない画像は書かない。どの画像にも違いがなければ `None`: ファイルを置かない）
+fn write_deviations(shots: &[ShotDeviation<'_>]) -> Option<String> {
+    let mut text = String::new();
+    for shot in shots {
+        if shot.missing.is_empty() && shot.extra.is_empty() {
+            continue;
+        }
+        let _ = writeln!(text, "{SHOT}{}", shot.name);
+        for line in &shot.missing {
+            let _ = writeln!(text, "{DEVIATION_MISSING}{line}");
+        }
+        for line in &shot.extra {
+            let _ = writeln!(text, "{DEVIATION_EXTRA}{line}");
+        }
+    }
+    (!text.is_empty()).then_some(text)
+}
+
+/// 基準の構造 `structure` に macOS の違い `deviation` を当てる:（当てたあとの構造、当てられなかった行）。
+/// `- ` の行は、基準の構造に残っていれば 1 つ除き、なければ当てない。`+ ` の行は、基準の構造（当てる前）になければ
+/// 足し、あれば当てない（基準が変わって、macOS の違いが古くなった）。当てられなかった行は、`<画像> - <行>` の形
+fn deviated(
+    structure: &[String],
+    deviation: Option<&ShotDeviation<'_>>,
+) -> (Vec<String>, Vec<String>) {
+    let mut result = structure.to_vec();
+    let mut stale = Vec::new();
+    let Some(deviation) = deviation else {
+        return (result, stale);
+    };
+    for line in &deviation.missing {
+        match result.iter().position(|kept| kept == line) {
+            Some(index) => {
+                result.remove(index);
+            }
+            None => stale.push(format!("{} {DEVIATION_MISSING}{line}", deviation.name)),
+        }
+    }
+    for line in &deviation.extra {
+        if structure.iter().any(|kept| kept == line) {
+            stale.push(format!("{} {DEVIATION_EXTRA}{line}", deviation.name));
+        } else {
+            result.push((*line).to_string());
+        }
+    }
+    (result, stale)
+}
+
+/// 基準にない画像の macOS の違いの行（どれも当てられない。`<画像> - <行>` の形）
+fn stale_shots(baseline: &Tree<'_>, deviations: &[ShotDeviation<'_>]) -> Vec<String> {
+    deviations
+        .iter()
+        .filter(|deviation| {
+            !baseline
+                .shots
+                .iter()
+                .any(|shot| shot.name == deviation.name)
+        })
+        .flat_map(|deviation| {
+            let missing = deviation
+                .missing
+                .iter()
+                .map(|line| format!("{} {DEVIATION_MISSING}{line}", deviation.name));
+            let extra = deviation
+                .extra
+                .iter()
+                .map(|line| format!("{} {DEVIATION_EXTRA}{line}", deviation.name));
+            missing.chain(extra).collect::<Vec<_>>()
+        })
+        .collect()
+}
+
+/// macOS の今の要素のツリー `now` の構造が、基準 `baseline` の構造と違う所を、macOS の違いのファイルの中身にする
+/// （macOS の `--accept`）:（中身。違いがなければ `None`: ファイルを置かない、違いの行の数）
+///
+/// # Errors
+///
+/// どちらかがファイルの形でないとき。画像の名前かウインドウの大きさが基準と違うとき（macOS の違いは要素の行だけを
+/// 持つ）。macOS の違いで書き表せない違いがあるとき（基準に 1 つある構造の行が、macOS に 2 つある）
+pub fn mac_deviations(baseline: &str, now: &str) -> Result<(Option<String>, usize), String> {
+    /// 画像 1 枚ぶんの、基準の構造と、基準の構造にだけある行と、macOS にだけある行
+    struct Lines {
+        structure: Vec<String>,
+        missing: Vec<String>,
+        extra: Vec<String>,
+    }
+    let baseline = read(baseline).map_err(|error| format!("the baseline: {error}"))?;
+    let now = read(now).map_err(|error| format!("this run: {error}"))?;
+    let names = |tree: &Tree<'_>| -> Vec<String> {
+        tree.shots
+            .iter()
+            .map(|shot| format!("{} {}", shot.name, shot.size))
+            .collect()
+    };
+    if names(&baseline) != names(&now) {
+        return Err(format!(
+            "the shots or the window sizes differ from the baseline's ({} in the baseline, {} this time); \
+             the macOS deviations hold only element lines",
+            names(&baseline).join(", "),
+            names(&now).join(", ")
+        ));
+    }
+    let lines: Vec<Lines> = baseline
+        .shots
+        .iter()
+        .zip(&now.shots)
+        .map(|(expected, found)| {
+            let structure = structure_of(&expected.elements);
+            let (missing, extra) = line_differences(
+                &as_strs(&structure),
+                &as_strs(&structure_of(&found.elements)),
+            );
+            Lines {
+                structure,
+                missing,
+                extra,
+            }
+        })
+        .collect();
+    let mut count = 0;
+    let mut shots = Vec::new();
+    for (expected, lines) in baseline.shots.iter().zip(&lines) {
+        let shot = ShotDeviation {
+            name: expected.name,
+            missing: as_strs(&lines.missing),
+            extra: as_strs(&lines.extra),
+        };
+        let (_, left) = deviated(&lines.structure, Some(&shot));
+        if !left.is_empty() {
+            return Err(format!(
+                "macOS has a structure line more times than the baseline, which the macOS deviations \
+                 cannot hold: {}",
+                left.join(", ")
+            ));
+        }
+        count += shot.missing.len() + shot.extra.len();
+        shots.push(shot);
+    }
+    Ok((write_deviations(&shots), count))
+}
+
+/// 新しい基準 `baseline` に当てられなくなった macOS の違いの行を `deviations` から除く（Linux の `--accept`）:
+/// （除いたあとのファイルの中身。行が残らなければ `None`、除いた行）
+///
+/// # Errors
+///
+/// どちらかがファイルの形でないときは、どちらのどこがおかしいかを書いた文
+pub fn drop_stale_deviations(
+    baseline: &str,
+    deviations: &str,
+) -> Result<(Option<String>, Vec<String>), String> {
+    let baseline = read(baseline).map_err(|error| format!("the baseline: {error}"))?;
+    let shots =
+        read_deviations(deviations).map_err(|error| format!("the macOS deviations: {error}"))?;
+    let mut stale = stale_shots(&baseline, &shots);
+    let mut kept = Vec::new();
+    for expected in &baseline.shots {
+        let Some(deviation) = shots.iter().find(|shot| shot.name == expected.name) else {
+            continue;
+        };
+        let structure = structure_of(&expected.elements);
+        let (_, left) = deviated(&structure, Some(deviation));
+        let applies =
+            |sign: &str, line: &str| !left.contains(&format!("{} {sign}{line}", deviation.name));
+        kept.push(ShotDeviation {
+            name: deviation.name,
+            missing: deviation
+                .missing
+                .iter()
+                .copied()
+                .filter(|line| applies(DEVIATION_MISSING, line))
+                .collect(),
+            extra: deviation
+                .extra
+                .iter()
+                .copied()
+                .filter(|line| applies(DEVIATION_EXTRA, line))
+                .collect(),
+        });
+        stale.extend(left);
+    }
+    Ok((write_deviations(&kept), stale))
+}
+
+/// macOS の違い `deviations` のうち、基準 `baseline` に当てられない行（`<画像> - <行>` の形。基準のファイルと macOS
+/// の違いのファイルが合っていることを、シナリオを実行せずに確かめる）
+///
+/// # Errors
+///
+/// どちらかがファイルの形でないときは、どちらのどこがおかしいかを書いた文
+pub fn stale_deviations(baseline: &str, deviations: &str) -> Result<Vec<String>, String> {
+    drop_stale_deviations(baseline, deviations).map(|(_, stale)| stale)
 }
 
 /// 基準にだけある行 `missing` と今だけある行 `extra` のうち、場所と大きさを除けば同じものを、出てきた順に対にして
@@ -896,6 +1172,16 @@ impl Comparison {
             );
             let _ = writeln!(text, "- {FONTS}{baseline}");
             let _ = writeln!(text, "+ {FONTS}{now}");
+        }
+        if !self.stale.is_empty() {
+            let _ = writeln!(
+                text,
+                "{} macOS deviation line(s) no longer fit the baseline, so they are not applied",
+                self.stale.len()
+            );
+            for line in &self.stale {
+                let _ = writeln!(text, "? {line}");
+            }
         }
         for difference in &self.differences {
             match difference {
@@ -1385,6 +1671,7 @@ mod tests {
         Comparison {
             places,
             differences: Vec::new(),
+            stale: Vec::new(),
         }
     }
 
@@ -1392,6 +1679,7 @@ mod tests {
         Comparison {
             places: Places::Compared,
             differences,
+            stale: Vec::new(),
         }
     }
 
@@ -1406,7 +1694,7 @@ mod tests {
     fn the_same_tree_is_the_same() {
         let elements = [element("a", [0.0, 0.0, 1.0, 1.0])];
         let text = tree("mono", &[("01-a", &elements), ("02-b", &[])]);
-        let compared = compare(&text, &text).unwrap();
+        let compared = compare(&text, &text, Side::Linux).unwrap();
         assert_eq!(compared, same(Places::Compared));
         assert!(compared.is_same());
         assert_eq!(compared.report(), "");
@@ -1420,7 +1708,7 @@ mod tests {
         let b = element("b", [0.0, 5.0, 1.0, 1.0]);
         let baseline = tree("mono", &[("01-a", &[a.clone(), b.clone()])]);
         let now = tree("mono", &[("01-a", &[a])]);
-        let compared = compare(&baseline, &now).unwrap();
+        let compared = compare(&baseline, &now, Side::Linux).unwrap();
         assert_eq!(
             compared,
             differs(vec![Difference::Elements {
@@ -1447,7 +1735,7 @@ mod tests {
         moved.bounds = [0.0, 1.0, 1.0, 2.0];
         let baseline = tree("mono", &[("01-a", std::slice::from_ref(&a))]);
         let now = tree("mono", &[("01-a", std::slice::from_ref(&moved))]);
-        let compared = compare(&baseline, &now).unwrap();
+        let compared = compare(&baseline, &now, Side::Linux).unwrap();
         assert_eq!(
             compared,
             differs(vec![Difference::Elements {
@@ -1470,7 +1758,7 @@ mod tests {
         );
         let twice = tree("mono", &[("01-a", &[a.clone(), a.clone()])]);
         assert_eq!(
-            compare(&baseline, &twice),
+            compare(&baseline, &twice, Side::Linux),
             Ok(differs(vec![Difference::Elements {
                 shot: "01-a".to_string(),
                 moved: Vec::new(),
@@ -1489,7 +1777,7 @@ mod tests {
         let baseline = tree("mono", &[("01-a", std::slice::from_ref(&a))]);
         let now = tree("mono", &[("01-a", std::slice::from_ref(&focused))]);
         assert_eq!(
-            compare(&baseline, &now),
+            compare(&baseline, &now, Side::Linux),
             Ok(differs(vec![Difference::Elements {
                 shot: "01-a".to_string(),
                 moved: Vec::new(),
@@ -1504,7 +1792,7 @@ mod tests {
         let baseline = tree("mono", &[("01-a", &[]), ("02-b", &[])]);
         let now = tree("mono", &[("01-a", &[]), ("03-c", &[])]);
         assert_eq!(
-            compare(&baseline, &now),
+            compare(&baseline, &now, Side::Linux),
             Ok(differs(vec![
                 Difference::MissingShot("02-b".to_string()),
                 Difference::ExtraShot("03-c".to_string()),
@@ -1516,7 +1804,7 @@ mod tests {
     fn another_window_size_differs() {
         let baseline = tree("mono", &[("01-a", &[])]);
         let now = format!("{}{}", header("mono"), section("01-a", [100.0, 60.0], &[]));
-        let compared = compare(&baseline, &now).unwrap();
+        let compared = compare(&baseline, &now, Side::Linux).unwrap();
         assert_eq!(
             compared,
             differs(vec![Difference::WindowSize {
@@ -1562,7 +1850,7 @@ mod tests {
         let baseline = tree("mono -> A", &[("01-a", &[a.clone(), hidden])]);
         let moved = element("a", [3.0, 4.0, 5.0, 6.0]);
         let now = tree("mono -> B", &[("01-a", std::slice::from_ref(&moved))]);
-        let compared = compare(&baseline, &now).unwrap();
+        let compared = compare(&baseline, &now, Side::Linux).unwrap();
         assert_eq!(compared, same(other_fonts()));
         assert_eq!(
             compared.report(),
@@ -1578,7 +1866,7 @@ mod tests {
             &[("01-a", &[focused, element("b", [0.0, 9.0, 1.0, 1.0])])],
         );
         assert_eq!(
-            compare(&baseline, &now),
+            compare(&baseline, &now, Side::Linux),
             Ok(Comparison {
                 places: other_fonts(),
                 differences: vec![Difference::Elements {
@@ -1587,20 +1875,167 @@ mod tests {
                     missing: vec!["a".to_string()],
                     extra: vec!["a focused=true".to_string(), "b".to_string()],
                 }],
+                stale: Vec::new(),
             })
         );
+    }
+
+    /// 要素のツリー（フォントの行は `fonts`。`shots` は、画像の名前とウインドウの大きさと、その画像の要素の行）
+    fn tree_text(fonts: &str, shots: &[(&str, &str)]) -> String {
+        let mut text = header(fonts);
+        for (shot, lines) in shots {
+            let _ = write!(text, "== {shot}\n{lines}");
+        }
+        text
+    }
+
+    /// macOS では、基準の構造に macOS の違いを当ててから、構造だけを比べる
+    #[test]
+    fn macos_compares_the_structure_with_the_deviations_applied() {
+        let baseline = tree_text(
+            "A",
+            &[
+                ("01-a 100x50", "menu @0,0 9x9 role=Button\na @0,9 1x1\n"),
+                ("02-b 100x50", "a @0,9 1x1\n"),
+            ],
+        );
+        let now = tree_text(
+            "M",
+            &[
+                ("01-a 100x50", "a @3,3 2x2\nmac @0,2 1x1\n"),
+                ("02-b 100x50", "a @0,0 1x1\n"),
+            ],
+        );
+        let deviations = "== 01-a\n- menu role=Button\n+ mac\n";
+        assert_eq!(
+            compare(&baseline, &now, Side::Mac(Some(deviations))),
+            Ok(same(Places::Mac))
+        );
+        // macOS の違いがなければ、違う所として出す
+        let compared = compare(&baseline, &now, Side::Mac(None)).unwrap();
+        assert_eq!(
+            compared.differences,
+            [Difference::Elements {
+                shot: "01-a".to_string(),
+                moved: Vec::new(),
+                missing: vec!["menu role=Button".to_string()],
+                extra: vec!["mac".to_string()],
+            }]
+        );
+    }
+
+    /// 基準に合わなくなった macOS の違いの行は当てずに `stale` に入れ、合否は当てた行だけで決める
+    #[test]
+    fn stale_macos_deviations_are_not_applied() {
+        let baseline = tree_text("A", &[("01-a 100x50", "a @0,9 1x1\nb @0,0 1x1\n")]);
+        let now = tree_text("M", &[("01-a 100x50", "a @0,0 1x1\nb @0,0 1x1\n")]);
+        // `- gone` は基準の構造にない。`+ b` はすでに基準の構造にある。`03-c` は基準にない画像
+        let deviations = "== 01-a\n- gone\n+ b\n== 03-c\n+ c\n";
+        let compared = compare(&baseline, &now, Side::Mac(Some(deviations))).unwrap();
+        assert!(compared.is_same(), "{compared:?}");
+        assert_eq!(compared.stale, ["03-c + c", "01-a - gone", "01-a + b"]);
+        let report = compared.report();
+        assert!(
+            report.starts_with("3 macOS deviation line(s) no longer fit the baseline"),
+            "{report}"
+        );
+        assert!(report.contains("\n? 01-a - gone\n"), "{report}");
+        assert_eq!(
+            stale_deviations(&baseline, deviations),
+            Ok(vec![
+                "03-c + c".to_string(),
+                "01-a - gone".to_string(),
+                "01-a + b".to_string()
+            ])
+        );
+        // 合う行だけを残す。行が残らなければ `None`（ファイルを消す）
+        assert_eq!(
+            drop_stale_deviations(&baseline, "== 01-a\n- a\n+ gone\n- gone\n"),
+            Ok((
+                Some("== 01-a\n- a\n+ gone\n".to_string()),
+                vec!["01-a - gone".to_string()]
+            ))
+        );
+        assert_eq!(
+            drop_stale_deviations(&baseline, deviations).map(|(kept, _)| kept),
+            Ok(None)
+        );
+    }
+
+    /// macOS の `--accept` は、画像ごとの構造の違いを `- `・`+ ` の行で書き、違いのない画像は書かない
+    #[test]
+    fn macos_deviations_are_the_structure_differences() {
+        let baseline = tree_text(
+            "A",
+            &[
+                (
+                    "01-a 100x50",
+                    "menu @0,0 9x9 role=Button\na @0,9 1x1\nhid @0,0 0x0 hidden\n",
+                ),
+                ("02-b 100x50", "a @0,9 1x1\n"),
+            ],
+        );
+        let now = tree_text(
+            "M",
+            &[
+                ("01-a 100x50", "a @3,3 2x2\nmac @0,2 1x1\n"),
+                ("02-b 100x50", "a @0,0 1x1\n"),
+            ],
+        );
+        assert_eq!(
+            mac_deviations(&baseline, &now),
+            Ok((Some("== 01-a\n- menu role=Button\n+ mac\n".to_string()), 2))
+        );
+        assert_eq!(mac_deviations(&baseline, &baseline), Ok((None, 0)));
+    }
+
+    /// 画像の名前かウインドウの大きさが違うとき、基準に 1 つある構造の行が macOS に 2 つあるときは、macOS の違いに
+    /// 書けない
+    #[test]
+    fn macos_deviations_hold_only_element_lines() {
+        let baseline = tree_text("A", &[("01-a 100x50", "a @0,9 1x1\n")]);
+        for now in [
+            tree_text("M", &[("01-b 100x50", "a @0,9 1x1\n")]),
+            tree_text("M", &[("01-a 100x60", "a @0,9 1x1\n")]),
+            tree_text("M", &[("01-a 100x50", "a @0,9 1x1\n"), ("02-b 100x50", "")]),
+        ] {
+            let error = mac_deviations(&baseline, &now).unwrap_err();
+            assert!(
+                error.contains("the shots or the window sizes differ"),
+                "{error}"
+            );
+        }
+        let twice = tree_text("M", &[("01-a 100x50", "a @0,9 1x1\na @0,0 1x1\n")]);
+        let error = mac_deviations(&baseline, &twice).unwrap_err();
+        assert!(error.contains("01-a + a"), "{error}");
+    }
+
+    /// macOS の違いのファイルは、区切りの行（画像の名前だけ）のあとに `- `・`+ ` の行だけを置く
+    #[test]
+    fn a_broken_deviation_file_is_an_error() {
+        let baseline = tree_text("A", &[("01-a 100x50", "a @0,9 1x1\n")]);
+        for (deviations, expected) in [
+            ("- a\n", "a line before the first"),
+            ("== 01-a 100x50\n- a\n", "not a shot line"),
+            ("== 01-a\na\n", "not `- <structure line>`"),
+            ("== 01-a\n- \n", "not `- <structure line>`"),
+        ] {
+            let error = compare(&baseline, &baseline, Side::Mac(Some(deviations))).unwrap_err();
+            assert!(error.starts_with("the macOS deviations: "), "{error}");
+            assert!(error.contains(expected), "{deviations:?}: {error}");
+        }
     }
 
     #[test]
     fn a_file_without_the_fonts_line_or_with_a_stray_element_is_an_error() {
         assert!(
-            compare("== 01-a 1x1\n", &header("mono"))
+            compare("== 01-a 1x1\n", &header("mono"), Side::Linux)
                 .unwrap_err()
                 .contains("the baseline")
         );
         let stray = format!("{}a @0,0 1x1\n", header("mono"));
         assert!(
-            compare(&header("mono"), &stray)
+            compare(&header("mono"), &stray, Side::Linux)
                 .unwrap_err()
                 .contains("this run")
         );
