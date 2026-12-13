@@ -171,7 +171,8 @@ fn type_literally(cx: &mut VisualTestContext, text: &str) {
 }
 
 /// 表の Visual で `:` を開くと、選択をやめて空のコマンドラインになる（Vim のように `'<,'>` は入れない）。
-/// 範囲を付けた `:'<,'>C3` は表のコマンドにせず、Vim のコマンドとして読む（読めないコマンド）。カーソルは動かない
+/// 範囲を付けた `:'<,'>C3` は表のコマンドにせず、Vim のコマンドとして読む（表の選択は `'<` `'>` のマークを付けないので、
+/// マークがないと知らせる）。カーソルは動かない
 #[gpui_kit::test]
 fn a_cell_name_with_a_visual_range_is_left_to_vim(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.csv", TABLE, table);
@@ -190,10 +191,7 @@ fn a_cell_name_with_a_visual_range_is_left_to_vim(cx: &mut TestAppContext) {
     keys(cx, "<enter>");
     assert_eq!(cursor(&view, cx), (1, 0));
     assert!(command_line_closed(&view, cx));
-    assert_eq!(
-        message(&view, cx),
-        ("E492: Not an editor command: '<,'>C3".to_string(), true)
-    );
+    assert_eq!(message(&view, cx), ("E20: Mark not set".to_string(), true));
 }
 
 /// 表のコマンドでセルへ動いても、テキストの Vim のジャンプリストと `''` は変わらない（表の `G` `gg` と同じく、

@@ -100,6 +100,60 @@ fn marks_as_range() {
     assert_eq!(vim.text.as_str(), "a\nd");
 }
 
+/// Normal モードで打った `:'<,'>` は、直前の Visual モードの選択の行を範囲にする（Neovim と同じ）
+#[test]
+fn visual_marks_as_range_in_normal_mode() {
+    let mut vim = Harness::new("ab\n|cd\nef");
+    vim.keys("vl<Esc>");
+    run_on(&mut vim, "'<,'>d");
+    assert_eq!(vim.marked(), "ab\n|ef");
+}
+
+/// `:'<` は直前の Visual モードの選択の始まりの行（上へ選んでも上の行）
+#[test]
+fn visual_start_mark_as_range_in_normal_mode() {
+    let mut vim = Harness::new("ab\ncd\n|ef\ngh");
+    vim.keys("Vk<Esc>gg");
+    run_on(&mut vim, "'<d");
+    assert_eq!(vim.marked(), "ab\n|ef\ngh");
+}
+
+/// `:'>` は直前の Visual モードの選択の終わりの行
+#[test]
+fn visual_end_mark_as_range_in_normal_mode() {
+    let mut vim = Harness::new("ab\n|cd\nef\ngh");
+    vim.keys("Vj<Esc>gg");
+    run_on(&mut vim, "'>d");
+    assert_eq!(vim.marked(), "ab\ncd\n|gh");
+}
+
+/// `:m'>` の行き先も、直前の Visual モードの選択の行
+#[test]
+fn visual_end_mark_as_a_target_in_normal_mode() {
+    let mut vim = Harness::new("ab\ncd\n|ef\ngh");
+    vim.keys("V<Esc>gg");
+    run_on(&mut vim, "m'>");
+    assert_eq!(vim.marked(), "cd\nef\n|ab\ngh");
+}
+
+/// Visual モードを一度も使っていなければ、`:'<,'>d` は何もせず E20 を知らせる（Neovim と同じ）
+#[test]
+fn visual_marks_without_a_visual_selection_are_not_set() {
+    let mut vim = Harness::new("ab\n|cd\nef");
+    run_on(&mut vim, "'<,'>d");
+    assert_eq!(vim.marked(), "ab\n|cd\nef");
+    assert_eq!(vim.messages, ["E20: Mark not set"]);
+}
+
+/// 付けていないマーク（`'z`）を範囲に書いても、何もせず E20 を知らせる（Neovim と同じ）
+#[test]
+fn a_mark_that_is_not_set_as_range_is_told() {
+    let mut vim = Harness::new("ab\n|cd\nef");
+    run_on(&mut vim, "'zd");
+    assert_eq!(vim.marked(), "ab\n|cd\nef");
+    assert_eq!(vim.messages, ["E20: Mark not set"]);
+}
+
 #[test]
 fn list_marks() {
     let mut vim = Harness::new("|one\ntwo");

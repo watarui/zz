@@ -267,7 +267,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
 
     /// `'<` `'>`: 直前の Visual モードの選択（`gv` で選び直すもの）の始まり・終わり。行単位なら、始まりは行頭、
     /// 終わりは行末（Neovim の `getmark` と同じ）
-    fn visual_mark(&self, start: bool) -> Option<Mark> {
+    pub(super) fn visual_mark(&self, start: bool) -> Option<Mark> {
         let LastVisual {
             kind, anchor, head, ..
         } = self.vim.memory.last_visual?;

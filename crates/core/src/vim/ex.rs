@@ -191,13 +191,15 @@ pub enum ParseError {
     Unknown,
     /// 範囲が最後の行を越える
     InvalidRange,
+    /// 範囲に使ったマークが付いていない（Vim の E20）
+    MarkNotSet,
 }
 
 impl ExCommand {
     /// 読めなければ [`ParseError`]
     pub fn parse(input: &str, lines: &Lines) -> Result<Self, ParseError> {
         let trimmed = input.trim_matches(is_space);
-        let (explicit, rest) = parse_range(trimmed, lines).ok_or(ParseError::Unknown)?;
+        let (explicit, rest) = parse_range(trimmed, lines)?;
         let command =
             Self::parse_body(trimmed, explicit.clone(), rest, lines).ok_or(ParseError::Unknown)?;
         // 行番号だけ（`:99`）は最後の行へ動く。ほかのコマンドは、最後の行を越える範囲なら何もしない
@@ -569,11 +571,12 @@ fn tab_width(text: &str) -> Option<TabWidth> {
     text.parse::<usize>().ok().and_then(TabWidth::new)
 }
 
-/// `:m` `:t` `:co` の行き先。移した先の上にある行の数（`0` なら先頭。`:m0` `:m-2` など）
+/// `:m` `:t` `:co` の行き先。移した先の上にある行の数（`0` なら先頭。`:m0` `:m-2` など）。マークが付いていなければ
+/// `None`（読めないコマンド）
 fn parse_target(argument: &str, lines: &Lines) -> Option<usize> {
     let (line, rest) = address(argument, lines)?;
     rest.is_empty().then_some(())?;
-    line
+    line.ok()
 }
 
 fn parse_set(argument: &str) -> Option<ExCommand> {

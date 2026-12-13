@@ -801,7 +801,7 @@ mod tests {
             current: 2,
             last: 20,
             visual: Some(1..3),
-            marks: vec![('a', 4)],
+            marks: vec![('a', 4), ('<', 1), ('>', 2)],
         }
     }
 

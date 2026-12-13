@@ -516,15 +516,12 @@ mod ex_command {
             "bar\nbar\nfoo",
             "範囲を省略したら選択した行"
         );
+        // Visual モードを一度も使っていなければ、`'<` `'>` のマークがない（Neovim と同じく E20）
         let mut vim4 = Harness::new("|a");
         vim4.keys(":");
         vim4.command_line("'<,'>d");
         assert_eq!(vim4.text.as_str(), "a");
-        assert!(
-            vim4.messages
-                .last()
-                .is_some_and(|message| message.starts_with("E492"))
-        );
+        assert_eq!(vim4.messages, ["E20: Mark not set"]);
     }
 
     #[test]

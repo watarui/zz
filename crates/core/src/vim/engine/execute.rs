@@ -39,6 +39,10 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 self.notify(Notice::InvalidRange);
                 return;
             }
+            Err(ParseError::MarkNotSet) => {
+                self.notify(Notice::MarkNotSet);
+                return;
+            }
         };
         self.note_ex(input, &command);
         match command {
@@ -210,9 +214,14 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         Some((pattern, smart_case))
     }
 
-    /// 行番号を解析するための文脈（今の行・最終行・`'<,'>`・印）
+    /// 行番号を解析するための文脈（今の行・最終行・Visual モードから開いたときの選択の行・マーク）。マークには、直前の
+    /// Visual モードの選択の始まりと終わり（`'<` `'>`）も入れる（Normal モードで打った `:'<,'>` も、Neovim と同じく
+    /// 直前の選択の行にする）
     fn ex_lines(&self, visual_lines: Option<Range<usize>>) -> Lines {
         let last = self.text.last_line();
+        let visual_marks = ['<', '>']
+            .into_iter()
+            .filter_map(|name| Some((name, self.visual_mark(name == '<')?.line)));
         Lines {
             current: self.text.line(self.view.selection.start).min(last),
             last,
@@ -223,6 +232,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 .marks
                 .iter()
                 .map(|(name, mark)| (*name, mark.line))
+                .chain(visual_marks)
                 .collect(),
         }
     }

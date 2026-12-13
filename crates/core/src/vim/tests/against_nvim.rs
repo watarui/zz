@@ -317,8 +317,15 @@ const SEARCH_OFFSETS: &[&str] = &[
 const MATCH_KEYS: &[&str] = &[
     "gn<Esc>", "gN<Esc>", "dgn", "dgN", "cgn<Esc>", "2gn<Esc>", "//e<CR>",
 ];
-/// 直前の選択の `'<` `'>`。選んですぐ使う（あいだに編集すると、Neovim は印を動かす）
-const VISUAL_MARK_KEYS: &[&str] = &["vj<Esc>`<", "Vk<Esc>`>", "<C-v>jl<Esc>d`<", "v$<Esc>y'>"];
+/// 直前の選択の `'<` `'>`。選んですぐ使う（あいだに編集すると、Neovim はマークを動かす）。Normal モードで打つ Ex
+/// コマンドの範囲にも使う
+const VISUAL_MARK_KEYS: &[&str] = &[
+    "vj<Esc>`<",
+    "Vk<Esc>`>",
+    "<C-v>jl<Esc>d`<",
+    "v$<Esc>y'>",
+    "Vj<Esc>:'<,'>d<CR>",
+];
 const EX_COMMANDS: &[&str] = &[
     ":s/o/Z/",
     ":s/o/Z/g",
@@ -4581,6 +4588,26 @@ fn reselecting_after_editing_characters_is_compared() {
             ("ab\n|cd\nef", "vl<Esc>ggix<Esc>vgvd"),
             ("ab\n|cd\nef", "vl<Esc>ggix<Esc>`>x"),
             ("ab\n|cd\nef", "vl<Esc>ggix<Esc>`<x"),
+        ],
+    );
+}
+
+/// Normal モードで打った Ex コマンドの範囲と行き先の `'<` `'>`（Neovim は直前の Visual モードの選択の行にする）。
+/// Visual モードを一度も使っていなければ、マークがないので何もしない（E20）
+#[test]
+fn visual_marks_in_ex_commands_from_normal_mode_are_compared() {
+    assert_compared(
+        "ex-visual-marks",
+        &[
+            ("ab\n|cd\nef", "vl<Esc>:'<,'>d<CR>"),
+            ("ab\n|cd\nef\ngh", "Vj<Esc>gg:'<d<CR>"),
+            ("ab\n|cd\nef\ngh", "Vj<Esc>gg:'>d<CR>"),
+            ("ab\ncd\n|ef\ngh", "Vk<Esc>G:'<,'>d<CR>"),
+            ("ab\nc|de\nfgh", "<C-v>jl<Esc>gg:'<,'>d<CR>"),
+            ("foo\n|foo\nfoo", "vj<Esc>gg:'<,'>s/o/Z/<CR>"),
+            ("ab\ncd\n|ef\ngh", "V<Esc>gg:m'><CR>"),
+            ("ab\n|cd\nef", ":'<,'>d<CR>"),
+            ("ab\n|cd\nef", ":'>d<CR>"),
         ],
     );
 }

@@ -20,7 +20,7 @@ fn parses_ranges() {
     assert_eq!(parse("10"), Some(ExCommand::Goto(9)));
     assert_eq!(parse("$"), Some(ExCommand::Goto(9)));
     assert_eq!(parse("5,3d"), Some(ExCommand::Delete(2..5)), "逆順でもよい");
-    assert_eq!(parse("'<,'>d"), None, "Visual の選択がなければ不正");
+    assert_eq!(parse("'<,'>d"), None, "Visual の選択のマークがなければ不正");
     assert_eq!(parse(""), Some(ExCommand::Nothing));
     assert_eq!(parse("foo"), None);
 }
@@ -69,7 +69,7 @@ fn ranges_beyond_the_last_line_are_invalid_except_for_goto() {
     );
     assert_eq!(parse("99"), Ok(ExCommand::Goto(2)));
     assert_eq!(parse("4foo"), Err(ParseError::Unknown));
-    assert_eq!(parse("'<,'>d"), Err(ParseError::Unknown));
+    assert_eq!(parse("'<,'>d"), Err(ParseError::MarkNotSet));
 }
 
 /// 印（`'a`）の行を範囲に使える。ない印なら読まない
@@ -83,6 +83,46 @@ fn parses_ranges_with_marks() {
     assert_eq!(parse("'ad"), Some(ExCommand::Delete(1..2)));
     assert_eq!(parse("'b,'ad"), Some(ExCommand::Delete(1..4)));
     assert_eq!(parse("'zd"), None);
+}
+
+/// 直前の Visual モードの選択のマーク（`'<` `'>`）も、ほかのマークと同じく範囲と行き先に使える。Visual モードから開いた
+/// ときの選択の行（`visual`）は、範囲を省いたときにだけ使う
+#[test]
+fn parses_ranges_with_visual_marks() {
+    let with_marks = Lines {
+        marks: vec![('<', 1), ('>', 3)],
+        ..lines(0, 9)
+    };
+    let parse = |input| ExCommand::parse(input, &with_marks).ok();
+    assert_eq!(parse("'<,'>d"), Some(ExCommand::Delete(1..4)));
+    assert_eq!(parse("'<d"), Some(ExCommand::Delete(1..2)));
+    assert_eq!(parse("'>d"), Some(ExCommand::Delete(3..4)));
+    assert_eq!(parse("'>+1d"), Some(ExCommand::Delete(4..5)));
+    assert_eq!(parse("m'>"), Some(ExCommand::Move { lines: 0..1, to: 4 }));
+    let from_visual = Lines {
+        visual: Some(5..7),
+        ..with_marks.clone()
+    };
+    let parse = |input| ExCommand::parse(input, &from_visual).ok();
+    assert_eq!(parse("'<,'>d"), Some(ExCommand::Delete(1..4)));
+    assert_eq!(parse("d"), Some(ExCommand::Delete(5..7)));
+}
+
+/// 範囲に付いていないマークを使うと E20（Neovim と同じく、コマンドを読む前に範囲で断る）。行き先のマークは
+/// 読めないコマンド
+#[test]
+fn a_range_with_a_mark_that_is_not_set_is_refused_as_such() {
+    let parse = |input| ExCommand::parse(input, &lines(2, 9));
+    assert_eq!(parse("'<,'>d"), Err(ParseError::MarkNotSet));
+    assert_eq!(parse("'<d"), Err(ParseError::MarkNotSet));
+    assert_eq!(parse("'>"), Err(ParseError::MarkNotSet));
+    assert_eq!(parse("'zd"), Err(ParseError::MarkNotSet));
+    assert_eq!(parse(".,'zd"), Err(ParseError::MarkNotSet));
+    assert_eq!(parse("'z;+1d"), Err(ParseError::MarkNotSet));
+    assert_eq!(parse("'z+1d"), Err(ParseError::MarkNotSet));
+    assert_eq!(parse("'zfoo"), Err(ParseError::MarkNotSet));
+    assert_eq!(parse("-9d"), Err(ParseError::Unknown), "先頭より前");
+    assert_eq!(parse("m'z"), Err(ParseError::Unknown));
 }
 
 /// 元に戻す・やり直す・検索の強調を消す（短い名前でも長い名前でも）。元に戻すに回数は付けられない
