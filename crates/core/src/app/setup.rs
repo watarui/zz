@@ -3,7 +3,8 @@
 //! 初期設定をまだ済ませていない起動（状態ファイルに印がない）のときに自動で 1 度、あとはコマンドから始める。
 //! 行を決めるたびにその値をその場で当て（[`SetupEffect::Apply`]）、状態ファイルへ書くのは終わったときの 1 回だけ
 //! （[`SetupEffect::Write`]。途中の値だけが書かれた状態ファイルを作らない）。途中でやめても、選び終えた分を書き、
-//! 済ませた印を付ける（次の起動では出さない）。
+//! 済ませた印を付ける（次の起動では出さない）。ただし、利用者がやめたのではなく、ほかの事情でパレットが閉じた
+//! ときは（[`SetupEvent::Interrupted`]）、選び終えた分だけを書き、印は付けない（次の起動でもう 1 度出す）。
 //!
 //! 自動で出したときは、設定ファイルに書いてあるキーを尋ねずに飛ばす（書いてあるキーが勝つので、選んでも効かない）。
 //! コマンドで開き直したときは 3 つとも聞き、選んだ値が設定ファイルの値に負けたら、Shell が設定ファイルの値に
@@ -169,8 +170,9 @@ pub enum SetupEvent {
     Chose(SetupChoice),
     /// 利用者が、何も選ばずに閉じた（Esc・外を押す）
     Dismissed,
-    /// ほかの事情でパレットが閉じられた（タブが移った・ほかのパレットを開いた）。することは [`Self::Dismissed`] と
-    /// 同じ（選び終えた分だけ書く）
+    /// ほかの事情でパレットが閉じられた（タブが移った・ほかのパレットを開いた・ほかの zz から渡されたファイルの
+    /// タブが開いた）。[`Self::Dismissed`] と同じく選び終えた分だけ書くが、済ませた印は付けない（利用者がやめた
+    /// のではないので、次の起動でもう 1 度出す）
     Interrupted,
     /// 聞いている途中で zz が終わる・ウインドウが閉じる。選び終えた分は書くが、知らせる先はもうないので
     /// 知らせは出さない
@@ -190,9 +192,13 @@ pub enum SetupEffect {
     },
     /// その場で画面に当てる（状態ファイルには、まだ書かない）
     Apply(SetupChoice),
-    /// 終わり: 選んだ分をこの順に状態ファイルへ書き、初期設定を済ませた印を付ける（1 つも選んでいなくても
-    /// 印を付けるので、いつも出す）
-    Write(Vec<SetupChoice>),
+    /// 終わり: 選んだ分（`choices`）をこの順に状態ファイルへ書く。`mark` が [`SetupMark::Done`] なら、初期設定を
+    /// 済ませた印も付ける（1 つも選んでいなくても印を付けるので、いつも出す）。[`SetupMark::NotDone`] なら印は
+    /// 変えない
+    Write {
+        choices: Vec<SetupChoice>,
+        mark: SetupMark,
+    },
     /// 終わりの知らせ（選び終えた／途中で閉じた。どちらも開き直し方を添える）
     Notify(Message),
 }
@@ -302,10 +308,18 @@ fn finished_notice() -> Message {
     Message::new("Setup finished. To run it again: \"zz: setup\" in the command palette")
 }
 
-/// 終わりの依頼: 選んだ分を書いて印を付け（1 つも選んでいなくても）、知らせる
-fn finish(chosen: Chosen, notice: Message) -> Vec<SetupEffect> {
+/// 途中で閉じた知らせ
+fn closed_notice() -> Message {
+    Message::new("Setup closed. To run it again: \"zz: setup\" in the command palette")
+}
+
+/// 終わりの依頼: 選んだ分を書き、`mark` が [`SetupMark::Done`] なら印を付けて（1 つも選んでいなくても）、知らせる
+fn finish(chosen: Chosen, mark: SetupMark, notice: Message) -> Vec<SetupEffect> {
     vec![
-        SetupEffect::Write(chosen.into_choices()),
+        SetupEffect::Write {
+            choices: chosen.into_choices(),
+            mark,
+        },
         SetupEffect::Notify(notice),
     ]
 }
@@ -335,7 +349,7 @@ impl Setup {
                         vec![ask]
                     }
                     // 尋ねる段がない（3 つとも設定ファイルに書いてある）: すぐ終える
-                    None => finish(run.chosen, finished_notice()),
+                    None => finish(run.chosen, SetupMark::Done, finished_notice()),
                 }
             }
             SetupEvent::Chose(choice) => {
@@ -353,24 +367,27 @@ impl Setup {
                     Some(ask) => effects.push(ask),
                     None => {
                         if let Some(run) = self.run.take() {
-                            effects.extend(finish(run.chosen, finished_notice()));
+                            effects.extend(finish(run.chosen, SetupMark::Done, finished_notice()));
                         }
                     }
                 }
                 effects
             }
-            SetupEvent::Dismissed | SetupEvent::Interrupted => match self.run.take() {
-                Some(run) => finish(
-                    run.chosen,
-                    Message::new(
-                        "Setup closed. To run it again: \"zz: setup\" in the command palette",
-                    ),
-                ),
+            SetupEvent::Dismissed => match self.run.take() {
+                Some(run) => finish(run.chosen, SetupMark::Done, closed_notice()),
+                None => Vec::new(),
+            },
+            // 利用者がやめたのではないので、印は付けない（次の起動でもう 1 度出す）
+            SetupEvent::Interrupted => match self.run.take() {
+                Some(run) => finish(run.chosen, SetupMark::NotDone, closed_notice()),
                 None => Vec::new(),
             },
             // 終わるときは、決めた分を書いて印を付けるだけ（知らせる先がもうない）
             SetupEvent::Exited => match self.run.take() {
-                Some(run) => vec![SetupEffect::Write(run.chosen.into_choices())],
+                Some(run) => vec![SetupEffect::Write {
+                    choices: run.chosen.into_choices(),
+                    mark: SetupMark::Done,
+                }],
                 None => Vec::new(),
             },
         }
@@ -532,6 +549,22 @@ mod tests {
         }
     }
 
+    /// 選んだ分を書き、済ませた印を付ける依頼
+    fn written_and_done(choices: Vec<SetupChoice>) -> SetupEffect {
+        SetupEffect::Write {
+            choices,
+            mark: SetupMark::Done,
+        }
+    }
+
+    /// 選んだ分を書き、済ませた印は付けない依頼
+    fn written_not_done(choices: Vec<SetupChoice>) -> SetupEffect {
+        SetupEffect::Write {
+            choices,
+            mark: SetupMark::NotDone,
+        }
+    }
+
     fn notify(text: &'static str) -> SetupEffect {
         SetupEffect::Notify(Message::new(text))
     }
@@ -598,7 +631,7 @@ mod tests {
             effects,
             [
                 SetupEffect::Apply(theme("Ayu Dark")),
-                SetupEffect::Write(vec![
+                written_and_done(vec![
                     SetupChoice::Language(UiLanguage::Ja),
                     SetupChoice::Keys(KeyStyle::Vim),
                     theme("Ayu Dark"),
@@ -613,12 +646,26 @@ mod tests {
     /// 1 つ目で閉じたら、値は書かず、済ませた印だけを付けて（空の書く依頼）知らせる
     #[test]
     fn dismissing_at_the_first_step_writes_only_the_mark() {
-        for close in [SetupEvent::Dismissed, SetupEvent::Interrupted] {
-            let mut setup = Setup::default();
-            let effects = last_effects(&mut setup, vec![started(SetupOrigin::FirstRun), close]);
-            assert_eq!(effects, [SetupEffect::Write(vec![]), notify(CLOSED)]);
-            assert!(!setup.is_running());
-        }
+        let mut setup = Setup::default();
+        let effects = last_effects(
+            &mut setup,
+            vec![started(SetupOrigin::FirstRun), SetupEvent::Dismissed],
+        );
+        assert_eq!(effects, [written_and_done(vec![]), notify(CLOSED)]);
+        assert!(!setup.is_running());
+    }
+
+    /// 1 つ目でほかの事情でパレットが閉じたら、値も済ませた印も書かずに（空の書く依頼）知らせる（次の起動でもう
+    /// 1 度出す）
+    #[test]
+    fn interrupting_at_the_first_step_leaves_the_mark_unwritten() {
+        let mut setup = Setup::default();
+        let effects = last_effects(
+            &mut setup,
+            vec![started(SetupOrigin::FirstRun), SetupEvent::Interrupted],
+        );
+        assert_eq!(effects, [written_not_done(vec![]), notify(CLOSED)]);
+        assert!(!setup.is_running());
     }
 
     /// 聞いている途中で zz が終わるときも、決めた分だけを 1 回で書く（知らせは出さない）
@@ -636,7 +683,7 @@ mod tests {
         );
         assert_eq!(
             effects,
-            [SetupEffect::Write(vec![
+            [written_and_done(vec![
                 SetupChoice::Language(UiLanguage::Ja),
                 SetupChoice::Keys(KeyStyle::Plain),
             ])]
@@ -648,15 +695,21 @@ mod tests {
             &mut setup,
             vec![started(SetupOrigin::FirstRun), SetupEvent::Exited],
         );
-        assert_eq!(effects, [SetupEffect::Write(vec![])]);
+        assert_eq!(effects, [written_and_done(vec![])]);
         // 終わったあとの「終わる」でも、もう 1 度書かない
         assert_eq!(setup.handle(SetupEvent::Exited), []);
     }
 
-    /// 途中で閉じたら、選び終えた分だけを書く
+    /// 途中で閉じたら、選び終えた分だけを書く。Esc などで閉じたら済ませた印を付け、ほかの事情で閉じたら付けない
     #[test]
     fn dismissing_midway_writes_what_was_chosen() {
-        for close in [SetupEvent::Dismissed, SetupEvent::Interrupted] {
+        for (close, written) in [
+            (
+                SetupEvent::Dismissed,
+                written_and_done as fn(Vec<SetupChoice>) -> SetupEffect,
+            ),
+            (SetupEvent::Interrupted, written_not_done),
+        ] {
             let mut setup = Setup::default();
             let effects = last_effects(
                 &mut setup,
@@ -669,7 +722,7 @@ mod tests {
             assert_eq!(
                 effects,
                 [
-                    SetupEffect::Write(vec![SetupChoice::Language(UiLanguage::Ja)]),
+                    written(vec![SetupChoice::Language(UiLanguage::Ja)]),
                     notify(CLOSED),
                 ]
             );
@@ -687,7 +740,7 @@ mod tests {
             assert_eq!(
                 effects,
                 [
-                    SetupEffect::Write(vec![
+                    written(vec![
                         SetupChoice::Language(UiLanguage::En),
                         SetupChoice::Keys(KeyStyle::Plain),
                     ]),
@@ -742,7 +795,7 @@ mod tests {
         // 捨てた値は、閉じたときにも書かない
         assert_eq!(
             setup.handle(SetupEvent::Dismissed),
-            [SetupEffect::Write(vec![]), notify(CLOSED)]
+            [written_and_done(vec![]), notify(CLOSED)]
         );
     }
 
@@ -814,7 +867,7 @@ mod tests {
         assert_eq!(
             setup.handle(SetupEvent::Dismissed),
             [
-                SetupEffect::Write(vec![SetupChoice::Language(UiLanguage::Ja)]),
+                written_and_done(vec![SetupChoice::Language(UiLanguage::Ja)]),
                 notify(CLOSED),
             ]
         );
@@ -834,7 +887,7 @@ mod tests {
                 SetupEvent::Dismissed,
             ],
         );
-        assert_eq!(effects, [SetupEffect::Write(vec![]), notify(CLOSED)]);
+        assert_eq!(effects, [written_and_done(vec![]), notify(CLOSED)]);
     }
 
     /// 設定ファイルに書いてあるキー
@@ -885,7 +938,7 @@ mod tests {
             last_effects(&mut setup, vec![SetupEvent::Chose(theme("Ayu Dark"))]),
             [
                 SetupEffect::Apply(theme("Ayu Dark")),
-                SetupEffect::Write(vec![
+                written_and_done(vec![
                     SetupChoice::Language(UiLanguage::Ja),
                     theme("Ayu Dark")
                 ]),
@@ -921,7 +974,7 @@ mod tests {
                 current: values(UiLanguage::En, KeyStyle::Vim, "zz"),
                 written: SetupStep::ALL.to_vec(),
             }),
-            [SetupEffect::Write(vec![]), notify(FINISHED)]
+            [written_and_done(vec![]), notify(FINISHED)]
         );
         assert!(!setup.is_running());
     }
@@ -1206,6 +1259,12 @@ mod tests {
             for event in events {
                 let was_running = setup.is_running();
                 let is_start = matches!(event, SetupEvent::Started { .. });
+                // ほかの事情で閉じたときだけ、済ませた印を付けない
+                let mark = if event == SetupEvent::Interrupted {
+                    SetupMark::NotDone
+                } else {
+                    SetupMark::Done
+                };
                 let effects = setup.handle(event);
                 if !was_running && !is_start {
                     prop_assert_eq!(&effects, &[]);
@@ -1233,9 +1292,10 @@ mod tests {
                                 .unwrap_or_default();
                             applied[slot] = Some(choice.clone());
                         }
-                        SetupEffect::Write(choices) => {
+                        SetupEffect::Write { choices, mark: written_mark } => {
                             prop_assert!(!wrote, "1 度に 2 つ書いた");
                             wrote = true;
+                            prop_assert_eq!(*written_mark, mark);
                             let expected: Vec<SetupChoice> =
                                 applied.iter().flatten().cloned().collect();
                             prop_assert_eq!(choices, &expected);
@@ -1248,7 +1308,8 @@ mod tests {
                     }
                 }
                 if !setup.is_running() {
-                    // 終わったら（尋ねる段がなくてすぐ終えたときも）、いつも書く（済ませた印を付ける）
+                    // 終わったら（尋ねる段がなくてすぐ終えたときも）、いつも書く（ほかの事情で閉じたときのほかは、
+                    // 済ませた印を付ける）
                     if was_running || is_start {
                         prop_assert!(wrote, "終わったのに書いていない");
                     }

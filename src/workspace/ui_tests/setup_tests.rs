@@ -1,6 +1,7 @@
 //! 初期設定（言語・キー・テーマを順に聞く）: パレットを順に開く・決めた値をその場で当てる・終わりに 1 回だけ
-//! 状態ファイルへ書く（済ませた印も）・途中で閉じたら選び終えた分と印を書く・設定ファイルには書かない・設定ファイルに
-//! 書いてあるキーが勝つ。起動のときの設定（状態ファイルの値を重ねる・最初の値を入れる）もここで見る。
+//! 状態ファイルへ書く（済ませた印も）・途中で閉じたら選び終えた分と印を書く（ほかの事情で閉じたら印は書かない）・
+//! 設定ファイルには書かない・設定ファイルに書いてあるキーが勝つ。起動のときの設定（状態ファイルの値を重ねる・最初の
+//! 値を入れる）もここで見る。
 //!
 //! 表示の言語はプロセスに 1 つなので、ここでは日本語を選ばない（並んで走るほかのテストの文が替わる）。日本語に
 //! 替わることは場面（`setup-first-run`）で見る。
@@ -291,7 +292,7 @@ fn the_saved_key_style_yields_to_the_settings_file(cx: &mut TestAppContext) {
     assert_eq!(keymap(&workspace, cx), KeyStyle::Plain);
 }
 
-/// 聞いている途中でタブを移ると、そこでやめる（選び終えた分だけ書く）
+/// 聞いている途中でタブを移ると、そこでやめる（選び終えた分だけ書き、済ませた印は書かない）
 #[gpui_kit::test]
 fn switching_tabs_ends_the_setup(cx: &mut TestAppContext) {
     let host = host();
@@ -301,11 +302,12 @@ fn switching_tabs_ends_the_setup(cx: &mut TestAppContext) {
     press(cx, "enter");
     act(cx, SelectTab1);
     assert!(!palette_open(&workspace, cx));
-    assert_eq!(saved(&host), ["setup=done", "ui.language=en"]);
+    assert_eq!(saved(&host), ["ui.language=en"]);
     assert_eq!(last_notice(&workspace, cx).as_deref(), Some(CLOSED));
 }
 
-/// 聞いている途中でほかのパレットを開くと、そこでやめて、そのパレットが開く
+/// 聞いている途中でほかのパレットを開くと、そこでやめて、そのパレットが開く（選び終えた分だけ書き、済ませた印は
+/// 書かない）
 #[gpui_kit::test]
 fn opening_another_palette_ends_the_setup(cx: &mut TestAppContext) {
     let host = host();
@@ -317,8 +319,38 @@ fn opening_another_palette_ends_the_setup(cx: &mut TestAppContext) {
         scope,
         PaletteScope::Commands
     )));
-    assert_eq!(saved(&host), ["setup=done", "ui.language=en"]);
+    assert_eq!(saved(&host), ["ui.language=en"]);
     assert!(notices_shown(&workspace, cx).contains(&CLOSED.to_string()));
+}
+
+/// 初めての起動で聞いている途中に、ほかの zz から渡されたファイルのタブが開いてパレットが閉じても、済ませた印は
+/// 書かない。次の起動で、初期設定がもう 1 度出る
+#[gpui_kit::test]
+fn a_file_handed_over_while_asking_leaves_the_setup_for_the_next_launch(cx: &mut TestAppContext) {
+    let host = Arc::new(
+        MemoryHost::default()
+            .with_config("")
+            .with_file("/w/two.txt", "two\n"),
+    );
+    let settings = crate::load_settings(host.as_ref(), crate::FirstRun::Detect);
+    assert!(setup::offers(
+        settings.setup,
+        &settings.written,
+        Launch::Normal
+    ));
+    let (workspace, cx) = open_with(cx, &host, None, settings.config);
+    start_first_run(&workspace, cx);
+    open_arguments(&workspace, cx, &["/w/two.txt"]);
+    assert_eq!(
+        selected_document_text(&workspace, cx).as_deref(),
+        Some("two\n")
+    );
+    assert!(!palette_open(&workspace, cx));
+    assert_eq!(last_notice(&workspace, cx).as_deref(), Some(CLOSED));
+    // 最初の値だけが残り、済ませた印はない
+    assert_eq!(saved(&host), ["ui.language=en", "keymap=plain"]);
+    let again = crate::load_settings(host.as_ref(), crate::FirstRun::Detect);
+    assert!(setup::offers(again.setup, &again.written, Launch::Normal));
 }
 
 /// 初めての起動に渡したファイルを、パレットを出したあとで読み終えても、表はフォーカスを取らず、キーはパレットに

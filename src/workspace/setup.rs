@@ -6,8 +6,9 @@
 //! - 当てる: 決めた値を、その場でメモリの設定に入れて画面に当てる（状態ファイルには、まだ書かない）
 //! - 書く: 終わったとき（尋ねる段を決め終えた・途中で閉じた・聞いている途中で終わる）に、選んだ分と、済ませた印を
 //!   状態ファイルへ 1 回で書く（`Workspace::save_choices`）。1 つも選んでいなくても、印だけは書く（次の起動で
-//!   出さない）。zz は設定ファイルを書き換えない。設定ファイルに違う値が書いてあるキーは、そちらが勝つので、
-//!   設定ファイルの値に当て直して知らせる（`Workspace::follow_settings_file`）
+//!   出さない）。ほかの事情でパレットが閉じたとき（タブが移った・ほかのパレットを開いた）は、選んだ分だけを書き、
+//!   印は書かない（次の起動でもう 1 度出す）。zz は設定ファイルを書き換えない。設定ファイルに違う値が書いてある
+//!   キーは、そちらが勝つので、設定ファイルの値に当て直して知らせる（`Workspace::follow_settings_file`）
 //! - 知らせる: 終わりに、開き直し方を 1 行（書けなかったら、そのわけ）
 //!
 //! パレットを選ばずに閉じた（Esc・外を押す・タブを移る・ほかのパレットを開く）ことは、パレットの入れ物
@@ -106,9 +107,9 @@ impl Workspace {
                     selected,
                 } => self.ask_setup(step, index, of, &selected, window, cx),
                 SetupEffect::Apply(choice) => self.apply_setup(&choice, window, cx),
-                SetupEffect::Write(choices) => {
+                SetupEffect::Write { choices, mark } => {
                     chosen = choices.len();
-                    match self.save_choices(&choices, SavedBy::Setup) {
+                    match self.save_choices(&choices, SavedBy::Setup(mark)) {
                         Ok(()) => precedence = self.follow_settings_file(&choices, window, cx),
                         Err(message) => failure = Some(message),
                     }
@@ -133,10 +134,10 @@ impl Workspace {
     /// 知らせる先（画面）はもう閉じるので、知らせは出さずログだけ残す。決めた値が 1 つもなくても、印は書く
     pub(super) fn write_setup_on_exit(&mut self) {
         for effect in self.setup.handle(SetupEvent::Exited) {
-            let SetupEffect::Write(choices) = effect else {
+            let SetupEffect::Write { choices, mark } = effect else {
                 continue;
             };
-            let written = self.save_choices(&choices, SavedBy::Setup);
+            let written = self.save_choices(&choices, SavedBy::Setup(mark));
             log::debug!(
                 "setup.finished by=exited chosen={} written={}",
                 choices.len(),

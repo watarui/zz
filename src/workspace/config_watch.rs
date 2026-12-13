@@ -16,6 +16,7 @@ use std::time::Duration;
 
 use gpui_kit::{Context, Task, Window};
 use zz_core::app::setup::{self, SetupChoice};
+use zz_core::app::state_file::SetupMark;
 use zz_core::app::status_notice::Severity;
 use zz_core::config::{AppConfig, ConfigEnum, KeyStyle, NonBlank};
 use zz_core::i18n::Message;
@@ -31,8 +32,8 @@ use crate::tab_content::TabContent;
 /// 選んだ値を状態ファイルに書く入口（ログの `by=` の値）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum SavedBy {
-    /// 初期設定の終わり（済ませた印も付ける）
-    Setup,
+    /// 初期設定の終わり（`Done` なら済ませた印も付ける。`NotDone` なら印は変えない）
+    Setup(SetupMark),
     /// テーマの選択（印は変えない）
     Theme,
 }
@@ -41,7 +42,7 @@ impl SavedBy {
     /// ログの値
     const fn name(self) -> &'static str {
         match self {
-            Self::Setup => "setup",
+            Self::Setup(_) => "setup",
             Self::Theme => "theme",
         }
     }
@@ -227,9 +228,9 @@ impl Workspace {
     /// 選んだ値（テーマの選択の 1 つ・初期設定で選んだ分）を、状態ファイルへ 1 回で書く。
     ///
     /// 書くのは、書く直前に読んだ状態ファイルに、選んだ値を入れたもの（覚えている中身には入れない。ほかの zz が
-    /// 書いた分を落とさないため）。初期設定の終わりなら、済ませた印も付ける（1 つも選んでいなくても）。キーを選んで
-    /// 書けたら、実行中の切り替えの覚え（[`Self::keymap`]）を消す（キーは状態ファイルの値になった）。書けなかったら
-    /// 覚えを残して、この起動の間は選んだとおりにし、知らせる文を返す
+    /// 書いた分を落とさないため）。初期設定の終わりで `SetupMark::Done` なら、済ませた印も付ける（1 つも選んで
+    /// いなくても）。キーを選んで書けたら、実行中の切り替えの覚え（[`Self::keymap`]）を消す（キーは状態ファイルの
+    /// 値になった）。書けなかったら覚えを残して、この起動の間は選んだとおりにし、知らせる文を返す
     pub(super) fn save_choices(
         &mut self,
         choices: &[SetupChoice],
@@ -237,8 +238,8 @@ impl Workspace {
     ) -> Result<(), Message> {
         let state = self.host.load_state();
         let state = match by {
-            SavedBy::Setup => state.finished_setup(choices),
-            SavedBy::Theme => state.with_choices(choices),
+            SavedBy::Setup(SetupMark::Done) => state.finished_setup(choices),
+            SavedBy::Setup(SetupMark::NotDone) | SavedBy::Theme => state.with_choices(choices),
         };
         if let Err(message) = self.host.save_state(&state) {
             log::warn!("state.write_failed by={}", by.name());
