@@ -7,6 +7,7 @@ use crate::key::{Key, KeyInput, Millis};
 use crate::pattern::Direction;
 use crate::text::TextSource;
 use crate::vim::effect::{CommandLineKind, VimEffect};
+use crate::vim::ex_catalog;
 use crate::vim::state::{CommandLine, CommandLineEdit, Mode, Operator, SmartCase};
 
 use super::Step;
@@ -100,7 +101,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 // `":` は実行したあとに変える（`:reg` は前のコマンドを出す）。`:` だけの Enter では変えない
                 // （どちらも Neovim と同じ）
                 if !input.is_empty() {
-                    self.vim.memory.last_ex = Some(input.to_string());
+                    self.vim.memory.last_ex = Some(remembered_ex(&line, input));
                 }
             }
             CommandLineKind::SearchForward => {
@@ -157,6 +158,18 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             self.move_cursor(target);
             target
         }
+    }
+}
+
+/// `":` に覚える Ex コマンド（`@:` が実行し直すもの）。Visual モードから開いて範囲を書かずに実行したら、選んでいた
+/// 行を指す `'<,'>` を前に付ける。Neovim は `:` でコマンドラインに `'<,'>` を入れるので、`":` にもそれが残り、`@:` は
+/// 直前の Visual モードの選択の行にもう一度当たる（zz はコマンドラインに `'<,'>` を書かずに選んだ行に当てるので、
+/// 覚えるときに足す）。範囲を書いていれば（`%s/a/b/`）選んだ行を使わずに実行したので、打ったまま覚える
+fn remembered_ex(line: &CommandLine, input: &str) -> String {
+    if line.visual.is_some() && ex_catalog::typed_range(input).is_empty() {
+        format!("'<,'>{input}")
+    } else {
+        input.to_string()
     }
 }
 

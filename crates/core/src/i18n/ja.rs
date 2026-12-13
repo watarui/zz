@@ -223,10 +223,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ),
     ("After Z", "Z のあと"),
     ("After ] or [", "] か [ のあと"),
-    (
-        "After `:` from Visual mode, `\":` and `@:` hold the command with `'<,'>` in front (after `Vj:s/a/b/`, `@:` runs it again on the lines last selected)",
-        "Visual モードから `:` を打ったあとの `\":` と `@:` は、前に `'<,'>` の付いたコマンドを持つ（`Vj:s/a/b/` のあとの `@:` は、最後に選んだ行にもう一度当てる）",
-    ),
     ("After an operator", "オペレータのあと"),
     ("After g", "g のあと"),
     (
@@ -2722,10 +2718,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "漢字として数える（人々 で 1 語。`w` は次の語へ）",
     ),
     (
-        "They hold the command without `'<,'>` (`@:` then works on the cursor line)",
-        "`'<,'>` の付かないコマンドを持つ（そのあとの `@:` はカーソルの行に当てる）",
-    ),
-    (
         "They stay put (the same line and column), so after `dd` above them they point elsewhere",
         "動かない（同じ行と列のまま）ので、上で `dd` をすると別の所を指す",
     ),
@@ -3257,10 +3249,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     (
         "zz always turns Tab into spaces and moves by the indent width. They need new settings (`:set ts`, `:set sw` and the settings file cover the widths)",
         "zz は Tab をいつも空白にし、字下げの幅だけ動く。新しい設定の項目が要る（幅は `:set ts` `:set sw` と設定ファイルで変えられる）",
-    ),
-    (
-        "zz applies the selected lines without writing `'<,'>` into the command line, and `'<,'>` needs the selection marks",
-        "zz は選んだ行に当てるが、コマンドラインに `'<,'>` を書かない。`'<,'>` を付けるには選択の印が要る",
     ),
     (
         "zz decided it does not need splits. They would change how tabs, focus and reopening the last files work, which touches the design of all of zz",

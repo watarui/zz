@@ -1158,20 +1158,6 @@ pub const NOTES: &[Note] = &[
     )
     .on(&[Row::key('"'), Row::unbound("Ctrl-R", INSERT)]),
     differs(
-        &["Vj:s/a/b/", "\":p", "@:"],
-        crate::text!(
-            "After `:` from Visual mode, `\":` and `@:` hold the command with `'<,'>` in front (after `Vj:s/a/b/`, `@:` runs it again on the lines last selected)"
-        ),
-        crate::text!(
-            "They hold the command without `'<,'>` (`@:` then works on the cursor line)"
-        ),
-        NOT_GENERATED,
-        crate::text!(
-            "zz applies the selected lines without writing `'<,'>` into the command line, and `'<,'>` needs the selection marks"
-        ),
-    )
-    .on(&[Row::unbound("\":", NORMAL_VISUAL)]),
-    differs(
         &["gc", "gcc"],
         crate::text!(
             "`gc` and `gcc` use the `commentstring` of the file type, which may be a block comment: each line is wrapped in `<!-- -->` in Markdown and HTML, and in `/* */` in CSS. With no `commentstring`, `gc` warns"

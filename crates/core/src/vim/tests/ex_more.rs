@@ -531,6 +531,24 @@ fn normal_runs_keys_on_each_line() {
     );
 }
 
+/// Visual モードから実行した `:norm` を `@:` で繰り返すと、カーソルの行でなく、直前の Visual モードの選択の行に
+/// もう一度頼む（`":` は `'<,'>norm Ax`。Neovim 0.13 と同じ）
+#[test]
+fn repeating_normal_from_visual_mode_runs_on_the_selected_lines() {
+    let mut vim = Harness::new("|a\nb\nc\nd");
+    vim.keys("Vj:norm Ax<CR>G");
+    vim.others.clear();
+    vim.keys("@:");
+    assert_eq!(
+        vim.others,
+        [VimEffect::RunNormal {
+            lines: NormalLines::Starts(vec![0, 1]),
+            keys: "Ax".into(),
+            global_jumps: None,
+        }]
+    );
+}
+
 /// マクロを記録している間に Shell の `:norm` が押すキーは、記録に入れない（入力の始まりも覚えない）。記録に残るのは
 /// 打った `:` と確定した `norm Ax` だけで、再生すると `:norm` をもう一度頼む（Neovim のレジスタは `:norm Ax^M`）。
 /// `:norm` の中の `q` で始めた記録には、そのあとに打ったキーから残す（Neovim のレジスタは `jAz^[`）

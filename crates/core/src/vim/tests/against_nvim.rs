@@ -4612,6 +4612,35 @@ fn visual_marks_in_ex_commands_from_normal_mode_are_compared() {
     );
 }
 
+/// Visual モードから `:` で実行したコマンドの `":` と `@:` `@@`（Neovim は `'<,'>` を前に付けて覚えるので、`@:` は
+/// 直前の選択の行にもう一度当たる）。`:norm` は Shell がキーを押すので、ここでは比べない（`vim/tests/ex_more.rs` の
+/// `repeating_normal_from_visual_mode_runs_on_the_selected_lines` が、選んだ行に頼むことを確かめる）
+#[test]
+fn colon_register_after_visual_mode_is_compared() {
+    let lines = "|aaa\naaa\naaa\naaa";
+    assert_compared(
+        "visual-colon-register",
+        &[
+            (lines, "Vj:s/a/b/<CR>\":p"),
+            (lines, "Vj:s/a/b/<CR>\":P"),
+            (lines, "Vj:s/a/b/<CR>i<C-r>:<Esc>"),
+            (lines, "Vj:s/a/b/<CR>j@:"),
+            (lines, "Vj:s/a/b/<CR>G@:"),
+            (lines, "Vj:s/a/b/<CR>G2@:"),
+            (lines, "Vj:s/a/b/<CR>@@"),
+            (lines, "Vj:s/a/b/<CR>G@:@@"),
+            (lines, "Vj:s/a/b/<CR>G@:jk@@"),
+            (lines, "Vj:s/a/b/<CR>GVk<Esc>@:"),
+            (lines, "vj:s/a/b/<CR>G@:"),
+            (lines, "jVk:s/a/b/<CR>G@:"),
+            (lines, "<C-v>j:s/a/b/<CR>G@:"),
+            (lines, "Vj:s/a/b/<CR>G@:u"),
+            (lines, "Vj:s/a/b/<CR>G@:u<C-r>"),
+            (lines, "Vj:y<CR>G@:p"),
+        ],
+    );
+}
+
 /// 置換モードで同じ文字を打って上書きしたあと・空の括弧や引用符やタグへの `di(` `di"` `dit` のあとの `Ctrl-R`
 /// （Neovim は何も変えなくても段を作り、やり直せる段を捨てる。zz も捨てる）
 #[test]

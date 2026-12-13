@@ -35,6 +35,16 @@ fn a_macro_with_a_command_line_replays_without_opening_it(cx: &mut TestAppContex
     assert!(line, "the command line stays closed");
 }
 
+/// Visual モードから実行した `:norm` を `@:` で繰り返すと、カーソルの行でなく、直前の Visual モードの選択の行に
+/// もう一度キーを押す（`":` は `'<,'>norm Ax`。Neovim 0.13 と同じ）
+#[gpui_kit::test]
+fn repeating_normal_from_visual_mode_presses_keys_on_the_selected_lines(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let (view, cx) = open_untitled(cx, &host, "aaa\naaa\naaa\naaa\n");
+    keys(cx, "Vj:norm Ax<enter>G@:");
+    assert_eq!(text(&view, cx), "aaaxx\naaaxx\naaa\naaa\n");
+}
+
 /// `:g/x/norm` は一致した行ごとにキーを押す。行を足したり消したりしても、あとの行を見失わない
 /// （期待値は Vim 9.1 で確かめた）
 #[gpui_kit::test]

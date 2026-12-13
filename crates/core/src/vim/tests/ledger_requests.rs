@@ -1544,6 +1544,28 @@ fn colon_and_slash_registers_hold_the_last_command_and_pattern() {
     ]);
 }
 
+/// Visual モードから `:` で実行したコマンドは、`'<,'>` を前に付けて `":` に覚える。`@:` と `@@` は、直前の Visual
+/// モードの選択の行にもう一度当てる（どれも Neovim 0.13 と同じ。Neovim は `:` でコマンドラインに `'<,'>` を入れる）。
+/// 範囲を書いて実行したら（`%s/a/b/`）、選択を使わなかったので、打ったまま覚える（zz の決め。Neovim では
+/// `'<,'>` の後ろに打つことになる）
+#[test]
+fn colon_register_after_visual_mode_holds_the_selected_lines() {
+    let lines = "|aaa\naaa\naaa\naaa";
+    check(&[
+        (lines, "Vj:s/a/b/<CR>\":p", "baa\nb'<,'>s/a/b|/aa\naaa\naaa"),
+        (
+            lines,
+            "Vj:s/a/b/<CR>i<C-r>:<Esc>",
+            "baa\n'<,'>s/a/b|/baa\naaa\naaa",
+        ),
+        (lines, "Vj:s/a/b/<CR>j@:", "bba\n|bba\naaa\naaa"),
+        (lines, "Vj:s/a/b/<CR>G2@:", "bbb\n|bbb\naaa\naaa"),
+        (lines, "Vj:s/a/b/<CR>G@:@@", "bbb\n|bbb\naaa\naaa"),
+        (lines, "Vj:s/a/b/<CR>GVk<Esc>@:", "baa\nbaa\nbaa\n|baa"),
+        (lines, "Vj:%s/a/b/<CR>\":p", "baa\nbaa\nbaa\nb%s/a/b|/aa"),
+    ]);
+}
+
 /// 読むだけのレジスタには書けない: ヤンク・削除は鳴らして何もせず、カーソルは範囲の始まりへ（行単位の削除は
 /// 保っていた列、Visual の行単位のヤンクは行頭）。変更は消さずに範囲の始まりから入力を始める（`cc` `S` は字下げの
 /// 後ろ、Visual の行単位は行頭、矩形は各行に入れる）。削除は `.` に残り、`.` は入力を始めたところで止まる。ほかの
