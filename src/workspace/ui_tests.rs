@@ -78,6 +78,7 @@ mod exit_writes_tests;
 mod external_change_tests;
 mod git_tests;
 mod handoff_tests;
+mod held_lane_tests;
 mod huge_line_tests;
 mod keys_tests;
 mod measure_tests;
