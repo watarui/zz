@@ -177,7 +177,7 @@ fn the_diff_listing_has_no_strip(cx: &mut TestAppContext) {
 // MARK: 印
 
 /// HEAD にあって、最後のコミットから変わっていないファイルの git の情報
-fn in_head() -> GitInfo {
+pub(super) fn in_head() -> GitInfo {
     GitInfo {
         root: PathBuf::from("/w"),
         head: Head::Branch("main".to_string()),
@@ -192,7 +192,7 @@ fn in_head() -> GitInfo {
 }
 
 /// `path` に `text` を置いた外界。`head` があれば HEAD にあり、HEAD の中身はそれ。なければリポジトリの外
-fn host_with(path: &str, text: &str, head: Option<&str>) -> Arc<MemoryHost> {
+pub(super) fn host_with(path: &str, text: &str, head: Option<&str>) -> Arc<MemoryHost> {
     let host = MemoryHost::default().with_file(path, text);
     Arc::new(match head {
         Some(head) => host
@@ -202,13 +202,13 @@ fn host_with(path: &str, text: &str, head: Option<&str>) -> Arc<MemoryHost> {
     })
 }
 
-/// 帯の印の今の範囲。比べる相手の写しを持つのは、状態機械が「読めた」と言う間だけ、と、右の帯（スクロールバーの
-/// 溝）の印がいつも左の帯と同じ（出す・編集に追従する・消す・帯を放す）、も確かめる
+/// ガターのマークの今の範囲。比べる相手の写しを持つのは、状態機械が「読めた」と言う間だけ、と、ルーラー
+/// （スクロールバーの溝）に渡したマークがいつもガターと同じ（出す・編集に追従する・消す・ガターを放す）、も確かめる
 fn ranges(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> Vec<Range<usize>> {
     view.read_with(cx, |view, cx| {
         assert!(view.change_marks.holds_base_as_told());
         let ranges = view.change_marks.ranges(cx);
-        assert_eq!(view.change_marks.ruler_ranges(cx), ranges, "右の帯");
+        assert_eq!(view.ruler.change_ranges(cx), ranges, "ルーラー");
         ranges
     })
 }
@@ -416,25 +416,23 @@ fn turning_the_setting_off_and_on_reads_again(cx: &mut TestAppContext) {
 }
 
 /// スクロールバーの溝にも同じ印を出すが、場所は取らない（印を出しても、テキストが寄るのは左の帯の 7 px だけ）。
-/// 設定を切ると、溝の印もエディタコンポーネントから消える
+/// 設定を切ると、ルーラーのマークも消える
 #[gpui_kit::test]
 fn the_scrollbar_shows_the_same_marks_without_taking_room(cx: &mut TestAppContext) {
     let host = host_with("/w/a.txt", NOW, Some(HEAD));
     let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
     cx.run_until_parked();
-    let on_ruler = view.read_with(cx, |view, cx| view.change_marks.ruler_ranges(cx));
+    let on_ruler = view.read_with(cx, |view, cx| view.ruler.change_ranges(cx));
     assert_eq!(on_ruler, NOW_MARKS);
     let with_marks = text_origin(&view, cx);
-    let ruler = view
-        .read_with(cx, |view, _| view.change_marks.ruler())
-        .expect("the strip is reserved");
+    assert!(cx.update(|window, _| window.try_find("ruler-change-0").is_some()));
     set_change_marks(&view, false, cx);
     assert_eq!(
-        view.read_with(cx, |_, cx| ruler.get_ranges(cx)),
-        NO_MARKS,
-        "放した collection に印が残らない"
+        view.read_with(cx, |view, cx| view.ruler.change_ranges(cx)),
+        NO_MARKS
     );
     assert_eq!(with_marks - text_origin(&view, cx), STRIP_WIDTH);
+    assert!(cx.update(|window, _| window.try_find("ruler-change-0").is_none()));
 }
 
 /// 比べる相手（HEAD の中身）が大きいテキストの上限を超えたら、印を出さない

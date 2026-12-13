@@ -156,8 +156,10 @@ impl RulerGeometry {
         self.top + self.height * ratio
     }
 
-    /// 溝の中の高さ `y` を、表示上の行（小数を含む）に戻す（[`Self::row_y`] の逆。溝の外の高さもそのまま戻す）
-    fn row_at(&self, y: f64) -> f64 {
+    /// 溝の中の高さ `y` を、表示上の行（小数を含む）に戻す（行を高さに写す式の逆。溝の外の高さもそのまま戻す）。
+    /// Shell は、まとめたマークの元の中から押した高さに近いものを選ぶとき（[`nearest`]）にも使う
+    #[must_use]
+    pub fn row_at(&self, y: f64) -> f64 {
         ((y - self.top) / self.height * self.content_height - self.padding_top) / self.line_height
     }
 
@@ -292,14 +294,16 @@ pub fn press(
 
 /// 表示上の行 `row`（小数を含む）と、マークの元の行の範囲との差（範囲の中なら 0。空の範囲は境目の行との差）
 fn distance(entry: &RulerEntry, row: f64) -> f64 {
+    row_distance(&entry.rows, row)
+}
+
+/// 表示上の行 `row`（小数を含む）と、行の範囲 `rows` との差（範囲の中なら 0。空の範囲は境目の行との差）
+fn row_distance(rows: &Range<usize>, row: f64) -> f64 {
     #[expect(
         clippy::cast_precision_loss,
         reason = "表示上の行の数は 2^52 より十分小さい"
     )]
-    let (start, end) = (
-        entry.rows.start as f64,
-        entry.rows.end.max(entry.rows.start) as f64,
-    );
+    let (start, end) = (rows.start as f64, rows.end.max(rows.start) as f64);
     if row < start {
         start - row
     } else if row > end {
@@ -307,6 +311,78 @@ fn distance(entry: &RulerEntry, row: f64) -> f64 {
     } else {
         0.0
     }
+}
+
+/// まとめたマーク（`groups`。バイトの範囲。昇順で重ならない）ごとに、中に入る元（`items`。昇順で重ならない
+/// バイトの範囲）の番号の範囲。中に入るのは、頭がマークの範囲の中にある元。
+///
+/// 検索バーの一致は、近いものをまとめた範囲をマークの元にする（2 万個の一致を 1 つずつ表示上の行に直さないため）。
+/// まとめたマークを押したら、その中の一致から [`nearest`] で選ぶ
+#[must_use]
+pub fn members(groups: &[Range<usize>], items: &[Range<usize>]) -> Vec<Range<usize>> {
+    let mut first = 0;
+    groups
+        .iter()
+        .map(|group| {
+            first += items[first..].partition_point(|item| item.start < group.start);
+            let end = first + items[first..].partition_point(|item| item.start < group.end);
+            let members = first..end;
+            first = end;
+            members
+        })
+        .collect()
+}
+
+/// 番号が `candidates` の元のうち、表示上の行 `row`（小数を含む。[`RulerGeometry::row_at`]）にいちばん近いもの
+/// （範囲の中なら差は 0。差が同じなら前のもの。`candidates` が空なら `None`）。
+///
+/// `rows_of` は番号の元の表示上の行の範囲で、番号の順に始まりも終わりも減らない（昇順で重ならない一致）。行に直すのが
+/// 重いので、二分探索で呼ぶ回数を `candidates` の数の対数に抑える
+pub fn nearest(
+    candidates: Range<usize>,
+    row: f64,
+    mut rows_of: impl FnMut(usize) -> Range<usize>,
+) -> Option<usize> {
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "表示上の行の数は 2^52 より十分小さい"
+    )]
+    let end_of = |rows: &Range<usize>| rows.end.max(rows.start) as f64;
+    // 終わりが `row` に届く最初の元。これより前の元は、終わりが `row` より上で、すぐ前の元がいちばん近い
+    let reaching = first_where(candidates.clone(), |index| end_of(&rows_of(index)) >= row);
+    let before = (reaching > candidates.start).then(|| {
+        // すぐ前の元と同じ行で終わる元のうち、いちばん前のもの
+        let end = end_of(&rows_of(reaching - 1));
+        first_where(candidates.start..reaching, |index| {
+            end_of(&rows_of(index)) >= end
+        })
+    });
+    let after = (reaching < candidates.end).then_some(reaching);
+    match (before, after) {
+        (Some(before), Some(after)) => {
+            let (near, far) = (
+                row_distance(&rows_of(before), row),
+                row_distance(&rows_of(after), row),
+            );
+            Some(if near <= far { before } else { after })
+        }
+        (Some(only), None) | (None, Some(only)) => Some(only),
+        (None, None) => None,
+    }
+}
+
+/// `range` の中で `holds` が成り立つ最初の番号（なければ `range.end`）。`holds` は、成り立ったらそのあとも成り立つ
+fn first_where(range: Range<usize>, mut holds: impl FnMut(usize) -> bool) -> usize {
+    let (mut low, mut high) = (range.start, range.end);
+    while low < high {
+        let middle = low + (high - low) / 2;
+        if holds(middle) {
+            high = middle;
+        } else {
+            low = middle + 1;
+        }
+    }
+    low
 }
 
 /// つまみの範囲（上端..下端。ウインドウの座標）。中身が溝に収まる（スクロールバーがつまみを描かない）ときは `None`。

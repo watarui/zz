@@ -29,7 +29,7 @@
 //! | `notices` | ステータスバーに一時的に出す知らせ（重さと、消すタイマー） |
 //! | `cursor` `selection_corners` `invisibles` `diff_listing` | 本文に重ねて描くもの（カーソル・選択の角・不可視文字・差分の印。差分の一覧は `Body::DiffListing`） |
 //! | `change_marks` | 行番号の左の帯に出す変更箇所の印（足した・変えた・消した行） |
-//! | `ruler` | ルーラー（スクロールバーの溝）。上流のスクロールバーを zz の要素の中に置いて描く |
+//! | `ruler` | ルーラー（スクロールバーの溝）。変更箇所のマークと検索バーの一致を描き、上流のスクロールバーを重ねる |
 //! | `label_jump` | ラベルジャンプ（`gs`）の一致とラベルを本文に重ねて描く。テキストが変わった・タブがフォーカスを失ったら跳ぶ途中をやめる |
 //! | `key_guide` | キーガイド（続きのキーを待ったまま間が空いたら、ステータスバーのすぐ上に出す帯） |
 //! | `selection_summary` | 選択の要約（ステータスバーの位置の左に出す行数・文字数、表の個数・合計・平均） |
@@ -254,10 +254,6 @@ pub struct DocumentView {
     /// 行番号の左の帯に出す変更箇所の印
     change_marks: ChangeMarksView,
     /// ルーラー（スクロールバーの溝）
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "溝のマークを描くまで、読むのはテストだけ")
-    )]
     ruler: ruler::RulerView,
     /// 固定長のレコードの言語のタブで、本文の下に出すレコードのバー
     records: records::RecordsView,
@@ -442,6 +438,7 @@ impl DocumentView {
         });
         let focus = FocusState::new(cx);
         let focus_lost = Self::stop_jumping_on_focus_out(&focus.holder, window, cx);
+        let ruler = ruler::RulerView::new(&state, cx);
         let subscriptions = Self::watch_editor(&state, window, cx)
             .into_iter()
             .chain(find_subscriptions)
@@ -468,9 +465,10 @@ impl DocumentView {
                 &host,
                 document.location(),
                 state.read(cx).text().len(),
+                ruler.changes(),
                 cx,
             ),
-            ruler: ruler::RulerView::new(&state, cx),
+            ruler,
             records: records::RecordsView::new(state.clone(), cx),
             field_edit: field_edit::FieldEditView::new(window, cx),
             match_marks: MatchMarks::new(&state, cx),
@@ -810,12 +808,12 @@ impl DocumentView {
     fn sync_find_ruler(&mut self, cx: &mut App) {
         if self.shows_preview() {
             if !self.find.is_open() {
-                self.find.release_ruler(cx);
+                self.ruler.clear_matches();
             }
             return;
         }
         let color = cx.theme().warning.opacity(match_marks::FOUND_ALPHA);
-        self.find.sync_ruler(&self.editor, color, cx);
+        self.find.sync_ruler(&self.ruler, color);
     }
 }
 
@@ -1153,6 +1151,11 @@ impl DocumentView {
         let editor = self
             .render_editor(cx)
             .context_menu(body_menu::body_menu(read_only));
+        // 表表示とプレビューでは、エディタは下に隠れていて溝は見えないので、溝のマークを描かない
+        self.ruler.set_visibility(match self.body {
+            Body::Table { .. } | Body::Preview(_) => ruler::Visibility::Hidden,
+            Body::Text | Body::DiffListing(_) => ruler::Visibility::Shown,
+        });
         match self.body {
             // 表表示なら、本文の場所に表を出す（エディタは表の下に隠して描く）
             Body::Table { .. } => (None, self.render_table(editor, cx), Vec::new()),

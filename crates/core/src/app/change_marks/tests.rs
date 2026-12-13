@@ -432,6 +432,16 @@ fn change_starts_are_sorted_without_duplicates_or_ranges_past_the_end() {
     assert_eq!(starts("a\n", &[]), Vec::<usize>::new());
 }
 
+/// マーク 1 つの行き先は、ガターにそのマークだけがあるときの `]c` の行き先と同じ（ルーラーのマークを押したときに使う）
+#[test]
+fn a_change_start_is_the_start_of_that_mark_alone() {
+    let text = StringText::new("a\nb\nc\n");
+    assert_eq!(change_start(&text, &(2..4)), Some(1));
+    assert_eq!(change_start(&text, &(4..4)), Some(2));
+    assert_eq!(change_start(&text, &(6..6)), Some(2));
+    assert_eq!(change_start(&text, &(5..9)), None);
+}
+
 proptest! {
     /// 印のバイトの範囲を、帯がどんな順で返しても（同じ範囲が重なっても、テキストの外の範囲が混ざっても）、行き先は
     /// 昇順・重複なしで、どれも Vim が数える最後の行まで。足した・変えた印は最初の行、消した所の印は境目の行

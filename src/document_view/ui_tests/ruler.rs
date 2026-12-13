@@ -7,19 +7,37 @@
 //! - 縦のつまみの長さだけは、上流の既定より最大で上下の余白の分だけ長い（上流が、描く関数に渡す文脈の中身の高さに
 //!   余白を含める決まりのため）。zz のつまみは、Core の `thumb_span` が求める範囲に描かれる
 //!
-//! スクロールバーの出入りの動きは減らす（`set_reduce_motion`。出入りの時間が本物の時計で進むので、減らさないと
-//! 描いた濃さが比べられない）。薄れて消えるまでの時間も本物の時計で数えるので、ここでは確かめない。
+//! スクロールバーの出入りの動きは減らす（`set_reduce_motion`。出入りは実際の経過時間で進むので、減らさないと
+//! 描いた濃さが比べられない）。薄れて消えるまでの時間も実際の経過時間で数えるので、ここでは確かめない。
+//!
+//! 溝のマーク（変更箇所と検索バーの一致）は、ID を付けた要素の場所で確かめる。位置は、同じ範囲を上流の overview
+//! ruler にも渡して、上流が描いた四角形と比べる。
 
 use std::ops::Range;
+use std::sync::Arc;
 
+use gpui_kit::base::input::{OverviewRulerDecoration, OverviewRulerLane};
+use gpui_kit::component::ActiveTheme as _;
+use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{
-    Bounds, Entity, Modifiers, MouseButton, Pixels, Point, ScaledPixels, TestAppContext,
-    VisualTestContext, point, px, size,
+    AppContext as _, Bounds, ElementId, Entity, Hsla, Modifiers, MouseButton, Pixels, Point,
+    ScaledPixels, TestAppContext, VisualTestContext, hsla, point, px, size,
 };
-use zz_core::app::ruler::thumb_span;
+use zz_core::app::diff::DiffInput;
+use zz_core::app::document::LARGE_TEXT_BYTES;
+use zz_core::app::find::FindEvent;
+use zz_core::app::ruler::{RulerKind, thumb_span};
+use zz_core::config::AppConfig;
+use zz_core::user_text::UserText;
 
 use super::super::DocumentView;
-use super::{keys, open};
+use super::super::find_bar::COUNT_DELAY;
+use super::super::match_marks::FOUND_ALPHA;
+use super::change_marks::host_with;
+use super::{TABLE, act, keys, open, open_in, table, without_vim};
+use crate::actions::{OpenFind, TogglePreview};
+use crate::diff_view::DiffView;
+use crate::host::memory::MemoryHost;
 use crate::test_support::render;
 
 /// 上流のスクロールバーの溝の幅（テーマが決めていないときの既定）
@@ -114,7 +132,7 @@ fn viewport(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> Bounds<P
 /// zz の描く関数が最後に描いたときの、Core の `thumb_span` が求めるつまみの範囲
 fn thumb(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> Option<Range<f64>> {
     view.read_with(cx, |view, _| {
-        let geometry = view.ruler.geometry(1.0)?;
+        let geometry = view.ruler.geometry()?;
         thumb_span(&geometry, view.ruler.scroll_y()?)
     })
 }
@@ -291,4 +309,314 @@ fn without_wrapping_the_horizontal_thumb_drags_as_before(cx: &mut TestAppContext
     assert_eq!(zz.scroll, upstream.scroll);
     assert!(zz.horizontal.iter().any(|quad| quad.visible), "{zz:?}");
     assert_eq!(zz.horizontal, upstream.horizontal);
+}
+
+// MARK: 溝のマーク
+
+/// HEAD の中身（120 行）
+fn head_text() -> String {
+    (0..120)
+        .flat_map(|line| ["line ".to_string(), format!("{line}\n")])
+        .collect()
+}
+
+/// 今の中身: HEAD の 10 行目を変え、60 行目のあとに 2 行足し、100 行目と 101 行目を消したもの
+fn changed_text() -> String {
+    (0..120)
+        .filter(|line| !(100..102).contains(line))
+        .flat_map(|line| {
+            let text = if line == 10 {
+                "changed 10\n".to_string()
+            } else {
+                format!("line {line}\n")
+            };
+            let added = (line == 60).then(|| ["new a\n".to_string(), "new b\n".to_string()]);
+            std::iter::once(text).chain(added.into_iter().flatten())
+        })
+        .collect()
+}
+
+/// HEAD から変えたファイルを開く（変更箇所のマークが 3 つ出る: 変えた・足した・消した）
+fn open_changed(cx: &mut TestAppContext) -> (Entity<DocumentView>, &mut VisualTestContext) {
+    let host = host_with("/w/a.txt", &changed_text(), Some(&head_text()));
+    let (view, cx) = open_in(cx, &host, "/w/a.txt", without_vim);
+    cx.run_until_parked();
+    (view, cx)
+}
+
+/// 検索バーを開いて、検索語を打つ
+fn find(cx: &mut VisualTestContext, pattern: &str) {
+    act(cx, OpenFind);
+    keys(cx, pattern);
+    cx.run_until_parked();
+}
+
+/// 描いたマークの要素（`ruler-<kind>-<番号>`）の場所（論理ピクセル。番号の順）
+fn marks(cx: &mut VisualTestContext, kind: &str) -> Vec<Bounds<Pixels>> {
+    render(cx);
+    cx.update(|window, _| {
+        (0..)
+            .map_while(|number| {
+                let id = ElementId::Name(format!("ruler-{kind}-{number}").into());
+                window.try_find(id).map(|mark| mark.bounds())
+            })
+            .collect()
+    })
+}
+
+/// マークの層の要素の場所（なければ `None`）
+fn layer(cx: &mut VisualTestContext) -> Option<Bounds<Pixels>> {
+    render(cx);
+    cx.update(|window, _| window.try_find("ruler").map(|layer| layer.bounds()))
+}
+
+/// 2 つの長さがほぼ同じか（要素の配置は、画面のピクセル（論理ピクセルの半分）に丸まる）
+fn close(a: Pixels, b: Pixels) -> bool {
+    (f32::from(a) - f32::from(b)).abs() <= 0.5
+}
+
+/// 変更箇所のマークは溝の左の 3 分の 1、検索バーの一致は真ん中の 3 分の 1 に描く。マークの層は溝そのもの
+/// （エディタの枠の右端の幅 16 px）
+#[gpui_kit::test]
+fn changes_and_matches_are_drawn_in_their_thirds(cx: &mut TestAppContext) {
+    let (view, cx) = open_changed(cx);
+    find(cx, "line 3");
+    let viewport = viewport(&view, cx);
+    let track = layer(cx).expect("the ruler has marks");
+    assert!(close(track.left(), viewport.right() - TRACK), "{track:?}");
+    assert!(close(track.size.width, TRACK));
+    assert!(close(track.top(), viewport.top()));
+    assert!(close(track.size.height, viewport.size.height));
+    let (changes, matches) = (marks(cx, "change"), marks(cx, "match"));
+    assert_eq!(changes.len(), 3, "{changes:?}");
+    assert_ne!(matches.len(), 0);
+    let third = TRACK / 3.;
+    for change in &changes {
+        assert!(close(change.left(), track.left()), "{change:?}");
+        assert!(close(change.size.width, third), "{change:?}");
+    }
+    for found in &matches {
+        assert!(close(found.left(), track.left() + third), "{found:?}");
+        assert!(close(found.size.width, third), "{found:?}");
+    }
+}
+
+/// 上流の overview ruler に同じ範囲を渡したときと同じ高さに描く（行から高さへの式と、上の余白の求め方が同じ）
+#[gpui_kit::test]
+fn marks_are_drawn_where_the_editor_component_drew_them(cx: &mut TestAppContext) {
+    let (view, cx) = open_changed(cx);
+    find(cx, "line 3");
+    // 上流に描かせる色（種類ごとに別の色にして、上流が種類をまたいでまとめないようにする）
+    let upstream = |kind: RulerKind| match kind {
+        RulerKind::Added => hsla(0.1, 1., 0.5, 1.),
+        RulerKind::Modified => hsla(0.3, 1., 0.5, 1.),
+        RulerKind::Removed => hsla(0.5, 1., 0.5, 1.),
+        RulerKind::Match => hsla(0.7, 1., 0.5, 1.),
+    };
+    view.update(cx, |view, cx| {
+        let changes = view.ruler.change_ranges(cx);
+        let kinds = view.ruler.change_kinds();
+        let groups = view.ruler.match_groups().unwrap_or_default();
+        let decorations: Vec<OverviewRulerDecoration> = changes
+            .into_iter()
+            .zip(kinds)
+            .map(|(range, kind)| {
+                OverviewRulerDecoration::new(range)
+                    .with_lane(OverviewRulerLane::Left)
+                    .with_color(upstream(kind))
+            })
+            .chain(groups.into_iter().map(|range| {
+                OverviewRulerDecoration::new(range)
+                    .with_lane(OverviewRulerLane::Center)
+                    .with_color(upstream(RulerKind::Match))
+            }))
+            .collect();
+        view.editor.update(cx, |state, cx| {
+            state.create_overview_ruler_decorations_collection(decorations, cx);
+        });
+    });
+    render(cx);
+    let colors = [
+        RulerKind::Added,
+        RulerKind::Modified,
+        RulerKind::Removed,
+        RulerKind::Match,
+    ]
+    .map(upstream);
+    let scale = cx.update(|window, _| window.scale_factor());
+    let mut drawn_by_upstream: Vec<(f32, f32, f32)> = cx.update(|window, _| {
+        window
+            .painted_quads()
+            .iter()
+            .filter(|quad| {
+                quad.background
+                    .as_solid()
+                    .is_some_and(|color| colors.contains(&color))
+            })
+            .map(|quad| {
+                (
+                    quad.bounds.left().0 / scale,
+                    quad.bounds.top().0 / scale,
+                    quad.bounds.bottom().0 / scale,
+                )
+            })
+            .collect()
+    });
+    let mut drawn_by_zz: Vec<(f32, f32, f32)> = marks(cx, "change")
+        .into_iter()
+        .chain(marks(cx, "match"))
+        .map(|mark| {
+            (
+                f32::from(mark.left()),
+                f32::from(mark.top()),
+                f32::from(mark.bottom()),
+            )
+        })
+        .collect();
+    let order =
+        |a: &(f32, f32, f32), b: &(f32, f32, f32)| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1));
+    drawn_by_upstream.sort_by(order);
+    drawn_by_zz.sort_by(order);
+    assert_eq!(
+        drawn_by_zz.len(),
+        drawn_by_upstream.len(),
+        "{drawn_by_zz:?}\n{drawn_by_upstream:?}"
+    );
+    for (zz, upstream) in drawn_by_zz.iter().zip(&drawn_by_upstream) {
+        let apart = [zz.0 - upstream.0, zz.1 - upstream.1, zz.2 - upstream.2];
+        assert!(
+            apart.iter().all(|apart| apart.abs() <= 1.0 / scale),
+            "{drawn_by_zz:?}\n{drawn_by_upstream:?}"
+        );
+    }
+}
+
+/// エディタコンポーネントには overview ruler のマークを渡さない（溝に描くのは zz のマークだけ。同じ色の四角形の
+/// 数が、zz のマークの要素の数と同じ）
+#[gpui_kit::test]
+fn the_editor_component_draws_no_marks_of_its_own(cx: &mut TestAppContext) {
+    let (view, cx) = open_changed(cx);
+    find(cx, "line 3");
+    let found = marks(cx, "match").len();
+    let removed = view.read_with(cx, |view, _| {
+        let (laid_out, _) = view.ruler.marks();
+        laid_out
+            .iter()
+            .filter(|mark| mark.kind == RulerKind::Removed)
+            .count()
+    });
+    let (match_color, removed_color) =
+        cx.update(|_, cx| (cx.theme().warning.opacity(FOUND_ALPHA), cx.theme().danger));
+    let painted = |color: Hsla, cx: &mut VisualTestContext| {
+        cx.update(|window, _| {
+            window
+                .painted_quads()
+                .iter()
+                .filter(|quad| quad.background.as_solid() == Some(color))
+                .count()
+        })
+    };
+    assert_ne!(found, 0);
+    assert_eq!(painted(match_color, cx), found);
+    assert_eq!(removed, 1);
+    assert_eq!(painted(removed_color, cx), removed);
+}
+
+/// 2 万個の一致でも、描く要素はまとめたあとのマークの数だけ（Core がまとめた範囲は 2,000 個）
+#[gpui_kit::test]
+fn twenty_thousand_matches_draw_as_few_elements(cx: &mut TestAppContext) {
+    // 10 行続けて一致があるまとまりを、20 行ずつ空けて 2,000 個並べる
+    let cluster = format!("{}{}", "a\n".repeat(10), "x\n".repeat(20));
+    let (view, cx) = open(cx, "a.txt", &cluster.repeat(2_000), without_vim);
+    find(cx, "a");
+    let (matches, groups) = view.read_with(cx, |view, _| {
+        (
+            view.find.machine().matches().len(),
+            view.ruler.match_groups().unwrap_or_default().len(),
+        )
+    });
+    assert_eq!((matches, groups), (20_000, 2_000));
+    let drawn = marks(cx, "match");
+    let laid_out = view.read_with(cx, |view, _| view.ruler.marks().0.len());
+    assert_eq!(drawn.len(), laid_out);
+    assert!(drawn.len() <= 10, "{}", drawn.len());
+}
+
+/// 本文が大きいテキストの上限（1 MiB）を超えると、変更箇所のマークは出ないが、検索バーの一致は出る
+#[gpui_kit::test]
+fn over_the_large_text_limit_only_matches_are_drawn(cx: &mut TestAppContext) {
+    let now = format!("{}needle\n", "x\n".repeat(LARGE_TEXT_BYTES / 2 + 1));
+    let host = host_with("/w/a.txt", &now, Some("needle\n"));
+    let (_view, cx) = open_in(cx, &host, "/w/a.txt", without_vim);
+    cx.run_until_parked();
+    find(cx, "needle");
+    // 大きいテキストは、打ち終えて少し待ってから数える
+    cx.executor().advance_clock(COUNT_DELAY);
+    cx.run_until_parked();
+    assert_eq!(marks(cx, "change"), Vec::<Bounds<Pixels>>::new());
+    assert_eq!(marks(cx, "match").len(), 1);
+}
+
+/// 表表示では、溝のマークの層を描かない（エディタは表の下に隠れている）
+#[gpui_kit::test]
+fn the_table_has_no_ruler(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.csv", TABLE, table);
+    find(cx, "a");
+    assert!(view.read_with(cx, |view, _| view.ruler.match_groups().is_some()));
+    assert_eq!(layer(cx), None);
+}
+
+/// プレビューでは、溝のマークの層を描かない（エディタはプレビューの下に隠れている）
+#[gpui_kit::test]
+fn the_preview_has_no_ruler(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.md", "# Title\n\nSome text.\n", without_vim);
+    find(cx, "text");
+    assert!(layer(cx).is_some());
+    act(cx, TogglePreview);
+    cx.run_until_parked();
+    assert!(view.read_with(cx, |view, _| view.ruler.match_groups().is_some()));
+    assert_eq!(layer(cx), None);
+}
+
+/// 差分の一覧でも、検索バーの一致を溝に描く（変更箇所のマークはない）
+#[gpui_kit::test]
+fn the_diff_listing_draws_the_matches(cx: &mut TestAppContext) {
+    let side = |title: &str, text: &str| DiffInput {
+        title: title.into(),
+        text: text.into(),
+    };
+    let host: Arc<dyn crate::host::Host> = Arc::new(MemoryHost::default());
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        crate::shortcuts::bind(cx);
+        crate::theme::load(cx);
+    });
+    let (holder, cx) = cx.add_window_view(|_, _| super::measure::Holder(None));
+    let diff = cx.update(|window, cx| {
+        let (old, new) = (side("old.txt", "a\nb\n"), side("new.txt", "a\nc\n"));
+        let config = AppConfig::default();
+        let view = cx.new(|cx| DiffView::new(old, new, config, host, window, cx));
+        holder.update(cx, |holder, _| holder.0 = Some(view.clone()));
+        view
+    });
+    cx.run_until_parked();
+    let listing = diff
+        .read_with(cx, |diff, _| diff.listing_views())
+        .into_iter()
+        .next()
+        .expect("the diff has a listing");
+    listing.update_in(cx, |listing, window, cx| {
+        listing.send_find(FindEvent::Show, window, cx);
+        listing.send_find(FindEvent::PatternChanged(UserText::new("a")), window, cx);
+    });
+    cx.run_until_parked();
+    render(cx);
+    let (groups, laid_out) = listing.read_with(cx, |listing, _| {
+        (listing.ruler.match_groups(), listing.ruler.marks().0)
+    });
+    assert_ne!(groups.unwrap_or_default().len(), 0);
+    assert_ne!(laid_out.len(), 0);
+    assert!(laid_out.iter().all(|mark| mark.kind == RulerKind::Match));
+    let changes = listing.read_with(cx, |listing, cx| listing.ruler.change_ranges(cx));
+    assert_eq!(changes, Vec::<Range<usize>>::new());
 }

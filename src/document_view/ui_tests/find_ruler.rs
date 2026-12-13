@@ -1,5 +1,5 @@
 //! ルーラー（スクロールバーの溝）の検索バーの一致のマーク: 数えた一致を出す・数え直したら合わせる・バーを閉じたら
-//! 放す・Vim の検索とプレビューの一致は出さない・色は本文の一致の塗りと同じ。
+//! 消す・Vim の検索とプレビューの一致は出さない・色は本文の一致の塗りと同じ。
 
 use std::ops::Range;
 
@@ -12,13 +12,18 @@ use super::super::DocumentView;
 use super::super::match_marks::FOUND_ALPHA;
 use super::{act, keys, open, text, without_vim};
 use crate::actions::{OpenFind, TogglePreview};
+use crate::test_support::render;
 
-/// ルーラーに出している一致のマークの範囲（出していなければ `None`。上流が編集に追従させた今の範囲）
+/// ルーラーに渡した一致のマークの範囲（近い一致をまとめたもの。出していなければ `None`）
 fn ruler(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> Option<Vec<Range<usize>>> {
     cx.run_until_parked();
-    view.read_with(cx, |view, cx| {
-        view.find.ruler().map(|ruler| ruler.get_ranges(cx))
-    })
+    view.read_with(cx, |view, _| view.ruler.match_groups())
+}
+
+/// 溝に描いた一致のマークの要素があるか
+fn drawn(cx: &mut VisualTestContext) -> bool {
+    render(cx);
+    cx.update(|window, _| window.try_find("ruler-match-0").is_some())
 }
 
 /// 検索バーが数えた一致
@@ -77,20 +82,15 @@ fn the_ruler_follows_a_recount_after_the_text_changes(cx: &mut TestAppContext) {
     assert_eq!(ruler(&view, cx), Some(matches(&view, cx)));
 }
 
-/// バーを閉じたら、ルーラーの一致のマークも消す（上流にも残らない）
+/// バーを閉じたら、ルーラーの一致のマークも消す（溝に描いた要素も消える）
 #[gpui_kit::test]
 fn closing_the_bar_removes_the_matches_from_the_ruler(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.txt", "ab ab\n", |_| {});
     find(cx, "ab");
-    let shown = view
-        .read_with(cx, |view, _| view.find.ruler())
-        .expect("the matches are on the ruler");
+    assert!(drawn(cx));
     keys(cx, "<esc>");
     assert_eq!(ruler(&view, cx), None);
-    assert_eq!(
-        view.read_with(cx, |_, cx| shown.get_ranges(cx)),
-        Vec::<Range<usize>>::new()
-    );
+    assert!(!drawn(cx));
 }
 
 /// Vim の検索（`/`・`*`）の一致は、ルーラーに出さない
@@ -110,7 +110,7 @@ fn the_ruler_marks_have_the_color_of_the_match_fill(cx: &mut TestAppContext) {
     find(cx, "ab");
     let (color, fill) = view.read_with(cx, |view, cx| {
         (
-            view.find.ruler_color(),
+            view.ruler.match_color(),
             cx.theme().warning.opacity(FOUND_ALPHA),
         )
     });

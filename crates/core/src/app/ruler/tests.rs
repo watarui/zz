@@ -435,6 +435,89 @@ fn there_is_no_thumb_when_a_length_is_not_a_number() {
 
 // 性質
 
+// まとめた一致の中の元
+
+/// まとめたマークの中に入るのは、頭がマークの範囲の中にある元
+#[test]
+fn members_are_the_items_starting_inside_each_group() {
+    let items = [0..2, 3..5, 9..10, 12..14, 20..22];
+    assert_eq!(members(&[0..5, 9..14, 20..22], &items), [0..2, 2..4, 4..5]);
+}
+
+/// どの元も入らないまとめたマークは、空の範囲（前の元の後ろ）になる
+#[test]
+fn a_group_without_items_has_no_members() {
+    assert_eq!(
+        members(&[0..2, 5..6, 8..9], &[0..2, 8..9]),
+        [0..1, 1..1, 1..2]
+    );
+}
+
+/// 表示上の行の範囲を、番号から求める（[`nearest`] のテスト用。呼んだ番号も記録する）
+fn rows_from<'a>(
+    rows: &'a [Range<usize>],
+    asked: &'a std::cell::RefCell<Vec<usize>>,
+) -> impl FnMut(usize) -> Range<usize> + 'a {
+    move |index| {
+        asked.borrow_mut().push(index);
+        rows[index].clone()
+    }
+}
+
+/// 押した行を範囲に含む元を選ぶ
+#[test]
+fn nearest_picks_the_item_whose_rows_contain_the_row() {
+    let rows = [0..1, 4..6, 9..10];
+    let asked = std::cell::RefCell::default();
+    assert_eq!(nearest(0..3, 5.5, rows_from(&rows, &asked)), Some(1));
+}
+
+/// 範囲の外なら、差のいちばん小さい元を選ぶ
+#[test]
+fn nearest_picks_the_closest_item_between_two() {
+    let rows = [0..1, 4..6, 9..10];
+    let asked = std::cell::RefCell::default();
+    assert_eq!(nearest(0..3, 8.0, rows_from(&rows, &asked)), Some(2));
+    assert_eq!(nearest(0..3, 6.5, rows_from(&rows, &asked)), Some(1));
+}
+
+/// 差が同じなら前の元を選ぶ（同じ行の一致が並ぶときは、その行のいちばん前の一致）
+#[test]
+fn an_even_distance_picks_the_earlier_item() {
+    let rows = [0..1, 2..3, 2..3, 2..3, 6..7];
+    let asked = std::cell::RefCell::default();
+    assert_eq!(nearest(0..5, 4.5, rows_from(&rows, &asked)), Some(1));
+}
+
+/// 候補の外の元は選ばない（まとめたマークの中だけから選ぶ）
+#[test]
+fn nearest_keeps_to_the_candidates() {
+    let rows = [0..1, 4..5, 9..10, 20..21];
+    let asked = std::cell::RefCell::default();
+    assert_eq!(nearest(1..3, 0.0, rows_from(&rows, &asked)), Some(1));
+    assert_eq!(nearest(1..3, 30.0, rows_from(&rows, &asked)), Some(2));
+    assert!(asked.borrow().iter().all(|index| (1..3).contains(index)));
+}
+
+/// 候補がなければ選ばない
+#[test]
+fn nearest_of_no_candidates_is_none() {
+    let asked = std::cell::RefCell::default();
+    assert_eq!(nearest(2..2, 1.0, rows_from(&[0..1, 1..2], &asked)), None);
+}
+
+/// 行に直す回数は、候補の数の対数ほど（2 万個の一致でも数十回）
+#[test]
+fn nearest_asks_for_few_rows() {
+    let rows: Vec<Range<usize>> = (0..20_000).map(|row| row..row + 1).collect();
+    let asked = std::cell::RefCell::default();
+    assert_eq!(
+        nearest(0..20_000, 12_345.5, rows_from(&rows, &asked)),
+        Some(12_345)
+    );
+    assert!(asked.borrow().len() <= 64, "{}", asked.borrow().len());
+}
+
 fn any_kind() -> impl Strategy<Value = RulerKind> {
     prop::sample::select(vec![
         RulerKind::Added,
@@ -477,6 +560,21 @@ fn any_geometry() -> impl Strategy<Value = RulerGeometry> {
                 content_height,
             }
         })
+}
+
+/// 番号の順に始まりも終わりも減らない、表示上の行の範囲の並び（昇順で重ならない一致を行に直したもの）
+fn any_sorted_rows() -> impl Strategy<Value = Vec<Range<usize>>> {
+    prop::collection::vec((0..4_usize, 0..3_usize), 0..60).prop_map(|steps| {
+        let (mut start, mut end) = (0, 0);
+        steps
+            .into_iter()
+            .map(|(step, length)| {
+                start += step;
+                end = (start + length).max(end);
+                start..end
+            })
+            .collect()
+    })
 }
 
 proptest! {
@@ -569,5 +667,17 @@ proptest! {
         for x in [geometry.left + 1.0, geometry.left + geometry.width / 2.0] {
             prop_assert_eq!(press(&marks, &entries, &geometry, x, y, Some(thumb.clone())), None);
         }
+    }
+
+    /// 二分探索で選んだ元は、候補を全部比べて選んだもの（差がいちばん小さく、同じなら前のもの）と同じ
+    #[test]
+    fn nearest_matches_a_full_scan(rows in any_sorted_rows(), row in -2.0..200.0_f64) {
+        let asked = std::cell::RefCell::default();
+        let expected = (0..rows.len()).min_by(|&a, &b| {
+            row_distance(&rows[a], row)
+                .total_cmp(&row_distance(&rows[b], row))
+                .then(a.cmp(&b))
+        });
+        prop_assert_eq!(nearest(0..rows.len(), row, rows_from(&rows, &asked)), expected);
     }
 }

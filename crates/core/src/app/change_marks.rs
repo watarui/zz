@@ -211,21 +211,27 @@ fn base_line_start(base: &str, line: usize) -> usize {
 /// Neovim の行き先と同じ。テキストの外にかかる範囲は捨てる
 #[must_use]
 pub fn change_starts(text: &impl TextSource, ranges: &[Range<usize>]) -> Vec<usize> {
-    let last = last_line(text);
     let mut starts: Vec<usize> = ranges
         .iter()
-        .filter(|range| range.start.max(range.end) <= text.len())
-        .map(|range| {
-            if range.is_empty() {
-                boundary(text, range.start).min(last)
-            } else {
-                text.line_of(range.start)
-            }
-        })
+        .filter_map(|range| change_start(text, range))
         .collect();
     starts.sort_unstable();
     starts.dedup();
     starts
+}
+
+/// ガターの変更箇所のマーク 1 つ（[`change_starts`] と同じ範囲）の始まりの行（0 始まり）。テキストの外にかかる範囲は `None`。
+/// ルーラーの変更箇所のマークを押したときの行き先にも使う（`]c` と同じ行へ移る）
+#[must_use]
+pub fn change_start(text: &impl TextSource, range: &Range<usize>) -> Option<usize> {
+    if range.start.max(range.end) > text.len() {
+        return None;
+    }
+    Some(if range.is_empty() {
+        boundary(text, range.start).min(last_line(text))
+    } else {
+        text.line_of(range.start)
+    })
 }
 
 /// 帯の印を押した所が、行の上半分か下半分か（行の印には関わらない。境目の印は、行の上と下のどちらの境目かで決める）
