@@ -63,7 +63,8 @@ impl DocumentView {
         cx.spawn_in(window, async move |this, cx| {
             let disk = stamp.await;
             // タブを閉じていれば何もしない
-            if !composition_ended(&this, "disk_stamp", cx).await {
+            let held = || log::debug!("external_change.held what=disk_stamp reason=composing");
+            if !composition_ended(&this, held, cx).await {
                 return;
             }
             let _ = this.update_in(cx, |this, window, cx| {
@@ -99,7 +100,8 @@ impl DocumentView {
             .load_file_as_in_background(&path, self.document.encoding());
         cx.spawn_in(window, async move |this, cx| {
             let loaded = loading.await;
-            if !composition_ended(&this, "reload", cx).await {
+            let held = || log::debug!("external_change.held what=reload reason=composing");
+            if !composition_ended(&this, held, cx).await {
                 return;
             }
             let _ = this.update_in(cx, |this, window, cx| {
@@ -209,20 +211,22 @@ impl DocumentView {
 const COMPOSITION_POLL: Duration = Duration::from_millis(100);
 
 /// 本文で日本語入力の変換をしている途中なら、終わる（確定するか取り消す）まで待つ。タブを閉じたら false。
+/// 待ち始めるときに 1 度だけ `held` を呼ぶ（待ったことをログに書く）。
 ///
-/// 変換中の文字はテキストに入っているが、付帯情報にも履歴にもまだ入っていない。その間に裏で尋ねた結果
-/// （`what`）でテキストを置き換えると、エディタコンポーネントは頼んだ範囲ではなく変換中の範囲を置き換えるので、
+/// 変換中の文字はテキストに入っているが、付帯情報にも履歴にもまだ入っていない。その間に裏で尋ねた結果で
+/// テキストを置き換えると、エディタコンポーネントは頼んだ範囲ではなく変換中の範囲を置き換えるので、
 /// 変換中の文字と入れ替わる。待ったあとは、ふつうどおり世代で古いかを決める: 確定したなら編集で世代が進んで
-/// いるので捨て（応じていないことになる）、取り消したなら世代はそのままなので当てる。
+/// いるので捨て（応じていないことになる）、取り消したなら世代はそのままなので当てる。保存も変換の終わりを待つ
+/// （[`DocumentView::after_composition`]）。
 ///
 /// 見るのは印があるかだけで、フォーカスは見ない（[`DocumentView::is_composing`] と違う）。上流はフォーカスが
 /// 外れても印を消さず、印が残っていれば、置き換えはフォーカスによらず印の範囲に当たるため
 pub(super) async fn composition_ended(
     this: &WeakEntity<DocumentView>,
-    what: &str,
+    held: impl FnOnce(),
     cx: &mut AsyncWindowContext,
 ) -> bool {
-    let mut told = false;
+    let mut held = Some(held);
     loop {
         let Ok(composing) = this.read_with(cx, |this, cx| this.editor.read(cx).is_composing())
         else {
@@ -231,9 +235,8 @@ pub(super) async fn composition_ended(
         if !composing {
             return true;
         }
-        if !told {
-            log::debug!("external_change.held what={what} reason=composing");
-            told = true;
+        if let Some(held) = held.take() {
+            held();
         }
         cx.background_executor().timer(COMPOSITION_POLL).await;
     }

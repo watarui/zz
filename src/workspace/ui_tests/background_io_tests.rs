@@ -794,3 +794,121 @@ fn a_file_being_opened_is_not_remembered_as_recent_until_read(cx: &mut TestAppCo
     release_reads(&host, cx);
     assert_eq!(recent(&workspace, cx), [PathBuf::from("/w/a.txt")]);
 }
+
+// MARK: 日本語入力で変換している途中の保存
+
+/// 選んでいるタブの本文で、`marked` を変換している途中にする（変換の途中の文字を入れたエディタコンポーネントを返す）
+fn compose_in_selected(
+    workspace: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+    marked: &str,
+) -> Entity<gpui_kit::component::input::EditorState> {
+    use gpui_kit::EntityInputHandler as _;
+    let editor = workspace.read_with(cx, |workspace, cx| {
+        workspace
+            .selected_document()
+            .map(|view| view.read(cx).editor().clone())
+            .expect("a document tab")
+    });
+    cx.update(|window, cx| {
+        editor.update(cx, |state, cx| {
+            state.replace_and_mark_text_in_range(None, marked, None, window, cx);
+        });
+    });
+    cx.run_until_parked();
+    editor
+}
+
+/// `editor` の変換の途中の文字を `committed` に確定し、変換が終わったかを見直すまで時計を進める
+fn commit_in(
+    editor: &Entity<gpui_kit::component::input::EditorState>,
+    cx: &mut VisualTestContext,
+    committed: &str,
+) {
+    use gpui_kit::EntityInputHandler as _;
+    cx.update(|window, cx| {
+        editor.update(cx, |state, cx| {
+            state.replace_text_in_range(None, committed, window, cx);
+        });
+    });
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(200));
+    cx.run_until_parked();
+}
+
+/// 保存のキー（Cmd-S。Linux は Ctrl-S）とメニューの保存（Action）を変換の途中に頼んだら、確定するまで書かず、
+/// 確定した文字で書く
+#[gpui_kit::test]
+fn the_save_action_while_composing_writes_once_committed(cx: &mut TestAppContext) {
+    let host = host();
+    let (workspace, cx) = open_with(cx, &host, None, with_vim());
+    open_path(&workspace, cx, "/w/a.txt");
+    input(cx, "xA");
+    let editor = compose_in_selected(&workspace, cx, "ね");
+    act(cx, crate::actions::Save);
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(200));
+    cx.run_until_parked();
+    assert_eq!(host.bytes("/w/a.txt").as_deref(), Some(&b"abc\n"[..]));
+    commit_in(&editor, cx, "猫");
+    assert_eq!(host.bytes("/w/a.txt").as_deref(), Some("bc猫\n".as_bytes()));
+}
+
+/// `:wa` は、変換している途中のタブ（ほかのタブで打った）を、確定するまで書かず、確定した文字で書く。ほかのタブは
+/// すぐ書く
+#[gpui_kit::test]
+fn write_all_writes_a_composing_tab_once_committed(cx: &mut TestAppContext) {
+    let host = host();
+    let (workspace, cx) = open_with(cx, &host, None, with_vim());
+    open_path(&workspace, cx, "/w/a.txt");
+    open_path(&workspace, cx, "/w/b.txt");
+    input(cx, "x");
+    run_command(cx, "b 2");
+    input(cx, "xA");
+    let editor = compose_in_selected(&workspace, cx, "ね");
+    // 変換を残したまま b.txt のタブへ移り（キーは変換に入るので Action で）、`:wa` を打つ
+    let b = tab_ids(&workspace, cx)
+        .iter()
+        .position(|&id| id == 3)
+        .expect("b.txt");
+    let select: Box<dyn gpui_kit::Action> = match b {
+        0 => Box::new(crate::actions::SelectTab1),
+        1 => Box::new(crate::actions::SelectTab2),
+        _ => Box::new(crate::actions::SelectTab3),
+    };
+    cx.update(|window, cx| window.dispatch_action(select, cx));
+    cx.run_until_parked();
+    assert_eq!(
+        selected_path(&workspace, cx).as_deref(),
+        Some(Path::new("/w/b.txt"))
+    );
+    run_command(cx, "wa");
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(200));
+    cx.run_until_parked();
+    assert_eq!(host.bytes("/w/b.txt").as_deref(), Some(&b"ef\n"[..]));
+    assert_eq!(host.bytes("/w/a.txt").as_deref(), Some(&b"abc\n"[..]));
+    commit_in(&editor, cx, "猫");
+    assert_eq!(host.bytes("/w/a.txt").as_deref(), Some("bc猫\n".as_bytes()));
+}
+
+/// 変換の終わりを待っている保存は、書いている保存ではないので、終了するときに待たず、書かない（確定していない文字を
+/// 書かない）。変更は保存していない変更としてセッションに残る
+#[gpui_kit::test]
+fn quitting_while_a_save_waits_for_the_composition_neither_waits_nor_writes(
+    cx: &mut TestAppContext,
+) {
+    let host = host();
+    let (workspace, cx) = open_with(cx, &host, None, with_vim());
+    open_path(&workspace, cx, "/w/a.txt");
+    input(cx, "xA");
+    compose_in_selected(&workspace, cx, "ね");
+    act(cx, crate::actions::Save);
+    // この `cx`（ウインドウの文脈）は終了の処理の中で解放されるので、複製から呼ぶ（このあと `cx` は使わない）
+    cx.cx.clone().quit();
+    assert_eq!(host.write_waits(), Vec::<std::time::Duration>::new());
+    assert_eq!(host.bytes("/w/a.txt").as_deref(), Some(&b"abc\n"[..]));
+    let a = persisted_tab(&host, "/w/a.txt");
+    assert_eq!(a.snapshot.changes, Changes::Unsaved);
+    drop(workspace);
+}

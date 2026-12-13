@@ -161,7 +161,8 @@ impl DocumentView {
         cx.spawn_in(window, async move |this, cx| {
             let (disk, loaded) = reading.await;
             // タブを閉じていれば何もしない
-            if !super::external_change::composition_ended(&this, "reopen", cx).await {
+            let held = || log::debug!("external_change.held what=reopen reason=composing");
+            if !super::external_change::composition_ended(&this, held, cx).await {
                 return;
             }
             let _ = this.update_in(cx, |this, window, cx| {

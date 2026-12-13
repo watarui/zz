@@ -42,6 +42,7 @@ use zz_core::text::history::Revision;
 use zz_core::vim::Overwrite;
 
 use super::editor::TextChange;
+use super::external_change::composition_ended;
 use super::notices::Shown;
 use super::{DocumentView, DocumentViewEvent};
 use crate::host::WriteOutcome;
@@ -754,6 +755,28 @@ impl DocumentView {
             .judge_write(self.write_target(path), overwrite)
     }
 
+    /// 本文で日本語入力の変換をしている途中の保存: 変換が終わる（確定するか取り消す）のを待ってから `then`（保存の
+    /// 続き）をする。待っている間にタブを閉じたら何もしない。
+    ///
+    /// 変換中の文字はテキストに入っているが、まだ確定していない。そのまま書くと、確定していない文字がファイルに入り、
+    /// 末尾に足す改行は変換中の文字と入れ替わる（エディタコンポーネントは、頼んだ範囲ではなく変換中の範囲を置き換える）。
+    /// ほかで書き換えられたファイルの読み直しが変換の終わりを待つのと同じ形（[`composition_ended`]）。待っている保存は
+    /// 書いている保存ではないので、終了するときには待たない（変更は保存していない変更としてセッションに残る）
+    fn after_composition(
+        then: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        cx.spawn_in(window, async move |this, cx| {
+            let held = || log::debug!("file.save_held reason=composing");
+            if !composition_ended(&this, held, cx).await {
+                return;
+            }
+            let _ = this.update_in(cx, then);
+        })
+        .detach();
+    }
+
     /// `path` がこのタブのファイルか。別の名前（`..` を含むパス・シンボリックリンク）で指していても、
     /// 同じファイルならこのタブのファイル
     pub(super) fn write_target(&self, path: &Path) -> WriteTarget {
@@ -803,6 +826,9 @@ impl DocumentView {
     /// 固定長のレコードの形に合わない所があれば尋ね、「保存する」なら `write` をする。なければ・押し切る
     /// （`Overwrite::Forced`）なら、すぐ `write` をする。「キャンセル」なら何もしない（`:wq` も閉じない）。
     /// 尋ねている間に本文が変わったら、確かめた中身が古いので書かずに知らせる
+    ///
+    /// 本文で日本語入力の変換をしている途中なら、変換が終わってから確かめて書く（[`Self::after_composition`]。ここは
+    /// 書くどの保存も通る）
     pub(super) fn confirm_records_then(
         &mut self,
         overwrite: Overwrite,
@@ -810,6 +836,13 @@ impl DocumentView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.editor.read(cx).is_composing() {
+            let then = move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+                this.confirm_records_then(overwrite, write, window, cx);
+            };
+            Self::after_composition(then, window, cx);
+            return;
+        }
         // `!` は尋ねずに押し切るので、全行を測らない
         if overwrite == Overwrite::Forced {
             write(self, window, cx);
@@ -869,6 +902,15 @@ impl DocumentView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        // 本文で日本語入力の変換をしている途中なら、変換が終わってから `:w` と同じ段取りで書く（固定長のレコードの形は
+        // そのときに確かめ、合わなければ尋ねる。変換が終わると本文が変わるので、ここでは確かめない）
+        if self.editor.read(cx).is_composing() {
+            let then = move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+                this.write(overwrite, window, cx);
+            };
+            Self::after_composition(then, window, cx);
+            return true;
+        }
         let started = Instant::now();
         if overwrite == Overwrite::Unforced
             && let Some(concerns) = self.records_save_concerns(started, cx)

@@ -11,6 +11,7 @@ use zz_core::encoding::{FileMode, TextEncoding};
 use zz_core::vim::ModeKind;
 
 use super::super::DocumentView;
+use super::edit_history::{commit, mark};
 use super::{
     count_close_requests, message, mode, open_in, open_untitled, open_with_host, plain_table, save,
     selected, shows, text, text_cursor, without_vim,
@@ -992,4 +993,173 @@ fn a_held_save_shows_how_it_writes(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(host.bytes("/w/a.txt"), Some(b"bc\n".to_vec()));
     assert_eq!(host.bytes("/w/b.txt"), Some(b"bc\n".to_vec()));
+}
+
+// MARK: 日本語入力で変換している途中の保存
+
+/// 変換が終わったかを見直すまで時計を進める
+fn after_composition_poll(cx: &mut VisualTestContext) {
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(200));
+    cx.run_until_parked();
+}
+
+/// 変換を取り消す（確定せずに変換中の文字を消す。日本語入力で Esc を押した）
+fn cancel_composition(view: &gpui_kit::Entity<DocumentView>, cx: &mut VisualTestContext) {
+    use gpui_kit::EntityInputHandler as _;
+    let state = view.read_with(cx, |view, _| view.editor.clone());
+    cx.update(|window, cx| {
+        state.update(cx, |state, cx| {
+            state.replace_and_mark_text_in_range(None, "", None, window, cx);
+            state.unmark_text(window, cx);
+        });
+    });
+    cx.run_until_parked();
+}
+
+/// `ab`（末尾の改行なし、末尾に改行を足す設定）の `/w/a.txt` を開く
+fn ab_without_a_final_newline(
+    cx: &mut TestAppContext,
+) -> (
+    Arc<MemoryHost>,
+    gpui_kit::Entity<DocumentView>,
+    &mut VisualTestContext,
+) {
+    open_with_host(cx, "/w/a.txt", "ab", add_final_newline)
+}
+
+/// 変換している途中（2 行目の頭で `ね`）は `path` を書かず（中身は `before` のまま）、`猫` に確定してから、確定した
+/// 文字で書く（足す改行も確定した文字の後ろ）
+fn written_once_committed(
+    host: &MemoryHost,
+    view: &gpui_kit::Entity<DocumentView>,
+    cx: &mut VisualTestContext,
+    path: &str,
+    before: Option<&str>,
+) {
+    after_composition_poll(cx);
+    assert_eq!(text(view, cx), "ab\nね", "変換が終わったことにした");
+    assert_eq!(
+        host.bytes(path),
+        before.map(|before| before.as_bytes().to_vec()),
+        "確定する前に書いた"
+    );
+    commit(view, cx, "猫");
+    after_composition_poll(cx);
+    assert_eq!(host.bytes(path), Some("ab\n猫\n".as_bytes().to_vec()));
+}
+
+/// 保存（Cmd-S・メニュー・パレット）を変換の途中に頼んだら、確定するまで待ち、確定した文字で書く（変換中の文字は
+/// テキストに入っているが確定していない。書くと確定していない文字がファイルに入り、末尾に足す改行が変換中の文字と
+/// 入れ替わって、あとで確定した文字が改行の後ろに入る）
+#[gpui_kit::test]
+fn saving_while_composing_writes_once_committed(cx: &mut TestAppContext) {
+    let (host, view, cx) = ab_without_a_final_newline(cx);
+    keys(cx, "A<enter>");
+    mark(&view, cx, "ね");
+    save(&view, cx);
+    written_once_committed(&host, &view, cx, "/w/a.txt", Some("ab"));
+    assert_eq!(text(&view, cx), "ab\n猫\n");
+    assert!(!view.read_with(cx, |view, _| view.has_unsaved_changes()));
+}
+
+/// 待っている保存は、変換を取り消したら、変換中の文字を除いたテキストで書く
+#[gpui_kit::test]
+fn a_save_waiting_for_the_composition_writes_once_it_is_cancelled(cx: &mut TestAppContext) {
+    let (host, view, cx) = ab_without_a_final_newline(cx);
+    keys(cx, "A<enter>");
+    mark(&view, cx, "ね");
+    save(&view, cx);
+    after_composition_poll(cx);
+    assert_eq!(host.bytes("/w/a.txt"), Some(b"ab".to_vec()));
+    cancel_composition(&view, cx);
+    after_composition_poll(cx);
+    assert_eq!(host.bytes("/w/a.txt"), Some(b"ab\n".to_vec()));
+    assert_eq!(text(&view, cx), "ab\n");
+}
+
+/// `:w`（Insert モードの `Ctrl-O` で開いたコマンドラインで打ち、そのあいだ本文の変換が残っていた）も、確定して
+/// から書く
+#[gpui_kit::test]
+fn write_command_while_composing_writes_once_committed(cx: &mut TestAppContext) {
+    let (host, view, cx) = ab_without_a_final_newline(cx);
+    keys(cx, "A<enter><c-o>:");
+    mark(&view, cx, "ね");
+    keys(cx, "w<enter>");
+    written_once_committed(&host, &view, cx, "/w/a.txt", Some("ab"));
+}
+
+/// `:wq` も、確定してから書いて閉じる（確定していない文字を書いて閉じない）
+#[gpui_kit::test]
+fn write_quit_while_composing_writes_and_closes_once_committed(cx: &mut TestAppContext) {
+    let (host, view, cx) = ab_without_a_final_newline(cx);
+    let closes = count_close_requests(&view, cx);
+    keys(cx, "A<enter><c-o>:");
+    mark(&view, cx, "ね");
+    keys(cx, "wq<enter>");
+    after_composition_poll(cx);
+    assert_eq!(closes.get(), 0, "確定する前に閉じた");
+    written_once_committed(&host, &view, cx, "/w/a.txt", Some("ab"));
+    assert_eq!(closes.get(), 1);
+}
+
+/// `:w 名前`（ほかのファイルに写す）も、確定してから写す
+#[gpui_kit::test]
+fn writing_a_copy_while_composing_writes_once_committed(cx: &mut TestAppContext) {
+    let (host, view, cx) = ab_without_a_final_newline(cx);
+    keys(cx, "A<enter><c-o>:");
+    mark(&view, cx, "ね");
+    keys(cx, "w b.txt<enter>");
+    written_once_committed(&host, &view, cx, "/w/b.txt", None);
+}
+
+/// `:sav 名前` も、確定してから書く
+#[gpui_kit::test]
+fn save_as_name_while_composing_writes_once_committed(cx: &mut TestAppContext) {
+    let (host, view, cx) = ab_without_a_final_newline(cx);
+    keys(cx, "A<enter><c-o>:");
+    mark(&view, cx, "ね");
+    keys(cx, "sav b.txt<enter>");
+    written_once_committed(&host, &view, cx, "/w/b.txt", None);
+}
+
+/// 名前を付けて保存（ダイアログ）も、確定してから書く
+#[gpui_kit::test]
+fn save_as_while_composing_writes_once_committed(cx: &mut TestAppContext) {
+    let (host, view, cx) = ab_without_a_final_newline(cx);
+    keys(cx, "A<enter>");
+    mark(&view, cx, "ね");
+    cx.update(|window, cx| view.update(cx, |view, cx| view.save_as(window, cx)));
+    cx.simulate_new_path_selection(|_| Some(std::path::PathBuf::from("/w/b.txt")));
+    cx.run_until_parked();
+    written_once_committed(&host, &view, cx, "/w/b.txt", None);
+}
+
+/// パレットの「保存（ほかの変更を上書き）」も、確定してから書く
+#[gpui_kit::test]
+fn saving_overwriting_while_composing_writes_once_committed(cx: &mut TestAppContext) {
+    let (host, view, cx) = ab_without_a_final_newline(cx);
+    keys(cx, "A<enter>");
+    mark(&view, cx, "ね");
+    cx.update(|window, cx| view.update(cx, |view, cx| view.save_overwriting(window, cx)));
+    cx.run_until_parked();
+    written_once_committed(&host, &view, cx, "/w/a.txt", Some("ab"));
+}
+
+/// 無題のタブの保存（保存先を尋ねる）も、確定してから書く
+#[gpui_kit::test]
+fn saving_an_untitled_tab_while_composing_writes_once_committed(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let (view, cx) = open_untitled(cx, &host, "ab\n");
+    keys(cx, "o");
+    mark(&view, cx, "ね");
+    save(&view, cx);
+    cx.simulate_new_path_selection(|_| Some(std::path::PathBuf::from("/w/b.txt")));
+    cx.run_until_parked();
+    after_composition_poll(cx);
+    assert_eq!(text(&view, cx), "ab\nね\n");
+    assert_eq!(host.bytes("/w/b.txt"), None, "確定する前に書いた");
+    commit(&view, cx, "猫");
+    after_composition_poll(cx);
+    assert_eq!(host.bytes("/w/b.txt"), Some("ab\n猫\n".as_bytes().to_vec()));
 }
