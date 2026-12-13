@@ -73,6 +73,7 @@ mod deferred_loading_tests;
 mod deferred_tests;
 mod double_shift_tests;
 mod everywhere_tests;
+mod exit_writes_tests;
 mod external_change_tests;
 mod git_tests;
 mod handoff_tests;

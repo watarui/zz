@@ -22,7 +22,7 @@
 //! - タブに戻ったときのほかの書き換えの確かめはしない（自分の書き込みで印が変わっていく）。
 //! - 閉じようとしたとき（`:q`・タブを閉じる・ウインドウを閉じる）、書けたら保存していない変更がなくなるなら、尋ねずに
 //!   書き終えるのを待ってから決め直す（[`CloseCheck::AfterWriting`]。待つのは Workspace）。
-//! - タブを閉じても、書くことは書く（結果は知らせない）。終了するときは書き終えるまで待つ（Workspace）。
+//! - タブを閉じても、書くことは書く（結果は知らせない）。終了するときは書き終えるのを上限まで待つ（Workspace）。
 
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
@@ -128,6 +128,14 @@ impl DocumentView {
     /// 書いている保存と写しの合図と結果を渡す（タブを閉じるとき。Workspace が、書けなかったら知らせる）
     pub fn take_write_watches(&mut self) -> Vec<WriteWatch> {
         std::mem::take(&mut self.write_watches)
+    }
+
+    /// 裏で書いている途中の保存と写しの結果の置き場（終了するとき・ウインドウを閉じるときに Workspace が待つ）
+    pub fn writes_in_flight(&self) -> impl Iterator<Item = WriteOutcome> + '_ {
+        self.write_watches
+            .iter()
+            .filter(|watch| watch.outcome.is_writing())
+            .map(|watch| watch.outcome.clone())
     }
 
     /// 書く先 `path` と結果の置き場 `outcome` を、書き終えるまで覚える。書き終えたら落とす送る側を返す

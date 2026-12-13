@@ -14,8 +14,8 @@ use std::future::Future;
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
-use std::sync::{Arc, Mutex, PoisonError};
-use std::time::SystemTime;
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
+use std::time::{Duration, Instant, SystemTime};
 
 use gpui_kit::{App, ClipboardItem};
 use zz_core::app::clipboard_expiry::ClipboardReach;
@@ -91,10 +91,10 @@ pub trait Host: Send + Sync {
 
     /// 文字コード・改行コードを変えたバイト列を裏のスレッドで保存し（シンボリックリンクはリンク先に書き、アクセス権は
     /// 変えない）、書けたらディスクの印を取って、結果を `outcome` に置く（印が取れなければ `None`）。返す Future は、
-    /// 置いたあとに終わる。書き終える前に終了しても、[`Self::wait_for_writes`] で待て、待ったあとは `outcome` から
-    /// 待たずに取り出せる（頼んだ時から数える）。`logged_name` は、書けたときの保存したことのログに書く名前（伏せるか
-    /// は、頼んだときに画面のスレッドで決める: [`crate::logger::file_value`]。書き終える前にタブを閉じると、ログの
-    /// 切り替えが戻っていることがある）
+    /// 置いたあとに終わる。書き終える前に終了しても、`outcome` を [`Self::wait_for_writes`] に渡して待て、待ったあとは
+    /// `outcome` から待たずに取り出せる（`outcome` は頼んだ時から書いている途中）。`logged_name` は、書けたときの
+    /// 保存したことのログに書く名前（伏せるかは、頼んだときに画面のスレッドで決める: [`crate::logger::file_value`]。
+    /// 書き終える前にタブを閉じると、ログの切り替えが戻っていることがある）
     fn save_file_in_background(
         &self,
         path: &Path,
@@ -103,9 +103,10 @@ pub trait Host: Send + Sync {
         outcome: WriteOutcome,
     ) -> HostFuture<()>;
 
-    /// 裏で書いている保存（[`Self::save_file_in_background`]）が、すべて終わるまで待つ（終了するとき・ウインドウを
-    /// 閉じるとき。書きかけのファイルを残さない）
-    fn wait_for_writes(&self);
+    /// 裏で書いている保存 `writes`（[`Self::save_file_in_background`] に渡した結果の置き場）が終わるのを、`limit`
+    /// まで画面のスレッドで待つ（終了するとき・ウインドウを閉じるとき。閉じるウインドウの保存だけを渡す）。返すのは、
+    /// 待ち終えても書き終えていない保存（応答しないディスク）
+    fn wait_for_writes(&self, writes: &[WriteOutcome], limit: Duration) -> Vec<WriteOutcome>;
 
     /// ファイルのアクセス権
     fn file_mode(&self, path: &Path) -> std::io::Result<FileMode>;
@@ -248,21 +249,105 @@ pub type BackgroundRead = Box<dyn FnOnce() + Send>;
 /// 裏で書いた保存の結果（書けたら書いたあとのディスクの印）
 pub type WriteResult = Result<Option<DiskStamp>, SaveError>;
 
-/// 裏で書いた保存の結果の置き場（[`Host::save_file_in_background`] が、書き終えたら置く）。終了するときは、
-/// [`Host::wait_for_writes`] で待ったあと、画面のスレッドの続きを待たずに取り出す
+/// 裏で書いた保存の結果の置き場（[`Host::save_file_in_background`] が、書き終えたら置く）。作った時から、置くまでは
+/// 書いている途中（裏のスレッドが動き出す前に終了しても待てる）。終了するときは、[`Host::wait_for_writes`] で待った
+/// あと、画面のスレッドの続きを待たずに取り出す。写しは同じ置き場を指す
 #[derive(Debug, Clone, Default)]
-pub struct WriteOutcome(Arc<Mutex<Option<WriteResult>>>);
+pub struct WriteOutcome(Arc<OutcomeSlot>);
+
+/// 置き場の中身と、書き終えたことを待っている側を起こす合図
+#[derive(Debug, Default)]
+struct OutcomeSlot {
+    state: Mutex<OutcomeState>,
+    ended: Condvar,
+}
+
+/// 置き場の状態
+#[derive(Debug, Default)]
+enum OutcomeState {
+    /// 書いている途中（まだ置いていない）
+    #[default]
+    Writing,
+    /// 書き終えて、結果を置いた
+    Ended(WriteResult),
+    /// 書き終えて、置いた結果を取り出した
+    Taken,
+}
 
 impl WriteOutcome {
-    /// 結果を置く（裏のスレッドから）
+    /// 結果を置き、待っている側を起こす（裏のスレッドから）
     pub fn put(&self, result: WriteResult) {
-        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = Some(result);
+        *self.lock() = OutcomeState::Ended(result);
+        self.0.ended.notify_all();
     }
 
     /// 置いた結果を取り出す（まだ置いていない・取り出したあとなら `None`）
     pub fn take(&self) -> Option<WriteResult> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner).take()
+        let mut state = self.lock();
+        match std::mem::replace(&mut *state, OutcomeState::Taken) {
+            OutcomeState::Ended(result) => Some(result),
+            OutcomeState::Writing => {
+                *state = OutcomeState::Writing;
+                None
+            }
+            OutcomeState::Taken => None,
+        }
     }
+
+    /// まだ書いている途中か（結果を置いていない）
+    pub fn is_writing(&self) -> bool {
+        matches!(*self.lock(), OutcomeState::Writing)
+    }
+
+    /// 同じ置き場か（写しどうしも同じ。テストの環境が、待つよう頼まれた保存を見分ける）
+    #[cfg(test)]
+    pub fn same(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+
+    /// 書き終えるのを `deadline` まで待つ。書き終えたら `true`
+    fn wait_until(&self, deadline: Instant) -> bool {
+        let mut state = self.lock();
+        while matches!(*state, OutcomeState::Writing) {
+            let Some(left) = deadline.checked_duration_since(Instant::now()) else {
+                return false;
+            };
+            state = self
+                .0
+                .ended
+                .wait_timeout(state, left)
+                .unwrap_or_else(PoisonError::into_inner)
+                .0;
+        }
+        true
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, OutcomeState> {
+        self.0.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// 書いている保存 `writes` が終わるのを `limit` まで待ち、書き終えていないものを返す（本物の環境の
+/// [`Host::wait_for_writes`]）。待った数と時間をログに書く（待つものがなければ書かない）
+fn wait_for(writes: &[WriteOutcome], limit: Duration) -> Vec<WriteOutcome> {
+    if writes.is_empty() {
+        return Vec::new();
+    }
+    let started = Instant::now();
+    // 上限が大きすぎて時刻にできなければ待たない（渡すのは 10 秒なので、ここへは来ない）
+    let deadline = started.checked_add(limit).unwrap_or(started);
+    let unfinished: Vec<WriteOutcome> = writes
+        .iter()
+        .filter(|write| !write.wait_until(deadline))
+        .cloned()
+        .collect();
+    log::info!(
+        "file.writes_awaited count={} unfinished={} ms={}",
+        writes.len(),
+        unfinished.len(),
+        started.elapsed().as_millis()
+    );
+    unfinished
 }
 
 /// 外部コマンドの結果（標準出力か、利用者に見せる失敗の理由と終了コード）を待つ Future
@@ -354,19 +439,15 @@ impl Host for Disk {
         outcome: WriteOutcome,
     ) -> HostFuture<()> {
         let path = path.to_path_buf();
-        // 頼んだ時から数える（裏のスレッドが動き出す前に終了しても待つ）
-        let writing = crate::file::Writing::start();
         Box::pin(smol::unblock(move || {
             outcome.put(
                 crate::file::save(&path, &bytes, &logged_name).map(|()| crate::file::stamp(&path)),
             );
-            // 結果を置いてから数を減らす（待ったあとに、置いた結果を取り出せる）
-            drop(writing);
         }))
     }
 
-    fn wait_for_writes(&self) {
-        crate::file::wait_for_writes();
+    fn wait_for_writes(&self, writes: &[WriteOutcome], limit: Duration) -> Vec<WriteOutcome> {
+        wait_for(writes, limit)
     }
 
     fn file_mode(&self, path: &Path) -> std::io::Result<FileMode> {
@@ -589,6 +670,8 @@ pub mod memory;
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use gpui_kit::TestAppContext;
 
     use super::memory::MemoryHost;
@@ -621,6 +704,41 @@ mod tests {
         let delivered = cx.delivered_system_notifications();
         assert_eq!(delivered.len(), 1, "{delivered:?}");
         assert_eq!(delivered[0].title.as_ref(), "Done");
+    }
+
+    /// 終了するときは、渡した保存が書き終えるまで待つ（書き終える前に戻らない）。待ち終えたら結果を取り出せる
+    #[test]
+    fn waiting_for_writes_returns_after_the_writes_end() {
+        let outcome = super::WriteOutcome::default();
+        let thread = {
+            let outcome = outcome.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(50));
+                outcome.put(Ok(None));
+            })
+        };
+        let unfinished = super::wait_for(std::slice::from_ref(&outcome), Duration::from_secs(10));
+        assert!(unfinished.is_empty());
+        assert!(matches!(outcome.take(), Some(Ok(None))));
+        assert!(!outcome.is_writing());
+        thread.join().unwrap();
+    }
+
+    /// 上限まで待っても書き終えない保存（応答しないディスク）は、待ち終えたあとに書き終えていないものとして返す。
+    /// 書き終えたものは返さない
+    #[test]
+    fn waiting_for_writes_gives_up_at_the_limit() {
+        let (stuck, ended) = (
+            super::WriteOutcome::default(),
+            super::WriteOutcome::default(),
+        );
+        ended.put(Ok(None));
+        let started = std::time::Instant::now();
+        let unfinished = super::wait_for(&[stuck.clone(), ended], Duration::from_millis(30));
+        assert!(started.elapsed() >= Duration::from_millis(30));
+        assert_eq!(unfinished.len(), 1);
+        assert!(unfinished[0].same(&stuck));
+        assert!(stuck.is_writing());
     }
 
     /// テストの環境は、書き戻された使用回数を足して覚える（数え始めた日は決まった日）。書けないようにすると失敗し、

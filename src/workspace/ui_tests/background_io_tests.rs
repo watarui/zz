@@ -1,15 +1,15 @@
 //! 裏のスレッドで開く・書く・読み直すのと、ウインドウの操作。
 //!
 //! ファイルを開くと、タブをすぐ出して読み込み中と出し、裏で読み終えたら同じタブの画面を作り直す（読めなければ
-//! タブを閉じて知らせる）。終了するとき・ウインドウを閉じるときは書き終えるまで待ち、`:wa` は書いている途中のタブを
-//! 書き終えてから保存し直し、読んでいる途中のタブは飛ばす。1 つのタブの中の決まりは `document_view` の
-//! `ui_tests/background_io.rs`。
+//! タブを閉じて知らせる）。終了するとき・ウインドウを閉じるときは書き終えるのを上限まで待ち、`:wa` は書いている途中の
+//! タブを書き終えてから保存し直し、読んでいる途中のタブは飛ばす。1 つのタブの中の決まりは `document_view` の
+//! `ui_tests/background_io.rs`。上限を過ぎたときに尋ねることは `exit_writes_tests`。
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use gpui_kit::{AnyWindowHandle, Entity, TestAppContext, VisualTestContext};
-use zz_core::app::document::FileWork;
+use zz_core::app::document::{Changes, FileWork, Location};
 
 use super::sensitive_tests::{choose, sample_secret};
 use super::{
@@ -18,8 +18,10 @@ use super::{
 };
 use crate::actions::{CloseTab, ToggleCommandPalette};
 use crate::host::memory::MemoryHost;
+use crate::session::SessionTab;
 use crate::test_support::capture_log;
 use crate::workspace::Workspace;
+use crate::workspace::close::EXIT_WAIT_LIMIT;
 
 fn run_command(cx: &mut VisualTestContext, command: &str) {
     press(cx, ":");
@@ -35,7 +37,7 @@ fn host() -> Arc<MemoryHost> {
     )
 }
 
-/// 終了するときは、裏で書いている保存を書き終えるまで待つ（書きかけのファイルを残さない）
+/// 終了するときは、裏で書いている保存を上限まで待つ（上限までに書き終えれば、書きかけのファイルを残さない）
 #[gpui_kit::test]
 fn quitting_waits_for_the_writes(cx: &mut TestAppContext) {
     let host = host();
@@ -47,43 +49,86 @@ fn quitting_waits_for_the_writes(cx: &mut TestAppContext) {
     assert_eq!(host.bytes("/w/a.txt").as_deref(), Some(&b"abc\n"[..]));
     // この `cx`（ウインドウの文脈）は終了の処理の中で解放されるので、複製から呼ぶ（このあと `cx` は使わない）
     cx.cx.clone().quit();
-    assert!(host.writes_awaited() >= 1);
+    assert_eq!(host.write_waits(), [EXIT_WAIT_LIMIT]);
     assert_eq!(host.bytes("/w/a.txt").as_deref(), Some(&b"bc\n"[..]));
     drop(workspace);
 }
 
-/// 書いている間に `:w` し、書き出しを待つ時間をすぎても、セッションを書き出さないことを確かめてから書き終える。
-/// 書き出したセッションで本文を書いたタブの ID を返す
+/// 書いている間に `:w` し、書き出しを待つ時間をすぎても、書いているタブは前に書き出した中身のまま（本文を書かない）
+/// ことを確かめてから書き終える。書き終えたあとに書き出したセッションで本文を書いたタブの ID を返す
 fn session_texts_around_a_write(host: &Arc<MemoryHost>, cx: &mut TestAppContext) -> Vec<u128> {
     let (workspace, cx) = open_with(cx, host, None, with_vim());
     open_path(&workspace, cx, "/w/a.txt");
     cx.executor().advance_clock(AFTER_PERSIST);
     cx.run_until_parked();
-    let (sessions, texts) = (host.sessions().len(), host.session_text_writes().len());
+    let before = host.last_session();
+    let texts = host.session_text_writes().len();
     host.hold_writes();
     input(cx, "x");
     run_command(cx, "w");
     cx.executor().advance_clock(AFTER_PERSIST * 4);
     cx.run_until_parked();
-    assert_eq!(host.sessions().len(), sessions, "書いている間に書き出した");
+    assert_eq!(
+        host.session_text_writes().len(),
+        texts,
+        "書いている間に本文を書き出した"
+    );
+    assert_eq!(
+        host.last_session(),
+        before,
+        "書いているタブは前に書き出した中身のまま"
+    );
     assert_eq!(host.release_writes(), 1);
     cx.run_until_parked();
     cx.executor().advance_clock(AFTER_PERSIST);
     cx.run_until_parked();
-    assert_eq!(
-        host.sessions().len(),
-        sessions + 1,
-        "書き終えても書き出さない"
-    );
+    assert_ne!(host.last_session(), before, "書き終えても書き出さない");
     host.session_text_writes()[texts..].to_vec()
 }
 
-/// 書いている間はセッションを書き出さない（書きかけの間に、保存していない本文を書き出さない）。書き終えたら、
-/// 保存済みのファイルとして書き出す（本文は書かない）
+/// 書いているタブは、書き終えるまで前に書き出した中身のまま書き出す（書きかけの間に、保存と同じ量の本文を書き
+/// 出さない）。書き終えたら、保存済みのファイルとして書き出す（本文は書かない）
 #[gpui_kit::test]
-fn the_session_waits_for_the_writes(cx: &mut TestAppContext) {
+fn the_session_keeps_the_writing_tab_as_last_written(cx: &mut TestAppContext) {
     let host = host();
     assert_eq!(session_texts_around_a_write(&host, cx), Vec::<u128>::new());
+}
+
+/// ほかのタブで書いている間も、書いていないタブは書き出す（書いているタブは前に書き出した中身のまま）
+#[gpui_kit::test]
+fn other_tabs_are_persisted_while_a_tab_is_written(cx: &mut TestAppContext) {
+    let host = host();
+    let (workspace, cx) = open_with(cx, &host, None, with_vim());
+    open_path(&workspace, cx, "/w/a.txt");
+    open_path(&workspace, cx, "/w/b.txt");
+    cx.executor().advance_clock(AFTER_PERSIST);
+    cx.run_until_parked();
+    host.hold_writes();
+    input(cx, "x");
+    run_command(cx, "w");
+    let before = host.session_text_writes().len();
+    let tabs = tab_ids(&workspace, cx);
+    // a.txt（ID 2）を選んで打つ
+    run_command(cx, "b 2");
+    input(cx, "x");
+    cx.executor().advance_clock(AFTER_PERSIST * 2);
+    cx.run_until_parked();
+    assert_eq!(host.session_text_writes()[before..], [2]);
+    let b = persisted_tab(&host, "/w/b.txt");
+    assert_eq!(b.tab.id.get(), tabs[tabs.len() - 1]);
+    assert_eq!(b.snapshot.changes, Changes::Saved, "b.txt は前の中身のまま");
+    assert!(b.text.is_none());
+    host.release_writes();
+}
+
+/// 最後に書き出したセッションの、`path` のファイルのタブ
+pub(super) fn persisted_tab(host: &MemoryHost, path: &str) -> SessionTab {
+    host.last_session()
+        .expect("a persisted session")
+        .tabs
+        .into_iter()
+        .find(|tab| tab.snapshot.location == Location::File(PathBuf::from(path)))
+        .expect("the file is in the session")
 }
 
 /// 書けなかったときも、書き終えたら書き出す（保存していない本文を書く）
@@ -119,13 +164,20 @@ fn session_texts_on_quit(
     host.session_text_writes()[texts..].to_vec()
 }
 
-/// 保存してすぐ（書き終える前に）終了しても、書けた保存は保存済みとしてセッションに残す（本文を書かない。次に
-/// 開いたとき、保存していない変更としない）
+/// 保存してすぐ（書き終える前に）終了したら、待つ前に、書いているタブを保存していない変更として本文ごと書き出す。
+/// 書き終えたら、書けた保存は保存済みとしてセッションに残す（次に開いたとき、保存していない変更としない）
 #[gpui_kit::test]
 fn quitting_while_writing_keeps_the_saved_file_out_of_the_session_texts(cx: &mut TestAppContext) {
     let host = host();
-    assert_eq!(session_texts_on_quit(&host, cx, ""), Vec::<u128>::new());
+    assert_eq!(
+        session_texts_on_quit(&host, cx, ""),
+        [2],
+        "待つ前の書き出し"
+    );
     assert_eq!(host.bytes("/w/a.txt").as_deref(), Some(&b"bc\n"[..]));
+    let a = persisted_tab(&host, "/w/a.txt");
+    assert_eq!(a.snapshot.changes, Changes::Saved);
+    assert!(a.text.is_none());
 }
 
 /// 書いている間に打ってから終了したら、その編集は保存していない変更としてセッションに残す

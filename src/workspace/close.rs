@@ -18,8 +18,16 @@
 //!
 //! 尋ねたことと答えはログに書く（`debug`）: `tabs.close_asked count=1 loss=unsaved`・`tabs.close_answered close=true`。
 //! 書き終えるのを待つときは `tabs.close_postponed count=`（待つタブの数）。タブの名前は書かない。
+//!
+//! 閉じてよいと決まったウインドウ（終了も）は、そのウインドウのタブ（閉じたタブも）が裏で書いている保存を、
+//! 画面のスレッドで [`EXIT_WAIT_LIMIT`] まで待ってから閉じる（[`Workspace::writes_let_window_close`]）。待つ前に 1 度
+//! セッションを書き出す（書いているタブは、保存していない変更として本文ごと）。待っても書き終えなければ「保存が
+//! まだ終わっていません」と尋ね、「待つ」ならもう 1 度上限まで待ち、「終了する」なら待たずに閉じる（その場で書いている
+//! 保存は、プロセスが終わると書きかけになりうる）。ほかのウインドウの保存は待たない。尋ねたことと答えはログに書く:
+//! `file.writes_unfinished_asked count=`・`file.writes_unfinished_answered quit=`。
 
 use std::path::PathBuf;
+use std::time::Duration;
 
 use gpui_kit::base::Root;
 use gpui_kit::{AnyView, App, Context, Entity, Window};
@@ -31,7 +39,21 @@ use zz_core::prompt::Choices;
 
 use super::Workspace;
 use super::tab_slot::TabSlot;
+use crate::host::WriteOutcome;
 use crate::i18n::{t, tf};
+
+/// 終了するとき・ウインドウを閉じるときに、裏で書いている保存を待つ上限（過ぎたら尋ねる）
+pub(super) const EXIT_WAIT_LIMIT: Duration = Duration::from_secs(10);
+
+/// 終了するとき・ウインドウを閉じるときに、裏で書いている保存を待つか
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(super) enum ExitWrites {
+    /// 上限まで待つ
+    #[default]
+    Await,
+    /// 待っても書き終えず、尋ねられて「終了する」を選んだ（もう待たない）
+    Abandoned,
+}
 
 /// 何のために尋ねるか（何を失うタブとして数えるかと、説明の文が変わる）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -204,7 +226,10 @@ impl Workspace {
     /// （取り消されたら何もしない）。
     ///
     /// 書いている保存を書き終えれば失うものがなくなるタブがあれば、尋ねずに `false` を返して書き終えるのを待ち、
-    /// 決め直す（失うものがなくなっていればウインドウを閉じる）。閉じてから待つと、書けなかったときに尋ねられない
+    /// 決め直す（失うものがなくなっていればウインドウを閉じる）。閉じてから待つと、書けなかったときに尋ねられない。
+    ///
+    /// 閉じてよいと決まったら（尋ねて「閉じる」が選ばれたときも）、裏で書いている保存を上限まで待ち、書き終え
+    /// なければ尋ねて `false` を返す（[`Self::writes_let_window_close`]）
     pub(super) fn may_close_window(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let asking = match self.launch {
             Launch::Normal => Asking::Quit,
@@ -234,12 +259,96 @@ impl Workspace {
             return false;
         }
         let Some(prompt) = self.loss_prompt(&losing, asking, cx) else {
-            return true;
+            return self.writes_let_window_close(window, cx);
         };
-        Self::confirm_then(&prompt, window, cx, |_, window, _| {
-            window.remove_window();
+        Self::confirm_then(&prompt, window, cx, |this, window, cx| {
+            if this.writes_let_window_close(window, cx) {
+                window.remove_window();
+            }
         });
         false
+    }
+
+    /// このウインドウのタブ（閉じたタブも）が、裏で書いている途中の保存（書き終えた閉じたタブの保存は忘れる）
+    fn writes_in_flight(&mut self, cx: &App) -> Vec<WriteOutcome> {
+        self.writes_after_close.retain(WriteOutcome::is_writing);
+        let mut writes: Vec<WriteOutcome> = self
+            .documents()
+            .flat_map(|(_, view)| view.read(cx).writes_in_flight().collect::<Vec<_>>())
+            .collect();
+        writes.extend(self.writes_after_close.iter().cloned());
+        writes
+    }
+
+    /// 終了するとき・ウインドウを閉じるときに、このウインドウの裏で書いている保存を [`EXIT_WAIT_LIMIT`] まで画面の
+    /// スレッドで待つ。待つ前に 1 度セッションを書き出す（書いているタブは、保存していない変更として本文ごと。
+    /// 待っても書き終えずにプロセスが終わっても、本文を失わない）。返すのは書き終えなかった保存（書いている保存が
+    /// ない・「終了する」を選んだあとなら空）
+    pub(super) fn await_writes_on_exit(&mut self, cx: &App) -> Vec<WriteOutcome> {
+        if self.exit_writes == ExitWrites::Abandoned {
+            return Vec::new();
+        }
+        let writes = self.writes_in_flight(cx);
+        if writes.is_empty() {
+            return writes;
+        }
+        self.persist_now(cx);
+        self.host.wait_for_writes(&writes, EXIT_WAIT_LIMIT)
+    }
+
+    /// 閉じてよいと決まったウインドウ（終了も）を、裏で書いている保存から見て今閉じてよいか。上限まで待って
+    /// （[`Self::await_writes_on_exit`]）書き終えれば `true`。書き終えなければ尋ねて `false` を返し、答えのあとで
+    /// 閉じる（「待つ」なら、もう 1 度待ってから決め直す）
+    pub(super) fn writes_let_window_close(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let unfinished = self.await_writes_on_exit(cx);
+        if unfinished.is_empty() {
+            return true;
+        }
+        Self::ask_about_unfinished_writes(unfinished.len(), window, cx);
+        false
+    }
+
+    /// 待っても書き終えない保存が `count` 個あると尋ねる（「待つ」「終了する」）。ほかの問いが出ていれば、それに
+    /// 答えてから尋ねる（出さずに取り消しと答えると、「待つ」と読んで待ち続けるため）
+    fn ask_about_unfinished_writes(count: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if window.has_active_prompt() {
+            let answered = crate::prompt::answered(window, cx);
+            cx.spawn_in(window, async move |this, cx| {
+                answered.await;
+                let _ = this.update_in(cx, |_, window, cx| {
+                    Self::ask_about_unfinished_writes(count, window, cx);
+                });
+            })
+            .detach();
+            return;
+        }
+        log::info!("file.writes_unfinished_asked count={count}");
+        let answer = crate::prompt::ask(
+            t("Saving is not finished"),
+            Some(t(
+                "If you quit now, a file being saved may be left incomplete.",
+            )),
+            &Choices::lose_or(zz_core::text!("Quit"), zz_core::text!("Wait")),
+            window,
+            cx,
+        );
+        cx.spawn_in(window, async move |this, cx| {
+            let quit = answer.await.affirms();
+            log::info!("file.writes_unfinished_answered quit={quit}");
+            let _ = this.update_in(cx, |this, window, cx| {
+                if quit {
+                    this.exit_writes = ExitWrites::Abandoned;
+                    window.remove_window();
+                } else if this.writes_let_window_close(window, cx) {
+                    window.remove_window();
+                }
+            });
+        })
+        .detach();
     }
 
     /// ウインドウを閉じる（タイトルバーの閉じるボタン・終了）。失うものがあれば確かめてから

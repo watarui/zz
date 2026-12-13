@@ -1006,6 +1006,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "ファイルの絶対パスを持つ（名前を付けて保存したら変わる）",
     ),
     (
+        "If you quit now, a file being saved may be left incomplete.",
+        "今終了すると、保存しているファイルが書きかけのまま残ることがあります。",
+    ),
+    (
         "Ignore case in search (noic to match case)",
         "検索で大文字小文字を区別しない（noic で区別）",
     ),
@@ -1850,6 +1854,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Put before the cursor and move past it (over the selection in Visual)",
         "カーソルの前に貼り、貼ったものの後ろへ動く（Visual では選択と置き換える）",
     ),
+    ("Quit", "終了する"),
     ("Quit zz", "zz を終了"),
     ("Quoted string", "引用符の中"),
     (
@@ -2077,6 +2082,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "{} を保存しました（{} 字を標準の符号で書きました）",
     ),
     ("Saving", "保存中"),
+    ("Saving is not finished", "保存がまだ終わっていません"),
     (
         "Says nothing and keeps the tab as it is (saving creates the file again. `:x` and `ZZ` with no changes close the tab without creating it, and say so)",
         "何も言わず、タブはそのまま（保存すればファイルを作り直す。変更のない `:x` `ZZ` は、作り直さずにタブを閉じ、そのことを知らせる）",
@@ -2835,6 +2841,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "W は w、B は b、e と E は次のセルへ",
     ),
     ("WORD (up to whitespace)", "WORD（空白まで）"),
+    ("Wait", "待つ"),
     (
         "What you type in Insert mode goes to the other cursors when you leave Insert mode, as `.` would repeat it. The registers are shared, motions move only the main cursor, and `@`, `:s`, `:g` and undo change only at the main cursor",
         "Insert モードで打ったものは、Insert モードを抜けたときに、`.` が繰り返すのと同じくほかのカーソルにも入る。レジスタは共通で、モーションは主のカーソルだけを動かし、`@`・`:s`・`:g`・元に戻すは主のカーソルの所だけを変える",

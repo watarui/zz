@@ -373,7 +373,12 @@ const OUTFLOWS: &[(&str, &str, usize, &str)] = &[
         1,
         "確かめの問いを出すただ 1 つの口（prompt::ask）。上流に渡し、上流は zz のコンポーネントの窓（prompt::view）に描かせる（OS の窓へは渡さない）。渡すのは呼ぶ所の題・説明と、決まったボタンの名前だけ。ログには書かない",
     ),
-    ("workspace/close.rs", "prompt::ask", 1, PROMPT),
+    (
+        "workspace/close.rs",
+        "prompt::ask",
+        2,
+        "閉じる前の確かめの問いに、タブの名前を出す（ほかの確かめの問いと同じく、zz のコンポーネントがウインドウの中に描くだけ）。保存がまだ終わっていないことの問いは、決まった文とボタンの名前だけ",
+    ),
     ("workspace/huge_line.rs", "prompt::ask", 1, PROMPT),
     (
         "document_view/status_menus.rs",

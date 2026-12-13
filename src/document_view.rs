@@ -859,6 +859,28 @@ impl DocumentView {
         (snapshot, text, editor.cursor())
     }
 
+    /// 裏で保存を書いている間に終了する・ウインドウを閉じるときに残す中身（[`Self::session_parts`] と同じだが、
+    /// 保存していない変更として本文ごと残す）。書き終える前にプロセスが終わると、ファイルが書きかけになりうるため
+    pub fn session_parts_while_writing(
+        &self,
+        cx: &App,
+    ) -> (Snapshot, Option<crate::session::SessionText>, usize) {
+        use crate::session::{SessionText, TextVersion};
+        let (mut snapshot, text, cursor) = self.session_parts(cx);
+        snapshot.changes = Changes::Unsaved;
+        let text = text.or_else(|| {
+            let version = TextVersion {
+                view: self.editor.entity_id().as_u64(),
+                generation: self.document.generation(),
+            };
+            Some(SessionText::live(
+                self.editor.read(cx).text().clone(),
+                version,
+            ))
+        });
+        (snapshot, text, cursor)
+    }
+
     /// 本文が 0 文字か（写さずに長さで答える）
     pub fn is_text_empty(&self, cx: &App) -> bool {
         self.editor.read(cx).text().len() == 0

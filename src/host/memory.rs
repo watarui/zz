@@ -127,8 +127,10 @@ pub struct MemoryHost {
     /// 裏で書く保存を待たせているなら、まだ書いていない保存（頼まれた順。[`MemoryHost::hold_writes`]）。`None` なら
     /// すぐ書く
     held_writes: Mutex<Option<Vec<HeldWrite>>>,
-    /// 裏で書いている保存が終わるのを待った回数（[`Host::wait_for_writes`]）
-    writes_awaited: AtomicUsize,
+    /// 待たせている保存が、待たれてから書き終えるまでの時間（[`Self::writes_take`]。既定は 0: 待てばすぐ書き終える）
+    write_time: Mutex<Duration>,
+    /// 裏で書いている保存を待つよう頼まれた上限（頼まれた順。[`Host::wait_for_writes`]）
+    write_waits: Mutex<Vec<Duration>>,
     /// 最後のコミット（`HEAD`）に入っている中身（開いたパスごと）。置いていないファイルは `HEAD` にない
     git_head: Mutex<HashMap<PathBuf, Vec<u8>>>,
     /// ホームフォルダ（既定は決まっていない）
@@ -160,6 +162,8 @@ struct HeldWrite {
     logged_name: String,
     outcome: WriteOutcome,
     sender: smol::channel::Sender<()>,
+    /// 待たれた時間の合計（[`Host::wait_for_writes`] の上限を足していく。[`MemoryHost::writes_take`] に届いたら書く）
+    waited: Duration,
 }
 
 /// 書き出された入力の記録（[`MemoryHost::recordings`]）
@@ -626,18 +630,35 @@ impl MemoryHost {
             .map_or_else(Vec::new, std::mem::take);
         let count = pending.len();
         for write in pending {
-            write
-                .outcome
-                .put(self.write_now(&write.path, &write.bytes, &write.logged_name));
-            // 待っている側がもういなければ（タブを閉じた）知らせない（書くことは書く）
-            let _ = write.sender.try_send(());
+            self.finish_held(&write);
         }
         count
     }
 
+    /// 待たせている保存が、終了するとき・ウインドウを閉じるときに待たれてから書き終えるまでの時間（本物の時間は
+    /// 進めない。[`Host::wait_for_writes`] の上限を足していき、届いたら書く）。上限より長くすると、待ち終えても
+    /// 書き終えない（応答しないディスク）。待たれる前に [`Self::release_writes`] で書くこともできる
+    pub fn writes_take(&self, time: Duration) {
+        *lock(&self.write_time) = time;
+    }
+
     /// 書いている保存が終わるのを待った回数（[`Host::wait_for_writes`]）
     pub fn writes_awaited(&self) -> usize {
-        self.writes_awaited.load(Ordering::Relaxed)
+        lock(&self.write_waits).len()
+    }
+
+    /// 裏で書いている保存を待つよう頼まれた上限（頼まれた順）
+    pub fn write_waits(&self) -> Vec<Duration> {
+        lock(&self.write_waits).clone()
+    }
+
+    /// 待たせていた保存 1 つを書いて、結果を渡す
+    fn finish_held(&self, write: &HeldWrite) {
+        write
+            .outcome
+            .put(self.write_now(&write.path, &write.bytes, &write.logged_name));
+        // 待っている側がもういなければ（タブを閉じた）知らせない（書くことは書く）
+        let _ = write.sender.try_send(());
     }
 
     /// 保存を書き、書けたら書いたあとの印を取る（書けないファイル: [`Self::with_unwritable`]。シンボリックリンクは、
@@ -826,6 +847,7 @@ impl Host for MemoryHost {
             logged_name,
             outcome,
             sender,
+            waited: Duration::ZERO,
         });
         Box::pin(async move {
             // 書かないまま捨てた（テストが終わった）: 終わらない
@@ -835,10 +857,39 @@ impl Host for MemoryHost {
         })
     }
 
-    /// 本物は書き終えるまで待つので、待たせていた保存をここで書く
-    fn wait_for_writes(&self) {
-        self.writes_awaited.fetch_add(1, Ordering::Relaxed);
-        self.release_writes();
+    /// 本物は上限まで書き終えるのを待つので、待たせていた保存のうち `writes` にあるものは、待った時間の合計が書く
+    /// 時間（[`MemoryHost::writes_take`]）に届いたらここで書く。ほかの保存（ほかのウインドウのもの）は待たない
+    fn wait_for_writes(&self, writes: &[WriteOutcome], limit: Duration) -> Vec<WriteOutcome> {
+        lock(&self.write_waits).push(limit);
+        let write_time = *lock(&self.write_time);
+        let finished: Vec<HeldWrite> = {
+            let mut held = lock(&self.held_writes);
+            let pending = held.as_mut().map_or_else(Vec::new, std::mem::take);
+            let (finished, still): (Vec<_>, Vec<_>) = pending
+                .into_iter()
+                .map(|mut write| {
+                    if writes.iter().any(|waited| waited.same(&write.outcome)) {
+                        write.waited = write.waited.saturating_add(limit);
+                    }
+                    write
+                })
+                .partition(|write| {
+                    writes.iter().any(|waited| waited.same(&write.outcome))
+                        && write.waited >= write_time
+                });
+            if let Some(pending) = held.as_mut() {
+                *pending = still;
+            }
+            finished
+        };
+        for write in finished {
+            self.finish_held(&write);
+        }
+        writes
+            .iter()
+            .filter(|write| write.is_writing())
+            .cloned()
+            .collect()
     }
 
     fn file_mode(&self, path: &Path) -> std::io::Result<FileMode> {

@@ -5,6 +5,10 @@
 //! 打ち続けても、書き出しに使う時間が 1 割を超えない。終了するとき・ウインドウを閉じるときにも書き出すので、終了の確認はしない。重なった書き出しは
 //! [`SessionPersister`] が順に通す。
 //!
+//! 裏で保存を書いているタブは、書き終えるまで、前に書き出した中身のまま書き出す（[`WritingTabs::AsLastWritten`]。
+//! 保存と同じ量の本文をもう 1 度書かない。ほかのタブは書き出す）。終了するとき・ウインドウを閉じるときは、保存して
+//! いない変更として本文ごと書き出す（[`WritingTabs::WithText`]。書き終える前にプロセスが終わっても本文を失わない）。
+//!
 //! 復元は 2 段に分ける。[`restore`] は並びだけを戻し（ファイルを読まない）、選ばれたタブを [`open_from_session`] で開く。
 //! [`open_from_session`] はファイルを読む関数を引数で受けるので、何を開くかの判断をディスクなしで確かめられる。
 
@@ -29,6 +33,7 @@ use super::{Open, Workspace};
 use crate::document_view::Shown;
 use crate::host::Host;
 use crate::session::{Session, SessionTab};
+use crate::tab_content::TabContent;
 
 /// 最初に変わってから書き出すまでの、いちばん短い待ち時間。待っている間の変化はまとめて 1 回で書く（続けて
 /// 変わっていても、止まるのを待たずにこの間隔で書く間引き）
@@ -38,6 +43,17 @@ const PERSIST_DELAY: Duration = Duration::from_millis(500);
 /// しない）。小さい本文は書き出しが速いので、[`PERSIST_DELAY`] のまま
 fn persist_delay(last_took: Duration) -> Duration {
     PERSIST_DELAY.max(last_took.saturating_mul(10))
+}
+
+/// 裏で保存を書いているタブを、セッションにどう書き出すか
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum WritingTabs {
+    /// 前に書き出した中身のまま（変わってから少し待って書き出すとき）。書いている間はまだ保存済みでないので、
+    /// 今の中身を書き出すと、保存と同じ量の本文をもう 1 度書く。前に書き出していなければ、そのタブは書き出さない
+    AsLastWritten,
+    /// 保存していない変更として、本文ごと（終了するとき・ウインドウを閉じるとき）。書き終える前にプロセスが終わると、
+    /// ファイルが書きかけになりうるため
+    WithText,
 }
 
 impl Workspace {
@@ -57,16 +73,15 @@ impl Workspace {
                 if let Some(running) = this.persisting.take() {
                     running.detach();
                 }
-                // 裏で書いている保存があれば書き出さない（保存していない本文を書きかけの間に書き出さない）。
-                // 書き終えたら、そのタブが書き出しを頼み直す
-                if this.writing(cx) {
-                    log::debug!("session.persist_postponed reason=writing");
-                    return None;
-                }
                 this.remember_open_files(cx);
                 let ticket = this.session_persister.ticket();
                 let (host, writer) = (this.host.clone(), this.session_persister.clone());
-                Some((this.session(cx), ticket, host, writer))
+                Some((
+                    this.session(WritingTabs::AsLastWritten, cx),
+                    ticket,
+                    host,
+                    writer,
+                ))
             }) else {
                 return;
             };
@@ -84,26 +99,19 @@ impl Workspace {
         }));
     }
 
-    /// 裏で書いている保存があるか（[`FileWork::Writing`]）
-    fn writing(&self, cx: &App) -> bool {
-        self.documents()
-            .any(|(_, view)| view.read(cx).file_work() == Some(FileWork::Writing))
-    }
-
-    /// すぐに書き出す（ウインドウが消えるとき・終了するとき。最後のタブを閉じたときは、ウインドウが消えるとき）。
-    /// 書けなくても知らせる先がない（ウインドウを閉じている）ので、ログに残すだけ
+    /// すぐに書き出す（ウインドウが消えるとき・終了するとき・その前に裏の保存を待つとき。最後のタブを閉じたときは、
+    /// ウインドウが消えるとき）。裏で保存を書いているタブは、保存していない変更として本文ごと書き出す
+    /// （[`WritingTabs::WithText`]）。書けなくても知らせる先がない（ウインドウを閉じている）ので、ログに残すだけ
     pub(super) fn persist_now(&mut self, cx: &App) {
         self.persisting = None;
         if !self.launch.keeps_session() {
             return;
         }
         let ticket = self.session_persister.ticket();
-        let _ = self.session_persister.write(
-            ticket,
-            self.host.as_ref(),
-            &self.session(cx),
-            WrittenOn::UiThread,
-        );
+        let session = self.session(WritingTabs::WithText, cx);
+        let _ =
+            self.session_persister
+                .write(ticket, self.host.as_ref(), &session, WrittenOn::UiThread);
     }
 
     /// 開いているファイルで、最近使ったファイルにまだないものを足す（機微なタブと新しいファイルのタブのファイルは
@@ -119,16 +127,52 @@ impl Workspace {
 
     /// 今の中身（文書のタブだけ。差分ビューアと使い捨てのタブと機微なタブは残さない）。残さないタブを選んでいたら、
     /// 近くの残すタブを選んでおく。
-    /// まだ画面を作っていないタブは、戻したときの中身をそのまま残す。
+    /// まだ画面を作っていないタブは、戻したときの中身をそのまま残す。裏で保存を書いているタブは `writing` のとおり
+    /// （[`WritingTabs`]）。作った中身は、次に書いているタブの前の中身として覚える。
     ///
     /// 保存していないタブの全文は、エディタコンポーネントの Rope の clone（O(1)。
     /// [`SessionText::Live`](crate::session::SessionText::Live)）で渡し、画面のスレッドでは写さない
     /// （書くのは裏のスレッドで、本文が変わったタブだけ塊ごとに流す。`session.snapshot` のスパンで測る）
-    fn session(&self, cx: &App) -> Session {
+    fn session(&mut self, writing: WritingTabs, cx: &App) -> Session {
         let _span = crate::instrument::span("session.snapshot");
+        let last = std::mem::take(&mut self.last_session_tabs);
+        let mut kept_last = 0;
         let tabs: Vec<SessionTab> = self
             .slots_in_order()
-            .filter_map(|(tab, slot)| slot.session_tab(tab, cx))
+            .filter_map(|(tab, slot)| {
+                let view = slot
+                    .content()
+                    .and_then(TabContent::document)
+                    .map(|view| view.read(cx))
+                    .filter(|view| view.file_work() == Some(FileWork::Writing));
+                match (view, writing) {
+                    (None, _) => slot.session_tab(tab, cx),
+                    (Some(_), WritingTabs::AsLastWritten) => {
+                        let kept = last.get(&tab.id)?;
+                        kept_last += 1;
+                        Some(SessionTab {
+                            tab,
+                            ..kept.clone()
+                        })
+                    }
+                    (Some(view), WritingTabs::WithText) => view.keeps_in_session().then(|| {
+                        let (snapshot, text, cursor) = view.session_parts_while_writing(cx);
+                        SessionTab {
+                            tab,
+                            snapshot,
+                            text,
+                            cursor,
+                        }
+                    }),
+                }
+            })
+            .collect();
+        if kept_last > 0 {
+            log::debug!("session.writing_tabs_kept count={kept_last}");
+        }
+        self.last_session_tabs = tabs
+            .iter()
+            .map(|session_tab| (session_tab.tab.id, session_tab.clone()))
             .collect();
         let kept = |id| tabs.iter().any(|session_tab| session_tab.tab.id == id);
         Session {

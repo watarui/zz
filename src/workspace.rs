@@ -63,9 +63,9 @@ use crate::actions::{
     ToggleVim,
 };
 use crate::document_view::{DocumentView, DocumentViewEvent, FileOp, Shown};
-use crate::host::{Host, Reveal};
+use crate::host::{Host, Reveal, WriteOutcome};
 use crate::registry::OnCommand as _;
-use crate::session::Session;
+use crate::session::{Session, SessionTab};
 use crate::tab_content::TabContent;
 use crate::theme::UiFallbacks as _;
 
@@ -324,6 +324,15 @@ pub struct Workspace {
     logs_switched: bool,
     /// 書いている保存を書き終えるのを待っている、閉じる依頼（[`close`]）
     closing_after_writing: Vec<close::CloseAfterWriting>,
+    /// 閉じたタブが裏で書いている保存（書き終えたものは見るときに忘れる）。終了するとき・ウインドウを閉じるときに、
+    /// 開いているタブの保存と一緒に待つ（[`close`]）
+    writes_after_close: Vec<WriteOutcome>,
+    /// 終了するとき・ウインドウを閉じるときに、裏で書いている保存を待つか（「終了する」を選んだらもう待たない。
+    /// [`close`]）
+    exit_writes: close::ExitWrites,
+    /// 最後に書き出したセッションの、タブごとの中身。裏で保存を書いているタブは、書き終えるまでこれを書き出す
+    /// （[`persist`]）
+    last_session_tabs: HashMap<TabId, SessionTab>,
     /// 機微なタブから写したクリップボードの期限（[`clipboard_expiry`]）
     clipboard: clipboard_expiry::ClipboardWatch,
     _lifecycle: [Subscription; 4],
@@ -489,6 +498,9 @@ impl Workspace {
             diff_sources: std::collections::HashMap::new(),
             logs_switched: false,
             closing_after_writing: Vec::new(),
+            writes_after_close: Vec::new(),
+            exit_writes: close::ExitWrites::default(),
+            last_session_tabs: HashMap::new(),
             clipboard: clipboard_expiry::ClipboardWatch::default(),
             _lifecycle: Self::lifecycle(window, cx),
             _watching_config: config_watch::watch_config(host.clone(), window, cx),
@@ -567,8 +579,9 @@ impl Workspace {
             // セッションと使用回数を書き出し、聞いている途中の初期設定で決めた分を書き、機微なタブから写した
             // クリップボードを消す
             cx.on_release(|this, cx| {
-                // 裏で書いている保存を、書き終えるまで待つ（最後のウインドウなら、このあとすぐ終了する）
-                this.host.wait_for_writes();
+                // 閉じる前に待っていなければ（ウインドウを直に消した）、裏で書いている保存をここで上限まで待つ（尋ねる
+                // 先はもうない。最後のウインドウなら、このあとすぐ終了する）
+                this.await_writes_on_exit(cx);
                 this.settle_writes_on_quit(cx);
                 this.close_all_waits();
                 this.stop_recording_on_exit(cx);
@@ -578,7 +591,8 @@ impl Workspace {
                 this.clipboard_quitting(cx);
             }),
             cx.on_app_quit(|this, cx| {
-                this.host.wait_for_writes();
+                // 終了を直に頼まれた（閉じてよいかを確かめずに来た）なら、ここで上限まで待つ
+                this.await_writes_on_exit(cx);
                 this.settle_writes_on_quit(cx);
                 this.close_all_waits();
                 this.stop_recording_on_exit(cx);
@@ -1572,7 +1586,7 @@ impl Workspace {
                         .and_then(TabSlot::content)
                         .and_then(TabContent::document)
                     {
-                        Self::report_writes_after_close(view, cx);
+                        self.report_writes_after_close(view, cx);
                     }
                     // ファイルのあるタブなら、開き直せるように覚える（まだ画面を作っていないタブも。
                     // 無題のタブと差分ビューアにはパスがない）
@@ -1583,8 +1597,13 @@ impl Workspace {
                     self.diff_sources.remove(&id);
                 }
                 // 最後のタブを閉じた。空のセッションは、OS の閉じるボタンと同じく、ウインドウが消えるとき
-                // （`on_release`）に書く（ここでも書くと、同じ中身を 2 度書く）
-                TabsEffect::CloseWindow => window.remove_window(),
+                // （`on_release`）に書く（ここでも書くと、同じ中身を 2 度書く）。閉じたタブが裏で保存を書いて
+                // いれば（`:q!`）、ウインドウを閉じるときと同じく上限まで待ち、終わらなければ尋ねる
+                TabsEffect::CloseWindow => {
+                    if self.writes_let_window_close(window, cx) {
+                        window.remove_window();
+                    }
+                }
                 TabsEffect::PinnedNotClosed => {}
             }
         }
@@ -1719,9 +1738,13 @@ impl Workspace {
     }
 
     /// 閉じるタブ `view` が裏で書いている保存（`:w ファイル` の写しも）を引き取り、書けなかったらログに書いて、
-    /// 選んでいるタブで知らせる（閉じたタブの画面には出せない。書いたつもりで本文を捨てたままにしない）
-    fn report_writes_after_close(view: &Entity<DocumentView>, cx: &mut Context<Self>) {
+    /// 選んでいるタブで知らせる（閉じたタブの画面には出せない。書いたつもりで本文を捨てたままにしない）。書いている
+    /// 途中の保存は、終了するとき・ウインドウを閉じるときに待つものとして覚える
+    fn report_writes_after_close(&mut self, view: &Entity<DocumentView>, cx: &mut Context<Self>) {
         for watch in view.update(cx, |view, _| view.take_write_watches()) {
+            if watch.outcome.is_writing() {
+                self.writes_after_close.push(watch.outcome.clone());
+            }
             cx.spawn(async move |this, cx| {
                 // 送る側は送らずに、書き終えたときに落ちる
                 let _ = watch.written.recv().await;
