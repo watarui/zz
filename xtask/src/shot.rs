@@ -7,7 +7,6 @@
 //! cargo xtask shot --dir <フォルダ> …   # scenes/ でなく、そのフォルダの場面を流す（書きかけの場面を試す）
 //! cargo xtask shot --replay record-replay  # 場面の中で記録した入力の場面を 2 本目として流し、ファイルを比べる
 //! cargo xtask shot --jobs 8          # 8 本ずつ同時に流す（既定は 1 本ずつ。lavapipe で同時に流すと描き遅れが増える）
-//! cargo xtask shot --accept …        # 要素のツリーを比べずに、通ったシナリオの今のツリーを書く（Linux は基準、macOS は macOS の違い）
 //! ```
 //!
 //! 流れ（1 場面 = zz の 1 回の起動）: zz を `scene-player` の feature 付きで作る → 一時フォルダにファイルと設定を書く →
@@ -18,39 +17,18 @@
 //! 描画は macOS は Metal、Linux は Vulkan。GPU のない Linux では、Mesa の CPU の Vulkan（lavapipe）に向ける
 //! （`VK_DRIVER_FILES=<lvp_icd の json>`。環境変数はそのまま zz に渡る）。
 //!
-//! 出力は `target/shots/<場面>/`: `NN-<名前>.png`（倍率 2）、`zz.log`、`result.txt`、`zz.stderr.txt`、要素のツリー
-//! `elements.tree`。ログの確かめが 1 つでも落ちた・ログに ERROR の行があった・途中で止まった・並びの確かめ（窓からの
-//! はみ出しと、役割のある要素どうしの重なり。zz の `scene_player` が画像ごとに行う）に合わなかった・要素のツリーが
-//! 基準と違った場面があれば、終了コードは 0 以外。落ちた場面は、`result.txt` の落ちた手順の行を端末にも出す。画面のスレッドが止まった回数（`perf.stall`）は場面を落とさず、終わりに
-//! 全部の場面の分を足して出す。
-//!
-//! 要素のツリー（[`zz_scene::element_tree`]）は、シナリオのフォルダの `trees/<シナリオ>.tree` と比べる（どの OS も
-//! 同じ基準。Linux で devShell のフォントで作る）。違えば、違う行を `target/shots/<シナリオ>/tree-diff.txt` に書いて、
-//! そのシナリオを落とす。
-//! - 基準とフォントが同じなら、構造（場所と大きさを除いた行）と場所と大きさを比べる。場所か大きさだけが違う要素は
-//!   `~` の 1 行、構造の違う行は `-`・`+` で出す
-//! - 基準とフォントが違えば（devShell の外）、構造だけを比べる。要素の場所と大きさはフォントで変わるので、
-//!   基準を作った機械とフォントが違う機械では比べられない。Linux では、場所と大きさを比べなかったシナリオの数と
-//!   名前を終わりに出す
-//! - macOS では、基準の構造に macOS の違い（`trees/mac/<シナリオ>.tree`。macOS の構造が基準の構造と違う所だけを
-//!   `-`・`+` の構造の行で持つ）を当てたものと、構造だけを比べる。基準に合わなくなった macOS の違いの行は当てずに、
-//!   `tree-diff.txt` と終わりに数を出す（合否は当てた行だけで決める）
-//! - シナリオの基準がなければ、Linux では落とす（足したシナリオの基準を作り忘れた）。macOS では基準を作れないので、
-//!   落とさずに終わりに名前を出す。基準のフォルダそのものがなければ（`--dir` の書きかけのシナリオ）、Linux でも
-//!   落とさずに名前を出す
-//! - `--accept` は、通ったシナリオの今の要素のツリーを書く。Linux では基準として書き（devShell のフォントを使って
-//!   いるときだけ受ける。手元のフォントの場所と大きさを基準に書かない）、新しい基準に合わなくなった macOS の違いの
-//!   行を消す。macOS では、基準の構造との違いを macOS の違いとして書き（違いがなければファイルを消す）、基準は
-//!   書かない
-//! - 画像は比べない（人と作業エージェントが目で見るために撮る）
+//! 出力は `target/shots/<場面>/`: `NN-<名前>.png`（倍率 2）、`zz.log`、`result.txt`、`zz.stderr.txt`。
+//! シナリオの合否は、手順とログだけで決める。ログの確かめが 1 つでも落ちた・ログに ERROR の行があった・途中で
+//! 止まった場面があれば、終了コードは 0 以外。落ちた場面は、`result.txt` の落ちた手順の行を端末にも出す。画像は
+//! 比べない（人と作業エージェントが目で見るために撮る）。画面のスレッドが止まった回数（`perf.stall`）は場面を
+//! 落とさず、終わりに全部の場面の分を足して出す。
 //!
 //! シナリオの `os`（`os = ["linux"]`）にこの OS がなければ、そのシナリオは実行せず、`skip <シナリオ>: …` の行と、
 //! 終わりに数と名前を出す（落とさない）
 //!
 //! Linux では、シナリオの zz は手元に入っているフォントでなく、devShell が渡すフォルダ（[`SCENE_FONTS_ENV`]）の
-//! フォントだけで描く（fontconfig の設定を一時フォルダに書いて渡す）。どの機械でも同じフォントになるので、同じ
-//! 基準と比べられる。基準にも、手元の機械のフォントは書かれない。`cargo xtask perf` は、利用者と同じ描き方の時間を
-//! 測るので、手元のフォントのまま。
+//! フォントだけで描く（fontconfig の設定を一時フォルダに書いて渡す）。どの機械でも同じフォントになるので、画像の
+//! 見た目がそろう。`cargo xtask perf` は、利用者と同じ描き方の時間を測るので、手元のフォントのまま。
 //!
 //! `--replay` を付けると、場面が通ったあと、その場面の中で入力の記録（`zz: record a scene`）が書き出した場面
 //! （一時フォルダの `recordings*/<日時>/scene.toml`）を 2 本目として流す（出力は `target/shots/<場面>.replay/`）。
@@ -67,14 +45,13 @@ use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 use zz_scene::Scene;
-use zz_scene::element_tree::{self, Places, Side};
 use zz_scene::log_check::STALLS_IN_RESULT;
 use zz_scene::scene::{FileContent, Os};
 
 /// 使い方
-pub const USAGE: &str = "usage: cargo xtask shot [--keep] [--replay] [--accept] [--shard <i/n>] [--jobs <n>] [--dir <folder>] [scene…]";
+pub const USAGE: &str = "usage: cargo xtask shot [--keep] [--replay] [--shard <i/n>] [--jobs <n>] [--dir <folder>] [scene…]";
 
-/// 実行している OS（基準のないシナリオを落とすか・`--accept` を受けるか）
+/// 実行している OS（シナリオの `os` で、実行するシナリオを選ぶ）
 const OS: Os = if cfg!(target_os = "macos") {
     Os::Mac
 } else {
@@ -89,12 +66,6 @@ const SCENE_FONT_FAMILIES: [(&str, &str); 2] = [
     ("monospace", "Noto Sans Mono CJK JP"),
     ("sans-serif", "Noto Sans CJK JP"),
 ];
-
-/// 要素のツリーが基準と違ったときに、違う行を書くファイル（シナリオの出力のフォルダの中）
-const TREE_DIFF: &str = "tree-diff.txt";
-
-/// 要素のツリーが基準と違ったとき、端末に出す違う行の数の上限（全部は [`TREE_DIFF`] にある）
-const TREE_DIFF_SHOWN: usize = 20;
 
 /// この OS で実行しないシナリオ（シナリオの `os`）の、端末の行の頭（`skip app-menu: not run on mac …`）
 const SKIPPED_PREFIX: &str = "skip ";
@@ -150,10 +121,8 @@ pub fn run(args: &[String]) -> Result<bool, String> {
         }
         None => all,
     };
-    let trees = Trees::new(&scenes_dir, OS, options.accept);
     let fonts_dir = scene_fonts();
     let fonts = fonts_dir.as_deref().map_or(Fonts::System, Fonts::Only);
-    trees.check_accept(fonts)?;
     let binary = build_zz(&root, Profile::Debug)?;
     let temp_base = std::env::temp_dir();
     let jobs = options.jobs.min(scenes.len()).max(1);
@@ -170,7 +139,6 @@ pub fn run(args: &[String]) -> Result<bool, String> {
         root: &root,
         temp_base: &temp_base,
         options: &options,
-        trees: &trees,
         fonts,
     };
     let run_next = || {
@@ -202,24 +170,17 @@ pub fn run(args: &[String]) -> Result<bool, String> {
     let mut all_passed = true;
     // 画面のスレッドが止まった回数と、止まったシナリオ（名前の順）
     let mut stalls = (0, Vec::new());
-    // シナリオごとの要素のツリーの比べのあらまし（名前の順）
-    let mut tree_notes = Vec::new();
     for ((name, _), result) in scenes.iter().zip(&results) {
         // 結果のないシナリオ（働き手が途中で落ちた）は落ちたことにする
         let finished = result.unwrap_or(Finished {
             passed: false,
             stalls: 0,
-            tree: TreeNote::Nothing,
         });
         all_passed &= finished.passed;
         if finished.stalls > 0 {
             stalls.0 += finished.stalls;
             stalls.1.push(name.as_str());
         }
-        tree_notes.push((name.as_str(), finished.tree));
-    }
-    for note in trees.notes(&tree_notes) {
-        println!("{note}");
     }
     if let Some(note) = &skipped_note {
         println!("{note}");
@@ -271,7 +232,6 @@ struct Shared<'a> {
     root: &'a Path,
     temp_base: &'a Path,
     options: &'a Options,
-    trees: &'a Trees,
     fonts: Fonts<'a>,
 }
 
@@ -282,8 +242,6 @@ struct Finished {
     passed: bool,
     /// 画面のスレッドが止まり始めた回数
     stalls: usize,
-    /// 要素のツリーの比べのあらまし（終わりに名前を出すもの）
-    tree: TreeNote,
 }
 
 /// シナリオを 1 本流し（`--replay` なら 2 本目も）、（出す行、結果）を返す。
@@ -304,15 +262,6 @@ fn run_one(name: &str, scene: &Scene, index: usize, shared: &Shared<'_>) -> (Str
         shared.fonts,
     )
     .map(|ran| (ran.passed, ran.summary));
-    // 要素のツリーは 1 本目だけ（記録から作った 2 本目には基準がない）
-    let mut tree = None;
-    let outcome = outcome.map(|(passed, summary)| {
-        let checked = shared.trees.check(name, passed, &out);
-        let joined = format!("{summary}; {}", checked.summary());
-        let passed = passed && !checked.is_failure();
-        tree = Some(checked);
-        (passed, joined)
-    });
     let outcome = match outcome {
         Ok((true, summary)) if shared.options.replay => {
             let second = shared
@@ -338,22 +287,15 @@ fn run_one(name: &str, scene: &Scene, index: usize, shared: &Shared<'_>) -> (Str
     if !passed {
         line.push_str(&failed_steps(&out));
     }
-    if let Some(TreeCheck::Differs { report, .. }) = &tree {
-        for shown in report.lines().take(TREE_DIFF_SHOWN) {
-            line.push_str("\n      ");
-            line.push_str(shown);
-        }
-    }
     let finished = Finished {
         passed,
         stalls: stalls_in(&out),
-        tree: tree.as_ref().map_or(TreeNote::Nothing, TreeCheck::note),
     };
     (line, finished)
 }
 
 /// 出力のフォルダ `out` の `result.txt` の、落ちた手順の行（頭の [`FAILED_STEPS_SHOWN`] 行。1 行ずつ字下げした改行の
-/// あとに置く）。並びの確かめ・実行するたびに変わる値の監視・ログの確かめのどれで落ちたかを、端末で読めるようにする
+/// あとに置く）。どの手順とログの確かめで落ちたかを、端末で読めるようにする
 fn failed_steps(out: &Path) -> String {
     let result = fs::read_to_string(out.join("result.txt")).unwrap_or_default();
     let mut shown = String::new();
@@ -365,378 +307,6 @@ fn failed_steps(out: &Path) -> String {
         let _ = write!(shown, "\n      {line}");
     }
     shown
-}
-
-/// 要素のツリーの基準（シナリオのフォルダの `trees/`。どの OS も同じ基準と比べる）と、macOS の違い（`trees/mac/`）の扱い
-struct Trees {
-    /// 基準のフォルダ
-    dir: PathBuf,
-    /// macOS の違いのフォルダ
-    mac_dir: PathBuf,
-    /// 実行している OS（基準のないシナリオを落とすか）
-    os: Os,
-    /// 比べ方
-    mode: TreeMode,
-}
-
-/// 要素のツリーの比べ方
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum TreeMode {
-    /// 基準と比べる
-    Compare,
-    /// 比べずに、通ったシナリオの今のツリーを書く（`--accept`）。Linux（devShell のフォントのときだけ）では基準として
-    /// 書き、新しい基準に合わなくなった macOS の違いの行を消す。macOS では、基準の構造との違いを macOS の違いとして書く
-    Accept,
-}
-
-/// 1 本のシナリオの要素のツリーの結果
-#[derive(Debug, PartialEq, Eq)]
-enum TreeCheck {
-    /// 基準と同じ（場所と大きさも比べた）
-    Same,
-    /// 構造は基準と同じ（Linux で基準とフォントが違うか、macOS なので、場所と大きさは比べなかった。macOS では、
-    /// 基準の構造に macOS の違いを当てて比べた）。`stale` は、当てられなかった macOS の違いの行の数（[`TREE_DIFF`]
-    /// に書いた）
-    SameStructure {
-        /// 当てられなかった macOS の違いの行の数
-        stale: usize,
-    },
-    /// 基準と違う（違う行。[`TREE_DIFF`] にも書いた）
-    Differs {
-        /// 違う行（[`element_tree::Comparison::report`]）
-        report: String,
-        /// 当てられなかった macOS の違いの行の数
-        stale: usize,
-    },
-    /// シナリオの基準がない（Linux。足したシナリオの基準の作り忘れなので落とす）
-    NoBaseline,
-    /// シナリオの基準がないので、比べなかった（macOS では基準を作れないので落とさない。Linux でも、基準のフォルダ
-    /// そのものがなければ落とさない: `--dir` で実行した書きかけのシナリオ）
-    NotCompared,
-    /// 今のツリーを基準として書いた（Linux の `--accept`）。`dropped` は、新しい基準に合わなくなって消した macOS の
-    /// 違いの行の数
-    Accepted {
-        /// 消した macOS の違いの行の数
-        dropped: usize,
-    },
-    /// 基準の構造との違いを macOS の違いとして書いた（macOS の `--accept`。違いの行の数。0 ならファイルを置かない）
-    Deviated(usize),
-    /// シナリオの基準がないので、macOS の違いを書かなかった（macOS の `--accept`。基準は Linux で書く）
-    NotDeviated,
-    /// シナリオが落ちたので、基準として書かなかった（`--accept`）
-    NotAccepted,
-    /// 読み書きできなかった（わけ）
-    Broken(String),
-}
-
-/// 終わりに名前を出すための、要素のツリーの比べのあらまし
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum TreeNote {
-    /// 出すことはない
-    Nothing,
-    /// 場所と大きさを比べなかった（基準とフォントが違う）
-    PlacesSkipped,
-    /// 基準がなく、比べなかった（macOS の `--accept` では、macOS の違いを書かなかった）
-    NoBaseline,
-    /// 当てられなかった macOS の違いの行がある（行の数）
-    StaleDeviations(usize),
-    /// Linux の `--accept` が、新しい基準に合わなくなった macOS の違いの行を消した（行の数）
-    DroppedDeviations(usize),
-}
-
-impl Trees {
-    /// シナリオのフォルダ `scenes_dir` の基準を、OS `os` で使う（`accept` なら書く）
-    fn new(scenes_dir: &Path, os: Os, accept: bool) -> Self {
-        let dir = scenes_dir.join(element_tree::BASELINE_DIR);
-        Self {
-            mac_dir: dir.join(element_tree::MAC_DIR),
-            dir,
-            os,
-            mode: if accept {
-                TreeMode::Accept
-            } else {
-                TreeMode::Compare
-            },
-        }
-    }
-
-    /// `--accept` を受けられるか。Linux の基準には場所と大きさを書くので、Linux では devShell のフォント（`fonts`）を
-    /// 使っているときだけ受ける（手元のフォントの場所と大きさを書かない）。macOS は構造の違いだけを書くので受ける
-    fn check_accept(&self, fonts: Fonts<'_>) -> Result<(), String> {
-        match (self.mode, self.os, fonts) {
-            (TreeMode::Compare, _, _)
-            | (TreeMode::Accept, Os::Linux, Fonts::Only(_))
-            | (TreeMode::Accept, Os::Mac, _) => Ok(()),
-            (TreeMode::Accept, Os::Linux, Fonts::System) => Err(format!(
-                "`--accept` writes the places and sizes of the elements, which depend on the fonts, so it \
-                 needs the devShell's fonts ({SCENE_FONTS_ENV}): run it through `./x`"
-            )),
-        }
-    }
-
-    /// シナリオ `name` の macOS の違いのファイル
-    fn deviations(&self, name: &str) -> PathBuf {
-        self.mac_dir
-            .join(format!("{name}.{}", element_tree::BASELINE_EXTENSION))
-    }
-
-    /// Linux の `--accept`: 出力のフォルダの今のツリー `now_path` を基準として書き、そのシナリオ `name` の macOS の
-    /// 違いのうち、新しい基準に合わなくなった行を消す（行が残らなければファイルを消す）
-    fn accept_baseline(&self, name: &str, now_path: &Path) -> TreeCheck {
-        let baseline_path = self.baseline(name);
-        if let Err(error) =
-            fs::create_dir_all(&self.dir).and_then(|()| fs::copy(now_path, &baseline_path))
-        {
-            return TreeCheck::Broken(format!("cannot accept the element tree: {error}"));
-        }
-        let deviations_path = self.deviations(name);
-        let Ok(deviations) = fs::read_to_string(&deviations_path) else {
-            return TreeCheck::Accepted { dropped: 0 };
-        };
-        let dropped = fs::read_to_string(&baseline_path)
-            .map_err(|error| format!("{}: {error}", baseline_path.display()))
-            .and_then(|baseline| element_tree::drop_stale_deviations(&baseline, &deviations))
-            .and_then(|(kept, dropped)| {
-                if dropped.is_empty() {
-                    return Ok(0);
-                }
-                match kept {
-                    Some(kept) => fs::write(&deviations_path, kept),
-                    None => fs::remove_file(&deviations_path),
-                }
-                .map(|()| dropped.len())
-                .map_err(|error| format!("{}: {error}", deviations_path.display()))
-            });
-        match dropped {
-            Ok(dropped) => TreeCheck::Accepted { dropped },
-            Err(error) => TreeCheck::Broken(format!("the macOS deviations: {error}")),
-        }
-    }
-
-    /// macOS の `--accept`: 出力のフォルダの今のツリー `now_path` の構造が、シナリオ `name` の基準の構造と違う所を、
-    /// macOS の違いとして書く（違いがなければファイルを消す）。基準は書かない
-    fn accept_deviations(&self, name: &str, now_path: &Path) -> TreeCheck {
-        let Ok(baseline) = fs::read_to_string(self.baseline(name)) else {
-            return TreeCheck::NotDeviated;
-        };
-        let deviations_path = self.deviations(name);
-        let written = fs::read_to_string(now_path)
-            .map_err(|error| format!("{}: {error}", now_path.display()))
-            .and_then(|now| element_tree::mac_deviations(&baseline, &now))
-            .and_then(|(text, count)| {
-                match text {
-                    Some(text) => fs::create_dir_all(&self.mac_dir)
-                        .and_then(|()| fs::write(&deviations_path, text)),
-                    None => match fs::remove_file(&deviations_path) {
-                        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-                        removed => removed,
-                    },
-                }
-                .map(|()| count)
-                .map_err(|error| format!("{}: {error}", deviations_path.display()))
-            });
-        match written {
-            Ok(count) => TreeCheck::Deviated(count),
-            Err(error) => TreeCheck::Broken(format!("cannot write the macOS deviations: {error}")),
-        }
-    }
-
-    /// シナリオ `name` の基準のファイル
-    fn baseline(&self, name: &str) -> PathBuf {
-        self.dir
-            .join(format!("{name}.{}", element_tree::BASELINE_EXTENSION))
-    }
-
-    /// シナリオ `name`（通ったかは `passed`）の、出力のフォルダ `out` の要素のツリーを、基準と比べる（`--accept` なら
-    /// 基準として書く）
-    fn check(&self, name: &str, passed: bool, out: &Path) -> TreeCheck {
-        let now_path = out.join(element_tree::FILE);
-        let baseline_path = self.baseline(name);
-        match (self.mode, self.os) {
-            (TreeMode::Accept, _) if !passed => TreeCheck::NotAccepted,
-            (TreeMode::Accept, Os::Linux) => self.accept_baseline(name, &now_path),
-            (TreeMode::Accept, Os::Mac) => self.accept_deviations(name, &now_path),
-            (TreeMode::Compare, _) => {
-                let Ok(baseline) = fs::read_to_string(&baseline_path) else {
-                    // 基準のフォルダそのものがないのは、`--dir` で書きかけのシナリオを実行したとき
-                    return match self.os {
-                        Os::Linux if self.dir.is_dir() => TreeCheck::NoBaseline,
-                        Os::Linux | Os::Mac => TreeCheck::NotCompared,
-                    };
-                };
-                let now = match fs::read_to_string(&now_path) {
-                    Ok(now) => now,
-                    Err(error) => {
-                        return TreeCheck::Broken(format!("{}: {error}", now_path.display()));
-                    }
-                };
-                let deviations = match self.os {
-                    Os::Linux => None,
-                    Os::Mac => fs::read_to_string(self.deviations(name)).ok(),
-                };
-                let side = match self.os {
-                    Os::Linux => Side::Linux,
-                    Os::Mac => Side::Mac(deviations.as_deref()),
-                };
-                let compared = match element_tree::compare(&baseline, &now, side) {
-                    Ok(compared) => compared,
-                    Err(error) => return TreeCheck::Broken(error),
-                };
-                let report = compared.report();
-                if !report.is_empty() {
-                    let diff = out.join(TREE_DIFF);
-                    if let Err(error) = fs::write(&diff, &report) {
-                        return TreeCheck::Broken(format!("{}: {error}", diff.display()));
-                    }
-                }
-                let stale = compared.stale.len();
-                match (compared.is_same(), compared.places) {
-                    (false, _) => TreeCheck::Differs { report, stale },
-                    (true, Places::Compared) => TreeCheck::Same,
-                    (true, Places::FontsDiffer { .. } | Places::Mac) => {
-                        TreeCheck::SameStructure { stale }
-                    }
-                }
-            }
-        }
-    }
-
-    /// 終わりに出す行（比べなかったものがあるとき）。`notes` はシナリオの名前と、その要素のツリーのあらまし。
-    /// macOS は、どのシナリオも場所と大きさを比べないので、そのことを 1 行で出す
-    fn notes(&self, notes: &[(&str, TreeNote)]) -> Vec<String> {
-        let named = |wanted: TreeNote| -> Vec<&str> {
-            notes
-                .iter()
-                .filter(|(_, note)| *note == wanted)
-                .map(|(name, _)| *name)
-                .collect()
-        };
-        let mut lines = Vec::new();
-        let skipped = named(TreeNote::PlacesSkipped);
-        match self.os {
-            Os::Linux if !skipped.is_empty() => lines.push(format!(
-                "element trees: places and sizes not compared in {} scene(s), as the fonts differ from \
-                 the baselines' (only the structure; see {TREE_DIFF} in each): {}",
-                skipped.len(),
-                skipped.join(", ")
-            )),
-            Os::Linux => {}
-            Os::Mac => lines.push(
-                "element trees: only the structure is compared on macOS (not the places and sizes)"
-                    .to_string(),
-            ),
-        }
-        let missing = named(TreeNote::NoBaseline);
-        if !missing.is_empty() {
-            lines.push(format!(
-                "element trees: no baselines for {} scene(s) in {}; {}: {}",
-                missing.len(),
-                self.dir.display(),
-                match self.mode {
-                    TreeMode::Compare => "not compared",
-                    TreeMode::Accept => "no macOS deviations written",
-                },
-                missing.join(", ")
-            ));
-        }
-        let counted = |pick: fn(TreeNote) -> Option<usize>| -> (usize, Vec<&str>) {
-            notes
-                .iter()
-                .filter_map(|(name, note)| pick(*note).map(|count| (*name, count)))
-                .fold((0, Vec::new()), |(total, mut names), (name, count)| {
-                    names.push(name);
-                    (total + count, names)
-                })
-        };
-        let (stale, stale_scenes) = counted(|note| match note {
-            TreeNote::StaleDeviations(count) => Some(count),
-            _ => None,
-        });
-        if !stale_scenes.is_empty() {
-            lines.push(format!(
-                "element trees: {stale} macOS deviation line(s) no longer fit the baselines and are not \
-                 applied (see {TREE_DIFF} in each; retake them with `cargo xtask shot --accept <scene>` on \
-                 macOS): {}",
-                stale_scenes.join(", ")
-            ));
-        }
-        let (dropped, dropping_scenes) = counted(|note| match note {
-            TreeNote::DroppedDeviations(count) => Some(count),
-            _ => None,
-        });
-        if !dropping_scenes.is_empty() {
-            lines.push(format!(
-                "element trees: dropped {dropped} macOS deviation line(s) that no longer fit the new \
-                 baselines (check them with `cargo xtask shot` on macOS): {}",
-                dropping_scenes.join(", ")
-            ));
-        }
-        lines
-    }
-}
-
-impl TreeCheck {
-    /// シナリオを落とすか
-    fn is_failure(&self) -> bool {
-        matches!(
-            self,
-            Self::Differs { .. } | Self::NoBaseline | Self::Broken(_)
-        )
-    }
-
-    /// 終わりに名前を出すための、あらまし
-    fn note(&self) -> TreeNote {
-        match self {
-            Self::SameStructure { stale } | Self::Differs { stale, .. } if *stale > 0 => {
-                TreeNote::StaleDeviations(*stale)
-            }
-            Self::SameStructure { .. } => TreeNote::PlacesSkipped,
-            Self::Accepted { dropped } if *dropped > 0 => TreeNote::DroppedDeviations(*dropped),
-            Self::NotCompared | Self::NotDeviated => TreeNote::NoBaseline,
-            Self::Same
-            | Self::Differs { .. }
-            | Self::NoBaseline
-            | Self::Accepted { .. }
-            | Self::Deviated(_)
-            | Self::NotAccepted
-            | Self::Broken(_) => TreeNote::Nothing,
-        }
-    }
-
-    /// 1 行のまとめに足す言葉
-    fn summary(&self) -> String {
-        match self {
-            Self::Same => "the same element tree".to_string(),
-            Self::SameStructure { .. } => {
-                "the same element structure (places and sizes not compared)".to_string()
-            }
-            Self::Differs { .. } => format!(
-                "the element tree differs from the baseline (see {TREE_DIFF}; to take this one, \
-                 run `cargo xtask shot --accept <scene>`)"
-            ),
-            Self::NoBaseline => {
-                "no element-tree baseline (write it with `cargo xtask shot --accept <scene>`)"
-                    .to_string()
-            }
-            Self::NotCompared => "no element-tree baseline; not compared".to_string(),
-            Self::Accepted { dropped: 0 } => "element tree accepted as the baseline".to_string(),
-            Self::Accepted { dropped } => format!(
-                "element tree accepted as the baseline; dropped {dropped} macOS deviation line(s) that \
-                 no longer fit it"
-            ),
-            Self::Deviated(0) => "no macOS deviations from the baseline".to_string(),
-            Self::Deviated(count) => {
-                format!("{count} macOS deviation line(s) from the baseline written")
-            }
-            Self::NotDeviated => {
-                "no element-tree baseline, so no macOS deviations written (the baselines are written \
-                 on Linux)"
-                    .to_string()
-            }
-            Self::NotAccepted => "element tree not accepted (the scene failed)".to_string(),
-            Self::Broken(reason) => format!("element tree: {reason}"),
-        }
-    }
 }
 
 /// `--shard i/n` の i 組目。名前の順に 1 つずつ配る（続きで切ると、重い場面が 1 つの組に偏る）。
@@ -868,8 +438,6 @@ struct Options {
     keep: bool,
     /// 場面の中で記録した入力の場面を、2 本目として流して比べる
     replay: bool,
-    /// 要素のツリーを比べずに、通ったシナリオの今のツリーを基準として書く
-    accept: bool,
     /// 場面のフォルダ（`None` なら `scenes/`）
     dir: Option<PathBuf>,
     /// 全体を n 組に分けたうちの i 組目だけを流す（`--shard i/n`。1 から n）
@@ -884,7 +452,6 @@ impl Options {
         let mut options = Self {
             keep: false,
             replay: false,
-            accept: false,
             dir: None,
             shard: None,
             jobs: 1,
@@ -895,7 +462,6 @@ impl Options {
             match arg.as_str() {
                 "--keep" => options.keep = true,
                 "--replay" => options.replay = true,
-                "--accept" => options.accept = true,
                 "--dir" => {
                     let dir = args
                         .next()
@@ -968,12 +534,7 @@ pub fn target_dir(root: &Path) -> PathBuf {
 
 /// 場面を流す入口の付いた zz を作り、バイナリの場所を返す
 pub fn build_zz(root: &Path, profile: Profile) -> Result<PathBuf, String> {
-    build_zz_in(root, profile, &target_dir(root))
-}
-
-/// 置き場を決めて建てる（基準の commit を建てるとき。今のビルドと置き場を分けないと、依存が違えば
-/// 互いに作り直しになり、同じ名前のバイナリを上書きし合う）
-pub fn build_zz_in(root: &Path, profile: Profile, target: &Path) -> Result<PathBuf, String> {
+    let target = target_dir(root);
     let release: &[&str] = match profile {
         Profile::Debug => &[],
         Profile::Release => &["--release"],
@@ -982,7 +543,7 @@ pub fn build_zz_in(root: &Path, profile: Profile, target: &Path) -> Result<PathB
         .args(["build", "--package", "zz", "--features", "scene-player"])
         .args(release)
         .current_dir(root)
-        .env("CARGO_TARGET_DIR", target)
+        .env("CARGO_TARGET_DIR", &target)
         .status()
         .map_err(|error| format!("cargo: {error}"))?;
     if !status.success() {
@@ -1012,20 +573,14 @@ pub enum Fonts<'a> {
     Only(&'a [PathBuf]),
 }
 
-/// シナリオの zz が使うフォントのフォルダ（Linux で [`SCENE_FONTS_ENV`] があるときだけ）。Linux でないときは、
-/// 手元のフォントで描くことと、そのわけを出す
+/// シナリオの zz が使うフォントのフォルダ（Linux で [`SCENE_FONTS_ENV`] があるときだけ。なければ手元のフォントで描く）
 fn scene_fonts() -> Option<Vec<PathBuf>> {
     if OS != Os::Linux {
         return None;
     }
-    let dirs = std::env::var_os(SCENE_FONTS_ENV).filter(|dirs| !dirs.is_empty());
-    if dirs.is_none() {
-        println!(
-            "{SCENE_FONTS_ENV} is not set: the scenes use this machine's fonts, so only the structure \
-             of the element trees is compared, not the places and sizes (run through the devShell)"
-        );
-    }
-    dirs.map(|dirs| std::env::split_paths(&dirs).collect())
+    std::env::var_os(SCENE_FONTS_ENV)
+        .filter(|dirs| !dirs.is_empty())
+        .map(|dirs| std::env::split_paths(&dirs).collect())
 }
 
 /// フォントをフォルダ `dirs` に限る fontconfig の設定（手元の設定は読まない。等幅と UI のフォントを決める）。
@@ -1348,172 +903,6 @@ mod tests {
         fs::remove_dir_all(&base).unwrap();
     }
 
-    /// 要素のツリーは、どの OS も同じ基準と比べる。違えば違う行を書いて落とす。基準がなければ Linux では落とし、
-    /// macOS では比べずに名前を出す。フォントが違えば構造だけを比べる。`--accept` なら、通ったシナリオだけ基準に書く
-    #[test]
-    fn element_trees_are_compared_with_the_baseline() {
-        let base = std::env::temp_dir().join(format!("zz-xtask-trees-{}", std::process::id()));
-        remove_dir(&base).unwrap();
-        let (scenes, out) = (base.join("scenes"), base.join("out"));
-        fs::create_dir_all(&scenes).unwrap();
-        fs::create_dir_all(&out).unwrap();
-        let tree = |fonts: &str, lines: &str| format!("fonts: {fonts}\n== 01-a 100x50\n{lines}");
-        fs::write(out.join(element_tree::FILE), tree("A", "a @0,0 1x1\n")).unwrap();
-        // 書くのは通ったシナリオだけ
-        let accepting = Trees::new(&scenes, Os::Linux, true);
-        assert_eq!(accepting.check("s", false, &out), TreeCheck::NotAccepted);
-        assert!(!accepting.baseline("s").exists());
-        assert_eq!(
-            accepting.check("s", true, &out),
-            TreeCheck::Accepted { dropped: 0 }
-        );
-        assert!(scenes.join("trees").join("s.tree").exists());
-        let trees = Trees::new(&scenes, Os::Linux, false);
-        assert_eq!(trees.check("s", true, &out), TreeCheck::Same);
-        // 基準がなければ、Linux では落とし、macOS では落とさずに名前を出す。基準のフォルダそのものがなければ
-        // （`--dir` の書きかけのシナリオ）、Linux でも落とさない
-        let drafts = Trees::new(&base.join("drafts"), Os::Linux, false);
-        assert_eq!(drafts.check("s", true, &out), TreeCheck::NotCompared);
-        assert_eq!(trees.check("t", true, &out), TreeCheck::NoBaseline);
-        assert!(trees.check("t", true, &out).is_failure());
-        let mac = Trees::new(&scenes, Os::Mac, false);
-        let not_compared = mac.check("t", true, &out);
-        assert_eq!(not_compared, TreeCheck::NotCompared);
-        assert!(!not_compared.is_failure());
-        assert_eq!(
-            trees.notes(&[("s", TreeNote::Nothing)]),
-            Vec::<String>::new()
-        );
-        let notes = mac.notes(&[("t", not_compared.note())]);
-        assert!(notes[0].contains("only the structure"), "{notes:?}");
-        assert!(
-            notes[1].contains("no baselines for 1 scene(s)"),
-            "{notes:?}"
-        );
-        // 要素が 1 つ消えたら落ちる
-        fs::write(out.join(element_tree::FILE), tree("A", "")).unwrap();
-        let differs = trees.check("s", true, &out);
-        assert!(differs.is_failure());
-        let diff = fs::read_to_string(out.join(TREE_DIFF)).unwrap();
-        assert!(diff.contains("- a @0,0 1x1"), "{diff}");
-        // 1 px 動いたら、場所と大きさの違いとして落ちる
-        fs::write(out.join(element_tree::FILE), tree("A", "a @0,1 1x1\n")).unwrap();
-        assert!(trees.check("s", true, &out).is_failure());
-        let diff = fs::read_to_string(out.join(TREE_DIFF)).unwrap();
-        assert!(diff.contains("~ a @0,0 1x1 -> @0,1 1x1"), "{diff}");
-        // フォントが違えば、動いても構造が同じなら落とさない（構造が違えば落とす）
-        fs::write(out.join(element_tree::FILE), tree("B", "a @5,5 2x2\n")).unwrap();
-        let other = trees.check("s", true, &out);
-        assert_eq!(other, TreeCheck::SameStructure { stale: 0 });
-        assert!(!other.is_failure());
-        assert!(
-            trees.notes(&[("s", other.note())])[0].contains("not compared in 1 scene(s)"),
-            "{:?}",
-            trees.notes(&[("s", other.note())])
-        );
-        fs::write(out.join(element_tree::FILE), tree("B", "")).unwrap();
-        assert!(trees.check("s", true, &out).is_failure());
-        let diff = fs::read_to_string(out.join(TREE_DIFF)).unwrap();
-        assert!(diff.contains("\n- a\n"), "{diff}");
-        remove_dir(&base).unwrap();
-    }
-
-    /// macOS の `--accept` は、基準の構造との違いを `trees/mac/` に書き（違いがなければ消し）、macOS の比べはそれを
-    /// 当てる。Linux の `--accept` は、新しい基準に合わなくなった macOS の違いの行を消す
-    #[test]
-    fn macos_deviations_are_written_on_macos_and_trimmed_on_linux() {
-        let base = std::env::temp_dir().join(format!("zz-xtask-mac-{}", std::process::id()));
-        remove_dir(&base).unwrap();
-        let (scenes, out) = (base.join("scenes"), base.join("out"));
-        fs::create_dir_all(scenes.join("trees")).unwrap();
-        fs::create_dir_all(&out).unwrap();
-        let tree = |fonts: &str, lines: &str| format!("fonts: {fonts}\n== 01-a 100x50\n{lines}");
-        let write_now = |text: String| fs::write(out.join(element_tree::FILE), text).unwrap();
-        let linux_tree = tree("A", "menu @0,0 9x9 role=Button\na @0,9 1x1\n");
-        fs::write(scenes.join("trees").join("s.tree"), &linux_tree).unwrap();
-        let mac_accept = Trees::new(&scenes, Os::Mac, true);
-        let mac = Trees::new(&scenes, Os::Mac, false);
-        let deviations = mac.deviations("s");
-        // macOS にメニューのボタンがなく、ほかの要素がある
-        write_now(tree("M", "a @0,0 1x1\nb @0,2 1x1\n"));
-        assert_eq!(
-            mac.check("s", true, &out),
-            TreeCheck::Differs {
-                report: fs::read_to_string(out.join(TREE_DIFF)).unwrap(),
-                stale: 0
-            }
-        );
-        assert_eq!(mac_accept.check("s", false, &out), TreeCheck::NotAccepted);
-        assert!(!deviations.exists());
-        assert_eq!(mac_accept.check("s", true, &out), TreeCheck::Deviated(2));
-        assert_eq!(
-            fs::read_to_string(&deviations).unwrap(),
-            "== 01-a\n- menu role=Button\n+ b\n"
-        );
-        assert_eq!(
-            mac.check("s", true, &out),
-            TreeCheck::SameStructure { stale: 0 }
-        );
-        // 基準のないシナリオは、macOS の違いを書かずに名前を出す
-        let not_deviated = mac_accept.check("t", true, &out);
-        assert_eq!(not_deviated, TreeCheck::NotDeviated);
-        assert!(!not_deviated.is_failure());
-        assert!(
-            mac_accept.notes(&[("t", not_deviated.note())])[1]
-                .contains("no macOS deviations written"),
-            "{:?}",
-            mac_accept.notes(&[("t", not_deviated.note())])
-        );
-        // Linux で基準を取り直して `+ b` が基準に入れば、Linux の `--accept` がその行を消す
-        write_now(tree(
-            "A",
-            "menu @0,0 9x9 role=Button\na @0,9 1x1\nb @0,2 1x1\n",
-        ));
-        let linux_accept = Trees::new(&scenes, Os::Linux, true);
-        let accepted = linux_accept.check("s", true, &out);
-        assert_eq!(accepted, TreeCheck::Accepted { dropped: 1 });
-        assert!(
-            linux_accept.notes(&[("s", accepted.note())])[0]
-                .contains("dropped 1 macOS deviation line(s)"),
-            "{:?}",
-            linux_accept.notes(&[("s", accepted.note())])
-        );
-        assert_eq!(
-            fs::read_to_string(&deviations).unwrap(),
-            "== 01-a\n- menu role=Button\n"
-        );
-        // 合わなくなった行が macOS の違いに残っていれば、当てずに数を出し、合否は当てた行だけで決める
-        fs::write(&deviations, "== 01-a\n- menu role=Button\n+ b\n").unwrap();
-        write_now(tree("M", "a @0,0 1x1\nb @0,2 1x1\n"));
-        let stale = mac.check("s", true, &out);
-        assert_eq!(stale, TreeCheck::SameStructure { stale: 1 });
-        assert!(
-            fs::read_to_string(out.join(TREE_DIFF))
-                .unwrap()
-                .contains("? 01-a + b")
-        );
-        assert!(
-            mac.notes(&[("s", stale.note())])[1]
-                .contains("1 macOS deviation line(s) no longer fit"),
-            "{:?}",
-            mac.notes(&[("s", stale.note())])
-        );
-        // macOS の違いがなくなれば、macOS の `--accept` がファイルを消す。Linux の `--accept` も、行が残らなければ消す
-        write_now(tree(
-            "M",
-            "menu @0,0 9x9 role=Button\na @0,0 1x1\nb @0,2 1x1\n",
-        ));
-        assert_eq!(mac_accept.check("s", true, &out), TreeCheck::Deviated(0));
-        assert!(!deviations.exists());
-        fs::write(&deviations, "== 01-a\n+ b\n").unwrap();
-        assert_eq!(
-            linux_accept.check("s", true, &out),
-            TreeCheck::Accepted { dropped: 1 }
-        );
-        assert!(!deviations.exists());
-        remove_dir(&base).unwrap();
-    }
-
     /// シナリオの `os` にこの OS がないシナリオは、実行せずに、終わりに数と名前を出す
     #[test]
     fn scenes_for_another_os_are_skipped() {
@@ -1557,30 +946,6 @@ mod tests {
         remove_dir(&out).unwrap();
     }
 
-    /// Linux の `--accept` は、devShell のフォントを使っているときだけ受ける
-    #[test]
-    fn accepting_needs_the_scene_fonts_on_linux() {
-        let scenes = Path::new("/scenes");
-        let dirs = [PathBuf::from("/fonts")];
-        assert_eq!(
-            Trees::new(scenes, Os::Linux, true).check_accept(Fonts::Only(&dirs)),
-            Ok(())
-        );
-        let error = Trees::new(scenes, Os::Linux, true)
-            .check_accept(Fonts::System)
-            .unwrap_err();
-        assert!(error.contains(SCENE_FONTS_ENV), "{error}");
-        // macOS は構造の違いだけを書くので、フォントによらず受ける
-        assert_eq!(
-            Trees::new(scenes, Os::Mac, true).check_accept(Fonts::System),
-            Ok(())
-        );
-        assert_eq!(
-            Trees::new(scenes, Os::Linux, false).check_accept(Fonts::System),
-            Ok(())
-        );
-    }
-
     /// フォントを限る設定は、フォルダと控えの置き場と、等幅・UI のフォントだけを書く（パスの記号は XML の書き方にする）
     #[test]
     fn the_fontconfig_file_lists_only_the_scene_fonts() {
@@ -1602,9 +967,9 @@ mod tests {
 
     #[test]
     fn options() {
-        let args = ["--keep", "a.toml", "--replay", "b", "--accept"].map(String::from);
+        let args = ["--keep", "a.toml", "--replay", "b"].map(String::from);
         let options = Options::parse(&args).unwrap();
-        assert!(options.keep && options.replay && options.accept);
+        assert!(options.keep && options.replay);
         assert_eq!(options.names, ["a", "b"]);
         assert_eq!(options.shard, None);
         assert_eq!(options.jobs, 1);

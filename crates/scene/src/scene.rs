@@ -67,12 +67,6 @@ pub struct Scene {
     /// 場面の終わりに、データフォルダに残っているはずの目印（[`crate::log_check::missing`]）。`never_kept` が
     /// 素通りしない（セッションや最近開いたファイルが書かれ、見張りがそれを読んでいる）ことを確かめる
     pub kept: Vec<Kept>,
-    /// 要素のツリーを書くときに、シナリオが頼む置き換え（`mask = ["today"]`。書いた順で、同じものは 2 度ない）。
-    /// 実行するたびに変わる値を画面に出すシナリオだけが書く（[`crate::element_tree::Masks`]）
-    pub masks: Vec<Mask>,
-    /// 要素のツリーの並びの確かめで、窓からはみ出してよい要素の ID の並びの頭（`allow_overflow =
-    /// ["status-bar.status-right"]`。[`crate::element_tree::layout_problems`]）。わけはシナリオのコメントに書く
-    pub allow_overflow: Vec<String>,
     /// シナリオを実行する OS（`os = ["linux"]`。書いた順で、同じものは 2 度ない。書かなければ [`Os::ALL`]）。
     /// ほかの OS の `cargo xtask shot` は、実行せずに名前を出す
     pub os: Vec<Os>,
@@ -104,8 +98,6 @@ impl Scene {
             never_log: Vec::new(),
             never_kept: Vec::new(),
             kept: Vec::new(),
-            masks: Vec::new(),
-            allow_overflow: Vec::new(),
             os: Os::ALL.to_vec(),
             open: Vec::new(),
             timeout_secs: DEFAULT_TIMEOUT_SECS,
@@ -132,26 +124,6 @@ pub struct Kept {
     /// データフォルダからの相対パスの頭（`session` なら `session.json` も `session.dev.json` も）。頭ごとに、
     /// そこで始まるファイルのどれかの相対パスか中身に `mark` があるはず（1 つ以上・空でない）
     pub files: Vec<String>,
-}
-
-/// シナリオが頼む、要素のツリーの置き換え（シナリオの頭の `mask = ["today"]`）。実行するたびに変わる値を画面に出す
-/// シナリオが、その値を決まった文字にして基準と比べられるようにする。頼まなければ、その値は置き換えたあとの見張り
-/// （[`crate::element_tree::Masks::apply`]）に当たってシナリオが落ちる
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Mask {
-    /// 今日の日付（前後 1 日まで。[`crate::element_tree::MASKED_TODAY`] にする）。使用回数の表の、数え始めた日
-    Today,
-}
-
-impl Mask {
-    /// シナリオの TOML での名前
-    #[must_use]
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Today => "today",
-        }
-    }
 }
 
 /// 起動の前に設定フォルダの `syntax/` へ置く言語の定義ファイル（`[[syntax]]`）。場面の中だけの言語を作る
@@ -589,7 +561,7 @@ pub fn shot_file_name(step_number: usize, name: &str) -> String {
     format!("{}.png", shot_stem(step_number, name))
 }
 
-/// 画像の名前（`NN-<名前>`。画像のファイル名から拡張子を除いたもの。要素のツリーの区切りにも使う）
+/// 画像の名前（`NN-<名前>`。画像のファイル名から拡張子を除いたもの）
 #[must_use]
 pub fn shot_stem(step_number: usize, name: &str) -> String {
     format!("{step_number:02}-{name}")
@@ -610,10 +582,6 @@ struct RawScene {
     never_kept: Vec<String>,
     #[serde(default)]
     kept: Vec<Kept>,
-    #[serde(default)]
-    mask: Vec<Mask>,
-    #[serde(default)]
-    allow_overflow: Vec<String>,
     os: Option<Vec<Os>>,
     #[serde(default)]
     open: Vec<String>,
@@ -878,14 +846,6 @@ pub fn parse(source: &str) -> Result<Scene, String> {
             "`kept` needs a mark and the heads of the files that keep it (none empty)".to_string(),
         );
     }
-    if let Some(twice) = raw
-        .mask
-        .iter()
-        .enumerate()
-        .find_map(|(index, mask)| raw.mask[..index].contains(mask).then_some(mask))
-    {
-        return Err(format!("`mask` has {:?} twice", twice.name()));
-    }
     let os = raw.os.unwrap_or_else(|| Os::ALL.to_vec());
     if os.is_empty() {
         return Err(
@@ -899,15 +859,6 @@ pub fn parse(source: &str) -> Result<Scene, String> {
         .find_map(|(index, one)| os[..index].contains(one).then_some(one))
     {
         return Err(format!("`os` has {:?} twice", twice.name()));
-    }
-    if let Some(wrong) = raw
-        .allow_overflow
-        .iter()
-        .find(|head| head.split('.').any(str::is_empty))
-    {
-        return Err(format!(
-            "`allow_overflow` needs IDs joined with `.` (like \"status-bar.status-right\"), not {wrong:?}"
-        ));
     }
     if raw.first_run.as_deref() == Some("") {
         return Err("`first_run` needs the name of a locale (like \"ja-JP\")".to_string());
@@ -943,8 +894,6 @@ pub fn parse(source: &str) -> Result<Scene, String> {
         never_log: raw.never_log,
         never_kept: raw.never_kept,
         kept: raw.kept,
-        masks: raw.mask,
-        allow_overflow: raw.allow_overflow,
         os,
         open: raw.open,
         timeout_secs: raw.timeout.unwrap_or(DEFAULT_TIMEOUT_SECS),
@@ -1516,8 +1465,6 @@ resize = [400, 600]
         assert_eq!(scene.log_level, DEFAULT_LOG_LEVEL);
         assert_eq!(scene.never_log, Vec::<String>::new());
         assert_eq!(scene.never_kept, Vec::<String>::new());
-        assert_eq!(scene.masks, []);
-        assert_eq!(scene.allow_overflow, Vec::<String>::new());
         assert_eq!(scene.os, Os::ALL);
         assert!(scene.runs_on(Os::Linux) && scene.runs_on(Os::Mac));
         assert_eq!(scene.timeout_secs, DEFAULT_TIMEOUT_SECS);
@@ -1927,17 +1874,6 @@ resize = [400, 600]
         assert!(parse("about = \"x\"\n[[step]]\nnever_kept = [\"a\"]").is_err());
     }
 
-    /// 置き換えは、知っている名前だけを、1 度ずつ書ける
-    #[test]
-    fn reads_masks() {
-        let scene = parse("about = \"x\"\nmask = [\"today\"]").unwrap();
-        assert_eq!(scene.masks, [Mask::Today]);
-        assert!(parse("about = \"x\"\nmask = [\"now\"]").is_err());
-        let twice = parse("about = \"x\"\nmask = [\"today\", \"today\"]").unwrap_err();
-        assert!(twice.contains("`mask` has \"today\" twice"), "{twice}");
-        assert!(parse("about = \"x\"\n[[step]]\nmask = [\"today\"]").is_err());
-    }
-
     /// 実行する OS は、`os = ["linux"]` のように 1 つ以上を 1 度ずつ書く
     #[test]
     fn reads_the_oses_to_run_on() {
@@ -1951,22 +1887,6 @@ resize = [400, 600]
         assert!(twice.contains("`os` has \"mac\" twice"), "{twice}");
         let unknown = parse("about = \"x\"\nos = [\"windows\"]").unwrap_err();
         assert!(unknown.contains("windows"), "{unknown}");
-    }
-
-    /// はみ出してよい要素は、`.` でつないだ空でない ID で書く
-    #[test]
-    fn reads_allow_overflow() {
-        let scene =
-            parse("about = \"x\"\nallow_overflow = [\"status-bar.status-right\", \"input-#\"]")
-                .unwrap();
-        assert_eq!(scene.allow_overflow, ["status-bar.status-right", "input-#"]);
-        for wrong in ["", "a..b", ".a", "a."] {
-            let error = parse(&format!("about = \"x\"\nallow_overflow = [{wrong:?}]")).unwrap_err();
-            assert!(
-                error.contains("`allow_overflow` needs IDs"),
-                "{wrong}: {error}"
-            );
-        }
     }
 
     #[test]

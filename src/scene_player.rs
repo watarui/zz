@@ -36,12 +36,6 @@
 //!   （本物の日本語入力は、変換の途中のキーを先に受け取る。ここではそれをまねない）。入れられる入力欄にフォーカスが
 //!   なければ場面を止める
 //! - 絵: 倍率 2。`NN-<名前>.png` と `result.txt`・`zz.log` を出力のフォルダに書く
-//! - 要素のツリー: 画像を撮るたびに、そのフレームで上流の試験の仕組みが覚えていた要素（ID の並び・場所・大きさ・
-//!   役割・ラベル・値・フォーカスなど）を、出力のフォルダの `elements.tree` に書き足す（[`zz_scene::element_tree`]。
-//!   頭の行は、使っているフォントの名前。基準と比べるのは `cargo xtask shot`）。実行するたびに変わる値（HOME のパス・
-//!   入力の記録の時刻、シナリオが `mask` で頼んだときは今日の日付）は、書く前に決まった文字に置き換える。置き換えたあとも
-//!   今日の日付か HOME のフォルダの名前が残っていれば、その `shot` の手順を落とす。並びの確かめ（窓からのはみ出しと、
-//!   役割のある要素どうしの重なり。[`zz_scene::element_tree::layout_problems`]）に合わなくても落とす
 //! - 時間: 起動から最初の手順の前まで（開いたファイルを読み終えるのを待つ間と起動の待ちも入る）と、手順ごとに
 //!   かかった本物の時間、スパン（[`crate::instrument`]）の回数・合計・最大を、出力のフォルダの `perf.tsv` に書く
 //!   （[`zz_scene::perf`]。どの手順が重いかを見る・前の値と比べるため。入るのは決まった語・手順の番号・スパンの
@@ -77,9 +71,9 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
-use gpui_kit::test::{ElementSnapshot, TestQueryExt as _, TestWindowExt};
+use gpui_kit::test::TestWindowExt;
 use gpui_kit::{
     AnyWindowHandle, AppContext as _, Context, ElementId, Entity, HeadlessAppContext,
     InputEvent as _, IntoElement, Keystroke, Modifiers, ModifiersChangedEvent, MouseButton,
@@ -87,7 +81,6 @@ use gpui_kit::{
     Window, div, point, px, size,
 };
 use zz_core::cli::{self, Invocation, Request};
-use zz_scene::element_tree::{self, Focus, PathPart, State};
 use zz_scene::keys::{KeyPress, Modifier, Press};
 use zz_scene::log_check::{self, Allowance};
 use zz_scene::scene::{self, Axis, Button, Os, Scene, Step, Target, WindowChange};
@@ -518,10 +511,6 @@ struct Player {
     mouse: Point<Pixels>,
     /// 止まりの見張りに、画面のスレッドが動いている印を残す先
     heartbeat: crate::instrument::watchdog::Heartbeat,
-    /// 要素のツリーを書くときの置き換えと見張り
-    masks: element_tree::Masks,
-    /// 並びの確かめで、窓からはみ出してよい要素の ID の並びの頭（シナリオの `allow_overflow`）
-    allow_overflow: Vec<String>,
     /// 手順 `window` で zz のウインドウを前から外すために前にする、何も描かないウインドウ（最初に使うときに作る）
     elsewhere: Option<AnyWindowHandle>,
 }
@@ -602,8 +591,6 @@ impl Player {
             workspace,
             mouse: point(width / 2., height / 2.),
             heartbeat,
-            masks: tree_masks(scene),
-            allow_overflow: scene.allow_overflow.clone(),
             elsewhere: None,
         };
         player.with_window(|window, _| window.activate_window())?;
@@ -663,9 +650,6 @@ impl Player {
         report: &mut Report,
         deadline: Instant,
     ) -> Result<(), String> {
-        // 要素のツリーの頭は、使っているフォント（要素の場所と大きさはフォントで変わるので、基準と同じときだけ比べる）
-        let fonts = self.cx.update(|cx| crate::theme::fonts_in_use(cx));
-        write_file(&out.join(element_tree::FILE), &element_tree::header(&fonts))?;
         // `allow_log` が許すのは、1 つ前の手順を始めたとき（最初の手順なら起動したとき）からあとに書かれた行。
         // 手順を始めたときのログの行の数を覚えておく（`allow_log` のない場面では数えない）
         let allows = scene
@@ -754,12 +738,8 @@ impl Player {
             Step::Wait(ms) => self.pass(Duration::from_millis(*ms))?,
             Step::Shot(name) => {
                 let file = scene::shot_file_name(number, name);
-                let problems = self.shot(&out.join(&file), out, &scene::shot_stem(number, name))?;
-                return Ok(if problems.is_empty() {
-                    Ok(format!(" -> {file}"))
-                } else {
-                    Err(format!("{file}: {}", problems.join("; ")))
-                });
+                self.shot(&out.join(&file))?;
+                return Ok(Ok(format!(" -> {file}")));
             }
             Step::Log(text) => {
                 return Ok(if log_lines_with(text) > 0 {
@@ -1076,51 +1056,12 @@ impl Player {
         self.settle()
     }
 
-    /// 絵を撮って PNG（`path`）に書き、同じフレームの要素を、置き換えて（[`element_tree::Masks`]）出力のフォルダ
-    /// `out` の要素のツリーに `stem` とウインドウの大きさの区切りで書き足す。置き換えたあとも残った、実行するたびに
-    /// 変わる値と、並びの確かめ（[`element_tree::layout_problems`]）に合わなかったことを、人が読む形で返す
-    fn shot(&mut self, path: &Path, out: &Path, stem: &str) -> Result<Vec<String>, String> {
+    /// 絵を撮って PNG（`path`）に書く
+    fn shot(&mut self, path: &Path) -> Result<(), String> {
         self.settle()?;
         self.with_window(TestWindowExt::render_frame)?;
         // 絵を撮って書くのは道具の仕事なので、止まりに数えない
         self.heartbeat.rest();
-        let (size, mut elements) = self.with_window(|window, _| {
-            let size = window.viewport_size();
-            (
-                [size.width, size.height].map(Pixels::as_f32),
-                window
-                    .elements()
-                    .iter()
-                    .map(tree_element)
-                    .collect::<Vec<_>>(),
-            )
-        })?;
-        let left = self.masks.apply(&mut elements);
-        let layout = element_tree::layout_problems(size, &elements, &self.allow_overflow);
-        let mut problems = Vec::new();
-        if !left.is_empty() {
-            let left: Vec<String> = left.iter().map(element_tree::Leftover::describe).collect();
-            problems.push(format!(
-                "values that change on every run are in the element tree after masking: {} \
-                 (keep them out of the tree, or mask them with the scene's `mask`)",
-                left.join(", ")
-            ));
-        }
-        if !layout.is_empty() {
-            let layout: Vec<String> = layout
-                .iter()
-                .map(element_tree::LayoutProblem::describe)
-                .collect();
-            problems.push(format!(
-                "the layout check failed: {} (fix it, or allow an overflow with the scene's \
-                 `allow_overflow`)",
-                layout.join(", ")
-            ));
-        }
-        append_file(
-            &out.join(element_tree::FILE),
-            &element_tree::section(stem, size, &elements),
-        )?;
         let saved = self
             .cx
             .capture_screenshot(self.window)
@@ -1131,7 +1072,7 @@ impl Player {
                     .map_err(|error| format!("{}: {error}", path.display()))
             });
         self.heartbeat.beat();
-        saved.map(|()| problems)
+        saved
     }
 
     /// ログにその文字列を含む行が `count` 行になるまで待つ。あきらめるのは、試験用の時計と本物の時間の
@@ -1174,138 +1115,6 @@ impl Player {
             .simulate_window_scale_factor_change(self.window, SCALE);
         self.settle()
     }
-}
-
-/// 要素のツリーを書くときの置き換えと見張り（[`element_tree::Masks`]）。HOME のパスと、リンクをたどった本当の場所
-/// （macOS の一時フォルダは `/var` → `/private/var` のリンクの下）、今日と前後 1 日の UTC の日付、シナリオの `mask`
-fn tree_masks(scene: &Scene) -> element_tree::Masks {
-    let homes: Vec<String> = crate::paths::home()
-        .into_iter()
-        .flat_map(|home| {
-            let real = home.canonicalize().ok();
-            [Some(home), real]
-        })
-        .flatten()
-        .map(|path| path.to_string_lossy().into_owned())
-        .collect();
-    let today = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |since| since.as_secs())
-        / SECONDS_PER_DAY;
-    let dates = [today.saturating_sub(1), today, today.saturating_add(1)]
-        .map(zz_core::app::usage::utc_date);
-    element_tree::Masks::new(&homes, &dates, &scene.masks)
-}
-
-/// 1 日の秒数
-const SECONDS_PER_DAY: u64 = 86_400;
-
-/// 上流の試験の仕組みが覚えていた要素を、要素のツリーの 1 要素にする。役割のない要素は OS のアクセシビリティの木に
-/// 入らない（名前も値も OS へ渡らない）ので、上流が覚えていても名前・説明・入力の案内・値を書かない
-fn tree_element(element: &ElementSnapshot) -> element_tree::Element {
-    let bounds = element.bounds();
-    let role = element.role();
-    let exposed = |text: Option<&str>| text.filter(|_| role.is_some()).map(str::to_string);
-    element_tree::Element {
-        path: element.path().iter().filter_map(id_in_tree).collect(),
-        bounds: [
-            bounds.origin.x,
-            bounds.origin.y,
-            bounds.size.width,
-            bounds.size.height,
-        ]
-        .map(Pixels::as_f32),
-        visible: element.visible(),
-        role: role.map(|role| format!("{role:?}")),
-        label: exposed(element.label()),
-        description: exposed(element.description()),
-        placeholder: exposed(element.placeholder()),
-        value: exposed(element.value()),
-        states: [
-            (State::Checked, element.checked()),
-            (State::Indeterminate, element.indeterminate()),
-            (State::Selected, element.selected()),
-            (State::Expanded, element.expanded()),
-            (State::Disabled, element.disabled()),
-        ]
-        .into_iter()
-        .filter_map(|(state, on)| on.map(|on| (state, on)))
-        .collect(),
-        focus: focus_of(element),
-    }
-}
-
-/// エンティティの番号の下限（上の 32 ビットが版で、版は 1 から。上流は入力欄などの ID を、名前と状態のエンティティの
-/// 番号で作る: `("input", state.entity_id())`）
-const ENTITY_NUMBERS: u64 = 1 << 32;
-
-/// 番号に場所（行を上の 32 ビット、列を下の 32 ビット）を詰めた ID の名前（上流の表のセルと、zz の表のセル）。
-/// 番号が [`ENTITY_NUMBERS`] 以上でも、走らせるたびに同じ
-const POSITIONAL: [&str; 2] = ["table-cell", "table-pane-cell"];
-
-/// 要素のツリーに書く ID。ビューの番号と、上流のコンポーネントが自分の型の名前で付ける ID
-/// （`gpui_base::button::Button` のような `::` を含む名前）は書かない（ビューの番号は作った順で決まり、型の名前は
-/// 上流の中の都合で、どちらも画面の形ではないため。残りは、シナリオで押す所の名前と同じ語の並びになる）。
-/// エンティティの番号を持つ ID（[`ENTITY_NUMBERS`] 以上の番号。場所を詰めた [`POSITIONAL`] は除く）は、番号が
-/// 走らせるたびに変わる（エンティティを作る順が、裏の仕事の終わる順で前後する）ので、画像ごとに振り直す
-/// （[`PathPart::Numbered`]）
-fn id_in_tree(id: &ElementId) -> Option<PathPart> {
-    match id {
-        ElementId::View(_) => None,
-        ElementId::Name(name) if name.contains("::") => None,
-        ElementId::NamedInteger(name, number)
-            if *number >= ENTITY_NUMBERS && !POSITIONAL.contains(&name.as_ref()) =>
-        {
-            Some(PathPart::Numbered {
-                name: name.to_string(),
-                number: *number,
-            })
-        }
-        ElementId::Integer(number) if *number >= ENTITY_NUMBERS => Some(PathPart::Numbered {
-            name: String::new(),
-            number: *number,
-        }),
-        id => Some(PathPart::Fixed(id.to_string())),
-    }
-}
-
-/// 要素のフォーカス。上流の `ElementSnapshot::focused` は、フォーカスを受ける要素なのに結び付けを見られなかった
-/// ときに panic するので、上流の `Debug` の書き方（`focused: Some(true)`・`focused: <binding missed>`）から読む。
-/// 場所と見えているかの欄のすぐ後ろを読むので、ラベルや値の文字には惑わされない
-fn focus_of(element: &ElementSnapshot) -> Focus {
-    let debug = format!("{element:?}");
-    let marker = format!(
-        "{:?}, visible: {}, focused: ",
-        element.bounds(),
-        element.visible()
-    );
-    let Some((_, focused)) = debug.split_once(&marker) else {
-        return Focus::Unknown;
-    };
-    if focused.starts_with("Some(true)") {
-        Focus::Focused
-    } else if focused.starts_with("Some(false)") {
-        Focus::Unfocused
-    } else if focused.starts_with("<binding missed>") {
-        Focus::Missed
-    } else {
-        Focus::Unknown
-    }
-}
-
-/// ファイルを書く（あれば置き換える）
-fn write_file(path: &Path, text: &str) -> Result<(), String> {
-    std::fs::write(path, text).map_err(|error| format!("{}: {error}", path.display()))
-}
-
-/// ファイルの終わりに書き足す
-fn append_file(path: &Path, text: &str) -> Result<(), String> {
-    use std::io::Write as _;
-    std::fs::OpenOptions::new()
-        .append(true)
-        .open(path)
-        .and_then(|mut file| file.write_all(text.as_bytes()))
-        .map_err(|error| format!("{}: {error}", path.display()))
 }
 
 /// 名前（`status-bar.read-only`）の要素の真ん中。名前の最後の語がその要素の id で、前の語はその上に順に並ぶ

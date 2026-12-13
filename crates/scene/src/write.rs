@@ -158,13 +158,6 @@ fn head(out: &mut String, scene: &Scene) {
         let names: Vec<String> = scene.os.iter().map(|os| basic(os.name())).collect();
         line(out, "os", &format!("[{}]", names.join(", ")));
     }
-    if !scene.allow_overflow.is_empty() {
-        line(out, "allow_overflow", &strings(&scene.allow_overflow));
-    }
-    if !scene.masks.is_empty() {
-        let names: Vec<String> = scene.masks.iter().map(|mask| basic(mask.name())).collect();
-        line(out, "mask", &format!("[{}]", names.join(", ")));
-    }
     if !scene.open.is_empty() {
         line(out, "open", &strings(&scene.open));
     }
@@ -463,7 +456,7 @@ mod tests {
     use std::path::Path;
 
     use super::*;
-    use crate::scene::{Axis, Mask, Os, TypedText, WindowChange, parse};
+    use crate::scene::{Axis, Os, TypedText, WindowChange, parse};
 
     fn scenes_dir() -> std::path::PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scenes")
@@ -752,9 +745,7 @@ mod tests {
                 mark: format!("{text}."),
                 files: vec![format!("{text},"), "session".to_string()],
             }];
-            scene.masks = vec![Mask::Today];
             scene.os = vec![Os::Mac];
-            scene.allow_overflow = vec![format!("a{}.b", text.replace('.', ""))];
             scene.open = vec![text.to_string()];
             scene.files = vec![File {
                 name: "a.txt".to_string(),

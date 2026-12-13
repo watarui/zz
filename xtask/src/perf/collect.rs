@@ -1,20 +1,31 @@
-//! 場面を 1 回流して取れたものを、表の値にする（純粋関数）。
+//! シナリオを 1 回実行して取れたものを、表の値にする。回ごとの値を、値ごとの中央値の表にする（どれも純粋関数）。
 //!
 //! - 区切りの時間: 絵を撮る手順（`shot = "名前"`）が区切りで、前の絵（か頭）のあとからその絵の前までの手順の時間の
-//!   合計が、その名前の値（[`super::table::segments`]）。場面の再生が書く時間の表には手順の番号しかないので、
-//!   場面の手順と番号で突き合わせて、絵の名前を引く
+//!   合計が、その名前の値（[`segments`]）。シナリオの再生が書く時間の表には手順の番号しかないので、シナリオの手順と
+//!   番号で突き合わせて、絵の名前を引く
 //! - `open`: 起動から最初の手順の前まで
 //! - `rss_peak`: zz のプロセスの最大メモリー（取れたときだけ）
-//! - スパン: 合計（内訳として出すだけで、判定しない）
+//! - スパン: 合計（内訳）
+//!
+//! 表（[`tsv`]。タブ区切り）の形:
+//!
+//! ```text
+//! # commit=<ID> date=<日付> runs=5 build=release os=linux
+//! case      metric    kind  median  min  max  n
+//! text-10m  open      time  …       …    …    5
+//! text-10m  rss_peak  mem   …       …    …    5
+//! ```
+//!
+//! 値は全部、符号のない整数。時間とスパンは µs、メモリーは KiB。
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
 
 use zz_scene::perf::Timing;
 use zz_scene::scene::FileContent;
 use zz_scene::{Scene, Step};
 
 use super::input::GenSpec;
-use super::table::{Kind, Row, StepTime, segments};
 
 /// 起動から最初の手順の前までの値の名前
 pub const OPEN: &str = "open";
@@ -24,6 +35,63 @@ pub const RSS_PEAK: &str = "rss_peak";
 
 /// 1 つの値（名前・種類・値）
 pub type Value = (String, Kind, u64);
+
+/// 値の種類
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Kind {
+    /// 区切りの時間（µs）
+    Time,
+    /// 最大メモリー（KiB）
+    Mem,
+    /// スパンの合計（µs。内訳）
+    Span,
+}
+
+impl Kind {
+    /// 表に書く名前
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Time => "time",
+            Self::Mem => "mem",
+            Self::Span => "span",
+        }
+    }
+
+    /// 人が読む形（µs は ms、KiB は MiB。小数 1 桁へ四捨五入）
+    pub fn show(self, value: u64) -> String {
+        let value = u128::from(value);
+        let (tenths, suffix) = match self {
+            Self::Time | Self::Span => ((value + 50) / 100, "ms"),
+            Self::Mem => ((value * 10 + 512) / 1024, "MiB"),
+        };
+        format!("{}.{} {suffix}", tenths / 10, tenths % 10)
+    }
+}
+
+/// 手順 1 つぶんの時間
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct StepTime {
+    /// かかった時間（µs）
+    micros: u64,
+    /// 絵を撮る手順なら、絵の名前（= 区切りの名前）
+    shot: Option<String>,
+}
+
+/// 手順の時間を、区切りごとの合計にする。区切りは絵を撮る手順で、前の絵（か頭）のあとからその絵の前までの
+/// 手順の時間の合計が、その絵の名前の値。絵を撮る時間そのものは足さない。終わりの絵のあとの手順は数えない
+fn segments(steps: &[StepTime]) -> Vec<(String, u64)> {
+    let mut found = Vec::new();
+    let mut sum: u64 = 0;
+    for step in steps {
+        if let Some(name) = &step.shot {
+            found.push((name.clone(), sum));
+            sum = 0;
+        } else {
+            sum = sum.saturating_add(step.micros);
+        }
+    }
+    found
+}
 
 /// 場面の区切りの名前（絵を撮る手順の名前。手順の順）
 fn marks(scene: &Scene) -> Vec<&str> {
@@ -134,8 +202,52 @@ pub fn values(scene: &Scene, timing: &Timing, peak_kib: Option<u64>) -> Result<V
     Ok(values)
 }
 
-/// 値を指すもの（場面・値の名前・種類）
+/// 値を指すもの（シナリオ・値の名前・種類）
 type Key = (String, String, Kind);
+
+/// 表の 1 行（シナリオの、1 つの値の何回かぶん）
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Row {
+    /// シナリオの名前
+    pub case: String,
+    /// 値の名前（区切りの名前・`rss_peak`・スパンの名前）
+    pub metric: String,
+    /// 種類
+    pub kind: Kind,
+    /// 中央値（偶数個のときは、真ん中の 2 つの平均。端数は切り捨て）
+    pub median: u64,
+    /// 最小
+    pub min: u64,
+    /// 最大
+    pub max: u64,
+    /// 値の数
+    pub n: usize,
+}
+
+impl Row {
+    /// 回ごとの値から 1 行を作る。値が 1 つもなければ `None`
+    fn of(case: &str, metric: &str, kind: Kind, samples: &[u64]) -> Option<Self> {
+        let mut sorted = samples.to_vec();
+        sorted.sort_unstable();
+        let (min, max) = (*sorted.first()?, *sorted.last()?);
+        let upper = *sorted.get(sorted.len() / 2)?;
+        let median = if sorted.len().is_multiple_of(2) {
+            let lower = *sorted.get(sorted.len() / 2 - 1)?;
+            lower + (upper - lower) / 2
+        } else {
+            upper
+        };
+        Some(Self {
+            case: case.to_string(),
+            metric: metric.to_string(),
+            kind,
+            median,
+            min,
+            max,
+            n: sorted.len(),
+        })
+    }
+}
 
 /// 流した回ごとの値を、値ごとに貯めたもの
 #[derive(Debug, Default)]
@@ -157,25 +269,62 @@ impl Samples {
         }
     }
 
-    /// 表の行にする（場面は `cases` の順、値は初めて出た順）。`crowded` の場面の値には印を付け、`skipped` の場面
-    /// （測れなかった）は入れない
-    pub fn rows(
-        &self,
-        cases: &[&str],
-        crowded: &BTreeSet<String>,
-        skipped: &BTreeSet<String>,
-    ) -> Vec<Row> {
+    /// 表の行にする（シナリオは `cases` の順、値は初めて出た順）。`cases` にないシナリオの値は入れない
+    pub fn rows(&self, cases: &[&str]) -> Vec<Row> {
         cases
             .iter()
-            .filter(|case| !skipped.contains(**case))
             .flat_map(|case| self.order.iter().filter(move |key| key.0 == **case))
             .filter_map(|key| {
                 let (case, metric, kind) = key;
-                let samples = self.values.get(key)?;
-                Row::from_samples(case, metric, *kind, samples, crowded.contains(case))
+                Row::of(case, metric, *kind, self.values.get(key)?)
             })
             .collect()
     }
+}
+
+/// 表の列の名前の行
+const COLUMNS: &str = "case\tmetric\tkind\tmedian\tmin\tmax\tn";
+
+/// 表（タブ区切り）。1 行目は `# ` と頭の行 `head`、2 行目は列の名前、3 行目からが値
+pub fn tsv(head: &str, rows: &[Row]) -> String {
+    let mut text = format!("# {head}\n{COLUMNS}\n");
+    for row in rows {
+        let _ = writeln!(
+            text,
+            "{}\t{}\t{}\t{}\t{}\t{}\t{}",
+            row.case,
+            row.metric,
+            row.kind.name(),
+            row.median,
+            row.min,
+            row.max,
+            row.n
+        );
+    }
+    text
+}
+
+/// 人が読む表（シナリオ・値の名前・`中央値 (最小–最大)`。列は空白でそろえる）
+pub fn render(rows: &[Row]) -> String {
+    let case_width = rows.iter().map(|row| row.case.len()).max().unwrap_or(0);
+    let metric_width = rows.iter().map(|row| row.metric.len()).max().unwrap_or(0);
+    let mut text = String::new();
+    for row in rows {
+        let bare = |value| {
+            let shown = row.kind.show(value);
+            shown.split(' ').next().unwrap_or_default().to_string()
+        };
+        let _ = writeln!(
+            text,
+            "{:case_width$}  {:metric_width$}  {} ({}–{})",
+            row.case,
+            row.metric,
+            row.kind.show(row.median),
+            bare(row.min),
+            bare(row.max)
+        );
+    }
+    text
 }
 
 #[cfg(test)]
@@ -293,7 +442,7 @@ mod tests {
         assert!(case(&wait_before).is_ok());
     }
 
-    /// 回ごとの値は値ごとに貯まり、行は場面の順・初めて出た順。込んでいた場面に印、測れなかった場面は入れない
+    /// 回ごとの値は値ごとに貯まり、行はシナリオの順・初めて出た順。渡さなかったシナリオ（測れなかった）は入れない
     #[test]
     fn samples_become_rows_in_the_order_they_first_appeared() {
         let mut samples = Samples::default();
@@ -308,29 +457,48 @@ mod tests {
         }
         samples.add("a", vec![("open".to_string(), Kind::Time, 7)]);
         samples.add("c", vec![("open".to_string(), Kind::Time, 9)]);
-        let crowded = BTreeSet::from(["a".to_string()]);
-        let skipped = BTreeSet::from(["c".to_string()]);
-        let rows = samples.rows(&["a", "b", "c"], &crowded, &skipped);
+        let rows = samples.rows(&["a", "b"]);
         let shown: Vec<_> = rows
             .iter()
-            .map(|row| {
-                (
-                    row.case.as_str(),
-                    row.metric.as_str(),
-                    row.stats.median,
-                    row.stats.n,
-                    row.noisy,
-                )
-            })
+            .map(|row| (row.case.as_str(), row.metric.as_str(), row.median, row.n))
             .collect();
         assert_eq!(
             shown,
             [
-                ("a", "open", 7, 1, true),
-                // 幅が広い（100〜300）ので印
-                ("b", "open", 200, 3, true),
-                ("b", "end", 1_000, 3, false),
+                ("a", "open", 7, 1),
+                ("b", "open", 200, 3),
+                ("b", "end", 1_000, 3)
             ]
+        );
+    }
+
+    /// 中央値は真ん中の値。偶数個なら真ん中の 2 つの平均（端数は切り捨て）
+    #[test]
+    fn the_median_is_the_middle_value() {
+        let row = |samples: &[u64]| Row::of("a", "open", Kind::Time, samples);
+        assert_eq!(row(&[]), None);
+        let odd = row(&[30, 10, 20]).unwrap();
+        assert_eq!((odd.median, odd.min, odd.max, odd.n), (20, 10, 30, 3));
+        assert_eq!(row(&[10, 21]).unwrap().median, 15);
+    }
+
+    /// 表は頭の行・列の名前・値の行の順で、人が読む表は ms と MiB で出す
+    #[test]
+    fn rows_are_written_as_a_table_and_shown_in_ms_and_mib() {
+        let rows = [
+            Row::of("text-10m", "open", Kind::Time, &[450_049, 430_000, 470_000]).unwrap(),
+            Row::of("text-10m", "rss_peak", Kind::Mem, &[204_800]).unwrap(),
+        ];
+        assert_eq!(
+            tsv("commit=abc runs=3", &rows),
+            "# commit=abc runs=3\ncase\tmetric\tkind\tmedian\tmin\tmax\tn\n\
+             text-10m\topen\ttime\t450049\t430000\t470000\t3\n\
+             text-10m\trss_peak\tmem\t204800\t204800\t204800\t1\n"
+        );
+        assert_eq!(
+            render(&rows),
+            "text-10m  open      450.0 ms (430.0–470.0)\n\
+             text-10m  rss_peak  200.0 MiB (200.0–200.0)\n"
         );
     }
 }

@@ -263,7 +263,7 @@ fn ask_fontconfig() -> SystemFonts {
 impl SystemFonts {
     /// 尋ねた答えを、`fc-match` に渡す形で並べたもの（`monospace -> …, sans-serif -> …, monospace:lang=ja -> …`。
     /// 手で同じことを尋ねて比べられるように）
-    #[cfg(any(target_os = "linux", feature = "scene-player"))]
+    #[cfg(target_os = "linux")]
     fn answers(&self) -> String {
         let answer = |name: &Option<String>| name.as_deref().unwrap_or("(none)").to_string();
         let mut answers = vec![
@@ -281,19 +281,6 @@ impl SystemFonts {
             );
         }
         answers.join(", ")
-    }
-}
-
-/// 使っているフォントの名前（UI と本文の等幅のフォントと、Linux なら fontconfig の答え）。シナリオの要素のツリーの
-/// 頭に書く（要素の場所と大きさはフォントで変わるので、基準と同じフォントのときだけ比べる）
-#[cfg(feature = "scene-player")]
-pub fn fonts_in_use(cx: &App) -> String {
-    let theme = Theme::global(cx);
-    let families = format!("ui={}, mono={}", theme.font_family, theme.mono_font_family);
-    if cfg!(target_os = "linux") {
-        format!("{families}; fontconfig: {}", system_fonts().answers())
-    } else {
-        families
     }
 }
 
