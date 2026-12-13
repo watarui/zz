@@ -61,6 +61,15 @@ fn paste_in_normal_mode_on_an_empty_line_and_with_a_final_newline(cx: &mut TestA
     assert_eq!(text_cursor(&view, cx), 6);
 }
 
+/// クリップボードの CRLF と CR だけの改行は、LF にそろえて貼る
+#[gpui_kit::test]
+fn paste_in_normal_mode_turns_carriage_returns_into_newlines(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "abc\n", |_| {});
+    cx.write_to_clipboard(ClipboardItem::new_string("x\ry\r\nz".to_string()));
+    act(cx, Paste);
+    assert_eq!(text(&view, cx), "ax\ny\nzbc\n");
+}
+
 #[gpui_kit::test]
 fn select_all_selects_the_whole_text(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.txt", "abc\ndef\n", |_| {});

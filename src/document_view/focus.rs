@@ -20,6 +20,7 @@ use gpui_kit::{
 };
 use zz_core::app::change_marks::BaseSource;
 use zz_core::app::document::{Access, Verdict};
+use zz_core::encoding::LineEnding;
 use zz_core::i18n::Message;
 
 use zz_core::vim::{Event, ModeKind, normal_mode_paste};
@@ -455,7 +456,7 @@ impl DocumentView {
         let Some(pasted) = cx.read_from_clipboard().and_then(|item| item.text()) else {
             return true;
         };
-        let pasted = pasted.replace("\r\n", "\n");
+        let pasted = LineEnding::normalize(&pasted).into_owned();
         if pasted.is_empty() {
             return true;
         }

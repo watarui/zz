@@ -14,6 +14,7 @@ use std::path::Path;
 use std::process::Stdio;
 
 use smol::io::AsyncWriteExt as _;
+use zz_core::encoding::LineEnding;
 use zz_core::user_text::UserText;
 
 /// 外部コマンドが失敗したこと: 利用者に見せる文（標準エラーの最後の行など。コマンドの文や出力を含むので、
@@ -94,8 +95,9 @@ pub async fn run(
         _ => {}
     }
     if output.status.success() {
-        // 改行は LF にそろえて持つ
-        return Ok(String::from_utf8_lossy(&output.stdout).replace("\r\n", "\n"));
+        // 改行は LF にそろえて持つ（CR だけの改行も。ファイルを開いたときと同じ）
+        let output = String::from_utf8_lossy(&output.stdout);
+        return Ok(LineEnding::normalize(&output).into_owned());
     }
     // 理由は標準エラーの最後の行。空なら標準出力の最後の行（`claude -p` はエラーも標準出力に出す）。
     // `git.rs` が最初の行を使うのと逆なのは、シェルのコマンドでは最後の行が最後に起きた誤りであることが多いため
@@ -186,6 +188,13 @@ mod tests {
             &env,
         ));
         assert_eq!(output, Ok("/zz/bin:/usr/bin:/bin".to_string()));
+    }
+
+    /// CRLF も CR だけの改行も LF にそろえる（ファイルを開いたときと同じく、テキストに CR を残さない）
+    #[test]
+    fn line_endings_of_the_output_become_lf() {
+        let output = smol::block_on(run("printf 'a\\rb\\r\\nc'", "", Path::new("/")));
+        assert_eq!(output, Ok("a\nb\nc".to_string()));
     }
 
     #[test]

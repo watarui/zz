@@ -255,6 +255,18 @@ fn p_pastes_text_copied_elsewhere(cx: &mut TestAppContext) {
     assert_eq!(text(&view, cx), "axybc\n");
 }
 
+/// ほかでコピーした文の CRLF と CR だけの改行は、LF にそろえて Vim に渡す（`p` も `"+p` も同じ）
+#[gpui_kit::test]
+fn p_turns_carriage_returns_copied_elsewhere_into_newlines(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "abc\n", |_| {});
+    cx.write_to_clipboard(ClipboardItem::new_string("x\ry\r\nz".to_string()));
+    cx.update(|window, cx| view.update(cx, |view, cx| view.returned(window, cx)));
+    keys(cx, "p");
+    assert_eq!(text(&view, cx), "ax\ny\nzbc\n");
+    keys(cx, "u0\"+P");
+    assert_eq!(text(&view, cx), "x\ny\nzabc\n");
+}
+
 #[gpui_kit::test]
 fn p_pastes_text_copied_in_insert_mode(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.txt", "abc\n", |_| {});

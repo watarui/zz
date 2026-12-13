@@ -14,6 +14,7 @@ use gpui_kit::component::input::{EditorState, InputState};
 use gpui_kit::{App, BackgroundExecutor, Context, Entity, LineWrapper, Pixels, Task, Window, px};
 use zz_core::app::document::{DocumentEvent, Verdict};
 use zz_core::command::CommandId;
+use zz_core::encoding::LineEnding;
 use zz_core::i18n::Message;
 use zz_core::key::Millis;
 use zz_core::text::{TextSource as _, floor_char_boundary, next_char, previous_char};
@@ -761,8 +762,8 @@ impl DocumentView {
         let Some(text) = self.host.read_clipboard(cx) else {
             return;
         };
-        let text = text.replace("\r\n", "\n");
-        self.send_to_vim(Event::ClipboardRead(text.as_str().into()), window, cx);
+        let text = LineEnding::normalize(&text);
+        self.send_to_vim(Event::ClipboardRead(text.as_ref().into()), window, cx);
     }
 
     /// Vim の知らせを、出す形にする。項目を伏せているタブでは、`ga`・`g8` は伏せている所なら文字と符号の代わりに
