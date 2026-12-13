@@ -4,7 +4,7 @@
 //! [`StringText`] で持つ。テストの道具（`vim::harness`）は、これをテストの書き方で包んで使う。
 //!
 //! 元に戻す・やり直すは、Shell と同じ履歴（[`EditHistory`]）と段のまとまり（[`UndoGroups`]）で当て、カーソルも
-//! Shell と同じく [`CursorTracker`](crate::text::history::CursorTracker) と [`Vim::cursor_after_rewind`] で置く。
+//! Shell と同じく [`Replay::applied`](crate::text::history::Replay::applied) と [`Vim::cursor_after_rewind`] で置く。
 //! 編集は当てる直前のカーソル（[`HeadlessEditor::selection()`] の頭）と一緒に記録する。Vim が
 //! [`VimEffect::CursorBeforeChange`] で伝えたカーソルは、開いている段のまとまりに預ける
 //! （[`EditHistory::set_cursor_before`]。まとまりの段が覚える）
@@ -23,7 +23,7 @@ use super::{
 use crate::config::TabWidth;
 use crate::key::{Key, KeyInput, Modifier};
 use crate::text::history::{CursorBefore, EditHistory, Revision, SavedLines, TextPatch};
-use crate::text::{StringText, TextSource as _, floor_char_boundary};
+use crate::text::{EditableText as _, StringText, TextSource as _, floor_char_boundary};
 
 #[cfg(test)]
 mod tests;
@@ -569,37 +569,28 @@ impl HeadlessEditor {
         let Some(replay) = replay else {
             return;
         };
-        // 写しの上で全部のパッチを確かめてから当てる。どれかが合わなければ、1 つも当てない（Shell の
+        // 写しに全部のパッチを当てる。どれかが合わなければ、1 つも当てずに履歴を捨てる（Shell の
         // `EditRecorder::step` と同じ）
-        let mut copy = self.text.clone();
-        for patch in replay.patches() {
-            if patch.check(&copy).is_err() {
-                self.history.clear();
-                return;
-            }
-            copy.replace(patch.old_range(), patch.new_text());
-        }
-        let mut tracker =
-            replay.cursor_tracker(&self.text, self.selection.start, self.vim.empty_last_line());
+        let Ok((text, landing)) =
+            replay.applied(&self.text, self.selection.start, self.vim.empty_last_line())
+        else {
+            self.history.clear();
+            return;
+        };
+        self.text = text;
         let placed = self.vim.placed_cursors().to_vec();
-        for patch in replay.patches() {
-            tracker.before_patch(patch, &self.text);
-            let old = self
-                .vim
-                .follows_edits()
-                .then(|| self.text.slice(patch.old_range()));
-            self.text.replace(patch.old_range(), patch.new_text());
-            if let Some(old) = old {
+        // 置いたカーソルに、当てた順に編集を知らせる（確かめを通ったパッチの置き換える前の文字列は、当てる前の
+        // テキストと同じ）
+        if self.vim.follows_edits() {
+            for patch in replay.patches() {
                 self.vim
-                    .text_edited(&patch.old_range(), &old, patch.new_text());
+                    .text_edited(&patch.old_range(), patch.old_text(), patch.new_text());
             }
         }
         if let Some(restored) = replay.restored_placed(&placed) {
             self.vim.restore_placed_cursors(restored);
         }
-        let at = self
-            .vim
-            .cursor_after_rewind(&self.text, tracker.finish(&self.text));
+        let at = self.vim.cursor_after_rewind(&self.text, landing);
         self.selection = at..at;
         if !self.mode().types_text() {
             let handled = self.handle(Event::SelectionChanged);

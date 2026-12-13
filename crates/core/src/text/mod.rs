@@ -89,6 +89,13 @@ pub trait TextSource {
     }
 }
 
+/// 読めて、範囲を置き換えられるテキスト。元に戻す・やり直すの 1 段を当てる処理（[`history::Replay::applied`]）が、
+/// Core の [`StringText`] にも Shell の Rope にも同じ順で当てるための trait
+pub trait EditableText: TextSource {
+    /// `range` を `replacement` に置き換える
+    fn replace(&mut self, range: Range<usize>, replacement: &str);
+}
+
 /// `String` と行頭の位置を持つテキスト
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StringText {
@@ -115,12 +122,14 @@ impl StringText {
     pub fn into_string(self) -> String {
         self.text
     }
+}
 
+impl EditableText for StringText {
     /// 範囲を置き換える。範囲は末尾と文字の境界に丸める。
     ///
     /// 行頭の位置は、置き換えた所の中だけ数え直し、後ろはずらす（マクロや `:g` の再生で何千回も置き換えるので、
     /// 全体を数え直さない）
-    pub fn replace(&mut self, range: Range<usize>, replacement: &str) {
+    fn replace(&mut self, range: Range<usize>, replacement: &str) {
         let end = floor_boundary(&self.text, range.end);
         let start = floor_boundary(&self.text, range.start.min(end));
         self.text.replace_range(start..end, replacement);
@@ -396,7 +405,7 @@ fn same_tail(a: &[u8], b: &[u8]) -> usize {
 ///
 /// 行ごとに比べるので、テキスト全体を写さない（Rope のまま比べられる）。外のコマンドの出力を入れる前に、入れる所より
 /// 前が変わっていないかを確かめるのに使う（元に戻したカーソルの置き場所には使わない。それは
-/// [`history::Replay::cursor_tracker`] と [`history::Replay::change_start`]）。行が足されただけ・消されただけの
+/// [`history::Replay::applied`] と [`history::Replay::change_start`]）。行が足されただけ・消されただけの
 /// ときは、同じだった最後の行の末尾
 #[must_use]
 pub fn first_difference<A, B>(old: &A, new: &B) -> Option<usize>

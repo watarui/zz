@@ -6,10 +6,60 @@ use std::ops::Range;
 
 use gpui_kit::base::input::{Rope, RopeExt as _};
 use zz_core::text::history::TextPatch;
-use zz_core::text::{TextSource, floor_char_boundary};
+use zz_core::text::{EditableText, TextSource, floor_char_boundary};
 
 /// Rope を [`TextSource`] として読む（orphan rule のための newtype）
 pub struct RopeText<'a>(pub &'a Rope);
+
+/// Rope を持ち、[`EditableText`] として書き換える（orphan rule のための newtype。元に戻す・やり直すの 1 段を、
+/// Core の [`zz_core::text::history::Replay::applied`] で Rope の写しに当てる）。読み方は [`RopeText`] と同じ
+#[derive(Clone)]
+pub struct RopeBuffer(pub Rope);
+
+impl TextSource for RopeBuffer {
+    fn len(&self) -> usize {
+        RopeText(&self.0).len()
+    }
+
+    fn line_count(&self) -> usize {
+        RopeText(&self.0).line_count()
+    }
+
+    fn line_start(&self, line: usize) -> usize {
+        RopeText(&self.0).line_start(line)
+    }
+
+    fn line_of(&self, offset: usize) -> usize {
+        RopeText(&self.0).line_of(offset)
+    }
+
+    fn line(&self, line: usize) -> Cow<'_, str> {
+        rope_line(&self.0, line)
+    }
+
+    fn slice(&self, range: Range<usize>) -> String {
+        RopeText(&self.0).slice(range)
+    }
+
+    fn is_char_boundary(&self, offset: usize) -> bool {
+        RopeText(&self.0).is_char_boundary(offset)
+    }
+}
+
+impl EditableText for RopeBuffer {
+    fn replace(&mut self, range: Range<usize>, replacement: &str) {
+        self.0.replace(range, replacement);
+    }
+}
+
+/// Rope の行の中身。行が Rope の 1 つの塊に収まっていれば（ほとんどの行）、写さずにそのまま貸す。
+/// 塊をまたぐ行だけ写す（色分けは見えている行ごとにこれを呼ぶので、描くたびの確保を減らす）
+fn rope_line(rope: &Rope, line: usize) -> Cow<'_, str> {
+    let slice = rope.slice_line(line);
+    slice
+        .as_str()
+        .map_or_else(|| Cow::Owned(slice.to_string()), Cow::Borrowed)
+}
 
 impl TextSource for RopeText<'_> {
     fn len(&self) -> usize {
@@ -28,13 +78,9 @@ impl TextSource for RopeText<'_> {
         self.0.offset_to_point(offset.min(self.0.len())).row
     }
 
-    /// 行が Rope の 1 つの塊に収まっていれば（ほとんどの行）、写さずにそのまま貸す。
-    /// 塊をまたぐ行だけ写す（色分けは見えている行ごとにこれを呼ぶので、描くたびの確保を減らす）
+    /// 写さずに貸せる行は貸す（[`rope_line`]）
     fn line(&self, line: usize) -> Cow<'_, str> {
-        let slice = self.0.slice_line(line);
-        slice
-            .as_str()
-            .map_or_else(|| Cow::Owned(slice.to_string()), Cow::Borrowed)
+        rope_line(self.0, line)
     }
 
     /// 範囲の分だけを Rope から写す（既定の実装は行ごとに読むので、行の一部が要るだけでも、塊をまたぐ長い行を

@@ -762,7 +762,7 @@ fn single_line<T: TextSource + ?Sized>(text: &T, selection: &Range<usize>) -> Op
 mod tests {
     use super::*;
     use crate::pattern::match_marks::MatchMarkKind;
-    use crate::text::StringText;
+    use crate::text::{EditableText as _, StringText};
 
     /// テキストと選択を持ち、バーの `FindEffect` を当てていく。数え直しの頼み（`Count`）は、Shell が裏でするのと
     /// 同じく数えて、その場で `Counted` を返す（[`Harness::send`]）。選ぶ依頼は選択に当てる

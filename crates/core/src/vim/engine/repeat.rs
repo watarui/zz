@@ -12,7 +12,7 @@ use crate::key::{Key, KeyInput, Millis, Modifier};
 use crate::text::history::{
     CursorAfter, CursorBefore, EditHistory, EmptyLastLine, SavedLines, TextPatch,
 };
-use crate::text::{StringText, TextSource};
+use crate::text::{EditableText as _, StringText, TextSource};
 use crate::vim::Vim;
 use crate::vim::effect::{CommandLineKind, Reaction, VimEffect};
 use crate::vim::input::{Event, SelectionHead, View, Viewport, Wrap};
@@ -1506,21 +1506,15 @@ impl<'a> Replay<'a> {
         // 戻すパッチはテキストのどこにでも当たるので、全部を頭へ写してから当てる
         self.reach(self.buffer.len());
         let current = &self.buffer.head;
-        let mut after = current.clone();
-        let mut tracker =
-            replay.cursor_tracker(current, self.selection.start, self.empty_last_line);
-        for patch in replay.patches() {
-            if patch.check(&after).is_err() {
-                return Rewound::Failed;
-            }
-            tracker.before_patch(patch, &after);
-            after.replace(patch.old_range(), patch.new_text());
-        }
+        let Ok((after, landing)) =
+            replay.applied(current, self.selection.start, self.empty_last_line)
+        else {
+            return Rewound::Failed;
+        };
         let (range, text) = changed_span(current.as_str(), after.as_str());
         if let Some(lines) = &mut self.lines {
             lines.replace(current, &range, text);
         }
-        let landing = tracker.finish(&after);
         let at = match landing {
             CursorAfter::At(at) | CursorAfter::Unmoved(at) => at,
             CursorAfter::OnLine(line) => after.line_start(line),

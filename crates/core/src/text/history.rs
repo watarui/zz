@@ -29,8 +29,8 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use super::{
-    COMPARE_BLOCK, TextSource, common_prefix, common_suffix, floor_char_boundary, same_head,
-    same_tail,
+    COMPARE_BLOCK, EditableText, TextSource, common_prefix, common_suffix, floor_char_boundary,
+    same_head, same_tail,
 };
 
 /// 段が持つ文字列のバイト数の合計の上限（置き換える前と後の文字列の長さの和を数える）
@@ -113,7 +113,7 @@ impl TextPatch {
     /// `text` の `range` を `new` に置き換えると頼んで当てた編集（zz が当てた置き換え）。段が保存する行が範囲の全部
     /// （[`SavedLines::Range`]）か、`:m` で入れ替えた行（[`SavedLines::MovedUp`] `MovedDown`）なら、頼んだ範囲の
     /// まま持つ。変わった行だけ（[`SavedLines::Changed`]）なら、変えない所を削って持つが、頭は頼んだ所から動かし
-    /// すぎない（元に戻したカーソルを置く行と所の元。[`Replay::cursor_tracker`]・[`Replay::change_start`]）:
+    /// すぎない（元に戻したカーソルを置く行と所の元。[`Replay::applied`]・[`Replay::change_start`]）:
     ///
     /// - 前と後で頭から同じ行（改行まで同じ所）は削る（`:s` は範囲の行の全部を置き換えるが、変わった最初の行から）
     /// - そこが行頭なら、前と後で同じ字下げ（空白とタブ）も削る（`cc` は字下げの後から）
@@ -386,7 +386,7 @@ impl CursorBefore {
     }
 }
 
-/// 元に戻した・やり直したあとにカーソルを置く所（[`CursorTracker::finish`]）
+/// 元に戻した・やり直したあとにカーソルを置く所（[`Replay::applied`]）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CursorAfter {
     /// 変える前のカーソル（今のテキストのオフセット。列は行の長さまでに丸め、文字の途中なら頭へ）
@@ -421,7 +421,7 @@ pub enum EmptyLastLine {
 /// なれば変える前のカーソルへ、ならなければその行の保ちたい列へ置く。
 ///
 /// `:m` を 1 つにした置き換え（[`SavedLines::MovedUp`] `MovedDown`）は、やり直すとき、Neovim が保存する 2 つの段
-/// （移した先に足す段と、元の行を消す段）として見る（[`Self::before_patch`] の中の `before_move`）。
+/// （移した先に足す段と、元の行を消す段）として見る（`before_patch` の中の `before_move`）。
 ///
 /// 終わりの空の行を行に数えないなら（[`EmptyLastLine::Uncounted`]）、その行だけを変えるかたまり（終わりの改行を足した・
 /// 消しただけ）は見ない（Neovim の行は改行で終わり、終わりの改行は行でない）。どのかたまりでも決まらなければ、元に戻す前の
@@ -443,7 +443,7 @@ pub struct CursorTracker {
 
 impl CursorTracker {
     /// パッチ `patch` を `text`（当てる前）に当てる前に呼ぶ（[`Replay::patches`] の順に、全部のパッチで）
-    pub fn before_patch<T: TextSource + ?Sized>(&mut self, patch: &TextPatch, text: &T) {
+    fn before_patch<T: TextSource + ?Sized>(&mut self, patch: &TextPatch, text: &T) {
         self.remaining = self.remaining.saturating_sub(1);
         self.cursor = patch.map_offset(self.cursor);
         if patch.is_noop() {
@@ -502,7 +502,7 @@ impl CursorTracker {
 
     /// 全部のパッチを当てたあとのテキスト `text` で、カーソルを置く所
     #[must_use]
-    pub fn finish<T: TextSource + ?Sized>(self, text: &T) -> CursorAfter {
+    fn finish<T: TextSource + ?Sized>(self, text: &T) -> CursorAfter {
         if self.limit.is_none() {
             return CursorAfter::Unmoved(self.cursor.min(text.len()));
         }
@@ -723,10 +723,38 @@ impl Replay {
         self.cursor
     }
 
+    /// `text` の写しに全部のパッチを順に当て、当てたあとのテキストと、カーソルを置く所を返す。`cursor` は元に戻す前の
+    /// カーソル、`empty_last_line` は終わりの空の行を行に数えるか。パッチごとに、確かめ（[`TextPatch::check`]）、
+    /// カーソルの追い方（[`CursorTracker`]）に当てる前のテキストを見せ、当てる。
+    ///
+    /// 元に戻す・やり直すの 1 段を当てるのは、どこもこの関数（タブの画面・画面のないエディタ・`.` とマクロの中の `u`）。
+    /// 写しを返すので、途中のパッチが当たらなくても、テキストが半分だけ変わることはない。当たらなかったときの扱い
+    /// （履歴を捨てるか、失敗を返すか）は呼ぶ側が決める
+    ///
+    /// # Errors
+    ///
+    /// 当てられないパッチがあれば、そのわけ（[`TextPatch::check`]。`text` は変わらない）
+    pub fn applied<T: EditableText + Clone>(
+        &self,
+        text: &T,
+        cursor: usize,
+        empty_last_line: EmptyLastLine,
+    ) -> Result<(T, CursorAfter), PatchError> {
+        let mut after = text.clone();
+        let mut tracker = self.cursor_tracker(text, cursor, empty_last_line);
+        for patch in &self.patches {
+            patch.check(&after)?;
+            tracker.before_patch(patch, &after);
+            after.replace(patch.old_range(), patch.new_text());
+        }
+        let landing = tracker.finish(&after);
+        Ok((after, landing))
+    }
+
     /// パッチを当てながらカーソルを置く所を追う係。`cursor` は元に戻す前のカーソル（`text` は元に戻す前のテキスト）、
     /// `empty_last_line` は終わりの空の行を行に数えるか
     #[must_use]
-    pub fn cursor_tracker<T: TextSource + ?Sized>(
+    fn cursor_tracker<T: TextSource + ?Sized>(
         &self,
         text: &T,
         cursor: usize,
@@ -748,7 +776,7 @@ impl Replay {
     /// パッチの頭のうち、いちばん前。前と後で頭の文字が同じパッチ（`cat` を `cow` に）も、その文字を飛ばさずに
     /// パッチの頭（zz が当てた置き換えは [`TextPatch::replacing`] で、頼んだ所から記録する）。段の中で書いてから
     /// 元に戻した所があると、本当に違う所より手前になることがある。何も変えないなら `None`。Vim で動かすときの
-    /// 置く所は [`Self::cursor_tracker`]（Neovim と同じきまり）
+    /// 置く所は [`Self::applied`]（Neovim と同じきまり）
     #[must_use]
     pub fn change_start(&self) -> Option<usize> {
         self.patches

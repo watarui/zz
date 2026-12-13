@@ -240,7 +240,7 @@ impl Vim {
     }
 
     /// 元に戻した・やり直したカーソルを決めるときに、終わりの空の行を行に数えるか（行として覚えているか。
-    /// [`crate::text::history::Replay::cursor_tracker`] に渡す）
+    /// [`crate::text::history::Replay::applied`] に渡す）
     #[must_use]
     pub fn empty_last_line(&self) -> crate::text::history::EmptyLastLine {
         if self.remembers_trailing_line() {

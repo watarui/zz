@@ -64,7 +64,7 @@ use zz_core::vim::{StepCut, UndoGroups, Vim};
 use super::DocumentView;
 use super::editor::replace_in;
 use super::notices::Shown;
-use crate::rope_text::{RopeText, diff_patch};
+use crate::rope_text::{RopeBuffer, RopeText, diff_patch};
 
 /// 知らせの範囲（置き換える前と後の長さの和）がこれより大きければ、前後のテキストを比べて縮めてから記録する。
 ///
@@ -351,18 +351,13 @@ impl EditRecorder {
         let Some(replay) = replay else {
             return Ok(None);
         };
-        let mut after = text.clone();
-        let mut tracker = replay.cursor_tracker(&RopeText(text), cursor, empty_last_line);
-        for patch in replay.patches() {
-            if let Err(error) = patch.check(&RopeText(&after)) {
+        match replay.applied(&RopeBuffer(text.clone()), cursor, empty_last_line) {
+            Ok((RopeBuffer(after), landing)) => Ok(Some((replay, after, landing))),
+            Err(error) => {
                 self.history.clear();
-                return Err(error);
+                Err(error)
             }
-            tracker.before_patch(patch, &RopeText(&after));
-            after.replace(patch.old_range(), patch.new_text());
         }
-        let landing = tracker.finish(&RopeText(&after));
-        Ok(Some((replay, after, landing)))
     }
 
     /// 元に戻すパッチをエディタコンポーネントに当て終えた（`actual` が当てた後のテキスト）。履歴はもう当てた後の版に

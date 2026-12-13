@@ -757,13 +757,55 @@ fn rewind_counting(
         t.history.redo()
     }
     .unwrap();
-    let mut tracker =
-        replay.cursor_tracker(&StringText::new(t.text.as_str()), cursor, empty_last_line);
-    for patch in replay.patches() {
-        tracker.before_patch(patch, &StringText::new(t.text.as_str()));
-        patch.apply(&mut t.text).unwrap();
-    }
-    tracker.finish(&StringText::new(t.text.as_str()))
+    let (text, landing) = replay
+        .applied(&StringText::new(t.text.as_str()), cursor, empty_last_line)
+        .unwrap();
+    t.text = text.into_string();
+    landing
+}
+
+/// 1 段の全部のパッチを、写しに順に当てる（1 つのパッチの範囲は、前のパッチを当てたあとのテキストで数える）。
+/// 元のテキストは変えない
+#[test]
+fn applied_puts_every_patch_on_a_copy_in_order() {
+    let mut t = Typist::new("abc\ndef\n");
+    t.history.begin_group();
+    t.replace(4..5, "D");
+    t.replace(0..1, "XY");
+    t.history.end_group();
+    assert_eq!(t.text, "XYbc\nDef\n");
+    let replay = t.history.undo().unwrap();
+    let before = StringText::new(t.text.as_str());
+    let (after, landing) = replay
+        .applied(&before, 0, EmptyLastLine::Uncounted)
+        .unwrap();
+    assert_eq!(after.as_str(), "abc\ndef\n");
+    assert_eq!(after.line_count(), 3, "行頭の位置も当てたあとのもの");
+    assert_eq!(landing, CursorAfter::At(4));
+    assert_eq!(before.as_str(), "XYbc\nDef\n");
+}
+
+/// 途中のパッチが当てられなければ、そのわけを返す。前のパッチを当てた写しは返さず、元のテキストも変わらない
+#[test]
+fn applied_returns_the_error_of_a_patch_that_does_not_fit() {
+    let mut t = Typist::new("abc\ndef\n");
+    t.history.begin_group();
+    t.replace(4..5, "D");
+    t.replace(0..1, "XY");
+    t.history.end_group();
+    let replay = t.history.undo().unwrap();
+    // 1 つ目に当てるパッチ（`XY` を `a` に）は当たるが、2 つ目（`D` を `d` に）の所が違う
+    let differs = StringText::new("XYbc\nZef\n");
+    assert_eq!(
+        replay.applied(&differs, 0, EmptyLastLine::Uncounted),
+        Err(PatchError::Mismatch)
+    );
+    assert_eq!(differs.as_str(), "XYbc\nZef\n");
+    let short = StringText::new("XY");
+    assert_eq!(
+        replay.applied(&short, 0, EmptyLastLine::Uncounted),
+        Err(PatchError::OutOfRange)
+    );
 }
 
 /// 1 段の編集（当てる順の置き換え。範囲はそのときのテキストで）を、`from`（変える前のカーソル）から記録し、

@@ -9,7 +9,7 @@ use super::*;
 use crate::encoding::{LineEnding, SaveLineEndings, decode_as, encode};
 use crate::records::{ColumnUnit, ConditionSpec, FieldAlign, FieldSpec, KindSpec, LayoutSpec};
 use crate::syntax::LanguageDefinition;
-use crate::text::StringText;
+use crate::text::{EditableText as _, StringText};
 
 /// 作り話のレイアウト: 幅は 40 で、桁は Shift_JIS のバイトで数える。明細の 18 桁目は名前のない所
 const DEFINITION: &str = r#"
