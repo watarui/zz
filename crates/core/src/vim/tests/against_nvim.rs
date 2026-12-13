@@ -4308,6 +4308,45 @@ fn backspace_before_typing_is_repeated() {
     assert!(found.is_empty(), "{}", found.join("\n"));
 }
 
+/// Insert モードの `Ctrl-W` `Ctrl-U` で、入力の始まりより前（入る前からあった語・`o` の自動の字下げ・リストの印・
+/// 改行）を消した入力の `.` とマクロ: 消したキーも打ち直す（Neovim と同じ）
+#[test]
+fn word_erase_before_typing_is_repeated() {
+    let Some(dir) = nvim_temp_dir("word-erase-before-typing") else {
+        return;
+    };
+    let found = differences(
+        &[
+            ("foo ba|r\nbaz qux", "A<C-w>X<Esc>j."),
+            ("foo ba|r\nbaz qux", "A<C-u>X<Esc>j."),
+            ("    foo ba|r\n    baz qux", "A<C-u>X<Esc>j."),
+            ("    foo ba|r\n    baz qux", "A<C-u><C-u>X<Esc>j."),
+            ("foo ba|r\nbaz qux", "A baz<C-w><C-w><C-w>X<Esc>j."),
+            ("foo ba|r\nbaz qux", "Ay<C-w>X<Esc>j."),
+            ("foo ba|r\nbaz qux", "i<C-w>X<Esc>j."),
+            ("foo ba|r\nbaz qux", "A<C-w>X<C-w>Y<Esc>j."),
+            ("foo ba|r\nbaz qux", "A<C-w><BS>x<Esc>j."),
+            ("foo ba|r\nbaz qux", "A<BS><C-w>x<Esc>j."),
+            ("ab\nc|d\nef\ngh", "I<C-w>X<Esc>j."),
+            ("foo\nba|r\nbaz\nqux", "jI<C-u>X<Esc>j."),
+            ("    a|b\n    c", "o<C-w>x<Esc>j."),
+            ("    a|b\n    c", "o<C-u>x<Esc>j."),
+            ("- a|\n- b", "o<C-w>x<Esc>j."),
+            ("foo bar b|az\nqux quux corge", "ciw<C-w>X<Esc>j."),
+            ("foo bar b|az\nqux quux corge", "s<C-u>X<Esc>j."),
+            ("foo ba|r\nbaz qux", "yiwA<C-r>\"xy<C-w>Z<Esc>j."),
+            ("foo ba|r\nbaz qux", "qqA<C-w>X<Esc>jq@q"),
+            ("foo ba|r\nbaz qux", "qqA<C-u>X<Esc>jq@q@@"),
+            ("foo ba|r\nbaz qux", "A<C-w>X<Esc>\".p"),
+            ("foo ba|r\nbaz qux", "A<C-w>X<Esc>jA<C-r>.<Esc>"),
+            ("foo ba|r\nbaz qux", "A<C-w>X<Esc>j.u"),
+        ],
+        &dir,
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(found.is_empty(), "{}", found.join("\n"));
+}
+
 /// Insert モードの `Ctrl-O`: 戻る位置（行末で押した・上下に動くときの列・消して行末に残った・`~`・貼った後ろ・
 /// 矩形の挿入・自動の字下げ）と、`.`・マクロ
 #[test]

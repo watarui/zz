@@ -293,7 +293,12 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 self.vim.step_cut = Some(StepCut::Before);
             }
             let erase = if ch == 'w' { Erase::Word } else { Erase::Line };
-            self.erase_before_cursor(cursor, erase);
+            let key = KeyInput {
+                key,
+                modifier: Modifier::Control,
+                at,
+            };
+            self.erase_before_cursor(cursor, erase, key);
             return true;
         }
         // Markdown のリストの項目の行なら、Enter で項目を続け、Tab で字下げを深くする
@@ -325,12 +330,14 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         true
     }
 
-    /// Insert の `Ctrl-W` `Ctrl-U`（[`erased`]）。選択があるとき・消すものがないときは何もしない
+    /// Insert の `Ctrl-W` `Ctrl-U`（[`erased`]。`key` は押したキー）。選択があるとき・消すものがないときは何もしない
     /// （どちらもキーは受け取る。Linux の Ctrl-W でタブを閉じない）。
     ///
-    /// 入力を始める前の文字まで消したら、入力の始まりも消した所へずらす（`.` が繰り返すのは、そのあと打った
-    /// 文字列だけ。Vim はキーを打ち直すので、消すところから繰り返す）
-    fn erase_before_cursor(&mut self, cursor: usize, erase: Erase) {
+    /// 入力の始まり（`.` かマクロが、抜けるときに打った文字列を読み始める所）より前まで消したら、`.` とマクロに、
+    /// ここまでに打った文字列とこのキーを残し、入力の始まりを消した所へ置き直す。繰り返すときに打ち直すので、
+    /// 消してから打った入力も、した編集と同じ結果になる（Neovim と同じ。Backspace の
+    /// [`Self::backspace_before_typing`] と同じ形）。回数付きの入力は、消したあとに打った文字列だけを繰り返す
+    fn erase_before_cursor(&mut self, cursor: usize, erase: Erase, key: KeyInput) {
         if !self.view.selection.is_empty() {
             return;
         }
@@ -341,13 +348,23 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         let Some(range) = erased(&self.text, cursor, start, erase) else {
             return;
         };
+        let before_typing = self.typing_starts_after(range.start);
+        if before_typing {
+            self.record_insert_keys(cursor, &[key]);
+            self.record_macro_insert_keys(cursor, &[key]);
+        }
         self.shift_insert_starts(&range, 0);
         if let Mode::Insert(insert) = &mut self.vim.mode
             && let Some(start) = &mut insert.start
         {
             *start = (*start).min(range.start);
         }
+        let landed = range.start;
         self.replace(range, "");
+        if before_typing {
+            self.restart_recorded_insert(landed);
+            self.record_macro_insert_start(landed);
+        }
     }
 
     /// Insert の `Ctrl-Y`: 上の行の、カーソルと同じ見た目の列にかかる文字を `cursor` に入れる（Neovim の
@@ -600,7 +617,13 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     /// Insert の Backspace が、入力の始まり（`.` かマクロが、抜けるときに打った文字列を読み始める所）より前を消すか。
     /// カーソルが始まりにあって、前に字があるとき
     fn erases_before_typing(&self, cursor: usize) -> bool {
-        let at_start = |start: Option<usize>| start.is_some_and(|start| cursor <= start);
+        cursor > 0 && self.typing_starts_after(self.text.previous(cursor))
+    }
+
+    /// 入力の始まり（`.` かマクロが、抜けるときに打った文字列を読み始める所）が `offset` より後ろにあるか（`offset`
+    /// から消すと、始まりより前も消す）
+    fn typing_starts_after(&self, offset: usize) -> bool {
+        let after = |start: Option<usize>| start.is_some_and(|start| offset < start);
         let dot = self
             .vim
             .memory
@@ -614,7 +637,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             .as_ref()
             .filter(|_| self.recording_macro())
             .and_then(|recording| recording.insert_start);
-        cursor > 0 && (at_start(dot) || at_start(in_macro))
+        after(dot) || after(in_macro)
     }
 
     /// Insert の Backspace で、入力の始まりより前（入る前からあった字・`o` `O` が入れた字下げとリストの印・改行）を

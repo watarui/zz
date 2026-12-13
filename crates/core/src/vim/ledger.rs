@@ -882,9 +882,9 @@ pub const NOTES: &[Note] = &[
     )
     .on(&[Row::unbound("Ctrl-T", INSERT)]),
     differs(
-        &["3i<Del>", "3A<BS>"],
+        &["3i<Del>", "3A<BS>", "3A<C-w>"],
         crate::text!(
-            "`Delete` in a counted insert (`3ix<Del><Esc>`), and Backspace there before where typing started (`3A<BS>x<Esc>`), delete again each time the typed keys are repeated"
+            "`Delete` in a counted insert (`3ix<Del><Esc>`), and Backspace, `Ctrl-W` or `Ctrl-U` there before where typing started (`3A<BS>x<Esc>`, `3A<C-w>x<Esc>`), delete again each time the typed keys are repeated"
         ),
         crate::text!("Deletes once; only the typed text is repeated"),
         NOT_GENERATED,
@@ -893,6 +893,7 @@ pub const NOTES: &[Note] = &[
     .on(&[
         Row::unbound("Delete", INSERT),
         Row::unbound("Backspace", INSERT),
+        Row::unbound("Ctrl-W", INSERT),
     ]),
     differs(
         &["ci\""],

@@ -76,12 +76,42 @@ fn arrows_move_the_start_of_the_insert() {
     assert_eq!(vim.marked(), "foo| r");
 }
 
-/// 入力の始まりより前を消してから打った文字列を `.` で繰り返す（消した分は繰り返さない。Neovim と違うと決めた）
+/// `Ctrl-W` `Ctrl-U` で入力の始まりより前を消したら、`.` とマクロはそのキーも打ち直す（Neovim と同じ。Backspace と
+/// 同じ形: [`backspace_before_the_insert_is_repeated`]）。期待値は Neovim 0.13 で確かめた（差分テストの
+/// `word_erase_before_typing_is_repeated` も比べる）
 #[test]
-fn repeating_after_erasing_before_the_insert_repeats_the_typed_text() {
-    let mut vim = Harness::new("foo ba|r\nbaz qux");
-    vim.keys("A<C-w>X<Esc>j.");
-    assert_eq!(vim.marked(), "foo X\nbaz qux|X");
+fn erasing_before_the_insert_is_repeated() {
+    for (before, keys, after) in [
+        ("foo ba|r\nbaz qux", "A<C-w>X<Esc>j.", "foo X\nbaz |X"),
+        ("foo ba|r\nbaz qux", "A<C-u>X<Esc>j.", "X\n|X"),
+        (
+            "    foo ba|r\n    baz qux",
+            "A<C-u>X<Esc>j.",
+            "    X\n    |X",
+        ),
+        ("foo ba|r\nbaz qux", "i<C-w>X<Esc>j.", "foo Xr\n|Xqux"),
+        // 打った文字列を消して入力の始まりで止まり、もう 1 度押してその前も消す
+        (
+            "foo ba|r\nbaz qux",
+            "A baz<C-w><C-w><C-w>X<Esc>j.",
+            "foo X\nbaz |X",
+        ),
+        // `o` の自動の字下げを消す・行頭で前の行とつなぐ
+        ("    a|b\n    c", "o<C-w>x<Esc>j.", "    ab\nx\n    c\n|x"),
+        ("ab\nc|d\nef\ngh", "I<C-w>X<Esc>j.", "abXcd|Xef\ngh"),
+        ("foo ba|r\nbaz qux", "qqA<C-w>X<Esc>jq@q", "foo X\nbaz |X"),
+        ("foo ba|r\nbaz qux", "A<C-w>X<Esc>\".p", "foo |X\nbaz qux"),
+        // 元に戻すは 1 回で入る前に戻る
+        ("foo ba|r\nbaz qux", "A<C-w>X<Esc>u", "foo ba|r\nbaz qux"),
+        ("foo ba|r\nbaz qux", "A<C-w>X<Esc>j.u", "foo X\nbaz |qux"),
+        // 回数付きの入力は、消したあとに打った文字列だけを繰り返す（Neovim は `Ctrl-W` も繰り返して `foo x`。台帳に
+        // 書いた）
+        ("foo ba|r\nbaz qux", "3A<C-w>x<Esc>", "foo xx|x\nbaz qux"),
+    ] {
+        let mut vim = Harness::new(before);
+        vim.keys(keys);
+        assert_eq!(vim.marked(), after, "{keys:?} on {before:?}");
+    }
 }
 
 proptest! {
@@ -139,7 +169,7 @@ fn delete_in_insert_mode_is_repeated() {
 }
 
 /// Insert モードの Backspace で入力の始まりより前を消したら、`.` とマクロは Backspace も打ち直す（Neovim と同じ。
-/// `Ctrl-W` `Ctrl-U` は打ち直さない: [`repeating_after_erasing_before_the_insert_repeats_the_typed_text`]）。
+/// `Ctrl-W` `Ctrl-U` も同じ: [`erasing_before_the_insert_is_repeated`]）。
 /// 期待値は Neovim 0.13 で確かめた（差分テストの `backspace_before_typing_is_repeated` も比べる）
 #[test]
 fn backspace_before_the_insert_is_repeated() {
