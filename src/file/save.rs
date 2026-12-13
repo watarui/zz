@@ -1,8 +1,8 @@
 //! 利用者のファイルへの保存。
 //!
 //! ふだんは名前を替える保存で書く: 書く先と同じフォルダに一時ファイル（保存の一時ファイル）を作り、元のファイルの
-//! 持ち主とアクセス権を当て、中身を書いてディスクまで書き切ってから、元の名前へ名前を替える。元の名前には、いつも前の
-//! 中身か新しい中身のどちらかがそろって残る。名前を替えると壊れるもの（ハードリンク・持ち主など）があるときだけ、
+//! 持ち主・アクセス権・拡張属性を当て（[`super::attributes`]）、中身を書いてディスクまで書き切ってから、元の名前へ
+//! 名前を替える。元の名前には、いつも前の中身か新しい中身のどちらかがそろって残る。名前を替えると壊れるもの（ハードリンク・持ち主など）があるときだけ、
 //! その場で書く（開いたファイルを空にして書き直す）。
 //!
 //! どちらで書くか・失敗したらどうするかは Core（[`zz_core::app::save_method`]）が答え、ここは OS を呼んで答えに従う。
@@ -237,6 +237,8 @@ fn via_temporary(
     }
     if let Some(original) = inspected.original {
         keep_ownership(&file, original);
+        // ACL はグループのアクセス権を決めるので、アクセス権のあとに当てる
+        super::attributes::copy(&inspected.target, &file).map_err(Interrupted::InPlace)?;
         let prepared = file
             .metadata()
             // 確かめられないので、当てられないときと同じに扱う
@@ -247,6 +249,10 @@ fn via_temporary(
     file.write_all(bytes)
         .and_then(|()| file.sync_all())
         .map_err(|error| after(FailedStep::WriteTemporary, error))?;
+    #[cfg(target_os = "macos")]
+    if inspected.original.is_some() {
+        super::attributes::keep_created(&inspected.target, &file);
+    }
     let disk = file.metadata().ok().as_ref().and_then(super::stamp_of);
     drop(file);
     if lock(phase).may_rename() == Proceed::Stop {

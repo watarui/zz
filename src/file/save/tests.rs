@@ -566,3 +566,180 @@ fn a_save_abandoned_while_renaming_does_not_write_in_place() {
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "old\n");
     assert_eq!(folder.names(), ["a.txt"]);
 }
+
+// 拡張属性と作成日
+
+/// パスの拡張属性 `name` の値（ない・読めなければ `None`）
+fn attribute(path: &Path, name: &str) -> Option<Vec<u8>> {
+    let size = rustix::fs::getxattr_query(path, name).ok()?;
+    let mut value = vec![0; size];
+    let len = rustix::fs::getxattr(path, name, &mut value).ok()?;
+    value.truncate(len);
+    Some(value)
+}
+
+/// パスに拡張属性を付ける（付けられないファイルシステムなら `false`）
+fn set_attribute(path: &Path, name: &str, value: &[u8]) -> bool {
+    rustix::fs::setxattr(path, name, value, rustix::fs::XattrFlags::empty()).is_ok()
+}
+
+/// 守らない拡張属性も、写せれば写す（拡張属性を付けられないファイルシステムでは確かめない）
+#[test]
+fn other_extended_attributes_are_kept() {
+    let folder = Folder::new("xattr");
+    let path = folder.join("a.txt");
+    write(&path, "old\n");
+    let name = if cfg!(target_os = "macos") {
+        "com.example.zz-test"
+    } else {
+        "user.zz-test"
+    };
+    if !set_attribute(&path, name, b"kept") {
+        return;
+    }
+    let before = inode(&path);
+    let line = saved_line(&path, b"new\n", &TemporaryFolders::default());
+    assert_eq!(line, "file.saved name=a.txt bytes=4 method=rename");
+    assert_ne!(inode(&path), before);
+    assert_eq!(attribute(&path, name).as_deref(), Some(&b"kept"[..]));
+    assert_eq!(folder.names(), ["a.txt"]);
+}
+
+/// Linux の ACL の拡張属性の値（`system.posix_acl_access`・`system.posix_acl_default` の形）。自分（`uid`）に読む権限を
+/// 足したもの
+#[cfg(target_os = "linux")]
+fn acl_with_user(uid: u32) -> Vec<u8> {
+    const UNDEFINED: u32 = u32::MAX;
+    // 版、続けて（種類, 権限, 番号）。種類の順に並べる
+    let entries: [(u16, u16, u32); 5] = [
+        (0x01, 6, UNDEFINED), // 持ち主: rw-
+        (0x02, 4, uid),       // 名前を付けた利用者: r--
+        (0x04, 4, UNDEFINED), // グループ: r--
+        (0x10, 4, UNDEFINED), // マスク: r--
+        (0x20, 0, UNDEFINED), // ほかの人: ---
+    ];
+    let mut value = 2_u32.to_le_bytes().to_vec();
+    for (tag, permissions, id) in entries {
+        value.extend_from_slice(&tag.to_le_bytes());
+        value.extend_from_slice(&permissions.to_le_bytes());
+        value.extend_from_slice(&id.to_le_bytes());
+    }
+    value
+}
+
+/// ACL（守る拡張属性）は、名前を替えて保存しても残る（ACL を付けられないファイルシステムでは確かめない）
+#[cfg(target_os = "linux")]
+#[test]
+fn an_acl_is_kept_by_a_rename_save() {
+    let folder = Folder::new("acl");
+    let path = folder.join("a.txt");
+    write(&path, "old\n");
+    let uid = std::fs::metadata(&path).unwrap().uid();
+    if !set_attribute(&path, "system.posix_acl_access", &acl_with_user(uid)) {
+        return;
+    }
+    let acl = attribute(&path, "system.posix_acl_access");
+    let before = (inode(&path), mode(&path));
+    let line = saved_line(&path, b"new\n", &TemporaryFolders::default());
+    assert_eq!(line, "file.saved name=a.txt bytes=4 method=rename");
+    assert_ne!(inode(&path), before.0);
+    assert_eq!(mode(&path), before.1);
+    assert_eq!(attribute(&path, "system.posix_acl_access"), acl);
+}
+
+/// フォルダの既定の ACL で一時ファイルに付いた ACL は、元のファイルになければ外す（保存で ACL が増えない。既定の
+/// ACL を付けられないファイルシステムでは確かめない）
+#[cfg(target_os = "linux")]
+#[test]
+fn an_acl_from_the_folder_default_is_not_added_by_a_rename_save() {
+    let folder = Folder::new("acl-default");
+    let path = folder.join("a.txt");
+    write(&path, "old\n");
+    let uid = std::fs::metadata(&path).unwrap().uid();
+    if !set_attribute(&folder.0, "system.posix_acl_default", &acl_with_user(uid)) {
+        return;
+    }
+    let probe = folder.join("probe.txt");
+    write(&probe, "");
+    if attribute(&probe, "system.posix_acl_access").is_none() {
+        return;
+    }
+    std::fs::remove_file(&probe).unwrap();
+    let before = (inode(&path), mode(&path));
+    let line = saved_line(&path, b"new\n", &TemporaryFolders::default());
+    assert_eq!(line, "file.saved name=a.txt bytes=4 method=rename");
+    assert_ne!(inode(&path), before.0);
+    assert_eq!(attribute(&path, "system.posix_acl_access"), None);
+    assert_eq!(mode(&path), before.1);
+}
+
+/// macOS: Finder のタグとダウンロードの記録（守る拡張属性）は、名前を替えて保存しても残る
+#[cfg(target_os = "macos")]
+#[test]
+fn finder_tags_and_the_quarantine_are_kept_by_a_rename_save() {
+    let folder = Folder::new("finder");
+    let path = folder.join("a.txt");
+    write(&path, "old\n");
+    let tags = "com.apple.metadata:_kMDItemUserTags";
+    let quarantine = "com.apple.quarantine";
+    // 空の配列の bplist
+    let tag_value = b"bplist00\xa0\x08\x00\x00\x00\x00\x00\x00\x01\x01\x00\x00\x00\x00\x00\x00\x00\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x09";
+    assert!(set_attribute(&path, tags, tag_value));
+    assert!(set_attribute(&path, quarantine, b"0081;5f000000;zz;"));
+    let before = (
+        inode(&path),
+        attribute(&path, tags),
+        attribute(&path, quarantine),
+    );
+    let line = saved_line(&path, b"new\n", &TemporaryFolders::default());
+    assert_eq!(line, "file.saved name=a.txt bytes=4 method=rename");
+    assert_ne!(inode(&path), before.0);
+    assert_eq!(attribute(&path, tags), before.1);
+    assert_eq!(attribute(&path, quarantine), before.2);
+}
+
+/// macOS: 作成日は、名前を替えて保存しても元のファイルのもの
+#[cfg(target_os = "macos")]
+#[test]
+fn the_creation_date_is_kept_by_a_rename_save() {
+    use std::os::macos::fs::FileTimesExt as _;
+    let folder = Folder::new("created");
+    let path = folder.join("a.txt");
+    write(&path, "old\n");
+    let created = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000_000);
+    std::fs::File::options()
+        .write(true)
+        .open(&path)
+        .unwrap()
+        .set_times(std::fs::FileTimes::new().set_created(created))
+        .unwrap();
+    let before = inode(&path);
+    plain_save(&path, b"new\n").unwrap();
+    assert_ne!(inode(&path), before);
+    assert_eq!(
+        std::fs::metadata(&path).unwrap().created().unwrap(),
+        created
+    );
+}
+
+/// macOS: ファイルのフラグ（`chflags hidden`）のあるファイルはその場で書く
+#[cfg(target_os = "macos")]
+#[test]
+fn a_file_with_flags_is_written_in_place() {
+    let folder = Folder::new("flags");
+    let path = folder.join("a.txt");
+    write(&path, "old\n");
+    let status = std::process::Command::new("chflags")
+        .arg("hidden")
+        .arg(&path)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let before = inode(&path);
+    let line = saved_line(&path, b"new\n", &TemporaryFolders::default());
+    assert_eq!(
+        line,
+        "file.saved name=a.txt bytes=4 method=in_place reason=file_flags"
+    );
+    assert_eq!(inode(&path), before);
+}

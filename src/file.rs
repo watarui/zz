@@ -1,5 +1,6 @@
 //! ファイルの読み書き（IO はこのファイルと、利用者のファイルへの保存 [`save()`] に集める）。
 
+mod attributes;
 mod save;
 
 pub use save::{TemporaryFolders, save};
