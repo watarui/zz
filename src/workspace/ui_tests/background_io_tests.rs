@@ -13,10 +13,10 @@ use zz_core::app::document::FileWork;
 
 use super::sensitive_tests::{choose, sample_secret};
 use super::{
-    AFTER_PERSIST, act, input, last_notice, open_path, open_with, press, save_skipped_lines,
-    selected_document_text, selected_path, tab_ids, with_vim,
+    AFTER_PERSIST, act, input, last_notice, open_path, open_with, palette_open, press,
+    save_skipped_lines, selected_document_text, selected_path, tab_ids, with_vim,
 };
-use crate::actions::CloseTab;
+use crate::actions::{CloseTab, ToggleCommandPalette};
 use crate::host::memory::MemoryHost;
 use crate::test_support::capture_log;
 use crate::workspace::Workspace;
@@ -435,6 +435,32 @@ fn opening_shows_the_tab_at_once_and_reads_in_the_background(cx: &mut TestAppCon
         Some("bc\n")
     );
     assert_eq!(recent(&workspace, cx), [PathBuf::from("/w/a.txt")]);
+}
+
+/// パレットを出している間に読み終えても、タブはフォーカスを取らず、キーはパレットに届く。閉じると、読み終えた
+/// タブにフォーカスが戻る
+#[gpui_kit::test]
+fn a_file_read_while_the_palette_is_open_leaves_the_keys_in_the_palette(cx: &mut TestAppContext) {
+    let host = host();
+    let (workspace, cx) = open_with(cx, &host, None, with_vim());
+    host.hold_background();
+    open_path(&workspace, cx, "/w/a.txt");
+    act(cx, ToggleCommandPalette);
+    assert!(palette_open(&workspace, cx));
+    release_reads(&host, cx);
+    // パレットの検索欄に打つ（タブに届けば、Vim の `x` で 1 文字消える）
+    input(cx, "x");
+    assert_eq!(
+        selected_document_text(&workspace, cx).as_deref(),
+        Some("abc\n")
+    );
+    press(cx, "escape");
+    assert!(!palette_open(&workspace, cx));
+    input(cx, "x");
+    assert_eq!(
+        selected_document_text(&workspace, cx).as_deref(),
+        Some("bc\n")
+    );
 }
 
 /// 読んでいる間に同じファイルをまた開いたら、そのタブを選ぶ（読み直さない）

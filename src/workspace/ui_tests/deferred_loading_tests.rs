@@ -15,10 +15,11 @@ use zz_core::cli::Launch;
 use zz_core::i18n::Message;
 
 use super::{
-    act, file, input, last_notice, notices_shown, open_arguments, open_with, press, selected,
-    selected_diff, selected_document_text, selected_path, session, tab_ids, untitled, with_vim,
+    act, file, input, last_notice, notices_shown, open_arguments, open_with, palette_open, press,
+    selected, selected_diff, selected_document_text, selected_path, session, tab_ids, untitled,
+    with_vim,
 };
-use crate::actions::{CloseTab, SelectTab1, SelectTab2};
+use crate::actions::{CloseTab, SelectTab1, SelectTab2, ToggleCommandPalette};
 use crate::host::memory::MemoryHost;
 use crate::registry::Compare;
 use crate::session::{Session, SessionTab, SessionText};
@@ -133,6 +134,32 @@ fn the_selected_tab_is_shown_at_once_and_read_in_the_background(cx: &mut TestApp
         Some("alpha\n")
     );
     assert_eq!(selected_file_work(&workspace, cx), None);
+    input(cx, "x");
+    assert_eq!(
+        selected_document_text(&workspace, cx).as_deref(),
+        Some("lpha\n")
+    );
+}
+
+/// 起動のときに選んでいたタブを、パレットを出している間に読み終えても、タブはフォーカスを取らず、キーはパレットに
+/// 届く。閉じると、読み終えたタブにフォーカスが戻る
+#[gpui_kit::test]
+fn a_tab_read_while_the_palette_is_open_leaves_the_keys_in_the_palette(cx: &mut TestAppContext) {
+    let host = host();
+    host.hold_background();
+    let session = session(vec![file(1, "/w/a.txt"), file(2, "/w/b.txt")], 1);
+    let (workspace, cx) = open_with(cx, &host, Some(session), with_vim());
+    act(cx, ToggleCommandPalette);
+    assert!(palette_open(&workspace, cx));
+    release_reads(&host, cx);
+    // パレットの検索欄に打つ（タブに届けば、Vim の `x` で 1 文字消える）
+    input(cx, "x");
+    assert_eq!(
+        selected_document_text(&workspace, cx).as_deref(),
+        Some("alpha\n")
+    );
+    press(cx, "escape");
+    assert!(!palette_open(&workspace, cx));
     input(cx, "x");
     assert_eq!(
         selected_document_text(&workspace, cx).as_deref(),

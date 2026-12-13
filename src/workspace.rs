@@ -742,12 +742,7 @@ impl Workspace {
                 if remembers {
                     self.recent.touch(&read.path, cx);
                 }
-                if self.tabs.selected() == read.id {
-                    self.focus_selected(window, cx);
-                    if window.has_active_prompt() {
-                        Self::refocus_after_prompts(read.id, window, cx);
-                    }
-                }
+                self.focus_rebuilt(read.id, window, cx);
                 self.review_sensitive(window, cx);
                 self.schedule_persist(cx);
                 cx.notify();
@@ -1108,7 +1103,8 @@ impl Workspace {
         cx.notify();
     }
 
-    /// 読めた、まだ画面を作っていなかったタブ `id` の画面を作り、選んでいればフォーカスを置いて、`then` に従う
+    /// 読めた、まだ画面を作っていなかったタブ `id` の画面を作り、選んでいればフォーカスを置いて
+    /// （[`Self::focus_rebuilt`]）、`then` に従う
     fn show_loaded(
         &mut self,
         id: TabId,
@@ -1127,12 +1123,7 @@ impl Workspace {
         if let Some(problem) = loaded.problem {
             self.post_notice(Shown::error(&problem), cx);
         }
-        if self.tabs.selected() == id {
-            self.focus_selected(window, cx);
-            if window.has_active_prompt() {
-                Self::refocus_after_prompts(id, window, cx);
-            }
-        }
+        self.focus_rebuilt(id, window, cx);
         let Some(view) = self.content(id).and_then(TabContent::document).cloned() else {
             return;
         };
@@ -1152,6 +1143,19 @@ impl Workspace {
                 }
             }
             AfterLoad::Compare(new) => self.compare_with_loaded(&view, new, id, window, cx),
+        }
+    }
+
+    /// 読み込み中と出す仮の画面のタブ `id` を、読んだもので作り直した: 選んでいれば、フォーカスを置く。パレットを
+    /// 出している間は置かず、キーはパレットに届けたままにする（閉じたときに選んでいるタブへ置く:
+    /// [`Self::close_palette`]）。問いを出している間は、問いがなくなってから置き直す
+    fn focus_rebuilt(&mut self, id: TabId, window: &mut Window, cx: &mut Context<Self>) {
+        if self.tabs.selected() != id || self.palette.is_some() {
+            return;
+        }
+        self.focus_selected(window, cx);
+        if window.has_active_prompt() {
+            Self::refocus_after_prompts(id, window, cx);
         }
     }
 
