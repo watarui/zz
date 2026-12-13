@@ -438,7 +438,13 @@ impl DocumentView {
         });
         let focus = FocusState::new(cx);
         let focus_lost = Self::stop_jumping_on_focus_out(&focus.holder, window, cx);
-        let ruler = ruler::RulerView::new(&state, cx);
+        let ruler = {
+            let view = cx.entity().downgrade();
+            let on_press: ruler::OnPress = Rc::new(move |target, window, cx| {
+                let _ = view.update(cx, |this, cx| this.press_ruler(target, window, cx));
+            });
+            ruler::RulerView::new(&state, on_press, cx)
+        };
         let subscriptions = Self::watch_editor(&state, window, cx)
             .into_iter()
             .chain(find_subscriptions)

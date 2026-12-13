@@ -18,6 +18,12 @@
 //! - マークは ID を付けた要素で描く（`ruler-change-<番号>`・`ruler-match-<番号>`。番号は描く順。層の ID は
 //!   `ruler`）。マークが 1 つもなければ層を作らない
 //!
+//! マークを押したのは、スクロールバーの上に重ねた透明な層が、バブリングの段階で受ける。GPUI は、あとに描いた要素
+//! から順にバブリングの段階の処理を呼ぶので、上流の `Scrollbar` とエディタより先に受けられる。キャプチャの段階で
+//! 止めると、あとに描くメニューの「外を押したら閉じる」（キャプチャの段階）まで止まるので、そうしない。マーク
+//! （つまみの外）に当たったときだけ伝播を止め、行き先（Core の `press`。一致はまとめた中の近いものを [`ruler::nearest`]
+//! で選び直す）をタブの画面に渡す。当たらなければ、上流の `Scrollbar` がこれまでどおり受ける
+//!
 //! 上流の `Scrollbar` には、エディタコンポーネントが渡す `EditorScrollbarContext` をそのまま渡す。上流は、この
 //! 文脈の中身の高さに上下の余白を含める決まりにしている（ほかのスクロールする場所と同じ物差し）。このため、
 //! つまみの長さは、描く関数を渡さないとき（上流の既定。余白を除いた高さで割る）より、最大で余白の分だけ長い。
@@ -37,12 +43,14 @@ use gpui_kit::base::input::{
 use gpui_kit::base::{Scrollbar, ScrollbarHandle as _};
 use gpui_kit::component::input::EditorState;
 use gpui_kit::{
-    AnyElement, App, Entity, Hsla, InteractiveElement as _, IntoElement as _, ParentElement as _,
-    Pixels, SharedString, Styled as _, TestSupportExt as _, WeakEntity, Window, div, px,
+    AnyElement, App, Entity, Hsla, InteractiveElement as _, IntoElement as _, MouseButton,
+    ParentElement as _, Pixels, Point, SharedString, Styled as _, TestSupportExt as _, WeakEntity,
+    Window, div, px,
 };
 use zz_core::app::change_marks::change_start;
 use zz_core::app::ruler::{
-    self, RulerEntry, RulerGeometry, RulerKind, RulerMark, THUMB_INSET, THUMB_MIN_LENGTH,
+    self, RulerEntry, RulerGeometry, RulerKind, RulerMark, RulerTarget, THUMB_INSET,
+    THUMB_MIN_LENGTH,
 };
 
 use crate::rope_text::RopeText;
@@ -53,6 +61,9 @@ const TRACK_WIDTH: f32 = 16.0;
 
 /// マークの層の ID
 const LAYER_ID: &str = "ruler";
+
+/// マークを押したときに、行き先を受け取る関数（タブの画面が渡す）
+pub(super) type OnPress = Rc<dyn Fn(RulerTarget, &mut Window, &mut App)>;
 
 /// 溝を描くか。表表示とプレビューでは、エディタは下に隠れていて溝は見えないので、マークを描かない
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -130,6 +141,7 @@ struct MatchKey {
 /// 描く関数と分け合う中身
 struct Shared {
     editor: WeakEntity<EditorState>,
+    on_press: OnPress,
     visibility: Visibility,
     changes: Option<Changes>,
     matches: Option<Matches>,
@@ -149,10 +161,6 @@ struct Shared {
 }
 
 /// 最後に描いたときの文脈と溝の場所
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "マークを押したのを受けるまで、読むのはテストだけ")
-)]
 struct Painted {
     context: EditorScrollbarContext,
     geometry: RulerGeometry,
@@ -175,10 +183,11 @@ struct Drawn {
 }
 
 impl RulerView {
-    /// 描く関数をエディタコンポーネントに渡す
-    pub(super) fn new(editor: &Entity<EditorState>, cx: &mut App) -> Self {
+    /// 描く関数をエディタコンポーネントに渡す。マークを押したら、行き先を `on_press` に渡す
+    pub(super) fn new(editor: &Entity<EditorState>, on_press: OnPress, cx: &mut App) -> Self {
         let shared = Rc::new(RefCell::new(Shared {
             editor: editor.downgrade(),
+            on_press,
             visibility: Visibility::Shown,
             changes: None,
             matches: None,
@@ -381,6 +390,48 @@ impl Shared {
         (!marks.is_empty()).then_some(Layer { left, marks })
     }
 
+    /// 溝の `position`（ウインドウの座標）を押したときの行き先（上流のスクロールバーへ通すなら `None`）。最後に描いた
+    /// マークと溝の場所で決める
+    fn target_at(&self, position: Point<Pixels>, cx: &App) -> Option<RulerTarget> {
+        let painted = self.painted.as_ref()?;
+        let geometry = painted.geometry;
+        let (x, y) = (
+            f64::from(f32::from(position.x)),
+            f64::from(f32::from(position.y)),
+        );
+        let thumb = ruler::thumb_span(&geometry, painted.context.scroll_y_f64());
+        match ruler::press(&self.marks.1, &self.entries, &geometry, x, y, thumb)? {
+            RulerTarget::Match { index } => Some(RulerTarget::Match {
+                index: self
+                    .nearest_match(index, geometry.row_at(y), cx)
+                    .unwrap_or(index),
+            }),
+            target @ RulerTarget::Change { .. } => Some(target),
+        }
+    }
+
+    /// まとめた一致のマークの元（頭の一致の番号が `first`）の中の一致のうち、表示上の行 `row` にいちばん近いもの
+    fn nearest_match(&self, first: usize, row: f64, cx: &App) -> Option<usize> {
+        let matches = self.matches.as_ref()?;
+        let group = matches
+            .members
+            .partition_point(|members| members.start < first);
+        let candidates = matches.members.get(group)?.clone();
+        let editor = self.editor.upgrade()?;
+        let state = editor.read(cx);
+        let (text, display_map) = (state.text(), state.display_map());
+        // 数え直しを待つ間に短くなったテキストでも、行の順が崩れないよう、終わりの後ろはテキストの終わりにそろえる
+        let end = text.len();
+        ruler::nearest(candidates, row, |index| {
+            let found = matches.ranges.get(index).cloned().unwrap_or(end..end);
+            display_rows(
+                text,
+                display_map,
+                &(found.start.min(end)..found.end.min(end)),
+            )
+        })
+    }
+
     /// 行に直したマークの元とまとめたマークを捨てる（出どころがなくなったとき。古いマークを残さない）
     fn forget(&mut self) {
         if self.entries.is_empty() && self.marks.1.is_empty() {
@@ -579,6 +630,19 @@ fn render(
 ) -> AnyElement {
     let _span = crate::instrument::span("ruler.render");
     let layer = shared.borrow_mut().prepare(context, cx);
+    // 押したのを受ける層（マークがあるときだけ。スクロールバーの上に重ねる）
+    let presses = layer.as_ref().map(|layer| {
+        let shared = shared.clone();
+        div()
+            .absolute()
+            .top_0()
+            .left(px(layer.left))
+            .w(px(TRACK_WIDTH))
+            .h_full()
+            .on_mouse_down(MouseButton::Left, move |event, window, cx| {
+                press(&shared, event.position, window, cx);
+            })
+    });
     let layer = layer.map(|Layer { left, marks }| {
         div()
             .id(LAYER_ID)
@@ -620,5 +684,21 @@ fn render(
         .size_full()
         .children(layer)
         .child(scrollbar)
+        .children(presses)
         .into_any_element()
+}
+
+/// 溝の `position` を左ボタンで押した（何回目のクリックでも）: マークに当たったら伝播を止め、行き先をタブの画面に
+/// 渡す。当たらなければ何もしない（上流のスクロールバーが受ける）
+fn press(shared: &Rc<RefCell<Shared>>, position: Point<Pixels>, window: &mut Window, cx: &mut App) {
+    // 行き先を渡す前に借りるのをやめる（タブの画面が、行き先を受けてルーラーに触れるため）
+    let (target, on_press) = {
+        let shared = shared.borrow();
+        (shared.target_at(position, cx), shared.on_press.clone())
+    };
+    let Some(target) = target else {
+        return;
+    };
+    cx.stop_propagation();
+    on_press(target, window, cx);
 }

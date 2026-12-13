@@ -29,16 +29,17 @@ use zz_core::app::find::FindEvent;
 use zz_core::app::ruler::{RulerKind, thumb_span};
 use zz_core::config::AppConfig;
 use zz_core::user_text::UserText;
+use zz_core::vim::ModeKind;
 
 use super::super::DocumentView;
 use super::super::find_bar::COUNT_DELAY;
 use super::super::match_marks::FOUND_ALPHA;
 use super::change_marks::host_with;
-use super::{TABLE, act, keys, open, open_in, table, without_vim};
-use crate::actions::{OpenFind, TogglePreview};
+use super::{TABLE, act, keys, mode, open, open_in, selected, table, text, without_vim};
+use crate::actions::{NextDiffChange, OpenFind, TogglePreview, ToggleReadOnly};
 use crate::diff_view::DiffView;
 use crate::host::memory::MemoryHost;
-use crate::test_support::render;
+use crate::test_support::{capture_log, click, render};
 
 /// 上流のスクロールバーの溝の幅（テーマが決めていないときの既定）
 const TRACK: Pixels = px(16.);
@@ -313,24 +314,25 @@ fn without_wrapping_the_horizontal_thumb_drags_as_before(cx: &mut TestAppContext
 
 // MARK: 溝のマーク
 
-/// HEAD の中身（120 行）
+/// HEAD の中身（400 行。つまみが溝の上のほうだけを覆う長さ）
 fn head_text() -> String {
-    (0..120)
+    (0..400)
         .flat_map(|line| ["line ".to_string(), format!("{line}\n")])
         .collect()
 }
 
-/// 今の中身: HEAD の 10 行目を変え、60 行目のあとに 2 行足し、100 行目と 101 行目を消したもの
+/// 今の中身: HEAD の 10 行目を変え、200 行目のあとに 2 行足し、330 行目と 331 行目を消したもの。マークの行き先は
+/// 今の中身の 10・201・332 行目（0 から。消した所は、境目のすぐ下の行）
 fn changed_text() -> String {
-    (0..120)
-        .filter(|line| !(100..102).contains(line))
+    (0..400)
+        .filter(|line| !(330..332).contains(line))
         .flat_map(|line| {
             let text = if line == 10 {
                 "changed 10\n".to_string()
             } else {
                 format!("line {line}\n")
             };
-            let added = (line == 60).then(|| ["new a\n".to_string(), "new b\n".to_string()]);
+            let added = (line == 200).then(|| ["new a\n".to_string(), "new b\n".to_string()]);
             std::iter::once(text).chain(added.into_iter().flatten())
         })
         .collect()
@@ -338,8 +340,16 @@ fn changed_text() -> String {
 
 /// HEAD から変えたファイルを開く（変更箇所のマークが 3 つ出る: 変えた・足した・消した）
 fn open_changed(cx: &mut TestAppContext) -> (Entity<DocumentView>, &mut VisualTestContext) {
+    open_changed_with(cx, without_vim)
+}
+
+/// [`open_changed`] の、設定を変えられるもの
+fn open_changed_with(
+    cx: &mut TestAppContext,
+    configure: impl FnOnce(&mut AppConfig),
+) -> (Entity<DocumentView>, &mut VisualTestContext) {
     let host = host_with("/w/a.txt", &changed_text(), Some(&head_text()));
-    let (view, cx) = open_in(cx, &host, "/w/a.txt", without_vim);
+    let (view, cx) = open_in(cx, &host, "/w/a.txt", configure);
     cx.run_until_parked();
     (view, cx)
 }
@@ -619,4 +629,281 @@ fn the_diff_listing_draws_the_matches(cx: &mut TestAppContext) {
     assert!(laid_out.iter().all(|mark| mark.kind == RulerKind::Match));
     let changes = listing.read_with(cx, |listing, cx| listing.ruler.change_ranges(cx));
     assert_eq!(changes, Vec::<Range<usize>>::new());
+}
+
+// MARK: マークを押す
+
+/// カーソルの行（0 から）
+fn cursor_row(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> usize {
+    view.read_with(cx, DocumentView::cursor_row)
+}
+
+/// 検索バーの今いる一致の番号
+fn current_match(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> Option<usize> {
+    view.read_with(cx, |view, _| view.find.machine().current())
+}
+
+/// 本文の 1 文字目の真ん中
+fn text_start(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> Point<Pixels> {
+    render(cx);
+    cx.update(|_, cx| {
+        view.read(cx)
+            .editor
+            .read(cx)
+            .range_to_bounds(&(0..1))
+            .expect("the line is laid out")
+            .center()
+    })
+}
+
+/// 要素の真ん中
+fn middle(bounds: Bounds<Pixels>) -> Point<Pixels> {
+    bounds.center()
+}
+
+/// 溝の中の、表示上の行 `row` の真ん中の高さ（行から高さへの式。Core の `layout` と同じ）
+fn row_middle(view: &Entity<DocumentView>, row: usize, cx: &mut VisualTestContext) -> Pixels {
+    let geometry = view
+        .read_with(cx, |view, _| view.ruler.geometry())
+        .expect("the ruler is painted");
+    #[expect(clippy::cast_precision_loss, reason = "テストの行の数は小さい")]
+    let row = row as f64 + 0.5;
+    let ratio = (geometry.padding_top + geometry.line_height * row) / geometry.content_height;
+    #[expect(clippy::cast_possible_truncation, reason = "ウインドウの中の高さ")]
+    px((geometry.top + geometry.height * ratio) as f32)
+}
+
+/// 足した行のマークを押すと、`]c`・パレットの Next Change と同じ行（足した最初の行）へカーソルが移る。離したときの
+/// 後始末（選択を Vim に伝え、フォーカスを置き直す）はしない
+#[gpui_kit::test]
+fn pressing_a_change_mark_moves_to_its_first_row(cx: &mut TestAppContext) {
+    let (view, cx) = open_changed(cx);
+    let added = marks(cx, "change")[1];
+    let lines = capture_log(|| press(cx, middle(added)));
+    assert_eq!(cursor_row(&view, cx), 201);
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.text == "ruler.pressed kind=change row=201"),
+        "{lines:?}"
+    );
+    assert!(
+        !lines.iter().any(|line| line.text == "focus.mouse_released"),
+        "{lines:?}"
+    );
+}
+
+/// マークを押したのは、上流のスクロールバーに届かない（押した所へつまみが飛ばず、押したまま動かしてもドラッグに
+/// ならない。押したのはマークが受けて止める）。スクロールの位置は、パレットの Next Change で移ったときと同じ
+#[gpui_kit::test]
+fn a_press_on_a_mark_does_not_reach_the_scrollbar(cx: &mut TestAppContext) {
+    cx.update(|cx| cx.set_reduce_motion(true));
+    let raw_scroll = |view: &Entity<DocumentView>, cx: &mut VisualTestContext| {
+        view.read_with(cx, |view, cx| view.editor.read(cx).scroll_offset().y)
+    };
+    let (by_palette, cx) = open_changed_with(cx, |_| {});
+    reveal_thumb(cx);
+    act(cx, NextDiffChange);
+    act(cx, NextDiffChange);
+    let expected = raw_scroll(&by_palette, cx);
+    let (view, cx) = open_changed_with(cx, |_| {});
+    reveal_thumb(cx);
+    let added = middle(marks(cx, "change")[1]);
+    cx.simulate_mouse_move(added, None, Modifiers::none());
+    cx.simulate_mouse_down(added, MouseButton::Left, Modifiers::none());
+    assert_eq!(raw_scroll(&view, cx), expected);
+    let pressed = scroll_y(&view, cx);
+    cx.simulate_mouse_move(
+        added + point(px(0.), px(100.)),
+        Some(MouseButton::Left),
+        Modifiers::none(),
+    );
+    cx.simulate_mouse_up(
+        added + point(px(0.), px(100.)),
+        MouseButton::Left,
+        Modifiers::none(),
+    );
+    assert_eq!(scroll_y(&view, cx), pressed);
+    assert_eq!(cursor_row(&view, cx), 201);
+}
+
+/// 名前でマークを押しても（シナリオの `click` と同じ）、同じ行へ移る。消した所のマークは、境目のすぐ下の行
+#[gpui_kit::test]
+fn clicking_a_mark_by_name_moves_there(cx: &mut TestAppContext) {
+    let (view, cx) = open_changed(cx);
+    marks(cx, "change");
+    click(cx, "ruler-change-2");
+    assert_eq!(cursor_row(&view, cx), 332);
+}
+
+/// スクロールの位置
+fn scroll_y(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> Pixels {
+    render(cx);
+    view.read_with(cx, |view, cx| view.editor.read(cx).scroll_offset().y)
+}
+
+/// 変更箇所のマークを押すのは、パレットの Next Change と同じ扱い（Vim の Visual モードでも、同じモードと選択になる。
+/// スクロールの位置も同じで、上流のスクロールバーは押したのを受けない）
+#[gpui_kit::test]
+fn pressing_a_change_mark_in_visual_mode_acts_like_next_change(cx: &mut TestAppContext) {
+    cx.update(|cx| cx.set_reduce_motion(true));
+    let (by_palette, cx) = open_changed_with(cx, |_| {});
+    keys(cx, "150Gvj");
+    act(cx, NextDiffChange);
+    let expected = (
+        mode(&by_palette, cx),
+        selected(&by_palette, cx),
+        cursor_row(&by_palette, cx),
+        scroll_y(&by_palette, cx),
+    );
+    assert_eq!(expected.2, 201);
+    let (by_press, cx) = open_changed_with(cx, |_| {});
+    keys(cx, "150Gvj");
+    let added = marks(cx, "change")[1];
+    press(cx, middle(added));
+    let pressed = (
+        mode(&by_press, cx),
+        selected(&by_press, cx),
+        cursor_row(&by_press, cx),
+        scroll_y(&by_press, cx),
+    );
+    assert_eq!(pressed, expected);
+}
+
+/// 読み取り専用のタブでも、マークを押して移れる（テキストを変えない）
+#[gpui_kit::test]
+fn pressing_a_change_mark_works_in_a_read_only_tab(cx: &mut TestAppContext) {
+    let (view, cx) = open_changed(cx);
+    act(cx, ToggleReadOnly);
+    let before = text(&view, cx);
+    let added = marks(cx, "change")[1];
+    press(cx, middle(added));
+    assert_eq!(cursor_row(&view, cx), 201);
+    assert_eq!(text(&view, cx), before);
+}
+
+/// 1 つにまとめて描いた一致のマークを押すと、押した高さの行にいちばん近い一致を選び、今いる一致になる。フォーカスは
+/// 検索欄のまま
+#[gpui_kit::test]
+fn pressing_a_merged_match_mark_picks_the_nearest_match(cx: &mut TestAppContext) {
+    // 400 行のうち、5 行目と 300〜304 行目に一致がある（300〜304 行目は、溝の上では 1 つのマークにまとまる。
+    // 今いる一致は 5 行目なので、つまみは溝の上にある）
+    let text: String = (0..400)
+        .map(|line| {
+            if line == 5 || (300..305).contains(&line) {
+                "a\n"
+            } else {
+                "x\n"
+            }
+        })
+        .collect();
+    let (view, cx) = open(cx, "a.txt", &text, without_vim);
+    find(cx, "a");
+    let found = marks(cx, "match");
+    assert_eq!(found.len(), 2, "{found:?}");
+    let x = middle(found[1]).x;
+    let y = row_middle(&view, 303, cx);
+    let lines = capture_log(|| press(cx, point(x, y)));
+    assert_eq!(current_match(&view, cx), Some(4));
+    assert_eq!(cursor_row(&view, cx), 303);
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.text == "ruler.pressed kind=match row=303"),
+        "{lines:?}"
+    );
+    let focused = cx.update(|window, cx| view.read(cx).find.fields(window, cx).0);
+    assert_eq!(focused, Some("pattern"));
+    // 一致へ移ってスクロールし、つまみがマークの上に来たので、5 行目の一致へ戻ってから上のほうを押す（前の一致）
+    let first = marks(cx, "match")[0];
+    press(cx, middle(first));
+    assert_eq!(current_match(&view, cx), Some(0));
+    let y = row_middle(&view, 300, cx);
+    press(cx, point(x, y));
+    assert_eq!(current_match(&view, cx), Some(1));
+}
+
+/// Core が 1 つの範囲にまとめた多くの一致（続く 1 万行の一致）でも、押した高さの行の一致を選ぶ
+#[gpui_kit::test]
+fn pressing_inside_one_long_match_mark_picks_the_match_on_that_row(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", &"a\n".repeat(10_000), without_vim);
+    find(cx, "a");
+    let groups = view.read_with(cx, |view, _| view.ruler.match_groups().unwrap_or_default());
+    assert_eq!(groups.len(), 1, "{groups:?}");
+    let found = marks(cx, "match");
+    let x = middle(found[0]).x;
+    let y = row_middle(&view, 7_500, cx);
+    press(cx, point(x, y));
+    let picked = current_match(&view, cx).expect("a match is picked");
+    assert!(picked.abs_diff(7_500) <= 1, "{picked}");
+    assert_eq!(cursor_row(&view, cx), picked);
+}
+
+/// Vim の Visual モードで一致のマークを押すと、検索バーで一致を選んだのと同じく、選択を捨てて Normal モードに戻る
+#[gpui_kit::test]
+fn pressing_a_match_mark_leaves_visual_mode(cx: &mut TestAppContext) {
+    let text: String = (0..400)
+        .map(|line| {
+            if line == 5 || line == 300 {
+                "a\n"
+            } else {
+                "x\n"
+            }
+        })
+        .collect();
+    let (view, cx) = open(cx, "a.txt", &text, |_| {});
+    find(cx, "a");
+    // バーを開いたまま本文を押して本文に戻り、Visual モードにする
+    let line_start = text_start(&view, cx);
+    cx.simulate_click(line_start, Modifiers::none());
+    cx.run_until_parked();
+    keys(cx, "vj");
+    assert_eq!(mode(&view, cx), ModeKind::Visual);
+    let found = marks(cx, "match");
+    press(cx, middle(found[1]));
+    assert_eq!(mode(&view, cx), ModeKind::Normal);
+    assert_eq!(cursor_row(&view, cx), 300);
+}
+
+/// つまみの上を押したときは、マークがあってもつまみのドラッグになる（カーソルは動かず、スクロールする）
+#[gpui_kit::test]
+fn pressing_the_thumb_over_a_mark_drags_the_thumb(cx: &mut TestAppContext) {
+    cx.update(|cx| cx.set_reduce_motion(true));
+    let (view, cx) = open_changed_with(cx, |_| {});
+    reveal_thumb(cx);
+    let (row, scroll) = (
+        cursor_row(&view, cx),
+        view.read_with(cx, |view, cx| view.editor.read(cx).scroll_offset().y),
+    );
+    // 10 行目の変えた行のマークは、つまみの下にある
+    let modified = marks(cx, "change")[0];
+    let thumb = thumb(&view, cx).expect("the thumb is shown");
+    let at = middle(modified);
+    assert!(
+        thumb.contains(&f64::from(f32::from(at.y))),
+        "{thumb:?} {at:?}"
+    );
+    drag(cx, at, at + point(px(0.), px(100.)));
+    render(cx);
+    assert_eq!(cursor_row(&view, cx), row);
+    let scrolled = view.read_with(cx, |view, cx| view.editor.read(cx).scroll_offset().y);
+    assert!(scrolled < scroll, "{scrolled:?} {scroll:?}");
+}
+
+/// マークのない溝を押したときは、上流のスクロールバーのまま（スクロールするだけで、カーソルは動かない）
+#[gpui_kit::test]
+fn pressing_the_track_without_a_mark_only_scrolls(cx: &mut TestAppContext) {
+    cx.update(|cx| cx.set_reduce_motion(true));
+    let (view, cx) = open_changed_with(cx, |_| {});
+    reveal_thumb(cx);
+    let row = cursor_row(&view, cx);
+    let viewport = viewport(&view, cx);
+    let changes = marks(cx, "change");
+    // 足した行と消した所のマークの間
+    let y = (changes[1].bottom() + changes[2].top()) / 2.;
+    press(cx, on_track(viewport, y - viewport.top()));
+    render(cx);
+    assert_eq!(cursor_row(&view, cx), row);
+    let scrolled = view.read_with(cx, |view, cx| view.editor.read(cx).scroll_offset().y);
+    assert!(scrolled < px(-100.), "{scrolled:?}");
 }
