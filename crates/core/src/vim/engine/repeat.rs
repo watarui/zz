@@ -16,7 +16,7 @@ use crate::text::{StringText, TextSource};
 use crate::vim::Vim;
 use crate::vim::effect::{CommandLineKind, Reaction, VimEffect};
 use crate::vim::input::{Event, SelectionHead, View, Viewport, Wrap};
-use crate::vim::placed_cursors::narrowed;
+use crate::vim::placed_cursors::{FollowedEdit, followed};
 use crate::vim::state::{
     ChangeRecording, CommandLine, Inserted, LastChange, Mode, ReplayStep, VisualKeys,
 };
@@ -595,9 +595,9 @@ pub(super) struct Replay<'a> {
     redo_dropped: bool,
     /// 再生のあいだに置き換えた所の頭のうち、いちばん前（[`Self::coalesce`] がまとめた置き換えをここから始める）
     edited_from: Option<usize>,
-    /// 置き換えを当てるたびに、前後の同じ所を除いた変わった所と入れた長さを並べるなら、その並び（置いたカーソルを
-    /// 追従させるため。[`Self::log_edits`]）
-    edits: Option<Vec<(Range<usize>, usize)>>,
+    /// 置き換えを当てるたびに、位置を追従させる形（前後の同じ所を除いた変わった所と入れた長さ）にして並べるなら、
+    /// その並び（置いたカーソルを追従させるため。[`Self::log_edits`]）
+    edits: Option<Vec<FollowedEdit>>,
     /// まとめた置き換えで元に戻す段が保存する行（再生のあいだの置き換えのどれかが範囲の全部を保存したなら、
     /// まとめた範囲の全部）
     saved: SavedLines,
@@ -1227,7 +1227,7 @@ impl<'a> Replay<'a> {
     }
 
     /// 並べた置き換え（当てた順）を取り出す
-    pub(super) fn take_edits(&mut self) -> Vec<(Range<usize>, usize)> {
+    pub(super) fn take_edits(&mut self) -> Vec<FollowedEdit> {
         self.edits.as_mut().map_or_else(Vec::new, std::mem::take)
     }
 
@@ -1411,8 +1411,7 @@ impl<'a> Replay<'a> {
                             .map_or(range.start, |from| from.min(range.start)),
                     );
                     if let Some(edits) = &mut self.edits {
-                        let old = self.buffer.slice(range.clone());
-                        edits.push(narrowed(range, &old, text));
+                        edits.push(followed(&self.buffer, range, text));
                     }
                     self.buffer.replace(range, text);
                     let end = range.start + text.len();

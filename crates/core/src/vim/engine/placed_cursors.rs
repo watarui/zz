@@ -19,8 +19,8 @@ use crate::vim::Vim;
 use crate::vim::effect::{Notice, VimEffect};
 use crate::vim::input::Event;
 use crate::vim::placed_cursors::{
-    CursorsEvent, Force, LastPlaced, PlacedBy, PlacedCursors, Refusal, Toggled, narrowed, pushed,
-    shifted,
+    CursorsEvent, FollowedEdit, Force, LastPlaced, PlacedBy, PlacedCursors, Refusal, Toggled,
+    followed, shifted,
 };
 use crate::vim::state::{
     Continuation, Highlight, LastChange, MatchesKeyWait, Mode, Pending, SmartCase,
@@ -279,15 +279,18 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     }
 
     /// 打ったキーの依頼のうち、Vim が頼んだ置き換えの分だけ、置いたカーソル・前の組・変更を始めたときの主のカーソルを
-    /// 追従させる（エディタは依頼を並んだ順に当てる）。置き換えは前後の同じ所を除いた所に狭める（[`narrowed`]。
-    /// 2 つ以上なら、写しに当てながら狭める）
+    /// 追従させる（エディタは依頼を並んだ順に当てる）。置き換えは前後の同じ所を除いた所に狭める
+    /// （[`followed`]。2 つ以上なら、写しに当てながら狭める）。主のカーソルで最後の行を消しても、消えた行の上の
+    /// 置いたカーソルは範囲の頭（前の行の行末）へ寄せる（[`FollowedEdit::shift`] の寄せ方は、置いたカーソルでの
+    /// 繰り返しにだけ使う。そのカーソルは消えた行の所で変更を繰り返すので、行の中のどこへ寄せても繰り返す行は
+    /// 変わらない。行の頭へ寄せると、そこにある置いたカーソルとまとまって、繰り返す数が Neovim と違う）
     fn follow_requested_edits(&mut self) {
         if !self.vim.follows_edits() {
             return;
         }
         let edits = match replacements(&self.out).as_slice() {
             [] => return,
-            [(range, text)] => vec![narrowed(range, &self.view.text.slice(range.clone()), text)],
+            [(range, text)] => vec![followed(self.view.text, range, text)],
             _ => {
                 let mut replay = Replay::new(self);
                 replay.log_edits();
@@ -295,8 +298,9 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 replay.take_edits()
             }
         };
-        for (range, inserted) in edits {
-            self.vim.follow_requested_edit(&range, inserted);
+        for edit in edits {
+            self.vim
+                .follow_requested_edit(&edit.replaced, edit.inserted);
         }
     }
 
@@ -465,9 +469,9 @@ enum Retyped {
 
 /// cascade で、置いたカーソルが打ち直した編集に追従させる位置
 struct Followers<'f> {
-    /// これから打ち直す置いたカーソル（ちょうどその位置に入った文字列の後ろへずれる。[`pushed`]）
+    /// これから打ち直す置いたカーソル（ちょうどその位置に入った文字列の後ろへずれる。[`FollowedEdit::push`]）
     later: &'f mut [usize],
-    /// 打ち直し終えた置いたカーソル（同じく [`pushed`]）
+    /// 打ち直し終えた置いたカーソル（同じく [`FollowedEdit::push`]）
     done: &'f mut Vec<usize>,
     /// 入力した範囲と、入力した長さ
     typed: &'f mut Vec<(Range<usize>, usize)>,
@@ -476,18 +480,21 @@ struct Followers<'f> {
 }
 
 impl Followers<'_> {
-    fn follow(&mut self, edits: Vec<(Range<usize>, usize)>) {
-        for (range, inserted) in edits {
+    /// 置いたカーソルで打ち直した編集に追従させる。最後の行までを行ごと消したなら、消えた行の上にあったカーソル
+    /// （主のカーソルも）は、残った最後の行の頭へ寄せる（[`FollowedEdit::push`]。Neovim 0.13 と同じ。真ん中の行を
+    /// 消したときの、次の行の頭と揃う）
+    fn follow(&mut self, edits: Vec<FollowedEdit>) {
+        for edit in edits {
             for position in self.later.iter_mut().chain(self.done.iter_mut()) {
-                *position = pushed(*position, &range, inserted);
+                *position = edit.push(*position);
             }
+            let (range, inserted) = (&edit.replaced, edit.inserted);
             for (typed, _) in self.typed.iter_mut() {
-                *typed =
-                    shifted(typed.start, &range, inserted)..shifted(typed.end, &range, inserted);
+                *typed = shifted(typed.start, range, inserted)..shifted(typed.end, range, inserted);
             }
-            *self.main = shifted(*self.main, &range, inserted);
+            *self.main = edit.shift(*self.main);
             if let Some(last) = self.last_placed {
-                last.shift(&range, inserted);
+                last.follow(&edit);
             }
         }
     }

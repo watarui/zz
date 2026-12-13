@@ -12,6 +12,7 @@
 use std::ops::Range;
 
 use crate::pattern::Direction;
+use crate::text::TextSource;
 
 /// `replaced` を長さ `inserted` の文字列に置き換えたあとの、覚えていた位置（入力の始まり・置いたカーソルなど）。
 /// 置き換えより後ろなら伸び縮みの分だけずらし、置き換えた中なら置き換えの頭へ寄せる。置き換えの頭とそれより前は
@@ -52,6 +53,78 @@ pub fn narrowed(replaced: &Range<usize>, old: &str, new: &str) -> (Range<usize>,
         replaced.start + span.start..replaced.start + span.end,
         inserted.len(),
     )
+}
+
+/// Vim が頼んだ置き換え 1 つを、位置を追従させる形にしたもの（[`followed`]）
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FollowedEdit {
+    /// 変わった範囲（置き換える前のテキストの位置。前後の同じ所を除いたもの。[`narrowed`]）
+    pub replaced: Range<usize>,
+    /// 入れた文字列の長さ
+    pub inserted: usize,
+    /// 範囲の中にあった位置の寄せ方
+    pub landing: Landing,
+}
+
+/// 置き換えた範囲の中にあった位置の寄せ方
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Landing {
+    /// 範囲の頭（[`shifted`]）
+    RangeStart,
+    /// 最後の行までを行ごと消した（範囲が前の行の改行からテキストの終わりまで）: 消えた行の上にあった位置を、残った
+    /// 最後の行の頭（置き換えたあとのテキストの位置）へ寄せる。範囲の頭は前の行の行末なので、[`shifted`] では
+    /// 前の行の最後の文字へ寄る。Neovim 0.13 は行の頭へ寄せ、真ん中の行を消したとき（次の行の頭）とも揃う
+    LastLineStart(usize),
+}
+
+/// `text`（置き換える前のテキスト）の `replaced` を `new` に置き換えた編集を、位置を追従させる形にする
+#[must_use]
+pub fn followed(
+    text: &(impl TextSource + ?Sized),
+    replaced: &Range<usize>,
+    new: &str,
+) -> FollowedEdit {
+    let (span, inserted) = narrowed(replaced, &text.slice(replaced.clone()), new);
+    let deletes_last_lines = new.is_empty()
+        && !replaced.is_empty()
+        && replaced.end == text.len()
+        && text.slice(replaced.start..replaced.start + 1) == "\n";
+    let landing = if deletes_last_lines {
+        Landing::LastLineStart(text.line_start(text.line_of(replaced.start)))
+    } else {
+        Landing::RangeStart
+    };
+    FollowedEdit {
+        replaced: span,
+        inserted,
+        landing,
+    }
+}
+
+impl FollowedEdit {
+    /// 消えた最後の行の上にあった位置なら、残った最後の行の頭
+    fn landing_of(&self, position: usize) -> Option<usize> {
+        match self.landing {
+            Landing::LastLineStart(line_start) if position > self.replaced.start => {
+                Some(line_start)
+            }
+            _ => None,
+        }
+    }
+
+    /// [`shifted`] で追った位置（消えた最後の行の上の位置は、残った最後の行の頭へ）
+    #[must_use]
+    pub fn shift(&self, position: usize) -> usize {
+        self.landing_of(position)
+            .unwrap_or_else(|| shifted(position, &self.replaced, self.inserted))
+    }
+
+    /// [`pushed`] で追った位置（消えた最後の行の上の位置は、残った最後の行の頭へ）
+    #[must_use]
+    pub fn push(&self, position: usize) -> usize {
+        self.landing_of(position)
+            .unwrap_or_else(|| pushed(position, &self.replaced, self.inserted))
+    }
 }
 
 /// 置いたカーソルの位置の並び（昇順・重複なし・[`Self::MAX`] 個まで。空も表せる）
@@ -214,6 +287,18 @@ impl LastPlaced {
     pub fn shift(&mut self, replaced: &Range<usize>, inserted: usize) {
         self.cursors.shift(replaced, inserted);
         self.main = shifted(self.main, replaced, inserted);
+    }
+
+    /// Vim が頼んだ置き換え `edit` に追従する（[`FollowedEdit::shift`]。消えた最後の行の上の位置は、残った最後の
+    /// 行の頭へ寄るので、並べ直す）
+    pub fn follow(&mut self, edit: &FollowedEdit) {
+        let cursors = &mut self.cursors.0;
+        for position in cursors.iter_mut() {
+            *position = edit.shift(*position);
+        }
+        cursors.sort_unstable();
+        cursors.dedup();
+        self.main = edit.shift(self.main);
     }
 }
 

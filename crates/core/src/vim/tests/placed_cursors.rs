@@ -315,6 +315,31 @@ fn cursors_stay_within_the_line_after_a_repeat() {
     ]);
 }
 
+/// 置いたカーソルで最後の行を消したとき、その行にあったカーソル（主のカーソルも）は、残った最後の行の頭へ寄せる
+/// （Neovim 0.13 と同じ。真ん中の行を消したときの、次の行の頭と揃う）。あとの `x` `i` で、主のカーソルと繰り返した
+/// カーソルが別の所にあることが分かる
+#[test]
+fn cursors_on_a_last_line_deleted_at_a_cursor_go_to_the_start_of_the_new_last_line() {
+    check(&[
+        ("ab\nc|d\nef", "jQkdd", "|ab", &[(1, 1)]),
+        ("ab\nc|d\nef", "jQkddx", "|", &[(1, 0)]),
+        ("abc\nd|e\nfgh", "jllQkddiZ<Esc>", "|ZabZc", &[(1, 3)]),
+        (
+            "<i>t</i>\nfoo ba|r\nfoo bar",
+            "*Nzqgndd",
+            "|<i>t</i>",
+            &[(1, 0), (1, 4)],
+        ),
+        // 真ん中の行を消したときは、次の行の頭へ（前から同じ）
+        (
+            "abc\nd|e\nfgh\nijk",
+            "jjlQkkddiZ<Esc>",
+            "abc\nfg|Zh",
+            &[(2, 2)],
+        ),
+    ]);
+}
+
 /// 変更を始めたときに主のカーソルの所になかった置いたカーソルは、主のカーソルの変更で消えた所に寄せられて主の
 /// カーソルの所へ来ても、そこで変更を繰り返す（Neovim 0.13 と同じ）
 #[test]
