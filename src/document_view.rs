@@ -557,9 +557,16 @@ impl DocumentView {
         self.document
             .note_text(&RopeText(self.editor.read(cx).text()));
         self.send_document(DocumentEvent::TextChanged(revision), window, cx);
+        self.distribute_text(window, cx);
+        self.send_find(FindEvent::TextChanged, window, cx);
+    }
+
+    /// テキストが変わったことを、テキストから描く機能（表・プレビュー・不可視文字・変更箇所の印・固定長のレコードの
+    /// バー・項目の入力欄）に配る。付帯情報と検索バーには、呼び出し側が知らせる（テキストが変わったときと、読み込み中の
+    /// タブに中身を入れたときで、知らせ方が違う）
+    fn distribute_text(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.table_text_changed(window, cx);
         self.preview_text_changed(cx);
-        self.send_find(FindEvent::TextChanged, window, cx);
         if self.invisibles.is_shown() {
             let view = cx.entity().downgrade();
             self.invisibles.mark(view, &self.config.invisibles, cx);

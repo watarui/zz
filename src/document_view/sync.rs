@@ -239,7 +239,9 @@ impl DocumentView {
                 Some(ChangeMarksEvent::SavedChanged)
             }
             DocumentEvent::Saved { .. } => Some(ChangeMarksEvent::Located(FileKind::File)),
-            DocumentEvent::Loaded { .. } => Some(ChangeMarksEvent::SavedChanged),
+            DocumentEvent::Loaded { .. } | DocumentEvent::Opened { .. } => {
+                Some(ChangeMarksEvent::SavedChanged)
+            }
             _ => None,
         };
         let effects = self.document.handle(event, &self.config);
@@ -266,6 +268,10 @@ impl DocumentView {
                     #[cfg(test)]
                     self.applied.record_reload(self.editor.read(cx));
                     self.vim.machine.text_reloaded();
+                }
+                // 読み込み中のタブに、読んだ中身を入れる（利用者の編集ではないので、元に戻す履歴は入れた中身から始める）
+                DocumentEffect::Populate { text } => {
+                    self.populate_text(text.into_inner(), window, cx);
                 }
                 DocumentEffect::MoveCursor(offset) => self.select(offset..offset, cx),
                 DocumentEffect::CenterCursorLine => {

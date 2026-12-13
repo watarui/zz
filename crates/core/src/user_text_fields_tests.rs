@@ -53,6 +53,10 @@ const HAND_WRITTEN_DEBUG: &[(&str, &str)] = &[
         "写した中身のハッシュは出さない（`<mark>` だけ）",
     ),
     (
+        "app::document::Location",
+        "ファイルのパスは UserPath と同じく伏せる（ふだんはファイルの名前だけ）",
+    ),
+    (
         "encoding::line_ending::OriginalLineEndings",
         "行ごとのハッシュ（本文から作った値）は行の数だけを出す",
     ),

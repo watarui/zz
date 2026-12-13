@@ -20,6 +20,7 @@
 
 use crate::i18n::Message;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 
 use unicode_segmentation::UnicodeSegmentation;
@@ -120,11 +121,25 @@ use crate::vim::keymap::{self, Leader};
 use crate::vim::{ModeKind, Overwrite, Settings, Toggle, VimOption};
 
 /// 文書の置き場所
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum Location {
     /// ファイルに結び付いていない無題のタブ
     Untitled,
     File(PathBuf),
+}
+
+/// パスは利用者のパスと同じく伏せる（[`UserPath`] の `Debug`。ふだんはファイルの名前だけ）。付帯情報ごと渡す
+/// Event（[`DocumentEvent::Opened`]）のログの行に、フォルダの名前を出さないため
+impl std::fmt::Debug for Location {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Untitled => f.write_str("Untitled"),
+            Self::File(path) => f
+                .debug_tuple("File")
+                .field(&UserPath::from(path.clone()))
+                .finish(),
+        }
+    }
 }
 
 impl Location {
@@ -349,10 +364,22 @@ pub enum DocumentEvent {
     /// （[`Self::Loaded`]・[`Self::ReadFailed`]）まで、テキストを変える編集と保存を止め、タブに戻ったときの確かめも
     /// しない。前に頼んだ読み込み（[`Document::read_ticket`]）と、裏で尋ねているディスクの印・読み直しの結果は古くなる
     ReadStarted,
-    /// 読み込み中のタブ（仮の画面）で、開く・戻すための読み込みを裏で始めた。読み終えたら Shell がタブの画面を
-    /// 作り直す（この `Document` は捨てる）。それまでは [`Self::ReadStarted`] と同じくテキストを変える編集と保存を止め、
-    /// 読み直しも止める（[`Document::reread_blocked`]。先に読み直しても、作り直すときに消える）
+    /// 読み込み中のタブ（仮の画面）で、開く・戻すための読み込みを裏で始めた。読み終えたら、同じ画面に読んだ中身を
+    /// 入れる（[`Self::Opened`]）。それまでは [`Self::ReadStarted`] と同じくテキストを変える編集と保存を止め、
+    /// 読み直しも止める（[`Document::reread_blocked`]。読み直しが読めないと、空の中身のまま保存できてしまう）。
+    /// 今の言語を、仮の画面を作ったときの言語として覚える（読み込み中に選び直したかを、読み終えたときに見る）
     OpeningStarted,
+    /// 読み込み中のタブ（仮の画面）で、開く・戻すための読み込みを読み終えた。画面は作り直さず、同じ画面に読んだ中身を
+    /// 入れる（[`DocumentEffect::Populate`]）。`document` は読んだもので作った付帯情報（ファイルなら
+    /// [`Document::from_file`]、戻したタブならセッションから戻したもの）、`text` は読んだ中身、`cursor` は入れたあとの
+    /// カーソル（Shell が決めた `text` の中のバイトオフセット）。付帯情報は、読んだものから決まるものを `document` から、
+    /// 読み込み中に利用者が変えられるものを今のものから取る（[`Document::opened`]）。読み込み中のタブでなければ
+    /// 何もしない
+    Opened {
+        document: Box<Document>,
+        text: UserText<Arc<str>>,
+        cursor: usize,
+    },
     /// 頼んで読み始めたファイルを読めなかった（知らせるのは Shell）
     ReadFailed,
     /// このタブの保存で、裏で書き始めた（名前を付けて保存も）。書き終える（[`Self::Saved`]・[`Self::WriteFailed`]）まで
@@ -454,6 +481,12 @@ pub enum DocumentEffect {
     /// ファイルを読み直した中身でテキスト全体を置き換える（利用者の編集ではないので、読み取り専用のタブでも通す）
     Reload {
         text: UserText,
+    },
+    /// 読み込み中のタブ（仮の画面）に、読んだ中身を入れる（[`DocumentEvent::Opened`]。利用者の編集ではないので、
+    /// 読み取り専用のタブでも通す）。開くのは編集ではないので、元に戻す履歴は入れた中身から始め（空の中身へは
+    /// 戻れない）、テキストの変化として付帯情報には知らせない（入れた中身が最初の版）
+    Populate {
+        text: UserText<Arc<str>>,
     },
     MoveCursor(usize),
     /// カーソルの行を画面の真ん中に置く（`zz` と同じ。利用者が頼んだ読み直しのあと: [`Reading::Asked`]）
@@ -783,7 +816,7 @@ pub struct Document {
 }
 
 /// 裏のスレッドでしている、このタブのファイルの読み書き（[`Document::busy`]。外から見える形は [`FileWork`]）
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum Busy {
     Idle,
     /// ファイルを読んでいる。`read` は頼んだ読み込みの番号（[`ReadTicket`]）
@@ -803,10 +836,11 @@ enum Busy {
 }
 
 /// 何のためにファイルを読んでいるか（[`Busy::Reading`]）
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum ReadPurpose {
-    /// 読み込み中のタブ（仮の画面）で、開く・戻すために読んでいる（[`DocumentEvent::OpeningStarted`]）
-    Opening,
+    /// 読み込み中のタブ（仮の画面）で、開く・戻すために読んでいる（[`DocumentEvent::OpeningStarted`]）。`language` は
+    /// 読み始めたときの言語（仮の画面を作ったときの言語。[`Document::language_after_opening`]）
+    Opening { language: Language },
     /// 利用者が頼んで読み直している（[`DocumentEvent::ReadStarted`]）
     Rereading,
 }
@@ -1253,6 +1287,18 @@ impl Document {
         }
     }
 
+    /// 読み込み中のタブ（仮の画面）で、開く読み込みの途中か（読んだものを [`DocumentEvent::Opened`] で入れられる）
+    #[must_use]
+    pub const fn is_opening(&self) -> bool {
+        matches!(
+            self.busy,
+            Busy::Reading {
+                purpose: ReadPurpose::Opening { .. },
+                ..
+            }
+        )
+    }
+
     /// 利用者が頼んで読んでいる読み込みの番号（読んでいなければ `None`）。頼んだときに受け取ったものと違えば、
     /// 読んだものは古いので捨てる（あとでもう 1 度頼んだ）
     #[must_use]
@@ -1264,14 +1310,14 @@ impl Document {
     }
 
     /// 今は読み直し（`:e!`・読み直す・文字コードを指定して開き直す）を頼めないなら、知らせること。書いている途中
-    /// （書き終えてから頼んでもらう）と、読み込み中のタブ（開く・戻す読み込みが終わると画面を作り直すので、先に
-    /// 読み直して打った文字も消える）では頼めない
+    /// （書き終えてから頼んでもらう）と、読み込み中のタブ（読み直しが読めないと、空の中身のまま保存できてしまう）
+    /// では頼めない
     #[must_use]
     pub const fn reread_blocked(&self) -> Option<DocumentNotice> {
         match self.busy {
             Busy::Writing { .. } => Some(DocumentNotice::FileSaving),
             Busy::Reading {
-                purpose: ReadPurpose::Opening,
+                purpose: ReadPurpose::Opening { .. },
                 ..
             } => Some(DocumentNotice::FileLoading),
             Busy::Idle
@@ -1599,15 +1645,7 @@ impl Document {
             DocumentEvent::DefinitionReloaded(language) => self.definition_reloaded(language),
             DocumentEvent::Redetected(detected) => self.redetected(&detected),
             DocumentEvent::Choose(choice) => self.choose(choice),
-            DocumentEvent::SetEncoding(encoding) => {
-                if encoding == self.encoding {
-                    return Vec::new();
-                }
-                // 符号の記録は捨てない（選び間違えて戻したときにも使えるように。使うのは記録の文字コードで書くときだけ）
-                self.encoding = encoding;
-                self.mark_format_changed();
-                vec![Persist]
-            }
+            DocumentEvent::SetEncoding(encoding) => self.set_encoding(encoding),
             DocumentEvent::SetLineEnding(line_ending) => {
                 let uniform = DefaultLineEndings::uniform(line_ending);
                 if self.line_endings == uniform && self.original_line_endings.is_none() {
@@ -1645,11 +1683,35 @@ impl Document {
                 Vec::new()
             }
             DocumentEvent::ReadStarted => self.read_started(ReadPurpose::Rereading),
-            DocumentEvent::OpeningStarted => self.read_started(ReadPurpose::Opening),
+            DocumentEvent::OpeningStarted => self.opening_started(),
+            DocumentEvent::Opened {
+                document,
+                text,
+                cursor,
+            } => self.opened(*document, text, cursor, config),
             DocumentEvent::ReadFailed => self.read_ended(),
             DocumentEvent::WriteStarted(revision) => self.write_started(revision),
             DocumentEvent::WriteFailed => self.write_failed(),
         }
+    }
+
+    /// 文字コードを選び直した
+    fn set_encoding(&mut self, encoding: TextEncoding) -> Vec<DocumentEffect> {
+        if encoding == self.encoding {
+            return Vec::new();
+        }
+        // 符号の記録は捨てない（選び間違えて戻したときにも使えるように。使うのは記録の文字コードで書くときだけ）
+        self.encoding = encoding;
+        self.mark_format_changed();
+        vec![DocumentEffect::Persist]
+    }
+
+    /// 読み込み中のタブ（仮の画面）で、開く・戻すために読み始めた。今の言語を覚える（読み終えたときに、読み込み中に
+    /// 選び直したかを見る）
+    fn opening_started(&mut self) -> Vec<DocumentEffect> {
+        self.read_started(ReadPurpose::Opening {
+            language: self.language.clone(),
+        })
     }
 
     /// 読み始めた: 前に頼んだ読み込みと、裏で尋ねている印・読み直しを古くする。読み直しを頼めない間
@@ -1871,6 +1933,87 @@ impl Document {
             .chain(after)
             .chain(heavier)
             .collect()
+    }
+
+    /// 読み込み中のタブ（仮の画面）で、開く・戻す読み込みを読み終えた（[`DocumentEvent::Opened`]）: 画面を作り直さずに
+    /// 中身を入れるので、仮の画面の付帯情報（自分）と、読んだもので作った付帯情報 `read` を合わせる。
+    ///
+    /// - 読んだものから決まるもの（[`Self::set_file`] が決めるもの）と、保存済みかは `read` のもの
+    /// - 読み込み中に利用者が変えられるもの（表示の切り替え・読み取り専用・見出しの行・固定する列・項目の伏せ字）と、
+    ///   git の状態を待つかは自分のもの（何も変えていなければ `read` と同じ）。git の状態は、仮の画面を作ったときに
+    ///   読み始めている
+    /// - 言語は [`Self::language_after_opening`]。ファイルが機微な定義に当たったかは、どちらかが当たっていれば当たった
+    /// - 世代は自分のものから続けて上げる（仮の画面で頼んだ裏の問い合わせを古くする。セッションの書き出しは、エディタと
+    ///   世代の組で本文の変化を見るので、作り直さない画面では世代が上がらないと変化を見落とす）。保存の回数と読み直しの
+    ///   回数も自分のものから続ける
+    /// - テキストの版は、入れた中身を最初の版にする（Shell は元に戻す履歴を入れた中身で作り直す）
+    ///
+    /// 返すのは、折り返しを切る（折り返していて、読んだもので折り返さなくなるときだけ）・色付け・中身を入れる・
+    /// カーソル（文字の境目に丸める）・書き出し・開いたときの知らせ（重ければ。[`Self::opening_notice`]）の順。
+    /// 読み込み中のタブでなければ何もしない（ログは、受けた Event と空の結果を Shell が書く）
+    fn opened(
+        &mut self,
+        read: Document,
+        text: UserText<Arc<str>>,
+        cursor: usize,
+        config: &AppConfig,
+    ) -> Vec<DocumentEffect> {
+        let Busy::Reading {
+            purpose: ReadPurpose::Opening {
+                language: opened_as,
+            },
+            ..
+        } = &self.busy
+        else {
+            return Vec::new();
+        };
+        let opened_as = opened_as.clone();
+        let wrapped = self.soft_wraps(config);
+        self.detected_sensitive |= read.detected_sensitive;
+        let language = self.language_after_opening(read.language.clone(), &opened_as);
+        let placeholder = std::mem::replace(self, read);
+        self.options = placeholder.options;
+        self.access = placeholder.access;
+        self.header_row = placeholder.header_row;
+        self.frozen_columns = placeholder.frozen_columns;
+        self.field_masking = placeholder.field_masking;
+        self.tracked_check = placeholder.tracked_check;
+        self.detected_sensitive = placeholder.detected_sensitive;
+        self.language = placeholder.language;
+        self.replace_language(language);
+        self.generation = placeholder.generation + 1;
+        self.saves = placeholder.saves;
+        self.reads = placeholder.reads;
+        self.revision = Revision::default();
+        self.next_change = ChangeSource::Edit;
+        self.busy = Busy::Idle;
+        let turn_off =
+            (wrapped && !self.soft_wraps(config)).then_some(DocumentEffect::TurnOffSoftWrap);
+        let cursor = text.floor_char_boundary(cursor);
+        let notice = self.opening_notice(config).map(DocumentEffect::Notify);
+        turn_off
+            .into_iter()
+            .chain([
+                DocumentEffect::Highlight,
+                DocumentEffect::Populate { text },
+                DocumentEffect::MoveCursor(cursor),
+                DocumentEffect::Persist,
+            ])
+            .chain(notice)
+            .collect()
+    }
+
+    /// 中身を入れたあとの言語（[`Self::opened`]）: 読み込み中に選び直していなければ（今の言語が、仮の画面を作ったときの
+    /// 言語 `opened_as` のまま）読んだものの言語 `read`、選び直していれば選んだ言語。どちらでも、`read` が機微な
+    /// 定義に当たればそれにする（[`Self::language_after_reading`] と同じ決まり）。決まった言語が今の言語と同じ名前なら、
+    /// 今の言語にする（読み込み中に言語の定義を読み直していれば、今の言語のほうが新しい定義を持つ）
+    fn language_after_opening(&self, read: Language, opened_as: &Language) -> Language {
+        let language = self.language_after_reading(read, opened_as);
+        if language == self.language {
+            self.language.clone()
+        } else {
+            language
+        }
     }
 
     /// 読んだあとの言語: 今の言語がファイルの名前と読む前の中身から決めたもの（`detected_before`）なら、読んだ
@@ -2271,7 +2414,7 @@ impl Document {
         let opening = matches!(
             self.busy,
             Busy::Reading {
-                purpose: ReadPurpose::Opening,
+                purpose: ReadPurpose::Opening { .. },
                 ..
             }
         );

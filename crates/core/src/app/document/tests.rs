@@ -4790,3 +4790,527 @@ fn reading_does_not_start_while_writing() {
     let _ = file.handle(DocumentEvent::ReadStarted, &config());
     assert_eq!(file.file_work(), Some(FileWork::Reading));
 }
+
+// MARK: 読み込み中のタブに中身を入れる（画面を作り直さない）
+
+/// 読み込み中のタブ（仮の画面）: Shell と同じく、`path` のファイルを空の中身で開き（言語はパスと空の中身から）、
+/// 開く読み込みを始めた
+fn placeholder_of(path: &str) -> Document {
+    let mut placeholder = Document::from_file(
+        PathBuf::from(path),
+        &DecodedFile::empty(),
+        Languages::builtin().detect(path, ""),
+        KnownDisk::Unknown,
+    );
+    let _ = placeholder.handle(DocumentEvent::OpeningStarted, &config());
+    placeholder
+}
+
+/// 読み終えた（読んだもので作った付帯情報 `read` と、読んだ中身 `text`、入れたあとのカーソル `cursor`）
+fn opened_with(read: &Document, text: &str, cursor: usize) -> DocumentEvent {
+    DocumentEvent::Opened {
+        document: Box::new(read.clone()),
+        text: UserText::new(Arc::from(text)),
+        cursor,
+    }
+}
+
+/// 中身を入れる依頼（`text` を入れる）
+fn populate(text: &str) -> DocumentEffect {
+    DocumentEffect::Populate {
+        text: UserText::new(Arc::from(text)),
+    }
+}
+
+/// 読み終えたら、読んだものの付帯情報にして、色付け・中身を入れる・カーソル・書き出しをこの順に頼む。読み込みは
+/// 終わり、編集・保存・読み直しを通す。読み込み中のタブではなくなるので、最近開いたファイルに足す
+#[test]
+fn opening_takes_what_was_read_and_asks_to_populate() {
+    let text = "fn main() {}\n";
+    let read = Document::from_file(
+        PathBuf::from("/tmp/a.rs"),
+        &decoded(text),
+        language("Rust"),
+        KnownDisk::from(Some(stamp(1, 13))),
+    );
+    let mut document = placeholder_of("/tmp/a.rs");
+    assert_eq!(document.file_work(), Some(FileWork::Reading));
+    assert!(!document.remembers_as_recent());
+    assert_eq!(
+        document.handle(opened_with(&read, text, 3), &config()),
+        [
+            DocumentEffect::Highlight,
+            populate(text),
+            DocumentEffect::MoveCursor(3),
+            DocumentEffect::Persist,
+        ]
+    );
+    assert_eq!(document.snapshot(), read.snapshot());
+    assert_eq!(document.weight(), read.weight());
+    assert_eq!(document.file_work(), None);
+    assert_eq!(document.read_ticket(), None);
+    assert_eq!(document.judge_edit(), Verdict::Allow);
+    assert!(!document.editor_read_only());
+    assert_eq!(document.reread_blocked(), None);
+    assert_eq!(
+        document.judge_save(SaveForce::Unforced, Some(stamp(1, 13))),
+        SaveVerdict::Write
+    );
+    assert!(document.remembers_as_recent());
+    assert_eq!(document.changes(), Changes::Saved);
+}
+
+/// 入れたあとのカーソルは、文字の途中なら文字の頭に、中身の外なら末尾に丸める
+#[test]
+fn the_cursor_after_opening_lands_on_a_char_boundary() {
+    let text = "aあ\n";
+    let read = from_file("/tmp/a.txt", &decoded(text));
+    for (cursor, expected) in [(0, 0), (1, 1), (2, 1), (3, 1), (4, 4), (5, 5), (99, 5)] {
+        let mut document = placeholder_of("/tmp/a.txt");
+        let effects = document.handle(opened_with(&read, text, cursor), &config());
+        assert!(
+            effects.contains(&DocumentEffect::MoveCursor(expected)),
+            "{cursor}: {effects:?}"
+        );
+    }
+}
+
+/// 読み込み中のタブ（開く読み込みの途中）でなければ、何もしない: 開く読み込みを始めていない・頼んだ読み直しの途中・
+/// もう中身を入れた
+#[test]
+fn only_a_tab_being_opened_takes_what_was_read() {
+    let text = "abc\n";
+    let read = from_file("/tmp/a.txt", &decoded(text));
+    let mut idle = from_file("/tmp/a.txt", &DecodedFile::empty());
+    assert!(!idle.is_opening());
+    let before = idle.clone();
+    assert_eq!(idle.handle(opened_with(&read, text, 0), &config()), []);
+    assert_eq!(idle, before);
+
+    let mut rereading = from_file("/tmp/a.txt", &DecodedFile::empty());
+    let _ = rereading.handle(DocumentEvent::ReadStarted, &config());
+    assert!(!rereading.is_opening());
+    let before = rereading.clone();
+    assert_eq!(rereading.handle(opened_with(&read, text, 0), &config()), []);
+    assert_eq!(rereading, before);
+
+    let mut populated = placeholder_of("/tmp/a.txt");
+    assert!(populated.is_opening());
+    let _ = populated.handle(opened_with(&read, text, 0), &config());
+    assert!(!populated.is_opening());
+    let before = populated.clone();
+    assert_eq!(populated.handle(opened_with(&read, text, 0), &config()), []);
+    assert_eq!(populated, before);
+}
+
+/// 読み込み中に変えた表示の切り替え（`:set nowrap` など）・タブの幅・読み取り専用・見出しの行・固定する列は、
+/// 読み終えても残す（読んだものに戻さない）
+#[test]
+fn what_was_changed_while_loading_stays_after_opening() {
+    let config = config();
+    let text = "a,b\n1,2\n";
+    let read = from_file("/tmp/a.csv", &decoded(text));
+    let mut document = placeholder_of("/tmp/a.csv");
+    let width = TabWidth::new(8).unwrap();
+    for event in [
+        DocumentEvent::SetOption(VimOption::Wrap, Toggle::Off),
+        DocumentEvent::SetOption(VimOption::LineNumbers, Toggle::Off),
+        DocumentEvent::SetOption(VimOption::Invisibles, Toggle::On),
+        DocumentEvent::SetOption(VimOption::Table, Toggle::Off),
+        DocumentEvent::SetTabWidth(width),
+        DocumentEvent::ToggleReadOnly,
+        DocumentEvent::SetHeaderRow(None),
+        DocumentEvent::FreezeColumns(2),
+    ] {
+        let _ = document.handle(event, &config);
+    }
+    let options = document.options();
+    let _ = document.handle(opened_with(&read, text, 0), &config);
+    assert_eq!(document.options(), options);
+    assert!(!document.soft_wraps(&config));
+    assert!(!document.shows_line_numbers(&config));
+    assert!(document.shows_invisibles());
+    assert_eq!(document.table(&config), None);
+    assert_eq!(document.tab_width(&config), width);
+    assert_eq!(document.access(), Access::ReadOnly);
+    assert_eq!(document.header_row(), None);
+    assert_eq!(document.frozen_columns(), 2);
+    // 読んだものから決まるものは、読んだもの
+    assert_eq!(document.location(), read.location());
+    assert_eq!(document.line_ending_status(), read.line_ending_status());
+}
+
+/// 言語: 読み込み中に選び直していなければ、読んだものの言語（パスで決まらないファイルは、読んだ中身の 1 行目で
+/// 決まる）。選び直していれば、選んだ言語のまま
+#[test]
+fn a_language_chosen_while_loading_stays_after_opening() {
+    let text = "#!/bin/sh\necho\n";
+    let read = from_file("/tmp/run", &decoded(text));
+    assert_eq!(read.language(), &language("Shell"));
+    let mut untouched = placeholder_of("/tmp/run");
+    assert!(untouched.language().is_plain());
+    let effects = untouched.handle(opened_with(&read, text, 0), &config());
+    assert!(effects.contains(&DocumentEffect::Highlight));
+    assert_eq!(untouched.language(), &language("Shell"));
+
+    let mut chosen = placeholder_of("/tmp/run");
+    let _ = chosen.handle(
+        DocumentEvent::Choose(LanguageChoice::of(&language("Markdown"), false)),
+        &config(),
+    );
+    let _ = chosen.handle(opened_with(&read, text, 0), &config());
+    assert_eq!(chosen.language(), &language("Markdown"));
+}
+
+/// 読み込み中に言語の定義を読み直していれば、読んだものの言語と名前が同じでも、仮の画面の（新しい）定義を使う
+#[test]
+fn a_definition_reloaded_while_loading_stays_after_opening() {
+    let old = sample_language("Sample Notes", false, "extensions = [\"zznotes\"]\n");
+    let new = sample_language(
+        "Sample Notes",
+        false,
+        "extensions = [\"zznotes\"]\nline_comment = \"#\"\n",
+    );
+    let text = "note\n";
+    let path = PathBuf::from("/tmp/a.zznotes");
+    let read = Document::from_file(
+        path.clone(),
+        &decoded(text),
+        old.clone(),
+        KnownDisk::Unknown,
+    );
+    let mut document = Document::from_file(path, &DecodedFile::empty(), old, KnownDisk::Unknown);
+    let _ = document.handle(DocumentEvent::OpeningStarted, &config());
+    let _ = document.handle(DocumentEvent::DefinitionReloaded(new.clone()), &config());
+    let _ = document.handle(opened_with(&read, text, 0), &config());
+    assert!(document.language().same_definition(&new));
+}
+
+/// 読んだ中身が機微な定義に当たれば、読み込み中にほかの言語を選んでいても、その言語にする（機微が勝つ）。当たった
+/// タブは、そのあと言語を選び直しても替えない
+#[test]
+fn content_matching_a_sensitive_definition_wins_after_opening() {
+    let secret = sample_language("Sample Header Secret", true, "first_line = \"^SECRET\"\n");
+    let text = "SECRET\nx\n";
+    let read = Document::from_file(
+        PathBuf::from("/tmp/data"),
+        &decoded(text),
+        secret.clone(),
+        KnownDisk::Unknown,
+    );
+    let mut document = placeholder_of("/tmp/data");
+    let _ = document.handle(
+        DocumentEvent::Choose(LanguageChoice::of(&language("Markdown"), false)),
+        &config(),
+    );
+    let _ = document.handle(opened_with(&read, text, 0), &config());
+    assert_eq!(document.language(), &secret);
+    assert!(document.is_sensitive());
+    assert!(!document.keeps_in_session());
+    assert!(!document.remembers_as_recent());
+    assert!(kept_notice(&document.handle(
+        DocumentEvent::SetLanguage(language("Markdown")),
+        &config()
+    )));
+}
+
+/// パスが機微な定義に当たった仮の画面は、読んだもので当たらなくても、当たったタブのまま（どちらかが当たれば当たった）
+#[test]
+fn a_placeholder_that_matched_a_sensitive_definition_stays_matched() {
+    let secret = sample_secret(true);
+    let path = PathBuf::from("/tmp/data.zzsecret");
+    let mut document = Document::from_file(
+        path.clone(),
+        &DecodedFile::empty(),
+        secret.clone(),
+        KnownDisk::Unknown,
+    );
+    let _ = document.handle(DocumentEvent::OpeningStarted, &config());
+    let text = "x\n";
+    let mut read = Document::restore(document.snapshot(), text);
+    assert!(!read.detected_sensitive);
+    read.location = Location::File(path);
+    let _ = document.handle(opened_with(&read, text, 0), &config());
+    assert!(kept_notice(&document.handle(
+        DocumentEvent::SetLanguage(language("Markdown")),
+        &config()
+    )));
+}
+
+/// 読んだテキストが重く、仮の画面は折り返していれば、中身を入れる前に折り返しを切ってもらい、開いたときと同じ
+/// 知らせを最後に出す。読み込み中に `:set wrap` と選んでいれば、切らない
+#[test]
+fn opening_a_large_text_turns_off_wrapping_before_populating() {
+    let config = config();
+    let text = text_of(LARGE_TEXT_BYTES + 1);
+    let read = from_file("/tmp/a.txt", &decoded(&text));
+    let notice = read.opening_notice(&config).unwrap();
+    let mut document = placeholder_of("/tmp/a.txt");
+    assert!(document.soft_wraps(&config));
+    assert_eq!(
+        document.handle(opened_with(&read, &text, 0), &config),
+        [
+            DocumentEffect::TurnOffSoftWrap,
+            DocumentEffect::Highlight,
+            populate(&text),
+            DocumentEffect::MoveCursor(0),
+            DocumentEffect::Persist,
+            DocumentEffect::Notify(notice),
+        ]
+    );
+    assert!(!document.soft_wraps(&config));
+    assert!(document.soft_wrap_off_for_size(&config));
+
+    let mut chosen = placeholder_of("/tmp/a.txt");
+    let _ = chosen.handle(
+        DocumentEvent::SetOption(VimOption::Wrap, Toggle::On),
+        &config,
+    );
+    let effects = chosen.handle(opened_with(&read, &text, 0), &config);
+    assert!(!effects.contains(&DocumentEffect::TurnOffSoftWrap));
+    assert!(chosen.soft_wraps(&config));
+}
+
+/// 読み終えたら、仮の画面の世代から続けて上げる（仮の画面で頼んだ裏の問い合わせは古くなる）
+#[test]
+fn opening_bumps_the_generation_and_makes_earlier_tickets_stale() {
+    let text = "abc\n";
+    let read = from_file("/tmp/a.txt", &decoded(text));
+    let mut document = placeholder_of("/tmp/a.txt");
+    let _ = document.handle(edited(0), &config());
+    let generation = document.generation();
+    assert!(generation > read.generation());
+    let ticket = document.disk_ticket();
+    let _ = document.handle(opened_with(&read, text, 0), &config());
+    assert_eq!(document.generation(), generation + 1);
+    assert!(!document.is_current(ticket));
+}
+
+/// 入れた中身が最初の版: 編集すれば保存していない変更、元に戻して最初の版に戻れば保存済み。保存していない変更を
+/// 残した戻したタブは、保存していない変更のまま
+#[test]
+fn the_populated_text_is_the_first_revision() {
+    let text = "abc\n";
+    let read = from_file("/tmp/a.txt", &decoded(text));
+    let mut document = placeholder_of("/tmp/a.txt");
+    let _ = document.handle(opened_with(&read, text, 0), &config());
+    assert_eq!(document.changes(), Changes::Saved);
+    assert_eq!(
+        document.handle(edited(1), &config()),
+        [DocumentEffect::Highlight, DocumentEffect::Persist]
+    );
+    assert_eq!(document.changes(), Changes::Unsaved);
+    let _ = document.handle(edited(0), &config());
+    assert_eq!(document.changes(), Changes::Saved);
+
+    let mut snapshot = read.snapshot();
+    snapshot.changes = Changes::Unsaved;
+    let restored = Document::restore(snapshot.clone(), "abcx\n");
+    let mut placeholder = Document::restore(snapshot, "");
+    let _ = placeholder.handle(DocumentEvent::OpeningStarted, &config());
+    let _ = placeholder.handle(opened_with(&restored, "abcx\n", 2), &config());
+    assert_eq!(placeholder.changes(), Changes::Unsaved);
+}
+
+/// 付帯情報ごと渡す Event のログの行には、ファイルの場所はファイルの名前だけを出す（テストのビルドは中身を見せるので、
+/// 見せる形がパスの `Debug` と同じことだけを確かめる）
+#[test]
+fn a_location_shows_like_a_path() {
+    assert_eq!(
+        format!("{:?}", Location::File(PathBuf::from("/tmp/a.txt"))),
+        format!("File({:?})", Path::new("/tmp/a.txt"))
+    );
+    assert_eq!(format!("{:?}", Location::Untitled), "Untitled");
+}
+
+/// 読み込み中に何も変えていなければ、中身を入れた付帯情報は、読んだもので作った付帯情報と同じ答えを返す
+/// （ファイルを開く途中と、戻したタブを読む途中の 2 つの入口）
+mod opening_model {
+    use super::*;
+    use proptest::prelude::*;
+    use std::sync::LazyLock;
+
+    /// 組み込みの言語の一覧（例ごとに作り直さない）
+    static LANGUAGES: LazyLock<Languages> = LazyLock::new(Languages::builtin);
+
+    /// 比べる答え
+    #[derive(Debug, PartialEq)]
+    #[expect(
+        clippy::struct_excessive_bools,
+        reason = "問い合わせの答えをそのまま並べる。答えが真偽のものが多い"
+    )]
+    struct Answers {
+        language: Language,
+        weight: TextWeight,
+        soft_wraps: bool,
+        invisibles: bool,
+        highlights: bool,
+        table: Option<Delimiter>,
+        previews: bool,
+        sensitive: bool,
+        keeps_in_session: bool,
+        changes: Changes,
+        title: TabName,
+        snapshot: Snapshot,
+        notice: Option<DocumentNotice>,
+        masks_fields: bool,
+    }
+
+    fn answers(document: &Document, text: &str, config: &AppConfig) -> Answers {
+        Answers {
+            language: document.language().clone(),
+            weight: document.weight(),
+            soft_wraps: document.soft_wraps(config),
+            invisibles: document.shows_invisibles(),
+            highlights: document.highlights(),
+            table: document.table(config),
+            previews: document.previews(),
+            sensitive: document.is_sensitive(),
+            keeps_in_session: document.keeps_in_session(),
+            changes: document.changes(),
+            title: document.title(&StringText::new(text)),
+            snapshot: document.snapshot(),
+            notice: document.opening_notice(config),
+            masks_fields: document.masks_fields(),
+        }
+    }
+
+    fn paths() -> impl Strategy<Value = &'static str> {
+        prop::sample::select(vec![
+            "/tmp/a.txt",
+            "/tmp/a.csv",
+            "/tmp/a.md",
+            "/tmp/a.rs",
+            "/tmp/run",
+        ])
+    }
+
+    /// 読む中身（空・ふつう・1 行目で言語が決まる・セルの中の改行・改行の混在・長い行・大きい）
+    fn texts() -> impl Strategy<Value = String> {
+        prop::sample::select(vec![
+            String::new(),
+            "abc\n".to_string(),
+            "#!/bin/sh\necho あ\n".to_string(),
+            "a,b\r\n1,\"x\ny\"\r\n".to_string(),
+            "a\r\nb\nc\r\n".to_string(),
+            "x".repeat(crate::layout::LONG_LINE_BYTES + 1),
+            text_of(LARGE_TEXT_BYTES + 1),
+        ])
+    }
+
+    fn overrides() -> impl Strategy<Value = Override> {
+        prop::sample::select(vec![Override::FollowConfig, Override::On, Override::Off])
+    }
+
+    fn view_options() -> impl Strategy<Value = ViewOptions> {
+        (
+            overrides(),
+            overrides(),
+            overrides(),
+            overrides(),
+            overrides(),
+            overrides(),
+            prop::option::of(Just(TabWidth::new(8).unwrap())),
+        )
+            .prop_map(
+                |(soft_wrap, line_numbers, invisibles, table, preview, highlight, tab_width)| {
+                    ViewOptions {
+                        soft_wrap,
+                        line_numbers,
+                        invisibles,
+                        table,
+                        preview,
+                        tab_width,
+                        highlight,
+                    }
+                },
+            )
+    }
+
+    fn configs() -> impl Strategy<Value = AppConfig> {
+        (any::<bool>(), any::<bool>(), any::<bool>()).prop_map(|(soft_wrap, csv_wrap, table)| {
+            let mut config = AppConfig::default();
+            config.editor.soft_wrap = soft_wrap;
+            config.csv.soft_wrap = csv_wrap;
+            config.csv.table = table;
+            config
+        })
+    }
+
+    /// 中身を入れた（返った依頼の中身とカーソルも確かめる）
+    fn populated(
+        mut placeholder: Document,
+        read: &Document,
+        text: &str,
+        cursor: usize,
+        config: &AppConfig,
+    ) -> Document {
+        let effects = placeholder.handle(opened_with(read, text, cursor), config);
+        assert!(effects.contains(&populate(text)), "{effects:?}");
+        assert!(effects.contains(&DocumentEffect::MoveCursor(
+            text.floor_char_boundary(cursor)
+        )));
+        placeholder
+    }
+
+    proptest! {
+        /// ファイルを開く途中: 仮の画面はパスと空の中身で作り、読んだものはパスと読んだ中身で作る
+        #[test]
+        fn a_file_opened_without_changes_answers_like_the_file_read(
+            path in paths(),
+            text in texts(),
+            config in configs(),
+            stamped in any::<bool>(),
+            cursor in 0usize..40,
+        ) {
+            let disk = if stamped { KnownDisk::from(Some(stamp(1, 4))) } else { KnownDisk::Unknown };
+            let mut placeholder = Document::from_file(
+                PathBuf::from(path),
+                &DecodedFile::empty(),
+                LANGUAGES.detect(path, ""),
+                KnownDisk::Unknown,
+            );
+            let _ = placeholder.handle(DocumentEvent::OpeningStarted, &config);
+            let decoded = decoded(&text);
+            let read = Document::from_file(
+                PathBuf::from(path),
+                &decoded,
+                LANGUAGES.detect(path, &text),
+                disk,
+            );
+            let document = populated(placeholder, &read, &text, cursor, &config);
+            prop_assert_eq!(answers(&document, &text, &config), answers(&read, &text, &config));
+        }
+
+        /// 戻したタブを読む途中: 仮の画面は残した付帯情報と空の中身で作り、読んだものは同じ付帯情報と読んだ中身で作る
+        #[test]
+        fn a_restored_tab_opened_without_changes_answers_like_the_tab_read(
+            path in paths(),
+            text in texts(),
+            config in configs(),
+            options in view_options(),
+            (read_only, unsaved) in (any::<bool>(), any::<bool>()),
+            header_row in prop::option::of(0usize..2),
+            frozen_columns in 0usize..3,
+            cursor in 0usize..40,
+        ) {
+            let mut snapshot = Document::from_file(
+                PathBuf::from(path),
+                &decoded(&text),
+                LANGUAGES.detect(path, &text),
+                KnownDisk::from(Some(stamp(1, 4))),
+            )
+            .snapshot();
+            snapshot.options = options;
+            snapshot.access = if read_only { Access::ReadOnly } else { Access::Editable };
+            snapshot.changes = if unsaved { Changes::Unsaved } else { Changes::Saved };
+            snapshot.header_row = header_row;
+            snapshot.frozen_columns = frozen_columns;
+            let mut placeholder = Document::restore(snapshot.clone(), "");
+            let _ = placeholder.handle(DocumentEvent::OpeningStarted, &config);
+            let read = Document::restore(snapshot, &text);
+            let document = populated(placeholder, &read, &text, cursor, &config);
+            prop_assert_eq!(answers(&document, &text, &config), answers(&read, &text, &config));
+        }
+    }
+}
