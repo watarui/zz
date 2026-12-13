@@ -1065,6 +1065,7 @@ impl LoggedEvent {
             FindEvent::PatternChanged(_)
             | FindEvent::ReplacementChanged(_)
             | FindEvent::TextChanged
+            | FindEvent::TextPopulated
             | FindEvent::SelectionChanged
             | FindEvent::Counted { .. }
             | FindEvent::Replaced { .. } => Self::Quiet,

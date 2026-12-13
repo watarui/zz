@@ -91,6 +91,10 @@ pub enum FindEvent<'a> {
     UseSelection,
     /// テキストが変わった（一致を数え直す）
     TextChanged,
+    /// 読み込み中のタブ（仮の画面）に、読んだ中身を入れた（読み込み中は空の中身を探していた）。開いていれば、語を
+    /// 打ったときと同じく、選択の位置（入れたあとのカーソル）から後ろの最初の一致（なければ先頭の一致）を選び、
+    /// 数え直す。語が空か、正規表現を組み立てられなければ、選ばずに数え直すだけ。閉じていれば何もしない
+    TextPopulated,
     /// 選択が変わった（何番目の一致かを合わせる）
     SelectionChanged,
     /// 頼んだ数え（[`FindEffect::Count`]）が済んだ。世代が今のものでなければ捨てる
@@ -517,6 +521,12 @@ impl FindBar {
                     return Vec::new();
                 }
                 self.recount().into_iter().collect()
+            }
+            FindEvent::TextPopulated => {
+                if self.state == BarState::Hidden {
+                    return Vec::new();
+                }
+                self.incremental(text, &selection)
             }
             FindEvent::SelectionChanged => Vec::new(),
             FindEvent::Counted {
@@ -1780,5 +1790,70 @@ mod tests {
             h.send(FindEvent::Next(Direction::Forward)),
             [FindEffect::Select(10..13)]
         );
+    }
+
+    /// 一致がない
+    const NO_MATCHES: &[Range<usize>] = &[];
+
+    /// 読み込み中のタブ（空の中身）で開いて語を打っていたら、読んだ中身を入れたときに、入れたあとのカーソルから後ろの
+    /// 最初の一致を選んで数え直す（なければ先頭の一致）
+    #[test]
+    fn populating_selects_the_first_match_after_the_cursor_and_counts_again() {
+        let mut h = Harness::new("");
+        h.send(FindEvent::Show);
+        assert_eq!(h.send(FindEvent::PatternChanged("ab".into())), Vec::new());
+        assert_eq!(h.bar.matches(), NO_MATCHES);
+        h.text = StringText::new("ab x ab y ab");
+        h.selection = 4..4;
+        let effects = h.send_raw(FindEvent::TextPopulated);
+        let (generation, query) = count_request(&effects);
+        assert_eq!(
+            effects,
+            [
+                FindEffect::Select(5..7),
+                FindEffect::Count { generation, query }
+            ]
+        );
+        h.send(FindEvent::TextChanged);
+        assert_eq!(h.bar.matches(), [0..2, 5..7, 10..12]);
+        assert_eq!(h.bar.current(), Some(1));
+
+        let mut h = Harness::new("");
+        h.send(FindEvent::Show);
+        h.send(FindEvent::PatternChanged("ab".into()));
+        h.text = StringText::new("ab x");
+        h.selection = 3..3;
+        assert_eq!(h.send(FindEvent::TextPopulated), [FindEffect::Select(0..2)]);
+    }
+
+    /// 語が空か、正規表現を組み立てられなければ、選ばずに数え直すだけ（一致はない）
+    #[test]
+    fn populating_without_a_searchable_pattern_selects_nothing() {
+        let mut h = Harness::new("");
+        h.send(FindEvent::Show);
+        h.text = StringText::new("ab ab");
+        assert_eq!(h.send_raw(FindEvent::TextPopulated), Vec::new());
+        assert!(h.bar.is_counted());
+        assert_eq!(h.bar.matches(), NO_MATCHES);
+
+        let mut h = Harness::new("");
+        h.send(FindEvent::Show);
+        h.send(FindEvent::ToggleRegex);
+        h.send(FindEvent::PatternChanged("(".into()));
+        h.text = StringText::new("( (");
+        assert_eq!(h.send_raw(FindEvent::TextPopulated), Vec::new());
+        assert_eq!(h.bar.matches(), NO_MATCHES);
+    }
+
+    /// 閉じていれば、読んだ中身を入れても何もしない（数え直しも頼まない）
+    #[test]
+    fn populating_a_hidden_bar_does_nothing() {
+        let mut h = Harness::new("");
+        h.send(FindEvent::Show);
+        h.send(FindEvent::PatternChanged("ab".into()));
+        h.send(FindEvent::Hide);
+        h.text = StringText::new("ab ab");
+        assert_eq!(h.send_raw(FindEvent::TextPopulated), Vec::new());
+        assert_eq!(h.bar.state(), BarState::Hidden);
     }
 }
