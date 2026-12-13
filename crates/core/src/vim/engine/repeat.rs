@@ -2,7 +2,8 @@
 //!
 //! Normal / Visual モードで入力途中のキーがないところからキーを記録し、テキストを変えたら直前の変更として残す。
 //! Insert モードに入ったなら、抜けるときに入力した文字列も加える。`.` は記録したキーを処理し直す。
-//! Visual モードの選択に当てた変更は、選択を作り直すキーを頭に足して残す（[`Step::record_visual_selection`]）。
+//! Visual モードの選択に当てた変更は、選択を作ったキーから残す。打ち直せない選択（`gv`・マウスなど）なら、同じ大きさを
+//! 選び直すキーを頭に足す（[`Step::record_visual_selection`]）。
 
 use std::borrow::Cow;
 use std::ops::Range;
@@ -17,14 +18,14 @@ use crate::vim::effect::{CommandLineKind, Reaction, VimEffect};
 use crate::vim::input::{Event, SelectionHead, View, Viewport, Wrap};
 use crate::vim::placed_cursors::narrowed;
 use crate::vim::state::{
-    ChangeRecording, CommandLine, Inserted, LastChange, Mode, ReplayStep, Visual, VisualKind,
+    ChangeRecording, CommandLine, Inserted, LastChange, Mode, ReplayStep, VisualKeys,
 };
 use crate::vim::text::VimText;
 
 use super::Step;
 use super::insert::untouched_indent;
 use super::line_undo::save_line_before_inserting;
-use super::read_only::{names_read_only, type_inserted};
+use super::read_only::type_inserted;
 
 /// `before` と `after` の違う所: `before` の中の範囲と、そこに入る `after` の文字列（前後の同じ所を除く。文字の境界に合わせる）
 pub(in crate::vim) fn changed_span<'b>(before: &str, after: &'b str) -> (Range<usize>, &'b str) {
@@ -78,15 +79,18 @@ pub(super) fn cursor_after(effects: &[VimEffect], from: usize) -> usize {
     })
 }
 
-/// 記録したキーの頭の回数を `count` に差し替える（`3dw` を `5.` で繰り返すと `5dw`）。
+/// 記録したキーの頭の回数を `count` に差し替える（`3dw` を `5.` で繰り返すと `5dw`）。Visual モードの変更
+/// （記録は選択を作るキーから始まる）は、差し替えずに頭に足す（Neovim 0.13 と同じ。`3vld` を `2.` で `23vld`、
+/// 同じ大きさを選び直す `1vd` を `2.` で `21vd`）。
 ///
 /// 記録は入力途中のキーがないところから始まり、テキストを変えたものだけが残る。`0` だけでは
 /// 行頭へ動くだけで変更にならないので、記録が `0` で始まることはなく、頭の数字はいつも回数。
 fn with_count(keys: &[KeyInput], count: usize, at: Millis) -> Vec<KeyInput> {
-    let is_digit = |key: &KeyInput| {
-        matches!(key.key, Key::Char(ch) if ch.is_ascii_digit()) && key.modifier == Modifier::None
+    let digits = if enters_visual(keys) {
+        0
+    } else {
+        keys.iter().take_while(|key| is_digit(key)).count()
     };
-    let digits = keys.iter().take_while(|key| is_digit(key)).count();
     let rest = &keys[digits..];
     count
         .to_string()
@@ -96,18 +100,52 @@ fn with_count(keys: &[KeyInput], count: usize, at: Millis) -> Vec<KeyInput> {
         .collect()
 }
 
-/// 番号のレジスタ（`"1`〜`"8`）を前に付けた変更を `.` で繰り返すときは、次の番号のレジスタを使う
-/// （`"1p..` は `"2p` `"3p` を貼る。`"9` はそのまま。Vim と同じ）。前に付けたレジスタは、記録の頭の回数と、
-/// Visual の選択を作り直すキー（[`Step::visual_selection_keys`]）のあとにある
-fn next_numbered(keys: &mut [KeyInput]) {
-    let leading = |key: &KeyInput| match (key.key, key.modifier) {
-        (Key::Char(ch), Modifier::None) => {
-            ch.is_ascii_digit() || matches!(ch, 'v' | 'V' | 'j' | 'l' | '$')
+/// 記録した変更 `keys` が、Visual モードに入るキー（`v` `V` `Ctrl-V` `gn` `gN`）から始まるか（頭の回数と
+/// レジスタ `"x` のあと）。Normal モードの変更は、これらのキーから始まらない
+fn enters_visual(keys: &[KeyInput]) -> bool {
+    match command_keys(keys) {
+        [first, ..] if first.key == Key::Char('v') => true,
+        [first, ..] if first.key == Key::Char('V') => first.modifier == Modifier::None,
+        [first, second, ..] => {
+            first.key == Key::Char('g')
+                && first.modifier == Modifier::None
+                && matches!(second.key, Key::Char('n' | 'N'))
+                && second.modifier == Modifier::None
         }
-        (Key::Char('v'), Modifier::Control) => true,
         _ => false,
-    };
-    let start = keys.iter().take_while(|key| leading(key)).count();
+    }
+}
+
+/// コマンドのキー `keys` のうち、コマンドそのもののキー（頭の回数とレジスタ `"x` のあと）
+fn command_key(keys: &[KeyInput]) -> Option<KeyInput> {
+    command_keys(keys).first().copied()
+}
+
+/// `keys` から頭の回数とレジスタ `"x` を除いたもの
+fn command_keys(keys: &[KeyInput]) -> &[KeyInput] {
+    let mut rest = keys;
+    loop {
+        match rest {
+            [key, more @ ..] if is_digit(key) => rest = more,
+            [quote, _, more @ ..] if quote.key == Key::Char('"') => rest = more,
+            _ => return rest,
+        }
+    }
+}
+
+fn is_digit(key: &KeyInput) -> bool {
+    matches!(key.key, Key::Char(ch) if ch.is_ascii_digit()) && key.modifier == Modifier::None
+}
+
+/// 番号のレジスタ（`"1`〜`"8`）を前に付けた変更を `.` で繰り返すときは、次の番号のレジスタを使う
+/// （`"1p..` は `"2p` `"3p` を貼る。`"9` はそのまま。Vim と同じ）。前に付けたレジスタは、記録の頭の回数のあとにある。
+/// Visual モードの変更（記録は選択を作るキーから始まる）では進めない（Neovim 0.13 の `.` は、選択のキーのあとの
+/// レジスタを読み替えない）
+fn next_numbered(keys: &mut [KeyInput]) {
+    if enters_visual(keys) {
+        return;
+    }
+    let start = keys.iter().take_while(|key| is_digit(key)).count();
     if let Some([quote, name, ..]) = keys.get_mut(start..)
         && quote.key == Key::Char('"')
         && quote.modifier == Modifier::None
@@ -130,17 +168,33 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             && pending.continuation.is_none();
         if is_repeat {
             self.vim.pending.count = None;
-            self.repeat_last_change(pending.count, input);
-            // 繰り返した変更も、置いたカーソルのそれぞれで繰り返す
-            self.finished_change = self.vim.memory.last_change.is_some();
+            let finished = self.repeat_last_change(pending.count, input);
+            // 繰り返した変更も、置いたカーソルのそれぞれで繰り返す（選択のキーで失敗したら、変更を終えていないので
+            // 繰り返さない）
+            self.finished_change = finished && self.vim.memory.last_change.is_some();
         }
         is_repeat
     }
 
-    /// 変更を `.` で繰り返せるよう、Normal / Visual モードで入力途中のキーがないところからキーを記録する
+    /// 変更を `.` で繰り返せるよう、Normal / Visual モードで入力途中のキーがないところからキーを記録する。
+    /// Visual モードに入ったキーから記録を続けているなら（[`VisualKeys::Typed`]）、Visual モードのコマンドは
+    /// 記録に足していく（今のコマンドの始まりを覚える）
     pub(super) fn record_key(&mut self, key: Key, control: bool, input: KeyInput) {
-        if matches!(self.vim.mode, Mode::Normal | Mode::Visual(_)) && self.vim.pending.is_idle() {
-            self.vim.memory.recording = Some(ChangeRecording::default());
+        if self.vim.pending.is_idle() {
+            match (&self.vim.mode, &mut self.vim.memory.recording) {
+                (
+                    Mode::Visual(_),
+                    Some(ChangeRecording {
+                        keys,
+                        visual_keys: VisualKeys::Typed { command },
+                        ..
+                    }),
+                ) => *command = keys.len(),
+                (Mode::Normal | Mode::Visual(_), recording) => {
+                    *recording = Some(ChangeRecording::default());
+                }
+                _ => {}
+            }
         }
         if let Some(recording) = &mut self.vim.memory.recording {
             recording.keys.push(KeyInput {
@@ -155,52 +209,109 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         }
     }
 
-    /// Visual モードの選択に当てた変更（`Vj>` `vd` `Vjc` …）を `.` で繰り返せるよう、選択を作り直すキー。Vim と同じく、`.` はカーソルの位置から同じ大きさを選び直す（行単位なら同じ行数、
-    /// 文字単位の 1 行なら同じ文字数、複数行なら同じ行数で最後の行の同じ列まで、矩形なら同じ行数と幅）
-    ///
-    /// オペレータが上下に動くときの列（矩形の `$`）を忘れる前に作るので、キーを処理する前に呼ぶ
-    pub(super) fn visual_selection_keys(&self, visual: Visual, at: Millis) -> Vec<KeyInput> {
-        let key = |ch: char| KeyInput::plain(Key::Char(ch), at);
-        let repeat = |times: usize, ch: char| -> Vec<KeyInput> {
-            if times == 0 {
-                return Vec::new();
-            }
-            times.to_string().chars().chain([ch]).map(key).collect()
-        };
-        let (lower, upper) = (visual.lower(), visual.upper());
-        let lines = self.text.line(upper) - self.text.line(lower);
-        let mut keys = vec![match visual.kind {
-            VisualKind::Char => key('v'),
-            VisualKind::Line => key('V'),
-            VisualKind::Block => KeyInput {
-                key: Key::Char('v'),
-                modifier: Modifier::Control,
-                at,
-            },
-        }];
-        keys.extend(repeat(lines, 'j'));
-        match visual.kind {
-            VisualKind::Line => {}
-            VisualKind::Char if lines == 0 => {
-                let width = self.text.column(upper) - self.text.column(lower);
-                keys.extend(repeat(width, 'l'));
-            }
-            VisualKind::Char => {
-                keys.push(key('0'));
-                keys.extend(repeat(self.text.column(upper), 'l'));
-            }
-            VisualKind::Block => match self.block_columns(visual) {
-                (left, Some(right)) => keys.extend(repeat(right - left, 'l')),
-                (_, None) => keys.push(key('$')),
-            },
+    /// 選択に当てた変更の記録の頭に、同じ大きさを選び直すキー `1v` を足す（Neovim 0.13 と同じ。回数付きの `v` は、
+    /// 当てた選択の大きさ [`crate::vim::state::Reselect`] を選び直す）。選択を作ったキーを記録に残しているなら
+    /// （[`VisualKeys::Typed`]）、記録はもう選択のキーから始まっている
+    pub(super) fn record_visual_selection(&mut self, at: Millis) {
+        if let Some(recording) = &mut self.vim.memory.recording
+            && recording.visual_keys == VisualKeys::SameSize
+        {
+            let keys = ['1', 'v'].map(|ch| KeyInput::plain(Key::Char(ch), at));
+            recording.keys.splice(0..0, keys);
         }
-        keys
     }
 
-    /// 選択に当てた変更の記録の頭に、選択を作り直すキー（[`Self::visual_selection_keys`]）を足す
-    pub(super) fn record_visual_selection(&mut self, keys: Vec<KeyInput>) {
+    /// Normal モードのキー（`v` `V` `Ctrl-V` `gn`）で Visual モードに入った: ここから選択を作るキーを記録に残す
+    /// （[`VisualKeys::Typed`]。記録はこのキーと、前に打った回数から始まっている）
+    pub(super) fn keep_visual_keys(&mut self) {
         if let Some(recording) = &mut self.vim.memory.recording {
-            recording.keys.splice(0..0, keys);
+            recording.visual_keys = VisualKeys::Typed {
+                command: recording.keys.len(),
+            };
+        }
+    }
+
+    /// 打ち直せないもの（`gv`・マウス・ラベルジャンプ・画面送り・マクロ）で選択を作った・変えた: `.` は同じ大きさを
+    /// 選び直す（[`VisualKeys::SameSize`]。Neovim の `1v`）
+    pub(super) fn reselect_same_size(&mut self) {
+        if let Some(recording) = &mut self.vim.memory.recording {
+            recording.visual_keys = VisualKeys::SameSize;
+        }
+    }
+
+    /// Visual モードのまま、選択を変えるコマンドを打ち終えた（入力途中のキーがない）: 選択を作るキーを残している
+    /// 記録（[`VisualKeys::Typed`]）から、`.` で打ち直さないものを外す。Neovim 0.13 と同じく、
+    ///
+    /// - 鳴らして（エラーの知らせを出さずに失敗して）カーソルが動かなかったコマンドは外す（`v` の行で `vj` の `j`）。
+    ///   エラーの知らせを出したもの（見つからない `n`）は残し、打ち直したときにまた失敗する
+    /// - マクロのキー（`q` `@`）は外す。画面送りのキー（`Ctrl-D` など）も、選択を動かさなければ外す
+    /// - マクロ・画面送りで選択が動いた、ラベルジャンプを始めたなら、同じ大きさで選び直す
+    ///
+    /// `head_before` はキーを打つ前のカーソル、`out_from` はこのキーの依頼が始まる所
+    pub(super) fn finish_visual_command(&mut self, head_before: usize, out_from: usize) {
+        let Some(visual) = self.vim.mode.visual() else {
+            return;
+        };
+        if !self.vim.pending.is_idle() {
+            return;
+        }
+        if self.vim.label_jump.is_some() {
+            self.reselect_same_size();
+            return;
+        }
+        let errored = self.out[out_from..]
+            .iter()
+            .any(|effect| matches!(effect, VimEffect::Notify(notice) if notice.is_error()));
+        let beeped = self.vim.failed && !errored;
+        let moved = visual.head != head_before;
+        let Some(recording) = &mut self.vim.memory.recording else {
+            return;
+        };
+        let VisualKeys::Typed { command } = recording.visual_keys else {
+            return;
+        };
+        let unretyped = recording
+            .keys
+            .get(command..)
+            .and_then(command_key)
+            .is_some_and(|key| {
+                matches!(
+                    (key.key, key.modifier),
+                    (Key::Char('q' | '@'), Modifier::None)
+                        | (
+                            Key::Char('d' | 'u' | 'f' | 'b' | 'e' | 'y'),
+                            Modifier::Control
+                        )
+                )
+            });
+        match (unretyped, moved) {
+            (true, true) => recording.visual_keys = VisualKeys::SameSize,
+            (true, false) => recording.keys.truncate(command),
+            (false, false) if beeped => recording.keys.truncate(command),
+            (false, _) => {}
+        }
+    }
+
+    /// Visual モードから開いたコマンドライン（`line`）を閉じた（`submitted` なら確定した）あと: 選択を作るキーを
+    /// 残している記録（[`VisualKeys::Typed`]）で、検索で選択を広げたなら打った文字と Enter を残す（確定したときに
+    /// 足してある）。見つからずに動かなかった検索と、取り消したコマンドラインは外す。Ex コマンドで Visual モードを
+    /// 抜けたなら、`.` で繰り返す変更ではないので記録を捨てる
+    pub(super) fn finish_visual_command_line(&mut self, line: &CommandLine, submitted: bool) {
+        let Some(opened) = line.visual else {
+            return;
+        };
+        let current = self.vim.mode.visual();
+        let memory = &mut self.vim.memory;
+        let Some(recording) = &mut memory.recording else {
+            return;
+        };
+        let VisualKeys::Typed { command } = recording.visual_keys else {
+            return;
+        };
+        match current {
+            Some(visual) if submitted && visual.head != opened.head => {}
+            Some(_) => recording.keys.truncate(command),
+            None => memory.recording = None,
         }
     }
 
@@ -228,8 +339,10 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 memory.recording = None;
             }
             // 入力途中のキーがある間（`d2` `V3>` の `3`）と、Insert・置換モードを抜けるまでは記録を続ける。
-            // Visual モードで入力途中のキーがないときの記録は、次のキーが作り直す（[`Self::record_key`]）。
-            // オペレータのあとの検索（`d/foo`）も、確定するまで続ける（打った文字は確定したときに足す）
+            // Visual モードで入力途中のキーがないときの記録は、次のキーが作り直すか、選択を作るキーとして続ける
+            // （[`Self::record_key`]）。オペレータのあとの検索（`d/foo`）も、確定するまで続ける（打った文字は
+            // 確定したときに足す）。選択を作るキーを残しているなら、Visual モードから開いたコマンドラインも、
+            // 閉じるまで続ける（[`Self::finish_visual_command_line`]）
             Mode::Normal
             | Mode::Insert(_)
             | Mode::Replace(_)
@@ -239,6 +352,9 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 operator: Some(_),
                 ..
             }) => {}
+            Mode::CommandLine(CommandLine {
+                visual: Some(_), ..
+            }) if matches!(recording.visual_keys, VisualKeys::Typed { .. }) => {}
             Mode::CommandLine(_) => memory.recording = None,
         }
     }
@@ -341,29 +457,45 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     /// 打てば番号が進む）。
     ///
     /// キーごとに前のキーの編集を当てたテキストが要るので、ここだけはテキストを写す。
-    fn repeat_last_change(&mut self, count: Option<usize>, input: KeyInput) {
+    /// 選択のキーで失敗して止まったら false
+    fn repeat_last_change(&mut self, count: Option<usize>, input: KeyInput) -> bool {
         let retyping = std::mem::replace(&mut self.vim.retyping, true);
-        self.retype_last_change(count, input);
+        let finished = self.retype_last_change(count, input);
         self.vim.retyping = retyping;
+        finished
     }
 
-    /// [`Self::repeat_last_change`] の中身（打ち直すキーとして処理する）
-    fn retype_last_change(&mut self, count: Option<usize>, input: KeyInput) {
+    /// [`Self::repeat_last_change`] の中身（打ち直すキーとして処理する）。選択のキーで失敗したら、Visual モードを
+    /// 抜ける（Neovim は打ち直しを捨てたコマンドの終わりで、Visual モードを終える。上下に動くときの列は保つ）
+    fn retype_last_change(&mut self, count: Option<usize>, input: KeyInput) -> bool {
         let Some(mut change) = self.vim.memory.last_change.clone() else {
-            return;
+            return true;
         };
         if let Some(count) = count {
             change.keys = with_count(&change.keys, count, input.at);
         }
         next_numbered(&mut change.keys);
         let mut replay = Replay::new(self);
-        let (effects, _) = retype(self.vim, &mut replay, change, input.at);
+        let (mut effects, _) = retype(self.vim, &mut replay, change, input.at);
+        let stopped = self.vim.failed && self.vim.mode.visual().is_some();
+        if stopped {
+            let desired = self.vim.memory.desired_column;
+            let escape = KeyInput::plain(Key::Escape, input.at);
+            effects.extend(replay.run(self.vim, Event::Key(escape)));
+            self.vim.memory.desired_column = desired;
+            self.vim.failed = true;
+        }
         self.out.extend(effects);
+        !stopped
     }
 }
 
 /// 変更 `change` を、写し `replay` の今のカーソルで打ち直す（`.` と、置いたカーソルで繰り返す cascade）。出た依頼
-/// （写しに当てたもの）と、どれかのキーが失敗したかを返す
+/// （写しに当てたもの）と、どれかのキーが失敗したかを返す。
+///
+/// キーが失敗したら（鳴らした・エラーの知らせを出した）、残りのキーは打たない（Neovim は鳴らすときとエラーのときに、
+/// 打ち直している残りのキーを捨てる）。モードはそのときのまま: 選択のキーで失敗したら Visual モード、読むだけの
+/// レジスタへの変更（`".cw`）なら消さずに入力を始めた Insert モードに残る
 pub(super) fn retype(
     vim: &mut Vim,
     replay: &mut Replay<'_>,
@@ -371,40 +503,37 @@ pub(super) fn retype(
     at: Millis,
 ) -> (Vec<VimEffect>, bool) {
     let mut out = Vec::new();
-    let mut failed = false;
     // オペレータのあとの検索（`d/foo<CR>`）は、コマンドラインに打った文字をため、Enter で確定する
     // （入力欄は開かない）
     let mut typed = String::new();
     for key in &change.keys {
-        if !matches!(vim.mode, Mode::CommandLine(_)) {
-            out.extend(replay.run(vim, Event::Key(*key)));
-            failed |= vim.failed;
-            continue;
-        }
-        match key.key {
-            Key::Char(ch) => typed.push(ch),
-            Key::Enter => {
-                let submitted = std::mem::take(&mut typed);
-                let effects =
-                    replay.run(vim, Event::CommandLineSubmitted(submitted.as_str().into()));
-                failed |= vim.failed;
-                out.extend(effects);
+        if matches!(vim.mode, Mode::CommandLine(_)) {
+            match key.key {
+                Key::Char(ch) => typed.push(ch),
+                Key::Enter => {
+                    let submitted = std::mem::take(&mut typed);
+                    let effects =
+                        replay.run(vim, Event::CommandLineSubmitted(submitted.as_str().into()));
+                    out.extend(effects);
+                }
+                _ => {}
             }
-            _ => {}
+        } else {
+            out.extend(replay.run(vim, Event::Key(*key)));
+        }
+        if vim.failed {
+            out.retain(|effect| !matches!(effect, VimEffect::OpenCommandLine(_)));
+            return (out, true);
         }
     }
     out.retain(|effect| !matches!(effect, VimEffect::OpenCommandLine(_)));
-    // 読むだけのレジスタへの変更（`".cw`）は、消さずに入力を始めて鳴らしたところで止まり、Insert モードのまま
-    // （Neovim は鳴らすときに残りのキーを捨てる）
-    if vim.failed && names_read_only(&change.keys) {
-        return (out, true);
-    }
+    let mut failed = false;
     if matches!(vim.mode, Mode::Insert(_)) {
         let inserted = change.inserted.unwrap_or_default();
         out.extend(type_inserted(vim, replay, &change.pieces, &inserted));
         let escape = KeyInput::plain(Key::Escape, at);
         out.extend(replay.run(vim, Event::Key(escape)));
-        failed |= vim.failed;
+        failed = vim.failed;
     }
     (out, failed)
 }
@@ -933,6 +1062,11 @@ impl<'a> Replay<'a> {
     /// しない）
     pub(super) fn change_from_start(&mut self) {
         self.first_change_from = Some(self.started_at);
+    }
+
+    /// 写しのテキストを、もう置き換えたか
+    pub(super) const fn changed(&self) -> bool {
+        self.first_change_from.is_some()
     }
 
     /// 元に戻す・やり直すを写しの履歴で当てられず、再生をやめたか（続きを当てると違うテキストになる）
@@ -1483,6 +1617,15 @@ mod tests {
         assert_eq!(with_count(&keys("dw"), 5, Millis(0)), keys("5dw"));
     }
 
+    /// Visual モードの変更は、記録した回数の前に足す（Neovim 0.13 の `.` と同じ）
+    #[test]
+    fn count_is_put_in_front_of_a_visual_change() {
+        assert_eq!(with_count(&keys("3vld"), 2, Millis(0)), keys("23vld"));
+        assert_eq!(with_count(&keys("1vd"), 2, Millis(0)), keys("21vd"));
+        assert_eq!(with_count(&keys("Vjd"), 3, Millis(0)), keys("3Vjd"));
+        assert_eq!(with_count(&keys("gnd"), 2, Millis(0)), keys("2gnd"));
+    }
+
     proptest! {
         /// 違う所を置き換えると、元のテキストが新しいテキストになる
         #[test]
@@ -1493,9 +1636,10 @@ mod tests {
             prop_assert_eq!(rebuilt, after);
         }
 
-        /// 同じ回数で差し替え直しても変わらない
+        /// 同じ回数で差し替え直しても変わらない（Visual モードの変更は回数を足すので除く）
         #[test]
         fn replacing_the_count_is_idempotent(recorded in "([1-9][0-9]{0,2})?[a-z]{1,4}", count in 1usize..1000) {
+            prop_assume!(!enters_visual(&keys(&recorded)));
             let once = with_count(&keys(&recorded), count, Millis(0));
             prop_assert_eq!(with_count(&once, count, Millis(0)), once.clone());
         }

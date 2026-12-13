@@ -51,20 +51,21 @@ fn gp_puts_and_leaves_the_cursor_after_the_text() {
     ]);
 }
 
-/// 選択に貼ったあとの `.` は、選択を消すところだけを繰り返す（`P` はレジスタを変えずに消す）
+/// 選択に貼ったあとの `.` は、選択を作り直して同じレジスタをまた貼る（Neovim 0.13。`p` で入れ替えたなら、
+/// 次は無名レジスタに入った選択を貼る。`P` はレジスタを変えない）
 #[test]
-fn repeating_a_put_over_the_selection_deletes() {
+fn repeating_a_put_over_the_selection_puts_again() {
     check(&[
-        ("a|bc\ndef\nghi\njkl", "Vp.", "|def\nghi\njkl"),
-        ("a|bc\ndef\nghi\njkl", "Vgp.", "R\n|ghi\njkl"),
-        ("a|bc\ndef\nghi\njkl", "VP.", "|def\nghi\njkl"),
-        ("a|bc\ndef\nghi\njkl", "VgP.", "R\n|ghi\njkl"),
-        ("a|bc\ndef\nghi\njkl", "VP.p", "d|Ref\nghi\njkl"),
-        ("a|bc\ndef\nghi\njkl", "Vp.p", "def\n|R\nghi\njkl"),
-        ("a|bc def ghi", "yiwwviwp.", "abc ab|hi"),
-        ("a|bc def ghi", "yiwwviwgp.", "abc abc|i"),
-        ("a|bc def ghi", "yiwwviwP.p", "abc abhab|ci"),
-        ("|abc\ndef\nghi", "<C-v>jlyl<C-v>jgp.", "aabc\ndd|e\nghi"),
+        ("a|bc\ndef\nghi\njkl", "Vp.", "|abc\ndef\nghi\njkl"),
+        ("a|bc\ndef\nghi\njkl", "Vgp.", "R\nabc\n|ghi\njkl"),
+        ("a|bc\ndef\nghi\njkl", "VP.", "|R\ndef\nghi\njkl"),
+        ("a|bc\ndef\nghi\njkl", "VgP.", "R\nabc\n|ghi\njkl"),
+        ("a|bc\ndef\nghi\njkl", "VP.p", "R|R\ndef\nghi\njkl"),
+        ("a|bc\ndef\nghi\njkl", "Vp.p", "abc\n|R\ndef\nghi\njkl"),
+        ("a|bc def ghi", "yiwwviwp.", "abc de|f ghi"),
+        ("a|bc def ghi", "yiwwviwgp.", "abc abcdef|ghi"),
+        ("a|bc def ghi", "yiwwviwP.p", "abc abcab|c ghi"),
+        ("|abc\ndef\nghi", "<C-v>jlyl<C-v>jgp.", "aabc\nddeb\nghi|e"),
     ]);
 }
 
@@ -88,7 +89,8 @@ fn visual_gp_puts_over_the_selection_and_moves_past_it() {
         ("abc\nd|ef", "yiwggVGgp", "de|f"),
         ("abc\nd|ef", "ggyjVGgp", "abc\nde|f"),
         ("abc\nd|ef", "yyggVGp", "|def"),
-        ("00|9", "V2asgp3.", "|"),
+        // `3.` は `3V2asgp`（回数付きの `V` は、前に選んだ大きさの 3 倍を選ぶ）
+        ("00|9", "V2asgp3.", "00|9"),
         // 矩形の選択に貼る: 1 行の文字列なら最初の行の、貼ったものの後ろ
         ("a|bcd\ndefg\nghi", "yl<C-v>jlgp", "ab|d\ndbg\nghi"),
         ("a|bcd\ndefg\nghi", "yl<C-v>jlgP", "ab|d\ndbg\nghi"),
@@ -457,14 +459,14 @@ fn formatting_follows_the_details_of_neovim() {
             "bb\n//\ndddddddd\n(e)\n%\ndddddddd\n|*",
         )],
     );
-    // `.` は今のカーソルから選び直し、カーソルはそこに残す
+    // `.` は今のカーソルで選択のキーを打ち直し、カーソルは選び直した選択の動く側の端に残す
     check_with_width(
         3,
         &[
             (
                 "aaa bbb| ccc\nddd eee fff",
                 "vlgwj.",
-                "aaa\nbbb\nccc\n|ddd\neee\nfff",
+                "aaa\nbbb\nccc\nd|dd\neee\nfff",
             ),
             (
                 "aaa bbb| ccc\nddd eee fff",

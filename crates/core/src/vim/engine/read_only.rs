@@ -54,16 +54,6 @@ fn escape() -> Event<'static> {
     Event::Key(KeyInput::plain(Key::Escape, Millis::default()))
 }
 
-/// `.` で繰り返す変更のキーが、読むだけのレジスタを選んでいるか（`".cw`）
-pub(super) fn names_read_only(keys: &[KeyInput]) -> bool {
-    keys.windows(2).any(|pair| {
-        pair[0].key == Key::Char('"')
-            && pair[0].modifier == Modifier::None
-            && pair[1].modifier == Modifier::None
-            && matches!(pair[1].key, Key::Char(key) if matches!(RegisterName::parse(key), Some(RegisterName::ReadOnly(_))))
-    })
-}
-
 /// 入力したもの（`pieces` のあとに `text`）を、Insert モードの `replay` に入力し直す（`.` の入力の部分と同じ）
 pub(super) fn type_inserted(
     vim: &mut Vim,

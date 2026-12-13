@@ -822,3 +822,17 @@ fn deleting_an_empty_last_line_and_undoing_lands_on_it() {
         ("|abc\nx\n", "Go<Esc>ggu", "abc\n|x\n"),
     ]);
 }
+
+/// Visual Line の `@` で、変える前の行でマクロが失敗したら、段は Visual モードを始めた所でなく、最初に変えた
+/// コマンドの所を覚える（Neovim は `:normal` の中で鳴らすと打ち始めの所を捨てる）。先に変えていれば、失敗しても
+/// Visual モードを始めた所
+#[test]
+fn a_macro_failing_on_a_line_before_any_change_forgets_where_visual_began() {
+    check_marked(&[
+        ("|\n- a", "qqlr-qVj@qu", "\n-| a"),
+        ("|\n- a", "qq0f r-qVj@qu", "\n-| a"),
+        ("|\n- a", "qq0f r-qVj@qu<C-r>", "\n-|-a"),
+        ("|\ncd\nef", "qqlxquggVj@qu", "\nc|d\nef"),
+        ("|abc\n\nefg", "qqlxqulVjj@qu", "ab|c\n\nefg"),
+    ]);
+}

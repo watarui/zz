@@ -110,11 +110,13 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 self.search_from_command_line(input, &line, Direction::Backward);
             }
         }
+        self.finish_visual_command_line(&line, true);
     }
 
     pub(super) fn cancel_command_line(&mut self) {
         if let Some(line) = self.close_command_line() {
             self.restore_cursor(line.origin);
+            self.finish_visual_command_line(&line, false);
         }
     }
 

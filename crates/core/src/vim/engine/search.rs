@@ -848,11 +848,16 @@ impl<'a, T: TextSource + ?Sized> Step<'_, 'a, T> {
         } else {
             // 保ちたい列は動く前のまま（Neovim と同じ。`gnj` は前の列のまま下へ）
             self.vim.memory.desired_column = Some(self.kept_column(self.cursor()));
+            let entered = self.vim.mode.visual().is_none();
             self.set_visual(Visual {
                 kind: VisualKind::Char,
                 anchor,
                 head,
             });
+            // Normal モードの `gn` で入った Visual モードも、`.` は `gn` から打ち直す（次の一致を選ぶ）
+            if entered {
+                self.keep_visual_keys();
+            }
         }
     }
 

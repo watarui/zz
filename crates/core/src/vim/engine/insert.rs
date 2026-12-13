@@ -849,7 +849,11 @@ mod tests {
             ("|ab\ncd", "<C-v>jAx<CR>y<Esc>", "ax\n|yb\ncd"),
             ("a|bc\ndef", "<C-v>jIx<CR><Esc>", "ax\n|bc\ndef"),
             ("  |ab\n  cd", "<C-v>jA<CR><Esc>", "  a\n | b\n  cd"),
-            ("a|bc\ndef", "<C-v>jIx<CR>y<Esc>j.", "ax\nybc\nx\n|ydef"),
+            (
+                "a|bc\ndef\nghi",
+                "<C-v>jIx<CR>y<Esc>j.",
+                "ax\nybc\nx\n|ydef\nghi",
+            ),
             ("|ab\ncd", "<C-v>jIx<CR><BS>y<Esc>", "|xyab\nxycd"),
             // 1 行だけの矩形の `c` はふつうの Insert なので、改行のあと何も打たずに抜けたら自動の字下げを消す
             ("  x|a", "<C-v>cy<CR><Esc>", "  xy\n|"),

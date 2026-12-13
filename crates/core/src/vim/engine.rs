@@ -144,6 +144,7 @@ pub(super) fn handle<T: TextSource + ?Sized>(
         view,
         out: Vec::new(),
         finished_change: false,
+        escaped_visual: false,
     };
     let handled = step.dispatch(event, rewind_jumps);
     if !handled {
@@ -326,6 +327,9 @@ struct Step<'v, 'a, T: TextSource + ?Sized> {
     out: Vec<VimEffect>,
     /// このキーで、`.` で繰り返せる変更を終えた（置いたカーソルのそれぞれでも繰り返す。[`Step::cascade`]）
     finished_change: bool,
+    /// このキーで、オペレータを当てずに Visual モードを抜けた（Esc・同じ `v`・`gt`・選択の語を探す `*`、行ごとの
+    /// マクロなど）。回数付きの `v` が選び直す大きさ（[`super::state::Reselect`]）を覚えない
+    escaped_visual: bool,
 }
 
 impl<T: TextSource + ?Sized> Step<'_, '_, T> {
@@ -477,10 +481,12 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 }
                 self.record_key(key, control, input);
                 let before = self.vim.visual_to_remember();
-                let selection_keys =
-                    before.map(|last| self.visual_selection_keys(last.selection, input.at));
                 let visual_from = before.map(|last| self.visual_change_from(last.selection));
+                let out_from = self.out.len();
                 self.normal_key(key, control);
+                if let Some(before) = before {
+                    self.finish_visual_command(before.selection.head, out_from);
+                }
                 // Visual モードの選択を変えたなら、元に戻す段が覚えるカーソルは選択の頭（オペレータは自分で出す）
                 if let Some(from) = visual_from
                     && !self
@@ -495,9 +501,11 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 {
                     // `gv` と `:'<,'>` のために、抜ける直前の選択を覚えておく
                     self.vim.memory.last_visual = Some(before);
-                    if let Some(keys) = selection_keys {
-                        self.record_visual_selection(keys);
+                    // オペレータを当てたなら（Ex コマンドは除く）、回数付きの `v` のために選択の大きさを覚える
+                    if !self.escaped_visual && !matches!(self.vim.mode, Mode::CommandLine(_)) {
+                        self.vim.memory.reselect = Some(self.reselect_of(before));
                     }
+                    self.record_visual_selection(input.at);
                 }
                 self.finish_recording();
                 true

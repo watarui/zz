@@ -4,7 +4,6 @@
 //! ほとんどのコマンドは実行のあとに打ちかけを捨てる。捨てないのは、次のキーを待つ `q` `zq` と、モーションとして
 //! 動く `;` `,`（片付けはモーションの側がする）。
 
-use crate::key::{Key, KeyInput, Millis};
 use crate::pattern::Direction;
 use crate::text::TextSource;
 use crate::vim::effect::{Notice, Overwrite, ScreenPosition, VimEffect};
@@ -127,7 +126,9 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         self.clear_pending();
     }
 
-    /// `p` `P` `gp` `gP`。Visual なら選択に貼る（矩形の `p` `P` は、矩形だけのキーとして先に受けてからここへ来る）
+    /// `p` `P` `gp` `gP`。Visual なら選択に貼る（矩形の `p` `P` は、矩形だけのキーとして先に受けてからここへ来る）。
+    /// 選択に貼ったあとの `.` は、選択を作り直して同じレジスタをまた貼る（Neovim 0.13 と同じ。`p` で選択と
+    /// 入れ替えたなら、次に貼るのは入れ替えで無名レジスタに入ったもの）
     pub(super) fn put_key(&mut self, side: PutSide, put_cursor: PutCursor) {
         let put = PutOver::of(side, put_cursor);
         match self.vim.mode.visual() {
@@ -135,7 +136,6 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             Some(visual) if self.register == Some(RegisterName::ReadOnly('.')) => {
                 let count = self.take_count();
                 self.put_last_inserted_over(visual, put, count, put_cursor);
-                return;
             }
             Some(visual) if visual.kind == VisualKind::Block => {
                 self.put_over_block(visual, side, put, put_cursor);
@@ -145,7 +145,6 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             None if self.register == Some(RegisterName::ReadOnly('.')) => {
                 let count = self.take_count();
                 self.put_last_inserted(side == PutSide::After, count, put_cursor);
-                return;
             }
             None => {
                 // 貼れなくても（空のレジスタ）、`.` はこの `p` を繰り返す（Vim と同じ）
@@ -154,28 +153,8 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 }
                 let count = self.take_count();
                 self.put(side == PutSide::After, count, put_cursor);
-                return;
             }
         }
-        self.repeat_put_over_selection_as_delete(put);
-    }
-
-    /// 選択に貼ったあとの `.` は、選択を消すところだけを繰り返す（Neovim と同じ。Neovim は選択を `d` で消して
-    /// から貼り、`.` に残るのはその `d`）。レジスタを変えない `P` はブラックホールに消す（`"_d`）。
-    /// 選択を作り直すキーは、Visual モードを抜けたあとに頭に足す
-    pub(super) fn repeat_put_over_selection_as_delete(&mut self, put: PutOver) {
-        let Some(recording) = &mut self.vim.memory.recording else {
-            return;
-        };
-        let at = recording
-            .keys
-            .last()
-            .map_or(Millis::default(), |key| key.at);
-        let key = |ch: char| KeyInput::plain(Key::Char(ch), at);
-        recording.keys = match put {
-            PutOver::Swap => vec![key('d')],
-            PutOver::Keep => vec![key('"'), key('_'), key('d')],
-        };
     }
 
     /// 元に戻す・やり直すを回数分頼む

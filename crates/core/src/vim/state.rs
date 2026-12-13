@@ -110,6 +110,19 @@ pub struct LastVisual {
     pub through_final_newline: bool,
 }
 
+/// 回数付きの `v` `V` `Ctrl-V` が選び直す大きさ（Neovim の `Visual.resel`。`:help visual-repeat`）。Visual モードの
+/// オペレータ（ヤンク・選択に貼る `p` も）のたびに、当てた選択から覚える。回数付きの `.` も、頭の回数を入れ替えた
+/// `3v…` を打ち直して使う
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Reselect {
+    pub kind: VisualKind,
+    /// 選んだ行の数（1 から）
+    pub lines: usize,
+    /// 列。1 行の文字単位と矩形は幅（矩形は文字で数える）、複数行の文字単位と行単位は、選択の終わりの文字の最後の
+    /// 見た目の列。行末まで選んだ（`$`）なら [`DisplayColumn::End`]
+    pub column: DisplayColumn,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Mode {
     Normal,
@@ -1304,6 +1317,24 @@ pub struct ChangeRecording {
     /// Insert・置換モードの途中で、Vim の外でカーソルが動いた・`Ctrl-O` のコマンドから戻ったあとに始め直した記録。
     /// 確定しても、置いたカーソルでは繰り返さない（記録は動いたあとの分だけで、置いたカーソルに半端に入る）
     pub resumed: bool,
+    /// Visual モードで打ったキーを記録に残すか（[`VisualKeys`]）
+    pub visual_keys: VisualKeys,
+}
+
+/// Visual モードの選択に当てた変更を `.` で繰り返すとき、選択をどう作り直すか（Neovim 0.13 の `visual-repeat`）。
+///
+/// Neovim 0.13 の `.` は、選択を作ったキーとオペレータを今のカーソルで打ち直す（`viwd` の `.` は、長さによらず
+/// カーソルの下の語を消す）。打ち直せないもので選択を作った・変えたときだけ、`1v` と同じく同じ大きさを選び直す
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum VisualKeys {
+    /// Visual モードのキーを残さない: Visual モードではキーごとに記録を始め直し、オペレータを当てたら、同じ大きさを
+    /// 選び直すキーを頭に足す。打ち直せないもの（`gv`・画面送り・マウス・ラベルジャンプ・マクロ）で選択を作った・
+    /// 変えたとき、Vim の外で Visual モードに入ったときと、Visual モードの外で始めた変更
+    #[default]
+    SameSize,
+    /// Visual モードに入ったキー（前に打った回数も）から記録を続けている。`command` は、今のコマンドのキーが記録の
+    /// どこから始まるか（鳴らして何も動かさなかったコマンドと、マクロの記録の `q` などは、そこから後ろを捨てる）
+    Typed { command: usize },
 }
 
 /// マクロ（`q` で記録し、`@` で再生する）の 1 歩。
@@ -1490,6 +1521,8 @@ pub struct Memory {
     pub search_offset: SearchOffset,
     /// 直前の Visual モードの選択（`gv` と `:'<,'>` で使う）
     pub last_visual: Option<LastVisual>,
+    /// 回数付きの `v` `V` `Ctrl-V` が選び直す大きさ（[`Reselect`]）
+    pub reselect: Option<Reselect>,
     /// `j` `k` `G` などで保ちたい列（見た目の列。Neovim の `curswant`）
     pub desired_column: Option<DisplayColumn>,
     pub recording: Option<ChangeRecording>,

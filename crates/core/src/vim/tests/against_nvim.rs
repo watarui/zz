@@ -4359,11 +4359,7 @@ fn inner_blocks_back_to_the_open_bracket_are_compared() {
 /// 改行で終わるテキストのときだけ出る違いは、ここに置けない（改行で終わるかは `ZZ_VIM_EOL` で決まり、
 /// テストは並んで走るので 1 件ずつ切り替えられない）。**最後の空の行の数え方**は、重点モード
 /// （`ZZ_VIM_FOCUS=trailing-line ZZ_VIM_EOL=1`）を実行して確かめる
-const UNFIXED_DIFFERENCES: &[(&str, &str, &str)] = &[(
-    "やり直し（`<C-r>`）のあとのカーソルが、変えた所でなく 1 行目の頭",
-    "|\n- a",
-    "qq0f r-qVj@qu<C-r>",
-)];
+const UNFIXED_DIFFERENCES: &[(&str, &str, &str)] = &[];
 
 /// 重点モード（[`FOCUS`]）は、その筋に当たるキーを**必ず**作る（Neovim は要らない。作るだけなので速い）。
 /// ふだんの作り手だと 1500 件に数十件しか出ない（`gc` は 88 件、`gq` は 55 件、`".` は 46 件）

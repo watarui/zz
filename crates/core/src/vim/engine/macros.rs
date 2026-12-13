@@ -225,12 +225,17 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     /// Neovim の `:normal` と同じく、行は始めたときの行番号で数え（マクロが行を消したら、次の番号の行は元の
     /// 次の行ではない）、テキストより後ろの番号は最後の行にする。ある行で失敗しても次の行へ進み、終わらなかった
     /// コマンド（オペレータの待ち・ラベルジャンプの途中など）は取り消す。Visual モードで終わったら、次の行の前に
-    /// 抜ける（最後の行のあとは Visual モードのまま）。`u` 1 回で全部戻る
+    /// 抜ける（最後の行のあとは Visual モードのまま）。`u` 1 回で全部戻る。
+    ///
+    /// まだ何も変えていない行で失敗したら、元に戻す段は打ち始めのカーソル（Visual モードを始めたキーの前）でなく、
+    /// 最初に変えたコマンドのカーソルを覚える（Neovim は `:normal` の中で鳴らすと、マッピングの残りのキーと一緒に
+    /// 打ち始めの所を捨てる）
     fn play_on_lines(&mut self, visual: Visual, name: Option<char>) {
         self.clear_pending();
         let first = self.text.line(visual.lower());
         let last = self.text.line(visual.upper());
         self.vim.mode = Mode::Normal;
+        self.escaped_visual = true;
         // Neovim は `:` で Visual を抜けるときに、カーソルを選択の始め（行頭）へ動かし、上下に動くときの列を
         // そこで決め直す。行ごとに行頭へ置くときは、列を決め直さない
         self.vim.memory.desired_column = Some(DisplayColumn::At(0));
@@ -245,6 +250,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         let mut out = Vec::new();
         let mut played = 0;
         let escape = || Event::Key(KeyInput::plain(Key::Escape, Millis(0)));
+        let mut origin_lost = false;
         for line in first..=last {
             // 前の行で Visual モードのまま終わったら抜ける
             if self.vim.mode.visual().is_some() {
@@ -255,7 +261,8 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             let line = line.min(replay.last_line(self.vim.remembers_trailing_line()));
             out.push(replay.move_to_line(line));
             self.vim.failed = false;
-            play_once(self.vim, &mut replay, &steps, &mut out, &mut played);
+            let finished = play_once(self.vim, &mut replay, &steps, &mut out, &mut played);
+            origin_lost |= !finished && !replay.changed();
             // 終わらなかったコマンドは取り消す（ラベルジャンプの途中もやめる）
             self.vim.label_jump = None;
             let unfinished = match self.vim.mode {
@@ -280,6 +287,9 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         self.out.extend(replay.coalesce(out, visual));
         self.vim.memory.recording = None;
         self.vim.failed = false;
+        if origin_lost {
+            self.vim.undo_origin = None;
+        }
     }
 
     /// 再生するマクロの歩。ないか、マクロの中から深く呼びすぎたら失敗にして `None`。

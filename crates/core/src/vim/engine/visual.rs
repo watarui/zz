@@ -7,15 +7,15 @@ use std::ops::Range;
 
 use unicode_segmentation::UnicodeSegmentation;
 
-use crate::key::{Key, KeyInput, Millis, Modifier};
+use crate::key::{Key, KeyInput, Modifier};
 use crate::text::TextSource;
 use crate::text::history::SavedLines;
 use crate::vim::effect::VimEffect;
 use crate::vim::ex::Joining;
 use crate::vim::input::SelectionHead;
-use crate::vim::keymap::BlockReach;
-use crate::vim::state::{Mode, Operator, Visual, VisualKind};
-use crate::vim::text::{DisplayColumn, VimText};
+use crate::vim::keymap::{BlockReach, Motion};
+use crate::vim::state::{LastVisual, Mode, Operator, Reselect, Visual, VisualKind};
+use crate::vim::text::{Column, DisplayColumn, VimText};
 
 use super::Step;
 use super::format::FormatCursor;
@@ -46,6 +46,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             return;
         };
         self.vim.mode = Mode::Normal;
+        self.escaped_visual = true;
         // 抜けたら上下に動くときの列は決め直す（`v<Esc>j` は今の列から。Vim と同じ）
         self.vim.memory.desired_column = None;
         let target = self.text.clamp_normal(visual.head);
@@ -60,6 +61,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             return;
         };
         self.vim.mode = Mode::Normal;
+        self.escaped_visual = true;
         let target = self.text.clamp_normal(visual.head);
         self.move_cursor(target);
     }
@@ -140,6 +142,8 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             anchor,
             head,
         });
+        // `gv` で選び直した選択は打ち直せない（`.` は同じ大きさを選び直す。Neovim と同じ）
+        self.reselect_same_size();
     }
 
     /// `v` `V` `Ctrl-V`: その種類の Visual を始める。Visual の中なら種類を変え（両端は保つ）、同じ種類なら抜ける
@@ -149,12 +153,102 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             Some(visual) => self.set_visual(Visual { kind, ..visual }),
             None => {
                 let cursor = self.cursor();
-                self.set_visual(Visual {
-                    kind,
-                    anchor: cursor,
-                    head: cursor,
-                });
+                let count = self.vim.pending.count.take();
+                if let (Some(count), Some(reselect)) = (count, self.vim.memory.reselect) {
+                    self.reselect_counted(cursor, count, reselect);
+                } else {
+                    self.set_visual(Visual {
+                        kind,
+                        anchor: cursor,
+                        head: cursor,
+                    });
+                    // 回数があれば、その数の文字（行単位なら行）を選ぶ
+                    if let Some(count) = count.filter(|&count| count > 1) {
+                        self.vim.pending.count = Some(count - 1);
+                        let motion = if kind == VisualKind::Line {
+                            Motion::Down
+                        } else {
+                            Motion::Right
+                        };
+                        self.apply_motion(motion, None);
+                    }
+                }
+                self.keep_visual_keys();
             }
+        }
+    }
+
+    /// 回数付きの `v` `V` `Ctrl-V`（前に Visual モードのオペレータを当てたあと）: カーソルから、覚えた大きさ
+    /// （[`Reselect`]）の `count` 倍を選ぶ。モードは覚えたもの（打ったキーによらない。Neovim の `nv_visual` と同じ）。
+    /// 行単位・矩形・複数行の文字単位は行数を `count` 倍し、1 行の文字単位と矩形は幅を `count` 倍する。複数行の
+    /// 文字単位は最後の行の覚えた列まで、行末まで選んでいたなら行末まで
+    fn reselect_counted(&mut self, cursor: usize, count: usize, reselect: Reselect) {
+        let tab_width = self.tab_width();
+        let line = self.text.line(cursor);
+        let line = if reselect.kind != VisualKind::Char || reselect.lines > 1 {
+            (line + (reselect.lines * count).saturating_sub(1)).min(self.text.last_line())
+        } else {
+            line
+        };
+        let head = match (reselect.kind, reselect.column) {
+            (_, DisplayColumn::End) => self.text.line_range(line).end,
+            (VisualKind::Char, DisplayColumn::At(width)) if reselect.lines <= 1 => {
+                let start = self.text.cursor_display_column(cursor, tab_width);
+                let column = (start + width * count).saturating_sub(1);
+                self.text
+                    .display_offset(line, DisplayColumn::At(column), tab_width)
+            }
+            (VisualKind::Char, column) => self.text.display_offset(line, column, tab_width),
+            (VisualKind::Block, DisplayColumn::At(width)) => {
+                let column = (self.text.column(cursor) + width * count).saturating_sub(1);
+                self.text.offset(line, Column::At(column))
+            }
+            (VisualKind::Line, DisplayColumn::At(_)) => self
+                .text
+                .clamp_normal(self.text.offset(line, Column::At(self.text.column(cursor)))),
+        };
+        self.set_visual(Visual {
+            kind: reselect.kind,
+            anchor: cursor,
+            head,
+        });
+        self.vim.memory.desired_column =
+            (reselect.column == DisplayColumn::End).then_some(DisplayColumn::End);
+    }
+
+    /// Visual モードのオペレータが当たった選択 `last` の大きさ（[`Reselect`]。Neovim の `do_pending_operator` が
+    /// 覚えるのと同じ）
+    pub(super) fn reselect_of(&self, last: LastVisual) -> Reselect {
+        let visual = last.selection;
+        let tab_width = self.tab_width();
+        let (lower, upper) = (visual.lower(), visual.upper());
+        let lines = self.text.line(upper) - self.text.line(lower) + 1;
+        // 終わりの文字の最後の見た目の列（改行・空の行なら、その位置の列）
+        let end = self.text.display_column(upper, tab_width);
+        let end = match self.text.char_at(upper) {
+            Some(ch) if ch != '\n' => self
+                .text
+                .display_column(upper + ch.len_utf8(), tab_width)
+                .saturating_sub(1)
+                .max(end),
+            _ => end,
+        };
+        let column = match visual.kind {
+            _ if last.column == Some(DisplayColumn::End) => DisplayColumn::End,
+            VisualKind::Block => {
+                let (left, right) = self.block_columns(visual);
+                DisplayColumn::At(right.unwrap_or(left) + 1 - left)
+            }
+            VisualKind::Char if lines == 1 => {
+                DisplayColumn::At(end + 1 - self.text.display_column(lower, tab_width))
+            }
+            VisualKind::Line if lines == 1 => DisplayColumn::At(end + 1),
+            VisualKind::Char | VisualKind::Line => DisplayColumn::At(end),
+        };
+        Reselect {
+            kind: visual.kind,
+            lines,
+            column,
         }
     }
 
@@ -217,17 +311,6 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             self.vim.memory.desired_column = None;
             if let Some(recording) = &mut self.vim.memory.recording {
                 recording.operated = true;
-                // `.` は今のカーソルから選び直す（[`Self::visual_selection_keys`]）。そのときの `gw` のカーソルは
-                // `.` を打った所（Neovim と同じ）なので、選び直したら端を入れ替えて（`o`）そこを動く側にする
-                if operator == Operator::FormatKeepCursor {
-                    let at = recording
-                        .keys
-                        .first()
-                        .map_or(Millis::default(), |key| key.at);
-                    recording
-                        .keys
-                        .insert(0, KeyInput::plain(Key::Char('o'), at));
-                }
             }
             let cursor = if operator == Operator::Format {
                 FormatCursor::LastLine { next_line: false }
@@ -448,6 +531,8 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             next.head = selection.start;
         }
         self.vim.mode = Mode::Visual(next);
+        // Vim の外で選んだ選択は打ち直せない（`.` は同じ大きさを選び直す）
+        self.reselect_same_size();
     }
 }
 

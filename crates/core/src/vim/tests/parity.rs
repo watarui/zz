@@ -445,7 +445,8 @@ const CASES: &[(&str, &str, &str)] = &[
     ("|a,b,c", ":s/,/\\r/g<CR>", "a\nb\n|c"),
     ("|a,b\nc,d\ne", ":%s/,/\\r/g<CR>", "a\nb\nc\n|d\ne"),
     // Visual の大文字の `X` `D` `Y` `C` `S` `R` は行全体に。矩形の `X` `D` `Y` `C` は行末まで
-    ("ab|cd\nefgh\nij", "vjD.", "|"),
+    // `.` は今のカーソルで `vjD` を打ち直す（Neovim 0.13 の Visual の `.`）
+    ("ab|cd\nefgh\nij", "vjD.", "i|j"),
     ("ab|cd\nefgh\nij", "vjYGp", "abcd\nefgh\nij\n|abcd\nefgh"),
     ("  ab|cd\n  efgh\nij", "vjC_<Esc>", "  |_\nij"),
     ("  ab|cd\n  efgh\nij", "vjS<Esc>", "|\nij"),
@@ -792,6 +793,73 @@ const CASES: &[(&str, &str, &str)] = &[
 #[test]
 fn behaves_like_vim() {
     for (before, keys, after) in CASES {
+        let mut vim = Harness::new(before);
+        vim.keys(keys);
+        assert_eq!(vim.marked(), *after, "{keys:?} on {before:?}");
+    }
+}
+
+/// Visual モードの選択に当てた変更の `.` は、選択を作ったキーを今のカーソルで打ち直す（Neovim 0.13。同じ大きさでなく、
+/// 同じ選び方）。打ち直すキーが失敗したら、残りは打たずに Visual モードを抜ける。`gv` で作った選択は、回数付きの
+/// `v` で同じ大きさを選び直す（`1v`）。`.` の回数は頭に足す（`3vld` を `2.` で `23vld`）
+#[test]
+fn repeating_a_visual_change_retypes_the_selection_keys() {
+    let cases: &[(&str, &str, &str)] = &[
+        ("|aa bbbb cc", "viwdw.", " | cc"),
+        ("a\nb\nc\nd\ne\n|f", "Vkdk.", "a\n|d"),
+        ("|ab cd efgh cd", "v/c<CR>dw.", "d |d"),
+        ("|ab cd ef gh ij", "vfcdw.", "d |ef gh ij"),
+        ("a|bc\ndef\nghi\njkl\nmno", "vjjjjdk.x", "|a"),
+        ("|aa bb cc dd", "yiwwviwpw.w.", "aa aa bb c|c"),
+        // 番号のレジスタは進めない（記録は選択のキーから始まる）
+        (
+            "|aa\nbb\nxy\nxy\nxy\nxy",
+            "dddd0v\"1pG0.",
+            "\nbb\ny\nxy\nxy\n\n|bb\ny",
+        ),
+        // 打ち直せない選択（`gv`）は、同じ大きさを選び直す
+        ("|ab cd ef gh ij kl mn", "vl<Esc>gvdw2.", "| "),
+        (
+            "|abc\ndef\nghi\njkl",
+            "vjy<C-v>j<Esc>gvdj.",
+            "bc\n|f\nhi\njkl",
+        ),
+        // 回数付きの `.`
+        ("|ab cd ef gh ij kl mn", "3vldw2.", "d ef gh ij kl m|n"),
+        (
+            "a|bcdef\nghijkl\nmnopqr\nstuvwx",
+            "vjdj3.",
+            "aijkl\nmnopqr\ns|tuvwx",
+        ),
+    ];
+    for (before, keys, after) in cases {
+        let mut vim = Harness::new(before);
+        vim.keys(keys);
+        assert_eq!(vim.marked(), *after, "{keys:?} on {before:?}");
+    }
+}
+
+/// 回数付きの `v` `V` `Ctrl-V`: 前に Visual モードのオペレータ（ヤンクも）を当てていれば、その大きさの回数倍を
+/// 選ぶ（モードも前のもの）。なければ、回数の文字（`V` は行）を選ぶ
+#[test]
+fn a_counted_visual_key_selects_a_multiple_of_the_last_selection() {
+    let cases: &[(&str, &str, &str)] = &[
+        ("|ab cd ef gh ij kl mn", "vlyw3vd", "ab |gh ij kl mn"),
+        ("|abc\ndef\nghi\njkl\nmno\npqr", "Vjyj2Vd", "abc\n|pqr"),
+        (
+            "|abcd\nefgh\nijkl\nmnop\nqrst",
+            "<C-v>jlyjj2vd",
+            "abcd\nefgh\n|\n\n",
+        ),
+        (
+            "|abcd\nefgh\nijkl\nmnop\nqrst",
+            "vj$yjj2vd",
+            "abcd\nefgh\n|",
+        ),
+        ("|abcd efgh", "3vd", "|d efgh"),
+        ("|ab\ncd\nef\ngh", "3Vd", "|gh"),
+    ];
+    for (before, keys, after) in cases {
         let mut vim = Harness::new(before);
         vim.keys(keys);
         assert_eq!(vim.marked(), *after, "{keys:?} on {before:?}");
