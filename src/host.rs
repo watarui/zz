@@ -67,7 +67,8 @@ pub use zz_command::{Installed, NotInstalled};
 /// 画面が外界に頼むこと。裏のスレッド（セッションの書き出し）からも呼ぶので `Send + Sync`
 pub trait Host: Send + Sync {
     /// 裏で書いている保存 `writes`（[`Self::save_file`] に渡した結果の置き場）が終わるのを、`limit`
-    /// まで画面のスレッドで待つ（終了するとき・ウインドウを閉じるとき。閉じるウインドウの保存だけを渡す）。返すのは、
+    /// まで画面のスレッドでブロックして待つ（OS から直に終了を頼まれたとき・ウインドウを直に消したとき。消える
+    /// ウインドウの保存だけを渡す。ふつうに閉じるときは [`WriteOutcome::ended`] で、止めずに待つ）。返すのは、
     /// 待ち終えても書き終えていない保存（応答しないディスク）
     fn wait_for_writes(&self, writes: &[WriteOutcome], limit: Duration) -> Vec<WriteOutcome>;
 

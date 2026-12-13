@@ -1,4 +1,4 @@
-//! タブ・ウインドウを閉じる前の確認。
+//! タブ・ウインドウを閉じる前の確認と、ウインドウを閉じる前の待ち。
 //!
 //! 失うもの（未保存の変更・無題のタブの中身）があれば確かめてから、タブの状態機械に
 //! `TabsEvent::Close` を送る。どのタブが対象かは `zz-core` の [`tab_queries`] が決める。
@@ -9,7 +9,7 @@
 //! ウインドウを閉じる・終了するときは、ふつうはセッションに残るので確かめない。セッションに残らない機微なタブ
 //! （言語の定義に `sensitive = true`）に失うものがあれば確かめる。セッションを持たないウインドウ（差分ビューア・
 //! ほかの zz がセッションを使っている。セッションに書かない）は、タブを閉じるときと同じ確認を出す
-//! （[`Workspace::may_close_window`]）。
+//! （[`Workspace::loss_lets_window_close`]）。
 //!
 //! 閉じようとしたタブが裏で保存を書いている途中で、書けたら失うものがなくなるなら（[`CloseCheck::AfterWriting`]。
 //! `:w` のすぐあとの `:q`）、尋ねずに書き終えるのを待ってから決め直す。書けて、ほかに変更がなければ尋ねずに閉じ、
@@ -19,46 +19,42 @@
 //! 尋ねたことと答えはログに書く（`debug`）: `tabs.close_asked count=1 loss=unsaved`・`tabs.close_answered close=true`。
 //! 書き終えるのを待つときは `tabs.close_postponed count=`（待つタブの数）。タブの名前は書かない。
 //!
-//! 閉じてよいと決まったウインドウ（終了も）は、そのウインドウのタブ（閉じたタブも）が裏で書いている保存を、
-//! 画面のスレッドで [`EXIT_WAIT_LIMIT`] まで待ってから閉じる（[`Workspace::writes_let_window_close`]）。待つ前に 1 度
-//! セッションを書き出す（書いているタブは、保存していない変更として本文ごと）。待っても書き終えず、残りがどれも名前を
-//! 替える保存なら、尋ねずに手放して閉じる（元のファイルは前のまま。一時ファイルのパスはセッションに書き、次の起動で
-//! 消す）。その場で書いている保存が 1 つでもあれば「保存がまだ終わっていません」と尋ね、「待つ」ならもう 1 度上限まで
-//! 待ち、「終了する」なら名前を替える保存を手放して、待たずに閉じる（その場で書いている保存は、プロセスが終わると
-//! 書きかけになりうる）。ほかのウインドウの保存は待たない。尋ねたことと答えと手放した数はログに書く:
-//! `file.writes_unfinished_asked count=`・`file.writes_unfinished_answered quit=`・`file.writes_abandoned count=`。
+//! 閉じると決まったウインドウ（終了も）は、そのウインドウのタブ（閉じたタブも）が裏で書いている保存と、終わる前の
+//! 設定・データのフォルダの書き出し（セッションなど）を、画面のスレッドを止めずに、時間の上限なしで書き終えるまで
+//! 待ってから閉じる（[`Workspace::exit_wait_lets_window_close`]）。ほかのウインドウの保存は待たず、ほかの
+//! ウインドウは動く。保存を待つ前に 1 度セッションを書き出す（書いているタブは、保存していない変更として本文
+//! ごと）。待つ間は覆い（[`ExitWaitView`]）が閉じるウインドウの編集を止め、少しあとから「保存の終わりを待って
+//! います」と「待たずに終了」を出す。「待たずに終了」は名前を替える保存を手放して（元のファイルは前のまま。一時
+//! ファイルのパスはセッションに書き、次の起動で消す）、待たずに閉じる（その場で書いている保存は、プロセスが
+//! 終わると書きかけになりうる）。OS から直に終了を頼まれたときだけは、[`EXIT_WAIT_LIMIT`] までブロックして待つ
+//! （[`Workspace::finish_on_exit`]）。ログ: `app.exit_wait_started saves=`・`app.exit_wait_shown`・
+//! `app.exit_wait_finished`・`app.exit_wait_abandoned saves= in_place=`・`file.writes_abandoned count=`・
+//! `app.data_writes_unfinished count=`。
 
+use std::future::Future;
 use std::path::PathBuf;
 use std::time::Duration;
 
 use gpui_kit::base::Root;
-use gpui_kit::{AnyView, App, Context, Entity, Window};
+use gpui_kit::{AnyView, App, AppContext as _, Context, Entity, Focusable as _, Window};
 use zz_core::app::document::{CloseCheck, Loss};
-use zz_core::app::save_method::{Abandon, WritePhase};
+use zz_core::app::save_method::Abandon;
 use zz_core::app::tab_queries::{self, Others};
 use zz_core::app::tabs::{CloseMode, Pin, TabId, TabsEvent};
 use zz_core::cli::Launch;
 use zz_core::prompt::Choices;
 
 use super::Workspace;
+use super::exit_wait::{ExitWait, ExitWaitView, QuitWithoutWaiting, Stage, Waiting};
 use super::tab_slot::TabSlot;
-use crate::host::WriteOutcome;
+use crate::host::{HostFuture, WriteOutcome};
 use crate::i18n::{t, tf};
 
-/// 終了するとき・ウインドウを閉じるときに、裏で書いている保存を待つ上限（過ぎたら尋ねる）
+/// OS から直に終了を頼まれたときに、裏で書いている保存と終わる前の書き出しを、ブロックして待つ上限
+/// （[`Workspace::finish_on_exit`]）
 pub(super) const EXIT_WAIT_LIMIT: Duration = Duration::from_secs(10);
 
-/// 終了するとき・ウインドウを閉じるときに、裏で書いている保存を待つか
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub(super) enum ExitWrites {
-    /// 上限まで待つ
-    #[default]
-    Await,
-    /// 待っても書き終えず、名前を替える保存だけが残って手放した・尋ねられて「終了する」を選んだ（もう待たない）
-    Abandoned,
-}
-
-/// 書き終えなかった保存 `writes` のうち、名前を替える保存を手放す（[`WriteOutcome::abandon`]。名前を替えず、その場
+/// 書いている保存 `writes` のうち、名前を替える保存を手放す（[`WriteOutcome::abandon`]。名前を替えず、その場
 /// でも書かずに、一時ファイルを消して終わる）。手放した数をログに書き（`file.writes_abandoned count=`）、手放せ
 /// なかった（その場で書いている）保存の数を返す
 fn abandon_writes(writes: &[WriteOutcome]) -> usize {
@@ -233,21 +229,34 @@ impl Workspace {
         }
     }
 
-    /// ウインドウを今すぐ閉じてよいか（ウインドウの閉じるボタン・終了）。
+    /// ウインドウを今すぐ閉じてよいか（ウインドウの閉じるボタン・終了）。失うものを確かめ
+    /// （[`Self::loss_lets_window_close`]）、失うものがなければ、裏で書いている保存と終わる前の書き出しを待つ
+    /// （[`Self::exit_wait_lets_window_close`]）。待たずに閉じてよければ `true`。尋ねる・待つなら `false` を返し、
+    /// 答えたあと・待ち終えたあとでウインドウを閉じる。もう待っていれば、何もせずに `false`
+    pub(super) fn may_close_window(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.exit_wait.is_waiting() {
+            return false;
+        }
+        self.loss_lets_window_close(window, cx)
+            && self.exit_wait_lets_window_close("close", window, cx)
+    }
+
+    /// ウインドウを閉じると失うものがないか。
     ///
-    /// ふつうの起動では、未保存の変更も無題のタブもセッションに残るので、閉じてよい。セッションに残らない
+    /// ふつうの起動では、未保存の変更も無題のタブもセッションに残るので、失うものはない。セッションに残らない
     /// 機微なタブに失うものがあるときだけ確かめる（[`Asking::Quit`]）。セッションを持たないウインドウ（差分
     /// ビューア・ほかの zz がセッションを使っている）はセッションに書かないので、失うもののあるタブを全部数えて、
     /// タブをまとめて閉じるときと同じ確認を出す。
-    /// どちらも、ピン留めしたタブも数える。尋ねるときは `false` を返し、「閉じる」が選ばれたらウインドウを閉じる
-    /// （取り消されたら何もしない）。
+    /// どちらも、ピン留めしたタブも数える。尋ねるときは `false` を返し、「閉じる」が選ばれたら、書き終えるのを
+    /// 待ってからウインドウを閉じる（取り消されたら何もしない）。
     ///
     /// 書いている保存を書き終えれば失うものがなくなるタブがあれば、尋ねずに `false` を返して書き終えるのを待ち、
-    /// 決め直す（失うものがなくなっていればウインドウを閉じる）。閉じてから待つと、書けなかったときに尋ねられない。
-    ///
-    /// 閉じてよいと決まったら（尋ねて「閉じる」が選ばれたときも）、裏で書いている保存を上限まで待ち、書き終え
-    /// なければ尋ねて `false` を返す（[`Self::writes_let_window_close`]）
-    pub(super) fn may_close_window(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+    /// 決め直す（失うものがなくなっていればウインドウを閉じる）。閉じてから待つと、書けなかったときに尋ねられない
+    pub(super) fn loss_lets_window_close(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
         let asking = match self.launch {
             Launch::Normal => Asking::Quit,
             Launch::DiffOnly | Launch::SessionHeld => Asking::Close,
@@ -276,10 +285,10 @@ impl Workspace {
             return false;
         }
         let Some(prompt) = self.loss_prompt(&losing, asking, cx) else {
-            return self.writes_let_window_close(window, cx);
+            return true;
         };
         Self::confirm_then(&prompt, window, cx, |this, window, cx| {
-            if this.writes_let_window_close(window, cx) {
+            if this.exit_wait_lets_window_close("close", window, cx) {
                 window.remove_window();
             }
         });
@@ -297,122 +306,208 @@ impl Workspace {
         writes
     }
 
-    /// 終了するとき・ウインドウを閉じるときに、このウインドウの裏で書いている保存を [`EXIT_WAIT_LIMIT`] まで画面の
-    /// スレッドで待つ。待つ前に 1 度セッションを書き出す（書いているタブは、保存していない変更として本文ごと。
-    /// 待っても書き終えずにプロセスが終わっても、本文を失わない）。返すのは書き終えなかった保存（書いている保存が
-    /// ない・「終了する」を選んだあとなら空）
-    pub(super) fn await_writes_on_exit(&mut self, cx: &App) -> Vec<WriteOutcome> {
-        if self.exit_writes == ExitWrites::Abandoned {
-            return Vec::new();
-        }
-        let writes = self.writes_in_flight(cx);
-        if writes.is_empty() {
-            return writes;
-        }
-        self.persist_now(cx);
-        self.host.wait_for_writes(&writes, EXIT_WAIT_LIMIT)
-    }
-
-    /// 閉じてよいと決まったウインドウ（終了も）を、裏で書いている保存から見て今閉じてよいか。上限まで待って
-    /// （[`Self::await_writes_on_exit`]）書き終えれば `true`。書き終えなければ尋ねて `false` を返し、答えのあとで
-    /// 閉じる（「待つ」なら、もう 1 度待ってから決め直す）
-    pub(super) fn writes_let_window_close(
+    /// 閉じると決まったウインドウ（失うものを確かめ終えた。終了も）を、今閉じてよいか。このウインドウのタブ（閉じた
+    /// タブも）が裏で書いている保存がなく、終わる前の書き出し（[`Self::request_exit_writes`]）もすぐ書き終えれば
+    /// `true`。`at` は書き出しのログに書く時の名前（`close`・`quit`）。
+    ///
+    /// 待つものがあれば `false` を返し、画面のスレッドを止めずに待つ（[`Self::wait_then_close`]）。待つ間は覆い
+    /// （[`ExitWaitView`]）が編集を止める。保存を待つときは、待つ前に 1 度セッションを書き出す（書いているタブは、
+    /// 保存していない変更として本文ごと。書き終えずにプロセスが終わっても、本文を失わない）。もう待っていれば
+    /// `false`、もう待ち終えていれば `true`
+    pub(super) fn exit_wait_lets_window_close(
         &mut self,
+        at: &'static str,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let unfinished = self.await_writes_on_exit(cx);
-        if unfinished.is_empty() {
+        match self.exit_wait {
+            ExitWait::Finished => return true,
+            ExitWait::Waiting(_) => return false,
+            ExitWait::Open => {}
+        }
+        let saves = self.writes_in_flight(cx);
+        if !saves.is_empty() {
+            self.persist_now(cx);
+            self.wait_then_close(Stage::Saves, saves, at, window, cx);
+            return false;
+        }
+        self.request_exit_writes(at, cx);
+        if self.exit_data_writes.finished_now() {
+            self.exit_wait = ExitWait::Finished;
             return true;
         }
-        // 残りがどれも名前を替える保存なら、尋ねずに手放して閉じる（元のファイルは前のまま。変更は待つ前に書き出した
-        // セッションに残る）。手放す間にその場で書き始めた保存があれば尋ねる
-        let abandonable = unfinished
-            .iter()
-            .all(|write| write.phase() != WritePhase::InPlace);
-        if abandonable && abandon_writes(&unfinished) == 0 {
-            self.exit_writes = ExitWrites::Abandoned;
-            return true;
-        }
-        Self::ask_about_unfinished_writes(unfinished.len(), window, cx);
+        self.wait_then_close(Stage::Data, Vec::new(), at, window, cx);
         false
     }
 
-    /// 閉じる前に待っていないウインドウ（直に消した・終了を直に頼まれた）の、裏で書いている保存を上限まで待ち
-    /// （[`Self::await_writes_on_exit`]）、書き終えなかった名前を替える保存を手放す（尋ねる先はもうない）
-    pub(super) fn finish_writes_on_exit(&mut self, cx: &App) {
-        let unfinished = self.await_writes_on_exit(cx);
-        abandon_writes(&unfinished);
-    }
-
-    /// 終了するとき・ウインドウを閉じるときに頼んだ、設定・データのフォルダの書く仕事（[`Self::exit_data_writes`]。
-    /// セッション・状態ファイルなど）を、まとめて [`EXIT_WAIT_LIMIT`] まで画面のスレッドで待つ（尋ねる先はもうない。
-    /// GPUI は終了の Future を少ししか待たないので、ブロックして待つ）。書き終えなかった数はログに残す
-    pub(super) fn wait_for_data_writes(&mut self) {
-        let writes = std::mem::take(&mut self.exit_data_writes);
-        let count = writes.len();
-        if count == 0 {
-            return;
-        }
-        let _span = crate::instrument::span("app.exit_wait");
-        let finished = std::cell::Cell::new(0);
-        smol::block_on(smol::future::or(
-            async {
-                for write in writes {
-                    write.await;
-                    finished.set(finished.get() + 1);
-                }
-            },
-            async {
-                smol::Timer::after(EXIT_WAIT_LIMIT).await;
-            },
-        ));
-        let unfinished = count - finished.get();
-        if unfinished > 0 {
-            log::warn!("app.data_writes_unfinished count={unfinished}");
-        }
-    }
-
-    /// 待っても書き終えない保存が `count` 個あると尋ねる（「待つ」「終了する」）。ほかの問いが出ていれば、それに
-    /// 答えてから尋ねる（出さずに取り消しと答えると、「待つ」と読んで待ち続けるため）
-    fn ask_about_unfinished_writes(count: usize, window: &mut Window, cx: &mut Context<Self>) {
-        if window.has_active_prompt() {
-            let answered = crate::prompt::answered(window, cx);
-            cx.spawn_in(window, async move |this, cx| {
-                answered.await;
-                let _ = this.update_in(cx, |_, window, cx| {
-                    Self::ask_about_unfinished_writes(count, window, cx);
-                });
-            })
-            .detach();
-            return;
-        }
-        log::info!("file.writes_unfinished_asked count={count}");
-        let answer = crate::prompt::ask(
-            t("Saving is not finished"),
-            Some(t(
-                "If you quit now, a file being saved may be left incomplete.",
-            )),
-            &Choices::lose_or(zz_core::text!("Quit"), zz_core::text!("Wait")),
+    /// 覆いを出して、`stage` から待ち始める。保存を待ち終えたら終わる前の書き出しを頼み、それも書き終えたら
+    /// ウインドウを閉じる。保存を書き終えて、書き終えた処理のあとで次の保存を始めるタブもあるので、書いている保存が
+    /// なくなるまで見直す
+    fn wait_then_close(
+        &mut self,
+        stage: Stage,
+        saves: Vec<WriteOutcome>,
+        at: &'static str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        log::info!("app.exit_wait_started saves={}", saves.len());
+        let cover = cx.new(|cx| ExitWaitView::new(saves, cx));
+        let quit = cx.subscribe_in(
+            &cover,
             window,
-            cx,
+            move |this, _, _: &QuitWithoutWaiting, window, cx| {
+                this.quit_without_waiting(at, window, cx);
+            },
         );
+        window.focus(&cover.focus_handle(cx), cx);
+        self.exit_wait = ExitWait::Waiting(Waiting {
+            stage,
+            cover,
+            _quit: quit,
+        });
+        cx.notify();
         cx.spawn_in(window, async move |this, cx| {
-            let quit = answer.await.affirms();
-            log::info!("file.writes_unfinished_answered quit={quit}");
-            let _ = this.update_in(cx, |this, window, cx| {
-                if quit {
-                    // 名前を替える保存は手放す（その場で書いている保存は、プロセスの終わりで止まる）
-                    let writes = this.writes_in_flight(cx);
-                    abandon_writes(&writes);
-                    this.exit_writes = ExitWrites::Abandoned;
-                    window.remove_window();
-                } else if this.writes_let_window_close(window, cx) {
+            // 待つのをやめた（待たずに終了した・ブロックして待った）・ウインドウが消えたら、ここで終わる
+            loop {
+                let Ok(Some(ends)) = this.update(cx, Self::saves_to_wait_for) else {
+                    return;
+                };
+                if ends.is_empty() {
+                    break;
+                }
+                for end in ends {
+                    end.await;
+                }
+            }
+            let Ok(Some(data)) = this.update(cx, |this, cx| this.start_data_wait(at, cx)) else {
+                return;
+            };
+            data.await;
+            let _ = this.update_in(cx, |this, window, _| {
+                if this.exit_wait.is_waiting() {
+                    this.exit_wait = ExitWait::Finished;
+                    log::info!("app.exit_wait_finished");
                     window.remove_window();
                 }
             });
         })
         .detach();
+    }
+
+    /// 保存を待つ段なら、今書いている保存が書き終えて、書き終えた処理を済ませたら終わる Future（書いている保存が
+    /// なければ空）。覆いが見る保存も替える。書き出しを待つ段なら空。もう待っていなければ `None`
+    fn saves_to_wait_for(&mut self, cx: &mut Context<Self>) -> Option<Vec<HostFuture<()>>> {
+        let ExitWait::Waiting(Waiting { stage, cover, .. }) = &self.exit_wait else {
+            return None;
+        };
+        if *stage == Stage::Data {
+            return Some(Vec::new());
+        }
+        let cover = cover.clone();
+        let saves = self.writes_in_flight(cx);
+        let mut ends: Vec<HostFuture<()>> = saves
+            .iter()
+            .map(|save| Box::pin(save.ended()) as HostFuture<()>)
+            .collect();
+        if !saves.is_empty() {
+            ends.extend(
+                self.documents()
+                    .filter_map(|(_, view)| view.read(cx).write_finished())
+                    .map(|finished| Box::pin(finished) as HostFuture<()>),
+            );
+        }
+        cover.update(cx, |cover, cx| cover.set_saves(saves, cx));
+        Some(ends)
+    }
+
+    /// 保存を待ち終えたら、終わる前の書き出しを頼んで、書き出しを待つ段に移る。返すのは、書き出しを全部書き終えたら
+    /// 終わる Future（もう待っていなければ `None`）
+    fn start_data_wait(
+        &mut self,
+        at: &'static str,
+        cx: &mut Context<Self>,
+    ) -> Option<impl Future<Output = ()> + use<>> {
+        let ExitWait::Waiting(waiting) = &mut self.exit_wait else {
+            return None;
+        };
+        if waiting.stage == Stage::Saves {
+            waiting.stage = Stage::Data;
+            let cover = waiting.cover.clone();
+            cover.update(cx, |cover, cx| cover.set_saves(Vec::new(), cx));
+            self.request_exit_writes(at, cx);
+        }
+        Some(self.exit_data_writes.finished())
+    }
+
+    /// 覆いの「待たずに終了」: 書いている保存のうち名前を替える保存を手放し（その場で書いている保存は、プロセスが
+    /// 終わると書きかけになりうる）、まだなら終わる前の書き出しを頼んで、書き終えるのを待たずにウインドウを閉じる
+    /// （OS から直に終了を頼まれたときのように、あとから待たない）
+    fn quit_without_waiting(
+        &mut self,
+        at: &'static str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let ExitWait::Waiting(waiting) = std::mem::replace(&mut self.exit_wait, ExitWait::Finished)
+        else {
+            return;
+        };
+        let saves = self.writes_in_flight(cx);
+        let in_place = abandon_writes(&saves);
+        if waiting.stage == Stage::Saves {
+            self.request_exit_writes(at, cx);
+        }
+        log::info!(
+            "app.exit_wait_abandoned saves={} in_place={in_place}",
+            saves.len()
+        );
+        window.remove_window();
+    }
+
+    /// 終わる前の書き出しを頼む（ウインドウを閉じる時・終了する時）: 書けた保存を各タブの付帯情報に当て、`--wait` の
+    /// 待ちに返事をし、記録を止め、セッションと使用回数を書き出し、聞いている途中の初期設定で決めた分を書き、
+    /// 機微なタブから写したクリップボードを消す。書き終えるのは、閉じる前の待ち（[`Self::exit_data_writes`]）。
+    /// `at` は使用回数のログに書く時の名前（`close`・`quit`）
+    fn request_exit_writes(&mut self, at: &'static str, cx: &mut App) {
+        self.settle_writes_on_quit(cx);
+        self.close_all_waits();
+        self.stop_recording_on_exit(cx);
+        self.persist_now(cx);
+        self.write_usage_now(at, cx);
+        self.write_setup_on_exit();
+        self.clipboard_quitting(cx);
+    }
+
+    /// ウインドウが消える時・OS から直に終了を頼まれた時（GPUI は終了の Future を少ししか待たないので、画面のスレッド
+    /// で [`EXIT_WAIT_LIMIT`] までブロックして待つ。尋ねる先はもうない）。閉じる前に待ち終えていれば何もしない。
+    ///
+    /// まだ保存を待っていなければ（ウインドウを直に消した・確かめずに終了した）、書いている保存を上限まで待つ（待つ
+    /// 前に 1 度セッションを書き出す）。待っている途中なら、そこから待つ。書き終えなかった名前を替える保存は手放し、
+    /// 終わる前の書き出しを頼んで、同じ上限まで書き終えるのを待つ。書き終えなかった書き出しの数はログに残す
+    pub(super) fn finish_on_exit(&mut self, at: &'static str, cx: &mut App) {
+        let stage = match std::mem::replace(&mut self.exit_wait, ExitWait::Finished) {
+            ExitWait::Finished => return,
+            ExitWait::Open => None,
+            ExitWait::Waiting(waiting) => Some(waiting.stage),
+        };
+        let _span = crate::instrument::span("app.exit_wait");
+        let deadline = std::time::Instant::now() + EXIT_WAIT_LIMIT;
+        if stage != Some(Stage::Data) {
+            let saves = self.writes_in_flight(cx);
+            if !saves.is_empty() {
+                if stage.is_none() {
+                    self.persist_now(cx);
+                }
+                let unfinished = self.host.wait_for_writes(&saves, EXIT_WAIT_LIMIT);
+                abandon_writes(&unfinished);
+            }
+            self.request_exit_writes(at, cx);
+        }
+        let unfinished = self.exit_data_writes.wait_until(deadline);
+        if unfinished > 0 {
+            log::warn!("app.data_writes_unfinished count={unfinished}");
+        }
     }
 
     /// ウインドウを閉じる（タイトルバーの閉じるボタン・終了）。失うものがあれば確かめてから
@@ -422,27 +517,71 @@ impl Workspace {
         }
     }
 
-    /// アプリ全体の終了の受け口（メインのウインドウがないとき = 最小化したウインドウだけのときなどは、終了が
-    /// Workspace を通らずに直にここへ来る）から、どのウインドウにも失うものを確かめる（[`Self::may_close_window`]）。
-    /// 尋ねたウインドウは前に出す（最小化したままでは問いが見えない）。どこでも尋ねなければ `true`（すぐ終了して
-    /// よい）。尋ねたら「閉じる」でそのウインドウが閉じ、最後のウインドウが閉じるとアプリが終わる
+    /// アプリ全体の終了の受け口（[`crate::actions::Quit`]）: 終了してよければ（[`Self::may_quit`]）、終了する。
+    /// 確かめるのは今の処理を終えてから（ウインドウのキーやメニューから来ると、そのウインドウを処理している間は
+    /// そのウインドウに触れない）
+    pub fn quit(cx: &mut App) {
+        cx.defer(|cx| {
+            if Self::may_quit(cx) {
+                cx.quit();
+            }
+        });
+    }
+
+    /// 今終了してよいか。アプリ全体の終了の受け口（メインのウインドウがないとき = 最小化したウインドウだけのとき
+    /// なども、終了が Workspace を通らずに直にここへ来る）から、どのウインドウにも失うものを確かめる
+    /// （[`Self::loss_lets_window_close`]。待っているウインドウは確かめ終えている）。尋ねたウインドウは前に出す
+    /// （最小化したままでは問いが見えない）。尋ねたら終了せず、「閉じる」でそのウインドウが閉じ、最後のウインドウが
+    /// 閉じるとアプリが終わる。
+    ///
+    /// どこでも尋ねなければ、どのウインドウも書き終えるのを待つ（[`Self::exit_wait_lets_window_close`]）。どれも
+    /// 待たずに閉じてよければ `true`（すぐ終了してよい）。待つウインドウがあれば、待たないウインドウは今閉じて
+    /// `false` を返す（待つウインドウは書き終えてから閉じ、最後のウインドウが閉じるとアプリが終わる）
     pub fn may_quit(cx: &mut App) -> bool {
         let mut asked = false;
+        let mut cleared = Vec::new();
         for handle in cx.windows() {
-            let asked_here = handle.update(cx, |view, window, cx| {
-                let Some(workspace) = Self::held_by(view, cx) else {
-                    return false;
-                };
-                let asked =
-                    !workspace.update(cx, |workspace, cx| workspace.may_close_window(window, cx));
-                if asked {
+            let checked = handle.update(cx, |view, window, cx| {
+                let workspace = Self::held_by(view, cx)?;
+                let clear = workspace.update(cx, |workspace, cx| {
+                    workspace.exit_wait.is_waiting() || workspace.loss_lets_window_close(window, cx)
+                });
+                if !clear {
                     window.activate_window();
                 }
-                asked
+                Some(clear)
             });
-            asked |= asked_here.unwrap_or(false);
+            match checked {
+                Ok(Some(true)) => cleared.push(handle),
+                Ok(Some(false)) => asked = true,
+                Ok(None) | Err(_) => {}
+            }
         }
-        !asked
+        if asked {
+            return false;
+        }
+        let mut closable = Vec::new();
+        let mut waiting = false;
+        for handle in cleared {
+            let closes = handle.update(cx, |view, window, cx| {
+                let workspace = Self::held_by(view, cx)?;
+                Some(workspace.update(cx, |workspace, cx| {
+                    workspace.exit_wait_lets_window_close("quit", window, cx)
+                }))
+            });
+            match closes {
+                Ok(Some(true)) => closable.push(handle),
+                Ok(Some(false)) => waiting = true,
+                Ok(None) | Err(_) => {}
+            }
+        }
+        if !waiting {
+            return true;
+        }
+        for handle in closable {
+            let _ = handle.update(cx, |_, window, _| window.remove_window());
+        }
+        false
     }
 
     /// ウインドウの根の画面が持つ Workspace（本物のアプリは `Root` で包む。テストは包まないこともある）

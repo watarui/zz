@@ -382,7 +382,7 @@ impl Workspace {
     }
 
     /// ウインドウを閉じる時・終了する時: 記録していれば止めて書き出すよう頼む（知らせる先はもうない。書き終えるのは、
-    /// 終わる前の待ち: [`Self::wait_for_data_writes`]）
+    /// 閉じる前の待ち: [`Self::exit_data_writes`]）
     pub(super) fn stop_recording_on_exit(&mut self, cx: &mut App) {
         if let Some(finishing) = self.finish_recording(StopBy::Mark, cx) {
             self.exit_data_writes.push(Box::pin(async move {

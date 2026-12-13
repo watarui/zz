@@ -54,7 +54,7 @@ pub(super) fn write_usage_periodically(
 
 impl Workspace {
     /// 貯めた使用回数を書き戻すよう頼む（`at` はログに書く時の名前。ウインドウを閉じる時は `close`、終了する時は
-    /// `quit`）。書き終えるのは、終わる前の待ち（[`Self::wait_for_data_writes`]）。貯めたものがなければ書かない。
+    /// `quit`）。書き終えるのは、閉じる前の待ち（[`Self::exit_data_writes`]）。貯めたものがなければ書かない。
     /// 書けなければログに残す（このあと終わるので、貯める所へは戻さない）
     pub(super) fn write_usage_now(&mut self, at: &'static str, cx: &mut App) {
         let Some(taken) = take_usage(cx) else {

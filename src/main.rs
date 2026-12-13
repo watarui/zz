@@ -289,14 +289,10 @@ fn run(requests: Vec<Request>, listening: Listening, arrivals: Receiver<Arrival>
         prompt::install(cx);
         // 画面のスレッドが長く止まったら、裏のスレッドからログに `perf.stall` の行を書く
         instrument::watchdog::start(cx);
-        // 終了するときは Workspace が on_app_quit でセッションを書き出す。メインのウインドウがあれば、Quit は先に
-        // Workspace に届く（失うものがあれば確かめる）。最小化したウインドウだけのときなどは直にここへ来るので、
-        // ここでもウインドウごとに確かめる
-        cx.on_action(|_: &Quit, cx| {
-            if Workspace::may_quit(cx) {
-                cx.quit();
-            }
-        });
+        // 終了は、どのウインドウも失うものを確かめ、書き終えるのを待ってから（`Workspace::quit`）。メインのウインドウが
+        // あれば、Quit は先に Workspace に届く（失うものがあれば確かめる）。最小化したウインドウだけのときなどは直に
+        // ここへ来るので、ここでもウインドウごとに確かめる
+        cx.on_action(|_: &Quit, cx| Workspace::quit(cx));
         // 終わるときに、処理時間の集計をログに残し、受け口のソケットを消す。ログの書き手が書き終えるのを待つのは、
         // 返す Future の中にする。GPUI は、終了の処理（Workspace のセッションの書き出しなど）を全部呼び、ウインドウを
         // 捨ててから Future を実行するので、それらが書いた行まで待てる（待つ上限は `logger` が決める）

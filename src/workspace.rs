@@ -74,6 +74,7 @@ mod close;
 mod compare;
 mod config_watch;
 mod double_shift;
+mod exit_wait;
 mod handoff;
 mod huge_line;
 mod palette_control;
@@ -329,12 +330,11 @@ pub struct Workspace {
     /// 閉じたタブが裏で書いている保存（書き終えたものは見るときに忘れる）。終了するとき・ウインドウを閉じるときに、
     /// 開いているタブの保存と一緒に待つ（[`close`]）
     writes_after_close: Vec<WriteOutcome>,
-    /// 終了するとき・ウインドウを閉じるときに、裏で書いている保存を待つか（「終了する」を選んだらもう待たない。
+    /// ウインドウを閉じる前の、書き終えるのを待つ段と覆い（[`close`]）
+    exit_wait: exit_wait::ExitWait,
+    /// 終了するとき・ウインドウを閉じるときに頼んだ、設定・データのフォルダの書く仕事の終わり（閉じる前に待つ:
     /// [`close`]）
-    exit_writes: close::ExitWrites,
-    /// 終了するとき・ウインドウを閉じるときに頼んだ、設定・データのフォルダの書く仕事の終わり（終わる前にまとめて待つ:
-    /// [`Self::wait_for_data_writes`]）
-    exit_data_writes: Vec<HostFuture<()>>,
+    exit_data_writes: exit_wait::ExitDataWrites,
     /// 前の起動が残した保存の一時ファイルのうち、まだ消せていないもの（はじめは戻したセッションのもの。消し終えたら
     /// 消せずに残ったもの）。セッションに書き出し、次の起動でもう 1 度消す（[`persist`]）
     save_temporaries: Vec<PathBuf>,
@@ -580,8 +580,8 @@ impl Workspace {
             logs_switched: false,
             closing_after_writing: Vec::new(),
             writes_after_close: Vec::new(),
-            exit_writes: close::ExitWrites::default(),
-            exit_data_writes: Vec::new(),
+            exit_wait: exit_wait::ExitWait::default(),
+            exit_data_writes: exit_wait::ExitDataWrites::default(),
             save_temporaries,
             last_session_tabs: HashMap::new(),
             clipboard: clipboard_expiry::ClipboardWatch::default(),
@@ -662,34 +662,13 @@ impl Workspace {
                     view.update(cx, |view, cx| view.returned(window, cx));
                 }
             }),
-            // ウインドウを閉じたとき（Workspace が消えるとき）と終了するときに、`--wait` の待ちに返事をし、
-            // セッションと使用回数を書き出し、聞いている途中の初期設定で決めた分を書き、機微なタブから写した
-            // クリップボードを消す
-            cx.on_release(|this, cx| {
-                // 閉じる前に待っていなければ（ウインドウを直に消した）、裏で書いている保存をここで上限まで待つ（尋ねる
-                // 先はもうない。最後のウインドウなら、このあとすぐ終了する）。書き終えなかった名前を替える保存は手放す
-                this.finish_writes_on_exit(cx);
-                this.settle_writes_on_quit(cx);
-                this.close_all_waits();
-                this.stop_recording_on_exit(cx);
-                this.persist_now(cx);
-                this.write_usage_now("close", cx);
-                this.write_setup_on_exit();
-                this.clipboard_quitting(cx);
-                this.wait_for_data_writes();
-            }),
+            // ウインドウが消えるとき（Workspace が消えるとき）と終了するとき: 閉じる前に待ち終えていなければ（ウインドウを
+            // 直に消した・OS から直に終了を頼まれた）、裏で書いている保存を上限までブロックして待ち、終わる前の書き出し
+            // （`--wait` の返事・セッション・使用回数・初期設定・クリップボード）を頼んで、同じ上限まで待つ（尋ねる先は
+            // もうない。GPUI は終了の Future を少ししか待たない）
+            cx.on_release(|this, cx| this.finish_on_exit("close", cx)),
             cx.on_app_quit(|this, cx| {
-                // 終了を直に頼まれた（閉じてよいかを確かめずに来た）なら、ここで上限まで待つ（書き終えなかった名前を
-                // 替える保存は手放す）
-                this.finish_writes_on_exit(cx);
-                this.settle_writes_on_quit(cx);
-                this.close_all_waits();
-                this.stop_recording_on_exit(cx);
-                this.persist_now(cx);
-                this.write_usage_now("quit", cx);
-                this.write_setup_on_exit();
-                this.clipboard_quitting(cx);
-                this.wait_for_data_writes();
+                this.finish_on_exit("quit", cx);
                 async {}
             }),
         ]
@@ -1785,11 +1764,10 @@ impl Workspace {
                     self.sensitive_diffs.remove(&id);
                     self.diff_sources.remove(&id);
                 }
-                // 最後のタブを閉じた。空のセッションは、OS の閉じるボタンと同じく、ウインドウが消えるとき
-                // （`on_release`）に書く（ここでも書くと、同じ中身を 2 度書く）。閉じたタブが裏で保存を書いて
-                // いれば（`:q!`）、ウインドウを閉じるときと同じく上限まで待ち、終わらなければ尋ねる
+                // 最後のタブを閉じた。OS の閉じるボタンと同じく、閉じる前に空のセッションを書き出し、閉じたタブが
+                // 裏で書いている保存（`:q!`）と一緒に、書き終えるのを待ってから閉じる
                 TabsEffect::CloseWindow => {
-                    if self.writes_let_window_close(window, cx) {
+                    if self.exit_wait_lets_window_close("close", window, cx) {
                         window.remove_window();
                     }
                 }
@@ -2215,10 +2193,10 @@ impl Workspace {
                     this.choose_tab_style(action.style, cx);
                 }),
             )
-            // 終了。閉じてよければ、アプリの受け口（終了する）に渡す。確かめるときは、答えを待って
-            // ウインドウを閉じる（ウインドウがなくなればアプリは終わる）
+            // 終了。失うものがなければ、アプリの受け口（どのウインドウも書き終えるのを待ってから終了する）に渡す。
+            // 確かめるときは、答えを待ってウインドウを閉じる（ウインドウがなくなればアプリは終わる）
             .on_command(cx.listener(|this, _: &Quit, window, cx| {
-                if this.may_close_window(window, cx) {
+                if this.loss_lets_window_close(window, cx) {
                     cx.propagate();
                 }
             }))
@@ -2273,6 +2251,17 @@ impl Render for Workspace {
             .child(div().flex_1().min_h_0().children(selected))
             .children(self.render_recording_mark(cx))
             .children(palette);
+        // 閉じる前に書き終えるのを待っている間は、中身の上に覆いを重ねる。中身の兄弟にするのは、覆いにフォーカスが
+        // あるとき、メニューから来た操作が中身の受け口（タブ・ファイルの操作）に届かないように
+        let content = match self.exit_wait.cover() {
+            Some(cover) => div()
+                .size_full()
+                .relative()
+                .child(content)
+                .child(cover.clone())
+                .into_any_element(),
+            None => content.into_any_element(),
+        };
         // Linux ではウインドウの枠を自分で描く（デスクトップのタイトルバーを出さない）が、影とリサイズの縁は
         // gpui-kit の Root が付ける（ここで包むと 2 重になり、中身が内側へずれる）
         crate::instrument::element::timed(content, "workspace.prepaint", "workspace.paint")

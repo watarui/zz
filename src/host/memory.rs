@@ -751,7 +751,7 @@ impl MemoryHost {
     /// レーン `path` の仕事（[`Host::submit`]）を、実行せずに預かる（応答しないディスクの代わり。ほかのレーンの仕事は
     /// 頼まれたときに実行する）。レーンの先頭に来た保存は、書き始めたところで止まる: 書く直前の確かめをして書き方を
     /// 決め、一時ファイルを作り、書いている状態を見せる（[`Self::held_write_phases`]）。書き終えるのは、離すときか、
-    /// 終了のときに待たれて [`Self::writes_take`] の時間が過ぎたとき
+    /// 終了のときにブロックして待たれて [`Self::writes_take`] の時間が過ぎたとき
     pub fn hold_lane(&self, path: &str) {
         lock(&self.held_lanes)
             .entry(LaneKey::of(Path::new(path)))
@@ -1091,8 +1091,8 @@ impl MemoryHost {
         deliver_held(&self.held_git_status)
     }
 
-    /// 止めているレーンで書き始めて止まっている保存が、終了するとき・ウインドウを閉じるときに待たれてから書き終える
-    /// までの時間（本物の時間は進めない。[`Host::wait_for_writes`] の上限を足していき、届いたら書く）。上限より長く
+    /// 止めているレーンで書き始めて止まっている保存が、OS から直に終了を頼まれたときなどにブロックして待たれてから
+    /// 書き終えるまでの時間（本物の時間は進めない。[`Host::wait_for_writes`] の上限を足していき、届いたら書く）。上限より長く
     /// すると、待ち終えても書き終えない（応答しないディスク）。待たれる前に [`Self::release_lane`] で書くこともできる
     pub fn writes_take(&self, time: Duration) {
         *lock(&self.write_time) = time;

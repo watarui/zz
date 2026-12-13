@@ -151,6 +151,12 @@ impl Workspace {
             self.double_shift_input(DoubleShiftEvent::KeyPressed, window, cx);
             return;
         }
+        // 閉じる前に書き終えるのを待っている間も（覆いが編集を止めている。パレットを開かない）
+        if self.exit_wait.is_waiting() {
+            log::debug!("double_shift.counted_as_key reason=closing");
+            self.double_shift_input(DoubleShiftEvent::KeyPressed, window, cx);
+            return;
+        }
         if self.composing(window, cx) {
             log::debug!("double_shift.counted_as_key reason=composing");
             self.double_shift_input(DoubleShiftEvent::KeyPressed, window, cx);
