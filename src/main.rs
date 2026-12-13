@@ -293,15 +293,16 @@ fn run(requests: Vec<Request>, listening: Listening, arrivals: Receiver<Arrival>
                 cx.quit();
             }
         });
-        // 終わるときに、処理時間の集計をログに残し、受け口のソケットを消す
+        // 終わるときに、処理時間の集計をログに残し、受け口のソケットを消す。ログの書き手が書き終えるのを待つのは、
+        // 返す Future の中にする。GPUI は、終了の処理（Workspace のセッションの書き出しなど）を全部呼び、ウインドウを
+        // 捨ててから Future を実行するので、それらが書いた行まで待てる（待つ上限は `logger` が決める）
         cx.on_app_quit(move |_| {
             instrument::log_report();
             instrument::write_report_json();
             if let Some(claim) = claim.take() {
                 claim.release();
             }
-            log::logger().flush();
-            async {}
+            async { log::logger().flush() }
         })
         .detach();
         // メニューは Workspace が作る（最近使ったファイルを載せるため）

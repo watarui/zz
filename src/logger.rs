@@ -35,14 +35,19 @@
 //! - 機微なタブ（言語の定義に `sensitive = true`）が 1 つでも開いている間は、設定が `trace` でも `debug` までしか
 //!   書かず、利用者の文字を見せず、ファイルの名前も伏せる（[`set_sensitive_open`]）。パスが機微な定義に当たる
 //!   ファイルの名前は、タブが開いていなくても伏せる（[`file_value`]。開く前・開けなかったとき・閉じたあとの行）
+//! - ファイルに書くのは、ログの書き手のスレッド（[`write_queued`]）だけ。ほかのスレッド（画面のスレッドも）は、
+//!   作り終えた行を待ち行列（[`LogQueue`]）に入れてすぐ戻る。ログのフォルダが応答しなくなっても、画面は止まらない。
+//!   書き手が止まって待ち行列がいっぱいになったら、行を捨てて数え、書けるようになったら捨てた数を 1 行書く
+//!   （`app.log_dropped count=`）。終了のとき・落ちたときは、書き手が書き終えるのを上限（[`FLUSH_LIMIT`]）まで待つ
 
 use std::borrow::Cow;
 use std::fs::File;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, OnceLock, PoisonError, RwLock};
-use std::time::Instant;
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError, RwLock, mpsc};
+use std::thread::ThreadId;
+use std::time::{Duration, Instant};
 
 use log::{Level, LevelFilter, Log, Metadata, Record};
 use zz_core::config::LogLevel;
@@ -66,6 +71,18 @@ const OWN_TARGET: &str = "zz";
 /// 付けて起動すると、wgpu の行も書く（値は問わない）
 const WGPU_ENV: &str = "ZZ_LOG_WGPU";
 
+/// 書き手を待っている行の合計の上限（バイト）。書き手が止まっている間に、これを超える行は捨てて数える
+/// （[`LogQueue`]）。1 つのファイルの上限と同じにする
+const QUEUE_LIMIT: u64 = MAX_BYTES;
+
+/// [`Log::flush`]（終了のとき・落ちたとき・ログを開く前・場面がログを読む前）が、書き手が書き終えるのを待つ上限。
+/// GPUI が終了の後片付けを待つ時間と同じにする。ふつうのディスクなら、残りの行は 1 ms もかからずに書ける。
+/// 書き手が止まっているときは、それ以上待っても書けるようになる見込みは薄く、終了が遅れるだけなので、待つのをやめる
+const FLUSH_LIMIT: Duration = gpui_kit::SHUTDOWN_TIMEOUT;
+
+/// ログの書き手のスレッドの名前
+const WRITER_THREAD: &str = "zz-log-writer";
+
 /// wgpu（描画の下の層）の行を書くか
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum GraphicsLog {
@@ -85,17 +102,61 @@ impl GraphicsLog {
     }
 }
 
+/// `log` crate の受け口。行の文を、ログを書いたスレッドで作り終えてから、書き手のスレッドへの待ち行列に入れる
 struct FileLogger {
     started: Instant,
     graphics: GraphicsLog,
-    sink: Mutex<Sink>,
+    /// 書き手のスレッドを待っている行
+    queue: Arc<LogQueue>,
+    /// 書き手のスレッド（そのスレッドで落ちたときは、自分が書き終えるのを待たない）
+    writer: ThreadId,
 }
 
-/// 書き込み先と、これまでに書いた量
+/// 書き込み先と、これまでに書いた量。書き手のスレッドだけが持つ
 struct Sink {
     dir: PathBuf,
     file: File,
     written: u64,
+}
+
+/// 書き手のスレッドを待っている行の待ち行列。どのスレッドも [`LogQueue::push`] で行を入れるだけで、すぐ戻る。書き手は
+/// [`LogQueue::take`] でまとめて取り出して書く。錠を持つのは入れる・取り出す・数を進める間だけで、ファイルに書く
+/// 間は持たない（書き手が応答しないファイルで止まっても、入れる側は止まらない）。
+///
+/// std のチャネルでなくこの形にしたのは、上限を行の数でなくバイトで決め、捨てた数と、どこまで書き終えたかを
+/// 同じ錠の中で数えるため（[`LogQueue::wait_settled`] が、それまでに入れた行を書き終えたかを見る）
+struct LogQueue {
+    queued: Mutex<Queued>,
+    /// 行が入った・閉じた（書き手が待つ）
+    arrived: Condvar,
+    /// 書き手が書き終えた（[`LogQueue::wait_settled`] が待つ）
+    settled: Condvar,
+}
+
+/// 待ち行列の中身
+struct Queued {
+    lines: Vec<String>,
+    /// `lines` の合計のバイト数
+    bytes: u64,
+    /// `bytes` の上限。超える行は捨てて数える
+    limit: u64,
+    /// 捨てて、まだ数を書いていない行の数
+    dropped: u64,
+    /// これまでに渡された行の数（捨てた行も数える）
+    received: u64,
+    /// そのうち、書き手が書き終えた数（捨てた行は、捨てた数の行を書き終えたら数える）
+    settled: u64,
+    /// ロガーを捨てた（[`Drop`]）。書き手は残りを書いて終わる（製品のロガーは捨てないので、テストのためのもの）
+    closed: bool,
+}
+
+/// 書き手が 1 度に取り出すもの
+struct Batch {
+    lines: Vec<String>,
+    /// 取り出した行が待っている間に、待ち行列がいっぱいで捨てた数（行のあとに数を書く）
+    dropped: u64,
+    /// 取り出したときまでに渡された行の数（書き終えたら [`LogQueue::settle`] に渡す）
+    upto: u64,
 }
 
 /// ログを書いているフォルダ（始めていなければ `None`）
@@ -177,22 +238,19 @@ static LANGUAGES: RwLock<Option<Arc<Languages>>> = RwLock::new(None);
 
 /// ログを書き始める（起動のはじめに 1 度だけ呼ぶ）。
 ///
+/// 書き手のスレッドを作り、前の起動までのログを回して新しいファイルを開くのを待つ（[`FileLogger::start`]）。
 /// 書けない環境（フォルダを作れないなど）では何もしない。エディタとしては動くので、起動は止めない
 pub fn init() {
     let Some(dir) = crate::paths::log_dir() else {
         return;
     };
-    let Ok(file) = rotate_and_open(&dir) else {
+    let opened = dir.clone();
+    let Ok(logger) = FileLogger::start(
+        move || Sink::open(opened),
+        GraphicsLog::from_env(),
+        QUEUE_LIMIT,
+    ) else {
         return;
-    };
-    let logger = FileLogger {
-        started: Instant::now(),
-        graphics: GraphicsLog::from_env(),
-        sink: Mutex::new(Sink {
-            dir: dir.clone(),
-            file,
-            written: 0,
-        }),
     };
     if log::set_boxed_logger(Box::new(logger)).is_err() {
         return;
@@ -550,10 +608,11 @@ const fn filter(level: LogLevel) -> LevelFilter {
     }
 }
 
-/// 前の起動までのログを 1 つずつ後ろへ送り、新しいファイルを開く
+/// 前の起動までのログを 1 つずつ後ろへ送り、新しいファイルを開く（書き手のスレッドだけが呼ぶ: [`Sink::open`]・
+/// [`Sink::write`]）
 #[expect(
     clippy::disallowed_methods,
-    reason = "ログのファイルを開いて回す。ログの書き手のスレッドを作るまでの一時的な許し"
+    reason = "ログのファイルを開いて回す。呼ぶのはログの書き手のスレッドだけで、画面のスレッドはログのファイルに触らない"
 )]
 fn rotate_and_open(dir: &Path) -> std::io::Result<File> {
     std::fs::create_dir_all(dir)?;
@@ -672,31 +731,211 @@ impl Log for FileLogger {
             && (self.graphics == GraphicsLog::Shown || !is_wgpu(target))
     }
 
+    /// 行の文は、ここ（ログを書いたスレッド）で作り終えてから待ち行列に入れる。細かさ・利用者の文字を見せるか・
+    /// ファイルの名前を伏せるかは、この時の切り替えで決まる。待ち行列は入れた順に書くので、機微なタブの切り替えより前の
+    /// 行は前の形、あとの行はあとの形のまま、順も変わらない（切り替えを待ち行列に入れなくてよい）
     fn log(&self, record: &Record<'_>) {
         if !self.enabled(record.metadata()) {
             return;
         }
-        let line = line_of(
+        self.queue.push(line_of(
             self.started.elapsed().as_secs_f64(),
             record,
             sensitive_open(),
-        );
-        // ほかのスレッドがログを書いている途中で落ちても、書けるなら書く
-        let mut sink = match self.sink.lock() {
-            Ok(sink) => sink,
-            Err(poisoned) => poisoned.into_inner(),
-        };
-        sink.write(&line);
+        ));
     }
 
+    /// それまでに入れた行を、書き手が書き終えるのを上限（[`FLUSH_LIMIT`]）まで待つ。書き手のスレッドで落ちた
+    /// ときは（落ちたことを書いてから呼ぶ）、自分を待つことになるので待たない
     fn flush(&self) {
-        if let Ok(mut sink) = self.sink.lock() {
-            let _ = sink.file.flush();
+        if std::thread::current().id() != self.writer {
+            let _ = self.queue.wait_settled(FLUSH_LIMIT);
         }
     }
 }
 
+impl FileLogger {
+    /// 書き手のスレッドを作り、そのスレッドで書く先を開かせて（`open`。製品は [`Sink::open`]）、開けるまで待つ。
+    /// 開けなければ書き手は終わり、`Err` を返す。
+    ///
+    /// 呼ぶのは起動のはじめ、ウインドウを出す前なので、待っても止まって困る画面はない（起動のときの設定とセッションの
+    /// 読み込みも、ウインドウを出す前に待つ）。開けたかを待つのは、開けない起動ではロガーも落ちたときのフックも
+    /// 入れず、[`current_file`] を `None` にするため
+    fn start(
+        open: impl FnOnce() -> std::io::Result<Sink> + Send + 'static,
+        graphics: GraphicsLog,
+        limit: u64,
+    ) -> std::io::Result<Self> {
+        let started = Instant::now();
+        let queue = Arc::new(LogQueue::new(limit));
+        let (opened, waiting) = mpsc::channel();
+        let writer = std::thread::Builder::new()
+            .name(WRITER_THREAD.to_string())
+            .spawn({
+                let queue = Arc::clone(&queue);
+                move || match open() {
+                    Ok(sink) => {
+                        let _ = opened.send(Ok(()));
+                        write_queued(&queue, sink, started);
+                    }
+                    Err(error) => {
+                        let _ = opened.send(Err(error));
+                    }
+                }
+            })?;
+        waiting
+            .recv()
+            .map_err(|_| std::io::Error::other("the log writer ended before opening the log"))??;
+        Ok(Self {
+            started,
+            graphics,
+            queue,
+            writer: writer.thread().id(),
+        })
+    }
+}
+
+impl Drop for FileLogger {
+    /// 待ち行列を閉じる（書き手は残りを書いて終わる）。製品のロガーは入れたら捨てないので、テストのためのもの
+    fn drop(&mut self) {
+        self.queue.close();
+    }
+}
+
+/// ログの書き手のスレッドの中身: 待っている行をまとめて取り出して書く。捨てた行があれば、取り出した行のあとに
+/// 捨てた数を 1 行書く（捨てたのは、取り出した行が待っている間に待ち行列がいっぱいだったときなので、行の並びの欠けた所に
+/// 入る）。待ち行列が閉じたら、残りを書いて終わる
+fn write_queued(queue: &LogQueue, mut sink: Sink, started: Instant) {
+    while let Some(batch) = queue.take() {
+        for line in &batch.lines {
+            sink.write(line);
+        }
+        if batch.dropped > 0 {
+            sink.write(&dropped_line(
+                started.elapsed().as_secs_f64(),
+                batch.dropped,
+            ));
+        }
+        queue.settle(batch.upto);
+    }
+}
+
+/// 書き手が止まっている間に捨てた行の数を書く行（`warn`。形は [`line_of`] と同じで、出どころはこのモジュール）
+fn dropped_line(elapsed: f64, dropped: u64) -> String {
+    line_of(
+        elapsed,
+        &Record::builder()
+            .level(Level::Warn)
+            .target(module_path!())
+            .args(format_args!("app.log_dropped count={dropped}"))
+            .build(),
+        false,
+    )
+}
+
+impl LogQueue {
+    fn new(limit: u64) -> Self {
+        Self {
+            queued: Mutex::new(Queued {
+                lines: Vec::new(),
+                bytes: 0,
+                limit,
+                dropped: 0,
+                received: 0,
+                settled: 0,
+                closed: false,
+            }),
+            arrived: Condvar::new(),
+            settled: Condvar::new(),
+        }
+    }
+
+    /// 錠を取る。ほかのスレッドが錠を持ったまま落ちても、中身は数と行だけなので、そのまま使う
+    fn lock(&self) -> MutexGuard<'_, Queued> {
+        self.queued.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// 1 行入れる。待っている行と合わせて上限を超えるなら、入れずに数える
+    fn push(&self, line: String) {
+        let bytes = line.len() as u64;
+        let mut queued = self.lock();
+        queued.received += 1;
+        if queued.bytes + bytes > queued.limit {
+            queued.dropped += 1;
+            drop(queued);
+            // 捨てた行の文は、錠を放してから落とす
+            drop(line);
+        } else {
+            queued.bytes += bytes;
+            queued.lines.push(line);
+            drop(queued);
+        }
+        self.arrived.notify_one();
+    }
+
+    /// 書き手が、待っている行と捨てた数をまとめて取り出す。何もなければ来るまで待つ。閉じていて何もなければ `None`
+    fn take(&self) -> Option<Batch> {
+        let mut queued = self.lock();
+        while queued.lines.is_empty() && queued.dropped == 0 {
+            if queued.closed {
+                return None;
+            }
+            queued = self
+                .arrived
+                .wait(queued)
+                .unwrap_or_else(PoisonError::into_inner);
+        }
+        queued.bytes = 0;
+        Some(Batch {
+            lines: std::mem::take(&mut queued.lines),
+            dropped: std::mem::take(&mut queued.dropped),
+            upto: queued.received,
+        })
+    }
+
+    /// 書き手が、取り出した分（[`Batch::upto`] まで）を書き終えた
+    fn settle(&self, upto: u64) {
+        self.lock().settled = upto;
+        self.settled.notify_all();
+    }
+
+    /// 閉じる（書き手は残りを書いて終わる）
+    fn close(&self) {
+        self.lock().closed = true;
+        self.arrived.notify_one();
+    }
+
+    /// 今までに入れた行を、書き手が書き終える（捨てた行は数を書き終える）のを `limit` まで待つ。書き終えたら `true`
+    fn wait_settled(&self, limit: Duration) -> bool {
+        let deadline = Instant::now() + limit;
+        let mut queued = self.lock();
+        let target = queued.received;
+        while queued.settled < target {
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return false;
+            }
+            queued = self
+                .settled
+                .wait_timeout(queued, left)
+                .unwrap_or_else(PoisonError::into_inner)
+                .0;
+        }
+        true
+    }
+}
+
 impl Sink {
+    /// 前の起動までのログを回して、新しいファイルを開く（書き手のスレッドで呼ぶ）
+    fn open(dir: PathBuf) -> std::io::Result<Self> {
+        let file = rotate_and_open(&dir)?;
+        Ok(Self {
+            dir,
+            file,
+            written: 0,
+        })
+    }
+
     /// 1 行書く。大きくなりすぎていたら、先に次のファイルへ送る。書けなくても何もしない（ログのために止めない）
     fn write(&mut self, line: &str) {
         let bytes = line.len() as u64;
@@ -722,6 +961,35 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("zz-logger-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         dir
+    }
+
+    /// `dir` に書く本物の [`FileLogger`]（製品と同じく、書き手のスレッドがファイルを回して開く）
+    fn logger_in(dir: &Path, graphics: GraphicsLog) -> FileLogger {
+        let dir = dir.to_path_buf();
+        FileLogger::start(move || Sink::open(dir), graphics, QUEUE_LIMIT).unwrap()
+    }
+
+    /// 書く先がパイプ（`reader` が読まなければ、溜めがいっぱいになって書き込みが戻らない）の [`FileLogger`]
+    fn logger_to_pipe(limit: u64) -> (FileLogger, std::io::PipeReader) {
+        let (reader, writer) = std::io::pipe().unwrap();
+        let sink = Sink {
+            file: File::from(std::os::fd::OwnedFd::from(writer)),
+            dir: temp_dir("pipe-unused"),
+            written: 0,
+        };
+        let logger = FileLogger::start(move || Ok(sink), GraphicsLog::Shown, limit).unwrap();
+        (logger, reader)
+    }
+
+    /// 出どころ `zz::workspace` の `warn` の行を書かせる
+    fn log_warn(logger: &FileLogger, text: &str) {
+        logger.log(
+            &Record::builder()
+                .level(Level::Warn)
+                .target("zz::workspace")
+                .args(format_args!("{text}"))
+                .build(),
+        );
     }
 
     /// 落ちたときは、場所を error に、文を trace にだけ書く（文には利用者の文字が入りうるので、debug の細かさでは出さない）
@@ -785,15 +1053,7 @@ mod tests {
         // 細かさの上限をテストの決まり（`trace` のまま）にしておく（受け口の `enabled` が上限を見る）
         crate::test_support::capture_log(|| ());
         let dir = temp_dir("dependency");
-        let logger = FileLogger {
-            started: Instant::now(),
-            graphics: GraphicsLog::Shown,
-            sink: Mutex::new(Sink {
-                file: rotate_and_open(&dir).unwrap(),
-                dir: dir.clone(),
-                written: 0,
-            }),
-        };
+        let logger = logger_in(&dir, GraphicsLog::Shown);
         let write = |target: &str, text: &str| {
             logger.log(
                 &Record::builder()
@@ -810,6 +1070,7 @@ mod tests {
         write("zz_core::app", "core.kept reason=fixed");
         set_sensitive_open(false);
         write(dependency, "unsupported inline html tag: shown");
+        logger.flush();
         let written = std::fs::read_to_string(dir.join(CURRENT)).unwrap();
         let lines: Vec<&str> = written
             .lines()
@@ -835,15 +1096,7 @@ mod tests {
         // 細かさの上限をテストの決まり（`trace` のまま）にしておく（受け口の `enabled` が上限を見る）
         crate::test_support::capture_log(|| ());
         let dir = temp_dir(name);
-        let logger = FileLogger {
-            started: Instant::now(),
-            graphics,
-            sink: Mutex::new(Sink {
-                file: rotate_and_open(&dir).unwrap(),
-                dir: dir.clone(),
-                written: 0,
-            }),
-        };
+        let logger = logger_in(&dir, graphics);
         for (level, target) in lines {
             logger.log(
                 &Record::builder()
@@ -853,6 +1106,7 @@ mod tests {
                     .build(),
             );
         }
+        logger.flush();
         let written = std::fs::read_to_string(dir.join(CURRENT)).unwrap();
         std::fs::remove_dir_all(&dir).unwrap();
         written
@@ -910,6 +1164,136 @@ mod tests {
                 "WARN  naga::front: text",
             ]
         );
+    }
+
+    /// 書く先が応答しなくなっても（読まれないパイプがいっぱいになって書き込みが戻らない）、ログを書く呼び出しは
+    /// 待たずに戻る。止まったら数秒で落とす（別のスレッドで書くので、ほかのテストは止めない）
+    #[test]
+    fn logging_does_not_wait_for_a_stuck_writer() {
+        crate::test_support::capture_log(|| ());
+        let (logger, reader) = logger_to_pipe(QUEUE_LIMIT);
+        let (sent, received) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            // パイプの溜め（Linux も macOS も 64 KiB まで）を超える量を書く
+            let text = "x".repeat(1000);
+            for _ in 0..200 {
+                log_warn(&logger, &text);
+            }
+            let _ = sent.send(());
+        });
+        let returned = received.recv_timeout(Duration::from_secs(5));
+        // 止まった書き込みを起こしてから確かめる
+        drop(reader);
+        assert!(returned.is_ok(), "a log call waited for the stuck writer");
+    }
+
+    /// 待っている行が上限を超えたら、入れずに数える。書き手が取り出すと、行と捨てた数がまとめて渡り、また入る
+    #[test]
+    fn lines_over_the_limit_are_counted_until_the_writer_takes_them() {
+        let queue = LogQueue::new(10);
+        for line in ["aaaa\n", "bbbb\n", "cccc\n", "dd\n"] {
+            queue.push(line.to_string());
+        }
+        let batch = queue.take().unwrap();
+        assert_eq!(batch.lines, ["aaaa\n", "bbbb\n"]);
+        assert_eq!((batch.dropped, batch.upto), (2, 4));
+        queue.push("eeee\n".to_string());
+        let batch = queue.take().unwrap();
+        assert_eq!(batch.lines, ["eeee\n"]);
+        assert_eq!((batch.dropped, batch.upto), (0, 5));
+    }
+
+    /// 書き手が止まって待ち行列があふれたら、行を捨てて数え、書けるようになったら、欠けた所に捨てた数を 1 行書く。
+    /// 書いた行と捨てた数を合わせると、渡した行が全部そろい、順も変わらない
+    #[test]
+    fn a_stuck_writer_writes_the_number_of_dropped_lines_where_they_are_missing() {
+        crate::test_support::capture_log(|| ());
+        // 待ち行列には 1 KB ほどの行が 9 行まで入る
+        let (logger, mut reader) = logger_to_pipe(10_000);
+        let padding = "x".repeat(1000);
+        let total = 500;
+        for index in 0..total {
+            log_warn(&logger, &format!("line {index:04} {padding}"));
+        }
+        // 読み始めると、書き手が動き出す
+        let reading = std::thread::spawn(move || {
+            let mut text = String::new();
+            std::io::Read::read_to_string(&mut reader, &mut text).unwrap();
+            text
+        });
+        assert!(logger.queue.wait_settled(Duration::from_secs(10)));
+        log_warn(&logger, "last");
+        assert!(logger.queue.wait_settled(Duration::from_secs(10)));
+        // 書き手が終わってパイプが閉じ、読み終える
+        drop(logger);
+        let written = reading.join().unwrap();
+        let mut expected = 0;
+        let mut notices = 0;
+        let mut ended = false;
+        for line in written.lines() {
+            assert!(!ended, "a line after the last one: {line}");
+            let (head, text) = line.split_once(": ").unwrap();
+            if let Some(count) = text.strip_prefix("app.log_dropped count=") {
+                assert!(head.ends_with("WARN  zz::logger"), "{line}");
+                expected += count.parse::<usize>().unwrap();
+                notices += 1;
+            } else if text == "last" {
+                ended = true;
+            } else {
+                let index: usize = text[5..9].parse().unwrap();
+                assert_eq!(index, expected, "the lines are out of order or missing");
+                expected += 1;
+            }
+        }
+        assert!(ended, "the last line is not written");
+        assert_eq!(expected, total);
+        assert!(notices >= 1, "no line was dropped");
+    }
+
+    /// 終了のときに待つ（[`Log::flush`]）と、それまでに書いた行が全部ファイルにある
+    #[test]
+    fn every_line_is_in_the_file_after_a_flush() {
+        crate::test_support::capture_log(|| ());
+        let dir = temp_dir("flush");
+        let logger = logger_in(&dir, GraphicsLog::Shown);
+        for index in 0..2000 {
+            log_warn(&logger, &format!("line {index}"));
+        }
+        logger.flush();
+        let written = std::fs::read_to_string(dir.join(CURRENT)).unwrap();
+        assert_eq!(written.lines().count(), 2000);
+        assert!(written.lines().last().unwrap().ends_with(": line 1999"));
+        drop(logger);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// 書き手が止まったままなら、待つのは上限まで（終了が止まらない）。止まったら数秒で落とす
+    #[test]
+    fn waiting_for_a_stuck_writer_ends_at_the_limit() {
+        crate::test_support::capture_log(|| ());
+        let (logger, reader) = logger_to_pipe(QUEUE_LIMIT);
+        let padding = "x".repeat(1000);
+        for _ in 0..200 {
+            log_warn(&logger, &padding);
+        }
+        let (sent, received) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = sent.send(logger.queue.wait_settled(Duration::from_millis(100)));
+        });
+        let waited = received.recv_timeout(Duration::from_secs(5));
+        drop(reader);
+        assert_eq!(waited, Ok(false));
+    }
+
+    /// ログのフォルダを作れなければ（途中がファイル）、ロガーを作らない（起動は続ける）
+    #[test]
+    fn a_log_folder_that_cannot_be_made_starts_no_logger() {
+        let blocker = temp_dir("not-a-folder");
+        std::fs::write(&blocker, "a file").unwrap();
+        let dir = blocker.join("logs");
+        let started = FileLogger::start(move || Sink::open(dir), GraphicsLog::Shown, QUEUE_LIMIT);
+        assert!(started.is_err());
+        std::fs::remove_file(&blocker).unwrap();
     }
 
     #[test]

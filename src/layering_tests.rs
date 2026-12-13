@@ -771,7 +771,10 @@ const FILESYSTEM_ALLOWED: &[(&str, &str)] = &[
     ),
     ("src/languages.rs", "言語の定義のファイルを読む（一時的）"),
     ("src/paths.rs", "機微かを決めるのにパスを解く（一時的）"),
-    ("src/logger.rs", "ログのファイルを開いて回す（一時的）"),
+    (
+        "src/logger.rs",
+        "ログの書き手のスレッドで、ログのファイルを開いて回す",
+    ),
     (
         "src/instrument.rs",
         "終了のときに集計の JSON を書く（シナリオと計測のときだけ）",

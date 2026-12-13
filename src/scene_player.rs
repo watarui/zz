@@ -1454,9 +1454,13 @@ fn log_lines_with(text: &str) -> usize {
         .count()
 }
 
-/// 今のログの中身（書いていない・読めなければ空）
+/// 今のログの中身（書いていない・読めなければ空）。ログの書き手のスレッドが、ここまでに書いた行をファイルに
+/// 書き終えるのを待ってから読む（待たないと、直前の手順が書いた行がまだファイルにないことがある）
 fn current_log() -> String {
     crate::logger::current_file()
-        .and_then(|file| std::fs::read_to_string(file).ok())
+        .and_then(|file| {
+            log::logger().flush();
+            std::fs::read_to_string(file).ok()
+        })
         .unwrap_or_default()
 }
