@@ -1020,6 +1020,7 @@ impl LoggedEvent {
             | FindEvent::ToggleRegex
             | FindEvent::Next(_)
             | FindEvent::Enter(_)
+            | FindEvent::Pick(_)
             | FindEvent::ReplaceCurrent
             | FindEvent::UseSelection => Self::Other,
         }

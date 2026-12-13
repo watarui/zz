@@ -78,6 +78,9 @@ pub enum FindEvent<'a> {
     /// 検索欄の Enter（`Forward`）・Shift-Enter（`Backward`）: 次（前）の一致を選び、開いた入口が
     /// [`AfterEnter::Close`] なら閉じる（見つからなくても閉じる）
     Enter(Direction),
+    /// 数えた一致のうち、その番号（0 から）の一致を選ぶ（ルーラーの一致のマークを押した）。数え直しを待っている間と、
+    /// 範囲の外の番号では何もしない
+    Pick(usize),
     /// 選んでいる一致を置き換える（Shell が当てたら [`FindEvent::Replaced`] が続き、次の一致を選ぶ）
     ReplaceCurrent,
     /// 1 つ置換（[`FindEvent::ReplaceCurrent`]）の [`FindEffect::Replace`] を当てた。`end` は入れた文字の後ろ。
@@ -505,6 +508,13 @@ impl FindBar {
                 }
                 effects
             }
+            FindEvent::Pick(index) => self
+                .is_counted()
+                .then(|| self.counted.ranges().get(index).cloned())
+                .flatten()
+                .map(|found| self.select(found))
+                .into_iter()
+                .collect(),
             FindEvent::ReplaceCurrent => self.replace_current(text, selection),
             FindEvent::Replaced { end } => self.select_after_replacing(text, end),
             FindEvent::ReplaceAll => self.replace_all(text),
@@ -1050,6 +1060,47 @@ mod tests {
             h.send(FindEvent::Next(Direction::Backward)),
             [FindEffect::Select(0..1)]
         );
+    }
+
+    /// 番号で選んだ一致が、今いる一致になる（ルーラーの一致のマークを押した）
+    #[test]
+    fn picking_selects_the_numbered_match() {
+        let mut h = Harness::new("a1 a2 a3");
+        h.send(FindEvent::Show);
+        h.send(FindEvent::PatternChanged("a".into()));
+        assert_eq!(h.send(FindEvent::Pick(2)), [FindEffect::Select(6..7)]);
+        assert_eq!(h.bar.current(), Some(2));
+        assert_eq!(h.bar.state(), BarState::Open);
+    }
+
+    /// 範囲の外の番号では何もしない
+    #[test]
+    fn picking_past_the_matches_does_nothing() {
+        let mut h = Harness::new("a1 a2 a3");
+        h.send(FindEvent::Show);
+        h.send(FindEvent::PatternChanged("a".into()));
+        assert_eq!(h.send(FindEvent::Pick(3)), []);
+    }
+
+    /// 数え直しを待っている間は、前に数えた番号では選ばない（番号が今のテキストの一致と合わない）
+    #[test]
+    fn picking_while_a_recount_is_pending_does_nothing() {
+        let mut h = Harness::new("a1 a2 a3");
+        h.send(FindEvent::Show);
+        h.send(FindEvent::PatternChanged("a".into()));
+        h.send_raw(FindEvent::TextChanged);
+        assert!(!h.bar.is_counted());
+        assert_eq!(h.send_raw(FindEvent::Pick(1)), []);
+    }
+
+    /// バーを閉じたあとは、番号では選ばない
+    #[test]
+    fn picking_with_the_bar_hidden_does_nothing() {
+        let mut h = Harness::new("a1 a2 a3");
+        h.send(FindEvent::Show);
+        h.send(FindEvent::PatternChanged("a".into()));
+        h.send(FindEvent::Hide);
+        assert_eq!(h.send(FindEvent::Pick(1)), []);
     }
 
     /// 検索バーとして開いたら、検索欄の Enter・Shift-Enter は次・前の一致を選ぶだけで、バーは開いたまま
