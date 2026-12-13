@@ -145,3 +145,20 @@ fn delete_in_insert_mode_is_repeated_by_dot(cx: &mut TestAppContext) {
     keys(cx, "l.");
     assert_eq!(text(&view, cx), "xyxycdef\n");
 }
+
+/// Insert モードのまま行へ跳ぶ（差分の一覧の行・次の変更）と、矢印やマウスで動いたときと同じく入力を区切る。
+/// `.` は跳んだあとに打った分だけを繰り返し、元に戻すも跳んだあとに打った分から戻す
+#[gpui_kit::test]
+fn going_to_a_row_in_insert_mode_starts_a_new_input(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "ab\ncd\nef\ngh\n", |_| {});
+    keys(cx, "iX");
+    cx.update(|window, cx| view.update(cx, |view, cx| view.go_to_row(2, window, cx)));
+    cx.run_until_parked();
+    keys(cx, "Y<esc>");
+    assert_eq!(text(&view, cx), "Xab\ncd\nYef\ngh\n");
+    assert_eq!(mode(&view, cx), ModeKind::Normal);
+    keys(cx, "j.");
+    assert_eq!(text(&view, cx), "Xab\ncd\nYef\nYgh\n");
+    keys(cx, "uu");
+    assert_eq!(text(&view, cx), "Xab\ncd\nef\ngh\n");
+}

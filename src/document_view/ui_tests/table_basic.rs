@@ -8,13 +8,13 @@ use std::rc::Rc;
 
 use gpui_kit::base::input::{Copy, Cut, Paste, SelectAll};
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{ClipboardItem, TestAppContext, VisualTestContext};
+use gpui_kit::{ClipboardItem, Entity, TestAppContext, VisualTestContext};
 use zz_core::cli::Position;
 use zz_core::config::AppConfig;
 use zz_core::vim::{ModeKind, TabRequest};
 
-use super::super::DocumentViewEvent;
 use super::super::table::{TABLE_ID, column_label_id, row_number_id, sheet_parses};
+use super::super::{DocumentView, DocumentViewEvent};
 use super::{
     TABLE, big, cell, cursor, draft, mode, open, open_restored, plain_table, selection, shows,
     table, text, text_cursor, text_view,
@@ -612,28 +612,46 @@ fn right_click_moves_to_cell(cx: &mut TestAppContext) {
 
 // MARK: 表の外で起きたこと
 
-/// 表で開いたファイルの行と桁へ跳ぶ（端末の `zz a.csv:2:99`）と、エディタのカーソルを置いてから Vim に直させる。
-/// 行の長さを超える桁は行の終わり（改行の前）に丸まり、Normal モードの Vim がそれを行の最後の文字へ直す。表の
-/// カーソルは、そのセルへ移る
+/// 表で開いたファイルの行と桁へ跳ぶ（端末の `zz a.csv:2:99`）と、表のカーソルはそのセルへ移り、エディタのカーソルは
+/// Normal モードの Vim が置ける所に直る。行の長さを超える桁は行の終わり（改行の前）に丸まり、表の側がそれを行の
+/// 最後の文字へ直す（表を見せている間は Vim に知らせない）
 #[gpui_kit::test]
-fn going_to_a_position_in_the_table_lets_vim_fix_the_editor_cursor(cx: &mut TestAppContext) {
+fn going_to_a_position_in_the_table_puts_the_editor_cursor_where_vim_would(
+    cx: &mut TestAppContext,
+) {
     let (view, cx) = open(cx, "a.csv", TABLE, table);
-    cx.update(|window, cx| {
-        view.update(cx, |view, cx| {
-            view.go_to_position(
-                Position {
-                    line: 2,
-                    column: 99,
-                },
-                window,
-                cx,
-            );
-        });
-    });
-    cx.run_until_parked();
+    go_to(&view, cx, 2, 99);
     // 2 行目の "d,e,f" は 6 から始まり、改行は 11、最後の文字 f は 10
     assert_eq!(text_cursor(&view, cx), 10);
     assert_eq!(cursor(&view, cx), (1, 2));
+    // Vim を使わないときは、行の終わりに置ける
+    let (view, cx) = open(cx, "a.csv", TABLE, plain_table);
+    go_to(&view, cx, 2, 99);
+    assert_eq!(text_cursor(&view, cx), 11);
+    assert_eq!(cursor(&view, cx), (1, 2));
+}
+
+/// 行の終わりの空のセルでは、Vim の置ける所（前の区切り）へ丸めるとセルの外へ出るので、行の終わりに置いたままにする。
+/// 表のカーソルは、そのセルから動かない
+#[gpui_kit::test]
+fn an_empty_last_cell_keeps_the_editor_cursor_at_the_line_end(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.csv", "a,b,\nc,d,e\n", table);
+    keys(cx, "ll");
+    assert_eq!(cursor(&view, cx), (0, 2));
+    assert_eq!(text_cursor(&view, cx), 4);
+    go_to(&view, cx, 1, 99);
+    assert_eq!(cursor(&view, cx), (0, 2));
+    assert_eq!(text_cursor(&view, cx), 4);
+}
+
+/// 行と桁（1 始まり）へ跳ぶ（端末の `zz 名前:行:桁`）
+fn go_to(view: &Entity<DocumentView>, cx: &mut VisualTestContext, line: usize, column: usize) {
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.go_to_position(Position { line, column }, window, cx);
+        });
+    });
+    cx.run_until_parked();
 }
 
 #[gpui_kit::test]

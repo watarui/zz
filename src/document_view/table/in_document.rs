@@ -276,12 +276,13 @@ impl DocumentView {
 
     /// 表の状態が落ち着いた: エディタのカーソルとフォーカスを合わせて、描き直す
     fn table_settled(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        // エディタのカーソルを、表のカーソルがあるセルに置く（もうそのセルにあれば動かさない）。
-        // ステータスバーの列名の表示・元に戻したときの位置・テキスト表示に戻したときの位置になる
+        // エディタのカーソルを、表のカーソルがあるセルに置く（もうそのセルにあれば動かさない。Vim のキーなら、
+        // Vim が置ける所に丸める）。ステータスバーの列名の表示・元に戻したときの位置・テキスト表示に戻したときの位置になる
+        let keys = self.config.keymap;
         let offset = self
             .body
             .table()
-            .and_then(|pane| pane.read(cx).editor_offset(self.editor.read(cx)));
+            .and_then(|pane| pane.read(cx).editor_offset(self.editor.read(cx), keys));
         if let Some(offset) = offset {
             self.place_cursor(offset, cx);
         }

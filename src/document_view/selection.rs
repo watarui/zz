@@ -69,6 +69,25 @@ impl DocumentView {
         self.selection.expect(offset..offset);
     }
 
+    /// Vim の外でカーソルを置く（行と桁へ跳ぶ・差分の一覧の行へ・元に戻したあと・プレビューの行から）。Vim が置き場所を
+    /// 決めるとき（[`Self::vim_places_cursor`]）は Vim に知らせ、置ける所（Normal モードなら行の最後の文字まで）に
+    /// 直させる。表表示では表の側が Vim の置ける所にそろえる。Insert・置換モードでは、そのまま置いて、矢印やマウスで
+    /// 動いたときと同じく入力を区切る（[`Self::moved_while_typing`]）
+    pub(super) fn place_cursor_outside_vim(
+        &mut self,
+        offset: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let from = self.editor.read(cx).cursor();
+        self.place_cursor(offset, cx);
+        if self.vim_places_cursor() {
+            self.send_to_vim(Event::SelectionChanged, window, cx);
+        } else if offset != from {
+            self.moved_while_typing(from, cx);
+        }
+    }
+
     /// 保存しておいたカーソルの位置に戻す（付帯情報にも、もう知らせたものとして覚える。テストが、開いたあとに
     /// カーソルを置くのに使う）
     #[cfg(test)]

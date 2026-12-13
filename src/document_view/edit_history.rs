@@ -663,10 +663,7 @@ impl DocumentView {
             (None, CursorAfter::OnLine(_)) => replay.change_start(),
         };
         if let Some(offset) = offset {
-            self.place_cursor(offset, cx);
-            if self.vim_places_cursor() {
-                self.send_to_vim(zz_core::vim::Event::SelectionChanged, window, cx);
-            }
+            self.place_cursor_outside_vim(offset, window, cx);
             // Vim が直したあとの所を見せる
             self.reveal_cursor(cx);
         }

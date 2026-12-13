@@ -377,8 +377,7 @@ impl DocumentView {
             let text = RopeText(self.editor.read(cx).text());
             text.line_start(row.min(text.line_of(text.len())))
         };
-        self.place_cursor(offset, cx);
-        self.send_to_vim(zz_core::vim::Event::SelectionChanged, window, cx);
+        self.place_cursor_outside_vim(offset, window, cx);
         self.reveal_cursor(cx);
         cx.notify();
     }

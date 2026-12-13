@@ -10,10 +10,11 @@ use gpui_kit::{App, ClipboardItem, Context, Focusable as _, Window};
 use zz_core::app::table::{
     Caret, Draft, Reaction, SortJob, TableEffect, TableEvent, TableUse, View,
 };
+use zz_core::config::KeyStyle;
 use zz_core::sheet::follow::followed_row;
 use zz_core::text::{common_prefix, floor_char_boundary};
 use zz_core::transform::edit::TextEdit;
-use zz_core::vim::VimUse;
+use zz_core::vim::{VimUse, clamp_normal};
 
 use super::{Outcome, TableData, TablePane, TablePaneEffect};
 use crate::rope_text::RopeText;
@@ -210,17 +211,30 @@ impl TablePane {
         (offset, header_moved)
     }
 
-    /// エディタのカーソルを置き直す先: 表のカーソルがあるセルの先頭（エディタのカーソルがもうそのセルにあれば `None`）
-    pub(super) fn editor_offset(&self, editor: &EditorState) -> Option<usize> {
+    /// エディタのカーソルを置き直す先: 表のカーソルがあるセルの先頭（エディタのカーソルがもうそのセルにあれば、
+    /// その位置のまま）。Vim のキーなら、Normal モードの Vim が置ける所に丸める（表を見せている間は Vim に知らせない
+    /// ので、表の側で Vim と同じ所にしておく。[`zz_core::vim::clamp_normal`]）。丸めるとセルの外へ出る（行の終わりの
+    /// 空のセル）なら丸めない。そのセルの中を選んでいれば（検索バーの一致）、選んだまま。今のカーソルから動かさなくて
+    /// よければ `None`
+    pub(super) fn editor_offset(&self, editor: &EditorState, keys: KeyStyle) -> Option<usize> {
         let sheet = &self.data.sheet;
         let cursor = self.table.cursor();
-        if sheet.locate(editor.cursor()) == cursor {
+        let text = RopeText(editor.text());
+        let current = editor.cursor();
+        let offset = if sheet.locate(current) != cursor {
+            floor_char_boundary(&text, sheet.offset_of(cursor))
+        } else if editor.selected_range().is_empty() {
+            current
+        } else {
             return None;
-        }
-        Some(floor_char_boundary(
-            &RopeText(editor.text()),
-            sheet.offset_of(cursor),
-        ))
+        };
+        let offset = match keys {
+            KeyStyle::Vim => Some(clamp_normal(&text, offset))
+                .filter(|&clamped| sheet.locate(clamped) == cursor)
+                .unwrap_or(offset),
+            KeyStyle::Plain => offset,
+        };
+        (offset != current).then_some(offset)
     }
 
     /// セルの入力欄に中身を入れて、フォーカスを置く

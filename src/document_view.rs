@@ -928,11 +928,8 @@ impl DocumentView {
         cx: &mut Context<Self>,
     ) {
         let offset = zz_core::cli::offset_at(&RopeText(self.editor.read(cx).text()), position);
-        self.place_cursor(offset, cx);
-        // Normal モードなら、置ける位置（行の最後の文字）に直してもらう。Vim が OFF なら行の終わりに置ける
-        if !self.typing_directly() {
-            self.send_to_vim(Event::SelectionChanged, window, cx);
-        }
+        // Normal モードなら、置ける位置（行の最後の文字）に直る。Vim が OFF なら行の終わりに置ける
+        self.place_cursor_outside_vim(offset, window, cx);
         self.reveal_cursor(cx);
         // 表で開いたなら、置いたカーソルのセルへ
         self.table_follow_editor(window, cx);
