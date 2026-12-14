@@ -29,13 +29,13 @@ use super::{
     Wrap,
 };
 use crate::config::TabWidth;
-use crate::key::{Key, KeyInput, Modifier};
+use crate::key::{Key, KeyInput, Millis, Modifier};
 use crate::layout::cells::grapheme_cells;
 use crate::layout::view::{CursorShape, SelectionShape};
 use crate::layout::wrap::ScreenRow;
 use crate::text::history::{CursorBefore, Revision, SavedLines};
 use crate::text::{
-    Edit, RopeText, Selection, Selections, StringText, TextBuffer, TextSource as _,
+    Composition, Edit, RopeText, Selection, Selections, StringText, TextBuffer, TextSource as _,
     floor_char_boundary,
 };
 
@@ -403,9 +403,80 @@ impl HeadlessEditor {
         self.vim.final_newline_added();
     }
 
+    /// IME の変換中の文字を受けるか: 文字を打てるモード（Insert・置換モード）の間だけ。Shell は、受けるときだけ
+    /// IME の受け口を登録する
+    #[must_use]
+    pub fn accepts_composition(&self) -> bool {
+        self.mode().types_text()
+    }
+
+    /// IME の変換中の文字（変換していなければ `None`）
+    #[must_use]
+    pub fn composition(&self) -> Option<&Composition> {
+        self.buffer.composition()
+    }
+
+    /// IME の変換中の文字を `text` に入れ替える（変換していなければ、選択ごとに始める）。テキストには入れるが、Vim
+    /// にも履歴にも伝えない。置換モードでも上書きせずに挿入として見せ、確定したときに上書きする。受けないモード
+    /// （[`Self::accepts_composition`]）では何もしない
+    pub fn compose(&mut self, text: &str) {
+        if self.accepts_composition() {
+            self.buffer.compose(text);
+        }
+    }
+
+    /// IME の変換中の文字を `text` で確定する: 変換の前のテキストと選択に戻してから、`text` の文字を時刻 `at` に
+    /// 1 つずつ打ったことにする（[`Self::press`]）。Vim から見て打った文字なので、`.` の繰り返しに入り、置換モード
+    /// では上書きし、元に戻す段は打つモードの 1 回分に入る。打つ途中で打つモードを抜けたら（`jk` などの脱出
+    /// シーケンス）、残りの文字は打たない。受けないモードでは何もしない。返すのは、当てなかった依頼
+    pub fn commit(&mut self, text: &str, at: Millis) -> Vec<VimEffect> {
+        let mut requests = Vec::new();
+        if !self.accepts_composition() {
+            return requests;
+        }
+        self.buffer.cancel_composition();
+        for ch in text.chars() {
+            if !self.accepts_composition() {
+                break;
+            }
+            let pressed = self.press(KeyInput::plain(Key::Char(ch), at));
+            requests.extend(pressed.requests);
+        }
+        requests
+    }
+
+    /// IME の変換を取り消す: 変換の前のテキストと選択に戻す。Vim にも履歴にも何も残らない。変換していなければ
+    /// 何もしない
+    pub fn cancel_composition(&mut self) {
+        self.buffer.cancel_composition();
+    }
+
+    /// 変換中なら、今の変換中の文字で確定する（[`Self::commit`]。打った文字として Vim に伝わる）。返すのは、
+    /// 当てなかった依頼
+    fn finish_composition(&mut self, at: Millis) -> Vec<VimEffect> {
+        match self.buffer.composition() {
+            Some(composition) => {
+                let text = composition.text().to_string();
+                self.commit(&text, at)
+            }
+            None => Vec::new(),
+        }
+    }
+
     /// キーを押す。コマンドラインの間は入力欄へ、ほかは Vim へ。Vim が受けなかった文字・矢印・Home・End・Enter・
-    /// Backspace・Delete は、エディタの打鍵として当てる
+    /// Backspace・Delete は、エディタの打鍵として当てる。IME の変換中なら、今の変換中の文字で先に確定する
     pub fn press(&mut self, input: KeyInput) -> Pressed {
+        let mut requests = self.finish_composition(input.at);
+        let pressed = self.press_key(input);
+        requests.extend(pressed.requests);
+        Pressed {
+            taken: pressed.taken,
+            requests,
+        }
+    }
+
+    /// [`Self::press`] の中身（変換中でないこと）
+    fn press_key(&mut self, input: KeyInput) -> Pressed {
         let KeyInput { key, modifier, .. } = input;
         if self.mode() == ModeKind::CommandLine {
             let mut requests = Vec::new();
@@ -453,10 +524,14 @@ impl HeadlessEditor {
             return Taken::Nobody;
         }
         match key {
-            // エディタが文字を入力したことにする
+            // エディタが文字を入力したことにする。選択ごとに入れる（IME で確定した文字も、変換を始めた選択ごとに
+            // 入る）
             Key::Char(ch) => {
-                let at = self.selection();
-                self.replace(at, &ch.to_string());
+                let typed = ch.to_string();
+                // 選択はどれもテキストの中の文字の境界にあるので、外れることはない（外れたら何も変えない）
+                let _ = self
+                    .buffer
+                    .edit_each(|_, selection| Edit::new(selection.range(), typed.as_str()));
             }
             // エディタの左右の矢印（Insert モード）: 1 文字ずつ動く（行もまたぐ）
             Key::Left | Key::Right => {
@@ -603,8 +678,15 @@ impl HeadlessEditor {
     }
 
     /// Vim に `event` を渡し、返った依頼を当てる（Shell と同じく、テキストを変える依頼の全部と、打つモードの間を
-    /// 元に戻す 1 段にまとめる）
+    /// 元に戻す 1 段にまとめる）。IME の変換中なら、今の変換中の文字で先に確定する
     pub fn handle(&mut self, event: Event<'_>) -> Handled {
+        // IME の変換中なら、今の変換中の文字で先に確定する（打った文字として）。キーでなければ時刻が分からないので、
+        // 時刻 0 に打ったことにする（続けて打つキーと、脱出シーケンスにならない）
+        let at = match &event {
+            Event::Key(input) => input.at,
+            _ => Millis::default(),
+        };
+        let mut requests = self.finish_composition(at);
         let view = View {
             text: self.buffer.text(),
             selection: self.selection(),
@@ -615,7 +697,6 @@ impl HeadlessEditor {
             history: Some(self.buffer.history()),
         };
         let reaction = self.vim.handle(event, &view);
-        let mut requests = Vec::new();
         if let Reaction::Handled(effects) = &reaction {
             let edits = effects.iter().any(VimEffect::edits_text);
             let mode = Some(self.mode());

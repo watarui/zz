@@ -6,6 +6,7 @@
 mod against_nvim;
 mod auto_indent;
 mod block;
+mod composition;
 mod context_mark;
 mod control_aliases;
 mod draw_list;
