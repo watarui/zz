@@ -27,7 +27,7 @@ use std::ops::Range;
 use gpui_kit::base::input::Rope;
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::{
-    App, Bounds, Context, FocusHandle, Font, InteractiveElement as _, IntoElement,
+    App, Bounds, Context, FocusHandle, Font, Hsla, InteractiveElement as _, IntoElement,
     ParentElement as _, Pixels, Point, Render, ShapedLine, Styled as _, TextRun, Window, div,
     point, px, relative, size,
 };
@@ -562,7 +562,14 @@ impl TextPane {
                 number: row
                     .number
                     .filter(|_| self.options.line_numbers == LineNumbers::Shown)
-                    .map(|number| shape_number(window, number, row.line == current, look, cx)),
+                    .map(|number| {
+                        let current = if row.line == current {
+                            Current::Yes
+                        } else {
+                            Current::No
+                        };
+                        shape_number(window, number, current, look, cx)
+                    }),
             })
             .collect()
     }
@@ -672,20 +679,33 @@ impl<S: Fn(&Piece) -> (Vec<ShapedRun>, ShapedPiece)> Measuring<'_, S> {
     }
 }
 
-/// 行番号 `number` を配置する。現在行の行番号は本文の色、ほかは薄い色
+/// 現在行（主のカーソルの行）か
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Current {
+    Yes,
+    No,
+}
+
+/// 行番号の色: 現在行はテーマの現在行の行番号の色、ほかはテーマの行番号の色。テーマになければ、文字の色と薄い
+/// 文字の色（文書の画面と同じ）
+fn number_color(current: Current, cx: &App) -> Hsla {
+    let theme = cx.theme();
+    let style = &theme.highlight_theme.style;
+    match current {
+        Current::Yes => style.editor_active_line_number.unwrap_or(theme.foreground),
+        Current::No => style.editor_line_number.unwrap_or(theme.muted_foreground),
+    }
+}
+
+/// 行番号 `number` を配置する（色は [`number_color`]）
 fn shape_number(
     window: &Window,
     number: usize,
-    current: bool,
+    current: Current,
     look: &Look,
     cx: &App,
 ) -> ShapedLine {
-    let theme = cx.theme();
-    let color = if current {
-        theme.foreground
-    } else {
-        theme.muted_foreground
-    };
+    let color = number_color(current, cx);
     let label = number.to_string();
     let run = TextRun {
         len: label.len(),

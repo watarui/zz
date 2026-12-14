@@ -80,3 +80,44 @@ fn full_width_spaces_and_controls_are_framed(cx: &mut TestAppContext) {
     let muted = cx.update(|_, cx| cx.theme().muted_foreground);
     assert_eq!(frames_of(muted, cx), 2);
 }
+
+/// 現在行の背景の上端と、主のカーソルの上端（本文の左上から）
+fn current_line_and_cursor(tab: &Entity<TextTab>, cx: &mut VisualTestContext) -> (f32, f32) {
+    cx.update(|_, cx| {
+        let pane = tab.read(cx).pane().read(cx);
+        let line = pane.current_line().expect("the current line is drawn");
+        let cursor = pane.cursor().1.expect("the cursor is drawn");
+        (line.y, cursor.y)
+    })
+}
+
+/// カーソルの行に、現在行の背景を塗る
+#[gpui_kit::test]
+fn the_cursor_line_is_marked(cx: &mut TestAppContext) {
+    let (_, tab, cx) = open_text(cx, "one\ntwo\nthree\n");
+    keys(cx, "j");
+    let (line, cursor) = current_line_and_cursor(&tab, cx);
+    assert!(line > 0.0);
+    assert!((line - cursor).abs() < f32::EPSILON, "{line} {cursor}");
+}
+
+/// 行単位の Visual の間も、カーソルの行に現在行の背景を塗る（選択の終わりの行ではない）
+#[gpui_kit::test]
+fn the_cursor_line_stays_marked_in_visual_line_mode(cx: &mut TestAppContext) {
+    let (_, tab, cx) = open_text(cx, "one\ntwo\nthree\n");
+    keys(cx, "Vj");
+    let (line, cursor) = current_line_and_cursor(&tab, cx);
+    assert!((line - cursor).abs() < f32::EPSILON, "{line} {cursor}");
+}
+
+/// 上へ伸ばした Visual の間も、カーソルの行に現在行の背景を塗る（起点の行ではない）
+#[gpui_kit::test]
+fn the_cursor_line_stays_marked_in_visual_mode_going_up(cx: &mut TestAppContext) {
+    let (_, tab, cx) = open_text(cx, "one\ntwo\nthree\n");
+    keys(cx, "jjvk");
+    let (line, cursor) = current_line_and_cursor(&tab, cx);
+    assert!((line - cursor).abs() < f32::EPSILON, "{line} {cursor}");
+    keys(cx, "<esc>Vk");
+    let (line, cursor) = current_line_and_cursor(&tab, cx);
+    assert!((line - cursor).abs() < f32::EPSILON, "{line} {cursor}");
+}

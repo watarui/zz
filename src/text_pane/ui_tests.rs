@@ -3,6 +3,7 @@
 
 use std::path::Path;
 
+use gpui_kit::component::{ActiveTheme as _, Theme};
 use gpui_kit::{
     AppContext as _, Context, Entity, IntoElement, Modifiers, MouseButton, ParentElement as _,
     Render, ScrollDelta, ScrollEvent, Styled as _, TestAppContext, VisualTestContext, Window, div,
@@ -10,7 +11,7 @@ use gpui_kit::{
 };
 use zz_core::layout::scroll::{LineRow, SoftWrap};
 
-use super::{PaneOptions, Reach, TextPane};
+use super::{Current, PaneOptions, Reach, TextPane};
 use crate::test_support::{press, render};
 
 /// 画面の幅と高さ（px）
@@ -295,4 +296,36 @@ fn large_text_has_no_grammar_worker(cx: &mut TestAppContext) {
         shown(&pane, cx).first().map(String::as_str),
         Some("let x = 1;")
     );
+}
+
+/// 行番号の色はテーマの行番号の色（現在行は現在行の行番号の色）。テーマになければ、文字の色と薄い文字の色
+#[gpui_kit::test]
+fn line_numbers_take_the_theme_colors(cx: &mut TestAppContext) {
+    let (_, cx) = open(cx, "a.txt", "one\ntwo", SoftWrap::Off, Reach::Wheel);
+    let (current, other) = (gpui_kit::red(), gpui_kit::blue());
+    cx.update(|_, cx| {
+        let style = &mut std::sync::Arc::make_mut(&mut Theme::global_mut(cx).highlight_theme).style;
+        style.editor_active_line_number = Some(current);
+        style.editor_line_number = Some(other);
+    });
+    let colors = cx.update(|_, cx| {
+        (
+            super::number_color(Current::Yes, cx),
+            super::number_color(Current::No, cx),
+        )
+    });
+    assert_eq!(colors, (current, other));
+    cx.update(|_, cx| {
+        let style = &mut std::sync::Arc::make_mut(&mut Theme::global_mut(cx).highlight_theme).style;
+        style.editor_active_line_number = None;
+        style.editor_line_number = None;
+    });
+    let theme = cx.update(|_, cx| (cx.theme().foreground, cx.theme().muted_foreground));
+    let colors = cx.update(|_, cx| {
+        (
+            super::number_color(Current::Yes, cx),
+            super::number_color(Current::No, cx),
+        )
+    });
+    assert_eq!(colors, theme);
 }
