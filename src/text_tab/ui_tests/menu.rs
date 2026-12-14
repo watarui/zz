@@ -163,26 +163,26 @@ fn choose(label: &str, cx: &mut VisualTestContext) {
     cx.run_until_parked();
 }
 
-/// 検索バーのないテキストのタブでは、検索を選ぶと、まだこの画面では使えないと知らせる（黙って何もしない、にしない）
+/// 検索を選ぶと、検索バーを開いて検索欄にフォーカスする
 #[gpui_kit::test]
-fn choosing_find_says_it_is_not_available_yet(cx: &mut TestAppContext) {
+fn choosing_find_opens_the_find_bar(cx: &mut TestAppContext) {
     let (tab, cx) = open_in_root(cx, "abc\n", Access::Editable);
     right_click(&tab, cx);
     choose("Find", cx);
     assert_eq!(
-        cx.update(|_, cx| tab.read(cx).message()).as_deref(),
-        Some("Not available in this view yet: Find")
+        cx.update(|window, cx| tab.read(cx).find().pattern_field(window, cx)),
+        (String::new(), true)
     );
 }
 
-/// 置換も同じく知らせる
+/// 置換を選んでも、同じ検索バーを開いて検索欄にフォーカスする
 #[gpui_kit::test]
-fn choosing_replace_says_it_is_not_available_yet(cx: &mut TestAppContext) {
+fn choosing_replace_opens_the_find_bar(cx: &mut TestAppContext) {
     let (tab, cx) = open_in_root(cx, "abc\n", Access::Editable);
     right_click(&tab, cx);
     choose("Replace", cx);
     assert_eq!(
-        cx.update(|_, cx| tab.read(cx).message()).as_deref(),
-        Some("Not available in this view yet: Replace")
+        cx.update(|window, cx| tab.read(cx).find().pattern_field(window, cx)),
+        (String::new(), true)
     );
 }

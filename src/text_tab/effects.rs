@@ -21,13 +21,28 @@ impl TextTab {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.show_changes(cx);
+        if !requests.iter().any(VimEffect::scrolls_view) {
+            self.pane.update(cx, TextPane::reveal_cursor);
+        }
+        self.run_requests(requests, window, cx);
+    }
+
+    /// 変わったテキストと選択を本文の画面に渡す（テキストが変わったら、セッションに残し直してもらう）
+    pub(super) fn show_changes(&mut self, cx: &mut Context<Self>) {
         if self.show_text(cx) {
             cx.emit(TextTabEvent::PersistRequested);
         }
         self.show_selections(cx);
-        if !requests.iter().any(VimEffect::scrolls_view) {
-            self.pane.update(cx, TextPane::reveal_cursor);
-        }
+    }
+
+    /// Core が当てなかった依頼を実行し、預かった保存を書き、IME の候補の窓の位置を尋ね直してもらう
+    pub(super) fn run_requests(
+        &mut self,
+        requests: Vec<VimEffect>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let mut requests = requests.into_iter().peekable();
         while let Some(effect) = requests.next() {
             // `:wq` は `Write` と `Close` の組: 書けてから閉じる

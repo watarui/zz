@@ -47,7 +47,8 @@ use gpui_kit::{
 };
 use zz_core::app::document::{LARGE_TEXT_BYTES, Verdict};
 use zz_core::app::find::{
-    BarState, COUNT_LIMIT, Field, FindBar, FindEffect, FindEvent, FindNotice, count,
+    BarState, COUNT_LIMIT, Field, FindBar, FindBarHighlight, FindEffect, FindEvent, FindNotice,
+    count,
 };
 use zz_core::pattern::match_marks::MatchMark;
 use zz_core::pattern::{CaseSensitivity, Direction, Pattern, PatternKind};
@@ -389,6 +390,11 @@ impl FindBarView {
         self.machine.marks(text, lines, limit)
     }
 
+    /// 開いていて読める空でない検索語なら、一致の塗りを求める値（描くたびにバーを読まない画面が持つ）
+    pub fn highlight(&self) -> Option<FindBarHighlight> {
+        self.machine.highlight()
+    }
+
     /// 開いていて、今の検索語とテキストで数えた一覧があれば、ルーラーに出す一致（近い一致をまとめた範囲）。
     /// 閉じていれば [`RulerMatches::Hidden`]、数え直しを待っている間は [`RulerMatches::Waiting`]（前に出したまま）
     pub fn ruler_matches(&self) -> RulerMatches<'_> {
@@ -590,6 +596,11 @@ impl FindBarView {
             None => {}
         }
         effects
+    }
+
+    /// 選択が変わったことを状態機械に渡す（選んでいる一致を決め直す。依頼は返らない）
+    pub fn selection_changed<T: TextSource + ?Sized>(&mut self, text: &T, selection: Range<usize>) {
+        let _none = self.handle_logged(FindEvent::SelectionChanged, text, selection);
     }
 
     /// 検索語（プレビューの `n` が、まだ何も探していないときにバーを開くのに読む）

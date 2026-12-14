@@ -7,11 +7,13 @@
 //! ウインドウ）。保存・ほかで書き換えられたときの読み直し・`:e!` は、文書の画面と同じ決まりでする（[`saving`]・
 //! [`reading`]）。外部コマンド・`:set` は、まだこの画面では使えないと知らせる。
 //!
-//! 画面の下に、文書の画面と同じステータスバーを出す（[`status_bar`]）。モード表示の右には、打っているコマンド
-//! ライン（`:` `/` `?`）か、最後の知らせ（[`MessageLine`]）を出す。
+//! 本文の上に、文書の画面と同じ検索・置換バーを出す（[`find`]）。画面の下に、文書の画面と同じステータスバーを出す
+//! （[`status_bar`]）。モード表示の右には、打っているコマンドライン（`:` `/` `?`）か、最後の知らせ
+//! （[`MessageLine`]）を出す。
 
 mod actions;
 mod effects;
+mod find;
 mod ime;
 mod keys;
 mod mouse;
@@ -31,7 +33,7 @@ use zz_core::app::document::{
 };
 use zz_core::app::screen::SCROLL_MARGIN;
 use zz_core::app::status_notice::Severity;
-use zz_core::config::{AppConfig, KeyStyle};
+use zz_core::config::AppConfig;
 use zz_core::key::Millis;
 use zz_core::layout::gutter::LineNumbers;
 use zz_core::layout::scroll::SoftWrap;
@@ -40,6 +42,7 @@ use zz_core::text::history::Revision;
 use zz_core::text::{RopeText, TextSource as _};
 use zz_core::vim::{Editing, Event, HeadlessEditor, Pressed, TabRequest, Taken, VimEffect};
 
+use crate::find_bar::FindBarView;
 use crate::host::{Host, SessionText, TextVersion};
 use crate::text_pane::{ChangeBase, PaneOptions, Reach, TextPane};
 
@@ -69,6 +72,8 @@ pub struct TextTab {
     queued_save: Option<QueuedSave>,
     /// ステータスバーの位置と選択の要約を、最後に数えた所（描くたびには数え直さない）
     status: status_bar::Counted,
+    /// 検索・置換バー
+    find: FindBarView,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -88,6 +93,8 @@ pub enum TextTabEvent {
 }
 
 impl EventEmitter<TextTabEvent> for TextTab {}
+
+impl EventEmitter<find::TextEdited> for TextTab {}
 
 /// キーの時刻を数える時計
 struct Clock {
@@ -164,6 +171,12 @@ impl TextTab {
         });
         let interceptor = Self::intercept_keys(cx);
         let mouse = cx.subscribe_in(&pane, window, Self::pane_event);
+        let (find, [pattern, replacement]) = FindBarView::new(window, cx);
+        let edited = cx.subscribe_in(
+            &cx.entity(),
+            window,
+            |this, _, _: &find::TextEdited, window, cx| this.text_edited(window, cx),
+        );
         let mut this = Self {
             shown: editor.revision(),
             drawn: editor.buffer().generation(),
@@ -182,7 +195,8 @@ impl TextTab {
             writing: None,
             queued_save: None,
             status: status_bar::Counted::default(),
-            _subscriptions: vec![interceptor, mouse],
+            find,
+            _subscriptions: vec![interceptor, mouse, pattern, replacement, edited],
         };
         this.send_text(cx);
         this.show_selections(cx);
@@ -338,9 +352,14 @@ impl TextTab {
         changed
     }
 
-    /// 今のテキストと、前に渡してからの変更の一覧を本文の画面に渡す
+    /// 今のテキストと、前に渡してからの変更の一覧を本文の画面に渡す。世代が変わっていれば、変わったと知らせる
+    /// （[`find::TextEdited`]）
     fn send_text(&mut self, cx: &mut Context<Self>) {
-        self.drawn = self.editor.buffer().generation();
+        let generation = self.editor.buffer().generation();
+        if generation != self.drawn {
+            cx.emit(find::TextEdited);
+        }
+        self.drawn = generation;
         let text = self.editor.text().clone();
         let changes = self.editor.take_changes();
         let language = self.document.language().clone();
@@ -388,8 +407,9 @@ impl TextTab {
         self.after_press(requests, window, cx);
     }
 
-    /// 選択の一覧と、Core が決める塗り方・カーソルの形と、IME の変換中の文字の範囲を、本文の画面に渡す
-    fn show_selections(&self, cx: &mut Context<Self>) {
+    /// 選択の一覧と、Core が決める塗り方・カーソルの形と、IME の変換中の文字の範囲と、塗る検索の一致を、本文の
+    /// 画面に渡す
+    fn show_selections(&mut self, cx: &mut Context<Self>) {
         let selections = self.editor.buffer().selections().clone();
         let (shape, cursor) = (self.editor.selection_shape(), self.editor.cursor_shape());
         let composition = self
@@ -397,16 +417,12 @@ impl TextTab {
             .composition()
             .map_or_else(Vec::new, |composition| composition.ranges().to_vec());
         let empty_last_line = self.editor.vim().empty_last_line();
-        // Vim を使わないときは、前に探した一致を塗らない
-        let search = match self.editor.key_style() {
-            KeyStyle::Vim => self.editor.vim().search_highlight(),
-            KeyStyle::Plain => None,
-        };
+        let matches = self.painted_matches();
         self.pane.update(cx, |pane, cx| {
             pane.select(&selections, shape, cursor, cx);
             pane.mark_composition(composition, cx);
             pane.count_empty_last_line(empty_last_line, cx);
-            pane.highlight_search(search, cx);
+            pane.highlight_matches(matches, cx);
         });
     }
 
@@ -487,11 +503,13 @@ impl Render for TextTab {
         )
         .absolute()
         .size_full();
+        let find_bar = self.render_find_bar(cx);
         let element = crate::view_toggles::on_view_toggles(div(), Self::send_document, cx);
         Self::with_edit_actions(element, cx)
             .size_full()
             .flex()
             .flex_col()
+            .children(find_bar)
             .child(
                 div()
                     .relative()

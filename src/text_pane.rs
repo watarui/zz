@@ -33,6 +33,7 @@ use gpui_kit::{
     point, px, relative, size,
 };
 use zz_core::app::change_marks::Setting;
+use zz_core::app::find::FindBarHighlight;
 use zz_core::config::{CursorBlinking, TabWidth};
 use zz_core::layout::cache::{LayoutCache, LineChange, Piece, PieceKey};
 use zz_core::layout::gutter::{Gutter, LineNumbers};
@@ -133,8 +134,10 @@ pub(crate) struct TextPane {
     reveal: Reveal,
     /// IME の変換中の文字の範囲（下線を引く）
     composition: Vec<Range<usize>>,
-    /// 塗る検索の一致（Vim の 'hlsearch'。塗らなければ `None`）
-    search: Option<SearchHighlight>,
+    /// 塗る検索の一致（Vim の 'hlsearch' か検索バーの一致。塗らなければ `None`）
+    matches: Option<PaintedMatches>,
+    /// ルーラーに出す一致（検索バーが数えた、ファイル全体の一致の近いものをまとめた範囲。出さなければ空）
+    ruler_matches: Vec<Range<usize>>,
     /// 改行で終わるテキストの後ろの空の行を、行として描くか（編集するタブは Vim が決める。読むだけの画面は描かない）
     empty_last_line: EmptyLastLine,
     options: PaneOptions,
@@ -204,7 +207,8 @@ impl TextPane {
             cursor_shape: CursorShape::Bar,
             reveal: Reveal::Nothing,
             composition: Vec::new(),
-            search: None,
+            matches: None,
+            ruler_matches: Vec::new(),
             empty_last_line: EmptyLastLine::Uncounted,
             options,
             layout: LayoutCache::default(),
@@ -319,15 +323,29 @@ impl TextPane {
     }
 
     /// 塗る検索の一致を替える（塗らなければ `None`）
-    pub(crate) fn highlight_search(
+    pub(crate) fn highlight_matches(
         &mut self,
-        search: Option<SearchHighlight>,
+        matches: Option<PaintedMatches>,
         cx: &mut Context<Self>,
     ) {
-        if self.search != search {
-            self.search = search;
+        if self.matches != matches {
+            self.matches = matches;
             cx.notify();
         }
+    }
+
+    /// ルーラーに出す一致を替える（出さなければ空）。替えたら true
+    pub(crate) fn show_ruler_matches(
+        &mut self,
+        matches: &[Range<usize>],
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.ruler_matches == matches {
+            return false;
+        }
+        self.ruler_matches = matches.to_vec();
+        cx.notify();
+        true
     }
 
     /// 最後に描いた主のカーソルの四角（ウインドウの座標。IME の候補の窓を置く）。まだ描いていないか、主の
@@ -534,7 +552,7 @@ impl TextPane {
             composition: &self.composition,
             matches: &[],
             current_match: None,
-            ruler_matches: &[],
+            ruler_matches: &self.ruler_matches,
             changes: self.changes.shown(),
             invisibles: self.options.invisibles,
             indent_guides: self.options.indent_guides,
@@ -564,8 +582,8 @@ impl TextPane {
         let reveal = std::mem::replace(&mut self.reveal, Reveal::Nothing);
         self.scroll = measuring.reveal(reveal, self.scroll);
         // 一致は測る所を変えないので、スクロール位置が決まってから求める
-        let (matches, current_match) = search_matches(
-            self.search.as_ref(),
+        let (matches, current_match) = painted_matches(
+            self.matches.as_ref(),
             &self.text,
             self.scroll.top.line,
             self.selections.primary().head(),
@@ -680,22 +698,35 @@ impl TextPane {
     }
 }
 
-/// 検索 `search` の、見えている行（いちばん上の行 `top` から、画面の行の数より 1 つ多い行まで）の一致と、その
-/// うち今いる一致（`cursor` のある一致か、打っている間は飛ぶ先）の番号。一致を求める手間は、見えている行の長さで
-/// 決まる
-fn search_matches(
-    search: Option<&SearchHighlight>,
+/// 本文に塗る検索の一致: Vim の検索（'hlsearch'）か、検索バーの一致（開いている間）。どれを今いる一致として
+/// 濃くするかも、それぞれの Core の値が決める
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum PaintedMatches {
+    Vim(SearchHighlight),
+    FindBar(FindBarHighlight),
+}
+
+/// 塗る一致 `matches` の、見えている行（いちばん上の行 `top` から、画面の行の数より 1 つ多い行まで）の一致と、その
+/// うち今いる一致（Vim の検索は `cursor` のある一致か打っている間は飛ぶ先、検索バーは選んでいる一致）の番号。
+/// 一致を求める手間は、見えている行の長さで決まる
+fn painted_matches(
+    matches: Option<&PaintedMatches>,
     text: &RopeText,
     top: usize,
     cursor: usize,
     screen: &Screen,
 ) -> (Vec<Range<usize>>, Option<usize>) {
-    let Some(search) = search else {
+    let Some(matches) = matches else {
         return (Vec::new(), None);
     };
     let lines = top..(top + screen.visible_rows() + 1).min(text.line_count());
-    let ranges = search.ranges(text, lines, MATCH_LIMIT);
-    let marks = search.marks(&ranges, cursor);
+    let marks = match matches {
+        PaintedMatches::Vim(search) => {
+            let ranges = search.ranges(text, lines, MATCH_LIMIT);
+            search.marks(&ranges, cursor)
+        }
+        PaintedMatches::FindBar(found) => found.marks(text, lines, MATCH_LIMIT),
+    };
     let current = marks
         .iter()
         .position(|mark| mark.kind == MatchMarkKind::Current);

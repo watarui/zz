@@ -21,9 +21,9 @@ impl TextTab {
         self.editor.accepts_composition() && !self.document.blocks_edits()
     }
 
-    /// 日本語の変換中か
-    pub fn is_composing(&self) -> bool {
-        self.editor.composition().is_some()
+    /// 日本語の変換中か（本文か、フォーカスのある検索バーの入力欄で）
+    pub fn is_composing(&self, window: &Window, cx: &gpui_kit::App) -> bool {
+        self.editor.composition().is_some() || self.find.is_composing(window, cx)
     }
 
     /// 確定した文字 `text` を、打った文字として Core に渡す

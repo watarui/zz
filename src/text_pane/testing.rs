@@ -211,6 +211,24 @@ impl TextPane {
         })
     }
 
+    /// 最後に描いたルーラーの一致のマークの数
+    pub(crate) fn ruler_match_count(&self) -> usize {
+        self.drawn.as_ref().map_or(0, |drawn| {
+            drawn
+                .list
+                .scrollbar
+                .marks
+                .iter()
+                .filter(|mark| mark.kind == MarkKind::Match)
+                .count()
+        })
+    }
+
+    /// ルーラーに出す一致（持ち主が渡した、近い一致をまとめた範囲）
+    pub(crate) fn ruler_matches(&self) -> &[Range<usize>] {
+        &self.ruler_matches
+    }
+
     /// 最後に描いた検索の一致の種類（前から順に）
     pub(crate) fn drawn_matches(&self) -> Vec<MatchKind> {
         self.drawn.as_ref().map_or_else(Vec::new, |drawn| {

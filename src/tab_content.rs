@@ -159,7 +159,7 @@ impl TabContent {
     pub fn is_composing(&self, window: &Window, cx: &App) -> bool {
         match self {
             Self::Document(view) => view.read(cx).is_composing(window, cx),
-            Self::Text(tab) => tab.read(cx).is_composing(),
+            Self::Text(tab) => tab.read(cx).is_composing(window, cx),
             Self::Diff(view) => view.read(cx).is_composing(window, cx),
         }
     }
