@@ -195,6 +195,53 @@ fn too_many_changes_become_all() {
     assert!(matches!(b.take_changes(), TextChanges::Each(changes) if changes.len() == 1));
 }
 
+/// 1 文字ずつ、後ろから `count` 個の置き換え（`0..count` の文字を `to` に）
+fn each_char_to(count: usize, to: &str) -> Vec<Edit> {
+    (0..count)
+        .rev()
+        .map(|at| Edit::new(at..at + 1, to))
+        .collect()
+}
+
+/// 1 回の編集の変更は、上限ちょうどまで並べ、その次の変更で「全部変わった」になる
+#[test]
+fn one_edit_lists_changes_up_to_the_limit() {
+    let mut b = buffer(&"x".repeat(MAX_LISTED_CHANGES), &[0]);
+    b.edit(
+        each_char_to(MAX_LISTED_CHANGES, "y"),
+        &Selections::cursor(0),
+    )
+    .unwrap();
+    assert!(
+        matches!(b.take_changes(), TextChanges::Each(changes) if changes.len() == MAX_LISTED_CHANGES)
+    );
+    b.edit(
+        each_char_to(MAX_LISTED_CHANGES, "z"),
+        &Selections::cursor(0),
+    )
+    .unwrap();
+    type_text(&mut b, "w");
+    assert!(matches!(b.take_changes(), TextChanges::All));
+}
+
+/// 1 回の編集で上限を超えたら「全部変わった」になり、取り出すまで続く。元に戻す 1 段でも同じ
+#[test]
+fn one_edit_beyond_the_limit_becomes_all() {
+    let mut b = buffer(&"x".repeat(MAX_LISTED_CHANGES + 1), &[0]);
+    b.edit(
+        each_char_to(MAX_LISTED_CHANGES + 1, "y"),
+        &Selections::cursor(0),
+    )
+    .unwrap();
+    type_text(&mut b, "w");
+    assert!(matches!(b.take_changes(), TextChanges::All));
+    assert!(matches!(b.take_changes(), TextChanges::Each(changes) if changes.is_empty()));
+    b.undo(EmptyLastLine::Uncounted);
+    b.undo(EmptyLastLine::Uncounted);
+    assert_eq!(whole(&b), "x".repeat(MAX_LISTED_CHANGES + 1));
+    assert!(matches!(b.take_changes(), TextChanges::All));
+}
+
 /// 変換中の文字を入れ替えて確定した結果は、確定した文字列を 1 回で入れた結果と同じ。履歴は 1 回分だけ増える
 #[test]
 fn composing_then_committing_equals_committing_at_once() {

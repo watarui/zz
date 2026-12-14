@@ -159,6 +159,47 @@ pub enum TextChanges {
     All,
 }
 
+/// 1 回の編集（元に戻す 1 段・変換中の文字の入れ替え）で集める変更。[`TextBuffer::push_changes`] で一覧に足す。
+///
+/// 今の一覧に足すと上限（[`MAX_LISTED_CHANGES`]）を超えると分かった時点で、集めた分も捨てて「全部変わった」にし、
+/// それより後は変更を作らない。変更は当てた直後のテキストの写しを持ち、写しがある間は次の編集が Rope の節を
+/// 書き換えられず写し直すので、捨てる変更は初めから作らない
+struct ChangeCollector {
+    changes: TextChanges,
+    /// 今の一覧に、あといくつ足せるか
+    room: usize,
+}
+
+impl ChangeCollector {
+    /// 一覧 `listed` に足す変更を集め始める
+    fn new(listed: &TextChanges) -> Self {
+        match listed {
+            TextChanges::Each(listed) => Self {
+                changes: TextChanges::Each(Vec::new()),
+                room: MAX_LISTED_CHANGES.saturating_sub(listed.len()),
+            },
+            TextChanges::All => Self {
+                changes: TextChanges::All,
+                room: 0,
+            },
+        }
+    }
+
+    /// `patch` を当てた直後のテキスト `after` から、変更を 1 つ集める（何も変えないパッチは集めない）
+    fn note(&mut self, patch: &TextPatch, after: &RopeText) {
+        if patch.is_noop() {
+            return;
+        }
+        if let TextChanges::Each(changes) = &mut self.changes {
+            if changes.len() < self.room {
+                changes.push(TextChange::of(patch, after));
+            } else {
+                self.changes = TextChanges::All;
+            }
+        }
+    }
+}
+
 /// IME の変換中の文字の範囲。変換を始めたときの選択と同じ数だけ、同じ順で持つ
 #[derive(Clone)]
 pub struct Composition {
@@ -448,13 +489,11 @@ impl TextBuffer {
         let cursor = CursorBefore::at(&self.text, before.primary().start());
         let mut text = self.text.clone();
         let mut patches = Vec::with_capacity(edits.len());
-        let mut changes = Vec::with_capacity(edits.len());
+        let mut changes = ChangeCollector::new(&self.changes);
         for edit in edits {
             let patch = TextPatch::replacing(&text, edit.range, &edit.text, edit.saved)?;
             text.replace(patch.old_range(), patch.new_text());
-            if !patch.is_noop() {
-                changes.push(TextChange::of(&patch, &text));
-            }
+            changes.note(&patch, &text);
             patches.push(patch);
         }
         self.text = text;
@@ -468,12 +507,10 @@ impl TextBuffer {
     /// 元に戻す・やり直すの 1 段を当てる（[`Self::undo`] と [`Self::redo`] の中身）
     fn rewind(&mut self, replay: &Replay, empty_last_line: EmptyLastLine) -> Option<CursorAfter> {
         let cursor = self.selections.primary().start();
-        let mut changes = Vec::new();
+        let mut changes = ChangeCollector::new(&self.changes);
         let applied =
             replay.applied_observing(&self.text, cursor, empty_last_line, |patch, after| {
-                if !patch.is_noop() {
-                    changes.push(TextChange::of(patch, after));
-                }
+                changes.note(patch, after);
             });
         let Ok((text, landing)) = applied else {
             // 写しに当てて確かめたので、テキストは変わっていない（Shell の元に戻すと同じく、合わない履歴は捨てる）
@@ -496,15 +533,13 @@ impl TextBuffer {
         ranges: &[Range<usize>],
         texts: &[String],
     ) -> Vec<Range<usize>> {
-        let mut changes = Vec::with_capacity(ranges.len());
+        let mut changes = ChangeCollector::new(&self.changes);
         for (range, text) in ranges.iter().zip(texts).rev() {
             let Ok(patch) = TextPatch::new(&self.text, range.clone(), text.as_str()) else {
                 continue;
             };
             self.text.replace(patch.old_range(), patch.new_text());
-            if !patch.is_noop() {
-                changes.push(TextChange::of(&patch, &self.text));
-            }
+            changes.note(&patch, &self.text);
         }
         self.push_changes(changes);
         let mut shift = 0isize;
@@ -519,13 +554,12 @@ impl TextBuffer {
             .collect()
     }
 
-    /// 変更の一覧に足す（上限を超えたら「全部変わった」にする）
-    fn push_changes(&mut self, changes: Vec<TextChange>) {
-        if let TextChanges::Each(listed) = &mut self.changes {
-            listed.extend(changes);
-            if listed.len() > MAX_LISTED_CHANGES {
-                self.changes = TextChanges::All;
-            }
+    /// 集めた変更を一覧に足す（集める間に上限を超えたら「全部変わった」にする）
+    fn push_changes(&mut self, collected: ChangeCollector) {
+        match (&mut self.changes, collected.changes) {
+            (TextChanges::Each(listed), TextChanges::Each(changes)) => listed.extend(changes),
+            (_, TextChanges::All) => self.changes = TextChanges::All,
+            (TextChanges::All, TextChanges::Each(_)) => {}
         }
     }
 }
