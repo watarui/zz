@@ -1,9 +1,11 @@
 //! テストで使う: 本文の画面の Core の状態と、最後に描いた描くものの列（`DrawList`）を読むヘルパー
 
 use std::ops::Range;
+use std::time::Instant;
 
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::{App, Hsla, Pixels, Point, Window};
+use zz_core::layout::cursor::CursorFrame;
 use zz_core::layout::scroll::{LineRow, Screen};
 use zz_core::layout::view::{CursorShape, Rect};
 use zz_core::text::TextSource as _;
@@ -150,6 +152,28 @@ impl TextPane {
             drawn.text_origin.x + gpui_kit::px(x),
             drawn.text_origin.y + gpui_kit::px(row.y + drawn.screen.line_height / 2.0),
         ))
+    }
+
+    /// カーソルの点滅を数え始めた時
+    pub(crate) fn blink_started(&self) -> Instant {
+        self.blink.started()
+    }
+
+    /// カーソルの点滅で、描き直すタイマーを仕掛けているか
+    pub(crate) fn waits_to_redraw(&self) -> bool {
+        self.blink.is_waiting()
+    }
+
+    /// 最後に描いたカーソルの見え方（濃さと高さの割合）
+    pub(crate) fn cursor_frames(&self) -> Vec<CursorFrame> {
+        self.drawn.as_ref().map_or_else(Vec::new, |drawn| {
+            drawn
+                .list
+                .cursors
+                .iter()
+                .map(|cursor| cursor.frame)
+                .collect()
+        })
     }
 
     /// 最後に描いた画面の値（タブの幅・折り返すか・余白など）

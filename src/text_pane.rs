@@ -10,9 +10,11 @@
 //! 1. Core の `plan` が返した、測ってほしい文字列（`Piece`）を配置し（[`shape`]）、表示のキャッシュに入れる。
 //!    空になるまで繰り返す
 //! 2. Core の `view` が返した描くものの列（`DrawList`）を、配置した行と一緒に [`element`] が描く
+//! 3. 描くものの列の「次に描き直す時」（カーソルの点滅）のとおりに、描き直しを頼む（[`blink`]）
 //!
 //! 字の大きさは、親の要素の字の大きさを受け継ぐ（等幅のフォント・太さ・借り先・行の高さは、この画面が決める）。
 
+mod blink;
 mod colors;
 mod element;
 mod input;
@@ -42,6 +44,7 @@ use zz_core::text::{RopeText, Selections, TextChanges, TextSource as _, floor_ch
 use zz_core::vim::{ScreenRows, Viewport, VisibleLines, WrappedRows};
 
 use crate::theme::{MonoFallbacks as _, mono_font_weight};
+use blink::Blink;
 use colors::Colors;
 use element::TextElement;
 use input::Input;
@@ -70,16 +73,20 @@ pub(crate) struct PaneOptions {
     /// カーソルを追うときに上下に空ける画面の行の数（Vim の 'scrolloff'。画面が低ければ Core が抑える）
     pub(crate) scroll_margin: usize,
     pub(crate) line_numbers: LineNumbers,
+    /// カーソルの点滅（設定の `[cursor] blinking`）。フォーカスがないときとウインドウが前にないときは点滅させない
+    pub(crate) blinking: CursorBlinking,
 }
 
 impl PaneOptions {
-    /// 読むだけの画面（パレットのプレビュー）: 折り返さず、タブの幅は既定、余白なし、行番号を出す
+    /// 読むだけの画面（パレットのプレビュー）: 折り返さず、タブの幅は既定、余白なし、行番号を出す（カーソルは
+    /// 描かない）
     pub(crate) const fn reading() -> Self {
         Self {
             soft_wrap: SoftWrap::Off,
             tab_width: TabWidth::DEFAULT,
             scroll_margin: 0,
             line_numbers: LineNumbers::Shown,
+            blinking: CursorBlinking::Solid,
         }
     }
 }
@@ -118,6 +125,7 @@ pub(crate) struct TextPane {
     input: Input,
     /// 最後に描いたもの（スクロールバーを押した所の判定とテストが読む）
     drawn: Option<Drawn>,
+    blink: Blink,
 }
 
 /// 最後に描いたもの
@@ -179,6 +187,7 @@ impl TextPane {
             colors: Colors::default(),
             input: Input::new(reach, cx),
             drawn: None,
+            blink: Blink::new(cx.background_executor().now()),
         }
     }
 
@@ -217,10 +226,12 @@ impl TextPane {
         }
         self.shapes.clear();
         self.colors.replace(self.text.rope(), language, cx);
+        self.blink.restart(cx.background_executor().now());
         cx.notify();
     }
 
-    /// 選択の一覧と、塗り方・カーソルの形を替える（編集するタブ）
+    /// 選択の一覧と、塗り方・カーソルの形を替える（編集するタブ）。主のカーソルか形が変わったら、点滅を始めから
+    /// 数え直す
     pub(crate) fn select(
         &mut self,
         selections: &Selections,
@@ -228,7 +239,13 @@ impl TextPane {
         cursor_shape: CursorShape,
         cx: &mut Context<Self>,
     ) {
-        self.selections = selections.clamped(&self.text);
+        let selections = selections.clamped(&self.text);
+        if selections.primary().head() != self.selections.primary().head()
+            || cursor_shape != self.cursor_shape
+        {
+            self.blink.restart(cx.background_executor().now());
+        }
+        self.selections = selections;
         self.shape = shape;
         self.cursor_shape = cursor_shape;
         cx.notify();
@@ -413,8 +430,21 @@ impl TextPane {
         }
     }
 
-    /// 1 フレームで描くものを作る: 見えている文字列を配置して表示のキャッシュに入れ、描くものの列を作る
-    fn frame(&mut self, bounds: Bounds<Pixels>, look: &Look, window: &Window, cx: &App) -> Frame {
+    /// 1 フレームで描くものを作る: 見えている文字列を配置して表示のキャッシュに入れ、描くものの列を作る。カーソルの
+    /// 点滅で次に描き直す時を仕掛ける
+    fn frame(
+        &mut self,
+        bounds: Bounds<Pixels>,
+        look: &Look,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Frame {
+        let now = cx.background_executor().now();
+        let since = self.blink.elapsed(self.animating(window), now);
+        let blinking = match since {
+            Some(_) => self.options.blinking,
+            None => CursorBlinking::Solid,
+        };
         let typeface = Some((look.typeface.font.clone(), look.typeface.size));
         if self.typeface != typeface {
             self.typeface = typeface;
@@ -436,7 +466,7 @@ impl TextPane {
             selections: &self.selections,
             shape: self.shape,
             cursor_shape: self.cursor_shape,
-            blinking: CursorBlinking::Solid,
+            blinking,
             composition: &self.composition,
             matches: &[],
             current_match: None,
@@ -467,7 +497,13 @@ impl TextPane {
         measuring.measure(self.scroll);
         let reveal = std::mem::replace(&mut self.reveal, Reveal::Nothing);
         self.scroll = measuring.reveal(reveal, self.scroll);
-        let list = view::view(&input, self.scroll, &screen, &self.layout, 0);
+        let list = view::view(
+            &input,
+            self.scroll,
+            &screen,
+            &self.layout,
+            since.unwrap_or(0),
+        );
         // 測ってあるが、配置した行がない文字列（色が変わった）は、配置した行だけを作り直す
         let drawn: HashSet<PieceKey> = list
             .rows
@@ -496,6 +532,7 @@ impl TextPane {
                 bounds.top() + px(TOP_PADDING),
             ),
         });
+        self.schedule_redraw(list.redraw, now, window, cx);
         Frame {
             list,
             gutter,

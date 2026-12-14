@@ -373,7 +373,7 @@ impl TextTab {
 }
 
 /// 本文の画面の見せ方: 折り返し・タブの幅・行番号は付帯情報（このタブで切り替えていなければ設定）から、カーソルの
-/// 上下の余白はタブの本文と同じ値
+/// 上下の余白はタブの本文と同じ値、点滅は設定から
 fn pane_options(document: &Document, config: &AppConfig) -> PaneOptions {
     PaneOptions {
         soft_wrap: if document.soft_wraps(config) {
@@ -388,6 +388,7 @@ fn pane_options(document: &Document, config: &AppConfig) -> PaneOptions {
         } else {
             LineNumbers::Hidden
         },
+        blinking: config.cursor.blinking,
     }
 }
 

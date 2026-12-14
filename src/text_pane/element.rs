@@ -7,7 +7,7 @@
 //! 5. カーソル（`paint_quad`。ブロックカーソルは、四角の上に書記素を背景の色で描く。編集するタブの画面だけ）
 //! 6. スクロールバーのつまみ（`paint_quad`。スクロールを受ける画面だけ）
 //!
-//! 不可視文字は、まだ描かない。カーソルは点滅させない。色は描くたびにテーマから読む。
+//! 不可視文字は、まだ描かない。色は描くたびにテーマから読む。
 
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::{
@@ -15,6 +15,7 @@ use gpui_kit::{
     Hsla, InspectorElementId, LayoutId, PathBuilder, Pixels, Point, Style, TextAlign, Window, fill,
     point, px, relative, size,
 };
+use zz_core::layout::cursor::CursorFrame;
 use zz_core::layout::outline::{Contour, Segment, Sweep};
 use zz_core::layout::view::{CursorShape, MatchKind};
 
@@ -273,7 +274,10 @@ const UNDERLINE_HEIGHT: f32 = 2.0;
 /// 縦線の太さ（px。Insert モードのカーソル）
 const BAR_WIDTH: f32 = 2.0;
 
-/// カーソル。ブロックは四角を塗って書記素を背景の色で上に描き、縦線は左端、下線は下端に細く塗る
+/// カーソル。ブロックは四角を塗って書記素を背景の色で上に描き、縦線は左端、下線は下端に細く塗る。点滅の見え方
+/// （Core の `CursorFrame`）の濃さは色の濃さに掛け、高さの割合は四角の高さに掛けて上下の真ん中にそろえる。消えて
+/// いれば描かない。見え方が変わっている間（薄い・縮んでいる）は、ブロックの上の書記素を描かない（下の文字が透けて
+/// 見える）
 fn paint_cursors(
     window: &mut Window,
     origin: Point<Pixels>,
@@ -282,6 +286,10 @@ fn paint_cursors(
     cx: &mut App,
 ) {
     for (cursor, glyph) in frame.list.cursors.iter().zip(&frame.glyphs) {
+        let look = cursor.frame;
+        if look.is_hidden() {
+            continue;
+        }
         let rect = cursor.rect;
         let (x, y) = (origin.x + px(rect.x), origin.y + px(rect.y));
         let (width, height, top) = match cursor.shape {
@@ -291,10 +299,15 @@ fn paint_cursors(
                 (rect.width, UNDERLINE_HEIGHT, rect.height - UNDERLINE_HEIGHT)
             }
         };
+        let scaled = height * look.scale;
+        let top = top + (height - scaled) / 2.0;
         window.paint_quad(fill(
-            Bounds::new(point(x, y + px(top)), size(px(width), px(height))),
-            color,
+            Bounds::new(point(x, y + px(top)), size(px(width), px(scaled))),
+            color.opacity(look.opacity),
         ));
+        if look != CursorFrame::VISIBLE {
+            continue;
+        }
         if let Some(glyph) = glyph {
             let _ = glyph.paint(
                 point(x, y),

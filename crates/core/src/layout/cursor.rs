@@ -6,10 +6,10 @@
 //! - `blink` は `HALF_CYCLE_MS` ごとに見える・消えるを切り替える。`solid` は点滅しない。
 //! - `smooth` / `phase` / `expand` は `HALF_CYCLE_MS` かけて消え、同じだけかけて戻る。行きの最初の 20% は
 //!   見えたまま、そこから ease-in-out で変わり、`smooth` は 60%、`phase` は 90%、`expand` は 80% で消えきる。
-//!   `smooth` と `phase` は濃さ、`expand` は高さ（中央を軸に縮む）が変わる。
+//!   `smooth` と `phase` は濃さ、`expand` は高さ（中央を軸に縮む）が変わる。変わっている間だけ毎フレーム
+//!   描き直し、見えたまま・消えたままの間は、次に変わり始める時に描き直す。
 //! - 動かないまま `BLINK_CYCLES` 回点滅したら、見せたままにして描き直しをやめる（次に動くか、ウインドウやタブに
-//!   戻ってくると、また点滅を始める）。`smooth` / `phase` / `expand` は毎フレーム描き直すので、止めないと、
-//!   何もしていない間も画面を描き続ける。
+//!   戻ってくると、また点滅を始める）。止めないと、何もしていない間も画面を描き続ける。
 
 use crate::config::CursorBlinking;
 
@@ -87,12 +87,12 @@ pub fn frame(blinking: CursorBlinking, since_ms: u64) -> (CursorFrame, Redraw) {
             };
             return (frame, Redraw::After(HALF_CYCLE_MS - t % HALF_CYCLE_MS));
         }
-        CursorBlinking::Smooth => 0.6,
-        CursorBlinking::Phase => 0.9,
-        CursorBlinking::Expand => 0.8,
+        CursorBlinking::Smooth => 60,
+        CursorBlinking::Phase => 90,
+        CursorBlinking::Expand => 80,
         CursorBlinking::Solid => return (CursorFrame::VISIBLE, Redraw::Never),
     };
-    let value = fade(progress(t), fade_end);
+    let value = fade(progress(t), ratio(fade_end, 100));
     let frame = if blinking == CursorBlinking::Expand {
         CursorFrame {
             opacity: 1.0,
@@ -104,7 +104,27 @@ pub fn frame(blinking: CursorBlinking, since_ms: u64) -> (CursorFrame, Redraw) {
             scale: 1.0,
         }
     };
-    (frame, Redraw::EveryFrame)
+    (frame, fading_redraw(t, fade_end))
+}
+
+/// 少しずつ変わる点滅（行きの `fade_end` % で消えきる）で、点滅を始めてから `t` ミリ秒たったときに次に描き直す時:
+/// 見えたまま（行きの最初の 20% と、帰りの最後の 20%）と消えたままの間は、次に変わり始める時。変わっている間は
+/// 毎フレーム
+fn fading_redraw(t: u64, fade_end: u64) -> Redraw {
+    let cycle = HALF_CYCLE_MS * 2;
+    let at = t % cycle;
+    let start = HALF_CYCLE_MS / 5;
+    let hidden = HALF_CYCLE_MS * fade_end / 100;
+    if at < start {
+        Redraw::After(start - at)
+    } else if (hidden..cycle - hidden).contains(&at) {
+        Redraw::After(cycle - hidden - at)
+    } else if at >= cycle - start {
+        // 次の行きの最初の 20% まで見えたまま（点滅し終えるなら、そこまで）
+        Redraw::After((cycle + start - at).min(BLINKING_MS - t))
+    } else {
+        Redraw::EveryFrame
+    }
 }
 
 /// 行き帰りの中の位置（0 で見えている側、1 で消えている側）
@@ -273,20 +293,45 @@ mod tests {
         }
     }
 
-    /// 止まる直前は見えている側にいる（止まるときに、消えていたカーソルが急に出ない）。そこまでは描き直しを続ける
+    /// 止まる直前は見えている側にいる（止まるときに、消えていたカーソルが急に出ない）。止まる時まで待って描き直す
     #[test]
     fn the_last_blink_ends_visible() {
         let last = HOLD_MS + BLINKING_MS - 1;
-        assert_eq!(
-            frame(CursorBlinking::Blink, last),
-            (CursorFrame::VISIBLE, Redraw::After(1))
-        );
-        for blinking in ANIMATED {
+        for blinking in BLINKING {
             assert_eq!(
                 frame(blinking, last),
-                (CursorFrame::VISIBLE, Redraw::EveryFrame),
+                (CursorFrame::VISIBLE, Redraw::After(1)),
                 "{blinking:?}"
             );
+        }
+    }
+
+    /// 少しずつ変わる点滅は、変わっている間だけ毎フレーム描き直し、見えたまま・消えたままの間は次に変わり始める
+    /// 時まで待つ
+    #[test]
+    fn fading_redraws_only_while_changing() {
+        let at = |ms| frame(CursorBlinking::Smooth, HOLD_MS + ms);
+        assert_eq!(at(0), (CursorFrame::VISIBLE, Redraw::After(100)));
+        assert_eq!(at(150).1, Redraw::EveryFrame);
+        // 行きの 60%（300 ms）で消えきり、帰りの 60%（700 ms）まで消えたまま
+        assert_eq!(at(300), (CursorFrame::HIDDEN, Redraw::After(400)));
+        assert_eq!(at(650), (CursorFrame::HIDDEN, Redraw::After(50)));
+        assert_eq!(at(800).1, Redraw::EveryFrame);
+        // 帰りの最後の 20%（900 ms から）と、次の行きの最初の 20% は見えたまま
+        assert_eq!(at(900), (CursorFrame::VISIBLE, Redraw::After(200)));
+    }
+
+    proptest! {
+        /// 待つと決めた間は、見え方が変わらない（待っている間に変わる所を描き落とさない）
+        #[test]
+        fn nothing_changes_while_waiting(since in 0u64..HOLD_MS + BLINKING_MS, index in 0usize..4) {
+            let blinking = BLINKING[index];
+            let (now, redraw) = frame(blinking, since);
+            if let Redraw::After(ms) = redraw {
+                for later in since..since + ms {
+                    prop_assert_eq!(frame(blinking, later).0, now, "{:?} {} {}", blinking, since, later);
+                }
+            }
         }
     }
 

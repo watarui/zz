@@ -41,7 +41,7 @@ key_guide = true                 # Show the keys you can press next when you pau
 leader = " "                     # The <Leader> key (" " is Space): one character, or "none". The keys after it are in [keys.leader]
 
 [cursor]
-blinking = "blink"               # Blinking: "blink" / "solid" (no blinking)
+blinking = "blink"               # Blinking: "blink" / "smooth" (fades out and back) / "phase" (stays longer, then fades quickly) / "expand" (shrinks to its middle and grows back) / "solid" (no blinking)
 # The cursor stops blinking a few seconds after it last moved (it stays shown), and blinks again when it moves or you come back to the window or tab
 
 [csv]
