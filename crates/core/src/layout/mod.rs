@@ -5,7 +5,7 @@ pub mod cursor;
 pub mod invisibles;
 pub mod positions;
 pub mod status_column;
-
+pub mod wrap;
 
 /// 数（行・バイト・マスの数）を px の計算に使う
 fn as_f64(count: usize) -> f64 {
