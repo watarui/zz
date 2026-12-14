@@ -24,11 +24,11 @@ use crate::test_support::{
     act, click, clipboard_key, input, keys, press, primary, set_clipboard, summary,
 };
 
-use super::super::find_bar::{PATTERN_ID, REPLACEMENT_ID};
 use super::{
     message, mode, open, open_in, open_with_host, plain_table, table, text, text_cursor,
     without_vim,
 };
+use crate::find_bar::{PATTERN_ID, REPLACEMENT_ID};
 
 /// 止めたときの知らせ
 const BLOCKED: &str = "Cannot edit: the tab is read-only";

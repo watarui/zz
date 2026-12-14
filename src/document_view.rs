@@ -104,12 +104,12 @@ use zz_core::text::RopeText;
 use zz_core::vim::{Event, ModeKind, Toggle, Vim, VimOption};
 
 use crate::actions::{NextDiffChange, PREVIEW_CONTEXT, PreviousDiffChange, TABLE_CONTEXT};
+use crate::find_bar::{FindBarView, RulerMatches};
 use crate::highlight::ColumnColors;
 use crate::highlight::editor_background;
 use crate::host::Host;
 use change_marks::ChangeMarksView;
 use cursor::Blink;
-use find_bar::FindBarView;
 use focus::FocusState;
 use git_menu::GitStatus;
 use invisibles::InvisibleMarks;
@@ -767,8 +767,21 @@ impl DocumentView {
             }
             return;
         }
-        let color = cx.theme().warning.opacity(match_marks::FOUND_ALPHA);
-        self.find.sync_ruler(&self.ruler, color);
+        match self.find.ruler_matches() {
+            RulerMatches::Hidden => self.ruler.clear_matches(),
+            // 数え直しを待っている間は、前に数えたマークのまま
+            RulerMatches::Waiting => {}
+            // 今のマークと一致も色も同じなら出し直さない
+            RulerMatches::Counted(groups) => {
+                let color = cx.theme().warning.opacity(match_marks::FOUND_ALPHA);
+                if self
+                    .ruler
+                    .show_matches(self.find.machine().matches(), groups, color)
+                {
+                    log::debug!("find_bar.ruler marks={}", groups.len());
+                }
+            }
+        }
     }
 }
 

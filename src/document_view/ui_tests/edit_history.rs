@@ -19,9 +19,9 @@ use zz_core::text::RopeText;
 
 use super::super::DocumentView;
 use super::super::editor::TextChange;
-use super::super::find_bar::{PATTERN_ID, REPLACEMENT_ID};
 use super::{TABLE, message, open, selected, table, text, text_cursor, without_vim};
 use crate::actions::SelectNextOccurrence;
+use crate::find_bar::{PATTERN_ID, REPLACEMENT_ID};
 use crate::test_support::{act, click, clipboard_key, keys, press, primary, set_clipboard};
 
 /// 履歴がテキストと合わず、捨てたときの知らせ

@@ -33,7 +33,6 @@ use zz_core::app::diff::{DiffInput, Granularity};
 use zz_core::sheet::Delimiter;
 
 use super::super::DocumentView;
-use super::super::find_bar::REPLACEMENT_ID;
 use super::super::table::SortAscending;
 use super::{open_in, table, text_view};
 use crate::actions::{
@@ -42,6 +41,7 @@ use crate::actions::{
     ToggleTable, UseThisRowAsHeader,
 };
 use crate::diff_view::DiffView;
+use crate::find_bar::REPLACEMENT_ID;
 use crate::host::memory::MemoryHost;
 use crate::test_support::{act, click, keys, render, settle_frames};
 

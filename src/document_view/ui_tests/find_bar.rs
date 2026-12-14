@@ -14,12 +14,12 @@ use zz_core::config::AppConfig;
 use zz_core::vim::ModeKind;
 
 use super::super::DocumentView;
-use super::super::find_bar::{COUNT_DELAY, PATTERN_ID, REPLACEMENT_ID};
 use super::{
     TABLE, act, keys, message, mode, open, press, primary, selected, summary, table, text,
     text_cursor, without_vim,
 };
 use crate::actions::OpenFind;
+use crate::find_bar::{COUNT_DELAY, PATTERN_ID, REPLACEMENT_ID};
 use crate::test_support::{LogLine, capture_log, click, render, room_at, set_clipboard};
 
 /// 置換バーを開くキー（`keymap` と同じ）

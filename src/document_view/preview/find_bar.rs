@@ -23,10 +23,10 @@ use zz_core::app::document::Verdict;
 use zz_core::app::find::FindEvent;
 use zz_core::text::StringText;
 
-use super::super::find_bar::FindBarEffect;
 use super::super::match_marks::{CURRENT_FOUND_ALPHA, FOUND_ALPHA};
 use super::super::{Body, DocumentView};
 use super::PreviewPane;
+use crate::find_bar::FindBarEffect;
 
 /// プレビューの中の検索の覚え書き（[`PreviewPane`] が持つ）
 #[derive(Default)]

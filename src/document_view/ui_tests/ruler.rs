@@ -33,12 +33,12 @@ use zz_core::user_text::UserText;
 use zz_core::vim::ModeKind;
 
 use super::super::DocumentView;
-use super::super::find_bar::COUNT_DELAY;
 use super::super::match_marks::FOUND_ALPHA;
 use super::change_marks::host_with;
 use super::{TABLE, act, keys, mode, open, open_in, selected, table, text, without_vim};
 use crate::actions::{NextDiffChange, OpenFind, TogglePreview, ToggleReadOnly};
 use crate::diff_view::DiffView;
+use crate::find_bar::COUNT_DELAY;
 use crate::host::memory::MemoryHost;
 use crate::test_support::{capture_log, click, render};
 

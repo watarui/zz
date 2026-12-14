@@ -27,6 +27,7 @@ mod body_menu;
 mod diff_view;
 mod document_view;
 mod external_command;
+mod find_bar;
 mod git;
 mod handoff;
 mod highlight;
