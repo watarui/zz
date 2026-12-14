@@ -10,6 +10,10 @@ use proptest::prelude::*;
 use super::Harness;
 use crate::config::TabWidth;
 use crate::key::{Key, KeyInput, Millis};
+use crate::layout::cache::LayoutCache;
+use crate::layout::cache::testing::measure;
+use crate::layout::scroll::testing::screen;
+use crate::layout::scroll::{Screen, SoftWrap};
 use crate::layout::wrap::ScreenRow;
 use crate::vim::state::ReplayStep;
 use crate::vim::text::DisplayColumn;
@@ -527,6 +531,53 @@ fn unknown_or_broken_rows_count_as_one_row() {
     vim.keys("gk");
     assert!(vim.vim.failed, "one row: nothing above");
     assert_eq!(vim.marked(), "あいうえ|お\nx");
+}
+
+// MARK: 表示の計算のキャッシュの段
+
+/// 幅 4 マス（1 マス 10 px）で折り返す画面
+fn four_cells() -> Screen {
+    Screen {
+        width: 40.0,
+        ..screen(5, SoftWrap::On)
+    }
+}
+
+/// 測った行は、キャッシュの画面の行を段として答える。測っていない行と、長さが測った行と違う行は分からない
+#[test]
+fn a_layout_cache_answers_the_rows_of_measured_lines() {
+    let mut cache = LayoutCache::default();
+    measure(&mut cache, 0, "abcdefghij", &four_cells());
+    assert_eq!(
+        cache.rows(0, "abcdefghij"),
+        Some(vec![row(0, 0), row(4, 0), row(8, 0)])
+    );
+    assert_eq!(cache.rows(1, "xy"), None, "not measured");
+    assert_eq!(cache.rows(0, "abcdefghijk"), None, "changed since measured");
+}
+
+/// `gj` `gk` は、キャッシュの画面の行で動く（全角は 2 マス）。測っていない行は 1 段
+#[test]
+fn moves_over_the_rows_of_a_layout_cache() {
+    let screen = four_cells();
+    let mut cache = LayoutCache::default();
+    // `abcあいd` は `abc` `あい` `d` の 3 段（`abc` のあとの `あ` は 2 マス余らないので次の段へ）。
+    // 2 行目は測っていない
+    measure(&mut cache, 0, "abcあいd", &screen);
+    let mut vim = Harness::new("a|bcあいd\nxyz");
+    vim.wrap = Some(Box::new(cache));
+    vim.keys("gj");
+    assert_eq!(vim.marked(), "abc|あいd\nxyz", "x = 1 is in `あ`");
+    vim.keys("gj");
+    assert_eq!(
+        vim.marked(),
+        "abcあい|d\nxyz",
+        "a short row stops at its end"
+    );
+    vim.keys("gj");
+    assert_eq!(vim.marked(), "abcあいd\nx|yz", "one row");
+    vim.keys("gkgk");
+    assert_eq!(vim.marked(), "abc|あいd\nxyz");
 }
 
 // MARK: 法則

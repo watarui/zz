@@ -3,6 +3,7 @@
 use std::ops::{Range, RangeInclusive};
 
 use crate::key::KeyInput;
+use crate::layout::cache::LayoutCache;
 use crate::layout::wrap::ScreenRow;
 use crate::text::history::EditHistory;
 use crate::user_text::UserText;
@@ -121,13 +122,23 @@ impl VisibleLines {
 
 /// 行がどの段に折り返されているかを答える（`gj` `gk` が使う）。
 ///
-/// 段はエディタコンポーネントがフォントの幅と語の区切りで決めるので、Core では作れない。Shell がエディタの
-/// 折り返しから答える。trait にしたのは、`gj` が回数分の行だけを、そのとき尋ねるため（全部の行の段を前もって
-/// 作らない）
+/// 段はフォントの幅で決まるので、Vim は作れない。表示の計算のキャッシュ（[`LayoutCache`]）が測った行から答えるか、
+/// Shell がエディタコンポーネントの折り返しから答える。trait にしたのは、`gj` が回数分の行だけを、そのとき
+/// 尋ねるため（全部の行の段を前もって作らない）
 pub trait ScreenRows {
     /// `line` 行目（中身は `text`。改行を含まない）の段を、1 段目から順に返す。`text` がその行の今の中身と違う
     /// （`.` やマクロの再生の途中で変えた行）など、分からなければ `None`（折り返していない 1 段の行として扱う）
     fn rows(&self, line: usize, text: &str) -> Option<Vec<ScreenRow>>;
+}
+
+/// 表示の計算のキャッシュが、測った行の画面の行を段として答える。測っていない行と、長さが測った行と違う行
+/// （`.` やマクロの再生の途中で変えた行）は分からない（`None`）。キャッシュはテキストを持たないので、長さが同じで
+/// 中身だけが違う行は見分けない
+impl ScreenRows for LayoutCache {
+    fn rows(&self, line: usize, text: &str) -> Option<Vec<ScreenRow>> {
+        let layout = self.line(line)?;
+        (layout.len() == text.len()).then(|| layout.rows().to_vec())
+    }
 }
 
 /// 長い行を折り返して見せているか
