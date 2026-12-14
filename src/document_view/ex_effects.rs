@@ -125,7 +125,7 @@ impl DocumentView {
             }
             // ほかの名前で、もう何かあるなら `!` なしで書かない（Neovim の E13）: 書く仕事が書く直前に確かめる。
             // 書けなかったこと・書かなかったことは、書く関数がステータスバーに知らせる（名前は出さない）
-            let condition = vacant_unless_forced(overwrite);
+            let condition = WriteIf::vacant_unless_forced(overwrite);
             let write = move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
                 this.write_to(path, condition, overwrite, AfterSave::Stay, window, cx);
             };
@@ -596,13 +596,5 @@ fn finished(result: Result<String, CommandFailure>, started: Instant) -> Result<
             );
             Err(failure.message.into_inner())
         }
-    }
-}
-
-/// ほかの名前に書くときの、書いてよい条件: `!` がなければ、名前に何もないときだけ書く（Neovim の E13）
-const fn vacant_unless_forced(overwrite: Overwrite) -> WriteIf {
-    match overwrite {
-        Overwrite::Unforced => WriteIf::Vacant,
-        Overwrite::Forced => WriteIf::Always,
     }
 }

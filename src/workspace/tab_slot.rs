@@ -450,9 +450,7 @@ impl TabSlot {
     pub(super) fn judge_save(&self, force: SaveForce, cx: &App) -> SaveVerdict {
         match self {
             Self::Loading { .. } => SaveVerdict::Reading,
-            Self::Shown { content, .. } => content
-                .document()
-                .map_or(SaveVerdict::Write, |view| view.read(cx).judge_save(force)),
+            Self::Shown { content, .. } => content.judge_save(force, cx),
             Self::Deferred(deferred) => document(&deferred.session_tab).judge_save(force),
         }
     }

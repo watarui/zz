@@ -1300,10 +1300,18 @@ impl Workspace {
     /// 裏の保存を待ったあと（終了する・ウインドウを閉じるとき）、書けた保存を各タブの付帯情報に当てる（セッションに
     /// 保存済みのファイルとして残す: [`DocumentView::settle_write_on_quit`]）
     fn settle_writes_on_quit(&self, cx: &mut App) {
-        let views: Vec<Entity<DocumentView>> =
-            self.documents().map(|(_, view)| view.clone()).collect();
-        for view in views {
-            view.update(cx, |view, _| view.settle_write_on_quit());
+        let contents: Vec<TabContent> = self
+            .contents_in_order()
+            .map(|(_, content)| content.clone())
+            .collect();
+        for content in contents {
+            match content {
+                TabContent::Document(view) => {
+                    view.update(cx, |view, _| view.settle_write_on_quit())
+                }
+                TabContent::Text(tab) => tab.update(cx, |tab, _| tab.settle_write_on_quit()),
+                TabContent::Diff(_) => {}
+            }
         }
     }
 
@@ -1448,8 +1456,8 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> (Entity<TextTab>, Vec<Subscription>) {
-        let config = self.config.clone();
-        let tab = cx.new(|cx| TextTab::new(config, opened, window, cx));
+        let (config, host) = (self.config.clone(), self.host.clone());
+        let tab = cx.new(|cx| TextTab::new(config, host, opened, window, cx));
         let subscriptions = vec![
             // タイトルや未保存の印を描き直す
             cx.observe(&tab, |_, _, cx| cx.notify()),
@@ -2020,32 +2028,33 @@ impl Workspace {
     // ---- 選んでいるタブへの操作 ----
 
     fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(view) = self.selected_document().cloned() {
-            view.update(cx, |view, cx| view.save(window, cx));
+        match self.selected_content().cloned() {
+            Some(TabContent::Document(view)) => view.update(cx, |view, cx| view.save(window, cx)),
+            Some(TabContent::Text(tab)) => tab.update(cx, |tab, cx| tab.save(window, cx)),
+            Some(TabContent::Diff(_)) | None => {}
         }
-        self.save_unavailable("Save", cx);
     }
 
     fn save_as(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(view) = self.selected_document().cloned() {
-            view.update(cx, |view, cx| view.save_as(window, cx));
+        match self.selected_content().cloned() {
+            Some(TabContent::Document(view)) => {
+                view.update(cx, |view, cx| view.save_as(window, cx));
+            }
+            Some(TabContent::Text(tab)) => tab.update(cx, |tab, cx| tab.save_as(window, cx)),
+            Some(TabContent::Diff(_)) | None => {}
         }
-        self.save_unavailable("Save As", cx);
     }
 
     /// パレットの「保存（ほかの変更を上書き）」
     fn save_overwriting(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(view) = self.selected_document().cloned() {
-            view.update(cx, |view, cx| view.save_overwriting(window, cx));
-        }
-        self.save_unavailable("Save", cx);
-    }
-
-    /// 選んでいるタブがテキストのタブなら、保存の `command` はまだこの画面では使えないと知らせる（黙って何も
-    /// しないと、保存したと思わせる）
-    fn save_unavailable(&self, command: &str, cx: &mut Context<Self>) {
-        if let Some(TabContent::Text(tab)) = self.selected_content().cloned() {
-            tab.update(cx, |tab, cx| tab.tell_unavailable(command, cx));
+        match self.selected_content().cloned() {
+            Some(TabContent::Document(view)) => {
+                view.update(cx, |view, cx| view.save_overwriting(window, cx));
+            }
+            Some(TabContent::Text(tab)) => {
+                tab.update(cx, |tab, cx| tab.save_overwriting(window, cx));
+            }
+            Some(TabContent::Diff(_)) | None => {}
         }
     }
 

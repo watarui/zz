@@ -271,32 +271,166 @@ fn the_command_line_shows_what_is_typed_and_runs(cx: &mut TestAppContext) {
     assert_eq!(mode(&tab, cx), ModeKind::Normal);
 }
 
-/// `:w` はまだこの画面では使えないと知らせ、テキストは変えない
-#[gpui_kit::test]
-fn writing_is_not_available_yet(cx: &mut TestAppContext) {
-    let (_, tab, cx) = open_text(cx, "abc");
-    keys(cx, ":w<enter>");
-    assert_eq!(
-        message(&tab, cx).as_deref(),
-        Some("Not available in this view yet: :w")
-    );
-    assert_eq!(text(&tab, cx), "abc");
+// ---- 保存 ----
+
+/// ファイル `path`（中身 `text`）を、設定 `config` のテキストのタブで開く
+fn open_file<'a>(
+    cx: &'a mut TestAppContext,
+    path: &str,
+    text: &str,
+    config: AppConfig,
+) -> (
+    Arc<MemoryHost>,
+    Entity<Workspace>,
+    Entity<TextTab>,
+    &'a mut VisualTestContext,
+) {
+    let host = Arc::new(MemoryHost::default().with_file(path, text));
+    let (workspace, cx) = open_window(cx, &host, None, config);
+    open_path(&workspace, cx, path);
+    let tab = selected_tab(&workspace, cx);
+    (host, workspace, tab, cx)
 }
 
-/// `:wa` は、保存していない変更のあるテキストのタブを書けなかったと知らせる（黙って飛ばさない）
+fn file_text(host: &MemoryHost, path: &str) -> Option<String> {
+    host.bytes(path)
+        .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+}
+
+fn unsaved(tab: &Entity<TextTab>, cx: &mut VisualTestContext) -> bool {
+    cx.update(|_, cx| tab.read(cx).has_unsaved_changes())
+}
+
+/// 選んでいるテキストのタブのファイル（テキストのタブでない・無題なら `None`）
+fn selected_path(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Option<String> {
+    cx.update(|_, cx| {
+        let tab = workspace.read(cx).selected_text_tab()?.read(cx);
+        tab.path().map(|path| path.display().to_string())
+    })
+}
+
+/// `:w` はファイルに書き、保存していない変更の印を消す。保存した版を覚え、元に戻すと印が付き、やり直すと消える
 #[gpui_kit::test]
-fn write_all_says_text_tabs_were_not_saved(cx: &mut TestAppContext) {
-    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "one\n"));
-    let (workspace, cx) = open_window(cx, &host, None, text_pane_config());
-    open_path(&workspace, cx, "/w/a.txt");
-    let tab = selected_tab(&workspace, cx);
-    keys(cx, "x:wa<enter>");
+fn write_saves_the_file_and_remembers_the_saved_revision(cx: &mut TestAppContext) {
+    let (host, _, tab, cx) = open_file(cx, "/w/a.txt", "one\n", text_pane_config());
+    keys(cx, "x:w<enter>");
+    cx.run_until_parked();
+    assert_eq!(file_text(&host, "/w/a.txt").as_deref(), Some("ne\n"));
+    assert!(!unsaved(&tab, cx), "{}", summary(&tab, cx));
+    assert_eq!(message(&tab, cx).as_deref(), Some("Saved /w/a.txt"));
+    keys(cx, "u");
+    assert!(unsaved(&tab, cx), "{}", summary(&tab, cx));
+    keys(cx, "<c-r>");
+    assert!(!unsaved(&tab, cx), "{}", summary(&tab, cx));
+}
+
+/// アプリの保存のコマンドも、ファイルに書く
+#[gpui_kit::test]
+fn the_save_command_saves_the_file(cx: &mut TestAppContext) {
+    let (host, _, tab, cx) = open_file(cx, "/w/a.txt", "one\n", text_pane_config());
+    keys(cx, "x");
+    act(cx, crate::actions::Save);
+    cx.run_until_parked();
+    assert_eq!(file_text(&host, "/w/a.txt").as_deref(), Some("ne\n"));
+    assert!(!unsaved(&tab, cx), "{}", summary(&tab, cx));
+}
+
+/// 設定で末尾に改行を足すなら、書いたものにも本文にも足す
+#[gpui_kit::test]
+fn write_adds_the_final_newline_to_the_file_and_the_text(cx: &mut TestAppContext) {
+    let mut config = text_pane_config();
+    config.files.final_newline = zz_core::config::FinalNewline::Add;
+    let (host, _, tab, cx) = open_file(cx, "/w/a.txt", "one", config);
+    keys(cx, "x:w<enter>");
+    cx.run_until_parked();
+    assert_eq!(file_text(&host, "/w/a.txt").as_deref(), Some("ne\n"));
+    assert_eq!(text(&tab, cx), "ne\n");
+    assert!(!unsaved(&tab, cx), "{}", summary(&tab, cx));
+}
+
+/// 読み込んだときの改行コードのまま書く
+#[gpui_kit::test]
+fn write_keeps_the_line_endings_of_the_file(cx: &mut TestAppContext) {
+    let (host, _, tab, cx) = open_file(cx, "/w/a.txt", "one\r\ntwo\r\n", text_pane_config());
+    keys(cx, "x:w<enter>");
+    cx.run_until_parked();
     assert_eq!(
-        message(&tab, cx).as_deref(),
-        Some("Not available in this view yet: saving a.txt"),
+        file_text(&host, "/w/a.txt").as_deref(),
+        Some("ne\r\ntwo\r\n"),
         "{}",
         summary(&tab, cx)
     );
+}
+
+/// `:wq` は書いてから閉じる
+#[gpui_kit::test]
+fn write_quit_saves_and_closes(cx: &mut TestAppContext) {
+    let (host, workspace, _, cx) = open_file(cx, "/w/a.txt", "one\n", text_pane_config());
+    assert_eq!(selected_path(&workspace, cx).as_deref(), Some("/w/a.txt"));
+    keys(cx, "x:wq<enter>");
+    cx.run_until_parked();
+    assert_eq!(file_text(&host, "/w/a.txt").as_deref(), Some("ne\n"));
+    assert_eq!(selected_path(&workspace, cx), None);
+}
+
+/// `ZZ` は、保存していない変更があれば書いてから閉じる
+#[gpui_kit::test]
+fn exit_saves_the_changes_and_closes(cx: &mut TestAppContext) {
+    let (host, workspace, _, cx) = open_file(cx, "/w/a.txt", "one\n", text_pane_config());
+    assert_eq!(selected_path(&workspace, cx).as_deref(), Some("/w/a.txt"));
+    keys(cx, "xZZ");
+    cx.run_until_parked();
+    assert_eq!(file_text(&host, "/w/a.txt").as_deref(), Some("ne\n"));
+    assert_eq!(selected_path(&workspace, cx), None);
+}
+
+/// `:w ファイル` は、このタブのファイルを変えずに、ほかのファイルに書く（保存していない変更の印は残る）
+#[gpui_kit::test]
+fn write_to_another_name_keeps_the_tab_on_its_file(cx: &mut TestAppContext) {
+    let (host, _, tab, cx) = open_file(cx, "/w/a.txt", "one\n", text_pane_config());
+    keys(cx, "x:w /w/b.txt<enter>");
+    cx.run_until_parked();
+    assert_eq!(file_text(&host, "/w/b.txt").as_deref(), Some("ne\n"));
+    assert_eq!(file_text(&host, "/w/a.txt").as_deref(), Some("one\n"));
+    let path = cx.update(|_, cx| tab.read(cx).path().map(Path::to_path_buf));
+    assert_eq!(path.as_deref(), Some(Path::new("/w/a.txt")));
+    assert!(unsaved(&tab, cx), "{}", summary(&tab, cx));
+}
+
+/// `:sav ファイル` は、そのファイルに書いて、このタブをそのファイルにする
+#[gpui_kit::test]
+fn save_as_a_name_moves_the_tab_to_the_file(cx: &mut TestAppContext) {
+    let (host, _, tab, cx) = open_file(cx, "/w/a.txt", "one\n", text_pane_config());
+    keys(cx, "x:sav /w/b.txt<enter>");
+    cx.run_until_parked();
+    assert_eq!(file_text(&host, "/w/b.txt").as_deref(), Some("ne\n"));
+    let path = cx.update(|_, cx| tab.read(cx).path().map(Path::to_path_buf));
+    assert_eq!(path.as_deref(), Some(Path::new("/w/b.txt")));
+    assert!(!unsaved(&tab, cx), "{}", summary(&tab, cx));
+}
+
+/// ほかで書き換えられたファイルには、`!` なしでは書かずに知らせる
+#[gpui_kit::test]
+fn write_refuses_a_file_changed_elsewhere(cx: &mut TestAppContext) {
+    let (host, _, tab, cx) = open_file(cx, "/w/a.txt", "one\n", text_pane_config());
+    host.write_file("/w/a.txt", "other\n");
+    keys(cx, "x:w<enter>");
+    cx.run_until_parked();
+    assert_eq!(file_text(&host, "/w/a.txt").as_deref(), Some("other\n"));
+    assert!(unsaved(&tab, cx), "{}", summary(&tab, cx));
+    keys(cx, ":w!<enter>");
+    cx.run_until_parked();
+    assert_eq!(file_text(&host, "/w/a.txt").as_deref(), Some("ne\n"));
+}
+
+/// `:wa` は、保存していない変更のあるテキストのタブも書く
+#[gpui_kit::test]
+fn write_all_saves_text_tabs(cx: &mut TestAppContext) {
+    let (host, _, tab, cx) = open_file(cx, "/w/a.txt", "one\n", text_pane_config());
+    keys(cx, "x:wa<enter>");
+    cx.run_until_parked();
+    assert_eq!(file_text(&host, "/w/a.txt").as_deref(), Some("ne\n"));
+    assert!(!unsaved(&tab, cx), "{}", summary(&tab, cx));
 }
 
 /// Vim の知らせ（見つからない検索）を、画面の下の 1 行に出す
@@ -423,17 +557,6 @@ fn a_block_selection_is_drawn_on_every_line(cx: &mut TestAppContext) {
     assert_eq!(contours, 3, "{}", summary(&tab, cx));
     keys(cx, "d");
     assert_eq!(text(&tab, cx), "c\nf\ni", "{}", summary(&tab, cx));
-}
-
-/// アプリの保存のコマンドは、まだこの画面では使えないと知らせる（黙って何もしない、にしない）
-#[gpui_kit::test]
-fn the_save_command_says_it_is_not_available_yet(cx: &mut TestAppContext) {
-    let (_, tab, cx) = open_text(cx, "abc");
-    act(cx, crate::actions::Save);
-    assert_eq!(
-        message(&tab, cx).as_deref(),
-        Some("Not available in this view yet: Save")
-    );
 }
 
 // ---- 日本語入力 ----

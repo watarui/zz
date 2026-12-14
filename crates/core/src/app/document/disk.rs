@@ -205,6 +205,17 @@ pub enum WriteIf {
     Always,
 }
 
+impl WriteIf {
+    /// 別の名前への `:sav` `:w ファイル` の条件: `!` があればいつでも、なければ書く先に何もなければ書く
+    #[must_use]
+    pub const fn vacant_unless_forced(overwrite: Overwrite) -> Self {
+        match overwrite {
+            Overwrite::Unforced => Self::Vacant,
+            Overwrite::Forced => Self::Always,
+        }
+    }
+}
+
 /// 書く直前に確かめて、書かなかったわけ（[`WriteIf::check`]）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NotWritten {

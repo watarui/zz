@@ -1143,6 +1143,10 @@ impl Document {
     /// その文字コードで書けない字があれば `Err`（保存しない）。UTF-8・LF で末尾に足すものもなければ、バイト列は
     /// `text` を借りる（全文を写し直さない）。本文は変えない（足した改行を本文にも足すのは、書けたあとで呼ぶ側が
     /// する）
+    ///
+    /// # Errors
+    ///
+    /// 今の文字コードで書けない字があれば [`EncodeError`]
     pub fn save_bytes<'a>(
         &self,
         text: &'a str,
@@ -2330,6 +2334,16 @@ impl CloseCheck {
         }
     }
 }
+
+/// 保存できたことの知らせ（書いたファイルのパスを出す）
+#[must_use]
+pub fn saved_notice(path: &Path) -> Message {
+    crate::message!("Saved {}", path.display())
+}
+
+/// `:wq` で、書いている間に本文が変わったので閉じなかった、の知らせ
+pub const NOT_CLOSED_TEXT_CHANGED: Message =
+    Message::new("Not closed: the text changed while saving");
 
 /// 保存できたあとにすること（`:wq` `:x` は閉じる）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

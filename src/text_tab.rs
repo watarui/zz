@@ -4,7 +4,8 @@
 //! 編集を当てるのは Core だけで、ここはテキストを変えない。キーを Core のキーに直して渡し（[`keys`]）、返った依頼の
 //! うちテキストに関わらないもの（知らせ・閉じる・タブの操作・アプリのコマンド・スクロール・クリップボード）を
 //! 実行する（[`effects`]）。設定の `editor.text_pane` を入れたときだけ、テキストのタブをこれで開く（作るのは
-//! ウインドウ）。保存・読み直し・外部コマンド・`:set` は、まだこの画面では使えないと知らせる。
+//! ウインドウ）。保存は文書の画面と同じ決まりで書く（[`saving`]）。読み直し・外部コマンド・`:set` は、まだこの画面
+//! では使えないと知らせる。
 //!
 //! 画面の下の 1 行（[`MessageLine`]）に、打っているコマンドライン（`:` `/` `?`）か、最後の知らせを出す。
 
@@ -13,6 +14,7 @@ mod effects;
 mod ime;
 mod keys;
 mod mouse;
+mod saving;
 
 use std::sync::Arc;
 use std::time::Instant;
@@ -22,7 +24,9 @@ use gpui_kit::{
     App, AppContext as _, BackgroundExecutor, Context, ElementInputHandler, Entity, EventEmitter,
     IntoElement, ParentElement as _, Render, Styled as _, Subscription, Window, canvas, div,
 };
-use zz_core::app::document::{Access, Changes, CloseCheck, Document, DocumentEvent, Location};
+use zz_core::app::document::{
+    Access, Changes, CloseCheck, Document, DocumentEvent, Location, QueuedSave,
+};
 use zz_core::app::screen::SCROLL_MARGIN;
 use zz_core::app::status_notice::Severity;
 use zz_core::config::{AppConfig, KeyStyle};
@@ -34,7 +38,7 @@ use zz_core::text::history::Revision;
 use zz_core::text::{RopeText, TextSource as _};
 use zz_core::vim::{Editing, Event, HeadlessEditor, Pressed, TabRequest, Taken, VimEffect};
 
-use crate::host::{SessionText, TextVersion};
+use crate::host::{Host, SessionText, TextVersion};
 use crate::text_pane::{ChangeBase, PaneOptions, Reach, TextPane};
 
 /// テキストのタブ
@@ -55,6 +59,12 @@ pub struct TextTab {
     clipboard: ClipboardState,
     /// 本文の上で左のボタンを押したまま引いているときの、押した所の単位と範囲
     pressed: mouse::Pressed,
+    /// ファイル・セッションに触る入口
+    host: Arc<dyn Host>,
+    /// 裏で書いている保存（書いていなければ `None`）
+    writing: Option<saving::Writing>,
+    /// 書いている間・変換の途中に頼まれた、このタブのファイルへの保存
+    queued_save: Option<QueuedSave>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -116,6 +126,7 @@ pub struct Opened {
 impl TextTab {
     pub fn new(
         config: AppConfig,
+        host: Arc<dyn Host>,
         opened: Opened,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -159,6 +170,9 @@ impl TextTab {
             message: MessageLine::Empty,
             clipboard: ClipboardState::Unread,
             pressed: mouse::Pressed::Released,
+            host,
+            writing: None,
+            queued_save: None,
             _subscriptions: vec![interceptor, mouse],
         };
         this.send_text(cx);
@@ -194,6 +208,14 @@ impl TextTab {
     /// 閉じる前に確かめるか
     pub fn close_check(&self) -> CloseCheck {
         self.document.close_check(self.editor.text())
+    }
+
+    /// このタブのファイルに保存するか（付帯情報が、ディスクを見ずに決める。`:wa` も使う）
+    pub fn judge_save(
+        &self,
+        force: zz_core::app::document::SaveForce,
+    ) -> zz_core::app::document::SaveVerdict {
+        self.document.judge_save(force)
     }
 
     /// 最近開いたファイルに足すか
@@ -283,6 +305,8 @@ impl TextTab {
         let changed = revision != self.shown;
         if changed {
             self.shown = revision;
+            // 改行で終わっていたテキストを空にしたかを、版の前に渡す（保存で末尾の改行を戻すかに使う）
+            self.document.note_text(self.editor.text());
             // 版を渡すだけで、付帯情報の依頼（残し直す）は呼び出し側が出す
             let _ = self
                 .document

@@ -5,11 +5,11 @@
 //! テキストのタブは、設定の `editor.text_pane` を入れたときだけ作る（`TextTab`）。
 
 use gpui_kit::{AnyView, App, Entity, Window};
-use zz_core::app::document::{CloseCheck, Snapshot};
+use zz_core::app::document::{CloseCheck, SaveForce, SaveVerdict, Snapshot};
 
 use crate::diff_view::DiffView;
 use crate::document_view::DocumentView;
-use crate::host::SessionText;
+use crate::host::{SessionText, WriteOutcome};
 use crate::text_tab::TextTab;
 
 #[derive(Clone)]
@@ -98,6 +98,24 @@ impl TabContent {
             Self::Document(view) => view.read(cx).is_read_only(),
             Self::Text(tab) => tab.read(cx).is_read_only(),
             Self::Diff(_) => false,
+        }
+    }
+
+    /// `:wa` で自分のファイルに書くか（画面と同じ判定で、ディスクは見ない。差分ビューアは書くものがない）
+    pub fn judge_save(&self, force: SaveForce, cx: &App) -> SaveVerdict {
+        match self {
+            Self::Document(view) => view.read(cx).judge_save(force),
+            Self::Text(tab) => tab.read(cx).judge_save(force),
+            Self::Diff(_) => SaveVerdict::Write,
+        }
+    }
+
+    /// 裏で書いている途中の保存（終了するとき・ウインドウを閉じるときに待つ）
+    pub fn writes_in_flight(&self, cx: &App) -> Vec<WriteOutcome> {
+        match self {
+            Self::Document(view) => view.read(cx).writes_in_flight().collect(),
+            Self::Text(tab) => tab.read(cx).write_in_flight().into_iter().collect(),
+            Self::Diff(_) => Vec::new(),
         }
     }
 

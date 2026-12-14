@@ -1,6 +1,6 @@
 //! `:wa` `:wa!`: 保存していない変更のあるファイルのタブを、まとめて保存する。
 //!
-//! 書かないタブ（読み取り専用・読み込み中・ほかで書き換えられた・まだ保存できないテキストのタブ）は飛ばし、まとめて
+//! 書かないタブ（読み取り専用・読み込み中・ほかで書き換えられた）は飛ばし、まとめて
 //! 1 回知らせる（ログにも書く: `file.save_skipped name= reason=`）。読み取り専用か・読み込み中かは、ディスクを見ずに
 //! その場で決まる。ほかで書き換えられたかは、画面のスレッドでは印を取らず、書く仕事が書く直前に確かめる（書かなかった
 //! タブは、そのタブで知らせずに送ってくる: [`BatchReport`]）。まだ画面を作っていないタブは、読み終えてから書く。
@@ -27,8 +27,6 @@ struct Unwritten {
     read_only: Vec<String>,
     changed: Vec<String>,
     loading: Vec<String>,
-    /// まだ保存できないテキストのタブ（本文の画面で開いたタブ）
-    unavailable: Vec<String>,
 }
 
 impl Unwritten {
@@ -55,7 +53,6 @@ impl Workspace {
         let force = SaveForce::from(overwrite);
         let (report, reports) = BatchReport::new();
         let mut writes = Vec::new();
-        let mut unavailable = Vec::new();
         for (order, (tab, slot)) in self.slots_in_order().enumerate() {
             if !slot.has_unsaved_changes(cx) {
                 continue;
@@ -63,12 +60,6 @@ impl Workspace {
             let Some(path) = slot.path(cx) else {
                 continue;
             };
-            // テキストのタブは、まだ保存できない（黙って飛ばすと、保存したと思わせる）
-            if matches!(slot.content(), Some(TabContent::Text(_))) {
-                log_skipped(&path, "unavailable");
-                unavailable.push(slot.title(cx));
-                continue;
-            }
             let report = report.for_tab(order);
             match slot.judge_save(force, cx) {
                 SaveVerdict::ReadOnly => {
@@ -85,19 +76,27 @@ impl Workspace {
         }
         drop(report);
         // まだ画面を作っていないタブは、読み終えてから書く（[`Self::show_loaded`]）
-        let mut views = Vec::new();
+        let mut contents = Vec::new();
         for (id, report) in writes {
             if self.load_deferred(id, AfterLoad::Write(overwrite, report.clone()), window, cx) {
                 continue;
             }
-            if let Some(view) = self.content(id).and_then(|content| content.document()) {
-                views.push((view.clone(), report));
+            if let Some(content) = self.content(id) {
+                contents.push((content.clone(), report));
             }
         }
-        for (view, report) in views {
-            view.update(cx, |view, cx| {
-                view.write_in_batch(overwrite, report, window, cx);
-            });
+        for (content, report) in contents {
+            match content {
+                TabContent::Document(view) => view.update(cx, |view, cx| {
+                    view.write_in_batch(overwrite, report, window, cx);
+                }),
+                TabContent::Text(tab) => tab.update(cx, |tab, cx| {
+                    let title = tab.title();
+                    let changed = Box::new(move || report.skip(Skipped::ChangedElsewhere(title)));
+                    tab.write_in_batch(overwrite, changed, window, cx);
+                }),
+                TabContent::Diff(_) => {}
+            }
         }
         cx.spawn(async move |this, cx| {
             let mut skipped = Vec::new();
@@ -106,10 +105,7 @@ impl Workspace {
             }
             // タブの並びの順に知らせる（同じタブの中は、送った順）
             skipped.sort_by_key(|(order, _)| *order);
-            let mut unwritten = Unwritten {
-                unavailable,
-                ..Unwritten::default()
-            };
+            let mut unwritten = Unwritten::default();
             for (_, one) in skipped {
                 unwritten.add(one);
             }
@@ -137,12 +133,6 @@ impl Workspace {
             problems.push(message!(
                 "Tabs still loading were not saved: {}",
                 unwritten.loading.join(", ")
-            ));
-        }
-        if !unwritten.unavailable.is_empty() {
-            problems.push(message!(
-                "Not available in this view yet: saving {}",
-                unwritten.unavailable.join(", ")
             ));
         }
         if !problems.is_empty() {

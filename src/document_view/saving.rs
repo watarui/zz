@@ -34,11 +34,10 @@ use std::sync::Arc;
 use gpui_kit::{Context, Window};
 use zz_core::app::document::{
     AfterSave, Changes, CloseCheck, DiskStamp, DocumentEvent, DocumentNotice, FileWork,
-    FinalNewlineAdded, NotWritten, QueuedSave, SaveBytes, SaveForce, SaveVerdict, Verdict, WriteIf,
-    WriteTarget,
+    FinalNewlineAdded, NOT_CLOSED_TEXT_CHANGED, NotWritten, QueuedSave, SaveBytes, SaveForce,
+    SaveVerdict, Verdict, WriteIf, WriteTarget, saved_notice,
 };
 use zz_core::encoding::OriginalLineEndings;
-use zz_core::i18n::Message;
 use zz_core::message;
 use zz_core::text::RopeText;
 use zz_core::text::history::EmptyLastLine;
@@ -156,9 +155,6 @@ impl DocumentView {
         sender
     }
 }
-
-/// `:wq` で、書いている間に本文が変わったので閉じなかった、の知らせ（英語）
-const NOT_CLOSED_TEXT_CHANGED: &str = "Not closed: the text changed while saving";
 
 impl DocumentView {
     /// 今の文字コード・改行コードで保存する（保存のショートカット・メニュー・パレット）。
@@ -606,7 +602,7 @@ impl DocumentView {
                     // 書いている間に打った文字があれば、閉じて失わない
                     AfterSave::Close if edited => {
                         log::debug!("file.close_dropped reason=text_changed");
-                        self.show_notice(Shown::error(&Message::new(NOT_CLOSED_TEXT_CHANGED)));
+                        self.show_notice(Shown::error(&NOT_CLOSED_TEXT_CHANGED));
                     }
                     after => Self::after_save(after, cx),
                 }
@@ -847,11 +843,6 @@ fn same_file(path: Option<&Path>, own: Option<&Path>) -> WriteTarget {
         (Some(path), Some(own)) if path == own => WriteTarget::OwnFile,
         _ => WriteTarget::OtherFile,
     }
-}
-
-/// 保存できたことの知らせ
-fn saved_notice(path: &Path) -> Message {
-    message!("Saved {}", path.display())
 }
 
 impl DocumentView {

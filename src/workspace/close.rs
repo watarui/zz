@@ -267,8 +267,8 @@ impl Workspace {
     pub(super) fn writes_in_flight(&mut self, cx: &App) -> Vec<WriteOutcome> {
         self.writes_after_close.retain(WriteOutcome::is_writing);
         let mut writes: Vec<WriteOutcome> = self
-            .documents()
-            .flat_map(|(_, view)| view.read(cx).writes_in_flight().collect::<Vec<_>>())
+            .contents_in_order()
+            .flat_map(|(_, content)| content.writes_in_flight(cx))
             .collect();
         writes.extend(self.writes_after_close.iter().cloned());
         writes

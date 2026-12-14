@@ -5,6 +5,7 @@
 
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{
@@ -17,6 +18,7 @@ use zz_core::vim::ModeKind;
 use super::super::testing::text_pane_config;
 use super::super::{Opened, TextTab};
 use crate::body_menu;
+use crate::host::memory::MemoryHost;
 use crate::menu_parts::{Entry, Look};
 use crate::test_support::{clipboard, keys};
 
@@ -42,7 +44,8 @@ fn open_in_root<'a>(
     let built = Rc::new(RefCell::new(None));
     let slot = built.clone();
     let (_root, cx) = cx.add_window_view(move |window, cx| {
-        let tab = cx.new(|cx| TextTab::new(text_pane_config(), opened, window, cx));
+        let host: Arc<dyn crate::host::Host> = Arc::new(MemoryHost::default());
+        let tab = cx.new(|cx| TextTab::new(text_pane_config(), host, opened, window, cx));
         *slot.borrow_mut() = Some(tab.clone());
         gpui_kit::base::Root::new(tab, window, cx)
     });

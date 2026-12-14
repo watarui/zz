@@ -1,9 +1,9 @@
 //! Vim が返した依頼のうち、Core の画面のないエディタが当てなかったもの（テキストに関わらないもの）を実行する。
 //!
-//! 保存・読み直し・`:r`・外部コマンド・`:norm` と `:g`・`:set`・`:pwd` は、まだこの画面では使えないと知らせる。
+//! 読み直し・`:r`・外部コマンド・`:norm` と `:g`・`:set`・`:pwd` は、まだこの画面では使えないと知らせる。
 
 use gpui_kit::{ClipboardItem, Context, Window};
-use zz_core::app::document::CloseCheck;
+use zz_core::app::document::{AfterSave, CloseCheck};
 use zz_core::app::status_notice::Severity;
 use zz_core::layout::scroll::Placement;
 use zz_core::message;
@@ -28,9 +28,19 @@ impl TextTab {
         if !requests.iter().any(VimEffect::scrolls_view) {
             self.pane.update(cx, TextPane::reveal_cursor);
         }
-        for effect in requests {
+        let mut requests = requests.into_iter().peekable();
+        while let Some(effect) = requests.next() {
+            // `:wq` は `Write` と `Close` の組: 書けてから閉じる
+            if let VimEffect::Write(overwrite) = effect
+                && requests.next_if_eq(&VimEffect::Close).is_some()
+            {
+                self.save_then(AfterSave::Close, overwrite, window, cx);
+                continue;
+            }
             self.run(effect, window, cx);
         }
+        // 変換の途中に預かった保存は、変換が終わったら書く
+        self.run_queued_save(window, cx);
         // IME の候補の窓の位置を、次に描いたあとで尋ね直してもらう
         window.invalidate_character_coordinates();
         cx.notify();
@@ -49,9 +59,12 @@ impl TextTab {
             }
             VimEffect::Close => cx.emit(TextTabEvent::CloseRequested),
             VimEffect::Discard => cx.emit(TextTabEvent::DiscardRequested),
-            VimEffect::Exit(_) => match self.close_check() {
+            // `:x` `ZZ`: 閉じても失うものがなければ書かずに閉じ、あれば書けてから閉じる
+            VimEffect::Exit(overwrite) => match self.close_check() {
                 CloseCheck::Close => cx.emit(TextTabEvent::CloseRequested),
-                CloseCheck::Confirm(_) | CloseCheck::AfterWriting(_) => self.unavailable(":x"),
+                CloseCheck::Confirm(_) | CloseCheck::AfterWriting(_) => {
+                    self.save_then(AfterSave::Close, overwrite, window, cx);
+                }
             },
             VimEffect::Tabs(request) => cx.emit(TextTabEvent::Tabs(request)),
             VimEffect::ScrollLines(lines) => {
@@ -70,9 +83,13 @@ impl TextTab {
                 Some(action) => window.dispatch_action(action, cx),
                 None => log::error!("vim.command_without_action command={}", command.as_str()),
             },
-            VimEffect::Write(_) => self.unavailable(":w"),
-            VimEffect::WriteCopy { .. } => self.unavailable(":w {file}"),
-            VimEffect::SaveAs { .. } => self.unavailable(":saveas"),
+            VimEffect::Write(overwrite) => self.save_then(AfterSave::Stay, overwrite, window, cx),
+            VimEffect::WriteCopy { name, overwrite } => {
+                self.write_copy_named(&name, overwrite, window, cx);
+            }
+            VimEffect::SaveAs { name, overwrite } => {
+                self.save_as_name(&name, overwrite, window, cx);
+            }
             VimEffect::Revert => self.unavailable(":e!"),
             VimEffect::ShowDirectory => self.unavailable(":pwd"),
             VimEffect::InsertLines { .. } => self.unavailable(":r"),
@@ -97,12 +114,6 @@ impl TextTab {
             | VimEffect::Redo
             | VimEffect::DropRedo => {}
         }
-    }
-
-    /// アプリのコマンド `command`（保存など）は、まだこの画面では使えないと知らせる
-    pub fn tell_unavailable(&mut self, command: &str, cx: &mut Context<Self>) {
-        self.unavailable(command);
-        cx.notify();
     }
 
     /// まだこの画面では使えないと知らせる（`command` は Vim のコマンドの書き方か、アプリのコマンドの名前）
