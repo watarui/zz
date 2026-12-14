@@ -328,3 +328,70 @@ fn the_view_follows_the_cursor(cx: &mut TestAppContext) {
     assert_eq!(top(cx).line, 49, "{}", summary(&tab, cx));
     assert_eq!(cursor(&tab, cx), lines.find("line 50").unwrap());
 }
+
+/// 数を前に付けたキー（`3x`）
+#[gpui_kit::test]
+fn a_count_repeats_the_command(cx: &mut TestAppContext) {
+    let (_, tab, cx) = open_text(cx, "abcdef");
+    keys(cx, "3x");
+    assert_eq!(text(&tab, cx), "def", "{}", summary(&tab, cx));
+}
+
+/// テキストオブジェクト（`ciw`）で語を打ち直す
+#[gpui_kit::test]
+fn a_text_object_changes_a_word(cx: &mut TestAppContext) {
+    let (_, tab, cx) = open_text(cx, "one two three");
+    keys(cx, "wciwTWO<esc>");
+    assert_eq!(text(&tab, cx), "one TWO three", "{}", summary(&tab, cx));
+}
+
+/// 検索（`/` と `n`）でカーソルが次の一致へ動く
+#[gpui_kit::test]
+fn search_moves_to_the_next_match(cx: &mut TestAppContext) {
+    let (_, tab, cx) = open_text(cx, "a x b x c x");
+    keys(cx, "/x<enter>");
+    assert_eq!(cursor(&tab, cx), 2, "{}", summary(&tab, cx));
+    keys(cx, "n");
+    assert_eq!(cursor(&tab, cx), 6, "{}", summary(&tab, cx));
+}
+
+/// `dd` で消した行を `p` で下に貼る（無名レジスタ）
+#[gpui_kit::test]
+fn deleted_lines_are_put_from_the_register(cx: &mut TestAppContext) {
+    let (_, tab, cx) = open_text(cx, "one\ntwo\nthree");
+    keys(cx, "ddp");
+    assert_eq!(text(&tab, cx), "two\none\nthree", "{}", summary(&tab, cx));
+}
+
+/// 行単位の Visual モード（`Vjd`）で行をまとめて消す
+#[gpui_kit::test]
+fn visual_line_mode_deletes_whole_lines(cx: &mut TestAppContext) {
+    let (_, tab, cx) = open_text(cx, "one\ntwo\nthree");
+    keys(cx, "Vj");
+    assert_eq!(mode(&tab, cx), ModeKind::VisualLine);
+    keys(cx, "d");
+    assert_eq!(text(&tab, cx), "three", "{}", summary(&tab, cx));
+}
+
+/// 矩形選択（`Ctrl-V`）で選んだ行ごとの範囲を、本文の画面が全部塗る
+#[gpui_kit::test]
+fn a_block_selection_is_drawn_on_every_line(cx: &mut TestAppContext) {
+    let (_, tab, cx) = open_text(cx, "abc\ndef\nghi");
+    keys(cx, "<c-v>jjl");
+    assert_eq!(mode(&tab, cx), ModeKind::VisualBlock);
+    let contours = cx.update(|_, cx| tab.read(cx).pane().read(cx).selection_contours());
+    assert_eq!(contours, 3, "{}", summary(&tab, cx));
+    keys(cx, "d");
+    assert_eq!(text(&tab, cx), "c\nf\ni", "{}", summary(&tab, cx));
+}
+
+/// アプリの保存のコマンドは、まだこの画面では使えないと知らせる（黙って何もしない、にしない）
+#[gpui_kit::test]
+fn the_save_command_says_it_is_not_available_yet(cx: &mut TestAppContext) {
+    let (_, tab, cx) = open_text(cx, "abc");
+    act(cx, crate::actions::Save);
+    assert_eq!(
+        message(&tab, cx).as_deref(),
+        Some("Not available in this view yet: Save")
+    );
+}

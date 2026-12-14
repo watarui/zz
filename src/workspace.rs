@@ -2025,18 +2025,29 @@ impl Workspace {
         if let Some(view) = self.selected_document().cloned() {
             view.update(cx, |view, cx| view.save(window, cx));
         }
+        self.save_unavailable("Save", cx);
     }
 
     fn save_as(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(view) = self.selected_document().cloned() {
             view.update(cx, |view, cx| view.save_as(window, cx));
         }
+        self.save_unavailable("Save As", cx);
     }
 
     /// パレットの「保存（ほかの変更を上書き）」
     fn save_overwriting(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(view) = self.selected_document().cloned() {
             view.update(cx, |view, cx| view.save_overwriting(window, cx));
+        }
+        self.save_unavailable("Save", cx);
+    }
+
+    /// 選んでいるタブがテキストのタブなら、保存の `command` はまだこの画面では使えないと知らせる（黙って何も
+    /// しないと、保存したと思わせる）
+    fn save_unavailable(&self, command: &str, cx: &mut Context<Self>) {
+        if let Some(TabContent::Text(tab)) = self.selected_content().cloned() {
+            tab.update(cx, |tab, cx| tab.tell_unavailable(command, cx));
         }
     }
 

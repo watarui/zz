@@ -24,10 +24,9 @@ use zz_core::app::status_notice::Severity;
 use zz_core::config::AppConfig;
 use zz_core::key::Millis;
 use zz_core::layout::scroll::SoftWrap;
-use zz_core::layout::view::{CursorShape, SelectionShape};
 use zz_core::text::history::Revision;
-use zz_core::text::{RopeText, Selection, Selections, TextSource as _};
-use zz_core::vim::{Event, HeadlessEditor, ModeKind, TabRequest};
+use zz_core::text::{RopeText, TextSource as _};
+use zz_core::vim::{Event, HeadlessEditor, TabRequest};
 
 use crate::host::{SessionText, TextVersion};
 use crate::text_pane::{Reach, TextPane};
@@ -263,11 +262,10 @@ impl TextTab {
         changed
     }
 
-    /// 選択の一覧と、モードで決まる塗り方・カーソルの形を、本文の画面に渡す
+    /// 選択の一覧と、Core が決める塗り方・カーソルの形を、本文の画面に渡す
     fn show_selections(&self, cx: &mut Context<Self>) {
-        let mode = self.editor.mode();
-        let (shape, cursor) = marks(mode);
-        let selections = shown_selections(&self.editor);
+        let selections = self.editor.buffer().selections().clone();
+        let (shape, cursor) = (self.editor.selection_shape(), self.editor.cursor_shape());
         self.pane
             .update(cx, |pane, cx| pane.select(&selections, shape, cursor, cx));
     }
@@ -294,41 +292,6 @@ impl TextTab {
             MessageLine::Notice { text, severity } => Some((text.clone(), *severity)),
         }
     }
-}
-
-/// モードで決まる、選択の塗り方とカーソルの形。本文の型の選択は、どのモードもエディタの選択（終わりを含まない
-/// 範囲）なので、塗り方はどれも `Exclusive`
-fn marks(mode: ModeKind) -> (SelectionShape, CursorShape) {
-    let cursor = match mode {
-        ModeKind::Insert => CursorShape::Bar,
-        ModeKind::Replace => CursorShape::Underline,
-        ModeKind::Normal
-        | ModeKind::Visual
-        | ModeKind::VisualLine
-        | ModeKind::VisualBlock
-        | ModeKind::CommandLine => CursorShape::Block,
-    };
-    (SelectionShape::Exclusive, cursor)
-}
-
-/// 本文の画面に描かせる選択の一覧: 主の選択の動く端を、描くカーソル（[`HeadlessEditor::shown_cursor`]。Visual
-/// モードならカーソルの文字の頭）にする。ブロックカーソルが、その文字を覆う
-fn shown_selections(editor: &HeadlessEditor) -> Selections {
-    let selections = editor.buffer().selections();
-    let primary = selections.primary_index();
-    let all = selections
-        .as_slice()
-        .iter()
-        .enumerate()
-        .map(|(index, selection)| {
-            if index == primary {
-                Selection::new(selection.anchor(), editor.shown_cursor())
-            } else {
-                *selection
-            }
-        })
-        .collect();
-    Selections::new(all, primary).unwrap_or_else(|| selections.clone())
 }
 
 impl Render for TextTab {
