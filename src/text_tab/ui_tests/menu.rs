@@ -150,3 +150,38 @@ fn a_chosen_item_reaches_the_text_tab(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(clipboard(cx).as_deref(), Some("ab"));
 }
+
+/// 右クリックメニューの `label` の項目を選ぶ
+fn choose(label: &str, cx: &mut VisualTestContext) {
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        let item = window.within("popup-menu").find_by_label(label);
+        let id = item.path().last().cloned().expect("a menu item has an id");
+        window.within("popup-menu").click(id, cx);
+    });
+    cx.run_until_parked();
+}
+
+/// 検索バーのないテキストのタブでは、検索を選ぶと、まだこの画面では使えないと知らせる（黙って何もしない、にしない）
+#[gpui_kit::test]
+fn choosing_find_says_it_is_not_available_yet(cx: &mut TestAppContext) {
+    let (tab, cx) = open_in_root(cx, "abc\n", Access::Editable);
+    right_click(&tab, cx);
+    choose("Find", cx);
+    assert_eq!(
+        cx.update(|_, cx| tab.read(cx).message()).as_deref(),
+        Some("Not available in this view yet: Find")
+    );
+}
+
+/// 置換も同じく知らせる
+#[gpui_kit::test]
+fn choosing_replace_says_it_is_not_available_yet(cx: &mut TestAppContext) {
+    let (tab, cx) = open_in_root(cx, "abc\n", Access::Editable);
+    right_click(&tab, cx);
+    choose("Replace", cx);
+    assert_eq!(
+        cx.update(|_, cx| tab.read(cx).message()).as_deref(),
+        Some("Not available in this view yet: Replace")
+    );
+}

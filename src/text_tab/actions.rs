@@ -1,5 +1,6 @@
 //! アプリの編集のコマンド（メニュー・パレット・ショートカットから来るアクション）: 元に戻す・やり直す・コピー・
-//! 切り取り・貼り付け・全部を選ぶ・次の同じ語を選ぶを、Core の画面のないエディタの入口につなぐ。
+//! 切り取り・貼り付け・全部を選ぶ・次の同じ語を選ぶを、Core の画面のないエディタの入口につなぐ。検索と置換は、
+//! 検索バーがまだないので、この画面では使えないと知らせる（黙って何もしない、にしない）。
 //!
 //! キーの割り当ては今のまま（コピーなどは文脈なしにも割り当ててあるので、本文の画面にフォーカスがあれば届く）。
 
@@ -11,7 +12,7 @@ use zz_core::text::{Selection, Selections, TextSource as _};
 use zz_core::vim::Taken;
 
 use super::{ClipboardState, MessageLine, TextTab};
-use crate::actions::SelectNextOccurrence;
+use crate::actions::{OpenFind, OpenReplace, SelectNextOccurrence};
 
 impl TextTab {
     /// 編集のアクションを受ける
@@ -32,6 +33,14 @@ impl TextTab {
             }))
             .on_action(cx.listener(|this, _: &SelectNextOccurrence, window, cx| {
                 this.select_next_occurrence(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &OpenFind, _, cx| {
+                this.unavailable("Find");
+                cx.notify();
+            }))
+            .on_action(cx.listener(|this, _: &OpenReplace, _, cx| {
+                this.unavailable("Replace");
+                cx.notify();
             }))
     }
 

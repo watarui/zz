@@ -117,7 +117,7 @@ impl TextTab {
     }
 
     /// まだこの画面では使えないと知らせる（`command` は Vim のコマンドの書き方か、アプリのコマンドの名前）
-    fn unavailable(&mut self, command: &str) {
+    pub(super) fn unavailable(&mut self, command: &str) {
         let text = message!("Not available in this view yet: {}", command).to_string();
         self.set_notice(text, Severity::Error);
     }
