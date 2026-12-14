@@ -247,7 +247,7 @@ pub struct DocumentView {
     /// タブに戻ったときのディスクの印を、裏で取っている途中か
     stamp_check: external_change::StampCheck,
     /// 書いている間に頼まれた保存（書き終えてから、保存の段取りをはじめからする）
-    queued_save: Option<saving::QueuedSave>,
+    queued_save: Option<zz_core::app::document::QueuedSave>,
     /// 裏で書いている保存（書き始めたときに決めたものと、結果の置き場）
     in_flight: Option<saving::InFlight>,
     /// 裏で書いている保存と `:w ファイル` の写しの、書き終えた合図と結果（タブを閉じたら Workspace に渡す）

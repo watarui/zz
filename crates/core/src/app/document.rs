@@ -2331,6 +2331,36 @@ impl CloseCheck {
     }
 }
 
+/// 保存できたあとにすること（`:wq` `:x` は閉じる）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AfterSave {
+    Stay,
+    Close,
+}
+
+/// 書いている間に頼まれた、このタブのファイルへの保存（書き終えてから、保存の段取りをはじめからする）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct QueuedSave {
+    pub after: AfterSave,
+    pub force: SaveForce,
+}
+
+impl QueuedSave {
+    /// 預かっている依頼に、あとの依頼を重ねる: 押し切り方はあとの依頼のもの、閉じるかは、どちらかが閉じるなら閉じる
+    #[must_use]
+    pub fn merged(self, later: Self) -> Self {
+        let after = if self.after == AfterSave::Close {
+            AfterSave::Close
+        } else {
+            later.after
+        };
+        Self {
+            after,
+            force: later.force,
+        }
+    }
+}
+
 /// 保存で書くもの（[`Document::save_bytes`]）
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SaveBytes<'a> {

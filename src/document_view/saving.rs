@@ -33,8 +33,9 @@ use std::sync::Arc;
 
 use gpui_kit::{Context, Window};
 use zz_core::app::document::{
-    Changes, CloseCheck, DiskStamp, DocumentEvent, DocumentNotice, FileWork, FinalNewlineAdded,
-    NotWritten, SaveBytes, SaveForce, SaveVerdict, Verdict, WriteIf, WriteTarget,
+    AfterSave, Changes, CloseCheck, DiskStamp, DocumentEvent, DocumentNotice, FileWork,
+    FinalNewlineAdded, NotWritten, QueuedSave, SaveBytes, SaveForce, SaveVerdict, Verdict, WriteIf,
+    WriteTarget,
 };
 use zz_core::encoding::OriginalLineEndings;
 use zz_core::i18n::Message;
@@ -50,35 +51,6 @@ use super::notices::Shown;
 use super::{DocumentView, DocumentViewEvent};
 use crate::host::{HostFuture, NotSaved, ParentFolder, Probed, SaveHow, WriteOutcome};
 use crate::paths::RealPath;
-
-/// 保存できたあとにすること（`:wq` `:x` は閉じる）
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum AfterSave {
-    Stay,
-    Close,
-}
-
-/// 書いている間に頼まれた、このタブのファイルへの保存（書き終えてから、保存の段取りをはじめからする）
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) struct QueuedSave {
-    after: AfterSave,
-    force: SaveForce,
-}
-
-impl QueuedSave {
-    /// 預かっている依頼に、あとの依頼を重ねる: 押し切り方はあとの依頼のもの、閉じるかは、どちらかが閉じるなら閉じる
-    fn merged(self, later: Self) -> Self {
-        let after = if self.after == AfterSave::Close {
-            AfterSave::Close
-        } else {
-            later.after
-        };
-        Self {
-            after,
-            force: later.force,
-        }
-    }
-}
 
 /// 書き始めたときに決めて、書き終えたときに使うもの（[`DocumentView::write_ended`]）
 struct Writing {
@@ -928,35 +900,5 @@ impl DocumentView {
         if !writing_before && let Some(in_flight) = self.in_flight.as_mut() {
             in_flight.writing.report = Some(report);
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// 書いている間に預かった保存に、あとの依頼を重ねる: 閉じる依頼はどちらからでも残り、押し切り方はあとの依頼のもの
-    #[test]
-    fn queued_saves_keep_closing_and_take_the_later_force() {
-        let stay = |force| QueuedSave {
-            after: AfterSave::Stay,
-            force,
-        };
-        let close = |force| QueuedSave {
-            after: AfterSave::Close,
-            force,
-        };
-        assert_eq!(
-            close(SaveForce::Forced).merged(stay(SaveForce::Unforced)),
-            close(SaveForce::Unforced)
-        );
-        assert_eq!(
-            stay(SaveForce::Unforced).merged(close(SaveForce::Forced)),
-            close(SaveForce::Forced)
-        );
-        assert_eq!(
-            stay(SaveForce::Forced).merged(stay(SaveForce::OtherChanges)),
-            stay(SaveForce::OtherChanges)
-        );
     }
 }

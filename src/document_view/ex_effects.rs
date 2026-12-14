@@ -24,9 +24,9 @@ use zz_core::vim::{Event, InsertSource, KeptJumps, ModeKind, NormalLines, Overwr
 use super::DocumentView;
 use super::editor::TextChange;
 use super::notices::Shown;
-use super::saving::AfterSave;
 use crate::external_command::CommandFailure;
 use crate::host::{HostFuture, ReadAs};
+use zz_core::app::document::AfterSave;
 
 /// 外部コマンドを待っている間にテキストが変わって、結果を当てなかったときの知らせ（英語）
 const TEXT_CHANGED_WHILE_WAITING: &str =

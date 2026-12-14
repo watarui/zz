@@ -4241,3 +4241,28 @@ fn save_bytes_add_the_final_newline_in_the_line_ending_of_the_file() {
     assert_eq!(&*saved.bytes, b"a\r\nb\r\n");
     assert_eq!(saved.final_newline, FinalNewlineAdded::Added);
 }
+
+/// 書いている間に預かった保存に、あとの依頼を重ねる: 閉じる依頼はどちらからでも残り、押し切り方はあとの依頼のもの
+#[test]
+fn queued_saves_keep_closing_and_take_the_later_force() {
+    let stay = |force| QueuedSave {
+        after: AfterSave::Stay,
+        force,
+    };
+    let close = |force| QueuedSave {
+        after: AfterSave::Close,
+        force,
+    };
+    assert_eq!(
+        close(SaveForce::Forced).merged(stay(SaveForce::Unforced)),
+        close(SaveForce::Unforced)
+    );
+    assert_eq!(
+        stay(SaveForce::Unforced).merged(close(SaveForce::Forced)),
+        close(SaveForce::Forced)
+    );
+    assert_eq!(
+        stay(SaveForce::Forced).merged(stay(SaveForce::OtherChanges)),
+        stay(SaveForce::OtherChanges)
+    );
+}
