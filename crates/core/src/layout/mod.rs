@@ -1,10 +1,12 @@
 //! 表示のための計算
 
+pub mod cache;
 pub mod cells;
 pub mod cursor;
 pub mod invisibles;
 pub mod line;
 pub mod positions;
+pub mod scroll;
 pub mod status_column;
 pub mod wrap;
 

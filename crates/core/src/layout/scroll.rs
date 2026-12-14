@@ -1,0 +1,453 @@
+//! スクロール: 画面の大きさ（[`Screen`]）と、スクロール位置（[`Scroll`]）と、カーソルを見せる動かし方（[`follow`]）。
+//!
+//! スクロール位置は、px でなく行で持つ（いちばん上に見えている行と、その行の中の画面の行）。折り返しているとき、
+//! 測っていない行の高さは分からないので、px で持つと、行を測るたびに画面が動いてしまう。測っていない行は、
+//! 画面の行 1 つと数える。
+//!
+//! 行を数えるのは、画面の行の数まで。テキストの大きさに比例しない。
+
+use super::as_f64;
+use super::cache::LayoutCache;
+use crate::config::TabWidth;
+use crate::text::TextSource;
+
+/// 折り返すか
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SoftWrap {
+    /// 画面の幅で折り返す
+    On,
+    /// 折り返さない（横にスクロールする）
+    Off,
+}
+
+/// 画面の大きさと、フォントで決まる値
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Screen {
+    /// 本文の範囲の幅（px。行番号の列を除く）
+    pub width: f32,
+    /// 本文の範囲の高さ（px）
+    pub height: f32,
+    /// 行の高さ（px）
+    pub line_height: f32,
+    /// 空白 1 つの幅（px）
+    pub space_width: f32,
+    pub soft_wrap: SoftWrap,
+    pub tab_width: TabWidth,
+    /// カーソルの上下に空ける画面の行の数（Vim の 'scrolloff'）。画面が低ければ [`Self::margin`] で抑える
+    pub scroll_margin: usize,
+}
+
+/// 画面の行の端数を、欠けていないとみなす幅（px の割り算は f32 を通るので、ぴったりにならない）
+const ROW_SLACK: f32 = 1e-3;
+
+impl Screen {
+    /// タブの間隔（px）: タブの幅 × 空白の幅
+    #[must_use]
+    pub fn tab_stop(&self) -> f32 {
+        super::as_f32(as_f64(self.tab_width.get())) * self.space_width
+    }
+
+    /// 全部見えている画面の行の数（下の端で欠けた画面の行は数えない。少なくとも 1）
+    #[must_use]
+    pub fn rows(&self) -> usize {
+        self.count_rows(f32::floor).max(1)
+    }
+
+    /// 一部でも見えている画面の行の数（少なくとも 1）
+    #[must_use]
+    pub fn visible_rows(&self) -> usize {
+        self.count_rows(|rows| (rows - 2.0 * ROW_SLACK).ceil())
+            .max(1)
+    }
+
+    fn count_rows(&self, round: impl Fn(f32) -> f32) -> usize {
+        let rows = round(self.height / self.line_height + ROW_SLACK);
+        if !rows.is_finite() || rows < 1.0 {
+            return 0;
+        }
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "画面の高さを行の高さで割った数は、小さい正の数"
+        )]
+        let rows = rows as usize;
+        rows
+    }
+
+    /// カーソルの上下に空ける画面の行の数。カーソルの画面の行と上下の余白が画面に収まるよう、
+    /// `(rows - 1) / 2` までに抑える（低い画面ではカーソルが真ん中に来る）
+    #[must_use]
+    pub fn margin(&self) -> usize {
+        self.scroll_margin.min((self.rows() - 1) / 2)
+    }
+}
+
+/// 行と、その行の中の何番目の画面の行か
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct LineRow {
+    pub line: usize,
+    pub row: usize,
+}
+
+/// 横に送った量: 画面の左端が、行 `line` のかたまり `chunk` の頭から `x` px の所。
+///
+/// ふつうの行（かたまりに分けない行）では `chunk` は 0 で、`x` が行の頭からの px。長い行の中では、まだ測って
+/// いないかたまりの幅が見積もりなので、行の頭からの px で持つと、測るたびに位置がずれる。そのため、かたまりから数える
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Left {
+    pub line: usize,
+    pub chunk: usize,
+    pub x: f64,
+}
+
+impl Left {
+    /// 行の頭からの px
+    #[must_use]
+    pub fn edge(&self) -> f64 {
+        self.x
+    }
+}
+
+/// スクロール位置
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Scroll {
+    /// いちばん上に見えている画面の行
+    pub top: LineRow,
+    /// 横に送った量（折り返すときは使わない）
+    pub left: Left,
+}
+
+/// カーソル（テキストの頭からのバイトの位置 `cursor`）が見えるように、スクロール位置を動かす。
+///
+/// - 上下: カーソルの画面の行の上下に [`Screen::margin`] の画面の行が見えるようにする。もう見えていれば動かさない。
+///   動かすときは、足りない側の余白がちょうどになる所まで。テキストの終わりでも、最後の行の下の空きを使って余白を空ける
+/// - 左右（折り返さないとき）: カーソルの書記素（行の終わりなら空白 1 つ）が見えるようにする。もう見えていれば動かさない。
+///   カーソルの行を測っていなければ、左右は動かさない
+///
+/// 測っていない行は、画面の行 1 つと数える
+#[must_use]
+pub fn follow<T: TextSource + ?Sized>(
+    scroll: Scroll,
+    cursor: usize,
+    text: &T,
+    screen: &Screen,
+    cache: &LayoutCache,
+) -> Scroll {
+    let line = text.line_of(cursor);
+    let offset = cursor.saturating_sub(text.line_start(line));
+    let row = cache.line(line).map_or(0, |layout| layout.row_of(offset));
+    let top = follow_top(scroll.top, LineRow { line, row }, screen, cache);
+    let left = match screen.soft_wrap {
+        SoftWrap::On => Left::default(),
+        SoftWrap::Off => follow_left(scroll.left, line, offset, screen, cache),
+    };
+    Scroll { top, left }
+}
+
+fn follow_top(top: LineRow, cursor: LineRow, screen: &Screen, cache: &LayoutCache) -> LineRow {
+    let rows = screen.rows();
+    let margin = screen.margin();
+    let top = LineRow {
+        row: top.row.min(cache.row_count(top.line) - 1),
+        ..top
+    };
+    if cursor < top {
+        return up(cursor, margin, cache);
+    }
+    let below_top = rows_between(top, cursor, rows, cache);
+    if below_top < margin {
+        up(cursor, margin, cache)
+    } else if below_top + margin >= rows {
+        up(cursor, rows - 1 - margin, cache)
+    } else {
+        top
+    }
+}
+
+/// `from` から `to`（`from` 以後）までの画面の行の数。`limit` を超えたら数えるのをやめる（`limit` より大きい数を返す）
+pub(crate) fn rows_between(from: LineRow, to: LineRow, limit: usize, cache: &LayoutCache) -> usize {
+    let mut count = 0;
+    let mut at = from;
+    while at.line < to.line {
+        count += cache.row_count(at.line).saturating_sub(at.row);
+        if count > limit {
+            return count;
+        }
+        at = LineRow {
+            line: at.line + 1,
+            row: 0,
+        };
+    }
+    count + to.row.saturating_sub(at.row)
+}
+
+/// `at` から `count` 画面の行だけ上（テキストの頭より上へは行かない）
+pub(crate) fn up(at: LineRow, count: usize, cache: &LayoutCache) -> LineRow {
+    let LineRow { mut line, mut row } = at;
+    let mut count = count;
+    while count > row {
+        if line == 0 {
+            return LineRow::default();
+        }
+        count -= row + 1;
+        line -= 1;
+        row = cache.row_count(line) - 1;
+    }
+    LineRow {
+        line,
+        row: row - count,
+    }
+}
+
+fn follow_left(
+    left: Left,
+    line: usize,
+    offset: usize,
+    screen: &Screen,
+    cache: &LayoutCache,
+) -> Left {
+    let Some(layout) = cache.line(line) else {
+        return left;
+    };
+    let x = layout.x_of(offset);
+    let right = if offset >= layout.len() {
+        x + f64::from(screen.space_width)
+    } else {
+        layout.right_of(offset)
+    };
+    let edge = left.edge();
+    let width = f64::from(screen.width);
+    let edge = if x < edge || right - x > width {
+        x
+    } else if right > edge + width {
+        right - width
+    } else {
+        return left;
+    };
+    Left {
+        line,
+        chunk: 0,
+        x: edge,
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod testing {
+    //! テストで使う画面
+
+    use super::*;
+    use crate::layout::positions::measured::CELL;
+
+    /// 幅 20 マス・高さ `rows` 行の画面（1 マス 10 px、行の高さ 20 px、余白 3）
+    pub(crate) fn screen(rows: u16, soft_wrap: SoftWrap) -> Screen {
+        Screen {
+            width: 20.0 * CELL,
+            height: f32::from(rows) * 20.0,
+            line_height: 20.0,
+            space_width: CELL,
+            soft_wrap,
+            tab_width: TabWidth::DEFAULT,
+            scroll_margin: 3,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use proptest::prelude::*;
+
+    use super::testing::screen;
+    use super::*;
+    use crate::layout::cache::testing::measure;
+    use crate::text::StringText;
+
+    fn lines(count: usize) -> StringText {
+        StringText::new("x\n".repeat(count))
+    }
+
+    fn top(line: usize) -> Scroll {
+        Scroll {
+            top: LineRow { line, row: 0 },
+            ..Scroll::default()
+        }
+    }
+
+    /// 行 `line` の頭にカーソルを置いて動かした、いちばん上の行（どの行も画面の行 1 つ）
+    fn followed_line(scroll_top: usize, rows: u16, line: usize) -> usize {
+        let text = lines(400);
+        let cursor = text.line_start(line);
+        let scroll = follow(
+            top(scroll_top),
+            cursor,
+            &text,
+            &screen(rows, SoftWrap::On),
+            &LayoutCache::default(),
+        );
+        assert_eq!(scroll.top.row, 0);
+        scroll.top.line
+    }
+
+    #[test]
+    fn the_margin_is_three_rows_unless_the_screen_is_low() {
+        let margin = |rows| screen(rows, SoftWrap::On).margin();
+        assert_eq!(margin(46), 3);
+        assert_eq!(margin(7), 3);
+        assert_eq!(margin(6), 2);
+        assert_eq!(margin(2), 0);
+        assert_eq!(margin(0), 0);
+    }
+
+    /// 下の端で欠けた画面の行は、全部見えている数に入れない
+    #[test]
+    fn rows_cut_at_the_bottom_are_not_counted() {
+        let screen = Screen {
+            height: 46.8 * 20.0,
+            ..screen(1, SoftWrap::On)
+        };
+        assert_eq!((screen.rows(), screen.visible_rows()), (46, 47));
+        let exact = Screen {
+            height: 46.0 * 20.0,
+            ..screen
+        };
+        assert_eq!((exact.rows(), exact.visible_rows()), (46, 46));
+    }
+
+    #[test]
+    fn following_moves_only_as_far_as_the_margin_needs() {
+        // 上下に 3 行空いていれば動かさない
+        assert_eq!(followed_line(10, 46, 13), 10);
+        assert_eq!(followed_line(10, 46, 52), 10);
+        // 下の余白がちょうど 3 行になる所まで
+        assert_eq!(followed_line(10, 46, 53), 11);
+        // 上の余白がちょうど 3 行になる所まで。テキストの頭の近くでは頭まで
+        assert_eq!(followed_line(10, 46, 12), 9);
+        assert_eq!(followed_line(10, 46, 1), 0);
+        // 低い画面では余白を抑えて、カーソルを真ん中に
+        assert_eq!(followed_line(0, 5, 10), 8);
+    }
+
+    /// テキストの終わりでも、最後の行の下の空きを使って余白を空ける
+    #[test]
+    fn the_margin_below_the_last_line_uses_the_space_after_it() {
+        let text = lines(20);
+        let scroll = follow(
+            top(0),
+            text.len(),
+            &text,
+            &screen(10, SoftWrap::On),
+            &LayoutCache::default(),
+        );
+        assert_eq!(scroll.top.line, 14);
+    }
+
+    /// 折り返した行は、測った画面の行の数で数える。いちばん上は行の途中の画面の行にもなる
+    #[test]
+    fn wrapped_lines_count_their_screen_rows() {
+        let text = StringText::new(format!("{}\n{}\nend", "a".repeat(100), "b".repeat(30)));
+        let screen = screen(4, SoftWrap::On);
+        let mut cache = LayoutCache::default();
+        // 1 行目は 20 マスずつ 5 つの画面の行、2 行目は 2 つ
+        measure(&mut cache, 0, &"a".repeat(100), &screen);
+        measure(&mut cache, 1, &"b".repeat(30), &screen);
+        // 3 行目の頭: 下に 1 行の余白（4 行の画面）。上に 2 画面の行
+        let scroll = follow(top(0), text.line_start(2), &text, &screen, &cache);
+        assert_eq!(scroll.top, LineRow { line: 1, row: 0 });
+        // 1 行目の 4 つ目の画面の行（80 バイト目）へ戻る
+        let scroll = follow(scroll, 80, &text, &screen, &cache);
+        assert_eq!(scroll.top, LineRow { line: 0, row: 3 });
+    }
+
+    /// 折り返さないとき、カーソルが左右の外にあれば、見える所まで横に送る
+    #[test]
+    fn following_scrolls_sideways_without_wrapping() {
+        let long = "a".repeat(100);
+        let text = StringText::new(&long);
+        let screen = screen(4, SoftWrap::Off);
+        let mut cache = LayoutCache::default();
+        measure(&mut cache, 0, &long, &screen);
+        let scroll = follow(Scroll::default(), 50, &text, &screen, &cache);
+        // 50 バイト目の右端（510 px）が、幅 200 px の右端に来る
+        assert_eq!(scroll.left.x, 310.0);
+        // 見えていれば動かさない
+        assert_eq!(follow(scroll, 40, &text, &screen, &cache), scroll);
+        // 左の外なら、左端に来る
+        assert_eq!(follow(scroll, 10, &text, &screen, &cache).left.x, 100.0);
+        // 行の終わりは空白 1 つの幅
+        assert_eq!(follow(scroll, 100, &text, &screen, &cache).left.x, 810.0);
+    }
+
+    fn wrapped_text() -> impl Strategy<Value = Vec<usize>> {
+        proptest::collection::vec(0usize..70, 1..40)
+    }
+
+    fn measured(widths: &[usize], screen: &Screen) -> (StringText, LayoutCache) {
+        let lines: Vec<String> = widths.iter().map(|&width| "a".repeat(width)).collect();
+        let mut cache = LayoutCache::default();
+        for (line, text) in lines.iter().enumerate() {
+            if line % 3 != 1 {
+                measure(&mut cache, line, text, screen);
+            }
+        }
+        (StringText::new(lines.join("\n")), cache)
+    }
+
+    proptest! {
+        /// 動かしたあと、カーソルの画面の行は見えていて、上下に余白がある（上はテキストの頭まで）
+        #[test]
+        fn the_cursor_is_visible_after_following(
+            widths in wrapped_text(),
+            rows in 1u16..12,
+            top_line in 0usize..40,
+            top_row in 0usize..4,
+            cursor in 0usize..3000,
+        ) {
+            let screen = screen(rows, SoftWrap::On);
+            let (text, cache) = measured(&widths, &screen);
+            let cursor = cursor % (text.len() + 1);
+            let start = Scroll { top: LineRow { line: top_line % widths.len(), row: top_row }, ..Scroll::default() };
+            let scroll = follow(start, cursor, &text, &screen, &cache);
+            let line = text.line_of(cursor);
+            let row = cache.line(line).map_or(0, |layout| layout.row_of(cursor - text.line_start(line)));
+            let at = LineRow { line, row };
+            prop_assert!(scroll.top <= at, "{scroll:?} {at:?}");
+            let above = rows_between(scroll.top, at, screen.rows(), &cache);
+            let margin = screen.margin();
+            prop_assert!(above + margin < screen.rows(), "{scroll:?} {at:?} {above}");
+            prop_assert!(above >= margin || scroll.top == LineRow::default(), "{scroll:?} {at:?}");
+        }
+
+        /// もう余白をとって見えているなら、動かさない
+        #[test]
+        fn a_visible_cursor_does_not_move_the_screen(
+            widths in wrapped_text(),
+            rows in 1u16..12,
+            cursor in 0usize..3000,
+        ) {
+            let screen = screen(rows, SoftWrap::On);
+            let (text, cache) = measured(&widths, &screen);
+            let cursor = cursor % (text.len() + 1);
+            let once = follow(Scroll::default(), cursor, &text, &screen, &cache);
+            prop_assert_eq!(follow(once, cursor, &text, &screen, &cache), once);
+        }
+
+        /// 折り返さないとき、動かしたあとカーソルの書記素は左右に見えている。もう見えていれば動かさない
+        #[test]
+        fn the_cursor_is_visible_sideways_after_following(
+            width in 0usize..300,
+            cursor in 0usize..300,
+            left in 0.0f64..3000.0,
+        ) {
+            let line = "a".repeat(width);
+            let text = StringText::new(&line);
+            let screen = screen(3, SoftWrap::Off);
+            let mut cache = LayoutCache::default();
+            measure(&mut cache, 0, &line, &screen);
+            let cursor = cursor.min(width);
+            let start = Scroll { left: Left { x: left, ..Left::default() }, ..Scroll::default() };
+            let scroll = follow(start, cursor, &text, &screen, &cache);
+            let x = 10.0 * as_f64(cursor);
+            prop_assert!(scroll.left.x <= x && x + 10.0 <= scroll.left.x + 200.0, "{scroll:?}");
+            prop_assert_eq!(follow(scroll, cursor, &text, &screen, &cache), scroll);
+        }
+    }
+}

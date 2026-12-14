@@ -46,6 +46,20 @@ impl LineLayout {
         }
     }
 
+    /// 折り返しだけをやり直す（位置の表はそのまま）
+    pub(crate) fn rewrap(&mut self, wrap_width: Option<f32>) {
+        match &mut self.kind {
+            Kind::Whole { positions, rows } => *rows = rows_of(positions, wrap_width),
+        }
+    }
+
+    /// 書記素の数（位置の表が持つ分）
+    pub(crate) fn grapheme_count(&self) -> usize {
+        match &self.kind {
+            Kind::Whole { positions, .. } => positions.grapheme_count(),
+        }
+    }
+
     /// 折り返した画面の行（1 つ以上）
     #[must_use]
     pub fn rows(&self) -> &[ScreenRow] {
