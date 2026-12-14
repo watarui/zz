@@ -3,7 +3,29 @@
 pub mod cells;
 pub mod cursor;
 pub mod invisibles;
+pub mod positions;
 pub mod status_column;
+
+
+/// 数（行・バイト・マスの数）を px の計算に使う
+fn as_f64(count: usize) -> f64 {
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "行・バイト・マスの数は 2^52 より十分小さい"
+    )]
+    let value = count as f64;
+    value
+}
+
+/// 行の中の px（f64）を、画面の座標や位置の表の px（f32）にする
+fn as_f32(value: f64) -> f32 {
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "画面の座標と、1 つの文字列の中の px は f32 で足りる"
+    )]
+    let value = value as f32;
+    value
+}
 
 /// 長い行の上限（改行を除いたバイト数）。これより長い行のあるテキストは、折り返さずに開く（テキストの重さ。
 /// [`crate::app::document::LineLength`]）。JSON Lines の案内も、これより長い行では求めない
