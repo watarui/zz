@@ -438,41 +438,20 @@ pub enum CursorBlinking {
     /// 見える・消えるを切り替える
     #[default]
     Blink,
-    /// ゆっくり薄くなって消え、また濃くなる
-    Smooth,
-    /// `smooth` より長く見えていて、すばやく薄くなる
-    Phase,
-    /// 上下から縮んで消え、また伸びる
-    Expand,
     /// 点滅しない
     Solid,
 }
 
 impl ConfigEnum for CursorBlinking {
-    const CHOICES: &[(&str, Self)] = &[
-        ("blink", Self::Blink),
-        ("smooth", Self::Smooth),
-        ("phase", Self::Phase),
-        ("expand", Self::Expand),
-        ("solid", Self::Solid),
-    ];
+    const CHOICES: &[(&str, Self)] = &[("blink", Self::Blink), ("solid", Self::Solid)];
 }
 
 /// カーソルの色と点滅のしかた
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct CursorConfig {
     /// `None` なら文字色
     pub color: Option<Color>,
     pub blinking: CursorBlinking,
-}
-
-impl Default for CursorConfig {
-    fn default() -> Self {
-        Self {
-            color: None,
-            blinking: CursorBlinking::Expand,
-        }
-    }
 }
 
 /// 不可視文字の表示: 種類ごとの ON / OFF と色。見せるかどうかの設定はなく、開いたタブではいつも見せる

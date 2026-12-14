@@ -23,12 +23,10 @@ use zz_core::command::CommandId;
 use zz_core::config::TabWidth;
 use zz_core::config::mode_colors::Badge;
 use zz_core::layout::status_column::status_column;
-use zz_core::layout::status_fit::{HintFit, TextFit};
 use zz_core::text::{TextSource as _, floor_char_boundary};
 use zz_core::vim::{ModeKind, Vim};
 
 use super::DocumentView;
-use super::status_fit::{BETWEEN, END_PAD, HINT_PAD, HINT_WEIGHT, ITEM_GAP, StatusTexts};
 use crate::actions::{ToggleKeyGuide, ToggleVim};
 use crate::i18n::t;
 use crate::rope_text::RopeText;
@@ -300,10 +298,10 @@ impl DocumentView {
             .id(KEY_GUIDE_HINT_ID)
             .flex_none()
             .h_full()
-            .px(HINT_PAD)
+            .px(rems(0.75))
             .flex()
             .items_center()
-            .font_weight(HINT_WEIGHT)
+            .font_weight(FontWeight::MEDIUM)
             .cursor_pointer()
             .tooltip(|window, cx| Tooltip::new(t("Key Guide")).build(window, cx))
             .on_click(cx.listener(|view, _, window, cx| {
@@ -322,10 +320,7 @@ impl DocumentView {
     /// ステータスバー（左: モード・打ちかけのキー・知らせ、または検索の間はモードと入力欄。
     /// 右: 選択の要約・位置とメニュー・キーガイドの案内）。
     ///
-    /// ウインドウが狭ければ、キーガイドの案内を隠す → 知らせを切り詰める、の順で
-    /// 収める（[`zz_core::layout::status_fit`]。幅は前に描いたときに測ったもの。
-    /// [`super::status_fit::StatusMeasure`]）。モード表示・位置・メニューは縮めない。選択の要約は、ほかを置いて
-    /// 残った幅に収まるだけ出す
+    /// ウインドウが狭ければ、知らせと選択の要約を `…` で切り詰める。それでも収まらなければ、右の端から切れる
     pub fn render_status_bar(
         &self,
         window: &Window,
@@ -334,7 +329,7 @@ impl DocumentView {
         let position = self.position(cx);
         let summary = self
             .selection_summary(cx)
-            // 幅が足りなければ、折り返さずに切り詰める（いちばん先に縮む）
+            // 幅が足りなければ、折り返さずに切り詰める
             .map(|summary| {
                 div()
                     .id(SUMMARY_ID)
@@ -345,39 +340,27 @@ impl DocumentView {
             });
         let command_line = self.render_command_line(cx);
         let menus = self.render_status_menus(cx);
-        let texts = StatusTexts {
-            notice: match command_line {
-                Some(_) => String::new(),
-                None => self.status(cx),
-            },
-            hint: self.key_guide_hint(window),
-            summary_gap: match summary {
-                Some(_) => ITEM_GAP,
-                None => rems(0.),
-            },
+        let notice = match command_line {
+            Some(_) => String::new(),
+            None => self.status(cx),
         };
-        let fit = self.status_measure.fit(&texts, window);
-        let key_guide_hint = match fit.key_guide_hint {
-            HintFit::Shown => texts.hint.clone(),
-            HintFit::Hidden => None,
-        }
-        .map(|keys| Self::render_key_guide_hint(keys, cx));
-        let left = self.render_status_left(command_line, &texts.notice, fit.notice, cx);
+        let key_guide_hint = self
+            .key_guide_hint(window)
+            .map(|keys| Self::render_key_guide_hint(keys, cx));
+        let left = self.render_status_left(command_line, notice, cx);
         let theme = cx.theme();
         // 右側は、要約の分だけ縮められる。位置とメニューは縮めない（要約が長くても押し出されない）。
         // キーガイドの案内は右端に付ける（案内を描かなければ右端を空ける）
-        let measure = &self.status_measure;
         let right = h_flex()
             .id(RIGHT_ID)
             .min_w_0()
-            .gap(ITEM_GAP)
-            .when(key_guide_hint.is_none(), |this| this.pr(END_PAD))
+            .gap(rems(0.5))
+            .when(key_guide_hint.is_none(), |this| this.pr(rems(0.75)))
             .items_center()
             .text_color(theme.muted_foreground)
             .children(summary)
             .child(
                 h_flex()
-                    .on_children_prepainted(measure.measure_fixed())
                     .id(FIXED_ID)
                     .flex_none()
                     .gap_2()
@@ -393,33 +376,30 @@ impl DocumentView {
             .relative()
             .h(px(28.))
             .flex_none()
+            .overflow_hidden()
             .items_stretch()
             .justify_between()
-            .gap(BETWEEN)
+            .gap(rems(1.))
             .text_xs()
             .border_t_1()
             .border_color(theme.border)
             .bg(theme.status_bar)
             .child(left)
             .child(right)
-            .child(measure.finish(texts))
     }
 
     /// ステータスバーの左（モード・git・新しいファイル・読み書きの印・知らせ、または検索の間はモードと入力欄）。
-    /// 知らせ `notice` は、幅が足りなければ折り返さずに `fit` の幅に切り詰める
+    /// 知らせ `notice` は、幅が足りなければ折り返さずに切り詰める
     fn render_status_left(
         &self,
         command_line: Option<AnyElement>,
-        notice: &str,
-        fit: TextFit,
+        notice: String,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let measure = &self.status_measure;
         let mode_badge = self.render_mode_badge(cx);
         // 検索の間もモード表示（COMMAND）を残し、その右の入力欄は右側までの残りの幅を使う
         if let Some(command_line) = command_line {
             return h_flex()
-                .on_children_prepainted(measure.measure_left())
                 .flex_1()
                 .min_w_0()
                 .items_stretch()
@@ -462,7 +442,7 @@ impl DocumentView {
                 theme.foreground
             };
         h_flex()
-            .on_children_prepainted(measure.measure_left())
+            .min_w_0()
             .items_stretch()
             .gap_2()
             .child(mode_badge)
@@ -471,9 +451,9 @@ impl DocumentView {
             .children(file_work)
             .child(
                 h_flex()
+                    .min_w_0()
                     .text_color(status_color)
-                    .when_some(fit.limit(), |this, width| this.max_w(px(width)))
-                    .child(div().min_w_0().truncate().child(notice.to_string())),
+                    .child(div().min_w_0().truncate().child(notice)),
             )
             .into_any_element()
     }

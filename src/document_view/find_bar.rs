@@ -206,16 +206,14 @@ impl FindBarView {
         self.state() != BarState::Hidden
     }
 
-    /// 開いていれば、見えている行（`lines`）の一致のうち `bytes` にかかるもの。選んでいる一致を今いる一致にする
-    /// （検索の一致の塗りが読む）
+    /// 開いていれば、見えている行（`lines`）の一致。選んでいる一致を今いる一致にする（検索の一致の塗りが読む）
     pub(super) fn marks<T: TextSource + ?Sized>(
         &self,
         text: &T,
         lines: Range<usize>,
-        bytes: &Range<usize>,
         limit: usize,
     ) -> Vec<MatchMark> {
-        self.machine.marks_within(text, lines, bytes, limit)
+        self.machine.marks(text, lines, limit)
     }
 
     /// 検索語・置換文字列の入力欄のどちらかが、フォーカスを持って変換中か（日本語入力などで確定前の文字がある）

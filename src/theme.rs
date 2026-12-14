@@ -1072,8 +1072,7 @@ fn overlay(
     if let Some(caret) = config.cursor.color {
         theme.caret = color(caret);
     }
-    // エディタコンポーネントが描くカーソル（入力欄・Insert モードの `blink`）の点滅。`smooth` などはエディタコンポーネントにないので、
-    // 本文は自分で描き、ほかの入力欄は普通に点滅させる
+    // エディタコンポーネントが描くカーソル（入力欄・Insert モードの縦線）の点滅
     theme.cursor_blink = if config.cursor.blinking == CursorBlinking::Solid {
         CursorBlink::steady()
     } else {

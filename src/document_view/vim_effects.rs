@@ -437,7 +437,7 @@ impl DocumentView {
         match effect {
             VimEffect::MoveCursor(offset) => self.select(offset..offset, cx),
             VimEffect::Select(range) => self.select(range, cx),
-            // Vim が決めた形のまま覚えておく（選択の角を描く・差分の一覧で写すときに使う）
+            // Vim が決めた形のまま覚えておく（差分の一覧で写すときに使う）
             VimEffect::SelectBlock(ranges) => {
                 self.vim.block.clone_from(&ranges);
                 self.select_block(ranges, cx);

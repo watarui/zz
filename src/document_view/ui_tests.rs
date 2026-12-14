@@ -48,7 +48,6 @@ mod scroll_margin;
 mod search_line;
 mod selection_summary;
 mod shared_text;
-mod status_fit;
 mod status_menus;
 mod status_position;
 mod table_a1;
@@ -229,8 +228,22 @@ fn painted(
 ) -> Option<std::ops::Range<usize>> {
     let ranges: Vec<_> = cx.update(|window, cx| {
         window.render_frame(cx);
-        view.read(cx)
-            .painted_selections(window, cx)
+        let view = view.read(cx);
+        let state = view.editor.read(cx);
+        if !window.is_window_active() || !state.has_selection_focus(window, cx) {
+            return Vec::new();
+        }
+        // 矩形選択は行ごとの範囲、複数の選択（次の同じ語など）はそのすべて
+        let ranges = if view.active_vim_mode() == Some(ModeKind::VisualBlock) {
+            view.vim.block.clone()
+        } else {
+            state
+                .selections()
+                .into_iter()
+                .map(|(range, _)| range)
+                .collect()
+        };
+        ranges
             .into_iter()
             .filter(|range| !range.is_empty())
             .collect()

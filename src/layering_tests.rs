@@ -217,18 +217,12 @@ fn module_files_follow_declarations_but_not_tests() {
 //    `VIEW_IMPLS` のファイルだけ（新しい機能は自分の型を持つ）
 
 /// 土台（ほかの子に使われるだけのもの）。`document_view` の `editor`（テキストを変える唯一の入口とエディタの用意）・
-/// `key_input`（GPUI のキーの変換）・`layout_memo`（前の配置の覚え書き）・`notices`（知らせ）・`shared_text`
-/// （全文の写し）と、`workspace` の `tab_slot`（タブの持ち方）
+/// `key_input`（GPUI のキーの変換）・`notices`（知らせ）・`shared_text`（全文の写し）と、`workspace` の
+/// `tab_slot`（タブの持ち方）
 const BASES: &[(&str, &[&str])] = &[
     (
         "document_view",
-        &[
-            "editor",
-            "key_input",
-            "layout_memo",
-            "notices",
-            "shared_text",
-        ],
+        &["editor", "key_input", "notices", "shared_text"],
     ),
     ("workspace", &["tab_slot"]),
 ];
@@ -267,7 +261,6 @@ const VIEW_IMPLS: &[&str] = &[
     "saving",
     "scene_points",
     "selection",
-    "selection_corners",
     "selection_summary",
     "status_bar",
     "status_menus",

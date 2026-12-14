@@ -27,7 +27,7 @@
 //! | `external_change` | タブに戻ったときに、ほかで書き換えられたファイルに気づく（ディスクの印を付帯情報に渡し、頼まれたら読み直す） |
 //! | `status_bar` `status_menus` `git_menu` `command_line` | ステータスバーと、そこに出すメニューとコマンドライン |
 //! | `notices` | ステータスバーに一時的に出す知らせ（重さと、消すタイマー） |
-//! | `cursor` `selection_corners` `invisibles` `diff_listing` | 本文に重ねて描くもの（カーソル・選択の角・不可視文字・差分の印。差分の一覧は `Body::DiffListing`） |
+//! | `cursor` `invisibles` `diff_listing` | 本文に重ねて描くもの（カーソル・不可視文字・差分の印。差分の一覧は `Body::DiffListing`） |
 //! | `change_marks` | 行番号の左の帯に出す変更箇所の印（足した・変えた・消した行） |
 //! | `ruler` | ルーラー（スクロールバーの溝）。変更箇所のマークと検索バーの一致を描き、上流のスクロールバーを重ねる |
 //! | `key_guide` | キーガイド（続きのキーを待ったまま間が空いたら、ステータスバーのすぐ上に出す帯） |
@@ -52,7 +52,6 @@ mod guide_bar;
 mod invisibles;
 mod key_guide;
 mod key_input;
-mod layout_memo;
 mod match_marks;
 mod multi_cursor;
 mod notices;
@@ -62,11 +61,9 @@ mod saving;
 #[cfg(feature = "scene-player")]
 mod scene_points;
 mod selection;
-mod selection_corners;
 mod selection_summary;
 mod shared_text;
 mod status_bar;
-mod status_fit;
 mod status_menus;
 mod sync;
 mod table;
@@ -220,8 +217,6 @@ pub struct DocumentView {
     selection_summary: SummaryMemo,
     /// ステータスバーに出す行と列の覚え（同じテキストの同じ所を描くたびに数え直さない）
     status_position: PositionMemo,
-    /// ステータスバーの幅の覚え（狭いウインドウで、何をどこまで出すかを決める）
-    status_measure: Rc<status_fit::StatusMeasure>,
     /// エディタコンポーネントに最後に入れた値（変わったときだけ入れ直すための覚え）
     applied: Applied,
     /// 元に戻す履歴（テキストに起きた編集の記録）
@@ -424,7 +419,6 @@ impl DocumentView {
             text_copy: TextCopy::default(),
             selection_summary: SummaryMemo::default(),
             status_position: PositionMemo::default(),
-            status_measure: Rc::default(),
             applied: Applied::new(&config, &document, column_colors),
             history: edit_history::EditRecorder::new(state.read(cx).text().clone()),
             vim: VimSide::new(
@@ -1100,7 +1094,7 @@ impl Render for DocumentView {
 
 impl DocumentView {
     /// 本文の場所に出すもの: 上の余白・本文（エディタか表）・本文に重ねて描くもの。
-    /// 本文に重ねるもの（検索の印・差分の印・改行の記号・選択の角・カーソル）は、テキストと差分の一覧でだけ描く
+    /// 本文に重ねるもの（検索の印・差分の印・改行の記号・カーソル）は、テキストと差分の一覧でだけ描く
     fn render_body(
         &mut self,
         window: &mut Window,
@@ -1126,7 +1120,7 @@ impl DocumentView {
                     Some(Self::watch_layout(cx)),
                     self.watch_change_mark_presses(cx),
                     self.restyle_editor(window, cx),
-                    self.render_match_marks(window, cx),
+                    self.render_match_marks(cx),
                     self.render_diff_marks(window, cx),
                     self.invisibles.render_newline_marks(
                         &self.editor,
@@ -1140,7 +1134,6 @@ impl DocumentView {
                         window,
                         cx,
                     ),
-                    self.render_selection_corners(window, cx),
                     self.render_cursor(window, cx),
                 ];
                 // タブバーと本文の 1 行目の間に少し余白を置く

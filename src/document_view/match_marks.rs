@@ -6,16 +6,6 @@
 //! 多くても（`/a`）、手間は見えている行の長さで決まる。Vim の検索の一致を求め直すのは、強調するパターンか
 //! テキストの版が変わったときと、見えている行が求めた行から出たとき（スクロール）だけ。カーソルが動いたときは、
 //! 求めた一致から今いる一致を決め直すだけ。
-//!
-//! 1 行がとても長いテキスト（改行のない JSON など）では、見えている行 = ほぼ全文になり、一致が上限まで増える。
-//! エディタコンポーネントは塗る範囲 1 つごとに見えている行の折り返しの段をすべてなめるので、10 MB の 1 行では
-//! 1 回の描画が秒の単位になる。求める行に長い行（[`zz_core::layout::LONG_LINE_BYTES`] より長い行）があるときは、
-//! 見えている行ごとに、見えているバイトの範囲にかかる一致だけを塗る（[`LongLine`]。一致を求めるのは、その前後
-//! 1 画面分まで）。折り返さずに横へスクロールしているときは、見えている桁の一致になる。見えているバイトの範囲は、
-//! 配置が変わらない間は覚えたものを使う（[`LayoutMemo`]）。
-//!
-//! 範囲の装飾は四角くしか塗れないので、選択の角（`selection_corners`）と同じく、塗ったあとに角へ小さな扇形を
-//! 重ねて丸く見せる。
 
 use std::cell::RefCell;
 use std::ops::Range;
@@ -24,18 +14,13 @@ use std::rc::Rc;
 use gpui_kit::base::input::{RangeDecoration, RangeDecorationCollection, RangeDecorationStyle};
 use gpui_kit::component::{ActiveTheme as _, input::EditorState};
 use gpui_kit::{
-    AnyElement, App, ContentMask, Context, Entity, Hsla, IntoElement as _, PathBuilder,
-    Styled as _, WeakEntity, Window, canvas,
+    AnyElement, App, Context, Entity, Hsla, IntoElement as _, Styled as _, WeakEntity, canvas,
 };
-use zz_core::layout::selection::{self, Paint, Span};
-use zz_core::pattern::match_marks::{MatchMark, MatchMarkKind, padded, touching};
+use zz_core::pattern::match_marks::{MatchMark, MatchMarkKind, padded};
 use zz_core::vim::SearchHighlight;
 
 use super::DocumentView;
 use super::find_bar::FindBarView;
-use super::layout_memo::{LayoutMemo, LayoutPhase, VisibleBytes, shows_long_line, visible_bytes};
-use super::selection_corners::{Ground, RADIUS_RATIO, Row, add_corner, layout_shapes};
-use crate::highlight::editor_background;
 use crate::rope_text::RopeText;
 
 /// 検索の一致に重ねる色（テーマの `warning`）の濃さ。テキストの検索（Vim の検索・検索バー）・表の検索・
@@ -88,8 +73,6 @@ enum Source {
 pub(super) struct MatchMarks {
     marks: RangeDecorationCollection,
     drawn: Rc<RefCell<Option<Drawn>>>,
-    /// エディタコンポーネントの配置から求めた値の覚え。カーソルと選択の角も読む
-    layout: LayoutMemo,
 }
 
 /// 塗ったもの
@@ -97,85 +80,10 @@ pub(super) struct MatchMarks {
 struct Drawn {
     /// 一致を求めた行（見えている行の前後 1 画面分）
     lines: Range<usize>,
-    /// 求めた行に長い行があるとき、一致を求めた行と、その中のバイトの範囲（見えている所の前後 1 画面分）
-    sought: Option<Vec<(usize, Range<usize>)>>,
     /// Vim の検索なら、求めた一致とそのときのパターン・テキストの版（カーソルが動いても求め直さない）
     vim: Option<(SearchHighlight, u64, Vec<Range<usize>>)>,
     marks: Vec<MatchMark>,
     colors: Colors,
-}
-
-/// 1 行がとても長いテキストでの、一致を求める範囲と塗る範囲（見えている行ごと）
-struct LongLine {
-    /// 一致を求める範囲: 行と、その中のバイトの範囲（見えている所の前後に 1 画面分ずつ足したもの。
-    /// 少しのスクロールでは求め直さない）
-    sought: Vec<(usize, Range<usize>)>,
-    /// 塗る範囲: 見えている所（`sought` と同じ並び）
-    shown: Vec<Range<usize>>,
-}
-
-impl LongLine {
-    /// 求める行（`lines`）に長い行があるときの範囲。見えているバイトの範囲（[`visible_bytes`]）は、長い行が
-    /// あるときだけ `visible` で読む。見えている所が `drawn`（前に一致を求めた範囲）の中にあれば、求める範囲はそれを
-    /// そのまま使う。どの行もふつうの長さなら `None`（行の中の一致をすべて塗る）。見えている位置を読めないときも `None`
-    fn new(
-        text: &RopeText,
-        lines: &Range<usize>,
-        drawn: Option<&[(usize, Range<usize>)]>,
-        visible: impl FnOnce() -> Option<VisibleBytes>,
-    ) -> Option<Self> {
-        if !zz_core::layout::has_long_line(text, lines.clone()) {
-            return None;
-        }
-        let line =
-            |row: usize| zz_core::pattern::match_marks::line_span(text, row..row.saturating_add(1));
-        let visible = visible()?;
-        let kept = drawn.filter(|drawn| {
-            drawn.len() == visible.len()
-                && drawn.iter().zip(&visible).all(|(drawn, shown)| {
-                    drawn.0 == shown.0
-                        && drawn.1.start <= shown.1.start
-                        && shown.1.end <= drawn.1.end
-                })
-        });
-        let sought = kept.map_or_else(
-            || {
-                let padded = |(row, shown): &(usize, Range<usize>)| {
-                    let page = shown.len().max(1);
-                    let span = line(*row)?;
-                    let start = shown.start.saturating_sub(page).max(span.start);
-                    let end = shown.end.saturating_add(page).min(span.end);
-                    Some((*row, start..end))
-                };
-                visible.iter().filter_map(padded).collect()
-            },
-            <[_]>::to_vec,
-        );
-        let shown = visible.into_iter().map(|(_, shown)| shown).collect();
-        Some(Self { sought, shown })
-    }
-}
-
-/// 行ごとに求めた一致をつなぐ: 前の一致に重なるもの（行をまたぐ一致を、次の行でも見つけたとき）を除き、
-/// 多くても `limit` 個
-fn joined<T>(
-    found: impl IntoIterator<Item = T>,
-    range: impl Fn(&T) -> &Range<usize>,
-    limit: usize,
-) -> Vec<T> {
-    let mut joined: Vec<T> = Vec::new();
-    for item in found {
-        if joined.len() >= limit {
-            break;
-        }
-        if joined
-            .last()
-            .is_none_or(|last| range(last).end <= range(&item).start)
-        {
-            joined.push(item);
-        }
-    }
-    joined
 }
 
 impl MatchMarks {
@@ -186,13 +94,7 @@ impl MatchMarks {
         Self {
             marks,
             drawn: Rc::default(),
-            layout: LayoutMemo::default(),
         }
-    }
-
-    /// エディタコンポーネントの配置から求めた値の覚え
-    pub(super) fn layout(&self) -> &LayoutMemo {
-        &self.layout
     }
 
     /// 塗っている範囲（テストで確かめる）
@@ -220,15 +122,13 @@ impl MatchMarks {
         }
     }
 
-    /// エディタコンポーネントが最後に配置した見えている行で、塗るものを求める。塗り直す必要がなければ `None`。
-    /// `phase` は読む時（描く前か、エディタコンポーネントがこのフレームを配置したあとか）
+    /// エディタコンポーネントが最後に配置した見えている行で、塗るものを求める。塗り直す必要がなければ `None`
     fn plan(
         &self,
         state: &EditorState,
         source: &Source,
         bar: &FindBarView,
         generation: u64,
-        phase: LayoutPhase,
         colors: Colors,
     ) -> Option<Drawn> {
         let _span = crate::instrument::span("match_marks.plan");
@@ -240,19 +140,6 @@ impl MatchMarks {
             .filter(|lines| lines.start <= rows.start && rows.end <= lines.end)
             .unwrap_or_else(|| padded(&rows));
         let text = RopeText(state.text());
-        let long = LongLine::new(
-            &text,
-            &lines,
-            drawn.as_ref().and_then(|drawn| drawn.sought.as_deref()),
-            || {
-                self.layout
-                    .visible_bytes(state, phase, || visible_bytes(state))
-            },
-        );
-        let (sought, shown) = match long {
-            Some(long) => (Some(long.sought), long.shown),
-            None => (None, std::iter::once(0..usize::MAX).collect()),
-        };
         let (vim, marks) = match source {
             Source::Vim { highlight, cursor } => {
                 let drawn_vim = drawn.as_ref().and_then(|drawn| drawn.vim.as_ref());
@@ -265,53 +152,20 @@ impl MatchMarks {
                     .filter(|(drawn_highlight, drawn_generation, _)| {
                         drawn_highlight == highlight && *drawn_generation == generation
                     })
-                    .filter(|_| {
-                        drawn
-                            .as_ref()
-                            .is_some_and(|drawn| drawn.lines == lines && drawn.sought == sought)
-                    });
+                    .filter(|_| drawn.as_ref().is_some_and(|drawn| drawn.lines == lines));
                 let ranges = if let Some((_, _, ranges)) = cached {
                     ranges.clone()
                 } else {
                     let _span = crate::instrument::span("vim.match_marks");
-                    match &sought {
-                        // 行ごとに、行の先頭から探す。次の行まで読むので、行をまたぐ一致も見つかる
-                        Some(sought) => joined(
-                            sought.iter().flat_map(|(row, bytes)| {
-                                let rows = *row..row.saturating_add(2);
-                                highlight.ranges_within(&text, rows, bytes, LIMIT)
-                            }),
-                            |range| range,
-                            LIMIT,
-                        ),
-                        None => highlight.ranges(&text, lines.clone(), LIMIT),
-                    }
+                    highlight.ranges(&text, lines.clone(), LIMIT)
                 };
-                let marks = if sought.is_some() {
-                    let painted = joined(
-                        shown
-                            .iter()
-                            .flat_map(|bytes| touching(&ranges, bytes).iter().cloned()),
-                        |range| range,
-                        LIMIT,
-                    );
-                    highlight.marks(&painted, *cursor)
-                } else {
-                    // ふつうの長さの行では、求めた一致をすべて塗る（描くたびに一致を写さない）
-                    highlight.marks(&ranges, *cursor)
-                };
+                let marks = highlight.marks(&ranges, *cursor);
                 (Some((highlight.clone(), generation, ranges)), marks)
             }
-            Source::Bar => {
-                let found = shown
-                    .iter()
-                    .flat_map(|bytes| bar.marks(&text, lines.clone(), bytes, LIMIT));
-                (None, joined(found, |mark| &mark.range, LIMIT))
-            }
+            Source::Bar => (None, bar.marks(&text, lines.clone(), LIMIT)),
         };
         let next = Drawn {
             lines,
-            sought,
             vim,
             marks,
             colors,
@@ -341,27 +195,6 @@ impl MatchMarks {
         }
         *self.drawn.borrow_mut() = Some(next);
     }
-
-    /// 塗っている一致のうち、見えている行にかかるもの
-    fn visible(&self, state: &EditorState) -> Vec<MatchMark> {
-        let Some(span) = state.visible_row_range().and_then(|rows| {
-            zz_core::pattern::match_marks::line_span(&RopeText(state.text()), rows)
-        }) else {
-            return Vec::new();
-        };
-        let drawn = self.drawn.borrow();
-        let Some(drawn) = drawn.as_ref() else {
-            return Vec::new();
-        };
-        let first = drawn
-            .marks
-            .partition_point(|mark| mark.range.end <= span.start);
-        drawn.marks[first..]
-            .iter()
-            .take_while(|mark| mark.range.start < span.end)
-            .cloned()
-            .collect()
-    }
 }
 
 impl DocumentView {
@@ -382,16 +215,12 @@ impl DocumentView {
         })
     }
 
-    /// 検索の一致を塗り、角に扇形を重ねて丸く見せる。塗るものがなければ消す。
+    /// 検索の一致を塗る。塗るものがなければ消す。
     ///
     /// 描く前に、前の配置の見えている行で塗る（パターンやテキストが変わったら、この描画から塗った所を出す）。
     /// エディタコンポーネントがこの描画で配置したあと（`canvas` の prepaint）にもう 1 度確かめ、スクロールで
-    /// 求めた行から出ていたら塗り直して、もう 1 度描く。長い行が見えている間は角を丸めない
-    pub(super) fn render_match_marks(
-        &self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
+    /// 求めた行から出ていたら塗り直して、もう 1 度描く
+    pub(super) fn render_match_marks(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let Some(source) = self.match_mark_source(cx) else {
             self.match_marks.clear(cx);
             return None;
@@ -403,16 +232,11 @@ impl DocumentView {
             &source,
             &self.find,
             generation,
-            LayoutPhase::Before,
             colors,
         );
         if let Some(next) = plan {
             self.match_marks.apply(next, cx);
         }
-        let ground = self.corner_ground(cx);
-        let selected = self.painted_selections(window, cx);
-        let selection_color = cx.theme().selection;
-        let space = super::cursor::shape(window, " ", editor_background(cx), cx).width;
         let (marks, editor, view) = (
             self.match_marks.clone(),
             self.editor.clone(),
@@ -425,71 +249,13 @@ impl DocumentView {
                     {
                         window.request_animation_frame();
                     }
-                    let _span = crate::instrument::span("match_marks.corners");
-                    let state = editor.read(cx);
-                    // 長い行が見えている間は丸めない（角の位置を尋ねる手間が行頭からの長さに比例する）
-                    if shows_long_line(state) {
-                        return None;
-                    }
-                    let shown = marks.visible(state);
-                    let ranges: Vec<Range<usize>> =
-                        shown.iter().map(|mark| mark.range.clone()).collect();
-                    let (shapes, line_height, input) =
-                        layout_shapes(state, &ranges, false, space, window, cx)?;
-                    Some((shown, shapes, line_height, input))
                 },
-                move |_, layout, window, _| {
-                    let Some((shown, shapes, line_height, input)) = layout else {
-                        return;
-                    };
-                    let radius = line_height * RADIUS_RATIO;
-                    // 一致が多いと扇形も多いので、同じ色の扇形をまとめて 1 つの形で塗る（形ごとに塗ると重い）
-                    let mut paths: Vec<(Hsla, PathBuilder)> = Vec::new();
-                    for (mark, rows) in shown.iter().zip(&shapes) {
-                        let spans: Vec<Span> = rows.iter().map(|row| row.span).collect();
-                        for corner in selection::corners(&spans, radius.into()) {
-                            let row = &rows[corner.row];
-                            let color = match corner.paint {
-                                // 凹の角: 角の外側を一致の色で埋める
-                                Paint::Selection => colors.of(mark.kind),
-                                // 凸の角: 一致の色の下にある色で削る（選択の中なら選択の色を重ねた地の色）
-                                Paint::Background => ground_under(
-                                    row,
-                                    corner.toward,
-                                    ground,
-                                    &selected,
-                                    selection_color,
-                                ),
-                            };
-                            let index = paths
-                                .iter()
-                                .position(|(same, _)| *same == color)
-                                .unwrap_or_else(|| {
-                                    paths.push((color, PathBuilder::fill()));
-                                    paths.len() - 1
-                                });
-                            add_corner(&mut paths[index].1, row, line_height, corner);
-                        }
-                    }
-                    window.with_content_mask(Some(ContentMask { bounds: input }), |window| {
-                        for (color, path) in paths {
-                            if let Ok(path) = path.build() {
-                                window.paint_path(path, color);
-                            }
-                        }
-                    });
-                },
+                |_, (), _, _| {},
             )
             .absolute()
             .size_0()
             .into_any_element(),
         )
-    }
-
-    /// 配置の覚えが、値ごとに求めた回数（テストで確かめる）
-    #[cfg(test)]
-    pub(super) fn layout_computed(&self) -> super::layout_memo::Computed {
-        self.match_marks.layout.computed()
     }
 
     /// 検索の一致を塗っている範囲（テストで確かめる）
@@ -537,7 +303,6 @@ fn refresh_after_layout(
         source,
         &view.read(cx).find,
         generation,
-        LayoutPhase::After,
         colors,
     );
     let Some(next) = next else {
@@ -545,110 +310,4 @@ fn refresh_after_layout(
     };
     marks.apply(next, cx);
     true
-}
-
-/// 凸の角に重ねる色: 一致の色を塗る前にそこにあった色（地の色。選択の中なら選択の色を重ねたもの）
-fn ground_under(
-    row: &Row,
-    toward: selection::Toward,
-    ground: Ground,
-    selected: &[Range<usize>],
-    selection_color: Hsla,
-) -> Hsla {
-    let base = ground.of(row);
-    let cell = row.corner_cell(toward);
-    if selected.iter().any(|range| range.contains(&cell)) {
-        base.blend(selection_color)
-    } else {
-        base
-    }
-}
-
-#[cfg(test)]
-#[expect(
-    clippy::single_range_in_vec_init,
-    reason = "選択が 1 つだけの期待値をそのまま書く"
-)]
-mod tests {
-    use gpui_kit::{hsla, px};
-    use zz_core::layout::selection::Toward;
-
-    use super::*;
-
-    /// 行ごとに求めた一致をつなぐと、前の一致に重なるもの（次の行でもう 1 度見つけた、行をまたぐ一致）は入れず、
-    /// 上限の数で止める
-    #[test]
-    fn joining_drops_overlapping_ranges_and_stops_at_the_limit() {
-        fn same(range: &Range<usize>) -> &Range<usize> {
-            range
-        }
-        let found = [0..3, 5..9, 8..10, 9..12, 12..12, 20..21];
-        assert_eq!(
-            joined(found.clone(), same, 10),
-            [0..3, 5..9, 9..12, 12..12, 20..21]
-        );
-        assert_eq!(joined(found, same, 2), [0..3, 5..9]);
-        assert_eq!(joined(Vec::new(), same, 2), Vec::<Range<usize>>::new());
-    }
-
-    fn row(cells: Range<usize>, current: bool) -> Row {
-        Row {
-            span: Span {
-                left: 0.,
-                right: 10.,
-            },
-            top: px(0.),
-            current,
-            cells,
-        }
-    }
-
-    /// 凸の角は、一致の色を塗る前の色で削る: 地の色（今の行なら今の行の背景）。角の文字が選択の中なら、
-    /// 選択の色を重ねた地の色（Visual で選んだ中の一致の角が、選択の色ごと欠けないように）
-    #[test]
-    fn convex_corners_are_cut_with_the_color_under_the_mark() {
-        let ground = Ground {
-            plain: hsla(0., 0., 0.1, 1.),
-            current: hsla(0., 0., 0.2, 1.),
-        };
-        let selection = hsla(0.5, 0.5, 0.5, 0.3);
-        let (left, right) = (Toward::Right, Toward::Left);
-        let plain = row(4..7, false);
-        assert_eq!(
-            ground_under(&plain, left, ground, &[], selection),
-            ground.plain
-        );
-        let current = row(4..7, true);
-        assert_eq!(
-            ground_under(&current, right, ground, &[], selection),
-            ground.current
-        );
-        // 選択 0..5 は左の角の文字（4）を含み、右の角の文字（6）を含まない
-        let selected = [0..5];
-        let blended = ground.plain.blend(selection);
-        assert_eq!(
-            ground_under(&plain, left, ground, &selected, selection),
-            blended
-        );
-        assert_eq!(
-            ground_under(&plain, right, ground, &selected, selection),
-            ground.plain
-        );
-        assert_eq!(
-            ground_under(&plain, right, ground, &[6..7], selection),
-            blended,
-            "右の角は最後の文字"
-        );
-        assert_eq!(
-            ground_under(&plain, right, ground, &[7..8], selection),
-            ground.plain
-        );
-    }
-
-    #[test]
-    fn corner_cells_are_the_first_and_last_characters_of_the_row() {
-        assert_eq!(row(4..7, false).corner_cell(Toward::Right), 4);
-        assert_eq!(row(4..7, false).corner_cell(Toward::Left), 6);
-        assert_eq!(row(4..4, false).corner_cell(Toward::Left), 4);
-    }
 }

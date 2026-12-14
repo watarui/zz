@@ -71,7 +71,7 @@ leader = " "                     # The <Leader> key (" " is Space): one characte
 
 [cursor]
 # color = "#ff8800"              # Cursor color (defaults to the theme color)
-blinking = "expand"              # Blinking: "blink" / "smooth" (fades) / "phase" / "expand" (shrinks) / "solid" (no blinking)
+blinking = "blink"               # Blinking: "blink" / "solid" (no blinking)
 # The cursor stops blinking a few seconds after it last moved (it stays shown), and blinks again when it moves or you come back to the window or tab
 
 [invisibles]

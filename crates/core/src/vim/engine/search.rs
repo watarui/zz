@@ -1,9 +1,8 @@
 //! 検索（`/` `?` の確定とオフセット、`n` `N` `*` `#` `gn` `gN`）
 //!
 //! パターンは正規表現（[`crate::pattern`]）。入力中に探す処理（インクリメンタルサーチ）は `command_line.rs`。
-//! 一致は全部を集めず、要る 1 つだけを探す（[`VimHaystack`]）。
+//! 一致はテキスト全体から集め（[`vim_matches`]）、その並びから要る 1 つを選ぶ（[`next_match`]）。
 
-use std::borrow::Cow;
 use std::ops::Range;
 
 use regex::Regex;
@@ -64,207 +63,94 @@ fn word_pattern(word: &str) -> String {
     }
 }
 
-/// 後ろへ探すとき、最初に読む塊の大きさ（バイト。[`VimHaystack::last_match`]）
-const FIRST_CHUNK: usize = 64 * 1024;
-
-/// Vim の検索で探すテキストと正規表現。
+/// Vim の検索が当てる一致を、テキストの頭から順に（空の一致は除く）。
 ///
-/// Vim の行は最後の行も改行で終わる（`\n` は最後の行の行末にも当たる）。改行で終わるテキストは借りたまま
-/// （Shell の版ごとの写しなら写さない）、終わらなければ写して番兵の改行を足す。一致の終わりは元のテキストの中に
-/// 丸める。
-///
-/// 一致は全部を集めず、要る 1 つだけを探す。一致の並び（[`VimMatches`]）は行ごとの並びをつないだもので、ある行の
-/// 一致はその行頭から後ろのテキストだけで決まる。そのため、途中の行頭から数え始めても、テキストの頭から数えたのと
-/// 同じ一致になる（カーソルの行の行頭から数えればよい）
-struct VimHaystack<'t> {
-    text: Cow<'t, str>,
-    /// 元のテキストのバイト数（番兵の改行を足す前）
-    len: usize,
-    regex: Regex,
-    /// 後ろへ探すときに最初に読む塊の大きさ（テストでは小さくして、塊の境目を突く）
-    first_chunk: usize,
-}
-
-/// 行頭から後ろの、Vim の検索が当てる一致を前から順に（空の一致は除く）。行ごとに行頭から重ならないように探し、
-/// 行をまたぐ一致のあとは次の行の行頭から探し直す（Vim の `cpoptions` の `c`）。そのため、行をまたぐ一致と
-/// 次の行の一致は重なることがある（`abc\nabc\nabc` の `c\nabc` は 1 行目と 2 行目の `c` から）。
-///
-/// 一致の行の終わりは、一致がその行を越えたときだけ探し直す（一致ごとに探すと、改行のない長い 1 行では
-/// 一致の数 × 行の長さになり、10 MB の 1 行で 1 字打つたびに数十秒かかった）
-struct VimMatches<'h> {
-    text: &'h str,
-    /// 元のテキストのバイト数（一致の終わりを丸める）
-    len: usize,
-    regex: &'h Regex,
-    /// 次に探し始める所。尽きたあとは、そこから後ろに一致がないと分かった所
-    at: usize,
-    /// 最後に探した行の終わり（改行の位置）
-    line_end: Option<usize>,
-}
-
-impl Iterator for VimMatches<'_> {
-    type Item = Range<usize>;
-
-    fn next(&mut self) -> Option<Range<usize>> {
-        loop {
-            if self.at > self.text.len() {
-                return None;
-            }
-            let range = self.regex.find_at(self.text, self.at)?.range();
-            if range.is_empty() {
-                let ch = self.text[range.start..].chars().next()?;
-                self.at = range.start + ch.len_utf8();
-                continue;
-            }
-            // 前の一致と同じ行なら、覚えている行の終わりのまま（一致は前へしか進まない）
-            let end = match self.line_end {
-                Some(end) if range.start <= end => end,
-                _ => self.text[range.start..]
-                    .find('\n')
-                    .map_or(self.text.len(), |end| range.start + end),
+/// Vim の行は最後の行も改行で終わる（`\n` は最後の行の行末にも当たる）ので、改行で終わらないテキストには番兵の改行を
+/// 足して探し、一致の終わりは元のテキストの中に丸める。行ごとに行頭から重ならないように探し、行をまたぐ一致の
+/// あとは次の行の行頭から探し直す（Vim の `cpoptions` の `c`）。そのため、行をまたぐ一致と次の行の一致は重なる
+/// ことがある（`abc\nabc\nabc` の `c\nabc` は 1 行目と 2 行目の `c` から）
+fn vim_matches(text: &str, regex: &Regex) -> Vec<Range<usize>> {
+    let len = text.len();
+    let ended;
+    let text = if text.ends_with('\n') {
+        text
+    } else {
+        ended = format!("{text}\n");
+        ended.as_str()
+    };
+    let mut matches = Vec::new();
+    let mut at = 0;
+    // 最後に探した行の終わり（改行の位置）。一致の行がそこを越えたときだけ探し直す（一致ごとに探すと、改行のない
+    // 長い 1 行では一致の数 × 行の長さになる）
+    let mut line_end = None;
+    while let Some(found) = regex.find_at(text, at) {
+        let range = found.range();
+        if range.is_empty() {
+            let Some(ch) = text[range.start..].chars().next() else {
+                break;
             };
-            self.line_end = Some(end);
-            self.at = if range.end > end { end + 1 } else { range.end };
-            return Some(range.start..range.end.min(self.len));
+            at = range.start + ch.len_utf8();
+            continue;
+        }
+        let end = match line_end {
+            Some(end) if range.start <= end => end,
+            _ => text[range.start..]
+                .find('\n')
+                .map_or(text.len(), |end| range.start + end),
+        };
+        line_end = Some(end);
+        at = if range.end > end { end + 1 } else { range.end };
+        matches.push(range.start..range.end.min(len));
+        if at > text.len() {
+            break;
         }
     }
+    matches
 }
 
-impl<'t> VimHaystack<'t> {
-    fn new(text: Cow<'t, str>, regex: Regex) -> Self {
-        let len = text.len();
-        let text = match text {
-            text if text.ends_with('\n') => text,
-            // 写しをもらったときは、それに足す（写しはちょうどの大きさなので、1 文字分だけ広げる）
-            Cow::Owned(mut owned) => {
-                owned.reserve_exact(1);
-                owned.push('\n');
-                Cow::Owned(owned)
-            }
-            // 借りたときは、番兵の改行の分も先に取って写す（写してから足すと、足すときにもう 1 回写し直す）
-            Cow::Borrowed(borrowed) => {
-                let mut owned = String::with_capacity(len + 1);
-                owned.push_str(borrowed);
-                owned.push('\n');
-                Cow::Owned(owned)
-            }
-        };
-        Self {
-            text,
-            len,
-            regex,
-            first_chunk: FIRST_CHUNK,
-        }
-    }
-
-    /// 行頭 `line_start` から後ろの一致（テキストの頭から数えた一致のうち、そこから後ろで始まるもの）
-    fn matches_from(&self, line_start: usize) -> VimMatches<'_> {
-        VimMatches {
-            text: &self.text,
-            len: self.len,
-            regex: &self.regex,
-            at: line_start,
-            line_end: None,
-        }
-    }
-
-    /// `from` の後ろ（前）で最初に当たる一致（Vim の `searchit` の 1 回分）。`from` が `None` ならテキストの外から
-    /// （後ろへなら最初の、前へなら最後の一致）。`end` なら一致の最後の文字で比べる（`SEARCH_END`。後ろへなら
-    /// カーソルの行より前で始まる一致は数えない）。`wrap` なら、端まで見つからなければ反対の端から続ける
-    fn next_match<T: TextSource + ?Sized>(
-        &self,
-        text: &VimText<'_, T>,
-        from: Option<usize>,
-        direction: Direction,
-        end: bool,
-        wrap: bool,
-    ) -> Option<Range<usize>> {
-        let Some(from) = from else {
-            return match direction {
-                Direction::Forward => self.matches_from(0).next(),
-                Direction::Backward => self.last_match(text, usize::MAX, |_| true).ok(),
-            };
-        };
-        match direction {
-            Direction::Forward => {
-                let line = text.line(from);
-                let next = text.next(from);
-                let line_range = text.line_range(line);
-                // カーソルの行より前で始まる一致は合わないので、カーソルの行の行頭から数える
-                let found = self.matches_from(line_range.start).find(|range| {
-                    if end {
-                        text.line(range.start) >= line && last_char(text, range) > from
-                    } else {
-                        // 行末（改行の上）で始まる一致は、1 つ前の位置で始まるとみなす（Vim と同じ。行末の文字の
-                        // 上から `/\n` で次の行へ進む）
-                        range.start > next || range.start == next && next != line_range.end
-                    }
-                });
-                found.or_else(|| wrap.then(|| self.matches_from(0).next()).flatten())
-            }
-            Direction::Backward => {
-                let found = self.last_match(text, from, |range| {
-                    if end {
-                        last_char(text, range) < from
-                    } else {
-                        range.start < from
-                    }
-                });
-                match found {
-                    Ok(range) => Some(range),
-                    // 回り込むなら、テキストの終わりから（一致がないと分かった所より前だけを読む）
-                    Err(none_after) if wrap => self.last_match(text, none_after, |_| true).ok(),
-                    Err(_) => None,
+/// 一致の並び `matches`（[`vim_matches`]）のうち、`from` の後ろ（前）で最初に当たるもの（Vim の `searchit` の
+/// 1 回分）。`from` が `None` ならテキストの外から（後ろへなら最初の、前へなら最後の一致）。`end` なら一致の
+/// 最後の文字で比べる（`SEARCH_END`。後ろへなら カーソルの行より前で始まる一致は数えない）。`wrap` なら、端まで
+/// 見つからなければ反対の端から続ける
+fn next_match<T: TextSource + ?Sized>(
+    text: &VimText<'_, T>,
+    matches: &[Range<usize>],
+    from: Option<usize>,
+    direction: Direction,
+    end: bool,
+    wrap: bool,
+) -> Option<Range<usize>> {
+    let edge = || match direction {
+        Direction::Forward => matches.first(),
+        Direction::Backward => matches.last(),
+    };
+    let Some(from) = from else {
+        return edge().cloned();
+    };
+    let found = match direction {
+        Direction::Forward => {
+            let line = text.line(from);
+            let next = text.next(from);
+            let line_end = text.line_range(line).end;
+            matches.iter().find(|range| {
+                if end {
+                    text.line(range.start) >= line && last_char(text, range) > from
+                } else {
+                    // 行末（改行の上）で始まる一致は、1 つ前の位置で始まるとみなす（Vim と同じ。行末の文字の
+                    // 上から `/\n` で次の行へ進む）
+                    range.start > next || range.start == next && next != line_end
                 }
-            }
+            })
         }
-    }
-
-    /// `before` より前で始まる一致のうち、`wanted` に合う最後のもの。
-    ///
-    /// 行頭にそろえた塊を後ろから読み、塊ごとに前から数えて、合う最後のものを探す。なければ 1 つ前の塊へ。
-    /// 塊は倍々に広げ（同じ大きさだと、一致のない所を何度も読み直して 2 乗になる）、塊の先まで読んだ距離
-    /// （塊の次の一致を探して、塊の終わりを越えて読んだ所まで）より小さくはしない（ない語では、塊ごとに
-    /// テキストの終わりまで読むので）。
-    ///
-    /// 見つからなければ、そこから後ろで始まる一致がないと分かった所（分からなければ `usize::MAX`）を `Err` で返す
-    /// （回り込むときに、そこより前だけを読む）
-    fn last_match<T: TextSource + ?Sized>(
-        &self,
-        text: &VimText<'_, T>,
-        before: usize,
-        wanted: impl Fn(&Range<usize>) -> bool,
-    ) -> Result<Range<usize>, usize> {
-        let mut end = before;
-        let mut size = self.first_chunk.max(1);
-        let mut none_after = usize::MAX;
-        loop {
-            let start = text.line_range(text.line(end.saturating_sub(size))).start;
-            let mut matches = self.matches_from(start);
-            let mut chunk = Vec::new();
-            // 塊の次の一致を探して読んだ所（尽きたならテキストの終わり）
-            let mut reached = None;
-            for range in matches.by_ref() {
-                if range.start >= end {
-                    reached = Some(range.end);
-                    break;
-                }
-                chunk.push(range);
+        Direction::Backward => matches.iter().rev().find(|range| {
+            if end {
+                last_char(text, range) < from
+            } else {
+                range.start < from
             }
-            if reached.is_none() {
-                none_after = none_after.min(matches.at);
-            }
-            if let Some(found) = chunk.into_iter().rev().find(|range| wanted(range)) {
-                return Ok(found);
-            }
-            if start == 0 {
-                return Err(none_after);
-            }
-            let read = reached.unwrap_or(self.text.len()).saturating_sub(end);
-            size = size.saturating_mul(2).max(read);
-            end = start;
-        }
-    }
+        }),
+    };
+    found.or_else(|| if wrap { edge() } else { None }).cloned()
 }
 
 /// 一致の最後の文字（Vim の `SEARCH_END` の位置。改行で終わる一致なら、その改行）
@@ -351,7 +237,7 @@ const fn reversed(direction: Direction) -> Direction {
     }
 }
 
-impl<'a, T: TextSource + ?Sized> Step<'_, 'a, T> {
+impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     /// `/` `?` で入力したパターンで探す。空なら直前のパターンで探す。区切りの後ろはオフセット（`/foo/e`。
     /// 何も打たずに確定したら前のオフセットのまま）。回数分探す（`3/foo`）。オペレータのあとなら、開いた位置から
     /// 行き先までに当てる（`d/foo` は排他的、`d/foo/e` は包含的、`d/foo/+1` は行単位。Vim と同じ）
@@ -651,7 +537,7 @@ impl<'a, T: TextSource + ?Sized> Step<'_, 'a, T> {
         count: usize,
         offset: SearchOffset,
     ) -> Option<(usize, MotionKind)> {
-        let haystack = self.haystack(pattern, smart_case, Quiet::No)?;
+        let matches = self.search_matches(pattern, smart_case, Quiet::No)?;
         // 戻り切れなければテキストの外から探す（Vim と同じ）
         let mut at = if offset.line || offset.amount == 0 {
             Some(from)
@@ -659,7 +545,7 @@ impl<'a, T: TextSource + ?Sized> Step<'_, 'a, T> {
             self.step_chars(from, -offset.amount).ok()
         };
         for _ in 0..count {
-            let found = haystack.next_match(&self.text, at, direction, offset.end, true);
+            let found = next_match(&self.text, &matches, at, direction, offset.end, true);
             let Some(found) = found else {
                 self.notify(Notice::PatternNotFound(pattern.into()));
                 return None;
@@ -749,15 +635,15 @@ impl<'a, T: TextSource + ?Sized> Step<'_, 'a, T> {
         last_char(&self.text, range)
     }
 
-    /// パターンの一致を探す用意（[`VimHaystack`]）。パターンが空・正しくなければ `None`（正しくなければ知らせる）。
+    /// パターンの一致の並び（[`vim_matches`]）。パターンが空・正しくなければ `None`（正しくなければ知らせる）。
     /// 全文は借りる（`regex` は連続した文字列を探す。Shell が版ごとの写しを貸すので、`/` で打つ 1 文字ごと・
-    /// `n` のたびには写さない）
-    fn haystack(
+    /// `n` のたびには写さない。改行で終わらないテキストだけ、番兵の改行を足すために写す）
+    fn search_matches(
         &mut self,
         pattern: &str,
         smart_case: SmartCase,
         quiet: Quiet,
-    ) -> Option<VimHaystack<'a>> {
+    ) -> Option<Vec<Range<usize>>> {
         if pattern.is_empty() {
             return None;
         }
@@ -769,8 +655,8 @@ impl<'a, T: TextSource + ?Sized> Step<'_, 'a, T> {
             }
             return None;
         };
-        let regex = query.regex()?.clone();
-        Some(VimHaystack::new(self.text.whole(), regex))
+        let regex = query.regex()?;
+        Some(vim_matches(&self.text.whole(), regex))
     }
 
     /// `from` の次の位置から（後方なら前の位置から）回数分探す（探す用意は 1 回）。端まで見つからなければ
@@ -784,11 +670,11 @@ impl<'a, T: TextSource + ?Sized> Step<'_, 'a, T> {
         count: usize,
         quiet: Quiet,
     ) -> Option<Range<usize>> {
-        let haystack = self.haystack(pattern, smart_case, quiet)?;
+        let matches = self.search_matches(pattern, smart_case, quiet)?;
         let mut found = None;
         let mut at = from;
         for _ in 0..count {
-            found = haystack.next_match(&self.text, Some(at), direction, false, true);
+            found = next_match(&self.text, &matches, Some(at), direction, false, true);
             let Some(range) = &found else {
                 break;
             };
@@ -811,9 +697,8 @@ impl<'a, T: TextSource + ?Sized> Step<'_, 'a, T> {
             self.vim.failed = true;
             return;
         };
-        let haystack = self.haystack(&search.pattern, search.smart_case, Quiet::No);
-        let selected =
-            haystack.and_then(|haystack| self.match_to_select(&haystack, direction, count));
+        let matches = self.search_matches(&search.pattern, search.smart_case, Quiet::No);
+        let selected = matches.and_then(|matches| self.match_to_select(&matches, direction, count));
         let Some((anchor, head)) = selected else {
             self.notify(Notice::PatternNotFound(search.pattern.into()));
             self.vim.failed = true;
@@ -844,7 +729,7 @@ impl<'a, T: TextSource + ?Sized> Step<'_, 'a, T> {
     /// 後ろへ探すとき、カーソルが選択の動かさない端より前なら、最初の前への 1 つを探さない
     fn match_to_select(
         &self,
-        haystack: &VimHaystack<'_>,
+        matches: &[Range<usize>],
         direction: Direction,
         count: usize,
     ) -> Option<(usize, usize)> {
@@ -872,7 +757,7 @@ impl<'a, T: TextSource + ?Sized> Step<'_, 'a, T> {
             let times = if round == 1 { count } else { 1 };
             found = None;
             for _ in 0..times {
-                let next = haystack.next_match(&self.text, at, search_direction, end, round == 1);
+                let next = next_match(&self.text, matches, at, search_direction, end, round == 1);
                 let Some(range) = next else {
                     found = None;
                     break;
@@ -979,7 +864,7 @@ mod tests {
         assert_eq!(word_pattern("a.b"), r"a\.b");
     }
 
-    /// [`VimMatches`] の決まりをそのまま書いた模型: テキストの頭から、行ごとに行頭から重ならないように探し、
+    /// [`vim_matches`] の決まりをそのまま書いた模型: テキストの頭から、行ごとに行頭から重ならないように探し、
     /// 行をまたぐ一致のあとは次の行の行頭から探し直す。空の一致は除く
     fn model_matches(regex: &regex::Regex, text: &str) -> Vec<Range<usize>> {
         let mut matches = Vec::new();
@@ -1006,57 +891,16 @@ mod tests {
         matches
     }
 
-    /// 全部の一致を集めていたときの並び（模型）: 番兵の改行を足して [`model_matches`] で全部集め、終わりを
-    /// テキストの中に丸める
+    /// [`vim_matches`] の模型: 番兵の改行を足して [`model_matches`] で全部集め、終わりをテキストの中に丸める
     fn model_all_matches(regex: &regex::Regex, text: &str) -> Vec<Range<usize>> {
-        let mut haystack = text.to_string();
-        if !haystack.ends_with('\n') {
-            haystack.push('\n');
+        let mut ended = text.to_string();
+        if !ended.ends_with('\n') {
+            ended.push('\n');
         }
-        model_matches(regex, &haystack)
+        model_matches(regex, &ended)
             .into_iter()
             .map(|range| range.start..range.end.min(text.len()))
             .collect()
-    }
-
-    /// 全部の一致の並びから探していたときの [`VimHaystack::next_match`]（模型）
-    fn model_next_match<T: TextSource + ?Sized>(
-        text: &VimText<'_, T>,
-        matches: &[Range<usize>],
-        from: Option<usize>,
-        direction: Direction,
-        end: bool,
-        wrap: bool,
-    ) -> Option<Range<usize>> {
-        let edge = || match direction {
-            Direction::Forward => matches.first(),
-            Direction::Backward => matches.last(),
-        };
-        let Some(from) = from else {
-            return edge().cloned();
-        };
-        let found = match direction {
-            Direction::Forward => {
-                let line = text.line(from);
-                let next = text.next(from);
-                let line_end = text.line_range(line).end;
-                matches.iter().find(|range| {
-                    if end {
-                        text.line(range.start) >= line && last_char(text, range) > from
-                    } else {
-                        range.start > next || range.start == next && next != line_end
-                    }
-                })
-            }
-            Direction::Backward => matches.iter().rev().find(|range| {
-                if end {
-                    last_char(text, range) < from
-                } else {
-                    range.start < from
-                }
-            }),
-        };
-        found.or_else(|| if wrap { edge() } else { None }).cloned()
     }
 
     /// 行をまたぐ・空にもなる・行頭や行末や語の境目で決まるパターン
@@ -1091,22 +935,6 @@ mod tests {
         proptest::prop_oneof!["[aab\n]{0,16}", "[ab\nあ]{0,40}"]
     }
 
-    /// テキストの中の文字の境界（`at` をテキストの長さで割った余りから、手前へ寄せる）
-    fn boundary(text: &str, at: usize) -> usize {
-        let at = at % (text.len() + 1);
-        (0..=at)
-            .rev()
-            .find(|&at| text.is_char_boundary(at))
-            .unwrap_or(0)
-    }
-
-    fn haystack_of<'t>(text: &'t str, pattern: &str, first_chunk: usize) -> VimHaystack<'t> {
-        VimHaystack {
-            first_chunk,
-            ..VimHaystack::new(Cow::Borrowed(text), regex_of(pattern))
-        }
-    }
-
     fn regex_of(pattern: &str) -> Regex {
         let query = vim_query(
             pattern,
@@ -1117,95 +945,25 @@ mod tests {
         query.regex().expect("空でないパターン").clone()
     }
 
-    /// 写しをもらったテキスト（`whole` が写して返すもの）が改行で終わらなければ、その写しに番兵の改行を足す
-    /// （もう 1 度写さない。広げる余地があれば、同じ場所のまま）
+    /// 番兵の改行に当たる一致も数え、終わりはテキストの中に丸める（`b\n` は `b` の上）。改行で終わるテキストには
+    /// 番兵を足さない
     #[test]
-    fn the_haystack_appends_the_sentinel_to_a_copy_it_owns() {
-        let mut copy = String::with_capacity(3);
-        copy.push_str("ab");
-        let at = copy.as_ptr();
-        let haystack = VimHaystack::new(Cow::Owned(copy), regex_of("a"));
-        assert!(matches!(&haystack.text, Cow::Owned(text) if text == "ab\n"));
-        assert_eq!(haystack.text.as_ptr(), at, "写し直した");
-        assert_eq!(haystack.len, 2);
-    }
-
-    /// 改行で終わるテキストは写さずに借り、終わらなければ写して番兵の改行を足す
-    #[test]
-    fn the_haystack_borrows_a_text_that_ends_with_a_newline() {
-        let ended = haystack_of("ab\n", "a", FIRST_CHUNK);
-        assert!(matches!(ended.text, Cow::Borrowed("ab\n")));
-        assert_eq!(ended.len, 3);
-        let unended = haystack_of("ab", "a", FIRST_CHUNK);
-        assert!(matches!(&unended.text, Cow::Owned(text) if text == "ab\n"));
-        assert_eq!(unended.len, 2);
-        // 番兵の改行に当たる一致も数え、終わりはテキストの中に丸める（`b\n` は `b` の上）
-        let sentinel = haystack_of("ab", "b\n", FIRST_CHUNK);
-        let mut matches = sentinel.matches_from(0);
-        assert_eq!(matches.next(), Some(1..2));
-        assert_eq!(matches.next(), None);
-    }
-
-    /// 後ろへ読む塊は行頭から数える（行の途中から数えると、`aaa` の `aa` が 1 バイト目から当たってしまう）
-    #[test]
-    fn backward_chunks_are_counted_from_line_starts() {
-        let source = crate::text::StringText::new("aaa\naaa");
-        let text = VimText::new(&source);
-        let haystack = haystack_of("aaa\naaa", "aa", 2);
-        let previous =
-            |from| haystack.next_match(&text, Some(from), Direction::Backward, false, false);
-        assert_eq!(previous(7), Some(4..6));
-        assert_eq!(previous(4), Some(0..2));
+    #[expect(
+        clippy::single_range_in_vec_init,
+        reason = "一致が 1 つだけの期待値をそのまま書く"
+    )]
+    fn a_match_on_the_sentinel_newline_ends_inside_the_text() {
+        assert_eq!(vim_matches("ab", &regex_of("b\n")), [1..2]);
+        assert_eq!(vim_matches("ab\n", &regex_of("b\n")), [1..3]);
+        assert_eq!(vim_matches("ab\n", &regex_of("\n")), [2..3]);
     }
 
     proptest::proptest! {
-        /// どの行頭から数えても、テキストの頭から数えた一致のうち、その行頭から後ろで始まるものと同じ
-        /// （行の終わりを一致ごとに探し直さなくても、決まりをそのまま書いた模型と同じ）
+        /// 行の終わりを一致ごとに探し直さなくても、決まりをそのまま書いた模型と同じ一致になる
         #[test]
-        fn matches_from_any_line_start_follow_the_rules(
-            text in texts(),
-            pattern in patterns(),
-        ) {
-            let haystack = haystack_of(&text, pattern, FIRST_CHUNK);
-            let all = model_all_matches(&haystack.regex, &text);
-            let starts = std::iter::once(0).chain(text.match_indices('\n').map(|(at, _)| at + 1));
-            for start in starts {
-                let expected: Vec<_> = all.iter().filter(|range| range.start >= start).cloned().collect();
-                proptest::prop_assert_eq!(haystack.matches_from(start).collect::<Vec<_>>(), expected);
-            }
-        }
-    }
-
-    proptest::proptest! {
-        // 塊の境目・行の途中の `from`・回り込みの組み合わせは多いので、既定の 16 倍（4096 回）試す（既定の 256 回
-        // では、塊を行の途中から数えても通ってしまった）。既定の件数に掛けるので、`PROPTEST_CASES` で既定を変えると
-        // 同じ倍率で変わる
-        #![proptest_config(proptest::prelude::ProptestConfig::with_cases(
-            proptest::prelude::ProptestConfig::default().cases.saturating_mul(16)
-        ))]
-
-        /// 要る 1 つだけを探しても、全部の一致から探していたとき（模型）と同じ一致に当たる（向き・一致の最後の
-        /// 文字で比べるか・回り込むか・テキストの外から。後ろへは、最初の塊を数バイトにして塊の境目を突く）
-        #[test]
-        fn the_next_match_agrees_with_searching_all_matches(
-            text in texts(),
-            pattern in patterns(),
-            from in proptest::option::of(proptest::num::usize::ANY),
-            backward in proptest::bool::ANY,
-            end in proptest::bool::ANY,
-            wrap in proptest::bool::ANY,
-            first_chunk in 1usize..12,
-        ) {
-            let source = crate::text::StringText::new(text.as_str());
-            let vim_text = VimText::new(&source);
-            let haystack = haystack_of(&text, pattern, first_chunk);
-            let all = model_all_matches(&haystack.regex, &text);
-            let from = from.map(|at| boundary(&text, at));
-            let direction = if backward { Direction::Backward } else { Direction::Forward };
-            proptest::prop_assert_eq!(
-                haystack.next_match(&vim_text, from, direction, end, wrap),
-                model_next_match(&vim_text, &all, from, direction, end, wrap)
-            );
+        fn the_matches_follow_the_rules(text in texts(), pattern in patterns()) {
+            let regex = regex_of(pattern);
+            proptest::prop_assert_eq!(vim_matches(&text, &regex), model_all_matches(&regex, &text));
         }
     }
 

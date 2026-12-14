@@ -13,7 +13,7 @@
 //!   世代を 1 つ上げて [`FindEffect::Count`] を返し、Shell が [`count`] を裏で呼んで [`FindEvent::Counted`] で返す。
 //!   世代が今と違う結果は捨てる（Core は時計も IO も持たないまま、古い数えを当てない）。数えるのは
 //!   [`COUNT_LIMIT`] 個までで、それより多ければ「もっとある」（[`FindBar::more`]）。届くまでは前の一覧のまま。
-//! - 一致の塗りは一覧を使わず、見えている所を直に探す（[`FindBar::marks_within`]。数え終わりを待たず、上限でも切れない）。
+//! - 一致の塗りは一覧を使わず、見えている行を直に探す（[`FindBar::marks`]。数え終わりを待たず、上限でも切れない）。
 //! - 1 つ置換は、選んでいる一致に入れる文字列だけを返し（[`FindEffect::Replace`]）、Shell が当てたあとに
 //!   [`FindEvent::Replaced`] で知らせてもらってから、新しいテキストで次の一致を選ぶ（テキスト全体を作り直さない）。
 //! - すべて置換は 1 回の編集のまま、最初の一致の頭から最後の一致の終わりまでを置き換える。
@@ -24,9 +24,9 @@ use crate::i18n::Message;
 
 use crate::pattern::match_marks::{self, MatchMark};
 use crate::pattern::{
-    CaseSensitivity, Direction, EmptyMatches, OVERHANG, Pattern, PatternError, PatternKind,
+    CaseSensitivity, Direction, EmptyMatches, Pattern, PatternError, PatternKind,
 };
-use crate::text::{Patched, TextSource, floor_char_boundary, previous_char};
+use crate::text::{Patched, TextSource};
 use crate::user_text::UserText;
 
 /// 一致を数える上限（これより多ければ「20000+」と見せる）
@@ -399,23 +399,6 @@ impl FindBar {
         lines: Range<usize>,
         limit: usize,
     ) -> Vec<MatchMark> {
-        self.marks_within(text, lines, &(0..usize::MAX), limit)
-    }
-
-    /// [`Self::marks`] のうち、`bytes`（テキスト全体のバイトオフセット）にかかる一致だけ（前から `limit` 個）。
-    /// 1 行がとても長いテキストで、画面が見えている所の近くだけを頼む。
-    ///
-    /// 探すのは行の頭から（`bytes` が行の頭から [`OVERHANG`] より遠ければ、`bytes` のそれだけ前から）、`bytes` の
-    /// 終わりの [`OVERHANG`] 先まで。行の途中から探すときは前の 1 文字も読んで、`^` や `\b` を判じる（テキストの頭や
-    /// 行の頭とはみなさない）。今いる一致は、塗る一致のうち選択と同じもの
-    #[must_use]
-    pub fn marks_within<T: TextSource + ?Sized>(
-        &self,
-        text: &T,
-        lines: Range<usize>,
-        bytes: &Range<usize>,
-        limit: usize,
-    ) -> Vec<MatchMark> {
         if self.state == BarState::Hidden {
             return Vec::new();
         }
@@ -428,28 +411,11 @@ impl FindBar {
         let Some(span) = match_marks::line_span(text, lines) else {
             return Vec::new();
         };
-        let wanted = span.start.max(bytes.start)..span.end.min(bytes.end);
-        if wanted.start >= wanted.end {
-            return Vec::new();
-        }
-        let start = if wanted.start - span.start <= OVERHANG {
-            span.start
-        } else {
-            floor_char_boundary(text, wanted.start - OVERHANG)
-        };
-        let read_from = if start == span.start {
-            start
-        } else {
-            previous_char(text, start)
-        };
-        let end = floor_char_boundary(text, span.end.min(wanted.end.saturating_add(OVERHANG)));
-        let window = text.slice(read_from..end);
-        let absolute = |range: Range<usize>| range.start + read_from..range.end + read_from;
+        let start = span.start;
+        let window = text.slice(span);
         let ranges: Vec<Range<usize>> = query
-            .matches_from(&window, start - read_from)
-            .map(absolute)
-            .skip_while(|range| range.end <= wanted.start)
-            .take_while(|range| range.start < wanted.end)
+            .matches(&window)
+            .map(|range| range.start + start..range.end + start)
             .take(limit)
             .collect();
         let current = ranges
@@ -1609,13 +1575,6 @@ mod tests {
         h.select(7..7);
         assert_eq!(marked(&h, 1..2), [(6..7, Match)], "選択が一致から離れた");
         assert_eq!(h.bar.marks(&h.text, 0..9, 2).len(), 2, "多くても limit 個");
-        let within = |bytes: Range<usize>| -> Vec<Range<usize>> {
-            let marks = h.bar.marks_within(&h.text, 0..9, &bytes, 100);
-            marks.into_iter().map(|mark| mark.range).collect()
-        };
-        assert_eq!(within(4..7), [6..7], "バイトの範囲にかかる一致だけ");
-        assert_eq!(within(3..10), [3..4, 6..7, 9..10]);
-        assert!(within(4..6).is_empty(), "かかる一致がない");
         h.send(FindEvent::Hide);
         assert_eq!(marked(&h, 0..9), [], "閉じた");
     }
@@ -1647,31 +1606,11 @@ mod tests {
         );
     }
 
-    /// とても長い行の奥を頼まれたら、行の頭からでなく頼まれた所の少し前から探す。そのとき前の 1 文字も読み、
-    /// `^` や `\b` を行の頭とみなさない。今いる一致は塗る一致のうち選択と同じもの（自分に重なる一致 `aaa` の `1..3`
-    /// を選んでも、塗る一致（`0..2`）ではないので今いる一致にしない）
+    /// 今いる一致は、塗る一致のうち選択と同じもの（自分に重なる一致 `aaa` の `1..3` を選んでも、塗る一致（`0..2`）
+    /// ではないので今いる一致にしない）
     #[test]
-    fn marks_far_into_a_long_line() {
+    fn the_current_mark_is_the_selected_one_of_the_painted_matches() {
         use MatchMarkKind::{Current, Match};
-        // 探し始める所（頼まれた所の OVERHANG 前）に、語の途中の `a` を置く
-        let line = format!(
-            "{}a{}xa ax",
-            "x".repeat(2 * OVERHANG),
-            "x".repeat(OVERHANG - 1)
-        );
-        let mut h = Harness::new(&line);
-        h.send(FindEvent::Show);
-        h.send(FindEvent::ToggleRegex);
-        h.send(FindEvent::PatternChanged(r"\ba\w*".into()));
-        let at = 3 * OVERHANG;
-        assert_eq!(&line[at..], "xa ax");
-        let found: Vec<_> = h
-            .bar
-            .marks_within(&h.text, 0..1, &(at..at + 5), 100)
-            .into_iter()
-            .map(|mark| mark.range)
-            .collect();
-        assert_eq!(found, [at + 3..at + 5], "語の途中の a から始まる一致はない");
         let mut h = Harness::new("aaa");
         h.send(FindEvent::Show);
         h.send(FindEvent::PatternChanged("aa".into()));

@@ -688,7 +688,7 @@ mode_colors = false
             r##"
 [cursor]
 color = "#ff8800"
-blinking = "smooth"
+blinking = "solid"
 "##,
         )
         .unwrap();
@@ -697,7 +697,7 @@ blinking = "smooth"
             outcome.config.cursor,
             CursorConfig {
                 color: Some(color("#ff8800")),
-                blinking: CursorBlinking::Smooth,
+                blinking: CursorBlinking::Solid,
             }
         );
         let invalid = parse("[cursor]\ncolor = \"orange\"\nblinking = \"beam\"").unwrap();
@@ -705,7 +705,7 @@ blinking = "smooth"
         assert_eq!(keys(&invalid), ["cursor.color", "cursor.blinking"]);
         assert_eq!(
             invalid.warnings[1].message.to_string(),
-            "cursor.blinking must be one of \"blink\" | \"smooth\" | \"phase\" | \"expand\" | \"solid\""
+            "cursor.blinking must be one of \"blink\" | \"solid\""
         );
     }
 

@@ -1,23 +1,18 @@
 //! 本文のカーソルを描く。
 //!
 //! 点滅の見え方（[`CursorBlinking`]）は `zz-core` の [`cursor::frame`]。ここは見え方を受け取って描き、
-//! 次に描き直す時（毎フレームか、何ミリ秒後か）を仕掛ける。
+//! 次に描き直す時を仕掛ける。
 //!
 //! 点滅は GPUI の時計（`BackgroundExecutor::now`。描き直すタイマーと同じ時計）で数える。ふだんの起動では本物の時計と
-//! 同じで、テストでは進めたときだけ進む試験用の時計になる。本物の時計で数えると、テストの機械が遅くて止めずに見せる間
-//! （`HOLD_MS`）を過ぎたときだけ毎フレーム描き直す点滅に入り、フレームを進めるテストで次のフレームの仕事がなくならない。
-//! 長い行（[`zz_core::layout::LONG_LINE_BYTES`] より長い行）が見えている間は点滅させずに見せたままにする（点滅のたびに
-//! 全体を描き直すと、長い行の配置を繰り返す）。
-//!
-//! カーソルの位置は、配置が変わらない間は覚えたものを使う（[`super::layout_memo::LayoutMemo`]）。
+//! 同じで、テストでは進めたときだけ進む試験用の時計になる。
 //!
 //! - Normal モードと Visual モードのブロックカーソルは、いつもここで描く（エディタコンポーネントのカーソルは幅 1px の縦線だけ）。
-//!   四角を塗り、その中にカーソルの下の文字を背景色で描く。縮んだり薄くなったりすると、下の文字が見えてくる。
+//!   四角を 1 つ塗り、その上にカーソルの下の文字を背景色で 1 つ描く。
 //!   Visual モードでは選択の動く側の端の文字に描き、選んでいる間もどこにカーソルがあるかわかるようにする。
 //! - 置換モードの下線（Neovim の既定の 'guicursor'）は、エディタコンポーネントが描けないので、いつもここで描く。
-//! - Insert モード（Vim OFF も）の縦線は、`blink` と `solid` ならエディタコンポーネントに任せる。`smooth` / `phase` / `expand` は
-//!   エディタコンポーネントが描けないので、エディタコンポーネントのカーソルを透明にしてここで描く。エディタコンポーネントは描くたびにテーマから色を設定し直すので、
-//!   エディタコンポーネントの配置のあと（`canvas` の prepaint）で毎回透明にする（[`DocumentView::restyle_editor`]）。複数カーソルのときは位置を読めないのでエディタコンポーネントに任せる。
+//!   エディタコンポーネントの縦線は透明にする。エディタコンポーネントは描くたびにテーマから色を設定し直すので、
+//!   エディタコンポーネントの配置のあと（`canvas` の prepaint）で毎回透明にする（[`DocumentView::restyle_editor`]）。
+//! - Insert モード（Vim OFF も）の縦線は、エディタコンポーネントに任せる。
 
 use std::ops::Range;
 use std::time::{Duration, Instant};
@@ -35,12 +30,11 @@ use zz_core::text::{floor_char_boundary, last_char_on_line, next_char};
 use zz_core::vim::{ModeKind, Vim};
 
 use super::DocumentView;
-use super::layout_memo::{CursorBox, shows_long_line};
 use crate::highlight::editor_background;
 use crate::rope_text::RopeText;
 
-/// 自分で描く縦線のカーソルの幅（下線の太さの下限）
-const LINE_WIDTH: Pixels = px(2.);
+/// 下線のカーソルの太さの下限
+const MIN_UNDERLINE: Pixels = px(2.);
 
 /// 下線のカーソルの太さ（行の高さに対する割合。Neovim の既定の `hor20`）
 const UNDERLINE_RATIO: f32 = 0.2;
@@ -50,8 +44,6 @@ const UNDERLINE_RATIO: f32 = 0.2;
 pub(super) enum Look {
     /// 文字を覆う四角（Normal モード）
     Block,
-    /// 縦線（Insert モード・Vim OFF）
-    Line,
     /// 下線（置換モード）
     Underline,
 }
@@ -109,7 +101,7 @@ impl Blink {
             let since = now.saturating_duration_since(self.since).as_millis();
             cursor::frame(blinking, u64::try_from(since).unwrap_or(u64::MAX))
         } else {
-            (CursorFrame::VISIBLE, Redraw::Never)
+            (CursorFrame::Visible, Redraw::Never)
         }
     }
 
@@ -119,18 +111,8 @@ impl Blink {
     }
 
     /// 次に描き直す時を仕掛ける
-    fn schedule(
-        &mut self,
-        redraw: Redraw,
-        now: Instant,
-        window: &Window,
-        cx: &mut Context<DocumentView>,
-    ) {
+    fn schedule(&mut self, redraw: Redraw, now: Instant, cx: &mut Context<DocumentView>) {
         match redraw {
-            Redraw::EveryFrame => {
-                self.timer = None;
-                window.request_animation_frame();
-            }
             Redraw::After(ms) => {
                 let due = now + Duration::from_millis(ms);
                 // 同じころに仕掛けたものが残っていれば、それを待つ
@@ -182,25 +164,17 @@ impl DocumentView {
         if mode == Some(ModeKind::Replace) {
             return editor_focused.then(|| (Look::Underline, window.is_window_active()));
         }
-        let custom = matches!(
-            self.config.cursor.blinking,
-            CursorBlinking::Smooth | CursorBlinking::Phase | CursorBlinking::Expand
-        );
-        // 選択が複数あるときは、足したカーソルもエディタコンポーネントに描かせる（ここで描けるのは主のカーソルだけ）。
-        // 足した範囲の覚え（`occurrences`）は打つと消えるが、エディタコンポーネントの選択は残るので、そちらで数える
-        let single = || self.editor.read(cx).selections().len() <= 1;
-        (self.typing_directly() && custom && editor_focused && single())
-            .then(|| (Look::Line, window.is_window_active()))
+        None
     }
 
     /// エディタコンポーネントの見た目のうち、テーマのままにしないもの（縦線のカーソルを透明にする・今の行の背景を
     /// 塗らない）を当てる大きさ 0 の `canvas`。上流の `Input` は描くたびにテーマから見た目を入れ直すので、そのあと
     /// （配置のあとの prepaint。塗るのはそのあと）に毎回当てる。フォーカスがなくても当てる。テーマのままでよければ `None`
     pub(super) fn restyle_editor(&self, window: &Window, cx: &App) -> Option<AnyElement> {
-        // 縦線のカーソルを自分で描くなら、エディタコンポーネントのカーソルは透明にする
+        // 下線のカーソルを自分で描くなら、エディタコンポーネントのカーソルは透明にする
         let own_caret = self
             .cursor_look(window, cx)
-            .is_some_and(|(look, _)| look != Look::Block);
+            .is_some_and(|(look, _)| look == Look::Underline);
         if !own_caret && self.marks_current_line() {
             return None;
         }
@@ -232,13 +206,14 @@ impl DocumentView {
             self.cursor.stop();
             return None;
         };
-        let animate = animate && !shows_long_line(self.editor.read(cx));
         let now = cx.background_executor().now();
         let (frame, redraw) = self.cursor.frame(self.config.cursor.blinking, animate, now);
-        self.cursor.schedule(redraw, now, window, cx);
+        self.cursor.schedule(redraw, now, cx);
+        if frame == CursorFrame::Hidden {
+            return None;
+        }
 
-        let theme = cx.theme();
-        let color = theme.caret.opacity(frame.opacity);
+        let color = cx.theme().caret;
         let offset = self.shown_cursor(cx);
         let (next, under) = {
             let text = self.editor.read(cx).text();
@@ -247,46 +222,31 @@ impl DocumentView {
             (next, under)
         };
         // ブロックの中に背景色で描く文字（空白や改行は描かない）
-        let glyph = (look == Look::Block && under.chars().any(|c| !c.is_whitespace())).then(|| {
-            shape(
-                window,
-                &under,
-                editor_background(cx).opacity(frame.opacity),
-                cx,
-            )
-        });
+        let glyph = (look == Look::Block && under.chars().any(|c| !c.is_whitespace()))
+            .then(|| shape(window, &under, editor_background(cx), cx));
         let space = shape(window, " ", color, cx).width;
         let state = self.editor.clone();
-        let memo = self.match_marks.layout().clone();
         Some(
             canvas(
                 move |_, _, cx| {
-                    let _span = crate::instrument::span("cursor.prepaint");
                     let state = state.read(cx);
-                    let (caret, width) = memo.cursor(state, (offset..next, space), || {
-                        cursor_box(state, offset..next, space)
-                    })?;
+                    let (caret, width) = cursor_box(state, offset..next, space)?;
                     Some((caret, width, state.input_bounds()))
                 },
                 move |_, layout, window, cx| {
                     let Some((caret, width, input)) = layout else {
                         return;
                     };
-                    if frame.is_hidden() || !input.contains(&caret.origin) {
+                    if !input.contains(&caret.origin) {
                         return;
                     }
                     let height = caret.size.height;
-                    let shown = height * frame.scale;
-                    let top = caret.top() + (height - shown) / 2.;
                     let block = match look {
-                        Look::Block => Bounds::new(point(caret.left(), top), size(width, shown)),
-                        Look::Line => {
-                            Bounds::new(point(caret.left(), top), size(LINE_WIDTH, shown))
-                        }
+                        Look::Block => Bounds::new(caret.origin, size(width, height)),
                         Look::Underline => {
-                            let thick = shown * UNDERLINE_RATIO;
-                            let thick = if thick < LINE_WIDTH {
-                                LINE_WIDTH
+                            let thick = height * UNDERLINE_RATIO;
+                            let thick = if thick < MIN_UNDERLINE {
+                                MIN_UNDERLINE
                             } else {
                                 thick
                             };
@@ -354,14 +314,13 @@ impl DocumentView {
 /// カーソルの文字（`under`）の枠（左上と高さ。幅は 0）と文字の幅（全角・タブ）。エディタコンポーネントが最後に
 /// 配置したもので、配置の前は `None`。
 ///
-/// 位置を尋ねる手間は行頭からの長さに比例するので、文字の範囲を 1 度に尋ね、同じ段に収まって幅があれば、その左上と
-/// 幅を使う。改行の上・テキストの終わり・折り返しの境目など、同じ段にないか幅がないときは、カーソルの位置を
-/// 尋ね直して、幅は `space`（半角の幅）にする
-pub(super) fn cursor_box(
+/// 文字の範囲を尋ね、同じ段に収まって幅があれば、その左上と幅を使う。改行の上・テキストの終わり・折り返しの
+/// 境目など、同じ段にないか幅がないときは、カーソルの位置を尋ね直して、幅は `space`（半角の幅）にする
+fn cursor_box(
     state: &EditorState,
     under: Range<usize>,
     space: Pixels,
-) -> Option<CursorBox> {
+) -> Option<(Bounds<Pixels>, Pixels)> {
     let whole = state.range_to_bounds(&under);
     if let (Some(whole), Some(line_height)) = (whole, state.line_height())
         && whole.size.height < line_height * 1.5
@@ -449,10 +408,10 @@ mod tests {
     fn cursor_stays_visible_without_animation() {
         let start = Instant::now();
         let blink = Blink::new(start);
-        for blinking in [CursorBlinking::Blink, CursorBlinking::Smooth] {
+        for blinking in [CursorBlinking::Blink, CursorBlinking::Solid] {
             assert_eq!(
                 blink.frame(blinking, false, start + Duration::from_secs(1)),
-                (CursorFrame::VISIBLE, Redraw::Never)
+                (CursorFrame::Visible, Redraw::Never)
             );
         }
     }

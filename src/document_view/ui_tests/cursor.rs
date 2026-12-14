@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{Entity, TestAppContext, VisualTestContext, point, size};
+use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 use zz_core::vim::ModeKind;
 
 use super::super::DocumentView;
@@ -12,7 +12,7 @@ use gpui_kit::base::input::Undo;
 
 use super::{mode, open, open_untitled, selected, text, text_cursor, without_vim};
 use crate::host::memory::MemoryHost;
-use crate::test_support::{act, keys, press, primary, render, summary};
+use crate::test_support::{act, keys, press, primary, summary};
 
 // MARK: 失敗したときに読む要約
 
@@ -98,191 +98,19 @@ fn visual_head_left_outside_the_text_is_drawn_inside_it(cx: &mut TestAppContext)
     assert_eq!(text(&view, cx), "aい");
 }
 
+/// Insert モードのカーソル（縦線）は、点滅してもしなくてもエディタコンポーネントに任せる
 #[gpui_kit::test]
-fn selection_rows_follow_the_laid_out_text(cx: &mut TestAppContext) {
-    let (view, cx) = open(cx, "a.txt", "abcd\nefgh\n\nij\n", |_| {});
-    keys(cx, "lvjj");
-    let spans = cx.update(|window, cx| {
-        let view = view.read(cx);
-        let state = view.editor.read(cx);
-        super::super::selection_corners::selection_spans(state, window, cx).unwrap_or_default()
-    });
-    // `bcd` と改行、`efgh` と改行、空の行の改行
-    assert_eq!(spans.len(), 3, "{spans:?}");
-    assert!(spans[0].left > spans[1].left);
-    assert_eq!(spans[1].left, spans[2].left);
-    assert!(spans[2].right > spans[2].left);
-    assert!(spans[1].right > spans[2].right);
-}
-
-#[gpui_kit::test]
-fn selection_rows_are_found_when_scrolled_past_the_first_line(cx: &mut TestAppContext) {
-    let text = "line\n".repeat(300);
-    let (view, cx) = open(cx, "a.txt", &text, |_| {});
-    keys(cx, "Gkvk");
-    let spans = cx.update(|window, cx| {
-        let state = view.read(cx).editor.read(cx);
-        super::super::selection_corners::selection_spans(state, window, cx)
-    });
-    assert_eq!(spans.map(|spans| spans.len()), Some(2));
-}
-
-#[gpui_kit::test]
-fn insert_mode_leaves_blink_to_editor_but_draws_expand(cx: &mut TestAppContext) {
+fn insert_mode_leaves_the_cursor_to_the_editor(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.txt", "abc\n", |config| {
         config.cursor.blinking = zz_core::config::CursorBlinking::Blink;
     });
     keys(cx, "i");
     assert_eq!(cursor_look(&view, cx), None);
     let (view, cx) = open(cx, "b.txt", "abc\n", |config| {
-        config.cursor.blinking = zz_core::config::CursorBlinking::Expand;
+        config.cursor.blinking = zz_core::config::CursorBlinking::Solid;
     });
     keys(cx, "i");
-    assert_eq!(
-        cursor_look(&view, cx),
-        Some((super::super::cursor::Look::Line, true))
-    );
-}
-
-// MARK: カーソルの位置の覚え
-
-/// 点滅させずに開く（点滅すると描き続ける）
-fn open_solid<'a>(
-    cx: &'a mut TestAppContext,
-    text: &str,
-) -> (Entity<DocumentView>, &'a mut VisualTestContext) {
-    open(cx, "a.txt", text, |config| {
-        config.cursor.blinking = zz_core::config::CursorBlinking::Solid;
-    })
-}
-
-/// 次のフレームの仕事を動かしながら 3 フレーム描く。スクロールしたあとはスクロールバーが実時間で薄くなる間
-/// 描き続けるので、仕事がなくなるまでは待たない
-fn frames(cx: &mut VisualTestContext) {
-    for _ in 0..3 {
-        cx.update(|window, cx| {
-            window.simulate_next_frame(cx);
-            window.render_frame(cx);
-        });
-        cx.run_until_parked();
-    }
-}
-
-/// 何もせずに描き直す（配置は変わらない）
-fn redraw(view: &Entity<DocumentView>, cx: &mut VisualTestContext) {
-    view.update(cx, |_, cx| cx.notify());
-    frames(cx);
-}
-
-/// 描いてから、カーソルの枠を求めた回数を読む
-fn cursor_measured(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> usize {
-    frames(cx);
-    view.read_with(cx, |view, _| view.layout_computed().cursor)
-}
-
-/// 本文を縦に `rows` 行分スクロールする（カーソルは動かさない）
-fn scroll_down(view: &Entity<DocumentView>, cx: &mut VisualTestContext, rows: f32) {
-    view.update(cx, |view, cx| {
-        view.editor.update(cx, |state, cx| {
-            let line_height = state.line_height().expect("the editor has been laid out");
-            let offset = state.scroll_offset();
-            state.set_scroll_offset(point(offset.x, offset.y - line_height * rows), cx);
-        });
-    });
-}
-
-/// カーソルの位置は、配置が変わったときだけ尋ね直す: 同じ配置を描き直しても尋ねず、スクロール・編集・幅の
-/// 変更・カーソルの移動で 1 回だけ尋ねる
-#[gpui_kit::test]
-fn the_cursor_is_measured_once_per_layout(cx: &mut TestAppContext) {
-    let (view, cx) = open_solid(cx, &"abc def\n".repeat(200));
-    keys(cx, "100G");
-    let start = cursor_measured(&view, cx);
-    for _ in 0..3 {
-        redraw(&view, cx);
-    }
-    assert_eq!(cursor_measured(&view, cx), start, "同じ配置");
-    scroll_down(&view, cx, 1.);
-    assert_eq!(cursor_measured(&view, cx), start + 1, "スクロール");
-    keys(cx, "x");
-    assert_eq!(cursor_measured(&view, cx), start + 2, "編集");
-    let viewport = cx.update(|window, _| window.viewport_size());
-    cx.simulate_resize(size(viewport.width * 0.8, viewport.height));
-    assert_eq!(cursor_measured(&view, cx), start + 3, "幅の変更");
-    keys(cx, "l");
-    assert_eq!(cursor_measured(&view, cx), start + 4, "カーソルの移動");
-    redraw(&view, cx);
-    assert_eq!(cursor_measured(&view, cx), start + 4, "同じ配置");
-}
-
-/// 覚えた枠で描いても、カーソルは今の文字の上にあり、幅は今の文字の幅。編集・取り消し・移動・スクロールのあとも
-#[gpui_kit::test]
-fn the_cursor_box_follows_the_layout(cx: &mut TestAppContext) {
-    let (view, cx) = open_solid(cx, &"aあb\n".repeat(200));
-    keys(cx, "100Gl");
-    // 覚えたカーソルの文字・左上・幅と、今尋ねたもの
-    let read = |view: &Entity<DocumentView>, cx: &mut VisualTestContext| {
-        frames(cx);
-        view.read_with(cx, |view, cx| {
-            let state = view.editor.read(cx);
-            let offset = view.shown_cursor(cx);
-            let next = zz_core::text::next_char(&crate::rope_text::RopeText(state.text()), offset);
-            let caret = state.range_to_bounds(&(offset..offset)).expect("laid out");
-            let width = state
-                .range_to_bounds(&(offset..next))
-                .expect("laid out")
-                .size
-                .width;
-            let (range, found) = view
-                .match_marks
-                .layout()
-                .remembered_cursor()
-                .expect("measured when drawn");
-            let found = found.expect("laid out");
-            (
-                (range, found.0.origin, found.1),
-                (offset..next, caret.origin, width),
-            )
-        })
-    };
-    for typed in ["", "x", "u", "j", "<c-e>", "$"] {
-        keys(cx, typed);
-        let (remembered, asked) = read(&view, cx);
-        assert_eq!(remembered, asked, "{typed}");
-    }
-}
-
-// MARK: 長い行での点滅
-
-/// 動いてから点滅が始まるまで（0.5 s）を過ぎたあと、描いたら次のフレームを頼むか（毎フレーム描き直す点滅）
-fn requests_frames_while_blinking(name: &str, text: &str, cx: &mut TestAppContext) -> bool {
-    let (_view, cx) = open(cx, name, text, |config| {
-        config.cursor.blinking = zz_core::config::CursorBlinking::Expand;
-        config.editor.soft_wrap = false;
-    });
-    keys(cx, "l");
-    cx.executor()
-        .advance_clock(std::time::Duration::from_millis(600));
-    cx.run_until_parked();
-    render(cx);
-    cx.update(gpui_kit::Window::simulate_next_frame) > 0
-}
-
-/// 長い行が見えている間は、カーソルを点滅させずに見せたままにする（毎フレーム描き直さない）。ふつうの長さの
-/// 行では点滅する
-#[gpui_kit::test]
-fn the_cursor_does_not_blink_while_a_long_line_is_visible(cx: &mut TestAppContext) {
-    let limit = zz_core::layout::LONG_LINE_BYTES;
-    assert!(requests_frames_while_blinking(
-        "a.txt",
-        &format!("{}\n", "a".repeat(limit)),
-        cx
-    ));
-    assert!(!requests_frames_while_blinking(
-        "b.txt",
-        &format!("ab\n{}\n", "a".repeat(limit + 1)),
-        cx
-    ));
+    assert_eq!(cursor_look(&view, cx), None);
 }
 
 // MARK: 今の行の印
@@ -302,8 +130,7 @@ fn current_line(
 }
 
 /// Visual の 3 つのモードの間は、今の行の印（背景と行番号の色）を出さない（エディタコンポーネントは選択の終わりの
-/// 行を今の行として塗り、行で選ぶと次の行に付く）。選択の角を削る地の色も今の行の色にしない。Esc で Normal に
-/// 戻ると、また出す
+/// 行を今の行として塗り、行で選ぶと次の行に付く）。Esc で Normal に戻ると、また出す
 #[gpui_kit::test]
 fn visual_modes_leave_the_current_line_unmarked(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.txt", "ab\ncd\nef\n", |_| {});
@@ -316,8 +143,6 @@ fn visual_modes_leave_the_current_line_unmarked(cx: &mut TestAppContext) {
         assert_eq!(unmarked.background, None, "{typed}");
         assert_ne!(unmarked.number, marked.number, "{typed}");
         assert!(restyled, "{typed}");
-        let ground = view.read_with(cx, DocumentView::corner_ground);
-        assert_eq!(ground.current, ground.plain, "{typed}");
         keys(cx, "<esc>");
         assert_eq!(current_line(&view, cx), (marked, false), "{typed}");
     }

@@ -7,14 +7,14 @@
 
 use std::ops::Range;
 
-use gpui_kit::{Entity, TestAppContext, VisualTestContext, point, px, size};
+use gpui_kit::base::input::{EditorState, InputHitArea, RopeExt as _};
+use gpui_kit::{Entity, Pixels, TestAppContext, VisualTestContext, point, px};
 use zz_core::config::AppConfig;
 
 use super::super::DocumentView;
-use super::super::layout_memo::{text_left, text_left_by_search};
-use super::{act, keys, open, selected, text};
-use crate::actions::OpenFind;
-use crate::test_support::{render, settle_frames};
+use super::super::invisibles::text_left;
+use super::{keys, open, text};
+use crate::test_support::render;
 
 const NONE: [Range<usize>; 0] = [];
 
@@ -129,52 +129,12 @@ fn turning_vim_off_clears_the_marks(cx: &mut TestAppContext) {
     assert_eq!(marks(&view, cx), NONE);
 }
 
-/// 1 行がとても長いテキスト（改行のない JSON など）では、行の中の一致をすべては塗らず、見えている所の近くの
-/// 一致だけを塗る。行の途中へ飛んだら、そこの一致を塗る（行の先頭から上限の数までしか塗らない、にはしない）
-#[gpui_kit::test]
-fn a_very_long_line_marks_only_the_matches_near_the_visible_bytes(cx: &mut TestAppContext) {
-    const UNIT: usize = 8;
-    const COUNT: usize = 40_000;
-    let (view, cx) = open(cx, "a.txt", &"fox bar ".repeat(COUNT), |_| {});
-    let matched = |index: usize| index * UNIT..index * UNIT + 3;
-    // 塗っている一致は、行の中の一致の、続いた一部
-    let in_a_row = |painted: &[Range<usize>]| {
-        let first = painted.first().map_or(0, |range| range.start / UNIT);
-        painted
-            .iter()
-            .enumerate()
-            .all(|(index, range)| *range == matched(first + index))
-    };
-
-    keys(cx, "/fox<enter>");
-    let start = marks(&view, cx);
-    assert!(start.contains(&matched(0)) && start.contains(&matched(1)));
-    assert!(start.len() < COUNT / 8, "{}", start.len());
-    assert!(in_a_row(&start));
-
-    // 行の途中（先頭から数えて上限の数を超えた、一致 10,001 個目）へ
-    keys(cx, "80001|");
-    let middle = marks(&view, cx);
-    assert!(middle.contains(&matched(10_000)), "カーソルのある一致");
-    assert!(!middle.contains(&matched(0)), "見えていない先頭は塗らない");
-    assert!(middle.len() < COUNT / 8, "{}", middle.len());
-    assert!(in_a_row(&middle));
-
-    keys(cx, "$");
-    let end = marks(&view, cx);
-    assert!(end.contains(&matched(COUNT - 1)), "行の最後の一致");
-    assert!(in_a_row(&end));
-
-    keys(cx, "0");
-    assert_eq!(marks(&view, cx), start, "先頭に戻れば、また先頭の近く");
-}
-
-// MARK: 折り返さないときの長い行（行番号の欄あり・横スクロール）
+// MARK: 折り返さないとき（行番号の欄あり・横スクロール）
 
 const UNIT: usize = 8;
-/// 改行のない 1 行に入れる一致の数（160 KB。先頭から数えた上限の数より多い）
+/// 改行のない 1 行に並べる `fox bar ` の数（160 KB）
 const COUNT: usize = 20_000;
-/// Vim の回数の上限（99999）で届く、上限の数より後ろの一致
+/// 行の途中の `fox bar `（`|` の回数の上限 99999 で届く所）
 const MIDDLE: usize = 12_499;
 
 fn unwrapped(config: &mut AppConfig) {
@@ -186,111 +146,18 @@ fn fox(index: usize) -> Range<usize> {
     index * UNIT..index * UNIT + 3
 }
 
-/// 塗っている一致が、`at` 個目の一致とその左右の続いた一致で、画面の幅ほどの数であること
-/// （行の先頭から上限の数まで、ではない。右端の 1 つだけ、でもない）
-#[track_caller]
-fn assert_marked_around(painted: &[Range<usize>], at: usize) {
-    // 長い一覧を失敗の文に並べない
-    let (count, ends) = (painted.len(), (painted.first(), painted.last()));
-    assert!(painted.contains(&fox(at)), "{at}: {count} marks {ends:?}");
-    assert!((4..400).contains(&count), "{count} marks {ends:?}");
-    let first = painted.first().map_or(0, |range| range.start / UNIT);
-    for (index, range) in painted.iter().enumerate() {
-        assert_eq!(*range, fox(first + index), "続いた一致");
-    }
-}
-
-/// 折り返さない設定で、改行のない長い 1 行の行末へ行くと、行末の近くの見えている一致を塗る
+/// 3 行にまたがる一致も塗る
 #[gpui_kit::test]
-fn an_unwrapped_long_line_marks_the_matches_at_its_end(cx: &mut TestAppContext) {
-    let (view, cx) = open(cx, "a.txt", &"fox bar ".repeat(COUNT), unwrapped);
-    keys(cx, "/fox<enter>$");
-    assert_marked_around(&marks(&view, cx), COUNT - 1);
-    keys(cx, "0");
-    assert_marked_around(&marks(&view, cx), 0);
-}
-
-/// 同じ行の途中へ横にスクロールしたら、そこで見えている一致を塗る
-#[gpui_kit::test]
-fn an_unwrapped_long_line_marks_the_matches_in_its_middle(cx: &mut TestAppContext) {
-    let (view, cx) = open(cx, "a.txt", &"fox bar ".repeat(COUNT), unwrapped);
-    keys(cx, &format!("/fox<enter>{}|", MIDDLE * UNIT + 1));
-    assert_marked_around(&marks(&view, cx), MIDDLE);
-}
-
-/// 長い行の末尾の近くにいて、下が短い行でも、長い行の見えている一致を塗る。短い行は、見えている桁に何もない
-#[gpui_kit::test]
-fn an_unwrapped_long_line_above_short_lines_marks_the_matches_at_its_end(cx: &mut TestAppContext) {
-    let text = format!("{}\nfox\nfox bar fox\n", "fox bar ".repeat(COUNT));
-    let (view, cx) = open(cx, "a.txt", &text, unwrapped);
-    keys(cx, "/fox<enter>gg$");
-    assert_marked_around(&marks(&view, cx), COUNT - 1);
-    // 行をまたぐ一致も、見えている所にかかれば塗る
-    keys(cx, "/bar \\nfox<enter>gg$");
-    assert_eq!(marks(&view, cx), [COUNT * UNIT - 4..COUNT * UNIT + 4]);
-    keys(cx, "/fox<enter>gg$");
-    // 行頭に戻れば、短い行の一致も見えている
-    keys(cx, "0");
-    let painted = marks(&view, cx);
-    let below = COUNT * UNIT + 1;
-    for range in [
-        fox(0),
-        below..below + 3,
-        below + 4..below + 7,
-        below + 12..below + 15,
-    ] {
-        assert!(painted.contains(&range), "{range:?}");
-    }
-}
-
-/// 長い行が見えている間は、行ごとに次の行までしか読まずに一致を求めるので、3 行以上にまたがる一致は塗らない
-/// （制限。2 行にまたがる一致は塗る）。長い行のないテキストの同じ一致は塗る
-/// （`ordinary_lines_mark_a_match_across_three_lines`）
-#[gpui_kit::test]
-fn a_match_across_three_lines_is_not_marked_on_a_long_line(cx: &mut TestAppContext) {
-    let text = format!("{}\nx\nfox\n", "fox bar ".repeat(COUNT));
-    let (view, cx) = open(cx, "a.txt", &text, unwrapped);
-    let end = COUNT * UNIT;
-    keys(cx, "/bar \\nx<enter>gg$");
-    assert_eq!(marks(&view, cx), [end - 4..end + 2]);
-    keys(cx, "/bar \\nx\\nfox<enter>gg$");
-    assert_eq!(marks(&view, cx), NONE);
-}
-
-/// 長い行のないテキストでは、3 行にまたがる一致も塗る
-#[gpui_kit::test]
-fn ordinary_lines_mark_a_match_across_three_lines(cx: &mut TestAppContext) {
+fn a_match_across_three_lines_is_marked(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.txt", "fox bar \nx\nfox\n", unwrapped);
     keys(cx, "/bar \\nx\\nfox<enter>gg$");
     assert_eq!(marks(&view, cx), [4..14]);
 }
 
-/// CSV は既定で折り返さない。幅のとても広い行をテキストのまま横にスクロールしても、見えている一致を塗る
+/// 幅の広い行（幅の広い CSV・1 段落 1 行の文章）も、見えている行の前後 1 画面分の一致をすべて塗る（見えている桁
+/// だけ、にはしない）。横にスクロールした先の一致も塗る
 #[gpui_kit::test]
-fn a_very_wide_csv_row_marks_the_matches_scrolled_into_view(cx: &mut TestAppContext) {
-    let row = "fox,bar,".repeat(COUNT);
-    let text = format!("{row}\n{row}\n");
-    let (view, cx) = open(cx, "a.csv", &text, |config| config.csv.table = false);
-    keys(cx, "/fox<enter>$");
-    let painted = marks(&view, cx);
-    let second = COUNT * UNIT + 1;
-    let (above, below): (Vec<_>, Vec<_>) = painted
-        .iter()
-        .cloned()
-        .partition(|range| range.end < second);
-    assert_marked_around(&above, COUNT - 1);
-    // 下の行も同じ桁が見えている
-    let below: Vec<_> = below
-        .iter()
-        .map(|range| range.start - second..range.end - second)
-        .collect();
-    assert_eq!(below, above);
-}
-
-/// 行の長さがふつうなら、行が多くて 3 画面分のバイト数が大きくても（幅の広い CSV・1 段落 1 行の文章）、今までどおり
-/// 見えている行の前後 1 画面分の一致をすべて塗る（見えている桁だけ、にはしない）。横にスクロールした先の一致も塗る
-#[gpui_kit::test]
-fn ordinary_wide_lines_are_marked_whole_with_the_lines_around_the_screen(cx: &mut TestAppContext) {
+fn wide_lines_are_marked_whole_with_the_lines_around_the_screen(cx: &mut TestAppContext) {
     const WIDTH: usize = 60;
     let row = "fox,bar,".repeat(WIDTH);
     let text = format!("{row}\n").repeat(400);
@@ -300,10 +167,6 @@ fn ordinary_wide_lines_are_marked_whole_with_the_lines_around_the_screen(cx: &mu
     let painted = marks(&view, cx);
     let shown = visible(&view, cx);
     let line = row.len() + 1;
-    assert!(
-        shown.len() * 3 * line > 64 * 1024,
-        "3 画面分は長い行の目安より大きい: {shown:?}"
-    );
     for (at, place) in [(199, "カーソルの行"), (shown.end + 1, "画面の下の行")] {
         for index in [0, WIDTH - 1] {
             let found = fox(index);
@@ -313,45 +176,37 @@ fn ordinary_wide_lines_are_marked_whole_with_the_lines_around_the_screen(cx: &mu
     }
 }
 
-// MARK: 見えているバイトの範囲の覚え
-
-/// 描いてから、見えているバイトの範囲を求めた回数を読む
-fn visible_measured(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> usize {
-    settle_frames(cx);
-    view.read_with(cx, |view, _| view.layout_computed().visible)
-}
-
-/// 長い行の一致を塗っている間、見えているバイトの範囲を求めるのは配置が変わったときだけ: 同じ配置を描き直しても
-/// 求めず、横のスクロール・幅の変更で 1 回、編集で 2 回（描く前と、配置のあと）
-#[gpui_kit::test]
-fn visible_bytes_of_a_long_line_are_found_once_per_layout(cx: &mut TestAppContext) {
-    let (view, cx) = open(cx, "a.txt", &"fox bar ".repeat(COUNT), unwrapped);
-    keys(cx, &format!("/fox<enter>{}|", MIDDLE * UNIT + 1));
-    let start = visible_measured(&view, cx);
-    assert!(start > 0);
-    for _ in 0..3 {
-        view.update(cx, |_, cx| cx.notify());
-        settle_frames(cx);
-    }
-    assert_eq!(visible_measured(&view, cx), start, "同じ配置");
-    view.update(cx, |view, cx| {
-        view.editor.update(cx, |state, cx| {
-            let offset = state.scroll_offset();
-            state.set_scroll_offset(point(offset.x - px(50.), offset.y), cx);
-        });
-    });
-    assert_eq!(visible_measured(&view, cx), start + 1, "横のスクロール");
-    let viewport = cx.update(|window, _| window.viewport_size());
-    cx.simulate_resize(size(viewport.width * 0.8, viewport.height));
-    assert_eq!(visible_measured(&view, cx), start + 2, "幅の変更");
-    keys(cx, "x");
-    assert_eq!(visible_measured(&view, cx), start + 4, "編集");
-    // 覚えた範囲で塗っても、見えている一致を塗っている
-    keys(cx, "u");
-    assert_marked_around(&marks(&view, cx), MIDDLE);
-}
-
 // MARK: 本文の左端
+
+/// 本文の左端の x の、前の求め方（[`text_left`] の式と比べる）。
+///
+/// 横にスクロールしていなければ、見えている最初の行（`row`）の行頭の x。スクロールしていると行頭は枠の外なので、
+/// 枠の左端から右へ、行番号の欄を抜ける所を 0.5 px まで二分して探す
+fn text_left_by_search(state: &EditorState, row: usize) -> Option<Pixels> {
+    if state.scroll_offset().x == px(0.) {
+        let first = state.text().line_start_offset(row);
+        return Some(state.range_to_bounds(&(first..first))?.left());
+    }
+    let input = state.input_bounds();
+    let in_gutter = |x| {
+        state
+            .hit_test(point(x, input.top()))
+            .is_some_and(|hit| matches!(hit.area, InputHitArea::Gutter { .. }))
+    };
+    let (mut gutter, mut text) = (input.left(), input.right());
+    if !in_gutter(gutter) {
+        return Some(gutter);
+    }
+    while text - gutter > px(0.5) {
+        let middle = gutter + (text - gutter) * 0.5;
+        if in_gutter(middle) {
+            gutter = middle;
+        } else {
+            text = middle;
+        }
+    }
+    Some(text)
+}
 
 /// 本文の左端の式（[`text_left`]）と、前の求め方（行頭の位置か、行番号の欄との境を探す）の差（px）。描いてから読む
 fn left_gap(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> f32 {
@@ -444,20 +299,5 @@ fn the_text_left_formula_matches_the_search_in_a_diff_listing(cx: &mut TestAppCo
     for listing in &listings {
         let gap = left_gap(listing, cx);
         assert!(gap < 0.5, "{gap} px");
-    }
-}
-
-/// 検索バーの一致も、折り返さない長い行の途中で、見えているものを塗る
-#[gpui_kit::test]
-fn the_find_bar_marks_the_matches_in_the_middle_of_an_unwrapped_long_line(cx: &mut TestAppContext) {
-    let (view, cx) = open(cx, "a.txt", &"fox bar ".repeat(COUNT), unwrapped);
-    keys(cx, &format!("{}|", MIDDLE * UNIT + 1));
-    act(cx, OpenFind);
-    keys(cx, "fox");
-    for _ in 0..3 {
-        let chosen = selected(&view, cx);
-        assert!(chosen.start >= MIDDLE * UNIT, "{chosen:?}");
-        assert_marked_around(&marks(&view, cx), chosen.start / UNIT);
-        keys(cx, "<enter>");
     }
 }
