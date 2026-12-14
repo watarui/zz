@@ -1205,7 +1205,8 @@ impl Workspace {
             return;
         };
         let position = self.positions_after_load.remove(&id);
-        // 読み終えたら書く・比べるタブは、文書の画面のまま（テキストのタブは、まだ保存も比べもしない）
+        // 読み終えたら書く・比べるタブは、文書の画面のまま（読み終えてから書く・比べる段取りは、文書の画面にだけ
+        // つないである）
         match then {
             AfterLoad::Show => self.populate(id, &view, loaded.open, position, window, cx),
             AfterLoad::Write(..) | AfterLoad::Compare(_) => {
