@@ -6,6 +6,7 @@ use std::time::Instant;
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::{App, Hsla, Pixels, Point, Window};
 use zz_core::layout::cursor::CursorFrame;
+use zz_core::layout::invisibles::Invisible;
 use zz_core::layout::scroll::{LineRow, Screen};
 use zz_core::layout::view::{CursorShape, Rect};
 use zz_core::text::TextSource as _;
@@ -152,6 +153,13 @@ impl TextPane {
             drawn.text_origin.x + gpui_kit::px(x),
             drawn.text_origin.y + gpui_kit::px(row.y + drawn.screen.line_height / 2.0),
         ))
+    }
+
+    /// 最後に描いた不可視文字の種類（Core が返した順。画面の行ごとに、行の終わりの改行が先）
+    pub(crate) fn drawn_invisibles(&self) -> Vec<Invisible> {
+        self.drawn.as_ref().map_or_else(Vec::new, |drawn| {
+            drawn.list.invisibles.iter().map(|mark| mark.kind).collect()
+        })
     }
 
     /// カーソルの点滅を数え始めた時

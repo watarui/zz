@@ -3,11 +3,12 @@
 //! 1. 背景・ガターの背景・現在行の背景（`paint_quad`）
 //! 2. 選択の輪郭・検索の一致の輪郭（`paint_path`）
 //! 3. 文字（配置した行の `paint`。画面の行の左右の端の外は切る）と、IME の変換中の文字の下線（`paint_quad`）
-//! 4. 行番号（配置した行の `paint`。右にそろえる）
-//! 5. カーソル（`paint_quad`。ブロックカーソルは、四角の上に書記素を背景の色で描く。編集するタブの画面だけ）
-//! 6. スクロールバーのつまみ（`paint_quad`。スクロールを受ける画面だけ）
+//! 4. 不可視文字の記号（[`super::invisibles`]）
+//! 5. 行番号（配置した行の `paint`。右にそろえる）
+//! 6. カーソル（`paint_quad`。ブロックカーソルは、四角の上に書記素を背景の色で描く。編集するタブの画面だけ）
+//! 7. スクロールバーのつまみ（`paint_quad`。スクロールを受ける画面だけ）
 //!
-//! 不可視文字は、まだ描かない。色は描くたびにテーマから読む。
+//! 色は描くたびにテーマから読む。
 
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::{
@@ -20,6 +21,7 @@ use zz_core::layout::outline::{Contour, Segment, Sweep};
 use zz_core::layout::view::{CursorShape, MatchKind};
 
 use super::input::{self, Reach, TRACK_WIDTH};
+use super::invisibles::paint_invisibles;
 use super::{Frame, Look, RIGHT_PADDING, TOP_PADDING, TextPane};
 
 /// つまみの幅（px。溝の真ん中に置く）
@@ -108,6 +110,16 @@ impl Element for TextElement {
                 }
                 paint_text(window, bounds, origin, frame, cx);
                 paint_composition(window, origin, frame, colors.text);
+                if let Some(marks) = &frame.marks {
+                    paint_invisibles(
+                        window,
+                        origin,
+                        marks,
+                        &frame.list.invisibles,
+                        frame.line_height,
+                        cx,
+                    );
+                }
             });
             paint_numbers(window, bounds, origin, frame, cx);
             if frame.reach == Reach::Editing {

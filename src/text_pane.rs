@@ -18,6 +18,7 @@ mod blink;
 mod colors;
 mod element;
 mod input;
+mod invisibles;
 mod shape;
 
 use std::collections::HashSet;
@@ -49,6 +50,7 @@ use colors::Colors;
 use element::TextElement;
 use input::Input;
 pub(crate) use input::{PaneEvent, Reach};
+use invisibles::InvisibleMarks;
 use shape::{ShapedPiece, Shapes, Typeface, shape_piece};
 use zz_core::layout::positions::ShapedRun;
 
@@ -75,6 +77,8 @@ pub(crate) struct PaneOptions {
     pub(crate) line_numbers: LineNumbers,
     /// カーソルの点滅（設定の `[cursor] blinking`）。フォーカスがないときとウインドウが前にないときは点滅させない
     pub(crate) blinking: CursorBlinking,
+    /// 不可視文字を記号で描くか
+    pub(crate) invisibles: Invisibles,
 }
 
 impl PaneOptions {
@@ -87,6 +91,7 @@ impl PaneOptions {
             scroll_margin: 0,
             line_numbers: LineNumbers::Shown,
             blinking: CursorBlinking::Solid,
+            invisibles: Invisibles::Hidden,
         }
     }
 }
@@ -158,6 +163,8 @@ pub(super) struct Frame {
     reach: Reach,
     /// カーソルごとの、上に描く文字（ブロックカーソルの書記素を、背景の色で配置したもの。`list.cursors` と同じ順）
     glyphs: Vec<Option<ShapedLine>>,
+    /// 不可視文字の記号（描く不可視文字があるときだけ配置する）
+    marks: Option<InvisibleMarks>,
 }
 
 /// 画面の行 1 つの、配置した行
@@ -471,7 +478,7 @@ impl TextPane {
             matches: &[],
             current_match: None,
             changes: &[],
-            invisibles: Invisibles::Hidden,
+            invisibles: self.options.invisibles,
             empty_last_line: self.empty_last_line,
         };
         let shape = |piece: &Piece| {
@@ -497,26 +504,9 @@ impl TextPane {
         measuring.measure(self.scroll);
         let reveal = std::mem::replace(&mut self.reveal, Reveal::Nothing);
         self.scroll = measuring.reveal(reveal, self.scroll);
-        let list = view::view(
-            &input,
-            self.scroll,
-            &screen,
-            &self.layout,
-            since.unwrap_or(0),
-        );
-        // 測ってあるが、配置した行がない文字列（色が変わった）は、配置した行だけを作り直す
-        let drawn: HashSet<PieceKey> = list
-            .rows
-            .iter()
-            .flat_map(|row| row.pieces.iter().map(|piece| piece.key))
-            .collect();
-        for &key in &drawn {
-            if self.shapes.get(key).is_none() {
-                let (_, shaped) = shape(&view::piece(&self.text, key));
-                self.shapes.insert(key, shaped);
-            }
-        }
-        self.shapes.retain(|key| drawn.contains(key));
+        let since = since.unwrap_or(0);
+        let list = view::view(&input, self.scroll, &screen, measuring.layout, since);
+        measuring.keep_drawn(&list);
         let rows = self.row_shapes(&list, window, look, cx);
         let glyphs = list
             .cursors
@@ -533,6 +523,8 @@ impl TextPane {
             ),
         });
         self.schedule_redraw(list.redraw, now, window, cx);
+        let marks = (!list.invisibles.is_empty())
+            .then(|| InvisibleMarks::shape(window, &look.typeface, cx));
         Frame {
             list,
             gutter,
@@ -540,6 +532,7 @@ impl TextPane {
             rows,
             reach: self.input.reach(),
             glyphs,
+            marks,
         }
     }
 
@@ -633,6 +626,23 @@ impl<S: Fn(&Piece) -> (Vec<ShapedRun>, ShapedPiece)> Measuring<'_, S> {
                 self.shapes.insert(piece.key(), shaped);
             }
         }
+    }
+
+    /// 描く文字列の配置した行だけを残す。測ってあるが、配置した行がない文字列（色が変わった）は、配置した行だけを
+    /// 作り直す
+    fn keep_drawn(&mut self, list: &DrawList) {
+        let drawn: HashSet<PieceKey> = list
+            .rows
+            .iter()
+            .flat_map(|row| row.pieces.iter().map(|piece| piece.key))
+            .collect();
+        for &key in &drawn {
+            if self.shapes.get(key).is_none() {
+                let (_, shaped) = (self.shape)(&view::piece(self.input.text, key));
+                self.shapes.insert(key, shaped);
+            }
+        }
+        self.shapes.retain(|key| drawn.contains(key));
     }
 
     /// `reveal` の所が見えるようにスクロールした位置（動いた先の見える行も配置する）
