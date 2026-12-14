@@ -106,8 +106,7 @@ impl TurnedOff {
 use crate::app::tab_title::TabTitle;
 use crate::config::{AppConfig, FinalNewline, KeyStyle, TabWidth};
 use crate::encoding::{
-    DecodedFile, DefaultLineEndings, KeptCounts, LineEnding, OriginalBytes, OriginalLineEndings,
-    SaveBytes, SaveLineEndings, TextEncoding, original_bytes,
+    DecodedFile, DefaultLineEndings, LineEnding, OriginalLineEndings, SaveLineEndings, TextEncoding,
 };
 use crate::git::FileStatus;
 use crate::sheet::Delimiter;
@@ -317,8 +316,6 @@ pub enum DocumentEvent {
         encoding: TextEncoding,
         /// 保存した内容の改行の記録（[`Document::after_save`]。既定だけで同じに書けるなら `None`）
         original_line_endings: Option<OriginalLineEndings>,
-        /// 保存した内容の符号の記録（[`Document::after_save_bytes`]。標準の書き方だけで書いたなら `None`）
-        original_bytes: Option<OriginalBytes>,
         /// 保存先のパスから Shell が判定した言語。無題のタブを保存して、言語がプレーンテキストのときだけ使う
         detected: Language,
         /// 書いたあとに取ったディスクの印（取れなければ `None`）
@@ -404,8 +401,8 @@ pub enum Reading {
     ChangedElsewhere { cursor: KeptCursor },
     /// [`Self::ChangedElsewhere`] と同じく読み直したが、テキストが今のものと同じだった（`touch` で時刻だけ変わった・
     /// 同じ中身を書き直した）。テキストは置き換えず（元に戻す段を増やさず、打っている段も切らない）、印と、
-    /// 文字コード・改行コードなどの付帯情報だけを読んだものにする。文字コード・改行コード・符号の記録（同じ字を
-    /// どの符号で書いていたか）も同じなら知らせない
+    /// 文字コード・改行コードなどの付帯情報だけを読んだものにする。文字コード・改行コードも
+    /// 同じなら知らせない
     Unchanged,
 }
 
@@ -772,9 +769,6 @@ pub struct Document {
     cell_delimiter: Option<Delimiter>,
     /// 混在したファイルを読んだときの改行の記録（既定だけで元どおりに書けるファイルにはない）
     original_line_endings: Option<OriginalLineEndings>,
-    /// 読んだとき・保存したときの符号の記録（標準の書き方で元どおりに書けるファイルにはない）。保存の文字コードを
-    /// 変えても捨てない（記録の文字コードで書くときだけ使う）。セッションには残さない
-    original_bytes: Option<OriginalBytes>,
     language: Language,
     /// 今のテキストの版（[`DocumentEvent::TextChanged`] で受け取る）
     revision: Revision,
@@ -914,7 +908,6 @@ impl Document {
             line_endings: DefaultLineEndings::uniform(LineEnding::Lf),
             cell_delimiter: None,
             original_line_endings: None,
-            original_bytes: None,
             language: Language::default(),
             revision: Revision::default(),
             saved: Some(Revision::default()),
@@ -971,8 +964,8 @@ impl Document {
     }
 
     /// 保存しておいた付帯情報と、戻したタブのテキスト（ファイルを読み直したもの・セッションに残したもの）から
-    /// 戻す。テキストの重さは、ここで決め直す（[`TextWeight`]）。混在の記録と符号の記録はない（ファイルを読んで
-    /// 作り直したら [`Self::set_original_line_endings`]・[`Self::set_original_bytes`] で渡す）。ディスクの印は、
+    /// 戻す。テキストの重さは、ここで決め直す（[`TextWeight`]）。混在の記録はない（ファイルを読んで
+    /// 作り直したら [`Self::set_original_line_endings`] で渡す）。ディスクの印は、
     /// 残しておいたもの（[`Snapshot::disk`]）
     #[must_use]
     pub fn restore(snapshot: Snapshot, text: &str) -> Self {
@@ -1034,7 +1027,7 @@ impl Document {
         opened
     }
 
-    /// 読んだファイルから決まる付帯情報（場所・言語・文字コード・改行コード・区切り文字・符号の記録・ディスクの印・
+    /// 読んだファイルから決まる付帯情報（場所・言語・文字コード・改行コード・区切り文字・ディスクの印・
     /// テキストの重さ）を、そのファイルのものにする（開いたとき・読み直したとき）
     fn set_file(
         &mut self,
@@ -1052,7 +1045,6 @@ impl Document {
         self.line_endings = defaults;
         self.cell_delimiter = cell_delimiter;
         self.original_line_endings = original;
-        self.original_bytes.clone_from(&document.original_bytes);
         self.disk = disk;
         self.noticed = None;
         self.weight = TextWeight::of(&document.text);
@@ -1148,39 +1140,6 @@ impl Document {
     /// セッションから戻したタブに、ファイルを読み直して作った混在の記録を渡す
     pub fn set_original_line_endings(&mut self, original: Option<OriginalLineEndings>) {
         self.original_line_endings = original;
-    }
-
-    /// 今のテキストを保存するときの、バイト列の計画（変えていない行は、読んだとき・保存したときのバイト列のまま。
-    /// 書く文字コードは [`Self::encoding`]。記録がない・記録と違う文字コードで書くなら空の計画）。`text` は書く
-    /// テキスト（末尾に改行を足すなら、足したもの。[`Self::save_line_endings`] に渡すものと同じ）
-    #[must_use]
-    pub fn save_bytes(&self, text: &str) -> SaveBytes {
-        original_bytes::for_save(text, self.encoding, self.original_bytes.as_ref())
-    }
-
-    /// 保存した内容の符号の記録（[`DocumentEvent::Saved`] で渡す）。`written` はいまファイルに書いたバイト列そのまま、
-    /// `text` と `saved` は、書いたテキストと、書くときに渡した計画（[`Self::save_bytes`]）。
-    ///
-    /// 書いたバイト列を渡すので、保存で本文を符号化するのは 1 度きり（記録は「ディスクにあるものそのまま」になる）
-    #[must_use]
-    pub fn after_save_bytes(
-        &self,
-        written: &[u8],
-        text: &str,
-        saved: &SaveBytes,
-    ) -> Option<OriginalBytes> {
-        original_bytes::after_save(written, text, self.encoding, saved)
-    }
-
-    /// セッションから戻したタブに、ファイルを読み直して作った符号の記録を渡す
-    pub fn set_original_bytes(&mut self, original: Option<OriginalBytes>) {
-        self.original_bytes = original;
-    }
-
-    /// 符号の記録の大きさ（記録がなければ `None`）
-    #[must_use]
-    pub fn kept_bytes(&self) -> Option<KeptCounts> {
-        self.original_bytes.as_ref().map(OriginalBytes::counts)
     }
 
     /// 覚えているディスクの状態（読んだとき・保存したときの印か、新しいファイルか、分からないか）
@@ -1555,14 +1514,13 @@ impl Document {
                 revision,
                 encoding,
                 original_line_endings,
-                original_bytes,
                 detected,
                 disk,
             } => self.saved(
                 path.into_inner(),
                 revision,
                 encoding,
-                (original_line_endings, original_bytes),
+                original_line_endings,
                 detected,
                 disk,
             ),
@@ -1624,7 +1582,6 @@ impl Document {
         if encoding == self.encoding {
             return Vec::new();
         }
-        // 符号の記録は捨てない（選び間違えて戻したときにも使えるように。使うのは記録の文字コードで書くときだけ）
         self.encoding = encoding;
         self.mark_format_changed();
         vec![DocumentEffect::Persist]
@@ -1719,14 +1676,14 @@ impl Document {
     }
 
     /// ファイルに保存した: 保存先と保存した版を覚える。無題のタブなら保存先から言語も決める。セルの区切り文字は、
-    /// 無題のタブのときだけ決める（ファイルのタブは読み込んだときの言語のもの）。`written` は、書いた内容の改行の記録と符号の記録（次の保存は、いま書いた
+    /// 無題のタブのときだけ決める（ファイルのタブは読み込んだときの言語のもの）。`written` は、書いた内容の改行の記録（次の保存は、いま書いた
     /// ものを「もと」にする）
     fn saved(
         &mut self,
         path: PathBuf,
         revision: Revision,
         encoding: TextEncoding,
-        written: (Option<OriginalLineEndings>, Option<OriginalBytes>),
+        written: Option<OriginalLineEndings>,
         detected: Language,
         disk: Option<DiskStamp>,
     ) -> Vec<DocumentEffect> {
@@ -1751,7 +1708,7 @@ impl Document {
             self.encoding = encoding;
             self.format_changed = false;
         }
-        (self.original_line_endings, self.original_bytes) = written;
+        self.original_line_endings = written;
         // 保存したテキストの版が今の版（変化の知らせより先に届くことがある）。書いている間に編集していれば、今の版は
         // その編集のもの
         if !edited {
@@ -1807,15 +1764,13 @@ impl Document {
             Reading::Unchanged => {
                 let (encoding, line_endings) = (self.encoding, self.line_endings);
                 let original = self.original_line_endings.take();
-                let bytes = self.original_bytes.take();
                 let language = self.language.clone();
                 self.set_file(path, &document, language, KnownDisk::from(disk));
-                // 文字コード（BOM も）・改行コード・符号の記録（同じ字の符号）が変わっていれば、読み直したと知らせる
+                // 文字コード（BOM も）・改行コードが変わっていれば、読み直したと知らせる
                 // （次の保存はそれで書く）
                 let same_format = encoding == self.encoding
                     && line_endings == self.line_endings
-                    && original == self.original_line_endings
-                    && bytes == self.original_bytes;
+                    && original == self.original_line_endings;
                 let notice =
                     (!same_format).then_some(DocumentEffect::Notify(DocumentNotice::Reloaded));
                 return [DocumentEffect::Persist]

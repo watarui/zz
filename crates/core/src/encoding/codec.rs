@@ -6,10 +6,7 @@ use encoding_rs::{EUC_JP, EncoderResult, Encoding, SHIFT_JIS};
 
 use crate::user_text::UserText;
 
-use super::original_bytes::CodeTable;
-use super::{
-    DetectedLineEndings, LineEnding, OriginalBytes, SaveBytes, SaveLineEndings, TextEncoding,
-};
+use super::{DetectedLineEndings, LineEnding, SaveLineEndings, TextEncoding};
 
 /// 読み込んだファイルの中身。`text` は LF に正規化済み。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -18,8 +15,6 @@ pub struct DecodedFile {
     pub encoding: TextEncoding,
     /// 読んだままのテキストにあった改行コード（`text` の `\n` と出てきた順に 1 対 1）
     pub line_endings: DetectedLineEndings,
-    /// 読んだときの符号の記録（Shift_JIS・EUC-JP で、書き直すと変わる行があるときだけ。ふつうのファイルは `None`）
-    pub original_bytes: Option<OriginalBytes>,
 }
 
 impl DecodedFile {
@@ -30,7 +25,6 @@ impl DecodedFile {
             text: UserText::from(String::new()),
             encoding: TextEncoding::Utf8,
             line_endings: DetectedLineEndings::None,
-            original_bytes: None,
         }
     }
 }
@@ -97,7 +91,7 @@ pub fn decode<'a>(bytes: impl Into<Cow<'a, [u8]>>) -> Result<DecodedFile, Decode
         }
     }
     let (encoding, text, _) = best.ok_or(DecodeError::UnknownEncoding)?;
-    Ok(legacy_document(text, encoding, &bytes))
+    Ok(make_document(text, encoding))
 }
 
 /// 文字コードを指定して読み込む（「指定の文字コードで開き直す」・ほかで書き換えられたファイルの読み直し用）。
@@ -141,7 +135,7 @@ fn decode_with(bytes: Cow<'_, [u8]>, encoding: TextEncoding) -> Result<DecodedFi
         TextEncoding::Utf16Be => decode_utf16(&body, u16::from_be_bytes),
         TextEncoding::ShiftJis | TextEncoding::EucJp => {
             let text = decode_legacy(&body, encoding).ok_or(DecodeError::Invalid(encoding))?;
-            return Ok(legacy_document(text, encoding, &body));
+            return Ok(make_document(text, encoding));
         }
     };
     let text = text.ok_or(DecodeError::Invalid(encoding))?;
@@ -193,112 +187,6 @@ pub fn encode<'a>(
     bytes.extend_from_slice(bom);
     bytes.extend_from_slice(&body);
     Ok(Cow::Owned(bytes))
-}
-
-/// [`encode`] に、保存の計画（[`SaveBytes`]。変えていない行は読んだときのバイト列のまま書く）を足したもの。
-/// 計画にある行はそのバイト列、ほかの行は符号の表（表にない字は標準の書き方）、改行は `line_endings` で、順につなぐ。
-///
-/// 計画が空なら（計画を作ったときと違う文字コードで書くときも）[`encode`] と同じ道を通る（写さない早い道も同じ）。
-///
-/// # Errors
-///
-/// 計画にない行に、その文字コードで表せず符号の表にもない文字があれば、最初のものを
-/// [`EncodeError::Unrepresentable`] で返す（`offset` は [`encode`] と同じく、LF にそろえたテキストの上の位置）。
-pub fn encode_with<'a>(
-    text: &'a str,
-    encoding: TextEncoding,
-    line_endings: &SaveLineEndings,
-    bytes: &SaveBytes,
-) -> Result<Cow<'a, [u8]>, EncodeError> {
-    let Some(kept) = bytes.lines_for(encoding) else {
-        return encode(text, encoding, line_endings);
-    };
-    // 計画は読んだときの符号の記録から作るので、Shift_JIS・EUC-JP のときしかない（BOM もない）
-    let codec = legacy_codec(encoding);
-    let table = bytes.codes_for(encoding);
-    let mut kept = kept.peekable();
-    let mut written = Vec::with_capacity(text.len());
-    let mut offset = 0;
-    for (index, line) in text.split('\n').enumerate() {
-        if let Some(previous) = index.checked_sub(1) {
-            let ending = match line_endings {
-                SaveLineEndings::Uniform(ending) => *ending,
-                // 足りなければ LF（[`SaveLineEndings::apply`] と同じ）
-                SaveLineEndings::PerLine(endings) => {
-                    endings.get(previous).copied().unwrap_or(LineEnding::Lf)
-                }
-            };
-            written.extend_from_slice(ending.as_str().as_bytes());
-        }
-        match kept.next_if(|&(at, _)| at == index) {
-            Some((_, bytes)) => written.extend_from_slice(bytes),
-            None => {
-                encode_line_with(codec, line, table, &mut written).map_err(|(character, at)| {
-                    EncodeError::Unrepresentable {
-                        character,
-                        offset: offset + at,
-                        encoding,
-                    }
-                })?;
-            }
-        }
-        offset += line.len() + 1;
-    }
-    Ok(Cow::Owned(written))
-}
-
-/// 1 行を、符号の表にある字はその符号で、ほかの字は標準の書き方で書いて、`written` に足す（表がなければ
-/// [`encode_line`] と同じ）。表せない文字があれば、その文字と、行の中の位置（UTF-8 のバイト）
-pub(super) fn encode_line_with(
-    codec: &'static Encoding,
-    line: &str,
-    table: Option<&CodeTable>,
-    written: &mut Vec<u8>,
-) -> Result<(), (char, usize)> {
-    let Some(table) = table.filter(|table| !table.is_empty()) else {
-        return encode_line(codec, line, written);
-    };
-    // 表にある字で区切り、間は標準の書き方でまとめて書く（表にある字はめったにない）
-    let mut start = 0;
-    for (at, character) in line.char_indices() {
-        let Some(code) = table.code_of(character) else {
-            continue;
-        };
-        let before = line.get(start..at).unwrap_or_default();
-        encode_line(codec, before, written).map_err(|(character, at)| (character, start + at))?;
-        written.extend_from_slice(code);
-        start = at + character.len_utf8();
-    }
-    let rest = line.get(start..).unwrap_or_default();
-    encode_line(codec, rest, written).map_err(|(character, at)| (character, start + at))
-}
-
-/// 1 行を Shift_JIS・EUC-JP の標準の書き方で書いて、`written` に足す。表せない文字があれば、その文字と、行の中の
-/// 位置（UTF-8 のバイト）
-fn encode_line(
-    codec: &'static Encoding,
-    line: &str,
-    written: &mut Vec<u8>,
-) -> Result<(), (char, usize)> {
-    let mut encoder = codec.new_encoder();
-    // 1 回に書く置き場。足りなければ書けた分を足して続ける（行の長さだけ置き場を取らない）
-    let mut buffer = [0_u8; 1024];
-    let mut read = 0;
-    loop {
-        let rest = line.get(read..).unwrap_or_default();
-        let (result, consumed, filled) =
-            encoder.encode_from_utf8_without_replacement(rest, &mut buffer, true);
-        written.extend_from_slice(buffer.get(..filled).unwrap_or_default());
-        read += consumed;
-        match result {
-            EncoderResult::InputEmpty => return Ok(()),
-            EncoderResult::OutputFull => {}
-            // 読んだ数には、表せない文字も入っている
-            EncoderResult::Unmappable(character) => {
-                return Err((character, read.saturating_sub(character.len_utf8())));
-            }
-        }
-    }
 }
 
 /// 1 文字を符号化したバイト列（BOM は付けない）。どの文字コードでも 4 バイトまで
@@ -370,8 +258,7 @@ fn without_bom<'a>(bytes: Cow<'a, [u8]>, bom: &[u8]) -> Cow<'a, [u8]> {
     }
 }
 
-/// BOM を除いた本文を Shift_JIS・EUC-JP として読む（バイト列は借りたまま。読んだときの符号の記録を作るのに、
-/// あとでもう 1 度使う）。読めなければ `None`
+/// BOM を除いた本文を Shift_JIS・EUC-JP として読む（バイト列は借りたまま）。読めなければ `None`
 fn decode_legacy(body: &[u8], encoding: TextEncoding) -> Option<String> {
     legacy_codec(encoding)
         .decode_without_bom_handling_and_without_replacement(body)
@@ -421,15 +308,7 @@ fn make_document(raw: String, encoding: TextEncoding) -> DecodedFile {
         text: normalized.unwrap_or(raw).into(),
         encoding,
         line_endings,
-        original_bytes: None,
     }
-}
-
-/// Shift_JIS・EUC-JP で読んだテキストを LF にそろえ、読んだときの符号の記録を付ける（`body` は読んだバイト列）
-fn legacy_document(raw: String, encoding: TextEncoding, body: &[u8]) -> DecodedFile {
-    let mut file = make_document(raw, encoding);
-    file.original_bytes = OriginalBytes::judge(body, &file.text, encoding);
-    file
 }
 
 fn first_unrepresentable(
@@ -543,7 +422,6 @@ mod tests {
             } else {
                 DetectedLineEndings::None
             },
-            original_bytes: None,
         }
     }
 
@@ -652,15 +530,6 @@ mod tests {
             encode(text, TextEncoding::ShiftJis, &lf),
             Ok(Cow::Owned(_))
         ));
-    }
-
-    /// 保存の計画が空なら、`encode_with` も `encode` と同じ道を通り、写さずに貸す
-    #[test]
-    fn encoding_with_an_empty_plan_does_not_copy() {
-        let text = "a,b\nc,d\n";
-        let lf = SaveLineEndings::Uniform(LineEnding::Lf);
-        let encoded = encode_with(text, TextEncoding::Utf8, &lf, &SaveBytes::default()).unwrap();
-        assert!(matches!(encoded, Cow::Borrowed(bytes) if std::ptr::eq(bytes, text.as_bytes())));
     }
 
     /// 読んだバイト列を渡せば、UTF-8 はその場で文字列にする（写さない。BOM はその場で詰める）
@@ -910,8 +779,6 @@ mod tests {
                 text: LineEnding::normalize(raw).into_owned().into(),
                 encoding,
                 line_endings: line_endings(raw),
-                // 前の読み方は記録を作らない（比べるときは、今の読み方の記録を除く）
-                original_bytes: None,
             }
         }
 
@@ -1017,29 +884,16 @@ mod tests {
                 .prop_map(|(bom, pieces)| [bom, pieces.concat()].concat())
         }
 
-        /// 読んだときの符号の記録を除いたもの（前の読み方は記録を作らない。記録は `original_bytes` のテストが見る）
-        fn without_record(
-            file: &Result<DecodedFile, DecodeError>,
-        ) -> Result<DecodedFile, DecodeError> {
-            file.clone().map(|file| DecodedFile {
-                original_bytes: None,
-                ..file
-            })
-        }
-
         /// 読んで書くと、前の読み書き（[`before`]）と同じ中身・1 バイトも違わないバイト列になる。持っている
         /// バイト列を渡しても、借りたバイト列を渡しても同じに読む
         fn same_as_before(bytes: &[u8]) -> Result<(), TestCaseError> {
             let decoded = decode(bytes.to_vec());
             prop_assert_eq!(&decoded, &decode(bytes));
-            prop_assert_eq!(&without_record(&decoded), &before::decode(bytes));
+            prop_assert_eq!(&decoded, &before::decode(bytes));
             for encoding in TextEncoding::ALL {
                 let reopened = decode_as(bytes.to_vec(), encoding);
                 prop_assert_eq!(&reopened, &decode_as(bytes, encoding));
-                prop_assert_eq!(
-                    &without_record(&reopened),
-                    &before::decode_as(bytes, encoding)
-                );
+                prop_assert_eq!(&reopened, &before::decode_as(bytes, encoding));
             }
             if let Ok(file) = decoded {
                 let line_endings = as_read(&file.line_endings);

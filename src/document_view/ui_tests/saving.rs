@@ -18,7 +18,7 @@ use super::{
 };
 use crate::actions::ToggleReadOnly;
 use crate::host::memory::MemoryHost;
-use crate::test_support::{act, capture_log, keys, press, primary};
+use crate::test_support::{act, keys, press, primary};
 
 // MARK: ファイルの保存・開き直し・アクセス権（外界は記憶だけの MemoryHost）
 
@@ -670,14 +670,13 @@ fn a_csv_shown_as_a_table_gets_a_final_newline(cx: &mut TestAppContext) {
     assert!(!shows(cx, 2, 0));
 }
 
-// MARK: 変えていない行は、読んだときのバイト列のまま書く（E1）
+// MARK: Shift_JIS・EUC-JP の、同じ字の別の符号と外字
 
-/// Shift_JIS で「同じ字を 2 通りで書ける」符号がある行は、**別の行を直して保存しても**読んだときの
-/// バイト列のまま書く。元に戻して保存すれば、ファイルは読んだときとそのまま同じになる
+/// 読んだときと違う符号でも、同じ字なら標準の符号で書く（13 区の「≒」8790 は、JIS X 0208 の 81E0 になる）。
+/// 直していない行も書き直す
 #[gpui_kit::test]
-fn saving_keeps_the_original_bytes_of_the_lines_that_did_not_change(cx: &mut TestAppContext) {
-    // 1 行目は 13 区の「≒」（8790）。Core が書くのは標準の 81E0 なので、記録がなければ書き換わる
-    let original = vec![0x87, 0x90, b'\n', b'a', b'b', b'c', b'\n'];
+fn saving_writes_every_line_in_the_standard_code(cx: &mut TestAppContext) {
+    let original = [0x87, 0x90, b'\n', b'a', b'b', b'c', b'\n'];
     let host = Arc::new(MemoryHost::default().with_bytes("/w/a.txt", &original));
     let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
     assert_eq!(
@@ -690,136 +689,30 @@ fn saving_keeps_the_original_bytes_of_the_lines_that_did_not_change(cx: &mut Tes
     save(&view, cx);
     assert_eq!(
         host.bytes("/w/a.txt"),
-        Some(vec![0x87, 0x90, b'\n', b'b', b'c', b'\n']),
-        "直していない 1 行目は 8790 のまま"
-    );
-    // 元に戻して保存すると、読んだときのファイルとそのまま同じ
-    keys(cx, "u");
-    save(&view, cx);
-    assert_eq!(host.bytes("/w/a.txt"), Some(original));
-}
-
-/// 読んだときのバイト列のまま書いた行があれば、その数だけをログに残す（字・符号・行の番号・ファイルの名前は
-/// 出さない）。記録のないふつうのファイルの保存では、この行は出ない
-#[gpui_kit::test]
-fn keeping_the_original_bytes_is_logged_with_counts_only(cx: &mut TestAppContext) {
-    // 1 行目は 13 区の「≒」（8790）と JIS X 0208 の「≒」（81E0）と、NEC 選定の「髙」（EEE0）。「≒」は 2 つの
-    // 符号で出ているので符号の表に入らず、この行はバイト列で持つ
-    let bytes = [0x87, 0x90, 0x81, 0xE0, 0xEE, 0xE0, b'\n', b'a', b'b', b'\n'];
-    let host = Arc::new(MemoryHost::default().with_bytes("/w/a.txt", &bytes));
-    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
-    assert_eq!(text(&view, cx), "≒≒髙\nab\n");
-    // 2 行目を直して保存（1 行目は読んだときのバイト列のまま書く）
-    keys(cx, "jx");
-    let lines = capture_log(|| save(&view, cx));
-    let kept: Vec<&str> = lines
-        .iter()
-        .map(|line| line.text.as_str())
-        .filter(|text| text.starts_with("file.kept_bytes"))
-        .collect();
-    assert_eq!(kept, ["file.kept_bytes lines=1 standardized=0"]);
-    assert_eq!(
-        host.bytes("/w/a.txt").map(|written| written[..7].to_vec()),
-        Some(bytes[..7].to_vec())
-    );
-    for secret in ["8790", "a.txt", "≒"] {
-        for line in &kept {
-            assert!(!line.contains(secret), "{secret}: {line}");
-        }
-    }
-}
-
-/// 読んだときは 2 つの符号で出ていた字を、書き換えた行で標準の符号で書いたら、その数を保存の知らせに添える
-/// （利用者が直していないバイトが変わるのはここだけ）。ログにも同じ数が出る
-#[gpui_kit::test]
-fn saving_tells_how_many_characters_were_written_in_the_standard_code(cx: &mut TestAppContext) {
-    // 「≒」は JIS X 0208（81E0。1 行目）と 13 区（8790。2 行目）の両方で出てくるので、符号の表に入らず、
-    // 書き換えた行では標準の 81E0 で書く。1 行目は外字（F040）があるので、標準の符号では書けず、バイト列で持つ
-    let bytes = [0x81, 0xE0, 0xF0, 0x40, b'\n', 0x87, 0x90, b'\n'];
-    let host = Arc::new(MemoryHost::default().with_bytes("/w/a.txt", &bytes));
-    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
-    assert_eq!(text(&view, cx), "≒\u{e000}\n≒\n");
-    // 2 行目に字を足す（「≒」が 8790 から標準の 81E0 になる。1 行目は、符号の表の外字でそのまま書ける）
-    keys(cx, "jAy");
-    press(cx, "escape");
-    let lines = capture_log(|| save(&view, cx));
-    assert_eq!(
-        host.bytes("/w/a.txt"),
-        Some(vec![0x81, 0xE0, 0xF0, 0x40, b'\n', 0x81, 0xE0, b'y', b'\n'])
-    );
-    assert_eq!(
-        message(&view, cx).0,
-        "Saved /w/a.txt (1 characters written in the standard code)"
-    );
-    let kept: Vec<&str> = lines
-        .iter()
-        .map(|line| line.text.as_str())
-        .filter(|text| text.starts_with("file.kept_bytes"))
-        .collect();
-    // 1 行目は符号の表で書けるので、バイト列で持つ行は 0（それでも、書き換えた字の数は残る）
-    assert_eq!(kept, ["file.kept_bytes lines=0 standardized=1"]);
-}
-
-/// 記録のないふつうのファイルの保存では、ログの行も知らせの数も出ない
-#[gpui_kit::test]
-fn saving_a_plain_file_logs_no_kept_bytes(cx: &mut TestAppContext) {
-    let (_, view, cx) = open_with_host(cx, "/w/a.txt", "ab\n", |_| {});
-    keys(cx, "x");
-    let lines = capture_log(|| save(&view, cx));
-    assert!(
-        !lines
-            .iter()
-            .any(|line| line.text.starts_with("file.kept_bytes")),
-        "{lines:?}"
+        Some(vec![0x81, 0xE0, b'\n', b'b', b'c', b'\n'])
     );
     assert_eq!(message(&view, cx).0, "Saved /w/a.txt");
 }
 
-/// 直した行は、このファイルの符号で書く（符号の表。1 つの符号でしか出ていない字は、その符号のまま）
+/// 読めても書けない字（`Shift_JIS` の外字 F040）があれば、どの行を直しても保存を断る。ファイルは変えず、変更は
+/// 保存していないまま残り、エラーとして知らせる
 #[gpui_kit::test]
-fn saving_writes_the_file_s_own_codes_for_the_line_that_changed(cx: &mut TestAppContext) {
-    let host = Arc::new(MemoryHost::default().with_bytes("/w/a.txt", &[0x87, 0x90, b'\n']));
-    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
-    assert_eq!(text(&view, cx), "≒\n");
-    // 1 行目に字を足す（字の並びが変わるので、持っているバイト列は当たらない）
-    keys(cx, "Aa");
-    press(cx, "escape");
-    save(&view, cx);
-    assert_eq!(
-        host.bytes("/w/a.txt"),
-        Some(vec![0x87, 0x90, b'a', b'\n']),
-        "このファイルでは「≒」は 8790 だけなので、直した行も 8790"
-    );
-    assert_eq!(
-        message(&view, cx).0,
-        "Saved /w/a.txt",
-        "標準の符号に書き換えた字はないので、数は添えない"
-    );
-}
-
-/// 改行コードの混在と、変わる符号の両方があるファイル: どちらの記録も当たるので、直した行だけが変わる
-#[gpui_kit::test]
-fn saving_keeps_both_the_line_endings_and_the_bytes_that_did_not_change(cx: &mut TestAppContext) {
-    // 1 行目は 8790 + CRLF、2 行目は LF、3 行目は CRLF
-    let original = vec![
-        0x87, 0x90, b'\r', b'\n', b'a', b'b', b'c', b'\n', b'd', b'e', b'f', b'\r', b'\n',
-    ];
+fn a_character_that_cannot_be_written_back_refuses_the_save(cx: &mut TestAppContext) {
+    let original = [0xF0, 0x40, b'\n', b'a', b'b', b'c', b'\n'];
     let host = Arc::new(MemoryHost::default().with_bytes("/w/a.txt", &original));
     let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
-    assert_eq!(text(&view, cx), "≒\nabc\ndef\n");
-    // 3 行目を直して保存 → 1・2 行目はバイト列も改行コードもそのまま
-    keys(cx, "jjx");
+    assert_eq!(text(&view, cx), "\u{e000}\nabc\n");
+    // 2 行目の頭の 1 字を消す（外字の行は触らない）
+    keys(cx, "jx");
     save(&view, cx);
+    assert_eq!(host.bytes("/w/a.txt"), Some(original.to_vec()));
+    assert!(view.read_with(cx, |view, _| view.has_unsaved_changes()));
+    let (shown, error) = message(&view, cx);
+    assert!(error, "{shown}");
     assert_eq!(
-        host.bytes("/w/a.txt"),
-        Some(vec![
-            0x87, 0x90, b'\r', b'\n', b'a', b'b', b'c', b'\n', b'e', b'f', b'\r', b'\n',
-        ])
+        shown,
+        "Cannot save: \"\u{e000}\" cannot be represented in Shift_JIS"
     );
-    // 元に戻して保存すると、読んだときのファイルとそのまま同じ
-    keys(cx, "u");
-    save(&view, cx);
-    assert_eq!(host.bytes("/w/a.txt"), Some(original));
 }
 
 // MARK: 新しいファイル（ない名前を開いたタブ）

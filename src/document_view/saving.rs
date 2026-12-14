@@ -36,7 +36,7 @@ use zz_core::app::document::{
     Changes, CloseCheck, DiskStamp, DocumentEvent, DocumentNotice, FileWork, NotWritten, SaveForce,
     SaveVerdict, Verdict, WriteIf, WriteTarget,
 };
-use zz_core::encoding::{OriginalBytes, OriginalLineEndings};
+use zz_core::encoding::OriginalLineEndings;
 use zz_core::i18n::Message;
 use zz_core::message;
 use zz_core::text::history::EmptyLastLine;
@@ -89,9 +89,6 @@ struct Writing {
     /// 末尾に改行を足して書いた（本文にも足す）
     final_newline: bool,
     original_line_endings: Option<OriginalLineEndings>,
-    original_bytes: Option<OriginalBytes>,
-    /// 標準の符号に書き換えた字の数（知らせに添える）
-    standardized: usize,
     /// 書いてよい条件（押し切って書いたなら、ほかの変更を上書きしたかをログに書く）
     condition: WriteIf,
     after: AfterSave,
@@ -498,20 +495,15 @@ impl DocumentView {
         };
         // 変わっていない行は、読み込んだときの改行コードのまま書く（読み込んだときの行とは最後まで比べる）
         let line_endings = self.document.save_line_endings(&written);
-        // 変えていない行は、読んだとき・保存したときのバイト列のまま書く（Shift_JIS・EUC-JP のときだけ計画がある）
-        let bytes = self.document.save_bytes(&written);
-        // 書くバイト列を作り、そのバイト列から次の「もと」の記録を作る（書いたあとに符号化し直さない。
-        // 記録は書けたときだけ使い、書けなければ捨てる）
-        let encoded =
-            match zz_core::encoding::encode_with(&written, encoding, &line_endings, &bytes) {
-                Ok(encoded) => encoded,
-                Err(error) => {
-                    let error = crate::host::SaveError::Encode(error);
-                    self.show_notice(Shown::error(&message!("Cannot save: {}", error)));
-                    return;
-                }
-            };
-        let original_bytes = self.document.after_save_bytes(&encoded, &written, &bytes);
+        // 書くバイト列を作る。その文字コードで書けない字があれば保存しない
+        let encoded = match zz_core::encoding::encode(&written, encoding, &line_endings) {
+            Ok(encoded) => encoded,
+            Err(error) => {
+                let error = crate::host::SaveError::Encode(error);
+                self.show_notice(Shown::error(&message!("Cannot save: {}", error)));
+                return;
+            }
+        };
         let original_line_endings = self.document.after_save(&written, &line_endings);
         let parent = self.parent_folder(&path);
         let encoded = match encoded {
@@ -529,8 +521,6 @@ impl DocumentView {
             encoding,
             final_newline,
             original_line_endings,
-            original_bytes,
-            standardized: bytes.standardized(),
             condition,
             after,
             report: None,
@@ -580,7 +570,6 @@ impl DocumentView {
                 revision: writing.revision,
                 encoding: writing.encoding,
                 original_line_endings: writing.original_line_endings,
-                original_bytes: writing.original_bytes,
                 detected,
                 disk: written.disk,
             },
@@ -632,21 +621,7 @@ impl DocumentView {
                 } else {
                     writing.revision
                 };
-                // 読んだときのバイト列のまま書いた行があれば、数だけを残す（字・符号・行の番号・名前は出さない）
-                if let Some(kept) = writing
-                    .original_bytes
-                    .as_ref()
-                    .map(|kept| kept.counts().lines)
-                {
-                    log::debug!(
-                        "file.kept_bytes lines={kept} standardized={}",
-                        writing.standardized
-                    );
-                }
-                self.show_notice(Shown::info(&saved_notice(
-                    &writing.path,
-                    writing.standardized,
-                )));
+                self.show_notice(Shown::info(&saved_notice(&writing.path)));
                 // 次の保存は、いま書いたものと比べる（印は書いたあとに裏で取った）。言語は保存先のパスで決め直す
                 let detected = crate::languages::detect_path(&writing.path);
                 self.send_document(
@@ -655,7 +630,6 @@ impl DocumentView {
                         revision,
                         encoding: writing.encoding,
                         original_line_endings: writing.original_line_endings,
-                        original_bytes: writing.original_bytes,
                         detected,
                         disk: written.disk,
                     },
@@ -759,21 +733,15 @@ impl DocumentView {
                 Cow::Borrowed(&text)
             };
         let line_endings = self.document.save_line_endings(&written);
-        let bytes = self.document.save_bytes(&written);
-        let encoded = match zz_core::encoding::encode_with(
-            &written,
-            self.document.encoding(),
-            &line_endings,
-            &bytes,
-        ) {
-            Ok(encoded) => Arc::<[u8]>::from(encoded.as_ref()),
-            Err(error) => {
-                let error = crate::host::SaveError::Encode(error);
-                self.show_notice(Shown::error(&message!("Cannot save: {}", error)));
-                return;
-            }
-        };
-        let standardized = bytes.standardized();
+        let encoded =
+            match zz_core::encoding::encode(&written, self.document.encoding(), &line_endings) {
+                Ok(encoded) => Arc::<[u8]>::from(encoded.as_ref()),
+                Err(error) => {
+                    let error = crate::host::SaveError::Encode(error);
+                    self.show_notice(Shown::error(&message!("Cannot save: {}", error)));
+                    return;
+                }
+            };
         let written_bytes = encoded.len();
         let outcome = WriteOutcome::default();
         let watched = self.watch_write(&path, &outcome);
@@ -795,7 +763,7 @@ impl DocumentView {
                     None => {}
                     Some(Ok(_)) => {
                         log::debug!("file.copy_written bytes={written_bytes}");
-                        this.show_notice(Shown::info(&saved_notice(&path, standardized)));
+                        this.show_notice(Shown::info(&saved_notice(&path)));
                     }
                     // 知らせとログに名前を出さない
                     Some(Err(NotSaved::Refused { .. })) => {
@@ -925,17 +893,9 @@ fn same_file(path: Option<&Path>, own: Option<&Path>) -> WriteTarget {
     }
 }
 
-/// 保存できたことの知らせ。標準の符号に書き換えた字があれば、その数を添える（利用者が直していないバイトが変わるのは
-/// そこだけなので、数だけを知らせる。何も書き換えていなければ、今までどおり名前だけ）
-fn saved_notice(path: &Path, standardized: usize) -> Message {
-    if standardized == 0 {
-        return message!("Saved {}", path.display());
-    }
-    message!(
-        "Saved {} ({} characters written in the standard code)",
-        path.display(),
-        standardized
-    )
+/// 保存できたことの知らせ
+fn saved_notice(path: &Path) -> Message {
+    message!("Saved {}", path.display())
 }
 
 impl DocumentView {
@@ -1013,18 +973,6 @@ mod tests {
         assert_eq!(
             stay(SaveForce::Forced).merged(stay(SaveForce::OtherChanges)),
             stay(SaveForce::OtherChanges)
-        );
-    }
-
-    /// 標準の符号に書き換えた字があったときだけ、保存の知らせに数を添える
-    #[test]
-    fn the_saved_notice_counts_the_characters_written_in_the_standard_code() {
-        let path = Path::new("/w/a.txt");
-        let notice = |standardized| saved_notice(path, standardized).to_string();
-        assert_eq!(notice(0), "Saved /w/a.txt");
-        assert_eq!(
-            notice(2),
-            "Saved /w/a.txt (2 characters written in the standard code)"
         );
     }
 }

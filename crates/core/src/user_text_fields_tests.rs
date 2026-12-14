@@ -57,10 +57,6 @@ const HAND_WRITTEN_DEBUG: &[(&str, &str)] = &[
         "行ごとのハッシュ（本文から作った値）は行の数だけを出す",
     ),
     (
-        "encoding::original_bytes::OriginalBytes",
-        "読んだときのバイト列（利用者の文字）と行のハッシュは出さず、行の数とバイトの数だけを出す",
-    ),
-    (
         "syntax::registry::Language",
         "言語の名前だけを出す（定義の中身は出さない）",
     ),

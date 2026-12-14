@@ -22,9 +22,7 @@ use std::time::Duration;
 use gpui_kit::{App, Context};
 use zz_core::app::document::{Document, FileWork, KnownDisk, Location, Snapshot};
 use zz_core::app::tabs::{TabId, Tabs};
-use zz_core::encoding::{
-    DecodedFile, OriginalBytes, OriginalLineEndings, TextEncoding, original_bytes,
-};
+use zz_core::encoding::{DecodedFile, OriginalLineEndings, TextEncoding};
 use zz_core::sheet::line_endings::judge;
 
 use zz_core::i18n::Message;
@@ -301,10 +299,9 @@ pub(super) fn restore(session: Option<Session>) -> (Tabs, Vec<SessionTab>) {
 /// 開き直すときは、セッションに残した文字コードで読む（その文字コードで読めなければ判別する: [`crate::host::ReadAs::Like`]）。
 /// 利用者が「文字コードを指定して開き直す」で選んだものを、判別し直して失わないため。
 ///
-/// 改行コードが混在したファイルの記録と、読んだときの符号の記録（Shift_JIS・EUC-JP）は、どちらもセッションに
-/// 残していないので、読んだ内容から作り直す。保存していない変更のあるタブは、混在の記録を持っていたとき
-/// （メニューでそろえたタブで混在が戻らないように）か、符号の記録を持ちうる文字コードのときだけ、元のファイルを
-/// 読む。両方要っても読むのは 1 度
+/// 改行コードが混在したファイルの記録はセッションに残していないので、読んだ内容から作り直す。保存していない
+/// 変更のあるタブは、混在の記録を持っていたときだけ（メニューでそろえたタブで混在が戻らないように）、元のファイルを
+/// 読む
 pub(super) fn file_to_read(session_tab: &SessionTab) -> Option<(PathBuf, TextEncoding)> {
     let snapshot = &session_tab.snapshot;
     let path = snapshot.location.path()?;
@@ -313,8 +310,7 @@ pub(super) fn file_to_read(session_tab: &SessionTab) -> Option<(PathBuf, TextEnc
         .text
         .as_ref()
         .is_some_and(|text| !matches!(text, SessionText::File(_)));
-    let reads =
-        !has_text || snapshot.mixed_line_endings || original_bytes::may_keep(snapshot.encoding);
+    let reads = !has_text || snapshot.mixed_line_endings;
     reads.then(|| (path.to_path_buf(), snapshot.encoding))
 }
 
@@ -331,7 +327,6 @@ pub(super) fn open_from_session(
 ) -> Result<Open, Message> {
     let mut snapshot = session_tab.snapshot;
     let mut original = None;
-    let mut original_bytes = None;
     // ファイルにある本文は、画面を作る前に読んである（`Deferred::opening`）
     let text = session_tab.text.and_then(|text| {
         let loaded = text.loaded();
@@ -342,12 +337,9 @@ pub(super) fn open_from_session(
     });
     let text = match (text, &snapshot.location) {
         (Some(text), Location::File(path)) => {
-            // 控えから戻した本文には、改行の混在も符号の記録も入っていない。どちらかが要るときだけ
-            // 読んである
+            // 控えから戻した本文には、改行の混在の記録が入っていない。要るときだけ読んである
             if let Some(read) = read {
-                let records = records_from(path, &snapshot, read.file);
-                original = records.0;
-                original_bytes = records.1;
+                original = records_from(path, &snapshot, read.file);
             }
             text
         }
@@ -369,7 +361,6 @@ pub(super) fn open_from_session(
                     let judged = judge(&loaded.text, &loaded.line_endings, snapshot.cell_delimiter);
                     snapshot.line_endings = judged.defaults;
                     original = judged.original;
-                    original_bytes = loaded.original_bytes;
                     Arc::from(loaded.text.into_inner())
                 }
                 Err(error) => {
@@ -387,7 +378,6 @@ pub(super) fn open_from_session(
     };
     let mut document = Document::restore(snapshot, &text);
     document.set_original_line_endings(original);
-    document.set_original_bytes(original_bytes);
     Ok(Open::Restored {
         document: Box::new(document),
         text,
@@ -400,22 +390,22 @@ fn cannot_restore(path: &Path, error: &dyn std::fmt::Display) -> Message {
     message!("Cannot restore the tab for {}: {}", path.display(), error)
 }
 
-/// 保存していない変更のあるタブのために、元のファイル `path` を読み直したもの `read` から記録を作る。
-/// 返すのは（改行の混在の記録、読んだときの符号の記録）。読めない・記録が要らない・なくなっていたら `None`。
-///
-/// 混在の記録と符号の記録の両方が要るときも、同じ読み直しから作る
+/// 保存していない変更のあるタブのために、元のファイル `path` を読み直したもの `read` から改行の混在の記録を作る。
+/// 読めない・記録が要らない・混在がなくなっていたら `None`
 fn records_from(
     path: &Path,
     snapshot: &Snapshot,
     read: Result<DecodedFile, LoadError>,
-) -> (Option<OriginalLineEndings>, Option<OriginalBytes>) {
+) -> Option<OriginalLineEndings> {
     match read {
         Ok(loaded) => {
             // 改行の混在の記録は、混在しているときだけ要る（判定にかかる時間を無駄にしない）
-            let original = snapshot.mixed_line_endings.then(|| {
-                judge(&loaded.text, &loaded.line_endings, snapshot.cell_delimiter).original
-            });
-            (original.flatten(), loaded.original_bytes)
+            snapshot
+                .mixed_line_endings
+                .then(|| {
+                    judge(&loaded.text, &loaded.line_endings, snapshot.cell_delimiter).original
+                })
+                .flatten()
         }
         Err(error) => {
             log::warn!(
@@ -428,7 +418,7 @@ fn records_from(
                 "session.reread_failed path={}",
                 crate::logger::value(path.display())
             );
-            (None, None)
+            None
         }
     }
 }
@@ -517,7 +507,6 @@ mod tests {
                 text: format!("contents of {}", path.display()).into(),
                 encoding: encoding.unwrap_or(TextEncoding::Utf8),
                 line_endings: zz_core::encoding::DetectedLineEndings::None,
-                original_bytes: None,
             })
         }
     }
@@ -612,9 +601,10 @@ mod tests {
             opened_disk(file(1, "/w/a.txt")),
             Some(KnownDisk::from(Some(stamp(2))))
         );
-        // Shift_JIS のタブは、符号の記録のために元のファイルを読み直す
-        let mut unsaved = file_as("/w/a.txt", TextEncoding::ShiftJis, LineEnding::Lf);
+        // 改行が混在していたタブは、混在の記録のために元のファイルを読み直す
+        let mut unsaved = file_as("/w/a.txt", TextEncoding::Utf8, LineEnding::Lf);
         unsaved.text = Some("edited".into());
+        unsaved.snapshot.mixed_line_endings = true;
         assert!(file_to_read(&unsaved).is_some());
         assert_eq!(opened_disk(unsaved), Some(KnownDisk::from(Some(stamp(1)))));
     }
@@ -708,65 +698,15 @@ mod tests {
         ));
     }
 
-    /// 戻した文書をそのまま保存したときに書かれるバイト列（改行は LF にそろえる）
-    fn written(open: &Result<Open, Message>) -> Option<Vec<u8>> {
-        let Ok(Open::Restored { document, text, .. }) = open else {
-            return None;
-        };
-        let plan = document.save_bytes(text);
-        let endings = zz_core::encoding::SaveLineEndings::Uniform(LineEnding::Lf);
-        let written =
-            zz_core::encoding::encode_with(text, document.encoding(), &endings, &plan).ok()?;
-        Some(written.into_owned())
-    }
-
-    /// 本文つきで戻したタブ（保存していない変更がある）を保存すると、**変えていない行は読んだときの
-    /// バイト列のまま**書く。控えに記録は入っていないので、Shift_JIS・EUC-JP なら読み直して作り直す
+    /// 混在の記録を持っていなかった、保存していない変更のあるタブは読み直さない（`Shift_JIS` でも）
     #[test]
-    fn an_unsaved_tab_gets_its_original_bytes_back() {
-        // 1 行目は 13 区の「≒」（8790）。標準の書き方は 81E0
-        let file_bytes: &[u8] = &[0x87, 0x90, b'\n', b'a', b'b', b'c', b'\n'];
-        let unsaved = |text: &str| {
-            let mut session_tab = file_as("/w/a.txt", TextEncoding::ShiftJis, LineEnding::Lf);
-            session_tab.text = Some(text.into());
-            session_tab
-        };
-        // 2 行目だけ直した本文 → 1 行目は 8790 のまま
-        assert_eq!(
-            written(&open_with(unsaved("≒\nbc\n"), read_bytes(file_bytes))),
-            Some(vec![0x87, 0x90, b'\n', b'b', b'c', b'\n'])
-        );
-        // 1 行目を直した本文 → その行もファイルの符号 8790（このファイルの「≒」は 1 つの符号でしか
-        // 出ていないので、符号の表で書ける）
-        assert_eq!(
-            written(&open_with(unsaved("≒a\nabc\n"), read_bytes(file_bytes))),
-            Some(vec![0x87, 0x90, b'a', b'\n', b'a', b'b', b'c', b'\n'])
-        );
-        // 元のファイルが読めなければ、記録なしで標準の書き方
-        let mut gone = unsaved("≒\nabc\n");
-        gone.snapshot.location = Location::File(PathBuf::from("/gone/a.txt"));
-        let cannot_read = |path: &Path, encoding: Option<TextEncoding>| {
-            if path.starts_with("/gone") {
-                Err("no such file".to_string())
-            } else {
-                read_bytes(file_bytes)(path, encoding)
-            }
-        };
-        assert_eq!(
-            written(&open_with(gone, cannot_read)),
-            Some(vec![0x81, 0xE0, b'\n', b'a', b'b', b'c', b'\n'])
-        );
-    }
-
-    /// UTF-8 のタブは読み直さない（記録を持ちえないので、読む値打ちがない）
-    #[test]
-    fn an_unsaved_utf8_tab_is_not_read_again() {
+    fn an_unsaved_tab_without_mixed_line_endings_is_not_read_again() {
         let reads = std::sync::Mutex::new(0_usize);
         let read = |path: &Path, encoding: Option<TextEncoding>| {
             *reads.lock().expect("数えられる") += 1;
             read_bytes(b"abc\n")(path, encoding)
         };
-        let mut session_tab = file_as("/w/a.txt", TextEncoding::Utf8, LineEnding::Lf);
+        let mut session_tab = file_as("/w/a.txt", TextEncoding::ShiftJis, LineEnding::Lf);
         session_tab.text = Some("abc\n".into());
         let opened = open_with(session_tab, read);
         assert!(matches!(opened, Ok(Open::Restored { .. })));

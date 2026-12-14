@@ -53,7 +53,6 @@ fn loaded(text: &str, encoding: TextEncoding, line_ending: LineEnding) -> Decode
         text: text.into(),
         encoding,
         line_endings: DetectedLineEndings::Uniform(line_ending),
-        original_bytes: None,
     }
 }
 
@@ -161,7 +160,6 @@ fn saving_replaces_the_mixed_record() {
             revision: Revision::default(),
             encoding: TextEncoding::Utf8,
             original_line_endings: original,
-            original_bytes: None,
             detected: Language::default(),
             disk: None,
         },
@@ -173,186 +171,6 @@ fn saving_replaces_the_mixed_record() {
     );
     let uniform = SaveLineEndings::Uniform(LineEnding::Crlf);
     assert_eq!(file.after_save("a\nb\n", &uniform), None);
-}
-
-/// 文字コードを指定してバイト列から読んだ結果
-fn decoded_as(bytes: &[u8], encoding: TextEncoding) -> DecodedFile {
-    crate::encoding::decode_as(bytes, encoding).unwrap()
-}
-
-/// 付帯情報の改行の計画と符号の計画を通して書いたバイト列
-fn written_by(file: &Document, text: &str) -> Vec<u8> {
-    let line_endings = file.save_line_endings(text);
-    let bytes = file.save_bytes(text);
-    crate::encoding::encode_with(text, file.encoding(), &line_endings, &bytes)
-        .unwrap()
-        .into_owned()
-}
-
-/// Shift_JIS で、`≒` を 13 区の符号（8790）、`髙` を NEC 選定 IBM 拡張の符号（EEE0）で書き、改行が混在したファイル
-fn kept_codes_file() -> Vec<u8> {
-    [&[0x87, 0x90][..], b"\r\nabc\n", &[0xEE, 0xE0], b"\r\n"].concat()
-}
-
-/// 読んだときの符号の記録を持ち、保存の計画に使う: 何も変えなければ、改行の計画（混在）と符号の計画を通して、
-/// 読んだバイト列に戻る。変えていない行は、ほかの行を書き換えても読んだときの符号のまま
-#[test]
-fn saving_writes_unchanged_lines_with_the_codes_they_were_read_with() {
-    let bytes = kept_codes_file();
-    let file = from_file("/tmp/a.txt", &decoded_as(&bytes, TextEncoding::ShiftJis));
-    // どちらの字も 1 つの符号でしか出ていないので、符号の表だけで元どおりに書ける（持つ行はない）
-    assert_eq!(
-        file.kept_bytes(),
-        Some(KeptCounts {
-            lines: 0,
-            bytes: 0,
-            codes: 2
-        })
-    );
-    assert_eq!(written_by(&file, "≒\nabc\n髙\n"), bytes);
-    assert_eq!(
-        written_by(&file, "≒\nabcd\n髙\n"),
-        [&[0x87, 0x90][..], b"\r\nabcd\n", &[0xEE, 0xE0], b"\r\n"].concat()
-    );
-}
-
-/// 符号の記録は、読み直すと読んだものに、保存すると保存したもの（`after_save_bytes`）に入れ替わる
-#[test]
-fn the_record_of_codes_follows_reading_and_saving() {
-    let config = config();
-    let bytes = kept_codes_file();
-    let mut file = from_file("/tmp/a.txt", &decoded_as(&bytes, TextEncoding::ShiftJis));
-    let reload = |document: DecodedFile| DocumentEvent::Loaded {
-        path: PathBuf::from("/tmp/a.txt").into(),
-        document,
-        language: Language::default(),
-        detected_before: Language::default(),
-        disk: None,
-        reading: ASKED,
-    };
-    // ほかで標準の符号に書き直されたものを読み直すと、記録はなくなる
-    file.handle(
-        reload(decoded_as(b"\x81\xE0\r\nabc\n", TextEncoding::ShiftJis)),
-        &config,
-    );
-    assert_eq!(file.kept_bytes(), None);
-    assert_eq!(file.save_bytes("≒\nabc\n"), SaveBytes::default());
-    file.handle(reload(decoded_as(&bytes, TextEncoding::ShiftJis)), &config);
-    assert_eq!(
-        file.kept_bytes(),
-        Some(KeptCounts {
-            lines: 0,
-            bytes: 0,
-            codes: 2
-        })
-    );
-    // 髙の行を書き換えて保存した: 書いたものも符号の表で元どおりに書けるので、表はそのまま
-    let text = "≒\nabc\n髙 2\n";
-    let plan = file.save_bytes(text);
-    // 記録は、書いたバイト列そのままから作る（保存と同じ順）
-    let written = crate::encoding::encode_with(
-        text,
-        TextEncoding::ShiftJis,
-        &crate::encoding::SaveLineEndings::Uniform(crate::encoding::LineEnding::Lf),
-        &plan,
-    )
-    .unwrap();
-    let after = file.after_save_bytes(&written, text, &plan);
-    let saved = |original_bytes| DocumentEvent::Saved {
-        path: PathBuf::from("/tmp/a.txt").into(),
-        revision: revision(1),
-        encoding: TextEncoding::ShiftJis,
-        original_line_endings: None,
-        original_bytes,
-        detected: Language::default(),
-        disk: None,
-    };
-    file.handle(saved(after), &config);
-    assert_eq!(
-        file.kept_bytes(),
-        Some(KeptCounts {
-            lines: 0,
-            bytes: 0,
-            codes: 2
-        })
-    );
-    // 標準の書き方だけで書いた
-    file.handle(saved(None), &config);
-    assert_eq!(file.kept_bytes(), None);
-}
-
-/// 保存の文字コードを変えても記録は捨てず、記録の文字コードで書くときだけ使う（選び間違えて戻しても失わない）
-#[test]
-fn changing_the_encoding_keeps_the_record_of_codes_for_its_own_encoding() {
-    let config = config();
-    let bytes = kept_codes_file();
-    let mut file = from_file("/tmp/a.txt", &decoded_as(&bytes, TextEncoding::ShiftJis));
-    let text = "≒\nabc\n髙\n";
-    file.handle(DocumentEvent::SetEncoding(TextEncoding::Utf8), &config);
-    assert_eq!(file.save_bytes(text), SaveBytes::default());
-    assert!(file.kept_bytes().is_some());
-    file.handle(DocumentEvent::SetEncoding(TextEncoding::ShiftJis), &config);
-    assert_eq!(written_by(&file, text), bytes);
-}
-
-/// 符号の記録はセッションに残さない: 戻したタブには記録がなく（Shell がファイルを読み直して渡す）、渡せば使う
-#[test]
-fn the_record_of_codes_is_not_kept_in_the_session() {
-    let bytes = kept_codes_file();
-    let decoded = decoded_as(&bytes, TextEncoding::ShiftJis);
-    let file = from_file("/tmp/a.txt", &decoded);
-    let text = "≒\nabc\n髙\n";
-    let mut restored = Document::restore(file.snapshot(), text);
-    assert_eq!(restored.kept_bytes(), None);
-    assert_eq!(restored.save_bytes(text), SaveBytes::default());
-    restored.set_original_bytes(decoded.original_bytes);
-    assert_eq!(restored.save_bytes(text), file.save_bytes(text));
-}
-
-/// タブに戻って読み直したら、テキストは同じでも、同じ字の符号だけがほかで変わっていた: 記録を入れ替えて、読み直したと
-/// 知らせる（次の保存はそれで書く）。符号も同じなら知らせない
-#[test]
-fn reading_the_same_text_with_other_codes_tells_that_it_was_read_again() {
-    let config = config();
-    let bytes = kept_codes_file();
-    let mut file = from_file("/tmp/a.txt", &decoded_as(&bytes, TextEncoding::ShiftJis));
-    let same_text = |document: DecodedFile| DocumentEvent::Loaded {
-        path: PathBuf::from("/tmp/a.txt").into(),
-        document,
-        language: Language::default(),
-        detected_before: Language::default(),
-        disk: None,
-        reading: Reading::Unchanged,
-    };
-    assert_eq!(
-        file.handle(
-            same_text(decoded_as(&bytes, TextEncoding::ShiftJis)),
-            &config
-        ),
-        [DocumentEffect::Persist]
-    );
-    // 髙を標準の符号（FBFC）で書き直された
-    let standard = [&[0x87, 0x90][..], b"\r\nabc\n", &[0xFB, 0xFC], b"\r\n"].concat();
-    assert_eq!(
-        file.handle(
-            same_text(decoded_as(&standard, TextEncoding::ShiftJis)),
-            &config
-        ),
-        [
-            DocumentEffect::Persist,
-            DocumentEffect::Notify(DocumentNotice::Reloaded)
-        ]
-    );
-    // 髙は標準の符号になったので、表に残るのは ≒ の 1 字
-    assert_eq!(
-        file.kept_bytes(),
-        Some(KeptCounts {
-            lines: 0,
-            bytes: 0,
-            codes: 1
-        })
-    );
-    assert_eq!(written_by(&file, "≒\nabc\n髙\n"), standard);
 }
 
 /// カーソルが動いただけでは書き出しを頼まない（未保存のタブの全文を写すことになる）
@@ -383,7 +201,6 @@ fn going_back_to_the_saved_revision_has_no_changes() {
             revision: revision(2),
             encoding: TextEncoding::Utf8,
             original_line_endings: None,
-            original_bytes: None,
             detected: Language::default(),
             disk: None,
         },
@@ -563,7 +380,6 @@ fn save_as_detects_language() {
             revision: revision(1),
             encoding: TextEncoding::Utf8,
             original_line_endings: None,
-            original_bytes: None,
             detected: language("TSV"),
             disk: None,
         },
@@ -872,7 +688,6 @@ fn editing_and_saving_keep_the_wrapping_decided_when_read() {
                 revision: revision(1),
                 encoding: TextEncoding::Utf8,
                 original_line_endings: None,
-                original_bytes: None,
                 detected: language("Plain Text"),
                 disk: None,
             },
@@ -2076,7 +1891,6 @@ fn saving_a_file_keeps_its_language() {
             revision: Revision::default(),
             encoding: TextEncoding::Utf8,
             original_line_endings: None,
-            original_bytes: None,
             detected: language("TSV"),
             disk: None,
         },
@@ -2481,7 +2295,6 @@ fn saved_with(disk: Option<DiskStamp>) -> DocumentEvent {
         revision: Revision::default(),
         encoding: TextEncoding::Utf8,
         original_line_endings: None,
-        original_bytes: None,
         detected: Language::default(),
         disk,
     }
@@ -3502,7 +3315,6 @@ fn a_text_emptied_and_filled_again_gets_back_its_final_newline() {
         revision: Revision::default(),
         encoding: TextEncoding::Utf8,
         original_line_endings: None,
-        original_bytes: None,
         detected: Language::default(),
         disk: None,
     };
@@ -3915,7 +3727,6 @@ fn saved_at(edits: usize, disk: Option<DiskStamp>) -> DocumentEvent {
         revision: revision(edits),
         encoding: TextEncoding::Utf8,
         original_line_endings: None,
-        original_bytes: None,
         detected: Language::default(),
         disk,
     }
