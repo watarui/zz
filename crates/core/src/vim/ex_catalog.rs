@@ -4,7 +4,7 @@
 //! どれもこの一覧のどこか（見せる名前・ほかの名前・近いコマンド）に載せる（突き合わせるのは `vim/ex/catalog_tests.rs`）。
 //! 一覧にないものも打てば実行できる（候補の先頭に「そのまま実行」を出すのは `app::ex_palette`）。
 //! キーの一覧（`app::key_list`）もこの一覧を並べる。
-//! 実行した Ex コマンドの行の名前（ログの `ex.ran` の行に書く。[`catalog_name`]・[`FOLDED`]）も、この一覧の行で決める。
+//! 実行した Ex コマンドの行の名前（ログの `ex.ran` の行に書く。`catalog_name`・[`FOLDED`]）も、この一覧の行で決める。
 
 use super::effect::{TabRequest, VimOption};
 use super::ex::{ExCommand, Matching, ShiftDirection};
@@ -402,7 +402,7 @@ const TOGGLED: &str = "`no` を付けた形（`inv` や `!` で入れ替える�
 const WITH_IGNORE_CASE: &str = "`smartcase` は `ignorecase` と組で効く設定で、一覧も自分の行を持たず、\
      `set ignorecase` の行の近いコマンドに載せる（`set nosmartcase` も）";
 
-/// 行の名前を引くとき（[`catalog_name`]）に、打った名前を持つ行でなく、ほかの行に寄せるもの。一覧の近いコマンド
+/// 行の名前を引くとき（`catalog_name`）に、打った名前を持つ行でなく、ほかの行に寄せるもの。一覧の近いコマンド
 /// （[`ExEntry::related`]）は、どれもここで載っている行に寄せる。ここにない名前は、その名前を見せる名前か
 /// ほかの名前に持つ行にする（`:x` は `wq`、`:tabn` は `bn`、`:tabe` は `e`）
 pub const FOLDED: &[Folded] = &[
