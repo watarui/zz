@@ -38,7 +38,7 @@ use zz_core::layout::view::{
 };
 use zz_core::syntax::Language;
 use zz_core::text::history::EmptyLastLine;
-use zz_core::text::{RopeText, Selections, TextChanges, TextSource as _};
+use zz_core::text::{RopeText, Selections, TextChanges, TextSource as _, floor_char_boundary};
 use zz_core::vim::{ScreenRows, Viewport, VisibleLines, WrappedRows};
 
 use crate::theme::{MonoFallbacks as _, mono_font_weight};
@@ -84,6 +84,17 @@ impl PaneOptions {
     }
 }
 
+/// 次に描くときに、どこが見えるようにスクロールするか
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Reveal {
+    /// スクロールしない
+    Nothing,
+    /// 主のカーソル
+    Cursor,
+    /// テキストの位置（テキストの頭からのバイト）
+    At(usize),
+}
+
 /// 本文の画面
 pub(crate) struct TextPane {
     text: RopeText,
@@ -91,8 +102,8 @@ pub(crate) struct TextPane {
     /// 選択の塗り方とカーソルの形（編集するタブはモードで決める）
     shape: SelectionShape,
     cursor_shape: CursorShape,
-    /// 次に描くときに、主のカーソルが見えるようにスクロールするか
-    reveal: bool,
+    /// 次に描くときに、どこが見えるようにスクロールするか
+    reveal: Reveal,
     /// IME の変換中の文字の範囲（下線を引く）
     composition: Vec<Range<usize>>,
     /// 改行で終わるテキストの後ろの空の行を、行として描くか（編集するタブは Vim が決める。読むだけの画面は描かない）
@@ -157,7 +168,7 @@ impl TextPane {
             selections: Selections::cursor(0),
             shape: SelectionShape::Exclusive,
             cursor_shape: CursorShape::Bar,
-            reveal: false,
+            reveal: Reveal::Nothing,
             composition: Vec::new(),
             empty_last_line: EmptyLastLine::Uncounted,
             options,
@@ -233,7 +244,7 @@ impl TextPane {
             self.shapes.clear();
         }
         self.options = options;
-        self.reveal = true;
+        self.reveal = Reveal::Cursor;
         cx.notify();
     }
 
@@ -279,7 +290,14 @@ impl TextPane {
 
     /// 次に描くときに、主のカーソルが見えるようにスクロールする（Core の `follow`）
     pub(crate) fn reveal_cursor(&mut self, cx: &mut Context<Self>) {
-        self.reveal = true;
+        self.reveal = Reveal::Cursor;
+        cx.notify();
+    }
+
+    /// 次に描くときに、テキストの位置 `offset`（テキストの頭からのバイト）が見えるようにスクロールする（足した
+    /// 選択など、主のカーソルでない所を見せる）
+    pub(crate) fn reveal(&mut self, offset: usize, cx: &mut Context<Self>) {
+        self.reveal = Reveal::At(offset);
         cx.notify();
     }
 
@@ -447,12 +465,8 @@ impl TextPane {
             shape: &shape,
         };
         measuring.measure(self.scroll);
-        // カーソルの行は `plan` が測るので、測ったあとに追い、動いた先の見える行を測る
-        if std::mem::take(&mut self.reveal) {
-            let head = self.selections.primary().head();
-            self.scroll = follow(self.scroll, head, &self.text, &screen, measuring.layout);
-            measuring.measure(self.scroll);
-        }
+        let reveal = std::mem::replace(&mut self.reveal, Reveal::Nothing);
+        self.scroll = measuring.reveal(reveal, self.scroll);
         let list = view::view(&input, self.scroll, &screen, &self.layout, 0);
         // 測ってあるが、配置した行がない文字列（色が変わった）は、配置した行だけを作り直す
         let drawn: HashSet<PieceKey> = list
@@ -580,6 +594,32 @@ impl<S: Fn(&Piece) -> (Vec<ShapedRun>, ShapedPiece)> Measuring<'_, S> {
                 let (measured, shaped) = (self.shape)(piece);
                 self.layout.insert(piece, &measured, self.screen);
                 self.shapes.insert(piece.key(), shaped);
+            }
+        }
+    }
+
+    /// `reveal` の所が見えるようにスクロールした位置（動いた先の見える行も配置する）
+    fn reveal(&mut self, reveal: Reveal, scroll: Scroll) -> Scroll {
+        let text = self.input.text;
+        match reveal {
+            Reveal::Nothing => scroll,
+            // カーソルの行は `plan` が測るので、測ったあとに追い、動いた先の見える行を測る
+            Reveal::Cursor => {
+                let head = self.input.selections.primary().head();
+                let scroll = follow(scroll, head, text, self.screen, self.layout);
+                self.measure(scroll);
+                scroll
+            }
+            // ほかの所の行は測っていないことがある（測っていない行は、横には追えない）。追って見える所へ動かし、
+            // 測ってから、もう 1 度追う
+            Reveal::At(offset) => {
+                let offset = floor_char_boundary(text, offset.min(text.len()));
+                let mut scroll = scroll;
+                for _ in 0..2 {
+                    scroll = follow(scroll, offset, text, self.screen, self.layout);
+                    self.measure(scroll);
+                }
+                scroll
             }
         }
     }

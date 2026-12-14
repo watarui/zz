@@ -75,6 +75,17 @@ impl TextPane {
         (head, rect)
     }
 
+    /// 最後に描いた、テキストの位置 `offset` のカーソルの四角（本文の左上から。描いていなければ `None`）
+    pub(crate) fn cursor_rect(&self, offset: usize) -> Option<Rect> {
+        self.drawn
+            .as_ref()?
+            .list
+            .cursors
+            .iter()
+            .find(|cursor| cursor.offset == offset)
+            .map(|cursor| cursor.rect)
+    }
+
     /// 最後に描いたカーソルの位置と形
     pub(crate) fn drawn_cursors(&self) -> Vec<(usize, CursorShape)> {
         self.drawn.as_ref().map_or_else(Vec::new, |drawn| {
