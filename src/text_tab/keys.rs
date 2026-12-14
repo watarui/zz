@@ -102,6 +102,7 @@ impl TextTab {
     ) -> bool {
         self.message = MessageLine::Empty;
         self.read_clipboard(cx);
+        self.prepare(cx);
         let pressed = self.editor.press(input);
         let taken = pressed.taken;
         self.after_press(pressed.requests, window, cx);

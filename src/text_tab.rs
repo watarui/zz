@@ -267,13 +267,20 @@ impl TextTab {
         changed
     }
 
-    /// 今のテキストを本文の画面に渡す
+    /// 今のテキストと、前に渡してからの変更の一覧を本文の画面に渡す
     fn send_text(&mut self, cx: &mut Context<Self>) {
         self.drawn = self.editor.buffer().generation();
         let text = self.editor.text().clone();
+        let changes = self.editor.take_changes();
         let language = self.document.language().clone();
         self.pane
-            .update(cx, |pane, cx| pane.edited(text, &language, cx));
+            .update(cx, |pane, cx| pane.edited(text, &changes, &language, cx));
+    }
+
+    /// Core の入口を呼ぶ前に、最後に描いた画面の見えている範囲と折り返した行の段を渡す（`H` `L` `Ctrl-F` `gj` など）
+    fn prepare(&mut self, cx: &App) {
+        let pane = self.pane.read(cx);
+        self.editor.set_screen(pane.viewport(), pane.screen_rows());
     }
 
     /// 選択の一覧と、Core が決める塗り方・カーソルの形と、IME の変換中の文字の範囲を、本文の画面に渡す

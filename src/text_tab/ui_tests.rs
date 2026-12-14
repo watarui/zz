@@ -329,6 +329,35 @@ fn the_view_follows_the_cursor(cx: &mut TestAppContext) {
     assert_eq!(cursor(&tab, cx), lines.find("line 50").unwrap());
 }
 
+/// `L` `H` は、本文の画面に見えている行の下端・上端へ動く（既定の 30 行でなく、描いた画面の行）
+#[gpui_kit::test]
+fn h_and_l_reach_the_lines_on_screen(cx: &mut TestAppContext) {
+    let lines = (1..=200)
+        .map(|n| format!("line {n}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let (_, tab, cx) = open_text(cx, &lines);
+    keys(cx, "50Gzt");
+    let shown = cx.update(|_, cx| tab.read(cx).pane().read(cx).viewport().visible_lines);
+    let shown = shown.map(|lines| lines.lines()).expect("drawn lines");
+    let line_of = |at: usize| lines[..at].matches('\n').count();
+    keys(cx, "L");
+    assert_eq!(
+        line_of(cursor(&tab, cx)),
+        *shown.end(),
+        "{}",
+        summary(&tab, cx)
+    );
+    keys(cx, "H");
+    assert_eq!(
+        line_of(cursor(&tab, cx)),
+        *shown.start(),
+        "{}",
+        summary(&tab, cx)
+    );
+    assert_eq!(*shown.start(), 49);
+}
+
 /// 数を前に付けたキー（`3x`）
 #[gpui_kit::test]
 fn a_count_repeats_the_command(cx: &mut TestAppContext) {

@@ -29,14 +29,15 @@ use gpui_kit::{
     point, px, relative, size,
 };
 use zz_core::config::{CursorBlinking, TabWidth};
-use zz_core::layout::cache::{LayoutCache, Piece, PieceKey};
+use zz_core::layout::cache::{LayoutCache, LineChange, Piece, PieceKey};
 use zz_core::layout::gutter::Gutter;
 use zz_core::layout::scroll::{Placement, Screen, Scroll, SoftWrap, follow, place};
 use zz_core::layout::view::{
     self, CursorRole, CursorShape, DrawList, Invisibles, SelectionShape, ViewInput, plan,
 };
 use zz_core::syntax::Language;
-use zz_core::text::{RopeText, Selections, TextSource as _};
+use zz_core::text::{RopeText, Selections, TextChanges, TextSource as _};
+use zz_core::vim::{ScreenRows, Viewport, VisibleLines, WrappedRows};
 
 use crate::theme::{MonoFallbacks as _, mono_font_weight};
 use colors::Colors;
@@ -152,12 +153,28 @@ impl TextPane {
         cx.notify();
     }
 
-    /// テキストが変わった（編集するタブ）: `text`（言語 `language`）を描く。測ったものと配置した行を捨て、色を
-    /// 付け直す。スクロール位置は保つ
-    pub(crate) fn edited(&mut self, text: RopeText, language: &Language, cx: &mut Context<Self>) {
+    /// テキストが変わった（編集するタブ）: `text`（言語 `language`）を描く。`changes` は前に渡してからの変更の一覧で、
+    /// 測ったもののうち変わった行だけを捨て（後ろの行の番号はずらす）、スクロール位置も変わった行に合わせて保つ
+    /// （一覧がなければ、測ったものを全部捨てる）。色は付け直すので、配置した行は全部捨てる
+    pub(crate) fn edited(
+        &mut self,
+        text: RopeText,
+        changes: &TextChanges,
+        language: &Language,
+        cx: &mut Context<Self>,
+    ) {
         self.text = text;
         self.selections = self.selections.clamped(&self.text);
-        self.layout.clear();
+        match changes {
+            TextChanges::Each(changes) => {
+                for change in changes {
+                    let change = LineChange::of(change);
+                    self.layout.edited(change);
+                    self.scroll = self.scroll.edited(change);
+                }
+            }
+            TextChanges::All => self.layout.clear(),
+        }
         self.shapes.clear();
         self.colors.replace(self.text.rope(), language, cx);
         cx.notify();
@@ -232,6 +249,39 @@ impl TextPane {
             &self.layout,
         );
         self.scroll_to(scroll, cx);
+    }
+
+    /// 最後に描いた画面の、見えている範囲（Vim の `H` `M` `L` `Ctrl-D` `Ctrl-F` が使う）: 全部見えている画面の行の
+    /// 行と、1 画面の行数（見えている行の数）。余白は、カーソルを追うときに空ける画面の行の数と同じ。まだ描いて
+    /// いなければ既定の値
+    pub(crate) fn viewport(&self) -> Viewport {
+        let Some(drawn) = &self.drawn else {
+            return Viewport::default();
+        };
+        let full = drawn.screen.rows();
+        // 一番上の画面の行が折り返した続きなら、その行の頭は見えていない
+        let head_hidden = drawn
+            .list
+            .rows
+            .first()
+            .is_some_and(|row| row.number.is_none());
+        let lines = VisibleLines::from_rows(
+            drawn.list.rows.iter().take(full).map(|row| row.line),
+            head_hidden,
+        );
+        Viewport {
+            page_lines: lines.as_ref().map_or(1, |lines| lines.lines().count()),
+            visible_lines: lines,
+            scroll_margin: drawn.screen.margin(),
+        }
+    }
+
+    /// 折り返した行の段（Vim の `gj` `gk` が使う。測った行のうち折り返した行の写し）。折り返さないなら `None`
+    pub(crate) fn screen_rows(&self) -> Option<Box<dyn ScreenRows>> {
+        match self.soft_wrap {
+            SoftWrap::On => Some(Box::new(WrappedRows::of(&self.layout))),
+            SoftWrap::Off => None,
+        }
     }
 
     /// キーを受けるフォーカス（ホイールだけを受ける画面にはない）
