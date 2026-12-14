@@ -4,7 +4,9 @@ use std::path::Path;
 use std::sync::Arc;
 
 use gpui_kit::{Entity, EntityInputHandler as _, TestAppContext, VisualTestContext};
-use zz_core::app::document::{Access, Document, DocumentEvent, DocumentNotice, Location};
+use zz_core::app::document::{
+    Access, Document, DocumentEvent, DocumentNotice, KnownDisk, Location,
+};
 use zz_core::app::screen::SCROLL_MARGIN;
 use zz_core::app::tabs::{Pin, Tab, TabId};
 use zz_core::config::{AppConfig, KeyStyle};
@@ -177,6 +179,36 @@ fn an_edited_file_tab_has_unsaved_changes(cx: &mut TestAppContext) {
     // 元に戻すと、保存した版に戻る
     keys(cx, "u");
     assert!(!unsaved(cx), "{}", summary(&tab, cx));
+}
+
+/// 保存済みのファイルのタブは、次に起動したときにファイルを読み、残したカーソルの位置に置く
+#[gpui_kit::test]
+fn a_restored_file_tab_puts_the_cursor_back(cx: &mut TestAppContext) {
+    let text = "one\ntwo\n";
+    let path = std::path::PathBuf::from("/w/a.txt");
+    let decoded = zz_core::encoding::decode(text.as_bytes()).unwrap();
+    let language = crate::languages::detect(&path, text);
+    let document = Document::from_file(path, &decoded, language, KnownDisk::Unknown);
+    let session = Session {
+        tabs: vec![SessionTab {
+            tab: Tab {
+                id: TabId::new(1),
+                pin: Pin::Unpinned,
+            },
+            snapshot: document.snapshot(),
+            text: None,
+            cursor: 5,
+        }],
+        selected: Some(TabId::new(1)),
+        save_temporaries: Vec::new(),
+    };
+    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", text));
+    let (workspace, cx) = open_window(cx, &host, Some(session), text_pane_config());
+    let tab = selected_tab(&workspace, cx);
+    assert_eq!(cursor(&tab, cx), 5, "{}", summary(&tab, cx));
+    let kept = cx.update(|_, cx| tab.read(cx).session_parts().unwrap());
+    assert!(kept.1.is_none(), "a saved file keeps no text");
+    assert_eq!(kept.2, 5);
 }
 
 /// 中身のある無題のテキストのタブは、閉じる前に尋ねる
