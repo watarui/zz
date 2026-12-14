@@ -7,6 +7,7 @@
 use std::path::PathBuf;
 use std::time::{Duration, SystemTime};
 
+use zz_core::app::palette_choices::PaletteChoices;
 use zz_core::app::recent_commands::RecentCommands;
 use zz_core::app::recent_files::RecentFiles;
 use zz_core::cli::Launch;
@@ -50,6 +51,13 @@ pub enum DataJob {
         recent: RecentCommands,
         reply: Reply<std::io::Result<()>>,
     },
+    /// すべてを検索で打った文字と選んだ候補を読む
+    ReadPaletteChoices { reply: Reply<PaletteChoices> },
+    /// すべてを検索で打った文字と選んだ候補を書く（中身を丸ごと置き換える書く仕事）
+    SavePaletteChoices {
+        choices: PaletteChoices,
+        reply: Reply<std::io::Result<()>>,
+    },
     /// セッションを書き出す（中身を丸ごと置き換える書く仕事）
     PersistSession {
         session: Box<Session>,
@@ -74,6 +82,8 @@ pub enum DataKind {
     SaveRecent,
     ReadRecentCommands,
     SaveRecentCommands,
+    ReadPaletteChoices,
+    SavePaletteChoices,
     PersistSession,
     OpenSession,
 }
@@ -116,6 +126,8 @@ impl DataJob {
             Self::SaveRecent { .. } => DataKind::SaveRecent,
             Self::ReadRecentCommands { .. } => DataKind::ReadRecentCommands,
             Self::SaveRecentCommands { .. } => DataKind::SaveRecentCommands,
+            Self::ReadPaletteChoices { .. } => DataKind::ReadPaletteChoices,
+            Self::SavePaletteChoices { .. } => DataKind::SavePaletteChoices,
             Self::PersistSession { .. } => DataKind::PersistSession,
             Self::OpenSession { .. } => DataKind::OpenSession,
         }
@@ -135,10 +147,12 @@ impl DataJob {
             Self::ReadDefinitions { reply } => reply.is_closed(),
             Self::ReadRecent { reply, .. } => reply.is_closed(),
             Self::ReadRecentCommands { reply } => reply.is_closed(),
+            Self::ReadPaletteChoices { reply } => reply.is_closed(),
             Self::MakeConfig { .. }
             | Self::WriteBundledThemes { .. }
             | Self::SaveRecent { .. }
             | Self::SaveRecentCommands { .. }
+            | Self::SavePaletteChoices { .. }
             | Self::PersistSession { .. }
             | Self::OpenSession { .. } => false,
         }
@@ -159,6 +173,9 @@ impl DataKind {
             Self::ReadRecentCommands | Self::SaveRecentCommands => {
                 data_file(recent_store::COMMANDS_FILE_NAME)
             }
+            Self::ReadPaletteChoices | Self::SavePaletteChoices => {
+                data_file(recent_store::CHOICES_FILE_NAME)
+            }
             Self::PersistSession | Self::OpenSession => places.data_dir.clone(),
         }
     }
@@ -167,13 +184,17 @@ impl DataKind {
     pub const fn merging(self) -> Merging {
         match self {
             Self::ConfigModified => Merging::CheckOnly,
-            Self::SaveRecent | Self::SaveRecentCommands | Self::PersistSession => Merging::Replace,
+            Self::SaveRecent
+            | Self::SaveRecentCommands
+            | Self::SavePaletteChoices
+            | Self::PersistSession => Merging::Replace,
             Self::ReadConfig
             | Self::MakeConfig
             | Self::ReadDefinitions
             | Self::WriteBundledThemes
             | Self::ReadRecent
             | Self::ReadRecentCommands
+            | Self::ReadPaletteChoices
             | Self::OpenSession => Merging::Never,
         }
     }
@@ -209,6 +230,12 @@ pub fn run(job: DataJob) {
         }
         DataJob::SaveRecentCommands { recent, reply } => {
             let _ = reply.try_send(recent_store::save_commands(&recent));
+        }
+        DataJob::ReadPaletteChoices { reply } => {
+            let _ = reply.try_send(recent_store::load_choices());
+        }
+        DataJob::SavePaletteChoices { choices, reply } => {
+            let _ = reply.try_send(recent_store::save_choices(&choices));
         }
         DataJob::PersistSession { session, reply } => {
             let started = std::time::Instant::now();

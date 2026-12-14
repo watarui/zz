@@ -100,6 +100,7 @@ impl Workspace {
                     entries,
                     recent,
                     candidates,
+                    choices: this.palette_choices.clone(),
                 }
             },
             window,

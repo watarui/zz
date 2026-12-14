@@ -15,6 +15,7 @@ use gpui_kit::{
 };
 use zz_core::app::ex_palette::RecentExCommands;
 use zz_core::app::go_to_file::{Candidate, Preview, Source};
+use zz_core::app::palette_choices::{Choice, PaletteChoices};
 use zz_core::app::tabs::TabId;
 
 use super::list_height::{self, VISIBLE_ROWS};
@@ -43,6 +44,11 @@ fn describe(event: &PaletteEvent) -> String {
         PaletteEvent::PreviewTheme(name) => format!("preview {name}"),
         PaletteEvent::ChooseTheme(name) => format!("choose {name}"),
         PaletteEvent::SubmitEx(text) => format!("ex {text}"),
+        PaletteEvent::RememberChoice { typed, choice } => match choice {
+            Choice::Command(id) => format!("remember {typed:?} as {}", id.as_str()),
+            Choice::Item(name) => format!("remember {typed:?} as {name}"),
+            Choice::File(path) => format!("remember {typed:?} as {}", path.display()),
+        },
         PaletteEvent::Dismissed => "dismissed".to_string(),
     }
 }
@@ -97,6 +103,7 @@ fn listed(entries: Vec<Entry>) -> PaletteContent {
         entries,
         recent: Vec::new(),
         candidates: Vec::new(),
+        choices: PaletteChoices::default(),
     }
 }
 
@@ -105,7 +112,13 @@ fn enter_runs_the_narrowed_command(cx: &mut TestAppContext) {
     let (_, events, cx) = open(cx, listed(commands()));
     input(cx, "new tab");
     press(cx, "enter");
-    assert_eq!(taken(&events), [format!("run {}", NewTab.name())]);
+    assert_eq!(
+        taken(&events),
+        [
+            "remember \"new tab\" as workspace: new tab".to_string(),
+            format!("run {}", NewTab.name())
+        ]
+    );
 }
 
 /// 入力欄の元に戻す・やり直すは、アプリのショートカット（macOS は Cmd-Z / Cmd-Shift-Z、Linux は Ctrl-Z /
@@ -133,7 +146,10 @@ fn commands_are_found_by_their_japanese_name_in_english(cx: &mut TestAppContext)
     // 表に載ったコマンドは、最近使ったものとして覚えるための ID も返す
     assert_eq!(
         taken(&events),
-        [format!("run {} as workspace.new_tab", NewTab.name())]
+        [
+            "remember \"新しいタブ\" as workspace.new_tab".to_string(),
+            format!("run {} as workspace.new_tab", NewTab.name())
+        ]
     );
 }
 
@@ -158,7 +174,10 @@ fn words_find_commands_by_fuzzy_match(cx: &mut TestAppContext) {
     press(cx, "enter");
     assert_eq!(
         taken(&events),
-        [format!("run {} as tab.toggle_pin", TogglePin.name())]
+        [
+            "remember \"tab pi\" as tab.toggle_pin".to_string(),
+            format!("run {} as tab.toggle_pin", TogglePin.name())
+        ]
     );
 }
 
@@ -175,6 +194,7 @@ fn recent_commands_come_first_and_break_ties(cx: &mut TestAppContext) {
         entries,
         recent: vec![2, 1],
         candidates: Vec::new(),
+        choices: PaletteChoices::default(),
     };
     let (view, events, cx) = open(cx, content);
     input(cx, ">");
@@ -190,7 +210,13 @@ fn recent_commands_come_first_and_break_ties(cx: &mut TestAppContext) {
         ["tab bar: cycle style", "tab: close", "workspace: new tab"]
     );
     press(cx, "enter");
-    assert_eq!(taken(&events), [format!("run {}", TogglePin.name())]);
+    assert_eq!(
+        taken(&events),
+        [
+            "remember \">tab c\" as tab bar: cycle style".to_string(),
+            format!("run {}", TogglePin.name())
+        ]
+    );
 }
 
 /// 一致の良い順に並べ直す（語の頭から続けて一致するものが、離れて一致するものより上）
@@ -209,7 +235,13 @@ fn commands_are_ordered_by_how_well_they_match(cx: &mut TestAppContext) {
     assert_eq!(names(&view, cx), ["tab: close", "workspace: new tab"]);
     press(cx, "down");
     press(cx, "enter");
-    assert_eq!(taken(&events), [format!("run {}", NewTab.name())]);
+    assert_eq!(
+        taken(&events),
+        [
+            "remember \">ta\" as workspace: new tab".to_string(),
+            format!("run {}", NewTab.name())
+        ]
+    );
 }
 
 /// 並べている行の文字（強調する文字を `[…]` で囲み、添え書きは ` | ` のあと）
@@ -690,6 +722,7 @@ fn recent_commands_are_marked_while_the_query_is_empty(cx: &mut TestAppContext) 
         entries,
         recent: vec![2, 1],
         candidates: Vec::new(),
+        choices: PaletteChoices::default(),
     };
     let (view, _, cx) = open(cx, content);
     input(cx, ">");
@@ -751,6 +784,7 @@ fn everywhere() -> PaletteContent {
         entries,
         recent: vec![2, 0, 3, 1],
         candidates,
+        choices: PaletteChoices::default(),
     }
 }
 
@@ -813,6 +847,7 @@ fn a_leading_colon_is_an_ordinary_character_in_everywhere(cx: &mut TestAppContex
         entries: commands(),
         recent: Vec::new(),
         candidates: vec![open_tab(3, "memo", None), recent_file("10:30.txt")],
+        choices: PaletteChoices::default(),
     };
     let (view, _, cx) = open(cx, content);
     input(cx, ":");
@@ -830,6 +865,7 @@ fn everywhere_mixes_files_and_commands(cx: &mut TestAppContext) {
         entries: commands(),
         recent: Vec::new(),
         candidates: vec![open_tab(3, "memo", None), recent_file("news.txt")],
+        choices: PaletteChoices::default(),
     };
     let (view, events, cx) = open(cx, content);
     input(cx, "new");
@@ -839,7 +875,13 @@ fn everywhere_mixes_files_and_commands(cx: &mut TestAppContext) {
     );
     press(cx, "down");
     press(cx, "enter");
-    assert_eq!(taken(&events), [format!("run {}", NewTab.name())]);
+    assert_eq!(
+        taken(&events),
+        [
+            "remember \"new\" as workspace: new tab".to_string(),
+            format!("run {}", NewTab.name())
+        ]
+    );
 }
 
 /// 選んだ行ごとのイベント: コマンドは実行、開いているタブは移る、開いていないファイルは開く
@@ -849,18 +891,28 @@ fn everywhere_turns_each_kind_of_row_into_its_event(cx: &mut TestAppContext) {
     let (_, events, cx) = open(cx, everywhere());
     // 1 行目は直前に使ったコマンド
     press(cx, "enter");
-    assert_eq!(taken(&events), [format!("run {}", TogglePin.name())]);
+    assert_eq!(
+        taken(&events),
+        [
+            "remember \"\" as tab bar: cycle style".to_string(),
+            format!("run {}", TogglePin.name())
+        ]
+    );
     // 4 行目は開いているタブ
     for _ in 0..3 {
         press(cx, "down");
     }
     press(cx, "enter");
+    // 保存していないタブは、覚える形（パス）がないので覚えない
     assert_eq!(taken(&events), ["tab 3"]);
     // 6 行目は最近開いたファイル
     press(cx, "down");
     press(cx, "down");
     press(cx, "enter");
-    assert_eq!(taken(&events), ["open /w/r1.txt"]);
+    assert_eq!(
+        taken(&events),
+        ["remember \"\" as /w/r1.txt", "open /w/r1.txt"]
+    );
 }
 
 // ---- 一覧の高さ（いちばん下の行が切れない） ----
@@ -1010,6 +1062,7 @@ fn no_row_is_cut_at_a_scale_of_1_25(cx: &mut TestAppContext) {
         entries: twenty_commands(),
         recent: vec![3, 5],
         candidates: Vec::new(),
+        choices: PaletteChoices::default(),
     };
     let (_, _, cx) = open(cx, content);
     // `>` でコマンドを全部並べる（最近使ったものの印 `recently used` の行も混ぜる）
@@ -1027,6 +1080,7 @@ fn no_row_is_cut_at_a_scale_of_1_5(cx: &mut TestAppContext) {
         entries: twenty_commands(),
         recent: vec![3, 5],
         candidates: Vec::new(),
+        choices: PaletteChoices::default(),
     };
     let (_, _, cx) = open(cx, content);
     // `>` でコマンドを全部並べる（最近使ったものの印 `recently used` の行も混ぜる）

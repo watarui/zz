@@ -8,6 +8,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
+use zz_core::app::palette_choices::{Choice, PaletteChoices};
 use zz_core::command::CommandId;
 
 use super::{
@@ -165,6 +166,63 @@ fn choosing_a_command_runs_and_remembers_it(cx: &mut TestAppContext) {
     assert_eq!(
         rows(&workspace, cx).first().map(String::as_str),
         Some("workspace: new tab | New Tab <recently used>")
+    );
+}
+
+/// 打った文字で選んだ候補は覚えて保存し、次にその文字の頭を打つと一番上に並ぶ
+#[gpui_kit::test]
+fn a_choice_comes_first_when_its_text_is_typed_again(cx: &mut TestAppContext) {
+    let host = Arc::new(
+        MemoryHost::default()
+            .with_file("/w/notes.txt", "a\n")
+            .with_file("/w/old-notes.txt", "b\n"),
+    );
+    let (workspace, cx) = open(cx, &host, None);
+    open_path(&workspace, cx, "/w/notes.txt");
+    open_path(&workspace, cx, "/w/old-notes.txt");
+    act(cx, ToggleSearchEverywhere);
+    input(cx, "notes");
+    // 名前の頭から一致する `notes.txt` が上
+    let before = rows(&workspace, cx);
+    assert!(before[0].starts_with("[notes]"), "{before:?}");
+    let old = before.iter().position(|row| row.starts_with("old-"));
+    assert!(old.is_some_and(|old| old > 0), "{before:?}");
+    for _ in 0..old.unwrap_or(0) {
+        press(cx, "down");
+    }
+    press(cx, "enter");
+    assert_eq!(
+        host.palette_choices().pairs(),
+        [(
+            "notes".to_string(),
+            Choice::File(PathBuf::from("/w/old-notes.txt"))
+        )]
+    );
+    act(cx, ToggleSearchEverywhere);
+    input(cx, "not");
+    let after = rows(&workspace, cx);
+    assert!(after[0].starts_with("old-"), "{after:?}");
+    // 覚えた文字より長く打ったら（`notes.`）、前の選び方は使わない
+    input(cx, "es.");
+    let longer = rows(&workspace, cx);
+    assert!(longer[0].starts_with("[notes.]"), "{longer:?}");
+}
+
+/// 前の起動で選んだ候補を読み、今の文字に一致すれば一番上に並べる
+#[gpui_kit::test]
+fn choices_from_an_earlier_run_come_first(cx: &mut TestAppContext) {
+    let host = Arc::new(
+        MemoryHost::default().with_palette_choices(PaletteChoices::from_saved([(
+            "tab".to_string(),
+            Choice::Command(CommandId::NewTab),
+        )])),
+    );
+    let (workspace, cx) = open(cx, &host, None);
+    act(cx, ToggleSearchEverywhere);
+    input(cx, "ta");
+    assert_eq!(
+        rows(&workspace, cx).first().map(String::as_str),
+        Some("workspace: new [ta]b | New Tab")
     );
 }
 

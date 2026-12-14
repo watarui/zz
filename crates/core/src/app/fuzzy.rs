@@ -111,6 +111,16 @@ impl FuzzyQuery {
         Self { words, joined }
     }
 
+    /// 語を空白 1 つでつないだもの（小文字にそろえたもの。打ち方の違う同じ入力が同じ文字になる）
+    #[must_use]
+    pub fn text(&self) -> String {
+        self.words
+            .iter()
+            .map(|word| word.iter().collect::<String>())
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
     /// 空白だけか、何も打っていない（どの候補にも一致する）
     #[must_use]
     pub fn is_empty(&self) -> bool {

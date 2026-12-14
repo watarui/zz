@@ -17,6 +17,7 @@ pub mod guide;
 pub mod key_list;
 pub mod open_queue;
 pub mod os_notice;
+pub mod palette_choices;
 pub mod preview;
 pub mod recent_commands;
 pub mod recent_files;

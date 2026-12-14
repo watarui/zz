@@ -2,18 +2,21 @@
 //!
 //! 候補（コマンドの項目と最近使ったものの番号、開いているタブと最近開いたファイル）はウインドウが集めて渡す。
 //! 入力の読み分け（先頭の `>` でコマンドだけ）と並び（入力が空なら 3 つの段、そのほかは混ぜて同じ点数で比べる）は
-//! `zz-core` の [`zz_core::app::search_everywhere`]。ここは並んだ行を描き、選ばれた行をイベントにするだけ。
+//! `zz-core` の [`zz_core::app::search_everywhere`]。前に打った文字で選んだ候補を一番上に移すのも `zz-core`
+//! （[`zz_core::app::palette_choices`]）。ここは並んだ行を描き、選ばれた行をイベントにするだけ。
 //!
 //! 行の形は Vim の `:` の一覧と同じ（[`commands::row`]）: コマンドの行は名前・添え書き・右端にキー、
 //! ファイルの行はファイル名と、添え書きの位置にフォルダ（Go to File と同じ `~/…/`）。
 //! 印は添え書きと同じく小さく薄く、キーの左隣に出す: 最近使ったので上に来ているコマンドは `recently used`、
 //! 開いているタブは `open`。段の見出しは出さない。
 //! 選ばれたら、コマンドは [`PaletteEvent::Run`]、開いているタブは [`PaletteEvent::SelectTab`]、
-//! 開いていないファイルは [`PaletteEvent::OpenPath`]。プレビューは出さない。
+//! 開いていないファイルは [`PaletteEvent::OpenPath`]。その前に、打った文字と選んだ候補を覚えるよう
+//! [`PaletteEvent::RememberChoice`] を出す（保存していないタブは覚えない）。プレビューは出さない。
 
 use gpui_kit::component::command::{Command, CommandItem};
 use gpui_kit::{AnyElement, IntoElement as _};
 use zz_core::app::go_to_file::Candidate;
+use zz_core::app::palette_choices::{Choice, PaletteChoices};
 use zz_core::app::search_everywhere::{Candidates, FileItem, FileOrigin, Listed, Query, Row};
 
 use super::commands::{self, Colors, Marked, entry_row, recently_used, row};
@@ -30,6 +33,12 @@ pub(super) struct Everywhere {
     candidates: Vec<Candidate>,
     /// 候補ごとの、名前に添えるフォルダ（[`files::folder`]）
     folders: Vec<String>,
+    /// 前に打った文字で選んだ候補
+    choices: PaletteChoices,
+    /// コマンドの項目ごとの、覚えるときの形（[`Self::entries`] と同じ順）
+    command_choices: Vec<Choice>,
+    /// ファイルの候補ごとの、覚えるときの形（[`Self::candidates`] と同じ順。保存していないタブは `None`）
+    file_choices: Vec<Option<Choice>>,
     /// 今の入力で並べた行（並べる順）
     shown: Vec<Listed>,
 }
@@ -39,13 +48,28 @@ impl Everywhere {
         entries: Vec<palette_entries::Entry>,
         recent: Vec<usize>,
         candidates: Vec<Candidate>,
+        choices: PaletteChoices,
     ) -> Self {
         let folders = candidates.iter().map(files::folder).collect();
+        let command_choices = entries
+            .iter()
+            .map(|entry| match entry.id {
+                Some(id) => Choice::Command(id),
+                None => Choice::Item(entry.name.clone()),
+            })
+            .collect();
+        let file_choices = candidates
+            .iter()
+            .map(|candidate| candidate.path.clone().map(Choice::File))
+            .collect();
         let mut everywhere = Self {
             entries,
             recent,
             candidates,
             folders,
+            choices,
+            command_choices,
+            file_choices,
             shown: Vec::new(),
         };
         everywhere.narrow("");
@@ -73,7 +97,24 @@ impl Everywhere {
             recent_commands: &self.recent,
             files: &files,
         };
-        self.shown = candidates.list(&Query::parse(query));
+        let query = Query::parse(query);
+        let listed = candidates.list(&query);
+        self.shown = self
+            .choices
+            .put_first(&query, listed, |row| self.row_choice(row));
+    }
+
+    /// 行が指す候補の、覚えるときの形
+    fn row_choice(&self, row: Row) -> Option<&Choice> {
+        match row {
+            Row::Command(index) => self.command_choices.get(index),
+            Row::File(index) => self.file_choices.get(index)?.as_ref(),
+        }
+    }
+
+    /// 並べた `row` 行目を選んだときに覚える形（保存していないタブは覚えない）
+    pub(super) fn choice(&self, row: usize) -> Option<Choice> {
+        self.row_choice(self.shown.get(row)?.row).cloned()
     }
 
     /// 並べた `row` 行目で決めたときのイベント

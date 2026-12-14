@@ -22,6 +22,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use gpui_kit::App;
 use zz_core::app::document::{DiskStamp, NotWritten, WriteIf};
+use zz_core::app::palette_choices::PaletteChoices;
 use zz_core::app::recent_commands::RecentCommands;
 use zz_core::app::recent_files::RecentFiles;
 use zz_core::app::save_method::{Abandon, WritePhase};
@@ -222,6 +223,22 @@ pub trait Host: Send + Sync {
     ) -> HostFuture<Answer<std::io::Result<()>>> {
         merged_answer_of(ask(self, |reply| DataJob::SaveRecentCommands {
             recent,
+            reply,
+        }))
+    }
+
+    /// すべてを検索で打った文字と選んだ候補を読む（ない・読めないときは空）
+    fn read_palette_choices(&self) -> HostFuture<PaletteChoices> {
+        answer_of(ask(self, |reply| DataJob::ReadPaletteChoices { reply }))
+    }
+
+    /// すべてを検索で打った文字と選んだ候補を書き出す。まだ書き始めていない前の頼みがあれば、その中身をこれに替える
+    fn write_palette_choices(
+        &self,
+        choices: PaletteChoices,
+    ) -> HostFuture<Answer<std::io::Result<()>>> {
+        merged_answer_of(ask(self, |reply| DataJob::SavePaletteChoices {
+            choices,
             reply,
         }))
     }

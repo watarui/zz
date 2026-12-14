@@ -71,6 +71,13 @@ impl MemoryHost {
                 *lock(&self.recent_commands) = recent.ids().to_vec();
                 let _ = reply.try_send(Ok(()));
             }
+            DataJob::ReadPaletteChoices { reply } => {
+                let _ = reply.try_send(lock(&self.palette_choices).clone());
+            }
+            DataJob::SavePaletteChoices { choices, reply } => {
+                *lock(&self.palette_choices) = choices;
+                let _ = reply.try_send(Ok(()));
+            }
             DataJob::PersistSession { session, reply } => {
                 let result = {
                     let _span = crate::instrument::span("session.persist");

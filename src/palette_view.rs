@@ -30,6 +30,7 @@ use gpui_kit::{
 use std::path::PathBuf;
 use zz_core::app::ex_palette::{ExChoice, RecentExCommands};
 use zz_core::app::go_to_file::Candidate;
+use zz_core::app::palette_choices::{Choice, PaletteChoices};
 use zz_core::app::tabs::TabId;
 use zz_core::command::CommandId;
 use zz_core::config::NonBlank;
@@ -65,11 +66,13 @@ pub enum PaletteContent {
     },
     /// すべてを検索: コマンドの一覧（並べる順）と、そのうち最近使ったものの番号（新しい順。入力が空なら上に並べ、
     /// 入力があれば点数が同じときだけ上にする）と、ファイルの候補
-    /// （開いているタブと最近開いたファイル。`zz_core::app::search_everywhere::file_candidates` で作ったもの）
+    /// （開いているタブと最近開いたファイル。`zz_core::app::search_everywhere::file_candidates` で作ったもの）と、
+    /// 前に打った文字で選んだ候補（今の文字で始まるものを一番上に並べる）
     Everywhere {
         entries: Vec<palette_entries::Entry>,
         recent: Vec<usize>,
         candidates: Vec<Candidate>,
+        choices: PaletteChoices,
     },
     /// テーマの名前と、今当たっているテーマ（印を付ける）
     Themes {
@@ -103,6 +106,8 @@ pub enum PaletteEvent {
     ChooseTheme(NonBlank),
     /// Vim の `:` で、Vim に渡して実行するコマンドを決めた
     SubmitEx(String),
+    /// すべてを検索で、入力欄の文字 `typed` で `choice` を選んだ（覚えておく。このあとに選んだ候補のイベントが続く）
+    RememberChoice { typed: String, choice: Choice },
     /// 何も選ばずに閉じた（Esc・パレットの外を押した）
     Dismissed,
 }
@@ -150,7 +155,10 @@ impl PaletteView {
                 entries,
                 recent,
                 candidates,
-            } => OpenContent::Everywhere(everywhere::Everywhere::new(entries, recent, candidates)),
+                choices,
+            } => OpenContent::Everywhere(everywhere::Everywhere::new(
+                entries, recent, candidates, choices,
+            )),
             PaletteContent::Themes { names, current } => {
                 let themes = themes::Themes::new(names, current);
                 initial_row = themes.current_row();
@@ -214,7 +222,15 @@ impl PaletteView {
         self.narrow_to_query(cx);
         let event = match &self.content {
             OpenContent::Files(files) => files.chosen(row),
-            OpenContent::Everywhere(everywhere) => everywhere.chosen(row),
+            OpenContent::Everywhere(everywhere) => {
+                if let Some(choice) = everywhere.choice(row) {
+                    cx.emit(PaletteEvent::RememberChoice {
+                        typed: self.query.clone(),
+                        choice,
+                    });
+                }
+                everywhere.chosen(row)
+            }
             OpenContent::Themes(themes) => themes.name(row).map(PaletteEvent::ChooseTheme),
             OpenContent::Ex(ex) => {
                 let query = self.state.read(cx).query(cx);

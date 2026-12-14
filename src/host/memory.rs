@@ -5,6 +5,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
 use zz_core::app::document::{DiskStamp, NotWritten};
+use zz_core::app::palette_choices::PaletteChoices;
 use zz_core::app::save_method::{
     self, AfterFailure, FailedStep, FileFacts, FileKind, FolderKind, InPlaceReason, Ownership,
     Proceed, SaveMethod, TemporaryId, WriteAccess, WritePhase,
@@ -111,6 +112,8 @@ pub struct MemoryHost {
     recent: Mutex<Vec<PathBuf>>,
     /// 最後に書き出された、パレットで最近使ったコマンド
     recent_commands: Mutex<Vec<CommandId>>,
+    /// 最後に書き出された、すべてを検索で打った文字と選んだ候補
+    palette_choices: Mutex<PaletteChoices>,
     /// 設定ファイル
     config: Mutex<ConfigState>,
     /// 動かすよう頼まれた外部コマンド（古い順）
@@ -1387,6 +1390,17 @@ impl MemoryHost {
     /// 最後に書き出された、パレットで最近使ったコマンド（新しい順）
     pub fn recent_commands(&self) -> Vec<CommandId> {
         lock(&self.recent_commands).clone()
+    }
+
+    /// 前の起動ですべてを検索で選んだ候補を置く
+    pub fn with_palette_choices(self, choices: PaletteChoices) -> Self {
+        *lock(&self.palette_choices) = choices;
+        self
+    }
+
+    /// 最後に書き出された、すべてを検索で打った文字と選んだ候補
+    pub fn palette_choices(&self) -> PaletteChoices {
+        lock(&self.palette_choices).clone()
     }
 
     /// `zz` コマンドを入れるよう頼まれたときに返す結果を置く（置き直すまで、何度頼まれても同じものを返す）

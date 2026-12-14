@@ -11,6 +11,7 @@
 use gpui_kit::{
     App, AppContext as _, Context, Div, Entity, InteractiveElement as _, Subscription, Window,
 };
+use zz_core::app::palette_choices::Choice;
 use zz_core::app::tabs::TabsEvent;
 use zz_core::command::CommandId;
 
@@ -253,7 +254,30 @@ impl Workspace {
                 self.choose_theme(name, window, cx);
             }
             PaletteEvent::SubmitEx(text) => self.submit_ex(text, window, cx),
+            PaletteEvent::RememberChoice { typed, choice } => {
+                self.remember_choice(typed, choice.clone(), cx);
+            }
         }
+    }
+
+    /// すべてを検索で打った文字と選んだ候補を覚え、変わったら保存するよう頼む（[`Self::remember_command`] と同じく
+    /// I/O ワーカーで。書けなかったことは、届いたらログに残す。打った文字と候補は書かない）
+    fn remember_choice(&mut self, typed: &str, choice: Choice, cx: &mut Context<Self>) {
+        if !self.palette_choices.chose(typed, choice) {
+            return;
+        }
+        let writing = self
+            .host
+            .write_palette_choices(self.palette_choices.clone());
+        cx.spawn(async move |_, _| {
+            if let Answer::Done(Err(error)) = writing.await {
+                log::warn!(
+                    "recent.choices_save_failed error={}",
+                    crate::logger::value(error)
+                );
+            }
+        })
+        .detach();
     }
 
     /// パレットを閉じ、開いていた機能の後始末をして、選んでいるタブにフォーカスを戻す（`by` は閉じたわけ）

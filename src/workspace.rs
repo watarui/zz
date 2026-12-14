@@ -39,6 +39,7 @@ use zz_core::app::closed::ClosedTabs;
 use zz_core::app::deferred_load::{self, FailedTab, LoadFailure, LoadPurpose, Selection};
 use zz_core::app::document::{DiskStamp, Document, DocumentEvent, HugeLine, KnownDisk, ReadTicket};
 use zz_core::app::key_list;
+use zz_core::app::palette_choices::PaletteChoices;
 use zz_core::app::recent_commands::RecentCommands;
 use zz_core::app::recent_files::RecentFiles;
 use zz_core::app::status_notice::Severity;
@@ -264,6 +265,8 @@ pub struct Workspace {
     recent: RecentFilesTracker,
     /// パレットから最近実行したコマンド（パレットを開いたときに上に並べる）
     recent_commands: RecentCommands,
+    /// すべてを検索で打った文字と選んだ候補（選ぶたびに覚えて保存する）
+    palette_choices: PaletteChoices,
     /// Shift 2 回の見張り（ウインドウに 1 つ）
     double_shift: DoubleShiftWatch,
     /// この起動の間に閉じた、ファイルのあるタブ（開き直すために覚える。セッションには残さない）
@@ -450,10 +453,12 @@ pub struct Remembered {
     pub recent: RecentFiles,
     /// パレットで最近実行したコマンド
     pub recent_commands: RecentCommands,
+    /// すべてを検索で打った文字と選んだ候補
+    pub palette_choices: PaletteChoices,
 }
 
 impl Remembered {
-    /// 最近使ったファイルとコマンドを読み（I/O ワーカーの仕事を待つ）、`session` と合わせる。待つので、ウインドウを
+    /// 最近使ったファイルとコマンドと、すべてを検索で選んだ候補を読み（I/O ワーカーの仕事を待つ）、`session` と合わせる。待つので、ウインドウを
     /// 出す前の起動の準備（とテスト）だけが呼ぶ
     pub fn read(session: Option<Session>, host: &dyn Host) -> Self {
         smol::block_on(async {
@@ -461,6 +466,7 @@ impl Remembered {
                 session,
                 recent: host.read_recent(RecentFiles::LIMIT).await,
                 recent_commands: host.read_recent_commands().await,
+                palette_choices: host.read_palette_choices().await,
             }
         })
     }
@@ -488,6 +494,7 @@ impl Workspace {
             session,
             recent,
             recent_commands,
+            palette_choices,
         } = remembered;
         let session = session.filter(|_| launch.keeps_session());
         let from_session = session.is_some();
@@ -511,6 +518,7 @@ impl Workspace {
             palette: None,
             recent: RecentFilesTracker::new(recent, host.clone()),
             recent_commands,
+            palette_choices,
             double_shift: DoubleShiftWatch::new(window, cx),
             closed: ClosedTabs::default(),
             persisting: None,
