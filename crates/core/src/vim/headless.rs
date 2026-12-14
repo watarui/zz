@@ -420,14 +420,15 @@ impl HeadlessEditor {
     }
 
     /// 描くカーソル: Visual モードなら選択の動く側の端の文字（Vim が選んだ選択なら主の選択の `head`。Vim の外で
-    /// 置いた選択を Vim がまだ受け入れていなければ、Vim のカーソルを文字の境界に丸めた所）、ほかは選択の頭。GUI が
-    /// 描く所と同じ決め（マウスで選んでいる途中の分はない）。ステータスバーの行と列、上下に余白を空けて見せる所も
-    /// ここを読む
+    /// 置いた選択を Vim がまだ受け入れていなければ、Vim のカーソルを文字の境界に丸めた所）。文字を打てるモードか
+    /// Vim を切っていれば主の選択の `head`（選択の動く側の端）、ほかは選択の頭。GUI が描く所と同じ決め（マウスで
+    /// 選んでいる途中の分はない）。ステータスバーの行と列、上下に余白を空けて見せる所もここを読む
     #[must_use]
     pub fn shown_cursor(&self) -> usize {
         match (self.form, self.vim.visual_head()) {
             (SelectionForm::Visual(_), Some(_)) => self.buffer.selections().primary().head(),
             (SelectionForm::Range, Some(head)) => floor_char_boundary(self.text(), head),
+            (_, None) if self.typing_directly() => self.buffer.selections().primary().head(),
             (_, None) => self.selection().start,
         }
     }

@@ -92,13 +92,14 @@ fn selecting_a_match_from_visual_mode_entered_with_ctrl_o_returns_to_insert_mode
     assert_eq!(text(&editor), "one\nx\nthree two\n");
 }
 
-/// Vim を切っていれば、カーソルは一致の後ろ（選択の動く側の端）
+/// Vim を切っていれば、カーソルは一致の後ろ（選択の動く側の端）。描くカーソル（ステータスバーの行と列）もそこ
 #[test]
 fn selecting_a_match_with_vim_off_puts_the_cursor_after_it() {
     let mut editor = plain("one\nthree two\n");
     editor.select_match(10..13);
     assert_eq!(editor.selection(), 10..13);
     assert_eq!(editor.buffer().selections().primary().head(), 13);
+    assert_eq!(editor.shown_cursor(), 13);
 }
 
 /// Insert モードで打っている途中に一致を選んだら、入力を区切る（選ぶ前と後の入力は、別々に戻る）
