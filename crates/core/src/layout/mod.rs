@@ -5,6 +5,7 @@ pub mod cells;
 pub mod cursor;
 pub mod invisibles;
 pub mod line;
+pub mod outline;
 pub mod positions;
 pub mod scroll;
 pub mod status_column;
