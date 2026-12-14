@@ -871,4 +871,6 @@ fn scrollbar<T: TextSource + ?Sized>(
 }
 
 #[cfg(test)]
+pub(crate) mod testing;
+#[cfg(test)]
 mod tests;

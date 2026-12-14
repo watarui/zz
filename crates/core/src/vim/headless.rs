@@ -164,6 +164,12 @@ impl HeadlessEditor {
         self.buffer.text()
     }
 
+    /// 本文の型（テキスト・選択の一覧・元に戻す履歴。読むだけ）
+    #[must_use]
+    pub fn buffer(&self) -> &TextBuffer {
+        &self.buffer
+    }
+
     /// 選択（主の選択の範囲。空ならカーソルの位置）
     #[must_use]
     pub fn selection(&self) -> Range<usize> {
