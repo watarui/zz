@@ -1354,3 +1354,84 @@ proptest! {
         prop_assert_eq!(applied, expected);
     }
 }
+
+/// 段 1 つの、前と後のテキストと選択の一覧
+type StepEnds = ((String, Selections), (String, Selections));
+
+proptest! {
+    /// Rope の上の編集を、前後の選択の一覧と一緒に記録すると、元に戻すとテキストと段の前の一覧が、やり直すと
+    /// テキストと段の後の一覧が戻る（明示の区切りで、いくつかの編集が 1 段になっても）
+    #[test]
+    fn undo_and_redo_restore_the_text_and_the_selections_on_a_rope(
+        text in "[ab\nあ]{0,12}",
+        edits in prop::collection::vec(
+            (
+                0usize..20,
+                0usize..20,
+                "[xい\n]{0,2}",
+                any::<bool>(),
+                prop::collection::vec((0usize..20, 0usize..20), 1..4),
+            ),
+            1..12,
+        ),
+    ) {
+        use crate::text::{RopeText, Selection, Selections};
+        let mut rope = RopeText::new(&text);
+        let mut history = EditHistory::new();
+        let mut selections = Selections::cursor(0);
+        let mut steps: Vec<StepEnds> = Vec::new();
+        let mut step_open = false;
+        history.begin_group();
+        for (a, b, new, starts_step, chosen) in edits {
+            if starts_step && step_open {
+                history.end_group();
+                history.begin_group();
+                step_open = false;
+            }
+            let start = floor_char_boundary(&rope, a.min(b));
+            let end = floor_char_boundary(&rope, a.max(b));
+            if rope.slice(start..end) == new {
+                continue;
+            }
+            let before = selections.clone();
+            let patch = TextPatch::new(&rope, start..end, new.as_str()).unwrap();
+            let cursor = CursorBefore::at(&rope, before.primary().start());
+            if !step_open {
+                steps.push(((rope.whole().into_owned(), before.clone()), (String::new(), before.clone())));
+                step_open = true;
+            }
+            rope.replace(start..end, &new);
+            let chosen = chosen.into_iter().map(|(anchor, head)| Selection::new(anchor, head)).collect();
+            selections = Selections::new(chosen, 0).unwrap().clamped(&rope);
+            history.record_selected(vec![patch], cursor, &before, &selections);
+            if let Some(step) = steps.last_mut() {
+                step.1 = (rope.whole().into_owned(), selections.clone());
+            }
+        }
+        history.end_group();
+        prop_assert_eq!(history.undo_steps(), steps.len());
+        for ((text, selections), _) in steps.iter().rev() {
+            let replay = history.undo().unwrap();
+            let (after, _) = replay.applied(&rope, 0, EmptyLastLine::Uncounted).unwrap();
+            rope = after;
+            prop_assert_eq!(&rope.whole(), text);
+            prop_assert_eq!(replay.selections(), Some(selections));
+        }
+        for (_, (text, selections)) in &steps {
+            let replay = history.redo().unwrap();
+            let (after, _) = replay.applied(&rope, 0, EmptyLastLine::Uncounted).unwrap();
+            rope = after;
+            prop_assert_eq!(&rope.whole(), text);
+            prop_assert_eq!(replay.selections(), Some(selections));
+        }
+    }
+}
+
+/// 選択の一覧を記録しなかった段（Shell と Vim の再生の写しが記録する段）は、選択の一覧を返さない
+#[test]
+fn a_step_recorded_without_selections_returns_none() {
+    let mut t = Typist::new("abc");
+    t.replace(0..1, "x");
+    let replay = t.history.undo().unwrap();
+    assert_eq!(replay.selections(), None);
+}

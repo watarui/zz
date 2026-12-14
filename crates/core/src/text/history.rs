@@ -16,6 +16,9 @@
 //!   （明示の区切りの中なら、区切りに預けたカーソル: [`EditHistory::set_cursor_before`]。Vim がコマンドを打ち始めた
 //!   所）。元に戻したあとは、そこへ戻す。やり直したあとにカーソルを置く所は、それと当てるパッチから
 //!   [`CursorTracker`] が決める（どちらも Neovim と同じきまり）
+//! - **前後の選択の一覧**（[`Selections`]）: 本文の型（`TextBuffer`）が記録した段は、段の最初の編集の前の
+//!   選択の一覧と、最後の編集の後の選択の一覧を持つ（[`EditHistory::record_selected`]）。元に戻すと前の一覧、
+//!   やり直すと後の一覧を返す（[`Replay::selections`]）
 //!
 //! 1 回の編集は、カーソルの数だけのパッチ（当てた順）。複数のカーソルの編集は、後ろの位置から当てる
 //! （前の位置は後ろの編集でずれない）。
@@ -24,6 +27,7 @@ use std::collections::VecDeque;
 use std::fmt;
 use std::ops::Range;
 
+use super::selection::Selections;
 use super::{
     COMPARE_BLOCK, EditableText, TextSource, common_prefix, common_suffix, floor_char_boundary,
     same_head, same_tail,
@@ -680,12 +684,14 @@ fn changed_lines<T: TextSource + ?Sized>(patch: &TextPatch, text: &T) -> (usize,
     (first + above, new.len() - above - below)
 }
 
-/// 元に戻す・やり直すで当てるパッチの列（当てる順）と、その段の変える前のカーソル
+/// 元に戻す・やり直すで当てるパッチの列（当てる順）と、その段の変える前のカーソルと、当てたあとの選択の一覧
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Replay {
     direction: Direction,
     patches: Vec<TextPatch>,
     cursor: CursorBefore,
+    /// 当てたあとの選択の一覧（元に戻すなら段の前、やり直すなら段の後）。選択の一覧を記録しなかった段なら `None`
+    selections: Option<Selections>,
 }
 
 impl Replay {
@@ -699,6 +705,13 @@ impl Replay {
     #[cfg(test)]
     pub(crate) fn cursor(&self) -> CursorBefore {
         self.cursor
+    }
+
+    /// 当てたあとの選択の一覧: 元に戻すなら段の最初の編集の前、やり直すなら段の最後の編集の後
+    /// （[`EditHistory::record_selected`] で記録した段だけ。ほかは `None`）
+    #[must_use]
+    pub fn selections(&self) -> Option<&Selections> {
+        self.selections.as_ref()
     }
 
     /// `text` の写しに全部のパッチを順に当て、当てたあとのテキストと、カーソルを置く所を返す。`cursor` は元に戻す前の
@@ -718,12 +731,29 @@ impl Replay {
         cursor: usize,
         empty_last_line: EmptyLastLine,
     ) -> Result<(T, CursorAfter), PatchError> {
+        self.applied_observing(text, cursor, empty_last_line, |_, _| {})
+    }
+
+    /// [`Self::applied`] と同じだが、パッチを 1 つ当てるたびに、そのパッチと当てた直後のテキストを `observe` に
+    /// 見せる（本文の型が、当てた変更を 1 つずつ記録する: `TextChange`）
+    ///
+    /// # Errors
+    ///
+    /// [`Self::applied`] と同じ
+    pub fn applied_observing<T: EditableText + Clone>(
+        &self,
+        text: &T,
+        cursor: usize,
+        empty_last_line: EmptyLastLine,
+        mut observe: impl FnMut(&TextPatch, &T),
+    ) -> Result<(T, CursorAfter), PatchError> {
         let mut after = text.clone();
         let mut tracker = self.cursor_tracker(text, cursor, empty_last_line);
         for patch in &self.patches {
             patch.check(&after)?;
             tracker.before_patch(patch, &after);
             after.replace(patch.old_range(), patch.new_text());
+            observe(patch, &after);
         }
         let landing = tracker.finish(&after);
         Ok((after, landing))
@@ -981,10 +1011,26 @@ struct Step {
     bytes: usize,
     /// 変える前のカーソル（この段を始めた編集のもの）
     cursor: CursorBefore,
+    /// 前後の選択の一覧（[`EditHistory::record_selected`] で記録したときだけ）
+    selections: Option<StepSelections>,
+}
+
+/// 段の前後の選択の一覧
+#[derive(Debug, Clone)]
+struct StepSelections {
+    /// 段の最初の編集の前
+    before: Selections,
+    /// 段の最後の編集の後
+    after: Selections,
 }
 
 impl Step {
-    fn new(edit: Vec<TextPatch>, before: Revision, after: Revision, cursor: CursorBefore) -> Self {
+    fn new(
+        edit: Vec<TextPatch>,
+        (before, after): (Revision, Revision),
+        cursor: CursorBefore,
+        selections: Option<StepSelections>,
+    ) -> Self {
         Self {
             last_edit: edit.len(),
             bytes: edit.iter().map(TextPatch::bytes).sum(),
@@ -992,7 +1038,22 @@ impl Step {
             before,
             after,
             cursor,
+            selections,
         }
+    }
+
+    /// 段に編集を足したときの、前後の選択の一覧（前は段の最初のまま、後は足した編集の後）
+    fn extend_selections(&mut self, selections: Option<StepSelections>) {
+        let Some(added) = selections else {
+            return;
+        };
+        self.selections = Some(match self.selections.take() {
+            Some(StepSelections { before, .. }) => StepSelections {
+                before,
+                after: added.after,
+            },
+            None => added,
+        });
     }
 
     fn last_edit(&self) -> &[TextPatch] {
@@ -1167,6 +1228,22 @@ impl EditHistory {
         self.record_edit(vec![patch], cursor);
     }
 
+    /// [`Self::record_edit`] と同じく 1 回の編集を記録し、その前後の選択の一覧も段に記録する（段を始めた編集なら
+    /// 前の一覧を、どの編集でも後の一覧を）。本文の型（`TextBuffer`）が使う
+    pub fn record_selected(
+        &mut self,
+        patches: Vec<TextPatch>,
+        cursor: CursorBefore,
+        before: &Selections,
+        after: &Selections,
+    ) {
+        let selections = StepSelections {
+            before: before.clone(),
+            after: after.clone(),
+        };
+        self.record_with(patches, cursor, Some(selections));
+    }
+
     /// 1 回の編集（カーソルの数だけのパッチ。当てた順）を記録する。明示の区切りが開いていればその段に足し、
     /// 開いていなければ、打鍵の自動結合の規則（[`joins`]）でつながれば前の段に、つながらなければ新しい段にする。
     /// やり直せる段は捨てる。何も変えない編集は記録せず、打鍵のつながりを切る。
@@ -1177,6 +1254,16 @@ impl EditHistory {
     /// （Neovim は変える前に段を始める: 字下げだけの行の `cc` は何も変えないが、そのあと抜けて字下げを消しても、
     /// 打っても、段は `cc` のカーソルから）
     pub fn record_edit(&mut self, patches: Vec<TextPatch>, cursor: CursorBefore) {
+        self.record_with(patches, cursor, None);
+    }
+
+    /// [`Self::record_edit`] の中身（`selections` は前後の選択の一覧。記録しないなら `None`）
+    fn record_with(
+        &mut self,
+        patches: Vec<TextPatch>,
+        cursor: CursorBefore,
+        selections: Option<StepSelections>,
+    ) {
         let edit: Vec<TextPatch> = patches
             .into_iter()
             .filter(|patch| !patch.is_noop())
@@ -1226,14 +1313,18 @@ impl EditHistory {
                 merge(&mut step.patches[start..], &edit, kind);
                 step.after = after;
                 step.bytes += added;
+                step.extend_selections(selections);
             }
             (Placement::Append, Some(step)) => {
                 step.last_edit = edit.len();
                 step.patches.extend(edit);
                 step.after = after;
                 step.bytes += added;
+                step.extend_selections(selections);
             }
-            _ => self.undo.push_back(Step::new(edit, before, after, cursor)),
+            _ => self
+                .undo
+                .push_back(Step::new(edit, (before, after), cursor, selections)),
         }
         self.revision = after;
         self.bytes += added;
@@ -1284,11 +1375,13 @@ impl EditHistory {
         self.revision = step.before;
         let patches = step.patches.iter().rev().map(TextPatch::inverse).collect();
         let cursor = step.cursor;
+        let selections = step.selections.as_ref().map(|both| both.before.clone());
         self.redo.push(step);
         Some(Replay {
             direction: Direction::Undo,
             patches,
             cursor,
+            selections,
         })
     }
 
@@ -1300,11 +1393,13 @@ impl EditHistory {
         self.revision = step.after;
         let patches = step.patches.clone();
         let cursor = step.cursor;
+        let selections = step.selections.as_ref().map(|both| both.after.clone());
         self.undo.push_back(step);
         Some(Replay {
             direction: Direction::Redo,
             patches,
             cursor,
+            selections,
         })
     }
 
