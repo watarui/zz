@@ -426,7 +426,7 @@ impl From<&str> for SessionText {
 pub struct Session {
     pub tabs: Vec<SessionTab>,
     pub selected: Option<TabId>,
-    /// 書いている途中だった名前を替える保存の一時ファイル（機微な保存のものは入れない）と、前の起動から消せずに
+    /// 書いている途中だった名前を替える保存の一時ファイルと、前の起動から消せずに
     /// 残っているもの。次の起動で、セッションの持ち主が消す（[`crate::host::Host::remove_save_temporaries`]）
     pub save_temporaries: Vec<PathBuf>,
 }
@@ -807,7 +807,7 @@ fn keep_broken(path: &Path) -> Option<PathBuf> {
         Ok(()) => {
             log::warn!(
                 "session.kept_aside name={}",
-                super::file::logged_name(&kept)
+                crate::logger::file_value(&kept)
             );
             Some(kept)
         }

@@ -10,7 +10,6 @@ use zz_core::app::setup::SetupChoice;
 use zz_core::app::state_file::StateFile;
 use zz_core::config::KeyStyle;
 use zz_core::encoding::TextEncoding;
-use zz_core::syntax::Sensitivity;
 
 use super::{MemoryHost, STATE_FILE};
 use crate::host::io_worker::{DataKind, JobKind};
@@ -33,7 +32,6 @@ fn how(condition: WriteIf) -> SaveHow {
     SaveHow {
         condition,
         parent: ParentFolder::Existing,
-        logged_name: "a.txt".to_string(),
     }
 }
 
@@ -63,7 +61,7 @@ fn jobs_on_lanes_that_are_not_held_run_at_once() {
 fn a_held_lane_runs_its_jobs_in_the_order_asked() {
     let host = MemoryHost::default().with_file("/w/a.txt", "a");
     host.hold_lane("/w/a.txt");
-    let outcome = WriteOutcome::new(Sensitivity::Ordinary);
+    let outcome = WriteOutcome::default();
     let mut saved = host.save_file(
         Path::new("/w/a.txt"),
         Arc::from(&b"b"[..]),
@@ -138,7 +136,7 @@ fn a_kept_save_whose_waiter_is_gone_still_writes() {
         Path::new("/w/a.txt"),
         Arc::from(&b"b"[..]),
         how(WriteIf::Always),
-        WriteOutcome::new(Sensitivity::Ordinary),
+        WriteOutcome::default(),
     ));
     assert_eq!(host.release_lane("/w/a.txt"), 1);
     assert_eq!(text_of(&host, "/w/a.txt").as_deref(), Some("b"));
@@ -196,8 +194,8 @@ fn probing_tells_files_folders_and_missing_paths() {
 fn a_held_lane_starts_the_save_at_its_head_and_keeps_the_rest_waiting() {
     let host = MemoryHost::default().with_file("/w/a.txt", "a");
     host.hold_lane("/w/a.txt");
-    let first = WriteOutcome::new(Sensitivity::Ordinary);
-    let second = WriteOutcome::new(Sensitivity::Ordinary);
+    let first = WriteOutcome::default();
+    let second = WriteOutcome::default();
     drop(host.save_file(
         Path::new("/w/a.txt"),
         Arc::from(&b"b"[..]),
@@ -231,7 +229,7 @@ fn the_write_condition_is_checked_when_the_save_starts() {
     let known = host.stamp("/w/a.txt");
     host.hold_lane("/w/a.txt");
     let mut ahead = host.probe(Path::new("/w/a.txt"));
-    let outcome = WriteOutcome::new(Sensitivity::Ordinary);
+    let outcome = WriteOutcome::default();
     drop(host.save_file(
         Path::new("/w/a.txt"),
         Arc::from(&b"mine"[..]),
@@ -259,7 +257,7 @@ fn a_vacant_save_is_not_written_over_a_file_made_while_waiting() {
     let host = MemoryHost::default();
     host.hold_lane("/w/b.txt");
     let mut ahead = host.probe(Path::new("/w/b.txt"));
-    let outcome = WriteOutcome::new(Sensitivity::Ordinary);
+    let outcome = WriteOutcome::default();
     drop(host.save_file(
         Path::new("/w/b.txt"),
         Arc::from(&b"mine"[..]),

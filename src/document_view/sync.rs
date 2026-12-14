@@ -6,21 +6,17 @@
 //! （[`DocumentView::wrap_after_notice`]）。待つ間にタブが選ばれなくなったら、選ばれたときに知らせを出し直してから
 //! 入れる。
 
-use gpui_kit::{App, Context, Window};
+use gpui_kit::{Context, Window};
 use zz_core::app::change_marks::{ChangeMarksEvent, FileKind};
 use zz_core::app::document::{
     Document, DocumentEffect, DocumentEvent, DocumentNotice, TextSize, TextWeight,
 };
-use zz_core::app::records::FieldMasking;
 use zz_core::config::{AppConfig, TabWidth};
 use zz_core::syntax::Language;
-use zz_core::syntax::registry::first_line_head;
-use zz_core::text::TextSource as _;
 
 use super::editor::{TextChange, editor_language, indent_guides, plugs_in, tab_size};
 use super::{DocumentView, DocumentViewEvent};
 use crate::highlight::{self, ColumnColors, FieldTints};
-use crate::rope_text::RopeText;
 
 /// エディタコンポーネントに最後に入れた値（変わったときだけ入れ直すための覚え）
 pub(super) struct Applied {
@@ -40,10 +36,6 @@ pub(super) struct Applied {
     column_colors: ColumnColors,
     /// 差し込んだハイライトの、固定長のレコードの項目の色（配色が変わったら差し込み直す）
     field_tints: FieldTints,
-    /// 項目の伏せ字（切り替えたら差し込み直す）
-    field_masking: FieldMasking,
-    /// 差し込んだハイライトが項目の色を塗るか（色付けを切っても、伏せるなら差し込む）
-    tinted: bool,
     /// 読み直した中身（と JSON を置き直したもの）で全文を置き換えた直後に、エディタコンポーネントが新しい全文を
     /// 折り返していたか（古い順。置き換えたあとの見た目は折り返しを切る順によらないので、テストで置き換えの途中を
     /// 確かめる）
@@ -72,13 +64,6 @@ enum SoftWrapWait {
 }
 
 impl Applied {
-    /// 伏せる項目の字を消すハイライタを、エディタコンポーネントに差し込むよう頼んであるか（zz が最後に頼んだもの。
-    /// 上流が本当にそれで描いたかは、外から読めない）。頼んでいなければ、伏せている間は本文の全部を帯で覆う
-    pub(super) fn fade_is_plugged(&self) -> bool {
-        self.highlighter == highlight::RECORDS_LANGUAGE
-            && self.field_masking == FieldMasking::Masked
-    }
-
     /// `editor::new_state` がエディタコンポーネントを作るときに渡した値
     pub(super) fn new(
         config: &AppConfig,
@@ -95,8 +80,6 @@ impl Applied {
             highlighter: editor_language(document),
             column_colors,
             field_tints,
-            field_masking: document.field_masking(),
-            tinted: document.highlights(),
             #[cfg(test)]
             reloads: Vec::new(),
             #[cfg(test)]
@@ -134,18 +117,6 @@ impl Applied {
     #[cfg(test)]
     pub(super) fn field_tints(&self) -> FieldTints {
         self.field_tints
-    }
-
-    /// 差し込んだハイライトの、項目の伏せ字（テストで確かめる）
-    #[cfg(test)]
-    pub(super) fn field_masking(&self) -> FieldMasking {
-        self.field_masking
-    }
-
-    /// 差し込んだハイライトが項目の色を塗るか（テストで確かめる）
-    #[cfg(test)]
-    pub(super) fn tinted(&self) -> bool {
-        self.tinted
     }
 
     /// 読み直した中身で置き換えた直後に、エディタコンポーネントが折り返していたか（古い順。テストで確かめる）
@@ -192,18 +163,9 @@ fn wraps(state: &gpui_kit::component::input::EditorState) -> bool {
 
 #[cfg(test)]
 thread_local! {
-    /// このスレッドで、設定を読み直して言語を引き直すときに、今のテキストから写したバイト数の合計
-    /// （とても長い 1 行を丸ごと写していないかを数える）
-    static DETECTION_COPIED_BYTES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// このスレッドで、エディタコンポーネントのハイライトを入れ直した回数（[`DocumentView::sync_language`] が
     /// 同じ言語・同じ色で作り直していないかを数える）
     static HIGHLIGHTER_REBUILDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-/// このスレッドで、設定を読み直して言語を引き直すときに、今のテキストから写したバイト数の合計
-#[cfg(test)]
-pub(super) fn detection_copied_bytes() -> usize {
-    DETECTION_COPIED_BYTES.with(std::cell::Cell::get)
 }
 
 /// このスレッドで、エディタコンポーネントのハイライトを入れ直した回数
@@ -213,31 +175,6 @@ pub(super) fn highlighter_rebuilds() -> usize {
 }
 
 impl DocumentView {
-    /// ファイルの言語を、今の言語の一覧で、パスと今のテキストの 1 行目から引き直す（無題のタブは `None`）。
-    /// パスだけで引き直すと、中身（1 行目）で機微な定義に当たるファイルが当たらないため（[`DocumentEvent::Redetected`]）。
-    /// 当て方は開くときと同じで、解いたパスの表の解いたパス（リンクの先）でも当てる（読み直した定義に、リンクの先
-    /// だけが当たることがあるため。ファイルシステムには触らない。開いたときに付いた守りは下がらない）。
-    /// 写すのは、言語の判定が見る 1 行目の頭（[`first_line_head`]）だけ。設定を保存するたびに開いているタブごとに
-    /// 呼ぶので、とても長い 1 行のファイルを丸ごと写さない
-    pub(super) fn detected_now(&self, cx: &App) -> Option<Language> {
-        let path = self.document.path()?;
-        let text = RopeText(self.editor.read(cx).text());
-        let head = text.slice(first_line_head(&text));
-        #[cfg(test)]
-        DETECTION_COPIED_BYTES.with(|copied| copied.set(copied.get() + head.len()));
-        Some(crate::languages::detect(path, &head))
-    }
-
-    /// まだ解いていなかったこのタブのパスを解いた（解いたパスの表に入った。読まずに作ったタブ）: パスと今の 1 行目
-    /// から言語を引き直して渡す（[`Self::detected_now`]。解いたパスで機微な定義に当たるなら、今の言語によらずその
-    /// 言語にする。決めるのは Core）
-    pub fn redetect_language(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(detected) = self.detected_now(cx) {
-            self.send_document(DocumentEvent::Redetected(detected), window, cx);
-            self.sync_language(cx);
-        }
-    }
-
     /// 設定ファイルが変わった: 折り返し・行番号・タブ幅・Vim の設定を合わせる
     /// （このタブだけ切り替えたもの・`:set ts` で決めたタブの幅は、付帯情報が設定ファイルの値より優先する）
     pub fn set_config(&mut self, config: AppConfig, window: &mut Window, cx: &mut Context<Self>) {
@@ -255,12 +192,6 @@ impl DocumentView {
         let languages = crate::languages::current();
         if let Some(language) = languages.by_name(self.document.language().name()) {
             self.send_document(DocumentEvent::DefinitionReloaded(language), window, cx);
-        }
-        // パスと今の 1 行目から言語を引き直して渡す: 機微な定義に当たるようになったなら、今の言語によらずその言語に
-        // する（定義を読めない間に開いたタブも機微にする）。当たるかは、言語を選び直せるかにも使う。機微でない言語に
-        // 当たるときは、手で選んだ言語を残す（Core が決める）
-        if let Some(detected) = self.detected_now(cx) {
-            self.send_document(DocumentEvent::Redetected(detected), window, cx);
         }
         // 列の色（`theme.csv_palette`）が変わったかもしれない
         self.sync_language(cx);
@@ -403,15 +334,10 @@ impl DocumentView {
         let name = editor_language(&self.document);
         let colors = ColumnColors::current(&self.config, cx);
         let tints = FieldTints::current(cx);
-        let masking = self.document.field_masking();
-        let tinted = self.document.highlights();
         // 差し込まない言語では列の色・項目の色を使わないので、色が変わっても作り直さない（差し込むと Tree-sitter の
         // 色が消える）
         let same_colors = !plugs_in
-            || (colors == self.applied.column_colors
-                && tints == self.applied.field_tints
-                && masking == self.applied.field_masking
-                && tinted == self.applied.tinted);
+            || (colors == self.applied.column_colors && tints == self.applied.field_tints);
         // エディタコンポーネントの言語の名前が変わるか（定義を読み直しただけ・列の色が変わっただけなら同じ名前）
         let renamed = name != self.applied.highlighter;
         // テキストを変えるたびに呼ぶので、何も変わっていなければここで戻る。差し込む言語のハイライトを作り直すと、
@@ -422,17 +348,6 @@ impl DocumentView {
         }
         self.applied.language = language.clone();
         self.applied.highlighter.clone_from(&name);
-        if std::mem::replace(&mut self.applied.field_masking, masking) != masking {
-            log::debug!("records.masking on={}", masking == FieldMasking::Masked);
-        }
-        // 言語・定義・伏せ字が変わると、伏せている所が変わる。不可視文字の枠を置き直す
-        let view = cx.entity().downgrade();
-        self.invisibles.masks_changed(
-            self.document.masks_fields(),
-            view,
-            &self.config.invisibles,
-            cx,
-        );
         // リストを続けるか（Insert モードの Enter と Tab）は言語で決まる
         self.vim.machine.set_settings(
             self.document
@@ -448,10 +363,7 @@ impl DocumentView {
         HIGHLIGHTER_REBUILDS.with(|count| count.set(count.get() + 1));
         self.editor.update(cx, |state, cx| {
             if plugs_in {
-                state.set_highlighter_factory(
-                    highlight::factory(&colors, tints, masking, tinted, language),
-                    cx,
-                );
+                state.set_highlighter_factory(highlight::factory(&colors, tints, language), cx);
             }
             state.set_highlighter(name, cx);
             // 名前が変わったら、前の言語の折りたたみの候補を消す（畳んでいた所も開く）。エディタコンポーネントは、
@@ -464,7 +376,6 @@ impl DocumentView {
         if plugs_in {
             self.applied.column_colors = colors;
             self.applied.field_tints = tints;
-            self.applied.tinted = tinted;
         }
     }
 
@@ -657,9 +568,6 @@ impl DocumentView {
         self.records
             .place(self.document.language(), &self.body, change_strip, cx);
         self.close_stale_field_edit(window, cx);
-        // 開いたまま伏せ字を切り替えたら、入力欄も合わせる
-        self.field_edit
-            .sync_masking(super::records::masking_layout(&self.document), window, cx);
         // 表示を替えたら（どの入口からでも、ここを通る）、前の本文のキーガイドを残さない
         if std::mem::discriminant(&self.body) != shown {
             self.body_switched();

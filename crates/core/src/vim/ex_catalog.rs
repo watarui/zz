@@ -221,12 +221,6 @@ pub const EX_COMMANDS: &[ExEntry] = &[
         crate::text!("Syntax highlighting (nosyntax to turn off)"),
     )
     .with_related(&["set nosyntax"]),
-    entry(
-        "set mask",
-        &[],
-        crate::text!("Mask sensitive record fields (nomask to show them)"),
-    )
-    .with_related(&["set nomask"]),
     with_argument(
         "tabstyle",
         &[],
@@ -448,11 +442,6 @@ pub const FOLDED: &[Folded] = &[
         reason: TOGGLED,
     },
     Folded {
-        typed: "set nomask",
-        row: "set mask",
-        reason: TOGGLED,
-    },
-    Folded {
         typed: "set noic",
         row: "set ignorecase",
         reason: TOGGLED,
@@ -509,7 +498,6 @@ pub(super) fn catalog_name(input: &str, command: &ExCommand) -> Option<&'static 
             VimOption::Table => "set table",
             VimOption::Preview => "set preview",
             VimOption::Highlight => "set syntax",
-            VimOption::Mask => "set mask",
         },
         // `:&` `:&&`（引数のない `:s` も前の置換を繰り返すが、打った名前の `s` の行）
         ExCommand::RepeatSubstitute { .. } if body.starts_with('&') => "&",

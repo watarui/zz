@@ -21,7 +21,7 @@ use zz_core::pattern::Direction;
 use zz_core::text::TextSource as _;
 use zz_core::vim::ModeKind;
 
-use super::{Body, ChangeMarksView, DocumentView, DocumentViewEvent};
+use super::{Body, ChangeMarksView, DocumentView};
 use crate::rope_text::RopeText;
 
 /// 行番号の欄の 1 文字分の幅（文字の大きさに対する割合。等幅フォントの半角の幅より少し広め）
@@ -361,7 +361,6 @@ impl DocumentView {
             &pieces,
         );
         cx.write_to_clipboard(ClipboardItem::new_string(copied));
-        cx.emit(DocumentViewEvent::ClipboardWritten);
         true
     }
 

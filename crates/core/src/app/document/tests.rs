@@ -1241,194 +1241,6 @@ fn record_fields_are_colored_even_in_a_large_text() {
     assert!(!records.highlights());
 }
 
-// MARK: 項目の伏せ字
-
-/// 作り話の固定長のレコードの言語。`masked` なら 1–4 桁目が伏せる項目（`name` を変えると別の言語）
-fn sample_members(name: &str, masked: bool) -> Language {
-    let (top, field) = if masked {
-        ("sensitive = true\n", ", sensitive = true")
-    } else {
-        ("", "")
-    };
-    let mut languages = Languages::builtin();
-    languages.add(
-        crate::syntax::LanguageDefinition::parse(&format!(
-            "name = \"{name}\"\n{top}[records]\nwidth = 8\nencoding = \"Shift_JIS\"\n\
-             [[records.kind]]\nname = \"Member\"\n\
-             fields = [{{ name = \"Pin\", at = 1, len = 4{field} }}]\n"
-        ))
-        .unwrap(),
-    );
-    languages.by_name(name).unwrap()
-}
-
-/// 項目の伏せ字はタブごとで、既定は伏せる。`:set mask` / `nomask` / `mask!` で切り替え、描き直しだけを頼む
-/// （セッションに書き出さない。戻したタブ・新しいタブは伏せる）。同じ言語を選び直しても保つ（別の言語へ替えたときは
-/// 下の `..._masks_fields_again`）。伏せる項目のない言語では、変えずに知らせるだけ
-#[test]
-fn masking_is_per_tab_and_not_persisted() {
-    let config = config();
-    let set = |document: &mut Document, toggle: Toggle| {
-        document.handle(DocumentEvent::SetOption(VimOption::Mask, toggle), &config)
-    };
-    let choose = |document: &mut Document, language: &Language| {
-        document.handle(
-            DocumentEvent::Choose(LanguageChoice::of(language, false)),
-            &config,
-        );
-    };
-    let mut document = Document::untitled();
-    choose(&mut document, &sample_members("Sample Members", true));
-    assert_eq!(document.field_masking(), FieldMasking::Masked);
-    assert!(document.masks_fields());
-    // 3 通り。変わったときだけ描き直してもらい、書き出しは頼まない
-    assert_eq!(
-        set(&mut document, Toggle::Off),
-        vec![DocumentEffect::Highlight]
-    );
-    assert_eq!(document.field_masking(), FieldMasking::Unmasked);
-    assert!(!document.masks_fields());
-    assert_eq!(set(&mut document, Toggle::Off), Vec::new());
-    assert_eq!(
-        set(&mut document, Toggle::On),
-        vec![DocumentEffect::Highlight]
-    );
-    assert_eq!(document.field_masking(), FieldMasking::Masked);
-    assert_eq!(set(&mut document, Toggle::On), Vec::new());
-    assert_eq!(
-        set(&mut document, Toggle::Flip),
-        vec![DocumentEffect::Highlight]
-    );
-    assert_eq!(document.field_masking(), FieldMasking::Unmasked);
-    assert_eq!(
-        set(&mut document, Toggle::Flip),
-        vec![DocumentEffect::Highlight]
-    );
-    assert_eq!(document.field_masking(), FieldMasking::Masked);
-    set(&mut document, Toggle::Off);
-    // 戻したタブは伏せる（付帯情報に欄がない）
-    let restored = Document::restore(document.snapshot(), "");
-    assert_eq!(restored.field_masking(), FieldMasking::Masked);
-    assert!(restored.masks_fields());
-    // 同じ言語を選び直しても保つ（読み直した同じ名前の定義でも）
-    choose(&mut document, &sample_members("Sample Members", true));
-    assert_eq!(document.field_masking(), FieldMasking::Unmasked);
-    document.handle(
-        DocumentEvent::DefinitionReloaded(sample_members("Sample Members", true)),
-        &config,
-    );
-    assert_eq!(document.field_masking(), FieldMasking::Unmasked);
-    // 伏せる項目のない言語では、変えずに知らせるだけ（レコードでない言語も、伏せる項目のないレコードも）
-    for language in [Language::default(), sample_members("Plain Members", false)] {
-        let mut plain = Document::untitled();
-        choose(&mut plain, &language);
-        for toggle in [Toggle::On, Toggle::Off, Toggle::Flip] {
-            assert_eq!(
-                set(&mut plain, toggle),
-                vec![DocumentEffect::Notify(DocumentNotice::NoMaskedFields)]
-            );
-            assert_eq!(plain.field_masking(), FieldMasking::Masked);
-            assert!(!plain.masks_fields());
-        }
-    }
-    assert!(!DocumentNotice::NoMaskedFields.is_error());
-}
-
-/// 伏せる項目のある言語で、伏せ字を「見せる」にしたファイルのタブ（ファイルが機微な定義に当たったタブ）
-fn unmasked_members_file() -> Document {
-    let mut document = Document::from_file(
-        PathBuf::from("/tmp/members.dat"),
-        &loaded("12345678\n", TextEncoding::ShiftJis, LineEnding::Lf),
-        sample_members("Sample Members", true),
-        KnownDisk::Unknown,
-    );
-    document.handle(
-        DocumentEvent::SetOption(VimOption::Mask, Toggle::Off),
-        &config(),
-    );
-    assert_eq!(document.field_masking(), FieldMasking::Unmasked);
-    document
-}
-
-/// 伏せる項目のある言語を手で選び、伏せ字を「見せる」にした無題のタブ（言語を選び直せば替わる）
-fn unmasked_members_untitled() -> Document {
-    let mut document = Document::untitled();
-    let members = sample_members("Sample Members", true);
-    document.handle(
-        DocumentEvent::Choose(LanguageChoice::of(&members, false)),
-        &config(),
-    );
-    document.handle(
-        DocumentEvent::SetOption(VimOption::Mask, Toggle::Off),
-        &config(),
-    );
-    assert_eq!(document.field_masking(), FieldMasking::Unmasked);
-    document
-}
-
-/// 見せたまま、言語のメニューで伏せる項目のある別の言語を選ぶと、伏せに戻す（見せたのは前の定義の項目なので）
-#[test]
-fn choosing_another_language_masks_fields_again() {
-    let mut document = unmasked_members_untitled();
-    let other = sample_members("Other Members", true);
-    document.handle(
-        DocumentEvent::Choose(LanguageChoice::of(&other, false)),
-        &config(),
-    );
-    assert_eq!(document.language(), &other);
-    assert!(document.masks_fields());
-}
-
-/// 見せたまま、ほかの入口（`:set filetype` など）で伏せる項目のある別の言語にしても、伏せに戻す
-#[test]
-fn setting_another_language_masks_fields_again() {
-    let mut document = unmasked_members_untitled();
-    let other = sample_members("Other Members", true);
-    document.handle(DocumentEvent::SetLanguage(other.clone()), &config());
-    assert_eq!(document.language(), &other);
-    assert!(document.masks_fields());
-}
-
-/// 見せたまま読み直して、中身が伏せる項目のある別の言語に当たったら、伏せに戻す
-#[test]
-fn reading_content_of_another_language_masks_fields_again() {
-    let mut document = unmasked_members_file();
-    let other = sample_members("Other Members", true);
-    document.handle(
-        DocumentEvent::Loaded {
-            path: PathBuf::from("/tmp/members.dat").into(),
-            document: loaded("12345678\n", TextEncoding::ShiftJis, LineEnding::Lf),
-            language: other.clone(),
-            detected_before: sample_members("Sample Members", true),
-            disk: None,
-            reading: ASKED,
-        },
-        &config(),
-    );
-    assert_eq!(document.language(), &other);
-    assert!(document.masks_fields());
-}
-
-/// 見せたまま、Shell が引き直した言語が伏せる項目のある別の機微な言語なら、伏せに戻す
-#[test]
-fn a_redetected_language_masks_fields_again() {
-    let mut document = unmasked_members_file();
-    let other = sample_members("Other Members", true);
-    document.handle(DocumentEvent::Redetected(other.clone()), &config());
-    assert_eq!(document.language(), &other);
-    assert!(document.masks_fields());
-}
-
-/// 見せたまま、伏せる項目のある別の機微な言語に当たる名前で保存したら、伏せに戻す
-#[test]
-fn saving_under_another_language_masks_fields_again() {
-    let mut document = unmasked_members_file();
-    let other = sample_members("Other Members", true);
-    document.handle(saved_as("/tmp/members.other", other.clone()), &config());
-    assert_eq!(document.language(), &other);
-    assert!(document.masks_fields());
-}
-
 /// 色付けは、読み直す・セッションから戻すたびに、そのときのテキストの大きさで決め直す。このタブで選んだものは、
 /// 読み直しても保ち、セッションにも残す（戻したタブにも当たる）
 #[test]
@@ -1861,34 +1673,6 @@ fn tab_titles_tell_lines_from_file_names() {
     );
 }
 
-/// 項目を伏せている無題のタブは、本文からタイトルを作らない（保存先の名前の候補も）。見せると本文の行に戻る
-#[test]
-fn a_masked_untitled_tab_is_not_named_after_its_text() {
-    let config = config();
-    let text = StringText::new("ZZMASKED7\n");
-    let mut document = Document::untitled();
-    document.handle(
-        DocumentEvent::Choose(LanguageChoice::of(
-            &sample_members("Sample Members", true),
-            false,
-        )),
-        &config,
-    );
-    assert_eq!(document.title(&text), TabName::Untitled);
-    assert_eq!(
-        document.suggested_name(&text, crate::i18n::UiLanguage::En),
-        "Untitled.txt"
-    );
-    document.handle(
-        DocumentEvent::SetOption(VimOption::Mask, Toggle::Off),
-        &config,
-    );
-    assert_eq!(
-        document.title(&text),
-        TabName::Line("ZZMASKED7".to_string())
-    );
-}
-
 /// 保存先の名前の候補に、パスの区切りを残さない（残すと Linux の保存のダイアログが無いフォルダの下のパスを
 /// 返し、書けない）。ファイルがあればその名前のまま
 #[test]
@@ -1921,27 +1705,6 @@ fn suggested_name_takes_the_extension_of_the_language() {
     assert_eq!(suggest("Markdown"), "notes.md");
     assert_eq!(suggest("JSON"), "notes.json");
     assert_eq!(suggest("Plain Text"), "notes.txt");
-}
-
-/// 機微なタブの保存先の名前の候補は、本文の 1 行目もファイルの名前も使わず、決まった名前に言語の拡張子（訳す）
-#[test]
-fn a_sensitive_tab_suggests_a_fixed_name() {
-    use crate::i18n::UiLanguage as Ui;
-    let mut untitled = Document::untitled();
-    untitled.language = sample_secret(true);
-    let text = StringText::new("ZZSECRET first line");
-    assert_eq!(untitled.suggested_name(&text, Ui::En), "Untitled.zzsecret");
-    assert_eq!(
-        untitled.suggested_name(&text, Ui::Ja),
-        format!("{}.zzsecret", crate::i18n::translate(Ui::Ja, "Untitled"))
-    );
-    let file = sensitive_file();
-    assert_eq!(file.suggested_name(&text, Ui::En), "Untitled.zzsecret");
-    untitled.language = sample_secret(false);
-    assert_eq!(
-        untitled.suggested_name(&text, Ui::En),
-        "ZZSECRET first line.zzsecret"
-    );
 }
 
 /// 空の無題のタブのタイトルだけを訳す。本文の行は同じ文字列でも訳さない
@@ -2723,351 +2486,6 @@ fn a_tab_zz_made_is_disposable_until_written_in() {
     // 空の無題のタブを読み取り専用にしたものは使い捨て（失うものも、戻すものもない）
     untitled.handle(DocumentEvent::ToggleReadOnly, &config());
     assert!(untitled.is_disposable());
-}
-
-/// 作り話の言語（`sensitive` だけを変えられる。同じ名前なので、読み直した定義として渡せる）
-fn sample_secret(sensitive: bool) -> Language {
-    let mut languages = Languages::builtin();
-    languages.add(
-        crate::syntax::LanguageDefinition::parse(&format!(
-            "name = \"Sample Secret\"\nextensions = [\"zzsecret\"]\nsensitive = {sensitive}\n"
-        ))
-        .unwrap(),
-    );
-    languages.by_name("Sample Secret").unwrap()
-}
-
-/// 機微な言語のファイルとして開いた文書
-fn sensitive_file() -> Document {
-    Document::from_file(
-        PathBuf::from("/tmp/data.zzsecret"),
-        &loaded("x", TextEncoding::Utf8, LineEnding::Lf),
-        sample_secret(true),
-        KnownDisk::Unknown,
-    )
-}
-
-/// 付帯情報から答える「機微か」は、戻した文書の答えといつも同じ（まだ画面を作っていないタブは付帯情報で答える）
-#[test]
-fn a_snapshot_answers_sensitivity_like_the_document_it_restores() {
-    let mut untitled = Document::untitled();
-    untitled.handle(
-        DocumentEvent::Choose(LanguageChoice::of(&sample_secret(true), false)),
-        &config(),
-    );
-    let documents = [
-        sensitive_file(),
-        untitled,
-        Document::untitled(),
-        Document::disposable(sample_secret(true)),
-        from_file(
-            "/tmp/a.txt",
-            &loaded("x", TextEncoding::Utf8, LineEnding::Lf),
-        ),
-    ];
-    for document in documents {
-        let snapshot = document.snapshot();
-        assert_eq!(snapshot.is_sensitive(), document.is_sensitive());
-        assert_eq!(
-            snapshot.is_sensitive(),
-            Document::restore(snapshot.clone(), "").is_sensitive()
-        );
-    }
-    assert!(sensitive_file().snapshot().is_sensitive());
-}
-
-/// 機微なタブはセッションにも最近開いたファイルにも残さない。機微でない言語のタブは今までどおり残す
-#[test]
-fn a_sensitive_tab_is_not_kept_in_the_session() {
-    let sensitive = sensitive_file();
-    assert!(sensitive.is_sensitive());
-    assert!(!sensitive.keeps_in_session());
-    assert!(!sensitive.remembers_as_recent());
-    let ordinary = Document::from_file(
-        PathBuf::from("/tmp/data.zzsecret"),
-        &loaded("x", TextEncoding::Utf8, LineEnding::Lf),
-        sample_secret(false),
-        KnownDisk::Unknown,
-    );
-    assert!(!ordinary.is_sensitive());
-    assert!(ordinary.keeps_in_session());
-    assert!(ordinary.remembers_as_recent());
-    // 使い捨てのタブも残さない（作り直せるので）。最近開いたファイルとは関係ない
-    let disposable = Document::disposable(Language::default());
-    assert!(!disposable.is_sensitive());
-    assert!(!disposable.keeps_in_session());
-    let untitled = Document::untitled();
-    assert!(untitled.keeps_in_session());
-}
-
-/// ウインドウを閉じる・終了する前に確かめるのは、セッションに残らないタブで、閉じると失うものがあるときだけ
-#[test]
-fn quit_asks_only_about_tabs_that_are_not_kept() {
-    let content = StringText::new("memo\n");
-    let blank = StringText::new(" \n");
-    let sensitive_untitled = || {
-        let mut document = Document::untitled();
-        document.handle(
-            DocumentEvent::Choose(LanguageChoice::of(&sample_secret(true), false)),
-            &config(),
-        );
-        document
-    };
-    let mut edited_file = sensitive_file();
-    edited_file.handle(edited(1), &config());
-    let mut ordinary_file = from_file(
-        "/tmp/a.txt",
-        &loaded("x", TextEncoding::Utf8, LineEnding::Lf),
-    );
-    ordinary_file.handle(edited(1), &config());
-    let mut ordinary_untitled = Document::untitled();
-    ordinary_untitled.handle(edited(1), &config());
-    let cases = [
-        // 機微 × ファイル × 変更なし / あり
-        (
-            "sensitive saved file",
-            sensitive_file(),
-            &content,
-            CloseCheck::Close,
-        ),
-        (
-            "sensitive edited file",
-            edited_file,
-            &content,
-            CloseCheck::Confirm(Loss::UnsavedChanges),
-        ),
-        // 機微 × 無題 × 空白だけ / 中身あり
-        (
-            "sensitive blank untitled",
-            sensitive_untitled(),
-            &blank,
-            CloseCheck::Close,
-        ),
-        (
-            "sensitive untitled",
-            sensitive_untitled(),
-            &content,
-            CloseCheck::Confirm(Loss::UntitledContent),
-        ),
-        // 機微でないタブは、閉じると失うものがあってもセッションに残るので確かめない
-        (
-            "ordinary edited file",
-            ordinary_file,
-            &content,
-            CloseCheck::Close,
-        ),
-        (
-            "ordinary untitled",
-            ordinary_untitled,
-            &content,
-            CloseCheck::Close,
-        ),
-        // 使い捨てのタブは、機微な言語でも失うものがない
-        (
-            "sensitive disposable",
-            Document::disposable(sample_secret(true)),
-            &content,
-            CloseCheck::Close,
-        ),
-        (
-            "disposable",
-            Document::disposable(Language::default()),
-            &content,
-            CloseCheck::Close,
-        ),
-    ];
-    for (name, document, text, expected) in cases {
-        assert_eq!(document.quit_check(text), expected, "{name}");
-        // 残らないタブは、タブを閉じるときと同じ答え
-        if !document.keeps_in_session() {
-            assert_eq!(
-                document.quit_check(text),
-                document.close_check(text),
-                "{name}"
-            );
-        }
-    }
-}
-
-/// 定義を読み直して機微かが変わったときだけ、書き出しを頼む（セッションに残すかが変わるので）
-#[test]
-fn reloading_a_definition_asks_to_persist_only_when_sensitivity_flips() {
-    let config = config();
-    let mut document = Document::untitled();
-    document.handle(DocumentEvent::SetLanguage(sample_secret(false)), &config);
-    assert!(!document.is_sensitive());
-    // 機微になる
-    assert_eq!(
-        document.handle(
-            DocumentEvent::DefinitionReloaded(sample_secret(true)),
-            &config
-        ),
-        [DocumentEffect::Highlight, DocumentEffect::Persist]
-    );
-    assert!(document.is_sensitive());
-    // 機微のまま（定義だけ差し替える）
-    assert_eq!(
-        document.handle(
-            DocumentEvent::DefinitionReloaded(sample_secret(true)),
-            &config
-        ),
-        [DocumentEffect::Highlight]
-    );
-    // 機微でなくなる
-    assert_eq!(
-        document.handle(
-            DocumentEvent::DefinitionReloaded(sample_secret(false)),
-            &config
-        ),
-        [DocumentEffect::Highlight, DocumentEffect::Persist]
-    );
-    assert!(!document.is_sensitive());
-}
-
-/// 機微かは、いつも今の言語に従う: 選び直す・無題を保存して言語が決まる・名前を付けて保存しても言語は変わらない
-#[test]
-fn choosing_a_language_follows_its_sensitivity() {
-    let config = config();
-    let choose = |document: &mut Document, language: &Language| {
-        document.handle(
-            DocumentEvent::Choose(LanguageChoice::of(language, false)),
-            &config,
-        )
-    };
-    // 選び直す: 機微な言語へ → 機微。機微でない言語へ → 外れる。どちらも書き出しを頼む
-    let mut document = Document::untitled();
-    let effects = choose(&mut document, &sample_secret(true));
-    assert!(document.is_sensitive());
-    assert!(effects.contains(&DocumentEffect::Persist));
-    let effects = choose(&mut document, &Language::default());
-    assert!(!document.is_sensitive());
-    assert!(document.keeps_in_session());
-    assert!(effects.contains(&DocumentEffect::Persist));
-    // 無題でプレーンテキストのタブを、機微な定義に当たる名前で保存 → 機微
-    let mut untitled = Document::untitled();
-    untitled.handle(edited(1), &config);
-    let effects = untitled.handle(
-        DocumentEvent::Saved {
-            path: PathBuf::from("/tmp/data.zzsecret").into(),
-            revision: revision(1),
-            encoding: TextEncoding::Utf8,
-            original_line_endings: None,
-            original_bytes: None,
-            detected: sample_secret(true),
-            disk: None,
-        },
-        &config,
-    );
-    assert!(untitled.is_sensitive());
-    assert!(effects.contains(&DocumentEffect::Persist));
-    // 機微なファイルを、定義に当たらない名前で保存しても、言語は変わらず機微のまま
-    let mut file = sensitive_file();
-    file.handle(edited(1), &config);
-    file.handle(
-        DocumentEvent::Saved {
-            path: PathBuf::from("/tmp/data.txt").into(),
-            revision: revision(1),
-            encoding: TextEncoding::Utf8,
-            original_line_endings: None,
-            original_bytes: None,
-            detected: Language::default(),
-            disk: None,
-        },
-        &config,
-    );
-    assert!(file.is_sensitive());
-}
-
-/// 保存した（`detected` は保存先から引いた言語）
-fn saved_as(path: &str, detected: Language) -> DocumentEvent {
-    DocumentEvent::Saved {
-        path: PathBuf::from(path).into(),
-        revision: revision(1),
-        encoding: TextEncoding::Utf8,
-        original_line_endings: None,
-        original_bytes: None,
-        detected,
-        disk: None,
-    }
-}
-
-/// 機微が勝つ: 機微な定義に当たる名前で保存すると、言語のあるファイルのタブも、言語を選んだ無題のタブも、
-/// プレーンテキストのファイルのタブも機微になる。機微でない言語に当たる名前では、今までどおり変えない
-#[test]
-fn saving_under_a_sensitive_name_makes_any_tab_sensitive() {
-    let config = config();
-    let markdown_file = || {
-        let mut file = from_file(
-            "/tmp/a.md",
-            &loaded("# a\n", TextEncoding::Utf8, LineEnding::Lf),
-        );
-        file.handle(DocumentEvent::SetLanguage(language("Markdown")), &config);
-        file.handle(edited(1), &config);
-        file
-    };
-    let mut chosen_untitled = Document::untitled();
-    chosen_untitled.handle(DocumentEvent::SetLanguage(language("Markdown")), &config);
-    chosen_untitled.handle(edited(1), &config);
-    let mut plain_file = from_file(
-        "/tmp/a.txt",
-        &loaded("a\n", TextEncoding::Utf8, LineEnding::Lf),
-    );
-    plain_file.handle(edited(1), &config);
-    for (name, mut document) in [
-        ("markdown file", markdown_file()),
-        ("untitled with a chosen language", chosen_untitled),
-        ("plain text file", plain_file),
-    ] {
-        assert!(!document.is_sensitive(), "{name}");
-        let effects = document.handle(saved_as("/tmp/b.zzsecret", sample_secret(true)), &config);
-        assert!(document.is_sensitive(), "{name}");
-        assert!(!document.keeps_in_session(), "{name}");
-        assert!(!document.remembers_as_recent(), "{name}");
-        assert_eq!(
-            effects,
-            [DocumentEffect::Highlight, DocumentEffect::Persist],
-            "{name}"
-        );
-    }
-    // 機微でない言語に当たる名前では、言語のあるタブの言語を変えない
-    let mut file = markdown_file();
-    let effects = file.handle(saved_as("/tmp/b.csv", language("CSV")), &config);
-    assert_eq!(file.language(), &language("Markdown"));
-    assert_eq!(effects, [DocumentEffect::Persist]);
-    // 機微なタブを同じ定義の名前で保存し直しても、言語はそのまま（色を付け直さない）
-    let mut sensitive = sensitive_file();
-    sensitive.handle(edited(1), &config);
-    let secret = sensitive.language().clone();
-    let effects = sensitive.handle(saved_as("/tmp/data.zzsecret", secret), &config);
-    assert_eq!(effects, [DocumentEffect::Persist]);
-}
-
-/// 定義を読み直したあと、パスから引き直した言語が機微なら、今の言語によらず替えて書き出しを頼む（定義を読めない
-/// 間にプレーンテキストで開いたタブ）。機微でない言語・同じ定義なら何もしない
-#[test]
-fn a_redetected_sensitive_language_replaces_the_current_one() {
-    let config = config();
-    let mut file = from_file(
-        "/tmp/data.zzsecret",
-        &loaded("x\n", TextEncoding::Utf8, LineEnding::Lf),
-    );
-    assert!(!file.is_sensitive());
-    assert_eq!(
-        file.handle(DocumentEvent::Redetected(language("Markdown")), &config),
-        []
-    );
-    assert_eq!(
-        file.handle(DocumentEvent::Redetected(sample_secret(false)), &config),
-        []
-    );
-    assert!(!file.is_sensitive());
-    let secret = sample_secret(true);
-    assert_eq!(
-        file.handle(DocumentEvent::Redetected(secret.clone()), &config),
-        [DocumentEffect::Highlight, DocumentEffect::Persist]
-    );
-    assert!(file.is_sensitive());
-    assert_eq!(file.handle(DocumentEvent::Redetected(secret), &config), []);
 }
 
 /// セッションから戻したタブに、ファイルを読み直して作った混在の記録を渡すと、元の改行のまま保存する
@@ -4392,231 +3810,6 @@ fn records_with_characters_in_the_file_codes_are_not_asked_about() {
     );
 }
 
-/// 作り話の言語（名前・`sensitive`・ほかの行を選べる）
-fn sample_language(name: &str, sensitive: bool, more: &str) -> Language {
-    let mut languages = Languages::builtin();
-    languages.add(
-        crate::syntax::LanguageDefinition::parse(&format!(
-            "name = \"{name}\"\nsensitive = {sensitive}\n{more}"
-        ))
-        .unwrap(),
-    );
-    languages.by_name(name).unwrap()
-}
-
-/// 言語を替えなかったときの知らせがあるか
-fn kept_notice(effects: &[DocumentEffect]) -> bool {
-    effects.contains(&DocumentEffect::Notify(
-        DocumentNotice::SensitiveLanguageKept,
-    ))
-}
-
-/// ファイルが機微な定義に当たるタブは、ほかの言語（機微な言語も）を選んでも替えず、替えられないと知らせる。
-/// 同じ言語のまま見せ方（表・テキスト）を替えるのは効く。当たらないタブ（手で機微な言語を選んだファイル・無題の
-/// タブ）は、選び直せば替わる
-#[test]
-fn a_tab_whose_file_matches_a_sensitive_definition_keeps_its_language() {
-    let secret_table = sample_language("Sample Secret Table", true, "table = \",\"\n");
-    let other_secret = sample_language("Sample Other Secret", true, "");
-    let markdown = Languages::builtin().by_name("Markdown").unwrap();
-    let file = |language: &Language| {
-        Document::from_file(
-            PathBuf::from("/tmp/data.zzsecret"),
-            &loaded("a,b", TextEncoding::Utf8, LineEnding::Lf),
-            language.clone(),
-            KnownDisk::Unknown,
-        )
-    };
-    let choose = |document: &mut Document, language: &Language, table: bool| {
-        document.handle(
-            DocumentEvent::Choose(LanguageChoice::of(language, table)),
-            &config(),
-        )
-    };
-    // (開いたときの言語, 選ぶ言語, 表で, 替わるか)。開いたときの見せ方は既定のままなので、同じ言語を表でも
-    // テキストでも選べば見せ方が替わる
-    let table: [(&Language, &Language, bool, bool); 6] = [
-        (&secret_table, &markdown, false, false),
-        (&secret_table, &other_secret, false, false),
-        (&secret_table, &secret_table, false, true),
-        (&secret_table, &secret_table, true, true),
-        (&markdown, &other_secret, false, true),
-        (&markdown, &markdown, false, false),
-    ];
-    for (opened, chosen, as_table, changes) in table {
-        let mut document = file(opened);
-        let before = (document.language().clone(), document.options().table);
-        let effects = choose(&mut document, chosen, as_table);
-        let after = (document.language().clone(), document.options().table);
-        let case = format!("{} -> {} table={as_table}", opened.name(), chosen.name());
-        assert_eq!(before != after, changes, "{case}");
-        let refused = opened.is_sensitive() && chosen != opened;
-        assert_eq!(kept_notice(&effects), refused, "{case}");
-        assert_eq!(
-            document.is_sensitive(),
-            opened.is_sensitive() || chosen.is_sensitive(),
-            "{case}"
-        );
-    }
-    // 手で機微な言語を選んだだけのタブ（ファイル・無題）は、選び直せば守りが外れる
-    for mut document in [file(&markdown), Document::untitled()] {
-        choose(&mut document, &other_secret, false);
-        assert!(document.is_sensitive());
-        let effects = choose(&mut document, &markdown, false);
-        assert!(!kept_notice(&effects));
-        assert!(!document.is_sensitive());
-    }
-}
-
-/// 読み直した中身が機微な定義に当たれば、手で選んだ言語によらず機微な言語にし、言語を選び直しても替えない。
-/// 機微でない言語に当たるときは、手で選んだ言語を保つ
-#[test]
-fn reading_content_that_matches_a_sensitive_definition_wins_over_a_chosen_language() {
-    let head = sample_language("Sample Secret Head", true, "first_line = '^ZZHEAD'\n");
-    let markdown = Languages::builtin().by_name("Markdown").unwrap();
-    let plain = Languages::builtin().plain();
-    let reloaded_as = |language: &Language| DocumentEvent::Loaded {
-        path: PathBuf::from("/tmp/a.txt").into(),
-        document: loaded("ZZHEAD x\n", TextEncoding::Utf8, LineEnding::Lf),
-        language: language.clone(),
-        detected_before: plain.clone(),
-        disk: None,
-        reading: ASKED,
-    };
-    let mut document = Document::from_file(
-        PathBuf::from("/tmp/a.txt"),
-        &loaded("x\n", TextEncoding::Utf8, LineEnding::Lf),
-        plain.clone(),
-        KnownDisk::Unknown,
-    );
-    document.handle(DocumentEvent::SetLanguage(markdown.clone()), &config());
-    document.handle(reloaded_as(&plain), &config());
-    assert_eq!(document.language(), &markdown);
-    document.handle(reloaded_as(&head), &config());
-    assert_eq!(document.language(), &head);
-    assert!(document.is_sensitive());
-    let effects = document.handle(DocumentEvent::SetLanguage(markdown.clone()), &config());
-    assert!(kept_notice(&effects));
-}
-
-/// 1 行目（`first_line`）だけで機微な定義に当たったタブは、読み直した中身が当たらなくなっても（ほかのアプリが 1 行目を
-/// 書き換えた・書きかけの空のファイルを読んだ・別の文字コードで読み直した）、機微な言語のままにする（守りを下げない。
-/// 言語を選び直すときと同じ決まり）。読み直した中身が別の機微な定義に当たれば、そちらにする
-#[test]
-fn a_tab_that_matched_a_sensitive_first_line_stays_sensitive_after_reading_again() {
-    let head = sample_language("Sample Secret Head", true, "first_line = '^ZZHEAD'\n");
-    let other_secret = sample_language("Sample Other Secret", true, "");
-    let plain = Languages::builtin().plain();
-    let reloaded = |text: &str, language: &Language| DocumentEvent::Loaded {
-        path: PathBuf::from("/tmp/a.txt").into(),
-        document: loaded(text, TextEncoding::Utf8, LineEnding::Lf),
-        language: language.clone(),
-        detected_before: head.clone(),
-        disk: None,
-        reading: ASKED,
-    };
-    let mut document = Document::from_file(
-        PathBuf::from("/tmp/a.txt"),
-        &loaded("ZZHEAD x\n", TextEncoding::Utf8, LineEnding::Lf),
-        head.clone(),
-        KnownDisk::Unknown,
-    );
-    assert!(document.is_sensitive());
-    for text in ["x\n", ""] {
-        document.handle(reloaded(text, &plain), &config());
-        assert_eq!(document.language(), &head, "{text:?}");
-        assert!(document.is_sensitive(), "{text:?}");
-    }
-    document.handle(reloaded("y\n", &other_secret), &config());
-    assert_eq!(document.language(), &other_secret);
-    // 定義から `sensitive` を外したあとは、読み直した中身の言語に従う
-    let mut document = Document::from_file(
-        PathBuf::from("/tmp/a.txt"),
-        &loaded("ZZHEAD x\n", TextEncoding::Utf8, LineEnding::Lf),
-        head.clone(),
-        KnownDisk::Unknown,
-    );
-    let unmarked = sample_language("Sample Secret Head", false, "first_line = '^ZZHEAD'\n");
-    document.handle(
-        DocumentEvent::DefinitionReloaded(unmarked.clone()),
-        &config(),
-    );
-    document.handle(
-        DocumentEvent::Loaded {
-            path: PathBuf::from("/tmp/a.txt").into(),
-            document: loaded("x\n", TextEncoding::Utf8, LineEnding::Lf),
-            language: plain.clone(),
-            detected_before: unmarked,
-            disk: None,
-            reading: ASKED,
-        },
-        &config(),
-    );
-    assert_eq!(document.language(), &plain);
-    assert!(!document.is_sensitive());
-}
-
-/// ファイルが機微な定義に当たるタブの守りは、保存・読み直し・Shell の引き直しで当たれば付き、そのあと機微でない
-/// 名前で保存し直しても・読み直しで機微でない言語になっても・引き直した言語が機微でなくても外れない（タブは機微の
-/// ままなので）。外れるのは、定義から `sensitive` を外して今の言語が機微でなくなったときだけ。言語を替える別の
-/// 入口（`SetLanguage`）も同じく止める。戻したばかりのタブは、Shell が引き直すまで止めない
-#[test]
-fn whether_a_file_matches_a_sensitive_definition_follows_saves_and_reloads() {
-    let secret = sample_secret(true);
-    let markdown = Languages::builtin().by_name("Markdown").unwrap();
-    let plain = Languages::builtin().plain();
-    let choose_markdown = |document: &mut Document| {
-        let choice = LanguageChoice::of(&markdown, false);
-        kept_notice(&document.handle(DocumentEvent::Choose(choice), &config()))
-    };
-    let set_markdown = |document: &mut Document| {
-        kept_notice(&document.handle(DocumentEvent::SetLanguage(markdown.clone()), &config()))
-    };
-    let reloaded_as = |language: &Language| DocumentEvent::Loaded {
-        path: PathBuf::from("/tmp/a.txt").into(),
-        document: loaded("x\n", TextEncoding::Utf8, LineEnding::Lf),
-        language: language.clone(),
-        detected_before: language.clone(),
-        disk: None,
-        reading: ASKED,
-    };
-    // 保存: 機微な名前で保存すると止め、機微でない名前で保存し直しても、読み直しても止める
-    let mut document = Document::untitled();
-    document.handle(saved_as("/tmp/a.zzsecret", secret.clone()), &config());
-    assert!(choose_markdown(&mut document));
-    document.handle(saved_as("/tmp/a.txt", plain.clone()), &config());
-    assert!(set_markdown(&mut document));
-    document.handle(reloaded_as(&plain), &config());
-    assert!(choose_markdown(&mut document));
-    assert!(document.is_sensitive());
-    // 引き直した言語が機微でなくても止める。定義から `sensitive` を外すと止めない
-    let mut document = sensitive_file();
-    document.handle(DocumentEvent::Redetected(plain.clone()), &config());
-    assert!(choose_markdown(&mut document));
-    document.handle(
-        DocumentEvent::DefinitionReloaded(sample_secret(false)),
-        &config(),
-    );
-    assert!(!document.is_sensitive());
-    assert!(!choose_markdown(&mut document));
-    // 機微でない言語のファイルも、引き直して機微な定義に当たれば止める
-    let mut document = Document::from_file(
-        PathBuf::from("/tmp/data.zzsecret"),
-        &loaded("x", TextEncoding::Utf8, LineEnding::Lf),
-        plain.clone(),
-        KnownDisk::Unknown,
-    );
-    assert!(!set_markdown(&mut document));
-    document.handle(DocumentEvent::Redetected(secret.clone()), &config());
-    assert!(document.is_sensitive());
-    assert!(choose_markdown(&mut document));
-    assert!(set_markdown(&mut document));
-    assert!(document.is_sensitive());
-    // 戻したばかりのタブ
-    let mut restored = Document::restore(sensitive_file().snapshot(), "x");
-    assert!(!choose_markdown(&mut restored));
-}
-
 // MARK: 裏のスレッドでの読み書き（読んでいる間・書いている間）
 
 /// 読み込み中のタブ（開く・戻す読み込みの途中）は、最近開いたファイルに足さない。頼んだ読み直しの途中は足す
@@ -5001,7 +4194,7 @@ fn populate(text: &str) -> DocumentEffect {
 }
 
 /// 読み終えたら、読んだものの付帯情報にして、色付け・中身を入れる・カーソル・書き出しをこの順に頼む。読み込みは
-/// 終わり、編集・保存・読み直しを通す。読み込み中のタブではなくなるので、最近開いたファイルに足す
+/// 終わり、編集・保存・読み直しを通す
 #[test]
 fn opening_takes_what_was_read_and_asks_to_populate() {
     let text = "fn main() {}\n";
@@ -5013,7 +4206,6 @@ fn opening_takes_what_was_read_and_asks_to_populate() {
     );
     let mut document = placeholder_of("/tmp/a.rs");
     assert_eq!(document.file_work(), Some(FileWork::Reading));
-    assert!(!document.remembers_as_recent());
     assert_eq!(
         document.handle(opened_with(&read, text, 3), &config()),
         [
@@ -5034,7 +4226,6 @@ fn opening_takes_what_was_read_and_asks_to_populate() {
         saving(&document, SaveForce::Unforced, Some(stamp(1, 13))),
         Saving::Write
     );
-    assert!(document.remembers_as_recent());
     assert_eq!(document.changes(), Changes::Saved);
 }
 
@@ -5140,13 +4331,21 @@ fn a_language_chosen_while_loading_stays_after_opening() {
     assert_eq!(chosen.language(), &language("Markdown"));
 }
 
+/// 作り話の言語（名前とほかの行を選べる）
+fn sample_language(name: &str, more: &str) -> Language {
+    let mut languages = Languages::builtin();
+    languages.add(
+        crate::syntax::LanguageDefinition::parse(&format!("name = \"{name}\"\n{more}")).unwrap(),
+    );
+    languages.by_name(name).unwrap()
+}
+
 /// 読み込み中に言語の定義を読み直していれば、読んだものの言語と名前が同じでも、仮の画面の（新しい）定義を使う
 #[test]
 fn a_definition_reloaded_while_loading_stays_after_opening() {
-    let old = sample_language("Sample Notes", false, "extensions = [\"zznotes\"]\n");
+    let old = sample_language("Sample Notes", "extensions = [\"zznotes\"]\n");
     let new = sample_language(
         "Sample Notes",
-        false,
         "extensions = [\"zznotes\"]\nline_comment = \"#\"\n",
     );
     let text = "note\n";
@@ -5162,57 +4361,6 @@ fn a_definition_reloaded_while_loading_stays_after_opening() {
     let _ = document.handle(DocumentEvent::DefinitionReloaded(new.clone()), &config());
     let _ = document.handle(opened_with(&read, text, 0), &config());
     assert!(document.language().same_definition(&new));
-}
-
-/// 読んだ中身が機微な定義に当たれば、読み込み中にほかの言語を選んでいても、その言語にする（機微が勝つ）。当たった
-/// タブは、そのあと言語を選び直しても替えない
-#[test]
-fn content_matching_a_sensitive_definition_wins_after_opening() {
-    let secret = sample_language("Sample Header Secret", true, "first_line = \"^SECRET\"\n");
-    let text = "SECRET\nx\n";
-    let read = Document::from_file(
-        PathBuf::from("/tmp/data"),
-        &decoded(text),
-        secret.clone(),
-        KnownDisk::Unknown,
-    );
-    let mut document = placeholder_of("/tmp/data");
-    let _ = document.handle(
-        DocumentEvent::Choose(LanguageChoice::of(&language("Markdown"), false)),
-        &config(),
-    );
-    let _ = document.handle(opened_with(&read, text, 0), &config());
-    assert_eq!(document.language(), &secret);
-    assert!(document.is_sensitive());
-    assert!(!document.keeps_in_session());
-    assert!(!document.remembers_as_recent());
-    assert!(kept_notice(&document.handle(
-        DocumentEvent::SetLanguage(language("Markdown")),
-        &config()
-    )));
-}
-
-/// パスが機微な定義に当たった仮の画面は、読んだもので当たらなくても、当たったタブのまま（どちらかが当たれば当たった）
-#[test]
-fn a_placeholder_that_matched_a_sensitive_definition_stays_matched() {
-    let secret = sample_secret(true);
-    let path = PathBuf::from("/tmp/data.zzsecret");
-    let mut document = Document::from_file(
-        path.clone(),
-        &DecodedFile::empty(),
-        secret.clone(),
-        KnownDisk::Unknown,
-    );
-    let _ = document.handle(DocumentEvent::OpeningStarted, &config());
-    let text = "x\n";
-    let mut read = Document::restore(document.snapshot(), text);
-    assert!(!read.detected_sensitive);
-    read.location = Location::File(path);
-    let _ = document.handle(opened_with(&read, text, 0), &config());
-    assert!(kept_notice(&document.handle(
-        DocumentEvent::SetLanguage(language("Markdown")),
-        &config()
-    )));
 }
 
 /// 読んだテキストが重く、仮の画面は折り返していれば、中身を入れる前に折り返しを切ってもらい、開いたときと同じ
@@ -5325,13 +4473,11 @@ mod opening_model {
         highlights: bool,
         table: Option<Delimiter>,
         previews: bool,
-        sensitive: bool,
         keeps_in_session: bool,
         changes: Changes,
         title: TabName,
         snapshot: Snapshot,
         notice: Option<DocumentNotice>,
-        masks_fields: bool,
     }
 
     fn answers(document: &Document, text: &str, config: &AppConfig) -> Answers {
@@ -5343,13 +4489,11 @@ mod opening_model {
             highlights: document.highlights(),
             table: document.table(config),
             previews: document.previews(),
-            sensitive: document.is_sensitive(),
             keeps_in_session: document.keeps_in_session(),
             changes: document.changes(),
             title: document.title(&StringText::new(text)),
             snapshot: document.snapshot(),
             notice: document.opening_notice(config),
-            masks_fields: document.masks_fields(),
         }
     }
 

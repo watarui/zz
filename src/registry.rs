@@ -57,9 +57,9 @@ use crate::actions::{
     SORT_CONTEXT, Save, SaveAs, SaveOverwriting, SelectLastTab, SelectNextOccurrence, SelectTab1,
     SelectTab2, SelectTab3, SelectTab4, SelectTab5, SelectTab6, SelectTab7, SelectTab8,
     SelectTheme, ShowKeys, TABLE_CONTEXT, ToggleCommandPalette, ToggleDiffLayout, ToggleDiffScope,
-    ToggleFieldMasking, ToggleHighlight, ToggleInvisibles, ToggleKeyGuide, ToggleLineNumbers,
-    TogglePin, TogglePreview, ToggleReadOnly, ToggleSearchEverywhere, ToggleSoftWrap, ToggleTable,
-    ToggleVim, UnfreezeColumns, UseSelectionForFind, UseThisRowAsHeader,
+    ToggleHighlight, ToggleInvisibles, ToggleKeyGuide, ToggleLineNumbers, TogglePin, TogglePreview,
+    ToggleReadOnly, ToggleSearchEverywhere, ToggleSoftWrap, ToggleTable, ToggleVim,
+    UnfreezeColumns, UseSelectionForFind, UseThisRowAsHeader,
 };
 use crate::actions::{CancelRecordFieldEdit, EditRecordField};
 
@@ -1277,15 +1277,6 @@ pub fn commands() -> Vec<CommandRow> {
                     VimOption::Highlight,
                     vim::Toggle::Flip,
                 )),
-            )
-            .menu_as_palette(MenuGroup::ViewToggles),
-        command(CommandId::ToggleFieldMasking, ToggleFieldMasking)
-            .palette_runs(
-                PaletteGroup::Document,
-                "edit: toggle field masking",
-                zz_core::text!("Toggle Field Masking"),
-                &["mask sensitive hide show records"],
-                PaletteRun::Document(DocumentEvent::SetOption(VimOption::Mask, vim::Toggle::Flip)),
             )
             .menu_as_palette(MenuGroup::ViewToggles),
         command(CommandId::ToggleReadOnly, ToggleReadOnly)

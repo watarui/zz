@@ -21,8 +21,7 @@ use std::pin::Pin;
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
 
-use gpui_kit::{App, ClipboardItem};
-use zz_core::app::clipboard_expiry::ClipboardReach;
+use gpui_kit::App;
 use zz_core::app::document::{DiskStamp, NotWritten, WriteIf};
 use zz_core::app::recent_commands::RecentCommands;
 use zz_core::app::recent_files::RecentFiles;
@@ -30,7 +29,6 @@ use zz_core::app::save_method::{Abandon, WritePhase};
 use zz_core::app::state_file::StateFile;
 use zz_core::encoding::FileMode;
 use zz_core::git::GitInfo;
-use zz_core::syntax::Sensitivity;
 
 use zz_core::cli::Launch;
 use zz_core::i18n::Message;
@@ -95,8 +93,6 @@ pub trait Host: Send + Sync {
     ///   あとの印を添える（その場で書く保存が途中で失敗すると、書きかけでファイルが変わる）。
     /// - 書き終える前に終了しても、`outcome` を [`Self::wait_for_writes`] に渡して待て、待ったあとは `outcome` から
     ///   待たずに取り出せる（`outcome` は頼んだ時から書いている途中）。
-    /// - `logged_name` は、書けたときの保存したことのログに書く名前（伏せるかは、頼んだときに画面のスレッドで決める:
-    ///   [`crate::logger::file_value`]。書き終える前にタブを閉じると、ログの切り替えが戻っていることがある）。
     fn save_file(
         &self,
         path: &Path,
@@ -309,13 +305,6 @@ pub trait Host: Send + Sync {
     /// 届くまで書く前の中身が返る（GPUI は届いた知らせで読む先を替える）
     fn read_clipboard(&self, cx: &App) -> Option<String>;
 
-    /// OS のクリップボードを空にする。Linux の Wayland では、zz のウインドウにフォーカスがないと何もしない
-    /// （誤りも返らない。[`Self::clipboard_reach`] で先に尋ねる）
-    fn clear_clipboard(&self, cx: &mut App);
-
-    /// 今、クリップボードへ書けるか（Linux の Wayland は、zz のウインドウにフォーカスがあるときだけ書ける）
-    fn clipboard_reach(&self, cx: &App) -> ClipboardReach;
-
     /// OS の通知（通知センター）に `title` と `body` を出す。前に出したものがまだあれば置き換える（置き換えられる
     /// OS で）。出せない OS・利用者が通知を許していないときは何もしない
     fn notify_os(&self, title: &str, body: &str, cx: &App);
@@ -365,8 +354,6 @@ pub struct SaveHow {
     /// 書いてよい条件（書く直前に確かめる）
     pub condition: WriteIf,
     pub parent: ParentFolder,
-    /// 書けたときの保存したことのログに書く名前（伏せるかは、頼んだときに決める）
-    pub logged_name: String,
 }
 
 /// 書く先の親のフォルダを作るか
@@ -424,9 +411,6 @@ struct OutcomeSlot {
     /// 書いている状態（名前を替える保存か、その場で書く保存か）。裏のスレッドが移し、終了のときに画面のスレッドが
     /// 手放す（[`file::save_if`]）
     phase: Mutex<WritePhase>,
-    /// 機微なタブの保存か、機微な定義に当たる名前への保存か（頼んだときに決める）。機微なら、一時ファイルのパスを
-    /// セッションに書かない（[`WriteOutcome::session_temporary`]）
-    sensitivity: Sensitivity,
 }
 
 impl Default for OutcomeSlot {
@@ -436,7 +420,6 @@ impl Default for OutcomeSlot {
             ended: Condvar::new(),
             closed_on_end: smol::channel::bounded(1),
             phase: Mutex::default(),
-            sensitivity: Sensitivity::default(),
         }
     }
 }
@@ -454,14 +437,6 @@ enum OutcomeState {
 }
 
 impl WriteOutcome {
-    /// 書いている途中の置き場。`sensitivity` は、機微なタブの保存か、機微な定義に当たる名前への保存か
-    pub fn new(sensitivity: Sensitivity) -> Self {
-        Self(Arc::new(OutcomeSlot {
-            sensitivity,
-            ..OutcomeSlot::default()
-        }))
-    }
-
     /// 書いている状態（名前を替える保存なら一時ファイルのパスつき）
     pub fn phase(&self) -> WritePhase {
         self.phase_lock().clone()
@@ -473,12 +448,8 @@ impl WriteOutcome {
         self.phase_lock().abandon()
     }
 
-    /// セッションに書く一時ファイルのパス: 一時ファイルに書いている・手放したときに一時ファイルがあった保存のもの。
-    /// 機微な保存のものは書かない（機微なファイルのパスはセッションに残さない）
+    /// セッションに書く一時ファイルのパス: 一時ファイルに書いている・手放したときに一時ファイルがあった保存のもの
     pub fn session_temporary(&self) -> Option<PathBuf> {
-        if self.0.sensitivity == Sensitivity::Sensitive {
-            return None;
-        }
         match self.phase() {
             WritePhase::ViaTemporary(temporary)
             | WritePhase::Abandoned {
@@ -633,29 +604,6 @@ impl Host for Disk {
 
     fn read_clipboard(&self, cx: &App) -> Option<String> {
         cx.read_from_clipboard().and_then(|item| item.text())
-    }
-
-    /// macOS は、空の一覧を書くと中身を消す（GPUI が `clearContents` を呼ぶ）。Linux は空の一覧を書けないので、
-    /// 空のテキストを書く
-    fn clear_clipboard(&self, cx: &mut App) {
-        let item = if cfg!(target_os = "macos") {
-            ClipboardItem {
-                entries: Vec::new(),
-            }
-        } else {
-            ClipboardItem::new_string(String::new())
-        };
-        cx.write_to_clipboard(item);
-    }
-
-    /// Wayland で書けるのは、zz のウインドウにキーボードかマウスのフォーカスがあるとき。GPUI が尋ねられるのは
-    /// キーボードのフォーカスのあるウインドウだけなので、それがなければ書けないとみなす（待つ側に倒す）
-    fn clipboard_reach(&self, cx: &App) -> ClipboardReach {
-        if cx.compositor_name() == "Wayland" && cx.active_window().is_none() {
-            ClipboardReach::OutOfReach
-        } else {
-            ClipboardReach::Writable
-        }
     }
 
     /// GPUI の OS の通知（Linux は freedesktop の通知、macOS は通知センター）に渡す。印はいつも同じにして、

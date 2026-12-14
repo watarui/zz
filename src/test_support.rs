@@ -16,19 +16,6 @@ use zz_core::text::TextSource as _;
 use crate::document_view::DocumentView;
 use crate::rope_text::RopeText;
 
-/// テストの言語の一覧にいつもある、作り話の機微な定義（どのテストのパスにも当たらない拡張子）。
-///
-/// 言語の一覧はプロセスに 1 つで、並べて動くテストが `languages::keep_for_tests` で機微な定義を足すので、機微な定義が
-/// あるかはテストの順で変わる。まだ解いていないパス（解いたパスの表にない）は、機微な定義があればログで名前を伏せる
-/// （`paths::matches_sensitive`）ので、言語の一覧（`languages`）にもログが引く一覧（`logger`）にも、はじめから
-/// 1 つ置いて、どのテストも機微な定義がある側で確かめる
-pub fn always_sensitive_definition() -> zz_core::syntax::LanguageDefinition {
-    zz_core::syntax::LanguageDefinition::parse(
-        "name = \"Sample Always Sensitive\"\nextensions = [\"zzalways\"]\nsensitive = true\n",
-    )
-    .expect("the definition is valid")
-}
-
 /// アプリのショートカットの修飾キーを付けたキー（macOS は Cmd、Linux は Ctrl。`shortcuts` と同じ）
 pub fn primary(key: &str) -> String {
     if cfg!(target_os = "macos") {

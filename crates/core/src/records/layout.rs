@@ -276,8 +276,6 @@ pub struct FieldSpec {
     /// 値 → 意味
     pub values: BTreeMap<String, String>,
     pub format: Option<FieldFormat>,
-    /// 伏せる項目か（定義の `sensitive`）
-    pub masked: bool,
 }
 
 /// 確かめたレイアウト（言語の定義の `[records]`）
@@ -318,9 +316,6 @@ pub struct RecordField {
     /// 文字で数えるなら UTF-8）と、その意味。キーの昇順
     compared: Vec<(Vec<u8>, String)>,
     format: Option<FieldFormat>,
-    /// 伏せる項目か（定義の `sensitive`。ファイルが機微か（言語の定義のいちばん上の `sensitive`）と分けるため、
-    /// コードの中では「伏せる」と呼ぶ）
-    masked: bool,
 }
 
 /// レイアウトを確かめて見つかった誤り。番号はどれも、定義に書いた順（0 から数える）
@@ -430,16 +425,6 @@ impl RecordLayout {
     pub fn kinds(&self) -> &[RecordKind] {
         &self.kinds
     }
-
-    /// 伏せる項目が、どれかの種類に 1 つでもあるか（呼ぶたびに項目をなめる。項目の数は定義に書いた数なので小さいが、
-    /// 1 行ごとに呼ぶ所では、要る行でだけ呼ぶ）
-    #[must_use]
-    pub fn has_masked_field(&self) -> bool {
-        self.kinds
-            .iter()
-            .flat_map(RecordKind::fields)
-            .any(RecordField::is_masked)
-    }
 }
 
 impl RecordKind {
@@ -517,12 +502,6 @@ impl RecordField {
         }
     }
 
-    /// 伏せる項目か（定義の `sensitive`）
-    #[must_use]
-    pub const fn is_masked(&self) -> bool {
-        self.masked
-    }
-
     /// 項目の中身を比べる形にしたもの（`units`）の意味。`values` になければ `None`。同じ形になるキーが 2 つあれば
     /// （文字コードが Shift_JIS のときの `¥1` と `\1` など）、キーの昇順で先のもの
     pub(super) fn meaning_of(&self, units: &[u8]) -> Option<&str> {
@@ -593,7 +572,6 @@ fn record_kind(
                 values: spec.values,
                 compared,
                 format: spec.format,
-                masked: spec.masked,
             })
         })
         .collect::<Result<_, _>>()?;

@@ -12,12 +12,10 @@ use gpui_kit::{
     Background, Bounds, Entity, Quad, ScaledPixels, SharedString, TestAppContext,
     VisualTestContext, px,
 };
-use zz_core::app::document::{DocumentEvent, LanguageChoice};
 use zz_core::app::tabs::TabId;
 use zz_core::command::CommandId;
 use zz_core::config::{AppConfig, Appearance};
 use zz_core::encoding::FileMode;
-use zz_core::syntax::{LanguageDefinition, Languages};
 
 use super::{
     PaletteScope, act, file, input, last_notice, open, open_path, open_vim, open_with,
@@ -25,8 +23,8 @@ use super::{
     shown, tab_ids, untitled, with_vim, without_vim,
 };
 use crate::actions::{CloseTab, GoToFile, OpenFind, SelectTheme, ToggleCommandPalette};
+use crate::host::Session;
 use crate::host::memory::MemoryHost;
-use crate::host::{Session, SessionText, TextFile, TextRef};
 use crate::test_support::{LogLine, capture_log};
 use crate::workspace::Workspace;
 
@@ -600,180 +598,6 @@ fn go_to_file_selects_an_open_tab_and_previews_its_unsaved_text(cx: &mut TestApp
     assert!(!palette_open(&workspace, cx));
     assert_eq!(tab_ids(&workspace, cx), [1, 2, 3]);
     assert_eq!(selected(&workspace, cx), 2);
-}
-
-/// 機微なタブは、ファイルの検索のプレビューに中身を出さない（素の本文には、伏せる項目の値も出る）
-#[gpui_kit::test]
-fn go_to_file_shows_no_preview_of_a_sensitive_tab(cx: &mut TestAppContext) {
-    let host = Arc::new(MemoryHost::default());
-    let session = Session {
-        tabs: vec![untitled(1, "memo text"), untitled(2, "")],
-        selected: Some(TabId::new(1)),
-        save_temporaries: Vec::new(),
-    };
-    let (workspace, cx) = open(cx, &host, Some(session));
-    let preview = |cx: &mut VisualTestContext| {
-        act(cx, GoToFile);
-        input(cx, "memo");
-        let preview = workspace.read_with(cx, |workspace, cx| {
-            let open = workspace.palette.as_ref()?;
-            open.view.read(cx).preview_text(cx)
-        });
-        press(cx, "escape");
-        preview
-    };
-    assert_eq!(preview(cx).as_deref(), Some("memo text"));
-    // 選んでいるタブを機微な言語にする（言語のメニューで選ぶのと同じ道）
-    let mut languages = Languages::builtin();
-    languages
-        .add(LanguageDefinition::parse("name = \"Sample Secret\"\nsensitive = true\n").unwrap());
-    let choice = LanguageChoice::of(&languages.by_name("Sample Secret").unwrap(), false);
-    cx.update(|window, cx| {
-        let view = workspace.read(cx).selected_document().cloned().unwrap();
-        view.update(cx, |view, cx| {
-            view.send_document(DocumentEvent::Choose(choice), window, cx);
-        });
-    });
-    cx.run_until_parked();
-    // 同じ候補を選んでも、プレビューは空のまま
-    assert_eq!(preview(cx).as_deref(), Some(""));
-}
-
-/// リンクの先だけが機微な定義に当たるファイルは、ファイルの検索のプレビューにも中身を出さない。候補の一覧は
-/// 字面だけで当てるが（打つたびに何十件も引く）、プレビューは選んだ 1 件なので解いたパスの表の解いたパス（リンクの
-/// 先）でも当てる。
-///
-/// リンクは `MemoryHost` が持ち、解いたパスは I/O ワーカーの仕事が解いて表に入れる（先頭を読む仕事）。定義を足すのは
-/// 一覧を読み終えたあと（起動のときに足すと、最近使ったファイルの見直しがこのパスを落とすので、候補そのものが
-/// なくなる）。定義のフォルダの名前は、ほかのテストに当たらないもの
-#[gpui_kit::test]
-fn go_to_file_shows_no_preview_of_a_file_sensitive_only_through_a_link(cx: &mut TestAppContext) {
-    let host = Arc::new(
-        MemoryHost::default()
-            .with_symlink("/w/plink", "/w/zzpalettevault")
-            .with_file("/w/zzpalettevault/secret.txt", "secret text\n"),
-    );
-    host.save_recent(&zz_core::app::recent_files::RecentFiles::from_saved(
-        [PathBuf::from("/w/plink/secret.txt")],
-        10,
-    ));
-    let (workspace, cx) = open(cx, &host, None);
-    let preview = |cx: &mut VisualTestContext| {
-        act(cx, GoToFile);
-        input(cx, "secret");
-        let preview = workspace.read_with(cx, |workspace, cx| {
-            let open = workspace.palette.as_ref()?;
-            open.view.read(cx).preview_text(cx)
-        });
-        press(cx, "escape");
-        preview
-    };
-    // 定義を足す前は、ふつうのファイルとして中身が出る
-    assert_eq!(preview(cx).as_deref(), Some("secret text"));
-    crate::languages::keep_for_tests(
-        LanguageDefinition::parse(
-            "name = \"Sample Palette Vault\"\npaths = [\"zzpalettevault/*\"]\nsensitive = true\n",
-        )
-        .expect("the definition is valid"),
-    );
-    assert_eq!(preview(cx).as_deref(), Some(""));
-}
-
-/// 1 行目（`first_line`）だけで機微な定義に当たるファイルは、タブで開いていなくても、ファイルの検索のプレビューに
-/// 中身を出さない（タブで開けば機微なタブになるのと同じ）。定義を足すのは一覧を読み終えたあと（起動のときに
-/// 足すと、最近使ったファイルの見直しがこのパスを落とすので、候補そのものがなくなる）
-#[gpui_kit::test]
-fn go_to_file_shows_no_preview_of_a_file_sensitive_only_by_its_first_line(cx: &mut TestAppContext) {
-    let path = PathBuf::from("/w/zzfirstline-memo.txt");
-    let host = Arc::new(
-        MemoryHost::default().with_file("/w/zzfirstline-memo.txt", "ZZFIRSTLINE secret\n"),
-    );
-    host.save_recent(&zz_core::app::recent_files::RecentFiles::from_saved(
-        [path],
-        10,
-    ));
-    let (workspace, cx) = open(cx, &host, None);
-    let preview = |cx: &mut VisualTestContext| {
-        act(cx, GoToFile);
-        input(cx, "zzfirstline");
-        let preview = workspace.read_with(cx, |workspace, cx| {
-            let open = workspace.palette.as_ref()?;
-            open.view.read(cx).preview_text(cx)
-        });
-        press(cx, "escape");
-        preview
-    };
-    // 定義を足す前は、ふつうのファイルとして中身が出る
-    assert_eq!(preview(cx).as_deref(), Some("ZZFIRSTLINE secret"));
-    crate::languages::keep_for_tests(
-        LanguageDefinition::parse(
-            "name = \"Sample First Line Secret\"\nfirst_line = '^ZZFIRSTLINE'\nsensitive = true\n",
-        )
-        .expect("the definition is valid"),
-    );
-    assert_eq!(preview(cx).as_deref(), Some(""));
-}
-
-/// 開いているタブの候補を `query` で選んだときの、ファイルの検索のプレビュー（パレットは閉じて返す）
-fn tab_preview(
-    workspace: &Entity<Workspace>,
-    cx: &mut VisualTestContext,
-    query: &str,
-) -> Option<String> {
-    act(cx, GoToFile);
-    input(cx, query);
-    let preview = workspace.read_with(cx, |workspace, cx| {
-        let open = workspace.palette.as_ref()?;
-        open.view.read(cx).preview_text(cx)
-    });
-    press(cx, "escape");
-    preview
-}
-
-/// セッションから戻して、まだ画面を作っていないタブも、本文の 1 行目だけで機微な定義に当たれば、ファイルの検索の
-/// プレビューに中身を出さない（画面を作れば、1 行目で機微なタブになるのと同じ）。ディスクのファイルはふつうの
-/// 中身にしておき、プレビューがディスクに回って出すのでもないことを見る
-#[gpui_kit::test]
-fn go_to_file_shows_no_preview_of_a_restored_tab_sensitive_only_by_its_first_line(
-    cx: &mut TestAppContext,
-) {
-    let host = Arc::new(MemoryHost::default().with_file("/w/zzdeferred-memo.txt", "plain\n"));
-    let mut restored = file(2, "/w/zzdeferred-memo.txt");
-    restored.text = Some("ZZDEFERRED secret\n".into());
-    let (workspace, cx) = open(cx, &host, Some(session(vec![untitled(1, ""), restored], 1)));
-    // 定義を足す前は、ふつうのタブとして保存前の本文が出る
-    assert_eq!(
-        tab_preview(&workspace, cx, "zzdeferred").as_deref(),
-        Some("ZZDEFERRED secret")
-    );
-    crate::languages::keep_for_tests(
-        LanguageDefinition::parse(
-            "name = \"Sample Deferred Secret\"\nfirst_line = '^ZZDEFERRED'\nsensitive = true\n",
-        )
-        .expect("the definition is valid"),
-    );
-    assert_eq!(
-        tab_preview(&workspace, cx, "zzdeferred").as_deref(),
-        Some("")
-    );
-}
-
-/// 機微なタブとして開こうとして本文を読めず、画面を作らないまま残したタブは、ファイルの検索のプレビューに、
-/// 読んでおいた本文の先頭を出さない（パスは機微な定義に当たらず、言語だけが機微なタブ）
-#[gpui_kit::test]
-fn go_to_file_shows_no_preview_of_a_sensitive_tab_kept_unread(cx: &mut TestAppContext) {
-    let host = Arc::new(MemoryHost::default());
-    let mut kept = file(2, "/w/zzkept-memo.txt");
-    kept.snapshot.language = super::sensitive_tests::sample_secret();
-    // 本文のファイル（/s/2.txt）は host にないので、見直しで開こうとしても読めない
-    kept.text = Some(SessionText::File(TextFile::new(
-        PathBuf::from("/s/2.txt"),
-        TextRef::new("/s/2.txt".to_string(), 14),
-        "ZZKEPT secret\n",
-    )));
-    let (workspace, cx) = open(cx, &host, Some(session(vec![untitled(1, ""), kept], 1)));
-    assert_eq!(tab_ids(&workspace, cx), [1, 2]);
-    assert_eq!(tab_preview(&workspace, cx, "zzkept").as_deref(), Some(""));
 }
 
 #[gpui_kit::test]

@@ -4,7 +4,6 @@
 //! してほしいことを `XxxEffect` のデータで返す（effects as data）。Shell が `XxxEffect` を解釈して実行する。
 
 pub mod change_marks;
-pub mod clipboard_expiry;
 pub mod closed;
 pub mod deferred_load;
 pub mod diff;

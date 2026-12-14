@@ -70,7 +70,6 @@ const DEFAULT_LEADER: &[(char, CommandId)] = &[
     ('m', CommandId::TogglePreview),
     ('?', CommandId::ToggleKeyGuide),
     ('e', CommandId::EditRecordField),
-    ('h', CommandId::ToggleFieldMasking),
 ];
 
 impl Default for KeysConfig {
@@ -155,7 +154,6 @@ mod tests {
                 ('d', CommandId::CompareWithHead),
                 ('e', CommandId::EditRecordField),
                 ('f', CommandId::GoToFile),
-                ('h', CommandId::ToggleFieldMasking),
                 ('k', CommandId::ShowKeys),
                 ('m', CommandId::TogglePreview),
                 ('p', CommandId::ToggleCommandPalette),

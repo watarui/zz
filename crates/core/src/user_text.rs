@@ -7,8 +7,7 @@
 //!
 //! 中身を見せるのは、[`reveal`] で切り替えたときだけ（ログが `trace` のとき）。テストのビルドでは初めから見せる
 //! （`assert_eq!` が落ちたときの表示は `Debug` を使うので、伏せたままだと違いが読めない）。見せる形は、包む前の
-//! `str` と `Path` の `Debug` と 1 文字も変わらない。伏せている間にパスのファイルの名前まで伏せる（`<path>`）のは、
-//! [`conceal_names`] で切り替えたときだけ（機微なタブが開いている間）。
+//! `str` と `Path` の `Debug` と 1 文字も変わらない。
 //!
 //! どちらの型も [`fmt::Display`] を持たない。中身を文に入れる所は `as_str()` と書き、目に見えるようにする
 //! （`{}` で書くとコンパイルが通らない）。書き換える口（`DerefMut`）も持たない。`String` で組み立ててから包む。
@@ -36,22 +35,6 @@ pub fn reveal(on: bool) {
 #[must_use]
 pub fn is_revealed() -> bool {
     REVEALED.load(Ordering::Relaxed)
-}
-
-/// 伏せたパスで、ファイルの名前も伏せるか（[`conceal_names`]）。[`REVEALED`] と同じわけで、グローバルに置く。
-/// 初めの値はどのビルドでも「伏せない」
-static NAMES_CONCEALED: AtomicBool = AtomicBool::new(false);
-
-/// 伏せたパスで、ファイルの名前も伏せる（`true`）か出す（`false`）かを切り替える。Shell のログが、機微なタブが
-/// 開いている間だけ伏せる。見せている（[`reveal`]）ときは効かない。テストは呼ばない（[`reveal`] と同じわけ）
-pub fn conceal_names(on: bool) {
-    NAMES_CONCEALED.store(on, Ordering::Relaxed);
-}
-
-/// ファイルの名前も伏せているか（[`conceal_names`]）
-#[must_use]
-pub fn names_are_concealed() -> bool {
-    NAMES_CONCEALED.load(Ordering::Relaxed)
 }
 
 /// 利用者の文字。`Debug` は、ふだんは中身を出さず長さ（バイト）だけを出す（`<3 bytes>`）。
@@ -173,32 +156,26 @@ impl From<PathBuf> for UserPath {
 
 impl fmt::Debug for UserPath {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write_path(
-            f,
-            &self.0,
-            PathShape::of(is_revealed(), names_are_concealed()),
-        )
+        write_path(f, &self.0, PathShape::of(is_revealed()))
     }
 }
 
-/// [`UserPath`] の `Debug` の形（見せるか・名前を出すかの 2 つの切り替えから決める）
+/// [`UserPath`] の `Debug` の形（見せるかの切り替えから決める）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum PathShape {
     /// `Path` の `Debug` のまま（見せるとき）
     Whole,
     /// ファイルの名前だけ（`<path a.txt>`。ふだん）
     NameOnly,
-    /// 名前も出さない（`<path>`。機微なタブが開いている間）
-    Nothing,
 }
 
 impl PathShape {
-    /// 見せるか（[`reveal`]）と、名前も伏せるか（[`conceal_names`]）から決める。見せるなら名前の切り替えは効かない
-    const fn of(revealed: bool, names_concealed: bool) -> Self {
-        match (revealed, names_concealed) {
-            (true, _) => Self::Whole,
-            (false, false) => Self::NameOnly,
-            (false, true) => Self::Nothing,
+    /// 見せるか（[`reveal`]）から決める
+    const fn of(revealed: bool) -> Self {
+        if revealed {
+            Self::Whole
+        } else {
+            Self::NameOnly
         }
     }
 }
@@ -213,12 +190,12 @@ fn write_text(f: &mut fmt::Formatter<'_>, text: &str, revealed: bool) -> fmt::Re
 }
 
 /// [`UserPath`] の `Debug`。見せるなら `Path` の `Debug` のまま、伏せるならファイルの名前だけ（名前のないパスは
-/// `<path>`）、名前も伏せるなら `<path>`
+/// `<path>`）
 fn write_path(f: &mut fmt::Formatter<'_>, path: &Path, shape: PathShape) -> fmt::Result {
     match (shape, path.file_name()) {
         (PathShape::Whole, _) => fmt::Debug::fmt(path, f),
         (PathShape::NameOnly, Some(name)) => write!(f, "<path {}>", name.to_string_lossy()),
-        (PathShape::NameOnly, None) | (PathShape::Nothing, _) => f.write_str("<path>"),
+        (PathShape::NameOnly, None) => f.write_str("<path>"),
     }
 }
 
@@ -284,23 +261,6 @@ mod tests {
                 format!("{path:?}")
             );
         }
-    }
-
-    /// 名前も伏せた形は、ファイルの名前もフォルダの名前も出さない。名前を伏せるのは、見せていないときだけ
-    #[test]
-    fn a_concealed_path_shows_no_name() {
-        for path in ["/home/someone/data.zzsecret", "data.zzsecret", "/", ""] {
-            assert_eq!(
-                format!("{:?}", ShownPath(Path::new(path), PathShape::Nothing)),
-                "<path>"
-            );
-        }
-        assert_eq!(PathShape::of(true, true), PathShape::Whole);
-        assert_eq!(PathShape::of(true, false), PathShape::Whole);
-        assert_eq!(PathShape::of(false, false), PathShape::NameOnly);
-        assert_eq!(PathShape::of(false, true), PathShape::Nothing);
-        // テストのビルドでは、名前を伏せる切り替えは初めから切
-        assert!(!names_are_concealed());
     }
 
     /// テストのビルドでは初めから見せる。包んだ欄を持つ型の `derive(Debug)` は、包む前と同じ表示になる

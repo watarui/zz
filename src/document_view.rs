@@ -163,8 +163,6 @@ pub enum DocumentViewEvent {
         with: crate::registry::Compare,
         line: usize,
     },
-    /// クリップボードへ書いた（機微なタブなら、あとで消してほしい）
-    ClipboardWritten,
 }
 
 /// 英語の文を見せる文にする関数（ふつうは今の言語に訳す [`crate::i18n::t`]）。
@@ -332,12 +330,7 @@ impl DocumentView {
         self.document.is_disposable()
     }
 
-    /// 機微なタブか（[`Document::is_sensitive`]。今の言語が機微）
-    pub fn is_sensitive(&self) -> bool {
-        self.document.is_sensitive()
-    }
-
-    /// セッションに残すか（[`Document::keeps_in_session`]。使い捨てのタブと機微なタブは残さない）
+    /// セッションに残すか（[`Document::keeps_in_session`]。使い捨てのタブは残さない）
     pub fn keeps_in_session(&self) -> bool {
         self.document.keeps_in_session()
     }
@@ -579,7 +572,7 @@ impl DocumentView {
     }
 
     /// 戻したタブの付帯情報 `document` とテキストを入れる（[`Self::populate`]。カーソルは `position` がなければ
-    /// 残した `cursor`）。ファイルが機微な定義に当たるかを、今の言語の一覧で引き直して渡す（言語を選び直せるかに使う）
+    /// 残した `cursor`）
     pub fn populate_restored(
         &mut self,
         document: Document,
@@ -589,12 +582,7 @@ impl DocumentView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.populate(document, text, cursor, position, window, cx) {
-            return;
-        }
-        if let Some(detected) = self.detected_now(cx) {
-            self.send_document(DocumentEvent::Redetected(detected), window, cx);
-        }
+        self.populate(document, text, cursor, position, window, cx);
     }
 
     /// 読み込み中のタブ（空の中身の仮の画面）に、読んだ中身 `text` を入れる（[`DocumentEffect::Populate`]）。
@@ -631,7 +619,7 @@ impl DocumentView {
     /// カーソルは、位置 `position`（起動の引数の `ファイル:行`）があればそこ、なければ `cursor`（文字の境目に丸める）。
     /// そのあとで Vim に知らせ（[`Self::vim_text_populated`]）、検索バーに一致を選び直してもらい、表表示なら表の
     /// カーソルをそのセルへ動かし、カーソルを見せる。開く読み込みの途中でなければ（仮の画面でない・もう入れた）、
-    /// 何もせずに `false`
+    /// 何もしない
     fn populate(
         &mut self,
         read: Document,
@@ -640,10 +628,10 @@ impl DocumentView {
         position: Option<zz_core::cli::Position>,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> bool {
+    ) {
         if !self.document.is_opening() {
             log::debug!("document.populate_skipped reason=not_opening");
-            return false;
+            return;
         }
         let _span = crate::instrument::span("document.populate");
         let event = DocumentEvent::Opened {
@@ -673,7 +661,6 @@ impl DocumentView {
         self.log_weight(cx);
         self.refresh_file_mode(cx);
         cx.notify();
-        true
     }
 }
 
@@ -1014,12 +1001,6 @@ impl DocumentView {
             .close_check(&RopeText(self.editor.read(cx).text()))
     }
 
-    /// ウインドウを閉じる・終了する前に確かめるか（[`Document::quit_check`]。セッションに残るタブは確かめない）
-    pub fn quit_check(&self, cx: &App) -> CloseCheck {
-        self.document
-            .quit_check(&RopeText(self.editor.read(cx).text()))
-    }
-
     /// 次に起動したときのために保存しておく中身（付帯情報・テキスト・カーソルの位置）。
     /// テキストは無題のタブと保存していないファイルだけ。エディタコンポーネントの Rope の clone（O(1)）を渡し、
     /// 画面のスレッドでは全文を写さない（書くのは裏のスレッドで、塊ごとに流す）。
@@ -1177,10 +1158,6 @@ impl DocumentView {
             // プレビューなら、本文の場所にプレビューを出す（エディタはプレビューの下に隠して描く）
             Body::Preview(_) => (None, self.render_preview(editor, cx), Vec::new()),
             Body::Text | Body::DiffListing(_) => {
-                // 伏せているレコードの形は、スペースとタブの記号と伏せる重ね描きの両方が要る（描くたびに 1 回だけ写す）
-                let masking = records::masking_layout(&self.document)
-                    .cloned()
-                    .map(Rc::new);
                 let overlays = [
                     Some(Self::watch_layout(cx)),
                     self.watch_change_mark_presses(cx),
@@ -1196,14 +1173,6 @@ impl DocumentView {
                     self.invisibles.render_blank_marks(
                         &self.editor,
                         &self.config.invisibles,
-                        masking.clone(),
-                        window,
-                        cx,
-                    ),
-                    self.records.render_masks(
-                        masking,
-                        self.applied.fade_is_plugged(),
-                        self.corner_ground(cx),
                         window,
                         cx,
                     ),
@@ -1257,7 +1226,6 @@ impl DocumentView {
             .on_action(cx.listener(Self::toggle_line_numbers))
             .on_action(cx.listener(Self::toggle_invisibles))
             .on_action(cx.listener(Self::toggle_highlight))
-            .on_action(cx.listener(Self::toggle_field_masking))
             .on_action(cx.listener(Self::toggle_read_only))
             .on_action(cx.listener(Self::toggle_preview))
             .on_action(cx.listener(Self::toggle_key_guide))
@@ -1307,9 +1275,6 @@ impl DocumentView {
             &RopeText(self.editor.read(cx).text()),
             &codes,
         );
-        // 開いた項目が伏せる項目なら、値を入れる前に伏せ字にする（閉じたら戻す）
-        self.field_edit
-            .sync_masking(records::masking_layout(&self.document), window, cx);
         let reason = field_edit::close_reason(event, &effects);
         for effect in effects {
             match effect {

@@ -68,7 +68,7 @@ fn add_languages(languages: &mut Languages, dir: &Path) -> Vec<Message> {
             Err(error) => {
                 log::warn!(
                     "syntax.load_failed name={} reason=io error={}",
-                    super::file::logged_name(&path),
+                    crate::logger::file_value(&path),
                     crate::logger::value(&error)
                 );
                 problems.push(message!("Cannot read syntax {}: {}", path.display(), error));
@@ -79,7 +79,7 @@ fn add_languages(languages: &mut Languages, dir: &Path) -> Vec<Message> {
             Ok(syntax) => languages.add(syntax),
             Err(error) => {
                 // 誤りの文は、書いたキーの名前や TOML の誤った所を引くので trace の行にだけ
-                let name = super::file::logged_name(&path);
+                let name = crate::logger::file_value(&path);
                 let message = render(&error.message());
                 log::warn!("syntax.load_failed name={name} reason={}", error.kind());
                 log::trace!(

@@ -10,7 +10,7 @@
 use std::ops::Range;
 use std::sync::Arc;
 
-use super::definition::{Engine, LanguageDefinition, Sensitivity};
+use super::definition::{Engine, LanguageDefinition};
 use super::rules::RuleSet;
 use crate::records::RecordLayout;
 use crate::sheet::Delimiter;
@@ -122,26 +122,6 @@ impl Language {
         self.0.line_comment()
     }
 
-    /// 機微な言語か（定義の `sensitive = true`）。
-    ///
-    /// 等しさ（`==`）は名前だけで決めるので、定義を読み直して `sensitive` が変わっても `==` は真のまま。
-    /// 機微かどうかは `==` でなく、これで比べる
-    #[must_use]
-    pub fn is_sensitive(&self) -> bool {
-        self.0.sensitivity() == Sensitivity::Sensitive
-    }
-
-    /// パスから引いた言語 `detected` に替えるか（機微が勝つ）: `detected` が機微な言語で、自分と同じ読み込みの
-    /// 定義でなければ `detected`。ほかは `None`（今の言語のまま）。
-    ///
-    /// 機微な定義に当たるパスのタブは、今の言語によらず機微にする（保存した・定義を読み直した・セッションから
-    /// 戻したとき）。手で選んだ言語や、定義を読めない間に決まった言語のままだと、セッションや最近開いたファイルに
-    /// 残ってしまうため。機微でない言語に当たるときは替えない（手で選んだ言語を残す）
-    #[must_use]
-    pub fn overridden_by_sensitive(&self, detected: &Self) -> Option<Self> {
-        (detected.is_sensitive() && !detected.same_definition(self)).then(|| detected.clone())
-    }
-
     /// 同じ読み込みで作った定義か。
     ///
     /// 等しさ（`==`）は名前で決めるので、定義ファイルを読み直した言語とも等しい。
@@ -192,15 +172,10 @@ impl std::hash::Hash for Language {
     }
 }
 
-/// `Language(名前)`。機微な言語は名前を伏せて `Language(<sensitive>)`（ログの Event → Effect の行に、機微な
-/// 言語の名前を出さない。名前から、どんなファイルを開いているかが分かることがあるため）
+/// `Language(名前)`
 impl std::fmt::Debug for Language {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        if self.is_sensitive() {
-            f.write_str("Language(<sensitive>)")
-        } else {
-            write!(f, "Language({})", self.name())
-        }
+        write!(f, "Language({})", self.name())
     }
 }
 
@@ -278,26 +253,11 @@ impl Languages {
         self.find_by_path(path).unwrap_or_else(|| self.plain())
     }
 
-    /// パスから決め、決まらなければ中身の 1 行目（頭から [`FIRST_LINE_BYTES`] まで）から決める。パスで機微でない
-    /// 言語に当たっても、1 行目が機微な定義に当たれば、そちらにする（機微が勝つ）
+    /// パスから決め、決まらなければ中身の 1 行目（頭から [`FIRST_LINE_BYTES`] まで）から決める
     #[must_use]
     pub fn detect(&self, path: &str, text: &str) -> Language {
-        let found = self.find_by_path(path);
-        if found.as_ref().is_some_and(Language::is_sensitive) {
-            return found.unwrap_or_else(|| self.plain());
-        }
-        let first_line = first_line_of(text);
-        let by_content = |sensitive_only: bool| {
-            self.newest_first()
-                .find(|language| {
-                    (!sensitive_only || language.is_sensitive())
-                        && first_line_matches(language, first_line)
-                })
-                .cloned()
-        };
-        by_content(true)
-            .or(found)
-            .or_else(|| by_content(false))
+        self.find_by_path(path)
+            .or_else(|| self.detect_content(text))
             .unwrap_or_else(|| self.plain())
     }
 
@@ -310,69 +270,17 @@ impl Languages {
             .cloned()
     }
 
-    /// パスから決める。`.` の成分は見ない。そのままの成分で当てた言語にするが、ほかの読み方（[`readings`]:
-    /// `..` を字の上で畳んだ成分・名前の末尾の `:行` `:行:列` を取った名前）のどれかが機微な言語に当たれば、それに
-    /// する（シンボリックリンクはたどれないので、どちらが本当の置き場か決めない。無いファイルを `名前:行` で
-    /// 渡すと、Shell は名前そのままで開こうとする。どちらも機微が勝つ）
+    /// パスから決める。`.` の成分は見ない
     fn find_by_path(&self, path: &str) -> Option<Language> {
         let components: Vec<&str> = path
             .split('/')
             .filter(|part| !part.is_empty() && *part != ".")
             .collect();
-        let found = self.find_by_components(&components);
-        if found.as_ref().is_some_and(Language::is_sensitive) {
-            return found;
-        }
-        let readings = readings(&components);
-        readings
-            .iter()
-            .find_map(|reading| {
-                self.find_by_components(reading)
-                    .filter(Language::is_sensitive)
-            })
-            .or_else(|| {
-                std::iter::once(&components)
-                    .chain(&readings)
-                    .find_map(|reading| self.sensitive_ignoring_case(reading))
-            })
-            .or(found)
-    }
-
-    /// 機微な定義にだけ、大文字小文字を区別せずに当てる（`paths`・`file_names`・`file_patterns`。`extensions` は
-    /// もとから区別しない）。大文字小文字を区別しないボリューム（mac の既定）では、実体が `Work` のフォルダを
-    /// `~/work` で開けて、`A.DAT` も `a.dat` と同じファイルなので、区別すると機微な定義に当たらないことがある。
-    /// 機微でない定義の当たり方は変えない（区別して当てる）
-    fn sensitive_ignoring_case(&self, components: &[&str]) -> Option<Language> {
-        let lower: Vec<String> = components.iter().map(|part| part.to_lowercase()).collect();
-        let lower: Vec<&str> = lower.iter().map(String::as_str).collect();
-        let name = *lower.last()?;
-        let extension = extension_of(name);
-        self.newest_first()
-            .find(|language| {
-                let detection = &language.0.detection;
-                language.is_sensitive()
-                    && (detection.paths.iter().any(|pattern| {
-                        let pattern: Vec<String> =
-                            pattern.iter().map(|part| part.to_lowercase()).collect();
-                        path_matches(&pattern, &lower)
-                    }) || detection
-                        .file_names
-                        .iter()
-                        .any(|known| known.to_lowercase() == name)
-                        || extension
-                            .as_ref()
-                            .is_some_and(|extension| detection.extensions.contains(extension))
-                        || detection
-                            .file_patterns
-                            .iter()
-                            .any(|pattern| glob_matches(&pattern.to_lowercase(), name)))
-            })
-            .cloned()
+        self.find_by_components(&components)
     }
 
     /// `/` で分けた成分（空と `.` を除いたもの）から決める。強い判定の段から順に、同じ段は後から足した定義から
-    /// 当てる。ただし機微な定義は、どの段で当たっても、機微でない定義より先にする（機微が勝つ。強い段の機微でない
-    /// 定義・同じ段のあとから足した機微でない定義にも勝つ）。機微でない定義どうしの当たり方は変えない
+    /// 当てる
     fn find_by_components(&self, components: &[&str]) -> Option<Language> {
         let name = *components.last()?;
         let extension = extension_of(name);
@@ -408,14 +316,10 @@ impl Languages {
                     .any(|pattern| glob_matches(pattern, name))
             },
         ];
-        let in_tiers = |sensitive_only: bool| {
-            tiers.iter().find_map(|matches| {
-                self.newest_first().find(|language| {
-                    (!sensitive_only || language.is_sensitive()) && matches(language)
-                })
-            })
-        };
-        in_tiers(true).or_else(|| in_tiers(false)).cloned()
+        tiers
+            .iter()
+            .find_map(|matches| self.newest_first().find(|language| matches(language)))
+            .cloned()
     }
 
     /// Markdown のコードブロックに書いた言語（[`code_block_word`]）に当てる言語。言語の名前・文法の名前（どちらも
@@ -469,50 +373,6 @@ fn extension_of(name: &str) -> Option<String> {
     let dot = name.rfind('.').filter(|&dot| dot > 0)?;
     let extension = &name[dot + 1..];
     (!extension.is_empty()).then(|| extension.to_lowercase())
-}
-
-/// パスの成分の、そのままでない読み方: `..` を字の上で畳んだ成分（[`fold_parents`]）と、そのままの成分・畳んだ
-/// 成分それぞれの名前から末尾の `:行` `:行:列` を取ったもの（[`crate::cli::candidates`] と同じ読み方）
-fn readings<'a>(components: &[&'a str]) -> Vec<Vec<&'a str>> {
-    let folded = fold_parents(components);
-    let mut bases = vec![components.to_vec()];
-    if folded != components {
-        bases.push(folded);
-    }
-    let mut readings = Vec::new();
-    for base in bases {
-        let Some((&name, folders)) = base.split_last() else {
-            continue;
-        };
-        let mut rest = name;
-        // `:行:列` まで（2 つまで）
-        for _ in 0..2 {
-            let Some((before, _)) = crate::cli::split_number(rest) else {
-                break;
-            };
-            let mut reading = folders.to_vec();
-            reading.push(before);
-            readings.push(reading);
-            rest = before;
-        }
-        if base != components {
-            readings.push(base);
-        }
-    }
-    readings
-}
-
-/// `..` の成分を、1 つ前の成分と字の上で打ち消す（頭の `..` は打ち消す相手がないので残す）
-fn fold_parents<'a>(components: &[&'a str]) -> Vec<&'a str> {
-    let mut folded: Vec<&str> = Vec::with_capacity(components.len());
-    for &component in components {
-        if component == ".." && folded.last().is_some_and(|last| *last != "..") {
-            folded.pop();
-        } else {
-            folded.push(component);
-        }
-    }
-    folded
 }
 
 /// パスの末尾が、パターン（`/` で分けたもの）に合うか
@@ -973,236 +833,6 @@ scope = "keyword"
         assert_eq!(before, after);
         assert!(!before.same_definition(&after));
         assert!(before.same_definition(&before.clone()));
-    }
-
-    /// 機微かは定義から引く。読み直して `sensitive` が変わっても `==` は真のままなので、`==` では見分けない
-    #[test]
-    fn sensitivity_follows_the_definition_not_the_name() {
-        let definition = |sensitive: bool| {
-            LanguageDefinition::parse(&format!(
-                "name = \"Sample Secret\"\nextensions = [\"zzsecret\"]\nsensitive = {sensitive}\n"
-            ))
-            .unwrap()
-        };
-        let mut languages = Languages::builtin();
-        languages.add(definition(true));
-        let sensitive = languages.detect_path("a.zzsecret");
-        assert!(sensitive.is_sensitive());
-        languages.add(definition(false));
-        let ordinary = languages.by_name("Sample Secret").unwrap();
-        assert!(!ordinary.is_sensitive());
-        assert_eq!(sensitive, ordinary);
-        assert!(
-            Languages::builtin()
-                .all()
-                .iter()
-                .all(|language| !language.is_sensitive())
-        );
-    }
-
-    /// 機微な言語は Debug の形で名前を伏せる（ログの Event → Effect の行に出る）。機微でない言語は名前のまま
-    #[test]
-    fn a_sensitive_language_hides_its_name_in_debug() {
-        let mut languages = Languages::builtin();
-        languages.add(
-            LanguageDefinition::parse(
-                "name = \"Sample Secret\"\nextensions = [\"zzsecret\"]\nsensitive = true\n",
-            )
-            .unwrap(),
-        );
-        let sensitive = languages.detect_path("a.zzsecret");
-        assert_eq!(format!("{sensitive:?}"), "Language(<sensitive>)");
-        assert_eq!(
-            format!("{:?}", languages.by_name("Markdown").unwrap()),
-            "Language(Markdown)"
-        );
-    }
-
-    /// 機微が勝つ: パスが機微な定義に当たれば、今の言語によらずその言語に替える。機微でない言語に当たるとき・
-    /// 同じ定義のときは替えない
-    #[test]
-    fn a_sensitive_detection_overrides_any_language() {
-        let definition = |sensitive: bool| {
-            LanguageDefinition::parse(&format!(
-                "name = \"Sample Secret\"\nextensions = [\"zzsecret\"]\nsensitive = {sensitive}\n"
-            ))
-            .unwrap()
-        };
-        let mut languages = Languages::builtin();
-        languages.add(definition(true));
-        let secret = languages.detect_path("a.zzsecret");
-        let markdown = languages.by_name("Markdown").unwrap();
-        let plain = languages.plain();
-        for current in [&markdown, &plain] {
-            let overridden = current.overridden_by_sensitive(&secret);
-            assert!(overridden.is_some_and(|language| language.same_definition(&secret)));
-        }
-        assert_eq!(secret.overridden_by_sensitive(&secret), None);
-        assert_eq!(markdown.overridden_by_sensitive(&plain), None);
-        assert_eq!(plain.overridden_by_sensitive(&markdown), None);
-        // 同じ名前の、機微でない前の定義からは替える（定義を読み直した）
-        let mut before = Languages::builtin();
-        before.add(definition(false));
-        let ordinary = before.detect_path("a.zzsecret");
-        assert!(ordinary.overridden_by_sensitive(&secret).is_some());
-        assert_eq!(secret.overridden_by_sensitive(&ordinary), None);
-    }
-
-    /// `.` と `..` を含むパスでも、機微な定義の `paths`（1 成分・2 成分）に当たる。`..` はそのままの成分でも、
-    /// 畳んだ成分でも当て、どちらかが機微なら機微。相対パスの 1 成分（`a.dat`）は、2 成分のパターンに当たらない
-    /// （Shell が判定の前に絶対パスにする）
-    #[test]
-    fn sensitive_paths_match_through_dots() {
-        let mut languages = Languages::builtin();
-        for (name, pattern) in [("Sample One", "*.one"), ("Sample Two", "dir/*.two")] {
-            languages.add(
-                LanguageDefinition::parse(&format!(
-                    "name = \"{name}\"\npaths = [\"{pattern}\"]\nsensitive = true\n"
-                ))
-                .unwrap(),
-            );
-        }
-        let table = [
-            // (パス, 1 成分のパターンに当たるか, 2 成分のパターンに当たるか)
-            ("/x/dir/a", true, true),
-            ("dir/a", true, true),
-            ("/x/dir/./a", true, true),
-            ("./dir/a", true, true),
-            ("/x/dir/sub/../a", true, true),
-            ("dir/sub/../a", true, true),
-            ("/x/other/../dir/a", true, true),
-            ("../dir/a", true, true),
-            ("/x/dir/../other/a", true, false),
-            ("a", true, false),
-            ("./a", true, false),
-            ("../a", true, false),
-        ];
-        for (path, one, two) in table {
-            let sensitive = |extension: &str| {
-                languages
-                    .detect_path(&format!("{path}.{extension}"))
-                    .is_sensitive()
-            };
-            assert_eq!((sensitive("one"), sensitive("two")), (one, two), "{path}");
-        }
-        // 機微でない言語は、畳んだ成分では当てない（そのままの成分で決める）
-        languages.add(
-            LanguageDefinition::parse("name = \"Sample Conf\"\npaths = [\"conf/*.zzconf\"]\n")
-                .unwrap(),
-        );
-        assert!(languages.detect_path("/x/conf/sub/../a.zzconf").is_plain());
-        assert_eq!(
-            languages.detect_path("/x/conf/./a.zzconf").name(),
-            "Sample Conf"
-        );
-    }
-
-    /// 無いファイルを `名前:行` `名前:行:列` で渡すと、Shell は名前そのままで開こうとする。末尾の位置を取った名前が
-    /// 機微な定義に当たれば機微にする（機微でない定義は、名前そのままで決める）
-    #[test]
-    fn sensitive_names_match_without_a_place() {
-        let mut languages = Languages::builtin();
-        for definition in [
-            "name = \"Sample One\"\nextensions = [\"one\"]\nsensitive = true\n",
-            "name = \"Sample Two\"\npaths = [\"dir/*.two\"]\nsensitive = true\n",
-            "name = \"Sample Conf\"\nextensions = [\"zzconf\"]\n",
-        ] {
-            languages.add(LanguageDefinition::parse(definition).unwrap());
-        }
-        let table = [
-            ("/x/a.one", true),
-            ("/x/a.one:120", true),
-            ("a.one:1:2", true),
-            ("/x/dir/a.two:3", true),
-            ("dir/sub/../a.two:3:4", true),
-            ("/x/other/a.two:3", false),
-            // 数字でない・空の位置と、3 つ目の位置は取らない（`cli::candidates` と同じ）
-            ("/x/a.one:x", false),
-            ("/x/a.one:", false),
-            ("/x/a.one:1:2:3", false),
-            ("/x/:12", false),
-        ];
-        for (path, sensitive) in table {
-            assert_eq!(
-                languages.detect_path(path).is_sensitive(),
-                sensitive,
-                "{path}"
-            );
-        }
-        assert!(languages.detect_path("/x/a.zzconf:12").is_plain());
-        assert_eq!(languages.detect_path("/x/a.one:12").name(), "Sample One");
-    }
-
-    /// 機微な定義は、どの段で当たっても勝つ（強い段の機微でない定義・同じ段のあとから足した機微でない定義・パスで
-    /// 当たる機微でない定義と 1 行目で当たる機微な定義）。機微でない定義どうしは、今までどおり強い段が勝つ
-    #[test]
-    fn a_sensitive_definition_wins_in_any_tier() {
-        let mut languages = Languages::builtin();
-        for definition in [
-            "name = \"Sample Weak Secret\"\nfile_patterns = [\"*.zzw\"]\nextensions = [\"zzs\"]\nsensitive = true\n",
-            "name = \"Sample Strong\"\npaths = [\"conf/*.zzs\"]\nfile_names = [\"a.zzw\"]\nextensions = [\"zzt\"]\n",
-            "name = \"Sample Head Secret\"\nfirst_line = '^ZZHEAD'\nsensitive = true\n",
-            "name = \"Sample Ext\"\nextensions = [\"zzu\"]\n",
-            "name = \"Sample Path\"\npaths = [\"conf/*.zzu\"]\n",
-            "name = \"Sample Later\"\nextensions = [\"zzs\"]\n",
-        ] {
-            languages.add(LanguageDefinition::parse(definition).unwrap());
-        }
-        let name = |path: &str| languages.detect_path(path).name().to_string();
-        // 段: paths（機微でない）と extensions（機微）・file_names（機微でない）と file_patterns（機微）
-        assert_eq!(name("/x/conf/a.zzs"), "Sample Weak Secret");
-        assert_eq!(name("/x/a.zzw"), "Sample Weak Secret");
-        // 同じ段で、あとから足した機微でない定義（Sample Later）
-        assert_eq!(name("/x/b.zzs"), "Sample Weak Secret");
-        // 1 行目で当たる機微な定義は、パスで当たる機微でない定義に勝つ（中身を見るときだけ）
-        assert_eq!(
-            languages.detect("/x/a.zzu", "ZZHEAD x").name(),
-            "Sample Head Secret"
-        );
-        assert_eq!(languages.detect("/x/a.zzu", "x").name(), "Sample Ext");
-        assert_eq!(name("/x/a.zzu"), "Sample Ext");
-        // 機微でない定義どうしは、強い段が勝つ
-        assert_eq!(name("/x/conf/a.zzu"), "Sample Path");
-        assert_eq!(name("/x/a.zzt"), "Sample Strong");
-    }
-
-    /// 機微な定義は、大文字小文字を区別しない当て方でも当たれば機微にする（`paths`・`file_names`・`file_patterns`。
-    /// 位置を取った名前・`..` を畳んだ成分でも）。機微でない定義は、今までどおり区別する
-    #[test]
-    fn sensitive_definitions_match_ignoring_case() {
-        let mut languages = Languages::builtin();
-        for definition in [
-            "name = \"Sample Case Path\"\npaths = [\"work/*.dat\"]\nsensitive = true\n",
-            "name = \"Sample Case Name\"\nfile_names = [\"Vault.txt\"]\nsensitive = true\n",
-            "name = \"Sample Case Pattern\"\nfile_patterns = [\"secret-*.log\"]\nsensitive = true\n",
-            "name = \"Sample Case Plain\"\npaths = [\"conf/*.zzc\"]\nfile_names = [\"Plain.zzn\"]\n",
-        ] {
-            languages.add(LanguageDefinition::parse(definition).unwrap());
-        }
-        let table = [
-            ("/x/work/a.dat", true),
-            ("/x/Work/A.DAT", true),
-            ("/x/WORK/a.Dat:12", true),
-            ("/x/Work/sub/../a.DAT", true),
-            ("/x/other/A.DAT", false),
-            ("/x/vault.TXT", true),
-            ("/x/SECRET-1.LOG", true),
-            ("/x/secret.log", false),
-        ];
-        for (path, sensitive) in table {
-            assert_eq!(
-                languages.detect_path(path).is_sensitive(),
-                sensitive,
-                "{path}"
-            );
-        }
-        // 機微でない定義は区別して当てる
-        assert_eq!(
-            languages.detect_path("/x/conf/a.zzc").name(),
-            "Sample Case Plain"
-        );
-        assert!(languages.detect_path("/x/Conf/a.zzc").is_plain());
-        assert!(languages.detect_path("/x/plain.zzn").is_plain());
     }
 
     #[test]

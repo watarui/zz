@@ -20,7 +20,6 @@ use std::time::{Duration, Instant};
 
 use gpui_kit::base::input::{EditorState, RopeExt as _};
 use gpui_kit::component::{ActiveTheme as _, h_flex};
-use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, Context, Entity, Hsla, InteractiveElement as _, IntoElement as _,
     ParentElement as _, Styled as _, Task, TestSupportExt as _, div, px,
@@ -30,16 +29,15 @@ use zz_core::app::guide::{
     Guide, GuideBodyKind, GuideKind, INDEX_DELAY, JsonGuide, TOO_LARGE, TableGuide, json_guide,
     json_line_guide, table_guide,
 };
-use zz_core::app::records::{FieldMasking, readout_with};
+use zz_core::app::records::readout_with;
 use zz_core::config::WindowConfig;
 use zz_core::json_outline::{JsonOutline, JsonStep};
 use zz_core::layout::LONG_LINE_BYTES;
-use zz_core::records::RecordLayout;
 use zz_core::sheet::a1::column_label;
 use zz_core::sheet::{Delimiter, Sheet};
 use zz_core::text::TextSource as _;
 
-use super::records::{MASKING_OFF_ID, ReadoutText};
+use super::records::ReadoutText;
 use super::{Body, DocumentView};
 use crate::rope_text::RopeText;
 
@@ -61,7 +59,7 @@ pub(super) struct GuideBarView {
     /// エディタコンポーネント（テキストとカーソルの行を読む）
     editor: Entity<EditorState>,
     placed: Placed,
-    /// 最後に描いたときのカーソルと文（描いているカーソルを渡されたか・伏せた値が出ていないかを、テストで見る）
+    /// 最後に描いたときのカーソルと文（描いているカーソルを渡されたかを、テストで見る）
     #[cfg(test)]
     drawn: Option<(usize, GuideText)>,
 }
@@ -269,7 +267,6 @@ impl GuideBarView {
             layout,
             &RopeText(self.editor.read(cx).text()),
             cursor,
-            document.field_masking(),
             &document.code_widths(),
         ))
     }
@@ -324,17 +321,7 @@ impl GuideBarView {
         if let Placed::Off = self.placed {
             return None;
         }
-        let unmasked = matches!(self.placed, Placed::Records)
-            && shows_masked_fields(document.language().records(), document.field_masking());
         let theme = cx.theme();
-        let masking_off = || {
-            div()
-                .id(MASKING_OFF_ID)
-                .flex_none()
-                .text_color(theme.warning)
-                .child(crate::i18n::t("Masked fields shown"))
-                .test_support()
-        };
         let bar = h_flex()
             .id(GUIDE_BAR_ID)
             .h(px(HEIGHT))
@@ -347,10 +334,7 @@ impl GuideBarView {
             .bg(theme.status_bar)
             .text_color(theme.muted_foreground);
         if let Some(editing) = editing {
-            let bar = bar
-                .child(editing)
-                .when(unmasked, |this| this.child(masking_off()))
-                .test_support();
+            let bar = bar.child(editing).test_support();
             return Some(bar.into_any_element());
         }
         let shown = self
@@ -381,17 +365,12 @@ impl GuideBarView {
                     .test_support(),
             )
             .child(
-                h_flex()
+                div()
+                    .id(GUIDE_RIGHT_ID)
                     .flex_none()
-                    .gap_4()
-                    .when(unmasked, |this| this.child(masking_off()))
-                    .child(
-                        div()
-                            .id(GUIDE_RIGHT_ID)
-                            .text_color(right_color)
-                            .child(shown.right.clone())
-                            .test_support(),
-                    ),
+                    .text_color(right_color)
+                    .child(shown.right.clone())
+                    .test_support(),
             )
             .test_support();
         #[cfg(test)]
@@ -444,11 +423,6 @@ const fn kind_name(kind: Option<GuideKind>) -> &'static str {
         Some(GuideKind::Json) => "json",
         Some(GuideKind::JsonLines) => "json_lines",
     }
-}
-
-/// 伏せる項目のある定義で、見せているか（バーの右に印を出す）
-fn shows_masked_fields(layout: Option<&RecordLayout>, masking: FieldMasking) -> bool {
-    masking == FieldMasking::Unmasked && layout.is_some_and(RecordLayout::has_masked_field)
 }
 
 /// 薄い色（バーの文の色を、地に寄せる）

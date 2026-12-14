@@ -24,7 +24,6 @@ use zz_core::app::save_method::WritePhase;
 use zz_core::app::tabs::TabId;
 
 use super::background_io_tests::persisted_tab;
-use super::sensitive_tests::{choose, sample_secret};
 use super::{
     AFTER_PERSIST, act, input, open_path, open_with, palette_open, press, selected_document_text,
     tab_ids, with_vim,
@@ -39,10 +38,6 @@ use crate::workspace::exit_wait::SHOW_DELAY;
 
 /// 応答しないディスク（ブロックして待っても書き終えない）
 const NEVER: Duration = Duration::MAX;
-
-/// 終了・ウインドウを閉じるときに、機微なタブについて尋ねる説明
-const QUIT_DETAIL: &str =
-    "Sensitive tabs are not kept for the next launch. Unsaved changes will be lost.";
 
 fn run_command(cx: &mut VisualTestContext, command: &str) {
     press(cx, ":");
@@ -60,13 +55,12 @@ fn host() -> Arc<MemoryHost> {
     )
 }
 
-/// a.txt もふつうのファイル（名前を替えて保存する）。data.txt は機微なタブにする
+/// a.txt・b.txt のある、名前を替えて保存する外界
 fn renaming_host() -> Arc<MemoryHost> {
     Arc::new(
         MemoryHost::default()
             .with_file("/w/a.txt", "abc\n")
-            .with_file("/w/b.txt", "def\n")
-            .with_file("/w/data.txt", "one\n"),
+            .with_file("/w/b.txt", "def\n"),
     )
 }
 
@@ -200,29 +194,6 @@ fn closing_the_last_tab_while_writing_waits_for_the_write_and_then_closes(cx: &m
     let (workspace, cx) = write_a(&host, cx);
     drop(workspace);
     run_command(cx, "qa!");
-    assert_eq!(host.write_waits(), Vec::<Duration>::new());
-    assert_eq!(cx.windows().len(), 1);
-    host.release_lane("/w/a.txt");
-    cx.run_until_parked();
-    assert_eq!(cx.windows(), Vec::<AnyWindowHandle>::new());
-}
-
-/// 機微なタブについて尋ねられ「閉じる」と答えたあと: ブロックして待たず、保存を書き終えたらウインドウを閉じる
-#[gpui_kit::test]
-fn closing_after_the_sensitive_prompt_waits_for_the_write_and_then_closes(cx: &mut TestAppContext) {
-    let host = renaming_host();
-    let (workspace, cx) = write_a(&host, cx);
-    open_path(&workspace, cx, "/w/data.txt");
-    choose(&workspace, cx, &sample_secret());
-    input(cx, "x");
-    drop(workspace);
-    assert!(!close_window(cx));
-    assert_eq!(
-        cx.pending_prompt(),
-        Some(("Close \"data.txt\"?".to_string(), QUIT_DETAIL.to_string()))
-    );
-    cx.simulate_prompt_answer("Close");
-    cx.run_until_parked();
     assert_eq!(host.write_waits(), Vec::<Duration>::new());
     assert_eq!(cx.windows().len(), 1);
     host.release_lane("/w/a.txt");
@@ -599,29 +570,6 @@ fn quitting_directly_while_a_window_waits_waits_up_to_the_limit(cx: &mut TestApp
 }
 
 // MARK: 保存の一時ファイル
-
-/// 機微なタブの保存の一時ファイルは、セッションに書かない（機微なファイルのパスを残さない）
-#[gpui_kit::test]
-fn the_temporary_of_a_sensitive_tab_is_not_written_to_the_session(cx: &mut TestAppContext) {
-    let host = renaming_host();
-    let (workspace, cx) = open_with(cx, &host, None, with_vim());
-    open_path(&workspace, cx, "/w/a.txt");
-    open_path(&workspace, cx, "/w/b.txt");
-    choose(&workspace, cx, &sample_secret());
-    host.hold_lane("/w/b.txt");
-    input(cx, "x");
-    run_command(cx, "w");
-    host.release_until_writing("/w/b.txt");
-    // ほかのタブを変えて、書き出しを起こす
-    act(cx, crate::actions::SelectTab2);
-    input(cx, "x");
-    cx.executor().advance_clock(AFTER_PERSIST);
-    cx.run_until_parked();
-    assert_eq!(held_temporaries(&host).len(), 1);
-    assert!(host.last_session().is_some());
-    assert_eq!(session_temporaries(&host), Vec::<PathBuf>::new());
-    host.release_lane("/w/b.txt");
-}
 
 /// 書き出しの合間でも、一時ファイルに書いている保存の一時ファイルはセッションに書く（落ちたときに残ったものを、
 /// 次の起動で消す）

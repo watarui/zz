@@ -23,12 +23,10 @@
 //! | [`vim_keys_tests`] | キーの表（モード × キー → 起きること）を macOS と Linux で固定する。表表示（CSV）のタブの `gt` `gT` |
 //! | [`deferred_tests`] | セッションから戻したタブの遅延（選ぶまで読まない・作らない、書き出し・同じファイル・閉じる前の確認） |
 //! | [`git_tests`] | ステータスバーの git の表示（読み直すとき）と HEAD との比較（git は `MemoryHost` から渡す） |
-//! | [`clipboard_expiry_tests`] | 機微なタブから写したクリップボードを、あとで消す（ヤンク・パス・コピーとカットのキー・パレット・差分のタブ。ほかのアプリが写したもの・ふつうのタブは触らない・前にないと待つ・終了で消す） |
 //! | [`clipboard_keys_tests`] | 本物のアプリと同じく `Root` で包んだウインドウで、コピー・カット・貼り付けのキー |
 //! | [`settings_tests`] | 設定の読み直し（動かしている間に切り替えた Vim が残る・モードの色・構文の誤り）と、テーマを選んだときの書き先（開いている設定ファイルのタブ・後回しのタブ・読み取り専用・2 つのタブ・Insert モード） |
 //! | [`reopen_tests`] | 閉じたタブを開き直す（覚えるタブ・まとめて閉じたときの順・開けないときの知らせ・キー） |
 //! | [`session_tests`] | セッションの書き出し（まとめて書く・保存していない本文・写しの使い回し・書けないときの知らせ） |
-//! | [`sensitive_tests`] | 機微なタブ（言語の定義の `sensitive = true`）をセッションと最近使ったファイルに残さない（機微になる・外れる・戻したタブ・読めないタブ・定義の読み直し） |
 //! | [`keys_tests`] | キーの一覧のタブ（パレットの `zz: show keys` と Vim の `:help`。読むだけの Markdown のタブ・開いていれば移る・確かめずに閉じる・セッションに残さない） |
 //! | [`cursor_blink_tests`] | カーソルの点滅（ウインドウやタブに戻ってきたら始めから数え直す） |
 //! | [`huge_line_tests`] | いちばん長い行がとても長いファイルを開く前に尋ねる（やめる・開く・1 つずつ・同じファイルは 1 回・引数と起動のときの無題のタブ・セッションと `:e!` では尋ねない） |
@@ -63,7 +61,6 @@ use crate::test_support::{act, input, press, primary, render, set_clipboard};
 mod arguments_tests;
 mod background_io_tests;
 mod change_mark_press_tests;
-mod clipboard_expiry_tests;
 mod clipboard_keys_tests;
 mod compare_tests;
 mod cursor_blink_tests;
@@ -87,7 +84,6 @@ mod populate_tests;
 mod prompt_tests;
 mod records_open_tests;
 mod reopen_tests;
-mod sensitive_tests;
 mod session_tests;
 mod settings_tests;
 mod setup_tests;

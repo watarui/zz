@@ -843,11 +843,7 @@ fn save_checked(
     condition: WriteIf,
     parent: ParentFolder,
 ) -> crate::host::WriteResult {
-    let how = SaveHow {
-        condition,
-        parent,
-        logged_name: "a.txt".to_string(),
-    };
+    let how = SaveHow { condition, parent };
     save_if(
         path,
         bytes,

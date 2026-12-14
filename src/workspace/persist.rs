@@ -109,8 +109,7 @@ impl Workspace {
         }));
     }
 
-    /// 開いているファイルで、最近使ったファイルにまだないものを足す（機微なタブと新しいファイルのタブのファイルは
-    /// 足さない）
+    /// 開いているファイルで、最近使ったファイルにまだないものを足す（新しいファイルのタブのファイルは足さない）
     pub(super) fn remember_open_files(&mut self, cx: &mut Context<Self>) {
         let paths: Vec<PathBuf> = self
             .slots_in_order()
@@ -120,7 +119,7 @@ impl Workspace {
         self.recent.include_all(&paths, cx);
     }
 
-    /// 今の中身（文書のタブだけ。差分ビューアと使い捨てのタブと機微なタブは残さない）。残さないタブを選んでいたら、
+    /// 今の中身（文書のタブだけ。差分ビューアと使い捨てのタブは残さない）。残さないタブを選んでいたら、
     /// 近くの残すタブを選んでおく。
     /// まだ画面を作っていないタブは、戻したときの中身をそのまま残す。裏で保存を書いているタブは `writing` のとおり
     /// （[`WritingTabs`]）。作った中身は、次に書いているタブの前の中身として覚える。
@@ -178,7 +177,7 @@ impl Workspace {
     }
 
     /// セッションに書く保存の一時ファイル: 前の起動から消せずに残っているものと、このウインドウで一時ファイルに
-    /// 書いている・終了で手放した保存のもの（機微な保存のものは入れない: [`WriteOutcome::session_temporary`]）。
+    /// 書いている・終了で手放した保存のもの（[`WriteOutcome::session_temporary`]）。
     /// 新しいほうから [`SAVE_TEMPORARIES_KEPT`] 個まで
     fn session_save_temporaries(&mut self, cx: &App) -> Vec<PathBuf> {
         let mut temporaries = self.save_temporaries.clone();

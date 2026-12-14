@@ -1,5 +1,5 @@
 //! 固定長のレコードの言語のタブで出すもの: ステータスバーのレコードの長さの項目（形の合わない行の数と、定義と違う
-//! 文字コード・改行コード）・長さの違う行の印・伏せ字と、案内バー（[`super::guide_bar`]）の固定長の種類に出す文
+//! 文字コード・改行コード）・長さの違う行の印と、案内バー（[`super::guide_bar`]）の固定長の種類に出す文
 //! （[`ReadoutText`]。カーソルの位置の項目の案内と、カーソルの桁と行の長さ）。
 //!
 //! 案内を作るのは Core（[`zz_core::app::records::readout`]）で、ここは今の言語の文にするだけ。読むのは描くたびに
@@ -20,18 +20,15 @@
 //!
 //! 項目の名前・値・意味は定義ファイルの中身か本文なので、ログには出さない（見張っているかと、数だけを書く）。
 
-use std::borrow::Cow;
 use std::ops::Range;
-use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use gpui_kit::base::input::{GutterDecoration, GutterDecorationCollection, Rope, RopeExt as _};
+use gpui_kit::base::input::{GutterDecoration, GutterDecorationCollection};
 use gpui_kit::component::{ActiveTheme as _, input::EditorState, tooltip::Tooltip};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, Bounds, ContentMask, Context, Entity, Hsla, InteractiveElement as _,
-    IntoElement, ParentElement, Pixels, StatefulInteractiveElement as _, Styled, Task,
-    TestSupportExt as _, TextAlign, Window, canvas, div, fill, point, px,
+    AnyElement, App, Context, Entity, Hsla, InteractiveElement as _, IntoElement, ParentElement,
+    StatefulInteractiveElement as _, Styled, Task, TestSupportExt as _, div, px,
 };
 use zz_core::app::document::{Document, LineEndingStatus};
 use zz_core::app::records::{
@@ -42,283 +39,13 @@ use zz_core::i18n::{Message, UiLanguage};
 use zz_core::layout::status_fit::TextFit;
 use zz_core::records::{ColumnSpan, ColumnUnit, FieldReading, RecordLayout};
 use zz_core::syntax::Language;
-use zz_core::syntax::lines::LineScanner as _;
-use zz_core::syntax::record_fields::{Cover, FieldPaint, MASKABLE_LINE_BYTES};
-use zz_core::text::{TextSource, floor_char_boundary};
 
-use super::cursor::shape;
-use super::layout_memo::text_left;
-use super::selection_corners::Ground;
 use super::{Body, DocumentView};
 use crate::highlight::readable_misfit_color;
 use crate::rope_text::RopeText;
 
-/// 伏せている所に並べる字
-pub(super) const MASK_GLYPH: &str = "●";
-
-/// 伏せている所に重ねて描くもの（見えている行の分）
-#[derive(Debug, Default, PartialEq)]
-pub(super) struct MaskLayer {
-    /// 伏せる項目・読めない行の場所（字はハイライタが消している。`●` を並べるだけ）
-    pub(super) cells: Vec<MaskCell>,
-    /// 地の色で覆ってから `●` を並べる帯（長い行・位置が読めない行・字を消すハイライタがないとき）
-    pub(super) bands: Vec<MaskBand>,
-    /// 1 行の高さ（帯に `●` を並べる間隔）
-    pub(super) line_height: Pixels,
-}
-
-/// 地の色で覆ってから `●` を並べる帯 1 つ
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub(super) struct MaskBand {
-    pub(super) bounds: Bounds<Pixels>,
-    /// どの行の上か（塗る地の色を決める）
-    pub(super) line: BandLine,
-}
-
-/// 帯がどの行の上にあるか
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum BandLine {
-    /// カーソルの行（エディタコンポーネントが今の行に背景を塗っていれば、その色にそろえる）
-    Current,
-    /// ほかの行と、本文の全部を覆う帯（本文の背景の色）
-    Other,
-}
-
-impl MaskBand {
-    /// 帯を塗る地の色（選択の角を削る色と同じ: [`DocumentView::corner_ground`]）
-    pub(super) const fn color(&self, ground: &Ground) -> Hsla {
-        match self.line {
-            BandLine::Current => ground.current,
-            BandLine::Other => ground.plain,
-        }
-    }
-}
-
-/// 伏せる範囲 1 つの場所
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub(super) struct MaskCell {
-    /// 範囲の字が占める場所
-    pub(super) cell: Bounds<Pixels>,
-    /// そのうち見えている所（本文の枠の中）
-    pub(super) shown: Bounds<Pixels>,
-}
-
-/// 走査の印が、伏せる所か（伏せる項目と、読めない行）
-const fn hides(paint: FieldPaint) -> bool {
-    matches!(
-        paint,
-        FieldPaint::Unreadable
-            | FieldPaint::Field {
-                cover: Cover::Masked,
-                ..
-            }
-    )
-}
-
-/// 行（テキストの `start` から始まる、改行を含まない `line`）の、伏せる範囲（テキストのオフセット。昇順で重ならない）。
-/// [`MASKABLE_LINE_BYTES`] を超える行は、行の全部（走査がそう答える）
-pub(super) fn masked_ranges(layout: &RecordLayout, line: &str, start: usize) -> Vec<Range<usize>> {
-    layout
-        .scan(line, ())
-        .marks
-        .into_iter()
-        .filter(|(_, paint)| hides(*paint))
-        .map(|(range, _)| start + range.start..start + range.end)
-        .collect()
-}
-
-/// `offset` が、昇順で重ならない範囲 `ranges` のどれかに入るか
-pub(super) fn covers(ranges: &[Range<usize>], offset: usize) -> bool {
-    let at = ranges.partition_point(|range| range.end <= offset);
-    ranges.get(at).is_some_and(|range| range.start <= offset)
-}
-
-/// 行 `rows`（折り返す前の行の番号）の、伏せる範囲（テキストのオフセット。昇順）。[`MASKABLE_LINE_BYTES`] を超える
-/// 行は、中身を取り出さずに行の全部にする
-pub(super) fn masked_rows(
-    layout: &RecordLayout,
-    text: &Rope,
-    rows: Range<usize>,
-) -> Vec<Range<usize>> {
-    rows.flat_map(|row| {
-        let start = text.line_start_offset(row);
-        let end = text.line_end_offset(row);
-        if end - start > MASKABLE_LINE_BYTES {
-            std::iter::once(start..end).collect()
-        } else {
-            masked_ranges(layout, &text.slice(start..end).to_string(), start)
-        }
-    })
-    .collect()
-}
-
-/// 伏せているタブで、本文の字を Core に読ませるときのテキスト（キーガイドの印の行の頭）。中身を返す
-/// [`TextSource::slice`]・[`TextSource::line`] だけ、伏せる範囲の字を `●` にする（返す文字列の長さは元と違う
-/// ことがある）。行の位置と長さは元のテキストのまま
-pub(super) struct MaskedText<'a> {
-    text: RopeText<'a>,
-    layout: &'a RecordLayout,
-}
-
-impl<'a> MaskedText<'a> {
-    pub(super) const fn new(text: &'a Rope, layout: &'a RecordLayout) -> Self {
-        Self {
-            text: RopeText(text),
-            layout,
-        }
-    }
-
-    /// `range` の字（文字の途中の端は手前の境界に寄せる）の、伏せる範囲を `●` にしたもの
-    fn masked(&self, range: Range<usize>) -> String {
-        let end = floor_char_boundary(&self.text, range.end.min(self.text.len()));
-        let start = floor_char_boundary(&self.text, range.start.min(end));
-        let rows = self.text.line_of(start)..self.text.line_of(end) + 1;
-        let ranges = masked_rows(self.layout, self.text.0, rows);
-        let mut masked = String::with_capacity(end - start);
-        for (at, character) in self.text.slice(start..end).char_indices() {
-            if covers(&ranges, start + at) {
-                masked.push_str(MASK_GLYPH);
-            } else {
-                masked.push(character);
-            }
-        }
-        masked
-    }
-}
-
-impl TextSource for MaskedText<'_> {
-    fn len(&self) -> usize {
-        self.text.len()
-    }
-
-    fn line_count(&self) -> usize {
-        self.text.line_count()
-    }
-
-    fn line_start(&self, line: usize) -> usize {
-        self.text.line_start(line)
-    }
-
-    fn line_of(&self, offset: usize) -> usize {
-        self.text.line_of(offset)
-    }
-
-    fn line(&self, line: usize) -> Cow<'_, str> {
-        let start = self.text.line_start(line);
-        Cow::Owned(self.masked(start..start + self.text.line(line).len()))
-    }
-
-    fn slice(&self, range: Range<usize>) -> String {
-        self.masked(range)
-    }
-
-    fn is_char_boundary(&self, offset: usize) -> bool {
-        self.text.is_char_boundary(offset)
-    }
-}
-
-/// 伏せているタブの、伏せる項目のあるレコードの形（伏せていなければ `None`）。バーと長さの印の見張りとは別に、
-/// 文書（伏せ字の切り替えと言語の定義）から直に求める（見張りの状態で、伏せる手当てが黙って外れないよう）
-pub(super) fn masking_layout(document: &Document) -> Option<&RecordLayout> {
-    document
-        .masks_fields()
-        .then(|| document.language().records())
-        .flatten()
-}
-
-/// 見えている所の重ね描き（エディタコンポーネントが最後に配置したもの）。**分からなければ覆う**: 字を消す
-/// ハイライタを頼んでいない・配置の前・見えている行が読めないときは、本文の全部を 1 つの帯にする。
-/// [`MASKABLE_LINE_BYTES`] を超える行と、伏せる範囲の位置が読めない・2 段にまたがる行は、その行の全部の段を帯にする。
-/// `area` は覆ってよい場所（本文の場所の全部。帯はこの幅いっぱいに広げ、この中に収める）
-pub(super) fn mask_layer(
-    state: &EditorState,
-    layout: &RecordLayout,
-    fade_is_plugged: bool,
-    area: Bounds<Pixels>,
-) -> MaskLayer {
-    let _span = crate::instrument::span("records.mask_layer");
-    // 覆うのは本文の場所の、行番号の欄より右の全部（エディタコンポーネントの枠の余白にも、行の欠けた所が描かれる）
-    let left = text_left(state).unwrap_or(area.left()).max(area.left());
-    let body = Bounds::from_corners(point(left, area.top()), area.bottom_right());
-    let line_height = state.line_height().unwrap_or(px(16.));
-    let whole = MaskLayer {
-        cells: Vec::new(),
-        bands: vec![MaskBand {
-            bounds: body,
-            line: BandLine::Other,
-        }],
-        line_height,
-    };
-    let (true, Some(rows), Some(line_height)) = (
-        fade_is_plugged,
-        state.visible_row_range(),
-        state.line_height(),
-    ) else {
-        return whole;
-    };
-    let text = state.text();
-    // エディタコンポーネントが今の行の背景を塗る行（選択の角と同じく、カーソルのある行の段の全部）
-    let current_row = text.offset_to_point(state.cursor()).row;
-    let mut layer = MaskLayer {
-        line_height,
-        ..MaskLayer::default()
-    };
-    for row in rows {
-        // 行の段の上下だけを読み、左右は本文の場所の幅いっぱい（エディタコンポーネントの枠の右の余白にも字が出る）
-        let band = || {
-            state.row_bounds(row).map(|bounds| MaskBand {
-                bounds: Bounds::from_corners(
-                    point(body.left(), bounds.top()),
-                    point(body.right(), bounds.bottom()),
-                )
-                .intersect(&body),
-                line: if row == current_row {
-                    BandLine::Current
-                } else {
-                    BandLine::Other
-                },
-            })
-        };
-        let start = text.line_start_offset(row);
-        let end = text.line_end_offset(row);
-        if end - start > MASKABLE_LINE_BYTES {
-            match band() {
-                Some(band) => layer.bands.push(band),
-                None => return whole,
-            }
-            continue;
-        }
-        let line = text.slice(start..end).to_string();
-        let mut cells = Vec::new();
-        let mut banded = false;
-        for range in masked_ranges(layout, &line, start) {
-            match state.range_to_bounds(&range) {
-                Some(cell) if cell.size.height < line_height * 1.5 => cells.push(MaskCell {
-                    cell,
-                    shown: cell.intersect(&body),
-                }),
-                _ => {
-                    banded = true;
-                    break;
-                }
-            }
-        }
-        if banded {
-            match band() {
-                Some(band) => layer.bands.push(band),
-                None => return whole,
-            }
-        } else {
-            layer.cells.extend(cells);
-        }
-    }
-    layer
-}
-
 /// ステータスバーのレコードの長さの項目（テストと場面が探す名前）
 pub(super) const STATUS_ID: &str = "records";
-/// 案内バーの右の、伏せる項目を見せている間の印
-pub(super) const MASKING_OFF_ID: &str = "masking-off";
 
 /// ステータスバーの項目・長さの印の状態
 pub(super) struct RecordsView {
@@ -579,118 +306,6 @@ impl RecordsView {
         self.recolored
     }
 
-    /// `offset` が伏せている所か（カーソルの字を描くかを決める）。読むのは `offset` の 1 行だけ（長い行は中身を
-    /// 読まずに伏せる）
-    pub(super) fn is_masked_at(&self, offset: usize, document: &Document, cx: &App) -> bool {
-        let Some(layout) = masking_layout(document) else {
-            return false;
-        };
-        let text = self.editor.read(cx).text();
-        let row = RopeText(text).line_of(offset.min(text.len()));
-        covers(&masked_rows(layout, text, row..row + 1), offset)
-    }
-
-    /// 1 行の中の範囲 `range` が、伏せている所に重なるか（検索欄に選択を入れるかを決める）。読むのは `range` の
-    /// 1 行だけ。空の範囲・行をまたぐ範囲は `false`（どちらも検索欄に入らない）
-    pub(super) fn masks_part_of(
-        &self,
-        range: &Range<usize>,
-        document: &Document,
-        cx: &App,
-    ) -> bool {
-        let Some(layout) = masking_layout(document) else {
-            return false;
-        };
-        let text = self.editor.read(cx).text();
-        let lines = RopeText(text);
-        let row = lines.line_of(range.start.min(text.len()));
-        if range.is_empty() || lines.line_of(range.end.min(text.len())) != row {
-            return false;
-        }
-        masked_rows(layout, text, row..row + 1)
-            .iter()
-            .any(|masked| masked.start < range.end && range.start < masked.end)
-    }
-
-    /// 伏せているタブで、伏せている所に重ねて描くもの（伏せていなければ `None`）。セルには `●` を並べ（字は
-    /// ハイライタが消している）、帯は地の色（`ground`。カーソルの行ではエディタコンポーネントが塗る今の行の背景に
-    /// そろえる）で塗ってから `●` を並べる。`masking` は伏せているレコードの形（[`masking_layout`]）、
-    /// `fade_is_plugged` は、字を消すハイライタを差し込むよう頼んであるか（偽なら本文の全部を帯にする）
-    pub(super) fn render_masks(
-        &self,
-        masking: Option<Rc<RecordLayout>>,
-        fade_is_plugged: bool,
-        ground: Ground,
-        window: &mut Window,
-        cx: &App,
-    ) -> Option<AnyElement> {
-        let layout = masking?;
-        let color = cx.theme().muted_foreground;
-        let bullet = shape(window, MASK_GLYPH, color, cx);
-        let state = self.editor.clone();
-        Some(
-            canvas(
-                move |area, _, cx| mask_layer(state.read(cx), &layout, fade_is_plugged, area),
-                move |_, layer, window, cx| {
-                    let advance = bullet.width.max(px(1.));
-                    let widest = layer
-                        .cells
-                        .iter()
-                        .map(|cell| cell.cell.size.width)
-                        .chain(layer.bands.iter().map(|band| band.bounds.size.width))
-                        .fold(px(0.), Pixels::max);
-                    // 本文の幅に入る `●` の数（小さい正の数）
-                    #[expect(
-                        clippy::cast_possible_truncation,
-                        clippy::cast_sign_loss,
-                        reason = "本文の幅を 1 桁の幅で割った小さい正の数"
-                    )]
-                    let count = (widest / advance).ceil() as usize + 1;
-                    let row = shape(window, &MASK_GLYPH.repeat(count), color, cx);
-                    let line_height = layer.line_height;
-                    for band in &layer.bands {
-                        let background = band.color(&ground);
-                        let band = band.bounds;
-                        window.paint_quad(fill(band, background));
-                        window.with_content_mask(Some(ContentMask { bounds: band }), |window| {
-                            let mut y = band.top();
-                            while y < band.bottom() {
-                                let _ = row.paint(
-                                    point(band.left(), y),
-                                    line_height,
-                                    TextAlign::Left,
-                                    None,
-                                    window,
-                                    cx,
-                                );
-                                y += line_height;
-                            }
-                        });
-                    }
-                    for cell in &layer.cells {
-                        let shown = ContentMask { bounds: cell.shown };
-                        window.with_content_mask(Some(shown), |window| {
-                            let _ = row.paint(
-                                cell.cell.origin,
-                                cell.cell.size.height,
-                                TextAlign::Left,
-                                None,
-                                window,
-                                cx,
-                            );
-                        });
-                    }
-                },
-            )
-            // 本文の場所いっぱい（上の余白・エディタコンポーネントの余白にも、字は描かれる）
-            .absolute()
-            .top_0()
-            .left_0()
-            .size_full()
-            .into_any_element(),
-        )
-    }
-
     /// ステータスバーの項目の文と、注意の色にするか（見張っていなければ `None`）
     pub(super) fn status(&self, document: &Document) -> Option<(String, bool)> {
         let Watching::On {
@@ -822,18 +437,11 @@ impl ReadoutText {
                 character,
                 encoding,
             } => Self {
-                left: render(match character {
-                    Some(character) => zz_core::message!(
-                        "Cannot count columns: {} is not in {}",
-                        character,
-                        encoding.display_name()
-                    ),
-                    // 伏せている行の字は出さない
-                    None => zz_core::message!(
-                        "Cannot count columns: a character is not in {}",
-                        encoding.display_name()
-                    ),
-                }),
+                left: render(zz_core::message!(
+                    "Cannot count columns: {} is not in {}",
+                    character,
+                    encoding.display_name()
+                )),
                 left_warns: true,
                 ..Self::default()
             },
@@ -932,13 +540,8 @@ fn value_text(value: &ReadoutValue, language: UiLanguage) -> (String, bool) {
             render(zz_core::message!(" · {} is not {}", text, format.name())),
             true,
         ),
-        // 値の長さも出さない（いつも同じ数の `●`）
-        ReadoutValue::Masked => (render(zz_core::message!(" · {}", MASKED_VALUE)), false),
     }
 }
-
-/// 伏せている項目の値の代わりに出す字（訳さない）
-const MASKED_VALUE: &str = "●●●●";
 
 /// 読める形の文。`YDDD` は年が決まらないので、うるう年で月日が変わる日（60 日目から）は両方を出し、うるう年にしか
 /// ない 366 日目はそう添える
@@ -1115,15 +718,6 @@ mod tests {
                 true
             )
         );
-        // 伏せている値は、決まった 4 つの `●`（長さを出さない。訳さない）
-        assert_eq!(
-            value(ReadoutValue::Masked),
-            texts(
-                "Detail › Amount · cols 19–30 (12) · ●●●●",
-                "Detail › Amount・19–30 桁（12）・●●●●",
-                false
-            )
-        );
     }
 
     /// `YDDD` は、うるう年で月日が変わる日だけ両方を出し、366 日目はうるう年にしかないと添える
@@ -1186,7 +780,7 @@ mod tests {
         );
         assert_eq!(shown(&unknown)[0].right, "col 5 · length 40 / 40");
         let unencodable = RecordReadout::Unencodable {
-            character: Some('é'),
+            character: 'é',
             encoding: TextEncoding::ShiftJis,
         };
         assert_eq!(
@@ -1194,19 +788,6 @@ mod tests {
             texts(
                 "Cannot count columns: é is not in Shift_JIS",
                 "桁を数えられない: é は Shift_JIS にない",
-                true
-            )
-        );
-        // 伏せている行の書けない字は出さない
-        let hidden = RecordReadout::Unencodable {
-            character: None,
-            encoding: TextEncoding::ShiftJis,
-        };
-        assert_eq!(
-            left(&hidden),
-            texts(
-                "Cannot count columns: a character is not in Shift_JIS",
-                "桁を数えられない: Shift_JIS にない字がある",
                 true
             )
         );
@@ -1218,7 +799,7 @@ mod tests {
                 true
             )
         );
-        for readout in [unencodable, hidden, RecordReadout::TooLong] {
+        for readout in [unencodable, RecordReadout::TooLong] {
             assert!(shown(&readout).iter().all(|text| text.right.is_empty()));
         }
         assert_eq!(

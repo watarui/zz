@@ -3,12 +3,10 @@
 //! effects as data の解釈器。エディタコンポーネントへの選択・置き換え・元に戻す、ほかの機能（コマンドライン・
 //! 付帯情報・タブの並び）への頼みに直す。Ex コマンドのうちファイルや外部コマンドを扱うものは `ex_effects`。
 //! 読み取り専用のタブでは、テキストを変える操作を通さず（[`Verdict::Block`]）、Vim を操作の前に戻す。
-//! 項目を伏せているタブでは、本文の字を引く知らせ（`ga`・`g8`・`:marks`）から、伏せている所の値を除く。
 
 use std::ops::Range;
 use std::time::Instant;
 
-use gpui_kit::base::input::RopeExt as _;
 use gpui_kit::base::input::{Backspace, DisplayPoint, Enter, IndentInline};
 use gpui_kit::component::input::{EditorState, InputState};
 use gpui_kit::{
@@ -17,16 +15,14 @@ use gpui_kit::{
 use zz_core::app::document::{DocumentEvent, Verdict};
 use zz_core::command::CommandId;
 use zz_core::encoding::LineEnding;
-use zz_core::i18n::Message;
 use zz_core::key::Millis;
 use zz_core::text::{TextSource as _, floor_char_boundary, next_char, previous_char};
 use zz_core::transform::typing::{
     Fixup, after_indent_backspace, after_line_break, after_line_break_at_cursors, after_tab,
 };
-use zz_core::user_text::UserText;
 use zz_core::vim::{
-    CommandLineKind, Event, ModeKind, Notice, Reaction, ScreenRow, ScreenRows, SelectionHead,
-    Settings, View, Viewport, Vim, VimEffect, VimOption, VisibleLines, Wrap,
+    CommandLineKind, Event, ModeKind, Reaction, ScreenRow, ScreenRows, SelectionHead, Settings,
+    View, Viewport, Vim, VimEffect, VimOption, VisibleLines, Wrap,
 };
 
 use super::command_line::ExUi;
@@ -34,7 +30,6 @@ use super::edit_history::UndoDirection;
 use super::editor::{TextChange, screen_of};
 use super::notices::Shown;
 use super::preview::PreviewCloser;
-use super::records::{MASK_GLYPH, covers, masked_rows};
 use super::shared_text::SharedSource;
 use super::{DocumentView, DocumentViewEvent, diff_listing};
 use crate::rope_text::RopeText;
@@ -616,14 +611,10 @@ impl DocumentView {
                     cx.emit(DocumentViewEvent::ExPalette(text));
                 }
             }
-            VimEffect::Notify(notice) => {
-                let shown = self.vim_notice(notice, cx);
-                self.show_notice(shown);
-            }
+            VimEffect::Notify(notice) => self.show_notice(Shown::of(&notice)),
             VimEffect::CopyToClipboard { text, from } => {
                 let text = self.listing_copy(text.into_inner(), &from, cx);
                 cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(text));
-                cx.emit(DocumentViewEvent::ClipboardWritten);
             }
             VimEffect::Write(overwrite) => self.write(overwrite, window, cx),
             VimEffect::Close => cx.emit(DocumentViewEvent::CloseRequested),
@@ -820,72 +811,4 @@ impl DocumentView {
         let text = LineEnding::normalize(&text);
         self.send_to_vim(Event::ClipboardRead(text.as_ref().into()), window, cx);
     }
-
-    /// Vim の知らせを、出す形にする。項目を伏せているタブでは、`ga`・`g8` は伏せている所なら文字と符号の代わりに
-    /// 伏せていることだけを出し、`:marks` は印の行の文字のうち伏せる範囲を `●` にする（Core は伏せる範囲を
-    /// 知らないので、出す直前にここで差し替える）。見つからなかった検索の知らせには、検索語を出さない。見せている間は、
-    /// そのまま出す
-    fn vim_notice(&self, notice: Notice, cx: &App) -> Shown {
-        match notice {
-            Notice::CharacterCode(_) | Notice::CharacterBytes(_)
-                if self
-                    .records
-                    .is_masked_at(self.shown_cursor(cx), &self.document, cx) =>
-            {
-                Shown::info(&Message::new(MASKED_CHARACTER))
-            }
-            Notice::Marks(marks) => Shown::of(&Notice::Marks(self.masked_marks(marks, cx))),
-            // `*` `#` の検索語は、打っていない本文の語（伏せる値のことがある）
-            Notice::PatternNotFound(_)
-                if super::records::masking_layout(&self.document).is_some() =>
-            {
-                Shown::error(&Message::new(MASKED_PATTERN_NOT_FOUND))
-            }
-            notice => Shown::of(&notice),
-        }
-    }
-
-    /// `:marks` の印の行（1 始まり）の文字のうち、伏せる範囲を `●` にする（Core と同じく前後の空白を落とす）。
-    /// 伏せていないタブ・伏せる範囲のない行は、そのまま
-    fn masked_marks(
-        &self,
-        marks: Vec<(char, usize, usize, UserText)>,
-        cx: &App,
-    ) -> Vec<(char, usize, usize, UserText)> {
-        let Some(layout) = super::records::masking_layout(&self.document) else {
-            return marks;
-        };
-        let text = self.editor.read(cx).text();
-        marks
-            .into_iter()
-            .map(|(mark, line, column, shown)| {
-                let row = line.saturating_sub(1);
-                let ranges = masked_rows(layout, text, row..row + 1);
-                if ranges.is_empty() {
-                    return (mark, line, column, shown);
-                }
-                let start = text.line_start_offset(row);
-                let mut masked = String::new();
-                for (at, character) in text
-                    .slice(start..text.line_end_offset(row))
-                    .to_string()
-                    .char_indices()
-                {
-                    if covers(&ranges, start + at) {
-                        masked.push_str(MASK_GLYPH);
-                    } else {
-                        masked.push(character);
-                    }
-                }
-                (mark, line, column, masked.trim().into())
-            })
-            .collect()
-    }
 }
-
-/// `ga`・`g8` を伏せている項目の上で打ったときの知らせ（文字と符号の代わり）
-const MASKED_CHARACTER: &str = zz_core::text!("Masked field: character not shown");
-
-/// 伏せているタブで、検索語が見つからなかったときの知らせ（検索語の代わり）
-const MASKED_PATTERN_NOT_FOUND: &str =
-    zz_core::text!("E486: Pattern not found (not shown while fields are masked)");

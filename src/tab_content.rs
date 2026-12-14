@@ -69,22 +69,6 @@ impl TabContent {
         }
     }
 
-    /// ウインドウを閉じる・終了する前に確かめるか（差分ビューアは、閉じるときと同じく確かめない）
-    pub fn quit_check(&self, cx: &App) -> CloseCheck {
-        match self {
-            Self::Document(view) => view.read(cx).quit_check(cx),
-            Self::Diff(_) => CloseCheck::Close,
-        }
-    }
-
-    /// 機微な文書のタブか（差分ビューアは `false`）
-    pub fn is_sensitive(&self, cx: &App) -> bool {
-        match self {
-            Self::Document(view) => view.read(cx).is_sensitive(),
-            Self::Diff(_) => false,
-        }
-    }
-
     /// 最近開いたファイルに足すか（[`DocumentView::remembers_as_recent`]。差分ビューアは足さない）
     pub fn remembers_as_recent(&self, cx: &App) -> bool {
         match self {

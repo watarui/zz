@@ -554,17 +554,11 @@ fn a_read_only_tab_does_not_open_it(cx: &mut TestAppContext) {
     );
 }
 
-/// ログは決まった語だけ: 開いた・確定した・閉じたわけを書き、項目と種類の名前・値（前の値も打った値も）は書かない。
-/// 機微な言語のタブでも同じで、題にも値は出ず、セッションには残さない
+/// ログは決まった語だけ: 開いた・確定した・閉じたわけを書き、項目と種類の名前・値（前の値も打った値も）は書かない
 #[gpui_kit::test]
 fn the_log_names_no_field_and_no_value(cx: &mut TestAppContext) {
-    let sensitive = DEFINITION.replace(
-        "extensions = [\"smp\"]",
-        "extensions = [\"smp\"]\nsensitive = true",
-    );
     let (view, cx) = open(cx, "a.txt", TEXT, |_| {});
-    set_language(&view, records(&sensitive), cx);
-    assert!(view.read_with(cx, |view, _| view.is_sensitive()));
+    set_language(&view, records(DEFINITION), cx);
     keys(cx, AMOUNT);
     let lines = capture_log(|| {
         keys(cx, "<space>e");
@@ -593,9 +587,6 @@ fn the_log_names_no_field_and_no_value(cx: &mut TestAppContext) {
             assert!(!line.text.contains(secret), "{secret}: {}", line.text);
         }
     }
-    let title = view.read_with(cx, DocumentView::title);
-    assert!(!title.contains("438"), "{title}");
-    assert!(!view.read_with(cx, |view, _| view.keeps_in_session()));
     assert_eq!(value(&view, cx), "");
 }
 

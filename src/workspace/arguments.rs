@@ -11,7 +11,7 @@
 //! 知らせ、`zz --wait` の待ちを始める（[`Workspace::finish_arguments`]）。開けなかったことは端末に返さない。
 
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use gpui_kit::{Context, Window};
 use smol::channel::Receiver;
@@ -64,8 +64,8 @@ pub(super) enum Outcome {
     Opened,
     /// いちばん長い行がとても長いので、開かずに尋ねた
     Asked,
-    /// 開けなかった（ウインドウで知らせる文と、パスが機微な定義に当たるか）
-    Failed { message: Message, sensitive: bool },
+    /// 開けなかった（ウインドウで知らせる文）
+    Failed { message: Message },
     /// 読んでいる間に、利用者が読み込み中のタブを閉じた（開けなかった扱いで、知らせない）
     Dropped,
 }
@@ -300,16 +300,12 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let mut shown = Vec::new();
-        let mut sensitive_failed = false;
         let (mut opened, mut asked) = (false, false);
         for outcome in batch.outcomes {
             match outcome {
                 Outcome::Opened => opened = true,
                 Outcome::Asked => asked = true,
-                Outcome::Failed { message, sensitive } => {
-                    sensitive_failed |= sensitive;
-                    shown.push(message);
-                }
+                Outcome::Failed { message } => shown.push(message),
                 Outcome::Reading | Outcome::Dropped => {}
             }
         }
@@ -336,7 +332,6 @@ impl Workspace {
         // 引数（渡された順）。戻せなかった前回のタブは、無題のタブを片付けたあとで取る（片付けてタブを選び直したときに、
         // 起動のときに選んでいたタブを読み終えた続きが終わることがある）
         let unopened = std::mem::take(&mut self.startup_unopened);
-        sensitive_failed |= unopened.sensitive;
         let mut notices = std::mem::take(&mut self.startup_problems);
         notices.extend(unopened.messages);
         if self.selection_loads.from_startup {
@@ -345,12 +340,11 @@ impl Workspace {
             self.startup_notices = StartupNotices::Held {
                 problems: notices,
                 arguments: shown,
-                sensitive: sensitive_failed,
             };
         } else {
             self.startup_notices = StartupNotices::Posted;
             notices.extend(shown);
-            self.post_startup_notices(&notices, sensitive_failed, cx);
+            self.post_startup_notices(&notices, cx);
         }
         match batch.then {
             ArgumentsThen::Nothing => {}
@@ -360,20 +354,9 @@ impl Workspace {
 
     /// 起動のときの知らせ（起動のときの問題・戻せなかった前回のタブ・開けなかった引数）を、選んでいるタブで 1 度に
     /// 出す（なければ何もしない）
-    pub(super) fn post_startup_notices(
-        &self,
-        notices: &[Message],
-        sensitive: bool,
-        cx: &mut Context<Self>,
-    ) {
+    pub(super) fn post_startup_notices(&self, notices: &[Message], cx: &mut Context<Self>) {
         if notices.is_empty() {
             return;
-        }
-        // 機微なファイルを開けなかった知らせの全文（パス）を、trace の行に書かない。読む前の切り替えは、
-        // そのあとに開いた・閉じたタブの見直しで戻っているかもしれないので、知らせる直前にもう 1 度切り替える
-        // （次の見直しが正しい値に戻す）
-        if sensitive {
-            crate::logger::set_sensitive_open(true);
         }
         self.post_notice(Shown::joined(notices, Severity::Error), cx);
     }
@@ -568,11 +551,4 @@ const fn if_missing(place: Place) -> IfMissing {
         Place::FromName | Place::Line(_) => IfMissing::OpenNew,
         Place::AsIs => IfMissing::Notify,
     }
-}
-
-/// パスが機微な言語の定義に当たるか（今の言語の一覧で、パスと解いたパスの表から引く。ファイルシステムには触らない。
-/// 絶対パスにできないパスと、まだ解いていないパスは機微に倒す: [`crate::paths::matches_sensitive`]）。開けなかった
-/// 引数は、読む仕事がパスを解いてから尋ねる
-pub(super) fn is_sensitive_path(path: &Path) -> bool {
-    crate::paths::matches_sensitive(&crate::languages::current(), path)
 }

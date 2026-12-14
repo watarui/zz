@@ -48,10 +48,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "\"{}\" は 1 つのキーではありません（英数字・記号・空白を 1 文字で書きます）",
     ),
     (
-        "\"{}\" is sensitive, so the definition needs sensitive = true at the top",
-        "\"{}\" を伏せるには、定義のいちばん上に sensitive = true が要ります",
-    ),
-    (
         "\"{}\" must be {} long, the same as \"len\"",
         "\"{}\" の長さは \"len\" と同じ {} にします",
     ),
@@ -106,7 +102,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "A change that changes nothing (`<` on a line without indent, `gu` on lowercase text, Backspace in Replace mode before anything is typed over) still makes an undo step, so `u` undoes it: the text stays and only the cursor moves. In Replace mode the step starts where such a key is typed (on f of `abc def`, `RZ<C-w><C-w>x<Esc>u` goes back to f)",
         "何も変えない変更（字下げのない行の `<`、小文字だけの `gu`、置換モードで何も上書きしないうちの Backspace）も元に戻す段になり、`u` はそれを戻す: テキストはそのままで、カーソルだけが動く。置換モードの段は、そういうキーを打った所から始まる（`abc def` の f で `RZ<C-w><C-w>x<Esc>u` は f へ戻る）",
     ),
-    ("A character is not in {}", "{} にない字がある"),
     (
         "A count past 99999 is only typed by mistake. A smaller limit keeps such a count from repeating an insert or a put for a long time",
         "99999 を超える回数は打ち間違いでしか打たない。上限を小さくして、そうした回数で入力や貼り付けを長く繰り返さないようにする",
@@ -245,10 +240,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "元に戻す・やり直すで戻った空の最後の行は 1 行: `abc` で `]<Space>u<C-r>j` は 2 行目へ動く",
     ),
     (
-        "An error message is in the status bar (not shown here while a sensitive tab is open)",
-        "ステータスバーにエラーの通知メッセージがあります（機微なタブが開いている間は、ここに文を出しません）",
-    ),
-    (
         "An undo that changes nothing looks as if it did not work. The undo history keeps only the changes to the text",
         "何も変えない `u` は、効かなかったように見える。元に戻す履歴は、テキストの変更だけを覚える",
     ),
@@ -337,18 +328,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Cannot change permissions: {}",
         "アクセス権を変えられません: {}",
     ),
-    (
-        "Cannot change the language: the file matches a sensitive definition",
-        "このファイルは機微な定義に当たるので、言語は替えられません",
-    ),
     ("Cannot compare with HEAD: {}", "HEAD と比べられません: {}"),
     (
         "Cannot compare: the tab has not been saved",
         "保存していないので比べられません",
-    ),
-    (
-        "Cannot count columns: a character is not in {}",
-        "桁を数えられない: {} にない字がある",
     ),
     (
         "Cannot count columns: {} is not in {}",
@@ -442,10 +425,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     (
         "Cannot record a scene in this tab",
         "このタブでは記録できません",
-    ),
-    (
-        "Cannot record a scene while a sensitive tab is open",
-        "機微なタブが開いている間は、場面を記録できません",
     ),
     (
         "Cannot record a scene: the text cannot be written in its encoding",
@@ -832,10 +811,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     (
         "E13: File exists (add ! to override)",
         "E13: もうあるファイル（! を付けると上書きする）",
-    ),
-    (
-        "E486: Pattern not found (not shown while fields are masked)",
-        "E486: パターンは見つかりません（項目を伏せている間は、検索語を出しません）",
     ),
     (
         "Each tab has its own jump list: `Ctrl-O` and `Ctrl-I` go only through places in the file of this tab and never switch tabs",
@@ -1444,19 +1419,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Marks are kept for each tab. They need a place shared by all tabs and a path to open a file and move to a position in it",
         "印はタブごとに持っている。すべてのタブで共有する置き場所と、ファイルを開いてその位置へ動く道が要る",
     ),
-    (
-        "Mask sensitive record fields (nomask to show them)",
-        "レコードの伏せる項目を伏せる（nomask で見せる）",
-    ),
-    (
-        "Masked field: character not shown",
-        "伏せる項目なので、文字は出しません",
-    ),
-    ("Masked fields shown", "伏せる項目を表示中"),
-    (
-        "Masks the sensitive fields of fixed-width records in the tab (on when a tab opens)",
-        "このタブの固定長のレコードの伏せる項目を伏せる（タブを開いたときは伏せている）",
-    ),
     ("Match case", "大文字小文字を区別"),
     ("Menu", "メニュー"),
     (
@@ -1606,10 +1568,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("No closed tab to reopen", "開き直すタブがありません"),
     ("No differences", "違いはありません"),
     ("No field here", "ここに項目はありません"),
-    (
-        "No masked fields in this file",
-        "このファイルに、伏せる項目はありません",
-    ),
     ("No newline at the end", "最後に改行がありません"),
     ("No other occurrences", "ほかに同じ文字列はありません"),
     (
@@ -1644,10 +1602,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Not counted", "数えていないもの"),
     ("Not found", "見つかりません"),
     ("Not in zz", "zz にないもの"),
-    (
-        "Not kept in the session, recent files, or logs",
-        "セッション・最近開いたファイル・ログに残しません",
-    ),
     ("Not recording a scene", "記録していません"),
     (
         "Not saved: the text changed while asking",
@@ -1964,10 +1918,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Recorded {} steps: {}", "{} 個の手順を記録しました: {}"),
     ("Recording @{}", "記録中 @{}"),
     (
-        "Recording discarded because a sensitive tab was opened",
-        "機微なタブが開いたので、記録を捨てました",
-    ),
-    (
         "Recording input. Everything you type until you stop is kept in a file",
         "入力を記録しています。止めるまでに打ったものは全部ファイルに残ります",
     ),
@@ -2251,10 +2201,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     (
         "Selects only the empty line, as on any other empty line",
         "ほかの空の行と同じく、その空の行だけを選ぶ",
-    ),
-    (
-        "Sensitive tabs are not kept for the next launch. Unsaved changes will be lost.",
-        "機微なタブは次の起動に残しません。保存していない変更は失われます。",
     ),
     ("Sentence", "文"),
     ("Set a mark (after m)", "印を付ける（m のあと）"),
@@ -2772,7 +2718,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("To the start of the line", "行頭まで"),
     ("To the top line of the screen", "画面のいちばん上の行へ"),
     ("Toggle Executable", "実行できるかを切り替え"),
-    ("Toggle Field Masking", "項目の伏せ字を切り替え"),
     ("Toggle Invisibles", "不可視文字を切り替え"),
     ("Toggle Line Numbers", "行番号を切り替え"),
     ("Toggle Markdown Preview", "Markdown のプレビューを切り替え"),

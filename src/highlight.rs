@@ -35,13 +35,12 @@ use gpui_kit::component::highlighter::{
     GrammarConfig, HighlightTheme, LanguageRegistry, SyntaxHighlighter,
 };
 use gpui_kit::{App, Context, HighlightStyle, Hsla, SharedString, Window, rgb};
-use zz_core::app::records::FieldMasking;
 use zz_core::config::mode_colors::MIN_CONTRAST;
 use zz_core::config::{AppConfig, Palette};
 use zz_core::sheet::Delimiter;
 use zz_core::syntax::delimited::Delimited;
 use zz_core::syntax::lines::{LineScanner, LineStates, runs};
-use zz_core::syntax::record_fields::{Cover, FieldPaint, FieldTint};
+use zz_core::syntax::record_fields::FieldTint;
 use zz_core::syntax::{Engine, Language, Languages, code_block_word};
 use zz_core::text::{StringText, TextSource};
 
@@ -355,8 +354,6 @@ impl FieldTints {
 pub fn factory(
     column_colors: &ColumnColors,
     tints: FieldTints,
-    masking: FieldMasking,
-    tinted: bool,
     language: &Language,
 ) -> InputHighlighterFactory {
     let colors = column_colors.colors();
@@ -364,9 +361,7 @@ pub fn factory(
     Rc::new(move |language: &str| {
         let name = SharedString::from(language.to_string());
         if language == RECORDS_LANGUAGE {
-            let paint = move |paint, _: &dyn HighlightStyleResolver| {
-                field_style(tints, tinted, masking, paint)
-            };
+            let paint = move |tint, _: &dyn HighlightStyleResolver| field_style(tints, tint);
             return Some(Box::new(LineHighlighter::new(
                 name,
                 layout.clone()?,
@@ -406,26 +401,11 @@ fn column_style(colors: &[Hsla], column: usize) -> HighlightStyle {
     }
 }
 
-/// 項目の塗り: 項目は背景だけを塗る（文字の色は本文のまま。空白で埋めた項目も、端が見える）。色付けを切ったタブ
-/// （`tinted` が偽）は塗らない。伏せているとき（`masking`）は、伏せる項目と読めない行の字を `fade_out` で消す
-/// （字の色の alpha は、上流が下の色と混ぜて捨てるので効かない）。`●` は Shell が上に重ねる
-fn field_style(
-    tints: FieldTints,
-    tinted: bool,
-    masking: FieldMasking,
-    paint: FieldPaint,
-) -> HighlightStyle {
-    let masks = masking == FieldMasking::Masked;
-    match paint {
-        FieldPaint::Field { tint, cover } => HighlightStyle {
-            background_color: tinted.then(|| tints.of(tint)),
-            fade_out: (masks && cover == Cover::Masked).then_some(1.0),
-            ..HighlightStyle::default()
-        },
-        FieldPaint::Unreadable => HighlightStyle {
-            fade_out: masks.then_some(1.0),
-            ..HighlightStyle::default()
-        },
+/// 項目の塗り: 項目は背景だけを塗る（文字の色は本文のまま。空白で埋めた項目も、端が見える）
+fn field_style(tints: FieldTints, tint: FieldTint) -> HighlightStyle {
+    HighlightStyle {
+        background_color: Some(tints.of(tint)),
+        ..HighlightStyle::default()
     }
 }
 
@@ -875,8 +855,7 @@ fields = [
         }
     }
 
-    /// 項目の色は背景だけに塗る（文字の色・太さなどは本文のまま）。色は項目の色の種類ごとに決めたもの。色付けを
-    /// 切ったタブ（`tinted` が偽）は背景を塗らない
+    /// 項目の色は背景だけに塗る（文字の色・太さなどは本文のまま）。色は項目の色の種類ごとに決めたもの
     #[test]
     fn field_styles_paint_only_the_background() {
         let cases = [
@@ -885,69 +864,13 @@ fields = [
             (FieldTint::UnknownValue, TINTS.unknown_value),
         ];
         for (tint, color) in cases {
-            for masking in [FieldMasking::Masked, FieldMasking::Unmasked] {
-                let open = FieldPaint::Field {
-                    tint,
-                    cover: Cover::Open,
-                };
-                assert_eq!(
-                    field_style(TINTS, true, masking, open),
-                    HighlightStyle {
-                        background_color: Some(color),
-                        ..HighlightStyle::default()
-                    },
-                    "{tint:?} {masking:?}"
-                );
-                assert_eq!(
-                    field_style(TINTS, false, masking, open),
-                    HighlightStyle::default()
-                );
-            }
-        }
-    }
-
-    /// 伏せているとき、伏せる項目と読めない行は字を消す（`fade_out` を 1 に。字の色の alpha では消えないので、色は
-    /// 使わない）。背景の色は伏せない項目と同じ。色付けを切っても消す。見せているときは消さない
-    #[test]
-    fn masked_fields_are_faded_out() {
-        let masked = FieldPaint::Field {
-            tint: FieldTint::Odd,
-            cover: Cover::Masked,
-        };
-        for tinted in [true, false] {
-            let background = tinted.then_some(TINTS.odd);
-            let faded = field_style(TINTS, tinted, FieldMasking::Masked, masked);
             assert_eq!(
-                faded,
+                field_style(TINTS, tint),
                 HighlightStyle {
-                    background_color: background,
-                    fade_out: Some(1.0),
+                    background_color: Some(color),
                     ..HighlightStyle::default()
-                }
-            );
-            assert_eq!(faded.color, None);
-            assert_eq!(
-                field_style(TINTS, tinted, FieldMasking::Unmasked, masked),
-                HighlightStyle {
-                    background_color: background,
-                    ..HighlightStyle::default()
-                }
-            );
-            assert_eq!(
-                field_style(TINTS, tinted, FieldMasking::Masked, FieldPaint::Unreadable),
-                HighlightStyle {
-                    fade_out: Some(1.0),
-                    ..HighlightStyle::default()
-                }
-            );
-            assert_eq!(
-                field_style(
-                    TINTS,
-                    tinted,
-                    FieldMasking::Unmasked,
-                    FieldPaint::Unreadable
-                ),
-                HighlightStyle::default()
+                },
+                "{tint:?}"
             );
         }
     }
@@ -959,18 +882,15 @@ fields = [
         let languages = with_records();
         let colors = ColumnColors::built_in(false);
         let records = languages.by_name("Sample Records").unwrap();
-        let highlighter =
-            factory(&colors, TINTS, FieldMasking::Masked, true, &records)(RECORDS_LANGUAGE);
+        let highlighter = factory(&colors, TINTS, &records)(RECORDS_LANGUAGE);
         assert_eq!(
             highlighter.map(|highlighter| highlighter.language()),
             Some(SharedString::from(RECORDS_LANGUAGE))
         );
         let csv = languages.by_name("CSV").unwrap();
-        assert!(
-            factory(&colors, TINTS, FieldMasking::Masked, true, &csv)(RECORDS_LANGUAGE).is_none()
-        );
+        assert!(factory(&colors, TINTS, &csv)(RECORDS_LANGUAGE).is_none());
         // 列の色は、タブの言語にかかわらず名前で作る
-        assert!(factory(&colors, TINTS, FieldMasking::Masked, true, &records)("csv").is_some());
+        assert!(factory(&colors, TINTS, &records)("csv").is_some());
     }
 
     /// 色を付けないタブの名前は、プレーンテキストと固定長のレコードなら `text`、ほかは元の名前に `zz-plain:` を
@@ -992,13 +912,7 @@ fields = [
             .iter()
             .filter(|language| !language.is_plain())
         {
-            let factory = factory(
-                &ColumnColors::built_in(false),
-                TINTS,
-                FieldMasking::Masked,
-                true,
-                language,
-            );
+            let factory = factory(&ColumnColors::built_in(false), TINTS, language);
             let name = unhighlighted_language(language);
             if name != "text" {
                 assert!(

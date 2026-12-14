@@ -7,8 +7,7 @@
 //! 次のキー・Esc・フォーカスの移動で待ちが変わる（なくなる）ので、帯も消える。
 //!
 //! レジスタ・印・マクロの待ちでは、中身のあるものを中身つきで先に並べる（`a  one two↵`）。中身を読むのは
-//! 帯を出している間だけで、Core が先頭の数十文字だけを取り出す。固定長のレコードの項目を伏せているタブでは、
-//! 本文から引く字（印の行の頭）の伏せる範囲を `●` にする（[`super::records::MaskedText`]）。
+//! 帯を出している間だけで、Core が先頭の数十文字だけを取り出す。
 //!
 //! F1 と `<Leader>?`（[`ToggleKeyGuide`]）では、待ちがなくてもすぐに、今の画面の基本のキーの一覧を見出しつきで
 //! 同じ帯に出す（Core の [`zz_core::vim::Vim::key_guide_overview`]。表表示では表のもの）。もう一度 F1・`<Leader>?`
@@ -19,7 +18,7 @@
 //! 開いた / 閉じた / 開かなかったと、そのときのフォーカスなどは、`key_guide.` で始まる debug のログに書く
 //! （一覧がときどき開かないことがあり、わけを実機のログで見分けるため）。
 //!
-//! `<Leader>` のあとのキーのうち、固定長のレコードのためのもの（項目の入力欄・伏せ字の切り替え）は、それが効く
+//! `<Leader>` のあとのキーのうち、固定長のレコードのためのもの（項目の入力欄）は、それが効く
 //! タブでだけ案内する（[`DocumentView::hidden_leader_commands`]。キーは、ほかのタブでも効いて知らせを出す）。
 //!
 //! Markdown のプレビューでは、プレビューのキー（[`zz_core::app::preview`] の表）を同じ帯に出す:
@@ -44,11 +43,9 @@ use gpui_kit::{
 };
 use zz_core::command::CommandId;
 use zz_core::i18n::{UiLanguage, translate};
-use zz_core::records::RecordLayout;
 use zz_core::vim::{GuideEntry, KeyGuide, Waiting};
 
 use super::focus::BodyFocus;
-use super::records::MaskedText;
 use super::{Body, DocumentView};
 use crate::actions::ToggleKeyGuide;
 use crate::rope_text::RopeText;
@@ -434,18 +431,14 @@ impl DocumentView {
             .map(|guide| without_entries(guide, &hidden))
     }
 
-    /// このタブで案内しない `<Leader>` のコマンド（キーは効く）。項目の入力欄は固定長のレコードの定義のタブでだけ、
-    /// 伏せ字の切り替えは伏せる項目のある定義のタブでだけ案内する（ほかのタブでは、押しても知らせが出るだけ）
+    /// このタブで案内しない `<Leader>` のコマンド（キーは効く）。項目の入力欄は固定長のレコードの定義のタブでだけ
+    /// 案内する（ほかのタブでは、押しても知らせが出るだけ）
     fn hidden_leader_commands(&self) -> Vec<CommandId> {
-        let layout = self.document.language().records();
-        let mut hidden = Vec::new();
-        if layout.is_none() {
-            hidden.push(CommandId::EditRecordField);
+        if self.document.language().records().is_none() {
+            vec![CommandId::EditRecordField]
+        } else {
+            Vec::new()
         }
-        if !layout.is_some_and(RecordLayout::has_masked_field) {
-            hidden.push(CommandId::ToggleFieldMasking);
-        }
-        hidden
     }
 
     /// 今の本文のキーガイド（[`Self::shown_key_guide`] の、行を除く前）
@@ -468,14 +461,10 @@ impl DocumentView {
                 &crate::registry::leader(&self.config),
                 self.config.vim.label_jump,
             ),
-            // 伏せているタブでは、本文から引く字（印の行の頭）の伏せる範囲を `●` にする
-            Body::Text | Body::DiffListing(_) => {
-                let text = self.editor.read(cx).text();
-                match super::records::masking_layout(&self.document) {
-                    Some(layout) => self.vim.machine.key_guide(&MaskedText::new(text, layout)),
-                    None => self.vim.machine.key_guide(&RopeText(text)),
-                }
-            }
+            Body::Text | Body::DiffListing(_) => self
+                .vim
+                .machine
+                .key_guide(&RopeText(self.editor.read(cx).text())),
         }
     }
 

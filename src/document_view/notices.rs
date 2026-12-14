@@ -17,7 +17,7 @@
 //! ```
 //!
 //! 設定の `window.os_notifications` が ON なら、エラーの知らせを OS の通知にも出す（[`Host::notify_os`]）。出すか・
-//! 続く同じ文をまとめるか・機微なタブが開いていて文を伏せるかは Core の [`OsNotices`] が決める。まとめるための記録は
+//! 続く同じ文をまとめるかは Core の [`OsNotices`] が決める。まとめるための記録は
 //! アプリに 1 つ（[`OsNoticeGate`]。OS の通知はウインドウとタブにかかわらず 1 か所に出るので）。知らせを出す箇所が
 //! 多いので、消すタイマーと同じく描くときに出す（ステータスバーに出るのと同じ時）。
 //!
@@ -29,7 +29,7 @@ use std::fmt;
 use gpui_kit::{Context, Global, Task};
 use zz_core::app::document::DocumentNotice;
 use zz_core::app::find::FindNotice;
-use zz_core::app::os_notice::{OsNotices, OsNotification, SensitiveTabs, TITLE, WITHHELD};
+use zz_core::app::os_notice::{OsNotices, TITLE};
 pub(super) use zz_core::app::status_notice::Severity;
 use zz_core::app::status_notice::{StatusNotices, TimerPlan};
 use zz_core::i18n::{Message, UiLanguage, translate};
@@ -270,8 +270,6 @@ pub(super) struct Notices {
 struct Unsent {
     text: String,
     severity: Severity,
-    /// 出したときに、機微なタブが開いていたか
-    sensitive: SensitiveTabs,
 }
 
 /// OS の通知に出したもの（アプリに 1 つ。続く同じ文をまとめるため）
@@ -281,11 +279,10 @@ struct OsNoticeGate(OsNotices);
 impl Global for OsNoticeGate {}
 
 impl Notices {
-    fn show(&mut self, text: String, severity: Severity, sensitive: SensitiveTabs) {
+    fn show(&mut self, text: String, severity: Severity) {
         self.unsent.push(Unsent {
             text: text.clone(),
             severity,
-            sensitive,
         });
         self.board.show(text, severity);
     }
@@ -343,14 +340,7 @@ impl DocumentView {
             shown.kind(),
             crate::logger::value(shown.text())
         );
-        // 機微なタブが開いているかは、このタブと、ほかのタブ（ログの切り替えと同じ印。ほかのタブの名前が文に入る
-        // ことがある）から決める
-        let sensitive = if self.is_sensitive() || crate::logger::sensitive_open() {
-            SensitiveTabs::Open
-        } else {
-            SensitiveTabs::Closed
-        };
-        self.notices.show(shown.text, shown.severity, sensitive);
+        self.notices.show(shown.text, shown.severity);
     }
 
     /// 編集を止めた（読み取り専用のタブ・プレビューの間）と知らせる
@@ -392,16 +382,13 @@ impl DocumentView {
                 &self.config,
                 unsent.severity,
                 &unsent.text,
-                unsent.sensitive,
                 now,
             );
-            let (body, withheld) = match posted {
-                None => continue,
-                Some(OsNotification::Notice(text)) => (text.into_inner(), false),
-                Some(OsNotification::Withheld) => (crate::i18n::t(WITHHELD).to_string(), true),
+            let Some(body) = posted else {
+                continue;
             };
-            log::debug!("notice.os_notified withheld={withheld}");
-            self.host.notify_os(TITLE, &body, cx);
+            log::debug!("notice.os_notified");
+            self.host.notify_os(TITLE, &body.into_inner(), cx);
         }
     }
 }

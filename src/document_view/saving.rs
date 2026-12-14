@@ -39,7 +39,6 @@ use zz_core::app::document::{
 };
 use zz_core::encoding::{OriginalBytes, OriginalLineEndings};
 use zz_core::message;
-use zz_core::syntax::Sensitivity;
 use zz_core::text::history::EmptyLastLine;
 use zz_core::text::history::Revision;
 use zz_core::vim::Overwrite;
@@ -185,20 +184,6 @@ impl DocumentView {
             .iter()
             .filter(|watch| watch.outcome.is_writing())
             .map(|watch| watch.outcome.clone())
-    }
-
-    /// `path` への保存が機微か: 機微なタブの保存か、機微な定義に当たる名前への保存（保存の一時ファイルのパスを
-    /// セッションに書かない: [`WriteOutcome::session_temporary`]）。名前は字面と解いたパスの表で当て、まだ解いて
-    /// いない名前は、機微な定義が 1 つでもあれば機微に倒す（[`crate::paths::matches_sensitive`]。ファイルシステムには
-    /// 触らない）
-    fn save_sensitivity(&self, path: &Path) -> Sensitivity {
-        if self.is_sensitive()
-            || crate::paths::matches_sensitive(&crate::languages::current(), path)
-        {
-            Sensitivity::Sensitive
-        } else {
-            Sensitivity::Ordinary
-        }
     }
 
     /// 書く先 `path` と結果の置き場 `outcome` を、書き終えるまで覚える。書き終えたら落とす送る側を返す
@@ -532,13 +517,6 @@ impl DocumentView {
         let line_endings = self.document.save_line_endings(&written);
         // 変えていない行は、読んだとき・保存したときのバイト列のまま書く（Shift_JIS・EUC-JP のときだけ計画がある）
         let bytes = self.document.save_bytes(&written);
-        // 機微な定義に当たる名前へ保存するなら、書く前にログを切り替える（保存の知らせの全文・保存したことを
-        // 伝える Event の行に、パスを出さない）。機微なファイルを指すシンボリックリンクへの保存も同じ（解いたパスの
-        // 表で当てる）。まだ解いていない名前は、機微な定義があれば切り替えておく。タブが機微になったかは、あとの
-        // 見直しが正しい値にする
-        if crate::paths::matches_sensitive(&crate::languages::current(), &path) {
-            crate::logger::set_sensitive_open(true);
-        }
         // 書くバイト列を作り、そのバイト列から次の「もと」の記録を作る（書いたあとに符号化し直さない。
         // 記録は書けたときだけ使い、書けなければ捨てる）
         let encoded =
@@ -576,14 +554,9 @@ impl DocumentView {
             path,
         };
         self.send_document(DocumentEvent::WriteStarted(revision), window, cx);
-        let outcome = WriteOutcome::new(self.save_sensitivity(&writing.path));
+        let outcome = WriteOutcome::default();
         let watched = self.watch_write(&writing.path, &outcome);
-        // 名前を伏せるかは今決める（書き終える前にタブを閉じると、ログの切り替えが戻っていることがある）
-        let how = SaveHow {
-            condition,
-            parent,
-            logged_name: crate::logger::file_value(&writing.path),
-        };
+        let how = SaveHow { condition, parent };
         let written = self
             .host
             .save_file(&writing.path, payload, how, outcome.clone());
@@ -617,7 +590,7 @@ impl DocumentView {
             return;
         };
         log::debug!("file.write_settled_on_quit");
-        let detected = crate::languages::detect_path_with_real_path(&writing.path);
+        let detected = crate::languages::detect_path(&writing.path);
         let _ = self.document.handle(
             DocumentEvent::Saved {
                 path: writing.path.into(),
@@ -692,8 +665,7 @@ impl DocumentView {
                     writing.standardized,
                 )));
                 // 次の保存は、いま書いたものと比べる（印は書いたあとに裏で取った）。言語は保存先のパスで決め直す
-                // （書く仕事が、書いた先のパスを解いて表に覚えた。機微なファイルを指すリンクへ保存したタブも機微にする）
-                let detected = crate::languages::detect_path_with_real_path(&writing.path);
+                let detected = crate::languages::detect_path(&writing.path);
                 self.send_document(
                     DocumentEvent::Saved {
                         path: writing.path.into(),
@@ -820,7 +792,7 @@ impl DocumentView {
         };
         let standardized = bytes.standardized();
         let written_bytes = encoded.len();
-        let outcome = WriteOutcome::new(self.save_sensitivity(&path));
+        let outcome = WriteOutcome::default();
         let watched = self.watch_write(&path, &outcome);
         let how = SaveHow {
             condition: match overwrite {
@@ -828,8 +800,6 @@ impl DocumentView {
                 Overwrite::Forced => WriteIf::Always,
             },
             parent: ParentFolder::Existing,
-            // 名前を伏せるかは今決める（機微な定義に当たる名前なら、パスで伏せる）
-            logged_name: crate::logger::file_value(&path),
         };
         let writing = self.host.save_file(&path, encoded, how, outcome.clone());
         cx.spawn(async move |this, cx| {
@@ -841,11 +811,6 @@ impl DocumentView {
                     // 置き場は書き終えてから Future が終わるので、`None` にはならない
                     None => {}
                     Some(Ok(_)) => {
-                        // 機微な定義に当たる名前へ書いたなら、知らせの全文をログに出さない（書く仕事が、書いた先の
-                        // パスを解いて表に覚えた。タブが機微かは、あとの見直しが正しい値に戻す）
-                        if crate::languages::detect_path_with_real_path(&path).is_sensitive() {
-                            crate::logger::set_sensitive_open(true);
-                        }
                         log::debug!("file.copy_written bytes={written_bytes}");
                         this.show_notice(Shown::info(&saved_notice(&path, standardized)));
                     }
@@ -1003,7 +968,6 @@ const NOT_SAVED_TEXT_CHANGED: &str = zz_core::text!("Not saved: the text changed
 /// 何が合わないかは Core が決める
 /// （[`Document::records_save_concerns`](zz_core::app::document::Document::records_save_concerns)）。
 /// 尋ねる文とログには数・真偽・行の番号・文字コードと改行の名前だけを出し、項目の名前・値・ファイルの名前は出さない
-/// （機微なタブでも同じ）
 impl DocumentView {
     /// 固定長のレコードの形に合わない所があれば尋ね、「保存する」なら `write` をする。なければ・押し切る
     /// （`Overwrite::Forced`）なら、すぐ `write` をする。「キャンセル」なら何もしない（`:wq` も閉じない）。

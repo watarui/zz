@@ -10,12 +10,10 @@ use std::sync::Arc;
 use gpui_kit::{AnyWindowHandle, Entity, TestAppContext, VisualTestContext};
 use smol::channel::{Receiver, Sender};
 use zz_core::app::diff::DiffInput;
-use zz_core::app::document::{DocumentEvent, LanguageChoice};
 use zz_core::app::tabs::TabsEvent;
 
 use zz_core::cli::{Invocation, Launch};
 use zz_core::config::AppConfig;
-use zz_core::syntax::{LanguageDefinition, Languages};
 
 use super::{
     act, file, input, last_notice, notices_shown, open, open_arguments, open_launched, open_with,
@@ -229,8 +227,7 @@ fn notice_text(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Opt
 }
 
 /// 開けた差分のあとの差分が開けなかったら、始めの無題のタブを残して選び、そこで知らせる
-/// （選んでいるタブが差分のままだと、知らせを出す場所がない）。開けない方を変更後にして、変更前も読む（読まなかった
-/// パスはまだ解いていないので、機微な定義があると、端末に出す文でパスを伏せる）
+/// （選んでいるタブが差分のままだと、知らせを出す場所がない）。開けない方を変更後にして、変更前も読む
 #[gpui_kit::test]
 fn a_diff_that_fails_after_one_that_opened_is_reported_on_the_untitled_tab(
     cx: &mut TestAppContext,
@@ -1337,37 +1334,9 @@ fn a_window_without_the_session_does_not_restore_or_write_it(cx: &mut TestAppCon
     assert_eq!(host.sessions().len(), 0);
 }
 
-/// 機微な言語（作り話の定義。プロセスの言語の一覧には足さない）を、選んでいるタブに当てる（言語のメニューで
-/// 選ぶのと同じ道）
-fn make_sensitive(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) {
-    let mut languages = Languages::builtin();
-    languages.add(
-        LanguageDefinition::parse(
-            "name = \"Sample Secret\"\nextensions = [\"zzsecret\"]\nsensitive = true\n",
-        )
-        .expect("the definition is valid"),
-    );
-    let language = languages
-        .by_name("Sample Secret")
-        .expect("the language was added");
-    let choice = LanguageChoice::of(&language, false);
-    cx.update(|window, cx| {
-        let view = workspace
-            .read(cx)
-            .selected_document()
-            .cloned()
-            .expect("a document tab");
-        view.update(cx, |view, cx| {
-            view.send_document(DocumentEvent::Choose(choice), window, cx);
-        });
-    });
-    cx.run_until_parked();
-}
-
 /// ほかの zz がセッションを使っているときのウインドウはタブを残さないので、失うもののあるタブ（中身のある無題の
-/// タブ・保存していないファイル・機微なタブ）があれば、ウインドウを閉じる・終了する前に、タブをまとめて閉じるときと
-/// 同じ文で確かめる（機微なタブも、終了の「次の起動に残らない」の文でなく同じ文）。失うものがなければ尋ねない。
-/// 取り消せば残り、閉じると答えれば閉じる
+/// タブ・保存していないファイル）があれば、ウインドウを閉じる・終了する前に、タブをまとめて閉じるときと同じ文で
+/// 確かめる。失うものがなければ尋ねない。取り消せば残り、閉じると答えれば閉じる
 #[gpui_kit::test]
 fn closing_a_window_without_the_session_asks_first(cx: &mut TestAppContext) {
     const SEVERAL: &str = "Unsaved changes and the contents of untitled tabs will be lost.";
@@ -1406,21 +1375,6 @@ fn closing_a_window_without_the_session_asks_first(cx: &mut TestAppContext) {
     cx.simulate_prompt_answer("Cancel");
     cx.run_until_parked();
     assert_eq!(tab_ids(&workspace, cx), [1, 2]);
-    // 機微なタブ
-    open_arguments(&workspace, cx, &["/w/old.txt"]);
-    make_sensitive(&workspace, cx);
-    input(cx, "y");
-    assert!(!cx.simulate_close());
-    assert_eq!(
-        cx.pending_prompt(),
-        Some((
-            "3 tabs have unsaved changes. Close them?".to_string(),
-            SEVERAL.to_string()
-        ))
-    );
-    cx.simulate_prompt_answer("Cancel");
-    cx.run_until_parked();
-    assert_eq!(tab_ids(&workspace, cx), [1, 2, 3]);
     act(cx, Quit);
     cx.simulate_prompt_answer("Close");
     cx.run_until_parked();

@@ -12,7 +12,6 @@ use std::sync::Arc;
 use gpui_kit::{AnyWindowHandle, Entity, TestAppContext, VisualTestContext};
 use zz_core::app::document::{Changes, FileWork, Location};
 
-use super::sensitive_tests::{choose, sample_secret};
 use super::{
     AFTER_PERSIST, act, input, last_notice, open_path, open_with, palette_open, press,
     save_skipped_lines, selected_document_text, selected_path, tab_ids, with_vim,
@@ -230,10 +229,6 @@ fn closing_the_window_waits_for_the_writes(cx: &mut TestAppContext) {
 /// 閉じたときに尋ねる、保存していない変更の説明
 const UNSAVED_DETAIL: &str = "Unsaved changes will be lost.";
 
-/// 終了・ウインドウを閉じるときに、機微なタブについて尋ねる説明
-const QUIT_DETAIL: &str =
-    "Sensitive tabs are not kept for the next launch. Unsaved changes will be lost.";
-
 /// a.txt と b.txt（`host` のファイル）を開き、b.txt で `x` と `:w` をして、書くのを待たせたままにする
 fn open_and_write_b<'a>(
     host: &Arc<MemoryHost>,
@@ -342,53 +337,6 @@ fn quitting_all_while_writing_closes_the_tab_once_written(cx: &mut TestAppContex
     cx.run_until_parked();
     assert!(!cx.has_pending_prompt(), "{:?}", cx.pending_prompt());
     assert_eq!(cx.windows(), Vec::<AnyWindowHandle>::new());
-}
-
-/// 機微なタブ（セッションに残らない）を `:w` で書いている間にウインドウを閉じようとしても、尋ねずに書き終えるのを
-/// 待つ（`write` が書けるなら）。書いた結果で決め直す
-fn close_window_while_writing_a_sensitive_tab(
-    host: &Arc<MemoryHost>,
-    cx: &mut TestAppContext,
-) -> Option<(String, String)> {
-    let (workspace, cx) = open_with(cx, host, None, with_vim());
-    open_path(&workspace, cx, "/w/b.txt");
-    choose(&workspace, cx, &sample_secret());
-    host.hold_lane("/w/b.txt");
-    input(cx, "x");
-    run_command(cx, "w");
-    host.release_until_writing("/w/b.txt");
-    drop(workspace);
-    assert!(!cx.simulate_close(), "the window must wait for the write");
-    assert!(!cx.has_pending_prompt(), "{:?}", cx.pending_prompt());
-    assert_eq!(cx.windows().len(), 1);
-    host.release_lane("/w/b.txt");
-    cx.run_until_parked();
-    cx.pending_prompt()
-}
-
-/// 機微なタブを書いている間にウインドウを閉じようとしたら、書けたあとに尋ねずに閉じる
-#[gpui_kit::test]
-fn closing_the_window_while_writing_a_sensitive_tab_closes_it_once_written(
-    cx: &mut TestAppContext,
-) {
-    let host = host();
-    assert_eq!(close_window_while_writing_a_sensitive_tab(&host, cx), None);
-    assert_eq!(cx.windows(), Vec::<AnyWindowHandle>::new());
-}
-
-/// 機微なタブを書いている間にウインドウを閉じようとして、書けなかったら、今までどおり尋ねる
-#[gpui_kit::test]
-fn closing_the_window_while_a_failing_write_of_a_sensitive_tab_asks(cx: &mut TestAppContext) {
-    let host = Arc::new(
-        MemoryHost::default()
-            .with_file("/w/b.txt", "def\n")
-            .with_unwritable("/w/b.txt"),
-    );
-    assert_eq!(
-        close_window_while_writing_a_sensitive_tab(&host, cx),
-        Some(("Close \"b.txt\"?".to_string(), QUIT_DETAIL.to_string()))
-    );
-    assert_eq!(cx.windows().len(), 1);
 }
 
 /// `:wa` は、書いている途中のタブを、書き終えてから保存し直す（ほかのタブは、書いている途中のタブのレーンが
@@ -758,32 +706,6 @@ fn a_copy_that_fails_after_its_tab_is_discarded_is_reported(cx: &mut TestAppCont
     assert!(notice.starts_with("Cannot save copy.txt: "), "{notice}");
 }
 
-/// 中身で機微になったタブを書いている間に `:q!` で閉じても、書けたときの `file.saved` の行に名前を出さない（伏せるか
-/// は、頼んだときに決める。閉じたあとはログの切り替えが戻っている）
-#[gpui_kit::test]
-fn the_saved_line_of_a_sensitive_tab_closed_while_writing_hides_the_name(cx: &mut TestAppContext) {
-    let host = host();
-    let (workspace, cx) = open_with(cx, &host, None, with_vim());
-    open_path(&workspace, cx, "/w/a.txt");
-    open_path(&workspace, cx, "/w/b.txt");
-    choose(&workspace, cx, &sample_secret());
-    host.hold_lane("/w/b.txt");
-    input(cx, "x");
-    run_command(cx, "w");
-    host.release_until_writing("/w/b.txt");
-    run_command(cx, "q!");
-    let logged = capture_log(|| {
-        assert_eq!(host.release_lane("/w/b.txt"), 1);
-        cx.run_until_parked();
-    });
-    let saved: Vec<&str> = logged
-        .iter()
-        .map(|line| line.text.as_str())
-        .filter(|text| text.starts_with("file.saved"))
-        .collect();
-    assert_eq!(saved, ["file.saved name=<sensitive> bytes=3 method=rename"]);
-}
-
 /// マクロの `x:w`（同じ処理の中の編集と保存）は、書いている間に編集したことにしない: そのあと `:q` しても尋ねずに
 /// 書き終えるのを待ち、書けたら閉じる
 #[gpui_kit::test]
@@ -810,8 +732,8 @@ fn quitting_after_a_macro_that_edits_and_writes_closes_once_written(cx: &mut Tes
     assert_eq!(host.bytes("/w/b.txt").as_deref(), Some(&b"f\n"[..]));
 }
 
-/// 開いている途中（読み込み中のタブ）は、セッションを書き出しても最近使ったファイルに足さない（中身で機微になる
-/// ファイルかは、読み終えるまで分からない）。読み終えたら足す
+/// 開いている途中（読み込み中のタブ）は、セッションを書き出しても最近使ったファイルに足さない（開けるかは、
+/// 読み終えるまで分からない）。読み終えたら足す
 #[gpui_kit::test]
 fn a_file_being_opened_is_not_remembered_as_recent_until_read(cx: &mut TestAppContext) {
     let host = host();

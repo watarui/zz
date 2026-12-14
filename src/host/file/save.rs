@@ -101,9 +101,14 @@ pub fn save_if(
         log::debug!("file.save_refused reason={reason:?}");
         return Err(NotSaved::Refused { reason, now });
     }
-    let saved = save(path, bytes, &how.logged_name, folders, phase);
-    // 書いたファイル（まだ無かったファイルも）の解いたパスを表に覚える。名前を付けて保存した先を、画面のスレッドが
-    // 表だけで機微な定義に当てる
+    let saved = save(
+        path,
+        bytes,
+        &crate::logger::file_value(path),
+        folders,
+        phase,
+    );
+    // 書いたファイル（まだ無かったファイルも）の解いたパスを表に覚える（同じファイルを指す別の名前と比べる）
     super::resolve(path);
     match saved {
         Ok(disk) => Ok(Written {
@@ -128,9 +133,8 @@ pub fn save_if(
 /// 変わらない。替えたあとに取ると、その間のほかの書き換えを自分の書き込みと取り違える）。
 ///
 /// 保存したことのログは、書き終えて書けてから書く（裏のスレッドで書くので、書く前に書くと、書き終えていない保存を
-/// 保存したと読み違える）。名前は `logged_name`（伏せるかは、頼んだときに画面のスレッドで決めたもの。書き終えたときの
-/// ログの切り替えでは決めない）。書けなかったことも、ここでログに書く（書いている間にタブを閉じても残る。知らせは
-/// 呼び出し元）
+/// 保存したと読み違える）。名前は `logged_name`。書けなかったことも、ここでログに書く（書いている間にタブを閉じても
+/// 残る。知らせは呼び出し元）
 pub fn save(
     path: &Path,
     bytes: &[u8],

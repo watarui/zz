@@ -303,16 +303,10 @@ fn saving_to_a_new_path_asks_too(cx: &mut TestAppContext) {
     assert_eq!(on_disk(&host, "/w/other.smp").as_deref(), Some("X2AB1\n"));
 }
 
-/// 機微なタブでも、尋ねる文は数と行の番号だけ（項目・種類の名前、値、ファイルの名前を出さない）。ログも決まった語と
-/// 数・真偽だけ
+/// 尋ねる文は数と行の番号だけ（項目・種類の名前、値、ファイルの名前を出さない）。ログも決まった語と数・真偽だけ
 #[gpui_kit::test]
-fn a_sensitive_tab_is_asked_about_without_names_or_values(cx: &mut TestAppContext) {
-    let sensitive = DEFINITION.replace(
-        "extensions = [\"smp\"]",
-        "extensions = [\"smp\"]\nsensitive = true",
-    );
-    let (host, view, cx) = open_records(cx, &sensitive);
-    assert!(view.read_with(cx, |view, _| view.is_sensitive()));
+fn the_question_names_no_field_value_or_file(cx: &mut TestAppContext) {
+    let (host, _view, cx) = open_records(cx, DEFINITION);
     keys(cx, "jx");
     let mut detail = String::new();
     let lines = capture_log(|| {

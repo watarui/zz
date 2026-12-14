@@ -9,18 +9,11 @@
 //! 相手がタブと同じファイルの別の版（保存されているファイル・git の HEAD）なら、相手もタブの区切り文字で読む。
 //! クリップボードには言語がないので、相手にすると文字ごとに比べる。
 //! [`Workspace`] には「選んでいるタブを読む」「タブを足す（`attach_content`）」「知らせる（`show_error`）」だけを頼む。
-//!
-//! 比べる 2 つのどちらかが機微なら（言語の定義に `sensitive = true`）、差分のタブも機微として数える
-//! （`Workspace::sensitive_diffs`。ログの切り替え・ウインドウの題・タブの隅の印）。機微かは区切り文字と同じ言語
-//! から決める（同じファイルの別の版はタブに合わせ、クリップボードは機微でない）。ファイルや git を読み終えて開く
-//! ときに、元のタブの今の値も見る（読んでいる間に機微になったタブ）。
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use gpui_kit::{
-    App, AppContext as _, Context, Div, Entity, InteractiveElement as _, WeakEntity, Window,
-};
+use gpui_kit::{App, AppContext as _, Context, Div, Entity, InteractiveElement as _, Window};
 use zz_core::app::diff::{self, Granularity};
 use zz_core::app::document::{DocumentNotice, FileWork};
 use zz_core::app::tabs::{TabId, TabsEvent};
@@ -100,8 +93,6 @@ impl Workspace {
                         text: LineEnding::normalize(&text).into(),
                     },
                     delimiter: None,
-                    sensitive: false,
-                    tab: None,
                     encoding: None,
                 })
                 .ok_or(Message::new("No text on the clipboard")),
@@ -211,10 +202,8 @@ impl Workspace {
             };
             let old = decoded
                 .map(|text| Compared {
-                    // 同じファイルの別の版なので、タブの区切り文字で読み、タブが機微なら機微
+                    // 同じファイルの別の版なので、タブの区切り文字で読む
                     delimiter: new.delimiter,
-                    sensitive: new.sensitive,
-                    tab: None,
                     encoding: None,
                     side: diff::DiffInput {
                         title: SideTitle::versioned(file_name(&path), t(" (HEAD)")),
@@ -284,8 +273,7 @@ impl Workspace {
     /// 読み終えたら比べ始める（[`Self::compared_files`]）。名前が同じなら（`a/x.txt` と `b/x.txt`）、見分けられる
     /// ように渡されたパスをそのまま見出しにする。
     ///
-    /// 起動の引数から呼ぶ。結果は読み終えてから引数のまとまりに返す（`argument`）。パスが機微な定義に当たれば、
-    /// 読む前から機微な差分のタブとして数える（タブの名前にファイルの名前が出る）
+    /// 起動の引数から呼ぶ。結果は読み終えてから引数のまとまりに返す（`argument`）
     pub(super) fn compare_files(
         &mut self,
         old: &Path,
@@ -302,11 +290,6 @@ impl Workspace {
         };
         let titles = (SideTitle::from(old_title), SideTitle::from(new_title));
         let id = self.next_id();
-        if super::arguments::is_sensitive_path(old) || super::arguments::is_sensitive_path(new) {
-            // 差分の画面を作る前にログを切り替える（タブを開いたあとの見直しが正しい値に直す）
-            crate::logger::set_sensitive_open(true);
-            self.sensitive_diffs.insert(id);
-        }
         let (config, host) = (self.config.clone(), self.host.clone());
         let (old_shown, new_shown) = titles.clone();
         let view = cx.new(|cx| DiffView::reading(old_shown, new_shown, config, host, cx));
@@ -345,7 +328,6 @@ impl Workspace {
         } = files;
         let Some(TabContent::Diff(view)) = self.content(id).cloned() else {
             log::debug!("diff.read_dropped reason=closed");
-            self.review_sensitive(window, cx);
             self.argument_read(argument, Outcome::Dropped, window, cx);
             return;
         };
@@ -354,13 +336,6 @@ impl Workspace {
         let outcome = match compared {
             Ok((old, new)) => {
                 let granularity = Granularity::between(old.delimiter, new.delimiter);
-                // 読む前は、まだ解いていないパスを機微に倒して数えていた。読んで解いたパスで決め直す
-                if old.sensitive || new.sensitive {
-                    crate::logger::set_sensitive_open(true);
-                    self.sensitive_diffs.insert(id);
-                } else {
-                    self.sensitive_diffs.remove(&id);
-                }
                 log::debug!(
                     "diff.opened old={} granularity={}",
                     old_name(Compare::File),
@@ -369,7 +344,6 @@ impl Workspace {
                 view.update(cx, |view, cx| {
                     view.load(old.side, new.side, granularity, window, cx);
                 });
-                self.review_sensitive(window, cx);
                 Outcome::Opened
             }
             Err(message) => {
@@ -381,12 +355,7 @@ impl Workspace {
                     crate::logger::file_value(&new_path)
                 );
                 self.close_placeholder(id, window, cx);
-                Outcome::Failed {
-                    message,
-                    // 開けなかった時点で決める（まだ解いていない方は機微に倒す）
-                    sensitive: super::arguments::is_sensitive_path(&old_path)
-                        || super::arguments::is_sensitive_path(&new_path),
-                }
+                Outcome::Failed { message }
             }
         };
         self.argument_read(argument, outcome, window, cx);
@@ -424,12 +393,6 @@ impl Workspace {
         let id = self.next_id();
         let (config, host) = (self.config.clone(), self.host.clone());
         let granularity = Granularity::between(old.delimiter, new.delimiter);
-        // 読み終える前に元のタブが機微になっていれば、それも数える
-        let sensitive = old.is_sensitive(cx) || new.is_sensitive(cx);
-        if sensitive {
-            // 差分の画面を作る前にログを切り替える（タブを開いたあとの見直しが正しい値に直す）
-            crate::logger::set_sensitive_open(true);
-        }
         log::debug!(
             "diff.opened old={} granularity={}",
             old_name(with),
@@ -440,17 +403,6 @@ impl Workspace {
         });
         if let Some(anchor) = open_at {
             view.update(cx, |view, _| view.opening_at(anchor));
-        }
-        if sensitive {
-            self.sensitive_diffs.insert(id);
-        }
-        // 元のタブがあとで機微になっても、差分のタブを機微として数えるために覚える（[`Workspace::review_sensitive`]）
-        let sources: Vec<_> = [old.tab.clone(), new.tab.clone()]
-            .into_iter()
-            .flatten()
-            .collect();
-        if !sources.is_empty() {
-            self.diff_sources.insert(id, sources);
         }
         self.attach_diff(id, view, window, cx);
     }
@@ -470,7 +422,6 @@ impl Workspace {
                 window,
                 move |this, _, event: &DiffEvent, window, cx| match event {
                     DiffEvent::CloseRequested => this.request_close(id, window, cx),
-                    DiffEvent::ClipboardWritten => this.clipboard_written(Some(id), cx),
                     // 文書のタブと同じく、Vim の処理が終わってから動かす
                     DiffEvent::Tabs(request) => {
                         let request = request.clone();
@@ -495,15 +446,10 @@ impl Workspace {
     }
 }
 
-/// 比べる片側と、その区切り文字（CSV / TSV でなければ `None`）と、機微か
+/// 比べる片側と、その区切り文字（CSV / TSV でなければ `None`）
 pub(super) struct Compared {
     side: diff::DiffInput,
     delimiter: Option<Delimiter>,
-    /// 機微な言語のもの（タブならその言語、ファイルならパスと中身から決めた言語。クリップボードは `false`）。
-    /// 頼んだときの値
-    sensitive: bool,
-    /// タブの今の中身なら、そのタブ（差分を開くときに、今も機微かを見直す: [`Self::is_sensitive`]）
-    tab: Option<WeakEntity<DocumentView>>,
     /// タブの今の中身なら、そのタブの文字コード（同じファイルの別の版を、この文字コードで読む）
     encoding: Option<TextEncoding>,
 }
@@ -527,15 +473,13 @@ struct ReadFiles {
     argument: ArgumentRead,
 }
 
-/// 読んだファイルを、比べる片側にする（区切り文字と機微かは、パスと中身から決めた言語のもの）。読めなければ理由
+/// 読んだファイルを、比べる片側にする（区切り文字は、パスと中身から決めた言語のもの）。読めなければ理由
 fn read_side(path: &Path, title: SideTitle, read: FileRead) -> Result<Compared, Message> {
     read.file
         .map(|loaded| {
             let language = crate::languages::detect(path, &loaded.text);
             Compared {
                 delimiter: language.delimiter(),
-                sensitive: language.is_sensitive(),
-                tab: None,
                 encoding: None,
                 side: diff::DiffInput {
                     title,
@@ -548,25 +492,12 @@ fn read_side(path: &Path, title: SideTitle, read: FileRead) -> Result<Compared, 
 
 impl Compared {
     /// `tab` と同じファイルの別の版（保存されているもの）として、タブの区切り文字で読む。
-    /// タブの言語を手で変えていても（`.txt` を CSV に、`.csv` をふつうのテキストに）、両側が同じ読み方になる。
-    /// 機微かもタブに合わせる
+    /// タブの言語を手で変えていても（`.txt` を CSV に、`.csv` をふつうのテキストに）、両側が同じ読み方になる
     fn read_like(self, tab: &Self) -> Self {
         Self {
             delimiter: tab.delimiter,
-            sensitive: self.sensitive || tab.sensitive,
             ..self
         }
-    }
-
-    /// 機微か: 頼んだときに機微だったか、タブの側なら今のタブが機微か（ファイルや git を読み終える前に、元の
-    /// タブが機微になった（機微な名前で保存した・機微な言語を選んだ）ときも、差分のタブを機微として数える）
-    fn is_sensitive(&self, cx: &App) -> bool {
-        self.sensitive
-            || self
-                .tab
-                .as_ref()
-                .and_then(WeakEntity::upgrade)
-                .is_some_and(|view| view.read(cx).is_sensitive())
     }
 }
 
@@ -580,8 +511,6 @@ fn side_of(entity: &Entity<DocumentView>, cx: &App) -> Compared {
             text: view.text(cx),
         },
         delimiter: snapshot.language.delimiter(),
-        sensitive: view.is_sensitive(),
-        tab: Some(entity.downgrade()),
         encoding: Some(snapshot.encoding),
     }
 }

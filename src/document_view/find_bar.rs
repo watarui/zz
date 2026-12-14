@@ -336,7 +336,6 @@ impl FindBarView {
         event: FindEvent<'_>,
         editor: &Entity<EditorState>,
         text: (&TextCopy, u64),
-        selection: SelectionSeed,
         window: &mut Window,
         cx: &mut Context<DocumentView>,
     ) -> Vec<FindBarEffect> {
@@ -344,12 +343,7 @@ impl FindBarView {
         let effects = {
             let state = editor.read(cx);
             let source = SharedSource::new(state.text(), copy, generation);
-            let selected = state.selected_range();
-            let selected = match selection {
-                SelectionSeed::Use => selected,
-                SelectionSeed::Withhold => selected.start..selected.start,
-            };
-            self.handle_logged(event, &source, selected)
+            self.handle_logged(event, &source, state.selected_range())
         };
         let mut bar_effects = Vec::new();
         for effect in effects {
@@ -514,15 +508,6 @@ impl FindBarView {
     }
 }
 
-/// 状態機械に今の選択を渡すか（開くとき・「選択を検索語に」で、選択が検索欄に入る）
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum SelectionSeed {
-    /// 今の選択のまま渡す
-    Use,
-    /// 伏せている項目に重なる選択なので、選択の頭のカーソルだけを渡す（検索欄に入れない）
-    Withhold,
-}
-
 impl DocumentView {
     /// 検索バーに起きたことを渡し、返った依頼（選択・置き換え・フォーカス・知らせ）を当てる。
     ///
@@ -564,24 +549,7 @@ impl DocumentView {
         let mut cursor = None;
         // 置き換えたか（置き換えたあとの一致の数は、テキストが変わった知らせが届いてから数え直すので、まだ古い）
         let mut replaced = false;
-        // 伏せている項目に重なる選択は、開くときも「選択を検索語に」でも、検索欄に入れない（値が欄に出る）
-        let selection = match event {
-            FindEvent::Show | FindEvent::ShowAsVimSearch | FindEvent::UseSelection
-                if self.records.masks_part_of(
-                    &self.editor.read(cx).selected_range(),
-                    &self.document,
-                    cx,
-                ) =>
-            {
-                SelectionSeed::Withhold
-            }
-            _ => SelectionSeed::Use,
-        };
-        let mut effects =
-            VecDeque::from(
-                self.find
-                    .handle(event, &self.editor, text, selection, window, cx),
-            );
+        let mut effects = VecDeque::from(self.find.handle(event, &self.editor, text, window, cx));
         while let Some(effect) = effects.pop_front() {
             match effect {
                 FindBarEffect::Select(range) => {
@@ -620,14 +588,7 @@ impl DocumentView {
                     if replacing_one {
                         let text = (&self.text_copy, self.document.generation());
                         let event = FindEvent::Replaced { end };
-                        effects.extend(self.find.handle(
-                            event,
-                            &self.editor,
-                            text,
-                            SelectionSeed::Use,
-                            window,
-                            cx,
-                        ));
+                        effects.extend(self.find.handle(event, &self.editor, text, window, cx));
                     }
                 }
                 FindBarEffect::FocusEditor => self.sync_focus(window, cx),

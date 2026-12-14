@@ -107,7 +107,7 @@ impl TurnedOff {
     }
 }
 
-use crate::app::records::{FieldMasking, SaveConcerns, save_concerns_with};
+use crate::app::records::{SaveConcerns, save_concerns_with};
 use crate::config::{AppConfig, FinalNewline, KeyStyle, TabTitle, TabWidth};
 use crate::encoding::{
     CodeWidths, DecodedFile, DefaultLineEndings, KeptCounts, LineEnding, OriginalBytes,
@@ -324,21 +324,14 @@ pub enum DocumentEvent {
         original_line_endings: Option<OriginalLineEndings>,
         /// 保存した内容の符号の記録（[`Document::after_save_bytes`]。標準の書き方だけで書いたなら `None`）
         original_bytes: Option<OriginalBytes>,
-        /// 保存先のパスから Shell が判定した言語。
-        /// 無題のタブを保存して、言語がプレーンテキストのときと、機微な言語のとき（今の言語によらず替える。
-        /// [`Language::overridden_by_sensitive`]）だけ使う
+        /// 保存先のパスから Shell が判定した言語。無題のタブを保存して、言語がプレーンテキストのときだけ使う
         detected: Language,
         /// 書いたあとに取ったディスクの印（取れなければ `None`）
         disk: Option<DiskStamp>,
     },
     SetLanguage(Language),
-    /// 言語の定義ファイルを読み直した: 今の言語と同じ名前の、新しい定義（Shell が一覧から引いたもの）。
-    /// 機微か（[`Document::is_sensitive`]）が変わったときは、書き出しも頼む
+    /// 言語の定義ファイルを読み直した: 今の言語と同じ名前の、新しい定義（Shell が一覧から引いたもの）
     DefinitionReloaded(Language),
-    /// 言語の定義ファイルを読み直したあと、ファイルのパスから引き直した言語（Shell が今の一覧で判定したもの）。
-    /// 機微な言語なら、今の言語によらず替え、書き出しも頼む（[`Language::overridden_by_sensitive`]。定義を読めない
-    /// 間に開いたタブも機微にする）。機微でない言語なら何もしない
-    Redetected(Language),
     /// 言語のメニューから選んだ（言語と、CSV / TSV なら見せ方も変える）
     Choose(LanguageChoice),
     /// 保存するときの文字コードを変える（中身はそのまま）
@@ -542,8 +535,6 @@ pub enum DocumentNotice {
     /// `:x` `ZZ`（保存していない変更なし）で、読んだ・保存したことのあるファイルがほかで消えていたので、作り直さずに
     /// 閉じた（Neovim の E211 と同じ考え）。ファイルの名前は出さない（閉じたあとの、ほかのタブに出る）
     ClosedFileGone,
-    /// ファイルが機微な定義に当たるタブで、ほかの言語を選んだ（替えなかった。[`DocumentEvent::Choose`]）
-    SensitiveLanguageKept,
     /// git で管理されているファイルなので、読み取り専用にした（設定の `files.read_only_tracked`）
     TrackedReadOnly,
     /// 大きいテキストに折り返しを入れるので、しばらく画面が止まる（[`Document::soft_wrap_notice`]）
@@ -562,8 +553,6 @@ pub enum DocumentNotice {
     /// 開いた（読み直して重くなった）テキストに長い行があり、折り返していない。折り返しの戻し方を添える（書き方は
     /// [`Self::LargeText`] と同じくキーの流儀で変える）
     LongLine(KeyStyle),
-    /// 項目の伏せ字を切り替えようとしたが、このタブの言語の定義に伏せる項目がない
-    NoMaskedFields,
     /// 利用者が頼んだ読み込みの途中に、編集・保存しようとした（読み終えるまで止める）
     FileLoading,
     /// 書いている途中に、名前を付けて保存しようとした（書き終えるまで止める。このタブのファイルへの保存は、書き終えて
@@ -581,7 +570,6 @@ impl DocumentNotice {
             | Self::CheckingGit
             | Self::SaveBlocked
             | Self::FileExists
-            | Self::SensitiveLanguageKept
             | Self::FileLoading
             | Self::FileSaving
             | Self::ChangedOnDisk(_) => true,
@@ -592,8 +580,7 @@ impl DocumentNotice {
             | Self::Reloaded
             | Self::ClosedFileGone
             | Self::LargeText(..)
-            | Self::LongLine(..)
-            | Self::NoMaskedFields => false,
+            | Self::LongLine(..) => false,
         }
     }
 
@@ -610,9 +597,6 @@ impl DocumentNotice {
             Self::FileExists => Message::new("E13: File exists (add ! to override)"),
             Self::ClosedFileGone => {
                 Message::new("Closed without writing: the file was deleted elsewhere")
-            }
-            Self::SensitiveLanguageKept => {
-                Message::new("Cannot change the language: the file matches a sensitive definition")
             }
             Self::TrackedReadOnly => Message::new("Opened read-only: the file is tracked by git"),
             Self::SlowSoftWrap => Message::new("Large text: wrapping lines may take a while"),
@@ -631,7 +615,6 @@ impl DocumentNotice {
             Self::LongLine(KeyStyle::Plain) => Message::new(
                 "Long lines: soft wrap is off. To wrap: \"Toggle Soft Wrap\" in the command palette",
             ),
-            Self::NoMaskedFields => Message::new("No masked fields in this file"),
             Self::FileLoading => Message::new("The file is still loading"),
             Self::FileSaving => Message::new("The file is still being saved"),
         }
@@ -775,15 +758,6 @@ pub struct Snapshot {
     pub frozen_columns: usize,
 }
 
-impl Snapshot {
-    /// 戻すと機微なタブになるか（[`Document::is_sensitive`] と同じ答え）。まだ画面を作っていないタブに、文書を
-    /// 作らずに答える（タブが替わるたび・打つたびに尋ねられるので、付帯情報を写さない）
-    #[must_use]
-    pub fn is_sensitive(&self) -> bool {
-        self.language.is_sensitive()
-    }
-}
-
 /// ステータスバーに出す改行コードの状態
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LineEndingStatus {
@@ -809,12 +783,6 @@ pub struct Document {
     /// 変えても捨てない（記録の文字コードで書くときだけ使う）。セッションには残さない
     original_bytes: Option<OriginalBytes>,
     language: Language,
-    /// ファイルが機微な定義に当たったか（開いた・読み直したときに決めた言語、保存したときと定義を読み直したときに
-    /// Shell が決めた言語が機微か: [`DocumentEvent::Redetected`]）。1 度当たれば下げない（機微でない名前で保存し
-    /// 直しても、タブは機微のままなので、守りも残す）。当たったタブは、今の言語が機微な間、言語を選び直しても
-    /// 替えない（[`Self::language_is_kept`]。定義から `sensitive` を外すと外れる）。無題のタブと、戻したばかりの
-    /// タブ（Shell が引き直すまで）は `false`
-    detected_sensitive: bool,
     /// 今のテキストの版（[`DocumentEvent::TextChanged`] で受け取る）
     revision: Revision,
     /// ファイル（無題のタブなら作ったとき）と同じテキストの版。分からなければ（保存していない変更を残して
@@ -849,8 +817,6 @@ pub struct Document {
     noticed: Option<(DiskStamp, Answer)>,
     /// 改行で終わっていたテキストを空にしてから入れ直したか（保存で終わりの改行を戻す: [`Self::adds_final_newline`]）
     emptied_newline: EmptiedNewline,
-    /// 項目の伏せ字（タブごと。別の言語へ替えたら伏せに戻す: [`Self::replace_language`]。セッションには書かない）
-    field_masking: FieldMasking,
     /// 裏のスレッドでしている、このタブのファイルの読み書き
     busy: Busy,
 }
@@ -957,7 +923,6 @@ impl Document {
             original_line_endings: None,
             original_bytes: None,
             language: Language::default(),
-            detected_sensitive: false,
             revision: Revision::default(),
             saved: Some(Revision::default()),
             format_changed: false,
@@ -974,7 +939,6 @@ impl Document {
             disk: KnownDisk::Unknown,
             noticed: None,
             emptied_newline: EmptiedNewline::default(),
-            field_masking: FieldMasking::default(),
             busy: Busy::Idle,
         }
     }
@@ -1025,7 +989,6 @@ impl Document {
             line_endings: snapshot.line_endings,
             cell_delimiter: snapshot.cell_delimiter,
             language: snapshot.language,
-            detected_sensitive: false,
             // 戻したタブのテキストは、新しい履歴の最初の版
             saved: match snapshot.changes {
                 Changes::Saved => Some(Revision::default()),
@@ -1072,7 +1035,6 @@ impl Document {
     ) -> Self {
         let mut opened = Self {
             tracked_check: TrackedCheck::Opened,
-            detected_sensitive: language.is_sensitive(),
             ..Self::untitled()
         };
         opened.set_file(path, document, language, disk);
@@ -1092,7 +1054,7 @@ impl Document {
         let Judged { defaults, original } =
             line_endings::judge(&document.text, &document.line_endings, cell_delimiter);
         self.location = Location::File(path);
-        self.replace_language(language);
+        self.language = language;
         self.encoding = document.encoding;
         self.line_endings = defaults;
         self.cell_delimiter = cell_delimiter;
@@ -1448,25 +1410,6 @@ impl Document {
         self.options.highlight.resolve(self.default_highlight())
     }
 
-    /// 項目の伏せ字（タブの切り替え。伏せる項目のない言語でも持っている）
-    #[must_use]
-    pub const fn field_masking(&self) -> FieldMasking {
-        self.field_masking
-    }
-
-    /// 今、項目を伏せて描くか（言語の定義に伏せる項目があり、このタブが伏せているとき）
-    #[must_use]
-    pub fn masks_fields(&self) -> bool {
-        self.field_masking == FieldMasking::Masked && self.has_masked_fields()
-    }
-
-    /// 言語の定義に、伏せる項目があるか
-    fn has_masked_fields(&self) -> bool {
-        self.language
-            .records()
-            .is_some_and(crate::records::RecordLayout::has_masked_field)
-    }
-
     /// タブで切り替えていないときの色付け: 開いたときのテキストが重ければ付けない（[`TextWeight::highlights`]）。
     /// CSV / TSV の列の色と固定長のレコードの項目の色は、見えている行にだけ付けるので、重くても付ける
     fn default_highlight(&self) -> bool {
@@ -1549,9 +1492,7 @@ impl Document {
         self.language.is_markdown() && self.options.preview.resolve(false)
     }
 
-    /// タブやウィンドウのタイトル。無題のタブは最初の空でない行（切り詰めずに返す: [`TabName`]）。項目を伏せている
-    /// 無題のタブは、本文から作らない（[`TabName::Untitled`]。行の頭の項目の値を、タブバー・ダイアログ・パレットに
-    /// 出さない）。
+    /// タブやウィンドウのタイトル。無題のタブは最初の空でない行（切り詰めずに返す: [`TabName`]）。
     ///
     /// 行は頭の 4 KiB だけを読む（描くたびに呼ぶので、100 MB の 1 行を貼った無題のタブでも行を丸ごと読まない。
     /// 4 KiB の先にしか字がない行は、空白だけの行とみなす）
@@ -1560,9 +1501,6 @@ impl Document {
         const READS: usize = 4 * 1024;
         if let Some(name) = self.path().and_then(Path::file_name) {
             return TabName::File(name.to_string_lossy().into_owned());
-        }
-        if self.masks_fields() {
-            return TabName::Untitled;
         }
         let head = |line: usize| {
             let start = text.line_start(line);
@@ -1584,9 +1522,6 @@ impl Document {
     /// タイトルの中のパスの区切り（`/` など）は `-` にする: 区切りが残ると、Linux の保存のダイアログは
     /// 名前をフォルダの下のパスとして返し、無いフォルダに書こうとして保存できない（macOS のダイアログは
     /// 名前の中の `/` を `:` にして書くので起きない）。
-    ///
-    /// 機微なタブは、ファイルの名前もタイトル（本文の 1 行目）も渡さず、決まった名前（`Untitled` に言語の拡張子）に
-    /// する。候補はダイアログ（Linux はポータルという別のプロセス）へ渡るため
     #[must_use]
     pub fn suggested_name<T: TextSource + ?Sized>(
         &self,
@@ -1594,9 +1529,6 @@ impl Document {
         language: crate::i18n::UiLanguage,
     ) -> String {
         let extension = self.language.usual_extension().unwrap_or("txt");
-        if self.is_sensitive() {
-            return format!("{}.{extension}", TabName::Untitled.render(language));
-        }
         if let Some(name) = self.path().and_then(Path::file_name) {
             return name.to_string_lossy().into_owned();
         }
@@ -1654,7 +1586,6 @@ impl Document {
                 disk,
                 reading,
             } => {
-                self.detected_sensitive |= language.is_sensitive();
                 let language = self.language_after_reading(language, &detected_before);
                 let _ = self.read_ended();
                 self.loaded(path.into_inner(), document, language, disk, reading, config)
@@ -1678,7 +1609,6 @@ impl Document {
             ),
             DocumentEvent::SetLanguage(language) => self.set_language(language),
             DocumentEvent::DefinitionReloaded(language) => self.definition_reloaded(language),
-            DocumentEvent::Redetected(detected) => self.redetected(&detected),
             DocumentEvent::Choose(choice) => self.choose(choice),
             DocumentEvent::SetEncoding(encoding) => self.set_encoding(encoding),
             DocumentEvent::SetLineEnding(line_ending) => {
@@ -1829,10 +1759,8 @@ impl Document {
         ]
     }
 
-    /// ファイルに保存した: 保存先と保存した版を覚える。無題のタブなら保存先から言語も決める。保存先が機微な
-    /// 定義に当たれば、無題でなくても・今の言語によらず、その言語にする（機微が勝つ。名前を付けて保存したタブを
-    /// セッションと最近開いたファイルに残さない）。セルの区切り文字は、無題のタブのときだけ決める（ファイルの
-    /// タブは読み込んだときの言語のもの）。`written` は、書いた内容の改行の記録と符号の記録（次の保存は、いま書いた
+    /// ファイルに保存した: 保存先と保存した版を覚える。無題のタブなら保存先から言語も決める。セルの区切り文字は、
+    /// 無題のタブのときだけ決める（ファイルのタブは読み込んだときの言語のもの）。`written` は、書いた内容の改行の記録と符号の記録（次の保存は、いま書いた
     /// ものを「もと」にする）
     fn saved(
         &mut self,
@@ -1876,19 +1804,14 @@ impl Document {
         self.disk = KnownDisk::from(disk);
         self.noticed = None;
         self.emptied_newline.forget();
-        self.detected_sensitive |= detected.is_sensitive();
-        let language = if was_untitled && self.language.is_plain() {
-            Some(detected)
-        } else {
-            self.language.overridden_by_sensitive(&detected)
-        };
-        let Some(language) = language else {
+        if !(was_untitled && self.language.is_plain()) {
             return vec![Persist];
-        };
+        }
+        let language = detected;
         if was_untitled {
             self.cell_delimiter = language.delimiter();
         }
-        self.replace_language(language);
+        self.language = language;
         vec![Highlight, Persist]
     }
 
@@ -1989,10 +1912,10 @@ impl Document {
     /// 中身を入れるので、仮の画面の付帯情報（自分）と、読んだもので作った付帯情報 `read` を合わせる。
     ///
     /// - 読んだものから決まるもの（[`Self::set_file`] が決めるもの）と、保存済みかは `read` のもの
-    /// - 読み込み中に利用者が変えられるもの（表示の切り替え・読み取り専用・見出しの行・固定する列・項目の伏せ字）と、
+    /// - 読み込み中に利用者が変えられるもの（表示の切り替え・読み取り専用・見出しの行・固定する列）と、
     ///   git の状態を待つかは自分のもの（何も変えていなければ `read` と同じ）。git の状態は、仮の画面を作ったときに
     ///   読み始めている
-    /// - 言語は [`Self::language_after_opening`]。ファイルが機微な定義に当たったかは、どちらかが当たっていれば当たった
+    /// - 言語は [`Self::language_after_opening`]
     /// - 世代は自分のものから続けて上げる（仮の画面で頼んだ裏の問い合わせを古くする。セッションの書き出しは、エディタと
     ///   世代の組で本文の変化を見るので、作り直さない画面では世代が上がらないと変化を見落とす）。保存の回数と読み直しの
     ///   回数も自分のものから続ける
@@ -2019,18 +1942,15 @@ impl Document {
         };
         let opened_as = opened_as.clone();
         let wrapped = self.soft_wraps(config);
-        self.detected_sensitive |= read.detected_sensitive;
         let language = self.language_after_opening(read.language.clone(), &opened_as);
         let placeholder = std::mem::replace(self, read);
         self.options = placeholder.options;
         self.access = placeholder.access;
         self.header_row = placeholder.header_row;
         self.frozen_columns = placeholder.frozen_columns;
-        self.field_masking = placeholder.field_masking;
         self.tracked_check = placeholder.tracked_check;
-        self.detected_sensitive = placeholder.detected_sensitive;
         self.language = placeholder.language;
-        self.replace_language(language);
+        self.language = language;
         self.generation = placeholder.generation + 1;
         self.saves = placeholder.saves;
         self.reads = placeholder.reads;
@@ -2054,8 +1974,8 @@ impl Document {
     }
 
     /// 中身を入れたあとの言語（[`Self::opened`]）: 読み込み中に選び直していなければ（今の言語が、仮の画面を作ったときの
-    /// 言語 `opened_as` のまま）読んだものの言語 `read`、選び直していれば選んだ言語。どちらでも、`read` が機微な
-    /// 定義に当たればそれにする（[`Self::language_after_reading`] と同じ決まり）。決まった言語が今の言語と同じ名前なら、
+    /// 言語 `opened_as` のまま）読んだものの言語 `read`、選び直していれば選んだ言語（[`Self::language_after_reading`]
+    /// と同じ決まり）。決まった言語が今の言語と同じ名前なら、
     /// 今の言語にする（読み込み中に言語の定義を読み直していれば、今の言語のほうが新しい定義を持つ）
     fn language_after_opening(&self, read: Language, opened_as: &Language) -> Language {
         let language = self.language_after_reading(read, opened_as);
@@ -2067,22 +1987,13 @@ impl Document {
     }
 
     /// 読んだあとの言語: 今の言語がファイルの名前と読む前の中身から決めたもの（`detected_before`）なら、読んだ
-    /// 中身から決めたもの（`detected`）にする。違えば（言語のメニューで選んだ）今の言語を保つ。ただし読んだ中身が
-    /// 機微な定義に当たれば、今の言語によらずそれにする（[`Language::overridden_by_sensitive`]。機微が勝つ）
-    ///
-    /// ファイルが機微な定義に当たったタブは、今の言語が機微な間、機微でない言語へは替えない（[`Self::language_is_kept`]。
-    /// 1 行目だけで当たっていた定義に、ほかのアプリが書き換えた 1 行目・書きかけの空のファイル・別の文字コードで
-    /// 読んだ中身が当たらなくなっても、守りを下げない）
+    /// 中身から決めたもの（`detected`）にする。違えば（言語のメニューで選んだ）今の言語を保つ
     fn language_after_reading(&self, detected: Language, detected_before: &Language) -> Language {
-        if !detected.is_sensitive() && self.language_is_kept(&detected) {
-            return self.language.clone();
-        }
         if self.language == *detected_before {
-            return detected;
+            detected
+        } else {
+            self.language.clone()
         }
-        self.language
-            .overridden_by_sensitive(&detected)
-            .unwrap_or_else(|| self.language.clone())
     }
 
     /// タブに戻った（[`DocumentEvent::Returned`]）: ほかで書き換えられていて、その書き換えにまだ応じていなければ
@@ -2142,75 +2053,27 @@ impl Document {
     }
 
     /// 言語のメニューから選んだ: 言語と、CSV / TSV なら表で見せるかを変える
-    /// 言語の定義を読み直した: 今の言語と同じ名前の新しい定義なら差し替えて、色を付け直してもらう。機微か
-    /// （[`Self::is_sensitive`]）が変わったら、セッションに残すかも変わるので書き出しも頼む（`==` は名前だけで
-    /// 比べるので、機微かは別に比べる）
+    /// 言語の定義を読み直した: 今の言語と同じ名前の新しい定義なら差し替えて、色を付け直してもらう
     fn definition_reloaded(&mut self, language: Language) -> Vec<DocumentEffect> {
         // 別の言語の定義や、同じ定義なら何もしない（言語は変えず、定義だけを差し替える）
         if language != self.language || language.same_definition(&self.language) {
             return Vec::new();
         }
-        let flipped = language.is_sensitive() != self.language.is_sensitive();
         self.language = language;
-        if flipped {
-            vec![DocumentEffect::Highlight, DocumentEffect::Persist]
-        } else {
-            vec![DocumentEffect::Highlight]
-        }
+        vec![DocumentEffect::Highlight]
     }
 
-    /// 言語を替える（[`DocumentEvent::SetLanguage`]。ファイルが機微な定義に当たるタブは替えない）
+    /// 言語を替える（[`DocumentEvent::SetLanguage`]）
     fn set_language(&mut self, language: Language) -> Vec<DocumentEffect> {
         if language == self.language {
             return Vec::new();
         }
-        if self.language_is_kept(&language) {
-            return vec![DocumentEffect::Notify(
-                DocumentNotice::SensitiveLanguageKept,
-            )];
-        }
-        self.replace_language(language);
+        self.language = language;
         vec![DocumentEffect::Highlight, DocumentEffect::Persist]
     }
 
-    /// Shell が引き直した言語（[`DocumentEvent::Redetected`]）: 機微な定義に当たれば覚え（下げない）、機微な言語なら
-    /// 今の言語によらず替える（[`Language::overridden_by_sensitive`]）
-    fn redetected(&mut self, detected: &Language) -> Vec<DocumentEffect> {
-        self.detected_sensitive |= detected.is_sensitive();
-        match self.language.overridden_by_sensitive(detected) {
-            Some(language) => {
-                self.replace_language(language);
-                vec![DocumentEffect::Highlight, DocumentEffect::Persist]
-            }
-            None => Vec::new(),
-        }
-    }
-
-    /// 言語を `language` にする。別の言語（名前が違う）になったら、項目の伏せ字を伏せるに戻す（見せたのは前の定義の
-    /// 項目なので、伏せる項目のある別の定義で中身を見せたままにしない）。同じ名前の定義を読み直したときは保つ
-    fn replace_language(&mut self, language: Language) {
-        if language != self.language {
-            self.field_masking = FieldMasking::Masked;
-        }
-        self.language = language;
-    }
-
-    /// `language` へ替えるのを止めるか: ファイルが機微な定義に当たったタブで、今の言語が機微な間に、今と違う言語へ
-    /// 替えるとき（言語を選び直す入口はどれもここを通る: [`Self::choose`]・[`DocumentEvent::SetLanguage`]）。
-    /// 定義から `sensitive` を外して今の言語が機微でなくなれば止めない（いつも今の定義に従う）
-    fn language_is_kept(&self, language: &Language) -> bool {
-        self.detected_sensitive && self.language.is_sensitive() && *language != self.language
-    }
-
-    /// 言語のメニュー・パレットで言語（と CSV / TSV の見せ方）を選んだ。ファイルが機微な定義に当たるタブ
-    /// （[`Self::detected_sensitive`]）は、ほかの言語へは替えず、替えられないと知らせる（機微が勝つ。同じ言語の
-    /// まま見せ方を替えるのは効く）。手で機微な言語を選んだだけのタブは、選び直せば替わる
+    /// 言語のメニュー・パレットで言語（と CSV / TSV の見せ方）を選んだ
     fn choose(&mut self, choice: LanguageChoice) -> Vec<DocumentEffect> {
-        if self.language_is_kept(&choice.language) {
-            return vec![DocumentEffect::Notify(
-                DocumentNotice::SensitiveLanguageKept,
-            )];
-        }
         let table = match choice.layout {
             BodyLayout::Plain => self.options.table,
             BodyLayout::Table => Override::On,
@@ -2220,7 +2083,7 @@ impl Document {
             return Vec::new();
         }
         let highlight = (choice.language != self.language).then_some(DocumentEffect::Highlight);
-        self.replace_language(choice.language);
+        self.language = choice.language;
         self.options.table = table;
         highlight
             .into_iter()
@@ -2229,7 +2092,7 @@ impl Document {
     }
 
     /// 表示の切り替えをこのタブだけ変え、書き出してもらう（セッションに残す）。色付けを選び直したら、色も付け直して
-    /// もらう。項目の伏せ字は書き出さない（[`Self::set_masking`]）
+    /// もらう
     fn set_option(
         &mut self,
         option: VimOption,
@@ -2262,25 +2125,8 @@ impl Document {
                 options.highlight = options.highlight.apply(toggle, default_highlight);
                 return vec![DocumentEffect::Highlight, DocumentEffect::Persist];
             }
-            VimOption::Mask => return self.set_masking(toggle),
         }
         vec![DocumentEffect::Persist]
-    }
-
-    /// 項目の伏せ字を切り替え、描き直してもらう（色付けと同じ道。書き出さない: 機微なタブはセッションに残さず、
-    /// 開き直すと伏せに戻る）。伏せる項目のない言語では、変えずに知らせるだけ
-    fn set_masking(&mut self, toggle: Toggle) -> Vec<DocumentEffect> {
-        if !self.has_masked_fields() {
-            return vec![DocumentEffect::Notify(DocumentNotice::NoMaskedFields)];
-        }
-        let masking = match (toggle, self.field_masking) {
-            (Toggle::On, _) | (Toggle::Flip, FieldMasking::Unmasked) => FieldMasking::Masked,
-            (Toggle::Off, _) | (Toggle::Flip, FieldMasking::Masked) => FieldMasking::Unmasked,
-        };
-        if masking == std::mem::replace(&mut self.field_masking, masking) {
-            return Vec::new();
-        }
-        vec![DocumentEffect::Highlight]
     }
 
     /// 文字コードや改行コードを変えたら、ファイルなら保存し直す必要がある（無題のタブは変えない）。
@@ -2442,19 +2288,11 @@ impl Document {
             && self.changes() == Changes::Saved
     }
 
-    /// 機微なタブか（今の言語が機微。定義の `sensitive = true`）。中身もパスも手元に残さない。
-    ///
-    /// 状態は持たず、いつも今の言語に従う（機微でない言語へ選び直せば、その時から守らない）
-    #[must_use]
-    pub fn is_sensitive(&self) -> bool {
-        self.language.is_sensitive()
-    }
-
-    /// セッションに残すか。使い捨てのタブ（作り直せる）と機微なタブ（残してはいけない）と、手付かずの新しいファイルの
-    /// タブ（保存していない変更のない新しいファイル）は残さない
+    /// セッションに残すか。使い捨てのタブ（作り直せる）と、手付かずの新しいファイルのタブ（保存していない変更のない
+    /// 新しいファイル）は残さない
     #[must_use]
     pub fn keeps_in_session(&self) -> bool {
-        !self.is_disposable() && !self.is_sensitive() && !self.is_untouched_new_file()
+        !self.is_disposable() && !self.is_untouched_new_file()
     }
 
     /// 新しいファイルとして開いて、保存していない変更もないタブか（セッションに残さない。戻すときにファイルがなく、
@@ -2463,8 +2301,8 @@ impl Document {
         self.is_new_file() && self.changes() == Changes::Saved
     }
 
-    /// 最近開いたファイルに足すか（機微なタブと、まだファイルのない新しいファイルのタブは足さない）。読み込み中の
-    /// タブ（開く・戻す読み込みの途中）も足さない（中身で機微になるファイルかは、読み終えるまで分からない）
+    /// 最近開いたファイルに足すか（まだファイルのない新しいファイルのタブは足さない）。読み込み中のタブ（開く・戻す
+    /// 読み込みの途中）も足さない（開けるかは、読み終えるまで分からない）
     #[must_use]
     pub fn remembers_as_recent(&self) -> bool {
         let opening = matches!(
@@ -2474,18 +2312,7 @@ impl Document {
                 ..
             }
         );
-        !opening && !self.is_sensitive() && !self.is_new_file()
-    }
-
-    /// ウインドウを閉じる・終了する前に確かめるか（セッションを書く、ふつうの起動で）。
-    /// セッションに残るタブは確かめない。残らないタブは、タブを閉じるときと同じ（[`Self::close_check`]）
-    #[must_use]
-    pub fn quit_check<T: TextSource + ?Sized>(&self, text: &T) -> CloseCheck {
-        if self.keeps_in_session() {
-            CloseCheck::Close
-        } else {
-            self.close_check(text)
-        }
+        !opening && !self.is_new_file()
     }
 
     /// タブを閉じる前に確かめるか。ファイルの未保存の変更と、中身のある（空白だけでない）無題のタブは

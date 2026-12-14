@@ -67,7 +67,7 @@ pub(super) enum TabSlot {
 pub(super) enum LoadingFor {
     /// `:wa` で、読み終えたら書く
     Writing,
-    /// 見せる・比べる・機微なタブの見直し
+    /// 見せる・比べる
     Other,
 }
 
@@ -77,8 +77,6 @@ pub(super) enum TabText {
     View(Entity<DocumentView>),
     /// まだ画面を作っていないタブの、保存しておいた本文（ファイルにある本文は先頭だけ）
     FromSession(Arc<str>),
-    /// まだ画面を作っていない機微なタブ（中身を見せない。見直しで開こうとして読めずに残したタブなど）
-    Sensitive,
 }
 
 /// まだ画面を作っていないタブの、保存しておいた中身（写しは、裏のスレッドで読むときに渡す）
@@ -87,61 +85,20 @@ pub(super) struct Deferred {
     session_tab: SessionTab,
     /// タブの名前（描くたびに本文を読まないよう、作るときに 1 回だけ決める）
     title: TabName,
-    /// 機微なタブとして、見直しで開こうとしたか
-    sensitive_opening: SensitiveOpening,
-}
-
-/// まだ画面を作っていない機微なタブを、見直し（`Workspace::review_sensitive`）で開こうとしたか。
-///
-/// 見直しはタブが替わるたび・打つたびに通るので、読めなかったタブを毎回読み直さない（読み込みも warn の行も
-/// 1 回だけ）。利用者が選べば、見直しとは別のふつうの道で読む。定義を読み直したら、もう 1 回試す
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum SensitiveOpening {
-    /// まだ試していない
-    Untried,
-    /// 試して読めなかった
-    Unreadable,
 }
 
 impl Deferred {
-    /// 戻したタブ 1 つ（タイトルは本文の先頭だけで決める）。パスが機微な定義に当たれば、残しておいた言語によらず
-    /// その言語にする（[`prefer_sensitive`]。前の起動では定義を読めなかったタブも、見直しで開いてセッションから外す）
-    pub(super) fn new(mut session_tab: SessionTab) -> Self {
-        prefer_sensitive(&mut session_tab, &crate::languages::current());
+    /// 戻したタブ 1 つ（タイトルは本文の先頭だけで決める）
+    pub(super) fn new(session_tab: SessionTab) -> Self {
         let head = session_tab.text.as_ref().map(SessionText::head);
         let head = head.as_deref().map_or("", Document::title_head);
         let title = document(&session_tab).title(&StringText::new(head));
-        Self {
-            session_tab,
-            title,
-            sensitive_opening: SensitiveOpening::Untried,
-        }
+        Self { session_tab, title }
     }
 
-    /// 機微なタブか（戻したときの言語で答える。パスが機微な定義に当たるタブは、戻したときにその言語にしてある）
-    pub(super) fn is_sensitive(&self) -> bool {
-        self.session_tab.snapshot.is_sensitive()
-    }
-
-    /// 本文を持つか（保存していない変更のあるタブ・無題のタブ）。持たないタブは、保存済みのファイルを読み直す
-    pub(super) fn has_text(&self) -> bool {
-        self.session_tab.text.is_some()
-    }
-
-    /// 読み込み中と出す仮の画面に開くもの: 付帯情報（言語・文字コード・機微かなど）は保存しておいたもので、中身は空
+    /// 読み込み中と出す仮の画面に開くもの: 付帯情報（言語・文字コードなど）は保存しておいたもので、中身は空
     pub(super) fn placeholder(&self) -> super::Open {
         super::Open::Placeholder(Box::new(document(&self.session_tab)))
-    }
-
-    /// 機微なタブで、見直しでまだ開こうとしていないか（開こうとして読めなかったタブは `false`）
-    pub(super) fn awaits_sensitive_opening(&self) -> bool {
-        self.session_tab.snapshot.is_sensitive()
-            && self.sensitive_opening == SensitiveOpening::Untried
-    }
-
-    /// 見直しで開こうとして読めなかった（見直しからはもう試さない）
-    pub(super) fn sensitive_opening_failed(&mut self) {
-        self.sensitive_opening = SensitiveOpening::Unreadable;
     }
 
     /// 画面を作る前に読む本文のファイル（本文がファイルにあって、まだ読んでいないタブ）
@@ -305,40 +262,12 @@ impl Deferred {
     }
 
     /// 言語を、同じ名前の今の定義に差し替える（言語の定義を読み直したとき。画面を作っていないタブには
-    /// 設定が届かないので、ここで差し替えないと、機微かどうかが古い定義のままになる）。一覧になければそのまま。
-    /// パスが機微な定義に当たるようになったなら、その言語にする（[`prefer_sensitive`]。画面を作ったタブと同じ）。
-    /// 機微なタブとして開こうとして読めなかったタブも、もう 1 回試すことにする
+    /// 設定が届かないので、ここで差し替えないと、画面を作ったときに古い定義のままになる）。一覧になければそのまま
     pub(super) fn refresh_language(&mut self, languages: &Languages) {
         let language = &mut self.session_tab.snapshot.language;
         if let Some(current) = languages.by_name(language.name()) {
             *language = current;
         }
-        prefer_sensitive(&mut self.session_tab, languages);
-        self.sensitive_opening = SensitiveOpening::Untried;
-    }
-
-    /// まだ解いていなかったパスを解いた（解いたパスの表に入った）: パスが解いたパスで機微な定義に当たれば、その言語に
-    /// する（[`prefer_sensitive`]。定義は変わっていないので、読めなかったタブをもう 1 回試すことにはしない）
-    pub(super) fn recheck_sensitive(&mut self, languages: &Languages) {
-        prefer_sensitive(&mut self.session_tab, languages);
-    }
-}
-
-/// ファイルのタブのパスが機微な定義に当たれば、今の言語によらずその言語にする（機微が勝つ。決まりは
-/// [`zz_core::syntax::Language::overridden_by_sensitive`]）。
-///
-/// 当て方は開くときと同じで、解いたパスの表の解いたパス（リンクの先）でも当てる
-/// （[`crate::languages::detect_path_with_real_path_in`]。前のセッションのあとで足した定義に、リンクの先だけが当たることが
-/// あるため）。ファイルシステムには触らない。まだ解いていないパスは字面だけで当て、解いたら当て直す
-/// （`Workspace::resolve_for_sensitive`）。当てるのは `languages` の定義
-fn prefer_sensitive(session_tab: &mut SessionTab, languages: &Languages) {
-    let snapshot = &mut session_tab.snapshot;
-    let Some(path) = snapshot.location.path() else {
-        return;
-    };
-    let detected = crate::languages::detect_path_with_real_path_in(languages, path);
-    if let Some(language) = snapshot.language.overridden_by_sensitive(&detected) {
-        snapshot.language = language;
     }
 }
 
@@ -483,18 +412,7 @@ impl TabSlot {
         }
     }
 
-    /// 機微な文書のタブか（まだ作っていないタブは、保存しておいた付帯情報で答える。タブが替わるたび・打つたびに
-    /// 尋ねられるので、文書は作らない）
-    pub(super) fn is_sensitive(&self, cx: &App) -> bool {
-        match self {
-            Self::Shown { content, .. } => content.is_sensitive(cx),
-            Self::Deferred(deferred) | Self::Loading { deferred, .. } => {
-                deferred.session_tab.snapshot.is_sensitive()
-            }
-        }
-    }
-
-    /// 最近開いたファイルに足すか（機微なタブと、まだファイルのない新しいファイルのタブは足さない。
+    /// 最近開いたファイルに足すか（まだファイルのない新しいファイルのタブは足さない。
     /// [`zz_core::app::document::Document::remembers_as_recent`] と同じ答え）
     pub(super) fn remembers_as_recent(&self, cx: &App) -> bool {
         match self {
@@ -553,27 +471,10 @@ impl TabSlot {
         }
     }
 
-    /// ウインドウを閉じる・終了する前に確かめるか（[`Document::quit_check`]。セッションに残るタブは確かめない）。
-    ///
-    /// まだ作っていないタブ・読み込んでいるタブは確かめない: 機微なタブでも、セッションに書き続ける
-    /// （[`Self::session_tab`]。読めずに開けなかった機微なタブだけがまだ作っていないまま残る）ので、終了しても
-    /// 失うものがない
-    pub(super) fn quit_check(&self, cx: &App) -> CloseCheck {
-        match self {
-            Self::Shown { content, .. } => content.quit_check(cx),
-            Self::Deferred(_) | Self::Loading { .. } => CloseCheck::Close,
-        }
-    }
-
     /// ファイルの検索のプレビューに見せる中身（差分ビューアと、本文を持っていないまだ作っていないタブは `None`）
     pub(super) fn tab_text(&self) -> Option<TabText> {
         match self {
             Self::Shown { content, .. } => content.document().cloned().map(TabText::View),
-            Self::Deferred(deferred) | Self::Loading { deferred, .. }
-                if deferred.is_sensitive() =>
-            {
-                Some(TabText::Sensitive)
-            }
             Self::Deferred(deferred) | Self::Loading { deferred, .. } => deferred
                 .session_tab
                 .text
@@ -582,13 +483,9 @@ impl TabSlot {
         }
     }
 
-    /// セッションに残す中身（差分ビューアと、使い捨てのタブ（キーの一覧）と、機微なタブは残さない）。並び・ピン
-    /// 留めは今の `tab` にする。まだ作っていないタブと読み込んでいるタブは、戻したときの中身をそのまま返す（本文も
-    /// 写さない。読み込み中と出す仮の画面の空の中身は書かない）。
-    ///
-    /// まだ作っていない機微なタブは、ここでは外さない: 画面を作って（本文をメモリーに読んで）から外す
-    /// （`Workspace::review_sensitive`）。読めずに作れなかったタブは、外すと本文のファイルが消えて中身を失うので、
-    /// 書き続ける
+    /// セッションに残す中身（差分ビューアと、使い捨てのタブ（キーの一覧）は残さない）。並び・ピン留めは今の `tab` に
+    /// する。まだ作っていないタブと読み込んでいるタブは、戻したときの中身をそのまま返す（本文も写さない。読み込み中と
+    /// 出す仮の画面の空の中身は書かない）
     pub(super) fn session_tab(&self, tab: Tab, cx: &App) -> Option<SessionTab> {
         match self {
             Self::Shown { content, .. } => {
@@ -698,66 +595,6 @@ mod tests {
         }
     }
 
-    /// セッションから戻したタブと、定義を読み直したタブの引き直しは、開くときと同じように解いたパスの表の解いたパス
-    /// （リンクの先）でも当てる（前のセッションのあとで足した定義に、リンクの先だけが当たるタブも機微にする）。
-    /// まだ解いていないパスは字面だけで当て、解いたら当て直す（[`Deferred::recheck_sensitive`]）。
-    /// 定義のフォルダの名前は、ほかのテストに当たらないもの
-    #[test]
-    fn a_restored_tab_under_a_linked_folder_prefers_the_sensitive_language() {
-        let location = || Location::File(PathBuf::from("/w/link/data.zzslot"));
-        // 定義を足す前は、ふつうのタブ
-        let mut deferred = Deferred::new(session_tab(location(), None));
-        assert!(!deferred.is_sensitive());
-        crate::languages::keep_for_tests(
-            zz_core::syntax::LanguageDefinition::parse(
-                "name = \"Sample Slot\"\npaths = [\"zzslotvault/*\"]\nsensitive = true\n",
-            )
-            .unwrap(),
-        );
-        // まだ解いていなければ、字面だけで当てる
-        assert!(!Deferred::new(session_tab(location(), None)).is_sensitive());
-        let mut unresolved = Deferred::new(session_tab(location(), None));
-        crate::paths::remember_real_path(
-            Path::new("/w/link/data.zzslot"),
-            Some(PathBuf::from("/w/zzslotvault/data.zzslot")),
-        );
-        // 解いたら当て直す
-        unresolved.recheck_sensitive(&crate::languages::current());
-        assert!(unresolved.is_sensitive());
-        // セッションから戻すとき
-        assert!(Deferred::new(session_tab(location(), None)).is_sensitive());
-        // 定義を読み直したとき（まだ画面を作っていないタブ）
-        deferred.refresh_language(&crate::languages::current());
-        assert!(deferred.is_sensitive());
-    }
-
-    /// 定義を読み直したときは、渡された言語の一覧で機微かを決める（今の一覧 `current()` にない機微な定義でも、
-    /// 渡された一覧にあれば機微な言語にする）。定義の拡張子は、ほかのテストに当たらないもの
-    #[test]
-    fn refreshing_a_tab_finds_the_sensitive_language_in_the_given_list() {
-        let location = Location::File(PathBuf::from("/nonexistent/zz/data.zzrefreshed"));
-        let mut deferred = Deferred::new(session_tab(location, None));
-        assert!(!deferred.is_sensitive());
-        let mut languages = Languages::builtin();
-        languages.add(
-            zz_core::syntax::LanguageDefinition::parse(
-                "name = \"Sample Refreshed\"\nextensions = [\"zzrefreshed\"]\nsensitive = true\n",
-            )
-            .expect("the definition is valid"),
-        );
-        assert!(
-            crate::languages::current()
-                .by_name("Sample Refreshed")
-                .is_none()
-        );
-        deferred.refresh_language(&languages);
-        assert!(deferred.is_sensitive());
-        assert_eq!(
-            deferred.session_tab.snapshot.language.name(),
-            "Sample Refreshed"
-        );
-    }
-
     /// 本文のファイル `path`（書いたときの長さ `len`、読んでおいた先頭 `head`）を指すタブ
     fn filed(location: Location, path: &str, len: u64, head: &str) -> Deferred {
         let reference = crate::host::TextRef::new(path.to_string(), len);
@@ -792,34 +629,16 @@ mod tests {
         });
     }
 
-    /// まだ作っていないタブは、機微なタブでもセッションに書き続けるので、終了の前には確かめない（閉じる前には、
-    /// 機微かによらず確かめる）
+    /// まだ作っていないタブも、閉じる前には確かめる（本文の先頭が空白だけでも、残りに中身があるかもしれない）
     #[gpui_kit::test]
-    fn quitting_does_not_ask_about_tabs_not_read_yet(cx: &mut gpui_kit::TestAppContext) {
-        let definition = zz_core::syntax::LanguageDefinition::parse(
-            "name = \"Sample Secret\"\nextensions = [\"zzsecret\"]\nsensitive = true\n",
-        )
-        .expect("the definition is valid");
-        let mut languages = Languages::builtin();
-        languages.add(definition);
-        let secret = languages.by_name("Sample Secret").expect("added");
-        let tab = |path, len, head, sensitive: bool| {
-            let mut deferred = filed(Location::Untitled, path, len, head);
-            if sensitive {
-                deferred.session_tab.snapshot.language = secret.clone();
-            }
-            TabSlot::Deferred(deferred)
-        };
+    fn closing_asks_about_tabs_not_read_yet(cx: &mut gpui_kit::TestAppContext) {
+        let tab = |path, len, head| TabSlot::Deferred(filed(Location::Untitled, path, len, head));
         let confirm = CloseCheck::Confirm(Loss::UntitledContent);
         cx.update(|cx| {
-            for sensitive in [false, true] {
-                let memo = tab("/s/1.txt", 100_000, "memo", sensitive);
-                let blank_head = tab("/s/3.txt", 100_000, "   \n", sensitive);
-                assert_eq!(memo.close_check(cx), confirm);
-                assert_eq!(blank_head.close_check(cx), confirm);
-                assert_eq!(memo.quit_check(cx), CloseCheck::Close);
-                assert_eq!(blank_head.quit_check(cx), CloseCheck::Close);
-            }
+            let memo = tab("/s/1.txt", 100_000, "memo");
+            let blank_head = tab("/s/3.txt", 100_000, "   \n");
+            assert_eq!(memo.close_check(cx), confirm);
+            assert_eq!(blank_head.close_check(cx), confirm);
         });
     }
 

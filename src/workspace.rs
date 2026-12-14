@@ -14,7 +14,6 @@
 //! | [`palette_control`] | パレット（[`crate::palette_view`]）の開閉と、選ばれたことの解釈 | `palette`・`recent_commands`・`config`（読むだけ） |
 //! | [`palette_sources`] | ファイルの検索の候補・テーマの選択の反映 | `recent`（読むだけ）・`config` |
 //! | [`arguments`] | 起動の引数（ファイル・位置・差分）を開く。起動のときにあった空の無題のタブを閉じる | `startup_problems`・`startup_unopened`・`startup_untitled_tabs`（開き終えたら空にする） |
-//! | [`clipboard_expiry`] | 機微なタブから写したクリップボードを、あとで消す | `clipboard`・`slots` と `sensitive_diffs`（読むだけ） |
 //! | [`handoff`] | 端末の `zz` が動いている zz に渡したファイルを開き、前に出す・`--wait` の待ち | `waiting` |
 //! | [`huge_line`] | いちばん長い行がとても長いファイルを、開く前に尋ねる | `huge_lines` |
 //! | [`compare`] | 比較と差分ビューア | `config`（読むだけ） |
@@ -22,7 +21,6 @@
 //! | [`double_shift`] | Shift 2 回の見張り（すべてを検索を開く） | `double_shift`・`config`（読むだけ） |
 //! | [`persist`] | セッションの書き出しと復元 | `persisting`・`session_persister`・`recent` |
 //! | [`recent_files`] | 最近使ったファイル | （`Workspace` に触らない） |
-//! | [`sensitive`] | 機微なタブの見直し（まだ作っていないタブを開く・最近使ったファイルから消す） | `slots`・`recent` |
 //!
 //! タブと画面には、下の小さな入口（`content` `documents` `selected_document` `send` `attach_content` `show_error`）を通して触る。
 
@@ -38,7 +36,7 @@ use gpui_kit::{
     Styled as _, Subscription, Task, Window, div,
 };
 use zz_core::app::closed::ClosedTabs;
-use zz_core::app::deferred_load::{self, FailedTab, LoadFailure, LoadPurpose, Selection, Tell};
+use zz_core::app::deferred_load::{self, FailedTab, LoadFailure, LoadPurpose, Selection};
 use zz_core::app::document::{DiskStamp, Document, DocumentEvent, HugeLine, KnownDisk, ReadTicket};
 use zz_core::app::key_list;
 use zz_core::app::recent_commands::RecentCommands;
@@ -68,7 +66,6 @@ use crate::tab_content::TabContent;
 use crate::theme::UiFallbacks as _;
 
 mod arguments;
-mod clipboard_expiry;
 mod close;
 mod compare;
 mod config_watch;
@@ -80,7 +77,6 @@ mod palette_control;
 mod palette_sources;
 mod persist;
 mod recent_files;
-mod sensitive;
 mod setup;
 mod tab_bar;
 mod tab_slot;
@@ -131,19 +127,15 @@ impl Unopened {
 struct UnopenedTabs {
     /// 読み込めなかったタブごとの知らせる文
     messages: Vec<Message>,
-    /// 機微なタブを含むか（知らせる直前にログを切り替え、知らせの全文を trace の行に書かない）
-    sensitive: bool,
 }
 
 impl UnopenedTabs {
-    fn push(&mut self, message: Message, sensitive: bool) {
+    fn push(&mut self, message: Message) {
         self.messages.push(message);
-        self.sensitive |= sensitive;
     }
 
     fn extend(&mut self, other: Self) {
         self.messages.extend(other.messages);
-        self.sensitive |= other.sensitive;
     }
 }
 
@@ -151,9 +143,6 @@ impl UnopenedTabs {
 enum AfterLoad {
     /// 選んだので見せる
     Show,
-    /// 機微なタブの見直しで、本文をメモリーに読む（読めたら、次の書き出しでセッションから外れる:
-    /// [`Workspace::review_sensitive`]）
-    Review,
     /// `:wa`（`:wa!`）で書く。書かなかったら `:wa` がまとめて知らせる
     Write(Overwrite, crate::document_view::BatchReport),
     /// 比べる相手にする: 読めたら、頼んだときの選んでいたタブ（変更後）の中身と比べて、差分ビューアを開く
@@ -161,11 +150,10 @@ enum AfterLoad {
 }
 
 impl AfterLoad {
-    /// 何のために読んだか（読めなかったときに、タブをどうするかを決める）。`has_text` は、本文を持つタブか
-    const fn purpose(&self, has_text: bool) -> LoadPurpose {
+    /// 何のために読んだか（読めなかったときに、タブをどうするかを決める）
+    const fn purpose(&self) -> LoadPurpose {
         match self {
             Self::Show => LoadPurpose::Show,
-            Self::Review => LoadPurpose::Review { has_text },
             Self::Write(..) | Self::Compare(_) => LoadPurpose::Command,
         }
     }
@@ -240,7 +228,6 @@ enum StartupNotices {
     Held {
         problems: Vec<Message>,
         arguments: Vec<Message>,
-        sensitive: bool,
     },
     /// 出した
     Posted,
@@ -318,19 +305,6 @@ pub struct Workspace {
     waiting: handoff::Waiting,
     /// 裏で読んでいる、渡された引数のまとまり（[`arguments`]）
     argument_batches: arguments::ArgumentBatches,
-    /// 機微な差分のタブ（比べた 2 つのどちらかが機微なもの）。差分のタブは文書を持たないので、ここで覚える
-    /// （`TabsEffect::Discard` で外す。[`sensitive`]）
-    sensitive_diffs: std::collections::HashSet<TabId>,
-    /// 差分のタブの元の文書のタブ（弱い参照）。元のタブがあとで機微になれば、差分のタブも機微として覚える
-    /// （`TabsEffect::Discard` で外す。[`sensitive`]）
-    diff_sources: std::collections::HashMap<
-        TabId,
-        Vec<gpui_kit::WeakEntity<crate::document_view::DocumentView>>,
-    >,
-    /// 機微かを決め直すために、調べる仕事で解いているパス（同じパスの仕事を重ねて頼まない。[`sensitive`]）
-    resolving: std::collections::HashSet<PathBuf>,
-    /// ログの切り替え（[`crate::logger::set_sensitive_open`]）に最後に渡した値。変わったときだけログに書く
-    logs_switched: bool,
     /// 書いている保存を書き終えるのを待っている、閉じる依頼（[`close`]）
     closing_after_writing: Vec<close::CloseAfterWriting>,
     /// 閉じたタブが裏で書いている保存（書き終えたものは見るときに忘れる）。終了するとき・ウインドウを閉じるときに、
@@ -347,8 +321,6 @@ pub struct Workspace {
     /// 最後に書き出したセッションの、タブごとの中身。裏で保存を書いているタブは、書き終えるまでこれを書き出す
     /// （[`persist`]）
     last_session_tabs: HashMap<TabId, SessionTab>,
-    /// 機微なタブから写したクリップボードの期限（[`clipboard_expiry`]）
-    clipboard: clipboard_expiry::ClipboardWatch,
     _lifecycle: [Subscription; 4],
     /// 設定ファイルが変わったら読み直す処理
     _watching_config: Task<()>,
@@ -439,21 +411,6 @@ pub enum Open {
     /// 決めた言語で作ったもの、戻したタブなら保存しておいたもの。読み終えたら、同じ画面に読んだもの（[`Self::File`]・
     /// [`Self::Restored`]）を入れる（[`Workspace::populate`]）
     Placeholder(Box<Document>),
-}
-
-impl Open {
-    /// 機微な文書を開くか（画面を作る前・中身を入れる前に、ログを切り替える）
-    fn is_sensitive(&self) -> bool {
-        match self {
-            Self::File { path, loaded, .. } => {
-                crate::languages::detect(path, &loaded.text).is_sensitive()
-            }
-            Self::Restored { document, .. } | Self::Placeholder(document) => {
-                document.is_sensitive()
-            }
-            Self::Untitled | Self::Keys(_) => false,
-        }
-    }
 }
 
 /// まだ画面を作っていなかったタブを読む（I/O ワーカーで: [`Workspace::load_deferred`]）。本文のファイルを読み、
@@ -559,7 +516,7 @@ impl Workspace {
             last_id,
             tab_bar: TabBarState::new(),
             palette: None,
-            recent: RecentFilesTracker::new(recent, host.clone(), cx),
+            recent: RecentFilesTracker::new(recent, host.clone()),
             recent_commands,
             double_shift: DoubleShiftWatch::new(window, cx),
             closed: ClosedTabs::default(),
@@ -575,17 +532,12 @@ impl Workspace {
             huge_lines: HugeLineQueue::default(),
             waiting: handoff::Waiting::default(),
             argument_batches: arguments::ArgumentBatches::default(),
-            sensitive_diffs: std::collections::HashSet::new(),
-            diff_sources: std::collections::HashMap::new(),
-            resolving: std::collections::HashSet::new(),
-            logs_switched: false,
             closing_after_writing: Vec::new(),
             writes_after_close: Vec::new(),
             exit_wait: exit_wait::ExitWait::default(),
             exit_data_writes: exit_wait::ExitDataWrites::default(),
             save_temporaries,
             last_session_tabs: HashMap::new(),
-            clipboard: clipboard_expiry::ClipboardWatch::default(),
             _lifecycle: Self::lifecycle(window, cx),
             _watching_config: config_watch::watch_config(host.clone(), window, cx),
             config,
@@ -607,10 +559,6 @@ impl Workspace {
         // 引数を開き終えてから知らせる
         this.selection_loads.from_startup = true;
         this.load_selected(window, cx);
-        // 戻したタブに機微なタブがあれば、今すぐ裏で読み始め、読めたらセッションから外す
-        this.review_sensitive(window, cx);
-        // 機微な定義があれば、戻したタブと最近使ったファイルのまだ解いていないパスを裏で解き、機微かを決め直す
-        this.resolve_for_sensitive(window, cx);
         // 前の起動が残した保存の一時ファイルを、裏で消す
         this.remove_save_temporaries(cx);
         if from_session {
@@ -640,7 +588,7 @@ impl Workspace {
     /// ウインドウと一緒に生きる購読
     fn lifecycle(window: &mut Window, cx: &mut Context<Self>) -> [Subscription; 4] {
         // ウインドウを閉じようとしたとき（OS の閉じるボタンなど）。失うものがあれば確かめてから
-        // （[`Self::may_close_window`]。ふつうの起動では、セッションに残らない機微なタブに失うものがあるときだけ）
+        // （[`Self::may_close_window`]）
         let this = cx.entity().downgrade();
         window.on_window_should_close(cx, move |window, cx| {
             this.update(cx, |this, cx| this.may_close_window(window, cx))
@@ -651,13 +599,11 @@ impl Workspace {
             cx.observe_window_appearance(window, |this, window, cx| {
                 crate::theme::apply(&this.config, window, cx);
             }),
-            // ウインドウが前に来たら、選んでいるタブを選び直したことにする（git の状態を読み直す）。期限を過ぎても
-            // 消せずに待っているクリップボードを見直す
+            // ウインドウが前に来たら、選んでいるタブを選び直したことにする（git の状態を読み直す）
             cx.observe_window_activation(window, |this, window, cx| {
                 if !window.is_window_active() {
                     return;
                 }
-                this.clipboard_activated(cx);
                 if let Some(view) = this.selected_document().cloned() {
                     view.update(cx, |view, cx| view.returned(window, cx));
                 }
@@ -677,7 +623,7 @@ impl Workspace {
     // ---- 開く ----
 
     /// 新しいタブで開く。同じファイルを開いていれば、そのタブを選ぶ。開いたファイルは最近使ったファイルの先頭に
-    /// 出す（機微なタブは出さない。言語は中身からも決まるので、タブを作ってから尋ねる）
+    /// 出す
     pub fn open(&mut self, open: Open, window: &mut Window, cx: &mut Context<Self>) {
         let mut opened = None;
         if let Open::File { path, .. } = &open {
@@ -875,11 +821,9 @@ impl Workspace {
         false
     }
 
-    /// 開くファイルを読み終える前に、仮のタブを閉じていた: 読む間に機微なファイルとして先回りで切り替えたログを、
-    /// 今のタブに合わせて戻す。渡された引数なら、結果を引数のまとまりに返す
+    /// 開くファイルを読み終える前に、仮のタブを閉じていた。渡された引数なら、結果を引数のまとまりに返す
     fn open_dropped(&mut self, purpose: ReadFor, window: &mut Window, cx: &mut Context<Self>) {
         log::debug!("file.open_dropped reason=closed");
-        self.review_sensitive(window, cx);
         if let ReadFor::Argument(argument) = purpose {
             self.argument_read(argument, arguments::Outcome::Dropped, window, cx);
         }
@@ -916,7 +860,6 @@ impl Workspace {
                 if view.is_some_and(|view| view.read(cx).remembers_as_recent()) {
                     self.recent.touch(&read.path, cx);
                 }
-                self.review_sensitive(window, cx);
                 self.schedule_persist(cx);
                 cx.notify();
                 arguments::Outcome::Opened
@@ -941,13 +884,7 @@ impl Workspace {
                         );
                     }
                 }
-                // 機微な定義に当たるかは、読む仕事がパスを解いて表に覚えたあとに決める（開けなかった知らせの前に、
-                // ログを切り替える）
-                let sensitive = match read.purpose {
-                    ReadFor::Argument(_) => arguments::is_sensitive_path(&read.path),
-                    ReadFor::Open => false,
-                };
-                arguments::Outcome::Failed { message, sensitive }
+                arguments::Outcome::Failed { message }
             }
         };
         if let ReadFor::Argument(argument) = read.purpose {
@@ -1119,7 +1056,7 @@ impl Workspace {
         .detach();
     }
 
-    /// そのファイルを開いているタブがあれば選び、最近使ったファイルの先頭に出す（機微なタブは出さない）。
+    /// そのファイルを開いているタブがあれば選び、最近使ったファイルの先頭に出す。
     /// 選んだら `true`
     fn select_open_file(
         &mut self,
@@ -1186,11 +1123,6 @@ impl Workspace {
             }
             None => return false,
         };
-        // 機微なタブは、読む前にログを切り替える（読む・判別する間と、開けなかった知らせの行に、中身もパスも
-        // 出さない。正しい値には、あとの見直しが戻す）
-        if deferred.is_sensitive() {
-            crate::logger::set_sensitive_open(true);
-        }
         let (placeholder, subscriptions) =
             self.document_view(id, deferred.placeholder(), window, cx);
         let started = Placeholder::start(&placeholder, window, cx);
@@ -1260,8 +1192,6 @@ impl Workspace {
             self.positions_after_load.remove(&read.id);
             log::debug!("session.load_dropped reason=closed");
         }
-        // 読む前に機微なタブとして切り替えたログを、今のタブに合わせて直す
-        self.review_sensitive(window, cx);
         self.settle_selection_loads(cx);
         cx.notify();
     }
@@ -1286,7 +1216,7 @@ impl Workspace {
             self.post_notice(Shown::error(&problem), cx);
         }
         match then {
-            AfterLoad::Show | AfterLoad::Review => {}
+            AfterLoad::Show => {}
             AfterLoad::Write(overwrite, report) => {
                 view.update(cx, |view, cx| {
                     view.write_in_batch(overwrite, report, window, cx);
@@ -1325,7 +1255,7 @@ impl Workspace {
     fn load_failed(
         &mut self,
         id: TabId,
-        mut deferred: Deferred,
+        deferred: Deferred,
         unopened: Unopened,
         then: &AfterLoad,
         window: &mut Window,
@@ -1336,27 +1266,16 @@ impl Workspace {
         } else {
             Selection::Elsewhere
         };
-        let purpose = then.purpose(deferred.has_text());
-        let sensitive = deferred.is_sensitive();
-        if matches!(then, AfterLoad::Review) {
-            // 見直しからはもう試さない（閉じる前にも付ける。閉じたあとの見直しが、閉じるタブをもう 1 度読まないように）
-            deferred.sensitive_opening_failed();
-        }
+        let purpose = then.purpose();
         self.slots.insert(id, TabSlot::Deferred(deferred));
         let decided = deferred_load::after_failed_load(purpose, unopened.failure(), selection);
-        if decided.tell == Tell::Notice {
-            for message in unopened.into_messages() {
-                self.selection_loads.unopened.push(message, sensitive);
-            }
+        for message in unopened.into_messages() {
+            self.selection_loads.unopened.push(message);
         }
-        match (decided.tab, decided.tell) {
-            (FailedTab::Keep, Tell::Quietly) => {
-                log::warn!("session.sensitive_tab_kept reason=unreadable");
-            }
-            (FailedTab::Keep, Tell::Notice) => {}
-            (FailedTab::Close, Tell::Quietly) => self.close_unreadable(id, window, cx),
-            (FailedTab::Close, Tell::Notice) => self.close_unloaded(id, window, cx),
-            (FailedTab::KeepAndSelectAnother, _) => {
+        match decided {
+            FailedTab::Keep => {}
+            FailedTab::Close => self.close_unloaded(id, window, cx),
+            FailedTab::KeepAndSelectAnother => {
                 self.selection_loads.postponed.push(id);
                 let skipped = self.selection_loads.postponed.clone();
                 self.select_other_than(&skipped, window, cx);
@@ -1440,13 +1359,11 @@ impl Workspace {
                 StartupNotices::Held {
                     problems,
                     arguments,
-                    sensitive,
                 } => {
-                    let sensitive = sensitive || loads.unopened.sensitive;
                     let mut notices = problems;
                     notices.extend(loads.unopened.messages);
                     notices.extend(arguments);
-                    self.post_startup_notices(&notices, sensitive, cx);
+                    self.post_startup_notices(&notices, cx);
                     return;
                 }
                 StartupNotices::Posted => {}
@@ -1459,11 +1376,6 @@ impl Workspace {
     fn post_unopened(&self, unopened: &UnopenedTabs, cx: &mut Context<Self>) {
         if unopened.messages.is_empty() {
             return;
-        }
-        // 読む前の切り替えは、タブを閉じた・選んだあとの見直しで戻っているかもしれないので、知らせる直前にも
-        // 切り替える（次の見直しが正しい値に戻す）
-        if unopened.sensitive {
-            crate::logger::set_sensitive_open(true);
         }
         self.post_notice(Shown::joined(&unopened.messages, Severity::Error), cx);
     }
@@ -1482,8 +1394,6 @@ impl Workspace {
 
     /// タブ `id` の読み込み中と出した仮の画面 `view` に、読んだもの `open`（[`Open::File`]・[`Open::Restored`]）を入れ、
     /// `position` があればカーソルを置く（[`DocumentView::populate_file`]・[`DocumentView::populate_restored`]）。
-    /// 機微な文書なら、入れる前にログを切り替える（入れる途中の行に本文や名前を出さない。正しい値には、あとの見直しが
-    /// 直す）。
     ///
     /// フォーカスは置き直さない（同じ画面の中か、パレット・問いにあるまま）。選んでいるタブなら、戻ってきたときと
     /// 同じく、ほかで書き換えられていないかを確かめる（[`DocumentView::returned`]。仮の画面は付帯情報が違うので、
@@ -1497,9 +1407,6 @@ impl Workspace {
         window: &mut Window,
         cx: &mut App,
     ) {
-        if open.is_sensitive() {
-            crate::logger::set_sensitive_open(true);
-        }
         let selected = self.tabs.selected() == id;
         view.update(cx, |view, cx| match open {
             Open::File { path, loaded, disk } => {
@@ -1527,11 +1434,6 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> (Entity<DocumentView>, Vec<Subscription>) {
         let (config, host) = (self.config.clone(), self.host.clone());
-        // 機微な文書なら、画面を作る前にログを切り替える（作る途中の行に本文や名前を出さない）。正しい値には、
-        // タブを開いたあとの見直し（`review_sensitive`）が直す
-        if open.is_sensitive() {
-            crate::logger::set_sensitive_open(true);
-        }
         let view = cx.new(|cx| match open {
             Open::Untitled => DocumentView::untitled(config, host, String::new(), window, cx),
             Open::Keys(text) => {
@@ -1584,11 +1486,7 @@ impl Workspace {
                             this.tab_request(request, window, cx);
                         });
                     }
-                    DocumentViewEvent::PersistRequested => {
-                        // 言語が替わって機微になった・外れたかもしれない
-                        this.review_sensitive(window, cx);
-                        this.schedule_persist(cx);
-                    }
+                    DocumentViewEvent::PersistRequested => this.schedule_persist(cx),
                     DocumentViewEvent::FilesDropped(paths) => this.open_paths(paths, window, cx),
                     DocumentViewEvent::ExPalette(text) => {
                         let (text, view) = (text.clone(), emitter.clone());
@@ -1603,7 +1501,6 @@ impl Workspace {
                             this.compare_at(&view, with, line, window, cx);
                         });
                     }
-                    DocumentViewEvent::ClipboardWritten => this.clipboard_written(Some(id), cx),
                 },
             ),
         ];
@@ -1722,8 +1619,6 @@ impl Workspace {
                     if let Some(path) = slot.and_then(|slot| slot.path(cx)) {
                         self.closed.push(&path);
                     }
-                    self.sensitive_diffs.remove(&id);
-                    self.diff_sources.remove(&id);
                 }
                 // 最後のタブを閉じた。OS の閉じるボタンと同じく、閉じる前に空のセッションを書き出し、閉じたタブが
                 // 裏で書いている保存（`:q!`）と一緒に、書き終えるのを待ってから閉じる
@@ -1735,8 +1630,6 @@ impl Workspace {
                 TabsEffect::PinnedNotClosed => {}
             }
         }
-        // 開いた・閉じたで、機微なタブのあるなしが変わったかもしれない
-        self.review_sensitive(window, cx);
         cx.notify();
     }
 
@@ -2018,7 +1911,6 @@ impl Workspace {
         if let Some(path) = self.selected_path(cx) {
             let text = path.display().to_string();
             cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
-            self.clipboard_written(None, cx);
             self.show_info(&message!("Copied path: {}", text), cx);
         }
     }
@@ -2191,11 +2083,7 @@ impl Render for Workspace {
         // 1 フレーム分（ここから、ウインドウの中身を描き終えるまで）を `frame` として測る
         let frame_started = std::time::Instant::now();
         crate::instrument::frame_drawn();
-        // 機微なタブを選んでいる間は、タブの名前（無題なら本文の 1 行目）を出さない（OS のウインドウの一覧・
-        // 画面を撮るアプリに渡る文字なので）
-        if self.selected_is_sensitive(cx) {
-            window.set_window_title("zz");
-        } else if let Some(content) = self.selected_content() {
+        if let Some(content) = self.selected_content() {
             let title = content.title(cx);
             window.set_window_title(&format!("{title} — zz"));
         }
@@ -2217,7 +2105,6 @@ impl Render for Workspace {
             .map(|root| Self::file_actions(root, cx))
             .map(|root| Self::palette_actions(root, cx))
             .map(|root| Self::compare_actions(root, cx))
-            .map(|root| Self::clipboard_actions(root, cx))
             // マウスの押下とスクロールを、ほかの要素より先に見る（いちばん前の子にする）
             .child(Self::double_shift_mouse(cx))
             .child(title_bar)

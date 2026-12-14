@@ -1,16 +1,14 @@
 //! エラーの知らせを OS の通知にも出す設定（`window.os_notifications`）。
 //!
-//! 出すか・まとめるか・文を伏せるかの決め方は Core（`app::os_notice`）のテスト。ここは、知らせの口を通った
+//! 出すか・まとめるかの決め方は Core（`app::os_notice`）のテスト。ここは、知らせの口を通った
 //! 知らせが、描いたときに [`MemoryHost`] の OS の通知に届くことを確かめる。
 
 use std::sync::Arc;
 
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
-use zz_core::app::document::DocumentEvent;
-use zz_core::app::os_notice::{REPEAT_WINDOW, TITLE, WITHHELD};
+use zz_core::app::os_notice::{REPEAT_WINDOW, TITLE};
 use zz_core::config::AppConfig;
-use zz_core::syntax::{LanguageDefinition, Languages};
 
 use super::super::DocumentView;
 use super::{message, open_with_host};
@@ -102,34 +100,4 @@ fn the_same_error_is_posted_once_within_ten_seconds(cx: &mut TestAppContext) {
     keys(cx, "n");
     draw(cx);
     assert_eq!(notified(&host), [expected(NOT_FOUND), expected(NOT_FOUND)]);
-}
-
-/// 機微なタブでは、知らせの文の代わりに決まった文を出す（ファイルの名前も検索語も入らない）
-#[gpui_kit::test]
-fn a_sensitive_tab_withholds_the_text(cx: &mut TestAppContext) {
-    let (host, view, cx) = open_file(cx, os_notifications);
-    let mut languages = Languages::builtin();
-    languages
-        .add(LanguageDefinition::parse("name = \"Sample Secret\"\nsensitive = true\n").unwrap());
-    let secret = languages.by_name("Sample Secret").unwrap();
-    cx.update(|window, cx| {
-        view.update(cx, |view, cx| {
-            view.send_document(DocumentEvent::SetLanguage(secret), window, cx);
-        });
-    });
-    assert!(view.read_with(cx, |view, _| view.is_sensitive()));
-    search_missing(cx);
-    let posted = notified(&host);
-    assert_eq!(posted, [expected(WITHHELD)]);
-    assert!(!posted[0].1.contains("zzz") && !posted[0].1.contains("secret"));
-}
-
-/// ほかのタブに機微なタブが開いている間も、文を伏せる（ほかのタブの名前が文に入ることがある）
-#[gpui_kit::test]
-fn another_sensitive_tab_withholds_the_text(cx: &mut TestAppContext) {
-    let (host, _view, cx) = open_file(cx, os_notifications);
-    crate::logger::set_sensitive_open(true);
-    search_missing(cx);
-    crate::logger::set_sensitive_open(false);
-    assert_eq!(notified(&host), [expected(WITHHELD)]);
 }

@@ -10,7 +10,7 @@ use proptest::prelude::*;
 
 use crate::app::field_edit::{FieldEdit, FieldEditEvent};
 use crate::app::guide::json_line_guide;
-use crate::app::records::{FieldMasking, check, line_bytes, readout, save_concerns};
+use crate::app::records::{check, line_bytes, readout, save_concerns};
 use crate::config::TEMPLATE;
 use crate::encoding::{
     CodeWidths, LineEnding, OriginalBytes, SaveLineEndings, TextEncoding, decode, decode_as,
@@ -201,10 +201,8 @@ proptest! {
         for marked in &check(layout, &whole).marks {
             let _ = line_bytes(marked, &whole);
         }
-        for masking in [FieldMasking::Masked, FieldMasking::Unmasked] {
-            let _ = readout(layout, &whole, offset, masking);
-            let _ = readout(layout, &whole, offset % (text.len() + 2), masking);
-        }
+        let _ = readout(layout, &whole, offset);
+        let _ = readout(layout, &whole, offset % (text.len() + 2));
         for encoding in TextEncoding::ALL {
             for line_ending in [None, Some(LineEnding::Lf), Some(LineEnding::Crlf)] {
                 if let Some(concerns) = save_concerns(layout, &whole, encoding, line_ending) {

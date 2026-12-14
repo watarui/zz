@@ -6,9 +6,8 @@
 //! まとめて閉じるときは、確かめなくてよいタブを先に閉じ、確かめるタブは答えを待ってから閉じる。
 //! 閉じる時が前後しても、開き直す順（閉じたタブの一覧）はタブの並びの右からにそろえる。
 //!
-//! ウインドウを閉じる・終了するときは、ふつうはセッションに残るので確かめない。セッションに残らない機微なタブ
-//! （言語の定義に `sensitive = true`）に失うものがあれば確かめる。セッションを持たないウインドウ（差分ビューア・
-//! ほかの zz がセッションを使っている。セッションに書かない）は、タブを閉じるときと同じ確認を出す
+//! ウインドウを閉じる・終了するときは、ふつうはセッションに残るので確かめない。セッションを持たないウインドウ
+//! （差分ビューア・ほかの zz がセッションを使っている。セッションに書かない）は、タブを閉じるときと同じ確認を出す
 //! （[`Workspace::loss_lets_window_close`]）。
 //!
 //! 閉じようとしたタブが裏で保存を書いている途中で、書けたら失うものがなくなるなら（[`CloseCheck::AfterWriting`]。
@@ -46,7 +45,6 @@ use zz_core::prompt::Choices;
 
 use super::Workspace;
 use super::exit_wait::{ExitWait, ExitWaitView, QuitWithoutWaiting, Stage, Waiting};
-use super::tab_slot::TabSlot;
 use crate::host::{HostFuture, WriteOutcome};
 use crate::i18n::{t, tf};
 
@@ -66,25 +64,6 @@ fn abandon_writes(writes: &[WriteOutcome]) -> usize {
         log::info!("file.writes_abandoned count={}", abandoned.len());
     }
     in_place.len()
-}
-
-/// 何のために尋ねるか（何を失うタブとして数えるかと、説明の文が変わる）
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Asking {
-    /// タブを閉じる（セッションを持たないウインドウを閉じる・終了するときも同じ。セッションに書かないので）
-    Close,
-    /// ふつうの起動で、ウインドウを閉じる・終了する。セッションに残らない機微なタブだけを数える
-    Quit,
-}
-
-impl Asking {
-    /// この場面で確かめるか（閉じるならタブを閉じるときの答え、終了ならセッションに残るかも見た答え）
-    fn check(self, slot: &TabSlot, cx: &App) -> CloseCheck {
-        match self {
-            Self::Close => slot.close_check(cx),
-            Self::Quit => slot.quit_check(cx),
-        }
-    }
 }
 
 /// 書いている保存を書き終えてから決め直す、閉じる依頼（[`Workspace::close_after_writing`]。同じ依頼は 1 つだけ
@@ -131,10 +110,7 @@ impl Workspace {
         if tab_queries::pin_of(self.tabs.tabs(), id) == Pin::Pinned {
             return;
         }
-        if matches!(
-            self.check(id, Asking::Close, cx),
-            CloseCheck::AfterWriting(_)
-        ) {
+        if matches!(self.check(id, cx), CloseCheck::AfterWriting(_)) {
             let again = order.clone();
             let waits = self.close_after_writing(
                 CloseAfterWriting::Tab(id),
@@ -147,7 +123,7 @@ impl Workspace {
                 return;
             }
         }
-        match self.loss_prompt(&[id], Asking::Close, cx) {
+        match self.loss_prompt(&[id], cx) {
             None => self.close_all(vec![id], &order, window, cx),
             Some(prompt) => {
                 Self::confirm_then(&prompt, window, cx, move |this, window, cx| {
@@ -202,25 +178,21 @@ impl Workspace {
             .iter()
             .filter_map(|id| self.slots.get(id)?.path(cx))
             .collect();
-        let (writing, ids): (Vec<_>, Vec<_>) = ids.into_iter().partition(|id| {
-            matches!(
-                self.check(*id, Asking::Close, cx),
-                CloseCheck::AfterWriting(_)
-            )
-        });
+        let (writing, ids): (Vec<_>, Vec<_>) = ids
+            .into_iter()
+            .partition(|id| matches!(self.check(*id, cx), CloseCheck::AfterWriting(_)));
         for id in writing {
             self.request_close_among(id, order.clone(), window, cx);
         }
-        let (confirm, close): (Vec<_>, Vec<_>) = ids
-            .into_iter()
-            .partition(|id| self.loses(*id, Asking::Close, cx));
+        let (confirm, close): (Vec<_>, Vec<_>) =
+            ids.into_iter().partition(|id| self.loses(*id, cx));
         self.close_all(close, &[], window, cx);
         match confirm.as_slice() {
             [] => {}
             // 1 つだけなら、そのタブを閉じるときと同じ（ピン留めは、ここに来る前に除いてある）
             [id] => self.request_close_among(*id, order, window, cx),
             _ => {
-                if let Some(prompt) = self.loss_prompt(&confirm, Asking::Close, cx) {
+                if let Some(prompt) = self.loss_prompt(&confirm, cx) {
                     Self::confirm_then(&prompt, window, cx, move |this, window, cx| {
                         this.close_all(confirm, &order, window, cx);
                     });
@@ -242,12 +214,11 @@ impl Workspace {
 
     /// ウインドウを閉じると失うものがないか。
     ///
-    /// ふつうの起動では、未保存の変更も無題のタブもセッションに残るので、失うものはない。セッションに残らない
-    /// 機微なタブに失うものがあるときだけ確かめる（[`Asking::Quit`]）。セッションを持たないウインドウ（差分
-    /// ビューア・ほかの zz がセッションを使っている）はセッションに書かないので、失うもののあるタブを全部数えて、
-    /// タブをまとめて閉じるときと同じ確認を出す。
-    /// どちらも、ピン留めしたタブも数える。尋ねるときは `false` を返し、「閉じる」が選ばれたら、書き終えるのを
-    /// 待ってからウインドウを閉じる（取り消されたら何もしない）。
+    /// ふつうの起動では、未保存の変更も無題のタブもセッションに残るので、失うものはない（セッションに残らないのは、
+    /// 使い捨てのタブと手付かずの新しいファイルのタブだけで、どちらも閉じて失うものがない）。セッションを持たない
+    /// ウインドウ（差分ビューア・ほかの zz がセッションを使っている）はセッションに書かないので、失うもののあるタブを
+    /// 全部数えて（ピン留めしたタブも）、タブをまとめて閉じるときと同じ確認を出す。尋ねるときは `false` を返し、
+    /// 「閉じる」が選ばれたら、書き終えるのを待ってからウインドウを閉じる（取り消されたら何もしない）。
     ///
     /// 書いている保存を書き終えれば失うものがなくなるタブがあれば、尋ねずに `false` を返して書き終えるのを待ち、
     /// 決め直す（失うものがなくなっていればウインドウを閉じる）。閉じてから待つと、書けなかったときに尋ねられない
@@ -256,21 +227,20 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let asking = match self.launch {
-            Launch::Normal => Asking::Quit,
-            Launch::DiffOnly | Launch::SessionHeld => Asking::Close,
-        };
+        if self.launch == Launch::Normal {
+            return true;
+        }
         let losing: Vec<TabId> = self
             .tabs
             .tabs()
             .iter()
             .map(|tab| tab.id)
-            .filter(|id| self.loses(*id, asking, cx))
+            .filter(|id| self.loses(*id, cx))
             .collect();
         let writing: Vec<TabId> = losing
             .iter()
             .copied()
-            .filter(|id| matches!(self.check(*id, asking, cx), CloseCheck::AfterWriting(_)))
+            .filter(|id| matches!(self.check(*id, cx), CloseCheck::AfterWriting(_)))
             .collect();
         if !writing.is_empty()
             && self.close_after_writing(
@@ -283,7 +253,7 @@ impl Workspace {
         {
             return false;
         }
-        let Some(prompt) = self.loss_prompt(&losing, asking, cx) else {
+        let Some(prompt) = self.loss_prompt(&losing, cx) else {
             return true;
         };
         Self::confirm_then(&prompt, window, cx, |this, window, cx| {
@@ -457,14 +427,13 @@ impl Workspace {
     }
 
     /// 終わる前の書き出しを頼む（ウインドウを閉じる時・終了する時）: 書けた保存を各タブの付帯情報に当て、`--wait` の
-    /// 待ちに返事をし、セッションを書き出し、聞いている途中の初期設定で決めた分を書き、
-    /// 機微なタブから写したクリップボードを消す。書き終えるのは、閉じる前の待ち（[`Self::exit_data_writes`]）
+    /// 待ちに返事をし、セッションを書き出し、聞いている途中の初期設定で決めた分を書く。書き終えるのは、閉じる前の
+    /// 待ち（[`Self::exit_data_writes`]）
     fn request_exit_writes(&mut self, cx: &mut App) {
         self.settle_writes_on_quit(cx);
         self.close_all_waits();
         self.persist_now(cx);
         self.write_setup_on_exit();
-        self.clipboard_quitting(cx);
     }
 
     /// ウインドウが消える時・OS から直に終了を頼まれた時（GPUI は終了の Future を少ししか待たないので、画面のスレッド
@@ -583,16 +552,16 @@ impl Workspace {
         }
     }
 
-    /// `asking` の場面で、タブを閉じる前に確かめるか（ないタブは確かめない）
-    fn check(&self, id: TabId, asking: Asking, cx: &App) -> CloseCheck {
+    /// タブを閉じる前に確かめるか（ないタブは確かめない）
+    fn check(&self, id: TabId, cx: &App) -> CloseCheck {
         self.slots
             .get(&id)
-            .map_or(CloseCheck::Close, |slot| asking.check(slot, cx))
+            .map_or(CloseCheck::Close, |slot| slot.close_check(cx))
     }
 
-    /// 今閉じると失うもののあるタブか（`asking` の場面で。書き終えれば失うものがなくなるタブも、今は失う）
-    fn loses(&self, id: TabId, asking: Asking, cx: &App) -> bool {
-        self.check(id, asking, cx) != CloseCheck::Close
+    /// 今閉じると失うもののあるタブか（書き終えれば失うものがなくなるタブも、今は失う）
+    fn loses(&self, id: TabId, cx: &App) -> bool {
+        self.check(id, cx) != CloseCheck::Close
     }
 
     /// `ids` のタブが書いている保存を全部書き終えたら、`then` で閉じる依頼を決め直す（尋ねずに待つ。
@@ -656,22 +625,14 @@ impl Workspace {
     }
 
     /// 失うもののあるタブ `ids` を閉じる前に尋ねること。尋ねるものがなければ `None`。
-    /// 1 つだけなら、そのタブの名前と失うものを出す（「1 tabs」と出さない）。終了のときの説明は、機微なタブが
-    /// 次の起動に残らないこと（終了で尋ねるのは、機微なタブだけ）
-    fn loss_prompt(&self, ids: &[TabId], asking: Asking, cx: &App) -> Option<LossPrompt> {
-        // 閉じるときの説明 `closing` を、終了のときは替える
-        let explain = |closing: &'static str| match asking {
-            Asking::Close => closing,
-            Asking::Quit => {
-                t("Sensitive tabs are not kept for the next launch. Unsaved changes will be lost.")
-            }
-        };
+    /// 1 つだけなら、そのタブの名前と失うものを出す（「1 tabs」と出さない）
+    fn loss_prompt(&self, ids: &[TabId], cx: &App) -> Option<LossPrompt> {
         match ids {
             [] => None,
             [id] => {
                 let slot = self.slots.get(id)?;
                 // 書き終えるのを待てなかったタブ（[`CloseCheck::AfterWriting`]）も、今閉じると失うので尋ねる
-                let (detail, loss) = match asking.check(slot, cx) {
+                let (detail, loss) = match slot.close_check(cx) {
                     CloseCheck::Close => return None,
                     CloseCheck::Confirm(Loss::UnsavedChanges)
                     | CloseCheck::AfterWriting(Loss::UnsavedChanges) => {
@@ -685,16 +646,14 @@ impl Workspace {
                 };
                 Some(LossPrompt {
                     title: tf!("Close \"{}\"?", slot.title(cx)),
-                    detail: explain(detail),
+                    detail,
                     count: 1,
                     loss,
                 })
             }
             _ => Some(LossPrompt {
                 title: tf!("{} tabs have unsaved changes. Close them?", ids.len()),
-                detail: explain(t(
-                    "Unsaved changes and the contents of untitled tabs will be lost.",
-                )),
+                detail: t("Unsaved changes and the contents of untitled tabs will be lost."),
                 count: ids.len(),
                 loss: "several",
             }),

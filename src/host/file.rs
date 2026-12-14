@@ -111,12 +111,9 @@ impl std::fmt::Display for SaveError {
     }
 }
 
-/// ファイルを読み、文字コード・改行コードを判別して LF にそろえる。読む前にパスを解いて表に覚え（[`resolve`]）、
-/// パスが機微な定義に当たれば、ログを切り替える（[`crate::logger::switch_ahead`]。読む・判別する間と、開けなかった
-/// 知らせの行に、中身もパスも出さない）
+/// ファイルを読み、文字コード・改行コードを判別して LF にそろえる。読む前にパスを解いて表に覚える（[`resolve`]）
 pub fn load(path: &Path) -> Result<(PathBuf, DecodedFile), LoadError> {
     resolve(path);
-    crate::logger::switch_ahead(path);
     let _span = crate::instrument::span("file.load");
     log::info!("file.opened name={}", crate::logger::file_value(path));
     let bytes = std::fs::read(path).map_err(LoadError::Io)?;
@@ -143,11 +140,9 @@ fn log_original_bytes(document: &DecodedFile) {
     }
 }
 
-/// 文字コードを指定して読み直す（判別を間違えたとき用。[`load`] と同じく、先にパスを解いて表に覚え、機微な定義に
-/// 当たるパスはログを切り替える）
+/// 文字コードを指定して読み直す（判別を間違えたとき用。[`load`] と同じく、先にパスを解いて表に覚える）
 pub fn load_as(path: &Path, encoding: TextEncoding) -> Result<DecodedFile, LoadError> {
     resolve(path);
-    crate::logger::switch_ahead(path);
     let _span = crate::instrument::span("file.load_as");
     let bytes = std::fs::read(path).map_err(LoadError::Io)?;
     let document = zz_core::encoding::decode_as(bytes, encoding)
@@ -177,8 +172,8 @@ pub fn stamp(path: &Path) -> Option<DiskStamp> {
 
 /// 解いたパス（シンボリックリンクと `.` `..` を解いた絶対パス）を取り、解いたパスの表に覚える
 /// （[`crate::paths::remember_real_path`]。解けなかったことも覚える）。まだ無いファイルは、あるところまでの祖先を
-/// 解いて残りの成分を継ぎ足す（[`zz_core::real_path::resolved`]。リンクのフォルダの下の、まだ無いファイルも本当の
-/// 置き場で機微な定義に当て、同じファイルを指す別の名前と比べるため）。どの祖先も解けなければ `None`。
+/// 解いて残りの成分を継ぎ足す（[`zz_core::real_path::resolved`]。リンクのフォルダの下の、まだ無いファイルも、
+/// 同じファイルを指す別の名前と比べるため）。どの祖先も解けなければ `None`。
 ///
 /// ファイルに触る I/O 層の関数（読む・先頭を読む・調べる・書く）が、触ったついでに呼ぶ。画面のスレッドは表を引く
 /// だけで、ファイルシステムに問わない
@@ -188,15 +183,7 @@ pub fn resolve(path: &Path) -> Option<PathBuf> {
     real
 }
 
-/// I/O 層がログに書くファイルの値（[`crate::logger::file_value`]）。先にパスを解いて表に覚えてから決める
-/// （[`resolve`]。表にないパスは、機微な定義が 1 つでもあれば伏せられる。I/O 層は、触ったファイルのパスを解ける）
-pub fn logged_name(path: &Path) -> String {
-    resolve(path);
-    crate::logger::file_value(path)
-}
-
-/// ファイルの先頭を `limit` バイトまで読む。読めなければ `None`。読む前にパスを解いて表に覚える（[`resolve`]。
-/// 読んだ先頭で言語を決めるときに、リンクの先でも機微な定義に当てる）
+/// ファイルの先頭を `limit` バイトまで読む。読めなければ `None`。読む前にパスを解いて表に覚える（[`resolve`]）
 pub fn read_head(path: &Path, limit: u64) -> Option<Vec<u8>> {
     use std::io::Read as _;
     resolve(path);
@@ -396,8 +383,8 @@ mod tests {
     }
 
     /// 調べる・読む・先頭を読む仕事は、触ったパスを解いて解いたパスの表に覚える（シンボリックリンクの先。まだ無い
-    /// ファイルは、ある祖先まで解いて残りを継ぎ足す）。画面のスレッドは、この表を引いて機微かと同じファイルかを
-    /// 決める（ファイルシステムに触らない）
+    /// ファイルは、ある祖先まで解いて残りを継ぎ足す）。画面のスレッドは、この表を引いて同じファイルかを決める
+    /// （ファイルシステムに触らない）
     #[cfg(unix)]
     #[test]
     fn touching_a_path_remembers_its_real_path() {

@@ -57,8 +57,6 @@ pub enum DiffEvent {
     CloseRequested,
     /// `:ls` `:bn` `:e` `:wa` `:qa` など、タブの並びへの頼み
     Tabs(TabRequest),
-    /// 一覧からクリップボードへ書いた（機微な差分のタブなら、あとで消してほしい）
-    ClipboardWritten,
 }
 
 /// 差分を見せている画面
@@ -675,7 +673,6 @@ fn build(
                 cx.emit(DiffEvent::CloseRequested);
             }
             DocumentViewEvent::Tabs(request) => cx.emit(DiffEvent::Tabs(request.clone())),
-            DocumentViewEvent::ClipboardWritten => cx.emit(DiffEvent::ClipboardWritten),
             DocumentViewEvent::PersistRequested
             | DocumentViewEvent::ExPalette(_)
             | DocumentViewEvent::FilesDropped(_)

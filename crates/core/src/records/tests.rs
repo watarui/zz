@@ -26,7 +26,6 @@ fn field(name: &str, at: usize, len: usize) -> FieldSpec {
         pad: ' ',
         values: BTreeMap::new(),
         format: None,
-        masked: false,
     }
 }
 

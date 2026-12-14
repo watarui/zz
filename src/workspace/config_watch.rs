@@ -236,22 +236,15 @@ impl Workspace {
         problems.extend(crate::theme::register_read(definitions.themes, cx));
         crate::languages::install(definitions.languages);
         problems.extend(definitions.problems);
-        // 定義に `sensitive` を足した・外したかもしれない。まだ画面を作っていないタブ（読み込んでいるタブも。
-        // 読み終えるまでは保存しておいた中身から答える）には設定が届かないので、言語をここで今の定義に差し替える。
-        // 最近使ったファイルからは、パスが機微な定義に当たるものを消す（どちらも、開くときと同じく、字面で当たら
-        // なければ解いたパスの表の解いたパスでも当てる。ファイルシステムには触らない）。まだ解いていないパスは、
-        // I/O ワーカーで解いてから当て直す
+        // まだ画面を作っていないタブ（読み込んでいるタブも）には設定が届かないので、言語をここで今の定義に差し替える
         let languages = crate::languages::current();
         for slot in self.slots.values_mut() {
             if let TabSlot::Deferred(deferred) | TabSlot::Loading { deferred, .. } = slot {
                 deferred.refresh_language(&languages);
             }
         }
-        self.recent.forget_sensitive(&languages, cx);
         self.recent.set_limit(&self.config, cx);
         self.push_config(window, cx);
-        self.review_sensitive(window, cx);
-        self.resolve_for_sensitive(window, cx);
         log::info!(
             "config.reloaded problems={config_problems} theme_changed={} language_changed={} keymap_changed={} log_level={}",
             changed.theme,

@@ -49,10 +49,6 @@ const MORE_ROOTS: &[(&str, &str)] = &[
 /// 手書きの `Debug` を持つ型（中は見ない）と、どう伏せるか
 const HAND_WRITTEN_DEBUG: &[(&str, &str)] = &[
     (
-        "app::clipboard_expiry::ClipboardMark",
-        "写した中身のハッシュは出さない（`<mark>` だけ）",
-    ),
-    (
         "app::document::Location",
         "ファイルのパスは UserPath と同じく伏せる（ふだんはファイルの名前だけ）",
     ),

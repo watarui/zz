@@ -142,32 +142,6 @@ fn reloading_the_definitions_keeps_the_folds(cx: &mut TestAppContext) {
     assert_eq!(folded_rows(&view, cx), folded, "畳んだまま");
 }
 
-/// 設定を読み直して言語を引き直すとき、今のテキストから写すのは、言語の判定が見る 1 行目の頭（`FIRST_LINE_BYTES`）
-/// だけ（設定を保存するたびに、とても長い 1 行のファイルを丸ごと写さない）。1 行目の頭で決まる言語はそのまま
-#[gpui_kit::test]
-fn reloading_the_config_copies_only_the_head_of_a_long_first_line(cx: &mut TestAppContext) {
-    use zz_core::syntax::registry::FIRST_LINE_BYTES;
-
-    use super::super::sync::detection_copied_bytes;
-
-    fn language(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> String {
-        view.read_with(cx, |view, _| view.document.language().name().to_string())
-    }
-
-    let text = format!("#!/bin/sh {}\necho", "x".repeat(200_000));
-    let (view, cx) = open(cx, "run", &text, |_| {});
-    assert_eq!(language(&view, cx), "Shell");
-    let before = detection_copied_bytes();
-    cx.update(|window, cx| {
-        view.update(cx, |view, cx| {
-            let config = view.config.clone();
-            view.set_config(config, window, cx);
-        });
-    });
-    assert_eq!(detection_copied_bytes() - before, FIRST_LINE_BYTES);
-    assert_eq!(language(&view, cx), "Shell");
-}
-
 /// エディタコンポーネントが Tree-sitter の木を描く前に作らない大きさ（256 KiB を超える）のファイルでも、定義を
 /// 読み直して設定を当てると、利用者が畳んだ所は畳んだまま（作り直すと、木ができるまで折りたたみの候補が空になり、
 /// 畳んだ所が消える。裏で木ができて候補が戻っても、畳んだ所は戻らない）
