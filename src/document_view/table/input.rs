@@ -212,7 +212,7 @@ mod tests {
     use zz_core::key::{Key, Millis};
 
     use super::*;
-    use crate::document_view::key_input::key_input;
+    use crate::key_route::key_input;
 
     /// 表に渡るキー
     fn input(keys: &'static str) -> Option<(Key, Modifier)> {

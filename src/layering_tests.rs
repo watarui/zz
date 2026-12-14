@@ -40,6 +40,8 @@ const LAYERS: &[&[&str]] = &[
     &["logger"],
     // コマンドの表（Action と、タブの画面のキーの文脈の名前だけを使う。タブの画面からも読めるよう、その下に置く）
     &["registry"],
+    // キーの振り分け（GPUI のキーを Core のキーに直し、Vim・アプリのどちらへ回すかを決める。コマンドの表を使う）
+    &["key_route"],
     // 外界の層（git・外部コマンド・端末の `zz` との受け渡し）・定義の読み込み（言語・テーマ）
     &["external_command", "git", "handoff", "languages", "theme"],
     // 色分け。確かめの問い（タブの画面とウインドウが問いを出す）
@@ -218,13 +220,10 @@ fn module_files_follow_declarations_but_not_tests() {
 //    `VIEW_IMPLS` のファイルだけ（新しい機能は自分の型を持つ）
 
 /// 土台（ほかの子に使われるだけのもの）。`document_view` の `editor`（テキストを変える唯一の入口とエディタの用意）・
-/// `key_input`（GPUI のキーの変換）・`notices`（知らせ）・`shared_text`（全文の写し）と、`workspace` の
+/// `notices`（知らせ）・`shared_text`（全文の写し）と、`workspace` の
 /// `tab_slot`（タブの持ち方）
 const BASES: &[(&str, &[&str])] = &[
-    (
-        "document_view",
-        &["editor", "key_input", "notices", "shared_text"],
-    ),
+    ("document_view", &["editor", "notices", "shared_text"]),
     ("workspace", &["tab_slot"]),
 ];
 

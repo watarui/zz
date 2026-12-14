@@ -39,9 +39,9 @@ use crate::actions::{
 };
 use crate::document_view::edit_history::UndoDirection;
 use crate::document_view::editor::TextChange;
-use crate::document_view::key_input::key_input;
 use crate::document_view::notices::Shown;
 use crate::document_view::{Body, DocumentView, DocumentViewEvent};
+use crate::key_route::key_input;
 
 /// 並べ替えを裏で計算している間、ステータスバーに出す知らせ
 const SORTING: &str = "Sorting…";

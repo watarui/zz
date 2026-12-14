@@ -28,7 +28,7 @@ use zz_core::app::key_list::{AppCommandKeys, ListedKey};
 use zz_core::command::CommandId;
 use zz_core::config::ShortcutKey;
 
-use crate::document_view::UserKeys;
+use crate::key_route::UserKeys;
 use crate::registry::{self, Basis, CommandRow, KeyNotation};
 
 /// 利用者の割り当て（設定の `[keys.shortcuts]`）

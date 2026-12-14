@@ -214,7 +214,7 @@ impl DocumentView {
 /// （Core の [`keymap::control_alias`]。`Ctrl-J` `Ctrl-M`）
 pub(crate) fn is_enter_alias(keystroke: &Keystroke) -> bool {
     matches!(
-        super::key_input::key_input(keystroke, Millis(0)),
+        crate::key_route::key_input(keystroke, Millis(0)),
         Some(KeyInput {
             key: Key::Char(ch),
             modifier: Modifier::Control,

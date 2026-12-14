@@ -16,8 +16,7 @@
 //! | --- | --- |
 //! | `editor` | エディタコンポーネントの用意と、選択・スクロールなどの操作。テキストを変える唯一の入口（`change_text`。読み取り専用の判定） |
 //! | `edit_history` | 元に戻す・やり直す（テキストに起きた編集を Core の履歴に記録し、その履歴で当てる。上流の履歴は使わない） |
-//! | `key_input` | GPUI のキーを zz-core のキーに直す（Vim と表で共通） |
-//! | `vim_input` | キーの横取り（`intercept_keystrokes`）と、キーをどこへ回すか |
+//! | `vim_input` | キーの横取り（`intercept_keystrokes`）。キーの直し方と回し先の決め方は `key_route` |
 //! | `vim_effects` | Vim の状態機械と、その Shell 側の持ち物（`VimSide`: コマンドラインの入力欄・矩形選択の覚え・`:!` の外部コマンド・キーの時刻）。Vim に起きたことを渡し、返った依頼（`VimEffect`）を当てる解釈器。クリップボードの読み込み |
 //! | `ex_effects` | Ex コマンドの依頼のうち、ファイルや外部コマンドを扱うもの |
 //! | `focus` | Insert モード以外でフォーカスをエディタから外す仕組みと、マウス・メニューのアクションの橋渡し |
@@ -51,7 +50,6 @@ mod git_menu;
 mod guide_bar;
 mod invisibles;
 mod key_guide;
-mod key_input;
 mod match_marks;
 mod multi_cursor;
 mod notices;
@@ -82,7 +80,6 @@ pub use status_menus::FileOp;
 #[cfg(feature = "scene-player")]
 pub(crate) use table::ROW_NUMBER_ID;
 pub use table::sort_items;
-pub use vim_input::UserKeys;
 
 use std::path::PathBuf;
 use std::rc::Rc;

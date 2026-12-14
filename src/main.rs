@@ -31,6 +31,7 @@ mod handoff;
 mod highlight;
 mod host;
 mod instrument;
+mod key_route;
 mod languages;
 #[cfg(test)]
 mod layering_tests;
