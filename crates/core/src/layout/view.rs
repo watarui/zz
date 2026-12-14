@@ -86,8 +86,8 @@ pub struct ViewInput<'a, T: TextSource + ?Sized> {
     pub shape: SelectionShape,
     pub cursor_shape: CursorShape,
     pub blinking: CursorBlinking,
-    /// 変換中の文字の範囲（変換していなければ `None`）
-    pub composition: Option<Range<usize>>,
+    /// 変換中の文字の範囲（選択ごとに 1 つ。本文の型の [`crate::text::Composition::ranges`]。変換していなければ空）
+    pub composition: &'a [Range<usize>],
     /// 検索の一致（頭の位置の順）
     pub matches: &'a [Range<usize>],
     /// 今の一致の番号（`matches` の中。なければ `None`）
@@ -219,7 +219,7 @@ pub struct DrawList {
     pub selections: Vec<Contour>,
     pub matches: Vec<MatchDraw>,
     pub cursors: Vec<CursorDraw>,
-    /// 変換中の文字の下線（画面の行ごと）
+    /// 変換中の文字の下線（変換中の文字の範囲ごとに、画面の行ごと）
     pub composition: Vec<Rect>,
     pub invisibles: Vec<InvisibleDraw>,
     pub gutter: Vec<GutterMark>,
@@ -308,7 +308,7 @@ pub fn view<T: TextSource + ?Sized>(
         selections: screen_view.selections(input),
         matches: screen_view.matches(input),
         cursors: screen_view.cursors(input, frame),
-        composition: screen_view.composition(input.composition.clone()),
+        composition: screen_view.composition(input.composition),
         invisibles: match input.invisibles {
             Invisibles::Shown => screen_view.invisibles(),
             Invisibles::Hidden => Vec::new(),
@@ -663,19 +663,20 @@ impl<T: TextSource + ?Sized> ScreenView<'_, '_, T> {
             .collect()
     }
 
-    fn composition(&self, range: Option<Range<usize>>) -> Vec<Rect> {
-        let Some(range) = range.filter(|range| !range.is_empty()) else {
-            return Vec::new();
-        };
-        self.rows
+    /// 変換中の文字の範囲ごとの、画面の行ごとの下線（空の範囲は引かない）
+    fn composition(&self, ranges: &[Range<usize>]) -> Vec<Rect> {
+        ranges
             .iter()
-            .filter_map(|row| {
-                let span = row.span(&range, self.screen)?;
-                Some(Rect {
-                    x: span.left,
-                    y: row.y + self.screen.line_height - UNDERLINE,
-                    width: span.right - span.left,
-                    height: UNDERLINE,
+            .filter(|range| !range.is_empty())
+            .flat_map(|range| {
+                self.rows.iter().filter_map(move |row| {
+                    let span = row.span(range, self.screen)?;
+                    Some(Rect {
+                        x: span.left,
+                        y: row.y + self.screen.line_height - UNDERLINE,
+                        width: span.right - span.left,
+                        height: UNDERLINE,
+                    })
                 })
             })
             .collect()

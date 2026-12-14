@@ -6,7 +6,7 @@ use crate::layout::chunks::counting::Counting;
 use crate::layout::outline::{Point, Segment};
 use crate::layout::scroll::testing::screen;
 use crate::layout::scroll::{Left, follow};
-use crate::text::StringText;
+use crate::text::{Composition, RopeText, StringText, TextBuffer};
 
 fn selections(all: &[(usize, usize)], primary: usize) -> Selections {
     let all = all
@@ -23,7 +23,7 @@ fn input<'a, T: TextSource + ?Sized>(text: &'a T, selections: &'a Selections) ->
         shape: SelectionShape::Exclusive,
         cursor_shape: CursorShape::Bar,
         blinking: CursorBlinking::Solid,
-        composition: None,
+        composition: &[],
         matches: &[],
         current_match: None,
         changes: &[],
@@ -344,7 +344,7 @@ fn composition_is_underlined() {
     let text = StringText::new("aあい");
     let selections = selections(&[(7, 7)], 0);
     let input = ViewInput {
-        composition: Some(1..7),
+        composition: &[Range { start: 1, end: 7 }],
         ..input(&text, &selections)
     };
     let list = render(&input, Scroll::default(), &screen(3, SoftWrap::On));
@@ -357,6 +357,27 @@ fn composition_is_underlined() {
             height: UNDERLINE
         }]
     );
+}
+
+/// 変換中の文字は全部の選択の位置に入るので、本文の型の範囲ごとに下線を引く
+#[test]
+fn composition_is_underlined_at_every_selection() {
+    let cursors = Selections::new(vec![Selection::cursor(1), Selection::cursor(4)], 0).unwrap();
+    let mut buffer = TextBuffer::new(RopeText::new("ab\ncd"), &cursors);
+    buffer.compose("あ");
+    let ranges = buffer.composition().map_or(&[][..], Composition::ranges);
+    let input = ViewInput {
+        composition: ranges,
+        ..input(buffer.text(), buffer.selections())
+    };
+    let list = render(&input, Scroll::default(), &screen(3, SoftWrap::On));
+    let underline = |y| Rect {
+        x: 10.0,
+        y,
+        width: 20.0,
+        height: UNDERLINE,
+    };
+    assert_eq!(list.composition, [underline(19.0), underline(39.0)]);
 }
 
 #[test]
