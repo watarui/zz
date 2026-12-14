@@ -1,7 +1,7 @@
 use proptest::prelude::*;
 
 use super::*;
-use crate::syntax::{LanguageDefinition, Languages};
+use crate::syntax::Languages;
 
 fn language(name: &str) -> Language {
     Languages::builtin().by_name(name).unwrap()
@@ -18,8 +18,8 @@ fn off() -> WindowConfig {
     }
 }
 
-fn kind(language: &Language, extension: Option<&str>) -> Option<GuideKind> {
-    GuideKind::of(language, extension, GuideBodyKind::Text, on())
+fn kind(language: &Language) -> Option<GuideKind> {
+    GuideKind::of(language, GuideBodyKind::Text, on())
 }
 
 // 出す種類（形式ごと）
@@ -27,7 +27,7 @@ fn kind(language: &Language, extension: Option<&str>) -> Option<GuideKind> {
 #[test]
 fn csv_shows_the_table_guide() {
     assert_eq!(
-        kind(&language("CSV"), Some("csv")),
+        kind(&language("CSV")),
         Some(GuideKind::Table(Delimiter::Comma))
     );
 }
@@ -35,88 +35,29 @@ fn csv_shows_the_table_guide() {
 #[test]
 fn tsv_shows_the_table_guide() {
     assert_eq!(
-        kind(&language("TSV"), Some("tsv")),
+        kind(&language("TSV")),
         Some(GuideKind::Table(Delimiter::Tab))
     );
 }
 
 #[test]
-fn json_shows_the_json_guide() {
-    assert_eq!(kind(&language("JSON"), Some("json")), Some(GuideKind::Json));
-}
-
-#[test]
-fn jsonc_and_json5_show_the_json_guide() {
-    assert_eq!(
-        kind(&language("JSON"), Some("jsonc")),
-        Some(GuideKind::Json)
-    );
-    assert_eq!(
-        kind(&language("JSON"), Some("json5")),
-        Some(GuideKind::Json)
-    );
-}
-
-#[test]
-fn an_untitled_json_tab_shows_the_json_guide() {
-    assert_eq!(kind(&language("JSON"), None), Some(GuideKind::Json));
-}
-
-#[test]
-fn jsonl_shows_the_json_lines_guide() {
-    assert_eq!(
-        kind(&language("JSON"), Some("jsonl")),
-        Some(GuideKind::JsonLines)
-    );
-}
-
-#[test]
-fn ndjson_shows_the_json_lines_guide() {
-    assert_eq!(
-        kind(&language("JSON"), Some("ndjson")),
-        Some(GuideKind::JsonLines)
-    );
-}
-
-#[test]
-fn json_lines_extensions_ignore_case() {
-    assert_eq!(
-        kind(&language("JSON"), Some("JSONL")),
-        Some(GuideKind::JsonLines)
-    );
-}
-
-#[test]
-fn a_json_lines_extension_in_another_language_shows_nothing() {
-    assert_eq!(kind(&language("Plain Text"), Some("jsonl")), None);
+fn json_shows_nothing() {
+    assert_eq!(kind(&language("JSON")), None);
 }
 
 #[test]
 fn markdown_shows_nothing() {
-    assert_eq!(kind(&language("Markdown"), Some("md")), None);
+    assert_eq!(kind(&language("Markdown")), None);
 }
 
 #[test]
 fn plain_text_shows_nothing() {
-    assert_eq!(kind(&Language::default(), Some("txt")), None);
+    assert_eq!(kind(&Language::default()), None);
 }
 
 #[test]
 fn source_code_shows_nothing() {
-    assert_eq!(kind(&language("Rust"), Some("rs")), None);
-}
-
-#[test]
-fn a_user_language_with_the_json_grammar_shows_the_json_guide() {
-    let mut languages = Languages::builtin();
-    languages.add(
-        LanguageDefinition::parse(
-            "name = \"Lockfile\"\nextensions = [\"lock\"]\ngrammar = \"json\"\n",
-        )
-        .unwrap(),
-    );
-    let lockfile = languages.by_name("Lockfile").unwrap();
-    assert_eq!(kind(&lockfile, Some("lock")), Some(GuideKind::Json));
+    assert_eq!(kind(&language("Rust")), None);
 }
 
 // 設定を切ったとき
@@ -124,40 +65,14 @@ fn a_user_language_with_the_json_grammar_shows_the_json_guide() {
 #[test]
 fn turning_the_setting_off_hides_the_table_guide() {
     let csv = language("CSV");
-    assert_eq!(
-        GuideKind::of(&csv, Some("csv"), GuideBodyKind::Text, off()),
-        None
-    );
-}
-
-#[test]
-fn turning_the_setting_off_hides_the_json_guide() {
-    let json = language("JSON");
-    assert_eq!(
-        GuideKind::of(&json, Some("json"), GuideBodyKind::Text, off()),
-        None
-    );
-    assert_eq!(
-        GuideKind::of(&json, Some("jsonl"), GuideBodyKind::Text, off()),
-        None
-    );
+    assert_eq!(GuideKind::of(&csv, GuideBodyKind::Text, off()), None);
 }
 
 // 本文の種類ごと
 
-/// テキストでない本文では、どの形式にも出さない
+/// テキストでない本文では出さない
 fn shows_nothing_in(body: GuideBodyKind) {
-    for (language, extension) in [
-        (language("CSV"), "csv"),
-        (language("JSON"), "json"),
-        (language("JSON"), "jsonl"),
-    ] {
-        assert_eq!(
-            GuideKind::of(&language, Some(extension), body, on()),
-            None,
-            "{extension}"
-        );
-    }
+    assert_eq!(GuideKind::of(&language("CSV"), body, on()), None);
 }
 
 #[test]
@@ -338,85 +253,6 @@ fn a_tsv_cell_is_found_by_tabs() {
     )
     .unwrap();
     assert_eq!((shown.column, shown.name()), (1, Some("label")));
-}
-
-// JSON の案内
-
-fn key(name: &str) -> JsonStep {
-    JsonStep::Key(name.to_string())
-}
-
-#[test]
-fn the_json_guide_is_the_path_to_the_cursor() {
-    let text = r#"{"servers": [{"name": "a"}]}"#;
-    assert_eq!(
-        json_guide(&JsonOutline::scan(text), at(text, "\"a\"")),
-        JsonGuide {
-            steps: vec![key("servers"), JsonStep::Index(0), key("name")],
-            skipped: 0,
-        }
-    );
-}
-
-#[test]
-fn the_json_guide_outside_the_root_is_empty() {
-    let text = "{\"a\": 1}\n";
-    assert_eq!(
-        json_guide(&JsonOutline::scan(text), text.len()),
-        JsonGuide::default()
-    );
-}
-
-#[test]
-fn a_path_of_six_steps_is_shown_whole() {
-    let text = r#"{"a": {"b": {"c": {"d": {"e": {"f": 1}}}}}}"#;
-    let shown = json_guide(&JsonOutline::scan(text), at(text, "1"));
-    assert_eq!(shown.skipped, 0);
-    assert_eq!(
-        shown.steps,
-        ["a", "b", "c", "d", "e", "f"].map(key).to_vec()
-    );
-}
-
-#[test]
-fn a_path_over_six_steps_keeps_the_last_six() {
-    let text = r#"{"a": {"b": {"c": {"d": {"e": {"f": {"g": [1]}}}}}}}"#;
-    let shown = json_guide(&JsonOutline::scan(text), at(text, "1"));
-    assert_eq!(shown.skipped, 2);
-    assert_eq!(
-        shown.steps,
-        [
-            key("c"),
-            key("d"),
-            key("e"),
-            key("f"),
-            key("g"),
-            JsonStep::Index(0)
-        ]
-    );
-}
-
-#[test]
-fn a_json_line_is_read_alone() {
-    let line = r#"{"user": {"id": 7}}"#;
-    assert_eq!(
-        json_line_guide(line, at(line, "7")).steps,
-        [key("user"), key("id")]
-    );
-}
-
-#[test]
-fn a_json_line_past_its_end_is_empty() {
-    let line = r#"{"a": 1}"#;
-    assert_eq!(json_line_guide(line, line.len() + 4), JsonGuide::default());
-}
-
-#[test]
-fn a_json_line_over_the_long_line_limit_is_empty() {
-    let line = format!(r#"{{"a": "{}"}}"#, "x".repeat(LONG_LINE_BYTES));
-    assert_eq!(json_line_guide(&line, 3), JsonGuide::default());
-    let line = format!(r#"{{"a": "{}"}}"#, "x".repeat(LONG_LINE_BYTES - 10));
-    assert_eq!(json_line_guide(&line, 3).steps, [key("a")]);
 }
 
 proptest! {

@@ -18,7 +18,6 @@ pub mod encoding;
 pub mod env_path;
 pub mod git;
 pub mod i18n;
-pub mod json_outline;
 pub mod jsonc;
 pub mod key;
 pub mod layout;

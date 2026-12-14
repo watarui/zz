@@ -1,27 +1,24 @@
-//! 案内バー: CSV / TSV と JSON のテキストのタブで、本文の下に、カーソルの所の列の名前・キーの経路を出す。
+//! 案内バー: CSV / TSV のテキストのタブで、本文の下に、カーソルの所の列の名前を出す。
 //!
-//! 中身（`GuideKind::of`・`table_guide`・`json_guide`）は `zz-core`（`app::guide`・`json_outline`）、文は
-//! `document_view::guide_bar` のテストで確かめている。ここでは画面とのつなぎ込み（出すタブと出さないタブ・設定・
-//! 本文の高さ・裏で作る索引と打ってから待つこと・JSON Lines・大きい JSON・言語の切り替え）を確かめる。
+//! 中身（`GuideKind::of`・`table_guide`）は `zz-core`（`app::guide`）、文は `document_view::guide_bar` のテストで
+//! 確かめている。ここでは画面とのつなぎ込み（出すタブと出さないタブ・設定・本文の高さ・裏で作る索引と打ってから
+//! 待つこと・言語の切り替え）を確かめる。
 
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{Entity, Pixels, TestAppContext, VisualTestContext, px};
-use zz_core::app::document::{DocumentEvent, LARGE_TEXT_BYTES};
+use zz_core::app::document::DocumentEvent;
 use zz_core::app::guide::INDEX_DELAY;
 use zz_core::config::AppConfig;
 use zz_core::syntax::{Language, Languages};
 
 use super::super::DocumentView;
-use super::super::guide_bar::{GUIDE_BAR_ID, GuideText, Tone};
+use super::super::guide_bar::{GUIDE_BAR_ID, GuideText};
 use super::{open, text_view};
 use crate::actions::ToggleTable;
 use crate::test_support::{act, capture_log, keys};
 
 /// 見出しのある 3 列の CSV（2 行目の 2 列目は `12`）
 const CSV: &str = "name,amount,note\nx,12,y\n";
-
-/// 入れ子の JSON（`"a"` は `servers › 0 › name` の値）
-const JSON: &str = r#"{"servers": [{"name": "a"}]}"#;
 
 /// 描いてから、案内バーの文を読む（出していなければ `None`）
 fn shown(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> Option<GuideText> {
@@ -109,10 +106,10 @@ fn turning_the_setting_off_hides_the_csv_guide(cx: &mut TestAppContext) {
     assert_eq!(left(&view, cx), None);
 }
 
-/// 設定を切ると、JSON では出さない
+/// JSON のタブには出さない
 #[gpui_kit::test]
-fn turning_the_setting_off_hides_the_json_guide(cx: &mut TestAppContext) {
-    let (view, cx) = open(cx, "a.json", JSON, guide_bar_off);
+fn a_json_tab_has_no_guide_bar(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.json", r#"{"a": 1}"#, |_| {});
     assert_eq!(left(&view, cx), None);
 }
 
@@ -161,63 +158,15 @@ fn indexing_logs_only_the_kind_and_size(cx: &mut TestAppContext) {
     assert!(!guide.iter().any(|text| text.contains("amount")));
 }
 
-/// JSON は、根からカーソルの所までのキーと配列の番号の経路を出す。右はなし
-#[gpui_kit::test]
-fn json_shows_the_key_path(cx: &mut TestAppContext) {
-    let (view, cx) = open(cx, "a.json", JSON, |_| {});
-    put_cursor(&view, JSON.find("\"a\"").unwrap(), cx);
-    let text = shown(&view, cx).unwrap();
-    assert_eq!(
-        (text.left.as_str(), text.right.as_str()),
-        ("servers › 0 › name", "")
-    );
-}
-
-/// 壊れた JSON でも止めない。壊れた所より前では経路を出し、後ろでは空
-#[gpui_kit::test]
-fn a_broken_json_shows_the_path_before_the_break(cx: &mut TestAppContext) {
-    let broken = r#"{"ok": 1, "bad" "x"}"#;
-    let (view, cx) = open(cx, "a.json", broken, |_| {});
-    put_cursor(&view, broken.find('1').unwrap(), cx);
-    assert_eq!(left(&view, cx).as_deref(), Some("ok"));
-    put_cursor(&view, broken.find("\"x\"").unwrap(), cx);
-    assert_eq!(left(&view, cx).as_deref(), Some(""));
-}
-
-/// 本文が 1 MiB を超える JSON は、索引を作らず、薄い色の文を出す
-#[gpui_kit::test]
-fn a_large_json_shows_a_faint_note(cx: &mut TestAppContext) {
-    let large = format!("[{}1]", "1,".repeat(LARGE_TEXT_BYTES / 2));
-    assert!(large.len() > LARGE_TEXT_BYTES);
-    let (view, cx) = open(cx, "big.json", &large, |_| {});
-    let text = shown(&view, cx).unwrap();
-    assert_eq!(
-        (text.left.as_str(), text.left_tone),
-        ("Path not shown for a text over 1 MiB", Tone::Faint)
-    );
-}
-
-/// JSON Lines は、カーソルの行だけから経路を求める（全文の索引は作らない）
-#[gpui_kit::test]
-fn json_lines_read_only_the_cursor_line(cx: &mut TestAppContext) {
-    let lines = "{\"a\": 1}\n{\"b\": {\"c\": 2}}\n";
-    let (view, cx) = open(cx, "a.jsonl", lines, |_| {});
-    put_cursor(&view, lines.find('2').unwrap(), cx);
-    assert_eq!(left(&view, cx).as_deref(), Some("b › c"));
-    assert!(!view.read_with(cx, |view, _| view.guide_bar.is_indexed()));
-    put_cursor(&view, lines.find('1').unwrap(), cx);
-    assert_eq!(left(&view, cx).as_deref(), Some("a"));
-}
-
-/// 言語を JSON に替えると出し、プレーンテキストに戻すと消す
+/// 言語を CSV に替えると出し、プレーンテキストに戻すと消す
 #[gpui_kit::test]
 fn changing_the_language_places_and_removes_the_bar(cx: &mut TestAppContext) {
-    let (view, cx) = open(cx, "a.txt", JSON, |_| {});
+    let (view, cx) = open(cx, "a.txt", CSV, text_view);
     assert_eq!(left(&view, cx), None);
-    let json = Languages::builtin().by_name("JSON").unwrap();
-    set_language(&view, json, cx);
-    put_cursor(&view, JSON.find("\"a\"").unwrap(), cx);
-    assert_eq!(left(&view, cx).as_deref(), Some("servers › 0 › name"));
+    let csv = Languages::builtin().by_name("CSV").unwrap();
+    set_language(&view, csv, cx);
+    put_cursor(&view, CSV.find("12").unwrap(), cx);
+    assert_eq!(left(&view, cx).as_deref(), Some("amount · B"));
     set_language(&view, Languages::builtin().plain(), cx);
     assert_eq!(left(&view, cx), None);
 }

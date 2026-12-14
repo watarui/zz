@@ -3,39 +3,30 @@
 //! ファイルの形式によらない 1 つの部品。出す種類（[`GuideKind`]）と中身（[`Guide`]）は Core（`app::guide`）が決め、
 //! ここは種類を決め直し、索引を裏で作り、中身を文にして 1 か所で描く。
 //!
-//! - CSV / TSV: 表表示と同じ索引（`Sheet`）を、JSON: 値の範囲の表（`JsonOutline`）を、置いたときはすぐ、打ったときは
-//!   打ち終えて [`INDEX_DELAY`] 待ってから裏で作る。作り直している間は、最後に出した案内をそのまま出す（打つたびに
-//!   案内が消えて点滅しないように）。新しく始めるときは前の仕事を捨てるので、古い索引は届かない。JSON は本文が
-//!   [`LARGE_TEXT_BYTES`] を超えたら作らず、薄い色の文を出す
-//! - JSON Lines: カーソルの行 1 行から、描くたびに求める
+//! - CSV / TSV: 表表示と同じ索引（`Sheet`）を、置いたときはすぐ、打ったときは打ち終えて [`INDEX_DELAY`] 待ってから
+//!   裏で作る。作り直している間は、最後に出した案内をそのまま出す（打つたびに案内が消えて点滅しないように）。
+//!   新しく始めるときは前の仕事を捨てるので、古い索引は届かない
 //!
 //! 出す種類は描くたびに決め直す（言語・本文の種類・設定のどれが変わっても、描き直しでここを通る）。対象のタブでは、
 //! 中身が空でも場所を取る（カーソルを動かしても本文の高さが変わらない）。
 //!
-//! 列の名前・キー・値は本文の文字なので、ログには書かない（種類と数だけ）。
+//! 列の名前は本文の文字なので、ログには書かない（種類と数だけ）。
 
 use std::time::{Duration, Instant};
 
-use gpui_kit::base::input::{EditorState, RopeExt as _};
+use gpui_kit::base::input::EditorState;
 use gpui_kit::component::{ActiveTheme as _, h_flex};
 use gpui_kit::{
-    AnyElement, App, Context, Entity, Hsla, InteractiveElement as _, IntoElement as _,
+    AnyElement, App, Context, Entity, InteractiveElement as _, IntoElement as _,
     ParentElement as _, Styled as _, Task, TestSupportExt as _, div, px,
 };
-use zz_core::app::document::{Document, LARGE_TEXT_BYTES};
-use zz_core::app::guide::{
-    Guide, GuideBodyKind, GuideKind, INDEX_DELAY, JsonGuide, TOO_LARGE, TableGuide, json_guide,
-    json_line_guide, table_guide,
-};
+use zz_core::app::document::Document;
+use zz_core::app::guide::{Guide, GuideBodyKind, GuideKind, INDEX_DELAY, TableGuide, table_guide};
 use zz_core::config::WindowConfig;
-use zz_core::json_outline::{JsonOutline, JsonStep};
-use zz_core::layout::LONG_LINE_BYTES;
 use zz_core::sheet::a1::column_label;
 use zz_core::sheet::{Delimiter, Sheet};
-use zz_core::text::TextSource as _;
 
 use super::{Body, DocumentView};
-use crate::rope_text::RopeText;
 
 /// 案内バー（テストと場面が探す名前）
 pub(super) const GUIDE_BAR_ID: &str = "guide-bar";
@@ -46,9 +37,6 @@ pub(super) const GUIDE_RIGHT_ID: &str = "guide-right";
 
 /// 案内バーの高さ
 const HEIGHT: f32 = 24.;
-
-/// JSON の経路の段の間に置く記号
-const STEP_SEPARATOR: &str = " › ";
 
 /// 案内バーの状態
 pub(super) struct GuideBarView {
@@ -64,15 +52,14 @@ pub(super) struct GuideBarView {
 enum Placed {
     /// 出さない
     Off,
-    /// JSON Lines（描くたびにカーソルの行から求める）
-    JsonLines,
-    /// 全文から索引を作る種類（CSV / TSV と JSON。最後の案内を持って大きいので箱に入れる）
+    /// 全文から索引を作る種類（CSV / TSV。最後の案内を持って大きいので箱に入れる）
     Indexed(Box<Indexed>),
 }
 
 /// 全文から作る索引と、作り直している間に出す案内
 struct Indexed {
-    source: Source,
+    /// 索引を作るときの区切り文字
+    delimiter: Delimiter,
     /// 今のテキストから作った索引（打ってから作り終えるまでは `None`）
     index: Option<Index>,
     /// 待ってから作る裏の仕事（捨てると止まる）
@@ -81,31 +68,10 @@ struct Indexed {
     last: Option<Guide>,
 }
 
-/// 何から索引を作るか
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Source {
-    Table(Delimiter),
-    Json,
-}
-
-impl Source {
-    /// ログに書く種類の名前
-    const fn name(self) -> &'static str {
-        match self {
-            Self::Table(_) => "table",
-            Self::Json => "json",
-        }
-    }
-}
-
-/// 作り終えた索引
-enum Index {
-    /// CSV / TSV の索引と、作ったときのテキスト（見出しのセルの値を読む）
-    Table { sheet: Sheet, text: String },
-    /// JSON の値の範囲の表
-    Json(JsonOutline),
-    /// JSON の本文が大きいので作らなかった
-    TooLarge,
+/// 作り終えた索引: CSV / TSV の索引と、作ったときのテキスト（見出しのセルの値を読む）
+struct Index {
+    sheet: Sheet,
+    text: String,
 }
 
 /// 案内バーの文と色
@@ -113,19 +79,8 @@ enum Index {
 pub(super) struct GuideText {
     pub(super) left: String,
     pub(super) right: String,
-    pub(super) left_tone: Tone,
     /// 右を注意の色にするか
     pub(super) right_warns: bool,
-}
-
-/// 左の文の色
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(super) enum Tone {
-    /// ふつう（バーの文の色）
-    #[default]
-    Plain,
-    /// 薄い色（大きい JSON で経路を出さないとき）
-    Faint,
 }
 
 impl GuideBarView {
@@ -138,7 +93,7 @@ impl GuideBarView {
         }
     }
 
-    /// 出す種類を決め直す（描くたびに呼ぶ。前と同じなら何もしない）。CSV / TSV と JSON は、待たずに索引を作る
+    /// 出す種類を決め直す（描くたびに呼ぶ。前と同じなら何もしない）。待たずに索引を作る
     pub(super) fn place(
         &mut self,
         document: &Document,
@@ -146,21 +101,13 @@ impl GuideBarView {
         window: WindowConfig,
         cx: &mut Context<DocumentView>,
     ) {
-        let extension = document
-            .path()
-            .and_then(|path| path.extension())
-            .and_then(|extension| extension.to_str());
-        let kind = GuideKind::of(document.language(), extension, body_kind(body), window);
+        let kind = GuideKind::of(document.language(), body_kind(body), window);
         if kind == self.kind() {
             return;
         }
         self.placed = match kind {
             None => Placed::Off,
-            Some(GuideKind::JsonLines) => Placed::JsonLines,
-            Some(GuideKind::Table(delimiter)) => {
-                Placed::Indexed(Box::new(Indexed::new(Source::Table(delimiter))))
-            }
-            Some(GuideKind::Json) => Placed::Indexed(Box::new(Indexed::new(Source::Json))),
+            Some(GuideKind::Table(delimiter)) => Placed::Indexed(Box::new(Indexed::new(delimiter))),
         };
         log::debug!("guide.placed kind={}", kind_name(kind));
         self.build_after(Duration::ZERO, cx);
@@ -170,11 +117,7 @@ impl GuideBarView {
     fn kind(&self) -> Option<GuideKind> {
         match &self.placed {
             Placed::Off => None,
-            Placed::JsonLines => Some(GuideKind::JsonLines),
-            Placed::Indexed(indexed) => Some(match indexed.source {
-                Source::Table(delimiter) => GuideKind::Table(delimiter),
-                Source::Json => GuideKind::Json,
-            }),
+            Placed::Indexed(indexed) => Some(GuideKind::Table(indexed.delimiter)),
         }
     }
 
@@ -193,7 +136,7 @@ impl GuideBarView {
         let Placed::Indexed(indexed) = &mut self.placed else {
             return;
         };
-        let source = indexed.source;
+        let delimiter = indexed.delimiter;
         indexed.building = Some(cx.spawn(async move |view, cx| {
             if !wait.is_zero() {
                 cx.background_executor().timer(wait).await;
@@ -204,30 +147,21 @@ impl GuideBarView {
                 return;
             };
             let bytes = rope.len();
-            if source == Source::Json && bytes > LARGE_TEXT_BYTES {
-                log::debug!("guide.too_large bytes={bytes}");
-                let _ = view.update(cx, |this, cx| this.guide_bar.indexed(Index::TooLarge, cx));
-                return;
-            }
             let (index, elapsed) = cx
                 .background_executor()
                 .spawn(async move {
                     let _span = crate::instrument::span("guide.index");
                     let started = Instant::now();
                     let text = rope.to_string();
-                    let index = match source {
-                        Source::Table(delimiter) => Index::Table {
-                            sheet: Sheet::parse(&text, delimiter),
-                            text,
-                        },
-                        Source::Json => Index::Json(JsonOutline::scan(&text)),
+                    let index = Index {
+                        sheet: Sheet::parse(&text, delimiter),
+                        text,
                     };
                     (index, started.elapsed())
                 })
                 .await;
             log::debug!(
-                "guide.indexed kind={} bytes={bytes} ms={}",
-                source.name(),
+                "guide.indexed kind=table bytes={bytes} ms={}",
                 elapsed.as_millis()
             );
             let _ = view.update(cx, |this, cx| this.guide_bar.indexed(index, cx));
@@ -243,40 +177,16 @@ impl GuideBarView {
     }
 
     /// `cursor`（描いているカーソル）の中身と、その文。`None` は空（左右とも空で、場所は取る）
-    fn guide(&mut self, document: &Document, cursor: usize, cx: &App) -> Option<Guide> {
-        match self.placed {
-            Placed::Off => return None,
-            Placed::JsonLines => return Some(Guide::Json(self.json_line(cursor, cx))),
-            Placed::Indexed(_) => {}
-        }
+    fn guide(&mut self, document: &Document, cursor: usize) -> Option<Guide> {
         let Placed::Indexed(indexed) = &mut self.placed else {
             return None;
         };
-        let Some(index) = &indexed.index else {
+        let Some(Index { sheet, text }) = &indexed.index else {
             return indexed.last.clone();
         };
-        let guide = match index {
-            Index::Table { sheet, text } => {
-                table_guide(sheet, text, cursor, document.header_row()).map(Guide::Table)
-            }
-            Index::Json(outline) => Some(Guide::Json(json_guide(outline, cursor))),
-            Index::TooLarge => Some(Guide::TooLarge),
-        };
+        let guide = table_guide(sheet, text, cursor, document.header_row()).map(Guide::Table);
         indexed.last.clone_from(&guide);
         guide
-    }
-
-    /// JSON Lines の、カーソルの行の経路（行が長すぎれば、中身を取り出さずに空）
-    fn json_line(&self, cursor: usize, cx: &App) -> JsonGuide {
-        let text = self.editor.read(cx).text();
-        let cursor = cursor.min(text.len());
-        let row = RopeText(text).line_of(cursor);
-        let start = text.line_start_offset(row);
-        let end = text.line_end_offset(row);
-        if end - start > LONG_LINE_BYTES {
-            return JsonGuide::default();
-        }
-        json_line_guide(&text.slice(start..end).to_string(), cursor - start)
     }
 
     /// 案内バー（出さない種類なら `None`）。`cursor` は描いているカーソル
@@ -302,12 +212,8 @@ impl GuideBarView {
             .bg(theme.status_bar)
             .text_color(theme.muted_foreground);
         let shown = self
-            .guide(document, cursor, cx)
+            .guide(document, cursor)
             .map_or_else(GuideText::default, |guide| GuideText::of(&guide));
-        let left_color = match shown.left_tone {
-            Tone::Plain => theme.muted_foreground,
-            Tone::Faint => faint(theme.muted_foreground),
-        };
         let right_color = if shown.right_warns {
             theme.warning
         } else {
@@ -321,7 +227,7 @@ impl GuideBarView {
                     .id(GUIDE_LEFT_ID)
                     .min_w_0()
                     .truncate()
-                    .text_color(left_color)
+                    .text_color(theme.muted_foreground)
                     .child(shown.left.clone())
                     .test_support(),
             )
@@ -355,9 +261,9 @@ impl GuideBarView {
 }
 
 impl Indexed {
-    const fn new(source: Source) -> Self {
+    const fn new(delimiter: Delimiter) -> Self {
         Self {
-            source,
+            delimiter,
             index: None,
             building: None,
             last: None,
@@ -380,14 +286,7 @@ const fn kind_name(kind: Option<GuideKind>) -> &'static str {
     match kind {
         None => "none",
         Some(GuideKind::Table(_)) => "table",
-        Some(GuideKind::Json) => "json",
-        Some(GuideKind::JsonLines) => "json_lines",
     }
-}
-
-/// 薄い色（バーの文の色を、地に寄せる）
-fn faint(color: Hsla) -> Hsla {
-    color.opacity(0.6)
 }
 
 impl GuideText {
@@ -395,15 +294,6 @@ impl GuideText {
     pub(super) fn of(guide: &Guide) -> Self {
         match guide {
             Guide::Table(table) => table_text(table),
-            Guide::Json(json) => Self {
-                left: json_path(json),
-                ..Self::default()
-            },
-            Guide::TooLarge => Self {
-                left: TOO_LARGE.to_string(),
-                left_tone: Tone::Faint,
-                ..Self::default()
-            },
         }
     }
 }
@@ -419,23 +309,8 @@ fn table_text(table: &TableGuide) -> GuideText {
     GuideText {
         left,
         right: format!("{} / {}", table.column + 1, table.cells),
-        left_tone: Tone::Plain,
         right_warns: table.cell_count_differs(),
     }
-}
-
-/// JSON の経路の文（`servers › 0 › name`。頭で省いた段があれば、頭を `…` にする）
-fn json_path(json: &JsonGuide) -> String {
-    let steps = json.steps.iter().map(|step| match step {
-        JsonStep::Key(key) => key.clone(),
-        JsonStep::Index(index) => index.to_string(),
-    });
-    let steps: Vec<String> = if json.skipped > 0 {
-        std::iter::once("…".to_string()).chain(steps).collect()
-    } else {
-        steps.collect()
-    };
-    steps.join(STEP_SEPARATOR)
 }
 
 #[cfg(test)]
@@ -490,40 +365,6 @@ mod tests {
                 differs.right_warns
             ),
             ("AB", "28 / 30", true)
-        );
-    }
-
-    /// JSON は、キーと配列の番号を `›` でつなぐ。頭で省いた段があれば、頭を `…` にする。右はなし
-    #[test]
-    fn json_joins_the_steps() {
-        let steps = vec![
-            JsonStep::Key("servers".to_string()),
-            JsonStep::Index(0),
-            JsonStep::Key("name".to_string()),
-        ];
-        let full = GuideText::of(&Guide::Json(JsonGuide {
-            steps: steps.clone(),
-            skipped: 0,
-        }));
-        assert_eq!(
-            (full.left.as_str(), full.right.as_str()),
-            ("servers › 0 › name", "")
-        );
-        let cut = GuideText::of(&Guide::Json(JsonGuide { steps, skipped: 2 }));
-        assert_eq!(cut.left, "… › servers › 0 › name");
-        assert_eq!(
-            GuideText::of(&Guide::Json(JsonGuide::default())),
-            GuideText::default()
-        );
-    }
-
-    /// 大きい JSON は、経路の代わりに薄い色の文を出す
-    #[test]
-    fn a_large_json_shows_a_faint_note() {
-        let en = GuideText::of(&Guide::TooLarge);
-        assert_eq!(
-            (en.left.as_str(), en.left_tone),
-            ("Path not shown for a text over 1 MiB", Tone::Faint)
         );
     }
 }

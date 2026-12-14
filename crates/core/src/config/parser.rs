@@ -879,7 +879,7 @@ ab = "file.save"
         );
     }
 
-    /// 案内バー: 既定は出す。`false` で CSV / TSV と JSON に出さない。真偽値でなければ知らせて既定のまま
+    /// 案内バー: 既定は出す。`false` で CSV / TSV に出さない。真偽値でなければ知らせて既定のまま
     #[test]
     fn reads_guide_bar() {
         assert!(parse("").unwrap().config.window.guide_bar);

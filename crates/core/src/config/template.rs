@@ -15,7 +15,7 @@ pub const TEMPLATE: &str = r#"# zz settings. Changes apply as soon as the file i
 # keymap = "vim"                 # Keys: "vim" / "plain" (no Vim). Also switched by clicking the mode in the status bar
 
 [window]
-guide_bar = true                 # Show the guide bar below the text in CSV / TSV and JSON tabs: the column name, or the key path at the cursor
+guide_bar = true                 # Show the guide bar below the text in CSV / TSV tabs: the column name at the cursor
 os_notifications = false         # Also show error messages as OS notifications (the status bar shows them too)
 text_rendering = "auto"          # How text edges are smoothed: "auto" (the OS default) / "grayscale" / "subpixel" (uses the red, green and blue of each pixel)
 

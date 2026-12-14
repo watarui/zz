@@ -163,7 +163,7 @@ pub struct WindowConfig {
     pub text_rendering: TextRendering,
     /// エラーの知らせを OS の通知にも出す（既定は出さない。ステータスバーにはいつも出す。[`crate::app::os_notice`]）
     pub os_notifications: bool,
-    /// CSV / TSV と JSON のテキストのタブに、案内バー（カーソルの所が何かを出す 1 行）を出す（既定は出す。
+    /// CSV / TSV のテキストのタブに、案内バー（カーソルの所が何かを出す 1 行）を出す（既定は出す。
     /// [`crate::app::guide`]）
     pub guide_bar: bool,
 }

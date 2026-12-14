@@ -233,7 +233,7 @@ pub struct DocumentView {
     change_marks: ChangeMarksView,
     /// ルーラー（スクロールバーの溝）
     ruler: ruler::RulerView,
-    /// 本文の下に出す案内バー（CSV / TSV・JSON で、カーソルの所が何か）
+    /// 本文の下に出す案内バー（CSV / TSV で、カーソルの所が何か）
     guide_bar: guide_bar::GuideBarView,
     /// Vim の検索の強調表示（'hlsearch'）
     match_marks: MatchMarks,

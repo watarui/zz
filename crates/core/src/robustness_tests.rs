@@ -8,10 +8,8 @@
 
 use proptest::prelude::*;
 
-use crate::app::guide::json_line_guide;
 use crate::config::TEMPLATE;
 use crate::encoding::{TextEncoding, decode, decode_as};
-use crate::json_outline::JsonOutline;
 use crate::jsonc;
 use crate::sheet::{CellPos, Delimiter, Sheet};
 use crate::syntax::LanguageDefinition;
@@ -110,13 +108,6 @@ proptest! {
     #[test]
     fn jsonc_never_panics(text in tricky_text(80)) {
         let _ = jsonc::to_json(&text);
-    }
-
-    #[test]
-    fn json_outline_never_panics(text in tricky_text(80), offset in 0..100_usize) {
-        let outline = JsonOutline::scan(&text);
-        let _ = outline.path_at(offset);
-        let _ = json_line_guide(&text, offset);
     }
 
     #[test]
