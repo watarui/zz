@@ -23,7 +23,6 @@
 //! いちばん長い行が [`crate::layout::HUGE_LINE_BYTES`] 以上のファイルは、切っても重いので、開く前に尋ねる
 //! （[`HugeLine`]。尋ねるのは Shell）。
 
-use crate::config::InvisiblesConfig;
 use crate::i18n::Message;
 use crate::layout::{LONG_LINE_BYTES, huge_line};
 use crate::syntax::Language;
@@ -78,11 +77,11 @@ impl TextSize {
         }
     }
 
-    /// 切り替えていないときに不可視文字を見せるか（[`InvisiblesConfig::SHOWN`]）。大きいテキストなら見せない
+    /// 切り替えていないときに不可視文字を見せるか（開いたタブではいつも見せる）。大きいテキストなら見せない
     #[must_use]
     pub const fn shows_invisibles(self) -> bool {
         match self {
-            Self::Ordinary => InvisiblesConfig::SHOWN,
+            Self::Ordinary => true,
             Self::Large => false,
         }
     }

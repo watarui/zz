@@ -184,9 +184,9 @@ impl DocumentView {
             self.send_document(DocumentEvent::DefinitionReloaded(language), window, cx);
         }
         self.sync_view_options(window, cx);
-        // 種類ごとの ON / OFF や色が変わったかもしれない
+        // テーマが変わったかもしれない（枠の色はテーマの色）
         let view = cx.entity().downgrade();
-        self.invisibles.mark(view, &self.config.invisibles, cx);
+        self.invisibles.mark(view, cx);
         cx.notify();
     }
 
@@ -524,8 +524,7 @@ impl DocumentView {
             }
         });
         let view = cx.entity().downgrade();
-        self.invisibles
-            .set_shown(invisibles, view, &self.config.invisibles, cx);
+        self.invisibles.set_shown(invisibles, view, cx);
         // 言語を変えて表示が移るとき: プレビューから表へは、プレビューをしまってから表を出す。表からプレビューへは、
         // 表をしまって（テキストに戻して）からプレビューを出す。表が本文の種類を替えなかったら、プレビューは 1 回目で
         // 合っているので、もう 1 度は合わせない（プレビューのままなら、列の色を作り直して比べるのを 2 回しない）

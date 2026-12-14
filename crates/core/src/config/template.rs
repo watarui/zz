@@ -8,7 +8,7 @@
 //! テストで確かめる。
 
 /// `config.toml` のひな形
-pub const TEMPLATE: &str = r##"# zz settings. Changes apply as soon as the file is saved.
+pub const TEMPLATE: &str = r#"# zz settings. Changes apply as soon as the file is saved.
 # A removed key falls back to its default; an invalid value is reported in the status bar and the default is used.
 # zz never rewrites this file.
 
@@ -44,15 +44,6 @@ leader = " "                     # The <Leader> key (" " is Space): one characte
 blinking = "blink"               # Blinking: "blink" / "solid" (no blinking)
 # The cursor stops blinking a few seconds after it last moved (it stays shown), and blinks again when it moves or you come back to the window or tab
 
-[invisibles]
-# Invisible characters are shown in every tab, except a text over 1 MiB; :set list / nolist or the View menu shows or hides them per tab
-newline = true                   # Newline ↵
-tab = true                       # Tab →
-space = true                     # Space ·
-full_width_space = true          # Full-width space (boxed)
-control = true                   # Control characters (boxed)
-# color = "#808080"              # Box color (defaults to a dimmed text color)
-
 [csv]
 table = true                     # Open CSV / TSV as a table (false for the text view; per tab: the language menu or :set table / notable)
 
@@ -79,7 +70,7 @@ k = "zz.show_keys"               # Keys
 m = "markdown.toggle_preview"    # Markdown Preview
 "?" = "key_guide.toggle"         # Key guide
 " " = "palette.search_everywhere"  # Search Everywhere (files and commands)
-"##;
+"#;
 
 #[cfg(test)]
 mod tests {

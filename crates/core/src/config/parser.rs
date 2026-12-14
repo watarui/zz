@@ -14,8 +14,8 @@ use crate::i18n::Message;
 use crate::key::VimKey;
 
 use super::{
-    AppConfig, Color, ConfigEnum, CursorConfig, EditorConfig, EscapeSequence, FontFamilies,
-    FontWeight, InvisiblesConfig, NonBlank, ShortcutKey, TabWidth, ThemeConfig, VimConfig,
+    AppConfig, ConfigEnum, CursorConfig, EditorConfig, EscapeSequence, FontFamilies, FontWeight,
+    NonBlank, ShortcutKey, TabWidth, ThemeConfig, VimConfig,
 };
 
 /// 設定ファイルを読み込めなかった理由。
@@ -104,7 +104,6 @@ pub fn parse(text: &str) -> Result<ParseOutcome, ConfigError> {
     reader.section(&root, "theme", &mut config.theme, read_theme);
     reader.section(&root, "vim", &mut config.vim, read_vim);
     reader.section(&root, "cursor", &mut config.cursor, read_cursor);
-    reader.section(&root, "invisibles", &mut config.invisibles, read_invisibles);
     reader.section(&root, "csv", &mut config.csv, |r, t, csv| {
         r.field(t, "csv.table", &mut csv.table, boolean);
     });
@@ -193,20 +192,6 @@ fn read_cursor(r: &mut Reader, t: &Table, cursor: &mut CursorConfig) {
     r.field(t, "cursor.blinking", &mut cursor.blinking, choice);
 }
 
-fn read_invisibles(r: &mut Reader, t: &Table, invisibles: &mut InvisiblesConfig) {
-    r.field(t, "invisibles.newline", &mut invisibles.newline, boolean);
-    r.field(t, "invisibles.tab", &mut invisibles.tab, boolean);
-    r.field(t, "invisibles.space", &mut invisibles.space, boolean);
-    r.field(
-        t,
-        "invisibles.full_width_space",
-        &mut invisibles.full_width_space,
-        boolean,
-    );
-    r.field(t, "invisibles.control", &mut invisibles.control, boolean);
-    r.field(t, "invisibles.color", &mut invisibles.color, some(color));
-}
-
 /// `[keys.shortcuts]`: コマンドの ID（TOML の表のキー）ごとに、キー 1 つかキーの配列を読む。
 /// 知らない ID・読めないキーは、そのコマンドを既定のキーのままにして知らせる
 fn read_shortcuts(
@@ -290,13 +275,6 @@ fn font_weight(value: &Value) -> Result<FontWeight, Problem> {
     value
         .as_integer()
         .and_then(FontWeight::new)
-        .ok_or(Problem::Invalid)
-}
-
-fn color(value: &Value) -> Result<Color, Problem> {
-    value
-        .as_str()
-        .and_then(Color::parse)
         .ok_or(Problem::Invalid)
 }
 
@@ -485,10 +463,6 @@ mod tests {
         outcome.warnings.iter().map(|w| w.key.as_str()).collect()
     }
 
-    fn color(hex: &str) -> Color {
-        Color::parse(hex).unwrap()
-    }
-
     fn name(text: &str) -> NonBlank {
         NonBlank::parse(text).unwrap()
     }
@@ -627,42 +601,13 @@ blinking = "solid"
     }
 
     #[test]
-    fn line_number_and_invisibles_settings() {
+    fn line_number_settings() {
         assert!(AppConfig::default().editor.line_numbers);
         assert!(AppConfig::default().editor.change_marks);
-        let outcome = parse(
-            r##"
-[editor]
-line_numbers = false
-change_marks = false
-
-[invisibles]
-newline = false
-tab = true
-space = false
-full_width_space = false
-control = false
-color = "#808080"
-"##,
-        )
-        .unwrap();
+        let outcome = parse("[editor]\nline_numbers = false\nchange_marks = false\n").unwrap();
         assert_eq!(outcome.warnings, []);
         assert!(!outcome.config.editor.line_numbers);
         assert!(!outcome.config.editor.change_marks);
-        assert_eq!(
-            outcome.config.invisibles,
-            InvisiblesConfig {
-                newline: false,
-                tab: true,
-                space: false,
-                full_width_space: false,
-                control: false,
-                color: Some(color("#808080")),
-            }
-        );
-        let invalid = parse("[invisibles]\nnewline = \"yes\"\ncolor = \"gray\"").unwrap();
-        assert_eq!(invalid.config.invisibles, InvisiblesConfig::default());
-        assert_eq!(keys(&invalid), ["invisibles.newline", "invisibles.color"]);
     }
 
     /// キーの流儀は一番上の `keymap`。書かなければ Vim、知らない値も Vim（知らせる）

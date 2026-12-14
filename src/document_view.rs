@@ -678,7 +678,7 @@ impl DocumentView {
         self.preview_text_changed(cx);
         if self.invisibles.is_shown() {
             let view = cx.entity().downgrade();
-            self.invisibles.mark(view, &self.config.invisibles, cx);
+            self.invisibles.mark(view, cx);
         }
         let len = self.editor.read(cx).text().len();
         self.change_marks
@@ -1109,18 +1109,9 @@ impl DocumentView {
                     self.restyle_editor(window, cx),
                     self.render_match_marks(cx),
                     self.render_diff_marks(window, cx),
-                    self.invisibles.render_newline_marks(
-                        &self.editor,
-                        &self.config.invisibles,
-                        window,
-                        cx,
-                    ),
-                    self.invisibles.render_blank_marks(
-                        &self.editor,
-                        &self.config.invisibles,
-                        window,
-                        cx,
-                    ),
+                    self.invisibles
+                        .render_newline_marks(&self.editor, window, cx),
+                    self.invisibles.render_blank_marks(&self.editor, window, cx),
                     self.render_cursor(window, cx),
                 ];
                 // タブバーと本文の 1 行目の間に少し余白を置く

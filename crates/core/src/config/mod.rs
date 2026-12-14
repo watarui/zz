@@ -1,8 +1,7 @@
 //! 設定（`config.toml`）
 //!
-//! TOML を [`parse`] で一度だけ解析し、検証済みの型（[`Color`]・
-//! [`EscapeSequence`]・[`NonBlank`] など）でできた [`AppConfig`] にする（Parse, Don't Validate）。
-//! 以降のコードは「色の文字列が壊れていたら」といった防御を持たない。
+//! TOML を [`parse`] で一度だけ解析し、検証済みの型（[`EscapeSequence`]・[`NonBlank`] など）でできた
+//! [`AppConfig`] にする（Parse, Don't Validate）。以降のコードは「フォントの名前が空だったら」といった防御を持たない。
 //!
 //! 欠けたキーはデフォルトで補い、不正な値はデフォルトのまま警告にする。
 //!
@@ -13,7 +12,6 @@
 //!   VS Code と同じくカンマで区切って候補を並べられ、入っている最初のものを使う（[`FontFamilies`]）。
 //!   選んだフォントにない字は、そのあとに書いた入っているフォントから書いた順に借り、Linux ではさらに OS が
 //!   言語ごとに等幅に選ぶフォントから借りる（[`fallback_fonts`]）。
-//! - 色は文字列ではなく [`Color`] で持つ。
 
 mod font;
 mod keys;
@@ -43,7 +41,6 @@ pub struct AppConfig {
     pub theme: ThemeConfig,
     pub vim: VimConfig,
     pub cursor: CursorConfig,
-    pub invisibles: InvisiblesConfig,
     pub csv: CsvConfig,
     pub files: FilesConfig,
     pub log: LogConfig,
@@ -338,47 +335,6 @@ impl ConfigEnum for CursorBlinking {
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct CursorConfig {
     pub blinking: CursorBlinking,
-}
-
-/// 不可視文字の表示: 種類ごとの ON / OFF と色。見せるかどうかの設定はなく、開いたタブではいつも見せる
-/// （[`Self::SHOWN`]。開いたときのテキストが 1 MiB を超えるタブは見せない。タブごとに `:set list` / `nolist`・
-/// メニューで切り替える）
-#[derive(Debug, Clone, PartialEq, Eq)]
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "設定ファイルの独立した ON / OFF の項目をそのまま持つ"
-)]
-pub struct InvisiblesConfig {
-    /// 改行
-    pub newline: bool,
-    pub tab: bool,
-    /// 半角スペース
-    pub space: bool,
-    /// 全角スペース
-    pub full_width_space: bool,
-    /// 制御文字（タブ・改行以外の C0 制御文字と DEL）
-    pub control: bool,
-    /// `None` なら文字色を薄くした色
-    pub color: Option<Color>,
-}
-
-impl InvisiblesConfig {
-    /// 開いたタブで不可視文字を見せるか（タブごとに切り替えるまで。大きいテキストは別:
-    /// [`crate::app::document::TextSize::shows_invisibles`]）
-    pub const SHOWN: bool = true;
-}
-
-impl Default for InvisiblesConfig {
-    fn default() -> Self {
-        Self {
-            newline: true,
-            tab: true,
-            space: true,
-            full_width_space: true,
-            control: true,
-            color: None,
-        }
-    }
 }
 
 #[cfg(test)]

@@ -1048,7 +1048,6 @@ fn overlay(
     font_family: SharedString,
     themed_selection: bool,
 ) {
-    let color = |color: Color| -> Hsla { rgb(color.to_u32()).into() };
     if !themed_selection {
         theme.selection = default_selection(theme.mode);
     }
@@ -1071,9 +1070,6 @@ fn overlay(
     let style = &mut Arc::make_mut(&mut theme.highlight_theme).style;
     if !editor.highlight_current_line {
         style.editor_active_line = Some(gpui_kit::transparent_black());
-    }
-    if let Some(invisible) = config.invisibles.color {
-        style.editor_invisible = Some(color(invisible));
     }
     let editor_background = style.editor_background;
     let line_number = style.editor_line_number;
