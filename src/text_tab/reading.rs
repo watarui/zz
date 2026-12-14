@@ -30,6 +30,7 @@ use zz_core::vim::ModeKind;
 use super::{TextTab, TextTabEvent};
 use crate::host::{Answer, FileRead, LoadError, ReadAs};
 use crate::rope_text::same_text;
+use crate::text_pane::ChangeBase;
 
 impl TextTab {
     /// タブに戻った: ファイルのタブなら、ディスクの今の印を I/O ワーカーで取り、届いたら付帯情報に渡す
@@ -281,6 +282,9 @@ impl TextTab {
                 DocumentEffect::Reload { text } => {
                     self.editor.reload(&text);
                     self.show_text(cx);
+                    // 変更箇所の印は、読んだ中身と比べ直す
+                    let read = ChangeBase::Text(self.editor.text().clone());
+                    self.pane.update(cx, |pane, cx| pane.compare_with(read, cx));
                 }
                 // 読み込み中の仮の画面はないので来ない
                 DocumentEffect::Populate { .. } => {

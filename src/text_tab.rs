@@ -147,7 +147,8 @@ impl TextTab {
         let _ = editor.handle(Event::Activated);
         editor.set_key_style(config.keymap);
         let options = pane_options(&document, &config);
-        // 変更箇所の印は、開いた時点のテキストと比べる（無題のタブは比べない）
+        // 変更箇所の印は、開いた時点のテキストと比べる（無題のタブは比べない）。保存したら保存した中身、読み直したら
+        // 読んだ中身と比べ直す
         let base = match document.path() {
             Some(_) => ChangeBase::Text(editor.text().clone()),
             None => ChangeBase::Nothing,

@@ -26,11 +26,13 @@ use zz_core::app::status_notice::Severity;
 use zz_core::config::KeyStyle;
 use zz_core::encoding::{OriginalLineEndings, TextEncoding};
 use zz_core::message;
+use zz_core::text::RopeText;
 use zz_core::text::history::{EmptyLastLine, Revision};
 use zz_core::vim::Overwrite;
 
 use super::{TextTab, TextTabEvent};
 use crate::host::{NotSaved, ParentFolder, SaveHow, WriteOutcome};
+use crate::text_pane::ChangeBase;
 
 /// 裏で書いている保存: 書き始めたときに決めて、書き終えたときに使うもの（[`TextTab::write_ended`]）
 pub(super) struct Writing {
@@ -47,6 +49,8 @@ pub(super) struct Writing {
     /// 書き終えたことの合図（[`TextTab::write_finished`]）。送る側は送らずに、書き終えて `Writing` を捨てるときに
     /// 一緒に落ちて、受け口を閉じる。受け口は、待つ側に写しを渡すために持つ
     finished: (smol::channel::Sender<()>, smol::channel::Receiver<()>),
+    /// 書いたテキスト（末尾に足した改行は入れない。書けたら、変更箇所の印の比べる相手にする）
+    text: RopeText,
 }
 
 /// `:wa` で、ほかで書き換えられていて書かなかったことを知らせる先
@@ -424,6 +428,7 @@ impl TextTab {
             outcome,
             changed_elsewhere: None,
             finished: smol::channel::bounded(1),
+            text: self.editor.text().clone(),
         });
         cx.spawn_in(window, async move |this, cx| {
             written.await;
@@ -453,6 +458,17 @@ impl TextTab {
                 } else {
                     writing.revision
                 };
+                // 変更箇所の印は、書いた中身と比べ直す（足した改行も入れる）
+                let saved = match (writing.final_newline, edited) {
+                    (FinalNewlineAdded::Unchanged, _) => writing.text,
+                    (FinalNewlineAdded::Added, false) => self.editor.text().clone(),
+                    (FinalNewlineAdded::Added, true) => {
+                        RopeText::new(&format!("{}\n", writing.text.rope()))
+                    }
+                };
+                self.pane.update(cx, |pane, cx| {
+                    pane.compare_with(ChangeBase::Text(saved), cx);
+                });
                 self.set_notice(saved_notice(&writing.path).to_string(), Severity::Info);
                 let detected = crate::languages::detect_path(&writing.path);
                 self.send_document(

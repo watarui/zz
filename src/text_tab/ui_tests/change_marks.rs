@@ -1,4 +1,5 @@
-//! 変更箇所の印: 開いた時点のテキストと比べた、足した・変えた・消した行の印を、行番号の左の帯とルーラーに描く
+//! 変更箇所の印: 開いた・保存した・読み直した時点のテキストと比べた、足した・変えた・消した行の印を、行番号の左の
+//! 帯とルーラーに描く
 
 use std::ops::Range;
 use std::sync::Arc;
@@ -107,4 +108,56 @@ fn an_untitled_tab_has_no_marks(cx: &mut TestAppContext) {
     keys(cx, "x");
     pause(cx);
     assert_eq!(marks(&tab, cx), []);
+}
+
+// ---- 比べる相手を差し替える ----
+
+/// `text` のファイルを開き、外界も返す
+fn open_file_with_host<'a>(
+    cx: &'a mut TestAppContext,
+    text: &str,
+) -> (Arc<MemoryHost>, Entity<TextTab>, &'a mut VisualTestContext) {
+    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", text));
+    let (workspace, cx) = open_window(cx, &host, None, text_pane_config());
+    open_path(&workspace, cx, "/w/a.txt");
+    let tab = selected_tab(&workspace, cx);
+    render(cx);
+    (host, tab, cx)
+}
+
+/// 保存したら、保存した中身と比べ直すので、印は消える
+#[gpui_kit::test]
+fn saving_clears_the_marks(cx: &mut TestAppContext) {
+    let (tab, cx) = open_file(cx, "a\nb\n", text_pane_config());
+    keys(cx, "x");
+    pause(cx);
+    assert_eq!(marks(&tab, cx), [(ChangeKind::Modified, 0..1)]);
+    keys(cx, ":w<enter>");
+    cx.run_until_parked();
+    pause(cx);
+    assert_eq!(marks(&tab, cx), []);
+    assert_eq!(ruler(&tab, cx), []);
+}
+
+/// 読み直したら（`:e!`）、読んだ中身と比べ直す（開いた時点の中身とは比べない）
+#[gpui_kit::test]
+fn reading_again_compares_with_the_read_text(cx: &mut TestAppContext) {
+    let (host, tab, cx) = open_file_with_host(cx, "a\nb\n");
+    host.write_file("/w/a.txt", "z\nb\n");
+    keys(cx, ":e!<enter>");
+    cx.run_until_parked();
+    pause(cx);
+    assert_eq!(marks(&tab, cx), []);
+}
+
+/// 無題のタブを保存してファイルにしたら、保存した中身と比べ始める
+#[gpui_kit::test]
+fn saving_an_untitled_tab_starts_comparing(cx: &mut TestAppContext) {
+    let (_, tab, cx) = open_text(cx, "a\nb\n");
+    crate::test_support::act(cx, crate::actions::Save);
+    cx.simulate_new_path_selection(|_| Some(std::path::PathBuf::from("/w/new.txt")));
+    cx.run_until_parked();
+    keys(cx, "x");
+    pause(cx);
+    assert_eq!(marks(&tab, cx), [(ChangeKind::Modified, 0..1)]);
 }
