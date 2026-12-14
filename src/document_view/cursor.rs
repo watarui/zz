@@ -96,11 +96,18 @@ impl Blink {
         animate: bool,
         now: Instant,
     ) -> (CursorFrame, Redraw) {
+        // 今の本文の画面は、濃さと高さを描き分けないので、少しずつ変わる点滅は `blink` と同じにする
+        let blinking = match blinking {
+            CursorBlinking::Smooth | CursorBlinking::Phase | CursorBlinking::Expand => {
+                CursorBlinking::Blink
+            }
+            other @ (CursorBlinking::Blink | CursorBlinking::Solid) => other,
+        };
         if animate {
             let since = now.saturating_duration_since(self.since).as_millis();
             cursor::frame(blinking, u64::try_from(since).unwrap_or(u64::MAX))
         } else {
-            (CursorFrame::Visible, Redraw::Never)
+            (CursorFrame::VISIBLE, Redraw::Never)
         }
     }
 
@@ -132,6 +139,8 @@ impl Blink {
                 });
                 self.timer = Some((due, task));
             }
+            // 少しずつ変わる点滅は `blink` に写すので来ない。来たら、次のフレームのころに描き直す
+            Redraw::EveryFrame => self.schedule(Redraw::After(16), now, cx),
             Redraw::Never => self.timer = None,
         }
     }
@@ -208,7 +217,7 @@ impl DocumentView {
         let now = cx.background_executor().now();
         let (frame, redraw) = self.cursor.frame(self.config.cursor.blinking, animate, now);
         self.cursor.schedule(redraw, now, cx);
-        if frame == CursorFrame::Hidden {
+        if frame.is_hidden() {
             return None;
         }
 
@@ -410,7 +419,7 @@ mod tests {
         for blinking in [CursorBlinking::Blink, CursorBlinking::Solid] {
             assert_eq!(
                 blink.frame(blinking, false, start + Duration::from_secs(1)),
-                (CursorFrame::Visible, Redraw::Never)
+                (CursorFrame::VISIBLE, Redraw::Never)
             );
         }
     }

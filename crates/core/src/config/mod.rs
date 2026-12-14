@@ -325,12 +325,24 @@ pub enum CursorBlinking {
     /// 見える・消えるを切り替える
     #[default]
     Blink,
+    /// ゆっくり薄くなって消え、また濃くなる
+    Smooth,
+    /// `smooth` より長く見えていて、すばやく薄くなる
+    Phase,
+    /// 上下から縮んで消え、また伸びる
+    Expand,
     /// 点滅しない
     Solid,
 }
 
 impl ConfigEnum for CursorBlinking {
-    const CHOICES: &[(&str, Self)] = &[("blink", Self::Blink), ("solid", Self::Solid)];
+    const CHOICES: &[(&str, Self)] = &[
+        ("blink", Self::Blink),
+        ("smooth", Self::Smooth),
+        ("phase", Self::Phase),
+        ("expand", Self::Expand),
+        ("solid", Self::Solid),
+    ];
 }
 
 /// カーソルの点滅のしかた（色はテーマの色）

@@ -580,7 +580,7 @@ clipboard = "never"
         let outcome = parse(
             r#"
 [cursor]
-blinking = "solid"
+blinking = "smooth"
 "#,
         )
         .unwrap();
@@ -588,7 +588,7 @@ blinking = "solid"
         assert_eq!(
             outcome.config.cursor,
             CursorConfig {
-                blinking: CursorBlinking::Solid,
+                blinking: CursorBlinking::Smooth,
             }
         );
         let invalid = parse("[cursor]\nblinking = \"beam\"").unwrap();
@@ -596,7 +596,7 @@ blinking = "solid"
         assert_eq!(keys(&invalid), ["cursor.blinking"]);
         assert_eq!(
             invalid.warnings[0].message.to_string(),
-            "cursor.blinking must be one of \"blink\" | \"solid\""
+            "cursor.blinking must be one of \"blink\" | \"smooth\" | \"phase\" | \"expand\" | \"solid\""
         );
     }
 
