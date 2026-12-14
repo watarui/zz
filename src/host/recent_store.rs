@@ -1,6 +1,6 @@
 //! 最近使ったものの一覧の保存・復元（データフォルダの JSON。どちらも新しい順の配列）。
 //! - 最近使ったファイル: `recent.json`（パスの配列）
-//! - コマンドパレットで最近使ったコマンド: `recent_commands.json`（コマンドの表の ID の配列）
+//! - パレットで最近使ったコマンド: `recent_commands.json`（コマンドの表の ID の配列）
 //!
 //! 並びのきまり（重複なし・上限）は `zz-core` の [`RecentFiles`] と [`RecentCommands`] が持つ。
 

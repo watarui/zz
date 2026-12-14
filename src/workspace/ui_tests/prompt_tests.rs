@@ -26,7 +26,7 @@ use super::{
     act, input, open_launched, open_path, open_with, open_wrapped, palette_open, press, tab_ids,
     untitled, with_vim, without_vim,
 };
-use crate::actions::{CloseTab, NewTab, OpenFind, ToggleCommandPalette};
+use crate::actions::{CloseTab, NewTab, OpenFind, ToggleSearchEverywhere};
 use crate::document_view::DocumentView;
 use crate::host::Session;
 use crate::host::memory::MemoryHost;
@@ -281,7 +281,7 @@ fn double_shift_does_not_open_search_behind_a_prompt(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn escape_answers_a_prompt_over_the_palette(cx: &mut TestAppContext) {
     let (workspace, cx) = open_prompting(cx);
-    act(cx, ToggleCommandPalette);
+    act(cx, ToggleSearchEverywhere);
     assert!(palette_open(&workspace, cx));
     cx.update(|window, cx| {
         let choices = zz_core::prompt::Choices::lose_or_cancel("Close");

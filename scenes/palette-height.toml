@@ -1,6 +1,6 @@
 # パレットの一覧の高さ（cargo xtask shot palette-height）。ファイルの検索の候補が 9 個より多くなるよう、
 # 同じフォルダにファイルを 12 個置く
-about = "コマンドパレット・ファイルの検索・すべてを検索・テーマの選択・Vim の : の一覧に 8 行がちょうど見え、9 行目の文字がのぞかない。↓ で 9 行目より下へ、↑ で上へ動かしても、いちばん下の行もいちばん上の行も切れない。最後に、明るいテーマで検索バーを出してからコマンドパレットを開くと、パレットに細い枠線がある（暗いテーマは palette-border）"
+about = "ファイルの検索・すべてを検索・テーマの選択・Vim の : の一覧に 8 行がちょうど見え、9 行目の文字がのぞかない。↓ で 9 行目より下へ、↑ で上へ動かしても、いちばん下の行もいちばん上の行も切れない。最後に、明るいテーマで検索バーを出してからすべてを検索を開くと、パレットに細い枠線がある（暗いテーマは palette-border）"
 open = ["sample.txt"]
 
 [[file]]
@@ -56,33 +56,6 @@ name = "a12.txt"
 text = "12\n"
 
 [[step]]
-keys.linux = "<C-S-p>"
-keys.mac = "<D-S-p>"
-
-[[step]]
-shot = "commands"
-
-[[step]]
-keys = "<Down>"
-repeat = 10
-
-[[step]]
-shot = "commands-down"
-
-[[step]]
-keys = "<Up>"
-repeat = 9
-
-[[step]]
-shot = "commands-up"
-
-[[step]]
-keys = "<Esc>"
-
-[[step]]
-wait_log = "palette.closed"
-
-[[step]]
 keys.linux = "<C-p>"
 keys.mac = "<D-p>"
 after = 800
@@ -121,14 +94,20 @@ repeat = 10
 shot = "everywhere-down"
 
 [[step]]
+keys = "<Up>"
+repeat = 9
+
+[[step]]
+shot = "everywhere-up"
+
+[[step]]
 keys = "<Esc>"
 
 [[step]]
-keys.linux = "<C-S-p>"
-keys.mac = "<D-S-p>"
+keys = "<Space><Space>"
 
 [[step]]
-keys = "select theme"
+keys = ">select theme"
 
 [[step]]
 keys = "<CR>"
@@ -155,7 +134,7 @@ shot = "ex-down"
 [[step]]
 keys = "<Esc>"
 
-# 明るいテーマで、検索バーを出してからコマンドパレット（パレットの細い枠線。暗いテーマは palette-border）
+# 明るいテーマで、検索バーを出してからすべてを検索（パレットの細い枠線。暗いテーマは palette-border）
 [[step]]
 keys = "<Space>/"
 
@@ -163,8 +142,11 @@ keys = "<Space>/"
 wait_log = "find_bar.opened focus=search"
 
 [[step]]
-keys.linux = "<C-S-p>"
-keys.mac = "<D-S-p>"
+keys = "<Shift><Shift>"
+
+[[step]]
+wait_log = "double_shift.fired"
+count = 2
 
 [[step]]
 shot = "over-find-bar"

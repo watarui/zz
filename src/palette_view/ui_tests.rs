@@ -91,11 +91,12 @@ fn commands() -> Vec<Entry> {
     ]
 }
 
-/// 最近使ったものがないコマンドパレット
+/// ファイルの候補も最近使ったものもない、すべてを検索（コマンドだけを並べるときは `>` を打つ）
 fn listed(entries: Vec<Entry>) -> PaletteContent {
-    PaletteContent::Commands {
+    PaletteContent::Everywhere {
         entries,
         recent: Vec::new(),
+        candidates: Vec::new(),
     }
 }
 
@@ -161,7 +162,7 @@ fn words_find_commands_by_fuzzy_match(cx: &mut TestAppContext) {
     );
 }
 
-/// 入力が空のときは最近使ったもの（新しい順）を上に出し、残りは元の順。
+/// `>` のあとが空なら最近使ったもの（新しい順）を上に出し、残りは元の順。
 /// 打ち始めたら一致の良い順で、最近使ったかどうかは点数が同じときだけ効く
 #[gpui_kit::test]
 fn recent_commands_come_first_and_break_ties(cx: &mut TestAppContext) {
@@ -170,11 +171,13 @@ fn recent_commands_come_first_and_break_ties(cx: &mut TestAppContext) {
         entry("workspace: new tab", Run::Action(Box::new(NewTab))),
         entry("tab bar: cycle style", Run::Action(Box::new(TogglePin))),
     ];
-    let content = PaletteContent::Commands {
+    let content = PaletteContent::Everywhere {
         entries,
         recent: vec![2, 1],
+        candidates: Vec::new(),
     };
     let (view, events, cx) = open(cx, content);
+    input(cx, ">");
     assert_eq!(
         names(&view, cx),
         ["tab bar: cycle style", "workspace: new tab", "tab: close"]
@@ -194,6 +197,7 @@ fn recent_commands_come_first_and_break_ties(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn commands_are_ordered_by_how_well_they_match(cx: &mut TestAppContext) {
     let (view, events, cx) = open(cx, listed(commands()));
+    input(cx, ">");
     assert_eq!(names(&view, cx), ["tab: close", "workspace: new tab"]);
     // `nt` は `workspace: new tab` の語の頭 2 つ。`tab: close` には `n` がない
     input(cx, "nt");
@@ -230,6 +234,7 @@ fn commands_mark_the_matched_characters(cx: &mut TestAppContext) {
         labeled("editor: toggle soft wrap", "折り返しを切り替え"),
     ];
     let (view, _, cx) = open(cx, listed(entries));
+    input(cx, ">");
     assert_eq!(
         marked(&view, cx),
         [
@@ -673,7 +678,7 @@ fn ex_enter_hands_over_the_command_as_typed(cx: &mut TestAppContext) {
     }
 }
 
-/// 入力が空のコマンドパレットは、最近使ったので上に来ている行の右に `recently used` と添える。打ち始めたら添えない
+/// `>` のあとが空なら、最近使ったので上に来ている行の右に `recently used` と添える。打ち始めたら添えない
 #[gpui_kit::test]
 fn recent_commands_are_marked_while_the_query_is_empty(cx: &mut TestAppContext) {
     let entries = vec![
@@ -681,11 +686,13 @@ fn recent_commands_are_marked_while_the_query_is_empty(cx: &mut TestAppContext) 
         entry("workspace: new tab", Run::Action(Box::new(NewTab))),
         entry("tab bar: cycle style", Run::Action(Box::new(TogglePin))),
     ];
-    let content = PaletteContent::Commands {
+    let content = PaletteContent::Everywhere {
         entries,
         recent: vec![2, 1],
+        candidates: Vec::new(),
     };
     let (view, _, cx) = open(cx, content);
+    input(cx, ">");
     assert_eq!(
         marked(&view, cx),
         [
@@ -781,7 +788,7 @@ fn everywhere_lists_only_commands_after_a_greater_than(cx: &mut TestAppContext) 
         ]
     );
     // `a` はファイル（`a.txt`・`memo` の出どころの語 `tab`）にも一致するが、コマンドだけを出す
-    // 同点なので、最近使った順（コマンドパレットと同じ並び）
+    // 同点なので、最近使った順
     input(cx, " a");
     assert_eq!(
         marked(&view, cx),
@@ -943,17 +950,6 @@ fn twenty_commands() -> Vec<Entry> {
         .collect()
 }
 
-/// コマンドパレット（最近使ったものの印 `recently used` の行も混ぜる）
-#[gpui_kit::test]
-fn no_row_is_cut_in_the_command_palette(cx: &mut TestAppContext) {
-    let content = PaletteContent::Commands {
-        entries: twenty_commands(),
-        recent: vec![3, 5],
-    };
-    let (_, _, cx) = open(cx, content);
-    assert_no_row_is_cut_while_moving(cx);
-}
-
 /// すべてを検索（コマンドの行・開いているタブの行・最近開いたファイルの行）
 #[gpui_kit::test]
 fn no_row_is_cut_in_search_everywhere(cx: &mut TestAppContext) {
@@ -1009,11 +1005,14 @@ fn no_row_is_cut_in_the_ex_palette(cx: &mut TestAppContext) {
 /// 倍率 1.25 の画面（画素は 0.8px 刻み）でも、一覧に行がちょうど 8 個見え、切れる行がない
 #[gpui_kit::test]
 fn no_row_is_cut_at_a_scale_of_1_25(cx: &mut TestAppContext) {
-    let content = PaletteContent::Commands {
+    let content = PaletteContent::Everywhere {
         entries: twenty_commands(),
         recent: vec![3, 5],
+        candidates: Vec::new(),
     };
     let (_, _, cx) = open(cx, content);
+    // `>` でコマンドを全部並べる（最近使ったものの印 `recently used` の行も混ぜる）
+    input(cx, ">");
     cx.simulate_scale_factor_change(1.25);
     cx.run_until_parked();
     assert_eq!(cx.update(|window, _| window.scale_factor()), 1.25);
@@ -1023,11 +1022,14 @@ fn no_row_is_cut_at_a_scale_of_1_25(cx: &mut TestAppContext) {
 /// 倍率 1.5 の画面（画素は 2/3px 刻み）でも、一覧に行がちょうど 8 個見え、切れる行がない
 #[gpui_kit::test]
 fn no_row_is_cut_at_a_scale_of_1_5(cx: &mut TestAppContext) {
-    let content = PaletteContent::Commands {
+    let content = PaletteContent::Everywhere {
         entries: twenty_commands(),
         recent: vec![3, 5],
+        candidates: Vec::new(),
     };
     let (_, _, cx) = open(cx, content);
+    // `>` でコマンドを全部並べる（最近使ったものの印 `recently used` の行も混ぜる）
+    input(cx, ">");
     cx.simulate_scale_factor_change(1.5);
     cx.run_until_parked();
     assert_eq!(cx.update(|window, _| window.scale_factor()), 1.5);

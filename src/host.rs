@@ -210,12 +210,12 @@ pub trait Host: Send + Sync {
         merged_answer_of(ask(self, |reply| DataJob::SaveRecent { recent, reply }))
     }
 
-    /// コマンドパレットで最近使ったコマンドを読む（ない・読めないときは空）
+    /// パレットで最近使ったコマンドを読む（ない・読めないときは空）
     fn read_recent_commands(&self) -> HostFuture<RecentCommands> {
         answer_of(ask(self, |reply| DataJob::ReadRecentCommands { reply }))
     }
 
-    /// コマンドパレットで最近使ったコマンドを書き出す。まだ書き始めていない前の頼みがあれば、その中身をこれに替える
+    /// パレットで最近使ったコマンドを書き出す。まだ書き始めていない前の頼みがあれば、その中身をこれに替える
     fn write_recent_commands(
         &self,
         recent: RecentCommands,

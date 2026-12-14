@@ -20,7 +20,7 @@ use super::{
     select_tab, selected, selected_diff, selected_document_text, selected_path, session, tab_ids,
     untitled, with_vim,
 };
-use crate::actions::{CloseTab, ToggleCommandPalette};
+use crate::actions::{CloseTab, ToggleSearchEverywhere};
 use crate::host::memory::MemoryHost;
 use crate::host::{Session, SessionTab, SessionText};
 use crate::registry::Compare;
@@ -164,7 +164,7 @@ fn a_tab_read_while_the_palette_is_open_leaves_the_keys_in_the_palette(cx: &mut 
     host.hold_lane("/w/a.txt");
     let session = session(vec![file(1, "/w/a.txt"), file(2, "/w/b.txt")], 1);
     let (workspace, cx) = open_with(cx, &host, Some(session), with_vim());
-    act(cx, ToggleCommandPalette);
+    act(cx, ToggleSearchEverywhere);
     assert!(palette_open(&workspace, cx));
     release_reads(&host, &["/w/a.txt"], cx);
     // パレットの検索欄に打つ（タブに届けば、Vim の `x` で 1 文字消える）

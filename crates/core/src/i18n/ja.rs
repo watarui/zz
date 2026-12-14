@@ -511,8 +511,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "回数の列へ（5| は E 列、回数がなければ A 列）",
     ),
     ("Command", "コマンド"),
-    ("Command Palette", "コマンドパレット"),
-    ("Command Palette…", "コマンドパレット…"),
     ("Command line (: / ?)", "コマンドライン（: / ?）"),
     (
         "Comment or uncomment the lines",
@@ -1134,8 +1132,8 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Keys", "キーの一覧"),
     ("Keys after `<Leader>`", "`<Leader>` のあとのキー"),
     (
-        "Keys are written as the app reads them (cmd = Command, alt = Option on macOS). The view toggles share one family: ctrl-cmd on macOS, ctrl-alt on Linux. Commands without keys are in the command palette.",
-        "キーはアプリが読む書き方のまま（macOS の cmd は Command、alt は Option）。表示の切り替えは同じ組み合わせにそろえている: macOS は ctrl-cmd、Linux は ctrl-alt。キーのないコマンドはコマンドパレットから使う。",
+        "Keys are written as the app reads them (cmd = Command, alt = Option on macOS). The view toggles share one family: ctrl-cmd on macOS, ctrl-alt on Linux. Commands without keys are in the palette.",
+        "キーはアプリが読む書き方のまま（macOS の cmd は Command、alt は Option）。表示の切り替えは同じ組み合わせにそろえている: macOS は ctrl-cmd、Linux は ctrl-alt。キーのないコマンドはパレットから使う。",
     ),
     (
         "Keys outside the Vim table: {}",
@@ -1146,56 +1144,56 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Language: {}", "言語: {}"),
     // 大きいテキストを開いたとき（直すなら `TurnedOff::message` と一緒に）
     (
-        "Large text: invisibles and syntax highlighting are off. To turn on: \"Toggle Invisibles\", \"Toggle Syntax Highlighting\" in the command palette",
-        "大きいテキストなので、不可視文字・色付けを切りました。入れるにはコマンドパレットの「不可視文字を切り替え」「色付けを切り替え」",
+        "Large text: invisibles and syntax highlighting are off. To turn on: \"Toggle Invisibles\", \"Toggle Syntax Highlighting\" in the palette",
+        "大きいテキストなので、不可視文字・色付けを切りました。入れるにはパレットの「不可視文字を切り替え」「色付けを切り替え」",
     ),
     (
         "Large text: invisibles and syntax highlighting are off. To turn on: :set list, :set syntax",
         "大きいテキストなので、不可視文字・色付けを切りました。入れるには :set list 、:set syntax",
     ),
     (
-        "Large text: invisibles are off. To turn on: \"Toggle Invisibles\" in the command palette",
-        "大きいテキストなので、不可視文字を切りました。入れるにはコマンドパレットの「不可視文字を切り替え」",
+        "Large text: invisibles are off. To turn on: \"Toggle Invisibles\" in the palette",
+        "大きいテキストなので、不可視文字を切りました。入れるにはパレットの「不可視文字を切り替え」",
     ),
     (
         "Large text: invisibles are off. To turn on: :set list",
         "大きいテキストなので、不可視文字を切りました。入れるには :set list",
     ),
     (
-        "Large text: soft wrap and invisibles are off. To turn on: \"Toggle Soft Wrap\", \"Toggle Invisibles\" in the command palette",
-        "大きいテキストなので、折り返し・不可視文字を切りました。入れるにはコマンドパレットの「折り返しを切り替え」「不可視文字を切り替え」",
+        "Large text: soft wrap and invisibles are off. To turn on: \"Toggle Soft Wrap\", \"Toggle Invisibles\" in the palette",
+        "大きいテキストなので、折り返し・不可視文字を切りました。入れるにはパレットの「折り返しを切り替え」「不可視文字を切り替え」",
     ),
     (
         "Large text: soft wrap and invisibles are off. To turn on: :set wrap, :set list",
         "大きいテキストなので、折り返し・不可視文字を切りました。入れるには :set wrap 、:set list",
     ),
     (
-        "Large text: soft wrap and syntax highlighting are off. To turn on: \"Toggle Soft Wrap\", \"Toggle Syntax Highlighting\" in the command palette",
-        "大きいテキストなので、折り返し・色付けを切りました。入れるにはコマンドパレットの「折り返しを切り替え」「色付けを切り替え」",
+        "Large text: soft wrap and syntax highlighting are off. To turn on: \"Toggle Soft Wrap\", \"Toggle Syntax Highlighting\" in the palette",
+        "大きいテキストなので、折り返し・色付けを切りました。入れるにはパレットの「折り返しを切り替え」「色付けを切り替え」",
     ),
     (
         "Large text: soft wrap and syntax highlighting are off. To turn on: :set wrap, :set syntax",
         "大きいテキストなので、折り返し・色付けを切りました。入れるには :set wrap 、:set syntax",
     ),
     (
-        "Large text: soft wrap is off. To turn on: \"Toggle Soft Wrap\" in the command palette",
-        "大きいテキストなので、折り返しを切りました。入れるにはコマンドパレットの「折り返しを切り替え」",
+        "Large text: soft wrap is off. To turn on: \"Toggle Soft Wrap\" in the palette",
+        "大きいテキストなので、折り返しを切りました。入れるにはパレットの「折り返しを切り替え」",
     ),
     (
         "Large text: soft wrap is off. To turn on: :set wrap",
         "大きいテキストなので、折り返しを切りました。入れるには :set wrap",
     ),
     (
-        "Large text: soft wrap, invisibles and syntax highlighting are off. To turn on: \"Toggle Soft Wrap\", \"Toggle Invisibles\", \"Toggle Syntax Highlighting\" in the command palette",
-        "大きいテキストなので、折り返し・不可視文字・色付けを切りました。入れるにはコマンドパレットの「折り返しを切り替え」「不可視文字を切り替え」「色付けを切り替え」",
+        "Large text: soft wrap, invisibles and syntax highlighting are off. To turn on: \"Toggle Soft Wrap\", \"Toggle Invisibles\", \"Toggle Syntax Highlighting\" in the palette",
+        "大きいテキストなので、折り返し・不可視文字・色付けを切りました。入れるにはパレットの「折り返しを切り替え」「不可視文字を切り替え」「色付けを切り替え」",
     ),
     (
         "Large text: soft wrap, invisibles and syntax highlighting are off. To turn on: :set wrap, :set list, :set syntax",
         "大きいテキストなので、折り返し・不可視文字・色付けを切りました。入れるには :set wrap 、:set list 、:set syntax",
     ),
     (
-        "Large text: syntax highlighting is off. To turn on: \"Toggle Syntax Highlighting\" in the command palette",
-        "大きいテキストなので、色付けを切りました。入れるにはコマンドパレットの「色付けを切り替え」",
+        "Large text: syntax highlighting is off. To turn on: \"Toggle Syntax Highlighting\" in the palette",
+        "大きいテキストなので、色付けを切りました。入れるにはパレットの「色付けを切り替え」",
     ),
     (
         "Large text: syntax highlighting is off. To turn on: :set syntax",
@@ -1254,8 +1252,8 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Logging is not available", "ログを書けない環境です"),
     // 長い行のあるテキストを開いたとき（直すなら `DocumentNotice::message` と一緒に）
     (
-        "Long lines: soft wrap is off. To wrap: \"Toggle Soft Wrap\" in the command palette",
-        "長い行があるので、折り返しを切りました。折り返すにはコマンドパレットの「折り返しを切り替え」",
+        "Long lines: soft wrap is off. To wrap: \"Toggle Soft Wrap\" in the palette",
+        "長い行があるので、折り返しを切りました。折り返すにはパレットの「折り返しを切り替え」",
     ),
     (
         "Long lines: soft wrap is off. To wrap: :set wrap",
@@ -1487,7 +1485,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Linux ではエディタが入力欄のやり直すに Ctrl-Y しか割り当てない。文書の中と同じく、入力欄でも Ctrl-Shift-Z でやり直す",
     ),
     (
-        "On Linux with Vim on, Vim takes these Ctrl keys in the text before the shortcuts: Ctrl-R V A X D U F B E Y ^ O I L in Normal and Visual, Ctrl-W U O R T D Y in Insert. Ctrl-6 is read as Ctrl-^. So Ctrl-F (find), Ctrl-O (open file), Ctrl-D, Ctrl-E, Ctrl-6 (tab 6) and, in Insert, Ctrl-W (close tab), Ctrl-T (new tab) and Ctrl-Y (redo; Ctrl-Shift-z works in the text too) work as shortcuts only elsewhere (the find bar and Open File are also in the command palette). In Normal and Visual, Ctrl-A adds to a number as in Neovim (Select All is in the right-click menu); in Insert it still selects all.",
+        "On Linux with Vim on, Vim takes these Ctrl keys in the text before the shortcuts: Ctrl-R V A X D U F B E Y ^ O I L in Normal and Visual, Ctrl-W U O R T D Y in Insert. Ctrl-6 is read as Ctrl-^. So Ctrl-F (find), Ctrl-O (open file), Ctrl-D, Ctrl-E, Ctrl-6 (tab 6) and, in Insert, Ctrl-W (close tab), Ctrl-T (new tab) and Ctrl-Y (redo; Ctrl-Shift-z works in the text too) work as shortcuts only elsewhere (the find bar and Open File are also in the palette). In Normal and Visual, Ctrl-A adds to a number as in Neovim (Select All is in the right-click menu); in Insert it still selects all.",
         "Linux で Vim を入れていると、文書の中では Vim が次の Ctrl のキーをショートカットより先に取る: Normal と Visual の Ctrl-R V A X D U F B E Y ^ O I L、Insert の Ctrl-W U O R T D Y。Ctrl-6 は Ctrl-^ として読む。そのため Ctrl-F（検索）、Ctrl-O（ファイルを開く）、Ctrl-D、Ctrl-E、Ctrl-6（6 番目のタブ）と、Insert の Ctrl-W（タブを閉じる）・Ctrl-T（新しいタブ）・Ctrl-Y（やり直す。文書の中では Ctrl-Shift-z も効く）は、文書の外でだけショートカットとして効く（検索バーと「ファイルを開く」はコマンドパレットにもある）。Normal と Visual の Ctrl-A は Neovim と同じく数を足す（「すべて選択」は右クリックのメニューから）。Insert の Ctrl-A はすべて選択のまま。",
     ),
     (
@@ -1941,7 +1939,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Search backward for the word under the cursor, also inside longer words",
         "カーソルの単語を、長い単語の一部も含めて前へ検索する",
     ),
-    ("Search commands", "コマンドを検索"),
     (
         "Search files (open tabs, recent files, same folder)",
         "ファイルを検索（開いているタブ・最近使ったファイル・同じフォルダ）",
@@ -2430,8 +2427,8 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ),
     // 外で書き換えられたファイルを保存しようとして止めたとき（直すなら `DocumentNotice::message` と一緒に）
     (
-        "This file was changed elsewhere after it was opened. To overwrite: \"Save (Overwrite Other Changes)\", to reload: \"Reload File\" in the command palette",
-        "このファイルは開いたあとにほかで書き換えられています。上書きするにはコマンドパレットの「保存（ほかの変更を上書き）」、読み直すには「ファイルを読み直す」",
+        "This file was changed elsewhere after it was opened. To overwrite: \"Save (Overwrite Other Changes)\", to reload: \"Reload File\" in the palette",
+        "このファイルは開いたあとにほかで書き換えられています。上書きするにはパレットの「保存（ほかの変更を上書き）」、読み直すには「ファイルを読み直す」",
     ),
     (
         "This file was changed elsewhere after it was opened. To overwrite: :w!, to reload: :e!",

@@ -4,10 +4,10 @@
 //! 入力の読み分け（先頭の `>` でコマンドだけ）と並び（入力が空なら 3 つの段、そのほかは混ぜて同じ点数で比べる）は
 //! `zz-core` の [`zz_core::app::search_everywhere`]。ここは並んだ行を描き、選ばれた行をイベントにするだけ。
 //!
-//! 行の形はコマンドパレットと同じ（[`commands::row`]）: コマンドの行は名前・添え書き・右端にキー、
+//! 行の形は Vim の `:` の一覧と同じ（[`commands::row`]）: コマンドの行は名前・添え書き・右端にキー、
 //! ファイルの行はファイル名と、添え書きの位置にフォルダ（Go to File と同じ `~/…/`）。
 //! 印は添え書きと同じく小さく薄く、キーの左隣に出す: 最近使ったので上に来ているコマンドは `recently used`、
-//! 開いているタブは `open`。段の見出しは出さない（コマンドパレットも区切りを出さないので、それにそろえる）。
+//! 開いているタブは `open`。段の見出しは出さない。
 //! 選ばれたら、コマンドは [`PaletteEvent::Run`]、開いているタブは [`PaletteEvent::SelectTab`]、
 //! 開いていないファイルは [`PaletteEvent::OpenPath`]。プレビューは出さない。
 
@@ -22,7 +22,7 @@ use crate::i18n::t;
 use crate::palette_entries;
 
 pub(super) struct Everywhere {
-    /// コマンドの項目（コマンドパレットと同じもの。[`Row::Command`] の番号でこの並びを指す）
+    /// コマンドの項目（[`Row::Command`] の番号でこの並びを指す）
     entries: Vec<palette_entries::Entry>,
     /// 最近使った項目の番号（新しい順）
     recent: Vec<usize>,
@@ -100,6 +100,18 @@ impl Everywhere {
         ))
     }
 
+    /// 並べているコマンドの主に出す名前（並べる順。ファイルの行は飛ばす）
+    #[cfg(test)]
+    pub(super) fn command_names(&self) -> Vec<String> {
+        self.shown
+            .iter()
+            .filter_map(|listed| match listed.row {
+                Row::Command(index) => Some(self.entries.get(index)?.name.clone()),
+                Row::File(_) => None,
+            })
+            .collect()
+    }
+
     /// 並べている行（強調する文字を `[…]` で囲み、添え書きは ` | ` のあと、印は `<…>`。並べる順）
     #[cfg(test)]
     pub(super) fn marked_rows(&self) -> Vec<String> {
@@ -135,7 +147,7 @@ impl Everywhere {
             .into_any_element()
     }
 
-    /// 並べた行 1 つ（コマンドの行はコマンドパレットと同じ。ファイルの行も同じ形で、キーの代わりに印）
+    /// 並べた行 1 つ（コマンドの行は Vim の `:` の一覧と同じ。ファイルの行も同じ形で、キーの代わりに印）
     fn item(&self, listed: &Listed, colors: Colors) -> Option<CommandItem> {
         match listed.row {
             Row::Command(index) => {

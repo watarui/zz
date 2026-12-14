@@ -26,11 +26,10 @@ Machida,Tokyo,68,79,90,11,22,33,44,55,66,77,88,99,20,31,42,53,64,75,86,97,18,29,
 keys = "l"
 
 [[step]]
-keys.linux = "<C-S-p>"
-keys.mac = "<D-S-p>"
+keys = "<Shift><Shift>"
 
 [[step]]
-keys = "freeze columns up"
+keys = ">freeze columns up"
 
 [[step]]
 keys = "<CR>"
@@ -60,11 +59,10 @@ shot = "back-to-a"
 keys = "$"
 
 [[step]]
-keys.linux = "<C-S-p>"
-keys.mac = "<D-S-p>"
+keys = "<Shift><Shift>"
 
 [[step]]
-keys = "freeze columns up"
+keys = ">freeze columns up"
 
 [[step]]
 keys = "<CR>"
@@ -77,11 +75,10 @@ shot = "too-wide"
 
 # 固定をやめる（A・B 列もスクロールして隠れる）
 [[step]]
-keys.linux = "<C-S-p>"
-keys.mac = "<D-S-p>"
+keys = "<Shift><Shift>"
 
 [[step]]
-keys = "unfreeze"
+keys = ">unfreeze"
 
 [[step]]
 keys = "<CR>"

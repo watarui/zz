@@ -21,7 +21,7 @@ use super::{
 };
 use crate::actions::{
     CloseTab, CompareWithClipboard, CompareWithFile, CompareWithHead, CompareWithSaved,
-    ReopenClosedTab, ToggleCommandPalette,
+    ReopenClosedTab, ToggleSearchEverywhere,
 };
 use crate::host::memory::MemoryHost;
 use crate::registry::Compare;
@@ -197,8 +197,8 @@ fn comparing_with_another_tab_uses_its_unsaved_text(cx: &mut TestAppContext) {
         2,
     );
     let (workspace, cx) = open(cx, &host, Some(session));
-    act(cx, ToggleCommandPalette);
-    input(cx, "compare with tab");
+    act(cx, ToggleSearchEverywhere);
+    input(cx, ">compare with tab");
     press(cx, "enter");
     let (old, new) = compared(&workspace, cx).expect("the diff tab is selected");
     assert_eq!(old, side("first memo", "first memo"));
@@ -439,8 +439,8 @@ fn a_notice_from_the_palette_on_a_split_diff_goes_to_the_side_focused_on_return(
     let host = Arc::new(MemoryHost::default());
     let (workspace, cx) = open_clipboard_diff(cx, &host);
     split_and_focus_the_right(cx);
-    act(cx, ToggleCommandPalette);
-    input(cx, "tab: reopen closed");
+    act(cx, ToggleSearchEverywhere);
+    input(cx, ">tab: reopen closed");
     press(cx, "enter");
     assert_eq!(
         listing_notices(&workspace, cx),
@@ -448,7 +448,7 @@ fn a_notice_from_the_palette_on_a_split_diff_goes_to_the_side_focused_on_return(
     );
 }
 
-/// 開いているコマンドパレットに並ぶコマンドの名前
+/// 開いているすべてを検索に並ぶコマンドの名前
 fn palette_commands(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Vec<String> {
     workspace.read_with(cx, |workspace, cx| {
         workspace
@@ -463,11 +463,13 @@ fn palette_commands(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -
 fn the_palette_offers_only_commands_that_work_on_the_selected_tab(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
     let (workspace, cx) = open_clipboard_diff(cx, &host);
-    act(cx, ToggleCommandPalette);
+    act(cx, ToggleSearchEverywhere);
+    input(cx, ">");
     let on_diff = palette_commands(&workspace, cx);
     press(cx, "escape");
     select_tab(&workspace, cx, 1);
-    act(cx, ToggleCommandPalette);
+    act(cx, ToggleSearchEverywhere);
+    input(cx, ">");
     let on_document = palette_commands(&workspace, cx);
     let offers = |names: &[String], name: &str| names.iter().any(|offered| offered == name);
     assert!(offers(&on_diff, "diff: toggle split / unified"));
@@ -485,8 +487,8 @@ fn the_palette_offers_only_commands_that_work_on_the_selected_tab(cx: &mut TestA
 fn the_palette_switches_the_layout_of_the_selected_diff(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
     let (workspace, cx) = open_clipboard_diff(cx, &host);
-    act(cx, ToggleCommandPalette);
-    input(cx, "diff: toggle split");
+    act(cx, ToggleSearchEverywhere);
+    input(cx, ">diff: toggle split");
     press(cx, "enter");
     let view = selected_diff(&workspace, cx).expect("the diff tab is selected");
     assert_eq!(

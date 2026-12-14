@@ -13,7 +13,7 @@ use zz_core::config::{AppConfig, KeyStyle};
 use super::{
     act, file, input, open_path, open_with, palette_open, press, select_tab, selected_path, session,
 };
-use crate::actions::{OpenFilter, ToggleCommandPalette};
+use crate::actions::{OpenFilter, ToggleSearchEverywhere};
 use crate::document_view::{DocumentView, FocusPlace};
 use crate::host::memory::MemoryHost;
 use crate::test_support::keys;
@@ -175,8 +175,8 @@ fn switching_tabs_while_the_filter_input_is_focused(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn table_command_from_the_palette_keeps_keys_in_the_table(cx: &mut TestAppContext) {
     let (workspace, _text, table, cx) = open_text_and_table(cx);
-    act(cx, ToggleCommandPalette);
-    input(cx, "table: insert row below");
+    act(cx, ToggleSearchEverywhere);
+    input(cx, ">table: insert row below");
     press(cx, "enter");
     assert!(!palette_open(&workspace, cx));
     assert_eq!(text_of(&table, cx), "a,b,c\n,,\nd,e,f\ng,h,i\n");
@@ -190,7 +190,7 @@ fn table_command_from_the_palette_keeps_keys_in_the_table(cx: &mut TestAppContex
 #[gpui_kit::test]
 fn closing_the_palette_returns_focus_to_the_table(cx: &mut TestAppContext) {
     let (workspace, _text, table, cx) = open_text_and_table(cx);
-    act(cx, ToggleCommandPalette);
+    act(cx, ToggleSearchEverywhere);
     assert!(palette_open(&workspace, cx));
     assert_eq!(place(&table, cx), FocusPlace::Elsewhere);
     press(cx, "escape");

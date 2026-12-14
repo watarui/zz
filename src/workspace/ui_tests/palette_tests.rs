@@ -22,7 +22,7 @@ use super::{
     palette_open, press, render, select_last_tab, select_tab, selected, selected_document_text,
     selected_path, session, shown, tab_ids, untitled, with_vim, without_vim,
 };
-use crate::actions::{CloseTab, GoToFile, OpenFind, SelectTheme, ToggleCommandPalette};
+use crate::actions::{CloseTab, GoToFile, OpenFind, SelectTheme, ToggleSearchEverywhere};
 use crate::host::Session;
 use crate::host::memory::MemoryHost;
 use crate::test_support::{LogLine, capture_log};
@@ -56,10 +56,10 @@ fn dark_theme() -> AppConfig {
     appearance(Appearance::Dark)
 }
 
-/// コマンドパレットを開き、`command` を打って実行する
+/// すべてを検索を開き、`>` に続けて `command` を打って実行する
 fn run_from_palette(cx: &mut VisualTestContext, command: &str) {
-    act(cx, ToggleCommandPalette);
-    input(cx, command);
+    act(cx, ToggleSearchEverywhere);
+    input(cx, &format!(">{command}"));
     press(cx, "enter");
 }
 
@@ -80,10 +80,10 @@ fn soft_wraps(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Vec<
 fn another_palette_replaces_the_open_one_and_the_same_one_closes_it(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
     let (workspace, cx) = open(cx, &host, None);
-    act(cx, ToggleCommandPalette);
+    act(cx, ToggleSearchEverywhere);
     assert!(shown(&workspace, cx, |scope| matches!(
         scope,
-        PaletteScope::Commands
+        PaletteScope::Everywhere
     )));
     act(cx, GoToFile);
     assert!(shown(&workspace, cx, |scope| matches!(
@@ -105,7 +105,7 @@ fn closing_the_palette_returns_the_focus_to_the_tab(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
     let session = session(vec![untitled(1, "abc")], 1);
     let (workspace, cx) = open_with(cx, &host, Some(session), without_vim());
-    act(cx, ToggleCommandPalette);
+    act(cx, ToggleSearchEverywhere);
     press(cx, "escape");
     input(cx, "x");
     assert_eq!(
@@ -122,7 +122,7 @@ fn switching_tabs_closes_the_palette(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
     let session = session(vec![untitled(1, ""), untitled(2, "abc")], 1);
     let (workspace, cx) = open_with(cx, &host, Some(session), without_vim());
-    act(cx, ToggleCommandPalette);
+    act(cx, ToggleSearchEverywhere);
     press(cx, "ctrl-tab");
     assert_eq!(selected(&workspace, cx), 2);
     assert!(!palette_open(&workspace, cx));
@@ -187,16 +187,16 @@ fn a_file_that_cannot_be_read_keeps_the_theme_palette(cx: &mut TestAppContext) {
     assert_eq!(theme(cx), configured);
 }
 
-/// コマンドパレットを出している間に、開いている途中のファイルを読めずにタブを選び直したら、パレットを閉じる
+/// すべてを検索を出している間に、開いている途中のファイルを読めずにタブを選び直したら、パレットを閉じる
 /// （並べたコマンドは、閉じたタブのもの）。選び直したタブで打てる
 #[gpui_kit::test]
-fn a_file_that_cannot_be_read_closes_the_command_palette(cx: &mut TestAppContext) {
+fn a_file_that_cannot_be_read_closes_search_everywhere(cx: &mut TestAppContext) {
     let host = unreadable("/w/a.txt");
     let session = session(vec![untitled(1, "abc")], 1);
     let (workspace, cx) = open_with(cx, &host, Some(session), without_vim());
     host.hold_lane("/w/a.txt");
     open_path(&workspace, cx, "/w/a.txt");
-    act(cx, ToggleCommandPalette);
+    act(cx, ToggleSearchEverywhere);
     host.release_lane("/w/a.txt");
     cx.run_until_parked();
     assert_eq!(tab_ids(&workspace, cx), [1]);
@@ -396,7 +396,7 @@ fn the_palette_is_drawn_over_the_find_bar(cx: &mut TestAppContext) {
     let (_workspace, cx) = open(cx, &host, Some(session));
     cx.simulate_resize(gpui_kit::size(px(800.), px(600.)));
     act(cx, OpenFind);
-    act(cx, ToggleCommandPalette);
+    act(cx, ToggleSearchEverywhere);
     render(cx);
     cx.update(|window, cx| {
         let scale = window.scale_factor();
@@ -446,16 +446,16 @@ fn the_palette_is_drawn_over_the_find_bar(cx: &mut TestAppContext) {
 fn escape_closes_the_palette(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
     let (workspace, cx) = open(cx, &host, None);
-    act(cx, ToggleCommandPalette);
+    act(cx, ToggleSearchEverywhere);
     assert!(palette_open(&workspace, cx));
     press(cx, "escape");
     assert!(!palette_open(&workspace, cx));
     // もう一度開いて、同じ操作で閉じる
-    act(cx, ToggleCommandPalette);
-    act(cx, ToggleCommandPalette);
+    act(cx, ToggleSearchEverywhere);
+    act(cx, ToggleSearchEverywhere);
     assert!(!palette_open(&workspace, cx));
     // パレットの外を押しても閉じる
-    act(cx, ToggleCommandPalette);
+    act(cx, ToggleSearchEverywhere);
     // 左上の角（パレットはタイトルバーより下に出るので、そこはパレットの外）
     cx.simulate_click(
         gpui_kit::point(gpui_kit::px(2.), gpui_kit::px(2.)),
@@ -489,15 +489,15 @@ fn choosing_a_theme_applies_it(cx: &mut TestAppContext) {
 fn command_palette_runs_the_chosen_command(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
     let (workspace, cx) = open(cx, &host, None);
-    act(cx, ToggleCommandPalette);
-    input(cx, "workspace: new tab");
+    act(cx, ToggleSearchEverywhere);
+    input(cx, ">workspace: new tab");
     press(cx, "enter");
     assert!(!palette_open(&workspace, cx));
     assert_eq!(tab_ids(&workspace, cx), [1, 2]);
     assert_eq!(selected(&workspace, cx), 2);
 }
 
-/// 開いているコマンドパレットに並ぶ名前（並べる順）
+/// 開いているすべてを検索に並ぶコマンドの名前（並べる順）
 fn palette_names(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Vec<String> {
     workspace.read_with(cx, |workspace, cx| {
         workspace
@@ -518,7 +518,7 @@ fn a_command_run_from_the_palette_comes_first_next_time(cx: &mut TestAppContext)
         host.recent_commands(),
         [CommandId::TogglePin, CommandId::NewTab]
     );
-    act(cx, ToggleCommandPalette);
+    act(cx, ToggleSearchEverywhere);
     assert_eq!(
         palette_names(&workspace, cx)[..2],
         ["tab: toggle pin", "workspace: new tab"]
@@ -530,7 +530,7 @@ fn a_command_run_from_the_palette_comes_first_next_time(cx: &mut TestAppContext)
 fn saved_recent_commands_come_first(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default().with_recent_commands(&[CommandId::TogglePin]));
     let (workspace, cx) = open(cx, &host, None);
-    act(cx, ToggleCommandPalette);
+    act(cx, ToggleSearchEverywhere);
     assert_eq!(
         palette_names(&workspace, cx).first().map(String::as_str),
         Some("tab: toggle pin")
@@ -607,8 +607,8 @@ fn every_palette_marks_the_matched_characters(cx: &mut TestAppContext) {
     );
     let (workspace, cx) = open(cx, &host, None);
     open_path(&workspace, cx, "/w/a.txt");
-    act(cx, ToggleCommandPalette);
-    input(cx, "tab pi");
+    act(cx, ToggleSearchEverywhere);
+    input(cx, ">tab pi");
     assert_eq!(
         palette_marked(&workspace, cx).first().map(String::as_str),
         Some("[tab]: toggle [pi]n | Toggle Tab Pin")
@@ -780,14 +780,14 @@ fn opening_and_closing_the_palette_are_logged_with_the_reason(cx: &mut TestAppCo
     let session = session(vec![untitled(1, ""), untitled(2, "")], 1);
     let (_workspace, cx) = open_with(cx, &host, Some(session), without_vim());
     let toggled = capture_log(|| {
-        act(cx, ToggleCommandPalette);
+        act(cx, ToggleSearchEverywhere);
         act(cx, GoToFile);
         act(cx, GoToFile);
     });
     assert_eq!(
         palette_lines(&toggled),
         [
-            "palette.opened kind=commands",
+            "palette.opened kind=everywhere",
             "palette.closed by=replaced",
             "palette.opened kind=files",
             "palette.closed by=toggle",
@@ -801,7 +801,7 @@ fn opening_and_closing_the_palette_are_logged_with_the_reason(cx: &mut TestAppCo
         palette_lines(&dismissed),
         ["palette.opened kind=themes", "palette.closed by=dismissed"]
     );
-    act(cx, ToggleCommandPalette);
+    act(cx, ToggleSearchEverywhere);
     let switched = capture_log(|| press(cx, "ctrl-tab"));
     assert_eq!(palette_lines(&switched), ["palette.closed by=tab_switch"]);
 }
@@ -821,7 +821,7 @@ fn what_was_chosen_in_the_palette_is_logged_without_names(cx: &mut TestAppContex
     assert_eq!(
         palette_lines(&command),
         [
-            "palette.opened kind=commands",
+            "palette.opened kind=everywhere",
             "palette.chose kind=command id=workspace.new_tab",
             "palette.closed by=chosen",
         ]

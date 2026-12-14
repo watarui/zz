@@ -235,13 +235,12 @@ after = 1000
 [[step]]
 keys = "3GyyGp"
 
-# パレットの入力（コマンドパレット・ファイルの検索・Shift 2 回のすべてを検索）
+# パレットの入力（すべてを検索の > のあと・ファイルの検索・すべてを検索）
 [[step]]
-keys.linux = "<C-S-p>"
-keys.mac = "<D-S-p>"
+keys = "<Shift><Shift>"
 
 [[step]]
-keys = "ZZCANARY"
+keys = ">ZZCANARY"
 
 [[step]]
 keys = "<Esc>"
@@ -261,6 +260,7 @@ keys = "<Shift><Shift>"
 
 [[step]]
 wait_log = "double_shift.fired"
+count = 2
 
 [[step]]
 keys = "ZZCANARY"
@@ -279,11 +279,10 @@ wait_log = "file.saved name=note.md bytes=114"
 log = "document.handled"
 
 [[step]]
-keys.linux = "<C-S-p>"
-keys.mac = "<D-S-p>"
+keys = "<Shift><Shift>"
 
 [[step]]
-keys = "copy path<CR>"
+keys = ">copy path<CR>"
 
 # プレビューの検索バー（プレビューの / で開く。Linux の Ctrl-F はプレビューのキーが先に受ける）。/ で開いたバーは、
 # Enter で一致へ移って閉じる（そのあとの Esc はプレビューでは何もしない）
@@ -342,11 +341,10 @@ keys = "1gt"
 keys = "oZZCANARY unsaved<Esc>"
 
 [[step]]
-keys.linux = "<C-S-p>"
-keys.mac = "<D-S-p>"
+keys = "<Shift><Shift>"
 
 [[step]]
-keys = "compare with saved<CR>"
+keys = ">compare with saved<CR>"
 after = 500
 
 [[step]]

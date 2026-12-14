@@ -1,4 +1,4 @@
-//! すべてを検索の開閉と、選んだ行の実行。コマンドパレットの `recently used` と、パレットの Undo / Redo。
+//! すべてを検索の開閉と、選んだ行の実行。`>` の `recently used` と、パレットの Undo / Redo。
 //!
 //! すべてを検索そのもの（3 つの段・`>`・`:`・混ぜた並び・行ごとのイベント）は `palette_view` のテストに、
 //! 並べ方の決まりは `zz-core` の `app::search_everywhere` のテストにある。ここでは、ウインドウが開き閉じし、
@@ -15,7 +15,7 @@ use super::{
     selected, selected_document_text, selected_path, session, shown, tab_ids, untitled,
     without_vim,
 };
-use crate::actions::{CloseTab, ToggleCommandPalette, ToggleSearchEverywhere};
+use crate::actions::{CloseTab, GoToFile, ToggleSearchEverywhere};
 use crate::host::memory::MemoryHost;
 use crate::workspace::Workspace;
 
@@ -29,10 +29,10 @@ fn rows(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Vec<String
     })
 }
 
-/// コマンドパレットを開き、`command` を打って実行する
+/// すべてを検索を開き、`>` に続けて `command` を打って実行する
 fn run_from_palette(cx: &mut VisualTestContext, command: &str) {
-    act(cx, ToggleCommandPalette);
-    input(cx, command);
+    act(cx, ToggleSearchEverywhere);
+    input(cx, &format!(">{command}"));
     press(cx, "enter");
 }
 
@@ -50,16 +50,16 @@ fn the_same_action_closes_search_everywhere(cx: &mut TestAppContext) {
     )));
     act(cx, ToggleSearchEverywhere);
     assert!(!palette_open(&workspace, cx));
-    act(cx, ToggleCommandPalette);
+    act(cx, GoToFile);
     act(cx, ToggleSearchEverywhere);
     assert!(shown(&workspace, cx, |scope| matches!(
         scope,
         PaletteScope::Everywhere
     )));
-    act(cx, ToggleCommandPalette);
+    act(cx, GoToFile);
     assert!(shown(&workspace, cx, |scope| matches!(
         scope,
-        PaletteScope::Commands
+        PaletteScope::Files
     )));
 }
 
@@ -168,12 +168,13 @@ fn choosing_a_command_runs_and_remembers_it(cx: &mut TestAppContext) {
     );
 }
 
-/// コマンドパレットも、入力が空なら最近使ったものの右に `recently used` と添える（打ち始めたら添えない）
+/// `>` だけを打っても、最近使ったものの右に `recently used` と添える（続けて打ち始めたら添えない）
 #[gpui_kit::test]
-fn the_command_palette_marks_recent_commands(cx: &mut TestAppContext) {
+fn greater_than_alone_marks_recent_commands(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default().with_recent_commands(&[CommandId::TogglePin]));
     let (workspace, cx) = open(cx, &host, None);
-    act(cx, ToggleCommandPalette);
+    act(cx, ToggleSearchEverywhere);
+    input(cx, ">");
     let rows_now = rows(&workspace, cx);
     assert_eq!(
         rows_now.first().map(String::as_str),

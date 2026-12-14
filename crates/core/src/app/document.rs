@@ -82,25 +82,25 @@ impl TurnedOff {
                 crate::text!("Large text: syntax highlighting is off. To turn on: :set syntax")
             }
             (true, true, true, Plain) | (false, false, false, Plain) => crate::text!(
-                "Large text: soft wrap, invisibles and syntax highlighting are off. To turn on: \"Toggle Soft Wrap\", \"Toggle Invisibles\", \"Toggle Syntax Highlighting\" in the command palette"
+                "Large text: soft wrap, invisibles and syntax highlighting are off. To turn on: \"Toggle Soft Wrap\", \"Toggle Invisibles\", \"Toggle Syntax Highlighting\" in the palette"
             ),
             (true, true, false, Plain) => crate::text!(
-                "Large text: soft wrap and invisibles are off. To turn on: \"Toggle Soft Wrap\", \"Toggle Invisibles\" in the command palette"
+                "Large text: soft wrap and invisibles are off. To turn on: \"Toggle Soft Wrap\", \"Toggle Invisibles\" in the palette"
             ),
             (true, false, true, Plain) => crate::text!(
-                "Large text: soft wrap and syntax highlighting are off. To turn on: \"Toggle Soft Wrap\", \"Toggle Syntax Highlighting\" in the command palette"
+                "Large text: soft wrap and syntax highlighting are off. To turn on: \"Toggle Soft Wrap\", \"Toggle Syntax Highlighting\" in the palette"
             ),
             (false, true, true, Plain) => crate::text!(
-                "Large text: invisibles and syntax highlighting are off. To turn on: \"Toggle Invisibles\", \"Toggle Syntax Highlighting\" in the command palette"
+                "Large text: invisibles and syntax highlighting are off. To turn on: \"Toggle Invisibles\", \"Toggle Syntax Highlighting\" in the palette"
             ),
             (true, false, false, Plain) => crate::text!(
-                "Large text: soft wrap is off. To turn on: \"Toggle Soft Wrap\" in the command palette"
+                "Large text: soft wrap is off. To turn on: \"Toggle Soft Wrap\" in the palette"
             ),
             (false, true, false, Plain) => crate::text!(
-                "Large text: invisibles are off. To turn on: \"Toggle Invisibles\" in the command palette"
+                "Large text: invisibles are off. To turn on: \"Toggle Invisibles\" in the palette"
             ),
             (false, false, true, Plain) => crate::text!(
-                "Large text: syntax highlighting is off. To turn on: \"Toggle Syntax Highlighting\" in the command palette"
+                "Large text: syntax highlighting is off. To turn on: \"Toggle Syntax Highlighting\" in the palette"
             ),
         };
         Message::new(text)
@@ -604,7 +604,7 @@ impl DocumentNotice {
                 "This file was changed elsewhere after it was opened. To overwrite: :w!, to reload: :e!",
             ),
             Self::ChangedOnDisk(KeyStyle::Plain) => Message::new(
-                "This file was changed elsewhere after it was opened. To overwrite: \"Save (Overwrite Other Changes)\", to reload: \"Reload File\" in the command palette",
+                "This file was changed elsewhere after it was opened. To overwrite: \"Save (Overwrite Other Changes)\", to reload: \"Reload File\" in the palette",
             ),
             Self::Reloaded => Message::new("Reloaded: the file was changed elsewhere"),
             Self::LargeText(off, keymap) => off.message(keymap),
@@ -612,7 +612,7 @@ impl DocumentNotice {
                 Message::new("Long lines: soft wrap is off. To wrap: :set wrap")
             }
             Self::LongLine(KeyStyle::Plain) => Message::new(
-                "Long lines: soft wrap is off. To wrap: \"Toggle Soft Wrap\" in the command palette",
+                "Long lines: soft wrap is off. To wrap: \"Toggle Soft Wrap\" in the palette",
             ),
             Self::FileLoading => Message::new("The file is still loading"),
             Self::FileSaving => Message::new("The file is still being saved"),

@@ -19,8 +19,8 @@ fn leader(key: char) -> Leader {
             },
             LeaderCommand {
                 key: 'p',
-                command: CommandId::ToggleCommandPalette,
-                label: "Command palette",
+                command: CommandId::ToggleSearchEverywhere,
+                label: "Search everywhere",
             },
         ],
     }
@@ -77,7 +77,7 @@ fn leader_waits_for_the_next_key() {
         .collect();
     assert_eq!(
         listed,
-        [("f", "Go to File"), ("p", "Command palette")],
+        [("f", "Go to File"), ("p", "Search everywhere")],
         "割り当ての順に並べる"
     );
     assert_eq!(Waiting::Leader(Place::Normal).delay(), LEADER_GUIDE_DELAY);
@@ -109,7 +109,7 @@ fn unbound_keys_after_the_leader_do_nothing() {
 fn leader_keeps_visual_mode() {
     let mut vim = harness("a|bc", ' ');
     vim.keys("vl p");
-    assert_eq!(ran(&vim), [CommandId::ToggleCommandPalette]);
+    assert_eq!(ran(&vim), [CommandId::ToggleSearchEverywhere]);
     assert_eq!(vim.mode(), ModeKind::Visual);
     assert_eq!(vim.selected_text(), "bc");
 

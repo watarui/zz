@@ -679,18 +679,16 @@ mod tests {
     fn familiar_keys_on_both_oses(cx: &mut TestAppContext) {
         use crate::actions::{
             CloseTab, GoToFile, NewTab, OpenFile, OpenFind, Quit, ReopenClosedTab, Save,
-            ToggleCommandPalette,
         };
         use gpui_kit::base::input::{Copy, Cut, Paste};
         // Action・macOS・Linux
-        let familiar: [(&dyn Action, &str, &str); 12] = [
+        let familiar: [(&dyn Action, &str, &str); 11] = [
             (&Save, "cmd-s", "ctrl-s"),
             (&OpenFile, "cmd-o", "ctrl-o"),
             (&NewTab, "cmd-t", "ctrl-t"),
             (&CloseTab, "cmd-w", "ctrl-w"),
             (&ReopenClosedTab, "cmd-shift-t", "ctrl-shift-t"),
             (&OpenFind, "cmd-f", "ctrl-f"),
-            (&ToggleCommandPalette, "cmd-shift-p", "ctrl-shift-p"),
             (&GoToFile, "cmd-p", "ctrl-p"),
             (&Copy, "cmd-c", "ctrl-insert"),
             (&Cut, "cmd-x", "shift-delete"),

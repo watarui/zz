@@ -21,7 +21,7 @@ use super::{
     palette_open, press, select_tab, selected, selected_diff, selected_document_text,
     selected_path, session, tab_ids, with_vim,
 };
-use crate::actions::{CloseTab, GoToFile, NewTab, ToggleCommandPalette};
+use crate::actions::{CloseTab, GoToFile, NewTab, ToggleSearchEverywhere};
 use crate::document_view::FileOp;
 use crate::host::JobKind;
 use crate::host::memory::MemoryHost;
@@ -69,7 +69,7 @@ fn opening_a_file_on_a_held_lane_leaves_other_files_working(cx: &mut TestAppCont
         selected_document_text(&workspace, cx).as_deref(),
         Some("ef\n")
     );
-    act(cx, ToggleCommandPalette);
+    act(cx, ToggleSearchEverywhere);
     assert!(palette_open(&workspace, cx));
     press(cx, "escape");
     assert!(!palette_open(&workspace, cx));
@@ -477,7 +477,7 @@ fn preview(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Option<
     })
 }
 
-/// 同じフォルダのレーンが止まっていても、コマンドパレットもファイルの検索も開き、ファイルの検索はタブの候補を出す。
+/// 同じフォルダのレーンが止まっていても、すべてを検索もファイルの検索も開き、ファイルの検索はタブの候補を出す。
 /// 同じフォルダのファイルの候補は、離してから後ろに足す
 #[gpui_kit::test]
 fn go_to_file_on_a_held_folder_shows_the_tabs_and_adds_the_folder_later(cx: &mut TestAppContext) {
@@ -485,7 +485,7 @@ fn go_to_file_on_a_held_folder_shows_the_tabs_and_adds_the_folder_later(cx: &mut
     let (workspace, cx) = open_with(cx, &host, None, with_vim());
     open_path(&workspace, cx, "/w/abc.txt");
     host.hold_lane("/w");
-    act(cx, ToggleCommandPalette);
+    act(cx, ToggleSearchEverywhere);
     assert!(palette_open(&workspace, cx));
     press(cx, "escape");
     act(cx, GoToFile);

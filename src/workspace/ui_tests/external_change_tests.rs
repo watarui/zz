@@ -17,14 +17,14 @@ use super::{
     save_skipped_lines, select_last_tab, select_tab, selected_diff, selected_document_text,
     session, untitled, with_vim, without_vim,
 };
-use crate::actions::{CompareWithSaved, ReloadFile, Save, SaveOverwriting, ToggleCommandPalette};
+use crate::actions::{CompareWithSaved, ReloadFile, Save, SaveOverwriting, ToggleSearchEverywhere};
 use crate::host::Session;
 use crate::host::memory::MemoryHost;
 use crate::test_support::capture_log;
 use crate::workspace::Workspace;
 
 /// Vim を使わないときに止めた知らせ
-const CHANGED_ELSEWHERE_PLAIN: &str = "This file was changed elsewhere after it was opened. To overwrite: \"Save (Overwrite Other Changes)\", to reload: \"Reload File\" in the command palette";
+const CHANGED_ELSEWHERE_PLAIN: &str = "This file was changed elsewhere after it was opened. To overwrite: \"Save (Overwrite Other Changes)\", to reload: \"Reload File\" in the palette";
 
 /// Vim を使うときに止めた知らせ
 const CHANGED_ELSEWHERE_VIM: &str =
@@ -42,10 +42,10 @@ fn notice_text(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Opt
     })
 }
 
-/// コマンドパレットを開き、`command` を打って実行する
+/// すべてを検索を開き、`>` に続けて `command` を打って実行する
 fn run_from_palette(cx: &mut VisualTestContext, command: &str) {
-    act(cx, ToggleCommandPalette);
-    input(cx, command);
+    act(cx, ToggleSearchEverywhere);
+    input(cx, &format!(">{command}"));
     press(cx, "enter");
 }
 

@@ -17,55 +17,50 @@ line.170 = "line 170: CHANGED"
 shot = "opened"
 
 [[step]]
-keys.linux = "<C-S-p>"
-keys.mac = "<D-S-p>"
+keys = "<Shift><Shift>"
 
 [[step]]
-keys = "all lines<CR>"
+keys = ">all lines<CR>"
 after = 800
 
 [[step]]
 shot = "all-lines"
 
 [[step]]
-keys.linux = "<C-S-p>"
-keys.mac = "<D-S-p>"
+keys = "<Shift><Shift>"
 
 [[step]]
-keys = "next change<CR>"
+keys = ">next change<CR>"
 after = 500
 
 [[step]]
 shot = "next-1"
 
 [[step]]
-keys.linux = "<C-S-p>"
-keys.mac = "<D-S-p>"
+keys = "<Shift><Shift>"
 
 [[step]]
-keys = "next change<CR>"
+keys = ">next change<CR>"
 after = 500
 
 [[step]]
 shot = "next-2"
 
 [[step]]
-keys.linux = "<C-S-p>"
-keys.mac = "<D-S-p>"
+keys = "<Shift><Shift>"
 
 [[step]]
-keys = "previous change<CR>"
+keys = ">previous change<CR>"
 after = 500
 
 [[step]]
 shot = "previous"
 
 [[step]]
-keys.linux = "<C-S-p>"
-keys.mac = "<D-S-p>"
+keys = "<Shift><Shift>"
 
 [[step]]
-keys = "split<CR>"
+keys = ">split<CR>"
 after = 800
 
 [[step]]

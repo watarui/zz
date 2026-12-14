@@ -1,10 +1,4 @@
-//! コマンドの一覧と、一覧の 1 行の形（Vim の `:` の一覧とすべてを検索も同じ形を使う）。
-//!
-//! 打った文字での絞り込みと並べ替えは、一覧のコンポーネントに任せず `zz-core` のあいまい検索
-//! （[`fuzzy`]）でする。並べ方はすべてを検索の `>` と同じもの（[`zz_core::app::search_everywhere`] の
-//! [`Query::Commands`]）で、入力が空なら最近使ったものを上にして、その行の右に薄く `recently used` と添える
-//! （[`recently_used`]）。一覧には並べ替えた項目だけを渡す（`filterable(false)`）ので、一覧が返す行の番号は
-//! 並べ替えたあとの何番目か（[`Commands::chosen`] で項目に戻す）。
+//! コマンドの項目の一覧の 1 行の形（すべてを検索と Vim の `:` の一覧で使う）。
 //!
 //! 一致した文字は、あいまい検索が返した位置（[`fuzzy::emphasis`] で書記素の境界に広げたもの）を
 //! 一致の色（[`crate::theme::palette_match_color`]）で見せる（[`Marked`]）。太さは変えない（太さの段が少ない
@@ -15,17 +9,12 @@ use std::fmt::Write as _;
 use std::ops::Range;
 use std::rc::Rc;
 
-use gpui_kit::component::{
-    command::{Command, CommandItem},
-    h_flex,
-    kbd::Kbd,
-};
+use gpui_kit::component::{command::CommandItem, h_flex, kbd::Kbd};
 use gpui_kit::{
-    Action, AnyElement, HighlightStyle, Hsla, IntoElement as _, ParentElement as _, SharedString,
-    Styled as _, StyledText, div,
+    Action, HighlightStyle, Hsla, ParentElement as _, SharedString, Styled as _, StyledText, div,
 };
-use zz_core::app::fuzzy::{self, FuzzyQuery};
-use zz_core::app::search_everywhere::{Candidates, Listed, Query, Row};
+use zz_core::app::fuzzy;
+use zz_core::app::search_everywhere::Listed;
 
 use super::PaletteEvent;
 use crate::i18n::t;
@@ -48,99 +37,6 @@ impl Colors {
     }
 }
 
-/// コマンドパレットの中身
-pub(super) struct Commands {
-    entries: Vec<palette_entries::Entry>,
-    /// 最近使った項目の番号（新しい順）
-    recent: Vec<usize>,
-    /// 今の入力で並べた項目（並べる順。行は [`Row::Command`] だけ）
-    shown: Vec<Listed>,
-}
-
-impl Commands {
-    pub(super) fn new(entries: Vec<palette_entries::Entry>, recent: Vec<usize>) -> Self {
-        let mut commands = Self {
-            entries,
-            recent,
-            shown: Vec::new(),
-        };
-        commands.narrow("");
-        commands
-    }
-
-    /// 打った文字で絞り込み、一致の良い順に並べ直す。入力が空なら最近使ったものを上に、
-    /// 入力があれば点数が同じときだけ最近使ったものを上にする。
-    ///
-    /// 並べ方はすべてを検索の `>` のあとと同じ（ファイルを渡さない [`Query::Commands`]）。入力欄の文字は
-    /// 読み分けずにそのまま渡す（コマンドパレットでは `>` もふつうの字）
-    pub(super) fn narrow(&mut self, query: &str) {
-        let texts: Vec<Vec<&str>> = self
-            .entries
-            .iter()
-            .map(palette_entries::Entry::texts)
-            .collect();
-        let candidates = Candidates {
-            commands: &texts,
-            recent_commands: &self.recent,
-            files: &[],
-        };
-        self.shown = candidates.list(&Query::Commands(FuzzyQuery::new(query)));
-    }
-
-    /// 並べた行の項目
-    fn entry_at(&self, listed: &Listed) -> Option<&palette_entries::Entry> {
-        match listed.row {
-            Row::Command(index) => self.entries.get(index),
-            Row::File(_) => None,
-        }
-    }
-
-    /// 並べた `row` 行目の項目で決めたときのイベント
-    pub(super) fn chosen(&self, row: usize) -> Option<PaletteEvent> {
-        self.entry_at(self.shown.get(row)?).map(run)
-    }
-
-    /// 並べている項目の主に出す名前（並べる順）
-    #[cfg(test)]
-    pub(super) fn names(&self) -> Vec<String> {
-        self.shown
-            .iter()
-            .filter_map(|listed| self.entry_at(listed))
-            .map(|entry| entry.name.clone())
-            .collect()
-    }
-
-    /// 並べている行の名前と添え書き（強調する文字を `[…]` で囲み、印は `<…>`。並べる順）
-    #[cfg(test)]
-    pub(super) fn marked_rows(&self) -> Vec<String> {
-        self.shown
-            .iter()
-            .filter_map(|listed| Some((self.entry_at(listed)?, listed)))
-            .map(|(entry, listed)| {
-                let (title, detail) = marked(entry, listed.positions());
-                Marked::bracketed_row(&title, &detail, recently_used(listed))
-            })
-            .collect()
-    }
-
-    pub(super) fn list(&self, command: Command, colors: Colors) -> AnyElement {
-        let items = self.shown.iter().filter_map(|listed| {
-            let entry = self.entry_at(listed)?;
-            Some(entry_row(
-                entry,
-                listed.positions(),
-                recently_used(listed),
-                colors,
-            ))
-        });
-        command
-            .items(items)
-            .filterable(false)
-            .placeholder(t("Search commands"))
-            .into_any_element()
-    }
-}
-
 /// 項目を選んだときのイベント（実行することと、最近使ったものとして覚えるコマンド）
 pub(super) fn run(entry: &palette_entries::Entry) -> PaletteEvent {
     PaletteEvent::Run {
@@ -149,7 +45,7 @@ pub(super) fn run(entry: &palette_entries::Entry) -> PaletteEvent {
     }
 }
 
-/// 入力が空で、最近使ったので上に来ている行に添える印（コマンドパレットとすべてを検索で同じ）
+/// 入力が空で、最近使ったので上に来ている行に添える印
 pub(super) fn recently_used(listed: &Listed) -> Option<&'static str> {
     listed.recently_used().then(|| t("recently used"))
 }

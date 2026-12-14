@@ -438,7 +438,7 @@ mod tests {
     fn menus_without_a_cell_show_only_what_applies_there() {
         use crate::actions::{
             ClearFilter, DeleteRows, InsertRowAbove, InsertRowBelow, NoHeaderRow, OpenFilter,
-            OpenSort, ToggleCommandPalette, ToggleTable, UnfreezeColumns, UseThisRowAsHeader,
+            OpenSort, ToggleSearchEverywhere, ToggleTable, UnfreezeColumns, UseThisRowAsHeader,
         };
         let names = |actions: &[&dyn gpui_kit::Action]| -> Vec<&'static str> {
             let mut names: Vec<&str> = actions.iter().map(|action| action.name()).collect();
@@ -452,7 +452,7 @@ mod tests {
             &NoHeaderRow,
             &UnfreezeColumns,
             &ToggleTable,
-            &ToggleCommandPalette,
+            &ToggleSearchEverywhere,
         ];
         let row: Vec<&dyn gpui_kit::Action> = [
             &InsertRowAbove as &dyn gpui_kit::Action,

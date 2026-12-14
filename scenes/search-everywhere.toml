@@ -1,5 +1,5 @@
 # すべてを検索の中身（cargo xtask shot search-everywhere）。Shift 2 回は仮想のキーボードの素のキー（実機の
-# キーボードの割り当て直しを通らない）。先にコマンドパレットでコマンドを 2 つ実行し、ファイルを 3 つ開いて
+# キーボードの割り当て直しを通らない）。先に Space 2 回と > でコマンドを 2 つ実行し、ファイルを 3 つ開いて
 # 1 つ閉じておく
 about = "Shift 2 回ですべてを検索が開き、入力が空なら上から「最近使ったコマンド（recently used）」「開いているタブ（open）」「最近開いたファイル」。> だけを打つとコマンドだけ。Esc で閉じて Normal のまま（x で 1 文字消える）。Space 2 回でも開き、入力欄は空"
 open = ["a.txt", "b.txt", "c.txt"]
@@ -18,32 +18,28 @@ lines = 20
 
 # 不可視文字の表示を 2 回切り替える（元に戻る）。行番号も同じ
 [[step]]
-keys.linux = "<C-S-p>"
-keys.mac = "<D-S-p>"
+keys = "<Space><Space>"
 
 [[step]]
-keys = "toggle invisibles<CR>"
+keys = ">toggle invisibles<CR>"
 
 [[step]]
-keys.linux = "<C-S-p>"
-keys.mac = "<D-S-p>"
+keys = "<Space><Space>"
 
 [[step]]
-keys = "toggle invisibles<CR>"
+keys = ">toggle invisibles<CR>"
 
 [[step]]
-keys.linux = "<C-S-p>"
-keys.mac = "<D-S-p>"
+keys = "<Space><Space>"
 
 [[step]]
-keys = "toggle line numbers<CR>"
+keys = ">toggle line numbers<CR>"
 
 [[step]]
-keys.linux = "<C-S-p>"
-keys.mac = "<D-S-p>"
+keys = "<Space><Space>"
 
 [[step]]
-keys = "toggle line numbers<CR>"
+keys = ">toggle line numbers<CR>"
 
 # いま選んでいるタブを閉じる（Normal の Ctrl-W はタブを閉じる）
 [[step]]

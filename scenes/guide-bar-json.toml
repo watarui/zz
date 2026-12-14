@@ -55,11 +55,10 @@ keys = "gg"
 shot = "light-root"
 
 [[step]]
-keys.linux = "<C-S-p>"
-keys.mac = "<D-S-p>"
+keys = "<Shift><Shift>"
 
 [[step]]
-keys = "select theme<CR>"
+keys = ">select theme<CR>"
 
 [[step]]
 keys = "zz dark<CR>"

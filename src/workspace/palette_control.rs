@@ -2,7 +2,7 @@
 //!
 //! パレットそのもの（検索欄・一覧・プレビュー）は [`PaletteView`] の Entity で、ウインドウの型を知らない。
 //! ここは開くときに中身のデータを作って渡し、返ったイベントを今のタブへの操作に直す。
-//! - コマンド（このファイル。項目は [`crate::palette_entries`] で、選んでいるタブで効くものだけを並べる）
+//! - コマンドの項目（このファイル。[`crate::palette_entries`] の、選んでいるタブで効くものだけ。すべてを検索と `:` に並べる）
 //! - ファイルの検索・すべてを検索・テーマの選択（[`super::palette_sources`]。候補とテーマの名前を集める）
 //! - Vim の `:`（このファイル。`:` を押したタブを覚えておき、決めたら渡す・閉じたら取り消す）
 //!
@@ -15,7 +15,7 @@ use zz_core::app::tabs::TabsEvent;
 use zz_core::command::CommandId;
 
 use super::Workspace;
-use super::actions::{GoToFile, SelectTheme, ToggleCommandPalette, ToggleSearchEverywhere};
+use super::actions::{GoToFile, SelectTheme, ToggleSearchEverywhere};
 use crate::document_view::DocumentView;
 use crate::host::Answer;
 use crate::palette_entries;
@@ -32,7 +32,6 @@ pub(super) struct OpenPalette {
 
 /// 何のために開いたか（閉じたときの後始末と、同じ操作でもう一度押したら閉じる判断に使う）
 pub(super) enum PaletteScope {
-    Commands,
     Files,
     /// すべてを検索
     Everywhere,
@@ -46,19 +45,18 @@ impl PaletteScope {
     fn toggles(&self, other: &Self) -> bool {
         matches!(
             (self, other),
-            (Self::Commands, Self::Commands)
-                | (Self::Files, Self::Files)
+            (Self::Files, Self::Files)
                 | (Self::Everywhere, Self::Everywhere)
                 | (Self::Themes, Self::Themes)
         )
     }
 
-    /// 並べた中身が、開いたときのタブによるか（コマンドは選んでいるタブで効くもの、ファイルの検索は開いているタブと
-    /// 選んでいるタブのフォルダのファイル、すべてを検索はコマンドと開いているタブ、`:` は押したタブに渡す）。テーマは、
+    /// 並べた中身が、開いたときのタブによるか（ファイルの検索は開いているタブと選んでいるタブのフォルダのファイル、
+    /// すべてを検索は選んでいるタブで効くコマンドと開いているタブ、`:` は押したタブに渡す）。テーマは、
     /// どのタブにもよらない
     pub(super) const fn belongs_to_tab(&self) -> bool {
         match self {
-            Self::Commands | Self::Files | Self::Everywhere | Self::Ex(_) => true,
+            Self::Files | Self::Everywhere | Self::Ex(_) => true,
             Self::Themes => false,
         }
     }
@@ -66,7 +64,6 @@ impl PaletteScope {
     /// ログの名前（`palette.opened kind=`）
     const fn name(&self) -> &'static str {
         match self {
-            Self::Commands => "commands",
             Self::Files => "files",
             Self::Everywhere => "everywhere",
             Self::Themes => "themes",
@@ -103,12 +100,9 @@ impl PaletteClosedBy {
 }
 
 impl Workspace {
-    /// パレット（コマンド・ファイルの検索・すべてを検索・テーマの選択）を開く操作の受け口
+    /// パレット（すべてを検索・ファイルの検索・テーマの選択）を開く操作の受け口
     pub(super) fn palette_actions(root: Div, cx: &mut Context<Self>) -> Div {
-        root.on_action(cx.listener(|this, _: &ToggleCommandPalette, window, cx| {
-            this.toggle_command_palette(window, cx);
-        }))
-        .on_action(cx.listener(|this, _: &GoToFile, window, cx| {
+        root.on_action(cx.listener(|this, _: &GoToFile, window, cx| {
             this.go_to_file(window, cx);
         }))
         .on_action(cx.listener(|this, _: &SelectTheme, window, cx| {
@@ -119,19 +113,7 @@ impl Workspace {
         }))
     }
 
-    fn toggle_command_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.open_palette(
-            PaletteScope::Commands,
-            |this, _, cx| {
-                let (entries, recent) = this.palette_entries_and_recent(cx);
-                PaletteContent::Commands { entries, recent }
-            },
-            window,
-            cx,
-        );
-    }
-
-    /// パレットに並べる操作と、そのうち最近使ったものの番号（新しい順。コマンドパレットとすべてを検索で同じ）
+    /// すべてを検索に並べる操作と、そのうち最近使ったものの番号（新しい順）
     pub(super) fn palette_entries_and_recent(
         &self,
         cx: &App,
@@ -294,7 +276,7 @@ impl Workspace {
             PaletteScope::Themes => {
                 crate::theme::apply(&self.config, window, cx);
             }
-            PaletteScope::Commands | PaletteScope::Files | PaletteScope::Everywhere => {}
+            PaletteScope::Files | PaletteScope::Everywhere => {}
         }
         self.focus_selected(window, cx);
         cx.notify();

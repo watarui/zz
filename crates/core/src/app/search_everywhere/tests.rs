@@ -239,9 +239,9 @@ fn a_higher_score_wins_over_the_section_order() {
     );
 }
 
-/// `>` のあとは、コマンドパレットと同じ並び（ファイルは出ない）。入力が空なら最近使ったものに印
+/// `>` のあとは、最近使ったものを優先した [`fuzzy::rank`] の並び（ファイルは出ない）。入力が空なら最近使ったものに印
 #[test]
-fn greater_than_ranks_commands_like_the_command_palette() {
+fn greater_than_ranks_only_commands_with_recent_ones_first() {
     let commands = names(&[
         "tab: close to the right",
         "workspace: new tab",
@@ -508,9 +508,9 @@ proptest! {
         }
     }
 
-    /// `>` のあとは、コマンドパレット（最近使ったものを優先して [`fuzzy::rank`]）と同じ並びで、ファイルは出ない
+    /// `>` のあとは、最近使ったものを優先した [`fuzzy::rank`] の並びで、ファイルは出ない
     #[test]
-    fn greater_than_is_the_command_palette(owned in owned(), query in text(), spaces in "[ ]{0,3}") {
+    fn greater_than_lists_only_commands(owned in owned(), query in text(), spaces in "[ ]{0,3}") {
         let commands = owned.commands();
         let files = owned.files();
         let candidates = Candidates { commands: &commands, recent_commands: &owned.recent, files: &files };

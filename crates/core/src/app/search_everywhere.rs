@@ -3,7 +3,7 @@
 //! # 入力の読み分け（[`Query::parse`]）
 //!
 //! - 先頭が `>`（[`COMMANDS_PREFIX`]）: コマンドだけを探す（[`Query::Commands`]）。`>` のあとの空白は捨てる。
-//!   並びはコマンドパレットと同じ（[`fuzzy::rank`] に、最近使ったコマンドを優先するものとして渡す）。
+//!   並びは [`fuzzy::rank`] に、最近使ったコマンドを優先するものとして渡したもの。
 //! - そのほか: ファイルとコマンドを混ぜて探す（[`Query::Mixed`]）。`:` もふつうの字として探す
 //!   （Ex コマンドは Normal の `:` から打つ）。
 //!
@@ -119,7 +119,7 @@ pub struct FileItem<'a> {
 /// 並べる材料: Shell の項目を、比べる文字列と番号にしたもの
 #[derive(Debug, Clone, Copy)]
 pub struct Candidates<'a> {
-    /// コマンドの項目ごとの、比べる文字列（最初が名前。コマンドパレットと同じ項目・同じ文字列）
+    /// コマンドの項目ごとの、比べる文字列（最初が名前）
     pub commands: &'a [Vec<&'a str>],
     /// 最近使ったコマンドの、[`Self::commands`] の中の番号（新しい順。`RecentCommands::order` が返すもの）。
     /// 範囲の外と 2 度目は無視する
@@ -295,7 +295,7 @@ impl Candidates<'_> {
         files.chain(commands).collect()
     }
 
-    /// `>` のとき: コマンドだけを、コマンドパレットと同じ並べ方で
+    /// `>` のとき: コマンドだけを、最近使ったものを優先して
     fn commands_only(&self, query: &FuzzyQuery) -> Vec<Listed> {
         let recent = self.recent();
         fuzzy::rank(query, self.commands, self.recent_commands)

@@ -48,11 +48,10 @@ wait_log = "change_marks.computed marks=4"
 shot = "light"
 
 [[step]]
-keys.linux = "<C-S-p>"
-keys.mac = "<D-S-p>"
+keys = "<Shift><Shift>"
 
 [[step]]
-keys = "select theme<CR>"
+keys = ">select theme<CR>"
 
 [[step]]
 keys = "zz dark<CR>"

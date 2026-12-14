@@ -238,7 +238,7 @@ impl Doc {
     fn shortcuts(&mut self, shortcuts: &[AppCommandKeys]) {
         self.heading(2, crate::text!("App shortcuts"));
         self.paragraph(crate::text!(
-            "Keys are written as the app reads them (cmd = Command, alt = Option on macOS). The view toggles share one family: ctrl-cmd on macOS, ctrl-alt on Linux. Commands without keys are in the command palette."
+            "Keys are written as the app reads them (cmd = Command, alt = Option on macOS). The view toggles share one family: ctrl-cmd on macOS, ctrl-alt on Linux. Commands without keys are in the palette."
         ));
         let mut rows = Vec::new();
         for shortcut in shortcuts {
@@ -450,7 +450,6 @@ mod tests {
                 command('d', CommandId::CompareWithHead, "Compare with HEAD"),
                 command('f', CommandId::GoToFile, "Go to File"),
                 command('k', CommandId::ShowKeys, "Keys"),
-                command('p', CommandId::ToggleCommandPalette, "Command Palette"),
             ],
         }
     }
@@ -599,7 +598,6 @@ mod tests {
                 ["`<Leader>d`", "Compare with HEAD `diff.compare_with_head`"],
                 ["`<Leader>f`", "Go to File `palette.go_to_file`"],
                 ["`<Leader>k`", "Keys `zz.show_keys`"],
-                ["`<Leader>p`", "Command Palette `palette.commands`"],
             ]
         );
         assert!(
@@ -636,7 +634,7 @@ mod tests {
             ["`<Leader>f`", "Save `file.save` (changed in settings)"]
         );
         assert_eq!(
-            listed[6],
+            listed[5],
             ["`<Leader>w`", "Save `file.save` (changed in settings)"]
         );
         assert_eq!(listed[1][1], "Find `find.open`", "変えていない行");

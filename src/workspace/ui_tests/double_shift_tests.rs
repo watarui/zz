@@ -109,7 +109,7 @@ fn two_shifts_open_and_two_more_close(cx: &mut TestAppContext) {
 fn two_shifts_replace_another_palette(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
     let (workspace, cx) = open(cx, &host, None);
-    act(cx, crate::actions::ToggleCommandPalette);
+    act(cx, crate::actions::GoToFile);
     tap_shift(cx);
     tap_shift(cx);
     assert!(everywhere_shown(&workspace, cx));
@@ -266,24 +266,24 @@ fn a_scroll_on_the_table_counts_too(cx: &mut TestAppContext) {
     assert!(!palette_open(&workspace, cx));
 }
 
-/// パレット（画面いっぱいの層がマウスを遮る）の上でスクロールしても数え直す（コマンドパレットのまま）
+/// パレット（画面いっぱいの層がマウスを遮る）の上でスクロールしても数え直す（ファイルの検索のまま）
 #[gpui_kit::test]
 fn a_scroll_on_the_palette_counts_too(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
     let (workspace, cx) = open(cx, &host, None);
-    act(cx, crate::actions::ToggleCommandPalette);
+    act(cx, crate::actions::GoToFile);
     tap_shift(cx);
     scroll_center_with(cx, Modifiers::none());
     tap_shift(cx);
     assert!(shown(&workspace, cx, |scope| matches!(
         scope,
-        PaletteScope::Commands
+        PaletteScope::Files
     )));
     scroll_center_with(cx, Modifiers::shift());
     tap_shift(cx);
     assert!(shown(&workspace, cx, |scope| matches!(
         scope,
-        PaletteScope::Commands
+        PaletteScope::Files
     )));
 }
 

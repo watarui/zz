@@ -12,7 +12,7 @@ use super::{
     act, input, keymap, open_path, open_with, palette_open, press, reload_settings,
     selected_document_text, session, untitled, wait_for_persist, without_vim,
 };
-use crate::actions::{NewTab, ToggleCommandPalette};
+use crate::actions::{NewTab, ToggleSearchEverywhere};
 use crate::host::memory::MemoryHost;
 use crate::host::{DataKind, JobKind};
 use crate::workspace::Workspace;
@@ -117,8 +117,8 @@ fn recent_commands_wait_on_their_lane_while_editing_goes_on(cx: &mut TestAppCont
     let (workspace, cx) = open_plain(cx, &host);
     let lane = host.data_lane(DataKind::SaveRecentCommands);
     host.hold_lane(&lane);
-    act(cx, ToggleCommandPalette);
-    input(cx, "New Tab");
+    act(cx, ToggleSearchEverywhere);
+    input(cx, ">New Tab");
     press(cx, "enter");
     assert!(!palette_open(&workspace, cx));
     assert_eq!(

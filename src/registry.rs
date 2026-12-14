@@ -54,11 +54,10 @@ use crate::actions::{
     OpenFile, OpenFilter, OpenFind, OpenLog, OpenReplace, OpenSettings, OpenSort, OpenSyntaxFolder,
     OpenThemesFolder, PREVIEW_CONTEXT, PreviousDiffChange, PreviousTab, Quit, ReloadFile,
     ReopenClosedTab, ResetColumnWidths, RevealInFileManager, SORT_CONTEXT, Save, SaveAs,
-    SaveOverwriting, SelectNextOccurrence, SelectTheme, ShowKeys, TABLE_CONTEXT,
-    ToggleCommandPalette, ToggleDiffLayout, ToggleDiffScope, ToggleHighlight, ToggleInvisibles,
-    ToggleKeyGuide, ToggleLineNumbers, TogglePin, TogglePreview, ToggleReadOnly,
-    ToggleSearchEverywhere, ToggleSoftWrap, ToggleTable, ToggleVim, UnfreezeColumns,
-    UseSelectionForFind, UseThisRowAsHeader,
+    SaveOverwriting, SelectNextOccurrence, SelectTheme, ShowKeys, TABLE_CONTEXT, ToggleDiffLayout,
+    ToggleDiffScope, ToggleHighlight, ToggleInvisibles, ToggleKeyGuide, ToggleLineNumbers,
+    TogglePin, TogglePreview, ToggleReadOnly, ToggleSearchEverywhere, ToggleSoftWrap, ToggleTable,
+    ToggleVim, UnfreezeColumns, UseSelectionForFind, UseThisRowAsHeader,
 };
 
 use zz_core::app::document::DocumentEvent;
@@ -741,19 +740,24 @@ pub fn commands() -> Vec<CommandRow> {
                 &[],
             )
             .menu(MenuGroup::FileOpen, zz_core::text!("Open…")),
-        command(CommandId::ToggleCommandPalette, ToggleCommandPalette)
-            .key(Primary("shift-p"))
-            .menu(MenuGroup::ViewPickers, zz_core::text!("Command Palette"))
-            .body_menu(
-                BodyMenuGroup::Palette,
-                zz_core::text!("Command Palette…"),
-                BodyMenuState::Plain,
-            )
-            .table_menu(
-                TableMenuGroup::Palette,
-                zz_core::text!("Command Palette…"),
-                TableMenuState::Plain,
-            ),
+        // 既定のショートカットは付けない（開くのは Shift 2 回と `<Leader><Space>`。`[keys.shortcuts]` で付けられる）
+        command(CommandId::ToggleSearchEverywhere, ToggleSearchEverywhere).palette(
+            PaletteGroup::Workspace,
+            "palette: search everywhere",
+            zz_core::text!("Search Everywhere"),
+            &["all files commands anything"],
+        )
+        .menu(MenuGroup::ViewPickers, zz_core::text!("Search Everywhere"))
+        .body_menu(
+            BodyMenuGroup::Palette,
+            zz_core::text!("Search Everywhere…"),
+            BodyMenuState::Plain,
+        )
+        .table_menu(
+            TableMenuGroup::Palette,
+            zz_core::text!("Search Everywhere…"),
+            TableMenuState::Plain,
+        ),
         command(CommandId::GoToFile, GoToFile)
             .key(Primary("p"))
             .palette(
@@ -763,13 +767,6 @@ pub fn commands() -> Vec<CommandRow> {
                 &["find file open recent"],
             )
             .menu(MenuGroup::ViewPickers, zz_core::text!("Go to File…")),
-        // 既定のショートカットは付けない（開くのは Shift 2 回と `<Leader><Space>`。`[keys.shortcuts]` で付けられる）
-        command(CommandId::ToggleSearchEverywhere, ToggleSearchEverywhere).palette(
-            PaletteGroup::Workspace,
-            "palette: search everywhere",
-            zz_core::text!("Search Everywhere"),
-            &["all files commands anything"],
-        ),
         command(CommandId::SelectTheme, SelectTheme)
             .palette(
                 PaletteGroup::Workspace,

@@ -14,7 +14,7 @@ use zz_core::command::CommandId;
 use zz_core::message;
 
 use super::{act, input, last_notice, open_with, press, session, untitled, with_vim};
-use crate::actions::{InstallShellCommand, ToggleCommandPalette};
+use crate::actions::{InstallShellCommand, ToggleSearchEverywhere};
 use crate::host::memory::MemoryHost;
 use crate::host::{Installed, NotInstalled};
 use crate::palette_entries::{PaletteGroupScope, entries};
@@ -42,8 +42,8 @@ fn open_returning(
 
 /// パレットで `zz: install shell command` を走らせる
 fn install_from_palette(cx: &mut VisualTestContext) {
-    act(cx, ToggleCommandPalette);
-    input(cx, "zz: install shell command");
+    act(cx, ToggleSearchEverywhere);
+    input(cx, ">zz: install shell command");
     press(cx, "enter");
 }
 

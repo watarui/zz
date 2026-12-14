@@ -734,7 +734,7 @@ blinking = "solid"
 [keys.leader]
 d = "none"
 w = "file.save"
-" " = "palette.commands"
+" " = "palette.go_to_file"
 f = "file_finder.togle"
 ab = "file.save"
 "#,
@@ -743,7 +743,7 @@ ab = "file.save"
         let mut expected = KeysConfig::default().leader;
         expected.insert('d', None);
         expected.insert('w', Some(CommandId::Save));
-        expected.insert(' ', Some(CommandId::ToggleCommandPalette));
+        expected.insert(' ', Some(CommandId::GoToFile));
         assert_eq!(outcome.config.keys.leader, expected);
         assert_eq!(keys(&outcome), ["keys.leader.\"ab\"", "keys.leader.\"f\""]);
         assert_eq!(

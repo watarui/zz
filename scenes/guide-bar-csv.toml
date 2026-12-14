@@ -45,11 +45,10 @@ keys = "3G04f,l"
 shot = "light-extra-cell"
 
 [[step]]
-keys.linux = "<C-S-p>"
-keys.mac = "<D-S-p>"
+keys = "<Shift><Shift>"
 
 [[step]]
-keys = "select theme<CR>"
+keys = ">select theme<CR>"
 
 [[step]]
 keys = "zz dark<CR>"

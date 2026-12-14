@@ -17,7 +17,7 @@ use super::{
 };
 use crate::actions::{
     CloseOtherTabs, CloseTab, CloseTabsToRight, CompareWithClipboard, NewTab, OpenFind,
-    ReopenClosedTab, SaveAs, ToggleCommandPalette,
+    ReopenClosedTab, SaveAs, ToggleSearchEverywhere,
 };
 use crate::host::memory::MemoryHost;
 use crate::test_support::set_clipboard;
@@ -674,12 +674,12 @@ fn the_key_reopens_from_the_find_bar(cx: &mut TestAppContext) {
     }
 }
 
-/// コマンドパレットを開いていても、キーで開き直す（タブが移るのでパレットは閉じる）
+/// すべてを検索を開いていても、キーで開き直す（タブが移るのでパレットは閉じる）
 #[gpui_kit::test]
 fn the_key_reopens_while_the_palette_is_open(cx: &mut TestAppContext) {
     let host = three_files();
     let (workspace, cx) = close_the_second_of_two(cx, &host, with_vim());
-    act(cx, ToggleCommandPalette);
+    act(cx, ToggleSearchEverywhere);
     assert!(palette_open(&workspace, cx));
     press(cx, &primary("shift-t"));
     assert_eq!(

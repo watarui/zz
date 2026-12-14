@@ -1,4 +1,4 @@
-//! パレット: コマンド・ファイルの検索・すべてを検索・テーマの選択・Vim の `:`。
+//! パレット: すべてを検索・ファイルの検索・テーマの選択・Vim の `:`。
 //!
 //! ウインドウ（Workspace）とは別の Entity で、ウインドウの型を知らない。開くときに中身のデータ
 //! （[`PaletteContent`]）を受け取り、選ばれたことは [`PaletteEvent`] のデータで返す（effects as data）。
@@ -8,7 +8,7 @@
 //! 絞り込みと並べ替えはどの種類も自前でする（一覧のコンポーネントの絞り込みは使わない）。打つたびに
 //! [`PaletteView::narrowed`] が種類ごとに並べ直し、一覧には並べたものだけを渡す。
 //! 一覧の高さはどの種類も同じで、見えている行がちょうど整数個になる高さ（[`list_height`]）。
-//! - コマンドの一覧（項目は [`crate::palette_entries`]）と、一覧の 1 行の形 — [`commands`]
+//! - コマンドの項目（[`crate::palette_entries`]）の一覧の 1 行の形 — [`commands`]
 //! - ファイルの検索（一覧の下にプレビュー） — [`files`]
 //! - すべてを検索（ファイルとコマンドを 1 つの一覧で。読み分けと並びは `zz-core` の `app::search_everywhere`） — [`everywhere`]
 //! - テーマの選択（今のテーマの行から始め、選んでいる行を試しに当てる） — [`themes`]
@@ -56,12 +56,6 @@ const TOP: Pixels = px(44.);
 
 /// 開くときに渡す中身
 pub enum PaletteContent {
-    /// コマンドの一覧（並べる順）と、そのうち最近使ったものの番号（新しい順。入力が空なら上に並べ、
-    /// 入力があれば点数が同じときだけ上にする）
-    Commands {
-        entries: Vec<palette_entries::Entry>,
-        recent: Vec<usize>,
-    },
     /// ファイルの検索の候補と、候補の中身を読む入口。`directory` は並べている同じフォルダのファイル（届いたら
     /// 候補の後ろに足す。選んでいるファイルがなければ `None`）
     Files {
@@ -69,7 +63,8 @@ pub enum PaletteContent {
         previews: Box<dyn PreviewSource>,
         directory: Option<HostFuture<Vec<PathBuf>>>,
     },
-    /// すべてを検索: コマンドの一覧と最近使ったものの番号（コマンドパレットと同じ）と、ファイルの候補
+    /// すべてを検索: コマンドの一覧（並べる順）と、そのうち最近使ったものの番号（新しい順。入力が空なら上に並べ、
+    /// 入力があれば点数が同じときだけ上にする）と、ファイルの候補
     /// （開いているタブと最近開いたファイル。`zz_core::app::search_everywhere::file_candidates` で作ったもの）
     Everywhere {
         entries: Vec<palette_entries::Entry>,
@@ -127,7 +122,6 @@ pub struct PaletteView {
 
 /// 開いている中身（種類ごとの状態）
 enum OpenContent {
-    Commands(commands::Commands),
     Files(files::Files),
     Everywhere(everywhere::Everywhere),
     Themes(themes::Themes),
@@ -145,9 +139,6 @@ impl PaletteView {
         let subscriptions = vec![Self::close_on_escape(window.window_handle(), cx)];
         let mut initial_row = None;
         let content = match content {
-            PaletteContent::Commands { entries, recent } => {
-                OpenContent::Commands(commands::Commands::new(entries, recent))
-            }
             PaletteContent::Files {
                 candidates,
                 previews,
@@ -222,7 +213,6 @@ impl PaletteView {
     fn confirm(&mut self, row: usize, window: &mut Window, cx: &mut Context<Self>) {
         self.narrow_to_query(cx);
         let event = match &self.content {
-            OpenContent::Commands(commands) => commands.chosen(row),
             OpenContent::Files(files) => files.chosen(row),
             OpenContent::Everywhere(everywhere) => everywhere.chosen(row),
             OpenContent::Themes(themes) => themes.name(row).map(PaletteEvent::ChooseTheme),
@@ -285,7 +275,7 @@ impl PaletteView {
                     cx.emit(PaletteEvent::PreviewTheme(name));
                 }
             }
-            OpenContent::Commands(_) | OpenContent::Everywhere(_) | OpenContent::Ex(_) => {}
+            OpenContent::Everywhere(_) | OpenContent::Ex(_) => {}
         }
     }
 
@@ -327,7 +317,6 @@ impl PaletteView {
         }
         self.query = query.to_string();
         match &mut self.content {
-            OpenContent::Commands(commands) => commands.narrow(&self.query),
             OpenContent::Files(files) => files.narrow(&self.query),
             OpenContent::Everywhere(everywhere) => everywhere.narrow(&self.query),
             OpenContent::Themes(themes) => themes.narrow(&self.query),
@@ -341,10 +330,7 @@ impl PaletteView {
     pub fn preview_text(&self, cx: &gpui_kit::App) -> Option<String> {
         match &self.content {
             OpenContent::Files(files) => Some(files.preview_text(cx)),
-            OpenContent::Commands(_)
-            | OpenContent::Everywhere(_)
-            | OpenContent::Themes(_)
-            | OpenContent::Ex(_) => None,
+            OpenContent::Everywhere(_) | OpenContent::Themes(_) | OpenContent::Ex(_) => None,
         }
     }
 
@@ -352,7 +338,6 @@ impl PaletteView {
     #[cfg(test)]
     pub fn marked_rows(&self) -> Vec<String> {
         match &self.content {
-            OpenContent::Commands(commands) => commands.marked_rows(),
             OpenContent::Files(files) => files.marked_rows(),
             OpenContent::Everywhere(everywhere) => everywhere.marked_rows(),
             OpenContent::Themes(themes) => themes.marked_rows(),
@@ -366,15 +351,13 @@ impl PaletteView {
         self.state.read(cx).query(cx).to_string()
     }
 
-    /// コマンドの一覧に並べている名前（並べる順。ほかの種類なら空）。ウインドウのテストで確かめる
+    /// すべてを検索に並べているコマンドの名前（並べる順。ファイルの行は飛ばす。ほかの種類なら空）。ウインドウの
+    /// テストで確かめる
     #[cfg(test)]
     pub fn command_names(&self) -> Vec<String> {
         match &self.content {
-            OpenContent::Commands(commands) => commands.names(),
-            OpenContent::Files(_)
-            | OpenContent::Everywhere(_)
-            | OpenContent::Themes(_)
-            | OpenContent::Ex(_) => Vec::new(),
+            OpenContent::Everywhere(everywhere) => everywhere.command_names(),
+            OpenContent::Files(_) | OpenContent::Themes(_) | OpenContent::Ex(_) => Vec::new(),
         }
     }
 
@@ -412,7 +395,6 @@ impl Render for PaletteView {
         let list_height = list_height::in_window(window);
         let command = self.command(list_height, cx);
         let (list, preview) = match &self.content {
-            OpenContent::Commands(commands) => (commands.list(command, colors), None),
             OpenContent::Files(files) => (
                 files.list(command, colors),
                 // 候補がないときは、前に選んでいた候補のプレビューを残さない
@@ -432,7 +414,7 @@ impl Render for PaletteView {
             }
         };
         let theme = cx.theme();
-        // ファイルの検索は、一覧の下にプレビューを出す（検索欄はコマンドパレットと同じ位置）
+        // ファイルの検索は、一覧の下にプレビューを出す（検索欄はほかのパレットと同じ位置）
         let body = v_flex().child(list).children(preview);
         // 画面いっぱいの透明な層に載せ、パレットの外を押したら閉じる
         div()

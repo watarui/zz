@@ -62,7 +62,6 @@ pub struct KeysConfig {
 /// `<Leader>` のあとの 1 文字の既定の割り当て
 const DEFAULT_LEADER: &[(char, CommandId)] = &[
     ('f', CommandId::GoToFile),
-    ('p', CommandId::ToggleCommandPalette),
     (' ', CommandId::ToggleSearchEverywhere),
     ('/', CommandId::OpenFind),
     ('d', CommandId::CompareWithHead),
@@ -154,7 +153,6 @@ mod tests {
                 ('f', CommandId::GoToFile),
                 ('k', CommandId::ShowKeys),
                 ('m', CommandId::TogglePreview),
-                ('p', CommandId::ToggleCommandPalette),
             ]
         );
         keys.leader.insert('d', None);

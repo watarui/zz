@@ -42,11 +42,10 @@ wait_log = "change_marks.computed marks=1"
 shot = "changed-light"
 
 [[step]]
-keys.linux = "<C-S-p>"
-keys.mac = "<D-S-p>"
+keys = "<Shift><Shift>"
 
 [[step]]
-keys = "revert this change<CR>"
+keys = ">revert this change<CR>"
 
 [[step]]
 wait_log = "change_marks.reverted"
@@ -68,11 +67,10 @@ wait_log = "change_marks.computed marks=1"
 count = 2
 
 [[step]]
-keys.linux = "<C-S-p>"
-keys.mac = "<D-S-p>"
+keys = "<Shift><Shift>"
 
 [[step]]
-keys = "select theme<CR>"
+keys = ">select theme<CR>"
 
 [[step]]
 keys = "zz dark<CR>"
@@ -86,11 +84,10 @@ count = 3
 shot = "changed-dark"
 
 [[step]]
-keys.linux = "<C-S-p>"
-keys.mac = "<D-S-p>"
+keys = "<Shift><Shift>"
 
 [[step]]
-keys = "revert this change<CR>"
+keys = ">revert this change<CR>"
 
 [[step]]
 wait_log = "change_marks.reverted"
