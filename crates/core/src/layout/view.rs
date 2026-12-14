@@ -39,6 +39,9 @@ pub const UNDERLINE: f32 = 1.0;
 /// 選んだ改行の幅（空白の幅に対する割合）
 pub const NEWLINE_WIDTH: f32 = 0.5;
 
+/// スクロールバーのつまみの最短の長さ（px。エディタコンポーネントの既定と同じ）
+pub const THUMB_MIN_LENGTH: f32 = 48.0;
+
 /// 選択をどう塗るか
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SelectionShape {
@@ -207,6 +210,41 @@ pub struct Scrollbar {
     pub thumb_top: f32,
     pub thumb_bottom: f32,
     pub marks: Vec<RulerMark>,
+}
+
+impl Scrollbar {
+    /// 長さ `track` px の溝の中の、つまみの上端と下端（px）。短すぎるつまみは [`THUMB_MIN_LENGTH`] まで伸ばし、
+    /// 伸ばした分だけ、上端が動ける範囲を縮める（いちばん上で溝の上端、いちばん下で溝の下端に着く）
+    #[must_use]
+    pub fn thumb(&self, track: f32) -> Range<f32> {
+        let (length, movable) = self.lengths(track);
+        let top = if movable > 0.0 {
+            (self.thumb_top / movable) * (track - length)
+        } else {
+            0.0
+        };
+        top..top + length
+    }
+
+    /// つまみの上端を溝の `top` px に置いたときの、いちばん上の画面の行の割合（[`top_at`] に渡す。
+    /// [`Self::thumb`] の逆）
+    #[must_use]
+    pub fn fraction_at(&self, top: f32, track: f32) -> f32 {
+        let (length, movable) = self.lengths(track);
+        let room = track - length;
+        if room > 0.0 {
+            (top / room).clamp(0.0, 1.0) * movable
+        } else {
+            0.0
+        }
+    }
+
+    /// つまみの長さ（px）と、つまみの上端が動ける割合
+    fn lengths(&self, track: f32) -> (f32, f32) {
+        let share = (self.thumb_bottom - self.thumb_top).clamp(0.0, 1.0);
+        let length = (share * track).max(THUMB_MIN_LENGTH).min(track.max(0.0));
+        (length, 1.0 - share)
+    }
 }
 
 /// 描くものの列
@@ -841,6 +879,48 @@ impl RowEstimate {
         let index = self.extra.partition_point(|&(measured, _)| measured < line);
         line + index.checked_sub(1).map_or(0, |index| self.extra[index].1)
     }
+}
+
+impl RowEstimate {
+    /// 頭から `row` 番目（0 始まり）の画面の行。テキストの終わりより後ろは、最後の行の最後の画面の行
+    fn at(&self, row: usize, line_count: usize, cache: &LayoutCache) -> LineRow {
+        // `before(line) <= row` の、いちばん後ろの行（`before` は行について増える）
+        let (mut low, mut high) = (0, line_count);
+        while high - low > 1 {
+            let middle = low + (high - low) / 2;
+            if self.before(middle) <= row {
+                low = middle;
+            } else {
+                high = middle;
+            }
+        }
+        LineRow {
+            line: low,
+            row: (row - self.before(low).min(row)).min(cache.row_count(low) - 1),
+        }
+    }
+}
+
+/// スクロールバーの溝の割合 `fraction`（つまみの上端の位置。[`Scrollbar::fraction_at`]）に、いちばん上に見せる
+/// 画面の行。溝の長さは、つまみと同じく「全部の画面の行 + 画面の分 − 1」で、測っていない行は画面の行 1 つと数える
+#[must_use]
+pub fn top_at<T: TextSource + ?Sized>(
+    text: &T,
+    fraction: f32,
+    screen: &Screen,
+    cache: &LayoutCache,
+) -> LineRow {
+    let estimate = RowEstimate::new(cache);
+    let total = estimate.before(text.line_count());
+    let length = super::as_f64(total + screen.visible_rows() - 1);
+    let row = (f64::from(fraction.clamp(0.0, 1.0)) * length).round();
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "0 以上で、画面の行の数より小さい"
+    )]
+    let row = row as usize;
+    estimate.at(row.min(total - 1), text.line_count(), cache)
 }
 
 fn scrollbar<T: TextSource + ?Sized>(

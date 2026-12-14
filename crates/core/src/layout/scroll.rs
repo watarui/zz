@@ -153,6 +153,83 @@ impl Scroll {
     }
 }
 
+impl Scroll {
+    /// 画面の行 `rows` だけ下へ（負なら上へ）送る。いちばん上は、テキストの頭から最後の行の最後の画面の行まで
+    /// （スクロールバーの溝の長さと同じ範囲）。測っていない行は、画面の行 1 つと数える
+    #[must_use]
+    pub fn down<T: TextSource + ?Sized>(self, rows: isize, text: &T, cache: &LayoutCache) -> Self {
+        let last_line = text.line_count() - 1;
+        let last = LineRow {
+            line: last_line,
+            row: cache.row_count(last_line) - 1,
+        };
+        let top = LineRow {
+            line: self.top.line.min(last_line),
+            row: self
+                .top
+                .row
+                .min(cache.row_count(self.top.line.min(last_line)) - 1),
+        };
+        let count = rows.unsigned_abs();
+        let top = if rows < 0 {
+            up(top, count, cache)
+        } else {
+            down(top, count, last, cache)
+        };
+        Self { top, ..self }
+    }
+
+    /// 横に `dx` px 右へ（負なら左へ）送る（折り返すときは送らない）。左端は行の頭より左へ行かず、右は覚えている
+    /// 行のいちばん右の端（行の終わりの空白 1 つまで）が画面の右端に来る所まで
+    #[must_use]
+    pub fn right(self, dx: f64, screen: &Screen, cache: &LayoutCache) -> Self {
+        if screen.soft_wrap == SoftWrap::On {
+            return self;
+        }
+        let widest = cache
+            .lines()
+            .map(|(_, layout)| layout.x_of(layout.len()))
+            .fold(0.0, f64::max);
+        let limit = (widest + f64::from(screen.space_width) - f64::from(screen.width)).max(0.0);
+        let edge = (self.left.edge(cache, screen) + dx).clamp(0.0, limit);
+        let line = self.left.line;
+        let chunk = cache.line(line).map_or(0, |layout| layout.chunk_at_x(edge));
+        let start = cache.line(line).map_or(0.0, |layout| layout.chunk_x(chunk));
+        Self {
+            left: Left {
+                line,
+                chunk,
+                x: edge - start,
+            },
+            ..self
+        }
+    }
+}
+
+/// ホイールで送った量のうち、まだ画面の行に満たない端数（px）
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Wheel {
+    rest: f32,
+}
+
+impl Wheel {
+    /// 下へ `dy` px（負なら上へ）回した分を、行の高さ `line_height` の画面の行の数にする。満たない分は次に回す
+    pub fn rows(&mut self, dy: f32, line_height: f32) -> isize {
+        if !(dy.is_finite() && line_height.is_finite() && line_height > 0.0) {
+            return 0;
+        }
+        let total = self.rest + dy / line_height;
+        let rows = total.trunc();
+        self.rest = total - rows;
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "1 回に回す量は、画面の行の数として小さい"
+        )]
+        let rows = rows as isize;
+        rows
+    }
+}
+
 /// 行が変わったあとも残る、元の行 `line` の番号: ずれた行（[`LineChange::moved`]）か、中身が変わった所の中で
 /// 同じ番号の行。変わった所が短くなって、その番号の行がなくなったら `None`
 fn kept_line(change: LineChange, line: usize) -> Option<usize> {
@@ -248,6 +325,28 @@ pub(crate) fn up(at: LineRow, count: usize, cache: &LayoutCache) -> LineRow {
     }
 }
 
+/// `at` から `count` 画面の行だけ下（`last` より下へは行かない）
+fn down(at: LineRow, count: usize, last: LineRow, cache: &LayoutCache) -> LineRow {
+    let LineRow { mut line, mut row } = at;
+    let mut count = count;
+    loop {
+        let rest = cache.row_count(line) - 1 - row;
+        if count <= rest {
+            return LineRow {
+                line,
+                row: row + count,
+            }
+            .min(last);
+        }
+        count -= rest + 1;
+        line += 1;
+        row = 0;
+        if line > last.line {
+            return last;
+        }
+    }
+}
+
 fn follow_left(
     left: Left,
     line: usize,
@@ -317,6 +416,77 @@ mod tests {
 
     fn lines(count: usize) -> StringText {
         StringText::new("x\n".repeat(count))
+    }
+
+    /// 下へ送ると、いちばん上が画面の行の数だけ下がる。テキストの頭より上と、最後の行より下へは行かない
+    #[test]
+    fn scrolling_down_stops_at_the_last_line() {
+        let text = lines(10);
+        let cache = LayoutCache::default();
+        assert_eq!(
+            top(0).down(3, &text, &cache).top,
+            LineRow { line: 3, row: 0 }
+        );
+        assert_eq!(
+            top(3).down(-2, &text, &cache).top,
+            LineRow { line: 1, row: 0 }
+        );
+        assert_eq!(top(1).down(-5, &text, &cache).top, LineRow::default());
+        // 10 行と、最後の改行のあとの空の行
+        assert_eq!(
+            top(8).down(100, &text, &cache).top,
+            LineRow { line: 10, row: 0 }
+        );
+    }
+
+    /// 折り返した行の中の画面の行も 1 つずつ数える
+    #[test]
+    fn scrolling_down_counts_wrapped_rows() {
+        let text = StringText::new(format!("{}\nb\nc", "a".repeat(45)));
+        let screen = screen(5, SoftWrap::On);
+        let mut cache = LayoutCache::default();
+        measure(&mut cache, 0, &"a".repeat(45), &screen);
+        assert_eq!(
+            top(0).down(2, &text, &cache).top,
+            LineRow { line: 0, row: 2 }
+        );
+        assert_eq!(
+            top(0).down(4, &text, &cache).top,
+            LineRow { line: 2, row: 0 }
+        );
+        assert_eq!(
+            top(2).down(-2, &text, &cache).top,
+            LineRow { line: 0, row: 2 }
+        );
+    }
+
+    /// 横に送るのは、行の頭から、覚えている行のいちばん右の端が画面の右端に来る所まで
+    #[test]
+    fn scrolling_right_stays_within_the_widest_line() {
+        let screen = screen(5, SoftWrap::Off);
+        let mut cache = LayoutCache::default();
+        measure(&mut cache, 0, &"a".repeat(30), &screen);
+        let edge = |scroll: Scroll| scroll.left.edge(&cache, &screen);
+        assert_eq!(edge(top(0).right(50.0, &screen, &cache)), 50.0);
+        // 30 マスと空白 1 つ分が 20 マスの画面に収まる所
+        assert_eq!(edge(top(0).right(500.0, &screen, &cache)), 110.0);
+        assert_eq!(edge(top(0).right(-5.0, &screen, &cache)), 0.0);
+        // 折り返すときは送らない
+        let wrapped = Screen {
+            soft_wrap: SoftWrap::On,
+            ..screen
+        };
+        assert_eq!(top(0).right(50.0, &wrapped, &cache), top(0));
+    }
+
+    /// ホイールの端数は、画面の行に満ちるまでためる
+    #[test]
+    fn the_wheel_keeps_the_rest_of_a_row() {
+        let mut wheel = Wheel::default();
+        assert_eq!(wheel.rows(15.0, 20.0), 0);
+        assert_eq!(wheel.rows(15.0, 20.0), 1);
+        assert_eq!(wheel.rows(-50.0, 20.0), -2);
+        assert_eq!(wheel.rows(f32::NAN, 20.0), 0);
     }
 
     fn top(line: usize) -> Scroll {

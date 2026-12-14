@@ -396,6 +396,61 @@ fn the_scrollbar_estimates_unmeasured_lines() {
     );
 }
 
+/// つまみは溝の割合を px にしたもの。短すぎるつまみは最短の長さまで伸ばし、両端に着ける
+#[test]
+fn the_thumb_has_a_minimum_length() {
+    let bar = |top: f32, bottom: f32| Scrollbar {
+        thumb_top: top,
+        thumb_bottom: bottom,
+        marks: Vec::new(),
+    };
+    assert_eq!(bar(0.25, 0.75).thumb(200.0), 50.0..150.0);
+    assert_eq!(bar(0.25, 0.75).fraction_at(50.0, 200.0), 0.25);
+    // 1% のつまみは 48 px。上端は 0 から 200 − 48 まで
+    assert_eq!(bar(0.0, 0.01).thumb(200.0), 0.0..48.0);
+    assert_eq!(bar(0.99, 1.0).thumb(200.0), 152.0..200.0);
+    assert_eq!(bar(0.99, 1.0).fraction_at(152.0, 200.0), 0.99);
+    assert_eq!(bar(0.0, 0.01).fraction_at(-10.0, 200.0), 0.0);
+}
+
+/// 溝の割合から、いちばん上の画面の行を選ぶ（つまみの逆。折り返した行は画面の行で数える）
+#[test]
+fn the_top_follows_the_fraction_of_the_track() {
+    let text = StringText::new(format!("{}\n{}", "a".repeat(45), "b\n".repeat(98)));
+    let selections = selections(&[(0, 0)], 0);
+    let screen = screen(10, SoftWrap::On);
+    let mut cache = LayoutCache::default();
+    measure_all(
+        &input(&text, &selections),
+        Scroll::default(),
+        &screen,
+        &mut cache,
+    );
+    // 溝は 102 + 10 - 1 = 111 の画面の行
+    assert_eq!(
+        top_at(&text, 0.0, &screen, &cache),
+        LineRow { line: 0, row: 0 }
+    );
+    assert_eq!(
+        top_at(&text, 2.0 / 111.0, &screen, &cache),
+        LineRow { line: 0, row: 2 }
+    );
+    assert_eq!(
+        top_at(&text, 3.0 / 111.0, &screen, &cache),
+        LineRow { line: 1, row: 0 }
+    );
+    assert_eq!(
+        top_at(&text, 1.0, &screen, &cache),
+        LineRow { line: 99, row: 0 }
+    );
+    let scroll = Scroll {
+        top: top_at(&text, 50.0 / 111.0, &screen, &cache),
+        ..Scroll::default()
+    };
+    let list = view(&input(&text, &selections), scroll, &screen, &cache, 0);
+    assert_eq!(list.scrollbar.thumb_top, 50.0 / 111.0);
+}
+
 /// 測った文字列は、もう 1 度配置するために、同じ中身で作り直せる
 #[test]
 fn a_planned_piece_can_be_made_again() {
