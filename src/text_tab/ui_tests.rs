@@ -478,6 +478,21 @@ fn saving_while_composing_writes_after_the_commit(cx: &mut TestAppContext) {
     );
 }
 
+/// 書いている間にタブを閉じようとしたら、書けたら失うものがないので、尋ねずに書き終えるのを待ってから閉じる
+#[gpui_kit::test]
+fn closing_while_writing_waits_for_the_write(cx: &mut TestAppContext) {
+    let (host, workspace, _, cx) = open_file(cx, "/w/a.txt", "one\n", text_pane_config());
+    host.hold_lane("/w/a.txt");
+    keys(cx, "x:w<enter>");
+    act(cx, CloseTab);
+    assert!(!cx.has_pending_prompt());
+    assert_eq!(selected_path(&workspace, cx).as_deref(), Some("/w/a.txt"));
+    host.release_lane("/w/a.txt");
+    cx.run_until_parked();
+    assert_eq!(file_text(&host, "/w/a.txt").as_deref(), Some("ne\n"));
+    assert_eq!(selected_path(&workspace, cx), None);
+}
+
 /// `:wa` は、保存していない変更のあるテキストのタブも書く
 #[gpui_kit::test]
 fn write_all_saves_text_tabs(cx: &mut TestAppContext) {

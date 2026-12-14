@@ -44,6 +44,9 @@ pub(super) struct Writing {
     outcome: WriteOutcome,
     /// `:wa` で書いているなら、ほかで書き換えられていて書かなかったことを知らせる先（このタブでは知らせない）
     changed_elsewhere: Option<ChangedElsewhere>,
+    /// 書き終えたことの合図（[`TextTab::write_finished`]）。送る側は送らずに、書き終えて `Writing` を捨てるときに
+    /// 一緒に落ちて、受け口を閉じる。受け口は、待つ側に写しを渡すために持つ
+    finished: (smol::channel::Sender<()>, smol::channel::Receiver<()>),
 }
 
 /// `:wa` で、ほかで書き換えられていて書かなかったことを知らせる先
@@ -86,6 +89,19 @@ impl TextTab {
             .as_ref()
             .map(|writing| writing.outcome.clone())
             .filter(WriteOutcome::is_writing)
+    }
+
+    /// 裏で書いている保存を書き終えたら（書けなかったときも、タブを閉じたときも）終わる Future。書いていなければ
+    /// `None`。書き終えてから、閉じるかを決め直すのに使う（[`CloseCheck::AfterWriting`]。Workspace）。終わるのは、
+    /// 書き終えた処理（[`Self::write_ended`]）を済ませたあとの、次の仕事の番
+    ///
+    /// [`CloseCheck::AfterWriting`]: zz_core::app::document::CloseCheck::AfterWriting
+    pub fn write_finished(&self) -> Option<impl Future<Output = ()> + use<>> {
+        let finished = self.writing.as_ref()?.finished.1.clone();
+        Some(async move {
+            // 送る側は送らずに落ちるだけなので、`recv` は書き終えたときに `Err` で終わる
+            let _ = finished.recv().await;
+        })
     }
 
     /// 終了する・ウインドウを閉じるとき（裏の保存を待ったあと）: 書けた保存を付帯情報にだけ当て、セッションに保存済みの
@@ -371,6 +387,7 @@ impl TextTab {
             after,
             outcome,
             changed_elsewhere: None,
+            finished: smol::channel::bounded(1),
         });
         cx.spawn_in(window, async move |this, cx| {
             written.await;

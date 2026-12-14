@@ -4,6 +4,8 @@
 //! 差分ビューアは保存するものも失うものもないので、セッションに残さず、閉じるときも確かめない。
 //! テキストのタブは、設定の `editor.text_pane` を入れたときだけ作る（`TextTab`）。
 
+use std::pin::Pin;
+
 use gpui_kit::{AnyView, App, Entity, Window};
 use zz_core::app::document::{CloseCheck, SaveForce, SaveVerdict, Snapshot};
 
@@ -116,6 +118,15 @@ impl TabContent {
             Self::Document(view) => view.read(cx).writes_in_flight().collect(),
             Self::Text(tab) => tab.read(cx).write_in_flight().into_iter().collect(),
             Self::Diff(_) => Vec::new(),
+        }
+    }
+
+    /// 裏で書いている保存を書き終えたら終わる Future（書いていなければ `None`。閉じるかを、書き終えてから決め直す）
+    pub fn write_finished(&self, cx: &App) -> Option<Pin<Box<dyn Future<Output = ()>>>> {
+        match self {
+            Self::Document(view) => Some(Box::pin(view.read(cx).write_finished()?)),
+            Self::Text(tab) => Some(Box::pin(tab.read(cx).write_finished()?)),
+            Self::Diff(_) => None,
         }
     }
 
