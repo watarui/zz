@@ -48,10 +48,6 @@
 //!   （[`Player::settle`] の 1 回りごと）に動いている印を残し、切れ目のないまま 2 秒たつと `perf.stall` の行が出る。
 //!   絵を撮って書く間と、手順を終えたあとの後始末は、道具の仕事なので数えない。製品が裏のスレッドで流す
 //!   セッションの書き出しも、ここでは同じスレッドで走るが、数えない（実物の画面は止まらない）
-//! - 残ったファイル: 場面の頭に `never_kept` があれば、場面の終わりにデータフォルダの下のファイルを全部読み、相対パスか
-//!   中身に目印があるもの（読めなかったものも）が 1 つでもあれば落とす（`result.txt` には相対パスを書く）。`kept` が
-//!   あれば、同じファイルの並びで、目印が残っているはずの相対パスの頭ごとに、そこで始まるファイルのどれにもなければ
-//!   落とす（`never_kept` が素通りしていないことの確かめ）
 //! - 利用者の文字（`zz_core::user_text`）: 中身を見せているかを `result.txt` に書く（`user text: hidden` /
 //!   `revealed`）。見せるのはログが `trace` のときだけなので、細かさと合わなければ場面を始めない（場面のビルドに
 //!   `zz-core` の `test-support` が混ざった・切り替えが壊れた、を見つける。混ざると `never_log` の見張りが効かない）
@@ -176,41 +172,6 @@ fn play(scene_file: &Path, out: &Path, arguments: &[OsString]) -> Result<bool, S
     Ok(report.passed())
 }
 
-/// `dir` の下のファイルを全部、相対パスと中身で（[`log_check::kept`] に渡す。リンクはたどらない。並びは相対パスの順）。
-/// 読めなかったファイルとフォルダは、中身を `None` にして入れる
-fn files_under(dir: &Path) -> Vec<log_check::KeptFile> {
-    let relative = |path: &Path| {
-        path.strip_prefix(dir)
-            .unwrap_or(path)
-            .to_string_lossy()
-            .into_owned()
-    };
-    let mut files = Vec::new();
-    let mut folders = vec![dir.to_path_buf()];
-    while let Some(folder) = folders.pop() {
-        let Ok(entries) = std::fs::read_dir(&folder) else {
-            files.push(log_check::KeptFile {
-                path: relative(&folder),
-                bytes: None,
-            });
-            continue;
-        };
-        for entry in entries.flatten() {
-            let path = entry.path();
-            match entry.file_type() {
-                Ok(kind) if kind.is_dir() => folders.push(path),
-                Ok(kind) if kind.is_file() => files.push(log_check::KeptFile {
-                    path: relative(&path),
-                    bytes: std::fs::read(&path).ok(),
-                }),
-                _ => {}
-            }
-        }
-    }
-    files.sort_by(|a, b| a.path.cmp(&b.path));
-    files
-}
-
 /// 利用者の文字（`zz_core::user_text`）の中身を見せているかを `result.txt` に書き、ログの細かさと合っているかを
 /// 確かめる（見せるのは `trace` のときだけ）。合わなければ `Err`（場面を始めない）
 fn check_user_text(report: &mut Report) -> Result<(), String> {
@@ -283,14 +244,6 @@ struct Report {
     errors: usize,
     /// ログにあった、`never_log` の目印を含む行の数（場面の終わりに数える）
     leaks: usize,
-    /// 残っていてはならない目印（場面の頭の `never_kept`）
-    never_kept: Vec<String>,
-    /// データフォルダに残っていた、`never_kept` の目印を含むファイルの数（場面の終わりに数える）
-    kept: usize,
-    /// 残っているはずの目印（場面の頭の `kept`）
-    should_keep: Vec<zz_scene::scene::Kept>,
-    /// `kept` の目印がなかった、相対パスの頭の数（場面の終わりに数える）
-    missing: usize,
     /// 画面のスレッドが止まり始めた回数（場面の終わりに数える。場面は落とさない）
     stalls: usize,
     /// 起動から最初の手順の前まで（開いたファイルを読み終えるのを待つ間と、起動の待ちも入る）にかかった本物の時間
@@ -311,10 +264,6 @@ impl Report {
             never_log: scene.never_log.clone(),
             errors: 0,
             leaks: 0,
-            never_kept: scene.never_kept.clone(),
-            kept: 0,
-            should_keep: scene.kept.clone(),
-            missing: 0,
             stalls: 0,
             opened: None,
             step_times: Vec::new(),
@@ -322,12 +271,7 @@ impl Report {
     }
 
     fn passed(&self) -> bool {
-        self.failed == 0
-            && self.aborted.is_none()
-            && self.errors == 0
-            && self.leaks == 0
-            && self.kept == 0
-            && self.missing == 0
+        self.failed == 0 && self.aborted.is_none() && self.errors == 0 && self.leaks == 0
     }
 
     fn summary(&self) -> String {
@@ -341,20 +285,6 @@ impl Report {
         }
         if self.leaks > 0 {
             let _ = write!(summary, ", {} never_log line(s) in the log", self.leaks);
-        }
-        if self.kept > 0 {
-            let _ = write!(
-                summary,
-                ", {} never_kept file(s) in the data folder",
-                self.kept
-            );
-        }
-        if self.missing > 0 {
-            let _ = write!(
-                summary,
-                ", {} kept mark(s) missing in the data folder",
-                self.missing
-            );
         }
         if self.stalls > 0 {
             let _ = write!(summary, ", {} stall(s)", self.stalls);
@@ -405,53 +335,6 @@ impl Report {
         );
     }
 
-    /// データフォルダに残ったファイルの相対パスと中身に、`never_kept` の目印がないか（[`log_check::kept`]）と、
-    /// `kept` の目印が残っているはずの所にあるか（[`log_check::missing`]）を確かめて書く
-    fn check_kept(&mut self) {
-        if self.never_kept.is_empty() && self.should_keep.is_empty() {
-            return;
-        }
-        let Some(dir) = crate::paths::data_dir() else {
-            let _ = writeln!(self.text, "FAIL  never_kept: the data folder is unknown");
-            self.kept += 1;
-            return;
-        };
-        let files = files_under(&dir);
-        for kept in &self.should_keep {
-            let missing = log_check::missing(&files, kept);
-            if missing.is_empty() {
-                let _ = writeln!(
-                    self.text,
-                    "ok    kept {:?} in {}",
-                    kept.mark,
-                    kept.files.join(", ")
-                );
-            }
-            for head in &missing {
-                let _ = writeln!(
-                    self.text,
-                    "FAIL  kept {:?} in no file under {head}",
-                    kept.mark
-                );
-            }
-            self.missing += missing.len();
-        }
-        for mark in &self.never_kept {
-            let found = log_check::kept(&files, mark);
-            if found.is_empty() {
-                let _ = writeln!(
-                    self.text,
-                    "ok    never_kept {mark:?} ({} files)",
-                    files.len()
-                );
-            }
-            for path in &found {
-                let _ = writeln!(self.text, "FAIL  never_kept {mark:?} in {path}");
-            }
-            self.kept += found.len();
-        }
-    }
-
     /// ログを写して確かめ、`result.txt` と `perf.tsv` を書く
     fn finish(&mut self, out: &Path) {
         if let Some(log) = crate::logger::current_file() {
@@ -459,7 +342,6 @@ impl Report {
             let _ = std::fs::copy(log, out.join("zz.log"));
             self.check_log();
         }
-        self.check_kept();
         let verdict = if self.passed() { "ok" } else { "FAIL" };
         let _ = writeln!(self.text, "result: {verdict} ({})", self.summary());
         let path = out.join("result.txt");

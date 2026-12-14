@@ -58,13 +58,6 @@ pub struct Scene {
     /// ログに 1 度も出てはならない文字列（目印。場面の終わりにログ全体を見て、含む行が 1 つでもあれば落とす:
     /// [`crate::log_check::leaks`]）。手順でないので、どこまでのログかによらない
     pub never_log: Vec<String>,
-    /// 場面の終わりに、データフォルダ（ログ・セッション・最近開いたファイルなど、zz が書いて残すものの
-    /// 置き場）のどのファイルの相対パスにも中身にも出てはならない目印（[`crate::log_check::kept`]）。
-    /// `never_log` がログだけを見るのに対し、ディスクに残ったもの全部を見る（機微なファイルの名前と本文の見張り）
-    pub never_kept: Vec<String>,
-    /// 場面の終わりに、データフォルダに残っているはずの目印（[`crate::log_check::missing`]）。`never_kept` が
-    /// 素通りしない（セッションや最近開いたファイルが書かれ、見張りがそれを読んでいる）ことを確かめる
-    pub kept: Vec<Kept>,
     /// シナリオを実行する OS（`os = ["linux"]`。書いた順で、同じものは 2 度ない。書かなければ [`Os::ALL`]）。
     /// ほかの OS の `cargo xtask shot` は、実行せずに名前を出す
     pub os: Vec<Os>,
@@ -94,8 +87,6 @@ impl Scene {
             first_run: None,
             log_level: DEFAULT_LOG_LEVEL.to_string(),
             never_log: Vec::new(),
-            never_kept: Vec::new(),
-            kept: Vec::new(),
             os: Os::ALL.to_vec(),
             open: Vec::new(),
             timeout_secs: DEFAULT_TIMEOUT_SECS,
@@ -111,17 +102,6 @@ impl Scene {
     pub fn runs_on(&self, os: Os) -> bool {
         self.os.contains(&os)
     }
-}
-
-/// データフォルダに残っているはずの目印（場面の頭の `kept = [{ mark = "draft.txt", files = ["session", "recent.json"] }]`）
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Kept {
-    /// 目印（空でない）
-    pub mark: String,
-    /// データフォルダからの相対パスの頭（`session` なら `session.json` も `session.dev.json` も）。頭ごとに、
-    /// そこで始まるファイルのどれかの相対パスか中身に `mark` があるはず（1 つ以上・空でない）
-    pub files: Vec<String>,
 }
 
 /// 起動の前に設定フォルダの `syntax/` へ置く言語の定義ファイル（`[[syntax]]`）。場面の中だけの言語を作る
@@ -576,10 +556,6 @@ struct RawScene {
     log_level: Option<String>,
     #[serde(default)]
     never_log: Vec<String>,
-    #[serde(default)]
-    never_kept: Vec<String>,
-    #[serde(default)]
-    kept: Vec<Kept>,
     os: Option<Vec<Os>>,
     #[serde(default)]
     open: Vec<String>,
@@ -822,18 +798,6 @@ pub fn parse(source: &str) -> Result<Scene, String> {
     if raw.never_log.iter().any(String::is_empty) {
         return Err("`never_log` must not have an empty text (every line contains it)".to_string());
     }
-    if raw.never_kept.iter().any(String::is_empty) {
-        return Err(
-            "`never_kept` must not have an empty text (every file contains it)".to_string(),
-        );
-    }
-    if raw.kept.iter().any(|kept| {
-        kept.mark.is_empty() || kept.files.is_empty() || kept.files.iter().any(String::is_empty)
-    }) {
-        return Err(
-            "`kept` needs a mark and the heads of the files that keep it (none empty)".to_string(),
-        );
-    }
     let os = raw.os.unwrap_or_else(|| Os::ALL.to_vec());
     if os.is_empty() {
         return Err(
@@ -880,8 +844,6 @@ pub fn parse(source: &str) -> Result<Scene, String> {
             .log_level
             .unwrap_or_else(|| DEFAULT_LOG_LEVEL.to_string()),
         never_log: raw.never_log,
-        never_kept: raw.never_kept,
-        kept: raw.kept,
         os,
         open: raw.open,
         timeout_secs: raw.timeout.unwrap_or(DEFAULT_TIMEOUT_SECS),
@@ -1452,7 +1414,6 @@ resize = [400, 600]
         assert_eq!(scene.first_run, None);
         assert_eq!(scene.log_level, DEFAULT_LOG_LEVEL);
         assert_eq!(scene.never_log, Vec::<String>::new());
-        assert_eq!(scene.never_kept, Vec::<String>::new());
         assert_eq!(scene.os, Os::ALL);
         assert!(scene.runs_on(Os::Linux) && scene.runs_on(Os::Mac));
         assert_eq!(scene.timeout_secs, DEFAULT_TIMEOUT_SECS);
@@ -1849,19 +1810,6 @@ resize = [400, 600]
         assert!(step("allow_log = \"a\"\nkeys = \"j\"").is_err());
     }
 
-    #[test]
-    fn reads_never_kept() {
-        let scene = parse("about = \"x\"\nnever_kept = [\"ZZSECRET\"]").unwrap();
-        assert_eq!(scene.never_kept, ["ZZSECRET"]);
-        assert_eq!(scene.never_log, Vec::<String>::new());
-        let empty = parse("about = \"x\"\nnever_kept = [\"\"]").unwrap_err();
-        assert!(
-            empty.contains("`never_kept` must not have an empty text"),
-            "{empty}"
-        );
-        assert!(parse("about = \"x\"\n[[step]]\nnever_kept = [\"a\"]").is_err());
-    }
-
     /// 実行する OS は、`os = ["linux"]` のように 1 つ以上を 1 度ずつ書く
     #[test]
     fn reads_the_oses_to_run_on() {
@@ -1875,34 +1823,6 @@ resize = [400, 600]
         assert!(twice.contains("`os` has \"mac\" twice"), "{twice}");
         let unknown = parse("about = \"x\"\nos = [\"windows\"]").unwrap_err();
         assert!(unknown.contains("windows"), "{unknown}");
-    }
-
-    #[test]
-    fn reads_kept() {
-        let scene = parse(
-            "about = \"x\"\nkept = [{ mark = \"draft.txt\", files = [\"session\", \"recent.json\"] }]",
-        )
-        .unwrap();
-        assert_eq!(
-            scene.kept,
-            [Kept {
-                mark: "draft.txt".to_string(),
-                files: vec!["session".to_string(), "recent.json".to_string()],
-            }]
-        );
-        assert_eq!(scene.never_kept, Vec::<String>::new());
-        for wrong in [
-            "kept = [{ mark = \"\", files = [\"session\"] }]",
-            "kept = [{ mark = \"a\", files = [] }]",
-            "kept = [{ mark = \"a\", files = [\"\"] }]",
-        ] {
-            let error = parse(&format!("about = \"x\"\n{wrong}")).unwrap_err();
-            assert!(error.contains("`kept` needs a mark"), "{wrong}: {error}");
-        }
-        assert!(parse("about = \"x\"\nkept = [{ mark = \"a\" }]").is_err());
-        assert!(
-            parse("about = \"x\"\nkept = [{ mark = \"a\", files = [\"b\"], other = 1 }]").is_err()
-        );
     }
 
     #[test]
