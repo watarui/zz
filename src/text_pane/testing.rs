@@ -8,7 +8,7 @@ use gpui_kit::{App, Hsla, Pixels, Point, Window};
 use zz_core::layout::cursor::CursorFrame;
 use zz_core::layout::invisibles::Invisible;
 use zz_core::layout::scroll::{LineRow, Screen};
-use zz_core::layout::view::{CursorShape, GuideRole, Rect};
+use zz_core::layout::view::{CursorShape, GuideRole, MatchKind, Rect};
 use zz_core::text::TextSource as _;
 
 use super::TextPane;
@@ -171,6 +171,13 @@ impl TextPane {
                 .iter()
                 .map(|guide| (guide.rect.x, guide.rect.y, guide.role))
                 .collect()
+        })
+    }
+
+    /// 最後に描いた検索の一致の種類（前から順に）
+    pub(crate) fn drawn_matches(&self) -> Vec<MatchKind> {
+        self.drawn.as_ref().map_or_else(Vec::new, |drawn| {
+            drawn.list.matches.iter().map(|found| found.kind).collect()
         })
     }
 

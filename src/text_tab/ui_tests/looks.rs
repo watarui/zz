@@ -1,11 +1,12 @@
-//! 見た目: 最後の改行の後ろの空の行・不可視文字・現在行・字下げの線
+//! 見た目: 最後の改行の後ろの空の行・不可視文字・現在行・字下げの線・検索の一致
 
 use std::sync::Arc;
 
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::{Background, Entity, Hsla, TestAppContext, VisualTestContext};
+use zz_core::config::KeyStyle;
 use zz_core::layout::invisibles::Invisible;
-use zz_core::layout::view::GuideRole;
+use zz_core::layout::view::{GuideRole, MatchKind};
 
 use super::super::TextTab;
 use super::super::testing::{open_window, selected_tab, text_pane_config};
@@ -149,4 +150,42 @@ fn indent_guides_are_drawn_for_code(cx: &mut TestAppContext) {
 fn plain_text_has_no_indent_guides(cx: &mut TestAppContext) {
     let (_, tab, cx) = open_text(cx, "a\n    b\n");
     assert_eq!(guides(&tab, cx), []);
+}
+
+fn matches(tab: &Entity<TextTab>, cx: &mut VisualTestContext) -> Vec<MatchKind> {
+    cx.update(|_, cx| tab.read(cx).pane().read(cx).drawn_matches())
+}
+
+/// Vim で探したら、見えている一致を塗り、カーソルのある一致を濃くする。`:nohlsearch` で消える
+#[gpui_kit::test]
+fn vim_search_matches_are_painted(cx: &mut TestAppContext) {
+    let (_, tab, cx) = open_text(cx, "a b a\nb a\n");
+    keys(cx, "/a<cr>");
+    assert_eq!(
+        matches(&tab, cx),
+        [MatchKind::Other, MatchKind::Current, MatchKind::Other]
+    );
+    keys(cx, ":nohlsearch<cr>");
+    assert_eq!(matches(&tab, cx), []);
+}
+
+/// 探すパターンを打っている間も、飛ぶ先の一致を濃くして塗る
+#[gpui_kit::test]
+fn matches_are_painted_while_typing_the_pattern(cx: &mut TestAppContext) {
+    let (_, tab, cx) = open_text(cx, "a b a\nb a\n");
+    keys(cx, "/b");
+    assert_eq!(matches(&tab, cx), [MatchKind::Current, MatchKind::Other]);
+}
+
+/// Vim を切ったら、前に探した一致を塗らない
+#[gpui_kit::test]
+fn turning_vim_off_stops_painting_matches(cx: &mut TestAppContext) {
+    let (_, tab, cx) = open_text(cx, "a b a\n");
+    keys(cx, "/a<cr>");
+    assert_eq!(matches(&tab, cx).len(), 2);
+    let mut config = text_pane_config();
+    config.keymap = KeyStyle::Plain;
+    cx.update(|_, cx| tab.update(cx, |tab, cx| tab.set_config(config, cx)));
+    render(cx);
+    assert_eq!(matches(&tab, cx), []);
 }

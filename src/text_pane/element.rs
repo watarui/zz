@@ -1,7 +1,7 @@
 //! 描画: 本文の画面の `Element`。Core の描くものの列（`DrawList`）を、下から次の順に GPUI の描画の API に渡す。
 //!
 //! 1. 背景・ガターの背景・現在行の背景（`paint_quad`）
-//! 2. 選択の輪郭・検索の一致の輪郭（`paint_path`）と、字下げの線（`paint_quad`）
+//! 2. 検索の一致の輪郭・選択の輪郭（`paint_path`。一致は選択の下）と、字下げの線（`paint_quad`）
 //! 3. 文字（配置した行の `paint`。画面の行の左右の端の外は切る）と、IME の変換中の文字の下線（`paint_quad`）
 //! 4. 不可視文字の記号（[`super::invisibles`]）
 //! 5. 行番号（配置した行の `paint`。右にそろえる）
@@ -100,14 +100,14 @@ impl Element for TextElement {
             let text_area =
                 Bounds::from_corners(point(origin.x, bounds.top()), bounds.bottom_right());
             window.with_content_mask(Some(ContentMask { bounds: text_area }), |window| {
-                paint_contours(window, origin, &frame.list.selections, colors.selection);
                 for found in &frame.list.matches {
                     let color = match found.kind {
-                        MatchKind::Current => colors.selection,
+                        MatchKind::Current => colors.current_match,
                         MatchKind::Other => colors.other_match,
                     };
                     paint_contours(window, origin, &found.contours, color);
                 }
+                paint_contours(window, origin, &frame.list.selections, colors.selection);
                 paint_guides(window, origin, frame, &colors);
                 paint_text(window, bounds, origin, frame, cx);
                 paint_composition(window, origin, frame, colors.text);
@@ -142,6 +142,8 @@ struct Colors {
     gutter: Option<Hsla>,
     current_line: Option<Hsla>,
     selection: Hsla,
+    /// 検索の一致（今いる一致は `current_match`）
+    current_match: Hsla,
     other_match: Hsla,
     thumb: Hsla,
     caret: Hsla,
@@ -161,10 +163,8 @@ impl Colors {
             gutter: style.editor_gutter_background,
             current_line: style.editor_active_line,
             selection: theme.selection,
-            other_match: Hsla {
-                s: 0.1,
-                ..theme.selection
-            },
+            current_match: theme.warning.opacity(CURRENT_MATCH_OPACITY),
+            other_match: theme.warning.opacity(MATCH_OPACITY),
             thumb: theme.scrollbar_thumb,
             caret: theme.caret,
             text: theme.foreground,
@@ -232,6 +232,12 @@ fn paint_contours(window: &mut Window, origin: Point<Pixels>, contours: &[Contou
         window.paint_path(path, color);
     }
 }
+
+/// 検索の一致に重ねる色（テーマの注意の色）の濃さ（文書の画面と同じ）
+const MATCH_OPACITY: f32 = 0.35;
+
+/// 今いる一致に重ねる色の濃さ（ほかの一致より濃くする）
+const CURRENT_MATCH_OPACITY: f32 = 0.6;
 
 /// 字下げの線の濃さ（枠の色に掛ける）
 const GUIDE_OPACITY: f32 = 0.85;

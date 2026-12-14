@@ -40,10 +40,11 @@ use zz_core::layout::view::{
     self, CursorRole, CursorShape, DrawList, IndentGuides, Invisibles, SelectionShape, ViewInput,
     plan,
 };
+use zz_core::pattern::match_marks::MatchMarkKind;
 use zz_core::syntax::Language;
 use zz_core::text::history::EmptyLastLine;
 use zz_core::text::{RopeText, Selections, TextChanges, TextSource as _, floor_char_boundary};
-use zz_core::vim::{ScreenRows, Viewport, VisibleLines, WrappedRows};
+use zz_core::vim::{ScreenRows, SearchHighlight, Viewport, VisibleLines, WrappedRows};
 
 use crate::theme::{MonoFallbacks as _, mono_font_weight};
 use blink::Blink;
@@ -66,6 +67,9 @@ const RIGHT_PADDING: f32 = 10.0;
 
 /// 1 フレームで `plan` を繰り返す回数の上限（折り返して高くなった行で、見える行が変わる分）
 const PLAN_ROUNDS: usize = 8;
+
+/// 1 フレームで塗る検索の一致の数の上限（見えている行の分なので、ふつうは届かない）
+const MATCH_LIMIT: usize = 10_000;
 
 /// 本文の画面の見せ方。テキストのタブは設定と付帯情報から決め（[`TextPane::set_options`]）、読むだけの画面は
 /// [`PaneOptions::reading`] のまま
@@ -122,6 +126,8 @@ pub(crate) struct TextPane {
     reveal: Reveal,
     /// IME の変換中の文字の範囲（下線を引く）
     composition: Vec<Range<usize>>,
+    /// 塗る検索の一致（Vim の 'hlsearch'。塗らなければ `None`）
+    search: Option<SearchHighlight>,
     /// 改行で終わるテキストの後ろの空の行を、行として描くか（編集するタブは Vim が決める。読むだけの画面は描かない）
     empty_last_line: EmptyLastLine,
     options: PaneOptions,
@@ -189,6 +195,7 @@ impl TextPane {
             cursor_shape: CursorShape::Bar,
             reveal: Reveal::Nothing,
             composition: Vec::new(),
+            search: None,
             empty_last_line: EmptyLastLine::Uncounted,
             options,
             layout: LayoutCache::default(),
@@ -293,6 +300,18 @@ impl TextPane {
     pub(crate) fn mark_composition(&mut self, ranges: Vec<Range<usize>>, cx: &mut Context<Self>) {
         if self.composition != ranges {
             self.composition = ranges;
+            cx.notify();
+        }
+    }
+
+    /// 塗る検索の一致を替える（塗らなければ `None`）
+    pub(crate) fn highlight_search(
+        &mut self,
+        search: Option<SearchHighlight>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.search != search {
+            self.search = search;
             cx.notify();
         }
     }
@@ -509,6 +528,19 @@ impl TextPane {
         measuring.measure(self.scroll);
         let reveal = std::mem::replace(&mut self.reveal, Reveal::Nothing);
         self.scroll = measuring.reveal(reveal, self.scroll);
+        // 一致は測る所を変えないので、スクロール位置が決まってから求める
+        let (matches, current_match) = search_matches(
+            self.search.as_ref(),
+            &self.text,
+            self.scroll.top.line,
+            self.selections.primary().head(),
+            &screen,
+        );
+        let input = ViewInput {
+            matches: &matches,
+            current_match,
+            ..input
+        };
         let since = since.unwrap_or(0);
         let list = view::view(&input, self.scroll, &screen, measuring.layout, since);
         measuring.keep_drawn(&list);
@@ -611,6 +643,28 @@ impl TextPane {
                 .shape_line(grapheme.into(), look.typeface.size, &[run], None),
         )
     }
+}
+
+/// 検索 `search` の、見えている行（いちばん上の行 `top` から、画面の行の数より 1 つ多い行まで）の一致と、その
+/// うち今いる一致（`cursor` のある一致か、打っている間は飛ぶ先）の番号。一致を求める手間は、見えている行の長さで
+/// 決まる
+fn search_matches(
+    search: Option<&SearchHighlight>,
+    text: &RopeText,
+    top: usize,
+    cursor: usize,
+    screen: &Screen,
+) -> (Vec<Range<usize>>, Option<usize>) {
+    let Some(search) = search else {
+        return (Vec::new(), None);
+    };
+    let lines = top..(top + screen.visible_rows() + 1).min(text.line_count());
+    let ranges = search.ranges(text, lines, MATCH_LIMIT);
+    let marks = search.marks(&ranges, cursor);
+    let current = marks
+        .iter()
+        .position(|mark| mark.kind == MatchMarkKind::Current);
+    (marks.into_iter().map(|mark| mark.range).collect(), current)
 }
 
 /// 見えている文字列を配置して、表示のキャッシュに入れる（1 フレームの間）

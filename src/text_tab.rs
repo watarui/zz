@@ -25,7 +25,7 @@ use gpui_kit::{
 use zz_core::app::document::{Access, Changes, CloseCheck, Document, DocumentEvent, Location};
 use zz_core::app::screen::SCROLL_MARGIN;
 use zz_core::app::status_notice::Severity;
-use zz_core::config::AppConfig;
+use zz_core::config::{AppConfig, KeyStyle};
 use zz_core::key::Millis;
 use zz_core::layout::gutter::LineNumbers;
 use zz_core::layout::scroll::SoftWrap;
@@ -248,6 +248,8 @@ impl TextTab {
         self.pane
             .update(cx, |pane, cx| pane.set_options(options, cx));
         self.config = config;
+        // Vim を切り替えたら、カーソルの形と検索の一致の塗りも変わる
+        self.show_selections(cx);
         cx.notify();
     }
 
@@ -342,10 +344,16 @@ impl TextTab {
             .composition()
             .map_or_else(Vec::new, |composition| composition.ranges().to_vec());
         let empty_last_line = self.editor.vim().empty_last_line();
+        // Vim を使わないときは、前に探した一致を塗らない
+        let search = match self.editor.key_style() {
+            KeyStyle::Vim => self.editor.vim().search_highlight(),
+            KeyStyle::Plain => None,
+        };
         self.pane.update(cx, |pane, cx| {
             pane.select(&selections, shape, cursor, cx);
             pane.mark_composition(composition, cx);
             pane.count_empty_last_line(empty_last_line, cx);
+            pane.highlight_search(search, cx);
         });
     }
 
