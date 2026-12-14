@@ -8,6 +8,7 @@
 //!
 //! 画面の下の 1 行（[`MessageLine`]）に、打っているコマンドライン（`:` `/` `?`）か、最後の知らせを出す。
 
+mod actions;
 mod effects;
 mod ime;
 mod keys;
@@ -390,7 +391,7 @@ impl Render for TextTab {
         )
         .absolute()
         .size_full();
-        div()
+        Self::with_edit_actions(div(), cx)
             .size_full()
             .flex()
             .flex_col()

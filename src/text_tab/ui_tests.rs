@@ -15,7 +15,7 @@ use super::testing::{open_window, selected_tab, summary, text_pane_config};
 use crate::actions::CloseTab;
 use crate::host::memory::MemoryHost;
 use crate::host::{Session, SessionTab};
-use crate::test_support::{act, clipboard, keys, press, primary, set_clipboard};
+use crate::test_support::{act, clipboard, clipboard_key, keys, press, primary, set_clipboard};
 use crate::workspace::Workspace;
 
 /// 中身 `text` の無題のタブ 1 つのセッション
@@ -541,7 +541,19 @@ fn input_handler_calls_in_normal_mode_change_nothing(cx: &mut TestAppContext) {
     assert_eq!(mode(&tab, cx), ModeKind::Normal);
 }
 
-// ---- 元に戻す・やり直す ----
+// ---- アプリの編集のコマンド ----
+
+/// アプリの元に戻す・やり直すは、Insert モードのままでも当たる（Vim のキーに直さない）
+#[gpui_kit::test]
+fn the_undo_command_works_in_insert_mode(cx: &mut TestAppContext) {
+    let (_, tab, cx) = open_text(cx, "abc");
+    keys(cx, "xA");
+    act(cx, gpui_kit::base::input::Undo);
+    assert_eq!(text(&tab, cx), "abc", "{}", summary(&tab, cx));
+    assert_eq!(mode(&tab, cx), ModeKind::Insert);
+    act(cx, gpui_kit::base::input::Redo);
+    assert_eq!(text(&tab, cx), "bc", "{}", summary(&tab, cx));
+}
 
 /// 元に戻すのショートカット（アプリの修飾キーと Z）も、Insert モードで当たる
 #[gpui_kit::test]
@@ -551,6 +563,119 @@ fn the_undo_shortcut_works_in_insert_mode(cx: &mut TestAppContext) {
     press(cx, &primary("z"));
     assert_eq!(text(&tab, cx), "abc", "{}", summary(&tab, cx));
     assert_eq!(mode(&tab, cx), ModeKind::Insert);
+}
+
+/// Visual モードで選んだ範囲をコピーし、Vim のレジスタにも入る（`p` で貼れる）
+#[gpui_kit::test]
+fn copy_writes_the_visual_selection(cx: &mut TestAppContext) {
+    let (_, tab, cx) = open_text(cx, "abc");
+    keys(cx, "vl");
+    act(cx, gpui_kit::base::input::Copy);
+    assert_eq!(clipboard(cx).as_deref(), Some("ab"));
+    keys(cx, "<esc>$p");
+    assert_eq!(text(&tab, cx), "abcab", "{}", summary(&tab, cx));
+}
+
+/// コピーのキー（macOS は Cmd-C、Linux は Ctrl-Insert）が届く
+#[gpui_kit::test]
+fn the_copy_key_reaches_the_text_tab(cx: &mut TestAppContext) {
+    let (_, _tab, cx) = open_text(cx, "abc");
+    keys(cx, "vl");
+    press(cx, &clipboard_key("c"));
+    assert_eq!(clipboard(cx).as_deref(), Some("ab"));
+}
+
+/// 何も選んでいなければ、コピーは何もしない
+#[gpui_kit::test]
+fn copy_without_a_selection_keeps_the_clipboard(cx: &mut TestAppContext) {
+    let (_, _tab, cx) = open_text(cx, "abc");
+    set_clipboard(cx, "kept");
+    act(cx, gpui_kit::base::input::Copy);
+    assert_eq!(clipboard(cx).as_deref(), Some("kept"));
+}
+
+/// 切り取りは選択を写して消し、Visual モードを抜ける。元に戻す 1 回で戻る
+#[gpui_kit::test]
+fn cut_removes_the_selection(cx: &mut TestAppContext) {
+    let (_, tab, cx) = open_text(cx, "abcd");
+    keys(cx, "lvl");
+    act(cx, gpui_kit::base::input::Cut);
+    assert_eq!(clipboard(cx).as_deref(), Some("bc"));
+    assert_eq!(text(&tab, cx), "ad", "{}", summary(&tab, cx));
+    assert_eq!(mode(&tab, cx), ModeKind::Normal);
+    keys(cx, "u");
+    assert_eq!(text(&tab, cx), "abcd", "{}", summary(&tab, cx));
+}
+
+/// 切り取りのキー（macOS は Cmd-X、Linux は Shift-Delete）が届く
+#[gpui_kit::test]
+fn the_cut_key_reaches_the_text_tab(cx: &mut TestAppContext) {
+    let (_, tab, cx) = open_text(cx, "abcd");
+    keys(cx, "vl");
+    press(cx, &clipboard_key("x"));
+    assert_eq!(text(&tab, cx), "cd", "{}", summary(&tab, cx));
+}
+
+/// Normal モードの貼り付けは、カーソルの文字の後ろに入れる
+#[gpui_kit::test]
+fn paste_in_normal_mode_goes_after_the_cursor(cx: &mut TestAppContext) {
+    let (_, tab, cx) = open_text(cx, "abc");
+    set_clipboard(cx, "XY");
+    act(cx, gpui_kit::base::input::Paste);
+    assert_eq!(text(&tab, cx), "aXYbc", "{}", summary(&tab, cx));
+    assert_eq!(cursor(&tab, cx), 2);
+}
+
+/// Insert モードの貼り付けは、カーソルの所に入れる（貼り付けのキーで）
+#[gpui_kit::test]
+fn the_paste_key_inserts_at_the_cursor_in_insert_mode(cx: &mut TestAppContext) {
+    let (_, tab, cx) = open_text(cx, "abc");
+    set_clipboard(cx, "XY");
+    keys(cx, "i");
+    press(cx, &clipboard_key("v"));
+    assert_eq!(text(&tab, cx), "XYabc", "{}", summary(&tab, cx));
+    assert_eq!(mode(&tab, cx), ModeKind::Insert);
+}
+
+/// 全部を選ぶと、Vim は Visual モードに入る
+#[gpui_kit::test]
+fn select_all_enters_visual_mode(cx: &mut TestAppContext) {
+    let (_, tab, cx) = open_text(cx, "abc\ndef");
+    act(cx, gpui_kit::base::input::SelectAll);
+    assert_eq!(mode(&tab, cx), ModeKind::Visual, "{}", summary(&tab, cx));
+    act(cx, gpui_kit::base::input::Copy);
+    assert_eq!(clipboard(cx).as_deref(), Some("abc\ndef"));
+}
+
+// ---- 次の同じ語を選ぶ ----
+
+/// Insert モードで、カーソルの語を選び、次の出現を足す。打つとどの選択にも入り、全部のカーソルを描く。元に戻すと
+/// 選択も戻る
+#[gpui_kit::test]
+fn select_next_occurrence_adds_selections(cx: &mut TestAppContext) {
+    let (_, tab, cx) = open_text(cx, "ab x ab");
+    keys(cx, "i");
+    act(cx, crate::actions::SelectNextOccurrence);
+    act(cx, crate::actions::SelectNextOccurrence);
+    let contours = cx.update(|_, cx| tab.read(cx).pane().read(cx).selection_contours());
+    assert_eq!(contours, 2, "{}", summary(&tab, cx));
+    keys(cx, "Z");
+    assert_eq!(text(&tab, cx), "Z x Z", "{}", summary(&tab, cx));
+    let cursors = cx.update(|_, cx| tab.read(cx).pane().read(cx).drawn_cursors());
+    assert_eq!(cursors.len(), 2, "{cursors:?}");
+    act(cx, gpui_kit::base::input::Undo);
+    assert_eq!(text(&tab, cx), "ab x ab", "{}", summary(&tab, cx));
+}
+
+/// Normal モードでは使えないと知らせる
+#[gpui_kit::test]
+fn select_next_occurrence_refuses_normal_mode(cx: &mut TestAppContext) {
+    let (_, tab, cx) = open_text(cx, "ab ab");
+    act(cx, crate::actions::SelectNextOccurrence);
+    assert_eq!(
+        message(&tab, cx).as_deref(),
+        Some("Select Next Occurrence works only in Insert mode or with Vim off")
+    );
 }
 
 // ---- Vim を切ったとき ----
@@ -664,4 +789,45 @@ fn read_only_blocks_insert_mode_and_ime(cx: &mut TestAppContext) {
         tab.replace_text_in_range(None, "か", window, cx);
     });
     assert_eq!(text(&tab, cx), "abc");
+}
+
+/// 貼り付けを止める
+#[gpui_kit::test]
+fn read_only_blocks_paste(cx: &mut TestAppContext) {
+    let (tab, cx) = open_read_only(cx, "abc");
+    set_clipboard(cx, "XY");
+    act(cx, gpui_kit::base::input::Paste);
+    assert_eq!(text(&tab, cx), "abc");
+    assert_eq!(message(&tab, cx).as_deref(), Some(BLOCKED));
+}
+
+/// 切り取りを止め、写しもしない
+#[gpui_kit::test]
+fn read_only_blocks_cut(cx: &mut TestAppContext) {
+    let (tab, cx) = open_read_only(cx, "abc");
+    set_clipboard(cx, "kept");
+    keys(cx, "vl");
+    act(cx, gpui_kit::base::input::Cut);
+    assert_eq!(text(&tab, cx), "abc");
+    assert_eq!(clipboard(cx).as_deref(), Some("kept"));
+    assert_eq!(message(&tab, cx).as_deref(), Some(BLOCKED));
+}
+
+/// アプリの元に戻すを止める
+#[gpui_kit::test]
+fn read_only_blocks_the_undo_command(cx: &mut TestAppContext) {
+    let (tab, cx) = open_read_only(cx, "abc");
+    act(cx, gpui_kit::base::input::Undo);
+    assert_eq!(text(&tab, cx), "abc");
+    assert_eq!(message(&tab, cx).as_deref(), Some(BLOCKED));
+}
+
+/// コピーと移動は通す
+#[gpui_kit::test]
+fn read_only_lets_copy_and_motions_through(cx: &mut TestAppContext) {
+    let (tab, cx) = open_read_only(cx, "abc");
+    keys(cx, "lvl");
+    act(cx, gpui_kit::base::input::Copy);
+    assert_eq!(clipboard(cx).as_deref(), Some("bc"));
+    assert_eq!(message(&tab, cx), None);
 }
