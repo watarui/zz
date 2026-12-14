@@ -87,6 +87,13 @@ impl TextPane {
         })
     }
 
+    /// 最後に描いた、IME の変換中の文字の下線の数
+    pub(crate) fn composition_underlines(&self) -> usize {
+        self.drawn
+            .as_ref()
+            .map_or(0, |drawn| drawn.list.composition.len())
+    }
+
     /// 最後に描いた選択の輪郭の数
     pub(crate) fn selection_contours(&self) -> usize {
         self.drawn

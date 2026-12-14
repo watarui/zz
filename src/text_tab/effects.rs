@@ -31,6 +31,8 @@ impl TextTab {
         for effect in requests {
             self.run(effect, window, cx);
         }
+        // IME の候補の窓の位置を、次に描いたあとで尋ね直してもらう
+        window.invalidate_character_coordinates();
         cx.notify();
     }
 

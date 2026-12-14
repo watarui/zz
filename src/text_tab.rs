@@ -9,6 +9,7 @@
 //! 画面の下の 1 行（[`MessageLine`]）に、打っているコマンドライン（`:` `/` `?`）か、最後の知らせを出す。
 
 mod effects;
+mod ime;
 mod keys;
 
 use std::sync::Arc;
@@ -16,8 +17,8 @@ use std::time::Instant;
 
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::{
-    App, AppContext as _, BackgroundExecutor, Context, Entity, EventEmitter, IntoElement,
-    ParentElement as _, Render, Styled as _, Subscription, Window, div,
+    App, AppContext as _, BackgroundExecutor, Context, ElementInputHandler, Entity, EventEmitter,
+    IntoElement, ParentElement as _, Render, Styled as _, Subscription, Window, canvas, div,
 };
 use zz_core::app::document::{Access, Changes, CloseCheck, Document, DocumentEvent, Location};
 use zz_core::app::status_notice::Severity;
@@ -37,8 +38,11 @@ pub struct TextTab {
     document: Document,
     pane: Entity<TextPane>,
     config: AppConfig,
-    /// 本文の画面に最後に渡したテキストの版（変わったら、測ったものを捨てて描き直してもらう）
+    /// 付帯情報に最後に渡したテキストの版（保存していない変更の印に使う）
     shown: Revision,
+    /// 本文の画面に最後に渡したテキストの世代（変わったら、測ったものを捨てて描き直してもらう。変換中の文字でも
+    /// 変わる）
+    drawn: u64,
     /// キーの時刻を数える時計（`jk` の待ちなど。GPUI の時間で数える）
     clock: Clock,
     message: MessageLine,
@@ -124,6 +128,7 @@ impl TextTab {
         let interceptor = Self::intercept_keys(cx);
         let mut this = Self {
             shown: editor.revision(),
+            drawn: editor.buffer().generation(),
             editor,
             document,
             pane,
@@ -136,7 +141,7 @@ impl TextTab {
             clipboard: ClipboardState::Unread,
             _subscriptions: vec![interceptor],
         };
-        this.show_text(cx);
+        this.send_text(cx);
         this.show_selections(cx);
         this.pane.update(cx, TextPane::reveal_cursor);
         this
@@ -244,30 +249,45 @@ impl TextTab {
             .is_some_and(|focus| focus.is_focused(window))
     }
 
-    /// テキストが変わっていれば、付帯情報に版を渡し、本文の画面に描き直してもらう。変わったら true
+    /// テキストの版が変わっていれば付帯情報に渡し、世代が変わっていれば本文の画面に描き直してもらう。版が
+    /// 変わったら true
     fn show_text(&mut self, cx: &mut Context<Self>) -> bool {
         let revision = self.editor.revision();
         let changed = revision != self.shown;
-        self.shown = revision;
         if changed {
-            // 版を渡すだけで、付帯情報の依頼（残し直す）は下で出す
+            self.shown = revision;
+            // 版を渡すだけで、付帯情報の依頼（残し直す）は呼び出し側が出す
             let _ = self
                 .document
                 .handle(DocumentEvent::TextChanged(revision), &self.config);
         }
+        if self.editor.buffer().generation() != self.drawn {
+            self.send_text(cx);
+        }
+        changed
+    }
+
+    /// 今のテキストを本文の画面に渡す
+    fn send_text(&mut self, cx: &mut Context<Self>) {
+        self.drawn = self.editor.buffer().generation();
         let text = self.editor.text().clone();
         let language = self.document.language().clone();
         self.pane
             .update(cx, |pane, cx| pane.edited(text, &language, cx));
-        changed
     }
 
-    /// 選択の一覧と、Core が決める塗り方・カーソルの形を、本文の画面に渡す
+    /// 選択の一覧と、Core が決める塗り方・カーソルの形と、IME の変換中の文字の範囲を、本文の画面に渡す
     fn show_selections(&self, cx: &mut Context<Self>) {
         let selections = self.editor.buffer().selections().clone();
         let (shape, cursor) = (self.editor.selection_shape(), self.editor.cursor_shape());
-        self.pane
-            .update(cx, |pane, cx| pane.select(&selections, shape, cursor, cx));
+        let composition = self
+            .editor
+            .composition()
+            .map_or_else(Vec::new, |composition| composition.ranges().to_vec());
+        self.pane.update(cx, |pane, cx| {
+            pane.select(&selections, shape, cursor, cx);
+            pane.mark_composition(composition, cx);
+        });
     }
 
     fn set_notice(&mut self, text: String, severity: Severity) {
@@ -309,11 +329,36 @@ impl Render for TextTab {
                 .bg(theme.background)
                 .child(text)
         });
+        // IME の受け口は、描くたびに登録し直す（文字を打てるモードの間だけ。フォーカスがなければ GPUI が登録しない）
+        let input = self
+            .pane
+            .read(cx)
+            .focus_handle()
+            .cloned()
+            .filter(|_| self.takes_text_input())
+            .map(|focus| (focus, cx.entity()));
+        let input_handler = canvas(
+            |_, _, _| {},
+            move |bounds, (), window, cx| {
+                if let Some((focus, tab)) = input {
+                    window.handle_input(&focus, ElementInputHandler::new(bounds, tab), cx);
+                }
+            },
+        )
+        .absolute()
+        .size_full();
         div()
             .size_full()
             .flex()
             .flex_col()
-            .child(div().flex_1().min_h_0().child(self.pane.clone()))
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .child(self.pane.clone())
+                    .child(input_handler),
+            )
             .children(line)
     }
 }

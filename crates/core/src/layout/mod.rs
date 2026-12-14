@@ -11,6 +11,7 @@ pub mod outline;
 pub mod positions;
 pub mod scroll;
 pub mod status_column;
+pub mod utf16;
 pub mod view;
 pub mod wrap;
 

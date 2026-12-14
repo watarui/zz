@@ -9,7 +9,7 @@ use zz_core::vim::{Event, ModeKind, Taken};
 
 use super::{ClipboardState, MessageLine, TextTab};
 use crate::key_route::{
-    HistoryKeys, KeyRoute, UserKeys, alias_of, app_binds, route, vim_takes_alias,
+    HistoryKeys, KeyRoute, UserKeys, alias_of, app_binds, route, types_text, vim_takes_alias,
 };
 
 impl TextTab {
@@ -31,7 +31,8 @@ impl TextTab {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if !self.has_focus(window, cx) {
+        // 日本語の変換中は、キーを IME に任せる
+        if !self.has_focus(window, cx) || self.editor.composition().is_some() {
             return false;
         }
         // 利用者が割り当てたキーは、Vim より先にアプリが受ける
@@ -59,6 +60,11 @@ impl TextTab {
             &history,
         );
         let to = give_way_to_app(&event.keystroke, to, vim, window, cx);
+        // 文字を打てるモードで打った文字は、IME の受け口が確定した文字として受ける（[`super::ime`]）
+        if matches!(to, KeyRoute::Vim(_)) && self.takes_text_input() && types_text(&event.keystroke)
+        {
+            return false;
+        }
         match to {
             KeyRoute::Pass | KeyRoute::Deselect | KeyRoute::List(_) => false,
             KeyRoute::Undo => self.rewind_key('u', Modifier::None, window, cx),

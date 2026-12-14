@@ -2,12 +2,12 @@
 //!
 //! 1. 背景・ガターの背景・現在行の背景（`paint_quad`）
 //! 2. 選択の輪郭・検索の一致の輪郭（`paint_path`）
-//! 3. 文字（配置した行の `paint`。画面の行の左右の端の外は切る）
+//! 3. 文字（配置した行の `paint`。画面の行の左右の端の外は切る）と、IME の変換中の文字の下線（`paint_quad`）
 //! 4. 行番号（配置した行の `paint`。右にそろえる）
 //! 5. カーソル（`paint_quad`。ブロックカーソルは、四角の上に書記素を背景の色で描く。編集するタブの画面だけ）
 //! 6. スクロールバーのつまみ（`paint_quad`。スクロールを受ける画面だけ）
 //!
-//! 不可視文字・変換中の文字の下線は、まだ描かない。カーソルは点滅させない。色は描くたびにテーマから読む。
+//! 不可視文字は、まだ描かない。カーソルは点滅させない。色は描くたびにテーマから読む。
 
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::{
@@ -106,6 +106,7 @@ impl Element for TextElement {
                     paint_contours(window, origin, &found.contours, color);
                 }
                 paint_text(window, bounds, origin, frame, cx);
+                paint_composition(window, origin, frame, colors.text);
             });
             paint_numbers(window, bounds, origin, frame, cx);
             if frame.reach == Reach::Editing {
@@ -130,6 +131,8 @@ struct Colors {
     other_match: Hsla,
     thumb: Hsla,
     caret: Hsla,
+    /// 文字の色（IME の変換中の文字の下線）
+    text: Hsla,
 }
 
 impl Colors {
@@ -147,6 +150,7 @@ impl Colors {
             },
             thumb: theme.scrollbar_thumb,
             caret: theme.caret,
+            text: theme.foreground,
         }
     }
 }
@@ -301,6 +305,19 @@ fn paint_cursors(
                 cx,
             );
         }
+    }
+}
+
+/// IME の変換中の文字の下線（四角は Core が決める）
+fn paint_composition(window: &mut Window, origin: Point<Pixels>, frame: &Frame, color: Hsla) {
+    for rect in &frame.list.composition {
+        window.paint_quad(fill(
+            Bounds::new(
+                point(origin.x + px(rect.x), origin.y + px(rect.y)),
+                size(px(rect.width), px(rect.height)),
+            ),
+            color,
+        ));
     }
 }
 

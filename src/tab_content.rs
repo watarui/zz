@@ -122,8 +122,7 @@ impl TabContent {
     pub fn is_composing(&self, window: &Window, cx: &App) -> bool {
         match self {
             Self::Document(view) => view.read(cx).is_composing(window, cx),
-            // 日本語入力をまだ受けないので、変換中にならない
-            Self::Text(_) => false,
+            Self::Text(tab) => tab.read(cx).is_composing(),
             Self::Diff(view) => view.read(cx).is_composing(window, cx),
         }
     }

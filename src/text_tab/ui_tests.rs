@@ -3,7 +3,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use gpui_kit::{Entity, TestAppContext, VisualTestContext};
+use gpui_kit::{Entity, EntityInputHandler as _, TestAppContext, VisualTestContext};
 use zz_core::app::document::{Access, Document, Location};
 use zz_core::app::tabs::{Pin, Tab, TabId};
 use zz_core::config::AppConfig;
@@ -394,4 +394,128 @@ fn the_save_command_says_it_is_not_available_yet(cx: &mut TestAppContext) {
         message(&tab, cx).as_deref(),
         Some("Not available in this view yet: Save")
     );
+}
+
+// ---- 日本語入力 ----
+
+/// どのキーにも割り当てがなく Vim にも渡らない、文字を持つキー（Fn を押した F20 と `x`）を送り、IME の受け口へ
+/// 文字が渡ったかを返す（受け口がなければ GPUI は誰にも渡さない）
+fn probe_input_handler(cx: &mut VisualTestContext) -> bool {
+    let delivered = cx.update(|window, cx| {
+        let keystroke = gpui_kit::Keystroke {
+            modifiers: gpui_kit::Modifiers {
+                function: true,
+                ..gpui_kit::Modifiers::default()
+            },
+            key: "f20".into(),
+            key_char: Some("x".into()),
+        };
+        window.dispatch_keystroke(keystroke, cx)
+    });
+    cx.run_until_parked();
+    delivered
+}
+
+/// IME の受け口のメソッドを呼ぶ
+fn ime<R>(
+    tab: &Entity<TextTab>,
+    cx: &mut VisualTestContext,
+    call: impl FnOnce(&mut TextTab, &mut gpui_kit::Window, &mut gpui_kit::Context<TextTab>) -> R,
+) -> R {
+    let result = cx.update(|window, cx| tab.update(cx, |tab, cx| call(tab, window, cx)));
+    cx.run_until_parked();
+    result
+}
+
+/// Normal モードでは IME の受け口を登録しない
+#[gpui_kit::test]
+fn normal_mode_registers_no_input_handler(cx: &mut TestAppContext) {
+    let (_, tab, cx) = open_text(cx, "abc");
+    assert!(!probe_input_handler(cx));
+    assert_eq!(text(&tab, cx), "abc");
+}
+
+/// Insert モードでは IME の受け口を登録し、渡った文字を打った文字として入れる
+#[gpui_kit::test]
+fn insert_mode_registers_the_input_handler(cx: &mut TestAppContext) {
+    let (_, tab, cx) = open_text(cx, "abc");
+    keys(cx, "i");
+    assert!(probe_input_handler(cx));
+    assert_eq!(text(&tab, cx), "xabc", "{}", summary(&tab, cx));
+}
+
+/// 変換中の文字は下線付きで入り、確定すると打った文字になる（元に戻すと 1 回で消える）
+#[gpui_kit::test]
+fn composition_is_underlined_then_committed(cx: &mut TestAppContext) {
+    let (_, tab, cx) = open_text(cx, "abc");
+    keys(cx, "A");
+    ime(&tab, cx, |tab, window, cx| {
+        tab.replace_and_mark_text_in_range(None, "に", None, window, cx);
+        tab.replace_and_mark_text_in_range(None, "にほ", None, window, cx);
+    });
+    assert_eq!(text(&tab, cx), "abcにほ");
+    let marked = ime(&tab, cx, |tab, window, cx| {
+        tab.marked_text_range(window, cx)
+    });
+    assert_eq!(marked, Some(3..5));
+    let underlines = cx.update(|_, cx| tab.read(cx).pane().read(cx).composition_underlines());
+    assert_eq!(underlines, 1);
+    ime(&tab, cx, |tab, window, cx| {
+        tab.replace_text_in_range(None, "日本", window, cx);
+    });
+    assert_eq!(text(&tab, cx), "abc日本", "{}", summary(&tab, cx));
+    let marked = ime(&tab, cx, |tab, window, cx| {
+        tab.marked_text_range(window, cx)
+    });
+    assert_eq!(marked, None);
+    let selected = ime(&tab, cx, |tab, window, cx| {
+        tab.selected_text_range(false, window, cx)
+    });
+    assert_eq!(selected.map(|selection| selection.range), Some(5..5));
+    keys(cx, "<esc>u");
+    assert_eq!(text(&tab, cx), "abc", "{}", summary(&tab, cx));
+}
+
+/// IME が変換をやめると（`unmark_text`）、変換中の文字のまま確定する
+#[gpui_kit::test]
+fn unmarking_commits_the_composition(cx: &mut TestAppContext) {
+    let (_, tab, cx) = open_text(cx, "");
+    keys(cx, "i");
+    ime(&tab, cx, |tab, window, cx| {
+        tab.replace_and_mark_text_in_range(None, "かな", None, window, cx);
+        tab.unmark_text(window, cx);
+    });
+    assert_eq!(text(&tab, cx), "かな");
+    let marked = ime(&tab, cx, |tab, window, cx| {
+        tab.marked_text_range(window, cx)
+    });
+    assert_eq!(marked, None);
+}
+
+/// 候補の窓は、主のカーソルの四角に置く
+#[gpui_kit::test]
+fn the_candidate_window_sits_at_the_cursor(cx: &mut TestAppContext) {
+    let (_, tab, cx) = open_text(cx, "abc");
+    keys(cx, "A");
+    ime(&tab, cx, |tab, window, cx| {
+        tab.replace_and_mark_text_in_range(None, "か", None, window, cx);
+    });
+    let cursor = cx.update(|_, cx| tab.read(cx).pane().read(cx).cursor_bounds());
+    let bounds = ime(&tab, cx, |tab, window, cx| {
+        tab.bounds_for_range(0..1, gpui_kit::Bounds::default(), window, cx)
+    });
+    assert!(cursor.is_some());
+    assert_eq!(bounds, cursor);
+}
+
+/// Normal モードで IME の受け口のメソッドが呼ばれても、テキストは変わらない
+#[gpui_kit::test]
+fn input_handler_calls_in_normal_mode_change_nothing(cx: &mut TestAppContext) {
+    let (_, tab, cx) = open_text(cx, "abc");
+    ime(&tab, cx, |tab, window, cx| {
+        tab.replace_and_mark_text_in_range(None, "か", None, window, cx);
+        tab.replace_text_in_range(None, "か", window, cx);
+    });
+    assert_eq!(text(&tab, cx), "abc");
+    assert_eq!(mode(&tab, cx), ModeKind::Normal);
 }

@@ -19,19 +19,21 @@ mod input;
 mod shape;
 
 use std::collections::HashSet;
+use std::ops::Range;
 
 use gpui_kit::base::input::Rope;
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::{
     App, Bounds, Context, FocusHandle, Font, InteractiveElement as _, IntoElement,
-    ParentElement as _, Pixels, Render, ShapedLine, Styled as _, TextRun, Window, div, relative,
+    ParentElement as _, Pixels, Point, Render, ShapedLine, Styled as _, TextRun, Window, div,
+    point, px, relative, size,
 };
 use zz_core::config::{CursorBlinking, TabWidth};
 use zz_core::layout::cache::{LayoutCache, Piece, PieceKey};
 use zz_core::layout::gutter::Gutter;
 use zz_core::layout::scroll::{Placement, Screen, Scroll, SoftWrap, follow, place};
 use zz_core::layout::view::{
-    self, CursorShape, DrawList, Invisibles, SelectionShape, ViewInput, plan,
+    self, CursorRole, CursorShape, DrawList, Invisibles, SelectionShape, ViewInput, plan,
 };
 use zz_core::syntax::Language;
 use zz_core::text::{RopeText, Selections, TextSource as _};
@@ -64,6 +66,8 @@ pub(crate) struct TextPane {
     cursor_shape: CursorShape,
     /// 次に描くときに、主のカーソルが見えるようにスクロールするか
     reveal: bool,
+    /// IME の変換中の文字の範囲（下線を引く）
+    composition: Vec<Range<usize>>,
     soft_wrap: SoftWrap,
     layout: LayoutCache,
     scroll: Scroll,
@@ -82,6 +86,8 @@ pub(super) struct Drawn {
     screen: Screen,
     /// 画面の全体
     bounds: Bounds<Pixels>,
+    /// 本文の左上（ウインドウの座標。ガターの右、上の余白の下）
+    text_origin: Point<Pixels>,
 }
 
 /// 描くのに要る、フォントの値（フレームごとに、受け継いだ字のスタイルから作る）
@@ -123,6 +129,7 @@ impl TextPane {
             shape: SelectionShape::Exclusive,
             cursor_shape: CursorShape::Bar,
             reveal: false,
+            composition: Vec::new(),
             soft_wrap,
             layout: LayoutCache::default(),
             scroll: Scroll::default(),
@@ -168,6 +175,33 @@ impl TextPane {
         self.shape = shape;
         self.cursor_shape = cursor_shape;
         cx.notify();
+    }
+
+    /// IME の変換中の文字の範囲を替える（下線を引く。変換していなければ空）
+    pub(crate) fn mark_composition(&mut self, ranges: Vec<Range<usize>>, cx: &mut Context<Self>) {
+        if self.composition != ranges {
+            self.composition = ranges;
+            cx.notify();
+        }
+    }
+
+    /// 最後に描いた主のカーソルの四角（ウインドウの座標。IME の候補の窓を置く）。まだ描いていないか、主の
+    /// カーソルが画面の外なら `None`
+    pub(crate) fn cursor_bounds(&self) -> Option<Bounds<Pixels>> {
+        let drawn = self.drawn.as_ref()?;
+        let cursor = drawn
+            .list
+            .cursors
+            .iter()
+            .find(|cursor| cursor.role == CursorRole::Primary)?;
+        let rect = cursor.rect;
+        Some(Bounds::new(
+            point(
+                drawn.text_origin.x + px(rect.x),
+                drawn.text_origin.y + px(rect.y),
+            ),
+            size(px(rect.width.max(1.0)), px(rect.height)),
+        ))
     }
 
     /// 次に描くときに、主のカーソルが見えるようにスクロールする（Core の `follow`）
@@ -245,7 +279,7 @@ impl TextPane {
             shape: self.shape,
             cursor_shape: self.cursor_shape,
             blinking: CursorBlinking::Solid,
-            composition: &[],
+            composition: &self.composition,
             matches: &[],
             current_match: None,
             changes: &[],
@@ -308,6 +342,10 @@ impl TextPane {
             list: list.clone(),
             screen,
             bounds,
+            text_origin: point(
+                bounds.left() + px(gutter.width),
+                bounds.top() + px(TOP_PADDING),
+            ),
         });
         Frame {
             list,
