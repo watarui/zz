@@ -5,7 +5,7 @@
 //!   変わったら、位置の表を捨てる（[`LayoutCache::fit`]）。フォントが変わったら、Shell が [`LayoutCache::clear`] で捨てる
 //! - 覚える書記素の数には上限があり、超えたら、入れたのが古いものから捨てる（長い行は、かたまりごとに捨てる）
 //! - 行の中身が変わったら、その行だけ捨てる。行が増えたり減ったりしたら、後ろの行の番号をずらす
-//!   （[`LayoutCache::edited`]）
+//!   （[`LayoutCache::edited`]。本文の型の変更から [`LineChange::of`] で作った行の変わり方を、当てた順に渡す）
 
 use std::collections::BTreeMap;
 
@@ -13,6 +13,7 @@ use super::line::LineLayout;
 use super::positions::{PiecePositions, ShapedRun, runs};
 use super::scroll::{Screen, SoftWrap};
 use crate::config::TabWidth;
+use crate::text::TextChange;
 
 /// 覚える書記素の数の上限（位置の表 1 つの書記素は 16 バイトなので、約 16 MiB）
 const GRAPHEME_BUDGET: usize = 1 << 20;
@@ -290,6 +291,17 @@ pub struct LineChange {
 }
 
 impl LineChange {
+    /// 本文の型の変更 1 つの、行の変わり方: 変わった所の始まりの行から前の終わりの行までが、始まりの行から後の
+    /// 終わりの行までになった（変わった所の終わりが行の頭でも、その行を変わった行に数える）
+    #[must_use]
+    pub fn of(change: &TextChange) -> Self {
+        Self {
+            start: change.start_position().line,
+            old_end: change.old_end_position().line + 1,
+            new_end: change.new_end_position().line + 1,
+        }
+    }
+
     /// 元の行 `line` の、変わったあとの番号。中身が変わった行なら `None`
     #[must_use]
     pub fn moved(&self, line: usize) -> Option<usize> {
@@ -337,6 +349,7 @@ mod tests {
     use super::testing::{measure, measure_piece};
     use super::*;
     use crate::layout::scroll::testing::screen;
+    use crate::text::{Edit, RopeText, Selections, TextBuffer, TextChanges, TextSource as _};
 
     fn starts(cache: &LayoutCache, line: usize) -> Vec<usize> {
         cache.line(line).map_or_else(Vec::new, |layout| {
@@ -447,6 +460,28 @@ mod tests {
         assert!(cache.line(0).is_none());
     }
 
+    /// 本文の型の変更から作る行の変わり方: 1 行の中は 1 行が 1 行に、改行を入れたら 1 行が 2 行に、行をつないだら
+    /// 2 行が 1 行に
+    #[test]
+    fn line_changes_come_from_text_changes() {
+        let changes = |edit: Edit| {
+            let mut buffer = TextBuffer::new(RopeText::new("ab\ncd\nef"), &Selections::cursor(0));
+            buffer.edit(vec![edit], &Selections::cursor(0)).unwrap();
+            match buffer.take_changes() {
+                TextChanges::Each(changes) => changes.iter().map(LineChange::of).collect(),
+                TextChanges::All => Vec::new(),
+            }
+        };
+        let change = |start, old_end, new_end| LineChange {
+            start,
+            old_end,
+            new_end,
+        };
+        assert_eq!(changes(Edit::new(4..4, "x")), [change(1, 2, 2)]);
+        assert_eq!(changes(Edit::new(4..4, "\n")), [change(1, 2, 3)]);
+        assert_eq!(changes(Edit::new(2..3, "")), [change(0, 2, 1)]);
+    }
+
     #[test]
     fn line_changes_move_the_lines_after_them() {
         let split = LineChange {
@@ -487,6 +522,39 @@ mod tests {
     }
 
     proptest! {
+        /// 本文の型の変更から作った行の変わり方は、変わった所の外の行を、同じ中身の行へずらす。行の数は、変わった
+        /// 行の数の差だけ変わる
+        #[test]
+        fn line_changes_of_text_changes_keep_the_other_lines(
+            text in "[a\n]{0,12}",
+            edits in proptest::collection::vec((0usize..14, 0usize..14, "[b\n]{0,3}"), 1..4),
+        ) {
+            let mut buffer = TextBuffer::new(RopeText::new(&text), &Selections::cursor(0));
+            for (a, b, inserted) in edits {
+                let len = buffer.text().len();
+                let range = a.min(b).min(len)..a.max(b).min(len);
+                buffer.edit(vec![Edit::new(range, inserted)], &Selections::cursor(0)).unwrap();
+            }
+            let TextChanges::Each(changes) = buffer.take_changes() else {
+                return Err(TestCaseError::fail("too many changes"));
+            };
+            let mut before = RopeText::new(&text);
+            for change in &changes {
+                let after = change.text();
+                let lines = LineChange::of(change);
+                prop_assert_eq!(
+                    after.line_count() + (lines.old_end - lines.start),
+                    before.line_count() + (lines.new_end - lines.start)
+                );
+                for line in 0..before.line_count() {
+                    if let Some(moved) = lines.moved(line) {
+                        prop_assert_eq!(after.line(moved), before.line(line), "{:?}", lines);
+                    }
+                }
+                before = after.clone();
+            }
+        }
+
         /// 行を足し消しして、変わった行を測り直したあとのキャッシュは、全部を測り直した結果と同じ
         #[test]
         fn edited_caches_match_measuring_everything_again(

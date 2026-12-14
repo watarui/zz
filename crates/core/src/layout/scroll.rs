@@ -5,9 +5,11 @@
 //! 画面の行 1 つと数える。
 //!
 //! 行を数えるのは、画面の行の数まで。テキストの大きさに比例しない。
+//!
+//! 行が増えたり減ったりしたら、スクロール位置の行の番号も、キャッシュと同じ行の変わり方でずらす（[`Scroll::edited`]）。
 
 use super::as_f64;
-use super::cache::LayoutCache;
+use super::cache::{LayoutCache, LineChange};
 use super::chunks::CHUNK_BYTES;
 use crate::config::TabWidth;
 use crate::text::TextSource;
@@ -122,6 +124,46 @@ pub struct Scroll {
     pub top: LineRow,
     /// 横に送った量（折り返すときは使わない）
     pub left: Left,
+}
+
+impl Scroll {
+    /// 行が変わったあとのスクロール位置。[`LayoutCache::edited`] と同じ行の変わり方を、同じ順に渡す。
+    ///
+    /// いちばん上の行と、横に送った量の基準の行を、[`LineChange::moved`] でずらす。中身が変わった行は、変わった
+    /// 所の中の同じ番号の行に残す（画面の行もそのまま。測り直して減ったら、使うときに最後の画面の行に抑える）。
+    /// 変わった所が短くなってその番号の行がなくなったら、変わった所の最後の行（変わった所の行が全部消えたなら、
+    /// その次の行）の頭にする
+    #[must_use]
+    pub fn edited(self, change: LineChange) -> Self {
+        let top = match kept_line(change, self.top.line) {
+            Some(line) => LineRow {
+                line,
+                row: self.top.row,
+            },
+            None => LineRow {
+                line: nearest_line(change),
+                row: 0,
+            },
+        };
+        let left = Left {
+            line: kept_line(change, self.left.line).unwrap_or_else(|| nearest_line(change)),
+            ..self.left
+        };
+        Self { top, left }
+    }
+}
+
+/// 行が変わったあとも残る、元の行 `line` の番号: ずれた行（[`LineChange::moved`]）か、中身が変わった所の中で
+/// 同じ番号の行。変わった所が短くなって、その番号の行がなくなったら `None`
+fn kept_line(change: LineChange, line: usize) -> Option<usize> {
+    change
+        .moved(line)
+        .or_else(|| (line < change.new_end).then_some(line))
+}
+
+/// 変わった所でなくなった行の代わり: 変わった所の最後の行（変わった所の行が全部消えたなら、その次の行）
+fn nearest_line(change: LineChange) -> usize {
+    change.new_end.saturating_sub(1).max(change.start)
 }
 
 /// カーソル（テキストの頭からのバイトの位置 `cursor`）が見えるように、スクロール位置を動かす。
@@ -271,7 +313,7 @@ mod tests {
     use super::testing::screen;
     use super::*;
     use crate::layout::cache::testing::measure;
-    use crate::text::StringText;
+    use crate::text::{Edit, RopeText, Selections, StringText, TextBuffer, TextChanges};
 
     fn lines(count: usize) -> StringText {
         StringText::new("x\n".repeat(count))
@@ -418,6 +460,67 @@ mod tests {
         measure_piece(&mut cache, &before, &screen);
         assert_eq!(follow(scroll, 3100, &text, &screen, &cache), scroll);
         assert_eq!(scroll.left.edge(&cache, &screen), 20480.0 + 90.0);
+    }
+
+    /// いちばん上が行 `line` の画面の行 `row`、横に送った量の基準が行 `left` のスクロール位置
+    fn scrolled(line: usize, row: usize, left: usize) -> Scroll {
+        Scroll {
+            top: LineRow { line, row },
+            left: Left {
+                line: left,
+                chunk: 2,
+                x: 5.0,
+            },
+        }
+    }
+
+    fn change(start: usize, old_end: usize, new_end: usize) -> LineChange {
+        LineChange {
+            start,
+            old_end,
+            new_end,
+        }
+    }
+
+    /// 上で行が増えたり減ったりしたら、同じ行を指したままずれる。下で変わっても動かない
+    #[test]
+    fn lines_added_or_removed_above_move_the_scroll() {
+        assert_eq!(scrolled(5, 1, 6).edited(change(2, 3, 5)), scrolled(7, 1, 8));
+        assert_eq!(scrolled(5, 1, 6).edited(change(0, 3, 1)), scrolled(3, 1, 4));
+        assert_eq!(scrolled(5, 1, 6).edited(change(7, 8, 9)), scrolled(5, 1, 6));
+    }
+
+    /// いちばん上の行の中身が変わったら、同じ番号の行に残る（画面の行もそのまま）
+    #[test]
+    fn an_edited_top_line_stays_where_it_is() {
+        assert_eq!(scrolled(5, 2, 5).edited(change(5, 6, 6)), scrolled(5, 2, 5));
+        assert_eq!(scrolled(5, 2, 5).edited(change(4, 6, 7)), scrolled(5, 2, 5));
+    }
+
+    /// いちばん上の行が消えたら、変わった所の最後の行の頭。変わった所の行が全部消えたなら、その次の行の頭
+    #[test]
+    fn a_removed_top_line_falls_back_to_the_nearest_line() {
+        assert_eq!(scrolled(7, 2, 7).edited(change(5, 8, 6)), scrolled(5, 0, 5));
+        assert_eq!(scrolled(7, 2, 7).edited(change(5, 8, 5)), scrolled(5, 0, 5));
+    }
+
+    /// 本文の型の変更から: いちばん上より前の行を割ったら、1 行下へずれる
+    #[test]
+    fn a_text_change_above_moves_the_scroll_down() {
+        let mut buffer = TextBuffer::new(RopeText::new(&"a\n".repeat(10)), &Selections::cursor(0));
+        buffer
+            .edit(vec![Edit::new(4..4, "\n")], &Selections::cursor(0))
+            .unwrap();
+        let changes = match buffer.take_changes() {
+            TextChanges::Each(changes) => changes,
+            TextChanges::All => Vec::new(),
+        };
+        assert_eq!(changes.len(), 1);
+        let scroll = changes.iter().fold(scrolled(5, 1, 5), |scroll, change| {
+            scroll.edited(LineChange::of(change))
+        });
+        assert_eq!(scroll, scrolled(6, 1, 6));
+        assert_eq!(buffer.text().line(6), "a");
     }
 
     fn wrapped_text() -> impl Strategy<Value = Vec<usize>> {
