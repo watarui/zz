@@ -1,0 +1,508 @@
+//! 描くものの列（[`super::view`]）。位置の表は、半角を 1 マス・全角を 2 マス（1 マス 10 px）で作る
+
+use super::*;
+use crate::layout::cache::testing::measure_piece;
+use crate::layout::chunks::counting::Counting;
+use crate::layout::outline::{Point, Segment};
+use crate::layout::scroll::testing::screen;
+use crate::layout::scroll::{Left, follow};
+use crate::text::StringText;
+
+fn selections(all: &[(usize, usize)], primary: usize) -> Selections {
+    Selections {
+        all: all
+            .iter()
+            .map(|&(anchor, head)| Selection { anchor, head })
+            .collect(),
+        primary,
+    }
+}
+
+fn input<'a, T: TextSource + ?Sized>(text: &'a T, selections: &'a Selections) -> ViewInput<'a, T> {
+    ViewInput {
+        text,
+        selections,
+        shape: SelectionShape::Exclusive,
+        cursor_shape: CursorShape::Bar,
+        blinking: CursorBlinking::Solid,
+        composition: None,
+        matches: &[],
+        current_match: None,
+        changes: &[],
+        invisibles: Invisibles::Hidden,
+    }
+}
+
+/// 測ってほしい文字列がなくなるまで測る（Shell の代わり）
+fn measure_all<T: TextSource + ?Sized>(
+    input: &ViewInput<'_, T>,
+    scroll: Scroll,
+    screen: &Screen,
+    cache: &mut LayoutCache,
+) {
+    for _ in 0..20 {
+        for piece in &plan(input, scroll, screen, cache) {
+            measure_piece(cache, piece, screen);
+        }
+    }
+    assert_eq!(plan(input, scroll, screen, cache), [], "plan が終わらない");
+}
+
+fn render<T: TextSource + ?Sized>(
+    input: &ViewInput<'_, T>,
+    scroll: Scroll,
+    screen: &Screen,
+) -> DrawList {
+    let mut cache = LayoutCache::default();
+    measure_all(input, scroll, screen, &mut cache);
+    view(input, scroll, screen, &cache, 0)
+}
+
+/// 画面の行の（行, バイトの範囲, 上端, 行番号, 文字列の左端）
+type RowSummary = (usize, Range<usize>, f32, Option<usize>, Vec<f32>);
+
+fn rows(list: &DrawList) -> Vec<RowSummary> {
+    list.rows
+        .iter()
+        .map(|row| {
+            let xs = row.pieces.iter().map(|piece| piece.x).collect();
+            (row.line, row.bytes.clone(), row.y, row.number, xs)
+        })
+        .collect()
+}
+
+/// 輪郭の頂点を囲む四角（左, 上, 右, 下）
+fn bounds(contours: &[Contour]) -> (f32, f32, f32, f32) {
+    let points: Vec<Point> = contours
+        .iter()
+        .flat_map(|contour| {
+            std::iter::once(contour.start).chain(contour.segments.iter().map(Segment::to))
+        })
+        .collect();
+    let fold = |pick: fn(&Point) -> f32, min: bool| {
+        points
+            .iter()
+            .map(pick)
+            .reduce(|a, b| if min { a.min(b) } else { a.max(b) })
+            .unwrap_or(f32::NAN)
+    };
+    (
+        fold(|point| point.x, true),
+        fold(|point| point.y, true),
+        fold(|point| point.x, false),
+        fold(|point| point.y, false),
+    )
+}
+
+#[test]
+fn rows_show_the_visible_lines_with_numbers() {
+    let text = StringText::new("ab\nあい\nc\nd");
+    let selections = selections(&[(0, 0)], 0);
+    let list = render(
+        &input(&text, &selections),
+        Scroll::default(),
+        &screen(3, SoftWrap::On),
+    );
+    assert_eq!(
+        rows(&list),
+        [
+            (0, 0..2, 0.0, Some(1), vec![0.0]),
+            (1, 0..6, 20.0, Some(2), vec![0.0]),
+            (2, 0..1, 40.0, Some(3), vec![0.0]),
+        ]
+    );
+    assert_eq!((list.rows[1].left, list.rows[1].right), (0.0, 40.0));
+}
+
+/// 折り返した続きの画面の行は、行番号がなく、その画面の行の頭を左端に描く
+#[test]
+fn wrapped_rows_have_no_number_and_start_at_the_left() {
+    let text = StringText::new("a".repeat(25));
+    let selections = selections(&[(0, 0)], 0);
+    let list = render(
+        &input(&text, &selections),
+        Scroll::default(),
+        &screen(3, SoftWrap::On),
+    );
+    assert_eq!(
+        rows(&list),
+        [
+            (0, 0..20, 0.0, Some(1), vec![0.0]),
+            (0, 20..25, 20.0, None, vec![-200.0]),
+        ]
+    );
+    assert_eq!((list.rows[1].left, list.rows[1].right), (0.0, 50.0));
+}
+
+/// いちばん上の行から描く（行の途中の画面の行からも）
+#[test]
+fn rows_start_at_the_scroll_position() {
+    let text = StringText::new(format!("{}\nb\nc", "a".repeat(45)));
+    let selections = selections(&[(0, 0)], 0);
+    let scroll = Scroll {
+        top: LineRow { line: 0, row: 2 },
+        ..Scroll::default()
+    };
+    let list = render(&input(&text, &selections), scroll, &screen(2, SoftWrap::On));
+    assert_eq!(
+        rows(&list),
+        [
+            (0, 40..45, 0.0, None, vec![-400.0]),
+            (1, 0..1, 20.0, Some(2), vec![0.0])
+        ]
+    );
+}
+
+/// 折り返さないとき、横に送った分だけ左へずらして描く
+#[test]
+fn rows_shift_left_by_the_horizontal_scroll() {
+    let text = StringText::new("a".repeat(100));
+    let selections = selections(&[(50, 50)], 0);
+    let scroll = Scroll {
+        left: Left {
+            x: 300.0,
+            ..Left::default()
+        },
+        ..Scroll::default()
+    };
+    let list = render(
+        &input(&text, &selections),
+        scroll,
+        &screen(2, SoftWrap::Off),
+    );
+    assert_eq!(rows(&list), [(0, 0..100, 0.0, Some(1), vec![-300.0])]);
+    assert_eq!(list.cursors[0].rect.x, 200.0);
+}
+
+/// ブロックカーソルは書記素の幅（全角は 2 マス）。行の終わりは空白 1 つ分
+#[test]
+fn a_block_cursor_covers_its_grapheme() {
+    let text = StringText::new("ab\nあい");
+    let selections = selections(&[(3, 3)], 0);
+    let input = ViewInput {
+        shape: SelectionShape::Inclusive,
+        cursor_shape: CursorShape::Block,
+        ..input(&text, &selections)
+    };
+    let list = render(&input, Scroll::default(), &screen(3, SoftWrap::On));
+    let cursor = list.cursors[0];
+    assert_eq!(
+        (cursor.offset, cursor.rect, cursor.role),
+        (
+            3,
+            Rect {
+                x: 0.0,
+                y: 20.0,
+                width: 20.0,
+                height: 20.0
+            },
+            CursorRole::Primary
+        )
+    );
+    assert_eq!(cursor.frame, CursorFrame::VISIBLE);
+}
+
+#[test]
+fn a_bar_cursor_sits_between_graphemes() {
+    let text = StringText::new("ab\nあい");
+    let selections = selections(&[(6, 6)], 0);
+    let list = render(
+        &input(&text, &selections),
+        Scroll::default(),
+        &screen(3, SoftWrap::On),
+    );
+    assert_eq!(
+        list.cursors[0].rect,
+        Rect {
+            x: 20.0,
+            y: 20.0,
+            width: BAR_WIDTH,
+            height: 20.0
+        }
+    );
+}
+
+#[test]
+fn an_underline_cursor_at_the_line_end_is_one_space_wide() {
+    let text = StringText::new("ab\nあい");
+    let selections = selections(&[(2, 2)], 0);
+    let input = ViewInput {
+        cursor_shape: CursorShape::Underline,
+        ..input(&text, &selections)
+    };
+    let list = render(&input, Scroll::default(), &screen(3, SoftWrap::On));
+    assert_eq!(
+        list.cursors[0].rect,
+        Rect {
+            x: 20.0,
+            y: 19.0,
+            width: 10.0,
+            height: UNDERLINE
+        }
+    );
+}
+
+/// 複数のカーソルは、どれも描く。主のカーソルだけが主
+#[test]
+fn every_selection_has_a_cursor() {
+    let text = StringText::new("ab\ncd");
+    let selections = selections(&[(0, 1), (3, 4)], 1);
+    let list = render(
+        &input(&text, &selections),
+        Scroll::default(),
+        &screen(3, SoftWrap::On),
+    );
+    let cursors: Vec<_> = list
+        .cursors
+        .iter()
+        .map(|cursor| (cursor.offset, cursor.role))
+        .collect();
+    assert_eq!(
+        cursors,
+        [(1, CursorRole::Secondary), (4, CursorRole::Primary)]
+    );
+    // 現在行は主のカーソルの行
+    assert_eq!(list.current_line.map(|rect| rect.y), Some(20.0));
+}
+
+/// Visual モードの選択は、終わりの書記素まで。改行を越える行は、改行の分（空白の半分）だけ右へ伸ばす
+#[test]
+fn a_visual_selection_includes_the_head_grapheme() {
+    let text = StringText::new("ab\nあい");
+    let selections = selections(&[(1, 3)], 0);
+    let input = ViewInput {
+        shape: SelectionShape::Inclusive,
+        ..input(&text, &selections)
+    };
+    let list = render(&input, Scroll::default(), &screen(3, SoftWrap::On));
+    assert_eq!(list.selections.len(), 1);
+    assert_eq!(bounds(&list.selections), (0.0, 0.0, 25.0, 40.0));
+}
+
+/// Visual Line モードの選択は、両端の行の全部
+#[test]
+fn a_line_selection_covers_whole_lines() {
+    let text = StringText::new("ab\nあい\nc");
+    let selections = selections(&[(1, 4)], 0);
+    let input = ViewInput {
+        shape: SelectionShape::Lines,
+        ..input(&text, &selections)
+    };
+    let list = render(&input, Scroll::default(), &screen(3, SoftWrap::On));
+    assert_eq!(bounds(&list.selections), (0.0, 0.0, 45.0, 40.0));
+}
+
+/// Insert モードの空の選択は塗らない
+#[test]
+fn an_empty_selection_is_not_painted() {
+    let text = StringText::new("ab");
+    let selections = selections(&[(1, 1)], 0);
+    let list = render(
+        &input(&text, &selections),
+        Scroll::default(),
+        &screen(3, SoftWrap::On),
+    );
+    assert_eq!(list.selections, []);
+}
+
+/// 矩形選択は、行ごとに別の輪郭。カーソルは主の選択の分だけ
+#[test]
+fn a_block_selection_is_one_outline_per_line_with_one_cursor() {
+    let text = StringText::new("abc\nabc");
+    let selections = selections(&[(1, 2), (5, 6)], 1);
+    let input = ViewInput {
+        shape: SelectionShape::Block,
+        cursor_shape: CursorShape::Block,
+        ..input(&text, &selections)
+    };
+    let list = render(&input, Scroll::default(), &screen(3, SoftWrap::On));
+    assert_eq!(list.selections.len(), 2);
+    assert_eq!(bounds(&list.selections[1..]), (10.0, 20.0, 30.0, 40.0));
+    let cursors: Vec<usize> = list.cursors.iter().map(|cursor| cursor.offset).collect();
+    assert_eq!(cursors, [6]);
+}
+
+#[test]
+fn matches_mark_the_current_one() {
+    let text = StringText::new("ab ab\nab");
+    let selections = selections(&[(0, 0)], 0);
+    let matches = [0..2, 3..5, 6..8];
+    let input = ViewInput {
+        matches: &matches,
+        current_match: Some(1),
+        ..input(&text, &selections)
+    };
+    let list = render(&input, Scroll::default(), &screen(3, SoftWrap::On));
+    let kinds: Vec<MatchKind> = list.matches.iter().map(|found| found.kind).collect();
+    assert_eq!(
+        kinds,
+        [MatchKind::Other, MatchKind::Current, MatchKind::Other]
+    );
+    assert_eq!(bounds(&list.matches[1].contours), (30.0, 0.0, 50.0, 20.0));
+}
+
+#[test]
+fn composition_is_underlined() {
+    let text = StringText::new("aあい");
+    let selections = selections(&[(7, 7)], 0);
+    let input = ViewInput {
+        composition: Some(1..7),
+        ..input(&text, &selections)
+    };
+    let list = render(&input, Scroll::default(), &screen(3, SoftWrap::On));
+    assert_eq!(
+        list.composition,
+        [Rect {
+            x: 10.0,
+            y: 19.0,
+            width: 40.0,
+            height: UNDERLINE
+        }]
+    );
+}
+
+#[test]
+fn invisibles_mark_blanks_and_newlines() {
+    let text = StringText::new("a b\tc\nあ\u{3000}");
+    let selections = selections(&[(0, 0)], 0);
+    let input = ViewInput {
+        invisibles: Invisibles::Shown,
+        ..input(&text, &selections)
+    };
+    let list = render(&input, Scroll::default(), &screen(3, SoftWrap::On));
+    let found: Vec<(Invisible, f32, f32, f32)> = list
+        .invisibles
+        .iter()
+        .map(|invisible| {
+            let rect = invisible.rect;
+            (invisible.kind, rect.x, rect.y, rect.width)
+        })
+        .collect();
+    assert_eq!(
+        found,
+        [
+            (Invisible::Newline, 50.0, 0.0, 10.0),
+            (Invisible::Space, 10.0, 0.0, 10.0),
+            (Invisible::Tab, 30.0, 0.0, 10.0),
+            (Invisible::FullWidthSpace, 20.0, 20.0, 20.0),
+        ]
+    );
+    let hidden = render(
+        &ViewInput {
+            invisibles: Invisibles::Hidden,
+            ..input
+        },
+        Scroll::default(),
+        &screen(3, SoftWrap::On),
+    );
+    assert_eq!(hidden.invisibles, []);
+}
+
+#[test]
+fn gutter_marks_cover_their_rows() {
+    let text = StringText::new("a\n".repeat(3) + &"b".repeat(25));
+    let selections = selections(&[(0, 0)], 0);
+    let changes = [
+        ChangedLines::Added(1..2),
+        ChangedLines::Removed { before: 0 },
+        ChangedLines::Modified(3..4),
+        ChangedLines::Added(9..10),
+    ];
+    let input = ViewInput {
+        changes: &changes,
+        ..input(&text, &selections)
+    };
+    let list = render(&input, Scroll::default(), &screen(5, SoftWrap::On));
+    let marks: Vec<(ChangeKind, f32, f32)> = list
+        .gutter
+        .iter()
+        .map(|mark| (mark.kind, mark.top, mark.bottom))
+        .collect();
+    assert_eq!(
+        marks,
+        [
+            (ChangeKind::Added, 20.0, 40.0),
+            (ChangeKind::Removed, 0.0, 0.0),
+            // 折り返した行は、続きの画面の行まで
+            (ChangeKind::Modified, 60.0, 100.0),
+        ]
+    );
+}
+
+/// つまみの位置は、測っていない行を画面の行 1 つと数えた見積もり
+#[test]
+fn the_scrollbar_estimates_unmeasured_lines() {
+    let text = StringText::new(format!("{}\n{}", "a".repeat(45), "b\n".repeat(98)));
+    let selections = selections(&[(0, 0)], 0);
+    let matches = [Range { start: 46, end: 47 }];
+    let input = ViewInput {
+        matches: &matches,
+        ..input(&text, &selections)
+    };
+    let list = render(&input, Scroll::default(), &screen(10, SoftWrap::On));
+    // 100 行のうち 1 行目が画面の行 3 つ: 全部で 102。溝は 102 + 10 - 1
+    let length = 111.0;
+    assert_eq!(list.scrollbar.thumb_top, 0.0);
+    assert_eq!(list.scrollbar.thumb_bottom, 10.0 / length);
+    assert_eq!(
+        list.scrollbar.marks,
+        [RulerMark {
+            kind: MarkKind::Match,
+            top: 3.0 / length,
+            bottom: 4.0 / length,
+        }]
+    );
+}
+
+/// 次に描き直す時は、カーソルの点滅が決める
+#[test]
+fn blinking_decides_the_next_redraw() {
+    let text = StringText::new("a");
+    let selections = selections(&[(0, 0)], 0);
+    let blink = ViewInput {
+        blinking: CursorBlinking::Blink,
+        ..input(&text, &selections)
+    };
+    assert_eq!(
+        render(&blink, Scroll::default(), &screen(3, SoftWrap::On)).redraw,
+        Redraw::After(500)
+    );
+    assert_eq!(
+        render(
+            &input(&text, &selections),
+            Scroll::default(),
+            &screen(3, SoftWrap::On)
+        )
+        .redraw,
+        Redraw::Never
+    );
+}
+
+/// 4 MiB の 1 行の終わりにカーソルを置いて描いても、読むのは見えているかたまりの近くだけ（行の長さに比例しない）
+#[test]
+fn a_huge_line_reads_only_what_is_visible() {
+    let long = "a".repeat(4 * 1024 * 1024);
+    let text = Counting::new(&format!("x\n{long}\ny"));
+    let end = 2 + long.len();
+    let selections = selections(&[(end, end)], 0);
+    let input = input(&text, &selections);
+    let screen = screen(3, SoftWrap::Off);
+    let mut cache = LayoutCache::default();
+    measure_all(&input, Scroll::default(), &screen, &mut cache);
+    let scroll = follow(Scroll::default(), end, &text, &screen, &cache);
+    measure_all(&input, scroll, &screen, &mut cache);
+    let list = view(&input, scroll, &screen, &cache, 0);
+    assert!(text.read.get() < 16 * 1024, "{}", text.read.get());
+    // カーソルは画面の右端に見えていて、長い行は見えているかたまりを描く
+    let cursor = list.cursors[0].rect;
+    assert!((0.0..=200.0).contains(&cursor.x), "{cursor:?}");
+    assert_eq!(cursor.y, 20.0);
+    let pieces: Vec<PieceKey> = list.rows[1].pieces.iter().map(|piece| piece.key).collect();
+    assert_eq!(
+        pieces,
+        [PieceKey {
+            line: 1,
+            part: Part::Chunk(4095)
+        }]
+    );
+}

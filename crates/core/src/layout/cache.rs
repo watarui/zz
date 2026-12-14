@@ -431,7 +431,7 @@ mod tests {
                 layout
                     .measured_chunks()
                     .iter()
-                    .map(|chunk| chunk.0)
+                    .map(|chunk| chunk.index)
                     .collect()
             })
         };

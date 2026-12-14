@@ -68,6 +68,17 @@ impl Chunk {
     }
 }
 
+/// 測ったかたまり 1 つ
+#[derive(Debug, Clone, PartialEq)]
+pub struct MeasuredChunk {
+    pub index: usize,
+    /// 行の中のバイトの範囲
+    pub bytes: Range<usize>,
+    /// 頭の x（行の頭から。前に測っていないかたまりがあれば見積もり）
+    pub x: f64,
+    pub width: f64,
+}
+
 /// 折り返さない行の画面の行
 const ONE_ROW: [ScreenRow; 1] = [ScreenRow {
     start: 0,
@@ -267,14 +278,24 @@ impl LineLayout {
         }
     }
 
-    /// 測ったかたまりの、番号と頭のバイトの位置と頭の x（行の全部の配置なら、番号 0 の 1 つ）
+    /// 測ったかたまりを左から（行の全部の配置なら、行の全部を番号 0 のかたまり 1 つとして）
     #[must_use]
-    pub fn measured_chunks(&self) -> Vec<(usize, usize, f64)> {
+    pub fn measured_chunks(&self) -> Vec<MeasuredChunk> {
         match &self.kind {
-            Kind::Whole { .. } => vec![(0, 0, 0.0)],
+            Kind::Whole { positions, .. } => vec![MeasuredChunk {
+                index: 0,
+                bytes: 0..positions.len(),
+                x: 0.0,
+                width: f64::from(positions.width()),
+            }],
             Kind::Chunked(chunked) => chunked
                 .measured()
-                .map(|(index, x, chunk)| (index, chunk.start, x))
+                .map(|(index, x, chunk)| MeasuredChunk {
+                    index,
+                    bytes: chunk.start..chunk.end(),
+                    x,
+                    width: chunk.width(),
+                })
                 .collect(),
         }
     }

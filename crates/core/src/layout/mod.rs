@@ -10,6 +10,7 @@ pub mod outline;
 pub mod positions;
 pub mod scroll;
 pub mod status_column;
+pub mod view;
 pub mod wrap;
 
 /// 数（行・バイト・マスの数）を px の計算に使う
