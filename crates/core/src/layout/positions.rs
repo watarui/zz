@@ -39,6 +39,29 @@ pub fn runs(text: &str) -> impl Iterator<Item = Range<usize>> + '_ {
     })
 }
 
+/// `text` の [`runs`] の 1 つずつの左端の x（文字列の左端から。`runs` と同じ順）。`shaped` は、Shell がその 1 つずつを
+/// 順に配置した結果で、タブは [`PiecePositions::new`] と同じく `tab_stop` の倍数の次の位置まで進む。
+/// Shell は、配置した文字列を、文字列の左端からこの x の所に描く
+#[must_use]
+pub fn run_lefts(text: &str, shaped: &[ShapedRun], tab_stop: f32) -> Vec<f32> {
+    let mut shaped = shaped.iter();
+    let mut lefts = Vec::new();
+    let mut x = 0.0_f32;
+    let mut start = 0;
+    let tabs = text.match_indices('\t').map(|(at, _)| at);
+    for end in tabs.chain(std::iter::once(text.len())) {
+        if end > start {
+            lefts.push(x);
+            x += shaped.next().map_or(0.0, |run| length(run.width));
+        }
+        if end < text.len() {
+            x = next_tab_stop(x, tab_stop);
+        }
+        start = end + 1;
+    }
+    lefts
+}
+
 /// 書記素 1 つの位置
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Grapheme {
@@ -334,7 +357,7 @@ pub(crate) mod measured {
 mod tests {
     use proptest::prelude::*;
 
-    use super::measured::{CELL, TAB_STOP, positions};
+    use super::measured::{CELL, TAB_STOP, positions, shaped};
     use super::*;
 
     fn lefts(positions: &PiecePositions) -> Vec<(usize, f32)> {
@@ -342,6 +365,16 @@ mod tests {
             .graphemes()
             .map(|grapheme| (grapheme.start, grapheme.left))
             .collect()
+    }
+
+    /// 文字列ごとの左端は、位置の表の、その文字列の頭の x と同じ（タブの位置まで進んだ所）
+    #[test]
+    fn run_lefts_match_the_positions_of_the_run_starts() {
+        for text in ["ab\t\tcd\te", "\tあ\tb", "abc", "", "\t\t"] {
+            let table = positions(text);
+            let starts: Vec<f32> = runs(text).map(|range| table.x_of(range.start)).collect();
+            assert_eq!(run_lefts(text, &shaped(text), TAB_STOP), starts, "{text:?}");
+        }
     }
 
     #[test]

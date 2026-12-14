@@ -272,12 +272,31 @@ pub fn plan<T: TextSource + ?Sized>(
             if layout.is_some_and(|layout| layout.has_chunk(chunk)) {
                 continue;
             }
-            let range = span.chunk_range(text, chunk);
-            let content = text.slice(span.start + range.start..span.start + range.end);
-            pieces.push(Piece::chunk(line, chunk, range.start, span.len, content));
+            pieces.push(chunk_piece(text, &span, line, chunk));
         }
     }
     pieces
+}
+
+/// 測った文字列 `key` を、もう 1 度配置するための文字列（色が変わって、配置した行だけを作り直すとき）
+#[must_use]
+pub fn piece<T: TextSource + ?Sized>(text: &T, key: PieceKey) -> Piece {
+    match key.part {
+        Part::Whole => Piece::whole(key.line, text.line(key.line).into_owned()),
+        Part::Chunk(chunk) => chunk_piece(text, &LineSpan::of(text, key.line), key.line, chunk),
+    }
+}
+
+/// 長い行 `line`（`span`）のかたまり `chunk`
+fn chunk_piece<T: TextSource + ?Sized>(
+    text: &T,
+    span: &LineSpan,
+    line: usize,
+    chunk: usize,
+) -> Piece {
+    let range = span.chunk_range(text, chunk);
+    let content = text.slice(span.start + range.start..span.start + range.end);
+    Piece::chunk(line, chunk, range.start, span.len, content)
 }
 
 /// 画面に描くもの。`since_ms` は、最後にカーソルを動かしてからの時間（ミリ秒。点滅に使う）

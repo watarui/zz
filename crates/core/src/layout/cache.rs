@@ -79,6 +79,12 @@ impl Piece {
         self.key
     }
 
+    /// 文字列の頭（行の頭からのバイトの位置）
+    #[must_use]
+    pub fn start(&self) -> usize {
+        self.start
+    }
+
     /// 配置する文字列（タブを含む）
     #[must_use]
     pub fn text(&self) -> &str {

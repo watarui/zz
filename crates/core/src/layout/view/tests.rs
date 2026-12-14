@@ -396,6 +396,25 @@ fn the_scrollbar_estimates_unmeasured_lines() {
     );
 }
 
+/// 測った文字列は、もう 1 度配置するために、同じ中身で作り直せる
+#[test]
+fn a_planned_piece_can_be_made_again() {
+    let long = "a".repeat(40_000);
+    let text = StringText::new(format!("x\t1\n{long}"));
+    let selections = selections(&[(0, 0)], 0);
+    let screen = screen(3, SoftWrap::Off);
+    let pieces = plan(
+        &input(&text, &selections),
+        Scroll::default(),
+        &screen,
+        &LayoutCache::default(),
+    );
+    assert!(pieces.len() >= 2, "{}", pieces.len());
+    for planned in pieces {
+        assert_eq!(piece(&text, planned.key()), planned);
+    }
+}
+
 /// 次に描き直す時は、カーソルの点滅が決める
 #[test]
 fn blinking_decides_the_next_redraw() {
