@@ -1,0 +1,47 @@
+# 本文の画面で開くテキストのタブ（cargo xtask shot text-pane）。設定の editor.text_pane は開発の間だけの切り替え
+about = "editor.text_pane を入れると、テキストのタブを本文の画面で開く。行番号・現在行・ブロックのカーソル（Normal）・Visual の選択（カーソルの文字まで）・行単位の選択・縦線のカーソル（Insert）・画面の下の 1 行のコマンドラインを描く"
+open = ["sample.txt"]
+config = '''
+[editor]
+text_pane = true
+'''
+
+[[file]]
+name = "sample.txt"
+lines = 40
+
+[[step]]
+keys = "5Gw"
+
+[[step]]
+shot = "normal"
+
+[[step]]
+keys = "vjl"
+
+[[step]]
+shot = "visual"
+
+[[step]]
+keys = "<Esc>10GVj"
+
+[[step]]
+shot = "visual-line"
+
+[[step]]
+keys = "<Esc>20GAadded<Esc>"
+
+[[step]]
+shot = "edited"
+
+[[step]]
+keys = "A"
+
+[[step]]
+shot = "insert"
+
+[[step]]
+keys = "<Esc>:2"
+
+[[step]]
+shot = "command-line"
