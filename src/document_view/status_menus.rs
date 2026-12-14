@@ -1,30 +1,22 @@
-//! ステータスバーの右側の項目（言語・改行コード・文字コード・読み取り専用）。
+//! ステータスバーの右側の項目（言語・改行コード・文字コード・読み取り専用）。部品はテキストのタブと共に使う
+//! [`crate::status_parts`]。
 //!
 //! それぞれクリックするとメニューが開き、選ぶと変えられる。同じ操作はコマンドパレットにも並べる。
 //! 付帯情報（言語・改行コード・文字コード・読み取り専用）は [`DocumentEvent`] で付帯情報の状態機械に渡す。
 //! アクセス権と開き直しはファイルに触れるので、ここ（Shell）で I/O ワーカーに頼み、届いてから当てる。
 
-use gpui_kit::assets::IconName;
-use gpui_kit::component::{
-    ActiveTheme as _, Icon, Sizable as _,
-    button::{Button, ButtonVariants as _},
-    menu::{DropdownMenu as _, PopupMenu, PopupMenuItem},
-};
-use gpui_kit::{AnyElement, App, Context, IntoElement as _, Styled as _, WeakEntity, Window, px};
-use zz_core::app::document::{
-    Access, Changes, DiskStamp, DocumentEvent, LanguageChoice, LineEndingStatus, ReadTicket,
-    Reading,
-};
-use zz_core::encoding::{DecodedFile, FileMode, LineEnding, TextEncoding};
+use gpui_kit::{AnyElement, Context, Window};
+use zz_core::app::document::{Changes, DiskStamp, DocumentEvent, ReadTicket, Reading};
+use zz_core::encoding::{DecodedFile, FileMode, TextEncoding};
 use zz_core::i18n::Message;
 use zz_core::message;
 use zz_core::prompt::Choices;
-use zz_core::vim::{Toggle, VimOption};
 
 use super::notices::Shown;
 use super::{Body, DocumentView};
 use crate::host::LoadError;
 use crate::prompt;
+use crate::status_parts::{BodyKind, Reopen};
 
 /// ファイルに触れる操作（メニューとコマンドパレットから）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -38,9 +30,6 @@ pub enum FileOp {
     /// あれば確かめる）
     Reload,
 }
-
-/// 言語のメニューの高さの上限（言語が多いのでスクロールさせる）
-const MENU_HEIGHT: f32 = 360.;
 
 impl DocumentView {
     /// 開いているファイルのアクセス権を、調べる仕事で読み直す（開いた・読み直した・外の変更を当てた・アクセス権を
@@ -246,237 +235,20 @@ impl DocumentView {
         if self.is_diff_listing() {
             return Vec::new();
         }
-        let this = cx.entity().downgrade();
-        let document = &self.document;
-        let mut items = Vec::new();
-        // 読み取り専用と折り返しの切り替え（Zed のように小さなアイコンで）
-        let read_only = document.access() == Access::ReadOnly;
-        let (icon, tooltip) = if read_only {
-            (IconName::Lock, "Read-only (click to make editable)")
-        } else {
-            (IconName::LockOpen, "Editable (click to make read-only)")
+        let body = match self.body {
+            Body::Table { .. } => BodyKind::Table,
+            Body::Text | Body::DiffListing(_) | Body::Preview(_) => BodyKind::Text,
         };
-        items.push(
-            status_icon("read-only", icon, tooltip, read_only, cx)
-                .on_click(cx.listener(|this, _, window, cx| {
-                    this.send_document(DocumentEvent::ToggleReadOnly, window, cx);
-                }))
-                .into_any_element(),
-        );
-        // 表表示では折り返さないので出さない
-        let wraps_shown = match self.body {
-            Body::Table { .. } => false,
-            Body::Text | Body::DiffListing(_) | Body::Preview(_) => true,
-        };
-        if wraps_shown {
-            let soft_wraps = document.soft_wraps(&self.config);
-            let (wrap_icon, tooltip) = if soft_wraps {
-                (
-                    IconName::TextWrap,
-                    "Wrapping at the window width (click to turn off)",
-                )
-            } else {
-                (
-                    IconName::ArrowRightToLine,
-                    "Not wrapping (click to wrap at the window width)",
-                )
-            };
-            items.push(
-                // 折り返すときは折り返しの矢印、折り返さないときは右端の線まで伸びる矢印（形で見分ける）
-                status_icon("wrap", wrap_icon, tooltip, soft_wraps, cx)
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.send_document(
-                            DocumentEvent::SetOption(VimOption::Wrap, Toggle::Flip),
-                            window,
-                            cx,
-                        );
-                    }))
-                    .into_any_element(),
-            );
-        }
-        // CSV / TSV は、表（CSV）か色分けしたテキスト（CSV (Text View)）かも、言語のメニューで選ぶ
-        let shows_table = match self.body {
-            Body::Table { .. } => true,
-            Body::Text | Body::DiffListing(_) | Body::Preview(_) => false,
-        };
-        let language = LanguageChoice::of(document.language(), shows_table);
-        items.push(language_menu(language, this.clone()));
-        items.push(line_ending_menu(
-            document.line_ending_status(),
-            this.clone(),
-        ));
-        items.push(encoding_menu(
-            document.encoding(),
-            document.path().is_some(),
-            this,
-        ));
-        items
+        let reopen = Reopen::Offered(|view: &mut Self, encoding, window, cx| {
+            view.file_op(FileOp::Reopen(encoding), window, cx);
+        });
+        crate::status_parts::document_items(
+            &self.document,
+            &self.config,
+            body,
+            reopen,
+            Self::send_document,
+            cx,
+        )
     }
-}
-
-fn status_button(id: &'static str, label: impl Into<gpui_kit::SharedString>) -> Button {
-    Button::new(id).ghost().xsmall().label(label)
-}
-
-/// 切り替えのアイコン。地の色は変えず（ステータスバーのほかの項目とそろえる）、オンは文字の色ではっきり、
-/// オフはほかの項目と同じ薄い色で描く
-fn status_icon(
-    id: &'static str,
-    icon: IconName,
-    tooltip: &'static str,
-    on: bool,
-    cx: &App,
-) -> Button {
-    let theme = cx.theme();
-    let color = if on {
-        theme.foreground
-    } else {
-        theme.muted_foreground
-    };
-    Button::new(id)
-        .ghost()
-        .xsmall()
-        .icon(Icon::new(icon).text_color(color))
-        .tooltip(tooltip)
-}
-
-/// 選ばれたら付帯情報に渡すメニューの項目
-fn document_item(
-    label: impl Into<gpui_kit::SharedString>,
-    checked: bool,
-    this: &WeakEntity<DocumentView>,
-    event: DocumentEvent,
-) -> PopupMenuItem {
-    let this = this.clone();
-    PopupMenuItem::new(label)
-        .checked(checked)
-        .on_click(move |_, window, cx| {
-            send(&this, window, cx, |view, window, cx| {
-                view.send_document(event.clone(), window, cx);
-            });
-        })
-}
-
-/// 選ばれたらファイルに触れる操作をするメニューの項目
-fn file_item(
-    label: impl Into<gpui_kit::SharedString>,
-    checked: bool,
-    this: &WeakEntity<DocumentView>,
-    op: FileOp,
-) -> PopupMenuItem {
-    let this = this.clone();
-    PopupMenuItem::new(label)
-        .checked(checked)
-        .on_click(move |_, window, cx| {
-            send(&this, window, cx, |view, window, cx| {
-                view.file_op(op, window, cx);
-            });
-        })
-}
-
-fn send(
-    this: &WeakEntity<DocumentView>,
-    window: &mut Window,
-    cx: &mut App,
-    f: impl FnOnce(&mut DocumentView, &mut Window, &mut Context<DocumentView>),
-) {
-    let _ = this.update(cx, |view, cx| f(view, window, cx));
-}
-
-fn language_menu(current: LanguageChoice, this: WeakEntity<DocumentView>) -> AnyElement {
-    status_button("language", current.label())
-        .tooltip("Language")
-        .dropdown_menu(move |menu: PopupMenu, _, _| {
-            LanguageChoice::all(&crate::languages::current())
-                .into_iter()
-                .map(|choice| {
-                    document_item(
-                        choice.label(),
-                        choice == current,
-                        &this,
-                        DocumentEvent::Choose(choice),
-                    )
-                })
-                .fold(
-                    menu.scrollable(true).max_h(px(MENU_HEIGHT)),
-                    PopupMenu::item,
-                )
-        })
-        .into_any_element()
-}
-
-/// 改行コードのボタンの名前（`CRLF`・CSV / TSV で行とセルの中が違えば `CRLF / LF`・混在なら `CRLF (mixed)`）
-fn line_ending_label(status: LineEndingStatus) -> String {
-    match status {
-        LineEndingStatus::Uniform(ending) => ending.display_name().to_string(),
-        LineEndingStatus::Split(endings) => format!(
-            "{} / {}",
-            endings.line.display_name(),
-            endings.in_cell.display_name()
-        ),
-        LineEndingStatus::Mixed(ending) => format!("{} (mixed)", ending.display_name()),
-    }
-}
-
-/// そろっていないときは、先頭にチェックの付いた今の状態を出す。その下の LF / CRLF / CR を選ぶとそろう
-fn line_ending_menu(current: LineEndingStatus, this: WeakEntity<DocumentView>) -> AnyElement {
-    status_button("line-ending", line_ending_label(current))
-        .tooltip("Line ending for saving")
-        .dropdown_menu(move |menu: PopupMenu, _, _| {
-            let kept = match current {
-                LineEndingStatus::Uniform(_) => None,
-                LineEndingStatus::Split(_) | LineEndingStatus::Mixed(_) => {
-                    Some(PopupMenuItem::new(line_ending_label(current)).checked(true))
-                }
-            };
-            kept.into_iter()
-                .chain(LineEnding::ALL.into_iter().map(|line_ending| {
-                    document_item(
-                        line_ending.display_name(),
-                        current == LineEndingStatus::Uniform(line_ending),
-                        &this,
-                        DocumentEvent::SetLineEnding(line_ending),
-                    )
-                }))
-                .fold(menu, PopupMenu::item)
-        })
-        .into_any_element()
-}
-
-fn encoding_menu(
-    current: TextEncoding,
-    is_file: bool,
-    this: WeakEntity<DocumentView>,
-) -> AnyElement {
-    status_button("encoding", current.display_name())
-        .tooltip("Encoding for saving")
-        .dropdown_menu(move |menu: PopupMenu, _, _| {
-            let save = TextEncoding::ALL.into_iter().map(|encoding| {
-                document_item(
-                    encoding.display_name(),
-                    encoding == current,
-                    &this,
-                    DocumentEvent::SetEncoding(encoding),
-                )
-            });
-            let menu = save.fold(menu.label("Encoding for saving"), PopupMenu::item);
-            if !is_file {
-                return menu;
-            }
-            TextEncoding::ALL
-                .into_iter()
-                .map(|encoding| {
-                    file_item(
-                        encoding.display_name(),
-                        false,
-                        &this,
-                        FileOp::Reopen(encoding),
-                    )
-                })
-                .fold(
-                    menu.separator().label("Reopen with Encoding"),
-                    PopupMenu::item,
-                )
-        })
-        .into_any_element()
 }

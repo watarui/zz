@@ -99,7 +99,7 @@ impl TextTab {
             VimEffect::RunNormal { .. } => self.unavailable(":normal"),
             VimEffect::SetOption(..) | VimEffect::SetTabWidth(_) => self.unavailable(":set"),
             // テキスト・選択・元に戻すの依頼は、Core の画面のないエディタが当てて、ここへは来ない。コマンドラインは
-            // 画面の側の入力欄を使わない（打っている文字は Core が持ち、画面の下の 1 行に出す）
+            // 画面の側の入力欄を使わない（打っている文字は Core が持ち、ステータスバーに出す）
             VimEffect::OpenCommandLine(_)
             | VimEffect::MoveCursor(_)
             | VimEffect::Select(_)

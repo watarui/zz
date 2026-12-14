@@ -46,8 +46,9 @@ const LAYERS: &[&[&str]] = &[
     &["body_menu", "key_route", "view_toggles"],
     // 外界の層（git・外部コマンド・端末の `zz` との受け渡し）・定義の読み込み（言語・テーマ）
     &["external_command", "git", "handoff", "languages", "theme"],
-    // 色分け。確かめの問い（タブの画面とウインドウが問いを出す）
-    &["highlight", "prompt"],
+    // 色分け。確かめの問い（タブの画面とウインドウが問いを出す）。ステータスバーの部品（文書の画面とテキストの
+    // タブが共に使う。モードの色・言語の一覧を使う）
+    &["highlight", "prompt", "status_parts"],
     // 本文の画面（Core の描くものの列を描く。色分けを使う）
     &["text_pane"],
     // 外界への入口（Host）。ファイルシステムに触る層（ファイル・セッション・設定ファイル・最近使ったもの・`zz`

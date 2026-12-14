@@ -9,9 +9,8 @@
 
 use std::cell::Cell;
 
-use gpui_kit::assets::IconName;
 use gpui_kit::base::input::{Rope, RopeExt as _};
-use gpui_kit::component::{ActiveTheme, Icon, Sizable as _, h_flex, kbd::Kbd, tooltip::Tooltip};
+use gpui_kit::component::{ActiveTheme, h_flex, kbd::Kbd, tooltip::Tooltip};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     Action, AnyElement, App, Context, FontWeight, InteractiveElement as _, IntoElement, KeyContext,
@@ -21,13 +20,12 @@ use gpui_kit::{
 use zz_core::app::document::FileWork;
 use zz_core::command::CommandId;
 use zz_core::config::TabWidth;
-use zz_core::config::mode_colors::Badge;
 use zz_core::layout::status_column::status_column;
 use zz_core::text::{RopeText, TextSource as _, floor_char_boundary};
 use zz_core::vim::{ModeKind, Vim};
 
 use super::DocumentView;
-use crate::actions::{ToggleKeyGuide, ToggleVim};
+use crate::actions::ToggleKeyGuide;
 
 /// ステータスバーを誰が描くか
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -39,7 +37,8 @@ pub(super) enum StatusBarOwner {
 }
 
 /// 左下のモード表示（テストで位置を読む）
-pub(super) const MODE_BADGE_ID: &str = "mode";
+#[cfg(test)]
+pub(super) use crate::status_parts::MODE_BADGE_ID;
 /// ステータスバーの右側（位置とメニュー。テストで位置を読む）
 pub(super) const RIGHT_ID: &str = "status-right";
 /// ステータスバーの右側のうち、縮めないもの（位置とメニュー。テストで位置を読む）
@@ -150,15 +149,6 @@ impl DocumentView {
     }
 }
 
-/// モード表示の右に出す文字（打ちかけのキーと知らせ）
-fn status_text(pending: String, message: Option<&str>) -> String {
-    match message {
-        Some(message) if pending.is_empty() => message.to_string(),
-        Some(message) => format!("{pending}  {message}"),
-        None => pending,
-    }
-}
-
 impl DocumentView {
     /// ステータスバーを外側に任せる（[`Self::render_status_bar`] を外側が呼んで描く）
     pub fn delegate_status_bar(&mut self, cx: &mut Context<Self>) {
@@ -182,15 +172,11 @@ impl DocumentView {
             (Some(_), Some(pane)) => pane.pending_keys(),
             (Some(vim), None) => vim.pending_keys(),
         };
-        // マクロを記録している間は、打ちかけのキーの前に出す（Vim の「recording @a」）
-        let pending = match vim.and_then(Vim::recording_macro) {
-            Some(register) => {
-                let recording = format!("Recording @{register}");
-                format!("{recording} {pending}").trim_end().to_string()
-            }
-            None => pending,
-        };
-        status_text(pending, self.notices.text())
+        crate::status_parts::status_text(
+            pending,
+            vim.and_then(Vim::recording_macro),
+            self.notices.text(),
+        )
     }
 
     /// モード表示に出すモード（Vim を使わないときは `None`。表示はキーボードのアイコン）
@@ -198,47 +184,15 @@ impl DocumentView {
         self.active_vim().map(|_| self.shown_mode(cx))
     }
 
-    /// モード表示を描く色（Vim が OFF のときは `None`）
-    pub(super) fn mode_badge(&self, cx: &App) -> Option<Badge> {
+    /// モード表示を描く色（Vim が OFF のときは `None`。テストで、描く色を確かめる）
+    #[cfg(test)]
+    pub(super) fn mode_badge(&self, cx: &App) -> Option<zz_core::config::mode_colors::Badge> {
         crate::theme::mode_badge(self.badge_mode(cx)?, cx)
     }
 
-    /// ステータスバー左のモード表示。押すと Vim を ON / OFF にする。Vim を使うときはモードの名前（`NORMAL` など）、
-    /// 使わないときはキーボードのアイコンだけを控えめな色で出す（「VIM OFF」の文字や、Vim のモードの名前に見える文字は出さない）
+    /// ステータスバー左のモード表示（[`crate::status_parts::mode_badge`]）
     fn render_mode_badge(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
-        let theme = cx.theme();
-        let mode = self.badge_mode(cx);
-        let tooltip = if mode.is_some() {
-            "Toggle Vim on / off"
-        } else {
-            "Vim is off (click to turn on)"
-        };
-        // ステータスバーの左下の角を、高さいっぱいにモードの色で塗る（ボタンの形にはしない）
-        let badge = div()
-            .id(MODE_BADGE_ID)
-            .h_full()
-            .px_3()
-            .flex()
-            .items_center()
-            .font_weight(FontWeight::MEDIUM)
-            .cursor_pointer()
-            .tooltip(move |window, cx| Tooltip::new(tooltip).build(window, cx))
-            .on_click(|_, window, cx| window.dispatch_action(Box::new(ToggleVim), cx));
-        let badge = match mode {
-            Some(mode) => badge.child(mode.display_name()),
-            None => badge.child(
-                Icon::new(IconName::Keyboard)
-                    .small()
-                    .text_color(theme.muted_foreground),
-            ),
-        };
-        match self.mode_badge(cx) {
-            Some(colors) => badge
-                .bg(rgb(colors.background.to_u32()))
-                .text_color(rgb(colors.text.to_u32()))
-                .test_support(),
-            None => badge.text_color(theme.muted_foreground).test_support(),
-        }
+        crate::status_parts::mode_badge(self.badge_mode(cx), cx)
     }
 
     /// ステータスバーに出す位置。テキストは `行:列`（どちらも 1 始まりで、列は VS Code と同じ数え方。[`line_and_column`]。
@@ -595,14 +549,6 @@ mod tests {
             let offset = at % (text.len() + 2);
             prop_assert_eq!(line_and_column(&rope, offset, tab_width()), counted(&rope, offset));
         }
-    }
-
-    #[test]
-    fn status_shows_pending_keys_before_notice() {
-        assert_eq!(status_text(String::new(), None), "");
-        assert_eq!(status_text("2d".to_string(), None), "2d");
-        assert_eq!(status_text(String::new(), Some("Saved")), "Saved");
-        assert_eq!(status_text("2d".to_string(), Some("Saved")), "2d  Saved");
     }
 
     /// キーガイドの案内は、どちらの OS も `<Leader>` のキーを出し、なければ F1 を出す

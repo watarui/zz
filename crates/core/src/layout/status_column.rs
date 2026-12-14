@@ -5,6 +5,7 @@
 //! `CursorColumns.toStatusbarColumn` と同じ数え方。
 
 use crate::config::TabWidth;
+use crate::text::{RopeText, TextSource as _, floor_char_boundary};
 
 /// 行頭からカーソルの前までの文字（`before`。塊に分かれていてよい）を数えた列（1 始まり）。`tab_width` はそのタブの
 /// タブの幅
@@ -24,9 +25,36 @@ pub fn status_column<'a>(before: impl IntoIterator<Item = &'a str>, tab_width: T
     column + 1
 }
 
+/// `offset` の行と列（どちらも 1 始まり。列は [`status_column`]）。テキストの外はテキストの終わり、文字の途中は
+/// その文字にする。`tab_width` はそのタブのタブの幅。
+///
+/// 行頭からカーソルまでを写さずに、Rope の塊のまま数える（手間は行頭からの長さに比例する）
+#[must_use]
+pub fn line_and_column(text: &RopeText, offset: usize, tab_width: TabWidth) -> (usize, usize) {
+    let offset = floor_char_boundary(text, offset.min(text.len()));
+    let line = text.line_of(offset);
+    let start = text.line_start(line);
+    let column = status_column(text.rope().slice(start..offset).chunks(), tab_width);
+    (line + 1, column)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn line_and_column_counts_from_one_and_expands_tabs() {
+        let text = RopeText::new("ab\n\tあc\n");
+        let width = TabWidth::new(4).unwrap();
+        assert_eq!(line_and_column(&text, 0, width), (1, 1));
+        assert_eq!(line_and_column(&text, 2, width), (1, 3));
+        // タブの後ろは列 5、全角の文字も 1 と数える
+        assert_eq!(line_and_column(&text, 4, width), (2, 5));
+        assert_eq!(line_and_column(&text, 7, width), (2, 6));
+        // 文字の途中はその文字、テキストの外はテキストの終わり
+        assert_eq!(line_and_column(&text, 5, width), (2, 5));
+        assert_eq!(line_and_column(&text, 100, width), (3, 1));
+    }
 
     /// タブの幅 4 で、1 つの塊の `before` を数えた列
     fn column(before: &str) -> usize {

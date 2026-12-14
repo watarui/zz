@@ -7,7 +7,8 @@
 //! ウインドウ）。保存・ほかで書き換えられたときの読み直し・`:e!` は、文書の画面と同じ決まりでする（[`saving`]・
 //! [`reading`]）。外部コマンド・`:set` は、まだこの画面では使えないと知らせる。
 //!
-//! 画面の下の 1 行（[`MessageLine`]）に、打っているコマンドライン（`:` `/` `?`）か、最後の知らせを出す。
+//! 画面の下に、文書の画面と同じステータスバーを出す（[`status_bar`]）。モード表示の右には、打っているコマンド
+//! ライン（`:` `/` `?`）か、最後の知らせ（[`MessageLine`]）を出す。
 
 mod actions;
 mod effects;
@@ -16,11 +17,11 @@ mod keys;
 mod mouse;
 mod reading;
 mod saving;
+mod status_bar;
 
 use std::sync::Arc;
 use std::time::Instant;
 
-use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::{
     App, AppContext as _, BackgroundExecutor, Context, ElementInputHandler, Entity, EventEmitter,
     IntoElement, ParentElement as _, Render, Styled as _, Subscription, Window, canvas, div,
@@ -99,7 +100,7 @@ impl Clock {
     }
 }
 
-/// 画面の下の 1 行に出す知らせ
+/// ステータスバーに出す知らせ
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 enum MessageLine {
     #[default]
@@ -408,7 +409,7 @@ impl TextTab {
         self.message = MessageLine::Notice { text, severity };
     }
 
-    /// 画面の下の 1 行に出す文: 打っているコマンドライン、なければ知らせ
+    /// ステータスバーのモード表示の右に出す文: 打っているコマンドライン、なければ知らせ
     fn message_text(&self) -> Option<(String, Severity)> {
         if let Some((kind, typed)) = self.editor.vim().command_line() {
             return Some((format!("{}{typed}", kind.symbol()), Severity::Info));
@@ -454,19 +455,7 @@ fn pane_options(document: &Document, config: &AppConfig) -> PaneOptions {
 
 impl Render for TextTab {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let line = self.message_text().map(|(text, severity)| {
-            let theme = cx.theme();
-            let color = match severity {
-                Severity::Info => theme.foreground,
-                Severity::Error => theme.danger,
-            };
-            div()
-                .px_2()
-                .text_sm()
-                .text_color(color)
-                .bg(theme.background)
-                .child(text)
-        });
+        let status_bar = self.render_status_bar(cx);
         // IME の受け口は、描くたびに登録し直す（文字を打てるモードの間だけ。フォーカスがなければ GPUI が登録しない）
         let input = self
             .pane
@@ -498,7 +487,7 @@ impl Render for TextTab {
                     .child(self.pane.clone())
                     .child(input_handler),
             )
-            .children(line)
+            .child(status_bar)
     }
 }
 

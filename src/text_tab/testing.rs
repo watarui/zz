@@ -34,7 +34,7 @@ impl TextTab {
         self.editor.shown_cursor()
     }
 
-    /// 画面の下の 1 行に出している文（コマンドラインか知らせ）
+    /// ステータスバーに出している文（コマンドラインか知らせ）
     pub(crate) fn message(&self) -> Option<String> {
         self.message_text().map(|(text, _)| text)
     }

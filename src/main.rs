@@ -53,6 +53,7 @@ mod rope_text;
 #[cfg(feature = "scene-player")]
 mod scene_player;
 mod shortcuts;
+mod status_parts;
 mod tab_content;
 #[cfg(test)]
 mod test_support;

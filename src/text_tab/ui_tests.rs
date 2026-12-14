@@ -291,7 +291,7 @@ fn registers_follow_the_clipboard(cx: &mut TestAppContext) {
     assert_eq!(text(&tab, cx), "abcXY", "{}", summary(&tab, cx));
 }
 
-/// `:` のコマンドラインは、打っている文字を画面の下の 1 行に出し、Enter で実行する
+/// `:` のコマンドラインは、打っている文字をステータスバーに出し、Enter で実行する
 #[gpui_kit::test]
 fn the_command_line_shows_what_is_typed_and_runs(cx: &mut TestAppContext) {
     let (_, tab, cx) = open_text(cx, "a\nb\nc");
@@ -559,7 +559,7 @@ fn write_all_saves_text_tabs(cx: &mut TestAppContext) {
     assert!(!unsaved(&tab, cx), "{}", summary(&tab, cx));
 }
 
-/// Vim の知らせ（見つからない検索）を、画面の下の 1 行に出す
+/// Vim の知らせ（見つからない検索）を、ステータスバーに出す
 #[gpui_kit::test]
 fn vim_notices_are_shown(cx: &mut TestAppContext) {
     let (_, tab, cx) = open_text(cx, "abc");
@@ -1387,4 +1387,5 @@ mod looks;
 mod menu;
 mod reveal;
 mod settings;
+mod status_bar;
 mod toggles;

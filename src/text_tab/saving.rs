@@ -580,7 +580,7 @@ impl TextTab {
         .detach();
     }
 
-    /// 付帯情報の知らせを、画面の下の 1 行に出す
+    /// 付帯情報の知らせを、ステータスバーに出す
     pub(super) fn notice(&mut self, notice: DocumentNotice) {
         self.set_notice(
             notice.message().to_string(),
