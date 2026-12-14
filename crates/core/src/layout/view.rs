@@ -22,7 +22,7 @@ use super::line::LineLayout;
 use super::outline::{Contour, Span, outline};
 use super::scroll::{LineRow, Screen, Scroll, SoftWrap};
 use crate::config::CursorBlinking;
-use crate::text::{TextSource, next_char};
+use crate::text::{Selection, Selections, TextSource, next_char};
 
 /// 選択の角の半径（px）
 pub const SELECTION_RADIUS: f32 = 4.0;
@@ -38,27 +38,6 @@ pub const UNDERLINE: f32 = 1.0;
 
 /// 選んだ改行の幅（空白の幅に対する割合）
 pub const NEWLINE_WIDTH: f32 = 0.5;
-
-/// 選択 1 つ: 動かない側の端 `anchor` と、カーソルのある側の端 `head`（どちらもバイトの位置）。
-/// 本文の型の選択ができたら、それに差し替える
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Selection {
-    pub anchor: usize,
-    pub head: usize,
-}
-
-impl Selection {
-    fn range(self) -> Range<usize> {
-        self.anchor.min(self.head)..self.anchor.max(self.head)
-    }
-}
-
-/// 選択の一覧（頭の位置の順。主の選択の番号 `primary`）。本文の型の選択の一覧ができたら、それに差し替える
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Selections {
-    pub all: Vec<Selection>,
-    pub primary: usize,
-}
 
 /// 選択をどう塗るか
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -342,12 +321,7 @@ pub fn view<T: TextSource + ?Sized>(
 
 /// 主の選択の `head`
 fn primary_head<T: TextSource + ?Sized>(input: &ViewInput<'_, T>) -> usize {
-    let selections = &input.selections.all;
-    selections
-        .get(input.selections.primary)
-        .or(selections.first())
-        .map_or(0, |selection| selection.head)
-        .min(input.text.len())
+    input.selections.primary().head().min(input.text.len())
 }
 
 /// 画面の左端の、行の頭からの px（折り返すなら 0）
@@ -605,7 +579,7 @@ impl<T: TextSource + ?Sized> ScreenView<'_, '_, T> {
         let visible = self.visible_bytes();
         input
             .selections
-            .all
+            .as_slice()
             .iter()
             .map(|&selection| self.painted(input, selection))
             .filter(|range| {
@@ -638,15 +612,15 @@ impl<T: TextSource + ?Sized> ScreenView<'_, '_, T> {
     }
 
     fn cursors(&self, input: &ViewInput<'_, T>, frame: CursorFrame) -> Vec<CursorDraw> {
-        let primary = input.selections.primary;
+        let primary = input.selections.primary_index();
         input
             .selections
-            .all
+            .as_slice()
             .iter()
             .enumerate()
             .filter(|&(index, _)| input.shape != SelectionShape::Block || index == primary)
             .filter_map(|(index, selection)| {
-                let offset = selection.head.min(self.text.len());
+                let offset = selection.head().min(self.text.len());
                 let (row, local) = self
                     .rows
                     .iter()

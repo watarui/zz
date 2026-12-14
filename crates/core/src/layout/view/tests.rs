@@ -9,13 +9,11 @@ use crate::layout::scroll::{Left, follow};
 use crate::text::StringText;
 
 fn selections(all: &[(usize, usize)], primary: usize) -> Selections {
-    Selections {
-        all: all
-            .iter()
-            .map(|&(anchor, head)| Selection { anchor, head })
-            .collect(),
-        primary,
-    }
+    let all = all
+        .iter()
+        .map(|&(anchor, head)| Selection::new(anchor, head))
+        .collect();
+    Selections::new(all, primary).unwrap()
 }
 
 fn input<'a, T: TextSource + ?Sized>(text: &'a T, selections: &'a Selections) -> ViewInput<'a, T> {
