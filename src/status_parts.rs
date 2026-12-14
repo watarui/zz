@@ -1,9 +1,11 @@
 //! ステータスバーの部品（文書の画面とテキストのタブが共に使う）: 左下のモード表示、その右に出す文字（打ちかけの
 //! キー・マクロの記録・知らせ）、右側の切り替えのアイコンとメニュー（読み取り専用・折り返し・言語・改行コード・
-//! 文字コード）。
+//! 文字コード）と、数えた位置・選択の要約を覚えるもの（[`Memo`]）。
 //!
 //! メニューで選んだものは、付帯情報へのイベントにして、タブの画面の入口（[`SendDocument`]）に渡す。ファイルを
 //! 開き直す項目（文字コードを指定して開き直す）は、タブの画面が [`Reopen::Offered`] を渡したときだけ並べる。
+
+use std::cell::Cell;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
@@ -17,7 +19,7 @@ use gpui_kit::{
     rgb,
 };
 use zz_core::app::document::{Access, Document, DocumentEvent, LanguageChoice, LineEndingStatus};
-use zz_core::config::AppConfig;
+use zz_core::config::{AppConfig, TabWidth};
 use zz_core::encoding::{LineEnding, TextEncoding};
 use zz_core::vim::{ModeKind, Toggle, VimOption};
 
@@ -29,6 +31,69 @@ pub const MODE_BADGE_ID: &str = "mode";
 
 /// 言語のメニューの高さの上限（言語が多いのでスクロールさせる）
 const MENU_HEIGHT: f32 = 360.;
+
+/// 最後に数えたものと、その結果を 1 つ覚える（位置の列・選択の要約。数える手間は行頭からの長さ・選択の広さに
+/// 比例するので、描くたびには数え直さない）。何を数えたか（`K`）が同じなら、前の結果（`V`）を使う。
+///
+/// 描くとき（`&self`）に覚えさせるので `Cell` に入れる。取り出して戻すだけなので、借用の重なりで落ちることはない
+pub struct Memo<K, V> {
+    latest: Cell<Option<(K, V)>>,
+    /// 数えた回数（テストで、描くたびに数え直していないことを確かめる）
+    #[cfg(test)]
+    counted: Cell<usize>,
+}
+
+impl<K, V> Default for Memo<K, V> {
+    fn default() -> Self {
+        Self {
+            latest: Cell::new(None),
+            #[cfg(test)]
+            counted: Cell::new(0),
+        }
+    }
+}
+
+impl<K: PartialEq, V: Copy> Memo<K, V> {
+    /// `key` の結果。前に数えたものと同じなら、数えずに前の結果を返す
+    pub fn get(&self, key: K, count: impl FnOnce(&K) -> V) -> V {
+        let (key, found) = self
+            .latest
+            .take()
+            .filter(|(counted, _)| *counted == key)
+            .unwrap_or_else(|| {
+                #[cfg(test)]
+                self.counted.set(self.counted.get() + 1);
+                let found = count(&key);
+                (key, found)
+            });
+        self.latest.set(Some((key, found)));
+        found
+    }
+
+    /// 覚えを捨てる（テキストが変わった・変わったかもしれない）
+    pub fn forget(&self) {
+        self.latest.take();
+    }
+
+    /// 数えた回数
+    #[cfg(test)]
+    pub fn counted(&self) -> usize {
+        self.counted.get()
+    }
+}
+
+/// どのテキストのどこで行と列を数えたか（同じなら、行と列も同じ）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CountedAt {
+    /// テキストの版
+    pub generation: u64,
+    /// テキストの長さ（版が上がる前にテキストが変わっていても、長さが違えば古い結果を使わない）
+    pub len: usize,
+    /// カーソルの位置（バイト）
+    pub offset: usize,
+    /// そのタブのタブの幅（`:set ts` で変わる）
+    pub tab_width: TabWidth,
+}
 
 /// モード表示の右に出す文字: マクロを記録している間は、打ちかけのキー `pending` の前に出し（Vim の
 /// 「recording @a」）、知らせ `message` はその後ろに続ける

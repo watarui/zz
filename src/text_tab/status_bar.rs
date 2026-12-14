@@ -6,7 +6,10 @@
 //! 開き直す項目は、この画面ではまだ並べない）。
 //!
 //! 出す中身は Core が決める（位置は [`line_and_column`]、選択の要約は
-//! [`zz_core::text::selection_summary::summarize`]）。キーガイドの案内と git のメニューは、この画面にはまだない。
+//! [`zz_core::text::selection_summary::summarize`]）。数える手間は行頭からの長さ・選択の広さに比例するので、
+//! テキストの版とカーソル・選択の範囲が同じなら数え直さない（[`Counted`]）。キーガイドの案内と git のメニューは、この画面にはまだない。
+
+use std::ops::Range;
 
 use gpui_kit::component::{ActiveTheme as _, h_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -19,10 +22,11 @@ use zz_core::app::selection_summary::Summary;
 use zz_core::app::status_notice::Severity;
 use zz_core::config::KeyStyle;
 use zz_core::layout::status_column::line_and_column;
+use zz_core::text::TextSource as _;
 use zz_core::vim::ModeKind;
 
 use super::TextTab;
-use crate::status_parts::{BodyKind, Reopen};
+use crate::status_parts::{BodyKind, CountedAt, Memo, Reopen};
 
 /// ステータスバー全体（場面が `status-bar.<中の名前>` で押す所を探すときの、コンポーネントの名前）
 const STATUS_BAR_ID: &str = "status-bar";
@@ -34,6 +38,13 @@ pub(super) const POSITION_ID: &str = "position";
 pub(super) const NEW_FILE_ID: &str = "new-file";
 /// 裏のスレッドで書いている間の印
 pub(super) const FILE_WORK_ID: &str = "file-work";
+
+/// 最後に数えた位置と選択の要約（テキストの版と、カーソル・選択の範囲が同じなら数え直さない）
+#[derive(Default)]
+pub(super) struct Counted {
+    pub(super) position: Memo<CountedAt, (usize, usize)>,
+    pub(super) summary: Memo<(u64, Range<usize>), Summary>,
+}
 
 impl TextTab {
     /// モード表示に出すモード（Vim を使わないときは `None`。表示はキーボードのアイコン）
@@ -67,9 +78,17 @@ impl TextTab {
 
     /// ステータスバーに出す位置（`行:列`。描いているカーソルの所で数える）
     pub(super) fn position(&self) -> String {
-        let tab_width = self.document.tab_width(&self.config);
-        let (line, column) =
-            line_and_column(self.editor.text(), self.editor.shown_cursor(), tab_width);
+        let text = self.editor.text();
+        let at = CountedAt {
+            generation: self.editor.buffer().generation(),
+            len: text.len(),
+            offset: self.editor.shown_cursor(),
+            tab_width: self.document.tab_width(&self.config),
+        };
+        let (line, column) = self
+            .status
+            .position
+            .get(at, |at| line_and_column(text, at.offset, at.tab_width));
         format!("{line}:{column}")
     }
 
@@ -83,10 +102,15 @@ impl TextTab {
         if range.is_empty() {
             return None;
         }
-        let summary = zz_core::text::selection_summary::summarize(self.editor.text(), range);
-        Summary::Text(summary)
-            .message()
-            .map(|message| message.to_string())
+        let generation = self.editor.buffer().generation();
+        let summary = self.status.summary.get((generation, range), |(_, range)| {
+            let _span = crate::instrument::span("selection.summary");
+            Summary::Text(zz_core::text::selection_summary::summarize(
+                self.editor.text(),
+                range.clone(),
+            ))
+        });
+        summary.message().map(|message| message.to_string())
     }
 
     /// ステータスバー

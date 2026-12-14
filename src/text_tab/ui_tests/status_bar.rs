@@ -74,6 +74,30 @@ fn selecting_text_shows_the_selection_summary(cx: &mut TestAppContext) {
     assert!(drawn(cx, SUMMARY_ID));
 }
 
+/// 描き直しても、テキストとカーソル・選択が同じなら、位置と選択の要約を数え直さない
+#[gpui_kit::test]
+fn redrawing_does_not_count_again(cx: &mut TestAppContext) {
+    let (tab, cx) = open(cx, "hello world\n");
+    keys(cx, "ve");
+    let counted = |cx: &mut VisualTestContext| {
+        tab.read_with(cx, |tab, _| {
+            (tab.status.position.counted(), tab.status.summary.counted())
+        })
+    };
+    let before = counted(cx);
+    for _ in 0..3 {
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+    }
+    assert_eq!(counted(cx), before);
+    keys(cx, "l");
+    let after = counted(cx);
+    assert!(
+        after.0 > before.0 && after.1 > before.1,
+        "{after:?} {before:?}"
+    );
+}
+
 /// 矩形選択の間は、選択の要約を出さない
 #[gpui_kit::test]
 fn block_selection_hides_the_selection_summary(cx: &mut TestAppContext) {

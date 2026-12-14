@@ -7,8 +7,6 @@
 //! 数えたか（[`CountedAt`]）と結果を組にして 1 つ覚え、同じなら前の結果を使う（[`PositionMemo`]。選択の要約の覚えと
 //! 同じ作り）。
 
-use std::cell::Cell;
-
 use gpui_kit::base::input::{Rope, RopeExt as _};
 use gpui_kit::component::{ActiveTheme, h_flex, kbd::Kbd, tooltip::Tooltip};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -26,6 +24,7 @@ use zz_core::vim::{ModeKind, Vim};
 
 use super::DocumentView;
 use crate::actions::ToggleKeyGuide;
+use crate::status_parts::{CountedAt, Memo};
 
 /// ステータスバーを誰が描くか
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -98,54 +97,14 @@ fn line_and_column(text: &Rope, offset: usize, tab_width: TabWidth) -> (usize, u
     (row + 1, column)
 }
 
-/// どのテキストのどこで行と列を数えたか（同じなら、行と列も同じ）
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct CountedAt {
-    /// テキストの版（[`zz_core::app::document::Document::generation`]）
-    generation: u64,
-    /// テキストの長さ（版が上がる前にテキストが変わっていても、長さが違えば古い結果を使わない）
-    len: usize,
-    /// カーソルの位置（バイト）
-    offset: usize,
-    /// そのタブのタブの幅（`:set ts` で変わる）
-    tab_width: TabWidth,
-}
-
-/// 最後に数えた位置と、その行と列。
-///
-/// 描くとき（`&self`）に覚えさせるので `Cell` に入れる。テキストを変えたときは捨てる（`forget_text_copy`）
-#[derive(Default)]
-pub(super) struct PositionMemo {
-    latest: Cell<Option<(CountedAt, (usize, usize))>>,
-    /// 数えた回数（テストで、描くたびに数え直していないことを確かめる）
-    #[cfg(test)]
-    counted: Cell<usize>,
-}
-
-impl PositionMemo {
-    /// `at` の行と列。前に数えたものと同じなら、数えずに前の結果を返す
-    fn get(&self, at: CountedAt, count: impl FnOnce() -> (usize, usize)) -> (usize, usize) {
-        if let Some((_, found)) = self.latest.get().filter(|(counted, _)| *counted == at) {
-            return found;
-        }
-        #[cfg(test)]
-        self.counted.set(self.counted.get() + 1);
-        let found = count();
-        self.latest.set(Some((at, found)));
-        found
-    }
-
-    /// 覚えを捨てる（テキストが変わった・変わったかもしれない）
-    pub(super) fn forget(&self) {
-        self.latest.set(None);
-    }
-}
+/// 最後に数えた位置と、その行と列。テキストを変えたときは捨てる（`forget_text_copy`）
+pub(super) type PositionMemo = Memo<CountedAt, (usize, usize)>;
 
 #[cfg(test)]
 impl DocumentView {
     /// ステータスバーの行と列を数えた回数
     pub(super) fn status_position_count(&self) -> usize {
-        self.status_position.counted.get()
+        self.status_position.counted()
     }
 }
 
@@ -219,7 +178,7 @@ impl DocumentView {
         };
         let (line, column) = self
             .status_position
-            .get(at, || line_and_column(text, offset, tab_width));
+            .get(at, |_| line_and_column(text, offset, tab_width));
         match self.body.diff_marks() {
             None => format!("{line}:{column}"),
             Some(marks) => marks
@@ -437,9 +396,9 @@ mod tests {
     #[test]
     fn the_same_position_is_counted_once() {
         let memo = PositionMemo::default();
-        let counted = Cell::new(0);
+        let counted = std::cell::Cell::new(0);
         let get = |at: CountedAt| {
-            memo.get(at, || {
+            memo.get(at, |_| {
                 counted.set(counted.get() + 1);
                 (1, counted.get())
             })

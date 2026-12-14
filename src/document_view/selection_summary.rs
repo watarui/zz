@@ -6,7 +6,6 @@
 //! 組にして 1 つ覚え、次に描くときも同じものを選んでいれば前の結果を使う（[`SummaryMemo`]）。
 //! 全文の写し（`shared_text`）と同じく、テキストが変わったら捨てる。
 
-use std::cell::Cell;
 use std::ops::Range;
 
 use gpui_kit::App;
@@ -16,6 +15,7 @@ use zz_core::vim::ModeKind;
 
 use super::DocumentView;
 use super::table::SelectedCells;
+use crate::status_parts::Memo;
 
 /// 何を選んでいるか（同じなら、要約も同じ）
 #[derive(Clone, PartialEq)]
@@ -31,45 +31,14 @@ pub(super) enum Selected {
     Cells(SelectedCells),
 }
 
-/// 最後に数えた選択と、その結果。
-///
-/// 描くとき（`&self`）に覚えさせるので `Cell` に入れる。取り出して戻すだけなので、借用の重なりで落ちることはない
-#[derive(Default)]
-pub(super) struct SummaryMemo {
-    latest: Cell<Option<(Selected, Summary)>>,
-    /// 数えた回数（テストで、描くたびに数え直していないことを確かめる）
-    #[cfg(test)]
-    counted: Cell<usize>,
-}
-
-impl SummaryMemo {
-    /// `selected` の要約。前に数えたものと同じ選択なら、数えずに前の結果を返す
-    fn get(&self, selected: Selected, count: impl FnOnce(&Selected) -> Summary) -> Summary {
-        let (selected, summary) = self
-            .latest
-            .take()
-            .filter(|(counted, _)| *counted == selected)
-            .unwrap_or_else(|| {
-                #[cfg(test)]
-                self.counted.set(self.counted.get() + 1);
-                let summary = count(&selected);
-                (selected, summary)
-            });
-        self.latest.set(Some((selected, summary)));
-        summary
-    }
-
-    /// 覚えを捨てる（テキストが変わった・変わったかもしれない）
-    pub(super) fn forget(&self) {
-        self.latest.take();
-    }
-}
+/// 最後に数えた選択と、その結果。テキストが変わったら捨てる
+pub(super) type SummaryMemo = Memo<Selected, Summary>;
 
 #[cfg(test)]
 impl DocumentView {
     /// 選択の要約を数えた回数
     pub(super) fn selection_summary_count(&self) -> usize {
-        self.selection_summary.counted.get()
+        self.selection_summary.counted()
     }
 }
 
@@ -134,7 +103,7 @@ mod tests {
     #[test]
     fn the_same_selection_is_counted_once() {
         let memo = SummaryMemo::default();
-        let counted = Cell::new(0);
+        let counted = std::cell::Cell::new(0);
         let get = |selected: Selected| {
             memo.get(selected, |_| {
                 counted.set(counted.get() + 1);

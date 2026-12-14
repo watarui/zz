@@ -67,6 +67,8 @@ pub struct TextTab {
     writing: Option<saving::Writing>,
     /// 書いている間・変換の途中に頼まれた、このタブのファイルへの保存
     queued_save: Option<QueuedSave>,
+    /// ステータスバーの位置と選択の要約を、最後に数えた所（描くたびには数え直さない）
+    status: status_bar::Counted,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -178,6 +180,7 @@ impl TextTab {
             host,
             writing: None,
             queued_save: None,
+            status: status_bar::Counted::default(),
             _subscriptions: vec![interceptor, mouse],
         };
         this.send_text(cx);
