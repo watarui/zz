@@ -49,7 +49,6 @@ mod palette_view;
 mod paths;
 mod prompt;
 mod recent_ex_commands;
-mod recording;
 mod registry;
 mod rope_text;
 #[cfg(feature = "scene-player")]

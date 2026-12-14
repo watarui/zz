@@ -80,7 +80,6 @@ mod palette_control;
 mod palette_sources;
 mod persist;
 mod recent_files;
-mod recording;
 mod sensitive;
 mod setup;
 mod tab_bar;
@@ -315,8 +314,6 @@ pub struct Workspace {
     startup_untitled_tabs: Vec<TabId>,
     /// 開く前に尋ねるファイル（いちばん長い行がとても長いもの）の列
     huge_lines: HugeLineQueue,
-    /// 入力の記録（記録している間だけ）
-    recording: Option<recording::Recording>,
     /// 端末の `zz --wait` の待ち（[`handoff`]）
     waiting: handoff::Waiting,
     /// 裏で読んでいる、渡された引数のまとまり（[`arguments`]）
@@ -576,7 +573,6 @@ impl Workspace {
             positions_after_load: HashMap::new(),
             startup_untitled_tabs: Vec::new(),
             huge_lines: HugeLineQueue::default(),
-            recording: None,
             waiting: handoff::Waiting::default(),
             argument_batches: arguments::ArgumentBatches::default(),
             sensitive_diffs: std::collections::HashSet::new(),
@@ -2154,12 +2150,6 @@ impl Workspace {
             .on_action(cx.listener(|this, _: &actions::ShowKeys, window, cx| {
                 this.open_keys(window, cx);
             }))
-            .on_action(cx.listener(|this, _: &actions::RecordScene, window, cx| {
-                this.record_scene(window, cx);
-            }))
-            .on_action(cx.listener(|this, _: &actions::StopRecording, _, cx| {
-                this.stop_recording(recording::StopBy::Palette, cx);
-            }))
             .on_action(cx.listener(Self::install_zz_command))
             .on_action(cx.listener(|this, _: &OpenThemesFolder, _, cx| {
                 this.open_folder(crate::paths::themes_dir(), cx);
@@ -2230,11 +2220,9 @@ impl Render for Workspace {
             .map(|root| Self::clipboard_actions(root, cx))
             // マウスの押下とスクロールを、ほかの要素より先に見る（いちばん前の子にする）
             .child(Self::double_shift_mouse(cx))
-            .children(self.render_recording_mouse(cx))
             .child(title_bar)
             .children(command_bar)
             .child(div().flex_1().min_h_0().children(selected))
-            .children(self.render_recording_mark(cx))
             .children(palette);
         // 閉じる前に書き終えるのを待っている間は、中身の上に覆いを重ねる。中身の兄弟にするのは、覆いにフォーカスが
         // あるとき、メニューから来た操作が中身の受け口（タブ・ファイルの操作）に届かないように

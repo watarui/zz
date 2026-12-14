@@ -184,26 +184,3 @@ fn the_session_waits_on_the_data_lane_and_only_the_newest_is_written(cx: &mut Te
     assert_eq!(sessions.len(), written + 1);
     assert_eq!(sessions.last().map(|session| session.tabs.len()), Some(3));
 }
-
-/// 入力の記録のフォルダのレーンを止めている間、記録はまだ始まらない。本文の編集は進み、流すと始まる
-#[gpui_kit::test]
-fn a_recording_starts_after_its_lane_is_released(cx: &mut TestAppContext) {
-    let host = plain_host();
-    let (workspace, cx) = open_plain(cx, &host);
-    let recording = |cx: &mut VisualTestContext| {
-        workspace.read_with(cx, |workspace, _| workspace.recording.is_some())
-    };
-    let lane = host.data_lane(DataKind::SaveRecording);
-    host.hold_lane(&lane);
-    act(cx, ToggleCommandPalette);
-    input(cx, "zz: record a scene");
-    press(cx, "enter");
-    cx.run_until_parked();
-    assert_eq!(host.queued(&lane), [JobKind::Data(DataKind::SaveRecording)]);
-    assert!(!recording(cx));
-    typing_goes_on(&workspace, cx, "x");
-    host.release_lane(&lane);
-    cx.run_until_parked();
-    assert!(recording(cx));
-    assert_eq!(host.recordings().len(), 1);
-}

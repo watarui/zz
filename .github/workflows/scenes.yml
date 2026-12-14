@@ -57,13 +57,6 @@ jobs:
           ls -l "$icd/share/vulkan/icd.d/lvp_icd.x86_64.json"
           VK_DRIVER_FILES="$icd/share/vulkan/icd.d/lvp_icd.x86_64.json" \
             nix develop --command cargo xtask shot --shard ${{ matrix.shard }}/4
-      # 入力の記録を再生する確かめ（記録したシナリオを 2 本目として実行し、終わりのファイルが同じか）。1 組目だけ
-      - name: replay the recorded input
-        if: matrix.shard == 1
-        run: |
-          icd=$(nix build --no-link --print-out-paths --inputs-from . nixpkgs#mesa)
-          VK_DRIVER_FILES="$icd/share/vulkan/icd.d/lvp_icd.x86_64.json" \
-            nix develop --command cargo xtask shot --replay record-replay
       # 落ちた場面の絵とログを見られるように残す（落ちたとき・時間切れや取り消しのときも）
       - uses: actions/upload-artifact@v7
         if: failure() || cancelled()

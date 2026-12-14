@@ -9,7 +9,7 @@
 //! - 場面の頭の `never_log` の目印を含む行は、どの細かさの行でも 1 つでもあれば場面を落とす（[`leaks`]。
 //!   利用者の文字に見立てた目印が、ログに出ていないことの見張り）
 //! - 場面の頭の `never_kept` の目印は、場面の終わりにデータフォルダに残っていたファイルの相対パスと中身を見る
-//!   （[`kept`]。機微なファイルの名前と本文が、セッション・最近開いたファイル・入力の記録・ログのどこにも
+//!   （[`kept`]。機微なファイルの名前と本文が、セッション・最近開いたファイル・ログのどこにも
 //!   残っていないことの見張り）
 //! - 場面の頭の `kept` の目印は、同じファイルの並びで、残っているはずの所に残っているかを見る（[`missing`]。
 //!   セッションが書かれていない・見張りが別のフォルダを読んでいると、`never_kept` は素通りするため）
@@ -227,7 +227,7 @@ mod tests {
             file("session.json", Some(b"{\"tabs\": []}")),
             file("recent.json", Some(b"[\"/w/ZZSECRETname.txt\"]")),
             file("session/o/2-1.txt", Some(b"\x00before ZZSECRET after\xff")),
-            file("recordings/ZZSECRET/scene.toml", Some(b"keys = \"j\"")),
+            file("notes/ZZSECRET/a.toml", Some(b"keys = \"j\"")),
             file("logs/zz.log", None),
             file("notes.toml", Some(b"ZZSECRE")),
         ];
@@ -236,7 +236,7 @@ mod tests {
             [
                 "recent.json",
                 "session/o/2-1.txt",
-                "recordings/ZZSECRET/scene.toml",
+                "notes/ZZSECRET/a.toml",
                 "logs/zz.log"
             ]
         );
@@ -256,14 +256,14 @@ mod tests {
             file("session.lock", Some(b"")),
             file("session.dev.json", Some(b"{\"path\": \"/w/draft.txt\"}")),
             file("recent.json", None),
-            file("recordings/draft.txt/scene.toml", Some(b"")),
+            file("notes/draft.txt/a.toml", Some(b"")),
         ];
         let expect = |heads: &[&str]| Kept {
             mark: "draft.txt".to_string(),
             files: heads.iter().map(ToString::to_string).collect(),
         };
-        let all = expect(&["session", "recent.json", "recordings/", "notes"]);
-        assert_eq!(missing(&files, &all), ["recent.json", "notes"]);
+        let all = expect(&["session", "recent.json", "notes/", "logs"]);
+        assert_eq!(missing(&files, &all), ["recent.json", "logs"]);
         assert_eq!(missing(&files, &expect(&["session"])), Vec::<&str>::new());
         assert_eq!(missing(&[], &expect(&["session"])), ["session"]);
     }

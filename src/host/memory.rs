@@ -113,10 +113,6 @@ pub struct MemoryHost {
     recent: Mutex<Vec<PathBuf>>,
     /// 最後に書き出された、パレットで最近使ったコマンド
     recent_commands: Mutex<Vec<CommandId>>,
-    /// 書き出された入力の記録（作った順。`scene.toml` は書き直すと置き換わる）
-    recordings: Mutex<Vec<SavedRecording>>,
-    /// 入力の記録を書き出せない（データフォルダに書けない）
-    recordings_unwritable: Mutex<bool>,
     /// 設定ファイル
     config: Mutex<ConfigState>,
     /// 状態ファイル（`None` はファイルがない）
@@ -216,24 +212,6 @@ enum Start {
 /// テストの環境の自分の番号と、ほかの人の番号（持ち主を比べる）
 const OWN_ID: u32 = 1000;
 const OTHER_ID: u32 = 1001;
-
-/// 書き出された入力の記録（[`MemoryHost::recordings`]）
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SavedRecording {
-    /// フォルダ（`/data/recordings/<名前>`）
-    pub folder: PathBuf,
-    /// フォルダの名前の元（記録を始めた日時）
-    pub name: String,
-    /// `scene.toml` の中身（最後に書いたもの）
-    pub scene: String,
-    /// 書き直した回数（作った時の 1 回を除く）
-    pub rewrites: usize,
-    /// 本文のファイル（名前と中身）
-    pub body: Option<(String, Vec<u8>)>,
-}
-
-/// テストの環境で入力の記録を置くフォルダ
-pub const RECORDINGS_DIR: &str = "/data/recordings";
 
 /// テストの環境の状態ファイル（状態ファイルを読み書きする仕事のレーン）
 pub const STATE_FILE: &str = "/state/state.toml";
@@ -1465,16 +1443,6 @@ impl MemoryHost {
     /// 最後に書き出された、パレットで最近使ったコマンド（新しい順）
     pub fn recent_commands(&self) -> Vec<CommandId> {
         lock(&self.recent_commands).clone()
-    }
-
-    /// 書き出された入力の記録（作った順）
-    pub fn recordings(&self) -> Vec<SavedRecording> {
-        lock(&self.recordings).clone()
-    }
-
-    /// 入力の記録を書き出せるか（データフォルダに書けなくなった・直った）
-    pub fn set_recordings_writable(&self, writable: bool) {
-        *lock(&self.recordings_unwritable) = !writable;
     }
 
     /// `zz` コマンドを入れるよう頼まれたときに返す結果を置く（置き直すまで、何度頼まれても同じものを返す）

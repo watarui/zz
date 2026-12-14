@@ -1,7 +1,7 @@
 //! 設定フォルダ・状態フォルダ・データフォルダの仕事（[`super::FileJob::Data`]）。
 //!
 //! どれも、扱うファイルの場所を、頼む側でなく I/O ワーカーの持つ場所（[`Places`]）から決める。レーンは扱うファイルの
-//! パス。いくつかのファイルをまとめて扱う仕事（テーマと言語の定義を読む・入力の記録・セッションの書き出し）は、
+//! パス。いくつかのファイルをまとめて扱う仕事（テーマと言語の定義を読む・セッションの書き出し）は、
 //! そのフォルダのパスにする。
 
 use std::path::PathBuf;
@@ -17,9 +17,8 @@ use zz_core::i18n::Message;
 use super::{LaneKey, Places, Reply};
 use crate::host::config_file::Loaded;
 use crate::host::definitions::Definitions;
-use crate::host::recording_store::RecordingFiles;
+use crate::host::recent_store;
 use crate::host::session::Session;
-use crate::host::{recent_store, recording_store};
 
 /// 設定フォルダ・状態フォルダ・データフォルダの仕事 1 回分: 何をするかと、結果の返し先
 #[derive(Debug)]
@@ -28,10 +27,6 @@ pub enum DataJob {
     ConfigModified { reply: Reply<Option<SystemTime>> },
     /// 設定ファイルを読んで解釈する
     ReadConfig { reply: Reply<Loaded> },
-    /// 設定ファイルの生の文字列を読む（なければ `None`。入力の記録に写す）
-    ReadConfigText {
-        reply: Reply<std::io::Result<Option<String>>>,
-    },
     /// 設定ファイルがなければひな形を書く。設定ファイルの場所を返す
     MakeConfig {
         reply: Reply<Result<PathBuf, Message>>,
@@ -69,22 +64,6 @@ pub enum DataJob {
         recent: RecentCommands,
         reply: Reply<std::io::Result<()>>,
     },
-    /// 入力の記録のフォルダを新しく作って書き、作ったフォルダを返す
-    SaveRecording {
-        files: RecordingFiles,
-        reply: Reply<std::io::Result<PathBuf>>,
-    },
-    /// 入力の記録の `scene.toml` を書き直す
-    RewriteRecording {
-        folder: PathBuf,
-        scene: String,
-        reply: Reply<std::io::Result<()>>,
-    },
-    /// 入力の記録のフォルダを消す
-    RemoveRecording {
-        folder: PathBuf,
-        reply: Reply<std::io::Result<()>>,
-    },
     /// セッションを書き出す（中身を丸ごと置き換える書く仕事）
     PersistSession {
         session: Box<Session>,
@@ -102,7 +81,6 @@ pub enum DataJob {
 pub enum DataKind {
     ConfigModified,
     ReadConfig,
-    ReadConfigText,
     MakeConfig,
     ReadDefinitions,
     WriteBundledThemes,
@@ -113,9 +91,6 @@ pub enum DataKind {
     SaveRecent,
     ReadRecentCommands,
     SaveRecentCommands,
-    SaveRecording,
-    RewriteRecording,
-    RemoveRecording,
     PersistSession,
     OpenSession,
 }
@@ -170,7 +145,6 @@ impl DataJob {
         match self {
             Self::ConfigModified { .. } => DataKind::ConfigModified,
             Self::ReadConfig { .. } => DataKind::ReadConfig,
-            Self::ReadConfigText { .. } => DataKind::ReadConfigText,
             Self::MakeConfig { .. } => DataKind::MakeConfig,
             Self::ReadDefinitions { .. } => DataKind::ReadDefinitions,
             Self::WriteBundledThemes { .. } => DataKind::WriteBundledThemes,
@@ -181,9 +155,6 @@ impl DataJob {
             Self::SaveRecent { .. } => DataKind::SaveRecent,
             Self::ReadRecentCommands { .. } => DataKind::ReadRecentCommands,
             Self::SaveRecentCommands { .. } => DataKind::SaveRecentCommands,
-            Self::SaveRecording { .. } => DataKind::SaveRecording,
-            Self::RewriteRecording { .. } => DataKind::RewriteRecording,
-            Self::RemoveRecording { .. } => DataKind::RemoveRecording,
             Self::PersistSession { .. } => DataKind::PersistSession,
             Self::OpenSession { .. } => DataKind::OpenSession,
         }
@@ -200,7 +171,6 @@ impl DataJob {
         match self {
             Self::ConfigModified { reply } => reply.is_closed(),
             Self::ReadConfig { reply } => reply.is_closed(),
-            Self::ReadConfigText { reply } => reply.is_closed(),
             Self::ReadDefinitions { reply } => reply.is_closed(),
             Self::ReadState { reply } => reply.is_closed(),
             Self::ReadRecent { reply, .. } => reply.is_closed(),
@@ -211,9 +181,6 @@ impl DataJob {
             | Self::ChangeState { .. }
             | Self::SaveRecent { .. }
             | Self::SaveRecentCommands { .. }
-            | Self::SaveRecording { .. }
-            | Self::RewriteRecording { .. }
-            | Self::RemoveRecording { .. }
             | Self::PersistSession { .. }
             | Self::OpenSession { .. } => false,
         }
@@ -226,7 +193,7 @@ impl DataKind {
     pub fn lane_path(self, places: &Places) -> Option<PathBuf> {
         let data_file = |name: &str| places.data_dir.as_deref().map(|dir| dir.join(name));
         match self {
-            Self::ConfigModified | Self::ReadConfig | Self::ReadConfigText | Self::MakeConfig => {
+            Self::ConfigModified | Self::ReadConfig | Self::MakeConfig => {
                 places.config_file.clone()
             }
             Self::ReadDefinitions | Self::WriteBundledThemes => places.config_dir.clone(),
@@ -234,9 +201,6 @@ impl DataKind {
             Self::ReadRecent | Self::SaveRecent => data_file(recent_store::FILE_NAME),
             Self::ReadRecentCommands | Self::SaveRecentCommands => {
                 data_file(recent_store::COMMANDS_FILE_NAME)
-            }
-            Self::SaveRecording | Self::RewriteRecording | Self::RemoveRecording => {
-                data_file(recording_store::DIR_NAME)
             }
             Self::PersistSession | Self::OpenSession => places.data_dir.clone(),
         }
@@ -251,7 +215,6 @@ impl DataKind {
             | Self::SaveRecentCommands
             | Self::PersistSession => Merging::Replace,
             Self::ReadConfig
-            | Self::ReadConfigText
             | Self::MakeConfig
             | Self::ReadDefinitions
             | Self::WriteBundledThemes
@@ -259,9 +222,6 @@ impl DataKind {
             | Self::ChangeState
             | Self::ReadRecent
             | Self::ReadRecentCommands
-            | Self::SaveRecording
-            | Self::RewriteRecording
-            | Self::RemoveRecording
             | Self::OpenSession => Merging::Never,
         }
     }
@@ -276,9 +236,6 @@ pub fn run(job: DataJob, context: &super::Context) {
         }
         DataJob::ReadConfig { reply } => {
             let _ = reply.try_send(config_file::load());
-        }
-        DataJob::ReadConfigText { reply } => {
-            let _ = reply.try_send(config_file::text());
         }
         DataJob::MakeConfig { reply } => {
             let _ = reply.try_send(config_file::ensure());
@@ -313,19 +270,6 @@ pub fn run(job: DataJob, context: &super::Context) {
         }
         DataJob::SaveRecentCommands { recent, reply } => {
             let _ = reply.try_send(recent_store::save_commands(&recent));
-        }
-        DataJob::SaveRecording { files, reply } => {
-            let _ = reply.try_send(recording_store::save(&files));
-        }
-        DataJob::RewriteRecording {
-            folder,
-            scene,
-            reply,
-        } => {
-            let _ = reply.try_send(recording_store::rewrite_scene(&folder, &scene));
-        }
-        DataJob::RemoveRecording { folder, reply } => {
-            let _ = reply.try_send(recording_store::remove(&folder));
         }
         DataJob::PersistSession { session, reply } => {
             let started = std::time::Instant::now();

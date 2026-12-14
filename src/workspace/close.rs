@@ -457,12 +457,11 @@ impl Workspace {
     }
 
     /// 終わる前の書き出しを頼む（ウインドウを閉じる時・終了する時）: 書けた保存を各タブの付帯情報に当て、`--wait` の
-    /// 待ちに返事をし、記録を止め、セッションを書き出し、聞いている途中の初期設定で決めた分を書き、
+    /// 待ちに返事をし、セッションを書き出し、聞いている途中の初期設定で決めた分を書き、
     /// 機微なタブから写したクリップボードを消す。書き終えるのは、閉じる前の待ち（[`Self::exit_data_writes`]）
     fn request_exit_writes(&mut self, cx: &mut App) {
         self.settle_writes_on_quit(cx);
         self.close_all_waits();
-        self.stop_recording_on_exit(cx);
         self.persist_now(cx);
         self.write_setup_on_exit();
         self.clipboard_quitting(cx);

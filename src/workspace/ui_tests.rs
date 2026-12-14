@@ -26,7 +26,6 @@
 //! | [`clipboard_expiry_tests`] | 機微なタブから写したクリップボードを、あとで消す（ヤンク・パス・コピーとカットのキー・パレット・差分のタブ。ほかのアプリが写したもの・ふつうのタブは触らない・前にないと待つ・終了で消す） |
 //! | [`clipboard_keys_tests`] | 本物のアプリと同じく `Root` で包んだウインドウで、コピー・カット・貼り付けのキー |
 //! | [`settings_tests`] | 設定の読み直し（動かしている間に切り替えた Vim が残る・モードの色・構文の誤り）と、テーマを選んだときの書き先（開いている設定ファイルのタブ・後回しのタブ・読み取り専用・2 つのタブ・Insert モード） |
-//! | [`recording_tests`] | 入力の記録（パレットで始める・止める・`REC` の印。書き出した場面の中身・止めるための入力を落とす・断るわけ・設定の既定と違う所・ログにキーが出ない・記録していない間は横取りを登録しない） |
 //! | [`reopen_tests`] | 閉じたタブを開き直す（覚えるタブ・まとめて閉じたときの順・開けないときの知らせ・キー） |
 //! | [`session_tests`] | セッションの書き出し（まとめて書く・保存していない本文・写しの使い回し・書けないときの知らせ） |
 //! | [`sensitive_tests`] | 機微なタブ（言語の定義の `sensitive = true`）をセッションと最近使ったファイルに残さない（機微になる・外れる・戻したタブ・読めないタブ・定義の読み直し） |
@@ -86,7 +85,6 @@ mod notice_log_tests;
 mod palette_tests;
 mod populate_tests;
 mod prompt_tests;
-mod recording_tests;
 mod records_open_tests;
 mod reopen_tests;
 mod sensitive_tests;

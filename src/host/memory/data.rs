@@ -9,14 +9,10 @@ use zz_core::app::recent_files::RecentFiles;
 use zz_core::app::state_file::StateFile;
 use zz_core::app::tabs::TabId;
 
-use super::{
-    CONFIG_FILE, DATA_DIR, MemoryHost, PersistedSession, RECORDINGS_DIR, STATE_FILE,
-    SavedRecording, lock,
-};
+use super::{CONFIG_FILE, DATA_DIR, MemoryHost, PersistedSession, STATE_FILE, lock};
 use crate::host::config_file::Loaded;
 use crate::host::definitions::Definitions;
 use crate::host::io_worker::{DataJob, DataKind, OpenedSession, Places, SessionWritten};
-use crate::host::recording_store::RecordingFiles;
 use crate::host::session::{Session, TextRef};
 
 impl MemoryHost {
@@ -48,9 +44,6 @@ impl MemoryHost {
             }
             DataJob::ReadConfig { reply } => {
                 let _ = reply.try_send(self.load_config());
-            }
-            DataJob::ReadConfigText { reply } => {
-                let _ = reply.try_send(Ok(self.config_text()));
             }
             DataJob::MakeConfig { reply } => {
                 let _ = reply.try_send(self.ensure_config());
@@ -90,19 +83,6 @@ impl MemoryHost {
             DataJob::SaveRecentCommands { recent, reply } => {
                 *lock(&self.recent_commands) = recent.ids().to_vec();
                 let _ = reply.try_send(Ok(()));
-            }
-            DataJob::SaveRecording { files, reply } => {
-                let _ = reply.try_send(self.save_recording(&files));
-            }
-            DataJob::RewriteRecording {
-                folder,
-                scene,
-                reply,
-            } => {
-                let _ = reply.try_send(self.rewrite_recording_now(&folder, &scene));
-            }
-            DataJob::RemoveRecording { folder, reply } => {
-                let _ = reply.try_send(self.remove_recording_now(&folder));
             }
             DataJob::PersistSession { session, reply } => {
                 let result = {
@@ -215,60 +195,5 @@ impl MemoryHost {
     /// パレットで最近使ったコマンド
     fn load_recent_commands(&self) -> RecentCommands {
         RecentCommands::from_saved(lock(&self.recent_commands).clone())
-    }
-
-    /// 本物と同じく、同じ名前のフォルダがあれば `-2` などを付ける
-    fn save_recording(&self, files: &RecordingFiles) -> std::io::Result<PathBuf> {
-        if *lock(&self.recordings_unwritable) {
-            return Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied));
-        }
-        let mut recordings = lock(&self.recordings);
-        let taken = |folder: &Path| recordings.iter().any(|saved| saved.folder == folder);
-        let mut folder = Path::new(RECORDINGS_DIR).join(&files.name);
-        let mut suffix = 1;
-        while taken(&folder) {
-            suffix += 1;
-            folder = Path::new(RECORDINGS_DIR).join(format!("{}-{suffix}", files.name));
-        }
-        recordings.push(SavedRecording {
-            folder: folder.clone(),
-            name: files.name.clone(),
-            scene: files.scene.clone(),
-            rewrites: 0,
-            body: files
-                .body
-                .as_ref()
-                .map(|body| (body.name.clone(), body.bytes.clone())),
-        });
-        Ok(folder)
-    }
-
-    /// 記録の `scene.toml` を書き直す
-    fn rewrite_recording_now(&self, folder: &Path, scene: &str) -> std::io::Result<()> {
-        if *lock(&self.recordings_unwritable) {
-            return Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied));
-        }
-        let mut recordings = lock(&self.recordings);
-        let saved = recordings
-            .iter_mut()
-            .find(|saved| saved.folder == folder)
-            .ok_or_else(|| std::io::Error::from(std::io::ErrorKind::NotFound))?;
-        saved.scene = scene.to_string();
-        saved.rewrites += 1;
-        Ok(())
-    }
-
-    /// 記録のフォルダを消す
-    fn remove_recording_now(&self, folder: &Path) -> std::io::Result<()> {
-        if *lock(&self.recordings_unwritable) {
-            return Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied));
-        }
-        let mut recordings = lock(&self.recordings);
-        let before = recordings.len();
-        recordings.retain(|saved| saved.folder != folder);
-        if recordings.len() == before {
-            return Err(std::io::Error::from(std::io::ErrorKind::NotFound));
-        }
-        Ok(())
     }
 }

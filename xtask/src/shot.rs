@@ -5,7 +5,6 @@
 //! cargo xtask shot key-guide-top      # 名前を選んで
 //! cargo xtask shot --keep …           # 一時フォルダを消さずに残す（場所を出す）
 //! cargo xtask shot --dir <フォルダ> …   # scenes/ でなく、そのフォルダの場面を流す（書きかけの場面を試す）
-//! cargo xtask shot --replay record-replay  # 場面の中で記録した入力の場面を 2 本目として流し、ファイルを比べる
 //! cargo xtask shot --jobs 8          # 8 本ずつ同時に流す（既定は 1 本ずつ。lavapipe で同時に流すと描き遅れが増える）
 //! ```
 //!
@@ -29,10 +28,6 @@
 //! Linux では、シナリオの zz は手元に入っているフォントでなく、devShell が渡すフォルダ（[`SCENE_FONTS_ENV`]）の
 //! フォントだけで描く（fontconfig の設定を一時フォルダに書いて渡す）。どの機械でも同じフォントになるので、画像の
 //! 見た目がそろう。`cargo xtask perf` は、利用者と同じ描き方の時間を測るので、手元のフォントのまま。
-//!
-//! `--replay` を付けると、場面が通ったあと、その場面の中で入力の記録（`zz: record a scene`）が書き出した場面
-//! （一時フォルダの `recordings*/<日時>/scene.toml`）を 2 本目として流す（出力は `target/shots/<場面>.replay/`）。
-//! 2 本目も通り、2 本の終わりの作業フォルダで、記録した場面の `[[file]]` のファイルがバイト単位で同じなら通る。
 
 use std::fmt::Write as _;
 use std::fs;
@@ -49,7 +44,8 @@ use zz_scene::log_check::STALLS_IN_RESULT;
 use zz_scene::scene::{FileContent, Os};
 
 /// 使い方
-pub const USAGE: &str = "usage: cargo xtask shot [--keep] [--replay] [--shard <i/n>] [--jobs <n>] [--dir <folder>] [scene…]";
+pub const USAGE: &str =
+    "usage: cargo xtask shot [--keep] [--shard <i/n>] [--jobs <n>] [--dir <folder>] [scene…]";
 
 /// 実行している OS（シナリオの `os` で、実行するシナリオを選ぶ）
 const OS: Os = if cfg!(target_os = "macos") {
@@ -244,7 +240,7 @@ struct Finished {
     stalls: usize,
 }
 
-/// シナリオを 1 本流し（`--replay` なら 2 本目も）、（出す行、結果）を返す。
+/// シナリオを 1 本流し、（出す行、結果）を返す。
 /// 一時フォルダは番号 `index` で分けるので、並列に流しても重ならない
 fn run_one(name: &str, scene: &Scene, index: usize, shared: &Shared<'_>) -> (String, Finished) {
     let out = shared.root.join("target").join("shots").join(name);
@@ -262,17 +258,6 @@ fn run_one(name: &str, scene: &Scene, index: usize, shared: &Shared<'_>) -> (Str
         shared.fonts,
     )
     .map(|ran| (ran.passed, ran.summary));
-    let outcome = match outcome {
-        Ok((true, summary)) if shared.options.replay => {
-            let second = shared
-                .temp_base
-                .join(format!("zz-shot-replay-{}-{index}", std::process::id()));
-            let replayed = replay(name, &temp, shared, &second);
-            finish_temp(&second, shared.options.keep);
-            replayed.map(|(passed, replayed)| (passed, format!("{summary}; {replayed}")))
-        }
-        outcome => outcome,
-    };
     finish_temp(&temp, shared.options.keep);
     let (passed, summary) = match outcome {
         Ok(result) => result,
@@ -329,101 +314,6 @@ fn finish_temp(temp: &Path, keep: bool) {
     }
 }
 
-/// 2 本目: 1 本目の一時フォルダ `first` から、入力の記録が書き出した場面を探して、一時フォルダ `second` で流す。
-/// 2 本目も通り、記録した場面の `[[file]]` のファイルが、2 本の終わりの作業フォルダでバイト単位で同じなら通る
-fn replay(
-    name: &str,
-    first: &Path,
-    shared: &Shared<'_>,
-    second: &Path,
-) -> Result<(bool, String), String> {
-    let scene_file = find_recording(first)?;
-    let source = fs::read_to_string(&scene_file)
-        .map_err(|error| format!("{}: {error}", scene_file.display()))?;
-    let scene =
-        zz_scene::scene::parse(&source).map_err(|error| format!("the recorded scene: {error}"))?;
-    let out = shared
-        .root
-        .join("target")
-        .join("shots")
-        .join(format!("{name}.replay"));
-    let Ran {
-        passed, summary, ..
-    } = run_scene(
-        &scene,
-        &scene_file,
-        None,
-        shared.binary,
-        &out,
-        second,
-        shared.fonts,
-    )?;
-    if !passed {
-        return Ok((false, format!("the replay failed: {summary}")));
-    }
-    if scene.files.is_empty() {
-        return Ok((
-            false,
-            "the recorded scene has no file to compare".to_string(),
-        ));
-    }
-    for file in &scene.files {
-        let read = |temp: &Path| {
-            let path = temp.join("work").join(&file.name);
-            fs::read(&path).map_err(|error| format!("{}: {error}", path.display()))
-        };
-        if read(first)? != read(second)? {
-            return Ok((
-                false,
-                format!("{} is not the same after the replay", file.name),
-            ));
-        }
-    }
-    Ok((
-        true,
-        format!(
-            "replayed {} steps, the same bytes in {}",
-            scene.steps.len(),
-            scene
-                .files
-                .iter()
-                .map(|file| file.name.as_str())
-                .collect::<Vec<_>>()
-                .join(", ")
-        ),
-    ))
-}
-
-/// 一時フォルダ `temp` の中の、入力の記録が書き出した場面（`recordings*/<日時>/scene.toml`。ちょうど 1 つ）
-fn find_recording(temp: &Path) -> Result<PathBuf, String> {
-    let mut found = Vec::new();
-    let mut folders = vec![temp.to_path_buf()];
-    while let Some(folder) = folders.pop() {
-        let entries =
-            fs::read_dir(&folder).map_err(|error| format!("{}: {error}", folder.display()))?;
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.is_dir() {
-                folders.push(path);
-            } else if path.file_name().is_some_and(|file| file == "scene.toml")
-                && path
-                    .parent()
-                    .and_then(Path::parent)
-                    .and_then(Path::file_name)
-                    .and_then(|dir| dir.to_str())
-                    .is_some_and(|dir| dir.starts_with("recordings"))
-            {
-                found.push(path);
-            }
-        }
-    }
-    match found.as_slice() {
-        [one] => Ok(one.clone()),
-        [] => Err("the scene recorded nothing (no recordings*/<time>/scene.toml)".to_string()),
-        _ => Err(format!("the scene made {} recordings", found.len())),
-    }
-}
-
 /// 場面の `result.txt` に書いた、画面のスレッドが止まり始めた回数（書いていなければ 0）
 fn stalls_in(out: &Path) -> usize {
     fs::read_to_string(out.join("result.txt"))
@@ -436,8 +326,6 @@ fn stalls_in(out: &Path) -> usize {
 /// コマンドの引数
 struct Options {
     keep: bool,
-    /// 場面の中で記録した入力の場面を、2 本目として流して比べる
-    replay: bool,
     /// 場面のフォルダ（`None` なら `scenes/`）
     dir: Option<PathBuf>,
     /// 全体を n 組に分けたうちの i 組目だけを流す（`--shard i/n`。1 から n）
@@ -451,7 +339,6 @@ impl Options {
     fn parse(args: &[String]) -> Result<Self, String> {
         let mut options = Self {
             keep: false,
-            replay: false,
             dir: None,
             shard: None,
             jobs: 1,
@@ -461,7 +348,6 @@ impl Options {
         while let Some(arg) = args.next() {
             match arg.as_str() {
                 "--keep" => options.keep = true,
-                "--replay" => options.replay = true,
                 "--dir" => {
                     let dir = args
                         .next()
@@ -967,9 +853,9 @@ mod tests {
 
     #[test]
     fn options() {
-        let args = ["--keep", "a.toml", "--replay", "b"].map(String::from);
+        let args = ["--keep", "a.toml", "b"].map(String::from);
         let options = Options::parse(&args).unwrap();
-        assert!(options.keep && options.replay);
+        assert!(options.keep);
         assert_eq!(options.names, ["a", "b"]);
         assert_eq!(options.shard, None);
         assert_eq!(options.jobs, 1);
@@ -1019,25 +905,6 @@ mod tests {
             .collect();
         together.sort_unstable();
         assert_eq!(together, scenes);
-    }
-
-    /// 記録の場面は、データのフォルダの `recordings*/<日時>/scene.toml` を 1 つだけ探す
-    #[test]
-    fn finds_the_one_recording() {
-        let base = std::env::temp_dir().join(format!("zz-xtask-recording-{}", std::process::id()));
-        remove_dir(&base).unwrap();
-        fs::create_dir_all(base.join("work")).unwrap();
-        fs::write(base.join("work/scene.toml"), "").unwrap();
-        assert!(find_recording(&base).is_err());
-        let folder = base.join(".local/share/zz/recordings.dev/2026-12-10T04-08-33Z");
-        fs::create_dir_all(&folder).unwrap();
-        fs::write(folder.join("scene.toml"), "").unwrap();
-        assert_eq!(find_recording(&base).unwrap(), folder.join("scene.toml"));
-        let other = base.join(".local/share/zz/recordings.dev/2026-12-10T04-08-33Z-2");
-        fs::create_dir_all(&other).unwrap();
-        fs::write(other.join("scene.toml"), "").unwrap();
-        assert!(find_recording(&base).is_err());
-        remove_dir(&base).unwrap();
     }
 
     /// `source` のファイルは、場面のフォルダからバイト列のまま写す（UTF-8 でない文字コードも保つ）

@@ -125,18 +125,6 @@ pub fn load() -> Loaded {
     }
 }
 
-/// 設定ファイルの生の文字列（ファイルがなければ `None`）
-pub fn text() -> std::io::Result<Option<String>> {
-    let Some(path) = crate::paths::config_file() else {
-        return Ok(None);
-    };
-    match std::fs::read_to_string(path) {
-        Ok(text) => Ok(Some(text)),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(error),
-    }
-}
-
 /// 設定ファイルの中身を解釈する
 pub fn from_text(text: &str) -> Loaded {
     match parse(text) {

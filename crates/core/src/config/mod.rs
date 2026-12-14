@@ -19,7 +19,6 @@ mod choices;
 mod font;
 mod keys;
 pub mod mode_colors;
-mod non_default;
 mod parser;
 mod tab_style;
 mod template;
@@ -31,7 +30,6 @@ pub use font::{
     FontFamily, fallback_fonts, preferred_mono_font, system_font,
 };
 pub use keys::{KeysConfig, ShortcutKey};
-pub use non_default::non_default;
 pub use template::TEMPLATE;
 
 pub use parser::{ConfigError, ConfigWarning, ParseOutcome, parse};

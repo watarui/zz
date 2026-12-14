@@ -24,12 +24,10 @@ pub(crate) const DEFAULT_LOG_LEVEL: &str = "debug";
 pub const DEFAULT_AFTER_MS: u64 = 300;
 
 /// 再生器が 1 打鍵ごと（手順 `text` は入れたあと）に進める時計（ms。実機の打鍵の間に近い）。手順 `keys` の打鍵の間は
-/// この値で、手順の最後の打鍵から次の手順の最初の入力までは、この値と `after`。入力の記録の畳み込みも、この値で
-/// 手順の間から `after` を決める（再生器と同じ値を引く）
+/// この値で、手順の最後の打鍵から次の手順の最初の入力までは、この値と `after`
 pub const STROKE_GAP_MS: u64 = 30;
 
-/// 再生器がホイールの 1 目盛りで送る行の数（Linux の GPUI と同じ）。入力の記録の畳み込みも、回した行の数を
-/// 目盛りに直すのに使う
+/// 再生器がホイールの 1 目盛りで送る行の数（Linux の GPUI と同じ）
 pub const WHEEL_LINES: f32 = 3.0;
 
 /// `wait_log` の既定の上限（ms）
@@ -60,7 +58,7 @@ pub struct Scene {
     /// ログに 1 度も出てはならない文字列（目印。場面の終わりにログ全体を見て、含む行が 1 つでもあれば落とす:
     /// [`crate::log_check::leaks`]）。手順でないので、どこまでのログかによらない
     pub never_log: Vec<String>,
-    /// 場面の終わりに、データフォルダ（ログ・セッション・最近開いたファイル・入力の記録など、zz が書いて残すものの
+    /// 場面の終わりに、データフォルダ（ログ・セッション・最近開いたファイルなど、zz が書いて残すものの
     /// 置き場）のどのファイルの相対パスにも中身にも出てはならない目印（[`crate::log_check::kept`]）。
     /// `never_log` がログだけを見るのに対し、ディスクに残ったもの全部を見る（機微なファイルの名前と本文の見張り）
     pub never_kept: Vec<String>,
@@ -153,7 +151,7 @@ pub enum FileContent {
     /// 場面に書いた文字列（`text`、`lines` と `line.N`。UTF-8 のまま書く）
     Text(String),
     /// 場面のファイルのあるフォルダからの相対パス（`source`）。そのファイルのバイト列をそのまま写す
-    /// （UTF-8 でない文字コード・改行コードを保つため。入力の記録が、記録を始めたときのタブの本文を置く）。
+    /// （UTF-8 でない文字コード・改行コードを保つため）。
     /// 場面のフォルダの外を指すもの（`..`・絶対パス）は読み取りで断る
     Source(String),
     /// 名前付きパイプ（`fifo = true`。`mkfifo` で作る）。書く側が開くまで、読む側の `open` が戻らないので、読むと
@@ -294,7 +292,7 @@ pub enum Step {
     },
 }
 
-/// 手順 `text` で入れる文字（空でない）。入力の記録では利用者が打った文字そのものなので、`Debug` は長さだけを
+/// 手順 `text` で入れる文字（空でない）。`Debug` は長さだけを
 /// 出す（ログやテストの失敗の文に中身を出さない）。中身は [`Self::as_str`] で読む
 #[derive(Clone, PartialEq, Eq)]
 pub struct TypedText(String);
@@ -763,16 +761,6 @@ fn is_inside(relative: &Path) -> bool {
         && relative
             .components()
             .all(|component| matches!(component, Component::Normal(_) | Component::CurDir))
-}
-
-/// 書いて読み直すと同じ押す所になるか（名前・行と桁・セルの名前の形。セルの名前は読むと大文字になるので、大文字だけ）。
-/// 入力の記録が、押す所を手順にしてよいかを見る
-pub(crate) fn is_readable_target(target: &Target) -> bool {
-    match target {
-        Target::Named(name) => is_element_name(name),
-        Target::Line { line, column } => *line >= 1 && *column >= 1,
-        Target::Cell(name) => is_cell_name(name) && !name.bytes().any(|b| b.is_ascii_lowercase()),
-    }
 }
 
 /// ウインドウの大きさ（`size`・`resize`。論理ピクセル）が 0 でなく、上限を超えないか

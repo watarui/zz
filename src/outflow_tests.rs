@@ -121,12 +121,6 @@ const OUTFLOWS: &[(&str, &str, usize, &str)] = &[
         "最近開いたファイル（パス）と最近使ったコマンド（ID だけ）。機微なタブのパスは足さず、一覧にあれば消す",
     ),
     (
-        "host/recording_store.rs",
-        "write_replacing",
-        2,
-        "入力の記録（場面と本文のファイル）。機微なタブが開いている間は始めず、途中で開いたら書かずに捨てる",
-    ),
-    (
         "logger.rs",
         "File::create",
         1,
@@ -473,18 +467,6 @@ const OUTFLOWS: &[(&str, &str, usize, &str)] = &[
         "create_dir_all",
         1,
         "最近開いたファイルを書くフォルダを作る",
-    ),
-    (
-        "host/recording_store.rs",
-        "create_dir_all",
-        1,
-        "入力の記録を置くフォルダを作る",
-    ),
-    (
-        "host/recording_store.rs",
-        "create_dir",
-        1,
-        "入力の記録 1 つのフォルダ（名前は記録を始めた日時）。機微なタブを開くと、記録を捨ててフォルダごと消す",
     ),
     (
         "host/session/store.rs",

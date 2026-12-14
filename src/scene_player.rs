@@ -98,7 +98,7 @@ const OS: Os = if cfg!(target_os = "macos") {
 /// 絵の倍率（macOS の Retina の画面と同じ）
 const SCALE: f32 = 2.0;
 
-/// 1 打鍵ごと（手順 `text` は入れたあと）に進める時計（値は入力の記録の畳み込みと同じものを引く）
+/// 1 打鍵ごと（手順 `text` は入れたあと）に進める時計
 const STROKE_GAP: Duration = Duration::from_millis(scene::STROKE_GAP_MS);
 
 /// `wait_log` でログを見直す間（時計を進める分）

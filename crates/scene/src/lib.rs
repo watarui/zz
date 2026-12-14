@@ -3,7 +3,6 @@
 //! 1 場面 = zz の 1 回の起動。起動の前に作るファイルと設定、起動したあとに順に行う手順を書く。
 //! 場面の書き方は [`scene`]、キーの書き方は [`keys`]、流したあとのログの確かめは [`log_check`]、
 //! 流したときの時間の表は [`perf`]。
-//! 場面を TOML に書き出すのは [`mod@write`]、記録した入力を場面の手順に畳むのは [`record`]（入力の記録が使う）。
 //!
 //! 流すのは `cargo xtask shot`（Linux と macOS）。zz のプロセスの中でウインドウを出さずに描いて撮り、押す所は
 //! コンポーネントの名前で指す（zz の `scene_player`）。
@@ -16,9 +15,7 @@
 pub mod keys;
 pub mod log_check;
 pub mod perf;
-pub mod record;
 pub mod scene;
-pub mod write;
 
 use std::fs;
 use std::path::Path;

@@ -51,11 +51,6 @@ gpui_kit::actions!(
         OpenLog,
         /// キーの一覧（どのキーが何をするか）を、読み取り専用の Markdown のタブで開く
         ShowKeys,
-        /// 入力の記録を始める（打った入力と、始めた時のタブの本文・設定の既定と違う所を、流し直せる場面として
-        /// データフォルダの `recordings` に残す）
-        RecordScene,
-        /// 入力の記録を止めて、場面を書き出す
-        StopRecording,
         /// 端末から zz を開く `zz` コマンドを入れる（macOS は `/usr/local/bin/zz` にこの実行ファイルへのリンクを置く。
         /// Linux はパッケージが入れているので、そう知らせるだけ）
         InstallShellCommand,

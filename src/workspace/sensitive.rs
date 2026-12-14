@@ -1,7 +1,7 @@
 //! 機微なタブ（言語の定義に `sensitive = true` と書いた言語のタブ）の見直し。
 //!
 //! 何を残さないかは Core の文書が答える（`Document::keeps_in_session`・`remembers_as_recent`）。ここは、タブが
-//! 増えた・減った・言語が替わった・定義を読み直したあとに、ログを切り替え、入力の記録を捨て、まだ画面を作って
+//! 増えた・減った・言語が替わった・定義を読み直したあとに、ログを切り替え、まだ画面を作って
 //! いない機微なタブを開き、最近使ったファイルから機微なタブのパスを消すことを 1 か所にまとめる。
 //!
 //! 差分のタブは文書を持たないので、比べた 2 つのどちらかが機微なら、開くときに [`Workspace::sensitive_diffs`] に
@@ -50,23 +50,18 @@ impl Workspace {
     /// 機微なタブの見直し（タブが増えた・減った・言語が替わった・定義を読み直したあと）。
     ///
     /// 1. 機微なタブが 1 つでもあれば、ログを切り替える（[`crate::logger::set_sensitive_open`]。`debug` まで・
-    ///    名前も伏せる）。なくなったら戻す。3 の画面を作る途中の行にも効くよう、先に切り替える
-    /// 2. 機微なタブが 1 つでもあれば、入力を記録していれば止めて捨て、知らせる（それまでの入力に、機微なタブを
-    ///    開くために打ったパスが入っているかもしれない）
-    /// 3. まだ画面を作っていない機微なタブを、今すぐ裏で読み始める（本文をメモリーに読む:
+    ///    名前も伏せる）。なくなったら戻す。2 の画面を作る途中の行にも効くよう、先に切り替える
+    /// 2. まだ画面を作っていない機微なタブを、今すぐ裏で読み始める（本文をメモリーに読む:
     ///    [`Self::load_deferred`]）。読めたタブは、次の書き出しでセッションから外れる（読んでいる間は書き続ける）。
     ///    開かないまま外すと、指されなくなった本文のファイルが次の書き出しで消え、保存していない変更を失うため。
     ///    読めなければ、本文を持つタブ（保存していない変更・無題の中身）だけはセッションに書き続ける（消すと失う）。
     ///    本文を持たないタブ（保存済みのファイルを指すだけ）は閉じる（失うものがなく、残すとセッションにパスを
     ///    書き続ける）。読めずに残したタブは、見直しからはもう試さない（定義を読み直すまで。利用者が選べば、
     ///    ふつうの道で読む）。読み終えたあとの扱いは [`zz_core::app::deferred_load::after_failed_load`]
-    /// 4. 機微なタブのパスを、最近使ったファイルから消す
+    /// 3. 機微なタブのパスを、最近使ったファイルから消す
     pub(super) fn review_sensitive(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.mark_sensitive_diffs(cx);
-        let on = self.switch_logs(cx);
-        if on {
-            self.discard_recording(cx);
-        }
+        self.switch_logs(cx);
         let deferred: Vec<TabId> = self
             .slots_in_order()
             .filter_map(|(tab, slot)| match slot {
@@ -189,13 +184,12 @@ impl Workspace {
         }
     }
 
-    fn switch_logs(&mut self, cx: &App) -> bool {
+    fn switch_logs(&mut self, cx: &App) {
         let on = self.has_sensitive_tab(cx);
         crate::logger::set_sensitive_open(on);
         if on != self.logs_switched {
             self.logs_switched = on;
             log::debug!("document.logs_switched on={on}");
         }
-        on
     }
 }

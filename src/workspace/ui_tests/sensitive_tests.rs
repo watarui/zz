@@ -17,14 +17,13 @@ use zz_core::syntax::{Language, LanguageDefinition, Languages};
 
 use super::{
     act, file, input, last_notice, open, open_arguments, open_launched, open_path, open_vim,
-    open_with, press, primary, render, selected_diff, session, set_clipboard, tab_ids, untitled,
+    open_with, press, render, selected_diff, session, set_clipboard, tab_ids, untitled,
     wait_for_persist, with_vim, without_vim,
 };
 use crate::actions::{
     CloseTab, CompareWithClipboard, GoToFile, NewTab, Quit, RevertChange, SelectTab1, SelectTab2,
-    SelectTab3, TogglePin,
+    TogglePin,
 };
-use crate::document_view::Refusal;
 use crate::host::memory::MemoryHost;
 use crate::host::{SessionTab, SessionText, TextFile, TextRef};
 use crate::test_support::{LogLine, capture_log, keys};
@@ -875,91 +874,6 @@ fn a_diff_of_a_sensitive_file_counts_as_sensitive(cx: &mut TestAppContext) {
         "{lines:#?}"
     );
     assert_not_logged_above_trace(&lines, "ZZSECRET");
-}
-
-/// パレットでコマンドを走らせる
-fn run(cx: &mut VisualTestContext, title: &str) {
-    press(cx, &primary("shift-p"));
-    input(cx, title);
-    press(cx, "enter");
-}
-
-fn recording(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> bool {
-    workspace.read_with(cx, |workspace, _| workspace.recording.is_some())
-}
-
-/// 機微なタブが開いている間は、入力の記録を始めない（選んでいるタブが機微でなくても。記録は全部のタブのキーを
-/// 拾うので）。記録の途中で機微なタブが開いたら、そこで止めて記録を捨て（始めた時と途中で書いたフォルダも
-/// 消す）、そう知らせる
-#[gpui_kit::test]
-fn recording_is_refused_and_discarded_by_a_sensitive_tab(cx: &mut TestAppContext) {
-    crate::languages::keep_for_tests(definition("Sample Secret", "zzsecret", true));
-    let host = Arc::new(
-        MemoryHost::default()
-            .with_file("/w/a.txt", "abc\nxyz\n")
-            .with_file("/w/data.zzsecret", "ZZSECRET\n"),
-    );
-    let restored = session(vec![untitled(1, "memo")], 1);
-    let (workspace, cx) = open_with(cx, &host, Some(restored), with_vim());
-    open_path(&workspace, cx, "/w/a.txt");
-    open_path(&workspace, cx, "/w/data.zzsecret");
-    // 機微なタブそのものも、記録を始める状態を写さない
-    let refusal = cx.update(|_, cx| {
-        let view = workspace.read(cx).selected_document().cloned();
-        view.map(|view| view.read(cx).starting_tab(cx).map(|_| ()))
-    });
-    assert_eq!(refusal, Some(Err(Refusal::Sensitive)));
-    act(cx, SelectTab2);
-    let lines = capture_log(|| run(cx, "zz: record a scene"));
-    assert!(!recording(&workspace, cx));
-    assert_eq!(
-        last_notice(&workspace, cx).as_deref(),
-        Some("Cannot record a scene while a sensitive tab is open")
-    );
-    assert!(
-        lines
-            .iter()
-            .any(|line| line.text == "recording.refused reason=sensitive"),
-        "{lines:#?}"
-    );
-    assert_eq!(host.recordings(), []);
-    // 機微なタブを閉じれば始められる（始めた時に記録のフォルダを書く）
-    act(cx, SelectTab3);
-    act(cx, CloseTab);
-    assert_eq!(tab_ids(&workspace, cx), [1, 2]);
-    act(cx, SelectTab2);
-    run(cx, "zz: record a scene");
-    assert!(recording(&workspace, cx));
-    press(cx, "j");
-    // 入力が途切れると、途中の場面を書き直す
-    cx.executor()
-        .advance_clock(std::time::Duration::from_millis(1500));
-    cx.run_until_parked();
-    let recordings = host.recordings();
-    assert_eq!(recordings.len(), 1, "{recordings:?}");
-    assert_eq!(recordings[0].rewrites, 1);
-    // 途中で機微なタブが開いたら、記録を捨てる: 記録のフォルダもファイルも 1 つも残らない
-    let lines = capture_log(|| open_path(&workspace, cx, "/w/data.zzsecret"));
-    assert!(!recording(&workspace, cx));
-    assert_eq!(host.recordings(), []);
-    assert_eq!(
-        last_notice(&workspace, cx).as_deref(),
-        Some("Recording discarded because a sensitive tab was opened")
-    );
-    let recorded: Vec<_> = lines
-        .iter()
-        .filter(|line| line.text.starts_with("recording."))
-        .map(|line| line.text.as_str())
-        .collect();
-    assert_eq!(
-        recorded,
-        ["recording.discarded reason=sensitive_tab inputs=1"],
-        "{lines:#?}"
-    );
-    // 開いている間は、もう始めない
-    run(cx, "zz: record a scene");
-    assert!(!recording(&workspace, cx));
-    assert_eq!(host.recordings(), []);
 }
 
 /// タブバーの隅の印（タブごとに、左上・右上・左下・右下の色）

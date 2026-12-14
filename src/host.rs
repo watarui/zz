@@ -43,7 +43,6 @@ mod definitions;
 mod file;
 mod io_worker;
 mod recent_store;
-mod recording_store;
 mod session;
 mod state_store;
 mod zz_command;
@@ -56,7 +55,6 @@ pub use io_worker::{
 };
 #[cfg(test)]
 pub use io_worker::{DataKind, JobKind};
-pub use recording_store::{BodyFile, RecordingFiles, folder_name};
 pub use session::{Session, SessionTab, SessionText, SessionTextRead, TextFile, TextVersion};
 #[cfg(test)]
 pub use session::{TextRef, kept_text_path};
@@ -195,11 +193,6 @@ pub trait Host: Send + Sync {
         answer_of(ask(self, |reply| DataJob::ReadConfig { reply }))
     }
 
-    /// 設定ファイルの生の文字列（ファイルがなければ `None`。入力の記録が、既定と違う所を場面に写す）
-    fn read_config_text(&self) -> HostFuture<std::io::Result<Option<String>>> {
-        answer_of(ask(self, |reply| DataJob::ReadConfigText { reply }))
-    }
-
     /// 設定ファイルがなければひな形を書く。設定ファイルの場所を返す（書けなければ知らせる文）。zz が設定ファイルに
     /// 書くのはここだけで、あるファイルは書き換えない
     fn make_config(&self) -> HostFuture<Result<PathBuf, Message>> {
@@ -256,31 +249,6 @@ pub trait Host: Send + Sync {
     ) -> HostFuture<Answer<std::io::Result<()>>> {
         merged_answer_of(ask(self, |reply| DataJob::SaveRecentCommands {
             recent,
-            reply,
-        }))
-    }
-
-    /// 入力の記録を、データフォルダの `recordings` の下の新しいフォルダ（名前は `files.name`。同じ名前があれば
-    /// `-2` などを付ける）に書き出し、作ったフォルダを返す
-    fn write_recording(&self, files: RecordingFiles) -> HostFuture<std::io::Result<PathBuf>> {
-        answer_of(ask(self, |reply| DataJob::SaveRecording { files, reply }))
-    }
-
-    /// [`Host::write_recording`] で作ったフォルダの `scene.toml` を書き直す
-    fn rewrite_recording(&self, folder: &Path, scene: String) -> HostFuture<std::io::Result<()>> {
-        let folder = folder.to_path_buf();
-        answer_of(ask(self, |reply| DataJob::RewriteRecording {
-            folder,
-            scene,
-            reply,
-        }))
-    }
-
-    /// [`Host::write_recording`] で作ったフォルダを、中のファイルごと消す（記録を捨てる時。機微なタブが開いた）
-    fn remove_recording(&self, folder: &Path) -> HostFuture<std::io::Result<()>> {
-        let folder = folder.to_path_buf();
-        answer_of(ask(self, |reply| DataJob::RemoveRecording {
-            folder,
             reply,
         }))
     }
@@ -834,52 +802,6 @@ mod tests {
         assert_eq!(unfinished.len(), 1);
         assert!(unfinished[0].same(&stuck));
         assert!(stuck.is_writing());
-    }
-
-    /// テストの環境は、書き出された入力の記録を覚える。同じ名前なら `-2`、書き直すと `scene.toml` が置き換わる。
-    /// 書けないようにすると失敗する
-    #[test]
-    fn memory_host_keeps_recordings() {
-        use super::memory::RECORDINGS_DIR;
-        use super::{BodyFile, RecordingFiles};
-
-        let host = MemoryHost::default();
-        let files = RecordingFiles {
-            name: "2026-12-10T04-08-33Z".to_string(),
-            scene: "about = \"a\"\n".to_string(),
-            body: Some(BodyFile {
-                name: "note.md".to_string(),
-                bytes: b"x\r\n".to_vec(),
-            }),
-        };
-        let save = |files: &RecordingFiles| smol::block_on(host.write_recording(files.clone()));
-        let rewrite = |folder: &std::path::Path, scene: &str| {
-            smol::block_on(host.rewrite_recording(folder, scene.to_string()))
-        };
-        let first = save(&files).unwrap();
-        let second = save(&files).unwrap();
-        assert_eq!(
-            first,
-            std::path::Path::new(RECORDINGS_DIR).join("2026-12-10T04-08-33Z")
-        );
-        assert_eq!(
-            second,
-            std::path::Path::new(RECORDINGS_DIR).join("2026-12-10T04-08-33Z-2")
-        );
-        rewrite(&first, "about = \"b\"\n").unwrap();
-        let saved = host.recordings();
-        assert_eq!(saved[0].scene, "about = \"b\"\n");
-        assert_eq!(saved[0].rewrites, 1);
-        assert_eq!(
-            saved[0].body,
-            Some(("note.md".to_string(), b"x\r\n".to_vec()))
-        );
-        assert!(rewrite(std::path::Path::new("/nowhere"), "").is_err());
-        host.set_recordings_writable(false);
-        assert!(save(&files).is_err());
-        assert!(rewrite(&first, "").is_err());
-        assert_eq!(host.recordings().len(), 2);
-        assert_eq!(smol::block_on(host.read_config_text()).unwrap(), None);
     }
 
     /// macOS の SF Mono のファイルは、先頭を読む仕事で丸ごと読める（起動のときに I/O ワーカーで読んでテーマに渡す）
