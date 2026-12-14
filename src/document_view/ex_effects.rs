@@ -14,6 +14,7 @@ use zz_core::app::document::{Verdict, WriteIf, WriteTarget};
 use zz_core::i18n::Message;
 use zz_core::key::{Key, KeyInput};
 use zz_core::message;
+use zz_core::text::RopeText;
 use zz_core::transform::command_output::{
     fit_filter_output, inserted_lines, output_preview, still_insertable,
 };
@@ -26,7 +27,6 @@ use super::notices::Shown;
 use super::saving::AfterSave;
 use crate::external_command::CommandFailure;
 use crate::host::{HostFuture, ReadAs};
-use crate::rope_text::RopeText;
 
 /// 外部コマンドを待っている間にテキストが変わって、結果を当てなかったときの知らせ（英語）
 const TEXT_CHANGED_WHILE_WAITING: &str =

@@ -52,8 +52,7 @@ use zz_core::app::ruler::{
     self, RulerEntry, RulerGeometry, RulerKind, RulerMark, RulerTarget, THUMB_INSET,
     THUMB_MIN_LENGTH,
 };
-
-use crate::rope_text::RopeText;
+use zz_core::text::RopeText;
 
 /// 溝の幅（上流のスクロールバーの溝の既定の幅）。テーマが決めた幅は zz から読めないので、この幅をスクロールバーにも
 /// 渡し、マークの位置と押した所の判定と合わせる

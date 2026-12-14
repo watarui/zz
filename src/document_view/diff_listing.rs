@@ -18,11 +18,10 @@ use zz_core::app::diff::{LineInfo, LineKind, Listing, change_starts, copy_text, 
 use zz_core::app::document::Document;
 use zz_core::config::AppConfig;
 use zz_core::pattern::Direction;
-use zz_core::text::TextSource as _;
+use zz_core::text::{RopeText, TextSource as _};
 use zz_core::vim::ModeKind;
 
 use super::{Body, ChangeMarksView, DocumentView};
-use crate::rope_text::RopeText;
 
 /// 行番号の欄の 1 文字分の幅（文字の大きさに対する割合。等幅フォントの半角の幅より少し広め）
 const CELL: f32 = 0.62;

@@ -15,9 +15,7 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use gpui_kit::base::input::Rope;
-use zz_core::text::TextSource;
-
-use crate::rope_text::RopeText;
+use zz_core::text::{RopeText, TextSource};
 
 /// 全文の写しと、写したときの版。
 ///
@@ -78,7 +76,7 @@ fn copy(rope: &Rope) -> Arc<str> {
 /// 行は Rope から読み、全体が要るときだけ版の写しを借りる [`TextSource`]（検索バーと Vim に渡す）。
 /// 全体を使わない依頼（バーを閉じる・Vim の検索でないキーなど）では写さない
 pub(super) struct SharedSource<'a> {
-    rope: RopeText<'a>,
+    rope: RopeText<&'a Rope>,
     copy: &'a TextCopy,
     generation: u64,
     whole: OnceCell<Arc<str>>,

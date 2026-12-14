@@ -36,13 +36,13 @@ use zz_core::app::change_marks::{
 };
 use zz_core::app::document::{Changes, Document, Location};
 use zz_core::app::ruler::RulerKind;
+use zz_core::text::RopeText;
 
 use super::ruler::{ChangeColors, RulerChanges};
 use super::{Body, DocumentView};
 use crate::actions::{OpenDiffHere, RevertChangeHere};
 use crate::host::{FileRead, Host, HostFuture, LoadError, ReadAs};
 use crate::menu_parts::{Entry, Look};
-use crate::rope_text::RopeText;
 
 /// 印の色（テーマから。出すたびに読む）。「変えた」の色を替えるときは、ここの 1 行を替える
 #[derive(Debug, Clone, Copy, PartialEq)]

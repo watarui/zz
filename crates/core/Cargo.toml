@@ -25,6 +25,9 @@ unicode-width = "0.2.3"
 markdown = "1.0.0"
 # Markdown のプレビューの画像の在りか（`app::preview::location`）: パスの `%20` などを戻す（GPUI の依存にある版）
 percent-encoding = "2.3.2"
+# 本文のテキスト（`text::RopeText`）。上流のエディタコンポーネント（gpui-base）と同じ版にそろえる（上流の色分けに、
+# 写さずに渡せる）。行は `\n` だけで数える
+ropey = { version = "=2.0.0-beta.1", features = ["metric_lines_lf"] }
 
 [features]
 # Shell のテストが、画面のないエディタをテストの書き方で包んだもの（`vim::harness::Harness`）と、層のテストの

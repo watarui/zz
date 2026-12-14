@@ -38,9 +38,7 @@ use zz_core::sheet::Delimiter;
 use zz_core::syntax::delimited::Delimited;
 use zz_core::syntax::lines::{LineScanner, LineStates, runs};
 use zz_core::syntax::{Engine, Language, Languages, code_block_word};
-use zz_core::text::{StringText, TextSource};
-
-use crate::rope_text::RopeText;
+use zz_core::text::{RopeText, StringText, TextSource};
 
 /// ルールで色を付ける言語を、エディタコンポーネントに渡すときの名前の頭。
 /// Tree-sitter の文法の名前（`json` `bash` など）とぶつからないようにする

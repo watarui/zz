@@ -26,12 +26,11 @@ use gpui_kit::{
 };
 use zz_core::config::CursorBlinking;
 use zz_core::layout::cursor::{self, CursorFrame, Redraw};
-use zz_core::text::{floor_char_boundary, last_char_on_line, next_char};
+use zz_core::text::{RopeText, floor_char_boundary, last_char_on_line, next_char};
 use zz_core::vim::{ModeKind, Vim};
 
 use super::DocumentView;
 use crate::highlight::editor_background;
-use crate::rope_text::RopeText;
 
 /// 下線のカーソルの太さの下限
 const MIN_UNDERLINE: Pixels = px(2.);

@@ -46,7 +46,7 @@ use zz_core::app::preview::{PreviewEffect, PreviewKeys, Scroll, Step};
 use zz_core::i18n::Message;
 use zz_core::key::Reaction;
 use zz_core::syntax::Languages;
-use zz_core::text::TextSource as _;
+use zz_core::text::{RopeText, TextSource as _};
 use zz_core::vim::{Event, ScreenPosition, Toggle, VimOption};
 
 use super::key_input::key_input;
@@ -55,7 +55,6 @@ use super::{Body, DocumentView, DocumentViewEvent};
 use crate::actions::TogglePreview;
 use crate::highlight::editor_background;
 use crate::highlight::{self, CodeBlockHighlighter, ColumnColors};
-use crate::rope_text::RopeText;
 use find_bar::PreviewMatches;
 
 /// 読みやすい本文の幅。これより広いときは、左右の余白を広げて真ん中に置く

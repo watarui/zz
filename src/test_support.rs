@@ -11,10 +11,9 @@ use std::sync::Once;
 use gpui_kit::base::input::BufferPoint;
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{Action, App, ClipboardItem, ElementId, Entity, VisualTestContext};
-use zz_core::text::TextSource as _;
+use zz_core::text::{RopeText, TextSource as _};
 
 use crate::document_view::DocumentView;
-use crate::rope_text::RopeText;
 
 /// アプリのショートカットの修飾キーを付けたキー（macOS は Cmd、Linux は Ctrl。`shortcuts` と同じ）
 pub fn primary(key: &str) -> String {

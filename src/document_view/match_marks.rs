@@ -17,11 +17,11 @@ use gpui_kit::{
     AnyElement, App, Context, Entity, Hsla, IntoElement as _, Styled as _, WeakEntity, canvas,
 };
 use zz_core::pattern::match_marks::{MatchMark, MatchMarkKind, padded};
+use zz_core::text::RopeText;
 use zz_core::vim::SearchHighlight;
 
 use super::DocumentView;
 use super::find_bar::FindBarView;
-use crate::rope_text::RopeText;
 
 /// 検索の一致に重ねる色（テーマの `warning`）の濃さ。テキストの検索（Vim の検索・検索バー）・表の検索・
 /// プレビューの検索で共通

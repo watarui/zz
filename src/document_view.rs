@@ -105,13 +105,13 @@ use zz_core::app::find::FindEvent;
 use zz_core::config::{AppConfig, KeyStyle};
 use zz_core::encoding::DecodedFile;
 use zz_core::pattern::Direction;
+use zz_core::text::RopeText;
 use zz_core::vim::{Event, ModeKind, Toggle, Vim, VimOption};
 
 use crate::actions::{NextDiffChange, PREVIEW_CONTEXT, PreviousDiffChange, TABLE_CONTEXT};
 use crate::highlight::ColumnColors;
 use crate::highlight::editor_background;
 use crate::host::Host;
-use crate::rope_text::RopeText;
 use change_marks::ChangeMarksView;
 use cursor::Blink;
 use find_bar::FindBarView;

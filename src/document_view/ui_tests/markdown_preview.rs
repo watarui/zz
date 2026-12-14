@@ -817,7 +817,7 @@ fn frames(cx: &mut VisualTestContext) {
 fn cursor_line(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> usize {
     view.read_with(cx, |view, cx| {
         let state = view.editor.read(cx);
-        crate::rope_text::RopeText(state.text()).line_of(state.cursor())
+        zz_core::text::RopeText(state.text()).line_of(state.cursor())
     })
 }
 

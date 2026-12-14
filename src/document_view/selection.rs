@@ -8,10 +8,10 @@ use std::ops::Range;
 use gpui_kit::{App, Context, Window};
 use zz_core::app::document::DocumentEvent;
 use zz_core::app::find::FindEvent;
+use zz_core::text::RopeText;
 use zz_core::vim::{Event, ModeKind};
 
 use super::DocumentView;
-use crate::rope_text::RopeText;
 
 /// 最後に見た選択とカーソル
 #[derive(Default)]

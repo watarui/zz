@@ -15,13 +15,13 @@ use gpui_kit::base::input::{Cut, Paste, Redo, Undo};
 use gpui_kit::component::input::InputEditsEvent;
 use gpui_kit::{Entity, EntityInputHandler as _, TestAppContext, VisualTestContext};
 use zz_core::app::document::Verdict;
+use zz_core::text::RopeText;
 
 use super::super::DocumentView;
 use super::super::editor::TextChange;
 use super::super::find_bar::{PATTERN_ID, REPLACEMENT_ID};
 use super::{TABLE, message, open, selected, table, text, text_cursor, without_vim};
 use crate::actions::SelectNextOccurrence;
-use crate::rope_text::RopeText;
 use crate::test_support::{act, click, clipboard_key, keys, press, primary, set_clipboard};
 
 /// 履歴がテキストと合わず、捨てたときの知らせ

@@ -54,7 +54,7 @@ use zz_core::app::find::{
 use zz_core::i18n::Message;
 use zz_core::pattern::match_marks::MatchMark;
 use zz_core::pattern::{CaseSensitivity, Direction, Pattern, PatternKind};
-use zz_core::text::TextSource;
+use zz_core::text::{RopeText, TextSource};
 use zz_core::user_text::UserText;
 use zz_core::vim::ModeKind;
 
@@ -67,7 +67,6 @@ use crate::actions::{
     CloseFind, FIND_BAR_CONTEXT, FindNext, FindPrevious, FocusNextFindField,
     FocusPreviousFindField, OpenFind, OpenReplace, UseSelectionForFind,
 };
-use crate::rope_text::RopeText;
 
 /// 検索語・置換文字列の入力欄を包む要素の ID（押してフォーカスを移すテストに使う）
 pub(super) const PATTERN_ID: &str = "find-pattern";

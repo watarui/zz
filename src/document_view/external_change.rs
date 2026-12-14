@@ -27,13 +27,13 @@ use zz_core::app::document::{
 use zz_core::encoding::DecodedFile;
 use zz_core::message;
 use zz_core::syntax::Language;
-use zz_core::text::{TextSource as _, line_end};
+use zz_core::text::{RopeText, TextSource as _, line_end};
 use zz_core::vim::ModeKind;
 
 use super::DocumentView;
 use super::notices::Shown;
 use crate::host::{Answer, LoadError, ReadAs};
-use crate::rope_text::{RopeText, same_text};
+use crate::rope_text::same_text;
 
 /// タブに戻ったときに取るディスクの印を、裏で取っている途中か。取っている途中に戻っても新しく取り始めず、届いて
 /// から 1 回だけ取り直す（応答しないファイルシステムの上のファイルで、戻るたびに呼び出しを積み重ねない。届いた印は

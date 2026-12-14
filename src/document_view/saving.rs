@@ -39,6 +39,7 @@ use zz_core::app::document::{
 use zz_core::encoding::OriginalLineEndings;
 use zz_core::i18n::Message;
 use zz_core::message;
+use zz_core::text::RopeText;
 use zz_core::text::history::EmptyLastLine;
 use zz_core::text::history::Revision;
 use zz_core::vim::Overwrite;
@@ -49,7 +50,6 @@ use super::notices::Shown;
 use super::{DocumentView, DocumentViewEvent};
 use crate::host::{HostFuture, NotSaved, ParentFolder, Probed, SaveHow, WriteOutcome};
 use crate::paths::RealPath;
-use crate::rope_text::RopeText;
 
 /// 保存できたあとにすること（`:wq` `:x` は閉じる）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

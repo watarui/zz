@@ -18,11 +18,10 @@ use gpui_kit::{
     Styled as _, Task, TextAlign, TextRun, WeakEntity, Window, canvas, point, px, size,
 };
 use zz_core::layout::invisibles::{self, Blank, Invisible};
-use zz_core::text::TextSource as _;
+use zz_core::text::{RopeText, TextSource as _};
 
 use super::DocumentView;
 use super::cursor::shape;
-use crate::rope_text::RopeText;
 
 /// 不可視文字の枠を調べ直すまでの待ち時間（打ち続けている間は調べない）
 const MARK_DELAY: Duration = Duration::from_millis(150);

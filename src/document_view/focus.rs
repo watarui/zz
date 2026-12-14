@@ -25,7 +25,7 @@ use zz_core::app::find::FindEvent;
 use zz_core::app::ruler::RulerTarget;
 use zz_core::encoding::LineEnding;
 use zz_core::i18n::Message;
-use zz_core::text::TextSource as _;
+use zz_core::text::{RopeText, TextSource as _};
 
 use zz_core::vim::{Event, ModeKind, normal_mode_paste};
 
@@ -39,7 +39,6 @@ use super::table::{Clip, TableOp};
 use super::{Body, DocumentView, DocumentViewEvent};
 use crate::actions::{OpenDiffHere, RevertChange, RevertChangeHere};
 use crate::registry::Compare;
-use crate::rope_text::RopeText;
 
 /// フォーカスの置き場所と、フォーカスを動かしてはいけない間の印
 pub(super) struct FocusState {

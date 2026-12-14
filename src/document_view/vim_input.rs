@@ -20,7 +20,7 @@ use zz_core::command::CommandId;
 use zz_core::config::ShortcutKey;
 use zz_core::key::{Key, KeyInput, Millis, Modifier};
 use zz_core::pattern::Direction;
-use zz_core::text::TextSource as _;
+use zz_core::text::{RopeText, TextSource as _};
 use zz_core::transform::lists::{Around, Lists};
 use zz_core::vim::keymap;
 use zz_core::vim::{Event, ModeKind};
@@ -30,7 +30,6 @@ use super::editor::TextChange;
 use super::key_input::key_input;
 use super::{Body, DocumentView};
 use crate::registry::{self, CommandRow, KeyNotation};
-use crate::rope_text::RopeText;
 
 /// 利用者が設定の `[keys.shortcuts]` で割り当てたキー（`shortcuts` が割り当てるときに置く）。
 /// 今の文脈で効くものは、Vim のモードの中でも Vim より先にアプリが受ける

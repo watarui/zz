@@ -17,10 +17,10 @@
 //! 読み取り専用ならエディタコンポーネントが黙って捨てる。気づけるよう、止めて知らせる（打った文字は `vim_input` が
 //! 先に受けて止め、編集のアクションは [`DocumentView::with_ignored_edit_notice`] が受ける）。
 
-use zz_core::text::TextSource;
 use zz_core::text::history::SavedLines;
+use zz_core::text::{RopeText, TextSource};
 
-use crate::rope_text::{RopeText, diff_patch_str};
+use crate::rope_text::diff_patch_str;
 use std::borrow::Cow;
 use std::ops::Range;
 

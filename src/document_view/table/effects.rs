@@ -10,12 +10,11 @@ use gpui_kit::{App, ClipboardItem, Context, Focusable as _, Window};
 use zz_core::app::table::{Caret, Draft, Reaction, SortJob, TableEffect, TableEvent, View};
 use zz_core::config::KeyStyle;
 use zz_core::sheet::follow::followed_row;
-use zz_core::text::{common_prefix, floor_char_boundary};
+use zz_core::text::{RopeText, common_prefix, floor_char_boundary};
 use zz_core::transform::edit::TextEdit;
 use zz_core::vim::clamp_normal;
 
 use super::{Outcome, TableData, TablePane, TablePaneEffect};
-use crate::rope_text::RopeText;
 
 impl TablePane {
     /// 起きたことを状態機械に渡し、返った依頼のうち表の中で済むものを済ませて、残りを返す。受け取らなかったら `None`。

@@ -11,11 +11,11 @@ use std::ops::Range;
 
 use gpui_kit::App;
 use zz_core::app::selection_summary::Summary;
+use zz_core::text::RopeText;
 use zz_core::vim::ModeKind;
 
 use super::DocumentView;
 use super::table::SelectedCells;
-use crate::rope_text::RopeText;
 
 /// 何を選んでいるか（同じなら、要約も同じ）
 #[derive(Clone, PartialEq)]

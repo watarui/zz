@@ -51,17 +51,17 @@ use gpui_kit::component::input::InputEdit;
 use gpui_kit::{Context, Window};
 use zz_core::app::document::Verdict;
 use zz_core::i18n::Message;
-use zz_core::text::TextSource as _;
 use zz_core::text::history::{
     CursorAfter, CursorBefore, EditHistory, EmptyLastLine, PatchError, Replay, Revision,
     SavedLines, TextPatch,
 };
+use zz_core::text::{RopeText, TextSource as _};
 use zz_core::vim::{StepCut, UndoGroups};
 
 use super::DocumentView;
 use super::editor::replace_in;
 use super::notices::Shown;
-use crate::rope_text::{RopeBuffer, RopeText, diff_patch};
+use crate::rope_text::diff_patch;
 
 /// 知らせの範囲（置き換える前と後の長さの和）がこれより大きければ、前後のテキストを比べて縮めてから記録する。
 ///
@@ -313,8 +313,8 @@ impl EditRecorder {
         let Some(replay) = replay else {
             return Ok(None);
         };
-        match replay.applied(&RopeBuffer(text.clone()), cursor, empty_last_line) {
-            Ok((RopeBuffer(after), landing)) => Ok(Some((replay, after, landing))),
+        match replay.applied(&RopeText(text.clone()), cursor, empty_last_line) {
+            Ok((RopeText(after), landing)) => Ok(Some((replay, after, landing))),
             Err(error) => {
                 self.history.clear();
                 Err(error)

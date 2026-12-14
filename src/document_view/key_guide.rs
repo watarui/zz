@@ -39,12 +39,12 @@ use gpui_kit::{
     TestSupportExt as _, Window, canvas, div, px, relative,
 };
 use zz_core::command::CommandId;
+use zz_core::text::RopeText;
 use zz_core::vim::{KeyGuide, Waiting};
 
 use super::focus::BodyFocus;
 use super::{Body, DocumentView};
 use crate::actions::ToggleKeyGuide;
-use crate::rope_text::RopeText;
 use crate::theme::MonoFallbacks as _;
 
 /// キーガイドの帯（テストで位置を読む）

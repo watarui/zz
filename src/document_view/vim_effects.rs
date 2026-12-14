@@ -7,14 +7,14 @@
 use std::ops::Range;
 use std::time::Instant;
 
-use gpui_kit::base::input::{Backspace, DisplayPoint, Enter, IndentInline};
+use gpui_kit::base::input::{Backspace, DisplayPoint, Enter, IndentInline, Rope};
 use gpui_kit::component::input::{EditorState, InputState};
 use gpui_kit::{App, BackgroundExecutor, Context, Entity, LineWrapper, Task, Window};
 use zz_core::app::document::{DocumentEvent, Verdict};
 use zz_core::command::CommandId;
 use zz_core::encoding::LineEnding;
 use zz_core::key::Millis;
-use zz_core::text::TextSource as _;
+use zz_core::text::{RopeText, TextSource as _};
 use zz_core::transform::typing::{
     Fixup, after_indent_backspace, after_line_break, after_line_break_at_cursors, after_tab,
 };
@@ -30,7 +30,6 @@ use super::notices::Shown;
 use super::preview::PreviewCloser;
 use super::shared_text::SharedSource;
 use super::{DocumentView, DocumentViewEvent, diff_listing};
-use crate::rope_text::RopeText;
 
 /// Vim の状態機械と、それにしか使わない Shell の持ち物（キーの時刻の起点・矩形選択の覚え・
 /// コマンドラインの入力欄・`:!` で動かしている外部コマンド）
@@ -366,7 +365,7 @@ impl DocumentView {
     /// 抜ける Esc までの 1 段にする）。マウスのクリックで抜けるときは、Vim の知らせ（[`Self::send_to_vim`]）で開く
     pub(super) fn drop_visual_outside_vim(
         &mut self,
-        drop_visual: impl FnOnce(&mut Vim, &RopeText<'_>),
+        drop_visual: impl FnOnce(&mut Vim, &RopeText<&Rope>),
         cx: &mut Context<Self>,
     ) {
         let before = self.vim.mode();

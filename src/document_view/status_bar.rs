@@ -23,12 +23,11 @@ use zz_core::command::CommandId;
 use zz_core::config::TabWidth;
 use zz_core::config::mode_colors::Badge;
 use zz_core::layout::status_column::status_column;
-use zz_core::text::{TextSource as _, floor_char_boundary};
+use zz_core::text::{RopeText, TextSource as _, floor_char_boundary};
 use zz_core::vim::{ModeKind, Vim};
 
 use super::DocumentView;
 use crate::actions::{ToggleKeyGuide, ToggleVim};
-use crate::rope_text::RopeText;
 
 /// ステータスバーを誰が描くか
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

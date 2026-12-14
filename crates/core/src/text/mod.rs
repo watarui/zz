@@ -3,6 +3,7 @@
 //! テキスト本体は画面側のエディタコンポーネント（GPUI の Rope）が持つ。Core は [`TextSource`] 越しに行単位で読み、
 //! キーのたびにテキスト全体を写さない。オフセットはすべて UTF-8 のバイトオフセット、行番号は 0 始まり。
 //!
+//! - [`RopeText`]: `ropey` の Rope（上流のエディタコンポーネントと同じ版）を読み書きする実装。
 //! - [`StringText`]: `String` と行頭の位置を持つ実装。テストと、`.` の繰り返しのように編集を当てながら読み進める処理で使う。
 //! - [`Patched`]: 別の [`TextSource`] に編集を 1 つ当てた後のテキスト。写しを作らず、変わった行だけを持つ。
 //!   「消したあとのカーソルを行頭の空白の後ろに置く」のように、編集後のテキストで位置を決めるときに使う。
@@ -15,11 +16,13 @@
 mod boundary;
 mod emptied_newline;
 pub mod history;
+mod rope;
 pub mod selection_summary;
 pub mod shorten;
 
 pub use boundary::{floor_char_boundary, last_char_on_line, line_end, next_char, previous_char};
 pub use emptied_newline::EmptiedNewline;
+pub use rope::RopeText;
 
 use std::borrow::Cow;
 use std::ops::Range;
@@ -90,7 +93,7 @@ pub trait TextSource {
 }
 
 /// 読めて、範囲を置き換えられるテキスト。元に戻す・やり直すの 1 段を当てる処理（[`history::Replay::applied`]）が、
-/// Core の [`StringText`] にも Shell の Rope にも同じ順で当てるための trait
+/// [`StringText`] にも [`RopeText`] にも同じ順で当てるための trait
 pub trait EditableText: TextSource {
     /// `range` を `replacement` に置き換える
     fn replace(&mut self, range: Range<usize>, replacement: &str);
