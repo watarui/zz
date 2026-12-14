@@ -14,7 +14,7 @@
 //! - 受け口を作る関数（型引数に `Action` を書き、中で `on_action` か `capture_action` を呼ぶ関数）の
 //!   型引数 `on::<OpenSort>(..)`
 //! - 受け口を作るマクロ（中で `on_action` か `capture_action` を呼ぶ `macro_rules!`）に渡した名前
-//!   `select_tab_actions!(root, cx, [SelectTab1 => 0])`
+//!   `each!(root, [Quit, CloseTab])`
 //!
 //! 引数の型と渡したメソッドは、受け口を付ける呼び出し（`on_action` `capture_action`）の引数の中だけを
 //! 見る。受け口のメソッドを渡す所（`.on_action(cx.listener(Self::save))`）を消すと、メソッドが残っていても数えない。
@@ -361,7 +361,7 @@ fn listeners(codes: &[String]) -> BTreeSet<String> {
                     .get(at + 2)
                     .is_some_and(|&open| matches!(open, "(" | "[" | "{"))
             {
-                // 受け口を作るマクロに渡した名前 `select_tab_actions!(root, cx, [SelectTab1 => 0])`
+                // 受け口を作るマクロに渡した名前 `each!(root, [Quit, CloseTab])`
                 let end = closing(tokens, at + 2);
                 let names = tokens[at + 2..end]
                     .iter()

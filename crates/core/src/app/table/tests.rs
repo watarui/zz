@@ -2635,7 +2635,7 @@ fn shift_press_after_a_row_selection_extends_from_the_cursor() {
     assert_eq!(table.selection(), Some((1, 0, 2, 2)));
 }
 
-// MARK: 表のコマンド（`:B11` `:goto B11`）
+// MARK: 表のコマンド（`:B11`）
 
 /// `:` のあとに打った文字列を表のコマンドとして読み、表に渡す
 fn go_to(table: &mut Harness, input: &str) {
@@ -2651,7 +2651,7 @@ fn goto_moves_to_the_named_cell_and_drops_the_selection() {
     assert_eq!(table.cursor(), (2, 2));
     assert_eq!(table.selection(), None);
     assert_eq!(table.table.mode(), ModeKind::Normal);
-    go_to(&mut table, "goto a1");
+    go_to(&mut table, "A1");
     assert_eq!(table.cursor(), (0, 0));
     assert_eq!(table.notices(), []);
 }

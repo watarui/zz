@@ -51,7 +51,7 @@ pub enum TabsEvent {
     /// 新しいタブを選んでいるタブの右（ピン留めしたタブより右）に開く
     Open(TabId),
     Select(TabId),
-    /// `Cmd-1`〜`Cmd-8` はその番号（0 始まりで渡す）、`Cmd-9` は [`TabsEvent::SelectLast`]
+    /// 並びの位置（0 始まり。タブバーで押したタブ・Vim の `{N}gt` `:b N`）。最後のタブは [`TabsEvent::SelectLast`]
     SelectIndex(usize),
     SelectLast,
     /// 前に選んでいたタブ（Vim の `Ctrl-^`）。閉じていたら・まだなければ何もしない

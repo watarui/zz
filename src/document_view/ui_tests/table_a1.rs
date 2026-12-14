@@ -1,4 +1,4 @@
-//! 表のセルの名前（A1 の書き方）: 列の名前は A, B, C …（ステータスバーの位置 `B3` は `status_position`）、`:B3` と `:goto b3` で
+//! 表のセルの名前（A1 の書き方）: 列の名前は A, B, C …（ステータスバーの位置 `B3` は `status_position`）、`:B3` で
 //! そのセルへ。表の外のセルは知らせて動かない。`:3`（行番号）と小文字の `:c3`（Vim のコマンドとして読む）は
 //! 今までどおり。テキスト表示の `:B3` は読めないコマンドのまま。
 //!
@@ -62,14 +62,6 @@ fn colon_and_a_cell_name_go_to_the_cell(cx: &mut TestAppContext) {
     assert_eq!(position(&view, cx), "C3");
 }
 
-#[gpui_kit::test]
-fn colon_goto_takes_a_cell_name_in_either_case(cx: &mut TestAppContext) {
-    let (view, cx) = open(cx, "a.csv", TABLE, table);
-    keys(cx, ":goto b4<enter>");
-    assert_eq!(cursor(&view, cx), (3, 1));
-    assert!(command_line_closed(&view, cx));
-}
-
 /// 表のコマンドは、走った一覧の行の名前をテキストの Ex と同じ `ex.ran` の行に `in=table` を付けて debug に 1 行
 /// 書く（Vim には渡さないので `ex.handled` は書かない）。表で Vim に渡す `:3` は、テキストの Ex と同じ 2 行
 #[gpui_kit::test]
@@ -82,10 +74,8 @@ fn a_table_command_is_logged_with_its_name(cx: &mut TestAppContext) {
             .map(|line| line.text.clone())
             .collect()
     };
-    let goto = capture_log(|| keys(cx, ":goto b4<enter>"));
-    assert_eq!(cursor(&view, cx), (3, 1));
-    assert_eq!(ex_lines(&goto), ["ex.ran name=\"goto B11\" in=table"]);
     let cell = capture_log(|| keys(cx, ":C3<enter>"));
+    assert_eq!(cursor(&view, cx), (2, 2));
     assert_eq!(ex_lines(&cell), ["ex.ran name=B11 in=table"]);
     let line = capture_log(|| keys(cx, ":1<enter>"));
     assert_eq!(cursor(&view, cx), (0, 2));
@@ -136,7 +126,7 @@ fn a_lowercase_cell_name_is_left_to_vim(cx: &mut TestAppContext) {
     );
 }
 
-/// テキスト表示では、`:B3` も `:goto B3` も今までどおり読めないコマンド
+/// テキスト表示では、`:B3` は今までどおり読めないコマンド
 #[gpui_kit::test]
 fn text_view_does_not_read_cell_names(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.csv", TABLE, text_view);
@@ -144,11 +134,6 @@ fn text_view_does_not_read_cell_names(cx: &mut TestAppContext) {
     assert_eq!(
         message(&view, cx),
         ("E492: Not an editor command: B3".to_string(), true)
-    );
-    keys(cx, ":goto B3<enter>");
-    assert_eq!(
-        message(&view, cx),
-        ("E492: Not an editor command: goto B3".to_string(), true)
     );
     assert_eq!(text_cursor(&view, cx), 0);
 }
@@ -209,7 +194,7 @@ fn a_cell_command_does_not_touch_the_jump_list(cx: &mut TestAppContext) {
     assert_ne!(before, empty);
     keys(cx, ":C3<enter>");
     assert_eq!(cursor(&view, cx), (2, 2));
-    keys(cx, ":goto a1<enter>");
+    keys(cx, ":A1<enter>");
     assert_eq!(cursor(&view, cx), (0, 0));
     assert_eq!(jumps(cx), before);
 }

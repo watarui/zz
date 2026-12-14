@@ -12,12 +12,12 @@ use zz_core::config::AppConfig;
 
 use super::{
     act, file, input, last_notice, open, open_path, open_with, palette_open, pinned, press,
-    primary, selected_document_text, selected_path, session, tab_ids, untitled, with_vim,
-    without_vim,
+    primary, select_tab, selected_document_text, selected_path, session, tab_ids, untitled,
+    with_vim, without_vim,
 };
 use crate::actions::{
     CloseOtherTabs, CloseTab, CloseTabsToRight, CompareWithClipboard, NewTab, OpenFind,
-    ReopenClosedTab, SaveAs, SelectTab1, SelectTab2, ToggleCommandPalette,
+    ReopenClosedTab, SaveAs, ToggleCommandPalette,
 };
 use crate::host::memory::MemoryHost;
 use crate::test_support::set_clipboard;
@@ -370,7 +370,7 @@ fn with_unsaved<'a>(
         open_path(&workspace, cx, path);
         input(cx, "x");
     }
-    act(cx, SelectTab1);
+    select_tab(&workspace, cx, 1);
     assert_eq!(tab_ids(&workspace, cx), [1, 2, 3, 4]);
     (workspace, cx)
 }
@@ -442,7 +442,7 @@ fn a_tab_closed_while_confirming_comes_back_after_the_tabs_closed_together(
 ) {
     let host = three_files();
     let (workspace, cx) = with_unsaved(cx, &host, &["/w/b.txt"]);
-    act(cx, SelectTab2);
+    select_tab(&workspace, cx, 2);
     act(cx, CloseTabsToRight);
     // 変更のない `c` だけ先に閉じ、`b` は確かめている
     assert_eq!(tab_ids(&workspace, cx), [1, 2, 3]);

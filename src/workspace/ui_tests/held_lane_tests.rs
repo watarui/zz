@@ -18,12 +18,10 @@ use zz_core::encoding::FileMode;
 
 use super::{
     act, file, input, last_notice, open_arguments, open_launched, open_path, open_with,
-    palette_open, press, selected, selected_diff, selected_document_text, selected_path, session,
-    tab_ids, with_vim,
+    palette_open, press, select_tab, selected, selected_diff, selected_document_text,
+    selected_path, session, tab_ids, with_vim,
 };
-use crate::actions::{
-    CloseTab, GoToFile, NewTab, SelectTab1, SelectTab2, SelectTab3, ToggleCommandPalette,
-};
+use crate::actions::{CloseTab, GoToFile, NewTab, ToggleCommandPalette};
 use crate::document_view::FileOp;
 use crate::host::JobKind;
 use crate::host::memory::MemoryHost;
@@ -76,7 +74,7 @@ fn opening_a_file_on_a_held_lane_leaves_other_files_working(cx: &mut TestAppCont
     press(cx, "escape");
     assert!(!palette_open(&workspace, cx));
 
-    act(cx, SelectTab2);
+    select_tab(&workspace, cx, 2);
     assert_eq!(
         selected_path(&workspace, cx),
         Some(PathBuf::from("/w/a.txt"))
@@ -145,14 +143,14 @@ fn reading_a_restored_tab_on_a_held_lane_leaves_other_tabs_working(cx: &mut Test
     let (workspace, cx) = open_with(cx, &host, Some(restored), with_vim());
     assert_eq!(selected_file_work(&workspace, cx), Some(FileWork::Reading));
 
-    act(cx, SelectTab2);
+    select_tab(&workspace, cx, 2);
     input(cx, "x");
     assert_eq!(
         selected_document_text(&workspace, cx).as_deref(),
         Some("ef\n")
     );
 
-    act(cx, SelectTab1);
+    select_tab(&workspace, cx, 1);
     assert_eq!(selected_file_work(&workspace, cx), Some(FileWork::Reading));
     host.release_lane("/w/a.txt");
     cx.run_until_parked();
@@ -172,20 +170,20 @@ fn checking_a_file_on_a_held_lane_leaves_the_window_working(cx: &mut TestAppCont
     open_path(&workspace, cx, "/w/b.txt");
     host.write_file("/w/a.txt", "from vim\n");
     host.hold_lane("/w/a.txt");
-    act(cx, SelectTab2);
+    select_tab(&workspace, cx, 2);
     assert_eq!(host.queued("/w/a.txt"), [JobKind::Stamp]);
     assert_eq!(
         selected_document_text(&workspace, cx).as_deref(),
         Some("abc\n")
     );
-    act(cx, SelectTab3);
+    select_tab(&workspace, cx, 3);
     input(cx, "x");
     assert_eq!(
         selected_document_text(&workspace, cx).as_deref(),
         Some("ef\n")
     );
 
-    act(cx, SelectTab2);
+    select_tab(&workspace, cx, 2);
     host.release_lane("/w/a.txt");
     cx.run_until_parked();
     assert_eq!(
@@ -225,7 +223,7 @@ fn saving_a_file_on_a_held_lane_leaves_other_tabs_working(cx: &mut TestAppContex
     host.release_lane("/w/a.txt");
     cx.run_until_parked();
     assert_eq!(host.bytes("/w/a.txt").as_deref(), Some(&b"bc\n"[..]));
-    act(cx, SelectTab2);
+    select_tab(&workspace, cx, 2);
     assert_eq!(selected_file_work(&workspace, cx), None);
     assert_eq!(
         selected_document_text(&workspace, cx).as_deref(),
@@ -307,7 +305,7 @@ fn save_as_on_a_held_lane_waits_and_leaves_other_tabs_working(cx: &mut TestAppCo
     let (workspace, cx) = open_with(cx, &host, None, with_vim());
     open_path(&workspace, cx, "/w/a.txt");
     open_path(&workspace, cx, "/w/b.txt");
-    act(cx, SelectTab2);
+    select_tab(&workspace, cx, 2);
     host.hold_lane("/w/new.txt");
     ex(cx, "sav new.txt");
     assert_eq!(host.queued("/w/new.txt"), [JobKind::Probe]);
@@ -317,14 +315,14 @@ fn save_as_on_a_held_lane_waits_and_leaves_other_tabs_working(cx: &mut TestAppCo
     );
     assert_eq!(host.bytes("/w/new.txt"), None);
 
-    act(cx, SelectTab3);
+    select_tab(&workspace, cx, 3);
     input(cx, "x");
     assert_eq!(
         selected_document_text(&workspace, cx).as_deref(),
         Some("ef\n")
     );
 
-    act(cx, SelectTab2);
+    select_tab(&workspace, cx, 2);
     host.release_lane("/w/new.txt");
     cx.run_until_parked();
     assert_eq!(host.bytes("/w/new.txt").as_deref(), Some(&b"abc\n"[..]));
@@ -378,7 +376,7 @@ fn reading_a_file_into_the_text_waits_on_its_lane(cx: &mut TestAppContext) {
         Some("memo")
     );
 
-    act(cx, SelectTab2);
+    select_tab(&workspace, cx, 2);
     host.release_lane("/w/b.txt");
     cx.run_until_parked();
     assert_eq!(
@@ -630,7 +628,7 @@ fn a_name_with_a_line_opens_after_its_probe(cx: &mut TestAppContext) {
         selected_path(&workspace, cx),
         Some(PathBuf::from("/w/a.txt"))
     );
-    act(cx, SelectTab1);
+    select_tab(&workspace, cx, 1);
     assert_eq!(
         selected_path(&workspace, cx),
         Some(PathBuf::from("/w/b.txt"))

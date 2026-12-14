@@ -10,8 +10,7 @@ use std::time::{Duration, Instant};
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::{Background, Entity, TestAppContext, VisualTestContext};
 
-use super::{act, empty_tabs, open_with, render, selected, with_vim};
-use crate::actions::{SelectTab1, SelectTab2};
+use super::{empty_tabs, open_with, render, select_tab, selected, with_vim};
 use crate::host::memory::MemoryHost;
 use crate::test_support::settle_frames;
 use crate::workspace::Workspace;
@@ -75,8 +74,8 @@ fn returning_to_a_tab_restarts_the_blink(cx: &mut TestAppContext) {
     render(cx);
     let started = blink_started(&workspace, cx);
     wait(cx);
-    act(cx, SelectTab2);
-    act(cx, SelectTab1);
+    select_tab(&workspace, cx, 2);
+    select_tab(&workspace, cx, 1);
     assert_eq!(selected(&workspace, cx), 1);
     render(cx);
     assert!(blink_started(&workspace, cx) > started);

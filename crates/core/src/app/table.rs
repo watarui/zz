@@ -34,7 +34,7 @@
 //! | `clipboard.rs` | システムのクリップボード（コピー・カット・貼り付け） |
 //! | `actions.rs` | 行と列を足す・消す・並べ替える（メニューの [`TableCommand`] と `o` `O`） |
 //! | `mouse.rs` | セル・行番号・列の名前を押す・ドラッグする・ダブルクリックする |
-//! | `ex.rs` | 表表示の Ex コマンド（`:B11` `:goto B11`。[`TableEx`]）と、表に対する宣言的な操作（[`TableExCommand`]） |
+//! | `ex.rs` | 表表示の Ex コマンド（`:B11`。[`TableEx`]）と、表に対する宣言的な操作（[`TableExCommand`]） |
 
 mod actions;
 mod clipboard;
@@ -180,7 +180,7 @@ pub enum TableEvent<'a> {
         generation: u64,
         replacement: Option<TextEdit>,
     },
-    /// `:` で打った表のコマンド（`:B11` `:goto B11`）
+    /// `:` で打った表のコマンド（`:B11`）
     Ex(TableEx),
     /// ほかのタブを選んで、このタブを離れた（Ctrl-Tab・タブバー・パレットなど。`gt` `gT` で離れたときも来る）。
     /// Vim のキーなら、`gt` と同じく選択をやめる（カーソルは動かした先のまま）

@@ -54,10 +54,9 @@ use crate::actions::{
     OpenFile, OpenFilter, OpenFind, OpenLog, OpenReplace, OpenSettings, OpenSort, OpenSyntaxFolder,
     OpenThemesFolder, PREVIEW_CONTEXT, PreviousDiffChange, PreviousTab, Quit, ReloadFile,
     ReopenClosedTab, ResetColumnWidths, RevealInFileManager, SORT_CONTEXT, Save, SaveAs,
-    SaveOverwriting, SelectLastTab, SelectNextOccurrence, SelectTab1, SelectTab2, SelectTab3,
-    SelectTab4, SelectTab5, SelectTab6, SelectTab7, SelectTab8, SelectTheme, ShowKeys,
-    TABLE_CONTEXT, ToggleCommandPalette, ToggleDiffLayout, ToggleDiffScope, ToggleHighlight,
-    ToggleInvisibles, ToggleKeyGuide, ToggleLineNumbers, TogglePin, TogglePreview, ToggleReadOnly,
+    SaveOverwriting, SelectNextOccurrence, SelectTheme, ShowKeys, TABLE_CONTEXT,
+    ToggleCommandPalette, ToggleDiffLayout, ToggleDiffScope, ToggleHighlight, ToggleInvisibles,
+    ToggleKeyGuide, ToggleLineNumbers, TogglePin, TogglePreview, ToggleReadOnly,
     ToggleSearchEverywhere, ToggleSoftWrap, ToggleTable, ToggleVim, UnfreezeColumns,
     UseSelectionForFind, UseThisRowAsHeader,
 };
@@ -912,33 +911,6 @@ pub fn commands() -> Vec<CommandRow> {
                 &[],
             )
             .menu_as_palette(MenuGroup::TabMove),
-        command(CommandId::SelectTab1, SelectTab1)
-            .key(Primary("1"))
-            .about(zz_core::text!("Select Tab 1")),
-        command(CommandId::SelectTab2, SelectTab2)
-            .key(Primary("2"))
-            .about(zz_core::text!("Select Tab 2")),
-        command(CommandId::SelectTab3, SelectTab3)
-            .key(Primary("3"))
-            .about(zz_core::text!("Select Tab 3")),
-        command(CommandId::SelectTab4, SelectTab4)
-            .key(Primary("4"))
-            .about(zz_core::text!("Select Tab 4")),
-        command(CommandId::SelectTab5, SelectTab5)
-            .key(Primary("5"))
-            .about(zz_core::text!("Select Tab 5")),
-        command(CommandId::SelectTab6, SelectTab6)
-            .key(Primary("6"))
-            .about(zz_core::text!("Select Tab 6")),
-        command(CommandId::SelectTab7, SelectTab7)
-            .key(Primary("7"))
-            .about(zz_core::text!("Select Tab 7")),
-        command(CommandId::SelectTab8, SelectTab8)
-            .key(Primary("8"))
-            .about(zz_core::text!("Select Tab 8")),
-        command(CommandId::SelectLastTab, SelectLastTab)
-            .key(Primary("9"))
-            .about(zz_core::text!("Select Last Tab")),
         // ピン留めは VS Code の Cmd-K Shift-Enter のような 2 打鍵にしない（zz のショートカットはどれも 1 打鍵で、
         // 前置きのキーを作ると、そのキーだけのときに次のキーを待って遅れる）
         command(CommandId::TogglePin, TogglePin)

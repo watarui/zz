@@ -19,8 +19,8 @@ use zz_core::encoding::FileMode;
 
 use super::{
     PaletteScope, act, file, input, last_notice, open, open_path, open_vim, open_with,
-    palette_open, press, primary, render, selected, selected_document_text, selected_path, session,
-    shown, tab_ids, untitled, with_vim, without_vim,
+    palette_open, press, render, select_last_tab, select_tab, selected, selected_document_text,
+    selected_path, session, shown, tab_ids, untitled, with_vim, without_vim,
 };
 use crate::actions::{CloseTab, GoToFile, OpenFind, SelectTheme, ToggleCommandPalette};
 use crate::host::Session;
@@ -123,7 +123,7 @@ fn switching_tabs_closes_the_palette(cx: &mut TestAppContext) {
     let session = session(vec![untitled(1, ""), untitled(2, "abc")], 1);
     let (workspace, cx) = open_with(cx, &host, Some(session), without_vim());
     act(cx, ToggleCommandPalette);
-    press(cx, &primary("2"));
+    press(cx, "ctrl-tab");
     assert_eq!(selected(&workspace, cx), 2);
     assert!(!palette_open(&workspace, cx));
     input(cx, "x");
@@ -144,9 +144,9 @@ fn switching_tabs_from_the_vim_command_palette_leaves_its_command_line(cx: &mut 
         scope,
         PaletteScope::Ex(_)
     )));
-    press(cx, &primary("2"));
+    press(cx, "ctrl-tab");
     assert!(!palette_open(&workspace, cx));
-    press(cx, &primary("1"));
+    press(cx, "ctrl-shift-tab");
     // Normal モードに戻っている（`x` で 1 文字消える）
     press(cx, "x");
     assert_eq!(
@@ -218,7 +218,7 @@ fn switching_tabs_while_previewing_a_theme_restores_the_configured_one(cx: &mut 
     act(cx, SelectTheme);
     press(cx, "down");
     assert_ne!(theme(cx), configured);
-    press(cx, &primary("2"));
+    press(cx, "ctrl-tab");
     assert_eq!(theme(cx), configured);
 }
 
@@ -247,8 +247,8 @@ fn a_document_command_from_the_palette_changes_only_the_selected_tab(cx: &mut Te
     let session = session(vec![untitled(1, "abc"), untitled(2, "def")], 2);
     let (workspace, cx) = open(cx, &host, Some(session));
     // 選んでいないタブは選ばれるまで画面を作らないので、一度選んで作っておく
-    act(cx, crate::workspace::SelectTab1);
-    act(cx, crate::workspace::SelectLastTab);
+    select_tab(&workspace, cx, 1);
+    select_last_tab(&workspace, cx);
     assert_eq!(soft_wraps(&workspace, cx), [true, true]);
     run_from_palette(cx, "edit: toggle soft wrap");
     assert_eq!(soft_wraps(&workspace, cx), [true, false]);
@@ -839,7 +839,7 @@ fn opening_and_closing_the_palette_are_logged_with_the_reason(cx: &mut TestAppCo
         ["palette.opened kind=themes", "palette.closed by=dismissed"]
     );
     act(cx, ToggleCommandPalette);
-    let switched = capture_log(|| press(cx, &primary("2")));
+    let switched = capture_log(|| press(cx, "ctrl-tab"));
     assert_eq!(palette_lines(&switched), ["palette.closed by=tab_switch"]);
 }
 

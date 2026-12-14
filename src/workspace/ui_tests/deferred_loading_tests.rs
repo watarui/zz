@@ -17,10 +17,10 @@ use zz_core::i18n::Message;
 
 use super::{
     act, file, input, last_notice, notices_shown, open_arguments, open_with, palette_open, press,
-    selected, selected_diff, selected_document_text, selected_path, session, tab_ids, untitled,
-    with_vim,
+    select_tab, selected, selected_diff, selected_document_text, selected_path, session, tab_ids,
+    untitled, with_vim,
 };
-use crate::actions::{CloseTab, SelectTab1, SelectTab2, ToggleCommandPalette};
+use crate::actions::{CloseTab, ToggleCommandPalette};
 use crate::host::memory::MemoryHost;
 use crate::host::{Session, SessionTab, SessionText};
 use crate::registry::Compare;
@@ -191,7 +191,7 @@ fn selecting_a_restored_tab_shows_it_at_once_and_reads_in_the_background(cx: &mu
     let session = session(vec![file(1, "/w/a.txt"), memo], 1);
     let (workspace, cx) = open_with(cx, &host, Some(session), with_vim());
     host.hold_lane("/s");
-    act(cx, SelectTab2);
+    select_tab(&workspace, cx, 2);
     assert_eq!(selected(&workspace, cx), 2);
     assert_eq!(selected_document_text(&workspace, cx).as_deref(), Some(""));
     assert_eq!(selected_file_work(&workspace, cx), Some(FileWork::Reading));
@@ -398,8 +398,8 @@ fn comparing_with_a_tab_being_read_says_it_is_loading(cx: &mut TestAppContext) {
     let session = session(vec![file(1, "/w/a.txt"), file(2, "/w/b.txt")], 1);
     let (workspace, cx) = open_with(cx, &host, Some(session), with_vim());
     host.hold_lane("/w/b.txt");
-    act(cx, SelectTab2);
-    act(cx, SelectTab1);
+    select_tab(&workspace, cx, 2);
+    select_tab(&workspace, cx, 1);
     compare_with_tab(&workspace, cx, 2);
     assert_eq!(tab_ids(&workspace, cx), [1, 2]);
     assert_eq!(
@@ -441,7 +441,7 @@ fn a_restored_file_that_is_gone_closes_its_tab_once_read(cx: &mut TestAppContext
     let session = session(vec![file(1, "/w/a.txt"), file(2, "/w/gone.txt")], 1);
     let (workspace, cx) = open_with(cx, &host, Some(session), with_vim());
     host.hold_lane("/w/gone.txt");
-    act(cx, SelectTab2);
+    select_tab(&workspace, cx, 2);
     assert_eq!(tab_ids(&workspace, cx), [1, 2]);
     assert_eq!(selected_file_work(&workspace, cx), Some(FileWork::Reading));
     release_reads(&host, &["/w/gone.txt"], cx);
@@ -468,8 +468,8 @@ fn a_tab_left_while_it_is_read_is_closed_when_it_cannot_be_opened(cx: &mut TestA
     );
     let (workspace, cx) = open_with(cx, &host, Some(session), with_vim());
     host.hold_lane("/w/gone.txt");
-    act(cx, SelectTab2);
-    act(cx, SelectTab1);
+    select_tab(&workspace, cx, 2);
+    select_tab(&workspace, cx, 1);
     release_reads(&host, &["/w/gone.txt"], cx);
     assert_eq!(tab_ids(&workspace, cx), [1, 3]);
     assert_eq!(selected(&workspace, cx), 1);

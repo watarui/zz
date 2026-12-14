@@ -55,9 +55,7 @@ use zz_core::vim::{Overwrite, TabRequest, Toggle, VimOption};
 use crate::actions::{
     self, CloseOtherTabs, CloseTab, CloseTabsToRight, CopyPath, NewTab, NextTab, OpenFile, OpenLog,
     OpenRecent, OpenSettings, OpenSyntaxFolder, OpenThemesFolder, PreviousTab, Quit, ReloadFile,
-    ReopenClosedTab, RevealInFileManager, Save, SaveAs, SaveOverwriting, SelectLastTab, SelectTab1,
-    SelectTab2, SelectTab3, SelectTab4, SelectTab5, SelectTab6, SelectTab7, SelectTab8, TogglePin,
-    ToggleVim,
+    ReopenClosedTab, RevealInFileManager, Save, SaveAs, SaveOverwriting, TogglePin, ToggleVim,
 };
 use crate::document_view::{DocumentView, DocumentViewEvent, FileOp, Shown};
 use crate::host::{FileRead, Host, HostFuture, ReadAs, Reveal, WriteOutcome};
@@ -1934,56 +1932,33 @@ impl Workspace {
     }
 }
 
-/// `Cmd-1`〜`Cmd-8` の受け口。Action は番号ごとに別の型なので、型と番号（0 始まり）の表から作る
-macro_rules! select_tab_actions {
-    ($root:expr, $cx:expr, [$($action:ident => $index:expr),* $(,)?]) => {
-        $root$(.on_action($cx.listener(|this, _: &$action, window, cx| {
-            this.select_index($index, window, cx);
-        })))*
-    };
-}
-
 impl Workspace {
     /// タブの並びへの操作の受け口
     fn tab_actions(root: Div, cx: &mut Context<Self>) -> Div {
-        let root = root
-            .on_action(cx.listener(|this, _: &NewTab, window, cx| {
-                this.open(Open::Untitled, window, cx);
-            }))
-            .on_action(cx.listener(|this, _: &CloseTab, window, cx| {
-                this.request_close(this.tabs.selected(), window, cx);
-            }))
-            .on_action(cx.listener(|this, _: &ReopenClosedTab, window, cx| {
-                this.reopen_closed_tab(window, cx);
-            }))
-            .on_action(cx.listener(|this, _: &CloseOtherTabs, window, cx| {
-                this.close_others(Others::All, window, cx);
-            }))
-            .on_action(cx.listener(|this, _: &CloseTabsToRight, window, cx| {
-                this.close_others(Others::ToRight, window, cx);
-            }))
-            .on_action(cx.listener(|this, _: &NextTab, window, cx| {
-                this.send(TabsEvent::SelectNext, window, cx);
-            }))
-            .on_action(cx.listener(|this, _: &PreviousTab, window, cx| {
-                this.send(TabsEvent::SelectPrevious, window, cx);
-            }))
-            .on_action(cx.listener(|this, _: &SelectLastTab, window, cx| {
-                this.send(TabsEvent::SelectLast, window, cx);
-            }))
-            .on_action(cx.listener(|this, _: &TogglePin, window, cx| {
-                this.send(TabsEvent::TogglePin(this.tabs.selected()), window, cx);
-            }));
-        select_tab_actions!(root, cx, [
-            SelectTab1 => 0,
-            SelectTab2 => 1,
-            SelectTab3 => 2,
-            SelectTab4 => 3,
-            SelectTab5 => 4,
-            SelectTab6 => 5,
-            SelectTab7 => 6,
-            SelectTab8 => 7,
-        ])
+        root.on_action(cx.listener(|this, _: &NewTab, window, cx| {
+            this.open(Open::Untitled, window, cx);
+        }))
+        .on_action(cx.listener(|this, _: &CloseTab, window, cx| {
+            this.request_close(this.tabs.selected(), window, cx);
+        }))
+        .on_action(cx.listener(|this, _: &ReopenClosedTab, window, cx| {
+            this.reopen_closed_tab(window, cx);
+        }))
+        .on_action(cx.listener(|this, _: &CloseOtherTabs, window, cx| {
+            this.close_others(Others::All, window, cx);
+        }))
+        .on_action(cx.listener(|this, _: &CloseTabsToRight, window, cx| {
+            this.close_others(Others::ToRight, window, cx);
+        }))
+        .on_action(cx.listener(|this, _: &NextTab, window, cx| {
+            this.send(TabsEvent::SelectNext, window, cx);
+        }))
+        .on_action(cx.listener(|this, _: &PreviousTab, window, cx| {
+            this.send(TabsEvent::SelectPrevious, window, cx);
+        }))
+        .on_action(cx.listener(|this, _: &TogglePin, window, cx| {
+            this.send(TabsEvent::TogglePin(this.tabs.selected()), window, cx);
+        }))
     }
 
     /// ファイルと設定への操作の受け口

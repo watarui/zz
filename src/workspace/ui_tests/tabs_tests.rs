@@ -14,34 +14,17 @@ use gpui_kit::{
 
 use super::{
     PaletteScope, act, empty_tabs, file, input, last_notice, notices_shown, open, open_path,
-    open_with, pinned, press, primary, render, selected, selected_document_text, selected_path,
+    open_with, pinned, press, render, select_tab, selected, selected_document_text, selected_path,
     session, set_clipboard, shown, tab_ids, untitled, wait_for_persist, with_vim,
 };
 use crate::actions::{
     CloseOtherTabs, CloseTab, CloseTabsToRight, CompareWithClipboard, CopyPath, NewTab, OpenFile,
-    OpenLog, OpenRecent, OpenSettings, SelectTab1, SelectTab2, SelectTab5, TogglePin,
+    OpenLog, OpenRecent, OpenSettings, TogglePin,
 };
 use crate::host::memory::MemoryHost;
 use crate::test_support::{capture_log, keys, settle_frames};
 
 // ---- 選ぶ ----
-
-/// `Cmd-1`〜`Cmd-8`（Linux は Ctrl）はその番号のタブ、`Cmd-9` は最後のタブを選ぶ。ないタブの番号では変えない
-#[gpui_kit::test]
-fn number_shortcuts_select_tabs_by_their_position(cx: &mut TestAppContext) {
-    let host = Arc::new(MemoryHost::default());
-    let (workspace, cx) = open(cx, &host, Some(empty_tabs(4, 4)));
-    press(cx, &primary("1"));
-    assert_eq!(selected(&workspace, cx), 1);
-    press(cx, &primary("3"));
-    assert_eq!(selected(&workspace, cx), 3);
-    act(cx, SelectTab2);
-    assert_eq!(selected(&workspace, cx), 2);
-    act(cx, SelectTab5);
-    assert_eq!(selected(&workspace, cx), 2);
-    press(cx, &primary("9"));
-    assert_eq!(selected(&workspace, cx), 4);
-}
 
 /// 次 / 前のタブ（`Ctrl-Tab` / `Ctrl-Shift-Tab`）は、端まで行くと反対の端へ回る
 #[gpui_kit::test]
@@ -66,7 +49,7 @@ fn the_window_title_follows_the_selected_tab(cx: &mut TestAppContext) {
     open_path(&workspace, cx, "/w/a.txt");
     render(cx);
     assert_eq!(cx.window_title().as_deref(), Some("a.txt — zz"));
-    act(cx, SelectTab1);
+    select_tab(&workspace, cx, 1);
     set_clipboard(cx, "abd");
     act(cx, CompareWithClipboard);
     render(cx);
@@ -91,7 +74,7 @@ fn pinning_and_unpinning_move_the_tab_to_the_edge_of_the_pinned_tabs(cx: &mut Te
     let (workspace, cx) = open(cx, &host, Some(session));
     act(cx, TogglePin);
     assert_eq!(tab_ids(&workspace, cx), [1, 4, 2, 3]);
-    act(cx, SelectTab1);
+    select_tab(&workspace, cx, 1);
     act(cx, TogglePin);
     assert_eq!(tab_ids(&workspace, cx), [4, 1, 2, 3]);
     assert_eq!(selected(&workspace, cx), 1);
@@ -188,7 +171,7 @@ fn the_close_prompt_logs_the_count_the_loss_and_the_answer(cx: &mut TestAppConte
         act(cx, CloseOtherTabs);
         cx.simulate_prompt_answer("Cancel");
         cx.run_until_parked();
-        act(cx, SelectTab1);
+        select_tab(&workspace, cx, 1);
         act(cx, CloseTab);
         cx.simulate_prompt_answer("Close");
         cx.run_until_parked();
@@ -523,7 +506,7 @@ fn vim_quit_with_a_bang_and_zq_close_without_asking(cx: &mut TestAppContext) {
         keys(cx, "x:q!<enter>");
         assert!(!cx.has_pending_prompt());
         assert_eq!(tab_ids(&workspace, cx), [2, 3]);
-        act(cx, SelectTab1);
+        select_tab(&workspace, cx, 1);
         keys(cx, "ZQ");
         assert!(!cx.has_pending_prompt());
         assert_eq!(tab_ids(&workspace, cx), [3]);
@@ -560,7 +543,7 @@ fn vim_quit_all_with_a_bang_closes_every_unpinned_tab_without_asking(cx: &mut Te
         3,
     );
     let (workspace, cx) = open_with(cx, &host, Some(session), with_vim());
-    act(cx, SelectTab1);
+    select_tab(&workspace, cx, 1);
     let lines = capture_log(|| keys(cx, ":q!<enter>"));
     assert!(!cx.has_pending_prompt());
     assert_eq!(tab_ids(&workspace, cx), [1, 2, 3]);
@@ -594,7 +577,7 @@ fn exit_waits_for_the_check_of_the_file_and_keeps_what_is_typed_meanwhile(cx: &m
     cx.run_until_parked();
     assert_eq!(tab_ids(&workspace, cx), [2]);
 
-    act(cx, SelectTab1);
+    select_tab(&workspace, cx, 1);
     host.hold_lane("/w/b.txt");
     keys(cx, "ZZx");
     host.release_lane("/w/b.txt");
@@ -635,13 +618,13 @@ fn exit_on_a_file_deleted_elsewhere_closes_without_creating_it(cx: &mut TestAppC
     assert_eq!(host.bytes("/w/a.txt"), None, "作り直さない");
     assert_eq!(last_notice(&workspace, cx).as_deref(), Some(gone));
     // ピン留めしたタブは閉じないので、閉じたとも知らせない
-    act(cx, SelectTab1);
+    select_tab(&workspace, cx, 1);
     let shown_before = notices_shown(&workspace, cx).len();
     host.remove_file("/w/b.txt");
     keys(cx, "ZZ");
     assert_eq!(tab_ids(&workspace, cx), [2, 3]);
     assert_eq!(notices_shown(&workspace, cx).len(), shown_before);
-    act(cx, SelectTab2);
+    select_tab(&workspace, cx, 2);
     host.remove_file("/w/c.txt");
     keys(cx, ":x<enter>");
     assert!(!cx.has_pending_prompt());
@@ -854,9 +837,9 @@ fn match_marks_belong_to_their_own_tab(cx: &mut TestAppContext) {
     };
     crate::test_support::keys(cx, "/foo<enter>");
     assert_eq!(marks(cx), Some(vec![0..3, 4..7]));
-    act(cx, SelectTab2);
+    select_tab(&workspace, cx, 2);
     assert_eq!(marks(cx), Some(vec![]), "探していないタブには出さない");
-    act(cx, SelectTab1);
+    select_tab(&workspace, cx, 1);
     assert_eq!(marks(cx), Some(vec![0..3, 4..7]), "戻れば残っている");
     press(cx, ":");
     input(cx, "noh");
@@ -885,10 +868,10 @@ fn returning_to_a_tab_restarts_the_pause_of_the_key_guide(cx: &mut TestAppContex
     assert!(!band(cx));
     // 間が空く前に移り、移った先で間が過ぎる
     wait(cx, KEY_GUIDE_DELAY / 2);
-    act(cx, SelectTab2);
+    select_tab(&workspace, cx, 2);
     wait(cx, KEY_GUIDE_DELAY);
     assert!(!band(cx), "移った先のタブには待ちがない");
-    act(cx, SelectTab1);
+    select_tab(&workspace, cx, 1);
     assert_eq!(selected(&workspace, cx), 1);
     assert!(!band(cx), "戻ったとたんには出さない");
     wait(cx, KEY_GUIDE_DELAY * 9 / 10);

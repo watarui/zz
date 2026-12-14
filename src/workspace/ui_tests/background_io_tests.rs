@@ -14,7 +14,7 @@ use zz_core::app::document::{Changes, FileWork, Location};
 
 use super::{
     AFTER_PERSIST, act, input, last_notice, open_path, open_with, palette_open, press,
-    save_skipped_lines, selected_document_text, selected_path, tab_ids, with_vim,
+    save_skipped_lines, select_tab, selected_document_text, selected_path, tab_ids, with_vim,
 };
 use crate::actions::{CloseTab, ToggleCommandPalette};
 use crate::host::memory::MemoryHost;
@@ -823,13 +823,7 @@ fn write_all_writes_a_composing_tab_once_committed(cx: &mut TestAppContext) {
         .iter()
         .position(|&id| id == 3)
         .expect("b.txt");
-    let select: Box<dyn gpui_kit::Action> = match b {
-        0 => Box::new(crate::actions::SelectTab1),
-        1 => Box::new(crate::actions::SelectTab2),
-        _ => Box::new(crate::actions::SelectTab3),
-    };
-    cx.update(|window, cx| window.dispatch_action(select, cx));
-    cx.run_until_parked();
+    select_tab(&workspace, cx, b + 1);
     assert_eq!(
         selected_path(&workspace, cx).as_deref(),
         Some(Path::new("/w/b.txt"))

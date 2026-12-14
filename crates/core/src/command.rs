@@ -66,15 +66,6 @@ command_ids! {
     ReopenClosedTab => "tab.reopen_closed",
     NextTab => "tab.next",
     PreviousTab => "tab.previous",
-    SelectTab1 => "tab.select_1",
-    SelectTab2 => "tab.select_2",
-    SelectTab3 => "tab.select_3",
-    SelectTab4 => "tab.select_4",
-    SelectTab5 => "tab.select_5",
-    SelectTab6 => "tab.select_6",
-    SelectTab7 => "tab.select_7",
-    SelectTab8 => "tab.select_8",
-    SelectLastTab => "tab.select_last",
     TogglePin => "tab.toggle_pin",
     ToggleVim => "vim.toggle",
     // ファイル
@@ -173,8 +164,8 @@ mod tests {
 
     #[test]
     fn well_formed_ids_are_category_dot_action() {
-        assert!(is_well_formed("tab_bar.cycle_style"));
-        assert!(is_well_formed("tab.select_1"));
+        assert!(is_well_formed("tab.next"));
+        assert!(is_well_formed("diff.compare_with_head"));
         assert!(!is_well_formed("tab-bar.cycle"));
         assert!(!is_well_formed("tab.bar.cycle"));
         assert!(!is_well_formed("Tab.next"));

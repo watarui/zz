@@ -45,13 +45,13 @@ use gpui_kit::{
     AppContext as _, Context, Entity, Render, TestAppContext, VisualTestContext, Window,
 };
 use zz_core::app::document::{Document, Location};
-use zz_core::app::tabs::{Pin, Tab, TabId};
+use zz_core::app::tabs::{Pin, Tab, TabId, TabsEvent};
 use zz_core::cli::Launch;
 use zz_core::config::{AppConfig, KeyStyle};
 
 use super::palette_control::PaletteScope;
 use super::{Remembered, Workspace};
-use crate::actions::{CloseOtherTabs, CloseTab, NewTab, SelectLastTab, SelectTab1, TogglePin};
+use crate::actions::{CloseOtherTabs, CloseTab, NewTab, TogglePin};
 use crate::diff_view::DiffView;
 use crate::host::memory::MemoryHost;
 use crate::host::{Session, SessionTab};
@@ -217,6 +217,22 @@ fn open_path(workspace: &Entity<Workspace>, cx: &mut VisualTestContext, path: &s
         workspace.update(cx, |workspace, cx| {
             workspace.open_path(Path::new(path), window, cx);
         });
+    });
+    cx.run_until_parked();
+}
+
+/// 並びの `number` 番目（1 始まり。Vim の `{N}gt` と同じ数え方）のタブを選ぶ（タブバーで押したのと同じ）
+fn select_tab(workspace: &Entity<Workspace>, cx: &mut VisualTestContext, number: usize) {
+    workspace.update_in(cx, |workspace, window, cx| {
+        workspace.send(TabsEvent::SelectIndex(number - 1), window, cx);
+    });
+    cx.run_until_parked();
+}
+
+/// 最後のタブを選ぶ（Vim の `]B` と同じ）
+fn select_last_tab(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) {
+    workspace.update_in(cx, |workspace, window, cx| {
+        workspace.send(TabsEvent::SelectLast, window, cx);
     });
     cx.run_until_parked();
 }
@@ -442,7 +458,7 @@ fn restores_tabs_from_the_session_and_skips_files_that_are_gone(cx: &mut TestApp
     act(cx, NewTab);
     assert_eq!(tab_ids(&workspace, cx), [4, 7, 10, 9]);
     // 選ぶと読めないので閉じ、次に選ばれたタブで知らせる
-    act(cx, SelectLastTab);
+    select_last_tab(&workspace, cx);
     assert_eq!(tab_ids(&workspace, cx), [4, 7, 10]);
     assert_eq!(selected(&workspace, cx), 10);
     assert!(
@@ -508,9 +524,9 @@ fn new_tab_is_added_and_selected(cx: &mut TestAppContext) {
     act(cx, NewTab);
     assert_eq!(tab_ids(&workspace, cx), [1, 2, 3]);
     assert_eq!(selected(&workspace, cx), 3);
-    act(cx, SelectTab1);
+    select_tab(&workspace, cx, 1);
     assert_eq!(selected(&workspace, cx), 1);
-    act(cx, SelectLastTab);
+    select_last_tab(&workspace, cx);
     assert_eq!(selected(&workspace, cx), 3);
 }
 
@@ -582,7 +598,7 @@ fn pinned_tab_is_not_closed(cx: &mut TestAppContext) {
     assert!(!cx.has_pending_prompt());
     assert_eq!(tab_ids(&workspace, cx), [2, 1]);
     // ほかのタブを閉じても、ピン留めしたタブは残る
-    act(cx, SelectLastTab);
+    select_last_tab(&workspace, cx);
     act(cx, CloseOtherTabs);
     assert_eq!(tab_ids(&workspace, cx), [2, 1]);
 }
@@ -655,7 +671,7 @@ fn a_file_opened_by_another_name_selects_its_tab(cx: &mut TestAppContext) {
     open_path(&workspace, cx, "/w/sub/../a.txt");
     assert_eq!(tab_ids(&workspace, cx), [1, 2, 3]);
     assert_eq!(selected(&workspace, cx), 2);
-    act(cx, SelectLastTab);
+    select_last_tab(&workspace, cx);
     open_path(&workspace, cx, "/w/link.txt");
     assert_eq!(tab_ids(&workspace, cx), [1, 2, 3]);
     assert_eq!(selected(&workspace, cx), 2);

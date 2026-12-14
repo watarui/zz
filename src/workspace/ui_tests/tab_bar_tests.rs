@@ -21,10 +21,10 @@ use zz_core::config::AppConfig;
 
 use super::super::Workspace;
 use super::{
-    act, empty_tabs, open, open_path, open_wrapped, pinned, render, selected, selected_path,
-    session, tab_ids, untitled, wait_for_persist,
+    act, empty_tabs, open, open_path, open_wrapped, pinned, render, select_last_tab, select_tab,
+    selected, selected_path, session, tab_ids, untitled, wait_for_persist,
 };
-use crate::actions::{CloseTab, CopyPath, ReopenClosedTab, SelectLastTab, SelectTab2, TogglePin};
+use crate::actions::{CloseTab, CopyPath, ReopenClosedTab, TogglePin};
 use crate::host::memory::MemoryHost;
 use crate::test_support::{click, clipboard, set_clipboard};
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
@@ -74,8 +74,8 @@ fn clicking_a_tab_selects_it(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn the_tab_bar_marks_the_selected_tab(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
-    let (_workspace, cx) = open(cx, &host, Some(empty_tabs(3, 1)));
-    act(cx, SelectTab2);
+    let (workspace, cx) = open(cx, &host, Some(empty_tabs(3, 1)));
+    select_tab(&workspace, cx, 2);
     render(cx);
     let marked = |cx: &mut VisualTestContext| {
         (0..3)
@@ -83,7 +83,7 @@ fn the_tab_bar_marks_the_selected_tab(cx: &mut TestAppContext) {
             .collect::<Vec<_>>()
     };
     assert_eq!(marked(cx), [Some(false), Some(true), Some(false)]);
-    act(cx, SelectLastTab);
+    select_last_tab(&workspace, cx);
     act(cx, TogglePin);
     render(cx);
     assert_eq!(marked(cx), [Some(true), Some(false), Some(false)]);
@@ -754,10 +754,10 @@ fn the_mouse_wheel_on_the_text_does_not_switch_tabs(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn selecting_a_tab_out_of_view_scrolls_it_into_view(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
-    let (_workspace, cx) = open(cx, &host, Some(empty_tabs(20, 1)));
+    let (workspace, cx) = open(cx, &host, Some(empty_tabs(20, 1)));
     narrow_window(cx);
     assert!(!tab(cx, 19).visible());
-    act(cx, SelectLastTab);
+    select_last_tab(&workspace, cx);
     render(cx);
     render(cx);
     assert!(tab(cx, 19).visible());

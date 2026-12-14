@@ -9,12 +9,10 @@ use zz_core::app::document::DocumentEvent;
 
 use super::{
     AFTER_PERSIST, act, file, input, notices_shown, open, open_path, open_with, press, primary,
-    selected_document_text, selected_path, session, untitled, wait_for_persist, with_vim,
-    without_vim,
+    select_last_tab, select_tab, selected_document_text, selected_path, session, untitled,
+    wait_for_persist, with_vim, without_vim,
 };
-use crate::actions::{
-    NewTab, SelectLastTab, SelectTab1, SelectTab2, ToggleHighlight, TogglePreview,
-};
+use crate::actions::{NewTab, ToggleHighlight, TogglePreview};
 use crate::host::memory::{MemoryHost, PersistedSession};
 use crate::host::{Session, SessionText};
 use crate::workspace::Workspace;
@@ -22,7 +20,7 @@ use crate::workspace::Workspace;
 #[gpui_kit::test]
 fn session_is_written_shortly_after_tabs_change(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
-    let (_workspace, cx) = open(cx, &host, None);
+    let (workspace, cx) = open(cx, &host, None);
     act(cx, NewTab);
     act(cx, NewTab);
     cx.executor().advance_clock(AFTER_PERSIST);
@@ -36,7 +34,7 @@ fn session_is_written_shortly_after_tabs_change(cx: &mut TestAppContext) {
         })
     );
     let count = host.sessions().len();
-    act(cx, SelectTab1);
+    select_tab(&workspace, cx, 1);
     cx.executor().advance_clock(AFTER_PERSIST);
     cx.run_until_parked();
     assert_eq!(host.sessions().len(), count + 1);
@@ -170,7 +168,7 @@ fn a_previewed_markdown_tab_in_the_background_is_restored_as_a_preview(cx: &mut 
     );
     assert!(!previews(&workspace, cx));
     // 1 つ目は、窓を開いたときの無題のタブ
-    act(cx, SelectTab2);
+    select_tab(&workspace, cx, 2);
     assert_eq!(
         selected_path(&workspace, cx),
         Some(PathBuf::from("/w/a.md"))
@@ -228,10 +226,10 @@ fn an_excel_style_csv_turned_into_plain_text_keeps_its_line_endings_after_a_rest
 fn the_session_takes_the_rope_without_copying_the_text(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
     let session = session(vec![untitled(1, "one\n"), untitled(2, "two\n")], 1);
-    let (_workspace, cx) = open_with(cx, &host, Some(session), without_vim());
+    let (workspace, cx) = open_with(cx, &host, Some(session), without_vim());
     // 選んでいないタブは画面を作っていないので、選んで作ってから元のタブに戻って打つ
-    act(cx, SelectLastTab);
-    act(cx, SelectTab1);
+    select_last_tab(&workspace, cx);
+    select_tab(&workspace, cx, 1);
     input(cx, "a");
     wait_for_persist(cx);
     let first = host.last_session().expect("the session is written");
@@ -254,7 +252,7 @@ fn the_session_takes_the_rope_without_copying_the_text(cx: &mut TestAppContext) 
         selected_document_text(&workspace, cx).as_deref(),
         Some("abone\n")
     );
-    act(cx, SelectLastTab);
+    select_last_tab(&workspace, cx);
     assert_eq!(
         selected_document_text(&workspace, cx).as_deref(),
         Some("two\n")
@@ -271,10 +269,10 @@ fn only_the_text_of_the_tab_typed_in_is_written(cx: &mut TestAppContext) {
         untitled(2, "two\n"),
         untitled(3, "three\n"),
     ];
-    let (_workspace, cx) = open_with(cx, &host, Some(session(tabs, 1)), without_vim());
+    let (workspace, cx) = open_with(cx, &host, Some(session(tabs, 1)), without_vim());
     // 2 も画面を作ってから 1 に戻る（3 はまだ作らない）
-    act(cx, SelectTab2);
-    act(cx, SelectTab1);
+    select_tab(&workspace, cx, 2);
+    select_tab(&workspace, cx, 1);
     wait_for_persist(cx);
     let written = host.session_text_writes().len();
     let since = || host.session_text_writes()[written..].to_vec();
@@ -284,7 +282,7 @@ fn only_the_text_of_the_tab_typed_in_is_written(cx: &mut TestAppContext) {
     input(cx, "b");
     wait_for_persist(cx);
     assert_eq!(since(), [1, 1]);
-    act(cx, SelectTab2);
+    select_tab(&workspace, cx, 2);
     wait_for_persist(cx);
     assert_eq!(since(), [1, 1], "タブを移っただけで本文を書いた");
     input(cx, "c");
@@ -300,8 +298,8 @@ fn a_change_that_keeps_the_length_is_written(cx: &mut TestAppContext) {
     let tabs = vec![untitled(1, "abc\n"), untitled(2, "two\n")];
     let (workspace, cx) = open_with(cx, &host, Some(session(tabs, 1)), with_vim());
     // 両方のタブの本文を 1 度書いてから数える
-    act(cx, SelectTab2);
-    act(cx, SelectTab1);
+    select_tab(&workspace, cx, 2);
+    select_tab(&workspace, cx, 1);
     wait_for_persist(cx);
     let written = host.session_text_writes().len();
     let since = || host.session_text_writes()[written..].to_vec();
@@ -370,7 +368,7 @@ fn a_session_that_cannot_be_written_is_reported_once(cx: &mut TestAppContext) {
     );
     // 書けるようになってから、また書けなくなったら知らせる
     host.set_session_writable(true);
-    act(cx, SelectTab1);
+    select_tab(&workspace, cx, 1);
     wait_for_persist(cx);
     assert_eq!(host.sessions().len(), 1);
     host.set_session_writable(false);
@@ -436,19 +434,19 @@ fn the_highlight_choice_is_restored_with_the_session(cx: &mut TestAppContext) {
     assert_eq!(editor_language(&workspace, cx), "zz-plain:rust");
     act(cx, ToggleHighlight);
     assert_eq!(editor_language(&workspace, cx), "rust");
-    act(cx, SelectTab2);
+    select_tab(&workspace, cx, 2);
     assert_eq!(editor_language(&workspace, cx), "rust");
     act(cx, ToggleHighlight);
     assert_eq!(editor_language(&workspace, cx), "zz-plain:rust");
-    act(cx, SelectTab1);
+    select_tab(&workspace, cx, 1);
     wait_for_persist(cx);
     let saved = host.last_session().expect("the session is written");
 
     let (workspace, cx) = open_with(cx, &host, Some(saved), with_vim());
     assert_eq!(editor_language(&workspace, cx), "rust");
-    act(cx, SelectTab2);
+    select_tab(&workspace, cx, 2);
     assert_eq!(editor_language(&workspace, cx), "zz-plain:rust");
-    act(cx, SelectLastTab);
+    select_last_tab(&workspace, cx);
     assert_eq!(editor_language(&workspace, cx), "zz-plain:rust");
 }
 

@@ -14,12 +14,10 @@ use zz_core::app::document::{Changes, KnownDisk};
 
 use super::{
     act, diff_highlights, file, input, last_notice, open_path, open_with, press, primary,
-    save_skipped_lines, selected_diff, selected_document_text, session, untitled, with_vim,
-    without_vim,
+    save_skipped_lines, select_last_tab, select_tab, selected_diff, selected_document_text,
+    session, untitled, with_vim, without_vim,
 };
-use crate::actions::{
-    CompareWithSaved, ReloadFile, Save, SaveOverwriting, SelectTab2, ToggleCommandPalette,
-};
+use crate::actions::{CompareWithSaved, ReloadFile, Save, SaveOverwriting, ToggleCommandPalette};
 use crate::host::Session;
 use crate::host::memory::MemoryHost;
 use crate::test_support::capture_log;
@@ -226,7 +224,7 @@ fn a_restored_tab_with_unsaved_changes_blocks_saves_before_it_is_selected(cx: &m
     let host = host();
     let (workspace, cx) = open_with(cx, &host, Some(unsaved_tab_not_selected(&host)), with_vim());
     host.write_file("/w/a.txt", "from vim\n");
-    act(cx, SelectTab2);
+    select_tab(&workspace, cx, 2);
     assert_eq!(
         selected_document_text(&workspace, cx).as_deref(),
         Some("unsaved\n")
@@ -363,7 +361,7 @@ fn a_restored_tab_without_unsaved_changes_reads_the_changes_made_before_it_is_se
     let session = session(vec![untitled(1, ""), file(2, "/w/a.txt")], 1);
     let (workspace, cx) = open_with(cx, &host, Some(session), with_vim());
     host.write_file("/w/a.txt", "from vim\n");
-    act(cx, SelectTab2);
+    select_tab(&workspace, cx, 2);
     assert_eq!(
         selected_document_text(&workspace, cx).as_deref(),
         Some("from vim\n")
@@ -506,7 +504,7 @@ fn a_save_in_the_other_tab_of_the_same_file_stops_the_save_with_changes(cx: &mut
     let host = host();
     let (workspace, cx) = two_tabs_of_the_same_file(cx, &host, "x");
 
-    act(cx, SelectTab2);
+    select_tab(&workspace, cx, 2);
     assert_eq!(
         selected_document_text(&workspace, cx).as_deref(),
         Some("bc\n")
@@ -522,7 +520,7 @@ fn a_save_in_the_other_tab_of_the_same_file_stops_the_save_with_changes(cx: &mut
         Some(CHANGED_ELSEWHERE_VIM)
     );
 
-    act(cx, crate::actions::SelectLastTab);
+    select_last_tab(&workspace, cx);
     input(cx, "x");
     run_command(cx, "w");
     assert_eq!(host.bytes("/w/a.txt").as_deref(), Some(&b"ne"[..]));
@@ -537,7 +535,7 @@ fn a_save_in_the_other_tab_of_the_same_file_reloads_the_tab_without_changes(
     let host = host();
     let (workspace, cx) = two_tabs_of_the_same_file(cx, &host, "");
 
-    act(cx, SelectTab2);
+    select_tab(&workspace, cx, 2);
     assert_eq!(
         selected_document_text(&workspace, cx).as_deref(),
         Some("new")
@@ -546,7 +544,7 @@ fn a_save_in_the_other_tab_of_the_same_file_reloads_the_tab_without_changes(
     run_command(cx, "w");
     assert_eq!(host.bytes("/w/a.txt").as_deref(), Some(&b"ew"[..]));
 
-    act(cx, crate::actions::SelectLastTab);
+    select_last_tab(&workspace, cx);
     assert_eq!(
         selected_document_text(&workspace, cx).as_deref(),
         Some("ew")
@@ -561,9 +559,9 @@ fn a_save_in_the_other_tab_of_the_same_file_reloads_the_tab_without_changes(
 fn a_change_elsewhere_stops_both_tabs_of_the_same_file(cx: &mut TestAppContext) {
     let host = host();
     let (workspace, cx) = two_tabs_of_the_same_file(cx, &host, "");
-    act(cx, SelectTab2);
+    select_tab(&workspace, cx, 2);
     input(cx, "x");
-    act(cx, crate::actions::SelectLastTab);
+    select_last_tab(&workspace, cx);
     input(cx, "x");
     host.write_file("/w/a.txt", "from vim\n");
 
@@ -573,7 +571,7 @@ fn a_change_elsewhere_stops_both_tabs_of_the_same_file(cx: &mut TestAppContext) 
         notice_text(&workspace, cx).as_deref(),
         Some(CHANGED_ELSEWHERE_VIM)
     );
-    act(cx, SelectTab2);
+    select_tab(&workspace, cx, 2);
     run_command(cx, "w");
     assert_eq!(host.bytes("/w/a.txt").as_deref(), Some(ELSEWHERE));
     assert_eq!(

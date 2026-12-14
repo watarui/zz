@@ -10,8 +10,10 @@ use std::sync::Arc;
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 use zz_core::config::{AppConfig, KeyStyle};
 
-use super::{act, file, input, open_path, open_with, palette_open, press, selected_path, session};
-use crate::actions::{OpenFilter, SelectTab1, SelectTab2, ToggleCommandPalette};
+use super::{
+    act, file, input, open_path, open_with, palette_open, press, select_tab, selected_path, session,
+};
+use crate::actions::{OpenFilter, ToggleCommandPalette};
 use crate::document_view::{DocumentView, FocusPlace};
 use crate::host::memory::MemoryHost;
 use crate::test_support::keys;
@@ -123,14 +125,14 @@ fn switching_tabs_while_editing_a_cell(cx: &mut TestAppContext) {
     let (workspace, text, table, cx) = open_text_and_table(cx);
     keys(cx, "jsx");
     assert_eq!(place(&table, cx), FocusPlace::CellEditor);
-    act(cx, SelectTab1);
+    select_tab(&workspace, cx, 1);
     assert_eq!(
         selected_path(&workspace, cx),
         Some(PathBuf::from("/w/a.txt"))
     );
     assert_eq!(text_of(&table, cx), "a,b,c\nx,e,f\ng,h,i\n");
     assert_eq!(summary_word(&table, cx, "mode"), "mode=Normal");
-    act(cx, SelectTab2);
+    select_tab(&workspace, cx, 2);
     assert_eq!(
         selected_path(&workspace, cx),
         Some(PathBuf::from("/w/t.csv"))
@@ -151,12 +153,12 @@ fn switching_tabs_while_the_filter_input_is_focused(cx: &mut TestAppContext) {
     act(cx, OpenFilter);
     assert_eq!(place(&table, cx), FocusPlace::FilterInput);
     keys(cx, "e");
-    act(cx, SelectTab1);
+    select_tab(&workspace, cx, 1);
     assert_eq!(
         selected_path(&workspace, cx),
         Some(PathBuf::from("/w/a.txt"))
     );
-    act(cx, SelectTab2);
+    select_tab(&workspace, cx, 2);
     assert_eq!(
         selected_path(&workspace, cx),
         Some(PathBuf::from("/w/t.csv"))

@@ -13,10 +13,10 @@ use zz_core::command::CommandId;
 use zz_core::config::ShortcutKey;
 
 use super::{
-    act, input, open_with, press, selected, selected_document_text, tab_ids, wait_for_persist,
-    with_vim, without_vim,
+    act, input, open_with, press, select_tab, selected, selected_document_text, tab_ids,
+    wait_for_persist, with_vim, without_vim,
 };
-use crate::actions::{CloseTab, SelectTab1, ShowKeys, ToggleCommandPalette};
+use crate::actions::{CloseTab, ShowKeys, ToggleCommandPalette};
 use crate::host::memory::MemoryHost;
 use crate::workspace::Workspace;
 
@@ -73,7 +73,7 @@ fn colon_help_goes_to_the_open_key_list(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_keys_tab(&workspace, cx);
     let keys = selected(&workspace, cx);
-    act(cx, SelectTab1);
+    select_tab(&workspace, cx, 1);
     assert_ne!(selected(&workspace, cx), keys);
     press(cx, ":");
     input(cx, "h dd");
@@ -83,7 +83,7 @@ fn colon_help_goes_to_the_open_key_list(cx: &mut TestAppContext) {
     assert_eq!(selected(&workspace, cx), keys);
     assert_keys_tab(&workspace, cx);
     // パレットからも同じタブ
-    act(cx, SelectTab1);
+    select_tab(&workspace, cx, 1);
     act(cx, ShowKeys);
     assert_eq!(tab_ids(&workspace, cx).len(), 2);
     assert_eq!(selected(&workspace, cx), keys);

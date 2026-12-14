@@ -16,12 +16,12 @@ use zz_core::app::tabs::TabId;
 
 use super::{
     act, diff_highlights, file, input, last_notice, notices_shown, open, open_path, open_vim,
-    open_with, press, reload_settings, selected, selected_diff, session, set_clipboard, tab_ids,
-    untitled, wait_for_persist, without_vim,
+    open_with, press, reload_settings, select_tab, selected, selected_diff, session, set_clipboard,
+    tab_ids, untitled, wait_for_persist, without_vim,
 };
 use crate::actions::{
     CloseTab, CompareWithClipboard, CompareWithFile, CompareWithHead, CompareWithSaved,
-    ReopenClosedTab, SelectTab1, SelectTab2, ToggleCommandPalette,
+    ReopenClosedTab, ToggleCommandPalette,
 };
 use crate::host::memory::MemoryHost;
 use crate::registry::Compare;
@@ -226,7 +226,7 @@ fn tabs_offered_for_comparison_are_the_other_documents(cx: &mut TestAppContext) 
             (2, "second memo".to_string())
         ]
     );
-    act(cx, SelectTab1);
+    select_tab(&workspace, cx, 1);
     assert_eq!(others(&workspace, cx), [(2, "second memo".to_string())]);
 }
 
@@ -466,7 +466,7 @@ fn the_palette_offers_only_commands_that_work_on_the_selected_tab(cx: &mut TestA
     act(cx, ToggleCommandPalette);
     let on_diff = palette_commands(&workspace, cx);
     press(cx, "escape");
-    act(cx, SelectTab1);
+    select_tab(&workspace, cx, 1);
     act(cx, ToggleCommandPalette);
     let on_document = palette_commands(&workspace, cx);
     let offers = |names: &[String], name: &str| names.iter().any(|offered| offered == name);
@@ -572,7 +572,7 @@ fn a_diff_finished_in_the_background_does_not_take_the_focus(cx: &mut TestAppCon
     set_clipboard(cx, "abd");
     dispatch(cx, CompareWithClipboard);
     let view = selected_diff(&workspace, cx).expect("the diff tab is selected");
-    dispatch(cx, SelectTab1);
+    select_tab(&workspace, cx, 1);
     cx.run_until_parked();
     assert_eq!(selected(&workspace, cx), 1);
     assert!(!view.read_with(cx, |view, _| view.is_computing()));
@@ -791,7 +791,7 @@ fn opening_and_computing_a_diff_are_logged(cx: &mut TestAppContext) {
             "diff.computed added=0 removed=0 hunks=0 partial_marks=false",
         ]
     );
-    act(cx, SelectTab2);
+    select_tab(&workspace, cx, 2);
     let head = capture_log(|| {
         act(cx, CompareWithHead);
         cx.run_until_parked();
@@ -803,7 +803,7 @@ fn opening_and_computing_a_diff_are_logged(cx: &mut TestAppContext) {
             "diff.computed added=1 removed=2 hunks=1 partial_marks=false",
         ]
     );
-    act(cx, SelectTab2);
+    select_tab(&workspace, cx, 2);
     set_clipboard(cx, "x");
     let clipboard = capture_log(|| {
         act(cx, CompareWithClipboard);
@@ -813,7 +813,7 @@ fn opening_and_computing_a_diff_are_logged(cx: &mut TestAppContext) {
         diff_lines(&clipboard).first().map(String::as_str),
         Some("diff.opened old=clipboard granularity=characters")
     );
-    act(cx, SelectTab2);
+    select_tab(&workspace, cx, 2);
     let file = capture_log(|| {
         act(cx, CompareWithFile);
         cx.simulate_path_prompt_response(|_| Some(vec![PathBuf::from("/w/b.txt")]));
@@ -823,7 +823,7 @@ fn opening_and_computing_a_diff_are_logged(cx: &mut TestAppContext) {
         diff_lines(&file).first().map(String::as_str),
         Some("diff.opened old=file granularity=characters")
     );
-    act(cx, SelectTab2);
+    select_tab(&workspace, cx, 2);
     let tab = capture_log(|| {
         cx.update(|window, cx| {
             workspace.update(cx, |workspace, cx| {

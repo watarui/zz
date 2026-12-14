@@ -76,15 +76,6 @@ gpui_kit::actions!(
         CopyPath,
         /// 選んでいるタブのファイルを Finder（ファイルマネージャ）で見せる
         RevealInFileManager,
-        SelectTab1,
-        SelectTab2,
-        SelectTab3,
-        SelectTab4,
-        SelectTab5,
-        SelectTab6,
-        SelectTab7,
-        SelectTab8,
-        SelectLastTab,
         /// 差分の並べ方（上下 / 左右）を切り替える
         ToggleDiffLayout,
         /// 差分を変更箇所だけにするか全行にするかを切り替える

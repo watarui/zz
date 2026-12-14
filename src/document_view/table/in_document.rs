@@ -320,7 +320,7 @@ impl DocumentView {
         self.table_event(TableEvent::Located { offset }, window, cx);
     }
 
-    /// `:` で決めた文字列が表のコマンド（`:B11` `:goto B11`。[`TableEx::parse`]）なら、表が受けて true。
+    /// `:` で決めた文字列が表のコマンド（`:B11`。[`TableEx::parse`]）なら、表が受けて true。
     /// Vim のコマンドラインは実行せずに閉じる（開く前のモードとカーソルに戻ってから、表がセルへ動く）。
     /// 表表示でない・表のコマンドでなければ false（テキストの Vim に渡す。`:B11` は今までどおり読めないコマンド）
     pub(in crate::document_view) fn table_ex(

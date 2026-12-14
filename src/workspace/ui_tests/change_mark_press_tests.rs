@@ -13,12 +13,11 @@ use zz_core::app::diff::LineKind;
 use zz_core::git::{Commit, FileStatus, GitInfo, Head};
 use zz_core::vim::ModeKind;
 
-use super::{open_path, open_with, selected, selected_diff, tab_ids, with_vim};
+use super::{open_path, open_with, select_tab, selected, selected_diff, tab_ids, with_vim};
 use crate::document_view::DocumentView;
 use crate::host::memory::MemoryHost;
-use crate::test_support::{LogLine, act, capture_log, keys, render};
+use crate::test_support::{LogLine, capture_log, keys, render};
 use crate::workspace::Workspace;
-use crate::workspace::actions::SelectTab2;
 
 /// 保存済みの中身
 const SAVED: &str = "1\n2\n3\n4\n5\n6\n7\n8\n9\n";
@@ -126,7 +125,7 @@ fn clicking_a_mark_opens_the_diff_with_the_saved_file_at_the_change(cx: &mut Tes
     assert_eq!(view.read_with(cx, DocumentView::cursor_row), cursor);
     // `6` の行の上で消した所（`6` の行の上半分）と、終わりで消した所（後ろの空の行の上半分）
     for (row, removed) in [(4, 5), (7, 9)] {
-        act(cx, SelectTab2);
+        select_tab(&workspace, cx, 2);
         click_strip(&view, row, cx);
         assert_eq!(
             diff_cursor(&workspace, cx),
@@ -184,7 +183,7 @@ fn clicking_a_mark_in_visual_mode_leaves_visual_mode_like_other_ways_out(cx: &mu
     click_strip(&view, 1, cx);
     assert_eq!(selected(&workspace, cx), 3);
     assert_eq!(state(&view, cx), (ModeKind::Normal, 10..10));
-    act(cx, SelectTab2);
+    select_tab(&workspace, cx, 2);
     assert_eq!(state(&view, cx), (ModeKind::Normal, 10..10));
     keys(cx, "gv");
     assert_eq!(state(&view, cx), (ModeKind::VisualLine, chosen));

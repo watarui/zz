@@ -174,7 +174,7 @@ fn ctrl_m_runs_the_command_line_in_the_table(cx: &mut TestAppContext) {
     press(cx, "ctrl-m");
     assert_eq!(cursor(&view, cx), (2, 2));
     assert_eq!(mode(&view, cx), ModeKind::Normal);
-    keys(cx, ":goto a2");
+    keys(cx, ":A2");
     press(cx, "ctrl-j");
     assert_eq!(cursor(&view, cx), (1, 0));
     assert_eq!(mode(&view, cx), ModeKind::Normal);

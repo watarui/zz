@@ -14,12 +14,12 @@ use zz_core::encoding::{LineEnding, SaveLineEndings, TextEncoding};
 use zz_core::git::{Commit, FileStatus, GitInfo, Head};
 
 use super::{
-    act, input, last_notice, open, open_path, open_with, selected, selected_diff, tab_ids,
-    without_vim,
+    act, input, last_notice, open, open_path, open_with, select_tab, selected, selected_diff,
+    tab_ids, without_vim,
 };
 use crate::host::memory::MemoryHost;
 use crate::workspace::Workspace;
-use crate::workspace::actions::{CompareWithHead, Save, SelectTab2};
+use crate::workspace::actions::{CompareWithHead, Save};
 
 fn info(branch: &str, file: FileStatus) -> GitInfo {
     GitInfo {
@@ -126,7 +126,7 @@ fn returning_to_a_tab_reads_the_git_status_again(cx: &mut TestAppContext) {
     open_path(&workspace, cx, "/w/a.txt");
     open_path(&workspace, cx, "/w/b.txt");
     host.set_git_status("/w/a.txt", Some(info("topic", FileStatus::Unmodified)));
-    act(cx, SelectTab2);
+    select_tab(&workspace, cx, 2);
     assert_eq!(selected(&workspace, cx), 2);
     assert_eq!(git_label(cx).as_deref(), Some("topic"));
 }
@@ -182,7 +182,7 @@ fn comparing_a_tab_set_to_csv_with_head_highlights_whole_cells(cx: &mut TestAppC
     act(cx, CompareWithHead);
     cx.run_until_parked();
     assert_eq!(super::diff_highlights(&workspace, cx), ["c", "k"]);
-    act(cx, SelectTab2);
+    select_tab(&workspace, cx, 2);
     super::set_language(&workspace, cx, "CSV");
     act(cx, CompareWithHead);
     cx.run_until_parked();

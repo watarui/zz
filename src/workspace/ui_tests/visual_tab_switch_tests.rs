@@ -18,12 +18,10 @@ use zz_core::app::tabs::TabId;
 use zz_core::vim::ModeKind;
 
 use super::{
-    act, file, input, open_path, open_with, press, selected, selected_diff, session, set_clipboard,
-    tab_ids, with_vim,
+    act, file, input, open_path, open_with, press, select_tab, selected, selected_diff, session,
+    set_clipboard, tab_ids, with_vim,
 };
-use crate::actions::{
-    CloseOtherTabs, CloseTab, CompareWithClipboard, GoToFile, NewTab, SelectTab1, SelectTab2,
-};
+use crate::actions::{CloseOtherTabs, CloseTab, CompareWithClipboard, GoToFile, NewTab};
 use crate::document_view::DocumentView;
 use crate::host::memory::MemoryHost;
 use crate::tab_content::TabContent;
@@ -89,7 +87,7 @@ fn leaving_ends_the_selection(cx: &mut TestAppContext, leave: impl FnOnce(&mut V
     leave(cx);
     assert_ne!(selected(&workspace, cx), 1);
     assert_eq!(state(&workspace, cx, 1), (ModeKind::Normal, HEAD));
-    act(cx, SelectTab1);
+    select_tab(&workspace, cx, 1);
     assert_eq!(selected(&workspace, cx), 1);
     assert_eq!(state(&workspace, cx, 1), (ModeKind::Normal, HEAD));
     keys(cx, "gv");
@@ -99,11 +97,6 @@ fn leaving_ends_the_selection(cx: &mut TestAppContext, leave: impl FnOnce(&mut V
 #[gpui_kit::test]
 fn ctrl_tab_ends_the_selection_of_the_tab_left(cx: &mut TestAppContext) {
     leaving_ends_the_selection(cx, |cx| press(cx, "ctrl-tab"));
-}
-
-#[gpui_kit::test]
-fn a_number_shortcut_ends_the_selection_of_the_tab_left(cx: &mut TestAppContext) {
-    leaving_ends_the_selection(cx, |cx| act(cx, SelectTab2));
 }
 
 #[gpui_kit::test]
@@ -162,7 +155,7 @@ fn leaving_visual_mode_entered_with_ctrl_o_returns_to_insert_mode(cx: &mut TestA
     assert_eq!(selected(&workspace, cx), 2);
     assert_eq!(state(&workspace, cx, 1), (ModeKind::Insert, HEAD));
     assert_eq!(pending(cx), "");
-    act(cx, SelectTab1);
+    select_tab(&workspace, cx, 1);
     assert_eq!(state(&workspace, cx, 1), (ModeKind::Insert, HEAD));
     keys(cx, "X Y<esc>");
     let text = |cx: &mut VisualTestContext| view.read_with(cx, DocumentView::text);
@@ -194,7 +187,7 @@ fn leaving_a_diff_tab_ends_the_selection_of_its_listing(cx: &mut TestAppContext)
     let mode = |cx: &mut VisualTestContext| listing.read_with(cx, |view, _| view.vim_mode());
     keys(cx, "vj");
     assert_eq!(mode(cx), ModeKind::Visual);
-    act(cx, SelectTab1);
+    select_tab(&workspace, cx, 1);
     assert_eq!(mode(cx), ModeKind::Normal);
     let selection = listing.read_with(cx, |view, cx| view.editor().read(cx).selected_range());
     assert!(selection.is_empty(), "{selection:?}");
@@ -208,7 +201,7 @@ fn leaving_a_diff_tab_ends_the_selection_of_its_listing(cx: &mut TestAppContext)
 #[gpui_kit::test]
 fn selecting_the_same_tab_again_keeps_the_selection(cx: &mut TestAppContext) {
     let (workspace, cx) = visual_in_the_first_tab(cx);
-    act(cx, SelectTab1);
+    select_tab(&workspace, cx, 1);
     assert_eq!(selected(&workspace, cx), 1);
     assert_eq!(state(&workspace, cx, 1), (ModeKind::Visual, SELECTED));
 }
@@ -304,7 +297,7 @@ fn leaving_ends_the_table_selection(
         table_state(&table, cx),
         ("mode=Normal".into(), "table=2:1".into())
     );
-    act(cx, SelectTab2);
+    select_tab(&workspace, cx, 2);
     assert_eq!(selected(&workspace, cx), 3);
     assert_eq!(
         table_state(&table, cx),
@@ -336,7 +329,7 @@ fn clicking_another_tab_ends_the_cell_selection_of_the_table_left(cx: &mut TestA
 #[gpui_kit::test]
 fn selecting_the_same_table_tab_again_keeps_the_table_selection(cx: &mut TestAppContext) {
     let (workspace, table, cx) = table_selected_with(cx, "Vj", "mode=VisualLine");
-    act(cx, SelectTab2);
+    select_tab(&workspace, cx, 2);
     assert_eq!(selected(&workspace, cx), 3);
     assert_eq!(
         table_state(&table, cx),
@@ -350,7 +343,7 @@ fn leaving_by_ctrl_tab_keeps_the_column_like_gt(cx: &mut TestAppContext) {
     let (workspace, cx) = visual_in_the_first_tab(cx);
     keys(cx, "$");
     press(cx, "ctrl-tab");
-    act(cx, SelectTab1);
+    select_tab(&workspace, cx, 1);
     keys(cx, "k");
     assert_eq!(state(&workspace, cx, 1), (ModeKind::Normal, 6..6));
 }

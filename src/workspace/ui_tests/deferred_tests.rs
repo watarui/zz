@@ -14,10 +14,11 @@ use zz_core::encoding::{DefaultLineEndings, LineEnding, TextEncoding};
 
 use super::{
     act, file, input, notices_shown, open, open_arguments, open_path, open_with, pinned, press,
-    primary, save_skipped_lines, selected, selected_diff, selected_document_text, selected_path,
-    session, tab_ids, untitled, wait_for_persist, with_vim, without_vim,
+    primary, save_skipped_lines, select_last_tab, select_tab, selected, selected_diff,
+    selected_document_text, selected_path, session, tab_ids, untitled, wait_for_persist, with_vim,
+    without_vim,
 };
-use crate::actions::{CloseOtherTabs, SelectLastTab, SelectTab1, SelectTab2};
+use crate::actions::CloseOtherTabs;
 use crate::host::memory::MemoryHost;
 use crate::host::{Session, SessionTab, SessionText};
 use crate::registry::Compare;
@@ -94,7 +95,7 @@ fn only_the_selected_tab_is_read_and_created_until_others_are_selected(cx: &mut 
         ],
         [0, 1, 0]
     );
-    act(cx, SelectTab1);
+    select_tab(&workspace, cx, 1);
     assert_eq!(
         selected_document_text(&workspace, cx).as_deref(),
         Some("alpha\n")
@@ -102,8 +103,8 @@ fn only_the_selected_tab_is_read_and_created_until_others_are_selected(cx: &mut 
     assert_eq!(created(&workspace, cx), [1, 2]);
     assert_eq!(loads(&host, "/w/a.txt"), 1);
     // 作ったタブは、選び直しても読み直さない
-    act(cx, SelectTab2);
-    act(cx, SelectTab1);
+    select_tab(&workspace, cx, 2);
+    select_tab(&workspace, cx, 1);
     assert_eq!(loads(&host, "/w/a.txt"), 1);
     assert_eq!(loads(&host, "/w/c.txt"), 0);
 }
@@ -176,7 +177,7 @@ fn writing_the_session_keeps_tabs_not_yet_created_as_they_were(cx: &mut TestAppC
     assert_eq!(loads(&host, "/w/a.txt"), 0);
     // 書き出したものから戻すと、中身はそのまま
     let (workspace, cx) = open_with(cx, &host, Some(at_quit), without_vim());
-    act(cx, SelectTab1);
+    select_tab(&workspace, cx, 1);
     assert_eq!(
         selected_document_text(&workspace, cx).as_deref(),
         Some("unsaved\ntext\n")
@@ -393,7 +394,7 @@ fn closing_a_tab_not_yet_created_asks_if_something_would_be_lost(cx: &mut TestAp
 fn the_last_tab_selected_by_index_is_created(cx: &mut TestAppContext) {
     let (host, session) = three_files();
     let (workspace, cx) = open(cx, &host, Some(session));
-    act(cx, SelectLastTab);
+    select_last_tab(&workspace, cx);
     assert_eq!(created(&workspace, cx), [2, 3]);
     assert_eq!(
         selected_document_text(&workspace, cx).as_deref(),
@@ -493,7 +494,7 @@ fn a_read_only_tab_is_known_before_it_is_created(cx: &mut TestAppContext) {
     );
     assert_eq!(created(&workspace, cx), [1]);
     assert_eq!(read_only(&workspace, cx), [2]);
-    act(cx, SelectTab2);
+    select_tab(&workspace, cx, 2);
     assert_eq!(created(&workspace, cx), [1, 2]);
     assert_eq!(read_only(&workspace, cx), [2]);
 }
@@ -612,7 +613,7 @@ fn a_restored_text_is_read_from_its_file_when_selected(cx: &mut TestAppContext) 
         Some("one\n")
     );
     assert_eq!(labels(&workspace, cx)[1].0, "two");
-    act(cx, SelectTab2);
+    select_tab(&workspace, cx, 2);
     assert_eq!(
         selected_document_text(&workspace, cx).as_deref(),
         Some("two\nrest\n")
@@ -639,7 +640,7 @@ fn a_restored_untitled_tab_without_its_text_opens_empty_with_a_notice(cx: &mut T
             .any(|text| text.contains("Cannot restore the text of this untitled tab")),
         "{messages:?}"
     );
-    act(cx, SelectTab2);
+    select_tab(&workspace, cx, 2);
     assert_eq!(
         selected_document_text(&workspace, cx).as_deref(),
         Some("two\n")
@@ -700,7 +701,7 @@ fn a_restored_text_that_cannot_be_read_now_leaves_its_tab_unopened(cx: &mut Test
         "{kept:?}"
     );
     host.set_session_text_error("/s/1.txt", None);
-    act(cx, SelectTab1);
+    select_tab(&workspace, cx, 1);
     assert_eq!(
         selected_document_text(&workspace, cx).as_deref(),
         Some("one\n")
@@ -838,7 +839,7 @@ fn a_damaged_restored_text_of_a_missing_file_tells_both(cx: &mut TestAppContext)
         with_text_file(file(2, "/w/gone.txt"), saved, 4, "on"),
     ];
     let (workspace, cx) = open_with(cx, &host, Some(session(tabs, 1)), without_vim());
-    act(cx, SelectTab2);
+    select_tab(&workspace, cx, 2);
     assert_eq!(tab_ids(&workspace, cx), [1]);
     let kept = crate::host::kept_text_path(std::path::Path::new(saved))
         .expect("a saved text in the data folder")

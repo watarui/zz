@@ -872,10 +872,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ),
     ("Go to the bottom", "末尾へ"),
     (
-        "Go to the cell (the letters may be lowercase: :goto b11)",
-        "そのセルへ移る（英字は小文字でもよい: :goto b11）",
-    ),
-    (
         "Go to the cell: the column letters shown above the table and the row number on the left. Uppercase letters only",
         "そのセルへ移る: 表の上に出す列の英字と、左の行番号で指す。英字は大文字だけ",
     ),
@@ -1396,10 +1392,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     (
         "Neovim uses Ctrl-click, which is a right click on macOS. zz uses Alt-click as VS Code does",
         "Neovim は Ctrl-クリックで、macOS では右クリックになる。zz は VS Code と同じく Alt-クリック",
-    ),
-    (
-        "Neovim's :goto goes to a byte of the buffer. zz reads it only in the table view, as a cell",
-        "Neovim の :goto はバッファの何バイト目かへ移る。zz は表表示でだけ、セルとして読む",
     ),
     (
         "Neovim: same = the key does the same as in Neovim. Partly differs = the same key, but zz differs in a detail (written in the chapter \"{}\"). Differs and zz only come with the reason.",
@@ -1980,20 +1972,11 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "ほかのときと同じく、`f` で動いたあとの選択を探す",
     ),
     ("Select All", "すべてを選択"),
-    ("Select Last Tab", "最後のタブを選ぶ"),
     ("Select Next Occurrence", "次の同じ語を選ぶ"),
     (
         "Select Next Occurrence works only in Insert mode or with Vim off",
         "次の同じ語を選ぶのは、Insert モードか Vim OFF のときに使えます",
     ),
-    ("Select Tab 1", "1 番目のタブを選ぶ"),
-    ("Select Tab 2", "2 番目のタブを選ぶ"),
-    ("Select Tab 3", "3 番目のタブを選ぶ"),
-    ("Select Tab 4", "4 番目のタブを選ぶ"),
-    ("Select Tab 5", "5 番目のタブを選ぶ"),
-    ("Select Tab 6", "6 番目のタブを選ぶ"),
-    ("Select Tab 7", "7 番目のタブを選ぶ"),
-    ("Select Tab 8", "8 番目のタブを選ぶ"),
     ("Select Theme", "テーマを選ぶ"),
     ("Select Theme…", "テーマを選ぶ…"),
     (
