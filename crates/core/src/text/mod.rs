@@ -5,6 +5,7 @@
 //!
 //! - [`RopeText`]: `ropey` の Rope（上流のエディタコンポーネントと同じ版）を読み書きする実装。
 //! - [`StringText`]: `String` と行頭の位置を持つ実装。テストと、`.` の繰り返しのように編集を当てながら読み進める処理で使う。
+//! - 選択（[`Selection`]）と選択の一覧（[`Selections`]）: 最初から複数で、空にならず、重ならない。
 //! - [`Patched`]: 別の [`TextSource`] に編集を 1 つ当てた後のテキスト。写しを作らず、変わった行だけを持つ。
 //!   「消したあとのカーソルを行頭の空白の後ろに置く」のように、編集後のテキストで位置を決めるときに使う。
 //! - 文字の境界の計算（[`floor_char_boundary`] [`previous_char`] [`next_char`] など）: 行を写さずに歩く。
@@ -17,12 +18,14 @@ mod boundary;
 mod emptied_newline;
 pub mod history;
 mod rope;
+mod selection;
 pub mod selection_summary;
 pub mod shorten;
 
 pub use boundary::{floor_char_boundary, last_char_on_line, line_end, next_char, previous_char};
 pub use emptied_newline::EmptiedNewline;
 pub use rope::RopeText;
+pub use selection::{Selection, Selections};
 
 use std::borrow::Cow;
 use std::ops::Range;
