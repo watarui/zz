@@ -537,7 +537,7 @@ impl HeadlessEditor {
 
     /// Vim の外（マウス・次の同じ語を選ぶ）で選択の一覧を置き、GUI でエディタコンポーネントの選択が Vim の外で
     /// 変わったときと同じく Vim に知らせる（[`Event::SelectionChanged`]。範囲のある選択なら Vim は Visual モードに入り、
-    /// 空の選択なら Visual モードを抜ける）。今と同じ選択なら何もしない。Vim を切っているか、コマンドライン・置換
+    /// 空の選択なら Visual モードを抜ける。打つモードの途中なら入力を区切る）。今と同じ選択なら何もしない。Vim を切っているか、コマンドライン・置換
     /// モードなら知らせない（置換モードは、次のキーでカーソルが動いたのに気づく）。空の選択を Normal・Visual モードで
     /// 改行で終わるテキストの後ろの空の行に置いたら、Vim がその行を覚えていなければ最後の行へ置き直す。返すのは、
     /// 当てなかった依頼
@@ -546,8 +546,15 @@ impl HeadlessEditor {
         if self.form == SelectionForm::Range && *self.buffer.selections() == selections {
             return Vec::new();
         }
+        let from = self.selection().start;
         self.place(&selections);
-        self.tell_selection_changed()
+        let mut requests = Vec::new();
+        // 打つモードの途中でカーソルが動いたら、矢印で動いたときと同じく入力を区切る
+        if selections.primary().start() != from {
+            self.cut_typing_step(from, &mut requests);
+        }
+        requests.extend(self.tell_selection_changed());
+        requests
     }
 
     /// Vim の外で選択が変わったことを Vim に知らせる（[`Self::select`]。GUI の選択の見張りと同じ）

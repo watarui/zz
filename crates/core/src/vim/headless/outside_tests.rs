@@ -143,6 +143,18 @@ fn selecting_in_insert_mode_keeps_insert_mode() {
     assert_eq!(editor.selection(), 1..3);
 }
 
+/// Insert モードの途中でカーソルを置いたら、入力を区切る（置く前と後の入力は、別々に戻る）
+#[test]
+fn selecting_while_typing_cuts_the_undo_step() {
+    let mut editor = editor("", 0);
+    type_keys(&mut editor, "iab");
+    editor.select(&Selections::cursor(0));
+    type_keys(&mut editor, "c");
+    assert_eq!(text(&editor), "cab");
+    editor.undo_outside_vim();
+    assert_eq!(text(&editor), "ab");
+}
+
 /// Vim を切っていれば、選択を置くだけ
 #[test]
 fn selecting_with_vim_off_only_places_the_selection() {

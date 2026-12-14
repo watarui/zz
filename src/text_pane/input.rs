@@ -1,7 +1,8 @@
 //! 入力: ホイール・スクロールバー・キーを、Core のスクロール位置（行で持つ `Scroll`）の動きに直す。
 //!
 //! ここが受けるのはスクロールだけ（編集するタブのキーは、持ち主のタブが受ける）。どれだけ動かすか（行の数え方・止まる所・つまみの位置と溝の割合の
-//! 対応）は Core が決める。ホイールだけを受ける画面（[`Reach::Wheel`]。パレットのプレビュー）は、キー・クリック・
+//! 対応）は Core が決める。編集するタブの画面（[`Reach::Editing`]）は、本文の上で押した・引いたテキストの位置を
+//! 持ち主に伝え（[`PaneEvent`]）、選択は持ち主が Core に置かせる。ホイールだけを受ける画面（[`Reach::Wheel`]。パレットのプレビュー）は、キー・クリック・
 //! フォーカスを受けず、つまみも描かない。
 
 use gpui_kit::{
@@ -44,7 +45,7 @@ pub(super) struct Scrolling {
     drag: Drag,
 }
 
-/// スクロールバーのつまみを引いているか
+/// スクロールバーのつまみか、本文を引いているか
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Drag {
     Idle,
@@ -52,6 +53,21 @@ enum Drag {
     Thumb {
         grab: f32,
     },
+    /// 本文の上で押したまま引いている（編集するタブ。選択を広げる）
+    Text,
+}
+
+/// 編集するタブの画面が、持ち主に伝えるマウスの操作（位置はテキストの頭からのバイト）
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum PaneEvent {
+    /// 左のボタンを押した（`clicks` は続けて押した回数、`extend` は Shift を押しながら）
+    Pressed {
+        at: usize,
+        clicks: usize,
+        extend: bool,
+    },
+    /// 押したまま引いた
+    Dragged { at: usize },
 }
 
 impl Input {
@@ -104,18 +120,22 @@ pub(super) fn listen(pane: &Entity<TextPane>, hitbox: &Hitbox, reach: Reach, win
     let press = (pane.clone(), hitbox.clone());
     window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
         let (pane, hitbox) = &press;
-        if phase == DispatchPhase::Bubble
-            && event.button == MouseButton::Left
-            && hitbox.is_hovered(window)
-            && pane.update(cx, |pane, cx| pane.press_track(event.position, cx))
-        {
+        if phase != DispatchPhase::Bubble || !hitbox.is_hovered(window) {
+            return;
+        }
+        let taken = event.button == MouseButton::Left
+            && pane.update(cx, |pane, cx| {
+                pane.press_track(event.position, cx)
+                    || (reach == Reach::Editing && pane.press_text(event, window, cx))
+            });
+        if taken {
             cx.stop_propagation();
         }
     });
     let drag = pane.clone();
     window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
         if phase == DispatchPhase::Bubble && event.pressed_button == Some(MouseButton::Left) {
-            drag.update(cx, |pane, cx| pane.drag_thumb(event.position, cx));
+            drag.update(cx, |pane, cx| pane.drag(event.position, cx));
         }
     });
     let release = pane.clone();
@@ -186,6 +206,57 @@ impl TextPane {
         }
         self.drag_thumb(position, cx);
         true
+    }
+
+    /// 編集するタブの本文の上で左のボタンを押した: フォーカスを置き、押した所のテキストの位置を持ち主に伝え、
+    /// 引くのを待つ。伝えたら `true`
+    fn press_text(
+        &mut self,
+        event: &MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(at) = self.offset_at(event.position) else {
+            return false;
+        };
+        if let Some(scrolling) = self.scrolling() {
+            scrolling.drag = Drag::Text;
+            window.focus(&scrolling.focus.clone(), cx);
+        }
+        cx.emit(PaneEvent::Pressed {
+            at,
+            clicks: event.click_count,
+            extend: event.modifiers.shift,
+        });
+        true
+    }
+
+    /// 押したまま `position` に動かした: つまみを引いているなら動かし、本文を引いているなら、その位置を持ち主に
+    /// 伝える（本文の上下の外なら、1 画面の行ずつスクロールしてから）
+    fn drag(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
+        let dragging_text = matches!(
+            self.scrolling(),
+            Some(Scrolling {
+                drag: Drag::Text,
+                ..
+            })
+        );
+        if !dragging_text {
+            self.drag_thumb(position, cx);
+            return;
+        }
+        let Some(drawn) = &self.drawn else {
+            return;
+        };
+        let y = f32::from(position.y - drawn.text_origin.y);
+        if y < 0.0 {
+            self.scroll_rows(-1, cx);
+        } else if y > drawn.screen.height {
+            self.scroll_rows(1, cx);
+        }
+        if let Some(at) = self.offset_at(position) {
+            cx.emit(PaneEvent::Dragged { at });
+        }
     }
 
     /// つまみをつかんだまま、`position` に動かした

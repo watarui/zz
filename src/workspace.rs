@@ -1449,7 +1449,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> (Entity<TextTab>, Vec<Subscription>) {
         let config = self.config.clone();
-        let tab = cx.new(|cx| TextTab::new(config, opened, cx));
+        let tab = cx.new(|cx| TextTab::new(config, opened, window, cx));
         let subscriptions = vec![
             // タイトルや未保存の印を描き直す
             cx.observe(&tab, |_, _, cx| cx.notify()),

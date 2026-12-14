@@ -122,6 +122,25 @@ impl TextPane {
         Some(f32::from(track.left() + track.size.width / 2.0))
     }
 
+    /// テキストの位置 `offset` の字の左端の少し右の、画面の行の高さの真ん中（ウインドウの座標。マウスで押す所）。
+    /// 最後に描いた画面の行になければ `None`
+    pub(crate) fn point_of(&self, offset: usize) -> Option<Point<Pixels>> {
+        let drawn = self.drawn.as_ref()?;
+        let line = self.text.line_of(offset);
+        let in_line = offset - self.text.line_start(line);
+        let layout = self.layout.line(line)?;
+        let row = drawn.list.rows.iter().find(|row| {
+            row.line == line && row.bytes.start <= in_line && in_line <= row.bytes.end
+        })?;
+        let x = layout.x_of(in_line) - layout.x_of(row.bytes.start);
+        #[expect(clippy::cast_possible_truncation, reason = "画面の中の x は小さい")]
+        let x = x as f32 + 1.0;
+        Some(gpui_kit::point(
+            drawn.text_origin.x + gpui_kit::px(x),
+            drawn.text_origin.y + gpui_kit::px(row.y + drawn.screen.line_height / 2.0),
+        ))
+    }
+
     /// 最後に描いた画面の真ん中（ウインドウの座標）
     pub(crate) fn middle(&self) -> Option<Point<Pixels>> {
         Some(self.drawn.as_ref()?.bounds.center())

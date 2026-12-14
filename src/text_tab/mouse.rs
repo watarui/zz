@@ -1,0 +1,57 @@
+//! マウス: 本文の画面が伝えた操作（[`PaneEvent`]）を、Core に置かせる選択に直す。クリックはカーソル、2 回・3 回の
+//! クリックは語・行（Core の [`ClickUnit`]）、引くと単位ごとに広げ、Shift を押しながらのクリックは今の選択の
+//! 動かない側の端から広げる。
+
+use std::ops::Range;
+
+use gpui_kit::{Context, Entity, Window};
+use zz_core::layout::click::ClickUnit;
+use zz_core::text::{Selection, Selections};
+
+use super::TextTab;
+use crate::text_pane::{PaneEvent, TextPane};
+
+/// 左のボタンを押したまま引いているか
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum Pressed {
+    Released,
+    /// 押した所の単位と、その範囲（引くと、この範囲から単位ごとに広げる）
+    Held {
+        unit: ClickUnit,
+        first: Range<usize>,
+    },
+}
+
+impl TextTab {
+    /// 本文の画面が伝えたマウスの操作
+    pub(super) fn pane_event(
+        &mut self,
+        _: &Entity<TextPane>,
+        event: &PaneEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match *event {
+            PaneEvent::Pressed { at, clicks, extend } => {
+                let unit = ClickUnit::of(clicks);
+                let (first, selection) = if extend {
+                    let anchor = self.editor.buffer().selections().primary().anchor();
+                    (anchor..anchor, Selection::new(anchor, at))
+                } else {
+                    let first = unit.range_at(self.editor.text(), at);
+                    let selection = Selection::new(first.start, first.end);
+                    (first, selection)
+                };
+                self.pressed = Pressed::Held { unit, first };
+                self.select(&Selections::single(selection), window, cx);
+            }
+            PaneEvent::Dragged { at } => {
+                let Pressed::Held { unit, first } = &self.pressed else {
+                    return;
+                };
+                let selection = unit.dragged(self.editor.text(), first, at);
+                self.select(&Selections::single(selection), window, cx);
+            }
+        }
+    }
+}

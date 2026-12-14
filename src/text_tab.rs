@@ -12,6 +12,7 @@ mod actions;
 mod effects;
 mod ime;
 mod keys;
+mod mouse;
 
 use std::sync::Arc;
 use std::time::Instant;
@@ -49,6 +50,8 @@ pub struct TextTab {
     message: MessageLine,
     /// このタブで写したあと、まだ読み戻していない OS のクリップボード（次のキーの前に読んで Vim に渡す）
     clipboard: ClipboardState,
+    /// 本文の上で左のボタンを押したまま引いているときの、押した所の単位と範囲
+    pressed: mouse::Pressed,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -108,7 +111,12 @@ pub struct Opened {
 }
 
 impl TextTab {
-    pub fn new(config: AppConfig, opened: Opened, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        config: AppConfig,
+        opened: Opened,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let Opened {
             document,
             text,
@@ -128,6 +136,7 @@ impl TextTab {
         };
         let pane = cx.new(|cx| TextPane::new(soft_wrap, Reach::Editing, cx));
         let interceptor = Self::intercept_keys(cx);
+        let mouse = cx.subscribe_in(&pane, window, Self::pane_event);
         let mut this = Self {
             shown: editor.revision(),
             drawn: editor.buffer().generation(),
@@ -141,7 +150,8 @@ impl TextTab {
             },
             message: MessageLine::Empty,
             clipboard: ClipboardState::Unread,
-            _subscriptions: vec![interceptor],
+            pressed: mouse::Pressed::Released,
+            _subscriptions: vec![interceptor, mouse],
         };
         this.send_text(cx);
         this.show_selections(cx);

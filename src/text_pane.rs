@@ -31,6 +31,7 @@ use gpui_kit::{
 use zz_core::config::{CursorBlinking, TabWidth};
 use zz_core::layout::cache::{LayoutCache, LineChange, Piece, PieceKey};
 use zz_core::layout::gutter::Gutter;
+use zz_core::layout::line::{ScreenPoint, offset_at};
 use zz_core::layout::scroll::{Placement, Screen, Scroll, SoftWrap, follow, place};
 use zz_core::layout::view::{
     self, CursorRole, CursorShape, DrawList, Invisibles, SelectionShape, ViewInput, plan,
@@ -43,7 +44,7 @@ use crate::theme::{MonoFallbacks as _, mono_font_weight};
 use colors::Colors;
 use element::TextElement;
 use input::Input;
-pub(crate) use input::Reach;
+pub(crate) use input::{PaneEvent, Reach};
 use shape::{ShapedPiece, Shapes, Typeface, shape_piece};
 
 /// 行の高さ（字の大きさに対する割合。エディタコンポーネントと同じ）
@@ -282,6 +283,34 @@ impl TextPane {
             SoftWrap::On => Some(Box::new(WrappedRows::of(&self.layout))),
             SoftWrap::Off => None,
         }
+    }
+
+    /// ウインドウの位置 `position` にあるテキストの位置（テキストの頭からのバイト。Core の `offset_at`）。最後に
+    /// 描いた画面の行で決める: 描いた行より上なら一番上の、下なら一番下の画面の行。ガターの上は行の頭。まだ描いて
+    /// いなければ `None`
+    fn offset_at(&self, position: Point<Pixels>) -> Option<usize> {
+        let drawn = self.drawn.as_ref()?;
+        let y = f32::from(position.y - drawn.text_origin.y);
+        let rows = &drawn.list.rows;
+        let row = rows
+            .iter()
+            .rev()
+            .find(|row| row.y <= y)
+            .or_else(|| rows.first())?;
+        let line_start = self.text.line_start(row.line);
+        let Some(layout) = self.layout.line(row.line) else {
+            return Some(line_start);
+        };
+        let edge = match self.soft_wrap {
+            SoftWrap::On => 0.0,
+            SoftWrap::Off => self.scroll.left.edge(&self.layout, &drawn.screen),
+        };
+        let x = f64::from(f32::from(position.x - drawn.text_origin.x));
+        let point = ScreenPoint {
+            row: layout.row_of(row.bytes.start),
+            x: x + edge,
+        };
+        Some(line_start + offset_at(layout, point))
     }
 
     /// キーを受けるフォーカス（ホイールだけを受ける画面にはない）
@@ -534,6 +563,8 @@ impl Look {
         }
     }
 }
+
+impl gpui_kit::EventEmitter<PaneEvent> for TextPane {}
 
 impl Render for TextPane {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {

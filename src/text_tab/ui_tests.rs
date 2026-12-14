@@ -847,3 +847,161 @@ fn read_only_lets_copy_and_motions_through(cx: &mut TestAppContext) {
     assert_eq!(clipboard(cx).as_deref(), Some("bc"));
     assert_eq!(message(&tab, cx), None);
 }
+
+// ---- マウス ----
+
+/// テキストの位置 `offset` の、マウスで押す所（ウインドウの座標）
+fn point_of(
+    tab: &Entity<TextTab>,
+    cx: &mut VisualTestContext,
+    offset: usize,
+) -> gpui_kit::Point<gpui_kit::Pixels> {
+    cx.update(|_, cx| tab.read(cx).pane().read(cx).point_of(offset))
+        .expect("the offset is on screen")
+}
+
+/// `offset` の所で左のボタンを `clicks` 回目として押して離す（`shift` なら Shift を押しながら）
+fn click_at(
+    tab: &Entity<TextTab>,
+    cx: &mut VisualTestContext,
+    offset: usize,
+    clicks: usize,
+    shift: bool,
+) {
+    let position = point_of(tab, cx, offset);
+    let modifiers = gpui_kit::Modifiers {
+        shift,
+        ..gpui_kit::Modifiers::default()
+    };
+    cx.simulate_event(gpui_kit::MouseDownEvent {
+        button: gpui_kit::MouseButton::Left,
+        position,
+        modifiers,
+        click_count: clicks,
+        first_mouse: false,
+    });
+    cx.simulate_event(gpui_kit::MouseUpEvent {
+        button: gpui_kit::MouseButton::Left,
+        position,
+        modifiers,
+        click_count: clicks,
+    });
+    cx.run_until_parked();
+}
+
+fn selected(tab: &Entity<TextTab>, cx: &mut VisualTestContext) -> std::ops::Range<usize> {
+    cx.update(|_, cx| tab.read(cx).selected())
+}
+
+/// クリックした所にカーソルを置く（Normal モードのまま）
+#[gpui_kit::test]
+fn a_click_places_the_cursor(cx: &mut TestAppContext) {
+    let (_, tab, cx) = open_text(cx, "one two\nthree");
+    click_at(&tab, cx, 10, 1, false);
+    assert_eq!(cursor(&tab, cx), 10, "{}", summary(&tab, cx));
+    assert_eq!(mode(&tab, cx), ModeKind::Normal);
+}
+
+/// Normal モードで行の終わりの後ろを押すと、行の最後の文字に置く（Vim が置ける所）
+#[gpui_kit::test]
+fn a_click_past_the_line_end_lands_on_the_last_character(cx: &mut TestAppContext) {
+    let (_, tab, cx) = open_text(cx, "abc\ndef");
+    click_at(&tab, cx, 3, 1, false);
+    assert_eq!(cursor(&tab, cx), 2, "{}", summary(&tab, cx));
+}
+
+/// 引くと選び、Vim は Visual モードに入る
+#[gpui_kit::test]
+fn dragging_selects_and_enters_visual_mode(cx: &mut TestAppContext) {
+    let (_, tab, cx) = open_text(cx, "abcdef");
+    let from = point_of(&tab, cx, 1);
+    let to = point_of(&tab, cx, 4);
+    cx.simulate_mouse_down(
+        from,
+        gpui_kit::MouseButton::Left,
+        gpui_kit::Modifiers::none(),
+    );
+    cx.simulate_mouse_move(to, gpui_kit::MouseButton::Left, gpui_kit::Modifiers::none());
+    cx.simulate_mouse_up(to, gpui_kit::MouseButton::Left, gpui_kit::Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(mode(&tab, cx), ModeKind::Visual, "{}", summary(&tab, cx));
+    keys(cx, "d");
+    // 引いた範囲（押した字から、離した字の前まで）を消す
+    assert_eq!(text(&tab, cx), "aef", "{}", summary(&tab, cx));
+}
+
+/// 2 回のクリックで語を選ぶ
+#[gpui_kit::test]
+fn a_double_click_selects_the_word(cx: &mut TestAppContext) {
+    let (_, tab, cx) = open_text(cx, "one two three");
+    click_at(&tab, cx, 5, 1, false);
+    click_at(&tab, cx, 5, 2, false);
+    assert_eq!(mode(&tab, cx), ModeKind::Visual, "{}", summary(&tab, cx));
+    act(cx, gpui_kit::base::input::Copy);
+    assert_eq!(clipboard(cx).as_deref(), Some("two"));
+}
+
+/// 3 回のクリックで行を選ぶ
+#[gpui_kit::test]
+fn a_triple_click_selects_the_line(cx: &mut TestAppContext) {
+    let (_, tab, cx) = open_text(cx, "one\ntwo three\nfour");
+    click_at(&tab, cx, 6, 1, false);
+    click_at(&tab, cx, 6, 2, false);
+    click_at(&tab, cx, 6, 3, false);
+    act(cx, gpui_kit::base::input::Copy);
+    assert_eq!(clipboard(cx).as_deref(), Some("two three"));
+}
+
+/// Shift を押しながらのクリックで、カーソルから広げる
+#[gpui_kit::test]
+fn a_shift_click_extends_from_the_cursor(cx: &mut TestAppContext) {
+    let (tab, cx) = open_plain(cx, "abcdef");
+    click_at(&tab, cx, 1, 1, false);
+    click_at(&tab, cx, 4, 1, true);
+    assert_eq!(selected(&tab, cx), 1..4, "{}", summary(&tab, cx));
+}
+
+/// Insert モードでは、クリックしても Insert モードのまま、押した所に打つ
+#[gpui_kit::test]
+fn a_click_in_insert_mode_keeps_typing_there(cx: &mut TestAppContext) {
+    let (_, tab, cx) = open_text(cx, "abc def");
+    keys(cx, "i");
+    click_at(&tab, cx, 4, 1, false);
+    keys(cx, "X");
+    assert_eq!(text(&tab, cx), "abc Xdef", "{}", summary(&tab, cx));
+    assert_eq!(mode(&tab, cx), ModeKind::Insert);
+}
+
+/// 本文の下の外まで引くと、スクロールしながら選ぶ
+#[gpui_kit::test]
+fn dragging_below_the_pane_scrolls(cx: &mut TestAppContext) {
+    let lines = (1..=200)
+        .map(|n| format!("line {n}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let (_, tab, cx) = open_text(cx, &lines);
+    let from = point_of(&tab, cx, 0);
+    let below = gpui_kit::point(from.x, from.y + gpui_kit::px(5000.0));
+    cx.simulate_mouse_down(
+        from,
+        gpui_kit::MouseButton::Left,
+        gpui_kit::Modifiers::none(),
+    );
+    for _ in 0..3 {
+        cx.simulate_mouse_move(
+            below,
+            gpui_kit::MouseButton::Left,
+            gpui_kit::Modifiers::none(),
+        );
+        cx.run_until_parked();
+    }
+    cx.simulate_mouse_up(
+        below,
+        gpui_kit::MouseButton::Left,
+        gpui_kit::Modifiers::none(),
+    );
+    cx.run_until_parked();
+    let top = cx.update(|_, cx| tab.read(cx).pane().read(cx).top());
+    assert!(top.line >= 3, "{top:?} {}", summary(&tab, cx));
+    assert_eq!(mode(&tab, cx), ModeKind::Visual);
+}

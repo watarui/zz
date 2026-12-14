@@ -3,6 +3,7 @@
 pub mod cache;
 pub mod cells;
 pub mod chunks;
+pub mod click;
 pub mod cursor;
 pub mod gutter;
 pub mod invisibles;
