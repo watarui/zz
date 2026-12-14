@@ -369,7 +369,10 @@ mod tests {
     fn every_case_in_the_repository_can_be_measured() {
         let cases = load_cases(&cases_dir(&crate::root()), &[]).unwrap();
         let names: Vec<&str> = cases.iter().map(|case| case.name.as_str()).collect();
-        assert_eq!(names, ["text-100m", "text-10m"]);
+        assert_eq!(
+            names,
+            ["text-100m", "text-10m", "text-tab-100m", "text-tab-10m"]
+        );
         for case in &cases {
             // 測った操作が走ったことを終わりの絵のあとでログで確かめるので、細かさは debug（操作の名前の行が
             // debug に出る）。debug で増えるのは zz の操作ごとに数行で、入力の大きさでは増えない

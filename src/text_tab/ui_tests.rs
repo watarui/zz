@@ -1384,6 +1384,7 @@ fn dragging_below_the_pane_scrolls(cx: &mut TestAppContext) {
 mod blink;
 mod change_marks;
 mod looks;
+mod measure_large;
 mod menu;
 mod reveal;
 mod settings;

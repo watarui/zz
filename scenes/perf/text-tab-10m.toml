@@ -1,0 +1,80 @@
+# 行の多い 10 MiB のテキストを、テキストのタブ（本文の画面）で開いて操作する（大きくても操作が止まらないこと）。
+# 区切り: G・scroll = 1 画面ずつ 3 回・type = 頭で 1 字打って Normal に戻る・substitute = :%s・undo = u・
+# save = :w（書き終えるまで）
+about = "テキストのタブで、行の多い 10 MiB のテキストの終わりへの移動・スクロール・1 字・:%s・u・保存を測る"
+open = ["big.txt"]
+log_level = "debug"
+timeout = 300
+config = '''
+[editor]
+text_pane = true
+
+[cursor]
+blinking = "solid"
+'''
+
+[[file]]
+name = "big.txt"
+source = "gen/log-10m.txt"
+
+[[step]]
+keys = "G"
+
+[[step]]
+shot = "G"
+
+[[step]]
+keys = "gg"
+
+[[step]]
+keys = "<C-f>"
+repeat = 3
+
+[[step]]
+shot = "scroll"
+
+[[step]]
+keys = "ggix<Esc>"
+
+[[step]]
+shot = "type"
+
+[[step]]
+keys = ":%s/order/item/g<CR>"
+
+[[step]]
+shot = "substitute"
+
+[[step]]
+keys = "u"
+
+[[step]]
+shot = "undo"
+
+[[step]]
+keys = ":w<CR>"
+
+# 保存は裏のスレッドで書くので、書き終えたことのログを待ってから撮る（待つ間も save に入る）
+[[step]]
+wait_log = "file.saved name=big.txt"
+
+[[step]]
+shot = "save"
+
+# 測った操作が走ったことを、ログで確かめる（区切りの時間に入れないよう、終わりの絵のあとで見る）。
+# G・スクロール・1 字・u はログに出ない
+
+[[step]]
+log = "config.loaded problems=0"
+
+[[step]]
+log = "file.opened name=big.txt"
+
+[[step]]
+log = "file.opened_as_text_tab"
+
+[[step]]
+log = "notice.shown kind=info view=text_tab"
+
+[[step]]
+no_log = "notice.shown kind=error"
