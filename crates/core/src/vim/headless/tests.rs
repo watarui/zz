@@ -488,3 +488,52 @@ fn an_undo_with_a_patch_that_does_not_match_leaves_the_text() {
     }
 }
 
+/// 100 MB のテキストで、開く（Rope を作る）・1 文字打つ・`:%s`・元に戻す・やり直すの時間を測る。release で流す:
+/// `cargo test --release -p zz-core measure_a_giant_text -- --ignored --nocapture`
+#[test]
+#[ignore = "測るだけ（手で動かす。release で）"]
+fn measure_a_giant_text() {
+    use std::fmt::Write as _;
+    use std::time::Instant;
+
+    use crate::vim::Event;
+
+    const SIZE: usize = 100 * 1024 * 1024;
+    let mut text = String::with_capacity(SIZE + 64);
+    let mut rows = 0;
+    while text.len() < SIZE {
+        let _ = writeln!(text, "line {rows:07}: the quick brown fox jumps over a dog");
+        rows += 1;
+    }
+    let report = |name: &str, started: Instant| {
+        eprintln!("{name:<36} {:>10.2?}", started.elapsed());
+    };
+    eprintln!("{} バイト・{rows} 行", text.len());
+    let started = Instant::now();
+    let rope = RopeText::new(&text);
+    report("開く（Rope を作る）", started);
+    let started = Instant::now();
+    let mut editor = HeadlessEditor::new(rope, 0, Settings::default());
+    report("画面のないエディタを作る", started);
+    drop(text);
+    keys(&mut editor, &format!("{}Gi", rows / 2));
+    let started = Instant::now();
+    assert_eq!(keys(&mut editor, "x"), [Taken::Editor]);
+    report("1 文字打つ（真ん中の行）", started);
+    let started = Instant::now();
+    keys(&mut editor, "<Esc>");
+    report("打つモードを抜ける", started);
+    keys(&mut editor, ":");
+    let started = Instant::now();
+    editor.handle(Event::CommandLineSubmitted("%s/fox/cat/g".into()));
+    report(":%s/fox/cat/g", started);
+    assert!(editor.text().line(0).contains("cat"));
+    let started = Instant::now();
+    keys(&mut editor, "u");
+    report("元に戻す（:%s）", started);
+    assert!(editor.text().line(0).contains("fox"));
+    let started = Instant::now();
+    keys(&mut editor, "<C-r>");
+    report("やり直す（:%s）", started);
+    assert!(editor.text().line(0).contains("cat"));
+}
