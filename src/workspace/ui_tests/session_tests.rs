@@ -463,32 +463,3 @@ fn toggling_the_highlight_writes_the_session(cx: &mut TestAppContext) {
     wait_for_persist(cx);
     assert_eq!(host.sessions().len(), written + 1);
 }
-
-/// セッションの書き出しは、少し待ってから書くものも、終了するとき・ウインドウを閉じるときに書くものも、I/O ワーカーで
-/// 書く。どちらも、場面の再生で止まりに数えない名前のスパンで測る（テストの環境は画面のスレッドで書くため）
-#[gpui_kit::test]
-fn every_session_write_runs_off_the_ui_thread(cx: &mut TestAppContext) {
-    // 試験の executor は、裏の仕事もこのスレッドで流す（画面のスレッドの印があれば、どちらのスパンも読める）
-    crate::instrument::mark_ui_thread();
-    let host = Arc::new(MemoryHost::default());
-    let (workspace, cx) = open(cx, &host, None);
-    act(cx, NewTab);
-    wait_for_persist(cx);
-    cx.update(|_, cx| workspace.update(cx, |workspace, cx| workspace.persist_now(cx)));
-    let spans: Vec<Vec<&str>> = host
-        .session_spans()
-        .into_iter()
-        .map(|running| {
-            running
-                .into_iter()
-                .filter(|name| name.starts_with("session."))
-                .collect()
-        })
-        .collect();
-    assert_eq!(spans, [vec!["session.persist"], vec!["session.persist"]]);
-    let excused: Vec<bool> = spans
-        .iter()
-        .map(|running| crate::instrument::watchdog::runs_off_ui_work(running))
-        .collect();
-    assert_eq!(excused, [true, true]);
-}

@@ -42,12 +42,7 @@
 //!   名前・数だけで、場面の説明もファイルの名前も本文も入れない）
 //! - ログ: 場面の終わりに確かめる（[`zz_scene::log_check`]）。ERROR の行（panic も）が 1 つでもあれば、手順の
 //!   確かめが全部通っても場面を落とす（`allow_log` の手順で許した行は除く）。場面の頭の `never_log` の目印を含む行も、
-//!   1 つでもあれば落とす（`result.txt` には行の頭だけを書く）。画面のスレッドが止まった回数（`perf.stall`）は、
-//!   落とさずに `result.txt` に書く
-//! - 止まりの見張り: 本物の時間で見る（[`crate::instrument::watchdog::start_for_scene`]）。仕事の切れ目
-//!   （[`Player::settle`] の 1 回りごと）に動いている印を残し、切れ目のないまま 2 秒たつと `perf.stall` の行が出る。
-//!   絵を撮って書く間と、手順を終えたあとの後始末は、道具の仕事なので数えない。製品が裏のスレッドで流す
-//!   セッションの書き出しも、ここでは同じスレッドで走るが、数えない（実物の画面は止まらない）
+//!   1 つでもあれば落とす（`result.txt` には行の頭だけを書く）
 //! - 利用者の文字（`zz_core::user_text`）: 中身を見せているかを `result.txt` に書く（`user text: hidden` /
 //!   `revealed`）。見せるのはログが `trace` のときだけなので、細かさと合わなければ場面を始めない（場面のビルドに
 //!   `zz-core` の `test-support` が混ざった・切り替えが壊れた、を見つける。混ざると `never_log` の見張りが効かない）
@@ -159,8 +154,6 @@ fn play(scene_file: &Path, out: &Path, arguments: &[OsString]) -> Result<bool, S
                 let _ = writeln!(report.text, "ABORT {error}");
                 report.aborted = Some(error);
             }
-            // 手順のあとの後始末（ウインドウを捨てる・ログを確かめる）は、止まりに数えない
-            player.heartbeat.rest();
             wake_fifos(&scene);
         }
         Err(error) => {
@@ -239,8 +232,6 @@ struct Report {
     errors: usize,
     /// ログにあった、`never_log` の目印を含む行の数（場面の終わりに数える）
     leaks: usize,
-    /// 画面のスレッドが止まり始めた回数（場面の終わりに数える。場面は落とさない）
-    stalls: usize,
     /// 起動から最初の手順の前まで（開いたファイルを読み終えるのを待つ間と、起動の待ちも入る）にかかった本物の時間
     /// （ウインドウを作れなかった・読み終える前に止めたら `None`）
     opened: Option<Duration>,
@@ -259,7 +250,6 @@ impl Report {
             never_log: scene.never_log.clone(),
             errors: 0,
             leaks: 0,
-            stalls: 0,
             opened: None,
             step_times: Vec::new(),
         }
@@ -281,9 +271,6 @@ impl Report {
         if self.leaks > 0 {
             let _ = write!(summary, ", {} never_log line(s) in the log", self.leaks);
         }
-        if self.stalls > 0 {
-            let _ = write!(summary, ", {} stall(s)", self.stalls);
-        }
         summary
     }
 
@@ -295,7 +282,7 @@ impl Report {
         });
     }
 
-    /// ログの ERROR の行・`never_log` の目印を含む行と、止まった回数を確かめて書く（[`log_check`]）
+    /// ログの ERROR の行と、`never_log` の目印を含む行を確かめて書く（[`log_check`]）
     fn check_log(&mut self) {
         let log = current_log();
         let checked = log_check::check(&log, &self.allowances);
@@ -321,13 +308,6 @@ impl Report {
             }
             self.leaks += leaks.len();
         }
-        self.stalls = checked.stalls;
-        let _ = writeln!(
-            self.text,
-            "{}{}",
-            log_check::STALLS_IN_RESULT,
-            checked.stalls
-        );
     }
 
     /// ログを写して確かめ、`result.txt` と `perf.tsv` を書く
@@ -386,8 +366,6 @@ struct Player {
     workspace: Entity<Workspace>,
     /// マウスの今の場所（論理ピクセル）
     mouse: Point<Pixels>,
-    /// 止まりの見張りに、画面のスレッドが動いている印を残す先
-    heartbeat: crate::instrument::watchdog::Heartbeat,
     /// 手順 `window` で zz のウインドウを前から外すために前にする、何も描かないウインドウ（最初に使うときに作る）
     elsewhere: Option<AnyWindowHandle>,
 }
@@ -412,14 +390,12 @@ impl Player {
         );
         // ファイルの読み書きや外のプロセスを待つ所がある（試験用の時計だけでは進まない）
         cx.allow_parking();
-        let (heartbeat, startup) = cx.update(|cx| {
+        let startup = cx.update(|cx| {
             gpui_kit::init(cx);
             crate::highlight::register_grammars();
             // 確かめの問いは、アプリと同じ zz のコンポーネント（場面のキー・クリック・絵で答える）
             crate::prompt::install(cx);
-            // ふつうの起動と同じ所で、止まりの見張りを起こす（場面の再生では本物の時間で見る）
-            let heartbeat = crate::instrument::watchdog::start_for_scene(cx);
-            (heartbeat, super::Startup::prepare(requests, cx))
+            super::Startup::prepare(requests, cx)
         });
         let [width, height] = scene.size.map(|side| logical(f64::from(side)));
         let requests = requests.to_vec();
@@ -454,7 +430,6 @@ impl Player {
             window,
             workspace,
             mouse: point(width / 2., height / 2.),
-            heartbeat,
             elsewhere: None,
         };
         player.with_window(|window, _| window.activate_window())?;
@@ -680,7 +655,6 @@ impl Player {
     /// 仕事がなくなるまで流し、次のフレームの仕事がなくなるまで（上限まで）描く
     fn settle(&mut self) -> Result<(), String> {
         for _ in 0..MAX_FRAMES {
-            self.heartbeat.beat();
             self.cx.run_until_parked();
             let ran = self.with_window(|window, cx| {
                 window.render_frame(cx);
@@ -691,7 +665,6 @@ impl Player {
             }
         }
         self.cx.run_until_parked();
-        self.heartbeat.beat();
         Ok(())
     }
 
@@ -924,19 +897,14 @@ impl Player {
     fn shot(&mut self, path: &Path) -> Result<(), String> {
         self.settle()?;
         self.with_window(TestWindowExt::render_frame)?;
-        // 絵を撮って書くのは道具の仕事なので、止まりに数えない
-        self.heartbeat.rest();
-        let saved = self
-            .cx
+        self.cx
             .capture_screenshot(self.window)
             .map_err(|error| format!("cannot capture the window: {error}"))
             .and_then(|image| {
                 image
                     .save(path)
                     .map_err(|error| format!("{}: {error}", path.display()))
-            });
-        self.heartbeat.beat();
-        saved
+            })
     }
 
     /// ログにその文字列を含む行が `count` 行になるまで待つ。あきらめるのは、試験用の時計と本物の時間の

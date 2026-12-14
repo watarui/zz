@@ -19,8 +19,7 @@
 //! 出力は `target/shots/<場面>/`: `NN-<名前>.png`（倍率 2）、`zz.log`、`result.txt`、`zz.stderr.txt`。
 //! シナリオの合否は、手順とログだけで決める。ログの確かめが 1 つでも落ちた・ログに ERROR の行があった・途中で
 //! 止まった場面があれば、終了コードは 0 以外。落ちた場面は、`result.txt` の落ちた手順の行を端末にも出す。画像は
-//! 比べない（人と作業エージェントが目で見るために撮る）。画面のスレッドが止まった回数（`perf.stall`）は場面を
-//! 落とさず、終わりに全部の場面の分を足して出す。
+//! 比べない（人と作業エージェントが目で見るために撮る）。
 //!
 //! シナリオの `os`（`os = ["linux"]`）にこの OS がなければ、そのシナリオは実行せず、`skip <シナリオ>: …` の行と、
 //! 終わりに数と名前を出す（落とさない）
@@ -40,7 +39,6 @@ use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 use zz_scene::Scene;
-use zz_scene::log_check::STALLS_IN_RESULT;
 use zz_scene::scene::{FileContent, Os};
 
 /// 使い方
@@ -126,8 +124,8 @@ pub fn run(args: &[String]) -> Result<bool, String> {
     }
     // 次に流すシナリオの番号。手の空いた働き手が 1 つずつ取る
     let next = AtomicUsize::new(0);
-    // シナリオごとの結果。番号の順に並べ直すため、番号の所に入れる
-    let results: Mutex<Vec<Option<Finished>>> = Mutex::new(vec![None; scenes.len()]);
+    // シナリオごとの通ったか。番号の順に並べ直すため、番号の所に入れる
+    let results: Mutex<Vec<Option<bool>>> = Mutex::new(vec![None; scenes.len()]);
     let shared = Shared {
         scenes_dir: &scenes_dir,
         binary: &binary,
@@ -142,11 +140,11 @@ pub fn run(args: &[String]) -> Result<bool, String> {
             let Some((name, scene)) = scenes.get(index) else {
                 return;
             };
-            let (line, finished) = run_one(name, scene, index, &shared);
+            let (line, passed) = run_one(name, scene, index, &shared);
             // 終わった順に 1 行ずつ出す（並列でも行は混ざらない）
             println!("{line}");
             if let Ok(mut results) = results.lock() {
-                results[index] = Some(finished);
+                results[index] = Some(passed);
             }
         }
     };
@@ -162,34 +160,11 @@ pub fn run(args: &[String]) -> Result<bool, String> {
     let results = results
         .into_inner()
         .map_err(|_| "a scene runner panicked".to_string())?;
-    let mut all_passed = true;
-    // 画面のスレッドが止まった回数と、止まったシナリオ（名前の順）
-    let mut stalls = (0, Vec::new());
-    for ((name, _), result) in scenes.iter().zip(&results) {
-        // 結果のないシナリオ（働き手が途中で落ちた）は落ちたことにする
-        let finished = result.unwrap_or(Finished {
-            passed: false,
-            stalls: 0,
-        });
-        all_passed &= finished.passed;
-        if finished.stalls > 0 {
-            stalls.0 += finished.stalls;
-            stalls.1.push(name.as_str());
-        }
-    }
+    // 結果のないシナリオ（働き手が途中で落ちた）は落ちたことにする
+    let all_passed = results.iter().all(|result| result.unwrap_or(false));
     if let Some(note) = &skipped_note {
         println!("{note}");
     }
-    // 止まっても場面は落とさない（GPU のない機械の描画では、製品の不具合でなくても止まりうる）。数だけ出す
-    println!(
-        "{STALLS_IN_RESULT}{} (UI thread stalls; not failures){}",
-        stalls.0,
-        if stalls.1.is_empty() {
-            String::new()
-        } else {
-            format!(" in {}", stalls.1.join(", "))
-        }
-    );
     Ok(all_passed)
 }
 
@@ -230,18 +205,9 @@ struct Shared<'a> {
     fonts: Fonts<'a>,
 }
 
-/// 1 本のシナリオの結果
-#[derive(Debug, Clone, Copy)]
-struct Finished {
-    /// 通ったか
-    passed: bool,
-    /// 画面のスレッドが止まり始めた回数
-    stalls: usize,
-}
-
-/// シナリオを 1 本流し、（出す行、結果）を返す。
+/// シナリオを 1 本流し、（出す行、通ったか）を返す。
 /// 一時フォルダは番号 `index` で分けるので、並列に流しても重ならない
-fn run_one(name: &str, scene: &Scene, index: usize, shared: &Shared<'_>) -> (String, Finished) {
+fn run_one(name: &str, scene: &Scene, index: usize, shared: &Shared<'_>) -> (String, bool) {
     let out = shared.root.join("target").join("shots").join(name);
     let temp = shared
         .temp_base
@@ -271,11 +237,7 @@ fn run_one(name: &str, scene: &Scene, index: usize, shared: &Shared<'_>) -> (Str
     if !passed {
         line.push_str(&failed_steps(&out));
     }
-    let finished = Finished {
-        passed,
-        stalls: stalls_in(&out),
-    };
-    (line, finished)
+    (line, passed)
 }
 
 /// 出力のフォルダ `out` の `result.txt` の、落ちた手順の行（頭の [`FAILED_STEPS_SHOWN`] 行。1 行ずつ字下げした改行の
@@ -311,15 +273,6 @@ fn finish_temp(temp: &Path, keep: bool) {
     } else if let Err(error) = remove_dir(temp) {
         eprintln!("xtask: {error}");
     }
-}
-
-/// 場面の `result.txt` に書いた、画面のスレッドが止まり始めた回数（書いていなければ 0）
-fn stalls_in(out: &Path) -> usize {
-    fs::read_to_string(out.join("result.txt"))
-        .unwrap_or_default()
-        .lines()
-        .find_map(|line| line.strip_prefix(STALLS_IN_RESULT)?.parse().ok())
-        .unwrap_or(0)
 }
 
 /// コマンドの引数
@@ -561,7 +514,7 @@ pub fn run_scene(
         .map(|verdict| {
             verdict
                 .split_once(" (")
-                // 終わりの括弧を 1 つだけ外す（まとめの終わりが `stall(s)` のときに、その括弧を残す）
+                // 終わりの括弧を 1 つだけ外す（まとめの中の括弧は残す）
                 .map_or(verdict, |(_, rest)| rest.strip_suffix(')').unwrap_or(rest))
                 .to_string()
         });

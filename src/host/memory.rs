@@ -92,8 +92,6 @@ pub struct MemoryHost {
     sessions: Mutex<Vec<PersistedSession>>,
     /// 最後に書き出されたセッションの全体（保存していないタブの本文も。戻すテストに渡せる）
     last_session: Mutex<Option<Session>>,
-    /// セッションを書き出している間に、画面のスレッドで走っていたスパンの名前（書き出しごと。古い順）
-    session_spans: Mutex<Vec<Vec<&'static str>>>,
     /// セッションを書き出せない（データフォルダに書けない）
     session_unwritable: Mutex<bool>,
     /// 書いた本文の控え（本物と同じく、変わっていないタブの本文は書き直さない）
@@ -1377,11 +1375,6 @@ impl MemoryHost {
 
     pub fn sessions(&self) -> Vec<PersistedSession> {
         lock(&self.sessions).clone()
-    }
-
-    /// セッションを書き出している間に、画面のスレッドで走っていたスパンの名前（書き出しごと。古い順）
-    pub fn session_spans(&self) -> Vec<Vec<&'static str>> {
-        lock(&self.session_spans).clone()
     }
 
     pub fn recent(&self) -> Vec<PathBuf> {

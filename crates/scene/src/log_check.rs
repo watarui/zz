@@ -4,19 +4,11 @@
 //!   確かめが全部通っても見逃さない。panic も、zz の panic の受け口が ERROR の行（`app.panicked`）を書くので、これで落ちる
 //! - わざと失敗させる場面と、上流（GPUI）が出す害のない ERROR は、`allow_log` の手順（[`crate::Step::AllowLog`]）で
 //!   許す: 1 つ前の手順を始めたとき（最初の手順なら起動したとき）からあとに書かれた行で、その文字列を含むもの
-//! - 画面のスレッドが止まり始めた行（[`STALL_STARTED`]）は、場面を落とさずに数える（GPU のない機械の描画では、
-//!   製品の不具合でなくても止まりうるため）
 //! - 場面の頭の `never_log` の目印を含む行は、どの細かさの行でも 1 つでもあれば場面を落とす（[`leaks`]。
 //!   利用者の文字に見立てた目印が、ログに出ていないことの見張り）
 
 /// ERROR の行の、細かさの欄（zz のログの行の形は `起動からの秒 細かさ 出どころ: 本文`）
 const ERROR_LEVEL: &str = "ERROR";
-
-/// 画面のスレッドが止まり始めたときの行の頭（zz の計装の見張りが書く。まだ止まっている・動き出したの行は数えない）
-pub const STALL_STARTED: &str = "perf.stall state=started";
-
-/// `result.txt` に止まり始めた回数を書く行の頭（`perf.stall: 2`。`cargo xtask shot` が読んで、全部の場面の分を足す）
-pub const STALLS_IN_RESULT: &str = "perf.stall: ";
 
 /// `allow_log` の手順 1 つ: ログの `from_line` 行目（0 から数える）からあとの行で、`text` を含む ERROR の行を許す
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -34,8 +26,6 @@ pub struct LogCheck<'a> {
     pub errors: Vec<&'a str>,
     /// `allow_log` で許した ERROR の行
     pub allowed: Vec<&'a str>,
-    /// 画面のスレッドが止まり始めた回数
-    pub stalls: usize,
 }
 
 /// ログ全体を確かめる
@@ -43,9 +33,6 @@ pub struct LogCheck<'a> {
 pub fn check<'a>(log: &'a str, allowances: &[Allowance]) -> LogCheck<'a> {
     let mut checked = LogCheck::default();
     for (index, line) in log.lines().enumerate() {
-        if line.contains(STALL_STARTED) {
-            checked.stalls += 1;
-        }
         if !is_error(line) {
             continue;
         }
@@ -122,8 +109,8 @@ mod tests {
     const LOG: &str = "\
      0.010 INFO  zz::logger: app.started version=0.1.0 os=linux unix_time=1
      0.020 ERROR zz::shortcuts: keys.bind_failed source=default problem=\"x\"
-     1.500 WARN  zz::instrument::watchdog: perf.stall state=started ms=2000
-     3.000 WARN  zz::instrument::watchdog: perf.stall state=resumed ms=2500
+     1.500 WARN  zz::instrument: perf.slow span=file.load ms=45
+     3.000 DEBUG zz::workspace::persist: session.persisted tabs=1
      4.000 ERROR gpui::window: dispatching input for window 3: window not found
      5.000 DEBUG zz::document_view::find_bar: find_bar.closed
      6.000 ERROR zz::logger: app.panicked at=a.rs:1:2
@@ -136,8 +123,6 @@ mod tests {
         assert!(checked.errors[0].contains("keys.bind_failed"));
         assert!(checked.errors[2].contains("app.panicked"));
         assert_eq!(checked.allowed, Vec::<&str>::new());
-        // 止まり始めだけを数える（動き出したの行は数えない）
-        assert_eq!(checked.stalls, 1);
     }
 
     #[test]

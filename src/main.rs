@@ -259,8 +259,6 @@ fn run(requests: Vec<Request>, listening: Listening, arrivals: Receiver<Arrival>
         highlight::register_grammars();
         // 確かめの問いは、どちらの OS でも zz のコンポーネントで出す（キーと見た目を OS・言語でそろえる）
         prompt::install(cx);
-        // 画面のスレッドが長く止まったら、裏のスレッドからログに `perf.stall` の行を書く
-        instrument::watchdog::start(cx);
         // 終了は、どのウインドウも失うものを確かめ、書き終えるのを待ってから（`Workspace::quit`）。メインのウインドウが
         // あれば、Quit は先に Workspace に届く（失うものがあれば確かめる）。最小化したウインドウだけのときなどは直に
         // ここへ来るので、ここでもウインドウごとに確かめる

@@ -151,9 +151,8 @@ impl MemoryHost {
         Ok(path)
     }
 
-    /// セッションを書き出す（書き出している間に画面のスレッドで走っていたスパンも覚える）
+    /// セッションを書き出す
     fn persist_session(&self, session: &Session) -> std::io::Result<()> {
-        lock(&self.session_spans).push(crate::instrument::running());
         if *lock(&self.session_unwritable) {
             return Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied));
         }
