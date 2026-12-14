@@ -18,7 +18,9 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use gpui_kit::{App, AppContext as _, Context, Div, Entity, WeakEntity, Window};
+use gpui_kit::{
+    App, AppContext as _, Context, Div, Entity, InteractiveElement as _, WeakEntity, Window,
+};
 use zz_core::app::diff::{self, Granularity};
 use zz_core::app::document::{DocumentNotice, FileWork};
 use zz_core::app::tabs::{TabId, TabsEvent};
@@ -35,22 +37,22 @@ use crate::diff_view::{DiffEvent, DiffView};
 use crate::document_view::DocumentView;
 use crate::host::{FileRead, ReadAs};
 use crate::i18n::t;
-use crate::registry::{Compare, OnCommand as _};
+use crate::registry::Compare;
 use crate::tab_content::TabContent;
 
 impl Workspace {
     /// 比べる操作の受け口
     pub(super) fn compare_actions(root: Div, cx: &mut Context<Self>) -> Div {
-        root.on_command(cx.listener(|this, _: &CompareWithSaved, window, cx| {
+        root.on_action(cx.listener(|this, _: &CompareWithSaved, window, cx| {
             this.compare(Compare::Saved, window, cx);
         }))
-        .on_command(cx.listener(|this, _: &CompareWithHead, window, cx| {
+        .on_action(cx.listener(|this, _: &CompareWithHead, window, cx| {
             this.compare(Compare::Head, window, cx);
         }))
-        .on_command(cx.listener(|this, _: &CompareWithClipboard, window, cx| {
+        .on_action(cx.listener(|this, _: &CompareWithClipboard, window, cx| {
             this.compare(Compare::Clipboard, window, cx);
         }))
-        .on_command(cx.listener(|this, _: &CompareWithFile, window, cx| {
+        .on_action(cx.listener(|this, _: &CompareWithFile, window, cx| {
             this.compare(Compare::File, window, cx);
         }))
     }

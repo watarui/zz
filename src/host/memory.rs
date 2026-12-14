@@ -11,7 +11,6 @@ use zz_core::app::save_method::{
     Proceed, SaveMethod, TemporaryId, WriteAccess, WritePhase,
 };
 use zz_core::app::state_file::StateFile;
-use zz_core::app::usage::UsageTotals;
 use zz_core::command::CommandId;
 use zz_core::encoding::{DecodedFile, FileMode, TextEncoding};
 use zz_core::git::GitInfo;
@@ -114,10 +113,6 @@ pub struct MemoryHost {
     recent: Mutex<Vec<PathBuf>>,
     /// 最後に書き出された、パレットで最近使ったコマンド
     recent_commands: Mutex<Vec<CommandId>>,
-    /// 書き戻された使用回数の累計
-    usage: Mutex<UsageTotals>,
-    /// 使用回数を書き戻せない（データフォルダに書けない）
-    usage_unwritable: Mutex<bool>,
     /// 書き出された入力の記録（作った順。`scene.toml` は書き直すと置き換わる）
     recordings: Mutex<Vec<SavedRecording>>,
     /// 入力の記録を書き出せない（データフォルダに書けない）
@@ -248,9 +243,6 @@ pub const CONFIG_FILE: &str = "/config/zz/config.toml";
 
 /// テストの環境のデータフォルダ（セッションの書き出しのレーン。最近使ったものなどのレーンは、この中のファイル）
 pub const DATA_DIR: &str = "/data";
-
-/// テストの環境の今日（時計を読まない。使用回数の数え始めた日になる）
-pub const USAGE_TODAY: &str = "2026-12-10";
 
 /// 動かすよう頼まれた外部コマンドと、その結果を渡す口（待っている側が捨てられると送れなくなる）
 struct PendingCommand {
@@ -1473,16 +1465,6 @@ impl MemoryHost {
     /// 最後に書き出された、パレットで最近使ったコマンド（新しい順）
     pub fn recent_commands(&self) -> Vec<CommandId> {
         lock(&self.recent_commands).clone()
-    }
-
-    /// 書き戻された使用回数の累計
-    pub fn usage(&self) -> UsageTotals {
-        lock(&self.usage).clone()
-    }
-
-    /// 使用回数を書き戻せるか（データフォルダに書けなくなった・直った）
-    pub fn set_usage_writable(&self, writable: bool) {
-        *lock(&self.usage_unwritable) = !writable;
     }
 
     /// 書き出された入力の記録（作った順）

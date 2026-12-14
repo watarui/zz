@@ -41,7 +41,6 @@ mod status;
 mod substitute_case;
 mod trailing_line;
 mod undo_cursor;
-mod usage;
 mod visual_end;
 
 pub use super::harness::Harness;

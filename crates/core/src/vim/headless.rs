@@ -18,7 +18,7 @@ use super::keymap;
 use super::text::{DisplayColumn, VimText, grapheme_width};
 use super::{
     Event, ModeKind, Reaction, ScreenRow, ScreenRows, SelectionHead, Settings, View, Viewport, Vim,
-    VimEffect, VimUse, Wrap,
+    VimEffect, Wrap,
 };
 use crate::config::TabWidth;
 use crate::key::{Key, KeyInput, Modifier};
@@ -64,8 +64,6 @@ pub struct Handled {
     pub reaction: Reaction,
     /// 当てなかった依頼（並んだ順。当てる途中で Vim に渡した知らせの分も、その場所に入る）
     pub requests: Vec<VimEffect>,
-    /// Vim が使った割り当て（[`Vim::used`]。依頼を当てる前に読んだもの。途中で渡した知らせの分も順に）
-    pub uses: Vec<VimUse>,
 }
 
 /// [`HeadlessEditor::press`] の結果
@@ -73,8 +71,6 @@ pub struct Pressed {
     pub taken: Taken,
     /// 当てなかった依頼（[`Handled::requests`] と同じ）
     pub requests: Vec<VimEffect>,
-    /// Vim が使った割り当て（[`Handled::uses`] と同じ）
-    pub uses: Vec<VimUse>,
 }
 
 /// 押したキーをだれが受けたか
@@ -264,13 +260,9 @@ impl HeadlessEditor {
     pub fn press(&mut self, input: KeyInput) -> Pressed {
         let KeyInput { key, modifier, .. } = input;
         if self.mode() == ModeKind::CommandLine {
-            let (mut requests, mut uses) = (Vec::new(), Vec::new());
-            let taken = self.type_in_command_line(key, modifier, &mut requests, &mut uses);
-            return Pressed {
-                taken,
-                requests,
-                uses,
-            };
+            let mut requests = Vec::new();
+            let taken = self.type_in_command_line(key, modifier, &mut requests);
+            return Pressed { taken, requests };
         }
         // 打つモードの、ほかのキーの別名の Ctrl と文字（`Ctrl-H` は Backspace など）は、Vim が受けなければ、
         // 読み替えた先のキーとしてエディタに当てる
@@ -283,35 +275,27 @@ impl HeadlessEditor {
         let Handled {
             reaction,
             mut requests,
-            mut uses,
         } = self.handle(Event::Key(input));
         let taken = match reaction {
             Reaction::Handled(_) => Taken::Vim,
-            Reaction::PassThrough => {
-                self.type_in_editor(typed.0, typed.1, &mut requests, &mut uses)
-            }
+            Reaction::PassThrough => self.type_in_editor(typed.0, typed.1, &mut requests),
         };
         // 上下の矢印のほかのキーを押したら、保ちたい列を忘れる（最後の行で Vim が受けて動かなかった下の矢印でも
         // 忘れない。Neovim の `curswant` と同じ）
         if !matches!(typed, (Key::Up | Key::Down, Modifier::None)) {
             self.arrow_column = None;
         }
-        Pressed {
-            taken,
-            requests,
-            uses,
-        }
+        Pressed { taken, requests }
     }
 
     /// Vim が受けなかったキーを、エディタの打鍵として当てる。Vim の状態機械を通さない打鍵は、ここにまとめる。
-    /// 当てたら [`Taken::Editor`]、当てるものがなければ [`Taken::Nobody`]。当てる途中で Vim に知らせた分の依頼と
-    /// 割り当ては `requests` と `uses` に足す
+    /// 当てたら [`Taken::Editor`]、当てるものがなければ [`Taken::Nobody`]。当てる途中で Vim に知らせた分の依頼は
+    /// `requests` に足す
     fn type_in_editor(
         &mut self,
         key: Key,
         modifier: Modifier,
         requests: &mut Vec<VimEffect>,
-        uses: &mut Vec<VimUse>,
     ) -> Taken {
         if modifier != Modifier::None {
             return Taken::Nobody;
@@ -335,7 +319,7 @@ impl HeadlessEditor {
                 } else {
                     text.next(at).min(self.text.len())
                 };
-                self.move_while_typing(at, to, requests, uses);
+                self.move_while_typing(at, to, requests);
             }
             // エディタの上下の矢印（Insert モード）: 1 行上・下の、保ちたい見た目の列（全角は 2 列、タブは字下げの
             // 幅の倍数の列まで）にかかる字の前へ動く。行が短ければ行末。最初の行の上・最後の行の下へは動かない。
@@ -356,7 +340,7 @@ impl HeadlessEditor {
                 let to = target.map_or(at, |target| {
                     text.display_offset(target, DisplayColumn::At(column), tab_width)
                 });
-                self.move_while_typing(at, to, requests, uses);
+                self.move_while_typing(at, to, requests);
                 self.arrow_column = Some(column);
             }
             // エディタの Home・End: 行頭（字下げの前）・行末へ動く。動いたら矢印と同じく段を切る
@@ -369,7 +353,7 @@ impl HeadlessEditor {
                 } else {
                     line.end
                 };
-                self.move_while_typing(at, to, requests, uses);
+                self.move_while_typing(at, to, requests);
             }
             Key::Enter => self.enter(),
             // エディタの Backspace・Delete: 選択があれば消し、なければカーソルの前・後ろの 1 文字を消す（行頭・行末
@@ -393,13 +377,7 @@ impl HeadlessEditor {
 
     /// エディタの打鍵でカーソルを `from` から `to` へ動かす。動いたら、Shell と同じく打つモードの元に戻す段を切り、
     /// Vim に知らせる（Insert モードなら `.` の記録を区切り、置換モードなら入力を始め直す）
-    fn move_while_typing(
-        &mut self,
-        from: usize,
-        to: usize,
-        requests: &mut Vec<VimEffect>,
-        uses: &mut Vec<VimUse>,
-    ) {
+    fn move_while_typing(&mut self, from: usize, to: usize, requests: &mut Vec<VimEffect>) {
         self.selection = to..to;
         if to != from
             && self.groups.cut(&mut self.history)
@@ -407,7 +385,6 @@ impl HeadlessEditor {
         {
             let moved = self.handle(Event::InsertCursorMoved { from });
             requests.extend(moved.requests);
-            uses.extend(moved.uses);
         }
     }
 
@@ -423,13 +400,12 @@ impl HeadlessEditor {
     /// Enter で送り、Esc（と空での Backspace）で閉じる。Ctrl の付いた文字は入れず、Neovim の `:` の行と同じく
     /// `Ctrl-C` `Ctrl-[` で閉じ、`Ctrl-U` は全部、`Ctrl-W` は語を消す。ほかのキーの別名の Ctrl と文字は、打つモードと
     /// 同じく読み替える（[`keymap::control_alias`]。`Ctrl-H` は Backspace、`Ctrl-J` `Ctrl-M` は Enter）。ほかの Ctrl の
-    /// 文字は受けない（[`Taken::Nobody`]）。当てなかった依頼と使った割り当ては `requests` と `uses` に足す
+    /// 文字は受けない（[`Taken::Nobody`]）。当てなかった依頼は `requests` に足す
     fn type_in_command_line(
         &mut self,
         key: Key,
         modifier: Modifier,
         requests: &mut Vec<VimEffect>,
-        uses: &mut Vec<VimUse>,
     ) -> Taken {
         let control = modifier == Modifier::Control;
         let (key, control) = match key {
@@ -475,7 +451,6 @@ impl HeadlessEditor {
             _ => return Taken::CommandLine,
         };
         requests.extend(handled.requests);
-        uses.extend(handled.uses);
         Taken::CommandLine
     }
 
@@ -493,7 +468,6 @@ impl HeadlessEditor {
         };
         let reaction = self.vim.handle(event, &view);
         let mut requests = Vec::new();
-        let mut uses: Vec<VimUse> = self.vim.used().into_iter().collect();
         if let Reaction::Handled(effects) = &reaction {
             let edits = effects.iter().any(VimEffect::edits_text);
             let mode = Some(self.mode());
@@ -505,7 +479,7 @@ impl HeadlessEditor {
                 cut,
                 self.vim.placed_cursors_before_key(),
             );
-            self.apply(effects, &mut requests, &mut uses);
+            self.apply(effects, &mut requests);
             let mode = Some(self.mode());
             self.groups.after_effects(
                 &mut self.history,
@@ -515,11 +489,7 @@ impl HeadlessEditor {
                 self.vim.placed_cursors(),
             );
         }
-        Handled {
-            reaction,
-            requests,
-            uses,
-        }
+        Handled { reaction, requests }
     }
 
     /// `range` を `text` に置き換え、カーソルを置き換えた後ろへ。置き換える前のカーソルと一緒に履歴に記録する
@@ -558,9 +528,9 @@ impl HeadlessEditor {
     }
 
     /// 元に戻す（`undo` が false ならやり直す）。Shell と同じく、パッチを当てながら置く所を追い、Vim が決めた所へ
-    /// カーソルを置いて、打つモードでなければ Vim に知らせる（Normal モードの位置に直す。知らせて当てなかった依頼と
-    /// 使った割り当ては `requests` と `uses` に足す）
-    fn rewind(&mut self, undo: bool, requests: &mut Vec<VimEffect>, uses: &mut Vec<VimUse>) {
+    /// カーソルを置いて、打つモードでなければ Vim に知らせる（Normal モードの位置に直す。知らせて当てなかった依頼は
+    /// `requests` に足す）
+    fn rewind(&mut self, undo: bool, requests: &mut Vec<VimEffect>) {
         let replay = if undo {
             self.history.undo()
         } else {
@@ -595,18 +565,12 @@ impl HeadlessEditor {
         if !self.mode().types_text() {
             let handled = self.handle(Event::SelectionChanged);
             requests.extend(handled.requests);
-            uses.extend(handled.uses);
         }
     }
 
     /// 依頼を並んだ順に当てる。当てない依頼は `requests` に足す（依頼を足したら、ここで当てるか返すかを決めるまで
     /// コンパイルが通らないよう、すべての依頼を並べる）
-    fn apply(
-        &mut self,
-        effects: &[VimEffect],
-        requests: &mut Vec<VimEffect>,
-        uses: &mut Vec<VimUse>,
-    ) {
+    fn apply(&mut self, effects: &[VimEffect], requests: &mut Vec<VimEffect>) {
         for effect in effects {
             match effect {
                 VimEffect::MoveCursor(offset) => self.selection = *offset..*offset,
@@ -649,8 +613,8 @@ impl HeadlessEditor {
                 VimEffect::CursorBeforeChange(at) => self
                     .history
                     .set_cursor_before(CursorBefore::at(&self.text, *at)),
-                VimEffect::Undo => self.rewind(true, requests, uses),
-                VimEffect::Redo => self.rewind(false, requests, uses),
+                VimEffect::Undo => self.rewind(true, requests),
+                VimEffect::Redo => self.rewind(false, requests),
                 VimEffect::DropRedo => self.history.drop_redo(),
                 // 画面の側の入力欄と同じく、Vim が入れておく入力（Visual モードの `:` の `'<,'>`、`3:` の `.,.+2`）
                 // から打ち始める

@@ -42,7 +42,6 @@ use crate::document_view::editor::TextChange;
 use crate::document_view::key_input::key_input;
 use crate::document_view::notices::Shown;
 use crate::document_view::{Body, DocumentView, DocumentViewEvent};
-use crate::registry::OnCommand as _;
 
 /// 並べ替えを裏で計算している間、ステータスバーに出す知らせ
 const SORTING: &str = zz_core::text!("Sorting…");
@@ -230,13 +229,10 @@ impl DocumentView {
                     };
                     self.send_find(event, window, cx);
                 }
-                // コマンドラインはテキストの Vim のものを使う（`:w` `:q` `:%s/…/…/` `:set`）。`:` は表が使用回数に
-                // 数えたので、テキストの Vim では数えない
+                // コマンドラインはテキストの Vim のものを使う（`:w` `:q` `:%s/…/…/` `:set`）
                 TablePaneEffect::OpenCommandLine => {
                     let colon = KeyInput::plain(Key::Char(':'), self.vim.now());
-                    self.vim.uncounted += 1;
                     self.send_to_vim(vim::Event::Key(colon), window, cx);
-                    self.vim.uncounted -= 1;
                 }
                 // `gt` `gT`: テキストの Vim と同じく、タブの並びに頼む
                 TablePaneEffect::Tabs(request) => cx.emit(DocumentViewEvent::Tabs(request.clone())),
@@ -438,7 +434,7 @@ impl DocumentView {
     ) -> Div {
         use {Order::Ascending as Up, Order::Descending as Down};
         fn on<A: Action>(element: Div, op: TableOp, cx: &mut Context<DocumentView>) -> Div {
-            element.on_command(cx.listener(move |this, _: &A, window, cx| {
+            element.on_action(cx.listener(move |this, _: &A, window, cx| {
                 if !this.table_op(op, window, cx) {
                     this.notify_table_only(cx);
                 }
@@ -446,11 +442,11 @@ impl DocumentView {
         }
         let sort = |by, order| TableOp::Do(TableCommand::Sort(Sort::new(by, order)));
         let element = element
-            .on_command(cx.listener(Self::toggle_table))
-            .on_command(cx.listener(|this, _: &ClearFilter, window, cx| {
+            .on_action(cx.listener(Self::toggle_table))
+            .on_action(cx.listener(|this, _: &ClearFilter, window, cx| {
                 this.table_op(TableOp::ClearFilter, window, cx);
             }))
-            .on_command(cx.listener(|this, _: &CloseSort, window, cx| {
+            .on_action(cx.listener(|this, _: &CloseSort, window, cx| {
                 this.table_op(TableOp::CloseSort, window, cx);
             }));
         let element = on::<OpenFilter>(element, TableOp::OpenFilter, cx);

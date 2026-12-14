@@ -3,8 +3,7 @@
 //! 今は Ex コマンド（表表示の `:B11` `:goto B11`）から作る。キーやマウスと違って「どのセルへ」を名前で
 //! 言えるので、外からの操作（CLI など）を足すときも、この形に読んでから表に渡せばよい。
 //!
-//! Ex コマンドを読んだもの（[`TableEx`]）は、操作と、読んだ一覧（[`TABLE_EX_COMMANDS`]）の行を持つ（行の名前で
-//! 使用回数を数える。[`super::Table::used`]）。
+//! Ex コマンドを読んだもの（[`TableEx`]）は、操作と、読んだ一覧（[`TABLE_EX_COMMANDS`]）の行を持つ。
 //!
 //! Ex コマンドの読み方（[`TableEx::parse`]）:
 //! - `B11` のように **大文字** の列の名前と行の数だけなら、そのセルへ。小文字（`:b2`）は読まない。Vim の
@@ -19,7 +18,7 @@
 use crate::sheet::CellPos;
 use crate::vim::keymap::Origin;
 
-use super::{Notice, Step, TableUse};
+use super::{Notice, Step};
 
 /// 表に対する操作
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -76,7 +75,7 @@ impl TableEx {
         self.command
     }
 
-    /// 読んだ一覧の行の名前（`B11` `goto B11`。使用回数の鍵）
+    /// 読んだ一覧の行の名前（`B11` `goto B11`）
     #[must_use]
     pub const fn name(self) -> &'static str {
         self.entry.name
@@ -123,9 +122,9 @@ const GOTO_ROW: TableExEntry = TableExEntry {
 };
 
 impl Step<'_, '_> {
-    /// `:` で打った表のコマンドをする（読んだ一覧の行を使った）
+    /// `:` で打った表のコマンドをする
     pub(super) fn run_ex(&mut self, ex: TableEx) {
-        self.note_use(TableUse::TableEx(ex.name()));
+        self.table.ran_ex = Some(ex.name());
         self.run_command(ex.command());
     }
 
@@ -196,7 +195,7 @@ mod tests {
         }
     }
 
-    /// 一覧のどの行も、その書き方の例を読ませると、その行で読める（使用回数はその行の名前に入る）。`goto` のあとの
+    /// 一覧のどの行も、その書き方の例を読ませると、その行で読める。`goto` のあとの
     /// セルの名前は小文字でも同じ行
     #[test]
     fn each_row_of_the_list_reads_its_own_example() {

@@ -64,7 +64,6 @@ use crate::actions::{
 use crate::document_view::{DocumentView, DocumentViewEvent, FileOp, Shown};
 use crate::host::{FileRead, Host, HostFuture, ReadAs, Reveal, WriteOutcome};
 use crate::host::{Session, SessionTab};
-use crate::registry::OnCommand as _;
 use crate::tab_content::TabContent;
 use crate::theme::UiFallbacks as _;
 
@@ -88,7 +87,6 @@ mod tab_bar;
 mod tab_slot;
 #[cfg(test)]
 mod ui_tests;
-mod usage_write;
 mod write_all;
 mod zz_command;
 
@@ -357,8 +355,6 @@ pub struct Workspace {
     _lifecycle: [Subscription; 4],
     /// 設定ファイルが変わったら読み直す処理
     _watching_config: Task<()>,
-    /// 貯めた使用回数を一定の間隔で書き戻す処理
-    _writing_usage: Task<()>,
     /// ステータスバーで知らせたこと（古い順。画面を出さないテストで確かめる）
     #[cfg(test)]
     notices_shown: std::cell::RefCell<Vec<String>>,
@@ -427,7 +423,7 @@ impl ReadFor {
 /// 開くもの
 pub enum Open {
     Untitled,
-    /// キーの台帳（Markdown の中身。読むだけの使い捨てのタブで見せる）。使用回数の表も同じ道で開く
+    /// キーの台帳（Markdown の中身。読むだけの使い捨てのタブで見せる）
     Keys(String),
     /// 読んだファイル（[`Workspace::opening`]）
     File {
@@ -554,8 +550,6 @@ impl Workspace {
         let (tabs, restored) = persist::restore(session);
         let restored_tabs = restored.len();
         crate::theme::apply(&config, window, cx);
-        // 使用回数を数えるか（設定を読み直したときは `apply_config` で）
-        crate::usage::tally(cx).set_enabled(config.usage.enabled);
         let last_id = tabs
             .tabs()
             .iter()
@@ -598,7 +592,6 @@ impl Workspace {
             clipboard: clipboard_expiry::ClipboardWatch::default(),
             _lifecycle: Self::lifecycle(window, cx),
             _watching_config: config_watch::watch_config(host.clone(), window, cx),
-            _writing_usage: usage_write::write_usage_periodically(host.clone(), cx),
             config,
             keymap: None,
             setup: zz_core::app::setup::Setup::default(),
@@ -675,11 +668,11 @@ impl Workspace {
             }),
             // ウインドウが消えるとき（Workspace が消えるとき）と終了するとき: 閉じる前に待ち終えていなければ（ウインドウを
             // 直に消した・OS から直に終了を頼まれた）、裏で書いている保存を上限までブロックして待ち、終わる前の書き出し
-            // （`--wait` の返事・セッション・使用回数・初期設定・クリップボード）を頼んで、同じ上限まで待つ（尋ねる先は
+            // （`--wait` の返事・セッション・初期設定・クリップボード）を頼んで、同じ上限まで待つ（尋ねる先は
             // もうない。GPUI は終了の Future を少ししか待たない）
-            cx.on_release(|this, cx| this.finish_on_exit("close", cx)),
+            cx.on_release(Self::finish_on_exit),
             cx.on_app_quit(|this, cx| {
-                this.finish_on_exit("quit", cx);
+                this.finish_on_exit(cx);
                 async {}
             }),
         ]
@@ -1049,46 +1042,7 @@ impl Workspace {
         self.open_disposable(text, window, cx);
     }
 
-    /// 使用回数の表を開く: 貯めた回数を取り出して外界の累計に書き戻し（何もなくても書く。数え始めた日が入る）、
-    /// 今の表示言語と今の設定の `<Leader>` で表を作って、キーの台帳と同じく読むだけの使い捨てのタブで開く。
-    /// 数えないことにしていれば、書き戻さずに今の累計を読むだけ。書き戻せなければ、取り出したものを貯める所へ戻し
-    /// （次に書き戻すときに入る）、表は開かずに知らせる
-    fn open_usage(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        // 書き戻す・読むのは I/O ワーカー。届いてから表を開く
-        let taken = crate::usage::tally(cx).take();
-        let host = self.host.clone();
-        cx.spawn_in(window, async move |this, cx| {
-            let totals = match taken {
-                Some(taken) => match host.add_usage(taken.delta()).await {
-                    Ok(totals) => {
-                        usage_write::log_saved("table", &taken);
-                        Ok(totals)
-                    }
-                    Err(error) => Err((taken, error)),
-                },
-                None => Ok(host.read_usage().await),
-            };
-            let _ = this.update_in(cx, |this, window, cx| match totals {
-                Ok(totals) => {
-                    let text = zz_core::app::usage::markdown(
-                        crate::i18n::language(),
-                        &totals,
-                        &crate::registry::usage_commands(),
-                        &crate::registry::leader(&this.config),
-                    );
-                    this.open_disposable(text, window, cx);
-                }
-                Err((taken, error)) => {
-                    crate::usage::tally(cx).put_back(taken);
-                    log::warn!("usage.save_failed error={}", crate::logger::value(&error));
-                    this.show_error(&message!("Cannot save the usage counts: {}", error), cx);
-                }
-            });
-        })
-        .detach();
-    }
-
-    /// zz が作った Markdown（キーの台帳・使用回数の表）を、読むだけの使い捨てのタブで開く。同じ中身のタブ
+    /// zz が作った Markdown（キーの台帳）を、読むだけの使い捨てのタブで開く。同じ中身のタブ
     /// （使い捨てのまま）があれば、新しく開かずにそのタブを選ぶ
     fn open_disposable(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
         let open = self.slots_in_order().find_map(|(tab, slot)| {
@@ -1778,7 +1732,7 @@ impl Workspace {
                 // 最後のタブを閉じた。OS の閉じるボタンと同じく、閉じる前に空のセッションを書き出し、閉じたタブが
                 // 裏で書いている保存（`:q!`）と一緒に、書き終えるのを待ってから閉じる
                 TabsEffect::CloseWindow => {
-                    if self.exit_wait_lets_window_close("close", window, cx) {
+                    if self.exit_wait_lets_window_close(window, cx) {
                         window.remove_window();
                     }
                 }
@@ -2126,7 +2080,7 @@ impl Workspace {
 /// `Cmd-1`〜`Cmd-8` の受け口。Action は番号ごとに別の型なので、型と番号（0 始まり）の表から作る
 macro_rules! select_tab_actions {
     ($root:expr, $cx:expr, [$($action:ident => $index:expr),* $(,)?]) => {
-        $root$(.on_command($cx.listener(|this, _: &$action, window, cx| {
+        $root$(.on_action($cx.listener(|this, _: &$action, window, cx| {
             this.select_index($index, window, cx);
         })))*
     };
@@ -2136,31 +2090,31 @@ impl Workspace {
     /// タブの並びへの操作の受け口
     fn tab_actions(root: Div, cx: &mut Context<Self>) -> Div {
         let root = root
-            .on_command(cx.listener(|this, _: &NewTab, window, cx| {
+            .on_action(cx.listener(|this, _: &NewTab, window, cx| {
                 this.open(Open::Untitled, window, cx);
             }))
-            .on_command(cx.listener(|this, _: &CloseTab, window, cx| {
+            .on_action(cx.listener(|this, _: &CloseTab, window, cx| {
                 this.request_close(this.tabs.selected(), window, cx);
             }))
-            .on_command(cx.listener(|this, _: &ReopenClosedTab, window, cx| {
+            .on_action(cx.listener(|this, _: &ReopenClosedTab, window, cx| {
                 this.reopen_closed_tab(window, cx);
             }))
-            .on_command(cx.listener(|this, _: &CloseOtherTabs, window, cx| {
+            .on_action(cx.listener(|this, _: &CloseOtherTabs, window, cx| {
                 this.close_others(Others::All, window, cx);
             }))
-            .on_command(cx.listener(|this, _: &CloseTabsToRight, window, cx| {
+            .on_action(cx.listener(|this, _: &CloseTabsToRight, window, cx| {
                 this.close_others(Others::ToRight, window, cx);
             }))
-            .on_command(cx.listener(|this, _: &NextTab, window, cx| {
+            .on_action(cx.listener(|this, _: &NextTab, window, cx| {
                 this.send(TabsEvent::SelectNext, window, cx);
             }))
-            .on_command(cx.listener(|this, _: &PreviousTab, window, cx| {
+            .on_action(cx.listener(|this, _: &PreviousTab, window, cx| {
                 this.send(TabsEvent::SelectPrevious, window, cx);
             }))
-            .on_command(cx.listener(|this, _: &SelectLastTab, window, cx| {
+            .on_action(cx.listener(|this, _: &SelectLastTab, window, cx| {
                 this.send(TabsEvent::SelectLast, window, cx);
             }))
-            .on_command(cx.listener(|this, _: &TogglePin, window, cx| {
+            .on_action(cx.listener(|this, _: &TogglePin, window, cx| {
                 this.send(TabsEvent::TogglePin(this.tabs.selected()), window, cx);
             }));
         select_tab_actions!(root, cx, [
@@ -2177,15 +2131,15 @@ impl Workspace {
 
     /// ファイルと設定への操作の受け口
     fn file_actions(root: Div, cx: &mut Context<Self>) -> Div {
-        root.on_command(cx.listener(|this, _: &Save, window, cx| this.save(window, cx)))
-            .on_command(cx.listener(|this, _: &SaveAs, window, cx| this.save_as(window, cx)))
-            .on_command(cx.listener(|this, _: &SaveOverwriting, window, cx| {
+        root.on_action(cx.listener(|this, _: &Save, window, cx| this.save(window, cx)))
+            .on_action(cx.listener(|this, _: &SaveAs, window, cx| this.save_as(window, cx)))
+            .on_action(cx.listener(|this, _: &SaveOverwriting, window, cx| {
                 this.save_overwriting(window, cx);
             }))
-            .on_command(cx.listener(|this, _: &ReloadFile, window, cx| {
+            .on_action(cx.listener(|this, _: &ReloadFile, window, cx| {
                 this.reload_file(window, cx);
             }))
-            .on_command(cx.listener(|_, _: &OpenFile, window, cx| {
+            .on_action(cx.listener(|_, _: &OpenFile, window, cx| {
                 Self::ask_for_files(true, window, cx, |this, paths, window, cx| {
                     this.open_paths(&paths, window, cx);
                 });
@@ -2193,33 +2147,30 @@ impl Workspace {
             .on_action(cx.listener(|this, action: &OpenRecent, window, cx| {
                 this.open_path(&action.path, window, cx);
             }))
-            .on_command(cx.listener(|this, _: &OpenSettings, window, cx| {
+            .on_action(cx.listener(|this, _: &OpenSettings, window, cx| {
                 this.open_settings(window, cx);
             }))
-            .on_command(cx.listener(|this, _: &OpenLog, window, cx| this.open_log(window, cx)))
-            .on_command(cx.listener(|this, _: &actions::ShowKeys, window, cx| {
+            .on_action(cx.listener(|this, _: &OpenLog, window, cx| this.open_log(window, cx)))
+            .on_action(cx.listener(|this, _: &actions::ShowKeys, window, cx| {
                 this.open_keys(window, cx);
             }))
-            .on_command(cx.listener(|this, _: &actions::ShowUsage, window, cx| {
-                this.open_usage(window, cx);
-            }))
-            .on_command(cx.listener(|this, _: &actions::RecordScene, window, cx| {
+            .on_action(cx.listener(|this, _: &actions::RecordScene, window, cx| {
                 this.record_scene(window, cx);
             }))
-            .on_command(cx.listener(|this, _: &actions::StopRecording, _, cx| {
+            .on_action(cx.listener(|this, _: &actions::StopRecording, _, cx| {
                 this.stop_recording(recording::StopBy::Palette, cx);
             }))
-            .on_command(cx.listener(Self::install_zz_command))
-            .on_command(cx.listener(|this, _: &OpenThemesFolder, _, cx| {
+            .on_action(cx.listener(Self::install_zz_command))
+            .on_action(cx.listener(|this, _: &OpenThemesFolder, _, cx| {
                 this.open_folder(crate::paths::themes_dir(), cx);
             }))
-            .on_command(cx.listener(|this, _: &OpenSyntaxFolder, _, cx| {
+            .on_action(cx.listener(|this, _: &OpenSyntaxFolder, _, cx| {
                 this.open_folder(crate::paths::syntax_dir(), cx);
             }))
-            .on_command(cx.listener(|this, _: &ToggleVim, window, cx| {
+            .on_action(cx.listener(|this, _: &ToggleVim, window, cx| {
                 this.toggle_vim(window, cx);
             }))
-            .on_command(cx.listener(|this, _: &actions::CycleTabStyle, _, cx| {
+            .on_action(cx.listener(|this, _: &actions::CycleTabStyle, _, cx| {
                 this.cycle_tab_style(cx);
             }))
             .on_action(
@@ -2229,17 +2180,17 @@ impl Workspace {
             )
             // 終了。失うものがなければ、アプリの受け口（どのウインドウも書き終えるのを待ってから終了する）に渡す。
             // 確かめるときは、答えを待ってウインドウを閉じる（ウインドウがなくなればアプリは終わる）
-            .on_command(cx.listener(|this, _: &Quit, window, cx| {
+            .on_action(cx.listener(|this, _: &Quit, window, cx| {
                 if this.loss_lets_window_close(window, cx) {
                     cx.propagate();
                 }
             }))
-            .on_command(cx.listener(|this, _: &CopyPath, _, cx| this.copy_path(cx)))
-            .on_command(cx.listener(|this, _: &RevealInFileManager, _, cx| {
+            .on_action(cx.listener(|this, _: &CopyPath, _, cx| this.copy_path(cx)))
+            .on_action(cx.listener(|this, _: &RevealInFileManager, _, cx| {
                 this.reveal_in_file_manager(cx);
             }))
             // 届くのは Linux だけ（macOS には F10 の割り当ても ≡ ボタンもない）
-            .on_command(cx.listener(|this, _: &actions::OpenAppMenu, window, cx| {
+            .on_action(cx.listener(|this, _: &actions::OpenAppMenu, window, cx| {
                 this.show_app_menu(window, cx);
             }))
     }

@@ -229,7 +229,7 @@ mod tests {
             file("session/o/2-1.txt", Some(b"\x00before ZZSECRET after\xff")),
             file("recordings/ZZSECRET/scene.toml", Some(b"keys = \"j\"")),
             file("logs/zz.log", None),
-            file("usage.toml", Some(b"ZZSECRE")),
+            file("notes.toml", Some(b"ZZSECRE")),
         ];
         assert_eq!(
             kept(&files, "ZZSECRET"),
@@ -262,8 +262,8 @@ mod tests {
             mark: "draft.txt".to_string(),
             files: heads.iter().map(ToString::to_string).collect(),
         };
-        let all = expect(&["session", "recent.json", "recordings/", "usage"]);
-        assert_eq!(missing(&files, &all), ["recent.json", "usage"]);
+        let all = expect(&["session", "recent.json", "recordings/", "notes"]);
+        assert_eq!(missing(&files, &all), ["recent.json", "notes"]);
         assert_eq!(missing(&files, &expect(&["session"])), Vec::<&str>::new());
         assert_eq!(missing(&[], &expect(&["session"])), ["session"]);
     }

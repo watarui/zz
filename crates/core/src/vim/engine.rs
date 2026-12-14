@@ -78,6 +78,7 @@ use crate::key::{Key, KeyInput, Modifier};
 use crate::text::history::{EditHistory, SavedLines};
 use crate::text::{Patched, TextSource};
 
+use super::Vim;
 use super::effect::{Notice, Reaction, VimEffect};
 use super::input::{Event, View};
 use super::keymap;
@@ -86,7 +87,6 @@ use super::state::{
     Visual, VisualKind,
 };
 use super::text::{DisplayColumn, VimText};
-use super::{Vim, VimUse};
 
 pub(super) use repeat::changed_span;
 
@@ -97,12 +97,12 @@ pub(super) fn handle<T: TextSource + ?Sized>(
 ) -> Reaction {
     vim.failed = false;
     vim.step_cut = None;
-    // 使った割り当てと打ち始めのカーソルは、外側の入口（打ったキー・確定したコマンドなど）ごとに決め直す。中の再生
+    // 走った Ex コマンドと打ち始めのカーソルは、外側の入口（打ったキー・確定したコマンドなど）ごとに決め直す。中の再生
     // （`.`・マクロ・`:g`）もこの入口を通るが、そのキーは始めたコマンドの中（`Q` `:g` が入れた割り当ても残す）
     let outermost = !vim.replaying();
     let typing = vim.mode().types_text();
     if outermost {
-        vim.used = None;
+        vim.ran_ex = None;
         placed_cursors::begin_key(vim, &event, view.selection.start);
         note_undo_origin(vim, event, view);
     }
@@ -139,7 +139,6 @@ pub(super) fn handle<T: TextSource + ?Sized>(
         force,
         register_one: false,
         ex_origin: None,
-        pressed: pressed_key(event),
         text,
         view,
         out: Vec::new(),
@@ -290,22 +289,6 @@ fn unaliased(input: KeyInput, typing: bool) -> KeyInput {
     }
 }
 
-/// 打ったキーそのものが表のキー（文字か、Ctrl と文字）なら、そのキー。矢印・Enter・Backspace（引く前に `h` `j`
-/// `k` `l` `+` に読み替える）や Shift と矢印など、表の外のキーと、キーでない入力は `None`（使った割り当てとして
-/// 数えない）。`PageDown` / `PageUp` は、入口で読み替えた `Ctrl-F` / `Ctrl-B` にする（読み替えたあとの状態は、
-/// `Ctrl-F` / `Ctrl-B` を打ったときと同じ）
-fn pressed_key(event: Event<'_>) -> Option<keymap::VimKey> {
-    let Event::Key(input) = event else {
-        return None;
-    };
-    let input = paged(input);
-    match (input.key, input.modifier) {
-        (Key::Char(ch), Modifier::None) => Some(keymap::VimKey::Char(ch)),
-        (Key::Char(ch), Modifier::Control) => Some(keymap::VimKey::Control(ch)),
-        _ => None,
-    }
-}
-
 /// 1 回の [`Vim::handle`] の間の作業場所。状態（`vim`）を書き換え、エディタへの依頼を `out` に積む
 struct Step<'v, 'a, T: TextSource + ?Sized> {
     vim: &'v mut Vim,
@@ -320,9 +303,6 @@ struct Step<'v, 'a, T: TextSource + ?Sized> {
     register_one: bool,
     /// `:` で確定した Ex コマンドを始めたときのカーソル（`:` を開く前の位置へ戻した所。[`Step::ex_cursor`]）
     ex_origin: Option<usize>,
-    /// 打ったキーそのものが表のキーなら、そのキー（[`pressed_key`]）。表の行を使ったと
-    /// 数えるのは、このキーで引いた行だけ（矢印で引いた `h` や、Shift と矢印で打つ `v` は数えない）
-    pressed: Option<keymap::VimKey>,
     text: VimText<'a, T>,
     view: &'v View<'a, T>,
     out: Vec<VimEffect>,
@@ -749,13 +729,6 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             self.replace_saving(range, text, saved);
         }
         self.move_cursor(target);
-    }
-
-    /// 割り当ての表の行か Ex コマンドの一覧の行を使った（[`super::Vim::used`]）。再生の中なら何もしない
-    fn note_use(&mut self, used: VimUse) {
-        if !self.vim.replaying() {
-            self.vim.used = Some(used);
-        }
     }
 
     fn notify(&mut self, notice: Notice) {

@@ -11,7 +11,6 @@ use zz_core::app::recent_commands::RecentCommands;
 use zz_core::app::recent_files::RecentFiles;
 use zz_core::app::setup::SetupChoice;
 use zz_core::app::state_file::StateFile;
-use zz_core::app::usage::{UsageDelta, UsageTotals};
 use zz_core::cli::Launch;
 use zz_core::i18n::Message;
 
@@ -20,7 +19,7 @@ use crate::host::config_file::Loaded;
 use crate::host::definitions::Definitions;
 use crate::host::recording_store::RecordingFiles;
 use crate::host::session::Session;
-use crate::host::{recent_store, recording_store, usage_store};
+use crate::host::{recent_store, recording_store};
 
 /// 設定フォルダ・状態フォルダ・データフォルダの仕事 1 回分: 何をするかと、結果の返し先
 #[derive(Debug)]
@@ -70,13 +69,6 @@ pub enum DataJob {
         recent: RecentCommands,
         reply: Reply<std::io::Result<()>>,
     },
-    /// 使用回数の累計を読む
-    ReadUsage { reply: Reply<UsageTotals> },
-    /// 使用回数の増分を累計に足して書き戻し、足したあとの累計を返す
-    AddUsage {
-        delta: UsageDelta,
-        reply: Reply<std::io::Result<UsageTotals>>,
-    },
     /// 入力の記録のフォルダを新しく作って書き、作ったフォルダを返す
     SaveRecording {
         files: RecordingFiles,
@@ -121,8 +113,6 @@ pub enum DataKind {
     SaveRecent,
     ReadRecentCommands,
     SaveRecentCommands,
-    ReadUsage,
-    AddUsage,
     SaveRecording,
     RewriteRecording,
     RemoveRecording,
@@ -191,8 +181,6 @@ impl DataJob {
             Self::SaveRecent { .. } => DataKind::SaveRecent,
             Self::ReadRecentCommands { .. } => DataKind::ReadRecentCommands,
             Self::SaveRecentCommands { .. } => DataKind::SaveRecentCommands,
-            Self::ReadUsage { .. } => DataKind::ReadUsage,
-            Self::AddUsage { .. } => DataKind::AddUsage,
             Self::SaveRecording { .. } => DataKind::SaveRecording,
             Self::RewriteRecording { .. } => DataKind::RewriteRecording,
             Self::RemoveRecording { .. } => DataKind::RemoveRecording,
@@ -217,14 +205,12 @@ impl DataJob {
             Self::ReadState { reply } => reply.is_closed(),
             Self::ReadRecent { reply, .. } => reply.is_closed(),
             Self::ReadRecentCommands { reply } => reply.is_closed(),
-            Self::ReadUsage { reply } => reply.is_closed(),
             Self::MakeConfig { .. }
             | Self::WriteBundledThemes { .. }
             | Self::SaveState { .. }
             | Self::ChangeState { .. }
             | Self::SaveRecent { .. }
             | Self::SaveRecentCommands { .. }
-            | Self::AddUsage { .. }
             | Self::SaveRecording { .. }
             | Self::RewriteRecording { .. }
             | Self::RemoveRecording { .. }
@@ -249,7 +235,6 @@ impl DataKind {
             Self::ReadRecentCommands | Self::SaveRecentCommands => {
                 data_file(recent_store::COMMANDS_FILE_NAME)
             }
-            Self::ReadUsage | Self::AddUsage => data_file(usage_store::FILE_NAME),
             Self::SaveRecording | Self::RewriteRecording | Self::RemoveRecording => {
                 data_file(recording_store::DIR_NAME)
             }
@@ -274,8 +259,6 @@ impl DataKind {
             | Self::ChangeState
             | Self::ReadRecent
             | Self::ReadRecentCommands
-            | Self::ReadUsage
-            | Self::AddUsage
             | Self::SaveRecording
             | Self::RewriteRecording
             | Self::RemoveRecording
@@ -330,12 +313,6 @@ pub fn run(job: DataJob, context: &super::Context) {
         }
         DataJob::SaveRecentCommands { recent, reply } => {
             let _ = reply.try_send(recent_store::save_commands(&recent));
-        }
-        DataJob::ReadUsage { reply } => {
-            let _ = reply.try_send(usage_store::load());
-        }
-        DataJob::AddUsage { delta, reply } => {
-            let _ = reply.try_send(context.usage.merge(&delta));
         }
         DataJob::SaveRecording { files, reply } => {
             let _ = reply.try_send(recording_store::save(&files));

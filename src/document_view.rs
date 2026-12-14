@@ -126,7 +126,6 @@ use crate::actions::{NextDiffChange, PREVIEW_CONTEXT, PreviousDiffChange, TABLE_
 use crate::highlight::editor_background;
 use crate::highlight::{ColumnColors, FieldTints};
 use crate::host::Host;
-use crate::registry::OnCommand as _;
 use crate::rope_text::RopeText;
 use change_marks::ChangeMarksView;
 use cursor::Blink;
@@ -1240,32 +1239,32 @@ impl DocumentView {
     fn with_feature_actions(element: Div, cx: &mut Context<Self>) -> Div {
         element
             // 差分の一覧は一覧の変更の間、テキストは変更箇所の印の間を動く（表・プレビューでは動かない）
-            .on_command(cx.listener(|this, _: &NextDiffChange, window, cx| {
+            .on_action(cx.listener(|this, _: &NextDiffChange, window, cx| {
                 this.jump_to_change(Direction::Forward, window, cx);
             }))
-            .on_command(cx.listener(|this, _: &PreviousDiffChange, window, cx| {
+            .on_action(cx.listener(|this, _: &PreviousDiffChange, window, cx| {
                 this.jump_to_change(Direction::Backward, window, cx);
             }))
-            .on_command(cx.listener(Self::open_find))
-            .on_command(cx.listener(Self::open_replace))
-            .on_command(cx.listener(Self::close_find))
-            .on_command(cx.listener(Self::find_next))
-            .on_command(cx.listener(Self::find_previous))
-            .on_command(cx.listener(Self::use_selection_for_find))
-            .on_command(cx.listener(Self::select_next_occurrence))
-            .on_command(cx.listener(Self::revert_change))
-            .on_command(cx.listener(Self::open_field_edit))
+            .on_action(cx.listener(Self::open_find))
+            .on_action(cx.listener(Self::open_replace))
+            .on_action(cx.listener(Self::close_find))
+            .on_action(cx.listener(Self::find_next))
+            .on_action(cx.listener(Self::find_previous))
+            .on_action(cx.listener(Self::use_selection_for_find))
+            .on_action(cx.listener(Self::select_next_occurrence))
+            .on_action(cx.listener(Self::revert_change))
+            .on_action(cx.listener(Self::open_field_edit))
             // 変更箇所の印の右クリックのメニュー（押した印の行を値に持つので、コマンドの表の外）
             .on_action(cx.listener(Self::open_diff_here))
             .on_action(cx.listener(Self::revert_change_here))
-            .on_command(cx.listener(Self::toggle_soft_wrap))
-            .on_command(cx.listener(Self::toggle_line_numbers))
-            .on_command(cx.listener(Self::toggle_invisibles))
-            .on_command(cx.listener(Self::toggle_highlight))
-            .on_command(cx.listener(Self::toggle_field_masking))
-            .on_command(cx.listener(Self::toggle_read_only))
-            .on_command(cx.listener(Self::toggle_preview))
-            .on_command(cx.listener(Self::toggle_key_guide))
+            .on_action(cx.listener(Self::toggle_soft_wrap))
+            .on_action(cx.listener(Self::toggle_line_numbers))
+            .on_action(cx.listener(Self::toggle_invisibles))
+            .on_action(cx.listener(Self::toggle_highlight))
+            .on_action(cx.listener(Self::toggle_field_masking))
+            .on_action(cx.listener(Self::toggle_read_only))
+            .on_action(cx.listener(Self::toggle_preview))
+            .on_action(cx.listener(Self::toggle_key_guide))
     }
 }
 

@@ -127,18 +127,6 @@ const OUTFLOWS: &[(&str, &str, usize, &str)] = &[
         "入力の記録（場面と本文のファイル）。機微なタブが開いている間は始めず、途中で開いたら書かずに捨てる",
     ),
     (
-        "host/usage_store.rs",
-        "write_replacing",
-        1,
-        "使用回数。コマンドの ID・Ex の名前・Vim の表の行の名前だけ（Ex の引数は数えない）",
-    ),
-    (
-        "host/usage_store.rs",
-        "fs::rename",
-        1,
-        "読めなかった使用回数のファイルの退避（中身は書いたもののまま）",
-    ),
-    (
         "logger.rs",
         "File::create",
         1,
@@ -515,12 +503,6 @@ const OUTFLOWS: &[(&str, &str, usize, &str)] = &[
         "create_dir_all",
         1,
         "同梱のテーマを書き出す前に、設定フォルダの中のテーマのフォルダを作る",
-    ),
-    (
-        "host/usage_store.rs",
-        "create_dir_all",
-        1,
-        "使用回数を書くフォルダを作る",
     ),
     (
         "host/state_store.rs",

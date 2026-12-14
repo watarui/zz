@@ -11,7 +11,7 @@
 use std::ops::{Deref, DerefMut};
 
 use super::state::{Insert, Mode};
-use super::{Event, GraphemeWrap, HeadlessEditor, Reaction, Settings, Taken, VimEffect, VimUse};
+use super::{Event, GraphemeWrap, HeadlessEditor, Reaction, Settings, Taken, VimEffect};
 use crate::key::{Key, KeyInput, Millis, Modifier};
 use crate::text::StringText;
 
@@ -26,9 +26,6 @@ pub struct Harness {
     pub others: Vec<VimEffect>,
     /// 直前のキーを Vim が受け取ったか
     pub last_handled: bool,
-    /// Vim が使った割り当て（[`Vim::used`](super::Vim::used)）。Shell と同じく [`Self::handle`] のたびに、依頼を当てる前に読んで、
-    /// あれば足す
-    pub uses: Vec<VimUse>,
 }
 
 impl Deref for Harness {
@@ -68,7 +65,6 @@ impl Harness {
             messages: Vec::new(),
             others: Vec::new(),
             last_handled: true,
-            uses: Vec::new(),
         }
     }
 
@@ -137,7 +133,7 @@ impl Harness {
             Taken::Editor | Taken::Nobody => self.last_handled = false,
             Taken::CommandLine => {}
         }
-        self.collect(pressed.requests, pressed.uses);
+        self.collect(pressed.requests);
     }
 
     /// コマンドラインに入力して Enter を押す
@@ -149,19 +145,18 @@ impl Harness {
     /// Vim に `event` を渡し、返った依頼を当てる（[`HeadlessEditor::handle`]）。当てなかった依頼をためる
     pub fn handle(&mut self, event: Event<'_>) -> Reaction {
         let handled = self.editor.handle(event);
-        self.collect(handled.requests, handled.uses);
+        self.collect(handled.requests);
         handled.reaction
     }
 
-    /// 当てなかった依頼と使った割り当てをためる。知らせは文面にする
-    fn collect(&mut self, requests: Vec<VimEffect>, uses: Vec<VimUse>) {
+    /// 当てなかった依頼をためる。知らせは文面にする
+    fn collect(&mut self, requests: Vec<VimEffect>) {
         for request in requests {
             match request {
                 VimEffect::Notify(notice) => self.messages.push(notice.to_string()),
                 other => self.others.push(other),
             }
         }
-        self.uses.extend(uses);
     }
 }
 

@@ -13,7 +13,6 @@
 //! | [`tabs_tests`] | タブの操作の Action（番号・次 / 前・ピン留め・まとめて閉じる・パスのコピー・開く・落とす・Vim の `:wa` など）。ラベルジャンプの途中にタブを替えて戻る |
 //! | [`tab_bar_tests`] | タブバーのマウスの操作（選ぶ・閉じる・ピンを外す・中ボタン・右クリックとそのメニュー・並べ替え・左右のスクロール） |
 //! | [`palette_tests`] | パレットの開閉と実行（コマンド・ファイルの検索・テーマ・Vim の `:`・常に出す入力欄） |
-//! | [`palette_runs_tests`] | パレットに並ぶコマンドを 1 つずつパレットから実行すると、使用回数が 1 になる（コマンドごとの `#[test]`。足し忘れの見張り） |
 //! | [`everywhere_tests`] | すべてを検索の開閉（同じ操作で閉じる・Normal の Space 2 回）と選んだ行の実行、コマンドパレットの `recently used`、パレットの Undo / Redo |
 //! | [`double_shift_tests`] | Shift 2 回ですべてを検索を開く・閉じる（時刻・挟んだキー・マウス・スクロール・設定・変換中・前面でないとき・タブがいくつでも 1 回） |
 //! | [`arguments_tests`] | 起動の引数（`--diff`・`パス:行:列`・`+行`。開けないときの知らせ・始めの無題のタブを閉じるか） |
@@ -32,12 +31,11 @@
 //! | [`session_tests`] | セッションの書き出し（まとめて書く・保存していない本文・写しの使い回し・書けないときの知らせ） |
 //! | [`sensitive_tests`] | 機微なタブ（言語の定義の `sensitive = true`）をセッションと最近使ったファイルに残さない（機微になる・外れる・戻したタブ・読めないタブ・定義の読み直し） |
 //! | [`keys_tests`] | キーの台帳のタブ（パレットの `zz: show keys` と Vim の `:help`。読むだけの Markdown のタブ・開いていれば移る・確かめずに閉じる・セッションに残さない） |
-//! | [`usage_tests`] | 使用回数の表のタブ（パレットの `zz: show usage`。貯めた回数を書き戻して開く・同じ中身なら移る・数えないコマンド・書けないときは戻して知らせる・数えないときは書かない） |
 //! | [`cursor_blink_tests`] | カーソルの点滅（ウインドウやタブに戻ってきたら始めから数え直す） |
 //! | [`huge_line_tests`] | いちばん長い行がとても長いファイルを開く前に尋ねる（やめる・開く・1 つずつ・同じファイルは 1 回・引数と起動のときの無題のタブ・セッションと `:e!` では尋ねない） |
 //! | [`external_change_tests`] | ほかのアプリが書き換えたファイルを黙って上書きしない（Vim を使わないときの保存のキーとメニュー・パレットの上書きと読み直し・`:wa`・戻したタブ） |
 //! | [`visual_tab_switch_tests`] | Visual モードのまま `gt` 以外の入口（Ctrl-Tab・番号・タブバー・パレット・新しいタブ・差分のタブ）でタブを移ると、離れた文書は Visual モードを抜ける（同じタブ・ほかのタブを閉じたときは抜けない） |
-//! | [`zz_command_tests`] | パレットの `zz: install shell command`（外界に 1 回頼む・結果ごとの知らせとログ・キーもメニューもない・使用回数） |
+//! | [`zz_command_tests`] | パレットの `zz: install shell command`（外界に 1 回頼む・結果ごとの知らせとログ・キーもメニューもない） |
 //! | [`prompt_tests`] | zz のコンポーネントの問いの窓（キーで答える・後ろの本文とタブとパレットと Shift 2 回にキーもクリックも届かない・答えたら本文に戻る・`Root` で包んだウインドウの Tab と取り消しのキー）。このモジュールだけが窓を入れる |
 
 use std::cell::RefCell;
@@ -85,7 +83,6 @@ mod keys_tests;
 mod measure_tests;
 mod new_file_tests;
 mod notice_log_tests;
-mod palette_runs_tests;
 mod palette_tests;
 mod populate_tests;
 mod prompt_tests;
@@ -100,7 +97,6 @@ mod tab_bar_tests;
 mod tab_style_tests;
 mod table_focus_tests;
 mod tabs_tests;
-mod usage_tests;
 mod vim_keys_tests;
 mod visual_tab_switch_tests;
 mod zz_command_tests;

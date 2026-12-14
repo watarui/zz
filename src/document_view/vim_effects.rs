@@ -26,7 +26,7 @@ use zz_core::transform::typing::{
 use zz_core::user_text::UserText;
 use zz_core::vim::{
     CommandLineKind, Event, ModeKind, Notice, Reaction, ScreenRow, ScreenRows, SelectionHead,
-    Settings, View, Viewport, Vim, VimEffect, VimOption, VimUse, VisibleLines, Wrap,
+    Settings, View, Viewport, Vim, VimEffect, VimOption, VisibleLines, Wrap,
 };
 
 use super::command_line::ExUi;
@@ -69,9 +69,6 @@ pub(super) struct VimSide {
     /// Vim が頼んだ置き換え（[`VimEffect::Replace`]）を当てている間。記録したその置き換えは、置いたカーソルに
     /// 知らせない（Vim が自分で数える。知らせると 2 度ずれる）
     pub(super) replacing: bool,
-    /// 使用回数に数えないキーを Vim に渡している入れ子の深さ（0 なら数える）。`:norm` が打つキー（数えると、1000 行に
-    /// 当てた `:norm dd` で `d` が 1000 増える）と、表表示がコマンドラインを開くために渡す `:`（表が数えた）
-    pub(super) uncounted: usize,
 }
 
 impl VimSide {
@@ -91,7 +88,6 @@ impl VimSide {
             failed: false,
             clipboard_unread: false,
             replacing: false,
-            uncounted: 0,
         }
     }
 
@@ -387,8 +383,7 @@ impl DocumentView {
     }
 
     /// Vim に `event` を渡し、反応を返す（依頼は当てない）。Vim に渡す元に戻す履歴は、今のテキストに追いついたもの
-    /// （マクロの中の `u` を写しで当てる）。走った割り当ての表の行か Ex コマンドの一覧の行は、使用回数に数える
-    /// （[`VimSide::uncounted`] の間は数えない）。`:` の確定は、Event → Effect の行（`ex.handled`）と走った一覧の行の
+    /// （マクロの中の `u` を写しで当てる）。`:` の確定は、Event → Effect の行（`ex.handled`）と走った一覧の行の
     /// 名前（`ex.ran`）を debug に書く（ほかの Event は `vim.handled` を trace に）。
     ///
     /// テキストは行を Rope から読み、全文が要るとき（検索）だけ版の写しを借りる（写すのは版ごとに 1 回。`/` で打つ
@@ -432,16 +427,10 @@ impl DocumentView {
             );
         let _span = crate::instrument::span("vim.key");
         let reaction = self.vim.machine.handle(event, &view);
-        // 依頼を当てる前に読む（当てる間に Vim に渡す知らせ（元に戻したあとの選択の変化など）で消える）。
-        // 読むのは 1 回で、数えるのにもログに書くのにも使う
-        let used = self.vim.machine.used();
+        // 依頼を当てる前に読む（当てる間に Vim に渡す知らせ（元に戻したあとの選択の変化など）で消える）
+        let ran_ex = self.vim.machine.ran_ex();
         if let Some(event) = self.vim.machine.cursors_event() {
             super::placed_cursors::log_event(event);
-        }
-        if self.vim.uncounted == 0
-            && let Some(used) = used
-        {
-            crate::usage::tally(cx).count_vim(used);
         }
         // Event → Effect の行。Event と反応は別々に上限で切る（貼り付けた本文・クリップボードの全部を持つものでも
         // 行が伸びない）。`:` の確定は、どのコマンドが走ったかを追えるよう debug に書く（打った文字は伏せた形で
@@ -462,7 +451,7 @@ impl DocumentView {
         }
         // 走った Ex コマンドの一覧の行の名前（一覧にある決まった名前なので debug に書く）。再生の中（`:g` の中の
         // コマンド・マクロ・`@:`）で走ったものは入らない（`:g` そのものは入る）。`:norm` が打つキーはキーの行だけ
-        if let Some(VimUse::Ex(name)) = used {
+        if let Some(name) = ran_ex {
             log::debug!("ex.ran name={}", crate::logger::value(name));
         }
         // ラベルジャンプの終わり（ラベルを出していた途中だけ）。跳んだ先の位置だけを書く（打ったキーと中身は上の trace に）

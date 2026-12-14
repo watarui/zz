@@ -130,12 +130,10 @@ fn only_requests_not_applied_come_back_even_after_undo() {
             from: vec![0..1],
         }]
     );
-    assert_eq!(deleted.uses.len(), 1, "x の割り当て");
     assert_eq!(editor.text.as_str(), "bc\n");
     let undone = press(&mut editor, Key::Char('u'));
     assert_eq!(undone.taken, Taken::Vim);
     assert_eq!(undone.requests, []);
-    assert_eq!(undone.uses.len(), 1, "u の割り当てだけ");
     assert_eq!(editor.text.as_str(), "abc\n");
     assert_eq!((editor.undo_steps(), editor.redo_steps()), (0, 1));
     assert_eq!(editor.selection, 0..0);
@@ -181,7 +179,7 @@ fn a_replacement_that_cannot_be_recorded_is_not_applied() {
             text: "x".into(),
             saved: SavedLines::Changed,
         };
-        editor.apply(&[replace], &mut Vec::new(), &mut Vec::new());
+        editor.apply(&[replace], &mut Vec::new());
         assert_eq!(editor.text.as_str(), "abあ\n", "{range:?}");
     }
     assert_eq!((editor.undo_steps(), editor.revision()), (0, before));
@@ -193,7 +191,7 @@ fn breaking_a_line_with_a_strip_out_of_the_text_does_not_panic() {
     let mut editor = editor("ab");
     editor.selection = 1..1;
     let effect = VimEffect::BreakLine { strip: 0..100 };
-    editor.apply(&[effect], &mut Vec::new(), &mut Vec::new());
+    editor.apply(&[effect], &mut Vec::new());
     assert_eq!(editor.text.as_str(), "a\nb");
     assert!(editor.selection.end <= editor.text.as_str().len());
 }

@@ -30,7 +30,6 @@ use crate::host::Answer;
 use crate::i18n::t;
 use crate::palette_entries;
 use crate::palette_view::{self, PaletteContent, PaletteEvent, PaletteView, Placement};
-use crate::registry::OnCommand as _;
 use crate::tab_content::TabContent;
 
 /// タブバーの下に常に出す入力欄の行の高さ
@@ -129,19 +128,19 @@ impl PaletteClosedBy {
 impl Workspace {
     /// パレット（コマンド・ファイルの検索・すべてを検索・テーマの選択）を開く操作の受け口
     pub(super) fn palette_actions(root: Div, cx: &mut Context<Self>) -> Div {
-        root.on_command(cx.listener(|this, _: &ToggleCommandPalette, window, cx| {
+        root.on_action(cx.listener(|this, _: &ToggleCommandPalette, window, cx| {
             this.toggle_command_palette(window, cx);
         }))
-        .on_command(cx.listener(|this, _: &GoToFile, window, cx| {
+        .on_action(cx.listener(|this, _: &GoToFile, window, cx| {
             this.go_to_file(window, cx);
         }))
-        .on_command(cx.listener(|this, _: &SelectTheme, window, cx| {
+        .on_action(cx.listener(|this, _: &SelectTheme, window, cx| {
             this.select_theme(window, cx);
         }))
-        .on_command(cx.listener(|this, _: &ToggleSearchEverywhere, window, cx| {
+        .on_action(cx.listener(|this, _: &ToggleSearchEverywhere, window, cx| {
             this.search_everywhere(window, cx);
         }))
-        .on_command(cx.listener(|this, _: &RunSetup, window, cx| {
+        .on_action(cx.listener(|this, _: &RunSetup, window, cx| {
             this.start_setup(SetupOrigin::Command, window, cx);
         }))
     }
@@ -276,7 +275,6 @@ impl Workspace {
                 self.close_palette(PaletteClosedBy::Chosen, window, cx);
                 if let Some(id) = *id {
                     self.remember_command(id, cx);
-                    count_palette_run(run, id, cx);
                 }
                 self.run_command(run.clone(), window, cx);
             }
@@ -481,16 +479,5 @@ const fn run_kind(run: &palette_entries::Run) -> &'static str {
         palette_entries::Run::Document(_) => "document",
         palette_entries::Run::Compare(_) => "compare",
         palette_entries::Run::File(_) => "file",
-    }
-}
-
-/// パレットで選んだコマンド `id` の使用回数を数える。Action を送らずに直に走らせるもの（表示の切り替え・比べる）だけ
-/// （Action を送るものは受け口で数える。ここでも数えると 2 回になる）
-fn count_palette_run(run: &palette_entries::Run, id: CommandId, cx: &mut App) {
-    match run {
-        palette_entries::Run::Document(_) | palette_entries::Run::Compare(_) => {
-            crate::usage::tally(cx).count_command(id);
-        }
-        palette_entries::Run::Action(_) | palette_entries::Run::File(_) => {}
     }
 }

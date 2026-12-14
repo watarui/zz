@@ -37,7 +37,6 @@ use zz_core::text::TextSource;
 use super::records::field_message;
 use super::{Body, DocumentView};
 use crate::actions::{CancelRecordFieldEdit, RECORD_FIELD_CONTEXT};
-use crate::registry::OnCommand as _;
 
 /// バーの左（項目の種類・名前・桁）。テストと場面が探す名前
 pub(super) const NAME_ID: &str = "field-edit-name";
@@ -194,7 +193,7 @@ impl FieldEditView {
             .flex_1()
             .min_w_0()
             .gap_3()
-            .on_command(cx.listener(|this, _: &CancelRecordFieldEdit, window, cx| {
+            .on_action(cx.listener(|this, _: &CancelRecordFieldEdit, window, cx| {
                 this.send_field_edit(FieldEditEvent::Cancelled, window, cx);
             }))
             .child(div().id(NAME_ID).flex_none().child(name).test_support())

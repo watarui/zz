@@ -10,7 +10,7 @@
 //! 1 つの trait にまとめたのは、差し替える単位が「本物の環境か、テストの環境か」の 1 つだけだから
 //! （ファイルだけ本物で設定は偽物、という組み合わせは要らない）。
 //!
-//! ファイルシステムに触る層（ファイル・セッション・設定ファイル・状態ファイル・最近使ったもの・使用回数・入力の
+//! ファイルシステムに触る層（ファイル・セッション・設定ファイル・状態ファイル・最近使ったもの・入力の
 //! 記録・`zz` コマンド）は、このモジュールの下の非公開のモジュールに置く。画面のコードからはブロックする関数が
 //! 見えないので、呼ぶとコンパイルが通らない。画面のコードが使う型と、ファイルに触らない関数だけを、ここから
 //! 公開する。
@@ -28,7 +28,6 @@ use zz_core::app::recent_commands::RecentCommands;
 use zz_core::app::recent_files::RecentFiles;
 use zz_core::app::save_method::{Abandon, WritePhase};
 use zz_core::app::state_file::StateFile;
-use zz_core::app::usage::{UsageDelta, UsageTotals};
 use zz_core::encoding::FileMode;
 use zz_core::git::GitInfo;
 use zz_core::syntax::Sensitivity;
@@ -47,7 +46,6 @@ mod recent_store;
 mod recording_store;
 mod session;
 mod state_store;
-mod usage_store;
 mod zz_command;
 
 pub use config_file::{Loaded, UnusableReason, log_loaded};
@@ -260,17 +258,6 @@ pub trait Host: Send + Sync {
             recent,
             reply,
         }))
-    }
-
-    /// 使用回数の累計を読む（ない・読めない・壊れているときは空。壊れたファイルは、次に書き戻すときに退ける）
-    fn read_usage(&self) -> HostFuture<UsageTotals> {
-        answer_of(ask(self, |reply| DataJob::ReadUsage { reply }))
-    }
-
-    /// 使用回数の増分を累計に足して書き戻し（読む → 足す → 書く。ファイルがなければ作り、壊れていれば退けて
-    /// 作り直す）、足したあとの累計を返す。数え始めた日がまだなければ今日にする（空の増分でも）
-    fn add_usage(&self, delta: UsageDelta) -> HostFuture<std::io::Result<UsageTotals>> {
-        answer_of(ask(self, |reply| DataJob::AddUsage { delta, reply }))
     }
 
     /// 入力の記録を、データフォルダの `recordings` の下の新しいフォルダ（名前は `files.name`。同じ名前があれば
@@ -847,30 +834,6 @@ mod tests {
         assert_eq!(unfinished.len(), 1);
         assert!(unfinished[0].same(&stuck));
         assert!(stuck.is_writing());
-    }
-
-    /// テストの環境は、書き戻された使用回数を足して覚える（数え始めた日は決まった日）。書けないようにすると失敗し、
-    /// 累計は変わらない
-    #[test]
-    fn memory_host_merges_usage() {
-        use zz_core::app::usage::{UsageDelta, UsageSection};
-
-        use super::memory::USAGE_TODAY;
-
-        let host = MemoryHost::default();
-        let mut delta = UsageDelta::default();
-        delta.add(UsageSection::App, "file.save", 2);
-        let add = |delta: &UsageDelta| smol::block_on(host.add_usage(delta.clone()));
-        let merged = add(&delta).unwrap();
-        assert_eq!(merged.since(), Some(USAGE_TODAY));
-        assert_eq!(
-            add(&delta).unwrap().count(UsageSection::App, "file.save"),
-            4
-        );
-        host.set_usage_writable(false);
-        assert!(add(&delta).is_err());
-        assert_eq!(smol::block_on(host.read_usage()), host.usage());
-        assert_eq!(host.usage().count(UsageSection::App, "file.save"), 4);
     }
 
     /// テストの環境は、書き出された入力の記録を覚える。同じ名前なら `-2`、書き直すと `scene.toml` が置き換わる。

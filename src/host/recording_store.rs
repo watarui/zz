@@ -15,8 +15,6 @@
 
 use std::path::{Component, Path, PathBuf};
 
-use zz_core::app::usage::utc_date;
-
 /// 記録を置くフォルダの名前（データフォルダの中）
 pub(super) const DIR_NAME: &str = if cfg!(debug_assertions) {
     "recordings.dev"
@@ -65,6 +63,28 @@ impl std::fmt::Debug for RecordingFiles {
             )
             .finish()
     }
+}
+
+/// 1970-01-01 からの日数を、その日の `YYYY-MM-DD`（UTC。先発グレゴリオ暦）にする。時計を読むのは Shell
+#[must_use]
+fn utc_date(days_since_epoch: u64) -> String {
+    // 3 月 1 日始まりの 400 年（146097 日）の周期で数える（0000-03-01 から 719468 日で 1970-01-01）
+    let days = u128::from(days_since_epoch) + 719_468;
+    let era = days / 146_097;
+    let day_of_era = days % 146_097;
+    let year_of_era =
+        (day_of_era - day_of_era / 1460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
+    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    // 3 月を 0 とした月
+    let month_from_march = (5 * day_of_year + 2) / 153;
+    let day = day_of_year - (153 * month_from_march + 2) / 5 + 1;
+    let (month, year_offset) = if month_from_march < 10 {
+        (month_from_march + 3, 0)
+    } else {
+        (month_from_march - 9, 1)
+    };
+    let year = era * 400 + year_of_era + year_offset;
+    format!("{year:04}-{month:02}-{day:02}")
 }
 
 /// 記録を始めた日時（1970-01-01 からの秒。UTC）を、フォルダの名前 `2026-12-10T04-08-33Z` にする

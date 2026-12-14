@@ -237,8 +237,7 @@ impl Workspace {
         if self.exit_wait.is_waiting() {
             return false;
         }
-        self.loss_lets_window_close(window, cx)
-            && self.exit_wait_lets_window_close("close", window, cx)
+        self.loss_lets_window_close(window, cx) && self.exit_wait_lets_window_close(window, cx)
     }
 
     /// ウインドウを閉じると失うものがないか。
@@ -288,7 +287,7 @@ impl Workspace {
             return true;
         };
         Self::confirm_then(&prompt, window, cx, |this, window, cx| {
-            if this.exit_wait_lets_window_close("close", window, cx) {
+            if this.exit_wait_lets_window_close(window, cx) {
                 window.remove_window();
             }
         });
@@ -308,7 +307,7 @@ impl Workspace {
 
     /// 閉じると決まったウインドウ（失うものを確かめ終えた。終了も）を、今閉じてよいか。このウインドウのタブ（閉じた
     /// タブも）が裏で書いている保存がなく、終わる前の書き出し（[`Self::request_exit_writes`]）もすぐ書き終えれば
-    /// `true`。`at` は書き出しのログに書く時の名前（`close`・`quit`）。
+    /// `true`。
     ///
     /// 待つものがあれば `false` を返し、画面のスレッドを止めずに待つ（[`Self::wait_then_close`]）。待つ間は覆い
     /// （[`ExitWaitView`]）が編集を止める。保存を待つときは、待つ前に 1 度セッションを書き出す（書いているタブは、
@@ -316,7 +315,6 @@ impl Workspace {
     /// `false`、もう待ち終えていれば `true`
     pub(super) fn exit_wait_lets_window_close(
         &mut self,
-        at: &'static str,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
@@ -328,15 +326,15 @@ impl Workspace {
         let saves = self.writes_in_flight(cx);
         if !saves.is_empty() {
             self.persist_now(cx);
-            self.wait_then_close(Stage::Saves, saves, at, window, cx);
+            self.wait_then_close(Stage::Saves, saves, window, cx);
             return false;
         }
-        self.request_exit_writes(at, cx);
+        self.request_exit_writes(cx);
         if self.exit_data_writes.finished_now() {
             self.exit_wait = ExitWait::Finished;
             return true;
         }
-        self.wait_then_close(Stage::Data, Vec::new(), at, window, cx);
+        self.wait_then_close(Stage::Data, Vec::new(), window, cx);
         false
     }
 
@@ -347,7 +345,6 @@ impl Workspace {
         &mut self,
         stage: Stage,
         saves: Vec<WriteOutcome>,
-        at: &'static str,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -357,7 +354,7 @@ impl Workspace {
             &cover,
             window,
             move |this, _, _: &QuitWithoutWaiting, window, cx| {
-                this.quit_without_waiting(at, window, cx);
+                this.quit_without_waiting(window, cx);
             },
         );
         window.focus(&cover.focus_handle(cx), cx);
@@ -380,7 +377,7 @@ impl Workspace {
                     end.await;
                 }
             }
-            let Ok(Some(data)) = this.update(cx, |this, cx| this.start_data_wait(at, cx)) else {
+            let Ok(Some(data)) = this.update(cx, Self::start_data_wait) else {
                 return;
             };
             data.await;
@@ -425,7 +422,6 @@ impl Workspace {
     /// 終わる Future（もう待っていなければ `None`）
     fn start_data_wait(
         &mut self,
-        at: &'static str,
         cx: &mut Context<Self>,
     ) -> Option<impl Future<Output = ()> + use<>> {
         let ExitWait::Waiting(waiting) = &mut self.exit_wait else {
@@ -435,7 +431,7 @@ impl Workspace {
             waiting.stage = Stage::Data;
             let cover = waiting.cover.clone();
             cover.update(cx, |cover, cx| cover.set_saves(Vec::new(), cx));
-            self.request_exit_writes(at, cx);
+            self.request_exit_writes(cx);
         }
         Some(self.exit_data_writes.finished())
     }
@@ -443,12 +439,7 @@ impl Workspace {
     /// 覆いの「待たずに終了」: 書いている保存のうち名前を替える保存を手放し（その場で書いている保存は、プロセスが
     /// 終わると書きかけになりうる）、まだなら終わる前の書き出しを頼んで、書き終えるのを待たずにウインドウを閉じる
     /// （OS から直に終了を頼まれたときのように、あとから待たない）
-    fn quit_without_waiting(
-        &mut self,
-        at: &'static str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn quit_without_waiting(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let ExitWait::Waiting(waiting) = std::mem::replace(&mut self.exit_wait, ExitWait::Finished)
         else {
             return;
@@ -456,7 +447,7 @@ impl Workspace {
         let saves = self.writes_in_flight(cx);
         let in_place = abandon_writes(&saves);
         if waiting.stage == Stage::Saves {
-            self.request_exit_writes(at, cx);
+            self.request_exit_writes(cx);
         }
         log::info!(
             "app.exit_wait_abandoned saves={} in_place={in_place}",
@@ -466,15 +457,13 @@ impl Workspace {
     }
 
     /// 終わる前の書き出しを頼む（ウインドウを閉じる時・終了する時）: 書けた保存を各タブの付帯情報に当て、`--wait` の
-    /// 待ちに返事をし、記録を止め、セッションと使用回数を書き出し、聞いている途中の初期設定で決めた分を書き、
-    /// 機微なタブから写したクリップボードを消す。書き終えるのは、閉じる前の待ち（[`Self::exit_data_writes`]）。
-    /// `at` は使用回数のログに書く時の名前（`close`・`quit`）
-    fn request_exit_writes(&mut self, at: &'static str, cx: &mut App) {
+    /// 待ちに返事をし、記録を止め、セッションを書き出し、聞いている途中の初期設定で決めた分を書き、
+    /// 機微なタブから写したクリップボードを消す。書き終えるのは、閉じる前の待ち（[`Self::exit_data_writes`]）
+    fn request_exit_writes(&mut self, cx: &mut App) {
         self.settle_writes_on_quit(cx);
         self.close_all_waits();
         self.stop_recording_on_exit(cx);
         self.persist_now(cx);
-        self.write_usage_now(at, cx);
         self.write_setup_on_exit();
         self.clipboard_quitting(cx);
     }
@@ -485,7 +474,7 @@ impl Workspace {
     /// まだ保存を待っていなければ（ウインドウを直に消した・確かめずに終了した）、書いている保存を上限まで待つ（待つ
     /// 前に 1 度セッションを書き出す）。待っている途中なら、そこから待つ。書き終えなかった名前を替える保存は手放し、
     /// 終わる前の書き出しを頼んで、同じ上限まで書き終えるのを待つ。書き終えなかった書き出しの数はログに残す
-    pub(super) fn finish_on_exit(&mut self, at: &'static str, cx: &mut App) {
+    pub(super) fn finish_on_exit(&mut self, cx: &mut App) {
         let stage = match std::mem::replace(&mut self.exit_wait, ExitWait::Finished) {
             ExitWait::Finished => return,
             ExitWait::Open => None,
@@ -502,7 +491,7 @@ impl Workspace {
                 let unfinished = self.host.wait_for_writes(&saves, EXIT_WAIT_LIMIT);
                 abandon_writes(&unfinished);
             }
-            self.request_exit_writes(at, cx);
+            self.request_exit_writes(cx);
         }
         let unfinished = self.exit_data_writes.wait_until(deadline);
         if unfinished > 0 {
@@ -566,7 +555,7 @@ impl Workspace {
             let closes = handle.update(cx, |view, window, cx| {
                 let workspace = Self::held_by(view, cx)?;
                 Some(workspace.update(cx, |workspace, cx| {
-                    workspace.exit_wait_lets_window_close("quit", window, cx)
+                    workspace.exit_wait_lets_window_close(window, cx)
                 }))
             });
             match closes {

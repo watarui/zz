@@ -796,8 +796,7 @@ fn places_in(places: Places) -> Vec<Place> {
 }
 
 /// 割り当ての表の行を打てる場所（Normal・Visual・オペレータのあとの順）: `<Leader>` のキーの前置きのない行からは、
-/// `<Leader>` になる場所（Normal・Visual）を外す（残らなければ空）。使用回数の表（[`crate::app::usage`]）も、
-/// この決め方で Vim のキーの行の場所を出す
+/// `<Leader>` になる場所（Normal・Visual）を外す（残らなければ空）
 pub(crate) fn typed_places(binding: &Binding, leader: &Leader) -> Vec<Place> {
     places_in(binding.places)
         .into_iter()

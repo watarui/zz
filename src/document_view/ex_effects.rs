@@ -468,8 +468,6 @@ impl DocumentView {
         let count = |this: &Self, cx: &Context<Self>| this.editor.read(cx).text().lines_len();
         let mut shift: isize = 0;
         self.begin_history_step(cx);
-        // 打つキーは使用回数に数えない（`:norm` そのものは数えた）
-        self.vim.uncounted += 1;
         self.vim.machine.normal_keys_started();
         let lines = match lines {
             NormalLines::Cursor => vec![None],
@@ -532,7 +530,6 @@ impl DocumentView {
         }
         // `Ctrl-O` で打った `:norm` なら、ここで Insert モードへ戻る
         self.send_to_vim(Event::NormalKeysFinished, window, cx);
-        self.vim.uncounted -= 1;
         self.commit_history_step(cx);
     }
 

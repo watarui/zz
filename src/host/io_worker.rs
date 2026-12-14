@@ -18,7 +18,6 @@ use zz_core::encoding::{DecodedFile, FileMode, TextEncoding};
 
 use super::file::{self, LoadError, Probed, Removal, TemporaryFolders};
 use super::session::{self, SessionTextRead, TextFile};
-use super::usage_store::UsageStore;
 use super::{HostFuture, SaveHow, WriteOutcome};
 
 mod data;
@@ -284,8 +283,6 @@ struct Context {
     places: Places,
     /// 一時フォルダ（直下のファイルはその場で書く）。初めて保存するときに 1 度だけ調べる
     temporary_folders: Arc<OnceLock<TemporaryFolders>>,
-    /// 使用回数のファイルの書き戻し
-    usage: UsageStore,
 }
 
 /// 本物の I/O ワーカー（[`super::Disk`] が持つ）
@@ -315,7 +312,6 @@ impl IoWorker {
                 context: Context {
                     places,
                     temporary_folders,
-                    usage: UsageStore::default(),
                 },
             }),
         }

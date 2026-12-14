@@ -123,7 +123,7 @@ mod tests {
         let text = "[editor]\nfont_size = 14.0\n\n\
                     [keys.shortcuts]\n\"file.save\" = \"ctrl-s\"\n\n\
                     [keys.leader]\nf = \"palette.go_to_file\"\nk = \"palette.commands\"\n\n\
-                    [usage]\nenabled = true\n";
+                    [log]\nlevel = \"info\"\n";
         assert_eq!(
             non_default(text, &[]).unwrap(),
             "[keys.leader]\nk = \"palette.commands\"\n\n[keys.shortcuts]\n\"file.save\" = \"ctrl-s\"\n"

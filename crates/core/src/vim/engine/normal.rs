@@ -12,64 +12,16 @@ use crate::vim::keymap::{self, Bound, KeyCommand, Lead, Motion, Place, VimKey};
 use crate::vim::state::{
     CharCommand, Continuation, MatchesKeyWait, Operator, RegisterName, VisualKind,
 };
-use crate::vim::{UsePlace, VimUse};
 
 use super::Step;
 use super::placed_cursors::MatchesOf;
 
-/// 表（と `<Leader>`）を引いて当たったもの: 割り当て先と、引いた前置き・キー・場所（使った行を覚えるのに使う）
-#[derive(Debug, Clone, Copy)]
-struct Hit {
-    bound: Bound,
-    lead: Option<Lead>,
-    chord: VimKey,
-    place: Place,
-}
-
 impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     /// 今の場所でキーの割り当ての表と `<Leader>` を引く（Insert などでは `None`）
-    fn lookup(&self, lead: Option<Lead>, chord: VimKey) -> Option<Hit> {
+    fn lookup(&self, lead: Option<Lead>, chord: VimKey) -> Option<Bound> {
         let place = keymap::place(&self.vim.mode, &self.vim.pending)?;
         let settings = &self.vim.settings;
-        let bound = keymap::lookup_with(settings.bindings, &settings.leader, lead, chord, place)?;
-        Some(Hit {
-            bound,
-            lead,
-            chord,
-            place,
-        })
-    }
-
-    /// 表で引いた行を使った（[`crate::vim::Vim::used`]）。`<Leader>` とそのあとのキーは表の行でないので数えない。
-    /// 打ったキーが表の外のキー（矢印など。引く前に読み替えた）でも数えない
-    fn note_hit(&mut self, hit: Hit) {
-        let leader = matches!(hit.bound, Bound::App(_) | Bound::Lead(Lead::Leader));
-        if !leader && self.pressed == Some(hit.chord) {
-            self.note_use(VimUse::Key {
-                lead: hit.lead,
-                chord: hit.chord,
-                place: UsePlace::of(hit.place),
-            });
-        }
-    }
-
-    /// 同じオペレータを重ねた（`guu` の 2 つ目の `u`。`ch` は打ったキー）: そのオペレータの行を、オペレータのあとの
-    /// 場所で使った（`dd` の 2 つ目の `d` は、表を引いて `d` の行で受けるので、ここを通らない）
-    fn note_doubled(&mut self, operator: Operator, ch: char) {
-        if self.vim.replaying() || self.pressed != Some(VimKey::Char(ch)) {
-            return;
-        }
-        let place = Place::AfterOperator(operator);
-        let row = self.vim.settings.bindings.iter().find(|binding| {
-            binding.bound == Bound::Operator(operator) && binding.places.contains(place)
-        });
-        if let Some(row) = row.copied() {
-            self.note_use(VimUse::Key {
-                lead: row.lead,
-                chord: row.chord,
-                place: UsePlace::of(place),
-            });
-        }
+        keymap::lookup_with(settings.bindings, &settings.leader, lead, chord, place)
     }
 
     pub(super) fn normal_key(&mut self, key: Key, control: bool) {
@@ -133,14 +85,13 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             && operator.line_key() == Some(ch)
             && !(operator == Operator::Comment && self.force.is_some())
         {
-            self.note_doubled(operator, ch);
             self.apply_to_lines(operator);
             return;
         }
         let hit = self.lookup(None, VimKey::Char(ch));
         // 矩形の Visual だけの意味（`I` `A` と、表の行より先に見る `O` `p` `P`）は、表のコマンドより先に見る
         // （表の行は実行しないので、使った行にも数えない）
-        if matches!(hit.map(|hit| hit.bound), Some(Bound::Command(_)) | None)
+        if matches!(hit, Some(Bound::Command(_)) | None)
             && let Some(visual) = visual
             && visual.kind == VisualKind::Block
             && self.block_command(ch, visual)
@@ -215,12 +166,9 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         }
     }
 
-    /// 表で引いた割り当て先を実行する（使った行として覚える）。表になければ打ちかけを捨てる
-    fn run_bound(&mut self, hit: Option<Hit>) {
-        if let Some(hit) = hit {
-            self.note_hit(hit);
-        }
-        match hit.map(|hit| hit.bound) {
+    /// 表で引いた割り当て先を実行する。表になければ打ちかけを捨てる
+    fn run_bound(&mut self, hit: Option<Bound>) {
+        match hit {
             Some(Bound::Motion(motion)) => {
                 let motion = self.placed(motion);
                 self.apply_motion(motion, None);
@@ -271,10 +219,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         if hit.is_none() && self.goes_through_jumps_in_normal(chord) {
             self.vim.failed = true;
         }
-        let keeps = matches!(
-            hit.map(|hit| hit.bound),
-            Some(Bound::Command(KeyCommand::ForceMotion(_)))
-        );
+        let keeps = matches!(hit, Some(Bound::Command(KeyCommand::ForceMotion(_))));
         self.run_bound(hit);
         keeps
     }

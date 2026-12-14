@@ -1,6 +1,5 @@
 //! 宣言した Action（名前空間 `zz`）が、コマンドの表（[`crate::registry`]）に行を持ち、受け口（`on_action` などで
-//! 受ける所）を持つことを確かめる。表の Action の受け口は、使用回数を数える形（`on_command`）で付いていることも
-//! 確かめる（[`listeners_of_commands_count_their_uses`]）。
+//! 受ける所）を持つことを確かめる。
 //!
 //! どちらも、ないのが正しい Action は理由つきの許しの表（[`WITHOUT_ROW`]・[`WITHOUT_LISTENER`]）に載せる。
 //! 許しの表に載っているのに、行や受け口がある・宣言がない（許しの行が要らなくなった）ときも落ちる。
@@ -10,21 +9,17 @@
 //! ソースを読む（読み方は層のテストと同じ `zz_core::layering`。コメントと文字列と、テストのコードは見ない）。
 //! 受け口として数えるのは、製品のコードで Action の型の名前を次のように書いた所:
 //!
-//! - 引数の型 `_: &Save`（`on_command(cx.listener(|this, _: &Save, ..| ..))` と、`on_command(cx.listener(Self::save))`
+//! - 引数の型 `_: &Save`（`on_action(cx.listener(|this, _: &Save, ..| ..))` と、`on_action(cx.listener(Self::save))`
 //!   で渡すメソッドの引数）
-//! - 受け口を作る関数（型引数に `Action` を書き、中で `on_command` か `on_action` か `capture_action` を呼ぶ関数）の
+//! - 受け口を作る関数（型引数に `Action` を書き、中で `on_action` か `capture_action` を呼ぶ関数）の
 //!   型引数 `on::<OpenSort>(..)`
-//! - 受け口を作るマクロ（中で `on_command` か `on_action` か `capture_action` を呼ぶ `macro_rules!`）に渡した名前
+//! - 受け口を作るマクロ（中で `on_action` か `capture_action` を呼ぶ `macro_rules!`）に渡した名前
 //!   `select_tab_actions!(root, cx, [SelectTab1 => 0])`
 //!
-//! 使用回数を数える受け口（`on_command`）か、数えない受け口（`on_action` `capture_action`）かも、同じ所で見分ける
-//! （[`listeners_by_kind`]。受け口を作る関数とマクロは、中で呼ぶもので決める）。
-//!
-//! 引数の型と渡したメソッドは、受け口を付ける呼び出し（`on_command` `on_action` `capture_action`）の引数の中だけを
+//! 引数の型と渡したメソッドは、受け口を付ける呼び出し（`on_action` `capture_action`）の引数の中だけを
 //! 見る。受け口のメソッドを渡す所（`.on_action(cx.listener(Self::save))`）を消すと、メソッドが残っていても数えない。
 //! 表の行の Action のうち上流のもの（`Undo` `Copy` など。
-//! 名前空間が [`NAMESPACE`] でないもの。どれが上流かは [`registry::CommandRow::handled_upstream`] と同じ見分け方で、
-//! 使用回数はこれを数えない）は、受け口が上流のコンポーネントにあるので見ない。テストのコードで Action を宣言する
+//! 名前空間が [`NAMESPACE`] でないもの）は、受け口が上流のコンポーネントにあるので見ない。テストのコードで Action を宣言する
 //! ときは、名前空間を `zz` にしない。
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -33,7 +28,6 @@ use std::path::{Path, PathBuf};
 
 use zz_core::layering::{code_only, declared_modules, without_test_items};
 
-use super::NAMESPACE;
 use crate::registry;
 
 /// 列ごとの並べ替え（値で増える項目）が表に行を持たないわけ
@@ -73,11 +67,9 @@ const WITHOUT_ROW: &[(&str, &str)] = &[
 /// 宣言したら、ここにわけを書く）
 const WITHOUT_LISTENER: &[(&str, &str)] = &[];
 
-/// コマンドの表の Action のうち、使用回数を数えない形（`on_action`）の受け口も持ってよいものと、そのわけ
-const UNCOUNTED_LISTENERS: &[(&str, &str)] = &[(
-    "Quit",
-    "アプリの受け口（`main.rs`）が、ウインドウの受け口（数える）から流れてきたものを受けて終わる。ここでも数えると 2 回になる",
-)];
+/// zz の Action の名前の頭（`zz::Save`。`actions!` の名前空間）。ほかの名前空間の Action（元に戻す・コピー・
+/// 一覧の上下・入力欄のキーなど）は上流のコンポーネントのもので、受け口も上流にある
+const NAMESPACE: &str = "zz::";
 
 /// 宣言した zz の Action の名前（名前空間を除く）
 fn declared() -> BTreeSet<&'static str> {
@@ -146,9 +138,7 @@ fn every_declared_action_has_a_listener_or_a_reason() {
         files.len()
     );
     let codes: Vec<String> = files.iter().map(|file| production_code(file)).collect();
-    // 使用回数を数える受け口も、数えない受け口も、受け口として数える
-    let (counting, uncounted) = listeners_by_kind(&codes);
-    let listened: BTreeSet<String> = counting.union(&uncounted).cloned().collect();
+    let listened = listeners(&codes);
     let without_listener: BTreeSet<&str> = declared()
         .into_iter()
         .filter(|name| !listened.contains(*name))
@@ -158,49 +148,6 @@ fn every_declared_action_has_a_listener_or_a_reason() {
         &allowed(WITHOUT_LISTENER),
         "受け口",
         "WITHOUT_LISTENER",
-    );
-    assert!(problems.is_empty(), "{}", problems.join("\n"));
-}
-
-/// コマンドの表の Action（上流のものを除く）は、使用回数を数える形（[`registry::OnCommand::on_command`]）の受け口を
-/// 持ち、数えない形（`on_action` `capture_action`）の受け口を持たない（持ってよいものは [`UNCOUNTED_LISTENERS`]）。
-/// 受け口を `on_action` に戻したり、新しいコマンドの受け口を `on_action` で付けたりすると落ちる
-#[test]
-fn listeners_of_commands_count_their_uses() {
-    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-    let codes: Vec<String> = production_files(&src)
-        .iter()
-        .map(|file| production_code(file))
-        .collect();
-    let (counting, uncounted) = listeners_by_kind(&codes);
-    let commands: BTreeSet<&str> = registry::commands()
-        .iter()
-        .filter(|command| !command.handled_upstream())
-        .filter_map(|command| command.action.name().strip_prefix(NAMESPACE))
-        .collect();
-    assert!(
-        commands.len() > 80,
-        "表の Action を拾えていない（{} 個）",
-        commands.len()
-    );
-    let mut problems: Vec<String> = commands
-        .iter()
-        .filter(|name| !counting.contains(**name))
-        .map(|name| format!("使用回数を数える受け口（on_command）がない: {name}"))
-        .collect();
-    let allowed = allowed(UNCOUNTED_LISTENERS);
-    let uncounted: BTreeSet<&str> = commands
-        .iter()
-        .copied()
-        .filter(|name| uncounted.contains(*name))
-        .collect();
-    problems.extend(uncounted.difference(&allowed).map(|name| {
-        format!("数えない受け口（on_action）がある（on_command にするか、UNCOUNTED_LISTENERS にわけを書く）: {name}")
-    }));
-    problems.extend(
-        allowed.difference(&uncounted).map(|name| {
-            format!("UNCOUNTED_LISTENERS の行が要らない（数えない受け口がない）: {name}")
-        }),
     );
     assert!(problems.is_empty(), "{}", problems.join("\n"));
 }
@@ -285,9 +232,9 @@ fn closing(tokens: &[&str], open: usize) -> usize {
     tokens.len()
 }
 
-/// 中で受け口を作るか（`on_action` か `capture_action` か、使用回数を数える `on_command` を呼ぶ）
+/// 中で受け口を作るか（`on_action` か `capture_action` を呼ぶ）
 fn makes_listeners(body: &[&str]) -> bool {
-    body.iter().any(|&token| counts_uses(token).is_some())
+    body.iter().any(|&token| is_listener_call(token))
 }
 
 /// `tokens[at]` の名前の前のパス（`actions::` `crate::actions::`）を飛ばした位置
@@ -298,14 +245,9 @@ fn path_start(tokens: &[&str], mut at: usize) -> usize {
     at
 }
 
-/// 受け口を付ける呼び出しの名前なら、使用回数を数えるか（`on_command` は数える。`on_action` `capture_action` は
-/// 数えない）
-fn counts_uses(call: &str) -> Option<bool> {
-    match call {
-        "on_command" => Some(true),
-        "on_action" | "capture_action" => Some(false),
-        _ => None,
-    }
+/// 受け口を付ける呼び出しの名前か（`on_action` `capture_action`）
+fn is_listener_call(call: &str) -> bool {
+    matches!(call, "on_action" | "capture_action")
 }
 
 /// `fn` の型引数・引数・本体の位置（[`fn_parts`]）。どれも開き括弧と閉じ括弧の位置
@@ -338,18 +280,6 @@ fn fn_parts(tokens: &[&str], at: usize) -> Option<FnParts> {
     })
 }
 
-/// 中で付ける受け口の形（`on_command` があれば数える、`on_action` か `capture_action` だけなら数えない）。受け口を
-/// 付けなければ `None`
-fn kind_of_body(body: &[&str]) -> Option<bool> {
-    if body.contains(&"on_command") {
-        Some(true)
-    } else if makes_listeners(body) {
-        Some(false)
-    } else {
-        None
-    }
-}
-
 /// `tokens[from..to]` の中で、引数の型に書いた名前（`_: &Save` の `Save`。パスの終わりの名前）
 fn parameter_types<'a>(tokens: &[&'a str], from: usize, to: usize) -> Vec<&'a str> {
     (from..to.min(tokens.len()))
@@ -362,35 +292,16 @@ fn parameter_types<'a>(tokens: &[&'a str], from: usize, to: usize) -> Vec<&'a st
         .collect()
 }
 
-/// 受け口に書いた Action の名前を、使用回数を数える受け口と数えない受け口に分けたもの
-#[derive(Default)]
-struct ListenerKinds {
-    counting: BTreeSet<String>,
-    uncounted: BTreeSet<String>,
-}
-
-impl ListenerKinds {
-    fn add<'a>(&mut self, names: impl IntoIterator<Item = &'a str>, counts: bool) {
-        let set = if counts {
-            &mut self.counting
-        } else {
-            &mut self.uncounted
-        };
-        set.extend(names.into_iter().map(str::to_string));
-    }
-}
-
-/// コード（ファイルごと）で、受け口に書いた Action の名前を、使用回数を数える受け口と数えない受け口に分ける
-/// （数える・数えない）。見るのは、受け口を付ける呼び出し（[`counts_uses`]）の引数の中の、引数の型（`_: &Save`）と
-/// 渡したメソッド（`Self::open_find`。同じ名前のメソッドの引数の型から引く）と、受け口を作る関数（型引数に
-/// `Action` を書いたもの）とマクロに渡した名前（中で付ける受け口の形に従う）
-fn listeners_by_kind(codes: &[String]) -> (BTreeSet<String>, BTreeSet<String>) {
+/// コード（ファイルごと）で、受け口に書いた Action の名前。見るのは、受け口を付ける呼び出し（[`is_listener_call`]）の
+/// 引数の中の、引数の型（`_: &Save`）と渡したメソッド（`Self::open_find`。同じ名前のメソッドの引数の型から引く）と、
+/// 受け口を作る関数（型引数に `Action` を書いたもの）とマクロに渡した名前
+fn listeners(codes: &[String]) -> BTreeSet<String> {
     let files: Vec<Vec<&str>> = codes.iter().map(|code| tokens(code)).collect();
     // メソッドの名前 → 引数の型に書いた名前
     let mut methods: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
-    // 受け口を作る関数・マクロの名前 → 数えるか
-    let mut functions: BTreeMap<&str, bool> = BTreeMap::new();
-    let mut macros: BTreeMap<&str, bool> = BTreeMap::new();
+    // 受け口を作る関数・マクロの名前
+    let mut functions: BTreeSet<&str> = BTreeSet::new();
+    let mut macros: BTreeSet<&str> = BTreeSet::new();
     for tokens in &files {
         for at in 0..tokens.len() {
             match tokens[at..] {
@@ -408,45 +319,47 @@ fn listeners_by_kind(codes: &[String]) -> (BTreeSet<String>, BTreeSet<String>) {
                         .is_some_and(|(start, end)| tokens[start..end].contains(&"Action"));
                     if generic_action
                         && let Some((start, end)) = parts.body
-                        && let Some(kind) = kind_of_body(&tokens[start..end])
+                        && makes_listeners(&tokens[start..end])
                     {
-                        functions.insert(name, kind);
+                        functions.insert(name);
                     }
                 }
-                ["macro_rules", "!", name, "{", ..] => {
-                    if let Some(kind) = kind_of_body(&tokens[at + 3..closing(tokens, at + 3)]) {
-                        macros.insert(name, kind);
-                    }
+                ["macro_rules", "!", name, "{", ..]
+                    if makes_listeners(&tokens[at + 3..closing(tokens, at + 3)]) =>
+                {
+                    macros.insert(name);
                 }
                 _ => {}
             }
         }
     }
-    let mut kinds = ListenerKinds::default();
+    let mut found = BTreeSet::new();
     for tokens in &files {
         for (at, &token) in tokens.iter().enumerate() {
-            if let Some(counts) = counts_uses(token)
-                && tokens.get(at + 1) == Some(&"(")
-            {
+            if is_listener_call(token) && tokens.get(at + 1) == Some(&"(") {
                 let (open, close) = (at + 1, closing(tokens, at + 1));
-                kinds.add(parameter_types(tokens, open, close), counts);
+                found.extend(
+                    parameter_types(tokens, open, close)
+                        .into_iter()
+                        .map(str::to_string),
+                );
                 // 渡したメソッド `Self::open_find`（呼ばずに渡したもの）
-                let passed: Vec<&str> = (open + 1..close)
+                let passed: Vec<String> = (open + 1..close)
                     .filter(|&inner| {
                         tokens[inner - 1] == "::" && tokens.get(inner + 1) != Some(&"(")
                     })
                     .filter_map(|inner| methods.get(tokens[inner]))
                     .flatten()
-                    .copied()
+                    .map(|name| (*name).to_string())
                     .collect();
-                kinds.add(passed, counts);
-            } else if let Some(&counts) = functions.get(token)
+                found.extend(passed);
+            } else if functions.contains(token)
                 && tokens.get(at + 1..at + 3) == Some(&["::", "<"][..])
                 && let Some(&name) = tokens.get(at + 3)
             {
                 // 受け口を作る関数の型引数 `on::<OpenSort>`
-                kinds.add([name], counts);
-            } else if let Some(&counts) = macros.get(token)
+                found.insert(name.to_string());
+            } else if macros.contains(token)
                 && tokens.get(at + 1) == Some(&"!")
                 && tokens
                     .get(at + 2)
@@ -458,47 +371,11 @@ fn listeners_by_kind(codes: &[String]) -> (BTreeSet<String>, BTreeSet<String>) {
                     .iter()
                     .copied()
                     .filter(|name| is_identifier(name));
-                kinds.add(names, counts);
+                found.extend(names.map(str::to_string));
             }
         }
     }
-    (kinds.counting, kinds.uncounted)
-}
-
-/// 受け口を数える形と数えない形に分ける: `on_command` の引数の型・渡したメソッド・数える形の関数とマクロは数える、
-/// `on_action` `capture_action` のものは数えない
-#[test]
-fn listeners_are_split_into_counting_and_uncounted() {
-    let code = code_only(
-        "fn on<A: Action>(element: Div) -> Div { element.on_command(|_: &A, _| {}) }\n\
-         fn plain<A: Action>(element: Div) -> Div { element.on_action(|_: &A, _| {}) }\n\
-         macro_rules! each { ($root:expr, [$($a:ident),*]) => { $root$(.on_command(|_: &$a| {}))* }; }\n\
-         impl View { fn open_find(&mut self, _: &OpenFind, window: &mut Window) {} }\n\
-         fn render(root: Div) -> Div {\n\
-             root.on_command(cx.listener(|this, _: &actions::Save, _, _| {}))\n\
-                 .on_command(cx.listener(Self::open_find))\n\
-                 .on_action(cx.listener(|_, action: &crate::actions::OpenRecent, _, _| {}))\n\
-                 .capture_action(cx.listener(|_, _: &Undo, _, _| {}));\n\
-             let root = on::<OpenSort>(root);\n\
-             let root = plain::<SortAToZ>(root);\n\
-             each!(root, [Quit, CloseTab]);\n\
-             cx.on_action(|_: &Quit, cx| cx.quit());\n\
-             dispatch(Box::new(Sent));\n\
-         }\n",
-    );
-    let (counting, uncounted) = listeners_by_kind(&[code]);
-    for name in ["Save", "OpenFind", "OpenSort", "Quit", "CloseTab"] {
-        assert!(counting.contains(name), "{name}: {counting:?}");
-    }
-    for name in ["OpenRecent", "Undo", "SortAToZ", "Quit"] {
-        assert!(uncounted.contains(name), "{name}: {uncounted:?}");
-    }
-    for name in ["Save", "OpenFind", "OpenSort", "CloseTab", "Sent", "Window"] {
-        assert!(!uncounted.contains(name), "{name}: {uncounted:?}");
-    }
-    for name in ["OpenRecent", "Undo", "SortAToZ", "Sent", "Window"] {
-        assert!(!counting.contains(name), "{name}: {counting:?}");
-    }
+    found
 }
 
 /// 受け口として数える書き方と、数えない書き方（送る・型で見分ける・`match` の枝・受け口に渡していないメソッドの
@@ -509,9 +386,12 @@ fn listeners_are_read_from_parameters_helpers_and_macros() {
         "fn on<A: Action>(element: Div) -> Div { element.on_action(|_: &A, _| {}) }\n\
          fn not_a_listener<T: Clone>(value: T) -> T { value }\n\
          macro_rules! each { ($root:expr, [$($a:ident),*]) => { $root$(.on_action(|_: &$a| {}))* }; }\n\
+         impl View { fn open_find(&mut self, _: &OpenFind, window: &mut Window) {} }\n\
          fn render(root: Div) -> Div {\n\
              root.on_action(|this, _: &actions::Save, _, _| {})\n\
-                 .on_action(|_, action: &crate::actions::OpenRecent, _, _| {});\n\
+                 .on_action(cx.listener(Self::open_find))\n\
+                 .on_action(|_, action: &crate::actions::OpenRecent, _, _| {})\n\
+                 .capture_action(cx.listener(|_, _: &Undo, _, _| {}));\n\
              let root = on::<OpenSort>(root);\n\
              each!(root, [Quit, CloseTab]);\n\
              not_a_listener::<Copied>(x);\n\
@@ -523,9 +403,16 @@ fn listeners_are_read_from_parameters_helpers_and_macros() {
          }\n\
          impl View { fn reopen(&mut self, _: &Unregistered) {} }\n",
     );
-    let (counting, uncounted) = listeners_by_kind(&[code]);
-    let names: BTreeSet<String> = counting.union(&uncounted).cloned().collect();
-    for name in ["Save", "OpenRecent", "OpenSort", "Quit", "CloseTab"] {
+    let names = listeners(&[code]);
+    for name in [
+        "Save",
+        "OpenFind",
+        "OpenRecent",
+        "Undo",
+        "OpenSort",
+        "Quit",
+        "CloseTab",
+    ] {
         assert!(names.contains(name), "{name}: {names:?}");
     }
     for name in [
@@ -536,6 +423,7 @@ fn listeners_are_read_from_parameters_helpers_and_macros() {
         "Commented",
         "Quoted",
         "Unregistered",
+        "Window",
     ] {
         assert!(!names.contains(name), "{name}: {names:?}");
     }

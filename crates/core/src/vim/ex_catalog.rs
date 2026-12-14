@@ -4,7 +4,7 @@
 //! どれもこの一覧のどこか（見せる名前・ほかの名前・近いコマンド）に載せる（突き合わせるのは `vim/ex/catalog_tests.rs`）。
 //! 一覧にないものも打てば実行できる（候補の先頭に「そのまま実行」を出すのは `app::ex_palette`）。
 //! キーの台帳（`app::key_ledger`）もこの一覧を並べ、Neovim との関係（[`ExEntry::origin`]）を出す。
-//! 実行した Ex コマンドを使用回数として数えるときの行（`usage_name`・[`FOLDED`]）も、この一覧の行で決める。
+//! 実行した Ex コマンドの行の名前（ログの `ex.ran` の行に書く。[`catalog_name`]・[`FOLDED`]）も、この一覧の行で決める。
 
 use super::effect::{TabRequest, VimOption};
 use super::ex::{ExCommand, Matching, ShiftDirection};
@@ -453,7 +453,7 @@ fn split_range(text: &str) -> (&str, &str) {
     text.split_at(text.len() - rest.len())
 }
 
-/// 打った名前と違う行に寄せて数えるもの 1 つ（[`FOLDED`]）
+/// 打った名前と違う行に寄せるもの 1 つ（[`FOLDED`]）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Folded {
     /// 打つもの（`:` のあとの、範囲を除いた名前。引数を続けるものも名前だけ）。一覧の行の見せる名前なら
@@ -472,9 +472,9 @@ const TOGGLED: &str = "`no` を付けた形（`inv` や `!` で入れ替える�
 const WITH_IGNORE_CASE: &str = "`smartcase` は `ignorecase` と組で効く設定で、一覧も自分の行を持たず、\
      `set ignorecase` の行の近いコマンドに載せる（`set nosmartcase` も）";
 
-/// 数えるとき（`usage_name`）に、打った名前を持つ行でなく、ほかの行に寄せるもの。一覧の近いコマンド
+/// 行の名前を引くとき（[`catalog_name`]）に、打った名前を持つ行でなく、ほかの行に寄せるもの。一覧の近いコマンド
 /// （[`ExEntry::related`]）は、どれもここで載っている行に寄せる。ここにない名前は、その名前を見せる名前か
-/// ほかの名前に持つ行で数える（`:x` は `wq`、`:tabn` は `bn`、`:tabe` は `e`）
+/// ほかの名前に持つ行にする（`:x` は `wq`、`:tabn` は `bn`、`:tabe` は `e`）
 pub const FOLDED: &[Folded] = &[
     Folded {
         typed: "%s",
@@ -544,13 +544,13 @@ pub const FOLDED: &[Folded] = &[
     },
 ];
 
-/// 読んだ Ex コマンド `command`（打ったもの `input` を読んだもの）を数えるときの、一覧の行の見せる名前
-/// （[`ExEntry::name`]。数えたものを書き残す鍵）。空の `:` は `None`。
+/// 読んだ Ex コマンド `command`（打ったもの `input` を読んだもの）の、一覧の行の見せる名前（[`ExEntry::name`]。
+/// ログの `ex.ran` の行と、範囲を受けるか（[`ranged`]）に使う）。空の `:` は `None`。
 ///
 /// 読んだものの変種で引く（変種を足したら、ここで行を決めないとコンパイルが通らない）。1 つの変種が一覧の 2 行に
 /// 当たる所（`:q` と `:bd`、`:set ts` と `:set sw`、`:b#` と `:e#` など）は、打った名前を持つ行にする。
 /// 打った名前と違う行に寄せるもの（`:%s` は `s`、`:g!` は `v`、`:set nowrap` は `set wrap` など）は [`FOLDED`]
-pub(super) fn usage_name(input: &str, command: &ExCommand) -> Option<&'static str> {
+pub(super) fn catalog_name(input: &str, command: &ExCommand) -> Option<&'static str> {
     let body = typed_body(input);
     let name = typed_name(body);
     let typed = |listed: &str| listed == name;
@@ -630,10 +630,10 @@ pub(super) fn usage_name(input: &str, command: &ExCommand) -> Option<&'static st
     })
 }
 
-/// 読んだ Ex コマンド `command`（打ったもの `input` を読んだもの）が範囲を受けるか。[`usage_name`] と同じ行の
+/// 読んだ Ex コマンド `command`（打ったもの `input` を読んだもの）が範囲を受けるか。[`catalog_name`] と同じ行の
 /// [`ExEntry::ranged`] で決める（受けるかどうかの表は、この一覧の 1 つだけ）
 pub(super) fn ranged(input: &str, command: &ExCommand) -> Ranged {
-    usage_name(input, command)
+    catalog_name(input, command)
         .and_then(|name| EX_COMMANDS.iter().find(|entry| entry.name == name))
         .map_or(Ranged::Without, |entry| entry.ranged)
 }
@@ -812,10 +812,10 @@ mod tests {
         }
     }
 
-    /// `input` を読んで、数えるときの名前を引く（読めなければ落ちる）
-    fn counted(input: &str) -> Option<&'static str> {
+    /// `input` を読んで、一覧の行の名前を引く（読めなければ落ちる）
+    fn row_name(input: &str) -> Option<&'static str> {
         let command = ExCommand::parse(input, &lines()).expect(input);
-        usage_name(input, &command)
+        catalog_name(input, &command)
     }
 
     /// 見せる名前が `row` の行の引数の例（[`ARGUMENTS`] になければ空）
@@ -826,7 +826,7 @@ mod tests {
             .map_or("", |(_, argument)| argument)
     }
 
-    /// 一覧のどの行も、見せる名前とほかの名前を読ませると、その行の名前で数える（行ごと [`FOLDED`] に寄せる行は、
+    /// 一覧のどの行も、見せる名前とほかの名前を読ませると、その行の名前になる（行ごと [`FOLDED`] に寄せる行は、
     /// 寄せた先の行で）
     #[test]
     fn every_row_counts_its_names_as_itself() {
@@ -846,7 +846,7 @@ mod tests {
             for name in std::iter::once(&entry.name).chain(entry.aliases) {
                 let input = format!("{name}{argument}");
                 assert_eq!(
-                    counted(&input),
+                    row_name(&input),
                     Some(expected),
                     ":{input}（{} の行）",
                     entry.name
@@ -871,7 +871,7 @@ mod tests {
         }
     }
 
-    /// [`FOLDED`] の行は、どれも今の寄せ方のとおり（読ませると寄せた先の行で数える。寄せなくなった古い行は落ちる）。
+    /// [`FOLDED`] の行は、どれも今の寄せ方のとおり（読ませると寄せた先の行の名前になる。寄せなくなった古い行は落ちる）。
     /// 寄せた先は一覧の行で、寄せるわけがある
     #[test]
     fn folded_rows_are_current() {
@@ -882,7 +882,7 @@ mod tests {
                 folded.typed,
                 argument(folded.typed.trim_end_matches('!'))
             );
-            assert_eq!(counted(&input), Some(folded.row), ":{input}");
+            assert_eq!(row_name(&input), Some(folded.row), ":{input}");
             assert!(
                 EX_COMMANDS.iter().any(|entry| entry.name == folded.row),
                 "{}",
@@ -954,7 +954,7 @@ mod tests {
             ("set tw=0", "set textwidth=79"),
         ];
         for (input, row) in cases {
-            assert_eq!(counted(input), Some(row), ":{input}");
+            assert_eq!(row_name(input), Some(row), ":{input}");
             assert!(EX_COMMANDS.iter().any(|entry| entry.name == row), "{row}");
         }
     }
@@ -962,7 +962,7 @@ mod tests {
     /// 空の `:`（と空白だけ）は数えない
     #[test]
     fn empty_input_counts_as_nothing() {
-        assert_eq!(counted(""), None);
-        assert_eq!(counted("  "), None);
+        assert_eq!(row_name(""), None);
+        assert_eq!(row_name("  "), None);
     }
 }

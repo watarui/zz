@@ -8,11 +8,10 @@ use zz_core::app::recent_commands::RecentCommands;
 use zz_core::app::recent_files::RecentFiles;
 use zz_core::app::state_file::StateFile;
 use zz_core::app::tabs::TabId;
-use zz_core::app::usage::{UsageDelta, UsageTotals};
 
 use super::{
     CONFIG_FILE, DATA_DIR, MemoryHost, PersistedSession, RECORDINGS_DIR, STATE_FILE,
-    SavedRecording, USAGE_TODAY, lock,
+    SavedRecording, lock,
 };
 use crate::host::config_file::Loaded;
 use crate::host::definitions::Definitions;
@@ -91,12 +90,6 @@ impl MemoryHost {
             DataJob::SaveRecentCommands { recent, reply } => {
                 *lock(&self.recent_commands) = recent.ids().to_vec();
                 let _ = reply.try_send(Ok(()));
-            }
-            DataJob::ReadUsage { reply } => {
-                let _ = reply.try_send(self.load_usage());
-            }
-            DataJob::AddUsage { delta, reply } => {
-                let _ = reply.try_send(self.merge_usage(&delta));
             }
             DataJob::SaveRecording { files, reply } => {
                 let _ = reply.try_send(self.save_recording(&files));
@@ -222,21 +215,6 @@ impl MemoryHost {
     /// パレットで最近使ったコマンド
     fn load_recent_commands(&self) -> RecentCommands {
         RecentCommands::from_saved(lock(&self.recent_commands).clone())
-    }
-
-    /// 使用回数の累計
-    fn load_usage(&self) -> UsageTotals {
-        lock(&self.usage).clone()
-    }
-
-    /// 本物と同じく、空の増分でも数え始めた日を入れる。今日はいつも [`USAGE_TODAY`]
-    fn merge_usage(&self, delta: &UsageDelta) -> std::io::Result<UsageTotals> {
-        if *lock(&self.usage_unwritable) {
-            return Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied));
-        }
-        let mut usage = lock(&self.usage);
-        usage.merge(delta, USAGE_TODAY);
-        Ok(usage.clone())
     }
 
     /// 本物と同じく、同じ名前のフォルダがあれば `-2` などを付ける

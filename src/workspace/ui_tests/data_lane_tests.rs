@@ -185,27 +185,6 @@ fn the_session_waits_on_the_data_lane_and_only_the_newest_is_written(cx: &mut Te
     assert_eq!(sessions.last().map(|session| session.tabs.len()), Some(3));
 }
 
-/// 使用回数のファイルのレーンを止めている間、表はまだ開かない。本文の編集は進み、流すと開く
-#[gpui_kit::test]
-fn the_usage_table_waits_on_its_lane_while_editing_goes_on(cx: &mut TestAppContext) {
-    let host = plain_host();
-    let (workspace, cx) = open_plain(cx, &host);
-    let tabs = |cx: &mut VisualTestContext| super::tab_ids(&workspace, cx).len();
-    let before = tabs(cx);
-    let lane = host.data_lane(DataKind::AddUsage);
-    host.hold_lane(&lane);
-    act(cx, ToggleCommandPalette);
-    input(cx, "zz: show usage");
-    press(cx, "enter");
-    cx.run_until_parked();
-    assert_eq!(host.queued(&lane), [JobKind::Data(DataKind::AddUsage)]);
-    assert_eq!(tabs(cx), before);
-    typing_goes_on(&workspace, cx, "x");
-    host.release_lane(&lane);
-    cx.run_until_parked();
-    assert_eq!(tabs(cx), before + 1);
-}
-
 /// 入力の記録のフォルダのレーンを止めている間、記録はまだ始まらない。本文の編集は進み、流すと始まる
 #[gpui_kit::test]
 fn a_recording_starts_after_its_lane_is_released(cx: &mut TestAppContext) {

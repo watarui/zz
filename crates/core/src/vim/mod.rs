@@ -26,7 +26,6 @@ mod placed_cursors;
 mod state;
 mod text;
 mod undo_groups;
-mod usage;
 
 #[cfg(any(test, feature = "test-support"))]
 pub mod harness;
@@ -56,7 +55,6 @@ pub use placed_cursors::{CursorsEvent, PlacedBy, PlacedCursors, Refusal};
 pub use state::Settings;
 pub use text::{grapheme_width, normal_mode_paste};
 pub use undo_groups::{StepCut, UndoGroups};
-pub use usage::{UsePlace, VimUse};
 
 /// Ex コマンドの読み取り（`:` のパレットのテストが、選んだ行で渡すものと打ったものを読んだ結果で比べる）
 #[cfg(test)]
@@ -135,8 +133,8 @@ pub struct Vim {
     failed: bool,
     /// 直前の [`Vim::handle`] で決めた、打つモードの元に戻す段を切る所（[`Vim::step_cut`]）
     step_cut: Option<StepCut>,
-    /// 直前の [`Vim::handle`] で走った、割り当ての表の行か Ex コマンドの一覧の行（[`Vim::used`]）
-    used: Option<VimUse>,
+    /// 直前の [`Vim::handle`] で走った Ex コマンドの、一覧の行の名前（[`Vim::ran_ex`]）
+    ran_ex: Option<&'static str>,
     /// 再生中のマクロの深さ（0 なら再生していない）
     macro_depth: usize,
     /// Shell の `:norm` が押しているキーの入れ子の深さ（0 なら押していない。[`Vim::normal_keys_started`]）
@@ -192,7 +190,7 @@ impl Vim {
             memory: Memory::default(),
             failed: false,
             step_cut: None,
-            used: None,
+            ran_ex: None,
             macro_depth: 0,
             pressing_normal: 0,
             retyping: false,
@@ -477,16 +475,12 @@ impl Vim {
         self.failed
     }
 
-    /// 直前の [`Vim::handle`] で走った、キーの割り当ての表の行か Ex コマンドの一覧の行（なければ `None`。
-    /// 1 回の `handle` で高々 1 つ）。Shell は `handle` のたびに読んで数える。
-    ///
-    /// キーは、表を引いて行を実行したとき（オペレータを重ねた `guu` の 2 つ目の `u` は、そのオペレータの行を
-    /// オペレータのあとの場所で）。Ex コマンドは、確定した文字列を読めたとき。再生の中（`.`・マクロ・`:g` の中・
-    /// 回数付きの打ち直し）で走ったものは入らない（`@a` の `@` や `:g` そのものは入る）。表の外のキーと
-    /// `<Leader>` も入らない（[`VimUse`] のモジュールの説明）
+    /// 直前の [`Vim::handle`] で走った Ex コマンドの、一覧の行の名前（[`ex_catalog::ExEntry::name`]。なければ
+    /// `None`）。Shell がログの `ex.ran` の行に書く。確定した文字列を読めたときに決まる。再生の中（`:g` の中の
+    /// コマンド・マクロ・`@:`）で走ったものは入らない（`:g` そのものは入る）
     #[must_use]
-    pub fn used(&self) -> Option<VimUse> {
-        self.used
+    pub const fn ran_ex(&self) -> Option<&'static str> {
+        self.ran_ex
     }
 
     /// 置いたカーソル（バイトオフセットの昇順・重複なし。主のカーソルと同じ所のものも含む）。Shell が描く

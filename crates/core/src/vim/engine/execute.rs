@@ -11,9 +11,9 @@ use crate::text::TextSource;
 use crate::vim::effect::{InsertSource, Notice, TabRequest, Toggle, VimEffect};
 use crate::vim::ex::Joining;
 use crate::vim::ex::{CaseOption, ExCommand, Lines, ParseError, ShiftDirection, Substitute};
+use crate::vim::ex_catalog;
 use crate::vim::state::{Highlight, LastSearch, Mode, Operator, SearchSource, SmartCase};
 use crate::vim::text::{Column, VimText};
-use crate::vim::{VimUse, ex_catalog};
 
 use super::Step;
 use super::operator::{Landing, shift_line};
@@ -148,14 +148,11 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         }
     }
 
-    /// 読めた Ex コマンドを、一覧の行の名前で使った（[`crate::vim::Vim::used`]）。再生の中（`:g` の中のコマンド・
+    /// 読めた Ex コマンドの一覧の行の名前を覚える（[`crate::vim::Vim::ran_ex`]）。再生の中（`:g` の中のコマンド・
     /// `@:`）なら名前も引かない
     fn note_ex(&mut self, input: &str, command: &ExCommand) {
-        if self.vim.replaying() {
-            return;
-        }
-        if let Some(name) = ex_catalog::usage_name(input, command) {
-            self.note_use(VimUse::Ex(name));
+        if !self.vim.replaying() {
+            self.vim.ran_ex = ex_catalog::catalog_name(input, command);
         }
     }
 

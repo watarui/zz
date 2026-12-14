@@ -56,7 +56,6 @@ command_ids! {
     OpenSettings => "zz.open_settings",
     OpenLog => "zz.open_log",
     ShowKeys => "zz.show_keys",
-    ShowUsage => "zz.show_usage",
     RecordScene => "zz.record_scene",
     StopRecording => "zz.stop_recording",
     InstallShellCommand => "zz.install_shell_command",

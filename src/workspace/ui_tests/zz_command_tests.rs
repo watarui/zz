@@ -4,20 +4,18 @@
 //! 一時フォルダで確かめる。ここでは、パレットか Action でコマンドを送ると外界（`MemoryHost`）に 1 回だけ頼み、
 //! 返った結果ごとの知らせ（入れた・もう入っている・パッケージが入れている・入れられない）が今の知らせの口から出ること
 //! （管理者のパスワードのダイアログを取り消したら何も出ないこと）
-//! （ログはひな形だけで、パスは `trace` の行にだけ出る）と、パレットに項目があり、キーもメニューもないこと、使用回数に
-//! 1 回入ることを確かめる。
+//! （ログはひな形だけで、パスは `trace` の行にだけ出る）と、パレットに項目があり、キーもメニューもないことを確かめる。
 
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
-use zz_core::app::usage::{UsageSection, UsageTotals};
 use zz_core::command::CommandId;
 use zz_core::message;
 
 use super::{act, input, last_notice, open_with, press, session, untitled, with_vim};
 use crate::actions::{InstallShellCommand, ToggleCommandPalette};
-use crate::host::memory::{MemoryHost, USAGE_TODAY};
+use crate::host::memory::MemoryHost;
 use crate::host::{Installed, NotInstalled};
 use crate::palette_entries::{PaletteGroupScope, entries};
 use crate::test_support::{LogLine, capture_log};
@@ -58,19 +56,6 @@ fn notice_lines(lines: &[LogLine]) -> Vec<(log::Level, &str)> {
         .collect()
 }
 
-/// 貯めた使用回数のうち、このコマンドの分
-fn counted(cx: &mut VisualTestContext) -> u64 {
-    cx.update(|_, cx| {
-        let tally = crate::usage::tally(cx);
-        let mut totals = UsageTotals::default();
-        if let Some(taken) = tally.take() {
-            totals.merge(&taken.delta(), USAGE_TODAY);
-            tally.put_back(taken);
-        }
-        totals.count(UsageSection::App, CommandId::InstallShellCommand.as_str())
-    })
-}
-
 /// パレットに `zz: install shell command`（名前は「シェルコマンドを入れる」でも探せる）があり、文書のタブでも
 /// 差分のタブでも並ぶ。キー・メニュー・右クリックメニューはない
 #[test]
@@ -100,8 +85,7 @@ fn the_palette_lists_the_command_without_keys_or_menus() {
     assert!(row.body_menu.is_none() && row.table_menu.is_none());
 }
 
-/// 入れたら、置いた所を知らせる（ログはひな形だけで、パスは `trace` の行に）。外界には 1 回だけ頼み、使用回数に
-/// 1 回入る
+/// 入れたら、置いた所を知らせる（ログはひな形だけで、パスは `trace` の行に）。外界には 1 回だけ頼む
 #[gpui_kit::test]
 fn installing_tells_where_the_link_is(cx: &mut TestAppContext) {
     let (host, workspace, cx) = open_returning(cx, Ok(Installed::Linked(PathBuf::from(LINK))));
@@ -124,7 +108,6 @@ fn installing_tells_where_the_link_is(cx: &mut TestAppContext) {
             ),
         ]
     );
-    assert_eq!(counted(cx), 1);
 }
 
 /// 同じ先へのリンクがもうあれば、入っていると知らせる（Action で送っても同じ受け口）
