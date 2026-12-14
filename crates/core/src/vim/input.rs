@@ -3,6 +3,7 @@
 use std::ops::{Range, RangeInclusive};
 
 use crate::key::KeyInput;
+use crate::layout::wrap::ScreenRow;
 use crate::text::history::EditHistory;
 use crate::user_text::UserText;
 
@@ -116,15 +117,6 @@ impl VisibleLines {
     pub fn head_hidden(&self) -> bool {
         self.head_hidden
     }
-}
-
-/// 折り返した行の 1 段（画面の見た目の行）
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ScreenRow {
-    /// 段の頭（行頭からのバイトオフセット）
-    pub start: usize,
-    /// 段の頭の前に空けて描く見た目の列（続きの段の字下げ。1 段目は 0）
-    pub indent: usize,
 }
 
 /// 行がどの段に折り返されているかを答える（`gj` `gk` が使う）。

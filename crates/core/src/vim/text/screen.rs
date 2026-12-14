@@ -12,10 +12,12 @@
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::config::TabWidth;
+use crate::layout::cells::grapheme_cells;
+use crate::layout::wrap::ScreenRow;
 use crate::text::TextSource;
-use crate::vim::input::{ScreenRow, ScreenRows};
+use crate::vim::input::ScreenRows;
 
-use super::{DisplayColumn, VimText, grapheme_width};
+use super::{DisplayColumn, VimText};
 
 /// 段で動いた行き先（[`VimText::screen_move`]）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -179,7 +181,7 @@ impl<T: TextSource + ?Sized> VimText<'_, T> {
             if at >= end {
                 break;
             }
-            let width = grapheme_width(grapheme, column, tab_width);
+            let width = grapheme_cells(grapheme, column, tab_width);
             if at >= start {
                 let base = *base.get_or_insert(column);
                 if column + width > base + x {

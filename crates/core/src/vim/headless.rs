@@ -15,13 +15,15 @@ use unicode_segmentation::UnicodeSegmentation as _;
 
 use super::UndoGroups;
 use super::keymap;
-use super::text::{DisplayColumn, VimText, grapheme_width};
+use super::text::{DisplayColumn, VimText};
 use super::{
-    Event, ModeKind, Reaction, ScreenRow, ScreenRows, SelectionHead, Settings, View, Viewport, Vim,
-    VimEffect, Wrap,
+    Event, ModeKind, Reaction, ScreenRows, SelectionHead, Settings, View, Viewport, Vim, VimEffect,
+    Wrap,
 };
 use crate::config::TabWidth;
 use crate::key::{Key, KeyInput, Modifier};
+use crate::layout::cells::grapheme_cells;
+use crate::layout::wrap::ScreenRow;
 use crate::text::history::{CursorBefore, Revision, SavedLines};
 use crate::text::{
     Edit, RopeText, Selection, Selections, StringText, TextBuffer, TextSource as _,
@@ -107,7 +109,7 @@ impl ScreenRows for GraphemeWrap {
         }];
         let (mut column, mut row_column) = (0, 0);
         for (at, grapheme) in text.grapheme_indices(true) {
-            let width = grapheme_width(grapheme, column, tab_width);
+            let width = grapheme_cells(grapheme, column, tab_width);
             if row_column > 0 && row_column + width > self.columns {
                 rows.push(ScreenRow {
                     start: at,

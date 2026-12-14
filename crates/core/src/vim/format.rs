@@ -9,9 +9,9 @@
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::config::TabWidth;
+use crate::layout::cells::grapheme_cells;
 
 use super::comments::{self, CommentLeader, Kind};
-use super::text::grapheme_width;
 
 /// `textwidth` が 0 のときの幅（Neovim はウィンドウの幅 − 1 と 79 の小さい方。zz は画面の幅を知らないので 79）
 pub const DEFAULT_TEXT_WIDTH: usize = 79;
@@ -259,7 +259,7 @@ pub(super) fn display_width(line: &str, end: usize, tab_width: TabWidth) -> usiz
         .unwrap_or(line)
         .graphemes(true)
         .fold(0, |column, grapheme| {
-            column + grapheme_width(grapheme, column, tab_width)
+            column + grapheme_cells(grapheme, column, tab_width)
         })
 }
 
@@ -267,7 +267,7 @@ pub(super) fn display_width(line: &str, end: usize, tab_width: TabWidth) -> usiz
 fn offset_at(line: &str, column: usize, tab_width: TabWidth) -> usize {
     let mut start = 0;
     for (at, grapheme) in line.grapheme_indices(true) {
-        start += grapheme_width(grapheme, start, tab_width);
+        start += grapheme_cells(grapheme, start, tab_width);
         if column < start {
             return at;
         }

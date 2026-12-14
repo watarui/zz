@@ -1,10 +1,9 @@
 //! マスの幅: 文字列を書記素ごとに分け、見た目の幅（マスの数）を割り当てる。
 //!
-//! 数え方は Vim の列と同じ（全角は 2、曖昧な幅は 1、タブは次のタブの位置まで、幅のない文字も 1）。
+//! 数え方は Vim の列と同じ（全角は 2、曖昧な幅は 1、タブは次のタブの位置まで、幅のない文字も 1）。Vim の
+//! 見た目の列（[`crate::vim`] が行を移るときに保つ列）も、[`grapheme_cells`] で数える。
 //! 表示の計算は、文字の位置を GPUI が配置した位置で決める。マスの数を使うのは、まだ配置していない所の幅を
 //! 見積もるときだけ。
-//!
-//! 数え方は [`crate::vim::grapheme_width`] と同じ。`vim` は `layout` より上の層なので、ここからは使えない。
 
 use std::ops::Range;
 
@@ -24,7 +23,8 @@ pub struct Cell {
 }
 
 /// 書記素 1 つのマスの数。`column` から始まるタブは次の `tab_width` の倍数まで、ほかは `unicode-width`
-/// （幅のない文字も 1 にする。マスに当たらない文字を作らない）
+/// （全角は 2、曖昧な幅は 1。Neovim の既定の `ambiwidth=single`）。幅のない文字も 1 にする（マスに当たらない
+/// 文字を作らない）
 #[must_use]
 pub fn grapheme_cells(grapheme: &str, column: usize, tab_width: TabWidth) -> usize {
     if grapheme == "\t" {

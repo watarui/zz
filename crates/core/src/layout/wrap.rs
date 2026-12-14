@@ -5,14 +5,13 @@
 
 use super::positions::PiecePositions;
 
-/// 折り返した行の 1 つ（画面の行）。
-///
-/// 形は Vim の [`crate::vim::ScreenRow`] と同じ（同じもの）。`vim` は `layout` より上の層なので、ここからは使えない
+/// 折り返した行の 1 つ（画面の行）。Vim の `gj` `gk` にも、この形で渡す（[`crate::vim::ScreenRows`]）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ScreenRow {
     /// 画面の行の頭（行頭からのバイトの位置）
     pub start: usize,
-    /// 画面の行の頭の前に空けて描くマスの数（続きの画面の行の字下げ）。表示の計算は字下げしないので、いつも 0
+    /// 画面の行の頭の前に空けて描くマスの数（続きの画面の行の字下げ。1 つ目の画面の行は 0）。表示の計算
+    /// （[`wrap`]）は字下げしないので、いつも 0
     pub indent: usize,
 }
 

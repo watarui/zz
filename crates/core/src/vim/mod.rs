@@ -44,11 +44,11 @@ pub use guide::{
 pub use headless::{GraphemeWrap, Handled, HeadlessEditor, Pressed, Taken};
 pub use highlight::SearchHighlight;
 pub use input::{Event, SelectionHead, View, Viewport, VisibleLines};
-pub use input::{ScreenRow, ScreenRows, Wrap};
+pub use input::{ScreenRows, Wrap};
 pub use jumplist::KeptJumps;
 pub use keymap::Place;
 pub use state::{ESCAPE_TIMEOUT_MS, Settings};
-pub use text::{grapheme_width, normal_mode_paste};
+pub use text::normal_mode_paste;
 pub use undo_groups::{StepCut, UndoGroups};
 
 /// Ex コマンドの読み取り（`:` のパレットのテストが、選んだ行で渡すものと打ったものを読んだ結果で比べる）

@@ -9,6 +9,7 @@ use std::ops::Range;
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::config::TabWidth;
+use crate::layout::cells::grapheme_cells;
 use crate::text::{Patched, TextSource};
 
 mod bracket;
@@ -32,7 +33,7 @@ pub enum Column {
     End,
 }
 
-/// 行を移るときに保つ列（Neovim の `curswant`）。[`Column`] と違い、見た目の列で数える（[`grapheme_width`]）。
+/// 行を移るときに保つ列（Neovim の `curswant`）。[`Column`] と違い、見た目の列で数える（[`grapheme_cells`]）。
 /// `$` のあとは行末を保つ
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DisplayColumn {
@@ -64,19 +65,6 @@ pub fn normal_mode_paste<T: TextSource + ?Sized>(
         _ => end,
     };
     (at, after)
-}
-
-/// 書記素 1 つの見た目の幅。`column` 列目から始まるタブは次の `tab_width` の倍数の列まで、ほかは
-/// `unicode-width`（全角は 2、曖昧な幅は 1。Neovim の既定の `ambiwidth=single`）。幅のない文字も 1 列にする
-/// （列に当たらない文字を作らない）
-#[must_use]
-pub fn grapheme_width(grapheme: &str, column: usize, tab_width: TabWidth) -> usize {
-    if grapheme == "\t" {
-        let tab_width = tab_width.get();
-        tab_width - column % tab_width
-    } else {
-        unicode_width::UnicodeWidthStr::width(grapheme).max(1)
-    }
 }
 
 pub struct VimText<'a, T: TextSource + ?Sized> {
@@ -404,7 +392,7 @@ impl<'a, T: TextSource + ?Sized> VimText<'a, T> {
         range.start + indent
     }
 
-    /// 行頭から `offset` までの見た目の幅（Vim の表示の列。[`grapheme_width`]）
+    /// 行頭から `offset` までの見た目の幅（Vim の表示の列。[`grapheme_cells`]）
     pub fn display_column(&self, offset: usize, tab_width: TabWidth) -> usize {
         let line = self.line(offset);
         let start = self.source.line_start(line);
@@ -413,7 +401,7 @@ impl<'a, T: TextSource + ?Sized> VimText<'a, T> {
                 .get(..offset.saturating_sub(start).min(content.len()))
                 .unwrap_or_default();
             before.graphemes(true).fold(0, |column, grapheme| {
-                column + grapheme_width(grapheme, column, tab_width)
+                column + grapheme_cells(grapheme, column, tab_width)
             })
         })
     }
@@ -438,7 +426,7 @@ impl<'a, T: TextSource + ?Sized> VimText<'a, T> {
         self.with_line(line, |content| {
             let mut start = 0;
             for (at, grapheme) in content.grapheme_indices(true) {
-                start += grapheme_width(grapheme, start, tab_width);
+                start += grapheme_cells(grapheme, start, tab_width);
                 if column < start {
                     return range.start + at;
                 }

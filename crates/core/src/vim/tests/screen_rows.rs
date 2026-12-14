@@ -10,9 +10,10 @@ use proptest::prelude::*;
 use super::Harness;
 use crate::config::TabWidth;
 use crate::key::{Key, KeyInput, Millis};
+use crate::layout::wrap::ScreenRow;
 use crate::vim::state::ReplayStep;
 use crate::vim::text::DisplayColumn;
-use crate::vim::{ScreenRow, ScreenRows, Settings};
+use crate::vim::{ScreenRows, Settings};
 
 /// 46 文字（20 列で 20 / 20 / 6 文字の 3 段）・`short`・36 文字（20 / 16 の 2 段）
 const TEXT: &str =
