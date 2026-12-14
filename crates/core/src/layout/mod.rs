@@ -1,5 +1,6 @@
 //! 表示のための計算
 
+pub mod cells;
 pub mod cursor;
 pub mod invisibles;
 pub mod status_column;
