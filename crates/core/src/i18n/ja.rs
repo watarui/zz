@@ -1282,8 +1282,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Macros cannot be recorded in the table",
         "表ではマクロを記録できません",
     ),
-    ("Make Executable", "実行できるようにする"),
-    ("Make Non-Executable", "実行できないようにする"),
     ("Make lowercase", "小文字にする"),
     (
         "Make the operator work by characters (a characterwise motion switches inclusive / exclusive)",

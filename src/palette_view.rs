@@ -51,29 +51,8 @@ pub use files::{PreviewSource, Previewed};
 /// パレットの幅。どの種類も検索欄が同じ位置に来るようそろえる
 pub const WIDTH: Pixels = px(720.);
 
-/// 常に出す入力欄（`window.command_bar`）があるときの上端。タイトルバーのすぐ下
-pub const TOP_OVER_COMMAND_BAR: Pixels = px(38.);
-
-/// 常に出す入力欄がないときの上端
-const TOP_FLOATING: Pixels = px(44.);
-
-/// パレットを開く位置
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Placement {
-    /// 常に出す入力欄の上に重ねる（その場で入力欄に変わったように見える）
-    OverCommandBar,
-    /// 入力欄がないので、タイトルバーの下に浮かせる
-    Floating,
-}
-
-impl Placement {
-    fn top(self) -> Pixels {
-        match self {
-            Self::OverCommandBar => TOP_OVER_COMMAND_BAR,
-            Self::Floating => TOP_FLOATING,
-        }
-    }
-}
+/// 上端（タイトルバーの下に浮かせる）
+const TOP: Pixels = px(44.);
 
 /// 開くときに渡す中身
 pub enum PaletteContent {
@@ -139,7 +118,6 @@ pub struct PaletteView {
     content: OpenContent,
     /// 中身を並べた入力欄の文字（[`Self::narrow_to_query`]）
     query: String,
-    placement: Placement,
     /// 次に描いたあとに選ぶ行（開いた直後のテーマの選択の今のテーマ、ファイルの検索の候補が増えて並べ直したあとの、
     /// 選んでいた候補）。一覧のコンポーネントは描くときに行を受け取って
     /// 選び直すので、描いたあとで選ぶ（[`Self::select_initial_row`]）
@@ -160,12 +138,7 @@ impl EventEmitter<PaletteEvent> for PaletteView {}
 
 impl PaletteView {
     /// 開く。検索欄にフォーカスを置く
-    pub fn new(
-        content: PaletteContent,
-        placement: Placement,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Self {
+    pub fn new(content: PaletteContent, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let state = cx.new(|cx| CommandState::new(window, cx));
         let focus = state.read(cx).focus_handle(cx);
         window.focus(&focus, cx);
@@ -205,7 +178,6 @@ impl PaletteView {
             state,
             content,
             query: String::new(),
-            placement,
             initial_row,
             _subscriptions: subscriptions,
         }
@@ -433,7 +405,6 @@ impl PaletteView {
 impl Render for PaletteView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.select_initial_row(window, cx);
-        let top = self.placement.top();
         let colors = commands::Colors {
             muted: cx.theme().muted_foreground,
             matched: crate::theme::palette_match_color(cx),
@@ -447,7 +418,7 @@ impl Render for PaletteView {
                 // 候補がないときは、前に選んでいた候補のプレビューを残さない
                 files.has_candidates().then(|| {
                     let height =
-                        files::preview_height(window.viewport_size().height, top, list_height);
+                        files::preview_height(window.viewport_size().height, TOP, list_height);
                     files.render_preview(height, cx)
                 }),
             ),
@@ -478,7 +449,7 @@ impl Render for PaletteView {
             .child(
                 div()
                     .id("palette")
-                    .mt(top)
+                    .mt(TOP)
                     .w(WIDTH)
                     .max_w_full()
                     .bg(theme.popover)

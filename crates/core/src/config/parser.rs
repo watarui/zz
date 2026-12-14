@@ -87,13 +87,6 @@ pub fn parse(text: &str) -> Result<ParseOutcome, ConfigError> {
     let mut config = AppConfig::default();
     reader.field(&root, "keymap", &mut config.keymap, choice);
     reader.section(&root, "window", &mut config.window, |r, t, window| {
-        r.field(t, "window.command_bar", &mut window.command_bar, boolean);
-        r.field(
-            t,
-            "window.status_bar_permissions",
-            &mut window.status_bar_permissions,
-            boolean,
-        );
         r.field(
             t,
             "window.os_notifications",

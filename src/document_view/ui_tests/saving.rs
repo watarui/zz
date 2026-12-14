@@ -108,6 +108,29 @@ fn permissions_are_changed_through_the_file_menu(cx: &mut TestAppContext) {
         host.file_mode(std::path::Path::new("/w/run.sh")).ok(),
         Some(FileMode::from_bits(0o600))
     );
+    assert_eq!(
+        message(&view, cx),
+        ("Permissions set to 600 (-rw-------)".to_string(), false)
+    );
+}
+
+/// アクセス権を変えられなければ（ファイルが消えていたなど）、誤りとして知らせる
+#[gpui_kit::test]
+fn a_permission_change_that_fails_is_reported(cx: &mut TestAppContext) {
+    use super::super::FileOp;
+    let (host, view, cx) = open_with_host(cx, "/w/run.sh", "echo\n", |_| {});
+    host.remove_file("/w/run.sh");
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.file_op(FileOp::SetMode(FileMode::from_bits(0o755)), window, cx);
+        });
+    });
+    cx.run_until_parked();
+    let (shown, error) = message(&view, cx);
+    assert!(
+        error && shown.starts_with("Cannot change permissions"),
+        "{shown}"
+    );
 }
 
 /// 文字コードを指定して開き直す（保存していない変更がなければ確かめない）

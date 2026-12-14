@@ -169,18 +169,9 @@ impl ConfigEnum for FinalNewline {
 
 /// ウインドウの枠まわり
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "設定ファイルの独立した ON / OFF の項目をそのまま持つ"
-)]
 pub struct WindowConfig {
-    /// タイトルバーにコマンドパレットの入力欄を常に出す（`false` なら小さなアイコンだけ）
-    pub command_bar: bool,
     /// 文字の描き方（字の縁をぼかす方法）
     pub text_rendering: TextRendering,
-    /// ステータスバーにファイルのアクセス権（`644` など。押すと変えるメニュー）を出す（既定は出さない。
-    /// パレットの Change Permissions はいつも使える）
-    pub status_bar_permissions: bool,
     /// エラーの知らせを OS の通知にも出す（既定は出さない。ステータスバーにはいつも出す。[`crate::app::os_notice`]）
     pub os_notifications: bool,
     /// CSV / TSV と JSON のテキストのタブに、案内バー（カーソルの所が何かを出す 1 行）を出す（既定は出す。
@@ -191,9 +182,7 @@ pub struct WindowConfig {
 impl Default for WindowConfig {
     fn default() -> Self {
         Self {
-            command_bar: false,
             text_rendering: TextRendering::default(),
-            status_bar_permissions: false,
             os_notifications: false,
             guide_bar: true,
         }

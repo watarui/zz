@@ -7,37 +7,20 @@
 //! - Vim の `:`（このファイル。`:` を押したタブを覚えておき、決めたら渡す・閉じたら取り消す）
 //!
 //! 同時に開くのは 1 つだけなので、[`Workspace`] は `Option<OpenPalette>` を 1 つ持つ。
-//! 設定の `window.command_bar` が ON のときにタブバーの下に出す入口（入力欄の形）もここで描く。
 
-use gpui_kit::assets::IconName;
-use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex};
 use gpui_kit::{
-    AnyElement, App, AppContext as _, Context, Div, Entity, InteractiveElement as _,
-    IntoElement as _, ParentElement as _, Pixels, StatefulInteractiveElement as _, Styled as _,
-    Subscription, TestSupportExt as _, Window, div, px,
+    App, AppContext as _, Context, Div, Entity, InteractiveElement as _, Subscription, Window,
 };
 use zz_core::app::tabs::TabsEvent;
 use zz_core::command::CommandId;
 
 use super::Workspace;
 use super::actions::{GoToFile, SelectTheme, ToggleCommandPalette, ToggleSearchEverywhere};
-use super::tab_bar::TITLE_BAR_HEIGHT;
 use crate::document_view::DocumentView;
 use crate::host::Answer;
-use crate::i18n::t;
 use crate::palette_entries;
-use crate::palette_view::{self, PaletteContent, PaletteEvent, PaletteView, Placement};
+use crate::palette_view::{PaletteContent, PaletteEvent, PaletteView};
 use crate::tab_content::TabContent;
-
-/// タブバーの下に常に出す入力欄の行の高さ
-const COMMAND_BAR_HEIGHT: Pixels = px(44.);
-
-/// コマンドパレットを開くキーの表記
-const PALETTE_KEYS: &str = if cfg!(target_os = "macos") {
-    "⇧⌘P"
-} else {
-    "Ctrl+Shift+P"
-};
 
 /// 開いているパレット
 pub(super) struct OpenPalette {
@@ -235,12 +218,7 @@ impl Workspace {
         }
         log::debug!("palette.opened kind={}", scope.name());
         let content = content(self, window, cx);
-        let placement = if self.config.window.command_bar {
-            Placement::OverCommandBar
-        } else {
-            Placement::Floating
-        };
-        let view = cx.new(|cx| PaletteView::new(content, placement, window, cx));
+        let view = cx.new(|cx| PaletteView::new(content, window, cx));
         let events = cx.subscribe_in(&view, window, |this, _, event, window, cx| {
             this.palette_event(event, window, cx);
         });
@@ -369,54 +347,6 @@ impl Workspace {
     /// 開いているパレット（描画に載せる）
     pub(super) fn palette_view(&self) -> Option<Entity<PaletteView>> {
         self.palette.as_ref().map(|open| open.view.clone())
-    }
-
-    /// 設定の `window.command_bar` が ON のときの、タブバーの下の入力欄の形の入口。
-    ///
-    /// パレットの検索欄が開く位置に重ねて置くので、押すとその場で打ち始められる
-    pub(super) fn render_command_bar(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if !self.config.window.command_bar {
-            return None;
-        }
-        let theme = cx.theme();
-        // 見た目はパレットの検索欄と同じにする（同じ位置・幅・背景・枠・文字の大きさ）。
-        // 開いたときに、その場で入力欄に変わったように見える
-        Some(
-            h_flex()
-                .flex_none()
-                .h(COMMAND_BAR_HEIGHT)
-                .px_2()
-                .items_start()
-                .justify_center()
-                .bg(theme.background)
-                .child(
-                    h_flex()
-                        .id("command-bar")
-                        // パレットは枠の分だけ 1px 下に出るので合わせる
-                        .mt(palette_view::TOP_OVER_COMMAND_BAR - TITLE_BAR_HEIGHT + px(1.))
-                        .w(palette_view::WIDTH)
-                        .max_w_full()
-                        // パレットの検索欄と文字の位置が重なるように合わせた値
-                        .h(px(34.))
-                        .pl(px(13.))
-                        .pr_3()
-                        .gap(px(6.))
-                        .rounded_md()
-                        .bg(theme.popover)
-                        .text_sm()
-                        .text_color(theme.muted_foreground)
-                        .cursor_text()
-                        .child(Icon::new(IconName::Search).small())
-                        .child(div().flex_1().child(t("Search commands")))
-                        .child(div().text_xs().child(PALETTE_KEYS))
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.toggle_command_palette(window, cx);
-                        }))
-                        // 画面を出さないテストで押せるように
-                        .test_support(),
-                )
-                .into_any_element(),
-        )
     }
 }
 

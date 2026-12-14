@@ -18,7 +18,7 @@ use zz_core::app::go_to_file::{Candidate, Preview, Source};
 use zz_core::app::tabs::TabId;
 
 use super::list_height::{self, VISIBLE_ROWS};
-use super::{PaletteContent, PaletteEvent, PaletteView, Placement, PreviewSource, Previewed};
+use super::{PaletteContent, PaletteEvent, PaletteView, PreviewSource, Previewed};
 use crate::actions::{CloseTab, NewTab, TogglePin};
 use crate::palette_entries::{Entry, Run};
 use crate::test_support::{capture_log, input, press, primary};
@@ -56,8 +56,7 @@ fn open(
         gpui_kit::init(cx);
         crate::shortcuts::bind(cx);
     });
-    let (view, cx) =
-        cx.add_window_view(|window, cx| PaletteView::new(content, Placement::Floating, window, cx));
+    let (view, cx) = cx.add_window_view(|window, cx| PaletteView::new(content, window, cx));
     cx.update(|window, _| window.activate_window());
     let events = Events::default();
     let sink = events.clone();

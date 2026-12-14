@@ -2025,7 +2025,6 @@ impl Render for Workspace {
         }
         let selected = self.selected_content().map(TabContent::view);
         let palette = self.palette_view();
-        let command_bar = self.render_command_bar(cx);
         let title_bar = self.render_title_bar(cx);
         let content = v_flex()
             .size_full()
@@ -2044,7 +2043,6 @@ impl Render for Workspace {
             // マウスの押下とスクロールを、ほかの要素より先に見る（いちばん前の子にする）
             .child(Self::double_shift_mouse(cx))
             .child(title_bar)
-            .children(command_bar)
             .child(div().flex_1().min_h_0().children(selected))
             .children(palette);
         // 閉じる前に書き終えるのを待っている間は、中身の上に覆いを重ねる。中身の兄弟にするのは、覆いにフォーカスが

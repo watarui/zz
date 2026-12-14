@@ -54,7 +54,7 @@ const TAB_HEIGHT_PX: f32 = 32.;
 const TAB_HEIGHT: Pixels = px(TAB_HEIGHT_PX);
 
 /// タイトルバーの高さ（タブの高さと下の線 1px）
-pub(super) const TITLE_BAR_HEIGHT: Pixels = px(TAB_HEIGHT_PX + 1.);
+const TITLE_BAR_HEIGHT: Pixels = px(TAB_HEIGHT_PX + 1.);
 
 /// 左右の矢印で、タブの並びを送る幅
 const SCROLL_STEP: Pixels = px(240.);

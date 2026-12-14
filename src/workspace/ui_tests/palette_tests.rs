@@ -442,43 +442,6 @@ fn the_palette_is_drawn_over_the_find_bar(cx: &mut TestAppContext) {
     });
 }
 
-// ---- 常に出す入力欄 ----
-
-/// 設定の `window.command_bar` が OFF（既定）なら、タブバーの下に入力欄は出さない
-#[gpui_kit::test]
-fn the_command_bar_is_hidden_by_default(cx: &mut TestAppContext) {
-    let host = Arc::new(MemoryHost::default());
-    let (_workspace, cx) = open(cx, &host, None);
-    render(cx);
-    let found = cx.update(|window, _| window.try_find("command-bar").is_some());
-    assert!(!found);
-}
-
-/// 入力欄を押すとコマンドパレットを開き、入力欄にちょうど重ねる（その場で入力欄に変わったように見せる）
-#[gpui_kit::test]
-fn clicking_the_command_bar_opens_the_command_palette_over_it(cx: &mut TestAppContext) {
-    let host = Arc::new(MemoryHost::default());
-    let mut config = AppConfig::default();
-    config.window.command_bar = true;
-    let (workspace, cx) = open_with(cx, &host, None, config);
-    render(cx);
-    let bar = cx.update(|window, _| window.find("command-bar").bounds());
-    cx.update(|window, cx| window.click("command-bar", cx));
-    cx.run_until_parked();
-    assert!(shown(&workspace, cx, |scope| matches!(
-        scope,
-        PaletteScope::Commands
-    )));
-    render(cx);
-    let palette = cx.update(|window, _| window.find("palette").bounds());
-    assert_eq!(
-        (palette.origin.x, palette.size.width),
-        (bar.origin.x, bar.size.width)
-    );
-    // パレットの検索欄は枠の分だけ 1px 下に出るので、入力欄はパレットの上端より 1px 下に置いてある
-    assert_eq!(bar.origin.y - palette.origin.y, px(1.));
-}
-
 #[gpui_kit::test]
 fn escape_closes_the_palette(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());

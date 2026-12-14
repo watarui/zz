@@ -1,13 +1,11 @@
-//! ステータスバーの右側のメニュー（アクセス権・言語・改行コード・文字コード）。
+//! ステータスバーの右側のメニュー（言語・改行コード・文字コード）。
 //!
 //! 項目を押して選ぶ。メニューの項目の ID は、メニューの中での並び（区切りや見出しも 1 つと数える）。
 
-use std::path::Path;
 use std::sync::Arc;
 
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{Entity, ScrollDelta, TestAppContext, VisualTestContext, point, px};
-use zz_core::config::AppConfig;
 use zz_core::encoding::{FileMode, LineEnding, TextEncoding};
 
 use super::super::{DocumentView, FileOp};
@@ -25,13 +23,6 @@ fn save_encoding_item(encoding: TextEncoding) -> usize {
 fn reopen_encoding_item(encoding: TextEncoding) -> usize {
     TextEncoding::ALL.len() + 3 + index_of(&TextEncoding::ALL, encoding)
 }
-
-/// アクセス権のメニュー: よく使う組み合わせのあとに区切り、そのあとに実行できるかの切り替え
-fn mode_item(mode: FileMode) -> usize {
-    index_of(&FileMode::PRESETS, mode)
-}
-
-const TOGGLE_EXECUTABLE_ITEM: usize = FileMode::PRESETS.len() + 1;
 
 fn index_of<T: PartialEq + Copy>(items: &[T], item: T) -> usize {
     items
@@ -290,70 +281,7 @@ fn the_encoding_menu_of_an_untitled_tab_has_no_reopen_items(cx: &mut TestAppCont
     });
 }
 
-// MARK: アクセス権
-
-/// ステータスバーにアクセス権を出す設定
-fn show_permissions(config: &mut AppConfig) {
-    config.window.status_bar_permissions = true;
-}
-
-/// アクセス権は、設定で出すと決めたときだけステータスバーに出す（既定は出さない）
-#[gpui_kit::test]
-fn the_permission_menu_is_shown_only_when_turned_on(cx: &mut TestAppContext) {
-    let (_, _view, cx) = open_with_host(cx, "/w/run.sh", "echo\n", |_| {});
-    cx.update(|window, cx| {
-        window.render_frame(cx);
-        assert!(window.try_find("file-mode").is_none());
-        assert!(window.try_find("encoding").is_some());
-    });
-    let (_, _view, cx) = open_with_host(cx, "/w/run.sh", "echo\n", show_permissions);
-    cx.update(|window, cx| {
-        window.render_frame(cx);
-        assert!(window.try_find("file-mode").is_some());
-    });
-}
-
-#[gpui_kit::test]
-fn the_permission_menu_sets_the_chosen_mode(cx: &mut TestAppContext) {
-    let (host, view, cx) = open_with_host(cx, "/w/run.sh", "echo\n", show_permissions);
-    choose(cx, "file-mode", mode_item(FileMode::from_bits(0o600)));
-    assert_eq!(
-        host.file_mode(Path::new("/w/run.sh")).ok(),
-        Some(FileMode::from_bits(0o600))
-    );
-    assert_eq!(
-        message(&view, cx),
-        ("Permissions set to 600 (-rw-------)".to_string(), false)
-    );
-    choose(cx, "file-mode", TOGGLE_EXECUTABLE_ITEM);
-    assert_eq!(
-        host.file_mode(Path::new("/w/run.sh")).ok(),
-        Some(FileMode::from_bits(0o700))
-    );
-}
-
-#[gpui_kit::test]
-fn a_permission_change_that_fails_is_reported(cx: &mut TestAppContext) {
-    let (host, view, cx) = open_with_host(cx, "/w/run.sh", "echo\n", show_permissions);
-    host.remove_file("/w/run.sh");
-    choose(cx, "file-mode", mode_item(FileMode::from_bits(0o755)));
-    let (shown, error) = message(&view, cx);
-    assert!(
-        error && shown.starts_with("Cannot change permissions"),
-        "{shown}"
-    );
-}
-
-#[gpui_kit::test]
-fn an_untitled_tab_has_no_permission_menu(cx: &mut TestAppContext) {
-    let host = Arc::new(MemoryHost::default());
-    let (_view, cx) = open_untitled(cx, &host, "memo\n");
-    cx.update(|window, cx| {
-        window.render_frame(cx);
-        assert!(window.try_find("file-mode").is_none());
-        assert!(window.try_find("encoding").is_some());
-    });
-}
+// MARK: ファイルの操作
 
 /// コマンドパレットからファイルの操作を選んでも、無題のタブには当てるファイルがない
 #[gpui_kit::test]

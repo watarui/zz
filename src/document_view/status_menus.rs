@@ -1,4 +1,4 @@
-//! ステータスバーの右側の項目（アクセス権・言語・改行コード・文字コード・読み取り専用）。
+//! ステータスバーの右側の項目（言語・改行コード・文字コード・読み取り専用）。
 //!
 //! それぞれクリックするとメニューが開き、選ぶと変えられる。同じ操作はコマンドパレットにも並べる。
 //! 付帯情報（言語・改行コード・文字コード・読み取り専用）は [`DocumentEvent`] で付帯情報の状態機械に渡す。
@@ -252,7 +252,7 @@ impl DocumentView {
         }
     }
 
-    /// ステータスバーの右側のメニュー（アクセス権・読み取り専用・言語・改行コード・文字コード）
+    /// ステータスバーの右側のメニュー（読み取り専用・言語・改行コード・文字コード）
     pub(super) fn render_status_menus(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         // 差分の一覧は保存するファイルではないので、言語・改行コード・文字コードは出さない
         if self.is_diff_listing() {
@@ -261,11 +261,6 @@ impl DocumentView {
         let this = cx.entity().downgrade();
         let document = &self.document;
         let mut items = Vec::new();
-        if self.config.window.status_bar_permissions
-            && let Some(mode) = self.file_mode
-        {
-            items.push(mode_menu(mode, this.clone()));
-        }
         // 読み取り専用と折り返しの切り替え（Zed のように小さなアイコンで）
         let read_only = document.access() == Access::ReadOnly;
         let (icon, tooltip) = if read_only {
@@ -399,31 +394,6 @@ fn send(
     f: impl FnOnce(&mut DocumentView, &mut Window, &mut Context<DocumentView>),
 ) {
     let _ = this.update(cx, |view, cx| f(view, window, cx));
-}
-
-fn mode_menu(mode: FileMode, this: WeakEntity<DocumentView>) -> AnyElement {
-    status_button("file-mode", mode.octal())
-        .tooltip(mode.symbolic())
-        .dropdown_menu(move |menu: PopupMenu, _, _| {
-            let presets = FileMode::PRESETS.into_iter().map(|preset| {
-                file_item(
-                    format!("{}  {}", preset.octal(), preset.symbolic()),
-                    preset == mode,
-                    &this,
-                    FileOp::SetMode(preset),
-                )
-            });
-            let toggle = if mode.is_executable() {
-                t("Make Non-Executable")
-            } else {
-                t("Make Executable")
-            };
-            presets
-                .fold(menu, PopupMenu::item)
-                .separator()
-                .item(file_item(toggle, false, &this, FileOp::ToggleExecutable))
-        })
-        .into_any_element()
 }
 
 fn language_menu(current: LanguageChoice, this: WeakEntity<DocumentView>) -> AnyElement {
