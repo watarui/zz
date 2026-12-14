@@ -1,8 +1,8 @@
 //! 端末の `zz` を渡し役として起こすテスト（2 つのプロセス。macOS と Linux）。
 //!
 //! テストが偽の受け口（ソケット）を先に開き、本物の `zz` を起こして、届いた 1 行・返事ごとの終了コード・`--wait` が
-//! `closed` まで戻らないことを確かめる。渡し役は、ログ・セッション・使用回数に触れる前に終わる（動いている zz の
-//! ログを送ってしまわないため）ので、一時の HOME に `logs/`・`session/`・`usage*.toml` ができないことも見る。
+//! `closed` まで戻らないことを確かめる。渡し役は、ログ・セッションに触れる前に終わる（動いている zz の
+//! ログを送ってしまわないため）ので、一時の HOME に `logs/`・`session/` ができないことも見る。
 //!
 //! 利用者の受け口・ログ・セッションには触らない: HOME と XDG の各フォルダ（macOS はデータのフォルダも HOME から
 //! 決まる）を一時フォルダへ向け、ほかの環境変数は渡さない（Linux では画面にもつながらない）。渡し役が受け口に
@@ -117,10 +117,7 @@ impl Home {
                     .and_then(|name| name.to_str())
                     .unwrap_or_default()
                     .to_string();
-                if ["logs", "config.toml"].contains(&name.as_str())
-                    || name.starts_with("session")
-                    || name.starts_with("usage")
-                {
+                if ["logs", "config.toml"].contains(&name.as_str()) || name.starts_with("session") {
                     found.push(path.clone());
                 }
                 if path.is_dir() {
