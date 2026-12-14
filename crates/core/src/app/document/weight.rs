@@ -209,13 +209,9 @@ impl HugeLine {
     #[must_use]
     pub fn detail(self, language: &Language) -> Message {
         let template = if language.grammar() == Some("json") {
-            crate::text!(
-                "Its longest line is {} MB. Opening it, moving in it and typing will be slow. To avoid this, format it beforehand, for example: jq . in.json > out.json"
-            )
+            "Its longest line is {} MB. Opening it, moving in it and typing will be slow. To avoid this, format it beforehand, for example: jq . in.json > out.json"
         } else {
-            crate::text!(
-                "Its longest line is {} MB. Opening it, moving in it and typing will be slow."
-            )
+            "Its longest line is {} MB. Opening it, moving in it and typing will be slow."
         };
         Message::with(template, vec![self.megabytes()])
     }

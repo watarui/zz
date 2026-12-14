@@ -48,7 +48,7 @@ pub enum TimerPlan {
 /// 出している知らせ
 #[derive(Debug)]
 struct ShownNotice {
-    /// 見せる文（Shell が今の言語にしたもの）
+    /// 見せる文
     text: String,
     severity: Severity,
     /// 出した順の番号

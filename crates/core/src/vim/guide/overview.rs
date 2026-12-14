@@ -15,7 +15,7 @@ use crate::vim::keymap::{
     Motion, Operator, Place, PutSide, VisualKind, key_name,
 };
 
-/// 一覧の 1 行: 割り当て先（この順にキーを並べる）と説明（英語の `crate::text!`）
+/// 一覧の 1 行: 割り当て先（この順にキーを並べる）と説明（英語）
 pub(crate) struct Item<T: 'static> {
     targets: &'static [T],
     description: &'static str,
@@ -28,29 +28,28 @@ pub(crate) const fn item<T>(targets: &'static [T], description: &'static str) ->
     }
 }
 
-/// 一覧の段: 見出し（英語の `crate::text!`）と行
+/// 一覧の段: 見出し（英語）と行
 pub(crate) struct Section<T: 'static> {
     pub(crate) title: &'static str,
     pub(crate) items: &'static [Item<T>],
 }
 
-pub(crate) const MOVE: &str = crate::text!("Move");
-pub(crate) const EDIT: &str = crate::text!("Edit");
-pub(crate) const SELECT_AND_SEARCH: &str = crate::text!("Select and search");
-const LEADER: &str = crate::text!("<Leader> (app commands)");
+pub(crate) const MOVE: &str = "Move";
+pub(crate) const EDIT: &str = "Edit";
+pub(crate) const SELECT_AND_SEARCH: &str = "Select and search";
+const LEADER: &str = "<Leader> (app commands)";
 
 // テキストと表で同じ説明
-pub(crate) const ARROWS: &str = crate::text!("Left / down / up / right");
-pub(crate) const HALF_PAGE: &str = crate::text!("Half a screen down / up");
-pub(crate) const OPERATORS: &str = crate::text!("Delete / change / copy, then a motion");
-pub(crate) const PASTE: &str = crate::text!("Paste after / before");
-pub(crate) const UNDO_REDO: &str = crate::text!("Undo / redo");
-pub(crate) const MATCHES: &str = crate::text!("Next / previous match");
-pub(crate) const EX: &str = crate::text!("Type an Ex command");
+pub(crate) const ARROWS: &str = "Left / down / up / right";
+pub(crate) const HALF_PAGE: &str = "Half a screen down / up";
+pub(crate) const OPERATORS: &str = "Delete / change / copy, then a motion";
+pub(crate) const PASTE: &str = "Paste after / before";
+pub(crate) const UNDO_REDO: &str = "Undo / redo";
+pub(crate) const MATCHES: &str = "Next / previous match";
+pub(crate) const EX: &str = "Type an Ex command";
 
 /// 一覧のあとに添える、閉じ方
-pub(crate) const CLOSING: &str =
-    crate::text!("Esc closes this list. Any other key closes it and works as usual");
+pub(crate) const CLOSING: &str = "Esc closes this list. Any other key closes it and works as usual";
 
 const fn motion(motion: Motion) -> Bound {
     Bound::Motion(motion)
@@ -93,18 +92,18 @@ const TEXT: &[Section<Bound>] = &[
                     motion(Motion::WordForward { big: false }),
                     motion(Motion::WordBackward { big: false }),
                 ],
-                crate::text!("Next word / back a word"),
+                "Next word / back a word",
             ),
             item(
                 &[motion(Motion::LineStart), motion(Motion::LineEnd)],
-                crate::text!("Start / end of the line"),
+                "Start / end of the line",
             ),
             item(
                 &[
                     motion(Motion::FirstLine(None)),
                     motion(Motion::LastLine(None)),
                 ],
-                crate::text!("First / last line"),
+                "First / last line",
             ),
             item(
                 &[
@@ -115,7 +114,7 @@ const TEXT: &[Section<Bound>] = &[
             ),
             item(
                 &[find(CharFindStop::On), find(CharFindStop::Before)],
-                crate::text!("To a character on the line"),
+                "To a character on the line",
             ),
         ],
     },
@@ -127,14 +126,14 @@ const TEXT: &[Section<Bound>] = &[
                     command(KeyCommand::Insert(InsertAt::Cursor)),
                     command(KeyCommand::Insert(InsertAt::After)),
                 ],
-                crate::text!("Insert before / after the cursor"),
+                "Insert before / after the cursor",
             ),
             item(
                 &[
                     command(KeyCommand::OpenLine(Direction::Forward)),
                     command(KeyCommand::OpenLine(Direction::Backward)),
                 ],
-                crate::text!("Open a line below / above and insert"),
+                "Open a line below / above and insert",
             ),
             item(
                 &[
@@ -149,7 +148,7 @@ const TEXT: &[Section<Bound>] = &[
                     Operator::Delete,
                     Motion::Right,
                 ))],
-                crate::text!("Delete the character"),
+                "Delete the character",
             ),
             item(
                 &[
@@ -173,14 +172,14 @@ const TEXT: &[Section<Bound>] = &[
                     command(KeyCommand::Visual(VisualKind::Line)),
                     command(KeyCommand::Visual(VisualKind::Block)),
                 ],
-                crate::text!("Select characters / lines / a block"),
+                "Select characters / lines / a block",
             ),
             item(
                 &[
                     command(KeyCommand::CommandLine(CommandLineKind::SearchForward)),
                     command(KeyCommand::CommandLine(CommandLineKind::SearchBackward)),
                 ],
-                crate::text!("Search forward / backward"),
+                "Search forward / backward",
             ),
             item(
                 &[

@@ -9,7 +9,7 @@
 //! 差分の計算（[`Job::run`]）は大きなテキストでは時間がかかるので、裏のスレッドで動かす。タブは先に開いて
 //! 「計算中」を出し、済んだら一覧の画面を作る。起動の引数の 2 つのファイルは、読み終える前に「読み込み中」で開き、
 //! 読み終えたら計算を始める（[`DiffView::reading`]・[`DiffView::load`]）。一覧（全行なら比べたテキストと同じくらいの長さ）も、計算と一緒に裏で作る
-//! （[`Job::listed_in`]）。計算中に向きや範囲を切り替えたら、前の計算の結果は当てない
+//! （[`Job::listed`]）。計算中に向きや範囲を切り替えたら、前の計算の結果は当てない
 //! （[`Diff::finish`] が世代で見分ける）。タブを閉じたら、待っている仕事（`Task`）ごと捨てる。
 //!
 //! 並べ方と折り返しの切り替えは、押されたらすぐ状態（[`Diff`] の並べ方・選んだ折り返し）だけを変え、一覧に当てるのは
@@ -40,7 +40,6 @@ use zz_core::vim::TabRequest;
 use crate::actions::{NextDiffChange, PreviousDiffChange, ToggleDiffLayout, ToggleDiffScope};
 use crate::document_view::{DocumentView, DocumentViewEvent, Shown};
 use crate::host::Host;
-use crate::i18n::t;
 
 mod toolbar;
 
@@ -452,7 +451,7 @@ impl DiffView {
     /// 作っている間に並べ方・範囲・向きを切り替えたら、作った一覧は受け取らない。カーソルは、入れ替える直前に前の
     /// 一覧でいた行に置く（作っている間に動かしていれば、動かした先）
     fn reshape(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(job) = self.diff.listing_job(crate::i18n::language()) else {
+        let Some(job) = self.diff.listing_job() else {
             return;
         };
         let work = cx.background_spawn(async move {
@@ -635,7 +634,7 @@ impl DiffView {
 
 /// 裏のスレッドで差分を計算し、済んだらビューアに渡す仕事（捨てると渡さない）。一覧も一緒に裏で作る
 fn compute(job: Job, window: &mut Window, cx: &mut Context<DiffView>) -> Task<()> {
-    let job = job.listed_in(crate::i18n::language());
+    let job = job.listed();
     let work = cx.background_spawn(async move {
         let _span = crate::instrument::span("diff.compute");
         job.run()
@@ -683,7 +682,7 @@ fn build(
     // ふつうは裏で作ってある（計算か、並べ方の切り替えのあとに）。計算中に並べ方を切り替えたときなどは、ここで作る
     let listings = {
         let _span = crate::instrument::span("diff.listings");
-        diff.take_listings(crate::i18n::language())?
+        diff.take_listings()?
     };
     Some(match listings {
         Listings::Unified(listing) => {
@@ -826,14 +825,14 @@ impl Render for DiffView {
                 .id("diff-reading")
                 .p_4()
                 .text_color(cx.theme().muted_foreground)
-                .child(t("Loading"))
+                .child("Loading")
                 .test_support()
                 .into_any_element(),
             DiffBody::Computing { .. } => div()
                 .id("diff-computing")
                 .p_4()
                 .text_color(cx.theme().muted_foreground)
-                .child(t("Computing differences…"))
+                .child("Computing differences…")
                 .test_support()
                 .into_any_element(),
             DiffBody::Unified { view, .. } => view.clone().into_any_element(),

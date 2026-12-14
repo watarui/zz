@@ -207,7 +207,7 @@ impl Workspace {
         log::warn!("config.theme_write_failed");
         log::trace!(
             "config.theme_write_failed problem={}",
-            crate::logger::value(crate::i18n::render(problem))
+            crate::logger::value(problem.to_string())
         );
         if self.written_theme.as_ref() == Some(name) {
             self.written_theme = None;
@@ -221,7 +221,7 @@ impl Workspace {
             &message!(
                 "Theme not saved (back to {}): {}",
                 self.config.theme.preset,
-                crate::i18n::render(problem)
+                problem.to_string()
             ),
             cx,
         );
@@ -245,7 +245,7 @@ impl Workspace {
                 for problem in problems {
                     log::trace!(
                         "palette.source_failed source=themes problem={}",
-                        crate::logger::value(crate::i18n::render(&problem))
+                        crate::logger::value(problem.to_string())
                     );
                 }
             });

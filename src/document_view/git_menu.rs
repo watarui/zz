@@ -22,7 +22,6 @@ use zz_core::git::{GitInfo, Head};
 
 use super::DocumentView;
 use crate::actions::CompareWithHead;
-use crate::i18n::{t, tf};
 
 /// メニューに出すコミットの見出しの長さの上限（文字）
 const SUBJECT_MAX: usize = 60;
@@ -87,7 +86,7 @@ impl GitStatus {
             .text_color(color)
             .icon(Icon::new(IconName::GitBranch).text_color(color))
             .label(info.head.label().to_string())
-            .tooltip(format!("git: {}", t(info.file.label())))
+            .tooltip(format!("git: {}", info.file.label()))
             .dropdown_menu(move |menu: PopupMenu, _, _| {
                 // 「HEAD と比べる」は Workspace が受ける。このタブにフォーカスを戻してから送る
                 git_menu(menu.action_context(focus.clone()), &info)
@@ -136,29 +135,29 @@ impl DocumentView {
 
 fn git_menu(menu: PopupMenu, info: &GitInfo) -> PopupMenu {
     let head = match &info.head {
-        Head::Branch(name) => tf!("Branch: {}", name),
-        Head::Detached(hash) => tf!("Commit: {} (detached)", hash),
+        Head::Branch(name) => format!("Branch: {name}"),
+        Head::Detached(hash) => format!("Commit: {hash} (detached)"),
     };
     let menu = menu
-        .label(tf!(
+        .label(format!(
             "Repository: {}",
             crate::paths::abbreviate_home(&info.root)
         ))
         .label(head)
-        .label(tf!("This file: {}", t(info.file.label())));
+        .label(format!("This file: {}", info.file.label()));
     let menu = match &info.last_commit {
         Some(commit) => menu
             .separator()
-            .label(tf!(
+            .label(format!(
                 "Last commit: {} {}",
                 commit.hash,
                 shorten(&commit.subject)
             ))
-            .label(tf!("{} · {}", commit.author, commit.when)),
+            .label(format!("{} · {}", commit.author, commit.when)),
         None => menu,
     };
     menu.separator().menu_with_disabled(
-        t("Compare with HEAD"),
+        "Compare with HEAD",
         Box::new(CompareWithHead),
         !comparable_with_head(info),
     )

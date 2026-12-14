@@ -14,7 +14,6 @@ use zz_core::app::fuzzy::{self, FuzzyQuery, Ranked};
 use zz_core::config::NonBlank;
 
 use super::commands::{Colors, Marked};
-use crate::i18n::t;
 
 pub(super) struct Themes {
     names: Vec<SharedString>,
@@ -102,7 +101,7 @@ impl Themes {
         command
             .items(items)
             .filterable(false)
-            .placeholder(t("Select Theme"))
+            .placeholder("Select Theme")
             .into_any_element()
     }
 }

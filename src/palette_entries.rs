@@ -1,20 +1,18 @@
 //! パレット（すべてを検索・Vim の `:`）に並べる操作。
 //!
 //! メニューバーのない Linux のデスクトップでも困らないよう、すべての操作をここから呼べるようにする。
-//! 項目は「名前・日本語の名前・探すための語・すること」のデータで、パレット（[`crate::palette_view`]）が
+//! 項目は「名前・添える名前・探すための語・すること」のデータで、パレット（[`crate::palette_view`]）が
 //! 選ばれた項目の「すること」（[`Run`]）をイベントで返し、Workspace が実行する。
 //! 名前が決まった文の項目は、コマンドの表（[`crate::registry`]）の行から一覧（[`PaletteGroup`]）ごとに作る。
 //! 値で増える項目（並べ替え・ほかのタブ・文字コード・アクセス権・改行コード・言語）は、その値の一覧から作る。
 //! 名前は Zed にならって `分類: すること`（`edit: toggle soft wrap`）の小文字の英語にし、主に出す。
-//! 日本語の名前は右に添えて出し、日本語でも探せるようにする。
+//! 添える名前（メニューと同じ名前）は右に出し、それでも探せるようにする。
 //! Action を項目に直接付けないのは、パレットから送るとタブの中（検索バーなど）まで届かないから。
 
-use crate::i18n::{t, tf};
 use gpui_kit::Action;
 use zz_core::app::document::{DocumentEvent, LanguageChoice};
 use zz_core::command::CommandId;
 use zz_core::encoding::{FileMode, LineEnding, TextEncoding};
-use zz_core::i18n::{UiLanguage, translate};
 
 use zz_core::app::tabs::TabId;
 
@@ -48,23 +46,22 @@ impl Clone for Run {
 pub struct Entry {
     /// コマンド（最近使った順に並べる鍵）。値で増える項目は `None`（最近使ったものとして覚えない）
     pub id: Option<CommandId>,
-    /// 今の言語の名前（名前に添えて出す。探すときにも一致させる）
+    /// 名前に添えて出す、メニューと同じ名前（探すときにも一致させる）
     pub label: String,
     /// 主に出す名前（`分類: すること`）
     pub name: String,
-    /// 名前に出てこないが、探すときに一致させる語（英語で使っていても日本語の名前で探せるよう、
-    /// 決まった文の名前なら日本語の名前も入れる）
+    /// 名前に出てこないが、探すときに一致させる語
     pub keywords: Vec<&'static str>,
     pub run: Run,
 }
 
 impl Entry {
-    /// 探すときに一致させる語（日本語の名前を含む）
+    /// 探すときに一致させる語（添える名前を含む）
     pub fn search_terms(&self) -> impl Iterator<Item = String> + '_ {
         std::iter::once(self.label.clone()).chain(self.keywords.iter().map(ToString::to_string))
     }
 
-    /// あいまい検索で比べる文字列: 主に出す名前・今の言語の名前・探すための語（この順。最初が名前）
+    /// あいまい検索で比べる文字列: 主に出す名前・添える名前・探すための語（この順。最初が名前）
     pub fn texts(&self) -> Vec<&str> {
         let mut texts = vec![self.name.as_str(), self.label.as_str()];
         texts.extend(self.keywords.iter().copied());
@@ -77,44 +74,12 @@ impl Entry {
     }
 }
 
-/// 項目の名前。決まった文（`t("…")`）なら、今の言語にかかわらず日本語の名前でも探せる
-enum Label {
-    Fixed(&'static str),
-    /// 値を差し込んだ文（`tf!`）。今の言語の名前だけで探す
-    Filled(String),
-}
-
-impl From<&'static str> for Label {
-    fn from(label: &'static str) -> Self {
-        Self::Fixed(label)
-    }
-}
-
-impl From<String> for Label {
-    fn from(label: String) -> Self {
-        Self::Filled(label)
-    }
-}
-
-fn entry(label: impl Into<Label>, english: impl Into<String>, run: Run) -> Entry {
-    let (label, keywords) = match label.into() {
-        Label::Fixed(label) => {
-            // 英語で使っているときの名前は英語の文そのものなので、対訳表から日本語の名前を引ける
-            // （日本語で使っているときは、引いても同じ文が返る）
-            let japanese = translate(UiLanguage::Ja, label);
-            let keywords = (japanese != label)
-                .then_some(japanese)
-                .into_iter()
-                .collect();
-            (label.to_string(), keywords)
-        }
-        Label::Filled(label) => (label, Vec::new()),
-    };
+fn entry(label: impl Into<String>, english: impl Into<String>, run: Run) -> Entry {
     Entry {
         id: None,
-        label,
+        label: label.into(),
         name: english.into(),
-        keywords,
+        keywords: Vec::new(),
         run,
     }
 }
@@ -171,7 +136,7 @@ fn registered(commands: &[CommandRow], group: PaletteGroup) -> Vec<Entry> {
                 PaletteRun::Document(event) => Run::Document(event.clone()),
                 PaletteRun::Compare(with) => Run::Compare(*with),
             };
-            let mut entry = entry(t(item.label), item.name, run).with_keywords(item.keywords);
+            let mut entry = entry(item.label, item.name, run).with_keywords(item.keywords);
             entry.id = Some(command.id);
             Some(entry)
         })
@@ -187,7 +152,7 @@ fn sort_entries() -> impl Iterator<Item = Entry> {
         .flatten()
         .map(|(_, english, action)| {
             entry(
-                tf!("Table: Sort by This Column ({})", t(english)),
+                format!("Table: Sort by This Column ({english})"),
                 format!("table: sort {}", english.to_lowercase()),
                 Run::Action(action),
             )
@@ -199,7 +164,7 @@ fn sort_entries() -> impl Iterator<Item = Entry> {
 fn compare_tab_entries(others: &[(TabId, String)]) -> impl Iterator<Item = Entry> + '_ {
     others.iter().map(|(id, title)| {
         entry(
-            tf!("Compare: Tab \"{}\"", title),
+            format!("Compare: Tab \"{title}\""),
             format!("diff: compare with tab \"{title}\""),
             Run::Compare(Compare::Tab(*id)),
         )
@@ -213,7 +178,7 @@ fn file_entries() -> Vec<Entry> {
         .map(|encoding| {
             let name = encoding.display_name();
             entry(
-                tf!("Save with Encoding: {}", name),
+                format!("Save with Encoding: {name}"),
                 format!("encoding: save as {name}"),
                 Run::Document(DocumentEvent::SetEncoding(encoding)),
             )
@@ -223,7 +188,7 @@ fn file_entries() -> Vec<Entry> {
     entries.extend(TextEncoding::ALL.map(|encoding| {
         let name = encoding.display_name();
         entry(
-            tf!("Reopen with Encoding: {}", name),
+            format!("Reopen with Encoding: {name}"),
             format!("encoding: reopen as {name}"),
             Run::File(FileOp::Reopen(encoding)),
         )
@@ -231,7 +196,7 @@ fn file_entries() -> Vec<Entry> {
     }));
     entries.push(
         entry(
-            t("Toggle Executable"),
+            "Toggle Executable",
             "permissions: toggle executable",
             Run::File(FileOp::ToggleExecutable),
         )
@@ -239,7 +204,7 @@ fn file_entries() -> Vec<Entry> {
     );
     entries.extend(FileMode::PRESETS.map(|mode| {
         entry(
-            tf!("Permissions: {}  {}", mode.octal(), mode.symbolic()),
+            format!("Permissions: {}  {}", mode.octal(), mode.symbolic()),
             format!("permissions: set {}", mode.octal()),
             Run::File(FileOp::SetMode(mode)),
         )
@@ -248,7 +213,7 @@ fn file_entries() -> Vec<Entry> {
     entries.extend(LineEnding::ALL.map(|line_ending| {
         let name = line_ending.display_name();
         entry(
-            tf!("Save with Line Ending: {}", name),
+            format!("Save with Line Ending: {name}"),
             format!("line ending: save as {name}"),
             Run::Document(DocumentEvent::SetLineEnding(line_ending)),
         )
@@ -256,11 +221,9 @@ fn file_entries() -> Vec<Entry> {
     }));
     let languages = crate::languages::current();
     entries.extend(LanguageChoice::all(&languages).into_iter().map(|choice| {
-        // 英語の名前でも探せるよう、訳すのは日本語の側だけ
         let name = choice.label();
-        let shown = crate::languages::label(&choice);
         entry(
-            tf!("Language: {}", shown),
+            format!("Language: {name}"),
             format!("language: {}", name.to_lowercase()),
             Run::Document(DocumentEvent::Choose(choice)),
         )
@@ -332,7 +295,7 @@ mod tests {
         }
     }
 
-    /// どのタブでも、主に出す名前と今の言語の名前は項目ごとに違う（同じ名前の行が 2 つ並ばない）
+    /// どのタブでも、主に出す名前と添える名前は項目ごとに違う（同じ名前の行が 2 つ並ばない）
     #[test]
     fn names_are_unique_in_every_scope() {
         let others = [(TabId::new(1), "memo".to_string())];

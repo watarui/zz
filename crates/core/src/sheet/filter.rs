@@ -60,7 +60,7 @@ pub enum FilterError {
 }
 
 impl FilterError {
-    /// 利用者に見せる文（Shell が今の言語にする）
+    /// 利用者に見せる文
     #[must_use]
     pub fn message(&self) -> Message {
         match self {

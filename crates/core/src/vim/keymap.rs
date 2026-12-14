@@ -225,7 +225,7 @@ pub struct Leader {
 pub struct LeaderCommand {
     pub key: char,
     pub command: CommandId,
-    /// キーガイドに出す名前（英語の `crate::text!`。Shell が今の言語に訳す）
+    /// キーガイドに出す名前（英語）
     pub label: &'static str,
 }
 

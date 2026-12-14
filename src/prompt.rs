@@ -2,7 +2,7 @@
 //!
 //! 問いは [`ask`] の 1 か所から出す（ほかの所が `window.prompt` を直に呼ぶと、ボタンの役割が落ちる）。ボタンの並びと役割は Core の [`Choices`] が持ち、ここで上流の
 //! [`PromptButton`] に直す（[`buttons`]）。上流は `&str` のボタンには、英語の `"Cancel"` `"OK"` のときだけ役割を
-//! 付けるので、訳したラベルをそのまま渡すと、日本語では取り消しのボタンにならない（macOS で Escape が効かない）。
+//! 付けるので、ラベルをそのまま渡すと、`"Discard"` などのボタンに役割が付かない（macOS で Escape が効かない）。
 //!
 //! 役割と上流のボタンの対応（ふつうの肯定 = `Ok`、失う側の肯定 = `Other`、取り消し = `Cancel`）は zz の中だけの
 //! 約束（上流の macOS が見るのは、取り消しかどうかだけ）。
@@ -22,7 +22,6 @@ use std::collections::HashMap;
 use std::future::Future;
 
 use gpui_kit::{App, Global, PromptButton, PromptLevel, Window, WindowId};
-use zz_core::i18n::{UiLanguage, translate};
 use zz_core::prompt::{Choices, Role};
 
 pub use view::install;
@@ -40,7 +39,7 @@ pub fn ask(
         log::debug!("prompt.refused reason=another_prompt");
         None
     } else {
-        let buttons = buttons(choices, crate::i18n::language());
+        let buttons = buttons(choices);
         let answer = window.prompt(PromptLevel::Warning, title, detail, &buttons, cx);
         Some((answer, Shown::open(window, cx)))
     };
@@ -103,13 +102,13 @@ impl Shown {
     }
 }
 
-/// 上流に渡すボタン（並びはそのまま。ラベルは `language` に訳す）
-fn buttons(choices: &Choices, language: UiLanguage) -> Vec<PromptButton> {
+/// 上流に渡すボタン（並びはそのまま）
+fn buttons(choices: &Choices) -> Vec<PromptButton> {
     choices
         .as_slice()
         .iter()
         .map(|choice| {
-            let label = translate(language, choice.label);
+            let label = choice.label;
             match choice.role {
                 Role::Affirm => PromptButton::ok(label),
                 Role::Lose => PromptButton::new(label),
@@ -119,7 +118,7 @@ fn buttons(choices: &Choices, language: UiLanguage) -> Vec<PromptButton> {
         .collect()
 }
 
-/// 上流のボタンの役割（[`buttons`] の逆。窓が、ラベルを訳したボタンから役割を読み戻す）
+/// 上流のボタンの役割（[`buttons`] の逆。窓が、ボタンから役割を読み戻す）
 fn role_of(button: &PromptButton) -> Role {
     match button {
         PromptButton::Ok(_) => Role::Affirm,

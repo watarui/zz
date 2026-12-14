@@ -30,7 +30,6 @@ mod git;
 mod handoff;
 mod highlight;
 mod host;
-mod i18n;
 mod instrument;
 mod languages;
 #[cfg(test)]
@@ -70,7 +69,6 @@ use smol::channel::Receiver;
 
 use zz_core::cli::handoff::{Handoff, Launcher, OPENED_FILES_WAIT, Plan};
 use zz_core::cli::{self, Invocation, Launch, Request, Run};
-use zz_core::i18n::UiLanguage;
 
 use actions::Quit;
 use handoff::listen::{Arrival, Claim, Listening};
@@ -95,7 +93,7 @@ fn main() -> ExitCode {
         Ok(Invocation::Version) => {
             let _ = writeln!(std::io::stdout(), "zz {}", env!("CARGO_PKG_VERSION"));
         }
-        Ok(Invocation::Keys(language)) => print_keys(language),
+        Ok(Invocation::Keys) => print_keys(),
         Ok(Invocation::Run(run)) => return start(run, &arguments),
         Err(error) => {
             let _ = write!(std::io::stderr(), "zz: {error}\n\n{}", cli::USAGE);
@@ -106,13 +104,10 @@ fn main() -> ExitCode {
 }
 
 /// キーの一覧（Markdown）を標準出力に書く。キーは既定の設定のもの（設定ファイルの `[keys]` と `vim.leader` は
-/// 読まない。文書に使うので、誰の手元でも同じキーにする）。言語は `language`、なければ英語。
-/// 設定ファイルのひな形は書かない
-fn print_keys(language: Option<UiLanguage>) {
-    let language = language.unwrap_or_default();
+/// 読まない。文書に使うので、誰の手元でも同じキーにする）。設定ファイルのひな形は書かない
+fn print_keys() {
     let defaults = zz_core::config::AppConfig::default();
     let markdown = zz_core::app::key_list::markdown(
-        language,
         &shortcuts::app_command_keys(&defaults.keys.shortcuts),
         &registry::leader(&defaults),
     );

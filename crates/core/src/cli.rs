@@ -14,7 +14,6 @@ pub mod handoff;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
-use crate::i18n::UiLanguage;
 use crate::text::{TextSource, floor_char_boundary, line_end};
 use crate::user_text::UserPath;
 
@@ -36,8 +35,7 @@ Options:
   -w, --wait           Wait until the tabs of the files are closed
                        (git config --global core.editor 'zz --wait')
       --foreground     Stay attached to the terminal (Linux)
-      --keys [ja|en]   Print the list of the default keys as Markdown and exit.
-                       In the language of the settings, or in the one given
+      --keys           Print the list of the default keys as Markdown and exit
   -h, --help           Print this help and exit
   -V, --version        Print the version and exit
   --                   Treat every following argument as a file
@@ -54,8 +52,8 @@ pub enum Invocation {
     Help,
     /// 版を出して終わる
     Version,
-    /// キーの一覧（Markdown）を出して終わる。言語を書いたらその言語（設定ファイルは読まない）、なければ設定の言語
-    Keys(Option<UiLanguage>),
+    /// キーの一覧（Markdown）を出して終わる（設定ファイルは読まない）
+    Keys,
     /// ウインドウを出して（zz が動いていれば、その zz に渡して）、順に開く（空なら何も開かない）
     Run(Run),
 }
@@ -264,14 +262,7 @@ pub fn parse(arguments: &[OsString]) -> Result<Invocation, UsageError> {
                 "-V" | "--version" => return Ok(Invocation::Version),
                 "-w" | "--wait" => wait = Wait::UntilClosed,
                 "--foreground" => terminal = Terminal::Foreground,
-                "--keys" => {
-                    let language = rest.next().and_then(|next| match next.to_str() {
-                        Some("ja") => Some(UiLanguage::Ja),
-                        Some("en") => Some(UiLanguage::En),
-                        _ => None,
-                    });
-                    return Ok(Invocation::Keys(language));
-                }
+                "--keys" => return Ok(Invocation::Keys),
                 "--diff" => {
                     let (Some(old), Some(new)) = (rest.next(), rest.next()) else {
                         return Err(UsageError::DiffNeedsTwoFiles);
@@ -451,40 +442,16 @@ mod tests {
 
     #[test]
     fn keys_prints_the_key_list_wherever_it_is() {
-        assert_eq!(parse(&args(&["--keys"])), Ok(Invocation::Keys(None)));
-        assert_eq!(
-            parse(&args(&["a.txt", "--keys"])),
-            Ok(Invocation::Keys(None))
-        );
-        assert_eq!(
-            parse(&args(&["--keys", "--help"])),
-            Ok(Invocation::Keys(None))
-        );
-        assert_eq!(
-            parse(&args(&["--keys", "a.txt"])),
-            Ok(Invocation::Keys(None))
-        );
+        assert_eq!(parse(&args(&["--keys"])), Ok(Invocation::Keys));
+        assert_eq!(parse(&args(&["a.txt", "--keys"])), Ok(Invocation::Keys));
+        assert_eq!(parse(&args(&["--keys", "--help"])), Ok(Invocation::Keys));
+        assert_eq!(parse(&args(&["--keys", "a.txt"])), Ok(Invocation::Keys));
         assert_eq!(parse(&args(&["-h", "--keys"])), Ok(Invocation::Help));
         // `--` のあとはファイルの名前
         assert_eq!(
             parse(&args(&["--", "--keys"])),
             Ok(run(vec![open("--keys")]))
         );
-    }
-
-    #[test]
-    fn keys_takes_the_language_right_after_it() {
-        assert_eq!(
-            parse(&args(&["--keys", "ja"])),
-            Ok(Invocation::Keys(Some(UiLanguage::Ja)))
-        );
-        assert_eq!(
-            parse(&args(&["a.txt", "--keys", "en"])),
-            Ok(Invocation::Keys(Some(UiLanguage::En)))
-        );
-        // すぐ後ろでなければ、ファイルの名前と同じく見ない
-        assert_eq!(parse(&args(&["ja", "--keys"])), Ok(Invocation::Keys(None)));
-        assert_eq!(parse(&args(&["--keys", "fr"])), Ok(Invocation::Keys(None)));
     }
 
     #[test]
@@ -737,7 +704,6 @@ mod tests {
             "--version",
             "-V",
             "--keys",
-            "[ja|en]",
             "--",
             "+LINE",
             "-w",

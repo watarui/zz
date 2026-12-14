@@ -23,8 +23,6 @@ use zz_core::sheet::sort_query::{Resolved, SortQuery};
 use super::input::Ui;
 use super::{Outcome, TableData, TablePane, TablePaneEffect};
 use crate::actions::SORT_CONTEXT;
-use crate::document_view::Translate;
-use crate::i18n::t;
 
 /// 並べ替えの入力欄と、その中身を読んだもの
 pub(super) struct SortBar {
@@ -54,16 +52,10 @@ impl SortBar {
             parsed: SortQuery::default(),
             open: false,
         };
-        bar.label_inputs(t, window, cx);
-        (bar, changed)
-    }
-
-    /// 入力欄の案内を入れる（`label` は英語の文を今の言語にする関数。設定を読み直して言語が変わったときにも呼ぶ）
-    pub(super) fn label_inputs(&self, label: Translate, window: &mut Window, cx: &mut App) {
-        let placeholder = zz_core::text!("Sort (e.g. B  -C  A:az  D:num)");
-        self.input.update(cx, |input, cx| {
-            input.set_placeholder(label(placeholder), window, cx);
+        bar.input.update(cx, |input, cx| {
+            input.set_placeholder("Sort (e.g. B  -C  A:az  D:num)", window, cx);
         });
+        (bar, changed)
     }
 
     /// 入力欄の案内（テストで確かめる）
@@ -185,7 +177,7 @@ impl TablePane {
         let error = self
             .resolved_sort()
             .error()
-            .map(|error| crate::i18n::render(&error.message()));
+            .map(|error| error.message().to_string());
         Some(
             h_flex()
                 .key_context(SORT_CONTEXT)
@@ -206,7 +198,7 @@ impl TablePane {
                         .ghost()
                         .xsmall()
                         .icon(IconName::X)
-                        .tooltip(t("Close"))
+                        .tooltip("Close")
                         .on_click(on_close),
                 )
                 .into_any_element(),

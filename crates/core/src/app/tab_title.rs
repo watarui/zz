@@ -49,7 +49,7 @@ pub struct SideTitle {
 }
 
 impl SideTitle {
-    /// 版の目印を添えた名前（`version` は画面の言語に訳したもの）
+    /// 版の目印を添えた名前（`version` は画面に出す文）
     #[must_use]
     pub fn versioned(name: impl Into<String>, version: impl Into<String>) -> Self {
         Self {
@@ -226,10 +226,10 @@ mod tests {
         assert_eq!(title.label(), within_max);
         assert_eq!(shorten_pair(&saved, &long, 16), "ver…ed) ↔ ve….rs");
         assert_eq!(shorten_pair(&saved, &long, 8), "v…) ↔ v…");
-        // 訳した目印（全角）も残す
-        let japanese = SideTitle::versioned(LONG, "（保存済み）");
+        // 全角の目印も残す
+        let wide = SideTitle::versioned(LONG, "（保存済み）");
         assert_eq!(
-            pair(&japanese, &long).label(),
+            pair(&wide, &long).label(),
             "ver….rs（保存済み） ↔ very-long…-name.rs"
         );
         assert_eq!(saved.name(), LONG);

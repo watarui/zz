@@ -13,62 +13,45 @@ use std::rc::Rc;
 
 use gpui_kit::{
     App, Context, FocusHandle, InteractiveElement as _, IntoElement, Keystroke, Modifiers,
-    MouseButton, PromptButton, PromptLevel, Render, Styled as _, TestAppContext, VisualTestContext,
-    Window, div, point, px,
+    MouseButton, PromptButton, Render, Styled as _, TestAppContext, VisualTestContext, Window, div,
+    point, px,
 };
-use zz_core::i18n::UiLanguage;
 use zz_core::prompt::{Choices, PromptKey, Role};
 
 use super::view::prompt_key;
 use super::{ask, buttons, role_of};
 use crate::test_support::{click, keys, press, render};
 
-/// 日本語でも、取り消しのボタンは上流の取り消しのボタンになる（macOS の Escape が効く）。肯定のボタンは、
+/// 取り消しのボタンは上流の取り消しのボタンになる（macOS の Escape が効く）。肯定のボタンは、
 /// ふつうなら `Ok`、失う側なら `Other`
 #[test]
-fn buttons_keep_their_roles_in_japanese() {
+fn buttons_keep_their_roles() {
     assert_eq!(
-        buttons(&Choices::lose_or_cancel("Close"), UiLanguage::Ja),
-        [
-            PromptButton::new("閉じる"),
-            PromptButton::cancel("キャンセル")
-        ]
+        buttons(&Choices::lose_or_cancel("Close")),
+        [PromptButton::new("Close"), PromptButton::cancel("Cancel")]
     );
     assert_eq!(
-        buttons(&Choices::affirm_or_cancel("Open"), UiLanguage::Ja),
-        [PromptButton::ok("開く"), PromptButton::cancel("キャンセル")]
+        buttons(&Choices::affirm_or_cancel("Open")),
+        [PromptButton::ok("Open"), PromptButton::cancel("Cancel")]
     );
-    let japanese = buttons(&Choices::lose_or_cancel("Close"), UiLanguage::Ja);
-    assert!(japanese[1].is_cancel(), "{japanese:?}");
+    let lose = buttons(&Choices::lose_or_cancel("Close"));
+    assert!(lose[1].is_cancel(), "{lose:?}");
 }
 
-/// 英語のラベルは訳さずに渡す（画面を出さないテストは、ボタンを英語のラベルで押す）
-#[test]
-fn buttons_keep_english_labels_in_english() {
-    let english = buttons(&Choices::affirm_or_cancel("Save Anyway"), UiLanguage::En);
-    let labels: Vec<&str> = english
-        .iter()
-        .map(|button| button.label().as_ref())
-        .collect();
-    assert_eq!(labels, ["Save Anyway", "Cancel"]);
-}
-
-/// 窓は、上流に渡したボタンから同じ役割を読み戻す（どの言語でも）
+/// 窓は、上流に渡したボタンから同じ役割を読み戻す
 #[test]
 fn the_window_reads_back_the_roles_it_was_given() {
-    for language in [UiLanguage::En, UiLanguage::Ja] {
-        for choices in [
-            Choices::affirm_or_cancel("Open"),
-            Choices::lose_or_cancel("Close"),
-        ] {
-            let read: Vec<Role> = buttons(&choices, language).iter().map(role_of).collect();
-            let given: Vec<Role> = choices
-                .as_slice()
-                .iter()
-                .map(|choice| choice.role)
-                .collect();
-            assert_eq!(read, given, "{language:?}");
-        }
+    for choices in [
+        Choices::affirm_or_cancel("Open"),
+        Choices::lose_or_cancel("Close"),
+    ] {
+        let read: Vec<Role> = buttons(&choices).iter().map(role_of).collect();
+        let given: Vec<Role> = choices
+            .as_slice()
+            .iter()
+            .map(|choice| choice.role)
+            .collect();
+        assert_eq!(read, given);
     }
 }
 
@@ -293,26 +276,6 @@ fn clicking_a_button_answers_and_clicking_outside_does_not(cx: &mut TestAppConte
     let answer = ask_close(cx);
     click(cx, "button-1");
     assert_eq!(*answer.borrow(), Some(Role::Cancel));
-}
-
-/// 日本語のボタン（訳したラベル）でも、最初のフォーカスは取り消しのボタンで、Escape は取り消し
-#[gpui_kit::test]
-fn japanese_buttons_answer_the_same_way(cx: &mut TestAppContext) {
-    let (_, cx) = open(cx);
-    let japanese = buttons(&Choices::lose_or_cancel("Close"), UiLanguage::Ja);
-    for (key, index) in [("escape", 1), ("enter", 1), ("y", 0), ("n", 1)] {
-        let answer = wait_for(cx, |window, cx| {
-            window.prompt(
-                PromptLevel::Warning,
-                "「メモ」を閉じますか？",
-                None,
-                &japanese,
-                cx,
-            )
-        });
-        press(cx, key);
-        assert_eq!(*answer.borrow(), Some(Ok(index)), "{key}");
-    }
 }
 
 /// 問いの間に頼まれた次の問いは出さずに取り消しと答え、先の問いは残る

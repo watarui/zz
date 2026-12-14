@@ -655,10 +655,6 @@ fn the_notice_names_only_the_kept_file() {
         broken.to_string(),
         "Cannot restore the previous session (kept as session.json.broken): EOF while parsing"
     );
-    assert_eq!(
-        broken.message().render(zz_core::i18n::UiLanguage::Ja),
-        "前回のタブを戻せません（session.json.broken として残しました）: EOF while parsing"
-    );
 }
 
 /// 書いたタブ 1 つの JSON（本文はファイルの参照）

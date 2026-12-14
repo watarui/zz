@@ -1076,20 +1076,6 @@ fn changing_settings_clears_pending_keys() {
 
 /// 行の数の知らせは、テキストの Vim の `3 lines yanked` などと同じく、日本語の表示でも英語のまま出す
 #[test]
-fn row_count_notices_stay_in_english_in_japanese() {
-    for notice in [
-        Notice::RowsYanked(3),
-        Notice::FewerRows(3),
-        Notice::MoreRows(3),
-    ] {
-        assert_eq!(
-            notice.message().render(crate::i18n::UiLanguage::Ja),
-            notice.to_string()
-        );
-    }
-}
-
-#[test]
 fn notices_read_in_english() {
     assert!(Notice::ReadOnly.is_error());
     assert!(Notice::UnclosedQuote.is_error());

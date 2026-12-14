@@ -13,7 +13,6 @@ use super::{
     SortNewestFirst, SortOldestFirst, SortShortestFirst, SortSmallestFirst, SortZToA, TableOp,
     TablePane, TablePaneEffect,
 };
-use crate::i18n::t;
 use crate::menu_parts::{Entry, Look, native, sections};
 use crate::registry::{self, TableMenuGroup, TableMenuState};
 
@@ -49,7 +48,7 @@ fn sort_entries(read_only: bool) -> Vec<Entry> {
         .into_iter()
         .map(|item| match item {
             Some((label, _, action)) => Entry::Item {
-                label: t(label),
+                label,
                 action,
                 look: Look::disabled_if(read_only),
             },
@@ -146,7 +145,7 @@ pub(in crate::document_view) fn table_menu(clicked: MenuContext, scope: MenuScop
                     .as_ref()
                     .filter(|place| place.group == group)?;
                 Some(Entry::Item {
-                    label: t(place.label),
+                    label: place.label,
                     action: command.action.boxed_clone(),
                     look: Look::disabled_if(clicked.disables(place.state)),
                 })
@@ -157,7 +156,7 @@ pub(in crate::document_view) fn table_menu(clicked: MenuContext, scope: MenuScop
         groups.iter().flat_map(|&each| group(each)).collect()
     };
     let sort_by_column = (scope == MenuScope::Cell).then(|| Entry::Submenu {
-        label: t("Sort by This Column"),
+        label: "Sort by This Column",
         entries: sort_entries(clicked.read_only),
     });
     sections([

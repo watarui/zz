@@ -10,10 +10,7 @@
 use std::path::Path;
 use std::sync::{Arc, LazyLock, PoisonError, RwLock};
 
-use zz_core::app::document::LanguageChoice;
 use zz_core::syntax::{Language, Languages};
-
-use crate::i18n::t;
 
 /// 今の一覧。[`install`] を呼ぶまでは組み込みの言語だけ
 static CURRENT: LazyLock<RwLock<Arc<Languages>>> =
@@ -49,27 +46,4 @@ pub fn detect_path(path: &Path) -> Language {
 /// 言語を決めるのに当てるパスの字。絶対パスにできなければ、渡されたまま
 fn detection_text(path: &Path) -> String {
     crate::paths::for_detection(path).unwrap_or_else(|| path.to_string_lossy().into_owned())
-}
-
-/// メニューとステータスバーに出す名前（プレーンテキストだけ、今の言語に訳す。ほかは固有の名前）
-pub fn label(choice: &LanguageChoice) -> String {
-    if choice.language().is_plain() {
-        t(zz_core::syntax::PLAIN_NAME).to_string()
-    } else {
-        choice.label()
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn only_plain_text_label_is_translated() {
-        let languages = Languages::builtin();
-        let csv = languages.by_name("CSV").unwrap();
-        assert_eq!(label(&LanguageChoice::of(&csv, false)), "CSV (Text View)");
-        let plain = label(&LanguageChoice::of(&languages.plain(), false));
-        assert_eq!(plain, t(zz_core::syntax::PLAIN_NAME));
-    }
 }

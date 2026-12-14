@@ -23,8 +23,6 @@ use zz_core::sheet::shown::Shown;
 use super::input::Ui;
 use super::{Outcome, TableData, TablePane, TablePaneEffect};
 use crate::actions::FILTER_CONTEXT;
-use crate::document_view::Translate;
-use crate::i18n::{t, tf};
 
 /// 絞り込みの条件と入力欄
 pub(super) struct FilterBar {
@@ -74,22 +72,14 @@ impl FilterBar {
             generation: 0,
             evaluating: None,
         };
-        bar.label_inputs(t, window, cx);
-        (bar, changed)
-    }
-
-    /// 入力欄の案内を入れる（`label` は英語の文を今の言語にする関数。設定を読み直して言語が変わったときにも呼ぶ）
-    pub(in crate::document_view) fn label_inputs(
-        &self,
-        label: Translate,
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        let placeholder =
-            zz_core::text!("Filter (e.g. tokyo  B:osaka  C=abc  D>=100  -draft  /^h\\d/  a OR b)");
-        self.input.update(cx, |input, cx| {
-            input.set_placeholder(label(placeholder), window, cx);
+        bar.input.update(cx, |input, cx| {
+            input.set_placeholder(
+                "Filter (e.g. tokyo  B:osaka  C=abc  D>=100  -draft  /^h\\d/  a OR b)",
+                window,
+                cx,
+            );
         });
+        (bar, changed)
     }
 
     /// 入力欄の案内（テストで確かめる）
@@ -305,9 +295,9 @@ impl TablePane {
             theme.muted_foreground
         };
         let count = match error {
-            Some(error) => crate::i18n::render(&error.message()),
-            None if bar.is_filtering() => tf!("{} / {} rows", matched, total),
-            None => tf!("{} rows", total),
+            Some(error) => error.message().to_string(),
+            None if bar.is_filtering() => format!("{matched} / {total} rows"),
+            None => format!("{total} rows"),
         };
         Some(
             h_flex()
@@ -329,7 +319,7 @@ impl TablePane {
                         .ghost()
                         .xsmall()
                         .icon(IconName::X)
-                        .tooltip(t("Clear Filter"))
+                        .tooltip("Clear Filter")
                         .on_click(on_close),
                 )
                 .into_any_element(),

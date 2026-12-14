@@ -30,7 +30,7 @@ pub enum ConfigError {
 }
 
 impl ConfigError {
-    /// 利用者に見せる文（Shell が今の言語にする。TOML の誤りの文は値に入る）
+    /// 利用者に見せる文（TOML の誤りの文は値に入る）
     #[must_use]
     pub fn message(&self) -> Message {
         match self {
@@ -61,7 +61,7 @@ impl std::error::Error for ConfigError {}
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConfigWarning {
     pub key: String,
-    /// 利用者に見せる文（Shell が今の言語にする）
+    /// 利用者に見せる文
     pub message: Message,
 }
 

@@ -467,10 +467,10 @@ impl Broken {
     }
 }
 
-/// 今の言語の文
+/// 見せる文
 impl std::fmt::Display for Broken {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&crate::i18n::render(&self.message()))
+        f.write_str(&self.message().to_string())
     }
 }
 

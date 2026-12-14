@@ -72,7 +72,6 @@ fn the_palette_lists_the_command_without_keys_or_menus() {
         let entry = &listed[0];
         assert_eq!(entry.name, "zz: install shell command");
         assert_eq!(entry.label, "Install Shell Command");
-        assert!(entry.keywords.contains(&"シェルコマンドを入れる"));
         assert!(entry.keywords.contains(&"cli path terminal"));
     }
     let commands = crate::registry::commands();

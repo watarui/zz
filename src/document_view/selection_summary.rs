@@ -112,9 +112,7 @@ impl DocumentView {
                 Selected::Cells(cells) => Summary::Cells(cells.summarize()),
             }
         });
-        summary
-            .message()
-            .map(|message| crate::i18n::render(&message))
+        summary.message().map(|message| message.to_string())
     }
 }
 

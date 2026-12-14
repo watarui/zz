@@ -56,14 +56,14 @@ fn finish(diff: &mut Diff, job: Job) {
 }
 
 fn unified(diff: &Diff) -> Option<Listing> {
-    match diff.listings(UiLanguage::En)? {
+    match diff.listings()? {
         Listings::Unified(listing) => Some(listing),
         Listings::Split { .. } => None,
     }
 }
 
 fn split(diff: &Diff) -> Option<(Listing, Listing)> {
-    match diff.listings(UiLanguage::En)? {
+    match diff.listings()? {
         Listings::Split { left, right } => Some((left, right)),
         Listings::Unified(_) => None,
     }
@@ -121,7 +121,7 @@ fn computing_until_the_job_is_finished() {
     let (mut diff, job) = Diff::new(side("前", "a\n"), side("後", "b\n"));
     assert_eq!(diff.status(), DiffProgress::Computing);
     assert!(diff.lines().is_empty());
-    assert_eq!(diff.listings(UiLanguage::En), None);
+    assert_eq!(diff.listings(), None);
     assert_eq!(diff.counts(), Counts::default());
     assert_eq!(diff.hunks(), 0);
     assert!(!diff.is_identical());
@@ -314,12 +314,6 @@ fn a_missing_final_newline_is_listed_with_a_marker() {
     assert_eq!(right.text(), "a\nb\nNo newline at the end");
     assert_eq!(left.lines()[2].kind, LineKind::Filler);
     assert_eq!(right.lines()[2].kind, LineKind::NoNewline(DiffSide::New));
-    // 日本語でも出す
-    let japanese = match diff.listings(UiLanguage::Ja) {
-        Some(Listings::Split { right, .. }) => right.text().to_string(),
-        _ => String::new(),
-    };
-    assert_eq!(japanese, "a\nb\n最後に改行がありません");
     // 向きを逆にすると改行のない側は変更前になる（名前の並びはそのままなので、印は右に残る）
     let job = diff.reverse();
     finish(&mut diff, job);
@@ -413,7 +407,7 @@ proptest::proptest! {
         if split { diff.toggle_layout(); }
         let job = if all { diff.toggle_scope() } else { job };
         proptest::prop_assert!(diff.finish(job.run()));
-        let listings = match diff.listings(UiLanguage::En) {
+        let listings = match diff.listings() {
             Some(Listings::Unified(listing)) => vec![listing],
             Some(Listings::Split { left, right }) => {
                 proptest::prop_assert_eq!(left.lines().len(), right.lines().len());
@@ -456,7 +450,7 @@ proptest::proptest! {
         let job = if reversed { diff.reverse() } else { job };
         let job = if all { diff.toggle_scope() } else { job };
         proptest::prop_assert!(diff.finish(job.run()));
-        let listings = match diff.listings(UiLanguage::En) {
+        let listings = match diff.listings() {
             Some(Listings::Unified(listing)) => vec![listing],
             Some(Listings::Split { left, right }) => vec![left, right],
             None => vec![],
@@ -493,7 +487,7 @@ proptest::proptest! {
             let job = diff.toggle_scope();
             proptest::prop_assert!(diff.finish(job.run()));
         }
-        let before = diff.listings(UiLanguage::En);
+        let before = diff.listings();
         let counts = diff.counts();
         let (identical, status) = (diff.is_identical(), diff.status());
         let reverse = |diff: &mut Diff| {
@@ -508,7 +502,7 @@ proptest::proptest! {
         proptest::prop_assert_eq!(diff.counts(), Counts { added: counts.removed, removed: counts.added });
         proptest::prop_assert_eq!(diff.is_identical(), identical);
         proptest::prop_assert_eq!(diff.status(), status);
-        let listings = match diff.listings(UiLanguage::En) {
+        let listings = match diff.listings() {
             Some(Listings::Unified(listing)) => vec![listing],
             Some(Listings::Split { left, right }) => vec![left, right],
             None => vec![],
@@ -526,7 +520,7 @@ proptest::proptest! {
             }
         }
         proptest::prop_assert!(reverse(&mut diff));
-        proptest::prop_assert_eq!(diff.listings(UiLanguage::En), before);
+        proptest::prop_assert_eq!(diff.listings(), before);
     }
 }
 
@@ -578,7 +572,7 @@ proptest::proptest! {
         proptest::prop_assert_eq!(toggled.lines(), fresh.lines());
         proptest::prop_assert_eq!(toggled.counts(), fresh.counts());
         proptest::prop_assert_eq!(toggled.is_identical(), fresh.is_identical());
-        proptest::prop_assert_eq!(toggled.listings(UiLanguage::En), fresh.listings(UiLanguage::En));
+        proptest::prop_assert_eq!(toggled.listings(), fresh.listings());
     }
 }
 
@@ -640,9 +634,7 @@ proptest::proptest! {
         old in "[abあ\n]{0,12}",
         new in "[abあ\n]{0,12}",
         switches in switches(),
-        japanese: bool,
     ) {
-        let language = if japanese { UiLanguage::Ja } else { UiLanguage::En };
         let (mut diff, job) = Diff::new(side("前", &old), side("後", &new));
         let mut pending = Some(job);
         let mut reshaping = None;
@@ -650,7 +642,7 @@ proptest::proptest! {
             // 前の切り替えのあとの計算・一覧づくりを済ませてから切り替えるか、待たずに切り替えるか
             if wait {
                 if let Some(job) = pending.take() {
-                    proptest::prop_assert!(diff.finish(job.listed_in(language).run()));
+                    proptest::prop_assert!(diff.finish(job.listed().run()));
                 }
                 if let Some(job) = reshaping.take() {
                     proptest::prop_assert!(diff.accept_listings(ListingJob::run(job)));
@@ -663,7 +655,7 @@ proptest::proptest! {
                     if let Some(job) = reshaping.take() {
                         proptest::prop_assert!(!diff.accept_listings(ListingJob::run(job)));
                     }
-                    reshaping = diff.listing_job(language);
+                    reshaping = diff.listing_job();
                 }
                 Switch::Scope | Switch::Reverse => {
                     let job = match switch {
@@ -672,7 +664,7 @@ proptest::proptest! {
                     };
                     // 前に頼んだ計算と一覧づくりの結果は受け取らない
                     if let Some(stale) = pending.replace(job) {
-                        proptest::prop_assert!(!diff.finish(stale.listed_in(language).run()));
+                        proptest::prop_assert!(!diff.finish(stale.listed().run()));
                     }
                     if let Some(stale) = reshaping.take() {
                         proptest::prop_assert!(!diff.accept_listings(ListingJob::run(stale)));
@@ -681,39 +673,17 @@ proptest::proptest! {
             }
         }
         if let Some(job) = pending.take() {
-            proptest::prop_assert!(diff.finish(job.listed_in(language).run()));
+            proptest::prop_assert!(diff.finish(job.listed().run()));
         }
         if let Some(job) = reshaping.take() {
             proptest::prop_assert!(diff.accept_listings(ListingJob::run(job)));
         }
-        let on_demand = diff.listings(language);
+        let on_demand = diff.listings();
         proptest::prop_assert!(on_demand.is_some());
-        proptest::prop_assert_eq!(diff.take_listings(language), on_demand.clone());
+        proptest::prop_assert_eq!(diff.take_listings(), on_demand.clone());
         // 取っておいた一覧を渡すのは 1 回だけ。そのあとはその場で作る
-        proptest::prop_assert_eq!(diff.take_listings(language), on_demand);
+        proptest::prop_assert_eq!(diff.take_listings(), on_demand);
     }
-}
-
-/// 裏で作った一覧は、作ったときの言語でなければ渡さず、その場で作り直す
-#[test]
-fn a_listing_in_another_language_is_made_again() {
-    let old = (1..=20).fold(String::new(), |mut text, n| {
-        text.push_str(&n.to_string());
-        text.push('\n');
-        text
-    });
-    let new = old.replace("10\n", "ten\n");
-    let (mut diff, job) = Diff::new(side("前", &old), side("後", &new));
-    assert!(diff.finish(job.listed_in(UiLanguage::Ja).run()));
-    let text = |listings: Option<Listings>| match listings {
-        Some(Listings::Unified(listing)) => listing.text().to_string(),
-        _ => String::new(),
-    };
-    assert!(text(diff.take_listings(UiLanguage::En)).starts_with("⋯ 6 lines\n"));
-    let _ = diff.toggle_scope();
-    let job = diff.toggle_scope().listed_in(UiLanguage::Ja);
-    assert!(diff.finish(job.run()));
-    assert!(text(diff.take_listings(UiLanguage::Ja)).starts_with("⋯ 6 行\n"));
 }
 
 #[test]
@@ -1058,7 +1028,7 @@ proptest::proptest! {
         if split {
             diff.toggle_layout();
         }
-        let listings = match diff.listings(UiLanguage::En).unwrap() {
+        let listings = match diff.listings().unwrap() {
             Listings::Unified(listing) => vec![listing],
             Listings::Split { left, right } => vec![left, right],
         };

@@ -9,7 +9,7 @@
 //! 全行は、省いた所を変更前のテキストから戻して作る（行の数だけかかるので、これも [`Job`] の中でする）。
 //! 向きの切り替えも差分は取り直さない: 比べた行の左右を入れ替える（`line_diff::reversed`。これも [`Job`] の中でする）。
 //! 画面に渡す一覧（[`Listings`]）も、全行なら比べたテキストと同じくらいの長さになるので、計算と一緒に [`Job`] の中で作れる
-//! （[`Job::listed_in`]）。並べ方を切り替えたら、一覧だけを [`ListingJob`] で作り直す。
+//! （[`Job::listed`]）。並べ方を切り替えたら、一覧だけを [`ListingJob`] で作り直す。
 //!
 //! 行はテキストへの範囲で持つ（行を写さない）。一覧（[`Listing`]）を作るときに、持っているテキストから引く。
 
@@ -19,7 +19,6 @@ use std::sync::Arc;
 use super::document::{Override, TextSize};
 use crate::app::tab_title::{SideTitle, TabTitle};
 use crate::config::AppConfig;
-use crate::i18n::UiLanguage;
 use crate::sheet::{self, Delimiter};
 use crate::transform::line_diff::{
     self, Counts, DiffSide, Precision, Row, SideBySide, SplitHalf, UnifiedLine,
@@ -110,16 +109,16 @@ pub struct Job {
     /// 頼んだときの並べ方と向き（一覧も作るなら、この並べ方で作る）
     layout: DiffLayout,
     direction: CompareDirection,
-    /// 一覧も作るなら、その文の言語（[`Job::listed_in`]）
-    language: Option<UiLanguage>,
+    /// 一覧も作るか（[`Job::listed`]）
+    listed: bool,
 }
 
 impl Job {
-    /// 比べたあと、頼んだときの並べ方の一覧も作る（飛ばした行の数などの文は `language` で書く）。
+    /// 比べたあと、頼んだときの並べ方の一覧も作る。
     /// 計算と同じスレッドで作るので、画面のスレッドで全行を写さずに済む（受け取るのは [`Diff::take_listings`]）
-    pub fn listed_in(self, language: UiLanguage) -> Self {
+    pub fn listed(self) -> Self {
         Self {
-            language: Some(language),
+            listed: true,
             ..self
         }
     }
@@ -154,7 +153,7 @@ impl Job {
             DiffScope::Changes => None,
             DiffScope::All => Some(line_diff::expand(&compared.rows, &self.old).into()),
         };
-        let listed = self.language.map(|language| {
+        let listed = self.listed.then(|| {
             let rows = all.as_deref().unwrap_or(&compared.rows);
             let sources = Sources {
                 old: &self.old,
@@ -165,7 +164,6 @@ impl Job {
                 rows,
                 sources,
                 (self.layout, self.direction),
-                language,
             )
         });
         Computed {
@@ -189,7 +187,6 @@ pub struct ListingJob {
     new: Arc<str>,
     layout: DiffLayout,
     direction: CompareDirection,
-    language: UiLanguage,
 }
 
 impl ListingJob {
@@ -205,17 +202,15 @@ impl ListingJob {
             &self.rows,
             sources,
             (self.layout, self.direction),
-            self.language,
         )
     }
 }
 
-/// 裏で作った一覧と、作ったときの世代・並べ方・言語（違えば受け取らない）
+/// 裏で作った一覧と、作ったときの世代・並べ方（違えば受け取らない）
 #[derive(Debug, Clone)]
 pub struct Listed {
     generation: u64,
     layout: DiffLayout,
-    language: UiLanguage,
     listings: Listings,
 }
 
@@ -225,13 +220,11 @@ impl Listed {
         rows: &[Row],
         sources: Sources,
         (layout, direction): (DiffLayout, CompareDirection),
-        language: UiLanguage,
     ) -> Self {
         Self {
             generation,
             layout,
-            language,
-            listings: arrange(rows, sources, (layout, direction), language),
+            listings: arrange(rows, sources, (layout, direction)),
         }
     }
 }
@@ -241,16 +234,13 @@ fn arrange(
     rows: &[Row],
     sources: Sources,
     (layout, direction): (DiffLayout, CompareDirection),
-    language: UiLanguage,
 ) -> Listings {
     match layout {
-        DiffLayout::Unified => Listings::Unified(Listing::unified(
-            &line_diff::unified(rows),
-            sources,
-            language,
-        )),
+        DiffLayout::Unified => {
+            Listings::Unified(Listing::unified(&line_diff::unified(rows), sources))
+        }
         DiffLayout::Split => {
-            let (old, new) = Listing::split(rows, sources, language);
+            let (old, new) = Listing::split(rows, sources);
             match direction {
                 CompareDirection::LeftToRight => Listings::Split {
                     left: old,
@@ -329,7 +319,7 @@ pub struct Computed {
     compared: Compared,
     /// 全行を出すなら、省いた所を戻した行（並べ方を切り替えて一覧を作り直すときに共有する）
     all: Option<Arc<[Row]>>,
-    /// 一覧も作ったなら、その一覧（[`Job::listed_in`]）
+    /// 一覧も作ったなら、その一覧（[`Job::listed`]）
     listed: Option<Listed>,
 }
 
@@ -455,18 +445,18 @@ impl Listing {
         );
     }
 
-    fn push_skipped(&mut self, count: usize, language: UiLanguage) {
-        let text = crate::message!("⋯ {} lines", count).render(language);
+    fn push_skipped(&mut self, count: usize) {
+        let text = crate::message!("⋯ {} lines", count).to_string();
         self.push(LineKind::Skipped, None, None, &text);
     }
 
-    fn push_no_newline(&mut self, version: DiffSide, language: UiLanguage) {
-        let text = crate::message!("No newline at the end").render(language);
+    fn push_no_newline(&mut self, version: DiffSide) {
+        let text = crate::message!("No newline at the end").to_string();
         self.push(LineKind::NoNewline(version), None, None, &text);
     }
 
     /// 上下に並べる: 削除した行の下に追加した行
-    fn unified(lines: &[UnifiedLine], sources: Sources, language: UiLanguage) -> Self {
+    fn unified(lines: &[UnifiedLine], sources: Sources) -> Self {
         let mut listing = Self::default();
         for line in lines {
             match line {
@@ -479,15 +469,15 @@ impl Listing {
                 }
                 UnifiedLine::Removed(side) => listing.push_removed(side, sources),
                 UnifiedLine::Added(side) => listing.push_added(side, sources),
-                UnifiedLine::Skipped(count) => listing.push_skipped(*count, language),
-                UnifiedLine::NoNewline(version) => listing.push_no_newline(*version, language),
+                UnifiedLine::Skipped(count) => listing.push_skipped(*count),
+                UnifiedLine::NoNewline(version) => listing.push_no_newline(*version),
             }
         }
         listing
     }
 
     /// 左右に並べる: 変更前と変更後を、同じ行数になるよう空の行で埋めて返す（最後の改行がない印の相手側も空の行）
-    fn split(rows: &[Row], sources: Sources, language: UiLanguage) -> (Self, Self) {
+    fn split(rows: &[Row], sources: Sources) -> (Self, Self) {
         let (mut old_side, mut new_side) = (Self::default(), Self::default());
         for row in rows {
             match row {
@@ -507,15 +497,15 @@ impl Listing {
                     }
                 }
                 Row::Skipped(count) => {
-                    old_side.push_skipped(*count, language);
-                    new_side.push_skipped(*count, language);
+                    old_side.push_skipped(*count);
+                    new_side.push_skipped(*count);
                 }
                 Row::NoNewline(version) => {
                     let (marked, other) = match version {
                         DiffSide::Old => (&mut old_side, &mut new_side),
                         DiffSide::New => (&mut new_side, &mut old_side),
                     };
-                    marked.push_no_newline(*version, language);
+                    marked.push_no_newline(*version);
                     other.push(LineKind::Filler, None, None, "");
                 }
             }
@@ -619,7 +609,7 @@ impl Diff {
             prior,
             layout: self.layout,
             direction: self.direction,
-            language: None,
+            listed: false,
         }
     }
 
@@ -650,7 +640,7 @@ impl Diff {
 
     /// 今の並べ方の一覧を裏で作る仕事（計算中なら `None`。計算が済めば、その結果と一緒に作る）
     #[must_use]
-    pub fn listing_job(&self, language: UiLanguage) -> Option<ListingJob> {
+    pub fn listing_job(&self) -> Option<ListingJob> {
         let State::Ready(ready) = &self.state else {
             return None;
         };
@@ -661,7 +651,6 @@ impl Diff {
             new: self.new.text.clone(),
             layout: self.layout,
             direction: self.direction,
-            language,
         })
     }
 
@@ -679,17 +668,16 @@ impl Diff {
         }
     }
 
-    /// 画面に渡す一覧（計算中なら `None`）。裏で作って取っておいた今の並べ方・言語の一覧があればそれを渡し（渡すのは
+    /// 画面に渡す一覧（計算中なら `None`）。裏で作って取っておいた今の並べ方の一覧があればそれを渡し（渡すのは
     /// 1 回だけ）、なければここで作る（[`Self::listings`]）
-    pub fn take_listings(&mut self, language: UiLanguage) -> Option<Listings> {
+    pub fn take_listings(&mut self) -> Option<Listings> {
         if let State::Ready(ready) = &mut self.state
             && let Some(listed) = ready.listed.take()
             && listed.layout == self.layout
-            && listed.language == language
         {
             return Some(listed.listings);
         }
-        self.listings(language)
+        self.listings()
     }
 
     /// 変更箇所だけ / 全行を切り替える（比べてあれば差分は取り直さない。返る [`Job`] は行を作り直すだけ）
@@ -778,7 +766,7 @@ impl Diff {
     ///
     /// 飛ばした行の数（`⋯ 12 lines`）は本文に入れる文なので、見せる言語を引数で受け取る
     #[must_use]
-    pub fn listings(&self, language: UiLanguage) -> Option<Listings> {
+    pub fn listings(&self) -> Option<Listings> {
         let State::Ready(ready) = &self.state else {
             return None;
         };
@@ -790,7 +778,6 @@ impl Diff {
             ready.rows(),
             sources,
             (self.layout, self.direction),
-            language,
         ))
     }
 

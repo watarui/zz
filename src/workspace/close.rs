@@ -46,7 +46,6 @@ use zz_core::prompt::Choices;
 use super::Workspace;
 use super::exit_wait::{ExitWait, ExitWaitView, QuitWithoutWaiting, Stage, Waiting};
 use crate::host::{HostFuture, WriteOutcome};
-use crate::i18n::{t, tf};
 
 /// OS から直に終了を頼まれたときに、裏で書いている保存と終わる前の書き出しを、ブロックして待つ上限
 /// （[`Workspace::finish_on_exit`]）
@@ -634,24 +633,24 @@ impl Workspace {
                     CloseCheck::Close => return None,
                     CloseCheck::Confirm(Loss::UnsavedChanges)
                     | CloseCheck::AfterWriting(Loss::UnsavedChanges) => {
-                        (t("Unsaved changes will be lost."), "unsaved")
+                        ("Unsaved changes will be lost.", "unsaved")
                     }
                     CloseCheck::Confirm(Loss::UntitledContent)
                     | CloseCheck::AfterWriting(Loss::UntitledContent) => (
-                        t("The contents of this untitled tab will be lost."),
+                        "The contents of this untitled tab will be lost.",
                         "untitled",
                     ),
                 };
                 Some(LossPrompt {
-                    title: tf!("Close \"{}\"?", slot.title(cx)),
+                    title: format!("Close \"{}\"?", slot.title(cx)),
                     detail,
                     count: 1,
                     loss,
                 })
             }
             _ => Some(LossPrompt {
-                title: tf!("{} tabs have unsaved changes. Close them?", ids.len()),
-                detail: t("Unsaved changes and the contents of untitled tabs will be lost."),
+                title: format!("{} tabs have unsaved changes. Close them?", ids.len()),
+                detail: "Unsaved changes and the contents of untitled tabs will be lost.",
                 count: ids.len(),
                 loss: "several",
             }),
@@ -673,7 +672,7 @@ impl Workspace {
         let answer = crate::prompt::ask(
             &prompt.title,
             Some(prompt.detail),
-            &Choices::lose_or_cancel(zz_core::text!("Close")),
+            &Choices::lose_or_cancel("Close"),
             window,
             cx,
         );

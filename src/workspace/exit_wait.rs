@@ -28,7 +28,6 @@ use gpui_kit::{
 use zz_core::app::save_method::WritePhase;
 
 use crate::host::{HostFuture, WriteOutcome};
-use crate::i18n::t;
 use crate::theme::UiFallbacks as _;
 
 /// 待っていると出すまでの時間（すぐ終わる保存では出さない）
@@ -242,7 +241,7 @@ impl ExitWaitView {
             .hover(|style| style.bg(theme.secondary_hover))
             .text_color(theme.danger)
             .cursor_pointer()
-            .child(t("Quit Without Waiting"))
+            .child("Quit Without Waiting")
             .on_click(cx.listener(|_, _, _, cx| cx.emit(QuitWithoutWaiting)))
             .test_support();
         v_flex()
@@ -258,16 +257,14 @@ impl ExitWaitView {
             .child(
                 div()
                     .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                    .child(t("Waiting for saving to finish")),
+                    .child("Waiting for saving to finish"),
             )
             .children(in_place.then(|| {
                 div()
                     .id("exit-wait-in-place")
                     .text_sm()
                     .text_color(theme.muted_foreground)
-                    .child(t(
-                        "If you quit now, a file being saved may be left incomplete.",
-                    ))
+                    .child("If you quit now, a file being saved may be left incomplete.")
                     .test_support()
             }))
             .child(h_flex().justify_end().child(button))

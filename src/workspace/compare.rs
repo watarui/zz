@@ -29,7 +29,6 @@ use super::{AfterLoad, Workspace};
 use crate::diff_view::{DiffEvent, DiffView};
 use crate::document_view::DocumentView;
 use crate::host::{FileRead, ReadAs};
-use crate::i18n::t;
 use crate::registry::Compare;
 use crate::tab_content::TabContent;
 
@@ -61,7 +60,7 @@ impl Workspace {
             Compare::Saved => {
                 match saved_path(&view, cx) {
                     Ok(path) => {
-                        let title = SideTitle::versioned(file_name(&path), t(" (saved)"));
+                        let title = SideTitle::versioned(file_name(&path), " (saved)");
                         self.compare_with_file(
                             path,
                             title,
@@ -89,7 +88,7 @@ impl Workspace {
                 .and_then(|item| item.text())
                 .map(|text| Compared {
                     side: diff::DiffInput {
-                        title: t("Clipboard").into(),
+                        title: "Clipboard".into(),
                         text: LineEnding::normalize(&text).into(),
                     },
                     delimiter: None,
@@ -162,7 +161,7 @@ impl Workspace {
         let (new, at) = (side_of(view, cx), Some(diff::Anchor::New(line)));
         match with {
             Compare::Saved => {
-                let title = SideTitle::versioned(file_name(&path), t(" (saved)"));
+                let title = SideTitle::versioned(file_name(&path), " (saved)");
                 self.compare_with_file(path, title, new, Reading::LikeTheTab, at, window, cx);
             }
             Compare::Head => self.compare_with_head(path, new, at, window, cx),
@@ -197,7 +196,7 @@ impl Workspace {
                         .map(|document| Arc::<str>::from(document.text.into_inner()))
                     })
                     .await
-                    .map_err(|_| t("Unknown encoding").to_string()),
+                    .map_err(|_| "Unknown encoding".to_string()),
                 Err(error) => Err(error),
             };
             let old = decoded
@@ -206,7 +205,7 @@ impl Workspace {
                     delimiter: new.delimiter,
                     encoding: None,
                     side: diff::DiffInput {
-                        title: SideTitle::versioned(file_name(&path), t(" (HEAD)")),
+                        title: SideTitle::versioned(file_name(&path), " (HEAD)"),
                         text,
                     },
                 })

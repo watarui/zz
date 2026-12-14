@@ -185,22 +185,22 @@ impl Sort {
         Self { by, order }
     }
 
-    /// 並べ方の名前（英語。Shell が今の言語に訳す）。メニュー・コマンドパレット・並べ替えたあとの知らせが、
+    /// 並べ方の名前（英語）。メニュー・コマンドパレット・並べ替えたあとの知らせが、
     /// この言葉を使う
     #[must_use]
     pub const fn label(self) -> &'static str {
         use {Order::Ascending as Up, Order::Descending as Down};
         match (self.by, self.order) {
-            (SortBy::Auto, Up) => crate::text!("Ascending"),
-            (SortBy::Auto, Down) => crate::text!("Descending"),
-            (SortBy::Text, Up) => crate::text!("A to Z"),
-            (SortBy::Text, Down) => crate::text!("Z to A"),
-            (SortBy::Number, Up) => crate::text!("Smallest First"),
-            (SortBy::Number, Down) => crate::text!("Largest First"),
-            (SortBy::Date, Up) => crate::text!("Oldest First"),
-            (SortBy::Date, Down) => crate::text!("Newest First"),
-            (SortBy::Length, Up) => crate::text!("Shortest First"),
-            (SortBy::Length, Down) => crate::text!("Longest First"),
+            (SortBy::Auto, Up) => "Ascending",
+            (SortBy::Auto, Down) => "Descending",
+            (SortBy::Text, Up) => "A to Z",
+            (SortBy::Text, Down) => "Z to A",
+            (SortBy::Number, Up) => "Smallest First",
+            (SortBy::Number, Down) => "Largest First",
+            (SortBy::Date, Up) => "Oldest First",
+            (SortBy::Date, Down) => "Newest First",
+            (SortBy::Length, Up) => "Shortest First",
+            (SortBy::Length, Down) => "Longest First",
         }
     }
 }
@@ -612,6 +612,5 @@ fn minimal(text: &str, range: Range<usize>, mut replacement: String) -> Option<T
     })
 }
 
-// ファイルの末尾に置く（対訳表のテストは、`mod tests` より後ろを読まない）
 #[cfg(test)]
 mod tests;

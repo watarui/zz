@@ -105,29 +105,17 @@ fn width_actions_are_only_for_the_table_view(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn palette_has_the_width_entries_in_both_languages(cx: &mut TestAppContext) {
+fn palette_has_the_width_entries(cx: &mut TestAppContext) {
     let (_view, _cx) = open(cx, "w.csv", &long_and_short(), table);
     let all = entries(PaletteGroupScope::Document { others: &[] });
-    for (english, label, japanese) in [
-        (
-            "table: fit column widths",
-            "Table: Fit Column Widths",
-            "表: 列の幅を中身に合わせる",
-        ),
-        (
-            "table: reset column widths",
-            "Table: Reset Column Widths",
-            "表: 列の幅を初めの幅に戻す",
-        ),
+    for (english, label) in [
+        ("table: fit column widths", "Table: Fit Column Widths"),
+        ("table: reset column widths", "Table: Reset Column Widths"),
     ] {
         let entry = all
             .iter()
             .find(|entry| entry.name == english)
             .expect("the palette has the entry");
         assert_eq!(entry.label, label);
-        assert!(
-            entry.search_terms().any(|term| term == japanese),
-            "日本語の名前でも探せる: {japanese}"
-        );
     }
 }

@@ -18,7 +18,6 @@ use zz_core::prompt::Choices;
 use zz_core::syntax::Language;
 
 use super::{Open, Workspace};
-use crate::i18n::tf;
 use crate::prompt;
 
 /// 開く前に尋ねるファイルの列（[`Workspace`] に 1 つ）
@@ -108,21 +107,21 @@ impl Workspace {
             Open::File { path, loaded, .. } => {
                 let language = crate::languages::detect(path, &loaded.text);
                 (
-                    tf!("Open \"{}\"?", crate::logger::name_of(path)),
+                    format!("Open \"{}\"?", crate::logger::name_of(path)),
                     waiting.item.huge.detail(&language),
                 )
             }
             // 並べるのは読んだファイルだけ
             Open::Untitled | Open::Keys(_) | Open::Restored { .. } | Open::Placeholder(_) => (
-                tf!("Open \"{}\"?", crate::logger::name_of(&waiting.path)),
+                format!("Open \"{}\"?", crate::logger::name_of(&waiting.path)),
                 waiting.item.huge.detail(&Language::default()),
             ),
         };
-        let detail = detail.render(crate::i18n::language());
+        let detail = detail.to_string();
         let answer = prompt::ask(
             &title,
             Some(&detail),
-            &Choices::affirm_or_cancel(zz_core::text!("Open")),
+            &Choices::affirm_or_cancel("Open"),
             window,
             cx,
         );

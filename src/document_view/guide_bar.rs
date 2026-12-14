@@ -1,7 +1,7 @@
 //! 案内バー: 本文の下・ステータスバーの上の 1 行（高さ 24 px）に、カーソルの所が何であるかを文字で出す。
 //!
 //! ファイルの形式によらない 1 つの部品。出す種類（[`GuideKind`]）と中身（[`Guide`]）は Core（`app::guide`）が決め、
-//! ここは種類を決め直し、索引を裏で作り、中身を今の言語の文にして 1 か所で描く。
+//! ここは種類を決め直し、索引を裏で作り、中身を文にして 1 か所で描く。
 //!
 //! - CSV / TSV: 表表示と同じ索引（`Sheet`）を、JSON: 値の範囲の表（`JsonOutline`）を、置いたときはすぐ、打ったときは
 //!   打ち終えて [`INDEX_DELAY`] 待ってから裏で作る。作り直している間は、最後に出した案内をそのまま出す（打つたびに
@@ -303,9 +303,7 @@ impl GuideBarView {
             .text_color(theme.muted_foreground);
         let shown = self
             .guide(document, cursor, cx)
-            .map_or_else(GuideText::default, |guide| {
-                GuideText::of(&guide, crate::i18n::language())
-            });
+            .map_or_else(GuideText::default, |guide| GuideText::of(&guide));
         let left_color = match shown.left_tone {
             Tone::Plain => theme.muted_foreground,
             Tone::Faint => faint(theme.muted_foreground),
@@ -393,16 +391,16 @@ fn faint(color: Hsla) -> Hsla {
 }
 
 impl GuideText {
-    /// 中身を `language` の文にする
-    pub(super) fn of(guide: &Guide, language: zz_core::i18n::UiLanguage) -> Self {
+    /// 中身を文にする
+    pub(super) fn of(guide: &Guide) -> Self {
         match guide {
-            Guide::Table(table) => table_text(table, language),
+            Guide::Table(table) => table_text(table),
             Guide::Json(json) => Self {
                 left: json_path(json),
                 ..Self::default()
             },
             Guide::TooLarge => Self {
-                left: zz_core::i18n::Message::new(TOO_LARGE).render(language),
+                left: TOO_LARGE.to_string(),
                 left_tone: Tone::Faint,
                 ..Self::default()
             },
@@ -412,10 +410,10 @@ impl GuideText {
 
 /// CSV / TSV の文: 左に「列の名前 · 列の英字」（名前がなければ英字だけ）、右に「列の番号 / この行のセルの数」。見出しの
 /// 行とセルの数が違えば、右を注意の色にする
-fn table_text(table: &TableGuide, language: zz_core::i18n::UiLanguage) -> GuideText {
+fn table_text(table: &TableGuide) -> GuideText {
     let letter = column_label(table.column);
     let left = match table.name() {
-        Some(name) => zz_core::message!("{} · {}", name, letter).render(language),
+        Some(name) => format!("{name} · {letter}"),
         None => letter,
     };
     GuideText {
@@ -443,7 +441,6 @@ fn json_path(json: &JsonGuide) -> String {
 #[cfg(test)]
 mod tests {
     use zz_core::app::guide::TableGuideHeader;
-    use zz_core::i18n::UiLanguage;
 
     use super::*;
 
@@ -466,30 +463,26 @@ mod tests {
                 cells: 8,
             },
         );
-        let en = GuideText::of(&guide, UiLanguage::En);
+        let en = GuideText::of(&guide);
         assert_eq!(
             (en.left.as_str(), en.right.as_str(), en.right_warns),
             ("amount · C", "3 / 8", false)
         );
-        assert_eq!(GuideText::of(&guide, UiLanguage::Ja).left, "amount・C");
     }
 
     /// 見出しなしのタブ・空の見出しのセルは英字だけ。見出しの行とセルの数が違えば、右を注意の色にする
     #[test]
     fn a_table_without_a_name_shows_only_the_letter() {
-        let absent = GuideText::of(&table(0, 3, TableGuideHeader::Absent), UiLanguage::En);
+        let absent = GuideText::of(&table(0, 3, TableGuideHeader::Absent));
         assert_eq!((absent.left.as_str(), absent.right_warns), ("A", false));
-        let differs = GuideText::of(
-            &table(
-                27,
-                30,
-                TableGuideHeader::Present {
-                    name: None,
-                    cells: 29,
-                },
-            ),
-            UiLanguage::En,
-        );
+        let differs = GuideText::of(&table(
+            27,
+            30,
+            TableGuideHeader::Present {
+                name: None,
+                cells: 29,
+            },
+        ));
         assert_eq!(
             (
                 differs.left.as_str(),
@@ -508,24 +501,18 @@ mod tests {
             JsonStep::Index(0),
             JsonStep::Key("name".to_string()),
         ];
-        let full = GuideText::of(
-            &Guide::Json(JsonGuide {
-                steps: steps.clone(),
-                skipped: 0,
-            }),
-            UiLanguage::En,
-        );
+        let full = GuideText::of(&Guide::Json(JsonGuide {
+            steps: steps.clone(),
+            skipped: 0,
+        }));
         assert_eq!(
             (full.left.as_str(), full.right.as_str()),
             ("servers › 0 › name", "")
         );
-        let cut = GuideText::of(
-            &Guide::Json(JsonGuide { steps, skipped: 2 }),
-            UiLanguage::En,
-        );
+        let cut = GuideText::of(&Guide::Json(JsonGuide { steps, skipped: 2 }));
         assert_eq!(cut.left, "… › servers › 0 › name");
         assert_eq!(
-            GuideText::of(&Guide::Json(JsonGuide::default()), UiLanguage::En),
+            GuideText::of(&Guide::Json(JsonGuide::default())),
             GuideText::default()
         );
     }
@@ -533,14 +520,10 @@ mod tests {
     /// 大きい JSON は、経路の代わりに薄い色の文を出す
     #[test]
     fn a_large_json_shows_a_faint_note() {
-        let en = GuideText::of(&Guide::TooLarge, UiLanguage::En);
+        let en = GuideText::of(&Guide::TooLarge);
         assert_eq!(
             (en.left.as_str(), en.left_tone),
             ("Path not shown for a text over 1 MiB", Tone::Faint)
-        );
-        assert_eq!(
-            GuideText::of(&Guide::TooLarge, UiLanguage::Ja).left,
-            "1 MiB を超えるテキストでは経路を出しません"
         );
     }
 }

@@ -13,7 +13,6 @@ use zz_core::app::ex_palette::{ExChoice, ExItem, ExPalette, RecentExCommands, Se
 
 use super::PaletteEvent;
 use super::commands::{self, Colors, Marked, entry_row, row};
-use crate::i18n::t;
 use crate::palette_entries;
 
 pub(super) struct Ex {
@@ -63,14 +62,14 @@ impl Ex {
                 )),
                 ExItem::Recent(text) => Some(row(
                     Marked::plain(format!(":{}", text.as_str())),
-                    Marked::plain(t("recently used")),
+                    Marked::plain("recently used"),
                     None,
                     None,
                     colors,
                 )),
                 ExItem::Catalog(entry) => Some(row(
                     Marked::plain(format!(":{}", entry.name)),
-                    Marked::plain(t(entry.description)),
+                    Marked::plain(entry.description),
                     None,
                     None,
                     colors,
@@ -83,7 +82,7 @@ impl Ex {
         command
             .items(rows)
             .filterable(false)
-            .placeholder(t("Vim command (w  %s/old/new/g  ls)"))
+            .placeholder("Vim command (w  %s/old/new/g  ls)")
             .into_any_element()
     }
 }

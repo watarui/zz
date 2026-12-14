@@ -231,29 +231,20 @@ fn header_row_actions_are_only_for_the_table_view(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn palette_has_the_header_row_entries_in_both_languages(cx: &mut TestAppContext) {
+fn palette_has_the_header_row_entries(cx: &mut TestAppContext) {
     let (_view, _cx) = open(cx, "t.csv", TITLED, table);
     let all = entries(PaletteGroupScope::Document { others: &[] });
-    for (english, label, japanese) in [
+    for (english, label) in [
         (
             "table: use this row as header",
             "Table: Use This Row as Header",
-            "表: この行を見出しにする",
         ),
-        (
-            "table: no header row",
-            "Table: No Header Row",
-            "表: 見出しの行なし",
-        ),
+        ("table: no header row", "Table: No Header Row"),
     ] {
         let entry = all
             .iter()
             .find(|entry| entry.name == english)
             .expect("the palette has the entry");
         assert_eq!(entry.label, label);
-        assert!(
-            entry.search_terms().any(|term| term == japanese),
-            "日本語の名前でも探せる: {japanese}"
-        );
     }
 }

@@ -345,7 +345,7 @@ impl TabSlot {
         match self {
             Self::Shown { content, .. } => content.title(cx),
             Self::Deferred(deferred) | Self::Loading { deferred, .. } => {
-                deferred.title.clone().render(crate::i18n::language())
+                deferred.title.clone().render()
             }
         }
     }
@@ -353,7 +353,6 @@ impl TabSlot {
     /// タブバーに出す名前（40 桁に切り詰める。差分のタブは左右を別々に切る。無題のタブの行は、
     /// 切り詰める前の行を末尾で 1 度だけ切る）
     pub(super) fn label(&self, cx: &App) -> String {
-        let language = crate::i18n::language();
         match self {
             Self::Shown {
                 content: TabContent::Diff(view),
@@ -364,10 +363,10 @@ impl TabSlot {
                 ..
             } => {
                 let name = view.read(cx).tab_name(cx);
-                name.tab_title(language).label().into_owned()
+                name.tab_title().label().into_owned()
             }
             Self::Deferred(deferred) | Self::Loading { deferred, .. } => {
-                deferred.title.tab_title(language).label().into_owned()
+                deferred.title.tab_title().label().into_owned()
             }
         }
     }

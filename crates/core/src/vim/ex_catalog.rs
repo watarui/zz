@@ -19,7 +19,7 @@ pub struct ExEntry {
     /// 探すときに一致させる、することの違う近いコマンド（`set nowrap` `&&` など）。そのまま打っても
     /// この行は選ばず、打ったものを実行する（[`Self::name`] を実行すると、打ったものと違うことをするため）
     pub related: &'static [&'static str],
-    /// 説明（英語。Shell が今の言語に訳す）
+    /// 説明（英語）
     pub description: &'static str,
     /// 続けて引数を打つもの（選んでも実行せず、名前を入力欄に入れる）
     pub argument: Option<&'static str>,
@@ -86,19 +86,11 @@ const fn with_argument(
 
 /// 並べる順（よく使うものを先に）
 pub const EX_COMMANDS: &[ExEntry] = &[
-    entry("w", &["write"], crate::text!("Save")),
-    entry("q", &["quit", "close"], crate::text!("Close tab")),
-    entry("wq", &[], crate::text!("Save and close tab")),
-    entry(
-        "ls",
-        &["buffers", "files"],
-        crate::text!("Search tabs and files"),
-    ),
-    entry(
-        "bn",
-        &["bnext", "tabn", "tabnext"],
-        crate::text!("Next tab"),
-    ),
+    entry("w", &["write"], "Save"),
+    entry("q", &["quit", "close"], "Close tab"),
+    entry("wq", &[], "Save and close tab"),
+    entry("ls", &["buffers", "files"], "Search tabs and files"),
+    entry("bn", &["bnext", "tabn", "tabnext"], "Next tab"),
     entry(
         "bp",
         &[
@@ -110,208 +102,161 @@ pub const EX_COMMANDS: &[ExEntry] = &[
             "tabN",
             "tabNext",
         ],
-        crate::text!("Previous tab"),
+        "Previous tab",
     ),
     with_argument(
         "b",
         &["buffer"],
-        crate::text!("Go to tab by number (:b 3). :b# goes back to the tab you came from"),
+        "Go to tab by number (:b 3). :b# goes back to the tab you came from",
         "b ",
     ),
-    entry("enew", &["tabnew", "new"], crate::text!("New tab")),
+    entry("enew", &["tabnew", "new"], "New tab"),
     with_argument(
         "e",
         &["edit", "tabe", "tabedit"],
-        crate::text!("Open a file (:e ~/memo.txt)"),
+        "Open a file (:e ~/memo.txt)",
         "e ",
     ),
-    entry(
-        "bd",
-        &["bdelete", "tabc", "tabclose"],
-        crate::text!("Close tab"),
-    ),
+    entry("bd", &["bdelete", "tabc", "tabclose"], "Close tab"),
     with_argument(
         "s",
         &["substitute"],
-        crate::text!("Replace (:s/old/new/g, :%s for the whole file)"),
+        "Replace (:s/old/new/g, :%s for the whole file)",
         "s/",
     )
     .takes_range(),
     with_argument(
         "%s",
         &["substitute"],
-        crate::text!("Replace in the whole file (:%s/old/new/g)"),
+        "Replace in the whole file (:%s/old/new/g)",
         "%s/",
     ),
     with_argument(
         "g",
         &["global"],
-        crate::text!("Run a command on matching lines (:g/word/d, :g/word/s/a/b/)"),
+        "Run a command on matching lines (:g/word/d, :g/word/s/a/b/)",
         "g/",
     )
     .takes_range(),
     with_argument(
         "v",
         &["vglobal"],
-        crate::text!("Run a command on non-matching lines (:v/word/d)"),
+        "Run a command on non-matching lines (:v/word/d)",
         "v/",
     )
     .takes_range(),
     entry(
         "sort",
         &["sor"],
-        crate::text!("Sort lines (u removes duplicates, ! reverses)"),
+        "Sort lines (u removes duplicates, ! reverses)",
     )
     .takes_range(),
-    entry(
-        "d",
-        &["delete"],
-        crate::text!("Delete lines (accepts a range)"),
-    )
-    .takes_range(),
-    entry("y", &["yank"], crate::text!("Copy lines")).takes_range(),
-    entry("j", &["join"], crate::text!("Join lines")).takes_range(),
-    entry(">", &[], crate::text!("Indent")).takes_range(),
-    entry("<", &[], crate::text!("Outdent")).takes_range(),
-    entry("u", &["undo"], crate::text!("Undo")),
-    entry("red", &["redo"], crate::text!("Redo")),
-    entry(
-        "noh",
-        &["nohlsearch"],
-        crate::text!("Clear search highlight"),
-    ),
-    entry(
-        "10",
-        &[],
-        crate::text!("Go to that line (:$ for the last line)"),
-    ),
-    entry(
-        "set wrap",
-        &[],
-        crate::text!("Wrap lines (nowrap to turn off)"),
-    )
-    .with_related(&["set nowrap"]),
+    entry("d", &["delete"], "Delete lines (accepts a range)").takes_range(),
+    entry("y", &["yank"], "Copy lines").takes_range(),
+    entry("j", &["join"], "Join lines").takes_range(),
+    entry(">", &[], "Indent").takes_range(),
+    entry("<", &[], "Outdent").takes_range(),
+    entry("u", &["undo"], "Undo"),
+    entry("red", &["redo"], "Redo"),
+    entry("noh", &["nohlsearch"], "Clear search highlight"),
+    entry("10", &[], "Go to that line (:$ for the last line)"),
+    entry("set wrap", &[], "Wrap lines (nowrap to turn off)").with_related(&["set nowrap"]),
     entry(
         "set number",
         &["set nu"],
-        crate::text!("Show line numbers (nonumber to hide)"),
+        "Show line numbers (nonumber to hide)",
     )
     .with_related(&["set nonumber"]),
     entry(
         "set list",
         &[],
-        crate::text!("Show invisible characters (nolist to hide)"),
+        "Show invisible characters (nolist to hide)",
     )
     .with_related(&["set nolist"]),
     entry(
         "set table",
         &[],
-        crate::text!("Show CSV / TSV as a table (notable for the text view)"),
+        "Show CSV / TSV as a table (notable for the text view)",
     )
     .with_related(&["set notable"]),
     entry(
         "set preview",
         &[],
-        crate::text!("Show Markdown as a preview (nopreview for the text)"),
+        "Show Markdown as a preview (nopreview for the text)",
     )
     .with_related(&["set nopreview"]),
     entry(
         "set syntax",
         &["set syn"],
-        crate::text!("Syntax highlighting (nosyntax to turn off)"),
+        "Syntax highlighting (nosyntax to turn off)",
     )
     .with_related(&["set nosyntax"]),
-    entry("help", &["h"], crate::text!("Open Keys")),
-    entry("wa", &["wall"], crate::text!("Save all tabs")),
-    entry(
-        "qa",
-        &["qall", "quita", "quitall"],
-        crate::text!("Close all tabs"),
-    ),
-    entry(
-        "wqa",
-        &["xa", "wqall", "xall"],
-        crate::text!("Save and close all tabs"),
-    ),
-    entry("x", &["xit"], crate::text!("Save if changed and close tab")),
-    with_argument(
-        "sav",
-        &["saveas"],
-        crate::text!("Save as (:sav ~/memo.txt)"),
-        "sav ",
-    ),
-    entry("e!", &["edit!"], crate::text!("Discard changes and reload")),
+    entry("help", &["h"], "Open Keys"),
+    entry("wa", &["wall"], "Save all tabs"),
+    entry("qa", &["qall", "quita", "quitall"], "Close all tabs"),
+    entry("wqa", &["xa", "wqall", "xall"], "Save and close all tabs"),
+    entry("x", &["xit"], "Save if changed and close tab"),
+    with_argument("sav", &["saveas"], "Save as (:sav ~/memo.txt)", "sav "),
+    entry("e!", &["edit!"], "Discard changes and reload"),
     with_argument(
         "m",
         &["move"],
-        crate::text!("Move lines (:m0 to the top, :m$ to the end)"),
+        "Move lines (:m0 to the top, :m$ to the end)",
         "m",
     )
     .takes_range(),
     with_argument(
         "t",
         &["co", "copy"],
-        crate::text!("Copy lines (:t. below, :t0 to the top)"),
+        "Copy lines (:t. below, :t0 to the top)",
         "t",
     )
     .takes_range(),
     with_argument(
         "norm",
         &["normal"],
-        crate::text!("Type keys on each line (:%norm A;)"),
+        "Type keys on each line (:%norm A;)",
         "norm ",
     )
     .takes_range(),
     entry(
         "retab",
         &["ret"],
-        crate::text!("Convert tabs to spaces (:retab 2 also changes the width)"),
+        "Convert tabs to spaces (:retab 2 also changes the width)",
     )
     .takes_range(),
-    entry(
-        "reg",
-        &["registers", "di", "display"],
-        crate::text!("Show registers"),
-    ),
-    entry("marks", &[], crate::text!("List marks (m sets, ' jumps)")),
-    entry("pwd", &["pw"], crate::text!("Folder of the current file")),
+    entry("reg", &["registers", "di", "display"], "Show registers"),
+    entry("marks", &[], "List marks (m sets, ' jumps)"),
+    entry("pwd", &["pw"], "Folder of the current file"),
     with_argument(
         "r",
         &["read"],
-        crate::text!("Insert a file (:r !date for command output)"),
+        "Insert a file (:r !date for command output)",
         "r ",
     )
     .takes_range(),
     with_argument(
         "!",
         &[],
-        crate::text!("Run a command (with a range, filters the lines through it)"),
+        "Run a command (with a range, filters the lines through it)",
         "!",
     )
     .takes_range(),
-    entry(
-        "&",
-        &[],
-        crate::text!("Repeat the last replace (&& keeps the flags)"),
-    )
-    .with_related(&["&&"])
-    .takes_range(),
+    entry("&", &[], "Repeat the last replace (&& keeps the flags)")
+        .with_related(&["&&"])
+        .takes_range(),
     entry(
         "set ignorecase",
         &["set ic"],
-        crate::text!("Ignore case in search (noic to match case)"),
+        "Ignore case in search (noic to match case)",
     )
     .with_related(&["set noic", "set smartcase", "set scs"]),
-    entry("set tabstop=4", &["set ts=4"], crate::text!("Tab width")),
-    entry(
-        "set shiftwidth=4",
-        &["set sw=4"],
-        crate::text!("Indent width (>> <<)"),
-    ),
+    entry("set tabstop=4", &["set ts=4"], "Tab width"),
+    entry("set shiftwidth=4", &["set sw=4"], "Indent width (>> <<)"),
     entry(
         "set textwidth=79",
         &["set tw=79"],
-        crate::text!("Line width for gq and gw (0 means 79)"),
+        "Line width for gq and gw (0 means 79)",
     ),
 ];
 

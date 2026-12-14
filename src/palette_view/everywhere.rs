@@ -21,7 +21,6 @@ use zz_core::app::search_everywhere::{Candidates, FileItem, FileOrigin, Listed, 
 
 use super::commands::{self, Colors, Marked, entry_row, recently_used, row};
 use super::{PaletteEvent, files};
-use crate::i18n::t;
 use crate::palette_entries;
 
 pub(super) struct Everywhere {
@@ -137,7 +136,7 @@ impl Everywhere {
         Some((
             Marked::new(candidate.name.clone(), listed.positions(), 0),
             Marked::new(folder.clone(), listed.positions(), 1),
-            open.then(|| t("open")),
+            open.then_some("open"),
         ))
     }
 
@@ -184,7 +183,7 @@ impl Everywhere {
         command
             .items(items)
             .filterable(false)
-            .placeholder(t("Search files and commands (> for commands only)"))
+            .placeholder("Search files and commands (> for commands only)")
             .into_any_element()
     }
 

@@ -32,13 +32,13 @@ use zz_core::app::find::FindNotice;
 use zz_core::app::os_notice::{OsNotices, TITLE};
 pub(super) use zz_core::app::status_notice::Severity;
 use zz_core::app::status_notice::{StatusNotices, TimerPlan};
-use zz_core::i18n::{Message, UiLanguage, translate};
+use zz_core::i18n::Message;
 use zz_core::sheet::edit::{Order, Sort};
 use zz_core::sheet::sort_query::Sorted;
 
 use super::DocumentView;
 
-/// 状態機械が返す知らせ: 見せる文（今の言語）と重さと、ログに書く形
+/// 状態機械が返す知らせ: 見せる文と重さと、ログに書く形
 pub(crate) trait Notice {
     fn text(&self) -> String;
     fn severity(&self) -> Severity;
@@ -48,7 +48,7 @@ pub(crate) trait Notice {
 
 impl Notice for FindNotice {
     fn text(&self) -> String {
-        crate::i18n::render(&self.message())
+        self.message().to_string()
     }
 
     fn severity(&self) -> Severity {
@@ -62,7 +62,7 @@ impl Notice for FindNotice {
 
 impl Notice for DocumentNotice {
     fn text(&self) -> String {
-        crate::i18n::render(&self.message())
+        self.message().to_string()
     }
 
     fn severity(&self) -> Severity {
@@ -74,11 +74,10 @@ impl Notice for DocumentNotice {
     }
 }
 
-/// Vim の知らせ（Vim と同じ英語の文面のまま出す。Vim にはない zz の知らせだけ訳す）
+/// Vim の知らせ（Vim と同じ英語の文面のまま出す）
 impl Notice for zz_core::vim::Notice {
     fn text(&self) -> String {
-        self.message()
-            .map_or_else(|| self.to_string(), |message| crate::i18n::render(&message))
+        self.to_string()
     }
 
     fn severity(&self) -> Severity {
@@ -97,7 +96,7 @@ impl Notice for zz_core::vim::Notice {
 
 impl Notice for zz_core::app::table::Notice {
     fn text(&self) -> String {
-        crate::i18n::render(&self.message())
+        self.message().to_string()
     }
 
     fn severity(&self) -> Severity {
@@ -112,7 +111,7 @@ impl Notice for zz_core::app::table::Notice {
 /// 並べ替えバーで並べ替えた知らせ
 impl Notice for Sorted {
     fn text(&self) -> String {
-        sorted_text(self, crate::i18n::language())
+        sorted_text(self)
     }
 
     fn severity(&self) -> Severity {
@@ -125,11 +124,11 @@ impl Notice for Sorted {
 }
 
 /// 並べ替えた知らせのひな形（鍵をつないだ文を 1 つの値として差し込む）
-const SORTED: &str = zz_core::text!("Sorted by {}");
+const SORTED: &str = "Sorted by {}";
 
-/// 知らせの口（[`DocumentView::show_notice`]）に渡す知らせ: 見せる文（今の言語）・重さ・ログに書く形。
+/// 知らせの口（[`DocumentView::show_notice`]）に渡す知らせ: 見せる文・重さ・ログに書く形。
 ///
-/// 文は作るときに今の言語で決める。ログに書く形は、文を作ったものから取る（ひな形か、伏せた `Debug` の形）。
+/// ログに書く形は、文を作ったものから取る（ひな形か、伏せた `Debug` の形）。
 /// 出来上がった文だけからは作れない（ひな形が分からなくなるので、文を作る所から [`Message`] で運ぶ）。
 /// 文は利用者の文字を含むので、`Debug` は持たない（ログの行に `{:?}` で書けないように）
 pub(crate) struct Shown {
@@ -142,7 +141,7 @@ impl Shown {
     /// 文から（重さは呼ぶ側が決める）
     fn new(message: &Message, severity: Severity) -> Self {
         Self {
-            text: crate::i18n::render(message),
+            text: message.to_string(),
             severity,
             logged: Logged::of(message),
         }
@@ -160,7 +159,7 @@ impl Shown {
 
     /// いくつかの文を ` / ` でつないだ 1 つの知らせ（ひな形も ` / ` でつなぐ）
     pub(crate) fn joined(messages: &[Message], severity: Severity) -> Self {
-        let text: Vec<String> = messages.iter().map(crate::i18n::render).collect();
+        let text: Vec<String> = messages.iter().map(ToString::to_string).collect();
         let templates: Vec<&str> = messages.iter().map(Message::template).collect();
         Self {
             text: text.join(JOINER),
@@ -237,10 +236,9 @@ impl fmt::Display for Logged {
     }
 }
 
-/// 並べ替えた鍵の並びを、その言語の文にする: `Sorted by B, then D (Newest First)`。
-/// 鍵の数だけ言葉をつなぐので、鍵ごとに訳してからつなぐ。並べ方の言葉はメニューと同じ（[`Sort::label`]）で、
-/// 自動の昇順は、ふつうの並べ方なので書かない。言語を引数で受けるのは、どちらの言語の文もテストで確かめるため
-fn sorted_text(sorted: &Sorted, language: UiLanguage) -> String {
+/// 並べ替えた鍵の並びを文にする: `Sorted by B, then D (Newest First)`。
+/// 並べ方の言葉はメニューと同じ（[`Sort::label`]）で、自動の昇順は、ふつうの並べ方なので書かない
+fn sorted_text(sorted: &Sorted) -> String {
     let keys: Vec<String> = sorted
         .keys()
         .iter()
@@ -248,12 +246,10 @@ fn sorted_text(sorted: &Sorted, language: UiLanguage) -> String {
             if *sort == Sort::from(Order::Ascending) {
                 return name.clone();
             }
-            let label = translate(language, sort.label());
-            zz_core::message!("{} ({})", name, label).render(language)
+            format!("{name} ({})", sort.label())
         })
         .collect();
-    let separator = translate(language, zz_core::text!(", then "));
-    Message::with(SORTED, vec![keys.join(separator)]).render(language)
+    Message::with(SORTED, vec![keys.join(", then ")]).to_string()
 }
 
 /// 出している知らせと、それを消すタイマー
@@ -361,7 +357,7 @@ impl DocumentView {
 
     /// 出ている知らせが `message` なら消す（計算中の知らせ。計算の間にほかの知らせが出たら、そちらは残す）
     pub(super) fn clear_notice_showing(&mut self, message: &Message) {
-        if self.notices.text() == Some(crate::i18n::render(message).as_str()) {
+        if self.notices.text() == Some(message.to_string().as_str()) {
             self.notices.clear();
         }
     }
@@ -431,15 +427,11 @@ mod tests {
         };
         let all = sorted("B -C:date A:az");
         assert_eq!(
-            sorted_text(&all, UiLanguage::En),
+            sorted_text(&all),
             "Sorted by B, then C (Newest First), then A (A to Z)"
         );
         assert_eq!(
-            sorted_text(&all, UiLanguage::Ja),
-            "並べ替え: B → C（新しい順） → A（A から Z）"
-        );
-        assert_eq!(
-            sorted_text(&sorted("-B A:len"), UiLanguage::En),
+            sorted_text(&sorted("-B A:len")),
             "Sorted by B (Descending), then A (Shortest First)"
         );
         assert_eq!(all.severity(), Severity::Info);

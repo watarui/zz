@@ -1579,87 +1579,52 @@ fn untitled_tab_title_is_first_line() {
     // 行は切り詰めずに持ち、タブバーの外に出す文は 40 文字で切る
     assert_eq!(title(&"あ".repeat(50)), TabName::Line("あ".repeat(50)));
     assert_eq!(
-        title(&"あ".repeat(50)).render(crate::i18n::UiLanguage::En),
+        title(&"あ".repeat(50)).render(),
         format!("{}…", "あ".repeat(40))
     );
-    assert_eq!(
-        title(&"あ".repeat(40)).render(crate::i18n::UiLanguage::En),
-        "あ".repeat(40)
-    );
+    assert_eq!(title(&"あ".repeat(40)).render(), "あ".repeat(40));
 }
 
 /// 無題のタブの行は、タブバーには切らずに渡す（タブバーが幅で末尾を 1 度だけ切る）。ファイル名は真ん中を切る
-/// 名前として、空の無題のタブは訳した「Untitled」として渡す
+/// 名前として、空の無題のタブは「Untitled」として渡す
 #[test]
 fn tab_titles_tell_lines_from_file_names() {
     use crate::app::tab_title::TabTitle;
-    use crate::i18n::UiLanguage;
     let line = TabName::Line("あ".repeat(50));
-    assert_eq!(
-        line.tab_title(UiLanguage::En),
-        TabTitle::Line(&"あ".repeat(50))
-    );
+    assert_eq!(line.tab_title(), TabTitle::Line(&"あ".repeat(50)));
     assert_eq!(line.to_string(), format!("{}…", "あ".repeat(40)));
     let file = TabName::File("a.txt".to_string());
-    assert_eq!(file.tab_title(UiLanguage::En), TabTitle::Name("a.txt"));
-    assert_eq!(
-        TabName::Untitled.tab_title(UiLanguage::En),
-        TabTitle::Name("Untitled")
-    );
-    assert_eq!(
-        TabName::Untitled.tab_title(UiLanguage::Ja),
-        TabTitle::Name("無題")
-    );
+    assert_eq!(file.tab_title(), TabTitle::Name("a.txt"));
+    assert_eq!(TabName::Untitled.tab_title(), TabTitle::Name("Untitled"));
 }
 
 /// 保存先の名前の候補に、パスの区切りを残さない（残すと Linux の保存のダイアログが無いフォルダの下のパスを
 /// 返し、書けない）。ファイルがあればその名前のまま
 #[test]
 fn suggested_name_has_no_path_separator() {
-    use crate::i18n::UiLanguage as Ui;
     let untitled = Document::untitled();
-    let suggest = |text: &str| untitled.suggested_name(&StringText::new(text), Ui::En);
+    let suggest = |text: &str| untitled.suggested_name(&StringText::new(text));
     assert_eq!(suggest("2026/12/09 memo"), "2026-12-09 memo.txt");
     assert_eq!(suggest("/"), "-.txt");
     assert_eq!(suggest("hello"), "hello.txt");
     assert_eq!(suggest(""), "Untitled.txt");
     let named = from_file("/tmp/a b.md", &decoded("x/y"));
-    assert_eq!(
-        named.suggested_name(&StringText::new("x/y"), Ui::En),
-        "a b.md"
-    );
+    assert_eq!(named.suggested_name(&StringText::new("x/y")), "a b.md");
 }
 
 /// 無題のタブの保存先の名前の候補は、選んだ言語の拡張子を付ける（Markdown なら `.md`）。拡張子のない言語と
 /// プレーンテキストは `.txt`
 #[test]
 fn suggested_name_takes_the_extension_of_the_language() {
-    use crate::i18n::UiLanguage as Ui;
     let languages = Languages::builtin();
     let suggest = |name: &str| {
         let mut untitled = Document::untitled();
         untitled.language = languages.by_name(name).unwrap();
-        untitled.suggested_name(&StringText::new("notes"), Ui::En)
+        untitled.suggested_name(&StringText::new("notes"))
     };
     assert_eq!(suggest("Markdown"), "notes.md");
     assert_eq!(suggest("JSON"), "notes.json");
     assert_eq!(suggest("Plain Text"), "notes.txt");
-}
-
-/// 空の無題のタブのタイトルだけを訳す。本文の行は同じ文字列でも訳さない
-#[test]
-fn only_the_untitled_title_is_translated() {
-    use crate::i18n::UiLanguage as Ui;
-    let document = Document::untitled();
-    assert_eq!(document.title(&StringText::new("")).to_string(), "Untitled");
-    assert_eq!(
-        document.title(&StringText::new("")).render(Ui::Ja),
-        crate::i18n::translate(Ui::Ja, "Untitled")
-    );
-    assert_eq!(
-        document.title(&StringText::new("Untitled")).render(Ui::Ja),
-        "Untitled"
-    );
 }
 
 #[test]
@@ -2250,9 +2215,7 @@ fn the_title_of_a_long_single_line_reads_only_its_head() {
     let text = ReadCounter::new(&line);
     let head: String = line.trim().chars().take(40).collect();
     assert_eq!(
-        Document::untitled()
-            .title(&text)
-            .render(crate::i18n::UiLanguage::En),
+        Document::untitled().title(&text).render(),
         format!("{head}…")
     );
     assert!(

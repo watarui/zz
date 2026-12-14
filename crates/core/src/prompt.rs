@@ -1,7 +1,7 @@
 //! 確かめの問い（「閉じますか？［閉じる］［キャンセル］」のような小さな窓）のボタンと、その役割。
 //!
 //! ボタンは、ふつうの肯定・失う側の肯定・取り消しのどれか（[`Role`]）を持つ。役割はラベルと別に持つので、
-//! ラベルを訳しても落ちない（日本語の「キャンセル」も取り消しのボタンになる）。
+//! ラベルの文字列に頼らない（どんなラベルでも、取り消しのボタンは取り消しになる）。
 //!
 //! 問いを出す所は、作る口（[`Choices::affirm_or_cancel`]・[`Choices::lose_or_cancel`]）でボタンの並びを作り、
 //! 答えたボタンの番号を役割に読む（[`Choices::role_of`]）。並びは「肯定・取り消し」に決まっていて、番号の
@@ -33,7 +33,7 @@ impl Role {
 /// ボタン 1 つ
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Choice {
-    /// ラベル（英語。`text!` の目印を付けて書き、Shell が今の言語に訳す）
+    /// ラベル（英語）
     pub label: &'static str,
     pub role: Role,
 }
@@ -59,7 +59,7 @@ impl Choices {
         Self(vec![
             Choice { label, role },
             Choice {
-                label: crate::text!("Cancel"),
+                label: "Cancel",
                 role: Role::Cancel,
             },
         ])

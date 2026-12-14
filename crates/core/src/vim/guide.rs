@@ -46,7 +46,7 @@ pub struct GuideEntry {
     /// 打つキー。同じ説明のキーは空白で区切って並べ（`( ) b`）、続きの文字は範囲で書く（`a-z`）。
     /// 決まった表のものは書いたまま、割り当ての表から作るもの（同じ説明のキーをまとめる）は作った文字列
     pub keys: Cow<'static, str>,
-    /// 説明（英語。Shell が今の言語に訳す）
+    /// 説明（英語）
     pub description: &'static str,
 }
 
@@ -87,7 +87,7 @@ pub struct KeyGuide {
 /// 見出しつきの段（基本のキーの一覧の「移動」「編集」など）
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GuideSection {
-    /// 見出し（英語。Shell が今の言語に訳す）
+    /// 見出し（英語）
     pub title: &'static str,
     pub entries: Vec<GuideEntry>,
 }
@@ -387,75 +387,75 @@ const fn entry(keys: &'static str, description: &'static str) -> GuideEntry {
 
 /// オペレータのあとの、代表的なモーション（ほかのモーションも受け付ける）
 const OPERATOR_TARGETS: &[GuideEntry] = &[
-    entry("w", crate::text!("To the next word")),
-    entry("e", crate::text!("To the end of the word")),
-    entry("b", crate::text!("Back to the start of the word")),
-    entry("$", crate::text!("To the end of the line")),
-    entry("0", crate::text!("To the start of the line")),
-    entry("j", crate::text!("This line and the next")),
-    entry("k", crate::text!("This line and the previous")),
-    entry("G", crate::text!("To the last line")),
-    entry("}", crate::text!("To the end of the paragraph")),
-    entry("f t", crate::text!("To a character on the line")),
-    entry("/", crate::text!("To a search match")),
-    entry("i", crate::text!("Inside a text object")),
-    entry("a", crate::text!("Around a text object")),
+    entry("w", "To the next word"),
+    entry("e", "To the end of the word"),
+    entry("b", "Back to the start of the word"),
+    entry("$", "To the end of the line"),
+    entry("0", "To the start of the line"),
+    entry("j", "This line and the next"),
+    entry("k", "This line and the previous"),
+    entry("G", "To the last line"),
+    entry("}", "To the end of the paragraph"),
+    entry("f t", "To a character on the line"),
+    entry("/", "To a search match"),
+    entry("i", "Inside a text object"),
+    entry("a", "Around a text object"),
 ];
 
 pub const TEXT_OBJECTS: &[GuideEntry] = &[
-    entry("w", crate::text!("Word")),
-    entry("W", crate::text!("WORD (up to whitespace)")),
-    entry("s", crate::text!("Sentence")),
-    entry("p", crate::text!("Paragraph")),
+    entry("w", "Word"),
+    entry("W", "WORD (up to whitespace)"),
+    entry("s", "Sentence"),
+    entry("p", "Paragraph"),
     entry(
         "l",
-        crate::text!("Line (il: without the blanks at the ends, al: all lines)"),
+        "Line (il: without the blanks at the ends, al: all lines)",
     ),
-    entry("\" ' `", crate::text!("Quoted string")),
-    entry("( ) b", crate::text!("Parentheses")),
-    entry("[ ]", crate::text!("Square brackets")),
-    entry("{ } B", crate::text!("Curly braces")),
-    entry("< >", crate::text!("Angle brackets")),
-    entry("t", crate::text!("Tag")),
+    entry("\" ' `", "Quoted string"),
+    entry("( ) b", "Parentheses"),
+    entry("[ ]", "Square brackets"),
+    entry("{ } B", "Curly braces"),
+    entry("< >", "Angle brackets"),
+    entry("t", "Tag"),
 ];
 
 pub const REGISTERS: &[GuideEntry] = &[
-    entry("\"", crate::text!("Unnamed register")),
-    entry("a-z", crate::text!("Named register")),
-    entry("A-Z", crate::text!("Append to a named register")),
-    entry("0", crate::text!("Last yank")),
+    entry("\"", "Unnamed register"),
+    entry("a-z", "Named register"),
+    entry("A-Z", "Append to a named register"),
+    entry("0", "Last yank"),
     entry(
         "1-9 -",
-        crate::text!("Deleted text (1 is the newest, - was within a line)"),
+        "Deleted text (1 is the newest, - was within a line)",
     ),
-    entry("_", crate::text!("Black hole (keeps nothing)")),
-    entry("+ *", crate::text!("OS clipboard")),
+    entry("_", "Black hole (keeps nothing)"),
+    entry("+ *", "OS clipboard"),
     entry(
         ". : % /",
-        crate::text!("Read-only: last insert, command line, file name, search"),
+        "Read-only: last insert, command line, file name, search",
     ),
 ];
 
 pub const SET_MARK: &[GuideEntry] = &[
-    entry("a-z", crate::text!("Set a mark here")),
-    entry("' `", crate::text!("Set the position to jump back to")),
+    entry("a-z", "Set a mark here"),
+    entry("' `", "Set the position to jump back to"),
 ];
 
 pub const JUMP_MARK: &[GuideEntry] = &[
-    entry("a-z", crate::text!("Jump to a mark")),
-    entry("' `", crate::text!("Jump back to where you were")),
-    entry("< >", crate::text!("Start / end of the last selection")),
+    entry("a-z", "Jump to a mark"),
+    entry("' `", "Jump back to where you were"),
+    entry("< >", "Start / end of the last selection"),
 ];
 
 pub const RECORD: &[GuideEntry] = &[
-    entry("a-z", crate::text!("Record a macro")),
-    entry("A-Z", crate::text!("Append to a macro")),
+    entry("a-z", "Record a macro"),
+    entry("A-Z", "Append to a macro"),
 ];
 
 pub const PLAY: &[GuideEntry] = &[
-    entry("a-z", crate::text!("Play a macro")),
-    entry("@", crate::text!("Play the last macro again")),
-    entry(":", crate::text!("Repeat the last Ex command")),
+    entry("a-z", "Play a macro"),
+    entry("@", "Play the last macro again"),
+    entry(":", "Repeat the last Ex command"),
 ];
 
 /// 同じオペレータを重ねるキー（`dd` `>>` `guu`。`g` のあとなら `gugu` の `u`）: 行に当てる
@@ -474,7 +474,7 @@ const fn line_key(operator: Operator) -> GuideEntry {
         Operator::Format => "q",
         Operator::FormatKeepCursor => "w",
     };
-    entry(keys, crate::text!("The whole line"))
+    entry(keys, "The whole line")
 }
 
 /// 前置き（`g` `Z` `z` `]` `[`）のあとのキーガイド。キーの割り当ての表（`bindings`）の、キーガイドに出す行から作る（表の順。
@@ -487,10 +487,9 @@ fn after_lead(bindings: &[Binding], lead: Lead, place: Place) -> Vec<GuideEntry>
             let keys = binding.chord.label()?;
             match (binding.bound, place) {
                 // オペレータのあとの `gc` は、どのオペレータのあとでもコメントの行（`gcgc` も）
-                (Bound::Operator(Operator::Comment), Place::AfterOperator(_)) => Some(entry(
-                    keys,
-                    crate::text!("The commented lines around the cursor"),
-                )),
+                (Bound::Operator(Operator::Comment), Place::AfterOperator(_)) => {
+                    Some(entry(keys, "The commented lines around the cursor"))
+                }
                 (Bound::Operator(operator), Place::AfterOperator(pending)) => {
                     (operator == pending).then(|| line_key(operator))
                 }
@@ -538,7 +537,7 @@ impl Waiting {
                     Operator::FormatKeepCursor => OPERATOR_TARGETS.to_vec(),
                     _ => [&[line_key(operator)], OPERATOR_TARGETS].concat(),
                 },
-                Some(crate::text!("Any other motion or text object works too")),
+                Some("Any other motion or text object works too"),
             ),
             Self::TextObject => listed(&[TEXT_OBJECTS]),
             Self::Register => listed(&[REGISTERS]),
@@ -565,7 +564,6 @@ impl KeyGuide {
     }
 }
 
-// 対訳表のテストは、ファイルの中のテストより前だけを読む。上の表の文を読ませるため、最後に置く。
 // キーの割り当ての表のテストが、受け付けるかの確かめ方を借りる
 #[cfg(test)]
 pub(in crate::vim) mod tests;

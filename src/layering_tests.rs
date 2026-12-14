@@ -22,13 +22,12 @@ use zz_core::layering::{
 
 /// モジュールの層（下から順）
 const LAYERS: &[&[&str]] = &[
-    // 土台（ほかのモジュールを使わない）: Action の定義・同梱の資産・訳・ログインシェルの PATH・
+    // 土台（ほかのモジュールを使わない）: Action の定義・同梱の資産・ログインシェルの PATH・
     // 開くよう頼まれた URL・フォルダの場所・Rope を読む型・計装・
     // 最近実行した Ex コマンドを貯める所・右クリックメニューの項目の並べ方
     &[
         "actions",
         "assets",
-        "i18n",
         "instrument",
         "login_path",
         "menu_parts",
@@ -231,9 +230,8 @@ const BASES: &[(&str, &[&str])] = &[
 const TAB_VIEW: &[&str] = &["DocumentView", "Body", "DocumentViewEvent"];
 
 /// 表の中身（`table/in_document.rs` を除く `table`）が、土台のほかに `table` の外から使うもの（今ある例外。増やさない）:
-/// 親の、入力欄の案内を作る関数の型と、一致したセルの色の濃さ（本文の検索の印と同じ）
+/// 一致したセルの色の濃さ（本文の検索の印と同じ）
 const TABLE_REACHES_OUT: &[(&str, &str)] = &[
-    ("", "Translate"),
     ("match_marks", "FOUND_ALPHA"),
     ("match_marks", "CURRENT_FOUND_ALPHA"),
 ];

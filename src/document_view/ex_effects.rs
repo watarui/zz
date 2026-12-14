@@ -28,9 +28,9 @@ use crate::external_command::CommandFailure;
 use crate::host::{HostFuture, ReadAs};
 use crate::rope_text::RopeText;
 
-/// 外部コマンドを待っている間にテキストが変わって、結果を当てなかったときの知らせ（英語。対訳表のキー）
+/// 外部コマンドを待っている間にテキストが変わって、結果を当てなかったときの知らせ（英語）
 const TEXT_CHANGED_WHILE_WAITING: &str =
-    zz_core::text!("The text changed while waiting, so the result was not applied");
+    "The text changed while waiting, so the result was not applied";
 
 impl DocumentView {
     /// 相対パス（`:e` `:sav` `:r`）・外部コマンド・保存先を尋ねるダイアログの基準にするフォルダ（今のファイルの

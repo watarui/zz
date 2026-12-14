@@ -41,7 +41,6 @@ use super::ruler::{ChangeColors, RulerChanges};
 use super::{Body, DocumentView};
 use crate::actions::{OpenDiffHere, RevertChangeHere};
 use crate::host::{FileRead, Host, HostFuture, LoadError, ReadAs};
-use crate::i18n::t;
 use crate::menu_parts::{Entry, Look};
 use crate::rope_text::RopeText;
 
@@ -164,12 +163,12 @@ pub(super) enum MarkTarget {
 pub(super) fn menu_entries(row: usize, half: RowHalf, read_only: bool) -> Vec<Entry> {
     vec![
         Entry::Item {
-            label: t("Open Diff Here"),
+            label: "Open Diff Here",
             action: Box::new(OpenDiffHere { row, half }),
             look: Look::Plain,
         },
         Entry::Item {
-            label: t("Revert This Change"),
+            label: "Revert This Change",
             action: Box::new(RevertChangeHere { row, half }),
             look: Look::disabled_if(read_only),
         },

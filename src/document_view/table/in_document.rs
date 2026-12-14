@@ -44,7 +44,7 @@ use crate::document_view::notices::Shown;
 use crate::document_view::{Body, DocumentView, DocumentViewEvent};
 
 /// 並べ替えを裏で計算している間、ステータスバーに出す知らせ
-const SORTING: &str = zz_core::text!("Sorting…");
+const SORTING: &str = "Sorting…";
 
 impl DocumentView {
     /// 表表示にしているか

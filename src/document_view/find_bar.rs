@@ -58,16 +58,15 @@ use zz_core::text::TextSource;
 use zz_core::user_text::UserText;
 use zz_core::vim::ModeKind;
 
+use super::DocumentView;
 use super::editor::TextChange;
 use super::notices::Shown;
 use super::ruler::RulerView;
 use super::shared_text::{SharedSource, TextCopy};
-use super::{DocumentView, Translate};
 use crate::actions::{
     CloseFind, FIND_BAR_CONTEXT, FindNext, FindPrevious, FocusNextFindField,
     FocusPreviousFindField, OpenFind, OpenReplace, UseSelectionForFind,
 };
-use crate::i18n::{t, tf};
 use crate::rope_text::RopeText;
 
 /// 検索語・置換文字列の入力欄を包む要素の ID（押してフォーカスを移すテストに使う）
@@ -173,18 +172,13 @@ impl FindBarView {
             replacement,
             counting: None,
         };
-        bar.label_inputs(t, window, cx);
+        bar.pattern.update(cx, |input, cx| {
+            input.set_placeholder("Find", window, cx);
+        });
+        bar.replacement.update(cx, |input, cx| {
+            input.set_placeholder("Replace", window, cx);
+        });
         (bar, subscriptions)
-    }
-
-    /// 入力欄の案内を入れる（`label` は英語の文を今の言語にする関数）
-    pub(super) fn label_inputs(&self, label: Translate, window: &mut Window, cx: &mut App) {
-        self.pattern.update(cx, |input, cx| {
-            input.set_placeholder(label(zz_core::text!("Find")), window, cx);
-        });
-        self.replacement.update(cx, |input, cx| {
-            input.set_placeholder(label(zz_core::text!("Replace")), window, cx);
-        });
     }
 
     /// 入力欄の案内（テストで確かめる）
@@ -801,7 +795,7 @@ impl FindBarView {
                 toggle(
                     "case",
                     "Aa",
-                    t("Match case"),
+                    "Match case",
                     bar.case_sensitivity() == CaseSensitivity::Sensitive,
                 )
                 .on_click(cx.listener(|this, _, window, cx| {
@@ -812,7 +806,7 @@ impl FindBarView {
                 toggle(
                     "regex",
                     ".*",
-                    t("Regular expression"),
+                    "Regular expression",
                     bar.pattern_kind() == PatternKind::Regex,
                 )
                 .on_click(cx.listener(|this, _, window, cx| {
@@ -883,11 +877,11 @@ impl FindBarView {
         let bar = &self.machine;
         let total = bar.matches().len();
         match (bar.error(), bar.current(), bar.more()) {
-            (Some(_), _, _) => t("Invalid regular expression").to_string(),
+            (Some(_), _, _) => "Invalid regular expression".to_string(),
             (None, Some(current), false) => format!("{}/{total}", current + 1),
             (None, Some(current), true) => format!("{}/{total}+", current + 1),
-            (None, None, false) => tf!("{} matches", total),
-            (None, None, true) => tf!("{}+ matches", total),
+            (None, None, false) => format!("{total} matches"),
+            (None, None, true) => format!("{total}+ matches"),
         }
     }
 
@@ -927,7 +921,7 @@ impl FindBarView {
                 Button::new("replace")
                     .ghost()
                     .xsmall()
-                    .label(t("Replace"))
+                    .label("Replace")
                     .disabled(no_matches)
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.press_find_button("replace", FindEvent::ReplaceCurrent, window, cx);
@@ -937,7 +931,7 @@ impl FindBarView {
                 Button::new("replace-all")
                     .ghost()
                     .xsmall()
-                    .label(t("Replace All"))
+                    .label("Replace All")
                     .disabled(no_matches)
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.press_find_button("replace-all", FindEvent::ReplaceAll, window, cx);

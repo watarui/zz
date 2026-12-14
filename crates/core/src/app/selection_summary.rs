@@ -61,19 +61,15 @@ fn cells_message(summary: CellSummary) -> Option<Message> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::i18n::UiLanguage;
 
     /// 出すものがない
     const NOTHING: [&str; 0] = [];
 
-    /// 英語と日本語の文（出すものがなければ空）
+    /// 見せる文（出すものがなければ空）
     fn shown(summary: Summary) -> Vec<String> {
-        summary.message().map_or_else(Vec::new, |message| {
-            vec![
-                message.render(UiLanguage::En),
-                message.render(UiLanguage::Ja),
-            ]
-        })
+        summary
+            .message()
+            .map_or_else(Vec::new, |message| vec![message.to_string()])
     }
 
     fn text(lines: usize, characters: usize) -> Vec<String> {
@@ -89,31 +85,25 @@ mod tests {
     }
 
     #[test]
-    fn text_summary_reads_in_english_and_japanese() {
+    fn text_summary_counts_lines_and_characters() {
         assert_eq!(text(0, 0), NOTHING);
-        assert_eq!(text(1, 1), ["1 character", "1 文字"]);
-        assert_eq!(text(1, 5), ["5 characters", "5 文字"]);
-        assert_eq!(text(1, 0), ["0 characters", "0 文字"]);
-        assert_eq!(text(3, 42), ["3 lines, 42 characters", "3 行、42 文字"]);
+        assert_eq!(text(1, 1), ["1 character"]);
+        assert_eq!(text(1, 5), ["5 characters"]);
+        assert_eq!(text(1, 0), ["0 characters"]);
+        assert_eq!(text(3, 42), ["3 lines, 42 characters"]);
         // 複数行でも、1 文字なら単数形
-        assert_eq!(text(2, 1), ["2 lines, 1 character", "2 行、1 文字"]);
-        assert_eq!(text(2, 0), ["2 lines, 0 characters", "2 行、0 文字"]);
+        assert_eq!(text(2, 1), ["2 lines, 1 character"]);
+        assert_eq!(text(2, 0), ["2 lines, 0 characters"]);
     }
 
     #[test]
-    fn cell_summary_reads_in_english_and_japanese() {
-        assert_eq!(
-            cells(3, 2, 30.),
-            ["Count: 2  Sum: 30  Avg: 15", "個数: 2  合計: 30  平均: 15"]
-        );
+    fn cell_summary_counts_sums_and_averages() {
+        assert_eq!(cells(3, 2, 30.), ["Count: 2  Sum: 30  Avg: 15"]);
         assert_eq!(
             cells(3, 3, 0.1 + 0.2 + 0.7),
-            [
-                "Count: 3  Sum: 1  Avg: 0.333333",
-                "個数: 3  合計: 1  平均: 0.333333"
-            ]
+            ["Count: 3  Sum: 1  Avg: 0.333333"]
         );
-        assert_eq!(cells(4, 0, 0.), ["4 cells", "4 セル"]);
+        assert_eq!(cells(4, 0, 0.), ["4 cells"]);
     }
 
     #[test]
@@ -125,7 +115,7 @@ mod tests {
     /// 合計があふれたら、合計と平均は出さずに個数だけ出す
     #[test]
     fn overflowed_sum_shows_only_the_count() {
-        assert_eq!(cells(2, 2, f64::INFINITY), ["Count: 2", "個数: 2"]);
+        assert_eq!(cells(2, 2, f64::INFINITY), ["Count: 2"]);
     }
 
     /// 合計の絶対値が 1e15 以上なら、あふれと同じく個数だけ出す（平均が小さくても）
@@ -133,13 +123,10 @@ mod tests {
     fn sum_of_1e15_or_more_shows_only_the_count() {
         assert_eq!(
             cells(2, 2, 999_999_999_999_998.),
-            [
-                "Count: 2  Sum: 999999999999998  Avg: 499999999999999",
-                "個数: 2  合計: 999999999999998  平均: 499999999999999"
-            ]
+            ["Count: 2  Sum: 999999999999998  Avg: 499999999999999"]
         );
-        assert_eq!(cells(2, 2, 1e15), ["Count: 2", "個数: 2"]);
-        assert_eq!(cells(2, 2, -1e15), ["Count: 2", "個数: 2"]);
-        assert_eq!(cells(2, 1, 1e300), ["Count: 1", "個数: 1"]);
+        assert_eq!(cells(2, 2, 1e15), ["Count: 2"]);
+        assert_eq!(cells(2, 2, -1e15), ["Count: 2"]);
+        assert_eq!(cells(2, 1, 1e300), ["Count: 1"]);
     }
 }

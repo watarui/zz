@@ -153,10 +153,6 @@ pub enum DocumentViewEvent {
     },
 }
 
-/// 英語の文を見せる文にする関数（ふつうは今の言語に訳す [`crate::i18n::t`]）。
-/// 入力欄の案内を入れ直すときに渡す（テストでは目印の文に置き換えて、入れ直されたかを確かめる）
-type Translate = fn(&'static str) -> &'static str;
-
 /// 本文の場所に出しているもの。表と差分の一覧が同時に出ることはない（差分の一覧は表にしない）
 enum Body {
     /// テキスト（エディタコンポーネント）
@@ -909,10 +905,10 @@ impl DocumentView {
 
     /// タブやウインドウのタイトル
     pub fn title(&self, cx: &App) -> String {
-        self.tab_name(cx).render(crate::i18n::language())
+        self.tab_name(cx).render()
     }
 
-    /// タブの名前（訳す前。無題のタブの行は切り詰めていない: タブバーは幅で切る）
+    /// タブの名前（無題のタブの行は切り詰めていない: タブバーは幅で切る）
     pub fn tab_name(&self, cx: &App) -> TabName {
         self.document.title(&RopeText(self.editor.read(cx).text()))
     }

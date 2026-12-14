@@ -108,14 +108,12 @@ fn shown(view: &Entity<DiffView>, cx: &mut VisualTestContext) -> Vec<String> {
 
 /// 今の差分から Core が作る一覧（画面に出しているものと同じはず）
 fn expected(view: &Entity<DiffView>, cx: &mut VisualTestContext) -> Vec<String> {
-    view.read_with(cx, |view, _| {
-        match view.diff.listings(crate::i18n::language()) {
-            Some(Listings::Unified(listing)) => vec![listing.text().to_string()],
-            Some(Listings::Split { left, right }) => {
-                vec![left.text().to_string(), right.text().to_string()]
-            }
-            None => Vec::new(),
+    view.read_with(cx, |view, _| match view.diff.listings() {
+        Some(Listings::Unified(listing)) => vec![listing.text().to_string()],
+        Some(Listings::Split { left, right }) => {
+            vec![left.text().to_string(), right.text().to_string()]
         }
+        None => Vec::new(),
     })
 }
 

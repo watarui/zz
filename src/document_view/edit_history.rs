@@ -70,10 +70,9 @@ use crate::rope_text::{RopeBuffer, RopeText, diff_patch};
 /// 共有している塊なら中身を見ずに済む
 pub(super) const SHRINK_ABOVE: usize = 4 * 1024;
 
-/// 元に戻すパッチが今のテキストに当てられず、履歴を捨てたときの知らせ（英語。対訳表のキー）
-const HISTORY_CLEARED: &str = zz_core::text!(
-    "The undo history did not match the text, so it was cleared (nothing was undone)"
-);
+/// 元に戻すパッチが今のテキストに当てられず、履歴を捨てたときの知らせ（英語）
+const HISTORY_CLEARED: &str =
+    "The undo history did not match the text, so it was cleared (nothing was undone)";
 
 /// 元に戻すか、やり直すか
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -1,42 +1,16 @@
-//! 画面に出す言葉（メニュー・パレット・知らせ）の言語。
+//! 画面に出す文（メニュー・パレット・知らせ）。画面の言葉は英語だけ。
 //!
-//! **英語が主で、日本語は従。** コードには英語の文をそのまま書く（`t("Save As…")`）。
-//! 画面で見た言葉でそのまま grep でき、訳がなくても英語で動く。日本語は、英語の文をキーにした対訳表
-//! （`ja`）から引く（gettext と同じ考え方）。
-//!
-//! - 決まった文: [`translate`]（Shell では `t("…")`）
-//! - 値を差し込む文: [`Message`]（`{}` を順に置き換える。Core は言語を知らずに `Message` をデータとして返し、
-//!   Shell が今の言語で文にする）
+//! - 決まった文: コードに英語の文字列をそのまま書く。
+//! - 値を差し込む文: [`Message`]（`{}` を順に置き換える。Core は文字列でなく `Message` をデータとして返し、
+//!   Shell が見せるときに文にする）
 //!
 //! コメントと doc コメントは対象外（日本語のまま）。
 
-mod ja;
-
 use crate::user_text::UserText;
-
-/// 画面に出す言葉の言語
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
-pub enum UiLanguage {
-    /// 英語（既定）
-    #[default]
-    En,
-    /// 日本語
-    Ja,
-}
-
-/// 英語の文を、その言語の文にする。対訳がなければ英語のまま返す（total function）
-#[must_use]
-pub fn translate(language: UiLanguage, english: &'static str) -> &'static str {
-    match language {
-        UiLanguage::En => english,
-        UiLanguage::Ja => ja::lookup(english).unwrap_or(english),
-    }
-}
 
 /// 値を差し込む文（英語のひな形と、`{}` に順に入れる値）。
 ///
-/// Core のエラーや知らせは、文字列ではなくこの形で返す。どの言語で見せるかは Shell が決める
-/// （effects as data と同じく、文面を作るのを最後まで遅らせる）。
+/// Core のエラーや知らせは、文字列ではなくこの形で返す（effects as data と同じく、文面を作るのを最後まで遅らせる）。
 ///
 /// 値にはパス・検索語・ファイルの中身のような利用者の文字が入るので、`Debug` は値を利用者の文字として伏せる
 /// （[`crate::user_text::UserText`] と同じ。ひな形はコードに書いた決まった文なので、そのまま出す）
@@ -62,16 +36,10 @@ impl Message {
         Self { template, args }
     }
 
-    /// 英語のひな形（対訳表のキー）
+    /// 英語のひな形
     #[must_use]
     pub const fn template(&self) -> &'static str {
         self.template
-    }
-
-    /// その言語の文にする
-    #[must_use]
-    pub fn render(&self, language: UiLanguage) -> String {
-        fill(translate(language, self.template), &self.args)
     }
 }
 
@@ -90,10 +58,10 @@ impl std::fmt::Debug for Message {
     }
 }
 
-/// 英語の文
+/// 見せる文（ひな形に値を差し込んだもの）
 impl std::fmt::Display for Message {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.render(UiLanguage::En))
+        f.write_str(&fill(self.template, &self.args))
     }
 }
 
@@ -105,8 +73,8 @@ impl From<&'static str> for Message {
 
 /// ひな形の `{}` を、値で順に置き換える。
 ///
-/// 訳では語順が変わるので、`{0}` `{1}` のように番号でも指せる。値が足りない `{}` はそのまま残し、
-/// 余った値は捨てる（total function。食い違いはテストで見つける）
+/// `{0}` `{1}` のように番号でも指せる。値が足りない `{}` はそのまま残し、余った値は捨てる（total function。
+/// 食い違いはテストで見つける）
 #[must_use]
 pub fn fill(template: &str, args: &[String]) -> String {
     let mut text = String::with_capacity(template.len());
@@ -145,35 +113,10 @@ macro_rules! message {
     };
 }
 
-/// あとで Shell が訳して見せる、決まった文の目印: `text!("Plain Text")`。
-///
-/// 中身はそのままの `&'static str`。一覧の定数など、その場では言語が分からないところに書く
-#[macro_export]
-macro_rules! text {
-    ($text:literal) => {
-        $text
-    };
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use proptest::prelude::*;
-
-    #[test]
-    fn english_is_returned_as_is() {
-        assert_eq!(translate(UiLanguage::En, "Save"), "Save");
-        assert_eq!(
-            translate(UiLanguage::Ja, "no such message"),
-            "no such message"
-        );
-    }
-
-    #[test]
-    fn japanese_is_looked_up_in_the_table() {
-        assert_eq!(translate(UiLanguage::Ja, "{} rows"), "{} 行");
-        assert_eq!(crate::message!("{} rows", 3).render(UiLanguage::Ja), "3 行");
-    }
 
     #[test]
     fn fills_placeholders_in_order_or_by_index() {
@@ -182,10 +125,7 @@ mod tests {
             fill("Cannot open {}: {}", &args),
             "Cannot open a.txt: denied"
         );
-        assert_eq!(
-            fill("{1}: {0} を開けません", &args),
-            "denied: a.txt を開けません"
-        );
+        assert_eq!(fill("{1}: {0}", &args), "denied: a.txt");
         // 足りない値・番号でないものはそのまま、余った値は捨てる
         assert_eq!(fill("{} {} {}", &args), "a.txt denied {}");
         assert_eq!(fill("{name} {", &args), "{name} {");
@@ -193,11 +133,11 @@ mod tests {
     }
 
     #[test]
-    fn message_renders_in_english_by_default() {
+    fn message_fills_the_template() {
         let message = crate::message!("Line {} of {}", 3, 10);
         assert_eq!(message.to_string(), "Line 3 of 10");
         assert_eq!(message.template(), "Line {} of {}");
-        assert_eq!(Message::from("Save").render(UiLanguage::En), "Save");
+        assert_eq!(Message::from("Save").to_string(), "Save");
     }
 
     /// `Debug` は `derive` と同じ形（テストのビルドは利用者の文字を見せる）。値は利用者の文字として出すので、

@@ -188,8 +188,8 @@ impl DocumentView {
     }
 }
 
-/// `:wq` で、書いている間に本文が変わったので閉じなかった、の知らせ（英語。対訳表のキー）
-const NOT_CLOSED_TEXT_CHANGED: &str = zz_core::text!("Not closed: the text changed while saving");
+/// `:wq` で、書いている間に本文が変わったので閉じなかった、の知らせ（英語）
+const NOT_CLOSED_TEXT_CHANGED: &str = "Not closed: the text changed while saving";
 
 impl DocumentView {
     /// 今の文字コード・改行コードで保存する（保存のショートカット・メニュー・パレット）。
@@ -389,10 +389,9 @@ impl DocumentView {
     ) {
         // ダイアログの始めのフォルダは、基準のフォルダが届いてから決まる（それまでダイアログは出さない）
         let directory = self.base_directory();
-        let suggested = self.document.suggested_name(
-            &RopeText(self.editor.read(cx).text()),
-            crate::i18n::language(),
-        );
+        let suggested = self
+            .document
+            .suggested_name(&RopeText(self.editor.read(cx).text()));
         cx.spawn_in(window, async move |this, cx| {
             let directory = directory.await;
             let Ok(answer) = this.update(cx, |_, cx| {
@@ -991,7 +990,6 @@ impl DocumentView {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use zz_core::i18n::UiLanguage;
 
     /// 書いている間に預かった保存に、あとの依頼を重ねる: 閉じる依頼はどちらからでも残り、押し切り方はあとの依頼のもの
     #[test]
@@ -1018,20 +1016,15 @@ mod tests {
         );
     }
 
-    /// 標準の符号に書き換えた字があったときだけ、保存の知らせに数を添える（英語と日本語）
+    /// 標準の符号に書き換えた字があったときだけ、保存の知らせに数を添える
     #[test]
     fn the_saved_notice_counts_the_characters_written_in_the_standard_code() {
         let path = Path::new("/w/a.txt");
-        let notice = |standardized, language| saved_notice(path, standardized).render(language);
-        assert_eq!(notice(0, UiLanguage::En), "Saved /w/a.txt");
-        assert_eq!(notice(0, UiLanguage::Ja), "/w/a.txt を保存しました");
+        let notice = |standardized| saved_notice(path, standardized).to_string();
+        assert_eq!(notice(0), "Saved /w/a.txt");
         assert_eq!(
-            notice(2, UiLanguage::En),
+            notice(2),
             "Saved /w/a.txt (2 characters written in the standard code)"
-        );
-        assert_eq!(
-            notice(2, UiLanguage::Ja),
-            "/w/a.txt を保存しました（2 字を標準の符号で書きました）"
         );
     }
 }

@@ -80,21 +80,21 @@ const TABLE: &[Section<TableMeaning>] = &[
                     TableMeaning::Move(Motion::NextCell),
                     TableMeaning::Move(Motion::PreviousCell),
                 ],
-                crate::text!("Next / previous cell"),
+                "Next / previous cell",
             ),
             item(
                 &[
                     TableMeaning::Move(Motion::RowStart),
                     TableMeaning::Move(Motion::RowEnd),
                 ],
-                crate::text!("First / last cell of the row"),
+                "First / last cell of the row",
             ),
             item(
                 &[
                     TableMeaning::Move(Motion::FirstRow),
                     TableMeaning::Move(Motion::LastRow),
                 ],
-                crate::text!("First / last row"),
+                "First / last row",
             ),
             item(
                 &[
@@ -113,14 +113,14 @@ const TABLE: &[Section<TableMeaning>] = &[
                     TableMeaning::Edit(Caret::Start),
                     TableMeaning::Edit(Caret::End),
                 ],
-                crate::text!("Edit the cell from its start / end"),
+                "Edit the cell from its start / end",
             ),
             item(
                 &[
                     TableMeaning::OpenRow(PutSide::After),
                     TableMeaning::OpenRow(PutSide::Before),
                 ],
-                crate::text!("Add a row below / above and edit it"),
+                "Add a row below / above and edit it",
             ),
             item(
                 &[
@@ -132,7 +132,7 @@ const TABLE: &[Section<TableMeaning>] = &[
             ),
             item(
                 &[TableMeaning::Apply(Operator::Delete, Span::Cells)],
-                crate::text!("Cut the cell (it is emptied)"),
+                "Cut the cell (it is emptied)",
             ),
             item(
                 &[
@@ -155,11 +155,11 @@ const TABLE: &[Section<TableMeaning>] = &[
                     TableMeaning::ToggleVisual(Shape::Cells),
                     TableMeaning::ToggleVisual(Shape::Rows),
                 ],
-                crate::text!("Select cells / rows"),
+                "Select cells / rows",
             ),
             item(
                 &[TableMeaning::Find(FindRequest::Open)],
-                crate::text!("Open the Find Bar"),
+                "Open the Find Bar",
             ),
             item(
                 &[
@@ -247,15 +247,15 @@ fn after_operator(bindings: &[Binding], leader: &Leader, place: keymap::Place) -
 /// オペレータを当てる範囲の説明（オペレータのあとで決まるものだけ。選んでいる範囲は Visual で当てるので `None`）
 const fn span_text(span: Span) -> Option<&'static str> {
     Some(match span {
-        Span::Rows => crate::text!("The whole row"),
-        Span::Cell => crate::text!("The cell"),
-        Span::Cells => crate::text!("The cell (with a count, more to the right)"),
-        Span::RowEnd => crate::text!("To the end of the row"),
-        Span::ToColumn => crate::text!("To the column of the count (not the rightmost cell)"),
-        Span::Down => crate::text!("This row and the next"),
-        Span::Up => crate::text!("This row and the previous"),
-        Span::ToLastRow => crate::text!("To the last row"),
-        Span::ToFirstRow => crate::text!("To the first row"),
+        Span::Rows => "The whole row",
+        Span::Cell => "The cell",
+        Span::Cells => "The cell (with a count, more to the right)",
+        Span::RowEnd => "To the end of the row",
+        Span::ToColumn => "To the column of the count (not the rightmost cell)",
+        Span::Down => "This row and the next",
+        Span::Up => "This row and the previous",
+        Span::ToLastRow => "To the last row",
+        Span::ToFirstRow => "To the first row",
         Span::Selection | Span::SelectedRows => return None,
     })
 }

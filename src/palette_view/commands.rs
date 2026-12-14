@@ -17,7 +17,6 @@ use zz_core::app::fuzzy;
 use zz_core::app::search_everywhere::Listed;
 
 use super::PaletteEvent;
-use crate::i18n::t;
 use crate::palette_entries;
 
 /// 一覧の文字の色（添え書きの薄い色と、一致した文字の色）
@@ -47,7 +46,7 @@ pub(super) fn run(entry: &palette_entries::Entry) -> PaletteEvent {
 
 /// 入力が空で、最近使ったので上に来ている行に添える印
 pub(super) fn recently_used(listed: &Listed) -> Option<&'static str> {
-    listed.recently_used().then(|| t("recently used"))
+    listed.recently_used().then_some("recently used")
 }
 
 /// コマンドの項目の行（名前・添え書き・印・キーの割り当て）。`positions` は一致した文字の位置

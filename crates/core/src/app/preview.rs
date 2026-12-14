@@ -53,14 +53,14 @@ pub const KEYS: &[PreviewKeyRow] = &[
             scroll("Down", Scroll::Down(Step::Line)),
             scroll("Up", Scroll::Up(Step::Line)),
         ],
-        crate::text!("Scroll down / up a line"),
+        "Scroll down / up a line",
     ),
     row(
         &[
             scroll("Ctrl-D", Scroll::Down(Step::HalfPage)),
             scroll("Ctrl-U", Scroll::Up(Step::HalfPage)),
         ],
-        crate::text!("Scroll down / up half a screen"),
+        "Scroll down / up half a screen",
     ),
     row(
         &[
@@ -69,47 +69,41 @@ pub const KEYS: &[PreviewKeyRow] = &[
             scroll("PageUp", Scroll::Up(Step::Page)),
             scroll("Ctrl-B", Scroll::Up(Step::Page)),
         ],
-        crate::text!("Scroll down / up a screen"),
+        "Scroll down / up a screen",
     ),
     // `g` の待ちのキーガイドに `gg` だけを出せるよう、先頭と末尾は分けて書く
     row(
         &[scroll("gg", Scroll::Top), scroll("Home", Scroll::Top)],
-        crate::text!("Go to the top"),
+        "Go to the top",
     ),
     row(
         &[scroll("G", Scroll::Bottom), scroll("End", Scroll::Bottom)],
-        crate::text!("Go to the bottom"),
+        "Go to the bottom",
     ),
-    row(
-        &[key("/", PreviewEffect::Find)],
-        crate::text!("Open the Find Bar"),
-    ),
+    row(&[key("/", PreviewEffect::Find)], "Open the Find Bar"),
     row(
         &[
             key("n", PreviewEffect::FindNext(Direction::Forward)),
             key("N", PreviewEffect::FindNext(Direction::Backward)),
         ],
-        crate::text!("Next / previous match"),
+        "Next / previous match",
     ),
     row(
         &[key("q", PreviewEffect::Leave)],
-        crate::text!("Back to the text (closes the Keys tab)"),
+        "Back to the text (closes the Keys tab)",
     ),
     row(
         &[key(":", PreviewEffect::CommandLine)],
-        crate::text!("Vim command line (with Vim on)"),
+        "Vim command line (with Vim on)",
     ),
     row(
         &[RowKey {
             name: LEADER_KEY,
             does: Does::Leader,
         }],
-        crate::text!("App commands, as in the text"),
+        "App commands, as in the text",
     ),
-    row(
-        &[key(KEY_GUIDE_KEY, PreviewEffect::KeyGuide)],
-        crate::text!("Key Guide"),
-    ),
+    row(&[key(KEY_GUIDE_KEY, PreviewEffect::KeyGuide)], "Key Guide"),
 ];
 
 /// プレビューのキーの表の 1 行（キーガイドの一覧の 1 行）
@@ -117,7 +111,7 @@ pub const KEYS: &[PreviewKeyRow] = &[
 pub struct PreviewKeyRow {
     /// 行のキー（並べる順）
     keys: &'static [RowKey],
-    /// 何をするか（英語の `crate::text!`）
+    /// 何をするか（英語）
     pub description: &'static str,
 }
 
@@ -232,7 +226,7 @@ pub fn key_guide_overview() -> KeyGuide {
         .collect();
     KeyGuide {
         sections: vec![GuideSection {
-            title: crate::text!("Markdown preview"),
+            title: "Markdown preview",
             entries,
         }],
         note: Some(overview::CLOSING),

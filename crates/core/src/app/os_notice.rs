@@ -32,8 +32,8 @@ pub struct OsNotices {
 }
 
 impl OsNotices {
-    /// ステータスバーに知らせ（文 `text`・重さ `severity`）を `now` に出した: OS の通知に出す本文（Shell が今の言語に
-    /// した知らせの文そのまま）を返す（出さないなら `None`）。設定が OFF・エラーでない知らせは出さず、まとめるための
+    /// ステータスバーに知らせ（文 `text`・重さ `severity`）を `now` に出した: OS の通知に出す本文（知らせの文
+    /// そのまま）を返す（出さないなら `None`）。設定が OFF・エラーでない知らせは出さず、まとめるための
     /// 記録にも入れない
     pub fn noticed(
         &mut self,

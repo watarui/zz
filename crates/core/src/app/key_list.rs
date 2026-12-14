@@ -3,7 +3,7 @@
 //! 中身は割り当ての表から作り、手で書き写さない: Vim の割り当ての表（[`keymap::VIM`] と [`keymap::describe`]）、
 //! Ex コマンド（[`EX_COMMANDS`]）、アプリのショートカット（Shell がコマンドの表と設定から作って渡す
 //! [`AppCommandKeys`]）、`<Leader>`（Shell が設定から作って渡す [`Leader`]）。表表示とプレビューのキーは、その
-//! タブのキーガイドで見る。文は今の言語に訳す（どの文も英語の `crate::text!`）。
+//! タブのキーガイドで見る。
 //!
 //! キーは渡された設定で効いているもの（アプリの中では今の設定、`zz --keys` では既定の設定）。設定で既定から
 //! 変えた行には印を付ける。同じ入力なら同じ出力（日付・版・OS を入れない）。
@@ -11,7 +11,7 @@
 use crate::app::double_shift;
 use crate::command::CommandId;
 use crate::config::{KeysConfig, VimConfig};
-use crate::i18n::{UiLanguage, fill, translate};
+use crate::i18n::fill;
 use crate::vim::ex_catalog::EX_COMMANDS;
 use crate::vim::keymap::{self, Binding, Bound, Lead, Leader, Operator, Place, VimKey, key_name};
 
@@ -20,7 +20,7 @@ use crate::vim::keymap::{self, Binding, Bound, Lead, Leader, Operator, Place, Vi
 pub struct AppCommandKeys {
     /// コマンド（一覧には ID の `workspace.new_tab` を出す）
     pub id: CommandId,
-    /// 名前（英語の `crate::text!`。パレット・メニューに出す名前。どこにも出さないコマンドは `None` で、ID だけを出す）
+    /// 名前（英語。パレット・メニューに出す名前。どこにも出さないコマンドは `None` で、ID だけを出す）
     pub label: Option<&'static str>,
     /// 割り当てたキー（空ならキーなし。パレットからだけ）
     pub keys: Vec<ListedKey>,
@@ -35,19 +35,16 @@ pub struct ListedKey {
     pub macos: Vec<String>,
     /// Linux のキー
     pub linux: Vec<String>,
-    /// 効く所の呼び名（英語の `crate::text!`。どこでも効くなら `None`）
+    /// 効く所の呼び名（英語。どこでも効くなら `None`）
     pub scope: Option<&'static str>,
-    /// zz が決めたキーなら、その理由（英語の `crate::text!`）
+    /// zz が決めたキーなら、その理由（英語）
     pub reason: Option<&'static str>,
 }
 
 /// キーの一覧（Markdown）。`shortcuts` と `leader` は、出す設定で効いているもの
 #[must_use]
-pub fn markdown(language: UiLanguage, shortcuts: &[AppCommandKeys], leader: &Leader) -> String {
-    let mut doc = Doc {
-        language,
-        out: String::new(),
-    };
+pub fn markdown(shortcuts: &[AppCommandKeys], leader: &Leader) -> String {
+    let mut doc = Doc { out: String::new() };
     doc.introduction();
     doc.vim_keys(keymap::VIM, leader);
     doc.ex_commands();
@@ -60,24 +57,19 @@ pub fn markdown(language: UiLanguage, shortcuts: &[AppCommandKeys], leader: &Lea
 const NONE: &str = "—";
 
 /// 「Vim のキー」の章の名前（見出しにも、`<Leader>` の章の文から指すときにも使う）
-const VIM_KEYS: &str = crate::text!("Vim keys");
+const VIM_KEYS: &str = "Vim keys";
 
 /// 「Vim のキー」の章の小見出しに入る行か（前置きで分ける）
 type Belongs = fn(Option<Lead>) -> bool;
 
 /// 書きかけの文書
 struct Doc {
-    language: UiLanguage,
     out: String,
 }
 
 impl Doc {
-    fn t(&self, english: &'static str) -> &'static str {
-        translate(self.language, english)
-    }
-
     fn heading(&mut self, level: usize, english: &'static str) {
-        let title = self.t(english);
+        let title = english;
         self.out.push_str(&"#".repeat(level));
         self.out.push(' ');
         self.out.push_str(title);
@@ -85,15 +77,14 @@ impl Doc {
     }
 
     fn paragraph(&mut self, english: &'static str) {
-        let text = self.t(english);
+        let text = english;
         self.out.push_str(text);
         self.out.push_str("\n\n");
     }
 
-    /// 表。見出しは英語の `crate::text!` で、セルは書き上げたもの（空なら「—」）
+    /// 表。見出しは決まった文で、セルは書き上げたもの（空なら「—」）
     fn table(&mut self, header: &[&'static str], rows: &[Vec<String>]) {
-        let header: Vec<&str> = header.iter().map(|title| self.t(title)).collect();
-        self.row(&header);
+        self.row(header);
         self.out.push('|');
         self.out.push_str(&" --- |".repeat(header.len()));
         self.out.push('\n');
@@ -114,39 +105,27 @@ impl Doc {
         self.out.push_str(" |\n");
     }
 
-    /// 訳した文をセルに入れる形にする
-    fn cell(&self, english: &'static str) -> String {
-        escape(self.t(english))
-    }
-
     /// コマンドのセル: 名前と ID（名前がなければ ID だけ）
-    fn command_name(&self, id: CommandId, label: Option<&'static str>) -> String {
+    fn command_name(id: CommandId, label: Option<&'static str>) -> String {
         match label {
-            Some(label) => format!("{} {}", self.cell(label), code(id.as_str())),
+            Some(label) => format!("{} {}", escape(label), code(id.as_str())),
             None => code(id.as_str()),
         }
     }
 
     /// 設定で既定から変えたなら、印を添える
-    fn mark(&self, text: String, changed: bool) -> String {
+    fn mark(text: String, changed: bool) -> String {
         if changed {
-            format!(
-                "{text} {}",
-                self.cell(crate::text!("(changed in settings)"))
-            )
+            format!("{text} {}", escape("(changed in settings)"))
         } else {
             text
         }
     }
 
     fn introduction(&mut self) {
-        self.heading(1, crate::text!("Keys"));
-        self.paragraph(crate::text!(
-            "Which key does what in zz. Made from the key tables of zz and the settings: in the app, the keys of your settings (rows changed from the defaults are marked); zz --keys prints the default keys. The keys of the table view and the Markdown preview are in their key guide (F1)."
-        ));
-        self.paragraph(crate::text!(
-            "Where: N = Normal, V = Visual, O = after an operator (d, c, y and so on)."
-        ));
+        self.heading(1, "Keys");
+        self.paragraph("Which key does what in zz. Made from the key tables of zz and the settings: in the app, the keys of your settings (rows changed from the defaults are marked); zz --keys prints the default keys. The keys of the table view and the Markdown preview are in their key guide (F1).");
+        self.paragraph("Where: N = Normal, V = Visual, O = after an operator (d, c, y and so on).");
     }
 
     /// 「Vim のキー」の章。`<Leader>` のキーがあれば「最初のキー」の頭に `<Leader>` の行を置き、そのキーの表の行からは
@@ -154,11 +133,11 @@ impl Doc {
     fn vim_keys(&mut self, bindings: &[Binding], leader: &Leader) {
         self.heading(2, VIM_KEYS);
         let groups: [(&'static str, Belongs); 5] = [
-            (crate::text!("First key"), |lead| lead.is_none()),
-            (crate::text!("After g"), |lead| lead == Some(Lead::G)),
-            (crate::text!("After Z"), |lead| lead == Some(Lead::Z)),
-            (crate::text!("After z"), |lead| lead == Some(Lead::Scroll)),
-            (crate::text!("After ] or ["), |lead| {
+            ("First key", |lead| lead.is_none()),
+            ("After g", |lead| lead == Some(Lead::G)),
+            ("After Z", |lead| lead == Some(Lead::Z)),
+            ("After z", |lead| lead == Some(Lead::Scroll)),
+            ("After ] or [", |lead| {
                 matches!(lead, Some(Lead::Bracket(_)))
             }),
         ];
@@ -168,12 +147,12 @@ impl Doc {
                 && let Some(key) = leader.key
             {
                 rows.push(vec![
-                    self.mark(
+                    Self::mark(
                         code(&key_name(None, key)),
                         Some(key) != default_leader_key(),
                     ),
                     places_letters(&[Place::Normal, Place::Visual]),
-                    self.cell(keymap::describe(Bound::Lead(Lead::Leader))),
+                    escape(keymap::describe(Bound::Lead(Lead::Leader))),
                 ]);
             }
             rows.extend(
@@ -186,28 +165,21 @@ impl Doc {
                             vec![
                                 code(&key_name(binding.lead, binding.chord)),
                                 places_letters(&places),
-                                self.cell(keymap::describe(binding.bound)),
+                                escape(keymap::describe(binding.bound)),
                             ]
                         })
                     }),
             );
             self.heading(3, title);
-            self.table(
-                &[
-                    crate::text!("Key"),
-                    crate::text!("Where"),
-                    crate::text!("Does"),
-                ],
-                &rows,
-            );
+            self.table(&["Key", "Where", "Does"], &rows);
         }
     }
 
     fn ex_commands(&mut self) {
-        self.heading(2, crate::text!("Ex commands"));
-        self.paragraph(crate::text!(
-            "Type : and the command. The list that opens shows these commands as you type."
-        ));
+        self.heading(2, "Ex commands");
+        self.paragraph(
+            "Type : and the command. The list that opens shows these commands as you type.",
+        );
         let rows: Vec<Vec<String>> = EX_COMMANDS
             .iter()
             .map(|entry| {
@@ -221,38 +193,26 @@ impl Doc {
                 vec![
                     code(&format!(":{}", entry.name)),
                     aliases.join(" "),
-                    self.cell(entry.description),
+                    escape(entry.description),
                 ]
             })
             .collect();
-        self.table(
-            &[
-                crate::text!("Command"),
-                crate::text!("Also"),
-                crate::text!("Does"),
-            ],
-            &rows,
-        );
+        self.table(&["Command", "Also", "Does"], &rows);
     }
 
     fn shortcuts(&mut self, shortcuts: &[AppCommandKeys]) {
-        self.heading(2, crate::text!("App shortcuts"));
-        self.paragraph(crate::text!(
-            "Keys are written as the app reads them (cmd = Command, alt = Option on macOS). The view toggles share one family: ctrl-cmd on macOS, ctrl-alt on Linux. Commands without keys are in the palette."
-        ));
+        self.heading(2, "App shortcuts");
+        self.paragraph("Keys are written as the app reads them (cmd = Command, alt = Option on macOS). The view toggles share one family: ctrl-cmd on macOS, ctrl-alt on Linux. Commands without keys are in the palette.");
         let mut rows = Vec::new();
         for shortcut in shortcuts {
-            let command = self.mark(
-                self.command_name(shortcut.id, shortcut.label),
+            let command = Self::mark(
+                Self::command_name(shortcut.id, shortcut.label),
                 shortcut.changed,
             );
-            let mut keys: Vec<Vec<String>> = shortcut
-                .keys
-                .iter()
-                .map(|key| self.shortcut_cells(key))
-                .collect();
+            let mut keys: Vec<Vec<String>> =
+                shortcut.keys.iter().map(Self::shortcut_cells).collect();
             if shortcut.id == double_shift::COMMAND {
-                keys.push(self.double_shift_cells());
+                keys.push(Self::double_shift_cells());
             }
             if keys.is_empty() {
                 rows.push(vec![
@@ -273,20 +233,11 @@ impl Doc {
                 rows.push(std::iter::once(name).chain(cells).collect());
             }
         }
-        self.table(
-            &[
-                crate::text!("Command"),
-                crate::text!("macOS"),
-                crate::text!("Linux"),
-                crate::text!("Where"),
-                crate::text!("Why"),
-            ],
-            &rows,
-        );
+        self.table(&["Command", "macOS", "Linux", "Where", "Why"], &rows);
     }
 
     /// ショートカットのキー 1 つの、コマンドの右のセル（macOS・Linux・効く所・理由）
-    fn shortcut_cells(&self, key: &ListedKey) -> Vec<String> {
+    fn shortcut_cells(key: &ListedKey) -> Vec<String> {
         let keys = |keys: &[String]| {
             keys.iter()
                 .map(|key| code(key))
@@ -296,50 +247,38 @@ impl Doc {
         vec![
             keys(&key.macos),
             keys(&key.linux),
-            self.cell(key.scope.unwrap_or(crate::text!("Anywhere"))),
-            key.reason
-                .map_or_else(String::new, |reason| self.cell(reason)),
+            escape(key.scope.unwrap_or("Anywhere")),
+            key.reason.map_or_else(String::new, escape),
         ]
     }
 
     /// Shift 2 回（[`double_shift::COMMAND`] の行に足す）の、コマンドの右のセル。Shift 2 回はキーの割り当てでなく
     /// ウインドウの見張りが受けるので、コマンドの表（Shell が渡す [`AppCommandKeys`]）には入らない。間の長さは
     /// [`double_shift::MAX_INTERVAL`] から書く
-    fn double_shift_cells(&self) -> Vec<String> {
+    fn double_shift_cells() -> Vec<String> {
         let keys = code(double_shift::KEYS);
         let millis = double_shift::MAX_INTERVAL.as_millis().to_string();
         let reason = fill(
-            self.t(crate::text!(
-                "Shift alone, twice within {} ms, with no other key, click or scroll between. Not counted while an input method is composing text"
-            )),
+            "Shift alone, twice within {} ms, with no other key, click or scroll between. Not counted while an input method is composing text",
             &[millis],
         );
-        vec![
-            keys.clone(),
-            keys,
-            self.cell(crate::text!("Anywhere")),
-            escape(&reason),
-        ]
+        vec![keys.clone(), keys, escape("Anywhere"), escape(&reason)]
     }
 
     /// `<Leader>` のあとのキー（効いているものだけ。`<Leader>` を使わない設定なら表を出さない）
     fn leader_keys(&mut self, leader: &Leader) {
-        self.heading(2, crate::text!("Keys after `<Leader>`"));
+        self.heading(2, "Keys after `<Leader>`");
         let Some(key) = leader.key else {
-            self.paragraph(crate::text!(
-                "`<Leader>` is not used (`leader` is `\"none\"` under `[vim]` in the settings). Set a key there to run app commands with it and the key after it ([keys.leader])."
-            ));
+            self.paragraph("`<Leader>` is not used (`leader` is `\"none\"` under `[vim]` in the settings). Set a key there to run app commands with it and the key after it ([keys.leader]).");
             return;
         };
-        let key = self.mark(
+        let key = Self::mark(
             code(&key_name(None, key)),
             Some(key) != default_leader_key(),
         );
         let text = fill(
-            self.t(crate::text!(
-                "`<Leader>` is {}, set with vim.leader. In Normal and Visual mode, in the text and in the table, the key after it runs an app command. After an operator or another prefix, the key keeps the meaning it has in the chapter \"{}\". The keys after it are set in [keys.leader]."
-            )),
-            &[key, self.t(VIM_KEYS).to_string()],
+            "`<Leader>` is {}, set with vim.leader. In Normal and Visual mode, in the text and in the table, the key after it runs an app command. After an operator or another prefix, the key keeps the meaning it has in the chapter \"{}\". The keys after it are set in [keys.leader].",
+            &[key, VIM_KEYS.to_string()],
         );
         self.out.push_str(&text);
         self.out.push_str("\n\n");
@@ -351,14 +290,14 @@ impl Doc {
                 let changed = defaults.get(&command.key) != Some(&Some(command.command));
                 vec![
                     code(&key_name(Some(Lead::Leader), VimKey::Char(command.key))),
-                    self.mark(
-                        self.command_name(command.command, Some(command.label)),
+                    Self::mark(
+                        Self::command_name(command.command, Some(command.label)),
                         changed,
                     ),
                 ]
             })
             .collect();
-        self.table(&[crate::text!("Key"), crate::text!("Command")], &rows);
+        self.table(&["Key", "Command"], &rows);
     }
 }
 
@@ -418,7 +357,7 @@ mod tests {
         vec![
             AppCommandKeys {
                 id: CommandId::NewTab,
-                label: Some(crate::text!("New Tab")),
+                label: Some("New Tab"),
                 keys: vec![ListedKey {
                     macos: vec!["cmd-t".to_string()],
                     linux: vec!["ctrl-t".to_string()],
@@ -429,7 +368,7 @@ mod tests {
             },
             AppCommandKeys {
                 id: CommandId::ShowKeys,
-                label: Some(crate::text!("Keys")),
+                label: Some("Keys"),
                 keys: Vec::new(),
                 changed: false,
             },
@@ -455,8 +394,8 @@ mod tests {
     }
 
     /// 既定の設定の一覧
-    fn key_list(language: UiLanguage) -> String {
-        markdown(language, &shortcuts(), &leader())
+    fn key_list() -> String {
+        markdown(&shortcuts(), &leader())
     }
 
     /// 章（`## <title>`）の、見出しのあとから次の章の前まで
@@ -494,7 +433,7 @@ mod tests {
     /// 章は 4 つで、書いた並びのまま。番号は振らない
     #[test]
     fn the_four_chapters_are_written_in_order() {
-        let text = key_list(UiLanguage::En);
+        let text = key_list();
         let headings: Vec<&str> = text
             .lines()
             .filter(|line| line.starts_with("## "))
@@ -513,7 +452,7 @@ mod tests {
     /// 割り当ての表のどの行のキーも、「Vim のキー」の章に出る（`<Leader>` にした Space も、オペレータのあとの行が残る）
     #[test]
     fn every_vim_key_is_in_the_vim_keys_chapter() {
-        let text = key_list(UiLanguage::En);
+        let text = key_list();
         let vim = chapter(&text, "Vim keys");
         for binding in keymap::VIM {
             let key = code(&key_name(binding.lead, binding.chord));
@@ -524,7 +463,7 @@ mod tests {
     /// どの Ex コマンドも、「Ex コマンド」の章に出る
     #[test]
     fn every_ex_command_is_in_the_ex_commands_chapter() {
-        let text = key_list(UiLanguage::En);
+        let text = key_list();
         let ex = chapter(&text, "Ex commands");
         for entry in EX_COMMANDS {
             let name = code(&format!(":{}", entry.name));
@@ -535,7 +474,7 @@ mod tests {
     /// 表の行は、どれも見出しと同じ数のセルを持ち、空のセルがない（`|` とバッククォートのキーでも崩れない）
     #[test]
     fn every_table_row_has_all_its_cells() {
-        let text = key_list(UiLanguage::En);
+        let text = key_list();
         let mut width = 0;
         for line in text.lines() {
             if !line.starts_with('|') {
@@ -559,7 +498,7 @@ mod tests {
     #[test]
     fn the_leader_key_is_shown_in_the_vim_keys_chapter() {
         let space = |leader: &Leader| -> Vec<Vec<String>> {
-            let text = markdown(UiLanguage::En, &shortcuts(), leader);
+            let text = markdown(&shortcuts(), leader);
             rows(chapter(&text, "Vim keys"))
                 .into_iter()
                 .filter(|row| row[0] == "`Space`")
@@ -587,7 +526,7 @@ mod tests {
     /// `<Leader>` のあとのキーの章: `<Leader>` のキーと、そのあとのキーで呼ぶコマンド（名前と ID）
     #[test]
     fn the_leader_chapter_lists_the_keys_after_it() {
-        let text = key_list(UiLanguage::En);
+        let text = key_list();
         let leader_keys = chapter(&text, "Keys after `<Leader>`");
         assert!(leader_keys.starts_with("`<Leader>` is `Space`, set with vim.leader."));
         assert_eq!(
@@ -622,7 +561,7 @@ mod tests {
             command: CommandId::Save,
             label: "Save",
         });
-        let text = markdown(UiLanguage::En, &shortcuts(), &changed);
+        let text = markdown(&shortcuts(), &changed);
         let leader_keys = chapter(&text, "Keys after `<Leader>`");
         assert!(
             leader_keys
@@ -651,7 +590,7 @@ mod tests {
             key: None,
             ..leader()
         };
-        let text = markdown(UiLanguage::En, &shortcuts(), &off);
+        let text = markdown(&shortcuts(), &off);
         let leader_keys = chapter(&text, "Keys after `<Leader>`");
         assert!(leader_keys.starts_with("`<Leader>` is not used"));
         assert_eq!(rows(leader_keys), Vec::<Vec<String>>::new());
@@ -664,11 +603,11 @@ mod tests {
         let mut list = shortcuts();
         list.push(AppCommandKeys {
             id: CommandId::ToggleSearchEverywhere,
-            label: Some(crate::text!("Search Everywhere")),
+            label: Some("Search Everywhere"),
             keys: Vec::new(),
             changed: false,
         });
-        let text = markdown(UiLanguage::En, &list, &leader());
+        let text = markdown(&list, &leader());
         let lines: Vec<&str> = chapter(&text, "App shortcuts")
             .lines()
             .filter(|line| line.contains("shift shift"))
@@ -679,7 +618,7 @@ mod tests {
                 "| Search Everywhere `palette.search_everywhere` | `shift shift` | `shift shift` | Anywhere | Shift alone, twice within 350 ms, with no other key, click or scroll between. Not counted while an input method is composing text |"
             ]
         );
-        assert!(!key_list(UiLanguage::En).contains("shift shift"));
+        assert!(!key_list().contains("shift shift"));
     }
 
     /// ショートカットの章: 設定で変えたショートカットは、コマンドの欄に印が付く
@@ -687,7 +626,7 @@ mod tests {
     fn shortcuts_changed_in_settings_are_marked() {
         let mut changed = shortcuts();
         changed[1].changed = true;
-        let text = markdown(UiLanguage::En, &changed, &leader());
+        let text = markdown(&changed, &leader());
         let shortcuts = chapter(&text, "App shortcuts");
         assert!(
             shortcuts.contains("| Keys `zz.show_keys` (changed in settings) |"),
@@ -699,6 +638,6 @@ mod tests {
     /// 同じ入力なら同じ出力
     #[test]
     fn the_same_input_makes_the_same_text() {
-        assert_eq!(key_list(UiLanguage::Ja), key_list(UiLanguage::Ja));
+        assert_eq!(key_list(), key_list());
     }
 }

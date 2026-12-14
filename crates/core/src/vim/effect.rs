@@ -365,7 +365,7 @@ pub enum Notice {
     NoPreviousCommandLine,
     /// E32（`"%` のファイルの名前がない）
     NoFileName,
-    /// `gc` で、今の言語に行のコメントの記号がない（Vim にはない知らせなので、訳して出す。[`Notice::message`]）
+    /// `gc` で、今の言語に行のコメントの記号がない（Vim にはない知らせ。[`Notice::message`]）
     NoLineComment,
     /// E348
     NoStringUnderCursor,
@@ -422,13 +422,13 @@ impl Notice {
         )
     }
 
-    /// Vim にはない知らせの文（訳して出す）。Vim の知らせは `None` で、[`fmt::Display`] の文面のまま出す
+    /// Vim にはない知らせの文（ログにはひな形で書く）。Vim の知らせは `None`（画面には、どちらも [`fmt::Display`] の文面を出す）
     #[must_use]
     pub fn message(&self) -> Option<crate::i18n::Message> {
         match self {
-            Self::NoLineComment => Some(crate::i18n::Message::new(crate::text!(
-                "This language has no line comment, so gc does nothing"
-            ))),
+            Self::NoLineComment => Some(crate::i18n::Message::new(
+                "This language has no line comment, so gc does nothing",
+            )),
             _ => None,
         }
     }

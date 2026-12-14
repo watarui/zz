@@ -17,8 +17,8 @@ use crate::layout::LONG_LINE_BYTES;
 use crate::sheet::{CellPos, Delimiter, Sheet};
 use crate::syntax::Language;
 
-/// 本文が 1 MiB を超える JSON で、経路の代わりに薄い色で出す文（Shell が今の言語にする）
-pub const TOO_LARGE: &str = crate::text!("Path not shown for a text over 1 MiB");
+/// 本文が 1 MiB を超える JSON で、経路の代わりに薄い色で出す文
+pub const TOO_LARGE: &str = "Path not shown for a text over 1 MiB";
 
 /// 打ち終えてから、CSV / TSV と JSON の索引を作り直すまで待つ時間。待つ間は前の案内のまま出す（打つたびに案内が
 /// 消えて点滅しないように）

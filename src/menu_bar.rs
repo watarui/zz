@@ -7,11 +7,9 @@
 //! 項目の名前と置くまとまり（[`MenuGroup`]）はコマンドの表（[`crate::registry`]）に書き、ここでは
 //! メニューの骨組み（メニューの名前・まとまりの順と区切り・入れ子のメニュー・最近使ったファイル）だけを決める。
 
-use crate::i18n::t;
 use std::path::PathBuf;
 
-use gpui_kit::{App, Menu, MenuItem, SharedString};
-use zz_core::i18n::{UiLanguage, translate};
+use gpui_kit::{App, Menu, MenuItem};
 
 use crate::actions::OpenRecent;
 use crate::registry::{self, CommandRow, MenuGroup};
@@ -24,8 +22,8 @@ pub fn set(cx: &mut App, recent: &[PathBuf]) {
     cx.set_menus(menus(recent));
 }
 
-/// メニューバーのメニュー（並べる順）。Help だけは名前を訳さない（macOS は `Help` という名前のメニューにだけ、
-/// 項目を名前で探す欄を付ける。zz の `.app` は macOS から見ると英語のアプリなので、訳すと欄が付かない）
+/// メニューバーのメニュー（並べる順）。最後は `Help`（macOS は `Help` という名前のメニューにだけ、項目を名前で
+/// 探す欄を付ける）
 fn menus(recent: &[PathBuf]) -> [Menu; 6] {
     let commands = registry::commands();
     let group = |group| items(&commands, group);
@@ -42,7 +40,7 @@ fn menus(recent: &[PathBuf]) -> [Menu; 6] {
     let open = group(MenuGroup::FileOpen)
         .into_iter()
         .chain([MenuItem::submenu(
-            Menu::new(t("Open Recent")).items(recent_items),
+            Menu::new("Open Recent").items(recent_items),
         )])
         .collect();
     [
@@ -50,26 +48,26 @@ fn menus(recent: &[PathBuf]) -> [Menu; 6] {
             group(MenuGroup::AppSettings),
             group(MenuGroup::AppQuit),
         ])),
-        Menu::new(t("File")).items(sections([
+        Menu::new("File").items(sections([
             open,
             group(MenuGroup::FileSave),
             vec![MenuItem::submenu(
-                Menu::new(t("Compare")).items(group(MenuGroup::FileCompare)),
+                Menu::new("Compare").items(group(MenuGroup::FileCompare)),
             )],
             group(MenuGroup::FileReadOnly),
             group(MenuGroup::FileClose),
         ])),
-        Menu::new(t("Edit")).items(sections([
+        Menu::new("Edit").items(sections([
             group(MenuGroup::EditUndo),
             group(MenuGroup::EditClipboard),
             group(MenuGroup::EditFind),
         ])),
-        Menu::new(t("View")).items(sections([
+        Menu::new("View").items(sections([
             group(MenuGroup::ViewPickers),
             group(MenuGroup::ViewToggles),
             group(MenuGroup::ViewDiff),
         ])),
-        Menu::new(t("Tab")).items(sections([
+        Menu::new("Tab").items(sections([
             group(MenuGroup::TabMove),
             group(MenuGroup::TabClose),
             group(MenuGroup::TabFile),
@@ -82,22 +80,11 @@ fn menus(recent: &[PathBuf]) -> [Menu; 6] {
 /// （gpui-component が描くメニュー。項目の右には、その Action のキーが出る）
 pub fn app_menu(recent: &[PathBuf]) -> gpui_kit::component::native_menu::NativeMenu {
     use gpui_kit::component::native_menu::NativeMenu;
-    let language = crate::i18n::language();
     menus(recent)
         .into_iter()
         .fold(NativeMenu::new(), |native, menu| {
-            native.submenu(app_menu_name(menu.name, language), native_items(menu.items))
+            native.submenu(menu.name, native_items(menu.items))
         })
-}
-
-/// アプリのメニューに出すメニューの名前。Help は macOS のメニューバーのためだけに訳さずに持っている（[`menus`]）ので、
-/// ここで訳す（ほかの名前は訳してある）
-fn app_menu_name(name: SharedString, language: UiLanguage) -> SharedString {
-    if name.as_ref() == "Help" {
-        translate(language, zz_core::text!("Help")).into()
-    } else {
-        name
-    }
 }
 
 /// メニューの項目を、描くメニューの項目にする（入れ子もたどる。OS が管理するメニューは Linux にない）
@@ -120,7 +107,7 @@ fn items(commands: &[CommandRow], group: MenuGroup) -> Vec<MenuItem> {
         .filter_map(|command| {
             let place = command.menu.as_ref().filter(|place| place.group == group)?;
             Some(MenuItem::Action {
-                name: t(command.menu_label()?).into(),
+                name: command.menu_label()?.into(),
                 action: command.action.boxed_clone(),
                 os_action: place.os_action,
                 checked: false,
@@ -224,25 +211,7 @@ mod tests {
         }
     }
 
-    /// Linux のアプリのメニューでは Help も訳す（ほかの名前はそのまま）
-    #[test]
-    fn the_app_menu_translates_help_too() {
-        let names: Vec<SharedString> = menus(&[])
-            .into_iter()
-            .map(|menu| app_menu_name(menu.name, UiLanguage::Ja))
-            .collect();
-        assert_eq!(names.last().map(AsRef::as_ref), Some("ヘルプ"));
-        assert_eq!(
-            app_menu_name(SharedString::from("zz"), UiLanguage::Ja).as_ref(),
-            "zz"
-        );
-        assert_eq!(
-            app_menu_name(SharedString::from("Help"), UiLanguage::En).as_ref(),
-            "Help"
-        );
-    }
-
-    /// 最後のメニューは訳さない名前の Help で、キーガイド・キーの一覧の順に並ぶ
+    /// 最後のメニューは Help で、キーガイド・キーの一覧の順に並ぶ
     #[test]
     fn the_help_menu_lists_the_key_guide_and_the_keys() {
         use crate::actions::{ShowKeys, ToggleKeyGuide};
@@ -269,7 +238,7 @@ mod tests {
         let menus = menus(&recent);
         let listed: Vec<&PathBuf> = every_menu(&menus)
             .into_iter()
-            .filter(|menu| menu.name.as_ref() == t("Open Recent"))
+            .filter(|menu| menu.name.as_ref() == "Open Recent")
             .flat_map(|menu| &menu.items)
             .filter_map(|item| match item {
                 MenuItem::Action { action, .. } => action.as_any().downcast_ref::<OpenRecent>(),

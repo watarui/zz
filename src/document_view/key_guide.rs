@@ -39,7 +39,6 @@ use gpui_kit::{
     TestSupportExt as _, Window, canvas, div, px, relative,
 };
 use zz_core::command::CommandId;
-use zz_core::i18n::{UiLanguage, translate};
 use zz_core::vim::{KeyGuide, Waiting};
 
 use super::focus::BodyFocus;
@@ -108,36 +107,32 @@ type Lines = (Vec<(String, String)>, Option<&'static str>);
 /// 見せる文にした見出しつきの段（見出しと、キーと説明の並び）
 type Sections = Vec<(String, Vec<(String, String)>)>;
 
-/// キーガイドを、その言語の文にする。中身つきの行（訳さない）、出し切れなかった件数、表の順
-fn lines(hints: &KeyGuide, language: UiLanguage) -> Lines {
+/// キーガイドを見せる文にする。中身つきの行、出し切れなかった件数、表の順
+fn lines(hints: &KeyGuide) -> Lines {
     let contents = hints
         .contents
         .iter()
         .map(|content| (content.key.to_string(), content.text.clone()));
-    let more = (hints.more > 0).then(|| {
-        let more = zz_core::message!("{} more", hints.more).render(language);
-        ("…".to_string(), more)
-    });
-    let table = hints.entries.iter().map(|hint| {
-        let description = translate(language, hint.description);
-        (hint.keys.to_string(), description.to_string())
-    });
+    let more = (hints.more > 0).then(|| ("…".to_string(), format!("{} more", hints.more)));
+    let table = hints
+        .entries
+        .iter()
+        .map(|hint| (hint.keys.to_string(), hint.description.to_string()));
     let entries = contents.chain(more).chain(table).collect();
-    (entries, hints.note.map(|note| translate(language, note)))
+    (entries, hints.note)
 }
 
-/// 見出しつきの段（基本のキーの一覧）を、その言語の文にする
-fn sections(guide: &KeyGuide, language: UiLanguage) -> Sections {
+/// 見出しつきの段（基本のキーの一覧）を見せる文にする
+fn sections(guide: &KeyGuide) -> Sections {
     guide
         .sections
         .iter()
         .map(|section| {
-            let entries = section.entries.iter().map(|entry| {
-                let description = translate(language, entry.description);
-                (entry.keys.to_string(), description.to_string())
-            });
-            let title = translate(language, section.title).to_string();
-            (title, entries.collect())
+            let entries = section
+                .entries
+                .iter()
+                .map(|entry| (entry.keys.to_string(), entry.description.to_string()));
+            (section.title.to_string(), entries.collect())
         })
         .collect()
 }
@@ -497,14 +492,13 @@ impl DocumentView {
         let hints = self.shown_key_guide(cx)?;
         let placement = self.key_guide.placement;
         let measure = (placement == Placement::Measuring).then(|| self.measure_key_guide(cx));
-        let language = crate::i18n::language();
-        let (entries, note) = lines(&hints, language);
+        let (entries, note) = lines(&hints);
         let entries: Vec<AnyElement> = entries
             .into_iter()
             .map(|(keys, description)| entry_element(keys, description, cx))
             .collect();
         // 見出しは帯の幅いっぱいの 1 段にして、その段の項目を続けて並べる
-        let sections: Vec<AnyElement> = sections(&hints, language)
+        let sections: Vec<AnyElement> = sections(&hints)
             .into_iter()
             .flat_map(|(title, entries)| {
                 let title = div()
@@ -605,23 +599,19 @@ mod tests {
     use super::*;
     use zz_core::vim::Place;
 
-    /// 説明と一言は、その言語の文になる。キーはそのまま
+    /// 表の行は、キーと説明の組になる
     #[test]
-    fn hints_are_translated() {
+    fn hints_pair_keys_with_descriptions() {
         let hints = Waiting::G(Place::Normal).guide(
             zz_core::vim::keymap::VIM,
             &zz_core::vim::keymap::Leader::default(),
         );
-        let (english, _) = lines(&hints, UiLanguage::En);
-        let (japanese, _) = lines(&hints, UiLanguage::Ja);
+        let (english, _) = lines(&hints);
         let row = |keys: &str, description: &str| (keys.to_string(), description.to_string());
         assert!(english.contains(&row("g", "Go to the first line")));
-        assert!(japanese.contains(&row("g", "最初の行へ")));
-        assert!(japanese.contains(&row("t", "次のタブ")));
-        assert_eq!(english.len(), japanese.len());
     }
 
-    /// 中身つきの行は訳さずに表の前に出し、出し切れなかった分は件数を 1 行で出す
+    /// 中身つきの行は表の前に出し、出し切れなかった分は件数を 1 行で出す
     #[test]
     fn contents_come_first_and_the_rest_is_counted() {
         use zz_core::vim::{CONTENT_ROWS, harness::Harness};
@@ -633,90 +623,28 @@ mod tests {
         harness.keys("\"");
         let hints = harness.vim().key_guide(harness.text()).expect("waiting");
         let row = |keys: &str, description: &str| (keys.to_string(), description.to_string());
-        let (english, _) = lines(&hints, UiLanguage::En);
-        let (japanese, _) = lines(&hints, UiLanguage::Ja);
+        let (english, _) = lines(&hints);
         assert_eq!(english.first(), Some(&row("\"", "b")));
-        assert_eq!(japanese.first(), Some(&row("\"", "b")));
         assert_eq!(english.get(1), Some(&row("a", "b")));
         let rest = 27 - (CONTENT_ROWS - 1);
         let more = english.get(CONTENT_ROWS - 1);
         assert_eq!(more, Some(&row("…", &format!("{rest} more"))));
-        let more = japanese.get(CONTENT_ROWS - 1);
-        assert_eq!(more, Some(&row("…", &format!("ほか {rest} 件"))));
         assert_eq!(
             english.get(CONTENT_ROWS),
             Some(&row("\"", "Unnamed register"))
         );
     }
 
-    /// 基本のキーの一覧の見出し・説明・一言も、日本語に訳がある（`<Leader>` の段は既定の設定のコマンドの名前）
+    /// 基本のキーの一覧は見出しつきの 4 段と、一言（`<Leader>` の段は既定の設定のコマンドの名前）
     #[test]
-    fn the_overview_is_translated() {
+    fn the_overview_has_four_sections_and_a_note() {
         let vim = zz_core::vim::Vim::new(zz_core::vim::Settings {
             leader: crate::registry::leader(&zz_core::config::AppConfig::default()),
             ..zz_core::vim::Settings::default()
         });
         let guide = vim.key_guide_overview();
-        let english = sections(&guide, UiLanguage::En);
-        let japanese = sections(&guide, UiLanguage::Ja);
-        assert_eq!(english.len(), 4);
-        for ((english, english_entries), (japanese, japanese_entries)) in
-            english.iter().zip(&japanese)
-        {
-            assert_ne!(english, japanese);
-            for (english, japanese) in english_entries.iter().zip(japanese_entries) {
-                assert_eq!(english.0, japanese.0);
-                assert_ne!(english.1, japanese.1, "{english:?}");
-            }
-        }
-        let (_, english_note) = lines(&guide, UiLanguage::En);
-        let (_, japanese_note) = lines(&guide, UiLanguage::Ja);
-        assert!(english_note.is_some());
-        assert_ne!(english_note, japanese_note);
-    }
-
-    /// 日本語では、どの待ちの説明と一言にも訳がある（英語のまま出るものがない。`<Leader>` のあとは既定の設定の
-    /// コマンドの名前）
-    #[test]
-    fn every_hint_has_a_japanese_translation() {
-        use zz_core::pattern::Direction;
-        let after = |key: &'static str| {
-            let mut harness = zz_core::vim::harness::Harness::new("a|b\n");
-            harness.keys(key);
-            harness.vim().waiting().expect("waiting")
-        };
-        let waits = [
-            after("g"),
-            after("vg"),
-            after("dg"),
-            after("gUg"),
-            after("Z"),
-            after("z"),
-            after("d"),
-            after("g~"),
-            after("di"),
-            after("\""),
-            after("m"),
-            after("'"),
-            after("q"),
-            after("@"),
-            Waiting::Bracket(Direction::Forward, Place::Normal),
-            Waiting::Bracket(Direction::Backward, Place::Normal),
-            Waiting::Leader(Place::Normal),
-        ];
-        let leader = crate::registry::leader(&zz_core::config::AppConfig::default());
-        for waiting in waits {
-            let hints = waiting.guide(zz_core::vim::keymap::VIM, &leader);
-            let (english, english_note) = lines(&hints, UiLanguage::En);
-            let (japanese, japanese_note) = lines(&hints, UiLanguage::Ja);
-            for (english, japanese) in english.iter().zip(&japanese) {
-                assert_eq!(english.0, japanese.0);
-                assert_ne!(english.1, japanese.1, "{waiting:?}");
-            }
-            assert_eq!(english_note.is_some(), japanese_note.is_some());
-            if english_note.is_some() {
-                assert_ne!(english_note, japanese_note, "{waiting:?}");
-            }
-        }
+        assert_eq!(sections(&guide).len(), 4);
+        let (_, note) = lines(&guide);
+        assert!(note.is_some());
     }
 }

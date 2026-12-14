@@ -4,7 +4,6 @@
 //! 画面からは [`Host`](crate::host::Host) の `git_status` / `git_head_contents` 越しに呼ぶ（本物の `Disk` がここを呼ぶ）。
 //! `GIT_OPTIONAL_LOCKS=0` で、ほかの git の操作とぶつからないようにする（index のロックを取らない）。
 
-use crate::i18n::{t, tf};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
@@ -52,7 +51,7 @@ pub async fn read(path: &Path) -> Option<GitInfo> {
 
 /// 最後のコミットに入っているこのファイルの中身
 pub async fn head_contents(path: &Path) -> Result<Vec<u8>, String> {
-    let (directory, name) = split(path).ok_or_else(|| t("Cannot locate the file").to_string())?;
+    let (directory, name) = split(path).ok_or_else(|| "Cannot locate the file".to_string())?;
     // `./` を付けると、リポジトリの一番上からでなく、今いるフォルダからのパスになる
     let spec = format!("HEAD:./{name}");
     output(directory, &["show", &spec]).await
@@ -80,7 +79,7 @@ async fn output(directory: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
         .kill_on_drop(true)
         .output()
         .await
-        .map_err(|error| tf!("Cannot start {}: {}", "git", error))?;
+        .map_err(|error| format!("Cannot start {}: {}", "git", error))?;
     if output.status.success() {
         return Ok(output.stdout);
     }

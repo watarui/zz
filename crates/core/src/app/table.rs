@@ -283,7 +283,7 @@ impl Notice {
         )
     }
 
-    /// 利用者に見せる文（Shell が今の言語にする）
+    /// 利用者に見せる文
     #[must_use]
     pub fn message(self) -> Message {
         match self {
@@ -291,8 +291,6 @@ impl Notice {
             Self::UnclosedQuote => {
                 Message::new("Cannot edit in the table: unclosed \" (fix it in the text view)")
             }
-            // 行の数の 3 つは、テキストの Vim の `3 lines yanked` などと同じく、対訳表を通さず英語のまま出す
-            // （`message!` でなく `Message::with` で作るので、対訳表のテストも訳を求めない）
             Self::RowsYanked(count) => Message::with("{} rows yanked", vec![count.to_string()]),
             Self::FewerRows(count) => Message::with("{} fewer rows", vec![count.to_string()]),
             Self::MoreRows(count) => Message::with("{} more rows", vec![count.to_string()]),
@@ -540,6 +538,5 @@ impl Step<'_, '_> {
     }
 }
 
-// ファイルの末尾に置く（対訳表のテストは、`mod tests` より後ろを読まない）
 #[cfg(test)]
 mod tests;

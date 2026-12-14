@@ -60,48 +60,44 @@ impl TurnedOff {
         use KeyStyle::{Plain, Vim};
         let text = match (self.soft_wrap, self.invisibles, self.highlight, keymap) {
             // 何も切っていなければ知らせを作らないので、すべてと同じ文にしておく
-            (true, true, true, Vim) | (false, false, false, Vim) => crate::text!(
+            (true, true, true, Vim) | (false, false, false, Vim) => {
                 "Large text: soft wrap, invisibles and syntax highlighting are off. To turn on: :set wrap, :set list, :set syntax"
-            ),
-            (true, true, false, Vim) => crate::text!(
+            }
+            (true, true, false, Vim) => {
                 "Large text: soft wrap and invisibles are off. To turn on: :set wrap, :set list"
-            ),
-            (true, false, true, Vim) => crate::text!(
+            }
+            (true, false, true, Vim) => {
                 "Large text: soft wrap and syntax highlighting are off. To turn on: :set wrap, :set syntax"
-            ),
-            (false, true, true, Vim) => crate::text!(
+            }
+            (false, true, true, Vim) => {
                 "Large text: invisibles and syntax highlighting are off. To turn on: :set list, :set syntax"
-            ),
-            (true, false, false, Vim) => {
-                crate::text!("Large text: soft wrap is off. To turn on: :set wrap")
             }
-            (false, true, false, Vim) => {
-                crate::text!("Large text: invisibles are off. To turn on: :set list")
-            }
+            (true, false, false, Vim) => "Large text: soft wrap is off. To turn on: :set wrap",
+            (false, true, false, Vim) => "Large text: invisibles are off. To turn on: :set list",
             (false, false, true, Vim) => {
-                crate::text!("Large text: syntax highlighting is off. To turn on: :set syntax")
+                "Large text: syntax highlighting is off. To turn on: :set syntax"
             }
-            (true, true, true, Plain) | (false, false, false, Plain) => crate::text!(
+            (true, true, true, Plain) | (false, false, false, Plain) => {
                 "Large text: soft wrap, invisibles and syntax highlighting are off. To turn on: \"Toggle Soft Wrap\", \"Toggle Invisibles\", \"Toggle Syntax Highlighting\" in the palette"
-            ),
-            (true, true, false, Plain) => crate::text!(
+            }
+            (true, true, false, Plain) => {
                 "Large text: soft wrap and invisibles are off. To turn on: \"Toggle Soft Wrap\", \"Toggle Invisibles\" in the palette"
-            ),
-            (true, false, true, Plain) => crate::text!(
+            }
+            (true, false, true, Plain) => {
                 "Large text: soft wrap and syntax highlighting are off. To turn on: \"Toggle Soft Wrap\", \"Toggle Syntax Highlighting\" in the palette"
-            ),
-            (false, true, true, Plain) => crate::text!(
+            }
+            (false, true, true, Plain) => {
                 "Large text: invisibles and syntax highlighting are off. To turn on: \"Toggle Invisibles\", \"Toggle Syntax Highlighting\" in the palette"
-            ),
-            (true, false, false, Plain) => crate::text!(
+            }
+            (true, false, false, Plain) => {
                 "Large text: soft wrap is off. To turn on: \"Toggle Soft Wrap\" in the palette"
-            ),
-            (false, true, false, Plain) => crate::text!(
+            }
+            (false, true, false, Plain) => {
                 "Large text: invisibles are off. To turn on: \"Toggle Invisibles\" in the palette"
-            ),
-            (false, false, true, Plain) => crate::text!(
+            }
+            (false, false, true, Plain) => {
                 "Large text: syntax highlighting is off. To turn on: \"Toggle Syntax Highlighting\" in the palette"
-            ),
+            }
         };
         Message::new(text)
     }
@@ -265,7 +261,7 @@ impl LanguageChoice {
         &self.language
     }
 
-    /// メニューとステータスバーに出す名前（英語。プレーンテキストの名前は Shell が訳す）
+    /// メニューとステータスバーに出す名前（英語）
     #[must_use]
     pub fn label(&self) -> String {
         let name = self.language.name();
@@ -583,7 +579,7 @@ impl DocumentNotice {
         }
     }
 
-    /// 利用者に見せる文（Shell が今の言語にする）
+    /// 利用者に見せる文
     #[must_use]
     pub const fn message(self) -> Message {
         match self {
@@ -629,8 +625,6 @@ impl std::fmt::Display for DocumentNotice {
 
 /// タブやウィンドウのタイトル。
 ///
-/// 空の無題のタブの「Untitled」は画面の言語で見せるので、文字列にせず区別して返す
-/// （ファイル名や本文の行は訳さない。同じ文字列の行を訳してしまわないよう、型で分ける）。
 /// 無題のタブの最初の行は切り詰めずに持ち、見せる所ごとに 1 度だけ切る（タブバーは幅で末尾を切る:
 /// [`Self::tab_title`]。ほかは [`Self::LINE_LIMIT`] 文字で切る: [`Self::render`]）
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -643,8 +637,8 @@ pub enum TabName {
     Untitled,
 }
 
-/// 空の無題のタブのタイトル（英語。対訳表のキー）
-const UNTITLED: &str = crate::text!("Untitled");
+/// 空の無題のタブのタイトル
+const UNTITLED: &str = "Untitled";
 
 /// 無題のタブのタイトル（[`Document::title`]）は、テキストの先頭からこのバイト数より前で始まる行だけを見る
 /// （大きなテキストを読み切らない）
@@ -655,23 +649,23 @@ impl TabName {
     /// 長さの上限（書記素クラスタの数）。超える行は、ここで切って `…` を付ける
     pub const LINE_LIMIT: usize = 40;
 
-    /// 見せる文。`Untitled` は `language` に訳し、無題のタブの行は [`Self::LINE_LIMIT`] 文字で切る
+    /// 見せる文。無題のタブの行は [`Self::LINE_LIMIT`] 文字で切る
     #[must_use]
-    pub fn render(self, language: crate::i18n::UiLanguage) -> String {
+    pub fn render(self) -> String {
         match self {
             Self::File(name) => name,
             Self::Line(line) => limited(&line).into_owned(),
-            Self::Untitled => crate::i18n::translate(language, UNTITLED).to_string(),
+            Self::Untitled => UNTITLED.to_string(),
         }
     }
 
     /// タブバーに出す名前（切り詰める前）。無題のタブの行は切らずに渡し、タブバーが幅で末尾を 1 度だけ切る
     #[must_use]
-    pub fn tab_title(&self, language: crate::i18n::UiLanguage) -> TabTitle<'_> {
+    pub fn tab_title(&self) -> TabTitle<'_> {
         match self {
             Self::File(name) => TabTitle::Name(name),
             Self::Line(line) => TabTitle::Line(line),
-            Self::Untitled => TabTitle::Name(crate::i18n::translate(language, UNTITLED)),
+            Self::Untitled => TabTitle::Name(UNTITLED),
         }
     }
 }
@@ -1492,18 +1486,14 @@ impl Document {
     /// 名前をフォルダの下のパスとして返し、無いフォルダに書こうとして保存できない（macOS のダイアログは
     /// 名前の中の `/` を `:` にして書くので起きない）。
     #[must_use]
-    pub fn suggested_name<T: TextSource + ?Sized>(
-        &self,
-        text: &T,
-        language: crate::i18n::UiLanguage,
-    ) -> String {
+    pub fn suggested_name<T: TextSource + ?Sized>(&self, text: &T) -> String {
         let extension = self.language.usual_extension().unwrap_or("txt");
         if let Some(name) = self.path().and_then(Path::file_name) {
             return name.to_string_lossy().into_owned();
         }
         let title: String = self
             .title(text)
-            .render(language)
+            .render()
             .chars()
             .map(|c| if std::path::is_separator(c) { '-' } else { c })
             .collect();
@@ -2348,6 +2338,5 @@ impl CloseCheck {
     }
 }
 
-// ファイルの末尾に置く（対訳表のテストは、`mod tests` より後ろを読まない）
 #[cfg(test)]
 mod tests;

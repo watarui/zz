@@ -38,7 +38,6 @@ use zz_core::app::{tab_names, tab_queries};
 
 use super::tab_slot::TabSlot;
 use super::{Open, Workspace};
-use crate::i18n::t;
 use crate::menu_parts::{Entry, Look, native};
 use crate::registry::{self, TabMenuGroup, TabMenuState};
 use corner_marks::{CornerMarks, MarkColors};
@@ -257,7 +256,7 @@ impl Workspace {
                 .ghost()
                 .xsmall()
                 .icon(IconName::Menu)
-                .tooltip(t("Menu"))
+                .tooltip("Menu")
                 .on_click(cx.listener(|this, _, window, cx| this.show_app_menu(window, cx))),
         )
     }
@@ -307,14 +306,14 @@ impl Workspace {
             .child(scroll_button(
                 "tabs-left",
                 IconName::ChevronLeft,
-                t("Scroll Tabs Left"),
+                "Scroll Tabs Left",
                 arrows.left,
                 SCROLL_STEP,
             ))
             .child(scroll_button(
                 "tabs-right",
                 IconName::ChevronRight,
-                t("Scroll Tabs Right"),
+                "Scroll Tabs Right",
                 arrows.right,
                 -SCROLL_STEP,
             ))
@@ -323,7 +322,7 @@ impl Workspace {
                     .ghost()
                     .xsmall()
                     .icon(IconName::Plus)
-                    .tooltip(t("New Tab"))
+                    .tooltip("New Tab")
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.open(Open::Untitled, window, cx);
                     })),
@@ -527,7 +526,7 @@ fn tab_menu(clicked: Clicked) -> Vec<Entry> {
                 .as_ref()
                 .filter(|place| place.group == group)?;
             Some(Entry::Item {
-                label: t(place.label),
+                label: place.label,
                 action: command.action.boxed_clone(),
                 look: clicked.look(place.state),
             })

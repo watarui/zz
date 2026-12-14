@@ -139,7 +139,7 @@ impl Workspace {
         self.show_error(
             &message!(
                 "Settings not reloaded (keeping the current ones): {}",
-                crate::i18n::render(problem)
+                problem.to_string()
             ),
             cx,
         );

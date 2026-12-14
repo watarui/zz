@@ -17,8 +17,6 @@ use zz_core::app::diff::{CompareDirection, Diff, DiffLayout, DiffProgress, DiffS
 use zz_core::app::tab_title::SideTitle;
 use zz_core::transform::line_diff::Precision;
 
-use crate::i18n::t;
-
 /// ツールバーを出す画面がすること
 pub trait DiffToolbar: Sized + 'static {
     fn diff(&self) -> &Diff;
@@ -43,8 +41,8 @@ pub enum SoftWrapButton {
 fn summary(diff: &Diff, theme: &Theme) -> (String, Option<impl IntoElement + use<>>) {
     let counts = diff.counts();
     let summary = match diff.status() {
-        DiffProgress::Computing => t("Computing…").to_string(),
-        DiffProgress::Ready(_) if diff.is_identical() => t("No differences").to_string(),
+        DiffProgress::Computing => "Computing…".to_string(),
+        DiffProgress::Ready(_) if diff.is_identical() => "No differences".to_string(),
         DiffProgress::Ready(_) => format!("+{} −{}", counts.added, counts.removed),
     };
     // 行の中の印を付けきれなかったときは、印が途中までだと知らせる（行の差分そのものは最後まで比べている）
@@ -53,11 +51,9 @@ fn summary(diff: &Diff, theme: &Theme) -> (String, Option<impl IntoElement + use
             .id("diff-partial-marks")
             .flex_none()
             .text_color(theme.warning)
-            .child(t("Partial highlights"))
+            .child("Partial highlights")
             .tooltip(|window, cx| {
-                Tooltip::new(t(
-                    "Some lines are too long, or there are too many changes, to highlight what changed inside them. The lines themselves are compared in full",
-                ))
+                Tooltip::new("Some lines are too long, or there are too many changes, to highlight what changed inside them. The lines themselves are compared in full")
                 .build(window, cx)
             })
             .test_support()
@@ -73,11 +69,11 @@ pub fn toolbar<T: DiffToolbar>(this: &T, soft_wrap: SoftWrapButton, cx: &mut Con
     let (arrow, hint) = match diff.direction() {
         CompareDirection::LeftToRight => (
             IconName::ArrowRight,
-            t("The left side is the original. Click to swap sides"),
+            "The left side is the original. Click to swap sides",
         ),
         CompareDirection::RightToLeft => (
             IconName::ArrowLeft,
-            t("The right side is the original. Click to swap sides"),
+            "The right side is the original. Click to swap sides",
         ),
     };
     let name = |title: &SideTitle| {
@@ -105,20 +101,20 @@ pub fn toolbar<T: DiffToolbar>(this: &T, soft_wrap: SoftWrapButton, cx: &mut Con
     let unified = layout_button(
         "diff-unified",
         IconName::Rows2,
-        t("Unified View"),
+        "Unified View",
         DiffLayout::Unified,
     );
     let split = layout_button(
         "diff-split",
         IconName::Columns2,
-        t("Split View"),
+        "Split View",
         DiffLayout::Split,
     );
     let soft_wrap_button = Button::new("diff-wrap")
         .ghost()
         .xsmall()
         .icon(IconName::TextWrap)
-        .tooltip(t("Wrap Lines (Unified Only)"))
+        .tooltip("Wrap Lines (Unified Only)")
         .selected(soft_wrap == SoftWrapButton::On)
         .disabled(soft_wrap == SoftWrapButton::Unavailable)
         .on_click(cx.listener(|this, _, window, cx| this.on_toggle_soft_wrap(window, cx)));
@@ -156,7 +152,7 @@ pub fn toolbar<T: DiffToolbar>(this: &T, soft_wrap: SoftWrapButton, cx: &mut Con
                 .ghost()
                 .xsmall()
                 .icon(IconName::ListFilter)
-                .tooltip(t("Show Changes Only"))
+                .tooltip("Show Changes Only")
                 .selected(diff.scope() == DiffScope::Changes)
                 .on_click(cx.listener(|this, _, window, cx| this.on_toggle_scope(window, cx))),
         )

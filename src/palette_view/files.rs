@@ -30,7 +30,6 @@ use zz_core::app::go_to_file::{self, Candidate, Preview, Source};
 use super::commands::{Colors, Marked};
 use super::{OpenContent, PaletteEvent, PaletteView};
 use crate::host::HostFuture;
-use crate::i18n::t;
 use crate::theme::MonoFallbacks as _;
 
 /// プレビューの高さ（ウインドウが低いときは縮める）
@@ -220,7 +219,7 @@ impl Files {
         let (text, language) = match preview {
             Some(Preview::Text(lines)) => (lines.join("\n"), language),
             Some(Preview::Binary) => (
-                t("(Not text, so there is no preview)").to_string(),
+                "(Not text, so there is no preview)".to_string(),
                 PLAIN.to_string(),
             ),
             None => (String::new(), PLAIN.to_string()),
@@ -295,7 +294,7 @@ impl Files {
         command
             .items(items)
             .filterable(false)
-            .placeholder(t("Search files (open tabs, recent files, same folder)"))
+            .placeholder("Search files (open tabs, recent files, same folder)")
             .into_any_element()
     }
 

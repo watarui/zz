@@ -134,25 +134,6 @@ fn undo_and_redo_in_the_query(cx: &mut TestAppContext) {
     assert_eq!(query(&view, cx), "new");
 }
 
-/// 英語で使っていても、決まった名前のコマンドは日本語の名前で探せる
-#[gpui_kit::test]
-fn commands_are_found_by_their_japanese_name_in_english(cx: &mut TestAppContext) {
-    let entries = crate::palette_entries::entries(crate::palette_entries::PaletteGroupScope::Diff);
-    let (_, events, cx) = open(cx, listed(entries));
-    let japanese = zz_core::i18n::translate(zz_core::i18n::UiLanguage::Ja, "New Tab");
-    assert_ne!(japanese, "New Tab");
-    input(cx, japanese);
-    press(cx, "enter");
-    // 表に載ったコマンドは、最近使ったものとして覚えるための ID も返す
-    assert_eq!(
-        taken(&events),
-        [
-            "remember \"新しいタブ\" as workspace.new_tab".to_string(),
-            format!("run {} as workspace.new_tab", NewTab.name())
-        ]
-    );
-}
-
 /// 並べている名前（並べる順）
 fn names(view: &Entity<PaletteView>, cx: &mut VisualTestContext) -> Vec<String> {
     view.read_with(cx, |view, _| view.command_names())
@@ -249,7 +230,7 @@ fn marked(view: &Entity<PaletteView>, cx: &mut VisualTestContext) -> Vec<String>
     view.read_with(cx, |view, _| view.marked_rows())
 }
 
-/// 名前と添え書き（今の言語の名前）を持つ項目
+/// 名前と添え書きを持つ項目
 fn labeled(english: &str, label: &str) -> Entry {
     Entry {
         label: label.to_string(),
@@ -283,7 +264,7 @@ fn commands_mark_the_matched_characters(cx: &mut TestAppContext) {
     for _ in 0.."tab cy".len() {
         press(cx, "backspace");
     }
-    // 添え書き（日本語の名前）で一致したら、添え書きの中を文字の境界で強調する
+    // 添え書きで一致したら、添え書きの中を文字の境界で強調する
     input(cx, "折返");
     assert_eq!(
         marked(&view, cx),

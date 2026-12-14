@@ -226,7 +226,6 @@ mod tests {
     use super::*;
     use crate::app::diff::{Diff, DiffInput, DiffLayout, DiffScope, Listing, Listings};
     use crate::app::tab_title::SideTitle;
-    use crate::i18n::UiLanguage;
     use crate::text::StringText;
 
     fn side(text: &str) -> DiffInput {
@@ -262,7 +261,7 @@ mod tests {
         if layout == DiffLayout::Split {
             diff.toggle_layout();
         }
-        match diff.listings(UiLanguage::En) {
+        match diff.listings() {
             Some(Listings::Unified(listing)) => vec![listing],
             Some(Listings::Split { left, right }) => vec![left, right],
             None => Vec::new(),

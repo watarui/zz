@@ -15,7 +15,6 @@ use zz_core::i18n::Message;
 use zz_core::message;
 use zz_core::syntax::{LanguageDefinition, Languages};
 
-use crate::i18n::render;
 use crate::theme::ThemeText;
 
 /// 読んだテーマと言語の定義
@@ -80,7 +79,7 @@ fn add_languages(languages: &mut Languages, dir: &Path) -> Vec<Message> {
             Err(error) => {
                 // 誤りの文は、書いたキーの名前や TOML の誤った所を引くので trace の行にだけ
                 let name = crate::logger::file_value(&path);
-                let message = render(&error.message());
+                let message = error.message().to_string();
                 log::warn!("syntax.load_failed name={name} reason={}", error.kind());
                 log::trace!(
                     "syntax.load_failed name={name} error={}",

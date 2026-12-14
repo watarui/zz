@@ -16,8 +16,8 @@ use crate::sheet::Delimiter;
 use crate::text::{TextSource, floor_char_boundary, line_end};
 use crate::transform::lists::Lists;
 
-/// 色を付けない言語の名前（画面では訳して出す）
-pub const PLAIN_NAME: &str = crate::text!("Plain Text");
+/// 色を付けない言語の名前
+pub const PLAIN_NAME: &str = "Plain Text";
 
 /// 言語の判定が中身で見る長さの上限（1 行目の頭から数えたバイト）。とても長い 1 行のファイルでも、判定のために
 /// 写すのはここまでにする。後回しのタブとファイルの検索のプレビューが持つ先頭の長さ（64 KiB）とそろえ、同じ

@@ -120,7 +120,7 @@ pub fn from_text(text: &str) -> Loaded {
                     message!(
                         "config.toml: {}: {}",
                         warning.key,
-                        crate::i18n::render(&warning.message)
+                        warning.message.to_string()
                     )
                 })
                 .collect(),

@@ -28,7 +28,6 @@ use zz_core::vim::{ModeKind, Vim};
 
 use super::DocumentView;
 use crate::actions::{ToggleKeyGuide, ToggleVim};
-use crate::i18n::t;
 use crate::rope_text::RopeText;
 
 /// ステータスバーを誰が描くか
@@ -187,7 +186,7 @@ impl DocumentView {
         // マクロを記録している間は、打ちかけのキーの前に出す（Vim の「recording @a」）
         let pending = match vim.and_then(Vim::recording_macro) {
             Some(register) => {
-                let recording = crate::i18n::tf!("Recording @{}", register);
+                let recording = format!("Recording @{register}");
                 format!("{recording} {pending}").trim_end().to_string()
             }
             None => pending,
@@ -211,9 +210,9 @@ impl DocumentView {
         let theme = cx.theme();
         let mode = self.badge_mode(cx);
         let tooltip = if mode.is_some() {
-            t("Toggle Vim on / off")
+            "Toggle Vim on / off"
         } else {
-            t("Vim is off (click to turn on)")
+            "Vim is off (click to turn on)"
         };
         // ステータスバーの左下の角を、高さいっぱいにモードの色で塗る（ボタンの形にはしない）
         let badge = div()
@@ -303,7 +302,7 @@ impl DocumentView {
             .items_center()
             .font_weight(FontWeight::MEDIUM)
             .cursor_pointer()
-            .tooltip(|window, cx| Tooltip::new(t("Key Guide")).build(window, cx))
+            .tooltip(|window, cx| Tooltip::new("Key Guide").build(window, cx))
             .on_click(cx.listener(|view, _, window, cx| {
                 view.toggle_overview("status_bar_click", window, cx);
             }))
@@ -417,14 +416,14 @@ impl DocumentView {
                 .flex()
                 .items_center()
                 .text_color(cx.theme().muted_foreground)
-                .child(t("New File"))
+                .child("New File")
                 .test_support()
         });
         // 裏のスレッドで読んでいる・書いている間は、そう出す（保存済みにするのは書き終えてから）
         let file_work = self.document.file_work().map(|work| {
             let label = match work {
-                FileWork::Reading => t("Loading"),
-                FileWork::Writing => t("Saving"),
+                FileWork::Reading => "Loading",
+                FileWork::Writing => "Saving",
             };
             div()
                 .id(FILE_WORK_ID)

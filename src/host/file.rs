@@ -10,7 +10,6 @@ mod save;
 
 pub use save::{Removal, TemporaryFolders, remove_temporary, save_if, tally_removals};
 
-use crate::i18n::{t, tf};
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
@@ -30,9 +29,9 @@ impl std::fmt::Display for LoadError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Io(error) => write!(f, "{error}"),
-            Self::UnknownEncoding => f.write_str(t("Unknown encoding")),
+            Self::UnknownEncoding => f.write_str("Unknown encoding"),
             Self::NotEncoding(encoding) => {
-                f.write_str(&tf!("Cannot read as {}", encoding.display_name()))
+                f.write_str(&format!("Cannot read as {}", encoding.display_name()))
             }
         }
     }
@@ -101,12 +100,12 @@ impl std::fmt::Display for SaveError {
                 character,
                 encoding,
                 ..
-            }) => f.write_str(&tf!(
+            }) => f.write_str(&format!(
                 "\"{}\" cannot be represented in {}",
                 character,
                 encoding.display_name()
             )),
-            Self::Abandoned => f.write_str(t("Stopped when closing")),
+            Self::Abandoned => f.write_str("Stopped when closing"),
         }
     }
 }

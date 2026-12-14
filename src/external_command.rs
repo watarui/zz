@@ -7,7 +7,6 @@
 //! `exec` せずに子プロセスを起こしていても残さないように、新しいプロセスグループで動かし、止めるときはグループの
 //! すべてに送る（[`StopGroup`]）。
 
-use crate::i18n::tf;
 use crate::login_path::ChildEnv;
 use std::os::unix::process::CommandExt as _;
 use std::path::Path;
@@ -63,7 +62,7 @@ pub async fn run(
         .stderr(Stdio::piped())
         .kill_on_drop(true)
         .spawn()
-        .map_err(|error| CommandFailure::new(tf!("Cannot start {}: {}", command, error), None))?;
+        .map_err(|error| CommandFailure::new(format!("Cannot start {command}: {error}"), None))?;
     // シェルはグループの頭なので、グループの番号はシェルのプロセスの番号
     let mut group = StopGroup(Some(child.id()));
     // 入力を書くのと、結果を読むのを同時に進める。書き終えてから読むと、パイプのバッファ（64 KB ほど）が
@@ -82,13 +81,13 @@ pub async fn run(
     // 終わるまで待てた（止められなかった）
     group.0 = None;
     let output = output
-        .map_err(|error| CommandFailure::new(tf!("Cannot read the result: {}", error), None))?;
+        .map_err(|error| CommandFailure::new(format!("Cannot read the result: {error}"), None))?;
     let code = output.status.code();
     match written {
         // 入力を読み切らずに終わるコマンド（`head` など）では、残りを書けない。結果で判断する
         Err(error) if error.kind() != std::io::ErrorKind::BrokenPipe => {
             return Err(CommandFailure::new(
-                tf!("Cannot pass the input: {}", error),
+                format!("Cannot pass the input: {error}"),
                 code,
             ));
         }
@@ -112,7 +111,7 @@ pub async fn run(
         .or_else(|| last_line(&output.stdout))
         .map_or_else(
             || output.status.to_string(),
-            |line| tf!("{} ({})", line, output.status),
+            |line| format!("{} ({})", line, output.status),
         );
     Err(CommandFailure::new(detail, code))
 }

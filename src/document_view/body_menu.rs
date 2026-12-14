@@ -5,7 +5,6 @@
 use gpui_kit::component::native_menu::NativeMenu;
 use gpui_kit::{App, Window};
 
-use crate::i18n::t;
 use crate::menu_parts::{Entry, Look, native, sections};
 use crate::registry::{self, BodyMenuGroup, BodyMenuState};
 
@@ -31,7 +30,7 @@ pub(super) fn entries(read_only: bool) -> Vec<Entry> {
                     .as_ref()
                     .filter(|place| place.group == group)?;
                 Some(Entry::Item {
-                    label: t(place.label),
+                    label: place.label,
                     action: command.action.boxed_clone(),
                     look: Look::disabled_if(
                         read_only && place.state == BodyMenuState::DisabledWhenReadOnly,

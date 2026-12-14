@@ -16,7 +16,7 @@ use zz_core::app::document::{
     Reading,
 };
 use zz_core::encoding::{DecodedFile, FileMode, KeptCounts, LineEnding, TextEncoding};
-use zz_core::i18n::{Message, UiLanguage};
+use zz_core::i18n::Message;
 use zz_core::message;
 use zz_core::prompt::Choices;
 use zz_core::vim::{Toggle, VimOption};
@@ -24,7 +24,6 @@ use zz_core::vim::{Toggle, VimOption};
 use super::notices::Shown;
 use super::{Body, DocumentView};
 use crate::host::LoadError;
-use crate::i18n::{t, tf};
 use crate::prompt;
 
 /// ファイルに触れる操作（メニューとコマンドパレットから）
@@ -125,9 +124,9 @@ impl DocumentView {
             return;
         }
         let answer = prompt::ask(
-            &tf!("Reopen with {}?", encoding.display_name()),
-            Some(t("Unsaved changes will be lost.")),
-            &Choices::lose_or_cancel(zz_core::text!("Reopen")),
+            &format!("Reopen with {}?", encoding.display_name()),
+            Some("Unsaved changes will be lost."),
+            &Choices::lose_or_cancel("Reopen"),
             window,
             cx,
         );
@@ -245,8 +244,8 @@ impl DocumentView {
     /// [`kept_bytes_line`] の 1 行を足す（開いたときは何も知らせないので、記録が効いているかはこのツールチップと
     /// debug のログで分かる）
     fn encoding_tooltip(&self) -> String {
-        let saving = t("Encoding for saving");
-        match kept_bytes_line(self.document.kept_bytes(), crate::i18n::language()) {
+        let saving = "Encoding for saving";
+        match kept_bytes_line(self.document.kept_bytes()) {
             Some(kept) => format!("{saving}\n{kept}"),
             None => saving.to_string(),
         }
@@ -264,9 +263,9 @@ impl DocumentView {
         // 読み取り専用と折り返しの切り替え（Zed のように小さなアイコンで）
         let read_only = document.access() == Access::ReadOnly;
         let (icon, tooltip) = if read_only {
-            (IconName::Lock, t("Read-only (click to make editable)"))
+            (IconName::Lock, "Read-only (click to make editable)")
         } else {
-            (IconName::LockOpen, t("Editable (click to make read-only)"))
+            (IconName::LockOpen, "Editable (click to make read-only)")
         };
         items.push(
             status_icon("read-only", icon, tooltip, read_only, cx)
@@ -285,12 +284,12 @@ impl DocumentView {
             let (wrap_icon, tooltip) = if soft_wraps {
                 (
                     IconName::TextWrap,
-                    t("Wrapping at the window width (click to turn off)"),
+                    "Wrapping at the window width (click to turn off)",
                 )
             } else {
                 (
                     IconName::ArrowRightToLine,
-                    t("Not wrapping (click to wrap at the window width)"),
+                    "Not wrapping (click to wrap at the window width)",
                 )
             };
             items.push(
@@ -397,14 +396,14 @@ fn send(
 }
 
 fn language_menu(current: LanguageChoice, this: WeakEntity<DocumentView>) -> AnyElement {
-    status_button("language", crate::languages::label(&current))
-        .tooltip(t("Language"))
+    status_button("language", current.label())
+        .tooltip("Language")
         .dropdown_menu(move |menu: PopupMenu, _, _| {
             LanguageChoice::all(&crate::languages::current())
                 .into_iter()
                 .map(|choice| {
                     document_item(
-                        crate::languages::label(&choice),
+                        choice.label(),
                         choice == current,
                         &this,
                         DocumentEvent::Choose(choice),
@@ -427,14 +426,14 @@ fn line_ending_label(status: LineEndingStatus) -> String {
             endings.line.display_name(),
             endings.in_cell.display_name()
         ),
-        LineEndingStatus::Mixed(ending) => tf!("{} (mixed)", ending.display_name()),
+        LineEndingStatus::Mixed(ending) => format!("{} (mixed)", ending.display_name()),
     }
 }
 
 /// そろっていないときは、先頭にチェックの付いた今の状態を出す。その下の LF / CRLF / CR を選ぶとそろう
 fn line_ending_menu(current: LineEndingStatus, this: WeakEntity<DocumentView>) -> AnyElement {
     status_button("line-ending", line_ending_label(current))
-        .tooltip(t("Line ending for saving"))
+        .tooltip("Line ending for saving")
         .dropdown_menu(move |menu: PopupMenu, _, _| {
             let kept = match current {
                 LineEndingStatus::Uniform(_) => None,
@@ -458,7 +457,7 @@ fn line_ending_menu(current: LineEndingStatus, this: WeakEntity<DocumentView>) -
 
 /// 文字コードの項目のツールチップに足す 1 行: 読んだときのバイト列のまま書く行の数と、このファイルの符号の表の
 /// 字の数（記録がなければ `None`）
-fn kept_bytes_line(kept: Option<KeptCounts>, language: UiLanguage) -> Option<String> {
+fn kept_bytes_line(kept: Option<KeptCounts>) -> Option<String> {
     // 出すのは行の数（読んだときのバイト列で書く行）と、字の数（このファイルの符号で書く、符号の表の字）だけ。
     // バイトの数は出さない（記録の `Debug` がログに出す）
     let KeptCounts {
@@ -466,7 +465,7 @@ fn kept_bytes_line(kept: Option<KeptCounts>, language: UiLanguage) -> Option<Str
         bytes: _,
         codes,
     } = kept?;
-    Some(message!("Written as read: {} lines, {} characters", lines, codes).render(language))
+    Some(message!("Written as read: {} lines, {} characters", lines, codes).to_string())
 }
 
 fn encoding_menu(
@@ -486,7 +485,7 @@ fn encoding_menu(
                     DocumentEvent::SetEncoding(encoding),
                 )
             });
-            let menu = save.fold(menu.label(t("Encoding for saving")), PopupMenu::item);
+            let menu = save.fold(menu.label("Encoding for saving"), PopupMenu::item);
             if !is_file {
                 return menu;
             }
@@ -501,7 +500,7 @@ fn encoding_menu(
                     )
                 })
                 .fold(
-                    menu.separator().label(t("Reopen with Encoding")),
+                    menu.separator().label("Reopen with Encoding"),
                     PopupMenu::item,
                 )
         })
@@ -512,7 +511,7 @@ fn encoding_menu(
 mod tests {
     use super::*;
 
-    /// 記録があるときだけ、ツールチップに足す 1 行を作る（英語と日本語）。出すのは行の数と符号の表の字の数で、
+    /// 記録があるときだけ、ツールチップに足す 1 行を作る。出すのは行の数と符号の表の字の数で、
     /// バイトの数は出さない
     #[test]
     fn the_kept_bytes_line_counts_the_lines_written_as_read() {
@@ -522,13 +521,9 @@ mod tests {
             codes: 3,
         });
         assert_eq!(
-            kept_bytes_line(counts, UiLanguage::En).as_deref(),
+            kept_bytes_line(counts).as_deref(),
             Some("Written as read: 12 lines, 3 characters")
         );
-        assert_eq!(
-            kept_bytes_line(counts, UiLanguage::Ja).as_deref(),
-            Some("読んだときの符号のまま書く: 12 行・3 字")
-        );
-        assert_eq!(kept_bytes_line(None, UiLanguage::En), None);
+        assert_eq!(kept_bytes_line(None), None);
     }
 }
