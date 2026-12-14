@@ -10,7 +10,7 @@
 /// `config.toml` のひな形
 pub const TEMPLATE: &str = r#"# zz settings. Changes apply as soon as the file is saved.
 # A removed key falls back to its default; an invalid value is reported in the status bar and the default is used.
-# zz never rewrites this file.
+# zz changes only one line here: the [theme] preset, when you choose a theme in Select Theme.
 
 # keymap = "vim"                 # Keys: "vim" / "plain" (no Vim). Also switched by clicking the mode in the status bar
 
@@ -21,7 +21,7 @@ text_rendering = "auto"          # How text edges are smoothed: "auto" (the OS d
 
 [theme]
 appearance = "system"            # Color scheme: "system" (follow the OS) / "dark" / "light"
-# preset = "zz"                  # Theme: the name of a theme file (*.json / *.jsonc) in themes/ of the settings folder
+# preset = "zz"                  # Theme: the name of a theme file (*.json / *.jsonc) in themes/ of the settings folder. Select Theme writes this line
 
 [editor]
 # font_family = "'SF Mono', 'PlemolJP Console NF', monospace"  # Editor font: the first installed one of the comma-separated candidates; characters it lacks (Japanese and so on) come from the installed ones after it, in order, then from the OS (defaults to Lilex or IBM Plex Mono if installed, else the system's monospace font: fontconfig's on Linux, SF Mono on macOS)
