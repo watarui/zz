@@ -106,7 +106,8 @@ impl TurnedOff {
 use crate::app::tab_title::TabTitle;
 use crate::config::{AppConfig, FinalNewline, KeyStyle, TabWidth};
 use crate::encoding::{
-    DecodedFile, DefaultLineEndings, LineEnding, OriginalLineEndings, SaveLineEndings, TextEncoding,
+    DecodedFile, DefaultLineEndings, EncodeError, LineEnding, OriginalLineEndings, SaveLineEndings,
+    TextEncoding,
 };
 use crate::git::FileStatus;
 use crate::sheet::Delimiter;
@@ -1135,6 +1136,43 @@ impl Document {
     #[must_use]
     pub fn after_save(&self, text: &str, saved: &SaveLineEndings) -> Option<OriginalLineEndings> {
         line_endings::after_save(text, self.cell_delimiter, self.line_endings, saved)
+    }
+
+    /// 保存で書くもの（[`SaveBytes`]）を作る: 設定で末尾に改行を足し（[`Self::adds_final_newline`]）、変わって
+    /// いない行は読み込んだときの改行コードのまま（[`Self::save_line_endings`]）、今の文字コードのバイト列にする。
+    /// その文字コードで書けない字があれば `Err`（保存しない）。UTF-8・LF で末尾に足すものもなければ、バイト列は
+    /// `text` を借りる（全文を写し直さない）。本文は変えない（足した改行を本文にも足すのは、書けたあとで呼ぶ側が
+    /// する）
+    pub fn save_bytes<'a>(
+        &self,
+        text: &'a str,
+        counts_trailing_line: bool,
+        config: &AppConfig,
+    ) -> Result<SaveBytes<'a>, EncodeError> {
+        let final_newline = self.adds_final_newline(text, counts_trailing_line, config);
+        let written: Cow<'a, str> = if final_newline {
+            Cow::Owned(format!("{text}\n"))
+        } else {
+            Cow::Borrowed(text)
+        };
+        let line_endings = self.save_line_endings(&written);
+        let original_line_endings = self.after_save(&written, &line_endings);
+        let bytes = match crate::encoding::encode(&written, self.encoding, &line_endings)? {
+            Cow::Owned(encoded) => Cow::Owned(encoded),
+            Cow::Borrowed(_) => match written {
+                Cow::Owned(written) => Cow::Owned(written.into_bytes()),
+                Cow::Borrowed(text) => Cow::Borrowed(text.as_bytes()),
+            },
+        };
+        Ok(SaveBytes {
+            bytes,
+            final_newline: if final_newline {
+                FinalNewlineAdded::Added
+            } else {
+                FinalNewlineAdded::Unchanged
+            },
+            original_line_endings,
+        })
     }
 
     /// セッションから戻したタブに、ファイルを読み直して作った混在の記録を渡す
@@ -2291,6 +2329,24 @@ impl CloseCheck {
             other => other,
         }
     }
+}
+
+/// 保存で書くもの（[`Document::save_bytes`]）
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SaveBytes<'a> {
+    /// ファイルに書くバイト列（文字コード・改行コードを変えたもの）
+    pub bytes: Cow<'a, [u8]>,
+    /// 末尾に改行を足して書いたか（書けたら本文にも足す）
+    pub final_newline: FinalNewlineAdded,
+    /// 書いた内容の改行の記録（書けたら [`DocumentEvent::Saved`] で渡す）
+    pub original_line_endings: Option<OriginalLineEndings>,
+}
+
+/// 保存で、本文の末尾に改行を足して書いたか
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FinalNewlineAdded {
+    Added,
+    Unchanged,
 }
 
 #[cfg(test)]

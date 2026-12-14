@@ -33,8 +33,8 @@ use std::sync::Arc;
 
 use gpui_kit::{Context, Window};
 use zz_core::app::document::{
-    Changes, CloseCheck, DiskStamp, DocumentEvent, DocumentNotice, FileWork, NotWritten, SaveForce,
-    SaveVerdict, Verdict, WriteIf, WriteTarget,
+    Changes, CloseCheck, DiskStamp, DocumentEvent, DocumentNotice, FileWork, FinalNewlineAdded,
+    NotWritten, SaveBytes, SaveForce, SaveVerdict, Verdict, WriteIf, WriteTarget,
 };
 use zz_core::encoding::OriginalLineEndings;
 use zz_core::i18n::Message;
@@ -86,8 +86,8 @@ struct Writing {
     /// 書いたテキストの版（書き終えたときの版と比べて、書いている間に編集したかを見る）
     revision: Revision,
     encoding: zz_core::encoding::TextEncoding,
-    /// 末尾に改行を足して書いた（本文にも足す）
-    final_newline: bool,
+    /// 末尾に改行を足して書いたか（足したなら本文にも足す）
+    final_newline: FinalNewlineAdded,
     original_line_endings: Option<OriginalLineEndings>,
     /// 書いてよい条件（押し切って書いたなら、ほかの変更を上書きしたかをログに書く）
     condition: WriteIf,
@@ -485,36 +485,28 @@ impl DocumentView {
         let counts_trailing_line = self
             .active_vim()
             .is_some_and(|vim| vim.empty_last_line() == EmptyLastLine::Counted);
-        let final_newline =
-            self.document
-                .adds_final_newline(&text, counts_trailing_line, &self.config);
-        let written: Cow<'_, str> = if final_newline {
-            Cow::Owned(format!("{text}\n"))
-        } else {
-            Cow::Borrowed(&text)
-        };
-        // 変わっていない行は、読み込んだときの改行コードのまま書く（読み込んだときの行とは最後まで比べる）
-        let line_endings = self.document.save_line_endings(&written);
         // 書くバイト列を作る。その文字コードで書けない字があれば保存しない
-        let encoded = match zz_core::encoding::encode(&written, encoding, &line_endings) {
-            Ok(encoded) => encoded,
+        let saved = match self
+            .document
+            .save_bytes(&text, counts_trailing_line, &self.config)
+        {
+            Ok(saved) => saved,
             Err(error) => {
                 let error = crate::host::SaveError::Encode(error);
                 self.show_notice(Shown::error(&message!("Cannot save: {}", error)));
                 return;
             }
         };
-        let original_line_endings = self.document.after_save(&written, &line_endings);
         let parent = self.parent_folder(&path);
-        let encoded = match encoded {
-            Cow::Owned(encoded) => Some(encoded),
-            Cow::Borrowed(_) => None,
-        };
-        // UTF-8・LF で末尾に足すものもなければ、全文の写しをそのまま渡す（写し直さない）
-        let payload: Arc<[u8]> = match (encoded, written) {
-            (Some(encoded), _) => Arc::from(encoded),
-            (None, Cow::Owned(written)) => Arc::from(written.into_bytes()),
-            (None, Cow::Borrowed(_)) => Arc::<[u8]>::from(text),
+        let SaveBytes {
+            bytes,
+            final_newline,
+            original_line_endings,
+        } = saved;
+        // 変えるものがなければ、全文の写しをそのまま渡す（写し直さない）
+        let payload: Arc<[u8]> = match bytes {
+            Cow::Owned(bytes) => Arc::from(bytes),
+            Cow::Borrowed(_) => Arc::<[u8]>::from(text),
         };
         let writing = Writing {
             revision,
@@ -613,7 +605,7 @@ impl DocumentView {
                 }
                 // 本文を書いた中身にそろえる。保存した版は、足した改行まで入れた版（書いている間に編集していたら
                 // 足さない: 打っている所の後ろを変えない。その編集は保存していない変更のまま）
-                let revision = if writing.final_newline && !edited {
+                let revision = if writing.final_newline == FinalNewlineAdded::Added && !edited {
                     self.append_final_newline(window, cx);
                     // 足した改行が最後の行の終わりの印になる（数えていた終わりの空の行は、その前の行になった）
                     self.vim.machine.final_newline_added();
@@ -723,25 +715,17 @@ impl DocumentView {
         let counts_trailing_line = self
             .active_vim()
             .is_some_and(|vim| vim.empty_last_line() == EmptyLastLine::Counted);
-        let written: Cow<'_, str> =
-            if self
-                .document
-                .adds_final_newline(&text, counts_trailing_line, &self.config)
-            {
-                Cow::Owned(format!("{text}\n"))
-            } else {
-                Cow::Borrowed(&text)
-            };
-        let line_endings = self.document.save_line_endings(&written);
-        let encoded =
-            match zz_core::encoding::encode(&written, self.document.encoding(), &line_endings) {
-                Ok(encoded) => Arc::<[u8]>::from(encoded.as_ref()),
-                Err(error) => {
-                    let error = crate::host::SaveError::Encode(error);
-                    self.show_notice(Shown::error(&message!("Cannot save: {}", error)));
-                    return;
-                }
-            };
+        let encoded = match self
+            .document
+            .save_bytes(&text, counts_trailing_line, &self.config)
+        {
+            Ok(saved) => Arc::<[u8]>::from(saved.bytes.as_ref()),
+            Err(error) => {
+                let error = crate::host::SaveError::Encode(error);
+                self.show_notice(Shown::error(&message!("Cannot save: {}", error)));
+                return;
+            }
+        };
         let written_bytes = encoded.len();
         let outcome = WriteOutcome::default();
         let watched = self.watch_write(&path, &outcome);

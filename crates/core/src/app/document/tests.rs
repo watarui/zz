@@ -4218,3 +4218,26 @@ mod opening_model {
         }
     }
 }
+
+/// 保存で書くもの: UTF-8・LF で足すものがなければ、本文を借りたまま（写し直さない）
+#[test]
+fn save_bytes_borrow_the_text_when_nothing_changes() {
+    let file = from_file("a.txt", &loaded("a\n", TextEncoding::Utf8, LineEnding::Lf));
+    let saved = file.save_bytes("a\nb\n", false, &config()).unwrap();
+    assert!(matches!(saved.bytes, Cow::Borrowed(b"a\nb\n")));
+    assert_eq!(saved.final_newline, FinalNewlineAdded::Unchanged);
+}
+
+/// 保存で書くもの: 設定で末尾に改行を足し、ファイルの改行コードにして書く（本文は変えない）
+#[test]
+fn save_bytes_add_the_final_newline_in_the_line_ending_of_the_file() {
+    let file = from_file(
+        "a.txt",
+        &loaded("a\r\n", TextEncoding::Utf8, LineEnding::Crlf),
+    );
+    let mut add = config();
+    add.files.final_newline = FinalNewline::Add;
+    let saved = file.save_bytes("a\nb", false, &add).unwrap();
+    assert_eq!(&*saved.bytes, b"a\r\nb\r\n");
+    assert_eq!(saved.final_newline, FinalNewlineAdded::Added);
+}
