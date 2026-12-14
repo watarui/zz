@@ -16,7 +16,6 @@ use crate::text::{EditableText as _, StringText, TextSource};
 use crate::vim::Vim;
 use crate::vim::effect::{CommandLineKind, Reaction, VimEffect};
 use crate::vim::input::{Event, SelectionHead, View, Viewport, Wrap};
-use crate::vim::placed_cursors::{FollowedEdit, followed};
 use crate::vim::state::{
     ChangeRecording, CommandLine, Inserted, LastChange, Mode, ReplayStep, VisualKeys,
 };
@@ -168,10 +167,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             && pending.continuation.is_none();
         if is_repeat {
             self.vim.pending.count = None;
-            let finished = self.repeat_last_change(pending.count, input);
-            // 繰り返した変更も、置いたカーソルのそれぞれで繰り返す（選択のキーで失敗したら、変更を終えていないので
-            // 繰り返さない）
-            self.finished_change = finished && self.vim.memory.last_change.is_some();
+            self.repeat_last_change(pending.count, input);
         }
         is_repeat
     }
@@ -330,7 +326,6 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                         pieces: Vec::new(),
                         inserted: None,
                     });
-                    self.finished_change = !recording.resumed;
                 }
                 memory.recording = None;
             }
@@ -355,17 +350,14 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         }
     }
 
-    /// Insert モードを抜けるときに、記録中の変更に入力した文字列を加えて確定する。入力したものは `".` にも覚える。
-    /// 置いたカーソルのそれぞれで繰り返せる変更を確定したなら true（Insert モードの途中で動いたあとの記録は、
-    /// 確定しても false）
-    pub(super) fn record_inserted_text(&mut self, end: usize) -> bool {
+    /// Insert モードを抜けるときに、記録中の変更に入力した文字列を加えて確定する。入力したものは `".` にも覚える
+    pub(super) fn record_inserted_text(&mut self, end: usize) {
         let recording = self.vim.memory.recording.take();
         let unrecorded = recording.is_none();
         let Some(ChangeRecording {
             keys,
             insert_start: Some(start),
             pieces,
-            resumed,
             ..
         }) = recording
         else {
@@ -381,7 +373,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                     ..Inserted::default()
                 });
             }
-            return false;
+            return;
         };
         // 範囲が逆さま・テキストの外なら空になる（`slice` が切り詰める）
         let inserted = self.text.substring(start..end);
@@ -394,7 +386,6 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             pieces,
             inserted: Some(inserted),
         });
-        !resumed
     }
 
     /// Insert モードの `Ctrl-R` で貼る（`keys` は `Ctrl-R` からレジスタの名前まで）前: `.` の記録に、ここまでに打った
@@ -452,20 +443,18 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     /// 番号のレジスタは次の番号にする（[`next_numbered`]。繰り返した変更が直前の変更になるので、続けて `.` を
     /// 打てば番号が進む）。
     ///
-    /// キーごとに前のキーの編集を当てたテキストが要るので、ここだけはテキストを写す。
-    /// 選択のキーで失敗して止まったら false
-    fn repeat_last_change(&mut self, count: Option<usize>, input: KeyInput) -> bool {
+    /// キーごとに前のキーの編集を当てたテキストが要るので、ここだけはテキストを写す
+    fn repeat_last_change(&mut self, count: Option<usize>, input: KeyInput) {
         let retyping = std::mem::replace(&mut self.vim.retyping, true);
-        let finished = self.retype_last_change(count, input);
+        self.retype_last_change(count, input);
         self.vim.retyping = retyping;
-        finished
     }
 
     /// [`Self::repeat_last_change`] の中身（打ち直すキーとして処理する）。選択のキーで失敗したら、Visual モードを
     /// 抜ける（Neovim は打ち直しを捨てたコマンドの終わりで、Visual モードを終える。上下に動くときの列は保つ）
-    fn retype_last_change(&mut self, count: Option<usize>, input: KeyInput) -> bool {
+    fn retype_last_change(&mut self, count: Option<usize>, input: KeyInput) {
         let Some(mut change) = self.vim.memory.last_change.clone() else {
-            return true;
+            return;
         };
         if let Some(count) = count {
             change.keys = with_count(&change.keys, count, input.at);
@@ -482,11 +471,10 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             self.vim.failed = true;
         }
         self.out.extend(effects);
-        !stopped
     }
 }
 
-/// 変更 `change` を、写し `replay` の今のカーソルで打ち直す（`.` と、置いたカーソルで繰り返す cascade）。出た依頼
+/// 変更 `change` を、写し `replay` の今のカーソルで打ち直す（`.`）。出た依頼
 /// （写しに当てたもの）と、どれかのキーが失敗したかを返す。
 ///
 /// キーが失敗したら（鳴らした・エラーの知らせを出した）、残りのキーは打たない（Neovim は鳴らすときとエラーのときに、
@@ -591,9 +579,6 @@ pub(super) struct Replay<'a> {
     redo_dropped: bool,
     /// 再生のあいだに置き換えた所の頭のうち、いちばん前（[`Self::coalesce`] がまとめた置き換えをここから始める）
     edited_from: Option<usize>,
-    /// 置き換えを当てるたびに、位置を追従させる形（前後の同じ所を除いた変わった所と入れた長さ）にして並べるなら、
-    /// その並び（置いたカーソルを追従させるため。[`Self::log_edits`]）
-    edits: Option<Vec<FollowedEdit>>,
     /// まとめた置き換えで元に戻す段が保存する行（再生のあいだの置き換えのどれかが範囲の全部を保存したなら、
     /// まとめた範囲の全部）
     saved: SavedLines,
@@ -1079,7 +1064,6 @@ impl<'a> Replay<'a> {
             unrecorded: Vec::new(),
             redo_dropped: false,
             edited_from: None,
-            edits: None,
             saved: SavedLines::Changed,
             started_at: step.view.selection.start,
             first_change_from: None,
@@ -1221,24 +1205,6 @@ impl<'a> Replay<'a> {
     /// 今のテキストとカーソル
     pub(super) fn text_and_cursor(&self) -> (VimText<'_, impl TextSource>, usize) {
         (VimText::new(&self.buffer), self.selection.start)
-    }
-
-    /// カーソルを `at`（文字の途中・テキストの外なら、手前の文字の境界）の、Normal モードで置ける位置へ動かす
-    /// （置いたカーソルで変更を繰り返す前）
-    pub(super) fn place_cursor(&mut self, at: usize) {
-        let at = crate::text::floor_char_boundary(&self.buffer, at);
-        let at = VimText::new(&self.buffer).clamp_normal(at);
-        self.apply(&[VimEffect::MoveCursor(at)]);
-    }
-
-    /// これから当てる置き換えを、前後の同じ所を除いた変わった所と入れた長さにして並べる（[`Self::take_edits`]）
-    pub(super) fn log_edits(&mut self) {
-        self.edits = Some(Vec::new());
-    }
-
-    /// 並べた置き換え（当てた順）を取り出す
-    pub(super) fn take_edits(&mut self) -> Vec<FollowedEdit> {
-        self.edits.as_mut().map_or_else(Vec::new, std::mem::take)
     }
 
     /// 行の頭へカーソルを動かす依頼（当てたもの）
@@ -1420,9 +1386,6 @@ impl<'a> Replay<'a> {
                         self.edited_from
                             .map_or(range.start, |from| from.min(range.start)),
                     );
-                    if let Some(edits) = &mut self.edits {
-                        edits.push(followed(&self.buffer, range, text));
-                    }
                     self.buffer.replace(range, text);
                     let end = range.start + text.len();
                     self.selection = end..end;

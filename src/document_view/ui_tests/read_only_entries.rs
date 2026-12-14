@@ -154,15 +154,6 @@ read_only_entries! {
         after: |_, cx| keys(cx, ":%norm Ax<enter>"),
         notifies: true,
     }
-    // 主のカーソルの変更を、置いたカーソルのそれぞれでも繰り返す
-    read_only_blocks_placed_cursors {
-        file: "a.txt",
-        text: "cat cat\n",
-        configure: with_vim,
-        before: |_, cx| keys(cx, "Qw"),
-        after: |_, cx| keys(cx, "x"),
-        notifies: true,
-    }
     // 検索バーの置換
     read_only_blocks_find_bar_replace {
         file: "a.txt",

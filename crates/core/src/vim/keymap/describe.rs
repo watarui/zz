@@ -243,12 +243,7 @@ const fn command_text(command: KeyCommand) -> &'static str {
         KeyCommand::CommandLine(CommandLineKind::SearchBackward) => crate::text!("Search backward"),
         KeyCommand::CommandLine(CommandLineKind::Ex) => crate::text!("Type an Ex command"),
         KeyCommand::ToggleRecording => crate::text!("Record a macro (again to stop recording)"),
-        KeyCommand::PlaceAtMatches
-        | KeyCommand::ToggleCursor
-        | KeyCommand::PlaceCursorsOnLines
-        | KeyCommand::ClearCursors
-        | KeyCommand::RestoreCursors
-        | KeyCommand::StepCursor(_) => cursors_text(command),
+        KeyCommand::NoHighlight => crate::text!("Clear search highlight"),
         KeyCommand::ScrollPage { half, direction } => scroll_page_text(half, direction),
         KeyCommand::ScrollView(Forward) => crate::text!("Scroll the view down a line"),
         KeyCommand::ScrollView(Backward) => crate::text!("Scroll the view up a line"),
@@ -304,34 +299,6 @@ const fn search_text(command: KeyCommand) -> &'static str {
         }
         KeyCommand::SearchSelection(Backward) => {
             crate::text!("Search backward for the selected text")
-        }
-        _ => "",
-    }
-}
-
-/// `zq` `Q` `gQ` `Ctrl-L` `]C` `[C`（ほかのコマンドには文がない）
-const fn cursors_text(command: KeyCommand) -> &'static str {
-    match command {
-        KeyCommand::PlaceAtMatches => crate::text!(
-            "Place a cursor at every match of the search typed next: n N gn (the last search), * # (the word under the cursor)"
-        ),
-        KeyCommand::ToggleCursor => crate::text!(
-            "Place a cursor at the cursor, or remove the one there (1Q only places, 2Q only removes). A change made at the cursor is made at each placed cursor too"
-        ),
-        KeyCommand::PlaceCursorsOnLines => {
-            crate::text!("Place a cursor on each selected line, at the cursor's column")
-        }
-        KeyCommand::ClearCursors => {
-            crate::text!("Remove the placed cursors and hide the search highlight")
-        }
-        KeyCommand::RestoreCursors => crate::text!(
-            "Place again the cursors removed last, and go back to where the cursor was then"
-        ),
-        KeyCommand::StepCursor(Direction::Forward) => {
-            crate::text!("Move the cursor to the next placed cursor")
-        }
-        KeyCommand::StepCursor(Direction::Backward) => {
-            crate::text!("Move the cursor to the previous placed cursor")
         }
         _ => "",
     }

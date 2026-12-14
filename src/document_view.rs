@@ -56,7 +56,6 @@ mod layout_memo;
 mod match_marks;
 mod multi_cursor;
 mod notices;
-mod placed_cursors;
 mod preview;
 mod ruler;
 mod saving;
@@ -1142,7 +1141,6 @@ impl DocumentView {
                         cx,
                     ),
                     self.render_selection_corners(window, cx),
-                    placed_cursors::render(self.active_vim(), &self.editor, window, cx),
                     self.render_cursor(window, cx),
                 ];
                 // タブバーと本文の 1 行目の間に少し余白を置く

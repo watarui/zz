@@ -59,9 +59,6 @@ pub(super) struct VimSide {
     /// このタブでコピーしたかもしれず、クリップボードをまだ読んでいない（次のキーを Vim に渡す前に読む。
     /// [`DocumentView::read_clipboard_before_next_key`]）
     pub(super) clipboard_unread: bool,
-    /// Vim が頼んだ置き換え（[`VimEffect::Replace`]）を当てている間。記録したその置き換えは、置いたカーソルに
-    /// 知らせない（Vim が自分で数える。知らせると 2 度ずれる）
-    pub(super) replacing: bool,
 }
 
 impl VimSide {
@@ -80,7 +77,6 @@ impl VimSide {
             running_command: None,
             failed: false,
             clipboard_unread: false,
-            replacing: false,
         }
     }
 
@@ -320,9 +316,6 @@ impl DocumentView {
         let reaction = self.vim.machine.handle(event, &view);
         // 依頼を当てる前に読む（当てる間に Vim に渡す知らせ（元に戻したあとの選択の変化など）で消える）
         let ran_ex = self.vim.machine.ran_ex();
-        if let Some(event) = self.vim.machine.cursors_event() {
-            super::placed_cursors::log_event(event);
-        }
         // Event → Effect の行。Event と反応は別々に上限で切る（貼り付けた本文・クリップボードの全部を持つものでも
         // 行が伸びない）。`:` の確定は、どのコマンドが走ったかを追えるよう debug に書く（打った文字は伏せた形で
         // 出る）。キーと `/` `?` の確定は trace にだけ書く
@@ -455,10 +448,7 @@ impl DocumentView {
                     text: &text,
                     saved,
                 };
-                // 印は `change_text` の 1 回だけを挟む（途中で戻る道を作らない）
-                self.vim.replacing = true;
                 self.change_text(change, window, cx);
-                self.vim.replacing = false;
             }
             // 打った 1 文字目は、エディタの Backspace で消す（複数のカーソルで打っていれば、どの前からも消える）。
             // そのあと、消したあとの主のカーソルから Normal モードの位置を決め、カーソルを 1 つにする

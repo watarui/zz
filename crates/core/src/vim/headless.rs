@@ -472,22 +472,12 @@ impl HeadlessEditor {
             let edits = effects.iter().any(VimEffect::edits_text);
             let mode = Some(self.mode());
             let cut = self.vim.step_cut();
-            self.groups.before_effects(
-                &mut self.history,
-                mode,
-                edits,
-                cut,
-                self.vim.placed_cursors_before_key(),
-            );
+            self.groups
+                .before_effects(&mut self.history, mode, edits, cut);
             self.apply(effects, &mut requests);
             let mode = Some(self.mode());
-            self.groups.after_effects(
-                &mut self.history,
-                mode,
-                edits,
-                cut,
-                self.vim.placed_cursors(),
-            );
+            self.groups
+                .after_effects(&mut self.history, mode, edits, cut);
         }
         Handled { reaction, requests }
     }
@@ -498,18 +488,9 @@ impl HeadlessEditor {
         self.replace_saving(range, text, SavedLines::Changed);
     }
 
-    /// [`Self::replace`] と同じだが、元に戻す段が保存する行を `saved` にする。Vim の外の編集なので、置いたカーソルを
-    /// 追従させる（Shell と同じく、Vim が頼んだ置き換えのほかの編集を知らせる: [`Vim::text_edited`]）
+    /// [`Self::replace`] と同じだが、元に戻す段が保存する行を `saved` にする
     fn replace_saving(&mut self, range: Range<usize>, text: &str, saved: SavedLines) {
-        let old = self
-            .vim
-            .follows_edits()
-            .then(|| self.text.slice(range.clone()));
-        if self.write(range.clone(), text, saved)
-            && let Some(old) = old
-        {
-            self.vim.text_edited(&range, &old, text);
-        }
+        self.write(range, text, saved);
     }
 
     /// `range` を `text` に置き換えて記録する（Vim が頼んだ置き換えは、Vim が自分で追うので、これだけを当てる）。
@@ -548,18 +529,6 @@ impl HeadlessEditor {
             return;
         };
         self.text = text;
-        let placed = self.vim.placed_cursors().to_vec();
-        // 置いたカーソルに、当てた順に編集を知らせる（確かめを通ったパッチの置き換える前の文字列は、当てる前の
-        // テキストと同じ）
-        if self.vim.follows_edits() {
-            for patch in replay.patches() {
-                self.vim
-                    .text_edited(&patch.old_range(), patch.old_text(), patch.new_text());
-            }
-        }
-        if let Some(restored) = replay.restored_placed(&placed) {
-            self.vim.restore_placed_cursors(restored);
-        }
         let at = self.vim.cursor_after_rewind(&self.text, landing);
         self.selection = at..at;
         if !self.mode().types_text() {

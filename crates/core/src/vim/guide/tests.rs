@@ -25,7 +25,6 @@ use crate::text::StringText;
 use crate::text::shorten::display_width;
 use crate::vim::ModeKind;
 use crate::vim::harness::Harness;
-use crate::vim::placed_cursors::{LastPlaced, PlacedCursors};
 use crate::vim::state::{
     Highlight, LastSearch, Mark, Memory, RegisterKind, ReplayStep, SearchSource, SmartCase,
 };
@@ -49,11 +48,11 @@ const fn case(prefix: &'static str, waiting: Waiting) -> Case {
     }
 }
 
-/// `g` のあとで、受け付けるがキーガイドには出さない `g^` `gM` `gN` `gE` `ga` `g8` `gI` `gP` `g#` `g_` `gQ`（キーガイドを帯に
+/// `g` のあとで、受け付けるがキーガイドには出さない `g^` `gM` `gN` `gE` `ga` `g8` `gI` `gP` `g#` `g_`（キーガイドを帯に
 /// 収まる数にする）と、rot13 の `g?`・`gq` とほぼ同じ `gw`（表の説明）
 const fn g(prefix: &'static str) -> Case {
     Case {
-        unlisted: "? w ^ M N E a 8 I P # _ Q",
+        unlisted: "? w ^ M N E a 8 I P # _",
         ..case(prefix, Waiting::G(Place::Normal))
     }
 }
@@ -114,7 +113,6 @@ const CASES: &[Case] = &[
     case("Z", Waiting::Close),
     case("z", Waiting::Scroll(Place::Normal)),
     case("vz", Waiting::Scroll(Place::Visual)),
-    case("zq", Waiting::PlaceAtMatches),
     operator("d", Operator::Delete),
     operator("2d", Operator::Delete),
     operator("d2", Operator::Delete),
@@ -189,12 +187,6 @@ fn waiting_harness(text: &str, prefix: &str) -> Harness {
         memory.macros.insert(name, vec![step]);
     }
     memory.last_macro = Some('a');
-    // 置いたカーソル（`]C` `[C` が動き、`Q` が外し、`gQ` が知らせる）と前の組
-    memory.placed = PlacedCursors::new([0, 3]).unwrap();
-    memory.last_placed = Some(LastPlaced {
-        cursors: PlacedCursors::new([1]).unwrap(),
-        main: 1,
-    });
     memory.last_ex = Some("2".to_string());
     // 直前の検索（`gn`）
     memory.last_search = Some(LastSearch {

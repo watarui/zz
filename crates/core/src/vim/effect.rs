@@ -369,15 +369,6 @@ pub enum Notice {
     NoFileName,
     /// `gc` で、今の言語に行のコメントの記号がない（Vim にはない知らせなので、訳して出す。[`Notice::message`]）
     NoLineComment,
-    /// 置いたカーソル: マクロの記録中・再生中・`:normal` の中では、置かない・戻さない（Neovim と同じく断る。Vim には
-    /// ない知らせなので、訳して出す）
-    CursorsInMacro,
-    /// 置くと上限（[`crate::vim::PlacedCursors::MAX`]）を超えるので、1 つも置かなかった（訳して出す）
-    TooManyCursors,
-    /// 置いたカーソルがある間の `gQ`（何もしない。Neovim と同じ。訳して出す）
-    CursorsAlreadyPlaced,
-    /// `zq` のあとに、一致に置く検索のキー（`n` `N` `*` `#` `gn`）でないキーを打った（何もしない。訳して出す）
-    NotASearchAfterZq,
     /// E348
     NoStringUnderCursor,
     /// E486
@@ -416,19 +407,6 @@ pub enum Notice {
     CharacterBytes(UserText),
 }
 
-/// [`Notice::CursorsInMacro`] の文（英語。対訳表のキー）
-const CURSORS_IN_MACRO: &str =
-    crate::text!("Cursors are not placed while a macro is recorded or played");
-/// [`Notice::TooManyCursors`] の文（英語。対訳表のキー）
-const TOO_MANY_CURSORS: &str =
-    crate::text!("That would be more than 10000 cursors, so none were placed");
-/// [`Notice::CursorsAlreadyPlaced`] の文（英語。対訳表のキー）
-const CURSORS_ALREADY_PLACED: &str =
-    crate::text!("Cursors are placed, so gQ does nothing (Ctrl-L removes them)");
-/// [`Notice::NotASearchAfterZq`] の文（英語。対訳表のキー）
-const NOT_A_SEARCH_AFTER_ZQ: &str =
-    crate::text!("zq places cursors at search matches: type n, N, gn, * or # after it");
-
 impl Notice {
     /// エラーか（色を変えて出す）
     #[must_use]
@@ -441,7 +419,6 @@ impl Notice {
                 | Self::Registers(_)
                 | Self::Marks(_)
                 | Self::NoLineComment
-                | Self::CursorsAlreadyPlaced
                 | Self::CharacterCode(_)
                 | Self::CharacterBytes(_)
         )
@@ -454,10 +431,6 @@ impl Notice {
             Self::NoLineComment => Some(crate::i18n::Message::new(crate::text!(
                 "This language has no line comment, so gc does nothing"
             ))),
-            Self::CursorsInMacro => Some(crate::i18n::Message::new(CURSORS_IN_MACRO)),
-            Self::TooManyCursors => Some(crate::i18n::Message::new(TOO_MANY_CURSORS)),
-            Self::CursorsAlreadyPlaced => Some(crate::i18n::Message::new(CURSORS_ALREADY_PLACED)),
-            Self::NotASearchAfterZq => Some(crate::i18n::Message::new(NOT_A_SEARCH_AFTER_ZQ)),
             _ => None,
         }
     }
@@ -473,10 +446,6 @@ impl fmt::Display for Notice {
             Self::NoLineComment => {
                 f.write_str("This language has no line comment, so gc does nothing")
             }
-            Self::CursorsInMacro => f.write_str(CURSORS_IN_MACRO),
-            Self::TooManyCursors => f.write_str(TOO_MANY_CURSORS),
-            Self::CursorsAlreadyPlaced => f.write_str(CURSORS_ALREADY_PLACED),
-            Self::NotASearchAfterZq => f.write_str(NOT_A_SEARCH_AFTER_ZQ),
             Self::NoStringUnderCursor => f.write_str("E348: No string under cursor"),
             Self::PatternNotFound(pattern) => {
                 write!(f, "E486: Pattern not found: {}", pattern.as_str())

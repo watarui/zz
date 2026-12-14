@@ -46,49 +46,8 @@
 //!   （`ZZ_VIM_EOL=1` のときは、どちらも改行で終わるファイルなので比べる）
 //! - Neovim だけの既定のキーの割り当て（`gr*` `[d` など。Visual の `*` `#` は zz にもある）。zz に入れた Visual Line の
 //!   `@` は、決めた中身のマクロ（[`MACROS`]）で作る。`]<Space>` `[<Space>` も作る（[`blank_lines_command`]）
-//! - 置いたカーソルのキー（`Q` `gQ` `Ctrl-L` `]C` `[C` `zq`。Neovim 0.13 から）: ふだんの作り手は、例の
-//!   [`PLACED_CURSORS_PERCENT`] を置いたカーソルの例（[`placed_cursors_case`]）に替える。重点モード
-//!   `ZZ_VIM_FOCUS=placed-cursors` は、全部をその例にする。置いたカーソルの例は、Neovim にキーを打ったように渡す
-//!   （[`Input::Typed`]）。わざと Neovim と違えている所は、作らないことで外す（理由は設計文書の「置いたカーソル」）:
-//!   - `zq` で Neovim は主のカーソルを一致の頭へ動かし、zz は動かさない（利用者の判断）。`zq` の前に `*N` を打ち、
-//!     主のカーソルを一致の頭に置いてから作る
-//!   - Visual の `Q` のあと、Neovim は移動も置いたカーソルで繰り返す（follow mode）。zz は主のカーソルだけ動かす。
-//!     Visual の `Q` は置くキーの最後にだけ作る
-//!   - 1 行だけのバッファの Visual の `Q` で、Neovim は列 0 に置き、主のカーソルも列 0 へ動かす（2 行以上では主の
-//!     カーソルの列に置くので、Neovim の中で一貫しない癖）。zz は主のカーソルの列に置く。2〜5 行で作り、Visual の
-//!     `Q` より前には行を消すキーを作らない
-//!   - Neovim のレジスタはカーソルごと、zz は 1 組。`p` `P` と Insert の `Ctrl-R` は作らない
-//!   - 変更が失敗したカーソルを zz は消す（Neovim は残す）。空の行を作らず、空の行で失敗する変更（`x` など）が
-//!     失敗しないようにする
-//!   - `>>` `<<` のあとの置いたカーソルの列が違う。作らない
-//!   - マクロ・`:s`・`:g`・`:normal`・Insert の `Ctrl-O`・Insert の中の移動を、zz は主のカーソルでだけ動かす。作らない
-//!   - zz に入れていない Neovim のキー（`zq` のあとの `n` `N` `gn` `*` `#` のほかの移動・Visual の `zq`・`q=`・
-//!     `g Ctrl-A`）と、置いたカーソルがないときの `]C` `[C`（Neovim は前の組へ跳ぶ）、オペレータのあとの `]C` `[C`
-//!     は作らない（置いたカーソルがないときの `]C` `[C` は、`Ctrl-L` や `2Q` のあとにできることがある）
-//!
-//!   作り方では外せない違いは、打ったあとで見分けて比べない（[`CursorRepeats`]。どう違うかは [`Skip`] の変種の doc）:
-//!   - 主のカーソルが何も変えない変更（記号の上の `~`、変更で空にした行の `D`）: Neovim はほかのカーソルで繰り返さず、
-//!     zz は繰り返す。主のカーソルと同じ所にあるカーソルも、zz は主のカーソルに合わせて動かす（Neovim は動かさない）
-//!     ので、あとのキーの結果も変わる（[`Skip::MainCursorChangedNothing`]）
-//!   - あるカーソルの変更がほかのカーソルに届くとき（[`Skip::CursorsReachEachOther`]）。次の 3 つの違いは、どれも
-//!     カーソルの変更がほかのカーソルの字・行・すぐ後ろの字に届くか、2 つの変更が重なるときにだけ出る。どの違いが
-//!     結果を変えたかは、Neovim の繰り返す順とまとめ方を写さないと分からないので、届いたことで見分ける:
-//!     - 変更で同じ位置に寄ったカーソル: zz は 1 つにまとめ、その中に主のカーソルと一緒に動くカーソル（変更を始めた
-//!       ときに主のカーソルの所にあったもの）があれば、まとめたカーソルでは繰り返さない。Neovim は前にあった方を
-//!       残すので、主のカーソルより前にあったカーソルが寄ると繰り返し、後ろにあったカーソルが寄ると繰り返さない
-//!       （`"  foo b|ar\n "` に `0QwQdd` で Neovim は 2 行消し、`"  abc def|g\nxyz"` に `Qhh1Qdd` では 1 行消す。行の
-//!       字を置き換える `g~~` でも、置き換えた中のカーソルが寄るので同じ）。Neovim は `r` も消してから入れる編集として
-//!       当てるので、すぐ後ろの字のカーソルも寄る（`"|abcd"` に `lQ0QrZ` で Neovim は `Zbcd`、zz は `ZZcd`）。置いた
-//!       時点で主のカーソルと重なるカーソルを、Neovim は同じ行のほかのカーソルの変更のあとで繰り返すことがある
-//!       （`"en|d."` に `eQbQg~~` で 3 回反転）
-//!     - 繰り返しで行が縮んだとき、zz は置いたカーソルも Normal モードで置ける位置（字の上）に寄せる。Neovim は行末より
-//!       後ろに残すので、zz で主のカーソルと重なって 1 つにまとまったカーソルが、Neovim では次の変更でも繰り返す
-//!       （`"\"q |r\"\nfoo bar"` に `jQ*NzqgnD.`）
-//!     - 繰り返す順: Neovim は置いた順、zz は上から。あるカーソルの変更が別のカーソルの字まで届くと、結果が変わる
-//!       （`"|'s'\n\"q r\""` に `2lQ0Qj2lde` で Neovim は `"`、`Q2lQjde` では zz と同じく `q"`）
-//!
-//!   短くするとき（[`shrink`]）は、この作り方の決まりを守らない（空の行ができるなど）。食い違いの例を読むときは、
-//!   上の違いに当たっていないかを先に見る。Normal モードの Alt-クリックはキーでないので作らない。
+//! - `Q` `gQ` `zq` `]C` `[C`: Neovim 0.13 でカーソルを増やすキー。zz には割り当てがない（打ちかけを捨てる）ので作らない。
+//!   `Ctrl-L` は検索の強調を消すだけ（テキストとカーソルを変えない）なので作らない
 //! - Visual の引用符のテキストオブジェクト（`vi"` など）: 選択が 1 文字より広いときの広げ方を写していない
 //!   （まだ入れていない）
 //! - `gs`: Neovim は回数の秒だけ待つキー。zz には割り当てがない（打ちかけを捨てる。待つだけなので、比べるものがない）
@@ -120,8 +79,7 @@
 //! 保ちたい列（Neovim の `curswant`）は、Neovim と同じく見た目の列で数える（全角は 2、タブは `tabstop`）。
 //! `ZZ_VIM_WIDE=0` で全角の文字を使わない例だけを作る。`ZZ_VIM_EOL=1` なら、改行で終わるファイルとして比べる。
 //! `ZZ_VIM_FOCUS=<筋>` なら、その筋に当たる形だけを作る（[`FOCUS`]。まだ直していない違いの別の形を探すとき。
-//! 整形だけを比べるのは `ZZ_VIM_FOCUS=format`）。`ZZ_VIM_TYPED=1` なら、Neovim にキーを打ったように渡す
-//! （置いたカーソルの例を `ZZ_VIM_TEXT` `ZZ_VIM_KEYS` で 1 つずつ比べるとき。[`typed_input`]）。
+//! 整形だけを比べるのは `ZZ_VIM_FOCUS=format`）。
 //!
 //! コメントの付け外し（`gc` `gcc`、Visual の `gc`、オペレータのあとの `gc`）は、行のコメントの記号を `//` として
 //! 比べる（Neovim の `commentstring` は `// %s`。filetype は決めないので [`ZZ_DEFAULTS`] で）。行の頭には
@@ -141,7 +99,7 @@
 //! 行を足す・消す・動かす編集の前から覚えていた位置（印・`''`・ジャンプリスト）を使うと比べない（Neovim は
 //! 行に合わせて動かす。[`MovedMarks`]）。
 
-use std::ops::{Range, RangeInclusive};
+use std::ops::RangeInclusive;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
 use std::process::{Command as Process, Stdio};
@@ -158,7 +116,7 @@ use crate::vim::state::{
     RegisterKind, RegisterName, Registers, ReplayStep, Scope, Visual, VisualKind,
 };
 use crate::vim::text::{DisplayColumn, VimText};
-use crate::vim::{CursorsEvent, PlacedCursors, Settings, StepCut};
+use crate::vim::{Settings, StepCut};
 
 /// 差分テストが「比べない」と決める見分け（1 つにつき変種 1 つ）。変種の doc に、Neovim とどう違うかを書く
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -278,14 +236,6 @@ enum Skip {
     /// オペレータのあとの検索が失敗すると（`c/語<CR>`）、Insert モードで打つつもりのキーが Normal モードに届いて
     /// この形になる
     ControlAfterPrefix,
-    /// 置いたカーソルがあるときに、主のカーソルではテキストを変えなかった変更（記号の上の `~`、大文字だけの語の
-    /// `gUiw`、空にした行の `D`）。Neovim はほかのカーソルで繰り返さず、zz は繰り返す。主のカーソルの所に置いた
-    /// カーソルも、zz は主のカーソルと一緒に動かす
-    MainCursorChangedNothing,
-    /// 置いたカーソルがあるときの変更で、あるカーソルの変更がほかのカーソルに届く（ほかのカーソルの字・行・すぐ
-    /// 後ろの字を消す・変える。2 つのカーソルの変更が重なる）。同じ所に寄ったカーソルのどれを残すか、繰り返す順、
-    /// 行末より後ろに残ったカーソルの扱いが、Neovim と zz で違う
-    CursorsReachEachOther,
 }
 
 impl Skip {
@@ -322,8 +272,6 @@ impl Skip {
         Self::EmptyUndoStep,
         Self::EmptyLastLineRewound,
         Self::ControlAfterPrefix,
-        Self::MainCursorChangedNothing,
-        Self::CursorsReachEachOther,
     ];
 }
 
@@ -358,28 +306,6 @@ struct Case {
     lines: Vec<String>,
     cursor: (usize, usize),
     commands: Vec<String>,
-    input: Input,
-}
-
-/// Neovim へのキーの渡し方
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Input {
-    /// `feedkeys(…, "tx")`（ふだんの例）
-    Fed,
-    /// 打ったように `nvim_input` で（置いたカーソルの例。[`typed_input`]）
-    Typed,
-}
-
-impl Input {
-    /// 1 つずつ比べる例（`ZZ_VIM_TEXT` `ZZ_VIM_KEYS` と、コードに書いた例）の渡し方: 置いたカーソルの重点モードか
-    /// `ZZ_VIM_TYPED=1` なら打ったように
-    fn from_env() -> Self {
-        if typed_input() {
-            Self::Typed
-        } else {
-            Self::Fed
-        }
-    }
 }
 
 impl Case {
@@ -394,7 +320,6 @@ impl Case {
             lines: text.split('\n').map(str::to_string).collect(),
             cursor: (line, column),
             commands: vec![keys.to_string()],
-            input: Input::from_env(),
         }
     }
 
@@ -822,7 +747,7 @@ fn visual_command(rng: &mut Rng) -> String {
 }
 
 /// マクロを記録して `@q` `@@` で再生する（Visual Line の `@` は Neovim の既定の割り当てで Vim にないもののうち、
-/// zz に入れたもの。選んだ行ごと）。`Q` は作らない（置いたカーソルのキーは、まだ作らない: モジュールの頭の注）
+/// zz に入れたもの。選んだ行ごと）。`Q` は作らない（zz には割り当てがない: モジュールの頭の注）
 fn macro_command(rng: &mut Rng) -> String {
     let record = format!("qq{}q", rng.pick(MACROS));
     let play = if rng.chance(50) {
@@ -944,18 +869,8 @@ fn command(rng: &mut Rng) -> String {
 fn case(rng: &mut Rng, wide: bool) -> Case {
     let lines: Vec<String> = (0..=rng.below(4)).map(|_| line(rng, wide)).collect();
     let commands = |rng: &mut Rng| (0..=rng.below(3)).map(|_| command(rng)).collect();
-    let case = case_on(rng, lines, commands);
-    // [`PLACED_CURSORS_PERCENT`] の例は、置いたカーソルの例（[`placed_cursors_case_with`]）に替える。別の乱数で決めて
-    // 作る（ほかの例は、替える前と同じ種で同じ例になる）
-    let mut placed = Rng(rng.0 ^ 0x3C6E_F372_FE94_F82B);
-    if placed.chance(PLACED_CURSORS_PERCENT) {
-        return placed_cursors_case_with(&mut placed, wide);
-    }
-    case
+    case_on(rng, lines, commands)
 }
-
-/// ふだんの作り手（[`case`]）で、置いたカーソルの例に替える割合（%）
-const PLACED_CURSORS_PERCENT: usize = 10;
 
 /// いくつか飛んでから、前の位置へ戻る（`''` とバッククォート 2 つ）・ジャンプリストをたどる（`Ctrl-O` `Ctrl-I`。ときどき
 /// 回数も）。始めは飛ぶ移動（前のコマンドが 1 文字を読むキーで終わっても、Ctrl のキーを読ませない。モジュールの
@@ -1049,7 +964,6 @@ fn case_on(
         lines,
         cursor: (row, column),
         commands,
-        input: Input::Fed,
     }
 }
 
@@ -1129,8 +1043,6 @@ const FOCUS: &[(&str, MakeCase)] = &[
     ("replace-erase", replace_erase_case),
     ("format-undo", format_undo_case),
     ("trailing-line", trailing_line_case),
-    // 置いたカーソル（キーを打ったように Neovim へ渡す。[`typed_input`]）
-    ("placed-cursors", placed_cursors_case),
     // 整形だけ（前は `ZZ_VIM_FORMAT=1`）
     ("format", format_case),
 ];
@@ -1306,152 +1218,6 @@ fn trailing_line_case(rng: &mut Rng) -> Case {
     })
 }
 
-/// 筋 **置いたカーソル**: カーソルを置いてから、主のカーソルで変更する（置いたカーソルのそれぞれでも繰り返す）。
-/// わざと Neovim と違えている所は作らない（モジュールの説明の「置いたカーソル」）: 空の行（変更が失敗した
-/// カーソルを zz は消す・主のカーソルが何も変えなくても zz は繰り返す）、Visual の `Q` のあとの移動（Neovim は
-/// follow mode で、置いたカーソルも動かす）、レジスタを読む変更（Neovim はカーソルごとのレジスタ）、`>>` `<<`
-/// （置いたカーソルの列が違う）、マクロ・`:s`・`:g`・Insert の `Ctrl-O`（zz は主のカーソルでだけ動かす）
-fn placed_cursors_case(rng: &mut Rng) -> Case {
-    placed_cursors_case_with(rng, true)
-}
-
-/// [`placed_cursors_case`] の作り手。`wide` は全角の文字を使うか（ふだんの作り手の `ZZ_VIM_WIDE`）
-fn placed_cursors_case_with(rng: &mut Rng, wide: bool) -> Case {
-    let lines = (0..=1 + rng.below(4))
-        .map(|_| {
-            let line = line(rng, wide);
-            if line.trim().is_empty() {
-                format!("{line}foo bar")
-            } else {
-                line
-            }
-        })
-        .collect();
-    case_on_plainly(rng, lines, |rng| {
-        let mut commands = Vec::new();
-        let places = 1 + rng.below(3);
-        for at in 0..places {
-            // Visual の `Q` は follow mode を始めるので、置くのはそれで終える
-            if at + 1 == places && rng.chance(25) {
-                commands.push(format!(
-                    "{}{}Q",
-                    rng.pick(&["V", "V", "v", "<C-v>"]),
-                    rng.pick(&["j", "2j", "k", "ip", "G", "gg"])
-                ));
-                break;
-            }
-            commands.push(place_cursor_command(rng));
-        }
-        for _ in 0..=rng.below(2) {
-            commands.push(rng.pick(PLACED_CURSOR_CHANGES).to_string());
-        }
-        if rng.chance(20) {
-            commands.push(".".to_string());
-        }
-        if rng.chance(20) {
-            commands.push("u".to_string());
-        }
-        commands
-    })
-}
-
-/// 置いたカーソルのそれぞれで繰り返す変更（レジスタを読まない・`.` で繰り返せる・空でない行で失敗しないもの）
-const PLACED_CURSOR_CHANGES: &[&str] = &[
-    "x",
-    "rZ",
-    "~",
-    "dw",
-    "de",
-    "D",
-    "cwZ<Esc>",
-    "C;<Esc>",
-    "s-<Esc>",
-    "iZ<Esc>",
-    "aab<Esc>",
-    "AZ<Esc>",
-    "I// <Esc>",
-    "oZ<Esc>",
-    "OZ<Esc>",
-    "dd",
-    "J",
-    "gUiw",
-    "g~~",
-    "guw",
-];
-
-/// カーソルを置く・外す・消す・戻す・移るキー（Visual の `Q` は [`placed_cursors_case`] が作る）。`zq` の前には
-/// `*N` を打ち、主のカーソルを一致の頭に置いておく（Neovim は `zq` で主のカーソルを一致の頭へ動かし、zz は
-/// 動かさない。モジュールの説明の「置いたカーソル」）
-fn place_cursor_command(rng: &mut Rng) -> String {
-    match rng.below(9) {
-        0..=3 => format!(
-            "{}{}Q",
-            rng.pick(&["", "j", "k", "w", "b", "e", "$", "0", "gg", "G", "2j", "l"]),
-            rng.pick(&["", "", "", "1", "2"])
-        ),
-        4..=6 => format!("*Nzq{}", rng.pick(&["*", "#", "n", "N", "gn"])),
-        7 => format!("<C-l>{}", rng.pick(&["", "gQ", "gQ"])),
-        _ => format!("{}{}", count(rng), rng.pick(&["]C", "[C"])),
-    }
-}
-
-/// 行 `lines`（最後の空の行は外す）にカーソルを置き、`commands` でコマンドを作った例。[`case_on`] と違い、
-/// マクロ・空の行を足すキー・Insert の `Ctrl-O`・飛ぶ移動・元に戻すを足さない
-fn case_on_plainly(
-    rng: &mut Rng,
-    mut lines: Vec<String>,
-    commands: impl FnOnce(&mut Rng) -> Vec<String>,
-) -> Case {
-    while lines.len() > 1 && lines.last().is_some_and(String::is_empty) {
-        lines.pop();
-    }
-    let row = rng.below(lines.len());
-    let starts: Vec<usize> = lines[row].char_indices().map(|(at, _)| at).collect();
-    let column = if starts.is_empty() {
-        0
-    } else {
-        starts[rng.below(starts.len())]
-    };
-    Case {
-        lines,
-        cursor: (row, column),
-        commands: commands(rng),
-        input: Input::Typed,
-    }
-}
-
-/// Neovim にキーを、打ったように（`nvim_input`）渡すか。置いたカーソルの重点モードか、`ZZ_VIM_TYPED=1` のとき。
-/// 置いたカーソルで繰り返すのは Neovim の主ループで、`feedkeys(…, "tx")` で渡すと Normal モードの変更を繰り返さない
-/// （Insert モードで打ったものは繰り返す）。`nvim_input` で渡したキーは主ループが読む
-fn typed_input() -> bool {
-    std::env::var("ZZ_VIM_FOCUS").is_ok_and(|name| name == "placed-cursors")
-        || setting("ZZ_VIM_TYPED", 0) != 0
-}
-
-/// `nvim_input` に渡す、Vim の文字列（`"…"`）の中身。`<Esc>` などはそのまま、`<` は `<lt>` にする
-fn input_string(keys: &str) -> String {
-    let mut out = String::new();
-    let mut rest = keys;
-    while let Some(ch) = rest.chars().next() {
-        if ch == '<'
-            && let Some(close) = rest.find('>')
-            && SPECIAL_KEYS.contains(&&rest[1..close])
-        {
-            out.push_str(&rest[..=close]);
-            rest = &rest[close + 1..];
-            continue;
-        }
-        match ch {
-            '<' => out.push_str("<lt>"),
-            '\\' => out.push_str("\\\\"),
-            '"' => out.push_str("\\\""),
-            _ => out.push(ch),
-        }
-        rest = &rest[ch.len_utf8()..];
-    }
-    out
-}
-
 /// Vim の文字列（`"…"`）の中身。`<Esc>` などは `\<Esc>` にする
 fn vim_string(keys: &str) -> String {
     let mut out = String::new();
@@ -1612,21 +1378,12 @@ fn run_nvim(case: &Case, dir: &Path) -> Option<Outcome> {
         position.display()
     );
     let write_text = format!("wq! {}", output.display());
-    // キーを打ったように渡すなら（[`Input::Typed`]）、Normal モードに戻してから位置と中身を書き出すところまで、
-    // 主ループに読ませる（`-c` は先に終わるので、`q!` を後ろに置かない）
-    let commands = if case.input == Input::Typed {
-        vec![format!(
-            "call nvim_input(\"{}<C-\\\\><C-n>:{write_position}<CR>:{write_text}<CR>\")",
-            input_string(&keys)
-        )]
-    } else {
-        vec![
-            format!("call feedkeys(\"{}\", \"tx\")", vim_string(&keys)),
-            write_position,
-            write_text,
-            "q!".to_string(),
-        ]
-    };
+    let commands = [
+        format!("call feedkeys(\"{}\", \"tx\")", vim_string(&keys)),
+        write_position,
+        write_text,
+        "q!".to_string(),
+    ];
     let mut child = Process::new(nvim_program())
         // 利用者の設定・プラグイン・shada を読まず、スワップファイルを作らない
         .args(["--clean", "--headless", "-n", "-i", "NONE"])
@@ -1694,7 +1451,6 @@ fn run_zz_noting(case: &Case) -> Option<(Outcome, Option<Skip>)> {
         let mut vim = start_zz(case);
         let concatenated = case.commands.concat();
         let keys = key_tokens(&concatenated);
-        let mut repeats = CursorRepeats::default();
         let mut known = None;
         let mut typed = Typed::default();
         // 消すものがない `c` をしたか（そのあとに貼ると Neovim と違う。[`changed_nothing`]）
@@ -1708,8 +1464,7 @@ fn run_zz_noting(case: &Case) -> Option<(Outcome, Option<Skip>)> {
         // テキストが変わるたびに追う）
         let mut emptied_newline = EmptiedNewline::new(&vim.text);
         let mut uncounted_last_line = UncountedLastLine::default();
-        for (index, &key) in keys.iter().enumerate() {
-            repeats.before(&vim, index);
+        for &key in &keys {
             known = known
                 .or_else(|| known_difference(&vim, key, typed))
                 .or((changed_nothing_before && pastes(&vim, key)).then_some(Skip::ChangedNothing))
@@ -1756,9 +1511,6 @@ fn run_zz_noting(case: &Case) -> Option<(Outcome, Option<Skip>)> {
             emptied_newline.note(&vim.text);
             changed_nothing_before |= before
                 .is_some_and(|(text, registers)| changed_nothing(&vim, key, &text, &registers));
-            if known.is_none() {
-                known = repeats.after(&vim, case, &keys[..=index]);
-            }
         }
         let text = vim.text.as_str().to_string();
         let offset = vim.selection.start.min(text.len());
@@ -1812,124 +1564,6 @@ fn start_zz(case: &Case) -> Harness {
     // `--headless` の Neovim は 80 列の画面に折り返す（`g0` `g$` の段）
     vim.wrap_at(80);
     vim
-}
-
-/// 置いたカーソルで繰り返したコマンドが、zz がわざと Neovim と違えている所に当たったかを見分ける
-/// （[`Skip::MainCursorChangedNothing`]・[`Skip::CursorsReachEachOther`]）。
-///
-/// 見分けるには、コマンドを始めたときの状態から、主のカーソルと置いたカーソルのそれぞれだけで同じキーを打ち直し、
-/// 1 つずつの編集の範囲を求める（[`Harness`] は写せないので、例の頭から打ち直す。置いたカーソルの例は短い）
-#[derive(Debug, Default)]
-struct CursorRepeats {
-    /// 今のコマンドの最初のキーの番号（打ちかけのない Normal モードで受けたキー）
-    command_start: usize,
-}
-
-impl CursorRepeats {
-    /// キー `index` を打つ前
-    fn before(&mut self, vim: &Harness, index: usize) {
-        if matches!(vim.vim.mode, Mode::Normal) && vim.vim.pending.is_idle() {
-            self.command_start = index;
-        }
-    }
-
-    /// `keys`（例の頭から今打ったキーまで）の最後のキーを打ったあと: 置いたカーソルで変更を繰り返したなら、
-    /// わざと違えている所に当たったか
-    fn after(&self, vim: &Harness, case: &Case, keys: &[&str]) -> Option<Skip> {
-        // 置いたカーソルが変更で主のカーソルの所に寄せられてまとまると、繰り返す数は 0 になる（それも見る）
-        let Some(CursorsEvent::Cascaded { .. }) = vim.vim.cursors_event() else {
-            return None;
-        };
-        let (prefix, command) = keys.split_at(self.command_start);
-        let start = replayed(case, prefix);
-        let main = start.selection.start;
-        let mut cursors: Vec<usize> = start.vim.placed_cursors().to_vec();
-        cursors.push(main);
-        cursors.sort_unstable();
-        cursors.dedup();
-        let before = start.text.as_str().to_string();
-        let spans: Vec<(usize, Option<Range<usize>>)> = cursors
-            .iter()
-            .map(|&at| (at, alone(case, prefix, command, at, &before)))
-            .collect();
-        // 主のカーソルが何も変えなかったのに、置いたカーソルのそれぞれで繰り返した
-        if spans.iter().any(|(at, span)| *at == main && span.is_none()) {
-            return Some(Skip::MainCursorChangedNothing);
-        }
-        let reaches = spans.iter().enumerate().any(|(index, (_, span))| {
-            let Some(span) = span else {
-                return false;
-            };
-            spans.iter().enumerate().any(|(other, (at, other_span))| {
-                other != index
-                    && (span.start <= *at && *at <= span.end
-                        || other_span
-                            .as_ref()
-                            .is_some_and(|other_span| spans_meet(span, other_span)))
-            })
-        });
-        reaches.then_some(Skip::CursorsReachEachOther)
-    }
-}
-
-/// 例の始めの状態から `keys` を打った zz
-fn replayed(case: &Case, keys: &[&str]) -> Harness {
-    let mut vim = start_zz(case);
-    for key in keys {
-        vim.keys(key);
-    }
-    vim
-}
-
-/// `prefix` を打った状態で、置いたカーソルを外し、主のカーソルを `at` に置いて `command` を打ったときの編集の範囲
-/// （打つ前のテキスト `before` の位置）。テキストが変わらなければ `None`
-fn alone(
-    case: &Case,
-    prefix: &[&str],
-    command: &[&str],
-    at: usize,
-    before: &str,
-) -> Option<Range<usize>> {
-    let mut vim = replayed(case, prefix);
-    vim.vim.memory.placed = PlacedCursors::default();
-    vim.vim.memory.cascade_origin = None;
-    vim.selection = at..at;
-    for key in command {
-        vim.keys(key);
-    }
-    edited_span(before, vim.text.as_str(), at)
-}
-
-/// `before` を `after` に変えた 1 つの編集の範囲（`before` の位置）。同じ文字が並んでいて位置が決まらないときは、
-/// `near` に近い所にする（1 つのカーソルの編集は、そのカーソルの近くで起きる）。変わっていなければ `None`
-fn edited_span(before: &str, after: &str, near: usize) -> Option<Range<usize>> {
-    if before == after {
-        return None;
-    }
-    let (old, new) = (before.as_bytes(), after.as_bytes());
-    let shorter = old.len().min(new.len());
-    let prefix = old.iter().zip(new).take_while(|(a, b)| a == b).count();
-    let suffix = old
-        .iter()
-        .rev()
-        .zip(new.iter().rev())
-        .take_while(|(a, b)| a == b)
-        .count();
-    // 前と後ろの同じ所の長さの和は、短いほうの長さまで。その中で頭の長さを動かせる
-    let kept = (prefix + suffix).min(shorter);
-    let start = near.clamp(kept.saturating_sub(suffix), prefix.min(kept));
-    Some(start..old.len() - (kept - start))
-}
-
-/// 2 つのカーソルの編集の範囲が、順に当てると結果が変わるほど重なるか: 空でない範囲どうしが重なる、空の範囲
-/// （入れただけ）がほかの範囲の中にある、同じ所に入れた
-fn spans_meet(a: &Range<usize>, b: &Range<usize>) -> bool {
-    match (a.is_empty(), b.is_empty()) {
-        (false, false) => a.start < b.end && b.start < a.end,
-        (true, false) => b.start < a.start && a.start < b.end,
-        (false, true) => a.start < b.start && b.start < a.end,
-        (true, true) => a.start == b.start,
-    }
 }
 
 /// zz が保存するテキスト: 空にしてから入れ直したテキストには、Shell が保存で終わりの改行を戻す（Vim が行として
@@ -2157,7 +1791,7 @@ fn control_after_prefix(vim: &Harness, key: &str) -> bool {
         )
         .is_none(),
         Some(Continuation::Char(_)) => true,
-        Some(Continuation::TextObject(_) | Continuation::PlaceAtMatches(_)) | None => false,
+        Some(Continuation::TextObject(_)) | None => false,
     }
 }
 
@@ -3556,7 +3190,6 @@ fn only_pastes_after_changes_with_nothing_to_delete_are_skipped() {
             lines: vec!["ab".to_string(), String::new(), "cd".to_string()],
             cursor: (1, 0),
             commands: vec![keys.to_string()],
-            input: Input::Fed,
         };
         run_zz_noting(&case).and_then(|(_, known)| known).is_some()
     };
@@ -3659,8 +3292,6 @@ fn every_skip_has_a_case() {
             Skip::EmptyUndoStep => ("|ab", "<<u"),
             Skip::EmptyLastLineRewound => ("|ab", "] u<C-r>"),
             Skip::ControlAfterPrefix => ("a|bc", "xuZ<C-r>"),
-            Skip::MainCursorChangedNothing => ("|!a\nbc", "jQk~"),
-            Skip::CursorsReachEachOther => ("  foo b|ar\n ", "0QwQdd"),
         };
         assert_eq!(skipped(marked, keys), Some(skip), "{marked:?} {keys:?}");
     }
@@ -5303,7 +4934,6 @@ fn each_focus_makes_the_keys_of_its_own_thread() {
         ("replace-erase", &["<BS>", "<C-w>", "<C-u>"]),
         ("format-undo", &["gq", "gw"]),
         ("trailing-line", &["@q", "d"]),
-        ("placed-cursors", &["Q", "zq", "<C-l>", "]C", "[C"]),
         // `.` は前の整形の繰り返し（[`format_case`] はそれだけの例も作る）
         ("format", &["gq", "gw", "."]),
     ];

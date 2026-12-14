@@ -456,7 +456,7 @@ impl<'a, T: TextSource + ?Sized> Step<'_, 'a, T> {
         self.search_repeatedly(&pattern, SmartCase::Ignored, word.start, direction);
     }
 
-    /// `*` `#` `g*` `g#` `zq*` `zq#`: カーソルの上か後ろの単語（[`crate::vim::text::VimText::identifier_at_or_after`]）を、
+    /// `*` `#` `g*` `g#`: カーソルの上か後ろの単語（[`crate::vim::text::VimText::identifier_at_or_after`]）を、
     /// 直前の検索にする（強調も出し、オフセットは外す）。`whole` なら単語全体として探すパターン。単語がなければ
     /// 知らせて `None`。探すパターンと、単語の範囲を返す
     pub(super) fn search_for_word(
@@ -488,30 +488,6 @@ impl<'a, T: TextSource + ?Sized> Step<'_, 'a, T> {
         });
         self.vim.memory.search_offset = SearchOffset::default();
         Some((pattern, range))
-    }
-
-    /// `zq` が置く所: パターンの一致すべての頭を、Normal モードで置ける位置にして前から順に（重なったものは 1 つ）。
-    /// `limit` 個を超えたら、そこで打ち切る（`limit` + 1 個を返す）。パターンが正しくなければ知らせて `None`
-    pub(super) fn match_positions(
-        &mut self,
-        pattern: &str,
-        smart_case: SmartCase,
-        limit: usize,
-    ) -> Option<Vec<usize>> {
-        let haystack = self.haystack(pattern, smart_case, Quiet::No)?;
-        let mut positions: Vec<usize> = Vec::new();
-        // 一致の頭は前へしか進まず、置ける位置に丸めても順は変わらないので、重なるのは隣どうしだけ
-        for range in haystack.matches_from(0) {
-            let at = self.text.clamp_normal(range.start);
-            if positions.last() == Some(&at) {
-                continue;
-            }
-            positions.push(at);
-            if positions.len() > limit {
-                break;
-            }
-        }
-        Some(positions)
     }
 
     /// Visual の `*` `#`: 選んだ文字列をそのまま探す（Neovim の既定の割り当て。`/` の検索と同じく smartcase が

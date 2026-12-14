@@ -20,7 +20,6 @@ mod input;
 mod jumplist;
 pub mod keymap;
 mod number;
-mod placed_cursors;
 mod state;
 mod text;
 mod undo_groups;
@@ -48,7 +47,6 @@ pub use input::{Event, SelectionHead, View, Viewport, VisibleLines};
 pub use input::{ScreenRow, ScreenRows, Wrap};
 pub use jumplist::KeptJumps;
 pub use keymap::Place;
-pub use placed_cursors::{CursorsEvent, PlacedBy, PlacedCursors, Refusal};
 pub use state::Settings;
 pub use text::{grapheme_width, normal_mode_paste};
 pub use undo_groups::{StepCut, UndoGroups};
@@ -56,8 +54,6 @@ pub use undo_groups::{StepCut, UndoGroups};
 /// Ex コマンドの読み取り（`:` のパレットのテストが、選んだ行で渡すものと打ったものを読んだ結果で比べる）
 #[cfg(test)]
 pub(crate) use ex::{ExCommand, Lines};
-
-use std::ops::Range;
 
 use crate::key::{Key, KeyInput, Modifier, VimKey};
 use crate::pattern::Direction;
@@ -159,10 +155,6 @@ pub struct Vim {
     /// 次の段の飛ぶ前の位置として覚える残りの数（Neovim は段ごとに戻す前のカーソルで `setpcmark` する）。ほかの
     /// 知らせやキーを受けたら 0
     rewind_jumps: usize,
-    /// 直前の [`Vim::handle`] で、置いたカーソルに起きたこと（[`Vim::cursors_event`]）
-    cursors_event: Option<CursorsEvent>,
-    /// 直前の [`Vim::handle`] を始めたときの置いたカーソル（[`Vim::placed_cursors_before_key`]）
-    placed_before_key: PlacedCursors,
     /// 打ち始めのカーソル（[`UndoOrigin`]）。そのコマンドの最初の編集の前に、エディタへ伝えたら捨てる
     /// （[`VimEffect::CursorBeforeChange`]）
     undo_origin: Option<UndoOrigin>,
@@ -194,8 +186,6 @@ impl Vim {
             selected_through_final_newline: false,
             rewind_column: text::DisplayColumn::At(0),
             rewind_jumps: 0,
-            cursors_event: None,
-            placed_before_key: PlacedCursors::default(),
             undo_origin: None,
         }
     }
@@ -261,18 +251,13 @@ impl Vim {
     /// テキストと同じく、最後の改行は最後の行の終わりの印）
     pub fn text_reloaded(&mut self) {
         self.trailing_line = TrailingLine::Forgotten;
-        // 置いたカーソルと前の組も消す（読み直した中身では、置いた所が同じ字を指すとは限らない）
-        self.memory.placed = PlacedCursors::default();
-        self.memory.last_placed = None;
-        self.memory.cascade_origin = None;
     }
 
     /// 読み込み中のタブ（仮の画面）に、読んだ中身を入れた（`text` は入れたあとのテキスト、`cursor` は入れたあとの
     /// カーソル）。画面を作り直さないので、モード・打ちかけのキー・開いているコマンドライン・レジスタ・マクロ・検索の語・
     /// 直前の変更（`.`）はそのまま続く。
     ///
-    /// - 読み直したとき（[`Self::text_reloaded`]）と同じく、終わりの空の行の覚え・置いたカーソルを
-    ///   捨てる
+    /// - 読み直したとき（[`Self::text_reloaded`]）と同じく、終わりの空の行の覚えを捨てる
     /// - 開いているコマンドラインの起点（取り消したときに戻す所・インクリメンタル検索の起点）と、Visual モードの選択
     ///   （コマンドラインが覚えている Visual も）を、入れたあとのカーソルに置き直す。打ち始めのカーソルも置き直す
     /// - 空の中身で覚えた場所（マーク・飛ぶ前の位置・最後に Insert モードを抜けた位置・直前の Visual の選択・ジャンプの
@@ -388,7 +373,6 @@ impl Vim {
                 crate::key::Key::Char('i'),
                 crate::key::Millis(0),
             )],
-            resumed: true,
             ..state::ChangeRecording::default()
         });
     }
@@ -463,90 +447,6 @@ impl Vim {
     #[must_use]
     pub const fn ran_ex(&self) -> Option<&'static str> {
         self.ran_ex
-    }
-
-    /// 置いたカーソル（バイトオフセットの昇順・重複なし。主のカーソルと同じ所のものも含む）。Shell が描く
-    #[must_use]
-    pub fn placed_cursors(&self) -> &[usize] {
-        self.memory.placed.as_slice()
-    }
-
-    /// 直前のキー（[`Vim::handle`]）を始めたときの置いたカーソル。エディタは、キーの依頼を当てる前に、元に戻す段の
-    /// 変える前の組として預ける（[`crate::text::history::EditHistory::set_placed_before`]。cascade で変わる前の組）
-    #[must_use]
-    pub fn placed_cursors_before_key(&self) -> &[usize] {
-        self.placed_before_key.as_slice()
-    }
-
-    /// 元に戻した・やり直したあと、置いたカーソルを段が覚えていた組にする
-    /// （[`crate::text::history::Replay::restored_placed`]。Neovim は、消した所にあった置いたカーソルも元の字の上へ
-    /// 戻す）。エディタは、パッチを当てて置いたカーソルを追従させたあとに呼ぶ
-    pub fn restore_placed_cursors(&mut self, positions: &[usize]) {
-        if let Ok(placed) = PlacedCursors::new(positions.iter().copied()) {
-            self.memory.placed = placed;
-        }
-    }
-
-    /// 置いたカーソルか前の組（`gQ` で戻すもの）を持っていて、Vim の外の編集を知らせてほしいか
-    /// （[`Vim::text_edited`]）。持っていない間は知らせなくてよい
-    #[must_use]
-    pub fn follows_edits(&self) -> bool {
-        !self.memory.placed.is_empty() || self.memory.last_placed.is_some()
-    }
-
-    /// Vim の外の編集の知らせ: テキストの `replaced` にあった `old` を `new` に置き換えた（打鍵・日本語入力の確定・
-    /// 貼り付け・元に戻す・やり直す・エディタに任せた Enter や Tab など）。置いたカーソルと前の組を、前後の同じ所を
-    /// 除いた変わった所（`placed_cursors::narrowed`）に追従させる。
-    ///
-    /// Vim が頼んだ置き換え（[`VimEffect::Replace`]）は Vim が自分で数えるので、知らせない（2 度ずらす）。
-    /// Insert モードで打った文字列は、ちょうどその位置の置いたカーソルの字の前に入る（`Follow::Push`）
-    pub fn text_edited(&mut self, replaced: &Range<usize>, old: &str, new: &str) {
-        let (span, inserted) = placed_cursors::narrowed(replaced, old, new);
-        let follow = if matches!(self.mode, Mode::Insert(_)) {
-            Follow::Push
-        } else {
-            Follow::Shift
-        };
-        self.shift_cursors(&span, inserted, follow);
-    }
-
-    /// 置いたカーソル・前の組・変更を始めたときの主のカーソルを、編集に追従させる
-    fn shift_cursors(&mut self, replaced: &Range<usize>, inserted: usize, follow: Follow) {
-        let memory = &mut self.memory;
-        match follow {
-            Follow::Shift => memory.placed.shift(replaced, inserted),
-            Follow::Push => memory
-                .placed
-                .push(replaced, inserted, memory.cascade_origin),
-        }
-        if let Some(last) = &mut memory.last_placed {
-            last.shift(replaced, inserted);
-        }
-        if let Some(origin) = &mut memory.cascade_origin {
-            *origin = placed_cursors::shifted(*origin, replaced, inserted);
-        }
-    }
-
-    /// Vim が頼んだ置き換え（主のカーソルの変更）に、置いたカーソルを追従させる。ちょうどその位置に入った文字列は、
-    /// 置いたカーソルの字の前に入る（[`Follow::Push`]。`O` で開いた行の上の行頭のカーソルは、元の行と一緒に下がる）
-    fn follow_requested_edit(&mut self, replaced: &Range<usize>, inserted: usize) {
-        self.shift_cursors(replaced, inserted, Follow::Push);
-    }
-
-    /// 置いたカーソルを消す（Vim の外で複数の選択を作った: 「次の同じ語を選ぶ」。2 つの仕組みを同時に持たない）。
-    /// `main` は主のカーソル（`gQ` で、消した組と一緒に戻す）
-    pub fn clear_placed_cursors(&mut self, main: usize) {
-        if self.memory.placed.is_empty() {
-            return;
-        }
-        let cursors = std::mem::take(&mut self.memory.placed);
-        self.memory.last_placed = Some(placed_cursors::LastPlaced { cursors, main });
-    }
-
-    /// 直前の [`Vim::handle`] で、置いたカーソルに起きたこと（Shell がログに書く）
-    #[must_use]
-    pub fn cursors_event(&self) -> Option<CursorsEvent> {
-        self.cursors_event
     }
 
     /// 打ったキーでなく、再生するキーを処理しているか（`.`・マクロ・`:g` の中・回数付きの打ち直し）
@@ -730,17 +630,6 @@ impl Vim {
         event: Event<'_>,
         view: &View<'_, T>,
     ) -> Reaction {
-        self.placed_before_key.clone_from(&self.memory.placed);
         engine::handle(self, event, view)
     }
-}
-
-/// 編集への置いたカーソルの追従のしかた
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Follow {
-    /// ちょうどその位置に入った文字列の前に残る（[`placed_cursors::shifted`]。元に戻す・貼り付けなど）
-    Shift,
-    /// ちょうどその位置に入った文字列の後ろへずれる（[`placed_cursors::pushed`]。主のカーソルの変更と、Insert モードで
-    /// 打った文字列。変更を始めたときに主のカーソルの所にあったカーソルは、主のカーソルと一緒に動くので前に残る）
-    Push,
 }

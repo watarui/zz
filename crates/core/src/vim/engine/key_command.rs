@@ -1,7 +1,7 @@
 //! キーの割り当ての表で、モーションでもオペレータでもないコマンド（[`KeyCommand`]）に当たったキーを実行する
 //!
 //! 表が決めるのは「どのキーか」だけで、実行のあとの片付け（打ちかけのキーを捨てる）の規則はここに残す。
-//! ほとんどのコマンドは実行のあとに打ちかけを捨てる。捨てないのは、次のキーを待つ `q` `zq` と、モーションとして
+//! ほとんどのコマンドは実行のあとに打ちかけを捨てる。捨てないのは、次のキーを待つ `q` と、モーションとして
 //! 動く `;` `,`（片付けはモーションの側がする）。
 
 use crate::pattern::Direction;
@@ -20,13 +20,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             // 次のキー（記録先のレジスタ）を待つので、打ちかけを残す
             KeyCommand::ToggleRecording => return self.record_or_stop(),
             KeyCommand::RepeatFind { reversed } => return self.repeat_find(reversed),
-            // 次のキー（どの一致に置くか）を待つので、打ちかけを残す
-            KeyCommand::PlaceAtMatches => return self.wait_for_matches_key(),
-            KeyCommand::ToggleCursor => self.toggle_cursor(),
-            KeyCommand::PlaceCursorsOnLines => self.place_cursors_on_lines(),
-            KeyCommand::ClearCursors => self.clear_cursors(),
-            KeyCommand::RestoreCursors => self.restore_cursors(),
-            KeyCommand::StepCursor(direction) => self.step_cursor(direction),
+            KeyCommand::NoHighlight => self.hide_search_highlight(),
             KeyCommand::Insert(at) => self.insert_at(at),
             KeyCommand::ReplaceMode => {
                 let count = self.take_count();

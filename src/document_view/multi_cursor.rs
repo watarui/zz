@@ -45,12 +45,6 @@ impl DocumentView {
             .map(|(range, _)| range)
             .collect();
         let selection = selections.first().cloned().unwrap_or_default();
-        // Vim の `Q` で置いたカーソルは消す（2 つの仕組みを同時に持たない。`gQ` で戻せる）
-        let placed = self.vim.machine.placed_cursors().len();
-        if placed > 0 {
-            self.vim.machine.clear_placed_cursors(selection.start);
-            log::debug!("cursors.cleared count={placed}");
-        }
         // 主の選択が空なら、カーソルのある語を選んで始め直す（ほかの選択は消える）
         if selection.is_empty() {
             let Some(word) = occurrence::word_at(&text, selection.start) else {

@@ -107,7 +107,7 @@ pub enum Lead {
     G,
     /// `Z`（`ZZ` `ZQ`）
     Z,
-    /// `z`（`zt` `zz` `zb` `zq`）
+    /// `z`（`zt` `zz` `zb`）
     Scroll,
     /// `]`（Forward）`[`（Backward）
     Bracket(Direction),
@@ -326,18 +326,8 @@ pub enum KeyCommand {
     CommandLine(CommandLineKind),
     /// マクロの記録を止める。記録中でなければ、記録先のレジスタを待つ（`q`）
     ToggleRecording,
-    /// 次に打つ検索のキー（`n` `N` `*` `#` `gn`）の一致すべてにカーソルを置く（`zq`。主のカーソルは動かさない）
-    PlaceAtMatches,
-    /// 主のカーソルの所にカーソルを置く。もう置いてあれば外す（`Q`。`1Q` は置くだけ、`2Q` は外すだけ）
-    ToggleCursor,
-    /// 選択のかかる各行に、主のカーソルの列でカーソルを置いて Normal モードへ（Visual の `Q`）
-    PlaceCursorsOnLines,
-    /// 置いたカーソルを消し（前の組として覚える）、検索の強調も消す（`Ctrl-L`。`:nohlsearch` と同じ）
-    ClearCursors,
-    /// 前の組（消した置いたカーソル）と、消したときの主のカーソルの位置を戻す（`gQ`。置いてある間は何もしない）
-    RestoreCursors,
-    /// 主のカーソルを、次（Forward）・前の置いたカーソルへ回数分だけ移す。端では反対の端へ回る（`]C` `[C`）
-    StepCursor(Direction),
+    /// 検索の強調を消す（`Ctrl-L`。`:nohlsearch` と同じ。Neovim の既定の `Ctrl-L`）
+    NoHighlight,
     /// 半画面（`half`）/ 1 画面スクロールする（`Ctrl-D` `Ctrl-U` `Ctrl-F` `Ctrl-B`）
     ScrollPage { half: bool, direction: Direction },
     /// 表示を回数分の行だけスクロールする（`Ctrl-E` `Ctrl-Y`）
@@ -702,9 +692,6 @@ pub const VIM: &[Binding] = &[
         KeyCommand::CommandLine(CommandLineKind::Ex),
     ),
     command('q', NO_OPERATOR, KeyCommand::ToggleRecording),
-    // 置いたカーソル（Neovim 0.13 から。マクロを再生する Vim の `Q` ではない）
-    command('Q', NORMAL, KeyCommand::ToggleCursor),
-    command('Q', VISUAL, KeyCommand::PlaceCursorsOnLines),
     // Ctrl
     ctrl('r', NORMAL, Bound::Command(KeyCommand::Redo)),
     // `d` のあとの `Ctrl-R` もやり直す（Neovim はオペレータごと捨てる）
@@ -740,7 +727,7 @@ pub const VIM: &[Binding] = &[
         NORMAL,
         Bound::Command(KeyCommand::Jump(Direction::Forward)),
     ),
-    ctrl('l', NORMAL, Bound::Command(KeyCommand::ClearCursors)),
+    ctrl('l', NORMAL, Bound::Command(KeyCommand::NoHighlight)),
     // `g` のあと
     motion('g', Motion::FirstLine(None)).after(Lead::G),
     motion('e', Motion::WordEndBackward { big: false }).after(Lead::G),
@@ -833,9 +820,6 @@ pub const VIM: &[Binding] = &[
     ctrl('a', VISUAL, Bound::Command(increment(Sign::Add, true))).after(Lead::G),
     ctrl('x', VISUAL, Bound::Command(increment(Sign::Subtract, true))).after(Lead::G),
     // `g` のあとのキーガイドは帯に収まる数まで。めったに打たないので出さない
-    command('Q', NORMAL, KeyCommand::RestoreCursors)
-        .after(Lead::G)
-        .unlisted(),
     // `Z` のあと
     command('Z', NORMAL, KeyCommand::SaveAndClose).after(Lead::Z),
     command('Q', NORMAL, KeyCommand::CloseWithoutSaving).after(Lead::Z),
@@ -843,8 +827,6 @@ pub const VIM: &[Binding] = &[
     scroll_to('t', ScreenPosition::Top),
     scroll_to('z', ScreenPosition::Center),
     scroll_to('b', ScreenPosition::Bottom),
-    // 検索の一致すべてにカーソルを置く（Normal だけ。続けて打つ検索のキーを待つ）
-    command('q', NORMAL, KeyCommand::PlaceAtMatches).after(Lead::Scroll),
     // `]` `[` のあと
     motion('c', Motion::DiffChange(Direction::Forward)).after(Lead::Bracket(Direction::Forward)),
     motion('c', Motion::DiffChange(Direction::Backward)).after(Lead::Bracket(Direction::Backward)),
@@ -879,10 +861,6 @@ pub const VIM: &[Binding] = &[
     command(' ', NORMAL, KeyCommand::BlankLines(Direction::Forward))
         .after(Lead::Bracket(Direction::Forward)),
     command(' ', NORMAL, KeyCommand::BlankLines(Direction::Backward))
-        .after(Lead::Bracket(Direction::Backward)),
-    command('C', NORMAL, KeyCommand::StepCursor(Direction::Forward))
-        .after(Lead::Bracket(Direction::Forward)),
-    command('C', NORMAL, KeyCommand::StepCursor(Direction::Backward))
         .after(Lead::Bracket(Direction::Backward)),
 ];
 
@@ -1164,7 +1142,7 @@ mod tests {
     }
 
     /// Vim が取る Ctrl のキーは、表に Ctrl の行がある 14 文字（やり直す・矩形選択・スクロール・数を足す / 引く・
-    /// 前にいたタブ・ジャンプリスト・置いたカーソルを消す）
+    /// 前にいたタブ・ジャンプリスト・検索の強調を消す）
     #[test]
     fn control_keys_taken_are_the_fourteen_vim_uses() {
         let taken: String = (' '..='~').filter(|&ch| binds_ctrl(VIM, ch)).collect();

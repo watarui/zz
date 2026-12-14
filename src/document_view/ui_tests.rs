@@ -39,7 +39,6 @@ mod mode_badge;
 mod multi_cursor;
 mod normal_mode_selection;
 mod os_notices;
-mod placed_cursors;
 mod read_only_entries;
 mod replace_mode;
 mod right_click_menus;

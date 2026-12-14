@@ -30,8 +30,8 @@ use super::keymap::{self, Binding, Bound, Lead, Leader, Place, VimKey, place};
 
 pub(crate) mod overview;
 use super::state::{
-    CharCommand, Continuation, Mark, MatchesKeyWait, Memory, Mode, Operator, Pending,
-    READ_ONLY_REGISTERS, Register, ReplayStep,
+    CharCommand, Continuation, Mark, Memory, Mode, Operator, Pending, READ_ONLY_REGISTERS,
+    Register, ReplayStep,
 };
 
 /// 続きのキーを待ち始めてからキーガイドを出すまでの間。すぐ次を打つ人には見えない
@@ -100,10 +100,8 @@ pub enum Waiting {
     G(Place),
     /// `Z`（`ZZ` `ZQ`）
     Close,
-    /// `z`（`zt` `zz` `zb`。Normal では `zq` も）
+    /// `z`（`zt` `zz` `zb`）
     Scroll(Place),
-    /// `zq`（どの一致にカーソルを置くかの検索のキー）
-    PlaceAtMatches,
     /// オペレータ（`d` `c` `y` `>` `<` `gu` `gU` `g~`）のあと
     Operator(Operator),
     /// オペレータ・Visual モードのあとの `i` `a`
@@ -228,7 +226,6 @@ fn sources<'a>(
         Waiting::G(_)
         | Waiting::Close
         | Waiting::Scroll(_)
-        | Waiting::PlaceAtMatches
         | Waiting::Operator(_)
         | Waiting::TextObject
         | Waiting::SetMark
@@ -377,9 +374,6 @@ fn waiting(mode: &Mode, pending: &Pending) -> Option<Waiting> {
             CharCommand::Play => Waiting::Play,
             CharCommand::Replace | CharCommand::Find(_) => return None,
         },
-        Some(Continuation::PlaceAtMatches(MatchesKeyWait::First)) => Waiting::PlaceAtMatches,
-        // `zqg` のあとは `n`（`gN` も）だけなので、出さない
-        Some(Continuation::PlaceAtMatches(MatchesKeyWait::AfterG)) => return None,
         None => Waiting::Operator(operator?),
     })
 }
@@ -456,16 +450,6 @@ pub const JUMP_MARK: &[GuideEntry] = &[
 pub const RECORD: &[GuideEntry] = &[
     entry("a-z", crate::text!("Record a macro")),
     entry("A-Z", crate::text!("Append to a macro")),
-];
-
-/// `zq` のあと: 一致すべてにカーソルを置く検索のキー
-pub const PLACE_AT_MATCHES: &[GuideEntry] = &[
-    entry("n N", crate::text!("Every match of the last search")),
-    entry(
-        "* #",
-        crate::text!("Every match of the word under the cursor"),
-    ),
-    entry("g", crate::text!("gn: every match of the last search")),
 ];
 
 pub const PLAY: &[GuideEntry] = &[
@@ -547,7 +531,6 @@ impl Waiting {
             // `Z` は Normal でだけ待つ
             Self::Close => after(Lead::Z, Place::Normal),
             Self::Scroll(place) => after(Lead::Scroll, place),
-            Self::PlaceAtMatches => listed(&[PLACE_AT_MATCHES]),
             Self::Bracket(direction, place) => after(Lead::Bracket(direction), place),
             Self::Operator(operator) => KeyGuide::listing(
                 match operator {

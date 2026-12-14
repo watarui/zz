@@ -30,7 +30,6 @@
 //! | `engine/read_only.rs` | 読むだけのレジスタ（`".` `":` `"/` `"%`。`".p` で入力し直す・書こうとしたら断る） |
 //! | `engine/repeat.rs` | `.` の記録と繰り返し |
 //! | `engine/macros.rs` | マクロ（`q` で記録、`@` で再生） |
-//! | `engine/placed_cursors.rs` | 置いたカーソル（`Q` `gQ` `Ctrl-L` `]C` `[C`）と、主のカーソルの変更をそれぞれで繰り返す（cascade） |
 //! | `engine/marks.rs` | 印（`m` `'` `` ` `` `:marks`）と、ジャンプリスト（`Ctrl-O` `Ctrl-I`）。飛ぶ前の位置を覚える所 |
 //! | `engine/search.rs` | 検索（`/` `?` の確定、`n` `N` `*` `#`） |
 //! | `engine/command_line.rs` | コマンドライン（`/` `?` `:`）を開く・入力・確定・取り消し |
@@ -59,7 +58,6 @@ mod motion;
 mod normal;
 mod one_command;
 mod operator;
-mod placed_cursors;
 mod read_only;
 mod register;
 mod repeat;
@@ -86,8 +84,6 @@ use super::state::{
 };
 use super::text::{DisplayColumn, VimText};
 
-pub(super) use repeat::changed_span;
-
 pub(super) fn handle<T: TextSource + ?Sized>(
     vim: &mut Vim,
     event: Event<'_>,
@@ -101,7 +97,6 @@ pub(super) fn handle<T: TextSource + ?Sized>(
     let typing = vim.mode().types_text();
     if outermost {
         vim.ran_ex = None;
-        placed_cursors::begin_key(vim, &event, view.selection.start);
         note_undo_origin(vim, event, view);
     }
     if vim.mode.visual().is_none() {
@@ -140,9 +135,7 @@ pub(super) fn handle<T: TextSource + ?Sized>(
         text,
         view,
         out: Vec::new(),
-        finished_change: false,
         escaped_visual: false,
-        left_insert: None,
     };
     let handled = step.dispatch(event, rewind_jumps);
     if !handled {
@@ -152,7 +145,6 @@ pub(super) fn handle<T: TextSource + ?Sized>(
     if one_command {
         step.finish_one_command(event, visual, pending);
     }
-    step.finish_key_at_cursors(one_command);
     // 中の再生（`.`・マクロ）もこの入口を通る。ここで立てなければ、そこで決めたものを残す
     if unterminated && step.out.iter().any(is_vim_edit) {
         step.vim.trailing_line = TrailingLine::Edited;
@@ -164,8 +156,7 @@ pub(super) fn handle<T: TextSource + ?Sized>(
 }
 
 /// 外側の入口で受ける `event` が、コマンドの最初のキーか: 打ちかけのない Normal モードで受けたキーで、Insert モードの
-/// `Ctrl-O` のコマンドの中でない（元に戻す段の打ち始め [`UndoOrigin`] と、置いたカーソルの打ち始め
-/// [`super::state::Memory::cascade_origin`] を決める）
+/// `Ctrl-O` のコマンドの中でない（元に戻す段の打ち始め [`UndoOrigin`] を決める）
 pub(super) fn starts_command(vim: &Vim, event: &Event<'_>) -> bool {
     matches!(event, Event::Key(_))
         && matches!(vim.mode, Mode::Normal)
@@ -180,8 +171,7 @@ pub(super) fn starts_command(vim: &Vim, event: &Event<'_>) -> bool {
 fn note_undo_origin<T: TextSource + ?Sized>(vim: &mut Vim, event: Event<'_>, view: &View<'_, T>) {
     let revision = view.history.map(EditHistory::revision);
     vim.undo_origin = vim.undo_origin.filter(|origin| origin.revision == revision);
-    // `:norm` が押すキーも、始めたコマンドの中（元に戻す段は、`:norm` を始めた所を覚える）。置いたカーソルの打ち始め
-    // （[`placed_cursors::begin_key`]）は、これを見ない
+    // `:norm` が押すキーも、始めたコマンドの中（元に戻す段は、`:norm` を始めた所を覚える）
     let starts = starts_command(vim, &event) && !vim.pressing_normal();
     if starts {
         vim.undo_origin = Some(UndoOrigin {
@@ -304,15 +294,9 @@ struct Step<'v, 'a, T: TextSource + ?Sized> {
     text: VimText<'a, T>,
     view: &'v View<'a, T>,
     out: Vec<VimEffect>,
-    /// このキーで、`.` で繰り返せる変更を終えた（置いたカーソルのそれぞれでも繰り返す。[`Step::cascade`]）
-    finished_change: bool,
     /// このキーで、オペレータを当てずに Visual モードを抜けた（Esc・同じ `v`・`gt`・選択の語を探す `*`、行ごとの
     /// マクロなど）。回数付きの `v` が選び直す大きさ（[`super::state::Reselect`]）を覚えない
     escaped_visual: bool,
-    /// このキーで Insert モードを抜けて変更を終えたなら、入力した範囲（入力の始まりから、抜ける前のカーソルまで）。
-    /// 置いたカーソルのそれぞれで繰り返すとき、入力を始める所がここに重なったカーソルは、主のカーソルとまとめる
-    /// （[`Step::cascade`]）
-    left_insert: Option<std::ops::Range<usize>>,
 }
 
 impl<T: TextSource + ?Sized> Step<'_, '_, T> {
@@ -370,7 +354,6 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 self.vim.normal_keys_finished();
                 true
             }
-            Event::CursorToggledAt(at) => self.toggle_cursor_by_click(at),
         }
     }
 

@@ -477,10 +477,11 @@ fn grapheme_wrap_counts_tabs_with_its_width() {
 /// `EditRecorder::step` と同じく、写しの上で全部を確かめてから当てる。合わなかった履歴は Shell と同じく消す）
 #[test]
 fn an_undo_with_a_patch_that_does_not_match_leaves_the_text() {
-    for tampered in ["YabZcd\n", "ZabYcd\n"] {
-        let mut editor = editor("abcd\n");
-        keys(&mut editor, "QlliZ<Esc>");
-        assert_eq!(editor.text.as_str(), "ZabZcd\n");
+    // 矩形の挿入は、1 行目に打った分とほかの行に入れた分の 2 つのパッチで 1 段になる
+    for tampered in ["Yab\nZcd\n", "Zab\nYcd\n"] {
+        let mut editor = editor("ab\ncd\n");
+        keys(&mut editor, "<C-v>jIZ<Esc>");
+        assert_eq!(editor.text.as_str(), "Zab\nZcd\n");
         editor.text = StringText::new(tampered);
         keys(&mut editor, "u");
         assert_eq!(editor.text.as_str(), tampered);

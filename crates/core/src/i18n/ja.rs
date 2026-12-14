@@ -44,7 +44,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     (", ", "、"),
     (", then ", " → "),
     ("1 character", "1 文字"),
-    ("1 cursor", "カーソル 1"),
     (
         ": opens like the command palette and lists matching Ex commands as you type",
         ": はコマンドパレットのように開き、打つたびに合う Ex コマンドを並べる",
@@ -597,18 +596,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "ほかの文字と同じく中身と見るので、`vi\"i\"` は引用符も含める",
     ),
     ("Curly braces", "波括弧"),
-    (
-        "Cursors are not placed while a macro is recorded or played",
-        "マクロの記録中・再生中は、カーソルを置きません",
-    ),
-    (
-        "Cursors are placed, so gQ does nothing (Ctrl-L removes them)",
-        "カーソルを置いてあるので、gQ は何もしません（Ctrl-L で消せます）",
-    ),
-    (
-        "Cursors that meet always become one, and it does not make the change again if one of them moved with the main cursor (the same `0QwQdd` deletes one line). `r` leaves the cursor just after it (`ZZcd`). The change is made from the top cursor down (`2lQ0Qj2lde` leaves `q\"`), and a cursor left past the end of its line goes onto its last character",
-        "寄ったカーソルはいつも 1 つにまとめ、その中に主のカーソルと一緒に動いたものがあれば、もう一度は変更しない（同じ `0QwQdd` は 1 行消す）。`r` は、すぐ後ろのカーソルを動かさない（`ZZcd`）。変更は上のカーソルから順に行い（`2lQ0Qj2lde` は `q\"` を残す）、行末より後ろに残ったカーソルは、行の最後の文字へ寄せる",
-    ),
     ("Cut", "カット"),
     (
         "Cut cells from the cursor rightward (they are emptied)",
@@ -631,10 +618,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "行の終わりまで切り取る（セルは空になる）",
     ),
     ("Cycle Tab Bar Style", "タブバーのスタイルを切り替え"),
-    (
-        "Decided when the cursors were made, with no recorded reason",
-        "置いたカーソルを作ったときに決まったもので、理由の記録はない",
-    ),
     ("Decision", "決めたこと"),
     ("Delete", "消す"),
     (
@@ -815,11 +798,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Esc で閉じる。ほかのキーを打つと、閉じてそのキーがそのまま効く",
     ),
     ("Esc: close", "Esc: 閉じる"),
-    ("Every match of the last search", "直前の検索の一致すべて"),
-    (
-        "Every match of the word under the cursor",
-        "カーソルの語の一致すべて",
-    ),
     ("Ex commands", "Ex コマンド"),
     ("Ex commands in the table", "表の Ex コマンド"),
     ("File", "ファイル"),
@@ -1337,10 +1315,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ),
     ("Make uppercase", "大文字にする"),
     (
-        "Makes the change at the other cursors all the same (the same keys make `Bc`). A cursor placed where the main cursor is moves with it",
-        "それでも、ほかのカーソルで変更を行う（同じキーで `Bc` になる）。主のカーソルの所に置いたカーソルは、主のカーソルと一緒に動く",
-    ),
-    (
         "Many matches in a large file must not freeze the screen",
         "大きなファイルの大量の一致で画面を止めない",
     ),
@@ -1389,14 +1363,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "1 セル動く（Vim なら回数分）",
     ),
     (
-        "Move the cursor to the next placed cursor",
-        "次の置いたカーソルへ移る",
-    ),
-    (
-        "Move the cursor to the previous placed cursor",
-        "前の置いたカーソルへ移る",
-    ),
-    (
         "Moves right (when Space is not `<Leader>`)",
         "右へ動く（Space が `<Leader>` でないとき）",
     ),
@@ -1421,10 +1387,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ),
     ("Neovim", "Neovim"),
     (
-        "Neovim also jumps to the cursors removed last when none are placed, and works after an operator (d]C). Rarely used, so zz only moves between the placed cursors",
-        "Neovim は、置いていないときは最後に消したカーソルへ跳び、オペレータのあとでも効く（d]C）。めったに使わないので、zz は置いたカーソルの間を移るだけ",
-    ),
-    (
         "Neovim also treats O as o outside blocks. Swapping only the left and right is rarely needed",
         "Neovim も矩形のほかでは O を o と同じに扱う。左右だけを入れ替えたいことはめったにない",
     ),
@@ -1447,10 +1409,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     (
         "Neovim sets them differently for each command (`yw`, `dw`, `cw`, `p`, `>>`), so operators, puts and Insert mode each need their own handling",
         "Neovim はコマンドごとに置く位置が違う（`yw` `dw` `cw` `p` `>>`）ので、オペレータ・貼り付け・Insert のそれぞれに処理が要る",
-    ),
-    (
-        "Neovim takes any motion after zq (zqw places a cursor at every word) and also has Visual zq. zz takes only the searches n, N, gn, * and #, which place a cursor at every match, and the cursor stays where it is; Visual Q places one on each line",
-        "Neovim は zq のあとにどのモーションも受け（zqw はすべての語に置く）、Visual の zq もある。zz が受けるのは一致すべてに置く検索の n・N・gn・*・# だけで、カーソルは動かない。行ごとに置くのは Visual の Q",
     ),
     (
         "Neovim uses Ctrl-click, which is a right click on macOS. zz uses Alt-click as VS Code does",
@@ -1701,30 +1659,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ),
     ("Permissions: {}  {}", "アクセス権: {}  {}"),
     ("Pin", "ピン留め"),
-    (
-        "Place a cursor at every match of the search typed next: n N gn (the last search), * # (the word under the cursor)",
-        "続けて打つ検索の一致すべてにカーソルを置く: n N gn（直前の検索）、* #（カーソルの語）",
-    ),
-    (
-        "Place a cursor at the cursor, or remove the one there (1Q only places, 2Q only removes). A change made at the cursor is made at each placed cursor too",
-        "カーソルの所にカーソルを置く。置いてあれば外す（1Q は置くだけ、2Q は外すだけ）。カーソルでした変更は、置いたカーソルのそれぞれでも起きる",
-    ),
-    (
-        "Place a cursor on each selected line, at the cursor's column",
-        "選んだ各行の、カーソルの列にカーソルを置く",
-    ),
-    (
-        "Place a cursor where you click, or remove the one there (Option-click on macOS). The cursor stays where it is",
-        "クリックした所にカーソルを置く。もう置いてあれば外す（macOS は Option-クリック）。主のカーソルは動かない",
-    ),
-    (
-        "Place again the cursors removed last, and go back to where the cursor was then",
-        "最後に消したカーソルを置き直し、そのときのカーソルの所へ戻る",
-    ),
-    (
-        "Place cursors at every match (after zq)",
-        "一致すべてにカーソルを置く（zq のあと）",
-    ),
     ("Plain Text", "プレーンテキスト"),
     ("Play a macro", "マクロを再生する"),
     ("Play a macro (after @)", "マクロを再生する（@ のあと）"),
@@ -1851,10 +1785,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     (
         "Reloaded: the file was changed elsewhere",
         "ほかで書き換えられたので、読み直しました",
-    ),
-    (
-        "Remove the placed cursors and hide the search highlight",
-        "置いたカーソルを消し、検索の強調も消す",
     ),
     ("Reopen", "開き直す"),
     ("Reopen Closed Tab", "閉じたタブを開き直す"),
@@ -2320,10 +2250,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "テキストオブジェクト（i か a のあと）",
     ),
     (
-        "That would be more than 10000 cursors, so none were placed",
-        "カーソルが 10000 を超えるので、1 つも置きませんでした",
-    ),
-    (
         "The OS text input keys keep working (on macOS, the Emacs-like Ctrl-A / E / K and so on)",
         "OS の文字入力のキーがそのまま使える（macOS なら Emacs 風の Ctrl-A / E / K など）",
     ),
@@ -2375,10 +2301,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     (
         "The contents of this untitled tab will be lost.",
         "この無題のタブの中身は失われます。",
-    ),
-    (
-        "The cursors other than the main one are drawn by zz, not by the editor component (an upstream library), so typing goes to the main cursor only and the others get the same change as `.` repeats it",
-        "主のカーソルのほかは、エディタコンポーネント（上流のライブラリ）でなく zz が描く。そのため打った文字は主のカーソルにだけ入り、ほかのカーソルには `.` が繰り返すのと同じ変更が入る",
     ),
     (
         "The digit used to add to the count (as in 3gt) by accident. As in Vim, a count goes before g",
@@ -2450,10 +2372,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     (
         "The next `j` or `k` goes on from the column the cursor moved to (the same keys land on the 5th character, the column of the cursor after the shift)",
         "次の `j` `k` は、カーソルが動いた先の列から続ける（同じキーで 5 文字目、字下げしたあとのカーソルの列へ）",
-    ),
-    (
-        "The order of placing is not shown on the screen, so a result that depends on it cannot be foreseen. Cursors are always on a character, like the main cursor, and cursors that meet always become one",
-        "置いた順は画面に見えないので、それで変わる結果は予想できない。置いたカーソルも主のカーソルと同じくいつも字の上にあり、寄ったカーソルはいつも 1 つにまとめる",
     ),
     (
         "The point of `gj` and `gk` is to move by the rows you see",
@@ -2739,10 +2657,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ),
     ("Waiting for saving to finish", "保存の終わりを待っています"),
     (
-        "What you type in Insert mode goes to the other cursors when you leave Insert mode, as `.` would repeat it. The registers are shared, motions move only the main cursor, and `@`, `:s`, `:g` and undo change only at the main cursor",
-        "Insert モードで打ったものは、Insert モードを抜けたときに、`.` が繰り返すのと同じくほかのカーソルにも入る。レジスタは共通で、モーションは主のカーソルだけを動かし、`@`・`:s`・`:g`・元に戻すは主のカーソルの所だけを変える",
-    ),
-    (
         "When `Ctrl-R` in Insert mode puts several lines or a block without typing them: right after `o` the automatic indent stays after the put lines; in a counted insert (`3i`, or a counted `.`) they are put again for the count; a block keeps the width it was selected with; and in a block change (`c` on a `Ctrl-V` selection) what went into the first line is copied to the lines below",
         "Insert モードの `Ctrl-R` で何行か・矩形を打たずに貼るとき: `o` の直後は自動の字下げが貼った行の後ろに残る。回数付きの入力（`3i`、回数付きの `.`）では回数の分だけ貼り直す。矩形は選んだときの幅を保つ。矩形の `c`（`Ctrl-V` の選択の `c`）では、最初の行に入れたものを下の行にも写す",
     ),
@@ -2753,10 +2667,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     (
         "When every line is deleted, the text has no line, and `dd`, `cc` and `S` there leave the registers alone (on the one line `ab`: `ddS<C-r>1` puts `ab` back). Visual `p` `P` there drop the empty line left at the end: putting nothing or one empty line over a linewise selection leaves one empty line, and saving writes one line break (`ddV\"_P` on `ab`); putting lines over a characterwise selection leaves no empty line after them (`ddvp` on `ab`: an empty line and `ab`). When the text is one empty line, `dd` there puts the empty line into the registers and leaves it (saving writes one line break; `xddp` on `a` gives one empty line), and putting lines over it with Visual `p` keeps an empty line after them (`yyDVp` on `ab`: `ab` and an empty line). Putting lines with `p` into the text with no line leaves an empty line above them, and deleting the put lines again leaves that empty line (saving writes one line break; `ddpdd` on `ab`)",
         "すべての行を消すとテキストに行がなくなり、そこでの `dd` `cc` `S` はレジスタを変えない（1 行の `ab` で `ddS<C-r>1` は `ab` を戻す）。そこでの Visual の `p` `P` は、終わりに残る空の行を消す: 行単位の選択に何も貼らないか空の行を 1 つだけ貼ると空の行が 1 つ残り、保存すると改行を 1 つ書く（`ab` で `ddV\"_P`）。文字単位の選択に行を貼ると、貼った行の後ろに空の行が残らない（`ab` で `ddvp` は、空の行と `ab`）。テキストが空の行 1 つだけなら、そこでの `dd` は空の行をレジスタに入れてその行を残し（保存すると改行を 1 つ書く。`a` で `xddp` は空の行 1 つ）、Visual の `p` で行を貼ると、貼った行の後ろに空の行が残る（`ab` で `yyDVp` は、`ab` と空の行）。行のないテキストに `p` で行を貼ると、貼った行の上に空の行が残り、貼った行をまた消すとその空の行が残る（保存すると改行を 1 つ書く。`ab` で `ddpdd`）",
-    ),
-    (
-        "When the change at one cursor reaches another cursor, cursors that meet keep the one before, so the change is made again where a cursor before the main cursor met it (on the lines `  foo bar` and a space, from a of bar: `0QwQdd` deletes both lines). `r` also moves the cursor just after it (on `abcd`: `lQ0QrZ` gives `Zbcd`). The change is made at the cursors in the order they were placed (on the lines `'s'` and `\"q r\"`: `2lQ0Qj2lde` leaves `\"`), and a cursor left past the end of its line by another cursor's change stays there",
-        "あるカーソルの変更がほかのカーソルに届くと、寄ったカーソルは前にあったほうを残すので、主のカーソルより前にあったカーソルが寄った所では、もう一度変更を行う（`  foo bar` と空白 1 つの 2 行で、bar の a から `0QwQdd` は 2 行とも消す）。`r` も、すぐ後ろのカーソルを寄せる（`abcd` で `lQ0QrZ` は `Zbcd`）。変更は置いた順にカーソルで行い（`'s'` と `\"q r\"` の 2 行で `2lQ0Qj2lde` は `\"` を残す）、ほかのカーソルの変更で行末より後ろに残ったカーソルは、そこに残る",
     ),
     (
         "When the file was changed elsewhere (by another app) after it was read, `:w` and `:wa` warn that it has changed and ask whether to write anyway (y/n). `:wq` always writes, so it asks even when there are no changes to save",
@@ -2811,14 +2721,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     (
         "With a language server (LSP) for the file, keys rename a name (`grn`), list references (`grr`) and implementations (`gri`), offer fixes (`gra`), show documentation (`K`), list symbols (`gO`) and go to the next or previous problem (`]d` `[d`)",
         "ファイルに言語サーバー（LSP）がつながっていれば、名前を変える（`grn`）、使われている所（`grr`）や実装（`gri`）を並べる、直し方を出す（`gra`）、説明を見せる（`K`）、名前の一覧を出す（`gO`）、次・前の問題へ行く（`]d` `[d`）キーがある",
-    ),
-    (
-        "With cursors placed (Neovim 0.13), what you type in Insert mode shows at every cursor as you type, each cursor has its own registers, Visual `Q` also makes motions move every cursor, and a macro played with `@` runs at every cursor",
-        "カーソルを置くと（Neovim 0.13）、Insert モードで打つそばから各カーソルに出て、レジスタはカーソルごとで、Visual の `Q` はモーションも各カーソルを動かすようにし、`@` で再生したマクロも各カーソルで動く",
-    ),
-    (
-        "With cursors placed, a change that changes nothing at the main cursor (`~` on `!`) is not made at the other cursors (on `!` of the lines `!a` and `bc`: `jQk~` leaves `bc`)",
-        "カーソルを置いているとき、主のカーソルで何も変えなかった変更（`!` の上の `~`）は、ほかのカーソルでは行わない（`!a` と `bc` の 2 行の `!` で `jQk~` は `bc` のまま）",
     ),
     (
         "With the cursor at the line start, a case operator (`gu` `gU` `g~` `g?`) with a motion that goes nowhere (`gu0`, `g~h`, `gU^`, or `g~{` at the start of the text), with a range made empty by `v` (`g~v~`), or with `gc` on a line that is not a comment (`gUgc`) changes the character under the cursor on line 1 and the whole line on later lines",
@@ -3062,10 +2964,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "gc is the commented lines around the cursor (gcgc uncomments them; nothing if the line is not a comment)",
         "gc はカーソルのまわりのコメントの行（gcgc はそのコメントを外す。コメントの行でなければ空）",
     ),
-    (
-        "gn: every match of the last search",
-        "gn: 直前の検索の一致すべて",
-    ),
     ("keep", "今のまま"),
     ("macOS", "macOS"),
     ("on request", "要望が出たら"),
@@ -3075,10 +2973,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("recently used", "最近使用"),
     ("rejected", "入れない"),
     ("same", "同じ"),
-    (
-        "zq places cursors at search matches: type n, N, gn, * or # after it",
-        "zq は検索の一致にカーソルを置きます。続けて n・N・gn・*・# を打ってください",
-    ),
     (
         "zz always turns Tab into spaces and moves by the indent width. They need new settings (`:set ts`, `:set sw` and the settings file cover the widths)",
         "zz は Tab をいつも空白にし、字下げの幅だけ動く。新しい設定の項目が要る（幅は `:set ts` `:set sw` と設定ファイルで変えられる）",
@@ -3146,7 +3040,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("{} / {} rows", "{} / {} 行"),
     ("{} cells", "{} セル"),
     ("{} characters", "{} 文字"),
-    ("{} cursors", "カーソル {}"),
     (
         "{} in the settings file takes precedence",
         "設定ファイルの {} が効いています",

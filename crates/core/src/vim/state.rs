@@ -23,7 +23,6 @@ use crate::user_text::UserText;
 
 use super::effect::CommandLineKind;
 use super::keymap::{self, Binding, Lead, Leader};
-use super::placed_cursors::{LastPlaced, PlacedCursors};
 use super::text::{CharClass, Column, DisplayColumn};
 
 /// Vim の設定（設定ファイルとエディタの設定から作る）
@@ -749,17 +748,6 @@ pub enum Continuation {
     TextObject(Scope),
     /// `r` `f` などのあとで、次の 1 文字を待つ
     Char(CharCommand),
-    /// `zq` のあとで、どの一致にカーソルを置くかの検索のキー（`n` `N` `*` `#` `gn`）を待つ
-    PlaceAtMatches(MatchesKeyWait),
-}
-
-/// `zq` のあとの待ち（[`Continuation::PlaceAtMatches`]）が、どこまで打ったか
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum MatchesKeyWait {
-    /// `zq` だけ
-    First,
-    /// `zqg`（`gn` の `n` を待つ）
-    AfterG,
 }
 
 /// 入力途中のキー（`2d3` `dg` `di` `"a2` など）
@@ -811,8 +799,6 @@ impl Pending {
             Some(Continuation::Char(CharCommand::Record)) => result.push('q'),
             Some(Continuation::Char(CharCommand::Play)) => result.push('@'),
             Some(Continuation::Char(CharCommand::Register)) => result.push('"'),
-            Some(Continuation::PlaceAtMatches(MatchesKeyWait::First)) => result.push_str("zq"),
-            Some(Continuation::PlaceAtMatches(MatchesKeyWait::AfterG)) => result.push_str("zqg"),
             None => {}
         }
         result
@@ -1252,9 +1238,6 @@ pub struct ChangeRecording {
     /// 直前の変更になる（字下げのない行の `<<` のあとの `.` は `<<`、空のレジスタの `"bp` のあとの `.` は `"bp`。
     /// Vim と同じ）
     pub operated: bool,
-    /// Insert・置換モードの途中で、Vim の外でカーソルが動いた・`Ctrl-O` のコマンドから戻ったあとに始め直した記録。
-    /// 確定しても、置いたカーソルでは繰り返さない（記録は動いたあとの分だけで、置いたカーソルに半端に入る）
-    pub resumed: bool,
     /// Visual モードで打ったキーを記録に残すか（[`VisualKeys`]）
     pub visual_keys: VisualKeys,
 }
@@ -1495,14 +1478,6 @@ pub struct Memory {
     pub line_undo: LineUndo,
     /// 最後に組み立てたパターン（`:s` `:g` と検索で使い回す）
     pub built_pattern: BuiltPattern,
-    /// 置いたカーソル（`Q`・Visual の `Q`）。テキストの編集に追従する
-    pub placed: PlacedCursors,
-    /// 前の組（`Ctrl-L` で消した置いたカーソルと主のカーソル。`gQ` で戻す）
-    pub last_placed: Option<LastPlaced>,
-    /// 今の変更を始めたときの主のカーソル（Normal モードで打ちかけのないキーを受けた所。編集に追従する）。そこに
-    /// 置いたカーソルがあったときだけ覚える。そのカーソルは主のカーソルと一緒に動いたものとし、変更を繰り返さずに、
-    /// 変更のあとの主のカーソルの所へ移す
-    pub cascade_origin: Option<usize>,
 }
 
 #[cfg(test)]

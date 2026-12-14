@@ -58,9 +58,19 @@ pub(super) fn blank_indent<T: TextSource + ?Sized>(
         .then_some(indent)
 }
 
-/// 入力の始まりなどの覚えていた位置も、置いたカーソルと同じく追う（頭から入力を始めていたなら、置き換えで入れた
-/// 文字列も入力に含める）
-pub(super) use crate::vim::placed_cursors::shifted;
+/// `replaced` を長さ `inserted` の文字列に置き換えたあとの、覚えていた位置（入力の始まりなど）。置き換えより
+/// 後ろなら伸び縮みの分だけずらし、置き換えた中なら置き換えの頭へ寄せる。置き換えの頭とそれより前は動かさない
+/// （頭から入力を始めていたなら、置き換えで入れた文字列も入力に含める）
+#[must_use]
+pub(super) fn shifted(position: usize, replaced: &Range<usize>, inserted: usize) -> usize {
+    if position <= replaced.start {
+        position
+    } else if position >= replaced.end {
+        position - replaced.len() + inserted
+    } else {
+        replaced.start
+    }
+}
 
 /// Insert の `Ctrl-W` と `Ctrl-U` で消すもの
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -198,15 +208,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 }
                 self.vim.mode = Mode::Normal;
                 self.vim.memory.desired_column = None;
-                if self.vim.memory.placed.is_empty() {
-                    self.out.push(VimEffect::EraseTypedEscape);
-                } else {
-                    // 置いたカーソルがあれば、消す所を範囲で頼む（Vim が頼んだ置き換えは、置いたカーソルを Vim が
-                    // 自分で追う。置いたカーソルがある間、エディタのカーソルは 1 つ）
-                    self.replace(previous..cursor, "");
-                    let target = self.text.cursor_leaving_insert(previous);
-                    self.move_cursor(target);
-                }
+                self.out.push(VimEffect::EraseTypedEscape);
                 // 1 文字目を消したあとの字下げを消す（字下げは 1 文字目の前なので、消しても位置は変わらない）。
                 // 置き換えたあとのカーソルは置き換えた所（行頭）
                 if let Some(indent) = indent.clone() {
@@ -488,10 +490,6 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 keys: vec![KeyInput::plain(Key::Char('i'), Millis(0))],
                 ..ChangeRecording::default()
             });
-        }
-        // 動いたあとの入力は、置いたカーソルでは繰り返さない（何も打たずに動いた `cw` の記録も）
-        if let Some(recording) = &mut self.vim.memory.recording {
-            recording.resumed = true;
         }
     }
 
@@ -851,16 +849,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     fn leave_insert(&mut self, end: usize) -> Option<usize> {
         self.remember_insert(end);
         self.record_macro_insert(end);
-        let start = self
-            .vim
-            .memory
-            .recording
-            .as_ref()
-            .and_then(|recording| recording.insert_start);
-        if self.record_inserted_text(end) {
-            self.finished_change = true;
-            self.left_insert = start.map(|start| start..end);
-        }
+        self.record_inserted_text(end);
         self.replicate_block_insert(end)
     }
 
