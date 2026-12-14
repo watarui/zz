@@ -1,6 +1,6 @@
 //! 画面のないエディタの口: 当てなかった依頼の返し方・押したキーをだれが受けたか・折り返し
 
-use super::{GraphemeWrap, HeadlessEditor, Taken};
+use super::{Editing, GraphemeWrap, HeadlessEditor, Taken};
 use crate::config::TabWidth;
 use crate::key::{Key, KeyInput, Millis, Modifier};
 use crate::text::history::{Revision, SavedLines};
@@ -572,4 +572,17 @@ fn measure_a_giant_text() {
     assert!(buffer.undo(EmptyLastLine::Uncounted).is_some());
     report("元に戻す（その編集）", started);
     assert!(buffer.text().line(0).contains("cat"));
+}
+
+/// 読み直しは、読み取り専用でも全体を置き換える 1 段。元に戻すと前のテキストに戻る
+#[test]
+fn reloading_replaces_the_whole_text_in_one_step() {
+    let mut editor = editor("ab\ncd");
+    keys(&mut editor, "x");
+    editor.set_editing(Editing::Blocked);
+    editor.reload("new\n");
+    assert_eq!(editor.text().whole(), "new\n");
+    editor.set_editing(Editing::Allowed);
+    keys(&mut editor, "u");
+    assert_eq!(editor.text().whole(), "b\ncd");
 }

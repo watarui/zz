@@ -358,9 +358,7 @@ impl TextTab {
         } else {
             ParentFolder::Existing
         };
-        let _ = self
-            .document
-            .handle(DocumentEvent::WriteStarted(revision), &self.config);
+        self.send_document(DocumentEvent::WriteStarted(revision), window, cx);
         let outcome = WriteOutcome::default();
         let how = SaveHow { condition, parent };
         let written = self.host.save_file(&path, payload, how, outcome.clone());
@@ -404,7 +402,7 @@ impl TextTab {
                 };
                 self.set_notice(saved_notice(&writing.path).to_string(), Severity::Info);
                 let detected = crate::languages::detect_path(&writing.path);
-                let _ = self.document.handle(
+                self.send_document(
                     DocumentEvent::Saved {
                         path: writing.path.into(),
                         revision,
@@ -413,7 +411,8 @@ impl TextTab {
                         detected,
                         disk: written.disk,
                     },
-                    &self.config,
+                    window,
+                    cx,
                 );
                 cx.emit(TextTabEvent::PersistRequested);
                 match writing.after {
@@ -428,9 +427,7 @@ impl TextTab {
             }
             // 書く直前の確かめで書かなかった: 覚えている印は覚え直さない（次の保存も止める）
             Some(Err(NotSaved::Refused { reason, now })) => {
-                let _ = self
-                    .document
-                    .handle(DocumentEvent::WriteFailed { disk: None }, &self.config);
+                self.send_document(DocumentEvent::WriteFailed { disk: None }, window, cx);
                 match (writing.changed_elsewhere, reason) {
                     // `:wa` がまとめて知らせる
                     (Some(report), NotWritten::ChangedElsewhere) => report(),
@@ -459,9 +456,7 @@ impl TextTab {
                 // このタブのファイルに書こうとしたときだけ、書けなかったあとの印を覚え直す
                 let own = self.document.path() == Some(writing.path.as_path());
                 let disk = disk.filter(|_| own);
-                let _ = self
-                    .document
-                    .handle(DocumentEvent::WriteFailed { disk }, &self.config);
+                self.send_document(DocumentEvent::WriteFailed { disk }, window, cx);
                 self.set_notice(
                     message!("Cannot save: {}", error).to_string(),
                     Severity::Error,
@@ -470,9 +465,7 @@ impl TextTab {
             // 置き場は書き終えてから Future が終わるので、ここへは来ない（来たら書けなかったものとして扱う）
             None => {
                 log::warn!("file.write_outcome_missing view=text_tab");
-                let _ = self
-                    .document
-                    .handle(DocumentEvent::WriteFailed { disk: None }, &self.config);
+                self.send_document(DocumentEvent::WriteFailed { disk: None }, window, cx);
             }
         }
         cx.notify();

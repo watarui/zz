@@ -1,0 +1,297 @@
+//! ほかで書き換えられたファイルに、タブに戻ったときに気づく（タブを選んだ・ウインドウにフォーカスが戻った）。
+//! `:e!` で読み直す。
+//!
+//! 決まりは文書の画面と同じで、書き換えられたか・どうするか（保存していない変更がなければ読み直す・あれば知らせる。
+//! やり直せる段があれば、読んだ中身が違うときだけ置き換えずに知らせる）は付帯情報が決める
+//! （[`DocumentEvent::Returned`]）。ここはディスクの今の印と、やり直せる段があるかを渡し、頼まれたら読んで渡す。
+//! 印を取るのも読むのも I/O ワーカーで、結果には取り始めたときの世代を添え、届くまでに保存・読み直し・編集を
+//! 挟んでいたら捨てる（[`Document::is_current`](zz_core::app::document::Document::is_current)）。
+//!
+//! 日本語入力の変換の途中に届いた結果は、当てずに捨てる（次に戻ったときに確かめ直す。`:e!` はもう 1 度頼む）。
+
+use std::path::{Path, PathBuf};
+
+use gpui_kit::{Context, Window};
+use zz_core::app::document::{
+    CursorKeeping, DiskStamp, DiskTicket, DocumentEffect, DocumentEvent, KeptCursor, Reading,
+};
+use zz_core::app::status_notice::Severity;
+use zz_core::config::KeyStyle;
+use zz_core::encoding::DecodedFile;
+use zz_core::i18n::Message;
+use zz_core::layout::scroll::Placement;
+use zz_core::message;
+use zz_core::syntax::Language;
+use zz_core::text::{Selection, Selections, TextSource as _};
+use zz_core::vim::ModeKind;
+
+use super::{TextTab, TextTabEvent};
+use crate::host::{Answer, FileRead, LoadError, ReadAs};
+use crate::rope_text::same_text;
+
+impl TextTab {
+    /// タブに戻った: ファイルのタブなら、ディスクの今の印を I/O ワーカーで取り、届いたら付帯情報に渡す
+    pub fn returned(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(path) = self.document.path() else {
+            return;
+        };
+        // 読み書きの途中は取らない（付帯情報も応じず、読み終えた・書き終えたときに印を覚え直す）
+        if self.document.file_work().is_some() {
+            log::debug!("external_change.stamp_skipped reason=busy view=text_tab");
+            return;
+        }
+        let ticket = self.document.disk_ticket();
+        let stamp = self.host.check_stamp(path);
+        cx.spawn_in(window, async move |this, cx| {
+            let answer = stamp.await;
+            let _ = this.update_in(cx, |this, window, cx| match answer {
+                Answer::Done(disk) if this.is_current(ticket, "disk_stamp") => {
+                    let can_redo = this.editor.redo_steps() > 0;
+                    this.send_document(DocumentEvent::Returned { disk, can_redo }, window, cx);
+                }
+                Answer::Done(_) => {}
+                Answer::Merged => log::debug!("external_change.stamp_merged view=text_tab"),
+            });
+        })
+        .detach();
+    }
+
+    /// `:e!`: 保存していない変更を捨てて、今の文字コードでファイルを読み直す（カーソルの行と列は保つ）
+    pub(super) fn revert(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(path) = self.document.path().map(Path::to_path_buf) else {
+            self.set_notice(
+                Message::new("The file has not been saved").to_string(),
+                Severity::Error,
+            );
+            return;
+        };
+        // 書いている途中と、読み込み中のタブでは読み直さない
+        if let Some(notice) = self.document.reread_blocked() {
+            self.notice(notice);
+            return;
+        }
+        // 読み終えるまで、テキストを変える編集と保存を止める
+        self.send_document(DocumentEvent::ReadStarted, window, cx);
+        let Some(ticket) = self.document.read_ticket() else {
+            return;
+        };
+        let encoding = self.document.encoding();
+        let reading = self.host.read_file(&path, ReadAs::Exactly(encoding));
+        cx.spawn_in(window, async move |this, cx| {
+            let FileRead { stamp, file } = reading.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                // あとでもう 1 度頼んだなら、そちらを待つ
+                if this.document.read_ticket() != Some(ticket) {
+                    log::debug!("file.read_dropped reason=superseded view=text_tab");
+                    return;
+                }
+                if this.editor.composition().is_some() {
+                    log::debug!("file.read_dropped reason=composing view=text_tab");
+                    this.send_document(DocumentEvent::ReadFailed, window, cx);
+                    return;
+                }
+                match file {
+                    Ok(document) => {
+                        let read_as = document.encoding.display_name();
+                        let reading = Reading::Asked {
+                            cursor: this.kept_cursor(),
+                        };
+                        this.apply_reading(path, document, stamp, reading, window, cx);
+                        this.set_notice(
+                            message!("Reopened with {}", read_as).to_string(),
+                            Severity::Info,
+                        );
+                    }
+                    Err(error) => {
+                        this.send_document(DocumentEvent::ReadFailed, window, cx);
+                        this.set_notice(
+                            message!("Cannot reopen: {}", error).to_string(),
+                            Severity::Error,
+                        );
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// ほかで書き換えられた、保存していない変更のないタブのファイルを、今の文字コードで読み直す（付帯情報の
+    /// [`DocumentEffect::ReadAgain`]）。`disk` は読む前に取った印、`ticket` は頼まれたときの世代
+    fn read_again(
+        &mut self,
+        disk: DiskStamp,
+        ticket: DiskTicket,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(path) = self.document.path().map(Path::to_path_buf) else {
+            return;
+        };
+        let loading = self
+            .host
+            .read_file(&path, ReadAs::Exactly(self.document.encoding()));
+        cx.spawn_in(window, async move |this, cx| {
+            let loaded = loading.await.file;
+            let _ = this.update_in(cx, |this, window, cx| {
+                if this.is_current(ticket, "reload") {
+                    this.apply_read_again(path, loaded, disk, window, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// 裏で読み直したものでテキストを置き換える。テキストが今のものと同じなら、置き換えずに印だけを渡す
+    fn apply_read_again(
+        &mut self,
+        path: PathBuf,
+        loaded: Result<DecodedFile, LoadError>,
+        disk: DiskStamp,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match loaded {
+            Ok(document) if same_text(self.editor.text().rope(), &document.text) => {
+                log::debug!("external_change.stamp_only view=text_tab");
+                self.apply_reading(path, document, Some(disk), Reading::Unchanged, window, cx);
+            }
+            Ok(document) => {
+                log::debug!("external_change.reloaded view=text_tab");
+                let reading = Reading::ChangedElsewhere {
+                    cursor: self.kept_cursor(),
+                };
+                self.apply_reading(path, document, Some(disk), reading, window, cx);
+            }
+            Err(error) => {
+                log::debug!("external_change.reload_failed view=text_tab");
+                self.set_notice(
+                    message!("Cannot reload the file changed elsewhere: {}", error).to_string(),
+                    Severity::Error,
+                );
+                cx.notify();
+            }
+        }
+    }
+
+    /// 裏で尋ねた結果（`what`）が、尋ね始めたあとの保存・読み直し・編集で古くなっていないか（古ければログに書く）
+    fn is_current(&self, ticket: DiskTicket, what: &str) -> bool {
+        // 変換中の文字は、まだ付帯情報にも履歴にも入っていない（当てると、変換中の文字と入れ替わる）
+        if self.editor.composition().is_some() {
+            log::debug!("external_change.dropped what={what} reason=composing view=text_tab");
+            return false;
+        }
+        let current = self.document.is_current(ticket);
+        if !current {
+            log::debug!("external_change.dropped what={what} reason=superseded view=text_tab");
+        }
+        current
+    }
+
+    /// 読み直しても保つ、今のカーソルの行と列。Normal モードなら文字の上に置き、Vim を使わないなら終わりの空の行も
+    /// 行に数える
+    fn kept_cursor(&self) -> KeptCursor {
+        let keeping = match (self.editor.key_style(), self.editor.mode()) {
+            (KeyStyle::Plain, _) => CursorKeeping::Plain,
+            (KeyStyle::Vim, ModeKind::Normal) => CursorKeeping::VimOnChar,
+            (KeyStyle::Vim, _) => CursorKeeping::Vim,
+        };
+        KeptCursor::at(self.editor.text(), self.editor.shown_cursor(), keeping)
+    }
+
+    /// 読んだファイルを付帯情報に渡し、テキストを置き換えてもらう。`disk` は読む前に取ったディスクの印。言語は、
+    /// ファイルの名前と読んだ中身から決めたものと、読む前の中身から決めたものを渡し、どちらにするかは付帯情報が
+    /// 決める（言語のメニューで選んだものは保つ）
+    fn apply_reading(
+        &mut self,
+        path: PathBuf,
+        document: DecodedFile,
+        disk: Option<DiskStamp>,
+        reading: Reading,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let language = crate::languages::detect(&path, &document.text);
+        let detected_before = self.detected_before(&path, &language);
+        self.send_document(
+            DocumentEvent::Loaded {
+                path: path.into(),
+                document,
+                language,
+                detected_before,
+                disk,
+                reading,
+            },
+            window,
+            cx,
+        );
+    }
+
+    /// 読む前の中身から決めた言語: 読んだ中身から決めた言語 `detected` が今の言語と同じならそれ、違えば今の
+    /// テキストの 1 行目の頭（言語の判定が見る所だけ）から決め直す
+    fn detected_before(&self, path: &Path, detected: &Language) -> Language {
+        if self.document.language() == detected {
+            return detected.clone();
+        }
+        let text = self.editor.text();
+        let head = zz_core::syntax::registry::first_line_head(text);
+        crate::languages::detect(path, &text.slice(head))
+    }
+
+    /// 付帯情報に `event` を渡し、返った依頼を実行する（テキストの置き換え・カーソル・知らせ・読み直し・残し直す）。
+    /// 終わったら、変わったテキストと選択と見せ方を本文の画面に渡す
+    pub(super) fn send_document(
+        &mut self,
+        event: DocumentEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let effects = self.document.handle(event, &self.config);
+        let mut reveal = false;
+        for effect in effects {
+            match effect {
+                // 読み直した中身で全体を置き換える（読み取り専用でも通す）。置き換えた版を付帯情報に渡す
+                // （読み直しの結果の変化なので、保存していない変更にしない）
+                DocumentEffect::Reload { text } => {
+                    self.editor.reload(&text);
+                    self.show_text(cx);
+                }
+                // 読み込み中の仮の画面はないので来ない
+                DocumentEffect::Populate { .. } => {
+                    log::warn!("document.effect_ignored effect=populate view=text_tab");
+                }
+                DocumentEffect::MoveCursor(offset) => {
+                    let offset = zz_core::text::floor_char_boundary(
+                        self.editor.text(),
+                        offset.min(self.editor.text().len()),
+                    );
+                    let cursor = Selections::single(Selection::new(offset, offset));
+                    // Vim の外で置いたカーソル（返る依頼はカーソルの形だけで、描くときに読む）
+                    let _ = self.editor.select(&cursor);
+                    reveal = true;
+                }
+                DocumentEffect::CenterCursorLine => {
+                    self.pane
+                        .update(cx, |pane, cx| pane.place_cursor_line(Placement::Center, cx));
+                }
+                DocumentEffect::ReadAgain { disk, ticket } => {
+                    self.read_again(disk, ticket, window, cx);
+                }
+                DocumentEffect::Persist => cx.emit(TextTabEvent::PersistRequested),
+                DocumentEffect::Notify(notice) => self.notice(notice),
+                // 折り返し・色付けは、下で見せ方と一緒に渡し直す。git の状態はこのタブでは待たない
+                DocumentEffect::TurnOffSoftWrap
+                | DocumentEffect::Highlight
+                | DocumentEffect::WaitForGit { .. } => {}
+            }
+        }
+        self.show_selections(cx);
+        if reveal {
+            self.pane.update(cx, super::TextPane::reveal_cursor);
+        }
+        let options = super::pane_options(&self.document, &self.config);
+        self.pane
+            .update(cx, |pane, cx| pane.set_options(options, cx));
+        cx.notify();
+    }
+}

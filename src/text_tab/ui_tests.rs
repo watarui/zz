@@ -4,7 +4,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use gpui_kit::{Entity, EntityInputHandler as _, TestAppContext, VisualTestContext};
-use zz_core::app::document::{Access, Document, Location};
+use zz_core::app::document::{Access, Document, DocumentEvent, DocumentNotice, Location};
 use zz_core::app::screen::SCROLL_MARGIN;
 use zz_core::app::tabs::{Pin, Tab, TabId};
 use zz_core::config::{AppConfig, KeyStyle};
@@ -892,6 +892,69 @@ fn vim_off_takes_composition(cx: &mut TestAppContext) {
         tab.replace_text_in_range(None, "日本", window, cx);
     });
     assert_eq!(text(&tab, cx), "x日本", "{}", summary(&tab, cx));
+}
+
+// ---- ほかで書き換えられたファイルと読み直し ----
+
+/// タブに戻った（ウインドウにフォーカスが戻ったときと同じ）
+fn return_to(tab: &Entity<TextTab>, cx: &mut VisualTestContext) {
+    cx.update(|window, cx| tab.update(cx, |tab, cx| tab.returned(window, cx)));
+    cx.run_until_parked();
+}
+
+/// ほかで書き換えられたファイルは、保存していない変更がなければ、タブに戻ったときに読み直す
+#[gpui_kit::test]
+fn a_file_changed_elsewhere_is_reloaded_on_return(cx: &mut TestAppContext) {
+    let (host, _, tab, cx) = open_file(cx, "/w/a.txt", "one\n", text_pane_config());
+    host.write_file("/w/a.txt", "two\nthree\n");
+    return_to(&tab, cx);
+    assert_eq!(text(&tab, cx), "two\nthree\n", "{}", summary(&tab, cx));
+    assert!(!unsaved(&tab, cx), "{}", summary(&tab, cx));
+}
+
+/// 保存していない変更があれば読み直さずに知らせる
+#[gpui_kit::test]
+fn a_file_changed_elsewhere_with_unsaved_changes_is_kept(cx: &mut TestAppContext) {
+    let (host, _, tab, cx) = open_file(cx, "/w/a.txt", "one\n", text_pane_config());
+    keys(cx, "x");
+    host.write_file("/w/a.txt", "two\n");
+    return_to(&tab, cx);
+    assert_eq!(text(&tab, cx), "ne\n", "{}", summary(&tab, cx));
+    let notice = DocumentNotice::ChangedOnDisk(KeyStyle::Vim)
+        .message()
+        .to_string();
+    assert_eq!(message(&tab, cx), Some(notice));
+}
+
+/// `:e!` は保存していない変更を捨てて、ファイルを読み直す（元に戻すと、捨てた変更に戻る）
+#[gpui_kit::test]
+fn revert_reads_the_file_again(cx: &mut TestAppContext) {
+    let (_, _, tab, cx) = open_file(cx, "/w/a.txt", "one\n", text_pane_config());
+    keys(cx, "x:e!<enter>");
+    cx.run_until_parked();
+    assert_eq!(text(&tab, cx), "one\n", "{}", summary(&tab, cx));
+    assert!(!unsaved(&tab, cx), "{}", summary(&tab, cx));
+    keys(cx, "u");
+    assert_eq!(text(&tab, cx), "ne\n", "{}", summary(&tab, cx));
+}
+
+/// 読み取り専用のタブでも、`:e!` とほかで書き換えられたときの読み直しは通す（利用者の編集ではない）
+#[gpui_kit::test]
+fn read_only_tabs_still_read_the_file_again(cx: &mut TestAppContext) {
+    let (host, _, tab, cx) = open_file(cx, "/w/a.txt", "one\n", text_pane_config());
+    cx.update(|window, cx| {
+        tab.update(cx, |tab, cx| {
+            tab.send_document(DocumentEvent::ToggleReadOnly, window, cx);
+        });
+    });
+    assert!(cx.update(|_, cx| tab.read(cx).is_read_only()));
+    host.write_file("/w/a.txt", "two\n");
+    return_to(&tab, cx);
+    assert_eq!(text(&tab, cx), "two\n", "{}", summary(&tab, cx));
+    host.write_file("/w/a.txt", "three\n");
+    keys(cx, ":e!<enter>");
+    cx.run_until_parked();
+    assert_eq!(text(&tab, cx), "three\n", "{}", summary(&tab, cx));
 }
 
 // ---- 読み取り専用 ----

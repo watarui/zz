@@ -617,8 +617,14 @@ impl Workspace {
                 if !window.is_window_active() {
                     return;
                 }
-                if let Some(view) = this.selected_document().cloned() {
-                    view.update(cx, |view, cx| view.returned(window, cx));
+                match this.selected_content().cloned() {
+                    Some(TabContent::Document(view)) => {
+                        view.update(cx, |view, cx| view.returned(window, cx));
+                    }
+                    Some(TabContent::Text(tab)) => {
+                        tab.update(cx, |tab, cx| tab.returned(window, cx));
+                    }
+                    Some(TabContent::Diff(_)) | None => {}
                 }
             }),
             // ウインドウが消えるとき（Workspace が消えるとき）と終了するとき: 閉じる前に待ち終えていなければ（ウインドウを
@@ -1307,7 +1313,7 @@ impl Workspace {
         for content in contents {
             match content {
                 TabContent::Document(view) => {
-                    view.update(cx, |view, _| view.settle_write_on_quit())
+                    view.update(cx, |view, _| view.settle_write_on_quit());
                 }
                 TabContent::Text(tab) => tab.update(cx, |tab, _| tab.settle_write_on_quit()),
                 TabContent::Diff(_) => {}

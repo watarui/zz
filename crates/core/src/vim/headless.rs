@@ -504,6 +504,21 @@ impl HeadlessEditor {
         self.vim.final_newline_added();
     }
 
+    /// ファイルを読み直した中身 `text` でテキスト全体を置き換える（利用者の編集ではないので、テキストを変える操作を
+    /// 止めていても通す）。元に戻す 1 段にし、打っている途中なら、打った分・あとで打つ分と別の段にする。IME の
+    /// 変換中の文字は取り消す。Vim は、終わりの空の行を行として覚えていたら忘れる（開いただけのファイルと同じ）。
+    /// カーソルは呼ぶ側が置き直す
+    pub fn reload(&mut self, text: &str) {
+        self.buffer.cancel_composition();
+        self.settle_form();
+        self.buffer.seal();
+        let (selections, end) = (self.buffer.selections().clone(), self.text().len());
+        // 全体の範囲への置き換えなので、当たらないことはない（当たらなければ何も変えない）
+        let _ = self.buffer.edit(vec![Edit::new(0..end, text)], &selections);
+        self.buffer.seal();
+        self.vim.text_reloaded();
+    }
+
     /// IME の変換中の文字を受けるか: 文字を打てるモード（Insert・置換モード）の間と、Vim を切っているとき。テキストを
     /// 変える操作を止めている間（[`Editing::Blocked`]）は受けない。Shell は、受けるときだけ IME の受け口を登録する
     #[must_use]

@@ -4,8 +4,8 @@
 //! 編集を当てるのは Core だけで、ここはテキストを変えない。キーを Core のキーに直して渡し（[`keys`]）、返った依頼の
 //! うちテキストに関わらないもの（知らせ・閉じる・タブの操作・アプリのコマンド・スクロール・クリップボード）を
 //! 実行する（[`effects`]）。設定の `editor.text_pane` を入れたときだけ、テキストのタブをこれで開く（作るのは
-//! ウインドウ）。保存は文書の画面と同じ決まりで書く（[`saving`]）。読み直し・外部コマンド・`:set` は、まだこの画面
-//! では使えないと知らせる。
+//! ウインドウ）。保存・ほかで書き換えられたときの読み直し・`:e!` は、文書の画面と同じ決まりでする（[`saving`]・
+//! [`reading`]）。外部コマンド・`:set` は、まだこの画面では使えないと知らせる。
 //!
 //! 画面の下の 1 行（[`MessageLine`]）に、打っているコマンドライン（`:` `/` `?`）か、最後の知らせを出す。
 
@@ -14,6 +14,7 @@ mod effects;
 mod ime;
 mod keys;
 mod mouse;
+mod reading;
 mod saving;
 
 use std::sync::Arc;
@@ -250,12 +251,14 @@ impl TextTab {
         Some((snapshot, text, self.editor.shown_cursor()))
     }
 
-    /// このタブを選んだ: 本文の画面にフォーカスを置き、クリップボードを次のキーの前に読み直す
+    /// このタブを選んだ: 本文の画面にフォーカスを置き、クリップボードを次のキーの前に読み直し、ほかで書き換え
+    /// られていないかを確かめる
     pub fn on_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(focus) = self.pane.read(cx).focus_handle().cloned() {
             window.focus(&focus, cx);
         }
         self.clipboard = ClipboardState::Unread;
+        self.returned(window, cx);
     }
 
     /// ほかのタブを選んで離れた: Visual モードなら Esc で抜ける（Vim の `gt` と同じく Normal モードに戻る）
