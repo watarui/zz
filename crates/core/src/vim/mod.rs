@@ -47,7 +47,7 @@ pub use input::{Event, SelectionHead, View, Viewport, VisibleLines};
 pub use input::{ScreenRow, ScreenRows, Wrap};
 pub use jumplist::KeptJumps;
 pub use keymap::Place;
-pub use state::Settings;
+pub use state::{ESCAPE_TIMEOUT_MS, Settings};
 pub use text::{grapheme_width, normal_mode_paste};
 pub use undo_groups::{StepCut, UndoGroups};
 

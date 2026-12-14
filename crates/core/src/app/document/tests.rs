@@ -2,6 +2,7 @@ use super::*;
 use crate::encoding::DetectedLineEndings;
 use crate::text::StringText;
 use crate::text::history::{CursorBefore, EditHistory, TextPatch};
+use crate::transform::lists::Lists;
 use crate::vim::VimEffect;
 
 /// 頼まれて読み直した（`:e!`。カーソルは先頭にあった）
@@ -652,28 +653,16 @@ fn vim_settings_take_the_tab_width_of_the_tab() {
     );
 }
 
-/// Markdown のタブはリストを続ける。`o` `O` で続けるかは、設定 `vim.open_list_items` でも決まる
+/// Markdown のタブはリストを続ける（`o` `O` でも）
 #[test]
-fn vim_settings_open_list_items_follow_the_language_and_the_config() {
-    let mut config = config();
+fn vim_settings_lists_follow_the_language() {
+    let config = config();
     let mut document = Document::untitled();
     let settings = document.vim_settings(&config, Leader::default());
-    assert_eq!(
-        (settings.lists, settings.open_lists),
-        (Lists::Off, Lists::Off)
-    );
+    assert_eq!(settings.lists, Lists::Off);
     document.handle(DocumentEvent::SetLanguage(language("Markdown")), &config);
     let settings = document.vim_settings(&config, Leader::default());
-    assert_eq!(
-        (settings.lists, settings.open_lists),
-        (Lists::Markdown, Lists::Markdown)
-    );
-    config.vim.open_list_items = false;
-    let settings = document.vim_settings(&config, Leader::default());
-    assert_eq!(
-        (settings.lists, settings.open_lists),
-        (Lists::Markdown, Lists::Off)
-    );
+    assert_eq!(settings.lists, Lists::Markdown);
 }
 
 #[test]

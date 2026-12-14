@@ -36,10 +36,8 @@ change_marks = true              # Marks left of the line numbers and on the scr
 
 [vim]
 escape_sequences = ["jk", "kj"]  # Two-key sequences that leave Insert mode (empty array to disable)
-escape_timeout_ms = 200          # How long to wait for the second key (milliseconds)
 clipboard = "always"             # Share yanks and deletes with the OS clipboard ("always" / "yank" for yanks only / "never")
 key_guide = true                 # Show the keys you can press next when you pause in the middle of a command (after g, d, " and so on)
-open_list_items = true           # In Markdown, o and O on a list item open a new item with its marker (false: only the indent, as in Neovim)
 leader = " "                     # The <Leader> key (" " is Space): one character, or "none". The keys after it are in [keys.leader]
 
 [cursor]
@@ -60,7 +58,6 @@ table = true                     # Open CSV / TSV as a table (false for the text
 soft_wrap = false                # Wrap lines of CSV / TSV (other files: editor.soft_wrap; per tab: :set wrap / nowrap). A text over 1 MiB (counted as UTF-8 with LF line breaks, not the size on disk) opens unwrapped unless set per tab
 
 [files]
-recent_limit = 100               # How many recent files to remember (1-1000)
 read_only_tracked = false        # Open files tracked by git read-only (click the lock in the status bar to edit)
 final_newline = "keep"           # When saving a file that does not end with a newline: "keep" / "add" (adds one to the text too; undo removes it)
 

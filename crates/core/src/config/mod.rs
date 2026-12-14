@@ -134,8 +134,6 @@ impl Default for CsvConfig {
 /// ファイルの記録と開き方
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FilesConfig {
-    /// 最近使ったファイルを覚えておく数（1〜1000）
-    pub recent_limit: u32,
     /// git で管理されているファイルを、読み取り専用で開く（解くのは読み取り専用の切り替え）
     pub read_only_tracked: bool,
     /// 保存のとき、末尾に改行がなければ足すか
@@ -145,7 +143,6 @@ pub struct FilesConfig {
 impl Default for FilesConfig {
     fn default() -> Self {
         Self {
-            recent_limit: 100,
             read_only_tracked: false,
             final_newline: FinalNewline::Keep,
         }
@@ -310,14 +307,9 @@ impl Default for ThemeConfig {
 pub struct VimConfig {
     /// Insert から Normal へ抜ける 2 文字のシーケンス。空なら無効
     pub escape_sequences: Vec<EscapeSequence>,
-    /// 1 以上 5000 以下
-    pub escape_timeout_ms: u32,
     pub clipboard: ClipboardSync,
     /// 続きのキーを待ったまま間が空いたら、次に打てるキーをキーガイドに出す
     pub key_guide: bool,
-    /// Markdown のリストの項目の行で、`o` `O` が開く行に項目の印を入れる（切ると Neovim と同じく字下げだけ。
-    /// Insert モードの Enter はいつも続ける）
-    pub open_list_items: bool,
     /// `<Leader>` にするキー（既定は Space。`None` なら使わない）。そのあとのキーは [`KeysConfig::leader`]
     pub leader: Option<VimKey>,
 }
@@ -326,10 +318,8 @@ impl Default for VimConfig {
     fn default() -> Self {
         Self {
             escape_sequences: vec![EscapeSequence::new('j', 'k'), EscapeSequence::new('k', 'j')],
-            escape_timeout_ms: 200,
             clipboard: ClipboardSync::Always,
             key_guide: true,
-            open_list_items: true,
             leader: Some(VimKey::Char(' ')),
         }
     }

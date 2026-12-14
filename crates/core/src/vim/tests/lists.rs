@@ -1,7 +1,7 @@
 //! Markdown のリスト（言語が Markdown のときの Insert モードの Enter・Tab・Shift-Tab と、Normal の `o` `O`）。
 //!
 //! 行の置き換えそのものの仕様は `transform::lists`。ここでは Vim の経路（`.` の繰り返し・マクロ・元に戻す単位・
-//! 回数・設定で切ったとき・言語が Markdown でないとき）を確かめる。Neovim は filetype が markdown でも
+//! 回数・言語が Markdown でないとき）を確かめる。Neovim は filetype が markdown でも
 //! リストを続けないので、差分テスト（`against_nvim`）は言語を決めずに比べ、この動きは比べない。
 
 use super::Harness;
@@ -9,11 +9,10 @@ use crate::key::{Key, KeyInput, Millis, Modifier};
 use crate::transform::lists::Lists;
 use crate::vim::{Event, ModeKind, Settings, VimEffect};
 
-/// 言語が Markdown のタブの設定（`o` `O` でも続ける。設定 `vim.open_list_items` の既定）
+/// 言語が Markdown のタブの設定（`o` `O` でも続ける）
 fn markdown() -> Settings {
     Settings {
         lists: Lists::Markdown,
-        open_lists: Lists::Markdown,
         ..Settings::default()
     }
 }
@@ -160,25 +159,6 @@ fn list_keys_in_a_fenced_code_block_are_plain_keys() {
         // 閉じた柵の下は、また項目を続ける
         ("```\n```\n- fo|o", "ox<Esc>", "```\n```\n- foo\n- |x"),
     ]);
-}
-
-/// 設定で切れば（`vim.open_list_items = false`）、`o` `O` は Neovim と同じく字下げだけ。Insert モードの Enter は続ける
-#[test]
-fn open_line_without_list_items_keeps_the_indent_only() {
-    let settings = Settings {
-        open_lists: Lists::Off,
-        ..markdown()
-    };
-    for (before, keys, after) in [
-        ("- fo|o", "ox<Esc>", "- foo\n|x"),
-        ("- fo|o", "Ox<Esc>", "|x\n- foo"),
-        ("  - fo|o", "3ox<Esc>", "  - foo\n  x\n  x\n  |x"),
-        ("- fo|o", "A<CR>x<Esc>", "- foo\n- |x"),
-    ] {
-        let mut vim = Harness::with_settings(before, settings.clone());
-        vim.keys(keys);
-        assert_eq!(vim.marked(), after, "{keys:?} on {before:?}");
-    }
 }
 
 /// Tab は上の項目の中身の始まりまで下げて子にし、Shift-Tab は親の字下げへ戻す（字下げの幅の設定ではなく、リストの形）

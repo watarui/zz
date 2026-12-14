@@ -131,7 +131,7 @@ fn open_launched<'a>(
         crate::theme::load(cx);
     });
     let host: Arc<dyn crate::host::Host> = host.clone();
-    let remembered = Remembered::read(session, &config, host.as_ref());
+    let remembered = Remembered::read(session, host.as_ref());
     let (workspace, cx) = cx.add_window_view(|window, cx| {
         Workspace::new(config, remembered, launch, &[], host, window, cx)
     });
@@ -167,7 +167,7 @@ fn open_wrapped<'a, V: Render>(
     let host: Arc<dyn crate::host::Host> = host.clone();
     let built = Rc::new(RefCell::new(None));
     let slot = built.clone();
-    let remembered = Remembered::read(session, &config, host.as_ref());
+    let remembered = Remembered::read(session, host.as_ref());
     let (_root, cx) = cx.add_window_view(move |window, cx| {
         let workspace =
             cx.new(|cx| Workspace::new(config, remembered, Launch::Normal, &[], host, window, cx));

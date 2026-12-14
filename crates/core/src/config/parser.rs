@@ -112,12 +112,6 @@ pub fn parse(text: &str) -> Result<ParseOutcome, ConfigError> {
     reader.section(&root, "files", &mut config.files, |r, t, files| {
         r.field(
             t,
-            "files.recent_limit",
-            &mut files.recent_limit,
-            int_in(1..=1000),
-        );
-        r.field(
-            t,
             "files.read_only_tracked",
             &mut files.read_only_tracked,
             boolean,
@@ -187,15 +181,8 @@ fn read_vim(r: &mut Reader, t: &Table, vim: &mut VimConfig) {
                 .ok_or(Problem::Invalid)
         })
     });
-    r.field(
-        t,
-        "vim.escape_timeout_ms",
-        &mut vim.escape_timeout_ms,
-        int_in(1..=5000),
-    );
     r.field(t, "vim.clipboard", &mut vim.clipboard, choice);
     r.field(t, "vim.key_guide", &mut vim.key_guide, boolean);
-    r.field(t, "vim.open_list_items", &mut vim.open_list_items, boolean);
     r.field(t, "vim.leader", &mut vim.leader, |v| match v.as_str() {
         Some("none") => Ok(None),
         Some(text) => one_key(text).map(|key| Some(VimKey::Char(key))),
@@ -344,16 +331,6 @@ fn number(value: &Value) -> Option<f64> {
 fn float_in(range: RangeInclusive<f64>) -> impl Fn(&Value) -> Result<f64, Problem> {
     move |value| {
         number(value)
-            .filter(|n| range.contains(n))
-            .ok_or(Problem::Invalid)
-    }
-}
-
-fn int_in(range: RangeInclusive<u32>) -> impl Fn(&Value) -> Result<u32, Problem> {
-    move |value| {
-        value
-            .as_integer()
-            .and_then(|v| u32::try_from(v).ok())
             .filter(|n| range.contains(n))
             .ok_or(Problem::Invalid)
     }
@@ -590,7 +567,6 @@ preset = "solarized"
 
 [vim]
 escape_sequences = ["jj"]
-escape_timeout_ms = 300
 clipboard = "never"
 "#,
         )
@@ -620,7 +596,6 @@ clipboard = "never"
             config.vim,
             VimConfig {
                 escape_sequences: vec![EscapeSequence::new('j', 'j')],
-                escape_timeout_ms: 300,
                 clipboard: ClipboardSync::Never,
                 ..VimConfig::default()
             }
@@ -726,17 +701,6 @@ color = "#808080"
         let outcome = parse("[vim]\nkey_guide = false\n").unwrap();
         assert_eq!(outcome.warnings, []);
         assert!(!outcome.config.vim.key_guide);
-    }
-
-    #[test]
-    fn list_items_on_open_can_be_turned_off() {
-        assert!(parse("").unwrap().config.vim.open_list_items);
-        let outcome = parse("[vim]\nopen_list_items = false\n").unwrap();
-        assert_eq!(outcome.warnings, []);
-        assert!(!outcome.config.vim.open_list_items);
-        let outcome = parse("[vim]\nopen_list_items = 1\n").unwrap();
-        assert_eq!(keys(&outcome), ["vim.open_list_items"]);
-        assert!(outcome.config.vim.open_list_items);
     }
 
     /// `[keys.shortcuts]`: コマンドの ID ごとに、キー 1 つか配列。空の配列は既定のキーを外す

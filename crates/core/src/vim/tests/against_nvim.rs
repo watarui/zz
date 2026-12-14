@@ -26,7 +26,7 @@
 //! `formatoptions` の `j`、`smarttab`、`&` は `:&&`、`nrformats` に `octal` がない）。zz の設定で決まるもの
 //! （字下げの幅など。Neovim と既定が同じものも、はっきりさせるために書く）は [`ZZ_DEFAULTS`] で Neovim の側を
 //! 合わせる。filetype は決めない（中身や名前で決まると `comments` などが変わる。zz は言語で Vim の動きを変えない。
-//! ただ 1 つの例外の Markdown のリスト（[`Settings::lists`](crate::vim::Settings::lists) と `o` `O` の [`Settings::open_lists`](crate::vim::Settings::open_lists)）は
+//! ただ 1 つの例外の Markdown のリスト（[`Settings::lists`](crate::vim::Settings::lists)。`o` `O` も）は
 //! Neovim にない動きなので、比べるときは既定の「続けない」）。
 //!
 //! Neovim が `--clean` でも読み込むプラグイン matchit は読み込まない（`g:loaded_matchit`）。zz の `%` は

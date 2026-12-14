@@ -455,11 +455,11 @@ pub struct Remembered {
 impl Remembered {
     /// 最近使ったファイルとコマンドを読み（I/O ワーカーの仕事を待つ）、`session` と合わせる。待つので、ウインドウを
     /// 出す前の起動の準備（とテスト）だけが呼ぶ
-    pub fn read(session: Option<Session>, config: &AppConfig, host: &dyn Host) -> Self {
+    pub fn read(session: Option<Session>, host: &dyn Host) -> Self {
         smol::block_on(async {
             Self {
                 session,
-                recent: host.read_recent(recent_files::limit(config)).await,
+                recent: host.read_recent(RecentFiles::LIMIT).await,
                 recent_commands: host.read_recent_commands().await,
             }
         })

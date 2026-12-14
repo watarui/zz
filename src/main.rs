@@ -376,7 +376,7 @@ impl Startup {
         let opened = smol::block_on(host.open_session(Launch::of(requests)));
         problems.extend(opened.problems);
         let launch = opened.launch;
-        let remembered = Remembered::read(opened.session, &config, host.as_ref());
+        let remembered = Remembered::read(opened.session, host.as_ref());
         Self {
             host,
             config,

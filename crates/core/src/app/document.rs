@@ -119,7 +119,6 @@ use crate::sheet::line_endings::{self, Judged};
 use crate::syntax::{Language, Languages};
 use crate::text::history::Revision;
 use crate::text::{EmptiedNewline, StringText, TextSource, floor_char_boundary, line_end};
-use crate::transform::lists::Lists;
 use crate::user_text::{UserPath, UserText};
 use crate::vim::keymap::{self, Leader};
 use crate::vim::{ModeKind, Overwrite, Settings, Toggle, VimOption};
@@ -1436,23 +1435,16 @@ impl Document {
     }
 
     /// このタブの Vim の設定。字下げの幅は [`Self::tab_width`]（このタブで `:set ts` したならその幅）。リストを
-    /// 続けるかは言語で、`o` `O` で続けるかは言語と設定 `vim.open_list_items` で決める。`<Leader>` の表 `leader` は、
-    /// コマンドの名前を引くので呼ぶ側が作る
+    /// 続けるかは言語で決める。`<Leader>` の表 `leader` は、コマンドの名前を引くので呼ぶ側が作る
     #[must_use]
     pub fn vim_settings(&self, config: &AppConfig, leader: Leader) -> Settings {
         Settings {
             escape_sequences: config.vim.escape_sequences.clone(),
-            escape_timeout_ms: u64::from(config.vim.escape_timeout_ms),
             shift_width: self.tab_width(config),
             clipboard: config.vim.clipboard,
             bindings: keymap::VIM,
             leader,
             lists: self.language.lists(),
-            open_lists: if config.vim.open_list_items {
-                self.language.lists()
-            } else {
-                Lists::Off
-            },
             file_name: self.path().map(|path| path.display().to_string()),
             line_comment: self.language.line_comment().map(str::to_string),
         }

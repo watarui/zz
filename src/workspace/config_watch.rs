@@ -173,7 +173,6 @@ impl Workspace {
                 deferred.refresh_language(&languages);
             }
         }
-        self.recent.set_limit(&self.config, cx);
         self.push_config(window, cx);
         log::info!(
             "config.reloaded problems={config_problems} theme_changed={} keymap_changed={} log_level={}",

@@ -81,7 +81,6 @@ impl DocumentView {
             bindings: vim::keymap::VIM,
             leader: crate::registry::leader(&self.config),
             escape_sequences: self.config.vim.escape_sequences.clone(),
-            escape_timeout_ms: u64::from(self.config.vim.escape_timeout_ms),
         }
     }
 

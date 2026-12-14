@@ -6,7 +6,6 @@
 
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 use zz_core::app::document::{DocumentEvent, LanguageChoice};
-use zz_core::config::AppConfig;
 use zz_core::vim::ModeKind;
 
 use super::super::DocumentView;
@@ -124,10 +123,9 @@ fn insert_mode_continuation_is_undone_at_once(cx: &mut TestAppContext) {
     assert_eq!(text(&view, cx), "- cat\n", "{}", summary(&view, cx));
 }
 
-/// Normal の `o` `O` も項目を続ける（`o` は次の番号、`O` は今の行の番号）。元に戻す 1 回で開く前に戻る。
-/// 設定（`vim.open_list_items`）で切ると、Neovim と同じく字下げだけの行を開く
+/// Normal の `o` `O` も項目を続ける（`o` は次の番号、`O` は今の行の番号）。元に戻す 1 回で開く前に戻る
 #[gpui_kit::test]
-fn open_line_continues_items_unless_turned_off(cx: &mut TestAppContext) {
+fn open_line_continues_items(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.md", "1. cat\n", |_| {});
     keys(cx, "odog<esc>");
     assert_eq!(
@@ -147,23 +145,6 @@ fn open_line_continues_items_unless_turned_off(cx: &mut TestAppContext) {
     assert_eq!(
         text(&view, cx),
         "1. cat\n2. dog\n",
-        "{}",
-        summary(&view, cx)
-    );
-    let off = |config: &mut AppConfig| config.vim.open_list_items = false;
-    let (view, cx) = open(cx, "a.md", "1. cat\n", off);
-    keys(cx, "odog<esc>Oowl<esc>");
-    assert_eq!(
-        text(&view, cx),
-        "1. cat\nowl\ndog\n",
-        "{}",
-        summary(&view, cx)
-    );
-    // Insert モードの Enter は、切っても続ける
-    keys(cx, "ggA<enter>eel<esc>");
-    assert_eq!(
-        text(&view, cx),
-        "1. cat\n2. eel\nowl\ndog\n",
         "{}",
         summary(&view, cx)
     );

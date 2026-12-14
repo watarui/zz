@@ -15,7 +15,7 @@ use crate::key::{Key, KeyInput, Millis};
 use crate::text::TextSource;
 use crate::vim::input::Event;
 use crate::vim::state::{
-    AutoIndent, ChangeRecording, Inserted, Mode, Replace, ReplaceStart, Replaced,
+    AutoIndent, ChangeRecording, ESCAPE_TIMEOUT_MS, Inserted, Mode, Replace, ReplaceStart, Replaced,
 };
 use crate::vim::text::DisplayColumn;
 use crate::vim::undo_groups::StepCut;
@@ -168,7 +168,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         };
         let settings = &self.vim.settings;
         let completes = replace.pending_escape.is_some_and(|(first, at)| {
-            input.at.0.saturating_sub(at.0) <= settings.escape_timeout_ms
+            input.at.0.saturating_sub(at.0) <= ESCAPE_TIMEOUT_MS
                 && settings
                     .escape_sequences
                     .iter()

@@ -291,7 +291,7 @@ fn startup_problems_stay_visible_after_a_diff_opens(cx: &mut TestAppContext) {
     let problems = [zz_core::i18n::Message::from("config.toml: bad value")];
     let (workspace, cx) = cx.add_window_view(|window, cx| {
         let config = AppConfig::default();
-        let remembered = Remembered::read(None, &config, shared.as_ref());
+        let remembered = Remembered::read(None, shared.as_ref());
         Workspace::new(
             config,
             remembered,
@@ -859,7 +859,7 @@ fn startup_problems_stay_visible_after_a_file_opens(cx: &mut TestAppContext) {
     let problems = [zz_core::i18n::Message::from("config.toml: bad value")];
     let (workspace, cx) = cx.add_window_view(|window, cx| {
         let config = AppConfig::default();
-        let remembered = Remembered::read(None, &config, shared.as_ref());
+        let remembered = Remembered::read(None, shared.as_ref());
         Workspace::new(
             config,
             remembered,
@@ -915,7 +915,7 @@ fn launch_with_problems<'a>(
         .collect();
     let (workspace, cx) = cx.add_window_view(|window, cx| {
         let config = AppConfig::default();
-        let remembered = Remembered::read(session, &config, shared.as_ref());
+        let remembered = Remembered::read(session, shared.as_ref());
         Workspace::new(
             config,
             remembered,

@@ -25,13 +25,14 @@ use super::effect::CommandLineKind;
 use super::keymap::{self, Binding, Lead, Leader};
 use super::text::{CharClass, Column, DisplayColumn};
 
+/// Insert モードから抜ける 2 文字（`jk` など）の 2 文字目を待つ時間（ミリ秒）。表のセルを書いているときも同じ
+pub const ESCAPE_TIMEOUT_MS: u64 = 200;
+
 /// Vim の設定（設定ファイルとエディタの設定から作る）
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Settings {
     /// Insert から Normal へ抜ける 2 文字（`jk` など）。空なら使わない
     pub escape_sequences: Vec<EscapeSequence>,
-    /// 2 文字目を待つ時間（ミリ秒）
-    pub escape_timeout_ms: u64,
     /// `>>` `<<` でずらす幅と `:retab` のタブの幅（`editor.tab_width`。`:set ts` で変わる）
     pub shift_width: TabWidth,
     /// レジスタと OS のクリップボードのつなぎ方
@@ -40,12 +41,10 @@ pub struct Settings {
     pub bindings: &'static [Binding],
     /// `<Leader>` とそのあとのキー（設定から作る。既定は使わない。Neovim と比べるテストもこのまま流す）
     pub leader: Leader,
-    /// Insert モードの Enter・Tab・Shift-Tab でリストの項目を続ける・字下げを変えるか（言語で決まる。既定は続けない）。
-    /// zz が言語で Vim の動きを変えるのはここと `open_lists` `line_comment` だけ
+    /// Insert モードの Enter・Tab・Shift-Tab でリストの項目を続ける・字下げを変えるかと、Normal の `o` `O` で開く行に
+    /// 項目の印を入れるか（言語で決まる。既定は続けない。Neovim と同じ）。
+    /// zz が言語で Vim の動きを変えるのはここと `line_comment` だけ
     pub lists: Lists,
-    /// Normal の `o` `O` で開く行に、リストの項目の印を入れるか（言語と設定 `vim.open_list_items` で決まる。既定は
-    /// 入れない。Neovim と同じ）
-    pub open_lists: Lists,
     /// `gc` で付け外しする行のコメントの記号（`//` `#` `--`。言語で決まる）。ない言語では `gc` は知らせて何もしない
     pub line_comment: Option<String>,
     /// `"%` で読むファイルの名前（絶対パス）。保存していなければ `None`
@@ -56,13 +55,11 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             escape_sequences: vec![EscapeSequence::new('j', 'k'), EscapeSequence::new('k', 'j')],
-            escape_timeout_ms: 200,
             shift_width: TabWidth::DEFAULT,
             clipboard: ClipboardSync::Always,
             bindings: keymap::VIM,
             leader: Leader::default(),
             lists: Lists::Off,
-            open_lists: Lists::Off,
             line_comment: None,
             file_name: None,
         }

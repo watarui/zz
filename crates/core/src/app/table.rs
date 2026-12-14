@@ -80,10 +80,9 @@ pub struct Settings {
     pub bindings: &'static [Binding],
     /// `<Leader>` とそのあとのキー（テキストの Vim と同じ。既定は使わない）
     pub leader: Leader,
-    /// セルを書いている途中から抜ける 2 文字（`jk` など。Vim のキーのときだけ）
+    /// セルを書いている途中から抜ける 2 文字（`jk` など。Vim のキーのときだけ。2 文字目を待つ時間は
+    /// [`ESCAPE_TIMEOUT_MS`](crate::vim::ESCAPE_TIMEOUT_MS)）
     pub escape_sequences: Vec<EscapeSequence>,
-    /// 2 文字目を待つ時間（ミリ秒）
-    pub escape_timeout_ms: u64,
 }
 
 impl Default for Settings {
@@ -93,7 +92,6 @@ impl Default for Settings {
             bindings: keymap::VIM,
             leader: Leader::default(),
             escape_sequences: vec![EscapeSequence::new('j', 'k'), EscapeSequence::new('k', 'j')],
-            escape_timeout_ms: 200,
         }
     }
 }

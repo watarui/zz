@@ -501,7 +501,7 @@ fn startup_notices_wait_until_the_selected_tab_is_read(cx: &mut TestAppContext) 
     let problems = [Message::new("Logging is not available")];
     let tabs = vec![file(1, "/w/gone.txt"), untitled(2, "memo")];
     let config = AppConfig::default();
-    let remembered = Remembered::read(Some(session(tabs, 1)), &config, dyn_host.as_ref());
+    let remembered = Remembered::read(Some(session(tabs, 1)), dyn_host.as_ref());
     let (workspace, cx) = cx.add_window_view(|window, cx| {
         Workspace::new(
             config,

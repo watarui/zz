@@ -8,7 +8,6 @@ use std::sync::Arc;
 
 use gpui_kit::App;
 use zz_core::app::recent_files::RecentFiles;
-use zz_core::config::AppConfig;
 
 use crate::host::{Answer, Host};
 
@@ -46,13 +45,6 @@ impl RecentFilesTracker {
         }
     }
 
-    /// 設定の上限（`files.recent_limit`）に合わせる
-    pub(super) fn set_limit(&mut self, config: &AppConfig, cx: &mut App) {
-        if self.list.set_limit(limit(config)) {
-            self.changed(cx);
-        }
-    }
-
     /// メニューの「最近使ったファイル」を作り直す（一覧か言語が変わったとき）
     pub(super) fn refresh_menus(&self, cx: &mut App) {
         crate::menu_bar::set(cx, self.list.paths());
@@ -79,9 +71,4 @@ impl RecentFilesTracker {
         })
         .detach();
     }
-}
-
-/// 最近使ったファイルを覚えておく数（設定の `files.recent_limit`）
-pub(super) fn limit(config: &AppConfig) -> usize {
-    usize::try_from(config.files.recent_limit).unwrap_or(RecentFiles::DEFAULT_LIMIT)
 }

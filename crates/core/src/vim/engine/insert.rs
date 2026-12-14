@@ -18,7 +18,8 @@ use crate::text::TextSource;
 use crate::transform::lists::{Around, Lists};
 use crate::vim::effect::VimEffect;
 use crate::vim::state::{
-    AutoIndent, ChangeRecording, Insert, InsertRepeat, Mode, OnLeave, RepeatPlace,
+    AutoIndent, ChangeRecording, ESCAPE_TIMEOUT_MS, Insert, InsertRepeat, Mode, OnLeave,
+    RepeatPlace,
 };
 use crate::vim::text::{CharClass, DisplayColumn, VimText};
 use crate::vim::undo_groups::StepCut;
@@ -184,7 +185,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         };
         let settings = &self.vim.settings;
         let completes = insert.pending_escape.is_some_and(|(first, at)| {
-            input.at.0.saturating_sub(at.0) <= settings.escape_timeout_ms
+            input.at.0.saturating_sub(at.0) <= ESCAPE_TIMEOUT_MS
                 && settings
                     .escape_sequences
                     .iter()
@@ -738,7 +739,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
 
     /// `o` `O` で `line` の下 / 上に開く行に入れる、リストの項目の頭（字下げ・印・空白）。項目を続けないなら `None`
     fn opened_item(&self, line: usize, direction: Direction) -> Option<String> {
-        let lists = self.vim.settings.open_lists;
+        let lists = self.vim.settings.lists;
         if matches!(lists, Lists::Off) {
             return None;
         }
@@ -819,7 +820,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     /// 行末で Enter を打ったときの頭（[`Lists::next_item`]。番号は進む）と打った文字列。前の項目は、入力を終えた
     /// 行（`last`）から始まる。その行がもう項目でない（打っている間に印を消した）なら `None`
     fn repeated_items(&self, times: usize, last: usize, typed: &str) -> Option<String> {
-        let lists = self.vim.settings.open_lists;
+        let lists = self.vim.settings.lists;
         let width = self.vim.settings.shift_width;
         // 入力を終えた行と、そのあとに足す行（上から）。いちばん下の行が前の項目
         let mut lines = vec![self.text.line_text(last)];

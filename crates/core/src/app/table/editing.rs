@@ -8,6 +8,7 @@ use super::sync::After;
 use super::{Caret, Draft, Mode, Pending, Settings, Step, TableEffect};
 use crate::key::{Key, KeyInput, Millis, Modifier};
 use crate::sheet::edit;
+use crate::vim::ESCAPE_TIMEOUT_MS;
 
 /// 入力欄を閉じたあとの行き先
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -27,7 +28,7 @@ impl Settings {
         at: Millis,
     ) -> Option<char> {
         let (first, since) = pending?;
-        let in_time = at.0.saturating_sub(since.0) <= self.escape_timeout_ms;
+        let in_time = at.0.saturating_sub(since.0) <= ESCAPE_TIMEOUT_MS;
         let known = self
             .escape_sequences
             .iter()

@@ -1,6 +1,6 @@
 //! 最近使ったファイルの一覧。
 //!
-//! 新しい順に並べ、同じファイルは 1 つだけ、数は上限（設定の `files.recent_limit`）まで。
+//! 新しい順に並べ、同じファイルは 1 つだけ、数は上限（[`RecentFiles::LIMIT`]）まで。
 //! フィールドを公開せず、[`RecentFiles::touch`] でしか足せないので、この 3 つは常に成り立つ。
 //! 読み書き（どこにどう保存するか）は Shell が決める。
 
@@ -16,13 +16,13 @@ pub struct RecentFiles {
 
 impl Default for RecentFiles {
     fn default() -> Self {
-        Self::new(Self::DEFAULT_LIMIT)
+        Self::new(Self::LIMIT)
     }
 }
 
 impl RecentFiles {
-    /// 設定にないときに覚えておく数
-    pub const DEFAULT_LIMIT: usize = 100;
+    /// 覚えておく数
+    pub const LIMIT: usize = 100;
 
     #[must_use]
     pub fn new(limit: usize) -> Self {
@@ -42,14 +42,6 @@ impl RecentFiles {
             }
         }
         recent
-    }
-
-    /// 覚えておく数を変える（設定を読み直したとき）。減らしたら古いものから捨てる。並びが変わったら true
-    pub fn set_limit(&mut self, limit: usize) -> bool {
-        self.limit = limit;
-        let before = self.paths.len();
-        self.paths.truncate(limit);
-        self.paths.len() != before
     }
 
     /// 使ったファイルを先頭に置く。並びが変わったら true（保存し直す合図）
@@ -115,15 +107,6 @@ mod tests {
         // 多すぎる分は古いもの（後ろ）から捨てる
         let recent = RecentFiles::from_saved([path("/a"), path("/b"), path("/c")], 2);
         assert_eq!(recent.paths(), [path("/a"), path("/b")]);
-    }
-
-    #[test]
-    fn lowering_limit_drops_oldest() {
-        let mut recent = RecentFiles::from_saved([path("/a"), path("/b"), path("/c")], 10);
-        assert!(recent.set_limit(2));
-        assert_eq!(recent.paths(), [path("/a"), path("/b")]);
-        assert!(!recent.include(&path("/d")));
-        assert!(!recent.set_limit(5));
     }
 
     proptest! {
