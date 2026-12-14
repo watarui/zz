@@ -8,13 +8,21 @@
 //! [`Vim::cursor_after_rewind`] で置く。編集は当てる直前のカーソル（[`HeadlessEditor::selection()`] の頭）と一緒に
 //! 記録する。Vim が [`VimEffect::CursorBeforeChange`] で伝えたカーソルは、開いている段のまとまりに預ける
 //! （[`EditHistory::set_cursor_before`](crate::text::history::EditHistory::set_cursor_before)。まとまりの段が覚える）
+//!
+//! Visual モードの選択は、Vim の位置のまま本文の型に入れる（`anchor` は選び始めた文字、`head` は Vim のカーソルの
+//! 文字。矩形選択は行ごとの選択で、主の選択はカーソルの行）。表示の計算は、この選択を
+//! [`HeadlessEditor::selection_shape`] の塗り方で描き、カーソルを主の選択の `head` に描く。Vim に渡す選択と、
+//! 読む関数（[`HeadlessEditor::selection()`] など）が返す範囲は、エディタの形（カーソルの文字の後ろまで・いつも
+//! 前向き・矩形選択は上の行の範囲が先頭）に直したもの
 
 use std::ops::Range;
 
 use unicode_segmentation::UnicodeSegmentation as _;
 
 use super::UndoGroups;
+use super::engine::{block_ranges, visual_selection};
 use super::keymap;
+use super::state::{Visual, VisualKind};
 use super::text::{DisplayColumn, VimText};
 use super::{
     Event, ModeKind, Reaction, ScreenRows, SelectionHead, Settings, View, Viewport, Vim, VimEffect,
@@ -23,6 +31,7 @@ use super::{
 use crate::config::TabWidth;
 use crate::key::{Key, KeyInput, Modifier};
 use crate::layout::cells::grapheme_cells;
+use crate::layout::view::{CursorShape, SelectionShape};
 use crate::layout::wrap::ScreenRow;
 use crate::text::history::{CursorBefore, Revision, SavedLines};
 use crate::text::{
@@ -42,6 +51,8 @@ pub struct HeadlessEditor {
     pub(crate) vim: Vim,
     /// テキスト・選択の一覧・元に戻す履歴（Shell と同じ履歴）
     buffer: TextBuffer,
+    /// 本文の型の選択が、どの形で入っているか
+    form: SelectionForm,
     pub(crate) viewport: Viewport,
     /// 変更の始まりの行（`]c` `[c` の行き先。差分の一覧の代わり）
     pub(crate) changes: Vec<usize>,
@@ -54,6 +65,19 @@ pub struct HeadlessEditor {
     /// 打つモードの上下の矢印で保ちたい見た目の列（続けて押す間だけ。ほかのキーで忘れる。GUI のエディタ
     /// コンポーネントと Neovim の `curswant` と同じ）
     arrow_column: Option<usize>,
+}
+
+/// 本文の型の選択が、どの形で入っているか（[`HeadlessEditor::form`]）。読む関数は、これを見てエディタの形の範囲に
+/// 直す。Vim のモードからは決められない: Vim の外で置いた選択は、Vim に知らせるまで Visual モードの間も範囲の形で、
+/// Visual モードから開いた検索のコマンドラインは、Vim の選択のあとに検索の一致を選ぶ
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SelectionForm {
+    /// Visual モードで Vim が選んだ形（[`HeadlessEditor::select_visual`]）。`anchor` は選び始めた文字、`head` は Vim の
+    /// カーソルの文字。矩形選択は、矩形に届く行ごとの選択（両端は矩形の左右の端の文字）とカーソルの行の選択で、
+    /// 主の選択はカーソルの行
+    Visual(VisualKind),
+    /// 範囲の形: 選んでいるのは `anchor` と `head` の間（カーソル・打つモード・検索の一致・Vim の外で置いた選択）
+    Range,
 }
 
 /// [`HeadlessEditor::handle`] の結果
@@ -149,6 +173,7 @@ impl HeadlessEditor {
         Self {
             vim: Vim::new(settings),
             buffer: TextBuffer::new(text, &Selections::cursor(cursor)),
+            form: SelectionForm::Range,
             viewport: Viewport::default(),
             changes: Vec::new(),
             wrap: None,
@@ -170,19 +195,80 @@ impl HeadlessEditor {
         &self.buffer
     }
 
-    /// 選択（主の選択の範囲。空ならカーソルの位置）
+    /// 選択（主の選択の範囲。空ならカーソルの位置）。Visual モードで Vim が選んだ選択なら、エディタの形の範囲
+    /// （カーソルの文字の後ろまで。行単位なら行末の改行まで。矩形選択なら、矩形に届くいちばん上の行の範囲）
     #[must_use]
     pub fn selection(&self) -> Range<usize> {
-        self.buffer.selections().primary().range()
+        let primary = self.buffer.selections().primary();
+        match self.form {
+            SelectionForm::Range => primary.range(),
+            SelectionForm::Visual(VisualKind::Block) => self
+                .block_line_ranges()
+                .next()
+                .unwrap_or_else(|| primary.range()),
+            SelectionForm::Visual(kind) => {
+                let visual = Visual {
+                    kind,
+                    anchor: primary.anchor(),
+                    head: primary.head(),
+                };
+                visual_selection(&VimText::new(self.buffer.text()), visual)
+            }
+        }
     }
 
-    /// 選択のどちらの端にカーソルがあるか（主の選択の向き）
+    /// 矩形選択の行ごとの選択（Vim の位置）を、エディタの形の範囲（カーソルの文字の後ろまで。行の改行は入れない）に
+    /// したもの。矩形に届かない行（カーソルの行の空の選択）は除く
+    fn block_line_ranges(&self) -> impl Iterator<Item = Range<usize>> + '_ {
+        let text = VimText::new(self.buffer.text());
+        self.buffer
+            .selections()
+            .as_slice()
+            .iter()
+            .map(move |selection| {
+                let last = selection.end();
+                let line_end = text.line_range(text.line(last)).end;
+                selection.start()..text.next(last).min(line_end)
+            })
+            .filter(|range| !range.is_empty())
+    }
+
+    /// 選択のどちらの端にカーソルがあるか（Vim に渡す）: Visual モードで Vim が選んだ選択は、エディタの形では前向き
+    /// なので終わりの側。ほかは主の選択の向き
     fn head(&self) -> SelectionHead {
         let primary = self.buffer.selections().primary();
-        if primary.head() < primary.anchor() {
-            SelectionHead::Start
-        } else {
-            SelectionHead::End
+        match self.form {
+            SelectionForm::Range if primary.head() < primary.anchor() => SelectionHead::Start,
+            SelectionForm::Visual(_) | SelectionForm::Range => SelectionHead::End,
+        }
+    }
+
+    /// 選択の塗り方（Shell が表示の入力を作るときに読む）。Visual モードで Vim が選んだ選択なら、モードの種類で
+    /// 決める: 文字単位はカーソルの文字まで、行単位は両端の行の全部、矩形選択は行ごと。Visual モードから開いた
+    /// コマンドラインの間も、その選択を同じく塗る。ほか（カーソル・打つモード・検索の一致・Vim の外で置いた選択）は
+    /// 範囲だけ
+    #[must_use]
+    pub fn selection_shape(&self) -> SelectionShape {
+        match self.form {
+            SelectionForm::Visual(VisualKind::Char) => SelectionShape::Inclusive,
+            SelectionForm::Visual(VisualKind::Line) => SelectionShape::Lines,
+            SelectionForm::Visual(VisualKind::Block) => SelectionShape::Block,
+            SelectionForm::Range => SelectionShape::Exclusive,
+        }
+    }
+
+    /// カーソルの形（Shell が表示の入力を作るときに読む）: Insert モードは縦線、置換モードは下線、ほか（Normal・
+    /// Visual・コマンドライン）はブロック
+    #[must_use]
+    pub fn cursor_shape(&self) -> CursorShape {
+        match self.mode() {
+            ModeKind::Insert => CursorShape::Bar,
+            ModeKind::Replace => CursorShape::Underline,
+            ModeKind::Normal
+            | ModeKind::Visual
+            | ModeKind::VisualLine
+            | ModeKind::VisualBlock
+            | ModeKind::CommandLine => CursorShape::Block,
         }
     }
 
@@ -196,6 +282,7 @@ impl HeadlessEditor {
     #[cfg(test)]
     pub(crate) fn drop_visual(&mut self) {
         self.vim.drop_visual(self.buffer.text());
+        self.settle_form();
     }
 
     /// テストが、Vim の外でテキストを入れ替える（履歴に残さない。選択はテキストの中に丸める）
@@ -217,19 +304,31 @@ impl HeadlessEditor {
             SelectionHead::End => Selection::new(range.start, range.end),
             SelectionHead::Start => Selection::new(range.end, range.start),
         };
-        self.buffer.select(&Selections::single(selection));
+        self.place(&Selections::single(selection));
     }
 
-    /// 選択の一覧の範囲（矩形選択なら行ごと。上の行から）
+    /// 選択の一覧の範囲（上の行から）。Visual モードで Vim が選んだ選択なら、エディタの形の範囲（[`Self::selection()`]
+    /// と同じ）。矩形選択なら、矩形に届く行ごとの範囲で、どの行も届かなければカーソルの所
     #[must_use]
     pub fn block_selections(&self) -> Vec<Range<usize>> {
-        self.buffer
-            .selections()
-            .as_slice()
-            .iter()
-            .copied()
-            .map(Selection::range)
-            .collect()
+        let selections = self.buffer.selections();
+        match self.form {
+            SelectionForm::Range => selections
+                .as_slice()
+                .iter()
+                .copied()
+                .map(Selection::range)
+                .collect(),
+            SelectionForm::Visual(VisualKind::Block) => {
+                let ranges: Vec<Range<usize>> = self.block_line_ranges().collect();
+                if ranges.is_empty() {
+                    vec![selections.primary().range()]
+                } else {
+                    ranges
+                }
+            }
+            SelectionForm::Visual(_) => vec![self.selection()],
+        }
     }
 
     /// 元に戻せる段の数
@@ -254,13 +353,16 @@ impl HeadlessEditor {
         self.text().slice(self.selection())
     }
 
-    /// 描くカーソル: Visual モードなら選択の動く側の端の文字（文字の境界に丸める）、ほかは選択の頭。GUI が描く所と
-    /// 同じ決め（マウスで選んでいる途中の分はない）。ステータスバーの行と列、上下に余白を空けて見せる所もここを読む
+    /// 描くカーソル: Visual モードなら選択の動く側の端の文字（Vim が選んだ選択なら主の選択の `head`。Vim の外で
+    /// 置いた選択を Vim がまだ受け入れていなければ、Vim のカーソルを文字の境界に丸めた所）、ほかは選択の頭。GUI が
+    /// 描く所と同じ決め（マウスで選んでいる途中の分はない）。ステータスバーの行と列、上下に余白を空けて見せる所も
+    /// ここを読む
     #[must_use]
     pub fn shown_cursor(&self) -> usize {
-        match self.vim.visual_head() {
-            Some(head) => floor_char_boundary(self.text(), head),
-            None => self.selection().start,
+        match (self.form, self.vim.visual_head()) {
+            (SelectionForm::Visual(_), Some(_)) => self.buffer.selections().primary().head(),
+            (SelectionForm::Range, Some(head)) => floor_char_boundary(self.text(), head),
+            (_, None) => self.selection().start,
         }
     }
 
@@ -287,11 +389,17 @@ impl HeadlessEditor {
     /// 選択は動かさない（打っている途中なら、打っている段に入る）。終わりの空の行を行として覚えていたら、Vim は
     /// 忘れる（足した改行が、その行の終わりの印になる）
     pub fn append_final_newline(&mut self) {
+        let (kept, form) = (self.buffer.selections().clone(), self.form);
+        // 履歴が覚える変える前のカーソルは、エディタの形の選択の頭
+        self.settle_form();
         let (selections, end) = (self.buffer.selections().clone(), self.text().len());
         // 終わりの位置への挿入なので、当たらないことはない（当たらなければ何も変えない）
         let _ = self
             .buffer
             .edit(vec![Edit::new(end..end, "\n")], &selections);
+        // 選択は終わりより前なので、動かない
+        self.buffer.select(&kept);
+        self.form = form;
         self.vim.final_newline_added();
     }
 
@@ -519,7 +627,58 @@ impl HeadlessEditor {
             self.groups
                 .after_effects(self.buffer.history_mut(), mode, edits, cut);
         }
+        // Visual モードなら、Vim の選択を Vim の位置のまま本文の型に入れ直す（Vim の外で置いた選択を Vim が
+        // 受け入れて、選択の依頼を返さなかったときも）。Visual の選択が画面から消えたのに、選択の依頼がなくて
+        // Vim の位置のまま残っていれば、エディタの形に直す
+        match self.vim.mode.visual() {
+            Some(visual) => self.select_visual(visual),
+            None if !self.vim.mode.shows_visual_selection() => self.settle_form(),
+            None => {}
+        }
         Handled { reaction, requests }
+    }
+
+    /// Visual モードの選択 `visual` を、Vim の位置のまま本文の型に入れる（[`SelectionForm::Visual`]）: 文字単位・
+    /// 行単位は、選び始めた文字から Vim のカーソルの文字までの選択 1 つ。矩形選択は、矩形に届く行ごとの選択で、
+    /// 両端は矩形の左右の端の文字、カーソルの側の端が `head`。カーソルの行は、矩形に届かなくても（空の行・短い行）
+    /// カーソルの所に選択を置き、主の選択にする
+    fn select_visual(&mut self, visual: Visual) {
+        let selections = match visual.kind {
+            VisualKind::Char | VisualKind::Line => {
+                Selections::single(Selection::new(visual.anchor, visual.head))
+            }
+            VisualKind::Block => {
+                let text = VimText::new(self.buffer.text());
+                let desired = self.vim.memory.desired_column;
+                // カーソルが矩形の左端の側にある（右端が行末まで（`$`）なら、右端の側）
+                let on_left = desired != Some(DisplayColumn::End)
+                    && text.column(visual.head) < text.column(visual.anchor);
+                let first = text.line(visual.lower());
+                let cursor_line = text.line(visual.head);
+                let mut primary = 0;
+                let mut all = Vec::new();
+                for (line, range) in (first..).zip(block_ranges(&text, visual, desired)) {
+                    if line != cursor_line && range.is_empty() {
+                        continue;
+                    }
+                    let (left, right) = (range.start, text.previous(range.end).max(range.start));
+                    let selection = match (line == cursor_line, on_left) {
+                        (true, _) if range.is_empty() => Selection::cursor(visual.head),
+                        (true, true) => Selection::new(right, visual.head),
+                        (true, false) => Selection::new(left, visual.head),
+                        (false, true) => Selection::new(right, left),
+                        (false, false) => Selection::new(left, right),
+                    };
+                    if line == cursor_line {
+                        primary = all.len();
+                    }
+                    all.push(selection);
+                }
+                Selections::new(all, primary).unwrap_or_else(|| Selections::cursor(visual.head))
+            }
+        };
+        self.buffer.select(&selections);
+        self.form = SelectionForm::Visual(visual.kind);
     }
 
     /// `range` を `text` に置き換え、カーソルを置き換えた後ろへ。置き換える前のカーソルと一緒に履歴に記録する
@@ -538,6 +697,7 @@ impl HeadlessEditor {
     /// 追うので、これだけを当てる）。範囲がテキストの外・文字の途中で記録できない置き換えは当てない（履歴に残らない
     /// 編集を作らない）
     fn write(&mut self, range: Range<usize>, text: &str, saved: SavedLines) {
+        self.settle_form();
         let end = Selections::cursor(range.start + text.len());
         let edit = Edit {
             range,
@@ -550,18 +710,34 @@ impl HeadlessEditor {
 
     /// 選択をカーソル 1 つにして `at` に置く
     fn set_cursor(&mut self, at: usize) {
-        self.buffer.select(&Selections::cursor(at));
+        self.place(&Selections::cursor(at));
+    }
+
+    /// Vim の位置の選択を、エディタの形の範囲の選択に置き直す（[`Self::block_selections`] の範囲。主の選択は先頭の
+    /// 範囲）。編集の前に呼ぶ: 履歴は、編集の前の主の選択の頭を、変える前のカーソルとして覚える
+    fn settle_form(&mut self) {
+        if self.form != SelectionForm::Range {
+            let ranges = self.block_selections();
+            self.select_ranges(&ranges);
+        }
+    }
+
+    /// 範囲の形の選択を置く（[`SelectionForm::Range`]）
+    fn place(&mut self, selections: &Selections) {
+        self.buffer.select(selections);
+        self.form = SelectionForm::Range;
     }
 
     /// 選択の一覧を、範囲の列（どれもカーソルは終わりの側）にする。最初の範囲を主の選択にする（矩形選択は、
-    /// エディタと同じく先頭の範囲が選択範囲として返ってくる）。範囲がなければ変えない
+    /// エディタと同じく先頭の範囲が選択範囲として返ってくる）。範囲がなければ変えない。Visual モードなら、
+    /// [`Self::handle`] がこのあと Vim の位置の選択に入れ直す
     pub(crate) fn select_ranges(&mut self, ranges: &[Range<usize>]) {
         let all = ranges
             .iter()
             .map(|range| Selection::new(range.start, range.end))
             .collect();
         if let Some(selections) = Selections::new(all, 0) {
-            self.buffer.select(&selections);
+            self.place(&selections);
         }
     }
 

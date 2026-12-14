@@ -24,7 +24,10 @@ use super::motion::MotionKind;
 use super::operator::shift_direction;
 
 /// Visual モード（文字・行）で選んでいる範囲。行単位なら行末の改行まで含める
-fn visual_selection<T: TextSource + ?Sized>(text: &VimText<'_, T>, visual: Visual) -> Range<usize> {
+pub(in crate::vim) fn visual_selection<T: TextSource + ?Sized>(
+    text: &VimText<'_, T>,
+    visual: Visual,
+) -> Range<usize> {
     let (lower, upper) = (visual.lower(), visual.upper());
     if visual.kind == VisualKind::Line {
         let start = text.line_range_with_newline(text.line(lower)).start;

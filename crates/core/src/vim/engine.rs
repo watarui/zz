@@ -67,6 +67,9 @@ mod substitute;
 mod text_object;
 mod visual;
 
+pub(super) use block::block_ranges;
+pub(super) use visual::visual_selection;
+
 use std::ops::Range;
 
 use crate::config::TabWidth;

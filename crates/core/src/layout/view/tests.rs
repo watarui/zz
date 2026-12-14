@@ -200,6 +200,32 @@ fn a_visual_selection_includes_the_head_grapheme() {
     assert_eq!(bounds(&list.selections), (0.0, 0.0, 25.0, 40.0));
 }
 
+/// Visual モードの選択の `head` が行の終わり（改行の所）にあれば、改行の分（空白の半分）まで塗る
+#[test]
+fn a_visual_selection_ending_at_a_line_end_includes_the_newline() {
+    let text = StringText::new("ab\nc");
+    let selections = selections(&[(1, 2)], 0);
+    let input = ViewInput {
+        shape: SelectionShape::Inclusive,
+        ..input(&text, &selections)
+    };
+    let list = render(&input, Scroll::default(), &screen(3, SoftWrap::On));
+    assert_eq!(bounds(&list.selections), (10.0, 0.0, 25.0, 20.0));
+}
+
+/// 空の行の上の Visual モードの選択は、その行の改行の分を塗る
+#[test]
+fn a_visual_selection_on_an_empty_line_includes_the_newline() {
+    let text = StringText::new("ab\n\nc");
+    let selections = selections(&[(3, 3)], 0);
+    let input = ViewInput {
+        shape: SelectionShape::Inclusive,
+        ..input(&text, &selections)
+    };
+    let list = render(&input, Scroll::default(), &screen(3, SoftWrap::On));
+    assert_eq!(bounds(&list.selections), (0.0, 20.0, 5.0, 40.0));
+}
+
 /// Visual Line モードの選択は、両端の行の全部
 #[test]
 fn a_line_selection_covers_whole_lines() {

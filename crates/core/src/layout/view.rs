@@ -617,18 +617,18 @@ impl<T: TextSource + ?Sized> ScreenView<'_, '_, T> {
         }
     }
 
-    /// `offset` の書記素の終わり（測った行なら書記素、測っていなければ文字）
+    /// `offset` の書記素の終わり（測った行なら書記素、測っていなければ文字）。行の終わりなら改行の後ろ（Vim は
+    /// 行の終わりの改行も 1 文字として選ぶ: 空の行・`v$`）
     fn grapheme_end(&self, offset: usize) -> usize {
         let line = self.text.line_of(offset);
         let start = self.text.line_start(line);
-        match self
-            .rows
-            .iter()
-            .find(|row| row.line == line)
-            .and_then(|row| row.layout)
-        {
-            Some(layout) => start + layout.grapheme_end(offset - start),
-            None => next_char(self.text, offset),
+        match self.rows.iter().find(|row| row.line == line) {
+            Some(Row {
+                layout: Some(layout),
+                line_len,
+                ..
+            }) if offset - start < *line_len => start + layout.grapheme_end(offset - start),
+            _ => next_char(self.text, offset),
         }
     }
 

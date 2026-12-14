@@ -37,7 +37,7 @@ fn block_columns<T: TextSource + ?Sized>(
 }
 
 /// 矩形選択の行ごとの範囲（上の行から）。矩形に届かない短い行は長さ 0。
-fn block_ranges<T: TextSource + ?Sized>(
+pub(in crate::vim) fn block_ranges<T: TextSource + ?Sized>(
     text: &VimText<'_, T>,
     visual: Visual,
     desired: Option<DisplayColumn>,
