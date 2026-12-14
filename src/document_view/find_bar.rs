@@ -177,7 +177,7 @@ impl FindBarView {
         (bar, subscriptions)
     }
 
-    /// 入力欄の案内を入れる（`label` は英語の文を今の言語にする関数。設定を読み直して言語が変わったときにも呼ぶ）
+    /// 入力欄の案内を入れる（`label` は英語の文を今の言語にする関数）
     pub(super) fn label_inputs(&self, label: Translate, window: &mut Window, cx: &mut App) {
         self.pattern.update(cx, |input, cx| {
             input.set_placeholder(label(zz_core::text!("Find")), window, cx);

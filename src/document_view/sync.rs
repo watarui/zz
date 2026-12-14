@@ -189,8 +189,6 @@ impl DocumentView {
         // 種類ごとの ON / OFF や色が変わったかもしれない
         let view = cx.entity().downgrade();
         self.invisibles.mark(view, &self.config.invisibles, cx);
-        // 画面の言語（`[ui] language`）が変わったかもしれない
-        self.label_inputs(crate::i18n::t, window, cx);
         cx.notify();
     }
 

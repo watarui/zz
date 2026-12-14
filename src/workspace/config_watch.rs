@@ -80,8 +80,6 @@ pub(super) fn watch_config(
 struct Changed {
     /// 配色（`[theme]`）
     theme: bool,
-    /// 表示の言語（`ui.language`）
-    language: bool,
     /// キーの流儀（実行中に切り替えたものを重ねたあとの `keymap`）か、キーの割り当て（`[keys]`）
     keymap: bool,
 }
@@ -90,7 +88,6 @@ impl Changed {
     fn between(old: &AppConfig, new: &AppConfig) -> Self {
         Self {
             theme: old.theme != new.theme,
-            language: old.ui.language != new.ui.language,
             keymap: old.keymap != new.keymap || old.keys != new.keys,
         }
     }
@@ -160,7 +157,6 @@ impl Workspace {
         let config_problems = problems.len();
         self.config = config;
         crate::logger::set_level(self.config.log.level);
-        crate::i18n::set_language(self.config.ui.language);
         // 割り当て直したキー（`[keys.shortcuts]`）が変わったかもしれない
         crate::shortcuts::apply_shortcuts(&self.config.keys.shortcuts, cx);
         // 言語・キーが変わったかもしれないので、メニューを作り直す
@@ -180,9 +176,8 @@ impl Workspace {
         self.recent.set_limit(&self.config, cx);
         self.push_config(window, cx);
         log::info!(
-            "config.reloaded problems={config_problems} theme_changed={} language_changed={} keymap_changed={} log_level={}",
+            "config.reloaded problems={config_problems} theme_changed={} keymap_changed={} log_level={}",
             changed.theme,
-            changed.language,
             changed.keymap,
             choice_name(self.config.log.level)
         );

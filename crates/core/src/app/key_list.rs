@@ -310,7 +310,7 @@ impl Doc {
         let millis = double_shift::MAX_INTERVAL.as_millis().to_string();
         let reason = fill(
             self.t(crate::text!(
-                "Shift alone, twice within {} ms, with no other key, click or scroll between. Not counted while an input method is composing text. Turn off with double_shift = false under [palette] in the settings"
+                "Shift alone, twice within {} ms, with no other key, click or scroll between. Not counted while an input method is composing text"
             )),
             &[millis],
         );
@@ -678,7 +678,7 @@ mod tests {
         assert_eq!(
             lines,
             [
-                "| Search Everywhere `palette.search_everywhere` | `shift shift` | `shift shift` | Anywhere | Shift alone, twice within 350 ms, with no other key, click or scroll between. Not counted while an input method is composing text. Turn off with double_shift = false under [palette] in the settings |"
+                "| Search Everywhere `palette.search_everywhere` | `shift shift` | `shift shift` | Anywhere | Shift alone, twice within 350 ms, with no other key, click or scroll between. Not counted while an input method is composing text |"
             ]
         );
         assert!(!key_list(UiLanguage::En).contains("shift shift"));

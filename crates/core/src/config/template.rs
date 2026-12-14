@@ -1,7 +1,7 @@
 //! 設定ファイルがないときに書くひな形。
 //!
 //! 今の画面で効くキーだけを、デフォルト値で書く（効かないキーを書くと、変えても何も起きずに迷うため）。
-//! 言語・キー・テーマの 3 つは、行をコメントにして書く。
+//! キーとテーマの 2 つは、行をコメントにして書く。
 //! 読むだけで効かないキーは、設定の型にも読み取りにも持たない（古い設定ファイルに残っていれば、ほかの知らないキーと
 //! 同じく黙って読まない）。
 //! ひな形を読むとデフォルト値の設定になることと、`[keys.leader]` の行が既定の割り当てと過不足なく一致することを、
@@ -14,18 +14,12 @@ pub const TEMPLATE: &str = r##"# zz settings. Changes apply as soon as the file 
 
 # keymap = "vim"                 # Keys: "vim" / "plain" (no Vim). Also switched by clicking the mode in the status bar
 
-[ui]
-# language = "en"                # UI language (menus and messages): "en" / "ja"
-
 [window]
 command_bar = false              # Always show the command palette input below the tab bar
 status_bar_permissions = false   # Show the file permissions (644 and so on; click to change them) in the status bar
 guide_bar = true                 # Show the guide bar below the text in CSV / TSV and JSON tabs: the column name, or the key path at the cursor
 os_notifications = false         # Also show error messages as OS notifications (the status bar shows them too)
 text_rendering = "auto"          # How text edges are smoothed: "auto" (the OS default) / "grayscale" / "subpixel" (uses the red, green and blue of each pixel)
-
-[palette]
-double_shift = true              # Press Shift twice quickly to open Search Everywhere (false to turn off)
 
 [theme]
 appearance = "system"            # Color scheme: "system" (follow the OS) / "dark" / "light"

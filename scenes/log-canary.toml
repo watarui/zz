@@ -117,7 +117,7 @@ copy = ["work/settings/odd.json", ".config/zz/themes/odd.json"]
 copy = ["work/settings/changed-config.toml", ".config/zz/config.toml"]
 
 [[step]]
-wait_log = "config.reloaded problems=3 theme_changed=false language_changed=false keymap_changed=false"
+wait_log = "config.reloaded problems=3 theme_changed=false keymap_changed=false"
 
 [[step]]
 log = "theme.load_failed name=broken.json reason=data line=1 column="

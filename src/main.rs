@@ -74,7 +74,6 @@ use zz_core::i18n::UiLanguage;
 
 use actions::Quit;
 use handoff::listen::{Arrival, Claim, Listening};
-use host::Host as _;
 use workspace::{Remembered, Workspace};
 
 /// 使い方の誤りの終了コード（`diff` `grep` などと同じく 2）
@@ -107,15 +106,10 @@ fn main() -> ExitCode {
 }
 
 /// キーの一覧（Markdown）を標準出力に書く。キーは既定の設定のもの（設定ファイルの `[keys]` と `vim.leader` は
-/// 読まない。文書に使うので、誰の手元でも同じキーにする）。言語は `language`、なければ設定ファイルの `ui.language`
-/// （読めなければ既定）。設定ファイルのひな形は書かない
+/// 読まない。文書に使うので、誰の手元でも同じキーにする）。言語は `language`、なければ英語。
+/// 設定ファイルのひな形は書かない
 fn print_keys(language: Option<UiLanguage>) {
-    let language = language.unwrap_or_else(|| {
-        // ウインドウを出さないので、I/O ワーカーの仕事をそのまま待つ
-        let host = host::Disk::new();
-        let (config, _) = smol::block_on(host.read_config()).or_defaults();
-        config.ui.language
-    });
+    let language = language.unwrap_or_default();
     let defaults = zz_core::config::AppConfig::default();
     let markdown = zz_core::app::key_list::markdown(
         language,
@@ -366,7 +360,6 @@ impl Startup {
         logger::set_level(config.log.level);
         // 細かさを設定に合わせてから書く
         host::log_loaded(problems.len(), unusable.as_ref());
-        i18n::set_language(config.ui.language);
         shortcuts::apply_shortcuts(&config.keys.shortcuts, cx);
         if let Err(message) = created {
             problems.push(message);

@@ -762,14 +762,6 @@ impl DocumentView {
         self.refresh_git(window, cx);
         self.read_clipboard(window, cx);
     }
-
-    /// 入力欄（検索・置換・絞り込み）の案内を入れ直す（設定を読み直して言語が変わったかもしれないとき）
-    fn label_inputs(&self, label: Translate, window: &mut Window, cx: &mut App) {
-        self.find.label_inputs(label, window, cx);
-        if let Some(pane) = self.body.table() {
-            pane.update(cx, |pane, cx| pane.label_inputs(label, window, cx));
-        }
-    }
 }
 
 /// ルーラー（スクロールバーの溝）の検索バーの一致のマーク
@@ -798,11 +790,6 @@ impl DocumentView {
             placeholders.extend(pane.read(cx).placeholders(cx));
         }
         placeholders
-    }
-
-    /// 案内を目印の文に置き換える（設定を読み直したときに入れ直されるかを確かめる）
-    fn overwrite_placeholders(&self, window: &mut Window, cx: &mut App) {
-        self.label_inputs(|_| "stale", window, cx);
     }
 }
 

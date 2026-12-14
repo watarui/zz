@@ -32,7 +32,6 @@ pub use template::TEMPLATE;
 pub use parser::{ConfigError, ConfigWarning, ParseOutcome, parse};
 pub use types::{Color, EscapeSequence, FontWeight, NonBlank, Palette, TabWidth};
 
-use crate::i18n::UiLanguage;
 use crate::key::VimKey;
 use mode_colors::{Badge, PerMode, TextColors};
 
@@ -41,7 +40,6 @@ pub struct AppConfig {
     /// キーの流儀（設定ファイルの一番上の `keymap`）
     pub keymap: KeyStyle,
     pub window: WindowConfig,
-    pub palette: PaletteConfig,
     pub editor: EditorConfig,
     pub theme: ThemeConfig,
     pub vim: VimConfig,
@@ -49,7 +47,6 @@ pub struct AppConfig {
     pub invisibles: InvisiblesConfig,
     pub csv: CsvConfig,
     pub files: FilesConfig,
-    pub ui: UiConfig,
     pub log: LogConfig,
     /// キーの割り当て（`[keys]`）
     pub keys: KeysConfig,
@@ -70,17 +67,6 @@ pub enum KeyStyle {
 
 impl ConfigEnum for KeyStyle {
     const CHOICES: &[(&str, Self)] = &[("vim", Self::Vim), ("plain", Self::Plain)];
-}
-
-/// 画面に出す言葉
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct UiConfig {
-    /// メニュー・パレット・知らせの言語（既定は英語）
-    pub language: UiLanguage,
-}
-
-impl ConfigEnum for UiLanguage {
-    const CHOICES: &[(&str, Self)] = &[("en", Self::En), ("ja", Self::Ja)];
 }
 
 /// ログファイルに書く細かさ
@@ -233,20 +219,6 @@ impl ConfigEnum for TextRendering {
         ("grayscale", Self::Grayscale),
         ("subpixel", Self::Subpixel),
     ];
-}
-
-/// パレットの開き方
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct PaletteConfig {
-    /// Shift を 2 回続けて押すと、すべてを検索を開く（`false` で止める。見張りは
-    /// [`crate::app::double_shift`]。止めたときに入力を渡さないのは Shell）
-    pub double_shift: bool,
-}
-
-impl Default for PaletteConfig {
-    fn default() -> Self {
-        Self { double_shift: true }
-    }
 }
 
 #[derive(Debug, Clone, PartialEq)]

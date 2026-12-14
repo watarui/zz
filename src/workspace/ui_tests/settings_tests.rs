@@ -238,15 +238,15 @@ fn a_chosen_theme_lasts_until_the_settings_file_is_reloaded(cx: &mut TestAppCont
     assert_eq!(current_theme(cx), configured);
 }
 
-/// 言語・キー・テーマを設定ファイルに読めない値で書くと、名前を並べてステータスバーで知らせる
+/// キー・テーマを設定ファイルに読めない値で書くと、名前を並べてステータスバーで知らせる
 #[gpui_kit::test]
 fn unreadable_choices_in_the_settings_file_are_told(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default().with_config(""));
     let (workspace, cx) = open(cx, &host, None);
-    host.write_config("keymap = \"emacs\"\n[ui]\nlanguage = \"fr\"\n[theme]\npreset = \"\"\n");
+    host.write_config("keymap = \"emacs\"\n[theme]\npreset = \"\"\n");
     reload_settings(cx);
     let notice = last_notice(&workspace, cx).unwrap_or_default();
-    for key in ["keymap", "ui.language", "theme.preset"] {
+    for key in ["keymap", "theme.preset"] {
         assert!(
             notice.contains(&format!("config.toml: {key}: ")),
             "{key} が知らせにない: {notice}"
@@ -309,7 +309,7 @@ fn reloaded_settings_log_what_changed_without_the_values(cx: &mut TestAppContext
         [
             (
                 log::Level::Info,
-                "config.reloaded problems=1 theme_changed=true language_changed=false keymap_changed=true log_level=info"
+                "config.reloaded problems=1 theme_changed=true keymap_changed=true log_level=info"
             ),
             (
                 log::Level::Warn,
@@ -338,7 +338,7 @@ fn reloaded_settings_without_changes_log_false(cx: &mut TestAppContext) {
         config_lines(&lines).first(),
         Some(&(
             log::Level::Info,
-            "config.reloaded problems=0 theme_changed=false language_changed=false keymap_changed=false log_level=info"
+            "config.reloaded problems=0 theme_changed=false keymap_changed=false log_level=info"
         ))
     );
 }

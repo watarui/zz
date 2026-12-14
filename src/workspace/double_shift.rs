@@ -19,7 +19,7 @@
 //!   本文の場所）があると呼ばれない。`on_mouse_event` は当たり判定を見ないので、どこを押しても・どこでスクロールしても来る。
 //!   Shift を押していたかは、押下・スクロールの知らせが持つ修飾キーで見る（「いま Shift が押されているか」は覚えない）。
 //!   見るだけで止めない（`stop_propagation` しない）ので、本文・表・パレットのスクロールはそのまま動く。
-//! - **渡さないとき**: 設定 `palette.double_shift = false`（読み直した設定がすぐ効く）・ウインドウが前面でないとき
+//! - **渡さないとき**: ウインドウが前面でないとき
 //!   （`shift` の打鍵とスクロール）・`shift` の打鍵を受けたときにフォーカスのある入力欄が変換中のとき（その Shift は
 //!   数え直しとして `KeyPressed` にする）・確かめの問いが出ているとき（同じく `KeyPressed`。問いの間のキーは後ろへ
 //!   渡さない）。パレットの入力欄の変換中は見られない（入力欄は上流の `CommandState` の中にあり、読む口がない）。
@@ -136,10 +136,9 @@ impl Workspace {
             self.double_shift_input(DoubleShiftEvent::KeyPressed, window, cx);
             return;
         }
-        let (turned_on, active) = (self.config.palette.double_shift, window.is_window_active());
-        if !(turned_on && active) {
+        if !window.is_window_active() {
             // GPUI から来た Shift の打鍵を数えない
-            log::debug!("double_shift.ignored enabled={turned_on} window_active={active}");
+            log::debug!("double_shift.ignored window_active=false");
             return;
         }
         // 確かめの問いが出ている間の Shift は、後ろへ渡さない（数え直しにする）
@@ -176,9 +175,6 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.config.palette.double_shift {
-            return;
-        }
         let before = self.double_shift.machine;
         let opened = self.double_shift.machine.handle(event);
         let after = self.double_shift.machine;

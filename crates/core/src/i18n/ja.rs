@@ -2028,8 +2028,8 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "キーを再生し終えてから、打ったときと同じに `''` を決める（同じキーのあとの `''` は、`:g` を始めた 3 行目へ。どちらでも `:g/c/norm k` と同じ）",
     ),
     (
-        "Shift alone, twice within {} ms, with no other key, click or scroll between. Not counted while an input method is composing text. Turn off with double_shift = false under [palette] in the settings",
-        "Shift だけを {} ms 以内に 2 回（間にほかのキー・クリック・スクロールを挟まない）。日本語入力の変換中は数えない。設定の [palette] に double_shift = false を書くと止まる",
+        "Shift alone, twice within {} ms, with no other key, click or scroll between. Not counted while an input method is composing text",
+        "Shift だけを {} ms 以内に 2 回（間にほかのキー・クリック・スクロールを挟まない）。日本語入力の変換中は数えない",
     ),
     (
         "Shift letters by 13 (rot13)",

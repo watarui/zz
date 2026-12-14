@@ -1,11 +1,11 @@
-//! 言語の定義（定義ファイルのルールで色を付ける言語・定義の読み直し）と、設定の読み直しで入れ直すもの。
+//! 言語の定義（定義ファイルのルールで色を付ける言語・定義の読み直し）。
 
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 use zz_core::config::AppConfig;
 
 use super::super::DocumentView;
-use super::{TABLE, message, open, table, text};
+use super::{message, open, text};
 use crate::test_support::{LogLine, capture_log, keys};
 
 /// 定義ファイルのルールで色を付ける言語（Config）でも、描けて、編集できる
@@ -306,33 +306,4 @@ fn choosing_a_language_is_logged_at_debug_and_typing_only_at_trace(cx: &mut Test
             "document.handled Choose(LanguageChoice { language: Language(Rust), layout: Plain }) -> [Highlight, Persist]"
         ]
     );
-}
-
-// MARK: 設定の読み直し
-
-/// 入力欄の案内（プレースホルダ）は、設定を読み直したときに今の言語で入れ直す
-#[gpui_kit::test]
-fn placeholders_are_set_again_when_the_config_is_reloaded(cx: &mut TestAppContext) {
-    let (view, cx) = open(cx, "a.csv", TABLE, table);
-    let placeholders =
-        |cx: &mut VisualTestContext| view.read_with(cx, super::super::DocumentView::placeholders);
-    let fresh = placeholders(cx);
-    cx.update(|window, cx| {
-        view.update(cx, |view, cx| {
-            view.overwrite_placeholders(window, cx);
-        });
-    });
-    assert!(
-        placeholders(cx)
-            .iter()
-            .all(|placeholder| placeholder == "stale")
-    );
-    cx.update(|window, cx| {
-        view.update(cx, |view, cx| {
-            let mut config = AppConfig::default();
-            table(&mut config);
-            view.set_config(config, window, cx);
-        });
-    });
-    assert_eq!(placeholders(cx), fresh);
 }

@@ -15,8 +15,8 @@ use gpui_kit::{
 use zz_core::app::double_shift::MAX_INTERVAL;
 
 use super::{
-    PaletteScope, act, open, open_path, open_vim, open_with, palette_open, press, reload_settings,
-    session, shown, untitled, with_vim, without_vim,
+    PaletteScope, act, open, open_path, open_vim, open_with, palette_open, press, session, shown,
+    untitled, with_vim, without_vim,
 };
 use crate::actions::NewTab;
 use crate::host::memory::MemoryHost;
@@ -288,23 +288,6 @@ fn a_scroll_on_the_palette_counts_too(cx: &mut TestAppContext) {
 }
 
 // ---- 渡さないとき ----
-
-/// 設定 `[palette] double_shift = false` なら開かない。設定を読み直すとすぐ効く（戻せばまた開く）
-#[gpui_kit::test]
-fn turning_it_off_in_the_settings_takes_effect_on_reload(cx: &mut TestAppContext) {
-    let host = Arc::new(MemoryHost::default().with_config(""));
-    let (workspace, cx) = open(cx, &host, Some(session(vec![untitled(1, "abc")], 1)));
-    host.write_config("[palette]\ndouble_shift = false\n");
-    reload_settings(cx);
-    tap_shift(cx);
-    tap_shift(cx);
-    assert!(!palette_open(&workspace, cx));
-    host.write_config("[palette]\ndouble_shift = true\n");
-    reload_settings(cx);
-    tap_shift(cx);
-    tap_shift(cx);
-    assert!(everywhere_shown(&workspace, cx));
-}
 
 /// 本文で変換している間（確定前の文字がある）は開かない。その Shift は数え直しになる（確定してから 2 回押せば開く）
 #[gpui_kit::test]

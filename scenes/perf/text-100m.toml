@@ -5,9 +5,6 @@ open = ["big.txt"]
 log_level = "debug"
 timeout = 600
 config = '''
-[ui]
-language = "en"
-
 [cursor]
 blinking = "solid"
 '''

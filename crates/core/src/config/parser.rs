@@ -108,14 +108,6 @@ pub fn parse(text: &str) -> Result<ParseOutcome, ConfigError> {
             choice,
         );
     });
-    reader.section(&root, "palette", &mut config.palette, |r, t, palette| {
-        r.field(
-            t,
-            "palette.double_shift",
-            &mut palette.double_shift,
-            boolean,
-        );
-    });
     reader.section(&root, "editor", &mut config.editor, read_editor);
     reader.section(&root, "theme", &mut config.theme, read_theme);
     reader.section(&root, "vim", &mut config.vim, read_vim);
@@ -139,9 +131,6 @@ pub fn parse(text: &str) -> Result<ParseOutcome, ConfigError> {
             boolean,
         );
         r.field(t, "files.final_newline", &mut files.final_newline, choice);
-    });
-    reader.section(&root, "ui", &mut config.ui, |r, t, ui| {
-        r.field(t, "ui.language", &mut ui.language, choice);
     });
     reader.section(&root, "log", &mut config.log, |r, t, log| {
         r.field(t, "log.level", &mut log.level, choice);
@@ -768,27 +757,12 @@ color = "#808080"
         assert_eq!(outcome.config.keymap, KeyStyle::Vim);
     }
 
-    /// `[palette] double_shift`: 既定は ON で、`false` で止める。真偽でなければ知らせて既定のまま。
-    /// 知らないキーは、ほかの表と同じく黙って読まない
+    /// 知らないキーと知らない表は、黙って読まない（消したキーを書いた設定ファイルも、そのまま読める）
     #[test]
-    fn double_shift_can_be_turned_off() {
-        assert!(parse("").unwrap().config.palette.double_shift);
-        let outcome = parse("[palette]\ndouble_shift = false\n").unwrap();
+    fn unknown_keys_are_ignored() {
+        let outcome = parse("[palette]\ndouble_shift = false\n[ui]\nlanguage = \"ja\"\n").unwrap();
         assert_eq!(outcome.warnings, []);
-        assert!(!outcome.config.palette.double_shift);
-        let outcome = parse("[palette]\ndouble_shift = \"no\"\n").unwrap();
-        assert!(outcome.config.palette.double_shift, "不正なら既定（ON）");
-        assert_eq!(keys(&outcome), ["palette.double_shift"]);
-        assert_eq!(
-            outcome.warnings[0].message.to_string(),
-            "palette.double_shift must be true or false"
-        );
-        let outcome = parse("[palette]\nshift_twice = false\n").unwrap();
-        assert_eq!(outcome.warnings, []);
-        assert!(outcome.config.palette.double_shift);
-        let outcome = parse("palette = false\n").unwrap();
-        assert_eq!(keys(&outcome), ["palette"]);
-        assert!(outcome.config.palette.double_shift);
+        assert_eq!(outcome.config, AppConfig::default());
     }
 
     #[test]
