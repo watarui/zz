@@ -8,7 +8,7 @@ use gpui_kit::{App, Hsla, Pixels, Point, Window};
 use zz_core::layout::cursor::CursorFrame;
 use zz_core::layout::invisibles::Invisible;
 use zz_core::layout::scroll::{LineRow, Screen};
-use zz_core::layout::view::{CursorShape, GuideRole, MatchKind, Rect};
+use zz_core::layout::view::{ChangeKind, CursorShape, GuideRole, MarkKind, MatchKind, Rect};
 use zz_core::text::TextSource as _;
 
 use super::TextPane;
@@ -170,6 +170,43 @@ impl TextPane {
                 .indent_guides
                 .iter()
                 .map(|guide| (guide.rect.x, guide.rect.y, guide.role))
+                .collect()
+        })
+    }
+
+    /// 最後に描いた変更箇所の印の種類と、上端・下端（画面の行の境目の番号。消した所は上端と下端が同じ）
+    pub(crate) fn drawn_change_marks(&self) -> Vec<(ChangeKind, Range<usize>)> {
+        self.drawn.as_ref().map_or_else(Vec::new, |drawn| {
+            let row = |y: f32| {
+                #[expect(
+                    clippy::cast_possible_truncation,
+                    clippy::cast_sign_loss,
+                    reason = "テストの小さい画面の行の番号"
+                )]
+                let row = (y / drawn.screen.line_height).round() as usize;
+                row
+            };
+            drawn
+                .list
+                .gutter
+                .iter()
+                .map(|mark| (mark.kind, row(mark.top)..row(mark.bottom)))
+                .collect()
+        })
+    }
+
+    /// 最後に描いたルーラーの変更箇所のマークの種類（前から順に）
+    pub(crate) fn ruler_changes(&self) -> Vec<ChangeKind> {
+        self.drawn.as_ref().map_or_else(Vec::new, |drawn| {
+            drawn
+                .list
+                .scrollbar
+                .marks
+                .iter()
+                .filter_map(|mark| match mark.kind {
+                    MarkKind::Change(kind) => Some(kind),
+                    MarkKind::Match => None,
+                })
                 .collect()
         })
     }

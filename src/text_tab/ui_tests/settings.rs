@@ -6,7 +6,7 @@ use std::sync::Arc;
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 use zz_core::app::screen::SCROLL_MARGIN;
 use zz_core::config::{AppConfig, TabWidth};
-use zz_core::layout::gutter::{NUMBERS_GAP, NUMBERS_LEFT};
+use zz_core::layout::gutter::{MARK_GAP, MARK_WIDTH, NUMBERS_GAP, NUMBERS_LEFT};
 use zz_core::layout::scroll::SoftWrap;
 
 use super::super::TextTab;
@@ -96,18 +96,21 @@ fn the_view_keeps_lines_below_the_cursor(cx: &mut TestAppContext) {
     assert_eq!(cursor(&tab, cx), lines.find("line 100").unwrap());
 }
 
-/// 行番号を切ると、ガターは左の空きと本文との間だけになる
+/// 行番号を切ると、ガターは左の空き・変更箇所の印の帯・本文との間だけになる
 #[gpui_kit::test]
 fn line_numbers_can_be_turned_off(cx: &mut TestAppContext) {
     let (tab, cx) = open_with(cx, "one\ntwo", |config| config.editor.line_numbers = false);
-    assert_eq!(gutter_width(&tab, cx), NUMBERS_LEFT + NUMBERS_GAP);
+    assert_eq!(gutter_width(&tab, cx), WITHOUT_NUMBERS);
 }
+
+/// 行番号を出さないガターの幅（変更箇所の印の帯は、設定の既定で場所を取る）
+const WITHOUT_NUMBERS: f32 = NUMBERS_LEFT + MARK_WIDTH + MARK_GAP + NUMBERS_GAP;
 
 /// 行番号を出すなら、ガターに行番号の桁の分が足される
 #[gpui_kit::test]
 fn line_numbers_widen_the_gutter(cx: &mut TestAppContext) {
     let (tab, cx) = open_with(cx, "one\ntwo", |_| {});
-    assert!(gutter_width(&tab, cx) > NUMBERS_LEFT + NUMBERS_GAP);
+    assert!(gutter_width(&tab, cx) > WITHOUT_NUMBERS);
 }
 
 /// 設定を読み直したら、開いているタブの折り返し・タブの幅・行番号も替わる
@@ -128,7 +131,7 @@ fn a_new_config_reaches_an_open_tab(cx: &mut TestAppContext) {
         (SoftWrap::Off, 2)
     );
     assert_eq!(shown_rows(&tab, cx), 1);
-    assert_eq!(gutter_width(&tab, cx), NUMBERS_LEFT + NUMBERS_GAP);
+    assert_eq!(gutter_width(&tab, cx), WITHOUT_NUMBERS);
     keys(cx, "l");
     assert_eq!(cursor_x(&tab, cx), 2.0 * screen.space_width);
 }

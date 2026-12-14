@@ -4,9 +4,10 @@
 //! 2. 検索の一致の輪郭・選択の輪郭（`paint_path`。一致は選択の下）と、字下げの線（`paint_quad`）
 //! 3. 文字（配置した行の `paint`。画面の行の左右の端の外は切る）と、IME の変換中の文字の下線（`paint_quad`）
 //! 4. 不可視文字の記号（[`super::invisibles`]）
-//! 5. 行番号（配置した行の `paint`。右にそろえる）
+//! 5. 行番号（配置した行の `paint`。右にそろえる）と、変更箇所の印（`paint_quad`。四角は Core が決める）
 //! 6. カーソル（`paint_quad`。ブロックカーソルは、四角の上に書記素を背景の色で描く。編集するタブの画面だけ）
-//! 7. スクロールバーのつまみ（`paint_quad`。スクロールを受ける画面だけ）
+//! 7. ルーラー（スクロールバーの溝の変更箇所のマーク）とスクロールバーのつまみ（`paint_quad`。スクロールを受ける
+//!    画面だけ）
 //!
 //! 色は描くたびにテーマから読む。
 
@@ -18,7 +19,7 @@ use gpui_kit::{
 };
 use zz_core::layout::cursor::CursorFrame;
 use zz_core::layout::outline::{Contour, Segment, Sweep};
-use zz_core::layout::view::{CursorShape, GuideRole, MatchKind};
+use zz_core::layout::view::{ChangeKind, GuideRole, MarkKind, MatchKind};
 
 use super::input::{self, Reach, TRACK_WIDTH};
 use super::invisibles::paint_invisibles;
@@ -123,12 +124,14 @@ impl Element for TextElement {
                 }
             });
             paint_numbers(window, bounds, origin, frame, cx);
+            paint_change_marks(window, bounds, origin, frame, &colors);
             if frame.reach == Reach::Editing {
                 window.with_content_mask(Some(ContentMask { bounds: text_area }), |window| {
                     paint_cursors(window, origin, frame, colors.caret, cx);
                 });
             }
             if frame.reach != Reach::Wheel {
+                paint_ruler(window, bounds, frame, &colors);
                 paint_thumb(window, bounds, frame, colors.thumb);
             }
         });
@@ -152,6 +155,21 @@ struct Colors {
     /// 字下げの線（カーソルのある塊の線は `active_guide`）
     guide: Hsla,
     active_guide: Hsla,
+    /// 変更箇所の印（足した・変えた・消した。文書の画面と同じ）
+    added: Hsla,
+    modified: Hsla,
+    removed: Hsla,
+}
+
+impl Colors {
+    /// 変更の種類の色
+    const fn change(&self, kind: ChangeKind) -> Hsla {
+        match kind {
+            ChangeKind::Added => self.added,
+            ChangeKind::Modified => self.modified,
+            ChangeKind::Removed => self.removed,
+        }
+    }
 }
 
 impl Colors {
@@ -170,6 +188,9 @@ impl Colors {
             text: theme.foreground,
             guide: theme.border.opacity(GUIDE_OPACITY),
             active_guide: theme.muted_foreground.opacity(ACTIVE_GUIDE_OPACITY),
+            added: theme.success,
+            modified: theme.warning,
+            removed: theme.danger,
         }
     }
 }
@@ -316,13 +337,56 @@ fn paint_numbers(
     }
 }
 
-/// 下線の太さ（px。置換モードのカーソル）
-const UNDERLINE_HEIGHT: f32 = 2.0;
+/// 変更箇所の印（行番号の左の帯。四角は Core が決める）。消した所の印は角を丸める
+fn paint_change_marks(
+    window: &mut Window,
+    bounds: Bounds<Pixels>,
+    origin: Point<Pixels>,
+    frame: &Frame,
+    colors: &Colors,
+) {
+    for mark in &frame.list.gutter {
+        let Some(rect) = frame.gutter.mark(mark) else {
+            continue;
+        };
+        let quad = fill(
+            Bounds::new(
+                point(bounds.left() + px(rect.x), origin.y + px(rect.y)),
+                size(px(rect.width), px(rect.height)),
+            ),
+            colors.change(mark.kind),
+        );
+        window.paint_quad(match mark.kind {
+            ChangeKind::Removed => quad.corner_radii(px(rect.width / 2.0)),
+            ChangeKind::Added | ChangeKind::Modified => quad,
+        });
+    }
+}
 
-/// 縦線の太さ（px。Insert モードのカーソル）
-const BAR_WIDTH: f32 = 2.0;
+/// ルーラー: スクロールバーの溝の変更箇所のマーク（四角は Core が決める）。一致のマークは描かない（文書の画面の
+/// ルーラーの一致は検索バーの一致で、この画面には検索バーがない。渡す一致も見えている行の分だけ）
+fn paint_ruler(window: &mut Window, bounds: Bounds<Pixels>, frame: &Frame, colors: &Colors) {
+    let track = input::track(bounds);
+    let marks = frame
+        .list
+        .scrollbar
+        .ruler(f32::from(track.size.width), f32::from(track.size.height));
+    for mark in marks {
+        let MarkKind::Change(kind) = mark.kind else {
+            continue;
+        };
+        let rect = mark.rect;
+        window.paint_quad(fill(
+            Bounds::new(
+                point(track.left() + px(rect.x), track.top() + px(rect.y)),
+                size(px(rect.width), px(rect.height)),
+            ),
+            colors.change(kind),
+        ));
+    }
+}
 
-/// カーソル。ブロックは四角を塗って書記素を背景の色で上に描き、縦線は左端、下線は下端に細く塗る。点滅の見え方
+/// カーソル。四角（ブロック・縦線・下線）は Core が決め、そのとおりに塗る。ブロックは書記素を背景の色で上に描く。点滅の見え方
 /// （Core の `CursorFrame`）の濃さは色の濃さに掛け、高さの割合は四角の高さに掛けて上下の真ん中にそろえる。消えて
 /// いれば描かない。見え方が変わっている間（薄い・縮んでいる）は、ブロックの上の書記素を描かない（下の文字が透けて
 /// 見える）
@@ -340,17 +404,10 @@ fn paint_cursors(
         }
         let rect = cursor.rect;
         let (x, y) = (origin.x + px(rect.x), origin.y + px(rect.y));
-        let (width, height, top) = match cursor.shape {
-            CursorShape::Block => (rect.width, rect.height, 0.0),
-            CursorShape::Bar => (BAR_WIDTH, rect.height, 0.0),
-            CursorShape::Underline => {
-                (rect.width, UNDERLINE_HEIGHT, rect.height - UNDERLINE_HEIGHT)
-            }
-        };
-        let scaled = height * look.scale;
-        let top = top + (height - scaled) / 2.0;
+        let scaled = rect.height * look.scale;
+        let top = (rect.height - scaled) / 2.0;
         window.paint_quad(fill(
-            Bounds::new(point(x, y + px(top)), size(px(width), px(scaled))),
+            Bounds::new(point(x, y + px(top)), size(px(rect.width), px(scaled))),
             color.opacity(look.opacity),
         ));
         if look != CursorFrame::VISIBLE {

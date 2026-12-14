@@ -681,3 +681,12 @@ proptest! {
         prop_assert_eq!(nearest(0..rows.len(), row, rows_from(&rows, &asked)), expected);
     }
 }
+
+/// 本文の画面のルーラー（`layout::view`）のマークの最低の高さは、ここと同じ
+#[test]
+fn the_text_pane_ruler_uses_the_same_minimum_height() {
+    assert_eq!(
+        f64::from(crate::layout::view::RULER_MIN_MARK_HEIGHT),
+        MIN_MARK_HEIGHT
+    );
+}

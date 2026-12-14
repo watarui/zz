@@ -32,11 +32,14 @@ pub const SELECTION_RADIUS: f32 = 4.0;
 /// 検索の一致の角の半径（px）
 pub const MATCH_RADIUS: f32 = 3.0;
 
-/// 縦線のカーソルの幅（px）
+/// 縦線のカーソルの幅（px。Shell はこの四角のとおりに描く）
 pub const BAR_WIDTH: f32 = 2.0;
 
-/// 下線のカーソルと、変換中の文字の下線の太さ（px）
-pub const UNDERLINE: f32 = 1.0;
+/// 下線のカーソルの太さ（px。Shell はこの四角のとおりに描く）
+pub const UNDERLINE: f32 = 2.0;
+
+/// 変換中の文字の下線の太さ（px）
+pub const COMPOSITION_UNDERLINE: f32 = 1.0;
 
 /// 選んだ改行の幅（空白の幅に対する割合）
 pub const NEWLINE_WIDTH: f32 = 0.5;
@@ -267,6 +270,17 @@ pub struct RulerMark {
     pub bottom: f32,
 }
 
+/// ルーラーのマークの最低の高さ（px。文書の画面のルーラーと同じ）。これより低いマークは、真ん中を保って伸ばす
+pub const RULER_MIN_MARK_HEIGHT: f32 = 6.0;
+
+/// ルーラーのマーク 1 つを描く四角（[`Scrollbar::ruler`]）
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RulerRect {
+    pub kind: MarkKind,
+    /// 溝の左上からの px
+    pub rect: Rect,
+}
+
 /// スクロールバー（溝の長さに対する割合。測っていない行は画面の行 1 つと見積もる）
 #[derive(Debug, Clone, PartialEq)]
 pub struct Scrollbar {
@@ -300,6 +314,39 @@ impl Scrollbar {
         } else {
             0.0
         }
+    }
+
+    /// 幅 `width` px・長さ `track` px の溝に描く、ルーラーのマークの四角（[`Self::marks`] の順。あとのものが前のものの
+    /// 上に重なる）。変更箇所のマークは溝の左の 3 分の 1、一致は真ん中の 3 分の 1 に置く（右の 3 分の 1 は空ける）。
+    /// [`RULER_MIN_MARK_HEIGHT`] より低いマークは、真ん中を保って伸ばし、溝の中に収める
+    #[must_use]
+    pub fn ruler(&self, width: f32, track: f32) -> Vec<RulerRect> {
+        let third = width / 3.0;
+        let track = track.max(0.0);
+        self.marks
+            .iter()
+            .map(|mark| {
+                let start = mark.top.clamp(0.0, 1.0) * track;
+                let end = mark.bottom.clamp(mark.top, 1.0) * track;
+                let height = (end - start).max(RULER_MIN_MARK_HEIGHT).min(track);
+                let y = (start + (end - start - height) / 2.0)
+                    .min(track - height)
+                    .max(0.0);
+                let x = match mark.kind {
+                    MarkKind::Change(_) => 0.0,
+                    MarkKind::Match => third,
+                };
+                RulerRect {
+                    kind: mark.kind,
+                    rect: Rect {
+                        x,
+                        y,
+                        width: third,
+                        height,
+                    },
+                }
+            })
+            .collect()
     }
 
     /// つまみの長さ（px）と、つまみの上端が動ける割合
@@ -441,7 +488,7 @@ pub fn view<T: TextSource + ?Sized>(
             }
             IndentGuides::Hidden => Vec::new(),
         },
-        gutter: screen_view.gutter(input.changes),
+        gutter: screen_view.gutter(input.changes, input.lines()),
         scrollbar: scrollbar(input, scroll, screen, cache),
         redraw,
     }
@@ -803,9 +850,9 @@ impl<T: TextSource + ?Sized> ScreenView<'_, '_, T> {
                     let span = row.span(range, self.screen)?;
                     Some(Rect {
                         x: span.left,
-                        y: row.y + self.screen.line_height - UNDERLINE,
+                        y: row.y + self.screen.line_height - COMPOSITION_UNDERLINE,
                         width: span.right - span.left,
-                        height: UNDERLINE,
+                        height: COMPOSITION_UNDERLINE,
                     })
                 })
             })
@@ -942,7 +989,8 @@ impl<T: TextSource + ?Sized> ScreenView<'_, '_, T> {
             .slice(span.start..floor_char_boundary(self.text, end).max(span.start))
     }
 
-    fn gutter(&self, changes: &[ChangedLines]) -> Vec<GutterMark> {
+    /// 見えている変更箇所の印。`lines` は描く行の数（[`drawn_lines`]）
+    fn gutter(&self, changes: &[ChangedLines], lines: usize) -> Vec<GutterMark> {
         let height = self.screen.line_height;
         changes
             .iter()
@@ -970,9 +1018,10 @@ impl<T: TextSource + ?Sized> ScreenView<'_, '_, T> {
                     let y = if let Some(row) = first {
                         row.y
                     } else {
-                        // テキストの終わりで消した所は、最後の行の下の境目
+                        // 描く行より後ろで消した所（テキストの終わり。描かない最後の改行の後ろの空の行も）は、
+                        // 最後に描く行の下の境目
                         let last = self.rows.last()?;
-                        (*before >= self.text.line_count() && last.last && !last.newline)
+                        (*before >= lines && last.last && last.line + 1 >= lines)
                             .then_some(last.y + height)?
                     };
                     Some(GutterMark {

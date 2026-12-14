@@ -15,6 +15,7 @@
 //! 字の大きさは、親の要素の字の大きさを受け継ぐ（等幅のフォント・太さ・借り先・行の高さは、この画面が決める）。
 
 mod blink;
+mod change_marks;
 mod colors;
 mod element;
 mod input;
@@ -31,6 +32,7 @@ use gpui_kit::{
     ParentElement as _, Pixels, Point, Render, ShapedLine, Styled as _, TextRun, Window, div,
     point, px, relative, size,
 };
+use zz_core::app::change_marks::Setting;
 use zz_core::config::{CursorBlinking, TabWidth};
 use zz_core::layout::cache::{LayoutCache, LineChange, Piece, PieceKey};
 use zz_core::layout::gutter::{Gutter, LineNumbers};
@@ -48,6 +50,8 @@ use zz_core::vim::{ScreenRows, SearchHighlight, Viewport, VisibleLines, WrappedR
 
 use crate::theme::{MonoFallbacks as _, mono_font_weight};
 use blink::Blink;
+pub(crate) use change_marks::ChangeBase;
+use change_marks::ChangeTracker;
 use colors::Colors;
 use element::TextElement;
 use input::Input;
@@ -86,6 +90,8 @@ pub(crate) struct PaneOptions {
     pub(crate) invisibles: Invisibles,
     /// 字下げの線を引くか
     pub(crate) indent_guides: IndentGuides,
+    /// 変更箇所の印の帯（設定の `[editor] change_marks`。比べる相手は [`TextPane::compare_with`] で渡す）
+    pub(crate) change_marks: Setting,
 }
 
 impl PaneOptions {
@@ -100,6 +106,7 @@ impl PaneOptions {
             blinking: CursorBlinking::Solid,
             invisibles: Invisibles::Hidden,
             indent_guides: IndentGuides::Hidden,
+            change_marks: Setting::Off,
         }
     }
 }
@@ -141,6 +148,8 @@ pub(crate) struct TextPane {
     /// 最後に描いたもの（スクロールバーを押した所の判定とテストが読む）
     drawn: Option<Drawn>,
     blink: Blink,
+    /// 変更箇所の印
+    changes: ChangeTracker,
 }
 
 /// 最後に描いたもの
@@ -188,7 +197,7 @@ pub(super) struct RowShapes {
 impl TextPane {
     /// 空の画面。`options` は見せ方、`reach` は、キーとマウスを受けるか
     pub(crate) fn new(options: PaneOptions, reach: Reach, cx: &mut Context<Self>) -> Self {
-        Self {
+        let mut pane = Self {
             text: RopeText::new(""),
             selections: Selections::cursor(0),
             shape: SelectionShape::Exclusive,
@@ -206,7 +215,10 @@ impl TextPane {
             input: Input::new(reach, cx),
             drawn: None,
             blink: Blink::new(cx.background_executor().now()),
-        }
+            changes: ChangeTracker::new(),
+        };
+        pane.place_changes(options.change_marks, cx);
+        pane
     }
 
     /// テキストを `text`（言語 `language`）に置き換える。スクロール位置は頭に戻す
@@ -245,6 +257,7 @@ impl TextPane {
         self.shapes.clear();
         self.colors.replace(self.text.rope(), language, cx);
         self.blink.restart(cx.background_executor().now());
+        self.text_changed_for_marks(cx);
         cx.notify();
     }
 
@@ -280,6 +293,7 @@ impl TextPane {
         }
         self.options = options;
         self.reveal = Reveal::Cursor;
+        self.place_changes(options.change_marks, cx);
         cx.notify();
     }
 
@@ -447,6 +461,16 @@ impl TextPane {
         self.text.rope().to_string()
     }
 
+    /// ガター（行番号を出すか・印の帯の場所を取るか・行の数・数字の幅で決める）
+    fn gutter(&self, look: &Look) -> Gutter {
+        Gutter::of(
+            self.options.line_numbers,
+            self.changes.strip(),
+            self.text.line_count(),
+            look.digit_width,
+        )
+    }
+
     /// 描く画面の大きさ。`bounds` は画面の全体
     fn screen(&self, bounds: Bounds<Pixels>, gutter: Gutter, look: &Look) -> Screen {
         Screen {
@@ -482,11 +506,7 @@ impl TextPane {
             self.shapes.clear();
         }
         self.shapes.recolor(self.colors.version());
-        let gutter = Gutter::of(
-            self.options.line_numbers,
-            self.text.line_count(),
-            look.digit_width,
-        );
+        let gutter = self.gutter(look);
         let screen = self.screen(bounds, gutter, look);
         // 画面の幅・折り返すか・タブの幅が変わっていたら、測ったものを捨てるか折り返し直す
         self.layout.fit(&screen);
@@ -500,7 +520,7 @@ impl TextPane {
             composition: &self.composition,
             matches: &[],
             current_match: None,
-            changes: &[],
+            changes: self.changes.shown(),
             invisibles: self.options.invisibles,
             indent_guides: self.options.indent_guides,
             empty_last_line: self.empty_last_line,

@@ -156,7 +156,7 @@ fn an_underline_cursor_at_the_line_end_is_one_space_wide() {
         list.cursors[0].rect,
         Rect {
             x: 20.0,
-            y: 19.0,
+            y: 18.0,
             width: 10.0,
             height: UNDERLINE
         }
@@ -303,7 +303,7 @@ fn composition_is_underlined() {
             x: 10.0,
             y: 19.0,
             width: 40.0,
-            height: UNDERLINE
+            height: COMPOSITION_UNDERLINE
         }]
     );
 }
@@ -324,7 +324,7 @@ fn composition_is_underlined_at_every_selection() {
         x: 10.0,
         y,
         width: 20.0,
-        height: UNDERLINE,
+        height: COMPOSITION_UNDERLINE,
     };
     assert_eq!(list.composition, [underline(19.0), underline(39.0)]);
 }
@@ -393,6 +393,71 @@ fn gutter_marks_cover_their_rows() {
             (ChangeKind::Removed, 0.0, 0.0),
             // 折り返した行は、続きの画面の行まで
             (ChangeKind::Modified, 60.0, 100.0),
+        ]
+    );
+}
+
+/// 最後の改行の後ろの空の行を描かないとき、テキストの終わりで消した所は、最後に描く行の下の境目
+#[test]
+fn a_removal_at_the_end_marks_the_bottom_of_the_last_drawn_line() {
+    let text = StringText::new("a\nb\n");
+    let selections = selections(&[(0, 0)], 0);
+    let changes = [ChangedLines::Removed { before: 2 }];
+    let input = ViewInput {
+        changes: &changes,
+        ..input(&text, &selections)
+    };
+    let list = render(&input, Scroll::default(), &screen(5, SoftWrap::On));
+    assert_eq!(
+        list.gutter,
+        [GutterMark {
+            kind: ChangeKind::Removed,
+            top: 40.0,
+            bottom: 40.0,
+        }]
+    );
+}
+
+/// ルーラーのマークは溝の px の四角。変更箇所は左の 3 分の 1、一致は真ん中の 3 分の 1。低いマークは真ん中を
+/// 保って最低の高さまで伸ばし、溝の端では溝の中に収める
+#[test]
+fn ruler_marks_are_placed_in_their_lanes() {
+    let mark = |kind, top, bottom| RulerMark { kind, top, bottom };
+    let bar = Scrollbar {
+        thumb_top: 0.0,
+        thumb_bottom: 0.5,
+        marks: vec![
+            mark(MarkKind::Change(ChangeKind::Added), 0.25, 0.5),
+            mark(MarkKind::Change(ChangeKind::Removed), 0.5, 0.5),
+            mark(MarkKind::Match, 0.995, 1.0),
+        ],
+    };
+    let rects: Vec<Rect> = bar
+        .ruler(12.0, 200.0)
+        .iter()
+        .map(|found| found.rect)
+        .collect();
+    assert_eq!(
+        rects,
+        [
+            Rect {
+                x: 0.0,
+                y: 50.0,
+                width: 4.0,
+                height: 50.0
+            },
+            Rect {
+                x: 0.0,
+                y: 100.0 - RULER_MIN_MARK_HEIGHT / 2.0,
+                width: 4.0,
+                height: RULER_MIN_MARK_HEIGHT
+            },
+            Rect {
+                x: 4.0,
+                y: 200.0 - RULER_MIN_MARK_HEIGHT,
+                width: 4.0,
+                height: RULER_MIN_MARK_HEIGHT
+            },
         ]
     );
 }

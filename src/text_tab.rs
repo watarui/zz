@@ -35,7 +35,7 @@ use zz_core::text::{RopeText, TextSource as _};
 use zz_core::vim::{Editing, Event, HeadlessEditor, Pressed, TabRequest, Taken, VimEffect};
 
 use crate::host::{SessionText, TextVersion};
-use crate::text_pane::{PaneOptions, Reach, TextPane};
+use crate::text_pane::{ChangeBase, PaneOptions, Reach, TextPane};
 
 /// テキストのタブ
 pub struct TextTab {
@@ -133,7 +133,16 @@ impl TextTab {
         let _ = editor.handle(Event::Activated);
         editor.set_key_style(config.keymap);
         let options = pane_options(&document, &config);
-        let pane = cx.new(|cx| TextPane::new(options, Reach::Editing, cx));
+        // 変更箇所の印は、開いた時点のテキストと比べる（無題のタブは比べない）
+        let base = match document.path() {
+            Some(_) => ChangeBase::Text(editor.text().clone()),
+            None => ChangeBase::Nothing,
+        };
+        let pane = cx.new(|cx| {
+            let mut pane = TextPane::new(options, Reach::Editing, cx);
+            pane.compare_with(base, cx);
+            pane
+        });
         let interceptor = Self::intercept_keys(cx);
         let mouse = cx.subscribe_in(&pane, window, Self::pane_event);
         let mut this = Self {
@@ -409,6 +418,7 @@ fn pane_options(document: &Document, config: &AppConfig) -> PaneOptions {
         } else {
             IndentGuides::Shown
         },
+        change_marks: config.editor.change_marks.into(),
     }
 }
 
