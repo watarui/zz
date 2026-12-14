@@ -10,11 +10,11 @@ members = ["crates/core", "crates/scene", "xtask"]
 default-members = [".", "crates/core", "crates/scene", "xtask"]
 
 [dependencies]
-# GPUI とコンポーネント集（gpui-component）をまとめた crate。中の GPUI（gpui-pre）は版が固定されている。
+# GPUI とコンポーネント集（gpui-component）をまとめた crate。中の GPUI（crates.io の `gpui`）は版が固定されている。
 # Tree-sitter の文法は、組み込みの言語（crates/core/syntaxes/）が使うものだけを、全部入りの `tree-sitter-languages`
 # から選んで並べる。メニューにない Astro・Svelte・EJS・ERB・JSDoc（JavaScript の埋め込み）も、全部入りと同じく
 # 入れておく
-gpui-kit = { version = "=0.13.0", features = [
+gpui-kit = { version = "=1.0.0", features = [
     "tree-sitter-astro",
     "tree-sitter-bash",
     "tree-sitter-c",
@@ -82,7 +82,7 @@ fontdb = { version = "0.23.0", default-features = false, features = ["memmap"] }
 
 [dev-dependencies]
 # 文法の feature は [dependencies] のものと合わさる
-gpui-kit = { version = "=0.13.0", features = ["test-support"] }
+gpui-kit = { version = "=1.0.0", features = ["test-support"] }
 # Shell と Core の差分テストで、Core の側をエディタの代わりの道具（Harness）で動かす
 zz-core = { path = "crates/core", features = ["test-support"] }
 # セッションの形式（session.json）が書いて読むと元に戻ることのプロパティテスト（zz-core と同じ版）
