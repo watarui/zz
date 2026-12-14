@@ -61,7 +61,7 @@ impl TextTab {
             VimEffect::Discard => cx.emit(TextTabEvent::DiscardRequested),
             // `:x` `ZZ`: 閉じても失うものがなければ書かずに閉じ、あれば書けてから閉じる
             VimEffect::Exit(overwrite) => match self.close_check() {
-                CloseCheck::Close => cx.emit(TextTabEvent::CloseRequested),
+                CloseCheck::Close => self.close_unless_gone(window, cx),
                 CloseCheck::Confirm(_) | CloseCheck::AfterWriting(_) => {
                     self.save_then(AfterSave::Close, overwrite, window, cx);
                 }

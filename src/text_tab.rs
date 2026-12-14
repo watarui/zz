@@ -76,6 +76,8 @@ pub enum TextTabEvent {
     CloseRequested,
     /// `:q!` `ZQ`: 保存していない変更を捨てて閉じる
     DiscardRequested,
+    /// 閉じて、閉じたあとのタブに知らせる（`:x` で、ファイルがほかで消えていた）
+    CloseWithNotice(zz_core::app::document::DocumentNotice),
     /// `:ls` `:bn` などのタブの並びへの頼み
     Tabs(TabRequest),
     /// テキストが変わったので、セッションに残し直す

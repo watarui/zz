@@ -1473,6 +1473,13 @@ impl Workspace {
                 move |this, _, event: &TextTabEvent, window, cx| match event {
                     TextTabEvent::CloseRequested => this.request_close(id, window, cx),
                     TextTabEvent::DiscardRequested => this.discard(id, window, cx),
+                    TextTabEvent::CloseWithNotice(notice) => {
+                        let shown = Shown::from(notice);
+                        this.request_close(id, window, cx);
+                        if !this.slots.contains_key(&id) {
+                            this.post_notice(shown, cx);
+                        }
+                    }
                     // Vim の処理の途中なので、終わってから動かす（タブを移るとフォーカスも移る）
                     TextTabEvent::Tabs(request) => {
                         let request = request.clone();

@@ -416,6 +416,20 @@ fn exit_saves_the_changes_and_closes(cx: &mut TestAppContext) {
     assert_eq!(selected_path(&workspace, cx), None);
 }
 
+/// `ZZ` で変更がなくても、ファイルがほかで消えていたら、作り直さずに閉じて知らせる
+#[gpui_kit::test]
+fn exit_does_not_write_a_file_deleted_elsewhere(cx: &mut TestAppContext) {
+    let (host, workspace, _, cx) = open_file(cx, "/w/a.txt", "one\n", text_pane_config());
+    host.remove_file("/w/a.txt");
+    keys(cx, "ZZ");
+    cx.run_until_parked();
+    assert_eq!(file_text(&host, "/w/a.txt"), None);
+    assert_eq!(selected_path(&workspace, cx), None);
+    let next = selected_tab(&workspace, cx);
+    let gone = DocumentNotice::ClosedFileGone.message().to_string();
+    assert_eq!(message(&next, cx), Some(gone));
+}
+
 /// `:w ファイル` は、このタブのファイルを変えずに、ほかのファイルに書く（保存していない変更の印は残る）
 #[gpui_kit::test]
 fn write_to_another_name_keeps_the_tab_on_its_file(cx: &mut TestAppContext) {
@@ -491,6 +505,26 @@ fn closing_while_writing_waits_for_the_write(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(file_text(&host, "/w/a.txt").as_deref(), Some("ne\n"));
     assert_eq!(selected_path(&workspace, cx), None);
+}
+
+/// 読み取り専用のタブは `:w` で書かずに知らせ、`:w!` なら書く
+#[gpui_kit::test]
+fn read_only_tabs_write_only_when_forced(cx: &mut TestAppContext) {
+    let (host, _, tab, cx) = open_file(cx, "/w/a.txt", "one\n", text_pane_config());
+    keys(cx, "x");
+    cx.update(|window, cx| {
+        tab.update(cx, |tab, cx| {
+            tab.send_document(DocumentEvent::ToggleReadOnly, window, cx);
+        });
+    });
+    keys(cx, ":w<enter>");
+    cx.run_until_parked();
+    assert_eq!(file_text(&host, "/w/a.txt").as_deref(), Some("one\n"));
+    let blocked = DocumentNotice::SaveBlocked.message().to_string();
+    assert_eq!(message(&tab, cx), Some(blocked));
+    keys(cx, ":w!<enter>");
+    cx.run_until_parked();
+    assert_eq!(file_text(&host, "/w/a.txt").as_deref(), Some("ne\n"));
 }
 
 /// `:wa` は、保存していない変更のあるテキストのタブも書く

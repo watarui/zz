@@ -139,6 +139,42 @@ impl TextTab {
         self.save_checked(after, SaveForce::from(overwrite), window, cx);
     }
 
+    /// `:x` `ZZ` で失うものがないときに閉じる。読んだ・保存したことのあるファイルがほかで消えていたら、作り直さずに、
+    /// 知らせて閉じる（[`Document::file_gone`](zz_core::app::document::Document::file_gone)）。消えたかは調べる仕事で
+    /// 確かめ、届いてから閉じる（印を覚えていないタブは、調べずにすぐ閉じる）。待っている間に本文が変わったら、
+    /// 閉じずに `:x` をやめる（打った文字を失わない）
+    pub(super) fn close_unless_gone(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let path = self
+            .document
+            .path()
+            .filter(|_| self.document.disk().stamp().is_some())
+            .map(Path::to_path_buf);
+        let Some(path) = path else {
+            cx.emit(TextTabEvent::CloseRequested);
+            return;
+        };
+        let probed = self.host.probe(&path);
+        let generation = self.document.generation();
+        cx.spawn_in(window, async move |this, cx| {
+            let probed = probed.await;
+            let _ = this.update(cx, |this, cx| {
+                if this.document.generation() != generation {
+                    log::debug!("file.exit_dropped reason=text_changed view=text_tab");
+                    return;
+                }
+                if this.document.file_gone(probed.stamp()) {
+                    log::debug!("file.exit_unwritten reason=gone view=text_tab");
+                    cx.emit(TextTabEvent::CloseWithNotice(
+                        DocumentNotice::ClosedFileGone,
+                    ));
+                } else {
+                    cx.emit(TextTabEvent::CloseRequested);
+                }
+            });
+        })
+        .detach();
+    }
+
     /// 保存して、保存できたら `after` をする。保存先がなければ尋ねる。書いている途中・変換の途中なら預かる
     fn save_checked(
         &mut self,
