@@ -28,17 +28,20 @@ use super::{
     Event, ModeKind, Reaction, ScreenRows, SelectionHead, Settings, View, Viewport, Vim, VimEffect,
     Wrap,
 };
-use crate::config::TabWidth;
+use crate::config::{KeyStyle, TabWidth};
+use crate::encoding::LineEnding;
 use crate::key::{Key, KeyInput, Millis, Modifier};
 use crate::layout::cells::grapheme_cells;
 use crate::layout::view::{CursorShape, SelectionShape};
 use crate::layout::wrap::ScreenRow;
 use crate::text::history::{CursorBefore, Revision, SavedLines};
 use crate::text::{
-    Composition, Edit, RopeText, Selection, Selections, StringText, TextBuffer, TextSource as _,
-    floor_char_boundary,
+    Composition, Edit, RopeText, Selection, Selections, StringText, TextBuffer, TextChanges,
+    TextSource as _, floor_char_boundary,
 };
 
+#[cfg(test)]
+mod outside_tests;
 #[cfg(test)]
 mod tests;
 
@@ -65,7 +68,24 @@ pub struct HeadlessEditor {
     /// 打つモードの上下の矢印で保ちたい見た目の列（続けて押す間だけ。ほかのキーで忘れる。GUI のエディタ
     /// コンポーネントと Neovim の `curswant` と同じ）
     arrow_column: Option<usize>,
+    /// キーを Vim に通すか（[`KeyStyle::Plain`] なら、キーは全部エディタの打鍵として当てる）
+    keys: KeyStyle,
+    /// テキストを変える操作を通すか（読み取り専用のテキストでは止める）
+    editing: Editing,
 }
+
+/// テキストを変える操作を通すか（[`HeadlessEditor::set_editing`]）。止めるのは、テキストを変える操作と、文字を
+/// 打つモード（Insert・置換）に入る操作。カーソルの移動・選択・写すことは通す
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Editing {
+    /// 通す
+    Allowed,
+    /// 止める（読み取り専用のテキスト）
+    Blocked,
+}
+
+/// テキストを変える操作を止めた（[`Editing::Blocked`]。何も変えていない）
+struct Blocked;
 
 /// 本文の型の選択が、どの形で入っているか（[`HeadlessEditor::form`]）。読む関数は、これを見てエディタの形の範囲に
 /// 直す。Vim のモードからは決められない: Vim の外で置いた選択は、Vim に知らせるまで Visual モードの間も範囲の形で、
@@ -106,6 +126,9 @@ pub enum Taken {
     CommandLine,
     /// だれも受けなかった（何も変えていない）
     Nobody,
+    /// テキストを変える操作なので止めた（[`Editing::Blocked`]。何も変えておらず、Vim も操作の前に戻した。呼ぶ側は
+    /// 止めたことを知らせる）
+    Blocked,
 }
 
 /// 決まった見た目の列数で、書記素ごとに段を切る折り返し（Neovim の既定の `wrap` と同じ形。字下げはしない）。
@@ -180,6 +203,8 @@ impl HeadlessEditor {
             groups: UndoGroups::default(),
             typed_command: String::new(),
             arrow_column: None,
+            keys: KeyStyle::Vim,
+            editing: Editing::Allowed,
         }
     }
 
@@ -258,9 +283,12 @@ impl HeadlessEditor {
     }
 
     /// カーソルの形（Shell が表示の入力を作るときに読む）: Insert モードは縦線、置換モードは下線、ほか（Normal・
-    /// Visual・コマンドライン）はブロック
+    /// Visual・コマンドライン）はブロック。Vim を切っていれば、いつも縦線
     #[must_use]
     pub fn cursor_shape(&self) -> CursorShape {
+        if self.keys == KeyStyle::Plain {
+            return CursorShape::Bar;
+        }
         match self.mode() {
             ModeKind::Insert => CursorShape::Bar,
             ModeKind::Replace => CursorShape::Underline,
@@ -377,6 +405,43 @@ impl HeadlessEditor {
         self.vim.set_settings(settings);
     }
 
+    /// キーの受け方を替える（設定の `keymap`）。Vim を切ると（[`KeyStyle::Plain`]）、キーを Vim の状態機械に通さず、
+    /// エディタの打鍵として当てる（[`Self::press`]）。Vim の選択の形は、エディタの形に直す
+    pub fn set_key_style(&mut self, keys: KeyStyle) {
+        self.keys = keys;
+        if keys == KeyStyle::Plain {
+            self.settle_form();
+        }
+    }
+
+    /// キーの受け方
+    #[must_use]
+    pub fn key_style(&self) -> KeyStyle {
+        self.keys
+    }
+
+    /// テキストを変える操作を通すかを替える（読み取り専用のテキストなら [`Editing::Blocked`]）。止めるときは、
+    /// IME の変換を取り消す（変換中の文字を受けなくなる: [`Self::accepts_composition`]）
+    pub fn set_editing(&mut self, editing: Editing) {
+        self.editing = editing;
+        if editing == Editing::Blocked {
+            self.buffer.cancel_composition();
+        }
+    }
+
+    /// 前に取り出してからのテキストの変更の一覧（[`TextBuffer::take_changes`]。Shell は描く前に取り出し、表示の
+    /// キャッシュと色分けに渡す）
+    pub fn take_changes(&mut self) -> TextChanges {
+        self.buffer.take_changes()
+    }
+
+    /// 画面に見えている範囲と、折り返した行の段を替える（Shell が、キーを渡す前に、最後に描いた画面から作って渡す）。
+    /// `Ctrl-D` `Ctrl-F` `H` `M` `L` が見えている範囲を、`gj` `gk` が段を使う。`rows` が `None` なら折り返さない
+    pub fn set_screen(&mut self, viewport: Viewport, rows: Option<Box<dyn ScreenRows>>) {
+        self.viewport = viewport;
+        self.wrap = rows;
+    }
+
     /// 次の編集を、元に戻す新しい段にして（保存の前と後の打鍵を 1 段にまとめない）、今の版を返す。保存するときに
     /// 書く前と、終わりの改行を足したあとに呼び、返った版を保存した版として覚える。打つモードの途中なら、入ってから
     /// 抜けるまでの段はつないだまま（GUI の保存と同じ）
@@ -403,11 +468,16 @@ impl HeadlessEditor {
         self.vim.final_newline_added();
     }
 
-    /// IME の変換中の文字を受けるか: 文字を打てるモード（Insert・置換モード）の間だけ。Shell は、受けるときだけ
-    /// IME の受け口を登録する
+    /// IME の変換中の文字を受けるか: 文字を打てるモード（Insert・置換モード）の間と、Vim を切っているとき。テキストを
+    /// 変える操作を止めている間（[`Editing::Blocked`]）は受けない。Shell は、受けるときだけ IME の受け口を登録する
     #[must_use]
     pub fn accepts_composition(&self) -> bool {
-        self.mode().types_text()
+        self.editing == Editing::Allowed && self.typing()
+    }
+
+    /// 文字を打つ状態か: Vim を切っているか、文字を打てるモード（Insert・置換モード）
+    fn typing(&self) -> bool {
+        self.keys == KeyStyle::Plain || self.mode().types_text()
     }
 
     /// IME の変換中の文字（変換していなければ `None`）
@@ -463,6 +533,209 @@ impl HeadlessEditor {
         }
     }
 
+    /// Vim の外（マウス・次の同じ語を選ぶ）で選択の一覧を置き、GUI でエディタコンポーネントの選択が Vim の外で
+    /// 変わったときと同じく Vim に知らせる（[`Event::SelectionChanged`]。範囲のある選択なら Vim は Visual モードに入り、
+    /// 空の選択なら Visual モードを抜ける）。今と同じ選択なら何もしない。Vim を切っているか、コマンドライン・置換
+    /// モードなら知らせない（置換モードは、次のキーでカーソルが動いたのに気づく）。空の選択を Normal・Visual モードで
+    /// 改行で終わるテキストの後ろの空の行に置いたら、Vim がその行を覚えていなければ最後の行へ置き直す。返すのは、
+    /// 当てなかった依頼
+    pub fn select(&mut self, selections: &Selections) -> Vec<VimEffect> {
+        let selections = selections.clamped(self.text());
+        if self.form == SelectionForm::Range && *self.buffer.selections() == selections {
+            return Vec::new();
+        }
+        self.place(&selections);
+        self.tell_selection_changed()
+    }
+
+    /// Vim の外で選択が変わったことを Vim に知らせる（[`Self::select`]。GUI の選択の見張りと同じ）
+    fn tell_selection_changed(&mut self) -> Vec<VimEffect> {
+        if self.keys == KeyStyle::Plain
+            || matches!(self.mode(), ModeKind::CommandLine | ModeKind::Replace)
+        {
+            return Vec::new();
+        }
+        let primary = self.buffer.selections().primary();
+        if primary.is_empty() && self.mode() != ModeKind::Insert {
+            let placed = self
+                .vim
+                .off_trailing_line(self.buffer.text(), primary.head());
+            if placed != primary.head() {
+                self.set_cursor(placed);
+            }
+        }
+        self.handle(Event::SelectionChanged).requests
+    }
+
+    /// アプリのコピー・切り取りで写す文字列: 空でない選択の中身（Vim の Visual の選択なら、エディタの形の範囲）を、
+    /// テキストの順に改行でつないだもの（エディタコンポーネントと同じ）。どれも空なら `None`
+    #[must_use]
+    pub fn copied_text(&self) -> Option<String> {
+        let texts: Vec<String> = self
+            .block_selections()
+            .into_iter()
+            .filter(|range| !range.is_empty())
+            .map(|range| self.text().slice(range))
+            .collect();
+        (!texts.is_empty()).then(|| texts.join("\n"))
+    }
+
+    /// アプリのコピー・切り取りで写す直前に呼ぶ: Vim の Visual モードなら Vim に知らせる（[`Event::SelectionCopied`]。
+    /// 次に読むクリップボードがその選択なら、Vim のキーで写したときの種類でレジスタに入れる）
+    pub fn selection_copied(&mut self) {
+        if self.keys == KeyStyle::Vim && self.vim.visual_head().is_some() {
+            // 写すことを知らせるだけで、テキストも選択も変わらず、返る依頼もない
+            let _ = self.handle(Event::SelectionCopied);
+        }
+    }
+
+    /// 全部の選択を `text` に入れ替える（アプリの切り取りは空の文字列で、貼り付けは [`Self::paste`] から）。
+    /// 元に戻す 1 回分（打つモードの途中でも、打った分と別の段）。Vim の Visual の選択は、エディタの形の範囲を
+    /// 入れ替える。入れ替えたあと、Vim には Vim の外で選択が変わったと知らせる（Visual モードなら抜ける）。
+    /// どの選択も空で `text` も空なら何もしない（[`Taken::Nobody`]）。止めていれば [`Taken::Blocked`]
+    pub fn replace_selections(&mut self, text: &str) -> Pressed {
+        let mut requests = self.finish_composition(Millis::default());
+        let empty = self
+            .block_selections()
+            .iter()
+            .all(std::ops::Range::is_empty);
+        let taken = if self.editing == Editing::Blocked {
+            Taken::Blocked
+        } else if empty && text.is_empty() {
+            Taken::Nobody
+        } else {
+            let text = LineEnding::normalize(text);
+            let from = self.selection().start;
+            // 打鍵の自動のつながり（Vim を切っているとき）と、打つモードの段のどちらとも別の段にする
+            self.buffer.seal();
+            self.cut_typing_step(from, &mut requests);
+            self.edit_lines_or_whole(&text);
+            self.buffer.seal();
+            self.cut_typing_step(from, &mut requests);
+            requests.extend(self.tell_selection_changed());
+            Taken::Editor
+        };
+        Pressed { taken, requests }
+    }
+
+    /// どの選択も `text` に入れ替える。選択が 2 つ以上で、`text` の行の数（最後の改行の後ろは数えない）が選択の数と
+    /// 同じなら、選択ごとに 1 行ずつ入れる（エディタコンポーネントの貼り付けと同じ）
+    fn edit_lines_or_whole(&mut self, text: &str) {
+        let lines: Vec<&str> = text.split_terminator('\n').collect();
+        let count = self.block_selections().len();
+        if count > 1 && lines.len() == count {
+            let mut lines = lines.into_iter();
+            self.edit_each(|_, selection| Edit::new(selection.range(), lines.next().unwrap_or("")));
+        } else {
+            self.edit_each(|_, selection| Edit::new(selection.range(), text));
+        }
+    }
+
+    /// アプリの貼り付け: Vim の Normal モードなら、カーソルの文字の後ろに入れ、貼った最後の文字の上に置く
+    /// （[`normal_mode_paste`](super::normal_mode_paste)。GUI と Neovim の `nvim_paste` と同じ）。ほかのモードと Vim を
+    /// 切っているときは、全部の選択を入れ替える（[`Self::replace_selections`]）。元に戻す 1 回分。空の文字列なら
+    /// 何もしない
+    pub fn paste(&mut self, text: &str) -> Pressed {
+        if self.editing == Editing::Blocked {
+            return Pressed {
+                taken: Taken::Blocked,
+                requests: Vec::new(),
+            };
+        }
+        if text.is_empty() {
+            return Pressed {
+                taken: Taken::Nobody,
+                requests: Vec::new(),
+            };
+        }
+        if self.keys == KeyStyle::Plain || self.mode() != ModeKind::Normal {
+            return self.replace_selections(text);
+        }
+        let text = LineEnding::normalize(text);
+        let cursor = self.selection().start;
+        let (at, after) = super::normal_mode_paste(self.buffer.text(), cursor, &text);
+        self.settle_form();
+        self.buffer.seal();
+        let _ = self.buffer.edit(
+            vec![Edit::new(at..at, text.as_ref())],
+            &Selections::cursor(after),
+        );
+        self.buffer.seal();
+        let requests = self.handle(Event::SelectionChanged).requests;
+        Pressed {
+            taken: Taken::Editor,
+            requests,
+        }
+    }
+
+    /// アプリのコマンドの元に戻す（Vim のキーを通さない。どのモードでも）。GUI と同じく、Vim を使っていれば、変わった
+    /// 行に置くときの列を今のカーソルの保ちたい列にしてから戻し（[`Vim::prepare_rewind`]）、Vim が決めた所へカーソルを
+    /// 置く（Insert モードでなければ Vim に知らせ、Insert モードなら打つモードの段を切る）。Vim を切っていれば、
+    /// 戻した段の前の選択の一覧に戻す。戻す段がなければ [`Taken::Nobody`]、止めていれば [`Taken::Blocked`]
+    pub fn undo_outside_vim(&mut self) -> Pressed {
+        self.rewind_outside_vim(true)
+    }
+
+    /// アプリのコマンドのやり直す（[`Self::undo_outside_vim`] と同じ決まり。戻すのは、その段の後の選択の一覧）
+    pub fn redo_outside_vim(&mut self) -> Pressed {
+        self.rewind_outside_vim(false)
+    }
+
+    /// [`Self::undo_outside_vim`] と [`Self::redo_outside_vim`] の中身（`undo` が false ならやり直す）
+    fn rewind_outside_vim(&mut self, undo: bool) -> Pressed {
+        let mut requests = Vec::new();
+        if self.editing == Editing::Blocked {
+            return Pressed {
+                taken: Taken::Blocked,
+                requests,
+            };
+        }
+        // 変換中の文字は、戻す前に確定する（本文の型が戻す前に確定するのと同じ。打った文字として Vim に渡す）
+        requests.extend(self.finish_composition(Millis::default()));
+        self.settle_form();
+        let from = self.shown_cursor();
+        let vim = self.keys == KeyStyle::Vim;
+        if vim {
+            self.vim.prepare_rewind(self.buffer.text(), from);
+        }
+        let empty_last_line = if vim {
+            self.vim.empty_last_line()
+        } else {
+            crate::text::history::EmptyLastLine::Uncounted
+        };
+        let landing = if undo {
+            self.buffer.undo(empty_last_line)
+        } else {
+            self.buffer.redo(empty_last_line)
+        };
+        let Some(landing) = landing else {
+            return Pressed {
+                taken: Taken::Nobody,
+                requests,
+            };
+        };
+        if !vim {
+            // 本文の型が戻した選択の一覧のまま
+            return Pressed {
+                taken: Taken::Editor,
+                requests,
+            };
+        }
+        let at = self.vim.cursor_after_rewind(self.buffer.text(), landing);
+        self.set_cursor(at);
+        if self.mode() == ModeKind::Insert {
+            if at != from {
+                self.cut_typing_step(from, &mut requests);
+            }
+        } else {
+            requests.extend(self.handle(Event::SelectionChanged).requests);
+        }
+        Pressed {
+            taken: Taken::Editor,
+            requests,
+        }
+    }
+
     /// キーを押す。コマンドラインの間は入力欄へ、ほかは Vim へ。Vim が受けなかった文字・矢印・Home・End・Enter・
     /// Backspace・Delete は、エディタの打鍵として当てる。IME の変換中なら、今の変換中の文字で先に確定する
     pub fn press(&mut self, input: KeyInput) -> Pressed {
@@ -475,135 +748,215 @@ impl HeadlessEditor {
         }
     }
 
-    /// [`Self::press`] の中身（変換中でないこと）
+    /// [`Self::press`] の中身（変換中でないこと）。Vim を切っていれば、キーはエディタの打鍵として当てる
     fn press_key(&mut self, input: KeyInput) -> Pressed {
         let KeyInput { key, modifier, .. } = input;
-        if self.mode() == ModeKind::CommandLine {
-            let mut requests = Vec::new();
-            let taken = self.type_in_command_line(key, modifier, &mut requests);
-            return Pressed { taken, requests };
-        }
-        // 打つモードの、ほかのキーの別名の Ctrl と文字（`Ctrl-H` は Backspace など）は、Vim が受けなければ、
-        // 読み替えた先のキーとしてエディタに当てる
-        let typed = match (key, modifier) {
-            (Key::Char(ch), Modifier::Control) if self.mode().types_text() => {
-                keymap::control_alias(ch, true).map_or((key, modifier), |key| (key, Modifier::None))
+        let mut requests = Vec::new();
+        let (taken, typed) = match self.keys {
+            KeyStyle::Plain => (
+                self.type_in_editor(key, modifier, &mut requests),
+                (key, modifier),
+            ),
+            KeyStyle::Vim if self.mode() == ModeKind::CommandLine => {
+                let taken = self.type_in_command_line(key, modifier, &mut requests);
+                return Pressed { taken, requests };
             }
-            _ => (key, modifier),
-        };
-        let Handled {
-            reaction,
-            mut requests,
-        } = self.handle(Event::Key(input));
-        let taken = match reaction {
-            Reaction::Handled(_) => Taken::Vim,
-            Reaction::PassThrough => self.type_in_editor(typed.0, typed.1, &mut requests),
+            KeyStyle::Vim => {
+                // 打つモードの、ほかのキーの別名の Ctrl と文字（`Ctrl-H` は Backspace など）は、Vim が受けなければ、
+                // 読み替えた先のキーとしてエディタに当てる
+                let typed = match (key, modifier) {
+                    (Key::Char(ch), Modifier::Control) if self.mode().types_text() => {
+                        keymap::control_alias(ch, true)
+                            .map_or((key, modifier), |key| (key, Modifier::None))
+                    }
+                    _ => (key, modifier),
+                };
+                let taken = match self.dispatch(Event::Key(input)) {
+                    Err(Blocked) => Taken::Blocked,
+                    Ok(Handled {
+                        reaction,
+                        requests: handled,
+                    }) => {
+                        requests = handled;
+                        match reaction {
+                            Reaction::Handled(_) => Taken::Vim,
+                            Reaction::PassThrough => {
+                                self.type_in_editor(typed.0, typed.1, &mut requests)
+                            }
+                        }
+                    }
+                };
+                (taken, typed)
+            }
         };
         // 上下の矢印のほかのキーを押したら、保ちたい列を忘れる（最後の行で Vim が受けて動かなかった下の矢印でも
         // 忘れない。Neovim の `curswant` と同じ）
-        if !matches!(typed, (Key::Up | Key::Down, Modifier::None)) {
+        if !matches!(
+            typed,
+            (Key::Up | Key::Down, Modifier::None | Modifier::Shift)
+        ) {
             self.arrow_column = None;
         }
         Pressed { taken, requests }
     }
 
-    /// Vim が受けなかったキーを、エディタの打鍵として当てる。Vim の状態機械を通さない打鍵は、ここにまとめる。
-    /// 当てたら [`Taken::Editor`]、当てるものがなければ [`Taken::Nobody`]。当てる途中で Vim に知らせた分の依頼は
-    /// `requests` に足す
+    /// Vim が受けなかったキー（Vim を切っていれば全部のキー）を、エディタの打鍵として当てる。Vim の状態機械を
+    /// 通さない打鍵は、ここにまとめる。当てたら [`Taken::Editor`]、当てるものがなければ [`Taken::Nobody`]、テキストを
+    /// 変える打鍵を止めたら [`Taken::Blocked`]。当てる途中で Vim に知らせた分の依頼は `requests` に足す。
+    ///
+    /// 編集と移動は、どの選択にも当てる（複数のカーソル）。Shift を押しながらの矢印・Home・End は、選択の動く側の端を
+    /// 動かして選択を広げる（Vim を切っているときだけ。Vim は自分で受ける）
     fn type_in_editor(
         &mut self,
         key: Key,
         modifier: Modifier,
         requests: &mut Vec<VimEffect>,
     ) -> Taken {
-        if modifier != Modifier::None {
+        let extend = match modifier {
+            Modifier::None => false,
+            Modifier::Shift
+                if self.keys == KeyStyle::Plain
+                    && matches!(
+                        key,
+                        Key::Left | Key::Right | Key::Up | Key::Down | Key::Home | Key::End
+                    ) =>
+            {
+                true
+            }
+            _ => return Taken::Nobody,
+        };
+        // Vim はどのモードでも Delete・Home・End を受けない。打つモードの間だけ、エディタの打鍵として当てる
+        if matches!(key, Key::Delete | Key::Home | Key::End) && !self.typing() {
             return Taken::Nobody;
         }
-        // Vim はどのモードでも Delete・Home・End を受けない。打つモードの間だけ、エディタの打鍵として当てる
-        if matches!(key, Key::Delete | Key::Home | Key::End) && !self.mode().types_text() {
-            return Taken::Nobody;
+        let edits = matches!(
+            key,
+            Key::Char(_) | Key::Enter | Key::Backspace | Key::Delete | Key::Tab
+        );
+        if edits && self.editing == Editing::Blocked {
+            return Taken::Blocked;
         }
         match key {
             // エディタが文字を入力したことにする。選択ごとに入れる（IME で確定した文字も、変換を始めた選択ごとに
             // 入る）
             Key::Char(ch) => {
                 let typed = ch.to_string();
-                // 選択はどれもテキストの中の文字の境界にあるので、外れることはない（外れたら何も変えない）
-                let _ = self
-                    .buffer
-                    .edit_each(|_, selection| Edit::new(selection.range(), typed.as_str()));
+                self.edit_each(|_, selection| Edit::new(selection.range(), typed.as_str()));
             }
-            // エディタの左右の矢印（Insert モード）: 1 文字ずつ動く（行もまたぐ）
-            Key::Left | Key::Right => {
-                let text = VimText::new(self.buffer.text());
-                let at = self.selection().start;
-                let to = if key == Key::Left {
-                    text.previous(at)
-                } else {
-                    text.next(at).min(text.len())
-                };
-                self.move_while_typing(at, to, requests);
-            }
-            // エディタの上下の矢印（Insert モード）: 1 行上・下の、保ちたい見た目の列（全角は 2 列、タブは字下げの
-            // 幅の倍数の列まで）にかかる字の前へ動く。行が短ければ行末。最初の行の上・最後の行の下へは動かない。
-            // 保ちたい列は、続けて押す間は最初に押したときの列（短い行で縮んでも、長い行に戻れば元の列）
-            Key::Up | Key::Down => {
-                let text = VimText::new(self.buffer.text());
-                let at = self.selection().start;
-                let line = text.line(at);
-                let target = if key == Key::Up {
-                    line.checked_sub(1)
-                } else {
-                    Some(line + 1).filter(|&next| next <= text.raw_last_line())
-                };
-                let tab_width = self.vim.settings.shift_width;
-                let column = self
-                    .arrow_column
-                    .unwrap_or_else(|| text.display_column(at, tab_width));
-                let to = target.map_or(at, |target| {
-                    text.display_offset(target, DisplayColumn::At(column), tab_width)
-                });
-                self.move_while_typing(at, to, requests);
-                self.arrow_column = Some(column);
-            }
-            // エディタの Home・End: 行頭（字下げの前）・行末へ動く。動いたら矢印と同じく段を切る
-            Key::Home | Key::End => {
-                let text = VimText::new(self.buffer.text());
-                let at = self.selection().start;
-                let line = text.line_range(text.line(at));
-                let to = if key == Key::Home {
-                    line.start
-                } else {
-                    line.end
-                };
-                self.move_while_typing(at, to, requests);
-            }
-            Key::Enter => self.enter(),
-            // エディタの Backspace・Delete: 選択があれば消し、なければカーソルの前・後ろの 1 文字を消す（行頭・行末
-            // なら行をつなぐ）。段は切らない
-            Key::Backspace | Key::Delete => {
-                let at = self.selection();
-                let text = VimText::new(self.buffer.text());
-                let erased = match key {
-                    _ if !at.is_empty() => at,
-                    Key::Backspace => text.previous(at.start)..at.end,
-                    _ => at.start..text.next(at.end).min(text.len()),
-                };
-                if erased.start < erased.end {
-                    self.replace(erased, "");
+            // エディタの Tab（Vim を切っているとき。Vim は自分で受ける）: どの選択にも、字下げの幅の空白を入れる
+            // （エディタコンポーネントと同じく、次の字下げの位置までではなく決まった数）。選択のあるときの、行ごとの
+            // 字下げはしない
+            Key::Tab => {
+                if self.keys != KeyStyle::Plain
+                    || self
+                        .buffer
+                        .selections()
+                        .as_slice()
+                        .iter()
+                        .any(|selection| !selection.is_empty())
+                {
+                    return Taken::Nobody;
                 }
+                let spaces = " ".repeat(self.vim.settings.shift_width.get());
+                self.edit_each(|_, selection| Edit::new(selection.range(), spaces.as_str()));
+            }
+            // エディタの矢印・Home・End: どの選択も動かす（打つモードの上下の矢印は、主の選択で保ちたい列を覚える）
+            Key::Left | Key::Right | Key::Up | Key::Down | Key::Home | Key::End => {
+                self.move_each(key, extend, requests);
+            }
+            // エディタの Enter: どの選択も、改行して、その行の字下げを次の行にも入れる
+            Key::Enter => {
+                self.edit_each(|text, selection| {
+                    let text = VimText::new(text);
+                    let indent = text.indentation(text.line(selection.start()));
+                    Edit::new(selection.range(), format!("\n{indent}"))
+                });
+            }
+            // エディタの Backspace・Delete: どの選択も、選択があれば消し、なければカーソルの前・後ろの 1 文字を消す
+            // （行頭・行末なら行をつなぐ）。段は切らない
+            Key::Backspace | Key::Delete => {
+                self.edit_each(|text, selection| {
+                    let text = VimText::new(text);
+                    let at = selection.range();
+                    let erased = match key {
+                        _ if !at.is_empty() => at,
+                        Key::Backspace => text.previous(at.start)..at.end,
+                        _ => at.start..text.next(at.end).min(text.len()),
+                    };
+                    Edit::new(erased, "")
+                });
             }
             _ => return Taken::Nobody,
         }
         Taken::Editor
     }
 
-    /// エディタの打鍵でカーソルを `from` から `to` へ動かす。動いたら、Shell と同じく打つモードの元に戻す段を切り、
-    /// Vim に知らせる（Insert モードなら `.` の記録を区切り、置換モードなら入力を始め直す）
-    fn move_while_typing(&mut self, from: usize, to: usize, requests: &mut Vec<VimEffect>) {
-        self.set_cursor(to);
-        if to != from
-            && self.groups.cut(self.buffer.history_mut())
+    /// どの選択にも `f` で作った編集を当てる（1 回の編集として記録する。Vim の位置の選択は、先にエディタの形に直す）
+    fn edit_each(&mut self, f: impl FnMut(&RopeText, Selection) -> Edit) {
+        self.settle_form();
+        // 選択はどれもテキストの中の文字の境界にあるので、外れることはない（外れたら何も変えない）
+        let _ = self.buffer.edit_each(f);
+    }
+
+    /// エディタの矢印・Home・End で、どの選択も動かす（`extend` なら、動く側の端だけを動かして選択を広げる）:
+    /// 左右は 1 文字（行をまたぐ）、上下は 1 行上・下の保ちたい見た目の列（全角は 2 列、タブは字下げの幅の倍数の列
+    /// まで）にかかる字の前（行が短ければ行末。最初の行の上・最後の行の下へは動かない。保ちたい列は、続けて押す間は
+    /// 主の選択で最初に押したときの列）、Home は行頭、End は行末。広げないときは、選択の頭（Vim のエディタの打鍵と
+    /// 同じ）から動かす。主の選択が動いたら、Shell と同じく打つモードの元に戻す段を切り、Vim に知らせる
+    fn move_each(&mut self, key: Key, extend: bool, requests: &mut Vec<VimEffect>) {
+        self.settle_form();
+        let tab_width = self.vim.settings.shift_width;
+        let from = self.selection().start;
+        let primary_head = self.buffer.selections().primary().head();
+        let column = self.arrow_column;
+        let moved = {
+            let text = VimText::new(self.buffer.text());
+            let to = |at: usize, column: Option<usize>| match key {
+                Key::Left => text.previous(at),
+                Key::Right => text.next(at).min(text.len()),
+                Key::Up | Key::Down => {
+                    let line = text.line(at);
+                    let target = if key == Key::Up {
+                        line.checked_sub(1)
+                    } else {
+                        Some(line + 1).filter(|&next| next <= text.raw_last_line())
+                    };
+                    let column = column.unwrap_or_else(|| text.display_column(at, tab_width));
+                    target.map_or(at, |target| {
+                        text.display_offset(target, DisplayColumn::At(column), tab_width)
+                    })
+                }
+                Key::Home => text.line_range(text.line(at)).start,
+                _ => text.line_range(text.line(at)).end,
+            };
+            self.buffer.selections().map(|selection| {
+                let primary = selection.head() == primary_head;
+                let column = column.filter(|_| primary);
+                if extend {
+                    Selection::new(selection.anchor(), to(selection.head(), column))
+                } else {
+                    Selection::cursor(to(selection.start(), column))
+                }
+            })
+        };
+        if matches!(key, Key::Up | Key::Down) {
+            let text = VimText::new(self.buffer.text());
+            let at = if extend { primary_head } else { from };
+            self.arrow_column = Some(column.unwrap_or_else(|| text.display_column(at, tab_width)));
+        }
+        let to = moved.primary().start();
+        self.place(&moved);
+        if to != from {
+            self.cut_typing_step(from, requests);
+        }
+    }
+
+    /// Vim の外でテキストを変えずにカーソルが `from` から動いた（エディタの打鍵・Vim の外での元に戻す）: Shell と
+    /// 同じく打つモードの元に戻す段を切り、Vim に知らせる（Insert モードなら `.` の記録を区切り、置換モードなら入力を
+    /// 始め直す）。知らせて当てなかった依頼は `requests` に足す
+    fn cut_typing_step(&mut self, from: usize, requests: &mut Vec<VimEffect>) {
+        if self.groups.cut(self.buffer.history_mut())
+            && self.keys == KeyStyle::Vim
             && matches!(self.mode(), ModeKind::Insert | ModeKind::Replace)
         {
             let moved = self.handle(Event::InsertCursorMoved { from });
@@ -665,7 +1018,10 @@ impl HeadlessEditor {
             }
             Key::Enter => {
                 let typed = std::mem::take(&mut self.typed_command);
-                self.handle(Event::CommandLineSubmitted(typed.as_str().into()))
+                match self.dispatch(Event::CommandLineSubmitted(typed.as_str().into())) {
+                    Ok(handled) => handled,
+                    Err(Blocked) => return Taken::Blocked,
+                }
             }
             Key::Escape | Key::Backspace => {
                 self.typed_command.clear();
@@ -678,8 +1034,19 @@ impl HeadlessEditor {
     }
 
     /// Vim に `event` を渡し、返った依頼を当てる（Shell と同じく、テキストを変える依頼の全部と、打つモードの間を
-    /// 元に戻す 1 段にまとめる）。IME の変換中なら、今の変換中の文字で先に確定する
+    /// 元に戻す 1 段にまとめる）。IME の変換中なら、今の変換中の文字で先に確定する。テキストを変える操作を止めて
+    /// いて（[`Editing::Blocked`]）、`event` がテキストを変えるなら、何も当てずに Vim を操作の前に戻し、反応は空で返す
+    /// （キーなら [`Self::press`] が [`Taken::Blocked`] を返す）
     pub fn handle(&mut self, event: Event<'_>) -> Handled {
+        self.dispatch(event).unwrap_or_else(|Blocked| Handled {
+            reaction: Reaction::Handled(Vec::new()),
+            requests: Vec::new(),
+        })
+    }
+
+    /// [`Self::handle`] の中身。テキストを変える操作を止めたら `Err`（GUI と同じく、Vim を操作の前に戻す。確定した
+    /// Ex コマンドを止めたなら、コマンドラインを閉じて Normal モードに戻す）
+    fn dispatch(&mut self, event: Event<'_>) -> Result<Handled, Blocked> {
         // IME の変換中なら、今の変換中の文字で先に確定する（打った文字として）。キーでなければ時刻が分からないので、
         // 時刻 0 に打ったことにする（続けて打つキーと、脱出シーケンスにならない）
         let at = match &event {
@@ -696,7 +1063,20 @@ impl HeadlessEditor {
             wrap: self.wrap.as_deref().map_or(Wrap::Off, Wrap::On),
             history: Some(self.buffer.history()),
         };
+        // 止めたときに戻せるよう、操作の前の Vim を取っておく（止めるときだけ）
+        let before = (self.editing == Editing::Blocked).then(|| self.vim.clone());
         let reaction = self.vim.handle(event, &view);
+        if let (Some(before), Reaction::Handled(effects)) = (before, &reaction) {
+            // テキストを変える依頼と、文字を打つモードに入る操作を止める（入ってから打つ文字は Vim を通らない）
+            let enters_typing = self.mode().types_text() && !before.mode().types_text();
+            if effects.iter().any(VimEffect::edits_text) || enters_typing {
+                self.vim = before;
+                if matches!(event, Event::CommandLineSubmitted(_)) {
+                    let _ = self.dispatch(Event::CommandLineCancelled);
+                }
+                return Err(Blocked);
+            }
+        }
         if let Reaction::Handled(effects) = &reaction {
             let edits = effects.iter().any(VimEffect::edits_text);
             let mode = Some(self.mode());
@@ -716,7 +1096,7 @@ impl HeadlessEditor {
             None if !self.vim.mode.shows_visual_selection() => self.settle_form(),
             None => {}
         }
-        Handled { reaction, requests }
+        Ok(Handled { reaction, requests })
     }
 
     /// Visual モードの選択 `visual` を、Vim の位置のまま本文の型に入れる（[`SelectionForm::Visual`]）: 文字単位・

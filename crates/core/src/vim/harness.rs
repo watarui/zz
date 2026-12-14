@@ -131,7 +131,7 @@ impl Harness {
         });
         match pressed.taken {
             Taken::Vim => self.last_handled = true,
-            Taken::Editor | Taken::Nobody => self.last_handled = false,
+            Taken::Editor | Taken::Nobody | Taken::Blocked => self.last_handled = false,
             Taken::CommandLine => {}
         }
         self.collect(pressed.requests);

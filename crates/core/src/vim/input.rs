@@ -141,6 +141,35 @@ impl ScreenRows for LayoutCache {
     }
 }
 
+/// 表示の計算のキャッシュが測った行のうち、折り返した行（段が 2 つ以上）の段の写し。画面のないエディタに持たせる
+/// （キャッシュは本文の画面が持つので、借りずに写す）。1 段の行は写さない: 答えないとき（`None`）も 1 段の行として
+/// 扱うので同じ。答え方は [`LayoutCache`] と同じ（長さが写したときと違う行は分からない）
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct WrappedRows {
+    /// 行ごとの、写したときの行の長さ（バイト）と段
+    lines: std::collections::BTreeMap<usize, (usize, Vec<ScreenRow>)>,
+}
+
+impl WrappedRows {
+    /// `cache` が測った行のうち、折り返した行の段を写す
+    #[must_use]
+    pub fn of(cache: &LayoutCache) -> Self {
+        let lines = cache
+            .lines()
+            .filter(|(_, layout)| layout.rows().len() > 1)
+            .map(|(line, layout)| (line, (layout.len(), layout.rows().to_vec())))
+            .collect();
+        Self { lines }
+    }
+}
+
+impl ScreenRows for WrappedRows {
+    fn rows(&self, line: usize, text: &str) -> Option<Vec<ScreenRow>> {
+        let (len, rows) = self.lines.get(&line)?;
+        (*len == text.len()).then(|| rows.clone())
+    }
+}
+
 /// 長い行を折り返して見せているか
 #[derive(Clone, Copy)]
 pub enum Wrap<'a> {

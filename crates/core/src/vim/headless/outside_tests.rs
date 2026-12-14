@@ -1,0 +1,485 @@
+//! 画面のないエディタの、キーのほかの入口: 変更の一覧・画面の大きさ・Vim の外で置く選択・選択の入れ替え（貼り付けと
+//! 切り取り）・Vim の外での元に戻す・Vim を切ったときの打鍵・読み取り専用・複数のカーソルの打鍵
+
+use super::{Editing, GraphemeWrap, HeadlessEditor, Taken};
+use crate::config::{KeyStyle, TabWidth};
+use crate::key::{Key, KeyInput, Millis, Modifier};
+use crate::text::{RopeText, Selection, Selections, TextChanges, TextSource as _};
+use crate::vim::{ModeKind, Settings, Viewport, VisibleLines};
+
+fn editor(text: &str, cursor: usize) -> HeadlessEditor {
+    HeadlessEditor::new(RopeText::new(text), cursor, Settings::default())
+}
+
+/// Vim を切った画面のないエディタ
+fn plain(text: &str, cursor: usize) -> HeadlessEditor {
+    let mut editor = editor(text, cursor);
+    editor.set_key_style(KeyStyle::Plain);
+    editor
+}
+
+fn text(editor: &HeadlessEditor) -> String {
+    editor.text().rope().to_string()
+}
+
+fn press(editor: &mut HeadlessEditor, key: Key) -> Taken {
+    editor.press(KeyInput::plain(key, Millis(0))).taken
+}
+
+fn press_with(editor: &mut HeadlessEditor, key: Key, modifier: Modifier) -> Taken {
+    editor
+        .press(KeyInput {
+            key,
+            modifier,
+            at: Millis(0),
+        })
+        .taken
+}
+
+/// 文字を 1 つずつ押す（`\u{1b}` は Esc、`\r` は Enter）
+fn type_keys(editor: &mut HeadlessEditor, keys: &str) {
+    for ch in keys.chars() {
+        let key = match ch {
+            '\u{1b}' => Key::Escape,
+            '\r' => Key::Enter,
+            ch => Key::Char(ch),
+        };
+        press(editor, key);
+    }
+}
+
+/// カーソルの一覧
+fn cursors(at: &[usize]) -> Selections {
+    let all = at.iter().map(|&at| Selection::cursor(at)).collect();
+    Selections::new(all, 0).unwrap()
+}
+
+fn ranges(editor: &HeadlessEditor) -> Vec<std::ops::Range<usize>> {
+    editor.block_selections()
+}
+
+// ---- 変更の一覧と画面の大きさ ----
+
+/// 変更の一覧は、当てた編集の行を、取り出すまでためる
+#[test]
+fn take_changes_lists_the_edits_since_the_last_take() {
+    let mut editor = editor("one\ntwo\n", 4);
+    type_keys(&mut editor, "x");
+    let lines = |changes: TextChanges| match changes {
+        TextChanges::Each(changes) => Some(
+            changes
+                .iter()
+                .map(|change| change.start_position().line)
+                .collect::<Vec<_>>(),
+        ),
+        TextChanges::All => None,
+    };
+    assert_eq!(lines(editor.take_changes()), Some(vec![1]));
+    assert_eq!(lines(editor.take_changes()), Some(vec![]));
+}
+
+/// 渡した見えている行で `H` `L` が動く
+#[test]
+fn the_screen_sets_the_lines_h_and_l_reach() {
+    let lines = (0..20)
+        .map(|n| format!("line {n}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let mut editor = editor(&lines, 0);
+    let viewport = Viewport {
+        visible_lines: VisibleLines::from_rows(5..=9, false),
+        page_lines: 5,
+        scroll_margin: 0,
+    };
+    editor.set_screen(viewport, None);
+    type_keys(&mut editor, "L");
+    assert_eq!(editor.text().line_of(editor.shown_cursor()), 9);
+    type_keys(&mut editor, "H");
+    assert_eq!(editor.text().line_of(editor.shown_cursor()), 5);
+}
+
+/// 渡した折り返しの段で `gj` が動く
+#[test]
+fn the_screen_rows_drive_gj() {
+    let mut editor = editor("abcdefgh\nx", 0);
+    let rows = GraphemeWrap {
+        columns: 4,
+        tab_width: TabWidth::DEFAULT,
+    };
+    editor.set_screen(Viewport::default(), Some(Box::new(rows)));
+    type_keys(&mut editor, "gj");
+    assert_eq!(editor.shown_cursor(), 4);
+}
+
+// ---- Vim の外で置く選択 ----
+
+/// 範囲のある選択を置くと、Vim は Visual モードに入る
+#[test]
+fn selecting_a_range_enters_visual_mode() {
+    let mut editor = editor("abcdef", 0);
+    editor.select(&Selections::single(Selection::new(1, 4)));
+    assert_eq!(editor.mode(), ModeKind::Visual);
+    assert_eq!(editor.selection(), 1..4);
+}
+
+/// 空の選択を置くと、Vim は Visual モードを抜けて、カーソルを置ける所に直す
+#[test]
+fn selecting_a_cursor_leaves_visual_mode() {
+    let mut editor = editor("abc\ndef", 0);
+    type_keys(&mut editor, "vl");
+    editor.select(&Selections::cursor(3));
+    assert_eq!(editor.mode(), ModeKind::Normal);
+    // Normal モードでは改行の上に置けないので、行の最後の文字へ
+    assert_eq!(editor.shown_cursor(), 2);
+}
+
+/// Insert モードでは、範囲を置いても Insert モードのまま
+#[test]
+fn selecting_in_insert_mode_keeps_insert_mode() {
+    let mut editor = editor("abcdef", 0);
+    type_keys(&mut editor, "i");
+    editor.select(&Selections::single(Selection::new(1, 3)));
+    assert_eq!(editor.mode(), ModeKind::Insert);
+    assert_eq!(editor.selection(), 1..3);
+}
+
+/// Vim を切っていれば、選択を置くだけ
+#[test]
+fn selecting_with_vim_off_only_places_the_selection() {
+    let mut editor = plain("abcdef", 0);
+    editor.select(&Selections::single(Selection::new(1, 3)));
+    assert_eq!(editor.mode(), ModeKind::Normal);
+    assert_eq!(editor.selection(), 1..3);
+}
+
+// ---- 選択の入れ替え（貼り付け・切り取り） ----
+
+/// 全部の選択を入れ替え、元に戻す 1 回で戻る
+#[test]
+fn replacing_the_selections_is_one_undo_step() {
+    let mut editor = editor("ab ab ab", 0);
+    type_keys(&mut editor, "i");
+    editor.select(&Selections::new(vec![Selection::new(0, 2), Selection::new(6, 8)], 0).unwrap());
+    let taken = editor.replace_selections("X").taken;
+    assert_eq!(taken, Taken::Editor);
+    assert_eq!(text(&editor), "X ab X");
+    editor.undo_outside_vim();
+    assert_eq!(text(&editor), "ab ab ab");
+}
+
+/// 切り取り: Visual モードの選択を写す文字列にし、消すと Visual モードを抜ける
+#[test]
+fn cutting_a_visual_selection_leaves_visual_mode() {
+    let mut editor = editor("abcd", 0);
+    type_keys(&mut editor, "vl");
+    assert_eq!(editor.copied_text().as_deref(), Some("ab"));
+    editor.selection_copied();
+    editor.replace_selections("");
+    assert_eq!(text(&editor), "cd");
+    assert_eq!(editor.mode(), ModeKind::Normal);
+}
+
+/// 写す文字列: 空の選択だけなら `None`、ほかは空でない選択を改行でつなぐ
+#[test]
+fn copied_text_joins_the_selections_with_newlines() {
+    let mut editor = plain("ab cd ef", 0);
+    assert_eq!(editor.copied_text(), None);
+    editor.select(&Selections::new(vec![Selection::new(0, 2), Selection::new(6, 8)], 0).unwrap());
+    assert_eq!(editor.copied_text().as_deref(), Some("ab\nef"));
+}
+
+/// Normal モードの貼り付けは、カーソルの文字の後ろに入れ、貼った最後の文字の上に置く。元に戻す 1 回で戻る
+#[test]
+fn pasting_in_normal_mode_goes_after_the_cursor() {
+    let mut editor = editor("abc", 1);
+    editor.paste("xy");
+    assert_eq!(text(&editor), "abxyc");
+    assert_eq!(editor.shown_cursor(), 3);
+    assert_eq!(editor.mode(), ModeKind::Normal);
+    editor.undo_outside_vim();
+    assert_eq!(text(&editor), "abc");
+}
+
+/// 選択の数と行の数が同じなら、選択ごとに 1 行ずつ貼る
+#[test]
+fn pasting_lines_gives_one_line_to_each_selection() {
+    let mut editor = plain("a\nb", 0);
+    editor.select(&cursors(&[1, 3]));
+    editor.paste("1\n2\n");
+    assert_eq!(text(&editor), "a1\nb2");
+}
+
+/// 貼る文字列の CR LF は LF にそろえる
+#[test]
+fn pasted_line_endings_become_lf() {
+    let mut editor = plain("", 0);
+    editor.paste("a\r\nb");
+    assert_eq!(text(&editor), "a\nb");
+}
+
+/// 空の文字列は貼らない
+#[test]
+fn pasting_nothing_changes_nothing() {
+    let mut editor = editor("abc", 0);
+    assert_eq!(editor.paste("").taken, Taken::Nobody);
+    assert_eq!(editor.undo_steps(), 0);
+}
+
+// ---- Vim の外での元に戻す・やり直す ----
+
+/// Normal モードで戻し、やり直す（Vim のキーの `u` と同じ所にカーソルを置く）
+#[test]
+fn undo_and_redo_outside_vim_in_normal_mode() {
+    let mut editor = editor("abc", 0);
+    type_keys(&mut editor, "x");
+    assert_eq!(editor.undo_outside_vim().taken, Taken::Editor);
+    assert_eq!(text(&editor), "abc");
+    assert_eq!(editor.shown_cursor(), 0);
+    assert_eq!(editor.redo_outside_vim().taken, Taken::Editor);
+    assert_eq!(text(&editor), "bc");
+}
+
+/// Insert モードのまま戻せる（Normal モードのキーに直さない）
+#[test]
+fn undo_outside_vim_in_insert_mode_keeps_insert_mode() {
+    let mut editor = editor("abc", 0);
+    type_keys(&mut editor, "x");
+    type_keys(&mut editor, "A");
+    assert_eq!(editor.undo_outside_vim().taken, Taken::Editor);
+    assert_eq!(text(&editor), "abc");
+    assert_eq!(editor.mode(), ModeKind::Insert);
+}
+
+/// 戻す段がなければ、だれも受けない
+#[test]
+fn undo_outside_vim_with_nothing_to_undo() {
+    let mut editor = editor("abc", 0);
+    assert_eq!(editor.undo_outside_vim().taken, Taken::Nobody);
+}
+
+/// Vim を切っていれば、戻した段の前の選択の一覧に戻る（複数のカーソルも戻る）
+#[test]
+fn undo_with_vim_off_restores_every_cursor() {
+    let mut editor = plain("ab\ncd", 0);
+    editor.select(&cursors(&[1, 4]));
+    press(&mut editor, Key::Char('X'));
+    assert_eq!(text(&editor), "aXb\ncXd");
+    editor.undo_outside_vim();
+    assert_eq!(text(&editor), "ab\ncd");
+    assert_eq!(ranges(&editor), [1..1, 4..4]);
+}
+
+// ---- Vim を切ったときの打鍵 ----
+
+/// 文字はそのまま入り、Vim のモードは変わらない
+#[test]
+fn vim_off_types_characters() {
+    let mut editor = plain("", 0);
+    for ch in "ix".chars() {
+        assert_eq!(press(&mut editor, Key::Char(ch)), Taken::Editor);
+    }
+    assert_eq!(text(&editor), "ix");
+    assert_eq!(editor.mode(), ModeKind::Normal);
+    assert!(editor.accepts_composition());
+}
+
+/// 矢印・Home・End で動く
+#[test]
+fn vim_off_moves_with_arrows_home_and_end() {
+    let mut editor = plain("abc\ndef", 1);
+    press(&mut editor, Key::Down);
+    assert_eq!(editor.shown_cursor(), 5);
+    press(&mut editor, Key::End);
+    assert_eq!(editor.shown_cursor(), 7);
+    press(&mut editor, Key::Home);
+    assert_eq!(editor.shown_cursor(), 4);
+    press(&mut editor, Key::Left);
+    assert_eq!(editor.shown_cursor(), 3);
+}
+
+/// Backspace・Delete・Enter（字下げを続ける）・Tab（字下げの幅の空白）
+#[test]
+fn vim_off_edits_with_backspace_delete_enter_and_tab() {
+    let mut editor = plain("  ab", 3);
+    press(&mut editor, Key::Backspace);
+    assert_eq!(text(&editor), "  b");
+    press(&mut editor, Key::Delete);
+    assert_eq!(text(&editor), "  ");
+    press(&mut editor, Key::Enter);
+    assert_eq!(text(&editor), "  \n  ");
+    press(&mut editor, Key::Tab);
+    assert_eq!(text(&editor), "  \n      ");
+}
+
+/// Shift を押しながらの矢印で、選択を広げる
+#[test]
+fn vim_off_shift_arrows_extend_the_selection() {
+    let mut editor = plain("abc", 0);
+    press_with(&mut editor, Key::Right, Modifier::Shift);
+    press_with(&mut editor, Key::Right, Modifier::Shift);
+    assert_eq!(editor.selection(), 0..2);
+    press_with(&mut editor, Key::Home, Modifier::Shift);
+    assert_eq!(editor.selection(), 0..0);
+    press_with(&mut editor, Key::End, Modifier::Shift);
+    assert_eq!(editor.copied_text().as_deref(), Some("abc"));
+}
+
+/// Esc は受けない（Vim のモードにしない）
+#[test]
+fn vim_off_leaves_escape_alone() {
+    let mut editor = plain("abc", 0);
+    assert_eq!(press(&mut editor, Key::Escape), Taken::Nobody);
+}
+
+// ---- 読み取り専用 ----
+
+fn read_only(text: &str) -> HeadlessEditor {
+    let mut editor = editor(text, 0);
+    editor.set_editing(Editing::Blocked);
+    editor
+}
+
+/// Normal モードのキーの編集を止める
+#[test]
+fn read_only_blocks_a_normal_mode_edit() {
+    let mut editor = read_only("abc");
+    assert_eq!(press(&mut editor, Key::Char('x')), Taken::Blocked);
+    assert_eq!(text(&editor), "abc");
+}
+
+/// Insert モードに入るのを止める
+#[test]
+fn read_only_blocks_entering_insert_mode() {
+    let mut editor = read_only("abc");
+    assert_eq!(press(&mut editor, Key::Char('i')), Taken::Blocked);
+    assert_eq!(editor.mode(), ModeKind::Normal);
+    assert!(!editor.accepts_composition());
+}
+
+/// 確定した Ex コマンドの編集を止め、コマンドラインを閉じる
+#[test]
+fn read_only_blocks_an_ex_edit_and_closes_the_command_line() {
+    let mut editor = read_only("abc");
+    type_keys(&mut editor, ":s/a/b/");
+    assert_eq!(press(&mut editor, Key::Enter), Taken::Blocked);
+    assert_eq!(text(&editor), "abc");
+    assert_eq!(editor.mode(), ModeKind::Normal);
+}
+
+/// カーソルの移動は通す
+#[test]
+fn read_only_lets_motions_through() {
+    let mut editor = read_only("abc");
+    assert_eq!(press(&mut editor, Key::Char('l')), Taken::Vim);
+    assert_eq!(editor.shown_cursor(), 1);
+}
+
+/// 入れ替え（貼り付け・切り取り）を止める
+#[test]
+fn read_only_blocks_replacing_the_selections() {
+    let mut editor = read_only("abc");
+    editor.select(&Selections::single(Selection::new(0, 2)));
+    assert_eq!(editor.replace_selections("").taken, Taken::Blocked);
+    assert_eq!(text(&editor), "abc");
+}
+
+/// 貼り付けを止める
+#[test]
+fn read_only_blocks_pasting() {
+    let mut editor = read_only("abc");
+    assert_eq!(editor.paste("Z").taken, Taken::Blocked);
+    assert_eq!(text(&editor), "abc");
+}
+
+/// Vim の外での元に戻すを止める
+#[test]
+fn read_only_blocks_undo_outside_vim() {
+    let mut editor = editor("abc", 0);
+    type_keys(&mut editor, "x");
+    editor.set_editing(Editing::Blocked);
+    assert_eq!(editor.undo_outside_vim().taken, Taken::Blocked);
+    assert_eq!(text(&editor), "bc");
+}
+
+/// Vim の `u` を止める
+#[test]
+fn read_only_blocks_vim_undo() {
+    let mut editor = editor("abc", 0);
+    type_keys(&mut editor, "x");
+    editor.set_editing(Editing::Blocked);
+    assert_eq!(press(&mut editor, Key::Char('u')), Taken::Blocked);
+    assert_eq!(text(&editor), "bc");
+}
+
+/// IME の確定は受けない（受け口も登録しない）
+#[test]
+fn read_only_ignores_a_committed_composition() {
+    let mut editor = editor("abc", 0);
+    type_keys(&mut editor, "i");
+    editor.set_editing(Editing::Blocked);
+    editor.compose("か");
+    editor.commit("か", Millis(0));
+    assert_eq!(text(&editor), "abc");
+}
+
+/// Insert モードに入ったあとで止めたら、打った文字を止める
+#[test]
+fn read_only_blocks_typing_in_insert_mode() {
+    let mut editor = editor("abc", 0);
+    type_keys(&mut editor, "i");
+    editor.set_editing(Editing::Blocked);
+    assert_eq!(press(&mut editor, Key::Char('x')), Taken::Blocked);
+    assert_eq!(press(&mut editor, Key::Delete), Taken::Blocked);
+    assert_eq!(text(&editor), "abc");
+}
+
+/// Vim を切っていても、打った文字を止める。矢印は通す
+#[test]
+fn read_only_with_vim_off_blocks_typing_but_not_arrows() {
+    let mut editor = plain("abc", 0);
+    editor.set_editing(Editing::Blocked);
+    assert_eq!(press(&mut editor, Key::Char('x')), Taken::Blocked);
+    assert_eq!(press(&mut editor, Key::Right), Taken::Editor);
+    assert_eq!(text(&editor), "abc");
+    assert_eq!(editor.shown_cursor(), 1);
+}
+
+// ---- 複数のカーソルの打鍵 ----
+
+/// Backspace はどのカーソルにも当たる
+#[test]
+fn backspace_reaches_every_cursor() {
+    let mut editor = editor("ab\ncd", 0);
+    type_keys(&mut editor, "i");
+    editor.select(&cursors(&[1, 4]));
+    press(&mut editor, Key::Backspace);
+    assert_eq!(text(&editor), "b\nd");
+    assert_eq!(ranges(&editor), [0..0, 2..2]);
+}
+
+/// Delete はどのカーソルにも当たる（Vim を切っているとき。Vim の Insert モードの Delete は、Vim が主の選択で消す）
+#[test]
+fn delete_reaches_every_cursor() {
+    let mut editor = plain("ab\ncd", 0);
+    editor.select(&cursors(&[0, 3]));
+    press(&mut editor, Key::Delete);
+    assert_eq!(text(&editor), "b\nd");
+}
+
+/// Enter はどのカーソルでも改行し、その行の字下げを続ける（Vim を切っているとき）
+#[test]
+fn enter_reaches_every_cursor() {
+    let mut editor = plain(" a\n b", 0);
+    editor.select(&cursors(&[2, 5]));
+    press(&mut editor, Key::Enter);
+    assert_eq!(text(&editor), " a\n \n b\n ");
+}
+
+/// 矢印はどのカーソルも動かす
+#[test]
+fn arrows_move_every_cursor() {
+    let mut editor = plain("ab\ncd", 0);
+    editor.select(&cursors(&[1, 4]));
+    press(&mut editor, Key::Left);
+    assert_eq!(ranges(&editor), [0..0, 3..3]);
+}
