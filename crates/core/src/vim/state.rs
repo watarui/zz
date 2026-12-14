@@ -23,7 +23,6 @@ use crate::user_text::UserText;
 
 use super::effect::CommandLineKind;
 use super::keymap::{self, Binding, Lead, Leader};
-use super::label_jump::{JumpTarget, Label};
 use super::placed_cursors::{LastPlaced, PlacedCursors};
 use super::text::{CharClass, Column, DisplayColumn};
 
@@ -359,87 +358,6 @@ pub struct OneCommand {
     /// `:norm`（`Ctrl-O` で打った `:norm`）を押し終えるまで、Insert モードへ戻るのを待つ。`:norm` が押した
     /// `Ctrl-O`（`:norm @q` の q の中）は、その `:norm` を待たない
     pub normal_depth: usize,
-}
-
-/// ラベルジャンプ（`gs`）の途中（候補とラベルの決め方は [`super::label_jump`]）。モードは Normal / Visual のまま
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct LabelJump {
-    /// `gs` のあとに打った文字の並び
-    pub typed: String,
-    /// 打った長さごとの候補とラベル（オフセットの順）。`steps[i]` は `typed` の頭の `i + 1` 文字のもの。Backspace では
-    /// 1 つ前に戻す（前に見せたラベルのまま）
-    steps: Vec<Vec<JumpTarget>>,
-    /// 跳ぶ途中に入ったときに見えていた文字（[`super::Viewport::visible_text`]）。ここから候補を探し、見えている所が
-    /// 変わったら（ホイール・ウインドウの大きさ・折り返し）やめる
-    pub seen: Vec<Range<usize>>,
-    /// 打った 2 文字のラベルの頭（[`Label::Two`] の頭）。打ったら、その頭の候補だけを残して 2 文字目を待つ
-    head: Option<char>,
-}
-
-impl LabelJump {
-    /// 何も打っていない跳ぶ途中（見えている文字 `seen` から探す）
-    #[must_use]
-    pub const fn new(seen: Vec<Range<usize>>) -> Self {
-        Self {
-            typed: String::new(),
-            steps: Vec::new(),
-            seen,
-            head: None,
-        }
-    }
-
-    /// 打った並びの候補とラベル（オフセットの順。2 文字のラベルの頭を打っていても全部）。何も打っていなければ空
-    #[must_use]
-    pub fn targets(&self) -> &[JumpTarget] {
-        self.steps.last().map_or(&[], Vec::as_slice)
-    }
-
-    /// 打った 2 文字のラベルの頭（打っていなければ `None`）
-    #[must_use]
-    pub const fn head(&self) -> Option<char> {
-        self.head
-    }
-
-    /// 見せる候補と、あと打つラベル（オフセットの順）。2 文字のラベルの頭を打っていれば、その頭の候補だけで、ラベルは
-    /// 2 文字目（[`Label::One`]）。打っていなければ [`Self::targets`] のまま
-    #[must_use]
-    pub fn shown(&self) -> Vec<JumpTarget> {
-        let Some(head) = self.head else {
-            return self.targets().to_vec();
-        };
-        self.targets()
-            .iter()
-            .filter_map(|target| match target.label {
-                Some(Label::Two(first, second)) if first == head => Some(JumpTarget {
-                    range: target.range.clone(),
-                    label: Some(Label::One(second)),
-                }),
-                _ => None,
-            })
-            .collect()
-    }
-
-    /// 1 文字 `ch` を足して、その候補とラベルが `targets` になった
-    pub fn push(&mut self, ch: char, targets: Vec<JumpTarget>) {
-        self.typed.push(ch);
-        self.steps.push(targets);
-    }
-
-    /// 2 文字のラベルの頭 `head` を打った
-    pub const fn choose_head(&mut self, head: char) {
-        self.head = Some(head);
-    }
-
-    /// 最後の 1 文字を消し、前の候補とラベルに戻す（2 文字のラベルの頭を打っていれば、頭だけを消して全部の候補に戻す）。
-    /// 何も残らなければ false（跳ぶのをやめる）
-    pub fn pop(&mut self) -> bool {
-        if self.head.take().is_some() {
-            return true;
-        }
-        self.typed.pop();
-        self.steps.pop();
-        !self.typed.is_empty()
-    }
 }
 
 impl Insert {
@@ -1348,7 +1266,7 @@ pub struct ChangeRecording {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum VisualKeys {
     /// Visual モードのキーを残さない: Visual モードではキーごとに記録を始め直し、オペレータを当てたら、同じ大きさを
-    /// 選び直すキーを頭に足す。打ち直せないもの（`gv`・画面送り・マウス・ラベルジャンプ・マクロ）で選択を作った・
+    /// 選び直すキーを頭に足す。打ち直せないもの（`gv`・画面送り・マウス・マクロ）で選択を作った・
     /// 変えたとき、Vim の外で Visual モードに入ったときと、Visual モードの外で始めた変更
     #[default]
     SameSize,

@@ -20,10 +20,8 @@
 //!   位置へ送るのは届いてから。届く前に閉じた・テキストが [`MAX_COUNTED_BYTES`] を超えて数えないときは、対応が
 //!   分からないのでカーソルを動かさない
 //! - 検索: いつもの検索バー（`/`・`n` `N`・Cmd-F / Ctrl-F）で、描いた文字を探す（[`find_bar`]）
-//! - ラベルジャンプ（`gs`）: 見えている描いた文字にラベルを出し、ラベルを打つとその所を画面の上の端へ送る（[`jump`]）
 
 mod find_bar;
-mod jump;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -59,7 +57,6 @@ use crate::highlight::editor_background;
 use crate::highlight::{self, CodeBlockHighlighter, ColumnColors};
 use crate::rope_text::RopeText;
 use find_bar::PreviewMatches;
-use jump::{JumpOutcome, Jumping};
 
 /// 読みやすい本文の幅。これより広いときは、左右の余白を広げて真ん中に置く
 const READING_WIDTH: Pixels = px(820.);
@@ -88,8 +85,6 @@ pub(super) struct PreviewPane {
     anchor: Anchor,
     /// 検索バーで探した一致（描いた文字で探す）
     matches: PreviewMatches,
-    /// ラベルジャンプの途中（`gs` のあと。跳んだ・やめたら `None`）
-    jump: Option<Jumping>,
 }
 
 /// テキストの行とブロックの対応（[`BlockLines`]）。数える解析は大きさの 2 乗になりうるので、画面のスレッドでは
@@ -161,8 +156,7 @@ impl PreviewPane {
         cursor: (usize, Pixels),
         cx: &mut Context<Self>,
     ) -> Self {
-        // 描いた文字の所を覚えさせる（ラベルジャンプ `gs` が、見えている文字とラベルの所を求める）
-        let state = cx.new(|cx| TextViewState::markdown(&text, cx).hit_testable(true));
+        let state = cx.new(|cx| TextViewState::markdown(&text, cx));
         let blocks = Self::count_blocks(text, cx);
         let (line, y) = cursor;
         let anchor = match blocks {
@@ -179,7 +173,6 @@ impl PreviewPane {
             blocks,
             anchor,
             matches: PreviewMatches::default(),
-            jump: None,
         }
     }
 
@@ -330,8 +323,6 @@ impl PreviewPane {
         self.blocks = Self::count_blocks(text, cx);
         self.anchor = Anchor::Unknown;
         self.matches.forget_found();
-        // 描いた文字が変わるので、跳ぶ途中はやめる（ラベルの所が古くなる）
-        self.jump = None;
     }
 
     /// プレビューの中で選んでいる文字（選んでいなければ空）
@@ -585,7 +576,6 @@ impl Render for PreviewPane {
                     .py(VERTICAL_MARGIN),
             )
             .children(settling)
-            .children(self.render_jump(window, cx))
     }
 }
 
@@ -755,9 +745,6 @@ impl DocumentView {
         let Some(input) = key_input(&event.keystroke, self.vim.now()) else {
             return false;
         };
-        if pane.read(cx).is_jumping() {
-            return self.preview_jump_key(&pane, input, cx);
-        }
         let leader = crate::registry::leader(&self.config);
         let reaction = pane.update(cx, |pane, _| pane.keys.handle(input, &leader));
         // Event → Effect の行（`preview.handled`）: 打ったキーは trace の行にだけ書く。debug には、スクロール
@@ -789,18 +776,6 @@ impl DocumentView {
                 PreviewEffect::FindNext(direction) => {
                     self.send_find(FindEvent::Next(direction), window, cx);
                 }
-                // 設定で切っていれば何もしない（テキストの `gs` と同じ）
-                PreviewEffect::LabelJump if !self.config.vim.label_jump => {}
-                PreviewEffect::LabelJump => {
-                    let refused = pane.update(cx, |pane, cx| {
-                        let refused = pane.start_jump(cx);
-                        cx.notify();
-                        refused
-                    });
-                    if let Some(notice) = refused {
-                        self.show_notice(Shown::of(&notice));
-                    }
-                }
                 PreviewEffect::Leave if self.is_disposable() => {
                     cx.emit(DocumentViewEvent::CloseRequested);
                 }
@@ -814,33 +789,6 @@ impl DocumentView {
                 }
                 PreviewEffect::KeyGuide => self.toggle_overview("preview_key", window, cx),
                 PreviewEffect::RunApp(command) => self.run_app(command, window, cx),
-            }
-        }
-        cx.notify();
-        true
-    }
-
-    /// プレビューのラベルジャンプの途中のキー。処理した（ほかに渡さない）なら true
-    fn preview_jump_key(
-        &mut self,
-        pane: &Entity<PreviewPane>,
-        input: zz_core::key::KeyInput,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        let reaction = pane.update(cx, |pane, cx| {
-            let reaction = pane.jump_key(input, cx);
-            cx.notify();
-            reaction
-        });
-        let outcomes = match reaction {
-            Reaction::Handled(outcomes) => outcomes,
-            Reaction::PassThrough => return false,
-        };
-        self.clear_notice();
-        for outcome in outcomes {
-            match outcome {
-                JumpOutcome::Redraw => {}
-                JumpOutcome::Notify(notice) => self.show_notice(Shown::of(&notice)),
             }
         }
         cx.notify();

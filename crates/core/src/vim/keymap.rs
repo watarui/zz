@@ -18,8 +18,6 @@
 //! `<Leader>`（[`Leader`]）は設定（`vim.leader` と `[keys.leader]`）から作るので表に入れず、[`super::Settings`] の
 //! `leader` で渡す。引くときは表より先に見る（[`lookup_with`]）。
 
-use std::sync::LazyLock;
-
 use crate::command::CommandId;
 use crate::pattern::Direction;
 
@@ -363,10 +361,6 @@ pub enum KeyCommand {
     CharacterCode,
     /// カーソルの文字の UTF-8 のバイトを 16 進でステータスバーに出す（`g8`）
     CharacterBytes,
-    /// ラベルジャンプ（`gs`）: 続けて打った文字の並びに合う画面の中の所にラベルを出し、ラベルを打つとそこへ跳ぶ
-    /// （`engine/label_jump.rs`）。回数は捨てる。設定（`vim.label_jump`）で切ると、表からこの行を除く
-    /// （[`without_label_jump`]）
-    LabelJump,
 }
 
 /// タブの選び方（[`KeyCommand::Tab`]。回数の読み方は [`tab_requests`]）
@@ -810,10 +804,8 @@ pub const VIM: &[Binding] = &[
     command('N', ALL, KeyCommand::SelectMatch(Direction::Backward))
         .after(Lead::G)
         .unlisted(),
-    // ラベルジャンプ（Normal・Visual だけ。オペレータのあとの `dgs` は打ちかけを捨てる）
-    command('s', NO_OPERATOR, KeyCommand::LabelJump).after(Lead::G),
     // カーソルの文字を調べる（Visual では選んだまま）。`g` のあとのキーガイドは帯に収まる数（20）までなので、
-    // ラベルジャンプ `gs` を出す代わりに、めったに使わない `ga` は出さない（`g8` も同じく出さない）
+    // めったに使わない `ga` は出さない（`g8` も同じく出さない）
     command('a', NO_OPERATOR, KeyCommand::CharacterCode)
         .after(Lead::G)
         .unlisted(),
@@ -893,19 +885,6 @@ pub const VIM: &[Binding] = &[
     command('C', NORMAL, KeyCommand::StepCursor(Direction::Backward))
         .after(Lead::Bracket(Direction::Backward)),
 ];
-
-/// [`VIM`] からラベルジャンプの行（`gs`）を除いた表（設定 `vim.label_jump` を切ったとき。`gs` は表にないキーになり、
-/// 打ちかけを捨てるだけで、キーガイドにも出ない）
-#[must_use]
-pub fn without_label_jump() -> &'static [Binding] {
-    static TABLE: LazyLock<Vec<Binding>> = LazyLock::new(|| {
-        VIM.iter()
-            .filter(|binding| binding.bound != Bound::Command(KeyCommand::LabelJump))
-            .copied()
-            .collect()
-    });
-    &TABLE
-}
 
 /// 表を引く: 前置き・キー・場所が合う最初の行の割り当て先
 #[must_use]

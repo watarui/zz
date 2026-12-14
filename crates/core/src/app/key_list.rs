@@ -41,26 +41,15 @@ pub struct ListedKey {
     pub reason: Option<&'static str>,
 }
 
-/// キーの一覧（Markdown）。`shortcuts` と `leader` は、出す設定で効いているもの。`label_jump` は設定
-/// `vim.label_jump`（切っていれば `gs` の行を出さない。[`keymap::without_label_jump`] の表から作る）
+/// キーの一覧（Markdown）。`shortcuts` と `leader` は、出す設定で効いているもの
 #[must_use]
-pub fn markdown(
-    language: UiLanguage,
-    shortcuts: &[AppCommandKeys],
-    leader: &Leader,
-    label_jump: bool,
-) -> String {
+pub fn markdown(language: UiLanguage, shortcuts: &[AppCommandKeys], leader: &Leader) -> String {
     let mut doc = Doc {
         language,
         out: String::new(),
     };
-    let bindings = if label_jump {
-        keymap::VIM
-    } else {
-        keymap::without_label_jump()
-    };
     doc.introduction();
-    doc.vim_keys(bindings, leader);
+    doc.vim_keys(keymap::VIM, leader);
     doc.ex_commands();
     doc.shortcuts(shortcuts);
     doc.leader_keys(leader);
@@ -468,7 +457,7 @@ mod tests {
 
     /// 既定の設定の一覧
     fn key_list(language: UiLanguage) -> String {
-        markdown(language, &shortcuts(), &leader(), true)
+        markdown(language, &shortcuts(), &leader())
     }
 
     /// 章（`## <title>`）の、見出しのあとから次の章の前まで
@@ -571,7 +560,7 @@ mod tests {
     #[test]
     fn the_leader_key_is_shown_in_the_vim_keys_chapter() {
         let space = |leader: &Leader| -> Vec<Vec<String>> {
-            let text = markdown(UiLanguage::En, &shortcuts(), leader, true);
+            let text = markdown(UiLanguage::En, &shortcuts(), leader);
             rows(chapter(&text, "Vim keys"))
                 .into_iter()
                 .filter(|row| row[0] == "`Space`")
@@ -635,7 +624,7 @@ mod tests {
             command: CommandId::Save,
             label: "Save",
         });
-        let text = markdown(UiLanguage::En, &shortcuts(), &changed, true);
+        let text = markdown(UiLanguage::En, &shortcuts(), &changed);
         let leader_keys = chapter(&text, "Keys after `<Leader>`");
         assert!(
             leader_keys
@@ -664,7 +653,7 @@ mod tests {
             key: None,
             ..leader()
         };
-        let text = markdown(UiLanguage::En, &shortcuts(), &off, true);
+        let text = markdown(UiLanguage::En, &shortcuts(), &off);
         let leader_keys = chapter(&text, "Keys after `<Leader>`");
         assert!(leader_keys.starts_with("`<Leader>` is not used"));
         assert_eq!(rows(leader_keys), Vec::<Vec<String>>::new());
@@ -681,7 +670,7 @@ mod tests {
             keys: Vec::new(),
             changed: false,
         });
-        let text = markdown(UiLanguage::En, &list, &leader(), true);
+        let text = markdown(UiLanguage::En, &list, &leader());
         let lines: Vec<&str> = chapter(&text, "App shortcuts")
             .lines()
             .filter(|line| line.contains("shift shift"))
@@ -700,26 +689,13 @@ mod tests {
     fn shortcuts_changed_in_settings_are_marked() {
         let mut changed = shortcuts();
         changed[1].changed = true;
-        let text = markdown(UiLanguage::En, &changed, &leader(), true);
+        let text = markdown(UiLanguage::En, &changed, &leader());
         let shortcuts = chapter(&text, "App shortcuts");
         assert!(
             shortcuts.contains("| Keys `zz.show_keys` (changed in settings) |"),
             "{shortcuts}"
         );
         assert!(shortcuts.contains("| New Tab `workspace.new_tab` |"));
-    }
-
-    /// 設定 `vim.label_jump` を切った一覧は、`g` のあとの `gs` の行を出さない（キーガイドと同じ）
-    #[test]
-    fn the_key_list_leaves_out_gs_when_label_jump_is_off() {
-        for label_jump in [true, false] {
-            let text = markdown(UiLanguage::En, &shortcuts(), &leader(), label_jump);
-            let gs = rows(chapter(&text, "Vim keys"))
-                .into_iter()
-                .filter(|row| row[0] == "`gs`")
-                .count();
-            assert_eq!(gs, usize::from(label_jump), "{label_jump}");
-        }
     }
 
     /// 同じ入力なら同じ出力

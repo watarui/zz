@@ -272,9 +272,6 @@ const fn command_text(command: KeyCommand) -> &'static str {
         KeyCommand::CharacterBytes => {
             crate::text!("Show the UTF-8 bytes of the character under the cursor")
         }
-        KeyCommand::LabelJump => {
-            crate::text!("Jump to a place on the screen: type its first characters, then its label")
-        }
     }
 }
 

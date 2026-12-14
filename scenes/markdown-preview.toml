@@ -1,6 +1,6 @@
 # Markdown のプレビュー（cargo xtask shot markdown-preview）。`<Leader>m` でプレビューにし、`G` で末尾へ、`?` でキーガイド、
-# `g` の待ちのキーガイドを見て、`gs` で跳び、`q` でテキストに戻す
-about = "Markdown のタブを <Space>m でプレビューにする。見出し・リスト・表（罫線と見出しの背景）・コードブロック（日本語も等幅のフォントで）・引用が描かれる。G で末尾へ動く。? でプレビューのキーの一覧が、テキストと同じキーガイドの帯でステータスバーのすぐ上に出て、? で閉じる。g のあとで間が空くと gg の g と gs の s が出て、g で先頭へ戻る。gsin で、コードブロックの main と println の in が札の色を薄めた色で塗られ、すぐ後ろに札 a・s が桃色の地で出る。a で fn main の行を画面の上の端へ送ろうとして、文書が短いので末尾まで送られ（下の端に最後の段落が見える）、札と塗りが消える。gg で先頭へ戻り、q でテキストに戻る"
+# `g` の待ちのキーガイドを見て、`q` でテキストに戻す
+about = "Markdown のタブを <Space>m でプレビューにする。見出し・リスト・表（罫線と見出しの背景）・コードブロック（日本語も等幅のフォントで）・引用が描かれる。G で末尾へ動く。? でプレビューのキーの一覧が、テキストと同じキーガイドの帯でステータスバーのすぐ上に出て、? で閉じる。g のあとで間が空くと gg の g が出て、g で先頭へ戻る。q でテキストに戻る"
 size = [1280, 720]
 open = ["notes.md"]
 
@@ -101,31 +101,6 @@ after = 300
 
 [[step]]
 shot = "top"
-
-# 2 文字で跳ぶ（`gs`）: `in` に合う所（main と println）に札が出る。札 a で main の行を上の端へ送る（文書が短いので末尾まで）
-[[step]]
-keys = "gsin"
-after = 300
-
-[[step]]
-wait_log = "preview.label_jump_started ranges="
-
-[[step]]
-shot = "label-jump"
-
-[[step]]
-keys = "a"
-after = 300
-
-[[step]]
-wait_log = "preview.label_jumped at="
-
-[[step]]
-shot = "jumped"
-
-[[step]]
-keys = "gg"
-after = 300
 
 [[step]]
 keys = "q"

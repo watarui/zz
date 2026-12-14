@@ -1435,21 +1435,16 @@ impl Document {
     }
 
     /// このタブの Vim の設定。字下げの幅は [`Self::tab_width`]（このタブで `:set ts` したならその幅）。リストを
-    /// 続けるかは言語で、`o` `O` で続けるかは言語と設定 `vim.open_list_items` で決める。ラベルジャンプ（`gs`）を
-    /// 切ったなら、その行を除いた表。`<Leader>` の表 `leader` は、コマンドの名前を引くので呼ぶ側が作る
+    /// 続けるかは言語で、`o` `O` で続けるかは言語と設定 `vim.open_list_items` で決める。`<Leader>` の表 `leader` は、
+    /// コマンドの名前を引くので呼ぶ側が作る
     #[must_use]
     pub fn vim_settings(&self, config: &AppConfig, leader: Leader) -> Settings {
-        let bindings = if config.vim.label_jump {
-            keymap::VIM
-        } else {
-            keymap::without_label_jump()
-        };
         Settings {
             escape_sequences: config.vim.escape_sequences.clone(),
             escape_timeout_ms: u64::from(config.vim.escape_timeout_ms),
             shift_width: self.tab_width(config),
             clipboard: config.vim.clipboard,
-            bindings,
+            bindings: keymap::VIM,
             leader,
             lists: self.language.lists(),
             open_lists: if config.vim.open_list_items {

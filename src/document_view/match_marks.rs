@@ -39,7 +39,7 @@ use crate::highlight::editor_background;
 use crate::rope_text::RopeText;
 
 /// 検索の一致に重ねる色（テーマの `warning`）の濃さ。テキストの検索（Vim の検索・検索バー）・表の検索・
-/// プレビューの検索・ラベルジャンプの一致で共通
+/// プレビューの検索で共通
 pub(super) const FOUND_ALPHA: f32 = 0.35;
 /// 今いる一致に重ねる色の濃さ（ほかの一致より濃くする）
 pub(super) const CURRENT_FOUND_ALPHA: f32 = 0.6;

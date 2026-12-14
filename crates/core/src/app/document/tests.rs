@@ -652,22 +652,6 @@ fn vim_settings_take_the_tab_width_of_the_tab() {
     );
 }
 
-/// 設定 `vim.label_jump` を切ったら、ラベルジャンプ（`gs`）の行を除いた表
-#[test]
-fn vim_settings_drop_label_jump_when_it_is_off() {
-    let mut config = config();
-    let document = Document::untitled();
-    assert_eq!(
-        document.vim_settings(&config, Leader::default()).bindings,
-        keymap::VIM
-    );
-    config.vim.label_jump = false;
-    assert_eq!(
-        document.vim_settings(&config, Leader::default()).bindings,
-        keymap::without_label_jump()
-    );
-}
-
 /// Markdown のタブはリストを続ける。`o` `O` で続けるかは、設定 `vim.open_list_items` でも決まる
 #[test]
 fn vim_settings_open_list_items_follow_the_language_and_the_config() {

@@ -99,14 +99,13 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     }
 
     /// Normal モードの Alt-クリック: 押した所（Normal モードで置ける位置に丸める）に置く。もう置いてあれば外す。
-    /// 主のカーソルは動かさず、打ちかけのキーとラベルジャンプの途中はやめる。Normal モードでない（Insert モードの
+    /// 主のカーソルは動かさず、打ちかけのキーはやめる。Normal モードでない（Insert モードの
     /// `Ctrl-O` のコマンドの途中も）なら受けない（false）
     pub(super) fn toggle_cursor_by_click(&mut self, at: usize) -> bool {
         if !matches!(self.vim.mode, Mode::Normal) || self.vim.one_command.is_some() {
             return false;
         }
         self.clear_pending();
-        self.vim.label_jump = None;
         let at = self.normal_position(at);
         self.toggle_cursor_at(at, None, PlacedBy::Click);
         true
@@ -426,7 +425,6 @@ fn retype_at(
     vim.mode = Mode::Normal;
     vim.pending = Pending::default();
     vim.one_command = None;
-    vim.label_jump = None;
     replay.place_cursor(target);
     let (mut effects, failed) = retype_keys(vim, replay, change);
     followers.follow(replay.take_edits());

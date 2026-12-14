@@ -18,7 +18,6 @@ mod insert_erase;
 mod insert_moves;
 mod insert_one_command;
 mod jump_list;
-mod label_jump;
 mod leader;
 mod lists;
 mod more_commands;

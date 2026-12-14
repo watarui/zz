@@ -369,11 +369,6 @@ pub enum Notice {
     NoFileName,
     /// `gc` で、今の言語に行のコメントの記号がない（Vim にはない知らせなので、訳して出す。[`Notice::message`]）
     NoLineComment,
-    /// `gs`（ラベルジャンプ）で、画面の見えている行がまだ分からない（描く前。Vim にはない知らせなので、訳して出す）
-    ScreenNotDrawn,
-    /// `gs`（ラベルジャンプ）の途中で、見えている所が変わったのでやめた（ラベルは前に見えていた所に配ったもの。
-    /// Vim にはない知らせなので、訳して出す）
-    ViewMoved,
     /// 置いたカーソル: マクロの記録中・再生中・`:normal` の中では、置かない・戻さない（Neovim と同じく断る。Vim には
     /// ない知らせなので、訳して出す）
     CursorsInMacro,
@@ -446,8 +441,6 @@ impl Notice {
                 | Self::Registers(_)
                 | Self::Marks(_)
                 | Self::NoLineComment
-                | Self::ScreenNotDrawn
-                | Self::ViewMoved
                 | Self::CursorsAlreadyPlaced
                 | Self::CharacterCode(_)
                 | Self::CharacterBytes(_)
@@ -460,12 +453,6 @@ impl Notice {
         match self {
             Self::NoLineComment => Some(crate::i18n::Message::new(crate::text!(
                 "This language has no line comment, so gc does nothing"
-            ))),
-            Self::ScreenNotDrawn => Some(crate::i18n::Message::new(crate::text!(
-                "The screen is not drawn yet, so gs does nothing"
-            ))),
-            Self::ViewMoved => Some(crate::i18n::Message::new(crate::text!(
-                "The view moved, so gs stopped (type gs again)"
             ))),
             Self::CursorsInMacro => Some(crate::i18n::Message::new(CURSORS_IN_MACRO)),
             Self::TooManyCursors => Some(crate::i18n::Message::new(TOO_MANY_CURSORS)),
@@ -486,8 +473,6 @@ impl fmt::Display for Notice {
             Self::NoLineComment => {
                 f.write_str("This language has no line comment, so gc does nothing")
             }
-            Self::ScreenNotDrawn => f.write_str("The screen is not drawn yet, so gs does nothing"),
-            Self::ViewMoved => f.write_str("The view moved, so gs stopped (type gs again)"),
             Self::CursorsInMacro => f.write_str(CURSORS_IN_MACRO),
             Self::TooManyCursors => f.write_str(TOO_MANY_CURSORS),
             Self::CursorsAlreadyPlaced => f.write_str(CURSORS_ALREADY_PLACED),

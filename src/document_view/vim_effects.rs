@@ -9,14 +9,12 @@ use std::time::Instant;
 
 use gpui_kit::base::input::{Backspace, DisplayPoint, Enter, IndentInline};
 use gpui_kit::component::input::{EditorState, InputState};
-use gpui_kit::{
-    App, BackgroundExecutor, Bounds, Context, Entity, LineWrapper, Pixels, Task, Window, px, size,
-};
+use gpui_kit::{App, BackgroundExecutor, Context, Entity, LineWrapper, Task, Window};
 use zz_core::app::document::{DocumentEvent, Verdict};
 use zz_core::command::CommandId;
 use zz_core::encoding::LineEnding;
 use zz_core::key::Millis;
-use zz_core::text::{TextSource as _, floor_char_boundary, next_char, previous_char};
+use zz_core::text::TextSource as _;
 use zz_core::transform::typing::{
     Fixup, after_indent_backspace, after_line_break, after_line_break_at_cursors, after_tab,
 };
@@ -116,13 +114,8 @@ impl VimSide {
 /// `Ctrl-Y` が欠けた行へカーソルを置くと、[`DocumentView::reveal_cursor`] が見える所へスクロールし直す）。
 /// 余白（`scroll_margin`）は、キーで動いたあとに空ける段の数と同じ。折り返した行は、端の段が見えていれば
 /// 見えている行に数え、行ごとに全部見えている段の数と、一番上の行の頭が隠れているかも渡す（`H` `M` `L` は、
-/// [`DocumentView::reveal_cursor`] と同じく余白を段で数える: [`visible_lines`]）。
-///
-/// `with_text` に本文の半角の幅（行末に重ねるラベルの幅）を渡せば、ラベルジャンプ（`gs`）の候補を探す所
-/// （[`Viewport::visible_text`]）も求める。全部見えている段の、段ごとの見えている文字（折り返さない長い行を横に
-/// スクロールしていれば、見えている所だけ）。段ごとに位置を当てて求めるので、キーのたびには求めない（Vim が要るとき:
-/// [`zz_core::vim::Vim::needs_visible_text`]）
-pub(super) fn viewport(state: &EditorState, with_text: Option<Pixels>) -> Viewport {
+/// [`DocumentView::reveal_cursor`] と同じく余白を段で数える: [`visible_lines`]）
+pub(super) fn viewport(state: &EditorState) -> Viewport {
     let Some(screen) = screen_of(state) else {
         return Viewport::default();
     };
@@ -134,12 +127,10 @@ pub(super) fn viewport(state: &EditorState, with_text: Option<Pixels>) -> Viewpo
     let first = full.start.min(last_row);
     let last = full.end.saturating_sub(1).clamp(first, last_row);
     let lines = visible_lines(state, first..last + 1);
-    let visible_text = with_text.and_then(|space| visible_text(state, first..last + 1, space));
     Viewport {
         page_lines: lines.as_ref().map_or(1, |lines| lines.lines().count()),
         visible_lines: lines,
         scroll_margin: zz_core::app::screen::scroll_margin(screen.rows()),
-        visible_text,
     }
 }
 
@@ -157,95 +148,6 @@ fn visible_lines(state: &EditorState, rows: Range<usize>) -> Option<VisibleLines
         rows.map(|row| map.display_row_to_buffer_line(row)),
         head_hidden,
     )
-}
-
-/// ラベルジャンプの候補を探す所: 全部見えている段 `rows` の、行ごとの見えている文字（折り返さない長い行を横に
-/// スクロールしていれば、見えている所だけ）。上下の端で欠けて見えている段は除く（ラベルが欠けて読めない）。
-/// 左右の端で欠けた文字も除く（[`whole_characters`]。行末とテキストの終わりは、幅 `space` の枠で見る）。描く前なら `None`
-fn visible_text(
-    state: &EditorState,
-    rows: Range<usize>,
-    space: Pixels,
-) -> Option<Vec<Range<usize>>> {
-    let map = state.display_map();
-    let text = RopeText(state.text());
-    let text_row = |rows: Range<usize>| {
-        rows.into_iter()
-            .find(|&row| map.display_row_to_wrap_row(row).is_some())
-    };
-    let row_start = |row: usize| {
-        let point = map.display_pos_to_buffer_pos(DisplayPoint::new(row, 0));
-        text.line_start(point.line) + point.col
-    };
-    let lines = super::layout_memo::visible_bytes(state)?;
-    // 全部見えている段の頭から、そのあとの最初の文字の段の頭まで（差分の空きの段は飛ばす）
-    let Some(top) = text_row(rows.clone()) else {
-        return Some(Vec::new());
-    };
-    let start = row_start(top);
-    let end = text_row(rows.end..map.display_row_count()).map_or(text.len(), row_start);
-    let left = super::layout_memo::text_left(state)?;
-    let right = state.input_bounds().right();
-    Some(
-        lines
-            .into_iter()
-            .map(|(_, bytes)| bytes.start.max(start)..bytes.end.min(end))
-            .map(|bytes| whole_characters(state, &text, bytes, left..right, space))
-            .filter(|bytes| !bytes.is_empty())
-            .collect(),
-    )
-}
-
-/// 見えているバイトの範囲 `bytes` を、頭から終わりまで本文の横の範囲 `columns` の中に描かれた文字だけに縮める。
-///
-/// 見えているバイトの範囲（`layout_memo::visible_bytes`）は、端で欠けた文字も入れる（右の端では、その位置を
-/// クリックしたときにカーソルを置く所の次の 1 バイトまでなので、見えていない次の文字の頭まで入ることがある）。
-/// 一致を塗るにはそれでよいが、ラベルジャンプでは、欠けた文字で終わる一致に配ったラベルは、その後ろの見えていない文字の
-/// 上に描くことになるので除く。
-///
-/// 行末（改行）は、ラベルを重ねる半角の幅 `space` の枠で見る（エディタコンポーネントは改行の枠を次の段の頭まで返すので、
-/// そのままでは欠けたと分からない）。行末が右の端にかかれば改行を除き、Vim はその行末で終わる一致を候補にしない。
-/// テキストの終わりの枠が右の端にかかれば、最後の文字も除く（テキストの終わりで終わる一致を候補にしないため。最後の
-/// 文字の上にラベルを重ねる一致も、見えているのに候補から外れる）
-fn whole_characters(
-    state: &EditorState,
-    text: &RopeText<'_>,
-    bytes: Range<usize>,
-    columns: Range<Pixels>,
-    space: Pixels,
-) -> Range<usize> {
-    // 描いた位置を 1 画素より細かく丸めたずれは、欠けたとみなさない
-    let slack = px(0.5);
-    let bounds = |at: usize| {
-        if at < text.len() && text.slice(at..at + 1) != "\n" {
-            return state.range_to_bounds(&(at..next_char(text, at)));
-        }
-        let caret = state.range_to_bounds(&(at..at))?;
-        Some(Bounds::new(caret.origin, size(space, caret.size.height)))
-    };
-    let past_right = |at: usize| bounds(at).is_some_and(|cell| cell.right() > columns.end + slack);
-    let mut start = floor_char_boundary(text, bytes.start);
-    let mut end = bytes.end.min(text.len());
-    if !text.is_char_boundary(end) {
-        end = next_char(text, end);
-    }
-    if start < end && end == text.len() && past_right(end) {
-        end = previous_char(text, end);
-    }
-    while start < end {
-        let last = previous_char(text, end);
-        if !past_right(last) {
-            break;
-        }
-        end = last;
-    }
-    while start < end {
-        match bounds(start) {
-            Some(cell) if cell.left() < columns.start - slack => start = next_char(text, start),
-            _ => break,
-        }
-    }
-    start..end
 }
 
 /// 利用者のキーから起きたことか（動いたカーソルの上下に余白を空けて見せる）。マウスなど Vim の外で選択が
@@ -387,11 +289,6 @@ impl DocumentView {
         self.catch_up_history(cx);
         // `]c` `[c` の行き先（変更箇所の印の始まり。打ったあとの最初のキーで作り直す）
         self.change_marks.refresh_starts(cx);
-        let line_end = self
-            .vim
-            .machine
-            .needs_visible_text()
-            .then(|| super::label_jump::half_width(cx));
         let state = self.editor.read(cx);
         let rows = EditorRows(state);
         let text = SharedSource::new(state.text(), &self.text_copy, self.document.generation());
@@ -403,7 +300,7 @@ impl DocumentView {
             } else {
                 SelectionHead::End
             },
-            viewport: viewport(state, line_end),
+            viewport: viewport(state),
             changes: diff_listing::changes_in(&self.body, &self.change_marks),
             wrap: if self.soft_wraps() {
                 Wrap::On(&rows)
@@ -413,7 +310,6 @@ impl DocumentView {
             history: Some(self.history.history()),
         };
         let mode = self.vim.mode();
-        let jumping = !self.vim.machine.label_jump_targets().is_empty();
         // `:` のコマンドラインの確定（Ex）か。確定するとコマンドラインは閉じるので、渡す前に見る
         let ex = matches!(event, Event::CommandLineSubmitted(_))
             && matches!(
@@ -448,18 +344,6 @@ impl DocumentView {
         // コマンド・マクロ・`@:`）で走ったものは入らない（`:g` そのものは入る）。`:norm` が打つキーはキーの行だけ
         if let Some(name) = ran_ex {
             log::debug!("ex.ran name={}", crate::logger::value(name));
-        }
-        // ラベルジャンプの終わり（ラベルを出していた途中だけ）。跳んだ先の位置だけを書く（打ったキーと中身は上の trace に）
-        if jumping && self.vim.machine.label_jump_targets().is_empty() {
-            let landed = reaction.effects().iter().find_map(|effect| match effect {
-                VimEffect::MoveCursor(at) => Some(*at),
-                VimEffect::Select(range) => Some(range.end),
-                _ => None,
-            });
-            match landed {
-                Some(at) => log::debug!("label_jump.jumped offset={at}"),
-                None => log::debug!("label_jump.stopped"),
-            }
         }
         reaction
     }

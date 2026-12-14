@@ -32,7 +32,6 @@
 //! | `engine/macros.rs` | マクロ（`q` で記録、`@` で再生） |
 //! | `engine/placed_cursors.rs` | 置いたカーソル（`Q` `gQ` `Ctrl-L` `]C` `[C`）と、主のカーソルの変更をそれぞれで繰り返す（cascade） |
 //! | `engine/marks.rs` | 印（`m` `'` `` ` `` `:marks`）と、ジャンプリスト（`Ctrl-O` `Ctrl-I`）。飛ぶ前の位置を覚える所 |
-//! | `engine/label_jump.rs` | ラベルジャンプ（`gs`）の途中のキー（文字を足す・ラベルで跳ぶ・やめる） |
 //! | `engine/search.rs` | 検索（`/` `?` の確定、`n` `N` `*` `#`） |
 //! | `engine/command_line.rs` | コマンドライン（`/` `?` `:`）を開く・入力・確定・取り消し |
 //! | `engine/execute.rs` | Ex コマンドの実行（解析は [`super::ex`]） |
@@ -52,7 +51,6 @@ mod insert;
 mod insert_register;
 mod insert_shift;
 mod key_command;
-mod label_jump;
 mod line_undo;
 mod lines;
 mod macros;
@@ -177,14 +175,14 @@ pub(super) fn starts_command(vim: &Vim, event: &Event<'_>) -> bool {
 
 /// 外側の入口で `event` を受ける前に、打ち始めのカーソル（[`UndoOrigin`]）を決め直す: テキストが変わっていたら
 /// 捨て、Normal モードで打ちかけのないときのキー（コマンドの最初のキー）なら今のカーソルにする。Insert モードの
-/// `Ctrl-O` のコマンド・`:norm` が押すキー・ラベルジャンプの途中の文字は、始めたコマンドの中。打つモードの外で Vim の外
+/// `Ctrl-O` のコマンド・`:norm` が押すキーは、始めたコマンドの中。打つモードの外で Vim の外
 /// （マウスなど）から選択が変わったら捨てる（Visual モードの選択を Vim の外で作った）
 fn note_undo_origin<T: TextSource + ?Sized>(vim: &mut Vim, event: Event<'_>, view: &View<'_, T>) {
     let revision = view.history.map(EditHistory::revision);
     vim.undo_origin = vim.undo_origin.filter(|origin| origin.revision == revision);
-    // ラベルジャンプの途中の文字と `:norm` が押すキーも、始めたコマンドの中（元に戻す段は、跳ぶ・`:norm` を始めた所を
-    // 覚える）。置いたカーソルの打ち始め（[`placed_cursors::begin_key`]）は、この 2 つを見ない
-    let starts = starts_command(vim, &event) && vim.label_jump.is_none() && !vim.pressing_normal();
+    // `:norm` が押すキーも、始めたコマンドの中（元に戻す段は、`:norm` を始めた所を覚える）。置いたカーソルの打ち始め
+    // （[`placed_cursors::begin_key`]）は、これを見ない
+    let starts = starts_command(vim, &event) && !vim.pressing_normal();
     if starts {
         vim.undo_origin = Some(UndoOrigin {
             at: view.selection.start,
@@ -343,9 +341,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 self.activate();
                 true
             }
-            // Vim の外（マウスなど）で選択が変わったら、ラベルジャンプの途中はやめる
             Event::SelectionChanged => {
-                self.vim.label_jump = None;
                 if rewind_jumps > 0 {
                     // 回数付きの元に戻すの途中の段: 置いた所を次の段の飛ぶ前の位置として覚える（`''` はまだ決めない）
                     self.vim.rewind_jumps = rewind_jumps - 1;
@@ -404,10 +400,6 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             }
             (Mode::Normal | Mode::Visual(_), _) => unaliased(input, false),
         };
-        // ラベルジャンプの途中は、表を引かずに打った文字・ラベルとして受ける（`.` も繰り返しにしない）
-        if self.vim.label_jump.is_some() {
-            return self.label_jump_key(input);
-        }
         if input.modifier == Modifier::Shift {
             // Insert モードの Shift-Tab は、リストの項目の行なら字下げを浅くする（でなければエディタに任せる）
             return self.list_key(input.key, input.modifier) || self.shift_arrow(input);
@@ -507,7 +499,6 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     fn activate(&mut self) {
         self.vim.mode = Mode::Normal;
         self.clear_pending();
-        self.vim.label_jump = None;
         let target = self.text.clamp_normal(self.view.selection.start);
         self.move_cursor(target);
     }

@@ -421,9 +421,7 @@ impl DocumentView {
         if self.key_guide.overview {
             return match &self.body {
                 Body::Table { pane, .. } => pane.read(cx).key_guide_overview(),
-                Body::Preview(_) => Some(zz_core::app::preview::key_guide_overview(
-                    self.config.vim.label_jump,
-                )),
+                Body::Preview(_) => Some(zz_core::app::preview::key_guide_overview()),
                 Body::Text | Body::DiffListing(_) => Some(self.vim.machine.key_guide_overview()),
             };
         }
@@ -432,10 +430,10 @@ impl DocumentView {
         }
         match &self.body {
             Body::Table { pane, .. } => pane.read(cx).key_guide(),
-            Body::Preview(pane) => pane.read(cx).keys().key_guide(
-                &crate::registry::leader(&self.config),
-                self.config.vim.label_jump,
-            ),
+            Body::Preview(pane) => pane
+                .read(cx)
+                .keys()
+                .key_guide(&crate::registry::leader(&self.config)),
             Body::Text | Body::DiffListing(_) => self
                 .vim
                 .machine

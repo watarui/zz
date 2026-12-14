@@ -1313,18 +1313,12 @@ fn other_keys_close_the_preview_overview_and_still_work(cx: &mut TestAppContext)
     assert!(!previews(&view, cx), "q はいつもどおり効く");
 }
 
-/// プレビューの `g` のあとに打てるキー（`gg` と `gs` の続き）
+/// プレビューの `g` のあとに打てるキー（`gg` の続き）
 fn preview_after_g() -> Vec<(String, &'static str)> {
-    vec![
-        row("g", "Go to the top"),
-        row(
-            "s",
-            "Jump to a place on the screen: type its first characters, then its label",
-        ),
-    ]
+    vec![row("g", "Go to the top")]
 }
 
-/// プレビューの `g` のあとで間が空くと、テキストと同じく待ちのキーガイドを出す（`gg` と `gs` の続き）。続けて
+/// プレビューの `g` のあとで間が空くと、テキストと同じく待ちのキーガイドを出す（`gg` の続き）。続けて
 /// `g` を打てば消える
 #[gpui_kit::test]
 fn pausing_after_g_in_the_preview_shows_gg(cx: &mut TestAppContext) {
@@ -1337,20 +1331,6 @@ fn pausing_after_g_in_the_preview_shows_gg(cx: &mut TestAppContext) {
     keys(cx, "g");
     assert_eq!(hints(&view, cx), None);
     assert!(!drawn(cx));
-}
-
-/// 設定 `vim.label_jump` を切ると、プレビューの一覧にも `g` の待ちにも `gs` の行を出さない（テキストと同じ）
-#[gpui_kit::test]
-fn the_preview_key_guide_leaves_out_gs_when_label_jump_is_off(cx: &mut TestAppContext) {
-    let (view, cx) = open_preview(cx, NOTES, |config| config.vim.label_jump = false);
-    keys(cx, "?");
-    let sections = overview(&view, cx).expect("the overview is shown");
-    let listed = section_keys(&sections, PREVIEW_TITLE);
-    assert!(!listed.iter().any(|keys| keys == "gs"), "{listed:?}");
-    assert!(listed.iter().any(|keys| keys == "gg Home"), "{listed:?}");
-    keys(cx, "<esc>g");
-    pause(cx);
-    assert_eq!(hints(&view, cx), Some(vec![row("g", "Go to the top")]));
 }
 
 /// 設定でキーガイドを切ると、プレビューの `g` の待ちでも出さない（一覧は頼まれたものなので出す）

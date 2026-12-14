@@ -231,7 +231,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         }
     }
 
-    /// 打ち直せないもの（`gv`・マウス・ラベルジャンプ・画面送り・マクロ）で選択を作った・変えた: `.` は同じ大きさを
+    /// 打ち直せないもの（`gv`・マウス・画面送り・マクロ）で選択を作った・変えた: `.` は同じ大きさを
     /// 選び直す（[`VisualKeys::SameSize`]。Neovim の `1v`）
     pub(super) fn reselect_same_size(&mut self) {
         if let Some(recording) = &mut self.vim.memory.recording {
@@ -245,7 +245,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     /// - 鳴らして（エラーの知らせを出さずに失敗して）カーソルが動かなかったコマンドは外す（`v` の行で `vj` の `j`）。
     ///   エラーの知らせを出したもの（見つからない `n`）は残し、打ち直したときにまた失敗する
     /// - マクロのキー（`q` `@`）は外す。画面送りのキー（`Ctrl-D` など）も、選択を動かさなければ外す
-    /// - マクロ・画面送りで選択が動いた、ラベルジャンプを始めたなら、同じ大きさで選び直す
+    /// - マクロ・画面送りで選択が動いたなら、同じ大きさで選び直す
     ///
     /// `head_before` はキーを打つ前のカーソル、`out_from` はこのキーの依頼が始まる所
     pub(super) fn finish_visual_command(&mut self, head_before: usize, out_from: usize) {
@@ -253,10 +253,6 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             return;
         };
         if !self.vim.pending.is_idle() {
-            return;
-        }
-        if self.vim.label_jump.is_some() {
-            self.reselect_same_size();
             return;
         }
         let errored = self.out[out_from..]

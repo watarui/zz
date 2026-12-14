@@ -17,8 +17,6 @@
 //!   同じ名前）。設定と合わせて描く色を決める（決め方は `zz_core::config::mode_colors`）
 //! - キーガイドの案内（ステータスバーの右下）の色: `colors` の `status_bar.key_guide.background`（モードに合わせて
 //!   変わらない 1 色。設定の `vim.key_guide_color` が上書きする。決め方は `zz_core::config::mode_colors`）
-//! - ラベルジャンプのラベルの色: `colors` の `label_jump.label.background`（書いていなければ組み込みの色。文字の色は
-//!   本文の地の色と文字色から読めるほうを選ぶ）
 //! - CSV / TSV の列の色: `highlight` の `csv.columns`（色の配列。最初の列から順に使い、足りなければ繰り返す）。
 //!   設定の `theme.csv_palette` が上書きし、どちらもなければ組み込みの 12 色（`crate::highlight::ColumnColors`）
 //!
@@ -428,8 +426,6 @@ struct Extras {
     modes: PerMode<Option<Hsla>>,
     /// キーガイドの案内の色（`colors` の [`KEY_GUIDE_BACKGROUND`]）
     key_guide: Option<Hsla>,
-    /// ラベルジャンプのラベルの色（`colors` の [`LABEL_BACKGROUND`]）
-    label: Option<Hsla>,
     /// CSV / TSV の列の色（`highlight` の `csv.columns`。1 色以上。書かれていない・読めなければ `None`）
     csv_columns: Option<Rc<[Hsla]>>,
 }
@@ -440,9 +436,6 @@ const CSV_COLUMNS: &str = "csv.columns";
 /// テーマファイルでキーガイドの案内の地の色を書くキー（`colors` の中）
 const KEY_GUIDE_BACKGROUND: &str = "status_bar.key_guide.background";
 
-/// テーマファイルでラベルジャンプのラベルの地の色を書くキー（`colors` の中）
-const LABEL_BACKGROUND: &str = "label_jump.label.background";
-
 /// 今の配色で描くモード表示の色（[`apply`] が設定とテーマから決める。`None` なら色を付けない）
 struct ModeBadges(Option<PerMode<Badge>>);
 
@@ -452,11 +445,6 @@ impl Global for ModeBadges {}
 struct KeyGuideBadge(Badge);
 
 impl Global for KeyGuideBadge {}
-
-/// 今の配色で描くラベルジャンプのラベルの色（[`apply`] がテーマから決める）
-struct LabelBadge(Badge);
-
-impl Global for LabelBadge {}
 
 /// 今の配色のテーマファイルに書かれた列の色（[`apply`] が決める）
 struct ThemeColumns(Option<Rc<[Hsla]>>);
@@ -644,7 +632,6 @@ fn read_extras(json: &str) -> Vec<(SharedString, Extras)> {
             let modes = PerMode::default()
                 .map(|mode, ()| color(&format!("vim.{}.background", mode_colors::key(mode))));
             let key_guide = color(KEY_GUIDE_BACKGROUND);
-            let label = color(LABEL_BACKGROUND);
             let csv_columns = theme
                 .highlight
                 .as_ref()
@@ -659,7 +646,6 @@ fn read_extras(json: &str) -> Vec<(SharedString, Extras)> {
             let extras = Extras {
                 modes,
                 key_guide,
-                label,
                 csv_columns,
             };
             (theme.name, extras)
@@ -708,11 +694,6 @@ pub fn mode_badge(mode: ModeKind, cx: &App) -> Option<Badge> {
 /// 今の配色で、キーガイドの案内を描く色（配色を当てる前は `None`）
 pub fn key_guide_badge(cx: &App) -> Option<Badge> {
     cx.try_global::<KeyGuideBadge>().map(|badge| badge.0)
-}
-
-/// 今の配色で、ラベルジャンプのラベルを描く色（配色を当てる前は `None`）
-pub fn label_badge(cx: &App) -> Option<Badge> {
-    cx.try_global::<LabelBadge>().map(|badge| badge.0)
 }
 
 /// 今の配色のテーマファイルに書かれた、CSV / TSV の列の色（1 色以上。書かれていなければ `None`）
@@ -849,8 +830,6 @@ pub fn apply(config: &AppConfig, window: &Window, cx: &mut App) {
     cx.set_global(ModeBadges(badges));
     let key_guide = key_guide_badge_of(config, extras.key_guide, Theme::global(cx));
     cx.set_global(KeyGuideBadge(key_guide));
-    let label = label_badge_of(extras.label, Theme::global(cx));
-    cx.set_global(LabelBadge(label));
     // 列の色の上書き（設定の `csv_palette`）と組み込みの色は、色を付けるときに決める（`crate::highlight`）。
     // タブは配色が変わった知らせ（`Theme` の global）で色を付け直す。知らせは今の更新が終わってから届くので、
     // テーマを当てたあとに置いても間に合う
@@ -904,22 +883,6 @@ fn key_guide_badge_of(config: &AppConfig, themed: Option<Hsla>, theme: &Theme) -
     config
         .vim
         .key_guide_badge(themed, built_in, text_colors(theme))
-}
-
-/// ラベルジャンプのラベルを描く色を、テーマファイルの色と当てたテーマから決める。ラベルは本文の上に描くので、
-/// 半透明の色は本文の地に重ね、文字の色の候補も本文の地の色と文字色にする
-fn label_badge_of(themed: Option<Hsla>, theme: &Theme) -> Badge {
-    let built_in = if theme.mode.is_dark() {
-        mode_colors::LABEL_DARK
-    } else {
-        mode_colors::LABEL_LIGHT
-    };
-    let background = themed.map_or(built_in, |color| to_color(theme.background.blend(color)));
-    let text = TextColors {
-        surface: to_color(theme.background),
-        foreground: to_color(theme.foreground),
-    };
-    Badge::on(background, text)
 }
 
 /// テーマファイルの色をステータスバーの地に重ねた色（半透明の色を重ねた色にする。透明ならステータスバーの地と同じ）

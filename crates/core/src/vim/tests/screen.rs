@@ -20,7 +20,6 @@ fn hundred_lines(line: usize, top: usize, margin: usize) -> Harness {
         visible_lines: Some(VisibleLines::uniform(top..=top + 21)),
         page_lines: 22,
         scroll_margin: margin,
-        visible_text: None,
     };
     vim
 }
@@ -325,7 +324,6 @@ fn ctrl_e_keeps_the_column() {
         visible_lines: Some(VisibleLines::uniform(0..=1)),
         page_lines: 2,
         scroll_margin: 0,
-        visible_text: None,
     };
     vim.keys("<C-e>");
     assert_eq!(vim.marked(), "abcdef\n|x\nabcdef\nabcdef");

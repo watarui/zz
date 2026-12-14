@@ -713,17 +713,14 @@ impl DocumentView {
         self.open_bar(window, cx);
     }
 
-    /// バーを開いて検索欄にフォーカスする（プレビューでも開き、描いた文字を探す）。ラベルジャンプの途中ならやめる
-    /// （フォーカスはタブの中で動くだけなので、バーを閉じて戻るとラベルが残ったまま、次の 1 打で跳んでしまう）
+    /// バーを開いて検索欄にフォーカスする（プレビューでも開き、描いた文字を探す）
     fn open_bar(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.vim.machine.stop_label_jump();
         self.send_find(FindEvent::Show, window, cx);
     }
 
     /// バーを Vim の `/` のように開く（プレビューの `/`）: 検索欄の Enter で一致へ移ったら閉じて、本文に戻る
     /// （あとは `n` `N` で一致を送る）。ほかは [`Self::open_bar`] と同じ
     pub(super) fn open_bar_as_vim_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.vim.machine.stop_label_jump();
         self.send_find(FindEvent::ShowAsVimSearch, window, cx);
     }
 

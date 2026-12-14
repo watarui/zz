@@ -1146,10 +1146,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Jump to a mark", "印へ飛ぶ"),
     ("Jump to a mark (after ' or `)", "印へ飛ぶ（' か ` のあと）"),
     (
-        "Jump to a place on the screen: type its first characters, then its label",
-        "画面の中の所へ跳ぶ（その所の頭の文字を打ち、出たラベルを打つ）",
-    ),
-    (
         "Jump to the exact position of a mark",
         "印の位置そのものへ飛ぶ",
     ),
@@ -2492,10 +2488,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "この無題のタブの残した本文が壊れています。読めた所だけを戻しました（残した本文は {} にあります）",
     ),
     (
-        "The screen is not drawn yet, so gs does nothing",
-        "画面をまだ描いていないので、gs は何もしません",
-    ),
-    (
         "The tab bar of zz. An Ex command rather than a key: it is rarely changed, and : lists it as you type",
         "zz のタブバー。めったに変えないので、キーでなく Ex コマンドにした（: で打ち始めると候補に出る）",
     ),
@@ -2542,10 +2534,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     (
         "The undo history did not match the text, so it was cleared (nothing was undone)",
         "元に戻す履歴がテキストと合わなかったので、履歴を捨てました（何も戻していません）",
-    ),
-    (
-        "The view moved, so gs stopped (type gs again)",
-        "見えている所が変わったので、gs をやめました（もう一度 gs を打ってください）",
     ),
     ("The whole line", "行全体"),
     ("The whole row", "行全体"),
