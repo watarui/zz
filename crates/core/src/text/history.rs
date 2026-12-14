@@ -16,7 +16,7 @@
 //!   （明示の区切りの中なら、区切りに預けたカーソル: [`EditHistory::set_cursor_before`]。Vim がコマンドを打ち始めた
 //!   所）。元に戻したあとは、そこへ戻す。やり直したあとにカーソルを置く所は、それと当てるパッチから
 //!   [`CursorTracker`] が決める（どちらも Neovim と同じきまり）
-//! - **前後の選択の一覧**（[`Selections`]）: 本文の型（`TextBuffer`）が記録した段は、段の最初の編集の前の
+//! - **前後の選択の一覧**（[`Selections`]）: 本文の型（[`super::TextBuffer`]）が記録した段は、段の最初の編集の前の
 //!   選択の一覧と、最後の編集の後の選択の一覧を持つ（[`EditHistory::record_selected`]）。元に戻すと前の一覧、
 //!   やり直すと後の一覧を返す（[`Replay::selections`]）
 //!
@@ -735,7 +735,7 @@ impl Replay {
     }
 
     /// [`Self::applied`] と同じだが、パッチを 1 つ当てるたびに、そのパッチと当てた直後のテキストを `observe` に
-    /// 見せる（本文の型が、当てた変更を 1 つずつ記録する: `TextChange`）
+    /// 見せる（本文の型が、当てた変更を 1 つずつ記録する: [`super::TextChange`]）
     ///
     /// # Errors
     ///
@@ -1229,7 +1229,7 @@ impl EditHistory {
     }
 
     /// [`Self::record_edit`] と同じく 1 回の編集を記録し、その前後の選択の一覧も段に記録する（段を始めた編集なら
-    /// 前の一覧を、どの編集でも後の一覧を）。本文の型（`TextBuffer`）が使う
+    /// 前の一覧を、どの編集でも後の一覧を）。本文の型（[`super::TextBuffer`]）が使う
     pub fn record_selected(
         &mut self,
         patches: Vec<TextPatch>,

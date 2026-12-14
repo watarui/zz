@@ -18,7 +18,7 @@ const LINES: LineType = LineType::LF;
 
 /// Rope のテキスト。Rope を持つ（`RopeText<Rope>`）か、借りる（`RopeText<&Rope>`）。
 ///
-/// 持つ形は本文の型が使う。写し（`clone`）は中身を共有するので、テキストの
+/// 持つ形は本文の型（[`TextBuffer`](super::TextBuffer)）が使う。写し（`clone`）は中身を共有するので、テキストの
 /// 長さによらず安い。借りる形は、上流のエディタコンポーネントが持つ Rope を、写さずに読むときに使う。
 /// 本文がログに出る経路を作らないため、`Debug` は付けない
 #[derive(Clone)]

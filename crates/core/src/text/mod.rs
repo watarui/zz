@@ -6,6 +6,7 @@
 //! - [`RopeText`]: `ropey` の Rope（上流のエディタコンポーネントと同じ版）を読み書きする実装。
 //! - [`StringText`]: `String` と行頭の位置を持つ実装。テストと、`.` の繰り返しのように編集を当てながら読み進める処理で使う。
 //! - 選択（[`Selection`]）と選択の一覧（[`Selections`]）: 最初から複数で、空にならず、重ならない。
+//! - 本文の型（[`TextBuffer`]）: テキスト・選択の一覧・元に戻す履歴・IME の変換中の範囲を持ち、編集を当てる。
 //! - [`Patched`]: 別の [`TextSource`] に編集を 1 つ当てた後のテキスト。写しを作らず、変わった行だけを持つ。
 //!   「消したあとのカーソルを行頭の空白の後ろに置く」のように、編集後のテキストで位置を決めるときに使う。
 //! - 文字の境界の計算（[`floor_char_boundary`] [`previous_char`] [`next_char`] など）: 行を写さずに歩く。
@@ -15,6 +16,7 @@
 //! - 改行で終わっていたテキストを空にしてから入れ直したものに、保存で終わりの改行を戻すか（[`EmptiedNewline`]）。
 
 mod boundary;
+mod buffer;
 mod emptied_newline;
 pub mod history;
 mod rope;
@@ -23,6 +25,7 @@ pub mod selection_summary;
 pub mod shorten;
 
 pub use boundary::{floor_char_boundary, last_char_on_line, line_end, next_char, previous_char};
+pub use buffer::{Composition, Edit, LineColumn, TextBuffer, TextChange, TextChanges};
 pub use emptied_newline::EmptiedNewline;
 pub use rope::RopeText;
 pub use selection::{Selection, Selections};
