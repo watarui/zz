@@ -15,8 +15,8 @@ use crate::key::VimKey;
 
 use super::{
     AppConfig, Color, ConfigEnum, CursorConfig, EditorConfig, EscapeSequence, FontFamilies,
-    FontWeight, InvisiblesConfig, NonBlank, Palette, SettingChoices, ShortcutKey, TabWidth,
-    ThemeConfig, VimConfig, mode_colors,
+    FontWeight, InvisiblesConfig, NonBlank, Palette, ShortcutKey, TabWidth, ThemeConfig, VimConfig,
+    mode_colors,
 };
 
 /// 設定ファイルを読み込めなかった理由。
@@ -70,9 +70,6 @@ pub struct ConfigWarning {
 pub struct ParseOutcome {
     pub config: AppConfig,
     pub warnings: Vec<ConfigWarning>,
-    /// アプリの中でも選べる 3 つの設定（言語・キー・テーマ）のうち、このファイルに読める値で書いてあるもの
-    /// （状態ファイルに保存した値より勝つ）
-    pub written: SettingChoices,
 }
 
 /// TOML 文字列から [`AppConfig`] を作る。
@@ -158,7 +155,6 @@ pub fn parse(text: &str) -> Result<ParseOutcome, ConfigError> {
     Ok(ParseOutcome {
         config,
         warnings: reader.warnings,
-        written: SettingChoices::read(&root),
     })
 }
 

@@ -68,16 +68,13 @@ use gpui_kit::component::TitleBar;
 use gpui_kit::{App, AppContext as _, WindowBounds, WindowDecorations, WindowOptions, px, size};
 use smol::channel::Receiver;
 
-use zz_core::app::setup::{self, SetupOrigin};
-use zz_core::app::state_file::{SetupMark, StateFile};
 use zz_core::cli::handoff::{Handoff, Launcher, OPENED_FILES_WAIT, Plan};
 use zz_core::cli::{self, Invocation, Launch, Request, Run};
-use zz_core::config::{ConfigEnum, SettingChoices};
 use zz_core::i18n::UiLanguage;
 
 use actions::Quit;
 use handoff::listen::{Arrival, Claim, Listening};
-use host::{Answer, Host as _};
+use host::Host as _;
 use workspace::{Remembered, Workspace};
 
 /// 使い方の誤りの終了コード（`diff` `grep` などと同じく 2）
@@ -110,19 +107,14 @@ fn main() -> ExitCode {
 }
 
 /// キーの一覧（Markdown）を標準出力に書く。キーは既定の設定のもの（設定ファイルの `[keys]` と `vim.leader` は
-/// 読まない。文書に使うので、誰の手元でも同じキーにする）。言語は `language`、なければ設定ファイルの `ui.language`、
-/// なければ状態ファイルの言語（どちらも読めなければ既定）。設定ファイルのひな形は書かない
+/// 読まない。文書に使うので、誰の手元でも同じキーにする）。言語は `language`、なければ設定ファイルの `ui.language`
+/// （読めなければ既定）。設定ファイルのひな形は書かない
 fn print_keys(language: Option<UiLanguage>) {
     let language = language.unwrap_or_else(|| {
         // ウインドウを出さないので、I/O ワーカーの仕事をそのまま待つ
         let host = host::Disk::new();
-        let (config, state) =
-            smol::block_on(async { (host.read_config().await, host.read_state().await) });
-        let (_, written, _) = config.or_defaults();
-        written
-            .language
-            .or(state.choices.language)
-            .unwrap_or_default()
+        let (config, _) = smol::block_on(host.read_config()).or_defaults();
+        config.ui.language
     });
     let defaults = zz_core::config::AppConfig::default();
     let markdown = zz_core::app::key_list::markdown(
@@ -310,8 +302,7 @@ fn run(requests: Vec<Request>, listening: Listening, arrivals: Receiver<Arrival>
             problems,
             launch,
             remembered,
-            offer_setup,
-        } = Startup::prepare(&requests, FirstRun::Detect, cx);
+        } = Startup::prepare(&requests, cx);
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::centered(None, size(px(900.), px(640.)), cx)),
             // Linux のデスクトップが zz.desktop とアイコンを結びつけるための名前
@@ -327,10 +318,6 @@ fn run(requests: Vec<Request>, listening: Listening, arrivals: Receiver<Arrival>
                     Workspace::new(config, remembered, launch, &problems, host, window, cx);
                 // 開けなかったもの（比べられなかった差分の引数も）は、裏で読み終えてからウインドウでだけ知らせる
                 workspace.open_on_launch(&requests, receiver, window, cx);
-                // 初めての起動: 開いたファイルの上に、初期設定の 1 つ目のパレットを出す
-                if offer_setup {
-                    workspace.start_setup(SetupOrigin::FirstRun, window, cx);
-                }
                 Workspace::receive_handoffs(arrivals, window, cx);
                 workspace
             })
@@ -361,55 +348,11 @@ struct Startup {
     launch: Launch,
     /// 前の起動から残っているもの（セッション・最近使ったファイルとコマンド）
     remembered: Remembered,
-    /// ウインドウを作ったら、初期設定（言語・キー・テーマ）を自動で始めるか（初期設定をまだ済ませていないときだけ）
-    offer_setup: bool,
-}
-
-/// 初めての起動（状態ファイルに、初期設定を済ませた印がない）を、どう扱うか
-enum FirstRun {
-    /// 印がなければ初めての起動として扱い、OS の言語を読む（ふつうの起動）
-    Detect,
-    /// 印がなければ初めての起動として扱い、OS の言語はこの値とする（場面が頼んだとき。流した機械の
-    /// 言語で絵が変わらないように）
-    #[cfg(feature = "scene-player")]
-    Pretend(String),
-    /// 初めての起動として扱わない（場面の既定。設定を書いていない場面に、初期設定を出さない）
-    #[cfg(feature = "scene-player")]
-    Never,
-}
-
-impl FirstRun {
-    /// 印のない起動を、初めての起動として扱うか
-    const fn applies(&self) -> bool {
-        match self {
-            Self::Detect => true,
-            #[cfg(feature = "scene-player")]
-            Self::Pretend(_) => true,
-            #[cfg(feature = "scene-player")]
-            Self::Never => false,
-        }
-    }
-
-    /// OS の言語（分からなければ `None`）
-    fn os_locale(self, host: &dyn host::Host) -> Option<String> {
-        match self {
-            Self::Detect => host.os_locale(),
-            #[cfg(feature = "scene-player")]
-            Self::Pretend(locale) => Some(locale),
-            #[cfg(feature = "scene-player")]
-            Self::Never => None,
-        }
-    }
 }
 
 impl Startup {
-    /// キーを割り当て、設定・テーマ・言語の定義・セッションを読む（`gpui_kit::init` と文法の登録のあとに呼ぶ）。
-    ///
-    /// 設定は、設定ファイルの値に、状態ファイルの値（アプリの中で選んだ言語・キー・テーマ）を重ねたもの（設定ファイルに
-    /// 書いてあるキーが勝つ）。初めての起動（状態ファイルに初期設定を済ませた印がない）なら、最初の値（OS の言語が
-    /// 日本語なら表示を日本語に・キーは「ふつうのキー」に）を状態ファイルに書いてから重ねる。初期設定を選ばずに
-    /// 閉じても、その値で始まる
-    fn prepare(requests: &[Request], first_run: FirstRun, cx: &mut App) -> Self {
+    /// キーを割り当て、設定・テーマ・言語の定義・セッションを読む（`gpui_kit::init` と文法の登録のあとに呼ぶ）
+    fn prepare(requests: &[Request], cx: &mut App) -> Self {
         shortcuts::bind(cx);
         let host: Arc<dyn host::Host> = Arc::new(host::Disk::new());
         // ここで読み書きするものは I/O ワーカーに頼み、ウインドウを出す前なので、そのまま待つ（止まって困る画面が
@@ -417,12 +360,9 @@ impl Startup {
         let created = smol::block_on(host.make_config());
         let Settings {
             config,
-            written,
-            setup: mark,
-            first_run,
             mut problems,
             unusable,
-        } = load_settings(host.as_ref(), first_run);
+        } = load_settings(host.as_ref());
         logger::set_level(config.log.level);
         // 細かさを設定に合わせてから書く
         host::log_loaded(problems.len(), unusable.as_ref());
@@ -450,76 +390,30 @@ impl Startup {
             problems,
             launch,
             remembered,
-            offer_setup: first_run && setup::offers(mark, &written, launch),
         }
     }
 }
 
 /// 起動のときの設定（[`load_settings`]）
 struct Settings {
-    /// 効く設定（設定ファイルの値に、状態ファイルの値を重ねたもの）
+    /// 効く設定
     config: zz_core::config::AppConfig,
-    /// 設定ファイルに書いてあるキー（初期設定を出すか・どの段を尋ねるかに効く）
-    written: SettingChoices,
-    /// 初期設定を済ませた印
-    setup: SetupMark,
-    /// 初めての起動として扱ったか（印がなく、[`FirstRun`] が扱うと言った）
-    first_run: bool,
     /// 設定ファイルの問題（知らせること）
     problems: Vec<zz_core::i18n::Message>,
     /// 設定ファイルを使えなかったわけ（ログに書く）
     unusable: Option<host::UnusableReason>,
 }
 
-/// 設定ファイルを読み、状態ファイルの値（アプリの中で選んだ言語・キー・テーマ）を、設定ファイルに書いていない
-/// キーにだけ重ねる。構文の誤りなどで設定ファイルを読めなければ、デフォルト値に重ねて始めて知らせる。
-///
-/// 初めての起動は「状態ファイルに、初期設定を済ませた印がない」で見分ける（設定ファイルがあるかでは見ない。
-/// 設定ファイルを先に置いた人にも、まだ書いていないキーを聞く）。初めての起動なら、重ねる前に最初の値を状態
-/// ファイルに入れる（[`seed_state`]）
-fn load_settings(host: &dyn host::Host, first_run: FirstRun) -> Settings {
+/// 設定ファイルを読む。構文の誤りなどで読めなければ、デフォルト値で始めて知らせる
+fn load_settings(host: &dyn host::Host) -> Settings {
     let loaded = smol::block_on(host.read_config());
     let unusable = loaded.unusable_reason();
-    let (mut config, written, problems) = loaded.or_defaults();
-    let mut state = smol::block_on(host.read_state());
-    let first_run = (state.setup == SetupMark::NotDone && first_run.applies())
-        .then(|| first_run.os_locale(host));
-    if let Some(os_locale) = &first_run {
-        state = seed_state(host, &state, os_locale.as_deref(), &written);
-    }
-    written.clone().or(&state.choices).apply_to(&mut config);
+    let (config, problems) = loaded.or_defaults();
     Settings {
         config,
-        written,
-        setup: state.setup,
-        first_run: first_run.is_some(),
         problems,
         unusable,
     }
-}
-
-/// 初めての起動で、状態ファイルに最初の値を入れる（言語とキー。まだ選んでおらず、設定ファイルにも書いていない
-/// ものだけ）。変わったときだけ書く。OS の言語そのものはログに書かず、入れた値だけを書く。書けなくても、この起動は
-/// 入れた値で始まる（返す状態ファイル）
-fn seed_state(
-    host: &dyn host::Host,
-    state: &StateFile,
-    os_locale: Option<&str>,
-    written: &SettingChoices,
-) -> StateFile {
-    let seeded = state.clone().seeded(setup::seed(os_locale), written);
-    if seeded == *state {
-        return seeded;
-    }
-    match smol::block_on(host.write_state(seeded.clone())) {
-        Answer::Done(Ok(())) => log::info!(
-            "setup.seeded language={} keymap={}",
-            seeded.choices.language.map_or("none", config_name),
-            seeded.choices.keymap.map_or("none", config_name)
-        ),
-        Answer::Done(Err(_)) | Answer::Merged => log::warn!("setup.seed_failed reason=io"),
-    }
-    seeded
 }
 
 /// macOS に入っている SF Mono のファイルを読む（テーマを当てるときに登録する。ほかの OS では読まない。読めない
@@ -532,12 +426,4 @@ fn read_sf_mono(host: &dyn host::Host) -> Vec<Vec<u8>> {
         .iter()
         .filter_map(|path| smol::block_on(host.read_file_head(Path::new(path), u64::MAX)))
         .collect()
-}
-
-/// 設定ファイルに書く名前（ログの値）
-fn config_name<E: ConfigEnum + PartialEq>(value: E) -> &'static str {
-    E::CHOICES
-        .iter()
-        .find(|(_, choice)| *choice == value)
-        .map_or("unknown", |(name, _)| name)
 }

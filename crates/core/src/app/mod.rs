@@ -25,8 +25,6 @@ pub mod save_method;
 pub mod screen;
 pub mod search_everywhere;
 pub mod selection_summary;
-pub mod setup;
-pub mod state_file;
 pub mod status_notice;
 pub mod tab_names;
 pub mod tab_queries;

@@ -502,23 +502,24 @@ fn escape_closes_the_palette(cx: &mut TestAppContext) {
     assert!(!palette_open(&workspace, cx));
 }
 
+/// 選んだテーマは、その場で設定に入れて知らせる（どこにも書かない）
 #[gpui_kit::test]
-fn choosing_a_theme_saves_it(cx: &mut TestAppContext) {
+fn choosing_a_theme_applies_it(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
     let (workspace, cx) = open(cx, &host, None);
+    let before = workspace.read_with(cx, |w, _| w.config.theme.preset.to_string());
     act(cx, SelectTheme);
     assert!(workspace.read_with(cx, |w, _| w.palette.is_some()));
-    cx.update(|window, cx| window.press("enter", cx));
-    cx.run_until_parked();
+    press(cx, "down");
+    press(cx, "enter");
     assert!(workspace.read_with(cx, |w, _| w.palette.is_none()));
-    // 開いたときに選ばれている行（今のテーマ）を、状態ファイルに書く（1 回）
-    assert_eq!(host.state_write_count(), 1);
-    let name = host
-        .state()
-        .and_then(|state| state.choices.theme)
-        .map(|name| name.to_string());
     let current = workspace.read_with(cx, |w, _| w.config.theme.preset.to_string());
-    assert_eq!(Some(current), name);
+    assert_ne!(current, before);
+    assert_eq!(
+        last_notice(&workspace, cx),
+        Some(format!("Theme set to {current}"))
+    );
+    assert_eq!(host.config_text(), None);
 }
 
 #[gpui_kit::test]
@@ -660,7 +661,7 @@ fn every_palette_marks_the_matched_characters(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn escape_on_the_theme_picker_writes_nothing(cx: &mut TestAppContext) {
+fn escape_on_the_theme_picker_keeps_the_theme(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
     let (workspace, cx) = open(cx, &host, None);
     let before = workspace.read_with(cx, |w, _| w.config.theme.preset.to_string());
@@ -668,7 +669,6 @@ fn escape_on_the_theme_picker_writes_nothing(cx: &mut TestAppContext) {
     press(cx, "down");
     press(cx, "escape");
     assert!(!palette_open(&workspace, cx));
-    assert_eq!(host.state_write_count(), 0);
     let after = workspace.read_with(cx, |w, _| w.config.theme.preset.to_string());
     assert_eq!(after, before);
 }

@@ -343,10 +343,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Cannot locate the settings folder (HOME is not set)",
         "設定フォルダの場所が分かりません（HOME がありません）",
     ),
-    (
-        "Cannot locate the state file (HOME is not set)",
-        "状態ファイルの場所が分かりません（HOME がありません）",
-    ),
     ("Cannot open {}: {}", "{} を開けません: {}"),
     ("Cannot pass the input: {}", "入力を渡せません: {}"),
     ("Cannot read as {}", "{} として読めません"),
@@ -797,7 +793,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Esc closes this list. Any other key closes it and works as usual",
         "Esc で閉じる。ほかのキーを打つと、閉じてそのキーがそのまま効く",
     ),
-    ("Esc: close", "Esc: 閉じる"),
     ("Ex commands", "Ex コマンド"),
     ("Ex commands in the table", "表の Ex コマンド"),
     ("File", "ファイル"),
@@ -1146,7 +1141,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ),
     ("Key", "キー"),
     ("Key Guide", "キーガイド"),
-    ("Key style", "キー"),
     ("Keys", "キーの一覧"),
     ("Keys after `<Leader>`", "`<Leader>` のあとのキー"),
     (
@@ -1334,10 +1328,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "行の真ん中（回数があれば、幅のその割合の所）",
     ),
     ("Minimal", "もっと短く（minimal）"),
-    (
-        "Modal editing, for people who use Vim",
-        "モードで操作する。Vim を使っている人に",
-    ),
     ("Mode", "モード"),
     ("Modified", "変更あり"),
     ("More commands follow", "続くキーでコマンドを選ぶ"),
@@ -2061,16 +2051,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Settles `''` after the keys are played back, as if they had been typed (the same keys and `''` go to line 3, where `:g` started, as `:g/c/norm k` does in both)",
         "キーを再生し終えてから、打ったときと同じに `''` を決める（同じキーのあとの `''` は、`:g` を始めた 3 行目へ。どちらでも `:g/c/norm k` と同じ）",
     ),
-    ("Setup", "初期設定"),
-    (
-        "Setup closed. To run it again: \"zz: setup\" in the command palette",
-        "初期設定を閉じました。続きは、コマンドパレットで zz: setup",
-    ),
-    (
-        "Setup finished. To run it again: \"zz: setup\" in the command palette",
-        "初期設定を終えました。やり直すときは、コマンドパレットで zz: setup",
-    ),
-    ("Setup {}/{} · {}", "初期設定 {}/{} · {}"),
     (
         "Shift alone, twice within {} ms, with no other key, click or scroll between. Not counted while an input method is composing text. Turn off with double_shift = false under [palette] in the settings",
         "Shift だけを {} ms 以内に 2 回（間にほかのキー・クリック・スクロールを挟まない）。日本語入力の変換中は数えない。設定の [palette] に double_shift = false を書くと止まる",
@@ -2140,7 +2120,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ),
     ("Square brackets", "角括弧"),
     ("Staged", "ステージ済み"),
-    ("Standard keys", "ふつうのキー"),
     (
         "Start / end of the last selection",
         "直前の選択の始まり・終わり",
@@ -2560,10 +2539,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     (
         "Type over the text (Replace mode)",
         "上書きで入力する（Replace モード）",
-    ),
-    (
-        "Type right away, like most editors",
-        "すぐに打てる。ほかのエディタと同じ",
     ),
     (
         "Typed characters and Backspace in Insert mode are left to the editor component, so zz cannot type keys again. Rarely typed",
@@ -3040,10 +3015,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("{} / {} rows", "{} / {} 行"),
     ("{} cells", "{} セル"),
     ("{} characters", "{} 文字"),
-    (
-        "{} in the settings file takes precedence",
-        "設定ファイルの {} が効いています",
-    ),
     ("{} lines, 1 character", "{} 行、1 文字"),
     ("{} lines, {} characters", "{} 行、{} 文字"),
     ("{} matches", "{} 件"),

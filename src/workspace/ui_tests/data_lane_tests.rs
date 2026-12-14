@@ -1,4 +1,4 @@
-//! 設定・状態・データのフォルダの仕事（I/O ワーカーの、パスごとのレーン）を止めている間も、画面は止まらず、本文の
+//! 設定・データのフォルダの仕事（I/O ワーカーの、パスごとのレーン）を止めている間も、画面は止まらず、本文の
 //! 編集が進む。止めたレーンには、確かめるだけの仕事は 1 つだけ並び、置き換える書き出しは、あとで頼んだ中身に
 //! まとまる。レーンを流すと、届いた結果を画面に反映する。
 
@@ -9,10 +9,10 @@ use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 use zz_core::config::KeyStyle;
 
 use super::{
-    act, input, keymap, last_notice, open_path, open_with, palette_open, press, reload_settings,
+    act, input, keymap, open_path, open_with, palette_open, press, reload_settings,
     selected_document_text, session, untitled, wait_for_persist, without_vim,
 };
-use crate::actions::{NewTab, SelectTheme, ToggleCommandPalette};
+use crate::actions::{NewTab, ToggleCommandPalette};
 use crate::host::memory::MemoryHost;
 use crate::host::{DataKind, JobKind};
 use crate::workspace::Workspace;
@@ -88,32 +88,6 @@ fn rereading_the_definitions_waits_on_their_lane_while_editing_goes_on(cx: &mut 
     host.release_lane(&lane);
     cx.run_until_parked();
     assert_eq!(keymap(&workspace, cx), KeyStyle::Vim);
-}
-
-/// 状態ファイルのレーンを止めている間、選んだテーマはまだ書かず、知らせない。本文の編集は進み、流すと書いて知らせる
-#[gpui_kit::test]
-fn choosing_a_theme_waits_on_the_state_lane_while_editing_goes_on(cx: &mut TestAppContext) {
-    let host = plain_host();
-    let (workspace, cx) = open_plain(cx, &host);
-    let lane = host.data_lane(DataKind::ChangeState);
-    host.hold_lane(&lane);
-    act(cx, SelectTheme);
-    press(cx, "enter");
-    cx.run_until_parked();
-    assert_eq!(host.queued(&lane), [JobKind::Data(DataKind::ChangeState)]);
-    assert_eq!(host.state().and_then(|state| state.choices.theme), None);
-    typing_goes_on(&workspace, cx, "x");
-    host.release_lane(&lane);
-    cx.run_until_parked();
-    let name = host
-        .state()
-        .and_then(|state| state.choices.theme)
-        .map(|theme| theme.to_string());
-    assert!(name.is_some());
-    assert_eq!(
-        last_notice(&workspace, cx),
-        name.map(|name| format!("Theme set to {name}"))
-    );
 }
 
 /// 最近使ったファイルのレーンを止めている間に 2 つ開くと、書き出しは最後の一覧 1 つにまとまる。本文の編集は進む

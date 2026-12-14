@@ -987,7 +987,7 @@ mod tests {
     /// 行を試す前の下ごしらえ。覚えがないと何もしないキーが動くように、`f`（`;` `,`）・置換（`&`）・検索（`n` `N`）を
     /// 1 回ずつして元の位置（印 `z`）へ戻り、数を打ってその上にカーソルを置き（`Ctrl-A` `Ctrl-X`）、消して戻す
     /// （`u` と `Ctrl-R` の履歴）
-    const SETUP: &str = "mzfx:s/e/E/<CR>/e<CR>`zi7<Esc>xu";
+    const PRELUDE: &str = "mzfx:s/e/E/<CR>/e<CR>`zi7<Esc>xu";
 
     fn lead_keys(lead: Option<Lead>) -> &'static str {
         match lead {
@@ -1045,7 +1045,7 @@ mod tests {
             for (place, keys) in places {
                 let prefix = format!("{keys}{}", lead_keys(binding.lead));
                 if binding.places.contains(place)
-                    && !accepted_somewhere(&format!("{SETUP}{prefix}"), binding.chord)
+                    && !accepted_somewhere(&format!("{PRELUDE}{prefix}"), binding.chord)
                 {
                     not_working.push((prefix, binding.chord));
                 }
@@ -1074,7 +1074,7 @@ mod tests {
             ),
         ];
         for (place, keys, outside) in cases {
-            let prefix = format!("{SETUP}{keys}");
+            let prefix = format!("{PRELUDE}{keys}");
             let accepted: String = (' '..='~')
                 .map(VimKey::Char)
                 .filter(|&chord| lookup(VIM, None, chord, place).is_none())

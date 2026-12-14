@@ -22,7 +22,7 @@ use super::{HostFuture, SaveHow, WriteOutcome};
 
 mod data;
 
-pub use data::{DataJob, DataKind, Merging, OpenedSession, SessionWritten, StateChange};
+pub use data::{DataJob, DataKind, Merging, OpenedSession, SessionWritten};
 
 /// 仕事の結果の返し先（容量 1 の一度きりのチャネル）。待つ側がいなくなると閉じる
 pub type Reply<T> = smol::channel::Sender<T>;
@@ -85,7 +85,7 @@ pub enum FileJob {
         file: TextFile,
         reply: Reply<SessionTextRead>,
     },
-    /// 設定フォルダ・状態フォルダ・データフォルダの仕事
+    /// 設定フォルダ・データフォルダの仕事
     Data(DataJob),
 }
 
@@ -150,8 +150,6 @@ impl LaneKey {
 /// なければ `None`
 #[derive(Debug, Clone, Default)]
 pub struct Places {
-    /// 状態ファイル
-    pub state_file: Option<PathBuf>,
     /// 設定ファイル
     pub config_file: Option<PathBuf>,
     /// 設定フォルダ（テーマと言語の定義を読む仕事のレーン）
@@ -165,7 +163,6 @@ impl Places {
     pub fn of_environment() -> Self {
         let config_file = crate::paths::config_file();
         Self {
-            state_file: super::state_store::path(),
             config_dir: config_file
                 .as_deref()
                 .and_then(Path::parent)
@@ -424,7 +421,7 @@ fn run(job: FileJob, context: &Context) {
         FileJob::ReadSessionText { file, reply } => {
             let _ = reply.try_send(session::read_text_to_restore(&file));
         }
-        FileJob::Data(job) => data::run(job, context),
+        FileJob::Data(job) => data::run(job),
     }
 }
 

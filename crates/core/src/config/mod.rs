@@ -15,7 +15,6 @@
 //!   言語ごとに等幅に選ぶフォントから借りる（[`fallback_fonts`]）。
 //! - 色は文字列ではなく [`Color`]、CSV の色は空にできない [`Palette`] で持つ。
 
-mod choices;
 mod font;
 mod keys;
 pub mod mode_colors;
@@ -24,7 +23,6 @@ mod tab_style;
 mod template;
 mod types;
 
-pub use choices::SettingChoices;
 pub use font::{
     ChosenFonts, FALLBACK_LANGS, FallbackFont, FallbackSource, FontChoice, FontFamilies,
     FontFamily, fallback_fonts, preferred_mono_font, system_font,

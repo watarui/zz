@@ -53,13 +53,13 @@ use crate::actions::{
     InsertColumnRight, InsertRowAbove, InsertRowBelow, NewTab, NextDiffChange, NextTab,
     NoHeaderRow, OpenAppMenu, OpenFile, OpenFilter, OpenFind, OpenLog, OpenReplace, OpenSettings,
     OpenSort, OpenSyntaxFolder, OpenThemesFolder, PREVIEW_CONTEXT, PreviousDiffChange, PreviousTab,
-    Quit, ReloadFile, ReopenClosedTab, ResetColumnWidths, RevealInFileManager, RunSetup,
-    SORT_CONTEXT, Save, SaveAs, SaveOverwriting, SelectLastTab, SelectNextOccurrence, SelectTab1,
-    SelectTab2, SelectTab3, SelectTab4, SelectTab5, SelectTab6, SelectTab7, SelectTab8,
-    SelectTheme, ShowKeys, TABLE_CONTEXT, ToggleCommandPalette, ToggleDiffLayout, ToggleDiffScope,
-    ToggleHighlight, ToggleInvisibles, ToggleKeyGuide, ToggleLineNumbers, TogglePin, TogglePreview,
-    ToggleReadOnly, ToggleSearchEverywhere, ToggleSoftWrap, ToggleTable, ToggleVim,
-    UnfreezeColumns, UseSelectionForFind, UseThisRowAsHeader,
+    Quit, ReloadFile, ReopenClosedTab, ResetColumnWidths, RevealInFileManager, SORT_CONTEXT, Save,
+    SaveAs, SaveOverwriting, SelectLastTab, SelectNextOccurrence, SelectTab1, SelectTab2,
+    SelectTab3, SelectTab4, SelectTab5, SelectTab6, SelectTab7, SelectTab8, SelectTheme, ShowKeys,
+    TABLE_CONTEXT, ToggleCommandPalette, ToggleDiffLayout, ToggleDiffScope, ToggleHighlight,
+    ToggleInvisibles, ToggleKeyGuide, ToggleLineNumbers, TogglePin, TogglePreview, ToggleReadOnly,
+    ToggleSearchEverywhere, ToggleSoftWrap, ToggleTable, ToggleVim, UnfreezeColumns,
+    UseSelectionForFind, UseThisRowAsHeader,
 };
 
 use zz_core::app::document::DocumentEvent;
@@ -779,13 +779,6 @@ pub fn commands() -> Vec<CommandRow> {
                 &["color scheme"],
             )
             .menu(MenuGroup::ViewPickers, zz_core::text!("Select Theme…")),
-        // キーもメニューも付けない（初めての起動で自動で出る。聞き直すときだけ、パレットから）
-        command(CommandId::RunSetup, RunSetup).palette(
-            PaletteGroup::Workspace,
-            "zz: setup",
-            zz_core::text!("Setup"),
-            &["welcome first run language keys vim theme initial"],
-        ),
         command(CommandId::OpenSettings, OpenSettings)
             .key(Primary(","))
             .palette(

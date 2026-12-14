@@ -4,11 +4,9 @@
 use std::future::Future;
 use std::time::{Duration, Instant};
 
-use zz_core::app::setup::SetupChoice;
-use zz_core::app::state_file::StateFile;
-use zz_core::config::KeyStyle;
-use zz_core::encoding::TextEncoding;
-use zz_core::i18n::Message;
+use zz_core::app::recent_commands::RecentCommands;
+use zz_core::command::CommandId;
+use zz_core::encoding::{FileMode, TextEncoding};
 
 use super::*;
 use crate::host::file::PathKind;
@@ -62,15 +60,9 @@ fn eventually(limit: Duration, done: impl Fn() -> bool) -> bool {
     done()
 }
 
-/// 状態ファイルを `dir` の `state.toml` に置く I/O ワーカー
-fn worker_in(dir: &Path) -> IoWorker {
-    IoWorker::new(
-        Places {
-            state_file: Some(dir.join("state.toml")),
-            ..Places::default()
-        },
-        Arc::default(),
-    )
+/// データフォルダと設定フォルダの場所を持たない I/O ワーカー（ここでのテストは、パスを渡す仕事だけを頼む）
+fn worker() -> IoWorker {
+    IoWorker::new(Places::default(), Arc::default())
 }
 
 fn read(worker: &IoWorker, path: &Path) -> HostFuture<FileRead> {
@@ -92,20 +84,22 @@ fn probe(worker: &IoWorker, path: &Path) -> HostFuture<Probed> {
     answer_of(answer)
 }
 
-fn save_state(worker: &IoWorker, state: StateFile) -> HostFuture<Answer<Result<(), Message>>> {
+fn set_mode(worker: &IoWorker, path: &Path, mode: FileMode) -> HostFuture<std::io::Result<()>> {
     let (reply, answer) = smol::channel::bounded(1);
-    worker.submit(FileJob::Data(DataJob::SaveState { state, reply }));
-    merged_answer_of(answer)
+    worker.submit(FileJob::SetMode {
+        path: path.to_path_buf(),
+        mode,
+        reply,
+    });
+    answer_of(answer)
 }
 
-/// 初期設定でキーを選んだ状態
-fn state_with(keys: KeyStyle) -> StateFile {
-    StateFile::default().finished_setup(&[SetupChoice::Keys(keys)])
-}
-
-/// 状態ファイルが、名前付きパイプからふつうのファイルに置き換わったか（読むと止まりうるので、先に種類を見る）
-fn replaced_by_a_file(path: &Path) -> bool {
-    std::fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_file())
+/// アクセス権のビット（開かずに見る。名前付きパイプを開くと止まりうるため）
+fn mode_of(path: &Path) -> Option<u32> {
+    use std::os::unix::fs::PermissionsExt as _;
+    std::fs::symlink_metadata(path)
+        .ok()
+        .map(|metadata| metadata.permissions().mode() & 0o777)
 }
 
 /// 止まったレーンの後ろの仕事は待ち、ほかのレーンの仕事は終わる。起こすと、止まっていた仕事から順に終わる
@@ -116,7 +110,7 @@ fn a_stuck_lane_holds_back_its_own_jobs_but_not_other_lanes() {
     make_fifo(&fifo);
     let other = dir.join("other.txt");
     std::fs::write(&other, "other").unwrap();
-    let worker = worker_in(&dir);
+    let worker = worker();
 
     let stuck = read(&worker, &fifo);
     let behind = probe(&worker, &fifo);
@@ -138,64 +132,27 @@ fn a_stuck_lane_holds_back_its_own_jobs_but_not_other_lanes() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
-/// 待つ側がいなくなった読む仕事は、始める前に捨てる。書く仕事は、待つ側がいなくても書く。捨てずに実行すると、
-/// 2 つ目の読む仕事が名前付きパイプでまた止まり、後ろの書く仕事まで届かない
+/// 待つ側がいなくなった読む仕事は、始める前に捨てる。書く仕事は、待つ側がいなくても実行する。捨てずに実行すると、
+/// 2 つ目の読む仕事が名前付きパイプでまた止まり、後ろの書く仕事（アクセス権を変える）まで届かない
 #[test]
 fn reads_without_a_waiter_are_dropped_but_writes_are_not() {
     let dir = temp_dir("dropped");
-    let state_file = dir.join("state.toml");
-    make_fifo(&state_file);
-    let worker = worker_in(&dir);
+    let fifo = dir.join("stuck.txt");
+    make_fifo(&fifo);
+    let worker = worker();
+    assert_ne!(mode_of(&fifo), Some(0o600));
 
-    let stuck = read(&worker, &state_file);
-    drop(read(&worker, &state_file));
-    let state = state_with(KeyStyle::Plain);
-    drop(save_state(&worker, state.clone()));
+    let stuck = read(&worker, &fifo);
+    drop(read(&worker, &fifo));
+    drop(set_mode(&worker, &fifo, FileMode::from_bits(0o600)));
 
-    wake(&state_file);
+    wake(&fifo);
     assert!(within(stuck, LONG).is_some());
     assert!(
-        eventually(LONG, || replaced_by_a_file(&state_file)),
-        "待つ側のいない書く仕事も書く"
-    );
-    assert_eq!(
-        std::fs::read_to_string(&state_file).unwrap(),
-        state.to_toml()
+        eventually(LONG, || mode_of(&fifo) == Some(0o600)),
+        "待つ側のいない書く仕事も実行する"
     );
     std::fs::remove_dir_all(dir).unwrap();
-}
-
-/// 中身を丸ごと置き換える書く仕事は、まだ始まっていない同じ仕事の中身を替えて 1 回だけ書く。替えられた側には
-/// まとめたことが届く
-#[test]
-fn whole_replace_writes_are_merged_and_written_once() {
-    let dir = temp_dir("merged");
-    let state_file = dir.join("state.toml");
-    make_fifo(&state_file);
-    let worker = worker_in(&dir);
-
-    let stuck = read(&worker, &state_file);
-    let first = save_state(&worker, state_with(KeyStyle::Plain));
-    let last_state = state_with(KeyStyle::Vim);
-    let last = save_state(&worker, last_state.clone());
-
-    assert_eq!(within(first, LONG), Some(Answer::Merged));
-    wake(&state_file);
-    assert!(within(stuck, LONG).is_some());
-    assert_eq!(within(last, LONG), Some(Answer::Done(Ok(()))));
-    assert_eq!(
-        std::fs::read_to_string(&state_file).unwrap(),
-        last_state.to_toml()
-    );
-    std::fs::remove_dir_all(dir).unwrap();
-}
-
-/// 状態ファイルの場所が決まらない（HOME がない）ときは、並べずにすぐ失敗を返す
-#[test]
-fn a_state_write_without_a_place_fails_at_once() {
-    let worker = IoWorker::new(Places::default(), Arc::default());
-    let saved = within(save_state(&worker, StateFile::default()), LONG);
-    assert!(matches!(saved, Some(Answer::Done(Err(_)))));
 }
 
 /// 文字コードの決め方: 指定した文字コードで読めなければ、`Exactly` は読めなかったわけを返し、`Like` は判別して読む
@@ -205,7 +162,7 @@ fn reads_decide_the_encoding_as_asked() {
     let path = dir.join("a.txt");
     // Shift_JIS の「あいう」（UTF-8 としては読めない）
     std::fs::write(&path, [0x82, 0xA0, 0x82, 0xA2, 0x82, 0xA4]).unwrap();
-    let worker = worker_in(&dir);
+    let worker = worker();
     let read_as = |how: ReadAs| {
         let (reply, answer) = smol::channel::bounded(1);
         worker.submit(FileJob::Read {
@@ -249,13 +206,17 @@ fn stamp_job() -> (FileJob, smol::channel::Receiver<Option<DiskStamp>>) {
     (job, answer)
 }
 
-fn state_job(state: StateFile) -> (FileJob, smol::channel::Receiver<Result<(), Message>>) {
+fn commands_job(id: CommandId) -> (FileJob, smol::channel::Receiver<std::io::Result<()>>) {
     let (reply, answer) = smol::channel::bounded(1);
-    (FileJob::Data(DataJob::SaveState { state, reply }), answer)
+    let recent = RecentCommands::from_saved([id]);
+    (
+        FileJob::Data(DataJob::SaveRecentCommands { recent, reply }),
+        answer,
+    )
 }
 
-/// 状態ファイルを書く仕事の種類
-const SAVE_STATE: JobKind = JobKind::Data(DataKind::SaveState);
+/// 最近使ったコマンドを書く仕事の種類
+const SAVE_COMMANDS: JobKind = JobKind::Data(DataKind::SaveRecentCommands);
 
 fn kinds(queue: &VecDeque<FileJob>) -> Vec<JobKind> {
     queue.iter().map(FileJob::kind).collect()
@@ -283,18 +244,18 @@ fn a_stamp_check_is_not_added_while_the_same_check_runs_or_waits() {
 #[test]
 fn a_whole_replace_write_takes_the_place_of_the_waiting_one() {
     let mut queue = VecDeque::new();
-    let (first, first_answer) = state_job(state_with(KeyStyle::Plain));
-    enqueue(&mut queue, Some(SAVE_STATE), first);
+    let (first, first_answer) = commands_job(CommandId::OpenFile);
+    enqueue(&mut queue, Some(SAVE_COMMANDS), first);
     let (stamp, _stamp_answer) = stamp_job();
     enqueue(&mut queue, None, stamp);
-    let (last, last_answer) = state_job(state_with(KeyStyle::Vim));
+    let (last, last_answer) = commands_job(CommandId::OpenSettings);
     enqueue(&mut queue, None, last);
 
-    assert_eq!(kinds(&queue), [SAVE_STATE, JobKind::Stamp]);
+    assert_eq!(kinds(&queue), [SAVE_COMMANDS, JobKind::Stamp]);
     assert!(first_answer.is_closed());
     assert!(!last_answer.is_closed());
     assert!(
-        matches!(queue.front(), Some(FileJob::Data(DataJob::SaveState { state, .. })) if *state == state_with(KeyStyle::Vim)),
-        "先頭は、あとで頼んだ中身の状態ファイルを書く仕事"
+        matches!(queue.front(), Some(FileJob::Data(DataJob::SaveRecentCommands { recent, .. })) if recent.ids() == [CommandId::OpenSettings]),
+        "先頭は、あとで頼んだ中身を書く仕事"
     );
 }

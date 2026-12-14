@@ -9538,7 +9538,6 @@ dependencies = [
  "serde",
  "serde_json",
  "smol",
- "sys-locale",
  "tracing",
  "tree-sitter-nix",
  "zz-core",

@@ -1,8 +1,7 @@
 //! 設定ファイル（`config.toml`）を読む。中身の解釈は `zz-core` の `config::parse`。
 //!
 //! zz は設定ファイルを書き換えない。書くのは、ファイルがないときのひな形だけ（[`ensure`]。あるファイルは、
-//! シンボリックリンクでも開かない）。アプリの中で選んだ言語・キー・テーマは、状態ファイル（`crate::host::state_store`）に
-//! 書く。
+//! シンボリックリンクでも開かない）。
 //!
 //! 起動のときに読んだことは `config.loaded`（[`log_loaded`]）、読み直したことは `config.reloaded` /
 //! `config.reload_failed`（`workspace::config_watch`）の行に書く。どれも問題の数と使えないわけ（構文の誤りの
@@ -17,7 +16,7 @@ use std::fmt;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
-use zz_core::config::{AppConfig, ConfigError, SettingChoices, parse};
+use zz_core::config::{AppConfig, ConfigError, parse};
 use zz_core::i18n::Message;
 use zz_core::message;
 
@@ -28,12 +27,10 @@ use zz_core::message;
 /// どう扱うか（起動ならデフォルト値、読み直しなら今の設定のまま）は呼ぶ側に決めさせる
 pub enum Loaded {
     /// 使える設定（ファイルがなければデフォルト値）。`problems` は不正な値など、
-    /// そのキーだけデフォルト値にして知らせること（設定は大きいので箱に入れる）。`written` は、アプリの中でも
-    /// 選べる 3 つ（言語・キー・テーマ）のうち、読める値で書いてあるもの（状態ファイルの値より勝つ）
+    /// そのキーだけデフォルト値にして知らせること（設定は大きいので箱に入れる）
     Usable {
         config: Box<AppConfig>,
         problems: Vec<Message>,
-        written: SettingChoices,
     },
     /// 読めない・構文に誤りがある。中身は 1 つも使わない（`problem` は知らせる文、`reason` はログに書くわけ）
     Unusable {
@@ -64,27 +61,11 @@ impl fmt::Display for UnusableReason {
 }
 
 impl Loaded {
-    /// 起動するとき: 使えなければデフォルト値で始めて、そのことを知らせる（書いてあるキーはないとする）
-    pub fn or_defaults(self) -> (AppConfig, SettingChoices, Vec<Message>) {
+    /// 起動するとき: 使えなければデフォルト値で始めて、そのことを知らせる
+    pub fn or_defaults(self) -> (AppConfig, Vec<Message>) {
         match self {
-            Self::Usable {
-                config,
-                problems,
-                written,
-            } => (*config, written, problems),
-            Self::Unusable { problem, .. } => (
-                AppConfig::default(),
-                SettingChoices::default(),
-                vec![problem],
-            ),
-        }
-    }
-
-    /// アプリの中でも選べる 3 つのうち、設定ファイルに書いてあるもの（使えない設定なら、ないとする）
-    pub fn written(&self) -> SettingChoices {
-        match self {
-            Self::Usable { written, .. } => written.clone(),
-            Self::Unusable { .. } => SettingChoices::default(),
+            Self::Usable { config, problems } => (*config, problems),
+            Self::Unusable { problem, .. } => (AppConfig::default(), vec![problem]),
         }
     }
 
@@ -130,7 +111,6 @@ pub fn from_text(text: &str) -> Loaded {
     match parse(text) {
         Ok(outcome) => Loaded::Usable {
             config: Box::new(outcome.config),
-            written: outcome.written,
             problems: outcome
                 .warnings
                 .into_iter()
@@ -194,7 +174,6 @@ pub fn defaults() -> Loaded {
     Loaded::Usable {
         config: Box::default(),
         problems: Vec::new(),
-        written: SettingChoices::default(),
     }
 }
 

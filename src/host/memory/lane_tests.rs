@@ -5,13 +5,12 @@ use std::sync::Arc;
 
 use smol::future::poll_once;
 use zz_core::app::document::{KnownDisk, NotWritten, WriteIf};
+use zz_core::app::recent_commands::RecentCommands;
 use zz_core::app::save_method::WritePhase;
-use zz_core::app::setup::SetupChoice;
-use zz_core::app::state_file::StateFile;
-use zz_core::config::KeyStyle;
+use zz_core::command::CommandId;
 use zz_core::encoding::TextEncoding;
 
-use super::{MemoryHost, STATE_FILE};
+use super::MemoryHost;
 use crate::host::io_worker::{DataKind, JobKind};
 use crate::host::{
     Answer, Host as _, HostFuture, NotSaved, ParentFolder, PathKind, ReadAs, SaveHow, WriteOutcome,
@@ -33,10 +32,6 @@ fn how(condition: WriteIf) -> SaveHow {
         condition,
         parent: ParentFolder::Existing,
     }
-}
-
-fn state_with(keys: KeyStyle) -> StateFile {
-    StateFile::default().finished_setup(&[SetupChoice::Keys(keys)])
 }
 
 /// 止めていないレーンの仕事は、頼まれたときに実行して結果を返す
@@ -142,22 +137,23 @@ fn a_kept_save_whose_waiter_is_gone_still_writes() {
     assert_eq!(text_of(&host, "/w/a.txt").as_deref(), Some("b"));
 }
 
-/// 状態ファイルを書く仕事は、まだ始まっていない前の頼みの中身を替えて、1 回だけ書く
+/// 中身を丸ごと置き換える書く仕事（最近使ったコマンド）は、まだ始まっていない前の頼みの中身を替えて、1 回だけ書く
 #[test]
-fn kept_state_writes_are_merged_into_the_last() {
+fn kept_whole_replace_writes_are_merged_into_the_last() {
+    const LANE: &str = "/data/recent_commands.json";
     let host = MemoryHost::default();
-    host.hold_lane(STATE_FILE);
-    let mut first = host.write_state(state_with(KeyStyle::Plain));
-    let mut last = host.write_state(state_with(KeyStyle::Vim));
+    host.hold_lane(LANE);
+    let mut first = host.write_recent_commands(RecentCommands::from_saved([CommandId::OpenFile]));
+    let mut last =
+        host.write_recent_commands(RecentCommands::from_saved([CommandId::OpenSettings]));
     assert_eq!(
-        host.queued(STATE_FILE),
-        [JobKind::Data(DataKind::SaveState)]
+        host.queued(LANE),
+        [JobKind::Data(DataKind::SaveRecentCommands)]
     );
-    assert_eq!(now(&mut first), Some(Answer::Merged));
-    assert_eq!(host.release_lane(STATE_FILE), 1);
-    assert_eq!(now(&mut last), Some(Answer::Done(Ok(()))));
-    assert_eq!(host.state(), Some(state_with(KeyStyle::Vim)));
-    assert_eq!(host.state_write_count(), 1);
+    assert!(matches!(now(&mut first), Some(Answer::Merged)));
+    assert_eq!(host.release_lane(LANE), 1);
+    assert!(matches!(now(&mut last), Some(Answer::Done(Ok(())))));
+    assert_eq!(host.recent_commands(), [CommandId::OpenSettings]);
 }
 
 /// 確かめるだけの仕事は、同じ仕事が終わっていなければ足さない

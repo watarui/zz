@@ -10,8 +10,7 @@
 //! 1 つの trait にまとめたのは、差し替える単位が「本物の環境か、テストの環境か」の 1 つだけだから
 //! （ファイルだけ本物で設定は偽物、という組み合わせは要らない）。
 //!
-//! ファイルシステムに触る層（ファイル・セッション・設定ファイル・状態ファイル・最近使ったもの・入力の
-//! 記録・`zz` コマンド）は、このモジュールの下の非公開のモジュールに置く。画面のコードからはブロックする関数が
+//! ファイルシステムに触る層（ファイル・セッション・設定ファイル・最近使ったもの・入力の記録・`zz` コマンド）は、このモジュールの下の非公開のモジュールに置く。画面のコードからはブロックする関数が
 //! 見えないので、呼ぶとコンパイルが通らない。画面のコードが使う型と、ファイルに触らない関数だけを、ここから
 //! 公開する。
 
@@ -26,7 +25,6 @@ use zz_core::app::document::{DiskStamp, NotWritten, WriteIf};
 use zz_core::app::recent_commands::RecentCommands;
 use zz_core::app::recent_files::RecentFiles;
 use zz_core::app::save_method::{Abandon, WritePhase};
-use zz_core::app::state_file::StateFile;
 use zz_core::encoding::FileMode;
 use zz_core::git::GitInfo;
 
@@ -42,15 +40,12 @@ mod file;
 mod io_worker;
 mod recent_store;
 mod session;
-mod state_store;
 mod zz_command;
 
 pub use config_file::{Loaded, UnusableReason, log_loaded};
 pub use definitions::Definitions;
 pub use file::{LoadError, PathKind, Probed, SaveError};
-pub use io_worker::{
-    Answer, FileJob, FileRead, OpenedSession, ReadAs, SessionWritten, StateChange,
-};
+pub use io_worker::{Answer, FileJob, FileRead, OpenedSession, ReadAs, SessionWritten};
 #[cfg(test)]
 pub use io_worker::{DataKind, JobKind};
 pub use session::{Session, SessionTab, SessionText, SessionTextRead, TextFile, TextVersion};
@@ -205,24 +200,6 @@ pub trait Host: Send + Sync {
         answer_of(ask(self, |reply| DataJob::WriteBundledThemes { reply }))
     }
 
-    /// 状態ファイル（アプリの中で選んだ言語・キー・テーマと、初期設定を済ませた印）を読む。ない・読めない・壊れて
-    /// いるときは空
-    fn read_state(&self) -> HostFuture<StateFile> {
-        answer_of(ask(self, |reply| DataJob::ReadState { reply }))
-    }
-
-    /// 状態ファイルを書く（置き換え書き）。まだ書き始めていない前の頼みがあれば、その中身をこれに替え、前の頼みには
-    /// [`Answer::Merged`] を返す。書けなければ知らせる文
-    fn write_state(&self, state: StateFile) -> HostFuture<Answer<Result<(), Message>>> {
-        merged_answer_of(ask(self, |reply| DataJob::SaveState { state, reply }))
-    }
-
-    /// 状態ファイルを読み、選んだ値を入れて書く（1 つの仕事として。ほかの zz が書いた分を落とさない）。書けなければ
-    /// 知らせる文
-    fn change_state(&self, change: StateChange) -> HostFuture<Result<(), Message>> {
-        answer_of(ask(self, |reply| DataJob::ChangeState { change, reply }))
-    }
-
     /// 最近使ったファイルを `limit` 個まで読む（ない・読めないときは空）
     fn read_recent(&self, limit: usize) -> HostFuture<RecentFiles> {
         answer_of(ask(self, |reply| DataJob::ReadRecent { limit, reply }))
@@ -308,9 +285,6 @@ pub trait Host: Send + Sync {
     /// OS の通知（通知センター）に `title` と `body` を出す。前に出したものがまだあれば置き換える（置き換えられる
     /// OS で）。出せない OS・利用者が通知を許していないときは何もしない
     fn notify_os(&self, title: &str, body: &str, cx: &App);
-
-    /// OS の言語（`ja-JP` のような名前。分からなければ `None`）。初めての起動で、表示の言語を決めるのに読む
-    fn os_locale(&self) -> Option<String>;
 
     /// 外部コマンド（Vim の `:!` `:r !`）を `directory` で動かし、`input` を標準入力に渡す。
     /// 返した Future を捨てるとプロセスも止まる
@@ -616,10 +590,6 @@ impl Host for Disk {
             body: body.to_string().into(),
             actions: Vec::new(),
         });
-    }
-
-    fn os_locale(&self) -> Option<String> {
-        sys_locale::get_locale()
     }
 
     fn run_external_command(

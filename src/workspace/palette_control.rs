@@ -16,14 +16,11 @@ use gpui_kit::{
     IntoElement as _, ParentElement as _, Pixels, StatefulInteractiveElement as _, Styled as _,
     Subscription, TestSupportExt as _, Window, div, px,
 };
-use zz_core::app::setup::{SetupEvent, SetupOrigin, SetupStep};
 use zz_core::app::tabs::TabsEvent;
 use zz_core::command::CommandId;
 
 use super::Workspace;
-use super::actions::{
-    GoToFile, RunSetup, SelectTheme, ToggleCommandPalette, ToggleSearchEverywhere,
-};
+use super::actions::{GoToFile, SelectTheme, ToggleCommandPalette, ToggleSearchEverywhere};
 use super::tab_bar::TITLE_BAR_HEIGHT;
 use crate::document_view::DocumentView;
 use crate::host::Answer;
@@ -59,8 +56,6 @@ pub(super) enum PaletteScope {
     Themes,
     /// Vim の `:`。`:` を押したタブ（実行・取り消しを渡す先）
     Ex(Entity<DocumentView>),
-    /// 初期設定の、この段を聞いている（[`super::setup`]）
-    Setup(SetupStep),
 }
 
 impl PaletteScope {
@@ -76,12 +71,12 @@ impl PaletteScope {
     }
 
     /// 並べた中身が、開いたときのタブによるか（コマンドは選んでいるタブで効くもの、ファイルの検索は開いているタブと
-    /// 選んでいるタブのフォルダのファイル、すべてを検索はコマンドと開いているタブ、`:` は押したタブに渡す）。テーマと
-    /// 初期設定は、どのタブにもよらない
+    /// 選んでいるタブのフォルダのファイル、すべてを検索はコマンドと開いているタブ、`:` は押したタブに渡す）。テーマは、
+    /// どのタブにもよらない
     pub(super) const fn belongs_to_tab(&self) -> bool {
         match self {
             Self::Commands | Self::Files | Self::Everywhere | Self::Ex(_) => true,
-            Self::Themes | Self::Setup(_) => false,
+            Self::Themes => false,
         }
     }
 
@@ -93,7 +88,6 @@ impl PaletteScope {
             Self::Everywhere => "everywhere",
             Self::Themes => "themes",
             Self::Ex(_) => "ex",
-            Self::Setup(_) => "setup",
         }
     }
 }
@@ -139,9 +133,6 @@ impl Workspace {
         }))
         .on_action(cx.listener(|this, _: &ToggleSearchEverywhere, window, cx| {
             this.search_everywhere(window, cx);
-        }))
-        .on_action(cx.listener(|this, _: &RunSetup, window, cx| {
-            this.start_setup(SetupOrigin::Command, window, cx);
         }))
     }
 
@@ -288,12 +279,6 @@ impl Workspace {
                 self.open_path(path, window, cx);
             }
             PaletteEvent::PreviewTheme(name) => self.preview_theme(name, window, cx),
-            // 初期設定の 3 つ目: 設定ファイルへ書くのは、初期設定の終わりにまとめて（ここでは書かない）
-            PaletteEvent::ChooseTheme(name) if self.asks_setup() => {
-                self.close_palette(PaletteClosedBy::Chosen, window, cx);
-                let chosen = self.setup_theme_chosen(name, cx);
-                self.setup_event(chosen, window, cx);
-            }
             // 名前を書くのは同梱のテーマだけ（利用者が置いたテーマの名前は書かない）
             PaletteEvent::ChooseTheme(name) => {
                 if crate::theme::is_bundled(name.as_str()) {
@@ -308,14 +293,6 @@ impl Workspace {
                 self.choose_theme(name, window, cx);
             }
             PaletteEvent::SubmitEx(text) => self.submit_ex(text, window, cx),
-            // 決まった行から選ぶ一覧は、初期設定の言語とキーだけ
-            PaletteEvent::Choose(row) => {
-                let chosen = self.setup_row_chosen(*row);
-                self.close_palette(PaletteClosedBy::Chosen, window, cx);
-                if let Some(chosen) = chosen {
-                    self.setup_event(chosen, window, cx);
-                }
-            }
         }
     }
 
@@ -330,46 +307,19 @@ impl Workspace {
             return;
         };
         log::debug!("palette.closed by={}", by.name());
-        let asked_setup = matches!(open.scope, PaletteScope::Setup(_));
         match open.scope {
             // Vim の `:` を開いていたら、Vim のコマンドラインも閉じる（実行するときは [`Self::submit_ex`]）
             PaletteScope::Ex(view) => {
                 view.update(cx, |view, cx| view.cancel_ex_palette(window, cx));
             }
             // テーマを試しに当てていたら、設定のテーマに戻す（選んだときは、設定を変えてから当て直す）
-            PaletteScope::Themes | PaletteScope::Setup(SetupStep::Theme) => {
+            PaletteScope::Themes => {
                 crate::theme::apply(&self.config, window, cx);
             }
-            PaletteScope::Commands
-            | PaletteScope::Files
-            | PaletteScope::Everywhere
-            | PaletteScope::Setup(SetupStep::Language | SetupStep::Keys) => {}
+            PaletteScope::Commands | PaletteScope::Files | PaletteScope::Everywhere => {}
         }
         self.focus_selected(window, cx);
         cx.notify();
-        // 初期設定のパレットを、選ばずに閉じた: そこでやめる（選び終えた分だけ書く）
-        if asked_setup {
-            match by {
-                PaletteClosedBy::Chosen => {}
-                PaletteClosedBy::Dismissed => self.setup_event(SetupEvent::Dismissed, window, cx),
-                PaletteClosedBy::TabSwitch
-                | PaletteClosedBy::Toggle
-                | PaletteClosedBy::Replaced => {
-                    self.setup_event(SetupEvent::Interrupted, window, cx);
-                }
-            }
-        }
-    }
-
-    /// 開いているパレットが、初期設定のものか
-    fn asks_setup(&self) -> bool {
-        matches!(
-            self.palette,
-            Some(OpenPalette {
-                scope: PaletteScope::Setup(_),
-                ..
-            })
-        )
     }
 
     /// `:` のパレットで決めたコマンドを、`:` を押したタブの Vim に渡す

@@ -193,12 +193,7 @@ fn check_user_text(report: &mut Report) -> Result<(), String> {
 }
 
 /// 設定・データの置き場を決める環境変数のうち、`HOME` のほかに見るもの（あれば `HOME` より先に使われる）
-const XDG_PLACES: [&str; 4] = [
-    "XDG_CONFIG_HOME",
-    "XDG_DATA_HOME",
-    "XDG_STATE_HOME",
-    "XDG_CACHE_HOME",
-];
+const XDG_PLACES: [&str; 3] = ["XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME"];
 
 /// `HOME` と、あれば `XDG_CONFIG_HOME` などが一時フォルダの中にあること（場面は設定・セッション・ログを書くので、
 /// ふだんの置き場では流さない）。リンクをたどった本当の場所で比べる（macOS の一時フォルダは `/var` →
@@ -424,12 +419,7 @@ impl Player {
             crate::prompt::install(cx);
             // ふつうの起動と同じ所で、止まりの見張りを起こす（場面の再生では本物の時間で見る）
             let heartbeat = crate::instrument::watchdog::start_for_scene(cx);
-            // 初めての起動として流すのは、場面が頼んだときだけ（OS の言語は、場面に書いた値）
-            let first_run = scene
-                .first_run
-                .clone()
-                .map_or(super::FirstRun::Never, super::FirstRun::Pretend);
-            (heartbeat, super::Startup::prepare(requests, first_run, cx))
+            (heartbeat, super::Startup::prepare(requests, cx))
         });
         let [width, height] = scene.size.map(|side| logical(f64::from(side)));
         let requests = requests.to_vec();
@@ -442,19 +432,11 @@ impl Player {
                     problems,
                     launch,
                     remembered,
-                    offer_setup,
                 } = startup;
                 let workspace = cx.new(|cx| {
                     let mut workspace =
                         Workspace::new(config, remembered, launch, &problems, host, window, cx);
                     workspace.open_on_launch(&requests, receiver, window, cx);
-                    if offer_setup {
-                        workspace.start_setup(
-                            zz_core::app::setup::SetupOrigin::FirstRun,
-                            window,
-                            cx,
-                        );
-                    }
                     workspace
                 });
                 cx.new(|cx| gpui_kit::base::Root::new(workspace, window, cx))

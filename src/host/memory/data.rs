@@ -1,15 +1,13 @@
-//! 試験用の土台の、設定フォルダ・状態フォルダ・データフォルダの仕事（[`DataJob`]）。記憶の上で実行する
+//! 試験用の土台の、設定フォルダ・データフォルダの仕事（[`DataJob`]）。記憶の上で実行する
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::Ordering;
 use std::time::{Duration, SystemTime};
 
 use zz_core::app::recent_commands::RecentCommands;
 use zz_core::app::recent_files::RecentFiles;
-use zz_core::app::state_file::StateFile;
 use zz_core::app::tabs::TabId;
 
-use super::{CONFIG_FILE, DATA_DIR, MemoryHost, PersistedSession, STATE_FILE, lock};
+use super::{CONFIG_FILE, DATA_DIR, MemoryHost, PersistedSession, lock};
 use crate::host::config_file::Loaded;
 use crate::host::definitions::Definitions;
 use crate::host::io_worker::{DataJob, DataKind, OpenedSession, Places, SessionWritten};
@@ -23,7 +21,6 @@ impl MemoryHost {
             .clone()
             .unwrap_or_else(|| PathBuf::from(CONFIG_FILE));
         Places {
-            state_file: Some(PathBuf::from(STATE_FILE)),
             config_dir: config_file.parent().map(Path::to_path_buf),
             config_file: Some(config_file),
             data_dir: Some(PathBuf::from(DATA_DIR)),
@@ -59,16 +56,6 @@ impl MemoryHost {
             }
             DataJob::WriteBundledThemes { reply } => {
                 let _ = reply.try_send(Vec::new());
-            }
-            DataJob::ReadState { reply } => {
-                let _ = reply.try_send(self.load_state());
-            }
-            DataJob::SaveState { state, reply } => {
-                let _ = reply.try_send(self.save_state(&state));
-            }
-            DataJob::ChangeState { change, reply } => {
-                let state = change.apply_to(self.load_state());
-                let _ = reply.try_send(self.save_state(&state));
             }
             DataJob::ReadRecent { limit, reply } => {
                 let _ = reply.try_send(self.load_recent(limit));
@@ -133,25 +120,6 @@ impl MemoryHost {
             self.write_config(zz_core::config::TEMPLATE);
         }
         Ok(path)
-    }
-
-    /// 状態ファイル（ないときは空）
-    fn load_state(&self) -> StateFile {
-        lock(&self.state).clone().unwrap_or_default()
-    }
-
-    /// 状態ファイルを書く（書いた回数を数える）
-    fn save_state(&self, state: &StateFile) -> Result<(), zz_core::i18n::Message> {
-        self.state_writes.fetch_add(1, Ordering::Relaxed);
-        if *lock(&self.state_unwritable) {
-            return Err(zz_core::message!(
-                "Cannot write {}: {}",
-                "state.toml",
-                std::io::Error::from(std::io::ErrorKind::PermissionDenied)
-            ));
-        }
-        *lock(&self.state) = Some(state.clone());
-        Ok(())
     }
 
     /// セッションを書き出す（書き出している間に画面のスレッドで走っていたスパンも覚える）

@@ -17,7 +17,7 @@
 //! | [`handoff`] | 端末の `zz` が動いている zz に渡したファイルを開き、前に出す・`--wait` の待ち | `waiting` |
 //! | [`huge_line`] | いちばん長い行がとても長いファイルを、開く前に尋ねる | `huge_lines` |
 //! | [`compare`] | 比較と差分ビューア | `config`（読むだけ） |
-//! | [`config_watch`] | 設定の監視と反映・アプリの中で選んだ値を状態ファイルに書く | `config`・`recent`・`keymap` |
+//! | [`config_watch`] | 設定の監視と反映 | `config`・`recent`・`keymap` |
 //! | [`double_shift`] | Shift 2 回の見張り（すべてを検索を開く） | `double_shift`・`config`（読むだけ） |
 //! | [`persist`] | セッションの書き出しと復元 | `persisting`・`session_persister`・`recent` |
 //! | [`recent_files`] | 最近使ったファイル | （`Workspace` に触らない） |
@@ -77,7 +77,6 @@ mod palette_control;
 mod palette_sources;
 mod persist;
 mod recent_files;
-mod setup;
 mod tab_bar;
 mod tab_slot;
 #[cfg(test)]
@@ -250,8 +249,6 @@ pub struct Workspace {
     /// 実行中に切り替えたキーの流儀（`ToggleVim`）。設定ファイルは書き換えないので、
     /// 読み直した設定の上に重ねる（`None` なら設定ファイルに従う）
     keymap: Option<KeyStyle>,
-    /// 初期設定（言語・キー・テーマを順に聞く）の進み。動いていないときは空（[`setup`]）
-    setup: zz_core::app::setup::Setup,
     /// ファイル・設定・データフォルダへの入口（テストでは記憶だけのもの）
     host: Arc<dyn Host>,
     /// タブの並びと選択（状態機械）
@@ -540,7 +537,6 @@ impl Workspace {
             _watching_config: config_watch::watch_config(host.clone(), window, cx),
             config,
             keymap: None,
-            setup: zz_core::app::setup::Setup::default(),
             host,
             #[cfg(test)]
             notices_shown: std::cell::RefCell::default(),
@@ -608,7 +604,7 @@ impl Workspace {
             }),
             // ウインドウが消えるとき（Workspace が消えるとき）と終了するとき: 閉じる前に待ち終えていなければ（ウインドウを
             // 直に消した・OS から直に終了を頼まれた）、裏で書いている保存を上限までブロックして待ち、終わる前の書き出し
-            // （`--wait` の返事・セッション・初期設定・クリップボード）を頼んで、同じ上限まで待つ（尋ねる先は
+            // （`--wait` の返事・セッション・クリップボード）を頼んで、同じ上限まで待つ（尋ねる先は
             // もうない。GPUI は終了の Future を少ししか待たない）
             cx.on_release(Self::finish_on_exit),
             cx.on_app_quit(|this, cx| {
@@ -1206,7 +1202,7 @@ impl Workspace {
     /// - ほかのタブへ移った: 閉じる（閉じるとフォーカスを置く）。開いたままだと、フォーカスは移った先のタブにあるのに
     ///   パレットが残り、`:` のパレットなら前のタブの Vim がコマンドラインのまま、テーマなら試しに当てたテーマのまま
     ///   になる
-    /// - ファイル・引数を開く途中の結果で選び直した: タブによらないパレット（初期設定・テーマ）は閉じずに、キーを
+    /// - ファイル・引数を開く途中の結果で選び直した: タブによらないパレット（テーマ）は閉じずに、キーを
     ///   届けたままにする。ほかは閉じる（並べた中身が、前に選んでいたタブのもの）
     ///
     /// 閉じずにおいたパレットは、閉じたときに選んでいるタブへフォーカスを置く（[`Self::close_palette`]）

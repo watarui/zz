@@ -9,7 +9,6 @@ use zz_core::app::save_method::{
     self, AfterFailure, FailedStep, FileFacts, FileKind, FolderKind, InPlaceReason, Ownership,
     Proceed, SaveMethod, TemporaryId, WriteAccess, WritePhase,
 };
-use zz_core::app::state_file::StateFile;
 use zz_core::command::CommandId;
 use zz_core::encoding::{DecodedFile, FileMode, TextEncoding};
 use zz_core::git::GitInfo;
@@ -114,12 +113,6 @@ pub struct MemoryHost {
     recent_commands: Mutex<Vec<CommandId>>,
     /// 設定ファイル
     config: Mutex<ConfigState>,
-    /// 状態ファイル（`None` はファイルがない）
-    state: Mutex<Option<StateFile>>,
-    /// 状態ファイルへ書いた回数
-    state_writes: AtomicUsize,
-    /// 状態ファイルに書けない（状態フォルダに書けない）
-    state_unwritable: Mutex<bool>,
     /// 動かすよう頼まれた外部コマンド（古い順）
     commands: Mutex<Vec<PendingCommand>>,
     /// ファイルを読んだ回数（たどったあとのパスごと。文字コードを指定した読み直しも数える）
@@ -203,9 +196,6 @@ enum Start {
 /// テストの環境の自分の番号と、ほかの人の番号（持ち主を比べる）
 const OWN_ID: u32 = 1000;
 const OTHER_ID: u32 = 1001;
-
-/// テストの環境の状態ファイル（状態ファイルを読み書きする仕事のレーン）
-pub const STATE_FILE: &str = "/state/state.toml";
 
 /// テストの環境の設定ファイル（置き場所を決めていない設定ファイルの仕事のレーン。決めていればそのパス）
 pub const CONFIG_FILE: &str = "/config/zz/config.toml";
@@ -475,7 +465,7 @@ impl MemoryHost {
         self
     }
 
-    /// 設定ファイルの置き場所だけを決める（ファイルはまだない。初めての起動の判定を見るため）
+    /// 設定ファイルの置き場所だけを決める（ファイルはまだない）
     pub fn with_config_path(self, path: &str) -> Self {
         lock(&self.config).path = Some(PathBuf::from(path));
         self
@@ -497,27 +487,6 @@ impl MemoryHost {
     /// 設定ファイルの今の中身（ないときは `None`）
     pub fn config_text(&self) -> Option<String> {
         lock(&self.config).text.clone()
-    }
-
-    /// 状態ファイルを置く（前の起動で書いたもの）
-    pub fn with_state(self, state: StateFile) -> Self {
-        *lock(&self.state) = Some(state);
-        self
-    }
-
-    /// 状態ファイルの今の中身（ないときは `None`）
-    pub fn state(&self) -> Option<StateFile> {
-        lock(&self.state).clone()
-    }
-
-    /// 状態ファイルへ書いた回数（書けなかったものも数える）
-    pub fn state_write_count(&self) -> usize {
-        self.state_writes.load(Ordering::Relaxed)
-    }
-
-    /// 状態ファイルに書けるか（状態フォルダに書けなくなった・直った）
-    pub fn set_state_writable(&self, writable: bool) {
-        *lock(&self.state_unwritable) = !writable;
     }
 
     /// ファイルを消す（ほかのアプリが消した）
@@ -1499,11 +1468,6 @@ impl Host for MemoryHost {
 
     fn notify_os(&self, title: &str, body: &str, _: &gpui_kit::App) {
         lock(&self.os_notifications).push((title.to_string(), body.to_string()));
-    }
-
-    /// 分からない（初めての起動の値は、Core のテストと場面で見る）
-    fn os_locale(&self) -> Option<String> {
-        None
     }
 
     fn run_external_command(

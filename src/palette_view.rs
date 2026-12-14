@@ -1,8 +1,8 @@
-//! パレット: コマンド・ファイルの検索・すべてを検索・テーマの選択・Vim の `:`・決まった行から選ぶ一覧。
+//! パレット: コマンド・ファイルの検索・すべてを検索・テーマの選択・Vim の `:`。
 //!
 //! ウインドウ（Workspace）とは別の Entity で、ウインドウの型を知らない。開くときに中身のデータ
 //! （[`PaletteContent`]）を受け取り、選ばれたことは [`PaletteEvent`] のデータで返す（effects as data）。
-//! ウインドウはそれを解釈して、タブを移る・コマンドを実行する・テーマを書く・閉じる（Entity を捨てる）。
+//! ウインドウはそれを解釈して、タブを移る・コマンドを実行する・テーマを当てる・閉じる（Entity を捨てる）。
 //!
 //! 検索欄と一覧はどの種類も同じコンポーネント（[`CommandState`]）を使う。種類ごとの中身は下のモジュール。
 //! 絞り込みと並べ替えはどの種類も自前でする（一覧のコンポーネントの絞り込みは使わない）。打つたびに
@@ -13,9 +13,6 @@
 //! - すべてを検索（ファイルとコマンドを 1 つの一覧で。読み分けと並びは `zz-core` の `app::search_everywhere`） — [`everywhere`]
 //! - テーマの選択（今のテーマの行から始め、選んでいる行を試しに当てる） — [`themes`]
 //! - Vim の `:`（候補の計算と選んだものの判断は `zz-core` の `app::ex_palette`） — [`ex`]
-//! - 決まった行から選ぶ一覧（初期設定の言語とキー。今の値の行から始める） — [`choices`]
-//!
-//! いちばん上に見出しの行を足せる（[`PaletteView::set_heading`]。初期設定の「何番目の何を聞いているか」）。
 //!
 //! 画面全体を覆う透明な層に載せ、その外を押す・Esc を押すと [`PaletteEvent::Dismissed`] を返す。
 
@@ -23,7 +20,7 @@ use gpui_kit::base::actions::Confirm;
 use gpui_kit::component::{
     ActiveTheme as _, IndexPath,
     command::{Command, CommandState},
-    h_flex, v_flex,
+    v_flex,
 };
 use gpui_kit::{
     AnyWindowHandle, App, AppContext as _, Context, Entity, EventEmitter, Focusable as _,
@@ -40,7 +37,6 @@ use zz_core::config::NonBlank;
 use crate::host::HostFuture;
 use crate::palette_entries;
 
-mod choices;
 mod commands;
 mod everywhere;
 mod ex;
@@ -50,7 +46,6 @@ mod themes;
 #[cfg(test)]
 mod ui_tests;
 
-pub use choices::Choice;
 pub use files::{PreviewSource, Previewed};
 
 /// パレットの幅。どの種類も検索欄が同じ位置に来るようそろえる
@@ -114,13 +109,6 @@ pub enum PaletteContent {
         entries: Vec<palette_entries::Entry>,
         recent: RecentExCommands,
     },
-    /// 決まった行から 1 つを選ぶ。`current` は今の値の行（印を付け、その行から始める）、`placeholder` は
-    /// 検索欄が空のときに出す薄い字
-    Choices {
-        rows: Vec<Choice>,
-        current: usize,
-        placeholder: SharedString,
-    },
 }
 
 /// パレットで選ばれたこと。ウインドウが解釈する
@@ -137,12 +125,10 @@ pub enum PaletteEvent {
     OpenPath(PathBuf),
     /// テーマの一覧で行を選んでいる（設定は変えずに試しに当てる）
     PreviewTheme(NonBlank),
-    /// テーマを決めた（状態ファイルに書く）
+    /// テーマを決めた
     ChooseTheme(NonBlank),
     /// Vim の `:` で、Vim に渡して実行するコマンドを決めた
     SubmitEx(String),
-    /// 決まった行から選ぶ一覧で、行を決めた（渡された並びの何番目か）
-    Choose(usize),
     /// 何も選ばずに閉じた（Esc・パレットの外を押した）
     Dismissed,
 }
@@ -154,12 +140,10 @@ pub struct PaletteView {
     /// 中身を並べた入力欄の文字（[`Self::narrow_to_query`]）
     query: String,
     placement: Placement,
-    /// 次に描いたあとに選ぶ行（開いた直後のテーマの選択の今のテーマ・決まった行から選ぶ一覧の今の値、ファイルの
-    /// 検索の候補が増えて並べ直したあとの、選んでいた候補）。一覧のコンポーネントは描くときに行を受け取って
+    /// 次に描いたあとに選ぶ行（開いた直後のテーマの選択の今のテーマ、ファイルの検索の候補が増えて並べ直したあとの、
+    /// 選んでいた候補）。一覧のコンポーネントは描くときに行を受け取って
     /// 選び直すので、描いたあとで選ぶ（[`Self::select_initial_row`]）
     initial_row: Option<usize>,
-    /// いちばん上に出す見出しの行（左・右）。初期設定の「何番目の何を聞いているか」と、閉じ方
-    heading: Option<(SharedString, SharedString)>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -170,7 +154,6 @@ enum OpenContent {
     Everywhere(everywhere::Everywhere),
     Themes(themes::Themes),
     Ex(ex::Ex),
-    Choices(choices::Choices),
 }
 
 impl EventEmitter<PaletteEvent> for PaletteView {}
@@ -217,15 +200,6 @@ impl PaletteView {
                 state.update(cx, |state, cx| state.set_query(text, window, cx));
                 OpenContent::Ex(ex::Ex::new(entries, recent))
             }
-            PaletteContent::Choices {
-                rows,
-                current,
-                placeholder,
-            } => {
-                let choices = choices::Choices::new(rows, current, placeholder);
-                initial_row = choices.current_row();
-                OpenContent::Choices(choices)
-            }
         };
         Self {
             state,
@@ -233,23 +207,8 @@ impl PaletteView {
             query: String::new(),
             placement,
             initial_row,
-            heading: None,
             _subscriptions: subscriptions,
         }
-    }
-
-    /// いちばん上（検索欄の上）に、控えめな色の見出しの行を出す。左に `left`、右の端に `right`
-    pub fn set_heading(&mut self, left: SharedString, right: SharedString, cx: &mut Context<Self>) {
-        self.heading = Some((left, right));
-        cx.notify();
-    }
-
-    /// 見出しの行の文字（左・右。なければ `None`）。ウインドウのテストで確かめる
-    #[cfg(test)]
-    pub fn heading(&self) -> Option<(String, String)> {
-        self.heading
-            .as_ref()
-            .map(|(left, right)| (left.to_string(), right.to_string()))
     }
 
     /// 選ぶ行があれば、この描画が終わってから選ぶ（一覧のコンポーネントは、この描画で行を受け取る。受け取る前に
@@ -295,7 +254,6 @@ impl PaletteView {
             OpenContent::Files(files) => files.chosen(row),
             OpenContent::Everywhere(everywhere) => everywhere.chosen(row),
             OpenContent::Themes(themes) => themes.name(row).map(PaletteEvent::ChooseTheme),
-            OpenContent::Choices(choices) => choices.chosen(row).map(PaletteEvent::Choose),
             OpenContent::Ex(ex) => {
                 let query = self.state.read(cx).query(cx);
                 let choice = ex.choose(&query, row);
@@ -355,10 +313,7 @@ impl PaletteView {
                     cx.emit(PaletteEvent::PreviewTheme(name));
                 }
             }
-            OpenContent::Commands(_)
-            | OpenContent::Everywhere(_)
-            | OpenContent::Ex(_)
-            | OpenContent::Choices(_) => {}
+            OpenContent::Commands(_) | OpenContent::Everywhere(_) | OpenContent::Ex(_) => {}
         }
     }
 
@@ -404,7 +359,6 @@ impl PaletteView {
             OpenContent::Files(files) => files.narrow(&self.query),
             OpenContent::Everywhere(everywhere) => everywhere.narrow(&self.query),
             OpenContent::Themes(themes) => themes.narrow(&self.query),
-            OpenContent::Choices(choices) => choices.narrow(&self.query),
             // `:` は描くたびに入力欄の文字から候補を作る
             OpenContent::Ex(_) => {}
         }
@@ -418,8 +372,7 @@ impl PaletteView {
             OpenContent::Commands(_)
             | OpenContent::Everywhere(_)
             | OpenContent::Themes(_)
-            | OpenContent::Ex(_)
-            | OpenContent::Choices(_) => None,
+            | OpenContent::Ex(_) => None,
         }
     }
 
@@ -431,7 +384,6 @@ impl PaletteView {
             OpenContent::Files(files) => files.marked_rows(),
             OpenContent::Everywhere(everywhere) => everywhere.marked_rows(),
             OpenContent::Themes(themes) => themes.marked_rows(),
-            OpenContent::Choices(choices) => choices.marked_rows(),
             OpenContent::Ex(_) => Vec::new(),
         }
     }
@@ -450,8 +402,7 @@ impl PaletteView {
             OpenContent::Files(_)
             | OpenContent::Everywhere(_)
             | OpenContent::Themes(_)
-            | OpenContent::Ex(_)
-            | OpenContent::Choices(_) => Vec::new(),
+            | OpenContent::Ex(_) => Vec::new(),
         }
     }
 
@@ -503,7 +454,6 @@ impl Render for PaletteView {
             // すべてを検索はプレビューを出さない（コマンドと混ざるので、行ごとに出たり消えたりして落ち着かない）
             OpenContent::Everywhere(everywhere) => (everywhere.list(command, colors), None),
             OpenContent::Themes(themes) => (themes.list(command, colors), None),
-            OpenContent::Choices(choices) => (choices.list(command, colors), None),
             OpenContent::Ex(ex) => {
                 // 打つたびに（描くたびに）入力欄の文字から候補を作り直す
                 let query = self.state.read(cx).query(cx);
@@ -512,22 +462,7 @@ impl Render for PaletteView {
         };
         let theme = cx.theme();
         // ファイルの検索は、一覧の下にプレビューを出す（検索欄はコマンドパレットと同じ位置）
-        // 見出しの行（あれば）: 検索欄の上に、小さく薄い字で。一覧の高さは変えない
-        let heading = self.heading.clone().map(|(left, right)| {
-            h_flex()
-                .id("palette-heading")
-                .justify_between()
-                .px_3()
-                .py_1p5()
-                .text_xs()
-                .text_color(theme.muted_foreground)
-                .border_b_1()
-                .border_color(theme.border)
-                .child(left)
-                .child(right)
-                .test_support()
-        });
-        let body = v_flex().children(heading).child(list).children(preview);
+        let body = v_flex().child(list).children(preview);
         // 画面いっぱいの透明な層に載せ、パレットの外を押したら閉じる
         div()
             .id("palette-backdrop")

@@ -45,8 +45,8 @@ const LAYERS: &[&[&str]] = &[
     &["external_command", "git", "handoff", "languages", "theme"],
     // 色分け。確かめの問い（タブの画面とウインドウが問いを出す）
     &["highlight", "prompt"],
-    // 外界への入口（Host）。ファイルシステムに触る層（ファイル・セッション・設定ファイル・状態ファイル・最近使った
-    // もの・`zz` コマンド）は、この下の非公開のモジュール
+    // 外界への入口（Host）。ファイルシステムに触る層（ファイル・セッション・設定ファイル・最近使ったもの・`zz`
+    // コマンド）は、この下の非公開のモジュール
     &["host"],
     // タブ 1 つ分の画面
     &["document_view"],
@@ -745,7 +745,6 @@ const FILESYSTEM_ALLOWED: &[(&str, &str)] = &[
         "src/host/definitions.rs",
         "テーマと言語の定義のフォルダを読む・同梱のテーマを書き出す",
     ),
-    ("src/host/state_store.rs", "状態ファイルを読み書きする"),
     (
         "src/host/recent_store.rs",
         "最近使ったファイルとコマンドを読み書きする",

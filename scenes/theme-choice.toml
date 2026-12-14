@@ -1,6 +1,5 @@
-# テーマを選ぶと状態ファイルに書き、設定ファイルは書き換えない（cargo xtask shot theme-to-state）。設定ファイルを
-# タブで開いたまま選んでも、タブの中身もディスクの設定ファイルも変わらない。設定ファイルに preset を書いてあるときは
-# theme-settings-wins
+# テーマを選ぶとその場で当たり、設定ファイルは書き換えない（cargo xtask shot theme-choice）。設定ファイルを
+# タブで開いたまま選んでも、タブの中身もディスクの設定ファイルも変わらない
 about = "設定ファイル（preset を書いていない）をタブで開いたままテーマを選ぶと、テーマが Ayu Dark に変わり、ステータスバーに「Theme set to Ayu Dark」が出る。設定ファイルのタブは変わらない（変更なしのまま、中身も選ぶ前と同じ）。2 秒たっても設定を読み直さない"
 config = '''
 [log]
@@ -30,7 +29,7 @@ keys = "ayu dark<CR>"
 after = 800
 
 [[step]]
-wait_log = "state.written by=theme count=1"
+wait_log = "palette.chose kind=theme builtin=true"
 
 [[step]]
 shot = "chosen"

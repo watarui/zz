@@ -86,7 +86,6 @@ const TIME_REPORT: &str = "zz.time.txt";
 const CLEARED_ENV: &[&str] = &[
     "XDG_CONFIG_HOME",
     "XDG_DATA_HOME",
-    "XDG_STATE_HOME",
     "XDG_CACHE_HOME",
     "ZZ_LOG",
     "ZZ_LOG_WGPU",

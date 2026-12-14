@@ -51,7 +51,7 @@ ZZCANARY written by another app.
 # 設定フォルダへ写すもの: 読み直させる設定（頭の設定に注釈を足しただけ）・構文の誤りのある設定・JSON の形が
 # 合わないテーマ・読めない色のあるテーマ
 [[file]]
-name = "setup/changed-config.toml"
+name = "settings/changed-config.toml"
 text = '''
 # ZZCANARY changed
 [editor]
@@ -66,20 +66,20 @@ tab_style = "ZZCANARY"
 '''
 
 [[file]]
-name = "setup/broken-config.toml"
+name = "settings/broken-config.toml"
 text = '''
 [editor]
 ZZCANARY = = 1
 '''
 
 [[file]]
-name = "setup/broken.json"
+name = "settings/broken.json"
 text = '''
 {"themes": "ZZCANARY"}
 '''
 
 [[file]]
-name = "setup/odd.json"
+name = "settings/odd.json"
 text = '''
 {
   "name": "ZZCANARY set",
@@ -108,13 +108,13 @@ log = "config.loaded problems=3"
 # 設定フォルダに読めないテーマと読めない色のテーマを置き、設定ファイルを書き換えて読み直させる（テーマも読み直す）。
 # テーマの行はファイルの名前と誤りの種類・位置、色の項目と値の型だけ
 [[step]]
-copy = ["work/setup/broken.json", ".config/zz/themes/broken.json"]
+copy = ["work/settings/broken.json", ".config/zz/themes/broken.json"]
 
 [[step]]
-copy = ["work/setup/odd.json", ".config/zz/themes/odd.json"]
+copy = ["work/settings/odd.json", ".config/zz/themes/odd.json"]
 
 [[step]]
-copy = ["work/setup/changed-config.toml", ".config/zz/config.toml"]
+copy = ["work/settings/changed-config.toml", ".config/zz/config.toml"]
 
 [[step]]
 wait_log = "config.reloaded problems=3 theme_changed=false language_changed=false keymap_changed=false"
@@ -130,7 +130,7 @@ log = "notice.shown kind=error template=\"config.toml: {}: {} / config.toml: {}:
 
 # 構文の誤りのある設定に書き換える: 今の設定のまま、誤りの行と列だけを書く
 [[step]]
-copy = ["work/setup/broken-config.toml", ".config/zz/config.toml"]
+copy = ["work/settings/broken-config.toml", ".config/zz/config.toml"]
 
 [[step]]
 wait_log = "config.reload_failed reason=syntax line=2 column="

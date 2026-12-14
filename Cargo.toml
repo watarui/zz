@@ -56,8 +56,6 @@ smol = "2.0.2"
 data-url = "0.3.2"
 # 動作確認の場面（scenes/*.toml）を読む。`scene-player` の feature で場面を流すときだけ使う
 zz-scene = { path = "crates/scene", optional = true }
-# OS の言語を読む（初めての起動で、表示の言語を日本語で始めるかを決める。GPUI の依存にある版）
-sys-locale = "0.3.2"
 # 保存で、元のファイルに書けるかを調べる（`access`）。標準ライブラリにない OS の呼び出しを、unsafe なしで使う
 # （ほかの依存の crate がもう使っている版）
 rustix = { version = "1.1.6", features = ["fs"] }

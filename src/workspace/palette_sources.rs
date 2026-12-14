@@ -7,9 +7,8 @@
 //!   選ばれたファイルが開いていればそのタブに移り、開いていなければ新しいタブで開く（[`super::palette_control`]）。
 //! - すべてを検索: コマンドパレットと同じ項目と、開いているタブ・最近使ったファイルを渡す（同じフォルダのファイルと
 //!   プレビューはない）。選ばれたことの反映はコマンドパレット・ファイルの検索と同じ（[`super::palette_control`]）。
-//! - テーマの選択: テーマの名前を渡す。選んでいる行のテーマを試しに当て、決めたら状態ファイルに書く（zz は
-//!   設定ファイルを書き換えない。設定ファイルに `theme.preset` が書いてあれば、そちらが勝つので、設定ファイルの
-//!   テーマに戻して知らせる）。Esc などで閉じたら元のテーマに戻す（[`super::palette_control`]）。
+//! - テーマの選択: テーマの名前を渡す。選んでいる行のテーマを試しに当て、決めたらその場で当てる（どこにも
+//!   書かない）。Esc などで閉じたら元のテーマに戻す（[`super::palette_control`]）。
 //!
 //! 候補の並びとプレビューの切り出しは `zz-core` の [`go_to_file`] と [`search_everywhere`]。ディスクは [`Host`] 越しに読む。
 
@@ -20,13 +19,11 @@ use std::sync::Arc;
 use gpui_kit::{App, Context, Window};
 use zz_core::app::go_to_file::{self, Candidate, OpenTab, Source};
 use zz_core::app::search_everywhere;
-use zz_core::app::setup::SetupChoice;
 use zz_core::app::tabs::TabId;
 use zz_core::config::NonBlank;
 use zz_core::message;
 
 use super::Workspace;
-use super::config_watch::{Saved, SavedBy};
 use super::palette_control::PaletteScope;
 use super::tab_slot::TabText;
 use crate::host::Host;
@@ -157,8 +154,7 @@ impl Workspace {
         crate::theme::apply(&config, window, cx);
     }
 
-    /// 選んだテーマをその場で全体に当てて、状態ファイルに書く（[`Self::save_choices`]）。設定ファイルに違う
-    /// `theme.preset` が書いてあれば、そちらが勝つので、設定ファイルのテーマに戻して知らせる
+    /// 選んだテーマをその場で全体に当てる（どこにも書かないので、設定を読み直すと設定ファイルのテーマに戻る）
     pub(super) fn choose_theme(
         &mut self,
         name: &NonBlank,
@@ -167,19 +163,7 @@ impl Workspace {
     ) {
         self.config.theme.preset = name.clone();
         self.push_config(window, cx);
-        let choices = vec![SetupChoice::Theme(name.as_str().into())];
-        let name = name.clone();
-        self.save_choices(
-            choices,
-            SavedBy::Theme,
-            window,
-            cx,
-            move |this, saved, _, cx| match saved {
-                Saved::Failed(message) => this.show_error(&message, cx),
-                Saved::Written(Some(precedence)) => this.show_info(&precedence, cx),
-                Saved::Written(None) => this.show_info(&message!("Theme set to {}", name), cx),
-            },
-        );
+        self.show_info(&message!("Theme set to {}", name), cx);
     }
 
     /// 設定フォルダのテーマを読み直すよう頼み（I/O ワーカーで）、届いたら登録する（テーマの一覧を開いたとき。置いた
@@ -209,7 +193,7 @@ impl Workspace {
     }
 }
 
-/// テーマの一覧（テーマの選択と、初期設定の 3 つ目）: 登録してあるテーマ（起動のとき・設定を読み直したとき・
+/// テーマの一覧: 登録してあるテーマ（起動のとき・設定を読み直したとき・
 /// 前に一覧を開いたときに読んだもの。[`Workspace::reread_themes`]）
 pub(super) fn theme_choices(cx: &mut App) -> PaletteContent {
     PaletteContent::Themes {
