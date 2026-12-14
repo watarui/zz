@@ -495,8 +495,10 @@ fn the_ruler_marks_the_lines_of_the_ruler_matches() {
     let text = StringText::new("a\nb\nc\nd\ne\n");
     let selections = selections(&[(0, 0)], 0);
     let shown = [Range { start: 0, end: 1 }];
+    // 2 行目の 2 つの一致は、同じ行なので 1 つのマークにする
     let ruler = [
         Range { start: 2, end: 3 },
+        Range { start: 3, end: 3 },
         Range { start: 4, end: 8 },
         Range { start: 8, end: 10 },
         Range { start: 20, end: 21 },

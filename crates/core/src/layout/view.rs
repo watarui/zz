@@ -1134,31 +1134,32 @@ fn scrollbar<T: TextSource + ?Sized>(
             }
         })
         .collect();
-    // 一致は、頭の行から終わりの行まで（終わりが行頭ちょうどなら、その行は入れない）。数え直す前の古い一致が
-    // テキストの外にあれば出さない
+    // 一致は、頭の行から終わりの行まで（終わりが行頭ちょうどなら、その行は入れない）。続く一致が同じ行なら
+    // 1 つのマークにする。数え直す前の古い一致がテキストの外にあれば出さない
     let lines = input.lines();
-    marks.extend(
-        input
-            .ruler_matches
-            .iter()
-            .filter(|range| range.start <= text.len())
-            .map(|range| {
-                let start = floor_char_boundary(text, range.start);
-                let end = floor_char_boundary(text, range.end.min(text.len())).max(start);
-                let first = text.line_of(start);
-                let last = text.line_of(end);
-                let last = if last > first && text.line_start(last) == end {
-                    last - 1
-                } else {
-                    last
-                };
-                RulerMark {
-                    kind: MarkKind::Match,
-                    top: ratio(rows_before(first.min(lines))),
-                    bottom: ratio(rows_before((last + 1).min(lines))),
-                }
-            }),
-    );
+    let mut spans: Vec<(usize, usize)> = input
+        .ruler_matches
+        .iter()
+        .filter(|range| range.start <= text.len())
+        .map(|range| {
+            let start = floor_char_boundary(text, range.start);
+            let end = floor_char_boundary(text, range.end.min(text.len())).max(start);
+            let first = text.line_of(start);
+            let last = text.line_of(end);
+            let last = if last > first && text.line_start(last) == end {
+                last - 1
+            } else {
+                last
+            };
+            (first, last)
+        })
+        .collect();
+    spans.dedup();
+    marks.extend(spans.into_iter().map(|(first, last)| RulerMark {
+        kind: MarkKind::Match,
+        top: ratio(rows_before(first.min(lines))),
+        bottom: ratio(rows_before((last + 1).min(lines))),
+    }));
     Scrollbar {
         thumb_top: ratio(top),
         thumb_bottom: ratio(top + visible),
