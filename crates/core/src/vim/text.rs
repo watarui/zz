@@ -441,6 +441,29 @@ impl<'a, T: TextSource + ?Sized> VimText<'a, T> {
         self.substring(start..self.indent_end(line))
     }
 
+    /// 字下げの中の Backspace（`smarttab`）で消す所: `cursor` から 1 つ前の `width` の倍数の列まで消す範囲の頭と、
+    /// 行き過ぎたら埋める空白の数（タブを消して行き過ぎたとき）。カーソルの前が空白だけでなければ `None`
+    pub fn indent_backspace(&self, cursor: usize, width: TabWidth) -> Option<(usize, usize)> {
+        let line_start = self.line_range(self.line(cursor)).start;
+        let in_indent = cursor > line_start
+            && self
+                .substring(line_start..cursor)
+                .chars()
+                .all(|ch| matches!(ch, ' ' | '\t'));
+        if !in_indent {
+            return None;
+        }
+        let target = (self.display_column(cursor, width) - 1) / width.get() * width.get();
+        let mut start = cursor;
+        while start > line_start && self.display_column(start, width) > target {
+            start = self.previous(start);
+        }
+        Some((
+            start,
+            target.saturating_sub(self.display_column(start, width)),
+        ))
+    }
+
     /// Insert モードを抜けたときのカーソルの位置: 1 文字左（行頭ならそのまま）
     pub fn cursor_leaving_insert(&self, offset: usize) -> usize {
         if offset > self.line_range(self.line(offset)).start {

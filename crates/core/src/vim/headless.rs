@@ -39,6 +39,7 @@ use crate::text::{
     Composition, Edit, RopeText, Selection, Selections, StringText, TextBuffer, TextChanges,
     TextSource as _, floor_char_boundary,
 };
+use crate::transform::typing::after_line_break_at_cursors;
 
 #[cfg(test)]
 mod outside_tests;
@@ -86,6 +87,41 @@ pub enum Editing {
 
 /// テキストを変える操作を止めた（[`Editing::Blocked`]。何も変えていない）
 struct Blocked;
+
+/// 1 文字を消すキーの向き（Backspace は前、Delete は後ろ）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Erasing {
+    Backward,
+    Forward,
+}
+
+impl Erasing {
+    /// Insert モードで押したキー `input` が消すキーなら、その向き（`Ctrl-H` は Backspace の別名）
+    fn of(input: &KeyInput) -> Option<Self> {
+        let key = match (input.key, input.modifier) {
+            (key, Modifier::None) => key,
+            (Key::Char(ch), Modifier::Control) => keymap::control_alias(ch, true)?,
+            _ => return None,
+        };
+        match key {
+            Key::Backspace => Some(Self::Backward),
+            Key::Delete => Some(Self::Forward),
+            _ => None,
+        }
+    }
+
+    /// 選択 `selection` で押したときに消す範囲: 選択があれば選択、なければカーソルの前・後ろの 1 文字（行頭・行末
+    /// なら行をつなぐ）
+    fn range(self, text: &RopeText, selection: Selection) -> Range<usize> {
+        let text = VimText::new(text);
+        let at = selection.range();
+        match self {
+            _ if !at.is_empty() => at,
+            Self::Backward => text.previous(at.start)..at.end,
+            Self::Forward => at.start..text.next(at.end).min(text.len()),
+        }
+    }
+}
 
 /// 本文の型の選択が、どの形で入っているか（[`HeadlessEditor::form`]）。読む関数は、これを見てエディタの形の範囲に
 /// 直す。Vim のモードからは決められない: Vim の外で置いた選択は、Vim に知らせるまで Visual モードの間も範囲の形で、
@@ -884,16 +920,12 @@ impl HeadlessEditor {
             // エディタの Backspace・Delete: どの選択も、選択があれば消し、なければカーソルの前・後ろの 1 文字を消す
             // （行頭・行末なら行をつなぐ）。段は切らない
             Key::Backspace | Key::Delete => {
-                self.edit_each(|text, selection| {
-                    let text = VimText::new(text);
-                    let at = selection.range();
-                    let erased = match key {
-                        _ if !at.is_empty() => at,
-                        Key::Backspace => text.previous(at.start)..at.end,
-                        _ => at.start..text.next(at.end).min(text.len()),
-                    };
-                    Edit::new(erased, "")
-                });
+                let erasing = if key == Key::Backspace {
+                    Erasing::Backward
+                } else {
+                    Erasing::Forward
+                };
+                self.edit_each(|text, selection| Edit::new(erasing.range(text, selection), ""));
             }
             _ => return Taken::Nobody,
         }
@@ -979,6 +1011,86 @@ impl HeadlessEditor {
         let at = self.selection();
         let indent = text.indentation(text.line(at.start));
         self.replace(at, &format!("\n{indent}"));
+    }
+
+    /// 複数のカーソルのとき、Insert モードの打鍵で Vim が主のカーソルにだけ当てる依頼（打った 1 文字目を消す・Tab・
+    /// 字下げの中の Backspace・改行した行の字下げを消す）を、どのカーソルにも同じ決まりで当てる。当てたら true
+    /// （ほかの依頼は当てずに false）
+    fn apply_at_every_cursor(&mut self, effect: &VimEffect) -> bool {
+        let width = self.vim.settings.shift_width;
+        match effect {
+            // エディタの Backspace と同じく、カーソルの前の 1 文字を消し（どのカーソルの前からも）、消したあとの
+            // 主のカーソルから Normal モードの位置を決めて、カーソルを 1 つにする
+            VimEffect::EraseTypedEscape => {
+                self.edit_each(|text, selection| {
+                    Edit::new(Erasing::Backward.range(text, selection), "")
+                });
+                let primary = self.buffer.selections().primary().start();
+                let target = super::cursor_leaving_insert(self.buffer.text(), primary);
+                self.set_cursor(target);
+            }
+            // どのカーソルにも、そのカーソルから次の字下げの位置までの空白を入れる（`smarttab`）
+            VimEffect::InsertTab { .. } => {
+                self.edit_each(|text, selection| {
+                    let column = VimText::new(text).display_column(selection.start(), width);
+                    let spaces = width.get() - column % width.get();
+                    Edit::new(selection.range(), " ".repeat(spaces))
+                });
+            }
+            // どのカーソルでも、字下げの中なら 1 つ前の字下げの幅の倍数の列まで消し（`smarttab`）、字下げの
+            // 外ならエディタの Backspace と同じく 1 文字消す
+            VimEffect::IndentBackspace { .. } => {
+                self.edit_each(|text, selection| {
+                    let cursor = selection.start();
+                    let indent = VimText::new(text).indent_backspace(cursor, width);
+                    match indent.filter(|_| selection.is_empty()) {
+                        Some((start, fill)) => Edit::new(start..cursor, " ".repeat(fill)),
+                        None => Edit::new(Erasing::Backward.range(text, selection), ""),
+                    }
+                });
+            }
+            VimEffect::BreakLine { .. } => self.break_line_at_cursors(),
+            _ => return false,
+        }
+        true
+    }
+
+    /// 複数のカーソルで、自動で入れた字下げに何も打たずに改行した（[`VimEffect::BreakLine`]）: どのカーソルも
+    /// エディタの Enter と同じく改行して字下げを続け、カーソルごとに、改行した行に残った字下げを消す
+    /// （[`after_line_break_at_cursors`]）。どのカーソルも残す
+    fn break_line_at_cursors(&mut self) {
+        self.edit_each(|text, selection| {
+            let text = VimText::new(text);
+            let indent = text.indentation(text.line(selection.start()));
+            Edit::new(selection.range(), format!("\n{indent}"))
+        });
+        let selections = self.buffer.selections().clone();
+        let heads: Vec<usize> = selections.as_slice().iter().map(|s| s.head()).collect();
+        let (strips, moved) = after_line_break_at_cursors(self.buffer.text(), &heads);
+        if strips.is_empty() {
+            return;
+        }
+        let moved = moved.into_iter().map(Selection::cursor).collect();
+        let Some(after) = Selections::new(moved, selections.primary_index()) else {
+            return;
+        };
+        // 後ろから消す（前の位置がずれない）
+        let edits = strips
+            .into_iter()
+            .rev()
+            .map(|strip| Edit::new(strip, ""))
+            .collect();
+        // 消す範囲はどれもテキストの中の行の字下げなので、外れることはない（外れたら何も変えない）
+        let _ = self.buffer.edit(edits, &after);
+    }
+
+    /// Vim が消す範囲 `range` が、主のカーソルで `erasing` のキーを押したときに消す 1 文字か（そうなら、どの
+    /// カーソルにも当て直す。[`Self::apply`]）
+    fn erases_at_primary(&self, erasing: Option<Erasing>, range: &Range<usize>) -> bool {
+        erasing.is_some_and(|erasing| {
+            let primary = self.buffer.selections().primary();
+            primary.is_empty() && erasing.range(self.buffer.text(), primary) == *range
+        })
     }
 
     /// コマンドラインのモードで押したキー: 画面の側の入力欄と同じく、文字はためて打つたびに知らせ、
@@ -1072,6 +1184,11 @@ impl HeadlessEditor {
             wrap: self.wrap.as_deref().map_or(Wrap::Off, Wrap::On),
             history: Some(self.buffer.history()),
         };
+        // Insert モードで押した 1 文字を消すキー（Vim は主のカーソルの所だけを消す依頼を返す。[`Self::apply`]）
+        let erasing = match &event {
+            Event::Key(input) if self.mode() == ModeKind::Insert => Erasing::of(input),
+            _ => None,
+        };
         // 止めたときに戻せるよう、操作の前の Vim を取っておく（止めるときだけ）
         let before = (self.editing == Editing::Blocked).then(|| self.vim.clone());
         let reaction = self.vim.handle(event, &view);
@@ -1092,7 +1209,7 @@ impl HeadlessEditor {
             let cut = self.vim.step_cut();
             self.groups
                 .before_effects(self.buffer.history_mut(), mode, edits, cut);
-            self.apply(effects, &mut requests);
+            self.apply(effects, erasing, &mut requests);
             let mode = Some(self.mode());
             self.groups
                 .after_effects(self.buffer.history_mut(), mode, edits, cut);
@@ -1235,17 +1352,42 @@ impl HeadlessEditor {
     }
 
     /// 依頼を並んだ順に当てる。当てない依頼は `requests` に足す（依頼を足したら、ここで当てるか返すかを決めるまで
-    /// コンパイルが通らないよう、すべての依頼を並べる）
-    fn apply(&mut self, effects: &[VimEffect], requests: &mut Vec<VimEffect>) {
+    /// コンパイルが通らないよう、すべての依頼を並べる）。
+    ///
+    /// Insert モードの打鍵で Vim が主のカーソルにだけ当てる依頼（打った 1 文字目を消す・Tab・字下げの中の
+    /// Backspace・改行した行の字下げを消す・`erasing` のキーで主のカーソルの 1 文字を消す）は、複数のカーソルなら、
+    /// どのカーソルにも同じ決まりで当て、どのカーソルも残す
+    fn apply(
+        &mut self,
+        effects: &[VimEffect],
+        erasing: Option<Erasing>,
+        requests: &mut Vec<VimEffect>,
+    ) {
+        // 1 文字を消す依頼をどのカーソルにも当てたら、続くカーソルの移動は当てない（どのカーソルも残す）
+        let mut spread = false;
         for effect in effects {
+            let every = self.buffer.selections().as_slice().len() > 1;
+            if every && self.apply_at_every_cursor(effect) {
+                continue;
+            }
             match effect {
+                VimEffect::MoveCursor(_) if std::mem::take(&mut spread) => {}
                 VimEffect::MoveCursor(offset) => self.set_cursor(*offset),
                 VimEffect::Select(range) => self.select_ranges(std::slice::from_ref(range)),
                 VimEffect::SelectBlock(ranges) => self.select_ranges(ranges),
+                VimEffect::Replace { range, text, .. }
+                    if every && text.is_empty() && self.erases_at_primary(erasing, range) =>
+                {
+                    if let Some(erasing) = erasing {
+                        self.edit_each(|text, selection| {
+                            Edit::new(erasing.range(text, selection), "")
+                        });
+                    }
+                    spread = true;
+                }
                 VimEffect::Replace { range, text, saved } => {
                     self.write(range.clone(), text, *saved);
                 }
-                // エディタの Backspace と同じく、カーソルの前の 1 文字を消す（画面のないエディタのカーソルは 1 つ）
                 VimEffect::EraseTypedEscape => {
                     let cursor = self.selection().start;
                     let previous = VimText::new(self.buffer.text()).previous(cursor);

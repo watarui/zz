@@ -469,7 +469,82 @@ fn backspace_reaches_every_cursor() {
     assert_eq!(ranges(&editor), [0..0, 2..2]);
 }
 
-/// Delete はどのカーソルにも当たる（Vim を切っているとき。Vim の Insert モードの Delete は、Vim が主の選択で消す）
+/// Vim の Insert モードの Delete は、Vim が主のカーソルで決めた消し方を、どのカーソルにも当てる（行末なら次の行を
+/// つなぐ）
+#[test]
+fn vim_insert_delete_reaches_every_cursor() {
+    let mut editor = editor("ab\ncd", 0);
+    type_keys(&mut editor, "i");
+    editor.select(&cursors(&[0, 3]));
+    press(&mut editor, Key::Delete);
+    assert_eq!(text(&editor), "b\nd");
+    assert_eq!(ranges(&editor), [0..0, 2..2]);
+    editor.select(&cursors(&[1, 2]));
+    press(&mut editor, Key::Delete);
+    assert_eq!(text(&editor), "b");
+    assert_eq!(ranges(&editor), vec![1..1]);
+}
+
+/// 入力の始まりより前を消す Insert モードの Backspace も、どのカーソルにも当たる
+#[test]
+fn vim_insert_backspace_before_typing_reaches_every_cursor() {
+    let mut editor = editor("ab\ncd", 1);
+    type_keys(&mut editor, "i");
+    editor.select(&cursors(&[1, 4]));
+    press(&mut editor, Key::Backspace);
+    assert_eq!(text(&editor), "b\nd");
+    assert_eq!(ranges(&editor), [0..0, 2..2]);
+}
+
+/// Insert モードの字下げの中の Backspace は、どのカーソルでも 1 つ前の字下げの幅の倍数の列まで消す
+#[test]
+fn vim_insert_backspace_in_indent_reaches_every_cursor() {
+    let mut editor = editor("        a\n      b", 0);
+    type_keys(&mut editor, "i");
+    editor.select(&cursors(&[8, 16]));
+    press(&mut editor, Key::Backspace);
+    assert_eq!(text(&editor), "    a\n    b");
+    assert_eq!(ranges(&editor), [4..4, 10..10]);
+}
+
+/// Insert モードの Tab は、どのカーソルにも、そのカーソルから次の字下げの位置までの空白を入れる
+#[test]
+fn vim_insert_tab_reaches_every_cursor() {
+    let mut editor = editor("a\nbc", 0);
+    type_keys(&mut editor, "a");
+    editor.select(&cursors(&[1, 4]));
+    press(&mut editor, Key::Tab);
+    assert_eq!(text(&editor), "a   \nbc  ");
+    assert_eq!(ranges(&editor), [4..4, 9..9]);
+}
+
+/// 自動で入れた字下げに何も打たずに Insert モードで改行したら、どのカーソルでも、改行した行の字下げを消す
+#[test]
+fn vim_insert_enter_strips_the_indent_at_every_cursor() {
+    let mut editor = editor("  a\n  b", 0);
+    type_keys(&mut editor, "A");
+    editor.select(&cursors(&[3, 7]));
+    type_keys(&mut editor, "\r");
+    assert_eq!(text(&editor), "  a\n  \n  b\n  ");
+    assert_eq!(ranges(&editor), [6..6, 13..13]);
+    type_keys(&mut editor, "\r");
+    assert_eq!(text(&editor), "  a\n\n  \n  b\n\n  ");
+    assert_eq!(ranges(&editor), [7..7, 15..15]);
+}
+
+/// Insert モードを抜ける打鍵（`jk`）は、どのカーソルの前からも打った 1 文字目を消し、カーソルを 1 つにする
+#[test]
+fn an_escape_sequence_erases_at_every_cursor() {
+    let mut editor = editor("ab\ncd", 0);
+    type_keys(&mut editor, "i");
+    editor.select(&cursors(&[0, 3]));
+    type_keys(&mut editor, "jk");
+    assert_eq!(text(&editor), "ab\ncd");
+    assert_eq!(editor.mode(), ModeKind::Normal);
+    assert_eq!(ranges(&editor).len(), 1);
+}
+
+/// Delete はどのカーソルにも当たる（Vim を切っているとき）
 #[test]
 fn delete_reaches_every_cursor() {
     let mut editor = plain("ab\ncd", 0);

@@ -591,26 +591,8 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     /// 字下げの中の Backspace（`smarttab`）で消す所: 消す範囲の頭と、行き過ぎたら埋める空白の数（[`Self::backspace_in_indent`]）。
     /// カーソルの前が空白だけでなければ `None`
     fn indent_backspace(&self, cursor: usize) -> Option<(usize, usize)> {
-        let line_start = self.text.line_range(self.text.line(cursor)).start;
-        let in_indent = cursor > line_start
-            && self
-                .text
-                .substring(line_start..cursor)
-                .chars()
-                .all(|ch| matches!(ch, ' ' | '\t'));
-        if !in_indent {
-            return None;
-        }
-        let width = self.vim.settings.shift_width;
-        let target = (self.text.display_column(cursor, width) - 1) / width.get() * width.get();
-        let mut start = cursor;
-        while start > line_start && self.text.display_column(start, width) > target {
-            start = self.text.previous(start);
-        }
-        Some((
-            start,
-            target.saturating_sub(self.text.display_column(start, width)),
-        ))
+        self.text
+            .indent_backspace(cursor, self.vim.settings.shift_width)
     }
 
     /// Insert の Backspace が、入力の始まり（`.` かマクロが、抜けるときに打った文字列を読み始める所）より前を消すか。
