@@ -1,22 +1,20 @@
 //! Vim のモード表示（ステータスバーの左下）と、キーガイドの案内（右下）の色。
 //!
-//! モード表示の地の色はモードごとに別々に、次の順で最初に見つかったものを使う:
-//! 1. 設定（`config.toml` の `[vim]` の `normal_color` など）
-//! 2. テーマファイル（`colors` の `vim.normal.background` など。Zed のテーマと同じ名前にした。
-//!    コマンドラインの `vim.command.background` は zz だけのもの）
-//! 3. 組み込みの色（[`BUILT_IN_DARK`] / [`BUILT_IN_LIGHT`]。同梱の zz Dark / zz Light と同じ）
+//! モード表示の地の色はモードごとに別々に、テーマファイルの色（`colors` の `vim.normal.background` など。
+//! Zed のテーマと同じ名前にした。コマンドラインの `vim.command.background` は zz だけのもの）を使い、
+//! 書かれていなければ組み込みの色（[`BUILT_IN_DARK`] / [`BUILT_IN_LIGHT`]。同梱の zz Dark / zz Light と同じ）にする。
 //!
-//! キーガイドの案内は、モードに合わせて変わらない 1 色。設定（`[vim]` の `key_guide_color`）、テーマファイルの
-//! `status_bar.key_guide.background`、組み込みの色（[`KEY_GUIDE_DARK`] / [`KEY_GUIDE_LIGHT`]）の順。モードの色と
-//! 見分けられるように、同梱の色はモードの色と同じ明るさの、色味の薄い灰色にした。
+//! キーガイドの案内は、モードに合わせて変わらない 1 色。テーマファイルの `status_bar.key_guide.background`、
+//! 組み込みの色（[`KEY_GUIDE_DARK`] / [`KEY_GUIDE_LIGHT`]）の順。モードの色と見分けられるように、同梱の色は
+//! モードの色と同じ明るさの、色味の薄い灰色にした。
 //!
 //! 文字の色は書かせず、地の色から読みやすいものを選ぶ（[`readable_text`]）。
-//! 利用者が地の色だけを変えても、文字が読めなくならないようにするため。
+//! テーマが地の色だけを書いても、文字が読めなくならないようにするため。
 
 use super::Color;
 use crate::mode::ModeKind;
 
-/// 色を分けるモード（設定とテーマファイルを読むときに順に回す）
+/// 色を分けるモード（テーマファイルを読むときに順に回す）
 pub const MODES: [ModeKind; 7] = [
     ModeKind::Normal,
     ModeKind::Insert,
@@ -27,7 +25,7 @@ pub const MODES: [ModeKind; 7] = [
     ModeKind::CommandLine,
 ];
 
-/// 設定とテーマファイルでモードを表す名前（`vim.{名前}_color` と `vim.{名前}.background`）
+/// テーマファイルでモードを表す名前（`vim.{名前}.background`）
 #[must_use]
 pub const fn key(mode: ModeKind) -> &'static str {
     match mode {
@@ -189,20 +187,14 @@ pub fn readable_text(background: Color, theme: TextColors) -> Color {
     }
 }
 
-/// モードごとの描く色を決める（地の色は設定 → テーマファイル → 組み込みの順。文字の色は [`readable_text`]）
+/// モードごとの描く色を決める（地の色はテーマファイル → 組み込みの順。文字の色は [`readable_text`]）
 #[must_use]
 pub fn badges(
-    config: &PerMode<Option<Color>>,
     theme: &PerMode<Option<Color>>,
     built_in: &PerMode<Color>,
     text: TextColors,
 ) -> PerMode<Badge> {
-    built_in.map(|mode, built_in| {
-        Badge::on(
-            config.get(mode).or(theme.get(mode)).unwrap_or(built_in),
-            text,
-        )
-    })
+    built_in.map(|mode, built_in| Badge::on(theme.get(mode).unwrap_or(built_in), text))
 }
 
 #[cfg(test)]
@@ -242,19 +234,15 @@ mod tests {
     }
 
     #[test]
-    fn background_comes_from_config_then_theme_then_built_in() {
+    fn background_comes_from_theme_then_built_in() {
         // どれも暗いステータスバーから 3:1 以上離れている色にして、出どころだけを見る
-        let config = PerMode {
-            normal: Some(hex("#aaaaaa")),
-            ..PerMode::default()
-        };
         let theme = PerMode {
             normal: Some(hex("#bbbbbb")),
             insert: Some(hex("#cccccc")),
             ..PerMode::default()
         };
-        let badges = badges(&config, &theme, &BUILT_IN_DARK, DARK_TEXT);
-        assert_eq!(badges.normal.background, hex("#aaaaaa"));
+        let badges = badges(&theme, &BUILT_IN_DARK, DARK_TEXT);
+        assert_eq!(badges.normal.background, hex("#bbbbbb"));
         assert_eq!(badges.insert.background, hex("#cccccc"));
         // V-LINE は VISUAL に引きずられず、自分の組み込みの色
         assert_eq!(badges.visual.background, BUILT_IN_DARK.visual);

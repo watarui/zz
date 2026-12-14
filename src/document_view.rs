@@ -390,7 +390,7 @@ impl DocumentView {
         cx: &mut Context<Self>,
     ) -> Self {
         let _span = crate::instrument::span("document.new");
-        let column_colors = ColumnColors::current(&config, cx);
+        let column_colors = ColumnColors::current(cx);
         let state = editor::new_state(&config, &document, &column_colors, text, window, cx);
         let (find, find_subscriptions) = FindBarView::new(window, cx);
         let (command_line, command_line_subscription) = command_line::create(window, cx);

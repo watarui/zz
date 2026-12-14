@@ -200,7 +200,7 @@ impl DocumentView {
         self.active_vim().map(|_| self.shown_mode(cx))
     }
 
-    /// モード表示を描く色（Vim が OFF のときと、設定の `vim.mode_colors` が OFF のときは `None`）
+    /// モード表示を描く色（Vim が OFF のときは `None`）
     pub(super) fn mode_badge(&self, cx: &App) -> Option<Badge> {
         crate::theme::mode_badge(self.badge_mode(cx)?, cx)
     }

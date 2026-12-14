@@ -34,7 +34,6 @@ use gpui_kit::component::highlighter::{
 };
 use gpui_kit::{App, Context, HighlightStyle, Hsla, SharedString, Window, rgb};
 use zz_core::config::mode_colors::MIN_CONTRAST;
-use zz_core::config::{AppConfig, Palette};
 use zz_core::sheet::Delimiter;
 use zz_core::syntax::delimited::Delimited;
 use zz_core::syntax::lines::{LineScanner, LineStates, runs};
@@ -190,9 +189,9 @@ fn readable(color: Hsla, background: Hsla) -> Hsla {
 
 /// CSV / TSV の列の色（1 色以上。列の番号で繰り返す）。
 ///
-/// 設定の `theme.csv_palette`、今の配色のテーマファイルの `csv.columns`（[`crate::theme::csv_columns`]）、
-/// 組み込みの 12 色（配色の明るい / 暗いに合わせる）の順に、あるものを使い、どの出どころの色も本文の地の上で
-/// 読める濃さに直す（[`readable`]。薄い色を書いたテーマ・設定でも、字が地に埋もれない）。
+/// 今の配色のテーマファイルの `csv.columns`（[`crate::theme::csv_columns`]）、組み込みの 12 色（配色の明るい /
+/// 暗いに合わせる）の順に、あるものを使い、どちらの色も本文の地の上で読める濃さに直す（[`readable`]。
+/// 薄い色を書いたテーマでも、字が地に埋もれない）。
 /// 色はハイライトの作り方（[`factory`]）を作るときに決まるので、これが変わったら作り直して差し込み直す。
 /// 作り直すかを比べられるよう、決めた色を値として持つ（同じ暗い配色どうしでテーマを替えても、
 /// 本文の地だけが変わって色が変わったときも気づける）
@@ -200,23 +199,15 @@ fn readable(color: Hsla, background: Hsla) -> Hsla {
 pub struct ColumnColors(Rc<[Hsla]>);
 
 impl ColumnColors {
-    /// 今の配色と設定から。色は本文の地（`editor_background`）の上で読める濃さに直す
-    pub fn current(config: &AppConfig, cx: &App) -> Self {
-        Self::choose(
-            config.theme.csv_palette.as_ref(),
-            crate::theme::csv_columns(cx),
-            cx.theme().mode.is_dark(),
-        )
-        .readable_on(editor_background(cx))
+    /// 今の配色から。色は本文の地（`editor_background`）の上で読める濃さに直す
+    pub fn current(cx: &App) -> Self {
+        Self::choose(crate::theme::csv_columns(cx), cx.theme().mode.is_dark())
+            .readable_on(editor_background(cx))
     }
 
-    /// 設定の色、テーマの色（1 色以上）、組み込みの色の順に、あるものを使う
-    fn choose(custom: Option<&Palette>, themed: Option<Rc<[Hsla]>>, dark: bool) -> Self {
-        match (custom, themed) {
-            (Some(palette), _) => Self::from(palette),
-            (None, Some(themed)) => Self(themed),
-            (None, None) => Self::built_in(dark),
-        }
+    /// テーマの色（1 色以上）、組み込みの色の順に、あるものを使う
+    pub(crate) fn choose(themed: Option<Rc<[Hsla]>>, dark: bool) -> Self {
+        themed.map_or_else(|| Self::built_in(dark), Self)
     }
 
     /// 列ごとの色（1 色以上）
@@ -241,19 +232,6 @@ impl ColumnColors {
             BUILT_IN
                 .iter()
                 .map(|&(light, dark_color)| Hsla::from(rgb(if dark { dark_color } else { light })))
-                .collect(),
-        )
-    }
-}
-
-/// 設定の `theme.csv_palette` の色
-impl From<&Palette> for ColumnColors {
-    fn from(palette: &Palette) -> Self {
-        Self(
-            palette
-                .colors()
-                .iter()
-                .map(|color| Hsla::from(rgb(color.to_u32())))
                 .collect(),
         )
     }
@@ -990,27 +968,22 @@ scope = "number"
         assert_eq!(column_style(&colors, 4).color, Some(Hsla::red()));
     }
 
-    /// 列の色は、設定の `csv_palette`、テーマファイルの色、組み込みの色の順に、あるものを使う
+    /// 列の色は、テーマファイルの色、組み込みの色の順に、あるものを使う
     #[test]
-    fn column_colors_prefer_the_config_then_the_theme_then_the_built_in_ones() {
-        use zz_core::config::Color;
-        let palette = Palette::new(vec![Color::parse("#112233").unwrap()]).unwrap();
+    fn column_colors_prefer_the_theme_then_the_built_in_ones() {
         let themed: Rc<[Hsla]> = Rc::from([Hsla::red(), Hsla::blue()]);
-        let configured = ColumnColors::choose(Some(&palette), Some(themed.clone()), true);
-        assert_eq!(configured, ColumnColors::from(&palette));
-        assert_eq!(configured.0[..], [Hsla::from(rgb(0x0011_2233))]);
         assert_eq!(
-            ColumnColors::choose(None, Some(themed.clone()), true),
+            ColumnColors::choose(Some(themed.clone()), true),
             ColumnColors(themed.clone())
         );
         // テーマの色は、配色の明るい / 暗いにかかわらずそのまま使う
         assert_eq!(
-            ColumnColors::choose(None, Some(themed.clone()), false),
+            ColumnColors::choose(Some(themed.clone()), false),
             ColumnColors(themed)
         );
         // テーマに色がなければ、配色に合わせた組み込みの 12 色
-        let dark = ColumnColors::choose(None, None, true);
-        let light = ColumnColors::choose(None, None, false);
+        let dark = ColumnColors::choose(None, true);
+        let light = ColumnColors::choose(None, false);
         assert_eq!(dark, ColumnColors::built_in(true));
         assert_eq!(light, ColumnColors::built_in(false));
         assert_eq!((dark.0.len(), light.0.len()), (12, 12));
@@ -1135,24 +1108,17 @@ scope = "number"
         assert_eq!(moved, [red], "動かした色");
     }
 
-    /// 設定の `theme.csv_palette` とテーマファイルの `csv.columns` に薄い色を書いても、本文の地から離す
+    /// テーマファイルの `csv.columns` に薄い色を書いても、本文の地から離す
     #[test]
-    fn pale_colors_from_the_config_and_the_theme_are_separated() {
-        use zz_core::config::Color;
+    fn pale_colors_from_the_theme_are_separated() {
         let background = hex(0x00fa_fafa);
-        let pale = Color::parse("#eeeeee").unwrap();
         assert!(
-            contrast(hex(pale.to_u32()), background) < MIN_CONTRAST,
+            contrast(hex(0x00ee_eeee), background) < MIN_CONTRAST,
             "直す前"
         );
-        // 設定の 1 色
-        let palette = Palette::new(vec![pale]).unwrap();
-        let configured = ColumnColors::choose(Some(&palette), None, false).readable_on(background);
-        assert_eq!(configured.colors().len(), 1);
-        assert!(contrast(configured.colors()[0], background) >= MIN_CONTRAST);
-        // テーマファイルの色（配色の明るい / 暗いにかかわらずそのまま使う色）も同じ
+        // テーマファイルの色（配色の明るい / 暗いにかかわらずそのまま使う色）
         let themed: Rc<[Hsla]> = Rc::from([hex(0x00ee_eeee), hex(0x00f0_e68c)]);
-        let fixed = ColumnColors::choose(None, Some(themed), false).readable_on(background);
+        let fixed = ColumnColors::choose(Some(themed), false).readable_on(background);
         for &color in fixed.colors().iter() {
             assert!(
                 contrast(color, background) >= MIN_CONTRAST,
@@ -1193,11 +1159,10 @@ scope = "number"
     }
 
     /// 列の色を決める所（[`ColumnColors::current`]）が、本文の地（色分けのテーマの `editor.background`）に
-    /// 合わせて直す。3 つの出どころ（テーマファイルの `csv.columns`・組み込みの 12 色・設定の
-    /// `theme.csv_palette`）のどれにも効く
+    /// 合わせて直す。2 つの出どころ（テーマファイルの `csv.columns`・組み込みの 12 色）のどちらにも効く
     #[gpui_kit::test]
     fn the_current_columns_are_readable_on_the_body(cx: &mut gpui_kit::TestAppContext) {
-        use zz_core::config::{Color, NonBlank};
+        use zz_core::config::{AppConfig, Color, NonBlank};
 
         /// 明るい本文の地に、薄い列の色を 1 色だけ書いたテーマと、列の色を書かないテーマ
         const THEMES: &str = r##"{
@@ -1222,24 +1187,22 @@ scope = "number"
             crate::theme::register(THEMES, cx).unwrap();
         });
         let cx = cx.add_empty_window();
-        let columns_with =
-            |cx: &mut gpui_kit::VisualTestContext, preset: &str, palette: Option<Palette>| {
-                let mut config = AppConfig::default();
-                config.theme.preset = NonBlank::parse(preset).unwrap();
-                config.theme.csv_palette = palette;
-                cx.update(|window, cx| {
-                    crate::theme::apply(&config, window, cx);
-                    (editor_background(cx), ColumnColors::current(&config, cx))
-                })
-            };
+        let columns_with = |cx: &mut gpui_kit::VisualTestContext, preset: &str| {
+            let mut config = AppConfig::default();
+            config.theme.preset = NonBlank::parse(preset).unwrap();
+            cx.update(|window, cx| {
+                crate::theme::apply(&config, window, cx);
+                (editor_background(cx), ColumnColors::current(cx))
+            })
+        };
         let pale = Color::parse("#eeeeee").unwrap();
         // テーマファイルの薄い 1 色
-        let (background, themed) = columns_with(cx, "Pale Columns", None);
+        let (background, themed) = columns_with(cx, "Pale Columns");
         assert_eq!(crate::theme::to_color(background), hex_color("#fafafa"));
         assert_eq!(themed.colors().len(), 1);
         assert_ne!(crate::theme::to_color(themed.colors()[0]), pale, "直した");
         // 組み込みの 12 色
-        let (_, built_in) = columns_with(cx, "Pale Body", None);
+        let (_, built_in) = columns_with(cx, "Pale Body");
         assert_eq!(
             built_in,
             ColumnColors::built_in(false).readable_on(background)
@@ -1249,11 +1212,7 @@ scope = "number"
             ColumnColors::built_in(false),
             "直す前は届かない色がある"
         );
-        // 設定の薄い 1 色（テーマファイルの色より優先する）
-        let palette = Palette::new(vec![pale]).unwrap();
-        let (_, configured) = columns_with(cx, "Pale Columns", Some(palette));
-        assert_eq!(configured.colors().len(), 1);
-        for colors in [&themed, &built_in, &configured] {
+        for colors in [&themed, &built_in] {
             for &color in colors.colors().iter() {
                 assert!(
                     contrast(color, background) >= MIN_CONTRAST,

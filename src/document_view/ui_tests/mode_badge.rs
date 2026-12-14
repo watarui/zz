@@ -63,13 +63,3 @@ fn badge_has_no_color_when_vim_is_off(cx: &mut TestAppContext) {
     assert!(badge_of(ModeKind::Normal, cx).is_some());
     assert_eq!(badge(&view, cx), None);
 }
-
-#[gpui_kit::test]
-fn badge_has_no_color_when_mode_colors_are_off(cx: &mut TestAppContext) {
-    let (view, cx) = open(cx, "a.txt", "one\n", |config| {
-        config.vim.mode_colors = false;
-    });
-    assert_eq!(badge(&view, cx), None);
-    keys(cx, "i");
-    assert_eq!(badge(&view, cx), None);
-}

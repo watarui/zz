@@ -119,25 +119,6 @@ impl fmt::Display for Color {
     }
 }
 
-/// 1 色以上の色の並び（CSV / TSV の列の色）。
-///
-/// 空にできないので、列番号を色の数で割った余りで引けば、どの列番号にも色がある。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Palette(Vec<Color>);
-
-impl Palette {
-    /// 空なら `None`
-    #[must_use]
-    pub fn new(colors: Vec<Color>) -> Option<Self> {
-        (!colors.is_empty()).then_some(Self(colors))
-    }
-
-    #[must_use]
-    pub fn colors(&self) -> &[Color] {
-        &self.0
-    }
-}
-
 /// 挿入モードからノーマルモードへ抜ける 2 文字（`jk` など）
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct EscapeSequence {
@@ -283,15 +264,6 @@ mod tests {
             (color.red(), color.green(), color.blue()),
             (0x12, 0x34, 0x56)
         );
-    }
-
-    #[test]
-    fn palette_is_non_empty() {
-        assert_eq!(Palette::new(Vec::new()), None);
-        let red = Color::rgb(255, 0, 0);
-        let blue = Color::rgb(0, 0, 255);
-        let palette = Palette::new(vec![red, blue]).unwrap();
-        assert_eq!(palette.colors(), [red, blue]);
     }
 
     #[test]

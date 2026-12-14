@@ -1,6 +1,6 @@
 //! 設定（`config.toml`）
 //!
-//! TOML を [`parse`] で一度だけ解析し、検証済みの型（[`Color`]・[`Palette`]・
+//! TOML を [`parse`] で一度だけ解析し、検証済みの型（[`Color`]・
 //! [`EscapeSequence`]・[`NonBlank`] など）でできた [`AppConfig`] にする（Parse, Don't Validate）。
 //! 以降のコードは「色の文字列が壊れていたら」といった防御を持たない。
 //!
@@ -13,7 +13,7 @@
 //!   VS Code と同じくカンマで区切って候補を並べられ、入っている最初のものを使う（[`FontFamilies`]）。
 //!   選んだフォントにない字は、そのあとに書いた入っているフォントから書いた順に借り、Linux ではさらに OS が
 //!   言語ごとに等幅に選ぶフォントから借りる（[`fallback_fonts`]）。
-//! - 色は文字列ではなく [`Color`]、CSV の色は空にできない [`Palette`] で持つ。
+//! - 色は文字列ではなく [`Color`] で持つ。
 
 mod font;
 mod keys;
@@ -30,10 +30,9 @@ pub use keys::{KeysConfig, ShortcutKey};
 pub use template::TEMPLATE;
 
 pub use parser::{ConfigError, ConfigWarning, ParseOutcome, parse};
-pub use types::{Color, EscapeSequence, FontWeight, NonBlank, Palette, TabWidth};
+pub use types::{Color, EscapeSequence, FontWeight, NonBlank, TabWidth};
 
 use crate::key::VimKey;
-use mode_colors::{Badge, PerMode, TextColors};
 
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct AppConfig {
@@ -296,15 +295,6 @@ impl ConfigEnum for Appearance {
 pub struct ThemeConfig {
     pub appearance: Appearance,
     pub preset: NonBlank,
-    /// `None` ならプリセットの色を使う
-    pub background: Option<Color>,
-    pub foreground: Option<Color>,
-    /// CSV / TSV の列ごとの色。`None` ならプリセットのパレットを使う
-    pub csv_palette: Option<Palette>,
-    /// カーソルのある行の背景色。`None` なら文字色をごく薄くした色
-    pub current_line: Option<Color>,
-    /// 選択範囲の色（半透明で文字の下に重ねる）。`None` ならテーマの色（テーマになければ青）
-    pub selection: Option<Color>,
 }
 
 impl Default for ThemeConfig {
@@ -312,11 +302,6 @@ impl Default for ThemeConfig {
         Self {
             appearance: Appearance::System,
             preset: NonBlank::from_static("zz"),
-            background: None,
-            foreground: None,
-            csv_palette: None,
-            current_line: None,
-            selection: None,
         }
     }
 }
@@ -328,13 +313,6 @@ pub struct VimConfig {
     /// 1 以上 5000 以下
     pub escape_timeout_ms: u32,
     pub clipboard: ClipboardSync,
-    /// ステータスバーのモード表示をモードごとの色にする
-    pub mode_colors: bool,
-    /// モード表示の地の色（`normal_color` など。書いたモードだけ `Some`。書かなければテーマの色）
-    pub colors: PerMode<Option<Color>>,
-    /// ステータスバーの右下のキーガイドの案内の地の色（`key_guide_color`。モードに合わせて変わらない。
-    /// 書かなければテーマの色）
-    pub key_guide_color: Option<Color>,
     /// 続きのキーを待ったまま間が空いたら、次に打てるキーをキーガイドに出す
     pub key_guide: bool,
     /// Markdown のリストの項目の行で、`o` `O` が開く行に項目の印を入れる（切ると Neovim と同じく字下げだけ。
@@ -344,42 +322,12 @@ pub struct VimConfig {
     pub leader: Option<VimKey>,
 }
 
-impl VimConfig {
-    /// ステータスバーのモード表示を描く色。`mode_colors` が OFF なら `None`（色を付けない）。
-    /// 決め方は [`mode_colors`] の先頭
-    #[must_use]
-    pub fn mode_badges(
-        &self,
-        theme: &PerMode<Option<Color>>,
-        built_in: &PerMode<Color>,
-        text: TextColors,
-    ) -> Option<PerMode<Badge>> {
-        self.mode_colors
-            .then(|| mode_colors::badges(&self.colors, theme, built_in, text))
-    }
-
-    /// キーガイドの案内を描く色。地の色は設定 → テーマファイルの色 `theme` → 組み込みの色 `built_in` の順。
-    /// モードの色ではないので、`mode_colors` が OFF でも色を付ける
-    #[must_use]
-    pub fn key_guide_badge(
-        &self,
-        theme: Option<Color>,
-        built_in: Color,
-        text: TextColors,
-    ) -> Badge {
-        Badge::on(self.key_guide_color.or(theme).unwrap_or(built_in), text)
-    }
-}
-
 impl Default for VimConfig {
     fn default() -> Self {
         Self {
             escape_sequences: vec![EscapeSequence::new('j', 'k'), EscapeSequence::new('k', 'j')],
             escape_timeout_ms: 200,
             clipboard: ClipboardSync::Always,
-            mode_colors: true,
-            colors: PerMode::default(),
-            key_guide_color: None,
             key_guide: true,
             open_list_items: true,
             leader: Some(VimKey::Char(' ')),
@@ -402,11 +350,9 @@ impl ConfigEnum for CursorBlinking {
     const CHOICES: &[(&str, Self)] = &[("blink", Self::Blink), ("solid", Self::Solid)];
 }
 
-/// カーソルの色と点滅のしかた
+/// カーソルの点滅のしかた（色はテーマの色）
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct CursorConfig {
-    /// `None` なら文字色
-    pub color: Option<Color>,
     pub blinking: CursorBlinking,
 }
 
@@ -461,69 +407,5 @@ mod tests {
         assert_eq!(LogLevel::parse("trace"), Some(LogLevel::Trace));
         assert_eq!(LogLevel::parse("DEBUG"), Some(LogLevel::Debug));
         assert_eq!(LogLevel::parse("loud"), None);
-    }
-
-    #[test]
-    fn mode_badges_use_config_colors_and_none_when_off() {
-        let text = TextColors {
-            surface: Color::rgb(0x1c, 0x1c, 0x1c),
-            foreground: Color::rgb(0xd2, 0xce, 0xc6),
-        };
-        let theme = PerMode {
-            insert: Some(Color::rgb(0xbb, 0xcc, 0xdd)),
-            ..PerMode::default()
-        };
-        let config = VimConfig {
-            colors: PerMode {
-                visual_line: Some(Color::rgb(0xaa, 0xbb, 0xcc)),
-                ..PerMode::default()
-            },
-            ..VimConfig::default()
-        };
-        let badges = config
-            .mode_badges(&theme, &mode_colors::BUILT_IN_DARK, text)
-            .unwrap();
-        assert_eq!(badges.visual_line.background, Color::rgb(0xaa, 0xbb, 0xcc));
-        assert_eq!(badges.insert.background, Color::rgb(0xbb, 0xcc, 0xdd));
-        assert_eq!(badges.normal.background, mode_colors::BUILT_IN_DARK.normal);
-        let plain = VimConfig {
-            mode_colors: false,
-            ..config
-        };
-        assert_eq!(
-            plain.mode_badges(&theme, &mode_colors::BUILT_IN_DARK, text),
-            None
-        );
-    }
-
-    /// キーガイドの案内の地の色は、設定 → テーマ → 組み込みの順。モードの色を切っても色を付ける
-    #[test]
-    fn key_guide_badge_uses_config_then_theme_then_built_in() {
-        let text = TextColors {
-            surface: Color::rgb(0x1c, 0x1c, 0x1c),
-            foreground: Color::rgb(0xd2, 0xce, 0xc6),
-        };
-        let themed = Some(Color::rgb(0xbb, 0xcc, 0xdd));
-        let built_in = mode_colors::KEY_GUIDE_DARK;
-        let plain = VimConfig::default();
-        assert_eq!(
-            plain.key_guide_badge(None, built_in, text),
-            Badge::on(built_in, text)
-        );
-        assert_eq!(
-            plain.key_guide_badge(themed, built_in, text).background,
-            Color::rgb(0xbb, 0xcc, 0xdd)
-        );
-        let config = VimConfig {
-            key_guide_color: Some(Color::rgb(0xaa, 0xbb, 0xcc)),
-            mode_colors: false,
-            ..VimConfig::default()
-        };
-        let badge = config.key_guide_badge(themed, built_in, text);
-        assert_eq!(badge.background, Color::rgb(0xaa, 0xbb, 0xcc));
-        assert_eq!(
-            badge.text,
-            mode_colors::readable_text(badge.background, text)
-        );
     }
 }

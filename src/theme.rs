@@ -14,13 +14,13 @@
 //! （[`ThemeExtras`]）、[`apply`] で今の配色のものを選ぶ:
 //!
 //! - Vim のモード表示（ステータスバーの左下）の色: `colors` の `vim.normal.background` など（Zed のテーマと
-//!   同じ名前）。設定と合わせて描く色を決める（決め方は `zz_core::config::mode_colors`）
+//!   同じ名前。決め方は `zz_core::config::mode_colors`）
 //! - キーガイドの案内（ステータスバーの右下）の色: `colors` の `status_bar.key_guide.background`（モードに合わせて
-//!   変わらない 1 色。設定の `vim.key_guide_color` が上書きする。決め方は `zz_core::config::mode_colors`）
+//!   変わらない 1 色。決め方は `zz_core::config::mode_colors`）
 //! - CSV / TSV の列の色: `highlight` の `csv.columns`（色の配列。最初の列から順に使い、足りなければ繰り返す）。
-//!   設定の `theme.csv_palette` が上書きし、どちらもなければ組み込みの 12 色（`crate::highlight::ColumnColors`）
+//!   なければ組み込みの 12 色（`crate::highlight::ColumnColors`）
 //!
-//! どれも省ける（書かれていないもの・読めないものは、設定か組み込みの色になる）。
+//! どれも省ける（書かれていないもの・読めないものは、組み込みの色になる）。
 //!
 //! 設定の `theme.preset` がテーマの名前（`zz Dark` など）なら、OS の外観にかかわらずそれを使う。
 //! 組の名前（`zz` など）なら、外観に合わせて `<名前> Dark` / `<名前> Light` を選ぶ。
@@ -404,10 +404,10 @@ fn sf_mono_font(cx: &App) -> Option<SharedString> {
         .then(|| SharedString::new_static(SF_MONO_FAMILY))
 }
 
-/// 設定にもテーマにも書かれていないときの選択範囲の色
+/// テーマに書かれていないときの選択範囲の色
 const DEFAULT_SELECTION: Color = Color::rgb(0x3b, 0x82, 0xf6);
 
-/// 設定の選択色・既定の青を重ねる濃さ（文字は上に描かれるので読める）。
+/// 既定の青を重ねる濃さ（文字は上に描かれるので読める）。
 /// テーマファイルが選択色（`selection.background`）を決めているときは、テーマの色をそのまま使う
 const SELECTION_ALPHA_DARK: f32 = 0.45;
 const SELECTION_ALPHA_LIGHT: f32 = 0.35;
@@ -436,8 +436,8 @@ const CSV_COLUMNS: &str = "csv.columns";
 /// テーマファイルでキーガイドの案内の地の色を書くキー（`colors` の中）
 const KEY_GUIDE_BACKGROUND: &str = "status_bar.key_guide.background";
 
-/// 今の配色で描くモード表示の色（[`apply`] が設定とテーマから決める。`None` なら色を付けない）
-struct ModeBadges(Option<PerMode<Badge>>);
+/// 今の配色で描くモード表示の色（[`apply`] がテーマから決める）
+struct ModeBadges(PerMode<Badge>);
 
 impl Global for ModeBadges {}
 
@@ -684,11 +684,10 @@ fn read_color_list(value: &serde_json::Value) -> Option<Rc<[Hsla]>> {
     (!colors.is_empty()).then(|| Rc::from(colors))
 }
 
-/// 今の配色で、そのモードの表示を描く色（`None` なら色を付けない）
+/// 今の配色で、そのモードの表示を描く色（配色を当てる前は `None`）
 pub fn mode_badge(mode: ModeKind, cx: &App) -> Option<Badge> {
-    cx.try_global::<ModeBadges>()?
-        .0
-        .map(|badges| badges.get(mode))
+    cx.try_global::<ModeBadges>()
+        .map(|badges| badges.0.get(mode))
 }
 
 /// 今の配色で、キーガイドの案内を描く色（配色を当てる前は `None`）
@@ -826,11 +825,11 @@ pub fn apply(config: &AppConfig, window: &Window, cx: &mut App) {
         .as_ref()
         .and_then(|file| cx.try_global::<ThemeExtras>()?.0.get(&file.name).cloned())
         .unwrap_or_default();
-    let badges = mode_badges(config, extras.modes, Theme::global(cx));
+    let badges = mode_badges(extras.modes, Theme::global(cx));
     cx.set_global(ModeBadges(badges));
-    let key_guide = key_guide_badge_of(config, extras.key_guide, Theme::global(cx));
+    let key_guide = key_guide_badge_of(extras.key_guide, Theme::global(cx));
     cx.set_global(KeyGuideBadge(key_guide));
-    // 列の色の上書き（設定の `csv_palette`）と組み込みの色は、色を付けるときに決める（`crate::highlight`）。
+    // 列の色と組み込みの色のどちらを使うかは、色を付けるときに決める（`crate::highlight`）。
     // タブは配色が変わった知らせ（`Theme` の global）で色を付け直す。知らせは今の更新が終わってから届くので、
     // テーマを当てたあとに置いても間に合う
     cx.set_global(ThemeColumns(extras.csv_columns));
@@ -854,35 +853,27 @@ fn set_text_rendering(rendering: TextRendering, cx: &mut App) {
     }
 }
 
-/// モード表示を描く色を、設定・テーマファイルの色・当てたテーマから決める。
+/// モード表示を描く色を、テーマファイルの色と当てたテーマから決める。
 /// テーマファイルの半透明の色はステータスバーの地に重ねた色にする（透明ならステータスバーの地と同じ）
-fn mode_badges(
-    config: &AppConfig,
-    themed: PerMode<Option<Hsla>>,
-    theme: &Theme,
-) -> Option<PerMode<Badge>> {
+fn mode_badges(themed: PerMode<Option<Hsla>>, theme: &Theme) -> PerMode<Badge> {
     let themed = themed.map(|_, color| color.map(|color| on_status_bar(color, theme)));
     let built_in = if theme.mode.is_dark() {
         &mode_colors::BUILT_IN_DARK
     } else {
         &mode_colors::BUILT_IN_LIGHT
     };
-    config
-        .vim
-        .mode_badges(&themed, built_in, text_colors(theme))
+    mode_colors::badges(&themed, built_in, text_colors(theme))
 }
 
-/// キーガイドの案内を描く色を、設定・テーマファイルの色・当てたテーマから決める
-fn key_guide_badge_of(config: &AppConfig, themed: Option<Hsla>, theme: &Theme) -> Badge {
+/// キーガイドの案内を描く色を、テーマファイルの色と当てたテーマから決める
+fn key_guide_badge_of(themed: Option<Hsla>, theme: &Theme) -> Badge {
     let built_in = if theme.mode.is_dark() {
         mode_colors::KEY_GUIDE_DARK
     } else {
         mode_colors::KEY_GUIDE_LIGHT
     };
     let themed = themed.map(|color| on_status_bar(color, theme));
-    config
-        .vim
-        .key_guide_badge(themed, built_in, text_colors(theme))
+    Badge::on(themed.unwrap_or(built_in), text_colors(theme))
 }
 
 /// テーマファイルの色をステータスバーの地に重ねた色（半透明の色を重ねた色にする。透明ならステータスバーの地と同じ）
@@ -1058,8 +1049,8 @@ fn overlay(
     themed_selection: bool,
 ) {
     let color = |color: Color| -> Hsla { rgb(color.to_u32()).into() };
-    if config.theme.selection.is_some() || !themed_selection {
-        theme.selection = selection_color(config.theme.selection, theme.mode);
+    if !themed_selection {
+        theme.selection = default_selection(theme.mode);
     }
 
     let editor = &config.editor;
@@ -1069,9 +1060,6 @@ fn overlay(
     let font_size = editor.font_size as f32;
     theme.mono_font_size = px(font_size);
 
-    if let Some(caret) = config.cursor.color {
-        theme.caret = color(caret);
-    }
     // エディタコンポーネントが描くカーソル（入力欄・Insert モードの縦線）の点滅
     theme.cursor_blink = if config.cursor.blinking == CursorBlinking::Solid {
         CursorBlink::steady()
@@ -1081,28 +1069,14 @@ fn overlay(
 
     // 本文の色は色分けのテーマが持つ。共有されているので、写しを作って書き換える
     let style = &mut Arc::make_mut(&mut theme.highlight_theme).style;
-    if let Some(background) = config.theme.background {
-        style.editor_background = Some(color(background));
-    }
-    if let Some(foreground) = config.theme.foreground {
-        style.editor_foreground = Some(color(foreground));
-    }
     if !editor.highlight_current_line {
         style.editor_active_line = Some(gpui_kit::transparent_black());
-    } else if let Some(current_line) = config.theme.current_line {
-        style.editor_active_line = Some(color(current_line));
     }
     if let Some(invisible) = config.invisibles.color {
         style.editor_invisible = Some(color(invisible));
     }
     let editor_background = style.editor_background;
     let line_number = style.editor_line_number;
-    if let Some(background) = config.theme.background {
-        theme.background = color(background);
-    }
-    if let Some(foreground) = config.theme.foreground {
-        theme.foreground = color(foreground);
-    }
 
     // タブ: 選んでいるタブは本文と同じ色にしてつなげ、ほかのタブ（タブバー）は本文から一段離す。
     // テーマのままだと差がほとんどなく、どれを選んでいるか分かりにくい
@@ -1225,13 +1199,13 @@ fn overlay_color(veil: Hsla, body: Hsla, mode: ThemeMode) -> Hsla {
     }
 }
 
-fn selection_color(color: Option<Color>, mode: ThemeMode) -> Hsla {
+fn default_selection(mode: ThemeMode) -> Hsla {
     let alpha = if mode.is_dark() {
         SELECTION_ALPHA_DARK
     } else {
         SELECTION_ALPHA_LIGHT
     };
-    let color: Hsla = rgb(color.unwrap_or(DEFAULT_SELECTION).to_u32()).into();
+    let color: Hsla = rgb(DEFAULT_SELECTION.to_u32()).into();
     color.opacity(alpha)
 }
 

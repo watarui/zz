@@ -183,8 +183,6 @@ impl DocumentView {
         if let Some(language) = languages.by_name(self.document.language().name()) {
             self.send_document(DocumentEvent::DefinitionReloaded(language), window, cx);
         }
-        // 列の色（`theme.csv_palette`）が変わったかもしれない
-        self.sync_language(cx);
         self.sync_view_options(window, cx);
         // 種類ごとの ON / OFF や色が変わったかもしれない
         let view = cx.entity().downgrade();
@@ -301,8 +299,7 @@ impl DocumentView {
 
     /// エディタコンポーネントのハイライトの言語を付帯情報に合わせる（名前を付けて保存したとき・
     /// 定義ファイルを読み直したときなど）。名前が同じでも、差し込む言語の定義が新しくなっていれば差し込み直す。
-    /// 列の色の決め手（配色の明るい / 暗い・設定の `theme.csv_palette`）が変わったときも、差し込む言語なら差し込み
-    /// 直す。
+    /// 列の色の決め手（配色の明るい / 暗い・テーマ）が変わったときも、差し込む言語なら差し込み直す。
     ///
     /// Tree-sitter の文法の言語は、エディタコンポーネントに渡す名前（文法の名前）だけで色の付け方が決まる（文法と
     /// その問い合わせは起動のときに登録したまま変わらない）。名前が同じなら、定義を読み直しても（設定ファイルを
@@ -320,7 +317,7 @@ impl DocumentView {
         let language = self.document.language();
         let plugs_in = plugs_in(&self.document);
         let name = editor_language(&self.document);
-        let colors = ColumnColors::current(&self.config, cx);
+        let colors = ColumnColors::current(cx);
         // 差し込まない言語では列の色を使わないので、色が変わっても作り直さない（差し込むと Tree-sitter の色が消える）
         let same_colors = !plugs_in || colors == self.applied.column_colors;
         // エディタコンポーネントの言語の名前が変わるか（定義を読み直しただけ・列の色が変わっただけなら同じ名前）

@@ -339,15 +339,10 @@ fn bundled_only(cx: &mut gpui_kit::TestAppContext) -> &mut gpui_kit::VisualTestC
     cx.add_empty_window()
 }
 
-/// `preset` のテーマを `configure` した設定で当て、モード表示の色を返す
-fn badges_with(
-    cx: &mut gpui_kit::VisualTestContext,
-    preset: &str,
-    configure: impl FnOnce(&mut AppConfig),
-) -> Option<PerMode<Badge>> {
+/// `preset` のテーマを当て、モード表示の色を返す
+fn badges_with(cx: &mut gpui_kit::VisualTestContext, preset: &str) -> PerMode<Badge> {
     let mut config = AppConfig::default();
     config.theme.preset = zz_core::config::NonBlank::parse(preset).unwrap();
-    configure(&mut config);
     cx.update(|window, cx| {
         apply(&config, window, cx);
         assert_eq!(current(cx).as_ref(), preset);
@@ -360,10 +355,11 @@ fn key_guide(cx: &mut gpui_kit::VisualTestContext) -> Badge {
     cx.update(|_, cx| key_guide_badge(cx)).unwrap()
 }
 
+/// モード表示とキーガイドの案内は、テーマファイルの色で描く
 #[gpui_kit::test]
-fn mode_badges_come_from_config_then_theme(cx: &mut gpui_kit::TestAppContext) {
+fn mode_badges_come_from_the_theme(cx: &mut gpui_kit::TestAppContext) {
     let cx = bundled_only(cx);
-    let badges = badges_with(cx, "One Dark", |_| {}).unwrap();
+    let badges = badges_with(cx, "One Dark");
     // One Dark のテーマファイルの色。淡い地なので、文字はステータスバーの地の色
     assert_eq!(
         badges.normal,
@@ -373,41 +369,9 @@ fn mode_badges_come_from_config_then_theme(cx: &mut gpui_kit::TestAppContext) {
         }
     );
     assert_eq!(badges.visual_block.background, hex("#dac99e"));
-
-    // 設定に書いたモードだけ設定の色。ただしステータスバーに近すぎる色は、見分けられるまで離す
-    let badges = badges_with(cx, "One Dark", |config| {
-        config.vim.colors.insert = Some(hex("#203050"));
-    })
-    .unwrap();
-    let bar = cx.update(|_, cx| to_color(Theme::global(cx).status_bar));
-    assert!(hex("#203050").contrast_ratio(bar) < mode_colors::MIN_SURFACE_CONTRAST);
-    assert_eq!(
-        badges.insert.background,
-        hex("#203050").separated_from(bar, mode_colors::MIN_SURFACE_CONTRAST)
-    );
-    assert!(
-        badges.insert.background.contrast_ratio(badges.insert.text) >= mode_colors::MIN_CONTRAST
-    );
-    assert_eq!(badges.normal.background, hex("#a1c1e4"));
-    // キーガイドの案内も、設定に書けば設定の色
-    badges_with(cx, "One Dark", |config| {
-        config.vim.key_guide_color = Some(hex("#203050"));
+    cx.update(|_, cx| {
+        assert_eq!(mode_badge(ModeKind::Insert, cx), Some(badges.insert));
     });
-    let guide = key_guide(cx);
-    assert_eq!(
-        guide.background,
-        hex("#203050").separated_from(bar, mode_colors::MIN_SURFACE_CONTRAST)
-    );
-    assert!(guide.background.contrast_ratio(guide.text) >= mode_colors::MIN_CONTRAST);
-
-    // 色を付けない設定
-    let badges = badges_with(cx, "One Dark", |config| {
-        config.vim.mode_colors = false;
-        config.vim.colors.insert = Some(hex("#203050"));
-    });
-    assert_eq!(badges, None);
-    cx.update(|_, cx| assert_eq!(mode_badge(ModeKind::Insert, cx), None));
-    // キーガイドの案内はモードの色ではないので、色を付けたまま
     assert_eq!(key_guide(cx).background, hex("#bcbfc7"));
 }
 
@@ -421,7 +385,7 @@ fn every_bundled_theme_draws_readable_mode_badges(cx: &mut gpui_kit::TestAppCont
     let mut black_or_white = Vec::new();
     for name in names {
         let themed = cx.update(|_, cx| cx.global::<ThemeExtras>().0[&name].modes);
-        let badges = badges_with(cx, &name, |_| {}).unwrap();
+        let badges = badges_with(cx, &name);
         let (surface, foreground) = cx.update(|_, cx| {
             let theme = Theme::global(cx);
             (to_color(theme.status_bar), to_color(theme.foreground))
@@ -495,15 +459,15 @@ fn applying_the_same_theme_twice_keeps_the_colors_zz_adds(cx: &mut gpui_kit::Tes
             )
         })
     };
-    badges_with(cx, "zz Dark", |_| {});
+    badges_with(cx, "zz Dark");
     let once = colors(cx);
     // テーマファイルの色（`#1c1c1c`）そのままではなく、本文の地から離した色
     assert_ne!(once.0, hex("#1c1c1c"));
-    badges_with(cx, "zz Dark", |_| {});
+    badges_with(cx, "zz Dark");
     assert_eq!(colors(cx), once, "2 度目で直しが捨てられている");
     // 別のテーマを挟んで戻しても同じ
-    badges_with(cx, "One Dark", |_| {});
-    badges_with(cx, "zz Dark", |_| {});
+    badges_with(cx, "One Dark");
+    badges_with(cx, "zz Dark");
     assert_eq!(colors(cx), once);
 }
 
@@ -516,11 +480,10 @@ fn every_bundled_theme_colors_csv_columns_readably(cx: &mut gpui_kit::TestAppCon
     let names = cx.update(|_, cx| names(cx));
     assert_eq!(names.len(), 11);
     for name in names {
-        badges_with(cx, &name, |_| {});
+        badges_with(cx, &name);
         let (columns, body) = cx.update(|_, cx| {
-            let config = AppConfig::default();
             (
-                rgb_of(&ColumnColors::current(&config, cx).colors()),
+                rgb_of(&ColumnColors::current(cx).colors()),
                 to_color(editor_background(cx)),
             )
         });
@@ -547,7 +510,7 @@ fn every_bundled_theme_colors_palette_matches_readably(cx: &mut gpui_kit::TestAp
     let names = cx.update(|_, cx| names(cx));
     assert_eq!(names.len(), 11);
     for name in names {
-        badges_with(cx, &name, |_| {});
+        badges_with(cx, &name);
         let (matched, list, selected, text) = cx.update(|_, cx| {
             let theme = Theme::global(cx);
             (
@@ -580,7 +543,7 @@ fn every_bundled_theme_dims_the_window_visibly(cx: &mut gpui_kit::TestAppContext
     let names = cx.update(|_, cx| names(cx));
     assert_eq!(names.len(), 11);
     for name in names {
-        badges_with(cx, &name, |_| {});
+        badges_with(cx, &name);
         let (overlay, body, dark) = cx.update(|_, cx| {
             let theme = Theme::global(cx);
             let body = theme
@@ -710,7 +673,7 @@ fn themes_in_the_folder_win_over_bundled_ones(cx: &mut gpui_kit::TestAppContext)
         );
     });
     let cx = cx.add_empty_window();
-    let badges = badges_with(cx, "zz Dark", |_| {}).unwrap();
+    let badges = badges_with(cx, "zz Dark");
     let background = cx.update(|_, cx| to_color(Theme::global(cx).background));
     assert_eq!(background, hex("#102030"));
     let bar = cx.update(|_, cx| to_color(Theme::global(cx).status_bar));
@@ -722,11 +685,10 @@ fn themes_in_the_folder_win_over_bundled_ones(cx: &mut gpui_kit::TestAppContext)
     // キーガイドの案内の色も、書いていなければ組み込みの色
     assert_eq!(key_guide(cx).background, mode_colors::KEY_GUIDE_DARK);
     let columns = cx.update(|_, cx| {
-        let config = AppConfig::default();
         let body = crate::highlight::editor_background(cx);
         (
             csv_columns(cx),
-            crate::highlight::ColumnColors::current(&config, cx),
+            crate::highlight::ColumnColors::current(cx),
             body,
         )
     });
@@ -862,8 +824,7 @@ fn switching_to_a_theme_without_a_ui_font_drops_the_previous_one(
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
-/// 当てたテーマのファイルに書かれた列の色を使い、書かれていないテーマに替えたら組み込みの色に戻る。
-/// 設定の `csv_palette` はテーマの色より優先する
+/// 当てたテーマのファイルに書かれた列の色を使い、書かれていないテーマに替えたら組み込みの色に戻る
 #[gpui_kit::test]
 fn csv_columns_follow_the_applied_theme(cx: &mut gpui_kit::TestAppContext) {
     use crate::highlight::ColumnColors;
@@ -880,45 +841,40 @@ fn csv_columns_follow_the_applied_theme(cx: &mut gpui_kit::TestAppContext) {
             }"##;
         register(theme, cx).unwrap();
     });
-    // `preset` のテーマを `configure` した設定で当て、テーマに書かれた列の色と、使う列の色を返す
-    let columns_with =
-        |cx: &mut gpui_kit::VisualTestContext, preset: &str, configure: &dyn Fn(&mut AppConfig)| {
-            let mut config = AppConfig::default();
-            config.theme.preset = zz_core::config::NonBlank::parse(preset).unwrap();
-            configure(&mut config);
-            cx.update(|window, cx| {
-                apply(&config, window, cx);
-                assert_eq!(current(cx).as_ref(), preset);
-                let themed = csv_columns(cx).map(|colors| rgb_of(&colors));
-                // 使う色は、本文の地の上で読める濃さに直したもの（`crate::highlight` の `readable`）
-                let body = crate::highlight::editor_background(cx);
-                (themed, ColumnColors::current(&config, cx), body)
-            })
-        };
+    // `preset` のテーマを当て、テーマに書かれた列の色と、使う列の色を返す
+    let columns_with = |cx: &mut gpui_kit::VisualTestContext, preset: &str| {
+        let mut config = AppConfig::default();
+        config.theme.preset = zz_core::config::NonBlank::parse(preset).unwrap();
+        cx.update(|window, cx| {
+            apply(&config, window, cx);
+            assert_eq!(current(cx).as_ref(), preset);
+            let themed = csv_columns(cx).map(|colors| rgb_of(&colors));
+            // 使う色は、本文の地の上で読める濃さに直したもの（`crate::highlight` の `readable`）
+            let body = crate::highlight::editor_background(cx);
+            (themed, ColumnColors::current(cx), body)
+        })
+    };
     let theme_colors = vec![hex("#112233"), hex("#445566")];
-    let (themed, chosen, body) = columns_with(cx, "Columns Dark", &|_| {});
+    let (themed, chosen, body) = columns_with(cx, "Columns Dark");
     assert_eq!(themed.as_ref(), Some(&theme_colors));
-    let readable =
-        ColumnColors::from(&zz_core::config::Palette::new(theme_colors.clone()).unwrap())
-            .readable_on(body);
-    assert_eq!(chosen, readable);
+    let written = theme_colors
+        .iter()
+        .map(|color| Hsla::from(rgb(color.to_u32())))
+        .collect();
+    assert_eq!(
+        chosen,
+        ColumnColors::choose(Some(written), true).readable_on(body)
+    );
     // テーマの色は淡い地の上で読めるまで濃く（明るく）なっている
     assert_ne!(rgb_of(&chosen.colors()), theme_colors);
-    // 設定の色が優先する
-    let palette = zz_core::config::Palette::new(vec![hex("#778899")]).unwrap();
-    let (themed, chosen, body) = columns_with(cx, "Columns Dark", &|config| {
-        config.theme.csv_palette = Some(palette.clone());
-    });
-    assert_eq!(themed, Some(theme_colors));
-    assert_eq!(chosen, ColumnColors::from(&palette).readable_on(body));
     // 列の色を書いていない同梱のテーマ（同じ暗い配色）に替えると、組み込みの色
-    let (themed, chosen, body) = columns_with(cx, "One Dark", &|_| {});
+    let (themed, chosen, body) = columns_with(cx, "One Dark");
     assert_eq!(
         (themed, chosen),
         (None, ColumnColors::built_in(true).readable_on(body))
     );
     // zz Light は組み込みの明るい配色の色を書いている
-    let (themed, chosen, body) = columns_with(cx, "zz Light", &|_| {});
+    let (themed, chosen, body) = columns_with(cx, "zz Light");
     let built_in = rgb_of(&ColumnColors::built_in(false).colors());
     assert_eq!(themed.as_ref(), Some(&built_in));
     assert_eq!(chosen, ColumnColors::built_in(false).readable_on(body));

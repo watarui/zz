@@ -73,7 +73,7 @@ pub(super) struct PreviewPane {
     keys: PreviewKeys,
     /// 相対パスの画像を探すフォルダ（ファイルのあるフォルダ。無題のタブなら `None`）
     folder: Option<Arc<Path>>,
-    /// CSV / TSV のコードブロックの列の色（エディタと同じ。設定と配色が変わったら文書の画面が入れ直す）
+    /// CSV / TSV のコードブロックの列の色（エディタと同じ。配色が変わったら文書の画面が入れ直す）
     columns: ColumnColors,
     /// 最後に作ったコードブロックの色付け
     code_colors: Option<CodeColors>,
@@ -597,10 +597,10 @@ impl DocumentView {
                     log::debug!("preview.closed by=language");
                 }
             }
-            // 名前を付けて保存したら、相対パスの画像を探すフォルダが変わる。設定と配色が変わったら、列の色も変わる
+            // 名前を付けて保存したら、相対パスの画像を探すフォルダが変わる。配色が変わったら、列の色も変わる
             (Body::Preview(pane), true) => {
                 let folder = self.preview_folder();
-                let columns = ColumnColors::current(&self.config, cx);
+                let columns = ColumnColors::current(cx);
                 pane.update(cx, |pane, cx| {
                     if pane.columns != columns {
                         pane.columns = columns;
@@ -630,7 +630,7 @@ impl DocumentView {
         let text = self.text(cx);
         log::debug!("preview.opened bytes={}", text.len());
         let folder = self.preview_folder();
-        let columns = ColumnColors::current(&self.config, cx);
+        let columns = ColumnColors::current(cx);
         // カーソルの行を、エディタで見えていた高さに見せる（まだ描いていなければ一番上に）
         let (line, height) = self.cursor_line_and_height(cx);
         let cursor = (line, height.unwrap_or_default());

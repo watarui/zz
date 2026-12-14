@@ -22,11 +22,6 @@ text_rendering = "auto"          # How text edges are smoothed: "auto" (the OS d
 [theme]
 appearance = "system"            # Color scheme: "system" (follow the OS) / "dark" / "light"
 # preset = "zz"                  # Theme: the name of a theme file (*.json / *.jsonc) in themes/ of the settings folder
-# selection = "#3b82f6"          # Selection color (blended translucently; defaults to the theme color)
-# background = "#1e1e1e"         # Editor background (defaults to the theme color)
-# foreground = "#d4d4d4"         # Editor text
-# current_line = "#2c313a"       # Background of the cursor line
-# csv_palette = ["#e06c75", "#98c379", "#e5c07b", "#61afef"]  # Column colors for CSV / TSV (overrides "csv.columns" of the theme)
 
 [editor]
 # font_family = "'SF Mono', 'PlemolJP Console NF', monospace"  # Editor font: the first installed one of the comma-separated candidates; characters it lacks (Japanese and so on) come from the installed ones after it, in order, then from the OS (defaults to Lilex or IBM Plex Mono if installed, else the system's monospace font: fontconfig's on Linux, SF Mono on macOS)
@@ -40,19 +35,6 @@ line_numbers = true              # Line numbers (:set number / nonumber)
 change_marks = true              # Marks left of the line numbers and on the scrollbar for lines added, modified or removed since HEAD (since the last save for a file not in HEAD). None for a text over 1 MiB
 
 [vim]
-mode_colors = true              # Color the mode indicator per mode
-# Mode indicator colors, per mode (default to the theme: "vim.normal.background" and so on in the theme file).
-# The text color is picked to stay readable on it
-# normal_color = "#a8c1da"
-# insert_color = "#b4c4a6"
-# replace_color = "#d8b2ba"
-# visual_color = "#d4b8a1"
-# visual_line_color = "#d9b4aa"
-# visual_block_color = "#d7c9aa"
-# command_color = "#d1b3ca"
-# Key guide hint color at the right of the status bar, the same in every mode (defaults to the theme:
-# "status_bar.key_guide.background" in the theme file). The text color is picked to stay readable on it
-# key_guide_color = "#c3bfb7"
 escape_sequences = ["jk", "kj"]  # Two-key sequences that leave Insert mode (empty array to disable)
 escape_timeout_ms = 200          # How long to wait for the second key (milliseconds)
 clipboard = "always"             # Share yanks and deletes with the OS clipboard ("always" / "yank" for yanks only / "never")
@@ -61,7 +43,6 @@ open_list_items = true           # In Markdown, o and O on a list item open a ne
 leader = " "                     # The <Leader> key (" " is Space): one character, or "none". The keys after it are in [keys.leader]
 
 [cursor]
-# color = "#ff8800"              # Cursor color (defaults to the theme color)
 blinking = "blink"               # Blinking: "blink" / "solid" (no blinking)
 # The cursor stops blinking a few seconds after it last moved (it stays shown), and blinks again when it moves or you come back to the window or tab
 

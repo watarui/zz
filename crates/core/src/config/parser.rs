@@ -15,8 +15,7 @@ use crate::key::VimKey;
 
 use super::{
     AppConfig, Color, ConfigEnum, CursorConfig, EditorConfig, EscapeSequence, FontFamilies,
-    FontWeight, InvisiblesConfig, NonBlank, Palette, ShortcutKey, TabWidth, ThemeConfig, VimConfig,
-    mode_colors,
+    FontWeight, InvisiblesConfig, NonBlank, ShortcutKey, TabWidth, ThemeConfig, VimConfig,
 };
 
 /// 設定ファイルを読み込めなかった理由。
@@ -178,19 +177,6 @@ fn read_editor(r: &mut Reader, t: &Table, editor: &mut EditorConfig) {
 fn read_theme(r: &mut Reader, t: &Table, theme: &mut ThemeConfig) {
     r.field(t, "theme.appearance", &mut theme.appearance, choice);
     r.field(t, "theme.preset", &mut theme.preset, non_blank);
-    r.field(t, "theme.background", &mut theme.background, some(color));
-    r.field(t, "theme.foreground", &mut theme.foreground, some(color));
-    r.field(
-        t,
-        "theme.current_line",
-        &mut theme.current_line,
-        some(color),
-    );
-    r.field(t, "theme.selection", &mut theme.selection, some(color));
-    r.field(t, "theme.csv_palette", &mut theme.csv_palette, |v| {
-        let colors = array_of(v, color)?;
-        Palette::new(colors).map(Some).ok_or(Problem::Invalid)
-    });
 }
 
 fn read_vim(r: &mut Reader, t: &Table, vim: &mut VimConfig) {
@@ -208,17 +194,6 @@ fn read_vim(r: &mut Reader, t: &Table, vim: &mut VimConfig) {
         int_in(1..=5000),
     );
     r.field(t, "vim.clipboard", &mut vim.clipboard, choice);
-    r.field(t, "vim.mode_colors", &mut vim.mode_colors, boolean);
-    for mode in mode_colors::MODES {
-        let key = format!("vim.{}_color", mode_colors::key(mode));
-        r.field(t, &key, vim.colors.get_mut(mode), some(color));
-    }
-    r.field(
-        t,
-        "vim.key_guide_color",
-        &mut vim.key_guide_color,
-        some(color),
-    );
     r.field(t, "vim.key_guide", &mut vim.key_guide, boolean);
     r.field(t, "vim.open_list_items", &mut vim.open_list_items, boolean);
     r.field(t, "vim.leader", &mut vim.leader, |v| match v.as_str() {
@@ -229,7 +204,6 @@ fn read_vim(r: &mut Reader, t: &Table, vim: &mut VimConfig) {
 }
 
 fn read_cursor(r: &mut Reader, t: &Table, cursor: &mut CursorConfig) {
-    r.field(t, "cursor.color", &mut cursor.color, some(color));
     r.field(t, "cursor.blinking", &mut cursor.blinking, choice);
 }
 
@@ -529,7 +503,6 @@ fn message(key: &str, problem: &Problem) -> Message {
 mod tests {
     use super::super::{Appearance, CursorBlinking, KeyStyle};
     use super::*;
-    use crate::config::mode_colors::{MODES, PerMode};
     use crate::config::{ClipboardSync, KeysConfig};
 
     fn keys(outcome: &ParseOutcome) -> Vec<&str> {
@@ -601,7 +574,7 @@ mod tests {
     #[test]
     fn parses_all_fields() {
         let outcome = parse(
-            r##"
+            r#"
 keymap = "plain"
 
 [editor]
@@ -614,16 +587,12 @@ soft_wrap = false
 [theme]
 appearance = "dark"
 preset = "solarized"
-background = "#1e1e1e"
-foreground = "#d4d4d4"
-csv_palette = ["#e06c75", "#98c379"]
-selection = "#264f78"
 
 [vim]
 escape_sequences = ["jj"]
 escape_timeout_ms = 300
-mode_colors = false
-"##,
+clipboard = "never"
+"#,
         )
         .unwrap();
         assert_eq!(outcome.warnings, []);
@@ -645,11 +614,6 @@ mode_colors = false
             ThemeConfig {
                 appearance: Appearance::Dark,
                 preset: name("solarized"),
-                background: Some(color("#1e1e1e")),
-                foreground: Some(color("#d4d4d4")),
-                csv_palette: Palette::new(vec![color("#e06c75"), color("#98c379")]),
-                current_line: None,
-                selection: Some(color("#264f78")),
             }
         );
         assert_eq!(
@@ -657,7 +621,7 @@ mode_colors = false
             VimConfig {
                 escape_sequences: vec![EscapeSequence::new('j', 'j')],
                 escape_timeout_ms: 300,
-                mode_colors: false,
+                clipboard: ClipboardSync::Never,
                 ..VimConfig::default()
             }
         );
@@ -666,26 +630,24 @@ mode_colors = false
     #[test]
     fn cursor_settings() {
         let outcome = parse(
-            r##"
+            r#"
 [cursor]
-color = "#ff8800"
 blinking = "solid"
-"##,
+"#,
         )
         .unwrap();
         assert_eq!(outcome.warnings, []);
         assert_eq!(
             outcome.config.cursor,
             CursorConfig {
-                color: Some(color("#ff8800")),
                 blinking: CursorBlinking::Solid,
             }
         );
-        let invalid = parse("[cursor]\ncolor = \"orange\"\nblinking = \"beam\"").unwrap();
+        let invalid = parse("[cursor]\nblinking = \"beam\"").unwrap();
         assert_eq!(invalid.config.cursor, CursorConfig::default());
-        assert_eq!(keys(&invalid), ["cursor.color", "cursor.blinking"]);
+        assert_eq!(keys(&invalid), ["cursor.blinking"]);
         assert_eq!(
-            invalid.warnings[1].message.to_string(),
+            invalid.warnings[0].message.to_string(),
             "cursor.blinking must be one of \"blink\" | \"solid\""
         );
     }
@@ -905,77 +867,11 @@ ab = "file.save"
     }
 
     #[test]
-    fn mode_colors() {
-        // 書かなければテーマの色（どのモードも `None`）
-        assert_eq!(VimConfig::default().colors, PerMode::default());
-        let outcome = parse(
-            r##"
-[vim]
-normal_color = "#000000"
-insert_color = "#111111"
-replace_color = "#222222"
-visual_color = "#333333"
-visual_line_color = "#444444"
-visual_block_color = "#555555"
-command_color = "#666666"
-"##,
-        )
-        .unwrap();
-        assert_eq!(outcome.warnings, []);
-        let vim = outcome.config.vim;
-        assert_eq!(
-            MODES.map(|mode| vim.colors.get(mode)),
-            [
-                "#000000", "#111111", "#222222", "#333333", "#444444", "#555555", "#666666"
-            ]
-            .map(|hex| Some(color(hex)))
-        );
-        assert!(vim.mode_colors);
-        // 書いたモードだけ。VISUAL を書いても V-LINE / V-BLOCK はテーマの色のまま
-        let outcome = parse("[vim]\nvisual_color = \"#222222\"").unwrap();
-        assert_eq!(
-            outcome.config.vim.colors,
-            PerMode {
-                visual: Some(color("#222222")),
-                ..PerMode::default()
-            }
-        );
-        let invalid = parse("[vim]\ninsert_color = \"green\"\nvisual_block_color = 1").unwrap();
-        assert_eq!(invalid.config.vim.colors, PerMode::default());
-        assert_eq!(
-            keys(&invalid),
-            ["vim.insert_color", "vim.visual_block_color"]
-        );
-    }
-
-    #[test]
-    fn key_guide_color() {
-        // 書かなければテーマの色
-        assert_eq!(VimConfig::default().key_guide_color, None);
-        let outcome = parse("[vim]\nkey_guide_color = \"#123456\"").unwrap();
-        assert_eq!(outcome.warnings, []);
-        assert_eq!(outcome.config.vim.key_guide_color, Some(color("#123456")));
-        // モードの色ではないので、ほかのモードの色は変わらない
-        assert_eq!(outcome.config.vim.colors, PerMode::default());
-        let invalid = parse("[vim]\nkey_guide_color = \"gray\"").unwrap();
-        assert_eq!(invalid.config.vim.key_guide_color, None);
-        assert_eq!(keys(&invalid), ["vim.key_guide_color"]);
-    }
-
-    #[test]
     fn current_line_background() {
         assert!(AppConfig::default().editor.highlight_current_line);
-        assert_eq!(AppConfig::default().theme.current_line, None);
-        let outcome = parse(
-            "[editor]\nhighlight_current_line = false\n\n[theme]\ncurrent_line = \"#2c313a\"",
-        )
-        .unwrap();
+        let outcome = parse("[editor]\nhighlight_current_line = false").unwrap();
         assert_eq!(outcome.warnings, []);
         assert!(!outcome.config.editor.highlight_current_line);
-        assert_eq!(outcome.config.theme.current_line, Some(color("#2c313a")));
-        let invalid = parse("[theme]\ncurrent_line = \"gray\"").unwrap();
-        assert_eq!(invalid.config.theme.current_line, None);
-        assert_eq!(keys(&invalid), ["theme.current_line"]);
     }
 
     #[test]
@@ -1100,13 +996,6 @@ command_color = "#666666"
     }
 
     #[test]
-    fn empty_palette_is_invalid() {
-        let outcome = parse("[theme]\ncsv_palette = []").unwrap();
-        assert_eq!(outcome.config.theme.csv_palette, None);
-        assert_eq!(keys(&outcome), ["theme.csv_palette"]);
-    }
-
-    #[test]
     fn invalid_value_keeps_default_and_warns() {
         let outcome = parse(
             r#"
@@ -1116,7 +1005,7 @@ font_size = "big"
 tab_width = 0
 
 [theme]
-background = "red"
+preset = " "
 
 [vim]
 escape_sequences = ["jkl"]
@@ -1130,7 +1019,7 @@ escape_sequences = ["jkl"]
                 "editor.font_family",
                 "editor.font_size",
                 "editor.tab_width",
-                "theme.background",
+                "theme.preset",
                 "vim.escape_sequences"
             ]
         );
