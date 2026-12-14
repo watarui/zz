@@ -488,7 +488,8 @@ fn an_undo_with_a_patch_that_does_not_match_leaves_the_text() {
     }
 }
 
-/// 100 MB のテキストで、開く（Rope を作る）・1 文字打つ・`:%s`・元に戻す・やり直すの時間を測る。release で流す:
+/// 100 MB のテキストで、開く（Rope を作る）・1 文字打つ・`:%s`・元に戻す・やり直すと、本文の型に行ごとの編集
+/// （約 200 万）を 1 回で当てて元に戻す時間を測る。release で流す:
 /// `cargo test --release -p zz-core measure_a_giant_text -- --ignored --nocapture`
 #[test]
 #[ignore = "測るだけ（手で動かす。release で）"]
@@ -496,6 +497,8 @@ fn measure_a_giant_text() {
     use std::fmt::Write as _;
     use std::time::Instant;
 
+    use crate::text::history::EmptyLastLine;
+    use crate::text::{Edit, Selections, TextBuffer};
     use crate::vim::Event;
 
     const SIZE: usize = 100 * 1024 * 1024;
@@ -525,9 +528,22 @@ fn measure_a_giant_text() {
     report("打つモードを抜ける", started);
     keys(&mut editor, ":");
     let started = Instant::now();
-    editor.handle(Event::CommandLineSubmitted("%s/fox/cat/g".into()));
+    let handled = editor.handle(Event::CommandLineSubmitted("%s/fox/cat/g".into()));
     report(":%s/fox/cat/g", started);
     assert!(editor.text().line(0).contains("cat"));
+    let replaces = handled
+        .reaction
+        .effects()
+        .iter()
+        .filter(|effect| matches!(effect, VimEffect::Replace { .. }))
+        .count();
+    let patches = editor
+        .buffer
+        .history()
+        .clone()
+        .undo()
+        .map_or(0, |replay| replay.patches().len());
+    eprintln!("  置き換えの依頼 {replaces} 個・元に戻す段のパッチ {patches} 個");
     let started = Instant::now();
     keys(&mut editor, "u");
     report("元に戻す（:%s）", started);
@@ -536,4 +552,24 @@ fn measure_a_giant_text() {
     keys(&mut editor, "<C-r>");
     report("やり直す（:%s）", started);
     assert!(editor.text().line(0).contains("cat"));
+    // 本文の型に、行ごとの 1 つずつの編集を 1 回で当てる（後ろの行から並べるので、どの範囲も当てる前の位置のまま）
+    let edits: Vec<Edit> = (0..editor.text().line_count())
+        .rev()
+        .filter_map(|line| {
+            let at = editor.text().line(line).find("cat")?;
+            let start = editor.text().line_start(line) + at;
+            Some(Edit::new(start..start + 3, "dog"))
+        })
+        .collect();
+    let count = edits.len();
+    let mut buffer = TextBuffer::new(editor.text().clone(), &Selections::cursor(0));
+    drop(editor);
+    let started = Instant::now();
+    assert!(buffer.edit(edits, &Selections::cursor(0)).is_ok());
+    report(&format!("{count} 個の編集を 1 回で当てる"), started);
+    assert!(buffer.text().line(0).contains("dog"));
+    let started = Instant::now();
+    assert!(buffer.undo(EmptyLastLine::Uncounted).is_some());
+    report("元に戻す（その編集）", started);
+    assert!(buffer.text().line(0).contains("cat"));
 }
