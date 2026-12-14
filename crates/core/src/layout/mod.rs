@@ -2,6 +2,7 @@
 
 pub mod cache;
 pub mod cells;
+pub mod chunks;
 pub mod cursor;
 pub mod invisibles;
 pub mod line;

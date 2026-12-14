@@ -3,7 +3,9 @@
 //! - 覚えるのは、Shell が配置した文字列（[`Piece`]）の分だけ（見えている行だけを測る）
 //! - 画面の幅か、折り返すかが変わったら、折り返しだけをやり直す。タブの位置を決める値（タブの幅・空白の幅）が
 //!   変わったら、位置の表を捨てる（[`LayoutCache::fit`]）。フォントが変わったら、Shell が [`LayoutCache::clear`] で捨てる
-//! - 覚える書記素の数には上限があり、超えたら、入れたのが古いものから捨てる
+//! - 覚える書記素の数には上限があり、超えたら、入れたのが古いものから捨てる（長い行は、かたまりごとに捨てる）
+//! - 行の中身が変わったら、その行だけ捨てる。行が増えたり減ったりしたら、後ろの行の番号をずらす
+//!   （[`LayoutCache::edited`]）
 
 use std::collections::BTreeMap;
 
@@ -27,12 +29,18 @@ pub struct PieceKey {
 pub enum Part {
     /// 行の全部
     Whole,
+    /// 長い行の、番号のかたまり（[`super::chunks`]）
+    Chunk(usize),
 }
 
-/// 配置する文字列 1 つ: 行 1 つ
+/// 配置する文字列 1 つ: 行 1 つか、長い行のかたまり 1 つ
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Piece {
     key: PieceKey,
+    /// 文字列の頭（行の頭からのバイトの位置）
+    start: usize,
+    /// 行の長さ（バイト。改行を除く）
+    line_len: usize,
     text: String,
 }
 
@@ -45,6 +53,22 @@ impl Piece {
                 line,
                 part: Part::Whole,
             },
+            start: 0,
+            line_len: text.len(),
+            text,
+        }
+    }
+
+    /// 長さ `line_len` の長い行 `line` の、かたまり `chunk`（頭は行の頭から `start` バイト目、中身は `text`）
+    #[must_use]
+    pub fn chunk(line: usize, chunk: usize, start: usize, line_len: usize, text: String) -> Self {
+        Self {
+            key: PieceKey {
+                line,
+                part: Part::Chunk(chunk),
+            },
+            start,
+            line_len,
             text,
         }
     }
@@ -143,16 +167,45 @@ impl LayoutCache {
         let positions = PiecePositions::new(&piece.text, runs, screen.tab_stop());
         self.tick += 1;
         let PieceKey { line, part } = piece.key;
+        self.graphemes += positions.grapheme_count();
         match part {
             Part::Whole => {
                 self.remove_line(line);
-                self.graphemes += positions.grapheme_count();
                 let layout = LineLayout::whole(positions, wrap_width(screen));
                 let ticks = BTreeMap::from([(Part::Whole, self.tick)]);
                 self.lines.insert(line, Entry { layout, ticks });
             }
+            Part::Chunk(chunk) => {
+                // 同じ長さの、かたまりに分けた配置に足す（ほかの配置なら置き換える）
+                let fits = self
+                    .line(line)
+                    .is_some_and(|layout| layout.is_chunked() && layout.len() == piece.line_len);
+                if !fits {
+                    self.remove_line(line);
+                    let layout = LineLayout::chunked(piece.line_len, screen.space_width);
+                    let ticks = BTreeMap::new();
+                    self.lines.insert(line, Entry { layout, ticks });
+                }
+                if let Some(entry) = self.lines.get_mut(&line) {
+                    self.graphemes -= entry.layout.insert_chunk(chunk, piece.start, positions);
+                    entry.ticks.insert(part, self.tick);
+                }
+            }
         }
         self.evict();
+    }
+
+    /// 行が変わった: 変わった行を捨て、後ろの行の番号をずらす
+    pub fn edited(&mut self, change: LineChange) {
+        let lines = std::mem::take(&mut self.lines);
+        for (line, entry) in lines {
+            match change.moved(line) {
+                Some(moved) => {
+                    self.lines.insert(moved, entry);
+                }
+                None => self.graphemes -= entry.layout.grapheme_count(),
+            }
+        }
     }
 
     /// 画面に合わせる。タブの幅か空白の幅が変わったら全部捨て、画面の幅か折り返すかが変わったら、折り返しだけを
@@ -162,6 +215,18 @@ impl LayoutCache {
         match self.fit {
             Some(old) if !old.same_tabs(&fit) => self.clear(),
             Some(old) if !old.same_wrap(&fit) => {
+                // 折り返すなら行の全部が要るので、かたまりに分けた配置は捨てる
+                if screen.soft_wrap == SoftWrap::On {
+                    let chunked: Vec<usize> = self
+                        .lines
+                        .iter()
+                        .filter(|(_, entry)| entry.layout.is_chunked())
+                        .map(|(&line, _)| line)
+                        .collect();
+                    for line in chunked {
+                        self.remove_line(line);
+                    }
+                }
                 for entry in self.lines.values_mut() {
                     entry.layout.rewrap(wrap_width(screen));
                 }
@@ -198,8 +263,42 @@ impl LayoutCache {
                 .min();
             match oldest {
                 Some((tick, line, Part::Whole)) if tick < self.tick => self.remove_line(line),
+                Some((tick, line, part @ Part::Chunk(chunk))) if tick < self.tick => {
+                    if let Some(entry) = self.lines.get_mut(&line) {
+                        self.graphemes -= entry.layout.remove_chunk(chunk);
+                        entry.ticks.remove(&part);
+                        if entry.ticks.is_empty() {
+                            self.lines.remove(&line);
+                        }
+                    }
+                }
                 _ => break,
             }
+        }
+    }
+}
+
+/// 行の変わり方: 元の行 `start..old_end` が、新しい行 `start..new_end` になった（ほかの行の中身は変わらない）。
+///
+/// 1 行の中の編集は `start..start + 1` が `start..start + 1` に、行を 1 つ割ったなら `start..start + 1` が
+/// `start..start + 2` になる
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LineChange {
+    pub start: usize,
+    pub old_end: usize,
+    pub new_end: usize,
+}
+
+impl LineChange {
+    /// 元の行 `line` の、変わったあとの番号。中身が変わった行なら `None`
+    #[must_use]
+    pub fn moved(&self, line: usize) -> Option<usize> {
+        if line < self.start {
+            Some(line)
+        } else if line < self.old_end {
+            None
+        } else {
+            (line + self.new_end).checked_sub(self.old_end)
         }
     }
 }
@@ -224,11 +323,18 @@ pub(crate) mod testing {
         let piece = Piece::whole(line, text.to_string());
         cache.insert(&piece, &shaped(text), screen);
     }
+
+    /// 1 マス 10 px で配置して入れる
+    pub(crate) fn measure_piece(cache: &mut LayoutCache, piece: &Piece, screen: &Screen) {
+        cache.insert(piece, &shaped(piece.text()), screen);
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::testing::measure;
+    use proptest::prelude::*;
+
+    use super::testing::{measure, measure_piece};
     use super::*;
     use crate::layout::scroll::testing::screen;
 
@@ -303,5 +409,120 @@ mod tests {
         measure(&mut cache, 2, "b", &screen);
         assert!(cache.line(0).is_none());
         assert!(cache.line(1).is_some() && cache.line(2).is_some());
+    }
+
+    /// 長い行のかたまりは、同じ行の配置に足していき、上限を超えたら、入れたのが古いかたまりから 1 つずつ捨てる
+    #[test]
+    fn chunks_join_their_line_and_go_one_by_one() {
+        let mut cache = LayoutCache::default();
+        let screen = screen(5, SoftWrap::Off);
+        let chunk = "a".repeat(GRAPHEME_BUDGET / 4);
+        let len = chunk.len() * 8;
+        for index in [3, 1, 2] {
+            let piece = Piece::chunk(0, index, index * chunk.len(), len, chunk.clone());
+            measure_piece(&mut cache, &piece, &screen);
+        }
+        let layout = cache
+            .line(0)
+            .map(|layout| (layout.is_chunked(), layout.len()));
+        assert_eq!(layout, Some((true, len)));
+        let measured = |cache: &LayoutCache| {
+            cache.line(0).map_or_else(Vec::new, |layout| {
+                layout
+                    .measured_chunks()
+                    .iter()
+                    .map(|chunk| chunk.0)
+                    .collect()
+            })
+        };
+        assert_eq!(measured(&cache), [1, 2, 3]);
+        measure(&mut cache, 1, &chunk, &screen);
+        measure(&mut cache, 2, &chunk, &screen);
+        assert_eq!(measured(&cache), [1, 2]);
+        // 折り返すなら、かたまりに分けた配置は捨てる
+        cache.fit(&Screen {
+            soft_wrap: SoftWrap::On,
+            ..screen
+        });
+        assert!(cache.line(0).is_none());
+    }
+
+    #[test]
+    fn line_changes_move_the_lines_after_them() {
+        let split = LineChange {
+            start: 2,
+            old_end: 3,
+            new_end: 4,
+        };
+        assert_eq!(
+            [1, 2, 3, 9].map(|line| split.moved(line)),
+            [Some(1), None, Some(4), Some(10)]
+        );
+        let joined = LineChange {
+            start: 2,
+            old_end: 5,
+            new_end: 3,
+        };
+        assert_eq!(
+            [2, 4, 5].map(|line| joined.moved(line)),
+            [None, None, Some(3)]
+        );
+    }
+
+    fn line() -> impl Strategy<Value = String> {
+        proptest::collection::vec(
+            prop_oneof![Just("a"), Just("あ"), Just("\t"), Just(" ")],
+            0..30,
+        )
+        .prop_map(|parts| parts.concat())
+    }
+
+    /// 編集 1 つ: 行 `start..start + removed` を、新しい行に置き換える
+    fn edit() -> impl Strategy<Value = (usize, usize, Vec<String>)> {
+        (
+            0usize..12,
+            0usize..3,
+            proptest::collection::vec(line(), 0..3),
+        )
+    }
+
+    proptest! {
+        /// 行を足し消しして、変わった行を測り直したあとのキャッシュは、全部を測り直した結果と同じ
+        #[test]
+        fn edited_caches_match_measuring_everything_again(
+            lines in proptest::collection::vec(line(), 1..12),
+            edits in proptest::collection::vec(edit(), 1..6),
+            cells in 2u16..20,
+        ) {
+            let screen = Screen {
+                width: f32::from(cells) * 10.0,
+                ..screen(5, SoftWrap::On)
+            };
+            let mut lines = lines;
+            let mut cache = LayoutCache::default();
+            for (line, text) in lines.iter().enumerate() {
+                measure(&mut cache, line, text, &screen);
+            }
+            for (start, removed, inserted) in edits {
+                let start = start.min(lines.len());
+                let old_end = (start + removed).min(lines.len());
+                let new_end = start + inserted.len();
+                lines.splice(start..old_end, inserted);
+                cache.edited(LineChange { start, old_end, new_end });
+                for (line, text) in lines.iter().enumerate() {
+                    if cache.line(line).is_none() {
+                        measure(&mut cache, line, text, &screen);
+                    }
+                }
+                let mut fresh = LayoutCache::default();
+                for (line, text) in lines.iter().enumerate() {
+                    measure(&mut fresh, line, text, &screen);
+                }
+                let cached: Vec<_> = cache.lines().collect();
+                let measured: Vec<_> = fresh.lines().collect();
+                prop_assert_eq!(cached, measured);
+                prop_assert_eq!(cache.graphemes, fresh.graphemes);
+            }
+        }
     }
 }

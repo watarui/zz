@@ -8,6 +8,7 @@
 
 use super::as_f64;
 use super::cache::LayoutCache;
+use super::chunks::CHUNK_BYTES;
 use crate::config::TabWidth;
 use crate::text::TextSource;
 
@@ -93,6 +94,8 @@ pub struct LineRow {
 ///
 /// ふつうの行（かたまりに分けない行）では `chunk` は 0 で、`x` が行の頭からの px。長い行の中では、まだ測って
 /// いないかたまりの幅が見積もりなので、行の頭からの px で持つと、測るたびに位置がずれる。そのため、かたまりから数える
+/// （`x` は負にもなる。左端がそのかたまりより前にあるとき）。ほかの行は、この行のかたまりの頭の見積もりから
+/// 求めた px（[`Self::edge`]）だけ横に送る
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct Left {
     pub line: usize,
@@ -101,10 +104,14 @@ pub struct Left {
 }
 
 impl Left {
-    /// 行の頭からの px
+    /// 画面の左端の、行の頭からの px（長い行のかたまりの頭は見積もり）
     #[must_use]
-    pub fn edge(&self) -> f64 {
-        self.x
+    pub fn edge(&self, cache: &LayoutCache, screen: &Screen) -> f64 {
+        let start = match cache.line(self.line) {
+            Some(layout) => layout.chunk_x(self.chunk),
+            None => as_f64(self.chunk * CHUNK_BYTES) * f64::from(screen.space_width),
+        };
+        start + self.x
     }
 }
 
@@ -215,19 +222,24 @@ fn follow_left(
     } else {
         layout.right_of(offset)
     };
-    let edge = left.edge();
+    let edge = left.edge(cache, screen);
     let width = f64::from(screen.width);
+    // 見えている（画面より広い書記素は、左端が画面の左端にあれば見えているとみなす）
+    let visible = x >= edge && (right <= edge + width || (right - x > width && x <= edge));
+    if visible {
+        return left;
+    }
     let edge = if x < edge || right - x > width {
         x
-    } else if right > edge + width {
-        right - width
     } else {
-        return left;
+        right - width
     };
+    // カーソルのあるかたまりから数える
+    let chunk = layout.chunk_at_x(x);
     Left {
         line,
-        chunk: 0,
-        x: edge,
+        chunk,
+        x: edge - layout.chunk_x(chunk),
     }
 }
 
@@ -374,6 +386,38 @@ mod tests {
         assert_eq!(follow(scroll, 10, &text, &screen, &cache).left.x, 100.0);
         // 行の終わりは空白 1 つの幅
         assert_eq!(follow(scroll, 100, &text, &screen, &cache).left.x, 810.0);
+    }
+
+    /// 長い行の中では、横に送った量を、カーソルのあるかたまりから数える
+    #[test]
+    fn following_inside_a_long_line_counts_from_the_cursor_chunk() {
+        use crate::layout::cache::Piece;
+        use crate::layout::cache::testing::measure_piece;
+        let long = "a".repeat(5000);
+        let text = StringText::new(long.clone());
+        let screen = Screen {
+            space_width: 5.0,
+            ..screen(4, SoftWrap::Off)
+        };
+        let mut cache = LayoutCache::default();
+        let chunk = Piece::chunk(0, 3, 3072, 5000, long[3072..4096].to_string());
+        measure_piece(&mut cache, &chunk, &screen);
+        let scroll = follow(Scroll::default(), 3100, &text, &screen, &cache);
+        // かたまり 3 の頭は 3 × 1,024 × 5 px と見積もる。29 バイト目の右端（290 px）が画面の右端（200 px）
+        assert_eq!(
+            scroll.left,
+            Left {
+                line: 0,
+                chunk: 3,
+                x: 90.0
+            }
+        );
+        assert_eq!(scroll.left.edge(&cache, &screen), 15360.0 + 90.0);
+        // 前のかたまりを測って見積もりが変わっても、かたまりの中の位置は変わらない
+        let before = Piece::chunk(0, 2, 2048, 5000, long[2048..3072].to_string());
+        measure_piece(&mut cache, &before, &screen);
+        assert_eq!(follow(scroll, 3100, &text, &screen, &cache), scroll);
+        assert_eq!(scroll.left.edge(&cache, &screen), 20480.0 + 90.0);
     }
 
     fn wrapped_text() -> impl Strategy<Value = Vec<usize>> {
