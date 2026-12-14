@@ -282,6 +282,22 @@ fn writing_is_not_available_yet(cx: &mut TestAppContext) {
     assert_eq!(text(&tab, cx), "abc");
 }
 
+/// `:wa` は、保存していない変更のあるテキストのタブを書けなかったと知らせる（黙って飛ばさない）
+#[gpui_kit::test]
+fn write_all_says_text_tabs_were_not_saved(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "one\n"));
+    let (workspace, cx) = open_window(cx, &host, None, text_pane_config());
+    open_path(&workspace, cx, "/w/a.txt");
+    let tab = selected_tab(&workspace, cx);
+    keys(cx, "x:wa<enter>");
+    assert_eq!(
+        message(&tab, cx).as_deref(),
+        Some("Not available in this view yet: saving a.txt"),
+        "{}",
+        summary(&tab, cx)
+    );
+}
+
 /// Vim の知らせ（見つからない検索）を、画面の下の 1 行に出す
 #[gpui_kit::test]
 fn vim_notices_are_shown(cx: &mut TestAppContext) {
