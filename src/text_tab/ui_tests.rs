@@ -6,7 +6,7 @@ use std::sync::Arc;
 use gpui_kit::{Entity, EntityInputHandler as _, TestAppContext, VisualTestContext};
 use zz_core::app::document::{Access, Document, Location};
 use zz_core::app::tabs::{Pin, Tab, TabId};
-use zz_core::config::AppConfig;
+use zz_core::config::{AppConfig, KeyStyle};
 use zz_core::layout::view::CursorShape;
 use zz_core::vim::ModeKind;
 
@@ -15,7 +15,7 @@ use super::testing::{open_window, selected_tab, summary, text_pane_config};
 use crate::actions::CloseTab;
 use crate::host::memory::MemoryHost;
 use crate::host::{Session, SessionTab};
-use crate::test_support::{act, clipboard, keys, set_clipboard};
+use crate::test_support::{act, clipboard, keys, press, primary, set_clipboard};
 use crate::workspace::Workspace;
 
 /// 中身 `text` の無題のタブ 1 つのセッション
@@ -122,21 +122,13 @@ fn a_table_opens_in_the_document_view_even_with_the_setting(cx: &mut TestAppCont
     assert!(!text_tab);
 }
 
-/// 読み取り専用で残したタブは、設定を入れても文書の画面で開く（テキストのタブは編集を止められない）
+/// 読み取り専用で残したタブも、設定を入れればテキストのタブで開く（編集はテキストのタブが止める）
 #[gpui_kit::test]
-fn a_read_only_tab_opens_in_the_document_view_even_with_the_setting(cx: &mut TestAppContext) {
-    let host = Arc::new(MemoryHost::default());
-    let mut session = untitled_session("memo");
-    session.tabs[0].snapshot.access = Access::ReadOnly;
-    let (workspace, cx) = open_window(cx, &host, Some(session), text_pane_config());
-    let (document, text_tab) = cx.update(|_, cx| {
-        let workspace = workspace.read(cx);
-        (
-            workspace.selected_document().is_some(),
-            workspace.selected_text_tab().is_some(),
-        )
-    });
-    assert!(document && !text_tab);
+fn a_read_only_tab_opens_in_a_text_tab_with_the_setting(cx: &mut TestAppContext) {
+    let (tab, cx) = open_read_only(cx, "memo");
+    let read_only = cx.update(|_, cx| tab.read(cx).is_read_only());
+    assert!(read_only);
+    assert_eq!(text(&tab, cx), "memo");
 }
 
 /// 残した無題のタブはテキストのタブで戻り、本文の画面が描き、本文をセッションに残し直す
@@ -547,4 +539,129 @@ fn input_handler_calls_in_normal_mode_change_nothing(cx: &mut TestAppContext) {
     });
     assert_eq!(text(&tab, cx), "abc");
     assert_eq!(mode(&tab, cx), ModeKind::Normal);
+}
+
+// ---- 元に戻す・やり直す ----
+
+/// 元に戻すのショートカット（アプリの修飾キーと Z）も、Insert モードで当たる
+#[gpui_kit::test]
+fn the_undo_shortcut_works_in_insert_mode(cx: &mut TestAppContext) {
+    let (_, tab, cx) = open_text(cx, "abc");
+    keys(cx, "xA");
+    press(cx, &primary("z"));
+    assert_eq!(text(&tab, cx), "abc", "{}", summary(&tab, cx));
+    assert_eq!(mode(&tab, cx), ModeKind::Insert);
+}
+
+// ---- Vim を切ったとき ----
+
+/// Vim を切った設定で、中身 `text` の無題のタブを開く
+fn open_plain<'a>(
+    cx: &'a mut TestAppContext,
+    text: &str,
+) -> (Entity<TextTab>, &'a mut VisualTestContext) {
+    let host = Arc::new(MemoryHost::default());
+    let config = AppConfig {
+        keymap: KeyStyle::Plain,
+        ..text_pane_config()
+    };
+    let (workspace, cx) = open_window(cx, &host, Some(untitled_session(text)), config);
+    let tab = selected_tab(&workspace, cx);
+    (tab, cx)
+}
+
+/// 文字はそのまま入る（IME の受け口が受ける）。カーソルは縦線
+#[gpui_kit::test]
+fn vim_off_types_characters(cx: &mut TestAppContext) {
+    let (tab, cx) = open_plain(cx, "");
+    keys(cx, "ijk");
+    assert_eq!(text(&tab, cx), "ijk", "{}", summary(&tab, cx));
+    let shapes = cx.update(|_, cx| tab.read(cx).pane().read(cx).drawn_cursors());
+    assert_eq!(shapes, [(3, CursorShape::Bar)]);
+}
+
+/// 矢印・Home・End で動く
+#[gpui_kit::test]
+fn vim_off_moves_with_arrows(cx: &mut TestAppContext) {
+    let (tab, cx) = open_plain(cx, "abc\ndef");
+    keys(cx, "<right><down>");
+    assert_eq!(cursor(&tab, cx), 5, "{}", summary(&tab, cx));
+    keys(cx, "<end>");
+    assert_eq!(cursor(&tab, cx), 7, "{}", summary(&tab, cx));
+    keys(cx, "<home><left>");
+    assert_eq!(cursor(&tab, cx), 3, "{}", summary(&tab, cx));
+}
+
+/// Backspace・Enter で編集する
+#[gpui_kit::test]
+fn vim_off_edits_with_backspace_and_enter(cx: &mut TestAppContext) {
+    let (tab, cx) = open_plain(cx, "abc");
+    keys(cx, "<end><bs><enter>x");
+    assert_eq!(text(&tab, cx), "ab\nx", "{}", summary(&tab, cx));
+}
+
+/// Shift を押しながらの矢印で選び、Esc で外す
+#[gpui_kit::test]
+fn vim_off_selects_with_shift_arrows(cx: &mut TestAppContext) {
+    let (tab, cx) = open_plain(cx, "abc");
+    keys(cx, "<s-right><s-right>");
+    assert_eq!(
+        cx.update(|_, cx| tab.read(cx).selected()),
+        0..2,
+        "{}",
+        summary(&tab, cx)
+    );
+    keys(cx, "<esc>");
+    assert_eq!(cx.update(|_, cx| tab.read(cx).selected()), 2..2);
+}
+
+/// IME の受け口を登録し、変換して確定した文字が入る
+#[gpui_kit::test]
+fn vim_off_takes_composition(cx: &mut TestAppContext) {
+    let (tab, cx) = open_plain(cx, "");
+    assert!(probe_input_handler(cx));
+    ime(&tab, cx, |tab, window, cx| {
+        tab.replace_and_mark_text_in_range(None, "にほ", None, window, cx);
+        tab.replace_text_in_range(None, "日本", window, cx);
+    });
+    assert_eq!(text(&tab, cx), "x日本", "{}", summary(&tab, cx));
+}
+
+// ---- 読み取り専用 ----
+
+/// 読み取り専用の無題のタブを、テキストのタブで開く
+fn open_read_only<'a>(
+    cx: &'a mut TestAppContext,
+    text: &str,
+) -> (Entity<TextTab>, &'a mut VisualTestContext) {
+    let host = Arc::new(MemoryHost::default());
+    let mut session = untitled_session(text);
+    session.tabs[0].snapshot.access = Access::ReadOnly;
+    let (workspace, cx) = open_window(cx, &host, Some(session), text_pane_config());
+    let tab = selected_tab(&workspace, cx);
+    (tab, cx)
+}
+
+const BLOCKED: &str = "Cannot edit: the tab is read-only";
+
+/// Vim のキーの編集を止め、止めたと知らせる
+#[gpui_kit::test]
+fn read_only_blocks_vim_keys(cx: &mut TestAppContext) {
+    let (tab, cx) = open_read_only(cx, "abc");
+    keys(cx, "x");
+    assert_eq!(text(&tab, cx), "abc");
+    assert_eq!(message(&tab, cx).as_deref(), Some(BLOCKED));
+}
+
+/// Insert モードに入れず、IME の受け口も登録しない
+#[gpui_kit::test]
+fn read_only_blocks_insert_mode_and_ime(cx: &mut TestAppContext) {
+    let (tab, cx) = open_read_only(cx, "abc");
+    keys(cx, "i");
+    assert_eq!(mode(&tab, cx), ModeKind::Normal);
+    assert!(!probe_input_handler(cx));
+    ime(&tab, cx, |tab, window, cx| {
+        tab.replace_text_in_range(None, "か", window, cx);
+    });
+    assert_eq!(text(&tab, cx), "abc");
 }

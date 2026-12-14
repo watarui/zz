@@ -472,11 +472,13 @@ impl HeadlessEditor {
     /// 変える操作を止めている間（[`Editing::Blocked`]）は受けない。Shell は、受けるときだけ IME の受け口を登録する
     #[must_use]
     pub fn accepts_composition(&self) -> bool {
-        self.editing == Editing::Allowed && self.typing()
+        self.editing == Editing::Allowed && self.typing_directly()
     }
 
-    /// 文字を打つ状態か: Vim を切っているか、文字を打てるモード（Insert・置換モード）
-    fn typing(&self) -> bool {
+    /// エディタとして直に文字を打つ状態か: Vim を切っているか、文字を打てるモード（Insert・置換モード）。複数の
+    /// 選択を足すコマンドは、この間だけ使える（Vim の Normal・Visual モードは選択を 1 つとして扱う）
+    #[must_use]
+    pub fn typing_directly(&self) -> bool {
         self.keys == KeyStyle::Plain || self.mode().types_text()
     }
 
@@ -826,7 +828,7 @@ impl HeadlessEditor {
             _ => return Taken::Nobody,
         };
         // Vim はどのモードでも Delete・Home・End を受けない。打つモードの間だけ、エディタの打鍵として当てる
-        if matches!(key, Key::Delete | Key::Home | Key::End) && !self.typing() {
+        if matches!(key, Key::Delete | Key::Home | Key::End) && !self.typing_directly() {
             return Taken::Nobody;
         }
         let edits = matches!(

@@ -1409,7 +1409,7 @@ impl Workspace {
     }
 
     /// 開くものを、テキストのタブ（本文の画面）で開くか。設定の `editor.text_pane` を入れていて、読んだもの
-    /// （無題・ファイル・戻したタブ）が、表でもプレビューでもなく、読み取り専用でないテキストのときだけ。仮の画面と
+    /// （無題・ファイル・戻したタブ）が、表でもプレビューでもないテキストのときだけ。仮の画面と
     /// キーの一覧は文書の画面で開く。設定はここでだけ読む（開いているタブは入れ替えない）
     fn text_tab_of(&self, open: Open) -> TabKind {
         if !self.config.editor.text_pane {
@@ -1429,9 +1429,7 @@ impl Workspace {
             } => ((**document).clone(), text.clone(), *cursor),
             Open::Keys(_) | Open::Placeholder(_) => return TabKind::Document(open),
         };
-        let text_only = document.table(&self.config).is_none()
-            && !document.previews()
-            && document.access() == zz_core::app::document::Access::Editable;
+        let text_only = document.table(&self.config).is_none() && !document.previews();
         if !text_only {
             return TabKind::Document(open);
         }

@@ -4,12 +4,14 @@
 
 use gpui_kit::{App, Context, Keystroke, KeystrokeEvent, Window};
 use zz_core::config::KeyStyle;
-use zz_core::key::{Key, KeyInput, Modifier};
-use zz_core::vim::{Event, ModeKind, Taken};
+use zz_core::key::{KeyInput, Modifier};
+use zz_core::text::Selections;
+use zz_core::vim::{Event, ModeKind};
 
 use super::{ClipboardState, MessageLine, TextTab};
 use crate::key_route::{
-    HistoryKeys, KeyRoute, UserKeys, alias_of, app_binds, route, types_text, vim_takes_alias,
+    HistoryKeys, KeyRoute, UserKeys, alias_of, app_binds, key_input, route, types_text,
+    vim_takes_alias,
 };
 
 impl TextTab {
@@ -60,37 +62,50 @@ impl TextTab {
             &history,
         );
         let to = give_way_to_app(&event.keystroke, to, vim, window, cx);
-        // 文字を打てるモードで打った文字は、IME の受け口が確定した文字として受ける（[`super::ime`]）
-        if matches!(to, KeyRoute::Vim(_)) && self.takes_text_input() && types_text(&event.keystroke)
-        {
+        // 文字を打てるモード（Vim を切っているときも）で打った文字は、IME の受け口が確定した文字として受ける
+        // （[`super::ime`]）
+        let typed = types_text(&event.keystroke);
+        if matches!(to, KeyRoute::Vim(_) | KeyRoute::Pass) && self.takes_text_input() && typed {
             return false;
         }
         match to {
-            KeyRoute::Pass | KeyRoute::Deselect | KeyRoute::List(_) => false,
-            KeyRoute::Undo => self.rewind_key('u', Modifier::None, window, cx),
-            KeyRoute::Redo => self.rewind_key('r', Modifier::Control, window, cx),
-            KeyRoute::Vim(input) => self.press(input, window, cx),
+            KeyRoute::Pass => match vim {
+                // Vim を切っていれば、修飾キーなし・Shift だけのキーをエディタの打鍵として渡す（ほかはアプリの
+                // ショートカット）
+                None => key_input(&event.keystroke, self.clock.now())
+                    .filter(|input| matches!(input.modifier, Modifier::None | Modifier::Shift))
+                    .is_some_and(|input| self.press(input, window, cx)),
+                Some(_) => false,
+            },
+            // Vim を切っているときの Esc: 選択を外し、カーソルを選択の動く側の端に置く
+            KeyRoute::Deselect => {
+                let head = self.editor.buffer().selections().primary().head();
+                self.select(&Selections::cursor(head), window, cx);
+                true
+            }
+            KeyRoute::Undo => self.rewind(true, window, cx),
+            KeyRoute::Redo => self.rewind(false, window, cx),
+            // Vim を切っているときの Enter・Tab（リストの項目の続きは、まだこの画面にないので、ただのキーとして渡す）
+            KeyRoute::Vim(input) | KeyRoute::List(input) => self.press(input, window, cx),
         }
     }
 
-    /// 元に戻す・やり直すのショートカット: Normal モードなら、Vim の `u`・`Ctrl-R` として渡す。ほかのモードでは
-    /// 受けない（Core の画面のないエディタは、Vim を通さずに元に戻す入口を持たない）
-    fn rewind_key(
+    /// 元に戻す・やり直す（ショートカットとアプリのコマンド。`undo` が false ならやり直す）: どのモードでも、Vim の
+    /// キーを通さずに Core の履歴で当てる。だれかが受けたら true
+    pub(super) fn rewind(
         &mut self,
-        key: char,
-        modifier: Modifier,
+        undo: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if self.editor.mode() != ModeKind::Normal {
-            return false;
-        }
-        let input = KeyInput {
-            key: Key::Char(key),
-            modifier,
-            at: self.clock.now(),
+        self.message = MessageLine::Empty;
+        self.prepare(cx);
+        let pressed = if undo {
+            self.editor.undo_outside_vim()
+        } else {
+            self.editor.redo_outside_vim()
         };
-        self.press(input, window, cx)
+        self.finish(pressed, window, cx)
     }
 
     /// Core にキーを渡し、返った依頼を実行する。だれかが受けたら true
@@ -104,9 +119,7 @@ impl TextTab {
         self.read_clipboard(cx);
         self.prepare(cx);
         let pressed = self.editor.press(input);
-        let taken = pressed.taken;
-        self.after_press(pressed.requests, window, cx);
-        taken != Taken::Nobody
+        self.finish(pressed, window, cx)
     }
 
     /// このタブで写したあと・選んだあとに読んでいない OS のクリップボードを読み、Vim のレジスタに渡す

@@ -27,7 +27,7 @@ use zz_core::key::Millis;
 use zz_core::layout::scroll::SoftWrap;
 use zz_core::text::history::Revision;
 use zz_core::text::{RopeText, TextSource as _};
-use zz_core::vim::{Event, HeadlessEditor, TabRequest};
+use zz_core::vim::{Editing, Event, HeadlessEditor, Pressed, TabRequest, Taken, VimEffect};
 
 use crate::host::{SessionText, TextVersion};
 use crate::text_pane::{Reach, TextPane};
@@ -119,6 +119,7 @@ impl TextTab {
         let mut editor = HeadlessEditor::new(text, cursor, settings);
         // Normal モードにして、カーソルを置ける位置に直す（返る依頼はない）
         let _ = editor.handle(Event::Activated);
+        editor.set_key_style(config.keymap);
         let soft_wrap = if document.soft_wraps(&config) {
             SoftWrap::On
         } else {
@@ -231,6 +232,7 @@ impl TextTab {
             .document
             .vim_settings(&config, crate::registry::leader(&config));
         self.editor.set_settings(settings);
+        self.editor.set_key_style(config.keymap);
         self.config = config;
         cx.notify();
     }
@@ -277,10 +279,44 @@ impl TextTab {
             .update(cx, |pane, cx| pane.edited(text, &changes, &language, cx));
     }
 
-    /// Core の入口を呼ぶ前に、最後に描いた画面の見えている範囲と折り返した行の段を渡す（`H` `L` `Ctrl-F` `gj` など）
+    /// Core の入口を呼ぶ前に、最後に描いた画面の見えている範囲と折り返した行の段（`H` `L` `Ctrl-F` `gj` など）と、
+    /// テキストを変える操作を通すか（読み取り専用のタブ・git の状態を待っている間は止める）を渡す
     fn prepare(&mut self, cx: &App) {
         let pane = self.pane.read(cx);
         self.editor.set_screen(pane.viewport(), pane.screen_rows());
+        let editing = if self.document.blocks_edits() {
+            Editing::Blocked
+        } else {
+            Editing::Allowed
+        };
+        self.editor.set_editing(editing);
+    }
+
+    /// Core の入口が返したあと: 止めたなら止めたと知らせ、返った依頼を実行する。だれかが受けたら（止めたときも）
+    /// true
+    fn finish(&mut self, pressed: Pressed, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Pressed { taken, requests } = pressed;
+        if taken == Taken::Blocked {
+            let notice = self.document.blocked_edit_notice();
+            self.set_notice(
+                notice.message().to_string(),
+                Severity::of_error(notice.is_error()),
+            );
+        }
+        self.after_press(requests, window, cx);
+        taken != Taken::Nobody
+    }
+
+    /// Vim の外で選択を置いた（マウス・次の同じ語を選ぶ）: Core に渡して Vim に知らせ、返った依頼を実行する
+    fn select(
+        &mut self,
+        selections: &zz_core::text::Selections,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.prepare(cx);
+        let requests: Vec<VimEffect> = self.editor.select(selections);
+        self.after_press(requests, window, cx);
     }
 
     /// 選択の一覧と、Core が決める塗り方・カーソルの形と、IME の変換中の文字の範囲を、本文の画面に渡す
