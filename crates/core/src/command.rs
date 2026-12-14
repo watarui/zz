@@ -104,9 +104,6 @@ command_ids! {
     SelectAll => "edit.select_all",
     SelectNextOccurrence => "edit.select_next_occurrence",
     RevertChange => "edit.revert_change",
-    // 固定長のレコードの項目の入力欄
-    EditRecordField => "records.edit_field",
-    CancelRecordFieldEdit => "records.cancel_field_edit",
     // 表示の切り替え
     ToggleSoftWrap => "edit.toggle_soft_wrap",
     ToggleLineNumbers => "edit.toggle_line_numbers",

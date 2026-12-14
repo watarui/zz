@@ -135,8 +135,8 @@ impl DocumentView {
         Ok(())
     }
 
-    /// フォーカスのある、場面が日本語入力の文字を入れられる入力欄（本文・Vim のコマンドライン・検索バーの 2 つの欄・
-    /// レコードの項目の入力欄）。ほか（表のセル・絞り込み・並べ替え、ウインドウの問いなど）なら `None`
+    /// フォーカスのある、場面が日本語入力の文字を入れられる入力欄（本文・Vim のコマンドライン・検索バーの 2 つの欄）。
+    /// ほか（表のセル・絞り込み・並べ替え、ウインドウの問いなど）なら `None`
     fn focused_input(&self, window: &Window, cx: &App) -> Option<TextInput> {
         let focused =
             |input: &&Entity<InputState>| input.read(cx).focus_handle(cx).is_focused(window);
@@ -147,11 +147,6 @@ impl DocumentView {
             .into_iter()
             .find(focused)
             .or_else(|| self.find.focused_input(window, cx))
-            .or_else(|| {
-                self.field_edit
-                    .has_focus(window, cx)
-                    .then(|| self.field_edit.input())
-            })
             .map(|input| TextInput::Line(input.clone()))
     }
 }
@@ -169,7 +164,7 @@ enum Ime {
 enum TextInput {
     /// 本文の入力欄
     Body(Entity<EditorState>),
-    /// 1 行の入力欄（Vim のコマンドライン・検索バー・レコードの項目）
+    /// 1 行の入力欄（Vim のコマンドライン・検索バー）
     Line(Entity<InputState>),
 }
 

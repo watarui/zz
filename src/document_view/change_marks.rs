@@ -621,7 +621,8 @@ impl ChangeMarksView {
         self.shown = hunks;
     }
 
-    /// 帯の場所を取っているか（長さの印が、上に出し直すかを決めるのにも読む）
+    /// 帯の場所を取っているか（テストで確かめる）
+    #[cfg(test)]
     pub(super) fn has_strip(&self) -> bool {
         matches!(self.strip, Strip::Reserved { .. })
     }

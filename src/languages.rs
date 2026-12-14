@@ -11,8 +11,6 @@ use std::path::Path;
 use std::sync::{Arc, LazyLock, PoisonError, RwLock};
 
 use zz_core::app::document::LanguageChoice;
-#[cfg(test)]
-use zz_core::syntax::LanguageDefinition;
 use zz_core::syntax::{Language, Languages};
 
 use crate::i18n::t;
@@ -30,60 +28,11 @@ pub fn current() -> Arc<Languages> {
         .clone()
 }
 
-/// 今の一覧を入れ替える
-fn replace(languages: Languages) {
-    *CURRENT.write().unwrap_or_else(PoisonError::into_inner) = Arc::new(languages);
-}
-
 /// 一覧を入れ替える（I/O ワーカーが読んだ定義の一覧。組み込みの言語に、利用者の定義を足したもの）。
 ///
-/// 開いているタブが持つ `Language` はそのまま使える（定義への参照を自分で持っている）。テストでは、覚えさせた定義
-/// （`keep_for_tests`）も足し直す
+/// 開いているタブが持つ `Language` はそのまま使える（定義への参照を自分で持っている）
 pub fn install(languages: Languages) {
-    #[cfg(test)]
-    let mut languages = languages;
-    #[cfg(test)]
-    let _kept = add_kept_for_tests(&mut languages);
-    replace(languages);
-}
-
-/// テストが覚えさせた定義（[`keep_for_tests`]）
-#[cfg(test)]
-static KEPT_FOR_TESTS: std::sync::Mutex<Vec<LanguageDefinition>> =
-    std::sync::Mutex::new(Vec::new());
-
-/// 定義を今の一覧に足し、このあと一覧を入れ替えても（[`install`]）足し直す。
-///
-/// 一覧はプロセスに 1 つで、並べて動くほかのテストが組み込みの一覧に戻すので、ファイルを開くときの判定に作り話の
-/// 言語を当てたいテストはこれを使う（名前と拡張子がほかに当たらない作り話の定義だけを渡す）
-#[cfg(test)]
-pub fn keep_for_tests(definition: LanguageDefinition) {
-    let mut kept = KEPT_FOR_TESTS
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner);
-    kept.retain(|known| known.name() != definition.name());
-    kept.push(definition);
-    // 覚えた定義を足すのと一覧を入れ替えるのを、ほかのテストの入れ替えと重ねない（覚えている間に入れ替える）
-    let mut languages = (*current()).clone();
-    for definition in kept.iter() {
-        languages.add(definition.clone());
-    }
-    replace(languages);
-}
-
-/// 覚えた定義を `languages` に足す。返すものを持っている間は、ほかのテストが覚えさせられない（一覧を入れ替え
-/// 終えるまで持つ）
-#[cfg(test)]
-fn add_kept_for_tests(
-    languages: &mut Languages,
-) -> std::sync::MutexGuard<'static, Vec<LanguageDefinition>> {
-    let kept = KEPT_FOR_TESTS
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner);
-    for definition in kept.iter() {
-        languages.add(definition.clone());
-    }
-    kept
+    *CURRENT.write().unwrap_or_else(PoisonError::into_inner) = Arc::new(languages);
 }
 
 /// パスと中身から言語を決める（パスから決まらなければ、中身の 1 行目から）。相対パスは絶対パスにしてから当てる

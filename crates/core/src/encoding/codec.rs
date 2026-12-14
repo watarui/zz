@@ -317,8 +317,7 @@ impl EncodedChar {
 
 /// 1 文字を、その文字コードのバイト列にする（BOM は付けない）。表せなければ `None`。
 ///
-/// [`encode`] と同じ変換を、文字ごとに写さずにする（固定長のレコードの桁をバイトで数えるとき、文字ごとの幅を
-/// 「全角は 2」のような決まりでなく、実際に符号化して求める）
+/// [`encode`] と同じ変換を、文字ごとに写さずにする
 #[must_use]
 pub fn encode_char(character: char, encoding: TextEncoding) -> Option<EncodedChar> {
     let mut bytes = [0; 4];

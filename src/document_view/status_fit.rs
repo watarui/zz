@@ -1,9 +1,9 @@
 //! 狭いウインドウのステータスバーの収め方（[`zz_core::layout::status_fit`]）に渡す幅を測る。
 //!
 //! 縮めない物（モード表示・位置・ボタン）の幅は、配置したあと（prepaint）でないと分からない。そこで、描いた
-//! フレームで測って覚え、次に描くときの収め方をそれで決める。文（通知メッセージ・レコードの案内・キーガイドの
-//! 案内）の幅は、覚えたステータスバーの文字の形（フォントと大きさ）で、描くときに今の文を組んで測る（切り詰めて
-//! 描いていても、切り詰めない幅が要るため）。
+//! フレームで測って覚え、次に描くときの収め方をそれで決める。文（通知メッセージ・キーガイドの案内）の幅は、
+//! 覚えたステータスバーの文字の形（フォントと大きさ）で、描くときに今の文を組んで測る（切り詰めて描いていても、
+//! 切り詰めない幅が要るため）。
 //!
 //! 配置したあとに測り直して決めた収め方が、そのフレームで使ったものと違えば、もう 1 度描く。収め方は縮めない物の
 //! 幅を変えないので、2 度目で落ち着く。
@@ -33,8 +33,6 @@ pub(super) const HINT_WEIGHT: FontWeight = FontWeight::MEDIUM;
 pub(super) struct StatusTexts {
     /// モード表示の右の文（打ちかけのキーと通知メッセージ。検索の間は空）
     pub notice: String,
-    /// レコードの案内（固定長のレコードのタブだけ）
-    pub records: Option<String>,
     /// キーガイドの案内に出すキー（案内を出すタブだけ）
     pub hint: Option<String>,
     /// 選択の要約を描くなら、その右の間（描かないなら 0）
@@ -48,7 +46,7 @@ struct Placed {
     bar: f32,
     /// 左側の、左端から最後の子（通知メッセージか、検索の入力欄）の左端までの幅（間を含む）
     left: f32,
-    /// 縮めない右側の、位置の左端から、レコードの案内の左端（なければ最後のボタンの右端）までの幅
+    /// 縮めない右側の、位置の左端から最後のボタンの右端までの幅
     right: f32,
     /// ステータスバーの文字のフォント
     font: Font,
@@ -99,10 +97,6 @@ impl StatusMeasure {
                 + placed.right
                 + length(END_PAD),
             notice: width(&texts.notice, &placed.font),
-            records: texts
-                .records
-                .as_deref()
-                .map_or(0., |records| width(records, &placed.font)),
             key_guide_hint: texts.hint.as_deref().map(|keys| {
                 length(ITEM_GAP) + width(keys, &hint_font) + length(HINT_PAD) * 2. - length(END_PAD)
             }),
@@ -121,17 +115,14 @@ impl StatusMeasure {
         }
     }
 
-    /// 縮めない右側（位置・ボタン・レコードの案内）に付ける: 子を配置したら、位置の左端から、レコードの案内の左端
-    /// （`records` が偽なら最後のボタンの右端）までの幅を覚える
+    /// 縮めない右側（位置・ボタン）に付ける: 子を配置したら、位置の左端から最後のボタンの右端までの幅を覚える
     pub(super) fn measure_fixed(
         self: &Rc<Self>,
-        records: bool,
     ) -> impl Fn(Vec<Bounds<Pixels>>, &mut Window, &mut App) + 'static {
         let this = Rc::clone(self);
         move |children, _, _| {
             if let (Some(first), Some(last)) = (children.first(), children.last()) {
-                let end = if records { last.left() } else { last.right() };
-                this.right.set(f32::from(end - first.left()));
+                this.right.set(f32::from(last.right() - first.left()));
             }
         }
     }

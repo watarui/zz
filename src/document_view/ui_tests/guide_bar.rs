@@ -2,8 +2,7 @@
 //!
 //! 中身（`GuideKind::of`・`table_guide`・`json_guide`）は `zz-core`（`app::guide`・`json_outline`）、文は
 //! `document_view::guide_bar` のテストで確かめている。ここでは画面とのつなぎ込み（出すタブと出さないタブ・設定・
-//! 本文の高さ・裏で作る索引と打ってから待つこと・JSON Lines・大きい JSON・言語の切り替え）を確かめる。固定長の
-//! レコードの種類は `records.rs` と `field_edit.rs` のテストで確かめている。
+//! 本文の高さ・裏で作る索引と打ってから待つこと・JSON Lines・大きい JSON・言語の切り替え）を確かめる。
 
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{Entity, Pixels, TestAppContext, VisualTestContext, px};
@@ -14,7 +13,6 @@ use zz_core::syntax::{Language, Languages};
 
 use super::super::DocumentView;
 use super::super::guide_bar::{GUIDE_BAR_ID, GuideText, Tone};
-use super::records::open_records;
 use super::{open, text_view};
 use crate::actions::ToggleTable;
 use crate::test_support::{act, capture_log, keys};
@@ -116,13 +114,6 @@ fn turning_the_setting_off_hides_the_csv_guide(cx: &mut TestAppContext) {
 fn turning_the_setting_off_hides_the_json_guide(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.json", JSON, guide_bar_off);
     assert_eq!(left(&view, cx), None);
-}
-
-/// 設定を切っても、固定長のレコードでは出す（行の長さを確かめるための表示）
-#[gpui_kit::test]
-fn turning_the_setting_off_keeps_the_records_guide(cx: &mut TestAppContext) {
-    let (view, cx) = open_records(cx, guide_bar_off);
-    assert!(left(&view, cx).is_some());
 }
 
 /// 案内バーの分だけ、本文の高さが 24 px 減る。設定を切れば戻る

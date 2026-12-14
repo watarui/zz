@@ -3,56 +3,22 @@
 //! 結果の正しさは各モジュールのテストが見る。ここで見るのは「どんな入力でも panic しない」ことだけ
 //! （利用者が書いた設定・テーマ・言語の定義、開いたファイルの中身は、どれも壊れていることがある）。
 //!
-//! でたらめな文字列だけでは入口で弾かれて奥まで届かないので、本物のひな形（設定・組み込みの言語の定義）と
-//! 固定長のレコードの定義の例の、値を入れ替えたものも作る。`ExCommand::parse` は `vim` の中のテスト（`vim/ex.rs`）にある。
+//! でたらめな文字列だけでは入口で弾かれて奥まで届かないので、本物のひな形（設定・組み込みの言語の定義）の、値を
+//! 入れ替えたものも作る。`ExCommand::parse` は `vim` の中のテスト（`vim/ex.rs`）にある。
 
 use proptest::prelude::*;
 
-use crate::app::field_edit::{FieldEdit, FieldEditEvent};
 use crate::app::guide::json_line_guide;
-use crate::app::records::{check, line_bytes, readout, save_concerns};
 use crate::config::TEMPLATE;
 use crate::encoding::{
-    CodeWidths, LineEnding, OriginalBytes, SaveLineEndings, TextEncoding, decode, decode_as,
-    encode_with, original_bytes,
+    LineEnding, OriginalBytes, SaveLineEndings, TextEncoding, decode, decode_as, encode_with,
+    original_bytes,
 };
 use crate::json_outline::JsonOutline;
 use crate::jsonc;
-use crate::records::{FieldFormat, RecordKind};
 use crate::sheet::{CellPos, Delimiter, Sheet};
 use crate::syntax::LanguageDefinition;
-use crate::syntax::lines::LineScanner;
 use crate::syntax::registry::BUILTIN;
-use crate::text::StringText;
-use crate::user_text::UserText;
-
-/// 固定長のレコードの言語の定義（作り話）。値を入れ替えやすいよう、1 行に 1 つのキーで書く
-const RECORDS_DEFINITION: &str = r#"
-name = "Sample Records"
-[records]
-width = 40
-unit = "byte"
-encoding = "Shift_JIS"
-line_ending = "CRLF"
-[[records.kind]]
-name = "Header"
-[[records.kind.when]]
-at = 1
-len = 2
-is = ["01"]
-[[records.kind.fields]]
-name = "Kind"
-at = 1
-len = 2
-values = { "01" = "Header" }
-[[records.kind.fields]]
-name = "Amount"
-at = 7
-len = 12
-align = "right"
-pad = "0"
-format = "decimal2"
-"#;
 
 /// 区切りや引用符など、解析の分かれ目になる文字に寄せた文字列
 fn tricky_text(max: usize) -> impl Strategy<Value = String> {
@@ -181,66 +147,6 @@ proptest! {
     ) {
         let text = replace_values(BUILTIN[builtin], &values);
         let _ = LanguageDefinition::parse(&text);
-    }
-
-    /// 固定長のレコードの定義の値を入れ替えても落ちない。読めたら、その形でどんな行を読んでも落ちない
-    #[test]
-    fn records_never_panic_on_odd_values(
-        values in proptest::collection::vec((any::<usize>(), toml_value()), 1..4),
-        text in tricky_text(40),
-        offset in any::<usize>(),
-    ) {
-        let definition = replace_values(RECORDS_DEFINITION, &values);
-        let Ok(definition) = LanguageDefinition::parse(&definition) else {
-            return Ok(());
-        };
-        let Some(layout) = definition.records() else {
-            return Ok(());
-        };
-        let whole = StringText::new(text.as_str());
-        for marked in &check(layout, &whole).marks {
-            let _ = line_bytes(marked, &whole);
-        }
-        let _ = readout(layout, &whole, offset);
-        let _ = readout(layout, &whole, offset % (text.len() + 2));
-        for encoding in TextEncoding::ALL {
-            for line_ending in [None, Some(LineEnding::Lf), Some(LineEnding::Crlf)] {
-                if let Some(concerns) = save_concerns(layout, &whole, encoding, line_ending) {
-                    let _ = concerns.first_line();
-                }
-            }
-        }
-        for line in text.split('\n') {
-            let _ = layout.scan(line, ());
-            if let Ok(columns) = layout.columns(line) {
-                let _ = columns.fields();
-                let _ = columns.field_at(offset % (line.len() + 2));
-                for field in layout.kinds().iter().flat_map(RecordKind::fields) {
-                    let _ = columns.fill(field, &text);
-                    let _ = columns.fill(field, line);
-                }
-            }
-            for format in FieldFormat::ALL {
-                let _ = format.read(line);
-            }
-        }
-        // 項目の入力欄: どの位置で開いても、開けたらどの値を測って確定しても落ちない（符号の表は、この行から作れない
-        // ので空の表。表のある道は `app::field_edit` のテストが見る）
-        let codes = CodeWidths::default();
-        let cursors = (0..=text.len() + 1).chain([offset]);
-        for cursor in cursors {
-            let mut edit = FieldEdit::default();
-            let _ = edit.handle(FieldEditEvent::Open { cursor }, Some(layout), &whole, &codes);
-            if edit.open().is_none() {
-                continue;
-            }
-            for value in text.split('\n').chain([text.as_str()]) {
-                let _ = edit.room(layout, value, &codes);
-                let _ = edit
-                    .clone()
-                    .handle(FieldEditEvent::Submitted(UserText::new(value)), Some(layout), &whole, &codes);
-            }
-        }
     }
 
     #[test]

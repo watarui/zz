@@ -3,8 +3,6 @@
 //! ファイルの形式によらない 1 つの部品。出す種類（[`GuideKind`]）と中身（[`Guide`]）は Core（`app::guide`）が決め、
 //! ここは種類を決め直し、索引を裏で作り、中身を今の言語の文にして 1 か所で描く。
 //!
-//! - 固定長のレコード: カーソルの行 1 行から、描くたびに求める（文は [`ReadoutText`]）。項目の入力欄を開いている間は、
-//!   入れ物の中身を入力欄にする（入れ物の名前・高さ・地の色は同じなので、本文の高さが動かない）
 //! - CSV / TSV: 表表示と同じ索引（`Sheet`）を、JSON: 値の範囲の表（`JsonOutline`）を、置いたときはすぐ、打ったときは
 //!   打ち終えて [`INDEX_DELAY`] 待ってから裏で作る。作り直している間は、最後に出した案内をそのまま出す（打つたびに
 //!   案内が消えて点滅しないように）。新しく始めるときは前の仕事を捨てるので、古い索引は届かない。JSON は本文が
@@ -29,7 +27,6 @@ use zz_core::app::guide::{
     Guide, GuideBodyKind, GuideKind, INDEX_DELAY, JsonGuide, TOO_LARGE, TableGuide, json_guide,
     json_line_guide, table_guide,
 };
-use zz_core::app::records::readout_with;
 use zz_core::config::WindowConfig;
 use zz_core::json_outline::{JsonOutline, JsonStep};
 use zz_core::layout::LONG_LINE_BYTES;
@@ -37,7 +34,6 @@ use zz_core::sheet::a1::column_label;
 use zz_core::sheet::{Delimiter, Sheet};
 use zz_core::text::TextSource as _;
 
-use super::records::ReadoutText;
 use super::{Body, DocumentView};
 use crate::rope_text::RopeText;
 
@@ -68,8 +64,6 @@ pub(super) struct GuideBarView {
 enum Placed {
     /// 出さない
     Off,
-    /// 固定長のレコード（描くたびにカーソルの行から求める）
-    Records,
     /// JSON Lines（描くたびにカーソルの行から求める）
     JsonLines,
     /// 全文から索引を作る種類（CSV / TSV と JSON。最後の案内を持って大きいので箱に入れる）
@@ -130,8 +124,6 @@ pub(super) enum Tone {
     /// ふつう（バーの文の色）
     #[default]
     Plain,
-    /// 注意の色
-    Warning,
     /// 薄い色（大きい JSON で経路を出さないとき）
     Faint,
 }
@@ -164,7 +156,6 @@ impl GuideBarView {
         }
         self.placed = match kind {
             None => Placed::Off,
-            Some(GuideKind::Records) => Placed::Records,
             Some(GuideKind::JsonLines) => Placed::JsonLines,
             Some(GuideKind::Table(delimiter)) => {
                 Placed::Indexed(Box::new(Indexed::new(Source::Table(delimiter))))
@@ -179,7 +170,6 @@ impl GuideBarView {
     fn kind(&self) -> Option<GuideKind> {
         match &self.placed {
             Placed::Off => None,
-            Placed::Records => Some(GuideKind::Records),
             Placed::JsonLines => Some(GuideKind::JsonLines),
             Placed::Indexed(indexed) => Some(match indexed.source {
                 Source::Table(delimiter) => GuideKind::Table(delimiter),
@@ -252,30 +242,10 @@ impl GuideBarView {
         }
     }
 
-    /// 固定長のレコードの、`cursor` の項目の案内（固定長の種類を出していなければ `None`）
-    pub(super) fn readout(
-        &self,
-        document: &Document,
-        cursor: usize,
-        cx: &App,
-    ) -> Option<zz_core::app::records::RecordReadout> {
-        let Placed::Records = self.placed else {
-            return None;
-        };
-        let layout = document.language().records()?;
-        Some(readout_with(
-            layout,
-            &RopeText(self.editor.read(cx).text()),
-            cursor,
-            &document.code_widths(),
-        ))
-    }
-
     /// `cursor`（描いているカーソル）の中身と、その文。`None` は空（左右とも空で、場所は取る）
     fn guide(&mut self, document: &Document, cursor: usize, cx: &App) -> Option<Guide> {
         match self.placed {
             Placed::Off => return None,
-            Placed::Records => return self.readout(document, cursor, cx).map(Guide::Records),
             Placed::JsonLines => return Some(Guide::Json(self.json_line(cursor, cx))),
             Placed::Indexed(_) => {}
         }
@@ -309,13 +279,11 @@ impl GuideBarView {
         json_line_guide(&text.slice(start..end).to_string(), cursor - start)
     }
 
-    /// 案内バー（出さない種類なら `None`）。`cursor` は描いているカーソル。`editing` は項目の入力欄を開いている間の
-    /// 中身（入れ物の中身をこれにする）
+    /// 案内バー（出さない種類なら `None`）。`cursor` は描いているカーソル
     pub(super) fn render(
         &mut self,
         document: &Document,
         cursor: usize,
-        editing: Option<AnyElement>,
         cx: &App,
     ) -> Option<AnyElement> {
         if let Placed::Off = self.placed {
@@ -333,10 +301,6 @@ impl GuideBarView {
             .border_color(theme.border)
             .bg(theme.status_bar)
             .text_color(theme.muted_foreground);
-        if let Some(editing) = editing {
-            let bar = bar.child(editing).test_support();
-            return Some(bar.into_any_element());
-        }
         let shown = self
             .guide(document, cursor, cx)
             .map_or_else(GuideText::default, |guide| {
@@ -344,7 +308,6 @@ impl GuideBarView {
             });
         let left_color = match shown.left_tone {
             Tone::Plain => theme.muted_foreground,
-            Tone::Warning => theme.warning,
             Tone::Faint => faint(theme.muted_foreground),
         };
         let right_color = if shown.right_warns {
@@ -418,7 +381,6 @@ const fn body_kind(body: &Body) -> GuideBodyKind {
 const fn kind_name(kind: Option<GuideKind>) -> &'static str {
     match kind {
         None => "none",
-        Some(GuideKind::Records) => "records",
         Some(GuideKind::Table(_)) => "table",
         Some(GuideKind::Json) => "json",
         Some(GuideKind::JsonLines) => "json_lines",
@@ -434,19 +396,6 @@ impl GuideText {
     /// 中身を `language` の文にする
     pub(super) fn of(guide: &Guide, language: zz_core::i18n::UiLanguage) -> Self {
         match guide {
-            Guide::Records(readout) => {
-                let text = ReadoutText::of(readout, language);
-                Self {
-                    left: text.left,
-                    right: text.right,
-                    left_tone: if text.left_warns {
-                        Tone::Warning
-                    } else {
-                        Tone::Plain
-                    },
-                    right_warns: text.right_warns,
-                }
-            }
             Guide::Table(table) => table_text(table, language),
             Guide::Json(json) => Self {
                 left: json_path(json),

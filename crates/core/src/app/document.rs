@@ -107,11 +107,10 @@ impl TurnedOff {
     }
 }
 
-use crate::app::records::{SaveConcerns, save_concerns_with};
 use crate::config::{AppConfig, FinalNewline, KeyStyle, TabTitle, TabWidth};
 use crate::encoding::{
-    CodeWidths, DecodedFile, DefaultLineEndings, KeptCounts, LineEnding, OriginalBytes,
-    OriginalLineEndings, SaveBytes, SaveLineEndings, TextEncoding, original_bytes,
+    DecodedFile, DefaultLineEndings, KeptCounts, LineEnding, OriginalBytes, OriginalLineEndings,
+    SaveBytes, SaveLineEndings, TextEncoding, original_bytes,
 };
 use crate::git::FileStatus;
 use crate::sheet::Delimiter;
@@ -1190,19 +1189,6 @@ impl Document {
         self.original_bytes.as_ref().map(OriginalBytes::counts)
     }
 
-    /// このファイルの符号の表（「この字は、このファイルで書けるか・何バイトか」。[`CodeWidths`]）。
-    ///
-    /// 固定長のレコードの桁を数える側が使う（表にある外字・補助漢字は「書ける字」で、その符号のバイト数で数える）。
-    /// 記録がない・記録と違う文字コードで書くタブは空の表: そのときは保存も記録を使わず、標準の書き方で書くので、
-    /// 数え方もそろえる
-    #[must_use]
-    pub fn code_widths(&self) -> CodeWidths {
-        match &self.original_bytes {
-            Some(original) if original.encoding() == self.encoding => original.code_widths(),
-            _ => CodeWidths::default(),
-        }
-    }
-
     /// 覚えているディスクの状態（読んだとき・保存したときの印か、新しいファイルか、分からないか）
     #[must_use]
     pub fn disk(&self) -> KnownDisk {
@@ -1411,11 +1397,9 @@ impl Document {
     }
 
     /// タブで切り替えていないときの色付け: 開いたときのテキストが重ければ付けない（[`TextWeight::highlights`]）。
-    /// CSV / TSV の列の色と固定長のレコードの項目の色は、見えている行にだけ付けるので、重くても付ける
+    /// CSV / TSV の列の色は、見えている行にだけ付けるので、重くても付ける
     fn default_highlight(&self) -> bool {
-        self.language.delimiter().is_some()
-            || self.language.records().is_some()
-            || self.weight.highlights()
+        self.language.delimiter().is_some() || self.weight.highlights()
     }
 
     /// 開いたとき・読み直して重くなったときに出す知らせ: テキストが重いので、このタブで選んでいない機能を切った。
@@ -2254,28 +2238,6 @@ impl Document {
         } else {
             WriteIf::Always
         }
-    }
-
-    /// 固定長のレコードの言語なら、保存の前に気になる所（[`save_concerns_with`]。文書の文字コードと、そろっていれば
-    /// その改行で比べる）。気になる所がない・レコードの言語でなければ `None`。`text` は今の本文で、レコードの言語なら
-    /// 全部読む（[`Self::judge_save`] と違い、書くか止めるかは決めない。尋ねるかは Shell が決める）。
-    ///
-    /// 桁は、このファイルの符号の表（[`Self::code_widths`]）で数える: 読んだときの符号で書ける外字・補助漢字は
-    /// 「書けない字」に数えないので、そういう行があっても尋ねない（書けるのに尋ねつづけない）
-    #[must_use]
-    pub fn records_save_concerns<T: TextSource>(&self, text: &T) -> Option<SaveConcerns> {
-        let layout = self.language.records()?;
-        let line_ending = match self.line_ending_status() {
-            LineEndingStatus::Uniform(line_ending) => Some(line_ending),
-            LineEndingStatus::Split(_) | LineEndingStatus::Mixed(_) => None,
-        };
-        save_concerns_with(
-            layout,
-            text,
-            self.encoding,
-            line_ending,
-            &self.code_widths(),
-        )
     }
 
     /// 使い捨てのタブか: 読むだけで、作ったときのまま（利用者の編集がない）の無題のタブ。中身は zz が

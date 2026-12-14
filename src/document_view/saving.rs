@@ -30,7 +30,6 @@
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Instant;
 
 use gpui_kit::{Context, Window};
 use zz_core::app::document::{
@@ -38,6 +37,7 @@ use zz_core::app::document::{
     SaveVerdict, Verdict, WriteIf, WriteTarget,
 };
 use zz_core::encoding::{OriginalBytes, OriginalLineEndings};
+use zz_core::i18n::Message;
 use zz_core::message;
 use zz_core::text::history::EmptyLastLine;
 use zz_core::text::history::Revision;
@@ -50,17 +50,6 @@ use super::{DocumentView, DocumentViewEvent};
 use crate::host::{HostFuture, NotSaved, ParentFolder, Probed, SaveHow, WriteOutcome};
 use crate::paths::RealPath;
 use crate::rope_text::RopeText;
-
-// 固定長のレコードの保存の前の確かめ（ファイルの終わりの塊）
-use gpui_kit::App;
-use zz_core::app::records::SaveConcerns;
-use zz_core::encoding::TextEncoding;
-use zz_core::i18n::{Message, UiLanguage};
-use zz_core::prompt::Choices;
-use zz_core::records::RecordLayout;
-
-use crate::i18n::t;
-use crate::prompt;
 
 /// 保存できたあとにすること（`:wq` `:x` は閉じる）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -117,8 +106,6 @@ pub enum Skipped {
     ReadOnly(String),
     ChangedElsewhere(String),
     Loading(String),
-    /// 固定長のレコードの形に合わない（`:wa!` なら書く）
-    Unmatched(String),
 }
 
 /// `:wa` で書かなかったタブを、まとめて知らせる所へ送る口。`:wa` で書くタブ（まだ画面を作っていないタブの読み込みも）
@@ -324,13 +311,10 @@ impl DocumentView {
         if self.refuse_save(verdict, QueuedSave { after, force }) {
             return;
         }
-        // 固定長のレコードの形を確かめて尋ねるなら、その前に調べる仕事で、ほかで書き換えられていないかを確かめる
-        // （書かないと決まっているファイルについて尋ねない）。答えるまでの間の書き換えは、書く仕事が書く直前に確かめる
-        let checked = (path.clone(), self.document.write_if(force));
         let write = move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
             this.judge_then_write(path, after, force, window, cx);
         };
-        self.confirm_records_then(force.overwrite(), Some(checked), write, window, cx);
+        self.write_once_composed(write, window, cx);
     }
 
     /// 決め直して（尋ねている間に読み取り専用にした・書き始めたなどを拾う）、書けるなら `path` に書き、書けたら
@@ -439,7 +423,7 @@ impl DocumentView {
                         move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
                             this.write_to(path, WriteIf::Always, overwrite, after, window, cx);
                         };
-                    this.confirm_records_then(overwrite, None, write, window, cx);
+                    this.write_once_composed(write, window, cx);
                 };
                 this.with_write_target(&named, then, window, cx);
             });
@@ -955,142 +939,24 @@ fn saved_notice(path: &Path, standardized: usize) -> Message {
     )
 }
 
-/// 固定長のレコードの形に合わないまま書く前に尋ねるダイアログの題（英語。対訳表のキー。説明は
-/// [`records_save_detail`]）
-const SAVE_UNMATCHED_RECORDS: &str = zz_core::text!("Save without matching the record layout?");
-
-/// 尋ねている間に本文が変わったので書かなかった、の知らせ（英語。対訳表のキー）
-const NOT_SAVED_TEXT_CHANGED: &str = zz_core::text!("Not saved: the text changed while asking");
-
-/// 固定長のレコードの保存の前の確かめ: 形に合わない所（長さの違う行・定義の文字コードで書けない字のある行・文字コード
-/// や改行が定義と違う）があれば、書く前に尋ねる。`!` は尋ねずに押し切り、`:wa` は尋ねずにそのタブを飛ばす。
-/// 保存していない変更がなければ確かめない（形の合わないファイルを、直さずに書き戻すだけなら尋ねない）。
-/// 何が合わないかは Core が決める
-/// （[`Document::records_save_concerns`](zz_core::app::document::Document::records_save_concerns)）。
-/// 尋ねる文とログには数・真偽・行の番号・文字コードと改行の名前だけを出し、項目の名前・値・ファイルの名前は出さない
 impl DocumentView {
-    /// 固定長のレコードの形に合わない所があれば尋ね、「保存する」なら `write` をする。なければ・押し切る
-    /// （`Overwrite::Forced`）なら、すぐ `write` をする。「キャンセル」なら何もしない（`:wq` も閉じない）。
-    /// 尋ねている間に本文が変わったら、確かめた中身が古いので書かずに知らせる
-    ///
-    /// 本文で日本語入力の変換をしている途中なら、変換が終わってから確かめて書く（[`Self::after_composition`]。ここは
-    /// 書くどの保存も通る）。
-    ///
-    /// `checked`（書く先と、書いてよい条件）があれば、尋ねる前に調べる仕事でディスクの印を取って条件を確かめ、合わ
-    /// なければ尋ねずに止めて知らせる（書かないと決まっているファイルについて尋ねない）
-    pub(super) fn confirm_records_then(
+    /// 本文で日本語入力の変換をしている途中なら、変換が終わってから `write` をする（[`Self::after_composition`]。
+    /// 書くどの保存も通る）。変換していなければ、すぐにする
+    pub(super) fn write_once_composed(
         &mut self,
-        overwrite: Overwrite,
-        checked: Option<(PathBuf, WriteIf)>,
         write: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) + 'static,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if self.editor.read(cx).is_composing() {
-            let then = move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
-                this.confirm_records_then(overwrite, checked, write, window, cx);
-            };
-            Self::after_composition(then, window, cx);
+            Self::after_composition(write, window, cx);
             return;
         }
-        // `!` は尋ねずに押し切るので、全行を測らない
-        if overwrite == Overwrite::Forced {
-            write(self, window, cx);
-            return;
-        }
-        let started = Instant::now();
-        let Some(concerns) = self.records_save_concerns(started, cx) else {
-            write(self, window, cx);
-            return;
-        };
-        match checked {
-            Some((path, condition)) if condition != WriteIf::Always => {
-                let probed = self.host.probe(&path);
-                let generation = self.document.generation();
-                cx.spawn_in(window, async move |this, cx| {
-                    let now = probed.await.stamp();
-                    let _ = this.update_in(cx, |this, window, cx| {
-                        // 調べている間に打った・読み直したなら、確かめた中身は古いので、はじめから確かめ直す
-                        if this.document.generation() != generation {
-                            log::debug!("records.save_rechecked reason=text_changed");
-                            let checked = Some((path, condition));
-                            this.confirm_records_then(overwrite, checked, write, window, cx);
-                            return;
-                        }
-                        match condition.check(now) {
-                            Ok(()) => this.ask_records(&concerns, started, write, window, cx),
-                            Err(NotWritten::ChangedElsewhere) => {
-                                this.show_changed_on_disk(&path, now);
-                            }
-                            Err(NotWritten::Exists) => {
-                                log::debug!("records.save_refused reason=exists");
-                                this.show_notice(&DocumentNotice::FileExists);
-                            }
-                        }
-                    });
-                })
-                .detach();
-            }
-            Some(_) | None => self.ask_records(&concerns, started, write, window, cx),
-        }
+        write(self, window, cx);
     }
 
-    /// 固定長のレコードの形に合わない所 `concerns` を尋ね、「保存する」なら `write` をする（[`Self::confirm_records_then`]）
-    fn ask_records(
-        &mut self,
-        concerns: &SaveConcerns,
-        started: Instant,
-        write: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) + 'static,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let (wrong_length, unencodable, encoding, line_ending) = concern_counts(concerns);
-        log::debug!(
-            "records.save_asked wrong_length={wrong_length} unencodable={unencodable} \
-             encoding={encoding} line_ending={line_ending} ms={}",
-            started.elapsed().as_millis()
-        );
-        let detail = records_save_detail(
-            concerns,
-            self.document.language().records(),
-            self.document.encoding(),
-            crate::i18n::language(),
-        );
-        // 問いは、出した時のフォーカスへ答えたあとに戻す。`:w` `:sav` は `:` のパレット（か浮かせたバー）を閉じた
-        // 同じ処理の中で来て、フォーカスはまだ閉じた入力欄にあるので、先に本文へ移す（`:q` の問いと同じ）
-        self.sync_focus(window, cx);
-        let answer = prompt::ask(
-            t(SAVE_UNMATCHED_RECORDS),
-            Some(&detail),
-            &Choices::affirm_or_cancel(zz_core::text!("Save Anyway")),
-            window,
-            cx,
-        );
-        let generation = self.document.generation();
-        cx.spawn_in(window, async move |this, cx| {
-            let save = answer.await.affirms();
-            // タブを閉じていれば何もしない
-            let _ = this.update_in(cx, |this, window, cx| {
-                log::debug!("records.save_answered save={save}");
-                if !save {
-                    return;
-                }
-                // 尋ねている間に読み直した・打ったなら、確かめた中身は古い
-                if this.document.generation() != generation {
-                    log::debug!("records.save_dropped reason=text_changed");
-                    this.show_notice(Shown::error(&Message::new(NOT_SAVED_TEXT_CHANGED)));
-                    return;
-                }
-                write(this, window, cx);
-            });
-        })
-        .detach();
-    }
-
-    /// `:wa` から: 固定長のレコードの形に合わない所があれば書かずに `report` へ送る（尋ねない。飛ばしたことは `:wa` が
-    /// まとめて知らせる）。なければ・`Overwrite::Forced` なら書く（確かめ済み・`!` は確かめないので、書く前に
-    /// もう 1 度は全行を測らない。読み取り専用は書く前に決め直し、ほかで書き換えられたかは書く仕事が書く直前に
-    /// 確かめる。書かなかったら、このタブでは知らせずに `report` へ送る）
+    /// `:wa` から書く（読み取り専用は書く前に決め直し、ほかで書き換えられたかは書く仕事が書く直前に確かめる。
+    /// 書かなかったら、このタブでは知らせずに `report` へ送る。飛ばしたことは `:wa` がまとめて知らせる）
     pub fn write_in_batch(
         &mut self,
         overwrite: Overwrite,
@@ -1098,26 +964,12 @@ impl DocumentView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // 本文で日本語入力の変換をしている途中なら、変換が終わってから `:w` と同じ段取りで書く（固定長のレコードの形は
-        // そのときに確かめ、合わなければ尋ねる。変換が終わると本文が変わるので、ここでは確かめない）
+        // 本文で日本語入力の変換をしている途中なら、変換が終わってから `:w` と同じ段取りで書く
         if self.editor.read(cx).is_composing() {
             let then = move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
                 this.write(overwrite, window, cx);
             };
             Self::after_composition(then, window, cx);
-            return;
-        }
-        let started = Instant::now();
-        if overwrite == Overwrite::Unforced
-            && let Some(concerns) = self.records_save_concerns(started, cx)
-        {
-            let (wrong_length, unencodable, encoding, line_ending) = concern_counts(&concerns);
-            log::debug!(
-                "records.save_skipped wrong_length={wrong_length} unencodable={unencodable} \
-                 encoding={encoding} line_ending={line_ending} ms={}",
-                started.elapsed().as_millis()
-            );
-            report.skip(Skipped::Unmatched(self.title(cx)));
             return;
         }
         let Some(path) = self.document.path().map(Path::to_path_buf) else {
@@ -1134,94 +986,12 @@ impl DocumentView {
             in_flight.writing.report = Some(report);
         }
     }
-
-    /// 今の本文が固定長のレコードの形に合わない所（レコードの言語でない・合わない所がなければ `None`）。レコードの
-    /// 言語で合っていれば、`started` から測り終えるまでの時間をログに残す（合わなければ、尋ねる・飛ばす行に残す）
-    fn records_save_concerns(&self, started: Instant, cx: &App) -> Option<SaveConcerns> {
-        // 保存していない変更がなければ確かめない（開いたときから形の合わないファイルを、直さずに書き戻すだけなら
-        // 今までどおり書く。直して元に戻し、保存した版に戻ったときも同じ）
-        if self.document.changes() == Changes::Saved {
-            if self.document.language().records().is_some() {
-                log::debug!("records.save_unchecked reason=no_changes");
-            }
-            return None;
-        }
-        let concerns = self
-            .document
-            .records_save_concerns(&RopeText(self.editor.read(cx).text()));
-        if concerns.is_none() && self.document.language().records().is_some() {
-            log::debug!("records.save_checked ms={}", started.elapsed().as_millis());
-        }
-        concerns
-    }
-}
-
-/// ログに書く、合わない所の数と真偽: 長さの違う行の数・書けない字のある行の数・文字コードが違うか・改行が違うか
-/// （数と真偽だけ。行の番号・名前・値は書かない）
-const fn concern_counts(concerns: &SaveConcerns) -> (usize, usize, bool, bool) {
-    let lines = concerns.lines();
-    (
-        lines.wrong_length,
-        lines.unencodable,
-        concerns.expected_encoding().is_some(),
-        concerns.expected_line_ending().is_some(),
-    )
-}
-
-/// 尋ねるダイアログの説明: 当たる所を 1 行ずつ（長さの違う行の数・書けない字のある行の数・その最初の行・文字コード・
-/// 改行）。`layout` は今の定義（幅と、書けない字を数えた文字コード）、`encoding` は文書の文字コード
-fn records_save_detail(
-    concerns: &SaveConcerns,
-    layout: Option<&RecordLayout>,
-    encoding: TextEncoding,
-    language: UiLanguage,
-) -> String {
-    let lines = concerns.lines();
-    let mut detail = Vec::new();
-    if lines.wrong_length > 0
-        && let Some(layout) = layout
-    {
-        detail.push(message!(
-            "Lines that are not {} long: {}",
-            layout.width(),
-            lines.wrong_length
-        ));
-    }
-    if lines.unencodable > 0
-        && let Some(expected) = layout.and_then(RecordLayout::encoding)
-    {
-        detail.push(message!(
-            "Lines with characters that are not in {}: {}",
-            expected.display_name(),
-            lines.unencodable
-        ));
-    }
-    if let Some(first) = concerns.first_line() {
-        detail.push(message!("The first one is line {}", first));
-    }
-    if let Some(expected) = concerns.expected_encoding() {
-        detail.push(message!(
-            "The encoding is {}, but the layout expects {}",
-            encoding.display_name(),
-            expected.display_name()
-        ));
-    }
-    if let Some(expected) = concerns.expected_line_ending() {
-        detail.push(message!(
-            "The line endings are not all {}",
-            expected.display_name()
-        ));
-    }
-    detail
-        .iter()
-        .map(|line| line.render(language))
-        .collect::<Vec<_>>()
-        .join("\n")
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use zz_core::i18n::UiLanguage;
 
     /// 書いている間に預かった保存に、あとの依頼を重ねる: 閉じる依頼はどちらからでも残り、押し切り方はあとの依頼のもの
     #[test]

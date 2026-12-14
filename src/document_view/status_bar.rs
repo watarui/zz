@@ -332,7 +332,7 @@ impl DocumentView {
     /// ステータスバー（左: モード・打ちかけのキー・知らせ、または検索の間はモードと入力欄。
     /// 右: 選択の要約・位置とメニュー・キーガイドの案内）。
     ///
-    /// ウインドウが狭ければ、キーガイドの案内を隠す → 知らせを切り詰める → レコードの案内を切り詰める、の順で
+    /// ウインドウが狭ければ、キーガイドの案内を隠す → 知らせを切り詰める、の順で
     /// 収める（[`zz_core::layout::status_fit`]。幅は前に描いたときに測ったもの。
     /// [`super::status_fit::StatusMeasure`]）。モード表示・位置・メニューは縮めない。選択の要約は、ほかを置いて
     /// 残った幅に収まるだけ出す
@@ -355,13 +355,11 @@ impl DocumentView {
             });
         let command_line = self.render_command_line(cx);
         let menus = self.render_status_menus(cx);
-        let records = self.records.status(&self.document);
         let texts = StatusTexts {
             notice: match command_line {
                 Some(_) => String::new(),
                 None => self.status(cx),
             },
-            records: records.as_ref().map(|(text, _)| text.clone()),
             hint: self.key_guide_hint(window),
             summary_gap: match summary {
                 Some(_) => ITEM_GAP,
@@ -369,8 +367,6 @@ impl DocumentView {
             },
         };
         let fit = self.status_measure.fit(&texts, window);
-        let records =
-            records.and_then(|records| self.records.render_status(records, fit.records, cx));
         let key_guide_hint = match fit.key_guide_hint {
             HintFit::Shown => texts.hint.clone(),
             HintFit::Hidden => None,
@@ -391,14 +387,13 @@ impl DocumentView {
             .children(summary)
             .child(
                 h_flex()
-                    .on_children_prepainted(measure.measure_fixed(records.is_some()))
+                    .on_children_prepainted(measure.measure_fixed())
                     .id(FIXED_ID)
                     .flex_none()
                     .gap_2()
                     .items_center()
                     .child(position)
                     .children(menus)
-                    .children(records)
                     .test_support(),
             )
             .children(key_guide_hint)

@@ -46,7 +46,7 @@ use zz_core::syntax::Language;
 use zz_core::vim::{Event, ScreenPosition, Vim};
 
 use super::DocumentView;
-use crate::highlight::{self, ColumnColors, FieldTints};
+use crate::highlight::{self, ColumnColors};
 use crate::theme::MonoFallbacks as _;
 
 /// エディタコンポーネントの今の見えている所（段で数える）。高さはエディタコンポーネントが行を並べる枠（上下の余白の
@@ -248,18 +248,17 @@ pub(super) fn editor_language(document: &Document) -> String {
     }
 }
 
-/// ハイライトを差し込むか: 列の色・ルール・固定長のレコードの言語で、色を付けるタブ（[`editor_language`]）
+/// ハイライトを差し込むか: 列の色・ルールの言語で、色を付けるタブ（[`editor_language`]）
 pub(super) fn plugs_in(document: &Document) -> bool {
     document.highlights() && highlight::plugs_in(document.language())
 }
 
 /// エディタコンポーネントの状態を作る（言語・行番号・折り返し・タブ幅・インデントの線は付帯情報と設定から。
-/// 列の色は `column_colors`、固定長のレコードの項目の色は `tints`）
+/// 列の色は `column_colors`）
 pub(super) fn new_state(
     config: &AppConfig,
     document: &Document,
     column_colors: &ColumnColors,
-    tints: FieldTints,
     text: SharedString,
     window: &mut Window,
     cx: &mut Context<DocumentView>,
@@ -281,9 +280,9 @@ pub(super) fn new_state(
             .soft_wrap(wrap)
             .cursor_surrounding_lines(Some(SCROLL_MARGIN))
             .default_value(text);
-        // 差し込むと Tree-sitter のハイライトが使われなくなるので、列ごとの色・ルール・レコードの言語のときだけ
+        // 差し込むと Tree-sitter のハイライトが使われなくなるので、列ごとの色・ルールの言語のときだけ
         if plugs_in {
-            let factory = highlight::factory(column_colors, tints, document.language());
+            let factory = highlight::factory(column_colors);
             state.set_highlighter_factory(factory, cx);
         }
         state

@@ -46,7 +46,7 @@ use zz_core::app::tab_queries::Others;
 use zz_core::app::tabs::{CloseMode, Tab, TabId, Tabs, TabsEffect, TabsEvent};
 use zz_core::cli::{self, Launch};
 use zz_core::config::{AppConfig, KeyStyle};
-use zz_core::encoding::{DecodedFile, TextEncoding};
+use zz_core::encoding::DecodedFile;
 use zz_core::i18n::Message;
 use zz_core::message;
 use zz_core::vim::{Overwrite, TabRequest, Toggle, VimOption};
@@ -355,8 +355,6 @@ struct Read {
     purpose: ReadFor,
     /// 読んだもの（読む前に取ったディスクの印と、解いたパスも）
     result: FileRead,
-    /// 名前で当たる固定長のレコードの定義の文字コード（新しいファイルもこれで開く）
-    records_encoding: Option<TextEncoding>,
 }
 
 /// 選んでいるタブを見せたきっかけ（パレットを閉じるか・フォーカスを置くかを決める: [`Workspace::show_selected`]）
@@ -648,14 +646,13 @@ impl Workspace {
 
     /// 読んだもの `loaded`（読む前の印 `disk`）を、開くもの（[`Open::File`]）にする。ファイルがなく（`NotFound`）、
     /// `missing` が [`IfMissing::OpenNew`] なら、空の新しいファイルとして開くもの（[`KnownDisk::Absent`]。文字コードは
-    /// `records_encoding` があればそれ、なければ UTF-8）にする。
+    /// UTF-8）にする。
     /// 名前は絶対パスにするだけで、`.` `..` もシンボリックリンクも解かない（保存先はそのまま）
     fn opening(
         path: &Path,
         missing: IfMissing,
         disk: Option<DiskStamp>,
         loaded: Result<DecodedFile, crate::host::LoadError>,
-        records_encoding: Option<TextEncoding>,
     ) -> Result<Open, Message> {
         let failed =
             |error: &dyn std::fmt::Display| message!("Cannot open {}: {}", path.display(), error);
@@ -673,13 +670,9 @@ impl Workspace {
             {
                 let path = std::path::absolute(path).map_err(|error| failed(&error))?;
                 log::info!("file.opened_new name={}", crate::logger::file_value(&path));
-                let empty = DecodedFile::empty();
                 Ok(Open::File {
                     path,
-                    loaded: DecodedFile {
-                        encoding: records_encoding.unwrap_or(empty.encoding),
-                        ..empty
-                    },
+                    loaded: DecodedFile::empty(),
                     disk: KnownDisk::Absent,
                 })
             }
@@ -721,12 +714,6 @@ impl Workspace {
         let path = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
         let id = self.next_id();
         let placeholder = crate::document_view::file_placeholder(path.clone());
-        // 名前で当たる固定長のレコードの定義に文字コードがあれば、判別せずにその文字コードで読む（1 行目で当たる定義は、
-        // 読むまで分からないので当てない）
-        let records_encoding = placeholder
-            .language()
-            .records()
-            .and_then(zz_core::records::RecordLayout::encoding);
         self.insert_document(id, Open::Placeholder(Box::new(placeholder)), window, cx);
         let Some(placeholder) = self.content(id).and_then(TabContent::document).cloned() else {
             return;
@@ -745,16 +732,7 @@ impl Workspace {
             if !matches!(reads, Ok(true)) {
                 return;
             }
-            let how = records_encoding.map_or(ReadAs::Detect, ReadAs::Exactly);
-            let mut read = host.read_file(&path, how).await;
-            // 定義の文字コードとして読めなければ、判別して読み直す（ステータスバーと保存の問いが、定義と違うと知らせる）
-            if let Err(crate::host::LoadError::NotEncoding(encoding)) = &read.file {
-                log::debug!(
-                    "file.records_encoding_unreadable encoding={}",
-                    encoding.display_name()
-                );
-                read = host.read_file(&path, ReadAs::Detect).await;
-            }
+            let read = host.read_file(&path, ReadAs::Detect).await;
             let _ = this.update_in(cx, |this, window, cx| {
                 let read = Read {
                     id,
@@ -763,7 +741,6 @@ impl Workspace {
                     missing,
                     purpose,
                     result: read,
-                    records_encoding,
                 };
                 this.read_in_background(read, window, cx);
             });
@@ -844,7 +821,6 @@ impl Workspace {
             read.missing,
             read.result.stamp,
             read.result.file,
-            read.records_encoding,
         );
         let huge = matches!(&opened, Ok(Open::File { loaded, .. }) if HugeLine::of(&loaded.text).is_some());
         let position = read.purpose.position();

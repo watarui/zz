@@ -10,27 +10,15 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     (" (HEAD)", "（HEAD）"),
     (" (saved)", "（保存済み）"),
     (" · {}", "・{}"),
-    (" · {} = unknown value", "・{} = 知らない値"),
-    (" · {} = {}", "・{} = {}"),
-    (" · {} is not {}", "・{} は {} でない"),
     ("\"name\" is missing", "\"name\" がありません"),
     (
         "\"{}\" cannot be represented in {}",
         "「{}」は {} で表せません",
     ),
     (
-        "\"{}\" goes past the width ({})",
-        "\"{}\" が幅（{}）からはみ出しています",
-    ),
-    (
-        "\"{}\" has \"{}\", which cannot be written in {}",
-        "\"{0}\" に、{2} で書けない字 \"{1}\" があります",
-    ),
-    (
         "\"{}\" has an invalid value",
         "\"{}\" の値が正しくありません",
     ),
-    ("\"{}\" is missing", "\"{}\" がありません"),
     (
         "\"{}\" is not a command",
         "\"{}\" というコマンドはありません",
@@ -46,14 +34,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     (
         "\"{}\" is not one key: write one letter, digit, symbol or space",
         "\"{}\" は 1 つのキーではありません（英数字・記号・空白を 1 文字で書きます）",
-    ),
-    (
-        "\"{}\" must be {} long, the same as \"len\"",
-        "\"{}\" の長さは \"len\" と同じ {} にします",
-    ),
-    (
-        "\"{}\" overlaps \"{}\"",
-        "\"{}\" が \"{}\" と重なっています",
     ),
     (
         "(Not text, so there is no preview)",
@@ -125,10 +105,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     (
         "A final line break ends the last line, and nothing is drawn after it: a file with the lines `a` and `b` and a final line break shows lines 1 and 2 only. A click below line 2 puts the cursor on line 2 in any mode",
         "最後の改行は最後の行の終わりで、その後ろには何も描かない: `a` `b` の 2 行が改行で終わるファイルは、1 行目と 2 行目だけを見せる。2 行目より下を押すと、どのモードでもカーソルは 2 行目に置かれる",
-    ),
-    (
-        "A line break does not fit in a field",
-        "改行は項目に入らない",
     ),
     (
         "A macro keeps the arrow keys pressed in Insert mode (recording `ixy<Left>z<Esc>` into register a and playing it on `abc` gives `xzyabc`)",
@@ -333,31 +309,11 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Cannot compare: the tab has not been saved",
         "保存していないので比べられません",
     ),
-    (
-        "Cannot count columns: {} is not in {}",
-        "桁を数えられない: {} は {} にない",
-    ),
     ("Cannot create {}: {}", "{} を作れません: {}"),
     ("Cannot delete the recording: {}", "記録を消せません: {}"),
     (
         "Cannot edit in the table: unclosed \" (fix it in the text view)",
         "閉じていない \" があるため表では編集できません（テキスト表示で直してください）",
-    ),
-    (
-        "Cannot edit the field here: it has a control character",
-        "この項目は入力欄で直せません: 制御文字があります",
-    ),
-    (
-        "Cannot edit the field: a character crosses its edge",
-        "項目を直せません: 項目の端をまたぐ字があります",
-    ),
-    (
-        "Cannot edit the field: the line has a character that is not in {}",
-        "項目を直せません: 行に {} にない字があります",
-    ),
-    (
-        "Cannot edit the field: the line is too short",
-        "項目を直せません: 行が項目の終わりまで届きません",
     ),
     (
         "Cannot edit: the tab is read-only",
@@ -536,10 +492,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Close tab", "タブを閉じる"),
     ("Close tab without saving", "保存せずにタブを閉じる"),
     ("Close the Find Bar", "検索バーを閉じる"),
-    (
-        "Close the Record Field Input",
-        "レコードの項目の入力欄を閉じる",
-    ),
     ("Close the Sort Bar", "並べ替えバーを閉じる"),
     ("Close the Vim Command Line", "Vim のコマンドラインを閉じる"),
     (
@@ -817,7 +769,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "ジャンプリストはタブごとにある。`Ctrl-O` `Ctrl-I` はこのタブのファイルの中の位置だけをたどり、タブを切り替えない",
     ),
     ("Edit", "編集"),
-    ("Edit Record Field", "レコードの項目を直す"),
     ("Edit the cell from its end", "セルを末尾から書き始める"),
     ("Edit the cell from its start", "セルを先頭から書き始める"),
     (
@@ -871,10 +822,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ),
     ("Ex commands", "Ex コマンド"),
     ("Ex commands in the table", "表の Ex コマンド"),
-    (
-        "Field edit cancelled: the text changed",
-        "本文が変わったので、項目の入力をやめました",
-    ),
     ("File", "ファイル"),
     (
         "Files changed elsewhere were not saved (:wa! to overwrite): {}",
@@ -1336,17 +1283,8 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ),
     ("Line ending for saving", "保存する改行コード"),
     (
-        "Line too long to read as a record",
-        "行が長すぎて、レコードとして読めない",
-    ),
-    (
         "Line width for gq and gw (0 means 79)",
         "gq と gw で整形する幅（0 なら 79）",
-    ),
-    ("Lines that are not {} long: {}", "長さが {} でない行: {}"),
-    (
-        "Lines with characters that are not in {}: {}",
-        "{} にない字のある行: {}",
     ),
     ("Linux", "Linux"),
     (
@@ -1567,7 +1505,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ),
     ("No closed tab to reopen", "開き直すタブがありません"),
     ("No differences", "違いはありません"),
-    ("No field here", "ここに項目はありません"),
     ("No newline at the end", "最後に改行がありません"),
     ("No other occurrences", "ほかに同じ文字列はありません"),
     (
@@ -1582,10 +1519,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("No.", "番号"),
     ("Normal", "Normal"),
     ("Normal / Visual", "Normal / Visual"),
-    (
-        "Not a fixed-width records tab",
-        "固定長のレコードのタブではありません",
-    ),
     (
         "Not a problem when you set a mark and soon jump back. Moving them with edits needs a way to fix up the marks on every change",
         "印を付けてすぐ戻る使い方なら困らない。編集に合わせて動かすには、変更のたびに印を直す仕組みが要る",
@@ -1603,10 +1536,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Not found", "見つかりません"),
     ("Not in zz", "zz にないもの"),
     ("Not recording a scene", "記録していません"),
-    (
-        "Not saved: the text changed while asking",
-        "尋ねている間に本文が変わったので、保存していません",
-    ),
     (
         "Not two strokes like VS Code's Cmd-K Shift-Enter: every zz shortcut is one stroke, so no key waits for a next one",
         "VS Code の Cmd-K Shift-Enter のような 2 打鍵にはしない。zz のショートカットはどれも 1 打鍵で、次のキーを待つキーを作らない",
@@ -1687,8 +1616,8 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "行頭へ動くだけ（オペレータは捨てる）",
     ),
     (
-        "Only one of \"grammar\", \"table\", \"rules\" and \"records\" can be used",
-        "\"grammar\" \"table\" \"rules\" \"records\" は、どれか 1 つだけ書けます",
+        "Only one of \"grammar\", \"table\" and \"rules\" can be used",
+        "\"grammar\" \"table\" \"rules\" は、どれか 1 つだけ書けます",
     ),
     (
         "Only typed by mistake. Matching it gains nothing",
@@ -1909,12 +1838,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Record a macro (again to stop recording)",
         "マクロを記録する（もう一度で記録をやめる）",
     ),
-    ("Record field input", "レコードの項目の入力欄"),
-    (
-        "Record length in bytes ({})",
-        "レコードの長さ（{} でのバイト数）",
-    ),
-    ("Record length in characters", "レコードの長さ（文字数）"),
     ("Recorded {} steps: {}", "{} 個の手順を記録しました: {}"),
     ("Recording @{}", "記録中 @{}"),
     (
@@ -2060,10 +1983,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ),
     ("Save with Encoding: {}", "保存する文字コード: {}"),
     ("Save with Line Ending: {}", "保存する改行コード: {}"),
-    (
-        "Save without matching the record layout?",
-        "レコードの形に合わないまま保存しますか？",
-    ),
     ("Saved {}", "{} を保存しました"),
     (
         "Saved {} ({} characters written in the standard code)",
@@ -2394,10 +2313,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "読み込み中のタブは保存していません: {}",
     ),
     (
-        "Tabs that do not match the record layout were not saved (:wa! to save anyway): {}",
-        "レコードの形に合わないタブは保存していません（保存するには :wa!）: {}",
-    ),
-    (
         "Tabs you are not looking at are checked when you look at them, so coming back to the window does not read every open file. A notice does not stop your typing as a question does",
         "見ていないタブは見たときに確かめるので、ウインドウに戻っても開いているファイルを全部は読まない。知らせは、問いのように打つ手を止めない",
     ),
@@ -2497,10 +2412,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "The editor component also draws an empty row numbered 3 after the final line break. `j` and `G` stop on line 2 as in Neovim, and clicking that row in Normal or Visual mode puts the cursor at the start of line 2. In Insert and Replace mode, clicking that row puts the cursor on it, and what you type goes after the final line break (typing `c` there makes the lines `a`, `b` and `c`, with no final line break)",
         "エディタコンポーネントが、最後の改行の後ろにも 3 と番号を付けた空の行を描く。`j` `G` は Neovim と同じく 2 行目で止まり、Normal モードと Visual モードでその行を押すと、カーソルは 2 行目の行頭へ置き直る。Insert モードと置換モードでは、その行を押すとカーソルはその行に置かれ、打った文字は最後の改行の後ろに入る（そこで `c` を打つと `a` `b` `c` の 3 行になり、改行で終わらない）",
     ),
-    (
-        "The encoding is {}, but the layout expects {}",
-        "文字コードが {} です（定義は {}）",
-    ),
     ("The file has not been saved", "保存していないファイルです"),
     ("The file is still being saved", "ファイルを保存しています"),
     ("The file is still loading", "ファイルを読み込んでいます"),
@@ -2508,7 +2419,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "The find bar covers both: it shows every match, and replaces the current one or moves on to the next",
         "検索バーで足りる: 合う所をすべて見せ、今の 1 つを置き換えるか、次へ進むかを選べる",
     ),
-    ("The first one is line {}", "最初は {} 行目"),
     (
         "The history of changes lives in the editor component, outside the Vim keys of zz. They need a new path that tells the Vim keys where each change was",
         "変更の履歴はエディタコンポーネントが持っていて、zz の Vim のキーからは見えない。変更した位置を Vim のキーへ伝える新しい道が要る",
@@ -2536,10 +2446,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     (
         "The left side is the original. Click to swap sides",
         "左が変更前。押すと向きを逆にする",
-    ),
-    (
-        "The line endings are not all {}",
-        "改行が {} にそろっていません",
     ),
     (
         "The matchit plugin, which Neovim loads by default, extends `%`: by file type it also jumps between word pairs such as `if` and `endif`, and between HTML tags",
@@ -2779,7 +2685,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ),
     ("Unknown encoding", "文字コードが分かりません"),
     ("Unknown key \"{}\"", "知らないキー \"{}\""),
-    ("Unknown record kind", "知らない種類の行"),
     ("Unmodified", "変更なし"),
     ("Unnamed register", "名前のないレジスタ"),
     (
@@ -3159,14 +3064,12 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "`zf` で行を畳んで画面の 1 行にし、`zo` `zc` で開く・閉じる（ほかに `za` `zR` `zM` など）",
     ),
     ("aligned with Vim", "Vim に寄せた"),
-    ("col {} · length {} / {}", "{} 桁目・長さ {} / {}"),
     (
         "config.toml: {} (line {}, column {})",
         "config.toml: {} (line {}, column {})",
     ),
     ("config.toml: {}: {}", "config.toml の {}: {}"),
     ("differs", "違う"),
-    ("expects {}", "{} のはず"),
     (
         "gc is the commented lines around the cursor (gcgc uncomments them; nothing if the line is not a comment)",
         "gc はカーソルのまわりのコメントの行（gcgc はそのコメントを外す。コメントの行でなければ空）",
@@ -3176,7 +3079,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "gn: 直前の検索の一致すべて",
     ),
     ("keep", "今のまま"),
-    ("lines off: {}", "合わない行: {}"),
     ("macOS", "macOS"),
     ("on request", "要望が出たら"),
     ("open", "開いている"),
@@ -3251,9 +3153,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "zz はほかのアプリと同じく Tab と `Ctrl-I` を見分ける。Normal モードの Tab は空けておき、癖で押してもカーソルは動かない",
     ),
     ("{}", "{}"),
-    ("{} (leap years only)", "{}（うるう年だけ）"),
     ("{} (mixed)", "{}（混在）"),
-    ("{} ({} in a leap year)", "{}（うるう年は {}）"),
     ("{} ({})", "{}（{}）"),
     ("{} / {} rows", "{} / {} 行"),
     ("{} cells", "{} セル"),
@@ -3262,12 +3162,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     (
         "{} in the settings file takes precedence",
         "設定ファイルの {} が効いています",
-    ),
-    ("{} is not in {}", "{} は {} にない"),
-    ("{} left", "残り {}"),
-    (
-        "{} left, but the pad takes {}",
-        "残り {}（埋める字は {} 桁）",
     ),
     ("{} lines, 1 character", "{} 行、1 文字"),
     ("{} lines, {} characters", "{} 行、{} 文字"),
@@ -3285,7 +3179,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "{} must be true or false",
         "{} は true / false を指定してください",
     ),
-    ("{} over", "{} 桁はみ出す"),
     ("{} replaced", "{} 件置換しました"),
     ("{} rows", "{} 行"),
     (
@@ -3293,17 +3186,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "保存していない変更のあるタブが {} 個あります。閉じますか？",
     ),
     ("{} · {}", "{}・{}"),
-    (
-        "{} › (unnamed) · col {} (1)",
-        "{} › （名前のない所）・{} 桁（1）",
-    ),
-    (
-        "{} › (unnamed) · cols {}–{} ({})",
-        "{} › （名前のない所）・{}–{} 桁（{}）",
-    ),
-    ("{} › End of record", "{} › 行の終わり"),
-    ("{} › {} · col {} (1)", "{} › {}・{} 桁（1）"),
-    ("{} › {} · cols {}–{} ({})", "{} › {}・{}–{} 桁（{}）"),
     ("{}+ matches", "{} 件以上"),
     ("{}: {}", "{}: {}"),
     ("{}: {} listed, {} not used", "{}: 一覧 {}、うち 0 回 {}"),

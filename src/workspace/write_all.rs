@@ -1,6 +1,6 @@
 //! `:wa` `:wa!`: 保存していない変更のあるファイルのタブを、まとめて保存する。
 //!
-//! 書かないタブ（読み取り専用・読み込み中・固定長のレコードの形に合わない・ほかで書き換えられた）は飛ばし、まとめて
+//! 書かないタブ（読み取り専用・読み込み中・ほかで書き換えられた）は飛ばし、まとめて
 //! 1 回知らせる（ログにも書く: `file.save_skipped name= reason=`）。読み取り専用か・読み込み中かは、ディスクを見ずに
 //! その場で決まる。ほかで書き換えられたかは、画面のスレッドでは印を取らず、書く仕事が書く直前に確かめる（書かなかった
 //! タブは、そのタブで知らせずに送ってくる: [`BatchReport`]）。まだ画面を作っていないタブは、読み終えてから書く。
@@ -26,7 +26,6 @@ struct Unwritten {
     read_only: Vec<String>,
     changed: Vec<String>,
     loading: Vec<String>,
-    unmatched: Vec<String>,
 }
 
 impl Unwritten {
@@ -35,7 +34,6 @@ impl Unwritten {
             Skipped::ReadOnly(title) => self.read_only.push(title),
             Skipped::ChangedElsewhere(title) => self.changed.push(title),
             Skipped::Loading(title) => self.loading.push(title),
-            Skipped::Unmatched(title) => self.unmatched.push(title),
         }
     }
 }
@@ -126,12 +124,6 @@ impl Workspace {
             problems.push(message!(
                 "Tabs still loading were not saved: {}",
                 unwritten.loading.join(", ")
-            ));
-        }
-        if !unwritten.unmatched.is_empty() {
-            problems.push(message!(
-                "Tabs that do not match the record layout were not saved (:wa! to save anyway): {}",
-                unwritten.unmatched.join(", ")
             ));
         }
         if !problems.is_empty() {

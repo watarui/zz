@@ -124,14 +124,12 @@ impl DocumentView {
                 return;
             }
             // ほかの名前で、もう何かあるなら `!` なしで書かない（Neovim の E13）: 書く仕事が書く直前に確かめる。
-            // 固定長のレコードの形に合わず尋ねるなら、その前にも調べて確かめる（書かないと決まったら尋ねない）。
             // 書けなかったこと・書かなかったことは、書く関数がステータスバーに知らせる（名前は出さない）
             let condition = vacant_unless_forced(overwrite);
-            let checked = Some((path.clone(), condition));
             let write = move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
                 this.write_to(path, condition, overwrite, AfterSave::Stay, window, cx);
             };
-            this.confirm_records_then(overwrite, checked, write, window, cx);
+            this.write_once_composed(write, window, cx);
         };
         self.with_write_target(&named, then, window, cx);
     }
@@ -178,11 +176,10 @@ impl DocumentView {
             }
             // もう何かあるかは、書く仕事が書く直前に確かめる（`:sav` と同じ）。書けなかったこと・書かなかったことは、
             // 書く関数がステータスバーに知らせる（名前は出さない）
-            let checked = Some((path.clone(), vacant_unless_forced(overwrite)));
             let write = move |this: &mut Self, _: &mut Window, cx: &mut Context<Self>| {
                 this.write_copy_to(path, overwrite, cx);
             };
-            this.confirm_records_then(overwrite, checked, write, window, cx);
+            this.write_once_composed(write, window, cx);
         };
         self.with_write_target(&named, then, window, cx);
     }

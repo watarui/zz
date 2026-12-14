@@ -614,21 +614,20 @@ fn applying_the_same_theme_twice_keeps_the_colors_zz_adds(cx: &mut gpui_kit::Tes
     assert_eq!(colors(cx), once);
 }
 
-/// 同梱のどのテーマでも、CSV の列の色と、レコードの形に合わない所の色は本文の地の上で読める（AA）。
+/// 同梱のどのテーマでも、CSV の列の色は本文の地の上で読める（AA）。
 /// 組み込みの 12 色は明るいテーマの地で 3.06〜3.85 しかなかったので、使うときに濃くしている
 #[gpui_kit::test]
 fn every_bundled_theme_colors_csv_columns_readably(cx: &mut gpui_kit::TestAppContext) {
-    use crate::highlight::{ColumnColors, editor_background, readable_misfit_color};
+    use crate::highlight::{ColumnColors, editor_background};
     let cx = bundled_only(cx);
     let names = cx.update(|_, cx| names(cx));
     assert_eq!(names.len(), 11);
     for name in names {
         badges_with(cx, &name, |_| {});
-        let (columns, misfit, body) = cx.update(|_, cx| {
+        let (columns, body) = cx.update(|_, cx| {
             let config = AppConfig::default();
             (
                 rgb_of(&ColumnColors::current(&config, cx).colors()),
-                to_color(readable_misfit_color(cx)),
                 to_color(editor_background(cx)),
             )
         });
@@ -644,10 +643,6 @@ fn every_bundled_theme_colors_csv_columns_readably(cx: &mut gpui_kit::TestAppCon
         distinct.sort_unstable();
         distinct.dedup();
         assert_eq!(distinct.len(), 12, "{name}");
-        assert!(
-            misfit.contrast_ratio(body) >= mode_colors::MIN_CONTRAST,
-            "{name}: 合わない所の色 {misfit}"
-        );
     }
 }
 

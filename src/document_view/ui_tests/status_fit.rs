@@ -1,5 +1,5 @@
-//! 狭いウインドウのステータスバー: 幅が足りなければ、キーガイドの案内を隠す → 知らせを切り詰める → レコードの
-//! 案内を切り詰める、の順で収める。ボタン（読み取り専用・折り返し・言語・改行コード・文字コード）は縮めず、
+//! 狭いウインドウのステータスバー: 幅が足りなければ、キーガイドの案内を隠す → 知らせを切り詰める、の順で
+//! 収める。ボタン（読み取り専用・折り返し・言語・改行コード・文字コード）は縮めず、
 //! ウインドウの中に残る。
 //!
 //! 何をどこまで出すかの決め方は `zz-core`（`layout::status_fit`）の単体テストで確かめている。ここでは画面との
@@ -10,10 +10,8 @@ use gpui_kit::{Bounds, Pixels, TestAppContext, VisualTestContext, px, size};
 use zz_core::i18n::Message;
 
 use super::super::notices::Shown;
-use super::super::records::STATUS_ID;
 use super::super::status_bar::{FIXED_ID, KEY_GUIDE_HINT_ID, MODE_BADGE_ID, RIGHT_ID};
 use super::open;
-use super::records::open_records;
 use crate::test_support::{render, summary};
 
 /// 縮めないボタン
@@ -31,10 +29,9 @@ struct Placed {
     badge: Bounds<Pixels>,
     /// 右側全体
     right: Bounds<Pixels>,
-    /// 位置・ボタン・レコードの案内
+    /// 位置・ボタン
     fixed: Bounds<Pixels>,
     hint: Option<Bounds<Pixels>>,
-    records: Option<Bounds<Pixels>>,
     buttons: Vec<Bounds<Pixels>>,
 }
 
@@ -48,7 +45,6 @@ fn placed(cx: &mut VisualTestContext) -> Placed {
         right: window.find(RIGHT_ID).bounds(),
         fixed: window.find(FIXED_ID).bounds(),
         hint: window.try_find(KEY_GUIDE_HINT_ID).map(|hint| hint.bounds()),
-        records: window.try_find(STATUS_ID).map(|records| records.bounds()),
         buttons: BUTTONS
             .iter()
             .map(|button| window.find(*button).bounds())
@@ -129,28 +125,4 @@ fn a_long_notice_is_truncated_and_keeps_the_buttons_inside(cx: &mut TestAppConte
     assert_eq!(narrow.hint, None, "先に案内を隠す");
     assert_buttons_inside(&narrow, &wide, "長い知らせ");
     assert!(narrow.fixed.left() > narrow.badge.right());
-}
-
-/// レコードの案内は、案内を隠し、知らせを切り詰めても入らないときに、最後に切り詰める。ボタンは残る
-#[gpui_kit::test]
-fn the_records_readout_is_truncated_last(cx: &mut TestAppContext) {
-    let (view, cx) = open_records(cx, |_| {});
-    let wide = placed(cx);
-    let records = wide.records.expect("レコードのタブでは案内を出す");
-    assert!(wide.hint.is_some());
-    // 案内を隠し、レコードの案内の半分ほどが入る幅
-    let fixed = wide.fixed.size.width - records.size.width;
-    resize(
-        cx,
-        wide.badge.size.width + SPACING + fixed + records.size.width / 2.,
-    );
-    let narrow = placed(cx);
-    assert_eq!(narrow.hint, None, "{}", summary(&view, cx));
-    let truncated = narrow.records.expect("切り詰めても描く");
-    assert!(
-        truncated.size.width < records.size.width && truncated.size.width > px(0.),
-        "{truncated:?} {records:?}"
-    );
-    assert!(truncated.right() <= narrow.window, "{truncated:?}");
-    assert_buttons_inside(&narrow, &wide, "レコードの案内を切り詰めた");
 }

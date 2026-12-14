@@ -70,8 +70,7 @@ fn the_leader_hints_come_sooner(cx: &mut TestAppContext) {
     wait(cx, LEADER_GUIDE_DELAY * 9 / 10);
     assert_eq!(hinted(&view, cx), None);
     wait(cx, LEADER_GUIDE_DELAY / 5);
-    // キーの文字の順（設定で足したキーも同じ並べ方。Space は字の順で先頭）。固定長のレコードのためのキー（e・h）は、
-    // ふつうのタブでは出さない
+    // キーの文字の順（設定で足したキーも同じ並べ方。Space は字の順で先頭）
     assert_eq!(
         hinted(&view, cx),
         Some(

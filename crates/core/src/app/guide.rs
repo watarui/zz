@@ -3,7 +3,6 @@
 //! 案内バーは、ファイルの形式によらない 1 つの部品。出す種類は [`GuideKind::of`] が言語・拡張子・本文の種類・設定から
 //! 決め、中身は 1 つの enum（[`Guide`]）で返す。画面の文にするのは Shell（言語で変える）。
 //!
-//! - 固定長のレコード: レコードの案内（[`crate::app::records::readout`]）をそのまま使う。設定によらず出す
 //! - CSV / TSV: 表表示と同じ索引（[`Sheet`]）から、列の名前・列・この行のセルの数を求める（[`table_guide`]）
 //! - JSON: 値の範囲の表（[`JsonOutline`]）から、キーと配列の番号の経路を求める（[`json_guide`]）。JSON Lines は
 //!   カーソルの行だけから求める（[`json_line_guide`]）
@@ -12,7 +11,6 @@
 
 use std::time::Duration;
 
-use crate::app::records::RecordReadout;
 use crate::config::WindowConfig;
 use crate::json_outline::{JsonOutline, JsonStep};
 use crate::layout::LONG_LINE_BYTES;
@@ -23,7 +21,7 @@ use crate::syntax::Language;
 pub const TOO_LARGE: &str = crate::text!("Path not shown for a text over 1 MiB");
 
 /// 打ち終えてから、CSV / TSV と JSON の索引を作り直すまで待つ時間。待つ間は前の案内のまま出す（打つたびに案内が
-/// 消えて点滅しないように。固定長の長さの確かめ（[`crate::app::records::CHECK_DELAY`]）と同じ長さ）
+/// 消えて点滅しないように）
 pub const INDEX_DELAY: Duration = Duration::from_millis(300);
 
 /// JSON の経路で出す段の数の上限。超えたら頭を `…` にして、終わりのこの数の段だけを出す（深い所では、終わりの
@@ -39,8 +37,6 @@ const JSON_LINES_EXTENSIONS: [&str; 2] = ["jsonl", "ndjson"];
 /// 案内バーに出す種類
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GuideKind {
-    /// 固定長のレコード（言語にレコードの形がある）
-    Records,
     /// CSV / TSV（言語に区切り文字がある）
     Table(Delimiter),
     /// JSON（全文から値の範囲の表を作って求める）
@@ -65,8 +61,8 @@ pub enum GuideBodyKind {
 impl GuideKind {
     /// 案内バーに出す種類。出さないなら `None`。
     ///
-    /// `extension` はタブのファイルの拡張子（無題のタブは `None`）。出すのは本文がテキストのときだけで、固定長の
-    /// レコードは設定によらず出し、CSV / TSV と JSON は設定 `window.guide_bar` が `true` のときだけ出す
+    /// `extension` はタブのファイルの拡張子（無題のタブは `None`）。出すのは本文がテキストで、設定
+    /// `window.guide_bar` が `true` のときだけ
     #[must_use]
     pub fn of(
         language: &Language,
@@ -74,13 +70,7 @@ impl GuideKind {
         body: GuideBodyKind,
         window: WindowConfig,
     ) -> Option<Self> {
-        if body != GuideBodyKind::Text {
-            return None;
-        }
-        if language.records().is_some() {
-            return Some(Self::Records);
-        }
-        if !window.guide_bar {
+        if body != GuideBodyKind::Text || !window.guide_bar {
             return None;
         }
         if let Some(delimiter) = language.delimiter() {
@@ -101,8 +91,6 @@ impl GuideKind {
 /// 案内バーの中身（画面の文にするのは Shell）
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Guide {
-    /// 固定長のレコードの、カーソルの位置の項目の案内
-    Records(RecordReadout),
     /// CSV / TSV の、カーソルのセルの列
     Table(TableGuide),
     /// JSON の、カーソルの所までのキーと配列の番号の経路

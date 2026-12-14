@@ -25,7 +25,6 @@ use crate::test_support::{
 };
 
 use super::super::find_bar::{PATTERN_ID, REPLACEMENT_ID};
-use super::field_edit::on_sample_field;
 use super::{
     message, mode, open, open_in, open_with_host, plain_table, table, text, text_cursor,
     without_vim,
@@ -440,16 +439,6 @@ read_only_entries! {
             cx.run_until_parked();
         },
         after: |_, cx| act(cx, RevertChange),
-        notifies: true,
-    }
-    // 固定長のレコードの項目の入力欄（`<Leader>e` で開いて打ち、Enter で確定する）。読み取り専用なら開かずに
-    // 知らせ、打った `5<enter>` は Vim のキーになって知らせを消すので、終わりにもう一度開こうとする
-    read_only_blocks_record_field_input {
-        file: "a.txt",
-        text: "02AA 0012abc\n02BB 0034def\n",
-        configure: with_vim,
-        before: |_, cx| on_sample_field(cx),
-        after: |_, cx| keys(cx, "<space>e5<enter><space>e"),
         notifies: true,
     }
     read_only_blocks_committed_ime_text_without_vim {

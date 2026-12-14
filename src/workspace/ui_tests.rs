@@ -82,7 +82,6 @@ mod notice_log_tests;
 mod palette_tests;
 mod populate_tests;
 mod prompt_tests;
-mod records_open_tests;
 mod reopen_tests;
 mod session_tests;
 mod settings_tests;

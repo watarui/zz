@@ -7,17 +7,6 @@ fn language(name: &str) -> Language {
     Languages::builtin().by_name(name).unwrap()
 }
 
-fn records() -> Language {
-    let mut languages = Languages::builtin();
-    languages.add(
-        LanguageDefinition::parse(
-            "name = \"Sample Records\"\nextensions = [\"rec\"]\n[records]\nwidth = 8\nencoding = \"Shift_JIS\"\n",
-        )
-        .unwrap(),
-    );
-    languages.by_name("Sample Records").unwrap()
-}
-
 fn on() -> WindowConfig {
     WindowConfig::default()
 }
@@ -34,11 +23,6 @@ fn kind(language: &Language, extension: Option<&str>) -> Option<GuideKind> {
 }
 
 // 出す種類（形式ごと）
-
-#[test]
-fn fixed_width_records_show_the_records_guide() {
-    assert_eq!(kind(&records(), Some("rec")), Some(GuideKind::Records));
-}
 
 #[test]
 fn csv_shows_the_table_guide() {
@@ -159,20 +143,11 @@ fn turning_the_setting_off_hides_the_json_guide() {
     );
 }
 
-#[test]
-fn turning_the_setting_off_keeps_the_records_guide() {
-    assert_eq!(
-        GuideKind::of(&records(), Some("rec"), GuideBodyKind::Text, off()),
-        Some(GuideKind::Records)
-    );
-}
-
 // 本文の種類ごと
 
 /// テキストでない本文では、どの形式にも出さない
 fn shows_nothing_in(body: GuideBodyKind) {
     for (language, extension) in [
-        (records(), "rec"),
         (language("CSV"), "csv"),
         (language("JSON"), "json"),
         (language("JSON"), "jsonl"),

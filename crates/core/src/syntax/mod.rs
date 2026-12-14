@@ -3,7 +3,6 @@
 pub mod definition;
 pub mod delimited;
 pub mod lines;
-pub mod record_fields;
 pub mod registry;
 pub mod rules;
 
