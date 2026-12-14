@@ -1,6 +1,6 @@
-# テーマを選ぶとその場で当たり、設定ファイルは書き換えない（cargo xtask shot theme-choice）。設定ファイルを
-# タブで開いたまま選んでも、タブの中身もディスクの設定ファイルも変わらない
-about = "設定ファイル（preset を書いていない）をタブで開いたままテーマを選ぶと、テーマが Ayu Dark に変わり、ステータスバーに「Theme set to Ayu Dark」が出る。設定ファイルのタブは変わらない（変更なしのまま、中身も選ぶ前と同じ）。2 秒たっても設定を読み直さない"
+# テーマを選ぶとその場で当たり、設定ファイルの [theme] の preset に書く（cargo xtask shot theme-choice）。設定ファイルを
+# タブで開いたまま選ぶと、タブにも書いた行が出る
+about = "設定ファイル（preset を書いていない）をタブで開いたままテーマを選ぶと、テーマが Ayu Dark に変わる。設定ファイルのタブは書いたファイルを読み直し、[theme] の appearance の下に preset = \"Ayu Dark\" の行が足される（変更なしのまま。ほかの行は選ぶ前と同じ）。ステータスバーには、タブが読み直した知らせ「Reloaded: the file was changed elsewhere」が出る"
 config = '''
 [log]
 level = "debug"
@@ -25,20 +25,16 @@ keys = ">select theme<CR>"
 
 [[step]]
 keys = "ayu dark<CR>"
-after = 800
 
 [[step]]
 wait_log = "palette.chose kind=theme builtin=true"
 
+# 書いた設定ファイルを、開いているタブが読み直し、設定の監視（1 秒ごと）も読み直す
+[[step]]
+wait_log = "external_change.reloaded"
+
+[[step]]
+wait_log = "config.reloaded"
+
 [[step]]
 shot = "chosen"
-
-# 設定ファイルは書き換えないので、設定の監視（1 秒ごと）は読み直さず、タブも読み直さない
-[[step]]
-wait = 2500
-
-[[step]]
-no_log = "config.reloaded"
-
-[[step]]
-no_log = "external_change.reloaded"

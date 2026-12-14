@@ -1,5 +1,5 @@
 //! 設定の読み直し（設定ファイルが変わったあとも、動かしている間に切り替えたものが残る・色が届く・構文の誤り）と、
-//! テーマを選んだとき（その場で当てるだけ。設定ファイルは、タブで開いていても書き換えない）。
+//! テーマを選んだとき（その場で当て、設定ファイルの `preset` に書く。書けなければ知らせて元に戻す）。
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -48,10 +48,10 @@ fn vim_toggled_at_runtime_stays_after_the_settings_are_reloaded(cx: &mut TestApp
 
 #[gpui_kit::test]
 fn choosing_a_theme_keeps_vim_toggled_at_runtime(cx: &mut TestAppContext) {
-    let host = Arc::new(MemoryHost::default());
+    let host = Arc::new(MemoryHost::default().with_config_path(SETTINGS));
     let (workspace, cx) = open(cx, &host, None);
     act(cx, crate::actions::ToggleVim);
-    // 設定ファイルは変わらないので、時間が過ぎても知らせはテーマのもの
+    // 書いたテーマで設定を読み直しても、知らせはテーマのもので、Vim は OFF のまま
     act(cx, SelectTheme);
     press(cx, "enter");
     reload_settings(cx);
@@ -198,14 +198,17 @@ fn appearance_only(_: &str) -> String {
     "[theme]\nappearance = \"dark\"\n".to_string()
 }
 
-/// 選んだテーマはその場で当て、設定ファイルには書かない。設定ファイルが変わらなければ選んだテーマのままで、
-/// テーマを替えたという知らせを `Settings reloaded` が上書きしない。設定ファイルを書き換えて読み直すと、設定ファイルの
-/// テーマに戻る
+/// 選んだテーマはその場で当て、設定ファイルの `[theme]` に `preset` の行を足す（ほかの行は変えない）。書いた設定
+/// ファイルを読み直しても選んだテーマのままで、テーマを替えたという知らせを `Settings reloaded` が上書きしない。
+/// そのあと設定ファイルを書き換えて読み直すと、設定ファイルのテーマに戻り、`Settings reloaded` と知らせる
 #[gpui_kit::test]
-fn a_chosen_theme_lasts_until_the_settings_file_is_reloaded(cx: &mut TestAppContext) {
+fn a_chosen_theme_is_written_to_the_settings_file(cx: &mut TestAppContext) {
     let (host, workspace, cx, configured, chosen) = open_with_settings(cx, None, appearance_only);
     choose_previous_theme(cx);
-    assert_eq!(host.config_text(), Some(appearance_only("")));
+    assert_eq!(
+        host.config_text(),
+        Some(format!("{}preset = \"{chosen}\"\n", appearance_only("")))
+    );
     assert_eq!(current_theme(cx), chosen);
     assert_told_only_the_theme(&workspace, cx, &chosen);
     reload_settings(cx);
@@ -214,6 +217,27 @@ fn a_chosen_theme_lasts_until_the_settings_file_is_reloaded(cx: &mut TestAppCont
     host.write_config(&appearance_only(""));
     reload_settings(cx);
     assert_eq!(current_theme(cx), configured);
+    assert_eq!(
+        last_notice(&workspace, cx).as_deref(),
+        Some("Settings reloaded")
+    );
+}
+
+/// 設定ファイルに書けなければ（読み取り専用の場所へのリンクなど）、知らせて元のテーマに戻す。設定ファイルは変わらない
+#[gpui_kit::test]
+fn a_theme_that_cannot_be_written_is_told_and_undone(cx: &mut TestAppContext) {
+    let (host, workspace, cx, configured, _) = open_with_settings(cx, None, appearance_only);
+    let preset = workspace.read_with(cx, |workspace, _| workspace.config.theme.preset.to_string());
+    host.set_config_writable(false);
+    choose_previous_theme(cx);
+    assert_eq!(current_theme(cx), configured);
+    assert_eq!(
+        last_notice(&workspace, cx),
+        Some(format!(
+            "Theme not saved (back to {preset}): Cannot write {SETTINGS}: permission denied"
+        ))
+    );
+    assert_eq!(host.config_text(), Some(appearance_only("")));
 }
 
 /// キー・テーマを設定ファイルに読めない値で書くと、名前を並べてステータスバーで知らせる
@@ -232,21 +256,39 @@ fn unreadable_choices_in_the_settings_file_are_told(cx: &mut TestAppContext) {
     }
 }
 
-/// 設定ファイルをタブで開いて、保存していない変更があっても、タブの文もディスクも書き換えない
+/// 設定ファイルをタブで開いていれば、書いたテーマの行がタブにも出る（保存していない変更はないまま）
 #[gpui_kit::test]
-fn an_open_settings_tab_is_not_rewritten_by_a_theme_choice(cx: &mut TestAppContext) {
+fn an_open_settings_tab_shows_the_written_theme(cx: &mut TestAppContext) {
     let (host, workspace, cx, _, chosen) = open_with_settings(cx, None, appearance_only);
     act(cx, OpenSettings);
     assert_eq!(selected_path(&workspace, cx), Some(PathBuf::from(SETTINGS)));
     let id = selected(&workspace, cx);
+    choose_previous_theme(cx);
+    reload_settings(cx);
+    assert_eq!(selected_document_text(&workspace, cx), host.config_text());
+    assert!(!tab_unsaved(&workspace, cx, id));
+    assert_eq!(current_theme(cx), chosen);
+    assert_told_only_the_theme(&workspace, cx, &chosen);
+}
+
+/// 設定ファイルのタブに保存していない変更があれば、タブの文は書き換えない（ディスクにはテーマを書く）
+#[gpui_kit::test]
+fn an_open_settings_tab_with_changes_keeps_them_when_a_theme_is_written(cx: &mut TestAppContext) {
+    let (host, workspace, cx, _, chosen) = open_with_settings(cx, None, appearance_only);
+    act(cx, OpenSettings);
+    let id = selected(&workspace, cx);
     add_a_note(cx);
     choose_previous_theme(cx);
+    reload_settings(cx);
     assert_eq!(
         selected_document_text(&workspace, cx),
         Some(format!("{}# note\n", appearance_only("")))
     );
     assert!(tab_unsaved(&workspace, cx, id));
-    assert_eq!(host.config_text(), Some(appearance_only("")));
+    assert_eq!(
+        host.config_text(),
+        Some(format!("{}preset = \"{chosen}\"\n", appearance_only("")))
+    );
     assert_eq!(current_theme(cx), chosen);
     assert_told_only_the_theme(&workspace, cx, &chosen);
 }

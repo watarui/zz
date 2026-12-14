@@ -7,13 +7,14 @@
 //!   選ばれたファイルが開いていればそのタブに移り、開いていなければ新しいタブで開く（[`super::palette_control`]）。
 //! - すべてを検索: コマンドの項目と、開いているタブ・最近使ったファイルを渡す（同じフォルダのファイルと
 //!   プレビューはない）。選ばれたことの反映はファイルの検索と同じ（[`super::palette_control`]）。
-//! - テーマの選択: テーマの名前を渡す。選んでいる行のテーマを試しに当て、決めたらその場で当てる（どこにも
-//!   書かない）。Esc などで閉じたら元のテーマに戻す（[`super::palette_control`]）。
+//! - テーマの選択: テーマの名前を渡す。選んでいる行のテーマを試しに当て、決めたらその場で当てて、設定ファイルの
+//!   `[theme]` の `preset` に書く（書けなければ知らせて元のテーマに戻す）。Esc などで閉じたら元のテーマに戻す
+//!   （[`super::palette_control`]）。
 //!
 //! 候補の並びとプレビューの切り出しは `zz-core` の [`go_to_file`] と [`search_everywhere`]。ディスクは [`Host`] 越しに読む。
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use gpui_kit::{App, Context, Window};
@@ -21,12 +22,13 @@ use zz_core::app::go_to_file::{self, Candidate, OpenTab, Source};
 use zz_core::app::search_everywhere;
 use zz_core::app::tabs::TabId;
 use zz_core::config::NonBlank;
+use zz_core::i18n::Message;
 use zz_core::message;
 
 use super::Workspace;
 use super::palette_control::PaletteScope;
 use super::tab_slot::TabText;
-use crate::host::Host;
+use crate::host::{Answer, Host};
 use crate::palette_view::{PaletteContent, PreviewSource, Previewed};
 
 /// プレビューのために読む先頭の大きさ
@@ -155,16 +157,74 @@ impl Workspace {
         crate::theme::apply(&config, window, cx);
     }
 
-    /// 選んだテーマをその場で全体に当てる（どこにも書かないので、設定を読み直すと設定ファイルのテーマに戻る）
+    /// 選んだテーマをその場で全体に当て、設定ファイルに書くよう頼む（I/O ワーカーで。書いた設定ファイルは監視が
+    /// 読み直す）。書いたら、選んでいるタブが設定ファイルなら、書き換わったかを確かめさせる（タブに戻ったときと同じ。
+    /// パレットを閉じて戻ったときの確かめは、書く前に済んでいる）。書けなければ、知らせて元のテーマに戻す（そのあとに
+    /// ほかのテーマを決めていれば、戻さない）
     pub(super) fn choose_theme(
         &mut self,
         name: &NonBlank,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.config.theme.preset = name.clone();
+        let previous = std::mem::replace(&mut self.config.theme.preset, name.clone());
+        self.written_theme = Some(name.clone());
         self.push_config(window, cx);
         self.show_info(&message!("Theme set to {}", name), cx);
+        let writing = self.host.write_theme(name.clone());
+        let name = name.clone();
+        cx.spawn_in(window, async move |this, cx| {
+            let Answer::Done(written) = writing.await else {
+                return;
+            };
+            let _ = this.update_in(cx, |this, window, cx| match written {
+                Ok(path) => this.recheck_settings_tab(&path, window, cx),
+                Err(problem) => this.theme_not_written(&name, previous, &problem, window, cx),
+            });
+        })
+        .detach();
+    }
+
+    /// 選んでいるタブが設定ファイル `path` なら、ディスクで書き換わったかを確かめさせる
+    fn recheck_settings_tab(&self, path: &Path, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(view) = self.selected_document().cloned() else {
+            return;
+        };
+        if view.read(cx).path() == Some(path) {
+            view.update(cx, |view, cx| view.returned(window, cx));
+        }
+    }
+
+    /// 決めたテーマ `name` を設定ファイルに書けなかった: 知らせ、まだそのテーマなら `previous` に戻す
+    fn theme_not_written(
+        &mut self,
+        name: &NonBlank,
+        previous: NonBlank,
+        problem: &Message,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        log::warn!("config.theme_write_failed");
+        log::trace!(
+            "config.theme_write_failed problem={}",
+            crate::logger::value(crate::i18n::render(problem))
+        );
+        if self.written_theme.as_ref() == Some(name) {
+            self.written_theme = None;
+        }
+        if self.config.theme.preset != *name {
+            return;
+        }
+        self.config.theme.preset = previous;
+        self.push_config(window, cx);
+        self.show_error(
+            &message!(
+                "Theme not saved (back to {}): {}",
+                self.config.theme.preset,
+                crate::i18n::render(problem)
+            ),
+            cx,
+        );
     }
 
     /// 設定フォルダのテーマを読み直すよう頼み（I/O ワーカーで）、届いたら登録する（テーマの一覧を開いたとき。置いた

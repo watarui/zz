@@ -46,7 +46,7 @@ use zz_core::app::status_notice::Severity;
 use zz_core::app::tab_queries::Others;
 use zz_core::app::tabs::{CloseMode, Tab, TabId, Tabs, TabsEffect, TabsEvent};
 use zz_core::cli::{self, Launch};
-use zz_core::config::{AppConfig, KeyStyle};
+use zz_core::config::{AppConfig, KeyStyle, NonBlank};
 use zz_core::encoding::DecodedFile;
 use zz_core::i18n::Message;
 use zz_core::message;
@@ -248,6 +248,9 @@ pub struct Workspace {
     /// 実行中に切り替えたキーの流儀（`ToggleVim`）。設定ファイルは書き換えないので、
     /// 読み直した設定の上に重ねる（`None` なら設定ファイルに従う）
     keymap: Option<KeyStyle>,
+    /// テーマのパレットで決めて、設定ファイルに書いたテーマ。それで起きた設定の読み直しでは `Settings reloaded` を
+    /// 出さない（テーマを替えたという知らせを残す）。読み直したら・書けなかったら空にする
+    written_theme: Option<NonBlank>,
     /// ファイル・設定・データフォルダへの入口（テストでは記憶だけのもの）
     host: Arc<dyn Host>,
     /// タブの並びと選択（状態機械）
@@ -543,6 +546,7 @@ impl Workspace {
             _watching_config: config_watch::watch_config(host.clone(), window, cx),
             config,
             keymap: None,
+            written_theme: None,
             host,
             #[cfg(test)]
             notices_shown: std::cell::RefCell::default(),

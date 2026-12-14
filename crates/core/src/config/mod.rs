@@ -18,6 +18,7 @@ mod keys;
 pub mod mode_colors;
 mod parser;
 mod template;
+mod theme_preset;
 mod types;
 
 pub use font::{
@@ -26,6 +27,7 @@ pub use font::{
 };
 pub use keys::{KeysConfig, ShortcutKey};
 pub use template::TEMPLATE;
+pub use theme_preset::{PresetNotWritten, with_theme_preset};
 
 pub use parser::{ConfigError, ConfigWarning, ParseOutcome, parse};
 pub use types::{Color, EscapeSequence, FontWeight, NonBlank, TabWidth};

@@ -11,6 +11,7 @@ use zz_core::app::palette_choices::PaletteChoices;
 use zz_core::app::recent_commands::RecentCommands;
 use zz_core::app::recent_files::RecentFiles;
 use zz_core::cli::Launch;
+use zz_core::config::NonBlank;
 use zz_core::i18n::Message;
 
 use super::{LaneKey, Places, Reply};
@@ -28,6 +29,11 @@ pub enum DataJob {
     ReadConfig { reply: Reply<Loaded> },
     /// 設定ファイルがなければひな形を書く。設定ファイルの場所を返す
     MakeConfig {
+        reply: Reply<Result<PathBuf, Message>>,
+    },
+    /// テーマのパレットで決めたテーマを、設定ファイルの `[theme]` の `preset` に書く（中身を丸ごと置き換える書く仕事）
+    WriteTheme {
+        name: NonBlank,
         reply: Reply<Result<PathBuf, Message>>,
     },
     /// テーマと言語の定義を読む（言語の定義は解析して一覧にする）
@@ -76,6 +82,7 @@ pub enum DataKind {
     ConfigModified,
     ReadConfig,
     MakeConfig,
+    WriteTheme,
     ReadDefinitions,
     WriteBundledThemes,
     ReadRecent,
@@ -120,6 +127,7 @@ impl DataJob {
             Self::ConfigModified { .. } => DataKind::ConfigModified,
             Self::ReadConfig { .. } => DataKind::ReadConfig,
             Self::MakeConfig { .. } => DataKind::MakeConfig,
+            Self::WriteTheme { .. } => DataKind::WriteTheme,
             Self::ReadDefinitions { .. } => DataKind::ReadDefinitions,
             Self::WriteBundledThemes { .. } => DataKind::WriteBundledThemes,
             Self::ReadRecent { .. } => DataKind::ReadRecent,
@@ -149,6 +157,7 @@ impl DataJob {
             Self::ReadRecentCommands { reply } => reply.is_closed(),
             Self::ReadPaletteChoices { reply } => reply.is_closed(),
             Self::MakeConfig { .. }
+            | Self::WriteTheme { .. }
             | Self::WriteBundledThemes { .. }
             | Self::SaveRecent { .. }
             | Self::SaveRecentCommands { .. }
@@ -165,7 +174,7 @@ impl DataKind {
     pub fn lane_path(self, places: &Places) -> Option<PathBuf> {
         let data_file = |name: &str| places.data_dir.as_deref().map(|dir| dir.join(name));
         match self {
-            Self::ConfigModified | Self::ReadConfig | Self::MakeConfig => {
+            Self::ConfigModified | Self::ReadConfig | Self::MakeConfig | Self::WriteTheme => {
                 places.config_file.clone()
             }
             Self::ReadDefinitions | Self::WriteBundledThemes => places.config_dir.clone(),
@@ -184,7 +193,8 @@ impl DataKind {
     pub const fn merging(self) -> Merging {
         match self {
             Self::ConfigModified => Merging::CheckOnly,
-            Self::SaveRecent
+            Self::WriteTheme
+            | Self::SaveRecent
             | Self::SaveRecentCommands
             | Self::SavePaletteChoices
             | Self::PersistSession => Merging::Replace,
@@ -212,6 +222,9 @@ pub fn run(job: DataJob) {
         }
         DataJob::MakeConfig { reply } => {
             let _ = reply.try_send(config_file::ensure());
+        }
+        DataJob::WriteTheme { name, reply } => {
+            let _ = reply.try_send(config_file::write_theme(&name));
         }
         DataJob::ReadDefinitions { reply } => {
             let _ = reply.try_send(definitions::read());

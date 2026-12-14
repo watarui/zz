@@ -1,7 +1,9 @@
 //! 設定ファイル（`config.toml`）を読む。中身の解釈は `zz-core` の `config::parse`。
 //!
-//! zz は設定ファイルを書き換えない。書くのは、ファイルがないときのひな形だけ（[`ensure`]。あるファイルは、
-//! シンボリックリンクでも開かない）。
+//! zz が設定ファイルに書くのは 2 つだけ:
+//! - ファイルがないときのひな形（[`ensure`]。あるファイルは、シンボリックリンクでも開かない）
+//! - テーマのパレットで決めたテーマ（[`write_theme`]。`[theme]` の `preset` の値だけを替え、ほかの行は変えない。
+//!   シンボリックリンクなら、リンクは残して指す先のファイルを書き換える）
 //!
 //! 起動のときに読んだことは `config.loaded`（[`log_loaded`]）、読み直したことは `config.reloaded` /
 //! `config.reload_failed`（`workspace::config_watch`）の行に書く。どれも問題の数と使えないわけ（構文の誤りの
@@ -9,14 +11,14 @@
 
 #![expect(
     clippy::disallowed_methods,
-    reason = "I/O 層: 設定ファイルを読む・ひな形を書く"
+    reason = "I/O 層: 設定ファイルを読む・ひな形とテーマを書く"
 )]
 
 use std::fmt;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
-use zz_core::config::{AppConfig, ConfigError, parse};
+use zz_core::config::{AppConfig, ConfigError, NonBlank, parse, with_theme_preset};
 use zz_core::i18n::Message;
 use zz_core::message;
 
@@ -142,6 +144,26 @@ pub fn ensure() -> Result<PathBuf, Message> {
     Ok(path)
 }
 
+/// テーマのパレットで決めたテーマ `name` を、設定ファイルの `[theme]` の `preset` に書く。なければ先にひな形を
+/// 作る。設定ファイルの場所を返す（書けなければ知らせる文）
+pub fn write_theme(name: &NonBlank) -> Result<PathBuf, Message> {
+    let path = ensure()?;
+    write_theme_at(&path, name)?;
+    Ok(path)
+}
+
+/// `path` の設定ファイルの `preset` を `name` にする。シンボリックリンクなら、リンクは残して指す先のファイルを
+/// 書き換える（指す先がないリンクには書かない）。ほかの行とコメントは変えない（[`with_theme_preset`]）
+fn write_theme_at(path: &Path, name: &NonBlank) -> Result<(), Message> {
+    let target = std::fs::canonicalize(path)
+        .map_err(|error| message!("Cannot write {}: {}", path.display(), error))?;
+    let text = std::fs::read_to_string(&target)
+        .map_err(|error| message!("Cannot read {}: {}", path.display(), error))?;
+    let written = with_theme_preset(&text, name).map_err(|reason| reason.message())?;
+    crate::host::file::write_replacing(&target, written.as_bytes())
+        .map_err(|error| message!("Cannot write {}: {}", path.display(), error))
+}
+
 /// `path` に設定ファイルがなければ、`initial` を中身にして作る（あれば何もしない）。
 ///
 /// 作るのは [`std::fs::File::create_new`]（なければ作る、あれば誤りを返す、を OS に 1 つの操作としてさせる）。
@@ -230,7 +252,7 @@ mod tests {
     }
 
     /// 設定ファイルがシンボリックリンク（dotfiles・home-manager）なら、リンクのまま残り、指す先の中身も変わらない。
-    /// 指す先がないリンクでも、指す先を作らない（zz が設定ファイルに書くのは、ひな形を作るこの 1 か所だけ）
+    /// 指す先がないリンクでも、指す先を作らない
     #[cfg(unix)]
     #[test]
     fn a_linked_settings_file_stays_a_link() {
@@ -259,6 +281,60 @@ mod tests {
         std::os::unix::fs::symlink(&missing, &dangling).expect("リンクを作れる");
         create_at(&dangling, zz_core::config::TEMPLATE).expect("あるので何もしない");
         assert!(!missing.exists(), "指す先を作らない");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// テーマを書くと、`preset` の行だけが替わる。シンボリックリンクなら、リンクのまま残り、指す先のファイルが替わる
+    #[cfg(unix)]
+    #[test]
+    fn a_theme_is_written_through_a_link_and_the_link_stays() {
+        let dir = temp_dir("theme-link");
+        let target = dir.join("dotfiles").join("zz.toml");
+        std::fs::create_dir_all(target.parent().expect("親がある")).expect("作れる");
+        std::fs::write(
+            &target,
+            "# mine
+[theme]
+preset = \"zz\"  # dark
+",
+        )
+        .expect("書ける");
+        let link = dir.join("zz").join("config.toml");
+        std::fs::create_dir_all(link.parent().expect("親がある")).expect("作れる");
+        std::os::unix::fs::symlink(&target, &link).expect("リンクを作れる");
+        let name = NonBlank::parse("One Light").expect("空でない");
+        write_theme_at(&link, &name).expect("書ける");
+        assert_eq!(std::fs::read_link(&link).expect("リンク"), target);
+        assert_eq!(
+            std::fs::read_to_string(&target).expect("読める"),
+            "# mine\n[theme]\npreset = \"One Light\"  # dark\n"
+        );
+        // 指す先がないリンクには書かない（指す先を作らない）
+        let missing = dir.join("dotfiles").join("missing.toml");
+        let dangling = dir.join("zz").join("dangling.toml");
+        std::os::unix::fs::symlink(&missing, &dangling).expect("リンクを作れる");
+        write_theme_at(&dangling, &name).expect_err("指す先がない");
+        assert!(!missing.exists(), "指す先を作らない");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 書けない場所（読み取り専用のフォルダの中のファイル）なら、書かずにわけを返す
+    #[cfg(unix)]
+    #[test]
+    fn a_theme_in_a_read_only_folder_is_not_written() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = temp_dir("theme-read-only");
+        let store = dir.join("store");
+        std::fs::create_dir_all(&store).expect("作れる");
+        let file = store.join("zz.toml");
+        std::fs::write(&file, "[theme]\n").expect("書ける");
+        std::fs::set_permissions(&store, std::fs::Permissions::from_mode(0o555))
+            .expect("変えられる");
+        let name = NonBlank::parse("zz").expect("空でない");
+        let result = write_theme_at(&file, &name);
+        std::fs::set_permissions(&store, std::fs::Permissions::from_mode(0o755)).expect("戻せる");
+        result.expect_err("書けない");
+        assert_eq!(std::fs::read_to_string(&file).expect("読める"), "[theme]\n");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

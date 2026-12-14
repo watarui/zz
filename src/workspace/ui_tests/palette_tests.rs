@@ -335,7 +335,7 @@ fn the_theme_picker_previews_the_selected_theme_and_escape_restores_the_configur
 /// テーマを決めると、そのテーマを当てたまま閉じて、決めたことを知らせる
 #[gpui_kit::test]
 fn choosing_a_theme_keeps_it_applied_and_says_so(cx: &mut TestAppContext) {
-    let host = Arc::new(MemoryHost::default());
+    let host = Arc::new(MemoryHost::default().with_config_path("/zz/config.toml"));
     let (workspace, cx) = open_with(cx, &host, None, dark_theme());
     let configured = theme(cx);
     act(cx, SelectTheme);
@@ -465,10 +465,10 @@ fn escape_closes_the_palette(cx: &mut TestAppContext) {
     assert!(!palette_open(&workspace, cx));
 }
 
-/// 選んだテーマは、その場で設定に入れて知らせる（どこにも書かない）
+/// 選んだテーマは、その場で設定に入れて知らせ、設定ファイルにも書く（ないときは、ひな形を作ってから書く）
 #[gpui_kit::test]
-fn choosing_a_theme_applies_it(cx: &mut TestAppContext) {
-    let host = Arc::new(MemoryHost::default());
+fn choosing_a_theme_applies_and_writes_it(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_config_path("/zz/config.toml"));
     let (workspace, cx) = open(cx, &host, None);
     let before = workspace.read_with(cx, |w, _| w.config.theme.preset.to_string());
     act(cx, SelectTheme);
@@ -482,7 +482,15 @@ fn choosing_a_theme_applies_it(cx: &mut TestAppContext) {
         last_notice(&workspace, cx),
         Some(format!("Theme set to {current}"))
     );
-    assert_eq!(host.config_text(), None);
+    let written = host.config_text().unwrap_or_default();
+    assert!(
+        written.starts_with(zz_core::config::TEMPLATE.lines().next().unwrap_or_default()),
+        "{written}"
+    );
+    assert_eq!(
+        zz_core::config::parse(&written).map(|outcome| outcome.config.theme.preset.to_string()),
+        Ok(current)
+    );
 }
 
 #[gpui_kit::test]

@@ -40,6 +40,8 @@ struct ConfigState {
     /// 置き場所（[`MemoryHost::with_config_file`]）。決めたときは、同じ中身をそのパスのファイルとしても置き、
     /// タブで開いて保存できる（保存すると設定も変わる）。`None` なら場所は決まらない（設定ファイルを開けない）
     path: Option<PathBuf>,
+    /// テーマを書けない（[`MemoryHost::set_config_writable`]。読み取り専用の場所へのリンクなど）
+    unwritable: bool,
 }
 
 #[derive(Default)]
@@ -485,6 +487,11 @@ impl MemoryHost {
         if let Some(path) = path {
             self.store(path, text.as_bytes().to_vec());
         }
+    }
+
+    /// テーマのパレットで決めたテーマを設定ファイルに書けるか（読み取り専用になった・直った）
+    pub fn set_config_writable(&self, writable: bool) {
+        lock(&self.config).unwritable = !writable;
     }
 
     /// 設定ファイルの今の中身（ないときは `None`）

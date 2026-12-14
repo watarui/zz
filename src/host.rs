@@ -30,6 +30,7 @@ use zz_core::encoding::FileMode;
 use zz_core::git::GitInfo;
 
 use zz_core::cli::Launch;
+use zz_core::config::NonBlank;
 use zz_core::i18n::Message;
 
 use crate::external_command::CommandFailure;
@@ -185,10 +186,16 @@ pub trait Host: Send + Sync {
         answer_of(ask(self, |reply| DataJob::ReadConfig { reply }))
     }
 
-    /// 設定ファイルがなければひな形を書く。設定ファイルの場所を返す（書けなければ知らせる文）。zz が設定ファイルに
-    /// 書くのはここだけで、あるファイルは書き換えない
+    /// 設定ファイルがなければひな形を書く。設定ファイルの場所を返す（書けなければ知らせる文）
     fn make_config(&self) -> HostFuture<Result<PathBuf, Message>> {
         answer_of(ask(self, |reply| DataJob::MakeConfig { reply }))
+    }
+
+    /// テーマのパレットで決めたテーマを、設定ファイルの `[theme]` の `preset` に書く（ほかの行は変えない。なければ
+    /// 先にひな形を作り、シンボリックリンクなら指す先に書く）。書いた設定ファイルの場所を返す（書けなければ知らせる
+    /// 文）。まだ書き始めていない前の頼みがあれば、それをこれに替える
+    fn write_theme(&self, name: NonBlank) -> HostFuture<Answer<Result<PathBuf, Message>>> {
+        merged_answer_of(ask(self, |reply| DataJob::WriteTheme { name, reply }))
     }
 
     /// 設定フォルダのテーマと言語の定義を読む（言語の定義は解析して一覧にする。登録は画面のスレッドで）

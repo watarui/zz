@@ -6,6 +6,7 @@ use std::time::{Duration, SystemTime};
 use zz_core::app::recent_commands::RecentCommands;
 use zz_core::app::recent_files::RecentFiles;
 use zz_core::app::tabs::TabId;
+use zz_core::config::NonBlank;
 
 use super::{CONFIG_FILE, DATA_DIR, MemoryHost, PersistedSession, lock};
 use crate::host::config_file::Loaded;
@@ -44,6 +45,9 @@ impl MemoryHost {
             }
             DataJob::MakeConfig { reply } => {
                 let _ = reply.try_send(self.ensure_config());
+            }
+            DataJob::WriteTheme { name, reply } => {
+                let _ = reply.try_send(self.write_theme(&name));
             }
             // テーマと言語の定義のファイルは置かない（テストは `theme::register`・`languages::install` で足す）。
             // 言語は今の一覧のまま返す（登録しても、ほかのテストが入れた一覧を変えない）
@@ -126,6 +130,24 @@ impl MemoryHost {
         if !exists {
             self.write_config(zz_core::config::TEMPLATE);
         }
+        Ok(path)
+    }
+
+    /// 設定ファイルの `[theme]` の `preset` に書く（本物と同じく、なければ先にひな形を作る。書けないようにした
+    /// ときは書かずにわけを返す: [`MemoryHost::set_config_writable`]）
+    fn write_theme(&self, name: &NonBlank) -> Result<PathBuf, zz_core::i18n::Message> {
+        let path = self.ensure_config()?;
+        if lock(&self.config).unwritable {
+            return Err(zz_core::message!(
+                "Cannot write {}: {}",
+                path.display(),
+                "permission denied"
+            ));
+        }
+        let text = lock(&self.config).text.clone().unwrap_or_default();
+        let written =
+            zz_core::config::with_theme_preset(&text, name).map_err(|reason| reason.message())?;
+        self.write_config(&written);
         Ok(path)
     }
 

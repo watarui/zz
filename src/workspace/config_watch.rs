@@ -135,6 +135,7 @@ impl Workspace {
     /// 読み直した設定が使えない（構文の誤りなど）: 今の設定のままにして知らせる
     fn keep_config(&mut self, problem: &Message, reason: &UnusableReason, cx: &mut Context<Self>) {
         log::warn!("config.reload_failed reason={reason}");
+        self.written_theme = None;
         self.show_error(
             &message!(
                 "Settings not reloaded (keeping the current ones): {}",
@@ -154,6 +155,11 @@ impl Workspace {
         // 実行中に切り替えたキーの流儀は、読み直した設定の上に重ねる
         config.keymap = self.keymap.unwrap_or(config.keymap);
         let changed = Changed::between(&self.config, &config);
+        // テーマのパレットで書いたテーマを読み直しただけなら、テーマを替えたという知らせを残す
+        let written_theme = self
+            .written_theme
+            .take()
+            .is_some_and(|name| config.theme.preset == name);
         let config_problems = problems.len();
         self.config = config;
         crate::logger::set_level(self.config.log.level);
@@ -181,7 +187,9 @@ impl Workspace {
             choice_name(self.config.log.level)
         );
         if problems.is_empty() {
-            self.show_info(&Message::new("Settings reloaded"), cx);
+            if !written_theme {
+                self.show_info(&Message::new("Settings reloaded"), cx);
+            }
         } else {
             self.post_notice(Shown::joined(&problems, Severity::Error), cx);
         }
