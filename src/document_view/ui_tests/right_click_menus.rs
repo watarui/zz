@@ -19,7 +19,6 @@ use zz_core::app::change_marks::{COMPUTE_DELAY, RowHalf};
 use zz_core::config::AppConfig;
 use zz_core::vim::ModeKind;
 
-use super::super::body_menu;
 use super::super::change_marks;
 use super::super::table::{self, MenuContext, MenuScope, column_label_id, row_number_id};
 use super::super::{DocumentView, DocumentViewEvent};
@@ -28,6 +27,7 @@ use super::{
     without_vim,
 };
 use crate::actions::{FilterByCellValue, FreezeColumns, NoHeaderRow, ToggleReadOnly};
+use crate::body_menu;
 use crate::host::memory::MemoryHost;
 use crate::menu_parts::{Entry, Look};
 use crate::registry::Compare;

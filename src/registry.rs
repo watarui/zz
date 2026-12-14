@@ -1,6 +1,6 @@
 //! コマンドの表（レジストリ）。キーの割り当て（[`crate::shortcuts`]）・コマンドパレットの項目
 //! （[`crate::palette_entries`]）・macOS のメニューバー（[`crate::menu_bar`]）・右クリックメニュー（タブは
-//! `workspace::tab_bar`、本文は `document_view::body_menu`、表のセルは `document_view::table`）は、この表から作る。
+//! `workspace::tab_bar`、本文は `body_menu`、表のセルは `document_view::table`）は、この表から作る。
 //!
 //! コマンド 1 つを 1 行に書く: 識別子（Core の [`CommandId`]。最近使った順に並べるときや、キーの一覧に出すときの
 //! 名前で、文字列の ID `分類.すること` を持つ）・送る Action・既定のキー（OS ごとの違いを含む）・
@@ -259,7 +259,7 @@ pub struct TabMenuPlace {
 }
 
 /// 本文の右クリックメニューの項目を置くまとまり（区切りで分けた 1 区画）。
-/// まとまりの順と区切りは `document_view::body_menu` が決め、まとまりの中は表の行の順に並べる
+/// まとまりの順と区切りは `body_menu` が決め、まとまりの中は表の行の順に並べる
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BodyMenuGroup {
     /// 取り消し・やり直し

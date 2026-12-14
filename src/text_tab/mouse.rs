@@ -1,14 +1,16 @@
 //! マウス: 本文の画面が伝えた操作（[`PaneEvent`]）を、Core に置かせる選択に直す。クリックはカーソル、2 回・3 回の
 //! クリックは語・行（Core の [`ClickUnit`]）、引くと単位ごとに広げ、Shift を押しながらのクリックは今の選択の
-//! 動かない側の端から広げる。
+//! 動かない側の端から広げる。右のボタンは、本文の右クリックメニューを出す。
 
 use std::ops::Range;
 
+use gpui_kit::component::native_menu::NativeMenu;
 use gpui_kit::{Context, Entity, Window};
 use zz_core::layout::click::ClickUnit;
 use zz_core::text::{Selection, Selections};
 
 use super::TextTab;
+use crate::menu_parts::native;
 use crate::text_pane::{PaneEvent, TextPane};
 
 /// 左のボタンを押したまま引いているか
@@ -51,6 +53,11 @@ impl TextTab {
                 };
                 let selection = unit.dragged(self.editor.text(), first, at);
                 self.select(&Selections::single(selection), window, cx);
+            }
+            // 文書の画面と同じ本文の右クリックメニュー（読み取り専用のタブでは、テキストを変える項目を選べない）
+            PaneEvent::ContextMenu { position } => {
+                let entries = crate::body_menu::entries(self.is_read_only());
+                native(NativeMenu::new(), entries).show(position, window, cx);
             }
         }
     }

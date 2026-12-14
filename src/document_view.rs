@@ -31,11 +31,10 @@
 //! | `ruler` | ルーラー（スクロールバーの溝）。変更箇所のマークと検索バーの一致を描き、上流のスクロールバーを重ねる |
 //! | `key_guide` | キーガイド（続きのキーを待ったまま間が空いたら、ステータスバーのすぐ上に出す帯） |
 //! | `selection_summary` | 選択の要約（ステータスバーの位置の左に出す行数・文字数、表の個数・合計・平均） |
-//! | `find_bar` `multi_cursor` `view_toggles` `body_menu` | 検索・置換、同じ語を選ぶ、表示の切り替え、右クリックメニュー |
+//! | `find_bar` `multi_cursor` `view_toggles` | 検索・置換、同じ語を選ぶ、表示の切り替え（本文の右クリックメニューは、テキストのタブと共に使う `crate::body_menu`） |
 //! | `preview` | Markdown のプレビュー（`Body::Preview`）。`PreviewPane` は Entity で、`TextView` で描く。フォーカスはふだんタブの置き場所に置く（マウスで選ぶと `TextView` が取る）。キーで読み進め、`q` でテキストに戻す |
 //! | `table` | CSV / TSV の表表示（`Body::Table`）。表（`TablePane`）は Entity で、自分の描画・入力欄・セルのマウスを持ち、フォーカスは持たない。表の中で済むことを済ませ、タブの画面に頼むことを `Outcome` にする（タブの画面から頼んだことは戻り値、表の中で始まったことは `emit`）。`DocumentView` の側は `table/in_document.rs` だけ（表を出す・しまう所、表に頼む入口と知らせの購読、頼まれたことを当てる解釈器、表のアクションの受け口、表とバーを置く所） |
 
-mod body_menu;
 mod change_marks;
 mod command_line;
 pub(super) mod cursor;
@@ -1084,7 +1083,7 @@ impl DocumentView {
         let read_only = self.document.access() == Access::ReadOnly;
         let editor = self
             .render_editor(cx)
-            .context_menu(body_menu::body_menu(read_only));
+            .context_menu(crate::body_menu::body_menu(read_only));
         // 表表示とプレビューでは、エディタは下に隠れていて溝は見えないので、溝のマークを描かない
         self.ruler.set_visibility(match self.body {
             Body::Table { .. } | Body::Preview(_) => ruler::Visibility::Hidden,

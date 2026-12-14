@@ -1,4 +1,5 @@
-//! 本文の右クリックメニュー（項目の並べ方は、表のセル・タブと共に `menu_parts` を使う）。
+//! 本文の右クリックメニュー（文書の画面とテキストのタブが共に使う。項目の並べ方は、表のセル・タブと共に
+//! `menu_parts` を使う）。
 //!
 //! 項目の名前と置くまとまりはコマンドの表（[`crate::registry`]）に書き、ここではまとまりの順と区切りだけを決める。
 
@@ -8,10 +9,10 @@ use gpui_kit::{App, Window};
 use crate::menu_parts::{Entry, Look, native, sections};
 use crate::registry::{self, BodyMenuGroup, BodyMenuState};
 
-/// 本文を右クリックしたときのメニュー。項目は Action で、フォーカスのあるエディタに届く
-/// （ノーマルモードでも、キーを押したときと同じく [`DocumentView`](super::DocumentView) が受けてエディタコンポーネントへ渡す）。
+/// 本文を右クリックしたときのメニュー（文書の画面のエディタコンポーネントに付ける）。項目は Action で、フォーカスの
+/// あるエディタに届く（ノーマルモードでも、キーを押したときと同じく文書の画面が受けてエディタコンポーネントへ渡す）。
 /// 読み取り専用のタブでは、テキストを変える項目を選べなくする
-pub(super) fn body_menu(
+pub(crate) fn body_menu(
     read_only: bool,
 ) -> impl Fn(NativeMenu, &mut Window, &mut App) -> NativeMenu + 'static {
     move |menu, _, _| native(menu, entries(read_only))
@@ -19,7 +20,7 @@ pub(super) fn body_menu(
 
 /// 本文のメニューの並び: まとまり（取り消し・クリップボード・検索・パレット）の順に、間に区切りを入れ、
 /// まとまりの中はコマンドの表の順
-pub(super) fn entries(read_only: bool) -> Vec<Entry> {
+pub(crate) fn entries(read_only: bool) -> Vec<Entry> {
     let commands = registry::commands();
     let group = |group| -> Vec<Entry> {
         commands

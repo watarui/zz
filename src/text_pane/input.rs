@@ -68,6 +68,8 @@ pub(crate) enum PaneEvent {
     },
     /// 押したまま引いた
     Dragged { at: usize },
+    /// 本文の上で右のボタンを押した（`position` はウインドウの座標。持ち主が右クリックメニューを出す）
+    ContextMenu { position: Point<Pixels> },
 }
 
 impl Input {
@@ -123,11 +125,16 @@ pub(super) fn listen(pane: &Entity<TextPane>, hitbox: &Hitbox, reach: Reach, win
         if phase != DispatchPhase::Bubble || !hitbox.is_hovered(window) {
             return;
         }
-        let taken = event.button == MouseButton::Left
-            && pane.update(cx, |pane, cx| {
+        let taken = match event.button {
+            MouseButton::Left => pane.update(cx, |pane, cx| {
                 pane.press_track(event.position, cx)
                     || (reach == Reach::Editing && pane.press_text(event, window, cx))
-            });
+            }),
+            MouseButton::Right if reach == Reach::Editing => {
+                pane.update(cx, |pane, cx| pane.press_menu(event.position, window, cx))
+            }
+            _ => false,
+        };
         if taken {
             cx.stop_propagation();
         }
@@ -228,6 +235,27 @@ impl TextPane {
             clicks: event.click_count,
             extend: event.modifiers.shift,
         });
+        true
+    }
+
+    /// 本文の上（スクロールバーの溝の外）で右のボタンを `position` で押した: フォーカスを取り（メニューの項目の
+    /// Action が持ち主のタブに届くように）、持ち主に伝える。伝えたら `true`
+    fn press_menu(
+        &mut self,
+        position: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(drawn) = &self.drawn else {
+            return false;
+        };
+        if track(drawn.bounds).contains(&position) {
+            return false;
+        }
+        if let Some(scrolling) = self.scrolling() {
+            window.focus(&scrolling.focus.clone(), cx);
+        }
+        cx.emit(PaneEvent::ContextMenu { position });
         true
     }
 
