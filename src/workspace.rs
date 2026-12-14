@@ -415,6 +415,8 @@ pub enum Open {
         document: Box<Document>,
         text: Arc<str>,
         cursor: usize,
+        /// いちばん上に見えていた行（テキストのタブだけが使う）
+        top_line: usize,
     },
     /// 読み込み中と出す仮の画面（空の中身。[`DocumentView::placeholder`]）。付帯情報は、ファイルを開くならパスで
     /// 決めた言語で作ったもの、戻したタブなら保存しておいたもの。読み終えたら、同じ画面に読んだもの（[`Self::File`]・
@@ -1431,16 +1433,19 @@ impl Workspace {
         if !self.config.editor.text_pane {
             return TabKind::Document(open);
         }
-        let (document, cursor) = match &open {
-            Open::Untitled => (Document::untitled(), 0),
+        let (document, cursor, top_line) = match &open {
+            Open::Untitled => (Document::untitled(), 0, 0),
             Open::File { path, loaded, disk } => {
                 let language = crate::languages::detect(path, &loaded.text);
                 let document = Document::from_file(path.clone(), loaded, language, *disk);
-                (document, 0)
+                (document, 0, 0)
             }
             Open::Restored {
-                document, cursor, ..
-            } => ((**document).clone(), *cursor),
+                document,
+                cursor,
+                top_line,
+                ..
+            } => ((**document).clone(), *cursor, *top_line),
             Open::Keys(_) | Open::Placeholder(_) => return TabKind::Document(open),
         };
         let text_only = document.table(&self.config).is_none() && !document.previews();
@@ -1457,6 +1462,7 @@ impl Workspace {
             document,
             text,
             cursor,
+            top_line,
         }))
     }
 
@@ -1566,6 +1572,7 @@ impl Workspace {
                 document,
                 text,
                 cursor,
+                ..
             } => view.populate_restored(*document, text, cursor, position, window, cx),
             // 読んで開くものではない
             Open::Untitled | Open::Keys(_) | Open::Placeholder(_) => {}
@@ -1606,6 +1613,7 @@ impl Workspace {
                 document,
                 text,
                 cursor,
+                ..
             } => DocumentView::restored(config, host, *document, text, cursor, window, cx),
             Open::Placeholder(document) => {
                 DocumentView::placeholder(config, host, *document, window, cx)

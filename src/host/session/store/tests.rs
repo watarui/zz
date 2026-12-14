@@ -46,6 +46,7 @@ fn untitled(id: u128, text: SessionText) -> SessionTab {
         snapshot: Document::untitled().snapshot(),
         text: Some(text),
         cursor: 0,
+        top_line: 0,
     }
 }
 

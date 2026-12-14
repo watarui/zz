@@ -370,6 +370,7 @@ fn untitled(id: u128, text: &str) -> SessionTab {
         snapshot: Document::untitled().snapshot(),
         text: Some(text.into()),
         cursor: 0,
+        top_line: 0,
     }
 }
 
@@ -385,6 +386,7 @@ fn file(id: u128, path: &str) -> SessionTab {
         snapshot,
         text: None,
         cursor: 0,
+        top_line: 0,
     }
 }
 

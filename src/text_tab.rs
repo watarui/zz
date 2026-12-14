@@ -122,11 +122,12 @@ enum ClipboardState {
     Unread,
 }
 
-/// 作るときの中身: 付帯情報・テキスト・カーソル
+/// 作るときの中身: 付帯情報・テキスト・カーソル・いちばん上に見えている行（セッションから戻すとき）
 pub struct Opened {
     pub document: Document,
     pub text: RopeText,
     pub cursor: usize,
+    pub top_line: usize,
 }
 
 impl TextTab {
@@ -141,6 +142,7 @@ impl TextTab {
             document,
             text,
             cursor,
+            top_line,
         } = opened;
         let cursor = zz_core::text::floor_char_boundary(&text, cursor.min(text.len()));
         let settings = document.vim_settings(&config, crate::registry::leader(&config));
@@ -184,7 +186,11 @@ impl TextTab {
         };
         this.send_text(cx);
         this.show_selections(cx);
-        this.pane.update(cx, TextPane::reveal_cursor);
+        // 残したいちばん上の行から描き、そこからカーソルが見えなければ見える所までスクロールする
+        this.pane.update(cx, |pane, cx| {
+            pane.scroll_to_line(top_line, cx);
+            pane.reveal_cursor(cx);
+        });
         this
     }
 
@@ -255,6 +261,11 @@ impl TextTab {
             SessionText::live(self.editor.text().rope().clone(), version)
         });
         Some((snapshot, text, self.editor.shown_cursor()))
+    }
+
+    /// いちばん上に見えている行（セッションに残す）
+    pub fn top_line(&self, cx: &App) -> usize {
+        self.pane.read(cx).top_line()
     }
 
     /// このタブを選んだ: 本文の画面にフォーカスを置き、クリップボードを次のキーの前に読み直し、ほかで書き換え

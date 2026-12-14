@@ -37,7 +37,7 @@ use zz_core::config::{CursorBlinking, TabWidth};
 use zz_core::layout::cache::{LayoutCache, LineChange, Piece, PieceKey};
 use zz_core::layout::gutter::{Gutter, LineNumbers};
 use zz_core::layout::line::{ScreenPoint, offset_at};
-use zz_core::layout::scroll::{Placement, Screen, Scroll, SoftWrap, follow, place};
+use zz_core::layout::scroll::{LineRow, Placement, Screen, Scroll, SoftWrap, follow, place};
 use zz_core::layout::view::{
     self, CursorRole, CursorShape, DrawList, IndentGuides, Invisibles, SelectionShape, ViewInput,
     plan,
@@ -384,6 +384,20 @@ impl TextPane {
             &self.layout,
         );
         self.scroll_to(scroll, cx);
+    }
+
+    /// いちばん上に見えている行
+    pub(crate) fn top_line(&self) -> usize {
+        self.scroll.top.line
+    }
+
+    /// 行 `line` の頭がいちばん上に来るようにスクロールする（描く最後の行までに抑える）
+    pub(crate) fn scroll_to_line(&mut self, line: usize, cx: &mut Context<Self>) {
+        let top = LineRow {
+            line: line.min(self.lines().max(1) - 1),
+            row: 0,
+        };
+        self.scroll_to(Scroll { top, ..self.scroll }, cx);
     }
 
     /// 最後に描いた画面の、見えている範囲（Vim の `H` `M` `L` `Ctrl-D` `Ctrl-F` が使う）: 全部見えている画面の行の

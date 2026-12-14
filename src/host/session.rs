@@ -124,6 +124,8 @@ struct TabEntry<'a, T> {
     /// 無題のタブと保存していないファイルだけ
     text: Option<T>,
     cursor: usize,
+    /// いちばん上に見えている行（テキストのタブだけ）
+    top_line: usize,
     #[serde(borrow)]
     language: Cow<'a, str>,
     encoding: String,
@@ -168,6 +170,7 @@ impl<T> Default for TabEntry<'_, T> {
             path: None,
             text: None,
             cursor: 0,
+            top_line: 0,
             language: Cow::Borrowed(""),
             encoding: String::new(),
             line_ending: String::new(),
@@ -226,6 +229,8 @@ pub struct SessionTab {
     /// `None` なら保存済みのファイルなので開き直す
     pub text: Option<SessionText>,
     pub cursor: usize,
+    /// いちばん上に見えている行（テキストのタブだけが残す。文書の画面のタブは 0）
+    pub top_line: usize,
 }
 
 /// 残すタブの本文。
@@ -955,6 +960,7 @@ fn from_entry<T>(
         snapshot,
         text: entry.text.map(text),
         cursor: entry.cursor,
+        top_line: entry.top_line,
     })
 }
 
@@ -970,6 +976,7 @@ fn to_entry<'a>(
         path: snapshot.location.path().map(Cow::Borrowed),
         text,
         cursor: session_tab.cursor,
+        top_line: session_tab.top_line,
         language: Cow::Borrowed(snapshot.language.name()),
         encoding: format!("{:?}", snapshot.encoding),
         line_ending: format!("{:?}", snapshot.line_endings.line),

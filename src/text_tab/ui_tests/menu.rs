@@ -40,6 +40,7 @@ fn open_in_root<'a>(
         document: Document::restore(snapshot, text),
         text: zz_core::text::RopeText::new(text),
         cursor: 0,
+        top_line: 0,
     };
     let built = Rc::new(RefCell::new(None));
     let slot = built.clone();

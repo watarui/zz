@@ -1,5 +1,6 @@
 //! テキストのタブの画面を出さないテスト: 設定での切り替え・セッション・閉じる前の確かめと、キーと Vim
 
+use std::fmt::Write as _;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -32,6 +33,7 @@ fn untitled_session(text: &str) -> Session {
             snapshot: Document::untitled().snapshot(),
             text: Some(text.into()),
             cursor: 0,
+            top_line: 0,
         }],
         selected: Some(TabId::new(1)),
         save_temporaries: Vec::new(),
@@ -198,6 +200,7 @@ fn a_restored_file_tab_puts_the_cursor_back(cx: &mut TestAppContext) {
             snapshot: document.snapshot(),
             text: None,
             cursor: 5,
+            top_line: 0,
         }],
         selected: Some(TabId::new(1)),
         save_temporaries: Vec::new(),
@@ -209,6 +212,73 @@ fn a_restored_file_tab_puts_the_cursor_back(cx: &mut TestAppContext) {
     let kept = cx.update(|_, cx| tab.read(cx).session_parts().unwrap());
     assert!(kept.1.is_none(), "a saved file keeps no text");
     assert_eq!(kept.2, 5);
+}
+
+/// 0 から 299 までの番号を 1 行ずつ並べたファイル `/w/a.txt` を、カーソルを行 `cursor_line`、いちばん上を行
+/// `top_line` にして残したセッション
+fn numbered_file_session(cursor_line: usize, top_line: usize) -> (Session, Arc<MemoryHost>) {
+    let text = (0..300).fold(String::new(), |mut text, line| {
+        let _ = writeln!(text, "{line}");
+        text
+    });
+    let path = std::path::PathBuf::from("/w/a.txt");
+    let decoded = zz_core::encoding::decode(text.as_bytes()).unwrap();
+    let language = crate::languages::detect(&path, &text);
+    let document = Document::from_file(path, &decoded, language, KnownDisk::Unknown);
+    let cursor = text
+        .find(&format!("\n{cursor_line}\n"))
+        .map_or(0, |at| at + 1);
+    let session = Session {
+        tabs: vec![SessionTab {
+            tab: Tab {
+                id: TabId::new(1),
+                pin: Pin::Unpinned,
+            },
+            snapshot: document.snapshot(),
+            text: None,
+            cursor,
+            top_line,
+        }],
+        selected: Some(TabId::new(1)),
+        save_temporaries: Vec::new(),
+    };
+    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", &text));
+    (session, host)
+}
+
+/// 戻したテキストのタブは、残したスクロール位置（いちばん上の行）から描く。カーソルが見えていれば動かさない
+#[gpui_kit::test]
+fn a_restored_file_tab_puts_the_top_line_back(cx: &mut TestAppContext) {
+    let (session, host) = numbered_file_session(105, 100);
+    let (workspace, cx) = open_window(cx, &host, Some(session), text_pane_config());
+    let tab = selected_tab(&workspace, cx);
+    let shown = shown_text(&tab, cx);
+    assert_eq!(shown.first().map(String::as_str), Some("100"), "{shown:?}");
+    assert_eq!(
+        cursor(&tab, cx),
+        "0\n".len() * 10 + "00\n".len() * 90 + "000\n".len() * 5
+    );
+}
+
+/// 残したいちばん上の行からではカーソルが見えなければ、カーソルが見えるようにスクロールする
+#[gpui_kit::test]
+fn a_restored_file_tab_shows_the_cursor_hidden_from_the_kept_top_line(cx: &mut TestAppContext) {
+    let (session, host) = numbered_file_session(0, 100);
+    let (workspace, cx) = open_window(cx, &host, Some(session), text_pane_config());
+    let tab = selected_tab(&workspace, cx);
+    let shown = shown_text(&tab, cx);
+    assert_eq!(shown.first().map(String::as_str), Some("0"), "{shown:?}");
+}
+
+/// 残したいちばん上の行がテキストより後ろなら（ファイルが短くなった）、最後の行で止める
+#[gpui_kit::test]
+fn a_kept_top_line_past_the_end_stops_at_the_last_line(cx: &mut TestAppContext) {
+    let (session, host) = numbered_file_session(299, 1000);
+    let (workspace, cx) = open_window(cx, &host, Some(session), text_pane_config());
+    let tab = selected_tab(&workspace, cx);
+    let shown = shown_text(&tab, cx);
+    assert!(shown.iter().any(|line| line == "299"), "{shown:?}");
+    assert!(shown.len() > 1, "{shown:?}");
 }
 
 /// 中身のある無題のテキストのタブは、閉じる前に尋ねる

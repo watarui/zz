@@ -60,6 +60,14 @@ impl TabContent {
         }
     }
 
+    /// セッションに残す、いちばん上に見えている行（テキストのタブだけ。ほかは 0）
+    pub fn top_line(&self, cx: &App) -> usize {
+        match self {
+            Self::Text(tab) => tab.read(cx).top_line(cx),
+            Self::Document(_) | Self::Diff(_) => 0,
+        }
+    }
+
     pub fn title(&self, cx: &App) -> String {
         match self {
             Self::Document(view) => view.read(cx).title(cx),

@@ -1,5 +1,6 @@
 //! セッションの書き出し（タブが変わった少しあとに書く・保存していない本文・本文を写さずに渡す・書けないときの知らせ）。
 
+use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -462,4 +463,27 @@ fn toggling_the_highlight_writes_the_session(cx: &mut TestAppContext) {
     assert_eq!(editor_language(&workspace, cx), "zz-plain:rust");
     wait_for_persist(cx);
     assert_eq!(host.sessions().len(), written + 1);
+}
+
+/// テキストのタブのスクロール位置（いちばん上の行）をセッションに書く。まだ画面を作っていない戻したタブは、
+/// 戻したときの位置のまま書く
+#[gpui_kit::test]
+fn the_top_line_of_a_text_tab_is_written_to_the_session(cx: &mut TestAppContext) {
+    let text = (0..300).fold(String::new(), |mut text, line| {
+        let _ = writeln!(text, "{line}");
+        text
+    });
+    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", &text));
+    let config = crate::text_tab::testing::text_pane_config();
+    let (workspace, cx) = crate::text_tab::testing::open_window(cx, &host, None, config);
+    open_path(&workspace, cx, "/w/a.txt");
+    crate::test_support::keys(cx, "7<c-e>");
+    cx.update(|_, cx| workspace.update(cx, |workspace, cx| workspace.persist_now(cx)));
+    let written = host.last_session().expect("the session is written");
+    let top_line = written
+        .tabs
+        .iter()
+        .find(|tab| tab.snapshot.location.path() == Some(Path::new("/w/a.txt")))
+        .map(|tab| tab.top_line);
+    assert_eq!(top_line, Some(7), "{written:?}");
 }

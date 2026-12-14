@@ -493,6 +493,7 @@ impl TabSlot {
                     snapshot,
                     text,
                     cursor,
+                    top_line: content.top_line(cx),
                 })
             }
             Self::Deferred(deferred) | Self::Loading { deferred, .. }
@@ -528,6 +529,7 @@ mod tests {
             snapshot,
             text: text.map(SessionText::from),
             cursor: 3,
+            top_line: 0,
         }
     }
 

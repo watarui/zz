@@ -154,6 +154,7 @@ impl Workspace {
                             snapshot,
                             text,
                             cursor,
+                            top_line: 0,
                         }
                     }),
                 }
@@ -382,6 +383,7 @@ pub(super) fn open_from_session(
         document: Box::new(document),
         text,
         cursor: session_tab.cursor,
+        top_line: session_tab.top_line,
     })
 }
 
@@ -464,6 +466,7 @@ mod tests {
             snapshot: Document::untitled().snapshot(),
             text: Some(text.into()),
             cursor,
+            top_line: 0,
         }
     }
 
@@ -476,6 +479,7 @@ mod tests {
             snapshot,
             text: None,
             cursor: 0,
+            top_line: 0,
         }
     }
 

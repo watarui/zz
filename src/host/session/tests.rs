@@ -49,6 +49,7 @@ fn session_tab(location: Location, text: Option<&str>) -> SessionTab {
         },
         text: text.map(SessionText::from),
         cursor: 7,
+        top_line: 40,
     }
 }
 
@@ -182,16 +183,20 @@ mod round_trip {
             snapshot(),
             proptest::option::of(session_text()),
             any::<usize>(),
+            any::<usize>(),
         )
-            .prop_map(|(id, pinned, snapshot, text, cursor)| SessionTab {
-                tab: Tab {
-                    id: TabId::new(id),
-                    pin: if pinned { Pin::Pinned } else { Pin::Unpinned },
+            .prop_map(
+                |(id, pinned, snapshot, text, cursor, top_line)| SessionTab {
+                    tab: Tab {
+                        id: TabId::new(id),
+                        pin: if pinned { Pin::Pinned } else { Pin::Unpinned },
+                    },
+                    snapshot,
+                    text,
+                    cursor,
+                    top_line,
                 },
-                snapshot,
-                text,
-                cursor,
-            })
+            )
     }
 
     /// 例ごとの空のデータフォルダ
@@ -679,6 +684,7 @@ fn json_round_trip_preserves_session() {
     assert_eq!(back.snapshot, original.snapshot);
     assert_eq!(back.text, original.text);
     assert_eq!(back.cursor, 7);
+    assert_eq!(back.top_line, 40);
 }
 
 /// 書き出した形のタブ 1 つに `patch` の項目を上書きして読む
@@ -760,6 +766,7 @@ fn missing_fields_read_as_defaults_and_unknown_fields_are_skipped() {
     assert_eq!(tab.tab.pin, Pin::Unpinned);
     assert_eq!(tab.text, None);
     assert_eq!(tab.cursor, 0);
+    assert_eq!(tab.top_line, 0);
     assert_eq!(tab.snapshot.changes, Changes::Unsaved);
     assert_eq!(tab.snapshot.encoding, TextEncoding::Utf8);
     assert_eq!(tab.snapshot.options.soft_wrap, Override::FollowConfig);
