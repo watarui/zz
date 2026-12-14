@@ -48,7 +48,7 @@ impl std::fmt::Debug for StartingTab {
 /// 記録を始められないわけ（タブの側で分かるもの）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Refusal {
-    /// 使い捨てのタブ（キーの台帳・使用回数の表・差分の一覧）。流し直しても同じ中身で開けない
+    /// 使い捨てのタブ（キーの一覧・差分の一覧）。流し直しても同じ中身で開けない
     Disposable,
     /// Markdown のプレビュー（流し直すと本文で開く）
     Preview,

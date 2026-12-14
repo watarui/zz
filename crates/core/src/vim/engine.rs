@@ -196,7 +196,7 @@ fn note_undo_origin<T: TextSource + ?Sized>(vim: &mut Vim, event: Event<'_>, vie
 }
 
 /// 終わりの空の行を足したら覚える Vim の編集か（[`TrailingLine::Edited`]）: テキストを変える依頼のうち、
-/// 元に戻す・やり直すを除くもの。戻す・やり直すは前のテキストに戻すだけで、足した行の覚えは戻さない（台帳の決めごと）。
+/// 元に戻す・やり直すを除くもの。戻す・やり直すは前のテキストに戻すだけで、足した行の覚えは戻さない（Neovim と違えている）。
 /// やり直せる段を捨てるだけのものも除く（テキストを変えない）
 fn is_vim_edit(effect: &VimEffect) -> bool {
     effect.edits_text()

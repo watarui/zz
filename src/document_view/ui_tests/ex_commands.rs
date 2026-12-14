@@ -971,8 +971,8 @@ fn global_norm_settles_the_context_mark_after_its_first_command(cx: &mut TestApp
     }
 }
 
-/// `:g/pattern/norm` の最初のコマンドが `@q` か `.` なら、zz は再生し終えたカーソルで `''` を決める（台帳の
-/// 「Neovim と違う所」。Neovim は再生の前のカーソルで比べるので、どちらも `''` は `G` の前の行: 1 つめは 1 行目、
+/// `:g/pattern/norm` の最初のコマンドが `@q` か `.` なら、zz は再生し終えたカーソルで `''` を決める（Neovim と
+/// 違えている。Neovim は再生の前のカーソルで比べるので、どちらも `''` は `G` の前の行: 1 つめは 1 行目、
 /// 2 つめは 2 行目。Neovim で確かめた）。打ったキーで同じに動けば、Neovim と同じ
 #[gpui_kit::test]
 fn global_norm_starting_with_a_replay_settles_the_context_mark_after_the_replay(

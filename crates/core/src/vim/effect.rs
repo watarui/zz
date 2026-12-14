@@ -305,7 +305,7 @@ pub enum TabRequest {
     DiscardAll,
     /// `:tabstyle`（タブバーのスタイル。`None` なら次のスタイルへ回す。`:tabstyle minimal` なら指定）
     Style(Option<TabStyle>),
-    /// `:help` `:h`（キーの台帳のタブを開く。Vim のヘルプの代わり）
+    /// `:help` `:h`（キーの一覧のタブを開く。Vim のヘルプの代わり）
     Keys,
 }
 

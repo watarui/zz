@@ -317,7 +317,7 @@ impl DocumentView {
         Self::new(config, host, Document::untitled(), text.into(), window, cx)
     }
 
-    /// zz が作った中身（キーの台帳）を見せる、読むだけの無題のタブ（[`Document::disposable`]）
+    /// zz が作った中身（キーの一覧）を見せる、読むだけの無題のタブ（[`Document::disposable`]）
     pub fn disposable(
         config: AppConfig,
         host: Arc<dyn Host>,

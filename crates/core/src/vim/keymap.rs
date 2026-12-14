@@ -4,13 +4,13 @@
 //! 回数・レジスタの名前・`f` `r` `m` のあとの 1 文字・テキストオブジェクトの中身・矩形の Visual だけのキー・`.` は表に
 //! 載せない（キーではなく引数か、文法そのもののため）。
 //!
-//! 行は「前置き（[`Lead`]）・キー（[`VimKey`]）・効く場所（[`Places`]）・割り当て先（[`Bound`]）・Neovim との関係
-//! （[`Origin`]）・キーガイドに出すか（[`GuideListing`]）」の 6 つ。同じ前置きとキーでも、場所が違えば別の行にできる（Normal の `i` は
+//! 行は「前置き（[`Lead`]）・キー（[`VimKey`]）・効く場所（[`Places`]）・割り当て先（[`Bound`]）・キーガイドに
+//! 出すか（[`GuideListing`]）」の 5 つ。同じ前置きとキーでも、場所が違えば別の行にできる（Normal の `i` は
 //! 入力、Visual・オペレータのあとの `i` はテキストオブジェクト）。引くのは前から線形に（行は 100 ほどで、キー 1 回に
 //! 1〜2 回しか引かない）。
 //!
 //! 「何をするキーか」の説明は行に書かず、割り当て先から引く（[`describe()`]。網羅の `match` なので、割り当て先を
-//! 足したら説明を書かないとコンパイルが通らない）。キーガイドとキーの台帳（`app::key_ledger`）の両方がこれを出す。
+//! 足したら説明を書かないとコンパイルが通らない）。キーガイドとキーの一覧（`app::key_list`）の両方がこれを出す。
 //!
 //! エンジンは表を [`super::Settings`] の `bindings` 越しに読む（定数を直に見ない）ので、別の表を渡せば割り当てが変わる。
 //! キーガイド（[`super::Waiting::guide`]）も同じ表から作る。
@@ -49,35 +49,8 @@ pub struct Binding {
     /// この行が効く場所
     pub places: Places,
     pub bound: Bound,
-    /// Neovim の既定との関係（キーの台帳に出す。既定は [`Origin::Neovim`]）
-    pub origin: Origin,
     /// 前置きのあとのキーガイドに出すか（既定は [`GuideListing::Listed`]）
     pub listing: GuideListing,
-}
-
-/// Neovim の既定との関係（キーの台帳に出す）。行の由来は「キー → 割り当て先」が Neovim と同じかだけを言い、
-/// 細かい挙動の違いは台帳の決めごと（`vim::ledger::NOTES`）に書く。決めごとが行を指していれば（`Note::rows`）、
-/// 台帳はその行に「一部違う」と出す
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Origin {
-    /// Neovim の既定と同じキーで、同じ意味。Neovim と比べて確かめているのは、差分テスト
-    /// （`vim/tests/against_nvim.rs`）が作るキーだけ
-    Neovim,
-    /// Neovim にもあるキーだが、意図して違える。理由（英語。`crate::text!`）
-    Differs(&'static str),
-    /// Neovim の既定にない、zz のキー。理由（英語。`crate::text!`）
-    Own(&'static str),
-}
-
-impl Origin {
-    /// 理由（同じものにはない）
-    #[must_use]
-    pub const fn reason(self) -> Option<&'static str> {
-        match self {
-            Self::Neovim => None,
-            Self::Differs(reason) | Self::Own(reason) => Some(reason),
-        }
-    }
 }
 
 /// 前置きのあとのキーガイド（`g` を打って待つと出る一覧）に出すか
@@ -94,24 +67,6 @@ impl Binding {
     pub const fn after(self, lead: Lead) -> Self {
         Self {
             lead: Some(lead),
-            ..self
-        }
-    }
-
-    /// Neovim にもあるキーだが、意図して違える（理由は英語の `crate::text!`）
-    #[must_use]
-    pub const fn differs(self, reason: &'static str) -> Self {
-        Self {
-            origin: Origin::Differs(reason),
-            ..self
-        }
-    }
-
-    /// Neovim の既定にない、zz のキー（理由は英語の `crate::text!`）
-    #[must_use]
-    pub const fn own(self, reason: &'static str) -> Self {
-        Self {
-            origin: Origin::Own(reason),
             ..self
         }
     }
@@ -134,7 +89,6 @@ pub const fn key(ch: char, places: Places, bound: Bound) -> Binding {
         chord: VimKey::Char(ch),
         places,
         bound,
-        origin: Origin::Neovim,
         listing: GuideListing::Listed,
     }
 }
@@ -178,7 +132,7 @@ impl Lead {
     }
 }
 
-/// 割り当ての表のキーの書き方（キーの台帳とキーガイドの一覧が出す）: 前置きとキーを続ける（`gg` `ZZ`）。
+/// 割り当ての表のキーの書き方（キーの一覧とキーガイドの一覧が出す）: 前置きとキーを続ける（`gg` `ZZ`）。
 /// Ctrl は `Ctrl-R`、前置きのあとは `g Ctrl-A`、空白は `Space`（前置きのあとは `] Space`）
 #[must_use]
 pub fn key_name(lead: Option<Lead>, chord: VimKey) -> String {
@@ -633,9 +587,7 @@ pub const VIM: &[Binding] = &[
     motion('h', Motion::Left),
     motion('l', Motion::Right),
     // 行末で次の行へ移らない（`l` と同じ。Neovim は 'whichwrap' の既定で移る）
-    motion(' ', Motion::Right).differs(crate::text!(
-        "Stops at the end of the line (Neovim goes on to the next line). Rarely relied on"
-    )),
+    motion(' ', Motion::Right),
     motion('k', Motion::Up),
     motion('j', Motion::Down),
     motion('w', Motion::WordForward { big: false }),
@@ -735,22 +687,40 @@ pub const VIM: &[Binding] = &[
     command('*', NOT_VISUAL, KeyCommand::SearchWord(Direction::Forward)),
     command('#', NOT_VISUAL, KeyCommand::SearchWord(Direction::Backward)),
     command('*', VISUAL, KeyCommand::SearchSelection(Direction::Forward)),
-    command('#', VISUAL, KeyCommand::SearchSelection(Direction::Backward)),
-    command('/', ALL, KeyCommand::CommandLine(CommandLineKind::SearchForward)),
-    command('?', ALL, KeyCommand::CommandLine(CommandLineKind::SearchBackward)),
-    command(':', NO_OPERATOR, KeyCommand::CommandLine(CommandLineKind::Ex)),
+    command(
+        '#',
+        VISUAL,
+        KeyCommand::SearchSelection(Direction::Backward),
+    ),
+    command(
+        '/',
+        ALL,
+        KeyCommand::CommandLine(CommandLineKind::SearchForward),
+    ),
+    command(
+        '?',
+        ALL,
+        KeyCommand::CommandLine(CommandLineKind::SearchBackward),
+    ),
+    command(
+        ':',
+        NO_OPERATOR,
+        KeyCommand::CommandLine(CommandLineKind::Ex),
+    ),
     command('q', NO_OPERATOR, KeyCommand::ToggleRecording),
     // 置いたカーソル（Neovim 0.13 から。マクロを再生する Vim の `Q` ではない）
     command('Q', NORMAL, KeyCommand::ToggleCursor),
     command('Q', VISUAL, KeyCommand::PlaceCursorsOnLines),
     // Ctrl
     ctrl('r', NORMAL, Bound::Command(KeyCommand::Redo)),
-    // `d` のあとの `Ctrl-R` もやり直す（Neovim はオペレータごと捨てる。同じ行にすると台帳が「同じ」と出す）
-    ctrl('r', OPERATOR, Bound::Command(KeyCommand::Redo)).differs(crate::text!(
-        "Neovim cancels the operator and does nothing. Rarely typed, so zz keeps redoing as Ctrl-R alone does"
-    )),
+    // `d` のあとの `Ctrl-R` もやり直す（Neovim はオペレータごと捨てる）
+    ctrl('r', OPERATOR, Bound::Command(KeyCommand::Redo)),
     control('v', KeyCommand::Visual(VisualKind::Block)),
-    ctrl('v', OPERATOR, Bound::Command(KeyCommand::ForceMotion(VisualKind::Block))),
+    ctrl(
+        'v',
+        OPERATOR,
+        Bound::Command(KeyCommand::ForceMotion(VisualKind::Block)),
+    ),
     control('a', increment(Sign::Add, false)),
     control('x', increment(Sign::Subtract, false)),
     control('d', scroll_page(true, Direction::Forward)),
@@ -759,82 +729,94 @@ pub const VIM: &[Binding] = &[
     control('b', scroll_page(false, Direction::Backward)),
     control('e', KeyCommand::ScrollView(Direction::Forward)),
     control('y', KeyCommand::ScrollView(Direction::Backward)),
-    ctrl('^', NORMAL, Bound::Command(KeyCommand::Tab(TabMove::Alternate))).differs(BUFFERS_ARE_TABS),
+    ctrl(
+        '^',
+        NORMAL,
+        Bound::Command(KeyCommand::Tab(TabMove::Alternate)),
+    ),
     // ジャンプリスト（Visual では Neovim と同じく何もせずに失敗する。オペレータのあとでは打ちかけを捨てて失敗する。
     // `engine/normal.rs` の `control_key`）
-    ctrl('o', NORMAL, Bound::Command(KeyCommand::Jump(Direction::Backward))),
-    ctrl('i', NORMAL, Bound::Command(KeyCommand::Jump(Direction::Forward))),
+    ctrl(
+        'o',
+        NORMAL,
+        Bound::Command(KeyCommand::Jump(Direction::Backward)),
+    ),
+    ctrl(
+        'i',
+        NORMAL,
+        Bound::Command(KeyCommand::Jump(Direction::Forward)),
+    ),
     ctrl('l', NORMAL, Bound::Command(KeyCommand::ClearCursors)),
     // `g` のあと
-    motion('g', Motion::FirstLine(None))
-        .after(Lead::G),
-    motion('e', Motion::WordEndBackward { big: false })
-        .after(Lead::G),
+    motion('g', Motion::FirstLine(None)).after(Lead::G),
+    motion('e', Motion::WordEndBackward { big: false }).after(Lead::G),
     motion('E', Motion::WordEndBackward { big: true })
         .after(Lead::G)
         .unlisted(),
     // `g` のあとのキーガイドは帯に収まる数（20）までなので、`$` とほぼ同じ `g_` は出さない
-    motion('_', Motion::LastNonBlank)
-        .after(Lead::G)
-        .unlisted(),
-    motion('j', Motion::ScreenRow(Direction::Forward))
-        .after(Lead::G),
-    motion('k', Motion::ScreenRow(Direction::Backward))
-        .after(Lead::G),
-    motion('0', Motion::ScreenRowStart { first_non_blank: false })
-        .after(Lead::G),
-    motion('$', Motion::ScreenRowEnd)
-        .after(Lead::G),
+    motion('_', Motion::LastNonBlank).after(Lead::G).unlisted(),
+    motion('j', Motion::ScreenRow(Direction::Forward)).after(Lead::G),
+    motion('k', Motion::ScreenRow(Direction::Backward)).after(Lead::G),
+    motion(
+        '0',
+        Motion::ScreenRowStart {
+            first_non_blank: false,
+        },
+    )
+    .after(Lead::G),
+    motion('$', Motion::ScreenRowEnd).after(Lead::G),
     // 同じく、`g0` から思いつく `g^` と、めったに使わない `gM` は出さない
-    motion('^', Motion::ScreenRowStart { first_non_blank: true })
-        .after(Lead::G)
-        .unlisted(),
+    motion(
+        '^',
+        Motion::ScreenRowStart {
+            first_non_blank: true,
+        },
+    )
+    .after(Lead::G)
+    .unlisted(),
     motion('M', Motion::LineMiddle(None))
         .after(Lead::G)
         .unlisted(),
-    command('J', NO_OPERATOR, KeyCommand::Join(Joining::Raw))
-        .after(Lead::G),
-    command('v', NO_OPERATOR, KeyCommand::Reselect)
-        .after(Lead::G),
-    command('i', NORMAL, KeyCommand::Insert(InsertAt::LastInsert))
-        .after(Lead::G),
+    command('J', NO_OPERATOR, KeyCommand::Join(Joining::Raw)).after(Lead::G),
+    command('v', NO_OPERATOR, KeyCommand::Reselect).after(Lead::G),
+    command('i', NORMAL, KeyCommand::Insert(InsertAt::LastInsert)).after(Lead::G),
     // 同じく、`I` から思いつく `gI`、`gp` `g*` の逆向きの `gP` `g#` は出さない（`gT` は表のキーガイドにも出るので出す）
     command('I', NORMAL, KeyCommand::Insert(InsertAt::LineStart))
         .after(Lead::G)
         .unlisted(),
-    command('p', NO_OPERATOR, KeyCommand::PutPast(PutSide::After))
-        .after(Lead::G),
+    command('p', NO_OPERATOR, KeyCommand::PutPast(PutSide::After)).after(Lead::G),
     command('P', NO_OPERATOR, KeyCommand::PutPast(PutSide::Before))
         .after(Lead::G)
         .unlisted(),
     // Visual では選択をやめてからタブを移る（`engine/key_command.rs`）
-    command('t', NO_OPERATOR, KeyCommand::Tab(TabMove::Neighbor(Direction::Forward)))
-        .after(Lead::G),
-    command('T', NO_OPERATOR, KeyCommand::Tab(TabMove::Neighbor(Direction::Backward)))
-        .after(Lead::G),
-    command('*', ALL, KeyCommand::SearchWordPart(Direction::Forward))
-        .after(Lead::G),
+    command(
+        't',
+        NO_OPERATOR,
+        KeyCommand::Tab(TabMove::Neighbor(Direction::Forward)),
+    )
+    .after(Lead::G),
+    command(
+        'T',
+        NO_OPERATOR,
+        KeyCommand::Tab(TabMove::Neighbor(Direction::Backward)),
+    )
+    .after(Lead::G),
+    command('*', ALL, KeyCommand::SearchWordPart(Direction::Forward)).after(Lead::G),
     command('#', ALL, KeyCommand::SearchWordPart(Direction::Backward))
         .after(Lead::G)
         .unlisted(),
-    command('n', ALL, KeyCommand::SelectMatch(Direction::Forward))
-        .after(Lead::G),
+    command('n', ALL, KeyCommand::SelectMatch(Direction::Forward)).after(Lead::G),
     // `g` のあとのキーガイドは帯に収まる数（20）までなので、`gn` から思いつく `gN` と、`ge` から思いつく `gE` は出さない
     command('N', ALL, KeyCommand::SelectMatch(Direction::Backward))
         .after(Lead::G)
         .unlisted(),
     // ラベルジャンプ（Normal・Visual だけ。オペレータのあとの `dgs` は打ちかけを捨てる）
-    command('s', NO_OPERATOR, KeyCommand::LabelJump)
-        .after(Lead::G)
-        .differs(crate::text!(
-            "In Neovim it sleeps for the count in seconds, which is of no use while editing. zz uses it to jump to a place on the screen"
-        )),
+    command('s', NO_OPERATOR, KeyCommand::LabelJump).after(Lead::G),
     // カーソルの文字を調べる（Visual では選んだまま）。`g` のあとのキーガイドは帯に収まる数（20）までなので、
     // ラベルジャンプ `gs` を出す代わりに、めったに使わない `ga` は出さない（`g8` も同じく出さない）
     command('a', NO_OPERATOR, KeyCommand::CharacterCode)
         .after(Lead::G)
-        .unlisted()
-        .differs(crate::text!("zz has no digraphs, so it never adds one (for a character with a digraph, Neovim writes Oct and adds Digr)")),
+        .unlisted(),
     command('8', NO_OPERATOR, KeyCommand::CharacterBytes)
         .after(Lead::G)
         .unlisted(),
@@ -843,25 +825,18 @@ pub const VIM: &[Binding] = &[
         .after(Lead::G)
         .unlisted(),
     // Visual なら選択に当て、オペレータのあとで同じものなら行に当てる（`gugu`）
-    operator('u', Operator::Lowercase)
-        .after(Lead::G),
-    operator('U', Operator::Uppercase)
-        .after(Lead::G),
-    operator('~', Operator::ToggleCase)
-        .after(Lead::G),
+    operator('u', Operator::Lowercase).after(Lead::G),
+    operator('U', Operator::Uppercase).after(Lead::G),
+    operator('~', Operator::ToggleCase).after(Lead::G),
     // 同じく、めったに使わない rot13 は出さない
-    operator('?', Operator::Rot13)
-        .after(Lead::G)
-        .unlisted(),
-    operator('q', Operator::Format)
-        .after(Lead::G),
+    operator('?', Operator::Rot13).after(Lead::G).unlisted(),
+    operator('q', Operator::Format).after(Lead::G),
     // 同じ理由で、`gq` とほぼ同じ `gw` も出さない
     operator('w', Operator::FormatKeepCursor)
         .after(Lead::G)
         .unlisted(),
     // オペレータのあと（`dgc` `gcgc`）は、カーソルの行を含むコメントの行（`engine/comment.rs`）
-    operator('c', Operator::Comment)
-        .after(Lead::G),
+    operator('c', Operator::Comment).after(Lead::G),
     // Visual で選んだ行ごとに増やしながら足す・引く（連番を作る）
     ctrl('a', VISUAL, Bound::Command(increment(Sign::Add, true))).after(Lead::G),
     ctrl('x', VISUAL, Bound::Command(increment(Sign::Subtract, true))).after(Lead::G),
@@ -870,73 +845,54 @@ pub const VIM: &[Binding] = &[
         .after(Lead::G)
         .unlisted(),
     // `Z` のあと
-    command('Z', NORMAL, KeyCommand::SaveAndClose)
-        .after(Lead::Z),
-    command('Q', NORMAL, KeyCommand::CloseWithoutSaving)
-        .after(Lead::Z),
+    command('Z', NORMAL, KeyCommand::SaveAndClose).after(Lead::Z),
+    command('Q', NORMAL, KeyCommand::CloseWithoutSaving).after(Lead::Z),
     // `z` のあと
     scroll_to('t', ScreenPosition::Top),
     scroll_to('z', ScreenPosition::Center),
     scroll_to('b', ScreenPosition::Bottom),
     // 検索の一致すべてにカーソルを置く（Normal だけ。続けて打つ検索のキーを待つ）
-    command('q', NORMAL, KeyCommand::PlaceAtMatches)
-        .after(Lead::Scroll)
-        .differs(crate::text!(
-            "Neovim takes any motion after zq (zqw places a cursor at every word) and also has Visual zq. zz takes only the searches n, N, gn, * and #, which place a cursor at every match, and the cursor stays where it is; Visual Q places one on each line"
-        )),
+    command('q', NORMAL, KeyCommand::PlaceAtMatches).after(Lead::Scroll),
     // `]` `[` のあと
-    motion('c', Motion::DiffChange(Direction::Forward))
-        .after(Lead::Bracket(Direction::Forward))
-        .differs(CHANGES_IN_ANY_TAB),
-    motion('c', Motion::DiffChange(Direction::Backward))
-        .after(Lead::Bracket(Direction::Backward))
-        .differs(CHANGES_IN_ANY_TAB),
-    motion(')', unclosed('(', ')', Direction::Forward))
-        .after(Lead::Bracket(Direction::Forward)),
-    motion('}', unclosed('{', '}', Direction::Forward))
-        .after(Lead::Bracket(Direction::Forward)),
-    motion('(', unclosed('(', ')', Direction::Backward))
-        .after(Lead::Bracket(Direction::Backward)),
-    motion('{', unclosed('{', '}', Direction::Backward))
-        .after(Lead::Bracket(Direction::Backward)),
-    command('b', NORMAL, KeyCommand::Tab(TabMove::Cycle(Direction::Forward)))
-        .after(Lead::Bracket(Direction::Forward))
-        .differs(BUFFERS_ARE_TABS),
-    command('b', NORMAL, KeyCommand::Tab(TabMove::Cycle(Direction::Backward)))
-        .after(Lead::Bracket(Direction::Backward))
-        .differs(BUFFERS_ARE_TABS),
-    command('B', NORMAL, KeyCommand::Tab(TabMove::End(Direction::Forward)))
-        .after(Lead::Bracket(Direction::Forward))
-        .differs(BUFFERS_ARE_TABS),
-    command('B', NORMAL, KeyCommand::Tab(TabMove::End(Direction::Backward)))
-        .after(Lead::Bracket(Direction::Backward))
-        .differs(BUFFERS_ARE_TABS),
+    motion('c', Motion::DiffChange(Direction::Forward)).after(Lead::Bracket(Direction::Forward)),
+    motion('c', Motion::DiffChange(Direction::Backward)).after(Lead::Bracket(Direction::Backward)),
+    motion(')', unclosed('(', ')', Direction::Forward)).after(Lead::Bracket(Direction::Forward)),
+    motion('}', unclosed('{', '}', Direction::Forward)).after(Lead::Bracket(Direction::Forward)),
+    motion('(', unclosed('(', ')', Direction::Backward)).after(Lead::Bracket(Direction::Backward)),
+    motion('{', unclosed('{', '}', Direction::Backward)).after(Lead::Bracket(Direction::Backward)),
+    command(
+        'b',
+        NORMAL,
+        KeyCommand::Tab(TabMove::Cycle(Direction::Forward)),
+    )
+    .after(Lead::Bracket(Direction::Forward)),
+    command(
+        'b',
+        NORMAL,
+        KeyCommand::Tab(TabMove::Cycle(Direction::Backward)),
+    )
+    .after(Lead::Bracket(Direction::Backward)),
+    command(
+        'B',
+        NORMAL,
+        KeyCommand::Tab(TabMove::End(Direction::Forward)),
+    )
+    .after(Lead::Bracket(Direction::Forward)),
+    command(
+        'B',
+        NORMAL,
+        KeyCommand::Tab(TabMove::End(Direction::Backward)),
+    )
+    .after(Lead::Bracket(Direction::Backward)),
     command(' ', NORMAL, KeyCommand::BlankLines(Direction::Forward))
         .after(Lead::Bracket(Direction::Forward)),
     command(' ', NORMAL, KeyCommand::BlankLines(Direction::Backward))
         .after(Lead::Bracket(Direction::Backward)),
     command('C', NORMAL, KeyCommand::StepCursor(Direction::Forward))
-        .after(Lead::Bracket(Direction::Forward))
-        .differs(CURSORS_ONLY),
+        .after(Lead::Bracket(Direction::Forward)),
     command('C', NORMAL, KeyCommand::StepCursor(Direction::Backward))
-        .after(Lead::Bracket(Direction::Backward))
-        .differs(CURSORS_ONLY),
+        .after(Lead::Bracket(Direction::Backward)),
 ];
-
-/// `]C` `[C` を Neovim と違えた理由
-const CURSORS_ONLY: &str = crate::text!(
-    "Neovim also jumps to the cursors removed last when none are placed, and works after an operator (d]C). Rarely used, so zz only moves between the placed cursors"
-);
-
-/// `]b` `[b` `]B` `[B` を Neovim と違えた理由（Ex の `:bnext` などと同じ）
-const BUFFERS_ARE_TABS: &str = crate::text!(
-    "zz has a tab for each buffer, so the buffer commands and the tab commands do the same"
-);
-
-/// `]c` `[c` を Neovim と違えた理由
-const CHANGES_IN_ANY_TAB: &str = crate::text!(
-    "Neovim moves between changes only in diff mode. zz moves between the changes marked beside the line numbers (against the git HEAD, or the saved file when the file is not in HEAD) in any tab"
-);
 
 /// [`VIM`] からラベルジャンプの行（`gs`）を除いた表（設定 `vim.label_jump` を切ったとき。`gs` は表にないキーになり、
 /// 打ちかけを捨てるだけで、キーガイドにも出ない）
@@ -1220,16 +1176,11 @@ mod tests {
         );
     }
 
-    /// どの行にも説明（割り当て先から引く）があり、Neovim と同じでない行には理由がある（空でない）
+    /// どの行にも説明（割り当て先から引く）がある（空でない）
     #[test]
-    fn every_row_has_a_description_and_rows_unlike_neovim_have_a_reason() {
+    fn every_row_has_a_description() {
         for binding in VIM {
             assert!(!describe(binding.bound).trim().is_empty(), "{binding:?}");
-            let reason = binding.origin.reason();
-            assert!(
-                reason.is_none_or(|reason| !reason.trim().is_empty()),
-                "{binding:?}"
-            );
         }
     }
 

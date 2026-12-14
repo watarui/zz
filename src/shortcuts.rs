@@ -24,7 +24,7 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use gpui_kit::{App, Global, KeyBinding, KeyBindingContextPredicate};
-use zz_core::app::key_ledger::{AppCommandKeys, LedgerKey};
+use zz_core::app::key_list::{AppCommandKeys, ListedKey};
 use zz_core::command::CommandId;
 use zz_core::config::ShortcutKey;
 
@@ -182,7 +182,7 @@ fn user_bindings(
     loader.finish()
 }
 
-/// キーの台帳に出す、アプリのショートカットの一覧（表の行の順。キーのないコマンドも）。どの OS で動かしても、
+/// キーの一覧に出す、アプリのショートカットの一覧（表の行の順。キーのないコマンドも）。どの OS で動かしても、
 /// macOS と Linux の両方のキーを出す。利用者が割り当て直したコマンド（`user`。設定の `[keys.shortcuts]`）は、
 /// 利用者のキー（どちらの OS でも同じ）を既定のキーの文脈の組ごとに出し、変えた印を付ける
 pub fn app_command_keys(user: &Shortcuts) -> Vec<AppCommandKeys> {
@@ -196,7 +196,7 @@ pub fn app_command_keys(user: &Shortcuts) -> Vec<AppCommandKeys> {
                 keys: command
                     .keys
                     .iter()
-                    .map(|binding| LedgerKey {
+                    .map(|binding| ListedKey {
                         macos: os_keys(binding.keys, Os::MacOs),
                         linux: os_keys(binding.keys, Os::Linux),
                         scope: registry::scope_name(binding.contexts),
@@ -212,7 +212,7 @@ pub fn app_command_keys(user: &Shortcuts) -> Vec<AppCommandKeys> {
         .collect()
 }
 
-/// 利用者が割り当て直したコマンドの、台帳の行。キーは既定のキーの文脈の組（重ねずに出てきた順。キーのない
+/// 利用者が割り当て直したコマンドの、キーの一覧の行。キーは既定のキーの文脈の組（重ねずに出てきた順。キーのない
 /// コマンドは「どこでも」）ごとに 1 行（[`user_bindings`] が割り当てる所と同じ）。空の並びならキーなし
 fn user_shortcut(command: &CommandRow, strokes: &[ShortcutKey]) -> AppCommandKeys {
     let mut scopes: Vec<&[Option<&str>]> = Vec::new();
@@ -236,7 +236,7 @@ fn user_shortcut(command: &CommandRow, strokes: &[ShortcutKey]) -> AppCommandKey
         } else {
             scopes
                 .into_iter()
-                .map(|contexts| LedgerKey {
+                .map(|contexts| ListedKey {
                     macos: keys.clone(),
                     linux: keys.clone(),
                     scope: registry::scope_name(contexts),
@@ -366,9 +366,9 @@ mod tests {
         assert_eq!(os_keys(KeyNotation::Exact("escape"), Os::Linux), ["escape"]);
     }
 
-    // MARK: キーの台帳に出す一覧
+    // MARK: キーの一覧に出すもの
 
-    /// 台帳の一覧は表の全部の行を持ち、どの行のキーも両方の OS で出す（動いている OS に依らない）
+    /// キーの一覧に出すものは表の全部の行を持ち、どの行のキーも両方の OS で出す（動いている OS に依らない）
     #[test]
     fn app_command_keys_list_every_command_with_keys_for_both_oses() {
         let shortcuts = app_command_keys(&Shortcuts::new());
@@ -381,7 +381,7 @@ mod tests {
         assert_eq!(save.keys[0].linux, ["ctrl-s"]);
         assert_eq!(save.keys[0].scope, None);
         assert_eq!(save.keys[0].reason, None);
-        // 理由と文脈の呼び名。macOS だけのキーは Linux では空。パレットにもメニューにもないコマンドは台帳での名前
+        // 理由と文脈の呼び名。macOS だけのキーは Linux では空。パレットにもメニューにもないコマンドはキーの一覧での名前
         let up = find(CommandId::InputMoveUp).expect("入力欄の上の行");
         assert_eq!(up.label, Some("Move Up"));
         assert_eq!(up.keys[0].linux, Vec::<String>::new());
@@ -392,7 +392,7 @@ mod tests {
         assert_eq!(menu.keys[0].linux, ["f10"]);
         assert_eq!(menu.keys[0].macos, Vec::<String>::new());
         // キーのないコマンドも並べる
-        let show = find(CommandId::ShowKeys).expect("台帳を開く行");
+        let show = find(CommandId::ShowKeys).expect("キーの一覧を開く行");
         assert_eq!(show.keys.len(), 0);
     }
 
@@ -421,7 +421,7 @@ mod tests {
         }
     }
 
-    /// 台帳でどのコマンドにも名前が出る（ID だけの行を作らない。パレット・メニューにないなら `about` を付ける）
+    /// キーの一覧でどのコマンドにも名前が出る（ID だけの行を作らない。パレット・メニューにないなら `about` を付ける）
     #[test]
     fn every_command_has_a_name_in_the_key_list() {
         let unnamed: Vec<CommandId> = app_command_keys(&Shortcuts::new())
@@ -485,7 +485,7 @@ mod tests {
         assert!(!find(&shortcuts, CommandId::Quit).changed, "変えていない行");
     }
 
-    /// キーのないコマンドはパレットにある（台帳のショートカットの章の前書きのとおり）
+    /// キーのないコマンドはパレットにある（キーの一覧のショートカットの章の前書きのとおり）
     #[test]
     fn commands_without_keys_are_in_the_palette() {
         let missing: Vec<CommandId> = registry::commands()

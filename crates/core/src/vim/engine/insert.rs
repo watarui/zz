@@ -408,7 +408,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     ///
     /// `.` とマクロは、ここまでに打った文字列と Delete のキーを残し、繰り返すときに消し直す（Neovim と同じ）。消した
     /// あとの入力は、カーソルから打った文字列として残す。回数付きの入力（`3i`）は打った文字列だけを繰り返し、Delete は
-    /// 繰り返さない（Neovim と違う。台帳に書いた）
+    /// 繰り返さない（Neovim と違う）
     fn insert_delete(&mut self, cursor: usize, input: KeyInput) -> bool {
         if !self.view.selection.is_empty() {
             return false;

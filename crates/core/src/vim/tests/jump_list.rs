@@ -240,7 +240,7 @@ fn ctrl_o_and_ctrl_i_fail_in_visual_mode_and_after_operators() {
     }
 }
 
-/// Tab は `Ctrl-I` と別のキー（Normal モードでは何もしない。台帳の Neovim との違い）
+/// Tab は `Ctrl-I` と別のキー（Normal モードでは何もしない。Neovim と違えている）
 #[test]
 fn tab_is_not_ctrl_i() {
     let mut vim = Harness::new(LINES);

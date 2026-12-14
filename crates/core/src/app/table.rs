@@ -72,10 +72,6 @@ pub use ex::{TABLE_EX_COMMANDS, TableEx, TableExCommand, TableExEntry};
 use operator::Register;
 use sync::{After, Return};
 use vim_keys::Pending;
-pub use vim_keys::ledger::{
-    KeyRow, PlaceMeaning, TABLE_NOTES, TableNote, TableUnboundKey, TableVerdict,
-    UNBOUND_KEYS as TABLE_UNBOUND_KEYS, key_rows,
-};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Settings {

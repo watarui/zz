@@ -1000,7 +1000,7 @@ fn undo_inside_a_macro_rewinds_a_copy_of_the_history() {
     assert!(effects.contains(&VimEffect::Undo), "{effects:?}");
     assert_eq!(edits_after_undo(&effects), [], "{effects:?}");
     // 入れ子（`c` が `@bx`、`b` が `u`）: 中の再生には履歴を渡さないので、中の `u` は頼むが、外の再生もそこでやめる
-    // （台帳の違い。外の `x` を当てない）
+    // （Neovim と違えている。外の `x` を当てない）
     vim.keys("qbuqqc@bxq");
     vim.text = StringText::new("abc ef\n".to_string());
     vim.selection = 0..0;

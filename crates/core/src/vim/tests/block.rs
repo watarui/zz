@@ -405,7 +405,7 @@ fn block_put_with_wide_characters_past_short_lines() {
     }
 }
 
-/// タブ文字のある行へ広げた矩形も、列を文字の数で数える（タブ文字は 1 列。台帳の「Neovim と違う所」。Neovim は
+/// タブ文字のある行へ広げた矩形も、列を文字の数で数える（タブ文字は 1 列。Neovim と違えている。Neovim は
 /// 見た目の列で数え、1 行目の b と 2 行目の u だけを消す）
 #[test]
 fn block_counts_a_tab_as_one_column() {

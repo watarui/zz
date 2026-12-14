@@ -42,7 +42,7 @@ impl ShortcutKey {
         (modifiers_ok && !key.is_empty() && !is_modifier(key)).then(|| Self(text.to_string()))
     }
 
-    /// 書いたままの文字列（GPUI に渡し、キーの台帳に出す）
+    /// 書いたままの文字列（GPUI に渡し、キーの一覧に出す）
     #[must_use]
     pub fn as_str(&self) -> &str {
         &self.0

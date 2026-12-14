@@ -65,7 +65,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             | Key::PageDown
             | Key::F2 => return,
             // Tab は `Ctrl-I`（ジャンプリストを新しい位置へ進む）と別のキーで、何もしない（打ちかけのコマンドはやめる。
-            // Neovim は 2 つを同じキーとして扱う。台帳の Neovim との違い）
+            // Neovim は 2 つを同じキーとして扱う）
             Key::Tab => return self.clear_pending(),
         };
         if self.prefixed_key(ch) {
@@ -196,7 +196,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
 
     /// Ctrl を押したキー: 前置きのあとの行（`g Ctrl-A`）があればそれを、なければ前置きなしの行を引く。
     /// 前置きのあとの Ctrl のキーは、前置きを見ずに効く（`g Ctrl-D` はスクロールする。Neovim は何もしないが、
-    /// 追わないと決めた違い。台帳の `vim::ledger::NOTES`）。
+    /// 追わないと決めた違い）。
     ///
     /// 打ちかけのキーを残すなら true（オペレータのあとの `Ctrl-V`。範囲を矩形にして、オペレータを待ったまま）
     fn control_key(&mut self, key: Key) -> bool {

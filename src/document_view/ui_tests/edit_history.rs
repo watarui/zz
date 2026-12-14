@@ -1272,7 +1272,7 @@ fn changing_a_line_of_only_indent_undoes_to_where_it_started(cx: &mut TestAppCon
     assert_eq!(resynced(&view, cx), 0);
 }
 
-/// Neovim との違い（台帳）: 元に戻すマクロを中で再生するマクロ（`b` が `u`、`a` が `@bx`）は、中の `u` で戻したところで
+/// Neovim との違い: 元に戻すマクロを中で再生するマクロ（`b` が `u`、`a` が `@bx`）は、中の `u` で戻したところで
 /// やめる（続きの `x` を当てない。Neovim は `abc ef` まで進む）。違う所を変えることはない
 #[gpui_kit::test]
 fn a_macro_inside_a_macro_stops_after_its_undo(cx: &mut TestAppContext) {

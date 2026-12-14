@@ -1,5 +1,5 @@
 //! Markdown のプレビュー: 切り替え（キー・`<Leader>m`・`:set preview`・メニューの Action）、Markdown でないタブ、
-//! プレビューのキー（スクロール・`q`・打っても変わらない）、コピー、キーの台帳のような使い捨てのタブ、
+//! プレビューのキー（スクロール・`q`・打っても変わらない）、コピー、キーの一覧のような使い捨てのタブ、
 //! 開く・閉じるときに見ていた所を保つこと、プレビューの中の検索（`/` `n` `N` と検索バー）。
 //!
 //! キーの意味（どのキーでどれだけ動くか）は `zz_core::app::preview` のテスト。プレビューのキーガイド（`?`・F1・
@@ -371,7 +371,7 @@ fn copy_takes_the_previewed_text(cx: &mut TestAppContext) {
     assert!(!copied.contains('#'), "{copied:?}");
 }
 
-/// キーの台帳のような使い捨てのタブを、プレビューで出す
+/// キーの一覧のような使い捨てのタブを、プレビューで出す
 fn open_disposable(cx: &mut TestAppContext) -> (Entity<DocumentView>, &mut VisualTestContext) {
     let host: Arc<dyn crate::host::Host> = Arc::new(MemoryHost::default());
     show(
@@ -391,7 +391,7 @@ fn open_disposable(cx: &mut TestAppContext) -> (Entity<DocumentView>, &mut Visua
     )
 }
 
-/// 使い捨てのタブ（キーの台帳）の `q` は、タブを閉じる
+/// 使い捨てのタブ（キーの一覧）の `q` は、タブを閉じる
 #[gpui_kit::test]
 fn q_closes_a_disposable_tab(cx: &mut TestAppContext) {
     let (view, cx) = open_disposable(cx);
@@ -520,7 +520,7 @@ fn slash_opens_the_find_bar_and_finds_the_rendered_text(cx: &mut TestAppContext)
     assert_eq!(text(&view, cx), BOLD);
 }
 
-/// 検索のアクション（メニュー・Cmd-F）も、使い捨てのタブ（キーの台帳）でも、プレビューの中を探す。Enter・次を検索・
+/// 検索のアクション（メニュー・Cmd-F）も、使い捨てのタブ（キーの一覧）でも、プレビューの中を探す。Enter・次を検索・
 /// `n` `N` で一致をめぐり、下に隠したエディタの選択は動かさない
 #[gpui_kit::test]
 fn enter_find_next_and_n_go_through_the_matches(cx: &mut TestAppContext) {

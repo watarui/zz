@@ -2,7 +2,7 @@
 //! （[`crate::palette_entries`]）・macOS のメニューバー（[`crate::menu_bar`]）・右クリックメニュー（タブは
 //! `workspace::tab_bar`、本文は `document_view::body_menu`、表のセルは `document_view::table`）は、この表から作る。
 //!
-//! コマンド 1 つを 1 行に書く: 識別子（Core の [`CommandId`]。最近使った順に並べるときや、キーの台帳に出すときの
+//! コマンド 1 つを 1 行に書く: 識別子（Core の [`CommandId`]。最近使った順に並べるときや、キーの一覧に出すときの
 //! 名前で、文字列の ID `分類.すること` を持つ）・送る Action・既定のキー（OS ごとの違いを含む）・
 //! パレットの項目（一覧・名前・探すための語）・メニューバーの項目（置くまとまり・名前）・
 //! 右クリックメニューの項目（置くまとまり・名前・右クリックした所に合わせた見せ方）。
@@ -102,16 +102,16 @@ pub struct DefaultKey {
     /// 割り当てる文脈（`None` は文脈なし）。この順に割り当てる
     pub contexts: &'static [Option<&'static str>],
     pub keys: KeyNotation,
-    /// そのキーにした根拠（キーの台帳に出す）
+    /// そのキーにした根拠（キーの一覧に出す）
     pub basis: Basis,
 }
 
-/// そのキーにした根拠（キーの台帳に出す）
+/// そのキーにした根拠（キーの一覧に出す）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Basis {
     /// OS やほかのエディタで広く使うキー（理由は書かない）
     Common,
-    /// zz が決めたキー。理由（英語の `zz_core::text!`。台帳を出すときに訳す）
+    /// zz が決めたキー。理由（英語の `zz_core::text!`。キーの一覧を出すときに訳す）
     Chosen(&'static str),
 }
 
@@ -376,7 +376,7 @@ pub struct CommandRow {
     pub body_menu: Option<BodyMenuPlace>,
     /// 表のセルの右クリックメニューの項目（置かないものは `None`）
     pub table_menu: Option<TableMenuPlace>,
-    /// パレットにもメニューにも出さないコマンドの、キーの台帳での名前（英語の `zz_core::text!`）
+    /// パレットにもメニューにも出さないコマンドの、キーの一覧での名前（英語の `zz_core::text!`）
     pub about: Option<&'static str>,
 }
 
@@ -397,7 +397,7 @@ fn command(id: CommandId, action: impl Action) -> CommandRow {
 
 impl CommandRow {
     /// コマンドの名前（英語の `zz_core::text!`）: パレットの名前、なければメニューバー・タブの右クリックメニューの名前、
-    /// どれにもなければ台帳での名前（`about`）。キーの台帳と `<Leader>` のキーガイドに出す
+    /// どれにもなければキーの一覧での名前（`about`）。キーの一覧と `<Leader>` のキーガイドに出す
     pub fn name(&self) -> Option<&'static str> {
         self.palette
             .as_ref()
@@ -465,7 +465,7 @@ impl CommandRow {
         self
     }
 
-    /// パレットにもメニューにも出さないコマンドに、キーの台帳での名前（英語の `zz_core::text!`）を付ける
+    /// パレットにもメニューにも出さないコマンドに、キーの一覧での名前（英語の `zz_core::text!`）を付ける
     fn about(mut self, name: &'static str) -> Self {
         self.about = Some(name);
         self
@@ -656,7 +656,7 @@ pub fn leader(config: &AppConfig) -> Leader {
     }
 }
 
-/// 文脈の、キーの台帳での呼び名（英語の `zz_core::text!`）。文脈なしを含めば `None`（どこでも）。
+/// 文脈の、キーの一覧での呼び名（英語の `zz_core::text!`）。文脈なしを含めば `None`（どこでも）。
 /// 表で使う文脈の組は、どれもここに名前がある（テストで見張る）
 pub fn scope_name(contexts: &[Option<&str>]) -> Option<&'static str> {
     let names: [(&[Option<&str>], &'static str); 10] = [
@@ -680,14 +680,14 @@ pub fn scope_name(contexts: &[Option<&str>]) -> Option<&'static str> {
         .map(|&(_, name)| name)
 }
 
-// MARK: zz が決めたキーの理由（キーの台帳に出す）
+// MARK: zz が決めたキーの理由（キーの一覧に出す）
 
 /// 表表示で受ける編集のキー
 const TABLE_TAKES_EDIT_KEYS: &str = zz_core::text!(
     "The table view has no focused text field, so the editor's own shortcuts would not work there"
 );
 /// 元に戻す・やり直すの表表示のキー（文書の中では、Vim のどのモードでも zz がキーを横取りして履歴を当てる。
-/// 台帳の「効く所」は表表示だけなので、文書の中でも効くことを理由の欄に書く）
+/// キーの一覧の「効く所」は表表示だけなので、文書の中でも効くことを理由の欄に書く）
 const HISTORY_KEYS_IN_TEXT_AND_TABLE: &str = zz_core::text!(
     "Works in the text too: zz takes this key there in every Vim mode and with Vim off. The table view has no focused text field, so the key is bound there as well"
 );
@@ -1708,7 +1708,7 @@ mod tests {
         assert_eq!(missing, Vec::<&str>::new());
     }
 
-    /// キーの台帳に出すもの: 文脈の組にはどれも呼び名があり（文脈なしを含むものは「どこでも」）、zz が決めたキーの
+    /// キーの一覧に出すもの: 文脈の組にはどれも呼び名があり（文脈なしを含むものは「どこでも」）、zz が決めたキーの
     /// 理由は空でない
     #[test]
     fn every_key_can_be_listed_with_its_scope_and_reason() {
@@ -1732,7 +1732,7 @@ mod tests {
         assert_eq!(problems, Vec::<String>::new());
     }
 
-    /// 理由を書いたキーの抜き取り（コメントにあった理由を、台帳に出る形に移したもの）
+    /// 理由を書いたキーの抜き取り（コメントにあった理由を、キーの一覧に出る形に移したもの）
     #[test]
     fn keys_chosen_by_zz_carry_their_reason() {
         let chosen = |id: CommandId| {

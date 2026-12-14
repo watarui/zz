@@ -178,7 +178,7 @@ fn redo_only_in_normal_mode() {
 
 /// 前置き・1 文字を待つキー・オペレータ（とテキストオブジェクトの `i`）のあとの Ctrl のキーは、それだけを
 /// 打ったのと同じに効き、打ちかけは残らない。Neovim 0.13.0 はどれも何もしないが、追わないと決めた違い
-/// （台帳の `vim::ledger::NOTES` と、表の `Ctrl-R` のオペレータのあとの行）
+/// （表の `Ctrl-R` のオペレータのあとの行）
 #[test]
 fn a_control_key_after_a_pending_key_works_as_if_typed_alone() {
     for keys in ["g<C-r>", "]<C-r>", "f<C-r>", "q<C-r>", "d<C-r>", "di<C-r>"] {
@@ -304,7 +304,7 @@ fn block_outdent_removes_a_tab_as_one_step() {
 }
 
 /// Normal の Space と Backspace は、`l` と `h` と同じく行の端で止まる（Neovim は 'whichwrap' の既定で次の行・
-/// 前の行へ移る。台帳では「違う」と出す）
+/// 前の行へ移る。Neovim と違えている）
 #[test]
 fn space_and_backspace_stop_at_the_line_ends() {
     for (text, keys, expected) in [

@@ -4,7 +4,7 @@
 //!   貼らずに、`a` / `i` で入って同じものを回数の分だけ入力し直して抜ける（`gp` `gP` はそのあと `l`）。`.` はその
 //!   入力（`a…<Esc>`）を繰り返し、`".` もその入力（回数の分も）になる。Insert モードの `Ctrl-R .` も入力し直す
 //!   （`Ctrl-R Ctrl-O .` `Ctrl-R Ctrl-P .` は `i` も打ってから入力し直し、Insert モードを抜ける。Neovim 0.13 は
-//!   Insert モードのまま。台帳の違い）。どれも Neovim の `do_put` の `'.'`（`stuff_inserted`）と同じ。Visual モードの
+//!   Insert モードのまま。Neovim と違えている）。どれも Neovim の `do_put` の `'.'`（`stuff_inserted`）と同じ。Visual モードの
 //!   `".p` も入力し直す（文字単位・矩形は `c` で、行単位は行を消して置いた空の行に。
 //!   [`Step::put_last_inserted_over`]）。`r{char}` の 1 文字も入力したものになる。まだ何も入力していなければ E29 で
 //!   入力し直さないが、文字単位・矩形の選択の `gp` `gP` のあとの `l` は打つ（Neovim はキーを捨てたあとで `l` を
@@ -265,7 +265,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     /// Insert モードの `Ctrl-R .`（`how` は入れ方）: 最後に入力したものを `cursor` から入力し直し（打ったものとして
     /// `.` に残る）、入れたあとのカーソルを返す。`Ctrl-R Ctrl-O .` `Ctrl-R Ctrl-P .` は `i` も打ってから入力し直し、
     /// Insert モードを抜ける（Neovim 0.12 までと同じ。0.13 は Insert モードのまま、入れたものの最後の文字の前に
-    /// いる。台帳の違い）
+    /// いる。Neovim と違えている）
     pub(super) fn retype_inserted(&mut self, how: RegisterInsert, cursor: usize) -> usize {
         let Some(inserted) = self.vim.memory.last_inserted.clone() else {
             self.notify(Notice::NoInsertedText);

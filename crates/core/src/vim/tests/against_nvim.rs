@@ -66,7 +66,7 @@
 //!     `g Ctrl-A`）と、置いたカーソルがないときの `]C` `[C`（Neovim は前の組へ跳ぶ）、オペレータのあとの `]C` `[C`
 //!     は作らない（置いたカーソルがないときの `]C` `[C` は、`Ctrl-L` や `2Q` のあとにできることがある）
 //!
-//!   作り方では外せない違いは、打ったあとで見分けて比べない（[`CursorRepeats`]。理由の正本は台帳）:
+//!   作り方では外せない違いは、打ったあとで見分けて比べない（[`CursorRepeats`]。どう違うかは [`Skip`] の変種の doc）:
 //!   - 主のカーソルが何も変えない変更（記号の上の `~`、変更で空にした行の `D`）: Neovim はほかのカーソルで繰り返さず、
 //!     zz は繰り返す。主のカーソルと同じ所にあるカーソルも、zz は主のカーソルに合わせて動かす（Neovim は動かさない）
 //!     ので、あとのキーの結果も変わる（[`Skip::MainCursorChangedNothing`]）
@@ -90,7 +90,7 @@
 //!   短くするとき（[`shrink`]）は、この作り方の決まりを守らない（空の行ができるなど）。食い違いの例を読むときは、
 //!   上の違いに当たっていないかを先に見る。Normal モードの Alt-クリックはキーでないので作らない。
 //! - Visual の引用符のテキストオブジェクト（`vi"` など）: 選択が 1 文字より広いときの広げ方を写していない
-//!   （台帳の「入れるつもり」）
+//!   （まだ入れていない）
 //! - `gs`: Neovim は回数の秒だけ待つキー。zz はラベルジャンプ（跳ぶ先は画面に見えている所で決まるので、比べても
 //!   意味がない。確かめるのは `vim/tests/label_jump.rs`）
 //! - `]c` `[c`: Neovim は差分モードの外では動かない（カーソルも、`d]c` のテキストも変わらない）。zz はどのタブでも、
@@ -100,7 +100,7 @@
 //!
 //! 違ってよいと決めたもので、キーを作るときに避けられないものは、zz で動かして見つけたらその例を比べない
 //! （打つ前に見分けるのは [`known_difference`]、打ったあとで決まるものは [`run_zz_noting`]）。見分けは
-//! [`Skip`] の変種 1 つずつ、理由の正本は台帳（`vim::ledger::NOTES`。`zz --keys` に出る）に書く。
+//! [`Skip`] の変種 1 つずつで、変種の doc に Neovim とどう違うかを書く。
 //! [`against_nvim`] は終わりに、変種ごとに比べなかった件数を出す。
 //!
 //! 置換モードは、打つ文字・Backspace・Enter・Tab・`Ctrl-W`・`Ctrl-U` と回数を作る（`jk` は zz の設定なので作らない）。
@@ -134,11 +134,11 @@
 //! マクロ・`.`・`:g` は 1 段）。
 //! 戻したあとのカーソルと保ちたい列も、最後のテキストとカーソルで比べる（途中のずれは後ろのキーで表に出る）。
 //! テキストを変えない変更のあと（Neovim だけが段を作る。[`UndoSteps`]）と、改行で終わるテキストに戻ったとき（Neovim は
-//! 後ろの空の行を行に数える）は比べない（台帳の決めごと）。
+//! 後ろの空の行を行に数える）は比べない（違ってよいと決めたもの）。
 //!
 //! 飛ぶ移動のあとで、前の位置へ戻る `''`（バッククォート 2 つも）とジャンプリストをたどる `Ctrl-O` `Ctrl-I`（回数も）を打つ形も
 //! 作る（[`jump_command`]）。Neovim はファイルを開いた所（1 行目の最初の空白でない文字）を `''` とジャンプリストに
-//! 覚えているので、ジャンプリストは `clearjumps` で空にし、zz の `''` はそこにしてから始める（台帳の決めごと）。
+//! 覚えているので、ジャンプリストは `clearjumps` で空にし、zz の `''` はそこにしてから始める（違ってよいと決めたもの）。
 //! 行を足す・消す・動かす編集の前から覚えていた位置（印・`''`・ジャンプリスト）を使うと比べない（Neovim は
 //! 行に合わせて動かす。[`MovedMarks`]）。
 
@@ -154,13 +154,179 @@ use crate::text::history::EmptyLastLine;
 use crate::text::{EmptiedNewline, StringText};
 use crate::vim::effect::CommandLineKind;
 use crate::vim::keymap::{Lead, Place, VimKey};
-use crate::vim::ledger::Skip;
 use crate::vim::state::{
     CharCommand, Continuation, LastChange, Mark, Mode, OnLeave, Operator, Register, RegisterInsert,
     RegisterKind, RegisterName, Registers, ReplayStep, Scope, Visual, VisualKind,
 };
 use crate::vim::text::{DisplayColumn, VimText};
 use crate::vim::{CursorsEvent, PlacedCursors, Settings, StepCut};
+
+/// 差分テストが「比べない」と決める見分け（1 つにつき変種 1 つ）。変種の doc に、Neovim とどう違うかを書く
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum Skip {
+    /// 矩形選択の上で、矩形の右端に届かない行があるのに貼る（`$` で選んだ矩形も）。Normal モードで、行によって幅の
+    /// 違う矩形（`$` でヤンクした矩形など）を貼る。`$` でヤンクした矩形を貼ると、Neovim は矩形の左端に届かない行を
+    /// 矩形の幅より 1 つ多い空白にし、ほかの行は矩形の幅までしか埋めない（zz は空白の行も含めた、いちばん広い行
+    /// まで埋める）。落ちないことと UTF-8 の境目を壊さないことは `vim/tests/edges.rs` で確かめる
+    BlockPutPastLineEnd,
+    /// 全角の文字がある行にかかる矩形選択。zz は矩形の列を書記素の数で数え、Neovim は見た目の列で数えて端の全角を割る
+    /// （タブ文字も同じく違うが、差分テストの作る例にタブ文字は入らないので見分けない）
+    BlockOverWideCharacters,
+    /// 行頭で、大文字・小文字のオペレータ（`g?` も）に動かないモーションを付ける（`gu0` `g~h` `gU^` `gug0`、テキストの
+    /// 先頭の `g~{`。オペレータのあとの `v` で空にした範囲 `g~v~` `g?vip` と、コメントでない行の `gUgc` も。繰り返す
+    /// `.` も）
+    CaseOperatorAtLineStart,
+    /// 始めの行が最後の行より後ろの `:{N},$`。Neovim は入れ替えてよいかを聞き、次に打つキーを答えにする
+    BackwardsExRange,
+    /// 失敗したモーション（最後の行で回数付きの `$` `g_`、テキストの先頭の `b` `B` `ge` `gE`、見つからない
+    /// `/` `?` `n` `N`（パターンがない `n` `N` も））。Neovim は失敗しても保ちたい列を変える
+    FailedMotion,
+    /// 置換モードで、`r` のあとの `R` で消すキー。Neovim は `r` の replace stack を残していて、打っていない文字を変える
+    ReplaceAfterChar,
+    /// 置換モードで、`Ctrl-W` `Ctrl-U` で行頭から前の行へ戻った直後に消す・`Ctrl-W` `Ctrl-U` がからんで空白だけの
+    /// 行へ戻る。Neovim は前の行へ戻ると replace stack がずれ、そのあとに消すと元の文字や空白だけの行の扱いが変わる。
+    /// 回数が 3 以上の置換モード（`3R`）で `Ctrl-W` `Ctrl-U` を打ってから抜けるときも（抜けるときに打ち直した分で起きる）
+    WordEraseCombination,
+    /// 回数付きの置換モード（`2R` から）で、消すキーで改行を消して前の行へ戻ってから抜ける。Neovim は抜けるときに
+    /// 打ち直した分でも、自動の字下げと改行を足して消し直す。zz は、打ち直した分でカーソルの前の字下げを消す
+    /// （行頭の空白のあとで `<CR><BS><BS>`）
+    CountedReplaceLineJoin,
+    /// カーソルがもう行（折り返さないので画面の行も同じ）の最初の空白でない文字にあって動かない `g^`（Normal・Visual）。
+    /// Neovim は `j` `k` で保ちたい列を 0 にする（動いたときは zz と同じく今の列）
+    ScreenLineStartInPlace,
+    /// Ex の `:>` `:<` のあと。Neovim はカーソルを最初の空白でない文字へ動かすが、`j` `k` で保ちたい列は打つ前のまま
+    ShiftCommandColumn,
+    /// 消すものがない `c`（空の行の `C` `ciw` など）のあとに貼る。Neovim はレジスタを空にする
+    ChangedNothing,
+    /// 括弧のテキストオブジェクトで、囲む組も同じ行の後ろの組もないとき。Neovim は次の行より後ろの組を選ぶ
+    BracketObjectPastTheLine,
+    /// カーソルから行末まで空白だけのときの `aw` `aW`。Neovim は次の行の語まで広げる
+    AroundWordPastTheLine,
+    /// 最後の行で 3 行以上をつなごうとする `J` `gJ`（`3J`。繰り返す `.` も）。Neovim は行頭へ動く
+    JoinFromLastLine,
+    /// テキストの最後の行が空で、その上にカーソルがあるときの `iw` `iW`。Neovim は前の行の最後の文字まで戻って選ぶ
+    InnerWordOnEmptyLastLine,
+    /// Visual の `f` `t` `F` `T` とその文字のすぐあとの `*` `#`。Neovim は `f` の文字を読むときに次のキーの割り当て
+    /// （Visual の `*` `#` は Neovim の既定の割り当て）を先に展開するので、`f` で動く前の選択で探し、`f` が
+    /// 失敗すると探さない
+    StarRightAfterFind,
+    /// 全角の `。` `！` `？` があるテキストで、文のモーション・テキストオブジェクト（`(` `)` `is` `as`。繰り返す
+    /// `.` も）を使う。zz は文の終わりの記号とし（後ろに空白がなくても）、Neovim はしない
+    WideSentenceEnd,
+    /// ASCII でない語の文字（`é`・全角の英字・漢字・かななど）がある行で、Normal の `*` `#`（オペレータのあとも）を
+    /// 打つ。zz は ASCII の語の文字だけを語の境目に数えるので長い語の途中でも止まり、Neovim は止まらない（`ｆｏ` の
+    /// 中の `ｏ`。Neovim の `iskeyword` は `é` も語の文字にするので、`café` の中の `caf`）
+    WideWordStar,
+    /// Insert モードの `Ctrl-R` で、矩形のレジスタか、自動で入れた字下げに何も打っていない行（`o` の直後）・
+    /// 回数付きの入力に行単位のレジスタを貼る（打たずに貼るもの）。矩形の `c` の中で何行かを入れる。
+    /// `Ctrl-R` で貼った入力を回数付きの `.` で繰り返す。Neovim は矩形の幅を行末より先まで覚え、`o` の直後は
+    /// 字下げの前に貼って字下げを残し、回数の分だけ貼り直し、矩形の `c` は最初の行に入れたものを下の行にも写す
+    RegisterPutInInsert,
+    /// Insert モードの `Ctrl-T` `Ctrl-D` を、回数付きの入力（`3A` `2o`）か矩形の挿入の中で打つ。それを含む入力を
+    /// 回数付きの `.` で繰り返す。Neovim は回数の分だけキーを打ち直して何度もずらし、矩形では字下げの一部を
+    /// ほかの行に写す
+    CountedInsertShift,
+    /// 2 つの文字列の間（行頭から数えて偶数個の引用符のあとで、後ろにも引用符がある所）で引用符のテキストオブジェクト
+    /// を当てる。zz は次の文字列を、Neovim は前の文字列の閉じ側から次の引用符までを選ぶ（選択が 1 文字より広い
+    /// Visual で重ねるときは、どちらも行頭から組むので同じ）
+    QuoteBetweenStrings,
+    /// 選択が 1 文字より広い Visual で、選択の後ろの端が ASCII でない文字で、そのすぐ後ろが引用符のときに、引用符の
+    /// テキストオブジェクトを重ねる（`"あい"` の中身を選んで `i"`）。選択が引用符の中身かを、Neovim はバイトで
+    /// 確かめるので中身と見ず、zz は文字で確かめて中身と見る
+    WideQuoteInside,
+    /// Backspace・`Ctrl-W`・`Ctrl-U`・Tab を打った置換モードの入力を、`".`（`".p`、Insert モードの `Ctrl-R .`）で
+    /// 入力し直す。zz は上書きした文字列を入れ、Neovim は打ったキーを Insert モードで打ち直す（Backspace は前の
+    /// 文字を消し、Tab は次のタブ位置まで埋める）
+    ReplaceKeysRetyped,
+    /// 失敗したコマンド（鳴らすもの）のすぐあとの `gc`（`t(gcc`。Visual の `gc` も）。Neovim の `gc` は割り当て
+    /// （マッピング）で、失敗したコマンドが先読みして置き換えた `gc` を捨てる（`beep_flush`）
+    MappingAfterFailure,
+    /// テキストが空のとき（すべての行を消したあと）か空の 1 行だけのときに行を消す・変える（`dd` `cc` `S`）。
+    /// Neovim は行のないバッファとして何も消さず、番号のレジスタをずらさない（`op_delete` の `ML_EMPTY`）。zz は、`cc`
+    /// `S` では空の行を 1 つ消したとして `"1` に入れる。`d` は、テキストが空（`""`）ならレジスタを変えない（Neovim と
+    /// 同じ）が、ほかのキーで 1 行だけの行を空にしたあとも同じなので、空の 1 行をレジスタに入れる Neovim と違う。空の 1 行だけのテキストの `dd` は、Neovim は保存すると改行を 1 つ書き、zz は
+    /// 何も書かない。そこへ行単位の Visual の `p` `P` で何も貼らないか空の行を 1 つだけ貼ると、Neovim は空の行を
+    /// 1 つ持つバッファになって改行を 1 つ書き、zz は空のテキストのままで何も書かない。空の 1 行に行を貼ると、Neovim は
+    /// 貼った行の後ろに空の行を残し、zz は残さない。文字単位の Visual の `p` `P` で行を貼ると、Neovim は貼ったあとの
+    /// 終わりの空の行を消し、zz は残す
+    EmptyText,
+    /// Insert モードの `Ctrl-R` で打ったように入れた改行を含む入力を、`.` か `".`（`".p`、Insert モードの
+    /// `Ctrl-R .`）で繰り返す。zz は入った文字（改行のあとの自動の字下げも）をそのまま入れ、Neovim は打った文字を
+    /// 打ち直す（改行のたびに、そこでの字下げを入れ、カーソルの後ろの空白を消す）
+    LineBreakRetyped,
+    /// Visual モードで、空のレジスタ（何も取らなかったヤンクのあとも）か `"_` を `p` `P` で貼る（まだ何も入力して
+    /// いない `".` を行単位の選択に貼るのも）。Neovim は選択を消してから失敗し、zz は選択を残す
+    EmptyRegisterVisualPut,
+    /// 行を足す・消す・動かす編集のときに覚えていた位置（`a`〜`z` の印・`''`・ジャンプリスト）へ、`'a` `` `a ``
+    /// `''`（バッククォート 2 つも）`Ctrl-O` `Ctrl-I` で動く。Neovim は印を行に合わせて動かし、zz は動かさない。
+    /// `gc` で行をコメントにした・外したときの `''` も（Neovim は消し、zz は残す）
+    MarkMovedByEdit,
+    /// テキストを変えなかった変更（字下げのない行の `<`、小文字だけの `gu`、何も上書きしていない置換モードの
+    /// Backspace、字下げのない行の Insert モードの `Ctrl-D`、何も変えないマクロなど）か、置換モードで何も変えない
+    /// 消すキー（`Ctrl-W` `Ctrl-U`、まだテキストを変えていないときの Backspace）を打った入力のあとの `u` `Ctrl-R`。
+    /// Neovim は何も変えない段を作り、置換モードではその消すキーを打った所から段を始める。zz はテキストを変えた
+    /// ものだけを、変えた所から段にする。`Ctrl-R` は、zz がやり直せる段を残したときだけ（zz も何も変えない変更の
+    /// 多くでやり直せる段を捨てる）。Visual モードの `@`（選んだ行ごとにマクロを動かす）で、`r` `~` が変える文字が
+    /// なくて失敗した行のある段を戻す・やり直すときも、同じ根の違いとして比べない: Neovim はその行も段に数えて
+    /// カーソルを置き、zz は実際に変わった行に置く（テキストは同じ）
+    EmptyUndoStep,
+    /// 元に戻す・やり直すで、改行で終わるテキストになる（後ろに空の最後の行が戻る）。Neovim はその空の行を行として
+    /// 数え、zz はカーソルが乗るまで数えない。差分テストは、数えない間に zz のカーソルが数える最後の行に来た例だけを
+    /// 比べない
+    EmptyLastLineRewound,
+    /// 前置き（`g` `z` `Z` `]` `[`）か 1 文字を待つキー（`f` `t` `r` `m` `q` `@` など）のあとの Ctrl のキー（`Z<C-r>`）。
+    /// zz はその Ctrl のキーだけを打ったのと同じに効き、Neovim は打ちかけごと捨てる。差分テストはこの形を作らないが、
+    /// オペレータのあとの検索が失敗すると（`c/語<CR>`）、Insert モードで打つつもりのキーが Normal モードに届いて
+    /// この形になる
+    ControlAfterPrefix,
+    /// 置いたカーソルがあるときに、主のカーソルではテキストを変えなかった変更（記号の上の `~`、大文字だけの語の
+    /// `gUiw`、空にした行の `D`）。Neovim はほかのカーソルで繰り返さず、zz は繰り返す。主のカーソルの所に置いた
+    /// カーソルも、zz は主のカーソルと一緒に動かす
+    MainCursorChangedNothing,
+    /// 置いたカーソルがあるときの変更で、あるカーソルの変更がほかのカーソルに届く（ほかのカーソルの字・行・すぐ
+    /// 後ろの字を消す・変える。2 つのカーソルの変更が重なる）。同じ所に寄ったカーソルのどれを残すか、繰り返す順、
+    /// 行末より後ろに残ったカーソルの扱いが、Neovim と zz で違う
+    CursorsReachEachOther,
+}
+
+impl Skip {
+    /// すべての変種（終わりに、変種ごとに比べなかった件数を出す）
+    const ALL: &[Self] = &[
+        Self::BlockPutPastLineEnd,
+        Self::BlockOverWideCharacters,
+        Self::CaseOperatorAtLineStart,
+        Self::BackwardsExRange,
+        Self::FailedMotion,
+        Self::ReplaceAfterChar,
+        Self::WordEraseCombination,
+        Self::CountedReplaceLineJoin,
+        Self::ScreenLineStartInPlace,
+        Self::ShiftCommandColumn,
+        Self::ChangedNothing,
+        Self::BracketObjectPastTheLine,
+        Self::AroundWordPastTheLine,
+        Self::JoinFromLastLine,
+        Self::InnerWordOnEmptyLastLine,
+        Self::StarRightAfterFind,
+        Self::WideSentenceEnd,
+        Self::WideWordStar,
+        Self::RegisterPutInInsert,
+        Self::CountedInsertShift,
+        Self::QuoteBetweenStrings,
+        Self::WideQuoteInside,
+        Self::ReplaceKeysRetyped,
+        Self::MappingAfterFailure,
+        Self::EmptyText,
+        Self::LineBreakRetyped,
+        Self::EmptyRegisterVisualPut,
+        Self::MarkMovedByEdit,
+        Self::EmptyUndoStep,
+        Self::EmptyLastLineRewound,
+        Self::ControlAfterPrefix,
+        Self::MainCursorChangedNothing,
+        Self::CursorsReachEachOther,
+    ];
+}
 
 /// 乱数（xorshift64*）。依存を増やさず、種で同じ例を作り直せる
 struct Rng(u64);
@@ -1907,7 +2073,7 @@ impl ReplaceTyped {
     }
 }
 
-/// 次に `key` を打つと、違ってよいと決めた操作になるなら、その見分け（理由は台帳の `vim::ledger::NOTES`）
+/// 次に `key` を打つと、違ってよいと決めた操作になるなら、その見分け（どう違うかは [`Skip`] の変種の doc）
 fn known_difference(vim: &Harness, key: &str, typed: Typed) -> Option<Skip> {
     if matches!(vim.vim.mode, Mode::Replace(_)) {
         return replace_quirk(vim, key, typed);
@@ -2359,7 +2525,7 @@ impl UncountedLastLine {
 }
 
 /// 行を足す・消す・動かす編集のときに覚えていた位置（`a`〜`z` の印・`''`・ジャンプリストの位置）。Neovim は
-/// 行に合わせて動かし、zz は動かさない（台帳の決めごと）。それを使うキー（`'a` `''` バッククォート 2 つ `Ctrl-O` `Ctrl-I`）を
+/// 行に合わせて動かし、zz は動かさない（違ってよいと決めたもの）。それを使うキー（`'a` `''` バッククォート 2 つ `Ctrl-O` `Ctrl-I`）を
 /// 打つ例は比べない（[`Skip::MarkMovedByEdit`]）。位置そのもので覚えるので、編集のあとで同じ位置を覚え直した
 /// ものも比べない（比べないほうへ倒す）
 #[derive(Default)]

@@ -12,7 +12,6 @@
 //! キーガイド（[`Table::key_guide`]。`guide`）も同じ表から作り、読み替えられる行だけを出す。
 
 mod guide;
-pub(super) mod ledger;
 
 use std::cmp::Ordering;
 use std::iter;

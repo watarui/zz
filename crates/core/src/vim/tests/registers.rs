@@ -162,8 +162,7 @@ fn putting_an_empty_register_fails() {
     assert_eq!(vim.messages, Vec::<String>::new());
 }
 
-/// Visual モードで空のレジスタを貼ると、E353 を知らせて選んだ文字列を残す（Neovim は選択を消してから E353。
-/// 台帳に違いとして載せている）
+/// Visual モードで空のレジスタを貼ると、E353 を知らせて選んだ文字列を残す（Neovim は選択を消してから E353）
 #[test]
 fn putting_an_empty_register_over_a_selection_keeps_the_text() {
     for keys in ["vl\"bp", "Vl\"bP", "<C-v>jl\"bp"] {
@@ -177,7 +176,7 @@ fn putting_an_empty_register_over_a_selection_keeps_the_text() {
 }
 
 /// まだ何も入力していない `".` を Visual モードで貼っても、E29 を知らせて選んだ文字列を残す（行単位でも。ほかの
-/// 空のレジスタと同じ。Neovim は行単位なら行を消してから E29。台帳に違いとして載せている）
+/// 空のレジスタと同じ。Neovim は行単位なら行を消してから E29）
 #[test]
 fn putting_an_empty_dot_register_over_a_selection_keeps_the_text() {
     for keys in ["v\".p", "V\".p", "Vj\".P", "V\".gp"] {

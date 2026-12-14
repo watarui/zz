@@ -1251,7 +1251,7 @@ fn the_status_bar_hint_is_a_block_at_the_right_end_in_one_color(cx: &mut TestApp
 /// プレビューで見せる Markdown
 const NOTES: &str = "# Title\n\nSome *text*.\n";
 
-/// プレビューの一覧の段の見出し（キーの台帳の見出しと同じ）
+/// プレビューの一覧の段の見出し
 const PREVIEW_TITLE: &str = "Markdown preview";
 
 /// Markdown のタブを開いて、プレビューにする
@@ -1270,7 +1270,7 @@ fn previews(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> bool {
     view.read_with(cx, |view, _| view.shows_preview())
 }
 
-/// プレビューでは、`?` でプレビューのキーの一覧（キーの台帳と同じ表）を出し、もう一度 `?` で閉じる（閉じてから
+/// プレビューでは、`?` でプレビューのキーの一覧（`app::preview` の表）を出し、もう一度 `?` で閉じる（閉じてから
 /// 開き直さない）。F1 でも開き、Esc は閉じるだけでプレビューのまま
 #[gpui_kit::test]
 fn question_mark_in_the_preview_toggles_the_preview_keys(cx: &mut TestAppContext) {
@@ -1279,11 +1279,11 @@ fn question_mark_in_the_preview_toggles_the_preview_keys(cx: &mut TestAppContext
     let sections = overview(&view, cx).expect("the overview is shown");
     assert_eq!(titles(&sections), [PREVIEW_TITLE]);
     let listed = section_keys(&sections, PREVIEW_TITLE);
-    let ledger: Vec<String> = zz_core::app::preview::KEYS
+    let table: Vec<String> = zz_core::app::preview::KEYS
         .iter()
         .map(|row| row.names().join(" "))
         .collect();
-    assert_eq!(listed, ledger);
+    assert_eq!(listed, table);
     // 表から作った期待値だけでは、表の書き方を壊しても一緒に変わるので、決まった文字列でも確かめる
     assert_eq!(listed.first().map(String::as_str), Some("j k Down Up"));
     assert!(listed.iter().any(|keys| keys == "gg Home"), "{listed:?}");

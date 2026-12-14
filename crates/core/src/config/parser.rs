@@ -421,7 +421,7 @@ fn array_of<T>(
         .collect()
 }
 
-/// `<Leader>` とそのあとのキー: 印字できる ASCII の 1 文字（空白も。キーガイドと台帳に書けるもの）
+/// `<Leader>` とそのあとのキー: 印字できる ASCII の 1 文字（空白も。キーガイドとキーの一覧に書けるもの）
 fn one_key(text: &str) -> Result<char, Problem> {
     let mut chars = text.chars();
     match (chars.next(), chars.next()) {

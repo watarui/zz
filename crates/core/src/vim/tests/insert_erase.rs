@@ -104,8 +104,8 @@ fn erasing_before_the_insert_is_repeated() {
         // 元に戻すは 1 回で入る前に戻る
         ("foo ba|r\nbaz qux", "A<C-w>X<Esc>u", "foo ba|r\nbaz qux"),
         ("foo ba|r\nbaz qux", "A<C-w>X<Esc>j.u", "foo X\nbaz |qux"),
-        // 回数付きの入力は、消したあとに打った文字列だけを繰り返す（Neovim は `Ctrl-W` も繰り返して `foo x`。台帳に
-        // 書いた）
+        // 回数付きの入力は、消したあとに打った文字列だけを繰り返す（Neovim は `Ctrl-W` も繰り返して
+        // `foo x`）
         ("foo ba|r\nbaz qux", "3A<C-w>x<Esc>", "foo xx|x\nbaz qux"),
     ] {
         let mut vim = Harness::new(before);
@@ -157,7 +157,7 @@ fn delete_in_insert_mode_is_repeated() {
         ("|abcdef", "i<Del><Del><Esc>.", "|ef"),
         ("a|b\ncd", "a<Del><Esc>", "a|bcd"),
         ("ab\nc|d", "a<Del>Z<Esc>", "ab\ncd|Z"),
-        // 回数付きの入力は、打った文字列だけを繰り返す（Neovim は Delete も繰り返して `xxxdef`。台帳に書いた）
+        // 回数付きの入力は、打った文字列だけを繰り返す（Neovim は Delete も繰り返して `xxxdef`）
         ("|abcdef", "3ix<Del><Esc>", "xx|xbcdef"),
         ("|abcdef", "qqix<Del><Esc>q0@q", "|xbcdef"),
         ("|abcdef", "ix<Del><Esc>u", "|abcdef"),
@@ -181,7 +181,7 @@ fn backspace_before_the_insert_is_repeated() {
         ("abc|d\nefgh", "Ay<BS><BS><BS>x<Esc>j.", "abx\nef|x"),
         // 元に戻すは 1 回で入る前に戻る
         ("abc|d", "A<BS><BS>x<Esc>u", "abc|d"),
-        // 回数付きの入力は、打った文字列だけを繰り返す（Neovim は Backspace も繰り返して `x`。台帳に書いた）
+        // 回数付きの入力は、打った文字列だけを繰り返す（Neovim は Backspace も繰り返して `x`）
         ("abc|d", "3A<BS><BS>x<Esc>", "abxx|x"),
     ] {
         let mut vim = Harness::new(before);

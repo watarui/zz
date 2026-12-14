@@ -208,7 +208,7 @@ fn a_macro_over_lines_leaves_the_only_empty_line() {
 }
 
 /// 元に戻す・やり直すは Vim の編集に数えない。やり直して改行で終わっても、カーソルが乗るまでは後ろの空の行を
-/// 行として数えない（Neovim は `]<Space>u<C-r>j` で 2 行目へ動く。台帳の決めごと）
+/// 行として数えない（Neovim は `]<Space>u<C-r>j` で 2 行目へ動く。Neovim と違えている）
 #[test]
 fn redoing_does_not_bring_back_the_empty_last_line() {
     let mut vim = Harness::new("|abc");

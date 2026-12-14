@@ -767,7 +767,7 @@ impl DocumentView {
     }
 
     /// プレビューで見せているなら、次の同じ語を選ばずにテキストに戻る道を知らせる（下に隠したエディタの
-    /// 選択を黙って動かさない）。知らせたら true。`q` でタブが閉じる使い捨てのタブ（キーの台帳）では、切り替えの
+    /// 選択を黙って動かさない）。知らせたら true。`q` でタブが閉じる使い捨てのタブ（キーの一覧）では、切り替えの
     /// コマンドを案内する
     pub(super) fn refuses_find_in_preview(&mut self, cx: &mut Context<Self>) -> bool {
         if !self.shows_preview() {

@@ -2,7 +2,7 @@
 //!
 //! Normal モードではフォーカスはエディタコンポーネントでなく置き場所にあるので、選んだあとに Vim が Visual モードに
 //! 入り、エディタコンポーネントが選択を塗るかを確かめる（Neovim の `Shift-矢印` は既定の `keymodel` では選ばないが、
-//! zz はほかのアプリと同じく選ぶ。台帳にある）。右クリックのメニューを開いたあとは `right_click_menus` で確かめる
+//! zz はほかのアプリと同じく選ぶ）。右クリックのメニューを開いたあとは `right_click_menus` で確かめる
 //! （Linux だけが描くメニュー）。
 
 use gpui_kit::base::input::SelectAll;

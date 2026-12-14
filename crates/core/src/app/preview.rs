@@ -17,16 +17,16 @@
 //! | `?` | キーガイド（このキーの一覧）を開く / 閉じる（帯はテキストと同じ。出すのは Shell） |
 //! | `<Leader>`（既定は Space） | テキストと同じく、次の 1 文字でアプリのコマンドを呼ぶ（`<Leader>?` でキーガイド、`<Leader>m` でテキストへ） |
 //!
-//! キーの表（[`KEYS`]）が正本で、キーの台帳の節も、キーガイドも、キーを受け取るのもこの表から引く（表にキーを足せば、
-//! 台帳とキーガイドに出て、打てば効く）:
+//! キーの表（[`KEYS`]）が正本で、キーガイドも、キーを受け取るのもこの表から引く（表にキーを足せば、キーガイドに
+//! 出て、打てば効く）:
 //! - キーガイドの一覧（[`key_guide_overview`]）は表をそのまま 1 段に、`g` の待ち（[`PreviewKeys::key_guide`]）は
-//!   表の `g` で始まるキー（`gg`）の続きを並べる。設定 `vim.label_jump` を切っていれば、どちらにも台帳にも `gs` の
+//!   表の `g` で始まるキー（`gg`）の続きを並べる。設定 `vim.label_jump` を切っていれば、どちらにも `gs` の
 //!   行を出さない（[`shown_rows`]。テキストのキーガイドと同じく、効かないキーを出さない）
-//! - [`PreviewKeys::handle`] は、打ったキーを台帳の書き方（`j` `Ctrl-D` `PageDown`。`g` のあとなら `gg`）にして
+//! - [`PreviewKeys::handle`] は、打ったキーを表の書き方（`j` `Ctrl-D` `PageDown`。`g` のあとなら `gg`）にして
 //!   表を引く。`g` を打って続きを待つのは、表に `g` で始まるキーがあるとき
 //!
 //! 表で決まらないものは表から引かない: `<Leader>`（行はあるが、打つキーと次の 1 文字で呼ぶコマンドはテキストと同じ
-//! 設定から引く。待ちのキーガイドもテキストと同じコマンドの一覧）と、打ちかけの `g` をやめる Esc（台帳に出さない）。
+//! 設定から引く。待ちのキーガイドもテキストと同じコマンドの一覧）と、打ちかけの `g` をやめる Esc（キーガイドに出さない）。
 
 pub mod blocks;
 pub mod jump;
@@ -43,10 +43,10 @@ use crate::vim::{GuideEntry, GuideSection, KeyGuide, Place, Waiting, overview};
 /// キーガイドを開く / 閉じるキー（`<Leader>` を使わないとき、ステータスバーの案内に出す。`<Leader>?` も効く）
 pub const KEY_GUIDE_KEY: &str = "?";
 
-/// キーの台帳での `<Leader>` の書き方（[`KEYS`]）
+/// 表（[`KEYS`]）での `<Leader>` の書き方
 pub const LEADER_KEY: &str = "<Leader>";
 
-/// プレビューのキーの表。キーの台帳とキーガイドに出し（行ごとに、キーと何をするか）、[`PreviewKeys::handle`] が
+/// プレビューのキーの表。キーガイドに出し（行ごとに、キーと何をするか）、[`PreviewKeys::handle`] が
 /// 打ったキーを引く
 pub const KEYS: &[PreviewKeyRow] = &[
     row(
@@ -94,7 +94,7 @@ pub const KEYS: &[PreviewKeyRow] = &[
         ],
         crate::text!("Next / previous match"),
     ),
-    // 設定 `vim.label_jump` を切っていれば、Shell が何もしない（キーガイドと台帳にも出さない。[`shown_rows`]）
+    // 設定 `vim.label_jump` を切っていれば、Shell が何もしない（キーガイドにも出さない。[`shown_rows`]）
     row(
         &[key("gs", PreviewEffect::LabelJump)],
         crate::text!("Jump to a place on the screen: type its first characters, then its label"),
@@ -120,7 +120,7 @@ pub const KEYS: &[PreviewKeyRow] = &[
     ),
 ];
 
-/// プレビューのキーの表の 1 行（台帳とキーガイドの一覧の 1 行）
+/// プレビューのキーの表の 1 行（キーガイドの一覧の 1 行）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PreviewKeyRow {
     /// 行のキー（並べる順）
@@ -130,7 +130,7 @@ pub struct PreviewKeyRow {
 }
 
 impl PreviewKeyRow {
-    /// 行のキーの、台帳での書き方（並べる順）
+    /// 行のキーの、表での書き方（並べる順）
     #[must_use]
     pub fn names(&self) -> Vec<&'static str> {
         self.keys.iter().map(|key| key.name).collect()
@@ -144,7 +144,7 @@ impl PreviewKeyRow {
     }
 }
 
-/// キーガイドとキーの台帳に出す、表（[`KEYS`]）の行（表の順）。`label_jump` は設定 `vim.label_jump` で、切って
+/// キーガイドに出す、表（[`KEYS`]）の行（表の順）。`label_jump` は設定 `vim.label_jump` で、切って
 /// いればラベルジャンプ（`gs`）の行を除く
 pub fn shown_rows(label_jump: bool) -> impl Iterator<Item = &'static PreviewKeyRow> {
     KEYS.iter()
@@ -154,7 +154,7 @@ pub fn shown_rows(label_jump: bool) -> impl Iterator<Item = &'static PreviewKeyR
 /// 表の行のキー 1 つ
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct RowKey {
-    /// 台帳での書き方（`j` `Ctrl-D` `PageDown` `gg`）。[`typed_name`] が打ったキーをこの書き方にして引く
+    /// 表での書き方（`j` `Ctrl-D` `PageDown` `gg`）。[`typed_name`] が打ったキーをこの書き方にして引く
     name: &'static str,
     does: Does,
 }
@@ -207,7 +207,7 @@ fn after_g_name(name: &str) -> Option<&str> {
     name.strip_prefix('g').filter(|rest| !rest.is_empty())
 }
 
-/// 打ったキーの、台帳での書き方（表のキーと比べて引く）。`lead` は前置き（`g` のあとなら `gg`）。
+/// 打ったキーの、表での書き方（表のキーと比べて引く）。`lead` は前置き（`g` のあとなら `gg`）。
 /// 書き方があるのは、修飾なしの文字と Ctrl と文字（[`keymap::key_name`] の書き方）と、前置きのないときの修飾なしの
 /// 文字でないキー（[`key_label`]）。`Ctrl-D` は Ctrl と `d` で、Ctrl と大文字（Shell は送らない）は書き方を持たない
 fn typed_name(input: KeyInput, lead: Option<keymap::Lead>) -> Option<String> {
@@ -220,7 +220,7 @@ fn typed_name(input: KeyInput, lead: Option<keymap::Lead>) -> Option<String> {
     Some(keymap::key_name(lead, chord))
 }
 
-/// 文字でないキーの、台帳での書き方（文字のキーは `None`）
+/// 文字でないキーの、表での書き方（文字のキーは `None`）
 const fn key_label(key: Key) -> Option<&'static str> {
     Some(match key {
         Key::Char(_) => return None,
@@ -241,7 +241,7 @@ const fn key_label(key: Key) -> Option<&'static str> {
     })
 }
 
-/// プレビューの基本のキーの一覧（F1・[`KEY_GUIDE_KEY`]）: キーの台帳と同じ表を、見出しつきの 1 段にする
+/// プレビューの基本のキーの一覧（F1・[`KEY_GUIDE_KEY`]）: 表（[`KEYS`]）を、見出しつきの 1 段にする
 /// （テキストの一覧と同じく、最後に閉じ方を添える）。`label_jump` は設定 `vim.label_jump`（[`shown_rows`]）
 #[must_use]
 pub fn key_guide_overview(label_jump: bool) -> KeyGuide {
@@ -518,12 +518,12 @@ mod tests {
         );
     }
 
-    /// キーの台帳に出すキーは、どれも打つとその行に書いた依頼になる（`gg` は 2 つ続けて。`<Leader>` は表では
-    /// 決まらないので `<Leader>?` で、設定のコマンドを呼ぶ）。台帳の書き方を打つキーにするのは、`handle` の
+    /// 表のキーは、どれも打つとその行に書いた依頼になる（`gg` は 2 つ続けて。`<Leader>` は表では
+    /// 決まらないので `<Leader>?` で、設定のコマンドを呼ぶ）。表の書き方を打つキーにするのは、`handle` の
     /// 読み方（[`typed_name`]）と別に書く（書き間違えたキー・同じ書き方の 2 つ目のキー・`<Leader>` や `g` の待ちに
     /// 取られるキーを見つける）
     #[test]
-    fn every_key_in_the_ledger_is_handled() {
+    fn every_key_in_the_table_is_handled() {
         let input = |name: &str| match name {
             "Down" => key(Key::Down),
             "Up" => key(Key::Up),
@@ -580,9 +580,9 @@ mod tests {
         );
     }
 
-    /// 一覧は、キーの台帳と同じ表をそのまま 1 段に並べ、テキストの一覧と同じ閉じ方を添える
+    /// 一覧は、表をそのまま 1 段に並べ、テキストの一覧と同じ閉じ方を添える
     #[test]
-    fn the_overview_lists_the_ledger_keys_in_one_section() {
+    fn the_overview_lists_the_table_keys_in_one_section() {
         let guide = key_guide_overview(true);
         assert_eq!(guide.sections.len(), 1, "1 段");
         let section = guide.sections.first().unwrap();
@@ -591,15 +591,15 @@ mod tests {
             .iter()
             .map(|entry| (entry.keys.as_ref(), entry.description))
             .collect();
-        let ledger: Vec<(String, &str)> = KEYS
+        let table: Vec<(String, &str)> = KEYS
             .iter()
             .map(|row| (row.names().join(" "), row.description))
             .collect();
-        let ledger: Vec<(&str, &str)> = ledger
+        let table: Vec<(&str, &str)> = table
             .iter()
             .map(|(keys, description)| (keys.as_str(), *description))
             .collect();
-        assert_eq!(rows, ledger);
+        assert_eq!(rows, table);
         // 表から作った期待値だけでは、表の書き方を壊しても一緒に変わるので、決まった文字列でも確かめる
         assert_eq!(
             rows.first(),

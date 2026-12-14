@@ -487,7 +487,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         let (count, indent, start) = (replace.count, replace.indent, replace.start);
         let keys = std::mem::take(&mut replace.keys);
         // `".` は上書きした文字列（回数の分は含めない）。Neovim は置換モードで打ったものも入力として覚え、`".p` は
-        // Insert モードで打ち直す（打ったキーを打ち直すので、Backspace などを打っていれば違う。台帳の `NOTES`）
+        // Insert モードで打ち直す（打ったキーを打ち直すので、Backspace などを打っていれば違う）
         let typed = self
             .start_offset(start)
             .filter(|&from| from <= cursor)

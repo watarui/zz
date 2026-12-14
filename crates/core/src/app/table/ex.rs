@@ -16,7 +16,6 @@
 //! 表の大きさは見ない（表の外のセルは、表が受け取ってから知らせる）。
 
 use crate::sheet::CellPos;
-use crate::vim::keymap::Origin;
 
 use super::{Notice, Step};
 
@@ -87,39 +86,23 @@ fn is_space(ch: char) -> bool {
     ch == ' ' || ch == '\t'
 }
 
-/// 表表示でだけ読む Ex コマンド（キーの台帳に出す）
+/// 表表示でだけ読む Ex コマンドの一覧の行
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TableExEntry {
     /// 書き方の例（`:` のあと）
     pub name: &'static str,
-    /// 説明（英語の `crate::text!`）
-    pub description: &'static str,
-    /// Neovim の同じ名前のコマンドとの関係
-    pub origin: Origin,
 }
 
 /// 表表示でだけ読む Ex コマンドの一覧
 pub const TABLE_EX_COMMANDS: &[TableExEntry] = &[CELL_ROW, GOTO_ROW];
 
-/// 一覧の行: セルの名前だけ（`:B11`）
-const CELL_ROW: TableExEntry = TableExEntry {
-    name: "B11",
-    description: crate::text!(
-        "Go to the cell: the column letters shown above the table and the row number on the left. Uppercase letters only"
-    ),
-    origin: Origin::Own(crate::text!(
-        "Names a cell as a spreadsheet does. Lowercase is left to the Vim commands (:b2 goes to tab 2, :t1 copies a line), so only uppercase names a cell"
-    )),
-};
+/// 一覧の行: セルの名前だけ（`:B11`）。表計算ソフトと同じ名前でセルを指す。小文字は Vim のコマンドに残す
+/// （`:b2` は 2 番目のタブへ、`:t1` は行を写す）ので、セルを指すのは大文字だけ
+const CELL_ROW: TableExEntry = TableExEntry { name: "B11" };
 
-/// 一覧の行: `goto` とセルの名前（`:goto B11`）
-const GOTO_ROW: TableExEntry = TableExEntry {
-    name: "goto B11",
-    description: crate::text!("Go to the cell (the letters may be lowercase: :goto b11)"),
-    origin: Origin::Differs(crate::text!(
-        "Neovim's :goto goes to a byte of the buffer. zz reads it only in the table view, as a cell"
-    )),
-};
+/// 一覧の行: `goto` とセルの名前（`:goto B11`）。Neovim の `:goto` はバッファの何バイト目かへ移る。zz は表表示で
+/// だけ、セルとして読む
+const GOTO_ROW: TableExEntry = TableExEntry { name: "goto B11" };
 
 impl Step<'_, '_> {
     /// `:` で打った表のコマンドをする

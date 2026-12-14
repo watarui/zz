@@ -40,7 +40,7 @@ use gpui_kit::{
 use zz_core::app::closed::ClosedTabs;
 use zz_core::app::deferred_load::{self, FailedTab, LoadFailure, LoadPurpose, Selection, Tell};
 use zz_core::app::document::{DiskStamp, Document, DocumentEvent, HugeLine, KnownDisk, ReadTicket};
-use zz_core::app::key_ledger;
+use zz_core::app::key_list;
 use zz_core::app::recent_commands::RecentCommands;
 use zz_core::app::recent_files::RecentFiles;
 use zz_core::app::status_notice::Severity;
@@ -423,7 +423,7 @@ impl ReadFor {
 /// 開くもの
 pub enum Open {
     Untitled,
-    /// キーの台帳（Markdown の中身。読むだけの使い捨てのタブで見せる）
+    /// キーの一覧（Markdown の中身。読むだけの使い捨てのタブで見せる）
     Keys(String),
     /// 読んだファイル（[`Workspace::opening`]）
     File {
@@ -1030,10 +1030,10 @@ impl Workspace {
         }
     }
 
-    /// キーの台帳を今の表示言語と今の設定のキー（`[keys]` と `vim.leader`・`vim.label_jump`）で開く。同じ中身の
-    /// 台帳のタブ（使い捨てのまま）があれば、新しく開かずにそのタブを選ぶ
+    /// キーの一覧を今の表示言語と今の設定のキー（`[keys]` と `vim.leader`・`vim.label_jump`）で開く。同じ中身の
+    /// キーの一覧のタブ（使い捨てのまま）があれば、新しく開かずにそのタブを選ぶ
     fn open_keys(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let text = key_ledger::markdown(
+        let text = key_list::markdown(
             crate::i18n::language(),
             &crate::shortcuts::app_command_keys(&self.config.keys.shortcuts),
             &crate::registry::leader(&self.config),
@@ -1042,7 +1042,7 @@ impl Workspace {
         self.open_disposable(text, window, cx);
     }
 
-    /// zz が作った Markdown（キーの台帳）を、読むだけの使い捨てのタブで開く。同じ中身のタブ
+    /// zz が作った Markdown（キーの一覧）を、読むだけの使い捨てのタブで開く。同じ中身のタブ
     /// （使い捨てのまま）があれば、新しく開かずにそのタブを選ぶ
     fn open_disposable(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
         let open = self.slots_in_order().find_map(|(tab, slot)| {
@@ -1542,7 +1542,7 @@ impl Workspace {
                 let markdown = crate::languages::current()
                     .by_name("Markdown")
                     .unwrap_or_default();
-                // 台帳は読むためのものなので、プレビューで開く（`q` で閉じる）
+                // キーの一覧は読むためのものなので、プレビューで開く（`q` で閉じる）
                 let mut view = DocumentView::disposable(config, host, text, markdown, window, cx);
                 view.send_document(
                     DocumentEvent::SetOption(VimOption::Preview, Toggle::On),

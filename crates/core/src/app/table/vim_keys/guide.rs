@@ -5,11 +5,10 @@
 //! - オペレータ（`d` `y` `c`）のあとは、割り当ての表の行をキーを打ったときと同じ入口（親の `meaning`）で読み替えて
 //!   作る。手書きの表は持たない（テキストのオペレータのあとは代表的なモーションの表）
 //! - 基本のキーの一覧（F1・`<Leader>?`）は、テキストと同じ作り方で、並べる割り当て先を表の言葉で書く。キーは、
-//!   割り当ての表の行を台帳と同じ入口（`ledger::table_meaning`）で読み替えて引く
+//!   割り当ての表の行をキーを打ったときと同じ入口（[`table_meaning`]）で読み替えて引く
 
 use std::borrow::Cow;
 
-use super::ledger::table_meaning;
 use super::{
     Caret, FindRequest, Motion, Operator, Shape, Span, Table, TableMeaning, meaning, translated,
 };
@@ -259,4 +258,25 @@ const fn span_text(span: Span) -> Option<&'static str> {
         Span::ToFirstRow => crate::text!("To the first row"),
         Span::Selection | Span::SelectedRows => return None,
     })
+}
+
+/// 表での意味。キーを打ったときと同じ入口から引く（基本のキーの一覧もこれで引く）
+fn table_meaning(
+    bindings: &[Binding],
+    leader: &Leader,
+    lead: Option<Lead>,
+    chord: VimKey,
+    place: keymap::Place,
+) -> Option<TableMeaning> {
+    match chord {
+        VimKey::Char(ch) => meaning(bindings, leader, lead, ch, place),
+        VimKey::Control(ch) => control_meaning(bindings, ch, place),
+    }
+}
+
+/// Ctrl と文字の、表での意味: 前置きと場所によらず、前置きのない Normal の行を引いて、その場所で読み替える
+/// （キーを打ったとき（`Step::control`）と同じ引き方。打ちかけの前置きは捨てる）
+fn control_meaning(bindings: &[Binding], ch: char, place: keymap::Place) -> Option<TableMeaning> {
+    keymap::lookup(bindings, None, VimKey::Control(ch), keymap::Place::Normal)
+        .and_then(|bound| translated(bound, place))
 }
