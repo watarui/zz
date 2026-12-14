@@ -336,8 +336,7 @@ keys = "<Esc>"
 
 # 比べる: 保存していない変更のある文書を、保存されているファイルと比べる
 [[step]]
-keys.linux = "<C-1>"
-keys.mac = "<D-1>"
+keys = "1gt"
 
 [[step]]
 keys = "oZZCANARY unsaved<Esc>"
@@ -357,8 +356,7 @@ log = "tabs.handled Open("
 shot = "diff"
 
 [[step]]
-keys.linux = "<C-1>"
-keys.mac = "<D-1>"
+keys = "1gt"
 
 # 外の変更: 保存して別のタブへ移り、ほかのアプリが書き換えたら、戻ったときに読み直す
 [[step]]
@@ -368,16 +366,14 @@ keys = ":w<CR>"
 wait_log = "file.saved name=note.md bytes=131"
 
 [[step]]
-keys.linux = "<C-2>"
-keys.mac = "<D-2>"
+keys = "2gt"
 
 [[step]]
 copy = ["work/ZZCANARY-dir/changed.md", "work/ZZCANARY-dir/note.md"]
 after = 500
 
 [[step]]
-keys.linux = "<C-1>"
-keys.mac = "<D-1>"
+keys = "1gt"
 
 [[step]]
 wait_log = "external_change.reloaded"
