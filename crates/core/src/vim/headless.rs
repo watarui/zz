@@ -42,6 +42,8 @@ use crate::text::{
 use crate::transform::typing::after_line_break_at_cursors;
 
 #[cfg(test)]
+mod find_bar_tests;
+#[cfg(test)]
 mod outside_tests;
 #[cfg(test)]
 mod tests;
@@ -606,6 +608,80 @@ impl HeadlessEditor {
         }
         requests.extend(self.tell_selection_changed());
         requests
+    }
+
+    /// 検索バーが一致 `range` を選んだ: 選択を一致にするが、[`Self::select`] と違って Vim には知らせない（知らせると、
+    /// 範囲のある選択で Vim が Visual モードに入る）。Vim の Visual モードなら先に捨てる（[`Vim::drop_visual`]。Normal
+    /// モードへ。Insert モードの `Ctrl-O` から入った Visual モードなら Insert モードへ）。カーソル（選択の動く側の端）は、
+    /// Vim のキーで動かす状態なら一致の頭（次のキーは一致の頭に効く）、エディタとして直に打つ状態
+    /// （[`Self::typing_directly`]）なら一致の後ろ。打つモードの途中でカーソルが動いたら、入力を区切る。返すのは、
+    /// 当てなかった依頼
+    pub fn select_match(&mut self, range: Range<usize>) -> Vec<VimEffect> {
+        let from = self.selection().start;
+        if self.keys == KeyStyle::Vim {
+            self.drop_visual_outside_vim();
+        }
+        let selection = if self.typing_directly() {
+            Selection::new(range.start, range.end)
+        } else {
+            Selection::new(range.end, range.start)
+        };
+        self.place(&Selections::single(selection).clamped(self.text()));
+        let mut requests = Vec::new();
+        if self.selection().start != from {
+            self.cut_typing_step(from, &mut requests);
+        }
+        requests
+    }
+
+    /// 検索バーが一致 `range` を `text` に置き換える（1 つ置換・すべて置換）: 元に戻す 1 回分（打つモードの途中でも、
+    /// 打った分とも、あとで打つ分とも別の段）で、カーソルは置き換えた文字の後ろ。Vim には選択が変わったと知らせない
+    /// （[`Self::select_match`] と同じ）。代わりに、知らせたときに Vim が置くのと同じ所へ直す: Vim のキーで動かす状態
+    /// なら Visual モードを捨て、Normal モードなら、改行で終わるテキストの後ろの空の行には入らず、置ける所（行末なら
+    /// 行の最後の文字）へ置く。止めていれば何も変えない（[`Taken::Blocked`]）
+    pub fn replace_match(&mut self, range: Range<usize>, text: &str) -> Pressed {
+        if self.editing == Editing::Blocked {
+            return Pressed {
+                taken: Taken::Blocked,
+                requests: Vec::new(),
+            };
+        }
+        let mut requests = self.finish_composition(Millis::default());
+        let from = self.selection().start;
+        self.buffer.seal();
+        self.cut_typing_step(from, &mut requests);
+        self.write(range, text, SavedLines::Changed);
+        self.buffer.seal();
+        self.cut_typing_step(from, &mut requests);
+        if !self.typing_directly() {
+            self.drop_visual_outside_vim();
+            if self.mode() == ModeKind::Normal {
+                let start = self.selection().start;
+                let off_trailing = self.vim.off_trailing_line(self.buffer.text(), start);
+                let placed = super::clamp_normal(self.buffer.text(), off_trailing);
+                if placed != start {
+                    self.set_cursor(placed);
+                }
+            }
+        }
+        Pressed {
+            taken: Taken::Editor,
+            requests,
+        }
+    }
+
+    /// Vim の外で Visual モードを捨てる（[`Vim::drop_visual`]）。Insert モードの `Ctrl-O` から入った Visual モードで、
+    /// 捨てて Insert モードへ戻ったなら、段のまとまりにも Insert モードに入ったと伝える（このあと打つ分が、キーで
+    /// Insert モードに入ったときと同じく 1 つの段になる）
+    fn drop_visual_outside_vim(&mut self) {
+        let before = self.mode();
+        self.vim.drop_visual(self.buffer.text());
+        if before != ModeKind::Insert && self.mode() == ModeKind::Insert {
+            let mode = Some(self.mode());
+            let history = self.buffer.history_mut();
+            self.groups.before_effects(history, mode, false, None);
+            self.groups.after_effects(history, mode, false, None);
+        }
     }
 
     /// Vim の外で選択が変わったことを Vim に知らせる（[`Self::select`]。GUI の選択の見張りと同じ）
