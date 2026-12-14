@@ -5,6 +5,8 @@
 //! - 編集は、当てるたびに履歴に記録し、変更の一覧（[`TextChange`]）に足す。Shell は描く前に
 //!   [`TextBuffer::take_changes`] で取り出し、色分けと表示のキャッシュに渡す。
 //! - 元に戻す・やり直すは、テキストと選択の一覧の両方をその時点に戻す。
+//! - テキストが変わるたびに、世代（[`TextBuffer::generation`]）が増える。版（[`TextBuffer::revision`]）は元に戻す
+//!   履歴の番号で、履歴に入らない変換中の文字では変わらない。裏の仕事の結果を捨てるかは、世代で決める。
 //! - IME の変換中の文字は、テキストに入れるが、履歴には入れない（[`Composition`]）。確定したら、変換を始める前の
 //!   テキストから見た 1 つの編集として記録する。変換中にほかの編集・選択・元に戻すが来たら、今の変換中の文字で
 //!   先に確定する。
@@ -168,6 +170,8 @@ struct ChangeCollector {
     changes: TextChanges,
     /// 今の一覧に、あといくつ足せるか
     room: usize,
+    /// テキストを変えたパッチを 1 つでも当てたか（世代を進めるか）
+    changed: bool,
 }
 
 impl ChangeCollector {
@@ -177,10 +181,12 @@ impl ChangeCollector {
             TextChanges::Each(listed) => Self {
                 changes: TextChanges::Each(Vec::new()),
                 room: MAX_LISTED_CHANGES.saturating_sub(listed.len()),
+                changed: false,
             },
             TextChanges::All => Self {
                 changes: TextChanges::All,
                 room: 0,
+                changed: false,
             },
         }
     }
@@ -190,6 +196,7 @@ impl ChangeCollector {
         if patch.is_noop() {
             return;
         }
+        self.changed = true;
         if let TextChanges::Each(changes) = &mut self.changes {
             if changes.len() < self.room {
                 changes.push(TextChange::of(patch, after));
@@ -243,6 +250,8 @@ pub struct TextBuffer {
     history: EditHistory,
     composition: Option<Composition>,
     changes: TextChanges,
+    /// テキストが変わるたびに増える番号（[`Self::generation`]）
+    generation: u64,
 }
 
 impl TextBuffer {
@@ -256,6 +265,7 @@ impl TextBuffer {
             history: EditHistory::new(),
             composition: None,
             changes: TextChanges::Each(Vec::new()),
+            generation: 0,
         }
     }
 
@@ -277,7 +287,17 @@ impl TextBuffer {
         self.history.revision()
     }
 
-    /// 裏の仕事（検索・差分・保存・色分け）に渡すテキストの写し。中身を共有するので、長さによらず安い
+    /// テキストの世代: テキストが変わるたびに（編集・元に戻す・やり直す・変換中の文字の入れ替え・確定・取り消し）
+    /// 増える。選択だけが変わったときと、何も変えない編集では増えない。版（[`Self::revision`]）と違い、履歴に
+    /// 入らない変換中の文字でも増える
+    #[must_use]
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    /// 裏の仕事（検索・差分・保存・色分け）に渡すテキストの写し。中身を共有するので、長さによらず安い。裏の仕事は、
+    /// 写しと一緒に世代（[`Self::generation`]）を覚えておき、結果が戻ったときに今の世代と比べる。違えば、その間に
+    /// テキストが変わったので、結果を捨てる
     #[must_use]
     pub fn snapshot(&self) -> RopeText {
         self.text.clone()
@@ -467,6 +487,7 @@ impl TextBuffer {
     pub(crate) fn set_text_unrecorded(&mut self, text: &str) {
         self.text = RopeText::new(text);
         self.selections = self.selections.clamped(&self.text);
+        self.generation = self.generation.wrapping_add(1);
     }
 
     /// 変換中なら、今の変換中の文字で確定する
@@ -554,8 +575,12 @@ impl TextBuffer {
             .collect()
     }
 
-    /// 集めた変更を一覧に足す（集める間に上限を超えたら「全部変わった」にする）
+    /// 集めた変更を一覧に足す（集める間に上限を超えたら「全部変わった」にする）。テキストが変わっていれば、
+    /// 世代を進める（テキストを変える処理は、どれもここを通る）
     fn push_changes(&mut self, collected: ChangeCollector) {
+        if collected.changed {
+            self.generation = self.generation.wrapping_add(1);
+        }
         match (&mut self.changes, collected.changes) {
             (TextChanges::Each(listed), TextChanges::Each(changes)) => listed.extend(changes),
             (_, TextChanges::All) => self.changes = TextChanges::All,

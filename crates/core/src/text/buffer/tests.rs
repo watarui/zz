@@ -492,6 +492,30 @@ proptest! {
         }
     }
 
+    /// どの操作でも、テキストが変わったら世代が増える。変換中でなければ、選択を置き直す・区切るだけでは増えない
+    /// （変換中なら先に確定するので、テキストが変わる）。世代が変わらなければ、テキストも変わっていない
+    #[test]
+    fn the_generation_grows_whenever_the_text_changes(
+        text in "[ab\nあ]{0,10}",
+        ops in prop::collection::vec(any_op(), 1..24),
+    ) {
+        let mut b = buffer(&text, &[0]);
+        for op in &ops {
+            let (before, generation) = (whole(&b), b.generation());
+            let composing = b.composition().is_some();
+            run(&mut b, op);
+            if whole(&b) != before {
+                prop_assert!(b.generation() > generation, "{:?}", op);
+            }
+            if matches!(op, Op::Select(..) | Op::Seal) && !composing {
+                prop_assert_eq!(b.generation(), generation, "{:?}", op);
+            }
+            if b.generation() == generation {
+                prop_assert_eq!(&whole(&b), &before);
+            }
+        }
+    }
+
     /// 複数の選択に同じ編集を当てた結果は、後ろの選択から 1 つずつ当てた結果と同じ。カーソルは、どれも入れた文字列の後ろ
     #[test]
     fn editing_each_selection_equals_editing_from_the_back_one_by_one(
@@ -547,6 +571,53 @@ proptest! {
             prop_assert_eq!(&copy, &whole(&b));
         }
     }
+}
+
+/// 変換中の文字を入れ替えると、版は変わらず、世代は増える。取り消してテキストが変換の前に戻っても、世代は戻らない
+/// （その間に計算した結果は、変換中のテキストのもの）
+#[test]
+fn composing_changes_the_generation_but_not_the_revision() {
+    let mut b = buffer("ab", &[1]);
+    let (revision, generation) = (b.revision(), b.generation());
+    b.compose("あ");
+    assert_eq!(b.revision(), revision);
+    assert!(b.generation() > generation);
+    let composing = b.generation();
+    b.compose("亜");
+    assert!(b.generation() > composing);
+    let replaced = b.generation();
+    b.cancel_composition();
+    assert_eq!(whole(&b), "ab");
+    assert_eq!(b.revision(), revision);
+    assert!(b.generation() > replaced);
+}
+
+/// 選択を置き直す・区切るだけでは、世代は変わらない
+#[test]
+fn selecting_keeps_the_generation() {
+    let mut b = buffer("abc", &[0]);
+    let generation = b.generation();
+    b.select(&Selections::cursor(2));
+    b.seal();
+    assert_eq!(b.generation(), generation);
+}
+
+/// 確定・元に戻す・やり直すは、どれも世代を進める
+#[test]
+fn committing_undoing_and_redoing_advance_the_generation() {
+    let mut b = buffer("ab", &[1]);
+    b.compose("あ");
+    let composing = b.generation();
+    b.commit("亜");
+    assert_eq!(whole(&b), "a亜b");
+    let committed = b.generation();
+    assert!(committed > composing);
+    b.undo(EmptyLastLine::Uncounted);
+    assert_eq!(whole(&b), "ab");
+    let undone = b.generation();
+    assert!(undone > committed);
+    b.redo(EmptyLastLine::Uncounted);
+    assert!(b.generation() > undone);
 }
 
 /// 同じ編集を、Rope の本文と `StringText` に当てると同じテキストになる（Rope に当てる編集の確かめ）
