@@ -1,5 +1,6 @@
-//! テキストのタブで、大きいファイル（1 MB・10 MB・100 MB）の操作 1 回が画面のスレッドをどれだけ止めるかを測る
-//! （落とさない。時間を並べるだけ）。大きさの段階（大きいテキストで切る機能）を決めるための数字。
+//! テキストのタブで、大きいファイル（1 MB・10 MB・100 MB）の操作 1 回が画面のスレッドをどれだけ止めるかを測る。
+//! 大きさの段階（大きいテキストで切る機能）を決めるための数字。落とすのは、開いてから最初の画面までが
+//! [`FIRST_SCREEN`] を超えたときだけで、ほかは時間を並べるだけ。
 //!
 //! - `measure_text_*`: 開く（読んでから最初の画面を描くまで）・動く・スクロール・1 文字打つ・保存。そのあと、大きい
 //!   テキストで切っている折り返しと不可視文字を入れて、同じ操作を測る
@@ -31,6 +32,9 @@ use crate::host::memory::MemoryHost;
 use crate::test_support::{act, keys, settle_frames};
 
 const MIB: usize = 1024 * 1024;
+
+/// 開いてから最初の画面を描き終えるまでの上限（100 MB でも）
+const FIRST_SCREEN: Duration = Duration::from_millis(700);
 
 /// `size` バイトほどの、行の多いテキスト（1 行 50 バイトほど。行ごとに番号が違う）
 fn many_lines_of(size: usize) -> String {
@@ -84,12 +88,18 @@ fn report(label: &str, elapsed: Duration) {
     );
 }
 
-/// 操作 1 回（始めてから描き終えるまで）の時間を出す
-fn timed(cx: &mut VisualTestContext, label: &str, run: impl FnOnce(&mut VisualTestContext)) {
+/// 操作 1 回（始めてから描き終えるまで）の時間を出して返す
+fn timed(
+    cx: &mut VisualTestContext,
+    label: &str,
+    run: impl FnOnce(&mut VisualTestContext),
+) -> Duration {
     let started = Instant::now();
     run(cx);
     settle_frames(cx);
-    report(label, started.elapsed());
+    let elapsed = started.elapsed();
+    report(label, elapsed);
+    elapsed
 }
 
 fn key(cx: &mut VisualTestContext, label: &str, typed: &str) {
@@ -120,7 +130,7 @@ fn measure_text_of(cx: &mut TestAppContext, size: usize) {
     drop(text);
     cx.update(|cx| cx.set_reduce_motion(true));
     let (workspace, cx) = open_window(cx, &host, None, text_pane_config());
-    timed(cx, "open (read, then draw the first screen)", |cx| {
+    let open = timed(cx, "open (read, then draw the first screen)", |cx| {
         cx.update(|window, cx| {
             workspace.update(cx, |workspace, cx| {
                 workspace.open_path(Path::new(path), window, cx);
@@ -128,6 +138,7 @@ fn measure_text_of(cx: &mut TestAppContext, size: usize) {
         });
         cx.run_until_parked();
     });
+    assert!(open < FIRST_SCREEN, "{open:?}");
     let tab = selected_tab(&workspace, cx);
     let first = cx.update(|_, cx| tab.read(cx).pane().read(cx).shown_text());
     assert!(
@@ -211,8 +222,12 @@ fn measure_long_lines_of(cx: &mut TestAppContext, size: usize, line: usize) {
     assert!(cx.update(|_, cx| workspace.read(cx).selected_text_tab().is_some()));
     for what in ["", "invisibles: ", "wrapped: "] {
         match what {
-            "invisibles: " => timed(cx, "toggle invisibles", |cx| act(cx, ToggleInvisibles)),
-            "wrapped: " => timed(cx, "toggle soft wrap", |cx| act(cx, ToggleSoftWrap)),
+            "invisibles: " => {
+                timed(cx, "toggle invisibles", |cx| act(cx, ToggleInvisibles));
+            }
+            "wrapped: " => {
+                timed(cx, "toggle soft wrap", |cx| act(cx, ToggleSoftWrap));
+            }
             _ => {}
         }
         key(cx, &format!("{what}move: j"), "j");
