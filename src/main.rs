@@ -59,6 +59,7 @@ mod test_support;
 mod text_pane;
 mod text_tab;
 mod theme;
+mod view_toggles;
 mod workspace;
 
 use std::ffi::OsString;

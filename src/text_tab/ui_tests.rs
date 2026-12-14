@@ -1387,3 +1387,4 @@ mod looks;
 mod menu;
 mod reveal;
 mod settings;
+mod toggles;

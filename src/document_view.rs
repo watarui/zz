@@ -31,7 +31,7 @@
 //! | `ruler` | ルーラー（スクロールバーの溝）。変更箇所のマークと検索バーの一致を描き、上流のスクロールバーを重ねる |
 //! | `key_guide` | キーガイド（続きのキーを待ったまま間が空いたら、ステータスバーのすぐ上に出す帯） |
 //! | `selection_summary` | 選択の要約（ステータスバーの位置の左に出す行数・文字数、表の個数・合計・平均） |
-//! | `find_bar` `multi_cursor` `view_toggles` | 検索・置換、同じ語を選ぶ、表示の切り替え（本文の右クリックメニューは、テキストのタブと共に使う `crate::body_menu`） |
+//! | `find_bar` `multi_cursor` | 検索・置換、同じ語を選ぶ（本文の右クリックメニューと表示の切り替えの Action は、テキストのタブと共に使う `crate::body_menu`・`crate::view_toggles`） |
 //! | `preview` | Markdown のプレビュー（`Body::Preview`）。`PreviewPane` は Entity で、`TextView` で描く。フォーカスはふだんタブの置き場所に置く（マウスで選ぶと `TextView` が取る）。キーで読み進め、`q` でテキストに戻す |
 //! | `table` | CSV / TSV の表表示（`Body::Table`）。表（`TablePane`）は Entity で、自分の描画・入力欄・セルのマウスを持ち、フォーカスは持たない。表の中で済むことを済ませ、タブの画面に頼むことを `Outcome` にする（タブの画面から頼んだことは戻り値、表の中で始まったことは `emit`）。`DocumentView` の側は `table/in_document.rs` だけ（表を出す・しまう所、表に頼む入口と知らせの購読、頼まれたことを当てる解釈器、表のアクションの受け口、表とバーを置く所） |
 
@@ -66,7 +66,6 @@ mod sync;
 mod table;
 #[cfg(test)]
 mod ui_tests;
-mod view_toggles;
 mod vim_effects;
 mod vim_input;
 
@@ -1127,7 +1126,7 @@ impl DocumentView {
 
     /// 検索・同じ語を選ぶ・JSON の整形・表示の切り替え・キーガイド・変更の間を動くアクションを受ける
     fn with_feature_actions(element: Div, cx: &mut Context<Self>) -> Div {
-        element
+        crate::view_toggles::on_view_toggles(element, Self::send_document, cx)
             // 差分の一覧は一覧の変更の間、テキストは変更箇所の印の間を動く（表・プレビューでは動かない）
             .on_action(cx.listener(|this, _: &NextDiffChange, window, cx| {
                 this.jump_to_change(Direction::Forward, window, cx);
@@ -1146,11 +1145,6 @@ impl DocumentView {
             // 変更箇所の印の右クリックのメニュー（押した印の行を値に持つので、コマンドの表の外）
             .on_action(cx.listener(Self::open_diff_here))
             .on_action(cx.listener(Self::revert_change_here))
-            .on_action(cx.listener(Self::toggle_soft_wrap))
-            .on_action(cx.listener(Self::toggle_line_numbers))
-            .on_action(cx.listener(Self::toggle_invisibles))
-            .on_action(cx.listener(Self::toggle_highlight))
-            .on_action(cx.listener(Self::toggle_read_only))
             .on_action(cx.listener(Self::toggle_preview))
             .on_action(cx.listener(Self::toggle_key_guide))
     }

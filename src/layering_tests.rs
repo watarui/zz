@@ -41,8 +41,9 @@ const LAYERS: &[&[&str]] = &[
     // コマンドの表（Action と、タブの画面のキーの文脈の名前だけを使う。タブの画面からも読めるよう、その下に置く）
     &["registry"],
     // キーの振り分け（GPUI のキーを Core のキーに直し、Vim・アプリのどちらへ回すかを決める）・本文の右クリック
-    // メニュー（文書の画面とテキストのタブが共に使う）。どちらもコマンドの表を使う
-    &["body_menu", "key_route"],
+    // メニュー（文書の画面とテキストのタブが共に使う）。どちらもコマンドの表を使う。表示の切り替えの Action を
+    // 付帯情報へのイベントにするもの（文書の画面とテキストのタブが共に使う。Action だけを使う）
+    &["body_menu", "key_route", "view_toggles"],
     // 外界の層（git・外部コマンド・端末の `zz` との受け渡し）・定義の読み込み（言語・テーマ）
     &["external_command", "git", "handoff", "languages", "theme"],
     // 色分け。確かめの問い（タブの画面とウインドウが問いを出す）
@@ -266,7 +267,6 @@ const VIEW_IMPLS: &[&str] = &[
     "status_menus",
     "sync",
     "table/in_document",
-    "view_toggles",
     "vim_effects",
     "vim_input",
 ];

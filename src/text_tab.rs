@@ -485,7 +485,8 @@ impl Render for TextTab {
         )
         .absolute()
         .size_full();
-        Self::with_edit_actions(div(), cx)
+        let element = crate::view_toggles::on_view_toggles(div(), Self::send_document, cx);
+        Self::with_edit_actions(element, cx)
             .size_full()
             .flex()
             .flex_col()
