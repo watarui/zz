@@ -399,29 +399,31 @@ impl FindBar {
         lines: Range<usize>,
         limit: usize,
     ) -> Vec<MatchMark> {
+        match self.painted_query() {
+            Some(query) => marks_of(query, &self.selection, text, lines, limit),
+            None => Vec::new(),
+        }
+    }
+
+    /// 開いていて、読める空でない検索語なら、一致の塗りを求める値（今の検索語と選んでいる所。[`Self::marks`] と
+    /// 同じ塗りを求める）。描くたびにバーを渡さない画面（本文の画面）が持つ
+    #[must_use]
+    pub fn highlight(&self) -> Option<FindBarHighlight> {
+        self.painted_query().map(|query| FindBarHighlight {
+            query: query.clone(),
+            selection: self.selection.clone(),
+        })
+    }
+
+    /// 塗る検索語: 開いていて、読める空でない語のときだけ
+    fn painted_query(&self) -> Option<&Pattern> {
         if self.state == BarState::Hidden {
-            return Vec::new();
+            return None;
         }
-        let Compiled::Ready(query) = &self.query else {
-            return Vec::new();
-        };
-        if query.regex().is_none() {
-            return Vec::new();
+        match &self.query {
+            Compiled::Ready(query) if query.regex().is_some() => Some(query),
+            Compiled::Ready(_) | Compiled::Invalid(_) => None,
         }
-        let Some(span) = match_marks::line_span(text, lines) else {
-            return Vec::new();
-        };
-        let start = span.start;
-        let window = text.slice(span);
-        let ranges: Vec<Range<usize>> = query
-            .matches(&window)
-            .map(|range| range.start + start..range.end + start)
-            .take(limit)
-            .collect();
-        let current = ranges
-            .contains(&self.selection)
-            .then(|| self.selection.clone());
-        match_marks::marks(&ranges, current)
     }
 
     /// パターンが正規表現として読めないときのエラー
@@ -702,6 +704,51 @@ impl FindBar {
             FindEffect::Notify(FindNotice::Replaced(span.count)),
         ]
     }
+}
+
+/// 検索バーの一致の塗りを求める値（[`FindBar::highlight`]）: 組み立てた検索語と、選んでいる所（同じ一致を今いる
+/// 一致として濃くする）
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FindBarHighlight {
+    query: Pattern,
+    selection: Range<usize>,
+}
+
+impl FindBarHighlight {
+    /// 見えている行（`lines`）にかかる一致を前から多くても `limit` 個、選んでいる一致を今いる一致にして返す
+    /// （[`FindBar::marks`] と同じ）
+    #[must_use]
+    pub fn marks<T: TextSource + ?Sized>(
+        &self,
+        text: &T,
+        lines: Range<usize>,
+        limit: usize,
+    ) -> Vec<MatchMark> {
+        marks_of(&self.query, &self.selection, text, lines, limit)
+    }
+}
+
+/// `query` の、見えている行（`lines`）にかかる一致を前から多くても `limit` 個、`selection` と同じ一致を今いる一致に
+/// して返す（見えている行を直に探す）
+fn marks_of<T: TextSource + ?Sized>(
+    query: &Pattern,
+    selection: &Range<usize>,
+    text: &T,
+    lines: Range<usize>,
+    limit: usize,
+) -> Vec<MatchMark> {
+    let Some(span) = match_marks::line_span(text, lines) else {
+        return Vec::new();
+    };
+    let start = span.start;
+    let window = text.slice(span);
+    let ranges: Vec<Range<usize>> = query
+        .matches(&window)
+        .map(|range| range.start + start..range.end + start)
+        .take(limit)
+        .collect();
+    let current = ranges.contains(selection).then(|| selection.clone());
+    match_marks::marks(&ranges, current)
 }
 
 fn build(pattern: &str, kind: PatternKind, case: CaseSensitivity) -> Compiled {
@@ -1604,6 +1651,37 @@ mod tests {
                 .collect::<Vec<_>>(),
             [last..last + 1]
         );
+    }
+
+    /// 一致の塗りを求める値（[`FindBar::highlight`]）は、開いていて読める空でない語のときだけあり、バーと同じ塗りを
+    /// 求める（選んでいる一致を濃く）。閉じたらない
+    #[test]
+    fn the_highlight_paints_what_the_bar_paints() {
+        let mut h = Harness::new("a1 a2\na3\n");
+        assert_eq!(h.bar.highlight(), None, "開いていない");
+        h.send(FindEvent::Show);
+        assert_eq!(h.bar.highlight(), None, "語がない");
+        h.send(FindEvent::PatternChanged("a".into()));
+        h.select(3..4);
+        let highlight = h.bar.highlight().expect("open with a pattern");
+        assert_eq!(
+            highlight.marks(&h.text, 0..2, 100),
+            h.bar.marks(&h.text, 0..2, 100)
+        );
+        assert_eq!(
+            highlight
+                .marks(&h.text, 0..1, 100)
+                .into_iter()
+                .map(|mark| (mark.range, mark.kind))
+                .collect::<Vec<_>>(),
+            [(0..1, MatchMarkKind::Match), (3..4, MatchMarkKind::Current)]
+        );
+        h.send(FindEvent::ToggleRegex);
+        h.send(FindEvent::PatternChanged("a(".into()));
+        assert_eq!(h.bar.highlight(), None, "読めない正規表現");
+        h.send(FindEvent::PatternChanged("a".into()));
+        h.send(FindEvent::Hide);
+        assert_eq!(h.bar.highlight(), None, "閉じた");
     }
 
     /// 今いる一致は、塗る一致のうち選択と同じもの（自分に重なる一致 `aaa` の `1..3` を選んでも、塗る一致（`0..2`）

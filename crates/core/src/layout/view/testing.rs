@@ -28,6 +28,7 @@ pub(crate) fn input<'a, T: TextSource + ?Sized>(
         composition: &[],
         matches: &[],
         current_match: None,
+        ruler_matches: &[],
         changes: &[],
         invisibles: Invisibles::Hidden,
         indent_guides: IndentGuides::Hidden,

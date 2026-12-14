@@ -103,10 +103,12 @@ pub struct ViewInput<'a, T: TextSource + ?Sized> {
     pub blinking: CursorBlinking,
     /// 変換中の文字の範囲（選択ごとに 1 つ。本文の型の [`crate::text::Composition::ranges`]。変換していなければ空）
     pub composition: &'a [Range<usize>],
-    /// 検索の一致（頭の位置の順）
+    /// 本文に塗る検索の一致（頭の位置の順。見えている行の分）
     pub matches: &'a [Range<usize>],
     /// 今の一致の番号（`matches` の中。なければ `None`）
     pub current_match: Option<usize>,
+    /// ルーラーに出す一致（頭の位置の順。ファイル全体の一致の、近いものをまとめた範囲。出さなければ空）
+    pub ruler_matches: &'a [Range<usize>],
     pub changes: &'a [ChangedLines],
     pub invisibles: Invisibles,
     pub indent_guides: IndentGuides,
@@ -1132,14 +1134,31 @@ fn scrollbar<T: TextSource + ?Sized>(
             }
         })
         .collect();
-    marks.extend(input.matches.iter().map(|range| {
-        let line = text.line_of(range.start);
-        RulerMark {
-            kind: MarkKind::Match,
-            top: ratio(rows_before(line)),
-            bottom: ratio(rows_before(line + 1)),
-        }
-    }));
+    // 一致は、頭の行から終わりの行まで（終わりが行頭ちょうどなら、その行は入れない）。数え直す前の古い一致が
+    // テキストの外にあれば出さない
+    let lines = input.lines();
+    marks.extend(
+        input
+            .ruler_matches
+            .iter()
+            .filter(|range| range.start <= text.len())
+            .map(|range| {
+                let start = floor_char_boundary(text, range.start);
+                let end = floor_char_boundary(text, range.end.min(text.len())).max(start);
+                let first = text.line_of(start);
+                let last = text.line_of(end);
+                let last = if last > first && text.line_start(last) == end {
+                    last - 1
+                } else {
+                    last
+                };
+                RulerMark {
+                    kind: MarkKind::Match,
+                    top: ratio(rows_before(first.min(lines))),
+                    bottom: ratio(rows_before((last + 1).min(lines))),
+                }
+            }),
+    );
     Scrollbar {
         thumb_top: ratio(top),
         thumb_bottom: ratio(top + visible),

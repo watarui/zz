@@ -469,7 +469,7 @@ fn the_scrollbar_estimates_unmeasured_lines() {
     let selections = selections(&[(0, 0)], 0);
     let matches = [Range { start: 46, end: 47 }];
     let input = ViewInput {
-        matches: &matches,
+        ruler_matches: &matches,
         ..input(&text, &selections)
     };
     let list = render(&input, Scroll::default(), &screen(10, SoftWrap::On));
@@ -484,6 +484,39 @@ fn the_scrollbar_estimates_unmeasured_lines() {
             top: 3.0 / length,
             bottom: 4.0 / length,
         }]
+    );
+}
+
+/// ルーラーの一致のマークは、ルーラーに渡した一致（ファイル全体の一致の、近いものをまとめた範囲）の行に出す。行を
+/// またぐ範囲は頭の行から終わりの行まで（終わりが行頭ちょうどなら、その行は入れない）。テキストの外の範囲（数え直す前の
+/// 古い一致）は出さない。本文に塗る一致（見えている行の分）は出さない
+#[test]
+fn the_ruler_marks_the_lines_of_the_ruler_matches() {
+    let text = StringText::new("a\nb\nc\nd\ne\n");
+    let selections = selections(&[(0, 0)], 0);
+    let shown = [Range { start: 0, end: 1 }];
+    let ruler = [
+        Range { start: 2, end: 3 },
+        Range { start: 4, end: 8 },
+        Range { start: 8, end: 10 },
+        Range { start: 20, end: 21 },
+    ];
+    let input = ViewInput {
+        matches: &shown,
+        ruler_matches: &ruler,
+        ..input(&text, &selections)
+    };
+    let list = render(&input, Scroll::default(), &screen(10, SoftWrap::On));
+    // 6 行（最後の改行の後ろの空の行も描く）。溝は 6 + 10 - 1
+    let length = 15.0;
+    let mark = |top: f32, bottom: f32| RulerMark {
+        kind: MarkKind::Match,
+        top: top / length,
+        bottom: bottom / length,
+    };
+    assert_eq!(
+        list.scrollbar.marks,
+        [mark(1.0, 2.0), mark(2.0, 4.0), mark(4.0, 5.0)]
     );
 }
 

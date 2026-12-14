@@ -534,6 +534,7 @@ impl TextPane {
             composition: &self.composition,
             matches: &[],
             current_match: None,
+            ruler_matches: &[],
             changes: self.changes.shown(),
             invisibles: self.options.invisibles,
             indent_guides: self.options.indent_guides,
