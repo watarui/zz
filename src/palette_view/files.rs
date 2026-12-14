@@ -26,13 +26,12 @@ use gpui_kit::{
 };
 use zz_core::app::fuzzy::{self, FuzzyQuery, Ranked};
 use zz_core::app::go_to_file::{self, Candidate, Preview, Source};
-use zz_core::layout::scroll::SoftWrap;
 use zz_core::syntax::Language;
 
 use super::commands::{Colors, Marked};
 use super::{OpenContent, PaletteEvent, PaletteView};
 use crate::host::HostFuture;
-use crate::text_pane::{Reach, TextPane};
+use crate::text_pane::{PaneOptions, Reach, TextPane};
 
 /// プレビューの高さ（ウインドウが低いときは縮める）
 const PREVIEW_HEIGHT: f32 = 380.;
@@ -87,7 +86,7 @@ impl Files {
     ) -> Self {
         // 長い行は折り返さない（行の頭がそろって、ファイルの形が分かりやすい）。ホイールだけで動かす（キーは
         // パレットの候補を選ぶのに使う）
-        let preview = cx.new(|cx| TextPane::new(SoftWrap::Off, Reach::Wheel, cx));
+        let preview = cx.new(|cx| TextPane::new(PaneOptions::reading(), Reach::Wheel, cx));
         let folders = candidates.iter().map(folder).collect();
         let listing = directory.map(|listing| {
             cx.spawn_in(window, async move |this, cx| {

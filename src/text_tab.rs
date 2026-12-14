@@ -23,16 +23,18 @@ use gpui_kit::{
     IntoElement, ParentElement as _, Render, Styled as _, Subscription, Window, canvas, div,
 };
 use zz_core::app::document::{Access, Changes, CloseCheck, Document, DocumentEvent, Location};
+use zz_core::app::screen::SCROLL_MARGIN;
 use zz_core::app::status_notice::Severity;
 use zz_core::config::AppConfig;
 use zz_core::key::Millis;
+use zz_core::layout::gutter::LineNumbers;
 use zz_core::layout::scroll::SoftWrap;
 use zz_core::text::history::Revision;
 use zz_core::text::{RopeText, TextSource as _};
 use zz_core::vim::{Editing, Event, HeadlessEditor, Pressed, TabRequest, Taken, VimEffect};
 
 use crate::host::{SessionText, TextVersion};
-use crate::text_pane::{Reach, TextPane};
+use crate::text_pane::{PaneOptions, Reach, TextPane};
 
 /// テキストのタブ
 pub struct TextTab {
@@ -129,12 +131,8 @@ impl TextTab {
         // Normal モードにして、カーソルを置ける位置に直す（返る依頼はない）
         let _ = editor.handle(Event::Activated);
         editor.set_key_style(config.keymap);
-        let soft_wrap = if document.soft_wraps(&config) {
-            SoftWrap::On
-        } else {
-            SoftWrap::Off
-        };
-        let pane = cx.new(|cx| TextPane::new(soft_wrap, Reach::Editing, cx));
+        let options = pane_options(&document, &config);
+        let pane = cx.new(|cx| TextPane::new(options, Reach::Editing, cx));
         let interceptor = Self::intercept_keys(cx);
         let mouse = cx.subscribe_in(&pane, window, Self::pane_event);
         let mut this = Self {
@@ -237,13 +235,17 @@ impl TextTab {
         }
     }
 
-    /// 設定を読み直した: 覚え直し、Vim の設定を替える（本文の画面で開くかは、タブを作るときにだけ読む）
+    /// 設定を読み直した: 覚え直し、Vim の設定と本文の画面の見せ方を替える（本文の画面で開くかは、タブを作る
+    /// ときにだけ読む）
     pub fn set_config(&mut self, config: AppConfig, cx: &mut Context<Self>) {
         let settings = self
             .document
             .vim_settings(&config, crate::registry::leader(&config));
         self.editor.set_settings(settings);
         self.editor.set_key_style(config.keymap);
+        let options = pane_options(&self.document, &config);
+        self.pane
+            .update(cx, |pane, cx| pane.set_options(options, cx));
         self.config = config;
         cx.notify();
     }
@@ -365,6 +367,25 @@ impl TextTab {
             MessageLine::Empty => None,
             MessageLine::Notice { text, severity } => Some((text.clone(), *severity)),
         }
+    }
+}
+
+/// 本文の画面の見せ方: 折り返し・タブの幅・行番号は付帯情報（このタブで切り替えていなければ設定）から、カーソルの
+/// 上下の余白はタブの本文と同じ値
+fn pane_options(document: &Document, config: &AppConfig) -> PaneOptions {
+    PaneOptions {
+        soft_wrap: if document.soft_wraps(config) {
+            SoftWrap::On
+        } else {
+            SoftWrap::Off
+        },
+        tab_width: document.tab_width(config),
+        scroll_margin: SCROLL_MARGIN,
+        line_numbers: if document.shows_line_numbers(config) {
+            LineNumbers::Shown
+        } else {
+            LineNumbers::Hidden
+        },
     }
 }
 

@@ -10,7 +10,7 @@ use gpui_kit::{
 };
 use zz_core::layout::scroll::{LineRow, SoftWrap};
 
-use super::{Reach, TextPane};
+use super::{PaneOptions, Reach, TextPane};
 use crate::test_support::{press, render};
 
 /// 画面の幅と高さ（px）
@@ -45,7 +45,11 @@ fn open<'a>(
     let text = gpui_kit::base::input::Rope::from(text);
     let (frame, cx) = cx.add_window_view(|_, cx| {
         let pane = cx.new(|cx| {
-            let mut pane = TextPane::new(soft_wrap, reach, cx);
+            let options = PaneOptions {
+                soft_wrap,
+                ..PaneOptions::reading()
+            };
+            let mut pane = TextPane::new(options, reach, cx);
             pane.replace(text, &language, cx);
             pane
         });
@@ -245,7 +249,7 @@ fn grammar_colors_arrive_from_the_background(cx: &mut TestAppContext) {
     cx.update(gpui_kit::init);
     let language = crate::languages::detect_path(Path::new("a.rs"));
     let (frame, cx) = cx.add_window_view(|_, cx| {
-        let pane = cx.new(|cx| TextPane::new(SoftWrap::Off, Reach::Wheel, cx));
+        let pane = cx.new(|cx| TextPane::new(PaneOptions::reading(), Reach::Wheel, cx));
         Frame { pane }
     });
     let pane = cx.update(|_, cx| frame.read(cx).pane.clone());

@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use gpui_kit::{Entity, EntityInputHandler as _, TestAppContext, VisualTestContext};
 use zz_core::app::document::{Access, Document, Location};
+use zz_core::app::screen::SCROLL_MARGIN;
 use zz_core::app::tabs::{Pin, Tab, TabId};
 use zz_core::config::{AppConfig, KeyStyle};
 use zz_core::layout::view::CursorShape;
@@ -320,7 +321,8 @@ fn colon_q_closes_the_tab(cx: &mut TestAppContext) {
     assert_eq!(path, None, "{}", summary(&tab, cx));
 }
 
-/// 下の行へ動き続けると、カーソルが見えるように本文の画面がスクロールする。`zt` でカーソルの行を上に置く
+/// 下の行へ動き続けると、カーソルが見えるように本文の画面がスクロールする。`zt` でカーソルの行を上に置く（上に
+/// カーソルの上下の余白を残す）
 #[gpui_kit::test]
 fn the_view_follows_the_cursor(cx: &mut TestAppContext) {
     let lines = (1..=200)
@@ -333,11 +335,12 @@ fn the_view_follows_the_cursor(cx: &mut TestAppContext) {
     keys(cx, "G");
     assert!(top(cx).line > 100, "{:?} {}", top(cx), summary(&tab, cx));
     keys(cx, "50Gzt");
-    assert_eq!(top(cx).line, 49, "{}", summary(&tab, cx));
+    assert_eq!(top(cx).line, 49 - SCROLL_MARGIN, "{}", summary(&tab, cx));
     assert_eq!(cursor(&tab, cx), lines.find("line 50").unwrap());
 }
 
-/// `L` `H` は、本文の画面に見えている行の下端・上端へ動く（既定の 30 行でなく、描いた画面の行）
+/// `L` `H` は、本文の画面に見えている行の下端・上端から、カーソルの上下の余白の分だけ内へ動く（既定の 30 行で
+/// なく、描いた画面の行）
 #[gpui_kit::test]
 fn h_and_l_reach_the_lines_on_screen(cx: &mut TestAppContext) {
     let lines = (1..=200)
@@ -352,18 +355,18 @@ fn h_and_l_reach_the_lines_on_screen(cx: &mut TestAppContext) {
     keys(cx, "L");
     assert_eq!(
         line_of(cursor(&tab, cx)),
-        *shown.end(),
+        *shown.end() - SCROLL_MARGIN,
         "{}",
         summary(&tab, cx)
     );
     keys(cx, "H");
     assert_eq!(
         line_of(cursor(&tab, cx)),
-        *shown.start(),
+        *shown.start() + SCROLL_MARGIN,
         "{}",
         summary(&tab, cx)
     );
-    assert_eq!(*shown.start(), 49);
+    assert_eq!(*shown.start(), 49 - SCROLL_MARGIN);
 }
 
 /// 数を前に付けたキー（`3x`）
@@ -1005,3 +1008,5 @@ fn dragging_below_the_pane_scrolls(cx: &mut TestAppContext) {
     assert!(top.line >= 3, "{top:?} {}", summary(&tab, cx));
     assert_eq!(mode(&tab, cx), ModeKind::Visual);
 }
+
+mod settings;

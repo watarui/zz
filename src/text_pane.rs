@@ -30,7 +30,7 @@ use gpui_kit::{
 };
 use zz_core::config::{CursorBlinking, TabWidth};
 use zz_core::layout::cache::{LayoutCache, LineChange, Piece, PieceKey};
-use zz_core::layout::gutter::Gutter;
+use zz_core::layout::gutter::{Gutter, LineNumbers};
 use zz_core::layout::line::{ScreenPoint, offset_at};
 use zz_core::layout::scroll::{Placement, Screen, Scroll, SoftWrap, follow, place};
 use zz_core::layout::view::{
@@ -59,6 +59,29 @@ const RIGHT_PADDING: f32 = 10.0;
 /// 1 フレームで `plan` を繰り返す回数の上限（折り返して高くなった行で、見える行が変わる分）
 const PLAN_ROUNDS: usize = 8;
 
+/// 本文の画面の見せ方。テキストのタブは設定と付帯情報から決め（[`TextPane::set_options`]）、読むだけの画面は
+/// [`PaneOptions::reading`] のまま
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct PaneOptions {
+    pub(crate) soft_wrap: SoftWrap,
+    pub(crate) tab_width: TabWidth,
+    /// カーソルを追うときに上下に空ける画面の行の数（Vim の 'scrolloff'。画面が低ければ Core が抑える）
+    pub(crate) scroll_margin: usize,
+    pub(crate) line_numbers: LineNumbers,
+}
+
+impl PaneOptions {
+    /// 読むだけの画面（パレットのプレビュー）: 折り返さず、タブの幅は既定、余白なし、行番号を出す
+    pub(crate) const fn reading() -> Self {
+        Self {
+            soft_wrap: SoftWrap::Off,
+            tab_width: TabWidth::DEFAULT,
+            scroll_margin: 0,
+            line_numbers: LineNumbers::Shown,
+        }
+    }
+}
+
 /// 本文の画面
 pub(crate) struct TextPane {
     text: RopeText,
@@ -70,7 +93,7 @@ pub(crate) struct TextPane {
     reveal: bool,
     /// IME の変換中の文字の範囲（下線を引く）
     composition: Vec<Range<usize>>,
-    soft_wrap: SoftWrap,
+    options: PaneOptions,
     layout: LayoutCache,
     scroll: Scroll,
     shapes: Shapes,
@@ -123,8 +146,8 @@ pub(super) struct RowShapes {
 }
 
 impl TextPane {
-    /// 空の画面。`reach` は、キーとマウスを受けるか
-    pub(crate) fn new(soft_wrap: SoftWrap, reach: Reach, cx: &mut Context<Self>) -> Self {
+    /// 空の画面。`options` は見せ方、`reach` は、キーとマウスを受けるか
+    pub(crate) fn new(options: PaneOptions, reach: Reach, cx: &mut Context<Self>) -> Self {
         Self {
             text: RopeText::new(""),
             selections: Selections::cursor(0),
@@ -132,7 +155,7 @@ impl TextPane {
             cursor_shape: CursorShape::Bar,
             reveal: false,
             composition: Vec::new(),
-            soft_wrap,
+            options,
             layout: LayoutCache::default(),
             scroll: Scroll::default(),
             shapes: Shapes::default(),
@@ -192,6 +215,20 @@ impl TextPane {
         self.selections = selections.clamped(&self.text);
         self.shape = shape;
         self.cursor_shape = cursor_shape;
+        cx.notify();
+    }
+
+    /// 見せ方を替える（設定を読み直したとき）。タブの幅が変わったら、配置した行を捨てる（測ったものは、次に描く
+    /// ときに表示のキャッシュが画面に合わせて捨てるか折り返し直す）。主のカーソルが見えるように追い直す
+    pub(crate) fn set_options(&mut self, options: PaneOptions, cx: &mut Context<Self>) {
+        if self.options == options {
+            return;
+        }
+        if self.options.tab_width != options.tab_width {
+            self.shapes.clear();
+        }
+        self.options = options;
+        self.reveal = true;
         cx.notify();
     }
 
@@ -279,7 +316,7 @@ impl TextPane {
 
     /// 折り返した行の段（Vim の `gj` `gk` が使う。測った行のうち折り返した行の写し）。折り返さないなら `None`
     pub(crate) fn screen_rows(&self) -> Option<Box<dyn ScreenRows>> {
-        match self.soft_wrap {
+        match self.options.soft_wrap {
             SoftWrap::On => Some(Box::new(WrappedRows::of(&self.layout))),
             SoftWrap::Off => None,
         }
@@ -301,7 +338,7 @@ impl TextPane {
         let Some(layout) = self.layout.line(row.line) else {
             return Some(line_start);
         };
-        let edge = match self.soft_wrap {
+        let edge = match self.options.soft_wrap {
             SoftWrap::On => 0.0,
             SoftWrap::Off => self.scroll.left.edge(&self.layout, &drawn.screen),
         };
@@ -334,9 +371,9 @@ impl TextPane {
             height: (f32::from(bounds.size.height) - TOP_PADDING).max(0.0),
             line_height: f32::from(look.line_height),
             space_width: look.space_width,
-            soft_wrap: self.soft_wrap,
-            tab_width: TabWidth::DEFAULT,
-            scroll_margin: 0,
+            soft_wrap: self.options.soft_wrap,
+            tab_width: self.options.tab_width,
+            scroll_margin: self.options.scroll_margin,
         }
     }
 
@@ -349,8 +386,14 @@ impl TextPane {
             self.shapes.clear();
         }
         self.shapes.recolor(self.colors.version());
-        let gutter = Gutter::new(self.text.line_count(), look.digit_width);
+        let gutter = Gutter::of(
+            self.options.line_numbers,
+            self.text.line_count(),
+            look.digit_width,
+        );
         let screen = self.screen(bounds, gutter, look);
+        // 画面の幅・折り返すか・タブの幅が変わっていたら、測ったものを捨てるか折り返し直す
+        self.layout.fit(&screen);
         let resolver = &*cx.theme().highlight_theme;
         let input = ViewInput {
             text: &self.text,
@@ -461,6 +504,7 @@ impl TextPane {
                     .collect(),
                 number: row
                     .number
+                    .filter(|_| self.options.line_numbers == LineNumbers::Shown)
                     .map(|number| shape_number(window, number, row.line == current, look, cx)),
             })
             .collect()

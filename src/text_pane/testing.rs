@@ -4,7 +4,7 @@ use std::ops::Range;
 
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::{App, Hsla, Pixels, Point, Window};
-use zz_core::layout::scroll::LineRow;
+use zz_core::layout::scroll::{LineRow, Screen};
 use zz_core::layout::view::{CursorShape, Rect};
 use zz_core::text::TextSource as _;
 
@@ -139,6 +139,22 @@ impl TextPane {
             drawn.text_origin.x + gpui_kit::px(x),
             drawn.text_origin.y + gpui_kit::px(row.y + drawn.screen.line_height / 2.0),
         ))
+    }
+
+    /// 最後に描いた画面の値（タブの幅・折り返すか・余白など）
+    pub(crate) fn drawn_screen(&self) -> Option<Screen> {
+        Some(self.drawn.as_ref()?.screen)
+    }
+
+    /// 最後に描いたガターの幅（px。画面の左端から本文の左端まで）
+    pub(crate) fn gutter_width(&self) -> Option<f32> {
+        let drawn = self.drawn.as_ref()?;
+        Some(f32::from(drawn.text_origin.x - drawn.bounds.left()))
+    }
+
+    /// 最後に描いた画面で、全部見えている行（上の端と下の端）
+    pub(crate) fn full_lines(&self) -> Option<std::ops::RangeInclusive<usize>> {
+        Some(self.viewport().visible_lines?.lines())
     }
 
     /// 最後に描いた画面の真ん中（ウインドウの座標）

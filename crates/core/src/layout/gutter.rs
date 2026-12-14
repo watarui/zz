@@ -32,8 +32,28 @@ pub struct Gutter {
     pub width: f32,
 }
 
+/// 行番号を出すか（設定の `[editor] line_numbers` と、タブごとの `:set number`）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LineNumbers {
+    Shown,
+    Hidden,
+}
+
 impl Gutter {
-    /// `line_count` 行のテキストのガター。`digit_width` は数字 1 つの幅（px）
+    /// `line_count` 行のテキストのガター。`digit_width` は数字 1 つの幅（px）。行番号を出さないなら、行番号の
+    /// 桁の分を詰め、左の空きと本文との間だけを残す
+    #[must_use]
+    pub fn of(line_numbers: LineNumbers, line_count: usize, digit_width: f32) -> Self {
+        match line_numbers {
+            LineNumbers::Shown => Self::new(line_count, digit_width),
+            LineNumbers::Hidden => Self {
+                numbers_right: NUMBERS_LEFT,
+                width: NUMBERS_LEFT + NUMBERS_GAP,
+            },
+        }
+    }
+
+    /// `line_count` 行のテキストの、行番号を出すガター。`digit_width` は数字 1 つの幅（px）
     #[must_use]
     pub fn new(line_count: usize, digit_width: f32) -> Self {
         let numbers = as_f32(super::as_f64(number_digits(line_count))) * digit_width.max(0.0);
@@ -67,6 +87,22 @@ mod tests {
                 numbers_right: 36.0,
                 width: 60.0
             }
+        );
+    }
+
+    /// 行番号を出さないなら、空きと本文との間だけ
+    #[test]
+    fn a_gutter_without_numbers_keeps_only_the_gaps() {
+        assert_eq!(
+            Gutter::of(LineNumbers::Hidden, 40, 10.0),
+            Gutter {
+                numbers_right: NUMBERS_LEFT,
+                width: NUMBERS_LEFT + NUMBERS_GAP
+            }
+        );
+        assert_eq!(
+            Gutter::of(LineNumbers::Shown, 40, 10.0),
+            Gutter::new(40, 10.0)
         );
     }
 }
