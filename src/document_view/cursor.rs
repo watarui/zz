@@ -423,4 +423,25 @@ mod tests {
             );
         }
     }
+
+    /// 少しずつ変わる点滅（既定の `expand` も）は、濃さと高さを描き分けないこの画面では `blink` と同じに見える
+    #[test]
+    fn gradual_kinds_look_like_blink() {
+        let start = Instant::now();
+        let blink = Blink::new(start);
+        for blinking in [
+            CursorBlinking::Smooth,
+            CursorBlinking::Phase,
+            CursorBlinking::Expand,
+        ] {
+            for ms in (0..12_000).step_by(50) {
+                let now = start + Duration::from_millis(ms);
+                assert_eq!(
+                    blink.frame(blinking, true, now),
+                    blink.frame(CursorBlinking::Blink, true, now),
+                    "{blinking:?} at {ms} ms"
+                );
+            }
+        }
+    }
 }

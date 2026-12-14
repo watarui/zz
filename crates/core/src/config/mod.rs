@@ -327,13 +327,13 @@ impl Default for VimConfig {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum CursorBlinking {
     /// 見える・消えるを切り替える
-    #[default]
     Blink,
     /// ゆっくり薄くなって消え、また濃くなる
     Smooth,
     /// `smooth` より長く見えていて、すばやく薄くなる
     Phase,
     /// 上下から縮んで消え、また伸びる
+    #[default]
     Expand,
     /// 点滅しない
     Solid,
