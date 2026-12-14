@@ -13,7 +13,8 @@ use std::path::{Path, PathBuf};
 
 use gpui_kit::{Context, Window};
 use zz_core::app::document::{
-    CursorKeeping, DiskStamp, DiskTicket, DocumentEffect, DocumentEvent, KeptCursor, Reading,
+    Changes, CursorKeeping, DiskStamp, DiskTicket, DocumentEffect, DocumentEvent, KeptCursor,
+    Reading,
 };
 use zz_core::app::status_notice::Severity;
 use zz_core::config::KeyStyle;
@@ -21,6 +22,7 @@ use zz_core::encoding::DecodedFile;
 use zz_core::i18n::Message;
 use zz_core::layout::scroll::Placement;
 use zz_core::message;
+use zz_core::prompt::Choices;
 use zz_core::syntax::Language;
 use zz_core::text::{Selection, Selections, TextSource as _};
 use zz_core::vim::ModeKind;
@@ -52,6 +54,29 @@ impl TextTab {
                 Answer::Done(_) => {}
                 Answer::Merged => log::debug!("external_change.stamp_merged view=text_tab"),
             });
+        })
+        .detach();
+    }
+
+    /// パレットの「ファイルを読み直す」: 保存していない変更がなければ読み直し、あれば捨ててよいか尋ねてから読み直す
+    /// （文書の画面と同じ問い）
+    pub fn reload_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.document.changes() == Changes::Saved {
+            self.revert(window, cx);
+            return;
+        }
+        let encoding = self.document.encoding();
+        let answer = crate::prompt::ask(
+            &format!("Reopen with {}?", encoding.display_name()),
+            Some("Unsaved changes will be lost."),
+            &Choices::lose_or_cancel("Reopen"),
+            window,
+            cx,
+        );
+        cx.spawn_in(window, async move |this, cx| {
+            if answer.await.affirms() {
+                let _ = this.update_in(cx, Self::revert);
+            }
         })
         .detach();
     }
@@ -238,16 +263,17 @@ impl TextTab {
         crate::languages::detect(path, &text.slice(head))
     }
 
-    /// 付帯情報に `event` を渡し、返った依頼を実行する（テキストの置き換え・カーソル・知らせ・読み直し・残し直す）。
-    /// 終わったら、変わったテキストと選択と見せ方を本文の画面に渡す
-    pub(super) fn send_document(
+    /// 付帯情報に `event` を渡し、返った依頼を実行する（テキストの置き換え・カーソル・知らせ・読み直し・残し直す・
+    /// 色付けし直す）。終わったら、変わったテキストと選択と見せ方を本文の画面に渡す（パレットの見せ方の切り替えも
+    /// ここを通る）
+    pub fn send_document(
         &mut self,
         event: DocumentEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let effects = self.document.handle(event, &self.config);
-        let mut reveal = false;
+        let (mut reveal, mut highlight) = (false, false);
         for effect in effects {
             match effect {
                 // 読み直した中身で全体を置き換える（読み取り専用でも通す）。置き換えた版を付帯情報に渡す
@@ -279,11 +305,14 @@ impl TextTab {
                 }
                 DocumentEffect::Persist => cx.emit(TextTabEvent::PersistRequested),
                 DocumentEffect::Notify(notice) => self.notice(notice),
-                // 折り返し・色付けは、下で見せ方と一緒に渡し直す。git の状態はこのタブでは待たない
-                DocumentEffect::TurnOffSoftWrap
-                | DocumentEffect::Highlight
-                | DocumentEffect::WaitForGit { .. } => {}
+                // 言語が変わった: 本文の画面に今の言語で色を付け直してもらう
+                DocumentEffect::Highlight => highlight = true,
+                // 折り返しは、下で見せ方と一緒に渡し直す。git の状態はこのタブでは待たない
+                DocumentEffect::TurnOffSoftWrap | DocumentEffect::WaitForGit { .. } => {}
             }
+        }
+        if highlight {
+            self.send_text(cx);
         }
         self.show_selections(cx);
         if reveal {

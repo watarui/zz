@@ -1855,27 +1855,24 @@ impl Workspace {
 
     /// 選んでいるタブのファイルの場所（無題のタブや差分なら `None`）
     fn selected_path(&self, cx: &App) -> Option<PathBuf> {
-        self.selected_document()?
-            .read(cx)
-            .path()
-            .map(Path::to_path_buf)
+        self.selected_content()?.path(cx)
     }
 
     /// 選んでいるタブのファイルがあるフォルダ
     fn selected_folder(&self, cx: &App) -> Option<PathBuf> {
-        self.selected_document()?
-            .read(cx)
-            .path()?
-            .parent()
-            .map(Path::to_path_buf)
+        self.selected_path(cx)?.parent().map(Path::to_path_buf)
     }
 
     /// `:e` に書かれた名前をパスにする。選んでいるタブが文書なら `:sav` `:r` と同じ
-    /// [`DocumentView::resolve_name`]（相対パスは、基準のフォルダが届いてから決まる）、差分のタブなら相対パスは
-    /// ホームフォルダ（決まっていなければ `/`）から
+    /// [`DocumentView::resolve_name`]（相対パスは、基準のフォルダが届いてから決まる）、テキストのタブなら `:sav` と
+    /// 同じ [`TextTab::resolve_name`]、差分のタブなら相対パスはホームフォルダ（決まっていなければ `/`）から
     fn resolve_name(&self, name: &str, cx: &App) -> HostFuture<PathBuf> {
-        if let Some(view) = self.selected_document() {
-            return view.read(cx).resolve_name(name);
+        match self.selected_content() {
+            Some(TabContent::Document(view)) => return view.read(cx).resolve_name(name),
+            Some(TabContent::Text(tab)) => {
+                return Box::pin(std::future::ready(tab.read(cx).resolve_name(name)));
+            }
+            Some(TabContent::Diff(_)) | None => {}
         }
         let home = self.host.home_dir();
         let base = home.clone().unwrap_or_else(|| PathBuf::from("/"));
@@ -2066,10 +2063,12 @@ impl Workspace {
 
     /// パレットの「ファイルを読み直す」
     fn reload_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(view) = self.selected_document().cloned() {
-            view.update(cx, |view, cx| {
+        match self.selected_content().cloned() {
+            Some(TabContent::Document(view)) => view.update(cx, |view, cx| {
                 view.file_op(FileOp::Reload, window, cx);
-            });
+            }),
+            Some(TabContent::Text(tab)) => tab.update(cx, |tab, cx| tab.reload_file(window, cx)),
+            Some(TabContent::Diff(_)) | None => {}
         }
     }
 

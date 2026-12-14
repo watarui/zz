@@ -258,7 +258,7 @@ impl TextTab {
     }
 
     /// 書かれた名前をパスにする（相対パスは、今のファイルのフォルダか、なければホームのフォルダから）
-    fn resolve_name(&self, name: &str) -> PathBuf {
+    pub fn resolve_name(&self, name: &str) -> PathBuf {
         let home = self.host.home_dir();
         crate::paths::resolve(name, &self.base_directory(), home.as_deref())
     }

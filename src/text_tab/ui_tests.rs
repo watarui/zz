@@ -989,6 +989,66 @@ fn read_only_tabs_still_read_the_file_again(cx: &mut TestAppContext) {
     assert_eq!(text(&tab, cx), "three\n", "{}", summary(&tab, cx));
 }
 
+// ---- パレットのファイルの操作 ----
+
+/// パスをコピーは、テキストのタブのファイルのパスを写す
+#[gpui_kit::test]
+fn copy_path_copies_the_path_of_a_text_tab(cx: &mut TestAppContext) {
+    let (_, _, tab, cx) = open_file(cx, "/w/a.txt", "one\n", text_pane_config());
+    act(cx, crate::actions::CopyPath);
+    assert_eq!(
+        clipboard(cx).as_deref(),
+        Some("/w/a.txt"),
+        "{}",
+        summary(&tab, cx)
+    );
+}
+
+/// ファイルを読み直すは、保存していない変更がなければ、尋ねずに読み直す
+#[gpui_kit::test]
+fn reload_file_reads_the_text_tab_again(cx: &mut TestAppContext) {
+    let (host, _, tab, cx) = open_file(cx, "/w/a.txt", "one\n", text_pane_config());
+    host.write_file("/w/a.txt", "two\n");
+    act(cx, crate::actions::ReloadFile);
+    cx.run_until_parked();
+    assert_eq!(text(&tab, cx), "two\n", "{}", summary(&tab, cx));
+}
+
+/// 保存していない変更があれば、読み直す前に尋ねる
+#[gpui_kit::test]
+fn reload_file_asks_before_dropping_unsaved_changes(cx: &mut TestAppContext) {
+    let (_, _, tab, cx) = open_file(cx, "/w/a.txt", "one\n", text_pane_config());
+    keys(cx, "x");
+    act(cx, crate::actions::ReloadFile);
+    assert!(cx.has_pending_prompt());
+    cx.simulate_prompt_answer("Reopen");
+    cx.run_until_parked();
+    assert_eq!(text(&tab, cx), "one\n", "{}", summary(&tab, cx));
+}
+
+/// 見せ方の切り替え（パレットの行番号と同じ付帯情報の操作）は、本文の画面の見せ方を変える
+#[gpui_kit::test]
+fn view_toggles_change_how_the_text_tab_shows_the_text(cx: &mut TestAppContext) {
+    let (_, _, tab, cx) = open_file(cx, "/w/a.txt", "one\n", text_pane_config());
+    let shown = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| {
+            let tab = tab.read(cx);
+            super::pane_options(&tab.document, &tab.config).line_numbers
+        })
+    };
+    let before = shown(cx);
+    cx.update(|window, cx| {
+        tab.update(cx, |tab, cx| {
+            let flip = DocumentEvent::SetOption(
+                zz_core::vim::VimOption::LineNumbers,
+                zz_core::vim::Toggle::Flip,
+            );
+            tab.send_document(flip, window, cx);
+        });
+    });
+    assert_ne!(shown(cx), before, "{}", summary(&tab, cx));
+}
+
 // ---- 読み取り専用 ----
 
 /// 読み取り専用の無題のタブを、テキストのタブで開く

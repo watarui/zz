@@ -11,13 +11,15 @@
 use gpui_kit::{
     App, AppContext as _, Context, Div, Entity, InteractiveElement as _, Subscription, Window,
 };
+use zz_core::app::document::DocumentEvent;
 use zz_core::app::palette_choices::Choice;
 use zz_core::app::tabs::TabsEvent;
 use zz_core::command::CommandId;
+use zz_core::vim::VimOption;
 
 use super::Workspace;
 use super::actions::{GoToFile, SelectTheme, ToggleSearchEverywhere};
-use crate::document_view::DocumentView;
+use crate::document_view::{DocumentView, FileOp};
 use crate::host::Answer;
 use crate::palette_entries;
 use crate::palette_view::{PaletteContent, PaletteEvent, PaletteView};
@@ -336,17 +338,33 @@ impl Workspace {
             palette_entries::Run::Action(action) => {
                 window.defer(cx, move |window, cx| window.dispatch_action(action, cx));
             }
-            palette_entries::Run::Document(event) => {
-                if let Some(view) = self.selected_document().cloned() {
+            palette_entries::Run::Document(event) => match self.selected_content().cloned() {
+                Some(TabContent::Document(view)) => {
                     view.update(cx, |view, cx| view.send_document(event, window, cx));
                 }
-            }
+                Some(TabContent::Text(tab)) => {
+                    tab.update(cx, |tab, cx| match unavailable_in_text_tabs(&event) {
+                        Some(command) => tab.tell_unavailable(command, cx),
+                        None => tab.send_document(event, window, cx),
+                    });
+                }
+                Some(TabContent::Diff(_)) | None => {}
+            },
             palette_entries::Run::Compare(with) => self.compare(with, window, cx),
-            palette_entries::Run::File(op) => {
-                if let Some(view) = self.selected_document().cloned() {
+            palette_entries::Run::File(op) => match self.selected_content().cloned() {
+                Some(TabContent::Document(view)) => {
                     view.update(cx, |view, cx| view.file_op(op, window, cx));
                 }
-            }
+                // テキストのタブは、今の文字コードでの読み直しだけ（文字コードを指定して開き直す・アクセス権は、
+                // まだこの画面では使えない）
+                Some(TabContent::Text(tab)) => tab.update(cx, |tab, cx| match op {
+                    FileOp::Reload => tab.reload_file(window, cx),
+                    FileOp::Reopen(_) => tab.tell_unavailable("Reopen with Encoding", cx),
+                    FileOp::ToggleExecutable => tab.tell_unavailable("Toggle Executable", cx),
+                    FileOp::SetMode(_) => tab.tell_unavailable("Permissions", cx),
+                }),
+                Some(TabContent::Diff(_)) | None => {}
+            },
         }
     }
 
@@ -363,5 +381,16 @@ const fn run_kind(run: &palette_entries::Run) -> &'static str {
         palette_entries::Run::Document(_) => "document",
         palette_entries::Run::Compare(_) => "compare",
         palette_entries::Run::File(_) => "file",
+    }
+}
+
+/// パレットの付帯情報の操作のうち、テキストのタブではまだ使えないものの名前（表とプレビューは、まだこの画面で
+/// 見せられない。言語の選び方には表の見せ方も入っている）。使えるなら `None`
+fn unavailable_in_text_tabs(event: &DocumentEvent) -> Option<&'static str> {
+    match event {
+        DocumentEvent::SetOption(VimOption::Table, _) => Some("Table View"),
+        DocumentEvent::SetOption(VimOption::Preview, _) => Some("Preview"),
+        DocumentEvent::Choose(_) => Some("Language"),
+        _ => None,
     }
 }
