@@ -527,6 +527,28 @@ fn read_only_tabs_write_only_when_forced(cx: &mut TestAppContext) {
     assert_eq!(file_text(&host, "/w/a.txt").as_deref(), Some("ne\n"));
 }
 
+/// 無題のタブの保存は保存先を尋ね、選んだファイルに書いて、このタブをそのファイルにする
+#[gpui_kit::test]
+fn saving_an_untitled_tab_asks_where_to_save(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_file("/w/other.txt", ""));
+    let (workspace, cx) = open_window(
+        cx,
+        &host,
+        Some(untitled_session("memo")),
+        text_pane_config(),
+    );
+    let tab = selected_tab(&workspace, cx);
+    act(cx, crate::actions::Save);
+    cx.simulate_new_path_selection(|_| Some(std::path::PathBuf::from("/w/memo.txt")));
+    cx.run_until_parked();
+    assert_eq!(file_text(&host, "/w/memo.txt").as_deref(), Some("memo"));
+    assert_eq!(
+        selected_path(&workspace, cx).as_deref(),
+        Some("/w/memo.txt")
+    );
+    assert!(!unsaved(&tab, cx), "{}", summary(&tab, cx));
+}
+
 /// `:wa` は、保存していない変更のあるテキストのタブも書く
 #[gpui_kit::test]
 fn write_all_saves_text_tabs(cx: &mut TestAppContext) {
