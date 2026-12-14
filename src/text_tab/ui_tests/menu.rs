@@ -38,7 +38,7 @@ fn open_in_root<'a>(
     snapshot.access = access;
     let opened = Opened {
         document: Document::restore(snapshot, text),
-        text: text.into(),
+        text: zz_core::text::RopeText::new(text),
         cursor: 0,
     };
     let built = Rc::new(RefCell::new(None));

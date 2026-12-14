@@ -125,7 +125,7 @@ enum ClipboardState {
 /// 作るときの中身: 付帯情報・テキスト・カーソル
 pub struct Opened {
     pub document: Document,
-    pub text: Arc<str>,
+    pub text: RopeText,
     pub cursor: usize,
 }
 
@@ -142,7 +142,6 @@ impl TextTab {
             text,
             cursor,
         } = opened;
-        let text = RopeText::new(&text);
         let cursor = zz_core::text::floor_char_boundary(&text, cursor.min(text.len()));
         let settings = document.vim_settings(&config, crate::registry::leader(&config));
         let mut editor = HeadlessEditor::new(text, cursor, settings);

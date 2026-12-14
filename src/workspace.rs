@@ -50,6 +50,7 @@ use zz_core::config::{AppConfig, KeyStyle, NonBlank};
 use zz_core::encoding::DecodedFile;
 use zz_core::i18n::Message;
 use zz_core::message;
+use zz_core::text::RopeText;
 use zz_core::vim::{Overwrite, TabRequest, Toggle, VimOption};
 
 // 機能ごとのモジュールは、この取り込みを通して `super::actions::…` で使う
@@ -1430,24 +1431,28 @@ impl Workspace {
         if !self.config.editor.text_pane {
             return TabKind::Document(open);
         }
-        let (document, text, cursor) = match &open {
-            Open::Untitled => (Document::untitled(), Arc::from(""), 0),
+        let (document, cursor) = match &open {
+            Open::Untitled => (Document::untitled(), 0),
             Open::File { path, loaded, disk } => {
                 let language = crate::languages::detect(path, &loaded.text);
                 let document = Document::from_file(path.clone(), loaded, language, *disk);
-                (document, Arc::from(&*loaded.text), 0)
+                (document, 0)
             }
             Open::Restored {
-                document,
-                text,
-                cursor,
-            } => ((**document).clone(), text.clone(), *cursor),
+                document, cursor, ..
+            } => ((**document).clone(), *cursor),
             Open::Keys(_) | Open::Placeholder(_) => return TabKind::Document(open),
         };
         let text_only = document.table(&self.config).is_none() && !document.previews();
         if !text_only {
             return TabKind::Document(open);
         }
+        // 読んだ文字列から Rope を作る（写しを挟まない）
+        let text = match &open {
+            Open::File { loaded, .. } => RopeText::new(&loaded.text),
+            Open::Restored { text, .. } => RopeText::new(text),
+            Open::Untitled | Open::Keys(_) | Open::Placeholder(_) => RopeText::new(""),
+        };
         TabKind::Text(Box::new(crate::text_tab::Opened {
             document,
             text,
@@ -1531,8 +1536,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         if let Some(position) = position {
-            opened.cursor =
-                cli::offset_at(&zz_core::text::StringText::new(&*opened.text), position);
+            opened.cursor = cli::offset_at(&opened.text, position);
         }
         let (tab, subscriptions) = self.text_tab(id, opened, window, cx);
         let content = TabContent::Text(tab);
