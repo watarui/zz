@@ -455,6 +455,29 @@ fn write_refuses_a_file_changed_elsewhere(cx: &mut TestAppContext) {
     assert_eq!(file_text(&host, "/w/a.txt").as_deref(), Some("ne\n"));
 }
 
+/// 日本語入力の変換の途中の保存は、確定した文字で、確定してから書く（確定していない文字を書かない）
+#[gpui_kit::test]
+fn saving_while_composing_writes_after_the_commit(cx: &mut TestAppContext) {
+    let (host, _, tab, cx) = open_file(cx, "/w/a.txt", "one\n", text_pane_config());
+    keys(cx, "A");
+    ime(&tab, cx, |tab, window, cx| {
+        tab.replace_and_mark_text_in_range(None, "にほ", None, window, cx);
+    });
+    act(cx, crate::actions::Save);
+    cx.run_until_parked();
+    assert_eq!(file_text(&host, "/w/a.txt").as_deref(), Some("one\n"));
+    ime(&tab, cx, |tab, window, cx| {
+        tab.replace_text_in_range(None, "日本", window, cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(
+        file_text(&host, "/w/a.txt").as_deref(),
+        Some("one日本\n"),
+        "{}",
+        summary(&tab, cx)
+    );
+}
+
 /// `:wa` は、保存していない変更のあるテキストのタブも書く
 #[gpui_kit::test]
 fn write_all_saves_text_tabs(cx: &mut TestAppContext) {
