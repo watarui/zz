@@ -164,6 +164,7 @@ fn read_editor(r: &mut Reader, t: &Table, editor: &mut EditorConfig) {
         &mut editor.highlight_current_line,
         boolean,
     );
+    r.field(t, "editor.text_pane", &mut editor.text_pane, boolean);
 }
 
 fn read_theme(r: &mut Reader, t: &Table, theme: &mut ThemeConfig) {
@@ -780,6 +781,15 @@ ab = "file.save"
         let outcome = parse("[editor]\nhighlight_current_line = false").unwrap();
         assert_eq!(outcome.warnings, []);
         assert!(!outcome.config.editor.highlight_current_line);
+    }
+
+    /// テキストのタブを本文の画面で開くかは、既定で開かない（今の画面のまま）。書いたときだけ開く
+    #[test]
+    fn text_pane_is_off_unless_written() {
+        assert!(!AppConfig::default().editor.text_pane);
+        let outcome = parse("[editor]\ntext_pane = true").unwrap();
+        assert_eq!(outcome.warnings, []);
+        assert!(outcome.config.editor.text_pane);
     }
 
     #[test]

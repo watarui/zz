@@ -1,7 +1,9 @@
 //! 本文の画面（`TextPane`）: テキストを Core の表示の計算（`zz_core::layout`）で並べ、zz の `Element` で描く。
 //!
-//! 今は読むだけの画面で、編集・IME・カーソルは持たない（主のカーソルは頭に置いたままで、その行を現在行として描く）。
-//! テキストは「読んだテキストを受け取って置き換える」入口（[`TextPane::replace`]）からだけ入る。
+//! 読むだけの画面（パレットのプレビュー）は、テキストを「読んだテキストを受け取って置き換える」入口
+//! （[`TextPane::replace`]）からだけ受け取り、主のカーソルを頭に置いたまま、その行を現在行として描く。
+//! 編集するタブ（[`Reach::Editing`]）は、持ち主が本文の型の今の中身と選択を渡し（[`TextPane::edited`]・
+//! [`TextPane::select`]）、この画面はカーソルも描く。キーは持ち主が受け、この画面はホイールとスクロールバーを受ける。
 //!
 //! 1 フレームの流れ（Shell と Core の受け渡し）:
 //!
@@ -21,13 +23,13 @@ use std::collections::HashSet;
 use gpui_kit::base::input::Rope;
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::{
-    App, Bounds, Context, Font, InteractiveElement as _, IntoElement, ParentElement as _, Pixels,
-    Render, ShapedLine, Styled as _, TextRun, Window, div, relative,
+    App, Bounds, Context, FocusHandle, Font, InteractiveElement as _, IntoElement,
+    ParentElement as _, Pixels, Render, ShapedLine, Styled as _, TextRun, Window, div, relative,
 };
 use zz_core::config::{CursorBlinking, TabWidth};
 use zz_core::layout::cache::{LayoutCache, Piece, PieceKey};
 use zz_core::layout::gutter::Gutter;
-use zz_core::layout::scroll::{Screen, Scroll, SoftWrap};
+use zz_core::layout::scroll::{Screen, Scroll, SoftWrap, follow};
 use zz_core::layout::view::{
     self, CursorShape, DrawList, Invisibles, SelectionShape, ViewInput, plan,
 };
@@ -57,6 +59,11 @@ const PLAN_ROUNDS: usize = 8;
 pub(crate) struct TextPane {
     text: RopeText,
     selections: Selections,
+    /// 選択の塗り方とカーソルの形（編集するタブはモードで決める）
+    shape: SelectionShape,
+    cursor_shape: CursorShape,
+    /// 次に描くときに、主のカーソルが見えるようにスクロールするか
+    reveal: bool,
     soft_wrap: SoftWrap,
     layout: LayoutCache,
     scroll: Scroll,
@@ -93,8 +100,10 @@ pub(super) struct Frame {
     line_height: Pixels,
     /// 画面の行ごとの、配置した行
     rows: Vec<RowShapes>,
-    /// どの入力でスクロールするか（スクロールバーは [`Reach::Scrolling`] の画面だけが描く）
+    /// どの入力でスクロールするか（スクロールバーは [`Reach::Wheel`] でない画面だけが描く）
     reach: Reach,
+    /// カーソルごとの、上に描く文字（ブロックカーソルの書記素を、背景の色で配置したもの。`list.cursors` と同じ順）
+    glyphs: Vec<Option<ShapedLine>>,
 }
 
 /// 画面の行 1 つの、配置した行
@@ -111,6 +120,9 @@ impl TextPane {
         Self {
             text: RopeText::new(""),
             selections: Selections::cursor(0),
+            shape: SelectionShape::Exclusive,
+            cursor_shape: CursorShape::Bar,
+            reveal: false,
             soft_wrap,
             layout: LayoutCache::default(),
             scroll: Scroll::default(),
@@ -131,6 +143,45 @@ impl TextPane {
         self.scroll = Scroll::default();
         self.colors.replace(self.text.rope(), language, cx);
         cx.notify();
+    }
+
+    /// テキストが変わった（編集するタブ）: `text`（言語 `language`）を描く。測ったものと配置した行を捨て、色を
+    /// 付け直す。スクロール位置は保つ
+    pub(crate) fn edited(&mut self, text: RopeText, language: &Language, cx: &mut Context<Self>) {
+        self.text = text;
+        self.selections = self.selections.clamped(&self.text);
+        self.layout.clear();
+        self.shapes.clear();
+        self.colors.replace(self.text.rope(), language, cx);
+        cx.notify();
+    }
+
+    /// 選択の一覧と、塗り方・カーソルの形を替える（編集するタブ）
+    pub(crate) fn select(
+        &mut self,
+        selections: &Selections,
+        shape: SelectionShape,
+        cursor_shape: CursorShape,
+        cx: &mut Context<Self>,
+    ) {
+        self.selections = selections.clamped(&self.text);
+        self.shape = shape;
+        self.cursor_shape = cursor_shape;
+        cx.notify();
+    }
+
+    /// 次に描くときに、主のカーソルが見えるようにスクロールする（Core の `follow`）
+    pub(crate) fn reveal_cursor(&mut self, cx: &mut Context<Self>) {
+        self.reveal = true;
+        cx.notify();
+    }
+
+    /// キーを受けるフォーカス（ホイールだけを受ける画面にはない）
+    pub(crate) fn focus_handle(&self) -> Option<&FocusHandle> {
+        match &self.input {
+            Input::Wheel(_) => None,
+            Input::Scrolls(scrolling) | Input::Edits(scrolling) => Some(scrolling.focus()),
+        }
     }
 
     /// 今のテキスト（テストで確かめる）
@@ -167,8 +218,8 @@ impl TextPane {
         let input = ViewInput {
             text: &self.text,
             selections: &self.selections,
-            shape: SelectionShape::Exclusive,
-            cursor_shape: CursorShape::Bar,
+            shape: self.shape,
+            cursor_shape: self.cursor_shape,
             blinking: CursorBlinking::Solid,
             composition: &[],
             matches: &[],
@@ -189,16 +240,25 @@ impl TextPane {
                 screen.tab_stop(),
             )
         };
-        for _ in 0..PLAN_ROUNDS {
-            let pieces = plan(&input, self.scroll, &screen, &self.layout);
-            if pieces.is_empty() {
-                break;
+        let measure = |scroll: Scroll, layout: &mut LayoutCache, shapes: &mut Shapes| {
+            for _ in 0..PLAN_ROUNDS {
+                let pieces = plan(&input, scroll, &screen, layout);
+                if pieces.is_empty() {
+                    break;
+                }
+                for piece in &pieces {
+                    let (measured, shaped) = shape(piece);
+                    layout.insert(piece, &measured, &screen);
+                    shapes.insert(piece.key(), shaped);
+                }
             }
-            for piece in &pieces {
-                let (measured, shaped) = shape(piece);
-                self.layout.insert(piece, &measured, &screen);
-                self.shapes.insert(piece.key(), shaped);
-            }
+        };
+        measure(self.scroll, &mut self.layout, &mut self.shapes);
+        // カーソルの行は `plan` が測るので、測ったあとに追い、動いた先の見える行を測る
+        if std::mem::take(&mut self.reveal) {
+            let head = self.selections.primary().head();
+            self.scroll = follow(self.scroll, head, &self.text, &screen, &self.layout);
+            measure(self.scroll, &mut self.layout, &mut self.shapes);
         }
         let list = view::view(&input, self.scroll, &screen, &self.layout, 0);
         // 測ってあるが、配置した行がない文字列（色が変わった）は、配置した行だけを作り直す
@@ -214,9 +274,37 @@ impl TextPane {
             }
         }
         self.shapes.retain(|key| drawn.contains(key));
+        let rows = self.row_shapes(&list, window, look, cx);
+        let glyphs = list
+            .cursors
+            .iter()
+            .map(|cursor| self.cursor_glyph(cursor, window, look, cx))
+            .collect();
+        self.drawn = Some(Drawn {
+            list: list.clone(),
+            screen,
+            bounds,
+        });
+        Frame {
+            list,
+            gutter,
+            line_height: look.line_height,
+            rows,
+            reach: self.input.reach(),
+            glyphs,
+        }
+    }
+
+    /// 描く行ごとの、配置した文字列と行番号
+    fn row_shapes(
+        &self,
+        list: &DrawList,
+        window: &Window,
+        look: &Look,
+        cx: &App,
+    ) -> Vec<RowShapes> {
         let current = self.text.line_of(self.selections.primary().head());
-        let rows = list
-            .rows
+        list.rows
             .iter()
             .map(|row| RowShapes {
                 pieces: row
@@ -234,19 +322,40 @@ impl TextPane {
                     .number
                     .map(|number| shape_number(window, number, row.line == current, look, cx)),
             })
-            .collect();
-        self.drawn = Some(Drawn {
-            list: list.clone(),
-            screen,
-            bounds,
-        });
-        Frame {
-            list,
-            gutter,
-            line_height: look.line_height,
-            rows,
-            reach: self.input.reach(),
+            .collect()
+    }
+
+    /// ブロックカーソルの上に描く文字: カーソルの書記素を、背景の色で配置したもの（行の終わり・ほかの形は `None`）
+    fn cursor_glyph(
+        &self,
+        cursor: &view::CursorDraw,
+        window: &Window,
+        look: &Look,
+        cx: &App,
+    ) -> Option<ShapedLine> {
+        if cursor.shape != CursorShape::Block {
+            return None;
         }
+        let line = self.text.line_of(cursor.offset);
+        let start = self.text.line_start(line);
+        let end = start + self.layout.line(line)?.grapheme_end(cursor.offset - start);
+        let grapheme = self.text.slice(cursor.offset..end);
+        if grapheme.is_empty() || grapheme.contains('\t') {
+            return None;
+        }
+        let run = TextRun {
+            len: grapheme.len(),
+            font: look.typeface.font.clone(),
+            color: crate::highlight::editor_background(cx),
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        };
+        Some(
+            window
+                .text_system()
+                .shape_line(grapheme.into(), look.typeface.size, &[run], None),
+        )
     }
 }
 
@@ -329,6 +438,7 @@ impl Render for TextPane {
             Input::Scrolls(scrolling) => pane
                 .track_focus(scrolling.focus())
                 .on_key_down(cx.listener(Self::key_down)),
+            Input::Edits(scrolling) => pane.track_focus(scrolling.focus()),
         }
     }
 }

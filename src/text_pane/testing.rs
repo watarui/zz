@@ -51,7 +51,7 @@ impl TextPane {
 
     /// キーを受けるようにする（スクロールを受ける画面だけ）
     pub(crate) fn focus(&self, window: &mut Window, cx: &mut App) {
-        if let Input::Scrolls(scrolling) = &self.input {
+        if let Input::Scrolls(scrolling) | Input::Edits(scrolling) = &self.input {
             window.focus(scrolling.focus(), cx);
         }
     }

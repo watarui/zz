@@ -1,17 +1,21 @@
-//! タブ 1 つ分の中身。文書（エディタ）か差分ビューアのどちらか。
+//! タブ 1 つ分の中身。文書（エディタ）か、テキストのタブ（本文の画面）か、差分ビューアのどれか。
 //!
 //! タブの並び（`zz-core` の `Tabs`）は中身を知らないので、ここで種類ごとに振り分ける。
 //! 差分ビューアは保存するものも失うものもないので、セッションに残さず、閉じるときも確かめない。
+//! テキストのタブは、設定の `editor.text_pane` を入れたときだけ作る（`TextTab`）。
 
 use gpui_kit::{AnyView, App, Entity, Window};
-use zz_core::app::document::CloseCheck;
+use zz_core::app::document::{CloseCheck, Snapshot};
 
 use crate::diff_view::DiffView;
 use crate::document_view::DocumentView;
+use crate::host::SessionText;
+use crate::text_tab::TextTab;
 
 #[derive(Clone)]
 pub enum TabContent {
     Document(Entity<DocumentView>),
+    Text(Entity<TextTab>),
     Diff(Entity<DiffView>),
 }
 
@@ -20,6 +24,36 @@ impl TabContent {
     pub fn document(&self) -> Option<&Entity<DocumentView>> {
         match self {
             Self::Document(view) => Some(view),
+            Self::Text(_) | Self::Diff(_) => None,
+        }
+    }
+
+    /// 文書か（テキストのタブも文書。差分ビューアでない）
+    pub fn is_document(&self) -> bool {
+        match self {
+            Self::Document(_) | Self::Text(_) => true,
+            Self::Diff(_) => false,
+        }
+    }
+
+    /// 本文が 0 文字か（差分ビューアは空でない扱い）
+    pub fn is_text_empty(&self, cx: &App) -> bool {
+        match self {
+            Self::Document(view) => view.read(cx).is_text_empty(cx),
+            Self::Text(tab) => tab.read(cx).is_text_empty(),
+            Self::Diff(_) => false,
+        }
+    }
+
+    /// セッションに残す中身（付帯情報・保存していない本文・カーソル）。差分ビューアと、残さない文書（使い捨て・
+    /// 手付かずの新しいファイル）は `None`
+    pub fn session_parts(&self, cx: &App) -> Option<(Snapshot, Option<SessionText>, usize)> {
+        match self {
+            Self::Document(view) => {
+                let view = view.read(cx);
+                view.keeps_in_session().then(|| view.session_parts(cx))
+            }
+            Self::Text(tab) => tab.read(cx).session_parts(),
             Self::Diff(_) => None,
         }
     }
@@ -27,6 +61,7 @@ impl TabContent {
     pub fn title(&self, cx: &App) -> String {
         match self {
             Self::Document(view) => view.read(cx).title(cx),
+            Self::Text(tab) => tab.read(cx).title(),
             Self::Diff(view) => view.read(cx).title(),
         }
     }
@@ -35,6 +70,7 @@ impl TabContent {
     pub fn path(&self, cx: &App) -> Option<std::path::PathBuf> {
         match self {
             Self::Document(view) => view.read(cx).path().map(std::path::Path::to_path_buf),
+            Self::Text(tab) => tab.read(cx).path().map(std::path::Path::to_path_buf),
             Self::Diff(_) => None,
         }
     }
@@ -43,6 +79,7 @@ impl TabContent {
     pub fn file_name<'a>(&self, cx: &'a App) -> Option<&'a std::ffi::OsStr> {
         match self {
             Self::Document(view) => view.read(cx).path()?.file_name(),
+            Self::Text(tab) => tab.read(cx).path()?.file_name(),
             Self::Diff(_) => None,
         }
     }
@@ -50,6 +87,7 @@ impl TabContent {
     pub fn has_unsaved_changes(&self, cx: &App) -> bool {
         match self {
             Self::Document(view) => view.read(cx).has_unsaved_changes(),
+            Self::Text(tab) => tab.read(cx).has_unsaved_changes(),
             Self::Diff(_) => false,
         }
     }
@@ -58,6 +96,7 @@ impl TabContent {
     pub fn is_read_only(&self, cx: &App) -> bool {
         match self {
             Self::Document(view) => view.read(cx).is_read_only(),
+            Self::Text(tab) => tab.read(cx).is_read_only(),
             Self::Diff(_) => false,
         }
     }
@@ -65,6 +104,7 @@ impl TabContent {
     pub fn close_check(&self, cx: &App) -> CloseCheck {
         match self {
             Self::Document(view) => view.read(cx).close_check(cx),
+            Self::Text(tab) => tab.read(cx).close_check(),
             Self::Diff(_) => CloseCheck::Close,
         }
     }
@@ -73,6 +113,7 @@ impl TabContent {
     pub fn remembers_as_recent(&self, cx: &App) -> bool {
         match self {
             Self::Document(view) => view.read(cx).remembers_as_recent(),
+            Self::Text(tab) => tab.read(cx).remembers_as_recent(),
             Self::Diff(_) => false,
         }
     }
@@ -81,6 +122,8 @@ impl TabContent {
     pub fn is_composing(&self, window: &Window, cx: &App) -> bool {
         match self {
             Self::Document(view) => view.read(cx).is_composing(window, cx),
+            // 日本語入力をまだ受けないので、変換中にならない
+            Self::Text(_) => false,
             Self::Diff(view) => view.read(cx).is_composing(window, cx),
         }
     }
@@ -89,6 +132,7 @@ impl TabContent {
     pub fn on_selected(&self, window: &mut Window, cx: &mut App) {
         match self {
             Self::Document(view) => view.update(cx, |view, cx| view.on_selected(window, cx)),
+            Self::Text(tab) => tab.update(cx, |tab, cx| tab.on_selected(window, cx)),
             Self::Diff(view) => view.update(cx, |view, cx| view.on_selected(window, cx)),
         }
     }
@@ -97,6 +141,7 @@ impl TabContent {
     pub fn on_left(&self, window: &mut Window, cx: &mut App) {
         match self {
             Self::Document(view) => view.update(cx, |view, cx| view.on_left(window, cx)),
+            Self::Text(_) => {}
             Self::Diff(view) => view.update(cx, |view, cx| view.on_left(window, cx)),
         }
     }
@@ -104,6 +149,7 @@ impl TabContent {
     pub fn view(&self) -> AnyView {
         match self {
             Self::Document(view) => view.clone().into(),
+            Self::Text(tab) => tab.clone().into(),
             Self::Diff(view) => view.clone().into(),
         }
     }

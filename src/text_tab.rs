@@ -1,0 +1,287 @@
+//! テキストのタブ（`TextTab`）: Core の画面のないエディタ（`HeadlessEditor`。Vim と本文の型）と付帯情報
+//! （`Document`）を持ち、本文の画面（`TextPane`）で描く。
+//!
+//! 編集を当てるのは Core だけで、ここはテキストを変えない。設定の `editor.text_pane` を入れたときだけ、テキストの
+//! タブをこれで開く（作るのはウインドウ）。
+//!
+//! 画面の下の 1 行（[`MessageLine`]）に、打っているコマンドライン（`:` `/` `?`）か、最後の知らせを出す。
+
+use std::sync::Arc;
+
+use gpui_kit::component::ActiveTheme as _;
+use gpui_kit::{
+    AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render, Styled as _, Window,
+    div,
+};
+use zz_core::app::document::{Access, Changes, CloseCheck, Document, DocumentEvent, Location};
+use zz_core::app::status_notice::Severity;
+use zz_core::config::AppConfig;
+use zz_core::layout::scroll::SoftWrap;
+use zz_core::layout::view::{CursorShape, SelectionShape};
+use zz_core::text::history::Revision;
+use zz_core::text::{RopeText, Selection, Selections, TextSource as _};
+use zz_core::vim::{Event, HeadlessEditor, ModeKind};
+
+use crate::host::{SessionText, TextVersion};
+use crate::text_pane::{Reach, TextPane};
+
+/// テキストのタブ
+pub struct TextTab {
+    editor: HeadlessEditor,
+    document: Document,
+    pane: Entity<TextPane>,
+    config: AppConfig,
+    /// 本文の画面に最後に渡したテキストの版（変わったら、測ったものを捨てて描き直してもらう）
+    shown: Revision,
+    message: MessageLine,
+}
+
+/// 画面の下の 1 行に出す知らせ
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+enum MessageLine {
+    #[default]
+    Empty,
+    Notice {
+        text: String,
+        severity: Severity,
+    },
+}
+
+/// 作るときの中身: 付帯情報・テキスト・カーソル
+pub struct Opened {
+    pub document: Document,
+    pub text: Arc<str>,
+    pub cursor: usize,
+}
+
+impl TextTab {
+    pub fn new(config: AppConfig, opened: Opened, cx: &mut Context<Self>) -> Self {
+        let Opened {
+            document,
+            text,
+            cursor,
+        } = opened;
+        let text = RopeText::new(&text);
+        let cursor = zz_core::text::floor_char_boundary(&text, cursor.min(text.len()));
+        let settings = document.vim_settings(&config, crate::registry::leader(&config));
+        let mut editor = HeadlessEditor::new(text, cursor, settings);
+        // Normal モードにして、カーソルを置ける位置に直す（返る依頼はない）
+        let _ = editor.handle(Event::Activated);
+        let soft_wrap = if document.soft_wraps(&config) {
+            SoftWrap::On
+        } else {
+            SoftWrap::Off
+        };
+        let pane = cx.new(|cx| TextPane::new(soft_wrap, Reach::Editing, cx));
+        let mut this = Self {
+            shown: editor.revision(),
+            editor,
+            document,
+            pane,
+            config,
+            message: MessageLine::Empty,
+        };
+        this.show_text(cx);
+        this.show_selections(cx);
+        this.pane.update(cx, TextPane::reveal_cursor);
+        this
+    }
+
+    /// 開いているファイル（無題のタブなら `None`）
+    pub fn path(&self) -> Option<&std::path::Path> {
+        self.document.path()
+    }
+
+    /// タブの名前
+    pub fn tab_name(&self) -> zz_core::app::document::TabName {
+        self.document.title(self.editor.text())
+    }
+
+    pub fn title(&self) -> String {
+        self.tab_name().render()
+    }
+
+    /// 保存していない変更があるか
+    pub fn has_unsaved_changes(&self) -> bool {
+        self.document.changes() == Changes::Unsaved
+    }
+
+    /// 読み取り専用か
+    pub fn is_read_only(&self) -> bool {
+        self.document.access() == Access::ReadOnly
+    }
+
+    /// 閉じる前に確かめるか
+    pub fn close_check(&self) -> CloseCheck {
+        self.document.close_check(self.editor.text())
+    }
+
+    /// 最近開いたファイルに足すか
+    pub fn remembers_as_recent(&self) -> bool {
+        self.document.remembers_as_recent()
+    }
+
+    /// 本文が 0 文字か
+    pub fn is_text_empty(&self) -> bool {
+        self.editor.text().len() == 0
+    }
+
+    /// 次に起動したときのために保存しておく中身（付帯情報・テキスト・カーソル）。セッションに残さないタブ（使い
+    /// 捨て・手付かずの新しいファイル）は `None`。テキストは無題のタブと保存していないファイルだけで、Rope の
+    /// clone（O(1)）を渡す。版（このタブの番号と文書の世代）を添え、本文が変わっていなければ書き直させない
+    pub fn session_parts(
+        &self,
+    ) -> Option<(zz_core::app::document::Snapshot, Option<SessionText>, usize)> {
+        if !self.document.keeps_in_session() {
+            return None;
+        }
+        let snapshot = self.document.snapshot();
+        let keep_text =
+            snapshot.location == Location::Untitled || snapshot.changes == Changes::Unsaved;
+        let text = keep_text.then(|| {
+            let version = TextVersion {
+                view: self.pane.entity_id().as_u64(),
+                generation: self.document.generation(),
+            };
+            SessionText::live(self.editor.text().rope().clone(), version)
+        });
+        Some((snapshot, text, self.editor.shown_cursor()))
+    }
+
+    /// このタブを選んだ: 本文の画面にフォーカスを置く
+    pub fn on_selected(&self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(focus) = self.pane.read(cx).focus_handle().cloned() {
+            window.focus(&focus, cx);
+        }
+    }
+
+    /// 設定を読み直した: 覚え直し、Vim の設定を替える（本文の画面で開くかは、タブを作るときにだけ読む）
+    pub fn set_config(&mut self, config: AppConfig, cx: &mut Context<Self>) {
+        let settings = self
+            .document
+            .vim_settings(&config, crate::registry::leader(&config));
+        self.editor.set_settings(settings);
+        self.config = config;
+        cx.notify();
+    }
+
+    /// ウインドウが出す知らせ（ファイルを開けなかったなど）
+    pub fn post_notice(&mut self, text: String, severity: Severity, cx: &mut Context<Self>) {
+        self.set_notice(text, severity);
+        cx.notify();
+    }
+
+    /// テキストが変わっていれば、付帯情報に版を渡し、本文の画面に描き直してもらう。変わったら true
+    fn show_text(&mut self, cx: &mut Context<Self>) -> bool {
+        let revision = self.editor.revision();
+        let changed = revision != self.shown;
+        self.shown = revision;
+        if changed {
+            // 版を渡すだけで、付帯情報の依頼（残し直す）は下で出す
+            let _ = self
+                .document
+                .handle(DocumentEvent::TextChanged(revision), &self.config);
+        }
+        let text = self.editor.text().clone();
+        let language = self.document.language().clone();
+        self.pane
+            .update(cx, |pane, cx| pane.edited(text, &language, cx));
+        changed
+    }
+
+    /// 選択の一覧と、モードで決まる塗り方・カーソルの形を、本文の画面に渡す
+    fn show_selections(&self, cx: &mut Context<Self>) {
+        let mode = self.editor.mode();
+        let (shape, cursor) = marks(mode);
+        let selections = shown_selections(&self.editor);
+        self.pane
+            .update(cx, |pane, cx| pane.select(&selections, shape, cursor, cx));
+    }
+
+    fn set_notice(&mut self, text: String, severity: Severity) {
+        match severity {
+            Severity::Info => log::debug!("notice.shown kind=info view=text_tab"),
+            Severity::Error => log::warn!("notice.shown kind=error view=text_tab"),
+        }
+        log::trace!(
+            "notice.shown text={} view=text_tab",
+            crate::logger::value(&text)
+        );
+        self.message = MessageLine::Notice { text, severity };
+    }
+
+    /// 画面の下の 1 行に出す文: 打っているコマンドライン、なければ知らせ
+    fn message_text(&self) -> Option<(String, Severity)> {
+        if let Some((kind, typed)) = self.editor.vim().command_line() {
+            return Some((format!("{}{typed}", kind.symbol()), Severity::Info));
+        }
+        match &self.message {
+            MessageLine::Empty => None,
+            MessageLine::Notice { text, severity } => Some((text.clone(), *severity)),
+        }
+    }
+}
+
+/// モードで決まる、選択の塗り方とカーソルの形。本文の型の選択は、どのモードもエディタの選択（終わりを含まない
+/// 範囲）なので、塗り方はどれも `Exclusive`
+fn marks(mode: ModeKind) -> (SelectionShape, CursorShape) {
+    let cursor = match mode {
+        ModeKind::Insert => CursorShape::Bar,
+        ModeKind::Replace => CursorShape::Underline,
+        ModeKind::Normal
+        | ModeKind::Visual
+        | ModeKind::VisualLine
+        | ModeKind::VisualBlock
+        | ModeKind::CommandLine => CursorShape::Block,
+    };
+    (SelectionShape::Exclusive, cursor)
+}
+
+/// 本文の画面に描かせる選択の一覧: 主の選択の動く端を、描くカーソル（[`HeadlessEditor::shown_cursor`]。Visual
+/// モードならカーソルの文字の頭）にする。ブロックカーソルが、その文字を覆う
+fn shown_selections(editor: &HeadlessEditor) -> Selections {
+    let selections = editor.buffer().selections();
+    let primary = selections.primary_index();
+    let all = selections
+        .as_slice()
+        .iter()
+        .enumerate()
+        .map(|(index, selection)| {
+            if index == primary {
+                Selection::new(selection.anchor(), editor.shown_cursor())
+            } else {
+                *selection
+            }
+        })
+        .collect();
+    Selections::new(all, primary).unwrap_or_else(|| selections.clone())
+}
+
+impl Render for TextTab {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let line = self.message_text().map(|(text, severity)| {
+            let theme = cx.theme();
+            let color = match severity {
+                Severity::Info => theme.foreground,
+                Severity::Error => theme.danger,
+            };
+            div()
+                .px_2()
+                .text_sm()
+                .text_color(color)
+                .bg(theme.background)
+                .child(text)
+        });
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .child(div().flex_1().min_h_0().child(self.pane.clone()))
+            .children(line)
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod testing;
+#[cfg(test)]
+mod ui_tests;

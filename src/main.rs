@@ -56,6 +56,7 @@ mod tab_content;
 #[cfg(test)]
 mod test_support;
 mod text_pane;
+mod text_tab;
 mod theme;
 mod workspace;
 

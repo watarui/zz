@@ -337,8 +337,7 @@ impl TabSlot {
 
     /// 文書のタブか（差分ビューアでない）。まだ作っていないタブは文書
     pub(super) fn is_document(&self) -> bool {
-        self.content()
-            .is_none_or(|content| content.document().is_some())
+        self.content().is_none_or(TabContent::is_document)
     }
 
     pub(super) fn title(&self, cx: &App) -> String {
@@ -363,6 +362,13 @@ impl TabSlot {
                 ..
             } => {
                 let name = view.read(cx).tab_name(cx);
+                name.tab_title().label().into_owned()
+            }
+            Self::Shown {
+                content: TabContent::Text(tab),
+                ..
+            } => {
+                let name = tab.read(cx).tab_name();
                 name.tab_title().label().into_owned()
             }
             Self::Deferred(deferred) | Self::Loading { deferred, .. } => {
@@ -424,9 +430,7 @@ impl TabSlot {
     /// 読まないと分からないので空でない扱い）
     pub(super) fn is_text_empty(&self, cx: &App) -> bool {
         match self {
-            Self::Shown { content, .. } => content
-                .document()
-                .is_some_and(|view| view.read(cx).is_text_empty(cx)),
+            Self::Shown { content, .. } => content.is_text_empty(cx),
             Self::Deferred(deferred) | Self::Loading { deferred, .. } => {
                 match (&deferred.session_tab.text, deferred.path()) {
                     (Some(text), _) => text.is_empty(),
@@ -485,11 +489,7 @@ impl TabSlot {
     pub(super) fn session_tab(&self, tab: Tab, cx: &App) -> Option<SessionTab> {
         match self {
             Self::Shown { content, .. } => {
-                let view = content.document()?.read(cx);
-                if !view.keeps_in_session() {
-                    return None;
-                }
-                let (snapshot, text, cursor) = view.session_parts(cx);
+                let (snapshot, text, cursor) = content.session_parts(cx)?;
                 Some(SessionTab {
                     tab,
                     snapshot,

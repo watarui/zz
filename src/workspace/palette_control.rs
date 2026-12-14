@@ -151,7 +151,7 @@ impl Workspace {
         let others = self.other_documents(cx);
         let scope = match self.selected_content() {
             Some(TabContent::Diff(_)) => palette_entries::PaletteGroupScope::Diff,
-            Some(TabContent::Document(_)) | None => {
+            Some(TabContent::Document(_) | TabContent::Text(_)) | None => {
                 palette_entries::PaletteGroupScope::Document { others: &others }
             }
         };

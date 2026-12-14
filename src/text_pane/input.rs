@@ -1,6 +1,6 @@
 //! 入力: ホイール・スクロールバー・キーを、Core のスクロール位置（行で持つ `Scroll`）の動きに直す。
 //!
-//! 受けるのはスクロールだけ（読むだけの画面）。どれだけ動かすか（行の数え方・止まる所・つまみの位置と溝の割合の
+//! ここが受けるのはスクロールだけ（編集するタブのキーは、持ち主のタブが受ける）。どれだけ動かすか（行の数え方・止まる所・つまみの位置と溝の割合の
 //! 対応）は Core が決める。ホイールだけを受ける画面（[`Reach::Wheel`]。パレットのプレビュー）は、キー・クリック・
 //! フォーカスを受けず、つまみも描かない。
 
@@ -24,6 +24,8 @@ pub(crate) enum Reach {
     Wheel,
     /// ホイール・スクロールバー・キー
     Scrolling,
+    /// 編集するタブ: ホイール・スクロールバーとフォーカス（キーは持ち主のタブが受ける）。カーソルを描く
+    Editing,
 }
 
 /// 入力の状態
@@ -31,9 +33,11 @@ pub(super) enum Input {
     /// ホイールだけを受ける（ホイールの端数）
     Wheel(Wheel),
     Scrolls(Scrolling),
+    /// 編集するタブの画面（キーは受けない）
+    Edits(Scrolling),
 }
 
-/// ホイール・スクロールバー・キーを受ける画面の状態
+/// ホイール・スクロールバー（とキー）を受ける画面の状態
 pub(super) struct Scrolling {
     focus: FocusHandle,
     wheel: Wheel,
@@ -54,11 +58,8 @@ impl Input {
     pub(super) fn new(reach: Reach, cx: &mut Context<TextPane>) -> Self {
         match reach {
             Reach::Wheel => Self::Wheel(Wheel::default()),
-            Reach::Scrolling => Self::Scrolls(Scrolling {
-                focus: cx.focus_handle(),
-                wheel: Wheel::default(),
-                drag: Drag::Idle,
-            }),
+            Reach::Scrolling => Self::Scrolls(Scrolling::new(cx)),
+            Reach::Editing => Self::Edits(Scrolling::new(cx)),
         }
     }
 
@@ -67,18 +68,27 @@ impl Input {
         match self {
             Self::Wheel(_) => Reach::Wheel,
             Self::Scrolls(_) => Reach::Scrolling,
+            Self::Edits(_) => Reach::Editing,
         }
     }
 }
 
 impl Scrolling {
+    fn new(cx: &mut Context<TextPane>) -> Self {
+        Self {
+            focus: cx.focus_handle(),
+            wheel: Wheel::default(),
+            drag: Drag::Idle,
+        }
+    }
+
     pub(super) fn focus(&self) -> &FocusHandle {
         &self.focus
     }
 }
 
 /// 画面 `hitbox` の上のマウスを受ける（描くときに毎フレーム登録する）。ボタンは、スクロールバーを持つ画面
-/// （`reach` が [`Reach::Scrolling`]）だけが受ける
+/// （`reach` が [`Reach::Wheel`] でない）だけが受ける
 pub(super) fn listen(pane: &Entity<TextPane>, hitbox: &Hitbox, reach: Reach, window: &mut Window) {
     let wheel = (pane.clone(), hitbox.clone());
     window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
@@ -128,7 +138,7 @@ impl TextPane {
     fn scrolling(&mut self) -> Option<&mut Scrolling> {
         match &mut self.input {
             Input::Wheel(_) => None,
-            Input::Scrolls(scrolling) => Some(scrolling),
+            Input::Scrolls(scrolling) | Input::Edits(scrolling) => Some(scrolling),
         }
     }
 
@@ -140,7 +150,9 @@ impl TextPane {
         let screen = drawn.screen;
         let delta = delta.pixel_delta(px(screen.line_height));
         let wheel = match &mut self.input {
-            Input::Wheel(wheel) | Input::Scrolls(Scrolling { wheel, .. }) => wheel,
+            Input::Wheel(wheel)
+            | Input::Scrolls(Scrolling { wheel, .. })
+            | Input::Edits(Scrolling { wheel, .. }) => wheel,
         };
         let rows = wheel.rows(-f32::from(delta.y), screen.line_height);
         let scroll = self.scroll.down(rows, &self.text, &self.layout).right(

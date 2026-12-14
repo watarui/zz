@@ -4,9 +4,10 @@
 //! 2. 選択の輪郭・検索の一致の輪郭（`paint_path`）
 //! 3. 文字（配置した行の `paint`。画面の行の左右の端の外は切る）
 //! 4. 行番号（配置した行の `paint`。右にそろえる）
-//! 5. スクロールバーのつまみ（`paint_quad`。スクロールを受ける画面だけ）
+//! 5. カーソル（`paint_quad`。ブロックカーソルは、四角の上に書記素を背景の色で描く。編集するタブの画面だけ）
+//! 6. スクロールバーのつまみ（`paint_quad`。スクロールを受ける画面だけ）
 //!
-//! 読むだけの画面なので、カーソル・不可視文字・変換中の文字の下線は描かない。色は描くたびにテーマから読む。
+//! 不可視文字・変換中の文字の下線は、まだ描かない。カーソルは点滅させない。色は描くたびにテーマから読む。
 
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::{
@@ -15,7 +16,7 @@ use gpui_kit::{
     point, px, relative, size,
 };
 use zz_core::layout::outline::{Contour, Segment, Sweep};
-use zz_core::layout::view::MatchKind;
+use zz_core::layout::view::{CursorShape, MatchKind};
 
 use super::input::{self, Reach, TRACK_WIDTH};
 use super::{Frame, Look, RIGHT_PADDING, TOP_PADDING, TextPane};
@@ -107,7 +108,12 @@ impl Element for TextElement {
                 paint_text(window, bounds, origin, frame, cx);
             });
             paint_numbers(window, bounds, origin, frame, cx);
-            if frame.reach == Reach::Scrolling {
+            if frame.reach == Reach::Editing {
+                window.with_content_mask(Some(ContentMask { bounds: text_area }), |window| {
+                    paint_cursors(window, origin, frame, colors.caret, cx);
+                });
+            }
+            if frame.reach != Reach::Wheel {
                 paint_thumb(window, bounds, frame, colors.thumb);
             }
         });
@@ -123,6 +129,7 @@ struct Colors {
     selection: Hsla,
     other_match: Hsla,
     thumb: Hsla,
+    caret: Hsla,
 }
 
 impl Colors {
@@ -139,6 +146,7 @@ impl Colors {
                 ..theme.selection
             },
             thumb: theme.scrollbar_thumb,
+            caret: theme.caret,
         }
     }
 }
@@ -245,6 +253,47 @@ fn paint_numbers(
         if let Some(number) = &shapes.number {
             let _ = number.paint(
                 point(right - number.width, origin.y + px(row.y)),
+                frame.line_height,
+                TextAlign::Left,
+                None,
+                window,
+                cx,
+            );
+        }
+    }
+}
+
+/// 下線の太さ（px。置換モードのカーソル）
+const UNDERLINE_HEIGHT: f32 = 2.0;
+
+/// 縦線の太さ（px。Insert モードのカーソル）
+const BAR_WIDTH: f32 = 2.0;
+
+/// カーソル。ブロックは四角を塗って書記素を背景の色で上に描き、縦線は左端、下線は下端に細く塗る
+fn paint_cursors(
+    window: &mut Window,
+    origin: Point<Pixels>,
+    frame: &Frame,
+    color: Hsla,
+    cx: &mut App,
+) {
+    for (cursor, glyph) in frame.list.cursors.iter().zip(&frame.glyphs) {
+        let rect = cursor.rect;
+        let (x, y) = (origin.x + px(rect.x), origin.y + px(rect.y));
+        let (width, height, top) = match cursor.shape {
+            CursorShape::Block => (rect.width, rect.height, 0.0),
+            CursorShape::Bar => (BAR_WIDTH, rect.height, 0.0),
+            CursorShape::Underline => {
+                (rect.width, UNDERLINE_HEIGHT, rect.height - UNDERLINE_HEIGHT)
+            }
+        };
+        window.paint_quad(fill(
+            Bounds::new(point(x, y + px(top)), size(px(width), px(height))),
+            color,
+        ));
+        if let Some(glyph) = glyph {
+            let _ = glyph.paint(
+                point(x, y),
                 frame.line_height,
                 TextAlign::Left,
                 None,

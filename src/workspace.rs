@@ -62,6 +62,7 @@ use crate::document_view::{DocumentView, DocumentViewEvent, FileOp, Shown};
 use crate::host::{FileRead, Host, HostFuture, ReadAs, Reveal, WriteOutcome};
 use crate::host::{Session, SessionTab};
 use crate::tab_content::TabContent;
+use crate::text_tab::TextTab;
 use crate::theme::UiFallbacks as _;
 
 mod arguments;
@@ -386,6 +387,14 @@ impl ReadFor {
             Self::Open => None,
         }
     }
+}
+
+/// タブの中身の種類（[`Workspace::text_tab_of`]）
+enum TabKind {
+    /// テキストのタブ（本文の画面）で開く
+    Text(Box<crate::text_tab::Opened>),
+    /// 文書の画面で開く
+    Document(Open),
 }
 
 /// 開くもの
@@ -1190,7 +1199,13 @@ impl Workspace {
             return;
         };
         let position = self.positions_after_load.remove(&id);
-        self.populate(id, &view, loaded.open, position, window, cx);
+        // 読み終えたら書く・比べるタブは、文書の画面のまま（テキストのタブは、まだ保存も比べもしない）
+        match then {
+            AfterLoad::Show => self.populate(id, &view, loaded.open, position, window, cx),
+            AfterLoad::Write(..) | AfterLoad::Compare(_) => {
+                self.populate_document(id, &view, loaded.open, position, window, cx);
+            }
+        }
         // 残した本文を戻せなかった（ファイルのタブはディスクのファイルで、無題のタブは空で開いた）
         if let Some(problem) = loaded.problem {
             self.post_notice(Shown::error(&problem), cx);
@@ -1368,8 +1383,76 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let (view, subscriptions) = self.document_view(id, open, window, cx);
-        self.attach_content(id, TabContent::Document(view), subscriptions);
+        let (content, subscriptions) = self.tab_content(id, open, window, cx);
+        self.attach_content(id, content, subscriptions);
+    }
+
+    /// タブの中身を作る: 設定の `editor.text_pane` を入れていて、開くものがテキストのタブにできるなら
+    /// （[`Self::text_tab_of`]）テキストのタブ、ほかは文書の画面
+    fn tab_content(
+        &mut self,
+        id: TabId,
+        open: Open,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> (TabContent, Vec<Subscription>) {
+        match self.text_tab_of(open) {
+            TabKind::Text(opened) => {
+                let (tab, subscriptions) = self.text_tab(*opened, cx);
+                (TabContent::Text(tab), subscriptions)
+            }
+            TabKind::Document(open) => {
+                let (view, subscriptions) = self.document_view(id, open, window, cx);
+                (TabContent::Document(view), subscriptions)
+            }
+        }
+    }
+
+    /// 開くものを、テキストのタブ（本文の画面）で開くか。設定の `editor.text_pane` を入れていて、読んだもの
+    /// （無題・ファイル・戻したタブ）が、表でもプレビューでもなく、読み取り専用でないテキストのときだけ。仮の画面と
+    /// キーの一覧は文書の画面で開く。設定はここでだけ読む（開いているタブは入れ替えない）
+    fn text_tab_of(&self, open: Open) -> TabKind {
+        if !self.config.editor.text_pane {
+            return TabKind::Document(open);
+        }
+        let (document, text, cursor) = match &open {
+            Open::Untitled => (Document::untitled(), Arc::from(""), 0),
+            Open::File { path, loaded, disk } => {
+                let language = crate::languages::detect(path, &loaded.text);
+                let document = Document::from_file(path.clone(), loaded, language, *disk);
+                (document, Arc::from(&*loaded.text), 0)
+            }
+            Open::Restored {
+                document,
+                text,
+                cursor,
+            } => ((**document).clone(), text.clone(), *cursor),
+            Open::Keys(_) | Open::Placeholder(_) => return TabKind::Document(open),
+        };
+        let text_only = document.table(&self.config).is_none()
+            && !document.previews()
+            && document.access() == zz_core::app::document::Access::Editable;
+        if !text_only {
+            return TabKind::Document(open);
+        }
+        TabKind::Text(Box::new(crate::text_tab::Opened {
+            document,
+            text,
+            cursor,
+        }))
+    }
+
+    /// テキストのタブと、描き直す購読を作る（載せるのは呼び出し側）
+    fn text_tab(
+        &self,
+        opened: crate::text_tab::Opened,
+        cx: &mut Context<Self>,
+    ) -> (Entity<TextTab>, Vec<Subscription>) {
+        let config = self.config.clone();
+        let tab = cx.new(|cx| TextTab::new(config, opened, cx));
+        // タイトルや未保存の印を描き直す
+        let subscriptions = vec![cx.observe(&tab, |_, _, cx| cx.notify())];
+        (tab, subscriptions)
     }
 
     /// タブ `id` の読み込み中と出した仮の画面 `view` に、読んだもの `open`（[`Open::File`]・[`Open::Restored`]）を入れ、
@@ -1379,6 +1462,49 @@ impl Workspace {
     /// 同じく、ほかで書き換えられていないかを確かめる（[`DocumentView::returned`]。仮の画面は付帯情報が違うので、
     /// 選んだときに確かめたものは古い）
     fn populate(
+        &mut self,
+        id: TabId,
+        view: &Entity<DocumentView>,
+        open: Open,
+        position: Option<cli::Position>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let open = match self.text_tab_of(open) {
+            TabKind::Text(opened) => {
+                self.replace_with_text_tab(id, *opened, position, window, cx);
+                return;
+            }
+            TabKind::Document(open) => open,
+        };
+        self.populate_document(id, view, open, position, window, cx);
+    }
+
+    /// 読み込み中と出した仮の画面のタブ `id` を、読んだもの `opened` のテキストのタブに替える（`position` があれば
+    /// カーソルをそこに置く）。選んでいて、パレットを出していなければ、フォーカスを置く
+    fn replace_with_text_tab(
+        &mut self,
+        id: TabId,
+        mut opened: crate::text_tab::Opened,
+        position: Option<cli::Position>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(position) = position {
+            opened.cursor =
+                cli::offset_at(&zz_core::text::StringText::new(&*opened.text), position);
+        }
+        let (tab, subscriptions) = self.text_tab(opened, cx);
+        let content = TabContent::Text(tab);
+        if self.tabs.selected() == id && self.palette.is_none() {
+            content.on_selected(window, cx);
+        }
+        self.attach_content(id, content, subscriptions);
+        log::debug!("file.opened_as_text_tab tab={}", id.get());
+    }
+
+    /// 仮の画面 `view` に読んだもの `open` を入れる（[`Self::populate`] の、文書の画面のまま開くとき）
+    fn populate_document(
         &self,
         id: TabId,
         view: &Entity<DocumentView>,
@@ -1661,6 +1787,15 @@ impl Workspace {
         self.selected_content()?.document()
     }
 
+    /// 選んでいるタブがテキストのタブなら、そのタブ（テストで確かめる）
+    #[cfg(test)]
+    pub(crate) fn selected_text_tab(&self) -> Option<&Entity<TextTab>> {
+        match self.selected_content()? {
+            TabContent::Text(tab) => Some(tab),
+            TabContent::Document(_) | TabContent::Diff(_) => None,
+        }
+    }
+
     /// まだ読んでいるもの（起動の引数をまだタブに出していなければ頭に [`StillReading::Arguments`]、続けて読み込み中の
     /// タブを並びの順に。なければ空）。シナリオの再生が、最初の手順の前に、開いたファイルを読み終えるのを待つのに使う
     #[cfg(any(test, feature = "scene-player"))]
@@ -1676,6 +1811,8 @@ impl Workspace {
                     (view.file_work() == Some(zz_core::app::document::FileWork::Reading))
                         .then(|| StillReading::Tab(view.path().map(Path::to_path_buf)))
                 }
+                // 読み終えてから作る
+                TabContent::Text(_) => None,
                 TabContent::Diff(view) => view
                     .read(cx)
                     .is_reading()
@@ -1828,6 +1965,11 @@ impl Workspace {
         let posted = match self.selected_content().cloned() {
             Some(TabContent::Document(view)) => {
                 view.update(cx, |view, cx| view.post_notice(shown, cx));
+                Ok(())
+            }
+            Some(TabContent::Text(tab)) => {
+                let (text, severity) = (shown.text().to_string(), shown.severity());
+                tab.update(cx, |tab, cx| tab.post_notice(text, severity, cx));
                 Ok(())
             }
             Some(TabContent::Diff(view)) => view.update(cx, |view, cx| view.post_notice(shown, cx)),
