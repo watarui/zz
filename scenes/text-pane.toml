@@ -1,14 +1,33 @@
 # 本文の画面で開くテキストのタブ（cargo xtask shot text-pane）。設定の editor.text_pane は開発の間だけの切り替え
-about = "editor.text_pane を入れると、テキストのタブを本文の画面で開く。行番号・現在行・ブロックのカーソル（Normal）・Visual の選択（カーソルの文字まで）・行単位の選択・縦線のカーソル（Insert）・画面の下の 1 行のコマンドラインを描く"
-open = ["sample.txt"]
+about = "editor.text_pane を入れると、テキストのタブを本文の画面で開く。行番号・現在行・ブロックのカーソル（Normal）・Visual の選択（カーソルの文字まで）・行単位の選択・縦線のカーソル（Insert）・画面の下の 1 行のコマンドラインを描く。コードのタブは、不可視文字の記号（スペースの中点・タブの矢印・改行の記号・全角スペースの枠）と、字下げの線（カーソルのある塊の線は濃い）を描き、最後の改行の後ろの空の行は描かない（行番号も出さない）。Vim で探した一致を塗る（カーソルのある一致は濃い）"
+open = ["code.rs", "sample.txt"]
 config = '''
 [editor]
 text_pane = true
+
+[cursor]
+blinking = "solid"
 '''
 
 [[file]]
 name = "sample.txt"
 lines = 40
+
+[[file]]
+name = "code.rs"
+text = '''
+fn main() {
+    let values = [1, 2, 3];
+    for value in values {
+        if value > 1 {
+            println!("{value}");
+        }
+    }
+
+    let wide = "全角　スペース";
+    let tab =	"タブ";
+}
+'''
 
 [[step]]
 keys = "5Gw"
@@ -45,3 +64,16 @@ keys = "<Esc>:2"
 
 [[step]]
 shot = "command-line"
+
+# 開いた直後に選んでいるのは 2 つ目（sample.txt）。1gt でコードのタブへ
+[[step]]
+keys = "<Esc>1gt5G"
+
+[[step]]
+shot = "code-looks"
+
+[[step]]
+keys = "/value<CR>"
+
+[[step]]
+shot = "search-matches"
