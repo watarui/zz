@@ -454,27 +454,126 @@ fn the_top_follows_the_fraction_of_the_track() {
     );
     // 溝は 102 + 10 - 1 = 111 の画面の行
     assert_eq!(
-        top_at(&text, 0.0, &screen, &cache),
+        top_at(text.line_count(), 0.0, &screen, &cache),
         LineRow { line: 0, row: 0 }
     );
     assert_eq!(
-        top_at(&text, 2.0 / 111.0, &screen, &cache),
+        top_at(text.line_count(), 2.0 / 111.0, &screen, &cache),
         LineRow { line: 0, row: 2 }
     );
     assert_eq!(
-        top_at(&text, 3.0 / 111.0, &screen, &cache),
+        top_at(text.line_count(), 3.0 / 111.0, &screen, &cache),
         LineRow { line: 1, row: 0 }
     );
     assert_eq!(
-        top_at(&text, 1.0, &screen, &cache),
+        top_at(text.line_count(), 1.0, &screen, &cache),
         LineRow { line: 99, row: 0 }
     );
     let scroll = Scroll {
-        top: top_at(&text, 50.0 / 111.0, &screen, &cache),
+        top: top_at(text.line_count(), 50.0 / 111.0, &screen, &cache),
         ..Scroll::default()
     };
     let list = view(&input(&text, &selections), scroll, &screen, &cache, 0);
     assert_eq!(list.scrollbar.thumb_top, 50.0 / 111.0);
+}
+
+/// 改行で終わるテキストの後ろの空の行は、行に数えないなら描かない（行番号も出さない）。スクロールバーの溝も、
+/// その行を数えない
+#[test]
+fn the_empty_line_after_the_final_newline_is_not_drawn() {
+    let text = StringText::new("a\nb\n");
+    let selections = selections(&[(0, 0)], 0);
+    let uncounted = ViewInput {
+        empty_last_line: EmptyLastLine::Uncounted,
+        ..input(&text, &selections)
+    };
+    let list = render(&uncounted, Scroll::default(), &screen(1, SoftWrap::On));
+    assert_eq!(rows(&list).len(), 1);
+    assert_eq!(
+        (list.scrollbar.thumb_top, list.scrollbar.thumb_bottom),
+        (0.0, 0.5)
+    );
+    let list = render(&uncounted, Scroll::default(), &screen(5, SoftWrap::On));
+    let numbers: Vec<Option<usize>> = list.rows.iter().map(|row| row.number).collect();
+    assert_eq!(numbers, [Some(1), Some(2)]);
+    // 最後の行の改行は、改行で終わる行として描く（不可視文字の記号も出る）
+    let shown = ViewInput {
+        invisibles: Invisibles::Shown,
+        ..uncounted
+    };
+    let list = render(&shown, Scroll::default(), &screen(5, SoftWrap::On));
+    let newlines = list
+        .invisibles
+        .iter()
+        .filter(|mark| mark.kind == Invisible::Newline)
+        .count();
+    assert_eq!(newlines, 2);
+}
+
+/// 行として数える（Vim が覚えている）なら、終わりの空の行も行番号を付けて描く
+#[test]
+fn a_counted_empty_last_line_is_drawn() {
+    let text = StringText::new("a\nb\n");
+    let selections = selections(&[(0, 0)], 0);
+    let list = render(
+        &input(&text, &selections),
+        Scroll::default(),
+        &screen(5, SoftWrap::On),
+    );
+    let numbers: Vec<Option<usize>> = list.rows.iter().map(|row| row.number).collect();
+    assert_eq!(numbers, [Some(1), Some(2), Some(3)]);
+}
+
+/// カーソルが終わりの空の行にあれば、行に数えなくても描く（カーソルの置き場をなくさない）
+#[test]
+fn the_empty_last_line_is_drawn_while_a_cursor_is_on_it() {
+    let text = StringText::new("a\nb\n");
+    let selections = selections(&[(0, 0), (4, 4)], 0);
+    let input = ViewInput {
+        empty_last_line: EmptyLastLine::Uncounted,
+        ..input(&text, &selections)
+    };
+    assert_eq!(input.lines(), 3);
+    let list = render(&input, Scroll::default(), &screen(5, SoftWrap::On));
+    assert_eq!(list.rows.len(), 3);
+    assert_eq!(list.cursors.len(), 2);
+}
+
+/// 改行で終わらないテキストと、空のテキストは、行の数のまま
+#[test]
+fn texts_without_a_final_newline_draw_every_line() {
+    let cursor = selections(&[(0, 0)], 0);
+    for (text, lines) in [("a\nb", 2), ("", 1), ("\n", 1)] {
+        let text = StringText::new(text);
+        assert_eq!(
+            drawn_lines(&text, &cursor, EmptyLastLine::Uncounted),
+            lines,
+            "{text:?}"
+        );
+    }
+}
+
+/// 描く行の数より下へは、スクロールも溝の割合も行かない
+#[test]
+fn scrolling_stops_at_the_last_drawn_line() {
+    let text = StringText::new("a\nb\nc\n");
+    let selections = selections(&[(0, 0)], 0);
+    let input = ViewInput {
+        empty_last_line: EmptyLastLine::Uncounted,
+        ..input(&text, &selections)
+    };
+    let screen = screen(1, SoftWrap::On);
+    let cache = LayoutCache::default();
+    let lines = input.lines();
+    assert_eq!(lines, 3);
+    assert_eq!(
+        Scroll::default().down(100, lines, &cache).top,
+        LineRow { line: 2, row: 0 }
+    );
+    assert_eq!(
+        top_at(lines, 1.0, &screen, &cache),
+        LineRow { line: 2, row: 0 }
+    );
 }
 
 /// 測った文字列は、もう 1 度配置するために、同じ中身で作り直せる

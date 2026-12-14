@@ -22,6 +22,7 @@ use super::line::LineLayout;
 use super::outline::{Contour, Span, outline};
 use super::scroll::{LineRow, Screen, Scroll, SoftWrap};
 use crate::config::CursorBlinking;
+use crate::text::history::EmptyLastLine;
 use crate::text::{Selection, Selections, TextSource, next_char};
 
 /// 選択の角の半径（px）
@@ -97,6 +98,41 @@ pub struct ViewInput<'a, T: TextSource + ?Sized> {
     pub current_match: Option<usize>,
     pub changes: &'a [ChangedLines],
     pub invisibles: Invisibles,
+    /// 改行で終わるテキストの後ろの空の行を、行として描くか（[`drawn_lines`]）
+    pub empty_last_line: EmptyLastLine,
+}
+
+impl<T: TextSource + ?Sized> ViewInput<'_, T> {
+    /// 描く行の数（[`drawn_lines`]）
+    #[must_use]
+    pub fn lines(&self) -> usize {
+        drawn_lines(self.text, self.selections, self.empty_last_line)
+    }
+}
+
+/// 描く行の数。改行で終わるテキストの後ろの空の行は、行に数えないなら（[`EmptyLastLine::Uncounted`]）描かない
+/// （Neovim と同じく、最後の改行の後ろに空の行も行番号も出さない）。どれかの選択の `head` がその行にあれば描く
+/// （Vim を切って最後に改行を打ったときなど、カーソルの置き場がなくならないように）
+#[must_use]
+pub fn drawn_lines<T: TextSource + ?Sized>(
+    text: &T,
+    selections: &Selections,
+    empty_last_line: EmptyLastLine,
+) -> usize {
+    let count = text.line_count();
+    let last = count - 1;
+    let trailing = last > 0 && text.line_start(last) == text.len();
+    let cursor_on_it = || {
+        selections
+            .as_slice()
+            .iter()
+            .any(|selection| selection.head() >= text.len())
+    };
+    if trailing && empty_last_line == EmptyLastLine::Uncounted && !cursor_on_it() {
+        last
+    } else {
+        count
+    }
 }
 
 /// 四角（px）
@@ -276,7 +312,7 @@ pub fn plan<T: TextSource + ?Sized>(
 ) -> Vec<Piece> {
     let text = input.text;
     let edge = edge(scroll, screen, cache);
-    let mut lines: BTreeSet<usize> = visible_rows(text, scroll, screen, cache)
+    let mut lines: BTreeSet<usize> = visible_rows(text, input.lines(), scroll, screen, cache)
         .into_iter()
         .map(|at| at.line)
         .collect();
@@ -348,7 +384,7 @@ pub fn view<T: TextSource + ?Sized>(
 ) -> DrawList {
     let text = input.text;
     let edge = edge(scroll, screen, cache);
-    let rows: Vec<Row<'_>> = visible_rows(text, scroll, screen, cache)
+    let rows: Vec<Row<'_>> = visible_rows(text, input.lines(), scroll, screen, cache)
         .into_iter()
         .enumerate()
         .map(|(index, at)| Row::new(text, cache, at, index, edge, screen))
@@ -389,18 +425,20 @@ fn edge(scroll: Scroll, screen: &Screen, cache: &LayoutCache) -> f64 {
     }
 }
 
-/// いちばん上から、一部でも見えている画面の行（テキストの終わりまで）
+/// いちばん上から、一部でも見えている画面の行（描く行の終わりまで。`lines` は描く行の数: [`drawn_lines`]）
 fn visible_rows<T: TextSource + ?Sized>(
     text: &T,
+    lines: usize,
     scroll: Scroll,
     screen: &Screen,
     cache: &LayoutCache,
 ) -> Vec<LineRow> {
+    let lines = lines.clamp(1, text.line_count());
     let count = screen.visible_rows();
     let mut rows = Vec::with_capacity(count);
-    let mut line = scroll.top.line.min(text.line_count() - 1);
+    let mut line = scroll.top.line.min(lines - 1);
     let mut row = scroll.top.row.min(cache.row_count(line) - 1);
-    while rows.len() < count && line < text.line_count() {
+    while rows.len() < count && line < lines {
         rows.push(LineRow { line, row });
         row += 1;
         if row >= cache.row_count(line) {
@@ -902,16 +940,13 @@ impl RowEstimate {
 }
 
 /// スクロールバーの溝の割合 `fraction`（つまみの上端の位置。[`Scrollbar::fraction_at`]）に、いちばん上に見せる
-/// 画面の行。溝の長さは、つまみと同じく「全部の画面の行 + 画面の分 − 1」で、測っていない行は画面の行 1 つと数える
+/// 画面の行。溝の長さは、つまみと同じく「全部の画面の行 + 画面の分 − 1」で、測っていない行は画面の行 1 つと数える。
+/// `lines` は描く行の数（[`drawn_lines`]。1 以上）
 #[must_use]
-pub fn top_at<T: TextSource + ?Sized>(
-    text: &T,
-    fraction: f32,
-    screen: &Screen,
-    cache: &LayoutCache,
-) -> LineRow {
+pub fn top_at(lines: usize, fraction: f32, screen: &Screen, cache: &LayoutCache) -> LineRow {
+    let lines = lines.max(1);
     let estimate = RowEstimate::new(cache);
-    let total = estimate.before(text.line_count());
+    let total = estimate.before(lines);
     let length = super::as_f64(total + screen.visible_rows() - 1);
     let row = (f64::from(fraction.clamp(0.0, 1.0)) * length).round();
     #[expect(
@@ -920,7 +955,7 @@ pub fn top_at<T: TextSource + ?Sized>(
         reason = "0 以上で、画面の行の数より小さい"
     )]
     let row = row as usize;
-    estimate.at(row.min(total - 1), text.line_count(), cache)
+    estimate.at(row.min(total - 1), lines, cache)
 }
 
 fn scrollbar<T: TextSource + ?Sized>(
@@ -932,7 +967,7 @@ fn scrollbar<T: TextSource + ?Sized>(
     let text = input.text;
     let estimate = RowEstimate::new(cache);
     let rows_before = |line| estimate.before(line);
-    let total = rows_before(text.line_count());
+    let total = rows_before(input.lines());
     let visible = screen.visible_rows();
     // いちばん上は最後の行まで送れるので、溝の長さは「全部の画面の行 + 画面の分 − 1」
     let length = super::as_f64(total + visible - 1);

@@ -154,11 +154,12 @@ impl Scroll {
 }
 
 impl Scroll {
-    /// 画面の行 `rows` だけ下へ（負なら上へ）送る。いちばん上は、テキストの頭から最後の行の最後の画面の行まで
-    /// （スクロールバーの溝の長さと同じ範囲）。測っていない行は、画面の行 1 つと数える
+    /// 画面の行 `rows` だけ下へ（負なら上へ）送る。いちばん上は、テキストの頭から描く最後の行の最後の画面の行まで
+    /// （スクロールバーの溝の長さと同じ範囲）。`lines` は描く行の数（[`super::view::drawn_lines`]。1 以上）。
+    /// 測っていない行は、画面の行 1 つと数える
     #[must_use]
-    pub fn down<T: TextSource + ?Sized>(self, rows: isize, text: &T, cache: &LayoutCache) -> Self {
-        let last_line = text.line_count() - 1;
+    pub fn down(self, rows: isize, lines: usize, cache: &LayoutCache) -> Self {
+        let last_line = lines.max(1) - 1;
         let last = LineRow {
             line: last_line,
             row: cache.row_count(last_line) - 1,
@@ -459,17 +460,20 @@ mod tests {
         let text = lines(10);
         let cache = LayoutCache::default();
         assert_eq!(
-            top(0).down(3, &text, &cache).top,
+            top(0).down(3, text.line_count(), &cache).top,
             LineRow { line: 3, row: 0 }
         );
         assert_eq!(
-            top(3).down(-2, &text, &cache).top,
+            top(3).down(-2, text.line_count(), &cache).top,
             LineRow { line: 1, row: 0 }
         );
-        assert_eq!(top(1).down(-5, &text, &cache).top, LineRow::default());
+        assert_eq!(
+            top(1).down(-5, text.line_count(), &cache).top,
+            LineRow::default()
+        );
         // 10 行と、最後の改行のあとの空の行
         assert_eq!(
-            top(8).down(100, &text, &cache).top,
+            top(8).down(100, text.line_count(), &cache).top,
             LineRow { line: 10, row: 0 }
         );
     }
@@ -482,15 +486,15 @@ mod tests {
         let mut cache = LayoutCache::default();
         measure(&mut cache, 0, &"a".repeat(45), &screen);
         assert_eq!(
-            top(0).down(2, &text, &cache).top,
+            top(0).down(2, text.line_count(), &cache).top,
             LineRow { line: 0, row: 2 }
         );
         assert_eq!(
-            top(0).down(4, &text, &cache).top,
+            top(0).down(4, text.line_count(), &cache).top,
             LineRow { line: 2, row: 0 }
         );
         assert_eq!(
-            top(2).down(-2, &text, &cache).top,
+            top(2).down(-2, text.line_count(), &cache).top,
             LineRow { line: 0, row: 2 }
         );
     }

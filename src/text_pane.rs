@@ -37,6 +37,7 @@ use zz_core::layout::view::{
     self, CursorRole, CursorShape, DrawList, Invisibles, SelectionShape, ViewInput, plan,
 };
 use zz_core::syntax::Language;
+use zz_core::text::history::EmptyLastLine;
 use zz_core::text::{RopeText, Selections, TextChanges, TextSource as _};
 use zz_core::vim::{ScreenRows, Viewport, VisibleLines, WrappedRows};
 
@@ -46,6 +47,7 @@ use element::TextElement;
 use input::Input;
 pub(crate) use input::{PaneEvent, Reach};
 use shape::{ShapedPiece, Shapes, Typeface, shape_piece};
+use zz_core::layout::positions::ShapedRun;
 
 /// 行の高さ（字の大きさに対する割合。エディタコンポーネントと同じ）
 const LINE_HEIGHT: f32 = 1.5;
@@ -93,6 +95,8 @@ pub(crate) struct TextPane {
     reveal: bool,
     /// IME の変換中の文字の範囲（下線を引く）
     composition: Vec<Range<usize>>,
+    /// 改行で終わるテキストの後ろの空の行を、行として描くか（編集するタブは Vim が決める。読むだけの画面は描かない）
+    empty_last_line: EmptyLastLine,
     options: PaneOptions,
     layout: LayoutCache,
     scroll: Scroll,
@@ -155,6 +159,7 @@ impl TextPane {
             cursor_shape: CursorShape::Bar,
             reveal: false,
             composition: Vec::new(),
+            empty_last_line: EmptyLastLine::Uncounted,
             options,
             layout: LayoutCache::default(),
             scroll: Scroll::default(),
@@ -232,6 +237,19 @@ impl TextPane {
         cx.notify();
     }
 
+    /// 改行で終わるテキストの後ろの空の行を、行として描くかを替える（編集するタブ。Vim が行として覚えているか）
+    pub(crate) fn count_empty_last_line(&mut self, empty: EmptyLastLine, cx: &mut Context<Self>) {
+        if self.empty_last_line != empty {
+            self.empty_last_line = empty;
+            cx.notify();
+        }
+    }
+
+    /// 描く行の数（改行で終わるテキストの後ろの空の行を描かないなら、その分少ない。Core の `drawn_lines`）
+    fn lines(&self) -> usize {
+        view::drawn_lines(&self.text, &self.selections, self.empty_last_line)
+    }
+
     /// IME の変換中の文字の範囲を替える（下線を引く。変換していなければ空）
     pub(crate) fn mark_composition(&mut self, ranges: Vec<Range<usize>>, cx: &mut Context<Self>) {
         if self.composition != ranges {
@@ -267,7 +285,7 @@ impl TextPane {
 
     /// 画面の行 `rows` だけ下へ（負なら上へ）スクロールする（Vim の `Ctrl-E` `Ctrl-Y`）
     pub(crate) fn scroll_rows(&mut self, rows: isize, cx: &mut Context<Self>) {
-        let scroll = self.scroll.down(rows, &self.text, &self.layout);
+        let scroll = self.scroll.down(rows, self.lines(), &self.layout);
         self.scroll_to(scroll, cx);
     }
 
@@ -406,6 +424,7 @@ impl TextPane {
             current_match: None,
             changes: &[],
             invisibles: Invisibles::Hidden,
+            empty_last_line: self.empty_last_line,
         };
         let shape = |piece: &Piece| {
             let line_start = self.text.line_start(piece.key().line);
@@ -420,25 +439,19 @@ impl TextPane {
                 screen.tab_stop(),
             )
         };
-        let measure = |scroll: Scroll, layout: &mut LayoutCache, shapes: &mut Shapes| {
-            for _ in 0..PLAN_ROUNDS {
-                let pieces = plan(&input, scroll, &screen, layout);
-                if pieces.is_empty() {
-                    break;
-                }
-                for piece in &pieces {
-                    let (measured, shaped) = shape(piece);
-                    layout.insert(piece, &measured, &screen);
-                    shapes.insert(piece.key(), shaped);
-                }
-            }
+        let mut measuring = Measuring {
+            input: &input,
+            screen: &screen,
+            layout: &mut self.layout,
+            shapes: &mut self.shapes,
+            shape: &shape,
         };
-        measure(self.scroll, &mut self.layout, &mut self.shapes);
+        measuring.measure(self.scroll);
         // カーソルの行は `plan` が測るので、測ったあとに追い、動いた先の見える行を測る
         if std::mem::take(&mut self.reveal) {
             let head = self.selections.primary().head();
-            self.scroll = follow(self.scroll, head, &self.text, &screen, &self.layout);
-            measure(self.scroll, &mut self.layout, &mut self.shapes);
+            self.scroll = follow(self.scroll, head, &self.text, &screen, measuring.layout);
+            measuring.measure(self.scroll);
         }
         let list = view::view(&input, self.scroll, &screen, &self.layout, 0);
         // 測ってあるが、配置した行がない文字列（色が変わった）は、配置した行だけを作り直す
@@ -541,6 +554,34 @@ impl TextPane {
                 .text_system()
                 .shape_line(grapheme.into(), look.typeface.size, &[run], None),
         )
+    }
+}
+
+/// 見えている文字列を配置して、表示のキャッシュに入れる（1 フレームの間）
+struct Measuring<'a, S> {
+    input: &'a ViewInput<'a, RopeText>,
+    screen: &'a Screen,
+    layout: &'a mut LayoutCache,
+    shapes: &'a mut Shapes,
+    /// 文字列 1 つを配置する（Core に渡すグリフの位置と、描く配置した行）
+    shape: &'a S,
+}
+
+impl<S: Fn(&Piece) -> (Vec<ShapedRun>, ShapedPiece)> Measuring<'_, S> {
+    /// スクロール位置 `scroll` で、Core が測ってほしいと返す文字列（`plan`）がなくなるまで配置する（[`PLAN_ROUNDS`]
+    /// 回まで）
+    fn measure(&mut self, scroll: Scroll) {
+        for _ in 0..PLAN_ROUNDS {
+            let pieces = plan(self.input, scroll, self.screen, self.layout);
+            if pieces.is_empty() {
+                break;
+            }
+            for piece in &pieces {
+                let (measured, shaped) = (self.shape)(piece);
+                self.layout.insert(piece, &measured, self.screen);
+                self.shapes.insert(piece.key(), shaped);
+            }
+        }
     }
 }
 

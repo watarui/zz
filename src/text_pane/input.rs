@@ -175,7 +175,7 @@ impl TextPane {
             | Input::Edits(Scrolling { wheel, .. }) => wheel,
         };
         let rows = wheel.rows(-f32::from(delta.y), screen.line_height);
-        let scroll = self.scroll.down(rows, &self.text, &self.layout).right(
+        let scroll = self.scroll.down(rows, self.lines(), &self.layout).right(
             -f64::from(f32::from(delta.x)),
             &screen,
             &self.layout,
@@ -278,7 +278,7 @@ impl TextPane {
             .list
             .scrollbar
             .fraction_at(top, f32::from(track.size.height));
-        let top = top_at(&self.text, fraction, &drawn.screen, &self.layout);
+        let top = top_at(self.lines(), fraction, &drawn.screen, &self.layout);
         let scroll = zz_core::layout::scroll::Scroll { top, ..self.scroll };
         self.scroll_to(scroll, cx);
     }
@@ -312,7 +312,7 @@ impl TextPane {
             "pageup" => -page,
             _ => return,
         };
-        let scroll = self.scroll.down(rows, &self.text, &self.layout);
+        let scroll = self.scroll.down(rows, self.lines(), &self.layout);
         self.scroll_to(scroll, cx);
         cx.stop_propagation();
     }

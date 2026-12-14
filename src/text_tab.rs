@@ -340,9 +340,11 @@ impl TextTab {
             .editor
             .composition()
             .map_or_else(Vec::new, |composition| composition.ranges().to_vec());
+        let empty_last_line = self.editor.vim().empty_last_line();
         self.pane.update(cx, |pane, cx| {
             pane.select(&selections, shape, cursor, cx);
             pane.mark_composition(composition, cx);
+            pane.count_empty_last_line(empty_last_line, cx);
         });
     }
 

@@ -1009,4 +1009,5 @@ fn dragging_below_the_pane_scrolls(cx: &mut TestAppContext) {
     assert_eq!(mode(&tab, cx), ModeKind::Visual);
 }
 
+mod looks;
 mod settings;

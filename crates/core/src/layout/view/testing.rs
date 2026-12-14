@@ -8,9 +8,11 @@ use crate::layout::cache::LayoutCache;
 use crate::layout::cache::testing::measure_piece;
 use crate::layout::outline::{Contour, Point, Segment};
 use crate::layout::scroll::{Screen, Scroll};
+use crate::text::history::EmptyLastLine;
 use crate::text::{Selections, TextSource};
 
-/// 選択の外は既定（塗り方は `anchor` と `head` の間だけ・縦線のカーソル・点滅しない・ほかは空）の本文の状態
+/// 選択の外は既定（塗り方は `anchor` と `head` の間だけ・縦線のカーソル・点滅しない・終わりの空の行も描く・ほかは空）
+/// の本文の状態
 pub(crate) fn input<'a, T: TextSource + ?Sized>(
     text: &'a T,
     selections: &'a Selections,
@@ -26,6 +28,7 @@ pub(crate) fn input<'a, T: TextSource + ?Sized>(
         current_match: None,
         changes: &[],
         invisibles: Invisibles::Hidden,
+        empty_last_line: EmptyLastLine::Counted,
     }
 }
 
