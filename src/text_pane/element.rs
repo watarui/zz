@@ -1,7 +1,7 @@
 //! 描画: 本文の画面の `Element`。Core の描くものの列（`DrawList`）を、下から次の順に GPUI の描画の API に渡す。
 //!
 //! 1. 背景・ガターの背景・現在行の背景（`paint_quad`）
-//! 2. 選択の輪郭・検索の一致の輪郭（`paint_path`）
+//! 2. 選択の輪郭・検索の一致の輪郭（`paint_path`）と、字下げの線（`paint_quad`）
 //! 3. 文字（配置した行の `paint`。画面の行の左右の端の外は切る）と、IME の変換中の文字の下線（`paint_quad`）
 //! 4. 不可視文字の記号（[`super::invisibles`]）
 //! 5. 行番号（配置した行の `paint`。右にそろえる）
@@ -18,7 +18,7 @@ use gpui_kit::{
 };
 use zz_core::layout::cursor::CursorFrame;
 use zz_core::layout::outline::{Contour, Segment, Sweep};
-use zz_core::layout::view::{CursorShape, MatchKind};
+use zz_core::layout::view::{CursorShape, GuideRole, MatchKind};
 
 use super::input::{self, Reach, TRACK_WIDTH};
 use super::invisibles::paint_invisibles;
@@ -108,6 +108,7 @@ impl Element for TextElement {
                     };
                     paint_contours(window, origin, &found.contours, color);
                 }
+                paint_guides(window, origin, frame, &colors);
                 paint_text(window, bounds, origin, frame, cx);
                 paint_composition(window, origin, frame, colors.text);
                 if let Some(marks) = &frame.marks {
@@ -146,6 +147,9 @@ struct Colors {
     caret: Hsla,
     /// 文字の色（IME の変換中の文字の下線）
     text: Hsla,
+    /// 字下げの線（カーソルのある塊の線は `active_guide`）
+    guide: Hsla,
+    active_guide: Hsla,
 }
 
 impl Colors {
@@ -164,6 +168,8 @@ impl Colors {
             thumb: theme.scrollbar_thumb,
             caret: theme.caret,
             text: theme.foreground,
+            guide: theme.border.opacity(GUIDE_OPACITY),
+            active_guide: theme.muted_foreground.opacity(ACTIVE_GUIDE_OPACITY),
         }
     }
 }
@@ -224,6 +230,30 @@ fn paint_contours(window: &mut Window, origin: Point<Pixels>, contours: &[Contou
     // 道筋を作れない（点が数でない）ときは塗らない
     if let Ok(path) = builder.build() {
         window.paint_path(path, color);
+    }
+}
+
+/// 字下げの線の濃さ（枠の色に掛ける）
+const GUIDE_OPACITY: f32 = 0.85;
+
+/// カーソルのある塊の字下げの線の濃さ（薄い文字の色に掛ける）
+const ACTIVE_GUIDE_OPACITY: f32 = 0.6;
+
+/// 字下げの線（四角は Core が決める）
+fn paint_guides(window: &mut Window, origin: Point<Pixels>, frame: &Frame, colors: &Colors) {
+    for guide in &frame.list.indent_guides {
+        let color = match guide.role {
+            GuideRole::Active => colors.active_guide,
+            GuideRole::Other => colors.guide,
+        };
+        let rect = guide.rect;
+        window.paint_quad(fill(
+            Bounds::new(
+                point(origin.x + px(rect.x), origin.y + px(rect.y)),
+                size(px(rect.width), px(rect.height)),
+            ),
+            color,
+        ));
     }
 }
 

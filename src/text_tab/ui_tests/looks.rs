@@ -1,11 +1,16 @@
-//! 見た目: 最後の改行の後ろの空の行・不可視文字
+//! 見た目: 最後の改行の後ろの空の行・不可視文字・現在行・字下げの線
+
+use std::sync::Arc;
 
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::{Background, Entity, Hsla, TestAppContext, VisualTestContext};
 use zz_core::layout::invisibles::Invisible;
+use zz_core::layout::view::GuideRole;
 
 use super::super::TextTab;
-use super::open_text;
+use super::super::testing::{open_window, selected_tab, text_pane_config};
+use super::{open_path, open_text};
+use crate::host::memory::MemoryHost;
 use crate::test_support::{keys, render};
 
 /// 最後に描いた画面の行の行番号（折り返した続きの画面の行は `None`）
@@ -120,4 +125,28 @@ fn the_cursor_line_stays_marked_in_visual_mode_going_up(cx: &mut TestAppContext)
     keys(cx, "<esc>Vk");
     let (line, cursor) = current_line_and_cursor(&tab, cx);
     assert!((line - cursor).abs() < f32::EPSILON, "{line} {cursor}");
+}
+
+fn guides(tab: &Entity<TextTab>, cx: &mut VisualTestContext) -> Vec<(f32, f32, GuideRole)> {
+    cx.update(|_, cx| tab.read(cx).pane().read(cx).drawn_guides())
+}
+
+/// 字下げで構造を表す言語のファイルは、字下げの線を引く。カーソルの行が始める塊の線は、カーソルのある塊の線
+#[gpui_kit::test]
+fn indent_guides_are_drawn_for_code(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_file("/w/a.rs", "fn f() {\n    x\n}\n"));
+    let (workspace, cx) = open_window(cx, &host, None, text_pane_config());
+    open_path(&workspace, cx, "/w/a.rs");
+    let tab = selected_tab(&workspace, cx);
+    render(cx);
+    let found = guides(&tab, cx);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].2, GuideRole::Active);
+}
+
+/// プレーンテキストには、字下げの線を引かない
+#[gpui_kit::test]
+fn plain_text_has_no_indent_guides(cx: &mut TestAppContext) {
+    let (_, tab, cx) = open_text(cx, "a\n    b\n");
+    assert_eq!(guides(&tab, cx), []);
 }

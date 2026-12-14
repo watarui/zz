@@ -647,3 +647,100 @@ fn a_huge_line_reads_only_what_is_visible() {
         }]
     );
 }
+
+/// 字下げの線の、左端・上端・カーソルのある塊の線か
+fn guides(list: &DrawList) -> Vec<(f32, f32, GuideRole)> {
+    list.indent_guides
+        .iter()
+        .map(|guide| (guide.rect.x, guide.rect.y, guide.role))
+        .collect()
+}
+
+/// 字下げの段ごとに、タブの幅の桁の所へ線を引く。カーソルの行が始める塊の線は、カーソルのある塊の線
+#[test]
+fn indent_guides_mark_each_level() {
+    let text = StringText::new("a\n    b\n        c\nd");
+    let selections = selections(&[(0, 0)], 0);
+    let input = ViewInput {
+        indent_guides: IndentGuides::Shown,
+        ..input(&text, &selections)
+    };
+    let list = render(&input, Scroll::default(), &screen(5, SoftWrap::On));
+    assert_eq!(
+        guides(&list),
+        [
+            (0.0, 20.0, GuideRole::Active),
+            (0.0, 40.0, GuideRole::Active),
+            (40.0, 40.0, GuideRole::Other),
+        ]
+    );
+    assert!(
+        list.indent_guides
+            .iter()
+            .all(
+                |guide| (guide.rect.width - GUIDE_WIDTH).abs() < f32::EPSILON
+                    && (guide.rect.height - 20.0).abs() < f32::EPSILON
+            )
+    );
+    let hidden = render(
+        &ViewInput {
+            indent_guides: IndentGuides::Hidden,
+            ..input
+        },
+        Scroll::default(),
+        &screen(5, SoftWrap::On),
+    );
+    assert_eq!(hidden.indent_guides, []);
+}
+
+/// 空白だけの行も、塊の中なら線を引く（見えている行の外の行も見て決める）
+#[test]
+fn indent_guides_run_through_blank_lines() {
+    let text = StringText::new("a\n    b\n\n    c\nd");
+    let selections = selections(&[(0, 0)], 0);
+    let input = ViewInput {
+        indent_guides: IndentGuides::Shown,
+        ..input(&text, &selections)
+    };
+    let scroll = Scroll {
+        top: LineRow { line: 2, row: 0 },
+        ..Scroll::default()
+    };
+    let list = render(&input, scroll, &screen(1, SoftWrap::On));
+    assert_eq!(guides(&list), [(0.0, 0.0, GuideRole::Other)]);
+}
+
+/// 折り返さないとき、横に送った分だけ左へずらし、画面の左の外の線は引かない
+#[test]
+fn indent_guides_shift_left_by_the_horizontal_scroll() {
+    let text = StringText::new(format!("a\n        {}", "b".repeat(40)));
+    let selections = selections(&[(0, 0)], 0);
+    let input = ViewInput {
+        indent_guides: IndentGuides::Shown,
+        ..input(&text, &selections)
+    };
+    let scroll = Scroll {
+        left: Left {
+            x: 20.0,
+            ..Left::default()
+        },
+        ..Scroll::default()
+    };
+    let list = render(&input, scroll, &screen(2, SoftWrap::Off));
+    // 0 桁の線（カーソルの行が始める塊の線）は画面の左の外。4 桁の線だけを引く
+    assert_eq!(guides(&list), [(20.0, 20.0, GuideRole::Other)]);
+}
+
+/// 折り返した続きの画面の行には、線を引かない（頭から文字がある）
+#[test]
+fn indent_guides_skip_wrapped_rows() {
+    let text = StringText::new(format!("a\n    {}", "b".repeat(30)));
+    let selections = selections(&[(0, 0)], 0);
+    let input = ViewInput {
+        indent_guides: IndentGuides::Shown,
+        ..input(&text, &selections)
+    };
+    let list = render(&input, Scroll::default(), &screen(4, SoftWrap::On));
+    assert!(list.rows.len() > 2, "{:?}", rows(&list));
+    assert_eq!(guides(&list), [(0.0, 20.0, GuideRole::Active)]);
+}

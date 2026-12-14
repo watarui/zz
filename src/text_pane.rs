@@ -37,7 +37,8 @@ use zz_core::layout::gutter::{Gutter, LineNumbers};
 use zz_core::layout::line::{ScreenPoint, offset_at};
 use zz_core::layout::scroll::{Placement, Screen, Scroll, SoftWrap, follow, place};
 use zz_core::layout::view::{
-    self, CursorRole, CursorShape, DrawList, Invisibles, SelectionShape, ViewInput, plan,
+    self, CursorRole, CursorShape, DrawList, IndentGuides, Invisibles, SelectionShape, ViewInput,
+    plan,
 };
 use zz_core::syntax::Language;
 use zz_core::text::history::EmptyLastLine;
@@ -79,6 +80,8 @@ pub(crate) struct PaneOptions {
     pub(crate) blinking: CursorBlinking,
     /// 不可視文字を記号で描くか
     pub(crate) invisibles: Invisibles,
+    /// 字下げの線を引くか
+    pub(crate) indent_guides: IndentGuides,
 }
 
 impl PaneOptions {
@@ -92,6 +95,7 @@ impl PaneOptions {
             line_numbers: LineNumbers::Shown,
             blinking: CursorBlinking::Solid,
             invisibles: Invisibles::Hidden,
+            indent_guides: IndentGuides::Hidden,
         }
     }
 }
@@ -479,6 +483,7 @@ impl TextPane {
             current_match: None,
             changes: &[],
             invisibles: self.options.invisibles,
+            indent_guides: self.options.indent_guides,
             empty_last_line: self.empty_last_line,
         };
         let shape = |piece: &Piece| {

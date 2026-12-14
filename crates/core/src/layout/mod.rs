@@ -6,6 +6,7 @@ pub mod chunks;
 pub mod click;
 pub mod cursor;
 pub mod gutter;
+pub mod indent_guides;
 pub mod invisibles;
 pub mod line;
 pub mod outline;

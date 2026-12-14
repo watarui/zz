@@ -8,7 +8,7 @@ use gpui_kit::{App, Hsla, Pixels, Point, Window};
 use zz_core::layout::cursor::CursorFrame;
 use zz_core::layout::invisibles::Invisible;
 use zz_core::layout::scroll::{LineRow, Screen};
-use zz_core::layout::view::{CursorShape, Rect};
+use zz_core::layout::view::{CursorShape, GuideRole, Rect};
 use zz_core::text::TextSource as _;
 
 use super::TextPane;
@@ -159,6 +159,18 @@ impl TextPane {
     pub(crate) fn drawn_invisibles(&self) -> Vec<Invisible> {
         self.drawn.as_ref().map_or_else(Vec::new, |drawn| {
             drawn.list.invisibles.iter().map(|mark| mark.kind).collect()
+        })
+    }
+
+    /// 最後に描いた字下げの線の、左端・上端（本文の左上から）とカーソルのある塊の線か
+    pub(crate) fn drawn_guides(&self) -> Vec<(f32, f32, GuideRole)> {
+        self.drawn.as_ref().map_or_else(Vec::new, |drawn| {
+            drawn
+                .list
+                .indent_guides
+                .iter()
+                .map(|guide| (guide.rect.x, guide.rect.y, guide.role))
+                .collect()
         })
     }
 

@@ -17,13 +17,14 @@ use super::as_f32;
 use super::cache::{LayoutCache, Part, Piece, PieceKey};
 use super::chunks::LineSpan;
 use super::cursor::{self, CursorFrame, Redraw};
+use super::indent_guides;
 use super::invisibles::Invisible;
 use super::line::LineLayout;
 use super::outline::{Contour, Span, outline};
 use super::scroll::{LineRow, Screen, Scroll, SoftWrap};
 use crate::config::CursorBlinking;
 use crate::text::history::EmptyLastLine;
-use crate::text::{Selection, Selections, TextSource, next_char};
+use crate::text::{Selection, Selections, TextSource, floor_char_boundary, next_char};
 
 /// 選択の角の半径（px）
 pub const SELECTION_RADIUS: f32 = 4.0;
@@ -71,6 +72,13 @@ pub enum Invisibles {
     Hidden,
 }
 
+/// 字下げの線を引くか
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IndentGuides {
+    Shown,
+    Hidden,
+}
+
 /// 変更箇所のマーク 1 つ（行は 0 始まり）
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ChangedLines {
@@ -98,6 +106,7 @@ pub struct ViewInput<'a, T: TextSource + ?Sized> {
     pub current_match: Option<usize>,
     pub changes: &'a [ChangedLines],
     pub invisibles: Invisibles,
+    pub indent_guides: IndentGuides,
     /// 改行で終わるテキストの後ろの空の行を、行として描くか（[`drawn_lines`]）
     pub empty_last_line: EmptyLastLine,
 }
@@ -201,6 +210,24 @@ pub struct CursorDraw {
     pub role: CursorRole,
 }
 
+/// 字下げの線の太さ（px）
+pub const GUIDE_WIDTH: f32 = 1.0;
+
+/// 字下げの線のうち、カーソルのある塊の線か（[`super::indent_guides`]）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GuideRole {
+    Active,
+    Other,
+}
+
+/// 字下げの線 1 本の、画面の行 1 つ分
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct GuideDraw {
+    /// 線の四角（左端が線を引く桁の所。幅は [`GUIDE_WIDTH`]）
+    pub rect: Rect,
+    pub role: GuideRole,
+}
+
 /// 不可視文字の記号 1 つ
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct InvisibleDraw {
@@ -296,6 +323,8 @@ pub struct DrawList {
     /// 変換中の文字の下線（変換中の文字の範囲ごとに、画面の行ごと）
     pub composition: Vec<Rect>,
     pub invisibles: Vec<InvisibleDraw>,
+    /// 字下げの線（画面の行ごとに、引く本数だけ）
+    pub indent_guides: Vec<GuideDraw>,
     pub gutter: Vec<GutterMark>,
     pub scrollbar: Scrollbar,
     /// 次に描き直す時（カーソルの点滅が決める）
@@ -405,6 +434,12 @@ pub fn view<T: TextSource + ?Sized>(
         invisibles: match input.invisibles {
             Invisibles::Shown => screen_view.invisibles(),
             Invisibles::Hidden => Vec::new(),
+        },
+        indent_guides: match input.indent_guides {
+            IndentGuides::Shown => {
+                screen_view.indent_guides(text.line_of(primary_head(input)), input.lines())
+            }
+            IndentGuides::Hidden => Vec::new(),
         },
         gutter: screen_view.gutter(input.changes),
         scrollbar: scrollbar(input, scroll, screen, cache),
@@ -846,6 +881,65 @@ impl<T: TextSource + ?Sized> ScreenView<'_, '_, T> {
             }
         }
         found
+    }
+
+    /// 字下げの線。見えている行の字下げと、その上下の空白でない行（[`indent_guides::SCAN_LINES`] 行まで探す）から
+    /// 本数を決め、行の最初の画面の行にだけ引く（折り返した続きの画面の行は、頭から文字があるので引かない）。
+    /// `cursor_line` は主のカーソルの行、`lines` は描く行の数
+    fn indent_guides(&self, cursor_line: usize, lines: usize) -> Vec<GuideDraw> {
+        let (Some(first), Some(last)) = (self.rows.first(), self.rows.last()) else {
+            return Vec::new();
+        };
+        let width = self.screen.tab_width.get();
+        let indent = |line: usize| indent_guides::indent_columns(&self.line_head(line), width);
+        let shown = first.line..last.line + 1;
+        let indents: Vec<Option<usize>> = shown.clone().map(indent).collect();
+        let above = (first.line.saturating_sub(indent_guides::SCAN_LINES)..first.line)
+            .rev()
+            .find_map(indent)
+            .unwrap_or(0);
+        let below = (shown.end..lines.min(shown.end + indent_guides::SCAN_LINES))
+            .find_map(indent)
+            .unwrap_or(0);
+        let cursor = shown
+            .contains(&cursor_line)
+            .then(|| cursor_line - first.line);
+        let guides = indent_guides::guides(&indents, above, below, width, cursor);
+        let step = as_f32(super::as_f64(width)) * self.screen.space_width;
+        self.rows
+            .iter()
+            .filter(|row| row.nth == 0)
+            .flat_map(|row| {
+                let line = guides
+                    .get(row.line - first.line)
+                    .copied()
+                    .unwrap_or_default();
+                (0..line.count).filter_map(move |level| {
+                    let x = as_f32(f64::from(step * as_f32(super::as_f64(level))) - row.origin);
+                    (0.0..self.screen.width).contains(&x).then_some(GuideDraw {
+                        rect: Rect {
+                            x,
+                            y: row.y,
+                            width: GUIDE_WIDTH,
+                            height: self.screen.line_height,
+                        },
+                        role: if line.active == Some(level) {
+                            GuideRole::Active
+                        } else {
+                            GuideRole::Other
+                        },
+                    })
+                })
+            })
+            .collect()
+    }
+
+    /// 行 `line` の頭（字下げを数えるのに足りる分。[`indent_guides::SCAN_BYTES`] までを、文字の境目で切る）
+    fn line_head(&self, line: usize) -> String {
+        let span = LineSpan::of(self.text, line);
+        let end = span.start + span.len.min(indent_guides::SCAN_BYTES);
+        self.text
+            .slice(span.start..floor_char_boundary(self.text, end).max(span.start))
     }
 
     fn gutter(&self, changes: &[ChangedLines]) -> Vec<GutterMark> {

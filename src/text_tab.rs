@@ -29,7 +29,7 @@ use zz_core::config::AppConfig;
 use zz_core::key::Millis;
 use zz_core::layout::gutter::LineNumbers;
 use zz_core::layout::scroll::SoftWrap;
-use zz_core::layout::view::Invisibles;
+use zz_core::layout::view::{IndentGuides, Invisibles};
 use zz_core::text::history::Revision;
 use zz_core::text::{RopeText, TextSource as _};
 use zz_core::vim::{Editing, Event, HeadlessEditor, Pressed, TabRequest, Taken, VimEffect};
@@ -374,7 +374,8 @@ impl TextTab {
 }
 
 /// 本文の画面の見せ方: 折り返し・タブの幅・行番号は付帯情報（このタブで切り替えていなければ設定）から、カーソルの
-/// 上下の余白はタブの本文と同じ値、点滅は設定から。不可視文字は付帯情報（大きいテキストでなければ見せる）から
+/// 上下の余白はタブの本文と同じ値、点滅は設定から。不可視文字は付帯情報（大きいテキストでなければ見せる）から。
+/// 字下げの線は、字下げで構造を表す言語（プレーンテキスト以外）でだけ引く（文書の画面と同じ）
 fn pane_options(document: &Document, config: &AppConfig) -> PaneOptions {
     PaneOptions {
         soft_wrap: if document.soft_wraps(config) {
@@ -394,6 +395,11 @@ fn pane_options(document: &Document, config: &AppConfig) -> PaneOptions {
             Invisibles::Shown
         } else {
             Invisibles::Hidden
+        },
+        indent_guides: if document.language().is_plain() {
+            IndentGuides::Hidden
+        } else {
+            IndentGuides::Shown
         },
     }
 }

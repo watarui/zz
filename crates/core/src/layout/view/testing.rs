@@ -2,7 +2,9 @@
 
 use std::ops::Range;
 
-use super::{CursorShape, DrawList, Invisibles, SelectionShape, ViewInput, plan, view};
+use super::{
+    CursorShape, DrawList, IndentGuides, Invisibles, SelectionShape, ViewInput, plan, view,
+};
 use crate::config::CursorBlinking;
 use crate::layout::cache::LayoutCache;
 use crate::layout::cache::testing::measure_piece;
@@ -28,6 +30,7 @@ pub(crate) fn input<'a, T: TextSource + ?Sized>(
         current_match: None,
         changes: &[],
         invisibles: Invisibles::Hidden,
+        indent_guides: IndentGuides::Hidden,
         empty_last_line: EmptyLastLine::Counted,
     }
 }
