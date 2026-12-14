@@ -1,0 +1,280 @@
+//! 本文の画面だけを見えないウインドウに出し、描いた描くものの列と Core の状態を、ヘルパー（[`super::testing`]）越しに
+//! 確かめるテスト
+
+use std::path::Path;
+
+use gpui_kit::{
+    AppContext as _, Context, Entity, IntoElement, Modifiers, MouseButton, ParentElement as _,
+    Render, ScrollDelta, ScrollEvent, Styled as _, TestAppContext, VisualTestContext, Window, div,
+    point, px,
+};
+use zz_core::layout::scroll::{LineRow, SoftWrap};
+
+use super::{Reach, TextPane};
+use crate::test_support::{press, render};
+
+/// 画面の幅と高さ（px）
+const WIDTH: f32 = 400.0;
+const HEIGHT: f32 = 200.0;
+
+/// 本文の画面を、決まった大きさの入れ物に入れる
+struct Frame {
+    pane: Entity<TextPane>,
+}
+
+impl Render for Frame {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .w(px(WIDTH))
+            .h(px(HEIGHT))
+            .text_size(px(10.))
+            .child(self.pane.clone())
+    }
+}
+
+/// テキスト `text`（言語はパス `path` から）を出した本文の画面
+fn open<'a>(
+    cx: &'a mut TestAppContext,
+    path: &str,
+    text: &str,
+    soft_wrap: SoftWrap,
+    reach: Reach,
+) -> (Entity<TextPane>, &'a mut VisualTestContext) {
+    cx.update(gpui_kit::init);
+    let language = crate::languages::detect_path(Path::new(path));
+    let text = gpui_kit::base::input::Rope::from(text);
+    let (frame, cx) = cx.add_window_view(|_, cx| {
+        let pane = cx.new(|cx| {
+            let mut pane = TextPane::new(soft_wrap, reach, cx);
+            pane.replace(text, &language, cx);
+            pane
+        });
+        Frame { pane }
+    });
+    let pane = cx.update(|_, cx| frame.read(cx).pane.clone());
+    cx.run_until_parked();
+    render(cx);
+    (pane, cx)
+}
+
+/// `count` 行のテキスト（`line 1` から）
+fn numbered(count: usize) -> String {
+    (1..=count)
+        .map(|line| format!("line {line}"))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn shown(pane: &Entity<TextPane>, cx: &mut VisualTestContext) -> Vec<String> {
+    cx.update(|_, cx| pane.read(cx).shown_text())
+}
+
+fn top(pane: &Entity<TextPane>, cx: &mut VisualTestContext) -> LineRow {
+    cx.update(|_, cx| pane.read(cx).top())
+}
+
+/// 画面の真ん中でホイールを `lines` 行分回す（下へは正）
+fn wheel(cx: &mut VisualTestContext, lines: f32) {
+    cx.simulate_event(ScrollEvent {
+        position: point(px(WIDTH / 2.0), px(HEIGHT / 2.0)),
+        delta: ScrollDelta::Lines(point(0.0, -lines)),
+        ..ScrollEvent::default()
+    });
+    render(cx);
+}
+
+/// 見えている行が、行番号を付けて上から出る。主のカーソルは頭にあり、その行を現在行として描く
+#[gpui_kit::test]
+fn the_text_appears_with_line_numbers(cx: &mut TestAppContext) {
+    let (pane, cx) = open(
+        cx,
+        "a.txt",
+        "alpha\nbeta\n\ngamma",
+        SoftWrap::Off,
+        Reach::Nothing,
+    );
+    let rows = cx.update(|_, cx| pane.read(cx).shown_rows());
+    let numbered: Vec<(Option<usize>, &str)> = rows
+        .iter()
+        .map(|row| (row.number, row.text.as_str()))
+        .collect();
+    assert_eq!(
+        numbered,
+        [
+            (Some(1), "alpha"),
+            (Some(2), "beta"),
+            (Some(3), ""),
+            (Some(4), "gamma"),
+        ]
+    );
+    let (cursor, rect) = cx.update(|_, cx| pane.read(cx).cursor());
+    assert_eq!(cursor, 0);
+    assert_eq!(rect.map(|rect| rect.y), Some(0.0));
+    let current = cx.update(|_, cx| pane.read(cx).current_line());
+    assert_eq!(current.map(|rect| rect.y), Some(0.0));
+}
+
+/// 置き換えると、新しいテキストを頭から出す
+#[gpui_kit::test]
+fn replacing_the_text_shows_the_new_text_from_the_top(cx: &mut TestAppContext) {
+    let (pane, cx) = open(cx, "a.txt", &numbered(100), SoftWrap::Off, Reach::Scrolling);
+    wheel(cx, 10.0);
+    assert_eq!(top(&pane, cx).line, 10);
+    cx.update(|_, cx| {
+        let language = crate::languages::detect_path(Path::new("b.txt"));
+        pane.update(cx, |pane, cx| {
+            pane.replace(gpui_kit::base::input::Rope::from("other"), &language, cx);
+        });
+    });
+    render(cx);
+    assert_eq!(top(&pane, cx), LineRow::default());
+    assert_eq!(shown(&pane, cx), ["other"]);
+}
+
+/// 折り返すと、長い行の続きは行番号のない画面の行に出る
+#[gpui_kit::test]
+fn wrapped_rows_continue_without_numbers(cx: &mut TestAppContext) {
+    let long = "word ".repeat(40);
+    let (pane, cx) = open(
+        cx,
+        "a.txt",
+        &format!("{long}\nend"),
+        SoftWrap::On,
+        Reach::Nothing,
+    );
+    let rows = cx.update(|_, cx| pane.read(cx).shown_rows());
+    assert!(rows.len() > 2, "{rows:?}");
+    assert_eq!((rows[0].line, rows[0].number), (0, Some(1)));
+    assert_eq!((rows[1].line, rows[1].number), (0, None));
+    let joined: String = rows
+        .iter()
+        .filter(|row| row.line == 0)
+        .map(|row| row.text.as_str())
+        .collect();
+    assert_eq!(joined, long);
+    assert_eq!(rows.last().map(|row| row.number), Some(Some(2)));
+}
+
+/// ホイールを回すと、見えている行が変わる。頭より上へは行かない
+#[gpui_kit::test]
+fn the_wheel_changes_the_visible_lines(cx: &mut TestAppContext) {
+    let (pane, cx) = open(cx, "a.txt", &numbered(100), SoftWrap::Off, Reach::Scrolling);
+    assert_eq!(shown(&pane, cx).first().map(String::as_str), Some("line 1"));
+    wheel(cx, 3.0);
+    assert_eq!(top(&pane, cx), LineRow { line: 3, row: 0 });
+    assert_eq!(shown(&pane, cx).first().map(String::as_str), Some("line 4"));
+    wheel(cx, -10.0);
+    assert_eq!(top(&pane, cx), LineRow::default());
+}
+
+/// キーとマウスを受けない画面は、ホイールで動かない
+#[gpui_kit::test]
+fn a_pane_without_input_ignores_the_wheel(cx: &mut TestAppContext) {
+    let (pane, cx) = open(cx, "a.txt", &numbered(100), SoftWrap::Off, Reach::Nothing);
+    wheel(cx, 3.0);
+    assert_eq!(top(&pane, cx), LineRow::default());
+}
+
+/// 上下の矢印で 1 行、Page Down で画面 1 つ分（1 行を残す）送る
+#[gpui_kit::test]
+fn keys_scroll_by_rows_and_pages(cx: &mut TestAppContext) {
+    let (pane, cx) = open(cx, "a.txt", &numbered(100), SoftWrap::Off, Reach::Scrolling);
+    cx.update(|window, cx| pane.update(cx, |pane, cx| pane.focus(window, cx)));
+    press(cx, "down");
+    render(cx);
+    assert_eq!(top(&pane, cx).line, 1);
+    let rows = shown(&pane, cx).len();
+    press(cx, "pagedown");
+    render(cx);
+    // 一部だけ見えている下の端の画面の行と、残す 1 行の分
+    assert_eq!(top(&pane, cx).line, 1 + rows - 2);
+    press(cx, "up");
+    render(cx);
+    assert_eq!(top(&pane, cx).line, rows - 2);
+}
+
+/// スクロールバーのつまみを下の端まで引くと、最後の行がいちばん上に来る
+#[gpui_kit::test]
+fn dragging_the_thumb_scrolls_to_the_end(cx: &mut TestAppContext) {
+    let (pane, cx) = open(cx, "a.txt", &numbered(100), SoftWrap::Off, Reach::Scrolling);
+    let (thumb, x) = cx.update(|_, cx| {
+        let pane = pane.read(cx);
+        (pane.thumb(), pane.track_x())
+    });
+    let thumb = thumb.unwrap_or_default();
+    let x = x.unwrap_or_default();
+    assert!(thumb.end > thumb.start, "スクロールバーがない");
+    let grab = point(px(x), px(thumb.start + 2.0));
+    cx.simulate_mouse_down(grab, MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_move(
+        point(px(x), px(HEIGHT + 50.0)),
+        MouseButton::Left,
+        Modifiers::none(),
+    );
+    cx.simulate_mouse_up(
+        point(px(x), px(HEIGHT + 50.0)),
+        MouseButton::Left,
+        Modifiers::none(),
+    );
+    render(cx);
+    assert_eq!(top(&pane, cx), LineRow { line: 99, row: 0 });
+    assert_eq!(shown(&pane, cx), ["line 100"]);
+    // 離したあとに動かしても、もう引かない
+    cx.simulate_mouse_move(point(px(x), px(10.0)), None, Modifiers::none());
+    render(cx);
+    assert_eq!(top(&pane, cx).line, 99);
+}
+
+/// Tree-sitter の言語は、裏で解析し終えてから色が付く
+#[gpui_kit::test]
+fn grammar_colors_arrive_from_the_background(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let language = crate::languages::detect_path(Path::new("a.rs"));
+    let (frame, cx) = cx.add_window_view(|_, cx| {
+        let pane = cx.new(|cx| TextPane::new(SoftWrap::Off, Reach::Nothing, cx));
+        Frame { pane }
+    });
+    let pane = cx.update(|_, cx| frame.read(cx).pane.clone());
+    cx.update(|_, cx| {
+        pane.update(cx, |pane, cx| {
+            let text = gpui_kit::base::input::Rope::from("fn main() {}\n// note");
+            pane.replace(text, &language, cx);
+        });
+    });
+    assert!(cx.update(|_, cx| pane.read(cx).is_parsing()));
+    assert_eq!(cx.update(|_, cx| pane.read(cx).line_colors(0, cx)), []);
+    cx.run_until_parked();
+    render(cx);
+    assert!(!cx.update(|_, cx| pane.read(cx).is_parsing()));
+    let colors = cx.update(|_, cx| pane.read(cx).line_colors(0, cx));
+    assert!(
+        colors.iter().any(|(range, _)| *range == (0..2)),
+        "{colors:?}"
+    );
+    assert_eq!(shown(&pane, cx), ["fn main() {}", "// note"]);
+}
+
+/// CSV の列の色は、裏で解析せずに付く
+#[gpui_kit::test]
+fn csv_columns_are_colored_without_a_worker(cx: &mut TestAppContext) {
+    let (pane, cx) = open(cx, "a.csv", "a,b,c\n1,2,3", SoftWrap::Off, Reach::Nothing);
+    assert!(!cx.update(|_, cx| pane.read(cx).is_parsing()));
+    let colors = cx.update(|_, cx| pane.read(cx).line_colors(1, cx));
+    let ranges: Vec<_> = colors.iter().map(|(range, _)| range.clone()).collect();
+    assert_eq!(ranges, [0..1, 2..3, 4..5]);
+    assert_ne!(colors[0].1, colors[1].1);
+}
+
+/// 大きいテキストでは、Tree-sitter のワーカーを作らず、色を付けない
+#[gpui_kit::test]
+fn large_text_has_no_grammar_worker(cx: &mut TestAppContext) {
+    let line = "let x = 1;\n";
+    let big = line.repeat(zz_core::app::document::LARGE_TEXT_BYTES / line.len() + 1);
+    let (pane, cx) = open(cx, "a.rs", &big, SoftWrap::Off, Reach::Nothing);
+    assert!(!cx.update(|_, cx| pane.read(cx).is_parsing()));
+    assert_eq!(cx.update(|_, cx| pane.read(cx).line_colors(0, cx)), []);
+    assert_eq!(
+        shown(&pane, cx).first().map(String::as_str),
+        Some("let x = 1;")
+    );
+}

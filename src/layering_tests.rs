@@ -44,6 +44,8 @@ const LAYERS: &[&[&str]] = &[
     &["external_command", "git", "handoff", "languages", "theme"],
     // 色分け。確かめの問い（タブの画面とウインドウが問いを出す）
     &["highlight", "prompt"],
+    // 本文の画面（Core の描くものの列を描く。色分けを使う）
+    &["text_pane"],
     // 外界への入口（Host）。ファイルシステムに触る層（ファイル・セッション・設定ファイル・最近使ったもの・`zz`
     // コマンド）は、この下の非公開のモジュール
     &["host"],

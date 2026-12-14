@@ -1,0 +1,283 @@
+//! 描画: 本文の画面の `Element`。Core の描くものの列（`DrawList`）を、下から次の順に GPUI の描画の API に渡す。
+//!
+//! 1. 背景・ガターの背景・現在行の背景（`paint_quad`）
+//! 2. 選択の輪郭・検索の一致の輪郭（`paint_path`）
+//! 3. 文字（配置した行の `paint`。画面の行の左右の端の外は切る）
+//! 4. 行番号（配置した行の `paint`。右にそろえる）
+//! 5. スクロールバーのつまみ（`paint_quad`。スクロールを受ける画面だけ）
+//!
+//! 読むだけの画面なので、カーソル・不可視文字・変換中の文字の下線は描かない。色は描くたびにテーマから読む。
+
+use gpui_kit::component::ActiveTheme as _;
+use gpui_kit::{
+    App, Bounds, ContentMask, Element, ElementId, Entity, GlobalElementId, Hitbox, HitboxBehavior,
+    Hsla, InspectorElementId, LayoutId, PathBuilder, Pixels, Point, Style, TextAlign, Window, fill,
+    point, px, relative, size,
+};
+use zz_core::layout::outline::{Contour, Segment, Sweep};
+use zz_core::layout::view::MatchKind;
+
+use super::input::{self, TRACK_WIDTH};
+use super::{Frame, Look, RIGHT_PADDING, TOP_PADDING, TextPane};
+
+/// つまみの幅（px。溝の真ん中に置く）
+const THUMB_WIDTH: f32 = 6.0;
+
+/// 本文の画面を描く要素
+pub(super) struct TextElement {
+    pane: Entity<TextPane>,
+}
+
+impl TextElement {
+    pub(super) fn new(pane: Entity<TextPane>) -> Self {
+        Self { pane }
+    }
+}
+
+impl Element for TextElement {
+    type RequestLayoutState = ();
+    type PrepaintState = (Frame, Option<Hitbox>);
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, Self::RequestLayoutState) {
+        let mut style = Style::default();
+        style.size.width = relative(1.).into();
+        style.size.height = relative(1.).into();
+        (window.request_layout(style, [], cx), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        (): &mut Self::RequestLayoutState,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Self::PrepaintState {
+        let look = Look::current(window, cx);
+        let frame = self
+            .pane
+            .update(cx, |pane, cx| pane.frame(bounds, &look, window, cx));
+        let hitbox = frame
+            .scrollbar
+            .then(|| window.insert_hitbox(bounds, HitboxBehavior::Normal));
+        (frame, hitbox)
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        (): &mut Self::RequestLayoutState,
+        (frame, hitbox): &mut Self::PrepaintState,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let colors = Colors::current(cx);
+        let origin = point(
+            bounds.left() + px(frame.gutter.width),
+            bounds.top() + px(TOP_PADDING),
+        );
+        window.with_content_mask(Some(ContentMask { bounds }), |window| {
+            paint_backgrounds(window, bounds, origin, frame, &colors);
+            let text_area =
+                Bounds::from_corners(point(origin.x, bounds.top()), bounds.bottom_right());
+            window.with_content_mask(Some(ContentMask { bounds: text_area }), |window| {
+                paint_contours(window, origin, &frame.list.selections, colors.selection);
+                for found in &frame.list.matches {
+                    let color = match found.kind {
+                        MatchKind::Current => colors.selection,
+                        MatchKind::Other => colors.other_match,
+                    };
+                    paint_contours(window, origin, &found.contours, color);
+                }
+                paint_text(window, bounds, origin, frame, cx);
+            });
+            paint_numbers(window, bounds, origin, frame, cx);
+            if frame.scrollbar {
+                paint_thumb(window, bounds, frame, colors.thumb);
+            }
+        });
+        if let Some(hitbox) = hitbox {
+            input::listen(&self.pane, hitbox, window);
+        }
+    }
+}
+
+/// テーマから読む色
+struct Colors {
+    background: Hsla,
+    gutter: Option<Hsla>,
+    current_line: Option<Hsla>,
+    selection: Hsla,
+    other_match: Hsla,
+    thumb: Hsla,
+}
+
+impl Colors {
+    fn current(cx: &App) -> Self {
+        let theme = cx.theme();
+        let style = &theme.highlight_theme.style;
+        Self {
+            background: crate::highlight::editor_background(cx),
+            gutter: style.editor_gutter_background,
+            current_line: style.editor_active_line,
+            selection: theme.selection,
+            other_match: Hsla {
+                s: 0.1,
+                ..theme.selection
+            },
+            thumb: theme.scrollbar_thumb,
+        }
+    }
+}
+
+/// 背景・ガターの背景・現在行の背景（現在行は、ガターから右の空きの手前まで）
+fn paint_backgrounds(
+    window: &mut Window,
+    bounds: Bounds<Pixels>,
+    origin: Point<Pixels>,
+    frame: &Frame,
+    colors: &Colors,
+) {
+    window.paint_quad(fill(bounds, colors.background));
+    if let Some(gutter) = colors.gutter {
+        window.paint_quad(fill(
+            Bounds::new(
+                bounds.origin,
+                size(px(frame.gutter.width), bounds.size.height),
+            ),
+            gutter,
+        ));
+    }
+    if let (Some(rect), Some(color)) = (frame.list.current_line, colors.current_line) {
+        window.paint_quad(fill(
+            Bounds::new(
+                point(bounds.left(), origin.y + px(rect.y)),
+                size(bounds.size.width - px(RIGHT_PADDING), px(rect.height)),
+            ),
+            color,
+        ));
+    }
+}
+
+/// 輪郭の列を 1 つの `Path` にして、1 回塗る（輪郭どうしは重ならないので、塗りの規則によらない）
+fn paint_contours(window: &mut Window, origin: Point<Pixels>, contours: &[Contour], color: Hsla) {
+    if contours.is_empty() {
+        return;
+    }
+    let at = |p: zz_core::layout::outline::Point| point(origin.x + px(p.x), origin.y + px(p.y));
+    let mut builder = PathBuilder::fill();
+    for contour in contours {
+        builder.move_to(at(contour.start));
+        for segment in &contour.segments {
+            match *segment {
+                Segment::Line { to } => builder.line_to(at(to)),
+                Segment::Arc { to, radius, sweep } => builder.arc_to(
+                    point(px(radius), px(radius)),
+                    px(0.),
+                    false,
+                    // y が下へ増える画面では、向きの旗が立った円弧は時計回り（SVG と同じ）
+                    sweep == Sweep::Clockwise,
+                    at(to),
+                ),
+            }
+        }
+        builder.close();
+    }
+    // 道筋を作れない（点が数でない）ときは塗らない
+    if let Ok(path) = builder.build() {
+        window.paint_path(path, color);
+    }
+}
+
+/// 文字。画面の行ごとに、行の左右の端の外を切って描く（折り返した続きの画面の行は、行の全体をずらして描く）
+fn paint_text(
+    window: &mut Window,
+    bounds: Bounds<Pixels>,
+    origin: Point<Pixels>,
+    frame: &Frame,
+    cx: &mut App,
+) {
+    for (row, shapes) in frame.list.rows.iter().zip(&frame.rows) {
+        let y = origin.y + px(row.y);
+        let clip = Bounds::from_corners(
+            point(origin.x + px(row.left), bounds.top()),
+            point(origin.x + px(row.right), bounds.bottom()),
+        );
+        window.with_content_mask(Some(ContentMask { bounds: clip }), |window| {
+            for (x, line) in &shapes.pieces {
+                // 描けなかった文字列（グリフを読めない）は飛ばす
+                let _ = line.paint(
+                    point(origin.x + px(*x), y),
+                    frame.line_height,
+                    TextAlign::Left,
+                    None,
+                    window,
+                    cx,
+                );
+            }
+        });
+    }
+}
+
+/// 行番号（行番号の列の右端にそろえる）
+fn paint_numbers(
+    window: &mut Window,
+    bounds: Bounds<Pixels>,
+    origin: Point<Pixels>,
+    frame: &Frame,
+    cx: &mut App,
+) {
+    let right = bounds.left() + px(frame.gutter.numbers_right);
+    for (row, shapes) in frame.list.rows.iter().zip(&frame.rows) {
+        if let Some(number) = &shapes.number {
+            let _ = number.paint(
+                point(right - number.width, origin.y + px(row.y)),
+                frame.line_height,
+                TextAlign::Left,
+                None,
+                window,
+                cx,
+            );
+        }
+    }
+}
+
+/// スクロールバーのつまみ（溝に収まらない分があるときだけ）
+fn paint_thumb(window: &mut Window, bounds: Bounds<Pixels>, frame: &Frame, color: Hsla) {
+    let scrollbar = &frame.list.scrollbar;
+    if scrollbar.thumb_top <= 0.0 && scrollbar.thumb_bottom >= 1.0 {
+        return;
+    }
+    let track = input::track(bounds);
+    let thumb = scrollbar.thumb(f32::from(track.size.height));
+    window.paint_quad(
+        fill(
+            Bounds::new(
+                point(
+                    track.left() + px((TRACK_WIDTH - THUMB_WIDTH) / 2.0),
+                    track.top() + px(thumb.start),
+                ),
+                size(px(THUMB_WIDTH), px(thumb.end - thumb.start)),
+            ),
+            color,
+        )
+        .corner_radii(px(THUMB_WIDTH / 2.0)),
+    );
+}

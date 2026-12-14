@@ -383,6 +383,51 @@ fn files_preview_the_selected_candidate_and_open_it(cx: &mut TestAppContext) {
     assert_eq!(taken(&events), ["open /w/b.txt"]);
 }
 
+/// 3 行の中身を返す読む入口
+struct LinesPreviews;
+
+impl PreviewSource for LinesPreviews {
+    fn preview(&self, candidate: &Candidate, _: &App) -> Previewed {
+        Previewed::Now(Some(Preview::Text(vec![
+            format!("first of {}", candidate.name),
+            String::new(),
+            "third".to_string(),
+        ])))
+    }
+}
+
+/// プレビューは、本文の画面に、行番号を付けて中身の行を描く
+#[gpui_kit::test]
+fn files_preview_draws_the_lines_with_numbers(cx: &mut TestAppContext) {
+    let content = PaletteContent::Files {
+        candidates: vec![Candidate {
+            name: "a.rs".to_string(),
+            path: Some(PathBuf::from("/w/a.rs")),
+            source: Source::Directory,
+        }],
+        previews: Box::new(LinesPreviews),
+        directory: None,
+    };
+    let (view, _, cx) = open(cx, content);
+    crate::test_support::render(cx);
+    let rows = view.read_with(cx, |view, cx| match &view.content {
+        super::OpenContent::Files(files) => files.preview_pane().read(cx).shown_rows(),
+        _ => Vec::new(),
+    });
+    let shown: Vec<(Option<usize>, &str)> = rows
+        .iter()
+        .map(|row| (row.number, row.text.as_str()))
+        .collect();
+    assert_eq!(
+        shown,
+        [
+            (Some(1), "first of a.rs"),
+            (Some(2), ""),
+            (Some(3), "third")
+        ]
+    );
+}
+
 /// `memo`（開いているタブ）と `b.txt`（同じフォルダ）の 2 つを候補にしたファイルの検索
 fn two_files() -> PaletteContent {
     let candidates = vec![

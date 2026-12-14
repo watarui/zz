@@ -37,6 +37,7 @@ use zz_core::config::mode_colors::MIN_CONTRAST;
 use zz_core::sheet::Delimiter;
 use zz_core::syntax::delimited::Delimited;
 use zz_core::syntax::lines::{LineScanner, LineStates, runs};
+use zz_core::syntax::rules::RuleSet;
 use zz_core::syntax::{Engine, Language, Languages, code_block_word};
 use zz_core::text::{RopeText, StringText, TextSource};
 
@@ -243,29 +244,86 @@ impl ColumnColors {
 pub fn factory(column_colors: &ColumnColors) -> InputHighlighterFactory {
     let colors = column_colors.colors();
     Rc::new(move |language: &str| {
-        let name = SharedString::from(language.to_string());
-        if let Some(delimiter) = delimiter_for(language) {
-            let colors = colors.clone();
-            let paint =
-                move |column: usize, _: &dyn HighlightStyleResolver| column_style(&colors, column);
-            return Some(Box::new(LineHighlighter::new(
-                name,
-                Delimited::new(delimiter),
-                "highlight.table",
-                paint,
-            )) as Box<dyn InputHighlighter>);
-        }
-        let language = crate::languages::current().by_name(language.strip_prefix(RULES_PREFIX)?)?;
-        let rules = language.rules()?.clone();
-        let names = rules.clone();
-        let paint = move |scope, resolver: &dyn HighlightStyleResolver| {
-            resolve_style(resolver, names.scope_name(scope))
-        };
-        Some(
-            Box::new(LineHighlighter::new(name, rules, "highlight.rules", paint))
-                as Box<dyn InputHighlighter>,
-        )
+        Some(match line_highlighter(language, &colors)? {
+            Lines::Table(highlighter) => Box::new(highlighter) as Box<dyn InputHighlighter>,
+            Lines::Rules(highlighter) => Box::new(highlighter),
+        })
     })
+}
+
+/// 1 行ずつ色を付ける言語（CSV / TSV・ルール）の、本文の画面の色の付け方。ほかの言語は `None`
+pub(crate) fn line_coloring(
+    language: &Language,
+    column_colors: &ColumnColors,
+) -> Option<Box<dyn LineColoring>> {
+    Some(
+        match line_highlighter(&editor_language(language), &column_colors.colors())? {
+            Lines::Table(highlighter) => Box::new(highlighter) as Box<dyn LineColoring>,
+            Lines::Rules(highlighter) => Box::new(highlighter),
+        },
+    )
+}
+
+/// 1 行ずつ色を付けるもの（[`LineHighlighter`]）の、言語ごとの形
+enum Lines {
+    Table(LineHighlighter<Delimited>),
+    Rules(LineHighlighter<RuleSet>),
+}
+
+/// [`editor_language`] の名前 `language` の、1 行ずつ色を付けるもの。列ごとの色・ルールの言語でなければ `None`
+fn line_highlighter(language: &str, colors: &Rc<[Hsla]>) -> Option<Lines> {
+    let name = SharedString::from(language.to_string());
+    if let Some(delimiter) = delimiter_for(language) {
+        let colors = colors.clone();
+        let paint =
+            move |column: usize, _: &dyn HighlightStyleResolver| column_style(&colors, column);
+        return Some(Lines::Table(LineHighlighter::new(
+            name,
+            Delimited::new(delimiter),
+            "highlight.table",
+            paint,
+        )));
+    }
+    let language = crate::languages::current().by_name(language.strip_prefix(RULES_PREFIX)?)?;
+    let rules = language.rules()?.clone();
+    let names = rules.clone();
+    let paint = move |scope, resolver: &dyn HighlightStyleResolver| {
+        resolve_style(resolver, names.scope_name(scope))
+    };
+    Some(Lines::Rules(LineHighlighter::new(
+        name,
+        rules,
+        "highlight.rules",
+        paint,
+    )))
+}
+
+/// 1 行ずつ色を付けるもの（[`LineHighlighter`]）を、本文の画面が使う口。エディタコンポーネントを通さずに、
+/// テキストを置き換えて、範囲の色を聞く
+pub(crate) trait LineColoring {
+    /// テキストを置き換える（行頭の状態の覚え書きを全部捨てる）
+    fn replace(&mut self, text: &Rope);
+
+    /// テキストの範囲 `range` の色（範囲はテキストの頭からのバイト）
+    fn styles(
+        &self,
+        range: &Range<usize>,
+        resolver: &dyn HighlightStyleResolver,
+    ) -> Vec<(Range<usize>, HighlightStyle)>;
+}
+
+impl<L: LineScanner + 'static> LineColoring for LineHighlighter<L> {
+    fn replace(&mut self, text: &Rope) {
+        self.changed(text, 0);
+    }
+
+    fn styles(
+        &self,
+        range: &Range<usize>,
+        resolver: &dyn HighlightStyleResolver,
+    ) -> Vec<(Range<usize>, HighlightStyle)> {
+        InputHighlighter::styles(self, range, resolver)
+    }
 }
 
 /// 列の色（色は 1 色以上ある（[`ColumnColors`]）。列の番号で繰り返す）
@@ -484,7 +542,6 @@ fn resolve_style(resolver: &dyn HighlightStyleResolver, name: &str) -> Highlight
 #[cfg(test)]
 mod tests {
     use super::*;
-    use zz_core::syntax::rules::RuleSet;
     use zz_core::syntax::{LanguageDefinition, Languages};
     use zz_core::text::StringText;
 

@@ -1,0 +1,116 @@
+//! テストで使う: 本文の画面の Core の状態と、最後に描いた描くものの列（`DrawList`）を読むヘルパー
+
+use std::ops::Range;
+
+use gpui_kit::component::ActiveTheme as _;
+use gpui_kit::{App, Hsla, Window};
+use zz_core::layout::scroll::LineRow;
+use zz_core::layout::view::Rect;
+use zz_core::text::TextSource as _;
+
+use super::TextPane;
+use super::input::{Input, track};
+
+/// 最後に描いた画面の行 1 つ
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ShownRow {
+    pub(crate) line: usize,
+    /// 行番号（折り返した続きの画面の行は `None`）
+    pub(crate) number: Option<usize>,
+    /// その画面の行の中身
+    pub(crate) text: String,
+}
+
+impl TextPane {
+    /// 最後に描いた画面の行（まだ描いていなければ空）
+    pub(crate) fn shown_rows(&self) -> Vec<ShownRow> {
+        let Some(drawn) = &self.drawn else {
+            return Vec::new();
+        };
+        drawn
+            .list
+            .rows
+            .iter()
+            .map(|row| {
+                let start = self.text.line_start(row.line);
+                ShownRow {
+                    line: row.line,
+                    number: row.number,
+                    text: self
+                        .text
+                        .slice(start + row.bytes.start..start + row.bytes.end),
+                }
+            })
+            .collect()
+    }
+
+    /// 最後に描いた画面の行の中身
+    pub(crate) fn shown_text(&self) -> Vec<String> {
+        self.shown_rows().into_iter().map(|row| row.text).collect()
+    }
+
+    /// キーを受けるようにする（スクロールを受ける画面だけ）
+    pub(crate) fn focus(&self, window: &mut Window, cx: &mut App) {
+        if let Input::Scrolls(scrolling) = &self.input {
+            window.focus(scrolling.focus(), cx);
+        }
+    }
+
+    /// いちばん上に見えている画面の行（Core のスクロール位置）
+    pub(crate) fn top(&self) -> LineRow {
+        self.scroll.top
+    }
+
+    /// 主のカーソルの位置（テキストの頭からのバイト）と、最後に描いた描くものの列の、その四角（本文の左上から）
+    pub(crate) fn cursor(&self) -> (usize, Option<Rect>) {
+        let head = self.selections.primary().head();
+        let rect = self.drawn.as_ref().and_then(|drawn| {
+            drawn
+                .list
+                .cursors
+                .iter()
+                .find(|cursor| cursor.offset == head)
+                .map(|cursor| cursor.rect)
+        });
+        (head, rect)
+    }
+
+    /// 最後に描いた現在行の背景の四角（本文の左上から）
+    pub(crate) fn current_line(&self) -> Option<Rect> {
+        self.drawn.as_ref()?.list.current_line
+    }
+
+    /// スクロールバーのつまみの上端と下端（ウインドウの座標の px）
+    pub(crate) fn thumb(&self) -> Option<Range<f32>> {
+        let drawn = self.drawn.as_ref()?;
+        let track = track(drawn.bounds);
+        let thumb = drawn.list.scrollbar.thumb(f32::from(track.size.height));
+        let top = f32::from(track.top());
+        Some(top + thumb.start..top + thumb.end)
+    }
+
+    /// スクロールバーの溝の真ん中の x（ウインドウの座標の px）
+    pub(crate) fn track_x(&self) -> Option<f32> {
+        let drawn = self.drawn.as_ref()?;
+        let track = track(drawn.bounds);
+        Some(f32::from(track.left() + track.size.width / 2.0))
+    }
+
+    /// 裏で色分けの解析をしているか
+    pub(crate) fn is_parsing(&self) -> bool {
+        self.colors.is_parsing()
+    }
+
+    /// 行 `line` の色を付けた所（行の頭からのバイトの範囲と色）
+    pub(crate) fn line_colors(&self, line: usize, cx: &App) -> Vec<(Range<usize>, Hsla)> {
+        let start = self.text.line_start(line);
+        let end = start + self.text.line(line).len();
+        self.colors
+            .styles(&(start..end), &*cx.theme().highlight_theme)
+            .into_iter()
+            .filter_map(|(range, style)| {
+                Some((range.start - start..range.end - start, style.color?))
+            })
+            .collect()
+    }
+}

@@ -14,23 +14,25 @@
 use std::path::{Path, PathBuf};
 
 use gpui_kit::assets::IconName;
+use gpui_kit::base::input::Rope;
 use gpui_kit::component::{
     ActiveTheme as _, Icon, Sizable as _,
     command::{Command, CommandItem},
     h_flex,
-    input::{Editor, EditorState},
 };
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement as _,
-    ParentElement as _, Pixels, Styled as _, Task, TestSupportExt as _, Window, div, px, relative,
+    ParentElement as _, Pixels, Styled as _, Task, TestSupportExt as _, Window, div, px,
 };
 use zz_core::app::fuzzy::{self, FuzzyQuery, Ranked};
 use zz_core::app::go_to_file::{self, Candidate, Preview, Source};
+use zz_core::layout::scroll::SoftWrap;
+use zz_core::syntax::Language;
 
 use super::commands::{Colors, Marked};
 use super::{OpenContent, PaletteEvent, PaletteView};
 use crate::host::HostFuture;
-use crate::theme::MonoFallbacks as _;
+use crate::text_pane::{Reach, TextPane};
 
 /// プレビューの高さ（ウインドウが低いときは縮める）
 const PREVIEW_HEIGHT: f32 = 380.;
@@ -39,9 +41,6 @@ const PREVIEW_MIN_HEIGHT: f32 = 80.;
 const SEARCH_HEIGHT: f32 = 60.;
 /// ステータスバーの高さと、その上に空ける間
 const BOTTOM_SPACE: f32 = 28. + 16.;
-
-/// エディタコンポーネントに渡す、色を付けない言語の名前
-const PLAIN: &str = "text";
 
 /// 候補の中身を読む入口（ウインドウが用意する）。
 ///
@@ -69,8 +68,8 @@ pub(super) struct Files {
     previews: Box<dyn PreviewSource>,
     /// プレビューしている候補（[`Self::candidates`] の何番目か）
     previewing: Option<usize>,
-    /// プレビュー（エディタコンポーネントを読み取り専用で使い、言語の色分けをそのまま借りる）
-    editor: Entity<EditorState>,
+    /// プレビュー（読むだけの本文の画面。候補を替えるたびに中身と言語を入れ替える）
+    preview: Entity<TextPane>,
     /// 読んでいるプレビュー（届いたら出す。ほかの候補を選んだら捨てる）
     reading: Option<Task<()>>,
     /// 並べている同じフォルダのファイル（届いたら候補に足す。パレットを閉じたら捨てる）
@@ -86,15 +85,8 @@ impl Files {
         window: &mut Window,
         cx: &mut Context<PaletteView>,
     ) -> Self {
-        let editor = cx.new(|cx| {
-            let mut editor = EditorState::new(window, cx)
-                .language(PLAIN)
-                .line_number(true)
-                // 長い行は折り返さない（行の頭がそろって、ファイルの形が分かりやすい）
-                .soft_wrap(false);
-            editor.set_readonly(true, cx);
-            editor
-        });
+        // 長い行は折り返さない（行の頭がそろって、ファイルの形が分かりやすい）。キーとマウスは受けない
+        let preview = cx.new(|cx| TextPane::new(SoftWrap::Off, Reach::Nothing, cx));
         let folders = candidates.iter().map(folder).collect();
         let listing = directory.map(|listing| {
             cx.spawn_in(window, async move |this, cx| {
@@ -110,7 +102,7 @@ impl Files {
             shown: Vec::new(),
             previews,
             previewing: None,
-            editor,
+            preview,
             reading: None,
             _listing: listing,
         };
@@ -181,25 +173,25 @@ impl Files {
         self.previewing = Some(index);
         self.reading = None;
         let Some(candidate) = self.candidates.get(index) else {
-            self.set_preview(None, PLAIN.to_string(), window, cx);
+            self.set_preview(None, plain(), cx);
             return;
         };
         let language = candidate
             .path
             .as_deref()
-            .map_or_else(|| PLAIN.to_string(), preview_language);
+            .map_or_else(plain, preview_language);
         match self.previews.preview(candidate, cx) {
-            Previewed::Now(preview) => self.set_preview(preview, language, window, cx),
+            Previewed::Now(preview) => self.set_preview(preview, language, cx),
             Previewed::Later(reading) => {
                 // 前の候補の中身を残さない
-                self.set_preview(None, PLAIN.to_string(), window, cx);
+                self.set_preview(None, plain(), cx);
                 self.reading = Some(cx.spawn_in(window, async move |this, cx| {
                     let preview = reading.await;
-                    let _ = this.update_in(cx, |this, window, cx| {
+                    let _ = this.update(cx, |this, cx| {
                         if let OpenContent::Files(files) = &mut this.content
                             && files.previewing == Some(index)
                         {
-                            files.set_preview(preview, language, window, cx);
+                            files.set_preview(preview, language, cx);
                             cx.notify();
                         }
                     });
@@ -209,31 +201,27 @@ impl Files {
     }
 
     /// プレビューに中身を出す（`None` なら空）
-    fn set_preview(
-        &self,
-        preview: Option<Preview>,
-        language: String,
-        window: &mut Window,
-        cx: &mut App,
-    ) {
+    fn set_preview(&self, preview: Option<Preview>, language: Language, cx: &mut App) {
         let (text, language) = match preview {
             Some(Preview::Text(lines)) => (lines.join("\n"), language),
-            Some(Preview::Binary) => (
-                "(Not text, so there is no preview)".to_string(),
-                PLAIN.to_string(),
-            ),
-            None => (String::new(), PLAIN.to_string()),
+            Some(Preview::Binary) => ("(Not text, so there is no preview)".to_string(), plain()),
+            None => (String::new(), plain()),
         };
-        self.editor.update(cx, |editor, cx| {
-            editor.set_highlighter(language, cx);
-            editor.set_value(text, window, cx);
+        self.preview.update(cx, |pane, cx| {
+            pane.replace(Rope::from(text.as_str()), &language, cx);
         });
     }
 
     /// プレビューに出している文字（テストで確かめる）
     #[cfg(test)]
     pub(super) fn preview_text(&self, cx: &App) -> String {
-        self.editor.read(cx).value().to_string()
+        self.preview.read(cx).text()
+    }
+
+    /// プレビューの本文の画面（テストで、描いた行を確かめる）
+    #[cfg(test)]
+    pub(super) fn preview_pane(&self) -> &Entity<TextPane> {
+        &self.preview
     }
 
     /// 候補の行に出すファイル名とフォルダと、それぞれの強調する文字
@@ -308,17 +296,9 @@ impl Files {
             .border_t_1()
             .border_color(theme.border)
             .bg(theme.background)
-            .child(
-                // エディタコンポーネントは描くたびに読み取り専用かを入れ直すので、ここでも渡す
-                // （作るときの `set_readonly` だけでは、描いたあとに編集できる状態に戻る）
-                Editor::new(&self.editor)
-                    .readonly(true)
-                    .bordered(false)
-                    .h(relative(1.))
-                    .text_xs()
-                    .font_weight(crate::theme::mono_font_weight(cx))
-                    .mono_fallbacks(cx),
-            )
+            // 本文の画面は、字の大きさをここから受け継ぐ
+            .text_xs()
+            .child(self.preview.clone())
             // 出している / 隠しているかを、画面を出さないテストで確かめられるように
             .test_support()
             .into_any_element()
@@ -363,15 +343,14 @@ fn source_keyword(source: &Source) -> &'static str {
     }
 }
 
-/// プレビューのエディタコンポーネントに渡す言語名。
-///
-/// プレビューは 1 つのエディタコンポーネントを使い回す。ハイライトを差し込むと Tree-sitter の色が
-/// 使えなくなるので、Tree-sitter の文法がある言語だけ色を付け、ほか（表・ルールの言語）は色なしで見せる
-fn preview_language(path: &Path) -> String {
+/// プレビューの色付けの言語（パスの字面から決める）
+fn preview_language(path: &Path) -> Language {
     crate::languages::detect_path(path)
-        .grammar()
-        .unwrap_or(PLAIN)
-        .to_string()
+}
+
+/// 色を付けない言語（中身のないプレビューと、文字でないファイルの知らせ）
+fn plain() -> Language {
+    crate::languages::current().plain()
 }
 
 /// プレビューの高さ。ステータスバーの少し上で止まるよう、ウインドウの高さに合わせて縮める
