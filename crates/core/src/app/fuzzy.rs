@@ -21,9 +21,17 @@
 //!
 //! # 並べる順
 //!
-//! [`rank`] は、点数の高い順 → 同点なら語が打った順に現れるもの（[`FuzzyMatch::ordered`]）→ 呼ぶ側が優先するもの
-//! （最近使ったものなど）→ 名前（候補の最初の文字列）の短い順 → 元の順に並べる。
-//! 入力が空なら、優先するものを先に、残りを元の順に並べる。
+//! [`rank`] は、次の順に比べて並べる。入力が空なら、優先するものを先に、残りを元の順に並べる。
+//!
+//! 1. 点数の高い順
+//! 2. 語が打った順に現れるもの（[`FuzzyMatch::ordered`]）
+//! 3. 名前（候補の最初の文字列）で一致した語の多い順（[`FuzzyMatch::in_name`]）。訳名・探すための語・
+//!    出どころの語（`tab` `recent`）での一致は、名前での一致より下になる
+//! 4. 名前の頭か、`分類: すること` の「すること」の頭から一致した語の多い順（[`FuzzyMatch::at_start`]）
+//! 5. 一致した文字の間に挟まった文字の少ない順（[`FuzzyMatch::spread`]）
+//! 6. 呼ぶ側が優先するもの（最近使ったものなど）
+//! 7. 名前の短い順 → 元の順
+//!
 //! [`rank_by`] は「呼ぶ側が優先するもの」を、呼ぶ側が候補ごとに作る鍵にしたもの（ほかの決まりは同じ）。
 //!
 //! 語の順を問わないので、`table: sort z to a` と打つと `table: sort a to z` も満点で一致する。打った順に
@@ -55,12 +63,18 @@ pub struct FuzzyQuery {
     joined: Vec<char>,
 }
 
-/// 一致したことと、その点数・一致した文字の位置
+/// 一致したことと、その点数・並べるときに比べるもの・一致した文字の位置
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FuzzyMatch {
     pub score: usize,
     /// 語が打った順に、どれか 1 つの文字列に現れるか（同点のときに上にする）
     pub ordered: bool,
+    /// 名前（最初の文字列）で一致した語の数
+    pub in_name: usize,
+    /// 名前の頭か、名前の `: ` のすぐあと（`分類: すること` の「すること」の頭）から一致した語の数
+    pub at_start: usize,
+    /// 語ごとの、一致した文字の間に挟まった文字の数の合計（続けて一致すれば 0）
+    pub spread: usize,
     /// 一致した文字の位置（何番目の文字列か・その中のバイトの位置）。昇順で、同じ位置は 1 つだけ
     pub positions: Vec<(usize, usize)>,
 }
@@ -108,6 +122,7 @@ impl FuzzyQuery {
     pub fn matches(&self, texts: &[&str]) -> Option<FuzzyMatch> {
         let haystacks: Vec<Vec<CharCell>> = texts.iter().map(|text| cells(text)).collect();
         let mut score = 0;
+        let (mut in_name, mut at_start, mut spread) = (0, 0, 0);
         let mut positions = Vec::new();
         for word in &self.words {
             // どの文字列で一番よく一致するか（同点なら前の文字列）
@@ -121,6 +136,16 @@ impl FuzzyQuery {
             }
             let (points, text, found) = best?;
             score += points;
+            if text == 0 {
+                in_name += 1;
+                if found.first().is_some_and(|&cell| haystacks[0][cell].start) {
+                    at_start += 1;
+                }
+            }
+            spread += found
+                .windows(2)
+                .map(|pair| pair[1] - pair[0] - 1)
+                .sum::<usize>();
             positions.extend(
                 found
                     .into_iter()
@@ -136,8 +161,24 @@ impl FuzzyQuery {
         Some(FuzzyMatch {
             score,
             ordered,
+            in_name,
+            at_start,
+            spread,
             positions,
         })
+    }
+}
+
+impl FuzzyMatch {
+    /// 並べるときに比べる良さ（大きいほうが上）: 点数 → 語の順 → 名前での一致 → 頭からの一致 → 間の狭さ
+    pub(crate) fn quality(&self) -> (usize, bool, usize, usize, Reverse<usize>) {
+        (
+            self.score,
+            self.ordered,
+            self.in_name,
+            self.at_start,
+            Reverse(self.spread),
+        )
     }
 }
 
@@ -158,7 +199,7 @@ pub fn rank(query: &FuzzyQuery, candidates: &[Vec<&str>], preferred: &[usize]) -
     rank_by(query, candidates, |index| priority[index])
 }
 
-/// [`rank`] と同じ決まりで並べる。ただし同点（点数も語の順も同じ）のときに上にするものを、優先する候補の番号の
+/// [`rank`] と同じ決まりで並べる。ただし一致の良さ（[`FuzzyMatch`] の点数から間の狭さまで）が同じときに上にするものを、優先する候補の番号の
 /// 代わりに、候補の番号から作る鍵 `tie`（小さいほうが上）で決める。鍵も同じなら、名前の短い順 → 元の順。
 /// 入力が空なら、鍵の順（同じなら元の順）に並べる。
 ///
@@ -192,14 +233,8 @@ pub fn rank_by<K: Ord>(
             .first()
             .map_or(0, |name| name.chars().count())
     };
-    found.sort_by_key(|(index, found)| {
-        (
-            Reverse(found.score),
-            Reverse(found.ordered),
-            tie(*index),
-            name_length(*index),
-        )
-    });
+    found
+        .sort_by_key(|(index, found)| (Reverse(found.quality()), tie(*index), name_length(*index)));
     found
         .into_iter()
         .map(|(index, found)| Ranked {
@@ -253,20 +288,25 @@ struct CharCell {
     ch: char,
     /// 語の頭か（文字列の先頭・空白や記号の直後・小文字から大文字に変わる所）
     head: bool,
+    /// 文字列の先頭か、`: ` のすぐあとか（`分類: すること` の「すること」の頭）
+    start: bool,
 }
 
 fn cells(text: &str) -> Vec<CharCell> {
-    let mut previous: Option<char> = None;
+    // 1 つ前と 2 つ前の文字
+    let mut previous: (Option<char>, Option<char>) = (None, None);
     text.char_indices()
         .map(|(at, ch)| {
-            let head = previous.is_none_or(|previous| {
+            let head = previous.0.is_none_or(|previous| {
                 !previous.is_alphanumeric() || (previous.is_lowercase() && ch.is_uppercase())
             });
-            previous = Some(ch);
+            let start = previous.0.is_none() || previous == (Some(' '), Some(':'));
+            previous = (Some(ch), previous.0);
             CharCell {
                 at,
                 ch: lower(ch),
                 head,
+                start,
             }
         })
         .collect()
@@ -487,8 +527,39 @@ mod tests {
         assert_eq!(emphasis(&[(0, 1), (0, 99)], 0, "折り"), vec![0..3]);
     }
 
+    /// 同じ点数なら、名前で一致したものが、ほかの文字列（出どころの語 `tab` など）で一致したものより上
     #[test]
-    fn ranks_by_score_then_preference_then_shortness() {
+    fn a_match_in_the_name_ranks_above_one_in_another_text() {
+        let candidates = vec![vec!["memo", "tab"], vec!["tab: close to the right"]];
+        assert_eq!(
+            ranked("tab", &candidates, &[]),
+            ["tab: close to the right", "memo"]
+        );
+    }
+
+    /// 同じ点数なら、`分類: すること` の「すること」の頭から一致したものが、中ほどの語で一致したものより上
+    /// （名前が長くても）
+    #[test]
+    fn a_match_from_the_start_of_the_action_ranks_above_one_inside_it() {
+        let candidates = vec![
+            vec!["view: toggle soft wrap"],
+            vec!["file: save all open tabs"],
+        ];
+        assert_eq!(
+            ranked("s", &candidates, &[]),
+            ["file: save all open tabs", "view: toggle soft wrap"]
+        );
+    }
+
+    /// 同じ点数なら、一致した文字の間が狭いものが上（名前が長くても）
+    #[test]
+    fn a_tighter_match_ranks_above_a_looser_one() {
+        let candidates = vec![vec!["fxxxo"], vec!["fxo-long-name"]];
+        assert_eq!(ranked("fo", &candidates, &[]), ["fxo-long-name", "fxxxo"]);
+    }
+
+    #[test]
+    fn ranks_by_score_then_start_then_preference_then_shortness() {
         let candidates = vec![
             vec!["tab: close to the right"],
             vec!["workspace: new tab"],
@@ -497,15 +568,15 @@ mod tests {
             vec!["table: sort"],
         ];
         assert_eq!(ranked("tab cy", &candidates, &[]), ["tab bar: cycle style"]);
-        // どれも満点なので、名前の短い順
+        // どれも満点。名前の頭から一致するものが先で、その中は名前の短い順
         assert_eq!(
             ranked("tab", &candidates, &[]),
             [
                 "tab: close",
                 "table: sort",
-                "workspace: new tab",
                 "tab bar: cycle style",
                 "tab: close to the right",
+                "workspace: new tab",
             ]
         );
         // 同点なら優先するもの（優先する順）が先
@@ -642,7 +713,7 @@ mod tests {
         #[test]
         fn empty_query_matches_everything(spaces in "[ \t]{0,3}", texts in texts()) {
             let found = FuzzyQuery::new(&spaces).matches(&borrowed(&texts));
-            prop_assert_eq!(found, Some(FuzzyMatch { score: 0, ordered: true, positions: Vec::new() }));
+            prop_assert_eq!(found, Some(FuzzyMatch { score: 0, ordered: true, in_name: 0, at_start: 0, spread: 0, positions: Vec::new() }));
         }
 
         /// 一致するのは、どの語もどれかの文字列に順に現れるときだけ（素朴な実装と同じ）

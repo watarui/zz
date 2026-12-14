@@ -449,32 +449,29 @@ fn tie_order(section: Section) -> usize {
 }
 
 proptest! {
-    /// 混ぜた並びは、一致する候補（ファイルもコマンドも）をちょうど 1 回ずつ含み、点数の高い順。
-    /// 点数と語の順が同じなら段の順（[`TIE_ORDER`]）
+    /// 混ぜた並びは、一致する候補（ファイルもコマンドも）をちょうど 1 回ずつ含み、一致の良い順
+    /// （[`fuzzy::FuzzyMatch::quality`] の大きい順）。一致の良さが同じなら段の順（[`TIE_ORDER`]）
     #[test]
-    fn mixed_lists_every_match_once_by_score_then_section(owned in owned(), query in text()) {
+    fn mixed_lists_every_match_once_by_quality_then_section(owned in owned(), query in text()) {
         let commands = owned.commands();
         let files = owned.files();
         let candidates = Candidates { commands: &commands, recent_commands: &owned.recent, files: &files };
         let fuzzy_query = FuzzyQuery::new(&query);
         prop_assume!(!fuzzy_query.is_empty() && !query.starts_with('>'));
         let listed = candidates.list(&Query::parse(&query));
-        let found: Vec<(usize, bool, usize)> = listed
+        let found: Vec<_> = listed
             .iter()
             .filter_map(|listed| {
                 let found = fuzzy_query.matches(texts_of(&candidates, listed.row))?;
-                Some((found.score, found.ordered, tie_order(section_of(&candidates, listed.row))))
+                Some((found.quality(), tie_order(section_of(&candidates, listed.row))))
             })
             .collect();
         prop_assert_eq!(found.len(), listed.len());
         for pair in found.windows(2) {
-            let ((score, ordered, section), (next_score, next_ordered, next_section)) = (pair[0], pair[1]);
-            prop_assert!(score >= next_score);
-            if score == next_score {
-                prop_assert!(ordered >= next_ordered);
-                if ordered == next_ordered {
-                    prop_assert!(section <= next_section);
-                }
+            let ((quality, section), (next_quality, next_section)) = (pair[0], pair[1]);
+            prop_assert!(quality >= next_quality);
+            if quality == next_quality {
+                prop_assert!(section <= next_section);
             }
         }
         let listed_rows: HashSet<Row> = rows(&listed).into_iter().collect();

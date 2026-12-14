@@ -701,14 +701,15 @@ fn recent_commands_are_marked_while_the_query_is_empty(cx: &mut TestAppContext) 
             "tab: close",
         ]
     );
-    // どれも満点で同点なので、最近使ったものが上のまま（印は付けない）
+    // どれも満点。名前の頭から一致する 2 つの中では最近使ったものが上（印は付けない）。`workspace: new tab` は
+    // 名前の頭から一致しないので、最近使っていても下
     input(cx, "tab");
     assert_eq!(
         marked(&view, cx),
         [
             "[tab] bar: cycle style",
-            "workspace: new [tab]",
-            "[tab]: close"
+            "[tab]: close",
+            "workspace: new [tab]"
         ]
     );
 }
