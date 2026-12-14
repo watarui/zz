@@ -806,8 +806,8 @@ impl Diff {
     /// 上下に並べた一覧を作るときに折り返すか。`choice` は利用者が上のバーのボタンで選んだもの（選んでいなければ
     /// 設定に従う）、`listing` は一覧のテキストの大きさ。
     ///
-    /// CSV / TSV どうしの差分（セルごとに比べる）は、表のタブと同じく `csv.soft_wrap`（既定は折り返さない。
-    /// 行が長く数も多いので、全行を幅で測ると画面が止まる）、ほかは `editor.soft_wrap`。
+    /// CSV / TSV どうしの差分（セルごとに比べる）は、表のタブと同じく折り返さない（行が長く数も多いので、
+    /// 全行を幅で測ると画面が止まる）。ほかは `editor.soft_wrap`。
     ///
     /// 大きい一覧（[`TextSize`]）は、選んでいても設定でも、作るときは折り返さない。一覧は範囲・並べ方・向きを
     /// 切り替えるたびに作り直すので、そのたびに全行を幅で測ると、知らせも出ないまま画面が止まる。大きい一覧を
@@ -829,10 +829,10 @@ impl Diff {
         listing == TextSize::Large && choice.resolve(self.configured_soft_wrap(config))
     }
 
-    /// 設定の折り返し: CSV / TSV どうしは `csv.soft_wrap`、ほかは `editor.soft_wrap`
+    /// 設定の折り返し: CSV / TSV どうしは折り返さない、ほかは `editor.soft_wrap`
     fn configured_soft_wrap(&self, config: &AppConfig) -> bool {
         match self.granularity {
-            Granularity::Cells(_) => config.csv.soft_wrap,
+            Granularity::Cells(_) => false,
             Granularity::Characters => config.editor.soft_wrap,
         }
     }

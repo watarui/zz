@@ -118,7 +118,7 @@ fn wrapping_chosen_before_the_first_draw_is_laid_out_from_the_start(cx: &mut Tes
     }
 }
 
-/// CSV は既定で折り返さない（`csv.soft_wrap`）。ショートカットで折り返せる。設定で既定を折り返しにもできる
+/// CSV は折り返さない（設定 `editor.soft_wrap` に従わない）。ショートカットで折り返せる
 #[gpui_kit::test]
 fn csv_is_not_wrapped_by_default_and_can_be_wrapped(cx: &mut TestAppContext) {
     let text = format!("{}\nend\n", "word,".repeat(400));
@@ -131,15 +131,6 @@ fn csv_is_not_wrapped_by_default_and_can_be_wrapped(cx: &mut TestAppContext) {
     assert!(soft_wraps(&view, cx));
     let wrapped = position_of(&view, second_line, cx).y;
     assert!(unwrapped < wrapped, "{unwrapped:?} < {wrapped:?}");
-}
-
-#[gpui_kit::test]
-fn csv_wraps_from_the_start_when_the_setting_says_so(cx: &mut TestAppContext) {
-    let (view, cx) = open(cx, "a.csv", "a,b\n", |config| {
-        config.csv.table = false;
-        config.csv.soft_wrap = true;
-    });
-    assert!(soft_wraps(&view, cx));
 }
 
 /// 表で開いても、下に置いたテキストのエディタは折り返さない（大きな CSV を開くときに折り返しを計算しない）

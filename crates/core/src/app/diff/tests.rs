@@ -791,10 +791,10 @@ fn cells_are_compared_only_between_documents_with_the_same_delimiter() {
     }
 }
 
-/// CSV / TSV どうしの差分は、表のタブと同じく `csv.soft_wrap` で折り返す（既定は折り返さない）。
-/// ほかは `editor.soft_wrap`（既定は折り返す）。利用者が選んだものは、どちらでも設定より優先する
+/// CSV / TSV どうしの差分は、表のタブと同じく折り返さない。ほかは `editor.soft_wrap`（既定は折り返す）。
+/// 利用者が選んだものは、どちらでも設定より優先する
 #[test]
-fn csv_and_tsv_diffs_wrap_by_the_csv_setting() {
+fn csv_and_tsv_diffs_wrap_only_when_chosen() {
     let mut config = AppConfig::default();
     let text = Diff::new(side("前", "a\n"), side("後", "b\n")).0;
     let tables = [CSV, TSV].map(|granularity| {
@@ -813,14 +813,9 @@ fn csv_and_tsv_diffs_wrap_by_the_csv_setting() {
             "ボタンで折り返せる"
         );
     }
-    config.csv.soft_wrap = true;
     config.editor.soft_wrap = false;
     assert!(!text.soft_wraps(follow, &config, small));
     assert!(text.soft_wraps(Override::On, &config, small));
-    for table in &tables {
-        assert!(table.soft_wraps(follow, &config, small));
-        assert!(!table.soft_wraps(Override::Off, &config, small));
-    }
 }
 
 /// 大きい一覧（[`LARGE_TEXT_BYTES`] を超える）は、設定が折り返すでも、ボタンで折り返しを選んでいても、作るときは
@@ -828,31 +823,28 @@ fn csv_and_tsv_diffs_wrap_by_the_csv_setting() {
 #[test]
 fn a_large_listing_is_built_without_wrapping() {
     let mut config = AppConfig::default();
-    config.csv.soft_wrap = true;
     let text = Diff::new(side("前", "a\n"), side("後", "b\n")).0;
     let table = Diff::with_granularity(side("前", "a\n"), side("後", "b\n"), CSV).0;
     let at_the_limit = "a".repeat(LARGE_TEXT_BYTES);
     let over_the_limit = format!("{at_the_limit}a");
     let follow = Override::FollowConfig;
+    assert!(text.soft_wraps(follow, &config, TextSize::of(&at_the_limit)));
+    assert!(!text.soft_wrap_off_for_size(follow, &config, TextSize::of(&at_the_limit)));
+    assert!(!text.soft_wraps(follow, &config, TextSize::of(&over_the_limit)));
+    assert!(text.soft_wrap_off_for_size(follow, &config, TextSize::of(&over_the_limit)));
     for diff in [&text, &table] {
-        assert!(diff.soft_wraps(follow, &config, TextSize::of(&at_the_limit)));
-        assert!(!diff.soft_wrap_off_for_size(follow, &config, TextSize::of(&at_the_limit)));
-        assert!(!diff.soft_wraps(follow, &config, TextSize::of(&over_the_limit)));
-        assert!(diff.soft_wrap_off_for_size(follow, &config, TextSize::of(&over_the_limit)));
         assert!(!diff.soft_wraps(Override::On, &config, TextSize::Large));
         assert!(diff.soft_wrap_off_for_size(Override::On, &config, TextSize::Large));
         assert!(diff.soft_wraps(Override::On, &config, TextSize::Ordinary));
         assert!(!diff.soft_wrap_off_for_size(Override::Off, &config, TextSize::Large));
         assert!(!diff.soft_wraps(Override::Off, &config, TextSize::Ordinary));
     }
-    // 設定がもともと折り返さないなら、大きさのせいで折り返さないのではない（表は csv.soft_wrap）。
+    // もともと折り返さない（表はいつも）なら、大きさのせいで折り返さないのではない。
     // 選んでいれば、大きさのせいで折り返さない
+    assert!(!table.soft_wrap_off_for_size(follow, &config, TextSize::Large));
     config.editor.soft_wrap = false;
     assert!(!text.soft_wrap_off_for_size(follow, &config, TextSize::Large));
     assert!(text.soft_wrap_off_for_size(Override::On, &config, TextSize::Large));
-    assert!(table.soft_wrap_off_for_size(follow, &config, TextSize::Large));
-    config.csv.soft_wrap = false;
-    assert!(!table.soft_wrap_off_for_size(follow, &config, TextSize::Large));
 }
 
 /// CSV どうしでは、変わったセルを丸ごと、足したセルを区切り文字ごと。ふつうの比べ方（文字ごと）は今までどおり

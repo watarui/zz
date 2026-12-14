@@ -1367,13 +1367,10 @@ impl Document {
         self.weight.soft_wrap(self.configured_soft_wrap(config))
     }
 
-    /// 設定の折り返し: CSV / TSV は `csv.soft_wrap`、ほかは `editor.soft_wrap`
+    /// 設定の折り返し: CSV / TSV は折り返さない（行が長く数も多いので、折り返しの計算で開くのが遅くなる）、
+    /// ほかは `editor.soft_wrap`
     fn configured_soft_wrap(&self, config: &AppConfig) -> bool {
-        if self.language.delimiter().is_some() {
-            config.csv.soft_wrap
-        } else {
-            config.editor.soft_wrap
-        }
+        self.language.delimiter().is_none() && config.editor.soft_wrap
     }
 
     #[must_use]

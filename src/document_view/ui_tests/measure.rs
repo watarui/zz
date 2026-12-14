@@ -76,14 +76,6 @@ fn measure_large_csv(cx: &mut TestAppContext) {
     let _ = open(cx, "large.csv", &old, text_view);
     eprintln!("open as text: {:?}", started.elapsed());
 
-    // 折り返しの計算がどれだけかを見る（CSV は既定で折り返さないので、設定で折り返す）
-    let started = Instant::now();
-    let _ = open(cx, "large.csv", &old, |config| {
-        text_view(config);
-        config.csv.soft_wrap = true;
-    });
-    eprintln!("open as text with wrapping: {:?}", started.elapsed());
-
     let old: Arc<str> = old.into();
     compare(cx, "compare (0.1% of lines changed)", &old, new.into());
     for (label, every) in [

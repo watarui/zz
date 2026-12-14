@@ -744,20 +744,17 @@ fn reloaded_definition_replaces_the_language_and_highlights_again() {
     assert_eq!(document.language().name(), "Env");
 }
 
-/// CSV / TSV の折り返しの既定は `csv.soft_wrap`（既定は折り返さない）。タブで切り替えたものは設定に従わない
+/// CSV / TSV は、設定 `editor.soft_wrap` にかかわらず折り返さない。タブで切り替えたものは設定に従わない
 #[test]
-fn csv_and_tsv_wrap_by_their_own_setting() {
+fn csv_and_tsv_do_not_wrap_unless_chosen() {
     let mut config = AppConfig::default();
-    assert!(config.editor.soft_wrap && !config.csv.soft_wrap);
+    assert!(config.editor.soft_wrap);
     let mut document = Document::untitled();
     assert!(document.soft_wraps(&config));
     document.handle(DocumentEvent::SetLanguage(language("CSV")), &config);
     assert!(!document.soft_wraps(&config), "CSV は折り返さない");
     document.handle(DocumentEvent::SetLanguage(language("TSV")), &config);
     assert!(!document.soft_wraps(&config));
-    config.csv.soft_wrap = true;
-    assert!(document.soft_wraps(&config), "設定で折り返す");
-    config.csv.soft_wrap = false;
     // 折り返しのボタン・`:set wrap` は、CSV の既定から切り替える
     document.handle(
         DocumentEvent::SetOption(VimOption::Wrap, Toggle::Flip),
@@ -801,22 +798,21 @@ fn text_of(bytes: usize) -> String {
     text
 }
 
-/// 設定が折り返すでも、開いたときのテキストが 1 MiB を超えるタブは折り返さない（1 MiB ちょうどは折り返す）。
-/// CSV / TSV の設定（`csv.soft_wrap`）でも同じ
+/// 設定が折り返すでも、開いたときのテキストが 1 MiB を超えるタブは折り返さない（1 MiB ちょうどは折り返す）
 #[test]
 fn a_text_over_the_limit_opens_without_wrapping() {
     let mut config = config();
-    config.csv.soft_wrap = true;
     assert!(config.editor.soft_wrap);
-    for path in ["/tmp/a.txt", "/tmp/a.csv"] {
-        let at_the_limit = from_file(path, &decoded(&text_of(LARGE_TEXT_BYTES)));
-        assert!(at_the_limit.soft_wraps(&config), "{path}");
-        assert!(!at_the_limit.soft_wrap_off_for_size(&config), "{path}");
-        let over_the_limit = from_file(path, &decoded(&text_of(LARGE_TEXT_BYTES + 1)));
-        assert!(!over_the_limit.soft_wraps(&config), "{path}");
-        assert!(over_the_limit.soft_wrap_off_for_size(&config), "{path}");
-    }
-    // 設定がもともと折り返さないなら、大きさのせいで折り返さないのではない
+    let at_the_limit = from_file("/tmp/a.txt", &decoded(&text_of(LARGE_TEXT_BYTES)));
+    assert!(at_the_limit.soft_wraps(&config));
+    assert!(!at_the_limit.soft_wrap_off_for_size(&config));
+    let over_the_limit = from_file("/tmp/a.txt", &decoded(&text_of(LARGE_TEXT_BYTES + 1)));
+    assert!(!over_the_limit.soft_wraps(&config));
+    assert!(over_the_limit.soft_wrap_off_for_size(&config));
+    // もともと折り返さない（CSV / TSV はいつも）なら、大きさのせいで折り返さないのではない
+    let csv = from_file("/tmp/a.csv", &decoded(&text_of(LARGE_TEXT_BYTES + 1)));
+    assert!(!csv.soft_wraps(&config));
+    assert!(!csv.soft_wrap_off_for_size(&config));
     config.editor.soft_wrap = false;
     let large = from_file("/tmp/a.txt", &decoded(&text_of(LARGE_TEXT_BYTES + 1)));
     assert!(!large.soft_wraps(&config));
@@ -974,8 +970,7 @@ fn reading_again_turns_off_soft_wrap_before_the_text_is_replaced_only_when_the_w
         !reload(&mut document, "/tmp/a.txt", small),
         "折り返すようになる"
     );
-    // 言語が変わって、CSV の設定（既定は折り返さない）に従うようになった
-    assert!(!config.csv.soft_wrap);
+    // 言語が変わって、CSV になった（折り返さない）
     assert!(reload(&mut document, "/tmp/a.csv", small));
     // このタブで選んだ折り返しは、大きくなっても続く
     let mut chosen = from_file("/tmp/a.txt", &decoded(small));
@@ -1335,14 +1330,13 @@ fn with_a_line_of(bytes: usize) -> String {
 }
 
 /// いちばん長い行が 64 KiB を超えるテキストは、1 MiB 未満でも、設定が折り返すでも折り返さない（64 KiB ちょうどは
-/// 折り返す）。CSV / TSV の設定（`csv.soft_wrap`）でも同じ。不可視文字と色付けは大きさだけで決める（切らない）
+/// 折り返す）。不可視文字と色付けは大きさだけで決める（切らない）
 #[test]
 fn a_text_with_a_long_line_opens_without_wrapping() {
     use crate::layout::LONG_LINE_BYTES;
 
-    let mut config = config();
-    config.csv.soft_wrap = true;
-    for path in ["/tmp/a.json", "/tmp/a.csv"] {
+    let config = config();
+    for path in ["/tmp/a.json", "/tmp/a.rs"] {
         let at_the_limit = from_file(path, &decoded(&with_a_line_of(LONG_LINE_BYTES)));
         assert!(at_the_limit.soft_wraps(&config), "{path}");
         assert!(!at_the_limit.soft_wrap_off_for_size(&config), "{path}");
@@ -1432,8 +1426,7 @@ fn opening_a_text_with_a_long_line_tells_how_to_wrap() {
 #[test]
 fn the_large_text_notice_names_only_what_was_turned_off() {
     let large = text_of(LARGE_TEXT_BYTES + 1);
-    let mut config = config();
-    config.csv.soft_wrap = true;
+    let config = config();
     let off = |path: &str, config: &AppConfig| {
         let notice = from_file(path, &decoded(&large)).opening_notice(config);
         let Some(DocumentNotice::LargeText(off, _)) = notice else {
@@ -1451,9 +1444,10 @@ fn the_large_text_notice_names_only_what_was_turned_off() {
         nothing_to_color,
         "プレーンテキストに色はない"
     );
+    // CSV / TSV はもともと折り返さない
     let csv = TurnedOff {
-        highlight: false,
-        ..ALL_OFF
+        invisibles: true,
+        ..TurnedOff::default()
     };
     assert_eq!(off("/tmp/a.csv", &config), csv);
     let message = DocumentNotice::LargeText(csv, KeyStyle::Vim)
@@ -1462,7 +1456,6 @@ fn the_large_text_notice_names_only_what_was_turned_off() {
     assert!(!message.contains("syntax"), "{message}");
     let mut unwrapped = config.clone();
     unwrapped.editor.soft_wrap = false;
-    unwrapped.csv.soft_wrap = false;
     assert_eq!(
         off("/tmp/a.rs", &unwrapped),
         TurnedOff {
@@ -4366,10 +4359,9 @@ mod opening_model {
     }
 
     fn configs() -> impl Strategy<Value = AppConfig> {
-        (any::<bool>(), any::<bool>(), any::<bool>()).prop_map(|(soft_wrap, csv_wrap, table)| {
+        (any::<bool>(), any::<bool>()).prop_map(|(soft_wrap, table)| {
             let mut config = AppConfig::default();
             config.editor.soft_wrap = soft_wrap;
-            config.csv.soft_wrap = csv_wrap;
             config.csv.table = table;
             config
         })

@@ -481,8 +481,8 @@ fn a_large_file_of_a_rule_language_opens_without_rules(cx: &mut TestAppContext) 
     assert_eq!(editor_language(&view, cx), "zz-rules:Config");
 }
 
-/// CSV / TSV の列の色は、見えている行にだけ付けるので、大きくても付けたまま開く（不可視文字は切る。折り返しは
-/// CSV の設定 `csv.soft_wrap` が折り返すときだけ切る）。知らせは切ったものだけを挙げ、色付けには触れない
+/// CSV / TSV の列の色は、見えている行にだけ付けるので、大きくても付けたまま開く（不可視文字は切る。CSV / TSV は
+/// もともと折り返さない）。知らせは切ったものだけを挙げ、色付けには触れない
 #[gpui_kit::test]
 fn a_large_csv_keeps_its_column_colors(cx: &mut TestAppContext) {
     let mut text = String::new();
@@ -491,20 +491,11 @@ fn a_large_csv_keeps_its_column_colors(cx: &mut TestAppContext) {
     }
     let (view, cx) = open(cx, "large.csv", &text, |config| {
         config.csv.table = false;
-        assert!(!config.csv.soft_wrap);
     });
     assert_eq!(editor_language(&view, cx), "csv");
     assert_eq!(
         message(&view, cx).0,
         "Large text: invisibles are off. To turn on: :set list"
-    );
-    let (view, cx) = open(cx, "large.csv", &text, |config| {
-        config.csv.table = false;
-        config.csv.soft_wrap = true;
-    });
-    assert_eq!(
-        message(&view, cx).0,
-        "Large text: soft wrap and invisibles are off. To turn on: :set wrap, :set list"
     );
 }
 

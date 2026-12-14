@@ -322,21 +322,6 @@ fn a_csv_diff_is_not_wrapped_unless_chosen(cx: &mut TestAppContext) {
     assert_eq!(soft_wraps(&view, cx), [false]);
 }
 
-/// CSV どうしの差分は、選んでいなければ `csv.soft_wrap` に従う（`editor.soft_wrap` ではない）
-#[gpui_kit::test]
-fn a_csv_diff_follows_the_csv_wrap_setting(cx: &mut TestAppContext) {
-    let config = AppConfig::default();
-    let (view, cx) = open_csv(cx, "id,name\n1,a\n2,b\n", "id,name\n1,a\n2,B\n", config);
-    let mut config = AppConfig::default();
-    config.csv.soft_wrap = true;
-    config.editor.soft_wrap = false;
-    cx.update(|window, cx| view.update(cx, |view, cx| view.set_config(config, window, cx)));
-    cx.run_until_parked();
-    assert_eq!(soft_wraps(&view, cx), [true]);
-    click(cx, "diff-scope");
-    assert_eq!(soft_wraps(&view, cx), [true]);
-}
-
 /// 一覧のテキストが大きい（`LARGE_TEXT_BYTES` を超える）なら、設定が折り返すでも折り返さない（ファイルのタブと
 /// 同じ）。一覧を作るたびに、その一覧の大きさで決める。見せている大きい一覧でボタンを押せば折り返すが、
 /// 作り直した大きい一覧は折り返さない
