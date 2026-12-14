@@ -20,9 +20,9 @@ use std::ops::Range;
 use unicode_segmentation::UnicodeSegmentation as _;
 
 use super::UndoGroups;
-use super::engine::{block_ranges, visual_selection};
+use super::engine::{Erase, block_ranges, erased, visual_selection};
 use super::keymap;
-use super::state::{Visual, VisualKind};
+use super::state::{Mode, Visual, VisualKind};
 use super::text::{DisplayColumn, VimText};
 use super::{
     Event, ModeKind, Reaction, ScreenRows, SelectionHead, Settings, View, Viewport, Vim, VimEffect,
@@ -90,18 +90,33 @@ pub enum Editing {
 /// テキストを変える操作を止めた（[`Editing::Blocked`]。何も変えていない）
 struct Blocked;
 
-/// 1 文字を消すキーの向き（Backspace は前、Delete は後ろ）
+/// Insert モードで押した、カーソルの前か後ろを消すキー
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Erasing {
+    /// Backspace: 前の 1 文字
     Backward,
+    /// Delete: 後ろの 1 文字
     Forward,
+    /// `Ctrl-W`（前の 1 語）・`Ctrl-U`（行頭か字下げの終わりまで）。`typed` は、押したときに主のカーソルの前に、
+    /// その行でこの入力に打った長さ（バイト。入力の始まりがその行のカーソルより前になければ `None`）。どのカーソルも
+    /// 同じ文字列を打っているので、どのカーソルでも、その長さだけ前を入力の始まりとして 1 度止まる
+    Back { erase: Erase, typed: Option<usize> },
 }
 
 impl Erasing {
-    /// Insert モードで押したキー `input` が消すキーなら、その向き（`Ctrl-H` は Backspace の別名）
-    fn of(input: &KeyInput) -> Option<Self> {
+    /// Insert モードで押したキー `input` が消すキーなら、その消し方（`Ctrl-H` は Backspace の別名）。`typed` は
+    /// [`Self::Back`] の `typed`
+    fn of(input: &KeyInput, typed: Option<usize>) -> Option<Self> {
         let key = match (input.key, input.modifier) {
             (key, Modifier::None) => key,
+            (Key::Char('w'), Modifier::Control) => {
+                let erase = Erase::Word;
+                return Some(Self::Back { erase, typed });
+            }
+            (Key::Char('u'), Modifier::Control) => {
+                let erase = Erase::Line;
+                return Some(Self::Back { erase, typed });
+            }
             (Key::Char(ch), Modifier::Control) => keymap::control_alias(ch, true)?,
             _ => return None,
         };
@@ -112,12 +127,18 @@ impl Erasing {
         }
     }
 
-    /// 選択 `selection` で押したときに消す範囲: 選択があれば選択、なければカーソルの前・後ろの 1 文字（行頭・行末
-    /// なら行をつなぐ）
+    /// 選択 `selection` で押したときに消す範囲。1 文字を消すキーは、選択があれば選択、なければカーソルの前・後ろの
+    /// 1 文字（行頭・行末なら行をつなぐ）。`Ctrl-W` `Ctrl-U` は、Vim が主のカーソルで消すのと同じ決まり（[`erased`]）
+    /// で、選択があるときと消すものがないときは何も消さない（空の範囲）
     fn range(self, text: &RopeText, selection: Selection) -> Range<usize> {
         let text = VimText::new(text);
         let at = selection.range();
         match self {
+            Self::Back { .. } if !at.is_empty() => at.start..at.start,
+            Self::Back { erase, typed } => {
+                let start = typed.and_then(|typed| at.start.checked_sub(typed));
+                erased(&text, at.start, start, erase).unwrap_or(at.start..at.start)
+            }
             _ if !at.is_empty() => at,
             Self::Backward => text.previous(at.start)..at.end,
             Self::Forward => at.start..text.next(at.end).min(text.len()),
@@ -1176,7 +1197,22 @@ impl HeadlessEditor {
         let _ = self.buffer.edit(edits, &after);
     }
 
-    /// Vim が消す範囲 `range` が、主のカーソルで `erasing` のキーを押したときに消す 1 文字か（そうなら、どの
+    /// Insert モードで、主のカーソルの前に、その行でこの入力に打った長さ（バイト）。入力の始まり（Vim の
+    /// `Insstart`）がその行のカーソルより前になければ `None`（[`Erasing::Back`]）
+    fn typed_on_line(&self) -> Option<usize> {
+        let Mode::Insert(insert) = &self.vim.mode else {
+            return None;
+        };
+        let cursor = self.selection().start;
+        let text = VimText::new(self.buffer.text());
+        let line_start = text.line_range(text.line(cursor)).start;
+        insert
+            .start
+            .filter(|start| (line_start..=cursor).contains(start))
+            .map(|start| cursor - start)
+    }
+
+    /// Vim が消す範囲 `range` が、主のカーソルで `erasing` のキーを押したときに消す範囲か（そうなら、どの
     /// カーソルにも当て直す。[`Self::apply`]）
     fn erases_at_primary(&self, erasing: Option<Erasing>, range: &Range<usize>) -> bool {
         erasing.is_some_and(|erasing| {
@@ -1276,9 +1312,12 @@ impl HeadlessEditor {
             wrap: self.wrap.as_deref().map_or(Wrap::Off, Wrap::On),
             history: Some(self.buffer.history()),
         };
-        // Insert モードで押した 1 文字を消すキー（Vim は主のカーソルの所だけを消す依頼を返す。[`Self::apply`]）
+        // Insert モードで押した、カーソルの前か後ろを消すキー（Vim は主のカーソルの所だけを消す依頼を返す。
+        // [`Self::apply`]）
         let erasing = match &event {
-            Event::Key(input) if self.mode() == ModeKind::Insert => Erasing::of(input),
+            Event::Key(input) if self.mode() == ModeKind::Insert => {
+                Erasing::of(input, self.typed_on_line())
+            }
             _ => None,
         };
         // 止めたときに戻せるよう、操作の前の Vim を取っておく（止めるときだけ）
@@ -1447,7 +1486,7 @@ impl HeadlessEditor {
     /// コンパイルが通らないよう、すべての依頼を並べる）。
     ///
     /// Insert モードの打鍵で Vim が主のカーソルにだけ当てる依頼（打った 1 文字目を消す・Tab・字下げの中の
-    /// Backspace・改行した行の字下げを消す・`erasing` のキーで主のカーソルの 1 文字を消す）は、複数のカーソルなら、
+    /// Backspace・改行した行の字下げを消す・`erasing` のキーで主のカーソルの前か後ろを消す）は、複数のカーソルなら、
     /// どのカーソルにも同じ決まりで当て、どのカーソルも残す
     fn apply(
         &mut self,
@@ -1455,7 +1494,7 @@ impl HeadlessEditor {
         erasing: Option<Erasing>,
         requests: &mut Vec<VimEffect>,
     ) {
-        // 1 文字を消す依頼をどのカーソルにも当てたら、続くカーソルの移動は当てない（どのカーソルも残す）
+        // 消す依頼をどのカーソルにも当てたら、続くカーソルの移動は当てない（どのカーソルも残す）
         let mut spread = false;
         for effect in effects {
             let every = self.buffer.selections().as_slice().len() > 1;

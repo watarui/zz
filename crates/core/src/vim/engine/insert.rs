@@ -75,7 +75,7 @@ pub(super) fn shifted(position: usize, replaced: &Range<usize>, inserted: usize)
 
 /// Insert の `Ctrl-W` と `Ctrl-U` で消すもの
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Erase {
+pub(in crate::vim) enum Erase {
     /// `Ctrl-W`: カーソルの前の空白と、その前の 1 語（文字の種類が変わる所まで）
     Word,
     /// `Ctrl-U`: 行頭まで（字下げの後ろにいれば字下げは残す。Neovim の 'autoindent' のとき）
@@ -86,7 +86,7 @@ pub(super) enum Erase {
 ///
 /// - 行頭なら、前の行の改行を消す（行をつなぐ）。テキストの先頭では何も消さない（`None`）
 /// - 1 文字ずつ前へ消していき、入力を始めた位置（`start`）に着いたら 1 度止まる（もう 1 度押せばその先も消す）
-pub(super) fn erased<T: TextSource + ?Sized>(
+pub(in crate::vim) fn erased<T: TextSource + ?Sized>(
     text: &VimText<'_, T>,
     cursor: usize,
     start: Option<usize>,

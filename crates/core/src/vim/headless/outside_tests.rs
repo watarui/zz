@@ -532,6 +532,54 @@ fn vim_insert_enter_strips_the_indent_at_every_cursor() {
     assert_eq!(ranges(&editor), [7..7, 15..15]);
 }
 
+/// Insert モードの `Ctrl-W` は、どのカーソルでも、そのカーソルの前の 1 語を消す。1 回の元に戻すで全部戻る
+#[test]
+fn vim_insert_ctrl_w_reaches_every_cursor() {
+    let mut editor = editor("foo bar\nbaz qux", 0);
+    type_keys(&mut editor, "i");
+    editor.select(&cursors(&[7, 15]));
+    press_with(&mut editor, Key::Char('w'), Modifier::Control);
+    assert_eq!(text(&editor), "foo \nbaz ");
+    assert_eq!(ranges(&editor), [4..4, 9..9]);
+    editor.undo_outside_vim();
+    assert_eq!(text(&editor), "foo bar\nbaz qux");
+}
+
+/// Insert モードの `Ctrl-W` は、どのカーソルでも、そのカーソルの前に打った所で 1 度止まり、もう 1 度押せばその先も
+/// 消す
+#[test]
+fn vim_insert_ctrl_w_stops_where_typing_started_at_every_cursor() {
+    let mut editor = editor("ab\ncd", 0);
+    type_keys(&mut editor, "i");
+    editor.select(&cursors(&[2, 5]));
+    type_keys(&mut editor, "xy");
+    assert_eq!(text(&editor), "abxy\ncdxy");
+    press_with(&mut editor, Key::Char('w'), Modifier::Control);
+    assert_eq!(text(&editor), "ab\ncd");
+    assert_eq!(ranges(&editor), [2..2, 5..5]);
+    press_with(&mut editor, Key::Char('w'), Modifier::Control);
+    assert_eq!(text(&editor), "\n");
+    assert_eq!(ranges(&editor), [0..0, 1..1]);
+}
+
+/// Insert モードの `Ctrl-U` は、どのカーソルでも、その行で打った分を消し、打った分がなければ字下げの終わり（字下げの
+/// 中なら行頭）まで消す。1 回の元に戻すで、全部のカーソルの分が戻る
+#[test]
+fn vim_insert_ctrl_u_reaches_every_cursor() {
+    let mut editor = editor("  ab\n  cd", 0);
+    type_keys(&mut editor, "i");
+    editor.select(&cursors(&[4, 9]));
+    type_keys(&mut editor, "x");
+    press_with(&mut editor, Key::Char('u'), Modifier::Control);
+    assert_eq!(text(&editor), "  ab\n  cd");
+    assert_eq!(ranges(&editor), [4..4, 9..9]);
+    press_with(&mut editor, Key::Char('u'), Modifier::Control);
+    assert_eq!(text(&editor), "  \n  ");
+    assert_eq!(ranges(&editor), [2..2, 5..5]);
+    editor.undo_outside_vim();
+    assert_eq!(text(&editor), "  ab\n  cd");
+}
+
 /// Insert モードを抜ける打鍵（`jk`）は、どのカーソルの前からも打った 1 文字目を消し、カーソルを 1 つにする
 #[test]
 fn an_escape_sequence_erases_at_every_cursor() {
