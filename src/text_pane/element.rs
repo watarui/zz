@@ -17,7 +17,7 @@ use gpui_kit::{
 use zz_core::layout::outline::{Contour, Segment, Sweep};
 use zz_core::layout::view::MatchKind;
 
-use super::input::{self, TRACK_WIDTH};
+use super::input::{self, Reach, TRACK_WIDTH};
 use super::{Frame, Look, RIGHT_PADDING, TOP_PADDING, TextPane};
 
 /// つまみの幅（px。溝の真ん中に置く）
@@ -36,7 +36,7 @@ impl TextElement {
 
 impl Element for TextElement {
     type RequestLayoutState = ();
-    type PrepaintState = (Frame, Option<Hitbox>);
+    type PrepaintState = (Frame, Hitbox);
 
     fn id(&self) -> Option<ElementId> {
         None
@@ -72,9 +72,7 @@ impl Element for TextElement {
         let frame = self
             .pane
             .update(cx, |pane, cx| pane.frame(bounds, &look, window, cx));
-        let hitbox = frame
-            .scrollbar
-            .then(|| window.insert_hitbox(bounds, HitboxBehavior::Normal));
+        let hitbox = window.insert_hitbox(bounds, HitboxBehavior::Normal);
         (frame, hitbox)
     }
 
@@ -109,13 +107,11 @@ impl Element for TextElement {
                 paint_text(window, bounds, origin, frame, cx);
             });
             paint_numbers(window, bounds, origin, frame, cx);
-            if frame.scrollbar {
+            if frame.reach == Reach::Scrolling {
                 paint_thumb(window, bounds, frame, colors.thumb);
             }
         });
-        if let Some(hitbox) = hitbox {
-            input::listen(&self.pane, hitbox, window);
-        }
+        input::listen(&self.pane, hitbox, frame.reach, window);
     }
 }
 

@@ -85,8 +85,9 @@ impl Files {
         window: &mut Window,
         cx: &mut Context<PaletteView>,
     ) -> Self {
-        // 長い行は折り返さない（行の頭がそろって、ファイルの形が分かりやすい）。キーとマウスは受けない
-        let preview = cx.new(|cx| TextPane::new(SoftWrap::Off, Reach::Nothing, cx));
+        // 長い行は折り返さない（行の頭がそろって、ファイルの形が分かりやすい）。ホイールだけで動かす（キーは
+        // パレットの候補を選ぶのに使う）
+        let preview = cx.new(|cx| TextPane::new(SoftWrap::Off, Reach::Wheel, cx));
         let folders = candidates.iter().map(folder).collect();
         let listing = directory.map(|listing| {
             cx.spawn_in(window, async move |this, cx| {

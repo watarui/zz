@@ -91,7 +91,7 @@ fn the_text_appears_with_line_numbers(cx: &mut TestAppContext) {
         "a.txt",
         "alpha\nbeta\n\ngamma",
         SoftWrap::Off,
-        Reach::Nothing,
+        Reach::Wheel,
     );
     let rows = cx.update(|_, cx| pane.read(cx).shown_rows());
     let numbered: Vec<(Option<usize>, &str)> = rows
@@ -140,7 +140,7 @@ fn wrapped_rows_continue_without_numbers(cx: &mut TestAppContext) {
         "a.txt",
         &format!("{long}\nend"),
         SoftWrap::On,
-        Reach::Nothing,
+        Reach::Wheel,
     );
     let rows = cx.update(|_, cx| pane.read(cx).shown_rows());
     assert!(rows.len() > 2, "{rows:?}");
@@ -167,11 +167,25 @@ fn the_wheel_changes_the_visible_lines(cx: &mut TestAppContext) {
     assert_eq!(top(&pane, cx), LineRow::default());
 }
 
-/// キーとマウスを受けない画面は、ホイールで動かない
+/// ホイールだけを受ける画面は、スクロールバーの溝の上を押して引いても動かない
 #[gpui_kit::test]
-fn a_pane_without_input_ignores_the_wheel(cx: &mut TestAppContext) {
-    let (pane, cx) = open(cx, "a.txt", &numbered(100), SoftWrap::Off, Reach::Nothing);
-    wheel(cx, 3.0);
+fn a_wheel_only_pane_ignores_dragging_on_the_track(cx: &mut TestAppContext) {
+    let (pane, cx) = open(cx, "a.txt", &numbered(100), SoftWrap::Off, Reach::Wheel);
+    let x = cx
+        .update(|_, cx| pane.read(cx).track_x())
+        .unwrap_or_default();
+    cx.simulate_mouse_down(point(px(x), px(10.0)), MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_move(
+        point(px(x), px(HEIGHT - 10.0)),
+        MouseButton::Left,
+        Modifiers::none(),
+    );
+    cx.simulate_mouse_up(
+        point(px(x), px(HEIGHT - 10.0)),
+        MouseButton::Left,
+        Modifiers::none(),
+    );
+    render(cx);
     assert_eq!(top(&pane, cx), LineRow::default());
 }
 
@@ -231,7 +245,7 @@ fn grammar_colors_arrive_from_the_background(cx: &mut TestAppContext) {
     cx.update(gpui_kit::init);
     let language = crate::languages::detect_path(Path::new("a.rs"));
     let (frame, cx) = cx.add_window_view(|_, cx| {
-        let pane = cx.new(|cx| TextPane::new(SoftWrap::Off, Reach::Nothing, cx));
+        let pane = cx.new(|cx| TextPane::new(SoftWrap::Off, Reach::Wheel, cx));
         Frame { pane }
     });
     let pane = cx.update(|_, cx| frame.read(cx).pane.clone());
@@ -257,7 +271,7 @@ fn grammar_colors_arrive_from_the_background(cx: &mut TestAppContext) {
 /// CSV の列の色は、裏で解析せずに付く
 #[gpui_kit::test]
 fn csv_columns_are_colored_without_a_worker(cx: &mut TestAppContext) {
-    let (pane, cx) = open(cx, "a.csv", "a,b,c\n1,2,3", SoftWrap::Off, Reach::Nothing);
+    let (pane, cx) = open(cx, "a.csv", "a,b,c\n1,2,3", SoftWrap::Off, Reach::Wheel);
     assert!(!cx.update(|_, cx| pane.read(cx).is_parsing()));
     let colors = cx.update(|_, cx| pane.read(cx).line_colors(1, cx));
     let ranges: Vec<_> = colors.iter().map(|(range, _)| range.clone()).collect();
@@ -270,7 +284,7 @@ fn csv_columns_are_colored_without_a_worker(cx: &mut TestAppContext) {
 fn large_text_has_no_grammar_worker(cx: &mut TestAppContext) {
     let line = "let x = 1;\n";
     let big = line.repeat(zz_core::app::document::LARGE_TEXT_BYTES / line.len() + 1);
-    let (pane, cx) = open(cx, "a.rs", &big, SoftWrap::Off, Reach::Nothing);
+    let (pane, cx) = open(cx, "a.rs", &big, SoftWrap::Off, Reach::Wheel);
     assert!(!cx.update(|_, cx| pane.read(cx).is_parsing()));
     assert_eq!(cx.update(|_, cx| pane.read(cx).line_colors(0, cx)), []);
     assert_eq!(

@@ -1,8 +1,8 @@
 //! 入力: ホイール・スクロールバー・キーを、Core のスクロール位置（行で持つ `Scroll`）の動きに直す。
 //!
 //! 受けるのはスクロールだけ（読むだけの画面）。どれだけ動かすか（行の数え方・止まる所・つまみの位置と溝の割合の
-//! 対応）は Core が決める。キーとマウスを受けない画面（[`Reach::Nothing`]。パレットのプレビュー）では、何も
-//! 登録しない。
+//! 対応）は Core が決める。ホイールだけを受ける画面（[`Reach::Wheel`]。パレットのプレビュー）は、キー・クリック・
+//! フォーカスを受けず、つまみも描かない。
 
 use gpui_kit::{
     Bounds, Context, DispatchPhase, Entity, FocusHandle, Hitbox, KeyDownEvent, MouseButton,
@@ -17,29 +17,23 @@ use super::TextPane;
 /// スクロールバーの溝の幅（px）
 pub(super) const TRACK_WIDTH: f32 = 12.0;
 
-/// 本文の画面が、キーとマウスを受けるか
+/// 本文の画面が、どの入力でスクロールするか
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Reach {
-    /// 何も受けない（パレットのプレビュー）
-    Nothing,
-    /// スクロールだけを受ける（ホイール・スクロールバー・キー）
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "差分の一覧を本文の画面に替えるまでは、テストだけが使う"
-        )
-    )]
+    /// ホイールだけ（パレットのプレビュー）
+    Wheel,
+    /// ホイール・スクロールバー・キー
     Scrolling,
 }
 
 /// 入力の状態
 pub(super) enum Input {
-    Ignored,
+    /// ホイールだけを受ける（ホイールの端数）
+    Wheel(Wheel),
     Scrolls(Scrolling),
 }
 
-/// スクロールを受ける画面の状態
+/// ホイール・スクロールバー・キーを受ける画面の状態
 pub(super) struct Scrolling {
     focus: FocusHandle,
     wheel: Wheel,
@@ -59,7 +53,7 @@ enum Drag {
 impl Input {
     pub(super) fn new(reach: Reach, cx: &mut Context<TextPane>) -> Self {
         match reach {
-            Reach::Nothing => Self::Ignored,
+            Reach::Wheel => Self::Wheel(Wheel::default()),
             Reach::Scrolling => Self::Scrolls(Scrolling {
                 focus: cx.focus_handle(),
                 wheel: Wheel::default(),
@@ -68,9 +62,12 @@ impl Input {
         }
     }
 
-    /// スクロールを受けるか
-    pub(super) fn scrolls(&self) -> bool {
-        matches!(self, Self::Scrolls(_))
+    /// どの入力でスクロールするか
+    pub(super) fn reach(&self) -> Reach {
+        match self {
+            Self::Wheel(_) => Reach::Wheel,
+            Self::Scrolls(_) => Reach::Scrolling,
+        }
     }
 }
 
@@ -80,8 +77,9 @@ impl Scrolling {
     }
 }
 
-/// 画面 `hitbox` の上のマウスを受ける（スクロールを受ける画面だけ。描くときに毎フレーム登録する）
-pub(super) fn listen(pane: &Entity<TextPane>, hitbox: &Hitbox, window: &mut Window) {
+/// 画面 `hitbox` の上のマウスを受ける（描くときに毎フレーム登録する）。ボタンは、スクロールバーを持つ画面
+/// （`reach` が [`Reach::Scrolling`]）だけが受ける
+pub(super) fn listen(pane: &Entity<TextPane>, hitbox: &Hitbox, reach: Reach, window: &mut Window) {
     let wheel = (pane.clone(), hitbox.clone());
     window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
         let (pane, hitbox) = &wheel;
@@ -90,6 +88,9 @@ pub(super) fn listen(pane: &Entity<TextPane>, hitbox: &Hitbox, window: &mut Wind
             cx.stop_propagation();
         }
     });
+    if reach == Reach::Wheel {
+        return;
+    }
     let press = (pane.clone(), hitbox.clone());
     window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
         let (pane, hitbox) = &press;
@@ -126,7 +127,7 @@ pub(super) fn track(bounds: Bounds<Pixels>) -> Bounds<Pixels> {
 impl TextPane {
     fn scrolling(&mut self) -> Option<&mut Scrolling> {
         match &mut self.input {
-            Input::Ignored => None,
+            Input::Wheel(_) => None,
             Input::Scrolls(scrolling) => Some(scrolling),
         }
     }
@@ -138,12 +139,10 @@ impl TextPane {
         };
         let screen = drawn.screen;
         let delta = delta.pixel_delta(px(screen.line_height));
-        let Some(scrolling) = self.scrolling() else {
-            return;
+        let wheel = match &mut self.input {
+            Input::Wheel(wheel) | Input::Scrolls(Scrolling { wheel, .. }) => wheel,
         };
-        let rows = scrolling
-            .wheel
-            .rows(-f32::from(delta.y), screen.line_height);
+        let rows = wheel.rows(-f32::from(delta.y), screen.line_height);
         let scroll = self.scroll.down(rows, &self.text, &self.layout).right(
             -f64::from(f32::from(delta.x)),
             &screen,

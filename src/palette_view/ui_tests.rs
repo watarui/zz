@@ -11,7 +11,8 @@ use std::rc::Rc;
 use gpui_kit::base::input::Undo;
 use gpui_kit::test::{ElementSnapshot, TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{
-    Action as _, App, Bounds, Entity, Pixels, Role, TestAppContext, VisualTestContext, px,
+    Action as _, App, Bounds, Entity, Pixels, Role, ScrollDelta, ScrollEvent, TestAppContext,
+    VisualTestContext, point, px,
 };
 use zz_core::app::ex_palette::RecentExCommands;
 use zz_core::app::go_to_file::{Candidate, Preview, Source};
@@ -426,6 +427,50 @@ fn files_preview_draws_the_lines_with_numbers(cx: &mut TestAppContext) {
             (Some(3), "third")
         ]
     );
+}
+
+/// 100 行の中身を返す読む入口
+struct LongPreviews;
+
+impl PreviewSource for LongPreviews {
+    fn preview(&self, _: &Candidate, _: &App) -> Previewed {
+        let lines = (1..=100).map(|line| format!("line {line}")).collect();
+        Previewed::Now(Some(Preview::Text(lines)))
+    }
+}
+
+/// プレビューの上でホイールを回すと、プレビューの見えている行が変わる
+#[gpui_kit::test]
+fn files_preview_scrolls_with_the_wheel(cx: &mut TestAppContext) {
+    let content = PaletteContent::Files {
+        candidates: vec![recent_file("a.txt")],
+        previews: Box::new(LongPreviews),
+        directory: None,
+    };
+    let (view, _, cx) = open(cx, content);
+    crate::test_support::render(cx);
+    let pane = view.read_with(cx, |view, _| match &view.content {
+        super::OpenContent::Files(files) => Some(files.preview_pane().clone()),
+        _ => None,
+    });
+    let Some(pane) = pane else {
+        unreachable!("ファイルの検索を開いている");
+    };
+    let first = |cx: &mut VisualTestContext| {
+        pane.read_with(cx, |pane, _| pane.shown_text().first().cloned())
+    };
+    assert_eq!(first(cx).as_deref(), Some("line 1"));
+    let middle = pane.read_with(cx, |pane, _| pane.middle());
+    let Some(middle) = middle else {
+        unreachable!("プレビューを描いた");
+    };
+    cx.simulate_event(ScrollEvent {
+        position: middle,
+        delta: ScrollDelta::Lines(point(0.0, -3.0)),
+        ..ScrollEvent::default()
+    });
+    crate::test_support::render(cx);
+    assert_eq!(first(cx).as_deref(), Some("line 4"));
 }
 
 /// `memo`（開いているタブ）と `b.txt`（同じフォルダ）の 2 つを候補にしたファイルの検索

@@ -3,7 +3,7 @@
 use std::ops::Range;
 
 use gpui_kit::component::ActiveTheme as _;
-use gpui_kit::{App, Hsla, Window};
+use gpui_kit::{App, Hsla, Pixels, Point, Window};
 use zz_core::layout::scroll::LineRow;
 use zz_core::layout::view::Rect;
 use zz_core::text::TextSource as _;
@@ -94,6 +94,11 @@ impl TextPane {
         let drawn = self.drawn.as_ref()?;
         let track = track(drawn.bounds);
         Some(f32::from(track.left() + track.size.width / 2.0))
+    }
+
+    /// 最後に描いた画面の真ん中（ウインドウの座標）
+    pub(crate) fn middle(&self) -> Option<Point<Pixels>> {
+        Some(self.drawn.as_ref()?.bounds.center())
     }
 
     /// 裏で色分けの解析をしているか

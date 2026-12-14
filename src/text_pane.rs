@@ -93,8 +93,8 @@ pub(super) struct Frame {
     line_height: Pixels,
     /// 画面の行ごとの、配置した行
     rows: Vec<RowShapes>,
-    /// スクロールバーを描くか（スクロールを受ける画面だけ）
-    scrollbar: bool,
+    /// どの入力でスクロールするか（スクロールバーは [`Reach::Scrolling`] の画面だけが描く）
+    reach: Reach,
 }
 
 /// 画面の行 1 つの、配置した行
@@ -245,7 +245,7 @@ impl TextPane {
             gutter,
             line_height: look.line_height,
             rows,
-            scrollbar: self.input.scrolls(),
+            reach: self.input.reach(),
         }
     }
 }
@@ -325,7 +325,7 @@ impl Render for TextPane {
             .line_height(relative(LINE_HEIGHT))
             .child(TextElement::new(cx.entity()));
         match &self.input {
-            Input::Ignored => pane,
+            Input::Wheel(_) => pane,
             Input::Scrolls(scrolling) => pane
                 .track_focus(scrolling.focus())
                 .on_key_down(cx.listener(Self::key_down)),
