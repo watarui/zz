@@ -29,7 +29,7 @@ use gpui_kit::{
 use zz_core::config::{CursorBlinking, TabWidth};
 use zz_core::layout::cache::{LayoutCache, Piece, PieceKey};
 use zz_core::layout::gutter::Gutter;
-use zz_core::layout::scroll::{Screen, Scroll, SoftWrap, follow};
+use zz_core::layout::scroll::{Placement, Screen, Scroll, SoftWrap, follow, place};
 use zz_core::layout::view::{
     self, CursorShape, DrawList, Invisibles, SelectionShape, ViewInput, plan,
 };
@@ -174,6 +174,30 @@ impl TextPane {
     pub(crate) fn reveal_cursor(&mut self, cx: &mut Context<Self>) {
         self.reveal = true;
         cx.notify();
+    }
+
+    /// 画面の行 `rows` だけ下へ（負なら上へ）スクロールする（Vim の `Ctrl-E` `Ctrl-Y`）
+    pub(crate) fn scroll_rows(&mut self, rows: isize, cx: &mut Context<Self>) {
+        let scroll = self.scroll.down(rows, &self.text, &self.layout);
+        self.scroll_to(scroll, cx);
+    }
+
+    /// 主のカーソルの行を、画面の上・真ん中・下に置く（Vim の `zt` `zz` `zb`。最後に描いた画面の大きさで決める。
+    /// まだ描いていなければ何もしない）
+    pub(crate) fn place_cursor_line(&mut self, placement: Placement, cx: &mut Context<Self>) {
+        let Some(drawn) = &self.drawn else {
+            return;
+        };
+        let cursor = self.selections.primary().head();
+        let scroll = place(
+            self.scroll,
+            cursor,
+            placement,
+            &self.text,
+            &drawn.screen,
+            &self.layout,
+        );
+        self.scroll_to(scroll, cx);
     }
 
     /// キーを受けるフォーカス（ホイールだけを受ける画面にはない）

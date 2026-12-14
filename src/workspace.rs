@@ -62,7 +62,7 @@ use crate::document_view::{DocumentView, DocumentViewEvent, FileOp, Shown};
 use crate::host::{FileRead, Host, HostFuture, ReadAs, Reveal, WriteOutcome};
 use crate::host::{Session, SessionTab};
 use crate::tab_content::TabContent;
-use crate::text_tab::TextTab;
+use crate::text_tab::{TextTab, TextTabEvent};
 use crate::theme::UiFallbacks as _;
 
 mod arguments;
@@ -1398,7 +1398,7 @@ impl Workspace {
     ) -> (TabContent, Vec<Subscription>) {
         match self.text_tab_of(open) {
             TabKind::Text(opened) => {
-                let (tab, subscriptions) = self.text_tab(*opened, cx);
+                let (tab, subscriptions) = self.text_tab(id, *opened, window, cx);
                 (TabContent::Text(tab), subscriptions)
             }
             TabKind::Document(open) => {
@@ -1442,16 +1442,36 @@ impl Workspace {
         }))
     }
 
-    /// テキストのタブと、描き直す購読を作る（載せるのは呼び出し側）
+    /// テキストのタブと、タブからの頼みの購読を作る（載せるのは呼び出し側）
     fn text_tab(
-        &self,
+        &mut self,
+        id: TabId,
         opened: crate::text_tab::Opened,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> (Entity<TextTab>, Vec<Subscription>) {
         let config = self.config.clone();
         let tab = cx.new(|cx| TextTab::new(config, opened, cx));
-        // タイトルや未保存の印を描き直す
-        let subscriptions = vec![cx.observe(&tab, |_, _, cx| cx.notify())];
+        let subscriptions = vec![
+            // タイトルや未保存の印を描き直す
+            cx.observe(&tab, |_, _, cx| cx.notify()),
+            cx.subscribe_in(
+                &tab,
+                window,
+                move |this, _, event: &TextTabEvent, window, cx| match event {
+                    TextTabEvent::CloseRequested => this.request_close(id, window, cx),
+                    TextTabEvent::DiscardRequested => this.discard(id, window, cx),
+                    // Vim の処理の途中なので、終わってから動かす（タブを移るとフォーカスも移る）
+                    TextTabEvent::Tabs(request) => {
+                        let request = request.clone();
+                        Self::later(window, cx, move |this, window, cx| {
+                            this.tab_request(request, window, cx);
+                        });
+                    }
+                    TextTabEvent::PersistRequested => this.schedule_persist(cx),
+                },
+            ),
+        ];
         (tab, subscriptions)
     }
 
@@ -1494,7 +1514,7 @@ impl Workspace {
             opened.cursor =
                 cli::offset_at(&zz_core::text::StringText::new(&*opened.text), position);
         }
-        let (tab, subscriptions) = self.text_tab(opened, cx);
+        let (tab, subscriptions) = self.text_tab(id, opened, window, cx);
         let content = TabContent::Text(tab);
         if self.tabs.selected() == id && self.palette.is_none() {
             content.on_selected(window, cx);

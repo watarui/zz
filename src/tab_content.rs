@@ -141,7 +141,7 @@ impl TabContent {
     pub fn on_left(&self, window: &mut Window, cx: &mut App) {
         match self {
             Self::Document(view) => view.update(cx, |view, cx| view.on_left(window, cx)),
-            Self::Text(_) => {}
+            Self::Text(tab) => tab.update(cx, |tab, cx| tab.on_left(window, cx)),
             Self::Diff(view) => view.update(cx, |view, cx| view.on_left(window, cx)),
         }
     }

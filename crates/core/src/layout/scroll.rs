@@ -270,6 +270,41 @@ pub fn follow<T: TextSource + ?Sized>(
     Scroll { top, left }
 }
 
+/// カーソルの行を置く所（Vim の `zt` `zz` `zb`）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Placement {
+    Top,
+    Center,
+    Bottom,
+}
+
+/// カーソル（テキストの頭からのバイトの位置 `cursor`）の行を、画面の上・真ん中・下に置くスクロール位置。上下に
+/// [`Screen::margin`] の画面の行を空ける。折り返した行は、行の全部の画面の行を 1 つとして置く。真ん中は、割り
+/// 切れなければ下側を 1 つ多く残す（10 の画面の行に 1 行なら、上に 4、下に 5。Neovim と同じ）。横に送った量は
+/// 変えない。測っていない行は、画面の行 1 つと数える
+#[must_use]
+pub fn place<T: TextSource + ?Sized>(
+    scroll: Scroll,
+    cursor: usize,
+    placement: Placement,
+    text: &T,
+    screen: &Screen,
+    cache: &LayoutCache,
+) -> Scroll {
+    let line = text.line_of(cursor);
+    let rows = screen.rows();
+    let line_rows = cache.row_count(line);
+    let above = match placement {
+        Placement::Top => screen.margin(),
+        Placement::Center => rows.saturating_sub(line_rows + 1) / 2,
+        Placement::Bottom => rows.saturating_sub(screen.margin() + line_rows),
+    };
+    Scroll {
+        top: up(LineRow { line, row: 0 }, above, cache),
+        ..scroll
+    }
+}
+
 fn follow_top(top: LineRow, cursor: LineRow, screen: &Screen, cache: &LayoutCache) -> LineRow {
     let rows = screen.rows();
     let margin = screen.margin();
@@ -494,6 +529,50 @@ mod tests {
             top: LineRow { line, row: 0 },
             ..Scroll::default()
         }
+    }
+
+    /// `zt` `zz` `zb`: カーソルの行を、余白（3）を空けて上・真ん中・下に置く。頭より上へは行かない
+    #[test]
+    fn placing_the_cursor_line_leaves_the_margin() {
+        let text = lines(100);
+        let screen = screen(10, SoftWrap::On);
+        let cache = LayoutCache::default();
+        let cursor = text.line_start(50);
+        let at =
+            |placement| place(Scroll::default(), cursor, placement, &text, &screen, &cache).top;
+        assert_eq!(at(Placement::Top), LineRow { line: 47, row: 0 });
+        assert_eq!(at(Placement::Center), LineRow { line: 46, row: 0 });
+        assert_eq!(at(Placement::Bottom), LineRow { line: 44, row: 0 });
+        let near_top = text.line_start(1);
+        let top = place(
+            Scroll::default(),
+            near_top,
+            Placement::Bottom,
+            &text,
+            &screen,
+            &cache,
+        );
+        assert_eq!(top.top, LineRow::default());
+    }
+
+    /// 折り返した行は、行の全部の画面の行を 1 つとして下に置く
+    #[test]
+    fn placing_a_wrapped_line_at_the_bottom_shows_all_its_rows() {
+        let text = StringText::new(format!("{}{}\nb", "x\n".repeat(20), "a".repeat(45)));
+        let screen = screen(10, SoftWrap::On);
+        let mut cache = LayoutCache::default();
+        measure(&mut cache, 20, &"a".repeat(45), &screen);
+        let cursor = text.line_start(20);
+        let scroll = place(
+            Scroll::default(),
+            cursor,
+            Placement::Bottom,
+            &text,
+            &screen,
+            &cache,
+        );
+        // 3 つの画面の行と、下の余白 3 で、上に 4
+        assert_eq!(scroll.top, LineRow { line: 16, row: 0 });
     }
 
     /// 行 `line` の頭にカーソルを置いて動かした、いちばん上の行（どの行も画面の行 1 つ）

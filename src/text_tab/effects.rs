@@ -1,0 +1,105 @@
+//! Vim が返した依頼のうち、Core の画面のないエディタが当てなかったもの（テキストに関わらないもの）を実行する。
+//!
+//! 保存・読み直し・`:r`・外部コマンド・`:norm` と `:g`・`:set`・`:pwd` は、まだこの画面では使えないと知らせる。
+
+use gpui_kit::{ClipboardItem, Context, Window};
+use zz_core::app::document::CloseCheck;
+use zz_core::app::status_notice::Severity;
+use zz_core::layout::scroll::Placement;
+use zz_core::message;
+use zz_core::vim::{ScreenPosition, VimEffect};
+
+use super::{ClipboardState, TextTab, TextTabEvent};
+use crate::text_pane::TextPane;
+
+impl TextTab {
+    /// キーを渡したあと: 変わったテキストと選択を本文の画面に渡し、スクロールの依頼がなければカーソルが見えるように
+    /// スクロールしてもらい、残りの依頼を実行する
+    pub(super) fn after_press(
+        &mut self,
+        requests: Vec<VimEffect>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.show_text(cx) {
+            cx.emit(TextTabEvent::PersistRequested);
+        }
+        self.show_selections(cx);
+        if !requests.iter().any(VimEffect::scrolls_view) {
+            self.pane.update(cx, TextPane::reveal_cursor);
+        }
+        for effect in requests {
+            self.run(effect, window, cx);
+        }
+        cx.notify();
+    }
+
+    /// 依頼を 1 つ実行する（依頼を足したら、ここで分けるまでコンパイルが通らないよう、すべての依頼を並べる）
+    fn run(&mut self, effect: VimEffect, window: &mut Window, cx: &mut Context<Self>) {
+        match effect {
+            VimEffect::Notify(notice) => {
+                let severity = Severity::of_error(notice.is_error());
+                self.set_notice(notice.to_string(), severity);
+            }
+            VimEffect::CopyToClipboard { text, .. } => {
+                cx.write_to_clipboard(ClipboardItem::new_string(text.into_inner()));
+                self.clipboard = ClipboardState::Unread;
+            }
+            VimEffect::Close => cx.emit(TextTabEvent::CloseRequested),
+            VimEffect::Discard => cx.emit(TextTabEvent::DiscardRequested),
+            VimEffect::Exit(_) => match self.close_check() {
+                CloseCheck::Close => cx.emit(TextTabEvent::CloseRequested),
+                CloseCheck::Confirm(_) | CloseCheck::AfterWriting(_) => self.unavailable(":x"),
+            },
+            VimEffect::Tabs(request) => cx.emit(TextTabEvent::Tabs(request)),
+            VimEffect::ScrollLines(lines) => {
+                self.pane.update(cx, |pane, cx| pane.scroll_rows(lines, cx));
+            }
+            VimEffect::ScrollCursorTo(position) => {
+                let placement = match position {
+                    ScreenPosition::Top => Placement::Top,
+                    ScreenPosition::Center => Placement::Center,
+                    ScreenPosition::Bottom => Placement::Bottom,
+                };
+                self.pane
+                    .update(cx, |pane, cx| pane.place_cursor_line(placement, cx));
+            }
+            VimEffect::RunApp(command) => match crate::registry::action(command) {
+                Some(action) => window.dispatch_action(action, cx),
+                None => log::error!("vim.command_without_action command={}", command.as_str()),
+            },
+            VimEffect::Write(_) => self.unavailable(":w"),
+            VimEffect::WriteCopy { .. } => self.unavailable(":w {file}"),
+            VimEffect::SaveAs { .. } => self.unavailable(":saveas"),
+            VimEffect::Revert => self.unavailable(":e!"),
+            VimEffect::ShowDirectory => self.unavailable(":pwd"),
+            VimEffect::InsertLines { .. } => self.unavailable(":r"),
+            VimEffect::RunExternal(_) | VimEffect::FilterThroughExternal { .. } => {
+                self.unavailable(":!");
+            }
+            VimEffect::RunNormal { .. } => self.unavailable(":normal"),
+            VimEffect::SetOption(..) | VimEffect::SetTabWidth(_) => self.unavailable(":set"),
+            // テキスト・選択・元に戻すの依頼は、Core の画面のないエディタが当てて、ここへは来ない。コマンドラインは
+            // 画面の側の入力欄を使わない（打っている文字は Core が持ち、画面の下の 1 行に出す）
+            VimEffect::OpenCommandLine(_)
+            | VimEffect::MoveCursor(_)
+            | VimEffect::Select(_)
+            | VimEffect::SelectBlock(_)
+            | VimEffect::Replace { .. }
+            | VimEffect::EraseTypedEscape
+            | VimEffect::BreakLine { .. }
+            | VimEffect::InsertTab { .. }
+            | VimEffect::IndentBackspace { .. }
+            | VimEffect::CursorBeforeChange(_)
+            | VimEffect::Undo
+            | VimEffect::Redo
+            | VimEffect::DropRedo => {}
+        }
+    }
+
+    /// まだこの画面では使えないと知らせる（`command` は Vim のコマンドの書き方）
+    fn unavailable(&mut self, command: &str) {
+        let text = message!("Not available in this view yet: {}", command).to_string();
+        self.set_notice(text, Severity::Error);
+    }
+}

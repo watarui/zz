@@ -5,7 +5,7 @@ use std::ops::Range;
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::{App, Hsla, Pixels, Point, Window};
 use zz_core::layout::scroll::LineRow;
-use zz_core::layout::view::Rect;
+use zz_core::layout::view::{CursorShape, Rect};
 use zz_core::text::TextSource as _;
 
 use super::TextPane;
@@ -73,6 +73,25 @@ impl TextPane {
                 .map(|cursor| cursor.rect)
         });
         (head, rect)
+    }
+
+    /// 最後に描いたカーソルの位置と形
+    pub(crate) fn drawn_cursors(&self) -> Vec<(usize, CursorShape)> {
+        self.drawn.as_ref().map_or_else(Vec::new, |drawn| {
+            drawn
+                .list
+                .cursors
+                .iter()
+                .map(|cursor| (cursor.offset, cursor.shape))
+                .collect()
+        })
+    }
+
+    /// 最後に描いた選択の輪郭の数
+    pub(crate) fn selection_contours(&self) -> usize {
+        self.drawn
+            .as_ref()
+            .map_or(0, |drawn| drawn.list.selections.len())
     }
 
     /// 最後に描いた現在行の背景の四角（本文の左上から）

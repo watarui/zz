@@ -1,4 +1,4 @@
-//! テキストのタブの画面を出さないテスト: 設定での切り替え・セッション・閉じる前の確かめ
+//! テキストのタブの画面を出さないテスト: 設定での切り替え・セッション・閉じる前の確かめと、キーと Vim
 
 use std::path::Path;
 use std::sync::Arc;
@@ -7,13 +7,15 @@ use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 use zz_core::app::document::{Access, Document, Location};
 use zz_core::app::tabs::{Pin, Tab, TabId};
 use zz_core::config::AppConfig;
+use zz_core::layout::view::CursorShape;
+use zz_core::vim::ModeKind;
 
 use super::TextTab;
-use super::testing::{open_window, selected_tab, text_pane_config};
+use super::testing::{open_window, selected_tab, summary, text_pane_config};
 use crate::actions::CloseTab;
 use crate::host::memory::MemoryHost;
 use crate::host::{Session, SessionTab};
-use crate::test_support::act;
+use crate::test_support::{act, clipboard, keys, set_clipboard};
 use crate::workspace::Workspace;
 
 /// 中身 `text` の無題のタブ 1 つのセッション
@@ -59,6 +61,18 @@ fn open_path(workspace: &Entity<Workspace>, cx: &mut VisualTestContext, path: &s
 
 fn text(tab: &Entity<TextTab>, cx: &mut VisualTestContext) -> String {
     cx.update(|_, cx| tab.read(cx).text())
+}
+
+fn mode(tab: &Entity<TextTab>, cx: &mut VisualTestContext) -> ModeKind {
+    cx.update(|_, cx| tab.read(cx).mode())
+}
+
+fn cursor(tab: &Entity<TextTab>, cx: &mut VisualTestContext) -> usize {
+    cx.update(|_, cx| tab.read(cx).text_cursor())
+}
+
+fn message(tab: &Entity<TextTab>, cx: &mut VisualTestContext) -> Option<String> {
+    cx.update(|_, cx| tab.read(cx).message())
 }
 
 fn shown_text(tab: &Entity<TextTab>, cx: &mut VisualTestContext) -> Vec<String> {
@@ -138,10 +152,179 @@ fn a_restored_untitled_tab_keeps_its_text_in_the_session(cx: &mut TestAppContext
     assert_eq!(kept, Some(7));
 }
 
+/// 打った本文はセッションに残す（保存していない本文を失わない）
+#[gpui_kit::test]
+fn unsaved_text_of_a_text_tab_is_kept_in_the_session(cx: &mut TestAppContext) {
+    let (_, tab, cx) = open_text(cx, "abc");
+    keys(cx, "x");
+    assert_eq!(text(&tab, cx), "bc", "{}", summary(&tab, cx));
+    let (location, kept, cursor) = cx.update(|_, cx| {
+        let (snapshot, text, cursor) = tab.read(cx).session_parts().unwrap();
+        (snapshot.location, text.map(|text| text.len()), cursor)
+    });
+    assert_eq!(location, Location::Untitled);
+    assert_eq!(kept, Some(2));
+    assert_eq!(cursor, 0);
+}
+
+/// 保存していない変更のあるファイルのタブは、印を出し、本文をセッションに残す
+#[gpui_kit::test]
+fn an_edited_file_tab_has_unsaved_changes(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "one\n"));
+    let (workspace, cx) = open_window(cx, &host, None, text_pane_config());
+    open_path(&workspace, cx, "/w/a.txt");
+    let tab = selected_tab(&workspace, cx);
+    let unsaved =
+        |cx: &mut VisualTestContext| cx.update(|_, cx| tab.read(cx).has_unsaved_changes());
+    assert!(!unsaved(cx));
+    keys(cx, "x");
+    assert!(unsaved(cx), "{}", summary(&tab, cx));
+    let kept = cx.update(|_, cx| tab.read(cx).session_parts().unwrap().1.is_some());
+    assert!(kept);
+    // 元に戻すと、保存した版に戻る
+    keys(cx, "u");
+    assert!(!unsaved(cx), "{}", summary(&tab, cx));
+}
+
 /// 中身のある無題のテキストのタブは、閉じる前に尋ねる
 #[gpui_kit::test]
 fn closing_a_text_tab_with_text_asks_first(cx: &mut TestAppContext) {
     let (_, _, cx) = open_text(cx, "memo");
     act(cx, CloseTab);
     assert!(cx.has_pending_prompt());
+}
+
+// ---- キーと Vim ----
+
+/// 移動とオペレーター: `j` `dd` `w` `dw`
+#[gpui_kit::test]
+fn motions_and_operators_edit_the_text(cx: &mut TestAppContext) {
+    let (_, tab, cx) = open_text(cx, "one two\nthree\nfour");
+    keys(cx, "jdd");
+    assert_eq!(text(&tab, cx), "one two\nfour", "{}", summary(&tab, cx));
+    keys(cx, "ggwdw");
+    assert_eq!(text(&tab, cx), "one \nfour", "{}", summary(&tab, cx));
+}
+
+/// Insert モードで打った文字が入り、Esc で Normal モードに戻る。カーソルは Insert で縦線、Normal でブロック
+#[gpui_kit::test]
+fn insert_mode_types_text_and_escape_returns_to_normal(cx: &mut TestAppContext) {
+    let (_, tab, cx) = open_text(cx, "abc");
+    keys(cx, "A");
+    assert_eq!(mode(&tab, cx), ModeKind::Insert);
+    let shapes = cx.update(|_, cx| tab.read(cx).pane().read(cx).drawn_cursors());
+    assert_eq!(shapes, [(3, CursorShape::Bar)]);
+    keys(cx, "de<esc>");
+    assert_eq!(text(&tab, cx), "abcde", "{}", summary(&tab, cx));
+    assert_eq!(mode(&tab, cx), ModeKind::Normal);
+    let shapes = cx.update(|_, cx| tab.read(cx).pane().read(cx).drawn_cursors());
+    assert_eq!(shapes, [(4, CursorShape::Block)]);
+}
+
+/// 元に戻すとやり直す（`u` `Ctrl-R`）
+#[gpui_kit::test]
+fn undo_and_redo_restore_the_text(cx: &mut TestAppContext) {
+    let (_, tab, cx) = open_text(cx, "abc");
+    keys(cx, "xx");
+    assert_eq!(text(&tab, cx), "c");
+    keys(cx, "u");
+    assert_eq!(text(&tab, cx), "bc", "{}", summary(&tab, cx));
+    keys(cx, "<c-r>");
+    assert_eq!(text(&tab, cx), "c", "{}", summary(&tab, cx));
+}
+
+/// `.` が直前の変更を繰り返す
+#[gpui_kit::test]
+fn dot_repeats_the_last_change(cx: &mut TestAppContext) {
+    let (_, tab, cx) = open_text(cx, "a\nb\nc");
+    keys(cx, "A!<esc>j.j.");
+    assert_eq!(text(&tab, cx), "a!\nb!\nc!", "{}", summary(&tab, cx));
+}
+
+/// Visual モードで選んだ範囲を本文の画面が塗り、`d` で消す
+#[gpui_kit::test]
+fn a_visual_selection_is_drawn_and_deleted(cx: &mut TestAppContext) {
+    let (_, tab, cx) = open_text(cx, "abcdef");
+    keys(cx, "lvl");
+    assert_eq!(mode(&tab, cx), ModeKind::Visual);
+    let contours = cx.update(|_, cx| tab.read(cx).pane().read(cx).selection_contours());
+    assert_eq!(contours, 1, "{}", summary(&tab, cx));
+    let shapes = cx.update(|_, cx| tab.read(cx).pane().read(cx).drawn_cursors());
+    assert_eq!(shapes, [(2, CursorShape::Block)]);
+    keys(cx, "d");
+    assert_eq!(text(&tab, cx), "adef", "{}", summary(&tab, cx));
+}
+
+/// ヤンクは OS のクリップボードに写し、ほかでコピーしたものを `p` で貼る
+#[gpui_kit::test]
+fn registers_follow_the_clipboard(cx: &mut TestAppContext) {
+    let (_, tab, cx) = open_text(cx, "abc");
+    keys(cx, "yy");
+    assert_eq!(clipboard(cx).as_deref(), Some("abc\n"));
+    set_clipboard(cx, "XY");
+    keys(cx, "$p");
+    assert_eq!(text(&tab, cx), "abcXY", "{}", summary(&tab, cx));
+}
+
+/// `:` のコマンドラインは、打っている文字を画面の下の 1 行に出し、Enter で実行する
+#[gpui_kit::test]
+fn the_command_line_shows_what_is_typed_and_runs(cx: &mut TestAppContext) {
+    let (_, tab, cx) = open_text(cx, "a\nb\nc");
+    keys(cx, ":2d");
+    assert_eq!(mode(&tab, cx), ModeKind::CommandLine);
+    assert_eq!(message(&tab, cx).as_deref(), Some(":2d"));
+    keys(cx, "<enter>");
+    assert_eq!(text(&tab, cx), "a\nc", "{}", summary(&tab, cx));
+    assert_eq!(mode(&tab, cx), ModeKind::Normal);
+}
+
+/// `:w` はまだこの画面では使えないと知らせ、テキストは変えない
+#[gpui_kit::test]
+fn writing_is_not_available_yet(cx: &mut TestAppContext) {
+    let (_, tab, cx) = open_text(cx, "abc");
+    keys(cx, ":w<enter>");
+    assert_eq!(
+        message(&tab, cx).as_deref(),
+        Some("Not available in this view yet: :w")
+    );
+    assert_eq!(text(&tab, cx), "abc");
+}
+
+/// Vim の知らせ（見つからない検索）を、画面の下の 1 行に出す
+#[gpui_kit::test]
+fn vim_notices_are_shown(cx: &mut TestAppContext) {
+    let (_, tab, cx) = open_text(cx, "abc");
+    keys(cx, "/zzz<enter>");
+    let shown = message(&tab, cx).unwrap_or_default();
+    assert!(shown.contains("zzz"), "{shown}");
+}
+
+/// `:q` でタブを閉じる（変更がなければ尋ねない）
+#[gpui_kit::test]
+fn colon_q_closes_the_tab(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "one\n"));
+    let (workspace, cx) = open_window(cx, &host, None, text_pane_config());
+    open_path(&workspace, cx, "/w/a.txt");
+    keys(cx, ":q<enter>");
+    // 最後のタブを閉じたので、空の無題のタブ（設定を入れているので、これもテキストのタブ）が残る
+    let tab = selected_tab(&workspace, cx);
+    let path = cx.update(|_, cx| tab.read(cx).path().map(Path::to_path_buf));
+    assert_eq!(path, None, "{}", summary(&tab, cx));
+}
+
+/// 下の行へ動き続けると、カーソルが見えるように本文の画面がスクロールする。`zt` でカーソルの行を上に置く
+#[gpui_kit::test]
+fn the_view_follows_the_cursor(cx: &mut TestAppContext) {
+    let lines = (1..=200)
+        .map(|n| format!("line {n}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let (_, tab, cx) = open_text(cx, &lines);
+    let top = |cx: &mut VisualTestContext| cx.update(|_, cx| tab.read(cx).pane().read(cx).top());
+    assert_eq!(top(cx).line, 0);
+    keys(cx, "G");
+    assert!(top(cx).line > 100, "{:?} {}", top(cx), summary(&tab, cx));
+    keys(cx, "50Gzt");
+    assert_eq!(top(cx).line, 49, "{}", summary(&tab, cx));
+    assert_eq!(cursor(&tab, cx), lines.find("line 50").unwrap());
 }

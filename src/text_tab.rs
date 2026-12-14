@@ -1,26 +1,33 @@
 //! テキストのタブ（`TextTab`）: Core の画面のないエディタ（`HeadlessEditor`。Vim と本文の型）と付帯情報
 //! （`Document`）を持ち、本文の画面（`TextPane`）で描く。
 //!
-//! 編集を当てるのは Core だけで、ここはテキストを変えない。設定の `editor.text_pane` を入れたときだけ、テキストの
-//! タブをこれで開く（作るのはウインドウ）。
+//! 編集を当てるのは Core だけで、ここはテキストを変えない。キーを Core のキーに直して渡し（[`keys`]）、返った依頼の
+//! うちテキストに関わらないもの（知らせ・閉じる・タブの操作・アプリのコマンド・スクロール・クリップボード）を
+//! 実行する（[`effects`]）。設定の `editor.text_pane` を入れたときだけ、テキストのタブをこれで開く（作るのは
+//! ウインドウ）。保存・読み直し・外部コマンド・`:set` は、まだこの画面では使えないと知らせる。
 //!
 //! 画面の下の 1 行（[`MessageLine`]）に、打っているコマンドライン（`:` `/` `?`）か、最後の知らせを出す。
 
+mod effects;
+mod keys;
+
 use std::sync::Arc;
+use std::time::Instant;
 
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::{
-    AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render, Styled as _, Window,
-    div,
+    App, AppContext as _, BackgroundExecutor, Context, Entity, EventEmitter, IntoElement,
+    ParentElement as _, Render, Styled as _, Subscription, Window, div,
 };
 use zz_core::app::document::{Access, Changes, CloseCheck, Document, DocumentEvent, Location};
 use zz_core::app::status_notice::Severity;
 use zz_core::config::AppConfig;
+use zz_core::key::Millis;
 use zz_core::layout::scroll::SoftWrap;
 use zz_core::layout::view::{CursorShape, SelectionShape};
 use zz_core::text::history::Revision;
 use zz_core::text::{RopeText, Selection, Selections, TextSource as _};
-use zz_core::vim::{Event, HeadlessEditor, ModeKind};
+use zz_core::vim::{Event, HeadlessEditor, ModeKind, TabRequest};
 
 use crate::host::{SessionText, TextVersion};
 use crate::text_pane::{Reach, TextPane};
@@ -33,7 +40,40 @@ pub struct TextTab {
     config: AppConfig,
     /// 本文の画面に最後に渡したテキストの版（変わったら、測ったものを捨てて描き直してもらう）
     shown: Revision,
+    /// キーの時刻を数える時計（`jk` の待ちなど。GPUI の時間で数える）
+    clock: Clock,
     message: MessageLine,
+    /// このタブで写したあと、まだ読み戻していない OS のクリップボード（次のキーの前に読んで Vim に渡す）
+    clipboard: ClipboardState,
+    _subscriptions: Vec<Subscription>,
+}
+
+/// ウインドウへの頼み
+#[derive(Debug, Clone)]
+pub enum TextTabEvent {
+    /// `:q`: 閉じる（保存していない変更があれば、ウインドウが尋ねる）
+    CloseRequested,
+    /// `:q!` `ZQ`: 保存していない変更を捨てて閉じる
+    DiscardRequested,
+    /// `:ls` `:bn` などのタブの並びへの頼み
+    Tabs(TabRequest),
+    /// テキストが変わったので、セッションに残し直す
+    PersistRequested,
+}
+
+impl EventEmitter<TextTabEvent> for TextTab {}
+
+/// キーの時刻を数える時計
+struct Clock {
+    executor: BackgroundExecutor,
+    started: Instant,
+}
+
+impl Clock {
+    fn now(&self) -> Millis {
+        let elapsed = self.executor.now().saturating_duration_since(self.started);
+        Millis(u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX))
+    }
 }
 
 /// 画面の下の 1 行に出す知らせ
@@ -45,6 +85,15 @@ enum MessageLine {
         text: String,
         severity: Severity,
     },
+}
+
+/// OS のクリップボードを読み戻すか
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ClipboardState {
+    /// 読んだ中身が Vim のレジスタにある
+    Read,
+    /// 次のキーの前に読む（タブを選んだ・このタブで写した）
+    Unread,
 }
 
 /// 作るときの中身: 付帯情報・テキスト・カーソル
@@ -73,13 +122,20 @@ impl TextTab {
             SoftWrap::Off
         };
         let pane = cx.new(|cx| TextPane::new(soft_wrap, Reach::Editing, cx));
+        let interceptor = Self::intercept_keys(cx);
         let mut this = Self {
             shown: editor.revision(),
             editor,
             document,
             pane,
             config,
+            clock: Clock {
+                executor: cx.background_executor().clone(),
+                started: cx.background_executor().now(),
+            },
             message: MessageLine::Empty,
+            clipboard: ClipboardState::Unread,
+            _subscriptions: vec![interceptor],
         };
         this.show_text(cx);
         this.show_selections(cx);
@@ -148,10 +204,20 @@ impl TextTab {
         Some((snapshot, text, self.editor.shown_cursor()))
     }
 
-    /// このタブを選んだ: 本文の画面にフォーカスを置く
-    pub fn on_selected(&self, window: &mut Window, cx: &mut Context<Self>) {
+    /// このタブを選んだ: 本文の画面にフォーカスを置き、クリップボードを次のキーの前に読み直す
+    pub fn on_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(focus) = self.pane.read(cx).focus_handle().cloned() {
             window.focus(&focus, cx);
+        }
+        self.clipboard = ClipboardState::Unread;
+    }
+
+    /// ほかのタブを選んで離れた: Visual モードなら Esc で抜ける（Vim の `gt` と同じく Normal モードに戻る）
+    pub fn on_left(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.editor.vim().visual_head().is_some() {
+            let escape = zz_core::key::KeyInput::plain(zz_core::key::Key::Escape, self.clock.now());
+            let pressed = self.editor.press(escape);
+            self.after_press(pressed.requests, window, cx);
         }
     }
 
@@ -169,6 +235,14 @@ impl TextTab {
     pub fn post_notice(&mut self, text: String, severity: Severity, cx: &mut Context<Self>) {
         self.set_notice(text, severity);
         cx.notify();
+    }
+
+    /// 本文の画面にフォーカスがあるか
+    fn has_focus(&self, window: &Window, cx: &App) -> bool {
+        self.pane
+            .read(cx)
+            .focus_handle()
+            .is_some_and(|focus| focus.is_focused(window))
     }
 
     /// テキストが変わっていれば、付帯情報に版を渡し、本文の画面に描き直してもらう。変わったら true

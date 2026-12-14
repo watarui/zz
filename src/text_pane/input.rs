@@ -246,7 +246,11 @@ impl TextPane {
         cx.stop_propagation();
     }
 
-    fn scroll_to(&mut self, scroll: zz_core::layout::scroll::Scroll, cx: &mut Context<Self>) {
+    pub(super) fn scroll_to(
+        &mut self,
+        scroll: zz_core::layout::scroll::Scroll,
+        cx: &mut Context<Self>,
+    ) {
         if scroll != self.scroll {
             self.scroll = scroll;
             cx.notify();
