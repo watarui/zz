@@ -68,15 +68,15 @@ mod tests {
     use super::*;
     use proptest::prelude::*;
 
-    use CommandId::{CloseTab, CycleTabStyle, NewTab, OpenLog};
+    use CommandId::{CloseTab, NewTab, OpenLog, ToggleVim};
 
     #[test]
     fn the_last_command_run_comes_first_without_duplicates() {
         let mut recent = RecentCommands::default();
         assert!(recent.ran(CloseTab));
-        assert!(recent.ran(CycleTabStyle));
+        assert!(recent.ran(ToggleVim));
         assert!(recent.ran(CloseTab));
-        assert_eq!(recent.ids(), [CloseTab, CycleTabStyle]);
+        assert_eq!(recent.ids(), [CloseTab, ToggleVim]);
         // 先頭をもう一度実行しても並びは変わらない（保存し直さない）
         assert!(!recent.ran(CloseTab));
     }

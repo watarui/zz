@@ -158,7 +158,6 @@ impl Workspace {
         config.keymap = self.keymap.unwrap_or(config.keymap);
         let changed = Changed::between(&self.config, &config);
         let config_problems = problems.len();
-        self.follow_tab_style(config.window.tab_style);
         self.config = config;
         crate::logger::set_level(self.config.log.level);
         crate::i18n::set_language(self.config.ui.language);

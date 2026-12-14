@@ -9,7 +9,7 @@ use std::sync::Arc;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 use zz_core::app::diff::DiffInput;
-use zz_core::config::SideTitle;
+use zz_core::app::tab_title::SideTitle;
 use zz_core::encoding::{LineEnding, SaveLineEndings, TextEncoding};
 use zz_core::git::{Commit, FileStatus, GitInfo, Head};
 

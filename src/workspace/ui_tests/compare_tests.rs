@@ -11,8 +11,8 @@ use std::sync::Arc;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 use zz_core::app::diff::{DiffInput, DiffLayout};
+use zz_core::app::tab_title::SideTitle;
 use zz_core::app::tabs::TabId;
-use zz_core::config::SideTitle;
 
 use super::{
     act, diff_highlights, file, input, last_notice, notices_shown, open, open_path, open_vim,

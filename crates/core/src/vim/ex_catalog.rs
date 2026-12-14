@@ -221,12 +221,6 @@ pub const EX_COMMANDS: &[ExEntry] = &[
         crate::text!("Syntax highlighting (nosyntax to turn off)"),
     )
     .with_related(&["set nosyntax"]),
-    with_argument(
-        "tabstyle",
-        &[],
-        crate::text!("Change the tab bar style (:tabstyle minimal, flexible or full)"),
-        "tabstyle ",
-    ),
     entry("help", &["h"], crate::text!("Open Keys")),
     entry("wa", &["wall"], crate::text!("Save all tabs")),
     entry(
@@ -520,7 +514,6 @@ pub(super) fn catalog_name(input: &str, command: &ExCommand) -> Option<&'static 
             TabRequest::Edit(_) => named(["e", "enew"], typed),
             TabRequest::WriteAll(_) => "wa",
             TabRequest::CloseAll | TabRequest::DiscardAll => "qa",
-            TabRequest::Style(_) => "tabstyle",
             TabRequest::Keys => "help",
             // Ex コマンドでは作らない（`]B` だけ）
             TabRequest::Last => return None,
@@ -696,7 +689,6 @@ mod tests {
         ("%s", "/a/b/"),
         ("g", "/a/d"),
         ("v", "/a/d"),
-        ("tabstyle", " minimal"),
         ("sav", " memo.txt"),
         ("m", "0"),
         ("t", "0"),
@@ -847,7 +839,6 @@ mod tests {
             ("g/a/s/a/b/", "g"),
             ("g!/a/norm x", "v"),
             ("vglobal/a/m0", "v"),
-            ("tabstyle", "tabstyle"),
             ("h dd", "help"),
             ("reg a", "reg"),
             ("r !date", "r"),

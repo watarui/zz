@@ -19,7 +19,7 @@ use zz_core::app::tabs::TabId;
 
 use super::list_height::{self, VISIBLE_ROWS};
 use super::{PaletteContent, PaletteEvent, PaletteView, Placement, PreviewSource, Previewed};
-use crate::actions::{CloseTab, CycleTabStyle, NewTab};
+use crate::actions::{CloseTab, NewTab, TogglePin};
 use crate::palette_entries::{Entry, Run};
 use crate::test_support::{capture_log, input, press, primary};
 
@@ -142,7 +142,7 @@ fn names(view: &Entity<PaletteView>, cx: &mut VisualTestContext) -> Vec<String> 
     view.read_with(cx, |view, _| view.command_names())
 }
 
-/// 語ごとのあいまい検索: `tab cy` で `tab bar: cycle style` が出て、先頭に来る
+/// 語ごとのあいまい検索: `tab pi` で `tab: toggle pin` が出て、先頭に来る
 #[gpui_kit::test]
 fn words_find_commands_by_fuzzy_match(cx: &mut TestAppContext) {
     let entries =
@@ -150,18 +150,15 @@ fn words_find_commands_by_fuzzy_match(cx: &mut TestAppContext) {
             others: &[],
         });
     let (view, events, cx) = open(cx, listed(entries));
-    input(cx, "tab cy");
+    input(cx, "tab pi");
     assert_eq!(
         names(&view, cx).first().map(String::as_str),
-        Some("tab bar: cycle style")
+        Some("tab: toggle pin")
     );
     press(cx, "enter");
     assert_eq!(
         taken(&events),
-        [format!(
-            "run {} as tab_bar.cycle_style",
-            CycleTabStyle.name()
-        )]
+        [format!("run {} as tab.toggle_pin", TogglePin.name())]
     );
 }
 
@@ -172,7 +169,7 @@ fn recent_commands_come_first_and_break_ties(cx: &mut TestAppContext) {
     let entries = vec![
         entry("tab: close", Run::Action(Box::new(CloseTab))),
         entry("workspace: new tab", Run::Action(Box::new(NewTab))),
-        entry("tab bar: cycle style", Run::Action(Box::new(CycleTabStyle))),
+        entry("tab bar: cycle style", Run::Action(Box::new(TogglePin))),
     ];
     let content = PaletteContent::Commands {
         entries,
@@ -191,7 +188,7 @@ fn recent_commands_come_first_and_break_ties(cx: &mut TestAppContext) {
         ["tab bar: cycle style", "tab: close", "workspace: new tab"]
     );
     press(cx, "enter");
-    assert_eq!(taken(&events), [format!("run {}", CycleTabStyle.name())]);
+    assert_eq!(taken(&events), [format!("run {}", TogglePin.name())]);
 }
 
 /// 一致の良い順に並べ直す（語の頭から続けて一致するものが、離れて一致するものより上）
@@ -221,7 +218,7 @@ fn marked(view: &Entity<PaletteView>, cx: &mut VisualTestContext) -> Vec<String>
 fn labeled(english: &str, label: &str) -> Entry {
     Entry {
         label: label.to_string(),
-        ..entry(english, Run::Action(Box::new(CycleTabStyle)))
+        ..entry(english, Run::Action(Box::new(TogglePin)))
     }
 }
 
@@ -683,7 +680,7 @@ fn recent_commands_are_marked_while_the_query_is_empty(cx: &mut TestAppContext) 
     let entries = vec![
         entry("tab: close", Run::Action(Box::new(CloseTab))),
         entry("workspace: new tab", Run::Action(Box::new(NewTab))),
-        entry("tab bar: cycle style", Run::Action(Box::new(CycleTabStyle))),
+        entry("tab bar: cycle style", Run::Action(Box::new(TogglePin))),
     ];
     let content = PaletteContent::Commands {
         entries,
@@ -735,7 +732,7 @@ fn everywhere() -> PaletteContent {
     let entries = vec![
         entry("tab: close", Run::Action(Box::new(CloseTab))),
         entry("workspace: new tab", Run::Action(Box::new(NewTab))),
-        entry("tab bar: cycle style", Run::Action(Box::new(CycleTabStyle))),
+        entry("tab bar: cycle style", Run::Action(Box::new(TogglePin))),
         entry("edit: undo", Run::Action(Box::new(Undo))),
     ];
     let mut candidates = vec![
@@ -845,7 +842,7 @@ fn everywhere_turns_each_kind_of_row_into_its_event(cx: &mut TestAppContext) {
     let (_, events, cx) = open(cx, everywhere());
     // 1 行目は直前に使ったコマンド
     press(cx, "enter");
-    assert_eq!(taken(&events), [format!("run {}", CycleTabStyle.name())]);
+    assert_eq!(taken(&events), [format!("run {}", TogglePin.name())]);
     // 4 行目は開いているタブ
     for _ in 0..3 {
         press(cx, "down");
@@ -936,7 +933,7 @@ fn twenty_commands() -> Vec<Entry> {
             let run = match n % 3 {
                 0 => Run::Action(Box::new(CloseTab)),
                 1 => Run::Action(Box::new(NewTab)),
-                _ => Run::Action(Box::new(CycleTabStyle)),
+                _ => Run::Action(Box::new(TogglePin)),
             };
             let mut entry = entry(&format!("command {n}"), run);
             if n % 2 == 0 {

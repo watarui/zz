@@ -445,10 +445,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Change the selected lines (a block: to the end of the line)",
         "選んだ行を書き換える（矩形なら行末まで）",
     ),
-    (
-        "Change the tab bar style (:tabstyle minimal, flexible or full)",
-        "タブバーのスタイルを変える（:tabstyle minimal・flexible・full）",
-    ),
     ("Change the whole line", "行全体を書き換える"),
     ("Change to the end of the line", "行末まで書き換える"),
     (
@@ -613,7 +609,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Cut to the end of the row (the cells are emptied)",
         "行の終わりまで切り取る（セルは空になる）",
     ),
-    ("Cycle Tab Bar Style", "タブバーのスタイルを切り替え"),
     ("Decision", "決めたこと"),
     ("Delete", "消す"),
     (
@@ -841,7 +836,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "First tab (with a count, the tab of that number)",
         "最初のタブ（回数でその番号のタブ）",
     ),
-    ("Flexible", "短く（flexible）"),
     ("Folder of the current file", "今のファイルのフォルダ"),
     ("Format the lines", "行を整形する"),
     (
@@ -1327,7 +1321,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Middle of the line (with a count, that percentage of its width)",
         "行の真ん中（回数があれば、幅のその割合の所）",
     ),
-    ("Minimal", "もっと短く（minimal）"),
     ("Mode", "モード"),
     ("Modified", "変更あり"),
     ("More commands follow", "続くキーでコマンドを選ぶ"),
@@ -2178,8 +2171,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "色付け（nosyntax で切る）",
     ),
     ("Tab", "タブ"),
-    ("Tab Bar Style", "タブバーのスタイル"),
-    ("Tab bar style: {}", "タブバーのスタイル: {}"),
     (
         "Tab is the same key as `Ctrl-I`: in Normal mode it goes forward in the jump list",
         "Tab は `Ctrl-I` と同じキーで、Normal モードではジャンプリストを新しい位置へ進む",

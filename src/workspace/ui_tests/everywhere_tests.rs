@@ -101,7 +101,7 @@ fn the_empty_query_lists_recent_commands_open_tabs_and_recent_files(cx: &mut Tes
         MemoryHost::default()
             .with_file("/w/a.txt", "alpha\n")
             .with_file("/w/b.txt", "beta\n")
-            .with_recent_commands(&[CommandId::CycleTabStyle, CommandId::NewTab]),
+            .with_recent_commands(&[CommandId::TogglePin, CommandId::NewTab]),
     );
     let session = session(vec![file(1, "/w/a.txt")], 1);
     let (workspace, cx) = open(cx, &host, Some(session));
@@ -111,7 +111,7 @@ fn the_empty_query_lists_recent_commands_open_tabs_and_recent_files(cx: &mut Tes
     assert_eq!(
         rows(&workspace, cx),
         [
-            "tab bar: cycle style | Cycle Tab Bar Style <recently used>",
+            "tab: toggle pin | Toggle Tab Pin <recently used>",
             "workspace: new tab | New Tab <recently used>",
             "a.txt | /w/ <open>",
             "b.txt | /w/",

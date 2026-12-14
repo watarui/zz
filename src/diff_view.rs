@@ -31,7 +31,8 @@ use zz_core::app::diff::{
     self, Anchor, Diff, DiffLayout, DiffProgress, Granularity, Job, LineInfo, Listings,
 };
 use zz_core::app::document::{Override, TextSize};
-use zz_core::config::{AppConfig, SideTitle, TabTitle};
+use zz_core::app::tab_title::{SideTitle, TabTitle};
+use zz_core::config::AppConfig;
 use zz_core::pattern::Direction;
 use zz_core::transform::line_diff::Precision;
 use zz_core::vim::TabRequest;

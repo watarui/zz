@@ -1929,8 +1929,6 @@ impl Workspace {
             TabRequest::WriteAll(overwrite) => self.write_all(overwrite, window, cx),
             TabRequest::CloseAll => self.close_unpinned(window, cx),
             TabRequest::DiscardAll => self.discard_unpinned(window, cx),
-            TabRequest::Style(None) => self.cycle_tab_style(cx),
-            TabRequest::Style(Some(style)) => self.choose_tab_style(style, cx),
             TabRequest::Keys => self.open_keys(window, cx),
         }
     }
@@ -2023,14 +2021,6 @@ impl Workspace {
             .on_action(cx.listener(|this, _: &ToggleVim, window, cx| {
                 this.toggle_vim(window, cx);
             }))
-            .on_action(cx.listener(|this, _: &actions::CycleTabStyle, _, cx| {
-                this.cycle_tab_style(cx);
-            }))
-            .on_action(
-                cx.listener(|this, action: &actions::ChooseTabStyle, _, cx| {
-                    this.choose_tab_style(action.style, cx);
-                }),
-            )
             // 終了。失うものがなければ、アプリの受け口（どのウインドウも書き終えるのを待ってから終了する）に渡す。
             // 確かめるときは、答えを待ってウインドウを閉じる（ウインドウがなくなればアプリは終わる）
             .on_action(cx.listener(|this, _: &Quit, window, cx| {

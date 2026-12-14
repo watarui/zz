@@ -7,7 +7,7 @@ use unicode_segmentation::UnicodeSegmentation;
 
 use super::jumplist::KeptJumps;
 use crate::command::CommandId;
-use crate::config::{TabStyle, TabWidth};
+use crate::config::TabWidth;
 use crate::text::history::SavedLines;
 #[cfg(doc)]
 use crate::text::history::{EditHistory, TextPatch};
@@ -303,8 +303,6 @@ pub enum TabRequest {
     CloseAll,
     /// `:qa!`（すべてのタブを、保存していない変更を捨てて、尋ねずに閉じる）
     DiscardAll,
-    /// `:tabstyle`（タブバーのスタイル。`None` なら次のスタイルへ回す。`:tabstyle minimal` なら指定）
-    Style(Option<TabStyle>),
     /// `:help` `:h`（キーの一覧のタブを開く。Vim のヘルプの代わり）
     Keys,
 }

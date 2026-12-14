@@ -46,10 +46,6 @@ const WITHOUT_ROW: &[(&str, &str)] = &[
     ("SortShortestFirst", SORT_BY_VALUE),
     ("SortLongestFirst", SORT_BY_VALUE),
     (
-        "ChooseTabStyle",
-        "スタイルを値に持つ。タブの右クリックメニューの入れ子のメニューに、スタイルごとに作る",
-    ),
-    (
         "OpenRecent",
         "パスを値に持つ。メニューバーの最近使ったファイルに、ファイルごとに作る",
     ),
@@ -110,7 +106,7 @@ fn mismatches(
 fn every_declared_action_has_a_row_or_a_reason() {
     let declared = declared();
     // `actions!` の 2 か所（ウインドウ・タブの画面と、列ごとの並べ替え）と `#[derive(Action)]` を拾えている
-    for name in ["Save", "OpenFind", "SortAscending", "ChooseTabStyle"] {
+    for name in ["Save", "OpenFind", "SortAscending", "OpenRecent"] {
         assert!(declared.contains(name), "宣言を拾えていない: {name}");
     }
     let rows: BTreeSet<&str> = registry::commands()

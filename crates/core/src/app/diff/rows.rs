@@ -225,7 +225,7 @@ mod tests {
 
     use super::*;
     use crate::app::diff::{Diff, DiffInput, DiffLayout, DiffScope, Listing, Listings};
-    use crate::config::SideTitle;
+    use crate::app::tab_title::SideTitle;
     use crate::i18n::UiLanguage;
     use crate::text::StringText;
 

@@ -1,9 +1,7 @@
-//! タブバーのスタイル（`window.tab_style`）: 選んでいないタブの名前をどこまで出すか。
+//! タブの名前（[`TabTitle`]）と、タブバーに出す幅への切り詰め。
 //!
-//! ファイル名が長いとタブバーがすぐに溢れるので、選んでいないタブの名前を短くできるようにする。
-//! 選んでいるタブはどのスタイルでも [`TabStyle::MAX_WIDTH`] 桁まで出す（今どれを開いているかは、いつも読める）。
-//! それより長い名前は、どのスタイルでも、選んでいるタブでも切り詰める（長い名前 1 つで、ほかのタブが
-//! タブバーから押し出されないように）。
+//! ファイル名が長いとタブバーがすぐに溢れるので、どのタブの名前も [`MAX_WIDTH`] 桁までにする（長い名前 1 つで、
+//! ほかのタブがタブバーから押し出されないように）。
 //! 差分のタブの名前（`左 ↔ 右`）は、左右を別々に短くして、間の `↔` は必ず残す（何と何を比べているタブかが分かる）。
 //! 片側の名前に添えた版の目印（` (saved)` など）は、名前だけを切って残す。
 //! 無題のタブの名前（本文の最初の行）は、拡張子を探さずに末尾を切る。
@@ -11,7 +9,6 @@
 use std::borrow::Cow;
 use std::fmt;
 
-use super::ConfigEnum;
 use crate::text::shorten::{display_width, shorten_end, shorten_middle};
 
 /// 差分のタブの名前で、左右の名前の間に置く区切り
@@ -108,70 +105,18 @@ impl fmt::Display for SideTitle {
     }
 }
 
-/// タブバーのスタイル
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
-pub enum TabStyle {
-    /// 名前をそのまま出す（[`Self::MAX_WIDTH`] 桁まで）
-    #[default]
-    Full,
-    /// 選んでいないタブの名前を [`Self::FLEXIBLE_WIDTH`] 桁に切り詰める
-    Flexible,
-    /// 選んでいないタブの名前を [`Self::MINIMAL_WIDTH`] 桁に切り詰める
-    Minimal,
-}
+/// どのタブにも出す幅の上限（半角の桁数。全角は 2 桁）。タブの文字（12.5px）で 300px ほど
+pub const MAX_WIDTH: usize = 40;
 
-impl ConfigEnum for TabStyle {
-    const CHOICES: &[(&str, Self)] = &[
-        ("full", Self::Full),
-        ("flexible", Self::Flexible),
-        ("minimal", Self::Minimal),
-    ];
-}
-
-impl TabStyle {
-    /// どのタブにも出す幅の上限（半角の桁数。全角は 2 桁）。選んでいるタブと `full` のタブもここまで。
-    /// タブの文字（12.5px）で 300px ほど
-    pub const MAX_WIDTH: usize = 40;
-    /// `flexible` で選んでいないタブに出す幅
-    pub const FLEXIBLE_WIDTH: usize = 16;
-    /// `minimal` で選んでいないタブに出す幅
-    pub const MINIMAL_WIDTH: usize = 8;
-
-    /// 次のスタイル（full → flexible → minimal → full と回る）
+impl<'a> TabTitle<'a> {
+    /// タブに出す名前。[`MAX_WIDTH`] 桁に切り詰める（ファイルの名前は中ほどを `…` にして、拡張子は残す。
+    /// 無題のタブの最初の行は末尾を切る。差分のタブは左右を別々に切り、`↔` は残す）。幅に収まる名前は写さない
     #[must_use]
-    pub const fn next(self) -> Self {
+    pub fn label(self) -> Cow<'a, str> {
         match self {
-            Self::Full => Self::Flexible,
-            Self::Flexible => Self::Minimal,
-            Self::Minimal => Self::Full,
-        }
-    }
-
-    /// 設定ファイルに書く名前
-    #[must_use]
-    pub const fn name(self) -> &'static str {
-        match self {
-            Self::Full => "full",
-            Self::Flexible => "flexible",
-            Self::Minimal => "minimal",
-        }
-    }
-
-    /// タブに出す名前。選んでいるタブ（`selected`）は [`Self::MAX_WIDTH`] 桁まで出し、ほかはスタイルの幅に
-    /// 切り詰める（ファイルの名前は中ほどを `…` にして、拡張子は残す。無題のタブの最初の行は末尾を切る。
-    /// 差分のタブは左右を別々に切り、`↔` は残す）。幅に収まる名前は写さない
-    #[must_use]
-    pub fn label(self, title: TabTitle<'_>, selected: bool) -> Cow<'_, str> {
-        let width = match self {
-            Self::Full => Self::MAX_WIDTH,
-            _ if selected => Self::MAX_WIDTH,
-            Self::Flexible => Self::FLEXIBLE_WIDTH,
-            Self::Minimal => Self::MINIMAL_WIDTH,
-        };
-        match title {
-            TabTitle::Name(name) => shorten_middle(name, width),
-            TabTitle::Line(line) => shorten_end(line, width),
-            TabTitle::Pair { left, right } => Cow::Owned(shorten_pair(left, right, width)),
+            Self::Name(name) => shorten_middle(name, MAX_WIDTH),
+            Self::Line(line) => shorten_end(line, MAX_WIDTH),
+            Self::Pair { left, right } => Cow::Owned(shorten_pair(left, right, MAX_WIDTH)),
         }
     }
 }
@@ -224,40 +169,23 @@ mod tests {
         SideTitle::from(name)
     }
 
-    /// タブバーに収まらないほど長い名前（[`TabStyle::MAX_WIDTH`] 桁を超える）
+    /// タブバーに収まらないほど長い名前（[`MAX_WIDTH`] 桁を超える）
     const TOO_LONG: &str = "quarterly-sales-report-2026-q4-draft-for-the-board-review-v3.md";
 
     #[test]
-    fn full_shows_the_whole_name() {
-        assert_eq!(TabStyle::Full.label(name(LONG), false), LONG);
-        assert_eq!(TabStyle::Full.label(name(LONG), true), LONG);
+    fn a_name_that_fits_is_shown_whole() {
+        assert_eq!(name(LONG).label(), LONG);
     }
 
-    /// どのスタイルでも、選んでいるタブでも、上限を超える名前は上限の幅に切り詰める（拡張子は残す）
+    /// 上限を超える名前は上限の幅に切り詰める（拡張子は残す）
     #[test]
     fn every_tab_stops_at_the_max_width() {
         let shortened = "quarterly-sales-repo…-board-review-v3.md";
-        assert_eq!(display_width(shortened), TabStyle::MAX_WIDTH);
-        for style in [TabStyle::Full, TabStyle::Flexible, TabStyle::Minimal] {
-            assert_eq!(style.label(name(TOO_LONG), true), shortened, "{style:?}");
-        }
-        assert_eq!(TabStyle::Full.label(name(TOO_LONG), false), shortened);
+        assert_eq!(display_width(shortened), MAX_WIDTH);
+        assert_eq!(name(TOO_LONG).label(), shortened);
     }
 
-    #[test]
-    fn other_styles_shorten_only_the_tabs_that_are_not_selected() {
-        assert_eq!(
-            TabStyle::Flexible.label(name(LONG), false),
-            "very-lon…name.rs"
-        );
-        assert_eq!(TabStyle::Minimal.label(name(LONG), false), "very….rs");
-        assert_eq!(TabStyle::Flexible.label(name(LONG), true), LONG);
-        assert_eq!(TabStyle::Minimal.label(name(LONG), true), LONG);
-        // 短い名前はどのスタイルでも変わらない
-        assert_eq!(TabStyle::Minimal.label(name("main.rs"), false), "main.rs");
-    }
-
-    /// 差分のタブは左右を別々に切り詰め、間の `↔` は残す。選んでいるタブと full では上限の幅まで出す
+    /// 差分のタブは左右を別々に切り詰め、間の `↔` は残す
     #[test]
     fn diff_tabs_shorten_each_side_and_keep_the_arrow() {
         let (long, other) = (plain(LONG), plain(LONG));
@@ -267,29 +195,19 @@ mod tests {
             "very-long-file-name.rs ↔ very-long-file-name.rs"
         );
         let within_max = "very-long…e-name.rs ↔ very-long…-name.rs";
-        assert_eq!(display_width(within_max), TabStyle::MAX_WIDTH);
-        assert_eq!(TabStyle::Full.label(both, false), within_max);
-        assert_eq!(TabStyle::Flexible.label(both, true), within_max);
+        assert_eq!(display_width(within_max), MAX_WIDTH);
+        assert_eq!(both.label(), within_max);
         let (a, clipboard) = (plain("a.txt"), plain("Clipboard"));
-        assert_eq!(
-            TabStyle::Full.label(pair(&a, &long), false),
-            "a.txt ↔ very-long-file-name.rs"
-        );
-        assert_eq!(TabStyle::Flexible.label(both, false), "ver….rs ↔ ve….rs");
-        assert_eq!(TabStyle::Minimal.label(both, false), "v…s ↔ v…");
+        assert_eq!(pair(&a, &long).label(), "a.txt ↔ very-long-file-name.rs");
+        assert_eq!(shorten_pair(&long, &other, 16), "ver….rs ↔ ve….rs");
+        assert_eq!(shorten_pair(&long, &other, 8), "v…s ↔ v…");
         // 片方が短ければ、余った幅はもう片方に回す
-        assert_eq!(
-            TabStyle::Flexible.label(pair(&a, &long), false),
-            "a.txt ↔ very….rs"
-        );
+        assert_eq!(shorten_pair(&a, &long, 16), "a.txt ↔ very….rs");
         // どちらも半分に収まらなければ半分ずつ（左が 1 桁多い）
-        assert_eq!(
-            TabStyle::Flexible.label(pair(&long, &clipboard), false),
-            "ver….rs ↔ Cli…rd"
-        );
+        assert_eq!(shorten_pair(&long, &clipboard, 16), "ver….rs ↔ Cli…rd");
         // 収まるならそのまま
         let (one, two) = (plain("a"), plain("b"));
-        assert_eq!(TabStyle::Minimal.label(pair(&one, &two), false), "a ↔ b");
+        assert_eq!(shorten_pair(&one, &two, 8), "a ↔ b");
     }
 
     /// 版の目印（` (saved)`）を添えた側は、名前だけを切って目印を残す（拡張子も残る）。目印も入らないほど
@@ -304,15 +222,14 @@ mod tests {
             "very-long-file-name.rs (saved) ↔ very-long-file-name.rs"
         );
         let within_max = "very-…me.rs (saved) ↔ very-long…-name.rs";
-        assert_eq!(display_width(within_max), TabStyle::MAX_WIDTH);
-        assert_eq!(TabStyle::Full.label(title, false), within_max);
-        assert_eq!(TabStyle::Flexible.label(title, true), within_max);
-        assert_eq!(TabStyle::Flexible.label(title, false), "ver…ed) ↔ ve….rs");
-        assert_eq!(TabStyle::Minimal.label(title, false), "v…) ↔ v…");
+        assert_eq!(display_width(within_max), MAX_WIDTH);
+        assert_eq!(title.label(), within_max);
+        assert_eq!(shorten_pair(&saved, &long, 16), "ver…ed) ↔ ve….rs");
+        assert_eq!(shorten_pair(&saved, &long, 8), "v…) ↔ v…");
         // 訳した目印（全角）も残す
         let japanese = SideTitle::versioned(LONG, "（保存済み）");
         assert_eq!(
-            TabStyle::Full.label(pair(&japanese, &long), false),
+            pair(&japanese, &long).label(),
             "ver….rs（保存済み） ↔ very-long…-name.rs"
         );
         assert_eq!(saved.name(), LONG);
@@ -323,21 +240,14 @@ mod tests {
     fn untitled_lines_are_cut_at_the_end() {
         let line = "Release note for the board meeting v1.2.md";
         assert_eq!(
-            TabStyle::Full.label(TabTitle::Line(line), false),
+            TabTitle::Line(line).label(),
             "Release note for the board meeting v1.2…"
         );
         assert_eq!(
-            TabStyle::Flexible.label(TabTitle::Line(line), false),
-            "Release note fo…"
+            TabTitle::Name(line).label(),
+            "Release note for the…ard meeting v1.2.md"
         );
-        assert_eq!(
-            TabStyle::Flexible.label(TabTitle::Name(line), false),
-            "Release …v1.2.md"
-        );
-        assert_eq!(
-            TabStyle::Minimal.label(TabTitle::Line("memo"), false),
-            "memo"
-        );
+        assert_eq!(TabTitle::Line("memo").label(), "memo");
         assert_eq!(TabTitle::Line(line).to_string(), line);
     }
 
@@ -425,38 +335,13 @@ mod tests {
     }
 
     proptest! {
-        /// どのスタイルでも、選んでいてもいなくても、名前は上限の幅を超えない（ファイルの名前も無題のタブの行も）
+        /// 名前は上限の幅を超えない（ファイルの名前も無題のタブの行も）
         #[test]
-        fn no_tab_is_wider_than_the_max(title in text(), selected in any::<bool>()) {
-            for style in [TabStyle::Full, TabStyle::Flexible, TabStyle::Minimal] {
-                for title in [name(&title), TabTitle::Line(&title)] {
-                    let shown = style.label(title, selected);
-                    prop_assert!(display_width(&shown) <= TabStyle::MAX_WIDTH, "{style:?} {shown:?}");
-                }
+        fn no_tab_is_wider_than_the_max(title in text()) {
+            for title in [name(&title), TabTitle::Line(&title)] {
+                let shown = title.label();
+                prop_assert!(display_width(&shown) <= MAX_WIDTH, "{shown:?}");
             }
-        }
-    }
-
-    #[test]
-    fn next_goes_around_all_styles() {
-        let mut style = TabStyle::default();
-        let mut seen = Vec::new();
-        for _ in 0..TabStyle::CHOICES.len() {
-            seen.push(style);
-            style = style.next();
-        }
-        assert_eq!(
-            seen,
-            [TabStyle::Full, TabStyle::Flexible, TabStyle::Minimal]
-        );
-        assert_eq!(style, TabStyle::Full);
-    }
-
-    /// 知らせに出す名前は、設定ファイルに書く名前と同じ
-    #[test]
-    fn names_match_the_config_choices() {
-        for (name, style) in TabStyle::CHOICES {
-            assert_eq!(style.name(), *name);
         }
     }
 }

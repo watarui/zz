@@ -1610,7 +1610,7 @@ fn untitled_tab_title_is_first_line() {
 /// 名前として、空の無題のタブは訳した「Untitled」として渡す
 #[test]
 fn tab_titles_tell_lines_from_file_names() {
-    use crate::config::TabTitle;
+    use crate::app::tab_title::TabTitle;
     use crate::i18n::UiLanguage;
     let line = TabName::Line("あ".repeat(50));
     assert_eq!(

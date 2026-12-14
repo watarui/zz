@@ -550,15 +550,15 @@ fn a_command_run_from_the_palette_comes_first_next_time(cx: &mut TestAppContext)
     let host = Arc::new(MemoryHost::default());
     let (workspace, cx) = open(cx, &host, None);
     run_from_palette(cx, "workspace: new tab");
-    run_from_palette(cx, "tab bar: cycle style");
+    run_from_palette(cx, "tab: toggle pin");
     assert_eq!(
         host.recent_commands(),
-        [CommandId::CycleTabStyle, CommandId::NewTab]
+        [CommandId::TogglePin, CommandId::NewTab]
     );
     act(cx, ToggleCommandPalette);
     assert_eq!(
         palette_names(&workspace, cx)[..2],
-        ["tab bar: cycle style", "workspace: new tab"]
+        ["tab: toggle pin", "workspace: new tab"]
     );
 }
 
@@ -645,10 +645,10 @@ fn every_palette_marks_the_matched_characters(cx: &mut TestAppContext) {
     let (workspace, cx) = open(cx, &host, None);
     open_path(&workspace, cx, "/w/a.txt");
     act(cx, ToggleCommandPalette);
-    input(cx, "tab cy");
+    input(cx, "tab pi");
     assert_eq!(
         palette_marked(&workspace, cx).first().map(String::as_str),
-        Some("[tab] bar: [cy]cle style | Cycle Tab Bar Style")
+        Some("[tab]: toggle [pi]n | Toggle Tab Pin")
     );
     press(cx, "escape");
     act(cx, GoToFile);

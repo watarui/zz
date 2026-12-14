@@ -76,7 +76,6 @@ command_ids! {
     SelectTab8 => "tab.select_8",
     SelectLastTab => "tab.select_last",
     TogglePin => "tab.toggle_pin",
-    CycleTabStyle => "tab_bar.cycle_style",
     ToggleVim => "vim.toggle",
     // ファイル
     Save => "file.save",

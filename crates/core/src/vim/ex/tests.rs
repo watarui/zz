@@ -297,18 +297,6 @@ fn parses_tab_commands() {
     assert_eq!(parse("bd"), Some(ExCommand::Quit));
 }
 
-/// `:tabstyle` は引数なしなら次のスタイルへ、名前があればそのスタイル。知らない名前は読めない
-#[test]
-fn parses_tabstyle() {
-    let parse = |input| ExCommand::parse(input, &lines(0, 0)).ok();
-    let style = |style| Some(ExCommand::Tabs(TabRequest::Style(style)));
-    assert_eq!(parse("tabstyle"), style(None));
-    assert_eq!(parse("tabstyle full"), style(Some(TabStyle::Full)));
-    assert_eq!(parse("tabstyle flexible"), style(Some(TabStyle::Flexible)));
-    assert_eq!(parse("tabstyle  minimal "), style(Some(TabStyle::Minimal)));
-    assert_eq!(parse("tabstyle wide"), None);
-}
-
 /// `:help` `:h` はキーの一覧を開く（`:help dd` の項目は見ない）
 #[test]
 fn parses_help() {

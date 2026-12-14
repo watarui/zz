@@ -28,6 +28,7 @@ pub mod selection_summary;
 pub mod status_notice;
 pub mod tab_names;
 pub mod tab_queries;
+pub mod tab_title;
 pub mod table;
 pub mod tabs;
 pub mod waits;

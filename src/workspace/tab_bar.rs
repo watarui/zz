@@ -7,13 +7,11 @@
 //! スクロールの状態は [`TabBarState`] が持ち、[`Workspace`] のほかの所からは触らない。
 //! タブの操作そのもの（選ぶ・閉じる・動かす）は `Workspace::send` と `request_close` に頼む。
 //!
-//! 選んでいないタブの名前をどこまで出すかは、タブバーのスタイル（設定の `window.tab_style`）で決まる。
-//! 名前の切り詰め方は Core（[`TabStyle::label`]）が決め、ここは決まった名前を描くだけ（どのタブも 40 桁まで。
+//! 名前の切り詰め方は Core（[`zz_core::app::tab_title::TabTitle::label`]）が決め、ここは決まった名前を描くだけ（どのタブも 40 桁まで。
 //! 長い名前 1 つで、ほかのタブが押し出されないように）。
-//! パレットで切り替えたスタイルは [`TabBarState`] が覚える（このウインドウの間だけ。設定ファイルは書き換えない）。
 //! 同じファイル名のタブが 2 つ以上あるときは、名前の後ろに、違いが分かる最小の親フォルダを控えめな色で添える
 //! （`mod.rs — a`。どこまで添えるかは Core の [`tab_names::distinguishing_parents`]）。切り詰めるのは名前だけで、
-//! 添えた親フォルダは切り詰めず、スタイルの幅にも数えない（見分けるためのものなので、短くすると意味がなくなる）。
+//! 添えた親フォルダは切り詰めず、40 桁にも数えない（見分けるためのものなので、短くすると意味がなくなる）。
 //! マウスを載せてもタブの幅は変えない（並びが動くと、押そうとしたタブがずれる）。全部の名前はツールチップで読む。
 //!
 //! 保存していない変更・ピン留め・読み取り専用は、タブの隅の小さな三角で示す（[`corner_marks`]。
@@ -37,10 +35,6 @@ use gpui_kit::{
 };
 use zz_core::app::tabs::{Pin, TabId, TabsEvent};
 use zz_core::app::{tab_names, tab_queries};
-use zz_core::config::TabStyle;
-use zz_core::message;
-
-use crate::actions::ChooseTabStyle;
 
 use super::tab_slot::TabSlot;
 use super::{Open, Workspace};
@@ -71,9 +65,6 @@ pub(super) struct TabBarState {
     scroll: ScrollHandle,
     /// 最後に見える位置まで送ったタブ（選んでいるタブが変わったときだけ送るため）
     revealed: Option<TabId>,
-    /// パレットやキーで切り替えたスタイル。切り替えていなければ `None`（設定に従う）。
-    /// 設定を読み直しても残す（設定ファイルのスタイルを書き換えたときだけ忘れる）
-    style: Option<TabStyle>,
 }
 
 impl TabBarState {
@@ -81,7 +72,6 @@ impl TabBarState {
         Self {
             scroll: ScrollHandle::new(),
             revealed: None,
-            style: None,
         }
     }
 
@@ -155,40 +145,6 @@ fn arrows(offset: Pixels, max: Pixels) -> Arrows {
 }
 
 impl Workspace {
-    /// 今のタブバーのスタイル（切り替えていればその値、いなければ設定の値）
-    fn tab_style(&self) -> TabStyle {
-        self.tab_bar.style.unwrap_or(self.config.window.tab_style)
-    }
-
-    /// タブバーのスタイルを次のものにする（full → flexible → minimal → full。このウインドウの間だけ）
-    pub(super) fn cycle_tab_style(&mut self, cx: &mut Context<Self>) {
-        self.choose_tab_style(self.tab_style().next(), cx);
-    }
-
-    /// タブバーのスタイルを `style` にする（`:tabstyle minimal`。このウインドウの間だけ）
-    pub(super) fn choose_tab_style(&mut self, style: TabStyle, cx: &mut Context<Self>) {
-        log::debug!("tabs.style_changed style={} by=command", style.name());
-        self.tab_bar.style = Some(style);
-        self.show_info(&message!("Tab bar style: {}", style.name()), cx);
-        cx.notify();
-    }
-
-    /// 読み直した設定のスタイルが今の設定と違うなら、切り替えていたスタイルを忘れて設定に従う
-    /// （設定ファイルを書き換えたのに何も変わらない、とならないように。ほかの項目だけを変えたときは残す）
-    pub(super) fn follow_tab_style(&mut self, reloaded: TabStyle) {
-        if reloaded != self.config.window.tab_style {
-            if self.tab_style() != reloaded {
-                log::debug!("tabs.style_changed style={} by=config", reloaded.name());
-            }
-            self.tab_bar.style = None;
-        }
-    }
-
-    /// タブに出す名前（スタイルに合わせて切り詰めたもの。選んでいるタブは全部）
-    fn tab_label(&self, id: TabId, slot: &TabSlot, cx: &gpui_kit::App) -> String {
-        slot.label(self.tab_style(), id == self.tabs.selected(), cx)
-    }
-
     /// 同じファイル名のタブを見分けるために添える親フォルダ（タブの並びの順。添えないタブは `None`。
     /// 無題のタブと差分のタブには添えない）
     pub(super) fn tab_parents(&self, cx: &gpui_kit::App) -> Vec<Option<String>> {
@@ -211,7 +167,7 @@ impl Workspace {
     #[cfg(test)]
     pub(super) fn tab_labels(&self, cx: &gpui_kit::App) -> Vec<String> {
         let tabs = self.tabs.tabs().iter();
-        tabs.filter_map(|tab| Some(self.tab_label(tab.id, self.slots.get(&tab.id)?, cx)))
+        tabs.filter_map(|tab| Some(self.slots.get(&tab.id)?.label(cx)))
             .collect()
     }
 
@@ -395,7 +351,7 @@ impl Workspace {
                     .map(|parent| div().text_color(muted).child(format!("— {parent}")));
                 let id = tab.id;
                 let title = slot.title(cx);
-                let label = self.tab_label(id, slot, cx);
+                let label = slot.label(cx);
                 let shortened = label != title;
                 let marks = marks_of(tab, slot, mark_colors, cx);
                 // ドラッグして別のタブの上に落とすと、その位置へ動かす
@@ -534,7 +490,7 @@ impl Workspace {
             pinned: tab_queries::pin_of(self.tabs.tabs(), self.tabs.selected()) == Pin::Pinned,
             has_path: self.selected_path(cx).is_some(),
         };
-        native(NativeMenu::new(), tab_menu(clicked, self.tab_style())).show(position, window, cx);
+        native(NativeMenu::new(), tab_menu(clicked)).show(position, window, cx);
     }
 }
 
@@ -557,8 +513,8 @@ impl Clicked {
 }
 
 /// タブの右クリックメニューの並び: まとまり（ピン留め・閉じる・ファイル）の順に、間に区切りを入れ、
-/// まとまりの中はコマンドの表の順。終わりに、タブバーのスタイル（今の `style` に印）の入れ子のメニュー
-fn tab_menu(clicked: Clicked, style: TabStyle) -> Vec<Entry> {
+/// まとまりの中はコマンドの表の順
+fn tab_menu(clicked: Clicked) -> Vec<Entry> {
     let commands = registry::commands();
     let mut entries = Vec::new();
     for group in [TabMenuGroup::Pin, TabMenuGroup::Close, TabMenuGroup::File] {
@@ -577,32 +533,7 @@ fn tab_menu(clicked: Clicked, style: TabStyle) -> Vec<Entry> {
             })
         }));
     }
-    entries.push(Entry::Separator);
-    entries.push(Entry::Submenu {
-        label: t(zz_core::text!("Tab Bar Style")),
-        entries: style_menu(style),
-    });
     entries
-}
-
-/// タブバーのスタイルを選ぶ項目（名前は設定の値と同じ。今のスタイルに印）
-fn style_menu(current: TabStyle) -> Vec<Entry> {
-    [
-        (TabStyle::Full, zz_core::text!("Full")),
-        (TabStyle::Flexible, zz_core::text!("Flexible")),
-        (TabStyle::Minimal, zz_core::text!("Minimal")),
-    ]
-    .into_iter()
-    .map(|(style, label)| Entry::Item {
-        label: t(label),
-        action: Box::new(ChooseTabStyle { style }),
-        look: if style == current {
-            Look::Checked
-        } else {
-            Look::Plain
-        },
-    })
-    .collect()
 }
 
 /// タブの隅の印（保存していない変更・ピン留め・読み取り専用）
@@ -698,7 +629,7 @@ mod tests {
             .collect();
         placed.sort_unstable();
         for clicked in every_clicked() {
-            let entries = tab_menu(clicked, TabStyle::Full);
+            let entries = tab_menu(clicked);
             let mut shown: Vec<&str> = Vec::new();
             let mut labels = std::collections::BTreeSet::new();
             for entry in &entries {
@@ -727,7 +658,7 @@ mod tests {
     #[test]
     fn the_tab_menu_reopens_a_closed_tab() {
         for clicked in every_clicked() {
-            let close_group: Vec<(&str, &str, Look)> = tab_menu(clicked, TabStyle::Full)
+            let close_group: Vec<(&str, &str, Look)> = tab_menu(clicked)
                 .iter()
                 .skip_while(|entry| !matches!(entry, Entry::Separator))
                 .skip(1)
@@ -750,61 +681,6 @@ mod tests {
                 )),
                 "{clicked:?}: {close_group:?}"
             );
-        }
-    }
-
-    /// どのタブのメニューでも、終わりにタブバーのスタイルの入れ子のメニューがあり、3 つのスタイルを選べる
-    /// （今のスタイルに印）
-    #[test]
-    fn the_tab_menu_ends_with_the_tab_bar_styles() {
-        for style in [TabStyle::Full, TabStyle::Flexible, TabStyle::Minimal] {
-            for clicked in every_clicked() {
-                let entries = tab_menu(clicked, style);
-                let submenu = match entries.last() {
-                    Some(Entry::Submenu { label, entries }) => Some((*label, entries)),
-                    _ => None,
-                };
-                let (label, entries) = submenu.expect("the last entry is a submenu");
-                assert_eq!(label, "Tab Bar Style");
-                let choices: Vec<Option<(&str, Option<TabStyle>, Look)>> = entries
-                    .iter()
-                    .map(|entry| match entry {
-                        Entry::Item {
-                            label,
-                            action,
-                            look,
-                        } => Some((
-                            *label,
-                            action
-                                .as_any()
-                                .downcast_ref::<ChooseTabStyle>()
-                                .map(|action| action.style),
-                            *look,
-                        )),
-                        Entry::Submenu { .. } | Entry::Separator => None,
-                    })
-                    .collect();
-                let look = |choice| {
-                    if choice == style {
-                        Look::Checked
-                    } else {
-                        Look::Plain
-                    }
-                };
-                assert_eq!(
-                    choices,
-                    [
-                        Some(("Full", Some(TabStyle::Full), look(TabStyle::Full))),
-                        Some((
-                            "Flexible",
-                            Some(TabStyle::Flexible),
-                            look(TabStyle::Flexible)
-                        )),
-                        Some(("Minimal", Some(TabStyle::Minimal), look(TabStyle::Minimal))),
-                    ],
-                    "{clicked:?}"
-                );
-            }
         }
     }
 

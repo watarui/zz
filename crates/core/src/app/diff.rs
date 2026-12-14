@@ -17,7 +17,8 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use super::document::{Override, TextSize};
-use crate::config::{AppConfig, SideTitle, TabTitle};
+use crate::app::tab_title::{SideTitle, TabTitle};
+use crate::config::AppConfig;
 use crate::i18n::UiLanguage;
 use crate::sheet::{self, Delimiter};
 use crate::transform::line_diff::{

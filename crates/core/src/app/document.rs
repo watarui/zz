@@ -107,7 +107,8 @@ impl TurnedOff {
     }
 }
 
-use crate::config::{AppConfig, FinalNewline, KeyStyle, TabTitle, TabWidth};
+use crate::app::tab_title::TabTitle;
+use crate::config::{AppConfig, FinalNewline, KeyStyle, TabWidth};
 use crate::encoding::{
     DecodedFile, DefaultLineEndings, KeptCounts, LineEnding, OriginalBytes, OriginalLineEndings,
     SaveBytes, SaveLineEndings, TextEncoding, original_bytes,

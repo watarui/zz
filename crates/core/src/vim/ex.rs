@@ -5,7 +5,7 @@
 
 use std::ops::Range;
 
-use crate::config::{ConfigEnum as _, TabStyle, TabWidth};
+use crate::config::TabWidth;
 use crate::user_text::UserText;
 
 use super::effect::{InsertSource, Overwrite, TabRequest, Toggle, VimOption};
@@ -569,14 +569,6 @@ fn parse_tabs(name: &str, argument: &str) -> Option<TabRequest> {
         }
         // 引数（`:help dd` の項目）は見ない。キーの一覧を開いて、その中を検索してもらう
         "h" | "help" => Some(TabRequest::Keys),
-        // 引数なしなら次のスタイルへ。知らない名前は読めない
-        "tabstyle" => match argument {
-            "" => Some(TabRequest::Style(None)),
-            name => TabStyle::CHOICES
-                .iter()
-                .find(|(choice, _)| *choice == name)
-                .map(|&(_, style)| TabRequest::Style(Some(style))),
-        },
         _ => None,
     }
 }

@@ -88,7 +88,6 @@ pub fn parse(text: &str) -> Result<ParseOutcome, ConfigError> {
     reader.field(&root, "keymap", &mut config.keymap, choice);
     reader.section(&root, "window", &mut config.window, |r, t, window| {
         r.field(t, "window.command_bar", &mut window.command_bar, boolean);
-        r.field(t, "window.tab_style", &mut window.tab_style, choice);
         r.field(
             t,
             "window.status_bar_permissions",
@@ -1086,19 +1085,6 @@ command_color = "#666666"
             "不正なら既定（足さない）"
         );
         assert_eq!(keys(&outcome), ["files.final_newline"]);
-    }
-
-    #[test]
-    fn reads_tab_style() {
-        use crate::config::TabStyle;
-        assert_eq!(parse("").unwrap().config.window.tab_style, TabStyle::Full);
-        let outcome = parse("[window]\ntab_style = \"flexible\"").unwrap();
-        assert_eq!(outcome.config.window.tab_style, TabStyle::Flexible);
-        let outcome = parse("[window]\ntab_style = \"minimal\"").unwrap();
-        assert_eq!(outcome.config.window.tab_style, TabStyle::Minimal);
-        let outcome = parse("[window]\ntab_style = \"tiny\"").unwrap();
-        assert_eq!(outcome.config.window.tab_style, TabStyle::Full);
-        assert_eq!(keys(&outcome), ["window.tab_style"]);
     }
 
     /// 文字の描き方: 既定は `auto`。知らない名前は知らせて `auto` のまま

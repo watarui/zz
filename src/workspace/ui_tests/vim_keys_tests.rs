@@ -19,8 +19,8 @@ use zz_core::config::{AppConfig, KeyStyle};
 use zz_core::vim::ModeKind;
 
 use super::{
-    file, last_notice, open_path, open_with, palette_open, selected, selected_document_text,
-    selected_path, session, tab_ids,
+    file, open_path, open_with, palette_open, selected, selected_document_text, selected_path,
+    session, tab_ids,
 };
 use crate::document_view::DocumentView;
 use crate::host::memory::MemoryHost;
@@ -525,17 +525,15 @@ fn table_visual_count_gt_selects_that_tab(cx: &mut TestAppContext) {
     table_visual_keys_select(cx, "2gt", "/w/b.txt");
 }
 
-/// 表から `:` で打った Ex コマンドも、タブの並びに届く（`:tabstyle`）
+/// 表から `:` で打った Ex コマンドも、タブの並びに届く（`:enew`）
 #[gpui_kit::test]
-fn tabstyle_typed_in_the_table_changes_the_tab_bar(cx: &mut TestAppContext) {
+fn enew_typed_in_the_table_opens_a_new_tab(cx: &mut TestAppContext) {
     let (workspace, _table, cx) = open_table_among_tabs(cx);
+    let before = tab_ids(&workspace, cx).len();
     keys_in(cx, ":");
-    input(cx, "tabstyle minimal");
+    input(cx, "enew");
     press(cx, "enter");
-    assert_eq!(
-        last_notice(&workspace, cx).as_deref(),
-        Some("Tab bar style: minimal")
-    );
+    assert_eq!(tab_ids(&workspace, cx).len(), before + 1);
 }
 
 /// 表から `:` のパレットで打った大文字のセルの名前（`:C3`）は、表がそのセルへ動く。小文字の `:b2` は今までどおり

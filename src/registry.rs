@@ -47,15 +47,15 @@ use crate::actions::RevertChange;
 use crate::actions::{
     COMMAND_LINE_CONTEXT, CancelCommandLine, ClearFilter, CloseFind, CloseOtherTabs, CloseSort,
     CloseTab, CloseTabsToRight, CompareWithClipboard, CompareWithFile, CompareWithHead,
-    CompareWithSaved, CopyPath, CycleTabStyle, DeleteColumns, DeleteRows, FILTER_CONTEXT,
-    FIND_BAR_CONTEXT, FilterByCellValue, FindNext, FindPrevious, FitColumnWidths,
-    FocusNextFindField, FocusPreviousFindField, FreezeColumns, GoToFile, InsertColumnLeft,
-    InsertColumnRight, InsertRowAbove, InsertRowBelow, NewTab, NextDiffChange, NextTab,
-    NoHeaderRow, OpenAppMenu, OpenFile, OpenFilter, OpenFind, OpenLog, OpenReplace, OpenSettings,
-    OpenSort, OpenSyntaxFolder, OpenThemesFolder, PREVIEW_CONTEXT, PreviousDiffChange, PreviousTab,
-    Quit, ReloadFile, ReopenClosedTab, ResetColumnWidths, RevealInFileManager, SORT_CONTEXT, Save,
-    SaveAs, SaveOverwriting, SelectLastTab, SelectNextOccurrence, SelectTab1, SelectTab2,
-    SelectTab3, SelectTab4, SelectTab5, SelectTab6, SelectTab7, SelectTab8, SelectTheme, ShowKeys,
+    CompareWithSaved, CopyPath, DeleteColumns, DeleteRows, FILTER_CONTEXT, FIND_BAR_CONTEXT,
+    FilterByCellValue, FindNext, FindPrevious, FitColumnWidths, FocusNextFindField,
+    FocusPreviousFindField, FreezeColumns, GoToFile, InsertColumnLeft, InsertColumnRight,
+    InsertRowAbove, InsertRowBelow, NewTab, NextDiffChange, NextTab, NoHeaderRow, OpenAppMenu,
+    OpenFile, OpenFilter, OpenFind, OpenLog, OpenReplace, OpenSettings, OpenSort, OpenSyntaxFolder,
+    OpenThemesFolder, PREVIEW_CONTEXT, PreviousDiffChange, PreviousTab, Quit, ReloadFile,
+    ReopenClosedTab, ResetColumnWidths, RevealInFileManager, SORT_CONTEXT, Save, SaveAs,
+    SaveOverwriting, SelectLastTab, SelectNextOccurrence, SelectTab1, SelectTab2, SelectTab3,
+    SelectTab4, SelectTab5, SelectTab6, SelectTab7, SelectTab8, SelectTheme, ShowKeys,
     TABLE_CONTEXT, ToggleCommandPalette, ToggleDiffLayout, ToggleDiffScope, ToggleHighlight,
     ToggleInvisibles, ToggleKeyGuide, ToggleLineNumbers, TogglePin, TogglePreview, ToggleReadOnly,
     ToggleSearchEverywhere, ToggleSoftWrap, ToggleTable, ToggleVim, UnfreezeColumns,
@@ -957,12 +957,6 @@ pub fn commands() -> Vec<CommandRow> {
             )
             .menu(MenuGroup::TabMove, zz_core::text!("Toggle Pin"))
             .tab_menu(TabMenuGroup::Pin, zz_core::text!("Pin"), CheckedWhenPinned),
-        command(CommandId::CycleTabStyle, CycleTabStyle).palette(
-            PaletteGroup::Workspace,
-            "tab bar: cycle style",
-            zz_core::text!("Cycle Tab Bar Style"),
-            &["full flexible minimal shorten names width"],
-        ),
         command(CommandId::ToggleVim, ToggleVim)
             .key(ViewToggle("v"))
             .palette(

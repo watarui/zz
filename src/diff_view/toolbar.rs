@@ -14,7 +14,7 @@ use gpui_kit::{
     StatefulInteractiveElement as _, Styled, TestSupportExt as _, Window, div, px,
 };
 use zz_core::app::diff::{CompareDirection, Diff, DiffLayout, DiffProgress, DiffScope};
-use zz_core::config::SideTitle;
+use zz_core::app::tab_title::SideTitle;
 use zz_core::transform::line_diff::Precision;
 
 use crate::i18n::t;

@@ -26,7 +26,6 @@ use zz_core::app::document::{
     Access, Changes, CloseCheck, Document, Location, Loss, SaveForce, SaveVerdict, TabName,
 };
 use zz_core::app::tabs::Tab;
-use zz_core::config::TabStyle;
 use zz_core::i18n::Message;
 use zz_core::message;
 use zz_core::syntax::Languages;
@@ -351,27 +350,25 @@ impl TabSlot {
         }
     }
 
-    /// タブバーに出す名前（`style` に合わせて切り詰める。差分のタブは左右を別々に切る。無題のタブの行は、
+    /// タブバーに出す名前（40 桁に切り詰める。差分のタブは左右を別々に切る。無題のタブの行は、
     /// 切り詰める前の行を末尾で 1 度だけ切る）
-    pub(super) fn label(&self, style: TabStyle, selected: bool, cx: &App) -> String {
+    pub(super) fn label(&self, cx: &App) -> String {
         let language = crate::i18n::language();
         match self {
             Self::Shown {
                 content: TabContent::Diff(view),
                 ..
-            } => style
-                .label(view.read(cx).tab_title(), selected)
-                .into_owned(),
+            } => view.read(cx).tab_title().label().into_owned(),
             Self::Shown {
                 content: TabContent::Document(view),
                 ..
             } => {
                 let name = view.read(cx).tab_name(cx);
-                style.label(name.tab_title(language), selected).into_owned()
+                name.tab_title(language).label().into_owned()
             }
-            Self::Deferred(deferred) | Self::Loading { deferred, .. } => style
-                .label(deferred.title.tab_title(language), selected)
-                .into_owned(),
+            Self::Deferred(deferred) | Self::Loading { deferred, .. } => {
+                deferred.title.tab_title(language).label().into_owned()
+            }
         }
     }
 

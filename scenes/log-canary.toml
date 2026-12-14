@@ -17,7 +17,7 @@ config = '''
 font_family = "ZZCANARYfont"
 
 [window]
-tab_style = "ZZCANARY"
+text_rendering = "ZZCANARY"
 
 [keys.shortcuts]
 "ZZCANARYcmd" = "ctrl-k"
@@ -58,7 +58,7 @@ text = '''
 font_family = "ZZCANARYfont"
 
 [window]
-tab_style = "ZZCANARY"
+text_rendering = "ZZCANARY"
 
 [keys.shortcuts]
 "ZZCANARYcmd" = "ctrl-k"

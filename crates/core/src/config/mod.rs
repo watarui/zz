@@ -19,7 +19,6 @@ mod font;
 mod keys;
 pub mod mode_colors;
 mod parser;
-mod tab_style;
 mod template;
 mod types;
 
@@ -31,7 +30,6 @@ pub use keys::{KeysConfig, ShortcutKey};
 pub use template::TEMPLATE;
 
 pub use parser::{ConfigError, ConfigWarning, ParseOutcome, parse};
-pub use tab_style::{SideTitle, TabStyle, TabTitle};
 pub use types::{Color, EscapeSequence, FontWeight, NonBlank, Palette, TabWidth};
 
 use crate::i18n::UiLanguage;
@@ -192,8 +190,6 @@ impl ConfigEnum for FinalNewline {
 pub struct WindowConfig {
     /// タイトルバーにコマンドパレットの入力欄を常に出す（`false` なら小さなアイコンだけ）
     pub command_bar: bool,
-    /// タブバーのスタイル（選んでいないタブの名前をどこまで出すか）
-    pub tab_style: TabStyle,
     /// 文字の描き方（字の縁をぼかす方法）
     pub text_rendering: TextRendering,
     /// ステータスバーにファイルのアクセス権（`644` など。押すと変えるメニュー）を出す（既定は出さない。
@@ -210,7 +206,6 @@ impl Default for WindowConfig {
     fn default() -> Self {
         Self {
             command_bar: false,
-            tab_style: TabStyle::default(),
             text_rendering: TextRendering::default(),
             status_bar_permissions: false,
             os_notifications: false,

@@ -202,7 +202,6 @@ const ARGUMENTS: &[(&str, &str)] = &[
     ("%s", "/a/b/"),
     ("g", "/a/d"),
     ("v", "/a/d"),
-    ("tabstyle", " minimal"),
     ("sav", " memo.txt"),
     ("m", "0"),
     ("t", "0"),
