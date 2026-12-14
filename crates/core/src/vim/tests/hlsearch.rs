@@ -116,7 +116,7 @@ fn highlight_follows_the_case_options() {
     let ranges = |vim: &Harness| {
         vim.vim
             .search_highlight()
-            .map(|highlight| highlight.ranges(&vim.text, 0..1, 100))
+            .map(|highlight| highlight.ranges(vim.text(), 0..1, 100))
     };
     assert_eq!(ranges(&vim), Some(vec![0..3, 4..7, 8..11]));
     vim.keys("/Foo<CR>");
@@ -132,8 +132,8 @@ fn marked(vim: &Harness) -> Vec<(Range<usize>, MatchMarkKind)> {
     let Some(highlight) = vim.vim.search_highlight() else {
         return Vec::new();
     };
-    let cursor = vim.vim.visual_head().unwrap_or(vim.selection.start);
-    let ranges = highlight.ranges(&vim.text, 0..10, 100);
+    let cursor = vim.vim.visual_head().unwrap_or(vim.selection().start);
+    let ranges = highlight.ranges(vim.text(), 0..10, 100);
     highlight
         .marks(&ranges, cursor)
         .into_iter()

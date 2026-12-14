@@ -5,6 +5,7 @@
 //! `marked` の `|` はカーソル（Visual では選択の始まり）。
 
 use super::Harness;
+use crate::text::TextSource as _;
 use crate::vim::effect::VimEffect;
 
 /// `(テキスト, キー, 結果)` を順に確かめる
@@ -18,7 +19,7 @@ fn check(cases: &[(&str, &str, &str)]) {
 
 /// Visual で動かす側（head）に `|` を入れたテキスト
 fn head_marked(vim: &Harness) -> String {
-    let mut text = vim.text.as_str().to_string();
+    let mut text = vim.text().whole().to_string();
     let head = vim.vim.visual_head().expect("Visual モード");
     text.insert(head.min(text.len()), '|');
     text
@@ -244,11 +245,11 @@ fn visual_marks_address_the_selected_lines() {
     let mut vim = Harness::new("a\n|b\nc\nd");
     vim.keys("Vj:");
     vim.command_line("'<,'>d");
-    assert_eq!(vim.text.as_str(), "a\nd");
+    assert_eq!(vim.text().whole(), "a\nd");
     let mut vim = Harness::new("a\n|b\nc\nd");
     vim.keys("Vj:");
     vim.command_line("'<d");
-    assert_eq!(vim.text.as_str(), "a\nc\nd");
+    assert_eq!(vim.text().whole(), "a\nc\nd");
 }
 
 // MARK: `.` で繰り返す
@@ -272,12 +273,12 @@ fn a_new_external_selection_in_visual_puts_the_head_on_its_right_end() {
 
     let mut vim = Harness::new("|abcdef");
     vim.keys("vl");
-    vim.selection = 3..5;
+    vim.set_selection(3..5);
     vim.handle(Event::SelectionChanged);
     let visual = vim.vim.mode.visual().expect("Visual モード");
     assert_eq!((visual.anchor, visual.head), (3, 4));
     // 左端はそのままで右端だけ動いたときも、右端を動かす側にする
-    vim.selection = 3..6;
+    vim.set_selection(3..6);
     vim.handle(Event::SelectionChanged);
     let visual = vim.vim.mode.visual().expect("Visual モード");
     assert_eq!((visual.anchor, visual.head), (3, 5));

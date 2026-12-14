@@ -1,6 +1,7 @@
 //! Insert モードの `Ctrl-W`（単語を消す）と `Ctrl-U`（行頭まで消す）。期待値は Neovim
 //! （`nvim --clean --headless`。'autoindent'）で確かめた。
 
+use crate::text::TextSource as _;
 use proptest::prelude::*;
 
 use super::Harness;
@@ -127,13 +128,13 @@ proptest! {
         let mut vim = Harness::new(&format!("{}|{}", &text[..at], &text[at..]));
         vim.keys("i");
         for key in keys {
-            let before = vim.text.as_str().to_string();
-            let cursor = vim.selection.start;
+            let before = vim.text().whole().to_string();
+            let cursor = vim.selection().start;
             vim.keys(key);
             prop_assert_eq!(vim.mode(), ModeKind::Insert);
-            let after = vim.text.as_str();
+            let after = vim.text().whole();
             if key.starts_with("<C-") {
-                let end = vim.selection.start;
+                let end = vim.selection().start;
                 prop_assert!(end <= cursor);
                 // 後ろはそのまま、前は消した所まで
                 prop_assert_eq!(&after[end..], &before[cursor..]);

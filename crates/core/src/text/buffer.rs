@@ -254,6 +254,12 @@ impl TextBuffer {
         &self.history
     }
 
+    /// 元に戻す履歴を書き換える口。Vim の段のまとまり（コマンド・打つモードの間）の区切りと、段に預ける変更の前の
+    /// カーソル、やり直す段を捨てるのにだけ使う。編集の記録は、テキストと一緒に [`Self::edit`] で当てる
+    pub(crate) fn history_mut(&mut self) -> &mut EditHistory {
+        &mut self.history
+    }
+
     /// 編集の列（当てる順。どの範囲も、その編集を当てる時点のテキストの位置）を当て、履歴に 1 回の編集として
     /// 記録し、変更の一覧に足し、選択を `selections` に置き直す（テキストの中の文字の境界に丸める）。
     /// 変換中なら、先に確定する
@@ -413,6 +419,13 @@ impl TextBuffer {
     /// 前に取り出してからの変更の一覧を返す（一覧は空に戻る）
     pub fn take_changes(&mut self) -> TextChanges {
         std::mem::replace(&mut self.changes, TextChanges::Each(Vec::new()))
+    }
+
+    /// 履歴の外でテキストを置き換える（テストが、Vim の外で変わったテキストを作る）。選択は丸め直す
+    #[cfg(test)]
+    pub(crate) fn set_text_unrecorded(&mut self, text: &str) {
+        self.text = RopeText::new(text);
+        self.selections = self.selections.clamped(&self.text);
     }
 
     /// 変換中なら、今の変換中の文字で確定する

@@ -6,6 +6,7 @@
 
 use super::Harness;
 use crate::key::{Key, KeyInput, Millis, Modifier};
+use crate::text::TextSource as _;
 use crate::transform::lists::Lists;
 use crate::vim::{Event, ModeKind, Settings, VimEffect};
 
@@ -119,7 +120,7 @@ fn repeating_undoing_and_macros_open_items_again() {
     for keys in ["ox<Esc>u", "3Ox<Esc>u", "2o<Esc>u"] {
         let mut vim = Harness::with_settings("1. a\n2. |b", markdown());
         vim.keys(keys);
-        assert_eq!(vim.text.as_str(), "1. a\n2. b", "{keys:?}");
+        assert_eq!(vim.text().whole(), "1. a\n2. b", "{keys:?}");
     }
 }
 
@@ -245,7 +246,7 @@ fn each_list_key_is_a_single_replacement() {
     // Harness の元に戻す（反応 1 つで 1 段）でも、1 回で項目の前に戻る
     let mut vim = Harness::with_settings("- fo|o", markdown());
     vim.keys("A<CR><Esc>u");
-    assert_eq!(vim.text.as_str(), "- foo");
+    assert_eq!(vim.text().whole(), "- foo");
 }
 
 /// 字下げを変えても、`Ctrl-U` が 1 度止まる入力の始まりは同じ文字の所（字下げの分ずらす）

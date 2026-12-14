@@ -2,6 +2,7 @@
 //! （`nvim --clean --headless`。`ignorecase smartcase`）で確かめた。パターンは zz の書き方（`regex` crate）で、
 //! Neovim では同じ意味の `\(…\)` `\+` で確かめている
 
+use crate::text::TextSource as _;
 use proptest::prelude::*;
 
 use super::Harness;
@@ -109,7 +110,7 @@ proptest! {
     fn any_vim_replacement_string_works(replacement in r"[\\&a-zA-Zß0-9uUlLeE$ ]{0,12}") {
         let mut vim = Harness::new("|ab ab\nab");
         vim.keys(&format!(":%s/(a)(b)/{replacement}/g<CR>"));
-        prop_assert!(vim.selection.end <= vim.text.as_str().len());
-        prop_assert!(vim.text.as_str().is_char_boundary(vim.selection.end));
+        prop_assert!(vim.selection().end <= vim.text().whole().len());
+        prop_assert!(vim.text().whole().is_char_boundary(vim.selection().end));
     }
 }

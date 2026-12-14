@@ -1526,7 +1526,7 @@ mod tests {
         harness.keys(":g/9: /s/quick/slow/<CR>");
         let tally = TALLY.with(std::cell::Cell::get) - before;
         let expected = numbered_lines(lines).replace("9: the quick", "9: the slow");
-        assert_eq!(harness.text.as_str(), expected);
+        assert_eq!(harness.text().whole(), expected);
         tally
     }
 
@@ -1563,7 +1563,7 @@ mod tests {
             .collect::<Vec<_>>()
             .join("\n");
         expected.push('\n');
-        assert_eq!(harness.text.as_str(), expected);
+        assert_eq!(harness.text().whole(), expected);
         (tally_after - tally) - (shifted_after - shifted)
     }
 
@@ -1603,7 +1603,7 @@ mod tests {
         use crate::text::history::TextPatch;
         let mut harness = Harness::new("|x1 a\nb\nx2 a\n  x3 a a\nc\nx4\nlast x a\n");
         harness.keys("qq:%s/a/b/<CR>gglxqu");
-        let before = harness.text.clone();
+        let before = harness.text().clone();
         harness.keys("@");
         let effects = match harness.handle(Event::Key(KeyInput::plain(Key::Char('q'), Millis(0)))) {
             Reaction::Handled(effects) => effects,

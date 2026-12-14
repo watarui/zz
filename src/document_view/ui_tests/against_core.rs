@@ -15,6 +15,7 @@
 //! ```
 
 use gpui_kit::{ClipboardItem, Entity, TestAppContext, VisualTestContext};
+use zz_core::text::TextSource as _;
 use zz_core::vim::harness::Harness;
 use zz_core::vim::{Event, ModeKind};
 
@@ -267,7 +268,7 @@ fn core(
         );
     }
     Outcome {
-        text: harness.text().as_str().to_string(),
+        text: harness.text().whole().into_owned(),
         cursor: harness.selection().start,
         mode: harness.mode(),
     }

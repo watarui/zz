@@ -4,16 +4,17 @@
 //! 差分テスト（本物のエディタコンポーネントと結果を比べる）が使う。Shell からは `test-support` の機能で使う。
 //! カーソル位置はテキスト中の `|` で表す（`|` 自体はテキストに含めない）。
 //!
-//! 依頼を当てるのは製品の画面のないエディタ（[`HeadlessEditor`]）。[`Harness`] はそれを [`StringText`] で持ち、
+//! 依頼を当てるのは製品の画面のないエディタ（[`HeadlessEditor`]）。[`Harness`] はそれを持ち、
 //! テストの書き方（`|` のカーソル・`<Esc>` のキーの書き方・時計・当てなかった依頼をためる欄）で包む。中の欄と
 //! 関数は [`Deref`] 越しに同じ名前で見せる。
 
+use crate::text::TextSource as _;
 use std::ops::{Deref, DerefMut};
 
 use super::state::{Insert, Mode};
 use super::{Event, GraphemeWrap, HeadlessEditor, Reaction, Settings, Taken, VimEffect};
 use crate::key::{Key, KeyInput, Millis, Modifier};
-use crate::text::StringText;
+use crate::text::RopeText;
 
 /// 画面のないエディタ（[`HeadlessEditor`]）を、テストの書き方で包んだもの。中の欄と関数は [`Deref`] 越しに
 /// 同じ名前で読み書きできる
@@ -58,7 +59,7 @@ impl Harness {
     #[must_use]
     pub fn with_settings(marked: &str, settings: Settings) -> Self {
         let cursor = marked.find('|').unwrap_or(0);
-        let text = StringText::new(marked.replacen('|', "", 1));
+        let text = RopeText::new(&marked.replacen('|', "", 1));
         Self {
             editor: HeadlessEditor::new(text, cursor, settings),
             now: 1_000,
@@ -87,8 +88,8 @@ impl Harness {
     /// カーソル位置に `|` を入れたテキスト
     #[must_use]
     pub fn marked(&self) -> String {
-        let mut text = self.text.as_str().to_string();
-        text.insert(self.selection.start.min(text.len()), '|');
+        let mut text = self.text().whole().into_owned();
+        text.insert(self.selection().start.min(text.len()), '|');
         text
     }
 

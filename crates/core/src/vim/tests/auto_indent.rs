@@ -5,6 +5,7 @@
 //! 打った・カーソルを動かしたら、もう消さない。
 
 use super::Harness;
+use crate::text::TextSource as _;
 use crate::vim::ModeKind;
 
 #[test]
@@ -44,7 +45,7 @@ fn typed_text_keeps_the_auto_indent() {
     // 打った空白も残す
     let mut vim = Harness::new("  a|bc");
     vim.keys("o <Esc>");
-    assert_eq!(vim.text.as_str(), "  abc\n   ");
+    assert_eq!(vim.text().whole(), "  abc\n   ");
 }
 
 /// 矢印でカーソルを動かしたら、もう消さない（Vim と同じ）
@@ -52,7 +53,7 @@ fn typed_text_keeps_the_auto_indent() {
 fn moving_the_cursor_keeps_the_auto_indent() {
     let mut vim = Harness::new("    a|bc");
     vim.keys("o<Left><Esc>");
-    assert_eq!(vim.text.as_str(), "    abc\n    ");
+    assert_eq!(vim.text().whole(), "    abc\n    ");
 }
 
 /// 字下げを Backspace で減らしただけなら、まだ何も打っていない
@@ -72,9 +73,9 @@ fn backspace_alone_still_removes_the_auto_indent() {
 fn other_ways_into_insert_mode_leave_blank_lines_alone() {
     let mut vim = Harness::new("a\n  |  \nb");
     vim.keys("i<Esc>");
-    assert_eq!(vim.text.as_str(), "a\n    \nb");
+    assert_eq!(vim.text().whole(), "a\n    \nb");
     vim.keys("A<Esc>");
-    assert_eq!(vim.text.as_str(), "a\n    \nb");
+    assert_eq!(vim.text().whole(), "a\n    \nb");
 }
 
 /// 何も打たずに改行したら、改行した行の字下げを消す（字下げは新しい行へ移る）
@@ -103,7 +104,7 @@ fn breaking_a_typed_line_is_left_to_the_editor() {
     let mut vim = Harness::new("a|bc");
     vim.keys("o<CR>");
     assert!(!vim.last_handled);
-    assert_eq!(vim.text.as_str(), "abc\n\n");
+    assert_eq!(vim.text().whole(), "abc\n\n");
 }
 
 /// `.` で繰り返しても、改行した行の字下げを消す
@@ -111,9 +112,9 @@ fn breaking_a_typed_line_is_left_to_the_editor() {
 fn repeating_a_break_after_open_line_also_removes_the_indent() {
     let mut vim = Harness::new("    a|bc\n    d");
     vim.keys("o<CR>x<Esc>");
-    assert_eq!(vim.text.as_str(), "    abc\n\n    x\n    d");
+    assert_eq!(vim.text().whole(), "    abc\n\n    x\n    d");
     vim.keys("j.");
-    assert_eq!(vim.text.as_str(), "    abc\n\n    x\n    d\n\n    x");
+    assert_eq!(vim.text().whole(), "    abc\n\n    x\n    d\n\n    x");
 }
 
 /// `.` で繰り返しても同じ（何も打たなかった `o` は字下げを消し、打った `o` は残す）
@@ -121,10 +122,10 @@ fn repeating_a_break_after_open_line_also_removes_the_indent() {
 fn repeating_follows_the_same_rule() {
     let mut vim = Harness::new("    a|bc\n    d");
     vim.keys("o<Esc>j.");
-    assert_eq!(vim.text.as_str(), "    abc\n\n    d\n");
+    assert_eq!(vim.text().whole(), "    abc\n\n    d\n");
     let mut vim = Harness::new("  a|bc\n  d");
     vim.keys("o <Esc>jj.");
-    assert_eq!(vim.text.as_str(), "  abc\n   \n  d\n   ");
+    assert_eq!(vim.text().whole(), "  abc\n   \n  d\n   ");
 }
 
 /// 矩形の `A` `$A` `c` で入力している途中に改行し、何も打たずに抜けたら、入った字下げを消す（改行したら、

@@ -2,6 +2,7 @@
 //! （`nvim --clean --headless`。'autoindent' `tabstop=4` `expandtab`）で確かめた。
 
 use super::Harness;
+use crate::text::TextSource as _;
 use crate::vim::ModeKind;
 
 /// （前のテキスト, キー, あとのテキスト）。カーソルは `|`
@@ -49,8 +50,8 @@ fn the_key_is_taken_even_with_nothing_to_copy() {
     assert_eq!(vim.mode(), ModeKind::Insert);
     let mut vim = Harness::new("abc\nx|yz");
     vim.keys("i");
-    vim.selection = 4..6;
+    vim.set_selection(4..6);
     vim.keys("<C-y>");
     assert!(vim.last_handled);
-    assert_eq!(vim.text.as_str(), "abc\nxyz");
+    assert_eq!(vim.text().whole(), "abc\nxyz");
 }

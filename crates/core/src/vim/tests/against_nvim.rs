@@ -99,6 +99,7 @@
 //! 行を足す・消す・動かす編集の前から覚えていた位置（印・`''`・ジャンプリスト）を使うと比べない（Neovim は
 //! 行に合わせて動かす。[`MovedMarks`]）。
 
+use crate::text::TextSource as _;
 use std::ops::RangeInclusive;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
@@ -107,8 +108,8 @@ use std::time::{Duration, Instant};
 
 use super::Harness;
 use crate::key::{Key, KeyInput, Modifier};
+use crate::text::EmptiedNewline;
 use crate::text::history::EmptyLastLine;
-use crate::text::{EmptiedNewline, StringText};
 use crate::vim::effect::CommandLineKind;
 use crate::vim::keymap::{Lead, Place, VimKey};
 use crate::vim::state::{
@@ -1462,7 +1463,7 @@ fn run_zz_noting(case: &Case) -> Option<(Outcome, Option<Skip>)> {
         let mut steps = UndoSteps::default();
         // 改行で終わっていたテキストを空にしてから入れ直したか（保存で終わりの改行を戻す。Shell と同じく、
         // テキストが変わるたびに追う）
-        let mut emptied_newline = EmptiedNewline::new(&vim.text);
+        let mut emptied_newline = EmptiedNewline::new(vim.text());
         let mut uncounted_last_line = UncountedLastLine::default();
         for &key in &keys {
             known = known
@@ -1473,12 +1474,12 @@ fn run_zz_noting(case: &Case) -> Option<(Outcome, Option<Skip>)> {
             steps.before(&vim, key);
             let last_change = vim.vim.memory.last_change.clone();
             let rewind = rewinds(&vim, key);
-            let text_before = vim.text.as_str().to_string();
+            let text_before = vim.text().whole().to_string();
             let line_move = moves_lines(&vim, key);
             typed.note(&vim, key);
             let before = may_change(&vim, key).then(|| {
                 (
-                    vim.text.as_str().to_string(),
+                    vim.text().whole().to_string(),
                     vim.vim.memory.registers.clone(),
                 )
             });
@@ -1496,7 +1497,7 @@ fn run_zz_noting(case: &Case) -> Option<(Outcome, Option<Skip>)> {
                 from == vim_cursor(&vim) && kept_column_at_cursor(&vim) != DisplayColumn::At(0)
             });
             known = known.or(in_place.then_some(Skip::ScreenLineStartInPlace));
-            let emptied = emptied_with_an_empty_line(&text_before, vim.text.as_str());
+            let emptied = emptied_with_an_empty_line(&text_before, &vim.text().whole());
             known = known.or(emptied.then_some(Skip::EmptyText));
             failed_before = vim.vim.failed;
             let failed = on_failure
@@ -1508,12 +1509,12 @@ fn run_zz_noting(case: &Case) -> Option<(Outcome, Option<Skip>)> {
             steps.after(&vim, key, last_change.as_ref());
             let reached = uncounted_last_line.reached(&vim, rewind);
             known = known.or(reached.then_some(Skip::EmptyLastLineRewound));
-            emptied_newline.note(&vim.text);
+            emptied_newline.note(vim.text());
             changed_nothing_before |= before
                 .is_some_and(|(text, registers)| changed_nothing(&vim, key, &text, &registers));
         }
-        let text = vim.text.as_str().to_string();
-        let offset = vim.selection.start.min(text.len());
+        let text = vim.text().whole().to_string();
+        let offset = vim.selection().start.min(text.len());
         let before = &text[..offset];
         let line = before.matches('\n').count();
         let column = offset - before.rfind('\n').map_or(0, |newline| newline + 1);
@@ -1549,9 +1550,9 @@ fn start_zz(case: &Case) -> Harness {
     vim.vim.memory.registers.unnamed = Some(register.clone());
     vim.vim.memory.registers.yanked = Some(register);
     let newline = if ends_with_newline() { "\n" } else { "" };
-    vim.text = StringText::new(case.text() + newline);
+    vim.set_text(&(case.text() + newline));
     // Neovim はファイルを開いた所（1 行目の最初の空白でない文字）を `''` に覚えている
-    let opened = VimText::new(&vim.text).first_non_blank(0);
+    let opened = VimText::new(vim.text()).first_non_blank(0);
     vim.vim.memory.marks.insert(
         '\'',
         Mark {
@@ -1560,7 +1561,7 @@ fn start_zz(case: &Case) -> Harness {
         },
     );
     let start = case.offset();
-    vim.selection = start..start;
+    vim.set_selection(start..start);
     // `--headless` の Neovim は 80 列の画面に折り返す（`g0` `g$` の段）
     vim.wrap_at(80);
     vim
@@ -1569,7 +1570,7 @@ fn start_zz(case: &Case) -> Harness {
 /// zz が保存するテキスト: 空にしてから入れ直したテキストには、Shell が保存で終わりの改行を戻す（Vim が行として
 /// 数えている終わりの空の行にも付ける。[`crate::app::document::Document::adds_final_newline`]）
 fn saved_text(vim: &Harness, emptied_newline: EmptiedNewline) -> String {
-    let mut text = vim.text.as_str().to_string();
+    let mut text = vim.text().whole().to_string();
     let open_last_line = !text.is_empty()
         && (!text.ends_with('\n') || vim.vim.empty_last_line() == EmptyLastLine::Counted);
     if emptied_newline.restores(open_last_line) {
@@ -1807,8 +1808,8 @@ fn backwards_ex_range(vim: &Harness, key: &str) -> bool {
     let text = command_line.text.trim_start_matches(':');
     let digits = text.chars().take_while(char::is_ascii_digit).count();
     let lines = VimText::at_cursor(
-        &vim.text,
-        vim.selection.start,
+        vim.text(),
+        vim.selection().start,
         vim.vim.remembers_trailing_line(),
     )
     .last_line()
@@ -1867,8 +1868,8 @@ fn kept_column_differs(vim: &Harness, on_failure: OnFailure) -> bool {
         (OnFailure::Cursor, Some(DisplayColumn::At(column))) => column,
     };
     let visual = vim.vim.mode.visual();
-    let cursor = visual.map_or(vim.selection.start, |visual| visual.head);
-    let text = VimText::new(&vim.text);
+    let cursor = visual.map_or(vim.selection().start, |visual| visual.head);
+    let text = VimText::new(vim.text());
     let width = vim.vim.settings.shift_width;
     let current = if visual.is_some_and(|visual| visual.kind == VisualKind::Block) {
         text.display_column(cursor, width)
@@ -1990,7 +1991,7 @@ impl UndoSteps {
     /// （何も変えなくても）。zz は次にテキストを変えた所から始めるので、何も変えなかったら違う
     fn before(&mut self, vim: &Harness, key: &str) {
         let mode = &vim.vim.mode;
-        let text = vim.text.as_str();
+        let text = vim.text().whole();
         let command = &mut self.command;
         if *mode == Mode::Normal && vim.vim.pending.is_idle() {
             *command = CommandTyped {
@@ -2023,12 +2024,12 @@ impl UndoSteps {
     /// `Ctrl-O` のコマンドなら戻って）、`.` で繰り返す変更を覚えたかマクロを動かしたのに、テキストが始める前と同じなら、
     /// Neovim は何も変えない段を作った（Insert モードに入って段を始めるキーを打たずに抜けたものは段にならない）
     fn after(&mut self, vim: &Harness, key: &str, last_change: Option<&LastChange>) {
-        let text = vim.text.as_str();
+        let text = vim.text().whole();
         let typed = std::mem::take(&mut self.key);
         if let Some(before) = &typed.before {
-            self.command.typed |= text != before || typed.shifts;
+            self.command.typed |= *text != **before || typed.shifts;
             if let Some(steps) = typed.erasing
-                && text == before
+                && *text == **before
             {
                 self.reach(steps);
             }
@@ -2151,7 +2152,7 @@ impl UncountedLastLine {
     fn reached(&mut self, vim: &Harness, rewind: bool) -> bool {
         let cursor = vim_cursor(vim);
         let counted = vim.vim.empty_last_line() == EmptyLastLine::Counted;
-        let view = VimText::at_cursor(&vim.text, cursor, counted);
+        let view = VimText::at_cursor(vim.text(), cursor, counted);
         self.0 = (self.0 || (rewind && !ends_with_newline())) && view.ends_with_newline();
         self.0 && view.line(cursor) == view.last_line()
     }
@@ -2210,7 +2211,8 @@ impl MovedMarks {
     /// 消えたものにする（[`Self::forgotten_context`]）
     fn note(&mut self, vim: &Harness, before: &str, moves: bool) {
         let before: Vec<&str> = before.split('\n').collect();
-        let after: Vec<&str> = vim.text.as_str().split('\n').collect();
+        let after = vim.text().whole();
+        let after: Vec<&str> = after.split('\n').collect();
         let changed = before
             .iter()
             .zip(&after)
@@ -2265,13 +2267,13 @@ fn vim_cursor(vim: &Harness) -> usize {
     vim.vim
         .mode
         .visual()
-        .map_or(vim.selection.start, |visual| visual.head)
+        .map_or(vim.selection().start, |visual| visual.head)
 }
 
 /// `j` `k` で保ちたい列（決めていなければ、Vim のカーソルの列。Visual でも動く端で数える）
 fn kept_column_at_cursor(vim: &Harness) -> DisplayColumn {
     vim.vim.memory.desired_column.unwrap_or_else(|| {
-        let text = VimText::new(&vim.text);
+        let text = VimText::new(vim.text());
         let width = vim.vim.settings.shift_width;
         DisplayColumn::At(text.cursor_display_column(vim_cursor(vim), width))
     })
@@ -2289,9 +2291,9 @@ fn screen_line_start(vim: &Harness, key: &str) -> bool {
 /// `j` `k` で保ちたい列（決めていなければカーソルの列）
 fn remembered_column(vim: &Harness) -> DisplayColumn {
     vim.vim.memory.desired_column.unwrap_or_else(|| {
-        let text = VimText::new(&vim.text);
+        let text = VimText::new(vim.text());
         let width = vim.vim.settings.shift_width;
-        DisplayColumn::At(text.cursor_display_column(vim.selection.start, width))
+        DisplayColumn::At(text.cursor_display_column(vim.selection().start, width))
     })
 }
 
@@ -2314,8 +2316,8 @@ fn case_operator_at_line_start(vim: &Harness, key: &str) -> bool {
         ))
     );
     if case_operator && pending.force == Some(VisualKind::Char) {
-        let cursor = vim.selection.start;
-        let text = VimText::new(&vim.text);
+        let cursor = vim.selection().start;
+        let text = VimText::new(vim.text());
         return text.line_range(text.line(cursor)).start == cursor
             || matches!(pending.continuation, Some(Continuation::TextObject(_)));
     }
@@ -2360,8 +2362,8 @@ fn case_operator_at_line_start(vim: &Harness, key: &str) -> bool {
                 .windows(3)
                 .any(|keys| matches!(keys, [Some('g'), Some('u' | 'U' | '~' | '?'), Some('v')]));
             if forced {
-                let cursor = vim.selection.start;
-                let text = VimText::new(&vim.text);
+                let cursor = vim.selection().start;
+                let text = VimText::new(vim.text());
                 return text.line_range(text.line(cursor)).start == cursor
                     || keys
                         .iter()
@@ -2381,8 +2383,8 @@ fn case_operator_at_line_start(vim: &Harness, key: &str) -> bool {
         }
         _ => return false,
     };
-    let cursor = vim.selection.start;
-    let text = VimText::new(&vim.text);
+    let cursor = vim.selection().start;
+    let text = VimText::new(vim.text());
     let line = text.line(cursor);
     text.line_range(line).start == cursor
         && match motion.as_str() {
@@ -2425,7 +2427,7 @@ fn deletes_lines_in_empty_text(vim: &Harness, key: &str) -> bool {
     let pending = &vim.vim.pending;
     // マクロの中の `dd` も（Neovim の行単位の Visual の `@` は、選んだ行ごとに `:normal @` で再生する）
     let plays_macro = pending.continuation == Some(Continuation::Char(CharCommand::Play));
-    one_empty_line(vim.text.as_str(), ends_with_newline())
+    one_empty_line(&vim.text().whole(), ends_with_newline())
         && (plays_macro
             || vim.vim.mode == Mode::Normal
                 && pending.operator.is_none()
@@ -2443,7 +2445,7 @@ fn visual_put_into_empty_text(vim: &Harness, key: &str) -> bool {
     let Some(visual) = vim.vim.mode.visual() else {
         return false;
     };
-    if !one_empty_line(vim.text.as_str(), ends_with_newline()) || !matches!(key, "p" | "P") {
+    if !one_empty_line(&vim.text().whole(), ends_with_newline()) || !matches!(key, "p" | "P") {
         return false;
     }
     let put = match vim.vim.pending.register {
@@ -2466,8 +2468,8 @@ fn visual_put_into_empty_text(vim: &Harness, key: &str) -> bool {
 /// カーソルが行頭にあって、その行がコメントでない（オペレータのあとの `gc` がカーソルの位置の空の範囲になる。
 /// 大文字・小文字のオペレータなら [`case_operator_at_line_start`] の癖に当たる）
 fn empty_comment_object_at_line_start(vim: &Harness) -> bool {
-    let cursor = vim.selection.start;
-    let text = VimText::new(&vim.text);
+    let cursor = vim.selection().start;
+    let text = VimText::new(vim.text());
     let line = text.line(cursor);
     text.line_range(line).start == cursor
         && !text
@@ -2514,8 +2516,8 @@ fn block_over_wide_characters(vim: &Harness) -> bool {
     };
     if forced {
         return vim
-            .text
-            .as_str()
+            .text()
+            .whole()
             .chars()
             .any(|ch| unicode_width::UnicodeWidthChar::width(ch) == Some(2));
     }
@@ -2525,10 +2527,10 @@ fn block_over_wide_characters(vim: &Harness) -> bool {
     if visual.kind != VisualKind::Block {
         return false;
     }
-    let text = VimText::new(&vim.text);
+    let text = VimText::new(vim.text());
     let lines = text.line_range(text.line(visual.lower())).start
         ..text.line_range(text.line(visual.upper())).end;
-    vim.text.as_str()[lines]
+    vim.text().whole()[lines]
         .chars()
         .any(|ch| unicode_width::UnicodeWidthChar::width(ch) == Some(2))
 }
@@ -2547,8 +2549,8 @@ fn bracket_object_past_the_line(vim: &Harness, key: &str) -> bool {
         _ => return false,
     };
     let visual = vim.vim.mode.visual();
-    let cursor = visual.map_or(vim.selection.start, |visual| visual.head);
-    let text = VimText::new(&vim.text);
+    let cursor = visual.map_or(vim.selection().start, |visual| visual.head);
+    let text = VimText::new(vim.text());
     let count = object_count(vim, key);
     let found = match visual {
         Some(visual) if visual.anchor != visual.head => text
@@ -2563,7 +2565,7 @@ fn bracket_object_past_the_line(vim: &Harness, key: &str) -> bool {
     }
     let cursor = visual.map_or(cursor, Visual::lower);
     let line_end = text.line_range(text.line(cursor)).end;
-    vim.text.as_str()[line_end..]
+    vim.text().whole()[line_end..]
         .find(open)
         .is_some_and(|at| text.bracket_pair(line_end + at, open, close).is_some())
 }
@@ -2639,10 +2641,10 @@ fn around_word_past_the_line(vim: &Harness, key: &str) -> bool {
     if visual.is_some_and(|visual| visual.anchor != visual.head) {
         return false;
     }
-    let cursor = visual.map_or(vim.selection.start, |visual| visual.head);
-    let text = VimText::new(&vim.text);
+    let cursor = visual.map_or(vim.selection().start, |visual| visual.head);
+    let text = VimText::new(vim.text());
     let line_end = text.line_range(text.line(cursor)).end;
-    vim.text.as_str()[cursor.min(line_end)..line_end]
+    vim.text().whole()[cursor.min(line_end)..line_end]
         .trim_matches([' ', '\t'])
         .is_empty()
 }
@@ -2661,8 +2663,8 @@ fn inner_word_on_empty_last_line(vim: &Harness, key: &str) -> bool {
         .vim
         .mode
         .visual()
-        .map_or(vim.selection.start, |visual| visual.head);
-    let text = VimText::at_cursor(&vim.text, cursor, vim.vim.remembers_trailing_line());
+        .map_or(vim.selection().start, |visual| visual.head);
+    let text = VimText::at_cursor(vim.text(), cursor, vim.vim.remembers_trailing_line());
     let line = text.line(cursor);
     line > 0 && line == text.last_line() && text.line_range(line).is_empty()
 }
@@ -2683,7 +2685,7 @@ fn wide_sentence_end(vim: &Harness, key: &str) -> bool {
                 .any(|input| matches!(plain_char(input), Some('(' | ')')))
         });
     let object = matches!(object_about_to_be_selected(vim, key), Some((_, 's')));
-    (motion || repeated || object) && vim.text.as_str().contains(['。', '！', '？'])
+    (motion || repeated || object) && vim.text().whole().contains(['。', '！', '？'])
 }
 
 /// 次に `key` を打つと、ASCII でない語の文字（全角の英字・漢字・かななど）がある行で Normal の `*` `#` になる
@@ -2696,9 +2698,9 @@ fn wide_word_star(vim: &Harness, key: &str) -> bool {
     {
         return false;
     }
-    let text = VimText::new(&vim.text);
-    let line = text.line_range(text.line(vim.selection.start));
-    vim.text.as_str()[line]
+    let text = VimText::new(vim.text());
+    let line = text.line_range(text.line(vim.selection().start));
+    vim.text().whole()[line]
         .chars()
         .any(|ch| !ch.is_ascii() && ch.is_alphanumeric())
 }
@@ -2738,11 +2740,11 @@ fn joins_from_the_last_line(vim: &Harness, key: &str) -> bool {
         _ => return false,
     };
     let text = VimText::at_cursor(
-        &vim.text,
-        vim.selection.start,
+        vim.text(),
+        vim.selection().start,
         vim.vim.remembers_trailing_line(),
     );
-    count.is_some_and(|count| count >= 3) && text.line(vim.selection.start) == text.last_line()
+    count.is_some_and(|count| count >= 3) && text.line(vim.selection().start) == text.last_line()
 }
 
 /// 次に `key` を打つと、矩形選択の `p` `P` で矩形が行末を越える（`$` で選んだか、矩形の右端に届かない行が
@@ -2780,11 +2782,11 @@ fn block_put_past_line_end(vim: &Harness, key: &str) -> bool {
     if vim.vim.memory.desired_column == Some(DisplayColumn::End) {
         return true;
     }
-    let text = VimText::new(&vim.text);
+    let text = VimText::new(vim.text());
     let right = text.column(visual.anchor).max(text.column(visual.head));
     (text.line(visual.lower())..=text.line(visual.upper())).any(|line| {
         let range = text.line_range(line);
-        vim.text.as_str()[range].chars().count() <= right
+        vim.text().whole()[range].chars().count() <= right
     })
 }
 
@@ -2876,14 +2878,14 @@ fn quote_between_strings(vim: &Harness, key: &str) -> bool {
     let cursor = match vim.vim.mode.visual() {
         Some(visual) if visual.anchor != visual.head => return false,
         Some(visual) => visual.head,
-        None => vim.selection.start,
+        None => vim.selection().start,
     };
-    let text = VimText::new(&vim.text);
+    let text = VimText::new(vim.text());
     let line = text.line_range(text.line(cursor));
     let column = cursor - line.start;
     let (mut before, mut after) = (0_usize, 0_usize);
     let mut escaped = false;
-    for (index, ch) in vim.text.as_str()[line].char_indices() {
+    for (index, ch) in vim.text().whole()[line].char_indices() {
         if escaped {
             escaped = false;
         } else if ch == '\\' {
@@ -2911,7 +2913,7 @@ fn wide_quote_inside(vim: &Harness, key: &str) -> bool {
     ) else {
         return false;
     };
-    let text = VimText::new(&vim.text);
+    let text = VimText::new(vim.text());
     let upper = visual.upper();
     visual.anchor != visual.head
         && text.char_at(upper).is_some_and(|ch| !ch.is_ascii())
@@ -2999,16 +3001,16 @@ fn erases(key: &str) -> bool {
 
 /// カーソルが 2 行目から後ろの行頭にある（消すキーで前の行へ戻る）
 fn back_to_line_above(vim: &Harness) -> bool {
-    let text = VimText::new(&vim.text);
-    let cursor = vim.selection.start;
+    let text = VimText::new(vim.text());
+    let cursor = vim.selection().start;
     let line = text.line(cursor);
     line > 0 && text.line_range(line).start == cursor
 }
 
 /// カーソルが行頭にあり、前の行が空白だけ（空も。消すキーで空白だけの行へ戻る）
 fn back_to_blank_line(vim: &Harness) -> bool {
-    let text = VimText::new(&vim.text);
-    let line = text.line(vim.selection.start);
+    let text = VimText::new(vim.text());
+    let line = text.line(vim.selection().start);
     back_to_line_above(vim) && text.indent_end(line - 1) == text.line_range(line - 1).end
 }
 
@@ -3038,7 +3040,7 @@ fn changed_nothing(vim: &Harness, key: &str, text: &str, registers: &Registers) 
                 .any(|input| matches!(input.key, Key::Char('c' | 's' | 'C')))
         });
     }
-    matches!(vim.vim.mode, Mode::Insert(_)) && vim.text.as_str() == text
+    matches!(vim.vim.mode, Mode::Insert(_)) && vim.text().whole() == text
 }
 
 /// 次に `key` を打つと貼る（Normal と Visual の `p` `P` `gp` `gP`。`"a` などは前置きなので、そのあとの `p` `P`）
@@ -3547,10 +3549,10 @@ fn only_around_words_that_would_reach_past_the_line_are_skipped() {
 fn a_text_emptied_and_filled_again_is_saved_like_neovim() {
     let saved_after = |marked: &str, keys: &str| {
         let mut vim = Harness::new(marked);
-        let mut emptied_newline = EmptiedNewline::new(&vim.text);
+        let mut emptied_newline = EmptiedNewline::new(vim.text());
         for key in key_tokens(keys) {
             vim.keys(key);
-            emptied_newline.note(&vim.text);
+            emptied_newline.note(vim.text());
         }
         saved_text(&vim, emptied_newline)
     };

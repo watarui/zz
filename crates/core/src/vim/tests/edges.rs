@@ -2,6 +2,7 @@
 //! ミューテーションテストで、テストのなかった分岐から見つけたもの
 
 use super::Harness;
+use crate::text::TextSource as _;
 use crate::vim::{ModeKind, VimEffect};
 
 /// 空の行で `dw` を打つと、その行の改行を消す（次の行の頭まで）
@@ -68,7 +69,7 @@ fn paragraph_forward_stops_at_the_next_blank_line() {
 fn paragraph_forward_to_a_trailing_empty_line() {
     let mut vim = Harness::new("|one\ntwo\n");
     vim.keys("d}");
-    assert_eq!(vim.text.as_str(), "");
+    assert_eq!(vim.text().whole(), "");
 }
 
 /// `Ctrl-U` は上へ、`Ctrl-D` は下へ、半画面ぶん表示を動かすよう頼む
@@ -111,7 +112,7 @@ fn deleting_nothing_keeps_the_register() {
     vim.keys("yiw");
     vim.keys("0d0");
     vim.keys("$p");
-    assert_eq!(vim.text.as_str(), "abc defabc");
+    assert_eq!(vim.text().whole(), "abc defabc");
 }
 
 /// `yk` は上の行から 2 行をヤンクし、カーソルを上の行の同じ列へ動かす
@@ -173,7 +174,7 @@ fn redo_only_in_normal_mode() {
     let mut vim = Harness::new("|ab");
     vim.keys("xu");
     vim.keys("v<C-r>");
-    assert_eq!(vim.text.as_str(), "ab");
+    assert_eq!(vim.text().whole(), "ab");
 }
 
 /// 前置き・1 文字を待つキー・オペレータ（とテキストオブジェクトの `i`）のあとの Ctrl のキーは、それだけを
@@ -185,12 +186,12 @@ fn a_control_key_after_a_pending_key_works_as_if_typed_alone() {
         let mut vim = Harness::new("|ab");
         vim.keys("xu");
         vim.keys(keys);
-        assert_eq!(vim.text.as_str(), "b", "{keys}");
+        assert_eq!(vim.text().whole(), "b", "{keys}");
         assert_eq!(vim.vim.pending_keys(), "", "{keys}");
     }
     let mut vim = Harness::new("x |5 y");
     vim.keys("g<C-a>");
-    assert_eq!(vim.text.as_str(), "x 6 y");
+    assert_eq!(vim.text().whole(), "x 6 y");
 }
 
 /// `g Ctrl-O` も `Ctrl-O` だけを打ったのと同じく、ジャンプリストを戻る（Neovim 0.13.0 は何もしない。上と同じく

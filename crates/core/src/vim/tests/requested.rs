@@ -6,6 +6,7 @@
 
 use super::Harness;
 use crate::config::TabWidth;
+use crate::text::TextSource as _;
 use crate::vim::{ModeKind, VimEffect};
 
 /// `(テキスト, キー, 結果)` を順に確かめる
@@ -785,6 +786,6 @@ fn set_shiftwidth_changes_the_one_width() {
         let width = VimEffect::SetTabWidth(TabWidth::new(width).unwrap());
         assert!(vim.others.contains(&width), "{command}");
         vim.keys(">>");
-        assert_eq!(vim.text.as_str(), expected, "{command}");
+        assert_eq!(vim.text().whole(), expected, "{command}");
     }
 }

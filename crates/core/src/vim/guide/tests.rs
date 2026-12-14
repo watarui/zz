@@ -228,7 +228,7 @@ pub(in crate::vim) fn accepts(text: &str, prefix: &str, press: (Key, Modifier)) 
         harness.vim.mode.clone(),
         memory_without_recording(&harness),
         harness.marked(),
-        harness.selection.clone(),
+        harness.selection(),
         harness.others.len(),
     );
     let messages = harness.messages.len();
@@ -237,7 +237,7 @@ pub(in crate::vim) fn accepts(text: &str, prefix: &str, press: (Key, Modifier)) 
         harness.vim.mode.clone(),
         memory_without_recording(&harness),
         harness.marked(),
-        harness.selection.clone(),
+        harness.selection(),
         harness.others.len(),
     );
     let only_complained = harness.messages.len() == messages || harness.vim.failed;
@@ -400,7 +400,7 @@ fn only_operator_lists_carry_a_note() {
 /// `prefix` を打ったあとのキーガイド
 fn hints_after(harness: &mut Harness, prefix: &str) -> KeyGuide {
     harness.keys(prefix);
-    harness.vim.key_guide(&harness.text).expect("waiting")
+    harness.vim.key_guide(harness.text()).expect("waiting")
 }
 
 fn contents(hints: &KeyGuide) -> Vec<(char, &str)> {
@@ -500,7 +500,7 @@ fn empty_registers_and_macros_are_not_listed() {
 fn other_waits_have_no_contents() {
     for case in CASES {
         let harness = waiting_harness(TEXTS[0], case.prefix);
-        let hints = harness.vim.key_guide(&harness.text).expect("waiting");
+        let hints = harness.vim.key_guide(harness.text()).expect("waiting");
         let with_contents = matches!(
             case.waiting,
             Waiting::Register | Waiting::JumpMark | Waiting::Play
@@ -520,7 +520,7 @@ fn other_waits_have_no_contents() {
 #[test]
 fn not_waiting_has_no_hints() {
     let harness = waiting_harness(TEXTS[0], "\"a");
-    assert_eq!(harness.vim.key_guide(&harness.text), None);
+    assert_eq!(harness.vim.key_guide(harness.text()), None);
 }
 
 #[test]
@@ -812,14 +812,14 @@ fn special_keys_are_written_the_vim_way() {
 fn too_many_contents_are_cut_and_the_rest_is_counted() {
     // 名前のないレジスタ + `"0` + `a`〜`z` + クリップボード + `":` + `"/` = 31
     let harness = waiting_harness(TEXTS[0], "\"");
-    let hints = harness.vim.key_guide(&harness.text).expect("waiting");
+    let hints = harness.vim.key_guide(harness.text()).expect("waiting");
     assert_eq!(hints.contents.len(), CONTENT_ROWS - 1);
     assert_eq!(hints.more, 31 - (CONTENT_ROWS - 1));
     let keys: String = hints.contents.iter().map(|row| row.key).collect();
     assert_eq!(keys, "\"0abcdefghi");
     for case in CASES {
         let harness = waiting_harness(TEXTS[0], case.prefix);
-        let hints = harness.vim.key_guide(&harness.text).expect("waiting");
+        let hints = harness.vim.key_guide(harness.text()).expect("waiting");
         let rows = hints.contents.len() + usize::from(hints.more > 0) + hints.entries.len();
         assert!(rows <= 20, "{}: {rows}", case.prefix);
     }

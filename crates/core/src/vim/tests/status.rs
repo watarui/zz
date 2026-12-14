@@ -2,6 +2,7 @@
 
 use super::Harness;
 use crate::config::EscapeSequence;
+use crate::text::TextSource as _;
 use crate::vim::{ModeKind, Settings};
 
 /// 打ったところまでのキーが、ステータスバーにそのまま出る（打ち終えたら消える）
@@ -62,7 +63,7 @@ fn new_settings_take_effect_on_the_next_key() {
     });
     vim.keys("qq");
     assert_eq!(vim.mode(), ModeKind::Normal);
-    assert_eq!(vim.text.as_str(), "jk");
+    assert_eq!(vim.text().whole(), "jk");
 }
 
 /// Vim が使わない Ctrl のキー（Ctrl-S など）は受け取らず、アプリのショートカットに任せる。

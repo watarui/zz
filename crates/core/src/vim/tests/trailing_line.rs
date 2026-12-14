@@ -8,7 +8,6 @@
 //! ファイルから打ち始めて同じバッファにした）
 
 use super::Harness;
-use crate::text::StringText;
 use crate::vim::state::{Register, RegisterKind};
 use crate::vim::{Event, SelectionHead};
 
@@ -57,21 +56,21 @@ fn moving_off_the_empty_last_line_outside_vim_in_insert_mode_remembers_it() {
     // 上の矢印は Vim が受け取らずエディタが動かす（Vim はキーを受けたとき、まだ空の行にいるカーソルを見る）
     let mut vim = Harness::new("|");
     vim.keys("iabc<CR><Up>");
-    vim.selection = 0..0;
+    vim.set_selection(0..0);
     vim.handle(Event::InsertCursorMoved { from: 4 });
     vim.keys("<Esc>j");
     assert_eq!(vim.marked(), "abc\n|");
     // マウスで上の行を押した（キーは届かず、動いたことだけを知らせる）
     let mut vim = Harness::new("|");
     vim.keys("iabc<CR>");
-    vim.selection = 1..1;
+    vim.set_selection(1..1);
     vim.handle(Event::InsertCursorMoved { from: 4 });
     vim.keys("<Esc>j");
     assert_eq!(vim.marked(), "abc\n|");
     // ファイルから開いたテキストでも、Insert モードでマウスで押して乗れば覚える
     let mut vim = Harness::new("|abc\n");
     vim.keys("A");
-    vim.selection = 4..4;
+    vim.set_selection(4..4);
     vim.handle(Event::InsertCursorMoved { from: 3 });
     vim.keys("<Esc>kj");
     assert_eq!(vim.marked(), "abc\n|");
@@ -223,7 +222,7 @@ fn the_empty_last_line_is_forgotten_once_the_text_stops_ending_with_a_newline() 
     let mut vim = Harness::new("|");
     vim.keys("iabc<CR><Esc>kJ0");
     assert_eq!(vim.marked(), "|abc");
-    vim.text = StringText::new("abc\n".to_string());
+    vim.set_text("abc\n");
     vim.keys("j");
     assert_eq!(vim.marked(), "|abc\n");
 }
@@ -245,12 +244,12 @@ fn reloading_forgets_the_empty_last_line() {
 fn a_click_on_a_remembered_empty_last_line_stays_there() {
     let mut vim = Harness::new("|");
     vim.keys("iabc<CR><Esc>k");
-    assert_eq!(vim.vim.off_trailing_line(&vim.text, 4), 4);
+    assert_eq!(vim.vim.off_trailing_line(vim.text(), 4), 4);
     let opened = Harness::new("|abc\n");
-    assert_eq!(opened.vim.off_trailing_line(&opened.text, 4), 0);
+    assert_eq!(opened.vim.off_trailing_line(opened.text(), 4), 0);
     let mut added = Harness::new("|abc");
     added.keys("] ");
-    assert_eq!(added.vim.off_trailing_line(&added.text, 4), 4);
+    assert_eq!(added.vim.off_trailing_line(added.text(), 4), 4);
 }
 
 /// Vim の外で最後の改行まで選んだ（すべてを選択・終わりまでのドラッグ）なら、選択はエディタの描く終わりの空の行まで
@@ -261,7 +260,7 @@ fn a_click_on_a_remembered_empty_last_line_stays_there() {
 fn a_selection_outside_vim_through_the_final_newline_does_not_remember_the_empty_last_line() {
     let select = |range: std::ops::Range<usize>| {
         let mut vim = Harness::new("|abc\ndef\n");
-        vim.selection = range;
+        vim.set_selection(range);
         vim.handle(Event::SelectionChanged);
         vim
     };
@@ -301,8 +300,7 @@ fn a_selection_outside_vim_during_visual_mode_reaches_the_final_newline() {
     let reselect = |before: &str, range: std::ops::Range<usize>, head: SelectionHead| {
         let mut vim = Harness::new("|abc\ndef\n");
         vim.keys(before);
-        vim.selection = range;
-        vim.head = head;
+        vim.set_selection_with_head(range, head);
         vim.handle(Event::SelectionChanged);
         vim.keys("d");
         vim.marked()
@@ -316,8 +314,7 @@ fn a_selection_outside_vim_during_visual_mode_reaches_the_final_newline() {
     assert_eq!(reselect("v", 0..7, SelectionHead::Start), "|\n");
     // Normal から後ろ向きに選んでも同じ
     let mut vim = Harness::new("|abc\ndef\n");
-    vim.selection = 4..8;
-    vim.head = SelectionHead::Start;
+    vim.set_selection_with_head(4..8, SelectionHead::Start);
     vim.handle(Event::SelectionChanged);
     vim.keys("d");
     assert_eq!(vim.marked(), "abc\n|");
@@ -366,7 +363,7 @@ fn down_in_insert_mode_does_not_move_onto_the_uncounted_empty_last_line() {
     // Enter で足した空の行は覚えているので、戻れる
     let mut vim = Harness::new("|");
     vim.keys("iabc<CR><Up>");
-    vim.selection = 0..0;
+    vim.set_selection(0..0);
     vim.handle(Event::InsertCursorMoved { from: 4 });
     vim.keys("<Down>Z<Esc>");
     assert_eq!(vim.marked(), "abc\n|Z");

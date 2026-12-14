@@ -1115,12 +1115,12 @@ mod tests {
         let mut harness = Harness::with_settings("a|bc\nd", settings);
         harness.keys("h");
         assert_eq!(harness.marked(), "ab|c\nd");
-        let hints = harness.vim.key_guide(&harness.text);
+        let hints = harness.vim.key_guide(harness.text());
         assert_eq!(hints, None);
         harness.keys("g");
         let entries = harness
             .vim
-            .key_guide(&harness.text)
+            .key_guide(harness.text())
             .map_or_else(Vec::new, |hints| hints.entries);
         let keys: Vec<(&str, &str)> = entries
             .iter()

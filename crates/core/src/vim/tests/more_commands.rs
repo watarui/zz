@@ -3,12 +3,13 @@
 use super::Harness;
 use crate::config::TabWidth;
 use crate::key::{Key, Modifier};
+use crate::text::TextSource as _;
 use crate::vim::state::{Register, RegisterKind};
 use crate::vim::{ModeKind, Settings, VimEffect};
 
 /// カーソルのある行（1 始まり）
 fn line(vim: &Harness) -> usize {
-    vim.text.as_str()[..vim.selection.start]
+    vim.text().whole()[..vim.selection().start]
         .matches('\n')
         .count()
         + 1
@@ -22,14 +23,14 @@ fn register(vim: &Harness) -> Option<&Register> {
 fn s_and_upper_s() {
     let mut vim = Harness::new("a|bcd");
     vim.keys("sX<Esc>");
-    assert_eq!(vim.text.as_str(), "aXcd");
+    assert_eq!(vim.text().whole(), "aXcd");
     let mut vim2 = Harness::new("a|bcd");
     vim2.keys("2sX<Esc>");
-    assert_eq!(vim2.text.as_str(), "aXd");
+    assert_eq!(vim2.text().whole(), "aXd");
     assert_eq!(register(&vim2).map(|r| r.text.as_str()), Some("bc"));
     let mut vim3 = Harness::new("  fo|o\nbar");
     vim3.keys("SX<Esc>");
-    assert_eq!(vim3.text.as_str(), "  X\nbar", "インデントは残す");
+    assert_eq!(vim3.text().whole(), "  X\nbar", "インデントは残す");
 }
 
 #[test]
@@ -41,13 +42,13 @@ fn r_replaces() {
     vim.keys("3rY");
     assert_eq!(vim.marked(), "aYY|Y");
     vim.keys("5rZ");
-    assert_eq!(vim.text.as_str(), "aYYY", "行末を越えるなら何もしない");
+    assert_eq!(vim.text().whole(), "aYYY", "行末を越えるなら何もしない");
     let mut vim2 = Harness::new("ab| cd");
     vim2.keys("r<CR>");
     assert_eq!(vim2.marked(), "ab\n|cd");
     let mut vim3 = Harness::new("a|bc");
     vim3.keys("r<Esc>x");
-    assert_eq!(vim3.text.as_str(), "ac", "Esc で取り消す");
+    assert_eq!(vim3.text().whole(), "ac", "Esc で取り消す");
 }
 
 #[test]
@@ -77,19 +78,19 @@ fn f_t_motions_and_semicolon() {
 fn operator_with_f_and_t() {
     let mut vim = Harness::new("|foo(bar, baz)");
     vim.keys("dt(");
-    assert_eq!(vim.text.as_str(), "(bar, baz)");
+    assert_eq!(vim.text().whole(), "(bar, baz)");
     let mut vim2 = Harness::new("|foo(bar, baz)");
     vim2.keys("df(");
-    assert_eq!(vim2.text.as_str(), "bar, baz)");
+    assert_eq!(vim2.text().whole(), "bar, baz)");
     let mut vim3 = Harness::new("foo(bar, baz|)");
     vim3.keys("dF,");
-    assert_eq!(vim3.text.as_str(), "foo(bar)");
+    assert_eq!(vim3.text().whole(), "foo(bar)");
     let mut vim4 = Harness::new("|key: value");
     vim4.keys("ct:name<Esc>");
-    assert_eq!(vim4.text.as_str(), "name: value");
+    assert_eq!(vim4.text().whole(), "name: value");
     let mut vim5 = Harness::new("|a b c");
     vim5.keys("vf c");
-    assert_eq!(vim5.text.as_str(), "b c");
+    assert_eq!(vim5.text().whole(), "b c");
     assert_eq!(vim5.mode(), ModeKind::Insert);
 }
 
@@ -103,7 +104,7 @@ fn turning_vim_on_returns_to_normal_mode_on_a_character() {
     vim.keys("2");
     vim.handle(crate::vim::Event::Activated);
     vim.keys("x");
-    assert_eq!(vim.text.as_str(), "bc", "入力途中のキーは捨てる");
+    assert_eq!(vim.text().whole(), "bc", "入力途中のキーは捨てる");
 }
 
 #[test]
@@ -118,11 +119,11 @@ fn tilde() {
     assert_eq!(vim1.marked(), "a|B\ncd", "行末で止まり、次の行には及ばない");
     let mut vim2 = Harness::new("foo |Bar baz");
     vim2.keys("viwU");
-    assert_eq!(vim2.text.as_str(), "foo BAR baz");
+    assert_eq!(vim2.text().whole(), "foo BAR baz");
     vim2.keys("viwu");
-    assert_eq!(vim2.text.as_str(), "foo bar baz");
+    assert_eq!(vim2.text().whole(), "foo bar baz");
     vim2.keys("v$~");
-    assert_eq!(vim2.text.as_str(), "foo BAR BAZ");
+    assert_eq!(vim2.text().whole(), "foo BAR BAZ");
 }
 
 #[test]
@@ -131,25 +132,25 @@ fn upper_j_joins_lines() {
     vim.keys("J");
     assert_eq!(vim.marked(), "ab| cd\nef");
     vim.keys("J");
-    assert_eq!(vim.text.as_str(), "ab cd ef");
+    assert_eq!(vim.text().whole(), "ab cd ef");
     let mut vim2 = Harness::new("|a\nb\nc\nd");
     vim2.keys("3J");
-    assert_eq!(vim2.text.as_str(), "a b c\nd");
+    assert_eq!(vim2.text().whole(), "a b c\nd");
     let mut vim3 = Harness::new("|f(\n)\n\nx");
     vim3.keys("J");
     assert_eq!(
-        vim3.text.as_str(),
+        vim3.text().whole(),
         "f()\n\nx",
         "閉じ括弧の前には空白を入れない"
     );
     vim3.keys("J");
-    assert_eq!(vim3.text.as_str(), "f()\nx", "空行は空白なしでつなぐ");
+    assert_eq!(vim3.text().whole(), "f()\nx", "空行は空白なしでつなぐ");
     let mut vim4 = Harness::new("|a\nb\nc");
     vim4.keys("VjJ");
-    assert_eq!(vim4.text.as_str(), "a b\nc");
+    assert_eq!(vim4.text().whole(), "a b\nc");
     let mut vim5 = Harness::new("|only");
     vim5.keys("J");
-    assert_eq!(vim5.text.as_str(), "only");
+    assert_eq!(vim5.text().whole(), "only");
 }
 
 #[test]
@@ -161,7 +162,7 @@ fn percent_jumps_to_matching_bracket() {
     assert_eq!(vim.marked(), "if |(a[1] == b) {");
     let mut vim2 = Harness::new("x = |{\n  y\n}");
     vim2.keys("d%");
-    assert_eq!(vim2.text.as_str(), "x = ");
+    assert_eq!(vim2.text().whole(), "x = ");
     let mut vim3 = Harness::new("|abc");
     vim3.keys("%");
     assert_eq!(vim3.marked(), "|abc");
@@ -226,7 +227,7 @@ fn paragraph_objects_on_blank_lines() {
     assert_eq!(vim.marked(), "a\n|\nd");
     let mut vim = Harness::new("a\n|\n");
     vim.keys("dap");
-    assert_eq!(vim.text.as_str(), "a\n\n");
+    assert_eq!(vim.text().whole(), "a\n\n");
     assert_eq!(vim.mode(), ModeKind::Normal);
 }
 
@@ -239,7 +240,7 @@ fn paragraph_objects_in_visual_mode_and_change() {
     assert_eq!(vim.selected_text(), "b1\nb2\n");
     let mut vim = Harness::new("  b|1\n  b2\n\nc");
     vim.keys("cipx<Esc>");
-    assert_eq!(vim.text.as_str(), "  x\n\nc");
+    assert_eq!(vim.text().whole(), "  x\n\nc");
 }
 
 /// オペレータのあとの `il` は行の前後の空白（空白とタブ）を除いた中身を文字単位で、`al` はテキストの全部の行を
@@ -333,14 +334,14 @@ fn paragraph_motion() {
     vim.keys("2{");
     assert_eq!(vim.marked(), "|a\nb\n\nc\nd\n\ne");
     vim.keys("d}");
-    assert_eq!(vim.text.as_str(), "\nc\nd\n\ne");
+    assert_eq!(vim.text().whole(), "\nc\nd\n\ne");
 }
 
 #[test]
 fn indent_lines() {
     let mut vim = Harness::new("|a\n  b\n\nc");
     vim.keys(">>");
-    assert_eq!(vim.text.as_str(), "    a\n  b\n\nc");
+    assert_eq!(vim.text().whole(), "    a\n  b\n\nc");
     assert_eq!(
         vim.marked(),
         "|    a\n  b\n\nc",
@@ -348,24 +349,28 @@ fn indent_lines() {
     );
     vim.keys("3>>");
     assert_eq!(
-        vim.text.as_str(),
+        vim.text().whole(),
         "        a\n      b\n\nc",
         "空行には足さない"
     );
     vim.keys("j<<");
-    assert_eq!(vim.text.as_str(), "        a\n  b\n\nc");
+    assert_eq!(vim.text().whole(), "        a\n  b\n\nc");
     vim.keys("<<<<");
-    assert_eq!(vim.text.as_str(), "        a\nb\n\nc", "それ以上は消さない");
+    assert_eq!(
+        vim.text().whole(),
+        "        a\nb\n\nc",
+        "それ以上は消さない"
+    );
     let mut vim2 = Harness::new("|a\nb\nc");
     vim2.keys(">j");
-    assert_eq!(vim2.text.as_str(), "    a\n    b\nc");
+    assert_eq!(vim2.text().whole(), "    a\n    b\nc");
     let mut vim3 = Harness::new("|a\nb\nc");
     vim3.keys("Vj>");
-    assert_eq!(vim3.text.as_str(), "    a\n    b\nc");
+    assert_eq!(vim3.text().whole(), "    a\n    b\nc");
     assert_eq!(vim3.mode(), ModeKind::Normal);
     let mut vim4 = Harness::new("\t|a");
     vim4.keys(">>");
-    assert_eq!(vim4.text.as_str(), "\t\ta", "タブで字下げした行はタブ");
+    assert_eq!(vim4.text().whole(), "\t\ta", "タブで字下げした行はタブ");
     let mut vim5 = Harness::with_settings(
         "|a",
         Settings {
@@ -374,14 +379,14 @@ fn indent_lines() {
         },
     );
     vim5.keys(">>");
-    assert_eq!(vim5.text.as_str(), "  a");
+    assert_eq!(vim5.text().whole(), "  a");
 }
 
 #[test]
 fn paste_in_visual() {
     let mut vim = Harness::new("|foo bar");
     vim.keys("yiwwviwp");
-    assert_eq!(vim.text.as_str(), "foo foo");
+    assert_eq!(vim.text().whole(), "foo foo");
     assert_eq!(
         register(&vim),
         Some(&Register {
@@ -392,13 +397,17 @@ fn paste_in_visual() {
     );
     let mut vim2 = Harness::new("|one\ntwo\nthree");
     vim2.keys("yyjVp");
-    assert_eq!(vim2.text.as_str(), "one\none\nthree");
+    assert_eq!(vim2.text().whole(), "one\none\nthree");
     let mut vim3 = Harness::new("|one\ntwo");
     vim3.keys("yyjVp");
-    assert_eq!(vim3.text.as_str(), "one\none", "最終行でも改行を増やさない");
+    assert_eq!(
+        vim3.text().whole(),
+        "one\none",
+        "最終行でも改行を増やさない"
+    );
     let mut vim4 = Harness::new("|one\nab");
     vim4.keys("yyjlvp");
-    assert_eq!(vim4.text.as_str(), "one\na\none\n");
+    assert_eq!(vim4.text().whole(), "one\na\none\n");
 }
 
 /// `P` は文字単位のレジスタをカーソルの前に貼る。カーソルは貼った最後の文字へ
@@ -430,7 +439,7 @@ fn paste_lines_over_characters_splits_the_line() {
 fn paste_in_visual_with_capital_p_keeps_the_register() {
     let mut vim = Harness::new("|foo bar baz");
     vim.keys("yiwwviwPwviwP");
-    assert_eq!(vim.text.as_str(), "foo foo foo");
+    assert_eq!(vim.text().whole(), "foo foo foo");
     assert_eq!(register(&vim).map(|r| r.text.as_str()), Some("foo"));
 }
 
@@ -457,25 +466,25 @@ fn paste_multiline_characters_moves_to_the_first_pasted_character() {
 fn dot_repeats() {
     let mut vim = Harness::new("|a b c d");
     vim.keys("x.");
-    assert_eq!(vim.text.as_str(), "b c d");
+    assert_eq!(vim.text().whole(), "b c d");
     let mut vim2 = Harness::new("|foo bar baz");
     vim2.keys("cwxx<Esc>w.");
-    assert_eq!(vim2.text.as_str(), "xx xx baz");
+    assert_eq!(vim2.text().whole(), "xx xx baz");
     let mut vim3 = Harness::new("|a\nb\nc");
     vim3.keys("ddj.");
-    assert_eq!(vim3.text.as_str(), "b");
+    assert_eq!(vim3.text().whole(), "b");
     let mut vim4 = Harness::new("|x");
     vim4.keys("A;<Esc>j.");
-    assert_eq!(vim4.text.as_str(), "x;;");
+    assert_eq!(vim4.text().whole(), "x;;");
     let mut vim5 = Harness::new("|a\nb");
     vim5.keys("o- <Esc>.");
-    assert_eq!(vim5.text.as_str(), "a\n- \n- \nb");
+    assert_eq!(vim5.text().whole(), "a\n- \n- \nb");
     let mut vim6 = Harness::new("|a,b,c");
     vim6.keys("dt,l.");
-    assert_eq!(vim6.text.as_str(), ",,c");
+    assert_eq!(vim6.text().whole(), ",,c");
     let mut vim7 = Harness::new("|ab");
     vim7.keys(">>.");
-    assert_eq!(vim7.text.as_str(), "        ab");
+    assert_eq!(vim7.text().whole(), "        ab");
 }
 
 #[test]
@@ -484,16 +493,16 @@ fn dot_repeats_insert_exited_with_jk() {
     vim.keys("ix<Esc>");
     vim.keys_with_interval("jI-", 10);
     vim.keys_with_interval("jk", 10);
-    assert_eq!(vim.text.as_str(), "xa\n-b");
+    assert_eq!(vim.text().whole(), "xa\n-b");
     vim.keys("k.");
-    assert_eq!(vim.text.as_str(), "-xa\n-b");
+    assert_eq!(vim.text().whole(), "-xa\n-b");
 }
 
 #[test]
 fn dot_ignores_motions_and_yanks() {
     let mut vim = Harness::new("|a b c");
     vim.keys("xwyw.");
-    assert_eq!(vim.text.as_str(), "  c", "yw ではなく x を繰り返す");
+    assert_eq!(vim.text().whole(), "  c", "yw ではなく x を繰り返す");
 }
 
 #[test]

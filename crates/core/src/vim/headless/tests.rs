@@ -3,12 +3,12 @@
 use super::{GraphemeWrap, HeadlessEditor, Taken};
 use crate::config::TabWidth;
 use crate::key::{Key, KeyInput, Millis, Modifier};
-use crate::text::StringText;
 use crate::text::history::{Revision, SavedLines};
+use crate::text::{RopeText, TextSource as _};
 use crate::vim::{CommandLineKind, ModeKind, Notice, Overwrite, ScreenRows, Settings, VimEffect};
 
 fn editor(text: &str) -> HeadlessEditor {
-    HeadlessEditor::new(StringText::new(text), 0, Settings::default())
+    HeadlessEditor::new(RopeText::new(text), 0, Settings::default())
 }
 
 fn press(editor: &mut HeadlessEditor, key: Key) -> super::Pressed {
@@ -108,7 +108,7 @@ fn requests_not_applied_come_back_in_order() {
             VimEffect::Notify(Notice::PatternNotFound("x".into())),
         ]
     );
-    assert_eq!(search.text.as_str(), "abc\n");
+    assert_eq!(search.text().whole(), "abc\n");
 }
 
 /// 当てた依頼（置き換え・カーソル・元に戻す）は返さず、当てなかったもの（クリップボード）だけを返す。元に戻したあと
@@ -130,13 +130,13 @@ fn only_requests_not_applied_come_back_even_after_undo() {
             from: vec![0..1],
         }]
     );
-    assert_eq!(editor.text.as_str(), "bc\n");
+    assert_eq!(editor.text().whole(), "bc\n");
     let undone = press(&mut editor, Key::Char('u'));
     assert_eq!(undone.taken, Taken::Vim);
     assert_eq!(undone.requests, []);
-    assert_eq!(editor.text.as_str(), "abc\n");
+    assert_eq!(editor.text().whole(), "abc\n");
     assert_eq!((editor.undo_steps(), editor.redo_steps()), (0, 1));
-    assert_eq!(editor.selection, 0..0);
+    assert_eq!(editor.selection(), 0..0);
 }
 
 /// 押したキーをだれが受けたか
@@ -144,17 +144,20 @@ fn only_requests_not_applied_come_back_even_after_undo() {
 fn taken_says_who_took_the_key() {
     let mut normal = editor("abc\n");
     assert_eq!(press(&mut normal, Key::Char('x')).taken, Taken::Vim);
-    assert_eq!(normal.text.as_str(), "bc\n");
+    assert_eq!(normal.text().whole(), "bc\n");
 
     let mut insert = editor("abc\n");
     press(&mut insert, Key::Char('i'));
     assert_eq!(insert.mode(), ModeKind::Insert);
     assert_eq!(press(&mut insert, Key::Char('a')).taken, Taken::Editor);
-    assert_eq!(insert.text.as_str(), "aabc\n");
+    assert_eq!(insert.text().whole(), "aabc\n");
     // エディタの打鍵に当てないキーは、だれも受けず何も変えない
-    let before = (insert.text.clone(), insert.selection.clone());
+    let before = (insert.text().whole().into_owned(), insert.selection());
     assert_eq!(press(&mut insert, Key::F2).taken, Taken::Nobody);
-    assert_eq!((insert.text.clone(), insert.selection.clone()), before);
+    assert_eq!(
+        (insert.text().whole().into_owned(), insert.selection()),
+        before
+    );
 
     let mut command_line = editor("abc\n");
     press(&mut command_line, Key::Char(':'));
@@ -165,7 +168,7 @@ fn taken_says_who_took_the_key() {
         at: Millis(0),
     });
     assert_eq!(typed.taken, Taken::CommandLine);
-    assert_eq!(command_line.text.as_str(), "abc\n");
+    assert_eq!(command_line.text().whole(), "abc\n");
 }
 
 /// 範囲がテキストの外・文字の途中の置き換えは当てない（テキストも元に戻す履歴も版も変わらない）
@@ -180,7 +183,7 @@ fn a_replacement_that_cannot_be_recorded_is_not_applied() {
             saved: SavedLines::Changed,
         };
         editor.apply(&[replace], &mut Vec::new());
-        assert_eq!(editor.text.as_str(), "abあ\n", "{range:?}");
+        assert_eq!(editor.text().whole(), "abあ\n", "{range:?}");
     }
     assert_eq!((editor.undo_steps(), editor.revision()), (0, before));
 }
@@ -189,11 +192,11 @@ fn a_replacement_that_cannot_be_recorded_is_not_applied() {
 #[test]
 fn breaking_a_line_with_a_strip_out_of_the_text_does_not_panic() {
     let mut editor = editor("ab");
-    editor.selection = 1..1;
+    editor.set_selection(1..1);
     let effect = VimEffect::BreakLine { strip: 0..100 };
     editor.apply(&[effect], &mut Vec::new());
-    assert_eq!(editor.text.as_str(), "a\nb");
-    assert!(editor.selection.end <= editor.text.as_str().len());
+    assert_eq!(editor.text().whole(), "a\nb");
+    assert!(editor.selection().end <= editor.text().whole().len());
 }
 
 /// 描くカーソルは、Visual モードなら選択の動く側の端の文字、ほかは選択の頭
@@ -203,11 +206,11 @@ fn shown_cursor_is_the_moving_end_in_visual_mode() {
     requests_of(&mut editor, "l");
     assert_eq!(editor.shown_cursor(), 1);
     requests_of(&mut editor, "vl");
-    assert_eq!(editor.selection, 1..3);
+    assert_eq!(editor.selection(), 1..3);
     assert_eq!(editor.shown_cursor(), 2);
     let mut wide = self::editor("あいう\n");
     requests_of(&mut wide, "vl");
-    assert_eq!((wide.selection.clone(), wide.shown_cursor()), (0..6, 3));
+    assert_eq!((wide.selection(), wide.shown_cursor()), (0..6, 3));
 }
 
 /// テキストの版は、編集で変わり、元に戻すと前の版に戻る（保存したときの版と比べて変更ありを決められる）
@@ -230,7 +233,7 @@ fn changed_settings_take_effect_from_the_next_key() {
         ..Settings::default()
     });
     requests_of(&mut editor, ">>");
-    assert_eq!(editor.text.as_str(), "  a");
+    assert_eq!(editor.text().whole(), "  a");
 }
 
 /// Insert モードの上下の矢印は、1 行上・下の同じ見た目の列にかかる字の前へ動く（全角は 2 列、タブは字下げの幅の
@@ -253,8 +256,8 @@ fn insert_up_and_down_keep_the_display_column() {
     ] {
         let mut editor = editor(text);
         keys(&mut editor, typed);
-        assert_eq!(editor.text.as_str(), expected, "{text:?} {typed}");
-        assert_eq!(editor.selection, cursor..cursor, "{text:?} {typed}");
+        assert_eq!(editor.text().whole(), expected, "{text:?} {typed}");
+        assert_eq!(editor.selection(), cursor..cursor, "{text:?} {typed}");
     }
 }
 
@@ -264,12 +267,12 @@ fn insert_up_and_down_keep_the_display_column() {
 fn insert_up_and_down_cut_the_undo_step_and_the_repeat() {
     let mut undo = editor("abc\nxyz");
     keys(&mut undo, "lia<Down>b<Esc>u");
-    assert_eq!(undo.text.as_str(), "aabc\nxyz");
-    assert_eq!(undo.selection, 7..7);
+    assert_eq!(undo.text().whole(), "aabc\nxyz");
+    assert_eq!(undo.selection(), 7..7);
     let mut repeat = editor("abc\nxyz");
     keys(&mut repeat, "lia<Down>b<Esc>j0.");
-    assert_eq!(repeat.text.as_str(), "aabc\nbxybz");
-    assert_eq!(repeat.selection, 5..5);
+    assert_eq!(repeat.text().whole(), "aabc\nbxybz");
+    assert_eq!(repeat.selection(), 5..5);
     let mut stayed = editor("abc\nxyz");
     assert_eq!(
         keys(&mut stayed, "ia<Up>b<Esc>u"),
@@ -282,7 +285,7 @@ fn insert_up_and_down_cut_the_undo_step_and_the_repeat() {
             Taken::Vim
         ]
     );
-    assert_eq!(stayed.text.as_str(), "abc\nxyz");
+    assert_eq!(stayed.text().whole(), "abc\nxyz");
 }
 
 /// 打つモードの Delete・Home・End はエディタの打鍵: Delete はカーソルの後ろの 1 文字を消し（行末なら行をつなぐ）、
@@ -310,15 +313,12 @@ fn delete_home_and_end_while_typing() {
     ] {
         let mut editor = editor(text);
         keys(&mut editor, typed);
-        assert_eq!(editor.text.as_str(), expected, "{text:?} {typed}");
-        assert_eq!(editor.selection, cursor..cursor, "{text:?} {typed}");
+        assert_eq!(editor.text().whole(), expected, "{text:?} {typed}");
+        assert_eq!(editor.selection(), cursor..cursor, "{text:?} {typed}");
     }
     let mut normal = editor("abc");
     assert_eq!(keys(&mut normal, "<Del><Home><End>"), [Taken::Nobody; 3]);
-    assert_eq!(
-        (normal.text.as_str(), normal.selection.clone()),
-        ("abc", 0..0)
-    );
+    assert_eq!((&*normal.text().whole(), normal.selection()), ("abc", 0..0));
 }
 
 /// コマンドラインでは、Ctrl の付いた文字を文字として入れない。`Ctrl-C` `Ctrl-[` は閉じ、`Ctrl-H` は 1 文字
@@ -393,8 +393,7 @@ fn the_added_final_newline_is_one_step_that_keeps_the_cursor() {
     let mut editor = editor("ab\ncd");
     keys(&mut editor, "jxggl");
     let saved = save_adding_final_newline(&mut editor);
-    let state =
-        |editor: &HeadlessEditor| (editor.text.as_str().to_owned(), editor.selection.clone());
+    let state = |editor: &HeadlessEditor| (editor.text().whole().into_owned(), editor.selection());
     assert_eq!(state(&editor), ("ab\nd\n".into(), 1..1));
     assert_eq!(editor.revision(), saved);
     keys(&mut editor, "u");
@@ -417,7 +416,7 @@ fn sealing_cuts_the_step_of_typing_outside_vim() {
     assert_eq!(sealed, editor.revision());
     editor.replace(2..2, "c");
     keys(&mut editor, "u");
-    assert_eq!(editor.text.as_str(), "ab");
+    assert_eq!(editor.text().whole(), "ab");
     assert_eq!(editor.revision(), sealed);
 }
 
@@ -430,15 +429,15 @@ fn saving_while_typing_keeps_the_step_and_the_repeat() {
     keys(&mut editor, "3Aab");
     save_adding_final_newline(&mut editor);
     assert_eq!(
-        (editor.text.as_str(), editor.selection.clone()),
+        (&*editor.text().whole(), editor.selection()),
         ("xab\n", 3..3)
     );
     keys(&mut editor, "c<Esc>");
-    assert_eq!(editor.text.as_str(), "xabcabcabc\n");
+    assert_eq!(editor.text().whole(), "xabcabcabc\n");
     keys(&mut editor, ".");
-    assert_eq!(editor.text.as_str(), "xabcabcabcabcabcabc\n");
+    assert_eq!(editor.text().whole(), "xabcabcabcabcabcabc\n");
     keys(&mut editor, "uu");
-    assert_eq!(editor.text.as_str(), "x");
+    assert_eq!(editor.text().whole(), "x");
 }
 
 /// 空にしてから入れ直したテキストに足した改行は、最後の行の終わりの印になる（`G` は足した改行の前の行へ。
@@ -449,9 +448,9 @@ fn the_added_final_newline_ends_the_last_line() {
         let mut editor = editor("ab\n");
         keys(&mut editor, typed);
         save_adding_final_newline(&mut editor);
-        assert_eq!(editor.text.as_str(), expected, "{typed}");
+        assert_eq!(editor.text().whole(), expected, "{typed}");
         keys(&mut editor, "G");
-        assert_eq!(editor.selection, last..last, "{typed}");
+        assert_eq!(editor.selection(), last..last, "{typed}");
     }
 }
 
@@ -481,10 +480,11 @@ fn an_undo_with_a_patch_that_does_not_match_leaves_the_text() {
     for tampered in ["Yab\nZcd\n", "Zab\nYcd\n"] {
         let mut editor = editor("ab\ncd\n");
         keys(&mut editor, "<C-v>jIZ<Esc>");
-        assert_eq!(editor.text.as_str(), "Zab\nZcd\n");
-        editor.text = StringText::new(tampered);
+        assert_eq!(editor.text().whole(), "Zab\nZcd\n");
+        editor.set_text(tampered);
         keys(&mut editor, "u");
-        assert_eq!(editor.text.as_str(), tampered);
+        assert_eq!(editor.text().whole(), tampered);
         assert_eq!(editor.undo_steps(), 0, "{tampered:?}");
     }
 }
+

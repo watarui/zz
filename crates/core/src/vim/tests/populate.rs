@@ -4,24 +4,20 @@
 //! 空の中身で覚えた場所（マーク・ジャンプの一覧・直前の Visual の選択）は捨てる。
 
 use super::Harness;
-use crate::text::StringText;
 use crate::vim::jumplist::JumpList;
 use crate::vim::{Event, ModeKind, VimEffect};
 
 /// Shell と同じく、中身を入れてカーソルを置き、Vim に知らせて、返ったカーソルか選択に置く（返った依頼を返す）
 fn populate(vim: &mut Harness, text: &str, cursor: usize) -> Vec<VimEffect> {
-    let text = StringText::new(text.to_string());
-    vim.text = text.clone();
-    vim.selection = cursor..cursor;
+    vim.set_text(text);
+    vim.set_selection(cursor..cursor);
+    let text = vim.text().clone();
     let effects = vim.vim.text_populated(&text, cursor);
     for effect in &effects {
         match effect {
-            VimEffect::MoveCursor(at) => vim.selection = *at..*at,
-            VimEffect::Select(range) => vim.selection = range.clone(),
-            VimEffect::SelectBlock(ranges) => {
-                vim.selection = ranges[0].clone();
-                vim.block_selections.clone_from(ranges);
-            }
+            VimEffect::MoveCursor(at) => vim.set_selection(*at..*at),
+            VimEffect::Select(range) => vim.set_selection(range.clone()),
+            VimEffect::SelectBlock(ranges) => vim.select_ranges(ranges),
             _ => {}
         }
     }
@@ -76,9 +72,10 @@ fn visual_modes_select_what_entering_them_at_the_populated_cursor_selects() {
         let mut entered = Harness::new(&format!("{}|{}", &text[..cursor], &text[cursor..]));
         entered.keys(keys);
         assert_eq!(vim.mode(), entered.mode(), "{keys} {text:?}");
-        assert_eq!(vim.selection, entered.selection, "{keys} {text:?}");
+        assert_eq!(vim.selection(), entered.selection(), "{keys} {text:?}");
         assert_eq!(
-            vim.block_selections, entered.block_selections,
+            vim.block_selections(),
+            entered.block_selections(),
             "{keys} {text:?}"
         );
     }
@@ -114,7 +111,7 @@ fn a_command_line_opened_from_visual_mode_keeps_the_visual_at_the_populated_curs
     assert_eq!(populate(&mut vim, "abc\n", 1), [VimEffect::Select(1..2)]);
     vim.handle(Event::CommandLineCancelled);
     assert_eq!(vim.mode(), ModeKind::Visual);
-    assert_eq!(vim.selection, 1..2);
+    assert_eq!(vim.selection(), 1..2);
 }
 
 /// 空の中身で覚えた場所（マーク・飛ぶ前の位置・最後に Insert モードを抜けた位置・直前の Visual の選択・ジャンプの

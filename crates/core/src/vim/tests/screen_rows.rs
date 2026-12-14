@@ -4,6 +4,7 @@
 //! Neovim の既定の `wrap` と同じ形）を渡し、期待値は Neovim（`nvim --clean --headless`・`columns=20`・`nonumber`）で
 //! 確かめた。zz のエディタのように語の区切りで切れて、続きの段を字下げした段は、手で並べた段（[`Rows`]）で確かめる。
 
+use crate::text::TextSource as _;
 use proptest::prelude::*;
 
 use super::Harness;
@@ -42,8 +43,8 @@ fn at(line: usize, column: usize) -> Harness {
 /// カーソルの（行, 列, 保ちたい列）。どれも 1 始まりで、Neovim の `line('.')` `col('.')` `getcurpos()[4]`
 /// （行末なら [`END`]。ASCII のテキストだけで使う）
 fn position(vim: &Harness) -> (usize, usize, usize) {
-    let text = vim.text.as_str();
-    let cursor = vim.selection.start;
+    let text = vim.text().whole();
+    let cursor = vim.selection().start;
     let line = text[..cursor].matches('\n').count() + 1;
     let start = text[..cursor].rfind('\n').map_or(0, |at| at + 1);
     let column = cursor - start + 1;
@@ -77,7 +78,7 @@ fn check_edits(cases: &[Edit<'_>]) {
         vim.keys(keys);
         let (line_after, column_after, _) = position(&vim);
         assert_eq!(
-            (vim.text.as_str(), (line_after, column_after)),
+            (&*vim.text().whole(), (line_after, column_after)),
             (text, cursor),
             "({line}, {column}) {keys:?}"
         );
@@ -192,7 +193,7 @@ fn a_failed_screen_row_move_stops_a_macro() {
         vim.keys("@a");
         let (line_after, column_after, _) = position(&vim);
         assert_eq!(
-            (vim.text.as_str(), (line_after, column_after)),
+            (&*vim.text().whole(), (line_after, column_after)),
             (text, cursor),
             "({line}, {column}) @a = {keys:?}"
         );
@@ -402,7 +403,7 @@ fn without_wrapping_it_is_j_and_k() {
         vim.keys(keys);
         let (line_after, column_after, _) = position(&vim);
         assert_eq!(
-            (vim.text.as_str(), (line_after, column_after)),
+            (&*vim.text().whole(), (line_after, column_after)),
             (text, cursor),
             "({line}, {column}) {keys:?}"
         );
@@ -564,10 +565,10 @@ proptest! {
             counted.vim.memory.desired_column,
             repeated.vim.memory.desired_column
         );
-        let cursor = counted.selection.start;
-        let text = counted.text.as_str();
+        let cursor = counted.selection().start;
+        let text = counted.text().whole();
         prop_assert!(text.is_char_boundary(cursor));
-        prop_assert!(cursor >= text.len() || normal_positions(text).contains(&cursor));
+        prop_assert!(cursor >= text.len() || normal_positions(&text).contains(&cursor));
     }
 
     /// `gj` で動けたら、続く `gk` で元の所へ戻る（`gk` のあとの `gj` も）

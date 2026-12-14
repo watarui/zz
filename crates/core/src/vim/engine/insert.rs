@@ -924,10 +924,10 @@ mod tests {
         assert!(!vim.last_handled);
         vim.press((Key::Tab, Modifier::Control), 10);
         assert!(!vim.last_handled);
-        vim.selection = 4..6;
+        vim.set_selection(4..6);
         vim.keys("<Tab>");
         assert!(!vim.last_handled);
-        assert_eq!(vim.text.as_str(), "    ab");
+        assert_eq!(vim.text().whole(), "    ab");
     }
 
     /// 矩形の `I` `A` で改行したら、ほかの行には入れず、カーソルもふつうの Insert と同じく打った所に残る。

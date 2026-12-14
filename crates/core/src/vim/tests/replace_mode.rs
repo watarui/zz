@@ -228,12 +228,12 @@ fn jk_leaves_and_restores_what_j_overwrote() {
 fn a_cursor_moved_outside_starts_a_new_input() {
     let mut vim = Harness::new("|abcdef");
     vim.keys("Rx");
-    vim.selection = 4..4;
+    vim.set_selection(4..4);
     vim.keys("y<BS><BS><Esc>");
     assert_eq!(vim.marked(), "xb|cdef", "動く前に打った x は戻さない");
     let mut vim = Harness::new("|abcdef");
     vim.keys("Rx");
-    vim.selection = 4..4;
+    vim.set_selection(4..4);
     vim.keys("y<Esc>");
     assert_eq!(vim.marked(), "xbcd|yf");
     // `.` で繰り返すのは、動いたあとに打ったものだけ

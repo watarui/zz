@@ -7,6 +7,7 @@
 //! `marked` の `|` はカーソル。
 
 use super::Harness;
+use crate::text::TextSource as _;
 use crate::text::history::CursorAfter;
 use crate::vim::Settings;
 
@@ -31,7 +32,7 @@ fn harness_at((line, column): Position) -> Harness {
 
 /// カーソルの `(行, 列)`
 fn position(vim: &Harness) -> Position {
-    let before = &vim.text.as_str()[..vim.selection.start];
+    let before = &vim.text().whole()[..vim.selection().start];
     let line_start = before.rfind('\n').map_or(0, |newline| newline + 1);
     (before.matches('\n').count(), before.len() - line_start)
 }
@@ -46,9 +47,9 @@ fn check(cases: &[(Position, &str, Position, Position)]) {
         let mut vim = harness_at(start);
         vim.keys(keys);
         vim.keys("u");
-        let after_undo = (vim.text.as_str() == TEXT).then(|| position(&vim));
+        let after_undo = (vim.text().whole() == TEXT).then(|| position(&vim));
         vim.keys("<C-r>");
-        let after_redo = (vim.text == edited.text).then(|| position(&vim));
+        let after_redo = (vim.text().whole() == edited.text().whole()).then(|| position(&vim));
         if (after_undo, after_redo) != (Some(undone), Some(redone)) {
             failures.push(format!(
                 "{keys:?}（{start:?} から）: 期待 {undone:?} {redone:?}、実際 {after_undo:?} {after_redo:?}"
@@ -717,23 +718,19 @@ fn comment_blocks_after_operators_land_where_the_operator_was_typed() {
 fn rewinding_while_typing_can_land_after_the_line_end() {
     let mut vim = Harness::new("ab|c\nxy");
     vim.keys("A");
-    let editor = &mut *vim;
-    editor
-        .vim
-        .prepare_rewind(&editor.text, editor.selection.start);
+    let (text, cursor) = (vim.text().clone(), vim.selection().start);
+    vim.vim.prepare_rewind(&text, cursor);
     assert_eq!(
         vim.vim
-            .cursor_after_rewind(&vim.text, CursorAfter::OnLine(1)),
+            .cursor_after_rewind(vim.text(), CursorAfter::OnLine(1)),
         6
     );
     vim.keys("<Esc>$");
-    let editor = &mut *vim;
-    editor
-        .vim
-        .prepare_rewind(&editor.text, editor.selection.start);
+    let (text, cursor) = (vim.text().clone(), vim.selection().start);
+    vim.vim.prepare_rewind(&text, cursor);
     assert_eq!(
         vim.vim
-            .cursor_after_rewind(&vim.text, CursorAfter::OnLine(1)),
+            .cursor_after_rewind(vim.text(), CursorAfter::OnLine(1)),
         5
     );
 }
@@ -863,13 +860,13 @@ fn redoing_a_move_lands_where_neovim_does() {
             marked.insert(2 * (from - 1), '|');
             let mut vim = Harness::new(&marked);
             vim.keys(&format!(":{command}<CR>"));
-            let moved = vim.text.clone();
+            let moved = vim.text().whole().into_owned();
             vim.keys("u<C-r>");
-            let line = vim.text.as_str()[..vim.selection.start]
+            let line = vim.text().whole()[..vim.selection().start]
                 .matches('\n')
                 .count()
                 + 1;
-            if vim.text != moved || line != want {
+            if vim.text().whole() != moved || line != want {
                 failures.push(format!(
                     ":{command}（{from} 行目から）: 期待 {want}、実際 {line}"
                 ));

@@ -5,6 +5,7 @@
 //!
 //! `marked` の `|` はカーソル。
 
+use crate::text::TextSource as _;
 use proptest::prelude::*;
 
 use super::Harness;
@@ -147,8 +148,8 @@ proptest! {
     ) {
         let mut vim = Harness::new("|ab ab\nab");
         vim.keys(&format!(":s/a/{first}/<CR>:%s/b/{second}/g<CR>:&&<CR>&"));
-        prop_assert!(vim.selection.end <= vim.text.as_str().len());
-        prop_assert!(vim.text.as_str().is_char_boundary(vim.selection.end));
+        prop_assert!(vim.selection().end <= vim.text().whole().len());
+        prop_assert!(vim.text().whole().is_char_boundary(vim.selection().end));
     }
 }
 

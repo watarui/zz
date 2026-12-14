@@ -5,6 +5,7 @@
 //! ものと、テキストとカーソルでは見えないもの（失敗・打ちかけ・モード・`:g` の扱い）を見る。
 
 use super::Harness;
+use crate::text::TextSource as _;
 use crate::vim::{ModeKind, VimEffect};
 
 const LINES: &str = "|a\nb\nc\nd\ne\nf\ng\nh";
@@ -13,7 +14,7 @@ const LINES: &str = "|a\nb\nc\nd\ne\nf\ng\nh";
 fn line_after(keys: &str) -> usize {
     let mut vim = Harness::new(LINES);
     vim.keys(keys);
-    vim.text.as_str()[..vim.selection.start]
+    vim.text().whole()[..vim.selection().start]
         .matches('\n')
         .count()
 }
@@ -263,7 +264,7 @@ fn the_list_keeps_the_last_hundred_places() {
     // 先端から戻ると今の位置を足すので、たどれるのは 100 か所（今の位置の 1 つ前から 99 回戻る）
     vim.keys("99<C-o>");
     assert!(!vim.vim.failed());
-    let line = vim.text.as_str()[..vim.selection.start]
+    let line = vim.text().whole()[..vim.selection().start]
         .matches('\n')
         .count();
     assert_eq!(line, 10);
@@ -294,8 +295,8 @@ fn keys_from_global_normal_keep_the_jumps() {
         vim.keys("2G0");
         vim.keys(first);
         assert!(vim.vim.ended_command());
-        let cursor = vim.selection.start;
-        kept.settle(&vim.text, cursor);
+        let cursor = vim.selection().start;
+        kept.settle(vim.text(), cursor);
         vim.keys("G");
         vim.vim.restore_jumps(kept);
         let remembered: Vec<usize> = vim
@@ -308,7 +309,7 @@ fn keys_from_global_normal_keep_the_jumps() {
             .collect();
         assert_eq!(remembered, [0, 2], "{first}: `3G` の前と `:g` の前だけ");
         vim.keys("''");
-        let at = vim.text.as_str()[..vim.selection.start]
+        let at = vim.text().whole()[..vim.selection().start]
             .matches('\n')
             .count();
         assert_eq!(at, line, "{first}");
@@ -352,15 +353,15 @@ fn settling_before_the_next_line_keeps_the_settled_context_mark() {
         let mut vim = Harness::new("|a. b\nc. d\ne. f");
         vim.keys("3Gggc)x<Esc>");
         if settles {
-            let cursor = vim.selection.start;
-            let editor = &mut *vim;
-            editor.vim.settle_jump(&editor.text, cursor);
+            let cursor = vim.selection().start;
+            let text = vim.text().clone();
+            vim.vim.settle_jump(&text, cursor);
         }
         let kept = vim.vim.kept_jumps();
         vim.keys("2G0");
         vim.vim.restore_jumps(kept);
         vim.keys("''");
-        let at = vim.text.as_str()[..vim.selection.start]
+        let at = vim.text().whole()[..vim.selection().start]
             .matches('\n')
             .count();
         assert_eq!(at, line, "settles: {settles}");
@@ -377,7 +378,7 @@ fn restoring_kept_jumps_forgets_later_jumps() {
         vim.keys("6G8G");
         vim.vim.restore_jumps(kept);
         vim.keys(keys);
-        let at = vim.text.as_str()[..vim.selection.start]
+        let at = vim.text().whole()[..vim.selection().start]
             .matches('\n')
             .count();
         assert_eq!(at, line, "{keys:?}");

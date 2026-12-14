@@ -2,6 +2,7 @@
 
 use super::Harness;
 use crate::config::TabWidth;
+use crate::text::TextSource as _;
 use crate::text::history::SavedLines;
 use crate::vim::{
     CommandLineKind, Event, InsertSource, ModeKind, NormalLines, Overwrite, TabRequest, VimEffect,
@@ -27,12 +28,12 @@ fn move_lines() {
     assert_eq!(run("|a\nb\nc\nd", "1,2m3").marked(), "c\na\n|b\nd");
     assert_eq!(run("a\nb\nc\n|d", "m1").marked(), "a\n|d\nb\nc");
     assert_eq!(
-        run("|a\nb\n", "m$").text.as_str(),
+        run("|a\nb\n", "m$").text().whole(),
         "b\na\n",
         "末尾の改行は保つ"
     );
     let vim = run("|a\nb\nc", "1,3m2");
-    assert_eq!(vim.text.as_str(), "a\nb\nc", "移す行の中へは移せない");
+    assert_eq!(vim.text().whole(), "a\nb\nc", "移す行の中へは移せない");
     assert_eq!(vim.messages.len(), 1);
 }
 
@@ -97,7 +98,7 @@ fn marks_as_range() {
     let mut vim = Harness::new("|a\nb\nc\nd");
     vim.keys("jmajmbgg");
     run_on(&mut vim, "'a,'bd");
-    assert_eq!(vim.text.as_str(), "a\nd");
+    assert_eq!(vim.text().whole(), "a\nd");
 }
 
 /// Normal モードで打った `:'<,'>` は、直前の Visual モードの選択の行を範囲にする（Neovim と同じ）
@@ -197,53 +198,53 @@ fn show_register_contents() {
 fn repeat_substitute() {
     let mut vim = Harness::new("|a a\na a\na a");
     run_on(&mut vim, "s/a/b/g");
-    assert_eq!(vim.text.as_str(), "b b\na a\na a");
+    assert_eq!(vim.text().whole(), "b b\na a\na a");
     vim.keys("j");
     run_on(&mut vim, "&");
     assert_eq!(
-        vim.text.as_str(),
+        vim.text().whole(),
         "b b\nb a\na a",
         ":& はフラグを引き継がない"
     );
     vim.keys("j");
     run_on(&mut vim, "&&");
-    assert_eq!(vim.text.as_str(), "b b\nb a\nb b");
+    assert_eq!(vim.text().whole(), "b b\nb a\nb b");
     let vim = run("|a", "&");
     assert_eq!(vim.messages, ["E35: No previous substitute"]);
     let mut vim = Harness::new("|x\nx");
     run_on(&mut vim, "s/x/y/");
     run_on(&mut vim, "2s");
-    assert_eq!(vim.text.as_str(), "y\ny", ":s だけでも繰り返す");
+    assert_eq!(vim.text().whole(), "y\ny", ":s だけでも繰り返す");
 }
 
 #[test]
 fn case_sensitivity_settings() {
     assert_eq!(
-        run("|A a", "s/a/b/").text.as_str(),
+        run("|A a", "s/a/b/").text().whole(),
         "b a",
         "既定は区別しない"
     );
     assert_eq!(
-        run("|a A", "s/A/b/").text.as_str(),
+        run("|a A", "s/A/b/").text().whole(),
         "a b",
         "大文字なら区別する"
     );
     let mut vim = Harness::new("|A a");
     run_on(&mut vim, "set noic");
     run_on(&mut vim, "s/a/b/");
-    assert_eq!(vim.text.as_str(), "A b");
+    assert_eq!(vim.text().whole(), "A b");
     let mut vim = Harness::new("|a A");
     run_on(&mut vim, "set nosmartcase");
     run_on(&mut vim, "s/A/b/");
-    assert_eq!(vim.text.as_str(), "b A");
+    assert_eq!(vim.text().whole(), "b A");
     // `ic!` と `invic` は切り替える
     let mut vim = Harness::new("|A a\nA a");
     run_on(&mut vim, "set ic!");
     run_on(&mut vim, "s/a/b/");
-    assert_eq!(vim.text.as_str(), "A b\nA a");
+    assert_eq!(vim.text().whole(), "A b\nA a");
     run_on(&mut vim, "set invic");
     run_on(&mut vim, "2s/a/b/");
-    assert_eq!(vim.text.as_str(), "A b\nb a");
+    assert_eq!(vim.text().whole(), "A b\nb a");
 }
 
 #[test]
@@ -256,7 +257,7 @@ fn retab_leaves_the_cursor_in_the_range() {
 fn yank_lines_takes_just_the_range() {
     let mut vim = run("a\n|b\nc\nd", "2y");
     vim.keys("Gp");
-    assert_eq!(vim.text.as_str(), "a\nb\nc\nd\nb");
+    assert_eq!(vim.text().whole(), "a\nb\nc\nd\nb");
     assert_eq!(
         vim.messages.last().map(String::as_str),
         Some("1 line yanked")
@@ -286,9 +287,9 @@ fn going_to_a_line_moves_the_cursor_once() {
 
 #[test]
 fn retab_converts_tabs_to_spaces() {
-    assert_eq!(run("|\ta\n  \tb", "retab").text.as_str(), "    a\n    b");
+    assert_eq!(run("|\ta\n  \tb", "retab").text().whole(), "    a\n    b");
     let vim = run("|\ta", "retab 2");
-    assert_eq!(vim.text.as_str(), "  a");
+    assert_eq!(vim.text().whole(), "  a");
     assert_eq!(
         vim.others,
         [VimEffect::SetTabWidth(TabWidth::new(2).unwrap())]
@@ -299,7 +300,7 @@ fn retab_converts_tabs_to_spaces() {
         [VimEffect::SetTabWidth(TabWidth::new(8).unwrap())]
     );
     vim.keys(">>");
-    assert_eq!(vim.text.as_str(), "        x", "ずらす幅も変わる");
+    assert_eq!(vim.text().whole(), "        x", "ずらす幅も変わる");
     assert_eq!(run("|x", "set ts=0").messages.len(), 1);
 }
 
@@ -516,7 +517,7 @@ fn colon_from_visual_mode_puts_the_selection_range_in_the_command_line() {
     }
     let mut vim = Harness::new("|aaa\naaa\naaa");
     vim.keys("Vj:<Esc>");
-    assert_eq!(vim.text.as_str(), "aaa\naaa\naaa");
+    assert_eq!(vim.text().whole(), "aaa\naaa\naaa");
     assert_eq!(vim.vim.memory.last_ex, None);
 }
 
@@ -776,7 +777,7 @@ fn deleting_every_line_of_a_range_takes_the_newline_before_it_only_at_the_end() 
 fn an_empty_pattern_without_a_previous_search_is_an_error() {
     for command in ["s//x/", "g//d"] {
         let vim = run("|a", command);
-        assert_eq!(vim.text.as_str(), "a", ":{command}");
+        assert_eq!(vim.text().whole(), "a", ":{command}");
         assert_eq!(
             vim.messages,
             vec!["E35: No previous regular expression"],
@@ -815,8 +816,8 @@ fn a_click_on_the_empty_line_after_the_final_newline_lands_on_the_last_line() {
     use crate::vim::Vim;
 
     let click = |vim: &mut Harness, offset: usize| {
-        let placed = vim.vim.off_trailing_line(&vim.text, offset);
-        vim.selection = placed..placed;
+        let placed = vim.vim.off_trailing_line(vim.text(), offset);
+        vim.set_selection(placed..placed);
         vim.handle(Event::SelectionChanged);
     };
     let mut clicked = Harness::new("|a\nb\n");
@@ -868,9 +869,10 @@ fn replays_ask_for_a_single_edit() {
         let mut last = Vec::new();
         for ch in keys.chars() {
             let editor = &mut **vim;
+            let text = editor.text().clone();
             let view = View {
-                text: &editor.text,
-                selection: editor.selection.clone(),
+                text: &text,
+                selection: editor.selection(),
                 head: SelectionHead::End,
                 viewport: editor.viewport.clone(),
                 changes: &[],
@@ -904,9 +906,10 @@ fn replays_ask_for_a_single_edit() {
     let mut vim = Harness::new("|xa\nb\nxc\nxd\n");
     vim.keys(":");
     let editor = &mut *vim;
+    let text = editor.text().clone();
     let view = View {
-        text: &editor.text,
-        selection: editor.selection.clone(),
+        text: &text,
+        selection: editor.selection(),
         head: SelectionHead::End,
         viewport: editor.viewport.clone(),
         changes: &[],
@@ -942,8 +945,8 @@ fn undo_inside_a_macro_rewinds_a_copy_of_the_history() {
     // マクロ `a` は `ux`（記録する間の `u` と `x` は Harness が当てる。ここでは記録だけを使う）
     let mut vim = Harness::new("|abc ef\n");
     vim.keys("qauxq");
-    vim.text = StringText::new("abc ef\n".to_string());
-    vim.selection = 0..0;
+    vim.set_text("abc ef\n");
+    vim.set_selection(0..0);
     // 最後の段は、`abc def` の `d` を消した編集
     let history_of = |new: &str| {
         let mut history = EditHistory::new();
@@ -959,9 +962,10 @@ fn undo_inside_a_macro_rewinds_a_copy_of_the_history() {
         let mut last = Vec::new();
         for ch in keys.chars() {
             let editor = &mut **vim;
+            let text = editor.text().clone();
             let view = View {
-                text: &editor.text,
-                selection: editor.selection.clone(),
+                text: &text,
+                selection: editor.selection(),
                 head: SelectionHead::End,
                 viewport: editor.viewport.clone(),
                 changes: &[],
@@ -1002,8 +1006,8 @@ fn undo_inside_a_macro_rewinds_a_copy_of_the_history() {
     // 入れ子（`c` が `@bx`、`b` が `u`）: 中の再生には履歴を渡さないので、中の `u` は頼むが、外の再生もそこでやめる
     // （Neovim と違えている。外の `x` を当てない）
     vim.keys("qbuqqc@bxq");
-    vim.text = StringText::new("abc ef\n".to_string());
-    vim.selection = 0..0;
+    vim.set_text("abc ef\n");
+    vim.set_selection(0..0);
     let effects = play(&mut vim, "@c", &history_of(""));
     assert!(effects.contains(&VimEffect::Undo), "{effects:?}");
     assert_eq!(edits_after_undo(&effects), [], "{effects:?}");
@@ -1016,7 +1020,6 @@ fn undo_inside_a_macro_rewinds_a_copy_of_the_history() {
 #[test]
 fn undo_inside_a_macro_lands_on_the_cursor_before_the_change() {
     use crate::key::{Key, KeyInput, Millis};
-    use crate::text::StringText;
     use crate::text::history::EditHistory;
     use crate::vim::{Event, SelectionHead, View, Wrap};
     let play = |vim: &mut Harness, keys: &str| -> Vec<VimEffect> {
@@ -1024,9 +1027,10 @@ fn undo_inside_a_macro_lands_on_the_cursor_before_the_change() {
         let mut last = Vec::new();
         for ch in keys.chars() {
             let editor = &mut **vim;
+            let text = editor.text().clone();
             let view = View {
-                text: &editor.text,
-                selection: editor.selection.clone(),
+                text: &text,
+                selection: editor.selection(),
                 head: SelectionHead::End,
                 viewport: editor.viewport.clone(),
                 changes: &[],
@@ -1053,8 +1057,8 @@ fn undo_inside_a_macro_lands_on_the_cursor_before_the_change() {
     let mut vim = Harness::new("|x\n");
     vim.keys("qaciwcow<Esc>uxq");
     vim.keys("qbcwcow<Esc>q");
-    vim.text = StringText::new("cat cat cat\n".to_string());
-    vim.selection = 5..5;
+    vim.set_text("cat cat cat\n");
+    vim.set_selection(5..5);
     let effects = play(&mut vim, "@a");
     let after_undo: Vec<_> = effects
         .iter()
@@ -1071,8 +1075,8 @@ fn undo_inside_a_macro_lands_on_the_cursor_before_the_change() {
         }],
         "{effects:?}"
     );
-    vim.text = StringText::new("cat cat cat\n".to_string());
-    vim.selection = 4..4;
+    vim.set_text("cat cat cat\n");
+    vim.set_selection(4..4);
     let effects = play(&mut vim, "@b");
     assert_eq!(
         replaces(&effects),
@@ -1104,9 +1108,10 @@ fn undo_with_nothing_to_undo_fails_and_stops_a_macro() {
     one.seal();
     let press = |vim: &mut Harness, input: KeyInput, history: &EditHistory| -> Vec<VimEffect> {
         let editor = &mut **vim;
+        let text = editor.text().clone();
         let view = View {
-            text: &editor.text,
-            selection: editor.selection.clone(),
+            text: &text,
+            selection: editor.selection(),
             head: SelectionHead::End,
             viewport: editor.viewport.clone(),
             changes: &[],
@@ -1142,13 +1147,13 @@ fn undo_with_nothing_to_undo_fails_and_stops_a_macro() {
     vim.command_line("u");
     vim.keys("xq");
     for name in ['a', 'b', 'c'] {
-        vim.text = StringText::new("abc\n".to_string());
-        vim.selection = 0..0;
+        vim.set_text("abc\n");
+        vim.set_selection(0..0);
         let effects = play(&mut vim, &format!("@{name}"), &empty);
         assert_eq!(edits(&effects), 0, "@{name}: {effects:?}");
     }
     // 戻す段があれば続ける
-    vim.text = StringText::new("abc\n".to_string());
+    vim.set_text("abc\n");
     let effects = play(&mut vim, "@a", &one);
     assert_eq!(edits(&effects), 1, "{effects:?}");
     // 再生の外

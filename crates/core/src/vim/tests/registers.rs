@@ -1,6 +1,7 @@
 //! レジスタ（`"a`〜`"z`・`"A`〜`"Z`・`"0`・`"1`〜`"9`・`"-`・`"_`・`"+`・読むだけの `".` `":` `"/` `"%`）。期待値は Neovim（`nvim --clean --headless`）で
 //! 確かめた。
 
+use crate::text::TextSource as _;
 use proptest::prelude::*;
 
 use super::Harness;
@@ -168,7 +169,7 @@ fn putting_an_empty_register_over_a_selection_keeps_the_text() {
     for keys in ["vl\"bp", "Vl\"bP", "<C-v>jl\"bp"] {
         let mut vim = Harness::new("a|bcd\nef");
         vim.keys(keys);
-        assert_eq!(vim.text.as_str(), "abcd\nef", "{keys}");
+        assert_eq!(vim.text().whole(), "abcd\nef", "{keys}");
         assert_eq!(vim.messages, ["E353: Nothing in register b"], "{keys}");
         assert!(vim.vim.failed, "{keys}");
         assert!(vim.mode().is_visual(), "{keys}");
@@ -182,7 +183,7 @@ fn putting_an_empty_dot_register_over_a_selection_keeps_the_text() {
     for keys in ["v\".p", "V\".p", "Vj\".P", "V\".gp"] {
         let mut vim = Harness::new("a|bcd\nef");
         vim.keys(keys);
-        assert_eq!(vim.text.as_str(), "abcd\nef", "{keys}");
+        assert_eq!(vim.text().whole(), "abcd\nef", "{keys}");
         assert_eq!(vim.messages, ["E29: No inserted text yet"], "{keys}");
         assert!(vim.vim.failed, "{keys}");
         assert!(vim.mode().is_visual(), "{keys}");
@@ -489,7 +490,7 @@ proptest! {
         vim.keys(&format!("\"{letter}P"));
         let mut expected = lines.clone();
         expected.insert(row, lines[row].clone());
-        prop_assert_eq!(vim.text.as_str(), expected.join("\n"));
+        prop_assert_eq!(vim.text().whole(), expected.join("\n"));
     }
 
     /// `"_` の削除・変更・ヤンクは、名前のないレジスタも `"0` も変えない

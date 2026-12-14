@@ -5,6 +5,7 @@
 
 use super::Harness;
 use crate::command::CommandId;
+use crate::text::TextSource as _;
 use crate::vim::keymap::{Leader, LeaderCommand, VimKey};
 use crate::vim::{LEADER_GUIDE_DELAY, ModeKind, Place, Settings, VimEffect, Waiting};
 
@@ -69,7 +70,7 @@ fn leader_waits_for_the_next_key() {
     assert_eq!(vim.marked(), "a|bc");
     assert_eq!(vim.vim.waiting(), Some(Waiting::Leader(Place::Normal)));
     assert_eq!(vim.vim.pending_keys(), "<Leader>");
-    let hints = vim.vim.key_guide(&vim.text).unwrap();
+    let hints = vim.vim.key_guide(vim.text()).unwrap();
     let listed: Vec<_> = hints
         .entries
         .iter()
@@ -129,7 +130,7 @@ fn the_table_still_applies_after_operators_and_other_prefixes() {
 
     let mut vim = harness("a|bc", ' ');
     vim.keys("] ");
-    assert_eq!(vim.text.as_str(), "abc\n");
+    assert_eq!(vim.text().whole(), "abc\n");
     assert_eq!(ran(&vim), NOTHING);
 }
 

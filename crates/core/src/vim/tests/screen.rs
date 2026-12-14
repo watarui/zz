@@ -2,6 +2,7 @@
 //! カーソルの行は Neovim（`nvim --clean --headless`。画面は 22 行、'scrolloff' は 0）で確かめた。
 
 use super::Harness;
+use crate::text::TextSource as _;
 use crate::vim::ModeKind;
 use crate::vim::effect::{ScreenPosition, TabRequest, VimEffect};
 use crate::vim::input::{Viewport, VisibleLines};
@@ -26,7 +27,7 @@ fn hundred_lines(line: usize, top: usize, margin: usize) -> Harness {
 
 /// カーソルの行（0 始まり）
 fn cursor_line(vim: &Harness) -> usize {
-    vim.text.as_str()[..vim.selection.start]
+    vim.text().whole()[..vim.selection().start]
         .matches('\n')
         .count()
 }
@@ -113,7 +114,7 @@ fn visual_gt_and_capital_gt_end_visual_and_switch_tabs() {
     let mut vim = Harness::new(TEXT);
     vim.keys("<C-v>jlgtgv");
     assert_eq!(vim.mode(), ModeKind::VisualBlock);
-    assert_eq!(vim.block_selections, [6..8, 11..13]);
+    assert_eq!(vim.block_selections(), [6..8, 11..13]);
     // Esc と違い、上下に動くときの列は保つ（Neovim: `vj$gt` で移って戻り、`j` を打つと行末へ。`vj$<Esc>j` は
     // 2 列目へ）
     let mut vim = Harness::new("a|aaa\nbb\ncccccccc\ndddddddddd");
@@ -312,7 +313,7 @@ fn h_m_and_l_keep_the_scroll_margin() {
     // `dH` は見えている一番上の行から消す（11〜20 行目の 10 行）
     let mut vim = hundred_lines(19, 10, 3);
     vim.keys("dH");
-    assert_eq!(vim.text.as_str().lines().count(), 90);
+    assert_eq!(vim.text().whole().lines().count(), 90);
     assert_eq!(cursor_line(&vim), 10);
 }
 

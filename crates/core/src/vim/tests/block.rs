@@ -17,9 +17,9 @@ fn block(marked: &str, keys: &str) -> Harness {
 
 /// 矩形選択で選んだ行ごとの文字列
 fn selected_texts(vim: &Harness) -> Vec<String> {
-    vim.block_selections
+    vim.block_selections()
         .iter()
-        .map(|range| vim.text.slice(range.clone()))
+        .map(|range| vim.text().slice(range.clone()))
         .collect()
 }
 
@@ -50,7 +50,7 @@ fn echoed_selection_does_not_exit_block() {
     let reaction = vim.handle(Event::SelectionChanged);
     assert_eq!(vim.mode(), ModeKind::VisualBlock);
     assert_eq!(reaction.effects(), []);
-    vim.selection = 2..2;
+    vim.set_selection(2..2);
     vim.handle(Event::SelectionChanged);
     assert_eq!(vim.mode(), ModeKind::Normal, "クリックしたら抜ける");
 }
@@ -71,7 +71,7 @@ fn switch_visual_modes() {
 #[test]
 fn delete_block() {
     let mut vim = block("a|bcd\nefgh\nij", "ljjd");
-    assert_eq!(vim.text.as_str(), "ad\neh\ni");
+    assert_eq!(vim.text().whole(), "ad\neh\ni");
     assert_eq!(vim.marked(), "a|d\neh\ni");
     assert_eq!(
         vim.vim.memory.registers.unnamed,
@@ -81,13 +81,13 @@ fn delete_block() {
         })
     );
     vim = block("|a,b\nc,d", "jx");
-    assert_eq!(vim.text.as_str(), ",b\n,d");
+    assert_eq!(vim.text().whole(), ",b\n,d");
 }
 
 #[test]
 fn yank_and_paste_block() {
     let mut vim = block("|ab\ncd\nef", "jy");
-    assert_eq!(vim.text.as_str(), "ab\ncd\nef");
+    assert_eq!(vim.text().whole(), "ab\ncd\nef");
     assert_eq!(
         vim.vim
             .memory
@@ -98,14 +98,14 @@ fn yank_and_paste_block() {
         Some("a\nc")
     );
     vim.keys("$p");
-    assert_eq!(vim.text.as_str(), "aba\ncdc\nef");
+    assert_eq!(vim.text().whole(), "aba\ncdc\nef");
     let mut vim2 = block("|xy\nzw", "jly");
     vim2.keys("jP");
-    assert_eq!(vim2.text.as_str(), "xy\nxyzw\nzw", "足りない行は増やす");
+    assert_eq!(vim2.text().whole(), "xy\nxyzw\nzw", "足りない行は増やす");
     let mut vim3 = block("|ab\ncd", "jy");
     vim3.keys("Gdd");
     vim3.keys("ggA   <Esc>");
-    assert_eq!(vim3.text.as_str(), "ab   ");
+    assert_eq!(vim3.text().whole(), "ab   ");
 }
 
 /// 長さのそろわない矩形（短い行・`$`）を貼ると、後ろに文字のある行は右を空白で埋めて、後ろの列をそろえる
@@ -113,15 +113,15 @@ fn yank_and_paste_block() {
 fn put_block_pads_short_pieces_to_keep_the_columns() {
     let mut vim = block("|ab\nc\nXY\nXY", "j$y");
     vim.keys("jjP");
-    assert_eq!(vim.text.as_str(), "ab\nc\nabXY\nc XY");
+    assert_eq!(vim.text().whole(), "ab\nc\nabXY\nc XY");
     // 後ろに文字がなければ、空白を足さない
     let mut vim = block("|ab\nc\nXY\nXY", "j$y");
     vim.keys("jj$p");
-    assert_eq!(vim.text.as_str(), "ab\nc\nXYab\nXYc");
+    assert_eq!(vim.text().whole(), "ab\nc\nXYab\nXYc");
     // 幅は書記素クラスタで数える
     let mut vim = block("|日本\n語\nXY\nXY", "j$y");
     vim.keys("jjP");
-    assert_eq!(vim.text.as_str(), "日本\n語\n日本XY\n語 XY");
+    assert_eq!(vim.text().whole(), "日本\n語\n日本XY\n語 XY");
 }
 
 fn blockwise(text: &str) -> Register {
@@ -230,11 +230,11 @@ fn put_multiline_characters_over_a_block_puts_them_at_the_corner() {
 fn insert_at_block_start() {
     let mut vim = block("|abc\ndef\nghi", "jjI// ");
     vim.keys("<Esc>");
-    assert_eq!(vim.text.as_str(), "// abc\n// def\n// ghi");
+    assert_eq!(vim.text().whole(), "// abc\n// def\n// ghi");
     assert_eq!(vim.mode(), ModeKind::Normal);
     let mut vim2 = block("a|bc\n\nxyz", "jjI-");
     vim2.keys("<Esc>");
-    assert_eq!(vim2.text.as_str(), "a-bc\n\nx-yz", "短い行は飛ばす");
+    assert_eq!(vim2.text().whole(), "a-bc\n\nx-yz", "短い行は飛ばす");
 }
 
 /// `I` は、矩形の左端までちょうど届く行には入れる（左端に届かない短い行だけ飛ばす。Vim と同じ）
@@ -242,7 +242,7 @@ fn insert_at_block_start() {
 fn insert_reaches_lines_that_end_at_the_block() {
     let mut vim = block("a|b\nx\nab", "jjI-");
     vim.keys("<Esc>");
-    assert_eq!(vim.text.as_str(), "a-b\nx-\na-b");
+    assert_eq!(vim.text().whole(), "a-b\nx-\na-b");
 }
 
 /// 矩形の `I` の中で `Ctrl-T` `Ctrl-D` で行をずらしたら、抜けたときは、字下げの伸び縮みの分ずらした入力の始まりへ
@@ -268,10 +268,10 @@ fn shifting_the_line_in_a_block_insert_leaves_where_typing_started() {
 fn append_at_block_end() {
     let mut vim = block("|ab\nc\nde", "jjlA;");
     vim.keys("<Esc>");
-    assert_eq!(vim.text.as_str(), "ab;\nc ;\nde;", "短い行は空白で埋める");
+    assert_eq!(vim.text().whole(), "ab;\nc ;\nde;", "短い行は空白で埋める");
     let mut vim2 = block("|ab\nc\ndef", "jj$A;");
     vim2.keys("<Esc>");
-    assert_eq!(vim2.text.as_str(), "ab;\nc;\ndef;", "$ なら各行の末尾");
+    assert_eq!(vim2.text().whole(), "ab;\nc;\ndef;", "$ なら各行の末尾");
 }
 
 /// `A` で、矩形に届かない最初の行は、打つ前に空白で埋める
@@ -280,21 +280,21 @@ fn append_pads_a_short_first_line_before_typing() {
     let mut vim = Harness::new("x\nab|c");
     vim.control('v');
     vim.keys("kA-<Esc>");
-    assert_eq!(vim.text.as_str(), "x  -\nabc-");
+    assert_eq!(vim.text().whole(), "x  -\nabc-");
 }
 
 /// `A` で何も打たずに抜けたら、ほかの行は変えない（短い行も空白で埋めない）
 #[test]
 fn append_nothing_leaves_the_other_lines_alone() {
     let vim = block("|ab\nc\nde", "jjlA<Esc>");
-    assert_eq!(vim.text.as_str(), "ab\nc\nde");
+    assert_eq!(vim.text().whole(), "ab\nc\nde");
 }
 
 #[test]
 fn exiting_with_jk_still_replicates() {
     let mut vim = block("|a\nb", "jI#");
     vim.keys("jk");
-    assert_eq!(vim.text.as_str(), "#a\n#b");
+    assert_eq!(vim.text().whole(), "#a\n#b");
     // ほかの行に入れたあと、カーソルを打った `j` の後ろに戻してから消してもらう
     assert_eq!(vim.marked(), "|#a\n#b");
 }
@@ -303,7 +303,7 @@ fn exiting_with_jk_still_replicates() {
 fn change_block() {
     let mut vim = block("|foo = 1\nbar = 2", "jllcxyz");
     vim.keys("<Esc>");
-    assert_eq!(vim.text.as_str(), "xyz = 1\nxyz = 2");
+    assert_eq!(vim.text().whole(), "xyz = 1\nxyz = 2");
 }
 
 /// 矩形の `r`: 短い行へ上がった矩形は、その行の行末から。短い行には置き換える文字がなく、カーソルはその行の最後の文字へ
@@ -318,18 +318,18 @@ fn replace_block_moved_up_to_a_short_line_starts_at_its_end() {
 #[test]
 fn replace_and_uppercase_block() {
     let vim = block("|abc\ndef", "jlrX");
-    assert_eq!(vim.text.as_str(), "XXc\nXXf");
+    assert_eq!(vim.text().whole(), "XXc\nXXf");
     let mut vim2 = block("|abc\ndef", "jlU");
-    assert_eq!(vim2.text.as_str(), "ABc\nDEf");
+    assert_eq!(vim2.text().whole(), "ABc\nDEf");
     vim2.control('v');
     vim2.keys("j$~");
-    assert_eq!(vim2.text.as_str(), "abC\ndeF");
+    assert_eq!(vim2.text().whole(), "abC\ndeF");
 }
 
 #[test]
 fn indent_block() {
     let vim = block("|a\nb\nc", "j>");
-    assert_eq!(vim.text.as_str(), "    a\n    b\nc");
+    assert_eq!(vim.text().whole(), "    a\n    b\nc");
 }
 
 #[test]
@@ -382,9 +382,9 @@ proptest! {
         vim.control('v');
         vim.keys(&moves.concat());
         vim.keys(put);
-        let cursor = vim.selection.start;
-        prop_assert!(cursor <= vim.text.as_str().len());
-        prop_assert!(vim.text.as_str().is_char_boundary(cursor));
+        let cursor = vim.selection().start;
+        prop_assert!(cursor <= vim.text().whole().len());
+        prop_assert!(vim.text().whole().is_char_boundary(cursor));
     }
 }
 
@@ -396,9 +396,9 @@ fn block_put_with_wide_characters_past_short_lines() {
         vim.vim.memory.registers.unnamed = Some(blockwise("あい\nう"));
         vim.control('v');
         vim.keys(keys);
-        let text = vim.text.as_str();
+        let text = vim.text().whole();
         assert!(
-            text.is_char_boundary(vim.selection.start),
+            text.is_char_boundary(vim.selection().start),
             "{keys:?}: {text:?}"
         );
         assert!(text.contains('あ'), "{keys:?}: {text:?}");

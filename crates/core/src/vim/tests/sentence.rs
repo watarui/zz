@@ -3,6 +3,7 @@
 //! 文の終わりは `.` `!` `?`（後ろに `)` `]` `"` `'` が続いてよい）のあとに空白か行末が来た所。空の行と、
 //! 段落・セクションの始まりの行（nroff のマクロ `.PP` `.SH` など・改ページ）も文の境目（`:help sentence`）
 
+use crate::text::TextSource as _;
 use proptest::prelude::*;
 
 use super::Harness;
@@ -24,7 +25,7 @@ fn check_visual(cases: &[(&str, &str, &str, usize)]) {
         vim.keys(keys);
         let visual = vim.vim.mode.visual().expect("Visual モードのまま");
         assert_eq!(visual.kind, VisualKind::Char, "{text:?} {keys:?}");
-        let mut marked = vim.text.as_str().to_string();
+        let mut marked = vim.text().whole().to_string();
         marked.insert(visual.head, '|');
         assert_eq!(
             (marked.as_str(), visual.anchor),
@@ -375,10 +376,10 @@ proptest! {
     ) {
         let mut vim = Harness::new(&text);
         vim.keys(&keys.concat());
-        let content = vim.text.as_str();
-        prop_assert!(vim.selection.end <= content.len());
-        prop_assert!(content.is_char_boundary(vim.selection.start));
-        prop_assert!(content.is_char_boundary(vim.selection.end));
+        let content = vim.text().whole();
+        prop_assert!(vim.selection().end <= content.len());
+        prop_assert!(content.is_char_boundary(vim.selection().start));
+        prop_assert!(content.is_char_boundary(vim.selection().end));
         if let Some(visual) = vim.vim.mode.visual() {
             prop_assert!(content.is_char_boundary(visual.anchor.min(content.len())));
             prop_assert!(content.is_char_boundary(visual.head.min(content.len())));

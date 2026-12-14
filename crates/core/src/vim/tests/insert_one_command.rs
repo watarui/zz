@@ -226,7 +226,7 @@ fn leaving_visual_entered_with_ctrl_o_from_outside_comes_back_to_insert() {
     let mut vim = Harness::new("ab|cd ef");
     vim.keys("i<C-o>vl");
     vim.drop_visual();
-    vim.selection = 5..5;
+    vim.set_selection(5..5);
     assert_eq!(vim.mode(), ModeKind::Insert);
     assert_eq!(vim.vim.pending_keys(), "");
     vim.keys("y<Esc>");
@@ -238,7 +238,7 @@ fn leaving_visual_entered_with_ctrl_o_from_outside_comes_back_to_insert() {
     for (clicked, after) in [(6, "abcd e|yf"), (7, "abcd ef|y")] {
         let mut vim = Harness::new("ab|cd ef");
         vim.keys("i<C-o>vl");
-        vim.selection = clicked..clicked;
+        vim.set_selection(clicked..clicked);
         vim.handle(Event::SelectionChanged);
         assert_eq!(vim.mode(), ModeKind::Insert, "{clicked}");
         assert_eq!(vim.vim.pending_keys(), "", "{clicked}");
@@ -255,7 +255,7 @@ fn leaving_visual_entered_with_ctrl_o_from_outside_comes_back_to_insert() {
     // Visual モードでない `Ctrl-O` の待ちは、マウスで押しても待ったまま（コマンドを打っていない）
     let mut vim = Harness::new("ab|cd ef");
     vim.keys("i<C-o>");
-    vim.selection = 6..6;
+    vim.set_selection(6..6);
     vim.handle(Event::SelectionChanged);
     assert_eq!(vim.mode(), ModeKind::Normal);
     assert_eq!(vim.vim.pending_keys(), "(insert)");
