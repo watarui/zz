@@ -299,22 +299,28 @@ impl TextTab {
     ) {
         // Event → Effect の行（`document.handled`）。打つたび・動くたびに来るもの（テキストが
         // 変わった・カーソルが動いた）は trace、ほかは debug。Event は渡すと無くなるので、形は渡す前に取る
-        let level = if matches!(
+        let quiet = matches!(
             event,
             DocumentEvent::TextChanged(_) | DocumentEvent::CursorMoved(_)
-        ) {
+        );
+        let level = if quiet {
             log::Level::Trace
         } else {
             log::Level::Debug
         };
         let shown = crate::logger::shape_at(level, &event);
         let effects = self.document.handle(event, &self.config);
-        if let Some(event) = shown {
-            log::log!(
-                level,
+        // 書式を `log::trace!`・`log::debug!` に直に書く（シナリオが探す出来事の名前を、テストが書式から集める）
+        match shown {
+            Some(event) if quiet => log::trace!(
                 "document.handled {event} -> {} view=text_tab",
                 crate::logger::shape(&effects)
-            );
+            ),
+            Some(event) => log::debug!(
+                "document.handled {event} -> {} view=text_tab",
+                crate::logger::shape(&effects)
+            ),
+            None => {}
         }
         let (mut reveal, mut highlight) = (false, false);
         // 読み直しで入力を区切ったときに Vim が返した依頼（最後に実行する）

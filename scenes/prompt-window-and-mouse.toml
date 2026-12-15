@@ -78,10 +78,6 @@ to = { on = "editor", line = 9, column = 5 }
 [[step]]
 wheel = 3
 
-# 後ろの本文は選ばれない（選んでいれば、Vim の外で選択が変わったとログに出る）
-[[step]]
-no_log = "selection.changed_outside_vim"
-
 [[step]]
 shot = "mouse-behind"
 

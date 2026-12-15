@@ -13,8 +13,8 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui_kit::{
-    Entity, KeyBinding, Modifiers, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext,
-    test::TestWindowExt as _,
+    Entity, KeyBinding, Modifiers, MouseButton, ScrollDelta, ScrollEvent, TestAppContext,
+    VisualTestContext, test::TestWindowExt as _,
 };
 use zz_core::app::tabs::TabId;
 use zz_core::cli::Launch;
@@ -215,6 +215,47 @@ fn the_wheel_does_not_scroll_the_body_behind_a_prompt(cx: &mut TestAppContext) {
     ask_to_close(cx);
     wheel(cx);
     assert_eq!(top(cx), scrolled, "問いの間はスクロールしない");
+    press(cx, "escape");
+    assert!(!prompt_shown(cx));
+}
+
+/// 問いの間のドラッグは、後ろの本文に届かない（本文の選択は変わらない）
+#[gpui_kit::test]
+fn dragging_does_not_select_the_body_behind_a_prompt(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let long = "line\n".repeat(200);
+    let session = Session {
+        tabs: vec![untitled(1, ""), untitled(2, &long)],
+        selected: Some(TabId::new(2)),
+        save_temporaries: Vec::new(),
+    };
+    let (workspace, cx) = open_with(cx, &host, Some(session), with_vim());
+    cx.update(|_, cx| crate::prompt::install(cx));
+    let tab = selected_tab(&workspace, cx);
+    let pane = tab.read_with(cx, |tab, _| tab.pane().clone());
+    render(cx);
+    let selected = |cx: &mut VisualTestContext| tab.read_with(cx, |tab, _| tab.selected());
+    // 本文の画面の真ん中から、`dy` だけ縦に引いて離す
+    let drag = |cx: &mut VisualTestContext, dy: f32| {
+        let from = cx
+            .update(|_, cx| pane.read(cx).middle())
+            .expect("the body is drawn");
+        let to = gpui_kit::point(from.x, from.y + gpui_kit::px(dy));
+        let (button, none) = (MouseButton::Left, Modifiers::none());
+        cx.simulate_mouse_down(from, button, none);
+        cx.simulate_mouse_move(to, button, none);
+        cx.simulate_mouse_up(to, button, none);
+        render(cx);
+    };
+    // 問いの前は、ドラッグで本文を選ぶ
+    let before = selected(cx);
+    drag(cx, 60.);
+    let dragged = selected(cx);
+    assert_ne!(dragged, before, "問いの前は選ぶ");
+    assert!(!dragged.is_empty(), "問いの前は範囲を選ぶ: {dragged:?}");
+    ask_to_close(cx);
+    drag(cx, -60.);
+    assert_eq!(selected(cx), dragged, "問いの間は選択が変わらない");
     press(cx, "escape");
     assert!(!prompt_shown(cx));
 }
