@@ -103,7 +103,8 @@ impl TextTab {
             }
             KeyRoute::Undo => self.rewind(true, window, cx),
             KeyRoute::Redo => self.rewind(false, window, cx),
-            // Vim のキーと、Vim を切っているときの Enter・Tab・Shift-Tab（Vim が受けなかった編集のキーは Core が当てる）
+            // Vim のキーと、Vim を切っているときの Enter・Tab・Shift-Tab（リストの項目の続きと、Vim が受けなかった
+            // 編集のキーは、Core が当てる）
             KeyRoute::Vim(input) | KeyRoute::List(input) => {
                 self.press_with(input, editing, window, cx)
             }

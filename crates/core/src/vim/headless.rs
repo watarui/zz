@@ -217,7 +217,8 @@ pub struct Pressed {
 pub enum Taken {
     /// Vim が受けた
     Vim,
-    /// Vim は受けず、エディタの打鍵として当てた（文字・矢印・Home・End・Enter・Backspace・Delete）
+    /// Vim は受けず、エディタの打鍵として当てた（文字・矢印・Home・End・Enter・Backspace・Delete・編集のキー・
+    /// Vim を切っているときのリストの項目の続き）
     Editor,
     /// コマンドラインの入力欄が受けた
     CommandLine,
