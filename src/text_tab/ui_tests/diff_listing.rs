@@ -443,3 +443,18 @@ fn scrolling_to_a_line_moves_the_top(cx: &mut TestAppContext) {
     render(cx);
     assert_eq!(tab.read_with(cx, TextTab::top_line), 5);
 }
+
+/// 差分の一覧でも、検索バーの一致を溝に描く（変更箇所のマークはない）
+#[gpui_kit::test]
+fn the_ruler_draws_the_matches_of_the_find_bar(cx: &mut TestAppContext) {
+    let (tab, cx) = open(cx);
+    act(cx, crate::actions::OpenFind);
+    keys(cx, "x");
+    render(cx);
+    let (matches, changes) = cx.update(|_, cx| {
+        let pane = tab.read(cx).pane().read(cx);
+        (pane.ruler_match_count(), pane.ruler_changes())
+    });
+    assert_ne!(matches, 0, "{}", summary(&tab, cx));
+    assert_eq!(changes, Vec::new());
+}

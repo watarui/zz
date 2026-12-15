@@ -148,7 +148,6 @@ struct Shared {
 #[cfg(test)]
 struct Painted {
     context: EditorScrollbarContext,
-    geometry: RulerGeometry,
 }
 
 /// 1 フレームに描くマークの層: 溝の左端（エディタの枠の左端から）と、マーク
@@ -243,53 +242,6 @@ impl RulerView {
         let painted = shared.painted.as_ref()?;
         Some(painted.context.viewport_bounds())
     }
-
-    /// 最後に描いたときの溝の場所と長さ。描く前は `None`（テストで確かめる）
-    #[cfg(test)]
-    pub(super) fn geometry(&self) -> Option<RulerGeometry> {
-        let shared = self.shared.borrow();
-        Some(shared.painted.as_ref()?.geometry)
-    }
-
-    /// 最後に描いたときのスクロールの位置（0 以下。テストで確かめる）
-    #[cfg(test)]
-    pub(super) fn scroll_y(&self) -> Option<f64> {
-        let shared = self.shared.borrow();
-        Some(shared.painted.as_ref()?.context.scroll_y_f64())
-    }
-
-    /// 最後に描いたマーク（まとめたあと。描く順）と、マークの元（テストで確かめる）
-    #[cfg(test)]
-    pub(super) fn marks(&self) -> (Vec<RulerMark>, Vec<RulerEntry>) {
-        let shared = self.shared.borrow();
-        (shared.marks.1.clone(), shared.entries.clone())
-    }
-
-    /// 変更箇所のマークの出どころの、ガターの collection の今の範囲（出していなければ空。テストで確かめる）
-    #[cfg(test)]
-    pub(super) fn change_ranges(&self, cx: &App) -> Vec<Range<usize>> {
-        let shared = self.shared.borrow();
-        shared
-            .changes
-            .as_ref()
-            .map_or_else(Vec::new, |changes| changes.gutter.get_ranges(cx))
-    }
-
-    /// 変更箇所のマークの出どころの、マークの種類（ガターの collection の範囲と同じ順。テストで確かめる）
-    #[cfg(test)]
-    pub(super) fn change_kinds(&self) -> Vec<RulerKind> {
-        let shared = self.shared.borrow();
-        shared
-            .changes
-            .as_ref()
-            .map_or_else(Vec::new, |changes| changes.kinds.clone())
-    }
-
-    /// 検索バーの一致のマークの出どころの、近い一致をまとめた範囲（出していなければ `None`。テストで確かめる）
-    #[cfg(test)]
-    pub(super) fn match_groups(&self) -> Option<Vec<Range<usize>>> {
-        Some(self.shared.borrow().matches.as_ref()?.groups.clone())
-    }
 }
 
 impl RulerChanges {
@@ -329,7 +281,6 @@ impl Shared {
         {
             self.painted = Some(Painted {
                 context: context.clone(),
-                geometry,
             });
         }
         if self.visibility == Visibility::Hidden {

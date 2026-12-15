@@ -249,6 +249,26 @@ fn dragging_the_thumb_scrolls_to_the_end(cx: &mut TestAppContext) {
     assert_eq!(top(&pane, cx).line, 99);
 }
 
+/// つまみのない溝を押すと、つまみの真ん中が押した所に来るまでスクロールする
+#[gpui_kit::test]
+fn pressing_the_empty_track_brings_the_thumb_there(cx: &mut TestAppContext) {
+    let (pane, cx) = open(cx, "a.txt", &numbered(400), SoftWrap::Off, Reach::Scrolling);
+    let x = cx
+        .update(|_, cx| pane.read(cx).track_x())
+        .unwrap_or_default();
+    let pressed = HEIGHT * 0.6;
+    let at = point(px(x), px(pressed));
+    cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+    render(cx);
+    assert_ne!(top(&pane, cx), LineRow::default(), "スクロールしていない");
+    let thumb = cx
+        .update(|_, cx| pane.read(cx).thumb())
+        .expect("the text scrolls");
+    let middle = f32::midpoint(thumb.start, thumb.end);
+    assert!((middle - pressed).abs() <= 1.0, "{thumb:?} {pressed}");
+}
+
 /// Tree-sitter の言語は、裏で解析し終えてから色が付く
 #[gpui_kit::test]
 fn grammar_colors_arrive_from_the_background(cx: &mut TestAppContext) {
