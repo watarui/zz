@@ -20,7 +20,6 @@ pub mod palette_choices;
 pub mod preview;
 pub mod recent_commands;
 pub mod recent_files;
-pub mod ruler;
 pub mod save_method;
 pub mod screen;
 pub mod search_everywhere;
