@@ -28,13 +28,14 @@
 //! - ウインドウ（手順 `window`）: 前から外すときは、何も描かない 2 つ目のウインドウ（最初に使うときに作る）を前に
 //!   する。試験用のプラットフォームが、zz のウインドウに「前から外れた」を知らせる（本物の OS と同じ入口。
 //!   `observe_window_activation` が受ける）。戻すときは zz のウインドウを前にする
-//! - 文字（手順 `text`）: 選んでいるタブの本文の入力欄に、日本語入力の確定と同じ口で入れる（キーの割り当てを通らない）。
-//!   本文の入力欄にフォーカスがなければ場面を止める
+//! - 文字（手順 `text`）: 選んでいるタブの本文に、日本語入力の確定と同じ入口で入れる（キーの割り当てを通らない）。
+//!   本文にフォーカスがない（テキストのタブなら、本文が文字を受けない Normal モードも）なら場面を止める
 //! - 日本語入力（手順 `preedit`・`commit`）: OS の日本語入力の代わりに、選んでいるタブのフォーカスのある入力欄
-//!   （本文・Vim のコマンドライン・検索バー）へ、変換の途中の文字（`replace_and_mark_text_in_range`）と
-//!   確定（`replace_text_in_range`）を入れる。間に `keys` を挟むと、変換の途中に押したキーはそのままウインドウへ渡る
-//!   （本物の日本語入力は、変換の途中のキーを先に受け取る。ここではそれをまねない）。入れられる入力欄にフォーカスが
-//!   なければ場面を止める
+//!   （文字を受ける本文・検索バー。文書の画面なら Vim のコマンドラインも）へ、変換の途中の文字
+//!   （`replace_and_mark_text_in_range`）と確定（`replace_text_in_range`）を入れる。間に `keys` を挟むと、変換の
+//!   途中に押したキーはそのままウインドウへ渡る（本物の日本語入力は、変換の途中のキーを先に受け取る。ここではそれを
+//!   まねない）。入れられる入力欄にフォーカスがなければ場面を止める
+//! - 本文の行と桁・表のセル・文字を入れる所は、選んでいるタブの本文を描く画面（テキストのタブか文書の画面）に聞く
 //! - 絵: 倍率 2。`NN-<名前>.png` と `result.txt`・`zz.log` を出力のフォルダに書く
 //! - 時間: 起動から最初の手順の前まで（開いたファイルを読み終えるのを待つ間と起動の待ちも入る）と、手順ごとに
 //!   かかった本物の時間、スパン（[`crate::instrument`]）の回数・合計・最大を、出力のフォルダの `perf.tsv` に書く
@@ -78,6 +79,7 @@ use zz_scene::scene::{self, Axis, Button, Os, Scene, Step, Target, WindowChange}
 
 use crate::document_view::DocumentView;
 use crate::table_pane::ROW_NUMBER_ID;
+use crate::text_tab::TextTab;
 use crate::workspace::{StillReading, Workspace};
 
 /// 流している OS（場面のキーの `keys.linux` / `keys.mac` のどちらを使うか）
@@ -550,17 +552,17 @@ impl Player {
                 self.pass(Duration::from_millis(*after_ms))?;
             }
             Step::Text { text, after_ms } => {
-                self.put_text(text.as_str(), DocumentView::type_text)?;
+                self.put_text(text.as_str(), Put::Typed)?;
                 self.pass(STROKE_GAP)?;
                 self.pass(Duration::from_millis(*after_ms))?;
             }
             Step::Preedit { text, after_ms } => {
-                self.put_text(text, DocumentView::compose)?;
+                self.put_text(text, Put::Preedit)?;
                 self.pass(STROKE_GAP)?;
                 self.pass(Duration::from_millis(*after_ms))?;
             }
             Step::Commit { text, after_ms } => {
-                self.put_text(text.as_str(), DocumentView::commit)?;
+                self.put_text(text.as_str(), Put::Commit)?;
                 self.pass(STROKE_GAP)?;
                 self.pass(Duration::from_millis(*after_ms))?;
             }
@@ -706,17 +708,22 @@ impl Player {
         }
     }
 
-    /// 文字を、選んでいるタブの入力欄に `put` で入れる（手順 `text` は本文に確定と同じ口で
-    /// [`DocumentView::type_text`]、`preedit` はフォーカスのある入力欄に変換の途中の文字で [`DocumentView::compose`]、
-    /// `commit` は確定で [`DocumentView::commit`]）
-    fn put_text(
-        &mut self,
-        text: &str,
-        put: fn(&Entity<DocumentView>, &str, &mut Window, &mut gpui_kit::App) -> Result<(), String>,
-    ) -> Result<(), String> {
+    /// 文字を、選んでいるタブの入力欄に `put` の入口で入れる（[`Put`]）
+    fn put_text(&mut self, text: &str, put: Put) -> Result<(), String> {
         self.settle()?;
         let workspace = self.workspace.clone();
-        self.with_window(|window, cx| put(&selected_document(&workspace, cx)?, text, window, cx))??;
+        self.with_window(|window, cx| match selected_body(&workspace, cx)? {
+            Body::Text(tab) => match put {
+                Put::Typed => TextTab::type_text(&tab, text, window, cx),
+                Put::Preedit => TextTab::compose(&tab, text, window, cx),
+                Put::Commit => TextTab::commit(&tab, text, window, cx),
+            },
+            Body::Document(view) => match put {
+                Put::Typed => DocumentView::type_text(&view, text, window, cx),
+                Put::Preedit => DocumentView::compose(&view, text, window, cx),
+                Put::Commit => DocumentView::commit(&view, text, window, cx),
+            },
+        })??;
         self.settle()
     }
 
@@ -746,13 +753,15 @@ impl Player {
         let workspace = self.workspace.clone();
         self.with_window(|window, cx| match target {
             Target::Named(name) => named_point(window, name),
-            Target::Line { line, column } => selected_document(&workspace, cx)?
-                .read(cx)
-                .line_point(*line, *column, cx),
+            Target::Line { line, column } => match selected_body(&workspace, cx)? {
+                Body::Text(tab) => tab.read(cx).line_point(*line, *column, cx),
+                Body::Document(view) => view.read(cx).line_point(*line, *column, cx),
+            },
             Target::Cell(name) => {
-                let (id, uncovered_top) = selected_document(&workspace, cx)?
-                    .read(cx)
-                    .cell_element(name, cx)?;
+                let (id, uncovered_top) = match selected_body(&workspace, cx)? {
+                    Body::Text(tab) => tab.read(cx).cell_element(name, cx)?,
+                    Body::Document(view) => view.read(cx).cell_element(name, cx)?,
+                };
                 cell_point(window, &id, uncovered_top, name)
             }
         })?
@@ -994,15 +1003,35 @@ fn named_point(window: &Window, name: &str) -> Result<Point<Pixels>, String> {
     }
 }
 
-/// 選んでいるタブの画面（ファイルのタブでなければ `Err`）
-fn selected_document(
-    workspace: &Entity<Workspace>,
-    cx: &gpui_kit::App,
-) -> Result<Entity<DocumentView>, String> {
+/// 選んでいるタブの、本文を描く画面（シナリオが押す所を聞き、文字を入れる）
+enum Body {
+    /// テキストのタブ
+    Text(Entity<TextTab>),
+    /// 文書の画面（設定 `text_pane = false`）
+    Document(Entity<DocumentView>),
+}
+
+/// 手順 `text`・`preedit`・`commit` が文字を入れる入口
+#[derive(Clone, Copy)]
+enum Put {
+    /// 手順 `text`: 本文に、日本語入力の確定と同じ入口で入れる（`type_text`）
+    Typed,
+    /// 手順 `preedit`: フォーカスのある入力欄に、変換の途中の文字を入れる（`compose`）
+    Preedit,
+    /// 手順 `commit`: フォーカスのある入力欄に、確定した文字を入れる（`commit`）
+    Commit,
+}
+
+/// 選んでいるタブの、本文を描く画面（テキストのタブか文書の画面でなければ `Err`）
+fn selected_body(workspace: &Entity<Workspace>, cx: &gpui_kit::App) -> Result<Body, String> {
+    let workspace = workspace.read(cx);
+    if let Some(tab) = workspace.selected_text_tab() {
+        return Ok(Body::Text(tab.clone()));
+    }
     workspace
-        .read(cx)
         .selected_document()
         .cloned()
+        .map(Body::Document)
         .ok_or_else(|| "the selected tab does not show a file".to_string())
 }
 

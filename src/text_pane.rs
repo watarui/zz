@@ -555,6 +555,33 @@ impl TextPane {
         Some(line_start + offset_at(layout, point))
     }
 
+    /// テキストの位置 `offset` の字の左端の少し右の、画面の行の高さの真ん中（ウインドウの座標。マウスで押す所。
+    /// テストとシナリオが押す）。最後に描いた画面の行になければ `None`
+    #[cfg(any(test, feature = "scene-player"))]
+    pub(crate) fn point_of(&self, offset: usize) -> Option<Point<Pixels>> {
+        let drawn = self.drawn.as_ref()?;
+        let line = self.text.line_of(offset);
+        let in_line = offset - self.text.line_start(line);
+        let layout = self.layout.line(line)?;
+        let row = drawn.list.rows.iter().find(|row| {
+            row.line == line && row.bytes.start <= in_line && in_line <= row.bytes.end
+        })?;
+        let x = layout.x_of(in_line) - layout.x_of(row.bytes.start);
+        #[expect(clippy::cast_possible_truncation, reason = "画面の中の x は小さい")]
+        let x = x as f32 + 1.0;
+        Some(point(
+            drawn.text_origin.x + px(x),
+            drawn.text_origin.y + px(row.y + drawn.screen.line_height / 2.0),
+        ))
+    }
+
+    /// ウインドウの座標 `position` を押したときのテキストの位置（押したときと同じ決め方。シナリオが、押す所が思った
+    /// 位置に当たるかを確かめる）。まだ描いていなければ `None`
+    #[cfg(feature = "scene-player")]
+    pub(crate) fn offset_of_point(&self, position: Point<Pixels>) -> Option<usize> {
+        self.offset_at(position)
+    }
+
     /// キーを受けるフォーカス（ホイールだけを受ける画面にはない）
     pub(crate) fn focus_handle(&self) -> Option<&FocusHandle> {
         match &self.input {

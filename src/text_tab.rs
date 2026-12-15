@@ -32,6 +32,8 @@ mod mouse;
 mod preview;
 mod reading;
 mod saving;
+#[cfg(feature = "scene-player")]
+mod scene_points;
 mod status_bar;
 mod table;
 mod text_copy;

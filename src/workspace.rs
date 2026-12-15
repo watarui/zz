@@ -1964,8 +1964,8 @@ impl Workspace {
         self.selected_content()?.document()
     }
 
-    /// 選んでいるタブがテキストのタブなら、そのタブ（テストで確かめる）
-    #[cfg(test)]
+    /// 選んでいるタブがテキストのタブなら、そのタブ（テストとシナリオの再生が使う）
+    #[cfg(any(test, feature = "scene-player"))]
     pub(crate) fn selected_text_tab(&self) -> Option<&Entity<TextTab>> {
         match self.selected_content()? {
             TabContent::Text(tab) => Some(tab),
