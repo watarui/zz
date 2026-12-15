@@ -8,7 +8,7 @@ use std::ops::Range;
 
 /// カーソルの上下に残す段の数（Vim の 'scrolloff'）。キーでカーソルを動かしたあと・検索バーで一致へ動いたり
 /// 置き換えたりしたあと・元に戻したあと・差分の一覧で変更へ動いたあと・同じ語を選ぶ（Cmd-D）で出現を足したあと・
-/// `zz file:line` で行を指して開いたあとに、zz がこの段の数を空けてスクロールする（Shell の `DocumentView::reveal`）。
+/// `zz file:line` で行を指して開いたあとに、zz がこの段の数を空けてスクロールする（Shell の本文の画面）。
 /// マウス・ホイール・表表示・スクロールだけの頼みでは空けない。Vim の `zt` `Ctrl-E` なども同じ数を空ける
 /// （[`crate::vim::Viewport::scroll_margin`]）。画面が低ければ [`scroll_margin`] で抑える。
 ///

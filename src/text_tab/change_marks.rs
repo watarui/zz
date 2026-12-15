@@ -3,7 +3,7 @@
 //! 「前の変更」）・カーソルの行の変更を戻す（パレットの「この変更を戻す」）を受ける。
 //!
 //! 印を押したことは本文の画面が伝え（`PaneEvent::MarkPressed`・`PaneEvent::MarkMenu`）、印と同じ相手と比べる差分の
-//! タブはウインドウに開いてもらう（[`TextTabEvent::CompareAt`]）。印のメニューの並びは、文書の画面と同じ
+//! タブはウインドウに開いてもらう（[`TextTabEvent::CompareAt`]）。印のメニューの並びは
 //! `body_menu::change_mark_entries`。メニューの項目（`OpenDiffHere`・`RevertChangeHere`）は押した行と半分を持ち、
 //! 選んだときに本文の画面が出している印から引き直す（印がなくなっていれば何もしない）。
 //!
@@ -165,7 +165,7 @@ impl TextTab {
     }
 
     /// 本文の画面が、変更箇所の印の比べる相手（ディスクの保存済みの中身）を頼んだ（番号 `ticket`）: I/O ワーカーで、
-    /// タブの文字コードで読み（読めなければ判別する。文書の画面と同じ読み方）、返す。読めなかったときは、知らせを
+    /// タブの文字コードで読み（読めなければ判別する）、返す。読めなかったときは、知らせを
     /// 出さずに印を出さない。前に頼まれた読みの結果は、本文の画面が番号を見て捨てる
     pub(super) fn read_saved(&mut self, ticket: u64, window: &mut Window, cx: &mut Context<Self>) {
         let encoding = self.document.encoding();

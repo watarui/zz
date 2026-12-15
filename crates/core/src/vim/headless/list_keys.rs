@@ -10,7 +10,7 @@ use crate::vim::text::VimText;
 
 impl HeadlessEditor {
     /// Vim を切っているときの Enter・Tab・Shift-Tab: 主のカーソルの行がリストの項目なら、置き換えを元に戻す 1 回分の
-    /// 編集として当て、カーソルを 1 つにして置き換えたあとの所へ置く（ほかのカーソルは消える。文書の画面と同じ）。
+    /// 編集として当て、カーソルを 1 つにして置き換えたあとの所へ置く（ほかのカーソルは消える）。
     /// 止めていれば [`Taken::Blocked`]。ほかのキー・項目でない行・選択がある・言語がリストを続けない・柵で囲んだ
     /// コードブロックの中なら `None`（エディタの打鍵に任せる）
     pub(super) fn list_key(&mut self, key: Key, modifier: Modifier) -> Option<Taken> {

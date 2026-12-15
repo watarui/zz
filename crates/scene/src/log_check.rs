@@ -112,7 +112,7 @@ mod tests {
      1.500 WARN  zz::instrument: perf.slow span=file.load ms=45
      3.000 DEBUG zz::workspace::persist: session.persisted tabs=1
      4.000 ERROR gpui::window: dispatching input for window 3: window not found
-     5.000 DEBUG zz::document_view::find_bar: find_bar.closed
+     5.000 DEBUG zz::find_bar: find_bar.closed
      6.000 ERROR zz::logger: app.panicked at=a.rs:1:2
 ";
 
@@ -163,7 +163,7 @@ name  ERROR  1
         let log = "\
      0.010 INFO  zz::file: file.opened name=note.md
      0.020 DEBUG zz::workspace::persist: session.reread_failed path=\"/tmp/ZZCANARY-dir/note.md\"
-     0.030 TRACE zz::document_view::vim_effects: vim.handled Key(KeyInput { key: Char('Z') }) Insert -> [Insert(\"ZZCANARY typed\")]
+     0.030 TRACE zz::logger: vim.handled Key(KeyInput { key: Char('Z') }) Insert -> [Insert(\"ZZCANARY typed\")]
      0.040 WARN  gpui::window: ZZCANARY at the head
 name  ZZCANARY  1
 ";
@@ -177,7 +177,7 @@ name  ZZCANARY  1
                 },
                 Leak {
                     line: 3,
-                    head: "0.030 TRACE zz::document_view::vim_effects: vim.handled"
+                    head: "0.030 TRACE zz::logger: vim.handled"
                 },
                 // 目印より前まで
                 Leak {

@@ -519,7 +519,7 @@ impl WriteOutcome {
 }
 
 /// 裏で書いている保存（`:w ファイル` の写しも）の書く先と、書き終えた合図と結果。書いている間にタブを閉じたら、
-/// 書けなかったことをウインドウが知らせるのに使う（文書の画面とテキストのタブが共に使う）
+/// 書けなかったことをウインドウが知らせるのに使う
 pub struct WriteWatch {
     pub path: PathBuf,
     pub outcome: WriteOutcome,
@@ -588,7 +588,7 @@ pub type CommandOutput = HostFuture<Result<String, CommandFailure>>;
 
 /// 相対パス（`:e` `:sav` `:r`）・外部コマンド・保存先を尋ねるダイアログの基準にするフォルダ: 今のファイル `file` の
 /// フォルダ。なければ・消えていればホーム、ホームも決まっていなければ `/`。フォルダがあるかは I/O ワーカーで調べる
-/// ので、決まったら届く（文書の画面とテキストのタブが共に使う）
+/// ので、決まったら届く
 pub fn base_directory(host: &dyn Host, file: Option<&Path>) -> HostFuture<PathBuf> {
     let folder = file.and_then(Path::parent).map(Path::to_path_buf);
     let fallback = host.home_dir().unwrap_or_else(|| PathBuf::from("/"));
@@ -619,7 +619,7 @@ pub fn resolve_name(host: &dyn Host, file: Option<&Path>, name: &str) -> HostFut
 }
 
 /// 外部コマンド `command` を、今のファイル `file` の基準のフォルダ（[`base_directory`]）で動かし、`input` を標準入力に
-/// 渡す（`:!` `:r !` `:{範囲}!`。文書の画面とテキストのタブが共に使う）。動かし始めた・終わったことをログに書く
+/// 渡す（`:!` `:r !` `:{範囲}!`）。動かし始めた・終わったことをログに書く
 /// （`external` は使い方。コマンドの文・入力・出力は書かない）。失敗したら、利用者に見せる文（コマンドの文と理由）を
 /// 返す。返した Future を捨てるとプロセスも止まる。作業フォルダが届くまでは動かさない
 pub fn run_external(

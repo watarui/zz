@@ -5,7 +5,7 @@
 //!
 //! OS の編集のキー（語ごとの移動・行頭まで消すなど。Core の表 `EditingKey::of`）は、Vim に渡るキーなら Vim が
 //! 受けなかったときに、Vim に渡らないキー（Option・Alt の組・Home・End など）ならそのまま、Core が当てる。当てるのは
-//! 文字を打てるモードと Vim を切っているときだけ（文書の画面のエディタコンポーネントが受けていたときと同じ）。
+//! 文字を打てるモードと Vim を切っているときだけ。
 
 use gpui_kit::{App, Context, Keystroke, KeystrokeEvent, Window};
 use zz_core::app::find::FindEvent;
@@ -94,7 +94,7 @@ impl TextTab {
         if matches!(to, KeyRoute::Vim(_) | KeyRoute::Pass) && self.takes_text_input() && typed {
             return false;
         }
-        // OS の編集のキー（語ごとの移動・行頭まで消すなど。文書の画面ではエディタコンポーネントが受けていた）
+        // OS の編集のキー（語ごとの移動・行頭まで消すなど）
         let editing = editing_key(&event.keystroke);
         match to {
             KeyRoute::Pass => match (editing, vim) {
@@ -196,8 +196,8 @@ impl TextTab {
         taken
     }
 
-    /// ジャンプリストをたどるキーで動いたか、たどれなかったかと、そのあとのカーソル（`行:列`）を debug のログに書く
-    /// （文書の画面と同じ行）。Vim の状態機械はログを書かないので、Vim の結果を受け取ったここで書く
+    /// ジャンプリストをたどるキーで動いたか、たどれなかったかと、そのあとのカーソル（`行:列`）を debug のログに
+    /// 書く。Vim の状態機械はログを書かないので、Vim の結果を受け取ったここで書く
     fn log_jump(&self, direction: Direction, cx: &App) {
         let key = match direction {
             Direction::Backward => "Ctrl-O",

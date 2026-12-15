@@ -1,14 +1,14 @@
-//! git: ステータスバーの git の表示とメニュー（[`crate::git_menu`]。文書の画面と同じ部品）と、変更箇所の印の比べる
+//! git: ステータスバーの git の表示とメニュー（[`crate::git_menu`]）と、変更箇所の印の比べる
 //! 相手（HEAD の中身）を、テキストのタブにつなぐ。
 //!
-//! git の情報は、文書の画面と同じ時に読み直す: 開いたとき（`TextTab::new`）・保存したあと（`saving`）・タブに
+//! git の情報は、次の時に読み直す: 開いたとき（`TextTab::new`）・保存したあと（`saving`）・タブに
 //! 戻ったとき（[`TextTab::returned`]。タブを選んだ・ウインドウにフォーカスが戻った）。`git` は
 //! [`Host`](crate::host::Host) 越しに裏で動かす。
 //!
 //! 読んだ git の情報は本文の画面に渡し（[`TextPane::git_read`](crate::text_pane::TextPane::git_read)）、
 //! 比べる相手（HEAD か保存済みの中身か）は、本文の画面の状態機械が決める。HEAD と比べるなら、本文の画面が HEAD の
 //! 中身を頼むので（`PaneEvent::ReadHead`）、git から読み、タブの今の文字コードとして解いて返す（読めなければ判定し
-//! 直す。文書の画面と同じ読み方）。読めなかったときは、知らせを出さずに印を出さない。
+//! 直す）。読めなかったときは、知らせを出さずに印を出さない。
 
 use gpui_kit::{AnyElement, App, Context, Task, Window};
 use zz_core::app::change_marks::Tracking;
@@ -28,7 +28,7 @@ pub(super) struct Git {
 }
 
 /// 変更箇所の印の比べる相手（HEAD の中身・ディスクの保存済みの中身）を読めなかったわけ（ログの `reason=` の値。
-/// git の答えの文やパスは書かない。文書の画面と同じ値）
+/// git の答えの文やパスは書かない）
 #[derive(Debug, Clone, Copy)]
 pub(super) enum Unreadable {
     Git,

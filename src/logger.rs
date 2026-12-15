@@ -268,7 +268,7 @@ pub fn shape_at(level: Level, value: &impl std::fmt::Debug) -> Option<String> {
     log::log_enabled!(level).then(|| shape(value))
 }
 
-/// Vim に Event を渡した（`handled`）: Event → Effect の行を書く（文書の画面とテキストのタブが共に使う）。`:` の確定は
+/// Vim に Event を渡した（`handled`）: Event → Effect の行を書く。`:` の確定は
 /// どのコマンドが走ったかを追えるよう `ex.handled` を debug に（同じ確定を `vim.handled` には書かない）、ほかは
 /// `vim.handled` を trace に（キーごとに出るため）。Event と反応は別々に上限で切る（貼り付けた本文・クリップボードの
 /// 全部を持つものでも、行が伸びない。打った文字は伏せた形で出る）。走った Ex コマンドの一覧の行の名前（決まった名前）は

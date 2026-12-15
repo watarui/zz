@@ -62,7 +62,7 @@ impl TextTab {
                 let selection = unit.dragged(self.editor.text(), first, at);
                 self.select(&Selections::single(selection), window, cx);
             }
-            // 文書の画面と同じ本文の右クリックメニュー（読み取り専用のタブでは、テキストを変える項目を選べない）
+            // 本文の右クリックメニュー（読み取り専用のタブでは、テキストを変える項目を選べない）
             PaneEvent::ContextMenu { position } => {
                 let entries = crate::body_menu::entries(self.is_read_only());
                 native(NativeMenu::new(), entries).show(position, window, cx);

@@ -134,7 +134,7 @@ fn large_text(line: &str) -> String {
     line.repeat(zz_core::app::document::LARGE_TEXT_BYTES / line.len() + 1)
 }
 
-/// 大きいファイルを開くと、文書の画面と同じく、切ったものと戻し方を知らせる
+/// 大きいファイルを開くと、切ったものと戻し方を知らせる
 #[gpui_kit::test]
 fn a_large_file_tells_what_is_turned_off(cx: &mut TestAppContext) {
     let (_, _, tab, cx) = open_file(

@@ -518,7 +518,7 @@ fn outdent_moves_a_cursor_inside_the_indent_to_the_line_start() {
 
 // ---- Vim のモードと読み取り専用 ----
 
-/// Normal・Visual では当てない（文書の画面と同じく、エディタの打鍵は打つモードの間だけ）
+/// Normal・Visual では当てない（エディタの打鍵は打つモードの間だけ）
 #[test]
 fn normal_mode_takes_no_editing_key() {
     let mut editor = editor("one two", 0);

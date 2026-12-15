@@ -1,6 +1,6 @@
 //! コマンドの表（レジストリ）。キーの割り当て（[`crate::shortcuts`]）・コマンドパレットの項目
 //! （[`crate::palette_entries`]）・macOS のメニューバー（[`crate::menu_bar`]）・右クリックメニュー（タブは
-//! `workspace::tab_bar`、本文は `body_menu`、表のセルは `document_view::table`）は、この表から作る。
+//! `workspace::tab_bar`、本文は `body_menu`、表のセルは `table_pane::menus`）は、この表から作る。
 //!
 //! コマンド 1 つを 1 行に書く: 識別子（Core の [`CommandId`]。最近使った順に並べるときや、キーの一覧に出すときの
 //! 名前で、文字列の ID `分類.すること` を持つ）・送る Action・既定のキー（OS ごとの違いを含む）・
@@ -22,16 +22,16 @@
 //!
 //! # 入れないもの
 //!
-//! - Vim のキー: Action ではなく、タブの画面が先に横取りする（`document_view::vim_input`）
+//! - Vim のキー: Action ではなく、タブの画面が先に横取りする（`text_tab::keys`）
 //! - Ex コマンドの一覧（`:w` など）: Core の `vim::ex_catalog`。Vim の状態機械が解釈するもので、Action を送らない
 //! - パレットの値で増える項目（列ごとの並べ替え・ほかのタブと比べる・文字コード・改行コード・言語）:
 //!   値の一覧から作る（`palette`）
 //! - メニューバーの最近使ったファイル（`OpenRecent { path }`）: ファイルごとに値を持つ Action なので `menu_bar` で作る
-//! - 表のセルの右クリックメニューの「この列で並べ替え」の中身: パレットと同じく値の一覧から作る（`document_view::table`）
+//! - 表のセルの右クリックメニューの「この列で並べ替え」の中身: パレットと同じく値の一覧から作る（`table_pane::menus`）
 //! - 変更箇所の印の右クリックメニュー（`OpenDiffHere`・`RevertChangeHere`）: 押した印の行を値に持つ Action なので、
-//!   押すたびに作る（`document_view::change_marks`）
+//!   押すたびに作る（`body_menu`・`text_tab::change_marks`）
 //! - ステータスバーのメニュー（言語・改行コード・文字コード・git）: 項目は値の一覧（選んだ値を
-//!   付帯情報に渡す）と、リポジトリの様子の見出しで、決まった Action の行にならない。画面（`document_view`）の側で作る
+//!   付帯情報に渡す）と、リポジトリの様子の見出しで、決まった Action の行にならない。画面（`text_tab::status_bar`）の側で作る
 
 use std::collections::HashMap;
 use std::sync::OnceLock;
@@ -302,7 +302,7 @@ pub struct BodyMenuPlace {
 }
 
 /// 表のセル（行番号・列の名前を含む）の右クリックメニューの項目を置くまとまり。
-/// まとまりの順と区切り（と、列ごとの並べ替えの入れ子のメニュー）は `document_view::table` が決め、まとまりの中は
+/// まとまりの順と区切り（と、列ごとの並べ替えの入れ子のメニュー）は `table_pane::menus` が決め、まとまりの中は
 /// 表の行の順に並べる。区切りの間で表の行の順と違う並びにする所は、まとまりを分けて続けて並べる
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TableMenuGroup {
@@ -1084,8 +1084,7 @@ pub fn commands() -> Vec<CommandRow> {
         // コピー・貼り付け・カット。macOS の Cmd-C / X / V も、エディタコンポーネントは自分の文脈（`Input`）に
         // しか割り当てないので文脈なしにも割り当てる（Vim は Cmd 付きのキーを取らない。Linux の Ctrl-C などは
         // Vim のキーなので、文脈なしには割り当てず、Vim を切っているテキストのタブの本文の文脈にだけ割り当てる。
-        // Vim が受けない Insert モードの Ctrl-V は、Insert モードの本文の文脈にも割り当てる。
-        // 文書の画面ではエディタコンポーネントが受けていたキー）。macOS のメニューバーは文脈なしの最初のキーを出すので、
+        // Vim が受けない Insert モードの Ctrl-V は、Insert モードの本文の文脈にも割り当てる）。macOS のメニューバーは文脈なしの最初のキーを出すので、
         // Cmd を先にする。
         // Ctrl-Insert などは、エディタにフォーカスがないとき（Vim の Normal・Visual など）にも届くよう文脈なしにも
         command(CommandId::Cut, Cut)

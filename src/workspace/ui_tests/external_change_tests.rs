@@ -4,7 +4,7 @@
 //! 上書き）」と「ファイルを読み直す」、Vim の `:wa`、セッションから戻したタブ（選んで画面を作る前に書き換えられた
 //! ものも・閉じている間に書き換えられたものも）。タブに戻ったときに気づく道（ウインドウにフォーカスが戻る・
 //! タブを選ぶ）と、確かめない差分のタブ。
-//! 1 つのタブの中の決まりは `document_view` の `ui_tests/external_change.rs`。
+//! 1 つのタブの中の決まりは `text_tab` の `ui_tests/external_change.rs`。
 
 use std::path::Path;
 use std::sync::Arc;

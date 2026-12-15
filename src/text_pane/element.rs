@@ -163,11 +163,11 @@ struct Colors {
     /// 字下げの線（カーソルのある塊の線は `active_guide`）
     guide: Hsla,
     active_guide: Hsla,
-    /// 変更箇所の印（足した・変えた・消した。文書の画面と同じ）
+    /// 変更箇所の印（足した・変えた・消した）
     added: Hsla,
     modified: Hsla,
     removed: Hsla,
-    /// 差分の一覧の行の背景と変わった文字の塗り（文書の画面と同じ）
+    /// 差分の一覧の行の背景と変わった文字の塗り
     diff: DiffColors,
 }
 
@@ -285,7 +285,7 @@ fn paint_contours(window: &mut Window, origin: Point<Pixels>, contours: &[Contou
     }
 }
 
-/// 検索の一致に重ねる色（テーマの注意の色）の濃さ（文書の画面と同じ）
+/// 検索の一致に重ねる色（テーマの注意の色）の濃さ
 const MATCH_OPACITY: f32 = 0.35;
 
 /// 今いる一致に重ねる色の濃さ（ほかの一致より濃くする）

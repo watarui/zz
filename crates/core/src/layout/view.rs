@@ -297,7 +297,7 @@ pub struct RulerMark {
     pub bottom: f32,
 }
 
-/// ルーラーのマークの最低の高さ（px。文書の画面のルーラーと同じ）。これより低いマークは、真ん中を保って伸ばす
+/// ルーラーのマークの最低の高さ（px）。これより低いマークは、真ん中を保って伸ばす
 pub const RULER_MIN_MARK_HEIGHT: f32 = 6.0;
 
 /// ルーラーのマーク 1 つを描く四角（[`Scrollbar::ruler`]）

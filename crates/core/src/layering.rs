@@ -406,9 +406,9 @@ crate::message!("x"); zz_crate::not_ours; $crate::e::f();
     #[test]
     fn reads_paths() {
         let source = r#"
-use super::{DocumentView, editor::TextChange};
+use super::{TextTab, editor::TextChange};
 use super::input::{self, Ui as Event};
-pub(in crate::document_view) fn f(x: Entity<table::TablePane>) {
+pub(in crate::text_tab) fn f(x: Entity<table::TablePane>) {
     let s = "crate::string"; super::super::messages::Severity::Info;
     x.collect::<Vec<_>>(); Foo::<T>::new(); matches!(a, b); 'a: loop {}
 }
@@ -422,7 +422,7 @@ use crate::{
             .map(|path| (path.line, path.segments.join("::"), path.alias))
             .collect();
         let expected = [
-            (2, "super::DocumentView", None),
+            (2, "super::TextTab", None),
             (2, "super::editor::TextChange", None),
             (3, "super::input", None),
             (3, "super::input::Ui", Some("Event")),

@@ -1039,7 +1039,7 @@ enum Current {
 }
 
 /// 行番号の色: 現在行はテーマの現在行の行番号の色、ほかはテーマの行番号の色。テーマになければ、文字の色と薄い
-/// 文字の色（文書の画面と同じ）
+/// 文字の色
 fn number_color(current: Current, cx: &App) -> Hsla {
     let theme = cx.theme();
     let style = &theme.highlight_theme.style;

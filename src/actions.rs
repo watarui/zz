@@ -1,13 +1,13 @@
 //! ウインドウが受ける Action（キー・メニュー・パレット・タブの画面から送られる）。
 //!
 //! 定義だけを置く。受け口は [`crate::workspace::Workspace`] の `Render`（と、機能ごとのモジュールの `*_actions`）。
-//! 送る側にはタブの画面（`document_view` のステータスバー・右クリックメニュー・git のメニュー）もあるので、
+//! 送る側にはタブの画面（`text_tab` のステータスバー・右クリックメニュー・git のメニュー）もあるので、
 //! どの画面にも属さない中立のモジュールに置く（タブの画面が上位のウインドウを知らずに済む）。
 //!
 //! 差分の見せ方の Action（[`ToggleDiffLayout`] など）もここに置く。受けるのは差分のタブ（`diff_view`）だが、
 //! コマンドの表（[`crate::registry`]）がキーを割り当てるのに使うので、差分のタブ（表より上の層）には置かない。
 //!
-//! タブの画面（`document_view`）が受ける Action と、タブの画面が付けるキーの文脈の名前も、ここに置く（受け口は
+//! タブの画面（`text_tab`）が受ける Action と、タブの画面が付けるキーの文脈の名前も、ここに置く（受け口は
 //! 機能ごとのモジュール）。コマンドの表（[`crate::registry`]）はこれらを使い、タブの画面は表から右クリックの
 //! メニューを作るので、表をタブの画面より下の層に置くため。
 
@@ -90,7 +90,7 @@ gpui_kit::actions!(
 gpui_kit::actions!(
     zz,
     [
-        // 検索バー（`document_view::find_bar`）
+        // 検索バー（`find_bar`・`text_tab::find`）
         /// 検索バーを開く
         OpenFind,
         /// 検索・置換バーを開く
@@ -104,13 +104,13 @@ gpui_kit::actions!(
         FocusNextFindField,
         /// 前の入力欄へ（Shift-Tab。欄は 2 つなので、もう一方の欄へ）
         FocusPreviousFindField,
-        // 同じ語を選ぶ（`document_view::multi_cursor`）
+        // 同じ語を選ぶ（`text_tab::actions`）
         /// カーソルのある語を選ぶ。選んでいれば、同じ文字列の次の出現を選択に足す
         SelectNextOccurrence,
-        // 変更箇所の印（`document_view::change_marks`）
+        // 変更箇所の印（`text_tab::change_marks`）
         /// カーソルのある行の変更を、比べる相手（HEAD か保存済みのファイル）の中身に戻す
         RevertChange,
-        // Vim のコマンドライン（`document_view::command_line`）
+        // Vim のコマンドライン（`text_tab::command_line`）
         /// コマンドラインを閉じる（`Escape`）
         CancelCommandLine,
         // 表示の切り替え（`view_toggles`）
@@ -120,10 +120,10 @@ gpui_kit::actions!(
         /// 言語の色を付けるか（大きいテキストは付けずに開く）を、このタブだけ切り替える
         ToggleHighlight,
         ToggleReadOnly,
-        // Markdown のプレビュー（`document_view::preview`）
+        // Markdown のプレビュー（`text_tab::preview`）
         /// Markdown をプレビューで見せるか、テキストで見せるかを切り替える
         TogglePreview,
-        // 表表示（`document_view::table`。列ごとの並べ替えは値で増える項目なので、表表示の側に置く）
+        // 表表示（`text_tab::table`。列ごとの並べ替えは値で増える項目なので、表表示の側に置く）
         /// CSV / TSV を表で見せるか、テキストで見せるかを切り替える
         ToggleTable,
         InsertRowAbove,

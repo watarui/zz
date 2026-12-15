@@ -229,7 +229,7 @@ pub struct SessionTab {
     /// `None` なら保存済みのファイルなので開き直す
     pub text: Option<SessionText>,
     pub cursor: usize,
-    /// いちばん上に見えている行（テキストのタブだけが残す。文書の画面のタブは 0）
+    /// いちばん上に見えている行（テキストのタブだけが残す。ほかは 0）
     pub top_line: usize,
 }
 

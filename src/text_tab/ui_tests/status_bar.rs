@@ -1,4 +1,4 @@
-//! ステータスバー: 文書の画面と同じく、モード・位置・選択の要約・打ちかけのキーと知らせ・改行コードなどを出し、
+//! ステータスバー: モード・位置・選択の要約・打ちかけのキーと知らせ・改行コードなどを出し、
 //! 右側のメニューで選んだものは付帯情報に渡す
 
 use std::sync::Arc;
@@ -158,7 +158,7 @@ fn the_line_ending_menu_chooses_how_the_file_is_saved(cx: &mut TestAppContext) {
     assert_eq!(host.bytes("/w/a.txt"), Some(b"a\r\nb\r\n".to_vec()));
 }
 
-/// 知らせは、描いてからしばらくしたら消す（いつ消すかは Core が決める。文書の画面と同じ）
+/// 知らせは、描いてからしばらくしたら消す（いつ消すかは Core が決める）
 #[gpui_kit::test]
 fn a_notice_goes_away_after_a_while(cx: &mut TestAppContext) {
     let (tab, cx) = open(cx, "abc\n");

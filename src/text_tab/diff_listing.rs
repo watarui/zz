@@ -138,8 +138,8 @@ impl TextTab {
             .is_none_or(|listing| listing.layout == DiffLayout::Unified)
     }
 
-    /// カーソルと現在行を描くか。左右に並べた一覧の片方は、フォーカス（本文か検索バー）のある間だけ描く（文書の画面と
-    /// 同じ）。ほかはいつも描く
+    /// カーソルと現在行を描くか。左右に並べた一覧の片方は、フォーカス（本文か検索バー）のある間だけ描く。
+    /// ほかはいつも描く
     pub(super) fn cursor_display(&self, window: &Window, cx: &App) -> CursorDisplay {
         let split = self
             .listing()

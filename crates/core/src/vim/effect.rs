@@ -131,7 +131,7 @@ pub enum VimEffect {
         command: UserText,
     },
     /// `:norm キー` `:g/x/norm キー`。各行で行頭からキーを押す（[`NormalLines`]。押すたびに行数が変わるので、
-    /// 押す側（画面のないエディタと文書の画面）が、増減した行数をあとの行にずらしながら順に当てる）。行頭へ動くのは
+    /// 押す側（画面のないエディタ）が、増減した行数をあとの行にずらしながら順に当てる）。行頭へ動くのは
     /// 飛ぶ移動として覚えない（[`crate::vim::Vim::kept_jumps`]）
     RunNormal {
         lines: NormalLines,

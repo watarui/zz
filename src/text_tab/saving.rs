@@ -1,6 +1,6 @@
 //! 保存と、名前を付けて保存。
 //!
-//! 決まりは文書の画面と同じで、判定と書くバイト列は付帯情報が決める: 自分のファイルへの保存を通すかは
+//! 判定と書くバイト列は付帯情報が決める: 自分のファイルへの保存を通すかは
 //! [`Document::judge_save`](zz_core::app::document::Document::judge_save)、書いてよい条件は
 //! [`Document::write_if`](zz_core::app::document::Document::write_if)、書くバイト列（末尾の改行・改行コード・
 //! 文字コード）は [`Document::save_bytes`](zz_core::app::document::Document::save_bytes)。書くのは I/O ワーカー
@@ -286,7 +286,7 @@ impl TextTab {
 
     /// 保存先を尋ねて保存し、保存できたら `after` をする。今のファイル（別の名前で指していても）を選んだら、保存と同じ
     /// 段取りで書く。ダイアログの始めのフォルダは、基準のフォルダ（[`crate::host::base_directory`]）が届いてから決まる
-    /// （それまでダイアログは出さない。文書の画面と同じ）
+    /// （それまでダイアログは出さない）
     fn ask_and_save(
         &mut self,
         after: AfterSave,
@@ -604,7 +604,7 @@ impl TextTab {
                 };
                 // 変更箇所の印の保存済みの中身を、書いた中身にする（足した改行も入れる。保存済みの中身と比べて
                 // いれば比べ直し、HEAD と比べていれば印はそのまま）。保存先が変わったら（無題のタブ・名前を付けて
-                // 保存）、場所が変わったとして、git の情報を待ち直す（文書の画面と同じ）
+                // 保存）、場所が変わったとして、git の情報を待ち直す
                 let saved = match (writing.final_newline, edited) {
                     (FinalNewlineAdded::Unchanged, _) => writing.text,
                     (FinalNewlineAdded::Added, false) => self.editor.text().clone(),
@@ -742,7 +742,7 @@ impl TextTab {
         .detach();
     }
 
-    /// 押し切って書いた保存が、ほかの変更を上書きしたなら、ログに書く（文書の画面と同じ行。比べるのは、書く直前の
+    /// 押し切って書いた保存が、ほかの変更を上書きしたなら、ログに書く（比べるのは、書く直前の
     /// 印と、まだ保存済みにしていない付帯情報が覚えている状態）
     fn log_overwritten(&self, writing: &Writing, written: &Written) {
         if writing.condition == WriteIf::Always
@@ -775,7 +775,7 @@ fn same_file(path: Option<&Path>, own: Option<&Path>) -> WriteTarget {
     }
 }
 
-/// `:wa` で、ほかで書き換えられていたので書かなかったことを、ログに書く（文書の画面と同じ行。知らせは `:wa` が
+/// `:wa` で、ほかで書き換えられていたので書かなかったことを、ログに書く（知らせは `:wa` が
 /// まとめて出す）
 fn log_skipped_in_batch(path: &Path) {
     log::debug!(

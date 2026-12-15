@@ -112,7 +112,7 @@ impl TextTab {
         self.clipboard = ClipboardState::Unread;
     }
 
-    /// 次の同じ語を選ぶ（文書の画面と同じ）: 主の選択が空ならカーソルのある語を選び、空でなければ主の選択の文字列の
+    /// 次の同じ語を選ぶ: 主の選択が空ならカーソルのある語を選び、空でなければ主の選択の文字列の
     /// 次の出現（主の選択の後ろから探し、端で頭へ回る。どの選択とも重ならないもの）を選択に足す。Vim の Normal・
     /// Visual モードでは使えない（Vim は選択を 1 つとして扱う）と知らせる
     fn select_next_occurrence(&mut self, window: &mut Window, cx: &mut Context<Self>) {

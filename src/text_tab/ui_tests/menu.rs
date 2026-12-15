@@ -1,4 +1,4 @@
-//! 本文の右クリックメニュー（Linux で描くメニューを読む）: 文書の画面と同じ並びで出し、読み取り専用のタブでは
+//! 本文の右クリックメニュー（Linux で描くメニューを読む）: コマンドの表の並びで出し、読み取り専用のタブでは
 //! テキストを変える項目を選べない。選んだ項目は、テキストのタブに届く。行番号の左の帯の変更箇所の印の上では、
 //! 本文のメニューの代わりに、押した印のメニューを出す
 
@@ -123,7 +123,7 @@ fn lines(entries: Vec<Entry>) -> Vec<String> {
         .collect()
 }
 
-/// 本文を右クリックすると、文書の画面と同じ本文のメニューが出る
+/// 本文を右クリックすると、本文のメニューが出る
 #[gpui_kit::test]
 fn the_text_menu_follows_the_command_table(cx: &mut TestAppContext) {
     let (tab, cx) = open_in_root(cx, "abc\n", Access::Editable);

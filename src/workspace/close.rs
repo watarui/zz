@@ -376,7 +376,7 @@ impl Workspace {
             .iter()
             .map(|save| Box::pin(save.ended()) as HostFuture<()>)
             .collect();
-        // 書き終えた処理（預かった保存を始めるなど）を済ませるまで待つ（文書の画面もテキストのタブも）
+        // 書き終えた処理（預かった保存を始めるなど）を済ませるまで待つ
         if !saves.is_empty() {
             ends.extend(
                 self.contents_in_order()

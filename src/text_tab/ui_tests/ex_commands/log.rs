@@ -1,4 +1,4 @@
-//! Ex コマンドとキーのログの行（文書の画面と同じ名前と細かさ）: `:` の確定は Event → Effect の行（`ex.handled`）と
+//! Ex コマンドとキーのログの行（名前と細かさ）: `:` の確定は Event → Effect の行（`ex.handled`）と
 //! 走った一覧の行の名前（`ex.ran`）を debug に、キーと `/` `?` の確定は `vim.handled` を trace にだけ書く。
 
 use crate::test_support::{LogLine, capture_log, keys};

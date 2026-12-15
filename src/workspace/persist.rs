@@ -131,7 +131,7 @@ impl Workspace {
         let tabs: Vec<SessionTab> = self
             .slots_in_order()
             .filter_map(|(tab, slot)| {
-                // 裏で保存を書いているタブ（文書の画面もテキストのタブも）
+                // 裏で保存を書いているタブ
                 let content = slot
                     .content()
                     .filter(|content| content.file_work(cx) == Some(FileWork::Writing));

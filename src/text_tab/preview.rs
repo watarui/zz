@@ -1,4 +1,4 @@
-//! Markdown のプレビュー（[`crate::preview_pane`]。文書の画面と同じ部品）を、本文の画面の上に重ねて出す。
+//! Markdown のプレビュー（[`crate::preview_pane`]）を、本文の画面の上に重ねて出す。
 //!
 //! プレビューで見せるかは付帯情報（`Document::previews`。言語が Markdown で、表示の切り替えが ON）が決め、付帯情報に
 //! 起きたことのあとで合わせる（[`TextTab::sync_preview`]）。切り替えの入口は、アプリのコマンド（`TogglePreview`。

@@ -1,7 +1,7 @@
 //! エラーの知らせを OS の通知にも出す設定（`window.os_notifications`）。
 //!
 //! 出すか・まとめるかの決め方は Core（`app::os_notice`）のテスト。ここは、テキストのタブに出した知らせが、描いた
-//! ときに [`MemoryHost`] の OS の通知に届くことを確かめる（文書の画面と同じ部品 `crate::notices::Notices`）。
+//! ときに [`MemoryHost`] の OS の通知に届くことを確かめる（部品は `crate::notices::Notices`）。
 
 use std::sync::Arc;
 

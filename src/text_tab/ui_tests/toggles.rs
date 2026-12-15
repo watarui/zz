@@ -145,7 +145,7 @@ fn the_palette_turns_the_colors_off(cx: &mut TestAppContext) {
     assert_eq!(colored(&tab, cx), 0, "{}", summary(&tab, cx));
 }
 
-/// 開いたときに大きいテキストは色を付けず、切り替えれば付ける（文書の画面と同じ決まり）
+/// 開いたときに大きいテキストは色を付けず、切り替えれば付ける
 #[gpui_kit::test]
 fn a_large_text_is_colored_only_when_turned_on(cx: &mut TestAppContext) {
     let big = RUST.repeat(zz_core::app::document::LARGE_TEXT_BYTES / RUST.len() + 1);

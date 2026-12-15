@@ -11,10 +11,8 @@
 //!
 //! 差分のタブの一覧の画面にもなる（[`TextTab::diff_listing`]。一覧だけの決まりは [`diff_listing`]）。
 //!
-//! 本文の上に、文書の画面と同じ検索・置換バーを出す（[`find`]）。画面の下に、文書の画面と同じステータスバーを出す
-//! （[`status_bar`]）。モード表示の右には、本文の画面で打っているコマンドラインか、最後の知らせ（[`Notices`]。文書の
-//! 画面と同じく、しばらくしたら消す）を
-//! 出す。Vim の `:` は、ウインドウが出す `:` のパレットで打つ（[`command_line`]）。
+//! 本文の上に、検索・置換バーを出す（[`find`]）。画面の下に、ステータスバーを出す（[`status_bar`]）。モード表示の
+//! 右には、本文の画面で打っているコマンドラインか、最後の知らせ（[`Notices`]。しばらくしたら消す）を出す。Vim の `:` は、ウインドウが出す `:` のパレットで打つ（[`command_line`]）。
 
 mod actions;
 mod change_marks;
@@ -208,7 +206,7 @@ impl TextTab {
         let mut editor = HeadlessEditor::new(text, cursor, settings);
         // 改行で終わっているかを、付帯情報が追い始める（空にしてから入れ直したテキストの保存で、終わりの改行を戻す）
         document.note_text(editor.text());
-        // Vim に渡した Event と反応を、文書の画面と同じ行でログに書く（`ex.handled`・`ex.ran`・`vim.handled`）
+        // Vim に渡した Event と反応を、ログに書く（`ex.handled`・`ex.ran`・`vim.handled`）
         editor.on_vim_handled(crate::logger::vim_handled);
         editor.set_key_style(config.keymap);
         // Vim を使うなら、Normal モードにして、カーソルを置ける位置に直す（返る依頼はない）。Vim を切っていれば、
@@ -285,7 +283,7 @@ impl TextTab {
         };
         this.send_text(cx);
         this.show_selections(cx);
-        // テキストが重ければ、文書の画面と同じく、切ったものと戻し方を知らせる
+        // テキストが重ければ、切ったものと戻し方を知らせる
         if let Some(notice) = this.document.opening_notice(&this.config) {
             this.notice(notice);
         }
@@ -453,7 +451,7 @@ impl TextTab {
 
     /// 読み込み中の表示に出ていた知らせ（文 `text`・重さ `severity`）を、差し替えたこのタブで出し続ける（ログには
     /// 出したときに書いてあるので、書かない）。このタブがもう知らせを出していれば（重いテキストを開いたときの知らせ）、
-    /// そちらを残す（文書の画面でも、中身を入れたときの知らせが前の知らせを替える）
+    /// そちらを残す（中身を入れたときの知らせが、読み込み中の知らせを替える）
     pub fn take_over_notice(&mut self, text: String, severity: Severity, cx: &mut Context<Self>) {
         if self.notices.text().is_some() {
             return;
@@ -502,7 +500,7 @@ impl TextTab {
             .handle(DocumentEvent::TextChanged(revision), &self.config);
     }
 
-    /// 今のテキストと、前に渡してからの変更の一覧と、色を付けるか（付帯情報が決める。文書の画面と同じ決まり）を本文の
+    /// 今のテキストと、前に渡してからの変更の一覧と、色を付けるか（付帯情報が決める）を本文の
     /// 画面に渡す。世代が変わっていれば、変わったと知らせる（[`find::TextEdited`]）
     fn send_text(&mut self, cx: &mut Context<Self>) {
         let generation = self.editor.buffer().generation();
@@ -596,8 +594,7 @@ impl TextTab {
         });
     }
 
-    /// 知らせを出す。ログには、文のひな形か知らせの形を書き、全文は `trace` の行にだけ書く（[`Notices::post`]。
-    /// 文書の画面と同じ行）
+    /// 知らせを出す。ログには、文のひな形か知らせの形を書き、全文は `trace` の行にだけ書く（[`Notices::post`]）
     fn set_notice(&mut self, shown: Shown) {
         self.notices.post(shown);
     }
@@ -616,7 +613,7 @@ impl TextTab {
 
 /// 本文の画面の見せ方: 折り返し・タブの幅・行番号は付帯情報（このタブで切り替えていなければ設定）から、カーソルの
 /// 上下の余白はタブの本文と同じ値、点滅は設定から。不可視文字は付帯情報（大きいテキストでなければ見せる）から。
-/// 字下げの線は、字下げで構造を表す言語（プレーンテキスト以外）でだけ引く（文書の画面と同じ）
+/// 字下げの線は、字下げで構造を表す言語（プレーンテキスト以外）でだけ引く
 fn pane_options(document: &Document, config: &AppConfig) -> PaneOptions {
     PaneOptions {
         soft_wrap: if document.soft_wraps(config) {
@@ -649,7 +646,7 @@ fn pane_options(document: &Document, config: &AppConfig) -> PaneOptions {
 impl Render for TextTab {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // 出ている知らせを、しばらくしたら消す（知らせを出す箇所が多いので、描くときにタイマーを仕掛ける）。前に描いて
-        // から出した知らせは、設定が ON なら OS の通知にも出す（文書の画面と同じ）
+        // から出した知らせは、設定が ON なら OS の通知にも出す
         let notices_of: fn(&mut Self) -> &mut Notices = |tab| &mut tab.notices;
         self.notices.schedule_clear(notices_of, cx);
         self.notices.send_os(&self.config, self.host.as_ref(), cx);

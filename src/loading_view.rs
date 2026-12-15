@@ -31,8 +31,7 @@ use zz_core::text::StringText;
 use crate::host::{Host, SessionText};
 use crate::notices::{Notices, Shown};
 
-/// 読み込み中であることを出す要素の ID（文書の画面とテキストのタブのステータスバーで、裏のスレッドの読み書きを出す
-/// 要素と同じ ID）
+/// 読み込み中であることを出す要素の ID（テキストのタブのステータスバーで、裏のスレッドの読み書きを出す要素と同じ ID）
 const FILE_WORK_ID: &str = "file-work";
 
 /// 読み込み中の表示
