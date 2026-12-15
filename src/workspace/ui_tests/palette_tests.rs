@@ -24,7 +24,7 @@ use super::{
 use crate::actions::{CloseTab, GoToFile, OpenFind, SelectTheme, ToggleSearchEverywhere};
 use crate::host::Session;
 use crate::host::memory::MemoryHost;
-use crate::test_support::{LogLine, capture_log};
+use crate::test_support::{LogLine, capture_log, keys};
 use crate::workspace::Workspace;
 
 /// 今当たっているテーマの名前
@@ -462,31 +462,39 @@ fn saved_recent_commands_come_first(cx: &mut TestAppContext) {
     );
 }
 
+/// 開いているパレットのプレビューに出している文字
+fn previewed(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Option<String> {
+    workspace.read_with(cx, |workspace, cx| {
+        let open = workspace.palette.as_ref()?;
+        open.view.read(cx).preview_text(cx)
+    })
+}
+
+/// ファイルの検索は、開いているタブ（テキストのタブ）の保存していない中身をプレビューに出し（無題のタブも、
+/// ファイルのタブも。ファイルのタブはディスクの中身でなく）、選ぶとそのタブに移る
 #[gpui_kit::test]
 fn go_to_file_selects_an_open_tab_and_previews_its_unsaved_text(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "alpha\n"));
     let session = Session {
-        tabs: vec![
-            untitled(1, "memo text"),
-            file(2, "/w/a.txt"),
-            untitled(3, ""),
-        ],
-        selected: Some(TabId::new(3)),
+        tabs: vec![untitled(1, "memo text"), file(2, "/w/a.txt")],
+        selected: Some(TabId::new(1)),
         save_temporaries: Vec::new(),
     };
-    let (workspace, cx) = open(cx, &host, Some(session));
+    let config = crate::text_tab::testing::text_pane_config();
+    let (workspace, cx) = open_with(cx, &host, Some(session), config);
+    keys(cx, "x");
     act(cx, GoToFile);
     // 先頭の候補（並びの最初のタブ）の、保存していない中身を出す
-    let preview = workspace.read_with(cx, |workspace, cx| {
-        let open = workspace.palette.as_ref()?;
-        open.view.read(cx).preview_text(cx)
-    });
-    assert_eq!(preview.as_deref(), Some("memo text"));
+    assert_eq!(previewed(&workspace, cx).as_deref(), Some("emo text"));
     input(cx, "a.txt");
     press(cx, "enter");
     assert!(!palette_open(&workspace, cx));
-    assert_eq!(tab_ids(&workspace, cx), [1, 2, 3]);
+    assert_eq!(tab_ids(&workspace, cx), [1, 2]);
     assert_eq!(selected(&workspace, cx), 2);
+    keys(cx, "x");
+    act(cx, GoToFile);
+    input(cx, "a.txt");
+    assert_eq!(previewed(&workspace, cx).as_deref(), Some("lpha"));
 }
 
 #[gpui_kit::test]

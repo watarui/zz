@@ -408,8 +408,9 @@ impl TextTab {
     }
 
     /// 今の世代の全文。世代が同じなら前と同じ写し（同じ `Arc`）を貸すので、何度呼んでも写すのは世代ごとに 1 回。
-    /// 全文を 1 つの文字列で使う処理（保存・プレビュー・次の同じ語を選ぶ）は、ここから借りる
-    fn whole_text(&self) -> Arc<str> {
+    /// 全文を 1 つの文字列で使う処理（保存・プレビュー・次の同じ語を選ぶ・ファイルの検索のプレビュー）は、ここから
+    /// 借りる
+    pub fn whole_text(&self) -> Arc<str> {
         self.text_copy
             .get(self.editor.buffer().generation(), self.editor.text())
     }

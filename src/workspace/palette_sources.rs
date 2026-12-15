@@ -48,6 +48,8 @@ impl PreviewSource for FilePreviews {
             (Source::Tab(id), _) if let Some(text) = self.tabs.get(id) => {
                 Previewed::Now(Some(match text {
                     TabText::View(view) => go_to_file::preview_text(&view.read(cx).text(cx)),
+                    // 今の世代の全文の写しを借りる（世代ごとに 1 回だけ写す）
+                    TabText::Text(tab) => go_to_file::preview_text(&tab.read(cx).whole_text()),
                     TabText::FromSession(text) => go_to_file::preview_text(text),
                 }))
             }
