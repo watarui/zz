@@ -12,7 +12,7 @@ use super::super::TextTab;
 use super::super::testing::{open_window, selected_tab, summary, text_pane_config};
 use super::untitled_session;
 use crate::host::memory::MemoryHost;
-use crate::test_support::act;
+use crate::test_support::{act, input, keys, press, set_clipboard};
 
 fn open(cx: &mut TestAppContext) -> (Entity<TextTab>, &mut VisualTestContext) {
     let host = Arc::new(MemoryHost::default());
@@ -90,6 +90,80 @@ fn toggle_highlight_action_flips_highlighting(cx: &mut TestAppContext) {
     let before = highlights(cx);
     act(cx, crate::actions::ToggleHighlight);
     assert_ne!(highlights(cx), before, "{}", summary(&tab, cx));
+}
+
+// ---- 色付け ----
+
+/// ファイル `path`（中身 `text`）をテキストのタブで開き、裏の解析を済ませる
+fn open_file<'a>(
+    cx: &'a mut TestAppContext,
+    path: &str,
+    text: &str,
+) -> (Entity<TextTab>, &'a mut VisualTestContext) {
+    let host = Arc::new(MemoryHost::default().with_file(path, text));
+    let (workspace, cx) = open_window(cx, &host, None, text_pane_config());
+    cx.update(|window, cx| {
+        workspace.update(cx, |workspace, cx| {
+            workspace.open_path(std::path::Path::new(path), window, cx);
+        });
+    });
+    cx.run_until_parked();
+    let tab = selected_tab(&workspace, cx);
+    (tab, cx)
+}
+
+/// 本文の画面が 1 行目に付けている色の数（裏の解析を済ませてから数える）
+fn colored(tab: &Entity<TextTab>, cx: &mut VisualTestContext) -> usize {
+    cx.run_until_parked();
+    cx.update(|_, cx| tab.read(cx).pane().read(cx).line_colors(0, cx).len())
+}
+
+const RUST: &str = "fn main() {}\n";
+
+/// メニューバー・ショートカットの色付けの切り替えで、本文の画面の色が消え、もう 1 度で戻る
+#[gpui_kit::test]
+fn toggle_highlight_action_turns_the_colors_off_and_on(cx: &mut TestAppContext) {
+    let (tab, cx) = open_file(cx, "/w/a.rs", RUST);
+    assert_ne!(colored(&tab, cx), 0, "{}", summary(&tab, cx));
+    act(cx, crate::actions::ToggleHighlight);
+    assert_eq!(colored(&tab, cx), 0, "{}", summary(&tab, cx));
+    act(cx, crate::actions::ToggleHighlight);
+    assert_ne!(colored(&tab, cx), 0, "{}", summary(&tab, cx));
+}
+
+/// パレットの「Toggle Syntax Highlighting」でも、本文の画面の色が消える
+#[gpui_kit::test]
+fn the_palette_turns_the_colors_off(cx: &mut TestAppContext) {
+    let (tab, cx) = open_file(cx, "/w/a.rs", RUST);
+    assert_ne!(colored(&tab, cx), 0, "{}", summary(&tab, cx));
+    act(cx, crate::actions::ToggleSearchEverywhere);
+    input(cx, ">edit: toggle syntax highlighting");
+    press(cx, "enter");
+    assert_eq!(colored(&tab, cx), 0, "{}", summary(&tab, cx));
+}
+
+/// 開いたときに大きいテキストは色を付けず、切り替えれば付ける（文書の画面と同じ決まり）
+#[gpui_kit::test]
+fn a_large_text_is_colored_only_when_turned_on(cx: &mut TestAppContext) {
+    let big = RUST.repeat(zz_core::app::document::LARGE_TEXT_BYTES / RUST.len() + 1);
+    let (tab, cx) = open_file(cx, "/w/a.rs", &big);
+    assert_eq!(colored(&tab, cx), 0);
+    act(cx, crate::actions::ToggleHighlight);
+    assert_ne!(colored(&tab, cx), 0);
+}
+
+/// 色を付けるかは開いたときの大きさで決まり、貼って大きくなっても色は消えない
+#[gpui_kit::test]
+fn a_text_that_grows_large_keeps_its_colors(cx: &mut TestAppContext) {
+    let (tab, cx) = open_file(cx, "/w/a.rs", RUST);
+    assert_ne!(colored(&tab, cx), 0);
+    let big = "// x\n".repeat(zz_core::app::document::LARGE_TEXT_BYTES / 5 + 1);
+    set_clipboard(cx, &big);
+    keys(cx, "Gp");
+    assert!(
+        cx.update(|_, cx| tab.read(cx).text().len()) > zz_core::app::document::LARGE_TEXT_BYTES
+    );
+    assert_ne!(colored(&tab, cx), 0);
 }
 
 #[gpui_kit::test]

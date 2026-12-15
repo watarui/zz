@@ -5,8 +5,9 @@
 //!   作って戻す仕組みは crate の外に公開されていない）。裏にある間は色を聞けないので、色なしで描く
 //! - CSV / TSV と、正規表現のルールの言語は、`crate::highlight` の 1 行ずつ色を付けるものを使う（見えている行だけを、
 //!   画面のスレッドで）
-//! - 大きいテキスト（`TextSize::Large`）では、Tree-sitter とルールの色を付けない（ハイライタもワーカーも作らない）。
-//!   CSV / TSV の列の色は付ける（タブの本文と同じ）
+//! - 色を付けるか（[`Highlight`]）は持ち主が決める。付けないなら、ハイライタもワーカーも作らない。テキストのタブは
+//!   付帯情報（`Document::highlights`。文書の画面と同じ決まり）で、読むだけの画面はテキストの大きさで決める
+//!   （[`Highlight::by_size`]）
 //!
 //! 解析が終わるたびに色の版を上げる。版が変わったら、本文の画面は見えている行を配置し直す。
 //! 読むだけの画面なので、編集をためて追いつかせる仕組みはない。テキストを置き換えたら、まるごと解析し直す。
@@ -35,7 +36,28 @@ pub(super) struct Colors {
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Chosen {
     Nothing,
-    Language { name: String, size: TextSize },
+    Language { name: String, highlight: Highlight },
+}
+
+/// 言語の色を付けるか
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Highlight {
+    On,
+    Off,
+}
+
+impl Highlight {
+    /// 読むだけの画面の決め方: 大きいテキスト（`TextSize::Large`）には付けない。CSV / TSV の列の色は、見えている
+    /// 行にだけ付けるので、大きくても付ける（付帯情報の、タブで切り替えていないときと同じ決まり）
+    pub(crate) fn by_size(language: &Language, len: usize) -> Self {
+        Self::from(language.delimiter().is_some() || TextSize::of_len(len).highlights())
+    }
+}
+
+impl From<bool> for Highlight {
+    fn from(on: bool) -> Self {
+        if on { Self::On } else { Self::Off }
+    }
 }
 
 enum Painter {
@@ -82,14 +104,20 @@ impl Colors {
         self.version
     }
 
-    /// テキストを `text`（言語 `language`）に置き換えた。色の付け方が今と違えば作り直す
-    pub(super) fn replace(&mut self, text: &Rope, language: &Language, cx: &mut Context<TextPane>) {
+    /// テキストを `text`（言語 `language`。色を付けるかは `highlight`）に置き換えた。色の付け方が今と違えば作り直す
+    pub(super) fn replace(
+        &mut self,
+        text: &Rope,
+        language: &Language,
+        highlight: Highlight,
+        cx: &mut Context<TextPane>,
+    ) {
         let chosen = Chosen::Language {
             name: editor_language(language),
-            size: TextSize::of_len(text.len()),
+            highlight,
         };
         if chosen != self.language {
-            self.painter = painter(language, TextSize::of_len(text.len()), cx);
+            self.painter = painter(language, highlight, cx);
             self.language = chosen;
         }
         match &mut self.painter {
@@ -144,12 +172,11 @@ impl Colors {
     }
 }
 
-/// 言語 `language` の、大きさ `size` のテキストの色の付け方
-fn painter(language: &Language, size: TextSize, cx: &mut Context<TextPane>) -> Painter {
-    let heavy = matches!(size, TextSize::Large);
+/// 言語 `language` の色の付け方（`highlight` が `Off` なら付けない）
+fn painter(language: &Language, highlight: Highlight, cx: &mut Context<TextPane>) -> Painter {
     match language.engine() {
+        _ if highlight == Highlight::Off => Painter::Off,
         Engine::Plain => Painter::Off,
-        Engine::Grammar(_) | Engine::Rules(_) if heavy => Painter::Off,
         Engine::Grammar(name) => Painter::Grammar(Grammar {
             name: name.clone(),
             slot: Slot::Away,

@@ -48,7 +48,7 @@ use zz_core::vim::{Editing, Event, HeadlessEditor, Pressed, TabRequest, Taken, V
 
 use crate::find_bar::FindBarView;
 use crate::host::{Host, SessionText, TextVersion};
-use crate::text_pane::{ChangeBase, PaneOptions, Reach, TextPane};
+use crate::text_pane::{ChangeBase, Highlight, PaneOptions, Reach, TextPane};
 
 /// テキストのタブ
 pub struct TextTab {
@@ -375,8 +375,8 @@ impl TextTab {
         changed
     }
 
-    /// 今のテキストと、前に渡してからの変更の一覧を本文の画面に渡す。世代が変わっていれば、変わったと知らせる
-    /// （[`find::TextEdited`]）
+    /// 今のテキストと、前に渡してからの変更の一覧と、色を付けるか（付帯情報が決める。文書の画面と同じ決まり）を本文の
+    /// 画面に渡す。世代が変わっていれば、変わったと知らせる（[`find::TextEdited`]）
     fn send_text(&mut self, cx: &mut Context<Self>) {
         let generation = self.editor.buffer().generation();
         if generation != self.drawn {
@@ -387,8 +387,10 @@ impl TextTab {
         let text = self.editor.text().clone();
         let changes = self.editor.take_changes();
         let language = self.document.language().clone();
-        self.pane
-            .update(cx, |pane, cx| pane.edited(text, &changes, &language, cx));
+        let highlight = Highlight::from(self.document.highlights());
+        self.pane.update(cx, |pane, cx| {
+            pane.edited(text, &changes, &language, highlight, cx);
+        });
     }
 
     /// Core の入口を呼ぶ前に、最後に描いた画面の見えている範囲と折り返した行の段（`H` `L` `Ctrl-F` `gj` など）と、

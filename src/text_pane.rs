@@ -54,6 +54,7 @@ use blink::Blink;
 pub(crate) use change_marks::ChangeBase;
 use change_marks::ChangeTracker;
 use colors::Colors;
+pub(crate) use colors::Highlight;
 use element::TextElement;
 use input::Input;
 pub(crate) use input::{PaneEvent, Reach};
@@ -225,25 +226,29 @@ impl TextPane {
         pane
     }
 
-    /// テキストを `text`（言語 `language`）に置き換える。スクロール位置は頭に戻す
+    /// テキストを `text`（言語 `language`）に置き換える。スクロール位置は頭に戻す。色を付けるかは、テキストの大きさで
+    /// 決める（[`Highlight::by_size`]）
     pub(crate) fn replace(&mut self, text: Rope, language: &Language, cx: &mut Context<Self>) {
         self.text = RopeText(text);
         self.selections = Selections::cursor(0);
         self.layout.clear();
         self.shapes.clear();
         self.scroll = Scroll::default();
-        self.colors.replace(self.text.rope(), language, cx);
+        let highlight = Highlight::by_size(language, self.text.len());
+        self.colors
+            .replace(self.text.rope(), language, highlight, cx);
         cx.notify();
     }
 
-    /// テキストが変わった（編集するタブ）: `text`（言語 `language`）を描く。`changes` は前に渡してからの変更の一覧で、
-    /// 測ったもののうち変わった行だけを捨て（後ろの行の番号はずらす）、スクロール位置も変わった行に合わせて保つ
-    /// （一覧がなければ、測ったものを全部捨てる）。色は付け直すので、配置した行は全部捨てる
+    /// テキストが変わった（編集するタブ）: `text`（言語 `language`。色を付けるかは `highlight`）を描く。`changes` は
+    /// 前に渡してからの変更の一覧で、測ったもののうち変わった行だけを捨て（後ろの行の番号はずらす）、スクロール位置も
+    /// 変わった行に合わせて保つ（一覧がなければ、測ったものを全部捨てる）。色は付け直すので、配置した行は全部捨てる
     pub(crate) fn edited(
         &mut self,
         text: RopeText,
         changes: &TextChanges,
         language: &Language,
+        highlight: Highlight,
         cx: &mut Context<Self>,
     ) {
         self.text = text;
@@ -259,7 +264,8 @@ impl TextPane {
             TextChanges::All => self.layout.clear(),
         }
         self.shapes.clear();
-        self.colors.replace(self.text.rope(), language, cx);
+        self.colors
+            .replace(self.text.rope(), language, highlight, cx);
         self.blink.restart(cx.background_executor().now());
         self.text_changed_for_marks(cx);
         cx.notify();

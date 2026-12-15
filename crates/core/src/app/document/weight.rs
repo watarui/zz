@@ -86,6 +86,15 @@ impl TextSize {
         }
     }
 
+    /// 切り替えていないときに言語の色を付けるか。大きいテキストなら付けない（[`TextWeight::highlights`]）
+    #[must_use]
+    pub const fn highlights(self) -> bool {
+        match self {
+            Self::Ordinary => true,
+            Self::Large => false,
+        }
+    }
+
     /// 大きいので折り返さずにいるか: 大きく、このタブ（差分の一覧なら上のバーのボタン）で選んでおらず（`choice`）、
     /// 設定（`config`）では折り返す。Shell がログに書く
     #[must_use]
@@ -168,7 +177,7 @@ impl TextWeight {
     /// 古い木を捨てる仕事は画面のスレッドに残る。正規表現のルールの言語も同じく切る）
     #[must_use]
     pub const fn highlights(self) -> bool {
-        matches!(self.size, TextSize::Ordinary)
+        self.size.highlights()
     }
 
     /// `before` より重いか（どちらかの軸で軽い側から重い側に変わった）
