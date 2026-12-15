@@ -1,6 +1,6 @@
 //! Insert モードに入る・抜ける
 //!
-//! Insert モードの文字の入力そのものはエディタコンポーネントに任せる（キーを素通しする）。
+//! Insert モードの文字の入力そのものは、画面のないエディタ（`HeadlessEditor`）の打鍵に任せる（キーを素通しする）。
 //! ここで受けるのは `Esc` と、`jk` のように 2 文字を続けて打って抜ける処理と、Tab と字下げの中の Backspace
 //! （Neovim の既定の `smarttab`）と、`Ctrl-W`（単語を消す）`Ctrl-U`（行頭まで消す）と、`Ctrl-R`（レジスタを入れる。
 //! `engine/insert_register.rs`）と、`Ctrl-T` `Ctrl-D`（字下げをずらす。`engine/insert_shift.rs`）と、`Ctrl-Y`
@@ -152,7 +152,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         self.after_leaving_insert(leave_at, indent);
     }
 
-    /// Insert モードのキー。エディタコンポーネントに任せるなら false
+    /// Insert モードのキー。画面のないエディタの打鍵に任せるなら false
     pub(super) fn insert_key(&mut self, key: Key, control: bool, input: KeyInput) -> bool {
         let cursor = self.view.selection.start;
         // `Ctrl-R` のあとのキーは、Esc もレジスタの名前として受ける（Neovim と同じ）

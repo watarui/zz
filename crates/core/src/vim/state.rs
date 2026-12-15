@@ -1142,7 +1142,7 @@ impl Registers {
     }
 
     /// Vim の外（アプリのコピー・カット）で Visual モードの選択を写す: `register` は、その選択を Vim のキーで写した
-    /// ときの文字列と種類。エディタコンポーネントが書いたクリップボードを次に読んだとき（[`Self::clipboard_read`]）に
+    /// ときの文字列と種類。Shell がアプリのコピーで書いたクリップボードを次に読んだとき（[`Self::clipboard_read`]）に
     /// 使う（書いた直後には読まないので、ここでは覚えるだけ）
     pub fn selection_copied(&mut self, register: Register) {
         self.copied_selection = Some(register);

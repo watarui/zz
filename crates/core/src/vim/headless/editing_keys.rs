@@ -13,7 +13,7 @@
 //! やり直す・検索・置換）と、カーソルを上下に足すキー・OS の文字の一覧を出すキー・コードの操作のキー。
 //!
 //! 語の境目は、Vim の単語の移動と同じ文字の種類（`CharClass`。英数字・記号・ひらがな・カタカナ・漢字・空白）で
-//! 決める（上流のエディタコンポーネントは Unicode の語の境目（UAX #29）で決めるので、記号と日本語の語の切れ目が違う）。
+//! 決める。
 
 use std::collections::BTreeSet;
 use std::ops::Range;
@@ -26,7 +26,7 @@ use crate::transform::lists::Depth;
 use crate::vim::VimEffect;
 use crate::vim::text::{CharClass, DisplayColumn, VimText};
 
-/// 編集のキーの表を引く OS（上流のエディタコンポーネントの割り当ては、macOS と Linux で違う）
+/// 編集のキーの表を引く OS（編集のキーの割り当ては、macOS と Linux で違う）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Os {
     MacOs,
@@ -131,8 +131,8 @@ pub enum EditingKey {
 }
 
 impl EditingKey {
-    /// OS `os` で、`key` を `held` の修飾キーと押したときの操作（上流のエディタコンポーネントの割り当てと、zz が
-    /// macOS の文字入力に足した Emacs 風のキー）。表になければ `None`
+    /// OS `os` で、`key` を `held` の修飾キーと押したときの操作（OS ごとの編集のキーと、zz が macOS の文字入力に
+    /// 足した Emacs 風のキー）。表になければ `None`
     #[must_use]
     pub fn of(os: Os, key: Key, held: Held) -> Option<Self> {
         common(key, held).or_else(|| match os {

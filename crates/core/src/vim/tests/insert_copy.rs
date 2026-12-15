@@ -39,7 +39,7 @@ fn behaves_like_neovim() {
     }
 }
 
-/// 写すものがなくてもキーは受け取る（Linux の Ctrl-Y を、エディタコンポーネントのやり直すに渡さない）。
+/// 写すものがなくてもキーは受け取る（Vim の外に渡さない。Neovim も何も入れない）。
 /// 選択があるときも何もしない
 #[test]
 fn the_key_is_taken_even_with_nothing_to_copy() {
