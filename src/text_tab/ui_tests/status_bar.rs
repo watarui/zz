@@ -30,15 +30,15 @@ fn drawn(cx: &mut VisualTestContext, id: &'static str) -> bool {
 }
 
 fn position(tab: &Entity<TextTab>, cx: &mut VisualTestContext) -> String {
-    tab.read_with(cx, |tab, _| tab.position())
+    tab.read_with(cx, TextTab::position)
 }
 
 fn selection_summary(tab: &Entity<TextTab>, cx: &mut VisualTestContext) -> Option<String> {
-    tab.read_with(cx, |tab, _| tab.selection_summary())
+    tab.read_with(cx, TextTab::selection_summary)
 }
 
 fn status_line(tab: &Entity<TextTab>, cx: &mut VisualTestContext) -> String {
-    tab.read_with(cx, |tab, _| tab.status_line().0)
+    tab.read_with(cx, |tab, cx| tab.status_line(cx).0)
 }
 
 /// ステータスバーを、モード表示・位置・改行コードのメニューと一緒に描く

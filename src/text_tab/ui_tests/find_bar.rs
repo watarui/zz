@@ -72,20 +72,20 @@ fn shown_cursor(tab: &Entity<TextTab>, cx: &mut VisualTestContext) -> usize {
 
 /// ステータスバーの位置（`行:列`）
 fn position(tab: &Entity<TextTab>, cx: &mut VisualTestContext) -> String {
-    tab.read_with(cx, |tab, _| tab.position())
+    tab.read_with(cx, TextTab::position)
 }
 
 /// ステータスバーのモード表示の右の文字（打ちかけのキーと知らせ）
 fn status(tab: &Entity<TextTab>, cx: &mut VisualTestContext) -> String {
-    tab.read_with(cx, |tab, _| tab.status_line().0)
+    tab.read_with(cx, |tab, cx| tab.status_line(cx).0)
 }
 
 /// ステータスバーの知らせと、それが誤りの知らせか
 fn message(tab: &Entity<TextTab>, cx: &mut VisualTestContext) -> (Option<String>, bool) {
-    tab.read_with(cx, |tab, _| {
+    tab.read_with(cx, |tab, cx| {
         (
             tab.message(),
-            tab.status_line().1 == zz_core::app::status_notice::Severity::Error,
+            tab.status_line(cx).1 == zz_core::app::status_notice::Severity::Error,
         )
     })
 }

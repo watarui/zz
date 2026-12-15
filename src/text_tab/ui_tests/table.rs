@@ -1,5 +1,5 @@
 //! テキストのタブの表（CSV / TSV）: 表を出す・しまう、キーで動かす・書く・元に戻す、Vim を切ったとき、読み取り専用、
-//! `:B11`、絞り込み・並べ替えのバー、検索バー、マウス、ショートカット、保存と読み直し、設定。
+//! `:B11`、絞り込み・並べ替えのバー、検索バー、マウス、ショートカット、ステータスバー、保存と読み直し、設定。
 //!
 //! 表の状態機械そのものの仕様は `zz-core` のテストに、表の部品の細かい動きは文書の画面の表のテストにある。ここでは
 //! テキストのタブとのつなぎ込みを確かめる。
@@ -98,6 +98,11 @@ fn table_mode(tab: &Entity<TextTab>, cx: &mut VisualTestContext) -> ModeKind {
 /// テキストのカーソル（テキストの頭からのバイト）
 fn text_cursor(tab: &Entity<TextTab>, cx: &mut VisualTestContext) -> usize {
     tab.read_with(cx, |tab, _| tab.text_cursor())
+}
+
+/// ステータスバーの位置
+fn position(tab: &Entity<TextTab>, cx: &mut VisualTestContext) -> String {
+    tab.read_with(cx, TextTab::position)
 }
 
 fn cell(row: usize, column: usize) -> gpui_kit::ElementId {
@@ -357,6 +362,7 @@ fn colon_and_a_cell_name_go_to_the_cell(cx: &mut TestAppContext) {
     assert_eq!(mode(&tab, cx), ModeKind::Normal);
     assert_eq!(message(&tab, cx), None);
     assert_eq!(text_cursor(&tab, cx), "a,b,c\nd,e,f\n".len() + "g,h,".len());
+    assert_eq!(position(&tab, cx), "C3");
 }
 
 /// コマンドラインを決める Ctrl-M でも、セルの名前を表が読む
@@ -532,6 +538,41 @@ fn copy_paste_and_undo_shortcuts_work_in_the_table(cx: &mut TestAppContext) {
         read_table(&tab, cx, |pane, _| pane.selected_rect()).flatten(),
         Some((0, 0, 3, 2))
     );
+}
+
+// MARK: ステータスバー
+
+/// 位置はセルの名前（列は見出しの英字、行は左の行番号）
+#[gpui_kit::test]
+fn the_status_bar_shows_the_cell_name(cx: &mut TestAppContext) {
+    let (_, tab, cx) = open_table(cx, TABLE, |_| {});
+    assert_eq!(position(&tab, cx), "A1");
+    keys(cx, "jjl");
+    assert_eq!(position(&tab, cx), "B3");
+}
+
+/// 選んでいるセルの数・合計・平均を出す
+#[gpui_kit::test]
+fn the_status_bar_sums_the_selected_cells(cx: &mut TestAppContext) {
+    let (_, tab, cx) = open_table(cx, "n\n1\n2\n", |_| {});
+    let shown = |cx: &mut VisualTestContext| tab.read_with(cx, TextTab::selection_summary);
+    keys(cx, "j");
+    assert_eq!(shown(cx), None);
+    keys(cx, "vj");
+    assert_eq!(shown(cx).as_deref(), Some("Count: 2  Sum: 3  Avg: 1.5"));
+    keys(cx, "<esc>");
+    assert_eq!(shown(cx), None);
+}
+
+/// モード表示は表のモード（セルを書いている間は INSERT）。コマンドラインを打っている間は COMMAND
+#[gpui_kit::test]
+fn the_status_bar_shows_the_table_mode(cx: &mut TestAppContext) {
+    let (_, tab, cx) = open_table(cx, TABLE, |_| {});
+    let shown = |cx: &mut VisualTestContext| tab.read_with(cx, TextTab::badge_mode);
+    keys(cx, "s");
+    assert_eq!(shown(cx), Some(ModeKind::Insert));
+    keys(cx, "<esc>:");
+    assert_eq!(shown(cx), Some(ModeKind::CommandLine));
 }
 
 // MARK: 読み直し・設定
