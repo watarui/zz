@@ -1,7 +1,9 @@
 //! 本文の画面だけを見えないウインドウに出し、描いた描くものの列と Core の状態を、ヘルパー（[`super::testing`]）越しに
 //! 確かめるテスト
 
+use std::ops::Range;
 use std::path::Path;
+use std::rc::Rc;
 
 use gpui_kit::component::{ActiveTheme as _, Theme};
 use gpui_kit::{
@@ -9,9 +11,12 @@ use gpui_kit::{
     Render, ScrollDelta, ScrollEvent, Styled as _, TestAppContext, VisualTestContext, Window, div,
     point, px,
 };
+use zz_core::app::diff::{LineInfo, LineKind, ListingLabels};
+use zz_core::layout::gutter::{Gutter, LineNumbers, MarkStrip, number_digits};
+use zz_core::layout::row_labels::{FillKind, LabelDigits, RowBackground, RowLabels as _, RowSign};
 use zz_core::layout::scroll::{LineRow, SoftWrap};
 
-use super::{Current, PaneOptions, Reach, TextPane};
+use super::{Current, PaneEvent, PaneOptions, Reach, TextPane};
 use crate::test_support::{press, render};
 
 /// 画面の幅と高さ（px）
@@ -328,4 +333,162 @@ fn line_numbers_take_the_theme_colors(cx: &mut TestAppContext) {
         )
     });
     assert_eq!(colors, theme);
+}
+
+/// 差分の一覧の行の飾り（変更前 1 行を消して 2 行に変えた、上下の一覧）を出した本文の画面
+#[expect(
+    clippy::single_range_in_vec_init,
+    reason = "変わった所が 1 つだけの行の範囲をそのまま書く"
+)]
+fn open_labeled(
+    cx: &mut TestAppContext,
+    line_numbers: fn(LabelDigits) -> LineNumbers,
+) -> (Entity<TextPane>, &mut VisualTestContext) {
+    let (pane, cx) = open(
+        cx,
+        "a.txt",
+        "same\nold\nnew one\nnew two",
+        SoftWrap::Off,
+        Reach::Scrolling,
+    );
+    let line = |kind, old, new, changed: Vec<Range<usize>>| LineInfo {
+        kind,
+        old,
+        new,
+        changed,
+    };
+    let labels = ListingLabels::new(Rc::from(vec![
+        line(LineKind::Same, Some(1), Some(1), Vec::new()),
+        line(LineKind::Removed, Some(2), None, vec![5..8]),
+        line(LineKind::Added, None, Some(2), vec![9..12, 13..16]),
+        line(LineKind::Added, None, Some(3), Vec::new()),
+    ]));
+    let digits = labels.digits();
+    cx.update(|_, cx| {
+        pane.update(cx, |pane, cx| {
+            let options = PaneOptions {
+                line_numbers: line_numbers(digits),
+                ..pane.options
+            };
+            pane.set_options(options, cx);
+            pane.label_rows(Some(Rc::new(labels)), cx);
+        });
+    });
+    render(cx);
+    (pane, cx)
+}
+
+/// 行番号の代わりに行の飾りの欄を出すと、画面の行ごとに飾りを描き、変わった文字を画面の行ごとの四角で塗る
+#[gpui_kit::test]
+fn row_labels_replace_the_line_numbers(cx: &mut TestAppContext) {
+    let (pane, cx) = open_labeled(cx, LineNumbers::Labeled);
+    let labels = cx.update(|_, cx| pane.read(cx).drawn_labels());
+    let drawn: Vec<(Option<usize>, Option<usize>, RowSign, RowBackground)> = labels
+        .iter()
+        .filter_map(|(_, _, label)| *label)
+        .map(|label| (label.old, label.new, label.sign, label.background))
+        .collect();
+    assert_eq!(
+        drawn,
+        [
+            (Some(1), Some(1), RowSign::Blank, RowBackground::Plain),
+            (Some(2), None, RowSign::Minus, RowBackground::Removed),
+            (None, Some(2), RowSign::Plus, RowBackground::Added),
+            (None, Some(3), RowSign::Plus, RowBackground::Added),
+        ]
+    );
+    let fills: Vec<(FillKind, f32)> = cx.update(|_, cx| {
+        pane.read(cx)
+            .drawn_fills()
+            .into_iter()
+            .map(|(kind, rect)| (kind, rect.y))
+            .collect()
+    });
+    let row = cx.update(|_, cx| {
+        pane.read(cx)
+            .drawn_screen()
+            .map(|screen| screen.line_height)
+    });
+    let row = row.unwrap_or_default();
+    assert_eq!(
+        fills,
+        [
+            (FillKind::Removed, row),
+            (FillKind::Added, 2.0 * row),
+            (FillKind::Added, 2.0 * row),
+        ]
+    );
+}
+
+/// ガターの幅は欄の並び（数字 1 つの幅を 1 マス）。行番号を出す見せ方に戻すと、飾りも塗りも描かない
+#[gpui_kit::test]
+fn row_labels_are_drawn_only_while_line_numbers_are_labeled(cx: &mut TestAppContext) {
+    let (pane, cx) = open_labeled(cx, LineNumbers::Labeled);
+    let labeled = cx.update(|_, cx| pane.read(cx).gutter_width());
+    cx.update(|_, cx| {
+        pane.update(cx, |pane, cx| {
+            let options = PaneOptions {
+                line_numbers: LineNumbers::Shown,
+                ..pane.options
+            };
+            pane.set_options(options, cx);
+        });
+    });
+    render(cx);
+    let shown = cx
+        .update(|_, cx| pane.read(cx).gutter_width())
+        .unwrap_or_default();
+    // 行番号の欄の幅から、数字 1 つの幅を求める
+    let digits = f32::from(u16::try_from(number_digits(4)).unwrap_or(u16::MAX));
+    let digit =
+        (shown - Gutter::of(LineNumbers::Shown, MarkStrip::Released, 4, 0.0).width) / digits;
+    let expected = Gutter::of(
+        LineNumbers::Labeled(LabelDigits { old: 1, new: 1 }),
+        MarkStrip::Released,
+        4,
+        digit,
+    );
+    assert_eq!(labeled, Some(expected.width));
+    let labels = cx.update(|_, cx| pane.read(cx).drawn_labels());
+    assert!(
+        labels.iter().all(|(_, _, label)| label.is_none()),
+        "{labels:?}"
+    );
+    assert_eq!(cx.update(|_, cx| pane.read(cx).drawn_fills()), []);
+}
+
+/// 行の飾りを渡しても、行番号を出す見せ方のままなら描かない
+#[gpui_kit::test]
+fn row_labels_need_the_labeled_line_numbers(cx: &mut TestAppContext) {
+    let (pane, cx) = open_labeled(cx, |_| LineNumbers::Shown);
+    let labels = cx.update(|_, cx| pane.read(cx).drawn_labels());
+    assert!(
+        labels.iter().all(|(_, _, label)| label.is_none()),
+        "{labels:?}"
+    );
+    assert_eq!(cx.update(|_, cx| pane.read(cx).drawn_fills()), []);
+}
+
+/// いちばん上に見えている行が変わると、描いたときに持ち主に知らせる（変わらなければ知らせない）
+#[gpui_kit::test]
+fn scrolling_tells_the_owner(cx: &mut TestAppContext) {
+    let (pane, cx) = open(cx, "a.txt", &numbered(100), SoftWrap::Off, Reach::Scrolling);
+    let told = Rc::new(std::cell::Cell::new(0));
+    let _subscription = cx.update(|_, cx| {
+        let told = told.clone();
+        cx.subscribe(&pane, move |_, event: &PaneEvent, _| {
+            if *event == PaneEvent::Scrolled {
+                told.set(told.get() + 1);
+            }
+        })
+    });
+    cx.update(|_, cx| pane.update(cx, |_, cx| cx.notify()));
+    render(cx);
+    assert_eq!(told.get(), 0);
+    wheel(cx, 3.0);
+    assert_eq!(told.get(), 1);
+    assert_eq!(top(&pane, cx).line, 3);
+    cx.update(|_, cx| pane.update(cx, |pane, cx| pane.scroll_to_line(40, cx)));
+    render(cx);
+    assert_eq!(told.get(), 2);
 }

@@ -24,6 +24,7 @@ mod shape;
 
 use std::collections::HashSet;
 use std::ops::Range;
+use std::rc::Rc;
 
 use gpui_kit::base::input::Rope;
 use gpui_kit::component::ActiveTheme as _;
@@ -38,6 +39,7 @@ use zz_core::config::{CursorBlinking, TabWidth};
 use zz_core::layout::cache::{LayoutCache, LineChange, Piece, PieceKey};
 use zz_core::layout::gutter::{Gutter, LineNumbers};
 use zz_core::layout::line::{ScreenPoint, offset_at};
+use zz_core::layout::row_labels::{RangeFill, RowLabel, RowLabels};
 use zz_core::layout::scroll::{LineRow, Placement, Screen, Scroll, SoftWrap, follow, place};
 use zz_core::layout::view::{
     self, CursorRole, CursorShape, DrawList, IndentGuides, Invisibles, SelectionShape, ViewInput,
@@ -154,6 +156,9 @@ pub(crate) struct TextPane {
     blink: Blink,
     /// 変更箇所の印
     changes: ChangeTracker,
+    /// 行の飾り（差分の一覧の行番号の欄・記号・行の背景と、変わった文字の塗り）。行番号の代わりに飾りの欄を出す
+    /// とき（[`LineNumbers::Labeled`]）だけ描く
+    row_labels: Option<Rc<dyn RowLabels>>,
 }
 
 /// 最後に描いたもの
@@ -164,6 +169,8 @@ pub(super) struct Drawn {
     bounds: Bounds<Pixels>,
     /// 本文の左上（ウインドウの座標。ガターの右、上の余白の下）
     text_origin: Point<Pixels>,
+    /// いちばん上に見えていた行（変わったら、持ち主に知らせる）
+    top_line: usize,
 }
 
 /// 描くのに要る、フォントの値（フレームごとに、受け継いだ字のスタイルから作る）
@@ -196,6 +203,16 @@ pub(super) struct RowShapes {
     pieces: Vec<(f32, ShapedLine)>,
     /// 行番号（折り返した続きの画面の行にはない）
     number: Option<ShapedLine>,
+    /// 行の飾りの欄（折り返した続きの画面の行にはない）
+    labels: LabelShapes,
+}
+
+/// 画面の行 1 つの、行の飾りの欄の配置した行（出さない欄は `None`）
+#[derive(Default)]
+pub(super) struct LabelShapes {
+    old: Option<ShapedLine>,
+    new: Option<ShapedLine>,
+    sign: Option<ShapedLine>,
 }
 
 impl TextPane {
@@ -221,6 +238,7 @@ impl TextPane {
             drawn: None,
             blink: Blink::new(cx.background_executor().now()),
             changes: ChangeTracker::new(),
+            row_labels: None,
         };
         pane.place_changes(options.change_marks, cx);
         pane
@@ -305,6 +323,25 @@ impl TextPane {
         self.reveal = Reveal::Cursor;
         self.place_changes(options.change_marks, cx);
         cx.notify();
+    }
+
+    /// 行の飾りを替える（差分の一覧。なければ `None`）。描くのは、見せ方の行番号が飾りの欄
+    /// （[`LineNumbers::Labeled`]）のときだけ
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "差分の一覧を見せるテキストのタブが使う")
+    )]
+    pub(crate) fn label_rows(&mut self, labels: Option<Rc<dyn RowLabels>>, cx: &mut Context<Self>) {
+        self.row_labels = labels;
+        cx.notify();
+    }
+
+    /// 描く行の飾り（見せ方の行番号が飾りの欄のときだけ）
+    fn shown_labels(&self) -> Option<Rc<dyn RowLabels>> {
+        match self.options.line_numbers {
+            LineNumbers::Labeled(_) => self.row_labels.clone(),
+            LineNumbers::Shown | LineNumbers::Hidden => None,
+        }
     }
 
     /// 改行で終わるテキストの後ろの空の行を、行として描くかを替える（編集するタブ。Vim が行として覚えているか）
@@ -557,6 +594,7 @@ impl TextPane {
         // 画面の幅・折り返すか・タブの幅が変わっていたら、測ったものを捨てるか折り返し直す
         self.layout.fit(&screen);
         let resolver = &*cx.theme().highlight_theme;
+        let labels = self.shown_labels();
         let input = ViewInput {
             text: &self.text,
             selections: &self.selections,
@@ -571,7 +609,7 @@ impl TextPane {
             invisibles: self.options.invisibles,
             indent_guides: self.options.indent_guides,
             empty_last_line: self.empty_last_line,
-            row_labels: None,
+            row_labels: labels.as_deref(),
             fills: &[],
         };
         let shape = |piece: &Piece| {
@@ -605,9 +643,17 @@ impl TextPane {
             self.selections.primary().head(),
             &screen,
         );
+        // 変わった文字の塗りも、見えている行の分だけ読む
+        let fills = visible_fills(
+            input.row_labels,
+            self.scroll.top.line,
+            &screen,
+            self.text.line_count(),
+        );
         let input = ViewInput {
             matches: &matches,
             current_match,
+            fills: &fills,
             ..input
         };
         let since = since.unwrap_or(0);
@@ -619,15 +665,7 @@ impl TextPane {
             .iter()
             .map(|cursor| self.cursor_glyph(cursor, window, look, cx))
             .collect();
-        self.drawn = Some(Drawn {
-            list: list.clone(),
-            screen,
-            bounds,
-            text_origin: point(
-                bounds.left() + px(gutter.width),
-                bounds.top() + px(TOP_PADDING),
-            ),
-        });
+        self.remember_drawn(list.clone(), screen, bounds, gutter, cx);
         self.schedule_redraw(list.redraw, now, window, cx);
         let marks = (!list.invisibles.is_empty())
             .then(|| InvisibleMarks::shape(window, &look.typeface, cx));
@@ -639,6 +677,35 @@ impl TextPane {
             reach: self.input.reach(),
             glyphs,
             marks,
+        }
+    }
+
+    /// 描いたものを覚える。いちばん上に見えている行が前に描いたときから変わっていたら、持ち主に知らせる
+    fn remember_drawn(
+        &mut self,
+        list: DrawList,
+        screen: Screen,
+        bounds: Bounds<Pixels>,
+        gutter: Gutter,
+        cx: &mut Context<Self>,
+    ) {
+        let top_line = self.scroll.top.line;
+        let scrolled = self
+            .drawn
+            .as_ref()
+            .is_some_and(|drawn| drawn.top_line != top_line);
+        self.drawn = Some(Drawn {
+            list,
+            screen,
+            bounds,
+            text_origin: point(
+                bounds.left() + px(gutter.width),
+                bounds.top() + px(TOP_PADDING),
+            ),
+            top_line,
+        });
+        if scrolled {
+            cx.emit(PaneEvent::Scrolled);
         }
     }
 
@@ -675,6 +742,12 @@ impl TextPane {
                             Current::No
                         };
                         shape_number(window, number, current, look, cx)
+                    }),
+                labels: row
+                    .label
+                    .filter(|_| row.number.is_some())
+                    .map_or_else(LabelShapes::default, |label| {
+                        shape_labels(window, label, look, cx)
                     }),
             })
             .collect()
@@ -747,6 +820,19 @@ fn painted_matches(
         .iter()
         .position(|mark| mark.kind == MatchMarkKind::Current);
     (marks.into_iter().map(|mark| mark.range).collect(), current)
+}
+
+/// 行の飾り `labels` の、見えている行（いちばん上の行 `top` から、画面の行の数より 1 つ多い行まで）の変わった文字の
+/// 塗り（飾りがなければ空）
+fn visible_fills(
+    labels: Option<&dyn RowLabels>,
+    top: usize,
+    screen: &Screen,
+    line_count: usize,
+) -> Vec<RangeFill> {
+    labels.map_or_else(Vec::new, |labels| {
+        labels.fills(top..(top + screen.visible_rows() + 1).min(line_count))
+    })
 }
 
 /// 見えている文字列を配置して、表示のキャッシュに入れる（1 フレームの間）
@@ -846,10 +932,25 @@ fn shape_number(
     look: &Look,
     cx: &App,
 ) -> ShapedLine {
-    let color = number_color(current, cx);
-    let label = number.to_string();
+    shape_label(window, number.to_string(), number_color(current, cx), look)
+}
+
+/// 行の飾り `label` の欄を配置する。色は現在行かによらず、行番号の色（[`number_color`] の現在行でない色）
+fn shape_labels(window: &Window, label: RowLabel, look: &Look, cx: &App) -> LabelShapes {
+    let color = number_color(Current::No, cx);
+    let shape = |text: String| shape_label(window, text, color, look);
+    let sign = label.sign.symbol();
+    LabelShapes {
+        old: label.old.map(|old| shape(old.to_string())),
+        new: label.new.map(|new| shape(new.to_string())),
+        sign: (!sign.is_empty()).then(|| shape(sign.to_string())),
+    }
+}
+
+/// ガターに出す文字列 `text` を、色 `color` で配置する
+fn shape_label(window: &Window, text: String, color: Hsla, look: &Look) -> ShapedLine {
     let run = TextRun {
-        len: label.len(),
+        len: text.len(),
         font: look.typeface.font.clone(),
         color,
         background_color: None,
@@ -858,7 +959,7 @@ fn shape_number(
     };
     window
         .text_system()
-        .shape_line(label.into(), look.typeface.size, &[run], None)
+        .shape_line(text.into(), look.typeface.size, &[run], None)
 }
 
 impl Look {

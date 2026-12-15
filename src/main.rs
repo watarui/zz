@@ -24,6 +24,7 @@
 mod actions;
 mod assets;
 mod body_menu;
+mod diff_colors;
 mod diff_view;
 mod document_view;
 mod external_command;

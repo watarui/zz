@@ -7,6 +7,7 @@ use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::{App, Hsla, Pixels, Point, Window};
 use zz_core::layout::cursor::CursorFrame;
 use zz_core::layout::invisibles::Invisible;
+use zz_core::layout::row_labels::{FillKind, RowLabel};
 use zz_core::layout::scroll::{LineRow, Screen};
 use zz_core::layout::view::{ChangeKind, CursorShape, GuideRole, MarkKind, MatchKind, Rect};
 use zz_core::text::TextSource as _;
@@ -227,6 +228,30 @@ impl TextPane {
     /// ルーラーに出す一致（持ち主が渡した、近い一致をまとめた範囲）
     pub(crate) fn ruler_matches(&self) -> &[Range<usize>] {
         &self.ruler_matches
+    }
+
+    /// 最後に描いた画面の行ごとの、行と行番号と行の飾り
+    pub(crate) fn drawn_labels(&self) -> Vec<(usize, Option<usize>, Option<RowLabel>)> {
+        self.drawn.as_ref().map_or_else(Vec::new, |drawn| {
+            drawn
+                .list
+                .rows
+                .iter()
+                .map(|row| (row.line, row.number, row.label))
+                .collect()
+        })
+    }
+
+    /// 最後に描いた変わった文字の塗りの種類と四角（本文の左上から）
+    pub(crate) fn drawn_fills(&self) -> Vec<(FillKind, Rect)> {
+        self.drawn.as_ref().map_or_else(Vec::new, |drawn| {
+            drawn
+                .list
+                .fills
+                .iter()
+                .map(|fill| (fill.kind, fill.rect))
+                .collect()
+        })
     }
 
     /// 最後に描いた検索の一致の種類（前から順に）

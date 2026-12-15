@@ -17,12 +17,13 @@ use gpui_kit::{
 use zz_core::app::diff::{LineInfo, Listing, ListingLabels, change_starts, copy_text, copy_yanked};
 use zz_core::app::document::Document;
 use zz_core::config::AppConfig;
-use zz_core::layout::row_labels::{FillKind, LabelColumns, RowBackground, RowLabels as _, RowSign};
+use zz_core::layout::row_labels::{LabelColumns, RowLabels as _, RowSign};
 use zz_core::pattern::Direction;
 use zz_core::text::{RopeText, TextSource as _};
 use zz_core::vim::ModeKind;
 
 use super::{Body, ChangeMarksView, DocumentView};
+use crate::diff_colors::DiffColors;
 
 /// 行番号の欄の 1 文字分の幅（文字の大きさに対する割合。等幅フォントの半角の幅より少し広め）
 const CELL: f32 = 0.62;
@@ -66,12 +67,10 @@ fn cells(count: usize, font_size: Pixels) -> Pixels {
     font_size * CELL * count
 }
 
-/// 行の種類ごとの色
+/// 行の背景の色と、行番号の色
 #[derive(Clone, Copy)]
 struct Colors {
-    added: Hsla,
-    removed: Hsla,
-    skipped: Hsla,
+    rows: DiffColors,
     number: Hsla,
 }
 
@@ -79,23 +78,12 @@ impl Colors {
     fn new(cx: &App) -> Self {
         let theme = cx.theme();
         Self {
-            added: theme.success.opacity(0.18),
-            removed: theme.danger.opacity(0.18),
-            skipped: theme.muted_foreground.opacity(0.12),
+            rows: DiffColors::current(cx),
             number: theme
                 .highlight_theme
                 .style
                 .editor_line_number
                 .unwrap_or(theme.muted_foreground),
-        }
-    }
-
-    fn tint(self, background: RowBackground) -> Option<Hsla> {
-        match background {
-            RowBackground::Plain => None,
-            RowBackground::Added => Some(self.added),
-            RowBackground::Removed => Some(self.removed),
-            RowBackground::Marker | RowBackground::Filler => Some(self.skipped),
         }
     }
 }
@@ -120,23 +108,16 @@ impl DocumentView {
         let mut this = Self::new(config, host, document, text.into(), window, cx);
         // 変わった所の色づけと、行ごとの情報（行の数と変わった所の数に比例する）
         let _span = crate::instrument::span("diff.marks");
-        let (added, removed) = {
-            let theme = cx.theme();
-            (theme.success.opacity(0.4), theme.danger.opacity(0.4))
-        };
+        let colors = DiffColors::current(cx);
         let changes = change_starts(&lines);
         let labels = ListingLabels::new(lines.into());
         let marks: Vec<_> = labels
             .fills(0..labels.line_count())
             .into_iter()
             .map(|fill| {
-                let color = match fill.kind {
-                    FillKind::Added => added,
-                    FillKind::Removed => removed,
-                };
                 RangeDecoration::new(fill.range)
                     .with_style(RangeDecorationStyle::Fill)
-                    .with_color(color)
+                    .with_color(colors.fill(fill.kind))
             })
             .collect();
         let marks = this.editor.update(cx, |state, cx| {
@@ -207,7 +188,7 @@ impl DocumentView {
                             }
                             let line = labels.label(row);
                             let top = bounds.origin.y;
-                            if let Some(tint) = colors.tint(line.background) {
+                            if let Some(tint) = colors.rows.row(line.background) {
                                 let band =
                                     Bounds::new(point(left, top), size(width, bounds.size.height));
                                 window.paint_quad(fill(band, tint));

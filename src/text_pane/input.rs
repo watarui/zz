@@ -70,6 +70,8 @@ pub(crate) enum PaneEvent {
     Dragged { at: usize },
     /// 本文の上で右のボタンを押した（`position` はウインドウの座標。持ち主が右クリックメニューを出す）
     ContextMenu { position: Point<Pixels> },
+    /// いちばん上に見えている行が変わった（描いたときに知らせる。左右に並べた差分の一覧が、相手をそろえる）
+    Scrolled,
 }
 
 impl Input {

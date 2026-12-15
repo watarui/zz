@@ -59,6 +59,7 @@ impl TextTab {
                 let entries = crate::body_menu::entries(self.is_read_only());
                 native(NativeMenu::new(), entries).show(position, window, cx);
             }
+            PaneEvent::Scrolled => {}
         }
     }
 }

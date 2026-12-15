@@ -1,10 +1,13 @@
 //! 描画: 本文の画面の `Element`。Core の描くものの列（`DrawList`）を、下から次の順に GPUI の描画の API に渡す。
 //!
-//! 1. 背景・ガターの背景・現在行の背景（`paint_quad`）
-//! 2. 検索の一致の輪郭・選択の輪郭（`paint_path`。一致は選択の下）と、字下げの線（`paint_quad`）
+//! 1. 背景・ガターの背景・現在行の背景・行の飾りの背景（`paint_quad`。行の飾りの背景は薄いので、現在行の上に
+//!    重ねても現在行が透けて見える）
+//! 2. 変わった文字の塗り（`paint_quad`）・検索の一致の輪郭・選択の輪郭（`paint_path`。一致は選択の下）と、
+//!    字下げの線（`paint_quad`）
 //! 3. 文字（配置した行の `paint`。画面の行の左右の端の外は切る）と、IME の変換中の文字の下線（`paint_quad`）
 //! 4. 不可視文字の記号（[`super::invisibles`]）
-//! 5. 行番号（配置した行の `paint`。右にそろえる）と、変更箇所の印（`paint_quad`。四角は Core が決める）
+//! 5. 行番号か行の飾りの欄（配置した行の `paint`。番号は右にそろえ、記号は左にそろえる）と、変更箇所の印
+//!    （`paint_quad`。四角は Core が決める）
 //! 6. カーソル（`paint_quad`。ブロックカーソルは、四角の上に書記素を背景の色で描く。編集するタブの画面だけ）
 //! 7. ルーラー（スクロールバーの溝の変更箇所のマーク）とスクロールバーのつまみ（`paint_quad`。スクロールを受ける
 //!    画面だけ）
@@ -19,11 +22,12 @@ use gpui_kit::{
 };
 use zz_core::layout::cursor::CursorFrame;
 use zz_core::layout::outline::{Contour, Segment, Sweep};
-use zz_core::layout::view::{ChangeKind, GuideRole, MarkKind, MatchKind};
+use zz_core::layout::view::{ChangeKind, GuideRole, MarkKind, MatchKind, Rect};
 
 use super::input::{self, Reach, TRACK_WIDTH};
 use super::invisibles::paint_invisibles;
 use super::{Frame, Look, RIGHT_PADDING, TOP_PADDING, TextPane};
+use crate::diff_colors::DiffColors;
 
 /// つまみの幅（px。溝の真ん中に置く）
 const THUMB_WIDTH: f32 = 6.0;
@@ -101,6 +105,9 @@ impl Element for TextElement {
             let text_area =
                 Bounds::from_corners(point(origin.x, bounds.top()), bounds.bottom_right());
             window.with_content_mask(Some(ContentMask { bounds: text_area }), |window| {
+                for fill in &frame.list.fills {
+                    paint_rect(window, origin, fill.rect, colors.diff.fill(fill.kind));
+                }
                 for found in &frame.list.matches {
                     let color = match found.kind {
                         MatchKind::Current => colors.current_match,
@@ -124,6 +131,7 @@ impl Element for TextElement {
                 }
             });
             paint_numbers(window, bounds, origin, frame, cx);
+            paint_labels(window, bounds, origin, frame, cx);
             paint_change_marks(window, bounds, origin, frame, &colors);
             if frame.reach == Reach::Editing {
                 window.with_content_mask(Some(ContentMask { bounds: text_area }), |window| {
@@ -159,6 +167,8 @@ struct Colors {
     added: Hsla,
     modified: Hsla,
     removed: Hsla,
+    /// 差分の一覧の行の背景と変わった文字の塗り（文書の画面と同じ）
+    diff: DiffColors,
 }
 
 impl Colors {
@@ -191,11 +201,12 @@ impl Colors {
             added: theme.success,
             modified: theme.warning,
             removed: theme.danger,
+            diff: DiffColors::current(cx),
         }
     }
 }
 
-/// 背景・ガターの背景・現在行の背景（現在行は、ガターから右の空きの手前まで）
+/// 背景・ガターの背景・現在行の背景・行の飾りの背景（現在行と行の飾りの背景は、ガターから右の空きの手前まで）
 fn paint_backgrounds(
     window: &mut Window,
     bounds: Bounds<Pixels>,
@@ -213,15 +224,35 @@ fn paint_backgrounds(
             gutter,
         ));
     }
+    let band = |y: f32, height: f32| {
+        Bounds::new(
+            point(bounds.left(), origin.y + px(y)),
+            size(bounds.size.width - px(RIGHT_PADDING), px(height)),
+        )
+    };
     if let (Some(rect), Some(color)) = (frame.list.current_line, colors.current_line) {
-        window.paint_quad(fill(
-            Bounds::new(
-                point(bounds.left(), origin.y + px(rect.y)),
-                size(bounds.size.width - px(RIGHT_PADDING), px(rect.height)),
-            ),
-            color,
-        ));
+        window.paint_quad(fill(band(rect.y, rect.height), color));
     }
+    let height = f32::from(frame.line_height);
+    for row in &frame.list.rows {
+        if let Some(color) = row
+            .label
+            .and_then(|label| colors.diff.row(label.background))
+        {
+            window.paint_quad(fill(band(row.y, height), color));
+        }
+    }
+}
+
+/// 本文の左上 `origin` からの四角 `rect` を塗る
+fn paint_rect(window: &mut Window, origin: Point<Pixels>, rect: Rect, color: Hsla) {
+    window.paint_quad(fill(
+        Bounds::new(
+            point(origin.x + px(rect.x), origin.y + px(rect.y)),
+            size(px(rect.width), px(rect.height)),
+        ),
+        color,
+    ));
 }
 
 /// 輪郭の列を 1 つの `Path` にして、1 回塗る（輪郭どうしは重ならないので、塗りの規則によらない）
@@ -335,6 +366,53 @@ fn paint_numbers(
             );
         }
     }
+}
+
+/// 行の飾りの欄（変更前・変更後の行番号は欄の右端にそろえ、記号は欄の左端から）。位置はガターが決める
+fn paint_labels(
+    window: &mut Window,
+    bounds: Bounds<Pixels>,
+    origin: Point<Pixels>,
+    frame: &Frame,
+    cx: &mut App,
+) {
+    let Some(edges) = frame.gutter.labels else {
+        return;
+    };
+    let left = bounds.left();
+    for (row, shapes) in frame.list.rows.iter().zip(&frame.rows) {
+        let y = origin.y + px(row.y);
+        let labels = &shapes.labels;
+        let placed = [
+            (&labels.old, Edge::Right(edges.old_right)),
+            (&labels.new, Edge::Right(edges.new_right)),
+            (&labels.sign, Edge::Left(edges.sign_left)),
+        ];
+        for (shaped, edge) in placed {
+            let Some(shaped) = shaped else {
+                continue;
+            };
+            let x = match edge {
+                Edge::Right(right) => left + px(right) - shaped.width,
+                Edge::Left(at) => left + px(at),
+            };
+            let _ = shaped.paint(
+                point(x, y),
+                frame.line_height,
+                TextAlign::Left,
+                None,
+                window,
+                cx,
+            );
+        }
+    }
+}
+
+/// 欄の文字列をそろえる端（画面の左端からの px）
+#[derive(Clone, Copy)]
+enum Edge {
+    Right(f32),
+    Left(f32),
 }
 
 /// 変更箇所の印（行番号の左の帯。四角は Core が決める）。消した所の印は角を丸める

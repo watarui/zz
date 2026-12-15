@@ -24,10 +24,11 @@ use zz_core::layering::{
 const LAYERS: &[&[&str]] = &[
     // 土台（ほかのモジュールを使わない）: Action の定義・同梱の資産・ログインシェルの PATH・
     // 開くよう頼まれた URL・フォルダの場所・Rope を読む型・計装・
-    // 最近実行した Ex コマンドを貯める所・右クリックメニューの項目の並べ方
+    // 最近実行した Ex コマンドを貯める所・右クリックメニューの項目の並べ方・差分の一覧の色
     &[
         "actions",
         "assets",
+        "diff_colors",
         "instrument",
         "login_path",
         "menu_parts",
