@@ -481,6 +481,90 @@ proptest! {
     }
 }
 
+/// どんなマークでもよい（古いマークはテキストの外を指すことがあるので、行の番号はテキストの行の数を超えてよい。行の
+/// マークの範囲が空や逆さでもよい）
+fn any_mark() -> impl Strategy<Value = ChangeMark> {
+    prop_oneof![
+        (0usize..12, 0usize..12).prop_map(|(start, end)| ChangeMark::Added(start..end)),
+        (0usize..12, 0usize..12).prop_map(|(start, end)| ChangeMark::Modified(start..end)),
+        (0usize..12).prop_map(|before| ChangeMark::Removed { before }),
+    ]
+}
+
+/// マークの始まりの行を、マークを今のバイトの範囲にしてから求めたもの（`mark_starts` が速く求めるものの定義）
+fn starts_through_bytes(text: &impl TextSource, marks: &[ChangeMark]) -> Vec<usize> {
+    let ranges: Vec<Range<usize>> = marks.iter().map(|mark| mark.bytes(text)).collect();
+    change_starts(text, &ranges)
+}
+
+#[test]
+fn mark_starts_skip_the_bytes_only_where_the_range_cannot_be_empty() {
+    let text = StringText::new("a\nb\nc\n");
+    // 最後の行より前から始まる行のマークは、最初の行
+    assert_eq!(ChangeMark::Modified(1..2).start_line(&text), Some(1));
+    assert_eq!(ChangeMark::Added(2..9).start_line(&text), Some(2));
+    // 最後の行（改行の後ろの空の行）から始まるマークは空の範囲になり、Vim が数える最後の行へ丸める
+    assert_eq!(ChangeMark::Added(3..4).start_line(&text), Some(2));
+    // 古いマークがテキストの外を指していても、テキストの終わりの境目
+    assert_eq!(ChangeMark::Modified(7..8).start_line(&text), Some(2));
+    assert_eq!(ChangeMark::Removed { before: 1 }.start_line(&text), Some(1));
+    let marks = [
+        ChangeMark::Modified(2..3),
+        ChangeMark::Removed { before: 0 },
+        ChangeMark::Added(0..1),
+    ];
+    assert_eq!(mark_starts(&text, &marks), [0, 2]);
+}
+
+proptest! {
+    /// マーク 1 つの始まりの行は、マークを今のバイトの範囲にしてから求めたものと同じ（CRLF・全角の文字・空の行・改行で
+    /// 終わらないテキストでも。Shell が渡す Rope でも）
+    #[test]
+    fn a_mark_start_line_is_the_change_start_of_its_bytes(
+        text in "[a\nあ\r]{0,16}",
+        mark in any_mark(),
+    ) {
+        let string = StringText::new(text.as_str());
+        prop_assert_eq!(
+            mark.start_line(&string),
+            change_start(&string, &mark.bytes(&string)),
+            "{:?}",
+            mark
+        );
+        let rope = crate::text::RopeText::new(&text);
+        prop_assert_eq!(
+            mark.start_line(&rope),
+            change_start(&rope, &mark.bytes(&rope)),
+            "{:?}",
+            mark
+        );
+    }
+
+    /// マークの始まりの行の並びは、マークを今のバイトの範囲にしてから `change_starts` で求めたものと同じ（並びの順・
+    /// 重なり・テキストの外を指す古いマークがあっても）
+    #[test]
+    fn mark_starts_are_the_change_starts_of_the_bytes(
+        text in "[a\nあ\r]{0,16}",
+        marks in proptest::collection::vec(any_mark(), 0..8),
+    ) {
+        let rope = crate::text::RopeText::new(&text);
+        prop_assert_eq!(mark_starts(&rope, &marks), starts_through_bytes(&rope, &marks));
+        let string = StringText::new(text.as_str());
+        prop_assert_eq!(mark_starts(&string, &marks), starts_through_bytes(&string, &marks));
+    }
+
+    /// 計算したマーク（今のテキストと同じ行）でも同じ
+    #[test]
+    fn mark_starts_of_computed_marks_are_the_change_starts_of_their_bytes(
+        old in "[ab\n]{0,12}",
+        new in "[ab\n]{0,12}",
+    ) {
+        let text = StringText::new(new.as_str());
+        let marks = exact(&old, &new);
+        prop_assert_eq!(mark_starts(&text, &marks), starts_through_bytes(&text, &marks));
+    }
+}
+
 // カーソルの行から、戻す印へ
 
 fn on_line(text: &str, ranges: &[Range<usize>], line: usize) -> Option<usize> {

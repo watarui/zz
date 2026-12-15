@@ -70,6 +70,23 @@ impl ChangeMark {
             }
         }
     }
+
+    /// 今のテキスト `text` での、このマークの始まりの行（`change_start(text, &self.bytes(text))` と同じ）。
+    ///
+    /// 足した・変えた行のマークで、最初の行がテキストの最後の行より前なら（ほとんどのマーク）、範囲は空でないので、
+    /// 始まりの行は最初の行そのもの。行の頭を求めずに、行の数だけで決める。そのほか（消した所・最初の行がテキストの
+    /// 最後の行かその後ろ）は、バイトの範囲にして決める
+    #[must_use]
+    pub fn start_line(&self, text: &impl TextSource) -> Option<usize> {
+        if let Self::Added(lines) | Self::Modified(lines) = self
+            && lines.start < lines.end
+            && lines.start + 1 < text.line_count()
+        {
+            // 行の頭は行ごとに増えるので、範囲の頭（最初の行の頭）は終わり（次の行の頭かテキストの終わり）より前
+            return Some(lines.start);
+        }
+        change_start(text, &self.bytes(text))
+    }
 }
 
 /// 変更のまとまり 1 つ: 帯の印と、比べる相手の側の行
@@ -220,6 +237,25 @@ pub fn change_starts(text: &impl TextSource, ranges: &[Range<usize>]) -> Vec<usi
     let mut starts: Vec<usize> = ranges
         .iter()
         .filter_map(|range| change_start(text, range))
+        .collect();
+    starts.sort_unstable();
+    starts.dedup();
+    starts
+}
+
+/// マーク（計算したときの行のまま。今のテキスト `text` に当てる）の始まりの行（0 始まり・昇順・重複なし）。
+/// マークを [`ChangeMark::bytes`] で今のバイトの範囲にしてから [`change_starts`] に渡したものと同じ。
+///
+/// マークが多くても軽くするため、行の頭を求めずに決まるマーク（[`ChangeMark::start_line`]）は、行の番号だけで
+/// 決める（テキストが変わるたびに、キーを渡す前に呼ぶ）
+#[must_use]
+pub fn mark_starts<'a>(
+    text: &impl TextSource,
+    marks: impl IntoIterator<Item = &'a ChangeMark>,
+) -> Vec<usize> {
+    let mut starts: Vec<usize> = marks
+        .into_iter()
+        .filter_map(|mark| mark.start_line(text))
         .collect();
     starts.sort_unstable();
     starts.dedup();

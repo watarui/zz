@@ -16,7 +16,8 @@
 //!
 //! 出している印は、計算したときの行のまま描く（計算し直すまでの間に編集に追従させない）。印を押した所から当たる印を探すのも（[`TextPane::mark_press`]）、`]c` `[c` の行き先も
 //! （[`TextPane::change_starts`]）、変更を戻す置き換えも（[`TextPane::restoration`]）、出している印の行を今の
-//! テキストのバイトの範囲にして、Core の関数で決める。
+//! テキストに当てて、Core の関数で決める（`]c` `[c` の行き先は、キーを渡す前に求めるので、マークが数万あっても、
+//! 行の頭を求めずに済むマークは行の番号だけで決める。Core の `mark_starts`）。
 
 use std::time::Duration;
 
@@ -26,7 +27,7 @@ use std::ops::Range;
 use zz_core::app::change_marks::{
     BaseOutcome, BaseSource, ChangeHunk, ChangeMark, ChangeMarks, ChangeMarksBodyKind,
     ChangeMarksEffect, ChangeMarksEvent, FileKind, MarkPress, MarkTarget, Restoration, RowHalf,
-    Setting, Tracking, change_starts, marks, restoration,
+    Setting, Tracking, mark_starts, marks, restoration,
 };
 use zz_core::layout::gutter::MarkStrip;
 use zz_core::layout::view::ChangedLines;
@@ -299,12 +300,12 @@ impl TextPane {
     }
 
     /// Vim の `]c` `[c` とパレットの「次の変更」「前の変更」の行き先: 出している印の始まりの行（0 始まり・昇順。
-    /// Core の `change_starts`。印がなければ空）
+    /// Core の `mark_starts`。マークがなければ空）
     pub(crate) fn change_starts(&mut self) -> Vec<usize> {
         if let Some(starts) = &self.changes.starts {
             return starts.clone();
         }
-        let starts = change_starts(&self.text, &self.change_ranges());
+        let starts = mark_starts(&self.text, self.changes.hunks.iter().map(|hunk| &hunk.mark));
         self.changes.starts = Some(starts.clone());
         starts
     }
