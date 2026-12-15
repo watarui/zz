@@ -45,20 +45,19 @@ use gpui_kit::{Action, OsAction};
 
 use crate::actions::RevertChange;
 use crate::actions::{
-    COMMAND_LINE_CONTEXT, CancelCommandLine, ClearFilter, CloseFind, CloseOtherTabs, CloseSort,
-    CloseTab, CloseTabsToRight, CompareWithClipboard, CompareWithFile, CompareWithHead,
-    CompareWithSaved, CopyPath, DeleteColumns, DeleteRows, FILTER_CONTEXT, FIND_BAR_CONTEXT,
-    FilterByCellValue, FindNext, FindPrevious, FitColumnWidths, FocusNextFindField,
-    FocusPreviousFindField, FreezeColumns, GoToFile, InsertColumnLeft, InsertColumnRight,
-    InsertRowAbove, InsertRowBelow, NewTab, NextDiffChange, NextTab, NoHeaderRow, OpenAppMenu,
-    OpenFile, OpenFilter, OpenFind, OpenLog, OpenReplace, OpenSettings, OpenSort, OpenSyntaxFolder,
-    OpenThemesFolder, PREVIEW_CONTEXT, PreviousDiffChange, PreviousTab, Quit, ReloadFile,
-    ReopenClosedTab, ResetColumnWidths, RevealInFileManager, SORT_CONTEXT, Save, SaveAs,
-    SaveOverwriting, SelectNextOccurrence, SelectTheme, ShowKeys, TABLE_CONTEXT,
-    TEXT_WITHOUT_VIM_CONTEXT, ToggleDiffLayout, ToggleDiffScope, ToggleHighlight, ToggleInvisibles,
-    ToggleLineNumbers, TogglePin, TogglePreview, ToggleReadOnly, ToggleSearchEverywhere,
-    ToggleSoftWrap, ToggleTable, ToggleVim, UnfreezeColumns, UseSelectionForFind,
-    UseThisRowAsHeader, VIM_INSERT_CONTEXT,
+    ClearFilter, CloseFind, CloseOtherTabs, CloseSort, CloseTab, CloseTabsToRight,
+    CompareWithClipboard, CompareWithFile, CompareWithHead, CompareWithSaved, CopyPath,
+    DeleteColumns, DeleteRows, FILTER_CONTEXT, FIND_BAR_CONTEXT, FilterByCellValue, FindNext,
+    FindPrevious, FitColumnWidths, FocusNextFindField, FocusPreviousFindField, FreezeColumns,
+    GoToFile, InsertColumnLeft, InsertColumnRight, InsertRowAbove, InsertRowBelow, NewTab,
+    NextDiffChange, NextTab, NoHeaderRow, OpenAppMenu, OpenFile, OpenFilter, OpenFind, OpenLog,
+    OpenReplace, OpenSettings, OpenSort, OpenSyntaxFolder, OpenThemesFolder, PREVIEW_CONTEXT,
+    PreviousDiffChange, PreviousTab, Quit, ReloadFile, ReopenClosedTab, ResetColumnWidths,
+    RevealInFileManager, SORT_CONTEXT, Save, SaveAs, SaveOverwriting, SelectNextOccurrence,
+    SelectTheme, ShowKeys, TABLE_CONTEXT, TEXT_WITHOUT_VIM_CONTEXT, ToggleDiffLayout,
+    ToggleDiffScope, ToggleHighlight, ToggleInvisibles, ToggleLineNumbers, TogglePin,
+    TogglePreview, ToggleReadOnly, ToggleSearchEverywhere, ToggleSoftWrap, ToggleTable, ToggleVim,
+    UnfreezeColumns, UseSelectionForFind, UseThisRowAsHeader, VIM_INSERT_CONTEXT,
 };
 
 use zz_core::app::change_marks::BaseSource;
@@ -614,7 +613,6 @@ const LISTS: &[Option<&str>] = &[
 const FIND_FIELDS: &[Option<&str>] = &[Some("FindBar > Input")];
 
 const FIND_BAR: &[Option<&str>] = &[Some(FIND_BAR_CONTEXT)];
-const COMMAND_LINE: &[Option<&str>] = &[Some(COMMAND_LINE_CONTEXT)];
 const TABLE: &[Option<&str>] = &[Some(TABLE_CONTEXT)];
 const PREVIEW: &[Option<&str>] = &[Some(PREVIEW_CONTEXT)];
 const FILTER: &[Option<&str>] = &[Some(FILTER_CONTEXT)];
@@ -669,12 +667,11 @@ pub fn leader(config: &AppConfig) -> Leader {
 /// 文脈の、キーの一覧での呼び名（英語）。文脈なしを含めば `None`（どこでも）。
 /// 表で使う文脈の組は、どれもここに名前がある（テストで見張る）
 pub fn scope_name(contexts: &[Option<&str>]) -> Option<&'static str> {
-    let names: [(&[Option<&str>], &'static str); 11] = [
+    let names: [(&[Option<&str>], &'static str); 10] = [
         (INPUT_ONLY, "Text fields"),
         (LISTS, "Lists"),
         (FIND_FIELDS, "Find Bar fields"),
         (FIND_BAR, "Find Bar"),
-        (COMMAND_LINE, "Vim command line"),
         (TABLE, "Table view"),
         (PREVIEW, "Markdown preview"),
         (FILTER, "Filter Bar"),
@@ -1527,11 +1524,6 @@ pub fn commands() -> Vec<CommandRow> {
                 &["compare [c"],
             )
             .menu_as_palette(MenuGroup::ViewDiff),
-        // MARK: Vim のコマンドライン
-        command(CommandId::CancelCommandLine, CancelCommandLine)
-            .key_in(COMMAND_LINE, Exact("escape"))
-            .key_in(COMMAND_LINE, Exact("ctrl-["))
-            .about("Close the Vim Command Line"),
         // MARK: 一覧と入力欄のキー
         // 一覧で Ctrl-N / Ctrl-P で上下に選ぶ。Linux の Ctrl-P（ファイルの検索）より後ろに置き、一覧の中ではこちらを効かせる
         command(CommandId::ListSelectDown, SelectDown)

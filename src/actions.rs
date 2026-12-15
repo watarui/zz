@@ -110,9 +110,6 @@ gpui_kit::actions!(
         // 変更箇所の印（`text_tab::change_marks`）
         /// カーソルのある行の変更を、比べる相手（HEAD か保存済みのファイル）の中身に戻す
         RevertChange,
-        // Vim のコマンドライン（`text_tab::command_line`）
-        /// コマンドラインを閉じる（`Escape`）
-        CancelCommandLine,
         // 表示の切り替え（`view_toggles`）
         ToggleSoftWrap,
         ToggleLineNumbers,
@@ -161,9 +158,6 @@ gpui_kit::actions!(
 
 /// 検索バーのキーの文脈（`Escape` で閉じる）
 pub const FIND_BAR_CONTEXT: &str = "FindBar";
-
-/// Vim のコマンドラインのキーの文脈
-pub const COMMAND_LINE_CONTEXT: &str = "VimCommandLine";
 
 /// 表表示のキーの文脈（コピー・ペーストなどのショートカットを割り当てる）
 pub const TABLE_CONTEXT: &str = "Table";

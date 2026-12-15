@@ -128,8 +128,6 @@ command_ids! {
     ToggleDiffScope => "diff.toggle_scope",
     NextDiffChange => "diff.next_change",
     PreviousDiffChange => "diff.previous_change",
-    // Vim のコマンドライン
-    CancelCommandLine => "command_line.cancel",
     // 一覧と入力欄のキー
     ListSelectDown => "list.select_down",
     ListSelectUp => "list.select_up",
