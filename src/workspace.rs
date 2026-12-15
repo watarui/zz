@@ -1215,7 +1215,8 @@ impl Workspace {
     }
 
     /// 読めた、まだ画面を作っていなかったタブ `id` の仮の画面に、読んだものを入れ（[`Self::populate`]。画面は作り直さず、
-    /// フォーカスも置き直さない。読み込み中に置くよう頼まれた位置があれば置く）、`then` に従う
+    /// フォーカスも置き直さない。読み込み中に置くよう頼まれた位置があれば置く）、`then` に従う。テキストのタブに
+    /// 差し替えたなら、書く・比べるのは、差し替えたテキストのタブ
     fn show_loaded(
         &mut self,
         id: TabId,
@@ -1228,26 +1229,20 @@ impl Workspace {
             return;
         };
         let position = self.positions_after_load.remove(&id);
-        // 読み終えたら書く・比べるタブは、文書の画面のまま（読み終えてから書く・比べる段取りは、文書の画面にだけ
-        // つないである）
-        match then {
-            AfterLoad::Show => self.populate(id, &view, loaded.open, position, window, cx),
-            AfterLoad::Write(..) | AfterLoad::Compare(_) => {
-                self.populate_document(id, &view, loaded.open, position, window, cx);
-            }
-        }
+        self.populate(id, &view, loaded.open, position, window, cx);
         // 残した本文を戻せなかった（ファイルのタブはディスクのファイルで、無題のタブは空で開いた）
         if let Some(problem) = loaded.problem {
             self.post_notice(Shown::error(&problem), cx);
         }
+        let Some(content) = self.content(id).cloned() else {
+            return;
+        };
         match then {
             AfterLoad::Show => {}
             AfterLoad::Write(overwrite, report) => {
-                view.update(cx, |view, cx| {
-                    view.write_in_batch(overwrite, report, window, cx);
-                });
+                write_all::write_in_batch(&content, overwrite, report, window, cx);
             }
-            AfterLoad::Compare(new) => self.compare_with_loaded(&view, new, id, window, cx),
+            AfterLoad::Compare(new) => self.compare_with_loaded(&content, new, id, window, cx),
         }
     }
 

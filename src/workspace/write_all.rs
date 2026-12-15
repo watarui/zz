@@ -11,7 +11,7 @@
 
 use std::path::Path;
 
-use gpui_kit::{Context, Window};
+use gpui_kit::{App, Context, Window};
 use zz_core::app::document::{SaveForce, SaveVerdict};
 use zz_core::app::status_notice::Severity;
 use zz_core::message;
@@ -87,17 +87,7 @@ impl Workspace {
             }
         }
         for (content, report) in contents {
-            match content {
-                TabContent::Document(view) => view.update(cx, |view, cx| {
-                    view.write_in_batch(overwrite, report, window, cx);
-                }),
-                TabContent::Text(tab) => tab.update(cx, |tab, cx| {
-                    let title = tab.title();
-                    let changed = Box::new(move || report.skip(Skipped::ChangedElsewhere(title)));
-                    tab.write_in_batch(overwrite, changed, window, cx);
-                }),
-                TabContent::Diff(_) => {}
-            }
+            write_in_batch(&content, overwrite, report, window, cx);
         }
         cx.spawn(async move |this, cx| {
             let mut skipped = Vec::new();
@@ -139,6 +129,28 @@ impl Workspace {
         if !problems.is_empty() {
             self.post_notice(Shown::joined(&problems, Severity::Error), cx);
         }
+    }
+}
+
+/// `:wa` で、タブ `content`（文書の画面かテキストのタブ）を書く。ほかで書き換えられていて書かなかったら、そのタブ
+/// では知らせずに `report` に送る（まだ画面を作っていなかったタブは、読み終えてから: `Workspace::show_loaded`）
+pub(super) fn write_in_batch(
+    content: &TabContent,
+    overwrite: Overwrite,
+    report: BatchReport,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    match content {
+        TabContent::Document(view) => view.update(cx, |view, cx| {
+            view.write_in_batch(overwrite, report, window, cx);
+        }),
+        TabContent::Text(tab) => tab.update(cx, |tab, cx| {
+            let title = tab.title();
+            let changed = Box::new(move || report.skip(Skipped::ChangedElsewhere(title)));
+            tab.write_in_batch(overwrite, changed, window, cx);
+        }),
+        TabContent::Diff(_) => {}
     }
 }
 

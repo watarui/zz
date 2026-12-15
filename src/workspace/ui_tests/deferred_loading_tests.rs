@@ -27,13 +27,13 @@ use crate::registry::Compare;
 use crate::workspace::{Remembered, Workspace};
 use zz_core::config::AppConfig;
 
-fn run_command(cx: &mut VisualTestContext, command: &str) {
+pub(super) fn run_command(cx: &mut VisualTestContext, command: &str) {
     press(cx, ":");
     input(cx, command);
     press(cx, "enter");
 }
 
-fn host() -> Arc<MemoryHost> {
+pub(super) fn host() -> Arc<MemoryHost> {
     Arc::new(
         MemoryHost::default()
             .with_file("/w/a.txt", "alpha\n")
@@ -42,7 +42,7 @@ fn host() -> Arc<MemoryHost> {
 }
 
 /// 保存していない変更 `text` を残したファイルのタブ（本文は、セッションの本文のファイルに置く: [`saved_text`]）
-fn edited(host: &MemoryHost, id: u128, path: &str, text: &str) -> SessionTab {
+pub(super) fn edited(host: &MemoryHost, id: u128, path: &str, text: &str) -> SessionTab {
     let mut session_tab = file(id, path);
     session_tab.snapshot.changes = Changes::Unsaved;
     session_tab.text = Some(saved_text(host, id, text));
@@ -50,7 +50,7 @@ fn edited(host: &MemoryHost, id: u128, path: &str, text: &str) -> SessionTab {
 }
 
 /// セッションの本文のファイル `/s/<id>.txt` に置いた本文 `text`（読むのは `/s` のレーン）
-fn saved_text(host: &MemoryHost, id: u128, text: &str) -> SessionText {
+pub(super) fn saved_text(host: &MemoryHost, id: u128, text: &str) -> SessionText {
     let path = format!("/s/{id}.txt");
     host.put_session_text(&path, text.as_bytes());
     let len = u64::try_from(text.len()).expect("a short text");
@@ -63,7 +63,7 @@ fn saved_text(host: &MemoryHost, id: u128, text: &str) -> SessionText {
 }
 
 /// 止めていたレーン `lanes` を離し、預かっていた仕事を実行して結果を渡す（そのあとに頼んだ仕事は、その場で実行する）
-fn release_reads(host: &MemoryHost, lanes: &[&str], cx: &mut VisualTestContext) {
+pub(super) fn release_reads(host: &MemoryHost, lanes: &[&str], cx: &mut VisualTestContext) {
     for lane in lanes {
         host.release_lane(lane);
     }
@@ -92,7 +92,7 @@ fn document_notice(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) ->
 }
 
 /// タブバーに出す名前（並びの順）
-fn titles(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Vec<String> {
+pub(super) fn titles(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Vec<String> {
     workspace.read_with(cx, |workspace, cx| {
         workspace
             .slots_in_order()
@@ -102,7 +102,7 @@ fn titles(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Vec<Stri
 }
 
 /// 終了するときと同じく、すぐに書き出す
-fn persist_now(
+pub(super) fn persist_now(
     workspace: &Entity<Workspace>,
     host: &MemoryHost,
     cx: &mut VisualTestContext,
@@ -111,7 +111,11 @@ fn persist_now(
     host.last_session().expect("the session is written")
 }
 
-fn compare_with_tab(workspace: &Entity<Workspace>, cx: &mut VisualTestContext, id: u128) {
+pub(super) fn compare_with_tab(
+    workspace: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+    id: u128,
+) {
     cx.update(|window, cx| {
         workspace.update(cx, |workspace, cx| {
             workspace.compare(Compare::Tab(TabId::new(id)), window, cx);

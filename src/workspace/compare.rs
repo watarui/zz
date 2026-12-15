@@ -131,24 +131,20 @@ impl Workspace {
         self.open_diff_or_tell(old, new, with, None, window, cx);
     }
 
-    /// 比べる相手のタブを裏で読み終えた（[`Workspace::load_deferred`]）: 頼んだときの選んでいたタブ（変更後）の中身
-    /// `new` と比べて、差分ビューアを開く
+    /// 比べる相手のタブ `id` を裏で読み終えた（[`Workspace::load_deferred`]。中身 `other` は、文書の画面かテキストの
+    /// タブ）: 頼んだときの選んでいたタブ（変更後）の中身 `new` と比べて、差分ビューアを開く
     pub(super) fn compare_with_loaded(
         &mut self,
-        other: &Entity<DocumentView>,
+        other: &TabContent,
         new: Compared,
         id: TabId,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.open_diff_or_tell(
-            Ok(document_side(other, cx)),
-            new,
-            Compare::Tab(id),
-            None,
-            window,
-            cx,
-        );
+        let Some(old) = side_of(other, cx) else {
+            return;
+        };
+        self.open_diff_or_tell(Ok(old), new, Compare::Tab(id), None, window, cx);
     }
 
     /// 変更箇所の印を押した: `content` のタブ（変更後。文書の画面かテキストのタブ）を、印と同じ相手（保存されている
