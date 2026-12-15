@@ -1607,6 +1607,7 @@ mod external_change;
 mod find_bar;
 mod git;
 mod insert_mode;
+mod languages;
 mod large_text;
 mod leader;
 #[cfg(target_os = "linux")]

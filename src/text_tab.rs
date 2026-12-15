@@ -424,6 +424,11 @@ impl TextTab {
         self.editor.set_settings(settings);
         self.editor.set_key_style(config.keymap);
         self.config = config;
+        // 言語の定義ファイルを読み直していれば、同じ名前の新しい定義に差し替えて色を付け直す
+        let languages = crate::languages::current();
+        if let Some(language) = languages.by_name(self.document.language().name()) {
+            self.send_document(DocumentEvent::DefinitionReloaded(language), window, cx);
+        }
         let options = self.pane_options();
         self.pane
             .update(cx, |pane, cx| pane.set_options(options, cx));

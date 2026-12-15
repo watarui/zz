@@ -47,18 +47,6 @@ impl Applied {
         }
     }
 
-    /// インデントの線を出しているか（テストで確かめる）
-    #[cfg(test)]
-    pub(super) fn indent_guides(&self) -> bool {
-        self.indent_guides
-    }
-
-    /// ハイライトに設定している言語（テストで確かめる）
-    #[cfg(test)]
-    pub(super) fn language(&self) -> &Language {
-        &self.language
-    }
-
     /// 差し込んだ列の色（テストで確かめる）
     #[cfg(test)]
     pub(super) fn column_colors(&self) -> &ColumnColors {
