@@ -442,18 +442,20 @@ fn paint_change_marks(
 }
 
 /// ルーラー: スクロールバーの溝の変更箇所のマーク（変更の種類の色）と、検索バーの一致のマーク（本文の一致の塗りと
-/// 同じ色）。四角は Core が決める
+/// 同じ色）。四角は Core が決める（不透明な色の種類は、重なるマークを 1 つの四角にまとめて描く）
 fn paint_ruler(window: &mut Window, bounds: Bounds<Pixels>, frame: &Frame, colors: &Colors) {
     let track = input::track(bounds);
-    let marks = frame
-        .list
-        .scrollbar
-        .ruler(f32::from(track.size.width), f32::from(track.size.height));
+    let color = |kind| match kind {
+        MarkKind::Change(kind) => colors.change(kind),
+        MarkKind::Match => colors.other_match,
+    };
+    let marks = frame.list.scrollbar.ruler(
+        f32::from(track.size.width),
+        f32::from(track.size.height),
+        |kind| color(kind).a >= 1.0,
+    );
     for mark in marks {
-        let color = match mark.kind {
-            MarkKind::Change(kind) => colors.change(kind),
-            MarkKind::Match => colors.other_match,
-        };
+        let color = color(mark.kind);
         let rect = mark.rect;
         window.paint_quad(fill(
             Bounds::new(

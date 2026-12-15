@@ -435,7 +435,7 @@ fn ruler_marks_are_placed_in_their_lanes() {
         ],
     };
     let rects: Vec<Rect> = bar
-        .ruler(12.0, 200.0)
+        .ruler(12.0, 200.0, |_| true)
         .iter()
         .map(|found| found.rect)
         .collect();
@@ -462,6 +462,128 @@ fn ruler_marks_are_placed_in_their_lanes() {
             },
         ]
     );
+}
+
+/// 不透明な色の種類は、続けて描く同じ種類のマークのうち、縦に重なるか接するものを 1 つの四角にまとめる。間に
+/// 違う種類のマークを描くとき・透ける色の種類は、まとめない
+#[test]
+fn opaque_ruler_marks_of_a_kind_merge_where_they_meet() {
+    let mark = |kind, top, bottom| RulerMark { kind, top, bottom };
+    let (added, modified) = (
+        MarkKind::Change(ChangeKind::Added),
+        MarkKind::Change(ChangeKind::Modified),
+    );
+    let bar = Scrollbar {
+        thumb_top: 0.0,
+        thumb_bottom: 0.5,
+        marks: vec![
+            mark(added, 0.0, 0.25),
+            // 接する
+            mark(added, 0.25, 0.375),
+            // 重なる低いマーク（真ん中を保って伸ばした 6 px が、前のマークの終わりにかかる）
+            mark(added, 0.38, 0.38),
+            mark(modified, 0.5, 0.625),
+            // 間に違う種類を描いたので、前の足した行のマークとはまとめない
+            mark(added, 0.625, 0.75),
+            mark(MarkKind::Match, 0.75, 0.875),
+            mark(MarkKind::Match, 0.875, 1.0),
+        ],
+    };
+    let opaque = |kind| kind != MarkKind::Match;
+    let rects: Vec<(MarkKind, f32, f32)> = bar
+        .ruler(12.0, 200.0, opaque)
+        .iter()
+        .map(|found| (found.kind, found.rect.y, found.rect.y + found.rect.height))
+        .collect();
+    assert_eq!(
+        rects,
+        [
+            (added, 0.0, 79.0),
+            (modified, 100.0, 125.0),
+            (added, 125.0, 150.0),
+            (MarkKind::Match, 150.0, 175.0),
+            (MarkKind::Match, 175.0, 200.0),
+        ]
+    );
+    // どれも透ける色なら、マーク 1 つに 1 つ
+    assert_eq!(bar.ruler(12.0, 200.0, |_| false).len(), bar.marks.len());
+}
+
+/// 溝を塗った結果: 画素の真ん中（1/4 px ごと）ごとに、塗った順の色の重なり。不透明な色は下を消すので、最後の
+/// 不透明な塗りより下は捨てる（四角は上端と左端を含み、下端と右端を含まない。GPU が画素の真ん中で決めるのと同じ）
+fn painted(
+    rects: &[RulerRect],
+    opaque: impl Fn(MarkKind) -> bool,
+    width: u16,
+    track: u16,
+) -> Vec<Vec<MarkKind>> {
+    let quarters = |length: u16| (0..length * 4).map(|at| f32::from(at) / 4.0);
+    let mut pixels = Vec::new();
+    for x in quarters(width) {
+        for y in quarters(track) {
+            let mut stack: Vec<MarkKind> = rects
+                .iter()
+                .filter(|found| {
+                    let rect = found.rect;
+                    (rect.x..rect.x + rect.width).contains(&x)
+                        && (rect.y..rect.y + rect.height).contains(&y)
+                })
+                .map(|found| found.kind)
+                .collect();
+            if let Some(cover) = stack.iter().rposition(|&kind| opaque(kind)) {
+                stack.drain(..cover);
+            }
+            pixels.push(stack);
+        }
+    }
+    pixels
+}
+
+fn any_mark_kind() -> impl Strategy<Value = MarkKind> {
+    prop_oneof![
+        Just(MarkKind::Change(ChangeKind::Added)),
+        Just(MarkKind::Change(ChangeKind::Modified)),
+        Just(MarkKind::Change(ChangeKind::Removed)),
+        Just(MarkKind::Match),
+    ]
+}
+
+proptest! {
+    /// まとめた四角を塗っても、マーク 1 つに 1 つの四角を塗ったのと同じ絵になる（不透明と透ける色が混ざっても。
+    /// 位置は 1/64 ごとにして、四角の端の計算に丸めが入らないようにする）
+    #[test]
+    fn merged_ruler_marks_paint_the_same_picture(
+        marks in proptest::collection::vec((any_mark_kind(), 0u8..=64, 0u8..=8), 0..24),
+        opaque in proptest::collection::vec(proptest::bool::ANY, 4),
+    ) {
+        let index = |kind| match kind {
+            MarkKind::Change(ChangeKind::Added) => 0,
+            MarkKind::Change(ChangeKind::Modified) => 1,
+            MarkKind::Change(ChangeKind::Removed) => 2,
+            MarkKind::Match => 3,
+        };
+        let opaque = |kind| opaque[index(kind)];
+        let bar = Scrollbar {
+            thumb_top: 0.0,
+            thumb_bottom: 1.0,
+            marks: marks
+                .iter()
+                .map(|&(kind, top, length)| RulerMark {
+                    kind,
+                    top: f32::from(top) / 64.0,
+                    bottom: (f32::from(top) + f32::from(length)) / 64.0,
+                })
+                .collect(),
+        };
+        let (width, track) = (12, 64);
+        let one_each = bar.ruler(f32::from(width), f32::from(track), |_| false);
+        prop_assert_eq!(one_each.len(), bar.marks.len());
+        let merged = bar.ruler(f32::from(width), f32::from(track), opaque);
+        prop_assert_eq!(
+            painted(&merged, opaque, width, track),
+            painted(&one_each, opaque, width, track)
+        );
+    }
 }
 
 /// つまみの位置は、測っていない行を画面の行 1 つと数えた見積もり

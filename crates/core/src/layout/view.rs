@@ -300,7 +300,7 @@ pub struct RulerMark {
 /// ルーラーのマークの最低の高さ（px）。これより低いマークは、真ん中を保って伸ばす
 pub const RULER_MIN_MARK_HEIGHT: f32 = 6.0;
 
-/// ルーラーのマーク 1 つを描く四角（[`Scrollbar::ruler`]）
+/// ルーラーのマーク 1 つを描く四角（[`Scrollbar::ruler`]。不透明な色の種類は、重なるマークをまとめた 1 つのこともある）
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct RulerRect {
     pub kind: MarkKind,
@@ -345,9 +345,19 @@ impl Scrollbar {
 
     /// 幅 `width` px・長さ `track` px の溝に描く、ルーラーのマークの四角（[`Self::marks`] の順。あとのものが前のものの
     /// 上に重なる）。変更箇所のマークは溝の左の 3 分の 1、一致は真ん中の 3 分の 1 に置く（右の 3 分の 1 は空ける）。
-    /// [`RULER_MIN_MARK_HEIGHT`] より低いマークは、真ん中を保って伸ばし、溝の中に収める
+    /// [`RULER_MIN_MARK_HEIGHT`] より低いマークは、真ん中を保って伸ばし、溝の中に収める。
+    ///
+    /// `opaque` が真を返す種類（不透明な色で塗る種類）は、続けて描く同じ種類の四角のうち、縦に重なるか接するものを、
+    /// それらを囲む 1 つの四角にまとめる。不透明な色は下の色を消すので、続けて塗る同じ色の四角は、和を 1 度塗っても
+    /// 同じ絵になる（同じ種類の四角は溝の同じ列にあるので、和も四角）。透ける色は重ねた分だけ濃くなるので、まとめない。
+    /// 大きいテキストを全体で置き換えた直後は変更箇所のマークが数万あるので、描く四角を溝の長さに見合う数に減らす
     #[must_use]
-    pub fn ruler(&self, width: f32, track: f32) -> Vec<RulerRect> {
+    pub fn ruler(
+        &self,
+        width: f32,
+        track: f32,
+        opaque: impl Fn(MarkKind) -> bool,
+    ) -> Vec<RulerRect> {
         let third = width / 3.0;
         let track = track.max(0.0);
         self.marks
@@ -373,7 +383,23 @@ impl Scrollbar {
                     },
                 }
             })
-            .collect()
+            .fold(Vec::new(), |mut painted: Vec<RulerRect>, next| {
+                if let Some(last) = painted.last_mut()
+                    && last.kind == next.kind
+                    && opaque(next.kind)
+                    && next.rect.y <= last.rect.y + last.rect.height
+                    && last.rect.y <= next.rect.y + next.rect.height
+                {
+                    let top = last.rect.y.min(next.rect.y);
+                    let bottom =
+                        (last.rect.y + last.rect.height).max(next.rect.y + next.rect.height);
+                    last.rect.y = top;
+                    last.rect.height = bottom - top;
+                } else {
+                    painted.push(next);
+                }
+                painted
+            })
     }
 
     /// つまみの長さ（px）と、つまみの上端が動ける割合
