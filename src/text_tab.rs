@@ -90,6 +90,8 @@ pub struct TextTab {
     writing: Option<saving::Writing>,
     /// 書いている間・変換の途中に頼まれた、このタブのファイルへの保存
     queued_save: Option<QueuedSave>,
+    /// 変換の途中に頼まれた、ほかのファイルへの保存と写し（変換が終わったら頼まれた順に書く）
+    writes_after_composition: Vec<saving::DeferredWrite>,
     /// 裏で書いている保存と `:w ファイル` の写しの、書き終えた合図と結果（タブを閉じたらウインドウに渡す）
     write_watches: WriteWatches,
     /// `:!` `:r !` `:{範囲}!` で動かしている外部コマンド（[`ex`]）。捨てるとプロセスも止まる（タブを閉じたとき・次の
@@ -195,7 +197,7 @@ impl TextTab {
         cx: &mut Context<Self>,
     ) -> Self {
         let Opened {
-            document,
+            mut document,
             text,
             cursor,
             top_line,
@@ -203,6 +205,8 @@ impl TextTab {
         let cursor = zz_core::text::floor_char_boundary(&text, cursor.min(text.len()));
         let settings = document.vim_settings(&config, crate::registry::leader(&config));
         let mut editor = HeadlessEditor::new(text, cursor, settings);
+        // 改行で終わっているかを、付帯情報が追い始める（空にしてから入れ直したテキストの保存で、終わりの改行を戻す）
+        document.note_text(editor.text());
         // Vim に渡した Event と反応を、文書の画面と同じ行でログに書く（`ex.handled`・`ex.ran`・`vim.handled`）
         editor.on_vim_handled(crate::logger::vim_handled);
         editor.set_key_style(config.keymap);
@@ -255,6 +259,7 @@ impl TextTab {
             host,
             writing: None,
             queued_save: None,
+            writes_after_composition: Vec::new(),
             write_watches: WriteWatches::default(),
             running_command: None,
             status: status_bar::Counted::default(),

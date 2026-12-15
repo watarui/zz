@@ -422,6 +422,27 @@ fn the_added_final_newline_is_one_step_that_keeps_the_cursor() {
     assert_eq!(state(&editor), ("ab\ncd".into(), 3..3));
 }
 
+/// 足しても、選択の一覧はそのまま残る（主の選択・ほかの選択と、それぞれの向き。Vim を使わないときの Shift+矢印や、
+/// 次の同じ語を選んで足した選択）
+#[test]
+fn the_added_final_newline_keeps_every_selection_and_its_direction() {
+    use crate::config::KeyStyle;
+    use crate::text::{Selection, Selections};
+
+    let mut editor = editor("aa bb cc dd");
+    editor.set_key_style(KeyStyle::Plain);
+    let list = vec![
+        Selection::new(0, 2),
+        Selection::new(5, 3),
+        Selection::new(9, 11),
+    ];
+    let selections = Selections::new(list, 1).expect("not empty");
+    let _ = editor.select(&selections);
+    save_adding_final_newline(&mut editor);
+    assert_eq!(editor.text().whole(), "aa bb cc dd\n");
+    assert_eq!(editor.buffer().selections(), &selections);
+}
+
 /// 段を切ると、Vim の段のまとまりの外で続けて打った字（いまの打鍵にはない。Vim でないキーの割り当てを足したときの
 /// 分）も、切る前と後で別の段になる。返す版は今の版
 #[test]

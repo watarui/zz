@@ -37,7 +37,6 @@ mod read_only_entries;
 mod replace_mode;
 mod right_click_menus;
 mod ruler;
-mod saving;
 mod scroll_margin;
 mod search_line;
 mod selection_summary;

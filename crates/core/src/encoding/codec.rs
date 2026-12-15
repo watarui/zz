@@ -629,6 +629,41 @@ mod tests {
         }
     }
 
+    /// 同じ字の別の符号（Shift_JIS の 13 区の「≒」8790）は、読むと同じ字になり、書くと標準の符号（JIS X 0208 の
+    /// 81E0）になる
+    #[test]
+    fn another_code_of_the_same_character_is_written_in_the_standard_code() {
+        let file = decode(&[0x87, 0x90, b'\n', b'a', b'\n']).unwrap();
+        assert_eq!(file, doc("≒\na\n", TextEncoding::ShiftJis, LineEnding::Lf));
+        let bytes = encode(
+            &file.text,
+            TextEncoding::ShiftJis,
+            &SaveLineEndings::Uniform(LineEnding::Lf),
+        )
+        .unwrap();
+        assert_eq!(&bytes[..], &[0x81, 0xE0, b'\n', b'a', b'\n']);
+    }
+
+    /// Shift_JIS の外字（F040）は私用領域の字として読めるが、Shift_JIS では書けない
+    #[test]
+    fn a_user_defined_character_is_read_but_cannot_be_written_back() {
+        let file = decode(&[0xF0, 0x40, b'\n', b'a', b'b', b'c', b'\n']).unwrap();
+        assert_eq!(file.encoding, TextEncoding::ShiftJis);
+        assert_eq!(&*file.text, "\u{e000}\nabc\n");
+        assert_eq!(
+            encode(
+                &file.text,
+                TextEncoding::ShiftJis,
+                &SaveLineEndings::Uniform(LineEnding::Lf)
+            ),
+            Err(EncodeError::Unrepresentable {
+                character: '\u{e000}',
+                offset: 0,
+                encoding: TextEncoding::ShiftJis,
+            })
+        );
+    }
+
     #[test]
     fn fails_when_no_encoding_can_decode() {
         // 0xFF は UTF-8 / Shift_JIS / EUC-JP のいずれでも単独では現れない。

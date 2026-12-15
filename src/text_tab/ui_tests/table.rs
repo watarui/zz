@@ -434,6 +434,27 @@ fn colon_w_saves_the_table_edits(cx: &mut TestAppContext) {
     assert!(shows_table(&tab, cx), "表のまま");
 }
 
+/// 末尾に改行を足す設定なら、表で見ている CSV も、テキストの末尾に足して書く（末尾の改行の後ろは行にしないので、
+/// 表の行は増えない）
+#[gpui_kit::test]
+fn a_csv_shown_as_a_table_gets_a_final_newline(cx: &mut TestAppContext) {
+    let (host, tab, cx) = open_table(cx, "a,b\nc,d", |config| {
+        config.files.final_newline = zz_core::config::FinalNewline::Add;
+    });
+    act(cx, crate::actions::Save);
+    cx.run_until_parked();
+    assert_eq!(file_text(&host, PATH).as_deref(), Some("a,b\nc,d\n"));
+    assert!(shows_table(&tab, cx), "表のまま");
+    render(cx);
+    let (second, third) = cx.update(|window, _| {
+        (
+            window.try_find(cell(1, 0)).is_some(),
+            window.try_find(cell(2, 0)).is_some(),
+        )
+    });
+    assert!(second && !third, "{}", summary(&tab, cx));
+}
+
 // MARK: 絞り込み・並べ替え
 
 #[gpui_kit::test]

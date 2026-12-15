@@ -230,3 +230,23 @@ fn an_untitled_tab_has_no_new_file_mark(cx: &mut TestAppContext) {
     let (_tab, cx) = open(cx, "abc\n");
     assert!(!drawn(cx, NEW_FILE_ID));
 }
+
+/// 新しいファイルとして開いたタブ（`:e` のない名前）は、保存するまで新しいファイルの印を出す（名前の打ち間違いに
+/// 気づくため）。保存したら、親のフォルダを作ってファイルを書き、出さなくなる
+#[gpui_kit::test]
+fn a_new_file_shows_its_mark_until_it_is_saved(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let (workspace, cx) = open_window(cx, &host, None, text_pane_config());
+    keys(cx, ":e /w/sub/new.txt<enter>");
+    cx.run_until_parked();
+    let tab = selected_tab(&workspace, cx);
+    render(cx);
+    assert!(drawn(cx, NEW_FILE_ID), "{}", summary(&tab, cx));
+    assert!(!tab.read_with(cx, |tab, _| tab.has_unsaved_changes()));
+    act(cx, crate::actions::Save);
+    cx.run_until_parked();
+    assert_eq!(host.bytes("/w/sub/new.txt"), Some(Vec::new()));
+    assert_eq!(host.created_folders(), [std::path::PathBuf::from("/w/sub")]);
+    render(cx);
+    assert!(!drawn(cx, NEW_FILE_ID));
+}

@@ -43,6 +43,9 @@ use crate::notices::Shown;
 use crate::paths::RealPath;
 use crate::text_pane::ChangeBase;
 
+/// 変換の途中に頼まれた、ほかのファイルへの書き込み（変換が終わったら [`TextTab::run_queued_save`] が実行する）
+pub(super) type DeferredWrite = Box<dyn FnOnce(&mut TextTab, &mut Window, &mut Context<TextTab>)>;
+
 /// 裏で書いている保存: 書き始めたときに決めて、書き終えたときに使うもの（[`TextTab::write_ended`]）
 pub(super) struct Writing {
     path: PathBuf,
@@ -264,9 +267,16 @@ impl TextTab {
         });
     }
 
-    /// 預かった保存があり、書いている途中でも変換の途中でもなければ、段取りをはじめからする
+    /// 預かった保存があり、書いている途中でも変換の途中でもなければ、段取りをはじめからする。変換の途中に頼まれた
+    /// ほかのファイルへの書き込みは、変換が終わったら書く
     pub(super) fn run_queued_save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.writing.is_some() || self.editor.composition().is_some() {
+        if self.editor.composition().is_some() {
+            return;
+        }
+        for write in std::mem::take(&mut self.writes_after_composition) {
+            write(self, window, cx);
+        }
+        if self.writing.is_some() {
             return;
         }
         if let Some(queued) = self.queued_save.take() {
@@ -512,6 +522,15 @@ impl TextTab {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // 変換の途中なら、確定していない文字を書かないよう、変換が終わってから書く
+        if self.editor.composition().is_some() {
+            log::debug!("file.save_held reason=composing view=text_tab");
+            self.writes_after_composition
+                .push(Box::new(move |this, window, cx| {
+                    this.write_to(path, condition, overwrite, after, window, cx);
+                }));
+            return;
+        }
         let target = if self.document.path() == Some(path.as_path()) {
             WriteTarget::OwnFile
         } else {
@@ -678,6 +697,15 @@ impl TextTab {
     /// テキストを `path`（このタブのファイルでない）に裏で書く。このタブのファイル・保存した版・本文は変えない。
     /// `!` がなければ、書く直前に名前にもう何かあれば書かない（Neovim の E13）
     fn write_copy_to(&mut self, path: PathBuf, overwrite: Overwrite, cx: &mut Context<Self>) {
+        // 変換の途中なら、確定していない文字を写さないよう、変換が終わってから写す
+        if self.editor.composition().is_some() {
+            log::debug!("file.copy_held reason=composing view=text_tab");
+            self.writes_after_composition
+                .push(Box::new(move |this, _, cx| {
+                    this.write_copy_to(path, overwrite, cx);
+                }));
+            return;
+        }
         let Some((payload, _, _)) = self.bytes_to_write() else {
             cx.notify();
             return;
