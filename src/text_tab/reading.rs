@@ -340,10 +340,6 @@ impl TextTab {
                     self.pane
                         .update(cx, |pane, cx| pane.saved_changed(read, cx));
                 }
-                // 読み込み中の仮の画面はないので来ない
-                DocumentEffect::Populate { .. } => {
-                    log::warn!("document.effect_ignored effect=populate view=text_tab");
-                }
                 DocumentEffect::MoveCursor(offset) => {
                     let offset = zz_core::text::floor_char_boundary(
                         self.editor.text(),

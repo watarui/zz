@@ -21,7 +21,6 @@
 use crate::i18n::Message;
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -449,13 +448,6 @@ pub enum DocumentEffect {
     /// ファイルを読み直した中身でテキスト全体を置き換える（利用者の編集ではないので、読み取り専用のタブでも通す）
     Reload {
         text: UserText,
-    },
-    /// 読み込み中のタブ（仮の画面）に、読んだ中身を入れる（利用者の編集ではないので、読み取り専用のタブでも通す）。
-    /// 開くのは編集ではないので、元に戻す履歴は入れた中身から始め（空の中身へは戻れない）、テキストの変化として
-    /// 付帯情報には知らせない（入れた中身が最初の版）。今の [`Document::handle`] は、これを返さない（読み込み中の表示は、
-    /// 読み終えたら Shell がテキストのタブに差し替える）
-    Populate {
-        text: UserText<Arc<str>>,
     },
     MoveCursor(usize),
     /// カーソルの行を画面の真ん中に置く（`zz` と同じ。利用者が頼んだ読み直しのあと: [`Reading::Asked`]）
