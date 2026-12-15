@@ -1545,6 +1545,7 @@ mod looks;
 mod markdown_lists;
 mod measure_large;
 mod menu;
+mod os_notices;
 mod preview;
 mod read_only_entries;
 mod reopen;

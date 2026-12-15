@@ -591,9 +591,11 @@ fn pane_options(document: &Document, config: &AppConfig) -> PaneOptions {
 
 impl Render for TextTab {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // 出ている知らせを、しばらくしたら消す（知らせを出す箇所が多いので、描くときにタイマーを仕掛ける）
+        // 出ている知らせを、しばらくしたら消す（知らせを出す箇所が多いので、描くときにタイマーを仕掛ける）。前に描いて
+        // から出した知らせは、設定が ON なら OS の通知にも出す（文書の画面と同じ）
         let notices_of: fn(&mut Self) -> &mut Notices = |tab| &mut tab.notices;
         self.notices.schedule_clear(notices_of, cx);
+        self.notices.send_os(&self.config, self.host.as_ref(), cx);
         // フォーカスが移るとウインドウごと描き直すので、描くたびに決めて本文の画面に渡す
         let cursor = self.cursor_display(window, cx);
         self.pane.update(cx, |pane, _| pane.display_cursor(cursor));
