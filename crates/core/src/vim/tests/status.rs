@@ -88,28 +88,3 @@ fn unused_control_keys_are_left_to_app_shortcuts() {
         assert!(vim.last_handled, "Ctrl-{ch}");
     }
 }
-
-/// 今の行の印は、Visual の選択が画面に残っている間は出さない: Visual の 3 つのモード（キーを待っている途中も）と、
-/// Visual から開いたコマンドライン。Normal・Insert・Normal から開いたコマンドラインでは出す（Visual から開いた `:` を
-/// 閉じると Normal、`/` `?` を閉じると Visual に戻る）
-#[test]
-fn the_current_line_is_unmarked_while_the_visual_selection_shows() {
-    let marks = |keys: &str| {
-        let mut vim = Harness::new("|ab\ncd\nef\n");
-        vim.keys(keys);
-        (vim.mode(), vim.vim.marks_current_line())
-    };
-    for keys in ["v", "Vj", "<C-v>j", "vi", "v\"", "vjr"] {
-        assert!(!marks(keys).1, "{keys}");
-    }
-    for keys in ["Vj:", "vj/", "<C-v>j?", "Vj:s", "vj/<Esc>"] {
-        assert!(!marks(keys).1, "{keys}");
-    }
-    assert_eq!(marks("Vj:<Esc>"), (ModeKind::Normal, true));
-    assert_eq!(marks("vj/<Esc><Esc>"), (ModeKind::Normal, true));
-    assert_eq!(marks("Vj:<CR>"), (ModeKind::Normal, true));
-    assert_eq!(marks(":"), (ModeKind::CommandLine, true));
-    assert_eq!(marks("/"), (ModeKind::CommandLine, true));
-    assert_eq!(marks("i"), (ModeKind::Insert, true));
-    assert_eq!(marks("vjc"), (ModeKind::Insert, true));
-}

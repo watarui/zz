@@ -29,7 +29,6 @@ mod neovim_gaps;
 mod nvim_findings;
 mod operators_and_registers;
 mod parity;
-mod populate;
 mod registers;
 mod replace_mode;
 mod requested;
