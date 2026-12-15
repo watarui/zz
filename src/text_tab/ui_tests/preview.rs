@@ -1,18 +1,20 @@
-//! Markdown のプレビュー: 切り替え（キー・`<Leader>m`・`:set preview`・メニューの Action）、Markdown でないタブ、
-//! セッションから戻したタブ、プレビューのキー（スクロール・`q`・使い捨てのタブの `q`・打っても変わらない）、
-//! コピー、テキストを変えないこと、プレビューの中の検索（`/` `n` `N` と検索バー）、読み直し、開く・閉じるときに
-//! 見ていた所を保つこと。
+//! Markdown のプレビュー: 切り替え（キー・`<Leader>m`・`:set preview`・メニューの Action・言語）、Markdown でない
+//! タブ、セッションから戻したタブ、見出しの装い、プレビューのキー（スクロール・ホイール・`q`・使い捨てのタブの `q`・
+//! 打っても変わらない）、ログ、コピー、テキストを変えないこと、プレビューの中の検索（`/` `n` `N` と検索バー）、
+//! 読み直し、開く・閉じるときに見ていた所を保つこと、行とブロックの対応を裏で数えること。
 //!
-//! プレビューそのもの（見出しの装い・画像・リンク・ブロックの数え方）は、文書の画面の `markdown_preview` の UI
-//! テストと、Core の `app::preview` のテストが確かめる。
+//! キーの意味（どのキーでどれだけ動くか）とブロックの数え方は、Core の `app::preview` のテストが確かめる。
 
 use std::ops::Range;
 use std::sync::Arc;
 
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{Entity, TestAppContext, VisualTestContext};
-use zz_core::app::document::{Document, DocumentEvent, KnownDisk};
+use gpui_kit::{
+    Entity, Pixels, Point, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext, point, px,
+};
+use zz_core::app::document::{Document, DocumentEvent, KnownDisk, LanguageChoice};
 use zz_core::app::find::FindEvent;
+use zz_core::app::preview::blocks::{BlockLines, MAX_COUNTED_BYTES};
 use zz_core::app::tabs::{Pin, Tab, TabId};
 use zz_core::config::{AppConfig, KeyStyle};
 use zz_core::text::TextSource as _;
@@ -21,10 +23,12 @@ use zz_core::vim::{ModeKind, Toggle, VimOption};
 use super::super::TextTab;
 use super::super::testing::{open_alone, open_window, selected_tab, summary, text_pane_config};
 use super::{message, open_file, text};
-use crate::actions::{OpenFind, OpenReplace, SelectNextOccurrence, TogglePreview};
+use crate::actions::{FindNext, OpenFind, OpenReplace, SelectNextOccurrence, TogglePreview};
 use crate::host::memory::MemoryHost;
 use crate::host::{Session, SessionTab};
-use crate::test_support::{act, clipboard, keys, press, primary, set_clipboard};
+use crate::test_support::{
+    LogLine, act, capture_log, clipboard, keys, press, primary, set_clipboard,
+};
 
 const PATH: &str = "/nonexistent/zz/a.md";
 const NOTES: &str = "# Title\n\nSome *text*.\n";
@@ -120,6 +124,94 @@ fn long_notes(count: usize) -> String {
         .collect()
 }
 
+/// 見せているプレビューを読む
+fn read_preview<R>(
+    tab: &Entity<TextTab>,
+    cx: &mut VisualTestContext,
+    read: impl FnOnce(&crate::preview_pane::PreviewPane, &gpui_kit::App) -> R,
+) -> R {
+    cx.update(|_, cx| {
+        let pane = tab.read(cx).preview_pane().expect("プレビューで見せている");
+        read(pane.read(cx), cx)
+    })
+}
+
+/// プレビューが数え終えた、行と対応を取ったブロックの数（数えている途中・数えないなら `None`）。実行器を進めずに読む
+fn counted_blocks(tab: &Entity<TextTab>, cx: &mut VisualTestContext) -> Option<usize> {
+    read_preview(tab, cx, |pane, _| pane.counted_blocks())
+}
+
+/// プレビューが覚えている埋め込みの画像の数。描いてから読む
+fn remembered_images(tab: &Entity<TextTab>, cx: &mut VisualTestContext) -> usize {
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        window.refresh();
+        window.render_frame(cx);
+    });
+    read_preview(tab, cx, |pane, _| pane.remembered_images())
+}
+
+/// プレビューの中で選んでいる文字
+fn preview_selection(tab: &Entity<TextTab>, cx: &mut VisualTestContext) -> String {
+    read_preview(tab, cx, crate::preview_pane::PreviewPane::selected_text)
+}
+
+/// プレビューのブロック `ix` の頭が、見えている所の上からどれだけ下にあるかと、一覧の項目の数。送り終えるまで描いて
+/// から読む
+fn item_top(tab: &Entity<TextTab>, cx: &mut VisualTestContext, ix: usize) -> (Option<f32>, usize) {
+    frames(cx);
+    read_preview(tab, cx, |pane, cx| {
+        let (top, count) = pane.item_top(ix, cx);
+        (top.map(f32::from), count)
+    })
+}
+
+/// 本文の画面でカーソルの行が見えている高さ（本文の上から）
+fn cursor_height(tab: &Entity<TextTab>, cx: &mut VisualTestContext) -> f32 {
+    frames(cx);
+    cx.update(|_, cx| {
+        f32::from(
+            tab.read(cx)
+                .pane()
+                .read(cx)
+                .cursor_top()
+                .expect("カーソルを描いた"),
+        )
+    })
+}
+
+/// 使い捨てのタブ（キーの一覧。中身 `text`）を、プレビューで出す（ウインドウにはタブだけを出す）
+fn open_disposable<'a>(
+    cx: &'a mut TestAppContext,
+    text: &str,
+) -> (Entity<TextTab>, &'a mut VisualTestContext) {
+    let host = Arc::new(MemoryHost::default());
+    let config = text_pane_config();
+    let markdown = crate::languages::current()
+        .by_name("Markdown")
+        .unwrap_or_default();
+    let mut opened = super::super::Opened::disposable(text, markdown);
+    let _ = opened.document.handle(
+        DocumentEvent::SetOption(VimOption::Preview, Toggle::On),
+        &config,
+    );
+    open_alone(cx, &host, opened, config)
+}
+
+/// 言語のメニューで `name` の言語にする（CSV は表で見せる）
+fn choose(tab: &Entity<TextTab>, cx: &mut VisualTestContext, name: &str) {
+    let language = crate::languages::current()
+        .by_name(name)
+        .unwrap_or_default();
+    let choice = LanguageChoice::of(&language, true);
+    cx.update(|window, cx| {
+        tab.update(cx, |tab, cx| {
+            tab.send_document(DocumentEvent::Choose(choice), window, cx);
+        });
+    });
+    cx.run_until_parked();
+}
+
 // ---- 切り替え ----
 
 #[gpui_kit::test]
@@ -173,17 +265,7 @@ fn q_goes_back_to_the_text(cx: &mut TestAppContext) {
 /// 使い捨てのタブ（キーの一覧）は、プレビューの `q` でテキストに戻らず、閉じるよう頼む
 #[gpui_kit::test]
 fn q_closes_a_disposable_tab_in_the_preview(cx: &mut TestAppContext) {
-    let host = Arc::new(MemoryHost::default());
-    let config = text_pane_config();
-    let markdown = crate::languages::current()
-        .by_name("Markdown")
-        .unwrap_or_default();
-    let mut opened = super::super::Opened::disposable(NOTES, markdown);
-    let _ = opened.document.handle(
-        DocumentEvent::SetOption(VimOption::Preview, Toggle::On),
-        &config,
-    );
-    let (tab, cx) = open_alone(cx, &host, opened, config);
+    let (tab, cx) = open_disposable(cx, NOTES);
     assert!(previews(&tab, cx), "{}", summary(&tab, cx));
     assert!(tab.read_with(cx, |tab, _| tab.is_disposable()));
     let closed = std::rc::Rc::new(std::cell::Cell::new(false));
@@ -257,6 +339,79 @@ fn a_tab_kept_in_the_preview_comes_back_in_a_text_tab_in_the_preview(cx: &mut Te
     assert_eq!(text(&tab, cx), NOTES);
 }
 
+/// プレビューのまま言語を CSV（表）にして Markdown に戻すと、またプレビューで見せる
+#[gpui_kit::test]
+fn switching_the_language_to_csv_and_back_shows_the_preview_again(cx: &mut TestAppContext) {
+    let (_, tab, cx) = open(cx, "a,b\nc,d\n");
+    press(cx, toggle_key());
+    choose(&tab, cx, "CSV");
+    assert!(!previews(&tab, cx));
+    assert!(tab.read_with(cx, |tab, _| tab.shows_table()));
+    choose(&tab, cx, "Markdown");
+    assert!(tab.read_with(cx, |tab, _| !tab.shows_table()));
+    assert!(previews(&tab, cx), "{}", summary(&tab, cx));
+}
+
+// ---- 装い ----
+
+/// プレビューの見出しは、どの段もエディタの見出しと同じ色付けのキー（`title`）の色で、少なくとも太字で描く。H1・H2
+/// は下に線（テーマの枠の色）。`title` がなければ本文の色
+#[gpui_kit::test]
+fn headings_take_the_title_color_and_bold(cx: &mut TestAppContext) {
+    use gpui_kit::component::ActiveTheme as _;
+    let (_, _, cx) = open(cx, NOTES);
+    cx.update(|_, cx| {
+        let style = crate::preview_pane::preview_style(cx);
+        let theme = cx.theme();
+        let title = theme.highlight_theme.style.syntax.style("title");
+        let color = title
+            .and_then(|title| title.color)
+            .unwrap_or(theme.foreground);
+        let weight = crate::preview_pane::heading_weight(title.and_then(|title| title.font_weight));
+        for level in 1..=6 {
+            let heading = style.heading(level);
+            assert_eq!(heading.text.color, Some(color), "H{level}");
+            assert_eq!(heading.text.font_weight, Some(weight), "H{level}");
+            let underlined = heading.border_widths.bottom.is_some();
+            assert_eq!(underlined, level <= 2, "H{level}");
+            if underlined {
+                assert_eq!(heading.border_color, Some(theme.border), "H{level}");
+            }
+        }
+        assert_eq!(style.foreground(), theme.foreground);
+    });
+}
+
+/// コードブロックの色付けは、描き直しても同じものを使い（`TextView` が塗った色を覚えておけるように）、配色が
+/// 変わったら作り直す
+#[gpui_kit::test]
+fn the_code_highlighter_is_kept_until_the_theme_changes(cx: &mut TestAppContext) {
+    use zz_core::config::Appearance;
+    let (_, tab, cx) = open(cx, "```rust\nfn main() {}\n```\n");
+    press(cx, toggle_key());
+    let made = |cx: &mut VisualTestContext| {
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.refresh();
+            window.render_frame(cx);
+        });
+        read_preview(&tab, cx, |pane, _| pane.made_code_highlighter())
+            .expect("描いたのにコードブロックの色付けがない")
+    };
+    let apply = |appearance, cx: &mut VisualTestContext| {
+        let mut config = text_pane_config();
+        config.theme.appearance = appearance;
+        cx.update(|window, cx| crate::theme::apply(&config, window, cx));
+    };
+    apply(Appearance::Light, cx);
+    let light = made(cx);
+    assert!(Arc::ptr_eq(&light, &made(cx)));
+    apply(Appearance::Dark, cx);
+    let dark = made(cx);
+    assert!(!Arc::ptr_eq(&light, &dark));
+    assert!(Arc::ptr_eq(&dark, &made(cx)));
+}
+
 // ---- プレビューのキー ----
 
 /// プレビューでは、打ってもテキストは変わらない
@@ -293,9 +448,182 @@ fn keys_scroll_the_preview(cx: &mut TestAppContext) {
     keys(cx, "j");
     let line = scroll_top(&tab, cx);
     assert!(line > (0, 0.), "{line:?}");
+    // Space は `<Leader>` なので送らない（Esc で打ちかけをやめる）
+    keys(cx, "<space><escape>");
+    assert_eq!(scroll_top(&tab, cx), line);
     keys(cx, "<pagedown>");
     let page = scroll_top(&tab, cx);
     assert!(page.0 > line.0 + 3, "{line:?} {page:?}");
+    keys(cx, "k");
+    assert!(scroll_top(&tab, cx) < page);
+}
+
+/// 窓の `position` でホイールを下へ 3 行回したあとのスクロールの位置（先頭から回す）
+fn wheel_down_at(
+    tab: &Entity<TextTab>,
+    cx: &mut VisualTestContext,
+    position: Point<Pixels>,
+) -> (usize, f32) {
+    keys(cx, "gg");
+    assert_eq!(scroll_top(tab, cx), (0, 0.));
+    cx.simulate_event(ScrollEvent {
+        position,
+        delta: ScrollDelta::Lines(point(0., -3.)),
+        ..Default::default()
+    });
+    scroll_top(tab, cx)
+}
+
+/// 左右と上の余白の上でホイールを回しても、本文の上と同じだけ流れる（余白は流れる一覧の外にある。文字が大きくても）
+#[gpui_kit::test]
+fn the_wheel_over_the_margins_scrolls_like_over_the_text(cx: &mut TestAppContext) {
+    // ウインドウにタブだけを出す（窓の上端がプレビューの上端）
+    let (tab, cx) = open_disposable(cx, &long_notes(200));
+    // 本文の上のホイールの 1 段は、ウインドウの行の高さ（文字の大きさで変わる）だけ流れる。余白でも同じ量にする
+    // （行の高さを既定の 20 px から変えて確かめる）
+    let line_height = cx.update(|window, _| {
+        window.set_rem_size(px(30.));
+        window.line_height()
+    });
+    let size = cx.update(|window, _| window.viewport_size());
+    let middle = size.height / 2.;
+    let over_text = wheel_down_at(&tab, cx, point(size.width / 2., middle));
+    assert!(over_text > (0, 0.), "{over_text:?}");
+    for margin in [
+        point(px(10.), middle),
+        point(size.width - px(40.), middle),
+        point(size.width / 2., px(4.)),
+    ] {
+        assert_eq!(
+            wheel_down_at(&tab, cx, margin),
+            over_text,
+            "{margin:?} {line_height:?}"
+        );
+    }
+}
+
+// ---- ログ ----
+
+/// プレビューのキーの Event → Effect の行（`preview.handled`）: 打ったキーは trace の行にだけ書く。読み進めるキー
+/// （スクロール）は debug に書かず、ほかの依頼（`q` でテキストに戻る）は、キーを書かずに依頼だけを debug に書く
+#[gpui_kit::test]
+fn preview_keys_are_logged_at_debug_only_without_the_key(cx: &mut TestAppContext) {
+    let handled = |lines: &[LogLine], level: log::Level| -> Vec<String> {
+        lines
+            .iter()
+            .filter(|line| line.level == level && line.text.starts_with("preview.handled "))
+            .map(|line| line.text.clone())
+            .collect()
+    };
+    let (_, tab, cx) = open(cx, &long_notes(50));
+    press(cx, toggle_key());
+    let scrolled = capture_log(|| keys(cx, "j"));
+    assert_eq!(handled(&scrolled, log::Level::Debug), Vec::<String>::new());
+    let trace = handled(&scrolled, log::Level::Trace);
+    assert!(
+        matches!(trace.as_slice(), [text] if text.contains("Char('j')")
+            && text.ends_with("-> Handled([Scroll(Down(Line))])")),
+        "{scrolled:#?}"
+    );
+    let left = capture_log(|| keys(cx, "q"));
+    assert!(!previews(&tab, cx));
+    assert_eq!(
+        handled(&left, log::Level::Debug),
+        ["preview.handled key -> [Leave]"]
+    );
+    let trace = handled(&left, log::Level::Trace);
+    assert!(
+        matches!(trace.as_slice(), [text] if text.contains("Char('q')")
+            && text.ends_with("-> Handled([Leave])")),
+        "{left:#?}"
+    );
+}
+
+/// 捕まえた行のうち、debug の `preview.` の節目の行（開いた・数えた・閉じた・リンク）
+fn preview_milestones(lines: &[LogLine]) -> Vec<String> {
+    lines
+        .iter()
+        .filter(|line| {
+            line.level == log::Level::Debug
+                && line.text.starts_with("preview.")
+                && !line.text.starts_with("preview.handled ")
+        })
+        .map(|line| line.text.clone())
+        .collect()
+}
+
+/// プレビューの節目の行（debug）: 開いた（テキストの大きさ）・ブロックを数え終えた（数）・閉じた（閉じた操作:
+/// 切り替え・プレビューのキー・言語が変わった）。本文は書かない
+#[gpui_kit::test]
+fn opening_counting_and_closing_the_preview_are_logged(cx: &mut TestAppContext) {
+    let (_, tab, cx) = open(cx, NOTES);
+    let opened = capture_log(|| {
+        press(cx, toggle_key());
+        cx.run_until_parked();
+    });
+    assert_eq!(counted_blocks(&tab, cx), Some(2));
+    assert_eq!(
+        preview_milestones(&opened),
+        [
+            format!("preview.opened bytes={}", NOTES.len()),
+            "preview.blocks_counted blocks=2".to_string()
+        ]
+    );
+    let toggled = capture_log(|| keys(cx, "<space>m"));
+    assert!(!previews(&tab, cx));
+    assert_eq!(preview_milestones(&toggled), ["preview.closed by=toggle"]);
+    keys(cx, ":set preview<enter>");
+    let set = capture_log(|| keys(cx, ":set nopreview<enter>"));
+    assert_eq!(preview_milestones(&set), ["preview.closed by=toggle"]);
+    press(cx, toggle_key());
+    let left = capture_log(|| keys(cx, "q"));
+    assert!(!previews(&tab, cx));
+    assert_eq!(preview_milestones(&left), ["preview.closed by=key"]);
+    // 閉じていれば、閉じない切り替え（`:set nopreview` をもう 1 度）は書かない
+    let again = capture_log(|| keys(cx, ":set nopreview<enter>"));
+    assert_eq!(preview_milestones(&again), Vec::<String>::new());
+    press(cx, toggle_key());
+    let switched = capture_log(|| choose(&tab, cx, "Rust"));
+    assert!(!previews(&tab, cx));
+    assert_eq!(
+        preview_milestones(&switched),
+        ["preview.closed by=language"]
+    );
+}
+
+/// リンクを押したときの行: 開いたリンクは scheme の名前だけ、開かないリンクは `scheme=other` だけを書き、
+/// リンクの先は書かない
+#[gpui_kit::test]
+fn clicking_a_link_logs_only_its_scheme(cx: &mut TestAppContext) {
+    let opened = capture_log(|| {
+        cx.update(|cx| crate::preview_pane::open_link("https://example.com/secret", cx));
+    });
+    assert_eq!(
+        cx.opened_url().as_deref(),
+        Some("https://example.com/secret")
+    );
+    assert_eq!(
+        preview_milestones(&opened),
+        ["preview.link_opened scheme=https"]
+    );
+    let mail = capture_log(|| {
+        cx.update(|cx| crate::preview_pane::open_link("mailto:someone@example.com", cx));
+    });
+    assert_eq!(
+        preview_milestones(&mail),
+        ["preview.link_opened scheme=mailto"]
+    );
+    let ignored = capture_log(|| {
+        cx.update(|cx| crate::preview_pane::open_link("secret/other.md", cx));
+    });
+    assert_eq!(
+        cx.opened_url().as_deref(),
+        Some("mailto:someone@example.com")
+    );
+    assert_eq!(
+        preview_milestones(&ignored),
+        ["preview.link_ignored scheme=other"]
+    );
 }
 
 // ---- コピーとテキストを変えないこと ----
@@ -362,6 +690,25 @@ fn ex_edits_in_the_preview_change_neither_the_text_nor_the_registers(cx: &mut Te
     assert_eq!(clipboard(cx).as_deref(), Some("keep"));
     assert_eq!(message(&tab, cx).as_deref(), Some(REFUSED));
     // 止めたあとも、プレビューのキーが効く（コマンドラインに取り残されない）
+    assert!(previews(&tab, cx));
+    keys(cx, "q");
+    assert!(!previews(&tab, cx));
+}
+
+/// `:normal` は止めた編集で打つのをやめ、続くキー（`ye` のヤンク）を打たない。外部コマンドを通す編集（`:r !`・
+/// `:%!`）は、外部コマンドを動かさない
+#[gpui_kit::test]
+fn normal_and_external_commands_in_the_preview_change_nothing(cx: &mut TestAppContext) {
+    let (host, tab, cx) = open(cx, NOTES);
+    press(cx, toggle_key());
+    set_clipboard(cx, "keep");
+    keys(cx, ":norm Ayes<enter>");
+    assert_eq!(text(&tab, cx), NOTES);
+    assert_eq!(clipboard(cx).as_deref(), Some("keep"));
+    keys(cx, ":r !date<enter>");
+    keys(cx, ":%!sort<enter>");
+    assert_eq!(host.commands(), Vec::<String>::new());
+    assert_eq!(text(&tab, cx), NOTES);
     assert!(previews(&tab, cx));
     keys(cx, "q");
     assert!(!previews(&tab, cx));
@@ -486,6 +833,148 @@ fn the_find_bar_stays_open_across_the_preview(cx: &mut TestAppContext) {
     assert_eq!(count(&tab, cx).0, 2);
 }
 
+/// 検索のアクション（メニュー・Cmd-F）も、使い捨てのタブ（キーの一覧）でも、プレビューの中を探す。Enter・次を検索・
+/// `n` `N` で一致をめぐり、下に隠した本文の選択は動かさない
+#[gpui_kit::test]
+fn enter_find_next_and_n_go_through_the_matches(cx: &mut TestAppContext) {
+    let (tab, cx) = open_disposable(cx, NOTES);
+    let before = tab.read_with(cx, |tab, _| tab.selected());
+    act(cx, OpenFind);
+    keys(cx, "t");
+    let (total, _) = count(&tab, cx);
+    assert!(total >= 3, "{total}");
+    keys(cx, "<enter>");
+    assert_eq!(count(&tab, cx), (total, Some(1)));
+    // 検索のアクションで開いたバーは、Enter のあとも開いたまま
+    assert!(tab.read_with(cx, |tab, _| tab.find().is_open()));
+    act(cx, FindNext);
+    assert_eq!(count(&tab, cx), (total, Some(2)));
+    // Esc でバーを閉じても、`n` `N` で動ける
+    keys(cx, "<esc>");
+    assert!(!tab.read_with(cx, |tab, _| tab.find().is_open()));
+    keys(cx, "N");
+    assert_eq!(count(&tab, cx), (total, Some(1)));
+    // 大文字小文字は区別しない（バーの既定）
+    let found = found_text(&tab, cx).unwrap_or_default();
+    assert!(found.eq_ignore_ascii_case("t"), "{found}");
+    keys(cx, "n");
+    assert_eq!(count(&tab, cx), (total, Some(2)));
+    assert_eq!(tab.read_with(cx, |tab, _| tab.selected()), before);
+    assert!(previews(&tab, cx));
+}
+
+/// 一致へ動くと、プレビューをその一致まで送る
+#[gpui_kit::test]
+fn moving_to_a_match_scrolls_the_preview(cx: &mut TestAppContext) {
+    let notes = long_notes(200) + "The needle.\n";
+    let (_, tab, cx) = open(cx, &notes);
+    press(cx, toggle_key());
+    frames(cx);
+    assert_eq!(scroll_top(&tab, cx).0, 0);
+    keys(cx, "/needle<enter>");
+    frames(cx);
+    let (top, _) = scroll_top(&tab, cx);
+    assert!(top > 150, "{top}");
+    assert_eq!(found_text(&tab, cx).as_deref(), Some("needle"));
+}
+
+/// 大きいテキスト（上流が裏で読む）でも、読み終えたら描いた文字で探し直す
+#[gpui_kit::test]
+fn a_large_text_is_searched_once_it_is_read(cx: &mut TestAppContext) {
+    let notes = long_notes(1000);
+    assert!(notes.len() > 8 * 1024);
+    let (tab, cx) = open_without_vim(cx, &notes);
+    act(cx, OpenFind);
+    keys(cx, "Paragraph");
+    press(cx, toggle_key());
+    frames(cx);
+    assert_eq!(count(&tab, cx).0, 1000);
+}
+
+/// `BOLD`（一致が 2 つ）をプレビューで開き（`select_all` なら、すべてを選んでから）、`/bold` と打ってから Enter
+/// （一致へ移ってバーを閉じる）・`n`・`n`・`N` と打つ。打つたびの一致の数と今の一致の番号
+fn go_through_bold(
+    cx: &mut TestAppContext,
+    select_all: bool,
+) -> (Vec<(usize, Option<usize>)>, Option<String>) {
+    let (_, tab, cx) = open(cx, BOLD);
+    press(cx, toggle_key());
+    scroll_top(&tab, cx);
+    if select_all {
+        press(cx, &primary("a"));
+    }
+    let counts = ["/bold", "<enter>", "n", "n", "N"]
+        .into_iter()
+        .map(|typed| {
+            keys(cx, typed);
+            count(&tab, cx)
+        })
+        .collect();
+    (counts, found_text(&tab, cx))
+}
+
+/// 打つたびの一致の数と番号: 打つと 1 つ目、Enter で 2 つ目（バーは閉じる）、`n` `n` `N` でめぐる
+const THROUGH_BOLD: [(usize, Option<usize>); 5] = [
+    (2, Some(0)),
+    (2, Some(1)),
+    (2, Some(0)),
+    (2, Some(1)),
+    (2, Some(0)),
+];
+
+/// 何も選ばずに探すと、Enter・`n` `N` で一致をめぐる（すべてを選んでから探すときの対照）
+#[gpui_kit::test]
+fn enter_and_n_go_through_the_matches_without_a_selection(cx: &mut TestAppContext) {
+    let (counts, found) = go_through_bold(cx, false);
+    assert_eq!(counts, THROUGH_BOLD);
+    assert_eq!(found.as_deref(), Some("bold"));
+}
+
+/// すべてを選んでから探しても、Enter・`n` `N` は今の一致から次の一致へ進む（選んだ所から探し直して、同じ一致に
+/// 止まらない）
+#[gpui_kit::test]
+fn enter_and_n_go_through_the_matches_after_selecting_all(cx: &mut TestAppContext) {
+    let (counts, found) = go_through_bold(cx, true);
+    assert_eq!(counts, THROUGH_BOLD);
+    assert_eq!(found.as_deref(), Some("bold"));
+}
+
+/// プレビューでも、`<Leader>/` で開いたバーは検索欄の Enter のあとも開いたまま（検索バーの流儀）。Enter を続けて
+/// 押せば一致を送る
+#[gpui_kit::test]
+fn enter_after_leader_slash_keeps_the_bar_open(cx: &mut TestAppContext) {
+    let (_, tab, cx) = open(cx, BOLD);
+    press(cx, toggle_key());
+    scroll_top(&tab, cx);
+    keys(cx, "<space>/bold<enter>");
+    assert!(tab.read_with(cx, |tab, _| tab.find().is_open()));
+    assert_eq!(count(&tab, cx), (2, Some(1)));
+    keys(cx, "<enter>");
+    assert!(tab.read_with(cx, |tab, _| tab.find().is_open()));
+    assert_eq!(count(&tab, cx), (2, Some(0)));
+}
+
+/// 一致を選んだら、プレビューの中で選んでいた文字の選択は消える（選んでいる所が一致に替わる）
+#[gpui_kit::test]
+fn choosing_a_match_clears_the_selection_in_the_preview(cx: &mut TestAppContext) {
+    let (_, tab, cx) = open(cx, BOLD);
+    press(cx, toggle_key());
+    scroll_top(&tab, cx);
+    press(cx, &primary("a"));
+    assert_ne!(preview_selection(&tab, cx), "");
+    keys(cx, "/bold");
+    assert_eq!(preview_selection(&tab, cx), "");
+}
+
+/// `n` は、まだ何も探していなければ検索バーを開く
+#[gpui_kit::test]
+fn n_without_a_pattern_opens_the_find_bar(cx: &mut TestAppContext) {
+    let (_, tab, cx) = open(cx, BOLD);
+    press(cx, toggle_key());
+    keys(cx, "n");
+    assert!(tab.read_with(cx, |tab, _| tab.find().is_open()));
+}
+
 /// ルーラーに渡した一致のマークの範囲
 fn ruler(tab: &Entity<TextTab>, cx: &mut VisualTestContext) -> Vec<Range<usize>> {
     cx.run_until_parked();
@@ -515,15 +1004,19 @@ fn the_preview_matches_stay_off_the_ruler(cx: &mut TestAppContext) {
 
 // ---- 読み直し ----
 
-/// プレビューのまま読み直す（`:e!`）と、テキストもプレビューも新しくなる
+/// プレビューのまま読み直す（`:e!`）と、テキストもプレビューも新しくなり、読んだ埋め込みの画像は捨てる
 #[gpui_kit::test]
 fn reloading_in_the_preview_shows_the_new_text(cx: &mut TestAppContext) {
-    let (host, tab, cx) = open(cx, "# Old\n");
+    let (host, tab, cx) = open(cx, "# Old\n\n![dot](data:image/png;base64,iVBORw0KGgo=)\n");
     press(cx, toggle_key());
+    assert_eq!(remembered_images(&tab, cx), 1);
     host.write_file(PATH, "# New\n");
     keys(cx, ":e!<enter>");
     assert_eq!(text(&tab, cx), "# New\n");
     assert!(previews(&tab, cx));
+    // 読んだ埋め込みの画像は捨て、行とブロックの対応は数え直す
+    assert_eq!(remembered_images(&tab, cx), 0);
+    assert_eq!(counted_blocks(&tab, cx), Some(1));
     press(cx, &primary("a"));
     press(cx, &primary("c"));
     assert_eq!(clipboard(cx).as_deref(), Some("New"));
@@ -544,6 +1037,14 @@ fn closing_at_the_bottom_or_the_top_moves_the_cursor_there(cx: &mut TestAppConte
     keys(cx, "q");
     assert!(!previews(&tab, cx));
     assert_eq!(cursor_line(&tab, cx), last, "{}", summary(&tab, cx));
+    // 本文の画面もその行を見せる
+    crate::test_support::render(cx);
+    let rows = cx.update(|_, cx| tab.read(cx).pane().read(cx).shown_rows());
+    assert!(
+        rows.iter().any(|row| row.number == Some(last + 1)),
+        "{}",
+        summary(&tab, cx)
+    );
     // Vim も同じ行にいる
     keys(cx, "k");
     assert_eq!(cursor_line(&tab, cx), last - 1);
@@ -585,4 +1086,117 @@ fn toggling_without_scrolling_keeps_the_cursor(cx: &mut TestAppContext) {
     frames(cx);
     press(cx, toggle_key());
     assert_eq!(tab.read_with(cx, |tab, _| tab.text_cursor()), before);
+}
+
+/// 行とブロックの対応が取れない（ブロックがない）ときも、開いて動かさずに閉じたら、カーソルは動かさない
+#[gpui_kit::test]
+fn toggling_without_scrolling_keeps_the_cursor_without_blocks(cx: &mut TestAppContext) {
+    let (_, tab, cx) = open(cx, "\n\n\n\n\n");
+    keys(cx, "3G");
+    let before = tab.read_with(cx, |tab, _| tab.text_cursor());
+    press(cx, toggle_key());
+    frames(cx);
+    press(cx, toggle_key());
+    assert_eq!(tab.read_with(cx, |tab, _| tab.text_cursor()), before);
+}
+
+/// 開くとき、カーソルの行のブロックを、本文の画面でその行が見えていた高さくらいに見せる
+#[gpui_kit::test]
+fn opening_shows_the_cursor_block_at_the_height_the_line_was_seen(cx: &mut TestAppContext) {
+    let (_, tab, cx) = open(cx, &long_notes(200));
+    // 101 行目（`Paragraph 50.`）を画面の真ん中あたりに
+    keys(cx, "101Gzz");
+    let height = cursor_height(&tab, cx);
+    assert!(height > 100., "{height}");
+    press(cx, toggle_key());
+    let (top, count) = item_top(&tab, cx, 50);
+    assert_eq!(count, 200);
+    let top = top.expect("ブロックが見えている");
+    let line_height = cx.update(|window, _| f32::from(window.line_height()));
+    assert!((top - height).abs() <= line_height, "{top} {height}");
+}
+
+/// 大きいテキスト（上流が裏で読む）でも、読み終えてから同じ所に見せる
+#[gpui_kit::test]
+fn opening_a_large_text_waits_until_it_is_read(cx: &mut TestAppContext) {
+    let notes = long_notes(1000);
+    assert!(notes.len() > 8 * 1024);
+    let (_, tab, cx) = open(cx, &notes);
+    keys(cx, "1501Gzt");
+    let height = cursor_height(&tab, cx);
+    press(cx, toggle_key());
+    let (top, count) = item_top(&tab, cx, 750);
+    assert_eq!(count, 1000);
+    let top = top.expect("ブロックが見えている");
+    let line_height = cx.update(|window, _| f32::from(window.line_height()));
+    assert!((top - height).abs() <= line_height, "{top} {height}");
+}
+
+// ---- 行とブロックの対応を裏で数える ----
+
+/// 開くとき、行とブロックの対応は画面のスレッドで数えず、裏で数える（解析は大きさの 2 乗で、大きい Markdown で
+/// 画面を止める）。開いた直後はまだ数え終わっておらず、裏の仕事が済んで届いてから、開いたときの位置へ送る
+#[gpui_kit::test]
+fn opening_counts_the_blocks_in_the_background(cx: &mut TestAppContext) {
+    let (_, tab, cx) = open(cx, &long_notes(200));
+    keys(cx, "101Gzz");
+    let height = cursor_height(&tab, cx);
+    // 実行器を進めずに開く（テストの実行器は、進めるまで裏の仕事を動かさない）
+    cx.update(|window, cx| window.press(toggle_key(), cx));
+    assert!(previews(&tab, cx));
+    assert_eq!(counted_blocks(&tab, cx), None);
+    let (top, count) = item_top(&tab, cx, 50);
+    assert_eq!((count, counted_blocks(&tab, cx)), (200, Some(200)));
+    let top = top.expect("ブロックが見えている");
+    let line_height = cx.update(|window, _| f32::from(window.line_height()));
+    assert!((top - height).abs() <= line_height, "{top} {height}");
+}
+
+/// テキストが変わってプレビューに入れ直すときも、対応は画面のスレッドで数えず、裏で数え直す
+#[gpui_kit::test]
+fn a_changed_text_is_counted_again_in_the_background(cx: &mut TestAppContext) {
+    let (_, tab, cx) = open(cx, &long_notes(200));
+    press(cx, toggle_key());
+    frames(cx);
+    assert_eq!(counted_blocks(&tab, cx), Some(200));
+    // 実行器を進めずに入れ直す
+    cx.update(|_, cx| tab.update(cx, |tab, cx| tab.preview_text_changed(cx)));
+    assert_eq!(counted_blocks(&tab, cx), None);
+    cx.run_until_parked();
+    assert_eq!(counted_blocks(&tab, cx), Some(200));
+}
+
+/// 大きいテキスト（[`MAX_COUNTED_BYTES`] を超える）では、行とブロックの対応を数えない。対応が分からないので、
+/// プレビューを動かして閉じても、カーソルは動かさない
+#[gpui_kit::test]
+fn a_large_text_is_previewed_without_counting_the_blocks(cx: &mut TestAppContext) {
+    // 1 つの字下げのコードブロック（ブロックが少ないので、上流の解析は大きさの 2 乗にならない）
+    let mut notes = String::new();
+    while notes.len() <= MAX_COUNTED_BYTES {
+        notes.push_str("    code line\n");
+    }
+    let (_, tab, cx) = open(cx, &notes);
+    keys(cx, "1001G4l");
+    let before = tab.read_with(cx, |tab, _| tab.text_cursor());
+    press(cx, toggle_key());
+    frames(cx);
+    assert_eq!(counted_blocks(&tab, cx), None);
+    keys(cx, "<pagedown><pagedown>");
+    frames(cx);
+    assert!(scroll_top(&tab, cx) > (0, 0.));
+    keys(cx, "q");
+    assert!(!previews(&tab, cx));
+    assert_eq!(tab.read_with(cx, |tab, _| tab.text_cursor()), before);
+}
+
+/// プレビューのブロックの数は、Core が数えるブロックの数と合う（見出し・リスト・コード・表・引用・数式・HTML・定義）
+#[gpui_kit::test]
+fn the_preview_blocks_match_the_blocks_counted_in_core(cx: &mut TestAppContext) {
+    let notes = "# Title\n\nSome *text*\nmore.\n\n- a\n- b\n\n  nested\n\n1. one\n\n```rust\nfn x() {}\n```\n\n\
+                 | a | b |\n| - | - |\n| 1 | 2 |\n\n> quote\n> more\n\n$$\nx^2\n$$\n\n<div>\nhtml\n</div>\n\n\
+                 [ref]: https://example.com\n\n---\n\n    code\n\nend [ref]\n";
+    let (_, tab, cx) = open(cx, notes);
+    press(cx, toggle_key());
+    let (_, count) = item_top(&tab, cx, 0);
+    assert_eq!(count, BlockLines::of(notes).len());
 }

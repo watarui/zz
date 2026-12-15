@@ -15,7 +15,6 @@ mod cursor;
 mod external_change;
 mod invisibles;
 mod languages;
-mod markdown_preview;
 mod mode_badge;
 mod normal_mode_selection;
 mod read_only_entries;
@@ -231,28 +230,6 @@ fn text_cursor(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> usize
 fn save(view: &Entity<DocumentView>, cx: &mut VisualTestContext) {
     cx.update(|window, cx| view.update(cx, |view, cx| view.save(window, cx)));
     cx.run_until_parked();
-}
-
-/// 画面が閉じたいと知らせた回数を数える（閉じたあとの知らせを添えたものも）
-fn count_close_requests(
-    view: &Entity<DocumentView>,
-    cx: &mut VisualTestContext,
-) -> std::rc::Rc<std::cell::Cell<usize>> {
-    let count = std::rc::Rc::new(std::cell::Cell::new(0));
-    let counter = count.clone();
-    cx.update(|_, cx| {
-        cx.subscribe(view, move |_, event: &super::DocumentViewEvent, _| {
-            if matches!(
-                event,
-                super::DocumentViewEvent::CloseRequested
-                    | super::DocumentViewEvent::CloseWithNotice(_)
-            ) {
-                counter.set(counter.get() + 1);
-            }
-        })
-        .detach();
-    });
-    count
 }
 
 /// 表で開く設定（既定）
