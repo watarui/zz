@@ -237,9 +237,13 @@ impl TextTab {
             window,
             |this, _, _: &find::TextEdited, window, cx| this.text_edited(window, cx),
         );
-        // 配色（OS の外観の明るい / 暗いやテーマ）が変わったら、プレビューのコードブロックの列の色を合わせる
+        // 配色（OS の外観の明るい / 暗いやテーマ）が変わったら、本文とプレビューのコードブロックの列の色を合わせる
         let theme_changed =
             cx.observe_global_in::<gpui_kit::component::Theme>(window, |this, window, cx| {
+                let language = this.document.language().clone();
+                let highlight = Highlight::from(this.document.highlights());
+                this.pane
+                    .update(cx, |pane, cx| pane.theme_changed(&language, highlight, cx));
                 this.sync_preview(window, cx);
             });
         let mut this = Self {

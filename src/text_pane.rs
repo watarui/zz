@@ -294,6 +294,20 @@ impl TextPane {
         cx.notify();
     }
 
+    /// 配色が変わった（言語 `language`。色を付けるかは `highlight`）: 配色から決める色（CSV / TSV の列の色）を
+    /// 付け直す
+    pub(crate) fn theme_changed(
+        &mut self,
+        language: &Language,
+        highlight: Highlight,
+        cx: &mut Context<Self>,
+    ) {
+        self.colors
+            .theme_changed(self.text.rope(), language, highlight, cx);
+        self.shapes.clear();
+        cx.notify();
+    }
+
     /// 点滅を始めから数え直す（タブに戻ってきたとき。選んでいない間は描かないので、描くときに数え直す仕組みでは
     /// 気づけない）
     pub(crate) fn restart_blink(&mut self, cx: &mut Context<Self>) {

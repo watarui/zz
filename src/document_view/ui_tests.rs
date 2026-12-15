@@ -8,7 +8,6 @@
 
 mod against_core;
 mod change_marks;
-mod column_colors;
 #[cfg(target_os = "linux")]
 mod control_aliases;
 mod external_change;

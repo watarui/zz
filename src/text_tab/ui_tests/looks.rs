@@ -282,3 +282,69 @@ fn a_match_across_three_lines_is_painted(cx: &mut TestAppContext) {
         summary(&tab, cx)
     );
 }
+
+// MARK: CSV の列の色
+
+/// 列の色を 2 色だけ書いた、暗い配色のテーマ
+const COLUMNS_THEME: &str = r##"{
+  "name": "Columns",
+  "themes": [{
+    "name": "Columns Dark",
+    "mode": "dark",
+    "highlight": {
+      "editor.background": "#101010",
+      "csv.columns": ["#112233", "#445566"],
+      "syntax": {},
+    },
+  }],
+}"##;
+
+/// CSV をテキストで見せる設定に、テーマ `preset` を当てる（開いているタブは、配色が変わった知らせで色を付け直す）
+fn apply_theme(preset: &str, cx: &mut VisualTestContext) {
+    let mut config = text_pane_config();
+    config.csv.table = false;
+    config.theme.preset = zz_core::config::NonBlank::parse(preset).expect("a theme name");
+    cx.update(|window, cx| crate::theme::apply(&config, window, cx));
+    cx.run_until_parked();
+}
+
+/// 1 行目の列ごとの色（区切りの `,` を除く）
+fn column_colors(tab: &Entity<TextTab>, cx: &mut VisualTestContext) -> Vec<Hsla> {
+    cx.run_until_parked();
+    cx.update(|_, cx| tab.read(cx).pane().read(cx).line_colors(0, cx))
+        .into_iter()
+        .map(|(_, color)| color)
+        .collect()
+}
+
+/// テキストで見せている CSV の列の色は、テーマを替えると、そのテーマの列の色（なければ組み込みの色）に付け直す。
+/// 配色の明るい / 暗いを替えても付け直す
+#[gpui_kit::test]
+fn csv_column_colors_follow_the_theme(cx: &mut TestAppContext) {
+    const PATH: &str = "/w/a.csv";
+    let host = Arc::new(MemoryHost::default().with_file(PATH, "a,b,c\n"));
+    let mut config = text_pane_config();
+    config.csv.table = false;
+    let (workspace, cx) = open_window(cx, &host, None, config);
+    open_path(&workspace, cx, PATH);
+    let tab = selected_tab(&workspace, cx);
+    cx.update(|_, cx| crate::theme::register(COLUMNS_THEME, cx).expect("the theme is read"));
+    apply_theme("One Dark", cx);
+    let built_in = column_colors(&tab, cx);
+    assert!(!built_in.is_empty(), "{}", summary(&tab, cx));
+    apply_theme("Columns Dark", cx);
+    let themed = column_colors(&tab, cx);
+    assert_ne!(themed, built_in, "{}", summary(&tab, cx));
+    apply_theme("One Dark", cx);
+    assert_eq!(column_colors(&tab, cx), built_in);
+    // 配色の明るい / 暗いの切り替えにも付いてくる
+    let mut config = text_pane_config();
+    config.csv.table = false;
+    config.theme.appearance = zz_core::config::Appearance::Light;
+    cx.update(|window, cx| crate::theme::apply(&config, window, cx));
+    cx.run_until_parked();
+    assert_ne!(column_colors(&tab, cx), built_in, "{}", summary(&tab, cx));
+    // 色を付け直しても、編集はそのままできる
+    keys(cx, "x");
+    assert_eq!(tab.read_with(cx, |tab, _| tab.text()), ",b,c\n");
+}

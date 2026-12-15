@@ -128,6 +128,21 @@ impl Colors {
         self.version += 1;
     }
 
+    /// 配色が変わった: 1 行ずつ付ける色（CSV / TSV の列の色）は作るときに配色から決めるので、作り直して付け直す
+    /// （Tree-sitter の色は、描くときに配色から引くのでそのまま）
+    pub(super) fn theme_changed(
+        &mut self,
+        text: &Rope,
+        language: &Language,
+        highlight: Highlight,
+        cx: &mut Context<TextPane>,
+    ) {
+        if matches!(self.painter, Painter::Lines(_)) {
+            self.language = Chosen::Nothing;
+            self.replace(text, language, highlight, cx);
+        }
+    }
+
     /// テキストの範囲 `range` の色（範囲はテキストの頭からのバイト）。裏で解析している間は色なし
     pub(super) fn styles(
         &self,

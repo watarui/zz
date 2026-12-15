@@ -46,25 +46,6 @@ impl Applied {
             column_colors,
         }
     }
-
-    /// 差し込んだ列の色（テストで確かめる）
-    #[cfg(test)]
-    pub(super) fn column_colors(&self) -> &ColumnColors {
-        &self.column_colors
-    }
-}
-
-#[cfg(test)]
-thread_local! {
-    /// このスレッドで、エディタコンポーネントのハイライトを入れ直した回数（[`DocumentView::sync_language`] が
-    /// 同じ言語・同じ色で作り直していないかを数える）
-    static HIGHLIGHTER_REBUILDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-/// このスレッドで、エディタコンポーネントのハイライトを入れ直した回数
-#[cfg(test)]
-pub(super) fn highlighter_rebuilds() -> usize {
-    HIGHLIGHTER_REBUILDS.with(std::cell::Cell::get)
 }
 
 impl DocumentView {
@@ -239,8 +220,6 @@ impl DocumentView {
         if !renamed && !plugs_in {
             return;
         }
-        #[cfg(test)]
-        HIGHLIGHTER_REBUILDS.with(|count| count.set(count.get() + 1));
         self.editor.update(cx, |state, cx| {
             if plugs_in {
                 state.set_highlighter_factory(highlight::factory(&colors), cx);
