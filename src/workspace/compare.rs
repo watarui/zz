@@ -1,6 +1,7 @@
 //! 比較: 選んでいるタブ（変更後）をほかのもの（変更前）と比べて、差分ビューアを新しいタブで開く。
 //!
 //! 相手は [`Compare`]（保存されているファイル・git の HEAD・クリップボード・ほかのタブ・選んだファイル）。
+//! 選んでいるタブも相手のタブも、文書の画面かテキストのタブ（[`side_of`]）。
 //! 起動の引数からは、タブを通さずに 2 つのファイルを比べる（`compare_files`。差分のタブを読み込み中で先に開く）。
 //! ファイルは I/O ワーカーで読み、届いてから比べる。
 //!
@@ -49,16 +50,20 @@ impl Workspace {
         }))
     }
 
-    /// 選んでいるタブ（変更後）を、ほかのもの（変更前）と比べて差分ビューアを開く
-    pub(super) fn compare(&mut self, with: Compare, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(view) = self.selected_document().cloned() else {
+    /// 選んでいるタブ（変更後）を、ほかのもの（変更前）と比べて差分ビューアを開く。文書の画面のタブもテキストの
+    /// タブも比べる（差分のタブを選んでいれば何もしない）
+    pub(crate) fn compare(&mut self, with: Compare, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(content) = self.selected_content() else {
             return;
         };
-        let new = side_of(&view, cx);
+        let Some(new) = side_of(content, cx) else {
+            return;
+        };
+        let path = content.path(cx);
         let old = match with {
             // 裏で読んでから開く。同じファイルの別の版なので、タブの区切り文字で読む
             Compare::Saved => {
-                match saved_path(&view, cx) {
+                match saved_path(path) {
                     Ok(path) => {
                         let title = SideTitle::versioned(file_name(&path), " (saved)");
                         self.compare_with_file(
@@ -77,7 +82,7 @@ impl Workspace {
             }
             // git から読むのを待ってから開く
             Compare::Head => {
-                match saved_path(&view, cx) {
+                match saved_path(path) {
                     Ok(path) => self.compare_with_head(path, new, None, window, cx),
                     Err(message) => self.show_error(&message, cx),
                 }
@@ -101,15 +106,21 @@ impl Workspace {
                     self.load_deferred(id, AfterLoad::Compare(new), window, cx);
                     return;
                 }
-                let Some(other) = self.content(id).and_then(TabContent::document) else {
+                let Some(other) = self.content(id) else {
                     return;
                 };
-                // 読んでいる途中のタブ（読み込み中と出す空の中身）とは比べない
-                if other.read(cx).file_work() == Some(FileWork::Reading) {
+                // 読んでいる途中のタブ（読み込み中と出す空の中身。文書の画面だけ）とは比べない
+                if let TabContent::Document(view) = other
+                    && view.read(cx).file_work() == Some(FileWork::Reading)
+                {
                     self.show_error(&DocumentNotice::FileLoading.message(), cx);
                     return;
                 }
-                Ok(side_of(other, cx))
+                // 差分のタブは比べる相手に並べない
+                let Some(side) = side_of(other, cx) else {
+                    return;
+                };
+                Ok(side)
             }
             // ファイルを選んでもらってから開く
             Compare::File => {
@@ -131,7 +142,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         self.open_diff_or_tell(
-            Ok(side_of(other, cx)),
+            Ok(document_side(other, cx)),
             new,
             Compare::Tab(id),
             None,
@@ -151,14 +162,14 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let path = match saved_path(view, cx) {
+        let path = match saved_path(view.read(cx).path().map(Path::to_path_buf)) {
             Ok(path) => path,
             Err(message) => {
                 self.show_error(&message, cx);
                 return;
             }
         };
-        let (new, at) = (side_of(view, cx), Some(diff::Anchor::New(line)));
+        let (new, at) = (document_side(view, cx), Some(diff::Anchor::New(line)));
         match with {
             Compare::Saved => {
                 let title = SideTitle::versioned(file_name(&path), " (saved)");
@@ -436,12 +447,34 @@ impl Workspace {
     }
 
     /// 比べる相手にできるほかの文書のタブ（ID と名前。まだ画面を作っていないタブも）
-    pub(super) fn other_documents(&self, cx: &App) -> Vec<(TabId, String)> {
+    pub(crate) fn other_documents(&self, cx: &App) -> Vec<(TabId, String)> {
         let selected = self.tabs.selected();
         self.slots_in_order()
             .filter(|(tab, slot)| tab.id != selected && slot.is_document())
             .map(|(tab, slot)| (tab.id, slot.title(cx)))
             .collect()
+    }
+}
+
+/// テキストのタブのテストが、比べて開いた差分のタブ・タブの並び・ウインドウが出した知らせを読む
+#[cfg(test)]
+impl Workspace {
+    /// ウインドウが知らせたこと（古い順）
+    pub(crate) fn shown_notices(&self) -> Vec<String> {
+        self.notices_shown.borrow().clone()
+    }
+
+    /// 選んでいるタブが差分のタブなら、その画面
+    pub(crate) fn selected_diff(&self) -> Option<&Entity<DiffView>> {
+        match self.selected_content()? {
+            TabContent::Diff(view) => Some(view),
+            TabContent::Document(_) | TabContent::Text(_) => None,
+        }
+    }
+
+    /// タブの ID の並び
+    pub(crate) fn tab_ids(&self) -> Vec<u128> {
+        self.tabs.tabs().iter().map(|tab| tab.id.get()).collect()
     }
 }
 
@@ -500,8 +533,29 @@ impl Compared {
     }
 }
 
-/// タブの今の中身（保存前の変更も含む）。区切り文字は、タブの今の言語のもの
-fn side_of(entity: &Entity<DocumentView>, cx: &App) -> Compared {
+/// タブの今の中身（保存前の変更も含む）。区切り文字は、タブの今の言語のもの。差分のタブは比べる片側にしない
+/// （`None`）
+fn side_of(content: &TabContent, cx: &App) -> Option<Compared> {
+    match content {
+        TabContent::Document(view) => Some(document_side(view, cx)),
+        TabContent::Text(tab) => {
+            let tab = tab.read(cx);
+            let (text, delimiter, encoding) = tab.compared_text();
+            Some(Compared {
+                side: diff::DiffInput {
+                    title: tab.title().into(),
+                    text,
+                },
+                delimiter,
+                encoding: Some(encoding),
+            })
+        }
+        TabContent::Diff(_) => None,
+    }
+}
+
+/// 文書の画面のタブの今の中身（[`side_of`]）
+fn document_side(entity: &Entity<DocumentView>, cx: &App) -> Compared {
     let view = entity.read(cx);
     let snapshot = view.session_parts(cx).0;
     Compared {
@@ -533,12 +587,9 @@ const fn granularity_name(granularity: Granularity) -> &'static str {
     }
 }
 
-/// タブのファイルの場所。保存していないタブなら、比べられない理由
-fn saved_path(view: &Entity<DocumentView>, cx: &App) -> Result<PathBuf, Message> {
-    view.read(cx)
-        .path()
-        .map(Path::to_path_buf)
-        .ok_or(Message::new("Cannot compare: the tab has not been saved"))
+/// タブのファイルの場所 `path`。保存していないタブ（`None`）なら、比べられない理由
+fn saved_path(path: Option<PathBuf>) -> Result<PathBuf, Message> {
+    path.ok_or(Message::new("Cannot compare: the tab has not been saved"))
 }
 
 fn file_name(path: &Path) -> String {

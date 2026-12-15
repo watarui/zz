@@ -17,7 +17,7 @@
 //! | [`double_shift_tests`] | Shift 2 回ですべてを検索を開く・閉じる（時刻・挟んだキー・マウス・スクロール・設定・変換中・前面でないとき・タブがいくつでも 1 回） |
 //! | [`arguments_tests`] | 起動の引数（`--diff`・`パス:行:列`・`+行`。開けないときの知らせ・始めの無題のタブを閉じるか） |
 //! | [`handoff_tests`] | 端末の `zz` が動いている zz に渡した頼み（開く・位置・開いていれば選ぶ・始めの無題のタブを閉じない・`--wait` の返事） |
-//! | [`compare_tests`] | 比較（保存されているファイル・HEAD・クリップボード・ほかのタブ・選んだファイル）と差分のタブ |
+//! | [`compare_tests`] | 比べて開いた差分のタブとしての動き（比べる操作そのものは、テキストのタブの `text_tab::ui_tests::compare`） |
 //! | [`change_mark_press_tests`] | 変更箇所の印を押して開く差分のタブ（相手は保存されているファイルか HEAD。カーソルは変更の頭。元のタブのカーソルは動かない） |
 //! | [`table_focus_tests`] | 表表示（CSV）のタブのフォーカス（タブを替えて戻る・パレットを閉じる）と、そのあとの表のキー |
 //! | [`vim_keys_tests`] | キーの表（モード × キー → 起きること）を macOS と Linux で固定する。表表示（CSV）のタブの `gt` `gT` |
@@ -301,26 +301,6 @@ fn diff_highlights(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) ->
             })
             .collect()
     })
-}
-
-/// 選んでいるタブの言語を、名前で選んだものにする（ステータスバーの言語のメニューで選ぶのと同じ）
-fn set_language(workspace: &Entity<Workspace>, cx: &mut VisualTestContext, name: &str) {
-    use zz_core::app::document::DocumentEvent;
-
-    let language = crate::languages::current()
-        .by_name(name)
-        .expect("the language is defined");
-    cx.update(|window, cx| {
-        let view = workspace
-            .read(cx)
-            .selected_document()
-            .cloned()
-            .expect("a document tab");
-        view.update(cx, |view, cx| {
-            view.send_document(DocumentEvent::SetLanguage(language), window, cx);
-        });
-    });
-    cx.run_until_parked();
 }
 
 fn palette_open(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> bool {
