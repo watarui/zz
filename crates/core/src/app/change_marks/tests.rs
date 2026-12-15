@@ -2,8 +2,8 @@ use std::path::PathBuf;
 
 use proptest::prelude::*;
 
+use super::MAX_MARKED_BYTES as L;
 use super::*;
-use crate::app::document::LARGE_TEXT_BYTES as L;
 use crate::git::FileStatus;
 use crate::text::StringText;
 
@@ -1273,7 +1273,7 @@ fn a_base_over_the_limit_is_withheld() {
     assert!(!machine.holds_base());
     assert_eq!(
         machine.display(),
-        ChangeMarksDisplay::Withheld(Withheld::LargeText)
+        ChangeMarksDisplay::Withheld(Withheld::TooLarge)
     );
     let (mut machine, ticket) = reading(Tracking::NotInHead, 10);
     assert!(matches!(
@@ -1336,7 +1336,7 @@ fn a_text_over_the_limit_clears_until_it_shrinks() {
     assert!(!machine.holds_base());
     assert_eq!(
         machine.display(),
-        ChangeMarksDisplay::Withheld(Withheld::LargeText)
+        ChangeMarksDisplay::Withheld(Withheld::TooLarge)
     );
     assert_eq!(
         machine.handle(ChangeMarksEvent::TextChanged { len: L + 2 }),
@@ -1359,9 +1359,23 @@ fn a_text_over_the_limit_clears_until_it_shrinks() {
     assert_eq!(machine.handle(read(ticket, 10)), []);
 }
 
-/// 開いたときに大きければ読まない。小さくなってから読む
+/// 印を出す上限は、大きいテキストの上限（色付けを切る大きさ）より大きい。大きいテキストでも、上限の内なら相手を読んで
+/// 計算する
 #[test]
-fn a_large_text_at_opening_is_not_read() {
+fn a_large_text_within_the_limit_is_marked() {
+    use crate::app::document::LARGE_TEXT_BYTES;
+
+    let (mut machine, ticket) = reading(Tracking::NotInHead, LARGE_TEXT_BYTES + 1);
+    assert!(matches!(
+        machine.handle(read(ticket, LARGE_TEXT_BYTES + 1))[..],
+        [ChangeMarksEffect::Compute { .. }]
+    ));
+    assert!(machine.holds_base());
+}
+
+/// 開いたときに上限を超えていれば読まない。上限の内に戻ってから読む
+#[test]
+fn a_text_over_the_limit_at_opening_is_not_read() {
     let mut machine = ChangeMarks::new(FileKind::File, L + 1);
     machine.handle(ON_TEXT);
     assert_eq!(
@@ -1370,7 +1384,7 @@ fn a_large_text_at_opening_is_not_read() {
     );
     assert_eq!(
         machine.display(),
-        ChangeMarksDisplay::Withheld(Withheld::LargeText)
+        ChangeMarksDisplay::Withheld(Withheld::TooLarge)
     );
     assert!(matches!(
         machine.handle(ChangeMarksEvent::TextChanged { len: 5 })[..],
@@ -1419,7 +1433,7 @@ fn withheld_reasons_have_an_order() {
     machine.handle(ChangeMarksEvent::TextChanged { len: L + 1 });
     assert_eq!(
         machine.display(),
-        ChangeMarksDisplay::Withheld(Withheld::LargeText)
+        ChangeMarksDisplay::Withheld(Withheld::TooLarge)
     );
 }
 

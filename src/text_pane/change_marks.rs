@@ -12,7 +12,7 @@
 //!   返ってきたもの（[`TextPane::base_read`]）を、状態機械が受け取って「読めた」と言う間だけ持つ。
 //!
 //! 計算は、打つのが止まってから（[`zz_core::app::change_marks::COMPUTE_DELAY`]）裏で [`marks`] を
-//! 呼ぶ。大きいテキストで出さないのも、状態機械が決める。
+//! 呼ぶ。上限（[`zz_core::app::change_marks::MAX_MARKED_BYTES`]）を超えるテキストで出さないのも、状態機械が決める。
 //!
 //! 出している印は、計算したときの行のまま描く（計算し直すまでの間に編集に追従させない）。印を押した所から当たる印を探すのも（[`TextPane::mark_press`]）、`]c` `[c` の行き先も
 //! （[`TextPane::change_starts`]）、変更を戻す置き換えも（[`TextPane::restoration`]）、出している印の行を今の

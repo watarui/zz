@@ -14,14 +14,13 @@
 //! - 状態機械は本文も比べる相手も持たない。Event に載るのは長さと種類だけ（本文を読むのは [`marks`] だけで、
 //!   Shell が裏で呼ぶ）。比べる相手の写しは Shell が持ち、持つのは状態が「読めた」の間だけ
 //! - 印の一覧も持たない。出した印を編集に追従させるのはエディタコンポーネント（帯の装飾）
-//! - 今の本文か比べる相手が [`LARGE_TEXT_BYTES`] を超えたら出さない（大きさは開いたときでなく、今の長さで見る）
+//! - 今の本文か比べる相手が [`MAX_MARKED_BYTES`] を超えたら出さない（大きさは開いたときでなく、今の長さで見る）
 //! - git の情報は Event に入れない（パスと文字列を持つ）。HEAD の中身が変わったかだけを、ハッシュ（[`HeadStamp`]）で見る
 
 use std::hash::{DefaultHasher, Hash as _, Hasher as _};
 use std::ops::Range;
 use std::time::Duration;
 
-use crate::app::document::LARGE_TEXT_BYTES;
 use crate::git::{Commit, GitInfo, Head};
 use crate::layout::view::RowDraw;
 use crate::text::TextSource;
@@ -29,6 +28,12 @@ use crate::transform::line_diff::{self, LineChange};
 
 /// 打ってから計算を始めるまで待つ時間（打ち続けている間は計算しない）
 pub const COMPUTE_DELAY: Duration = Duration::from_millis(300);
+
+/// 印を出す本文と比べる相手の大きさの上限（バイト。改行を LF にそろえた UTF-8 で数える）。どちらかが超えたら出さない。
+///
+/// 計算は裏のスレッドで行い、時間は大きさにほぼ比例する。比べる相手の写しは、Shell が印を出している間持ち続けるので、
+/// 上限を上げるとタブごとのメモリーが増える
+pub const MAX_MARKED_BYTES: usize = 16 * 1024 * 1024;
 
 /// 変更のまとまり 1 つの印。行は今のテキストの行（0 始まり。最後の改行の後ろは行にしない: `line_diff` と同じ数え方）
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -591,8 +596,8 @@ pub enum Withheld {
     NotYet,
     /// 比べる相手を読めなかった
     Unreadable,
-    /// 今の本文か比べる相手が大きい（[`LARGE_TEXT_BYTES`] を超える）
-    LargeText,
+    /// 今の本文か比べる相手が大きすぎる（[`MAX_MARKED_BYTES`] を超える）
+    TooLarge,
 }
 
 /// 帯に印を出しているか
@@ -668,13 +673,13 @@ impl Base {
 /// 比べる相手を読んだか
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Read {
-    /// まだ読んでいない（帯がない・本文が大きいときもここで待つ）
+    /// まだ読んでいない（帯がない・本文が上限を超えるときもここで待つ）
     Unread,
     /// 番号 `ticket` の読みを待っている
     Reading { ticket: u64 },
     /// 読めた（Shell が写しを持つ）
     Ready,
-    /// 相手が大きい
+    /// 相手が上限（[`MAX_MARKED_BYTES`]）を超える
     TooLarge,
     /// 読めなかった
     Unreadable,
@@ -761,8 +766,8 @@ impl ChangeMarks {
                     read: Read::TooLarge,
                     ..
                 },
-            ) => Withheld::LargeText,
-            _ if self.text_len > LARGE_TEXT_BYTES => Withheld::LargeText,
+            ) => Withheld::TooLarge,
+            _ if self.text_len > MAX_MARKED_BYTES => Withheld::TooLarge,
             (
                 _,
                 _,
@@ -824,9 +829,9 @@ impl ChangeMarks {
         self.painted = Painted::Blank;
     }
 
-    /// 帯があり、相手が決まってまだ読んでいなくて、本文が大きくなければ、相手を読むよう頼む
+    /// 帯があり、相手が決まってまだ読んでいなくて、本文が上限を超えていなければ、相手を読むよう頼む
     fn read(&mut self) -> Option<ChangeMarksEffect> {
-        if !self.has_strip() || self.text_len > LARGE_TEXT_BYTES {
+        if !self.has_strip() || self.text_len > MAX_MARKED_BYTES {
             return None;
         }
         let Base::Known {
@@ -846,9 +851,9 @@ impl ChangeMarks {
         })
     }
 
-    /// テキストを出していて、相手を読めていて、本文が大きくなければ、世代を上げて計算を頼む
+    /// テキストを出していて、相手を読めていて、本文が上限を超えていなければ、世代を上げて計算を頼む
     fn compute(&mut self, wait: Duration) -> Option<ChangeMarksEffect> {
-        if !self.computes() || !self.holds_base() || self.text_len > LARGE_TEXT_BYTES {
+        if !self.computes() || !self.holds_base() || self.text_len > MAX_MARKED_BYTES {
             return None;
         }
         self.generation += 1;
@@ -941,7 +946,7 @@ impl ChangeMarks {
             return Vec::new();
         }
         match outcome {
-            BaseOutcome::Read { len } if len <= LARGE_TEXT_BYTES => {
+            BaseOutcome::Read { len } if len <= MAX_MARKED_BYTES => {
                 *read = Read::Ready;
                 self.compute(Duration::ZERO).into_iter().collect()
             }
@@ -956,12 +961,12 @@ impl ChangeMarks {
         }
     }
 
-    /// テキストが変わった: 途中の計算を捨てる。大きくなったら印と写しを捨て、大きくなくなったら読み直し、
+    /// テキストが変わった: 途中の計算を捨てる。上限を超えたら印と写しを捨て、上限の内に戻ったら読み直し、
     /// 読めていれば待ってから計算し直す
     fn text_changed(&mut self, len: usize) -> Vec<ChangeMarksEffect> {
         self.text_len = len;
         self.generation += 1;
-        if len > LARGE_TEXT_BYTES {
+        if len > MAX_MARKED_BYTES {
             let Base::Known {
                 read: read @ (Read::Reading { .. } | Read::Ready),
                 ..

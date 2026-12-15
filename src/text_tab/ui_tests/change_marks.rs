@@ -15,7 +15,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
-use zz_core::app::change_marks::{COMPUTE_DELAY, ChangeMarksDisplay, Withheld};
+use zz_core::app::change_marks::{COMPUTE_DELAY, ChangeMarksDisplay, MAX_MARKED_BYTES, Withheld};
 use zz_core::app::document::{Changes, Document, KnownDisk, LARGE_TEXT_BYTES};
 use zz_core::app::status_notice::Severity;
 use zz_core::app::tabs::{Pin, Tab, TabId};
@@ -404,27 +404,47 @@ fn turning_the_setting_off_and_on_reads_again(cx: &mut TestAppContext) {
     assert_eq!(display(&tab, cx), ChangeMarksDisplay::Marked);
 }
 
-/// 比べる相手（HEAD の中身）が大きいテキストの上限を超えたら、印を出さない
+/// 大きいテキスト（色付けを切る大きさを超える）でも、印を出す上限の内なら印を出す
+#[gpui_kit::test]
+fn a_large_text_within_the_limit_shows_marks(cx: &mut TestAppContext) {
+    let rest = "x\n".repeat(LARGE_TEXT_BYTES / 2 + 1);
+    let now = ["b\n", &rest].concat();
+    let head = ["a\n", &rest].concat();
+    let (tab, cx) = open_in_head(cx, &now, Some(&head));
+    assert_eq!(mark_ranges(&tab, cx), [0..2]);
+    assert_eq!(display(&tab, cx), ChangeMarksDisplay::Marked);
+}
+
+/// ちょうど `bytes` バイトの、1 KiB の行の並び（端数は最後の行にする）。印を出す上限に近い大きさでも、行の数を
+/// 抑えて速く比べる
+fn kib_lines(bytes: usize) -> String {
+    let line = format!("{}\n", "x".repeat(1023));
+    let mut text = line.repeat(bytes / line.len());
+    text.push_str(&"x".repeat(bytes % line.len()));
+    text
+}
+
+/// 比べる相手（HEAD の中身）が印を出す上限を超えたら、印を出さない
 #[gpui_kit::test]
 fn a_base_over_the_limit_shows_no_marks(cx: &mut TestAppContext) {
-    let head = "x\n".repeat(LARGE_TEXT_BYTES / 2 + 1);
+    let head = kib_lines(MAX_MARKED_BYTES + 1);
     let (tab, cx) = open_in_head(cx, "x\n", Some(&head));
     assert_eq!(marks(&tab, cx), []);
     assert_eq!(
         display(&tab, cx),
-        ChangeMarksDisplay::Withheld(Withheld::LargeText)
+        ChangeMarksDisplay::Withheld(Withheld::TooLarge)
     );
 }
 
-/// 開いたテキストが大きいテキストの上限を超えていたら、印を出さない
+/// 開いたテキストが印を出す上限を超えていたら、印を出さない
 #[gpui_kit::test]
 fn a_text_over_the_limit_shows_no_marks(cx: &mut TestAppContext) {
-    let text = "x\n".repeat(LARGE_TEXT_BYTES / 2 + 1);
+    let text = kib_lines(MAX_MARKED_BYTES + 1);
     let (tab, cx) = open_in_head(cx, &text, Some("x\n"));
     assert_eq!(marks(&tab, cx), []);
     assert_eq!(
         display(&tab, cx),
-        ChangeMarksDisplay::Withheld(Withheld::LargeText)
+        ChangeMarksDisplay::Withheld(Withheld::TooLarge)
     );
 }
 
@@ -432,7 +452,7 @@ fn a_text_over_the_limit_shows_no_marks(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn a_text_grown_over_the_limit_clears_the_marks_on_both_sides(cx: &mut TestAppContext) {
     // 上限まであと 2 バイト。1 行目だけが違う
-    let rest = "x\n".repeat(LARGE_TEXT_BYTES / 2 - 2);
+    let rest = kib_lines(MAX_MARKED_BYTES - 4);
     let now = ["b\n", &rest].concat();
     let head = ["a\n", &rest].concat();
     let (tab, cx) = open_in_head(cx, &now, Some(&head));
@@ -443,7 +463,7 @@ fn a_text_grown_over_the_limit_clears_the_marks_on_both_sides(cx: &mut TestAppCo
     assert_eq!(ruler(&tab, cx), []);
     assert_eq!(
         display(&tab, cx),
-        ChangeMarksDisplay::Withheld(Withheld::LargeText)
+        ChangeMarksDisplay::Withheld(Withheld::TooLarge)
     );
     keys(cx, "u");
     pause(cx);
