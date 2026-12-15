@@ -333,6 +333,64 @@ fn a_kept_top_line_past_the_end_stops_at_the_last_line(cx: &mut TestAppContext) 
     assert!(shown.len() > 1, "{shown:?}");
 }
 
+// ---- 位置を指定して開く ----
+
+/// 起動の引数（コマンドラインに書いたまま）を開く
+fn open_arguments(workspace: &Entity<Workspace>, cx: &mut VisualTestContext, arguments: &[&str]) {
+    let arguments: Vec<_> = arguments.iter().map(std::ffi::OsString::from).collect();
+    let parsed = zz_core::cli::parse(&arguments).expect("the arguments are valid");
+    let zz_core::cli::Invocation::Run(zz_core::cli::Run { requests, .. }) = parsed else {
+        unreachable!("the arguments open a window: {arguments:?}");
+    };
+    cx.update(|window, cx| {
+        workspace.update(cx, |workspace, cx| {
+            workspace.open_arguments(&requests, window, cx);
+        });
+    });
+    cx.run_until_parked();
+}
+
+/// 0 から 299 までの番号を 1 行ずつ並べたファイル `/w/a.txt` のある外界
+fn numbered_file() -> Arc<MemoryHost> {
+    let text = (0..300).fold(String::new(), |mut text, line| {
+        let _ = writeln!(text, "{line}");
+        text
+    });
+    Arc::new(MemoryHost::default().with_file("/w/a.txt", &text))
+}
+
+/// `/w/a.txt:251:2`（行 `250` の 2 文字目）の位置
+const LINE_251_COLUMN_2: usize = "0\n".len() * 10 + "00\n".len() * 90 + "000\n".len() * 150 + 1;
+
+/// 開いているテキストのタブのファイルを `ファイル:行:列` で開くと、そのタブのカーソルがその位置へ動き、見える
+#[gpui_kit::test]
+fn a_position_moves_the_cursor_of_an_open_text_tab(cx: &mut TestAppContext) {
+    let host = numbered_file();
+    let (workspace, cx) = open_window(cx, &host, None, text_pane_config());
+    open_path(&workspace, cx, "/w/a.txt");
+    let tab = selected_tab(&workspace, cx);
+    assert_eq!(cursor(&tab, cx), 0);
+    open_arguments(&workspace, cx, &["/w/a.txt:251:2"]);
+    assert_eq!(selected_tab(&workspace, cx), tab);
+    assert_eq!(cursor(&tab, cx), LINE_251_COLUMN_2, "{}", summary(&tab, cx));
+    crate::test_support::render(cx);
+    let shown = shown_text(&tab, cx);
+    assert!(shown.iter().any(|line| line == "250"), "{shown:?}");
+}
+
+/// 開いていないファイルを `ファイル:行:列` で開いても、テキストのタブのカーソルがその位置にあり、見える
+#[gpui_kit::test]
+fn a_position_places_the_cursor_of_a_new_text_tab(cx: &mut TestAppContext) {
+    let host = numbered_file();
+    let (workspace, cx) = open_window(cx, &host, None, text_pane_config());
+    open_arguments(&workspace, cx, &["/w/a.txt:251:2"]);
+    let tab = selected_tab(&workspace, cx);
+    assert_eq!(cursor(&tab, cx), LINE_251_COLUMN_2, "{}", summary(&tab, cx));
+    crate::test_support::render(cx);
+    let shown = shown_text(&tab, cx);
+    assert!(shown.iter().any(|line| line == "250"), "{shown:?}");
+}
+
 /// 中身のある無題のテキストのタブは、閉じる前に尋ねる
 #[gpui_kit::test]
 fn closing_a_text_tab_with_text_asks_first(cx: &mut TestAppContext) {

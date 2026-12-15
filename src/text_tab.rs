@@ -437,6 +437,19 @@ impl TextTab {
         self.after_press(requests, window, cx);
     }
 
+    /// 行・列（1 始まり。`ファイル:行:列` で開いた）にカーソルを置き、見えるようにスクロールする。範囲の外は端に
+    /// 丸める。Vim の外で置いたカーソルとして渡すので、Normal モードなら置ける位置に直る
+    pub fn go_to_position(
+        &mut self,
+        position: zz_core::cli::Position,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let offset = zz_core::cli::offset_at(self.editor.text(), position);
+        self.select(&zz_core::text::Selections::cursor(offset), window, cx);
+        cx.notify();
+    }
+
     /// 選択の一覧と、Core が決める塗り方・カーソルの形と、IME の変換中の文字の範囲と、塗る検索の一致を、本文の
     /// 画面に渡す
     fn show_selections(&mut self, cx: &mut Context<Self>) {

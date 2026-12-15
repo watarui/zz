@@ -951,9 +951,14 @@ impl Workspace {
             self.positions_after_load.insert(id, position);
             return;
         }
-        let view = self.content(id).and_then(TabContent::document).cloned();
-        if let Some(view) = view {
-            view.update(cx, |view, cx| view.go_to_position(position, window, cx));
+        match self.content(id).cloned() {
+            Some(TabContent::Document(view)) => {
+                view.update(cx, |view, cx| view.go_to_position(position, window, cx));
+            }
+            Some(TabContent::Text(tab)) => {
+                tab.update(cx, |tab, cx| tab.go_to_position(position, window, cx));
+            }
+            Some(TabContent::Diff(_)) | None => {}
         }
     }
 
