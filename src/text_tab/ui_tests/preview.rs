@@ -14,7 +14,7 @@ use zz_core::app::document::{Document, DocumentEvent, KnownDisk};
 use zz_core::app::tabs::{Pin, Tab, TabId};
 use zz_core::config::{AppConfig, KeyStyle};
 use zz_core::text::TextSource as _;
-use zz_core::vim::{Toggle, VimOption};
+use zz_core::vim::{ModeKind, Toggle, VimOption};
 
 use super::super::TextTab;
 use super::super::testing::{open_alone, open_window, selected_tab, summary, text_pane_config};
@@ -432,6 +432,40 @@ fn replacing_in_the_preview_is_refused(cx: &mut TestAppContext) {
     assert_eq!(message(&tab, cx).as_deref(), Some(REFUSED));
     crate::test_support::click(cx, "replace-all");
     assert_eq!(text(&tab, cx), NOTES);
+}
+
+/// 検索バーで Vim の `/` を打っている途中にプレビューにしたら（メニュー・パレット・ショートカット）、Vim の検索を
+/// 取り消して、ふつうの検索バーとして描いた文字を探す: Vim は `/` を打つ前の所の Normal モードに戻る。バーの Enter
+/// は描いた文字の一致を選んで開いたまま。Esc でバーを閉じたら、ステータスバーにコマンドラインは出ず、プレビューの
+/// キーが効く
+#[gpui_kit::test]
+fn switching_to_the_preview_while_typing_a_search_cancels_the_search(cx: &mut TestAppContext) {
+    let (_, tab, cx) = open(cx, BOLD);
+    keys(cx, "/bold");
+    assert_eq!(
+        tab.read_with(cx, |tab, _| tab.mode()),
+        ModeKind::CommandLine
+    );
+    assert_ne!(tab.read_with(cx, |tab, _| tab.text_cursor()), 0);
+    act(cx, TogglePreview);
+    assert!(previews(&tab, cx), "{}", summary(&tab, cx));
+    assert!(!tab.read_with(cx, |tab, _| tab.find().types_vim_search()));
+    assert_eq!(
+        tab.read_with(cx, |tab, _| (tab.mode(), tab.text_cursor())),
+        (ModeKind::Normal, 0),
+        "{}",
+        summary(&tab, cx)
+    );
+    keys(cx, "<enter>");
+    assert!(tab.read_with(cx, |tab, _| tab.find().is_open()));
+    assert_eq!(found_text(&tab, cx).as_deref(), Some("bold"));
+    keys(cx, "<esc>");
+    assert!(!tab.read_with(cx, |tab, _| tab.find().is_open()));
+    let status = tab.read_with(cx, |tab, cx| tab.status_line(cx).0);
+    assert_eq!(status, "");
+    keys(cx, "q");
+    assert!(!previews(&tab, cx), "{}", summary(&tab, cx));
+    assert_eq!(text(&tab, cx), BOLD);
 }
 
 /// プレビューにしても開いていた検索バーは閉じず、描いた文字で探し直す。テキストに戻ると、テキストで探し直す

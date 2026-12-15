@@ -99,6 +99,12 @@ impl TextTab {
 
     fn open_preview(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let _span = crate::instrument::span("preview.open");
+        // 検索バーで Vim の `/` `?` を打っている途中なら、ほかの入口でバーを開いたときと同じく、Vim の検索を取り消して
+        // （Vim は打つ前の所へ戻る）、ふつうの検索バーにする。プレビューの検索は Vim に渡さないので、残すと Enter が
+        // 一致を選ばずに閉じる
+        if self.find.types_vim_search() {
+            self.send_find(FindEvent::Show, window, cx);
+        }
         // テキストの側は Normal モードにしておく（戻ったときに、書きかけの状態が残らないように）
         self.reset_vim_to_normal(window, cx);
         let text = self.whole_text();
