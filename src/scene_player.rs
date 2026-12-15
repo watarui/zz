@@ -76,7 +76,8 @@ use zz_scene::keys::{KeyPress, Modifier, Press};
 use zz_scene::log_check::{self, Allowance};
 use zz_scene::scene::{self, Axis, Button, Os, Scene, Step, Target, WindowChange};
 
-use crate::document_view::{DocumentView, ROW_NUMBER_ID};
+use crate::document_view::DocumentView;
+use crate::table_pane::ROW_NUMBER_ID;
 use crate::workspace::{StillReading, Workspace};
 
 /// 流している OS（場面のキーの `keys.linux` / `keys.mac` のどちらを使うか）

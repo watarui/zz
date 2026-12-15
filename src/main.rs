@@ -57,6 +57,7 @@ mod scene_player;
 mod shortcuts;
 mod status_parts;
 mod tab_content;
+mod table_pane;
 #[cfg(test)]
 mod test_support;
 mod text_pane;

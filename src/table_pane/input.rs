@@ -19,7 +19,7 @@ pub(super) enum Drag {
 
 /// コピー・ペーストなどのアクション（表表示のときは表に回す）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(in crate::document_view) enum Clip {
+pub(crate) enum Clip {
     Copy,
     Cut,
     Paste,
@@ -28,7 +28,7 @@ pub(in crate::document_view) enum Clip {
 
 /// 表の中で起きたこと（セル・見出しのマウス、絞り込み・並べ替えの入力欄、セルの入力欄）
 #[derive(Debug, Clone, Copy)]
-pub(super) enum Ui {
+pub(crate) enum Ui {
     /// セルを押した（`double`: ダブルクリック、`extend`: Shift を押したまま）
     Pressed {
         pos: CellPos,
@@ -60,7 +60,7 @@ pub(super) enum Ui {
 }
 
 /// 共通のキー（`key_input`）のうち、表に渡すもの。アプリのショートカット（Cmd 付き）は渡さない
-pub(super) fn table_key(input: KeyInput) -> Option<KeyInput> {
+pub(crate) fn table_key(input: KeyInput) -> Option<KeyInput> {
     (input.modifier != Modifier::Primary).then_some(input)
 }
 
@@ -88,7 +88,7 @@ impl KeyFocus {
 
 impl TablePane {
     /// キーを横取りして表の状態機械に渡すか（`on_holder`: フォーカスがタブの画面の置き場所にあるか）
-    pub(super) fn takes_keys(&self, on_holder: bool, window: &Window, cx: &App) -> bool {
+    pub(crate) fn takes_keys(&self, on_holder: bool, window: &Window, cx: &App) -> bool {
         let editor = self.cell_editor.read(cx);
         let focus = if editor.focus_handle(cx).is_focused(window) {
             KeyFocus::CellEditor {
@@ -103,7 +103,7 @@ impl TablePane {
     }
 
     /// 表の入力欄（セル・絞り込み・並べ替え）のどれかが、フォーカスを持って変換中か（日本語入力などで確定前の文字がある）
-    pub(super) fn is_composing(&self, window: &Window, cx: &App) -> bool {
+    pub(crate) fn is_composing(&self, window: &Window, cx: &App) -> bool {
         let editor = self.cell_editor.read(cx);
         (editor.is_composing() && editor.focus_handle(cx).is_focused(window))
             || self.filter.is_composing(window, cx)
@@ -117,7 +117,7 @@ impl TablePane {
     }
 
     /// 表の中で起きたことを状態機械に渡し、タブの画面に頼むことを返す
-    pub(super) fn ui(&mut self, ui: Ui, window: &mut Window, cx: &mut App) -> Outcome {
+    pub(crate) fn ui(&mut self, ui: Ui, window: &mut Window, cx: &mut App) -> Outcome {
         match ui {
             Ui::Pressed {
                 pos,

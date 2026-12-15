@@ -11,13 +11,13 @@ use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 
 use super::super::DocumentView;
-use super::super::table::SortAscending;
 use super::{PEOPLE, body, cell, cursor, message, open, table, text, text_view};
 use crate::actions::{
     FilterByCellValue, InsertRowAbove, InsertRowBelow, NoHeaderRow, ToggleReadOnly, ToggleTable,
     UseThisRowAsHeader,
 };
 use crate::palette_entries::{PaletteGroupScope, entries};
+use crate::table_pane::SortAscending;
 use crate::test_support::{act, keys};
 
 /// 表の上に題の行がある（表計算ソフトから書き出した表によくある形）

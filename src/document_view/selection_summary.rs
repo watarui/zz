@@ -14,8 +14,8 @@ use zz_core::text::RopeText;
 use zz_core::vim::ModeKind;
 
 use super::DocumentView;
-use super::table::SelectedCells;
 use crate::status_parts::Memo;
+use crate::table_pane::SelectedCells;
 
 /// 何を選んでいるか（同じなら、要約も同じ）
 #[derive(Clone, PartialEq)]

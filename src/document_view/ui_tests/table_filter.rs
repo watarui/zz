@@ -6,9 +6,9 @@ use zz_core::sheet::CellPos;
 
 use super::super::DocumentView;
 use super::super::editor::TextChange;
-use super::super::table::{SortAscending, SortDescending, column_label_id, row_number_id};
 use super::{PEOPLE, TABLE, big, body, cell, cursor, draft, open, selection, shows, table, text};
 use crate::actions::{ClearFilter, FilterByCellValue, OpenFilter};
+use crate::table_pane::{SortAscending, SortDescending, column_label_id, row_number_id};
 use crate::test_support::{act, keys, primary};
 
 // MARK: 並べ替え
@@ -338,7 +338,7 @@ fn right_click_keeps_everything_selected(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn sort_with_chosen_comparison(cx: &mut TestAppContext) {
-    use super::super::table::{SortAToZ, SortLongestFirst, SortNewestFirst};
+    use crate::table_pane::{SortAToZ, SortLongestFirst, SortNewestFirst};
 
     let table_text = "name,day\nbb,2026-02-01\nA,2025/12/31\nccc,2026-10-01\n";
     let (view, cx) = open(cx, "a.csv", table_text, table);

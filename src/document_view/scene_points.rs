@@ -7,7 +7,7 @@ use gpui_kit::{
 use zz_core::sheet::CellPos;
 
 use super::DocumentView;
-use super::table::cell_id;
+use crate::table_pane::cell_id;
 
 /// 本文の桁を押す所を探すとき、その桁の縦棒からずらして試す幅（論理ピクセル。試す順）
 const NUDGES: [f32; 4] = [1., -1., 2., -2.];

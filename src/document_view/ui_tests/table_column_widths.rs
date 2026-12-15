@@ -6,10 +6,10 @@
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{Pixels, TestAppContext, VisualTestContext, px};
 
-use super::super::table::column_label_id;
 use super::{cell, cursor, message, open, table, text, text_view};
 use crate::actions::{FitColumnWidths, ResetColumnWidths, ToggleReadOnly};
 use crate::palette_entries::{PaletteGroupScope, entries};
+use crate::table_pane::column_label_id;
 use crate::test_support::{act, keys};
 
 /// 1 列目は短い値だけ、2 列目に、開いたときの見積もりの上限より長い値がある

@@ -33,7 +33,7 @@
 //! | `selection_summary` | 選択の要約（ステータスバーの位置の左に出す行数・文字数、表の個数・合計・平均） |
 //! | `find_bar` `multi_cursor` | 検索・置換、同じ語を選ぶ（本文の右クリックメニューと表示の切り替えの Action は、テキストのタブと共に使う `crate::body_menu`・`crate::view_toggles`） |
 //! | `preview` | Markdown のプレビュー（`Body::Preview`）。`PreviewPane` は Entity で、`TextView` で描く。フォーカスはふだんタブの置き場所に置く（マウスで選ぶと `TextView` が取る）。キーで読み進め、`q` でテキストに戻す |
-//! | `table` | CSV / TSV の表表示（`Body::Table`）。表（`TablePane`）は Entity で、自分の描画・入力欄・セルのマウスを持ち、フォーカスは持たない。表の中で済むことを済ませ、タブの画面に頼むことを `Outcome` にする（タブの画面から頼んだことは戻り値、表の中で始まったことは `emit`）。`DocumentView` の側は `table/in_document.rs` だけ（表を出す・しまう所、表に頼む入口と知らせの購読、頼まれたことを当てる解釈器、表のアクションの受け口、表とバーを置く所） |
+//! | `table` | CSV / TSV の表表示（`Body::Table`）の、タブの画面の側の受け口（表を出す・しまう所、表に頼む入口と知らせの購読、頼まれたことを当てる解釈器、表のアクションの受け口、表とバーを置く所）。表（`crate::table_pane` の `TablePane`）は Entity で、自分の描画・入力欄・セルのマウスを持ち、フォーカスは持たない。表の中で済むことを済ませ、タブの画面に頼むことを `Outcome` にする（タブの画面から頼んだことは戻り値、表の中で始まったことは `emit`） |
 
 mod change_marks;
 mod command_line;
@@ -75,9 +75,6 @@ pub use focus::FocusPlace;
 pub(crate) use notices::Shown;
 pub use saving::{BatchReport, Skipped};
 pub use status_menus::FileOp;
-#[cfg(feature = "scene-player")]
-pub(crate) use table::ROW_NUMBER_ID;
-pub use table::sort_items;
 
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -108,6 +105,7 @@ use crate::find_bar::{FindBarView, RulerMatches};
 use crate::highlight::ColumnColors;
 use crate::highlight::editor_background;
 use crate::host::Host;
+use crate::table_pane::TablePane;
 use change_marks::ChangeMarksView;
 use cursor::Blink;
 use focus::FocusState;
@@ -157,7 +155,7 @@ enum Body {
     /// CSV / TSV の表（エディタコンポーネントは表の下に隠して描く）。`_outcomes` は、表の中で始まったことの
     /// 知らせ（表が頼むこと）の購読
     Table {
-        pane: Entity<table::TablePane>,
+        pane: Entity<TablePane>,
         _outcomes: Subscription,
     },
     /// Markdown のプレビュー（エディタコンポーネントはプレビューの下に隠して描く）
@@ -166,7 +164,7 @@ enum Body {
 
 impl Body {
     /// 表表示なら、表
-    fn table(&self) -> Option<&Entity<table::TablePane>> {
+    fn table(&self) -> Option<&Entity<TablePane>> {
         match self {
             Self::Table { pane, .. } => Some(pane),
             Self::Text | Self::DiffListing(_) | Self::Preview(_) => None,
@@ -174,7 +172,7 @@ impl Body {
     }
 
     /// 表表示なら表を取り出して、テキストに戻す（表でなければそのまま）
-    fn take_table(&mut self) -> Option<Entity<table::TablePane>> {
+    fn take_table(&mut self) -> Option<Entity<TablePane>> {
         match std::mem::replace(self, Self::Text) {
             Self::Table { pane, .. } => Some(pane),
             other => {

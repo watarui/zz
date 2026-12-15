@@ -8,8 +8,8 @@
 //! 上の層（キーの割り当てなど）を使うので見ない。ソースの読み方は Core と同じもの（`zz_core::layering`）。
 //! モジュールのファイルは `mod name;` の宣言をたどって集める（テストのモジュールの宣言はたどらない）。
 //!
-//! モジュールの中（`document_view` の 40 ファイルあまりと `workspace`）の向きは、層ではなく 5 つの決まりで見る
-//! （「モジュールの中の向き」の節）。`impl DocumentView` のメソッドを `self` 越しに呼び合うことは、ソースのパスに
+//! モジュールの中（`document_view` の 40 ファイルあまりと `workspace`）の向きと、表（`table_pane`）とタブの画面の
+//! 間は、層ではなく 5 つの決まりで見る（「モジュールの中の向き」の節）。`impl DocumentView` のメソッドを `self` 越しに呼び合うことは、ソースのパスに
 //! 出ないので見えない。見るのは `super::` `crate::document_view::` などで型・関数・定数を名指しした所だけ。
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -51,8 +51,9 @@ const LAYERS: &[&[&str]] = &[
     // タブが共に使う。モードの色・言語の一覧を使う）
     &["highlight", "prompt", "status_parts"],
     // 本文の画面（Core の描くものの列を描く。色分けを使う）・Markdown のプレビュー（文書の画面とテキストのタブが
-    // 共に使う。色分け・キーの振り分け・検索バーを使う）
-    &["preview_pane", "text_pane"],
+    // 共に使う。色分け・キーの振り分け・検索バーを使う）・CSV / TSV の表（タブの画面が本文の場所に出す。コマンドの表・
+    // 右クリックメニューの項目・検索バーの一致の色・色分けを使う）
+    &["preview_pane", "table_pane", "text_pane"],
     // 外界への入口（Host）。ファイルシステムに触る層（ファイル・セッション・設定ファイル・最近使ったもの・`zz`
     // コマンド）は、この下の非公開のモジュール
     &["host"],
@@ -204,7 +205,7 @@ fn module_files_follow_declarations_but_not_tests() {
         .iter()
         .map(|file| file.strip_prefix(&src).unwrap().display().to_string())
         .collect();
-    assert!(files.contains(&"document_view/table/render.rs".to_string()));
+    assert!(files.contains(&"document_view/preview/find_bar.rs".to_string()));
     assert!(
         files.iter().all(|file| !file.contains("ui_tests")),
         "{files:?}"
@@ -213,14 +214,14 @@ fn module_files_follow_declarations_but_not_tests() {
 
 // MARK: モジュールの中の向き
 //
-// `main.rs` の直下のモジュールの中（`document_view` の `table/in_document.rs` など）どうしの向きの決まり:
+// `main.rs` の直下のモジュールの中（`document_view` の `table.rs` など）どうしの向きと、表とタブの画面の間の決まり:
 //
 // 1. 輪がない: どのモジュールでも、子のモジュールどうしの参照に輪がない（子の中のファイルはまとめて 1 つに数え、
 //    親のファイルは数えない。親は子の型を持ち、子は親の型（`DocumentView` など）に `impl` を書くので、親と子は
 //    互いに使う）
 // 2. 土台は使われるだけ: `BASES` は、同じモジュールの中で親のファイルのほかを使わない
-// 3. 表の殻は 1 枚: `document_view` の `table` の中で、タブの画面（`TAB_VIEW`）を使うのは `table/in_document.rs` だけ
-// 4. 表の中身は外を知らない: `table` の中（`in_document.rs` を除く）が `table` の外から使うのは、土台と `TABLE_REACHES_OUT` だけ
+// 3. 表の殻は 1 枚: `document_view` の中で、表との約束（`TABLE_CONTRACT`）を使うのは `table.rs` だけ
+// 4. 表の中身は外を知らない: 表（`table_pane`）は、表を出すタブの画面（`TABLE_OWNERS`）を使わない（例外はない）
 // 5. タブの画面に `impl` を書くファイルは増やさない: `document_view` の中で `DocumentView` に `impl` を書くのは、
 //    `VIEW_IMPLS` のファイルだけ（新しい機能は自分の型を持つ）
 
@@ -232,18 +233,15 @@ const BASES: &[(&str, &[&str])] = &[
     ("workspace", &["tab_slot"]),
 ];
 
-/// タブの画面そのもの（`document_view.rs` の解釈器と、本文の種類・外への知らせ）
-const TAB_VIEW: &[&str] = &["DocumentView", "Body", "DocumentViewEvent"];
+/// 表（`table_pane`）とタブの画面の約束の型（表が頼むこと）。`document_view` の中で使うのは、タブの画面の側の受け口
+/// （`table.rs`）だけ
+const TABLE_CONTRACT: &[&str] = &["Outcome", "TablePaneEffect"];
 
-/// 表の中身（`table/in_document.rs` を除く `table`）が、土台のほかに `table` の外から使うもの（今ある例外。増やさない）:
-/// 一致したセルの色の濃さ（本文の検索の印と同じ）
-const TABLE_REACHES_OUT: &[(&str, &str)] = &[
-    ("match_marks", "FOUND_ALPHA"),
-    ("match_marks", "CURRENT_FOUND_ALPHA"),
-];
+/// 表を出すタブの画面のモジュール。表はこれらを使わない（表の中身が持ち主によらないように）
+const TABLE_OWNERS: &[&str] = &["document_view", "text_tab"];
 
 /// `document_view` の中で、タブの画面（`DocumentView`）に `impl` を書いてよいファイル（`""` は親の `document_view.rs`、
-/// 入れ子は `table/in_document` の形）。今書いているものを並べた。増やさない（足すなら、その行に理由を書く）
+/// 入れ子は `preview/find_bar` の形）。今書いているものを並べた。増やさない（足すなら、その行に理由を書く）
 const VIEW_IMPLS: &[&str] = &[
     "",
     "command_line",
@@ -269,12 +267,12 @@ const VIEW_IMPLS: &[&str] = &[
     "status_bar",
     "status_menus",
     "sync",
-    "table/in_document",
+    "table",
     "vim_effects",
     "vim_input",
 ];
 
-/// モジュールの中の 1 つ（`document_view` の中の `table/in_document.rs` なら `["table", "in_document"]`。親のファイルは `[]`）
+/// モジュールの中の 1 つ（`document_view` の中の `preview/find_bar.rs` なら `["preview", "find_bar"]`。親のファイルは `[]`）
 type Inner = Vec<String>;
 
 /// 1 つのモジュール（`main.rs` の直下）の中のファイルと、そこに書いたパス
@@ -313,7 +311,7 @@ impl Use {
     }
 }
 
-/// `src` から見たファイル（`document_view/table/in_document.rs` など）の、モジュールの中の位置
+/// `src` から見たファイル（`document_view/preview/find_bar.rs` など）の、モジュールの中の位置
 fn inner_of(relative: &Path) -> Inner {
     let mut inner: Inner = relative
         .with_extension("")
@@ -548,55 +546,54 @@ fn bases_use_nothing_but_their_parent() {
     );
 }
 
-/// 表（`table`）の中身のファイルか。`in_document.rs` は殻（タブの画面の側）なので `false`
-fn inside_table(inner: &Inner) -> bool {
-    inner.first().is_some_and(|first| first == "table") && *inner != ["table", "in_document"]
-}
-
 /// 決まり 3
 #[test]
-fn only_the_table_in_document_touches_the_tab_view() {
-    let uses = tree("document_view").uses();
-    let shells: BTreeSet<String> = uses
-        .iter()
-        .filter(|used| used.from.first().is_some_and(|first| first == "table"))
-        .filter(|used| {
-            used.to.is_empty()
-                && used
-                    .item
-                    .as_deref()
-                    .is_some_and(|item| TAB_VIEW.contains(&item))
-        })
-        .map(|used| used.from.join("/"))
-        .collect();
-    assert_eq!(shells, BTreeSet::from(["table/in_document".to_string()]));
+fn only_the_table_file_uses_the_table_contract() {
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut users = BTreeSet::new();
+    for file in files_of(&src, "document_view") {
+        let relative = file.strip_prefix(&src).unwrap_or(&file);
+        let names_contract = paths(&production_code(&file)).iter().any(|path| {
+            path.segments.iter().any(|segment| segment == "table_pane")
+                && path
+                    .segments
+                    .last()
+                    .is_some_and(|last| TABLE_CONTRACT.contains(&last.as_str()))
+        });
+        if names_contract {
+            users.insert(inner_of(relative).join("/"));
+        }
+    }
+    assert_eq!(users, BTreeSet::from(["table".to_string()]));
 }
 
 /// 決まり 4
 #[test]
-fn the_table_reaches_out_only_to_the_bases() {
-    let (_, bases) = BASES[0];
-    let found: Vec<String> = tree("document_view")
-        .uses()
+fn the_table_pane_does_not_use_its_owners() {
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let files = files_of(&src, "table_pane");
+    assert!(
+        files.len() > 10,
+        "表のファイルをたどれていない（{} 個）",
+        files.len()
+    );
+    let found: Vec<String> = files
         .iter()
-        .filter(|used| inside_table(&used.from))
-        .filter(|used| used.to.first().is_none_or(|first| first != "table"))
-        .filter(|used| {
-            !used
-                .to
-                .first()
-                .is_some_and(|first| bases.contains(&first.as_str()))
+        .flat_map(|file| {
+            let relative = file
+                .strip_prefix(&src)
+                .unwrap_or(file)
+                .display()
+                .to_string();
+            crate_references(&production_code(file))
+                .into_iter()
+                .filter(|(_, used)| TABLE_OWNERS.contains(&used.as_str()))
+                .map(move |(line, used)| format!("{relative}:{line}: table_pane → {used}"))
         })
-        .filter(|used| {
-            !TABLE_REACHES_OUT.iter().any(|&(module, item)| {
-                used.to.join("/") == module && used.item.as_deref() == Some(item)
-            })
-        })
-        .map(Use::describe)
         .collect();
     assert!(
         found.is_empty(),
-        "表の中は、表の外の土台のほかを使わない:\n{}",
+        "表はタブの画面を使わない:\n{}",
         found.join("\n")
     );
 }

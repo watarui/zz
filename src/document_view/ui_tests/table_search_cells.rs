@@ -13,9 +13,9 @@ use zz_core::sheet::CellPos;
 use zz_core::sheet::found::Hit;
 
 use super::super::DocumentView;
-use super::super::table::TABLE_ID;
 use super::{PEOPLE, act, big, cell, cursor, keys, open, shows, table, text};
 use crate::actions::{ClearFilter, CloseFind, FindPrevious, OpenFilter, OpenFind, ToggleTable};
+use crate::table_pane::TABLE_ID;
 use crate::test_support::render;
 
 const NONE: [(usize, usize, Hit); 0] = [];

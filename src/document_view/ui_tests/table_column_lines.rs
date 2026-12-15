@@ -9,9 +9,9 @@ use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{Bounds, Entity, Pixels, TestAppContext, VisualTestContext, px};
 
 use super::super::DocumentView;
-use super::super::table::{TABLE_ID, row_number_id};
 use super::{TABLE, big, cell, keys, open, table};
 use crate::actions::OpenFilter;
+use crate::table_pane::{TABLE_ID, row_number_id};
 use crate::test_support::act;
 
 /// 最後の行より下に引く線と、表の場所

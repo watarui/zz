@@ -1,5 +1,5 @@
 //! 表の状態機械（`Table`）に起きたことを渡し、返った依頼のうち表の中で済むものを済ませて、残りを
-//! タブの画面に頼むこと（[`Outcome`]）にする。頼まれたことを当てるのはタブの画面（`in_document` の解釈器）。
+//! タブの画面に頼むこと（[`Outcome`]）にする。頼まれたことを当てるのはタブの画面の解釈器。
 //!
 //! 状態機械に渡すところ・索引を作り直すところ・セルの入力欄を開くところは表の中で済むので [`TablePane`] のメソッド。
 
@@ -21,7 +21,7 @@ impl TablePane {
     ///
     /// テキストの置き換えを頼まなかったら、描くための写しを入れ直し、カーソルを見える位置に保って、
     /// 最後に [`TablePaneEffect::Settled`] を足す（頼んだら、テキストが変わった知らせのあとで同じことをする）
-    pub(super) fn handle(
+    pub(crate) fn handle(
         &mut self,
         event: TableEvent<'_>,
         window: &mut Window,
@@ -157,7 +157,7 @@ impl TablePane {
     /// テキストが変わった:索引を作り直し、見出しの行を付いていかせて、見せる行を決め直し、状態機械に知らせる。
     /// 見出しの行が動いたら、付帯情報に入れ直す頼み（[`TablePaneEffect::SetHeaderRow`]）を先頭に置く。
     /// 裏で並べ替えを計算していたらやめる（前のテキストで計算したものなので、状態機械も結果を捨てる）
-    pub(super) fn text_changed(
+    pub(crate) fn text_changed(
         &mut self,
         text: Arc<str>,
         window: &mut Window,
@@ -202,7 +202,7 @@ impl TablePane {
     /// ので、表の側で Vim と同じ所にしておく。[`zz_core::vim::clamp_normal`]）。丸めるとセルの外へ出る（行の終わりの
     /// 空のセル）なら丸めない。そのセルの中を選んでいれば（検索バーの一致）、選んだまま。今のカーソルから動かさなくて
     /// よければ `None`
-    pub(super) fn editor_offset(&self, editor: &EditorState, keys: KeyStyle) -> Option<usize> {
+    pub(crate) fn editor_offset(&self, editor: &EditorState, keys: KeyStyle) -> Option<usize> {
         let sheet = &self.data.sheet;
         let cursor = self.table.cursor();
         let text = RopeText(editor.text());
@@ -238,7 +238,7 @@ impl TablePane {
     }
 
     /// 表の中（`DataTable` か、セルの入力欄）にフォーカスがあるか
-    pub(super) fn has_focus(&self, window: &Window, cx: &App) -> bool {
+    pub(crate) fn has_focus(&self, window: &Window, cx: &App) -> bool {
         self.data_table.read(cx).focus_handle(cx).is_focused(window)
             || self
                 .cell_editor

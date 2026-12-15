@@ -16,8 +16,9 @@ use zz_core::encoding::{FileMode, LineEnding, TextEncoding};
 
 use zz_core::app::tabs::TabId;
 
-use crate::document_view::{FileOp, sort_items};
+use crate::document_view::FileOp;
 use crate::registry::{self, CommandRow, Compare, PaletteGroup, PaletteRun};
+use crate::table_pane::sort_items;
 
 /// パレットで選ばれたときにすること
 pub enum Run {

@@ -63,15 +63,15 @@ fn sort_entries(read_only: bool) -> Vec<Entry> {
     clippy::struct_excessive_bools,
     reason = "互いに関わらない 5 つの様子で、それぞれが別の項目を選べなくする"
 )]
-pub(in crate::document_view) struct MenuContext {
-    pub(in crate::document_view) read_only: bool,
+pub(crate) struct MenuContext {
+    pub(crate) read_only: bool,
     /// 絞り込んでいるか
-    pub(in crate::document_view) filtering: bool,
+    pub(crate) filtering: bool,
     /// カーソルの行が見出しの行か
-    pub(in crate::document_view) on_header_row: bool,
-    pub(in crate::document_view) has_header_row: bool,
+    pub(crate) on_header_row: bool,
+    pub(crate) has_header_row: bool,
     /// 列を固定しているか
-    pub(in crate::document_view) has_frozen_columns: bool,
+    pub(crate) has_frozen_columns: bool,
 }
 
 impl MenuContext {
@@ -90,7 +90,7 @@ impl MenuContext {
 
 /// 右クリックメニューに出す項目の範囲（右クリックした所に何があるかで決まる）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(in crate::document_view) enum MenuScope {
+pub(crate) enum MenuScope {
     /// セル・行番号・列の名前: すべての項目
     Cell,
     /// 行はあるがセルのない所（最後の列より右）: 行に当てる項目と、セルによらない項目
@@ -131,7 +131,7 @@ impl MenuScope {
 /// 表の右クリックメニューの並び: まとまりの順に、間に区切りを入れ、まとまりの中はコマンドの表の順。
 /// 並べ替えの区画の頭に「この列で並べ替え」（値の一覧から作る入れ子のメニュー）を置く。
 /// `scope` にないもの（セルのない所ではセル・列に当てる項目）は出さず、空になったまとまりは区切りごと除く
-pub(in crate::document_view) fn table_menu(clicked: MenuContext, scope: MenuScope) -> Vec<Entry> {
+pub(crate) fn table_menu(clicked: MenuContext, scope: MenuScope) -> Vec<Entry> {
     let commands = registry::commands();
     let group = |group| -> Vec<Entry> {
         if !scope.has(MenuScope::of(group)) {
@@ -180,7 +180,7 @@ pub(in crate::document_view) fn table_menu(clicked: MenuContext, scope: MenuScop
 
 /// 右クリックした場所
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum MenuTarget {
+pub(crate) enum MenuTarget {
     Cell(CellPos),
     Row(usize),
     Column(usize),
@@ -230,7 +230,7 @@ impl MenuTarget {
 
 impl TablePane {
     /// メニュー・コマンドパレット・ショートカットからの操作を当てて、タブの画面に頼むことを返す
-    pub(super) fn run(&mut self, op: TableOp, window: &mut Window, cx: &mut App) -> Outcome {
+    pub(crate) fn run(&mut self, op: TableOp, window: &mut Window, cx: &mut App) -> Outcome {
         match op {
             TableOp::OpenFilter => {
                 self.open_filter(window, cx);
@@ -327,7 +327,7 @@ impl TablePane {
 
     /// 表の右クリックメニュー（`scope` は出す項目の範囲）。項目は Action で、フォーカスのあるタブの画面に届く
     /// （押せるかどうかは、付帯情報の写し（読み取り専用か・見出しの行）と絞り込みで決める）
-    pub(super) fn context_menu(&self, scope: MenuScope) -> NativeMenu {
+    pub(crate) fn context_menu(&self, scope: MenuScope) -> NativeMenu {
         native(NativeMenu::new(), table_menu(self.clicked(), scope))
     }
 

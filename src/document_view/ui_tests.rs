@@ -81,7 +81,7 @@ use crate::host::memory::MemoryHost;
 use crate::test_support::{act, clipboard, keys, press, primary, summary};
 
 use super::DocumentView;
-use super::table::cell_id;
+use crate::table_pane::cell_id;
 
 // MARK: どのテストも使う補助関数
 

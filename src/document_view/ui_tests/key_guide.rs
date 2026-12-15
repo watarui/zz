@@ -21,10 +21,10 @@ use zz_core::vim::{KEY_GUIDE_DELAY, ModeKind, Place, Waiting};
 use super::super::DocumentView;
 use super::super::key_guide::BAND_ID;
 use super::super::status_bar::{KEY_GUIDE_HINT_ID, MODE_BADGE_ID};
-use super::super::table::TABLE_ID;
 use super::{TABLE, act, keys, mode, open, table, text, without_vim};
 use crate::actions::{OpenFilter, OpenFind};
 use crate::find_bar::REPLACEMENT_ID;
+use crate::table_pane::TABLE_ID;
 use crate::test_support::render;
 
 const TEXT: &str = "first line\nsecond \"quoted\" line\nthird line\n";

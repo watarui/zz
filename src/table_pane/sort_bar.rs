@@ -163,7 +163,7 @@ impl TablePane {
     }
 
     /// 並べ替えの入力欄（開いているときに、表の上に出す）。`on_close` は閉じるボタン
-    pub(super) fn sort_bar(
+    pub(crate) fn sort_bar(
         &self,
         on_close: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
         cx: &App,

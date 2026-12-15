@@ -34,11 +34,11 @@ use super::command_line::ExUi;
 use super::edit_history::UndoDirection;
 use super::editor::TextChange;
 use super::notices::Shown;
-use super::table::{Clip, TableOp};
 use super::{Body, DocumentView, DocumentViewEvent};
 use crate::actions::{OpenDiffHere, RevertChange, RevertChangeHere};
 use crate::preview_pane::PreviewClip;
 use crate::registry::Compare;
+use crate::table_pane::{Clip, TableOp};
 
 /// フォーカスの置き場所と、フォーカスを動かしてはいけない間の印
 pub(super) struct FocusState {

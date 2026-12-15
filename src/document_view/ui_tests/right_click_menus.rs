@@ -1,6 +1,6 @@
 //! 本文と表の右クリックメニューの中身（Linux で描くメニューを読む）。
 //!
-//! 並びと名前はコマンドの表から作る（[`body_menu::entries`]・[`table::table_menu`] の単体テストで確かめる）。
+//! 並びと名前はコマンドの表から作る（[`body_menu::entries`]・[`table_pane::table_menu`] の単体テストで確かめる）。
 //! ここでは、描いたメニューがその並びどおりで、選べない項目がタブと表の今の様子に合っていることと、
 //! 表のセルのない所でも、そこに当たる項目のメニューが出ることを見る。
 
@@ -20,7 +20,6 @@ use zz_core::config::AppConfig;
 use zz_core::vim::ModeKind;
 
 use super::super::change_marks;
-use super::super::table::{self, MenuContext, MenuScope, column_label_id, row_number_id};
 use super::super::{DocumentView, DocumentViewEvent};
 use super::{
     act, cell, cursor, draft, keys, mode, painted, selected, selection, table, text, text_cursor,
@@ -31,6 +30,7 @@ use crate::body_menu;
 use crate::host::memory::MemoryHost;
 use crate::menu_parts::{Entry, Look};
 use crate::registry::Compare;
+use crate::table_pane::{self, MenuContext, MenuScope, column_label_id, row_number_id};
 use crate::test_support::{render, set_clipboard};
 
 /// ファイルを開いた画面を、根の画面（`Root`）の中に置いて見えないウインドウに出す。Linux の右クリックメニュー
@@ -102,11 +102,11 @@ fn right_click_menu(cx: &mut VisualTestContext, target: gpui_kit::ElementId) -> 
 /// ウインドウの `position`（表の中）を右クリックする
 fn right_click_at(cx: &mut VisualTestContext, position: Point<Pixels>) {
     cx.update(|window, cx| {
-        let origin = window.find(table::TABLE_ID).bounds().origin;
+        let origin = window.find(table_pane::TABLE_ID).bounds().origin;
         let options = ClickOptions::new()
             .with_button(MouseButton::Right)
             .with_offset(position - origin);
-        window.click_with_options(table::TABLE_ID, options, cx);
+        window.click_with_options(table_pane::TABLE_ID, options, cx);
     });
     cx.run_until_parked();
 }
@@ -165,7 +165,7 @@ fn the_text_menu_follows_the_command_table(cx: &mut TestAppContext) {
 fn the_table_menu_follows_the_clicked_table(cx: &mut TestAppContext) {
     let (_view, cx) = open_in_root(cx, "a.csv", "a,b\nc,d\nc,e\n", table);
     let expected = |read_only, filtering, on_header_row, has_header_row, has_frozen_columns| {
-        lines(table::table_menu(
+        lines(table_pane::table_menu(
             MenuContext {
                 read_only,
                 filtering,
@@ -235,7 +235,7 @@ fn press_item(cx: &mut VisualTestContext, label: &str) {
 
 /// 読み取り専用でも絞り込んでもおらず、列を固定していない、見出しの行がある表の、`scope` のメニューの並び
 fn table_lines(scope: MenuScope, on_header_row: bool) -> Vec<String> {
-    lines(table::table_menu(
+    lines(table_pane::table_menu(
         MenuContext {
             read_only: false,
             filtering: false,

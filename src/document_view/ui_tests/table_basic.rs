@@ -13,13 +13,13 @@ use zz_core::cli::Position;
 use zz_core::config::AppConfig;
 use zz_core::vim::{ModeKind, TabRequest};
 
-use super::super::table::{TABLE_ID, column_label_id, row_number_id, sheet_parses};
 use super::super::{DocumentView, DocumentViewEvent};
 use super::{
     TABLE, big, cell, cursor, draft, message, mode, open, open_restored, plain_table, selection,
     shows, table, text, text_cursor, text_view,
 };
 use crate::actions::{DeleteColumns, InsertRowBelow, ToggleTable};
+use crate::table_pane::{TABLE_ID, column_label_id, row_number_id, sheet_parses};
 use crate::test_support::{act, capture_log, clipboard, clipboard_key, keys, primary};
 
 // MARK: キーで動かす・書く

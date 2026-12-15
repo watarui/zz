@@ -84,7 +84,7 @@ impl FilterBar {
 
     /// 入力欄の案内（テストで確かめる）
     #[cfg(test)]
-    pub(in crate::document_view) fn placeholders(&self, cx: &App) -> Vec<gpui_kit::SharedString> {
+    pub(super) fn placeholders(&self, cx: &App) -> Vec<gpui_kit::SharedString> {
         vec![self.input.read(cx).presentation().placeholder().clone()]
     }
 
@@ -277,7 +277,7 @@ impl TablePane {
     }
 
     /// 絞り込みの入力欄（開いているか、条件があるときに、表の上に出す）。`on_close` は閉じるボタン
-    pub(super) fn filter_bar(
+    pub(crate) fn filter_bar(
         &self,
         on_close: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
         cx: &App,

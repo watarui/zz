@@ -12,11 +12,11 @@ use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 
 use super::super::DocumentView;
 use super::super::editor::TextChange;
-use super::super::table::SortAscending;
 use super::{
     PEOPLE, act, body, cell, cursor, keys, message, open, table, text, text_cursor, text_view,
 };
 use crate::actions::{CloseSort, OpenFilter, OpenSort, ToggleReadOnly, ToggleTable};
+use crate::table_pane::SortAscending;
 use crate::test_support::summary;
 
 /// `city`（B 列）の昇順、同じなら `name`（A 列）の降順に並べた [`PEOPLE`]
