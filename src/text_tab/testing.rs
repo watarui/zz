@@ -84,11 +84,6 @@ pub(crate) fn open_file_alone<'a>(
     path: &str,
     config: AppConfig,
 ) -> (Entity<TextTab>, &'a mut VisualTestContext) {
-    cx.update(|cx| {
-        gpui_kit::init(cx);
-        crate::shortcuts::bind(cx);
-        crate::theme::load(cx);
-    });
     // 本物の開き方と同じく、ディスクの印は読む前に取る
     let disk = KnownDisk::from(host.stamp(path));
     let (path, loaded) = host.decoded(path).expect("the file is in the memory host");
@@ -99,6 +94,21 @@ pub(crate) fn open_file_alone<'a>(
         cursor: 0,
         top_line: 0,
     };
+    open_alone(cx, host, opened, config)
+}
+
+/// 作るときの中身 `opened` のテキストのタブ 1 つだけのウインドウを、設定 `config` で開く（[`open_file_alone`]）
+pub(crate) fn open_alone<'a>(
+    cx: &'a mut TestAppContext,
+    host: &Arc<MemoryHost>,
+    opened: Opened,
+    config: AppConfig,
+) -> (Entity<TextTab>, &'a mut VisualTestContext) {
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        crate::shortcuts::bind(cx);
+        crate::theme::load(cx);
+    });
     let host: Arc<dyn crate::host::Host> = host.clone();
     let (tab, cx) = cx.add_window_view(|window, cx| {
         crate::theme::apply(&config, window, cx);

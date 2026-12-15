@@ -1,6 +1,7 @@
 //! Markdown のプレビュー: 切り替え（キー・`<Leader>m`・`:set preview`・メニューの Action）、Markdown でないタブ、
-//! セッションから戻したタブ、プレビューのキー（スクロール・`q`・打っても変わらない）、コピー、テキストを変えない
-//! こと、プレビューの中の検索（`/` `n` `N` と検索バー）、読み直し、開く・閉じるときに見ていた所を保つこと。
+//! セッションから戻したタブ、プレビューのキー（スクロール・`q`・使い捨てのタブの `q`・打っても変わらない）、
+//! コピー、テキストを変えないこと、プレビューの中の検索（`/` `n` `N` と検索バー）、読み直し、開く・閉じるときに
+//! 見ていた所を保つこと。
 //!
 //! プレビューそのもの（見出しの装い・画像・リンク・ブロックの数え方）は、文書の画面の `markdown_preview` の UI
 //! テストと、Core の `app::preview` のテストが確かめる。
@@ -16,7 +17,7 @@ use zz_core::text::TextSource as _;
 use zz_core::vim::{Toggle, VimOption};
 
 use super::super::TextTab;
-use super::super::testing::{open_window, selected_tab, summary, text_pane_config};
+use super::super::testing::{open_alone, open_window, selected_tab, summary, text_pane_config};
 use super::{message, open_file, text};
 use crate::actions::{OpenFind, OpenReplace, SelectNextOccurrence, TogglePreview};
 use crate::host::memory::MemoryHost;
@@ -165,6 +166,36 @@ fn q_goes_back_to_the_text(cx: &mut TestAppContext) {
     press(cx, toggle_key());
     keys(cx, "q");
     assert!(!previews(&tab, cx));
+}
+
+/// 使い捨てのタブ（キーの一覧）は、プレビューの `q` でテキストに戻らず、閉じるよう頼む
+#[gpui_kit::test]
+fn q_closes_a_disposable_tab_in_the_preview(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let config = text_pane_config();
+    let markdown = crate::languages::current()
+        .by_name("Markdown")
+        .unwrap_or_default();
+    let mut opened = super::super::Opened::disposable(NOTES, markdown);
+    let _ = opened.document.handle(
+        DocumentEvent::SetOption(VimOption::Preview, Toggle::On),
+        &config,
+    );
+    let (tab, cx) = open_alone(cx, &host, opened, config);
+    assert!(previews(&tab, cx), "{}", summary(&tab, cx));
+    assert!(tab.read_with(cx, |tab, _| tab.is_disposable()));
+    let closed = std::rc::Rc::new(std::cell::Cell::new(false));
+    let _subscription = cx.update(|_, cx| {
+        let closed = closed.clone();
+        cx.subscribe(&tab, move |_, event: &super::super::TextTabEvent, _| {
+            if matches!(event, super::super::TextTabEvent::CloseRequested) {
+                closed.set(true);
+            }
+        })
+    });
+    keys(cx, "q");
+    assert!(closed.get(), "{}", summary(&tab, cx));
+    assert!(previews(&tab, cx), "テキストには戻らない");
 }
 
 /// Markdown でないタブでは、切り替えずに知らせる（メニューとパレットには出しているので）
