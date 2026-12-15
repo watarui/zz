@@ -1,11 +1,11 @@
 //! テキストのタブ（設定 `text_pane`）で開くときの、ファイルを開く途中と、戻したタブ（後回しのタブ）を読む途中。
 //!
-//! 文書の画面で開くときの同じ場面は `deferred_loading_tests`・`held_lane_tests`・`populate_tests` にある。ここでは、
-//! 読んでいる間は読み込み中の表示（`LoadingView`）を出して、打ったキーを受けず（アプリのコマンドはウインドウが
-//! 受ける）、読み終えたらテキストのタブになることと、読んでいる間の閉じる・`:wa`・終了・セッション・タブバー・
-//! ファイルの検索のプレビュー・比べるを確かめる。`:wa` と比べる相手にしたときは、読み終えたテキストのタブで書く・
-//! 比べる。読むのを待たせるのは [`MemoryHost::hold_lane`]（読むファイルのレーンと、セッションの本文のファイルの
-//! フォルダ `/s` のレーン）。
+//! 文書の画面で開くときの同じ状況のテストは、`deferred_loading_tests`・`held_lane_tests`・`populate_tests` に
+//! ある。ここでは、読んでいる間は読み込み中の表示（`LoadingView`）を出して、打ったキーを受けず（アプリのコマンドは
+//! ウインドウが受ける）、読み終えたらテキストのタブになることと、読んでいる間の閉じる・`:wa`・終了・セッション・
+//! タブバー・ファイルの検索のプレビュー・比べるを確かめる。`:wa` と比べる相手にしたときは、読み終えたテキストの
+//! タブで書く・比べる。読むのを待たせるのは [`MemoryHost::hold_lane`]（読むファイルのレーンと、セッションの本文の
+//! ファイルのフォルダ `/s` のレーン）。
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -83,7 +83,7 @@ fn selected_text(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> O
     text_of(workspace, cx, id)
 }
 
-/// 選んでいる読み込み中の表示の、裏のスレッドでしている読み書きと、下の帯に出している知らせ
+/// 選んでいる読み込み中の表示の、裏のスレッドでしている読み書きと、下のバーに出している知らせ
 fn selected_loading(
     workspace: &Entity<Workspace>,
     cx: &mut VisualTestContext,

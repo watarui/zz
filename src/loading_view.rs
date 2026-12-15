@@ -31,7 +31,8 @@ use zz_core::text::StringText;
 use crate::host::{Host, SessionText};
 use crate::notices::{Notices, Shown};
 
-/// 読み込み中であることの印（文書の画面とテキストのタブのステータスバーの、読み書きの印と同じ名前）
+/// 読み込み中であることを出す要素の ID（文書の画面とテキストのタブのステータスバーで、裏のスレッドの読み書きを出す
+/// 要素と同じ ID）
 const FILE_WORK_ID: &str = "file-work";
 
 /// 読み込み中の表示
@@ -40,7 +41,7 @@ pub struct LoadingView {
     document: Document,
     /// キーを受けずにフォーカスを持つ所
     focus: FocusHandle,
-    /// 下の帯に出す知らせと、それを消すタイマー
+    /// 下のバーに出す知らせと、それを消すタイマー
     notices: Notices,
     /// 知らせを OS の通知にも出すかを決める設定
     config: AppConfig,
@@ -164,7 +165,7 @@ impl Render for LoadingView {
                 .text_color(color)
                 .child(text.to_string())
         });
-        // 本文の場所は空のまま、下の帯（ステータスバーの場所）に、ファイルの名前と読み込み中であることを出す
+        // 本文の場所は空のまま、下のバー（ステータスバーの場所）に、ファイルの名前と読み込み中であることを出す
         let bar = h_flex()
             .h(px(28.))
             .flex_none()
