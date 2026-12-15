@@ -1624,7 +1624,8 @@ impl Workspace {
 
     /// 読み込み中の表示 `loading` のタブ `id` を、読んだもの `opened` のテキストのタブに替える（`position` があれば
     /// カーソルをそこに置く）。読み込み中の表示に出ていた知らせは引き継ぐ。選んでいて、パレットを出していなければ、
-    /// フォーカスを置く
+    /// フォーカスを置く。問いを出している間なら、答えたあとで置き直す（上流は、答えたら問いの前のフォーカスに戻す。
+    /// それは、もうない読み込み中の表示のもの）
     fn replace_with_text_tab(
         &mut self,
         id: TabId,
@@ -1646,11 +1647,31 @@ impl Workspace {
             tab.update(cx, |tab, cx| tab.take_over_notice(text, severity, cx));
         }
         let content = TabContent::Text(tab);
-        if self.tabs.selected() == id && self.palette.is_none() {
+        let selected = self.tabs.selected() == id && self.palette.is_none();
+        if selected {
             content.on_selected(window, cx);
         }
         self.attach_content(id, content, subscriptions);
+        if selected && window.has_active_prompt() {
+            Self::focus_after_prompt(id, window, cx);
+        }
         log::debug!("file.opened_as_text_tab tab={}", id.get());
+    }
+
+    /// 出ている問いに答えたあとで、タブ `id` をまだ選んでいて、パレットも次の問いも出ていなければ、そのタブに
+    /// フォーカスを置く
+    fn focus_after_prompt(id: TabId, window: &mut Window, cx: &mut Context<Self>) {
+        let answered = crate::prompt::answered(window, cx);
+        cx.spawn_in(window, async move |this, cx| {
+            answered.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                let selected = this.tabs.selected() == id && this.palette.is_none();
+                if selected && !window.has_active_prompt() {
+                    this.focus_selected(window, cx);
+                }
+            });
+        })
+        .detach();
     }
 
     /// 仮の画面 `view` に読んだもの `open` を入れる（[`Self::populate`] の、文書の画面のまま開くとき）

@@ -31,6 +31,7 @@ use crate::document_view::DocumentView;
 use crate::host::Session;
 use crate::host::memory::MemoryHost;
 use crate::test_support::{click, keys, primary, render};
+use crate::text_tab::testing::{selected_tab, text_pane_config};
 use crate::workspace::Workspace;
 
 /// 窓を入れて、Vim を ON にし、空の無題のタブ（1）と中身が `memo` の無題のタブ（2。選んでいる）で始める
@@ -591,8 +592,8 @@ fn keys_right_after_answering_reach_the_window(cx: &mut TestAppContext) {
 }
 
 /// 遅いファイルととても長い行のファイルを一緒に開き、長い行のファイルを尋ねている間に遅いファイルを読み終えて
-/// 画面を作り直しても、問いを取り消したあとのキーは遅いファイルのタブに届く（問いの前のフォーカスは、もうない
-/// 読み込み中の画面にある）
+/// テキストのタブに差し替えても、問いを取り消したあとのキーは遅いファイルのタブに届く（問いの前のフォーカスは、
+/// もうない読み込み中の表示にある）
 #[gpui_kit::test]
 fn keys_reach_a_file_read_while_asking_about_another(cx: &mut TestAppContext) {
     let huge = format!("{}\n", "x".repeat(zz_core::layout::HUGE_LINE_BYTES + 10));
@@ -601,7 +602,7 @@ fn keys_reach_a_file_read_while_asking_about_another(cx: &mut TestAppContext) {
             .with_file("/w/slow.txt", "slow\n")
             .with_file("/w/huge.txt", &huge),
     );
-    let (workspace, cx) = open_with(cx, &host, None, with_vim());
+    let (workspace, cx) = open_with(cx, &host, None, text_pane_config());
     cx.update(|_, cx| crate::prompt::install(cx));
     host.hold_lane("/w/slow.txt");
     host.hold_lane("/w/huge.txt");
@@ -619,8 +620,8 @@ fn keys_reach_a_file_read_while_asking_about_another(cx: &mut TestAppContext) {
     render(cx);
     assert!(!prompt_shown(cx));
     keys(cx, "x");
-    let view = document(&workspace, cx);
-    assert_eq!(body(&view, cx).0, "low\n");
+    let tab = selected_tab(&workspace, cx);
+    assert_eq!(tab.read_with(cx, |tab, _| tab.text()), "low\n");
 }
 
 /// 読み込み中のタブ（`/w/a.txt`。中身は `one alpha`）で `prepare` をし、問いを直に出している間に読み終えて、問いを
