@@ -132,7 +132,9 @@ impl HeadlessEditor {
             Reaction::Handled(_) if failed => Next::Stop,
             Reaction::Handled(_) => Next::Continue,
             Reaction::PassThrough => {
-                if self.type_in_editor(Key::Char(ch), Modifier::None, requests) == Taken::Blocked {
+                if self.type_in_editor(Key::Char(ch), Modifier::None, None, requests)
+                    == Taken::Blocked
+                {
                     *refused = NormalKeys::Blocked;
                 }
                 Next::Continue

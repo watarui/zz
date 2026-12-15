@@ -44,11 +44,15 @@ use crate::text::{
 };
 use crate::transform::typing::after_line_break_at_cursors;
 
+mod editing_keys;
 mod incoming;
 mod normal;
 
+pub use editing_keys::{EditingKey, EditingMotion, Erasure, Held, Os};
 pub use incoming::{IncomingLines, Received};
 
+#[cfg(test)]
+mod editing_keys_tests;
 #[cfg(test)]
 mod find_bar_tests;
 #[cfg(test)]
@@ -1008,8 +1012,15 @@ impl HeadlessEditor {
     /// キーを押す。コマンドラインの間は入力欄へ、ほかは Vim へ。Vim が受けなかった文字・矢印・Home・End・Enter・
     /// Backspace・Delete は、エディタの打鍵として当てる。IME の変換中なら、今の変換中の文字で先に確定する
     pub fn press(&mut self, input: KeyInput) -> Pressed {
+        self.press_with(input, None)
+    }
+
+    /// キーを押す（[`Self::press`]）。`editing` は、押したキーが編集のキーの表（[`EditingKey::of`]）にあれば、その
+    /// 操作。Vim が受けなかったら（Vim を切っていればいつも）、エディタとして直に打つ状態なら、エディタの打鍵の
+    /// 代わりにその操作を当てる
+    pub fn press_with(&mut self, input: KeyInput, editing: Option<EditingKey>) -> Pressed {
         let mut requests = self.finish_composition(input.at);
-        let pressed = self.press_key(input);
+        let pressed = self.press_key(input, editing);
         requests.extend(pressed.requests);
         Pressed {
             taken: pressed.taken,
@@ -1017,13 +1028,13 @@ impl HeadlessEditor {
         }
     }
 
-    /// [`Self::press`] の中身（変換中でないこと）。Vim を切っていれば、キーはエディタの打鍵として当てる
-    fn press_key(&mut self, input: KeyInput) -> Pressed {
+    /// [`Self::press_with`] の中身（変換中でないこと）。Vim を切っていれば、キーはエディタの打鍵として当てる
+    fn press_key(&mut self, input: KeyInput, editing: Option<EditingKey>) -> Pressed {
         let KeyInput { key, modifier, .. } = input;
         let mut requests = Vec::new();
         let (taken, typed) = match self.keys {
             KeyStyle::Plain => (
-                self.type_in_editor(key, modifier, &mut requests),
+                self.type_in_editor(key, modifier, editing, &mut requests),
                 (key, modifier),
             ),
             KeyStyle::Vim if self.mode() == ModeKind::CommandLine => {
@@ -1057,7 +1068,7 @@ impl HeadlessEditor {
                             (_, NormalKeys::Blocked) => Taken::Blocked,
                             (Reaction::Handled(_), NormalKeys::Pressed) => Taken::Vim,
                             (Reaction::PassThrough, NormalKeys::Pressed) => {
-                                self.type_in_editor(typed.0, typed.1, &mut requests)
+                                self.type_in_editor(typed.0, typed.1, editing, &mut requests)
                             }
                         }
                     }
@@ -1065,12 +1076,16 @@ impl HeadlessEditor {
                 (taken, typed)
             }
         };
-        // 上下の矢印のほかのキーを押したら、保ちたい列を忘れる（最後の行で Vim が受けて動かなかった下の矢印でも
+        // 上下に動くほかのキーを押したら、保ちたい列を忘れる（最後の行で Vim が受けて動かなかった下の矢印でも
         // 忘れない。Neovim の `curswant` と同じ）
-        if !matches!(
-            typed,
-            (Key::Up | Key::Down, Modifier::None | Modifier::Shift)
-        ) {
+        let keeps_column = match editing {
+            Some(editing) => editing.keeps_column(),
+            None => matches!(
+                typed,
+                (Key::Up | Key::Down, Modifier::None | Modifier::Shift)
+            ),
+        };
+        if !keeps_column {
             self.arrow_column = None;
         }
         Pressed { taken, requests }
@@ -1081,15 +1096,22 @@ impl HeadlessEditor {
     /// 変える打鍵を止めたら [`Taken::Blocked`]。当てる途中で Vim に知らせた分の依頼は `requests` に足す。
     ///
     /// 編集と移動は、どの選択にも当てる（複数のカーソル）。Shift を押しながらの矢印・Home・End は、選択の動く側の端を
-    /// 動かして選択を広げる（Vim を切っているときだけ。Vim は自分で受ける）
+    /// 動かして選択を広げる（Vim を切っているときだけ。Vim は自分で受ける）。押したキーが編集のキーの表にあれば
+    /// （`editing`）、エディタとして直に打つ状態なら、その操作を当てる（[`Self::apply_editing_key`]）
     fn type_in_editor(
         &mut self,
         key: Key,
         modifier: Modifier,
+        editing: Option<EditingKey>,
         requests: &mut Vec<VimEffect>,
     ) -> Taken {
-        let extend = match modifier {
-            Modifier::None => false,
+        if let Some(editing) = editing
+            && self.typing_directly()
+        {
+            return self.apply_editing_key(editing, requests);
+        }
+        let moved = match modifier {
+            Modifier::None => editing_keys::Moved::Cursor,
             Modifier::Shift
                 if self.keys == KeyStyle::Plain
                     && matches!(
@@ -1097,7 +1119,7 @@ impl HeadlessEditor {
                         Key::Left | Key::Right | Key::Up | Key::Down | Key::Home | Key::End
                     ) =>
             {
-                true
+                editing_keys::Moved::Head
             }
             _ => return Taken::Nobody,
         };
@@ -1138,7 +1160,9 @@ impl HeadlessEditor {
             }
             // エディタの矢印・Home・End: どの選択も動かす（打つモードの上下の矢印は、主の選択で保ちたい列を覚える）
             Key::Left | Key::Right | Key::Up | Key::Down | Key::Home | Key::End => {
-                self.move_each(key, extend, requests);
+                if let Some(motion) = editing_keys::EditingMotion::of_arrow(key) {
+                    self.move_each(motion, moved, requests);
+                }
             }
             // エディタの Enter: どの選択も、改行して、その行の字下げを次の行にも入れる
             Key::Enter => {
@@ -1168,59 +1192,6 @@ impl HeadlessEditor {
         self.settle_form();
         // 選択はどれもテキストの中の文字の境界にあるので、外れることはない（外れたら何も変えない）
         let _ = self.buffer.edit_each(f);
-    }
-
-    /// エディタの矢印・Home・End で、どの選択も動かす（`extend` なら、動く側の端だけを動かして選択を広げる）:
-    /// 左右は 1 文字（行をまたぐ）、上下は 1 行上・下の保ちたい見た目の列（全角は 2 列、タブは字下げの幅の倍数の列
-    /// まで）にかかる字の前（行が短ければ行末。最初の行の上・最後の行の下へは動かない。保ちたい列は、続けて押す間は
-    /// 主の選択で最初に押したときの列）、Home は行頭、End は行末。広げないときは、選択の頭（Vim のエディタの打鍵と
-    /// 同じ）から動かす。主の選択が動いたら、Shell と同じく打つモードの元に戻す段を切り、Vim に知らせる
-    fn move_each(&mut self, key: Key, extend: bool, requests: &mut Vec<VimEffect>) {
-        self.settle_form();
-        let tab_width = self.vim.settings.shift_width;
-        let from = self.selection().start;
-        let primary_head = self.buffer.selections().primary().head();
-        let column = self.arrow_column;
-        let moved = {
-            let text = VimText::new(self.buffer.text());
-            let to = |at: usize, column: Option<usize>| match key {
-                Key::Left => text.previous(at),
-                Key::Right => text.next(at).min(text.len()),
-                Key::Up | Key::Down => {
-                    let line = text.line(at);
-                    let target = if key == Key::Up {
-                        line.checked_sub(1)
-                    } else {
-                        Some(line + 1).filter(|&next| next <= text.raw_last_line())
-                    };
-                    let column = column.unwrap_or_else(|| text.display_column(at, tab_width));
-                    target.map_or(at, |target| {
-                        text.display_offset(target, DisplayColumn::At(column), tab_width)
-                    })
-                }
-                Key::Home => text.line_range(text.line(at)).start,
-                _ => text.line_range(text.line(at)).end,
-            };
-            self.buffer.selections().map(|selection| {
-                let primary = selection.head() == primary_head;
-                let column = column.filter(|_| primary);
-                if extend {
-                    Selection::new(selection.anchor(), to(selection.head(), column))
-                } else {
-                    Selection::cursor(to(selection.start(), column))
-                }
-            })
-        };
-        if matches!(key, Key::Up | Key::Down) {
-            let text = VimText::new(self.buffer.text());
-            let at = if extend { primary_head } else { from };
-            self.arrow_column = Some(column.unwrap_or_else(|| text.display_column(at, tab_width)));
-        }
-        let to = moved.primary().start();
-        self.place(&moved);
-        if to != from {
-            self.cut_typing_step(from, requests);
-        }
     }
 
     /// Vim の外でテキストを変えずにカーソルが `from` から動いた（エディタの打鍵・Vim の外での元に戻す）: Shell と
