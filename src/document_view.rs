@@ -161,7 +161,7 @@ enum Body {
         _outcomes: Subscription,
     },
     /// Markdown のプレビュー（エディタコンポーネントはプレビューの下に隠して描く）
-    Preview(Entity<preview::PreviewPane>),
+    Preview(Entity<crate::preview_pane::PreviewPane>),
 }
 
 impl Body {

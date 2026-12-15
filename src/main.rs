@@ -47,6 +47,7 @@ mod open_urls;
 mod palette_entries;
 mod palette_view;
 mod paths;
+mod preview_pane;
 mod prompt;
 mod recent_ex_commands;
 mod registry;

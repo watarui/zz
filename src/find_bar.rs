@@ -61,6 +61,12 @@ use crate::actions::{FIND_BAR_CONTEXT, FocusNextFindField, FocusPreviousFindFiel
 pub const PATTERN_ID: &str = "find-pattern";
 pub const REPLACEMENT_ID: &str = "find-replacement";
 
+/// 検索の一致に重ねる色（テーマの `warning`）の濃さ。テキストの検索（Vim の検索・検索バー）・表の検索・
+/// プレビューの検索で共通
+pub const FOUND_ALPHA: f32 = 0.35;
+/// 今いる一致に重ねる色の濃さ（ほかの一致より濃くする）
+pub const CURRENT_FOUND_ALPHA: f32 = 0.6;
+
 /// 入力欄の幅（ウインドウが狭いときは、これより縮む）
 const FIELD_WIDTH: Pixels = px(320.);
 

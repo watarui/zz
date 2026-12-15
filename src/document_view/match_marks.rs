@@ -23,11 +23,8 @@ use zz_core::vim::SearchHighlight;
 use super::DocumentView;
 use crate::find_bar::FindBarView;
 
-/// 検索の一致に重ねる色（テーマの `warning`）の濃さ。テキストの検索（Vim の検索・検索バー）・表の検索・
-/// プレビューの検索で共通
-pub(super) const FOUND_ALPHA: f32 = 0.35;
-/// 今いる一致に重ねる色の濃さ（ほかの一致より濃くする）
-pub(super) const CURRENT_FOUND_ALPHA: f32 = 0.6;
+/// 検索の一致に重ねる色の濃さ（検索バーと共通。表の検索もここから読む）
+pub(super) use crate::find_bar::{CURRENT_FOUND_ALPHA, FOUND_ALPHA};
 
 /// 1 度に塗る一致の数の上限（見えている行の前後 1 画面分なので、ふつうは届かない）
 const LIMIT: usize = 10_000;

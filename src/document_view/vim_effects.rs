@@ -28,9 +28,9 @@ use super::command_line::ExUi;
 use super::edit_history::UndoDirection;
 use super::editor::{TextChange, screen_of};
 use super::notices::Shown;
-use super::preview::PreviewCloser;
 use super::shared_text::SharedSource;
 use super::{DocumentView, DocumentViewEvent, diff_listing};
+use crate::preview_pane::PreviewCloser;
 
 /// Vim の状態機械と、それにしか使わない Shell の持ち物（キーの時刻の起点・矩形選択の覚え・
 /// コマンドラインの入力欄・`:!` で動かしている外部コマンド）

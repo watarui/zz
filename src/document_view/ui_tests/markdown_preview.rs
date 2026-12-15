@@ -92,14 +92,13 @@ fn headings_take_the_title_color_and_bold(cx: &mut TestAppContext) {
     use gpui_kit::component::ActiveTheme as _;
     let (_view, cx) = open(cx, "a.md", NOTES, |_| {});
     cx.update(|_, cx| {
-        let style = super::super::preview::preview_style(cx);
+        let style = crate::preview_pane::preview_style(cx);
         let theme = cx.theme();
         let title = theme.highlight_theme.style.syntax.style("title");
         let color = title
             .and_then(|title| title.color)
             .unwrap_or(theme.foreground);
-        let weight =
-            super::super::preview::heading_weight(title.and_then(|title| title.font_weight));
+        let weight = crate::preview_pane::heading_weight(title.and_then(|title| title.font_weight));
         for level in 1..=6 {
             let heading = style.heading(level);
             assert_eq!(heading.text.color, Some(color), "H{level}");
@@ -284,7 +283,7 @@ fn opening_counting_and_closing_the_preview_are_logged(cx: &mut TestAppContext) 
 #[gpui_kit::test]
 fn clicking_a_link_logs_only_its_scheme(cx: &mut TestAppContext) {
     let opened = capture_log(|| {
-        cx.update(|cx| super::super::preview::open_link("https://example.com/secret", cx));
+        cx.update(|cx| crate::preview_pane::open_link("https://example.com/secret", cx));
     });
     assert_eq!(
         cx.opened_url().as_deref(),
@@ -295,14 +294,14 @@ fn clicking_a_link_logs_only_its_scheme(cx: &mut TestAppContext) {
         ["preview.link_opened scheme=https"]
     );
     let mail = capture_log(|| {
-        cx.update(|cx| super::super::preview::open_link("mailto:someone@example.com", cx));
+        cx.update(|cx| crate::preview_pane::open_link("mailto:someone@example.com", cx));
     });
     assert_eq!(
         preview_milestones(&mail),
         ["preview.link_opened scheme=mailto"]
     );
     let ignored = capture_log(|| {
-        cx.update(|cx| super::super::preview::open_link("secret/other.md", cx));
+        cx.update(|cx| crate::preview_pane::open_link("secret/other.md", cx));
     });
     assert_eq!(
         cx.opened_url().as_deref(),
