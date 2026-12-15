@@ -37,6 +37,18 @@ fn listing(old: &str, new: &str) -> Listing {
     unified.expect("上下の一覧がある")
 }
 
+/// `old`（変更前）と `new`（変更後）の、変更箇所だけを左右に並べた左の一覧
+fn left_listing(old: &str, new: &str) -> Listing {
+    let (mut diff, job) = Diff::new(side("old.txt", old), side("new.txt", new));
+    assert!(diff.finish(job.run()));
+    diff.toggle_layout();
+    let left = match diff.listings() {
+        Some(Listings::Split { left, .. }) => Some(left),
+        Some(Listings::Unified(_)) | None => None,
+    };
+    left.expect("左右の一覧がある")
+}
+
 /// 1〜30 の行のうち、2・3 行目を変え、15 行目を消し、25 行目の後ろに足した差分（変更箇所だけの一覧は、9 行目が
 /// 7〜11 行目を省いた印）
 fn thirty() -> (String, String) {
@@ -356,6 +368,19 @@ fn the_pane_draws_row_labels_instead_of_line_numbers(cx: &mut TestAppContext) {
     });
     let options = tab.read_with(cx, |tab, _| tab.pane_options());
     assert!(matches!(options.line_numbers, LineNumbers::Labeled(_)));
+}
+
+/// 一覧の最後の行は、改行で終わるテキストの後ろの空の行（右にだけある印の場所を空けた、左の空き行）でも描く
+/// （左右の行がそろうように）
+#[gpui_kit::test]
+fn the_last_row_is_drawn_even_after_the_final_newline(cx: &mut TestAppContext) {
+    let (tab, cx) = open_with(cx, left_listing("a\nb\n", "a\nb"), false);
+    assert_eq!(text(&tab, cx), "a\nb\n", "{}", summary(&tab, cx));
+    let labels = tab.read_with(cx, |tab, cx| tab.pane().read(cx).drawn_labels());
+    let last = labels
+        .last()
+        .map(|(line, _, label)| (*line, label.map(|label| label.background)));
+    assert_eq!(last, Some((2, Some(RowBackground::Filler))), "{labels:?}");
 }
 
 /// ステータスバーを外側に任せると、自分では描かない

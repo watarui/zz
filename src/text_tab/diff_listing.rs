@@ -24,6 +24,7 @@ use zz_core::config::AppConfig;
 use zz_core::layout::gutter::LineNumbers;
 use zz_core::layout::row_labels::RowLabels as _;
 use zz_core::pattern::Direction;
+use zz_core::text::history::EmptyLastLine;
 use zz_core::text::{RopeText, Selections, TextSource as _};
 use zz_core::vim::{Toggle, VimOption};
 
@@ -85,10 +86,11 @@ impl TextTab {
             labels: labels.clone(),
             status_bar: StatusBarOwner::Own,
         });
-        let options = this.pane_options();
+        let (options, empty_last_line) = (this.pane_options(), this.drawn_empty_last_line());
         this.pane.update(cx, |pane, cx| {
             pane.label_rows(Some(labels), cx);
             pane.set_options(options, cx);
+            pane.count_empty_last_line(empty_last_line, cx);
         });
         this
     }
@@ -137,6 +139,15 @@ impl TextTab {
     pub(super) fn owns_status_bar(&self) -> bool {
         self.listing()
             .is_none_or(|listing| listing.status_bar == StatusBarOwner::Own)
+    }
+
+    /// 改行で終わるテキストの後ろの空の行を、行として描くか。差分の一覧ならいつも描く（一覧の行の 1 つ。左右に並べた
+    /// 一覧の行がそろうように）。ほかは Vim が行として覚えているか
+    pub(super) fn drawn_empty_last_line(&self) -> EmptyLastLine {
+        match self.role {
+            Role::File => self.editor.vim().empty_last_line(),
+            Role::DiffListing(_) => EmptyLastLine::Counted,
+        }
     }
 
     /// ステータスバーに出す行（1 始まり）。差分の一覧なら、一覧の `line` 行目が指すファイルの行（ファイルの行で
