@@ -345,6 +345,20 @@ impl TextPane {
         Some(self.drawn.as_ref()?.bounds.center())
     }
 
+    /// 横に送った量（px。本文の左端に見えている、行の頭からの x。折り返すときと、まだ描いていなければ 0）
+    pub(crate) fn left_edge(&self) -> f64 {
+        self.drawn.as_ref().map_or(0.0, |drawn| {
+            self.scroll.left.edge(&self.layout, &drawn.screen)
+        })
+    }
+
+    /// 最後に描いた本文の左端と右端（ウインドウの座標の x。ガターの右から、本文の幅だけ）
+    pub(crate) fn text_left_and_right(&self) -> Option<(Pixels, Pixels)> {
+        let drawn = self.drawn.as_ref()?;
+        let left = drawn.text_origin.x;
+        Some((left, left + gpui_kit::px(drawn.screen.width)))
+    }
+
     /// 裏で色分けの解析をしているか
     pub(crate) fn is_parsing(&self) -> bool {
         self.colors.is_parsing()
