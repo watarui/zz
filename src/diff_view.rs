@@ -298,6 +298,18 @@ impl DiffView {
             .collect()
     }
 
+    /// 一覧を見せているテキストのタブ（ウインドウの画面を出さないテストで確かめる。文書の画面で見せていれば空）
+    #[cfg(test)]
+    pub fn text_listings(&self) -> Vec<Entity<crate::text_tab::TextTab>> {
+        self.views()
+            .into_iter()
+            .filter_map(|view| match view {
+                ListingView::Document(_) => None,
+                ListingView::Text(tab) => Some(tab),
+            })
+            .collect()
+    }
+
     /// 一覧を見せている画面の入力欄（検索バーなど）のどれかが、フォーカスを持って変換中か
     pub fn is_composing(&self, window: &Window, cx: &App) -> bool {
         self.views()

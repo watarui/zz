@@ -5,6 +5,7 @@ use std::time::Instant;
 
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::{App, Hsla, Pixels, Point, Window};
+use zz_core::app::change_marks::{MarkPress, RowHalf};
 use zz_core::layout::cursor::CursorFrame;
 use zz_core::layout::invisibles::Invisible;
 use zz_core::layout::row_labels::{FillKind, RowLabel};
@@ -302,6 +303,36 @@ impl TextPane {
     /// 最後に描いた画面で、全部見えている行（上の端と下の端）
     pub(crate) fn full_lines(&self) -> Option<std::ops::RangeInclusive<usize>> {
         Some(self.viewport().visible_lines?.lines())
+    }
+
+    /// 行番号の左の帯の、`line` 行目（0 始まり）の上半分か下半分の点（ウインドウの座標。帯の左端から 1 px 右、
+    /// 行の上端から 2 px 下か、下端から 2 px 上。マウスで押す所）。帯がないか、その行を描いていなければ `None`
+    pub(crate) fn strip_point(&self, line: usize, half: RowHalf) -> Option<Point<Pixels>> {
+        let drawn = self.drawn.as_ref()?;
+        let left = drawn.gutter.marks_left?;
+        let mut rows = drawn.list.rows.iter().filter(|row| row.line == line);
+        let first = rows.next()?;
+        let last = rows.next_back().unwrap_or(first);
+        let y = match half {
+            RowHalf::Upper => first.y + 2.0,
+            RowHalf::Lower => last.y + drawn.screen.line_height - 2.0,
+        };
+        Some(gpui_kit::point(
+            drawn.bounds.left() + gpui_kit::px(left + 1.0),
+            drawn.text_origin.y + gpui_kit::px(y),
+        ))
+    }
+
+    /// `position`（ウインドウの座標）を左のボタンで押したときに当たる変更箇所の印（帯の外・印のない行なら `None`）
+    pub(crate) fn pressed_at(&self, position: Point<Pixels>) -> Option<MarkPress> {
+        let (row, half) = self.strip_row(position)?;
+        self.mark_press(row, half)
+    }
+
+    /// 行番号の列の右端から 1 px 左の x（ウインドウの座標。行番号の上を押す所）
+    pub(crate) fn numbers_x(&self) -> Option<Pixels> {
+        let drawn = self.drawn.as_ref()?;
+        Some(drawn.bounds.left() + gpui_kit::px(drawn.gutter.numbers_right - 1.0))
     }
 
     /// 最後に描いた画面の真ん中（ウインドウの座標）

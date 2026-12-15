@@ -1,6 +1,7 @@
 //! マウス: 本文の画面が伝えた操作（[`PaneEvent`]）を、Core に置かせる選択に直す。クリックはカーソル、2 回・3 回の
 //! クリックは語・行（Core の [`ClickUnit`]）、引くと単位ごとに広げ、Shift を押しながらのクリックは今の選択の
-//! 動かない側の端から広げる。右のボタンは、本文の右クリックメニューを出す。
+//! 動かない側の端から広げる。右のボタンは、本文の右クリックメニューを出す。行番号の左の帯の変更箇所の印を押したら、
+//! その変更の差分を開いてもらう（[`super::change_marks`]）。
 
 use std::ops::Range;
 
@@ -59,6 +60,7 @@ impl TextTab {
                 let entries = crate::body_menu::entries(self.is_read_only());
                 native(NativeMenu::new(), entries).show(position, window, cx);
             }
+            PaneEvent::MarkPressed { press } => Self::open_change_diff(press, cx),
             PaneEvent::Scrolled => {}
             PaneEvent::ReadHead { ticket } => self.read_head(ticket, window, cx),
         }

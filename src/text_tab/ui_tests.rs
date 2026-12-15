@@ -1562,6 +1562,7 @@ fn dragging_below_the_pane_scrolls(cx: &mut TestAppContext) {
 }
 
 mod blink;
+mod change_mark_press;
 mod change_marks;
 mod compare;
 mod diff_listing;

@@ -225,7 +225,10 @@ impl ListingView {
                 | TextTabEvent::DiscardRequested
                 | TextTabEvent::CloseWithNotice(_) => cx.emit(DiffEvent::CloseRequested),
                 TextTabEvent::Tabs(request) => cx.emit(DiffEvent::Tabs(request.clone())),
-                TextTabEvent::PersistRequested | TextTabEvent::FilesDropped(_) => {}
+                // 一覧には変更箇所の印の帯がないので、印を押したことは来ない
+                TextTabEvent::PersistRequested
+                | TextTabEvent::FilesDropped(_)
+                | TextTabEvent::CompareAt { .. } => {}
             }),
         }
     }

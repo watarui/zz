@@ -10,13 +10,19 @@
 //!
 //! 計算は文書の画面と同じく、打つのが止まってから（[`zz_core::app::change_marks::COMPUTE_DELAY`]）裏で [`marks`] を
 //! 呼ぶ。大きいテキストで出さないのも、状態機械が決める。
+//!
+//! 出している印は、計算したときの行のまま描く（文書の画面のエディタコンポーネントと違い、計算し直すまでの間に
+//! 編集に追従させない）。印を押した所から当たる印を探すのも（[`TextPane::mark_press`]）、出している印の行を今の
+//! テキストのバイトの範囲にして、Core の関数で決める。
 
 use std::time::Duration;
 
 use gpui_kit::{Context, Task};
+use std::ops::Range;
+
 use zz_core::app::change_marks::{
     BaseOutcome, BaseSource, ChangeHunk, ChangeMark, ChangeMarks, ChangeMarksBodyKind,
-    ChangeMarksEffect, ChangeMarksEvent, FileKind, Setting, Tracking, marks,
+    ChangeMarksEffect, ChangeMarksEvent, FileKind, MarkPress, RowHalf, Setting, Tracking, marks,
 };
 use zz_core::layout::gutter::MarkStrip;
 use zz_core::layout::view::ChangedLines;
@@ -41,7 +47,9 @@ pub(super) struct ChangeTracker {
     /// HEAD の中身（比べる相手が HEAD で、状態機械が「読めた」と言う間だけ持つ）
     head: Option<RopeText>,
     strip: MarkStrip,
-    /// 出している印（今のテキストの行）
+    /// 出している印のまとまり（計算したときのテキストの行と、比べる相手の行）
+    hunks: Vec<ChangeHunk>,
+    /// 出している印（表示の計算に渡す形。`hunks` と同じ順）
     shown: Vec<ChangedLines>,
     /// 待ってから裏で計算している途中の仕事（捨てると止まる）
     computing: Option<Task<()>>,
@@ -54,6 +62,7 @@ impl ChangeTracker {
             saved: ChangeBase::Nothing,
             head: None,
             strip: MarkStrip::Released,
+            hunks: Vec::new(),
             shown: Vec::new(),
             computing: None,
         }
@@ -73,6 +82,15 @@ impl ChangeTracker {
     #[cfg(test)]
     pub(super) fn display(&self) -> zz_core::app::change_marks::ChangeMarksDisplay {
         self.machine.display()
+    }
+
+    /// 比べる相手の中身（HEAD か保存済みの中身。相手が決まる前・読めていない・無題のタブなら `None`）
+    fn base(&self) -> Option<RopeText> {
+        match (self.machine.base_source(), &self.saved) {
+            (Some(BaseSource::Head), _) => self.head.clone(),
+            (Some(BaseSource::Saved), ChangeBase::Text(saved)) => Some(saved.clone()),
+            (Some(BaseSource::Saved), ChangeBase::Nothing) | (None, _) => None,
+        }
     }
 }
 
@@ -182,6 +200,7 @@ impl TextPane {
                     }
                     ChangeMarksEffect::Show(hunks) => {
                         self.changes.shown = hunks.iter().map(changed_lines).collect();
+                        self.changes.hunks = hunks;
                         log::debug!("change_marks.computed marks={}", self.changes.shown.len());
                         cx.notify();
                     }
@@ -204,6 +223,7 @@ impl TextPane {
     fn clear_changes(&mut self, cx: &mut Context<Self>) {
         self.changes.computing = None;
         self.changes.head = None;
+        self.changes.hunks.clear();
         if !self.changes.shown.is_empty() {
             self.changes.shown.clear();
             cx.notify();
@@ -213,12 +233,7 @@ impl TextPane {
     /// `wait` だけ待ってから、比べる相手（HEAD の中身か保存済みの中身）と今のテキストで印を裏で計算する（前の
     /// 計算は捨てる）
     fn compute_changes(&mut self, generation: u64, wait: Duration, cx: &mut Context<Self>) {
-        let base = match (self.changes.machine.base_source(), &self.changes.saved) {
-            (Some(BaseSource::Head), _) => self.changes.head.clone(),
-            (Some(BaseSource::Saved), ChangeBase::Text(saved)) => Some(saved.clone()),
-            (Some(BaseSource::Saved), ChangeBase::Nothing) | (None, _) => None,
-        };
-        let Some(base) = base else {
+        let Some(base) = self.changes.base() else {
             return;
         };
         let text = self.text.clone();
@@ -239,6 +254,24 @@ impl TextPane {
                 pane.run_changes(ChangeMarksEvent::Computed { generation, marked }, cx);
             });
         }));
+    }
+}
+
+impl TextPane {
+    /// 出している印の、今のテキストのバイトの範囲（印の行を今のテキストに当てたもの。Core の印の関数に渡す）
+    fn change_ranges(&self) -> Vec<Range<usize>> {
+        self.changes
+            .hunks
+            .iter()
+            .map(|hunk| hunk.mark.bytes(&self.text))
+            .collect()
+    }
+
+    /// 帯の `row` 行目（0 始まり）の `half` を押したときに当たる印と、その比べる相手（当たる印がない・相手が
+    /// 決まる前なら `None`）
+    pub(crate) fn mark_press(&self, row: usize, half: RowHalf) -> Option<MarkPress> {
+        let source = self.changes.machine.base_source()?;
+        MarkPress::on_row(&self.text, &self.change_ranges(), row, half, source)
     }
 }
 

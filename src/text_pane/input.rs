@@ -1,8 +1,8 @@
 //! 入力: ホイール・スクロールバー・キーを、Core のスクロール位置（行で持つ `Scroll`）の動きに直す。
 //!
 //! ここが受けるのはスクロールだけ（編集するタブのキーは、持ち主のタブが受ける）。どれだけ動かすか（行の数え方・止まる所・つまみの位置と溝の割合の
-//! 対応）は Core が決める。編集するタブの画面（[`Reach::Editing`]）は、本文の上で押した・引いたテキストの位置を
-//! 持ち主に伝え（[`PaneEvent`]）、選択は持ち主が Core に置かせる。ホイールだけを受ける画面（[`Reach::Wheel`]。パレットのプレビュー）は、キー・クリック・
+//! 対応）は Core が決める。編集するタブの画面（[`Reach::Editing`]）は、本文の上で押した・引いたテキストの位置と、
+//! 行番号の左の帯の変更箇所の印を押したことを持ち主に伝え（[`PaneEvent`]）、選択と押した印の扱いは持ち主が決める。ホイールだけを受ける画面（[`Reach::Wheel`]。パレットのプレビュー）は、キー・クリック・
 //! フォーカスを受けず、つまみも描かない。
 
 use gpui_kit::{
@@ -10,6 +10,7 @@ use gpui_kit::{
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollDelta, ScrollEvent, Window,
     px,
 };
+use zz_core::app::change_marks::{MarkPress, RowHalf, pressed_row};
 use zz_core::layout::scroll::Wheel;
 use zz_core::layout::view::top_at;
 
@@ -58,7 +59,7 @@ enum Drag {
 }
 
 /// 編集するタブの画面が、持ち主に伝えること: マウスの操作（位置はテキストの頭からのバイト）・スクロール・変更箇所の
-/// 印の比べる相手を読む頼み
+/// 印を押したこと・印の比べる相手を読む頼み
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum PaneEvent {
     /// 左のボタンを押した（`clicks` は続けて押した回数、`extend` は Shift を押しながら）
@@ -71,6 +72,9 @@ pub(crate) enum PaneEvent {
     Dragged { at: usize },
     /// 本文の上で右のボタンを押した（`position` はウインドウの座標。持ち主が右クリックメニューを出す）
     ContextMenu { position: Point<Pixels> },
+    /// 行番号の左の帯の、変更箇所の印を左のボタンで 1 回押した（`press` は当たった印。持ち主が、その印と同じ相手と
+    /// 比べる差分のタブを開いてもらう）
+    MarkPressed { press: MarkPress },
     /// いちばん上に見えている行が変わった（描いたときに知らせる。左右に並べた差分の一覧が、相手をそろえる）
     Scrolled,
     /// 変更箇所の印の比べる相手（HEAD の中身）を読んでほしい。持ち主が読み、番号 `ticket` と一緒に
@@ -134,7 +138,8 @@ pub(super) fn listen(pane: &Entity<TextPane>, hitbox: &Hitbox, reach: Reach, win
         let taken = match event.button {
             MouseButton::Left => pane.update(cx, |pane, cx| {
                 pane.press_track(event.position, cx)
-                    || (reach == Reach::Editing && pane.press_text(event, window, cx))
+                    || (reach == Reach::Editing
+                        && (pane.press_mark(event, cx) || pane.press_text(event, window, cx)))
             }),
             MouseButton::Right if reach == Reach::Editing => {
                 pane.update(cx, |pane, cx| pane.press_menu(event.position, window, cx))
@@ -219,6 +224,35 @@ impl TextPane {
         }
         self.drag_thumb(position, cx);
         true
+    }
+
+    /// 行番号の左の帯の上を、左のボタンで 1 回押した: 押した行に変更箇所の印があれば、持ち主に伝える（カーソルも
+    /// 選択も動かさず、引くのも待たない）。伝えたら `true`。印のない行・帯の外・2 回目からのクリックは、本文を押した
+    /// のと同じに扱う
+    fn press_mark(&mut self, event: &MouseDownEvent, cx: &mut Context<Self>) -> bool {
+        if event.click_count != 1 {
+            return false;
+        }
+        let Some((row, half)) = self.strip_row(event.position) else {
+            return false;
+        };
+        let Some(press) = self.mark_press(row, half) else {
+            return false;
+        };
+        cx.emit(PaneEvent::MarkPressed { press });
+        true
+    }
+
+    /// `position`（ウインドウの座標）が行番号の左の帯の上なら、その行（0 始まり）と、行の上半分か下半分か（Core の
+    /// `Gutter::on_strip`・`pressed_row`。最後に描いた画面で決める）
+    pub(super) fn strip_row(&self, position: Point<Pixels>) -> Option<(usize, RowHalf)> {
+        let drawn = self.drawn.as_ref()?;
+        let x = f32::from(position.x - drawn.bounds.left());
+        if !drawn.gutter.on_strip(x) {
+            return None;
+        }
+        let y = f32::from(position.y - drawn.text_origin.y);
+        pressed_row(&drawn.list.rows, drawn.screen.line_height, y)
     }
 
     /// 編集するタブの本文の上で左のボタンを押した: フォーカスを置き、押した所のテキストの位置を持ち主に伝え、

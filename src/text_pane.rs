@@ -171,6 +171,8 @@ pub(super) struct Drawn {
     bounds: Bounds<Pixels>,
     /// 本文の左上（ウインドウの座標。ガターの右、上の余白の下）
     text_origin: Point<Pixels>,
+    /// ガター（変更箇所の印の帯を押した所の判定が読む）
+    gutter: Gutter,
     /// いちばん上に見えていた行（変わったら、持ち主に知らせる）
     top_line: usize,
 }
@@ -707,6 +709,7 @@ impl TextPane {
                 bounds.left() + px(gutter.width),
                 bounds.top() + px(TOP_PADDING),
             ),
+            gutter,
             top_line,
         });
         if scrolled {

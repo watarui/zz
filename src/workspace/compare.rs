@@ -151,25 +151,28 @@ impl Workspace {
         );
     }
 
-    /// 変更箇所の印を押した: `view` のタブ（変更後）を、印と同じ相手（保存されているファイルか HEAD）と比べて
-    /// 差分ビューアを開き、計算が済んだら今のテキストの `line` 行目（1 始まり）の変更の頭にカーソルを置く。
-    /// 相手の読み方と、読めないときの知らせは「比べる」と同じ
+    /// 変更箇所の印を押した: `content` のタブ（変更後。文書の画面かテキストのタブ）を、印と同じ相手（保存されている
+    /// ファイルか HEAD）と比べて差分ビューアを開き、計算が済んだら今のテキストの `line` 行目（1 始まり）の変更の頭に
+    /// カーソルを置く。相手の読み方と、読めないときの知らせは「比べる」と同じ
     pub(super) fn compare_at(
         &mut self,
-        view: &Entity<DocumentView>,
+        content: &TabContent,
         with: Compare,
         line: usize,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let path = match saved_path(view.read(cx).path().map(Path::to_path_buf)) {
+        let path = match saved_path(content.path(cx)) {
             Ok(path) => path,
             Err(message) => {
                 self.show_error(&message, cx);
                 return;
             }
         };
-        let (new, at) = (document_side(view, cx), Some(diff::Anchor::New(line)));
+        let Some(new) = side_of(content, cx) else {
+            return;
+        };
+        let at = Some(diff::Anchor::New(line));
         match with {
             Compare::Saved => {
                 let title = SideTitle::versioned(file_name(&path), " (saved)");

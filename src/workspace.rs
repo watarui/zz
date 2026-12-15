@@ -1483,7 +1483,7 @@ impl Workspace {
             cx.subscribe_in(
                 &tab,
                 window,
-                move |this, _, event: &TextTabEvent, window, cx| match event {
+                move |this, emitter, event: &TextTabEvent, window, cx| match event {
                     TextTabEvent::CloseRequested => this.request_close(id, window, cx),
                     TextTabEvent::DiscardRequested => this.discard(id, window, cx),
                     TextTabEvent::CloseWithNotice(notice) => {
@@ -1502,6 +1502,14 @@ impl Workspace {
                     }
                     TextTabEvent::PersistRequested => this.schedule_persist(cx),
                     TextTabEvent::FilesDropped(paths) => this.open_paths(paths, window, cx),
+                    // マウスの処理の途中なので、終わってから開く（新しいタブにフォーカスが移る）
+                    TextTabEvent::CompareAt { with, line } => {
+                        let (with, line) = (*with, *line);
+                        let content = TabContent::Text(emitter.clone());
+                        Self::later(window, cx, move |this, window, cx| {
+                            this.compare_at(&content, with, line, window, cx);
+                        });
+                    }
                 },
             ),
         ];
@@ -1656,9 +1664,10 @@ impl Workspace {
                     }
                     // マウスの処理の途中なので、終わってから開く（新しいタブにフォーカスが移る）
                     DocumentViewEvent::CompareAt { with, line } => {
-                        let (with, line, view) = (*with, *line, emitter.clone());
+                        let (with, line) = (*with, *line);
+                        let content = TabContent::Document(emitter.clone());
                         Self::later(window, cx, move |this, window, cx| {
-                            this.compare_at(&view, with, line, window, cx);
+                            this.compare_at(&content, with, line, window, cx);
                         });
                     }
                 },

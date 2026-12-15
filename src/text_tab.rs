@@ -117,6 +117,12 @@ pub enum TextTabEvent {
     PersistRequested,
     /// ファイルが落とされた（本文の画面の上に重ねたプレビューが受ける。ウインドウが開く）
     FilesDropped(Vec<std::path::PathBuf>),
+    /// 変更箇所の印を押した: 印と同じ相手（`with`）の差分のタブを開き、今のテキストの `line` 行目（1 始まり）の変更の
+    /// 頭にカーソルを置く（[`change_marks`]）
+    CompareAt {
+        with: crate::registry::Compare,
+        line: usize,
+    },
 }
 
 impl EventEmitter<TextTabEvent> for TextTab {}

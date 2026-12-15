@@ -60,7 +60,6 @@ use crate::test_support::{act, input, press, primary, render, set_clipboard};
 
 mod arguments_tests;
 mod background_io_tests;
-mod change_mark_press_tests;
 mod clipboard_keys_tests;
 mod compare_tests;
 mod cursor_blink_tests;

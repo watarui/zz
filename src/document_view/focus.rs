@@ -389,8 +389,8 @@ impl DocumentView {
     }
 
     /// 帯の `row` 行目（0 始まり）の上半分の、押す所（ウインドウの座標。帯がない・その行が見えていなければ `None`。
-    /// テストで押す）
-    #[cfg(test)]
+    /// 右クリックのメニューのテストで押す。そのテストは Linux だけ）
+    #[cfg(all(test, not(any(target_os = "macos", target_os = "windows"))))]
     pub(crate) fn change_mark_point(
         &self,
         row: usize,

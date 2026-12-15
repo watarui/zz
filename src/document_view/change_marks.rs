@@ -608,8 +608,9 @@ impl ChangeMarksView {
     }
 
     /// 帯の `row` 行目（0 始まり）の上半分の点（ウインドウの座標）。本文の左端から 1 px ずつ右へ、エディタコンポーネント
-    /// が印の列と答える所を探す（帯がない・その行が見えていなければ `None`。テストで押す）
-    #[cfg(test)]
+    /// が印の列と答える所を探す（帯がない・その行が見えていなければ `None`。右クリックのメニューのテストで押す。
+    /// そのテストは Linux だけ）
+    #[cfg(all(test, not(any(target_os = "macos", target_os = "windows"))))]
     pub(super) fn strip_point(&self, row: usize, cx: &App) -> Option<Point<Pixels>> {
         if !self.has_strip() {
             return None;

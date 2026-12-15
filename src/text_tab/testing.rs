@@ -4,12 +4,16 @@
 use std::ops::Range;
 use std::sync::Arc;
 
+use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 use zz_core::cli::Launch;
 use zz_core::config::{AppConfig, KeyStyle};
 use zz_core::vim::ModeKind;
 
-use super::TextTab;
+use zz_core::app::document::{Document, KnownDisk};
+use zz_core::text::RopeText;
+
+use super::{Opened, TextTab};
 use crate::host::Session;
 use crate::host::memory::MemoryHost;
 use crate::workspace::{Remembered, Workspace};
@@ -70,6 +74,44 @@ pub(crate) fn open_window<'a>(
     cx.update(|window, _| window.activate_window());
     cx.run_until_parked();
     (workspace, cx)
+}
+
+/// 外界 `host` の `path` のファイルを、テキストのタブ 1 つだけのウインドウ（タブの並びを持たない）に設定 `config` で
+/// 開く。タブがウインドウに頼むこと（`TextTabEvent`）はどこへも届かないので、テストが受けて確かめる
+pub(crate) fn open_file_alone<'a>(
+    cx: &'a mut TestAppContext,
+    host: &Arc<MemoryHost>,
+    path: &str,
+    config: AppConfig,
+) -> (Entity<TextTab>, &'a mut VisualTestContext) {
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        crate::shortcuts::bind(cx);
+        crate::theme::load(cx);
+    });
+    // 本物の開き方と同じく、ディスクの印は読む前に取る
+    let disk = KnownDisk::from(host.stamp(path));
+    let (path, loaded) = host.decoded(path).expect("the file is in the memory host");
+    let language = crate::languages::detect(&path, &loaded.text);
+    let opened = Opened {
+        text: RopeText::new(&loaded.text),
+        document: Document::from_file(path, &loaded, language, disk),
+        cursor: 0,
+        top_line: 0,
+    };
+    let host: Arc<dyn crate::host::Host> = host.clone();
+    let (tab, cx) = cx.add_window_view(|window, cx| {
+        crate::theme::apply(&config, window, cx);
+        TextTab::new(config, host, opened, window, cx)
+    });
+    cx.update(|window, _| window.activate_window());
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        tab.update(cx, |tab, cx| tab.on_selected(window, cx));
+        window.render_frame(cx);
+    });
+    cx.run_until_parked();
+    (tab, cx)
 }
 
 /// 選んでいるテキストのタブ（テキストのタブでなければ落ちる）
