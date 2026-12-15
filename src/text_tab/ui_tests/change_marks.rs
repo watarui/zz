@@ -1,8 +1,13 @@
-//! 変更箇所の印: 比べる相手と比べた、足した・変えた・消した行の印を、行番号の左の帯とルーラーに描く。
+//! 変更箇所の印: 比べる相手と比べた、足した・変えた・消した行の印を、行番号の左の帯とルーラーに描く。次の変更・前の
+//! 変更（Vim の `]c` `[c` とパレット）は、印の始まりの行へ動く。
 //!
 //! 比べる相手は、ファイルが HEAD にあれば HEAD の中身、なければ開いた・保存した・読み直した時点のテキスト（保存済みの
 //! 中身）。git の情報と HEAD の中身は `MemoryHost` に置く（`with_git_status`・`with_git_head`。置かなければ
 //! リポジトリの外）。
+#![expect(
+    clippy::single_range_in_vec_init,
+    reason = "印が 1 つだけの期待値をそのまま書く"
+)]
 
 use std::ops::Range;
 use std::path::PathBuf;
@@ -17,8 +22,8 @@ use zz_core::layout::view::ChangeKind;
 
 use super::super::TextTab;
 use super::super::testing::{open_window, selected_tab, text_pane_config};
-use super::{message, open_path, open_text};
-use crate::actions::{NextDiffChange, PreviousDiffChange, RevertChange};
+use super::{message, open_path, open_text, text};
+use crate::actions::{NextDiffChange, PreviousDiffChange, RevertChange, TogglePreview};
 use crate::host::memory::MemoryHost;
 use crate::test_support::{act, keys, render};
 
@@ -193,15 +198,26 @@ fn open_in_head<'a>(
     text: &str,
     head: Option<&str>,
 ) -> (Entity<TextTab>, &'a mut VisualTestContext) {
+    open_head_file(cx, "/w/a.txt", text, head, text_pane_config())
+}
+
+/// [`open_in_head`] と同じ。ファイルの場所 `path` と設定 `config` も決める
+fn open_head_file<'a>(
+    cx: &'a mut TestAppContext,
+    path: &str,
+    text: &str,
+    head: Option<&str>,
+    config: AppConfig,
+) -> (Entity<TextTab>, &'a mut VisualTestContext) {
     let host = MemoryHost::default()
-        .with_file("/w/a.txt", text)
-        .with_git_status("/w/a.txt", in_head());
+        .with_file(path, text)
+        .with_git_status(path, in_head());
     let host = Arc::new(match head {
-        Some(head) => host.with_git_head("/w/a.txt", head.as_bytes()),
+        Some(head) => host.with_git_head(path, head.as_bytes()),
         None => host,
     });
-    let (workspace, cx) = open_window(cx, &host, None, text_pane_config());
-    open_path(&workspace, cx, "/w/a.txt");
+    let (workspace, cx) = open_window(cx, &host, None, config);
+    open_path(&workspace, cx, path);
     let tab = selected_tab(&workspace, cx);
     render(cx);
     (tab, cx)
@@ -299,6 +315,145 @@ fn an_unreadable_head_shows_no_marks(cx: &mut TestAppContext) {
     assert_eq!(message(&tab, cx), None);
 }
 
+// ---- 次の変更・前の変更 ----
+
+/// 保存済みの中身（[`EDITED`] の比べる相手）
+const SAVED: &str = "1\n2\n3\n4\n5\n6\n7\n8\n9\n";
+/// [`SAVED`] の 2 行目を変え、5 行目と終わりの 9 行目を消したもの。印の始まりは 2・5・7 行目（終わりで消した所は
+/// 最後の行）
+const EDITED: &str = "1\nX\n3\n4\n6\n7\n8\n";
+
+/// 出している印の、今のテキストのバイトの範囲
+fn mark_ranges(tab: &Entity<TextTab>, cx: &mut VisualTestContext) -> Vec<Range<usize>> {
+    cx.update(|_, cx| tab.read(cx).pane().read(cx).mark_ranges())
+}
+
+/// カーソルのある行（1 始まり）
+fn cursor_line(tab: &Entity<TextTab>, cx: &mut VisualTestContext) -> usize {
+    cx.update(|_, cx| tab.read(cx).cursor_row(cx) + 1)
+}
+
+/// 描くカーソルの位置
+fn text_cursor(tab: &Entity<TextTab>, cx: &mut VisualTestContext) -> usize {
+    cx.update(|_, cx| tab.read(cx).text_cursor())
+}
+
+/// git の外の [`SAVED`] を開いて Vim で [`EDITED`] にし、印を計算し終えて 1 行目にいるタブ
+fn edited_outside_git(cx: &mut TestAppContext) -> (Entity<TextTab>, &mut VisualTestContext) {
+    let (tab, cx) = open_file(cx, SAVED, text_pane_config());
+    keys(cx, "jrX3jddGddgg");
+    pause(cx);
+    assert_eq!(text(&tab, cx), EDITED);
+    assert_eq!(mark_ranges(&tab, cx), [2..4, 8..8, 14..14]);
+    (tab, cx)
+}
+
+/// ふつうのタブの `]c` `[c` は、変更箇所の印の始まりの行へ動く（回数・オペレータも効く）。行き先は、同じ 2 つの
+/// テキストを差分モードの Neovim（`nvim --clean -d`）で比べて確かめた値
+#[gpui_kit::test]
+fn bracket_c_moves_between_the_marks_like_neovim_diff_mode(cx: &mut TestAppContext) {
+    let (tab, cx) = edited_outside_git(cx);
+    for (keys_from_here, line) in [
+        ("]c", 2),
+        ("]c", 5),
+        ("]c", 7),
+        // 尽きたら動かない
+        ("]c", 7),
+        ("[c", 5),
+        ("[c", 2),
+        ("[c", 2),
+        ("gg2]c", 5),
+        ("gg3]c", 7),
+        ("G2[c", 2),
+        ("3G[c", 2),
+    ] {
+        keys(cx, keys_from_here);
+        assert_eq!(cursor_line(&tab, cx), line, "{keys_from_here}");
+    }
+    // Neovim の `d]c` は、次の変更の始まりの手前の行までを消す
+    keys(cx, "ggd]c");
+    assert_eq!(text(&tab, cx), "X\n3\n4\n6\n7\n8\n");
+    keys(cx, "u4Gd[c");
+    assert_eq!(text(&tab, cx), "1\n4\n6\n7\n8\n");
+    assert_eq!(cursor_line(&tab, cx), 2);
+}
+
+/// パレット・メニューの「次の変更」「前の変更」も、ふつうのタブで印の間を動く（尽きたら動かない）。動いたら Vim も
+/// その行から続ける
+#[gpui_kit::test]
+fn the_palette_moves_between_the_marks_in_a_file_tab(cx: &mut TestAppContext) {
+    let (tab, cx) = open_in_head(cx, EDITED, Some(SAVED));
+    assert_eq!(mark_ranges(&tab, cx), [2..4, 8..8, 14..14]);
+    act(cx, NextDiffChange);
+    assert_eq!(cursor_line(&tab, cx), 2);
+    act(cx, NextDiffChange);
+    assert_eq!(cursor_line(&tab, cx), 5);
+    keys(cx, "j");
+    assert_eq!(cursor_line(&tab, cx), 6);
+    act(cx, PreviousDiffChange);
+    assert_eq!(cursor_line(&tab, cx), 5);
+    act(cx, PreviousDiffChange);
+    act(cx, PreviousDiffChange);
+    assert_eq!(cursor_line(&tab, cx), 2);
+}
+
+/// 表の間は、印があっても「次の変更」で動かない（本文が隠れている）
+#[gpui_kit::test]
+fn the_palette_does_not_move_in_a_table(cx: &mut TestAppContext) {
+    let (tab, cx) = open_head_file(
+        cx,
+        "/w/a.csv",
+        "a,b\nc,X\n",
+        Some("a,b\nc,d\n"),
+        text_pane_config(),
+    );
+    assert!(cx.update(|_, cx| tab.read(cx).shows_table()));
+    assert_eq!(mark_ranges(&tab, cx), [4..8]);
+    let before = text_cursor(&tab, cx);
+    act(cx, NextDiffChange);
+    assert_eq!(text_cursor(&tab, cx), before);
+}
+
+/// プレビューの間も、印があっても「次の変更」で動かない
+#[gpui_kit::test]
+fn the_palette_does_not_move_in_a_preview(cx: &mut TestAppContext) {
+    let (tab, cx) = open_head_file(
+        cx,
+        "/w/a.md",
+        "# A\n\nX\n",
+        Some("# A\n\nb\n"),
+        text_pane_config(),
+    );
+    act(cx, TogglePreview);
+    assert!(cx.update(|_, cx| tab.read(cx).shows_preview()));
+    assert_eq!(mark_ranges(&tab, cx), [5..7]);
+    let before = text_cursor(&tab, cx);
+    act(cx, NextDiffChange);
+    assert_eq!(text_cursor(&tab, cx), before);
+}
+
+/// 設定を切ったタブには印がないので、`]c` でも「次の変更」でも動かない
+#[gpui_kit::test]
+fn nothing_moves_with_the_setting_off(cx: &mut TestAppContext) {
+    let mut off = text_pane_config();
+    off.editor.change_marks = false;
+    let (tab, cx) = open_head_file(cx, "/w/a.txt", EDITED, Some(SAVED), off);
+    keys(cx, "]c");
+    act(cx, NextDiffChange);
+    assert_eq!(cursor_line(&tab, cx), 1);
+}
+
+/// 無題のタブにも印がない（比べる相手がない）ので、動かない
+#[gpui_kit::test]
+fn nothing_moves_in_an_untitled_tab(cx: &mut TestAppContext) {
+    let (_, tab, cx) = open_text(cx, SAVED);
+    keys(cx, "jrX");
+    pause(cx);
+    keys(cx, "gg]c");
+    act(cx, NextDiffChange);
+    assert_eq!(cursor_line(&tab, cx), 1);
+}
+
 // ---- まだ使えない操作 ----
 
 /// `text` のファイルを開き、`action` を送って、出した知らせを返す
@@ -310,25 +465,7 @@ fn notice_after(cx: &mut TestAppContext, action: impl gpui_kit::Action) -> Optio
     message(&tab, cx)
 }
 
-/// パレットの「次の変更」は、テキストのタブではまだ使えないと知らせる（黙って何もしない形にしない）
-#[gpui_kit::test]
-fn next_change_tells_it_is_not_available_yet(cx: &mut TestAppContext) {
-    assert_eq!(
-        notice_after(cx, NextDiffChange).as_deref(),
-        Some("Not available in this view yet: Next Change")
-    );
-}
-
-/// パレットの「前の変更」も、まだ使えないと知らせる
-#[gpui_kit::test]
-fn previous_change_tells_it_is_not_available_yet(cx: &mut TestAppContext) {
-    assert_eq!(
-        notice_after(cx, PreviousDiffChange).as_deref(),
-        Some("Not available in this view yet: Previous Change")
-    );
-}
-
-/// パレットの「この変更を戻す」も、まだ使えないと知らせる（テキストは変えない）
+/// パレットの「この変更を戻す」は、テキストのタブではまだ使えないと知らせる（テキストは変えない）
 #[gpui_kit::test]
 fn revert_change_tells_it_is_not_available_yet(cx: &mut TestAppContext) {
     assert_eq!(

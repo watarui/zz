@@ -141,6 +141,8 @@ impl TextTab {
         self.message = MessageLine::Empty;
         self.read_clipboard(cx);
         self.prepare(cx);
+        // `]c` `[c` の行き先（変更箇所の印の始まり）
+        self.sync_change_starts(cx);
         let pressed = self.editor.press(input);
         self.finish(pressed, window, cx)
     }

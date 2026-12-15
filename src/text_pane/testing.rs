@@ -197,6 +197,11 @@ impl TextPane {
         })
     }
 
+    /// 出している変更箇所の印の、今のテキストのバイトの範囲（印の行を今のテキストに当てたもの）
+    pub(crate) fn mark_ranges(&self) -> Vec<Range<usize>> {
+        self.change_ranges()
+    }
+
     /// 変更箇所の印を出しているか、出していないわけ
     pub(crate) fn change_marks_display(&self) -> zz_core::app::change_marks::ChangeMarksDisplay {
         self.changes.display()

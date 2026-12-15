@@ -12,8 +12,8 @@
 //! 呼ぶ。大きいテキストで出さないのも、状態機械が決める。
 //!
 //! 出している印は、計算したときの行のまま描く（文書の画面のエディタコンポーネントと違い、計算し直すまでの間に
-//! 編集に追従させない）。印を押した所から当たる印を探すのも（[`TextPane::mark_press`]）、出している印の行を今の
-//! テキストのバイトの範囲にして、Core の関数で決める。
+//! 編集に追従させない）。印を押した所から当たる印を探すのも（[`TextPane::mark_press`]）、`]c` `[c` の行き先も
+//! （[`TextPane::change_starts`]）、出している印の行を今のテキストのバイトの範囲にして、Core の関数で決める。
 
 use std::time::Duration;
 
@@ -22,7 +22,8 @@ use std::ops::Range;
 
 use zz_core::app::change_marks::{
     BaseOutcome, BaseSource, ChangeHunk, ChangeMark, ChangeMarks, ChangeMarksBodyKind,
-    ChangeMarksEffect, ChangeMarksEvent, FileKind, MarkPress, RowHalf, Setting, Tracking, marks,
+    ChangeMarksEffect, ChangeMarksEvent, FileKind, MarkPress, RowHalf, Setting, Tracking,
+    change_starts, marks,
 };
 use zz_core::layout::gutter::MarkStrip;
 use zz_core::layout::view::ChangedLines;
@@ -51,6 +52,9 @@ pub(super) struct ChangeTracker {
     hunks: Vec<ChangeHunk>,
     /// 出している印（表示の計算に渡す形。`hunks` と同じ順）
     shown: Vec<ChangedLines>,
+    /// 出している印の始まりの行の覚え（`]c` `[c` の行き先。`None` = 古い）。印を替えたときと、テキストが変わった
+    /// ときに捨て、要るときに作る（キーを押すたびに、印の数だけ行を求めないため）
+    starts: Option<Vec<usize>>,
     /// 待ってから裏で計算している途中の仕事（捨てると止まる）
     computing: Option<Task<()>>,
 }
@@ -64,6 +68,7 @@ impl ChangeTracker {
             strip: MarkStrip::Released,
             hunks: Vec::new(),
             shown: Vec::new(),
+            starts: None,
             computing: None,
         }
     }
@@ -145,8 +150,9 @@ impl TextPane {
         );
     }
 
-    /// テキストが変わったことを状態機械に伝える
+    /// テキストが変わったことを状態機械に伝える（出している印の始まりの行の覚えは捨てる）
     pub(super) fn text_changed_for_marks(&mut self, cx: &mut Context<Self>) {
+        self.changes.starts = None;
         let len = self.text.len();
         self.run_changes(ChangeMarksEvent::TextChanged { len }, cx);
     }
@@ -201,6 +207,7 @@ impl TextPane {
                     ChangeMarksEffect::Show(hunks) => {
                         self.changes.shown = hunks.iter().map(changed_lines).collect();
                         self.changes.hunks = hunks;
+                        self.changes.starts = None;
                         log::debug!("change_marks.computed marks={}", self.changes.shown.len());
                         cx.notify();
                     }
@@ -224,6 +231,7 @@ impl TextPane {
         self.changes.computing = None;
         self.changes.head = None;
         self.changes.hunks.clear();
+        self.changes.starts = None;
         if !self.changes.shown.is_empty() {
             self.changes.shown.clear();
             cx.notify();
@@ -259,12 +267,23 @@ impl TextPane {
 
 impl TextPane {
     /// 出している印の、今のテキストのバイトの範囲（印の行を今のテキストに当てたもの。Core の印の関数に渡す）
-    fn change_ranges(&self) -> Vec<Range<usize>> {
+    pub(super) fn change_ranges(&self) -> Vec<Range<usize>> {
         self.changes
             .hunks
             .iter()
             .map(|hunk| hunk.mark.bytes(&self.text))
             .collect()
+    }
+
+    /// Vim の `]c` `[c` とパレットの「次の変更」「前の変更」の行き先: 出している印の始まりの行（0 始まり・昇順。
+    /// Core の `change_starts`。印がなければ空）
+    pub(crate) fn change_starts(&mut self) -> Vec<usize> {
+        if let Some(starts) = &self.changes.starts {
+            return starts.clone();
+        }
+        let starts = change_starts(&self.text, &self.change_ranges());
+        self.changes.starts = Some(starts.clone());
+        starts
     }
 
     /// 帯の `row` 行目（0 始まり）の `half` を押したときに当たる印と、その比べる相手（当たる印がない・相手が
