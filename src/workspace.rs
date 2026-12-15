@@ -352,6 +352,9 @@ pub struct Workspace {
     /// ステータスバーで知らせたこと（古い順。画面を出さないテストで確かめる）
     #[cfg(test)]
     notices_shown: std::cell::RefCell<Vec<String>>,
+    /// 作った文書の画面の数（設定 `text_pane` を入れたら作らないことを、画面を出さないテストで確かめる）
+    #[cfg(test)]
+    document_views_made: usize,
 }
 
 /// ファイルの名前として書かれたか。末尾が `/` の名前（フォルダのつもり）と `..` で終わる名前は違う（新しいファイル
@@ -587,6 +590,8 @@ impl Workspace {
             host,
             #[cfg(test)]
             notices_shown: std::cell::RefCell::default(),
+            #[cfg(test)]
+            document_views_made: 0,
         };
         for session_tab in restored {
             let id = session_tab.tab.id;
@@ -1685,6 +1690,10 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> (Entity<DocumentView>, Vec<Subscription>) {
+        #[cfg(test)]
+        {
+            self.document_views_made += 1;
+        }
         let (config, host) = (self.config.clone(), self.host.clone());
         let view = cx.new(|cx| match open {
             Open::Untitled => DocumentView::untitled(config, host, String::new(), window, cx),
