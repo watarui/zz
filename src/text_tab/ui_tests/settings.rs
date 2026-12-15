@@ -123,7 +123,7 @@ fn a_new_config_reaches_an_open_tab(cx: &mut TestAppContext) {
     config.editor.soft_wrap = false;
     config.editor.line_numbers = false;
     config.editor.tab_width = TabWidth::new(2).expect("2 is a tab width");
-    cx.update(|_, cx| tab.update(cx, |tab, cx| tab.set_config(config, cx)));
+    cx.update(|window, cx| tab.update(cx, |tab, cx| tab.set_config(config, window, cx)));
     render(cx);
     let screen = screen(&tab, cx);
     assert_eq!(

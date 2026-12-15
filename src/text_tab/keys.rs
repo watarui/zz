@@ -1,6 +1,7 @@
 //! キー: タブの画面と同じく、ほかのどこよりも先にキーを受け取り（`intercept_keystrokes`）、`key_route` の振り分け
 //! （利用者が割り当てたキー・元に戻す / やり直す・Vim）に従って、Vim のキーを Core の `HeadlessEditor::press` に渡す。
-//! 受けなかったキーは、アプリのショートカットに任せる。
+//! 受けなかったキーは、アプリのショートカットに任せる。表・プレビューを出している間は、先にそちらへ回す
+//! （Vim のコマンドラインを打っている間を除く）。
 
 use gpui_kit::{App, Context, Keystroke, KeystrokeEvent, Window};
 use zz_core::config::KeyStyle;
@@ -37,12 +38,16 @@ impl TextTab {
         if !self.on_body(window, cx) || self.editor.composition().is_some() {
             return false;
         }
-        // 利用者が割り当てたキーは、Vim（プレビューを含む）より先にアプリが受ける
+        // 利用者が割り当てたキーは、Vim（プレビューと表を含む）より先にアプリが受ける
         if cx
             .try_global::<UserKeys>()
             .is_some_and(|keys| keys.takes(&event.keystroke, &window.context_stack()))
         {
             return false;
+        }
+        // 表のキー（Vim のコマンドラインを打っている間は、Core に渡す）。表が受けなかったキーは、アプリと入力欄に任せる
+        if self.shows_table() && self.editor.vim().command_line().is_none() {
+            return self.table_key(event, window, cx);
         }
         // プレビューのキー（Vim のコマンドラインを打っている間は、Core に渡す）
         if self.shows_preview() && self.editor.vim().command_line().is_none() {
@@ -112,8 +117,22 @@ impl TextTab {
         self.finish(pressed, window, cx)
     }
 
-    /// Core にキーを渡し、返った依頼を実行する。だれかが受けたら true
+    /// Core にキーを渡し、返った依頼を実行する。表を出している間にコマンドラインを決めるキーなら、先に表に読ませる
+    /// （[`Self::submit_in_table`]）。だれかが受けたら true
     pub(super) fn press(
+        &mut self,
+        input: KeyInput,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if let Some(taken) = self.submit_in_table(input, window, cx) {
+            return taken;
+        }
+        self.press_editor(input, window, cx)
+    }
+
+    /// Core にキーを渡し、返った依頼を実行する（表に読ませない）。だれかが受けたら true
+    pub(super) fn press_editor(
         &mut self,
         input: KeyInput,
         window: &mut Window,

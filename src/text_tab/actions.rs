@@ -1,6 +1,7 @@
 //! アプリの編集のコマンド（メニュー・パレット・ショートカットから来るアクション）: 元に戻す・やり直す・コピー・
 //! 切り取り・貼り付け・全部を選ぶ・次の同じ語を選ぶを、Core の画面のないエディタの入口につなぐ（プレビューの間の
-//! コピーと全部を選ぶは、プレビューの文字に当てる。切り取り・貼り付けは Core が止める）。検索と置換
+//! コピーと全部を選ぶは、プレビューの文字に当てる。切り取り・貼り付けは Core が止める。表を出している間の
+//! コピー・切り取り・貼り付け・全部を選ぶは、表のセルに当てる）。検索と置換
 //! （開く・閉じる・次・前・選択を検索語にする）は、検索バー（[`super::find`]）につなぐ。
 //!
 //! キーの割り当ては今のまま（コピーなどは文脈なしにも割り当ててあるので、本文の画面にフォーカスがあれば届く）。
@@ -15,6 +16,7 @@ use zz_core::vim::Taken;
 use super::{ClipboardState, MessageLine, TextTab};
 use crate::actions::SelectNextOccurrence;
 use crate::preview_pane::PreviewClip;
+use crate::table_pane::{self, Clip, TableOp};
 
 impl TextTab {
     /// 編集のアクションを受ける
@@ -26,15 +28,27 @@ impl TextTab {
             .on_action(cx.listener(|this, _: &Redo, window, cx| {
                 this.rewind(false, window, cx);
             }))
-            .on_action(cx.listener(|this, _: &Copy, _, cx| {
-                if !this.preview_clip(PreviewClip::Copy, cx) {
+            .on_action(cx.listener(|this, _: &Copy, window, cx| {
+                if !table_pane::table_op(this, TableOp::Clip(Clip::Copy), window, cx)
+                    && !this.preview_clip(PreviewClip::Copy, cx)
+                {
                     this.copy(cx);
                 }
             }))
-            .on_action(cx.listener(|this, _: &Cut, window, cx| this.cut(window, cx)))
-            .on_action(cx.listener(|this, _: &Paste, window, cx| this.paste(window, cx)))
+            .on_action(cx.listener(|this, _: &Cut, window, cx| {
+                if !table_pane::table_op(this, TableOp::Clip(Clip::Cut), window, cx) {
+                    this.cut(window, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &Paste, window, cx| {
+                if !table_pane::table_op(this, TableOp::Clip(Clip::Paste), window, cx) {
+                    this.paste(window, cx);
+                }
+            }))
             .on_action(cx.listener(|this, _: &SelectAll, window, cx| {
-                if this.preview_clip(PreviewClip::SelectAll, cx) {
+                if table_pane::table_op(this, TableOp::Clip(Clip::SelectAll), window, cx)
+                    || this.preview_clip(PreviewClip::SelectAll, cx)
+                {
                     return;
                 }
                 let all = Selection::new(0, this.editor.text().len());

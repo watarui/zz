@@ -318,8 +318,8 @@ impl TextTab {
         if highlight {
             self.send_text(cx);
         }
-        // プレビューで見せるか（言語・表示の切り替え）を合わせる
-        self.sync_preview(window, cx);
+        // プレビュー・表で見せるか（言語・表示の切り替え）を合わせる
+        self.sync_body(window, cx);
         self.show_selections(cx);
         if reveal {
             self.pane.update(cx, super::TextPane::reveal_cursor);

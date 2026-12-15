@@ -33,6 +33,7 @@ use crate::actions::TogglePreview;
 use crate::highlight::ColumnColors;
 use crate::key_route::key_input;
 use crate::preview_pane::{self, PreviewClip, PreviewCloser, PreviewFindEffect, PreviewPane};
+use crate::table_pane::OpenTable;
 
 /// 本文の場所に出すもの
 pub(super) enum Body {
@@ -40,6 +41,8 @@ pub(super) enum Body {
     Text,
     /// 本文の画面の上に重ねた Markdown のプレビュー
     Preview(Entity<PreviewPane>),
+    /// 表（CSV / TSV。本文の画面は描かない。[`super::table`]）
+    Table(OpenTable),
 }
 
 impl TextTab {
@@ -52,16 +55,17 @@ impl TextTab {
     fn preview(&self) -> Option<&Entity<PreviewPane>> {
         match &self.body {
             Body::Preview(pane) => Some(pane),
-            Body::Text => None,
+            Body::Text | Body::Table(_) => None,
         }
     }
 
-    /// キーを受ける所にフォーカスがあるか（本文の画面か、マウスで文字を選んだプレビューの中）
+    /// キーを受ける所にフォーカスがあるか（本文の画面か、マウスで文字を選んだプレビューの中か、表の中）
     pub(super) fn on_body(&self, window: &Window, cx: &gpui_kit::App) -> bool {
         self.has_focus(window, cx)
             || self
                 .preview()
                 .is_some_and(|pane| pane.read(cx).focused(window, cx))
+            || self.table_has_focus(window, cx)
     }
 
     /// プレビューで見せるかどうかを、付帯情報（言語と表示の切り替え）に合わせる
@@ -82,7 +86,8 @@ impl TextTab {
                 pane.update(cx, |pane, cx| pane.sync(folder, columns, cx));
                 return;
             }
-            (Body::Text, false) => return,
+            // 表はプレビューにしない（言語が Markdown に変わったら、表をしまってから合わせ直す）
+            (Body::Text, false) | (Body::Table(_), _) => return,
         }
         cx.notify();
     }
@@ -135,7 +140,7 @@ impl TextTab {
     }
 
     /// Vim を使うときは、Normal モードに戻す（Insert モードや Visual モードの途中を残さない）
-    fn reset_vim_to_normal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn reset_vim_to_normal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.editor.key_style() != zz_core::config::KeyStyle::Vim {
             return;
         }

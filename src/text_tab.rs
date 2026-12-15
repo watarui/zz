@@ -7,7 +7,8 @@
 //! ウインドウ）。保存・ほかで書き換えられたときの読み直し・`:e!` は、文書の画面と同じ決まりでする（[`saving`]・
 //! [`reading`]）。外部コマンド・`:set`（`:set preview` を除く）は、まだこの画面では使えないと知らせる。
 //!
-//! 言語が Markdown なら、本文の画面の上に、文書の画面と同じプレビューを重ねて出せる（[`preview`]）。
+//! 言語が Markdown なら、本文の画面の上に、文書の画面と同じプレビューを重ねて出せる（[`preview`]）。CSV / TSV なら、
+//! 本文の画面の代わりに、文書の画面と同じ表を出せる（[`table`]）。
 //!
 //! 本文の上に、文書の画面と同じ検索・置換バーを出す（[`find`]）。画面の下に、文書の画面と同じステータスバーを出す
 //! （[`status_bar`]）。モード表示の右には、打っているコマンドライン（`:` `/` `?`）か、最後の知らせ
@@ -23,6 +24,7 @@ mod preview;
 mod reading;
 mod saving;
 mod status_bar;
+mod table;
 mod text_copy;
 
 use std::sync::Arc;
@@ -234,8 +236,8 @@ impl TextTab {
             pane.scroll_to_line(top_line, cx);
             pane.reveal_cursor(cx);
         });
-        // プレビューで見せていたタブ（セッションから戻した）は、プレビューで開く
-        this.sync_preview(window, cx);
+        // プレビュー・表で見せていたタブ（セッションから戻した）は、プレビュー・表で開く
+        this.sync_body(window, cx);
         this
     }
 
@@ -313,18 +315,20 @@ impl TextTab {
         self.pane.read(cx).top_line()
     }
 
-    /// このタブを選んだ: 本文の画面にフォーカスを置き、クリップボードを次のキーの前に読み直し、ほかで書き換え
-    /// られていないかを確かめる
+    /// このタブを選んだ: 本文の画面（表で書いているセルがあればその入力欄）にフォーカスを置き、クリップボードを
+    /// 次のキーの前に読み直し、ほかで書き換えられていないかを確かめる
     pub fn on_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(focus) = self.pane.read(cx).focus_handle().cloned() {
-            window.focus(&focus, cx);
-        }
+        self.focus_body(window, cx);
         self.clipboard = ClipboardState::Unread;
         self.returned(window, cx);
     }
 
-    /// ほかのタブを選んで離れた: Visual モードなら Esc で抜ける（Vim の `gt` と同じく Normal モードに戻る）
+    /// ほかのタブを選んで離れた: Visual モードなら Esc で抜ける（Vim の `gt` と同じく Normal モードに戻る）。表を
+    /// 出しているなら、表に知らせて表の選択をやめる（表の `gt` と同じ。テキストの Vim はいつも Normal モード）
     pub fn on_left(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if crate::table_pane::table_left(self, window, cx) {
+            return;
+        }
         if self.editor.vim().visual_head().is_some() {
             let escape = zz_core::key::KeyInput::plain(zz_core::key::Key::Escape, self.clock.now());
             let pressed = self.editor.press(escape);
@@ -332,9 +336,9 @@ impl TextTab {
         }
     }
 
-    /// 設定を読み直した: 覚え直し、Vim の設定と本文の画面の見せ方を替える（本文の画面で開くかは、タブを作る
+    /// 設定を読み直した: 覚え直し、Vim の設定と本文の画面の見せ方と表を替える（本文の画面で開くかは、タブを作る
     /// ときにだけ読む）
-    pub fn set_config(&mut self, config: AppConfig, cx: &mut Context<Self>) {
+    pub fn set_config(&mut self, config: AppConfig, window: &mut Window, cx: &mut Context<Self>) {
         let settings = self
             .document
             .vim_settings(&config, crate::registry::leader(&config));
@@ -344,6 +348,9 @@ impl TextTab {
         self.pane
             .update(cx, |pane, cx| pane.set_options(options, cx));
         self.config = config;
+        crate::table_pane::sync_table_settings(self, cx);
+        // 設定で表で見せるかが変わったかもしれない
+        self.sync_body(window, cx);
         // Vim を切り替えたら、カーソルの形と検索の一致の塗りも変わる
         self.show_selections(cx);
         cx.notify();
@@ -426,14 +433,19 @@ impl TextTab {
     fn finish(&mut self, pressed: Pressed, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let Pressed { taken, requests } = pressed;
         if taken == Taken::Blocked {
-            let notice = self.document.blocked_edit_notice();
-            self.set_notice(
-                notice.message().to_string(),
-                Severity::of_error(notice.is_error()),
-            );
+            self.notice_edit_blocked();
         }
         self.after_press(requests, window, cx);
         taken != Taken::Nobody
+    }
+
+    /// テキストを変える操作を止めた（読み取り専用のタブなど）と知らせる
+    fn notice_edit_blocked(&mut self) {
+        let notice = self.document.blocked_edit_notice();
+        self.set_notice(
+            notice.message().to_string(),
+            Severity::of_error(notice.is_error()),
+        );
     }
 
     /// Vim の外で選択を置いた（マウス・次の同じ語を選ぶ）: Core に渡して Vim に知らせ、返った依頼を実行する
@@ -539,6 +551,39 @@ fn pane_options(document: &Document, config: &AppConfig) -> PaneOptions {
 impl Render for TextTab {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let status_bar = self.render_status_bar(cx);
+        let find_bar = self.render_find_bar(cx);
+        let filter_bar = crate::table_pane::render_filter_bar(self, cx);
+        let sort_bar = crate::table_pane::render_sort_bar(self, cx);
+        // 表を出している間は、本文の画面を描かない
+        let body = match self.render_table_body(cx) {
+            Some(table) => table,
+            None => self.render_text_body(cx),
+        };
+        let element = crate::view_toggles::on_view_toggles(div(), Self::send_document, cx);
+        // プレビューのときだけ効くショートカット（コピー・すべてを選ぶ）のための文脈
+        let element = if self.shows_preview() {
+            element.key_context(crate::actions::PREVIEW_CONTEXT)
+        } else {
+            element
+        };
+        let element = self.with_table_root(element, cx);
+        let element = crate::table_pane::with_table_actions(element, cx);
+        Self::with_edit_actions(element, cx)
+            .on_action(cx.listener(Self::toggle_preview))
+            .size_full()
+            .flex()
+            .flex_col()
+            .children(find_bar)
+            .children(filter_bar)
+            .children(sort_bar)
+            .child(body)
+            .child(status_bar)
+    }
+}
+
+impl TextTab {
+    /// 本文の場所: 本文の画面と、IME の受け口と、重ねたプレビュー
+    fn render_text_body(&self, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
         // IME の受け口は、描くたびに登録し直す（文字を打てるモードの間だけ。フォーカスがなければ GPUI が登録しない）
         let input = self
             .pane
@@ -557,31 +602,15 @@ impl Render for TextTab {
         )
         .absolute()
         .size_full();
-        let find_bar = self.render_find_bar(cx);
         let preview = self.render_preview(cx);
-        let element = crate::view_toggles::on_view_toggles(div(), Self::send_document, cx);
-        // プレビューのときだけ効くショートカット（コピー・すべてを選ぶ）のための文脈
-        let element = if self.shows_preview() {
-            element.key_context(crate::actions::PREVIEW_CONTEXT)
-        } else {
-            element
-        };
-        Self::with_edit_actions(element, cx)
-            .on_action(cx.listener(Self::toggle_preview))
-            .size_full()
-            .flex()
-            .flex_col()
-            .children(find_bar)
-            .child(
-                div()
-                    .relative()
-                    .flex_1()
-                    .min_h_0()
-                    .child(self.pane.clone())
-                    .child(input_handler)
-                    .children(preview),
-            )
-            .child(status_bar)
+        div()
+            .relative()
+            .flex_1()
+            .min_h_0()
+            .child(self.pane.clone())
+            .child(input_handler)
+            .children(preview)
+            .into_any_element()
     }
 }
 

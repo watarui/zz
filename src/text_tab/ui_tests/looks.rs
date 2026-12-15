@@ -185,7 +185,7 @@ fn turning_vim_off_stops_painting_matches(cx: &mut TestAppContext) {
     assert_eq!(matches(&tab, cx).len(), 2);
     let mut config = text_pane_config();
     config.keymap = KeyStyle::Plain;
-    cx.update(|_, cx| tab.update(cx, |tab, cx| tab.set_config(config, cx)));
+    cx.update(|window, cx| tab.update(cx, |tab, cx| tab.set_config(config, window, cx)));
     render(cx);
     assert_eq!(matches(&tab, cx), []);
 }

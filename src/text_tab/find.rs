@@ -83,6 +83,8 @@ impl FindBarOwner for TextTab {
         let requests = self.editor.select_match(range);
         self.show_changes(cx);
         self.run_requests(requests, window, cx);
+        // 表を出していれば、一致のセルへ動く
+        crate::table_pane::table_follow_editor(self, window, cx);
     }
 
     fn replace_found(
@@ -107,9 +109,7 @@ impl FindBarOwner for TextTab {
     }
 
     fn focus_text(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(focus) = self.pane.read(cx).focus_handle().cloned() {
-            window.focus(&focus, cx);
-        }
+        self.focus_body(window, cx);
     }
 
     fn show_find_notice(&mut self, notice: &FindNotice, _: &mut Context<Self>) {
@@ -170,8 +170,10 @@ impl TextTab {
         }
     }
 
-    /// テキストが変わった（[`TextEdited`]）: バーを開いていれば数え直してもらう
+    /// テキストが変わった（[`TextEdited`]）: 表を出していれば索引を作り直してもらい、バーを開いていれば数え直して
+    /// もらう
     pub(super) fn text_edited(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        crate::table_pane::table_text_changed(self, window, cx);
         if self.find.is_open() {
             self.send_find(FindEvent::TextChanged, window, cx);
         }

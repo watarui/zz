@@ -1,0 +1,615 @@
+//! テキストのタブの表（CSV / TSV）: 表を出す・しまう、キーで動かす・書く・元に戻す、Vim を切ったとき、読み取り専用、
+//! `:B11`、絞り込み・並べ替えのバー、検索バー、マウス、ショートカット、保存と読み直し、設定。
+//!
+//! 表の状態機械そのものの仕様は `zz-core` のテストに、表の部品の細かい動きは文書の画面の表のテストにある。ここでは
+//! テキストのタブとのつなぎ込みを確かめる。
+
+use std::sync::Arc;
+
+use gpui_kit::base::input::{Copy, Paste};
+use gpui_kit::test::TestWindowExt as _;
+use gpui_kit::{App, Entity, TestAppContext, VisualTestContext};
+use zz_core::app::document::{DocumentEvent, LanguageChoice};
+use zz_core::config::{AppConfig, KeyStyle};
+use zz_core::sheet::CellPos;
+use zz_core::sheet::found::Hit;
+use zz_core::vim::ModeKind;
+
+use super::super::TextTab;
+use super::super::testing::{open_window, selected_tab, summary, text_pane_config};
+use super::{file_text, message, mode, open_path, text};
+use crate::actions::{OpenFilter, OpenSort, ToggleReadOnly, ToggleTable};
+use crate::host::memory::MemoryHost;
+use crate::table_pane::{SortAscending, TABLE_ID, TableOwner as _, TablePane, cell_id};
+use crate::test_support::{act, clipboard, clipboard_key, keys, primary, render};
+
+const PATH: &str = "/w/a.csv";
+
+const TABLE: &str = "a,b,c\nd,e,f\ng,h,i\nj,k,l\n";
+
+const PEOPLE: &str = "name,city\nann,tokyo\nbob,osaka\ncid,tokyo\ndan,kyoto\neve,tokyo\n";
+
+/// 編集を止めたときの知らせ
+const READ_ONLY: &str = "Cannot edit: the tab is read-only";
+
+/// テキストのタブで CSV のファイルを、テキストのまま開く（`configure` で設定を変える）
+fn open_csv<'a>(
+    cx: &'a mut TestAppContext,
+    text: &str,
+    configure: impl FnOnce(&mut AppConfig),
+) -> (Arc<MemoryHost>, Entity<TextTab>, &'a mut VisualTestContext) {
+    let mut config = text_pane_config();
+    config.csv.table = false;
+    configure(&mut config);
+    let host = Arc::new(MemoryHost::default().with_file(PATH, text));
+    let (workspace, cx) = open_window(cx, &host, None, config);
+    open_path(&workspace, cx, PATH);
+    let tab = selected_tab(&workspace, cx);
+    (host, tab, cx)
+}
+
+/// テキストのタブで CSV のファイルを開き、表にする
+fn open_table<'a>(
+    cx: &'a mut TestAppContext,
+    text: &str,
+    configure: impl FnOnce(&mut AppConfig),
+) -> (Arc<MemoryHost>, Entity<TextTab>, &'a mut VisualTestContext) {
+    let (host, tab, cx) = open_csv(cx, text, configure);
+    act(cx, ToggleTable);
+    assert!(shows_table(&tab, cx), "{}", summary(&tab, cx));
+    (host, tab, cx)
+}
+
+/// Vim を使わない
+fn plain(config: &mut AppConfig) {
+    config.keymap = KeyStyle::Plain;
+}
+
+fn shows_table(tab: &Entity<TextTab>, cx: &mut VisualTestContext) -> bool {
+    tab.read_with(cx, |tab, _| tab.shows_table())
+}
+
+/// 表の今の様子を、表（[`TablePane`]）の読み口で読む。表を出していなければ `None`
+fn read_table<R>(
+    tab: &Entity<TextTab>,
+    cx: &mut VisualTestContext,
+    read: impl FnOnce(&TablePane, &App) -> R,
+) -> Option<R> {
+    tab.read_with(cx, |tab, cx| {
+        tab.table().map(|pane| read(pane.read(cx), cx))
+    })
+}
+
+/// 表のカーソル（行・列）
+fn cursor(tab: &Entity<TextTab>, cx: &mut VisualTestContext) -> (usize, usize) {
+    read_table(tab, cx, |pane, _| pane.cursor_cell()).expect("the table is shown")
+}
+
+/// 書いているセルの入力欄の中身（書いていなければ `None`）
+fn draft(tab: &Entity<TextTab>, cx: &mut VisualTestContext) -> Option<String> {
+    read_table(tab, cx, TablePane::draft).flatten()
+}
+
+/// 表のモード
+fn table_mode(tab: &Entity<TextTab>, cx: &mut VisualTestContext) -> ModeKind {
+    read_table(tab, cx, |pane, _| pane.mode()).expect("the table is shown")
+}
+
+/// テキストのカーソル（テキストの頭からのバイト）
+fn text_cursor(tab: &Entity<TextTab>, cx: &mut VisualTestContext) -> usize {
+    tab.read_with(cx, |tab, _| tab.text_cursor())
+}
+
+fn cell(row: usize, column: usize) -> gpui_kit::ElementId {
+    cell_id(CellPos::new(row, column))
+}
+
+/// 付帯情報の言語の選び方（ステータスバーの言語のメニューと同じ）で、`language` の表かテキストを選ぶ
+fn choose(tab: &Entity<TextTab>, cx: &mut VisualTestContext, language: &str, table: bool) {
+    let language = crate::languages::current()
+        .by_name(language)
+        .expect("a built-in language");
+    let choice = LanguageChoice::of(&language, table);
+    cx.update(|window, cx| {
+        tab.update(cx, |tab, cx| {
+            tab.send_document(DocumentEvent::Choose(choice), window, cx);
+        });
+    });
+    cx.run_until_parked();
+}
+
+// MARK: 表を出す・しまう
+
+/// 表を出すと、テキストのカーソルがあったセルから始め、しまうと、表のカーソルがあったセルの頭から続ける
+#[gpui_kit::test]
+fn toggle_table_switches_between_table_and_text(cx: &mut TestAppContext) {
+    let (_, tab, cx) = open_csv(cx, TABLE, |_| {});
+    assert!(!shows_table(&tab, cx));
+    keys(cx, "jll");
+    act(cx, ToggleTable);
+    assert!(shows_table(&tab, cx));
+    assert_eq!(cursor(&tab, cx), (1, 1), "テキストのカーソルがあったセル");
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find(TABLE_ID).is_some(), "表を描く");
+    });
+    keys(cx, "jsxyz<esc>");
+    assert_eq!(text(&tab, cx), "a,b,c\nd,e,f\ng,xyz,i\nj,k,l\n");
+    act(cx, ToggleTable);
+    assert!(!shows_table(&tab, cx));
+    keys(cx, "x");
+    assert_eq!(text(&tab, cx), "a,b,c\nd,e,f\ng,yz,i\nj,k,l\n");
+}
+
+/// 表をしまうと、テキストのカーソルは、表を出したときのセルの中の位置に戻る
+#[gpui_kit::test]
+fn closing_the_table_keeps_the_position_within_the_cell(cx: &mut TestAppContext) {
+    let (_, tab, cx) = open_csv(cx, "abc,defg\nhij,klmn\n", |_| {});
+    // 2 行目の 2 列目の 3 文字目（m）
+    keys(cx, "jfm");
+    act(cx, ToggleTable);
+    assert_eq!(cursor(&tab, cx), (1, 1));
+    act(cx, ToggleTable);
+    keys(cx, "x");
+    assert_eq!(text(&tab, cx), "abc,defg\nhij,kln\n");
+}
+
+/// ステータスバーの言語のメニューで、表か、色分けしたテキスト（Text View）かを選べる
+#[gpui_kit::test]
+fn the_language_menu_chooses_table_or_text(cx: &mut TestAppContext) {
+    let (_, tab, cx) = open_table(cx, TABLE, |_| {});
+    choose(&tab, cx, "CSV", false);
+    assert!(!shows_table(&tab, cx));
+    keys(cx, "x");
+    assert_eq!(text(&tab, cx), ",b,c\nd,e,f\ng,h,i\nj,k,l\n");
+    choose(&tab, cx, "CSV", true);
+    assert!(shows_table(&tab, cx));
+    // TSV にすると、タブで区切った表になる
+    choose(&tab, cx, "TSV", true);
+    assert!(shows_table(&tab, cx));
+    keys(cx, "ggsx<esc>");
+    assert_eq!(text(&tab, cx), "x\nd,e,f\ng,h,i\nj,k,l\n");
+}
+
+/// CSV / TSV でなければ、表にできないと知らせる
+#[gpui_kit::test]
+fn only_csv_and_tsv_can_be_tables(cx: &mut TestAppContext) {
+    let mut config = text_pane_config();
+    config.csv.table = false;
+    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", TABLE));
+    let (workspace, cx) = open_window(cx, &host, None, config);
+    open_path(&workspace, cx, "/w/a.txt");
+    let tab = selected_tab(&workspace, cx);
+    act(cx, ToggleTable);
+    assert!(!shows_table(&tab, cx));
+    assert_eq!(
+        message(&tab, cx).as_deref(),
+        Some("Only CSV / TSV can be shown as a table")
+    );
+}
+
+// MARK: キーで動かす・書く・元に戻す
+
+#[gpui_kit::test]
+fn vim_keys_move_and_write_a_cell(cx: &mut TestAppContext) {
+    let (_, tab, cx) = open_table(cx, TABLE, |_| {});
+    keys(cx, "jl");
+    assert_eq!(cursor(&tab, cx), (1, 1));
+    keys(cx, "kh");
+    assert_eq!(cursor(&tab, cx), (0, 0));
+    keys(cx, "jli");
+    assert_eq!(table_mode(&tab, cx), ModeKind::Insert);
+    assert_eq!(draft(&tab, cx).as_deref(), Some("e"));
+    keys(cx, "x<esc>");
+    assert_eq!(text(&tab, cx), "a,b,c\nd,xe,f\ng,h,i\nj,k,l\n");
+    assert_eq!(table_mode(&tab, cx), ModeKind::Normal);
+    assert_eq!(draft(&tab, cx), None);
+    // Enter で決めると、下のセルを書き始める
+    keys(cx, "sy<enter>");
+    assert_eq!(text(&tab, cx), "a,b,c\nd,y,f\ng,h,i\nj,k,l\n");
+    assert_eq!(cursor(&tab, cx), (2, 1));
+    assert_eq!(draft(&tab, cx).as_deref(), Some("h"));
+}
+
+/// `dd` で行を消し、`u` 1 回で戻る（表の編集は、元に戻す 1 回分）。`Ctrl-R` でやり直す
+#[gpui_kit::test]
+fn dd_deletes_a_row_and_u_brings_it_back_in_one_step(cx: &mut TestAppContext) {
+    let (_, tab, cx) = open_table(cx, TABLE, |_| {});
+    keys(cx, "jldd");
+    assert_eq!(text(&tab, cx), "a,b,c\ng,h,i\nj,k,l\n");
+    assert_eq!(cursor(&tab, cx), (1, 1));
+    keys(cx, "u");
+    assert_eq!(text(&tab, cx), TABLE);
+    assert_eq!(cursor(&tab, cx).0, 1, "戻した行へ付いていく");
+    keys(cx, "<c-r>");
+    assert_eq!(text(&tab, cx), "a,b,c\ng,h,i\nj,k,l\n");
+}
+
+/// セルを書いて決めたのも、`u` 1 回で戻る
+#[gpui_kit::test]
+fn u_undoes_a_written_cell_in_one_step(cx: &mut TestAppContext) {
+    let (_, tab, cx) = open_table(cx, TABLE, |_| {});
+    keys(cx, "sxyz<esc>");
+    assert_eq!(text(&tab, cx), "xyz,b,c\nd,e,f\ng,h,i\nj,k,l\n");
+    keys(cx, "u");
+    assert_eq!(text(&tab, cx), TABLE);
+}
+
+/// `yy` で行を写し、`p` で下に貼る
+#[gpui_kit::test]
+fn yy_and_p_copy_a_row_below(cx: &mut TestAppContext) {
+    let (_, tab, cx) = open_table(cx, TABLE, |_| {});
+    keys(cx, "yyjp");
+    assert_eq!(text(&tab, cx), "a,b,c\nd,e,f\na,b,c\ng,h,i\nj,k,l\n");
+    assert_eq!(cursor(&tab, cx), (2, 0));
+}
+
+/// Vim を切っていれば、矢印で動き、文字を打つとセルを書き始める（中身を置き換える）
+#[gpui_kit::test]
+fn without_vim_arrows_move_and_typing_starts_writing(cx: &mut TestAppContext) {
+    let (_, tab, cx) = open_table(cx, TABLE, plain);
+    keys(cx, "<down>x");
+    assert_eq!(draft(&tab, cx).as_deref(), Some("x"), "中身を置き換える");
+    keys(cx, "y<enter>");
+    assert_eq!(text(&tab, cx), "a,b,c\nxy,e,f\ng,h,i\nj,k,l\n");
+    assert_eq!(cursor(&tab, cx), (2, 0));
+    assert_eq!(draft(&tab, cx), None, "続けては書かない");
+    // Esc は書いたものを捨てる
+    keys(cx, "zzz<esc>");
+    assert_eq!(text(&tab, cx), "a,b,c\nxy,e,f\ng,h,i\nj,k,l\n");
+}
+
+/// 表を出している間に打った文字は、表が受け、テキストに直には入らない（Vim を切っていても）
+#[gpui_kit::test]
+fn without_vim_keys_do_not_reach_the_text_directly(cx: &mut TestAppContext) {
+    let (_, tab, cx) = open_table(cx, TABLE, plain);
+    keys(cx, "<right><right>");
+    assert_eq!(cursor(&tab, cx), (0, 2));
+    assert_eq!(text(&tab, cx), TABLE);
+}
+
+/// セルを押すと、そのセルへ動く
+#[gpui_kit::test]
+fn clicking_a_cell_moves_there(cx: &mut TestAppContext) {
+    let (_, tab, cx) = open_table(cx, TABLE, |_| {});
+    cx.update(|window, cx| window.click(cell(2, 1), cx));
+    cx.run_until_parked();
+    assert_eq!(cursor(&tab, cx), (2, 1));
+    // 押したあとも、キーは表が受ける
+    keys(cx, "x");
+    assert_eq!(text(&tab, cx), "a,b,c\nd,e,f\ng,,i\nj,k,l\n");
+}
+
+// MARK: 読み取り専用
+
+#[gpui_kit::test]
+fn read_only_stops_writing_a_cell(cx: &mut TestAppContext) {
+    let (_, tab, cx) = open_table(cx, TABLE, |_| {});
+    act(cx, ToggleReadOnly);
+    keys(cx, "s");
+    assert_eq!(draft(&tab, cx), None);
+    assert_eq!(text(&tab, cx), TABLE);
+    assert_eq!(message(&tab, cx).as_deref(), Some(READ_ONLY));
+}
+
+#[gpui_kit::test]
+fn read_only_stops_deleting_a_row(cx: &mut TestAppContext) {
+    let (_, tab, cx) = open_table(cx, TABLE, |_| {});
+    act(cx, ToggleReadOnly);
+    keys(cx, "dd");
+    assert_eq!(text(&tab, cx), TABLE);
+    assert_eq!(message(&tab, cx).as_deref(), Some(READ_ONLY));
+}
+
+#[gpui_kit::test]
+fn read_only_stops_sorting(cx: &mut TestAppContext) {
+    let (_, tab, cx) = open_table(cx, PEOPLE, |_| {});
+    act(cx, ToggleReadOnly);
+    keys(cx, "jl");
+    act(cx, SortAscending);
+    assert_eq!(text(&tab, cx), PEOPLE);
+    assert_eq!(message(&tab, cx).as_deref(), Some(READ_ONLY));
+}
+
+#[gpui_kit::test]
+fn read_only_does_not_open_the_sort_bar(cx: &mut TestAppContext) {
+    let (_, tab, cx) = open_table(cx, PEOPLE, |_| {});
+    act(cx, ToggleReadOnly);
+    act(cx, OpenSort);
+    assert_eq!(
+        read_table(&tab, cx, |pane, _| pane.sort_open()),
+        Some(false)
+    );
+    assert_eq!(message(&tab, cx).as_deref(), Some(READ_ONLY));
+}
+
+#[gpui_kit::test]
+fn read_only_stops_pasting(cx: &mut TestAppContext) {
+    let (_, tab, cx) = open_table(cx, TABLE, |_| {});
+    act(cx, ToggleReadOnly);
+    cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string("x".to_string()));
+    act(cx, Paste);
+    assert_eq!(text(&tab, cx), TABLE);
+}
+
+/// 読み取り専用でも、動く・選ぶ・写すはできる
+#[gpui_kit::test]
+fn read_only_still_moves_selects_and_copies(cx: &mut TestAppContext) {
+    let (_, tab, cx) = open_table(cx, TABLE, |_| {});
+    act(cx, ToggleReadOnly);
+    keys(cx, "jvl");
+    act(cx, Copy);
+    assert_eq!(clipboard(cx).as_deref(), Some("d\te"));
+    assert_eq!(text(&tab, cx), TABLE);
+}
+
+// MARK: コマンドライン
+
+/// `:` とセルの名前で、そのセルへ動く。コマンドラインは閉じ、テキストのカーソルもそのセルの頭に置く
+#[gpui_kit::test]
+fn colon_and_a_cell_name_go_to_the_cell(cx: &mut TestAppContext) {
+    let (_, tab, cx) = open_table(cx, TABLE, |_| {});
+    keys(cx, ":C3");
+    assert_eq!(mode(&tab, cx), ModeKind::CommandLine);
+    assert_eq!(message(&tab, cx).as_deref(), Some(":C3"));
+    keys(cx, "<enter>");
+    assert_eq!(cursor(&tab, cx), (2, 2));
+    assert_eq!(mode(&tab, cx), ModeKind::Normal);
+    assert_eq!(message(&tab, cx), None);
+    assert_eq!(text_cursor(&tab, cx), "a,b,c\nd,e,f\n".len() + "g,h,".len());
+}
+
+/// コマンドラインを決める Ctrl-M でも、セルの名前を表が読む
+#[gpui_kit::test]
+fn ctrl_m_also_reads_a_cell_name(cx: &mut TestAppContext) {
+    let (_, tab, cx) = open_table(cx, TABLE, |_| {});
+    keys(cx, ":B4<c-m>");
+    assert_eq!(cursor(&tab, cx), (3, 1));
+    assert_eq!(mode(&tab, cx), ModeKind::Normal);
+}
+
+/// 表のコマンドでなければテキストの Vim が受け、表はテキストのカーソルが動いた先へ付いていく
+#[gpui_kit::test]
+fn other_commands_go_to_the_text_vim(cx: &mut TestAppContext) {
+    let (_, tab, cx) = open_table(cx, TABLE, |_| {});
+    keys(cx, ":3<enter>");
+    assert_eq!(mode(&tab, cx), ModeKind::Normal);
+    assert_eq!(cursor(&tab, cx), (2, 0));
+    keys(cx, ":%s/g/z/<enter>");
+    assert_eq!(text(&tab, cx), "a,b,c\nd,e,f\nz,h,i\nj,k,l\n");
+    keys(cx, "x");
+    assert_eq!(text(&tab, cx), "a,b,c\nd,e,f\n,h,i\nj,k,l\n");
+}
+
+/// `:w` で、表で書いた中身をファイルに書く
+#[gpui_kit::test]
+fn colon_w_saves_the_table_edits(cx: &mut TestAppContext) {
+    let (host, tab, cx) = open_table(cx, TABLE, |_| {});
+    keys(cx, "jlsxyz<esc>:w<enter>");
+    cx.run_until_parked();
+    assert_eq!(
+        file_text(&host, PATH).as_deref(),
+        Some("a,b,c\nd,xyz,f\ng,h,i\nj,k,l\n")
+    );
+    assert!(!tab.read_with(cx, |tab, _| tab.has_unsaved_changes()));
+    assert!(shows_table(&tab, cx), "表のまま");
+}
+
+// MARK: 絞り込み・並べ替え
+
+#[gpui_kit::test]
+fn the_filter_bar_shows_only_matching_rows(cx: &mut TestAppContext) {
+    let (_, tab, cx) = open_table(cx, PEOPLE, |_| {});
+    act(cx, OpenFilter);
+    let focused = |cx: &mut VisualTestContext| {
+        cx.update(|window, cx| {
+            tab.read(cx)
+                .table()
+                .is_some_and(|pane| pane.read(cx).filter_focused(window, cx))
+        })
+    };
+    assert!(focused(cx));
+    keys(cx, "tokyo");
+    assert_eq!(
+        read_table(&tab, cx, TablePane::body_rows),
+        Some(vec![1, 3, 5])
+    );
+    assert_eq!(text(&tab, cx), PEOPLE, "打った文字はテキストに入らない");
+    // Enter で表に戻る。条件はそのまま
+    keys(cx, "<enter>");
+    assert!(!focused(cx));
+    keys(cx, "jj");
+    assert_eq!(cursor(&tab, cx), (3, 0), "隠れた行を飛ばす");
+    // 入力欄での Esc で、絞り込みをやめる
+    act(cx, OpenFilter);
+    keys(cx, "<esc>");
+    assert_eq!(
+        read_table(&tab, cx, TablePane::body_rows),
+        Some(vec![1, 2, 3, 4, 5])
+    );
+}
+
+/// 並べ替えバーの Enter で、すべての鍵で 1 回で並べ替えて知らせる。元に戻すのも 1 回
+#[gpui_kit::test]
+fn the_sort_bar_sorts_by_all_keys_in_one_undoable_edit(cx: &mut TestAppContext) {
+    let (_, tab, cx) = open_table(cx, PEOPLE, |_| {});
+    act(cx, OpenSort);
+    keys(cx, "B -A<enter>");
+    cx.run_until_parked();
+    assert_eq!(
+        text(&tab, cx),
+        "name,city\ndan,kyoto\nbob,osaka\neve,tokyo\ncid,tokyo\nann,tokyo\n",
+        "{}",
+        summary(&tab, cx)
+    );
+    assert_eq!(
+        message(&tab, cx).as_deref(),
+        Some("Sorted by B, then A (Descending)")
+    );
+    assert_eq!(
+        read_table(&tab, cx, |pane, _| pane.sort_open()),
+        Some(false)
+    );
+    keys(cx, "u");
+    assert_eq!(text(&tab, cx), PEOPLE);
+}
+
+/// 並べ替えのメニュー（アクション）は、カーソルのある列で並べ替える。見出しの行は動かさない
+#[gpui_kit::test]
+fn sort_ascending_sorts_by_the_cursor_column(cx: &mut TestAppContext) {
+    let (_, tab, cx) = open_table(cx, "name,n\nb,10\na,9\nc,100\n", |_| {});
+    keys(cx, "jl");
+    act(cx, SortAscending);
+    cx.run_until_parked();
+    assert_eq!(text(&tab, cx), "name,n\na,9\nb,10\nc,100\n");
+    keys(cx, "u");
+    assert_eq!(text(&tab, cx), "name,n\nb,10\na,9\nc,100\n");
+}
+
+// MARK: 検索
+
+/// 表の `/` で検索バーを開き、打つたびに一致のセルへ動く。バーを閉じたら、キーは表に戻る
+#[gpui_kit::test]
+fn slash_moves_to_the_matching_cell(cx: &mut TestAppContext) {
+    let (_, tab, cx) = open_table(cx, TABLE, |_| {});
+    keys(cx, "/h");
+    assert_eq!(cursor(&tab, cx), (2, 1), "打つたびに探す");
+    keys(cx, "<esc>");
+    keys(cx, "x");
+    assert_eq!(text(&tab, cx), "a,b,c\nd,e,f\ng,,i\nj,k,l\n");
+}
+
+/// 検索バーの一致を含むセルを塗り、選んでいる一致のセルを強く塗る。次へで動く
+#[gpui_kit::test]
+fn matching_cells_are_colored(cx: &mut TestAppContext) {
+    let (_, tab, cx) = open_table(cx, PEOPLE, |_| {});
+    act(cx, crate::actions::OpenFind);
+    keys(cx, "tokyo");
+    render(cx);
+    assert_eq!(
+        read_table(&tab, cx, TablePane::found_cells),
+        Some(vec![
+            (1, 1, Hit::Current),
+            (3, 1, Hit::Match),
+            (5, 1, Hit::Match)
+        ])
+    );
+    assert_eq!(cursor(&tab, cx), (1, 1));
+    keys(cx, "<enter>");
+    assert_eq!(cursor(&tab, cx), (3, 1));
+    render(cx);
+    assert_eq!(
+        read_table(&tab, cx, TablePane::found_cells),
+        Some(vec![
+            (1, 1, Hit::Match),
+            (3, 1, Hit::Current),
+            (5, 1, Hit::Match)
+        ])
+    );
+}
+
+// MARK: ショートカット
+
+/// 表のときだけ効くショートカット（コピー・貼り付け・元に戻す・やり直す・すべてを選ぶ）
+#[gpui_kit::test]
+fn copy_paste_and_undo_shortcuts_work_in_the_table(cx: &mut TestAppContext) {
+    let (_, tab, cx) = open_table(cx, TABLE, |_| {});
+    keys(cx, "vl");
+    cx.update(|window, cx| window.press(&clipboard_key("c"), cx));
+    assert_eq!(clipboard(cx).as_deref(), Some("a\tb"));
+    keys(cx, "<esc>0jj");
+    cx.update(|window, cx| window.press(&clipboard_key("v"), cx));
+    cx.run_until_parked();
+    assert_eq!(text(&tab, cx), "a,b,c\nd,e,f\na,b,i\nj,k,l\n");
+    cx.update(|window, cx| window.press(&primary("z"), cx));
+    cx.run_until_parked();
+    assert_eq!(text(&tab, cx), TABLE);
+    cx.update(|window, cx| window.press(&primary("shift-z"), cx));
+    cx.run_until_parked();
+    assert_eq!(text(&tab, cx), "a,b,c\nd,e,f\na,b,i\nj,k,l\n");
+    cx.update(|window, cx| window.press(&primary("a"), cx));
+    assert_eq!(
+        read_table(&tab, cx, |pane, _| pane.selected_rect()).flatten(),
+        Some((0, 0, 3, 2))
+    );
+}
+
+// MARK: 読み直し・設定
+
+/// ほかで書き換えられたファイルを `:e!` で読み直すと、表も新しい中身になる
+#[gpui_kit::test]
+fn reloading_refreshes_the_table(cx: &mut TestAppContext) {
+    let (host, tab, cx) = open_table(cx, TABLE, |_| {});
+    host.write_file(PATH, "x,y\n1,2\n3,4\n");
+    keys(cx, ":e!<enter>");
+    cx.run_until_parked();
+    assert_eq!(text(&tab, cx), "x,y\n1,2\n3,4\n");
+    assert!(shows_table(&tab, cx));
+    assert_eq!(
+        read_table(&tab, cx, TablePane::body_rows),
+        Some(vec![1, 2]),
+        "{}",
+        summary(&tab, cx)
+    );
+    keys(cx, "jjlx");
+    assert_eq!(text(&tab, cx), "x,y\n1,2\n3,\n");
+}
+
+/// ほかで書き換えられたファイルは、タブに戻ったときに読み直し、表も新しい中身になる
+#[gpui_kit::test]
+fn a_file_changed_elsewhere_refreshes_the_table_on_return(cx: &mut TestAppContext) {
+    let (host, tab, cx) = open_table(cx, TABLE, |_| {});
+    host.write_file(PATH, "x,y\n1,2\n");
+    cx.update(|window, cx| tab.update(cx, |tab, cx| tab.returned(window, cx)));
+    cx.run_until_parked();
+    assert_eq!(text(&tab, cx), "x,y\n1,2\n", "{}", summary(&tab, cx));
+    assert!(shows_table(&tab, cx));
+    assert_eq!(read_table(&tab, cx, TablePane::body_rows), Some(vec![1]));
+}
+
+/// ほかのタブへ移ると、表は選択をやめる（カーソルは動かした先のセルのまま）
+#[gpui_kit::test]
+fn leaving_the_tab_ends_the_table_selection(cx: &mut TestAppContext) {
+    let (_, tab, cx) = open_table(cx, TABLE, |_| {});
+    keys(cx, "vj");
+    assert_eq!(table_mode(&tab, cx), ModeKind::Visual);
+    cx.update(|window, cx| tab.update(cx, |tab, cx| tab.on_left(window, cx)));
+    assert_eq!(table_mode(&tab, cx), ModeKind::Normal);
+    assert_eq!(cursor(&tab, cx), (1, 0));
+    keys(cx, "j");
+    assert_eq!(
+        read_table(&tab, cx, |pane, _| pane.selected_rect()).flatten(),
+        None
+    );
+}
+
+/// 設定で Vim を切ると、表のキーも Vim でなくなる
+#[gpui_kit::test]
+fn turning_vim_off_in_the_config_changes_the_table_keys(cx: &mut TestAppContext) {
+    let (_, tab, cx) = open_table(cx, TABLE, |_| {});
+    keys(cx, "j");
+    let mut config = text_pane_config();
+    config.csv.table = false;
+    plain(&mut config);
+    cx.update(|window, cx| tab.update(cx, |tab, cx| tab.set_config(config, window, cx)));
+    // Vim を使わないときは、j は文字
+    keys(cx, "j<enter>");
+    assert_eq!(text(&tab, cx), "a,b,c\nj,e,f\ng,h,i\nj,k,l\n");
+}
+
+/// 設定で表にすると表になり、設定で表を切るとテキストに戻る
+#[gpui_kit::test]
+fn turning_the_table_off_in_the_config_returns_to_text(cx: &mut TestAppContext) {
+    let (_, tab, cx) = open_csv(cx, TABLE, |_| {});
+    let set_table = |cx: &mut VisualTestContext, table: bool| {
+        let mut config = text_pane_config();
+        config.csv.table = table;
+        cx.update(|window, cx| tab.update(cx, |tab, cx| tab.set_config(config, window, cx)));
+    };
+    set_table(cx, true);
+    assert!(shows_table(&tab, cx));
+    set_table(cx, false);
+    assert!(!shows_table(&tab, cx));
+    keys(cx, "x");
+    assert_eq!(text(&tab, cx), ",b,c\nd,e,f\ng,h,i\nj,k,l\n");
+}

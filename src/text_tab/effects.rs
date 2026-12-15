@@ -96,10 +96,7 @@ impl TextTab {
                 self.pane
                     .update(cx, |pane, cx| pane.place_cursor_line(placement, cx));
             }
-            VimEffect::RunApp(command) => match crate::registry::action(command) {
-                Some(action) => window.dispatch_action(action, cx),
-                None => log::error!("vim.command_without_action command={}", command.as_str()),
-            },
+            VimEffect::RunApp(command) => Self::dispatch_command(command, window, cx),
             VimEffect::Write(overwrite) => self.save_then(AfterSave::Stay, overwrite, window, cx),
             VimEffect::WriteCopy { name, overwrite } => {
                 self.write_copy_named(&name, overwrite, window, cx);
@@ -134,6 +131,18 @@ impl TextTab {
             | VimEffect::Undo
             | VimEffect::Redo
             | VimEffect::DropRedo => {}
+        }
+    }
+
+    /// アプリのコマンドを呼ぶ（Vim と表の `<Leader>` のあとのキー）
+    pub(super) fn dispatch_command(
+        command: zz_core::command::CommandId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match crate::registry::action(command) {
+            Some(action) => window.dispatch_action(action, cx),
+            None => log::error!("vim.command_without_action command={}", command.as_str()),
         }
     }
 

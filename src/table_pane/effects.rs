@@ -242,7 +242,7 @@ impl TablePane {
     }
 
     /// 表の中（`DataTable` か、セルの入力欄）にフォーカスがあるか
-    pub(super) fn has_focus(&self, window: &Window, cx: &App) -> bool {
+    pub(crate) fn has_focus(&self, window: &Window, cx: &App) -> bool {
         self.data_table.read(cx).focus_handle(cx).is_focused(window)
             || self
                 .cell_editor
