@@ -111,11 +111,18 @@ fn reloaded_shortcuts_take_effect(cx: &mut TestAppContext) {
 /// テストの設定ファイルの場所
 const SETTINGS: &str = "/settings/zz/config.toml";
 
-/// 暗いテーマにした設定
+/// 暗いテーマにした設定（タブはテキストのタブで開く）
 fn dark() -> AppConfig {
-    let mut config = AppConfig::default();
+    let mut config = crate::text_tab::testing::text_pane_config();
     config.theme.appearance = Appearance::Dark;
     config
+}
+
+/// 選んでいるテキストのタブの中身
+fn selected_text(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Option<String> {
+    workspace.read_with(cx, |workspace, cx| {
+        workspace.selected_text_tab().map(|tab| tab.read(cx).text())
+    })
 }
 
 /// 今当たっているテーマと、テーマの一覧でその前の行のテーマ（パレットを開いて `up` 1 回で移る先）。
@@ -193,9 +200,9 @@ fn assert_told_only_the_theme(
     );
 }
 
-/// `[theme]` の明暗だけを書いた設定ファイル（`preset` は書かない）
+/// `[theme]` の明暗だけを書いた設定ファイル（`preset` は書かない。タブはテキストのタブで開く）
 fn appearance_only(_: &str) -> String {
-    "[theme]\nappearance = \"dark\"\n".to_string()
+    "[editor]\ntext_pane = true\n[theme]\nappearance = \"dark\"\n".to_string()
 }
 
 /// 選んだテーマはその場で当て、設定ファイルの `[theme]` に `preset` の行を足す（ほかの行は変えない）。書いた設定
@@ -256,7 +263,7 @@ fn unreadable_choices_in_the_settings_file_are_told(cx: &mut TestAppContext) {
     }
 }
 
-/// 設定ファイルをタブで開いていれば、書いたテーマの行がタブにも出る（保存していない変更はないまま）
+/// 設定ファイルをテキストのタブで開いていれば、書いたテーマの行がタブにも出る（保存していない変更はないまま）
 #[gpui_kit::test]
 fn an_open_settings_tab_shows_the_written_theme(cx: &mut TestAppContext) {
     let (host, workspace, cx, _, chosen) = open_with_settings(cx, None, appearance_only);
@@ -265,7 +272,7 @@ fn an_open_settings_tab_shows_the_written_theme(cx: &mut TestAppContext) {
     let id = selected(&workspace, cx);
     choose_previous_theme(cx);
     reload_settings(cx);
-    assert_eq!(selected_document_text(&workspace, cx), host.config_text());
+    assert_eq!(selected_text(&workspace, cx), host.config_text());
     assert!(!tab_unsaved(&workspace, cx, id));
     assert_eq!(current_theme(cx), chosen);
     assert_told_only_the_theme(&workspace, cx, &chosen);
@@ -281,7 +288,7 @@ fn an_open_settings_tab_with_changes_keeps_them_when_a_theme_is_written(cx: &mut
     choose_previous_theme(cx);
     reload_settings(cx);
     assert_eq!(
-        selected_document_text(&workspace, cx),
+        selected_text(&workspace, cx),
         Some(format!("{}# note\n", appearance_only("")))
     );
     assert!(tab_unsaved(&workspace, cx, id));

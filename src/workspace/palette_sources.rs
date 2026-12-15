@@ -30,6 +30,7 @@ use super::palette_control::PaletteScope;
 use super::tab_slot::TabText;
 use crate::host::{Answer, Host};
 use crate::palette_view::{PaletteContent, PreviewSource, Previewed};
+use crate::tab_content::TabContent;
 
 /// プレビューのために読む先頭の大きさ
 const PREVIEW_BYTES: u64 = 64 * 1024;
@@ -187,13 +188,16 @@ impl Workspace {
         .detach();
     }
 
-    /// 選んでいるタブが設定ファイル `path` なら、ディスクで書き換わったかを確かめさせる
+    /// 選んでいるタブ（文書の画面かテキストのタブ）が設定ファイル `path` なら、ディスクで書き換わったかを確かめさせる
     fn recheck_settings_tab(&self, path: &Path, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(view) = self.selected_document().cloned() else {
-            return;
-        };
-        if view.read(cx).path() == Some(path) {
-            view.update(cx, |view, cx| view.returned(window, cx));
+        match self.selected_content().cloned() {
+            Some(TabContent::Document(view)) if view.read(cx).path() == Some(path) => {
+                view.update(cx, |view, cx| view.returned(window, cx));
+            }
+            Some(TabContent::Text(tab)) if tab.read(cx).path() == Some(path) => {
+                tab.update(cx, |tab, cx| tab.returned(window, cx));
+            }
+            Some(TabContent::Document(_) | TabContent::Text(_) | TabContent::Diff(_)) | None => {}
         }
     }
 

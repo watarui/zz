@@ -1851,7 +1851,8 @@ impl Workspace {
         self.content(self.tabs.selected())
     }
 
-    /// 選んでいるタブが文書なら、その画面
+    /// 選んでいるタブが文書なら、その画面（テストとシナリオの再生が使う）
+    #[cfg(any(test, feature = "scene-player"))]
     pub(crate) fn selected_document(&self) -> Option<&Entity<DocumentView>> {
         self.selected_content()?.document()
     }
