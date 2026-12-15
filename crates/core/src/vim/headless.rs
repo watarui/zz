@@ -1602,7 +1602,6 @@ impl HeadlessEditor {
                 | VimEffect::WriteCopy { .. }
                 | VimEffect::SaveAs { .. }
                 | VimEffect::Revert
-                | VimEffect::ShowDirectory
                 | VimEffect::InsertLines { .. }
                 | VimEffect::RunExternal(_)
                 | VimEffect::FilterThroughExternal { .. }

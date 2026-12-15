@@ -116,8 +116,6 @@ pub enum VimEffect {
     },
     /// `:e!`（保存していない変更を捨てて、ファイルを読み直す）
     Revert,
-    /// `:pwd`（今のファイルのフォルダを知らせる）
-    ShowDirectory,
     /// `:r ファイル` `:r !コマンド`。読んだもの・出力を `at`（行頭のオフセット）に行として差し込む。
     /// `newline_before` なら、最後の行に改行がないので前に改行を足す
     InsertLines {
@@ -186,7 +184,6 @@ impl VimEffect {
             | Self::WriteCopy { .. }
             | Self::SaveAs { .. }
             | Self::Revert
-            | Self::ShowDirectory
             | Self::RunExternal(_)
             // テキストを変えるコマンドなら、Action を受けた側が止める
             | Self::RunApp(_) => false,
@@ -229,7 +226,6 @@ impl VimEffect {
             | Self::WriteCopy { .. }
             | Self::SaveAs { .. }
             | Self::Revert
-            | Self::ShowDirectory
             | Self::RunExternal(_)
             | Self::RunApp(_) => false,
         }

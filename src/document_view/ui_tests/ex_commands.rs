@@ -1,5 +1,5 @@
 //! Vim の Ex コマンドのうち、ファイル・外部コマンド・エディタの設定に触れるもの
-//! （`:sav` `:w 名前` `:e!` `:pwd` `:!` `:{範囲}!` `:r !` `:set ts`）と、読み取り専用のタブの保存。
+//! （`:sav` `:w 名前` `:e!` `:!` `:{範囲}!` `:r !` `:set ts`）と、読み取り専用のタブの保存。
 //! 行ごとに当てるコマンド（`:norm` `:m` `:t`）も置く。
 //!
 //! 外界は記憶だけの [`MemoryHost`]。外部コマンドは動かさず、結果はテストが渡す。
@@ -126,7 +126,7 @@ fn saveas_from_an_untitled_tab_to_a_name_that_exists_needs_a_bang(cx: &mut TestA
     assert_eq!(host.bytes("/home/u/memo.txt"), Some(b"memo\n".to_vec()));
 }
 
-/// 無題のタブに名前を付けると、そのファイルのタブになる（相対パスはホームフォルダから。`:pwd` と同じ）
+/// 無題のタブに名前を付けると、そのファイルのタブになる（相対パスはホームフォルダから）
 #[gpui_kit::test]
 fn saveas_on_an_untitled_tab_turns_it_into_that_file(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default().with_home(HOME));
@@ -526,37 +526,6 @@ fn revert_puts_the_cursor_line_at_the_center(cx: &mut TestAppContext) {
     let centered = room_at(&view, cx, DocumentView::shown_cursor).top;
     assert_ne!(top, centered);
     assert_eq!(reverted, centered);
-}
-
-// MARK: `:pwd`
-
-#[gpui_kit::test]
-fn pwd_shows_the_folder_of_the_file(cx: &mut TestAppContext) {
-    let (_, view, cx) = open_with_host(cx, "/w/sub/a.txt", "abc\n", |_| {});
-    keys(cx, ":pwd<enter>");
-    assert_eq!(message(&view, cx), ("/w/sub".to_string(), false));
-}
-
-#[gpui_kit::test]
-fn pwd_shows_the_home_folder_for_an_untitled_tab(cx: &mut TestAppContext) {
-    let host = Arc::new(MemoryHost::default().with_home(HOME));
-    let (view, cx) = open_untitled(cx, &host, "memo\n");
-    keys(cx, ":pwd<enter>");
-    assert_eq!(message(&view, cx), ("~/".to_string(), false));
-}
-
-/// ファイルのフォルダが消えていたら、ホームフォルダ（外部コマンドもそこで動かす）
-#[gpui_kit::test]
-fn pwd_falls_back_to_the_home_folder_when_the_folder_is_gone(cx: &mut TestAppContext) {
-    let host = Arc::new(
-        MemoryHost::default()
-            .with_file("/w/sub/a.txt", "abc\n")
-            .with_home(HOME),
-    );
-    let (view, cx) = open_in(cx, &host, "/w/sub/a.txt", |_| {});
-    host.remove_file("/w/sub/a.txt");
-    keys(cx, ":pwd<enter>");
-    assert_eq!(message(&view, cx), ("~/".to_string(), false));
 }
 
 // MARK: `:!`

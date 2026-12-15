@@ -1,6 +1,6 @@
 //! Vim の Ex コマンドのうち、ファイル・外部コマンドに触れる依頼を当てる。
 //!
-//! `:sav` `:w ファイル` `:e!` `:pwd` `:r` `:!` `:{範囲}!` `:norm`。外部コマンドは今のファイルのフォルダで、
+//! `:sav` `:w ファイル` `:e!` `:r` `:!` `:{範囲}!` `:norm`。外部コマンドは今のファイルのフォルダで、
 //! 裏で動かす（待っている間も打てる）。基準のフォルダがあるか・ファイルの中身は I/O ワーカーに頼み、届いてから
 //! 続ける。
 
@@ -191,20 +191,6 @@ impl DocumentView {
             return;
         }
         self.reopen(self.document.encoding(), window, cx);
-    }
-
-    /// `:pwd`（基準のフォルダが届いてから出す）
-    pub(super) fn show_directory(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let directory = self.base_directory();
-        cx.spawn_in(window, async move |this, cx| {
-            let directory = directory.await;
-            let _ = this.update(cx, |this, cx| {
-                let shown = crate::paths::abbreviate(&directory, this.host.home_dir().as_deref());
-                this.show_notice(Shown::info(&message!("{}", shown)));
-                cx.notify();
-            });
-        })
-        .detach();
     }
 
     /// `:r ファイル` `:r !コマンド`。ファイルは I/O ワーカーで読み、外部コマンドは裏で動かす。どちらも、届いたときに

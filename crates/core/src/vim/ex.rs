@@ -114,8 +114,6 @@ pub enum ExCommand {
     Registers(UserText),
     /// `:marks`
     Marks,
-    /// `:pwd`
-    WorkingDirectory,
     /// `:r ファイル` `:r !コマンド`。`to` は差し込む先の上にある行の数（既定はカーソルの行の下）
     Read {
         to: usize,
@@ -367,7 +365,6 @@ impl ExCommand {
                     .into(),
             )),
             "marks" => Some(Self::Marks),
-            "pw" | "pwd" => bare(Self::WorkingDirectory),
             "r" | "read" => {
                 let source = match argument.strip_prefix('!') {
                     Some(command) if !command.trim_matches(is_space).is_empty() => {

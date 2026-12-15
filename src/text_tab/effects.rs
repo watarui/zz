@@ -1,7 +1,6 @@
 //! Vim が返した依頼のうち、Core の画面のないエディタが当てなかったもの（テキストに関わらないもの）を実行する。
 //!
-//! `:r`・外部コマンド・`:norm` と `:g`・`:set`（`:set preview` を除く）・`:pwd` は、まだこの画面では使えないと
-//! 知らせる。
+//! `:r`・外部コマンド・`:norm` と `:g`・`:set`（`:set preview` を除く）は、まだこの画面では使えないと知らせる。
 
 use gpui_kit::{ClipboardItem, Context, Window};
 use zz_core::app::document::{AfterSave, CloseCheck};
@@ -107,7 +106,6 @@ impl TextTab {
                 self.save_as_name(&name, overwrite, window, cx);
             }
             VimEffect::Revert => self.revert(window, cx),
-            VimEffect::ShowDirectory => self.unavailable(":pwd"),
             VimEffect::InsertLines { .. } => self.unavailable(":r"),
             VimEffect::RunExternal(_) | VimEffect::FilterThroughExternal { .. } => {
                 self.unavailable(":!");

@@ -227,7 +227,6 @@ pub const EX_COMMANDS: &[ExEntry] = &[
     .takes_range(),
     entry("reg", &["registers", "di", "display"], "Show registers"),
     entry("marks", &[], "List marks (m sets, ' jumps)"),
-    entry("pwd", &["pw"], "Folder of the current file"),
     with_argument(
         "r",
         &["read"],
@@ -472,7 +471,6 @@ pub(super) fn catalog_name(input: &str, command: &ExCommand) -> Option<&'static 
         ExCommand::Retab { .. } => "retab",
         ExCommand::Registers(_) => "reg",
         ExCommand::Marks => "marks",
-        ExCommand::WorkingDirectory => "pwd",
         ExCommand::Read { .. } => "r",
         ExCommand::External(_) | ExCommand::Filter { .. } => "!",
         ExCommand::SetCase(..) => "set ignorecase",

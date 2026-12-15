@@ -312,7 +312,7 @@ fn file_and_tab_requests() {
         overwrite,
     };
     let close_all = || VimEffect::Tabs(TabRequest::CloseAll);
-    let cases: [(&str, &[VimEffect]); 11] = [
+    let cases: [(&str, &[VimEffect]); 10] = [
         ("wa", &[write_all(Overwrite::Unforced)]),
         ("wa!", &[write_all(Overwrite::Forced)]),
         // `:qa!` は尋ねずに捨てて閉じる（`:qa` は、失うものがあれば Shell が尋ねる）
@@ -323,7 +323,6 @@ fn file_and_tab_requests() {
         ("sav! ~/a.txt", &[save_as("~/a.txt", Overwrite::Forced)]),
         ("sav!", &[]),
         ("e!", &[VimEffect::Revert]),
-        ("pwd", &[VimEffect::ShowDirectory]),
         ("!ls -l", &[VimEffect::RunExternal("ls -l".into())]),
     ];
     for (input, expected) in cases {

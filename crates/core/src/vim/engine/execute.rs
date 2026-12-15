@@ -126,7 +126,6 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 self.notify(Notice::Registers(listing));
             }
             ExCommand::Marks => self.list_marks(),
-            ExCommand::WorkingDirectory => self.out.push(VimEffect::ShowDirectory),
             ExCommand::Read { to, source } => self.read_into(to, source),
             ExCommand::External(command) => self.out.push(VimEffect::RunExternal(command)),
             ExCommand::Filter { lines, command } => {

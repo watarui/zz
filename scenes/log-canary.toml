@@ -183,7 +183,7 @@ wait_log = "find_bar.closed"
 [[step]]
 log = "find_bar.handled"
 
-# Ex の引数（置換・開けないファイル・知らないコマンド・フォルダ・レジスタ・:g と :normal）
+# Ex の引数（置換・開けないファイル・知らないコマンド・レジスタ・:g と :normal）
 [[step]]
 keys = ":s/ZZCANARY/ZZCANARYB/<CR>"
 
@@ -193,9 +193,6 @@ keys = ":e ../ZZCANARY-dir/note.md/none.md<CR>"
 
 [[step]]
 keys = ":ZZCANARYcmd<CR>"
-
-[[step]]
-keys = ":pwd<CR>"
 
 [[step]]
 keys = ":reg<CR>"

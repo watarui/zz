@@ -12,7 +12,7 @@ use std::sync::Arc;
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 
 use super::super::DocumentView;
-use super::{keys, message, open_in, open_untitled, path, text};
+use super::{keys, open_in, open_untitled, path, text};
 use crate::host::memory::MemoryHost;
 
 const HOME: &str = "/home/u";
@@ -50,7 +50,7 @@ fn the_save_dialog_starts_in_the_home_folder_for_an_untitled_tab(cx: &mut TestAp
     assert_eq!(save_dialog_folder(&view, cx), Path::new(HOME));
 }
 
-/// ファイルのフォルダが消えていたら、`:pwd` と同じくホームフォルダから選ばせる
+/// ファイルのフォルダが消えていたら、ホームフォルダから選ばせる
 #[gpui_kit::test]
 fn the_save_dialog_starts_in_the_home_folder_when_the_folder_is_gone(cx: &mut TestAppContext) {
     let host = Arc::new(
@@ -61,17 +61,13 @@ fn the_save_dialog_starts_in_the_home_folder_when_the_folder_is_gone(cx: &mut Te
     let (view, cx) = open_in(cx, &host, "/w/sub/a.txt", |_| {});
     host.remove_file("/w/sub/a.txt");
     assert_eq!(save_dialog_folder(&view, cx), Path::new(HOME));
-    keys(cx, ":pwd<enter>");
-    assert_eq!(message(&view, cx), ("~/".to_string(), false));
 }
 
-/// ホームフォルダが決まっていなければ `/` を基準にする（`:pwd`・相対パス・ダイアログ）
+/// ホームフォルダが決まっていなければ `/` を基準にする（相対パス・ダイアログ）
 #[gpui_kit::test]
 fn without_a_home_folder_the_root_folder_is_the_base(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
     let (view, cx) = open_untitled(cx, &host, "memo\n");
-    keys(cx, ":pwd<enter>");
-    assert_eq!(message(&view, cx), ("/".to_string(), false));
     assert_eq!(save_dialog_folder(&view, cx), Path::new("/"));
     keys(cx, ":sav memo.txt<enter>");
     assert_eq!(host.bytes("/memo.txt"), Some(b"memo\n".to_vec()));
@@ -95,17 +91,4 @@ fn the_tilde_in_a_file_name_is_the_home_folder(cx: &mut TestAppContext) {
         Some(b"abc\npart\n".to_vec())
     );
     assert_eq!(path(&view, cx), Some(PathBuf::from("/home/u/notes/b.txt")));
-}
-
-/// ファイルのフォルダがホームフォルダの下なら、`:pwd` は `~/` から見せる
-#[gpui_kit::test]
-fn pwd_abbreviates_folders_under_the_home_folder(cx: &mut TestAppContext) {
-    let host = Arc::new(
-        MemoryHost::default()
-            .with_file("/home/u/notes/a.txt", "abc\n")
-            .with_home(HOME),
-    );
-    let (view, cx) = open_in(cx, &host, "/home/u/notes/a.txt", |_| {});
-    keys(cx, ":pwd<enter>");
-    assert_eq!(message(&view, cx), ("~/notes".to_string(), false));
 }
