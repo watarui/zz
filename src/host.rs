@@ -518,6 +518,48 @@ impl WriteOutcome {
     }
 }
 
+/// 裏で書いている保存（`:w ファイル` の写しも）の書く先と、書き終えた合図と結果。書いている間にタブを閉じたら、
+/// 書けなかったことをウインドウが知らせるのに使う（文書の画面とテキストのタブが共に使う）
+pub struct WriteWatch {
+    pub path: PathBuf,
+    pub outcome: WriteOutcome,
+    /// 書き終えたら閉じる受け口（送る側は、書き終えたときに落ちる）。タブの画面がまだあれば、そちらが先に結果を
+    /// 取り出して知らせる（ウインドウには残らない）
+    pub written: smol::channel::Receiver<()>,
+}
+
+/// タブの画面が裏で書いている保存（[`WriteWatch`]）の一覧
+#[derive(Default)]
+pub struct WriteWatches(Vec<WriteWatch>);
+
+impl WriteWatches {
+    /// 書く先 `path` と結果の置き場 `outcome` を、書き終えるまで覚える。書き終えたら落とす送る側を返す
+    pub fn watch(&mut self, path: &Path, outcome: &WriteOutcome) -> smol::channel::Sender<()> {
+        // 書き終えたものは忘れる
+        self.0.retain(|watch| !watch.written.is_closed());
+        let (sender, written) = smol::channel::bounded(1);
+        self.0.push(WriteWatch {
+            path: path.to_path_buf(),
+            outcome: outcome.clone(),
+            written,
+        });
+        sender
+    }
+
+    /// 覚えている保存を渡す（タブを閉じるとき。ウインドウが、書けなかったら知らせる）
+    pub fn take(&mut self) -> Vec<WriteWatch> {
+        std::mem::take(&mut self.0)
+    }
+
+    /// 裏で書いている途中の保存の結果の置き場（終了するとき・ウインドウを閉じるときにウインドウが待つ）
+    pub fn in_flight(&self) -> impl Iterator<Item = WriteOutcome> + '_ {
+        self.0
+            .iter()
+            .filter(|watch| watch.outcome.is_writing())
+            .map(|watch| watch.outcome.clone())
+    }
+}
+
 /// 書いている保存 `writes` が終わるのを `limit` まで待ち、書き終えていないものを返す（本物の環境の
 /// [`Host::wait_for_writes`]）。待った数と時間をログに書く（待つものがなければ書かない）
 fn wait_for(writes: &[WriteOutcome], limit: Duration) -> Vec<WriteOutcome> {

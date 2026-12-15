@@ -645,8 +645,8 @@ fn a_failed_revert_while_opening_does_not_let_the_empty_tab_be_written(cx: &mut 
     assert_eq!(host.bytes("/w/a.txt").as_deref(), Some(&b"abc\n"[..]));
 }
 
-/// 書けないファイル b.txt を開いて `x` と `:w` で書き始め（書くのは待たせる）、`command` でタブを捨てて閉じてから
-/// 書かせる。捕まえたログを返す
+/// 書けないファイル b.txt をテキストのタブで開いて `x` と `:w` で書き始め（書くのは待たせる）、`command` でタブを
+/// 捨てて閉じてから書かせる。捕まえたログを返す
 fn discard_while_a_failing_write<'a>(
     command: &str,
     copy: bool,
@@ -663,7 +663,8 @@ fn discard_while_a_failing_write<'a>(
             .with_unwritable("/w/b.txt")
             .with_unwritable("/w/copy.txt"),
     );
-    let (workspace, cx) = open_with(cx, &host, None, with_vim());
+    let config = crate::text_tab::testing::text_pane_config();
+    let (workspace, cx) = open_with(cx, &host, None, config);
     open_path(&workspace, cx, "/w/a.txt");
     open_path(&workspace, cx, "/w/b.txt");
     let held = if copy { "/w/copy.txt" } else { "/w/b.txt" };

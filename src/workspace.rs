@@ -60,7 +60,7 @@ use crate::actions::{
     ReopenClosedTab, RevealInFileManager, Save, SaveAs, SaveOverwriting, TogglePin, ToggleVim,
 };
 use crate::document_view::{DocumentView, DocumentViewEvent, Shown};
-use crate::host::{FileRead, Host, HostFuture, ReadAs, Reveal, WriteOutcome};
+use crate::host::{FileRead, Host, HostFuture, ReadAs, Reveal, WriteOutcome, WriteWatch};
 use crate::host::{Session, SessionTab};
 use crate::status_parts::FileOp;
 use crate::tab_content::TabContent;
@@ -1784,12 +1784,9 @@ impl Workspace {
                 TabsEffect::Show(_) => self.show_selected(shown, window, cx),
                 TabsEffect::Discard(id) => {
                     let slot = self.slots.remove(&id);
-                    if let Some(view) = slot
-                        .as_ref()
-                        .and_then(TabSlot::content)
-                        .and_then(TabContent::document)
-                    {
-                        self.report_writes_after_close(view, cx);
+                    if let Some(content) = slot.as_ref().and_then(TabSlot::content) {
+                        let watches = content.take_write_watches(cx);
+                        self.report_writes_after_close(watches, cx);
                     }
                     // ファイルのあるタブなら、開き直せるように覚える（まだ画面を作っていないタブも。
                     // 無題のタブと差分ビューアにはパスがない）
@@ -1988,13 +1985,13 @@ impl Workspace {
         self.post_notice(Shown::error(message), cx);
     }
 
-    /// 閉じるタブ `view` が裏で書いている保存（`:w ファイル` の写しも）を引き取り、書けなかったらログに書いて、
-    /// 選んでいるタブで知らせる（閉じたタブの画面には出せない。書いたつもりで本文を捨てたままにしない）。書いている
-    /// 途中の保存は、終了するとき・ウインドウを閉じるときに待つものとして覚える
-    fn report_writes_after_close(&mut self, view: &Entity<DocumentView>, cx: &mut Context<Self>) {
+    /// 閉じるタブ（文書の画面かテキストのタブ）が裏で書いている保存（`:w ファイル` の写しも）`watches` を引き取り、
+    /// 書けなかったらログに書いて、選んでいるタブで知らせる（閉じたタブの画面には出せない。書いたつもりで本文を
+    /// 捨てたままにしない）。書いている途中の保存は、終了するとき・ウインドウを閉じるときに待つものとして覚える
+    fn report_writes_after_close(&mut self, watches: Vec<WriteWatch>, cx: &mut Context<Self>) {
         use crate::host::NotSaved;
         use zz_core::app::document::{DocumentNotice, NotWritten};
-        for watch in view.update(cx, |view, _| view.take_write_watches()) {
+        for watch in watches {
             if watch.outcome.is_writing() {
                 self.writes_after_close.push(watch.outcome.clone());
             }

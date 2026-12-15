@@ -11,7 +11,7 @@ use zz_core::app::document::{CloseCheck, SaveForce, SaveVerdict, Snapshot};
 
 use crate::diff_view::DiffView;
 use crate::document_view::DocumentView;
-use crate::host::{SessionText, WriteOutcome};
+use crate::host::{SessionText, WriteOutcome, WriteWatch};
 use crate::text_tab::TextTab;
 
 #[derive(Clone)]
@@ -125,6 +125,15 @@ impl TabContent {
         match self {
             Self::Document(view) => view.read(cx).writes_in_flight().collect(),
             Self::Text(tab) => tab.read(cx).write_in_flight().into_iter().collect(),
+            Self::Diff(_) => Vec::new(),
+        }
+    }
+
+    /// 書いている保存と写しの合図と結果を引き取る（タブを閉じるとき。差分ビューアは書かない）
+    pub fn take_write_watches(&self, cx: &mut App) -> Vec<WriteWatch> {
+        match self {
+            Self::Document(view) => view.update(cx, |view, _| view.take_write_watches()),
+            Self::Text(tab) => tab.update(cx, |tab, _| tab.take_write_watches()),
             Self::Diff(_) => Vec::new(),
         }
     }

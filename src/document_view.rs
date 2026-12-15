@@ -232,7 +232,7 @@ pub struct DocumentView {
     /// 裏で書いている保存（書き始めたときに決めたものと、結果の置き場）
     in_flight: Option<saving::InFlight>,
     /// 裏で書いている保存と `:w ファイル` の写しの、書き終えた合図と結果（タブを閉じたら Workspace に渡す）
-    write_watches: Vec<saving::WriteWatch>,
+    write_watches: crate::host::WriteWatches,
 
     /// 検索・置換バー
     find: FindBarView,
@@ -413,7 +413,7 @@ impl DocumentView {
             queued_save: None,
             in_flight: None,
             stamp_check: external_change::StampCheck::Idle,
-            write_watches: Vec::new(),
+            write_watches: crate::host::WriteWatches::default(),
             find,
             layout_watch: editor::LayoutWatch::default(),
             body: Body::Text,

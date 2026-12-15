@@ -58,7 +58,7 @@ use zz_core::text::{RopeText, TextSource as _};
 use zz_core::vim::{Editing, Event, HeadlessEditor, Pressed, TabRequest, Taken, VimEffect};
 
 use crate::find_bar::FindBarView;
-use crate::host::{Host, SessionText, TextVersion};
+use crate::host::{Host, SessionText, TextVersion, WriteWatches};
 use crate::text_pane::{ChangeBase, Highlight, PaneOptions, Reach, TextPane};
 
 /// テキストのタブ
@@ -85,6 +85,8 @@ pub struct TextTab {
     writing: Option<saving::Writing>,
     /// 書いている間・変換の途中に頼まれた、このタブのファイルへの保存
     queued_save: Option<QueuedSave>,
+    /// 裏で書いている保存と `:w ファイル` の写しの、書き終えた合図と結果（タブを閉じたらウインドウに渡す）
+    write_watches: WriteWatches,
     /// `:!` `:r !` `:{範囲}!` で動かしている外部コマンド（[`ex`]）。捨てるとプロセスも止まる（タブを閉じたとき・次の
     /// コマンドを動かしたとき）
     running_command: Option<Task<()>>,
@@ -239,6 +241,7 @@ impl TextTab {
             host,
             writing: None,
             queued_save: None,
+            write_watches: WriteWatches::default(),
             running_command: None,
             status: status_bar::Counted::default(),
             find,

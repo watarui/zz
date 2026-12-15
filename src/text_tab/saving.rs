@@ -11,6 +11,9 @@
 //! 預かり（[`QueuedSave`]）、書き終えて変換も終わってから、段取りをはじめからする。
 //!
 //! 保存先が自分のファイルかは、パスの字面で比べる（別の名前で同じファイルを指していても、別のファイルとして書く）。
+//!
+//! 書いている間にタブを閉じても、書くことは書く。書けなかったこと・書かなかったことは、閉じたあとにウインドウが
+//! 知らせる（書いている保存と写しを [`WriteWatches`](crate::host::WriteWatches) で覚え、閉じるときに渡す）。
 
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
@@ -31,7 +34,7 @@ use zz_core::text::history::{EmptyLastLine, Revision};
 use zz_core::vim::Overwrite;
 
 use super::{TextTab, TextTabEvent};
-use crate::host::{NotSaved, ParentFolder, SaveHow, WriteOutcome};
+use crate::host::{NotSaved, ParentFolder, SaveHow, WriteOutcome, WriteWatch};
 use crate::text_pane::ChangeBase;
 
 /// 裏で書いている保存: 書き始めたときに決めて、書き終えたときに使うもの（[`TextTab::write_ended`]）
@@ -89,6 +92,11 @@ impl TextTab {
         if !writing_before && let Some(writing) = self.writing.as_mut() {
             writing.changed_elsewhere = Some(changed_elsewhere);
         }
+    }
+
+    /// 書いている保存と写しの合図と結果を渡す（タブを閉じるとき。ウインドウが、書けなかったら知らせる）
+    pub fn take_write_watches(&mut self) -> Vec<WriteWatch> {
+        self.write_watches.take()
     }
 
     /// 裏で書いている途中の保存の結果の置き場（終了するとき・ウインドウを閉じるときに Workspace が待つ）
@@ -435,6 +443,7 @@ impl TextTab {
         };
         self.send_document(DocumentEvent::WriteStarted(revision), window, cx);
         let outcome = WriteOutcome::default();
+        let watched = self.write_watches.watch(&path, &outcome);
         let how = SaveHow { condition, parent };
         let written = self.host.save_file(&path, payload, how, outcome.clone());
         self.writing = Some(Writing {
@@ -451,7 +460,8 @@ impl TextTab {
         });
         cx.spawn_in(window, async move |this, cx| {
             written.await;
-            // タブを閉じていれば何もしない（書くことは書いた）
+            drop(watched);
+            // タブを閉じていれば何もしない（書くことは書いた。書けなかったらウインドウが知らせる）
             let _ = this.update_in(cx, Self::write_ended);
         })
         .detach();
@@ -577,6 +587,7 @@ impl TextTab {
             return;
         };
         let outcome = WriteOutcome::default();
+        let watched = self.write_watches.watch(&path, &outcome);
         let how = SaveHow {
             condition: WriteIf::vacant_unless_forced(overwrite),
             parent: ParentFolder::Existing,
@@ -584,6 +595,8 @@ impl TextTab {
         let writing = self.host.save_file(&path, payload, how, outcome.clone());
         cx.spawn(async move |this, cx| {
             writing.await;
+            drop(watched);
+            // タブを閉じていれば何もしない（書けなかったらウインドウが知らせる）
             let _ = this.update(cx, |this, cx| {
                 match outcome.take() {
                     None => {}
