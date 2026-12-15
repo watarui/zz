@@ -15,7 +15,6 @@ mod current_match;
 mod cursor;
 mod external_change;
 mod find_bar;
-mod find_ruler;
 mod invisibles;
 mod languages;
 mod markdown_preview;

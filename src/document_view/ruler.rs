@@ -290,12 +290,6 @@ impl RulerView {
     pub(super) fn match_groups(&self) -> Option<Vec<Range<usize>>> {
         Some(self.shared.borrow().matches.as_ref()?.groups.clone())
     }
-
-    /// 検索バーの一致のマークの色（出していなければ `None`。テストで確かめる）
-    #[cfg(test)]
-    pub(super) fn match_color(&self) -> Option<Hsla> {
-        Some(self.shared.borrow().matches.as_ref()?.color)
-    }
 }
 
 impl RulerChanges {

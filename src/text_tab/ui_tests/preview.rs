@@ -6,11 +6,13 @@
 //! プレビューそのもの（見出しの装い・画像・リンク・ブロックの数え方）は、文書の画面の `markdown_preview` の UI
 //! テストと、Core の `app::preview` のテストが確かめる。
 
+use std::ops::Range;
 use std::sync::Arc;
 
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 use zz_core::app::document::{Document, DocumentEvent, KnownDisk};
+use zz_core::app::find::FindEvent;
 use zz_core::app::tabs::{Pin, Tab, TabId};
 use zz_core::config::{AppConfig, KeyStyle};
 use zz_core::text::TextSource as _;
@@ -482,6 +484,33 @@ fn the_find_bar_stays_open_across_the_preview(cx: &mut TestAppContext) {
     press(cx, toggle_key());
     assert!(!previews(&tab, cx));
     assert_eq!(count(&tab, cx).0, 2);
+}
+
+/// ルーラーに渡した一致のマークの範囲
+fn ruler(tab: &Entity<TextTab>, cx: &mut VisualTestContext) -> Vec<Range<usize>> {
+    cx.run_until_parked();
+    cx.update(|_, cx| tab.read(cx).pane().read(cx).ruler_matches().to_vec())
+}
+
+/// プレビューで探した一致（描いた文字の位置）は、テキストのルーラーに出さない。プレビューでバーを閉じたら、
+/// テキストのルーラーのマークも消す
+#[gpui_kit::test]
+fn the_preview_matches_stay_off_the_ruler(cx: &mut TestAppContext) {
+    let (_, tab, cx) = open(cx, "# Title\n\nSome *text* text.\n");
+    act(cx, OpenFind);
+    keys(cx, "text");
+    let in_text = tab.read_with(cx, |tab, _| tab.find().machine().matches().to_vec());
+    assert_eq!(ruler(&tab, cx), in_text);
+    act(cx, TogglePreview);
+    cx.run_until_parked();
+    assert!(previews(&tab, cx), "{}", summary(&tab, cx));
+    let in_preview = tab.read_with(cx, |tab, _| tab.find().machine().matches().to_vec());
+    assert_ne!(in_preview, in_text);
+    assert_eq!(ruler(&tab, cx), in_text);
+    tab.update_in(cx, |tab, window, cx| {
+        tab.send_find(FindEvent::Hide, window, cx);
+    });
+    assert_eq!(ruler(&tab, cx), Vec::<Range<usize>>::new());
 }
 
 // ---- 読み直し ----
