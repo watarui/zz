@@ -10,7 +10,8 @@
 //!   `undo_outside_vim`・`redo_outside_vim`、テキストのカーソルを置くのは `select`（Vim の外で置いた扱い）
 //! - 表を出している間、本文の画面（`TextPane`）は描かない。本文の画面のフォーカスは、タブのいちばん外側の要素に
 //!   付け替えて、フォーカスの置き場所にする（キーはタブが横取りして表に回す）
-//! - `:B11` は、コマンドラインで Enter を Core に渡す前に、打ってある文字列を表に読ませる
+//! - 表の `:` は、テキストの Vim のコマンドラインを開く（打つのは `:` のパレット。`:B11` を表に読ませるのは
+//!   [`crate::ex_palette::submit`]）
 //! - プレビュー（Markdown）は表にしない
 
 use std::sync::Arc;
@@ -25,10 +26,10 @@ use zz_core::app::table::Settings;
 use zz_core::command::CommandId;
 use zz_core::config::{AppConfig, KeyStyle};
 use zz_core::i18n::Message;
-use zz_core::key::{Key, KeyInput, Modifier};
+use zz_core::key::{Key, KeyInput};
 use zz_core::text::Selections;
 use zz_core::transform::edit::TextEdit;
-use zz_core::vim::{self, CommandLineKind, TabRequest};
+use zz_core::vim::{self, TabRequest};
 
 use super::preview::Body;
 use super::{TextTab, TextTabEvent};
@@ -90,46 +91,6 @@ impl TextTab {
             return false;
         };
         table_pane::table_key(self, input, window, cx)
-    }
-
-    /// 表を出している間に、コマンドラインを決めるキー（Enter と、その別名の Ctrl のキー）を押した: 打ってある `:` の
-    /// コマンドが表のコマンド（`:B11`）なら、表が受ける（コマンドラインは表が取り消す）。ほかは Core に渡してから、
-    /// テキストのカーソルが動いた先のセルへ付いていく。表を出していない・コマンドラインを打っていない・決めるキーで
-    /// なければ `None`（呼び出し側が Core に渡す）。返すのは、だれかが受けたか
-    pub(super) fn submit_in_table(
-        &mut self,
-        input: KeyInput,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Option<bool> {
-        self.table()?;
-        let (kind, typed) = self.editor.command_line()?;
-        if !submits_command_line(input) {
-            return None;
-        }
-        if kind == CommandLineKind::Ex {
-            let typed = typed.to_owned();
-            if table_pane::table_ex(self, &typed, window, cx) {
-                return Some(true);
-            }
-        }
-        let taken = self.press_editor(input, window, cx);
-        self.table_follow_editor_later(window, cx);
-        Some(taken)
-    }
-
-    /// 今の処理が終わってから（テキストが変わっていれば、変わった知らせで索引を作り直したあとで）、テキストの
-    /// カーソルに付いていく
-    fn table_follow_editor_later(&self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.table().is_none() {
-            return;
-        }
-        let this = cx.entity().downgrade();
-        window.defer(cx, move |window, cx| {
-            let _ = this.update(cx, |this, cx| {
-                table_pane::table_follow_editor(this, window, cx);
-            });
-        });
     }
 
     /// フォーカスの置き場所（本文の画面のフォーカス。表を出している間は、タブのいちばん外側の要素に付け替える）
@@ -201,17 +162,6 @@ impl TextTab {
         // 表を出している間、Vim は Normal モードにいるので、返る依頼はカーソルの形だけ（描くときに読む）
         let _ = self.editor.select(&Selections::cursor(offset));
         self.show_changes(cx);
-    }
-}
-
-/// コマンドラインを決めるキー（Enter と、Core がコマンドラインで Enter に読み替える Ctrl のキー）
-fn submits_command_line(input: KeyInput) -> bool {
-    match (input.key, input.modifier) {
-        (Key::Enter, _) => true,
-        (Key::Char(ch), Modifier::Control) => {
-            vim::keymap::control_alias(ch, true) == Some(Key::Enter)
-        }
-        _ => false,
     }
 }
 
@@ -315,7 +265,7 @@ impl TableOwner for TextTab {
             return;
         }
         let colon = KeyInput::plain(Key::Char(':'), self.clock.now());
-        self.press_editor(colon, window, cx);
+        self.press(colon, window, cx);
     }
 
     fn cancel_command_line(&mut self, window: &mut Window, cx: &mut Context<Self>) {

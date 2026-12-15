@@ -157,8 +157,7 @@ impl TextTab {
         self.finish(pressed, window, cx)
     }
 
-    /// Core にキーを渡し、返った依頼を実行する。表を出している間にコマンドラインを決めるキーなら、先に表に読ませる
-    /// （[`Self::submit_in_table`]）。だれかが受けたら true
+    /// Core にキーを渡し、返った依頼を実行する。だれかが受けたら true
     pub(super) fn press(
         &mut self,
         input: KeyInput,
@@ -170,30 +169,6 @@ impl TextTab {
 
     /// [`Self::press`] と同じ。`editing` は、押したキーの編集のキーの操作（Vim が受けなかったら Core が当てる）
     fn press_with(
-        &mut self,
-        input: KeyInput,
-        editing: Option<EditingKey>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        if let Some(taken) = self.submit_in_table(input, window, cx) {
-            return taken;
-        }
-        self.press_editor_with(input, editing, window, cx)
-    }
-
-    /// Core にキーを渡し、返った依頼を実行する（表に読ませない）。だれかが受けたら true
-    pub(super) fn press_editor(
-        &mut self,
-        input: KeyInput,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        self.press_editor_with(input, None, window, cx)
-    }
-
-    /// [`Self::press_editor`] と同じ。`editing` は [`Self::press_with`] と同じ
-    fn press_editor_with(
         &mut self,
         input: KeyInput,
         editing: Option<EditingKey>,
