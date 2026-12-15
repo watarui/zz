@@ -117,14 +117,14 @@ fn the_setting_opens_files_in_a_text_tab(cx: &mut TestAppContext) {
     assert_eq!(title, "a.txt");
 }
 
-/// 設定を入れても、表で開く CSV は文書の画面で開く
+/// 設定を入れると、表で開く CSV もテキストのタブで開き、表で見せる
 #[gpui_kit::test]
-fn a_table_opens_in_the_document_view_even_with_the_setting(cx: &mut TestAppContext) {
+fn a_table_opens_in_a_text_tab_with_the_setting(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default().with_file("/w/a.csv", "a,b\n1,2\n"));
     let (workspace, cx) = open_window(cx, &host, None, text_pane_config());
     open_path(&workspace, cx, "/w/a.csv");
-    let text_tab = cx.update(|_, cx| workspace.read(cx).selected_text_tab().is_some());
-    assert!(!text_tab);
+    let tab = selected_tab(&workspace, cx);
+    assert!(tab.read_with(cx, |tab, _| tab.shows_table()));
 }
 
 /// 読み取り専用で残したタブも、設定を入れればテキストのタブで開く（編集はテキストのタブが止める）

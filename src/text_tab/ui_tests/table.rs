@@ -9,19 +9,21 @@ use std::sync::Arc;
 use gpui_kit::base::input::{Copy, Paste};
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{App, Entity, TestAppContext, VisualTestContext};
-use zz_core::app::document::{DocumentEvent, LanguageChoice};
+use zz_core::app::document::{Document, DocumentEvent, LanguageChoice};
+use zz_core::app::tabs::{Pin, Tab, TabId};
 use zz_core::config::{AppConfig, KeyStyle};
 use zz_core::sheet::CellPos;
 use zz_core::sheet::found::Hit;
-use zz_core::vim::ModeKind;
+use zz_core::vim::{ModeKind, Toggle, VimOption};
 
 use super::super::TextTab;
 use super::super::testing::{open_window, selected_tab, summary, text_pane_config};
 use super::{file_text, message, mode, open_path, text};
-use crate::actions::{OpenFilter, OpenSort, ToggleReadOnly, ToggleTable};
+use crate::actions::{OpenFilter, OpenSort, ToggleReadOnly, ToggleSearchEverywhere, ToggleTable};
 use crate::host::memory::MemoryHost;
+use crate::host::{Session, SessionTab};
 use crate::table_pane::{SortAscending, TABLE_ID, TableOwner as _, TablePane, cell_id};
-use crate::test_support::{act, clipboard, clipboard_key, keys, primary, render};
+use crate::test_support::{act, clipboard, clipboard_key, input, keys, press, primary, render};
 
 const PATH: &str = "/w/a.csv";
 
@@ -48,14 +50,18 @@ fn open_csv<'a>(
     (host, tab, cx)
 }
 
-/// テキストのタブで CSV のファイルを開き、表にする
+/// テキストのタブで CSV のファイルを開く（表で見せる設定の既定のまま。表で開く）
 fn open_table<'a>(
     cx: &'a mut TestAppContext,
     text: &str,
     configure: impl FnOnce(&mut AppConfig),
 ) -> (Arc<MemoryHost>, Entity<TextTab>, &'a mut VisualTestContext) {
-    let (host, tab, cx) = open_csv(cx, text, configure);
-    act(cx, ToggleTable);
+    let mut config = text_pane_config();
+    configure(&mut config);
+    let host = Arc::new(MemoryHost::default().with_file(PATH, text));
+    let (workspace, cx) = open_window(cx, &host, None, config);
+    open_path(&workspace, cx, PATH);
+    let tab = selected_tab(&workspace, cx);
     assert!(shows_table(&tab, cx), "{}", summary(&tab, cx));
     (host, tab, cx)
 }
@@ -174,6 +180,72 @@ fn the_language_menu_chooses_table_or_text(cx: &mut TestAppContext) {
     assert!(shows_table(&tab, cx));
     keys(cx, "ggsx<esc>");
     assert_eq!(text(&tab, cx), "x\nd,e,f\ng,h,i\nj,k,l\n");
+}
+
+/// 表にしていたタブは、セッションから戻すと表で開き、残したカーソルのセルにいる
+#[gpui_kit::test]
+fn a_table_tab_restored_from_the_session_opens_the_table(cx: &mut TestAppContext) {
+    let config = text_pane_config();
+    let mut document = Document::untitled();
+    let csv = crate::languages::current()
+        .by_name("CSV")
+        .expect("a built-in language");
+    document.handle(DocumentEvent::SetLanguage(csv), &config);
+    document.handle(
+        DocumentEvent::SetOption(VimOption::Table, Toggle::On),
+        &config,
+    );
+    // 3 行目の 2 列目（h）にカーソルがあった
+    let session = Session {
+        tabs: vec![SessionTab {
+            tab: Tab {
+                id: TabId::new(1),
+                pin: Pin::Unpinned,
+            },
+            snapshot: document.snapshot(),
+            text: Some(TABLE.into()),
+            cursor: "a,b,c\nd,e,f\ng,".len(),
+            top_line: 0,
+        }],
+        selected: Some(TabId::new(1)),
+        save_temporaries: Vec::new(),
+    };
+    let host = Arc::new(MemoryHost::default());
+    let (workspace, cx) = open_window(cx, &host, Some(session), config);
+    let tab = selected_tab(&workspace, cx);
+    assert!(shows_table(&tab, cx));
+    assert_eq!(cursor(&tab, cx), (2, 1));
+    keys(cx, "x");
+    assert_eq!(text(&tab, cx), "a,b,c\nd,e,f\ng,,i\nj,k,l\n");
+}
+
+/// パレットの「Toggle Table View」でも、表とテキストを切り替える
+#[gpui_kit::test]
+fn the_palette_toggles_the_table(cx: &mut TestAppContext) {
+    let (_, tab, cx) = open_table(cx, TABLE, |_| {});
+    act(cx, ToggleSearchEverywhere);
+    input(cx, ">table: toggle");
+    press(cx, "enter");
+    assert!(!shows_table(&tab, cx), "{}", summary(&tab, cx));
+    act(cx, ToggleSearchEverywhere);
+    input(cx, ">table: toggle");
+    press(cx, "enter");
+    assert!(shows_table(&tab, cx), "{}", summary(&tab, cx));
+}
+
+/// パレットの言語の選び方でも、表か、色分けしたテキスト（Text View）かを選べる
+#[gpui_kit::test]
+fn the_palette_language_chooses_table_or_text(cx: &mut TestAppContext) {
+    let (_, tab, cx) = open_csv(cx, TABLE, |_| {});
+    act(cx, ToggleSearchEverywhere);
+    input(cx, ">language: csv");
+    press(cx, "enter");
+    assert!(shows_table(&tab, cx), "{}", summary(&tab, cx));
+    assert_eq!(message(&tab, cx), None, "使えないとは知らせない");
+    act(cx, ToggleSearchEverywhere);
+    input(cx, ">language: csv (text view)");
+    press(cx, "enter");
+    assert!(!shows_table(&tab, cx), "{}", summary(&tab, cx));
 }
 
 /// CSV / TSV でなければ、表にできないと知らせる
@@ -630,7 +702,6 @@ fn turning_vim_off_in_the_config_changes_the_table_keys(cx: &mut TestAppContext)
     let (_, tab, cx) = open_table(cx, TABLE, |_| {});
     keys(cx, "j");
     let mut config = text_pane_config();
-    config.csv.table = false;
     plain(&mut config);
     cx.update(|window, cx| tab.update(cx, |tab, cx| tab.set_config(config, window, cx)));
     // Vim を使わないときは、j は文字

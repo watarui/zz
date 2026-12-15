@@ -11,11 +11,9 @@
 use gpui_kit::{
     App, AppContext as _, Context, Div, Entity, InteractiveElement as _, Subscription, Window,
 };
-use zz_core::app::document::DocumentEvent;
 use zz_core::app::palette_choices::Choice;
 use zz_core::app::tabs::TabsEvent;
 use zz_core::command::CommandId;
-use zz_core::vim::VimOption;
 
 use super::Workspace;
 use super::actions::{GoToFile, SelectTheme, ToggleSearchEverywhere};
@@ -343,10 +341,7 @@ impl Workspace {
                     view.update(cx, |view, cx| view.send_document(event, window, cx));
                 }
                 Some(TabContent::Text(tab)) => {
-                    tab.update(cx, |tab, cx| match unavailable_in_text_tabs(&event) {
-                        Some(command) => tab.tell_unavailable(command, cx),
-                        None => tab.send_document(event, window, cx),
-                    });
+                    tab.update(cx, |tab, cx| tab.send_document(event, window, cx));
                 }
                 Some(TabContent::Diff(_)) | None => {}
             },
@@ -381,15 +376,5 @@ const fn run_kind(run: &palette_entries::Run) -> &'static str {
         palette_entries::Run::Document(_) => "document",
         palette_entries::Run::Compare(_) => "compare",
         palette_entries::Run::File(_) => "file",
-    }
-}
-
-/// パレットの付帯情報の操作のうち、テキストのタブではまだ使えないものの名前（表は、まだこの画面で見せられない。
-/// 言語の選び方には表の見せ方も入っている）。使えるなら `None`
-fn unavailable_in_text_tabs(event: &DocumentEvent) -> Option<&'static str> {
-    match event {
-        DocumentEvent::SetOption(VimOption::Table, _) => Some("Table View"),
-        DocumentEvent::Choose(_) => Some("Language"),
-        _ => None,
     }
 }
