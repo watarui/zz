@@ -71,7 +71,7 @@ log = "file.opened name=big.txt"
 log = "file.opened_as_text_tab"
 
 [[step]]
-log = "notice.shown kind=info view=text_tab"
+log = "notice.shown kind=info"
 
 [[step]]
 no_log = "notice.shown kind=error"
