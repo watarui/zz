@@ -214,6 +214,7 @@ impl TextTab {
             .bg(theme.status_bar)
             .child(left)
             .child(right)
+            .test_support()
     }
 
     /// ステータスバーの左（モード・git・新しいファイル・読み書きの印・打ちかけのキーと知らせ）。知らせは、幅が
