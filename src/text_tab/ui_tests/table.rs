@@ -1,8 +1,10 @@
 //! テキストのタブの表（CSV / TSV）: 表を出す・しまう、キーで動かす・書く・元に戻す、Vim を切ったとき、読み取り専用、
 //! `:B11`、絞り込み・並べ替えのバー、検索バー、マウス、ショートカット、ステータスバー、保存と読み直し、設定。
 //!
-//! 表の状態機械そのものの仕様は `zz-core` のテストに、表の部品の細かい動きは文書の画面の表のテストにある。ここでは
-//! テキストのタブとのつなぎ込みを確かめる。
+//! 表の状態機械そのものの仕様は `zz-core` のテストにある。ここでは、テキストのタブとのつなぎ込みを確かめる。表の部品の
+//! 細かい動き（セルの入力欄・マウス・配置・各バー・フォーカス）は `table/` の下のファイルに分けてある。
+
+mod basic;
 
 use std::sync::Arc;
 
@@ -114,6 +116,47 @@ fn position(tab: &Entity<TextTab>, cx: &mut VisualTestContext) -> String {
 
 fn cell(row: usize, column: usize) -> gpui_kit::ElementId {
     cell_id(CellPos::new(row, column))
+}
+
+/// 選んでいるセルの範囲（上・左・下・右）
+fn selection(
+    tab: &Entity<TextTab>,
+    cx: &mut VisualTestContext,
+) -> Option<(usize, usize, usize, usize)> {
+    read_table(tab, cx, |pane, _| pane.selected_rect()).flatten()
+}
+
+/// 本体に並べている行（固定した見出しの行を除く）
+fn body(tab: &Entity<TextTab>, cx: &mut VisualTestContext) -> Vec<usize> {
+    read_table(tab, cx, TablePane::body_rows).unwrap_or_default()
+}
+
+/// `rows` 行 `columns` 列の表（セルは `r行-c列`）
+fn big(rows: usize, columns: usize) -> String {
+    (0..rows)
+        .map(|row| {
+            let cells: Vec<String> = (0..columns)
+                .map(|column| format!("r{row}-c{column}"))
+                .collect();
+            cells.join(",") + "\n"
+        })
+        .collect()
+}
+
+/// セルが、ウインドウの中に見えているか
+fn shows(cx: &mut VisualTestContext, row: usize, column: usize) -> bool {
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        let viewport = window.viewport_size();
+        window.try_find(cell(row, column)).is_some_and(|cell| {
+            let bounds = cell.bounds();
+            cell.visible()
+                && bounds.origin.x >= gpui_kit::px(0.)
+                && bounds.origin.y >= gpui_kit::px(0.)
+                && bounds.origin.x + bounds.size.width <= viewport.width
+                && bounds.origin.y + bounds.size.height <= viewport.height
+        })
+    })
 }
 
 /// 付帯情報の言語の選び方（ステータスバーの言語のメニューと同じ）で、`language` の表かテキストを選ぶ
@@ -613,10 +656,10 @@ fn copy_paste_and_undo_shortcuts_work_in_the_table(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(text(&tab, cx), "a,b,c\nd,e,f\na,b,i\nj,k,l\n");
     cx.update(|window, cx| window.press(&primary("a"), cx));
-    assert_eq!(
-        read_table(&tab, cx, |pane, _| pane.selected_rect()).flatten(),
-        Some((0, 0, 3, 2))
-    );
+    assert_eq!(selection(&tab, cx), Some((0, 0, 3, 2)));
+    cx.update(|window, cx| window.press(&clipboard_key("x"), cx));
+    cx.run_until_parked();
+    assert_eq!(text(&tab, cx), ",,\n,,\n,,\n,,\n");
 }
 
 /// Vim を使わない表でも、アプリのショートカットで 1 段ずつ戻り、やり直せる

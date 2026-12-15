@@ -94,8 +94,8 @@ pub(crate) use input::Clip;
 pub use menus::sort_items;
 pub(crate) use owner::{
     OpenTable, TableOwner, render_filter_bar, render_sort_bar, render_table, sync_table,
-    sync_table_settings, table_ex, table_follow_editor, table_key, table_left, table_op,
-    table_released, table_text_changed, with_table_actions,
+    sync_table_settings, table_ex, table_follow_editor, table_follow_offset, table_key, table_left,
+    table_op, table_released, table_text_changed, with_table_actions,
 };
 // 右クリックメニューを画面のテストで読む（OS のメニューは中を読めないので、macOS では画面のテストがない）
 #[cfg(all(test, not(any(target_os = "macos", target_os = "windows"))))]

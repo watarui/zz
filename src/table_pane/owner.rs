@@ -374,10 +374,21 @@ pub(crate) fn table_follow_editor<T: TableOwner>(
     window: &mut Window,
     cx: &mut Context<T>,
 ) {
+    let offset = this.text_cursor(cx);
+    table_follow_offset(this, offset, window, cx);
+}
+
+/// 表の外でテキストの位置 `offset` を指した（`ファイル:行:列` で開いた）: そのセルへ付いていく。Normal モードの Vim は
+/// 行の終わり（改行の前）にカーソルを置けないので、丸める前の位置を渡す（行の終わりの空のセルを指せる）
+pub(crate) fn table_follow_offset<T: TableOwner>(
+    this: &mut T,
+    offset: usize,
+    window: &mut Window,
+    cx: &mut Context<T>,
+) {
     if this.table().is_none() {
         return;
     }
-    let offset = this.text_cursor(cx);
     table_event(this, TableEvent::Located { offset }, window, cx);
 }
 

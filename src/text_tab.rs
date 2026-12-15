@@ -571,6 +571,8 @@ impl TextTab {
     ) {
         let offset = zz_core::cli::offset_at(self.editor.text(), position);
         self.select(&zz_core::text::Selections::cursor(offset), window, cx);
+        // 表で見せているなら、指した位置のセルへ
+        crate::table_pane::table_follow_offset(self, offset, window, cx);
         cx.notify();
     }
 
