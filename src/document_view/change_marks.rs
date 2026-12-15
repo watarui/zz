@@ -31,8 +31,8 @@ use gpui_kit::component::{ActiveTheme as _, input::EditorState};
 use gpui_kit::{App, Context, Entity, Hsla, Pixels, Point, Task};
 use zz_core::app::change_marks::{
     BaseOutcome, BaseSource, ChangeHunk, ChangeMark, ChangeMarks, ChangeMarksBodyKind,
-    ChangeMarksDisplay, ChangeMarksEffect, ChangeMarksEvent, FileKind, Restoration, RowHalf,
-    Setting, Withheld, anchor_line, change_starts, mark_at_row, mark_on_line, marks,
+    ChangeMarksDisplay, ChangeMarksEffect, ChangeMarksEvent, FileKind, MarkPress, MarkTarget,
+    Restoration, RowHalf, Setting, Withheld, change_starts, marks,
 };
 use zz_core::app::document::{Changes, Document, Location};
 use zz_core::app::ruler::RulerKind;
@@ -137,25 +137,6 @@ impl From<LoadError> for Unreadable {
             LoadError::UnknownEncoding | LoadError::NotEncoding(_) => Self::Encoding,
         }
     }
-}
-
-/// 帯の印を押した所: 押した本文の行（0 始まり）と半分、比べる相手、差分のタブでカーソルを置く行（今のテキストの
-/// 行。1 始まり）
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) struct MarkPress {
-    pub(super) row: usize,
-    pub(super) half: RowHalf,
-    pub(super) source: BaseSource,
-    pub(super) line: usize,
-}
-
-/// 戻す印の選び方
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum MarkTarget {
-    /// カーソルのある行（0 始まり）の印（パレットから）
-    CursorLine(usize),
-    /// 帯の印を押した本文の行（0 始まり）と半分（印の右クリックのメニューから）
-    Pressed { row: usize, half: RowHalf },
 }
 
 /// 帯の印の右クリックのメニューの並び: 押した印の差分を開く・押した印の変更を戻す（読み取り専用のタブでは選べない）。
@@ -290,13 +271,7 @@ impl ChangeMarksView {
         };
         let text = RopeText(self.editor.read(cx).text());
         let ranges = gutter.get_ranges(cx);
-        let index = mark_at_row(&text, &ranges, row, half)?;
-        Some(MarkPress {
-            row,
-            half,
-            source: self.machine.base_source()?,
-            line: anchor_line(&text, &ranges[index]),
-        })
+        MarkPress::on_row(&text, &ranges, row, half, self.machine.base_source()?)
     }
 
     /// `target` の印の変更を、比べる相手の中身に戻す置き換え（帯がない・当たる印がない・相手の写しがないなら `None`）。
@@ -318,10 +293,7 @@ impl ChangeMarksView {
             return None;
         }
         let text = RopeText(self.editor.read(cx).text());
-        let index = match target {
-            MarkTarget::CursorLine(line) => mark_on_line(&text, &ranges, line),
-            MarkTarget::Pressed { row, half } => mark_at_row(&text, &ranges, row, half),
-        }?;
+        let index = target.find(&text, &ranges)?;
         Some(zz_core::app::change_marks::restoration(
             base,
             &self.shown[index].base,

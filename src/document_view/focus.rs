@@ -18,7 +18,7 @@ use gpui_kit::{
     InteractiveElement as _, IntoElement as _, MouseButton, MouseDownEvent, MouseMoveEvent,
     MouseUpEvent, Styled as _, Window, canvas,
 };
-use zz_core::app::change_marks::BaseSource;
+use zz_core::app::change_marks::{MarkPress, MarkTarget};
 use zz_core::app::document::{Access, Verdict};
 use zz_core::encoding::LineEnding;
 use zz_core::i18n::Message;
@@ -26,7 +26,7 @@ use zz_core::text::RopeText;
 
 use zz_core::vim::{Event, ModeKind, normal_mode_paste};
 
-use super::change_marks::{self, MarkPress, MarkTarget};
+use super::change_marks;
 use super::command_line::ExUi;
 use super::edit_history::UndoDirection;
 use super::editor::TextChange;
@@ -377,13 +377,13 @@ impl DocumentView {
 
     /// 押した印と同じ相手の差分のタブを、その変更の行で開くよう頼む
     fn open_change_diff(press: MarkPress, cx: &mut Context<Self>) {
-        let (with, name) = match press.source {
-            BaseSource::Head => (Compare::Head, "head"),
-            BaseSource::Saved => (Compare::Saved, "saved"),
-        };
-        log::debug!("change_marks.pressed line={} with={name}", press.line);
+        log::debug!(
+            "change_marks.pressed line={} with={}",
+            press.line,
+            press.source.name()
+        );
         cx.emit(DocumentViewEvent::CompareAt {
-            with,
+            with: Compare::from(press.source),
             line: press.line,
         });
     }

@@ -222,6 +222,15 @@ pub enum Taken {
     Blocked,
 }
 
+/// 変更箇所の印の変更を戻したあとのカーソル（[`HeadlessEditor::restore`]）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RestoredCursor {
+    /// 戻した行の頭（パレットの「この変更を戻す」。カーソルの行の印を戻す）
+    LineStart,
+    /// 今の文字の上に残す。置き換えた所の中にあれば、戻した行の頭（印の右クリックのメニュー。押した印を戻す）
+    Kept,
+}
+
 /// 決まった見た目の列数で、書記素ごとに段を切る折り返し（Neovim の既定の `wrap` と同じ形。字下げはしない）。
 /// タブは `tab_width` の倍数の列まで。入らない全角の字は次の段へ送る。
 ///
@@ -737,6 +746,46 @@ impl HeadlessEditor {
                     self.set_cursor(placed);
                 }
             }
+        }
+        Pressed {
+            taken: Taken::Editor,
+            requests,
+        }
+    }
+
+    /// 変更箇所の印の変更を戻す: `range` を `text`（比べる相手の行。`app::change_marks::restoration` が作る置き換え）
+    /// にする。元に戻す 1 回分（打つモードの途中でも、打った分とも、あとで打つ分とも別の段）。カーソルは `cursor` の
+    /// とおり（戻した行の頭は、改行で終わらないテキストの終わりへ戻して頭に改行を足したなら、その改行の後ろ）。
+    /// Vim のキーで動かす状態なら、Vim に選択が変わったと知らせ、置ける所へ直してもらう（Visual モードなら抜ける）。
+    /// 止めていれば何も変えない（[`Taken::Blocked`]）
+    pub fn restore(&mut self, range: Range<usize>, text: &str, cursor: RestoredCursor) -> Pressed {
+        if self.editing == Editing::Blocked {
+            return Pressed {
+                taken: Taken::Blocked,
+                requests: Vec::new(),
+            };
+        }
+        let mut requests = self.finish_composition(Millis::default());
+        let from = self.selection().start;
+        let kept = self.shown_cursor();
+        let (start, end, inserted) = (range.start, range.end, text.len());
+        let now = self.buffer.text();
+        let after_newline = start == 0 || now.line_start(now.line_of(start)) == start;
+        let lead = usize::from(!after_newline && text.starts_with('\n'));
+        self.buffer.seal();
+        self.cut_typing_step(from, &mut requests);
+        self.write(range, text, SavedLines::Changed);
+        self.buffer.seal();
+        let at = match cursor {
+            RestoredCursor::Kept if kept < start => kept,
+            RestoredCursor::Kept if kept >= end => kept - (end - start) + inserted,
+            RestoredCursor::Kept | RestoredCursor::LineStart => start + lead,
+        };
+        self.set_cursor(at);
+        if self.typing_directly() {
+            self.cut_typing_step(from, &mut requests);
+        } else {
+            requests.extend(self.tell_selection_changed());
         }
         Pressed {
             taken: Taken::Editor,

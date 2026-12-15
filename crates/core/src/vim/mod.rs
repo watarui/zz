@@ -42,7 +42,8 @@ pub use guide::{
     LEADER_GUIDE_DELAY, PREVIEW_WIDTH, Waiting,
 };
 pub use headless::{
-    Editing, GraphemeWrap, Handled, HeadlessEditor, IncomingLines, Pressed, Received, Taken,
+    Editing, GraphemeWrap, Handled, HeadlessEditor, IncomingLines, Pressed, Received,
+    RestoredCursor, Taken,
 };
 pub use highlight::SearchHighlight;
 pub use input::{Event, SelectionHead, View, Viewport, VisibleLines};

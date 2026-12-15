@@ -127,6 +127,14 @@ impl Gutter {
         }
     }
 
+    /// `x`（本文の画面の左端からの px）が、変更箇所の印を押せる所か: 帯と、帯と行番号との間（エディタコンポーネントの
+    /// 印の列と同じ [`MARK_WIDTH`] + [`MARK_GAP`] の幅）。帯の場所を取らなければ false
+    #[must_use]
+    pub fn on_strip(&self, x: f32) -> bool {
+        self.marks_left
+            .is_some_and(|left| (left..left + MARK_WIDTH + MARK_GAP).contains(&x))
+    }
+
     /// 変更箇所の印 1 つを描く四角（本文の画面の左端と、本文の上端からの px）。足した・変えた行は帯の幅で行の
     /// 高さ、消した所は境目を真ん中にした [`BOUNDARY_MARK_HEIGHT`] の高さ。帯の場所を取らなければ `None`
     #[must_use]
@@ -268,5 +276,18 @@ mod tests {
         );
         let released = Gutter::of(LineNumbers::Shown, MarkStrip::Released, 40, 10.0);
         assert_eq!(released.mark(&added), None);
+    }
+
+    /// 印を押せるのは、帯と、帯と行番号との間（7 px）。左の空き・行番号の上は押せない。帯がなければどこも押せない
+    #[test]
+    fn the_strip_and_its_gap_take_presses() {
+        let gutter = Gutter::of(LineNumbers::Shown, MarkStrip::Reserved, 40, 10.0);
+        let edge = NUMBERS_LEFT + MARK_WIDTH + MARK_GAP;
+        assert!(!gutter.on_strip(NUMBERS_LEFT - 0.5));
+        assert!(gutter.on_strip(NUMBERS_LEFT));
+        assert!(gutter.on_strip(edge - 0.5));
+        assert!(!gutter.on_strip(edge));
+        let released = Gutter::of(LineNumbers::Shown, MarkStrip::Released, 40, 10.0);
+        assert!(!released.on_strip(NUMBERS_LEFT + 1.0));
     }
 }

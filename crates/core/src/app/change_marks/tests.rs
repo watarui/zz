@@ -632,6 +632,79 @@ fn the_anchor_line_is_the_first_line_or_the_line_below_the_boundary() {
     assert_eq!(anchor("b\n", 0..0), 1);
 }
 
+#[test]
+fn a_press_on_a_mark_carries_the_base_and_the_anchor_line() {
+    // `X` の行を変えた・`c` の行の上で消した
+    let text = StringText::new("a\nX\nc\n");
+    let ranges = [2..4, 4..4];
+    let press = |row, half| MarkPress::on_row(&text, &ranges, row, half, BaseSource::Head);
+    assert_eq!(
+        press(1, RowHalf::Upper),
+        Some(MarkPress {
+            row: 1,
+            half: RowHalf::Upper,
+            source: BaseSource::Head,
+            line: 2,
+        })
+    );
+    assert_eq!(press(2, RowHalf::Upper).map(|press| press.line), Some(3));
+    assert_eq!(press(0, RowHalf::Upper), None);
+}
+
+#[test]
+fn a_target_finds_the_mark_on_the_cursor_line_or_where_it_was_pressed() {
+    // `X` の行を変えた・終わりで消した
+    let text = StringText::new("a\nX\nc\n");
+    let ranges = [2..4, 6..6];
+    assert_eq!(MarkTarget::CursorLine(1).find(&text, &ranges), Some(0));
+    assert_eq!(MarkTarget::CursorLine(0).find(&text, &ranges), None);
+    // 終わりで消した所は、カーソルなら最後の行、押すなら最後の行の下半分
+    assert_eq!(MarkTarget::CursorLine(2).find(&text, &ranges), Some(1));
+    let pressed = |row, half| MarkTarget::Pressed { row, half }.find(&text, &ranges);
+    assert_eq!(pressed(2, RowHalf::Lower), Some(1));
+    assert_eq!(pressed(2, RowHalf::Upper), None);
+}
+
+/// 行 `line` の画面の行（上端 `y`）
+fn drawn_row(line: usize, y: f32) -> RowDraw {
+    RowDraw {
+        line,
+        bytes: 0..0,
+        y,
+        left: 0.0,
+        right: 0.0,
+        number: None,
+        pieces: Vec::new(),
+        label: None,
+    }
+}
+
+#[test]
+fn a_press_on_the_strip_finds_the_line_and_its_half() {
+    // 行の高さ 10。1 行目は 2 つの画面の行に折り返している
+    let rows = [
+        drawn_row(0, 0.0),
+        drawn_row(1, 10.0),
+        drawn_row(1, 20.0),
+        drawn_row(2, 30.0),
+    ];
+    assert_eq!(pressed_row(&rows, 10.0, 2.0), Some((0, RowHalf::Upper)));
+    assert_eq!(pressed_row(&rows, 10.0, 8.0), Some((0, RowHalf::Lower)));
+    // 折り返した行は、2 つの画面の行をまとめた高さの半分で分ける
+    assert_eq!(pressed_row(&rows, 10.0, 18.0), Some((1, RowHalf::Upper)));
+    assert_eq!(pressed_row(&rows, 10.0, 21.0), Some((1, RowHalf::Lower)));
+    assert_eq!(pressed_row(&rows, 10.0, 39.0), Some((2, RowHalf::Lower)));
+    // 描いた画面の行の外
+    assert_eq!(pressed_row(&rows, 10.0, 40.0), None);
+    assert_eq!(pressed_row(&rows, 10.0, -1.0), None);
+}
+
+#[test]
+fn bases_are_named_for_the_log() {
+    assert_eq!(BaseSource::Head.name(), "head");
+    assert_eq!(BaseSource::Saved.name(), "saved");
+}
+
 proptest! {
     /// 計算した印の範囲のどれも、その印の行き先の行で押すと（消した所は境目のすぐ下の行の上半分）、その印に当たる。
     /// 差分のタブの行は、行き先の行の次の番号（1 始まり）

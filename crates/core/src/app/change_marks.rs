@@ -23,6 +23,7 @@ use std::time::Duration;
 
 use crate::app::document::LARGE_TEXT_BYTES;
 use crate::git::{Commit, GitInfo, Head};
+use crate::layout::view::RowDraw;
 use crate::text::TextSource;
 use crate::transform::line_diff::{self, LineChange};
 
@@ -298,6 +299,78 @@ pub fn anchor_line(text: &impl TextSource, range: &Range<usize>) -> usize {
     line + 1
 }
 
+/// 帯の印を押した所: 押した行（0 始まり）と半分、比べる相手、差分のタブでカーソルを置く行（今のテキストの行。
+/// 1 始まり。[`anchor_line`]）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MarkPress {
+    pub row: usize,
+    pub half: RowHalf,
+    pub source: BaseSource,
+    pub line: usize,
+}
+
+impl MarkPress {
+    /// 帯の `row` 行目（0 始まり）の `half` を押したときに当たる印（[`mark_at_row`]。当たらなければ `None`）。
+    /// `ranges` は帯の印、`source` は印の比べる相手
+    #[must_use]
+    pub fn on_row(
+        text: &impl TextSource,
+        ranges: &[Range<usize>],
+        row: usize,
+        half: RowHalf,
+        source: BaseSource,
+    ) -> Option<Self> {
+        let range = ranges.get(mark_at_row(text, ranges, row, half)?)?;
+        Some(Self {
+            row,
+            half,
+            source,
+            line: anchor_line(text, range),
+        })
+    }
+}
+
+/// 戻す印の選び方
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MarkTarget {
+    /// カーソルのある行（0 始まり）の印（パレットから。[`mark_on_line`]）
+    CursorLine(usize),
+    /// 帯の印を押した行（0 始まり）と半分（印の右クリックのメニューから。[`mark_at_row`]）
+    Pressed { row: usize, half: RowHalf },
+}
+
+impl MarkTarget {
+    /// 帯の印 `ranges` のうち、この選び方で当たる印の番号（当たらなければ `None`）
+    #[must_use]
+    pub fn find(self, text: &impl TextSource, ranges: &[Range<usize>]) -> Option<usize> {
+        match self {
+            Self::CursorLine(line) => mark_on_line(text, ranges, line),
+            Self::Pressed { row, half } => mark_at_row(text, ranges, row, half),
+        }
+    }
+}
+
+/// 本文の画面（`TextPane`）の帯を押した高さ `y`（本文の上端からの px）の、行（0 始まり）と、その行の上半分か下半分か。
+/// `rows` は描いた画面の行（上から）、`line_height` は画面の行の高さ。折り返した行は、描いた画面の行をまとめた高さを
+/// 半分に分ける（エディタコンポーネントの帯と同じく、行で押す）。描いた画面の行の外なら `None`
+#[must_use]
+pub fn pressed_row(rows: &[RowDraw], line_height: f32, y: f32) -> Option<(usize, RowHalf)> {
+    let line = rows
+        .iter()
+        .find(|row| row.y <= y && y < row.y + line_height)?
+        .line;
+    let mut same = rows.iter().filter(|row| row.line == line);
+    let first = same.next()?;
+    let last = same.next_back().unwrap_or(first);
+    let middle = (first.y + last.y + line_height) / 2.0;
+    let half = if y < middle {
+        RowHalf::Upper
+    } else {
+        RowHalf::Lower
+    };
+    Some((line, half))
+}
+
 /// 行の印（空でない範囲）が描かれる行（0 始まり）。最後は終わりの行で、終わりが行の頭なら 1 つ前（終わりの改行の
 /// 後ろの行には描かない。エディタコンポーネントの描き方と同じ）
 fn marked_lines(text: &impl TextSource, range: &Range<usize>) -> std::ops::RangeInclusive<usize> {
@@ -483,6 +556,17 @@ pub enum BaseSource {
     Head,
     /// 保存済みのファイル（保存していない変更がなければ、今のテキストがそのまま保存済みの中身）
     Saved,
+}
+
+impl BaseSource {
+    /// ログに書く名前（`source=`・`with=` の値）
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Head => "head",
+            Self::Saved => "saved",
+        }
+    }
 }
 
 /// 比べる相手を読んだ結果

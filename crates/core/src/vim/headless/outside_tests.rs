@@ -1,8 +1,8 @@
 //! 画面のないエディタの、キーのほかの入口: 変更の一覧・画面の大きさ・Vim の外で置く選択・選択の入れ替え（貼り付けと
-//! 切り取り）・Vim の外での元に戻す・Vim を切ったときの打鍵・読み取り専用・複数のカーソルの打鍵・コマンドラインの
-//! 読み口と取り消し・Normal モードに戻す
+//! 切り取り）・Vim の外での元に戻す・変更箇所の印の変更を戻す・Vim を切ったときの打鍵・読み取り専用・複数のカーソルの
+//! 打鍵・コマンドラインの読み口と取り消し・Normal モードに戻す
 
-use super::{Editing, GraphemeWrap, HeadlessEditor, Taken};
+use super::{Editing, GraphemeWrap, HeadlessEditor, RestoredCursor, Taken};
 use crate::config::{KeyStyle, TabWidth};
 use crate::key::{Key, KeyInput, Millis, Modifier};
 use crate::text::{RopeText, Selection, Selections, TextChanges, TextSource as _};
@@ -282,6 +282,75 @@ fn undo_with_vim_off_restores_every_cursor() {
     assert_eq!(ranges(&editor), [1..1, 4..4]);
 }
 
+// ---- 変更箇所の印の変更を戻す ----
+
+/// 戻すと、カーソルは戻した行の頭へ動く。元に戻す 1 回で前に戻る
+#[test]
+fn restoring_puts_the_lines_back_as_one_undo_step() {
+    let mut editor = editor("a\nX\nc\n", 3);
+    let pressed = editor.restore(2..4, "b\n", RestoredCursor::LineStart);
+    assert_eq!(pressed.taken, Taken::Editor);
+    assert_eq!(text(&editor), "a\nb\nc\n");
+    assert_eq!(editor.shown_cursor(), 2);
+    assert_eq!(editor.mode(), ModeKind::Normal);
+    editor.undo_outside_vim();
+    assert_eq!(text(&editor), "a\nX\nc\n");
+}
+
+/// 改行で終わらないテキストの終わりへ消した行を戻すと（頭に改行を足す）、カーソルは足した改行の後ろの戻した行へ
+#[test]
+fn restoring_after_the_last_line_puts_the_cursor_on_the_restored_line() {
+    let mut editor = editor("a\nb", 0);
+    editor.restore(3..3, "\nc", RestoredCursor::LineStart);
+    assert_eq!(text(&editor), "a\nb\nc");
+    assert_eq!(editor.shown_cursor(), 4);
+}
+
+/// 残すカーソルは、置き換えた所より前ならそのまま、後ろなら置き換えた長さの差だけずらし、中なら戻した行の頭
+#[test]
+fn a_kept_cursor_stays_on_its_character() {
+    for (cursor, kept) in [(0, 0), (5, 4), (3, 2)] {
+        let mut editor = editor("a\nXY\nc\n", cursor);
+        editor.restore(2..5, "b\n", RestoredCursor::Kept);
+        assert_eq!(text(&editor), "a\nb\nc\n");
+        assert_eq!(editor.shown_cursor(), kept, "{cursor}");
+    }
+}
+
+/// Visual モードで戻すと、Visual モードを抜ける
+#[test]
+fn restoring_leaves_visual_mode() {
+    let mut editor = editor("a\nX\nc\n", 0);
+    type_keys(&mut editor, "vj");
+    editor.restore(2..4, "b\n", RestoredCursor::LineStart);
+    assert_eq!(editor.mode(), ModeKind::Normal);
+    assert_eq!(editor.selection(), 2..2);
+}
+
+/// Insert モードで打っている途中に戻すと、打った分と別の段になる（元に戻す 1 回で、戻したことだけを取り消す）。
+/// Insert モードのまま
+#[test]
+fn restoring_while_typing_is_its_own_undo_step() {
+    let mut editor = editor("a\nX\nc\n", 0);
+    type_keys(&mut editor, "Aw");
+    editor.restore(3..5, "b\n", RestoredCursor::LineStart);
+    assert_eq!(text(&editor), "aw\nb\nc\n");
+    assert_eq!(editor.mode(), ModeKind::Insert);
+    type_keys(&mut editor, "\u{1b}u");
+    assert_eq!(text(&editor), "aw\nX\nc\n");
+}
+
+/// Vim を切っていても、戻して、元に戻す 1 回で前に戻る
+#[test]
+fn restoring_with_vim_off() {
+    let mut editor = plain("a\nX\nc\n", 0);
+    editor.restore(2..4, "b\n", RestoredCursor::LineStart);
+    assert_eq!(text(&editor), "a\nb\nc\n");
+    assert_eq!(editor.selection(), 2..2);
+    editor.undo_outside_vim();
+    assert_eq!(text(&editor), "a\nX\nc\n");
+}
+
 // ---- Vim を切ったときの打鍵 ----
 
 /// 文字はそのまま入り、Vim のモードは変わらない
@@ -412,6 +481,15 @@ fn read_only_blocks_undo_outside_vim() {
     editor.set_editing(Editing::Blocked);
     assert_eq!(editor.undo_outside_vim().taken, Taken::Blocked);
     assert_eq!(text(&editor), "bc");
+}
+
+/// 変更箇所の印の変更を戻すのを止める
+#[test]
+fn read_only_blocks_restoring() {
+    let mut editor = read_only("a\nX\n");
+    let pressed = editor.restore(2..4, "b\n", RestoredCursor::LineStart);
+    assert_eq!(pressed.taken, Taken::Blocked);
+    assert_eq!(text(&editor), "a\nX\n");
 }
 
 /// Vim の `u` を止める

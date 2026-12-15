@@ -60,6 +60,7 @@ use crate::actions::{
     UnfreezeColumns, UseSelectionForFind, UseThisRowAsHeader,
 };
 
+use zz_core::app::change_marks::BaseSource;
 use zz_core::app::document::DocumentEvent;
 use zz_core::app::tabs::TabId;
 use zz_core::command::CommandId;
@@ -151,6 +152,16 @@ pub enum Compare {
     File,
     /// ほかのタブ
     Tab(TabId),
+}
+
+impl From<BaseSource> for Compare {
+    /// 変更箇所の印の比べる相手と比べる（印を押して差分のタブを開く）
+    fn from(source: BaseSource) -> Self {
+        match source {
+            BaseSource::Head => Self::Head,
+            BaseSource::Saved => Self::Saved,
+        }
+    }
 }
 
 /// コマンドパレットの項目 1 つ
