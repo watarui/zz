@@ -107,12 +107,6 @@ pub fn parse(text: &str) -> Result<ParseOutcome, ConfigError> {
         r.field(t, "csv.table", &mut csv.table, boolean);
     });
     reader.section(&root, "files", &mut config.files, |r, t, files| {
-        r.field(
-            t,
-            "files.read_only_tracked",
-            &mut files.read_only_tracked,
-            boolean,
-        );
         r.field(t, "files.final_newline", &mut files.final_newline, choice);
     });
     reader.section(&root, "log", &mut config.log, |r, t, log| {
@@ -817,20 +811,6 @@ ab = "file.save"
         let outcome = parse("[vim]\nclipboard = \"sometimes\"").unwrap();
         assert_eq!(outcome.config.vim.clipboard, ClipboardSync::Always);
         assert_eq!(keys(&outcome), ["vim.clipboard"]);
-    }
-
-    #[test]
-    fn reads_read_only_for_tracked_files() {
-        assert!(!parse("").unwrap().config.files.read_only_tracked);
-        let outcome = parse("[files]\nread_only_tracked = true").unwrap();
-        assert_eq!(outcome.warnings, []);
-        assert!(outcome.config.files.read_only_tracked);
-        let outcome = parse("[files]\nread_only_tracked = \"yes\"").unwrap();
-        assert!(
-            !outcome.config.files.read_only_tracked,
-            "不正なら既定（読み取り専用にしない）"
-        );
-        assert_eq!(keys(&outcome), ["files.read_only_tracked"]);
     }
 
     #[test]

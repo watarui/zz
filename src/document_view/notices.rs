@@ -350,7 +350,6 @@ mod tests {
         assert_eq!(DocumentNotice::EditBlocked.severity(), Severity::Error);
         assert_eq!(DocumentNotice::ReadOnly.severity(), Severity::Info);
         assert_eq!(DocumentNotice::Editable.severity(), Severity::Info);
-        assert_eq!(DocumentNotice::TrackedReadOnly.severity(), Severity::Info);
         assert_eq!(DocumentNotice::SlowSoftWrap.severity(), Severity::Info);
         assert_eq!(DocumentNotice::Reloaded.severity(), Severity::Info);
         assert_eq!(

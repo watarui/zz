@@ -283,7 +283,6 @@ impl DocumentView {
                 DocumentEffect::Highlight => self.sync_language(cx),
                 DocumentEffect::Persist => cx.emit(DocumentViewEvent::PersistRequested),
                 DocumentEffect::Notify(notice) => self.show_notice(&notice),
-                DocumentEffect::WaitForGit { wait } => self.wait_for_git(wait, window, cx),
             }
         }
         if let Some(event) = base_changed {
@@ -478,7 +477,7 @@ impl DocumentView {
     /// （エディタコンポーネントは、同じ値なら作り直さない。折り返し・インデントの線・タブの幅・スペースとタブの
     /// 記号は、こちらで変わったときに限る）
     pub(super) fn sync_view_options(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        // 読み取り専用（git の状態を待っている間も）は、Vim を通らずエディタに直接届く入力（Vim を使わないときや
+        // 読み取り専用（頼んだ読み込みの途中も）は、Vim を通らずエディタに直接届く入力（Vim を使わないときや
         // Insert モードの文字・日本語入力・貼り付け）も止める。エディタコンポーネントが止めるのは利用者の編集だけで、Shell の編集
         // （`change_text`。Vim・表・置換・`:r`・読み直し）は通す。それを止めるのは `change_text`（読み直しは通す）。
         // エディタ本体（`render_editor`）も描くたびに同じ値を入れるが、次に描く前に届く入力にも効くよう、ここでも入れる

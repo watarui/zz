@@ -47,7 +47,6 @@ blinking = "expand"              # Blinking: "blink" / "smooth" (fades out and b
 table = true                     # Open CSV / TSV as a table (false for the text view; per tab: the language menu or :set table / notable)
 
 [files]
-read_only_tracked = false        # Open files tracked by git read-only (click the lock in the status bar to edit)
 final_newline = "keep"           # When saving a file that does not end with a newline: "keep" / "add" (adds one to the text too; undo removes it)
 
 [log]

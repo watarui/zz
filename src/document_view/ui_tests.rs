@@ -61,7 +61,6 @@ mod table_frozen_columns;
 mod table_header_row;
 mod table_search_cells;
 mod table_sort_bar;
-mod tracked_read_only;
 mod user_shortcuts;
 mod view_toggles;
 mod vim_macros;

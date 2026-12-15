@@ -427,7 +427,7 @@ impl TextTab {
     }
 
     /// Core の入口を呼ぶ前に、最後に描いた画面の見えている範囲と折り返した行の段（`H` `L` `Ctrl-F` `gj` など）と、
-    /// テキストを変える操作を通すか（読み取り専用のタブ・git の状態を待っている間は止める）を渡す
+    /// テキストを変える操作を通すか（読み取り専用のタブなどでは止める）を渡す
     fn prepare(&mut self, cx: &App) {
         let pane = self.pane.read(cx);
         self.editor.set_screen(pane.viewport(), pane.screen_rows());

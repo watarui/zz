@@ -311,8 +311,8 @@ impl TextTab {
                 DocumentEffect::Notify(notice) => self.notice(notice),
                 // 言語が変わった: 本文の画面に今の言語で色を付け直してもらう
                 DocumentEffect::Highlight => highlight = true,
-                // 折り返しは、下で見せ方と一緒に渡し直す。git の状態はこのタブでは待たない
-                DocumentEffect::TurnOffSoftWrap | DocumentEffect::WaitForGit { .. } => {}
+                // 折り返しは、下で見せ方と一緒に渡し直す
+                DocumentEffect::TurnOffSoftWrap => {}
             }
         }
         if highlight {

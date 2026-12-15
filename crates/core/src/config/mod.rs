@@ -125,21 +125,10 @@ impl Default for CsvConfig {
 }
 
 /// ファイルの記録と開き方
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct FilesConfig {
-    /// git で管理されているファイルを、読み取り専用で開く（解くのは読み取り専用の切り替え）
-    pub read_only_tracked: bool,
     /// 保存のとき、末尾に改行がなければ足すか
     pub final_newline: FinalNewline,
-}
-
-impl Default for FilesConfig {
-    fn default() -> Self {
-        Self {
-            read_only_tracked: false,
-            final_newline: FinalNewline::Keep,
-        }
-    }
 }
 
 /// 保存のとき、ファイルの末尾に改行がなければ足すか（editorconfig の `insert_final_newline`）

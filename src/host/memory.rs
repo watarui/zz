@@ -127,9 +127,6 @@ pub struct MemoryHost {
     held_write_serial: AtomicU64,
     /// git の情報（開いたパスごと）。置いていないファイルはリポジトリの外
     git_status: Mutex<HashMap<PathBuf, GitInfo>>,
-    /// git の情報を待たせているなら、渡すのを待っている結果（頼まれた順。[`MemoryHost::hold_git_status`]）。
-    /// `None` ならすぐ渡す
-    held_git_status: Mutex<Option<Vec<Delivery>>>,
     /// 待たせている保存が、待たれてから書き終えるまでの時間（[`Self::writes_take`]。既定は 0: 待てばすぐ書き終える）
     write_time: Mutex<Duration>,
     /// 裏で書いている保存を待つよう頼まれた上限（頼まれた順。[`Host::wait_for_writes`]）
@@ -146,9 +143,6 @@ pub struct MemoryHost {
     /// `zz` コマンドを入れるよう頼まれた回数
     zz_command_installs: AtomicUsize,
 }
-
-/// 待たせている裏の結果を、待っている側に渡す仕事（[`MemoryHost::release_git_status`]）
-type Delivery = Box<dyn FnOnce() + Send>;
 
 /// 止めているレーン（[`MemoryHost::hold_lane`]）
 #[derive(Default)]
@@ -222,39 +216,6 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 /// 保存の結果の置き場の、書いている状態
 fn phase_of(outcome: &WriteOutcome) -> std::sync::MutexGuard<'_, WritePhase> {
     lock(outcome.phase_mutex())
-}
-
-/// `value` を待つ Future。`held` で待たせていれば、`held` から渡すまで届かない
-fn deliver_later<T: Send + 'static>(
-    held: &Mutex<Option<Vec<Delivery>>>,
-    value: T,
-) -> HostFuture<T> {
-    let mut held = lock(held);
-    let Some(pending) = held.as_mut() else {
-        return Box::pin(std::future::ready(value));
-    };
-    let (sender, receiver) = smol::channel::bounded(1);
-    pending.push(Box::new(move || {
-        // 待っている側がもういなければ（タブを閉じた）捨てる
-        let _ = sender.try_send(value);
-    }));
-    Box::pin(async move {
-        match receiver.recv().await {
-            Ok(value) => value,
-            // 渡さないまま捨てた（テストが終わった）: 届かない
-            Err(_) => std::future::pending().await,
-        }
-    })
-}
-
-/// `held` で待たせていた結果を、頼まれた順に渡す（そのあとに頼まれたものも、また待たせる）。渡した数を返す
-fn deliver_held(held: &Mutex<Option<Vec<Delivery>>>) -> usize {
-    let pending = lock(held).as_mut().map_or_else(Vec::new, std::mem::take);
-    let count = pending.len();
-    for deliver in pending {
-        deliver();
-    }
-    count
 }
 
 /// `.` と `..` を字面の上で解く（`/w/sub/../a.txt` → `/w/a.txt`）
@@ -1007,17 +968,6 @@ impl MemoryHost {
         }
     }
 
-    /// git の情報を、[`Self::release_git_status`] まで渡さずに待たせる（git の状態が届く前の編集を確かめる）。
-    /// 渡す値は頼まれたときのもの
-    pub fn hold_git_status(&self) {
-        lock(&self.held_git_status).get_or_insert_with(Vec::new);
-    }
-
-    /// 待たせていた git の情報を、頼まれた順に渡す（そのあとに頼まれたものも、また待たせる）。渡した数を返す
-    pub fn release_git_status(&self) -> usize {
-        deliver_held(&self.held_git_status)
-    }
-
     /// 止めているレーンで書き始めて止まっている保存が、OS から直に終了を頼まれたときなどにブロックして待たれてから
     /// 書き終えるまでの時間（本物の時間は進めない。[`Host::wait_for_writes`] の上限を足していき、届いたら書く）。上限より長く
     /// すると、待ち終えても書き終えない（応答しないディスク）。待たれる前に [`Self::release_lane`] で書くこともできる
@@ -1467,11 +1417,10 @@ impl Host for MemoryHost {
         self.pending(command.to_string(), input)
     }
 
-    /// 置いた情報を返す（本物と同じく、待つのは画面のスレッドで）。待たせていれば、渡すまで届かない
-    /// （[`MemoryHost::hold_git_status`]）
+    /// 置いた情報を返す（本物と同じく、待つのは画面のスレッドで）
     fn git_status(&self, path: &Path) -> HostFuture<Option<GitInfo>> {
         let info = lock(&self.git_status).get(path).cloned();
-        deliver_later(&self.held_git_status, info)
+        Box::pin(std::future::ready(info))
     }
 
     fn git_head_contents(&self, path: &Path) -> HostFuture<Result<Vec<u8>, String>> {
