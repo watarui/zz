@@ -14,6 +14,9 @@
 //! [`HeadlessEditor::selection_shape`] の塗り方で描き、カーソルを主の選択の `head` に描く。Vim に渡す選択と、
 //! 読む関数（[`HeadlessEditor::selection()`] など）が返す範囲は、エディタの形（カーソルの文字の後ろまで・いつも
 //! 前向き・矩形選択は上の行の範囲が先頭）に直したもの
+//!
+//! 外から届く行（`:r` の中身・`:{範囲}!` の出力）は、Shell が読んで・動かして、届いたものをここで当てる
+//! （[`incoming`]）
 
 use std::ops::Range;
 
@@ -41,8 +44,14 @@ use crate::text::{
 };
 use crate::transform::typing::after_line_break_at_cursors;
 
+mod incoming;
+
+pub use incoming::{IncomingLines, Received};
+
 #[cfg(test)]
 mod find_bar_tests;
+#[cfg(test)]
+mod incoming_tests;
 #[cfg(test)]
 mod outside_tests;
 #[cfg(test)]
@@ -1602,6 +1611,7 @@ impl HeadlessEditor {
                 | VimEffect::WriteCopy { .. }
                 | VimEffect::SaveAs { .. }
                 | VimEffect::Revert
+                // ファイルを読む・外部コマンドを動かすのは呼ぶ側。届いた行は [`Self::receive_lines`] で当てる
                 | VimEffect::InsertLines { .. }
                 | VimEffect::RunExternal(_)
                 | VimEffect::FilterThroughExternal { .. }

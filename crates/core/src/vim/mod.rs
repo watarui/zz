@@ -41,7 +41,9 @@ pub use guide::{
     CONTENT_ROWS, GuideContent, GuideEntry, GuideSection, KEY_GUIDE_DELAY, KeyGuide,
     LEADER_GUIDE_DELAY, PREVIEW_WIDTH, Waiting,
 };
-pub use headless::{Editing, GraphemeWrap, Handled, HeadlessEditor, Pressed, Taken};
+pub use headless::{
+    Editing, GraphemeWrap, Handled, HeadlessEditor, IncomingLines, Pressed, Received, Taken,
+};
 pub use highlight::SearchHighlight;
 pub use input::{Event, SelectionHead, View, Viewport, VisibleLines};
 pub use input::{ScreenRows, Wrap, WrappedRows};

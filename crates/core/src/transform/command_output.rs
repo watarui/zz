@@ -4,10 +4,17 @@
 //! 差し込む・置き換えるための文字列に直す・待っている間に変わったテキストにまだ当てられるかを決める・
 //! ステータスバーに出す 1 行にする、の total function だけを置く。
 
+use std::ops::Range;
+
+use crate::i18n::Message;
 use crate::text::{TextSource, first_difference, line_end};
 
 /// `:!` の出力をステータスバーに出すときの長さの上限（文字）
 pub(crate) const OUTPUT_PREVIEW: usize = 200;
+
+/// 外部コマンドの出力・読んだファイルを待っている間にテキストが変わって、当てなかったときの知らせ（英語）
+pub const TEXT_CHANGED_WHILE_WAITING: &str =
+    "The text changed while waiting, so the result was not applied";
 
 /// `:r` で差し込むもの: 差し込む文字列と、差し込んだあとのカーソルの位置
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -70,6 +77,25 @@ pub fn output_preview(output: &str) -> Option<String> {
     }
 }
 
+/// `:!` の出力をステータスバーに出す知らせ（[`output_preview`]。空白しかなければ「出力なし」）
+#[must_use]
+pub fn output_notice(output: &str) -> Message {
+    output_preview(output).map_or_else(
+        || Message::new("(no output)"),
+        |preview| crate::message!("{}", preview),
+    )
+}
+
+/// `range` を長さ `inserted` の文字列に置き換えたあとの、`offset` の所（範囲の後ろならずらし、範囲の中なら範囲の頭）
+#[must_use]
+pub fn moved_through(offset: usize, range: &Range<usize>, inserted: usize) -> usize {
+    if offset >= range.end {
+        offset - range.len() + inserted
+    } else {
+        offset.min(range.start)
+    }
+}
+
 /// `:{範囲}!` の出力を、置き換える範囲の末尾に合わせる。
 ///
 /// 範囲が改行で終わっていた（`had_newline`）なら、空でない出力の末尾に改行を補う。
@@ -111,6 +137,27 @@ mod tests {
         assert!(preview.ends_with('…'));
         let exact = "x".repeat(OUTPUT_PREVIEW);
         assert_eq!(output_preview(&exact), Some(exact));
+    }
+
+    /// `:!` の知らせは出力の 1 行。空白しかなければ「出力なし」
+    #[test]
+    fn output_notice_says_when_there_is_no_output() {
+        assert_eq!(output_notice("a\nb\n").to_string(), "a ⏎ b");
+        assert_eq!(output_notice(" \n").to_string(), "(no output)");
+    }
+
+    /// 置き換えた範囲の後ろの位置は長さの差だけずれ、範囲の中の位置は範囲の頭へ、前の位置は動かない
+    #[test]
+    fn moved_through_shifts_only_what_is_after_the_range() {
+        assert_eq!(moved_through(10, &(4..6), 5), 13);
+        assert_eq!(moved_through(6, &(4..6), 0), 4);
+        assert_eq!(moved_through(5, &(4..6), 9), 4);
+        assert_eq!(moved_through(2, &(4..6), 9), 2);
+        assert_eq!(
+            moved_through(4, &(4..4), 3),
+            7,
+            "差し込んだ所の位置は後ろへ"
+        );
     }
 
     #[test]
