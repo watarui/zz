@@ -7,7 +7,6 @@
 //! テストは機能ごとに `ui_tests/` の下のファイルに分け、補助関数は `super::` で使う。
 
 mod against_core;
-mod background_io;
 mod body_menu;
 mod change_marks;
 mod clipboard_keys;

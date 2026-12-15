@@ -1589,6 +1589,7 @@ fn dragging_below_the_pane_scrolls(cx: &mut TestAppContext) {
     assert_eq!(mode(&tab, cx), ModeKind::Visual);
 }
 
+mod background_io;
 mod base_folder;
 mod blink;
 mod change_mark_press;
