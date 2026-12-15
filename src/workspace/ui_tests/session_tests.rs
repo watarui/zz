@@ -213,7 +213,7 @@ fn an_excel_style_csv_turned_into_plain_text_keeps_its_line_endings_after_a_rest
     );
 }
 
-/// 書き出す本文は、画面を作ったタブのエディタコンポーネントの Rope をそのまま渡す（画面のスレッドで全文を
+/// 書き出す本文は、画面を作ったタブの、画面のないエディタが持つ Rope をそのまま渡す（画面のスレッドで全文を
 /// 写さない）。書き出したあとに打っても、書き出した本文は変わらない。そのセッションから戻すと、どのタブの本文も戻る
 #[gpui_kit::test]
 fn the_session_takes_the_rope_without_copying_the_text(cx: &mut TestAppContext) {

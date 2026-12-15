@@ -66,7 +66,7 @@ use invisibles::InvisibleMarks;
 use shape::{ShapedPiece, Shapes, Typeface, shape_piece};
 use zz_core::layout::positions::ShapedRun;
 
-/// 行の高さ（字の大きさに対する割合。エディタコンポーネントと同じ）
+/// 行の高さ（字の大きさに対する割合）
 const LINE_HEIGHT: f32 = 1.5;
 
 /// 本文の上の空き（px）

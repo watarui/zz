@@ -121,7 +121,7 @@ impl Workspace {
     /// まだ画面を作っていないタブは、戻したときの中身をそのまま残す。裏で保存を書いているタブは `writing` のとおり
     /// （[`WritingTabs`]）。作った中身は、次に書いているタブの前の中身として覚える。
     ///
-    /// 保存していないタブの全文は、エディタコンポーネントの Rope の clone（O(1)。
+    /// 保存していないタブの全文は、画面のないエディタが持つ Rope の clone（O(1)。
     /// [`SessionText::Live`]）で渡し、画面のスレッドでは写さない
     /// （書くのは裏のスレッドで、本文が変わったタブだけ塊ごとに流す。`session.snapshot` のスパンで測る）
     fn session(&mut self, writing: WritingTabs, cx: &App) -> Session {

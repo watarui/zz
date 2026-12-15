@@ -628,7 +628,7 @@ fn selected_range(tab: &Entity<TextTab>, cx: &mut VisualTestContext) -> std::ops
 }
 
 /// 前へ選んだ Visual モードのまま戻って読み直すと、Vim のカーソル（選択の動かしていた側の端、`n`）の行と列を
-/// 保つ。エディタコンポーネントのカーソル（選択の後ろの端、`w` の後ろ）ではない
+/// 保つ。エディタの形の選択の後ろの端（`w` の後ろ）ではない
 #[gpui_kit::test]
 fn returning_reloads_and_keeps_the_moving_end_of_a_backward_visual_selection(
     cx: &mut TestAppContext,
@@ -639,7 +639,7 @@ fn returning_reloads_and_keeps_the_moving_end_of_a_backward_visual_selection(
 }
 
 /// 後ろへ選んだ Visual モードのまま戻って読み直すと、Vim のカーソル（動かしていた側の端の `w`）の行と列を保つ。
-/// エディタコンポーネントのカーソル（`w` の後ろ）ではない
+/// エディタの形の選択の動く側の端（`w` の後ろ）ではない
 #[gpui_kit::test]
 fn returning_reloads_and_keeps_the_moving_end_of_a_forward_visual_selection(
     cx: &mut TestAppContext,
@@ -665,7 +665,7 @@ fn returning_reloads_and_keeps_the_head_of_a_selected_match(cx: &mut TestAppCont
     assert_eq!((after.as_str(), mode), ("3:1", ModeKind::Normal));
 }
 
-/// Vim を使わないときは、エディタコンポーネントのカーソル（一致の後ろ）の行と列を保つ
+/// Vim を使わないときは、エディタのカーソル（選択の動く側の端で、一致の後ろ）の行と列を保つ
 #[gpui_kit::test]
 fn without_vim_returning_reloads_and_keeps_the_cursor_after_a_selected_match(
     cx: &mut TestAppContext,

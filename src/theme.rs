@@ -717,10 +717,9 @@ fn mono_font_fallbacks(cx: &App) -> Option<FontFallbacks> {
     cx.try_global::<MonoFontExtras>()?.fallbacks.clone()
 }
 
-/// テーマの等幅フォントで字を書く要素（エディタコンポーネント・表・キーの名前）に、本文のフォントにない字を
-/// 借りるフォントを当てる（中の要素にも効く）。Linux では借りるものがなくても空の一覧を当て、外側の
-/// UI の借り先（[`UiFallbacks`]。等幅でない）を受け継がないようにする。ほかの OS では、設定に書いた借り先が
-/// なければ何も変えない
+/// テーマの等幅フォントで字を書く要素（本文の画面・表）に、本文のフォントにない字を借りるフォントを当てる（中の
+/// 要素にも効く）。Linux では借りるものがなくても空の一覧を当て、外側の UI の借り先（[`UiFallbacks`]。等幅でない）
+/// を受け継がないようにする。ほかの OS では、設定に書いた借り先がなければ何も変えない
 pub trait MonoFallbacks: Styled + Sized {
     #[must_use]
     fn mono_fallbacks(mut self, cx: &App) -> Self {
@@ -1014,7 +1013,7 @@ fn overlay(
     let font_size = editor.font_size as f32;
     theme.mono_font_size = px(font_size);
 
-    // エディタコンポーネントが描くカーソル（入力欄・Insert モードの縦線）の点滅
+    // 上流の入力欄（検索バー・パレットなど）が描くカーソルの点滅
     theme.cursor_blink = if config.cursor.blinking == CursorBlinking::Solid {
         CursorBlink::steady()
     } else {

@@ -114,7 +114,8 @@ fn bundled_themes_color_every_vim_mode() {
 }
 
 /// 同梱のテーマはどれも、Markdown の箇条書きの印（`-` `*` `1.`）・区切り・強調を塗る。名前がなければ `.` の前の
-/// 名前（`punctuation` など）に戻って引くので、エディタコンポーネントと同じ引き方で確かめる
+/// 名前（`punctuation` など）に戻って引くので、本文の画面が色を引くときと同じ引き方（テーマの `syntax.style`）で
+/// 確かめる
 #[test]
 fn bundled_themes_style_markdown_lists_and_emphasis() {
     const NAMES: [&str; 5] = [
