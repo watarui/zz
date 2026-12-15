@@ -20,7 +20,7 @@ use zz_core::vim::ModeKind;
 use super::super::testing::{open_file_alone, open_window, selected_tab, text_pane_config};
 use super::super::{TextTab, TextTabEvent};
 use super::{message, mode, open_path, text};
-use crate::actions::{OpenDiffHere, PreviousTab, RevertChangeHere, TogglePreview, ToggleReadOnly};
+use crate::actions::{OpenDiffHere, PreviousTab, RevertChangeHere, TogglePreview};
 use crate::host::memory::MemoryHost;
 use crate::registry::Compare;
 use crate::test_support::{LogLine, act, capture_log, keys, render};
@@ -409,25 +409,6 @@ fn the_mark_menu_items_do_nothing_once_the_mark_is_gone(cx: &mut TestAppContext)
             "change_marks.revert_refused reason=no_mark",
             "change_marks.open_refused reason=no_mark"
         ]
-    );
-}
-
-/// 読み取り専用のタブでは、印のメニューの「この変更を戻す」も戻さず、止めたことを知らせる
-#[gpui_kit::test]
-fn read_only_blocks_revert_change_here(cx: &mut TestAppContext) {
-    let (tab, cx) = edited_alone(cx);
-    act(cx, ToggleReadOnly);
-    act(
-        cx,
-        RevertChangeHere {
-            row: 1,
-            half: RowHalf::Upper,
-        },
-    );
-    assert_eq!(text(&tab, cx), EDITED);
-    assert_eq!(
-        message(&tab, cx).as_deref(),
-        Some("Cannot edit: the tab is read-only")
     );
 }
 

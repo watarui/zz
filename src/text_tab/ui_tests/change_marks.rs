@@ -26,9 +26,7 @@ use zz_core::vim::ModeKind;
 use super::super::TextTab;
 use super::super::testing::{open_file_alone, open_window, selected_tab, text_pane_config};
 use super::{message, open_path, open_text, text};
-use crate::actions::{
-    NextDiffChange, PreviousDiffChange, RevertChange, TogglePreview, ToggleReadOnly,
-};
+use crate::actions::{NextDiffChange, PreviousDiffChange, RevertChange, TogglePreview};
 use crate::host::memory::MemoryHost;
 use crate::test_support::{act, keys, render};
 
@@ -619,22 +617,4 @@ fn reverting_gives_the_base_byte_for_byte(cx: &mut TestAppContext) {
             "{name}: 保存したファイル"
         );
     }
-}
-
-/// 読み取り専用のタブでは、カーソルの行に印があっても戻さず、止めたことを知らせる。読み取り専用をやめれば戻す
-#[gpui_kit::test]
-fn read_only_blocks_revert_this_change(cx: &mut TestAppContext) {
-    let (tab, cx) = open_file(cx, "cat cat\n", text_pane_config());
-    keys(cx, "x");
-    pause(cx);
-    act(cx, ToggleReadOnly);
-    act(cx, RevertChange);
-    assert_eq!(text(&tab, cx), "at cat\n");
-    assert_eq!(
-        message(&tab, cx).as_deref(),
-        Some("Cannot edit: the tab is read-only")
-    );
-    act(cx, ToggleReadOnly);
-    act(cx, RevertChange);
-    assert_eq!(text(&tab, cx), "cat cat\n");
 }

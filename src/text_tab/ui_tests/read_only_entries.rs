@@ -11,16 +11,21 @@ use std::sync::Arc;
 
 use gpui_kit::base::input::{Cut, Paste, Undo};
 use gpui_kit::{TestAppContext, VisualTestContext};
+use zz_core::app::change_marks::{COMPUTE_DELAY, RowHalf};
 use zz_core::app::status_notice::Severity;
 use zz_core::config::{AppConfig, KeyStyle};
 
 use super::super::testing::{open_window, selected_tab, summary, text_pane_config};
 use super::{open_path, text};
-use crate::actions::{DeleteRows, InsertRowBelow, OpenSort, ToggleReadOnly};
+use crate::actions::{
+    DeleteRows, InsertRowBelow, OpenSort, RevertChange, RevertChangeHere, ToggleReadOnly,
+};
 use crate::find_bar::{PATTERN_ID, REPLACEMENT_ID};
 use crate::host::memory::MemoryHost;
 use crate::table_pane::SortAscending;
-use crate::test_support::{act, click, clipboard_key, input, keys, press, primary, set_clipboard};
+use crate::test_support::{
+    act, click, clipboard_key, input, keys, press, primary, render, set_clipboard,
+};
 
 /// 止めたときの知らせ
 const BLOCKED: &str = "Cannot edit: the tab is read-only";
@@ -98,6 +103,14 @@ fn indent(cx: &mut VisualTestContext) {
         "ctrl-]"
     };
     press(cx, key);
+}
+
+/// 1 行目を変え（`x`）、変更箇所の印を計算し終えるまで待って描く
+fn edit_and_wait_for_marks(cx: &mut VisualTestContext) {
+    keys(cx, "x");
+    cx.executor().advance_clock(COMPUTE_DELAY);
+    cx.run_until_parked();
+    render(cx);
 }
 
 /// 入口ごとのテストを作る。**この呼び出しが入口の一覧そのもの**で、入口を 1 つ足せばテストが 1 本増える
@@ -406,6 +419,37 @@ read_only_entries! {
         after: |_, cx| press(cx, &primary("z")),
         notifies: true,
     }
+    // Linux の、Vim を切っている本文の切り取り・貼り付け・やり直すのキー
+    #[cfg(target_os = "linux")]
+    read_only_blocks_ctrl_x_without_vim {
+        file: "a.txt",
+        text: "cat cat\n",
+        configure: without_vim,
+        before: |_, cx| keys(cx, "<s-right>"),
+        after: |_, cx| press(cx, "ctrl-x"),
+        notifies: true,
+    }
+    #[cfg(target_os = "linux")]
+    read_only_blocks_ctrl_v_without_vim {
+        file: "a.txt",
+        text: "cat cat\n",
+        configure: without_vim,
+        before: |_, cx| set_clipboard(cx, "Z"),
+        after: |_, cx| press(cx, "ctrl-v"),
+        notifies: true,
+    }
+    #[cfg(target_os = "linux")]
+    read_only_blocks_ctrl_y_without_vim {
+        file: "a.txt",
+        text: "cat cat\n",
+        configure: without_vim,
+        before: |_, cx| {
+            keys(cx, "x");
+            press(cx, "ctrl-z");
+        },
+        after: |_, cx| press(cx, "ctrl-y"),
+        notifies: true,
+    }
     read_only_blocks_typing_without_vim {
         file: "a.txt",
         text: "cat cat\n",
@@ -536,6 +580,30 @@ read_only_entries! {
         configure: without_vim,
         before: nothing,
         after: |_, cx| keys(cx, "<s-tab>"),
+        notifies: true,
+    }
+    // 変更箇所の印の変更を戻す（パレットのコマンドと、印の右クリックメニューの項目。保存済みと比べた印を計算し終えて
+    // から）
+    read_only_blocks_revert_this_change {
+        file: "a.txt",
+        text: "cat cat\n",
+        configure: with_vim,
+        before: |_, cx| edit_and_wait_for_marks(cx),
+        after: |_, cx| act(cx, RevertChange),
+        notifies: true,
+    }
+    read_only_blocks_revert_change_here {
+        file: "a.txt",
+        text: "cat cat\n",
+        configure: with_vim,
+        before: |_, cx| edit_and_wait_for_marks(cx),
+        after: |_, cx| {
+            let here = RevertChangeHere {
+                row: 0,
+                half: RowHalf::Upper,
+            };
+            act(cx, here);
+        },
         notifies: true,
     }
     read_only_blocks_committed_ime_text_without_vim {
