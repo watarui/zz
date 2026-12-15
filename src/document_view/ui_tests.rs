@@ -12,12 +12,10 @@ mod column_colors;
 #[cfg(target_os = "linux")]
 mod control_aliases;
 mod external_change;
-mod mode_badge;
 mod normal_mode_selection;
 mod read_only_entries;
 mod ruler;
 mod scroll_margin;
-mod status_position;
 mod table_a1;
 mod table_basic;
 mod table_column_lines;

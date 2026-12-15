@@ -67,14 +67,6 @@ fn line_and_column(text: &Rope, offset: usize, tab_width: TabWidth) -> (usize, u
 /// 最後に数えた位置と、その行と列。テキストを変えたときは捨てる（`forget_text_copy`）
 pub(super) type PositionMemo = Memo<CountedAt, (usize, usize)>;
 
-#[cfg(test)]
-impl DocumentView {
-    /// ステータスバーの行と列を数えた回数
-    pub(super) fn status_position_count(&self) -> usize {
-        self.status_position.counted()
-    }
-}
-
 impl DocumentView {
     /// ステータスバーを外側に任せる（[`Self::render_status_bar`] を外側が呼んで描く）
     pub fn delegate_status_bar(&mut self, cx: &mut Context<Self>) {
@@ -108,12 +100,6 @@ impl DocumentView {
     /// モード表示に出すモード（Vim を使わないときは `None`。表示はキーボードのアイコン）
     fn badge_mode(&self, cx: &App) -> Option<ModeKind> {
         self.active_vim().map(|_| self.shown_mode(cx))
-    }
-
-    /// モード表示を描く色（Vim が OFF のときは `None`。テストで、描く色を確かめる）
-    #[cfg(test)]
-    pub(super) fn mode_badge(&self, cx: &App) -> Option<zz_core::config::mode_colors::Badge> {
-        crate::theme::mode_badge(self.badge_mode(cx)?, cx)
     }
 
     /// ステータスバー左のモード表示（[`crate::status_parts::mode_badge`]）

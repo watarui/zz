@@ -8,6 +8,7 @@ use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{Entity, ScrollDelta, TestAppContext, VisualTestContext, point, px};
 use zz_core::app::status_notice::Severity;
 use zz_core::encoding::{LineEnding, TextEncoding};
+use zz_core::vim::ModeKind;
 
 use super::super::TextTab;
 use super::super::status_bar::{NEW_FILE_ID, POSITION_ID, SUMMARY_ID};
@@ -424,4 +425,102 @@ fn the_language_menu_changes_the_language_of_the_tab(cx: &mut TestAppContext) {
     choose_language(cx, "JSON");
     assert_eq!(tab.read_with(cx, |tab, _| tab.language_name()), "JSON");
     assert_eq!(text(&tab, cx), "{\"a\": 1}\n");
+}
+
+// MARK: 位置とモード表示
+
+/// 列のタブの位置は、そのタブのタブの幅で決まる（`:set ts` で変えたら数え直す）。テキストを変えても数え直す
+#[gpui_kit::test]
+fn the_column_follows_the_tab_width_and_edits(cx: &mut TestAppContext) {
+    let (tab, cx) = open(cx, "ab\tc\n");
+    keys(cx, ":set ts=4<enter>$");
+    assert_eq!(position(&tab, cx), "1:5", "{}", summary(&tab, cx));
+    keys(cx, ":set ts=8<enter>");
+    assert_eq!(position(&tab, cx), "1:9", "{}", summary(&tab, cx));
+    // タブ文字を消すと、行末の列が前へずれる
+    keys(cx, "hx$");
+    assert_eq!(position(&tab, cx), "1:3", "{}", summary(&tab, cx));
+}
+
+/// 選んでいる間も、ブロックカーソルを描いている文字の位置を出す（選択の端（カーソルの文字の後ろ）ではない。
+/// Neovim のルーラーと同じ数）
+#[gpui_kit::test]
+fn selecting_shows_the_cursor_position(cx: &mut TestAppContext) {
+    let (tab, cx) = open(cx, "hello world\nsecond\n");
+    keys(cx, "wve");
+    assert_eq!(position(&tab, cx), "1:11");
+    // 短い行へ移ると、Visual モードでは行の最後の文字の後ろ（改行の上）に止まる
+    keys(cx, "j");
+    assert_eq!(position(&tab, cx), "2:7");
+    keys(cx, "<esc>");
+    assert_eq!(position(&tab, cx), "2:6");
+}
+
+/// Vim を使わないときは、選択の動く側の端（文字の間のカーソル）の位置
+#[gpui_kit::test]
+fn selecting_without_vim_shows_the_caret_position(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let mut config = text_pane_config();
+    config.keymap = zz_core::config::KeyStyle::Plain;
+    let (workspace, cx) = open_window(cx, &host, Some(untitled_session("hello world\n")), config);
+    let tab = selected_tab(&workspace, cx);
+    cx.update(|window, cx| {
+        window.press("shift-right", cx);
+        window.press("shift-right", cx);
+    });
+    assert_eq!(position(&tab, cx), "1:3", "{}", summary(&tab, cx));
+}
+
+/// Vim の `ga` `g8` は、カーソルの文字の番号・UTF-8 のバイトをステータスバーの知らせに出す（エラーの色にしない）
+#[gpui_kit::test]
+fn ga_and_g8_show_the_character_under_the_cursor(cx: &mut TestAppContext) {
+    let (tab, cx) = open(cx, "a€\n");
+    keys(cx, "lga");
+    assert_eq!(
+        notice(&tab, cx),
+        Some((
+            "<€> 8364, Hex 20ac, Octal 20254".to_string(),
+            Severity::Info
+        ))
+    );
+    keys(cx, "g8");
+    assert_eq!(
+        notice(&tab, cx),
+        Some(("e2 82 ac".to_string(), Severity::Info))
+    );
+}
+
+/// モード表示は Vim の今のモード（色はモードごとにテーマが決める）
+#[gpui_kit::test]
+fn the_badge_follows_each_vim_mode(cx: &mut TestAppContext) {
+    let (tab, cx) = open(cx, "one two\nthree\n");
+    for (typed, expected) in [
+        ("", ModeKind::Normal),
+        ("i", ModeKind::Insert),
+        ("<esc>R", ModeKind::Replace),
+        ("<esc>v", ModeKind::Visual),
+        ("<esc>V", ModeKind::VisualLine),
+        ("<esc><c-v>", ModeKind::VisualBlock),
+        ("<esc>:", ModeKind::CommandLine),
+    ] {
+        keys(cx, typed);
+        assert_eq!(
+            tab.read_with(cx, TextTab::badge_mode),
+            Some(expected),
+            "{typed}"
+        );
+    }
+}
+
+/// Vim を使わないときは、モード表示に色を付けない（モードを持たない）
+#[gpui_kit::test]
+fn the_badge_has_no_mode_when_vim_is_off(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let mut config = text_pane_config();
+    config.keymap = zz_core::config::KeyStyle::Plain;
+    let (workspace, cx) = open_window(cx, &host, Some(untitled_session("one\n")), config);
+    let tab = selected_tab(&workspace, cx);
+    assert_eq!(tab.read_with(cx, TextTab::badge_mode), None);
+    render(cx);
+    assert!(drawn(cx, MODE_BADGE_ID));
 }
