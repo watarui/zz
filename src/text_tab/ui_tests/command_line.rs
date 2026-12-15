@@ -309,3 +309,18 @@ fn norm_does_not_ask_for_the_palette_for_a_command_line_in_its_keys(cx: &mut Tes
     keys(cx, "x");
     assert_eq!(text(&tab, cx), "x a\nb a\n b\n");
 }
+
+/// パレットで決めた Ex コマンドは、記録しているマクロに入る。再生するとパレットを開かずに実行し、終えたら
+/// Normal モードに戻っている
+#[gpui_kit::test]
+fn a_macro_with_a_command_line_replays_without_opening_the_palette(cx: &mut TestAppContext) {
+    let (workspace, tab, cx) = open(cx, "a,b\nc,d\ne,f\n");
+    keys(cx, "qa:s/,/;/<enter>jq");
+    let asked = palette_requests(&tab, cx);
+    keys(cx, "@a@@");
+    let shown = summary(&tab, cx);
+    assert_eq!(text(&tab, cx), "a;b\nc;d\ne;f\n", "{shown}");
+    assert!(asked.borrow().is_empty(), "{shown}");
+    assert!(!palette_open(&workspace, cx));
+    assert_eq!(mode(&tab, cx), ModeKind::Normal, "{shown}");
+}

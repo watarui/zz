@@ -24,9 +24,6 @@ use zz_core::text::{RopeText, TextSource};
 #[derive(Default)]
 pub(super) struct TextCopy {
     latest: Cell<Option<Copied>>,
-    /// 写した回数（テストで、同じ版を写し直していないかを見る）
-    #[cfg(test)]
-    copies: Cell<usize>,
 }
 
 #[derive(Clone)]
@@ -42,13 +39,9 @@ impl TextCopy {
             .latest
             .take()
             .filter(|copied| copied.generation == generation && copied.text.len() == rope.len())
-            .unwrap_or_else(|| {
-                #[cfg(test)]
-                self.copies.set(self.copies.get() + 1);
-                Copied {
-                    generation,
-                    text: copy(rope),
-                }
+            .unwrap_or_else(|| Copied {
+                generation,
+                text: copy(rope),
             });
         let text = copied.text.clone();
         self.latest.set(Some(copied));
@@ -58,12 +51,6 @@ impl TextCopy {
     /// 写しを捨てる（テキストが変わった・変わったかもしれない）
     pub(super) fn forget(&self) {
         self.latest.take();
-    }
-
-    /// これまでに写した回数
-    #[cfg(test)]
-    pub(super) fn copies(&self) -> usize {
-        self.copies.get()
     }
 }
 

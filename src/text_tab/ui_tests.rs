@@ -1603,6 +1603,7 @@ mod external_change;
 mod find_bar;
 mod git;
 mod large_text;
+mod leader;
 #[cfg(target_os = "linux")]
 mod linux_edit_keys;
 mod looks;
