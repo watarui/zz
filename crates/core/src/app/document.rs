@@ -11,8 +11,8 @@
 //! - 表示の切り替え（折り返し・行番号・不可視文字・言語の色付け）は「設定ファイルに従う」「このタブだけ ON / OFF」の 3 つ。
 //!   タブの幅は「設定ファイルに従う」か「このタブだけの幅」。
 //!   設定ファイルを読み直しても、このタブで切り替えたものは保つ。
-//! - 開いたときのテキストが重い（[`LARGE_TEXT_BYTES`] を超える・[`crate::layout::LONG_LINE_BYTES`] を超える行がある）
-//!   タブは、このタブで切り替えていなければ折り返さない（[`TextWeight`]）。
+//! - 開いたときのテキストに [`crate::layout::LONG_LINE_BYTES`] を超える行があるタブは折り返さず、
+//!   [`LARGE_TEXT_BYTES`] を超えるタブは言語の色を付けない。どちらも、このタブで切り替えていなければ（[`TextWeight`]）。
 //! - ファイルを読んだとき・保存したときのディスクの印（[`DiskStamp`]）を覚え、今の印と比べてほかで書き換えられたかを
 //!   決める（[`Document::changed_elsewhere`]。印を取るのは Shell）。保存の前なら書かずに止め
 //!   （[`Document::judge_save`]）、タブに戻ったときなら、保存していない変更もやり直せる段もなければ読み直し、
@@ -32,74 +32,6 @@ pub use disk::{
     WriteIf,
 };
 pub use weight::{HugeLine, LARGE_TEXT_BYTES, LineLength, TextSize, TextWeight};
-
-/// 重いので切ったもの（[`DocumentNotice::LargeText`]。[`Document::opening_notice`] は、どれかが `true` のときだけ
-/// 作る）
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct TurnedOff {
-    /// 折り返し（設定では折り返す）
-    pub soft_wrap: bool,
-    /// 不可視文字
-    pub invisibles: bool,
-    /// 言語の色付け（色のある言語で、CSV / TSV の列の色ではない）
-    pub highlight: bool,
-}
-
-impl TurnedOff {
-    /// 切ったものがあるか
-    #[must_use]
-    pub const fn any(self) -> bool {
-        self.soft_wrap || self.invisibles || self.highlight
-    }
-
-    /// 知らせの文: 切ったものと、それぞれの戻し方（Vim なら `:set`、使わないならコマンドパレットの項目）。
-    /// パレットの項目の名前は、コマンドの表（Shell の `registry`）と合わせる
-    const fn message(self, keymap: KeyStyle) -> Message {
-        use KeyStyle::{Plain, Vim};
-        let text = match (self.soft_wrap, self.invisibles, self.highlight, keymap) {
-            // 何も切っていなければ知らせを作らないので、すべてと同じ文にしておく
-            (true, true, true, Vim) | (false, false, false, Vim) => {
-                "Large text: soft wrap, invisibles and syntax highlighting are off. To turn on: :set wrap, :set list, :set syntax"
-            }
-            (true, true, false, Vim) => {
-                "Large text: soft wrap and invisibles are off. To turn on: :set wrap, :set list"
-            }
-            (true, false, true, Vim) => {
-                "Large text: soft wrap and syntax highlighting are off. To turn on: :set wrap, :set syntax"
-            }
-            (false, true, true, Vim) => {
-                "Large text: invisibles and syntax highlighting are off. To turn on: :set list, :set syntax"
-            }
-            (true, false, false, Vim) => "Large text: soft wrap is off. To turn on: :set wrap",
-            (false, true, false, Vim) => "Large text: invisibles are off. To turn on: :set list",
-            (false, false, true, Vim) => {
-                "Large text: syntax highlighting is off. To turn on: :set syntax"
-            }
-            (true, true, true, Plain) | (false, false, false, Plain) => {
-                "Large text: soft wrap, invisibles and syntax highlighting are off. To turn on: \"Toggle Soft Wrap\", \"Toggle Invisibles\", \"Toggle Syntax Highlighting\" in the palette"
-            }
-            (true, true, false, Plain) => {
-                "Large text: soft wrap and invisibles are off. To turn on: \"Toggle Soft Wrap\", \"Toggle Invisibles\" in the palette"
-            }
-            (true, false, true, Plain) => {
-                "Large text: soft wrap and syntax highlighting are off. To turn on: \"Toggle Soft Wrap\", \"Toggle Syntax Highlighting\" in the palette"
-            }
-            (false, true, true, Plain) => {
-                "Large text: invisibles and syntax highlighting are off. To turn on: \"Toggle Invisibles\", \"Toggle Syntax Highlighting\" in the palette"
-            }
-            (true, false, false, Plain) => {
-                "Large text: soft wrap is off. To turn on: \"Toggle Soft Wrap\" in the palette"
-            }
-            (false, true, false, Plain) => {
-                "Large text: invisibles are off. To turn on: \"Toggle Invisibles\" in the palette"
-            }
-            (false, false, true, Plain) => {
-                "Large text: syntax highlighting is off. To turn on: \"Toggle Syntax Highlighting\" in the palette"
-            }
-        };
-        Message::new(text)
-    }
-}
 
 use crate::app::tab_title::TabTitle;
 use crate::config::{AppConfig, FinalNewline, KeyStyle, TabWidth};
@@ -494,10 +426,10 @@ pub enum DocumentNotice {
     ChangedOnDisk(KeyStyle),
     /// タブに戻ったときに、ほかで書き換えられていたので読み直した（保存していない変更はなかった）
     Reloaded,
-    /// 開いた（読み直して重くなった）テキストが大きいので、折り返し・不可視文字・色付けのうち [`TurnedOff`] を
-    /// 切った（[`Document::opening_notice`]）。文には切ったものの戻し方を添える。キーの流儀で書き方を変える
-    /// （Vim なら `:set`、Vim を使わないならコマンドパレットの項目）
-    LargeText(TurnedOff, KeyStyle),
+    /// 開いた（読み直して重くなった）テキストが大きいので、言語の色付けを切った（[`Document::opening_notice`]）。
+    /// 文には戻し方を添える。キーの流儀で書き方を変える（Vim なら `:set syntax`、Vim を使わないならコマンド
+    /// パレットの項目）
+    LargeText(KeyStyle),
     /// 開いた（読み直して重くなった）テキストに長い行があり、折り返していない。折り返しの戻し方を添える（書き方は
     /// [`Self::LargeText`] と同じくキーの流儀で変える）
     LongLine(KeyStyle),
@@ -550,7 +482,12 @@ impl DocumentNotice {
                 "This file was changed elsewhere after it was opened. To overwrite: \"Save (Overwrite Other Changes)\", to reload: \"Reload File\" in the palette",
             ),
             Self::Reloaded => Message::new("Reloaded: the file was changed elsewhere"),
-            Self::LargeText(off, keymap) => off.message(keymap),
+            Self::LargeText(KeyStyle::Vim) => {
+                Message::new("Large text: syntax highlighting is off. To turn on: :set syntax")
+            }
+            Self::LargeText(KeyStyle::Plain) => Message::new(
+                "Large text: syntax highlighting is off. To turn on: \"Toggle Syntax Highlighting\" in the palette",
+            ),
             Self::LongLine(KeyStyle::Vim) => {
                 Message::new("Long lines: soft wrap is off. To wrap: :set wrap")
             }
@@ -1241,16 +1178,16 @@ impl Document {
             .resolve(self.default_soft_wrap(config))
     }
 
-    /// 開いたときのテキストが重い（大きい・長い行がある）ので、折り返さずにいるか（設定では折り返すが、このタブで
-    /// 切り替えていない）。Shell がログに書く
+    /// 開いたときのテキストに長い行があるので、折り返さずにいるか（設定では折り返すが、このタブで切り替えていない）。
+    /// 長い行の知らせを出すかを決める（[`Self::opening_notice`]）
     #[must_use]
-    pub fn soft_wrap_off_for_size(&self, config: &AppConfig) -> bool {
+    pub fn soft_wrap_off_for_long_lines(&self, config: &AppConfig) -> bool {
         self.weight
             .turns_off_soft_wrap(self.options.soft_wrap, self.configured_soft_wrap(config))
     }
 
     /// タブで切り替えていないときの折り返し: 設定の値（[`Self::configured_soft_wrap`]）。ただし開いたときの
-    /// テキストが重ければ（大きい・長い行がある）折り返さない
+    /// テキストに長い行があれば折り返さない（大きさは見ない）
     fn default_soft_wrap(&self, config: &AppConfig) -> bool {
         self.weight.soft_wrap(self.configured_soft_wrap(config))
     }
@@ -1268,11 +1205,10 @@ impl Document {
             .resolve(config.editor.line_numbers)
     }
 
+    /// 不可視文字を見せるか。このタブで切り替えていなければ見せる（重さでは切らない）
     #[must_use]
     pub fn shows_invisibles(&self) -> bool {
-        self.options
-            .invisibles
-            .resolve(self.weight.shows_invisibles())
+        self.options.invisibles.resolve(true)
     }
 
     /// 言語の色を付けるか。付けないなら、Shell の本文の画面は言語の色を付けない（プレーンテキストと同じに描く）
@@ -1288,29 +1224,22 @@ impl Document {
     }
 
     /// 開いたとき・読み直して重くなったときに出す知らせ: テキストが重いので、このタブで選んでいない機能を切った。
-    /// 長い行があって折り返しを切ったなら、長い行の知らせ（大きくもあれば、大きいほうは Shell がログに書く）。
-    /// そうでなければ、大きいので切ったもの（[`TurnedOff`]）。挙げるのは本当に切ったものだけ（設定でもともと
-    /// 折り返さない・CSV / TSV の列の色・色のないプレーンテキスト・このタブで選び直したものは挙げない）。切ったものが
-    /// ない・zz が作った読むだけのタブ（差分の一覧。折り返しは差分のビューアが決める）なら出さない
+    /// 長い行があって折り返しを切ったなら、長い行の知らせ（大きくもあれば、こちらだけを出す）。そうでなければ、
+    /// 大きいので言語の色付けを切ったときに、大きいテキストの知らせ（CSV / TSV の列の色・色のないプレーンテキスト・
+    /// このタブで選び直したものは、切っていないので出さない）。切ったものがない・zz が作った読むだけのタブ（差分の
+    /// 一覧。折り返しは差分のビューアが決める）なら出さない
     #[must_use]
     pub fn opening_notice(&self, config: &AppConfig) -> Option<DocumentNotice> {
         if self.is_disposable() {
             return None;
         }
-        let soft_wrap = self.soft_wrap_off_for_size(config);
-        if soft_wrap && self.weight.lines() == LineLength::Long {
+        if self.soft_wrap_off_for_long_lines(config) {
             return Some(DocumentNotice::LongLine(config.keymap));
         }
-        let off = TurnedOff {
-            soft_wrap,
-            invisibles: self.options.invisibles == Override::FollowConfig
-                && !self.weight.shows_invisibles(),
-            highlight: self.options.highlight == Override::FollowConfig
-                && !self.default_highlight()
-                && !self.language.is_plain(),
-        };
-        off.any()
-            .then_some(DocumentNotice::LargeText(off, config.keymap))
+        let highlight_off = self.options.highlight == Override::FollowConfig
+            && !self.default_highlight()
+            && !self.language.is_plain();
+        highlight_off.then_some(DocumentNotice::LargeText(config.keymap))
     }
 
     /// タブの幅（エディタのタブの表示と、Vim の `>>` `<<` `:retab` の幅）
@@ -1821,7 +1750,6 @@ impl Document {
         config: &AppConfig,
     ) -> Vec<DocumentEffect> {
         let default_soft_wrap = self.default_soft_wrap(config);
-        let default_invisibles = self.weight.shows_invisibles();
         let default_highlight = self.default_highlight();
         let options = &mut self.options;
         match option {
@@ -1834,7 +1762,7 @@ impl Document {
                     .apply(toggle, config.editor.line_numbers);
             }
             VimOption::Invisibles => {
-                options.invisibles = options.invisibles.apply(toggle, default_invisibles);
+                options.invisibles = options.invisibles.apply(toggle, true);
             }
             VimOption::Table => {
                 options.table = options.table.apply(toggle, config.csv.table);

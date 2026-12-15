@@ -2,21 +2,23 @@
 //!
 //! 開いたとき（ファイルを読んだ・読み直した・セッションから戻した）に 1 度だけ決め、重いテキストでは、画面を
 //! 止める機能を、このタブで切り替えていなければ切る。決めるのは読んだときだけで、編集で重さが変わっても決め直さない
-//! （打っている途中で急に全行を折り返したり解析し直したりして止まらないように）。
+//! （打っている途中で急に折り返しをやめたり、全文を解析し直したりしないように）。
 //!
 //! 重さの軸は 2 つで、互いに独立している（大きくて行が短い・小さくて行が長い、のどちらも起きる）:
 //!
-//! - 大きさ（[`TextSize`]）: テキスト全体が [`LARGE_TEXT_BYTES`] を超えるか。全行を相手にする仕事（折り返し・
-//!   不可視文字・色付けの解析）が重くなる
+//! - 大きさ（[`TextSize`]）: テキスト全体が [`LARGE_TEXT_BYTES`] を超えるか。全文を相手にする仕事（色付けの解析）が
+//!   重くなる
 //! - 行の長さ（[`LineLength`]）: いちばん長い行が [`LONG_LINE_BYTES`] を超えるか。行の全部を相手にする仕事
 //!   （1 行の組み直し）が重くなる。折り返すと、打つたびに長い行を折り返し直すので、1 字が折り返さないときの
 //!   約 5 倍かかる（64 KiB の行で 72 ms、1 MB の行で 1.1 秒）
 //!
 //! | 機能 | 切る重さ |
 //! | --- | --- |
-//! | 折り返し | 大きい・長い行がある |
-//! | 不可視文字 | 大きい |
+//! | 折り返し | 長い行がある |
 //! | 色付け（Tree-sitter・正規表現のルール。CSV / TSV の列の色は切らない） | 大きい |
+//!
+//! 本文の画面は見えている行だけを測って折り返すので、大きさでは折り返しを切らない。不可視文字は重さで切らない。
+//! 変更箇所の印は、重さでなく今の本文の長さで決める（[`crate::app::change_marks::MAX_MARKED_BYTES`]）。
 //!
 //! 行数や平均の行の長さは持たない（それで決まる機能がない）。
 //!
@@ -29,7 +31,7 @@ use crate::syntax::Language;
 
 use super::Override;
 
-/// 開いたときのテキストがこのバイト数を超えたら、大きいテキストとして折り返さずに開く（[`TextSize`]）。
+/// 開いたときのテキストがこのバイト数を超えたら、大きいテキストとして言語の色を付けずに開く（[`TextSize`]）。
 ///
 /// 数えるのは、改行を LF にそろえた UTF-8 のテキストのバイト数で、ディスクの上のファイルの大きさではない
 /// （CRLF のファイルは改行の数だけ、Shift_JIS・UTF-16 のファイルは文字コードの違いの分だけ、ディスクの大きさとずれる）
@@ -37,12 +39,8 @@ pub const LARGE_TEXT_BYTES: usize = 1024 * 1024;
 
 /// 開いたとき（ファイルを読んだ・読み直した・セッションから戻した）のテキストの大きさ。
 ///
-/// 大きいテキストは、このタブで切り替えていなければ、設定（`editor.soft_wrap`）が折り返すでも折り返さない。差分の
-/// 一覧も、一覧のテキストの大きさで同じに決める。本文の画面（[`crate::layout`]）は見えている行だけを測って
-/// 折り返すので、この決まりが今も要るかは未確認。
-///
-/// 不可視文字も、大きいテキストでは、このタブで切り替えていなければ見せない（記号を重ねる場所を読む手間が行の頭からの
-/// 長さに比例し、改行のない長い行の終わりの方では 1 フレームごとに重くなる）
+/// 大きいテキストは、このタブで切り替えていなければ言語の色を付けない（[`Self::highlights`]）。差分の一覧は、一覧の
+/// テキストが大きければ、作るときに折り返さない（[`Self::soft_wrap`]。[`crate::app::diff::Diff::soft_wraps`]）
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
 pub enum TextSize {
     #[default]
@@ -67,20 +65,11 @@ impl TextSize {
         }
     }
 
-    /// 切り替えていないときの折り返し。`config` は設定の値で、大きいテキストなら折り返さない
+    /// 差分の一覧を作るときの折り返し。`config` は選んだもの・設定の値で、大きい一覧なら折り返さない
     #[must_use]
     pub const fn soft_wrap(self, config: bool) -> bool {
         match self {
             Self::Ordinary => config,
-            Self::Large => false,
-        }
-    }
-
-    /// 切り替えていないときに不可視文字を見せるか（開いたタブではいつも見せる）。大きいテキストなら見せない
-    #[must_use]
-    pub const fn shows_invisibles(self) -> bool {
-        match self {
-            Self::Ordinary => true,
             Self::Large => false,
         }
     }
@@ -92,13 +81,6 @@ impl TextSize {
             Self::Ordinary => true,
             Self::Large => false,
         }
-    }
-
-    /// 大きいので折り返さずにいるか: 大きく、このタブ（差分の一覧なら上のバーのボタン）で選んでおらず（`choice`）、
-    /// 設定（`config`）では折り返す。Shell がログに書く
-    #[must_use]
-    pub fn turns_off_soft_wrap(self, choice: Override, config: bool) -> bool {
-        self == Self::Large && choice == Override::FollowConfig && config
     }
 }
 
@@ -149,26 +131,20 @@ impl TextWeight {
         self.lines
     }
 
-    /// 切り替えていないときの折り返し。`config` は設定の値で、大きいテキストと長い行のあるテキストは折り返さない
+    /// 切り替えていないときの折り返し。`config` は設定の値で、長い行のあるテキストは折り返さない（大きさは見ない）
     #[must_use]
     pub const fn soft_wrap(self, config: bool) -> bool {
         match self.lines {
-            LineLength::Ordinary => self.size.soft_wrap(config),
+            LineLength::Ordinary => config,
             LineLength::Long => false,
         }
     }
 
-    /// 重い（大きい・長い行がある）ので折り返さずにいるか: 重く、このタブで選んでおらず（`choice`）、設定（`config`）
-    /// では折り返す。Shell がログに書く
+    /// 長い行があるので折り返さずにいるか: 長い行があり、このタブで選んでおらず（`choice`）、設定（`config`）では
+    /// 折り返す
     #[must_use]
     pub fn turns_off_soft_wrap(self, choice: Override, config: bool) -> bool {
         choice == Override::FollowConfig && config && !self.soft_wrap(config)
-    }
-
-    /// 切り替えていないときに不可視文字を見せるか（[`TextSize::shows_invisibles`]）
-    #[must_use]
-    pub const fn shows_invisibles(self) -> bool {
-        self.size.shows_invisibles()
     }
 
     /// 切り替えていないときに言語の色を付けるか。大きいテキストは付けない（Tree-sitter は、編集のたびに少し待って
@@ -272,6 +248,19 @@ mod tests {
             assert_eq!((weight.size(), weight.lines()), (size, lines));
         }
         assert_eq!(TextWeight::default(), TextWeight::of(""));
+    }
+
+    /// 折り返しを切るのは長い行があるときだけで、大きさでは切らない。色付けを切るのは大きいときだけ
+    #[test]
+    fn only_a_long_line_turns_off_wrapping_and_only_the_size_turns_off_highlighting() {
+        let large = TextWeight::of(&"line\n".repeat(LARGE_TEXT_BYTES / 5 + 1));
+        assert_eq!(large.size(), TextSize::Large);
+        assert!(large.soft_wrap(true), "大きくても折り返す");
+        assert!(!large.highlights());
+        let long = TextWeight::of(&"x".repeat(LONG_LINE_BYTES + 1));
+        assert!(!long.soft_wrap(true));
+        assert!(long.highlights(), "長い行があっても色は付ける");
+        assert!(!TextWeight::default().soft_wrap(false), "設定に従う");
     }
 
     /// 開く前に尋ねるのは、いちばん長い行が 4 MiB 以上のファイル。説明は長さを MB で書き、JSON の言語なら、先に

@@ -154,12 +154,8 @@ fn set_table_and_set_notable_choose_the_table(cx: &mut TestAppContext) {
 
 // MARK: 大きいテキストと `:set`
 
-/// 大きいプレーンテキストを開いたときの知らせ
-const LARGE_PLAIN_TEXT: &str =
-    "Large text: soft wrap and invisibles are off. To turn on: :set wrap, :set list";
-
-/// 同じ（色のある言語）
-const LARGE_TEXT: &str = "Large text: soft wrap, invisibles and syntax highlighting are off. To turn on: :set wrap, :set list, :set syntax";
+/// 色のある言語の大きいテキストを開いたときの知らせ
+const LARGE_TEXT: &str = "Large text: syntax highlighting is off. To turn on: :set syntax";
 
 /// 長い行のあるテキストを開いたときの知らせ
 const LONG_LINE: &str = "Long lines: soft wrap is off. To wrap: :set wrap";
@@ -204,28 +200,17 @@ fn colored(tab: &Entity<TextTab>, cx: &mut VisualTestContext) -> usize {
     cx.update(|_, cx| tab.read(cx).pane().read(cx).line_colors(0, cx).len())
 }
 
-/// 大きいファイルは、設定が折り返す（既定）でも折り返さずに開く。`:set wrap` で、その場で折り返す。
-/// 小さいファイルは今までどおり折り返す
+/// 大きいファイル（行は短い）も、設定に従って折り返し、不可視文字を見せて開く。プレーンテキストなら切ったものが
+/// ないので知らせない
 #[gpui_kit::test]
-fn a_large_file_opens_without_wrapping_until_set_wrap(cx: &mut TestAppContext) {
-    {
-        let (small, cx) = open_file(cx, "/w/small.txt", &long_first_line(), |_| {});
-        assert_eq!(options(&small, cx).soft_wrap, SoftWrap::On);
-        assert!(first_line_rows(&small, cx) > 1);
-    }
+fn a_large_file_opens_wrapped_with_invisibles(cx: &mut TestAppContext) {
     let (tab, cx) = open_file(cx, "/w/large.txt", &large_text(), |config| {
         assert!(config.editor.soft_wrap);
     });
-    assert_eq!(options(&tab, cx).soft_wrap, SoftWrap::Off);
-    assert_eq!(first_line_rows(&tab, cx), 1);
-    assert_eq!(
-        notice(&tab, cx),
-        Some(info(LARGE_PLAIN_TEXT)),
-        "切ったものと戻し方を知らせる"
-    );
-    keys(cx, ":set wrap<enter>");
     assert_eq!(options(&tab, cx).soft_wrap, SoftWrap::On);
     assert!(first_line_rows(&tab, cx) > 1);
+    assert_eq!(options(&tab, cx).invisibles, Invisibles::Shown);
+    assert_eq!(notice(&tab, cx), None);
 }
 
 /// 普通の大きさのテキストは、知らせを出さずにその場で折り返す
@@ -293,7 +278,7 @@ fn long_line() -> String {
     format!("{line}\nend\n")
 }
 
-/// 長い行のあるファイルは、1 MiB 未満でも、設定が折り返す（既定）でも折り返さずに開き、そう知らせる。不可視文字は
+/// 長い行のあるファイルは、大きくなくても、設定が折り返す（既定）でも折り返さずに開き、そう知らせる。不可視文字は
 /// 切らない。`:set wrap` で、その場で折り返す
 #[gpui_kit::test]
 fn a_file_with_a_long_line_opens_without_wrapping_until_set_wrap(cx: &mut TestAppContext) {

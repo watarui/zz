@@ -122,37 +122,40 @@ fn a_read_only_tab_opens_in_a_text_tab(cx: &mut TestAppContext) {
 
 // ---- 大きいテキスト ----
 
-/// 大きいプレーンテキストを開いたときの知らせ（Vim を使うとき。色はもともとないので挙げない）
-const LARGE_PLAIN_TEXT: &str =
-    "Large text: soft wrap and invisibles are off. To turn on: :set wrap, :set list";
-
-/// 同じ（色のある言語）
-const LARGE_TEXT: &str = "Large text: soft wrap, invisibles and syntax highlighting are off. To turn on: :set wrap, :set list, :set syntax";
+/// 色のある言語の大きいテキストを開いたときの知らせ（Vim を使うとき）
+const LARGE_TEXT: &str = "Large text: syntax highlighting is off. To turn on: :set syntax";
 
 /// [`zz_core::app::document::LARGE_TEXT_BYTES`] を超える、短い行のテキスト
 fn large_text(line: &str) -> String {
     line.repeat(zz_core::app::document::LARGE_TEXT_BYTES / line.len() + 1)
 }
 
-/// 大きいファイルを開くと、切ったものと戻し方を知らせる
+/// 大きいプレーンテキストのファイルは、切ったものがない（折り返しと不可視文字は大きさで切らず、色はもともとない）
+/// ので知らせない
 #[gpui_kit::test]
-fn a_large_file_tells_what_is_turned_off(cx: &mut TestAppContext) {
+fn a_large_plain_text_file_tells_nothing_on_opening(cx: &mut TestAppContext) {
     let (_, _, tab, cx) = open_file(cx, "/w/a.txt", &large_text("line of text\n"), vim_config());
-    assert_eq!(message(&tab, cx).as_deref(), Some(LARGE_PLAIN_TEXT));
+    assert_eq!(message(&tab, cx), None);
 }
 
-/// 色のある言語の大きいファイルでは、色付けを切ったことも知らせる
+/// 色のある言語の大きいファイルを開くと、色付けを切ったことと戻し方を知らせる
 #[gpui_kit::test]
-fn a_large_code_file_also_tells_that_highlighting_is_off(cx: &mut TestAppContext) {
+fn a_large_code_file_tells_that_highlighting_is_off(cx: &mut TestAppContext) {
     let (_, _, tab, cx) = open_file(cx, "/w/a.rs", &large_text("fn main() {}\n"), vim_config());
     assert_eq!(message(&tab, cx).as_deref(), Some(LARGE_TEXT));
 }
 
-/// セッションから戻した大きい無題のタブも、同じく知らせる
+/// セッションから戻した、色のある言語の大きい無題のタブも、同じく知らせる
 #[gpui_kit::test]
-fn a_large_tab_restored_from_the_session_tells_what_is_turned_off(cx: &mut TestAppContext) {
-    let (_, tab, cx) = open_text(cx, &large_text("line of text\n"));
-    assert_eq!(message(&tab, cx).as_deref(), Some(LARGE_PLAIN_TEXT));
+fn a_large_tab_restored_from_the_session_tells_that_highlighting_is_off(cx: &mut TestAppContext) {
+    let mut session = untitled_session(&large_text("fn main() {}\n"));
+    session.tabs[0].snapshot.language = zz_core::syntax::Languages::builtin()
+        .by_name("Rust")
+        .expect("Rust is built in");
+    let host = Arc::new(MemoryHost::default());
+    let (workspace, cx) = open_window(cx, &host, Some(session), vim_config());
+    let tab = selected_tab(&workspace, cx);
+    assert_eq!(message(&tab, cx).as_deref(), Some(LARGE_TEXT));
 }
 
 /// 小さいファイルでは知らせない

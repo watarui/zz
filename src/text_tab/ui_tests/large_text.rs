@@ -1,6 +1,6 @@
-//! 開いたときのテキストが大きい（[`LARGE_TEXT_BYTES`] を超える）か長い行のあるタブは、折り返さず（大きければ色も
-//! 付けず）に開き、そう知らせる。読み直す（`:e!`・タブに戻ったらほかで書き換えられていた）たびに、読んだテキストで
-//! 決め直す。
+//! 開いたときのテキストに長い行のあるタブは折り返さず、大きい（[`LARGE_TEXT_BYTES`] を超える）タブは色を付けずに
+//! 開き、そう知らせる。大きいだけなら折り返しは切らない。読み直す（`:e!`・タブに戻ったらほかで書き換えられていた）
+//! たびに、読んだテキストで決め直す。
 //!
 //! 決めるのは Core（`Document`。上限ちょうどの境目と、設定・このタブの切り替えとの優先は Core のテスト）。ここでは、
 //! 読み直す道がそれを通り、本文の画面の折り返しと色付けが本当に替わることを確かめる。開いたときの決まりと
@@ -19,7 +19,7 @@ use crate::host::memory::MemoryHost;
 use crate::test_support::{keys, render};
 
 /// 大きいテキストを開いたときの知らせ（英語の文。Vim を使うとき。色のある言語）
-const LARGE_TEXT: &str = "Large text: soft wrap, invisibles and syntax highlighting are off. To turn on: :set wrap, :set list, :set syntax";
+const LARGE_TEXT: &str = "Large text: syntax highlighting is off. To turn on: :set syntax";
 
 /// 長い行のあるテキストを開いたときの知らせ（英語の文。Vim を使うとき）
 const LONG_LINE: &str = "Long lines: soft wrap is off. To wrap: :set wrap";
@@ -112,9 +112,9 @@ fn colored(tab: &Entity<TextTab>, cx: &mut VisualTestContext) -> usize {
     cx.update(|_, cx| tab.read(cx).pane().read(cx).line_colors(0, cx).len())
 }
 
-/// 読み直す（`:e!`）たびに、読んだテキストの大きさで決め直す。大きくなったら折り返しを切り、小さくなったら戻す
+/// 読み直して（`:e!`）大きくなっても、行が短ければ折り返したまま
 #[gpui_kit::test]
-fn reading_the_file_again_decides_again(cx: &mut TestAppContext) {
+fn reading_a_large_file_again_keeps_wrapping(cx: &mut TestAppContext) {
     let (host, tab, cx) = open_with_host(cx, "/w/a.txt", &long_first_line());
     assert!(first_line_rows(&tab, cx) > 1);
 
@@ -122,19 +122,14 @@ fn reading_the_file_again_decides_again(cx: &mut TestAppContext) {
     host.write_file("/w/a.txt", &large);
     keys(cx, ":e!<enter>");
     assert_eq!(text(&tab, cx).len(), large.len());
-    assert!(!soft_wraps(&tab, cx));
-    assert_eq!(first_line_rows(&tab, cx), 1);
-
-    host.write_file("/w/a.txt", &long_first_line());
-    keys(cx, ":e!<enter>");
     assert!(soft_wraps(&tab, cx));
     assert!(first_line_rows(&tab, cx) > 1);
 }
 
-/// タブに戻ったときに、ほかで大きく書き換えられていたので読み直したときも、読んだテキストの大きさで決め直す。
-/// また小さくなれば戻す
+/// タブに戻ったときに、ほかで大きく書き換えられていたので読み直したときも、行が短ければ折り返したまま。プレーン
+/// テキストなので、切ったものはなく、読み直したことだけを知らせる
 #[gpui_kit::test]
-fn reading_again_on_return_decides_again(cx: &mut TestAppContext) {
+fn reading_a_large_file_again_on_return_keeps_wrapping(cx: &mut TestAppContext) {
     let (host, tab, cx) = open_with_host(cx, "/w/a.txt", &long_first_line());
     assert!(first_line_rows(&tab, cx) > 1);
 
@@ -142,13 +137,12 @@ fn reading_again_on_return_decides_again(cx: &mut TestAppContext) {
     host.write_file("/w/a.txt", &large);
     return_to(&tab, cx);
     assert_eq!(text(&tab, cx).len(), large.len());
-    assert!(!soft_wraps(&tab, cx));
-    assert_eq!(first_line_rows(&tab, cx), 1);
-
-    host.write_file("/w/a.txt", &long_first_line());
-    return_to(&tab, cx);
     assert!(soft_wraps(&tab, cx));
     assert!(first_line_rows(&tab, cx) > 1);
+    assert_eq!(
+        info(&tab, cx).as_deref(),
+        Some("Reloaded: the file was changed elsewhere")
+    );
 }
 
 /// 読み直す（`:e!`・タブに戻ったらほかで書き換えられていた）たびに、読んだテキストの大きさで色付けを決め直す。

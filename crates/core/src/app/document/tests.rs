@@ -603,7 +603,7 @@ fn a_listing_is_read_only_and_keeps_the_wrap_it_was_made_with() {
     }
 }
 
-// MARK: 大きいテキストは折り返さずに開く
+// MARK: 折り返しを切るのは長い行だけ（大きさでは切らない）
 
 /// ちょうど `bytes` バイトのテキスト（8 バイトの行の並び。端数は最後に足す）
 fn text_of(bytes: usize) -> String {
@@ -613,58 +613,48 @@ fn text_of(bytes: usize) -> String {
     text
 }
 
-/// 設定が折り返すでも、開いたときのテキストが 1 MiB を超えるタブは折り返さない（1 MiB ちょうどは折り返す）
+/// 大きいテキスト（行は短い）も、設定に従って折り返し、不可視文字を見せる。プレーンテキストなら切ったものがないので
+/// 知らせない
 #[test]
-fn a_text_over_the_limit_opens_without_wrapping() {
-    let mut config = config();
-    assert!(config.editor.soft_wrap);
-    let at_the_limit = from_file("/tmp/a.txt", &decoded(&text_of(LARGE_TEXT_BYTES)));
-    assert!(at_the_limit.soft_wraps(&config));
-    assert!(!at_the_limit.soft_wrap_off_for_size(&config));
-    let over_the_limit = from_file("/tmp/a.txt", &decoded(&text_of(LARGE_TEXT_BYTES + 1)));
-    assert!(!over_the_limit.soft_wraps(&config));
-    assert!(over_the_limit.soft_wrap_off_for_size(&config));
-    // もともと折り返さない（CSV / TSV はいつも）なら、大きさのせいで折り返さないのではない
-    let csv = from_file("/tmp/a.csv", &decoded(&text_of(LARGE_TEXT_BYTES + 1)));
-    assert!(!csv.soft_wraps(&config));
-    assert!(!csv.soft_wrap_off_for_size(&config));
-    config.editor.soft_wrap = false;
+fn a_large_text_opens_wrapped_with_invisibles() {
+    let config = config();
     let large = from_file("/tmp/a.txt", &decoded(&text_of(LARGE_TEXT_BYTES + 1)));
-    assert!(!large.soft_wraps(&config));
-    assert!(!large.soft_wrap_off_for_size(&config));
+    assert_eq!(large.weight().size(), TextSize::Large);
+    assert!(large.soft_wraps(&config));
+    assert!(large.shows_invisibles());
+    assert_eq!(large.opening_notice(&config), None);
 }
 
-/// 開いたときのテキストが 1 MiB を超えるタブは、不可視文字を見せない（1 MiB ちょうどは見せる）。`:set list` で
-/// 選べば見せ、セッションから戻しても残る
-#[test]
-fn a_text_over_the_limit_opens_without_invisibles() {
-    let config = config();
-    let at_the_limit = from_file("/tmp/a.txt", &decoded(&text_of(LARGE_TEXT_BYTES)));
-    assert!(at_the_limit.shows_invisibles());
-    let large = text_of(LARGE_TEXT_BYTES + 1);
-    let mut document = from_file("/tmp/a.txt", &decoded(&large));
-    assert!(!document.shows_invisibles());
-    document.handle(
-        DocumentEvent::SetOption(VimOption::Invisibles, Toggle::Flip),
-        &config,
-    );
-    assert!(document.shows_invisibles());
-    let restored = Document::restore(document.snapshot(), &large);
-    assert!(restored.shows_invisibles());
+/// `LONG_LINE_BYTES` を超える行を、短い行で挟んだテキスト
+fn long_text() -> String {
+    with_a_line_of(crate::layout::LONG_LINE_BYTES + 1)
 }
 
-/// このタブで選んだ折り返し（`:set wrap`・ボタン・メニュー・セッションに残ったもの）は、大きさより優先する
+/// もともと折り返さない（CSV / TSV はいつも・設定で切ってある）なら、長い行のせいで折り返さないのではない
 #[test]
-fn wrapping_chosen_for_the_tab_wins_over_the_size() {
+fn a_text_unwrapped_anyway_is_not_unwrapped_for_its_long_lines() {
+    let mut config = config();
+    let csv = from_file("/tmp/a.csv", &decoded(&long_text()));
+    assert!(!csv.soft_wraps(&config));
+    assert!(!csv.soft_wrap_off_for_long_lines(&config));
+    config.editor.soft_wrap = false;
+    let long = from_file("/tmp/a.txt", &decoded(&long_text()));
+    assert!(!long.soft_wraps(&config));
+    assert!(!long.soft_wrap_off_for_long_lines(&config));
+}
+
+/// このタブで選んだ折り返し（`:set wrap`・ボタン・メニュー・セッションに残ったもの）は、長い行より優先する
+#[test]
+fn wrapping_chosen_for_the_tab_wins_over_a_long_line() {
     let config = config();
-    let large = text_of(LARGE_TEXT_BYTES + 1);
+    let long = long_text();
     for toggle in [Toggle::On, Toggle::Flip] {
-        let mut document = from_file("/tmp/a.txt", &decoded(&large));
+        let mut document = from_file("/tmp/a.txt", &decoded(&long));
         document.handle(DocumentEvent::SetOption(VimOption::Wrap, toggle), &config);
         assert!(document.soft_wraps(&config), "{toggle:?}");
-        assert!(!document.soft_wrap_off_for_size(&config));
+        assert!(!document.soft_wrap_off_for_long_lines(&config));
         // セッションから戻しても、選んだものが残る
-        let restored = Document::restore(document.snapshot(), &large);
+        let restored = Document::restore(document.snapshot(), &long);
         assert!(restored.soft_wraps(&config), "{toggle:?}");
         // 選び直せば切れる
         document.handle(
@@ -676,7 +666,7 @@ fn wrapping_chosen_for_the_tab_wins_over_the_size() {
 }
 
 /// 編集や保存では、折り返しを決め直さない（決めるのは読んだときだけ。付帯情報は編集したテキストを受け取らないので、
-/// 上限をまたいだかも知らない）
+/// 長い行ができた・なくなったかも知らない）
 #[test]
 fn editing_and_saving_keep_the_wrapping_decided_when_read() {
     let config = config();
@@ -700,18 +690,18 @@ fn editing_and_saving_keep_the_wrapping_decided_when_read() {
         small.soft_wraps(&config),
         "小さく開いたものは、編集して保存しても折り返す"
     );
-    let mut large = from_file("/tmp/a.txt", &decoded(&text_of(LARGE_TEXT_BYTES + 1)));
-    large.handle(edited(1), &config);
-    saved(&mut large);
+    let mut long = from_file("/tmp/a.txt", &decoded(&long_text()));
+    long.handle(edited(1), &config);
+    saved(&mut long);
     assert!(
-        !large.soft_wraps(&config),
-        "大きく開いたものは、編集して保存しても折り返さない"
+        !long.soft_wraps(&config),
+        "長い行があって開いたものは、編集して保存しても折り返さない"
     );
 }
 
 /// 読み直す（文字コードを指定して開き直す・`:e!`）・セッションから戻すたびに、そのときのテキストで決め直す
 #[test]
-fn reading_again_decides_the_size_again() {
+fn reading_again_decides_the_wrapping_again() {
     let config = config();
     let reload = |document: &mut Document, text: &str| {
         document.handle(
@@ -726,21 +716,21 @@ fn reading_again_decides_the_size_again() {
             &config,
         );
     };
-    let (small, large) = ("abc\n", text_of(LARGE_TEXT_BYTES + 1));
-    let mut document = from_file("/tmp/a.txt", &decoded(&large));
+    let (small, long) = ("abc\n", long_text());
+    let mut document = from_file("/tmp/a.txt", &decoded(&long));
     assert!(!document.soft_wraps(&config));
     reload(&mut document, small);
     assert!(document.soft_wraps(&config));
-    reload(&mut document, &large);
+    reload(&mut document, &long);
     assert!(!document.soft_wraps(&config));
-    // 戻すときは、戻したテキスト（読み直したもの・セッションに残したもの）の大きさ
+    // 戻すときは、戻したテキスト（読み直したもの・セッションに残したもの）の行の長さ
     assert!(Document::restore(document.snapshot(), small).soft_wraps(&config));
     let untitled = Document::untitled().snapshot();
-    assert!(!Document::restore(untitled, &large).soft_wraps(&config));
+    assert!(!Document::restore(untitled, &long).soft_wraps(&config));
 }
 
 /// 読み直して折り返さなくなるときだけ、テキストを置き換える前に折り返しを切ってもらう（`TurnOffSoftWrap` を `Reload` の前に）。
-/// 大きいテキストを読んだときのほか、言語が変わって従う設定が変わったときも。折り返したままのとき・折り返すように
+/// 長い行のあるテキストを読んだときのほか、言語が変わって従う設定が変わったときも。折り返したままのとき・折り返すように
 /// なるとき（入れるのは置き換えたあとの Shell）・もともと折り返さないときは頼まない
 #[test]
 fn reading_again_turns_off_soft_wrap_before_the_text_is_replaced_only_when_the_wrapping_ends() {
@@ -769,15 +759,15 @@ fn reading_again_turns_off_soft_wrap_before_the_text_is_replaced_only_when_the_w
         }
         turn_off.is_some()
     };
-    let (small, large) = ("abc\n", text_of(LARGE_TEXT_BYTES + 1));
+    let (small, long) = ("abc\n", long_text());
     let mut document = from_file("/tmp/a.txt", &decoded(small));
     assert!(
         !reload(&mut document, "/tmp/a.txt", small),
         "折り返したまま"
     );
-    assert!(reload(&mut document, "/tmp/a.txt", &large), "大きくなった");
+    assert!(reload(&mut document, "/tmp/a.txt", &long), "長い行ができた");
     assert!(
-        !reload(&mut document, "/tmp/a.txt", &large),
+        !reload(&mut document, "/tmp/a.txt", &long),
         "もう切れている"
     );
     assert!(
@@ -786,13 +776,21 @@ fn reading_again_turns_off_soft_wrap_before_the_text_is_replaced_only_when_the_w
     );
     // 言語が変わって、CSV になった（折り返さない）
     assert!(reload(&mut document, "/tmp/a.csv", small));
-    // このタブで選んだ折り返しは、大きくなっても続く
+    // このタブで選んだ折り返しは、長い行ができても続く
     let mut chosen = from_file("/tmp/a.txt", &decoded(small));
     chosen.handle(
         DocumentEvent::SetOption(VimOption::Wrap, Toggle::On),
         &config,
     );
-    assert!(!reload(&mut chosen, "/tmp/a.txt", &large));
+    assert!(!reload(&mut chosen, "/tmp/a.txt", &long));
+    // 大きくなっただけでは切らない
+    let mut grown = from_file("/tmp/a.txt", &decoded(small));
+    assert!(!reload(
+        &mut grown,
+        "/tmp/a.txt",
+        &text_of(LARGE_TEXT_BYTES + 1)
+    ));
+    assert!(grown.soft_wraps(&config));
 }
 
 /// 読み直して色付けをやめるとき（大きくなった）だけ、テキストを置き換える前に色付けを合わせてもらう（`Highlight` を
@@ -846,12 +844,11 @@ fn reading_again_turns_off_highlighting_before_the_text_is_replaced_only_when_it
     assert!(document.highlights());
 }
 
-/// 大きさで折り返さないのではないので、差分の一覧はログに書かない
+/// 差分の一覧の折り返しは差分のビューアが決めるので、長い行のせいで折り返さないのではない
 #[test]
-fn a_diff_listing_is_not_logged_as_unwrapped_for_its_size() {
+fn a_diff_listing_is_not_unwrapped_for_its_long_lines() {
     let config = config();
-    let large = text_of(LARGE_TEXT_BYTES + 1);
-    assert!(!Document::diff_listing(false, &large).soft_wrap_off_for_size(&config));
+    assert!(!Document::diff_listing(false, &long_text()).soft_wrap_off_for_long_lines(&config));
 }
 
 // MARK: 大きいテキストは色を付けずに開く
@@ -970,10 +967,10 @@ fn highlighting_is_decided_again_when_read() {
 
 // MARK: 重いテキストを開いたときの知らせ
 
-/// 大きいテキストを開いたら、折り返し・不可視文字・色付けを切ったと知らせる（戻し方はキーの流儀で書き分ける）。
-/// 普通の大きさ・このタブで全部を選び直したタブ・zz が作った読むだけのタブ（差分の一覧）には知らせない
+/// 色のある言語の大きいテキストを開いたら、色付けを切ったと知らせる（戻し方はキーの流儀で書き分ける）。
+/// 普通の大きさ・このタブで色付けを選び直したタブ・zz が作った読むだけのタブ（差分の一覧）には知らせない
 #[test]
-fn opening_a_large_text_tells_what_is_off() {
+fn opening_a_large_text_tells_that_highlighting_is_off() {
     let mut config = config();
     let large = text_of(LARGE_TEXT_BYTES + 1);
     let document = from_file("/tmp/a.rs", &decoded(&large));
@@ -981,17 +978,16 @@ fn opening_a_large_text_tells_what_is_off() {
         config.keymap = keymap;
         assert_eq!(
             document.opening_notice(&config),
-            Some(DocumentNotice::LargeText(ALL_OFF, keymap))
+            Some(DocumentNotice::LargeText(keymap))
         );
     }
     let at_the_limit = from_file("/tmp/a.rs", &decoded(&text_of(LARGE_TEXT_BYTES)));
     assert_eq!(at_the_limit.opening_notice(&config), None);
-    // 1 つでも大きさのせいで切っていれば知らせる
     let mut chosen = from_file("/tmp/a.rs", &decoded(&large));
-    for option in [VimOption::Wrap, VimOption::Invisibles, VimOption::Highlight] {
-        assert!(chosen.opening_notice(&config).is_some(), "{option:?}");
-        chosen.handle(DocumentEvent::SetOption(option, Toggle::On), &config);
-    }
+    chosen.handle(
+        DocumentEvent::SetOption(VimOption::Highlight, Toggle::On),
+        &config,
+    );
     assert_eq!(chosen.opening_notice(&config), None);
     assert_eq!(
         Document::diff_listing(false, &large).opening_notice(&config),
@@ -1007,10 +1003,10 @@ fn reading_a_heavier_text_again_tells_what_is_off() {
     let reload = |document: &mut Document, text: &str| {
         document.handle(
             DocumentEvent::Loaded {
-                path: PathBuf::from("/tmp/a.txt").into(),
+                path: PathBuf::from("/tmp/a.rs").into(),
                 document: decoded(text),
-                language: language("Plain Text"),
-                detected_before: language("Plain Text"),
+                language: language("Rust"),
+                detected_before: language("Rust"),
                 disk: None,
                 reading: Reading::ChangedElsewhere {
                     cursor: KeptCursor {
@@ -1032,19 +1028,13 @@ fn reading_a_heavier_text_again_tells_what_is_off() {
             })
             .collect::<Vec<_>>()
     };
-    let (small, large) = ("abc\n", text_of(LARGE_TEXT_BYTES + 1));
-    let mut document = from_file("/tmp/a.txt", &decoded(small));
+    let (small, large) = ("fn f() {}\n", text_of(LARGE_TEXT_BYTES + 1));
+    let mut document = from_file("/tmp/a.rs", &decoded(small));
     assert_eq!(
         notices(reload(&mut document, &large)),
         [
             DocumentNotice::Reloaded,
-            DocumentNotice::LargeText(
-                TurnedOff {
-                    highlight: false,
-                    ..ALL_OFF
-                },
-                config.keymap
-            )
+            DocumentNotice::LargeText(config.keymap)
         ]
     );
     assert_eq!(
@@ -1069,19 +1059,12 @@ fn reading_a_heavier_text_again_tells_what_is_off() {
 // MARK: 長い行のあるテキストは折り返さずに開く
 
 /// `bytes` バイトの 1 行（改行は数えない）を、短い行で挟んだテキスト
-/// 大きいので、折り返し・不可視文字・色付けのどれも切った
-const ALL_OFF: TurnedOff = TurnedOff {
-    soft_wrap: true,
-    invisibles: true,
-    highlight: true,
-};
-
 fn with_a_line_of(bytes: usize) -> String {
     format!("[\n{}\n]\n", "x".repeat(bytes))
 }
 
-/// いちばん長い行が 64 KiB を超えるテキストは、1 MiB 未満でも、設定が折り返すでも折り返さない（64 KiB ちょうどは
-/// 折り返す）。不可視文字と色付けは大きさだけで決める（切らない）
+/// いちばん長い行が 64 KiB を超えるテキストは、設定が折り返すでも折り返さない（64 KiB ちょうどは折り返す）。
+/// 不可視文字は切らず、色付けは大きさだけで決める（切らない）
 #[test]
 fn a_text_with_a_long_line_opens_without_wrapping() {
     use crate::layout::LONG_LINE_BYTES;
@@ -1090,10 +1073,13 @@ fn a_text_with_a_long_line_opens_without_wrapping() {
     for path in ["/tmp/a.json", "/tmp/a.rs"] {
         let at_the_limit = from_file(path, &decoded(&with_a_line_of(LONG_LINE_BYTES)));
         assert!(at_the_limit.soft_wraps(&config), "{path}");
-        assert!(!at_the_limit.soft_wrap_off_for_size(&config), "{path}");
+        assert!(
+            !at_the_limit.soft_wrap_off_for_long_lines(&config),
+            "{path}"
+        );
         let long = from_file(path, &decoded(&with_a_line_of(LONG_LINE_BYTES + 1)));
         assert!(!long.soft_wraps(&config), "{path}");
-        assert!(long.soft_wrap_off_for_size(&config), "{path}");
+        assert!(long.soft_wrap_off_for_long_lines(&config), "{path}");
         assert!(long.shows_invisibles(), "{path}");
         assert!(long.highlights(), "{path}");
     }
@@ -1105,7 +1091,7 @@ fn a_text_with_a_long_line_opens_without_wrapping() {
         &config,
     );
     assert!(document.soft_wraps(&config));
-    assert!(!document.soft_wrap_off_for_size(&config));
+    assert!(!document.soft_wrap_off_for_long_lines(&config));
     assert!(Document::restore(document.snapshot(), &text).soft_wraps(&config));
     // 戻したタブも、戻したテキストの行の長さで決める
     let untitled = Document::untitled().snapshot();
@@ -1113,8 +1099,7 @@ fn a_text_with_a_long_line_opens_without_wrapping() {
 }
 
 /// 長い行のあるテキストを開いたら、折り返しを切ったことと戻し方を知らせる。JSON の言語でも同じ（整形は勧めない）。
-/// 大きくもあれば、長い行の知らせだけを出す（大きいほうはログに書く）。折り返しているなら（このタブで選んだ）
-/// 長い行の知らせは出さない
+/// 大きくもあれば、長い行の知らせだけを出す。折り返しているなら（このタブで選んだ）長い行の知らせは出さない
 #[test]
 fn opening_a_text_with_a_long_line_tells_how_to_wrap() {
     use crate::layout::LONG_LINE_BYTES;
@@ -1135,7 +1120,7 @@ fn opening_a_text_with_a_long_line_tells_how_to_wrap() {
         );
     }
     let large_and_long = format!("{long}{}", text_of(LARGE_TEXT_BYTES));
-    let document = from_file("/tmp/a.txt", &decoded(&large_and_long));
+    let document = from_file("/tmp/a.rs", &decoded(&large_and_long));
     assert_eq!(
         document.opening_notice(&config),
         Some(DocumentNotice::LongLine(config.keymap))
@@ -1153,14 +1138,8 @@ fn opening_a_text_with_a_long_line_tells_how_to_wrap() {
     );
     assert_eq!(
         wrapped_large.opening_notice(&config),
-        Some(DocumentNotice::LargeText(
-            TurnedOff {
-                soft_wrap: false,
-                ..ALL_OFF
-            },
-            config.keymap
-        )),
-        "大きいので切ったもの（不可視文字・色付け）を知らせる"
+        Some(DocumentNotice::LargeText(config.keymap)),
+        "大きいので切った色付けを知らせる"
     );
     // 設定でもともと折り返さないなら、長い行があっても切ったものはない
     let mut unwrapped = config.clone();
@@ -1171,106 +1150,38 @@ fn opening_a_text_with_a_long_line_tells_how_to_wrap() {
     );
 }
 
-/// 大きいテキストの知らせは、大きいので切ったものだけを挙げる（CSV / TSV の列の色は切らず、プレーンテキストには
-/// 色がないので色付けを挙げない・設定でもともと折り返さないなら折り返しを挙げない・このタブで選び直したものは
-/// 挙げない）。文もそれに合わせる
+/// 大きいテキストの知らせは、色付けを本当に切ったときだけ出す（プレーンテキストには色がなく、CSV / TSV の列の色は
+/// 切らない）。設定で折り返さないかには関わらない
 #[test]
-fn the_large_text_notice_names_only_what_was_turned_off() {
+fn the_large_text_notice_is_only_for_highlighting_turned_off() {
     let large = text_of(LARGE_TEXT_BYTES + 1);
     let config = config();
-    let off = |path: &str, config: &AppConfig| {
-        let notice = from_file(path, &decoded(&large)).opening_notice(config);
-        let Some(DocumentNotice::LargeText(off, _)) = notice else {
-            unreachable!("{path}: {notice:?}");
-        };
-        off
-    };
-    assert_eq!(off("/tmp/a.rs", &config), ALL_OFF);
-    let nothing_to_color = TurnedOff {
-        highlight: false,
-        ..ALL_OFF
-    };
+    let notice =
+        |path: &str, config: &AppConfig| from_file(path, &decoded(&large)).opening_notice(config);
+    let told = Some(DocumentNotice::LargeText(config.keymap));
+    assert_eq!(notice("/tmp/a.rs", &config), told);
     assert_eq!(
-        off("/tmp/a.txt", &config),
-        nothing_to_color,
+        notice("/tmp/a.txt", &config),
+        None,
         "プレーンテキストに色はない"
     );
-    // CSV / TSV はもともと折り返さない
-    let csv = TurnedOff {
-        invisibles: true,
-        ..TurnedOff::default()
-    };
-    assert_eq!(off("/tmp/a.csv", &config), csv);
-    let message = DocumentNotice::LargeText(csv, KeyStyle::Vim)
-        .message()
-        .to_string();
-    assert!(!message.contains("syntax"), "{message}");
+    assert_eq!(notice("/tmp/a.csv", &config), None, "列の色は切らない");
     let mut unwrapped = config.clone();
     unwrapped.editor.soft_wrap = false;
-    assert_eq!(
-        off("/tmp/a.rs", &unwrapped),
-        TurnedOff {
-            soft_wrap: false,
-            ..ALL_OFF
-        }
-    );
-    assert_eq!(
-        off("/tmp/a.csv", &unwrapped),
-        TurnedOff {
-            invisibles: true,
-            ..TurnedOff::default()
-        }
-    );
-    // 選び直して読み直した（重さは変わらない）なら、選び直したものは挙げない
-    let mut chosen = from_file("/tmp/a.rs", &decoded(&large));
-    chosen.handle(
-        DocumentEvent::SetOption(VimOption::Wrap, Toggle::On),
-        &config,
-    );
-    assert_eq!(
-        chosen.opening_notice(&config),
-        Some(DocumentNotice::LargeText(
-            TurnedOff {
-                soft_wrap: false,
-                ..ALL_OFF
-            },
-            config.keymap
-        ))
-    );
+    assert_eq!(notice("/tmp/a.rs", &unwrapped), told);
 }
 
-/// 文はどの組み合わせでも、挙げたものと戻し方だけを書く（Vim なら `:set`、使わないならパレットの項目）
+/// 大きいテキストの知らせの文は、色付けの戻し方を書く（Vim なら `:set syntax`、使わないならパレットの項目）
 #[test]
-fn the_large_text_notice_says_what_it_names() {
-    let parts = [
-        ("soft wrap", ":set wrap", "Toggle Soft Wrap"),
-        ("invisibles", ":set list", "Toggle Invisibles"),
-        (
-            "syntax highlighting",
-            ":set syntax",
-            "Toggle Syntax Highlighting",
-        ),
-    ];
-    for bits in 1..8_u8 {
-        let off = TurnedOff {
-            soft_wrap: bits & 1 != 0,
-            invisibles: bits & 2 != 0,
-            highlight: bits & 4 != 0,
-        };
-        let named = [off.soft_wrap, off.invisibles, off.highlight];
-        let vim = DocumentNotice::LargeText(off, KeyStyle::Vim)
-            .message()
-            .to_string();
-        let plain = DocumentNotice::LargeText(off, KeyStyle::Plain)
-            .message()
-            .to_string();
-        for ((name, set, item), named) in parts.iter().zip(named) {
-            assert_eq!(vim.contains(name), named, "{vim}");
-            assert_eq!(vim.contains(set), named, "{vim}");
-            assert_eq!(plain.contains(name), named, "{plain}");
-            assert_eq!(plain.contains(item), named, "{plain}");
-        }
-    }
+fn the_large_text_notice_says_how_to_turn_highlighting_on() {
+    assert_eq!(
+        DocumentNotice::LargeText(KeyStyle::Vim).to_string(),
+        "Large text: syntax highlighting is off. To turn on: :set syntax"
+    );
+    assert_eq!(
+        DocumentNotice::LargeText(KeyStyle::Plain).to_string(),
+        "Large text: syntax highlighting is off. To turn on: \"Toggle Syntax Highlighting\" in the palette"
+    );
 }
 
 #[test]

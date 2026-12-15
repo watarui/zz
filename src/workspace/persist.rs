@@ -429,6 +429,7 @@ mod tests {
     use zz_core::app::document::{LARGE_TEXT_BYTES, LineEndingStatus};
     use zz_core::app::tabs::{self, Pin};
     use zz_core::encoding::LineEnding;
+    use zz_core::layout::LONG_LINE_BYTES;
 
     fn tab(n: u128) -> tabs::Tab {
         tabs::Tab {
@@ -759,11 +760,12 @@ mod tests {
         );
     }
 
-    /// 戻したタブの折り返しは、戻したテキスト（セッションに残した本文・読み直したファイルの中身）の大きさで決める。
-    /// 1 MiB を超えれば、設定（既定は折り返す）でも折り返さない
+    /// 戻したタブの折り返しは、戻したテキスト（セッションに残した本文・読み直したファイルの中身）の行の長さで決める。
+    /// 64 KiB を超える行があれば、設定（既定は折り返す）でも折り返さない。大きいだけなら折り返す
     #[test]
-    fn a_large_text_is_restored_without_wrapping() {
+    fn a_text_with_a_long_line_is_restored_without_wrapping() {
         let config = zz_core::config::AppConfig::default();
+        let long = format!("{}\nend\n", "x".repeat(LONG_LINE_BYTES + 1));
         let large = "line of text\n".repeat(LARGE_TEXT_BYTES / 13 + 1);
         assert!(large.len() > LARGE_TEXT_BYTES);
         let wraps = |opened: Result<Open, Message>| match opened {
@@ -773,16 +775,18 @@ mod tests {
         // 無題のタブ
         let opened = open_with(untitled(1, "memo", 0), read);
         assert_eq!(wraps(opened), Some(true));
-        let opened = open_with(untitled(1, &large, 0), read);
+        let opened = open_with(untitled(1, &long, 0), read);
         assert_eq!(wraps(opened), Some(false));
+        let opened = open_with(untitled(1, &large, 0), read);
+        assert_eq!(wraps(opened), Some(true));
         // 保存していない変更のあるファイルのタブ（残した本文）
         let mut edited = file(1, "/w/a.txt");
-        edited.text = Some(large.as_str().into());
+        edited.text = Some(long.as_str().into());
         assert_eq!(wraps(open_with(edited, read)), Some(false));
         // 保存済みのファイルのタブ（読み直した中身）
         let opened = open_with(file(1, "/w/a.txt"), read);
         assert_eq!(wraps(opened), Some(true));
-        let opened = open_with(file(1, "/w/a.txt"), read_bytes(large.as_bytes()));
+        let opened = open_with(file(1, "/w/a.txt"), read_bytes(long.as_bytes()));
         assert_eq!(wraps(opened), Some(false));
     }
 
