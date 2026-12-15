@@ -42,6 +42,7 @@ mod languages;
 mod layering_tests;
 #[cfg(test)]
 mod list_keys_tests;
+mod loading_view;
 mod logger;
 mod login_path;
 mod menu_bar;

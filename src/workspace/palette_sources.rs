@@ -52,6 +52,7 @@ impl PreviewSource for FilePreviews {
                     // 今の世代の全文の写しを借りる（世代ごとに 1 回だけ写す）
                     TabText::Text(tab) => go_to_file::preview_text(&tab.read(cx).whole_text()),
                     TabText::FromSession(text) => go_to_file::preview_text(text),
+                    TabText::Loading => go_to_file::preview_text(""),
                 }))
             }
             // まだ画面を作っていない保存済みのファイルのタブは、ディスクの先頭（タブは作らない。I/O ワーカーで
@@ -197,7 +198,13 @@ impl Workspace {
             Some(TabContent::Text(tab)) if tab.read(cx).path() == Some(path) => {
                 tab.update(cx, |tab, cx| tab.returned(window, cx));
             }
-            Some(TabContent::Document(_) | TabContent::Text(_) | TabContent::Diff(_)) | None => {}
+            Some(
+                TabContent::Document(_)
+                | TabContent::Text(_)
+                | TabContent::Loading(_)
+                | TabContent::Diff(_),
+            )
+            | None => {}
         }
     }
 

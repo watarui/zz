@@ -107,7 +107,7 @@ fn write_selected(host: &MemoryHost, cx: &mut VisualTestContext, path: &str) {
 
 /// ウインドウを閉じる（OS の閉じるボタン）。閉じてよいと答えたら、本物のプラットフォームと同じくウインドウを消す。
 /// 閉じたかを返す
-fn close_window(cx: &mut VisualTestContext) -> bool {
+pub(super) fn close_window(cx: &mut VisualTestContext) -> bool {
     let closes = cx.simulate_close();
     if closes {
         cx.update(|window, _| window.remove_window());
@@ -117,7 +117,7 @@ fn close_window(cx: &mut VisualTestContext) -> bool {
 }
 
 /// 本物のアプリと同じく、アプリ全体の終了の受け口を付ける（Workspace の終了は、閉じてよければここに渡す）
-fn quit_through_the_app(cx: &mut VisualTestContext) {
+pub(super) fn quit_through_the_app(cx: &mut VisualTestContext) {
     cx.update(|_, cx| {
         cx.on_action(|_: &Quit, cx| Workspace::quit(cx));
     });

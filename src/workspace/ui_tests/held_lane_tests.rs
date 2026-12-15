@@ -418,7 +418,10 @@ fn three_files() -> Arc<MemoryHost> {
 }
 
 /// 開いているパレットの行の文字（並べる順）
-fn palette_rows(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Vec<String> {
+pub(super) fn palette_rows(
+    workspace: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+) -> Vec<String> {
     workspace.read_with(cx, |workspace, cx| {
         workspace
             .palette
@@ -428,7 +431,7 @@ fn palette_rows(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Ve
 }
 
 /// 開いているファイルの検索のプレビューに出している文字
-fn preview(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Option<String> {
+pub(super) fn preview(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Option<String> {
     workspace.read_with(cx, |workspace, cx| {
         workspace.palette.as_ref()?.view.read(cx).preview_text(cx)
     })

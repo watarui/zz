@@ -276,7 +276,7 @@ fn selected_diff(
 ) -> Option<Entity<DiffView>> {
     workspace.read_with(cx, |workspace, _| match workspace.selected_content()? {
         TabContent::Diff(view) => Some(view.clone()),
-        TabContent::Document(_) | TabContent::Text(_) => None,
+        TabContent::Document(_) | TabContent::Text(_) | TabContent::Loading(_) => None,
     })
 }
 

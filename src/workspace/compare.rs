@@ -56,6 +56,11 @@ impl Workspace {
         let Some(content) = self.selected_content() else {
             return;
         };
+        // 読み込み中の表示（中身はまだない）は比べず、読み込み中と知らせる
+        if matches!(content, TabContent::Loading(_)) {
+            self.refuse_while_loading(cx);
+            return;
+        }
         let Some(new) = side_of(content, cx) else {
             return;
         };
@@ -109,10 +114,15 @@ impl Workspace {
                 let Some(other) = self.content(id) else {
                     return;
                 };
-                // 読んでいる途中のタブ（読み込み中と出す空の中身。文書の画面だけ）とは比べない
-                if let TabContent::Document(view) = other
-                    && view.read(cx).file_work() == Some(FileWork::Reading)
-                {
+                // 読んでいる途中のタブ（文書の画面の読み込み中と出す空の中身・読み込み中の表示）とは比べない
+                let reading = match other {
+                    TabContent::Document(view) => {
+                        view.read(cx).file_work() == Some(FileWork::Reading)
+                    }
+                    TabContent::Loading(_) => true,
+                    TabContent::Text(_) | TabContent::Diff(_) => false,
+                };
+                if reading {
                     self.show_error(&DocumentNotice::FileLoading.message(), cx);
                     return;
                 }
@@ -467,7 +477,7 @@ impl Workspace {
     pub(crate) fn selected_diff(&self) -> Option<&Entity<DiffView>> {
         match self.selected_content()? {
             TabContent::Diff(view) => Some(view),
-            TabContent::Document(_) | TabContent::Text(_) => None,
+            TabContent::Document(_) | TabContent::Text(_) | TabContent::Loading(_) => None,
         }
     }
 
@@ -532,8 +542,8 @@ impl Compared {
     }
 }
 
-/// タブの今の中身（保存前の変更も含む）。区切り文字は、タブの今の言語のもの。差分のタブは比べる片側にしない
-/// （`None`）
+/// タブの今の中身（保存前の変更も含む）。区切り文字は、タブの今の言語のもの。読み込み中の表示（中身はまだない）と
+/// 差分のタブは比べる片側にしない（`None`）
 fn side_of(content: &TabContent, cx: &App) -> Option<Compared> {
     match content {
         TabContent::Document(view) => Some(document_side(view, cx)),
@@ -549,7 +559,7 @@ fn side_of(content: &TabContent, cx: &App) -> Option<Compared> {
                 encoding: Some(encoding),
             })
         }
-        TabContent::Diff(_) => None,
+        TabContent::Loading(_) | TabContent::Diff(_) => None,
     }
 }
 

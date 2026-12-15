@@ -79,6 +79,8 @@ pub(super) enum TabText {
     Text(Entity<TextTab>),
     /// まだ画面を作っていないタブの、保存しておいた本文（ファイルにある本文は先頭だけ）
     FromSession(Arc<str>),
+    /// ファイルを開いている途中の読み込み中の表示（中身はまだない）
+    Loading,
 }
 
 /// まだ画面を作っていないタブの、保存しておいた中身（写しは、裏のスレッドで読むときに渡す）
@@ -374,6 +376,13 @@ impl TabSlot {
                 let name = tab.read(cx).tab_name();
                 name.tab_title().label().into_owned()
             }
+            Self::Shown {
+                content: TabContent::Loading(view),
+                ..
+            } => {
+                let name = view.read(cx).tab_name();
+                name.tab_title().label().into_owned()
+            }
             Self::Deferred(deferred) | Self::Loading { deferred, .. } => {
                 deferred.title.tab_title().label().into_owned()
             }
@@ -472,12 +481,14 @@ impl TabSlot {
         }
     }
 
-    /// ファイルの検索のプレビューに見せる中身（差分ビューアと、本文を持っていないまだ作っていないタブは `None`）
+    /// ファイルの検索のプレビューに見せる中身（差分ビューアと、本文を持っていないまだ作っていないタブは `None`）。
+    /// ファイルを開いている途中の読み込み中の表示は、中身をまだ持たないので空の中身（文書の画面の仮の画面と同じ）
     pub(super) fn tab_text(&self) -> Option<TabText> {
         match self {
             Self::Shown { content, .. } => match content {
                 TabContent::Document(view) => Some(TabText::View(view.clone())),
                 TabContent::Text(tab) => Some(TabText::Text(tab.clone())),
+                TabContent::Loading(_) => Some(TabText::Loading),
                 TabContent::Diff(_) => None,
             },
             Self::Deferred(deferred) | Self::Loading { deferred, .. } => deferred

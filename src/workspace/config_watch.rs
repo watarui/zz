@@ -114,6 +114,7 @@ impl Workspace {
                 TabContent::Text(tab) => {
                     tab.update(cx, |tab, cx| tab.set_config(config, window, cx));
                 }
+                TabContent::Loading(view) => view.update(cx, |view, _| view.set_config(config)),
                 TabContent::Diff(view) => {
                     view.update(cx, |view, cx| view.set_config(config, window, cx));
                 }

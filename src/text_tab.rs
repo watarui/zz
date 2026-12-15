@@ -427,6 +427,17 @@ impl TextTab {
         cx.notify();
     }
 
+    /// 読み込み中の表示に出ていた知らせ（文 `text`・重さ `severity`）を、差し替えたこのタブで出し続ける（ログには
+    /// 出したときに書いてあるので、書かない）。このタブがもう知らせを出していれば（重いテキストを開いたときの知らせ）、
+    /// そちらを残す（文書の画面でも、中身を入れたときの知らせが前の知らせを替える）
+    pub fn take_over_notice(&mut self, text: String, severity: Severity, cx: &mut Context<Self>) {
+        if self.notices.text().is_some() {
+            return;
+        }
+        self.notices.show(text, severity);
+        cx.notify();
+    }
+
     /// 本文の画面にフォーカスがあるか
     pub fn has_focus(&self, window: &Window, cx: &App) -> bool {
         self.pane

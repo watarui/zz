@@ -150,7 +150,7 @@ impl Workspace {
         let others = self.other_documents(cx);
         let scope = match self.selected_content() {
             Some(TabContent::Diff(_)) => palette_entries::PaletteGroupScope::Diff,
-            Some(TabContent::Document(_) | TabContent::Text(_)) | None => {
+            Some(TabContent::Document(_) | TabContent::Text(_) | TabContent::Loading(_)) | None => {
                 palette_entries::PaletteGroupScope::Document { others: &others }
             }
         };
@@ -302,9 +302,10 @@ impl Workspace {
             PaletteScope::Themes => {
                 crate::theme::apply(&self.config, window, cx);
             }
+            // 読み込み中の表示は `:` を打てない
             PaletteScope::Files
             | PaletteScope::Everywhere
-            | PaletteScope::Ex(TabContent::Diff(_)) => {}
+            | PaletteScope::Ex(TabContent::Loading(_) | TabContent::Diff(_)) => {}
         }
         self.focus_selected(window, cx);
         cx.notify();
@@ -332,7 +333,7 @@ impl Workspace {
             TabContent::Text(tab) => {
                 tab.update(cx, |tab, cx| tab.submit_ex_palette(text, window, cx));
             }
-            TabContent::Diff(_) => {}
+            TabContent::Loading(_) | TabContent::Diff(_) => {}
         }
     }
 
@@ -355,6 +356,8 @@ impl Workspace {
                 Some(TabContent::Text(tab)) => {
                     tab.update(cx, |tab, cx| tab.send_document(event, window, cx));
                 }
+                // 読み込み中の表示は、付帯情報を変える操作をせずに読み込み中と知らせる
+                Some(TabContent::Loading(_)) => self.refuse_while_loading(cx),
                 Some(TabContent::Diff(_)) | None => {}
             },
             palette_entries::Run::Compare(with) => self.compare(with, window, cx),
@@ -365,6 +368,7 @@ impl Workspace {
                 Some(TabContent::Text(tab)) => {
                     tab.update(cx, |tab, cx| tab.file_op(op, window, cx));
                 }
+                Some(TabContent::Loading(_)) => self.refuse_while_loading(cx),
                 Some(TabContent::Diff(_)) | None => {}
             },
         }
