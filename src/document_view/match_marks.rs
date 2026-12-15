@@ -94,24 +94,6 @@ impl MatchMarks {
         }
     }
 
-    /// 塗っている範囲（テストで確かめる）
-    #[cfg(test)]
-    pub(super) fn ranges(&self, cx: &App) -> Vec<Range<usize>> {
-        self.marks.get_ranges(cx)
-    }
-
-    /// 塗っている一致と、塗っている色（テストで確かめる）
-    #[cfg(test)]
-    pub(super) fn drawn_marks(&self) -> Vec<(MatchMark, Hsla)> {
-        self.drawn.borrow().as_ref().map_or_else(Vec::new, |drawn| {
-            drawn
-                .marks
-                .iter()
-                .map(|mark| (mark.clone(), drawn.colors.of(mark.kind)))
-                .collect()
-        })
-    }
-
     /// 塗らない: 塗っていれば消す
     fn clear(&self, cx: &mut App) {
         if self.drawn.borrow_mut().take().is_some() {
@@ -253,32 +235,6 @@ impl DocumentView {
             .size_0()
             .into_any_element(),
         )
-    }
-
-    /// 検索の一致を塗っている範囲（テストで確かめる）
-    #[cfg(test)]
-    pub(crate) fn match_mark_ranges(&self, cx: &App) -> Vec<Range<usize>> {
-        self.match_marks.ranges(cx)
-    }
-
-    /// 検索の一致を塗っている範囲と、今いる一致か（テストで確かめる）
-    #[cfg(test)]
-    pub(crate) fn match_mark_kinds(&self) -> Vec<(Range<usize>, MatchMarkKind)> {
-        self.match_marks
-            .drawn_marks()
-            .into_iter()
-            .map(|(mark, _)| (mark.range, mark.kind))
-            .collect()
-    }
-
-    /// 検索の一致を塗っている色（テストで確かめる）
-    #[cfg(test)]
-    pub(crate) fn match_mark_colors(&self) -> Vec<Hsla> {
-        self.match_marks
-            .drawn_marks()
-            .into_iter()
-            .map(|(_, color)| color)
-            .collect()
     }
 }
 

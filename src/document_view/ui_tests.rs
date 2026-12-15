@@ -11,14 +11,12 @@ mod change_marks;
 mod column_colors;
 #[cfg(target_os = "linux")]
 mod control_aliases;
-mod current_match;
 mod cursor;
 mod external_change;
 mod find_bar;
 mod invisibles;
 mod languages;
 mod markdown_preview;
-mod match_marks;
 mod mode_badge;
 mod normal_mode_selection;
 mod read_only_entries;

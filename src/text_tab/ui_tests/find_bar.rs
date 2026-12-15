@@ -1152,6 +1152,40 @@ fn closing_the_bar_stops_painting_its_matches(cx: &mut TestAppContext) {
     assert_eq!(painted(&tab, cx), []);
 }
 
+/// 塗る一致は、大文字小文字・正規表現の切り替えに従う
+#[gpui_kit::test]
+fn the_bar_matches_follow_the_toggles(cx: &mut TestAppContext) {
+    let (tab, cx) = open(cx, "Foo foo f.o\n", without_vim);
+    find(cx, "f.o");
+    assert_eq!(painted(&tab, cx), [MatchKind::Current], "文字どおり");
+    click(cx, "regex");
+    assert_eq!(
+        painted(&tab, cx),
+        [MatchKind::Other, MatchKind::Other, MatchKind::Current],
+        "正規表現・大文字小文字を区別しない"
+    );
+    click(cx, "case");
+    assert_eq!(
+        painted(&tab, cx),
+        [MatchKind::Other, MatchKind::Current],
+        "大文字小文字を区別する"
+    );
+}
+
+/// 一致がとても多い大きなファイルでも、塗るのは見えている行の一致だけ
+#[gpui_kit::test]
+fn only_the_bar_matches_on_the_screen_are_painted(cx: &mut TestAppContext) {
+    let line = "a".repeat(40);
+    let (tab, cx) = open(cx, &format!("{line}\n").repeat(5_000), without_vim);
+    find(cx, "a");
+    let painted = painted(&tab, cx).len();
+    let rows = cx.update(|_, cx| tab.read(cx).pane().read(cx).shown_rows().len());
+    assert!(
+        (rows - 1) * line.len() <= painted && painted <= (rows + 1) * line.len(),
+        "行 {rows} 個に {painted} 個"
+    );
+}
+
 // MARK: ルーラー
 
 /// ルーラーに渡した一致のマークの範囲（近い一致をまとめたもの）

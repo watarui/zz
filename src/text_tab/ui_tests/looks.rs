@@ -9,7 +9,7 @@ use zz_core::layout::invisibles::Invisible;
 use zz_core::layout::view::{GuideRole, MatchKind};
 
 use super::super::TextTab;
-use super::super::testing::{open_window, selected_tab, text_pane_config};
+use super::super::testing::{open_window, selected_tab, summary, text_pane_config};
 use super::{open_path, open_text};
 use crate::host::memory::MemoryHost;
 use crate::test_support::{keys, render};
@@ -188,4 +188,62 @@ fn turning_vim_off_stops_painting_matches(cx: &mut TestAppContext) {
     cx.update(|window, cx| tab.update(cx, |tab, cx| tab.set_config(config, window, cx)));
     render(cx);
     assert_eq!(matches(&tab, cx), []);
+}
+
+/// Enter・`n` のあとはカーソルのある一致（途中でもよい）を濃くし、離れたらどれも同じ色。Visual モードでは、
+/// 選択の動く側の端のある一致を濃くする
+#[gpui_kit::test]
+fn the_match_under_the_cursor_is_darker(cx: &mut TestAppContext) {
+    use MatchKind::{Current, Other};
+    let (_, tab, cx) = open_text(cx, "foo bar foo\nbaz foo\n");
+    let steps: [(&str, &[MatchKind]); 7] = [
+        ("/foo<enter>", &[Other, Current, Other]),
+        ("n", &[Other, Other, Current]),
+        ("ll", &[Other, Other, Current]),
+        ("0", &[Other, Other, Other]),
+        ("vw", &[Other, Other, Current]),
+        ("ll", &[Other, Other, Current]),
+        ("<esc>:noh<enter>", &[]),
+    ];
+    for (typed, painted) in steps {
+        keys(cx, typed);
+        render(cx);
+        assert_eq!(matches(&tab, cx), painted, "{typed}: {}", summary(&tab, cx));
+    }
+}
+
+/// テキストを変えたら、塗る一致も変わる（元に戻せば戻る）
+#[gpui_kit::test]
+fn painted_matches_follow_text_changes(cx: &mut TestAppContext) {
+    let (_, tab, cx) = open_text(cx, "foo foo\n");
+    keys(cx, "/foo<enter>");
+    assert_eq!(matches(&tab, cx).len(), 2);
+    keys(cx, "x");
+    render(cx);
+    assert_eq!(matches(&tab, cx).len(), 1);
+    keys(cx, "u");
+    render(cx);
+    assert_eq!(matches(&tab, cx).len(), 2);
+}
+
+/// 一致がとても多い大きなファイルでも、塗るのは見えている行の一致だけ。スクロールするとついていく
+#[gpui_kit::test]
+fn only_matches_on_the_screen_are_painted(cx: &mut TestAppContext) {
+    let line = "a".repeat(40);
+    let (_, tab, cx) = open_text(cx, &format!("{line}\n").repeat(5_000));
+    keys(cx, "/a<enter>");
+    for typed in ["", "G"] {
+        keys(cx, typed);
+        render(cx);
+        let rows = cx.update(|_, cx| tab.read(cx).pane().read(cx).shown_rows());
+        let painted = matches(&tab, cx).len();
+        assert!(
+            (rows.len() - 1) * line.len() <= painted && painted <= (rows.len() + 1) * line.len(),
+            "{typed}: 行 {} 個に {painted} 個",
+            rows.len()
+        );
+        if typed == "G" {
+            assert_eq!(rows.last().and_then(|row| row.number), Some(5_000));
+        }
+    }
 }
