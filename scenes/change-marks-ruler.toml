@@ -42,9 +42,10 @@ keys = ">select theme<CR>"
 keys = "zz dark<CR>"
 after = 800
 
+# テキストのタブは、マークの色を描くときにテーマから取るので、テーマを替えても計算し直さない。選んだテーマが
+# 当たってから撮る
 [[step]]
-wait_log = "change_marks.computed marks=2"
-count = 2
+wait_log = 'palette.chose kind=theme builtin=true name="zz Dark"'
 
 [[step]]
 shot = "dark"
