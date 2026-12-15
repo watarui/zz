@@ -1,7 +1,6 @@
 //! Vim が返した依頼のうち、Core の画面のないエディタが当てなかったもの（テキストに関わらないもの）を実行する。
 //!
-//! `:set`・`:r` は [`super::ex`]。外部コマンド（`:!`・`:{範囲}!`）は、まだこの画面では使えないと知らせる。
-//! `:norm` のキーは、Core の画面のないエディタが押す。
+//! `:set`・`:r`・外部コマンドは [`super::ex`]。`:norm` のキーは、Core の画面のないエディタが押す。
 
 use gpui_kit::{ClipboardItem, Context, Window};
 use zz_core::app::document::{AfterSave, CloseCheck, DocumentEvent};
@@ -112,8 +111,9 @@ impl TextTab {
                 at,
                 newline_before,
             } => self.insert_lines(source, at, newline_before, window, cx),
-            VimEffect::RunExternal(_) | VimEffect::FilterThroughExternal { .. } => {
-                self.unavailable(":!");
+            VimEffect::RunExternal(command) => self.run_external(command, window, cx),
+            VimEffect::FilterThroughExternal { range, command } => {
+                self.filter_lines(range, command, window, cx);
             }
             // `:set preview` は Markdown でなければ知らせるだけ
             VimEffect::SetOption(VimOption::Preview, toggle) => {

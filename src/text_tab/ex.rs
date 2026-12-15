@@ -1,14 +1,17 @@
-//! Vim の Ex コマンドのうち、タブの見せ方・ファイル・外部コマンドに触れる依頼を実行する（`:set` `:r`）。
+//! Vim の Ex コマンドのうち、タブの見せ方・ファイル・外部コマンドに触れる依頼を実行する（`:set` `:r` `:!`
+//! `:{範囲}!`）。
 //!
 //! テキストを変えるのは Core の画面のないエディタで、ここは付帯情報に渡す・ファイルを I/O ワーカーで読む・外部
 //! コマンドを今のファイルのフォルダで裏で動かす（待っている間も打てる）だけ。届いた中身を当てるか（待っている間に
 //! テキストが変わっていないか）は、依頼を受けたときに作った頼み（[`IncomingLines`]）で Core が決める。
 
+use std::ops::Range;
+
 use gpui_kit::{Context, Window};
 use zz_core::app::document::DocumentEvent;
 use zz_core::app::status_notice::Severity;
 use zz_core::message;
-use zz_core::transform::command_output::TEXT_CHANGED_WHILE_WAITING;
+use zz_core::transform::command_output::{TEXT_CHANGED_WHILE_WAITING, output_notice};
 use zz_core::user_text::UserText;
 use zz_core::vim::{IncomingLines, InsertSource, Received};
 
@@ -75,6 +78,46 @@ impl TextTab {
                 );
             }
         }
+    }
+
+    /// `:!コマンド`: 動かして、出力をステータスバーに 1 行で出す
+    pub(super) fn run_external(
+        &mut self,
+        command: UserText,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.spawn_external(
+            External::Run,
+            command,
+            String::new(),
+            |this, output, _, cx| {
+                this.set_notice(output_notice(&output).to_string(), Severity::Info);
+                cx.notify();
+            },
+            window,
+            cx,
+        );
+    }
+
+    /// `:{範囲}!コマンド`: 範囲の行をコマンドの標準入力に渡し、届いた出力で置き換える
+    pub(super) fn filter_lines(
+        &mut self,
+        range: Range<usize>,
+        command: UserText,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let incoming = self.editor.incoming_filter(range);
+        let input = incoming.input().to_string();
+        self.spawn_external(
+            External::Filter,
+            command,
+            input,
+            move |this, output, window, cx| this.receive_lines(incoming, &output, window, cx),
+            window,
+            cx,
+        );
     }
 
     /// 外部コマンドを裏で動かし（[`crate::host::run_external`]）、成功したら `done` を呼ぶ。失敗したらステータスバーに

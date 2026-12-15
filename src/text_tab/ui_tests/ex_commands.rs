@@ -1,9 +1,10 @@
-//! Vim の Ex コマンドのうち、テキストのタブにつないだもの（`:norm`・`:set`・`:r`）。
+//! Vim の Ex コマンドのうち、テキストのタブにつないだもの（`:norm`・`:set`・`:r`・`:!`・`:{範囲}!`）。
 //!
 //! 外界は記憶だけの [`MemoryHost`]。外部コマンドは動かさず、結果はテストが渡す。届いた行の当て方と `:norm` の
 //! キーの押し方そのものは、Core のテスト（`vim/headless/incoming_tests.rs`・`normal_tests.rs`）が確かめる。
 //! テキストを変える入口は、読み取り専用のタブで止まることも、入口ごとに確かめる（[`check_read_only`]）。
 
+mod external;
 mod normal;
 mod read;
 mod set;

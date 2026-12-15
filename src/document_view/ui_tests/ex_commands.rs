@@ -1,10 +1,9 @@
-//! Vim の Ex コマンドのうち、ファイル・外部コマンド・エディタの設定に触れるもの
-//! （`:sav` `:w 名前` `:e!` `:!` `:{範囲}!`）と、読み取り専用のタブの保存。`:set` と `:r` は、テキストのタブの
-//! テスト（`text_tab/ui_tests/ex_commands/`）が確かめる。
-//! 行ごとに当てるコマンド（`:m` `:t`）と、`:` のパレットから打つ `:norm` も置く（`:norm` のキーの押し方は Core の
-//! `vim/headless/normal_tests.rs`）。
+//! Vim の Ex コマンドのうち、ファイルに触れるもの（`:sav` `:w 名前` `:e!`）と、読み取り専用のタブの保存。
+//! 行ごとに当てるコマンド（`:m` `:t`）、`:` のパレットから打つ `:norm`、Ex コマンドのログの行も置く。
+//! `:!` `:{範囲}!` `:r` `:set` と `:norm` のキーの押し方は、テキストのタブのテスト（`text_tab/ui_tests/ex_commands/`）と
+//! Core のテスト（`vim/headless/normal_tests.rs`・`incoming_tests.rs`）が確かめる。
 //!
-//! 外界は記憶だけの [`MemoryHost`]。外部コマンドは動かさず、結果はテストが渡す。
+//! 外界は記憶だけの [`MemoryHost`]。
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -14,13 +13,11 @@ use zz_core::app::document::Access;
 use zz_core::vim::ModeKind;
 
 use super::super::DocumentView;
-use super::edit_history::{commit, mark};
 use super::{
     count_close_requests, keys, message, mode, open, open_in, open_untitled, open_with_host, path,
     save, text, text_cursor, text_view,
 };
 use crate::actions::ToggleReadOnly;
-use crate::external_command::CommandFailure;
 use crate::host::memory::MemoryHost;
 use crate::test_support::{LogLine, act, capture_log, summary};
 
@@ -529,165 +526,6 @@ fn revert_puts_the_cursor_line_at_the_center(cx: &mut TestAppContext) {
     assert_eq!(reverted, centered);
 }
 
-// MARK: `:!`
-
-#[gpui_kit::test]
-fn bang_runs_the_command_and_shows_its_output_on_one_line(cx: &mut TestAppContext) {
-    let (host, view, cx) = open_with_host(cx, "/w/a.txt", "abc\n", |_| {});
-    keys(cx, ":!ls<enter>");
-    assert_eq!(host.commands(), ["ls"]);
-    assert_eq!(message(&view, cx), ("Running: ls".to_string(), false));
-    assert!(host.finish_command(0, Ok("a.txt\nb.txt\n".to_string())));
-    cx.run_until_parked();
-    assert_eq!(message(&view, cx), ("a.txt ⏎ b.txt".to_string(), false));
-    assert_eq!(text(&view, cx), "abc\n");
-}
-
-#[gpui_kit::test]
-fn bang_with_no_output_says_so(cx: &mut TestAppContext) {
-    let (host, view, cx) = open_with_host(cx, "/w/a.txt", "abc\n", |_| {});
-    keys(cx, ":!true<enter>");
-    assert!(host.finish_command(0, Ok(String::new())));
-    cx.run_until_parked();
-    assert_eq!(message(&view, cx), ("(no output)".to_string(), false));
-}
-
-#[gpui_kit::test]
-fn bang_reports_a_failed_command_as_an_error(cx: &mut TestAppContext) {
-    let (host, view, cx) = open_with_host(cx, "/w/a.txt", "abc\n", |_| {});
-    keys(cx, ":!false<enter>");
-    assert!(host.finish_command(0, Err(CommandFailure::new("exit status: 1", Some(1)))));
-    cx.run_until_parked();
-    assert_eq!(
-        message(&view, cx),
-        ("false: exit status: 1".to_string(), true)
-    );
-}
-
-// MARK: `:{範囲}!`
-
-#[gpui_kit::test]
-fn filter_replaces_the_lines_with_the_command_output(cx: &mut TestAppContext) {
-    let (host, view, cx) = open_with_host(cx, "/w/a.txt", "b\na\nc\n", |_| {});
-    keys(cx, "G:%!sort<enter>");
-    assert_eq!(host.commands(), ["sort"]);
-    assert_eq!(host.command_input(0).as_deref(), Some("b\na\nc\n"));
-    assert!(host.finish_command(0, Ok("a\nb\nc\n".to_string())));
-    cx.run_until_parked();
-    assert_eq!(text(&view, cx), "a\nb\nc\n");
-    assert_eq!(text_cursor(&view, cx), 0, "置き換えた範囲の先頭へ");
-}
-
-#[gpui_kit::test]
-fn filter_on_some_lines_leaves_the_other_lines(cx: &mut TestAppContext) {
-    let (host, view, cx) = open_with_host(cx, "/w/a.txt", "z\nb\na\nc\n", |_| {});
-    keys(cx, ":2,3!sort<enter>");
-    assert_eq!(host.command_input(0).as_deref(), Some("b\na\n"));
-    assert!(host.finish_command(0, Ok("a\nb\n".to_string())));
-    cx.run_until_parked();
-    assert_eq!(text(&view, cx), "z\na\nb\nc\n");
-    assert_eq!(text_cursor(&view, cx), 2);
-}
-
-/// Visual モードから開いた `:` は入力欄に `'<,'>` を入れて開くので、続けて打った `!sort -r` は選んだ行だけを
-/// コマンドに通して置き換える（`:'<,'>!sort -r`。カーソルは置き換えた範囲の先頭。Neovim 0.13 と同じ）
-#[gpui_kit::test]
-fn filter_from_visual_mode_replaces_the_selected_lines(cx: &mut TestAppContext) {
-    let (host, view, cx) = open_with_host(cx, "/w/a.txt", "a\nb\nc\n", |_| {});
-    keys(cx, "jVj:");
-    let line = view.read_with(cx, |view, cx| view.vim.command_line.read(cx).value());
-    assert_eq!(line.as_str(), "'<,'>");
-    keys(cx, "!sort -r<enter>");
-    assert_eq!(host.commands(), ["sort -r"]);
-    assert_eq!(host.command_input(0).as_deref(), Some("b\nc\n"));
-    assert!(host.finish_command(0, Ok("c\nb\n".to_string())));
-    cx.run_until_parked();
-    assert_eq!(text(&view, cx), "a\nc\nb\n");
-    assert_eq!(text_cursor(&view, cx), 2, "置き換えた範囲の先頭へ");
-}
-
-/// 入力と同じ中身を返したフィルタも、やり直せる段を捨てる（Neovim は何も変えなくても段を作り、やり直せる段を
-/// 捨てる。zz は段を作らない）。期待値は Neovim で確かめた
-#[gpui_kit::test]
-fn filter_that_changes_nothing_drops_the_steps_to_redo(cx: &mut TestAppContext) {
-    let (host, view, cx) = open_with_host(cx, "/w/a.txt", "ba\nc\n", |_| {});
-    keys(cx, "xu:%!cat<enter>");
-    assert!(host.finish_command(0, Ok("ba\nc\n".to_string())));
-    cx.run_until_parked();
-    keys(cx, "<c-r>");
-    assert_eq!(text(&view, cx), "ba\nc\n");
-}
-
-/// 待っている間に読み取り専用にしたら、入力と同じ中身を返したフィルタも、ほかの出力のときと同じく止めたと知らせ、
-/// やり直せる段を捨てず、カーソルも動かさない
-#[gpui_kit::test]
-fn filter_that_changes_nothing_after_turning_read_only_while_waiting_keeps_the_steps_to_redo(
-    cx: &mut TestAppContext,
-) {
-    let (host, view, cx) = open_with_host(cx, "/w/a.txt", "c\nba\n", |_| {});
-    keys(cx, "jxu:1!cat<enter>");
-    act(cx, ToggleReadOnly);
-    assert!(host.finish_command(0, Ok("c\n".to_string())));
-    cx.run_until_parked();
-    assert_eq!(
-        message(&view, cx),
-        ("Cannot edit: the tab is read-only".to_string(), true),
-        "{}",
-        summary(&view, cx)
-    );
-    assert_eq!(text_cursor(&view, cx), 2, "{}", summary(&view, cx));
-    act(cx, ToggleReadOnly);
-    keys(cx, "<c-r>");
-    assert_eq!(text(&view, cx), "c\na\n");
-}
-
-/// 出力の末尾に改行がなくても、次の行とつながらない
-#[gpui_kit::test]
-fn filter_output_without_a_final_newline_keeps_the_next_line_apart(cx: &mut TestAppContext) {
-    let (host, view, cx) = open_with_host(cx, "/w/a.txt", "b\na\nc\n", |_| {});
-    keys(cx, ":1,2!head -1<enter>");
-    assert!(host.finish_command(0, Ok("b".to_string())));
-    cx.run_until_parked();
-    assert_eq!(text(&view, cx), "b\nc\n");
-}
-
-/// 待っている間にその行を書き換えたら、出力は当てない（書いたものを消さない）
-#[gpui_kit::test]
-fn filter_is_not_applied_when_the_lines_changed_while_waiting(cx: &mut TestAppContext) {
-    let (host, view, cx) = open_with_host(cx, "/w/a.txt", "b\na\n", |_| {});
-    keys(cx, ":%!sort<enter>");
-    keys(cx, "x");
-    assert!(host.finish_command(0, Ok("a\nb\n".to_string())));
-    cx.run_until_parked();
-    assert_eq!(text(&view, cx), "\na\n");
-    assert_eq!(
-        message(&view, cx),
-        (
-            "The text changed while waiting, so the result was not applied".to_string(),
-            true
-        )
-    );
-}
-
-/// Insert モードで打っている途中に出力が届いても、出力は打った分とも、そのあとで打つ分とも別の段。カーソルは
-/// 打っている所のまま（出力の頭へ動かさない）
-#[gpui_kit::test]
-fn filter_output_arriving_while_typing_is_an_undo_step_of_its_own(cx: &mut TestAppContext) {
-    let (host, view, cx) = open_with_host(cx, "/w/a.txt", "b\nz\n", |_| {});
-    keys(cx, ":1!sort<enter>jAabc");
-    assert!(host.finish_command(0, Ok("a\n".to_string())));
-    cx.run_until_parked();
-    assert_eq!(text(&view, cx), "a\nzabc\n");
-    keys(cx, "x<esc>");
-    assert_eq!(text(&view, cx), "a\nzabcx\n");
-    keys(cx, "u");
-    assert_eq!(text(&view, cx), "a\nzabc\n");
-    keys(cx, "u");
-    assert_eq!(text(&view, cx), "b\nzabc\n");
-    keys(cx, "u");
-    assert_eq!(text(&view, cx), "b\nz\n");
-}
-
 // MARK: `:norm`（`:` のパレット）・`:m` `:t`
 
 /// `:norm` の中で開くコマンドラインのテストで開く本文
@@ -876,125 +714,4 @@ fn ex_ran_names_only_the_submitted_command(cx: &mut TestAppContext) {
     assert_eq!(logged(&replayed, Debug, "ex."), Vec::<&str>::new());
     let set = capture_log(|| keys(cx, ":set nowrap<enter>"));
     assert_eq!(logged(&set, Debug, "ex.ran"), ["ex.ran name=\"set wrap\""]);
-}
-
-/// 外部コマンドの行のうち、`ex.external_` で始まる行（かかった時間は毎回違うので `ms=_` にそろえる）
-fn external_lines(lines: &[LogLine]) -> Vec<(log::Level, String)> {
-    lines
-        .iter()
-        .filter(|line| line.text.starts_with("ex.external_"))
-        .map(|line| {
-            let text = line
-                .text
-                .split(' ')
-                .map(|pair| {
-                    if pair.starts_with("ms=") {
-                        "ms=_"
-                    } else {
-                        pair
-                    }
-                })
-                .collect::<Vec<_>>()
-                .join(" ");
-            (line.level, text)
-        })
-        .collect()
-}
-
-/// 外部コマンドを動かし始めた（使い方と入力の大きさ）・終わった（成否・終了コード・かかった時間・出力の大きさ）を
-/// 書く。成功は debug、失敗は warn。コマンドの文・入力・出力・失敗の文は書かない
-#[gpui_kit::test]
-fn external_commands_are_logged_without_their_text(cx: &mut TestAppContext) {
-    use log::Level::{Debug, Warn};
-
-    let (host, _view, cx) = open_with_host(cx, "/w/a.txt", "b\na\nc\n", |_| {});
-    let run = capture_log(|| {
-        keys(cx, ":!echo ZZSECRET<enter>");
-        assert!(host.finish_command(0, Ok("ZZSECRET\n".to_string())));
-        cx.run_until_parked();
-    });
-    assert_eq!(
-        external_lines(&run),
-        [
-            (
-                Debug,
-                "ex.external_started kind=run input_bytes=0".to_string()
-            ),
-            (
-                Debug,
-                "ex.external_finished ok=true code=0 ms=_ output_bytes=9".to_string()
-            ),
-        ]
-    );
-    let filter = capture_log(|| {
-        keys(cx, ":%!sort -ZZSECRET<enter>");
-        assert!(host.finish_command(
-            1,
-            Err(CommandFailure::new(
-                "sort: invalid option ZZSECRET",
-                Some(2)
-            ))
-        ));
-        cx.run_until_parked();
-    });
-    assert_eq!(
-        external_lines(&filter),
-        [
-            (
-                Debug,
-                "ex.external_started kind=filter input_bytes=6".to_string()
-            ),
-            (
-                Warn,
-                "ex.external_finished ok=false code=2 ms=_".to_string()
-            ),
-        ]
-    );
-    // 動かせなかった・シグナルで止まったなど、終了コードがない失敗は `code=none`
-    let read = capture_log(|| {
-        keys(cx, ":r !ZZSECRET<enter>");
-        assert!(host.finish_command(2, Err(CommandFailure::new("Cannot start ZZSECRET", None))));
-        cx.run_until_parked();
-    });
-    assert_eq!(
-        external_lines(&read),
-        [
-            (
-                Debug,
-                "ex.external_started kind=read input_bytes=0".to_string()
-            ),
-            (
-                Warn,
-                "ex.external_finished ok=false code=none ms=_".to_string()
-            ),
-        ]
-    );
-    for line in run.iter().chain(&filter).chain(&read) {
-        if line.text.starts_with("ex.external_") {
-            assert!(!line.text.contains("ZZSECRET"), "{line:?}");
-        }
-    }
-}
-
-// MARK: 日本語入力で変換している途中
-
-/// 変換している途中か
-fn composing(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> bool {
-    view.read_with(cx, |view, cx| view.editor.read(cx).is_composing())
-}
-
-/// `:{範囲}!` の出力も、変換している途中に届いたら当てない
-#[gpui_kit::test]
-fn filter_output_is_not_applied_while_composing(cx: &mut TestAppContext) {
-    let (host, view, cx) = open_with_host(cx, "/w/a.txt", "b\na\nc\n", |_| {});
-    keys(cx, ":1,2!sort<enter>");
-    keys(cx, "GA");
-    mark(&view, cx, "ね");
-    assert!(host.finish_command(0, Ok("a\nb\n".to_string())));
-    cx.run_until_parked();
-    assert_eq!(text(&view, cx), "b\na\ncね\n");
-    assert!(composing(&view, cx));
-    commit(&view, cx, "猫");
-    keys(cx, "<esc>");
-    assert_eq!(text(&view, cx), "b\na\nc猫\n");
 }
