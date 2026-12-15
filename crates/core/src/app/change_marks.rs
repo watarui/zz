@@ -220,8 +220,7 @@ pub fn change_starts(text: &impl TextSource, ranges: &[Range<usize>]) -> Vec<usi
     starts
 }
 
-/// ガターの変更箇所のマーク 1 つ（[`change_starts`] と同じ範囲）の始まりの行（0 始まり）。テキストの外にかかる範囲は `None`。
-/// ルーラーの変更箇所のマークを押したときの行き先にも使う（`]c` と同じ行へ移る）
+/// ガターの変更箇所のマーク 1 つ（[`change_starts`] と同じ範囲）の始まりの行（0 始まり）。テキストの外にかかる範囲は `None`
 #[must_use]
 pub fn change_start(text: &impl TextSource, range: &Range<usize>) -> Option<usize> {
     if range.start.max(range.end) > text.len() {

@@ -432,7 +432,7 @@ fn change_starts_are_sorted_without_duplicates_or_ranges_past_the_end() {
     assert_eq!(starts("a\n", &[]), Vec::<usize>::new());
 }
 
-/// マーク 1 つの行き先は、ガターにそのマークだけがあるときの `]c` の行き先と同じ（ルーラーのマークを押したときに使う）
+/// マーク 1 つの行き先は、ガターにそのマークだけがあるときの `]c` の行き先と同じ
 #[test]
 fn a_change_start_is_the_start_of_that_mark_alone() {
     let text = StringText::new("a\nb\nc\n");

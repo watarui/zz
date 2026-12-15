@@ -7,8 +7,7 @@
 //! フォーカスがどこでも本文なら捕捉の段で受け、Core の履歴で当てる（エディタコンポーネントには回さない）。
 //! 行番号の左の帯の変更箇所の印を押したときは、本文に重ねた見えない箱で、エディタコンポーネントより先に（泡の段で）
 //! 受けて止め、差分のタブを開くよう頼む（右クリックなら、差分を開く・変更を戻すのメニューを出す）。そのメニューと
-//! パレットの「この変更を戻す」の受け口もここに置く。ルーラー（スクロールバーの溝）のマークを押したときの行き先も
-//! ここで受ける（押したのを受けて止めるのはルーラーの描く関数）。
+//! パレットの「この変更を戻す」の受け口もここに置く。
 //!
 //! どこにフォーカスを置くか（[`focus_target`]）は GPUI に触らない関数にして、テストで確かめる。
 
@@ -21,11 +20,9 @@ use gpui_kit::{
 };
 use zz_core::app::change_marks::BaseSource;
 use zz_core::app::document::{Access, Verdict};
-use zz_core::app::find::FindEvent;
-use zz_core::app::ruler::RulerTarget;
 use zz_core::encoding::LineEnding;
 use zz_core::i18n::Message;
-use zz_core::text::{RopeText, TextSource as _};
+use zz_core::text::RopeText;
 
 use zz_core::vim::{Event, ModeKind, normal_mode_paste};
 
@@ -312,37 +309,6 @@ impl DocumentView {
             crate::menu_parts::native(NativeMenu::new(), entries).show(event.position, window, cx);
         } else {
             Self::open_change_diff(press, cx);
-        }
-    }
-
-    /// ルーラーのマークを押した（左ボタン。何回目のクリックでも。押したのはルーラーの描く関数が止めた）: 変更箇所の
-    /// マークなら、その行へパレットの `Next Change` と同じく移る。一致のマークなら、その一致を検索バーで選ぶ（今いる
-    /// 一致になる）。フォーカスは動かさない（キャプチャの段階で押したと覚えたのを取り消し、離したときに置き直さない）
-    pub(super) fn press_ruler(
-        &mut self,
-        target: RulerTarget,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.focus.release_mouse();
-        match target {
-            RulerTarget::Change { row } => {
-                log::debug!("ruler.pressed kind=change row={row}");
-                self.go_to_row(row, window, cx);
-            }
-            RulerTarget::Match { index } => {
-                let Some(start) = self
-                    .find
-                    .open_matches()
-                    .and_then(|(matches, _)| matches.get(index))
-                    .map(|found| found.start)
-                else {
-                    return;
-                };
-                let row = RopeText(self.editor.read(cx).text()).line_of(start);
-                log::debug!("ruler.pressed kind=match row={row}");
-                self.send_find(FindEvent::Pick(index), window, cx);
-            }
         }
     }
 

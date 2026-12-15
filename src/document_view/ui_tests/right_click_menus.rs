@@ -23,7 +23,6 @@ use super::super::change_marks;
 use super::super::{DocumentView, DocumentViewEvent};
 use super::{
     act, cell, cursor, draft, keys, mode, painted, selected, selection, table, text, text_cursor,
-    without_vim,
 };
 use crate::actions::{FilterByCellValue, FreezeColumns, NoHeaderRow, ToggleReadOnly};
 use crate::body_menu;
@@ -537,47 +536,4 @@ fn a_menu_over_a_mark_takes_the_click(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(*asked.borrow(), []);
     assert_eq!(text(&view, cx), "a\nX\nc\nY\ne\n");
-}
-
-/// 本文の右クリックメニューを開いたまま、ルーラー（スクロールバーの溝）の一致のマークを押すと、メニューは閉じ、
-/// 一致へ移る（メニューの「外を押したら閉じる」は、マークが押したのを止めても届く）
-#[gpui_kit::test]
-fn pressing_a_ruler_mark_closes_the_menu(cx: &mut TestAppContext) {
-    let text: String = (0..400)
-        .map(|line| {
-            if line == 5 || line == 300 {
-                "a\n"
-            } else {
-                "x\n"
-            }
-        })
-        .collect();
-    let (view, cx) = open_in_root(cx, "a.txt", &text, without_vim);
-    act(cx, crate::actions::OpenFind);
-    keys(cx, "a");
-    cx.run_until_parked();
-    render(cx);
-    let line_start = cx.update(|_, cx| {
-        view.read(cx)
-            .editor
-            .read(cx)
-            .range_to_bounds(&(0..1))
-            .expect("the line is laid out")
-            .center()
-    });
-    cx.simulate_mouse_move(line_start, None, Modifiers::none());
-    cx.simulate_mouse_down(line_start, MouseButton::Right, Modifiers::none());
-    cx.simulate_mouse_up(line_start, MouseButton::Right, Modifiers::none());
-    cx.run_until_parked();
-    assert_eq!(menus_shown(cx), 1);
-    let mark = cx.update(|window, _| window.find("ruler-match-1").bounds().center());
-    cx.simulate_mouse_move(mark, None, Modifiers::none());
-    cx.simulate_mouse_down(mark, MouseButton::Left, Modifiers::none());
-    cx.simulate_mouse_up(mark, MouseButton::Left, Modifiers::none());
-    cx.run_until_parked();
-    assert_eq!(menus_shown(cx), 0);
-    assert_eq!(
-        view.read_with(cx, |view, _| view.find.machine().current()),
-        Some(1)
-    );
 }
