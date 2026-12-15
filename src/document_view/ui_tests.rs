@@ -7,7 +7,6 @@
 //! テストは機能ごとに `ui_tests/` の下のファイルに分け、補助関数は `super::` で使う。
 
 mod against_core;
-mod body_menu;
 mod change_marks;
 mod clipboard_keys;
 mod column_colors;
@@ -29,7 +28,6 @@ mod mode_badge;
 mod multi_cursor;
 mod normal_mode_selection;
 mod read_only_entries;
-mod right_click_menus;
 mod ruler;
 mod scroll_margin;
 mod search_line;

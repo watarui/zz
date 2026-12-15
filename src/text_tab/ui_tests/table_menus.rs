@@ -1,8 +1,9 @@
-//! 本文と表の右クリックメニューの中身（Linux で描くメニューを読む）。
+//! 表の右クリックメニュー（Linux で描くメニューを読む）。
 //!
-//! 並びと名前はコマンドの表から作る（[`body_menu::entries`]・[`table_pane::table_menu`] の単体テストで確かめる）。
-//! ここでは、描いたメニューがその並びどおりで、選べない項目がタブと表の今の様子に合っていることと、
-//! 表のセルのない所でも、そこに当たる項目のメニューが出ることを見る。
+//! 並びと名前はコマンドの表から作る（[`table_pane::table_menu`] の単体テストで確かめる）。ここでは、テキストのタブで
+//! 表を出したとき、描いたメニューがその並びどおりで、選べない項目が表の今の様子に合っていることと、表のセルのない
+//! 所でも、そこに当たる項目のメニューが出ること、メニューから開いたバーにキーが届くことを見る。本文のメニューは
+//! `menu.rs`。
 
 #![cfg(not(any(target_os = "macos", target_os = "windows")))]
 
@@ -12,35 +13,41 @@ use std::sync::Arc;
 
 use gpui_kit::test::{ClickOptions, TestWindowExt as _};
 use gpui_kit::{
-    AppContext as _, Entity, Modifiers, MouseButton, Pixels, Point, TestAppContext,
+    App, AppContext as _, Entity, Modifiers, MouseButton, Pixels, Point, TestAppContext,
     VisualTestContext, point, px,
 };
-use zz_core::config::AppConfig;
-use zz_core::vim::ModeKind;
+use zz_core::app::document::{Document, KnownDisk};
+use zz_core::sheet::CellPos;
+use zz_core::text::RopeText;
 
-use super::super::DocumentView;
-use super::{act, cell, cursor, draft, keys, mode, painted, selected, selection, table, text};
+use super::super::testing::{summary, text_pane_config};
+use super::super::{Opened, TextTab};
 use crate::actions::{FilterByCellValue, FreezeColumns, NoHeaderRow, ToggleReadOnly};
-use crate::body_menu;
 use crate::host::memory::MemoryHost;
 use crate::menu_parts::{Entry, Look};
-use crate::table_pane::{self, MenuContext, MenuScope, TablePane, column_label_id, row_number_id};
-use crate::test_support::set_clipboard;
+use crate::table_pane::{
+    self, MenuContext, MenuScope, TableOwner as _, TablePane, cell_id, column_label_id,
+    row_number_id,
+};
+use crate::test_support::{act, keys, set_clipboard};
 
-/// ファイルを開いた画面を、根の画面（`Root`）の中に置いて見えないウインドウに出す。Linux の右クリックメニュー
-/// （OS のメニューの代わりに描くもの）は `Root` が出す
+/// 中身 `text` のファイル `/w/<name>` を表で開いたテキストのタブを、根の画面（`Root`）の中に置いて見えないウインドウに
+/// 出す。Linux の右クリックメニュー（OS のメニューの代わりに描くもの）は `Root` が出す
 fn open_in_root<'a>(
     cx: &'a mut TestAppContext,
     name: &str,
     text: &str,
-    configure: impl FnOnce(&mut AppConfig),
-) -> (Entity<DocumentView>, &'a mut VisualTestContext) {
-    let path = format!("/nonexistent/zz/{name}");
+) -> (Entity<TextTab>, &'a mut VisualTestContext) {
+    let path = format!("/w/{name}");
     let host = Arc::new(MemoryHost::default().with_file(&path, text));
-    let mut config = AppConfig::default();
-    configure(&mut config);
     let (path, loaded) = host.decoded(&path).expect("the file is in the memory host");
-    let host: Arc<dyn crate::host::Host> = host;
+    let language = crate::languages::detect(&path, &loaded.text);
+    let opened = Opened {
+        text: RopeText::new(&loaded.text),
+        document: Document::from_file(path, &loaded, language, KnownDisk::Unknown),
+        cursor: 0,
+        top_line: 0,
+    };
     cx.update(|cx| {
         gpui_kit::init(cx);
         crate::shortcuts::bind(cx);
@@ -49,32 +56,61 @@ fn open_in_root<'a>(
     let built = Rc::new(RefCell::new(None));
     let slot = built.clone();
     let (_root, cx) = cx.add_window_view(move |window, cx| {
-        crate::theme::apply(&config, window, cx);
-        let view = cx.new(|cx| {
-            DocumentView::file(
-                config,
-                host,
-                path,
-                loaded,
-                zz_core::app::document::KnownDisk::Unknown,
-                window,
-                cx,
-            )
-        });
-        *slot.borrow_mut() = Some(view.clone());
-        gpui_kit::base::Root::new(view, window, cx)
+        let host: Arc<dyn crate::host::Host> = host;
+        let tab = cx.new(|cx| TextTab::new(text_pane_config(), host, opened, window, cx));
+        *slot.borrow_mut() = Some(tab.clone());
+        gpui_kit::base::Root::new(tab, window, cx)
     });
-    let view = built
-        .borrow_mut()
-        .take()
-        .expect("the window built the view");
+    let tab = built.borrow_mut().take().expect("the window built the tab");
     cx.update(|window, _| window.activate_window());
     cx.run_until_parked();
     cx.update(|window, cx| {
-        view.update(cx, |view, cx| view.on_selected(window, cx));
+        tab.update(cx, |tab, cx| tab.on_selected(window, cx));
         window.render_frame(cx);
     });
-    (view, cx)
+    assert!(
+        tab.read_with(cx, |tab, _| tab.shows_table()),
+        "{}",
+        summary(&tab, cx)
+    );
+    (tab, cx)
+}
+
+/// 表の今の様子を、表（[`TablePane`]）の読み口で読む。表を出していなければ `None`
+fn read_table<R>(
+    tab: &Entity<TextTab>,
+    cx: &mut VisualTestContext,
+    read: impl FnOnce(&TablePane, &App) -> R,
+) -> Option<R> {
+    tab.read_with(cx, |tab, cx| {
+        tab.table().map(|pane| read(pane.read(cx), cx))
+    })
+}
+
+fn text(tab: &Entity<TextTab>, cx: &mut VisualTestContext) -> String {
+    tab.read_with(cx, |tab, _| tab.text())
+}
+
+/// 表のカーソル（行・列）
+fn cursor(tab: &Entity<TextTab>, cx: &mut VisualTestContext) -> (usize, usize) {
+    read_table(tab, cx, |pane, _| pane.cursor_cell()).expect("the table is shown")
+}
+
+/// 表で選んでいる四角（上の行・左の列・下の行・右の列）
+fn selection(
+    tab: &Entity<TextTab>,
+    cx: &mut VisualTestContext,
+) -> Option<(usize, usize, usize, usize)> {
+    read_table(tab, cx, |pane, _| pane.selected_rect()).flatten()
+}
+
+/// 書いているセルの入力欄の中身（書いていなければ `None`）
+fn draft(tab: &Entity<TextTab>, cx: &mut VisualTestContext) -> Option<String> {
+    read_table(tab, cx, TablePane::draft).flatten()
+}
+
+fn cell(row: usize, column: usize) -> gpui_kit::ElementId {
+    cell_id(CellPos::new(row, column))
 }
 
 /// 項目は名前（選べなければ後ろに ` (disabled)`）、区切りは `—`
@@ -138,26 +174,11 @@ fn lines(entries: Vec<Entry>) -> Vec<String> {
         .collect()
 }
 
-/// 本文のメニューは本文の並びどおりに出て、読み取り専用のタブではテキストを変える項目を選べない
-#[gpui_kit::test]
-fn the_text_menu_follows_the_command_table(cx: &mut TestAppContext) {
-    let (_view, cx) = open_in_root(cx, "a.txt", "abc\n", |_| {});
-    assert_eq!(
-        right_click_menu(cx, "input-state".into()),
-        lines(body_menu::entries(false))
-    );
-    act(cx, ToggleReadOnly);
-    assert_eq!(
-        right_click_menu(cx, "input-state".into()),
-        lines(body_menu::entries(true))
-    );
-}
-
 /// 表のセルのメニューは表のセルの並びどおりに出て、選べない項目は右クリックしたときの表の様子
 /// （読み取り専用か・絞り込んでいるか・見出しの行の上か・見出しの行があるか・列を固定しているか）に合う
 #[gpui_kit::test]
 fn the_table_menu_follows_the_clicked_table(cx: &mut TestAppContext) {
-    let (_view, cx) = open_in_root(cx, "a.csv", "a,b\nc,d\nc,e\n", table);
+    let (_tab, cx) = open_in_root(cx, "a.csv", "a,b\nc,d\nc,e\n");
     let expected = |read_only, filtering, on_header_row, has_header_row, has_frozen_columns| {
         lines(table_pane::table_menu(
             MenuContext {
@@ -254,15 +275,15 @@ fn right_of(cx: &mut VisualTestContext, id: gpui_kit::ElementId) -> Point<Pixels
 /// 項目だけ。行の右ではその行を選び、行のない所では選択を変えない
 #[gpui_kit::test]
 fn menus_without_a_cell_show_what_applies_there(cx: &mut TestAppContext) {
-    let (view, cx) = open_in_root(cx, "a.csv", "a,b\nc,d\ne,f\n", table);
+    let (tab, cx) = open_in_root(cx, "a.csv", "a,b\nc,d\ne,f\n");
     let beside_row = right_of(cx, cell(1, 1));
     right_click_at(cx, beside_row);
     assert_eq!(read_menu(cx), table_lines(MenuScope::Row, false));
-    assert_eq!(selection(&view, cx), Some((1, 0, 1, 1)), "その行を選ぶ");
+    assert_eq!(selection(&tab, cx), Some((1, 0, 1, 1)), "その行を選ぶ");
     let beside_header = right_of(cx, cell(0, 1));
     right_click_at(cx, beside_header);
     assert_eq!(read_menu(cx), table_lines(MenuScope::Row, true));
-    assert_eq!(selection(&view, cx), Some((0, 0, 0, 1)));
+    assert_eq!(selection(&tab, cx), Some((0, 0, 0, 1)));
     let (below, corner) = cx.update(|window, _| {
         let last = window.find(cell(2, 1)).bounds();
         let number = window.find(row_number_id(1)).bounds();
@@ -280,29 +301,29 @@ fn menus_without_a_cell_show_what_applies_there(cx: &mut TestAppContext) {
             table_lines(MenuScope::Outside, true),
             "{place}"
         );
-        assert_eq!(selection(&view, cx), Some((0, 0, 0, 1)), "{place}");
-        assert_eq!(cursor(&view, cx), (0, 0), "{place}");
+        assert_eq!(selection(&tab, cx), Some((0, 0, 0, 1)), "{place}");
+        assert_eq!(cursor(&tab, cx), (0, 0), "{place}");
     }
 }
 
 /// 行の、最後の列より右のメニューは、その行に当てる（絞り込んで隠した行があっても）
 #[gpui_kit::test]
 fn the_menu_beside_a_row_acts_on_that_row(cx: &mut TestAppContext) {
-    let (view, cx) = open_in_root(cx, "a.csv", "a,b\nc,d\ne,f\nc,g\n", table);
+    let (tab, cx) = open_in_root(cx, "a.csv", "a,b\nc,d\ne,f\nc,g\n");
     let _ = right_click_menu(cx, cell(1, 0));
     act(cx, FilterByCellValue);
     let beside = right_of(cx, cell(3, 1));
     right_click_at(cx, beside);
     press_item(cx, "Delete Rows");
-    assert_eq!(text(&view, cx), "a,b\nc,d\ne,f\n");
+    assert_eq!(text(&tab, cx), "a,b\nc,d\ne,f\n");
 }
 
 /// 書いているセルの右クリックでは、表のメニュー（セルのない所のものも）を出さず、入力欄のメニューを出す
 #[gpui_kit::test]
 fn right_clicking_the_cell_being_written_shows_the_input_menu(cx: &mut TestAppContext) {
-    let (view, cx) = open_in_root(cx, "a.csv", "a,b\nc,d\ne,f\n", table);
+    let (tab, cx) = open_in_root(cx, "a.csv", "a,b\nc,d\ne,f\n");
     keys(cx, "jli");
-    assert_eq!(draft(&view, cx).as_deref(), Some("d"));
+    assert_eq!(draft(&tab, cx).as_deref(), Some("d"));
     let shown = right_click_menu(cx, cell(1, 1));
     assert!(shown.contains(&"Select All".to_string()), "{shown:?}");
     let row_menu = table_lines(MenuScope::Row, false);
@@ -319,49 +340,20 @@ fn right_clicking_the_cell_being_written_shows_the_input_menu(cx: &mut TestAppCo
 #[gpui_kit::test]
 fn bars_opened_from_the_table_menu_take_the_keys(cx: &mut TestAppContext) {
     let csv = "name,city\nann,tokyo\nbob,osaka\n";
-    let (view, cx) = open_in_root(cx, "p.csv", csv, table);
+    let (tab, cx) = open_in_root(cx, "p.csv", csv);
     set_clipboard(cx, "copied");
     choose(cx, cell(2, 1), "Filter…");
     keys(cx, "osaka");
     assert_eq!(
-        super::read_table(&view, cx, |pane, _| pane.filter_query()).as_deref(),
+        read_table(&tab, cx, |pane, _| pane.filter_query()).as_deref(),
         Some("osaka")
     );
     keys(cx, "<esc>");
     choose(cx, cell(2, 1), "Sort…");
     keys(cx, "-name");
     assert_eq!(
-        super::read_table(&view, cx, TablePane::sort_query).as_deref(),
+        read_table(&tab, cx, TablePane::sort_query).as_deref(),
         Some("-name")
     );
-    assert_eq!(text(&view, cx), csv, "打った文字は表に届かない");
-}
-
-/// Normal モードで本文のメニューの「すべてを選択」を押すと、全文を選んで Visual モードに入り、選択を塗る。
-/// メニューを閉じたあとも、選んだ範囲（`v`・Shift + 矢印・ドラッグ）を塗る（エディタコンポーネントはメニューを開くと、
-/// 選択を塗るフォーカスの置き場所をメニューに付け替える。閉じたら置き場所に戻す）
-#[gpui_kit::test]
-fn selections_are_painted_after_the_text_menu(cx: &mut TestAppContext) {
-    let (view, cx) = open_in_root(cx, "a.txt", "abc def\nghi\n", |_| {});
-    choose(cx, "input-state".into(), "Select All");
-    assert_eq!(selected(&view, cx), 0..12);
-    assert_eq!(mode(&view, cx), ModeKind::Visual);
-    assert_eq!(painted(&view, cx), Some(0..12));
-    keys(cx, "<esc>");
-    let _ = right_click_menu(cx, "input-state".into());
-    keys(cx, "ggvl");
-    assert_eq!(mode(&view, cx), ModeKind::Visual);
-    assert_eq!(painted(&view, cx), Some(0..2));
-    keys(cx, "<esc>");
-    let _ = right_click_menu(cx, "input-state".into());
-    keys(cx, "gg<s-right><s-right>");
-    assert_eq!(mode(&view, cx), ModeKind::Visual);
-    assert_eq!(painted(&view, cx), Some(0..3));
-    keys(cx, "<esc>");
-    let _ = right_click_menu(cx, "input-state".into());
-    super::normal_mode_selection::drag_across_the_first_line(&view, cx);
-    let chosen = selected(&view, cx);
-    assert!(!chosen.is_empty(), "{chosen:?}");
-    assert_eq!(mode(&view, cx), ModeKind::Visual);
-    assert_eq!(painted(&view, cx), Some(chosen));
+    assert_eq!(text(&tab, cx), csv, "打った文字は表に届かない");
 }

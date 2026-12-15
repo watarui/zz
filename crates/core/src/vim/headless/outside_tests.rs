@@ -269,6 +269,28 @@ fn pasted_line_endings_become_lf() {
     assert_eq!(text(&editor), "a\nb");
 }
 
+/// Normal モードの空の行では行頭に入れる。改行で終わるものを貼ったら、次の行の頭に置く（Neovim の `nvim_paste` と
+/// 同じ）
+#[test]
+fn pasting_in_normal_mode_on_an_empty_line_and_with_a_final_newline() {
+    let mut empty_line = editor("\nabc\n", 0);
+    empty_line.paste("xy");
+    assert_eq!(text(&empty_line), "xy\nabc\n");
+    assert_eq!(empty_line.shown_cursor(), 1);
+    let mut final_newline = editor("xy\nabc\n", 3);
+    final_newline.paste("z\n");
+    assert_eq!(text(&final_newline), "xy\naz\nbc\n");
+    assert_eq!(final_newline.shown_cursor(), 6);
+}
+
+/// 貼る文字列の CR だけの改行も LF にそろえる
+#[test]
+fn pasted_carriage_returns_become_lf() {
+    let mut editor = editor("abc\n", 0);
+    editor.paste("x\ry\r\nz");
+    assert_eq!(text(&editor), "ax\ny\nzbc\n");
+}
+
 /// 空の文字列は貼らない
 #[test]
 fn pasting_nothing_changes_nothing() {

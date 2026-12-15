@@ -1623,6 +1623,7 @@ mod saving;
 mod settings;
 mod status_bar;
 mod table;
+mod table_menus;
 mod text_copy;
 mod toggles;
 mod user_shortcuts;
