@@ -134,6 +134,45 @@ fn selecting_a_cursor_leaves_visual_mode() {
     assert_eq!(editor.shown_cursor(), 2);
 }
 
+/// ほかのタブへ移ったら、Visual モードを抜けて、カーソルは動かしていた側の端。Visual の `gt` と同じく、上下に動く
+/// ときの列を保つ（`$` で動いたなら、戻って `k` を打つと行末へ）
+#[test]
+fn leaving_visual_mode_for_another_tab_keeps_the_column() {
+    let mut editor = editor("abc def\nghi\n", 0);
+    type_keys(&mut editor, "lvj$");
+    editor.leave_visual_for_tab();
+    assert_eq!(editor.mode(), ModeKind::Normal);
+    assert_eq!(editor.shown_cursor(), 10);
+    type_keys(&mut editor, "k");
+    assert_eq!(editor.shown_cursor(), 6);
+}
+
+/// Insert モードの `Ctrl-O` から入った Visual モードなら、ほかのタブへ移ったら Insert モードへ戻る（カーソルは
+/// 動かしていた側の端）
+#[test]
+fn leaving_visual_mode_entered_with_ctrl_o_for_another_tab_returns_to_insert_mode() {
+    let mut editor = editor("abc def\nghi\n", 0);
+    type_keys(&mut editor, "li");
+    press_with(&mut editor, Key::Char('o'), Modifier::Control);
+    type_keys(&mut editor, "vj");
+    assert_eq!(editor.mode(), ModeKind::Visual);
+    editor.leave_visual_for_tab();
+    assert_eq!(editor.mode(), ModeKind::Insert);
+    assert_eq!(editor.shown_cursor(), 9);
+}
+
+/// Visual モードでなければ、ほかのタブへ移っても何も変えない
+#[test]
+fn leaving_for_another_tab_outside_visual_mode_changes_nothing() {
+    let mut editor = editor("abc def\nghi\n", 0);
+    type_keys(&mut editor, "$");
+    editor.leave_visual_for_tab();
+    assert_eq!(editor.mode(), ModeKind::Normal);
+    assert_eq!(editor.shown_cursor(), 6);
+    type_keys(&mut editor, "j");
+    assert_eq!(editor.shown_cursor(), 10);
+}
+
 /// Insert モードでは、範囲を置いても Insert モードのまま
 #[test]
 fn selecting_in_insert_mode_keeps_insert_mode() {

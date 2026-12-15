@@ -386,9 +386,9 @@ impl TextTab {
         self.returned(window, cx);
     }
 
-    /// ほかのタブを選んで離れた: 検索バーで `/` `?` を打っていたら取り消す。Visual モードなら Esc で抜ける（Vim の
-    /// `gt` と同じく Normal モードに戻る）。表を出しているなら、表に知らせて表の選択をやめる（表の `gt` と同じ。
-    /// テキストの Vim はいつも Normal モード）
+    /// ほかのタブを選んで離れた: 検索バーで `/` `?` を打っていたら取り消す。Visual モードなら抜ける（Vim の `gt` と
+    /// 同じく Normal モードに戻り、上下に動くときの列を保つ）。表を出しているなら、表に知らせて表の選択をやめる（表の
+    /// `gt` と同じ。テキストの Vim はいつも Normal モード）
     pub fn on_left(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // 検索バーで打っている `/` `?` は取り消す（戻ってきたとき、本文のキーが見えないコマンドラインに入らない）
         if self.find.types_vim_search() {
@@ -398,9 +398,10 @@ impl TextTab {
             return;
         }
         if self.editor.vim().visual_head().is_some() {
-            let escape = zz_core::key::KeyInput::plain(zz_core::key::Key::Escape, self.clock.now());
-            let pressed = self.editor.press(escape);
-            self.after_press(pressed.requests, window, cx);
+            self.editor.leave_visual_for_tab();
+            self.show_changes(cx);
+            log::debug!("vim.visual_left by=tab_switch");
+            cx.notify();
         }
     }
 

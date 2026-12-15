@@ -828,12 +828,35 @@ impl HeadlessEditor {
         }
     }
 
+    /// ほかのタブへ移ったので、Visual モードを抜ける（[`Vim::drop_visual_for_tab`]。Visual の `gt` と同じく、上下に
+    /// 動くときの列は保つ）。カーソルは動かしていた側の端（Normal モードなら置ける所）。Insert モードの `Ctrl-O` から
+    /// 入った Visual モードなら Insert モードへ戻る。Visual モードでなければ何もしない
+    pub fn leave_visual_for_tab(&mut self) {
+        let Some(head) = self.vim.visual_head() else {
+            return;
+        };
+        self.drop_visual_outside_vim_with(Vim::drop_visual_for_tab);
+        let text = self.buffer.text();
+        let head = floor_char_boundary(text, head.min(text.len()));
+        let cursor = if self.mode() == ModeKind::Normal {
+            super::clamp_normal(text, head)
+        } else {
+            head
+        };
+        self.set_cursor(cursor);
+    }
+
     /// Vim の外で Visual モードを捨てる（[`Vim::drop_visual`]）。Insert モードの `Ctrl-O` から入った Visual モードで、
     /// 捨てて Insert モードへ戻ったなら、段のまとまりにも Insert モードに入ったと伝える（このあと打つ分が、キーで
     /// Insert モードに入ったときと同じく 1 つの段になる）
     fn drop_visual_outside_vim(&mut self) {
+        self.drop_visual_outside_vim_with(Vim::drop_visual);
+    }
+
+    /// [`Self::drop_visual_outside_vim`] の中身。Visual モードを捨てるのは `drop`
+    fn drop_visual_outside_vim_with(&mut self, drop: fn(&mut Vim, &RopeText)) {
         let before = self.mode();
-        self.vim.drop_visual(self.buffer.text());
+        drop(&mut self.vim, self.buffer.text());
         if before != ModeKind::Insert && self.mode() == ModeKind::Insert {
             let mode = Some(self.mode());
             let history = self.buffer.history_mut();

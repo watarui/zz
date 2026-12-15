@@ -425,6 +425,20 @@ fn closing_a_text_tab_with_text_asks_first(cx: &mut TestAppContext) {
     assert!(cx.has_pending_prompt());
 }
 
+/// Visual モードのままほかのタブへ移ると、Visual モードを抜け、`gt` と同じく上下に動くときの列を保つ（`$` で
+/// 動いたなら、戻って `k` を打つと行末へ）
+#[gpui_kit::test]
+fn leaving_the_tab_in_visual_mode_keeps_the_column_like_gt(cx: &mut TestAppContext) {
+    let (_, tab, cx) = open_text(cx, "abc def\nghi\n");
+    keys(cx, "lvj$");
+    cx.update(|window, cx| tab.update(cx, |tab, cx| tab.on_left(window, cx)));
+    assert_eq!(mode(&tab, cx), ModeKind::Normal);
+    assert_eq!(cursor(&tab, cx), 10, "{}", summary(&tab, cx));
+    cx.update(|window, cx| tab.update(cx, |tab, cx| tab.on_selected(window, cx)));
+    keys(cx, "k");
+    assert_eq!(cursor(&tab, cx), 6, "{}", summary(&tab, cx));
+}
+
 // ---- キーと Vim ----
 
 /// 移動とオペレーター: `j` `dd` `w` `dw`
