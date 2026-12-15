@@ -1,6 +1,8 @@
 //! Vim の `/` `?` は、検索バーで打つ: 開く（2 行のバーの検索欄にフォーカス）・打つたびに Vim が一致へ動き、バーが
 //! 数えて塗る・Enter で一致へ動いて閉じる・Esc でカーソルとスクロールを戻す・オペレータのあとの検索・`n` `N`・
 //! 日本語・Enter の別名の Ctrl のキー。検索バーの入口（Cmd-F など）から開いたバーの Enter は、今までどおり開いたまま。
+//! パターンの読み方は、Vim の読み方（正規表現・ignorecase と smartcase）で始まり、打っている間に押したボタンに従う。
+//! バーの切り替えとは互いに持ち越さない。
 //!
 //! 一致へ動く決まり・オフセット・オペレータの範囲・最後の検索として覚えることは、Core のテスト
 //! （`vim/headless/outside_command_line_tests.rs`・`app/find.rs`）が確かめる。ここでは、テキストのタブのつなぎを
@@ -12,6 +14,7 @@ use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 use zz_core::app::find::BarState;
 use zz_core::layout::view::MatchKind;
+use zz_core::pattern::{CaseSensitivity, PatternKind};
 use zz_core::vim::ModeKind;
 
 use super::super::TextTab;
@@ -137,18 +140,138 @@ fn japanese_can_be_typed_in_the_search_field(cx: &mut TestAppContext) {
     assert_eq!(text(&tab, cx), "abc 日本語 def\n");
 }
 
-/// 大文字小文字・正規表現は、バーの切り替えで決める（既定は文字どおりで、大文字小文字を区別しない）
+// ---- 読み方 ----
+
+/// `/` で開いたバーは、Vim の検索と同じく正規表現で読む。バーが数えて塗る一致と、Enter・`n` で動く先がそろう
 #[gpui_kit::test]
-fn the_toggles_of_the_bar_decide_how_the_pattern_is_read(cx: &mut TestAppContext) {
-    let (tab, cx) = open(cx, "x abc a.c A.C\n");
-    keys(cx, "/a.c<enter>");
-    assert_eq!(cursor(&tab, cx), 6, "{}", summary(&tab, cx));
-    keys(cx, "n");
-    assert_eq!(cursor(&tab, cx), 10);
-    keys(cx, "gg0/");
-    click(cx, "regex");
+fn slash_reads_the_pattern_as_a_regular_expression(cx: &mut TestAppContext) {
+    let (tab, cx) = open(cx, "x abc a.c\n");
+    keys(cx, "/a.c");
+    assert_eq!(counted(&tab, cx), 2);
+    assert_eq!(painted(&tab, cx), [MatchKind::Current, MatchKind::Other]);
     keys(cx, "<enter>");
     assert_eq!(cursor(&tab, cx), 2, "{}", summary(&tab, cx));
+    keys(cx, "n");
+    assert_eq!(cursor(&tab, cx), 6);
+}
+
+/// 大文字小文字は Vim の設定（既定は ignorecase と smartcase）で読む: 小文字だけのパターンは区別せず、大文字を
+/// 含むパターンは区別する
+#[gpui_kit::test]
+fn slash_ignores_case_unless_the_pattern_has_a_capital(cx: &mut TestAppContext) {
+    let (tab, cx) = open(cx, "x foo Foo\n");
+    keys(cx, "/foo");
+    assert_eq!(counted(&tab, cx), 2);
+    keys(cx, "<enter>");
+    assert_eq!(cursor(&tab, cx), 2, "{}", summary(&tab, cx));
+    keys(cx, "0/Foo");
+    assert_eq!(counted(&tab, cx), 1);
+    keys(cx, "<enter>");
+    assert_eq!(cursor(&tab, cx), 6, "{}", summary(&tab, cx));
+}
+
+/// `:set noic` のあとは、小文字だけのパターンも大文字小文字を区別する
+#[gpui_kit::test]
+fn slash_matches_case_after_set_noic(cx: &mut TestAppContext) {
+    let (tab, cx) = open(cx, "x Foo foo\n");
+    keys(cx, ":set noic<enter>");
+    keys(cx, "/foo");
+    assert_eq!(counted(&tab, cx), 1);
+    keys(cx, "<enter>");
+    assert_eq!(cursor(&tab, cx), 6, "{}", summary(&tab, cx));
+}
+
+/// バーのボタン（正規表現か・大文字小文字を区別するか）
+fn toggles(tab: &Entity<TextTab>, cx: &mut VisualTestContext) -> (PatternKind, CaseSensitivity) {
+    tab.read_with(cx, |tab, _| {
+        let bar = tab.find().machine();
+        (bar.pattern_kind(), bar.case_sensitivity())
+    })
+}
+
+/// `/` で開いたバーのボタンは、今の読み方を見せる: 正規表現のボタンは入っている。大文字小文字のボタンは、打った
+/// パターンを Vim の設定で読むと区別するときに入る（小文字だけなら切れていて、大文字を打てば入る）
+#[gpui_kit::test]
+fn the_buttons_show_how_slash_reads_the_pattern(cx: &mut TestAppContext) {
+    let (tab, cx) = open(cx, "x foo Foo\n");
+    keys(cx, "/");
+    assert_eq!(
+        toggles(&tab, cx),
+        (PatternKind::Regex, CaseSensitivity::Insensitive)
+    );
+    keys(cx, "fo");
+    assert_eq!(
+        toggles(&tab, cx),
+        (PatternKind::Regex, CaseSensitivity::Insensitive)
+    );
+    keys(cx, "<bs><bs>F");
+    assert_eq!(
+        toggles(&tab, cx),
+        (PatternKind::Regex, CaseSensitivity::Sensitive)
+    );
+}
+
+/// 打っている間にボタンを切り替えたら、その切り替えに従う（正規表現を切れば文字どおりに読む）。`n` と検索の強調も、
+/// 探したときの読み方で読む
+#[gpui_kit::test]
+fn toggling_while_typing_follows_the_toggle(cx: &mut TestAppContext) {
+    let (tab, cx) = open(cx, "x abc a.c\n");
+    keys(cx, "/a.c");
+    click(cx, "regex");
+    assert_eq!(
+        toggles(&tab, cx),
+        (PatternKind::Literal, CaseSensitivity::Insensitive)
+    );
+    assert_eq!(counted(&tab, cx), 1);
+    keys(cx, "<enter>");
+    assert_eq!(cursor(&tab, cx), 6, "{}", summary(&tab, cx));
+    keys(cx, "0n");
+    assert_eq!(cursor(&tab, cx), 6);
+    assert_eq!(painted(&tab, cx), [MatchKind::Current]);
+}
+
+/// `/` で開いたときの読み方（打っている間に切り替えたものも）は、次にほかの入口（Cmd-F）で開いたバーに持ち越さない
+/// （バーの既定のまま、文字どおりで、大文字小文字を区別しない）
+#[gpui_kit::test]
+fn find_after_slash_keeps_the_toggles_of_the_bar(cx: &mut TestAppContext) {
+    let (tab, cx) = open(cx, "x abc a.c\n");
+    keys(cx, "/a.c<enter>");
+    act(cx, OpenFind);
+    assert_eq!(
+        toggles(&tab, cx),
+        (PatternKind::Literal, CaseSensitivity::Insensitive)
+    );
+    assert_eq!(counted(&tab, cx), 1);
+    keys(cx, "<esc>/a.c");
+    click(cx, "case");
+    keys(cx, "<esc>");
+    act(cx, OpenFind);
+    assert_eq!(
+        toggles(&tab, cx),
+        (PatternKind::Literal, CaseSensitivity::Insensitive)
+    );
+}
+
+/// ほかの入口（Cmd-F）で入れた切り替えは、`/` に持ち越さない（`/` はいつも Vim の読み方で始まる）。バーの切り替えは、
+/// 次にほかの入口で開いたときに戻る
+#[gpui_kit::test]
+fn slash_after_find_starts_with_the_vim_reading(cx: &mut TestAppContext) {
+    let (tab, cx) = open(cx, "x foo Foo\n");
+    act(cx, OpenFind);
+    click(cx, "case");
+    keys(cx, "<esc>/foo");
+    assert_eq!(
+        toggles(&tab, cx),
+        (PatternKind::Regex, CaseSensitivity::Insensitive)
+    );
+    assert_eq!(counted(&tab, cx), 2);
+    keys(cx, "<enter>");
+    assert_eq!(cursor(&tab, cx), 2, "{}", summary(&tab, cx));
+    act(cx, OpenFind);
+    assert_eq!(
+        toggles(&tab, cx),
+        (PatternKind::Literal, CaseSensitivity::Sensitive)
+    );
 }
 
 // ---- Enter ----
@@ -224,14 +347,14 @@ fn an_operator_before_the_search_applies_up_to_the_match(cx: &mut TestAppContext
     assert_eq!(text(&tab, cx), "two\ntwo\n", "{}", summary(&tab, cx));
 }
 
-/// `/` で探したパターンは、`"/` レジスタと、空のパターンの `:s` が使う
+/// `/` で探したパターンは、`"/` レジスタと、空のパターンの `:s` が使う（`:s` も、探したときと同じく正規表現で読む）
 #[gpui_kit::test]
 fn the_pattern_is_the_last_search_for_the_register_and_substitute(cx: &mut TestAppContext) {
-    let (tab, cx) = open(cx, "a.c abc\n\n");
+    let (tab, cx) = open(cx, "abc a.c\n\n");
     keys(cx, "/a.c<enter>j\"/p");
-    assert_eq!(text(&tab, cx), "a.c abc\na.c\n", "{}", summary(&tab, cx));
+    assert_eq!(text(&tab, cx), "abc a.c\na.c\n", "{}", summary(&tab, cx));
     keys(cx, "gg:s//x/<enter>");
-    assert_eq!(text(&tab, cx), "x abc\na.c\n", "{}", summary(&tab, cx));
+    assert_eq!(text(&tab, cx), "x a.c\na.c\n", "{}", summary(&tab, cx));
 }
 
 /// 検索バーの入口（Cmd-F・`<Leader>/`）から開いたバーの Enter は、今までどおり次の一致を選び、開いたまま
@@ -291,4 +414,17 @@ fn the_next_button_turns_the_search_into_the_find_bar(cx: &mut TestAppContext) {
     assert_eq!(selected, 6..7, "{}", summary(&tab, cx));
     press(cx, "enter");
     assert_eq!(state(&tab, cx), BarState::Open);
+}
+
+/// 次へのボタンでふつうの検索バーにしても、閉じるまでは `/` で開いたときの読み方のまま（数えた一致と、次へで選ぶ
+/// 一致が変わらない）
+#[gpui_kit::test]
+fn the_next_button_keeps_reading_the_pattern_as_slash_did(cx: &mut TestAppContext) {
+    let (tab, cx) = open(cx, "x abc abc a.c\n");
+    keys(cx, "/a.c");
+    assert_eq!(cursor(&tab, cx), 2, "{}", summary(&tab, cx));
+    click(cx, "next");
+    assert_eq!(counted(&tab, cx), 3);
+    let selected = tab.read_with(cx, |tab, _| tab.selected());
+    assert_eq!(selected, 6..9, "{}", summary(&tab, cx));
 }

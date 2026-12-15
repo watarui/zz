@@ -248,7 +248,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     /// `/` `?` で入力したパターンで探す。空なら直前のパターンで探す。区切りの後ろはオフセット（`/foo/e`。
     /// 何も打たずに確定したら前のオフセットのまま）。回数分探す（`3/foo`）。オペレータのあとなら、開いた位置から
     /// 行き先までに当てる（`d/foo` は排他的、`d/foo/e` は包含的、`d/foo/+1` は行単位。Vim と同じ）。打ったパターンは
-    /// `/` `?` の読み方（[`crate::vim::state::Memory::typed_search`]）で読み、直前のパターンなら、その読み方のまま
+    /// 開いていた `/` `?` の読み方（[`CommandLine::reading`]）で読み、直前のパターンなら、その読み方のまま
     pub(super) fn search_from_command_line(
         &mut self,
         input: &str,
@@ -268,8 +268,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 (search.pattern.clone(), reading, search.source)
             })
         } else {
-            let reading = self.vim.memory.typed_search;
-            Some((typed.to_string(), reading, SearchSource::Typed))
+            Some((typed.to_string(), line.reading, SearchSource::Typed))
         };
         let Some((pattern, reading, source)) = found else {
             self.restore_cursor(origin);

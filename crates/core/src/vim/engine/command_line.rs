@@ -7,7 +7,7 @@ use crate::key::{Key, KeyInput, Millis};
 use crate::pattern::Direction;
 use crate::text::TextSource;
 use crate::vim::effect::{CommandLineKind, VimEffect};
-use crate::vim::state::{CommandLine, CommandLineEdit, Mode, Operator};
+use crate::vim::state::{CommandLine, CommandLineEdit, Mode, Operator, VimSearchReading};
 
 use super::Step;
 use super::search::{Quiet, split_search};
@@ -46,26 +46,26 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             force: self.vim.pending.force,
             count,
             typing: CommandLineEdit::NotYet,
+            reading: VimSearchReading::default(),
         });
         self.out.push(VimEffect::OpenCommandLine(prompt));
     }
 
     /// 入力が変わった。検索なら、開いた位置から探して見つけた所を選ぶ（インクリメンタルサーチ。回数分探す。
-    /// オフセット（`/foo/e`）は当てない。パターンは `/` `?` の読み方で読む）
+    /// オフセット（`/foo/e`）は当てない。パターンは開いている `/` `?` の読み方で読む）
     pub(super) fn command_line_changed(&mut self, input: &str) {
         let Mode::CommandLine(line) = &mut self.vim.mode else {
             return;
         };
         input.clone_into(&mut line.text);
         line.typing = CommandLineEdit::Started { target: None };
-        let (prompt, origin, count) = (line.prompt, line.origin, line.count);
+        let (prompt, origin, count, reading) = (line.prompt, line.origin, line.count, line.reading);
         let direction = match prompt {
             CommandLineKind::Ex => return,
             CommandLineKind::SearchForward => Direction::Forward,
             CommandLineKind::SearchBackward => Direction::Backward,
         };
         let (pattern, _) = split_search(input, direction);
-        let reading = self.vim.memory.typed_search;
         let found = self.find(pattern, reading, origin, direction, count, Quiet::Yes);
         if let Mode::CommandLine(line) = &mut self.vim.mode {
             line.typing = CommandLineEdit::Started {

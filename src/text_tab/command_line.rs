@@ -10,7 +10,9 @@
 //! Vim が `/` `?` を開いたら、検索バーを、検索欄で Vim の検索を打つ形で開く（`FindEvent::ShowForVimSearch`）。
 //! バーは打った文字列を数えて塗り、Vim に渡してもらう（`VimSearchStep`）: 打つたびに Vim が開いた所から探して
 //! 一致へ動き、Enter で Vim が確定して（オペレータのあとなら当てて）バーを閉じる。Esc で閉じたら、Vim は開く前の
-//! 所へ戻り、スクロール位置も開く前に戻す。パターンは、バーの切り替え（大文字小文字・正規表現）で読んでもらう。
+//! 所へ戻り、スクロール位置も開く前に戻す。パターンは、バーが数えて塗るのと同じ読み方で読んでもらう: 開いたときは
+//! Vim の読み方（正規表現で、大文字小文字は Vim の ignorecase と smartcase）で、打っている間にボタンを押したら、
+//! その切り替え（バーが `VimSearchStep` に添えて渡す）。
 
 use gpui_kit::{Context, Window};
 use zz_core::app::find::{FindEvent, VimSearchStep};
@@ -42,10 +44,12 @@ impl TextTab {
             CommandLineKind::SearchBackward => Direction::Backward,
         };
         self.search_scroll = Some(self.pane.read(cx).scroll_position());
-        self.send_find(FindEvent::ShowForVimSearch(direction), window, cx);
+        let case = self.editor.vim().case_options();
+        self.send_find(FindEvent::ShowForVimSearch { direction, case }, window, cx);
     }
 
-    /// 検索バーで打つ Vim の `/` `?` を、Core のコマンドラインに渡す（[`crate::find_bar::FindBarOwner::vim_search`]）
+    /// 検索バーで打つ Vim の `/` `?` を、Core のコマンドラインに渡す（[`crate::find_bar::FindBarOwner::vim_search`]）。
+    /// パターンは、バーが添えた読み方で読んでもらう
     pub(super) fn vim_search_step(
         &mut self,
         step: VimSearchStep,
@@ -55,17 +59,19 @@ impl TextTab {
         self.prepare(cx);
         match step {
             // 開いた所から探し直して一致へ動く（見えるようにスクロールする）
-            VimSearchStep::Typed(typed) => {
-                let requests = self.editor.change_command_line(typed.as_str());
+            VimSearchStep::Typed { text, reading } => {
+                self.editor.read_typed_searches(reading);
+                let requests = self.editor.change_command_line(text.as_str());
                 self.after_press(requests, window, cx);
             }
             // キーで打った Enter と同じく、OS のクリップボードを先に読んでから確定させる
-            VimSearchStep::Submitted(typed) => {
+            VimSearchStep::Submitted { text, reading } => {
                 self.search_scroll = None;
                 self.message = MessageLine::Empty;
                 self.read_clipboard(cx);
                 self.sync_change_starts(cx);
-                let pressed = self.editor.submit_command_line(typed.as_str());
+                self.editor.read_typed_searches(reading);
+                let pressed = self.editor.submit_command_line(text.as_str());
                 self.finish(pressed, window, cx);
             }
             // 開く前の所へ戻り、スクロール位置も戻す

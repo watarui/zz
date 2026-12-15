@@ -458,8 +458,7 @@ impl TextTab {
     }
 
     /// Core の入口を呼ぶ前に、最後に描いた画面の見えている範囲と折り返した行の段（`H` `L` `Ctrl-F` `gj` など）と、
-    /// テキストを変える操作を通すか（読み取り専用のタブなどでは止める）と、`/` `?` で打つパターンの読み方（検索
-    /// バーの切り替え。`/` `?` は検索バーで打つ）を渡す
+    /// テキストを変える操作を通すか（読み取り専用のタブなどでは止める）を渡す
     fn prepare(&mut self, cx: &App) {
         let pane = self.pane.read(cx);
         self.editor.set_screen(pane.viewport(), pane.screen_rows());
@@ -469,9 +468,6 @@ impl TextTab {
             Editing::Allowed
         };
         self.editor.set_editing(editing);
-        let bar = self.find.machine();
-        self.editor
-            .read_typed_searches(bar.pattern_kind(), bar.case_sensitivity());
     }
 
     /// Core の入口が返したあと: 止めたなら止めたと知らせ、返った依頼を実行する。だれかが受けたら（止めたときも）

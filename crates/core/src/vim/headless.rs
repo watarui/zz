@@ -29,7 +29,7 @@ use super::state::{Mode, Visual, VisualKind};
 use super::text::{DisplayColumn, VimText};
 use super::{
     CommandLineKind, Event, ModeKind, Reaction, ScreenRows, SelectionHead, Settings, View,
-    Viewport, Vim, VimEffect, Wrap,
+    Viewport, Vim, VimEffect, VimSearchReading, Wrap,
 };
 use crate::config::{KeyStyle, TabWidth};
 use crate::encoding::LineEnding;
@@ -1425,14 +1425,10 @@ impl HeadlessEditor {
         Pressed { taken, requests }
     }
 
-    /// `/` `?` で打ったパターンを、`kind`（文字どおりか正規表現か）と `case`（大文字小文字を区別するか）で読む
-    /// （[`Vim::read_typed_searches`]。検索バーで `/` `?` を打つ画面が、バーの切り替えに合わせる）
-    pub fn read_typed_searches(
-        &mut self,
-        kind: crate::pattern::PatternKind,
-        case: crate::pattern::CaseSensitivity,
-    ) {
-        self.vim.read_typed_searches(kind, case);
+    /// 開いている `/` `?` で打つパターンを `reading` で読む（[`Vim::read_typed_searches`]。検索バーで `/` `?` を打つ
+    /// 画面が、バーで決めた読み方に合わせる）。`/` `?` を開いていなければ何もしない
+    pub fn read_typed_searches(&mut self, reading: VimSearchReading) {
+        self.vim.read_typed_searches(reading);
     }
 
     /// Vim に `event` を渡し、返った依頼を当てる（Shell と同じく、テキストを変える依頼の全部と、打つモードの間を

@@ -137,7 +137,7 @@ pub trait FindBarOwner: Sized + 'static {
     fn show_find_notice(&mut self, notice: &FindNotice, cx: &mut Context<Self>);
 
     /// 検索欄で打つ Vim の `/` `?` を、Vim のコマンドラインに渡す（[`FindBarEffect::VimSearch`]。打った文字列を
-    /// 渡す・確定する・取り消す。パターンはバーの切り替えで読んでもらう）
+    /// 渡す・確定する・取り消す。パターンは、渡す読み方で読んでもらう）
     fn vim_search(&mut self, step: VimSearchStep, window: &mut Window, cx: &mut Context<Self>);
 }
 
@@ -906,7 +906,7 @@ enum LoggedEvent {
 impl LoggedEvent {
     fn of(event: &FindEvent<'_>) -> Self {
         match event {
-            FindEvent::Show | FindEvent::ShowAsVimSearch | FindEvent::ShowForVimSearch(_) => {
+            FindEvent::Show | FindEvent::ShowAsVimSearch | FindEvent::ShowForVimSearch { .. } => {
                 Self::Show
             }
             FindEvent::ReplaceAll => Self::ReplaceAll,

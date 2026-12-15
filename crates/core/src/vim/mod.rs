@@ -50,7 +50,7 @@ pub use input::{Event, SelectionHead, View, Viewport, VisibleLines};
 pub use input::{ScreenRows, Wrap, WrappedRows};
 pub use jumplist::KeptJumps;
 pub use keymap::Place;
-pub use state::{ESCAPE_TIMEOUT_MS, Settings};
+pub use state::{CaseOptions, ESCAPE_TIMEOUT_MS, Settings, SmartCase, VimSearchReading};
 pub use text::normal_mode_paste;
 pub use undo_groups::{StepCut, UndoGroups};
 
@@ -59,7 +59,7 @@ pub use undo_groups::{StepCut, UndoGroups};
 pub(crate) use ex::{ExCommand, Lines};
 
 use crate::key::{Key, KeyInput, Modifier, VimKey};
-use crate::pattern::{CaseSensitivity, Direction, PatternKind};
+use crate::pattern::Direction;
 use crate::text::TextSource;
 use state::{
     CommandLineEdit, Highlight, Memory, Mode, OneCommand, Pending, TrailingLine, UndoOrigin,
@@ -622,10 +622,7 @@ impl Vim {
             && line.prompt != CommandLineKind::Ex
             && let CommandLineEdit::Started { target } = &line.typing
         {
-            let reading = self
-                .memory
-                .typed_search
-                .resolve(&line.text, self.memory.case, None);
+            let reading = line.reading.resolve(&line.text, self.memory.case, None);
             let current = highlight::Current::Target(target.clone());
             return SearchHighlight::new(&line.text, reading, current);
         }
@@ -640,11 +637,22 @@ impl Vim {
         SearchHighlight::new(&search.pattern, reading, current)
     }
 
-    /// `/` `?` で打ったパターンを、`kind`（文字どおりか正規表現か）と `case`（大文字小文字を区別するか）で読む
-    /// （検索バーで `/` `?` を打つ画面が、バーの切り替えに合わせる）。そのあとの `n` `N`・空のパターンの `:s`・
-    /// 検索の強調も、探したときの読み方で読む。決めるまでは Vim の読み方（正規表現で、ignorecase と smartcase）
-    pub fn read_typed_searches(&mut self, kind: PatternKind, case: CaseSensitivity) {
-        self.memory.typed_search = state::VimSearchReading::Fixed { kind, case };
+    /// 開いている `/` `?` で打つパターンを、`reading` で読む（検索バーで `/` `?` を打つ画面が、バーで決めた読み方に
+    /// 合わせる）。そのあとの `n` `N`・空のパターンの `:s`・検索の強調も、探したときの読み方で読む。`/` `?` は
+    /// 開くたびに Vim の読み方（正規表現で、ignorecase と smartcase）で始まる。`/` `?` を開いていなければ何もしない
+    pub fn read_typed_searches(&mut self, reading: VimSearchReading) {
+        if let Mode::CommandLine(line) = &mut self.mode
+            && line.prompt != CommandLineKind::Ex
+        {
+            line.reading = reading;
+        }
+    }
+
+    /// 検索で大文字小文字をどう扱うか（`ignorecase` `smartcase`。検索バーで `/` `?` を打つ画面が、Vim と同じ読み方で
+    /// 数えて塗るのに読む）
+    #[must_use]
+    pub fn case_options(&self) -> CaseOptions {
+        self.memory.case
     }
 
     /// 起きたことを受け取って状態を進め、エディタへの依頼を返す

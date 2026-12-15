@@ -437,6 +437,10 @@ pub struct CommandLine {
     pub count: usize,
     /// 開いてから入力を変えたか（検索の強調表示を、直前の検索から入力中のパターンに切り替える）
     pub typing: CommandLineEdit,
+    /// `/` `?` で打つパターンの読み方。開いたときはいつも Vim の読み方（正規表現で、ignorecase と smartcase）。
+    /// 入力欄を呼ぶ側が持つ画面（検索バー）は、打っている間に読み方を変える（[`super::Vim::read_typed_searches`]）。
+    /// `:` では使わない
+    pub reading: VimSearchReading,
 }
 
 /// コマンドラインを開いてから入力を変えたか。開いた直前は直前の検索を強調表示したままにし、
@@ -1401,14 +1405,14 @@ pub enum SmartCase {
     Ignored,
 }
 
-/// Vim の検索のパターンの読み方（[`LastSearch::reading`]・[`Memory::typed_search`]）
+/// Vim の検索のパターンの読み方（直前の検索の `LastSearch::reading` と、開いている `/` `?` の `CommandLine::reading`）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VimSearchReading {
     /// 正規表現（`regex` の書き方）として読み、大文字小文字は `ignorecase` `smartcase` で決める（[`SmartCase`] が
     /// `Ignored` なら smartcase を使わない）
     Options(SmartCase),
-    /// 決めた読み方（文字どおりか正規表現か・大文字小文字を区別するか）。検索バーで打つ `/` `?` は、バーの切り替えで
-    /// 決める
+    /// 決めた読み方（文字どおりか正規表現か・大文字小文字を区別するか）。検索バーで打つ `/` `?` は、打っている間に
+    /// バーのボタンを切り替えたら、これにする
     Fixed {
         kind: PatternKind,
         case: CaseSensitivity,
@@ -1500,8 +1504,6 @@ pub struct Memory {
     /// まだなければ空（`~` は何も入れない。Neovim と同じ）
     pub previous_replacement: String,
     pub case: CaseOptions,
-    /// `/` `?` で打ったパターンの読み方（既定は Vim の読み方。検索バーで打つ画面は、バーの切り替えに合わせる）
-    pub typed_search: VimSearchReading,
     /// 記録中のマクロ（`qa` 〜 `q`）
     pub macro_recording: Option<MacroRecording>,
     /// 記録したマクロ（レジスタの名前 `a`〜`z` ごと）
