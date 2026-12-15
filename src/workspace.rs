@@ -660,8 +660,7 @@ impl Workspace {
         self.insert_document(id, open, window, cx);
         let remembers = self
             .content(id)
-            .and_then(TabContent::document)
-            .is_some_and(|view| view.read(cx).remembers_as_recent());
+            .is_some_and(|content| content.remembers_as_recent(cx));
         if let Some(path) = opened
             && remembers
         {
@@ -859,7 +858,11 @@ impl Workspace {
                 if let Some(view) = &view {
                     self.populate(read.id, view, open, position, window, cx);
                 }
-                if view.is_some_and(|view| view.read(cx).remembers_as_recent()) {
+                // 中身を入れた画面か、差し替えたテキストのタブに尋ねる
+                if self
+                    .content(read.id)
+                    .is_some_and(|content| content.remembers_as_recent(cx))
+                {
                     self.recent.touch(&read.path, cx);
                 }
                 self.schedule_persist(cx);

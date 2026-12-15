@@ -522,6 +522,26 @@ fn opening_the_same_file_again_selects_its_tab(cx: &mut TestAppContext) {
     assert_eq!(host.recent(), [PathBuf::from("/w/a.txt")]);
 }
 
+/// テキストのタブ（設定 `text_pane`）で開いたファイルも、最近使ったファイルの先頭に出す
+#[gpui_kit::test]
+fn a_file_opened_as_a_text_tab_is_remembered_as_recent(cx: &mut TestAppContext) {
+    let host = Arc::new(
+        MemoryHost::default()
+            .with_file("/w/a.txt", "alpha\n")
+            .with_file("/w/b.txt", "beta\n"),
+    );
+    let config = crate::text_tab::testing::text_pane_config();
+    let (workspace, cx) = open_with(cx, &host, None, config);
+    open_path(&workspace, cx, "/w/a.txt");
+    open_path(&workspace, cx, "/w/b.txt");
+    assert!(workspace.read_with(cx, |workspace, _| workspace.selected_text_tab().is_some()));
+    let recent = workspace.read_with(cx, |workspace, _| workspace.recent.paths().to_vec());
+    assert_eq!(
+        recent,
+        [PathBuf::from("/w/b.txt"), PathBuf::from("/w/a.txt")]
+    );
+}
+
 #[gpui_kit::test]
 fn a_file_that_cannot_be_read_does_not_open_a_tab(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());

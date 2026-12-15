@@ -82,6 +82,22 @@ fn choosing_open_opens_the_file(cx: &mut TestAppContext) {
     assert_eq!(recent(&workspace, cx), [PathBuf::from("/w/huge.txt")]);
 }
 
+/// テキストのタブ（設定 `text_pane`）でも、「開く」を選べばテキストのタブで開き、最近使ったファイルに載せる
+#[gpui_kit::test]
+fn choosing_open_opens_the_file_in_a_text_tab(cx: &mut TestAppContext) {
+    let config = crate::text_tab::testing::text_pane_config();
+    let (workspace, cx) = open_with(cx, &host(), None, config);
+    open_path(&workspace, cx, "/w/huge.txt");
+    answer(cx, "Open");
+    assert_eq!(tab_ids(&workspace, cx), [1, 3]);
+    let tab = crate::text_tab::testing::selected_tab(&workspace, cx);
+    assert_eq!(
+        tab.read_with(cx, |tab, _| tab.path().map(Path::to_path_buf)),
+        Some(PathBuf::from("/w/huge.txt"))
+    );
+    assert_eq!(recent(&workspace, cx), [PathBuf::from("/w/huge.txt")]);
+}
+
 /// いくつか続けて開くときは、尋ねるのは 1 つずつ。とても長い行のないファイルは尋ねずに開く
 #[gpui_kit::test]
 fn files_opened_together_are_asked_about_one_at_a_time(cx: &mut TestAppContext) {
