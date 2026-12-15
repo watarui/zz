@@ -21,7 +21,7 @@
 //! | `ex_effects` | Ex コマンドの依頼のうち、ファイルや外部コマンドを扱うもの |
 //! | `focus` | Insert モード以外でフォーカスをエディタから外す仕組みと、マウス・メニューのアクションの橋渡し |
 //! | `selection` | Vim の外（マウスなど）で選択が変わったことの見張り |
-//! | `sync` | 設定と付帯情報（言語・折り返し・行番号・不可視文字・表表示）の反映と、エディタコンポーネントに最後に入れた値の覚え（`Applied`）。大きいテキストの折り返しは、知らせを描いてから入れる |
+//! | `sync` | 設定と付帯情報（言語・折り返し・行番号・不可視文字・表表示）の反映と、エディタコンポーネントに最後に入れた値の覚え（`Applied`） |
 //! | `saving` | 保存・名前を付けて保存 |
 //! | `external_change` | タブに戻ったときに、ほかで書き換えられたファイルに気づく（ディスクの印を付帯情報に渡し、頼まれたら読み直す） |
 //! | `status_bar` `status_menus` `git_menu` `command_line` | ステータスバーと、そこに出すメニューとコマンドライン |
@@ -696,7 +696,6 @@ impl DocumentView {
         self.sync_focus(window, cx);
         self.restart_key_guide();
         self.returned(window, cx);
-        self.wrap_when_selected(window, cx);
     }
 
     /// ほかのタブを選んで、このタブを離れた: Visual モードなら抜ける（Vim の `gt` `gT` と同じく Normal モードに戻り、
@@ -706,7 +705,6 @@ impl DocumentView {
     /// `gt` で離れたときは、Vim がもう抜けているので何もしない。表表示なら、表に知らせて表の選択をやめる（表の `gt` と
     /// 同じ。テキストの Vim はいつも Normal モード）。プレビューでは、テキストの Vim はいつも Normal モードなので何もしない
     pub fn on_left(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.wrap_when_left();
         if table_pane::table_left(self, window, cx) {
             return;
         }

@@ -4,10 +4,6 @@
 //! ここでは、開く・読み直す・セッションから戻すの道がそれを通り、エディタコンポーネントの折り返しが本当に切れている
 //! （長い 1 行目が 1 段のまま）ことと、`:set wrap` で入ること、エディタコンポーネントに渡る言語がプレーンテキストに
 //! なり（折りたたみの候補もない）、`:set syntax` で元の言語に戻ることを確かめる。
-//!
-//! あとから折り返しを入れるときは、先に知らせを出し、折り返しは知らせを描いたあと（次の次のフレームの頭）で入れる。
-//! テストのウインドウは自分ではフレームを進めないので、[`next_frame`] で 1 フレームずつ（`settle_frames` で
-//! 仕事がなくなるまで）進めて確かめる
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -18,16 +14,10 @@ use zz_core::app::document::{Document, KnownDisk, LARGE_TEXT_BYTES};
 use zz_core::config::AppConfig;
 
 use super::super::DocumentView;
-use super::super::editor::TextChange;
-use super::{
-    keys, message, open, open_restored, open_untitled, open_with_host, show, text, without_vim,
-};
-use crate::actions::{ToggleHighlight, ToggleSoftWrap};
+use super::{keys, message, open, open_restored, open_with_host, show, text, without_vim};
+use crate::actions::ToggleHighlight;
 use crate::host::memory::MemoryHost;
-use crate::test_support::{act, settle_frames};
-
-/// 大きいテキストに折り返しを入れる前の知らせ（英語の文）
-const SLOW_SOFT_WRAP: &str = "Large text: wrapping lines may take a while";
+use crate::test_support::act;
 
 /// 大きいテキストを開いたときの知らせ（英語の文。Vim を使うとき。色のある言語）
 const LARGE_TEXT: &str = "Large text: soft wrap, invisibles and syntax highlighting are off. To turn on: :set wrap, :set list, :set syntax";
@@ -68,17 +58,7 @@ fn first_line_rows(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> u
     })
 }
 
-/// 次のフレームを 1 つ進める。本物のフレームと同じく、先に次のフレームの仕事を動かしてから描く
-/// （GPUI の `on_request_frame`）
-fn next_frame(cx: &mut VisualTestContext) {
-    cx.update(|window, cx| {
-        window.simulate_next_frame(cx);
-        window.render_frame(cx);
-    });
-    cx.run_until_parked();
-}
-
-/// 大きいファイルは、設定が折り返す（既定）でも折り返さずに開く（知らせも出さない）。`:set wrap` で折り返す。
+/// 大きいファイルは、設定が折り返す（既定）でも折り返さずに開く。`:set wrap` で、その場で折り返す。
 /// 小さいファイルは今までどおり折り返す
 #[gpui_kit::test]
 fn a_large_file_opens_without_wrapping_until_set_wrap(cx: &mut TestAppContext) {
@@ -99,45 +79,7 @@ fn a_large_file_opens_without_wrapping_until_set_wrap(cx: &mut TestAppContext) {
     );
     keys(cx, ":set wrap<enter>");
     assert!(soft_wraps(&view, cx));
-    settle_frames(cx);
     assert!(first_line_rows(&view, cx) > 1);
-}
-
-/// 大きいテキストに `:set wrap` で折り返しを入れると、まず知らせを出し、その場では折り返さない。
-/// 知らせを描くフレーム（次のフレーム）でもまだ折り返さず、その次のフレームの頭で折り返す
-/// （次のフレームの仕事は、そのフレームを描く前に動くので、1 回待つだけでは知らせより先に折り返して止まる）
-#[gpui_kit::test]
-fn wrapping_a_large_text_shows_a_notice_before_wrapping(cx: &mut TestAppContext) {
-    let (view, cx) = open(cx, "large.txt", &large_text(), |_| {});
-    keys(cx, ":set wrap<enter>");
-    assert!(soft_wraps(&view, cx), "ステータスバーの印はすぐ変わる");
-    assert_eq!(first_line_rows(&view, cx), 1);
-    assert_eq!(message(&view, cx), (SLOW_SOFT_WRAP.to_string(), false));
-    next_frame(cx);
-    assert_eq!(first_line_rows(&view, cx), 1, "知らせを描くフレーム");
-    next_frame(cx);
-    assert!(first_line_rows(&view, cx) > 1);
-    // 折り返したあとは、待っている仕事は残らない
-    settle_frames(cx);
-    assert!(first_line_rows(&view, cx) > 1);
-}
-
-/// ステータスバー・メニュー・パレットの切り替え（`ToggleSoftWrap`）も、`:set wrap` と同じく知らせてから折り返す。
-/// 切るときは知らせず、その場で切る
-#[gpui_kit::test]
-fn the_wrap_toggle_on_a_large_text_also_shows_the_notice_first(cx: &mut TestAppContext) {
-    let (view, cx) = open(cx, "large.txt", &large_text(), |_| {});
-    act(cx, ToggleSoftWrap);
-    assert!(soft_wraps(&view, cx));
-    assert_eq!(first_line_rows(&view, cx), 1);
-    assert_eq!(message(&view, cx).0, SLOW_SOFT_WRAP);
-    settle_frames(cx);
-    assert!(first_line_rows(&view, cx) > 1);
-    keys(cx, "<esc>");
-    act(cx, ToggleSoftWrap);
-    assert!(!soft_wraps(&view, cx));
-    assert_eq!(first_line_rows(&view, cx), 1, "切るのはその場で");
-    assert_eq!(message(&view, cx).0, "");
 }
 
 /// 普通の大きさのテキストは、知らせを出さずにその場で折り返す（今までどおり）
@@ -153,87 +95,6 @@ fn an_ordinary_text_wraps_at_once_without_a_notice(cx: &mut TestAppContext) {
         "フレームを進めなくても折り返す"
     );
     assert_eq!(message(&view, cx).0, "");
-}
-
-/// 待っている間に `:set nowrap` を打てば、待っていた折り返しは入れない。そのあとの `:set wrap` はまた知らせて折り返す
-#[gpui_kit::test]
-fn set_nowrap_while_waiting_keeps_the_lines_unwrapped(cx: &mut TestAppContext) {
-    let (view, cx) = open(cx, "large.txt", &large_text(), |_| {});
-    keys(cx, ":set wrap<enter>");
-    keys(cx, ":set nowrap<enter>");
-    settle_frames(cx);
-    assert!(!soft_wraps(&view, cx));
-    assert_eq!(first_line_rows(&view, cx), 1);
-    keys(cx, ":set wrap<enter>");
-    assert_eq!(message(&view, cx).0, SLOW_SOFT_WRAP);
-    assert_eq!(first_line_rows(&view, cx), 1);
-    settle_frames(cx);
-    assert!(first_line_rows(&view, cx) > 1);
-}
-
-/// 知らせを描くのを待つ間にタブを離れたら、離れている間は折り返さない。タブを選んだときに知らせを出し直してから
-/// 折り返す（選ばれていないタブで折り返すと、知らせを見ないまま、戻ったタブで止まる）
-#[gpui_kit::test]
-fn wrapping_waits_until_the_tab_is_selected_again(cx: &mut TestAppContext) {
-    let (view, cx) = open(cx, "large.txt", &large_text(), |_| {});
-    keys(cx, ":set wrap<enter>");
-    cx.update(|window, cx| view.update(cx, |view, cx| view.on_left(window, cx)));
-    settle_frames(cx);
-    assert_eq!(first_line_rows(&view, cx), 1, "離れている間は折り返さない");
-    view.update(cx, |view, _| view.clear_notice());
-    cx.update(|window, cx| view.update(cx, |view, cx| view.on_selected(window, cx)));
-    assert_eq!(message(&view, cx).0, SLOW_SOFT_WRAP, "選んだら知らせ直す");
-    assert_eq!(first_line_rows(&view, cx), 1);
-    settle_frames(cx);
-    assert!(first_line_rows(&view, cx) > 1);
-}
-
-/// 先に知らせるかは、今のテキストの大きさで決める。小さく開いた無題のタブに大きいテキストを貼ってから
-/// `:set wrap` を打っても、知らせてから折り返す
-#[gpui_kit::test]
-fn wrapping_a_large_text_pasted_into_an_untitled_tab_shows_the_notice(cx: &mut TestAppContext) {
-    let host = Arc::new(MemoryHost::default());
-    let (view, cx) = open_untitled(cx, &host, "a\n");
-    keys(cx, ":set nowrap<enter>");
-    let large = large_text();
-    cx.update(|window, cx| {
-        view.update(cx, |view, cx| {
-            let change = TextChange::Replace {
-                range: 0..2,
-                text: &large,
-            };
-            let _verdict = view.change_text(change, window, cx);
-        });
-    });
-    keys(cx, "gg:set wrap<enter>");
-    assert_eq!(message(&view, cx).0, SLOW_SOFT_WRAP);
-    assert_eq!(first_line_rows(&view, cx), 1);
-    settle_frames(cx);
-    assert!(first_line_rows(&view, cx) > 1);
-}
-
-/// 待っている間に読み直したら（`:e!`）、読み直したテキストで決め直す。大きいままなら、知らせを出し直して
-/// 読み直したテキストを折り返す（`:e!` のキーで知らせは一度消える）。普通の大きさになったら、その場で折り返す
-#[gpui_kit::test]
-fn reading_the_file_again_while_waiting_decides_with_the_new_text(cx: &mut TestAppContext) {
-    let (host, view, cx) = open_with_host(cx, "/w/a.txt", &large_text(), |_| {});
-    keys(cx, ":set wrap<enter>");
-    let larger = format!("{}more\n", large_text());
-    host.write_file("/w/a.txt", &larger);
-    keys(cx, ":e!<enter>");
-    assert_eq!(text(&view, cx).len(), larger.len());
-    assert_eq!(first_line_rows(&view, cx), 1);
-    assert_eq!(message(&view, cx).0, SLOW_SOFT_WRAP);
-    settle_frames(cx);
-    assert!(first_line_rows(&view, cx) > 1);
-
-    keys(cx, ":set nowrap<enter>");
-    keys(cx, ":set wrap<enter>");
-    host.write_file("/w/a.txt", &long_first_line());
-    keys(cx, ":e!<enter>");
-    assert!(first_line_rows(&view, cx) > 1, "普通の大きさならその場で");
-    settle_frames(cx);
-    assert!(first_line_rows(&view, cx) > 1);
 }
 
 /// 読み直す（`:e!`）たびに、読んだテキストの大きさで決め直す。大きくなったら折り返しを切り、小さくなったら戻す
@@ -554,7 +415,7 @@ fn long_line() -> String {
 }
 
 /// 長い行のあるファイルは、1 MiB 未満でも、設定が折り返す（既定）でも折り返さずに開き、そう知らせる。不可視文字と
-/// 色付けは切らない。`:set wrap` で、知らせを待たずにその場で折り返す
+/// 色付けは切らない。`:set wrap` で、その場で折り返す
 #[gpui_kit::test]
 fn a_file_with_a_long_line_opens_without_wrapping_until_set_wrap(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.txt", &long_line(), |config| {

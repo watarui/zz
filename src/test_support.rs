@@ -110,7 +110,6 @@ pub fn render(cx: &mut VisualTestContext) {
 
 /// 次のフレームの仕事（`on_next_frame`）がなくなるまで、フレームを進める（上限 10 フレーム）。テストのウインドウは
 /// 自分ではフレームを進めないので、本物のフレームと同じく、次のフレームの仕事を動かしてから描くのを繰り返す
-/// （大きいテキストの折り返しは、知らせを描いてから入れる）
 pub fn settle_frames(cx: &mut VisualTestContext) {
     let settled = (0..10).any(|_| {
         let ran = cx.update(|window, cx| {

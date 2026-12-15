@@ -24,7 +24,6 @@ use crate::diff_view::toolbar::DiffToolbar as _;
 use crate::host::memory::MemoryHost;
 use crate::test_support::{
     Room, act, capture_log, click, clipboard, clipboard_key, keys, press, render, room_at,
-    settle_frames,
 };
 
 /// 一覧の画面の種類ごとに `#[test]` を作る（本体は、種類を受け取る同じ名前の関数）
@@ -524,42 +523,6 @@ fn unified_document(
         ListingView::Document(view) => view,
         ListingView::Text(_) => unreachable!("文書の画面で開いた"),
     }
-}
-
-/// 大きい一覧に折り返しのボタンで折り返しを入れるときも、ファイルのタブと同じく、先に一覧のステータスバーに知らせを
-/// 出し、折り返しは知らせを描いたあとのフレームで入れる。切るときはその場で切る。待っている間にもう一度押して切れば、
-/// 折り返さない。文書の画面だけ（テキストのタブには、折り返す前に知らせを出す決まりがない）
-#[gpui_kit::test]
-fn wrapping_a_large_listing_shows_a_notice_first(cx: &mut TestAppContext) {
-    let old = format!(
-        "{}\n{}",
-        "word ".repeat(400),
-        lines("a line of the old text", 60_000)
-    );
-    let new = old.replace(" 30000\n", " thirty thousand\n");
-    let (view, cx) = open(ListingKind::Document, cx, &old, &new);
-    click(cx, "diff-scope");
-    assert!(shown(&view, cx).concat().len() > zz_core::app::document::LARGE_TEXT_BYTES);
-    assert_eq!(soft_wraps(&view, cx), [false]);
-    assert!(!listing_wrapped(&view, cx));
-    click(cx, "diff-wrap");
-    assert_eq!(soft_wraps(&view, cx), [true], "ボタンはすぐ変わる");
-    assert!(!listing_wrapped(&view, cx));
-    assert_eq!(
-        listing_notice(&view, cx).as_deref(),
-        Some("Large text: wrapping lines may take a while")
-    );
-    settle_frames(cx);
-    assert!(listing_wrapped(&view, cx));
-    click(cx, "diff-wrap");
-    assert!(!listing_wrapped(&view, cx), "切るのはその場で");
-    queued(cx, &view, &[Toggle::SoftWrap]);
-    cx.run_until_parked();
-    queued(cx, &view, &[Toggle::SoftWrap]);
-    cx.run_until_parked();
-    settle_frames(cx);
-    assert_eq!(soft_wraps(&view, cx), [false]);
-    assert!(!listing_wrapped(&view, cx));
 }
 
 /// 普通の大きさの一覧は、知らせを出さずにその場で折り返す（今までどおり）

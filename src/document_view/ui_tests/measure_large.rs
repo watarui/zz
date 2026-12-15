@@ -104,8 +104,8 @@ fn wide_csv(size: usize) -> String {
     text
 }
 
-/// 操作 1 回（送ってから描き終えるまで）の時間を出す。大きいテキストの折り返しは、知らせを描いたあとのフレームで
-/// 入れるので、次のフレームの仕事がなくなるまでフレームを進めたところまでを測る
+/// 操作 1 回（送ってから描き終えるまで）の時間を出す。次のフレームの仕事がなくなるまでフレームを進めたところまでを
+/// 測る
 fn timed(cx: &mut VisualTestContext, label: &str, run: impl FnOnce(&mut VisualTestContext)) {
     let started = Instant::now();
     run(cx);

@@ -12,7 +12,7 @@
 //!   タブの幅は「設定ファイルに従う」か「このタブだけの幅」。
 //!   設定ファイルを読み直しても、このタブで切り替えたものは保つ。
 //! - 開いたときのテキストが重い（[`LARGE_TEXT_BYTES`] を超える・[`crate::layout::LONG_LINE_BYTES`] を超える行がある）
-//!   タブは、このタブで切り替えていなければ折り返さない（[`TextWeight`]）。あとから折り返しを入れるときは、先に知らせる（[`Document::soft_wrap_notice`]）。
+//!   タブは、このタブで切り替えていなければ折り返さない（[`TextWeight`]）。
 //! - ファイルを読んだとき・保存したときのディスクの印（[`DiskStamp`]）を覚え、今の印と比べてほかで書き換えられたかを
 //!   決める（[`Document::changed_elsewhere`]。印を取るのは Shell）。保存の前なら書かずに止め
 //!   （[`Document::judge_save`]）、タブに戻ったときなら、保存していない変更もやり直せる段もなければ読み直し、
@@ -505,8 +505,6 @@ pub enum DocumentNotice {
     /// `:x` `ZZ`（保存していない変更なし）で、読んだ・保存したことのあるファイルがほかで消えていたので、作り直さずに
     /// 閉じた（Neovim の E211 と同じ考え）。ファイルの名前は出さない（閉じたあとの、ほかのタブに出る）
     ClosedFileGone,
-    /// 大きいテキストに折り返しを入れるので、しばらく画面が止まる（[`Document::soft_wrap_notice`]）
-    SlowSoftWrap,
     /// このタブのファイルが、読んだあと（保存したあと）にほかで書き換えられていた。保存の前なら書かずに止めた
     /// （[`Document::judge_save`]）。タブに戻ったときなら、保存していない変更かやり直せる段があるので読み直さなかった
     /// （[`DocumentEvent::Returned`]）。文には上書きと読み直しのやり方を添える。キーの流儀で書き方を変える
@@ -542,7 +540,6 @@ impl DocumentNotice {
             | Self::ChangedOnDisk(_) => true,
             Self::ReadOnly
             | Self::Editable
-            | Self::SlowSoftWrap
             | Self::Reloaded
             | Self::ClosedFileGone
             | Self::LargeText(..)
@@ -563,7 +560,6 @@ impl DocumentNotice {
             Self::ClosedFileGone => {
                 Message::new("Closed without writing: the file was deleted elsewhere")
             }
-            Self::SlowSoftWrap => Message::new("Large text: wrapping lines may take a while"),
             // パレットの項目の名前は、コマンドの表（Shell の `registry`）と合わせる
             Self::ChangedOnDisk(KeyStyle::Vim) => Message::new(
                 "This file was changed elsewhere after it was opened. To overwrite: :w!, to reload: :e!",
@@ -1282,24 +1278,6 @@ impl Document {
     pub fn soft_wrap_off_for_size(&self, config: &AppConfig) -> bool {
         self.weight
             .turns_off_soft_wrap(self.options.soft_wrap, self.configured_soft_wrap(config))
-    }
-
-    /// 折り返しを入れる前に出す知らせ。今のテキストが大きく（`size`。開いたときの重さではない。無題のタブに
-    /// 貼って大きくなったときも）、エディタコンポーネントが折り返していない（`wrapped` が `false`）のに、このタブは
-    /// 折り返すときだけ返す。
-    ///
-    /// エディタコンポーネントは、折り返しを入れたその場で全文を折り返し、大きいテキストでは画面が何秒も止まる。
-    /// Shell は、この知らせを描いてから折り返しを入れる（止まるわけを先に見せる）。開いたときは、エディタコンポーネント
-    /// を作るときに折り返しを渡すので（`wrapped` が初めから今の値）、知らせない
-    #[must_use]
-    pub fn soft_wrap_notice(
-        &self,
-        wrapped: bool,
-        config: &AppConfig,
-        size: TextSize,
-    ) -> Option<DocumentNotice> {
-        (size == TextSize::Large && !wrapped && self.soft_wraps(config))
-            .then_some(DocumentNotice::SlowSoftWrap)
     }
 
     /// タブで切り替えていないときの折り返し: 設定の値（[`Self::configured_soft_wrap`]）。ただし開いたときの
