@@ -284,7 +284,7 @@ fn reopen_as_shift_jis(view: &Entity<DocumentView>, cx: &mut VisualTestContext) 
     cx.update(|window, cx| {
         view.update(cx, |view, cx| {
             view.file_op(
-                super::super::FileOp::Reopen(zz_core::encoding::TextEncoding::ShiftJis),
+                crate::status_parts::FileOp::Reopen(zz_core::encoding::TextEncoding::ShiftJis),
                 window,
                 cx,
             );
@@ -292,25 +292,6 @@ fn reopen_as_shift_jis(view: &Entity<DocumentView>, cx: &mut VisualTestContext) 
     });
     cx.run_until_parked();
     assert_eq!(text(view, cx), "､｢､､\n");
-}
-
-/// 文字コードを指定して開き直したタブは、HEAD の中身もタブの文字コードで読む（判別し直すと別の文字コードに読み
-/// 違えて、変えていない行に印が出る）
-#[gpui_kit::test]
-fn head_is_read_in_the_encoding_the_tab_was_reopened_with(cx: &mut TestAppContext) {
-    let host = Arc::new(
-        MemoryHost::default()
-            .with_bytes("/w/a.txt", &EUC_OR_SJIS)
-            .with_git_status("/w/a.txt", in_head())
-            .with_git_head("/w/a.txt", &EUC_OR_SJIS),
-    );
-    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
-    cx.run_until_parked();
-    assert_eq!(text(&view, cx), "あい\n", "判別では EUC-JP");
-    reopen_as_shift_jis(&view, cx);
-    set_change_marks(&view, false, cx);
-    set_change_marks(&view, true, cx);
-    assert_eq!(ranges(&view, cx), NO_MARKS);
 }
 
 /// 文字コードを指定して開き直したタブに保存していない変更があれば、ディスクの保存済みの中身もタブの文字コードで読む

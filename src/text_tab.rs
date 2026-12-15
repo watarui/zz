@@ -425,18 +425,22 @@ impl TextTab {
         let revision = self.editor.revision();
         let changed = revision != self.shown;
         if changed {
-            self.shown = revision;
-            // 改行で終わっていたテキストを空にしたかを、版の前に渡す（保存で末尾の改行を戻すかに使う）
-            self.document.note_text(self.editor.text());
-            // 版を渡すだけで、付帯情報の依頼（残し直す）は呼び出し側が出す
-            let _ = self
-                .document
-                .handle(DocumentEvent::TextChanged(revision), &self.config);
+            self.tell_revision(revision);
         }
         if self.editor.buffer().generation() != self.drawn {
             self.send_text(cx);
         }
         changed
+    }
+
+    /// テキストの版 `revision` を付帯情報に渡す（版を渡すだけで、付帯情報の依頼（残し直す）は呼び出し側が出す）
+    fn tell_revision(&mut self, revision: Revision) {
+        self.shown = revision;
+        // 改行で終わっていたテキストを空にしたかを、版の前に渡す（保存で末尾の改行を戻すかに使う）
+        self.document.note_text(self.editor.text());
+        let _ = self
+            .document
+            .handle(DocumentEvent::TextChanged(revision), &self.config);
     }
 
     /// 今のテキストと、前に渡してからの変更の一覧と、色を付けるか（付帯情報が決める。文書の画面と同じ決まり）を本文の

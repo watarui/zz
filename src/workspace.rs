@@ -59,9 +59,10 @@ use crate::actions::{
     OpenRecent, OpenSettings, OpenSyntaxFolder, OpenThemesFolder, PreviousTab, Quit, ReloadFile,
     ReopenClosedTab, RevealInFileManager, Save, SaveAs, SaveOverwriting, TogglePin, ToggleVim,
 };
-use crate::document_view::{DocumentView, DocumentViewEvent, FileOp, Shown};
+use crate::document_view::{DocumentView, DocumentViewEvent, Shown};
 use crate::host::{FileRead, Host, HostFuture, ReadAs, Reveal, WriteOutcome};
 use crate::host::{Session, SessionTab};
+use crate::status_parts::FileOp;
 use crate::tab_content::TabContent;
 use crate::text_tab::{TextTab, TextTabEvent};
 use crate::theme::UiFallbacks as _;
@@ -2120,7 +2121,9 @@ impl Workspace {
             Some(TabContent::Document(view)) => view.update(cx, |view, cx| {
                 view.file_op(FileOp::Reload, window, cx);
             }),
-            Some(TabContent::Text(tab)) => tab.update(cx, |tab, cx| tab.reload_file(window, cx)),
+            Some(TabContent::Text(tab)) => tab.update(cx, |tab, cx| {
+                tab.file_op(FileOp::Reload, window, cx);
+            }),
             Some(TabContent::Diff(_)) | None => {}
         }
     }

@@ -7,7 +7,6 @@ use gpui_kit::{ClipboardItem, Context, Window};
 use zz_core::app::document::{AfterSave, CloseCheck, DocumentEvent};
 use zz_core::app::status_notice::Severity;
 use zz_core::layout::scroll::Placement;
-use zz_core::message;
 use zz_core::vim::{ScreenPosition, VimEffect, VimOption};
 
 use super::{ClipboardState, TextTab, TextTabEvent};
@@ -158,17 +157,5 @@ impl TextTab {
             Some(action) => window.dispatch_action(action, cx),
             None => log::error!("vim.command_without_action command={}", command.as_str()),
         }
-    }
-
-    /// アプリのコマンド `command` は、まだこの画面では使えないと知らせる
-    pub fn tell_unavailable(&mut self, command: &str, cx: &mut Context<Self>) {
-        self.unavailable(command);
-        cx.notify();
-    }
-
-    /// まだこの画面では使えないと知らせる（`command` は Vim のコマンドの書き方か、アプリのコマンドの名前）
-    pub(super) fn unavailable(&mut self, command: &str) {
-        let text = message!("Not available in this view yet: {}", command).to_string();
-        self.set_notice(text, Severity::Error);
     }
 }

@@ -10,10 +10,8 @@ use std::sync::Arc;
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 use zz_core::app::document::FileWork;
 use zz_core::config::FinalNewline;
-use zz_core::encoding::TextEncoding;
 
 use super::super::DocumentView;
-use super::super::status_menus::FileOp;
 use super::{count_close_requests, keys, message, open_in, save, text, text_cursor};
 use crate::host::JobKind;
 use crate::host::memory::MemoryHost;
@@ -114,24 +112,6 @@ fn revert_reads_in_the_background_and_blocks_edits_until_read(cx: &mut TestAppCo
     assert_eq!(message(&view, cx).0, "Reopened with UTF-8");
     keys(cx, "x");
     assert_eq!(text(&view, cx), "rom vim\n");
-}
-
-/// 文字コードを指定して開き直すのも、裏で読む（読んでいる間は読み込み中）
-#[gpui_kit::test]
-fn reopening_with_an_encoding_reads_in_the_background(cx: &mut TestAppContext) {
-    let host = Arc::new(MemoryHost::default().with_bytes("/w/a.txt", b"\x82\xa0\n"));
-    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
-    host.hold_lane("/w/a.txt");
-    cx.update(|window, cx| {
-        view.update(cx, |view, cx| {
-            view.file_op(FileOp::Reopen(TextEncoding::ShiftJis), window, cx);
-        });
-    });
-    cx.run_until_parked();
-    assert_eq!(file_work(&view, cx), Some(FileWork::Reading));
-    release_reads(&host, cx);
-    assert_eq!(text(&view, cx), "あ\n");
-    assert_eq!(file_work(&view, cx), None);
 }
 
 /// 読んでいる間にもう 1 度頼んだら、あとの読み込みを当てる（先の読み込みは、届いても捨てる。同じファイルの

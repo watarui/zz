@@ -1,5 +1,5 @@
 //! ほかで書き換えられたファイルに、タブに戻ったときに気づく（タブを選んだ・ウインドウにフォーカスが戻った）。
-//! `:e!` で読み直す。
+//! `:e!`・パレットの「ファイルを読み直す」・文字コードを指定して開き直す（ステータスバーとパレット）で読み直す。
 //!
 //! 決まりは文書の画面と同じで、書き換えられたか・どうするか（保存していない変更がなければ読み直す・あれば知らせる。
 //! やり直せる段があれば、読んだ中身が違うときだけ置き換えずに知らせる）は付帯情報が決める
@@ -18,7 +18,7 @@ use zz_core::app::document::{
 };
 use zz_core::app::status_notice::Severity;
 use zz_core::config::KeyStyle;
-use zz_core::encoding::DecodedFile;
+use zz_core::encoding::{DecodedFile, TextEncoding};
 use zz_core::i18n::Message;
 use zz_core::layout::scroll::Placement;
 use zz_core::message;
@@ -30,6 +30,7 @@ use zz_core::vim::ModeKind;
 use super::{TextTab, TextTabEvent};
 use crate::host::{Answer, FileRead, LoadError, ReadAs};
 use crate::rope_text::same_text;
+use crate::status_parts::FileOp;
 
 impl TextTab {
     /// タブに戻った: git の情報を読み直す（ほかでコミットしたかもしれない）。ファイルのタブなら、ディスクの今の印を
@@ -60,14 +61,23 @@ impl TextTab {
         .detach();
     }
 
-    /// パレットの「ファイルを読み直す」: 保存していない変更がなければ読み直し、あれば捨ててよいか尋ねてから読み直す
-    /// （文書の画面と同じ問い）
-    pub fn reload_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.document.changes() == Changes::Saved {
-            self.revert(window, cx);
+    /// ファイルに触れる操作（パレットの「ファイルを読み直す」・ステータスバーとパレットの「文字コードを指定して開き
+    /// 直す」。文書の画面と同じ）: 保存していない変更がなければ読み直し、あれば捨ててよいか尋ねてから読み直す。無題の
+    /// タブには読み直すファイルがないと知らせる
+    pub fn file_op(&mut self, op: FileOp, window: &mut Window, cx: &mut Context<Self>) {
+        if self.document.path().is_none() {
+            self.notice_not_saved();
+            cx.notify();
             return;
         }
-        let encoding = self.document.encoding();
+        let encoding = match op {
+            FileOp::Reopen(encoding) => encoding,
+            FileOp::Reload => self.document.encoding(),
+        };
+        if self.document.changes() == Changes::Saved {
+            self.reopen(encoding, window, cx);
+            return;
+        }
         let answer = crate::prompt::ask(
             &format!("Reopen with {}?", encoding.display_name()),
             Some("Unsaved changes will be lost."),
@@ -77,7 +87,7 @@ impl TextTab {
         );
         cx.spawn_in(window, async move |this, cx| {
             if answer.await.affirms() {
-                let _ = this.update_in(cx, Self::revert);
+                let _ = this.update_in(cx, |this, window, cx| this.reopen(encoding, window, cx));
             }
         })
         .detach();
@@ -85,16 +95,32 @@ impl TextTab {
 
     /// `:e!`: 保存していない変更を捨てて、今の文字コードでファイルを読み直す（カーソルの行と列は保つ）
     pub(super) fn revert(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.document.path().is_none() {
+            self.notice_not_saved();
+            return;
+        }
+        self.reopen(self.document.encoding(), window, cx);
+    }
+
+    /// 無題のタブには、読み直すファイルがないと知らせる
+    fn notice_not_saved(&mut self) {
+        self.set_notice(
+            Message::new("The file has not been saved").to_string(),
+            Severity::Error,
+        );
+    }
+
+    /// 保存していない変更を捨てて、`encoding` でファイルを読み直す（`:e!`・ファイルを読み直す・文字コードを指定して
+    /// 開き直す。カーソルの行と列は保つ）。読み終えるまでは編集と保存を止め、読んでいる間にもう 1 度頼んだら、前の
+    /// 読み込みは捨てる
+    fn reopen(&mut self, encoding: TextEncoding, window: &mut Window, cx: &mut Context<Self>) {
         let Some(path) = self.document.path().map(Path::to_path_buf) else {
-            self.set_notice(
-                Message::new("The file has not been saved").to_string(),
-                Severity::Error,
-            );
             return;
         };
         // 書いている途中と、読み込み中のタブでは読み直さない
         if let Some(notice) = self.document.reread_blocked() {
             self.notice(notice);
+            cx.notify();
             return;
         }
         // 読み終えるまで、テキストを変える編集と保存を止める
@@ -102,7 +128,6 @@ impl TextTab {
         let Some(ticket) = self.document.read_ticket() else {
             return;
         };
-        let encoding = self.document.encoding();
         let reading = self.host.read_file(&path, ReadAs::Exactly(encoding));
         cx.spawn_in(window, async move |this, cx| {
             let FileRead { stamp, file } = reading.await;
@@ -119,7 +144,14 @@ impl TextTab {
                 }
                 match file {
                     Ok(document) => {
+                        // 知らせとログは読んだ結果の文字コードで（UTF-8 の BOM のあり・なしは、指定よりファイルに
+                        // 従う）。ほかで書き換えられていたかは、読む前に取った印と比べる
                         let read_as = document.encoding.display_name();
+                        let changed = this.document.changed_elsewhere(stamp);
+                        log::debug!(
+                            "external_change.reloaded_as encoding={} changed_elsewhere={changed} view=text_tab",
+                            crate::logger::value(read_as)
+                        );
                         let reading = Reading::Asked {
                             cursor: this.kept_cursor(),
                         };
@@ -282,6 +314,9 @@ impl TextTab {
                 // （読み直しの結果の変化なので、保存していない変更にしない）
                 DocumentEffect::Reload { text } => {
                     self.editor.reload(&text);
+                    // 付帯情報は、次に届く版を読み直しの結果として待つので、読んだ中身が今と同じで版が変わらなくても
+                    // 渡す（渡さないと、次の利用者の編集を読み直しの結果として保存済みにしてしまう）
+                    self.tell_revision(self.editor.revision());
                     self.show_text(cx);
                     // 変更箇所の印の保存済みの中身を、読んだ中身にする（保存済みの中身と比べていれば比べ直す）
                     let read = self.editor.text().clone();

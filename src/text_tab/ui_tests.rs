@@ -1232,6 +1232,17 @@ fn revert_reads_the_file_again(cx: &mut TestAppContext) {
     assert_eq!(text(&tab, cx), "ne\n", "{}", summary(&tab, cx));
 }
 
+/// 読んだ中身が今と同じ `:e!` のあとも、次の編集は保存していない変更になる（読み直しの結果として保存済みにしない）
+#[gpui_kit::test]
+fn an_edit_after_reverting_to_the_same_text_is_unsaved(cx: &mut TestAppContext) {
+    let (_, _, tab, cx) = open_file(cx, "/w/a.txt", "one\n", text_pane_config());
+    keys(cx, ":e!<enter>");
+    cx.run_until_parked();
+    assert!(!unsaved(&tab, cx), "{}", summary(&tab, cx));
+    keys(cx, "x");
+    assert!(unsaved(&tab, cx), "{}", summary(&tab, cx));
+}
+
 /// 読み取り専用のタブでも、`:e!` とほかで書き換えられたときの読み直しは通す（利用者の編集ではない）
 #[gpui_kit::test]
 fn read_only_tabs_still_read_the_file_again(cx: &mut TestAppContext) {
@@ -1536,6 +1547,7 @@ mod measure_large;
 mod menu;
 mod preview;
 mod read_only_entries;
+mod reopen;
 mod reveal;
 mod settings;
 mod status_bar;

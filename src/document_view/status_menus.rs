@@ -16,17 +16,7 @@ use super::notices::Shown;
 use super::{Body, DocumentView};
 use crate::host::LoadError;
 use crate::prompt;
-use crate::status_parts::{Reopen, StatusBody};
-
-/// ファイルに触れる操作（メニューとコマンドパレットから）
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum FileOp {
-    /// 文字コードを指定して開き直す
-    Reopen(TextEncoding),
-    /// 今の文字コードで読み直す（パレットの「ファイルを読み直す」。Vim の `:e!` と違い、保存していない変更が
-    /// あれば確かめる）
-    Reload,
-}
+use crate::status_parts::{FileOp, Reopen, StatusBody};
 
 impl DocumentView {
     pub fn file_op(&mut self, op: FileOp, window: &mut Window, cx: &mut Context<Self>) {

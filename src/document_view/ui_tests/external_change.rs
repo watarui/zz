@@ -1111,7 +1111,7 @@ fn reloading_keeps_the_chosen_language(cx: &mut TestAppContext) {
     use zz_core::app::document::{DocumentEvent, LanguageChoice};
     use zz_core::encoding::TextEncoding;
 
-    use super::super::FileOp;
+    use crate::status_parts::FileOp;
 
     fn language(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> String {
         view.read_with(cx, |view, _| view.document.language().name().to_string())

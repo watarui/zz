@@ -465,7 +465,7 @@ fn place(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> String {
 fn revert_keeps_the_cursor_line_and_column(cx: &mut TestAppContext) {
     use zz_core::encoding::TextEncoding;
 
-    use super::super::FileOp;
+    use crate::status_parts::FileOp;
 
     let (host, view, cx) = open_with_host(cx, "/w/a.txt", &numbered(40, "line"), |_| {});
     keys(cx, "20G5l");

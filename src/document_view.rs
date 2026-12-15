@@ -70,7 +70,6 @@ mod vim_input;
 pub use focus::FocusPlace;
 pub(crate) use notices::Shown;
 pub use saving::{BatchReport, Skipped};
-pub use status_menus::FileOp;
 
 use std::path::PathBuf;
 use std::sync::Arc;

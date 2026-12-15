@@ -17,7 +17,6 @@ use zz_core::command::CommandId;
 
 use super::Workspace;
 use super::actions::{GoToFile, SelectTheme, ToggleSearchEverywhere};
-use crate::document_view::FileOp;
 use crate::host::Answer;
 use crate::palette_entries;
 use crate::palette_view::{PaletteContent, PaletteEvent, PaletteView};
@@ -363,12 +362,9 @@ impl Workspace {
                 Some(TabContent::Document(view)) => {
                     view.update(cx, |view, cx| view.file_op(op, window, cx));
                 }
-                // テキストのタブは、今の文字コードでの読み直しだけ（文字コードを指定して開き直すは、まだこの画面では
-                // 使えない）
-                Some(TabContent::Text(tab)) => tab.update(cx, |tab, cx| match op {
-                    FileOp::Reload => tab.reload_file(window, cx),
-                    FileOp::Reopen(_) => tab.tell_unavailable("Reopen with Encoding", cx),
-                }),
+                Some(TabContent::Text(tab)) => {
+                    tab.update(cx, |tab, cx| tab.file_op(op, window, cx));
+                }
                 Some(TabContent::Diff(_)) | None => {}
             },
         }

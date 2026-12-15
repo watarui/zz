@@ -22,7 +22,6 @@
 //! | [`table_focus_tests`] | 表表示（CSV）のタブのフォーカス（タブを替えて戻る・パレットを閉じる）と、そのあとの表のキー |
 //! | [`vim_keys_tests`] | キーの表（モード × キー → 起きること）を macOS と Linux で固定する。表表示（CSV）のタブの `gt` `gT` |
 //! | [`deferred_tests`] | セッションから戻したタブの遅延（選ぶまで読まない・作らない、書き出し・同じファイル・閉じる前の確認） |
-//! | [`git_tests`] | 文字コードを指定して開き直したタブと HEAD との比較（git は `MemoryHost` から渡す。git の表示と比べる操作は、テキストのタブの `text_tab::ui_tests`） |
 //! | [`clipboard_keys_tests`] | 本物のアプリと同じく `Root` で包んだウインドウで、コピー・カット・貼り付けのキー |
 //! | [`settings_tests`] | 設定の読み直し（動かしている間に切り替えた Vim が残る・モードの色・構文の誤り）と、テーマを選んだときの書き先（開いている設定ファイルのタブ・後回しのタブ・読み取り専用・2 つのタブ・Insert モード） |
 //! | [`reopen_tests`] | 閉じたタブを開き直す（覚えるタブ・まとめて閉じたときの順・開けないときの知らせ・キー） |
@@ -70,7 +69,6 @@ mod double_shift_tests;
 mod everywhere_tests;
 mod exit_writes_tests;
 mod external_change_tests;
-mod git_tests;
 mod handoff_tests;
 mod held_lane_tests;
 mod huge_line_tests;

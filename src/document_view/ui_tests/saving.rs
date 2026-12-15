@@ -90,38 +90,6 @@ fn unrepresentable_characters_are_not_saved(cx: &mut TestAppContext) {
     assert!(message(&view, cx).1);
 }
 
-/// 文字コードを指定して開き直す（保存していない変更がなければ確かめない）
-#[gpui_kit::test]
-fn reopening_with_an_encoding_reads_the_file_again(cx: &mut TestAppContext) {
-    use super::super::FileOp;
-    // 「あいa」の Shift_JIS（5 バイト）
-    let host =
-        Arc::new(MemoryHost::default().with_bytes("/w/sjis.txt", &[0x82, 0xA0, 0x82, 0xA2, b'a']));
-    let (view, cx) = open_in(cx, &host, "/w/sjis.txt", |_| {});
-    cx.update(|window, cx| {
-        view.update(cx, |view, cx| {
-            view.file_op(FileOp::Reopen(TextEncoding::ShiftJis), window, cx);
-        });
-    });
-    cx.run_until_parked();
-    assert!(!cx.has_pending_prompt());
-    assert_eq!(text(&view, cx), "あいa");
-    assert_eq!(
-        view.read_with(cx, |view, _| view.document.encoding()),
-        TextEncoding::ShiftJis
-    );
-    // UTF-16 としては読めない（奇数のバイト数）ので、知らせて元のまま
-    cx.update(|window, cx| {
-        view.update(cx, |view, cx| {
-            view.file_op(FileOp::Reopen(TextEncoding::Utf16Le), window, cx);
-        });
-    });
-    cx.run_until_parked();
-    assert!(!cx.has_pending_prompt());
-    assert_eq!(text(&view, cx), "あいa");
-    assert!(message(&view, cx).1);
-}
-
 /// `:r ファイル` は、今のファイルのフォルダから読んで次の行に差し込む
 #[gpui_kit::test]
 fn read_command_inserts_a_file_below_the_cursor(cx: &mut TestAppContext) {
@@ -139,25 +107,6 @@ fn read_command_inserts_a_file_below_the_cursor(cx: &mut TestAppContext) {
 }
 
 // MARK: 開き直したあとの「保存していない」・保存して閉じる
-
-/// 文字コードを指定して開き直しても、中身はファイルと同じなので「保存していない」にはしない
-#[gpui_kit::test]
-fn reopening_with_an_encoding_leaves_the_tab_saved(cx: &mut TestAppContext) {
-    use super::super::FileOp;
-    let host = Arc::new(MemoryHost::default().with_bytes("/w/sjis.txt", &[0x82, 0xA0, 0x82, 0xA2]));
-    let (view, cx) = open_in(cx, &host, "/w/sjis.txt", |_| {});
-    cx.update(|window, cx| {
-        view.update(cx, |view, cx| {
-            view.file_op(FileOp::Reopen(TextEncoding::ShiftJis), window, cx);
-        });
-    });
-    cx.run_until_parked();
-    assert_eq!(text(&view, cx), "あい");
-    assert!(!view.read_with(cx, |view, _| view.has_unsaved_changes()));
-    // そのあとの編集は「保存していない」にする
-    keys(cx, "x");
-    assert!(view.read_with(cx, |view, _| view.has_unsaved_changes()));
-}
 
 /// `:e!` で変更を捨てて読み直すと、「保存していない」ではなくなる
 #[gpui_kit::test]

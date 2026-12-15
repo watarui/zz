@@ -160,6 +160,16 @@ pub enum StatusBody {
     Table,
 }
 
+/// ファイルに触れる操作（ステータスバーのメニューとコマンドパレットから。文書の画面とテキストのタブが共に受ける）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FileOp {
+    /// 文字コードを指定して開き直す
+    Reopen(TextEncoding),
+    /// 今の文字コードで読み直す（パレットの「ファイルを読み直す」。Vim の `:e!` と違い、保存していない変更が
+    /// あれば確かめる）
+    Reload,
+}
+
 /// 文字コードを指定してファイルを開き直す、タブの画面の入口
 pub type ReopenWith<T> = fn(&mut T, TextEncoding, &mut Window, &mut Context<T>);
 

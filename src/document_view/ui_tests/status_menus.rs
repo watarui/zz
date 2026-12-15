@@ -8,20 +8,16 @@ use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{Entity, ScrollDelta, TestAppContext, VisualTestContext, point, px};
 use zz_core::encoding::{LineEnding, TextEncoding};
 
-use super::super::{DocumentView, FileOp};
-use super::{keys, message, open, open_in, open_untitled, open_with_host, save, table, text};
+use super::super::DocumentView;
+use super::{keys, open, open_in, open_with_host, save, table, text};
 use crate::host::memory::MemoryHost;
 
 /// 改行コードのメニューの並び
 const LINE_ENDINGS: [LineEnding; 3] = LineEnding::ALL;
 
-/// 文字コードのメニュー: 見出し（0）のあとに保存する文字コード、区切りと見出しのあとに開き直す文字コード
+/// 文字コードのメニュー: 見出し（0）のあとに保存する文字コード（開き直す項目は、テキストのタブの `ui_tests::reopen`）
 fn save_encoding_item(encoding: TextEncoding) -> usize {
     1 + index_of(&TextEncoding::ALL, encoding)
-}
-
-fn reopen_encoding_item(encoding: TextEncoding) -> usize {
-    TextEncoding::ALL.len() + 3 + index_of(&TextEncoding::ALL, encoding)
 }
 
 fn index_of<T: PartialEq + Copy>(items: &[T], item: T) -> usize {
@@ -162,116 +158,6 @@ fn keys_reach_the_text_again_after_choosing_from_a_menu(cx: &mut TestAppContext)
     choose(cx, "line-ending", index_of(&LINE_ENDINGS, LineEnding::Crlf));
     keys(cx, "x");
     assert_eq!(text(&view, cx), "bc\n");
-}
-
-#[gpui_kit::test]
-fn reopening_with_an_encoding_from_the_menu_reads_the_file_again(cx: &mut TestAppContext) {
-    // 「あい」の EUC-JP。Shift_JIS としても読める（半角カナの記号になる）
-    let host = Arc::new(MemoryHost::default().with_bytes("/w/a.txt", &[0xA4, 0xA2, 0xA4, 0xA4]));
-    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
-    choose(cx, "encoding", reopen_encoding_item(TextEncoding::ShiftJis));
-    assert_eq!(text(&view, cx), "\u{FF64}\u{FF62}\u{FF64}\u{FF64}");
-    assert_eq!(encoding(&view, cx), TextEncoding::ShiftJis);
-    choose(cx, "encoding", reopen_encoding_item(TextEncoding::EucJp));
-    assert_eq!(text(&view, cx), "あい");
-    assert_eq!(encoding(&view, cx), TextEncoding::EucJp);
-    assert_eq!(
-        message(&view, cx),
-        ("Reopened with EUC-JP".to_string(), false)
-    );
-    assert!(!unsaved(&view, cx));
-}
-
-/// UTF-8 の BOM のあり・なしはファイルに従う: BOM のないファイルを「UTF-8 with BOM」で開き直すと UTF-8 で、知らせも
-/// 読んだ結果の文字コードで出す
-#[gpui_kit::test]
-fn reopening_tells_the_encoding_it_read_with(cx: &mut TestAppContext) {
-    let (_, view, cx) = open_with_host(cx, "/w/a.txt", "abc\n", |_| {});
-    choose(cx, "encoding", reopen_encoding_item(TextEncoding::Utf8Bom));
-    assert_eq!(encoding(&view, cx), TextEncoding::Utf8);
-    assert_eq!(
-        message(&view, cx),
-        ("Reopened with UTF-8".to_string(), false)
-    );
-}
-
-/// その文字コードとして読めないファイルは開き直さず、今のテキストと文字コードのまま
-#[gpui_kit::test]
-fn reopening_with_an_encoding_that_cannot_read_the_file_keeps_the_text(cx: &mut TestAppContext) {
-    // 「あい」の Shift_JIS。EUC-JP としては読めない
-    let host = Arc::new(MemoryHost::default().with_bytes("/w/a.txt", &[0x82, 0xA0, 0x82, 0xA2]));
-    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
-    choose(cx, "encoding", reopen_encoding_item(TextEncoding::EucJp));
-    let (shown, error) = message(&view, cx);
-    assert!(error && shown.starts_with("Cannot reopen"), "{shown}");
-    assert_eq!(text(&view, cx), "あい");
-    assert_eq!(encoding(&view, cx), TextEncoding::ShiftJis);
-}
-
-/// 保存していない変更があれば、開き直す前に確かめる。やめれば変更は残る
-#[gpui_kit::test]
-fn reopening_with_unsaved_changes_asks_first(cx: &mut TestAppContext) {
-    let (_, view, cx) = open_with_host(cx, "/w/a.txt", "abc\n", |_| {});
-    keys(cx, "x");
-    choose(cx, "encoding", reopen_encoding_item(TextEncoding::ShiftJis));
-    assert!(cx.has_pending_prompt());
-    cx.simulate_prompt_answer("Cancel");
-    cx.run_until_parked();
-    assert_eq!(text(&view, cx), "bc\n");
-    assert_eq!(encoding(&view, cx), TextEncoding::Utf8);
-    choose(cx, "encoding", reopen_encoding_item(TextEncoding::ShiftJis));
-    cx.simulate_prompt_answer("Reopen");
-    cx.run_until_parked();
-    assert_eq!(text(&view, cx), "abc\n");
-    assert_eq!(encoding(&view, cx), TextEncoding::ShiftJis);
-    assert!(!unsaved(&view, cx));
-}
-
-#[gpui_kit::test]
-fn reopening_a_removed_file_keeps_the_text_and_reports_why(cx: &mut TestAppContext) {
-    let (host, view, cx) = open_with_host(cx, "/w/a.txt", "abc\n", |_| {});
-    host.remove_file("/w/a.txt");
-    choose(cx, "encoding", reopen_encoding_item(TextEncoding::ShiftJis));
-    let (shown, error) = message(&view, cx);
-    assert!(error && shown.starts_with("Cannot reopen"), "{shown}");
-    assert_eq!(text(&view, cx), "abc\n");
-    assert_eq!(encoding(&view, cx), TextEncoding::Utf8);
-}
-
-/// 無題のタブは開き直すファイルがないので、文字コードのメニューは保存するものだけ
-#[gpui_kit::test]
-fn the_encoding_menu_of_an_untitled_tab_has_no_reopen_items(cx: &mut TestAppContext) {
-    let host = Arc::new(MemoryHost::default());
-    let (_view, cx) = open_untitled(cx, &host, "memo\n");
-    cx.update(|window, cx| window.click("encoding", cx));
-    cx.run_until_parked();
-    cx.update(|window, _| {
-        let menu = window.within("popup-menu");
-        assert!(
-            menu.try_find(save_encoding_item(TextEncoding::EucJp))
-                .is_some()
-        );
-        assert!(
-            menu.try_find(reopen_encoding_item(TextEncoding::Utf8))
-                .is_none()
-        );
-    });
-}
-
-// MARK: ファイルの操作
-
-/// コマンドパレットからファイルの操作を選んでも、無題のタブには当てるファイルがない
-#[gpui_kit::test]
-fn file_ops_on_an_untitled_tab_say_it_has_not_been_saved(cx: &mut TestAppContext) {
-    let host = Arc::new(MemoryHost::default());
-    let (view, cx) = open_untitled(cx, &host, "memo\n");
-    for op in [FileOp::Reopen(TextEncoding::ShiftJis), FileOp::Reload] {
-        cx.update(|window, cx| view.update(cx, |view, cx| view.file_op(op, window, cx)));
-        assert_eq!(
-            message(&view, cx),
-            ("The file has not been saved".to_string(), true)
-        );
-    }
 }
 
 // MARK: 言語
