@@ -514,8 +514,7 @@ mod tests {
             ("default.NIX", "Nix"),
             (".gitignore", "Plain Text"),
             ("notes", "Plain Text"),
-            // 組み込みの Tree-sitter の文法（ルートの `Cargo.toml` で gpui-kit に選んだもの）がない言語は入れていない
-            // （選んでも色が付かない）
+            // 組み込みの言語に選ばなかった言語（設定フォルダの `syntax/` に定義を置けば足せる）
             ("Program.cs", "Plain Text"),
             ("main.swift", "Plain Text"),
             ("CMakeLists.txt", "Plain Text"),
@@ -523,7 +522,6 @@ mod tests {
             ("schema.graphql", "Plain Text"),
             ("query.gql", "Plain Text"),
             ("api.proto", "Plain Text"),
-            // 組み込みから外した言語（設定フォルダの `syntax/` に定義を置けば足せる）
             ("app.rb", "Plain Text"),
             ("Gemfile", "Plain Text"),
             ("Main.java", "Plain Text"),
