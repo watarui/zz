@@ -7,6 +7,7 @@ use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 use zz_core::app::change_marks::Setting;
 use zz_core::app::diff::{Diff, DiffInput, LineKind, Listing, Listings};
+use zz_core::app::find::BarState;
 use zz_core::layout::gutter::LineNumbers;
 use zz_core::layout::row_labels::{RowBackground, RowSign};
 use zz_core::layout::scroll::SoftWrap;
@@ -278,6 +279,34 @@ fn the_command_line_is_typed_in_the_listing_and_shown_in_the_status_bar(cx: &mut
     keys(cx, "<esc>");
     assert_eq!(tab.read_with(cx, |tab, _| tab.message()), None);
     assert_eq!(tab.read_with(cx, |tab, _| tab.mode()), ModeKind::Normal);
+}
+
+/// `/` `?` は、ほかのテキストのタブと同じく検索バーで打つ（`:` と違い、ステータスバーには出さない）。打つたびに
+/// 一致へ動き、Enter で一致へ動いてバーを閉じ、`n` `N` が同じパターンで続ける
+#[gpui_kit::test]
+fn slash_searches_in_the_find_bar_and_n_continues(cx: &mut TestAppContext) {
+    let (tab, cx) = open(cx);
+    let bar = |cx: &mut VisualTestContext| {
+        cx.update(|window, cx| {
+            let tab = tab.read(cx);
+            let (typed, focused) = tab.find().pattern_field(window, cx);
+            (tab.find().machine().state(), typed, focused)
+        })
+    };
+    keys(cx, "/x");
+    assert_eq!(bar(cx), (BarState::Open, "x".to_string(), true));
+    assert_eq!(tab.read_with(cx, |tab, _| tab.message()), None);
+    assert_eq!(cursor_line(&tab, cx), "2x", "{}", summary(&tab, cx));
+    keys(cx, "<enter>");
+    assert_eq!(bar(cx), (BarState::Hidden, "x".to_string(), false));
+    assert_eq!(tab.read_with(cx, |tab, _| tab.mode()), ModeKind::Normal);
+    assert_eq!(cursor_line(&tab, cx), "2x");
+    keys(cx, "n");
+    assert_eq!(cursor_line(&tab, cx), "3x", "{}", summary(&tab, cx));
+    keys(cx, "N");
+    assert_eq!(cursor_line(&tab, cx), "2x");
+    keys(cx, "G?2x<enter>");
+    assert_eq!(cursor_line(&tab, cx), "2x", "{}", summary(&tab, cx));
 }
 
 /// `:w` は書かずに知らせる（保存先も尋ねない）
