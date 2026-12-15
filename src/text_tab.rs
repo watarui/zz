@@ -171,6 +171,19 @@ pub struct Opened {
     pub top_line: usize,
 }
 
+impl Opened {
+    /// zz が作った中身 `text`（キーの一覧）を見せる、読むだけの使い捨てのタブ（[`Document::disposable`]。閉じる前に
+    /// 確かめず、セッションに残さない）
+    pub fn disposable(text: &str, language: zz_core::syntax::Language) -> Self {
+        Self {
+            document: Document::disposable(language),
+            text: RopeText::new(text),
+            cursor: 0,
+            top_line: 0,
+        }
+    }
+}
+
 impl TextTab {
     pub fn new(
         config: AppConfig,
@@ -310,6 +323,11 @@ impl TextTab {
     /// 最近開いたファイルに足すか
     pub fn remembers_as_recent(&self) -> bool {
         self.document.remembers_as_recent()
+    }
+
+    /// 使い捨てのタブか（[`Document::is_disposable`]。キーの一覧）
+    pub fn is_disposable(&self) -> bool {
+        self.document.is_disposable()
     }
 
     /// 本文が 0 文字か

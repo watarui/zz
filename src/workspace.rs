@@ -984,8 +984,18 @@ impl Workspace {
     /// （使い捨てのまま）があれば、新しく開かずにそのタブを選ぶ
     fn open_disposable(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
         let open = self.slots_in_order().find_map(|(tab, slot)| {
-            let view = slot.content()?.document()?.read(cx);
-            (view.is_disposable() && *view.text(cx) == *text).then_some(tab.id)
+            let same = match slot.content()? {
+                TabContent::Document(view) => {
+                    let view = view.read(cx);
+                    view.is_disposable() && *view.text(cx) == *text
+                }
+                TabContent::Text(text_tab) => {
+                    let text_tab = text_tab.read(cx);
+                    text_tab.is_disposable() && *text_tab.whole_text() == *text
+                }
+                TabContent::Diff(_) => false,
+            };
+            same.then_some(tab.id)
         });
         match open {
             Some(id) => self.send(TabsEvent::Select(id), window, cx),
@@ -1433,40 +1443,60 @@ impl Workspace {
         }
     }
 
-    /// 開くものを、テキストのタブ（本文の画面）で開くか。設定の `editor.text_pane` を入れていて、読んだもの
-    /// （無題・ファイル・戻したタブ）のとき（プレビュー・表で見せるものも開く）。仮の画面とキーの一覧は文書の画面で
+    /// 開くものを、テキストのタブ（本文の画面）で開くか。設定の `editor.text_pane` を入れていて、仮の画面でない
+    /// とき（無題・ファイル・戻したタブ・キーの一覧。プレビュー・表で見せるものも開く）。仮の画面は文書の画面で
     /// 開く。設定はここでだけ読む（開いているタブは入れ替えない）
     fn text_tab_of(&self, open: Open) -> TabKind {
         if !self.config.editor.text_pane {
             return TabKind::Document(open);
         }
-        let (document, cursor, top_line) = match &open {
-            Open::Untitled => (Document::untitled(), 0, 0),
+        // 読んだ文字列から Rope を作る（写しを挟まない）
+        let opened = match open {
+            Open::Untitled => crate::text_tab::Opened {
+                document: Document::untitled(),
+                text: RopeText::new(""),
+                cursor: 0,
+                top_line: 0,
+            },
+            Open::Keys(text) => self.keys_opened(&text),
             Open::File { path, loaded, disk } => {
-                let language = crate::languages::detect(path, &loaded.text);
-                let document = Document::from_file(path.clone(), loaded, language, *disk);
-                (document, 0, 0)
+                let language = crate::languages::detect(&path, &loaded.text);
+                crate::text_tab::Opened {
+                    text: RopeText::new(&loaded.text),
+                    document: Document::from_file(path, &loaded, language, disk),
+                    cursor: 0,
+                    top_line: 0,
+                }
             }
             Open::Restored {
                 document,
+                text,
                 cursor,
                 top_line,
-                ..
-            } => ((**document).clone(), *cursor, *top_line),
-            Open::Keys(_) | Open::Placeholder(_) => return TabKind::Document(open),
+            } => crate::text_tab::Opened {
+                document: *document,
+                text: RopeText::new(&text),
+                cursor,
+                top_line,
+            },
+            open @ Open::Placeholder(_) => return TabKind::Document(open),
         };
-        // 読んだ文字列から Rope を作る（写しを挟まない）
-        let text = match &open {
-            Open::File { loaded, .. } => RopeText::new(&loaded.text),
-            Open::Restored { text, .. } => RopeText::new(text),
-            Open::Untitled | Open::Keys(_) | Open::Placeholder(_) => RopeText::new(""),
-        };
-        TabKind::Text(Box::new(crate::text_tab::Opened {
-            document,
-            text,
-            cursor,
-            top_line,
-        }))
+        TabKind::Text(Box::new(opened))
+    }
+
+    /// キーの一覧 `text` を見せる、読むだけの使い捨てのテキストのタブの中身。キーの一覧は読むためのものなので、
+    /// プレビューで開く（`q` で閉じる）
+    fn keys_opened(&self, text: &str) -> crate::text_tab::Opened {
+        let markdown = crate::languages::current()
+            .by_name("Markdown")
+            .unwrap_or_default();
+        let mut opened = crate::text_tab::Opened::disposable(text, markdown);
+        // 返る依頼（セッションに残し直す）は要らない（使い捨てのタブはセッションに残さない）
+        let _ = opened.document.handle(
+            DocumentEvent::SetOption(VimOption::Preview, Toggle::On),
+            &self.config,
+        );
+        opened
     }
 
     /// テキストのタブと、タブからの頼みの購読を作る（載せるのは呼び出し側）
