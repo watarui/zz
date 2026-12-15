@@ -190,7 +190,7 @@ impl Body {
 /// タブ 1 つ分の画面。機能ごとの状態は、その機能のモジュールの型にまとめて持つ
 pub struct DocumentView {
     config: AppConfig,
-    /// ファイルの読み書きとアクセス権（テストでは記憶だけのもの）
+    /// ファイルの読み書き（テストでは記憶だけのもの）
     host: Arc<dyn Host>,
     /// 付帯情報（ファイル・文字コード・言語・表示の切り替え）
     document: Document,
@@ -231,8 +231,6 @@ pub struct DocumentView {
     key_guide: KeyGuideBand,
     /// ステータスバーを誰が描くか
     status_bar_owner: StatusBarOwner,
-    /// 開いているファイルのアクセス権（無題のタブや読めないときは `None`）
-    file_mode: Option<zz_core::encoding::FileMode>,
     /// 開いているファイルの git の情報
     git: GitStatus,
     /// タブに戻ったときのディスクの印を、裏で取っている途中か
@@ -426,7 +424,6 @@ impl DocumentView {
             notices: Notices::default(),
             key_guide: KeyGuideBand::default(),
             status_bar_owner: StatusBarOwner::Own,
-            file_mode: None,
             git: GitStatus::default(),
             queued_save: None,
             in_flight: None,
@@ -484,8 +481,7 @@ impl DocumentView {
         ]
     }
 
-    /// 作った直後: Vim と付帯情報に知らせ、表示の設定を合わせる（ファイルのタブのアクセス権は、読んだものを入れる
-    /// ときに読む: [`Self::populate`]）
+    /// 作った直後: Vim と付帯情報に知らせ、表示の設定を合わせる
     fn start(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // エディタコンポーネントは自分にフォーカスがあるときしか選択を描かない。Insert 以外ではフォーカスを
         // 置き場所に移すので、そこにフォーカスがあるときも選択（Visual・マウス）を描かせる
@@ -607,7 +603,6 @@ impl DocumentView {
         table_pane::table_follow_editor(self, window, cx);
         self.reveal_cursor(cx);
         self.log_weight(cx);
-        self.refresh_file_mode(cx);
         cx.notify();
     }
 }

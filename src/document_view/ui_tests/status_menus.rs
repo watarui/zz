@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{Entity, ScrollDelta, TestAppContext, VisualTestContext, point, px};
-use zz_core::encoding::{FileMode, LineEnding, TextEncoding};
+use zz_core::encoding::{LineEnding, TextEncoding};
 
 use super::super::{DocumentView, FileOp};
 use super::{keys, message, open, open_in, open_untitled, open_with_host, save, table, text};
@@ -265,11 +265,7 @@ fn the_encoding_menu_of_an_untitled_tab_has_no_reopen_items(cx: &mut TestAppCont
 fn file_ops_on_an_untitled_tab_say_it_has_not_been_saved(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
     let (view, cx) = open_untitled(cx, &host, "memo\n");
-    for op in [
-        FileOp::ToggleExecutable,
-        FileOp::SetMode(FileMode::from_bits(0o600)),
-        FileOp::Reopen(TextEncoding::ShiftJis),
-    ] {
+    for op in [FileOp::Reopen(TextEncoding::ShiftJis), FileOp::Reload] {
         cx.update(|window, cx| view.update(cx, |view, cx| view.file_op(op, window, cx)));
         assert_eq!(
             message(&view, cx),

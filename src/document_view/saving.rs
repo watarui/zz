@@ -596,7 +596,6 @@ impl DocumentView {
                     window,
                     cx,
                 );
-                self.file_mode = written.mode;
                 self.refresh_git(window, cx);
                 match writing.after {
                     // 書いている間に打った文字があれば、閉じて失わない

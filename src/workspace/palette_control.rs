@@ -350,13 +350,11 @@ impl Workspace {
                 Some(TabContent::Document(view)) => {
                     view.update(cx, |view, cx| view.file_op(op, window, cx));
                 }
-                // テキストのタブは、今の文字コードでの読み直しだけ（文字コードを指定して開き直す・アクセス権は、
-                // まだこの画面では使えない）
+                // テキストのタブは、今の文字コードでの読み直しだけ（文字コードを指定して開き直すは、まだこの画面では
+                // 使えない）
                 Some(TabContent::Text(tab)) => tab.update(cx, |tab, cx| match op {
                     FileOp::Reload => tab.reload_file(window, cx),
                     FileOp::Reopen(_) => tab.tell_unavailable("Reopen with Encoding", cx),
-                    FileOp::ToggleExecutable => tab.tell_unavailable("Toggle Executable", cx),
-                    FileOp::SetMode(_) => tab.tell_unavailable("Permissions", cx),
                 }),
                 Some(TabContent::Diff(_)) | None => {}
             },

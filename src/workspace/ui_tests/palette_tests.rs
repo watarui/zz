@@ -3,7 +3,7 @@
 //! パレットそのもの（打った文字で絞り込む・選んだ行で返すイベント）は `palette_view` のテストにある。
 //! ここでは、ウインドウがパレットを出し入れし、選ばれたことを今のタブへの操作に直すことを確かめる。
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use gpui_kit::component::ActiveTheme as _;
@@ -15,7 +15,6 @@ use gpui_kit::{
 use zz_core::app::tabs::TabId;
 use zz_core::command::CommandId;
 use zz_core::config::{AppConfig, Appearance};
-use zz_core::encoding::FileMode;
 
 use super::{
     PaletteScope, act, file, input, last_notice, open, open_path, open_vim, open_with,
@@ -252,20 +251,6 @@ fn a_document_command_from_the_palette_changes_only_the_selected_tab(cx: &mut Te
     assert_eq!(soft_wraps(&workspace, cx), [true, true]);
     run_from_palette(cx, "edit: toggle soft wrap");
     assert_eq!(soft_wraps(&workspace, cx), [true, false]);
-}
-
-/// ファイルへの操作（実行権）は、選んでいるタブのファイルに当たる
-#[gpui_kit::test]
-fn a_file_command_from_the_palette_changes_the_file_of_the_selected_tab(cx: &mut TestAppContext) {
-    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "alpha\n"));
-    let (workspace, cx) = open(cx, &host, None);
-    open_path(&workspace, cx, "/w/a.txt");
-    run_from_palette(cx, "permissions: toggle executable");
-    let mode = host
-        .file_mode(Path::new("/w/a.txt"))
-        .ok()
-        .map(FileMode::bits);
-    assert_eq!(mode, Some(0o755));
 }
 
 /// Vim の `:` のパレットでふつうのコマンドを選ぶと実行し、Vim はコマンドラインを抜ける
@@ -835,7 +820,7 @@ fn what_was_chosen_in_the_palette_is_logged_without_names(cx: &mut TestAppContex
         ]
     );
     act(cx, CloseTab);
-    let valued = capture_log(|| run_from_palette(cx, "permissions: toggle executable"));
+    let valued = capture_log(|| run_from_palette(cx, "encoding: reopen as UTF-8"));
     assert_eq!(
         palette_lines(&valued)[1..],
         [

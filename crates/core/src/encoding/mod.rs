@@ -1,8 +1,7 @@
-//! 文字コード・改行コード・ファイルのアクセス権
+//! 文字コード・改行コード
 
 pub mod codec;
 pub mod line_ending;
-pub mod permissions;
 pub mod text_encoding;
 
 pub use codec::{
@@ -13,5 +12,4 @@ pub use line_ending::{
     BreakKind, DefaultLineEndings, DetectedLineEndings, LineEnding, OriginalLineEndings,
     SaveLineEndings,
 };
-pub use permissions::FileMode;
 pub use text_encoding::TextEncoding;

@@ -3,11 +3,11 @@
 //!
 //! それぞれクリックするとメニューが開き、選ぶと変えられる。同じ操作はコマンドパレットにも並べる。
 //! 付帯情報（言語・改行コード・文字コード・読み取り専用）は [`DocumentEvent`] で付帯情報の状態機械に渡す。
-//! アクセス権と開き直しはファイルに触れるので、ここ（Shell）で I/O ワーカーに頼み、届いてから当てる。
+//! 開き直しはファイルに触れるので、ここ（Shell）で I/O ワーカーに頼み、届いてから当てる。
 
 use gpui_kit::{AnyElement, Context, Window};
 use zz_core::app::document::{Changes, DiskStamp, DocumentEvent, ReadTicket, Reading};
-use zz_core::encoding::{DecodedFile, FileMode, TextEncoding};
+use zz_core::encoding::{DecodedFile, TextEncoding};
 use zz_core::i18n::Message;
 use zz_core::message;
 use zz_core::prompt::Choices;
@@ -21,9 +21,6 @@ use crate::status_parts::{Reopen, StatusBody};
 /// ファイルに触れる操作（メニューとコマンドパレットから）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FileOp {
-    SetMode(FileMode),
-    /// 実行できるかを切り替える（`chmod +x` / `-x`）
-    ToggleExecutable,
     /// 文字コードを指定して開き直す
     Reopen(TextEncoding),
     /// 今の文字コードで読み直す（パレットの「ファイルを読み直す」。Vim の `:e!` と違い、保存していない変更が
@@ -32,73 +29,17 @@ pub enum FileOp {
 }
 
 impl DocumentView {
-    /// 開いているファイルのアクセス権を、調べる仕事で読み直す（開いた・読み直した・外の変更を当てた・アクセス権を
-    /// 変えたとき。保存したときは、書く仕事の結果で受ける）。届いたときに別のファイルのタブになっていれば捨てる
-    /// （同じファイルの仕事は頼んだ順に終わるので、古い結果が新しい結果のあとに届くことはない）
-    pub(super) fn refresh_file_mode(&mut self, cx: &mut Context<Self>) {
-        let Some(path) = self.document.path().map(std::path::Path::to_path_buf) else {
-            self.file_mode = None;
-            return;
-        };
-        let probed = self.host.probe(&path);
-        cx.spawn(async move |this, cx| {
-            let mode = probed.await.mode();
-            let _ = this.update(cx, |this, cx| {
-                if this.document.path() == Some(path.as_path()) && this.file_mode != mode {
-                    this.file_mode = mode;
-                    cx.notify();
-                }
-            });
-        })
-        .detach();
-    }
-
     pub fn file_op(&mut self, op: FileOp, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(path) = self.document.path().map(std::path::Path::to_path_buf) else {
+        if self.document.path().is_none() {
             self.show_notice(Shown::error(&Message::new("The file has not been saved")));
             cx.notify();
             return;
-        };
+        }
         match op {
-            FileOp::SetMode(mode) => self.set_file_mode(&path, mode, cx),
-            FileOp::ToggleExecutable => {
-                if let Some(mode) = self.file_mode {
-                    self.set_file_mode(&path, mode.toggling_executable(), cx);
-                }
-            }
             FileOp::Reopen(encoding) => self.confirm_reopen(encoding, window, cx),
             FileOp::Reload => self.confirm_reopen(self.document.encoding(), window, cx),
         }
         cx.notify();
-    }
-
-    /// アクセス権を変える仕事を頼み、届いたら知らせる（変えられたら、アクセス権を読み直す）。待っている間は何も出さず、
-    /// 閉じたタブには知らせない
-    fn set_file_mode(&mut self, path: &std::path::Path, mode: FileMode, cx: &mut Context<Self>) {
-        let setting = self.host.set_file_mode(path, mode);
-        cx.spawn(async move |this, cx| {
-            let set = setting.await;
-            let _ = this.update(cx, |this, cx| {
-                match set {
-                    Ok(()) => {
-                        this.refresh_file_mode(cx);
-                        this.show_notice(Shown::info(&message!(
-                            "Permissions set to {} ({})",
-                            mode.octal(),
-                            mode.symbolic()
-                        )));
-                    }
-                    Err(error) => {
-                        this.show_notice(Shown::error(&message!(
-                            "Cannot change permissions: {}",
-                            error
-                        )));
-                    }
-                }
-                cx.notify();
-            });
-        })
-        .detach();
     }
 
     /// 保存していない変更があれば確かめてから開き直す

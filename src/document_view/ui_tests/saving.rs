@@ -1,4 +1,4 @@
-//! ファイルの保存・開き直し・アクセス権・読み直し・保存して閉じる。
+//! ファイルの保存・開き直し・読み直し・保存して閉じる。
 //!
 //! 外界は記憶だけの `MemoryHost`。
 
@@ -7,7 +7,7 @@ use std::sync::Arc;
 use gpui_kit::{TestAppContext, VisualTestContext};
 use zz_core::app::save_method::{FailedStep, InPlaceReason, SaveMethod, WritePhase};
 use zz_core::config::{AppConfig, FinalNewline};
-use zz_core::encoding::{FileMode, TextEncoding};
+use zz_core::encoding::TextEncoding;
 use zz_core::vim::ModeKind;
 
 use super::super::DocumentView;
@@ -20,7 +20,7 @@ use crate::actions::ToggleReadOnly;
 use crate::host::memory::MemoryHost;
 use crate::test_support::{act, keys, press, primary};
 
-// MARK: ファイルの保存・開き直し・アクセス権（外界は記憶だけの MemoryHost）
+// MARK: ファイルの保存・開き直し（外界は記憶だけの MemoryHost）
 
 /// 開いたときの改行コード（CRLF）で書き戻す
 #[gpui_kit::test]
@@ -88,49 +88,6 @@ fn unrepresentable_characters_are_not_saved(cx: &mut TestAppContext) {
     save(&view, cx);
     assert_eq!(host.bytes("/w/a.txt"), Some("😀\n".as_bytes().to_vec()));
     assert!(message(&view, cx).1);
-}
-
-#[gpui_kit::test]
-fn permissions_are_changed_through_the_file_menu(cx: &mut TestAppContext) {
-    use super::super::FileOp;
-    let (host, view, cx) = open_with_host(cx, "/w/run.sh", "echo\n", |_| {});
-    let mode = |cx: &mut VisualTestContext| view.read_with(cx, |view, _| view.file_mode);
-    assert_eq!(mode(cx), Some(FileMode::from_bits(0o644)));
-    let act_on_file = |op, cx: &mut VisualTestContext| {
-        cx.update(|window, cx| view.update(cx, |view, cx| view.file_op(op, window, cx)));
-        cx.run_until_parked();
-    };
-    act_on_file(FileOp::ToggleExecutable, cx);
-    assert_eq!(mode(cx), Some(FileMode::from_bits(0o755)));
-    act_on_file(FileOp::SetMode(FileMode::from_bits(0o600)), cx);
-    assert_eq!(mode(cx), Some(FileMode::from_bits(0o600)));
-    assert_eq!(
-        host.file_mode(std::path::Path::new("/w/run.sh")).ok(),
-        Some(FileMode::from_bits(0o600))
-    );
-    assert_eq!(
-        message(&view, cx),
-        ("Permissions set to 600 (-rw-------)".to_string(), false)
-    );
-}
-
-/// アクセス権を変えられなければ（ファイルが消えていたなど）、誤りとして知らせる
-#[gpui_kit::test]
-fn a_permission_change_that_fails_is_reported(cx: &mut TestAppContext) {
-    use super::super::FileOp;
-    let (host, view, cx) = open_with_host(cx, "/w/run.sh", "echo\n", |_| {});
-    host.remove_file("/w/run.sh");
-    cx.update(|window, cx| {
-        view.update(cx, |view, cx| {
-            view.file_op(FileOp::SetMode(FileMode::from_bits(0o755)), window, cx);
-        });
-    });
-    cx.run_until_parked();
-    let (shown, error) = message(&view, cx);
-    assert!(
-        error && shown.starts_with("Cannot change permissions"),
-        "{shown}"
-    );
 }
 
 /// 文字コードを指定して開き直す（保存していない変更がなければ確かめない）

@@ -14,7 +14,7 @@ use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
 use zz_core::app::document::DiskStamp;
-use zz_core::encoding::{DecodedFile, EncodeError, FileMode, TextEncoding};
+use zz_core::encoding::{DecodedFile, EncodeError, TextEncoding};
 
 /// 読めなかった理由。文面は [`std::fmt::Display`]
 #[derive(Debug)]
@@ -58,14 +58,6 @@ impl Probed {
     pub const fn is_folder(&self) -> bool {
         matches!(self.kind, PathKind::Folder)
     }
-
-    /// ファイルのアクセス権（ない・フォルダ・調べられなければ `None`）
-    pub const fn mode(&self) -> Option<FileMode> {
-        match self.kind {
-            PathKind::File { mode, .. } => Some(mode),
-            PathKind::Missing | PathKind::Folder | PathKind::Unknown(_) => None,
-        }
-    }
 }
 
 /// パスにあるものの種類（シンボリックリンクはたどる）
@@ -74,10 +66,9 @@ pub enum PathKind {
     /// 何もない（切れたシンボリックリンクも）
     Missing,
     Folder,
-    /// フォルダでないもの（ふつうのファイルのほか、名前付きパイプなども）と、そのディスクの印とアクセス権
+    /// フォルダでないもの（ふつうのファイルのほか、名前付きパイプなども）と、そのディスクの印
     File {
         stamp: Option<DiskStamp>,
-        mode: FileMode,
     },
     /// 調べられない（アクセス権がないなど）
     Unknown(std::io::ErrorKind),
@@ -133,19 +124,6 @@ pub fn load_as(path: &Path, encoding: TextEncoding) -> Result<DecodedFile, LoadE
     Ok(document)
 }
 
-/// ファイルのアクセス権（シンボリックリンクならリンク先のもの）
-pub fn mode(path: &Path) -> std::io::Result<FileMode> {
-    use std::os::unix::fs::PermissionsExt as _;
-    let metadata = std::fs::metadata(path)?;
-    Ok(FileMode::from_bits(metadata.permissions().mode()))
-}
-
-/// アクセス権を変える（シンボリックリンクならリンク先を変える）
-pub fn set_mode(path: &Path, mode: FileMode) -> std::io::Result<()> {
-    use std::os::unix::fs::PermissionsExt as _;
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode.bits()))
-}
-
 /// ファイルのディスクの印（更新時刻と大きさと inode。シンボリックリンクならリンク先のもの）。
 /// ない・調べられない・更新時刻のないファイルシステムなら `None`（保存の前に確かめない）
 pub fn stamp(path: &Path) -> Option<DiskStamp> {
@@ -190,12 +168,10 @@ pub fn list_files(dir: &Path, limit: usize) -> Vec<PathBuf> {
 
 /// パスにあるものを調べ、ついでに解いたパスを取って表に覚える（[`resolve`]）
 pub fn probe(path: &Path) -> Probed {
-    use std::os::unix::fs::PermissionsExt as _;
     let kind = match std::fs::metadata(path) {
         Ok(metadata) if metadata.is_dir() => PathKind::Folder,
         Ok(metadata) => PathKind::File {
             stamp: stamp_of(&metadata),
-            mode: FileMode::from_bits(metadata.permissions().mode()),
         },
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => PathKind::Missing,
         Err(error) => PathKind::Unknown(error.kind()),
@@ -294,6 +270,7 @@ mod tests {
     /// 書き換えれば印が変わる。アクセス権を変えても変わらない。シンボリックリンクはリンク先の印。ないファイルは `None`
     #[test]
     fn stamp_follows_writes_to_the_file() {
+        use std::os::unix::fs::PermissionsExt as _;
         let dir = temp_dir("stamp");
         let path = dir.join("a.txt");
         let link = dir.join("link.txt");
@@ -303,7 +280,7 @@ mod tests {
         let read = stamp(&path).expect("the file exists");
         assert_eq!(read.len, 4);
         assert_eq!(stamp(&link), Some(read));
-        set_mode(&path, FileMode::from_bits(0o600)).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
         assert_eq!(stamp(&path), Some(read));
         std::fs::write(&path, "changed elsewhere\n").unwrap();
         let written = stamp(&path).expect("the file exists");
@@ -334,18 +311,6 @@ mod tests {
         let replaced = stamp(&path).expect("the file exists");
         assert_eq!((replaced.modified, replaced.len), (read.modified, read.len));
         assert!(zz_core::app::document::KnownDisk::Stamp(read).changed_since(Some(replaced)));
-        std::fs::remove_dir_all(dir).unwrap();
-    }
-
-    #[test]
-    fn changes_permissions_and_reads_them() {
-        let dir = temp_dir("mode");
-        let path = dir.join("a.sh");
-        std::fs::write(&path, "echo\n").unwrap();
-        set_mode(&path, FileMode::from_bits(0o600)).unwrap();
-        assert_eq!(mode(&path).unwrap(), FileMode::from_bits(0o600));
-        set_mode(&path, FileMode::from_bits(0o755)).unwrap();
-        assert_eq!(mode(&path).unwrap(), FileMode::from_bits(0o755));
         std::fs::remove_dir_all(dir).unwrap();
     }
 

@@ -4,7 +4,7 @@
 //! 項目は「名前・添える名前・探すための語・すること」のデータで、パレット（[`crate::palette_view`]）が
 //! 選ばれた項目の「すること」（[`Run`]）をイベントで返し、Workspace が実行する。
 //! 名前が決まった文の項目は、コマンドの表（[`crate::registry`]）の行から一覧（[`PaletteGroup`]）ごとに作る。
-//! 値で増える項目（並べ替え・ほかのタブ・文字コード・アクセス権・改行コード・言語）は、その値の一覧から作る。
+//! 値で増える項目（並べ替え・ほかのタブ・文字コード・改行コード・言語）は、その値の一覧から作る。
 //! 名前は Zed にならって `分類: すること`（`edit: toggle soft wrap`）の小文字の英語にし、主に出す。
 //! 添える名前（メニューと同じ名前）は右に出し、それでも探せるようにする。
 //! Action を項目に直接付けないのは、パレットから送るとタブの中（検索バーなど）まで届かないから。
@@ -12,7 +12,7 @@
 use gpui_kit::Action;
 use zz_core::app::document::{DocumentEvent, LanguageChoice};
 use zz_core::command::CommandId;
-use zz_core::encoding::{FileMode, LineEnding, TextEncoding};
+use zz_core::encoding::{LineEnding, TextEncoding};
 
 use zz_core::app::tabs::TabId;
 
@@ -28,7 +28,7 @@ pub enum Run {
     Document(DocumentEvent),
     /// 選んでいるタブを比べて差分ビューアを開く
     Compare(Compare),
-    /// 選んでいるタブのファイルに触れる操作（アクセス権・開き直し）
+    /// 選んでいるタブのファイルに触れる操作（開き直し）
     File(FileOp),
 }
 
@@ -173,7 +173,7 @@ fn compare_tab_entries(others: &[(TabId, String)]) -> impl Iterator<Item = Entry
     })
 }
 
-/// 文字コード・アクセス権・改行コード・言語
+/// 文字コード・改行コード・言語
 fn file_entries() -> Vec<Entry> {
     let mut entries: Vec<Entry> = TextEncoding::ALL
         .map(|encoding| {
@@ -194,22 +194,6 @@ fn file_entries() -> Vec<Entry> {
             Run::File(FileOp::Reopen(encoding)),
         )
         .with_keywords(&["charset"])
-    }));
-    entries.push(
-        entry(
-            "Toggle Executable",
-            "permissions: toggle executable",
-            Run::File(FileOp::ToggleExecutable),
-        )
-        .with_keywords(&["chmod permission mode"]),
-    );
-    entries.extend(FileMode::PRESETS.map(|mode| {
-        entry(
-            format!("Permissions: {}  {}", mode.octal(), mode.symbolic()),
-            format!("permissions: set {}", mode.octal()),
-            Run::File(FileOp::SetMode(mode)),
-        )
-        .with_keywords(&["chmod mode"])
     }));
     entries.extend(LineEnding::ALL.map(|line_ending| {
         let name = line_ending.display_name();

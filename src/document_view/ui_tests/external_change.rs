@@ -395,7 +395,7 @@ fn a_blocked_save_reads_the_disk_stamp_once(cx: &mut TestAppContext) {
 }
 
 /// `:e!` で読み直すとき、読む仕事はディスクの印を 1 度だけ取る（読み直したあとの印と、ほかで書き換えられていたかの
-/// ログは、同じ印から出す）。もう 1 度は、読み直したあとにアクセス権を読み直す調べる仕事（どちらも I/O ワーカーで）
+/// ログは、同じ印から出す）
 #[gpui_kit::test]
 fn revert_reads_the_disk_stamp_once(cx: &mut TestAppContext) {
     let (host, view, cx) = edited_then_changed_elsewhere(cx);
@@ -403,7 +403,7 @@ fn revert_reads_the_disk_stamp_once(cx: &mut TestAppContext) {
     let before = host.stamps(path);
     keys(cx, ":e!<enter>");
     assert_eq!(text(&view, cx), "from vim\n");
-    assert_eq!(host.stamps(path) - before, 2);
+    assert_eq!(host.stamps(path) - before, 1);
 }
 
 /// 読んだ本文の全部を持つ Event（`:e!` の `Loaded`）でも、Event → Effect の行（`document.handled`）は、Event と

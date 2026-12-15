@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use zz_core::app::document::DiskStamp;
-use zz_core::encoding::{DecodedFile, FileMode, TextEncoding};
+use zz_core::encoding::{DecodedFile, TextEncoding};
 
 use super::file::{self, LoadError, Probed, Removal, TemporaryFolders};
 use super::session::{self, SessionTextRead, TextFile};
@@ -64,12 +64,6 @@ pub enum FileJob {
         limit: usize,
         reply: Reply<Vec<PathBuf>>,
     },
-    /// アクセス権を変える
-    SetMode {
-        path: PathBuf,
-        mode: FileMode,
-        reply: Reply<std::io::Result<()>>,
-    },
     /// フォルダを作る（途中のフォルダも。あれば何もしない）
     CreateDir {
         path: PathBuf,
@@ -98,7 +92,6 @@ pub enum JobKind {
     Stamp,
     ReadHead,
     List,
-    SetMode,
     CreateDir,
     RemoveTemporary,
     ReadSessionText,
@@ -182,7 +175,6 @@ impl FileJob {
             Self::Stamp { .. } => JobKind::Stamp,
             Self::ReadHead { .. } => JobKind::ReadHead,
             Self::List { .. } => JobKind::List,
-            Self::SetMode { .. } => JobKind::SetMode,
             Self::CreateDir { .. } => JobKind::CreateDir,
             Self::RemoveTemporary { .. } => JobKind::RemoveTemporary,
             Self::ReadSessionText { .. } => JobKind::ReadSessionText,
@@ -198,7 +190,6 @@ impl FileJob {
             | Self::Probe { path, .. }
             | Self::Stamp { path, .. }
             | Self::ReadHead { path, .. }
-            | Self::SetMode { path, .. }
             | Self::CreateDir { path, .. }
             | Self::RemoveTemporary { path, .. } => Some(LaneKey::of(path)),
             Self::List { dir, .. } => Some(LaneKey::of(dir)),
@@ -210,8 +201,8 @@ impl FileJob {
         }
     }
 
-    /// 始める前に捨ててよいか: 読む・調べる仕事で、結果を待つ側がもういない。書く仕事（アクセス権を変える・フォルダを
-    /// 作る・保存の一時ファイルを消すも）は捨てない
+    /// 始める前に捨ててよいか: 読む・調べる仕事で、結果を待つ側がもういない。書く仕事（フォルダを作る・保存の一時
+    /// ファイルを消すも）は捨てない
     pub fn abandoned(&self) -> bool {
         match self {
             Self::Read { reply, .. } => reply.is_closed(),
@@ -221,10 +212,7 @@ impl FileJob {
             Self::List { reply, .. } => reply.is_closed(),
             Self::ReadSessionText { reply, .. } => reply.is_closed(),
             Self::Data(job) => job.abandoned(),
-            Self::Save { .. }
-            | Self::SetMode { .. }
-            | Self::CreateDir { .. }
-            | Self::RemoveTemporary { .. } => false,
+            Self::Save { .. } | Self::CreateDir { .. } | Self::RemoveTemporary { .. } => false,
         }
     }
 }
@@ -240,7 +228,6 @@ impl JobKind {
             | Self::Probe
             | Self::ReadHead
             | Self::List
-            | Self::SetMode
             | Self::CreateDir
             | Self::RemoveTemporary
             | Self::ReadSessionText => Merging::Never,
@@ -408,9 +395,6 @@ fn run(job: FileJob, context: &Context) {
         }
         FileJob::List { dir, limit, reply } => {
             let _ = reply.try_send(file::list_files(&dir, limit));
-        }
-        FileJob::SetMode { path, mode, reply } => {
-            let _ = reply.try_send(file::set_mode(&path, mode));
         }
         FileJob::CreateDir { path, reply } => {
             let _ = reply.try_send(file::create_dir(&path));

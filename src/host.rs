@@ -26,7 +26,6 @@ use zz_core::app::palette_choices::PaletteChoices;
 use zz_core::app::recent_commands::RecentCommands;
 use zz_core::app::recent_files::RecentFiles;
 use zz_core::app::save_method::{Abandon, WritePhase};
-use zz_core::encoding::FileMode;
 use zz_core::git::GitInfo;
 
 use zz_core::cli::Launch;
@@ -86,7 +85,7 @@ pub trait Host: Send + Sync {
     /// - `parent` が [`ParentFolder::Create`] なら、確かめる前に親のフォルダを作る（途中のフォルダも）。
     /// - ふだんは一時ファイルに書いてから名前を替え、名前を替えると壊れるものがあればその場で書く。シンボリック
     ///   リンクはリンク先を替え、持ち主とアクセス権は保つ。
-    /// - 書けたら、書いたあとのディスクの印・アクセス権・解いたパスを返す（[`Written`]）。書けなければ、書けなかった
+    /// - 書けたら、書いたあとのディスクの印・解いたパスを返す（[`Written`]）。書けなければ、書けなかった
     ///   あとの印を添える（その場で書く保存が途中で失敗すると、書きかけでファイルが変わる）。
     /// - 書き終える前に終了しても、`outcome` を [`Self::wait_for_writes`] に渡して待て、待ったあとは `outcome` から
     ///   待たずに取り出せる（`outcome` は頼んだ時から書いている途中）。
@@ -147,17 +146,6 @@ pub trait Host: Send + Sync {
         self.submit(FileJob::List {
             dir: dir.to_path_buf(),
             limit,
-            reply,
-        });
-        answer_of(answer)
-    }
-
-    /// アクセス権を変える（I/O ワーカーで）
-    fn set_file_mode(&self, path: &Path, mode: FileMode) -> HostFuture<std::io::Result<()>> {
-        let (reply, answer) = smol::channel::bounded(1);
-        self.submit(FileJob::SetMode {
-            path: path.to_path_buf(),
-            mode,
             reply,
         });
         answer_of(answer)
@@ -373,8 +361,6 @@ pub struct Written {
     pub before: Option<DiskStamp>,
     /// 書いたあとの印（次の保存は、これと比べる。取れなければ `None`）
     pub disk: Option<DiskStamp>,
-    /// 書いたあとのアクセス権（取れなければ `None`）
-    pub mode: Option<FileMode>,
 }
 
 /// 書かなかった・書けなかった保存

@@ -247,7 +247,6 @@ impl DocumentView {
             cx,
         );
         self.log_weight(cx);
-        self.refresh_file_mode(cx);
     }
 }
 

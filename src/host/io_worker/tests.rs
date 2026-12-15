@@ -2,14 +2,16 @@
 //! 開くまで、読む側の `open` が戻らない。テストの最後に書く側で開いて閉じ、止まったスレッドを起こす。
 
 use std::future::Future;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
+use zz_core::app::document::{NotWritten, WriteIf};
 use zz_core::app::recent_commands::RecentCommands;
 use zz_core::command::CommandId;
-use zz_core::encoding::{FileMode, TextEncoding};
+use zz_core::encoding::TextEncoding;
 
 use super::*;
 use crate::host::file::PathKind;
+use crate::host::{NotSaved, ParentFolder};
 
 /// 届くはずの結果を待つ上限（遅い CI の機械でも届く長さ）
 const LONG: Duration = Duration::from_secs(10);
@@ -48,18 +50,6 @@ fn within<T>(future: impl Future<Output = T>, limit: Duration) -> Option<T> {
     }))
 }
 
-/// `done` が成り立つまで `limit` まで待つ。成り立ったか
-fn eventually(limit: Duration, done: impl Fn() -> bool) -> bool {
-    let started = Instant::now();
-    while started.elapsed() < limit {
-        if done() {
-            return true;
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    done()
-}
-
 /// データフォルダと設定フォルダの場所を持たない I/O ワーカー（ここでのテストは、パスを渡す仕事だけを頼む）
 fn worker() -> IoWorker {
     IoWorker::new(Places::default(), Arc::default())
@@ -84,22 +74,25 @@ fn probe(worker: &IoWorker, path: &Path) -> HostFuture<Probed> {
     answer_of(answer)
 }
 
-fn set_mode(worker: &IoWorker, path: &Path, mode: FileMode) -> HostFuture<std::io::Result<()>> {
+/// 保存を頼む（書く直前に `condition` を確かめる）。結果は `outcome` に置かれる
+fn save(
+    worker: &IoWorker,
+    path: &Path,
+    condition: WriteIf,
+    outcome: &WriteOutcome,
+) -> HostFuture<()> {
     let (reply, answer) = smol::channel::bounded(1);
-    worker.submit(FileJob::SetMode {
+    worker.submit(FileJob::Save {
         path: path.to_path_buf(),
-        mode,
+        bytes: Arc::from(&b"written\n"[..]),
+        how: SaveHow {
+            condition,
+            parent: ParentFolder::Existing,
+        },
+        outcome: outcome.clone(),
         reply,
     });
     answer_of(answer)
-}
-
-/// アクセス権のビット（開かずに見る。名前付きパイプを開くと止まりうるため）
-fn mode_of(path: &Path) -> Option<u32> {
-    use std::os::unix::fs::PermissionsExt as _;
-    std::fs::symlink_metadata(path)
-        .ok()
-        .map(|metadata| metadata.permissions().mode() & 0o777)
 }
 
 /// 止まったレーンの後ろの仕事は待ち、ほかのレーンの仕事は終わる。起こすと、止まっていた仕事から順に終わる
@@ -133,25 +126,33 @@ fn a_stuck_lane_holds_back_its_own_jobs_but_not_other_lanes() {
 }
 
 /// 待つ側がいなくなった読む仕事は、始める前に捨てる。書く仕事は、待つ側がいなくても実行する。捨てずに実行すると、
-/// 2 つ目の読む仕事が名前付きパイプでまた止まり、後ろの書く仕事（アクセス権を変える）まで届かない
+/// 2 つ目の読む仕事が名前付きパイプでまた止まり、後ろの書く仕事（保存）まで届かない
 #[test]
 fn reads_without_a_waiter_are_dropped_but_writes_are_not() {
     let dir = temp_dir("dropped");
     let fifo = dir.join("stuck.txt");
     make_fifo(&fifo);
     let worker = worker();
-    assert_ne!(mode_of(&fifo), Some(0o600));
+    // 何もなければ書く保存なので、名前付きパイプには書かずに断る。断った結果が置かれれば、実行したしるし
+    let outcome = WriteOutcome::default();
 
     let stuck = read(&worker, &fifo);
     drop(read(&worker, &fifo));
-    drop(set_mode(&worker, &fifo, FileMode::from_bits(0o600)));
+    drop(save(&worker, &fifo, WriteIf::Vacant, &outcome));
 
     wake(&fifo);
     assert!(within(stuck, LONG).is_some());
     assert!(
-        eventually(LONG, || mode_of(&fifo) == Some(0o600)),
+        within(outcome.ended(), LONG).is_some(),
         "待つ側のいない書く仕事も実行する"
     );
+    assert!(matches!(
+        outcome.take(),
+        Some(Err(NotSaved::Refused {
+            reason: NotWritten::Exists,
+            ..
+        }))
+    ));
     std::fs::remove_dir_all(dir).unwrap();
 }
 

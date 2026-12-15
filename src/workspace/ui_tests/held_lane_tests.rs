@@ -14,7 +14,6 @@ use std::sync::Arc;
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 use zz_core::app::document::FileWork;
 use zz_core::cli::Launch;
-use zz_core::encoding::FileMode;
 
 use super::{
     act, file, input, last_notice, open_arguments, open_launched, open_path, open_with,
@@ -22,7 +21,6 @@ use super::{
     selected_path, session, tab_ids, with_vim,
 };
 use crate::actions::{CloseTab, GoToFile, NewTab, ToggleSearchEverywhere};
-use crate::document_view::FileOp;
 use crate::host::JobKind;
 use crate::host::memory::MemoryHost;
 use crate::workspace::{StillReading, Workspace};
@@ -406,47 +404,6 @@ fn a_file_read_after_the_text_moved_is_not_inserted(cx: &mut TestAppContext) {
     assert_eq!(
         document_notice(&workspace, cx).as_deref(),
         Some("The text changed while waiting, so the result was not applied")
-    );
-}
-
-/// アクセス権のメニューは、ファイルのレーンが止まっている間は何も変えず、その間も打てる。離すと変えて知らせる
-#[gpui_kit::test]
-fn changing_permissions_on_a_held_lane_waits_for_its_answer(cx: &mut TestAppContext) {
-    let host = host();
-    let (workspace, cx) = open_with(cx, &host, None, with_vim());
-    open_path(&workspace, cx, "/w/a.txt");
-    host.hold_lane("/w/a.txt");
-    cx.update(|window, cx| {
-        let view = workspace
-            .read(cx)
-            .selected_document()
-            .cloned()
-            .expect("a document is selected");
-        view.update(cx, |view, cx| {
-            view.file_op(FileOp::SetMode(FileMode::from_bits(0o600)), window, cx);
-        });
-    });
-    cx.run_until_parked();
-    assert_eq!(host.queued("/w/a.txt"), [JobKind::SetMode]);
-    assert_eq!(
-        host.file_mode(Path::new("/w/a.txt")).ok(),
-        Some(FileMode::from_bits(0o644))
-    );
-    input(cx, "x");
-    assert_eq!(
-        selected_document_text(&workspace, cx).as_deref(),
-        Some("bc\n")
-    );
-
-    host.release_lane("/w/a.txt");
-    cx.run_until_parked();
-    assert_eq!(
-        host.file_mode(Path::new("/w/a.txt")).ok(),
-        Some(FileMode::from_bits(0o600))
-    );
-    assert_eq!(
-        document_notice(&workspace, cx).as_deref(),
-        Some("Permissions set to 600 (-rw-------)")
     );
 }
 

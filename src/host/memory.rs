@@ -11,7 +11,7 @@ use zz_core::app::save_method::{
     Proceed, SaveMethod, TemporaryId, WriteAccess, WritePhase,
 };
 use zz_core::command::CommandId;
-use zz_core::encoding::{DecodedFile, FileMode, TextEncoding};
+use zz_core::encoding::{DecodedFile, TextEncoding};
 use zz_core::git::GitInfo;
 use zz_core::i18n::Message;
 
@@ -58,8 +58,6 @@ pub struct MemoryHost {
     clock: AtomicU64,
     /// シンボリックリンク（リンクのパス → 指す先）。ファイルを読み書きするときはたどる
     symlinks: Mutex<HashMap<PathBuf, PathBuf>>,
-    /// アクセス権を変えたファイル（ほかは 0o644）
-    modes: Mutex<HashMap<PathBuf, FileMode>>,
     /// 書けないファイル（保存すると失敗する）
     unwritable: Mutex<HashSet<PathBuf>>,
     /// ハードリンクが 2 つ以上あるファイル（たどったあとのパス。その場で書く）
@@ -848,9 +846,6 @@ impl MemoryHost {
             FileJob::List { dir, limit, reply } => {
                 let _ = reply.try_send(self.list_files_now(&dir, limit));
             }
-            FileJob::SetMode { path, mode, reply } => {
-                let _ = reply.try_send(self.set_mode_now(&path, mode));
-            }
             FileJob::CreateDir { path, reply } => {
                 self.create_dir_now(&path);
                 let _ = reply.try_send(Ok(()));
@@ -909,13 +904,6 @@ impl MemoryHost {
             Err(LoadError::NotEncoding(_)) => self.load_now(path).map(|(_, file)| file),
             read => read,
         }
-    }
-
-    /// アクセス権を変える（置いたファイルだけ）
-    fn set_mode_now(&self, path: &Path, mode: FileMode) -> std::io::Result<()> {
-        self.exists(path)?;
-        lock(&self.modes).insert(self.resolve(path), mode);
-        Ok(())
     }
 
     /// ファイルの先頭を `limit` バイトまで読む（ないファイルは `None`）
@@ -1007,7 +995,6 @@ impl MemoryHost {
         let kind = if self.exists(path).is_ok() {
             PathKind::File {
                 stamp: self.disk_stamp(path),
-                mode: self.file_mode(path).unwrap_or(FileMode::from_bits(0o644)),
             }
         } else if self.is_dir_now(path) {
             PathKind::Folder
@@ -1069,9 +1056,6 @@ impl MemoryHost {
         let resolved = self.resolve(path);
         let exists = lock(&self.files).contains_key(&resolved);
         let file = if exists {
-            let mode = lock(&self.modes)
-                .get(&resolved)
-                .map_or(0o644, |mode| mode.bits());
             let unwritable = lock(&self.unwritable);
             let denied = unwritable.contains(path) || unwritable.contains(&resolved);
             FileKind::Regular {
@@ -1080,7 +1064,7 @@ impl MemoryHost {
                 } else {
                     1
                 },
-                mode: 0o100_000 | mode,
+                mode: 0o100_644,
                 flags: 0,
                 write: if denied {
                     WriteAccess::Denied
@@ -1211,7 +1195,7 @@ impl MemoryHost {
         }
     }
 
-    /// 決めた書き方で書き、書けたら書いたあとの印とアクセス権を添える。書けなければ書けなかったあとの印を
+    /// 決めた書き方で書き、書けたら書いたあとの印を添える。書けなければ書けなかったあとの印を
     /// 添える（手放したときは取らない）。書く直前の確かめで書かないと決めていたら書かない。書いたら（書けなくても）、
     /// 本物と同じく書く先のパスを解いて表に覚える
     fn finish(
@@ -1234,7 +1218,6 @@ impl MemoryHost {
             Ok(disk) => Ok(Written {
                 before: started.before,
                 disk,
-                mode: self.file_mode(path).ok(),
             }),
             Err(SaveError::Abandoned) => Err(NotSaved::Failed {
                 error: SaveError::Abandoned,
@@ -1349,15 +1332,6 @@ impl MemoryHost {
     fn disk_stamp(&self, path: &Path) -> Option<DiskStamp> {
         *lock(&self.stamps).entry(self.resolve(path)).or_default() += 1;
         self.stamp(&path.to_string_lossy())
-    }
-
-    /// ファイルのアクセス権（決めていなければ `0o644`）
-    pub fn file_mode(&self, path: &Path) -> std::io::Result<FileMode> {
-        self.exists(path)?;
-        Ok(lock(&self.modes)
-            .get(&self.resolve(path))
-            .copied()
-            .unwrap_or(FileMode::from_bits(0o644)))
     }
 
     /// そのファイルのディスクの印を取った回数
