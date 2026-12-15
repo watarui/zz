@@ -22,7 +22,6 @@ use gpui_kit::{
 use zz_core::app::document::{DocumentEvent, Verdict};
 use zz_core::app::find::FindEvent;
 use zz_core::app::preview::PreviewEffect;
-use zz_core::app::status_notice::Severity;
 use zz_core::i18n::Message;
 use zz_core::layout::scroll::Placement;
 use zz_core::text::{Selections, TextSource as _};
@@ -32,6 +31,7 @@ use super::{TextTab, TextTabEvent};
 use crate::actions::TogglePreview;
 use crate::highlight::ColumnColors;
 use crate::key_route::key_input;
+use crate::notices::Shown;
 use crate::preview_pane::{self, PreviewClip, PreviewCloser, PreviewFindEffect, PreviewPane};
 use crate::table_pane::OpenTable;
 
@@ -207,7 +207,7 @@ impl TextTab {
     ) {
         if !self.document.language().is_markdown() {
             let message = Message::new("Only Markdown files can be previewed");
-            self.set_notice(message.to_string(), Severity::Error);
+            self.set_notice(Shown::error(&message));
             cx.notify();
             return;
         }
@@ -291,10 +291,7 @@ impl TextTab {
             PreviewClip::SelectAll => pane.update(cx, |pane, cx| pane.select_all(cx)),
             PreviewClip::Refuse => {
                 let notice = self.document.blocked_edit_notice();
-                self.set_notice(
-                    notice.message().to_string(),
-                    Severity::of_error(notice.is_error()),
-                );
+                self.set_notice(Shown::of(&notice));
                 cx.notify();
             }
         }
@@ -308,7 +305,7 @@ impl TextTab {
             return false;
         }
         let notice = preview_pane::find_in_text_notice(self.document.is_disposable());
-        self.set_notice(notice.to_string(), Severity::Error);
+        self.set_notice(Shown::error(&notice));
         cx.notify();
         true
     }
@@ -336,7 +333,7 @@ impl TextTab {
                     }
                 }
                 PreviewFindEffect::Notify(notice) => {
-                    self.set_notice(notice.to_string(), Severity::of_error(notice.is_error()));
+                    self.set_notice(Shown::of(&notice));
                 }
             }
         }

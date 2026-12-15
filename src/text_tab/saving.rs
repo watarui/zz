@@ -25,7 +25,6 @@ use zz_core::app::document::{
     NOT_CLOSED_TEXT_CHANGED, NotWritten, QueuedSave, SaveBytes, SaveForce, SaveVerdict, Verdict,
     WriteIf, WriteTarget, saved_notice,
 };
-use zz_core::app::status_notice::Severity;
 use zz_core::config::KeyStyle;
 use zz_core::encoding::{OriginalLineEndings, TextEncoding};
 use zz_core::message;
@@ -35,8 +34,9 @@ use zz_core::vim::Overwrite;
 
 use super::{TextTab, TextTabEvent};
 use crate::host::{
-    HostFuture, NotSaved, ParentFolder, SaveHow, SessionText, WriteOutcome, WriteWatch,
+    HostFuture, NotSaved, ParentFolder, SaveHow, SessionText, WriteOutcome, WriteWatch, Written,
 };
+use crate::notices::Shown;
 use crate::text_pane::ChangeBase;
 
 /// 裏で書いている保存: 書き始めたときに決めて、書き終えたときに使うもの（[`TextTab::write_ended`]）
@@ -48,6 +48,8 @@ pub(super) struct Writing {
     final_newline: FinalNewlineAdded,
     original_line_endings: Option<OriginalLineEndings>,
     after: AfterSave,
+    /// 書く条件（押し切って書いたなら、ほかの変更を上書きしたかをログに書く）
+    condition: WriteIf,
     outcome: WriteOutcome,
     /// `:wa` で書いているなら、ほかで書き換えられていて書かなかったことを知らせる先（このタブでは知らせない）
     changed_elsewhere: Option<ChangedElsewhere>,
@@ -420,10 +422,7 @@ impl TextTab {
             Ok(saved) => saved,
             Err(error) => {
                 let error = crate::host::SaveError::Encode(error);
-                self.set_notice(
-                    message!("Cannot save: {}", error).to_string(),
-                    Severity::Error,
-                );
+                self.set_notice(Shown::error(&message!("Cannot save: {}", error)));
                 return None;
             }
         };
@@ -490,6 +489,7 @@ impl TextTab {
             final_newline,
             original_line_endings,
             after,
+            condition,
             outcome,
             changed_elsewhere: None,
             finished: smol::channel::bounded(1),
@@ -514,6 +514,7 @@ impl TextTab {
         let edited = self.editor.revision() != writing.revision;
         match writing.outcome.take() {
             Some(Ok(written)) => {
+                self.log_overwritten(&writing, &written);
                 // 本文を書いた中身にそろえる（書いている間に編集していたら足さない: 打っている所の後ろを変えない）
                 let revision = if writing.final_newline == FinalNewlineAdded::Added && !edited {
                     self.editor.append_final_newline();
@@ -542,7 +543,7 @@ impl TextTab {
                         pane.compare_with(ChangeBase::Text(saved), cx);
                     }
                 });
-                self.set_notice(saved_notice(&writing.path).to_string(), Severity::Info);
+                self.set_notice(Shown::info(&saved_notice(&writing.path)));
                 let detected = crate::languages::detect_path(&writing.path);
                 self.send_document(
                     DocumentEvent::Saved {
@@ -563,7 +564,7 @@ impl TextTab {
                     // 書いている間に打った文字があれば、閉じて失わない
                     AfterSave::Close if edited => {
                         log::debug!("file.close_dropped reason=text_changed view=text_tab");
-                        self.set_notice(NOT_CLOSED_TEXT_CHANGED.to_string(), Severity::Error);
+                        self.set_notice(Shown::error(&NOT_CLOSED_TEXT_CHANGED));
                     }
                     AfterSave::Close => cx.emit(TextTabEvent::CloseRequested),
                     AfterSave::Stay => {}
@@ -604,10 +605,7 @@ impl TextTab {
                 let own = self.document.path() == Some(writing.path.as_path());
                 let disk = disk.filter(|_| own);
                 self.send_document(DocumentEvent::WriteFailed { disk }, window, cx);
-                self.set_notice(
-                    message!("Cannot save: {}", error).to_string(),
-                    Severity::Error,
-                );
+                self.set_notice(Shown::error(&message!("Cannot save: {}", error)));
             }
             // 置き場は書き終えてから Future が終わるので、ここへは来ない（来たら書けなかったものとして扱う）
             None => {
@@ -641,7 +639,7 @@ impl TextTab {
                 match outcome.take() {
                     None => {}
                     Some(Ok(_)) => {
-                        this.set_notice(saved_notice(&path).to_string(), Severity::Info);
+                        this.set_notice(Shown::info(&saved_notice(&path)));
                     }
                     // 知らせとログに名前を出さない
                     Some(Err(NotSaved::Refused { .. })) => {
@@ -649,10 +647,7 @@ impl TextTab {
                         this.notice(DocumentNotice::FileExists);
                     }
                     Some(Err(NotSaved::Failed { error, .. })) => {
-                        this.set_notice(
-                            message!("Cannot save: {}", error).to_string(),
-                            Severity::Error,
-                        );
+                        this.set_notice(Shown::error(&message!("Cannot save: {}", error)));
                     }
                 }
                 cx.notify();
@@ -661,12 +656,20 @@ impl TextTab {
         .detach();
     }
 
-    /// 付帯情報の知らせを、ステータスバーに出す
+    /// 押し切って書いた保存が、ほかの変更を上書きしたなら、ログに書く（文書の画面と同じ行。比べるのは、書く直前の
+    /// 印と、まだ保存済みにしていない付帯情報が覚えている状態）
+    fn log_overwritten(&self, writing: &Writing, written: &Written) {
+        if writing.condition == WriteIf::Always
+            && self.document.path() == Some(writing.path.as_path())
+            && self.document.changed_elsewhere(written.before)
+        {
+            log::debug!("external_change.overwritten view=text_tab");
+        }
+    }
+
+    /// 付帯情報の知らせを、ステータスバーに出す（ログには文のひな形を書く）
     pub(super) fn notice(&mut self, notice: DocumentNotice) {
-        self.set_notice(
-            notice.message().to_string(),
-            Severity::of_error(notice.is_error()),
-        );
+        self.set_notice(Shown::of(&notice));
     }
 }
 

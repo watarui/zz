@@ -16,7 +16,6 @@ use zz_core::app::document::{
     Changes, CursorKeeping, DiskStamp, DiskTicket, DocumentEffect, DocumentEvent, KeptCursor,
     Reading,
 };
-use zz_core::app::status_notice::Severity;
 use zz_core::config::KeyStyle;
 use zz_core::encoding::{DecodedFile, TextEncoding};
 use zz_core::i18n::Message;
@@ -29,6 +28,7 @@ use zz_core::vim::ModeKind;
 
 use super::{TextTab, TextTabEvent};
 use crate::host::{Answer, FileRead, LoadError, ReadAs};
+use crate::notices::Shown;
 use crate::rope_text::same_text;
 use crate::status_parts::FileOp;
 
@@ -104,10 +104,7 @@ impl TextTab {
 
     /// 無題のタブには、読み直すファイルがないと知らせる
     fn notice_not_saved(&mut self) {
-        self.set_notice(
-            Message::new("The file has not been saved").to_string(),
-            Severity::Error,
-        );
+        self.set_notice(Shown::error(&Message::new("The file has not been saved")));
     }
 
     /// 保存していない変更を捨てて、`encoding` でファイルを読み直す（`:e!`・ファイルを読み直す・文字コードを指定して
@@ -156,17 +153,11 @@ impl TextTab {
                             cursor: this.kept_cursor(),
                         };
                         this.apply_reading(path, document, stamp, reading, window, cx);
-                        this.set_notice(
-                            message!("Reopened with {}", read_as).to_string(),
-                            Severity::Info,
-                        );
+                        this.set_notice(Shown::info(&message!("Reopened with {}", read_as)));
                     }
                     Err(error) => {
                         this.send_document(DocumentEvent::ReadFailed, window, cx);
-                        this.set_notice(
-                            message!("Cannot reopen: {}", error).to_string(),
-                            Severity::Error,
-                        );
+                        this.set_notice(Shown::error(&message!("Cannot reopen: {}", error)));
                     }
                 }
                 cx.notify();
@@ -224,10 +215,10 @@ impl TextTab {
             }
             Err(error) => {
                 log::debug!("external_change.reload_failed view=text_tab");
-                self.set_notice(
-                    message!("Cannot reload the file changed elsewhere: {}", error).to_string(),
-                    Severity::Error,
-                );
+                self.set_notice(Shown::error(&message!(
+                    "Cannot reload the file changed elsewhere: {}",
+                    error
+                )));
                 cx.notify();
             }
         }
@@ -306,7 +297,25 @@ impl TextTab {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // Event → Effect の行（`document.handled`。文書の画面と同じ行）。打つたび・動くたびに来るもの（テキストが
+        // 変わった・カーソルが動いた）は trace、ほかは debug。Event は渡すと無くなるので、形は渡す前に取る
+        let level = if matches!(
+            event,
+            DocumentEvent::TextChanged(_) | DocumentEvent::CursorMoved(_)
+        ) {
+            log::Level::Trace
+        } else {
+            log::Level::Debug
+        };
+        let shown = crate::logger::shape_at(level, &event);
         let effects = self.document.handle(event, &self.config);
+        if let Some(event) = shown {
+            log::log!(
+                level,
+                "document.handled {event} -> {} view=text_tab",
+                crate::logger::shape(&effects)
+            );
+        }
         let (mut reveal, mut highlight) = (false, false);
         for effect in effects {
             match effect {

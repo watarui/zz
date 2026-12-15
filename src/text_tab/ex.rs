@@ -8,7 +8,6 @@
 use std::ops::Range;
 
 use gpui_kit::{Context, Window};
-use zz_core::app::status_notice::Severity;
 use zz_core::message;
 use zz_core::transform::command_output::{TEXT_CHANGED_WHILE_WAITING, output_notice};
 use zz_core::user_text::UserText;
@@ -17,6 +16,7 @@ use zz_core::vim::{IncomingLines, InsertSource, Received};
 use super::TextTab;
 use crate::external_command::External;
 use crate::host::ReadAs;
+use crate::notices::Shown;
 
 impl TextTab {
     /// `:r ファイル` `:r !コマンド`: ファイルは I/O ワーカーで読み、外部コマンドは裏で動かす。届いたら、`at`（カーソルの
@@ -42,7 +42,7 @@ impl TextTab {
                         Ok(document) => this.receive_lines(incoming, &document.text, window, cx),
                         Err(error) => {
                             let notice = message!("Cannot read {}: {}", name, error);
-                            this.set_notice(notice.to_string(), Severity::Error);
+                            this.set_notice(Shown::error(&notice));
                             cx.notify();
                         }
                     });
@@ -76,7 +76,7 @@ impl TextTab {
             command,
             String::new(),
             |this, output, _, cx| {
-                this.set_notice(output_notice(&output).to_string(), Severity::Info);
+                this.set_notice(Shown::info(&output_notice(&output)));
                 cx.notify();
             },
             window,
@@ -115,7 +115,7 @@ impl TextTab {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.set_notice(message!("Running: {}", command).to_string(), Severity::Info);
+        self.set_notice(Shown::info(&message!("Running: {}", command)));
         let running =
             crate::host::run_external(&self.host, self.document.path(), external, command, input);
         cx.notify();
@@ -129,7 +129,7 @@ impl TextTab {
                 match result {
                     Ok(output) => done(this, output, window, cx),
                     Err(error) => {
-                        this.set_notice(error.to_string(), Severity::Error);
+                        this.set_notice(Shown::error(&error));
                         cx.notify();
                     }
                 }
@@ -149,7 +149,9 @@ impl TextTab {
         match self.editor.receive_lines(incoming, content) {
             Received::Applied(requests) => self.after_press(requests, window, cx),
             Received::Stale => {
-                self.set_notice(TEXT_CHANGED_WHILE_WAITING.to_string(), Severity::Error);
+                self.set_notice(Shown::error(&zz_core::i18n::Message::new(
+                    TEXT_CHANGED_WHILE_WAITING,
+                )));
                 cx.notify();
             }
             Received::Blocked => {

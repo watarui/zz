@@ -180,8 +180,34 @@ impl TextTab {
         self.prepare(cx);
         // `]c` `[c` の行き先（変更箇所の印の始まり）
         self.sync_change_starts(cx);
+        // ジャンプリストをたどるキーかは、ログに書くためだけに見る（キーの表を引くので、debug のログが切れていれば
+        // 見ない）
+        let jump = if log::log_enabled!(log::Level::Debug) {
+            self.editor.vim().jump_key(input)
+        } else {
+            None
+        };
         let pressed = self.editor.press_with(input, editing);
-        self.finish(pressed, window, cx)
+        let taken = self.finish(pressed, window, cx);
+        if let Some(direction) = jump {
+            self.log_jump(direction, cx);
+        }
+        taken
+    }
+
+    /// ジャンプリストをたどるキーで動いたか、たどれなかったかと、そのあとのカーソル（`行:列`）を debug のログに書く
+    /// （文書の画面と同じ行）。Vim の状態機械はログを書かないので、Vim の結果を受け取ったここで書く
+    fn log_jump(&self, direction: Direction, cx: &App) {
+        let key = match direction {
+            Direction::Backward => "Ctrl-O",
+            Direction::Forward => "Ctrl-I",
+        };
+        let at = self.position(cx);
+        if self.editor.vim().failed() {
+            log::debug!("jump_list.stayed key={key} cursor={at}");
+        } else {
+            log::debug!("jump_list.moved key={key} cursor={at}");
+        }
     }
 
     /// このタブで写したあと・選んだあとに読んでいない OS のクリップボードを読み、Vim のレジスタに渡す

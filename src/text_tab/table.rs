@@ -35,6 +35,7 @@ use super::preview::Body;
 use super::{TextTab, TextTabEvent};
 use crate::actions::TABLE_CONTEXT;
 use crate::key_route::key_input;
+use crate::notices::Shown;
 use crate::table_pane::{self, OpenTable, TableOwner, TablePane};
 
 impl TextTab {
@@ -282,7 +283,7 @@ impl TableOwner for TextTab {
     }
 
     fn show_notice(&mut self, message: &Message, severity: Severity) {
-        self.set_notice(message.to_string(), severity);
+        self.set_notice(Shown::new(message, severity));
     }
 
     fn clear_notice(&mut self) {

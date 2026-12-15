@@ -15,6 +15,7 @@ use zz_core::vim::Taken;
 
 use super::{ClipboardState, TextTab};
 use crate::actions::SelectNextOccurrence;
+use crate::notices::Shown;
 use crate::preview_pane::PreviewClip;
 use crate::table_pane::{self, Clip, TableOp};
 
@@ -122,10 +123,7 @@ impl TextTab {
         if !self.editor.typing_directly() {
             let message =
                 Message::new("Select Next Occurrence works only in Insert mode or with Vim off");
-            self.set_notice(
-                message.to_string(),
-                zz_core::app::status_notice::Severity::Error,
-            );
+            self.set_notice(Shown::error(&message));
             cx.notify();
             return;
         }
@@ -144,10 +142,7 @@ impl TextTab {
             });
             let Some(next) = next else {
                 let message = Message::new("No other occurrences");
-                self.set_notice(
-                    message.to_string(),
-                    zz_core::app::status_notice::Severity::Info,
-                );
+                self.set_notice(Shown::info(&message));
                 cx.notify();
                 return;
             };

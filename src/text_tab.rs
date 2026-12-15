@@ -530,10 +530,7 @@ impl TextTab {
     /// テキストを変える操作を止めた（読み取り専用のタブなど）と知らせる
     fn notice_edit_blocked(&mut self) {
         let notice = self.document.blocked_edit_notice();
-        self.set_notice(
-            notice.message().to_string(),
-            Severity::of_error(notice.is_error()),
-        );
+        self.set_notice(Shown::of(&notice));
     }
 
     /// Vim の外で選択を置いた（マウス・次の同じ語を選ぶ）: Core に渡して Vim に知らせ、返った依頼を実行する
@@ -580,16 +577,10 @@ impl TextTab {
         });
     }
 
-    fn set_notice(&mut self, text: String, severity: Severity) {
-        match severity {
-            Severity::Info => log::debug!("notice.shown kind=info view=text_tab"),
-            Severity::Error => log::warn!("notice.shown kind=error view=text_tab"),
-        }
-        log::trace!(
-            "notice.shown text={} view=text_tab",
-            crate::logger::value(&text)
-        );
-        self.notices.show(text, severity);
+    /// 知らせを出す。ログには、文のひな形か知らせの形を書き、全文は `trace` の行にだけ書く（[`Notices::post`]。
+    /// 文書の画面と同じ行）
+    fn set_notice(&mut self, shown: Shown) {
+        self.notices.post(shown);
     }
 
     /// ステータスバーのモード表示の右に出す文: 本文の画面で打っているコマンドライン、なければ知らせ（`:` のパレットで

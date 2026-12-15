@@ -16,7 +16,6 @@ use gpui_kit::base::input::Rope;
 use gpui_kit::{App, Context, Window};
 use zz_core::app::document::Verdict;
 use zz_core::app::find::{FindEvent, FindNotice, VimSearchStep};
-use zz_core::app::status_notice::Severity;
 use zz_core::config::KeyStyle;
 use zz_core::pattern::Direction;
 use zz_core::vim::Taken;
@@ -26,6 +25,7 @@ use crate::actions::{
     CloseFind, FindNext, FindPrevious, OpenFind, OpenReplace, UseSelectionForFind,
 };
 use crate::find_bar::{FindBarEffect, FindBarOwner, FindBarView, Moved, RulerMatches};
+use crate::notices::Shown;
 use crate::text_pane::PaintedMatches;
 
 /// テキストのタブのテキストが変わった（自分で受けて、開いている検索バーに数え直してもらう。テキストを変える入口に
@@ -97,10 +97,7 @@ impl FindBarOwner for TextTab {
         let pressed = self.editor.replace_match(range, text);
         if pressed.taken == Taken::Blocked {
             let notice = self.document.blocked_edit_notice();
-            self.set_notice(
-                notice.message().to_string(),
-                Severity::of_error(notice.is_error()),
-            );
+            self.set_notice(Shown::of(&notice));
             return Verdict::Block;
         }
         self.show_changes(cx);
@@ -113,7 +110,7 @@ impl FindBarOwner for TextTab {
     }
 
     fn show_find_notice(&mut self, notice: &FindNotice, _: &mut Context<Self>) {
-        self.set_notice(notice.to_string(), Severity::of_error(notice.is_error()));
+        self.set_notice(Shown::of(notice));
     }
 
     fn vim_search(&mut self, step: VimSearchStep, window: &mut Window, cx: &mut Context<Self>) {

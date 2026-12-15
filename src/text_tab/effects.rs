@@ -5,11 +5,11 @@
 
 use gpui_kit::{ClipboardItem, Context, Window};
 use zz_core::app::document::{AfterSave, CloseCheck, DocumentEvent};
-use zz_core::app::status_notice::Severity;
 use zz_core::layout::scroll::Placement;
 use zz_core::vim::{ScreenPosition, VimEffect, VimOption};
 
 use super::{ClipboardState, TextTab, TextTabEvent};
+use crate::notices::Shown;
 use crate::preview_pane::PreviewCloser;
 use crate::text_pane::TextPane;
 
@@ -65,10 +65,8 @@ impl TextTab {
     /// 依頼を 1 つ実行する（依頼を足したら、ここで分けるまでコンパイルが通らないよう、すべての依頼を並べる）
     fn run(&mut self, effect: VimEffect, window: &mut Window, cx: &mut Context<Self>) {
         match effect {
-            VimEffect::Notify(notice) => {
-                let severity = Severity::of_error(notice.is_error());
-                self.set_notice(notice.to_string(), severity);
-            }
+            // ログには Vim の知らせの形かひな形を書く
+            VimEffect::Notify(notice) => self.set_notice(Shown::of(&notice)),
             // 差分の一覧なら、写さない行を除いて写す
             VimEffect::CopyToClipboard { text, from } => {
                 let text = self.yanked_text(text.into_inner(), &from);

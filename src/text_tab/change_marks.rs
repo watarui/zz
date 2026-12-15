@@ -19,7 +19,6 @@
 use gpui_kit::component::native_menu::NativeMenu;
 use gpui_kit::{Context, Div, InteractiveElement as _, Pixels, Point, Window};
 use zz_core::app::change_marks::{MarkPress, MarkTarget, Restoration};
-use zz_core::app::status_notice::Severity;
 use zz_core::i18n::Message;
 use zz_core::pattern::Direction;
 use zz_core::vim::{RestoredCursor, Taken};
@@ -28,6 +27,7 @@ use super::{TextTab, TextTabEvent};
 use crate::actions::{
     NextDiffChange, OpenDiffHere, PreviousDiffChange, RevertChange, RevertChangeHere,
 };
+use crate::notices::Shown;
 use crate::registry::Compare;
 
 impl TextTab {
@@ -114,7 +114,7 @@ impl TextTab {
             log::debug!("change_marks.revert_refused reason=no_mark");
             if matches!(target, MarkTarget::CursorLine(_)) {
                 let message = Message::new("No change on the cursor line");
-                self.set_notice(message.to_string(), Severity::Info);
+                self.set_notice(Shown::info(&message));
                 cx.notify();
             }
             return;
