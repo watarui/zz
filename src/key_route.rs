@@ -15,8 +15,8 @@ use gpui_kit::{App, Global, KeyBinding, KeyContext, Keymap, Keystroke, Operating
 use zz_core::command::CommandId;
 use zz_core::config::ShortcutKey;
 use zz_core::key::{Key, KeyInput, Millis, Modifier};
-use zz_core::vim::ModeKind;
 use zz_core::vim::keymap;
+use zz_core::vim::{EditingKey, Held, ModeKind, Os};
 
 use crate::registry::{self, CommandRow, KeyNotation};
 
@@ -79,6 +79,59 @@ pub(crate) fn key_input(keystroke: &Keystroke, at: Millis) -> Option<KeyInput> {
         Modifier::None
     };
     Some(KeyInput { key, modifier, at })
+}
+
+/// GPUI のキーを、Core の編集のキーの表（[`EditingKey::of`]）で、動いている OS の操作に直す（テキストのタブが、Vim が
+/// 受けなかったキーと Vim に渡らないキーに使う）。表にないキーと、表が使わない修飾キーの組（Fn・3 つ以上の組など）は
+/// `None`
+pub(crate) fn editing_key(keystroke: &Keystroke) -> Option<EditingKey> {
+    let modifiers = keystroke.modifiers;
+    if modifiers.function {
+        return None;
+    }
+    let held = match (
+        modifiers.control,
+        modifiers.alt,
+        modifiers.platform,
+        modifiers.shift,
+    ) {
+        (false, false, false, false) => Held::Nothing,
+        (false, false, false, true) => Held::Shift,
+        (true, false, false, false) => Held::Control,
+        (true, false, false, true) => Held::ControlShift,
+        (false, true, false, false) => Held::Alt,
+        (false, true, false, true) => Held::AltShift,
+        (false, false, true, false) => Held::Command,
+        (false, false, true, true) => Held::CommandShift,
+        _ => return None,
+    };
+    let key = match keystroke.key.as_str() {
+        "enter" => Key::Enter,
+        "tab" => Key::Tab,
+        "backspace" => Key::Backspace,
+        "delete" => Key::Delete,
+        "left" => Key::Left,
+        "right" => Key::Right,
+        "up" => Key::Up,
+        "down" => Key::Down,
+        "home" => Key::Home,
+        "end" => Key::End,
+        "pageup" => Key::PageUp,
+        "pagedown" => Key::PageDown,
+        name => {
+            let mut chars = name.chars();
+            match (chars.next(), chars.next()) {
+                (Some(ch), None) => Key::Char(ch),
+                _ => return None,
+            }
+        }
+    };
+    let os = if cfg!(target_os = "macos") {
+        Os::MacOs
+    } else {
+        Os::Linux
+    };
+    EditingKey::of(os, key, held)
 }
 
 /// 利用者が設定の `[keys.shortcuts]` で割り当てたキー（`shortcuts` が割り当てるときに置く）。
@@ -785,6 +838,66 @@ mod tests {
         shift_x.key_char = Some("X".to_string());
         let typed = key_input(&shift_x, Millis(0)).map(|input| (input.key, input.modifier));
         assert_eq!(typed, Some((Key::Char('X'), Modifier::None)));
+    }
+
+    /// 編集のキーは、押していた修飾キーの組で Core の表を引く（Fn と、表が使わない組は引かない）
+    #[test]
+    fn editing_keys_are_looked_up_with_the_held_modifiers() {
+        use zz_core::vim::EditingMotion;
+        let of = |keys: &'static str| editing_key(&Keystroke::parse(keys).unwrap());
+        assert_eq!(
+            of("shift-left"),
+            Some(EditingKey::Select(EditingMotion::Left))
+        );
+        assert_eq!(of("home"), Some(EditingKey::Move(EditingMotion::LineStart)));
+        assert_eq!(of("shift-tab"), Some(EditingKey::Outdent));
+        assert_eq!(of("ctrl-alt-shift-left"), None);
+        assert_eq!(of("x"), None);
+        let mut function_left = Keystroke::parse("left").unwrap();
+        function_left.modifiers.function = true;
+        assert_eq!(editing_key(&function_left), None);
+    }
+
+    /// macOS では macOS の表（Option で語ごと、Cmd で行の端）を引く
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn editing_keys_come_from_the_mac_os_table() {
+        use zz_core::vim::{EditingMotion, Erasure};
+        let of = |keys: &'static str| editing_key(&Keystroke::parse(keys).unwrap());
+        assert_eq!(
+            of("alt-left"),
+            Some(EditingKey::Move(EditingMotion::WordStart))
+        );
+        assert_eq!(
+            of("cmd-backspace"),
+            Some(EditingKey::Erase(Erasure::LineStart))
+        );
+        assert_eq!(
+            of("ctrl-shift-e"),
+            Some(EditingKey::Select(EditingMotion::LineEnd))
+        );
+        assert_eq!(of("ctrl-left"), None);
+    }
+
+    /// Linux では Linux の表（Ctrl で語ごととテキストの端）を引く
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn editing_keys_come_from_the_linux_table() {
+        use zz_core::vim::{EditingMotion, Erasure};
+        let of = |keys: &'static str| editing_key(&Keystroke::parse(keys).unwrap());
+        assert_eq!(
+            of("ctrl-left"),
+            Some(EditingKey::Move(EditingMotion::WordStart))
+        );
+        assert_eq!(
+            of("ctrl-backspace"),
+            Some(EditingKey::Erase(Erasure::PreviousWord))
+        );
+        assert_eq!(
+            of("ctrl-shift-end"),
+            Some(EditingKey::Select(EditingMotion::TextEnd))
+        );
+        assert_eq!(of("alt-left"), None);
     }
 
     /// Ctrl-6 は Ctrl-^（Shift を押していても、^ のキーでも）。Cmd-6 はタブを選ぶショートカットのまま

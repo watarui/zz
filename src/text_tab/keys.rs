@@ -2,17 +2,21 @@
 //! （利用者が割り当てたキー・元に戻す / やり直す・Vim）に従って、Vim のキーを Core の `HeadlessEditor::press` に渡す。
 //! 受けなかったキーは、アプリのショートカットに任せる。表・プレビューを出している間は、先にそちらへ回す
 //! （Vim のコマンドラインを打っている間を除く）。
+//!
+//! OS の編集のキー（語ごとの移動・行頭まで消すなど。Core の表 `EditingKey::of`）は、Vim に渡るキーなら Vim が
+//! 受けなかったときに、Vim に渡らないキー（Option・Alt の組・Home・End など）ならそのまま、Core が当てる。当てるのは
+//! 文字を打てるモードと Vim を切っているときだけ（文書の画面のエディタコンポーネントが受けていたときと同じ）。
 
 use gpui_kit::{App, Context, Keystroke, KeystrokeEvent, Window};
 use zz_core::config::KeyStyle;
 use zz_core::key::{KeyInput, Modifier};
 use zz_core::text::Selections;
-use zz_core::vim::{Event, ModeKind};
+use zz_core::vim::{EditingKey, Event, ModeKind, Taken};
 
 use super::{ClipboardState, MessageLine, TextTab};
 use crate::key_route::{
-    HistoryKeys, KeyRoute, UserKeys, alias_of, app_binds, key_input, route, types_text,
-    vim_takes_alias,
+    HistoryKeys, KeyRoute, UserKeys, alias_of, app_binds, editing_key, key_input, route,
+    types_text, vim_takes_alias,
 };
 
 impl TextTab {
@@ -77,14 +81,19 @@ impl TextTab {
         if matches!(to, KeyRoute::Vim(_) | KeyRoute::Pass) && self.takes_text_input() && typed {
             return false;
         }
+        // OS の編集のキー（語ごとの移動・行頭まで消すなど。文書の画面ではエディタコンポーネントが受けていた）
+        let editing = editing_key(&event.keystroke);
         match to {
-            KeyRoute::Pass => match vim {
+            KeyRoute::Pass => match (editing, vim) {
+                // Vim に渡らない編集のキーは、文字を打てるモードと Vim を切っているときだけ Core が当てる（ほかの
+                // モードでは、アプリのショートカットに任せる）
+                (Some(editing), _) => self.type_editing_key(editing, window, cx),
                 // Vim を切っていれば、修飾キーなし・Shift だけのキーをエディタの打鍵として渡す（ほかはアプリの
                 // ショートカット）
-                None => key_input(&event.keystroke, self.clock.now())
+                (None, None) => key_input(&event.keystroke, self.clock.now())
                     .filter(|input| matches!(input.modifier, Modifier::None | Modifier::Shift))
                     .is_some_and(|input| self.press(input, window, cx)),
-                Some(_) => false,
+                (None, Some(_)) => false,
             },
             // Vim を切っているときの Esc: 選択を外し、カーソルを選択の動く側の端に置く
             KeyRoute::Deselect => {
@@ -94,9 +103,27 @@ impl TextTab {
             }
             KeyRoute::Undo => self.rewind(true, window, cx),
             KeyRoute::Redo => self.rewind(false, window, cx),
-            // Vim を切っているときの Enter・Tab（リストの項目の続きは、まだこの画面にないので、ただのキーとして渡す）
-            KeyRoute::Vim(input) | KeyRoute::List(input) => self.press(input, window, cx),
+            // Vim のキーと、Vim を切っているときの Enter・Tab・Shift-Tab（Vim が受けなかった編集のキーは Core が当てる）
+            KeyRoute::Vim(input) | KeyRoute::List(input) => {
+                self.press_with(input, editing, window, cx)
+            }
         }
+    }
+
+    /// Vim に渡らない編集のキーを Core に渡し、返った依頼を実行する。だれかが受けたら true（受けなければ、
+    /// ステータスバーの知らせも消さない）
+    fn type_editing_key(
+        &mut self,
+        key: EditingKey,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        self.prepare(cx);
+        let pressed = self.editor.type_editing_key(key);
+        if pressed.taken != Taken::Nobody {
+            self.message = MessageLine::Empty;
+        }
+        self.finish(pressed, window, cx)
     }
 
     /// 元に戻す・やり直す（ショートカットとアプリのコマンド。`undo` が false ならやり直す）: どのモードでも、Vim の
@@ -125,10 +152,21 @@ impl TextTab {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        self.press_with(input, None, window, cx)
+    }
+
+    /// [`Self::press`] と同じ。`editing` は、押したキーの編集のキーの操作（Vim が受けなかったら Core が当てる）
+    fn press_with(
+        &mut self,
+        input: KeyInput,
+        editing: Option<EditingKey>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
         if let Some(taken) = self.submit_in_table(input, window, cx) {
             return taken;
         }
-        self.press_editor(input, window, cx)
+        self.press_editor_with(input, editing, window, cx)
     }
 
     /// Core にキーを渡し、返った依頼を実行する（表に読ませない）。だれかが受けたら true
@@ -138,12 +176,23 @@ impl TextTab {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        self.press_editor_with(input, None, window, cx)
+    }
+
+    /// [`Self::press_editor`] と同じ。`editing` は [`Self::press_with`] と同じ
+    fn press_editor_with(
+        &mut self,
+        input: KeyInput,
+        editing: Option<EditingKey>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
         self.message = MessageLine::Empty;
         self.read_clipboard(cx);
         self.prepare(cx);
         // `]c` `[c` の行き先（変更箇所の印の始まり）
         self.sync_change_starts(cx);
-        let pressed = self.editor.press(input);
+        let pressed = self.editor.press_with(input, editing);
         self.finish(pressed, window, cx)
     }
 

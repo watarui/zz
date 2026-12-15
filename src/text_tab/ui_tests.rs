@@ -1566,6 +1566,7 @@ mod change_mark_press;
 mod change_marks;
 mod compare;
 mod diff_listing;
+mod editing_keys;
 mod ex_commands;
 mod find_bar;
 mod git;
