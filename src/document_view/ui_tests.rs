@@ -19,7 +19,6 @@ mod normal_mode_selection;
 mod read_only_entries;
 mod ruler;
 mod scroll_margin;
-mod selection_summary;
 mod status_menus;
 mod status_position;
 mod table_a1;
@@ -45,7 +44,7 @@ use zz_core::sheet::CellPos;
 use zz_core::vim::ModeKind;
 
 use crate::host::memory::MemoryHost;
-use crate::test_support::{act, keys, press, primary, summary};
+use crate::test_support::{act, keys, press, summary};
 
 use super::DocumentView;
 use crate::table_pane::{TableOwner as _, TablePane, cell_id};

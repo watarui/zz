@@ -34,14 +34,6 @@ pub(super) enum Selected {
 /// 最後に数えた選択と、その結果。テキストが変わったら捨てる
 pub(super) type SummaryMemo = Memo<Selected, Summary>;
 
-#[cfg(test)]
-impl DocumentView {
-    /// 選択の要約を数えた回数
-    pub(super) fn selection_summary_count(&self) -> usize {
-        self.selection_summary.counted()
-    }
-}
-
 impl DocumentView {
     /// ステータスバーに出す選択の要約（出すものがなければ `None`）。
     ///

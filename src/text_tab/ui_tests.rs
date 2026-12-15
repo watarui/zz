@@ -1625,6 +1625,7 @@ mod reveal;
 mod save_target;
 mod saving;
 mod scrolling;
+mod selection_summary;
 mod settings;
 mod status_bar;
 mod table;
