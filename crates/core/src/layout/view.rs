@@ -1059,13 +1059,23 @@ impl<T: TextSource + ?Sized> ScreenView<'_, '_, T> {
             .slice(span.start..floor_char_boundary(self.text, end).max(span.start))
     }
 
-    /// 見えている変更箇所の印。`lines` は描く行の数（[`drawn_lines`]）
+    /// 見えている変更箇所のマーク。`lines` は描く行の数（[`drawn_lines`]）。
+    ///
+    /// マークは数万になることがある（大きいテキストを全体で置き換えた直後）ので、見えている行の外にあるマークは、
+    /// 画面の行を探さずに捨てる（画面の行は行の昇順。マークの並びの順は問わない）
     fn gutter(&self, changes: &[ChangedLines], lines: usize) -> Vec<GutterMark> {
         let height = self.screen.line_height;
+        let (Some(top), Some(bottom)) = (self.rows.first(), self.rows.last()) else {
+            return Vec::new();
+        };
+        let visible = top.line..=bottom.line;
         changes
             .iter()
             .filter_map(|change| match change {
                 ChangedLines::Added(lines) | ChangedLines::Modified(lines) => {
+                    if lines.end <= *visible.start() || lines.start > *visible.end() {
+                        return None;
+                    }
                     let mut rows = self.rows.iter().filter(|row| lines.contains(&row.line));
                     let first = rows.next()?;
                     let last = rows.next_back().unwrap_or(first);
@@ -1081,18 +1091,23 @@ impl<T: TextSource + ?Sized> ScreenView<'_, '_, T> {
                     })
                 }
                 ChangedLines::Removed { before } => {
-                    let first = self
-                        .rows
-                        .iter()
-                        .find(|row| row.line == *before && row.nth == 0);
-                    let y = if let Some(row) = first {
+                    // 見えている行より上の境目は、どの画面の行の上にもなく、テキストの終わりの境目でもない（描く
+                    // 行より後ろの境目は、見えている行より後ろ）
+                    if *before < *visible.start() {
+                        return None;
+                    }
+                    let first = visible.contains(before).then(|| {
+                        self.rows
+                            .iter()
+                            .find(|row| row.line == *before && row.nth == 0)
+                    });
+                    let y = if let Some(row) = first.flatten() {
                         row.y
                     } else {
                         // 描く行より後ろで消した所（テキストの終わり。描かない最後の改行の後ろの空の行も）は、
                         // 最後に描く行の下の境目
-                        let last = self.rows.last()?;
-                        (*before >= lines && last.last && last.line + 1 >= lines)
-                            .then_some(last.y + height)?
+                        (*before >= lines && bottom.last && bottom.line + 1 >= lines)
+                            .then_some(bottom.y + height)?
                     };
                     Some(GutterMark {
                         kind: ChangeKind::Removed,

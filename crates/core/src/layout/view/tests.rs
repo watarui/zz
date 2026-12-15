@@ -1,5 +1,7 @@
 //! 描くものの列（[`super::view`]）。位置の表は、半角を 1 マス・全角を 2 マス（1 マス 10 px）で作る
 
+use proptest::prelude::*;
+
 use super::testing::{bounds, input, measure_all, render, rows};
 use super::*;
 use crate::layout::chunks::counting::Counting;
@@ -1034,4 +1036,120 @@ fn fills_are_rectangles_per_screen_row() {
             },
         ]
     );
+}
+
+/// 前の素朴な形のガターのマーク: マークごとに、画面の行を全部見る（[`ScreenView::gutter`] が同じ結果を返すことを
+/// 確かめる）
+fn gutter_scanning_every_row<T: TextSource + ?Sized>(
+    view: &ScreenView<'_, '_, T>,
+    changes: &[ChangedLines],
+    lines: usize,
+) -> Vec<GutterMark> {
+    let height = view.screen.line_height;
+    changes
+        .iter()
+        .filter_map(|change| match change {
+            ChangedLines::Added(lines) | ChangedLines::Modified(lines) => {
+                let mut rows = view.rows.iter().filter(|row| lines.contains(&row.line));
+                let first = rows.next()?;
+                let last = rows.next_back().unwrap_or(first);
+                let kind = if matches!(change, ChangedLines::Added(_)) {
+                    ChangeKind::Added
+                } else {
+                    ChangeKind::Modified
+                };
+                Some(GutterMark {
+                    kind,
+                    top: first.y,
+                    bottom: last.y + height,
+                })
+            }
+            ChangedLines::Removed { before } => {
+                let first = view
+                    .rows
+                    .iter()
+                    .find(|row| row.line == *before && row.nth == 0);
+                let y = if let Some(row) = first {
+                    row.y
+                } else {
+                    let last = view.rows.last()?;
+                    (*before >= lines && last.last && last.line + 1 >= lines)
+                        .then_some(last.y + height)?
+                };
+                Some(GutterMark {
+                    kind: ChangeKind::Removed,
+                    top: y,
+                    bottom: y,
+                })
+            }
+        })
+        .collect()
+}
+
+/// どんなマークでもよい（並びの順は問わず、範囲が空・逆さ・テキストの外でもよい）
+fn any_change() -> impl Strategy<Value = ChangedLines> {
+    prop_oneof![
+        (0usize..14, 0usize..14).prop_map(|(start, end)| ChangedLines::Added(start..end)),
+        (0usize..14, 0usize..14).prop_map(|(start, end)| ChangedLines::Modified(start..end)),
+        (0usize..14).prop_map(|before| ChangedLines::Removed { before }),
+    ]
+}
+
+proptest! {
+    /// 見えている行の外のマークを先に捨てても、ガターのマークは、マークごとに画面の行を全部見たものと同じ（折り返した
+    /// 行の途中から描くときも、最後の改行の後ろの空の行を描かないときも）
+    #[test]
+    fn gutter_marks_are_those_found_by_scanning_every_row(
+        lines in proptest::collection::vec("[ab]{0,30}", 1..12),
+        trailing in proptest::bool::ANY,
+        top in 0usize..12,
+        row in 0usize..3,
+        visible in 1u16..5,
+        wrap in proptest::bool::ANY,
+        uncounted in proptest::bool::ANY,
+        changes in proptest::collection::vec(any_change(), 0..8),
+    ) {
+        let mut text = lines.join("\n");
+        if trailing {
+            text.push('\n');
+        }
+        let text = StringText::new(text);
+        let selections = selections(&[(0, 0)], 0);
+        let screen = screen(visible, if wrap { SoftWrap::On } else { SoftWrap::Off });
+        let scroll = Scroll {
+            top: LineRow {
+                line: top.min(text.line_count() - 1),
+                row,
+            },
+            ..Scroll::default()
+        };
+        let input = ViewInput {
+            changes: &changes,
+            empty_last_line: if uncounted {
+                EmptyLastLine::Uncounted
+            } else {
+                EmptyLastLine::Counted
+            },
+            ..input(&text, &selections)
+        };
+        let mut cache = LayoutCache::default();
+        measure_all(&input, scroll, &screen, &mut cache);
+        let list = view(&input, scroll, &screen, &cache, 0);
+        // `view` と同じ画面の行
+        let edge = edge(scroll, &screen, &cache);
+        let rows: Vec<Row<'_>> = visible_rows(&text, input.lines(), scroll, &screen, &cache)
+            .into_iter()
+            .enumerate()
+            .map(|(index, at)| Row::new(&text, &cache, at, index, edge, &screen))
+            .collect();
+        let scanned = ScreenView {
+            text: &text,
+            rows: &rows,
+            screen: &screen,
+        };
+        prop_assert_eq!(
+            list.gutter,
+            gutter_scanning_every_row(&scanned, &changes, input.lines())
+        );
+    }
 }
