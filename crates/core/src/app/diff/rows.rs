@@ -235,7 +235,7 @@ mod tests {
         }
     }
 
-    /// 一覧のテキストを、写すときに読むテキスト（エディタコンポーネントの Rope の代わり）にする
+    /// 一覧のテキストを、写すときに読むテキストにする（テキストのタブが渡す、画面のないエディタの `RopeText` の代わり）
     fn source(text: &str) -> StringText {
         StringText::new(text)
     }

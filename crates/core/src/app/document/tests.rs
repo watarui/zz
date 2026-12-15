@@ -794,9 +794,8 @@ fn reading_again_turns_off_soft_wrap_before_the_text_is_replaced_only_when_the_w
 }
 
 /// 読み直して色付けをやめるとき（大きくなった）だけ、テキストを置き換える前に色付けを合わせてもらう（`Highlight` を
-/// `Reload` の前に）。色を付けたまま置き換えると、エディタコンポーネントは新しい全文を解析する。色付けを続けるとき・
-/// 始めるとき（小さくなった）・もともと付けないときは、今までどおり置き換えたあと（先に合わせると、色付けを始める
-/// ときに今の全文を解析する）
+/// `Reload` の前に）。色付けを続けるとき・始めるとき（小さくなった）・もともと付けないときは、今までどおり置き換えた
+/// あと（順の決まりは `DocumentEffect::Highlight`）
 #[test]
 fn reading_again_turns_off_highlighting_before_the_text_is_replaced_only_when_it_ends() {
     let config = config();

@@ -13,7 +13,8 @@
 //!
 //! - 状態機械は本文も比べる相手も持たない。Event に載るのは長さと種類だけ（本文を読むのは [`marks`] だけで、
 //!   Shell が裏で呼ぶ）。比べる相手の写しは Shell が持ち、持つのは状態が「読めた」の間だけ
-//! - 印の一覧も持たない。出した印を編集に追従させるのはエディタコンポーネント（帯の装飾）
+//! - マークの一覧も持たない。出したマークは Shell の本文の画面が持ち、計算し直すまで、計算したときの行のまま描く
+//!   （編集に追従させない）
 //! - 今の本文か比べる相手が [`MAX_MARKED_BYTES`] を超えたら出さない（大きさは開いたときでなく、今の長さで見る）
 //! - git の情報は Event に入れない（パスと文字列を持つ）。HEAD の中身が変わったかだけを、ハッシュ（[`HeadStamp`]）で見る
 
@@ -47,11 +48,12 @@ pub enum ChangeMark {
 }
 
 impl ChangeMark {
-    /// 今のテキスト（`text`）の中のバイトの範囲（帯の装飾に渡す）。
+    /// 今のテキスト（`text`）の中のバイトの範囲。Shell は、押した所やカーソルの行のマークを探す関数
+    /// （[`MarkPress::on_row`]・[`MarkTarget::find`]）と、変更を戻す置き換え（[`restoration`]）に、これを渡す。
     ///
     /// 足した・変えた行は、最初の行の頭から、続く行の頭まで（最後の行なら終わりまで。改行で終わらない最後の行も
-    /// 空にならない）。消した所は空の範囲で、`before` の行の頭（ファイルの終わりなら終わり）。エディタコンポーネントは、
-    /// 行の頭の空の範囲をその行の上の境目に、ほかの空の範囲（改行で終わらないテキストの終わり）を最後の行の下の境目に描く
+    /// 空にならない）。消した所は空の範囲で、`before` の行の頭（ファイルの終わりなら終わり）。行の頭の空の範囲は
+    /// その行の上の境目、ほかの空の範囲（改行で終わらないテキストの終わり）は最後の行の下の境目を指す
     #[must_use]
     pub fn bytes(&self, text: &impl TextSource) -> Range<usize> {
         // `TextSource` の行は最後の改行の後ろの空の行も数える（行数は 1 以上）。それより後ろはテキストの終わり
@@ -229,9 +231,9 @@ fn base_line_start(base: &str, line: usize) -> usize {
 /// 帯の印（今のテキストでのバイトの範囲。空の範囲は消した所の境目）の、始まりの行（0 始まり・昇順・重複なし）。
 /// `]c` `[c` とパレットの「次の変更」「前の変更」の行き先。
 ///
-/// 範囲は、エディタコンポーネントが編集に追従させた今の範囲（計算し直す前の、古い印も含む）。足した・変えた印は
-/// 最初の行、消した所の印は境目のすぐ下の行（ファイルの終わりの境目は、Vim が数える最後の行）で、差分モードの
-/// Neovim の行き先と同じ。テキストの外にかかる範囲は捨てる
+/// 範囲は、出しているマークの行を今のテキストに当てたもの（[`ChangeMark::bytes`]。計算し直す前の、古いマークも
+/// 含む）。足した・変えた印は最初の行、消した所の印は境目のすぐ下の行（ファイルの終わりの境目は、Vim が数える
+/// 最後の行）で、差分モードの Neovim の行き先と同じ。テキストの外にかかる範囲は捨てる
 #[must_use]
 pub fn change_starts(text: &impl TextSource, ranges: &[Range<usize>]) -> Vec<usize> {
     let mut starts: Vec<usize> = ranges
@@ -393,7 +395,7 @@ impl MarkTarget {
 
 /// 本文の画面（`TextPane`）の帯を押した高さ `y`（本文の上端からの px）の、行（0 始まり）と、その行の上半分か下半分か。
 /// `rows` は描いた画面の行（上から）、`line_height` は画面の行の高さ。折り返した行は、描いた画面の行をまとめた高さを
-/// 半分に分ける（エディタコンポーネントの帯と同じく、行で押す）。描いた画面の行の外なら `None`
+/// 半分に分ける（押した所はテキストの行で決める）。描いた画面の行の外なら `None`
 #[must_use]
 pub fn pressed_row(rows: &[RowDraw], line_height: f32, y: f32) -> Option<(usize, RowHalf)> {
     let line = rows
@@ -413,7 +415,7 @@ pub fn pressed_row(rows: &[RowDraw], line_height: f32, y: f32) -> Option<(usize,
 }
 
 /// 行の印（空でない範囲）が描かれる行（0 始まり）。最後は終わりの行で、終わりが行の頭なら 1 つ前（終わりの改行の
-/// 後ろの行には描かない。エディタコンポーネントの描き方と同じ）
+/// 後ろの行には描かない）
 fn marked_lines(text: &impl TextSource, range: &Range<usize>) -> std::ops::RangeInclusive<usize> {
     let first = text.line_of(range.start);
     let end = text.line_of(range.end);
@@ -426,7 +428,7 @@ fn marked_lines(text: &impl TextSource, range: &Range<usize>) -> std::ops::Range
 }
 
 /// 空の範囲（位置 `at`）の印が描かれる境目の番号: 行の頭ならその行の上（= その行の番号）、ほか（改行で終わらない
-/// テキストの終わり）はその行の下（= 次の行の番号）。エディタコンポーネントの描き方と同じ（[`ChangeMark::bytes`]）
+/// テキストの終わり）はその行の下（= 次の行の番号）。[`ChangeMark::bytes`] の空の範囲と同じ決まり
 fn boundary(text: &impl TextSource, at: usize) -> usize {
     let line = text.line_of(at);
     if text.line_start(line) == at {
@@ -523,8 +525,8 @@ impl From<bool> for Setting {
 pub enum ChangeMarksBodyKind {
     /// テキスト。帯の場所を空け、印を計算する
     Text,
-    /// テキストを下に隠して描く表・プレビュー。帯の場所は空けたまま、計算はしない（出した印はエディタコンポーネントが
-    /// 編集に追従させて残す。テキストに戻ったら計算し直す）
+    /// テキストを下に隠して描く表・プレビュー。帯の場所は空けたまま、計算はしない（出したマークは消さずに残す。
+    /// テキストに戻ったら計算し直す）
     Covered,
     /// 差分の一覧。帯の場所を空けない（一覧は自分で印を描く）
     Listing,
@@ -900,7 +902,7 @@ impl ChangeMarks {
     }
 
     /// 帯ができたら相手を読む。帯がなくなったら全部捨てる。テキストに戻ったら計算し直し、隠したら途中の計算を捨てる
-    /// （出した印は、エディタコンポーネントが編集に追従させて残す）
+    /// （出したマークは消さずに残す）
     fn placed(&mut self, setting: Setting, body: ChangeMarksBodyKind) -> Vec<ChangeMarksEffect> {
         if (setting, body) == self.placement() {
             return Vec::new();
