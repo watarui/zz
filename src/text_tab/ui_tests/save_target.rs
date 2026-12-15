@@ -13,7 +13,7 @@ use zz_core::config::KeyStyle;
 use zz_core::i18n::Message;
 
 use super::super::TextTab;
-use super::super::testing::{open_window, selected_tab, summary, text_pane_config};
+use super::super::testing::{open_window, selected_tab, summary, vim_config};
 use super::{file_text, message, open_path, unsaved};
 use crate::actions::Save;
 use crate::host::memory::MemoryHost;
@@ -33,7 +33,7 @@ fn open_linked(
             .with_file("/w/a.txt", "abc\n")
             .with_symlink("/w/link.txt", "/w/a.txt"),
     );
-    let (workspace, cx) = open_window(cx, &host, None, text_pane_config());
+    let (workspace, cx) = open_window(cx, &host, None, vim_config());
     open_path(&workspace, cx, "/w/a.txt");
     let tab = selected_tab(&workspace, cx);
     (host, tab, cx)

@@ -18,7 +18,7 @@ use zz_core::encoding::TextEncoding;
 use zz_core::vim::{ModeKind, Overwrite};
 
 use super::super::TextTab;
-use super::super::testing::{open_window, selected_tab, summary, text_pane_config};
+use super::super::testing::{open_window, selected_tab, summary, vim_config};
 use super::{file_text, ime, message, mode, open_path, text, unsaved, untitled_session};
 use crate::host::Session;
 use crate::host::memory::MemoryHost;
@@ -124,7 +124,7 @@ fn position(tab: &Entity<TextTab>, cx: &mut VisualTestContext) -> String {
 
 /// 保存のとき、末尾に改行がなければ足す設定（Vim のキー）
 fn adding_final_newline() -> AppConfig {
-    let mut config = text_pane_config();
+    let mut config = vim_config();
     config.files.final_newline = FinalNewline::Add;
     config
 }
@@ -140,7 +140,7 @@ fn without_vim(mut config: AppConfig) -> AppConfig {
 /// 書けなければ、変更は保存していないまま残り、エラーとして知らせる
 #[gpui_kit::test]
 fn failed_save_keeps_the_changes_and_reports_an_error(cx: &mut TestAppContext) {
-    let (host, _, tab, cx) = open_locked(cx, "abc\n", text_pane_config());
+    let (host, _, tab, cx) = open_locked(cx, "abc\n", vim_config());
     keys(cx, "x");
     save(cx);
     assert_eq!(file_text(&host, "/w/locked.txt").as_deref(), Some("abc\n"));
@@ -153,7 +153,7 @@ fn failed_save_keeps_the_changes_and_reports_an_error(cx: &mut TestAppContext) {
 /// 保存する文字コードを変えると、その文字コードで書く
 #[gpui_kit::test]
 fn saving_after_changing_the_encoding_converts_the_text(cx: &mut TestAppContext) {
-    let (host, _, tab, cx) = open_a(cx, "あ\n", text_pane_config());
+    let (host, _, tab, cx) = open_a(cx, "あ\n", vim_config());
     cx.update(|window, cx| {
         tab.update(cx, |tab, cx| {
             tab.send_document(
@@ -173,7 +173,7 @@ fn saving_after_changing_the_encoding_converts_the_text(cx: &mut TestAppContext)
 fn a_character_that_cannot_be_written_back_refuses_the_save(cx: &mut TestAppContext) {
     let original = [0xF0, 0x40, b'\n', b'a', b'b', b'c', b'\n'];
     let host = Arc::new(MemoryHost::default().with_bytes("/w/a.txt", &original));
-    let (_, tab, cx) = open_in(cx, &host, "/w/a.txt", text_pane_config());
+    let (_, tab, cx) = open_in(cx, &host, "/w/a.txt", vim_config());
     assert_eq!(text(&tab, cx), "\u{e000}\nabc\n");
     // 2 行目の頭の 1 字を消す（外字の行は触らない）
     keys(cx, "jx");
@@ -199,7 +199,7 @@ fn files_that_cannot_be_renamed_into_place_are_saved_in_place(cx: &mut TestAppCo
             .with_file("/tmp/repo/a.txt", "abc\n")
             .with_temporary_folder("/tmp"),
     );
-    let (workspace, _, cx) = open_in(cx, &host, "/w/a.txt", text_pane_config());
+    let (workspace, _, cx) = open_in(cx, &host, "/w/a.txt", vim_config());
     keys(cx, "x");
     save(cx);
     for path in ["/tmp/crontab.abc", "/tmp/repo/a.txt"] {
@@ -225,7 +225,7 @@ fn files_that_cannot_be_renamed_into_place_are_saved_in_place(cx: &mut TestAppCo
 /// 書けないファイルの `:wq` は、保存できないので閉じない。`:x` も閉じない
 #[gpui_kit::test]
 fn write_quit_keeps_the_tab_when_saving_fails(cx: &mut TestAppContext) {
-    let (host, workspace, tab, cx) = open_locked(cx, "abc\n", text_pane_config());
+    let (host, workspace, tab, cx) = open_locked(cx, "abc\n", vim_config());
     keys(cx, "x:wq<enter>");
     cx.run_until_parked();
     assert_eq!(file_text(&host, "/w/locked.txt").as_deref(), Some("abc\n"));
@@ -244,7 +244,7 @@ fn write_quit_on_an_untitled_tab_closes_after_the_save_dialog(cx: &mut TestAppCo
         cx,
         &host,
         Some(untitled_and_another("memo\n")),
-        text_pane_config(),
+        vim_config(),
     );
     let tab = selected_tab(&workspace, cx);
     // やめる
@@ -268,12 +268,7 @@ fn write_quit_on_an_untitled_tab_closes_after_the_save_dialog(cx: &mut TestAppCo
 #[gpui_kit::test]
 fn exit_on_an_empty_untitled_tab_closes_without_the_save_dialog(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
-    let (workspace, cx) = open_window(
-        cx,
-        &host,
-        Some(untitled_and_another("")),
-        text_pane_config(),
-    );
+    let (workspace, cx) = open_window(cx, &host, Some(untitled_and_another("")), vim_config());
     let tab = selected_tab(&workspace, cx);
     keys(cx, ":x<enter>");
     cx.run_until_parked();
@@ -285,7 +280,7 @@ fn exit_on_an_empty_untitled_tab_closes_without_the_save_dialog(cx: &mut TestApp
 /// 変更して元に戻した（保存した版と同じ）なら変更はない。`:wq` は変更がなくても書く
 #[gpui_kit::test]
 fn exit_writes_only_when_there_are_unsaved_changes(cx: &mut TestAppContext) {
-    let (host, workspace, _, cx) = open_a(cx, "abc\n", text_pane_config());
+    let (host, workspace, _, cx) = open_a(cx, "abc\n", vim_config());
     for command in [":x<enter>", "ZZ", ":x!<enter>", "xu:x<enter>"] {
         open_path(&workspace, cx, "/w/a.txt");
         let tab = selected_tab(&workspace, cx);
@@ -311,7 +306,7 @@ fn exit_writes_only_when_there_are_unsaved_changes(cx: &mut TestAppContext) {
 /// `:norm` の中の `ZZ` も、同じキーの中で変えたなら書いてから閉じる（Neovim と同じ）
 #[gpui_kit::test]
 fn exit_inside_normal_writes_the_change(cx: &mut TestAppContext) {
-    let (host, workspace, tab, cx) = open_a(cx, "abcd\n", text_pane_config());
+    let (host, workspace, tab, cx) = open_a(cx, "abcd\n", vim_config());
     keys(cx, ":norm xZZ<enter>");
     cx.run_until_parked();
     assert_eq!(file_text(&host, "/w/a.txt").as_deref(), Some("bcd\n"));
@@ -346,7 +341,7 @@ fn an_emptied_file_filled_again_gets_back_its_final_newline(cx: &mut TestAppCont
         ("ab\n", "ggdG", "", "1:1"),
         ("ab", "ggdGix<esc>", "x", "1:1"),
     ] {
-        let (host, _, tab, cx) = open_a(cx, file, text_pane_config());
+        let (host, _, tab, cx) = open_a(cx, file, vim_config());
         keys(cx, typed);
         save(cx);
         assert_eq!(
@@ -369,7 +364,7 @@ fn undoing_the_emptying_stops_getting_back_the_final_newline(cx: &mut TestAppCon
         ("xddiy<esc>uu<c-r><c-r>", "y\n"),
         ("xggcGy<esc>u<c-r>", "y\n"),
     ] {
-        let (host, _, _, cx) = open_a(cx, "ab\n", text_pane_config());
+        let (host, _, _, cx) = open_a(cx, "ab\n", vim_config());
         keys(cx, typed);
         save(cx);
         assert_eq!(
@@ -384,7 +379,7 @@ fn undoing_the_emptying_stops_getting_back_the_final_newline(cx: &mut TestAppCon
 /// ときと同じ）
 #[gpui_kit::test]
 fn without_vim_an_emptied_file_is_written_as_it_is(cx: &mut TestAppContext) {
-    let (host, _, tab, cx) = open_a(cx, "a\n", without_vim(text_pane_config()));
+    let (host, _, tab, cx) = open_a(cx, "a\n", without_vim(vim_config()));
     press(cx, &primary("a"));
     press(cx, "backspace");
     assert_eq!(text(&tab, cx), "", "{}", summary(&tab, cx));
@@ -611,12 +606,7 @@ fn saving_overwriting_while_composing_writes_once_committed(cx: &mut TestAppCont
 #[gpui_kit::test]
 fn saving_an_untitled_tab_while_composing_writes_once_committed(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
-    let (workspace, cx) = open_window(
-        cx,
-        &host,
-        Some(untitled_and_another("ab\n")),
-        text_pane_config(),
-    );
+    let (workspace, cx) = open_window(cx, &host, Some(untitled_and_another("ab\n")), vim_config());
     let tab = selected_tab(&workspace, cx);
     keys(cx, "o");
     ime(&tab, cx, |tab, window, cx| {

@@ -13,7 +13,7 @@ use zz_core::app::find::BarState;
 use zz_core::vim::ModeKind;
 
 use super::super::TextTab;
-use super::super::testing::{open_window, selected_tab, summary, text_pane_config};
+use super::super::testing::{open_window, selected_tab, summary, vim_config};
 use super::{mode, open_path, open_text, text};
 use crate::host::memory::MemoryHost;
 use crate::table_pane::TableOwner as _;
@@ -164,7 +164,7 @@ fn ctrl_j_and_ctrl_m_run_the_command_line(cx: &mut TestAppContext) {
 fn ctrl_m_runs_the_command_line_in_the_table(cx: &mut TestAppContext) {
     const PATH: &str = "/w/a.csv";
     let host = Arc::new(MemoryHost::default().with_file(PATH, "a,b,c\nd,e,f\ng,h,i\nj,k,l\n"));
-    let (workspace, cx) = open_window(cx, &host, None, text_pane_config());
+    let (workspace, cx) = open_window(cx, &host, None, vim_config());
     open_path(&workspace, cx, PATH);
     let tab = selected_tab(&workspace, cx);
     let cell = |tab: &Entity<TextTab>, cx: &mut VisualTestContext| {

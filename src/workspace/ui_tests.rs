@@ -570,7 +570,7 @@ fn a_file_opened_as_a_text_tab_is_remembered_as_recent(cx: &mut TestAppContext) 
             .with_file("/w/a.txt", "alpha\n")
             .with_file("/w/b.txt", "beta\n"),
     );
-    let config = crate::text_tab::testing::text_pane_config();
+    let config = crate::text_tab::testing::vim_config();
     let (workspace, cx) = open_with(cx, &host, None, config);
     open_path(&workspace, cx, "/w/a.txt");
     open_path(&workspace, cx, "/w/b.txt");

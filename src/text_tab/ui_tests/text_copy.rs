@@ -6,7 +6,7 @@ use std::sync::Arc;
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 
 use super::super::TextTab;
-use super::super::testing::{summary, text_pane_config};
+use super::super::testing::{summary, vim_config};
 use super::{open_file, open_text};
 use crate::test_support::keys;
 
@@ -45,7 +45,7 @@ fn an_edit_and_an_undo_copy_again(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn writing_lends_the_copy_to_later_borrowers(cx: &mut TestAppContext) {
-    let (_, _, tab, cx) = open_file(cx, "/w/a.txt", "one\n", text_pane_config());
+    let (_, _, tab, cx) = open_file(cx, "/w/a.txt", "one\n", vim_config());
     keys(cx, "x:w<enter>");
     cx.run_until_parked();
     let written = copies(&tab, cx);

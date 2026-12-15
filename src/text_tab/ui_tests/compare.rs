@@ -19,7 +19,7 @@ use zz_core::config::AppConfig;
 use zz_core::encoding::{LineEnding, SaveLineEndings, TextEncoding};
 use zz_core::git::{Commit, FileStatus, GitInfo, Head};
 
-use super::super::testing::{open_window, selected_tab, text_pane_config};
+use super::super::testing::{open_window, selected_tab, vim_config};
 use super::open_path;
 use crate::actions::{
     CompareWithClipboard, CompareWithFile, CompareWithHead, CompareWithSaved, PreviousTab,
@@ -92,12 +92,12 @@ fn open<'a>(
     host: &Arc<MemoryHost>,
     session: Option<Session>,
 ) -> (Entity<Workspace>, &'a mut VisualTestContext) {
-    open_window(cx, host, session, text_pane_config())
+    open_window(cx, host, session, vim_config())
 }
 
 /// 表で見せずに、CSV / TSV もテキストで開く設定
 fn csv_as_text() -> AppConfig {
-    let mut config = text_pane_config();
+    let mut config = vim_config();
     config.csv.table = false;
     config
 }

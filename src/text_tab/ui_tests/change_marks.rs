@@ -26,7 +26,7 @@ use zz_core::layout::view::ChangeKind;
 use zz_core::vim::ModeKind;
 
 use super::super::TextTab;
-use super::super::testing::{open_file_alone, open_window, selected_tab, text_pane_config};
+use super::super::testing::{open_file_alone, open_window, selected_tab, vim_config};
 use super::{message, open_path, open_text, text};
 use crate::actions::{NextDiffChange, PreviousDiffChange, RevertChange, TogglePreview};
 use crate::host::memory::MemoryHost;
@@ -70,7 +70,7 @@ fn gutter_width(tab: &Entity<TextTab>, cx: &mut VisualTestContext) -> f32 {
 /// 変えた行に印が付く。打つのが止まってから計算するので、すぐには出ない。ルーラーにも同じ印を出す
 #[gpui_kit::test]
 fn a_changed_line_is_marked_after_a_pause(cx: &mut TestAppContext) {
-    let (tab, cx) = open_file(cx, "a\nb\nc\n", text_pane_config());
+    let (tab, cx) = open_file(cx, "a\nb\nc\n", vim_config());
     keys(cx, "jx");
     render(cx);
     assert_eq!(marks(&tab, cx), []);
@@ -82,7 +82,7 @@ fn a_changed_line_is_marked_after_a_pause(cx: &mut TestAppContext) {
 /// 足した行は行の高さの印、消した所は行の境目の印
 #[gpui_kit::test]
 fn added_and_removed_lines_are_marked(cx: &mut TestAppContext) {
-    let (tab, cx) = open_file(cx, "a\nb\nc\nd\n", text_pane_config());
+    let (tab, cx) = open_file(cx, "a\nb\nc\nd\n", vim_config());
     keys(cx, "ddjjonew<esc>");
     pause(cx);
     assert_eq!(
@@ -95,7 +95,7 @@ fn added_and_removed_lines_are_marked(cx: &mut TestAppContext) {
 /// 元に戻して開いた時点と同じテキストになれば、印は消える
 #[gpui_kit::test]
 fn undoing_the_change_clears_the_marks(cx: &mut TestAppContext) {
-    let (tab, cx) = open_file(cx, "a\nb\n", text_pane_config());
+    let (tab, cx) = open_file(cx, "a\nb\n", vim_config());
     keys(cx, "x");
     pause(cx);
     assert_eq!(marks(&tab, cx), [(ChangeKind::Modified, 0..1)]);
@@ -108,14 +108,14 @@ fn undoing_the_change_clears_the_marks(cx: &mut TestAppContext) {
 /// 設定を切れば、帯の場所を取らず、印も出さない
 #[gpui_kit::test]
 fn the_setting_turns_the_strip_off(cx: &mut TestAppContext) {
-    let mut off = text_pane_config();
+    let mut off = vim_config();
     off.editor.change_marks = false;
     let (tab, cx) = open_file(cx, "a\nb\n", off);
     let narrow = gutter_width(&tab, cx);
     keys(cx, "x");
     pause(cx);
     assert_eq!(marks(&tab, cx), []);
-    let (on, cx) = open_file(&mut cx.cx, "a\nb\n", text_pane_config());
+    let (on, cx) = open_file(&mut cx.cx, "a\nb\n", vim_config());
     assert!(gutter_width(&on, cx) > narrow);
 }
 
@@ -134,14 +134,14 @@ fn an_untitled_tab_reserves_the_strip(cx: &mut TestAppContext) {
     let (_, untitled, cx) = open_text(cx, "a\nb\n");
     render(cx);
     let reserved = gutter_width(&untitled, cx);
-    let (file, cx) = open_file(&mut cx.cx, "a\nb\n", text_pane_config());
+    let (file, cx) = open_file(&mut cx.cx, "a\nb\n", vim_config());
     assert_eq!(reserved, gutter_width(&file, cx));
 }
 
 /// 行番号を消しても、帯は場所を取ったまま（テキストの左に残る）
 #[gpui_kit::test]
 fn the_strip_stays_without_line_numbers(cx: &mut TestAppContext) {
-    let mut off = text_pane_config();
+    let mut off = vim_config();
     off.editor.change_marks = false;
     let (tab, cx) = open_file(cx, "a\nb\n", off);
     keys(cx, ":set nonu<enter>");
@@ -161,7 +161,7 @@ fn open_file_with_host<'a>(
     text: &str,
 ) -> (Arc<MemoryHost>, Entity<TextTab>, &'a mut VisualTestContext) {
     let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", text));
-    let (workspace, cx) = open_window(cx, &host, None, text_pane_config());
+    let (workspace, cx) = open_window(cx, &host, None, vim_config());
     open_path(&workspace, cx, "/w/a.txt");
     let tab = selected_tab(&workspace, cx);
     render(cx);
@@ -171,7 +171,7 @@ fn open_file_with_host<'a>(
 /// 保存したら、保存した中身と比べ直すので、印は消える
 #[gpui_kit::test]
 fn saving_clears_the_marks(cx: &mut TestAppContext) {
-    let (tab, cx) = open_file(cx, "a\nb\n", text_pane_config());
+    let (tab, cx) = open_file(cx, "a\nb\n", vim_config());
     keys(cx, "x");
     pause(cx);
     assert_eq!(marks(&tab, cx), [(ChangeKind::Modified, 0..1)]);
@@ -238,7 +238,7 @@ fn open_restored<'a>(
     host: &Arc<MemoryHost>,
     session: Session,
 ) -> (Entity<TextTab>, &'a mut VisualTestContext) {
-    let (workspace, cx) = open_window(cx, host, Some(session), text_pane_config());
+    let (workspace, cx) = open_window(cx, host, Some(session), vim_config());
     let tab = selected_tab(&workspace, cx);
     cx.run_until_parked();
     render(cx);
@@ -312,7 +312,7 @@ fn open_in_head<'a>(
     text: &str,
     head: Option<&str>,
 ) -> (Entity<TextTab>, &'a mut VisualTestContext) {
-    open_head_file(cx, "/w/a.txt", text, head, text_pane_config())
+    open_head_file(cx, "/w/a.txt", text, head, vim_config())
 }
 
 /// [`open_in_head`] と同じ。ファイルの場所 `path` と設定 `config` も決める
@@ -343,7 +343,7 @@ fn display(tab: &Entity<TextTab>, cx: &mut VisualTestContext) -> ChangeMarksDisp
 
 /// 設定の `[editor] change_marks` を替えて、開いているタブに当てる（設定を読み直したのと同じ）
 fn set_change_marks(tab: &Entity<TextTab>, on: bool, cx: &mut VisualTestContext) {
-    let mut config = text_pane_config();
+    let mut config = vim_config();
     config.editor.change_marks = on;
     cx.update(|window, cx| tab.update(cx, |tab, cx| tab.set_config(config, window, cx)));
     cx.run_until_parked();
@@ -490,7 +490,7 @@ fn text_cursor(tab: &Entity<TextTab>, cx: &mut VisualTestContext) -> usize {
 
 /// git の外の [`SAVED`] を開いて Vim で [`EDITED`] にし、印を計算し終えて 1 行目にいるタブ
 fn edited_outside_git(cx: &mut TestAppContext) -> (Entity<TextTab>, &mut VisualTestContext) {
-    let (tab, cx) = open_file(cx, SAVED, text_pane_config());
+    let (tab, cx) = open_file(cx, SAVED, vim_config());
     keys(cx, "jrX3jddGddgg");
     pause(cx);
     assert_eq!(text(&tab, cx), EDITED);
@@ -555,7 +555,7 @@ fn the_palette_does_not_move_in_a_table(cx: &mut TestAppContext) {
         "/w/a.csv",
         "a,b\nc,X\n",
         Some("a,b\nc,d\n"),
-        text_pane_config(),
+        vim_config(),
     );
     assert!(cx.update(|_, cx| tab.read(cx).shows_table()));
     assert_eq!(mark_ranges(&tab, cx), [4..8]);
@@ -572,7 +572,7 @@ fn the_palette_does_not_move_in_a_preview(cx: &mut TestAppContext) {
         "/w/a.md",
         "# A\n\nX\n",
         Some("# A\n\nb\n"),
-        text_pane_config(),
+        vim_config(),
     );
     act(cx, TogglePreview);
     assert!(cx.update(|_, cx| tab.read(cx).shows_preview()));
@@ -585,7 +585,7 @@ fn the_palette_does_not_move_in_a_preview(cx: &mut TestAppContext) {
 /// 設定を切ったタブには印がないので、`]c` でも「次の変更」でも動かない
 #[gpui_kit::test]
 fn nothing_moves_with_the_setting_off(cx: &mut TestAppContext) {
-    let mut off = text_pane_config();
+    let mut off = vim_config();
     off.editor.change_marks = false;
     let (tab, cx) = open_head_file(cx, "/w/a.txt", EDITED, Some(SAVED), off);
     keys(cx, "]c");
@@ -697,7 +697,7 @@ fn reverting_does_nothing_in_a_preview(cx: &mut TestAppContext) {
         "/w/a.md",
         "# A\n\nX\n",
         Some("# A\n\nb\n"),
-        text_pane_config(),
+        vim_config(),
     );
     assert_eq!(mark_ranges(&tab, cx), [5..7]);
     keys(cx, "G");
@@ -748,7 +748,7 @@ fn reverting_gives_the_base_byte_for_byte(cx: &mut TestAppContext) {
     ] {
         let path = format!("/w/{name}.txt");
         let host = Arc::new(MemoryHost::default().with_file(&path, file));
-        let (tab, cx) = open_file_alone(cx, &host, &path, text_pane_config());
+        let (tab, cx) = open_file_alone(cx, &host, &path, vim_config());
         keys(cx, edit);
         pause(cx);
         assert_eq!(mark_ranges(&tab, cx).len(), 1, "{name}");

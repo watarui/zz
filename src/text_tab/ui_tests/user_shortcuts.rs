@@ -10,7 +10,7 @@ use zz_core::config::ShortcutKey;
 use zz_core::vim::ModeKind;
 
 use super::super::TextTab;
-use super::super::testing::{open_window, selected_tab, summary, text_pane_config};
+use super::super::testing::{open_window, selected_tab, summary, vim_config};
 use super::{open_path, untitled_session};
 use crate::host::memory::MemoryHost;
 use crate::table_pane::TableOwner as _;
@@ -24,7 +24,7 @@ fn open_assigned<'a>(
     command: CommandId,
     key: &str,
 ) -> (Entity<TextTab>, &'a mut VisualTestContext) {
-    let mut config = text_pane_config();
+    let mut config = vim_config();
     let key = ShortcutKey::parse(key).expect("a valid key");
     config.keys.shortcuts.insert(command, vec![key]);
     let shortcuts = config.keys.shortcuts.clone();

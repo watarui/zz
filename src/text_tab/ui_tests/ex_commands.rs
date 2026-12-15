@@ -20,7 +20,7 @@ use zz_core::app::status_notice::Severity;
 use zz_core::config::AppConfig;
 
 use super::super::TextTab;
-use super::super::testing::{open_window, selected_tab, text_pane_config};
+use super::super::testing::{open_window, selected_tab, vim_config};
 use super::open_path;
 use crate::host::memory::MemoryHost;
 
@@ -31,7 +31,7 @@ fn open_in<'a>(
     path: &str,
     config: impl FnOnce(&mut AppConfig),
 ) -> (Entity<TextTab>, &'a mut VisualTestContext) {
-    let mut settings = text_pane_config();
+    let mut settings = vim_config();
     config(&mut settings);
     let (workspace, cx) = open_window(cx, host, None, settings);
     open_path(&workspace, cx, path);

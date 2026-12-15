@@ -13,7 +13,7 @@ use zz_core::app::tabs::{Pin, Tab, TabId};
 use zz_core::layout::scroll::SoftWrap;
 use zz_core::vim::ModeKind;
 
-use super::super::testing::{open_window, selected_tab, summary, text_pane_config};
+use super::super::testing::{open_window, selected_tab, summary, vim_config};
 use super::super::{TextTab, TextTabEvent};
 use super::{open_read_only, untitled_session};
 use crate::host::memory::MemoryHost;
@@ -31,7 +31,7 @@ fn open<'a>(
     &'a mut VisualTestContext,
 ) {
     let host = Arc::new(MemoryHost::default());
-    let (workspace, cx) = open_window(cx, &host, Some(untitled_session(text)), text_pane_config());
+    let (workspace, cx) = open_window(cx, &host, Some(untitled_session(text)), vim_config());
     let tab = selected_tab(&workspace, cx);
     (workspace, tab, cx)
 }
@@ -116,7 +116,7 @@ fn switching_tabs_from_the_palette_leaves_the_command_line(cx: &mut TestAppConte
         selected: Some(TabId::new(1)),
         save_temporaries: Vec::new(),
     };
-    let (workspace, cx) = open_window(cx, &host, Some(session), text_pane_config());
+    let (workspace, cx) = open_window(cx, &host, Some(session), vim_config());
     let first = selected_tab(&workspace, cx);
     keys(cx, ":");
     assert!(ex_palette(&workspace, cx).is_some());

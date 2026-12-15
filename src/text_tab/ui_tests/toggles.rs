@@ -11,19 +11,14 @@ use zz_core::layout::scroll::SoftWrap;
 use zz_core::layout::view::Invisibles;
 
 use super::super::TextTab;
-use super::super::testing::{open_window, selected_tab, summary, text_pane_config};
+use super::super::testing::{open_window, selected_tab, summary, vim_config};
 use super::untitled_session;
 use crate::host::memory::MemoryHost;
 use crate::test_support::{act, input, keys, press, render, set_clipboard};
 
 fn open(cx: &mut TestAppContext) -> (Entity<TextTab>, &mut VisualTestContext) {
     let host = Arc::new(MemoryHost::default());
-    let (workspace, cx) = open_window(
-        cx,
-        &host,
-        Some(untitled_session("one\n")),
-        text_pane_config(),
-    );
+    let (workspace, cx) = open_window(cx, &host, Some(untitled_session("one\n")), vim_config());
     let tab = selected_tab(&workspace, cx);
     (tab, cx)
 }
@@ -104,7 +99,7 @@ fn open_file<'a>(
     text: &str,
 ) -> (Entity<TextTab>, &'a mut VisualTestContext) {
     let host = Arc::new(MemoryHost::default().with_file(path, text));
-    let (workspace, cx) = open_window(cx, &host, None, text_pane_config());
+    let (workspace, cx) = open_window(cx, &host, None, vim_config());
     cx.update(|window, cx| {
         workspace.update(cx, |workspace, cx| {
             workspace.open_path(std::path::Path::new(path), window, cx);
@@ -199,7 +194,7 @@ fn open_with<'a>(
     configure: impl FnOnce(&mut AppConfig),
 ) -> (Entity<TextTab>, &'a mut VisualTestContext) {
     let host = Arc::new(MemoryHost::default());
-    let mut config = text_pane_config();
+    let mut config = vim_config();
     configure(&mut config);
     let (workspace, cx) = open_window(cx, &host, Some(untitled_session(text)), config);
     let tab = selected_tab(&workspace, cx);
@@ -242,7 +237,7 @@ fn csv_is_not_wrapped_by_default_and_can_be_wrapped(cx: &mut TestAppContext) {
     const PATH: &str = "/w/a.csv";
     let text = format!("{}\nend\n", "word,".repeat(400));
     let host = Arc::new(MemoryHost::default().with_file(PATH, &text));
-    let mut config = text_pane_config();
+    let mut config = vim_config();
     config.csv.table = false;
     let (workspace, cx) = open_window(cx, &host, None, config);
     super::open_path(&workspace, cx, PATH);
@@ -320,7 +315,7 @@ fn the_status_bar_toggles_wrapping(cx: &mut TestAppContext) {
 fn the_table_hides_the_wrap_button(cx: &mut TestAppContext) {
     const PATH: &str = "/w/a.csv";
     let host = Arc::new(MemoryHost::default().with_file(PATH, "a,b\nc,d\n"));
-    let (workspace, cx) = open_window(cx, &host, None, text_pane_config());
+    let (workspace, cx) = open_window(cx, &host, None, vim_config());
     super::open_path(&workspace, cx, PATH);
     let tab = selected_tab(&workspace, cx);
     assert!(tab.read_with(cx, |tab, _| tab.shows_table()));

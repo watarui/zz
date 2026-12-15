@@ -10,7 +10,7 @@ use gpui_kit::{Entity, EntityInputHandler as _, Modifiers, TestAppContext, Visua
 use zz_core::config::{AppConfig, KeyStyle};
 
 use super::super::TextTab;
-use super::super::testing::{summary, text_pane_config};
+use super::super::testing::{summary, vim_config};
 use super::{ime, open_file, open_plain, open_text, text, unsaved};
 use crate::actions::{Save, SelectNextOccurrence};
 use crate::test_support::{act, clipboard_key, keys, press, primary, render, set_clipboard};
@@ -82,7 +82,7 @@ fn commit(tab: &Entity<TextTab>, cx: &mut VisualTestContext, committed: &str) {
 fn plain() -> AppConfig {
     AppConfig {
         keymap: KeyStyle::Plain,
-        ..text_pane_config()
+        ..vim_config()
     }
 }
 
@@ -131,7 +131,7 @@ fn saving_cuts_plain_typing(cx: &mut TestAppContext) {
 /// 元に戻して、保存したときのテキスト（の版）に戻れば、保存していない変更はない
 #[gpui_kit::test]
 fn undoing_back_to_the_saved_text_has_no_changes(cx: &mut TestAppContext) {
-    let (_, _, tab, cx) = open_file(cx, "/w/a.txt", "abc\n", text_pane_config());
+    let (_, _, tab, cx) = open_file(cx, "/w/a.txt", "abc\n", vim_config());
     keys(cx, "x");
     assert!(unsaved(&tab, cx));
     keys(cx, "u");

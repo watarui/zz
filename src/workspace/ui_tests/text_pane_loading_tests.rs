@@ -27,7 +27,7 @@ use crate::host::memory::MemoryHost;
 use crate::host::{JobKind, Session, SessionText};
 use crate::tab_content::TabContent;
 use crate::test_support::capture_log;
-use crate::text_tab::testing::{selected_tab, text_pane_config};
+use crate::text_tab::testing::{selected_tab, vim_config};
 use crate::workspace::tab_slot::TabSlot;
 use crate::workspace::{StillReading, Workspace};
 
@@ -117,7 +117,7 @@ fn open_text_pane<'a>(
     host: &Arc<MemoryHost>,
     session: Option<Session>,
 ) -> (Entity<Workspace>, &'a mut VisualTestContext) {
-    open_with(cx, host, session, text_pane_config())
+    open_with(cx, host, session, vim_config())
 }
 
 /// `/w/a.txt`（3 行）と `/w/b.txt` のある外界

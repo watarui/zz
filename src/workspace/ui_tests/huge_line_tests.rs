@@ -85,7 +85,7 @@ fn choosing_open_opens_the_file(cx: &mut TestAppContext) {
 /// 「開く」を選べばテキストのタブで開き、最近使ったファイルに載せる
 #[gpui_kit::test]
 fn choosing_open_opens_the_file_in_a_text_tab(cx: &mut TestAppContext) {
-    let config = crate::text_tab::testing::text_pane_config();
+    let config = crate::text_tab::testing::vim_config();
     let (workspace, cx) = open_with(cx, &host(), None, config);
     open_path(&workspace, cx, "/w/huge.txt");
     answer(cx, "Open");

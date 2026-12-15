@@ -9,7 +9,7 @@ use zz_core::app::status_notice::Severity;
 use zz_core::config::{AppConfig, KeyStyle, TabWidth};
 
 use super::super::TextTab;
-use super::super::testing::{open_window, selected_tab, summary, text_pane_config};
+use super::super::testing::{open_window, selected_tab, summary, vim_config};
 use super::{open_file, text, untitled_session};
 use crate::host::memory::MemoryHost;
 use crate::test_support::keys;
@@ -30,7 +30,7 @@ fn choose(tab: &Entity<TextTab>, cx: &mut VisualTestContext, name: &str) {
 /// 言語に戻せば続けない
 #[gpui_kit::test]
 fn choosing_markdown_continues_list_items(cx: &mut TestAppContext) {
-    let (_, _, tab, cx) = open_file(cx, "/w/a.txt", "- cat\n", text_pane_config());
+    let (_, _, tab, cx) = open_file(cx, "/w/a.txt", "- cat\n", vim_config());
     keys(cx, "A<enter>dog<esc>");
     assert_eq!(text(&tab, cx), "- cat\ndog\n", "{}", summary(&tab, cx));
     choose(&tab, cx, "Markdown");
@@ -57,7 +57,7 @@ fn choosing_markdown_continues_list_items(cx: &mut TestAppContext) {
 fn choosing_markdown_continues_list_items_without_vim(cx: &mut TestAppContext) {
     let config = AppConfig {
         keymap: KeyStyle::Plain,
-        ..text_pane_config()
+        ..vim_config()
     };
     let (_, _, tab, cx) = open_file(cx, "/w/a.txt", "- cat\n", config);
     keys(cx, "<end><enter>dog");
@@ -76,10 +76,10 @@ fn choosing_markdown_continues_list_items_without_vim(cx: &mut TestAppContext) {
 /// 色にしない）。言語を切り替えたら合わせる
 #[gpui_kit::test]
 fn gc_uses_the_line_comment_mark_of_the_language(cx: &mut TestAppContext) {
-    let (_, _, tab, cx) = open_file(cx, "/w/a.py", "x = 1\n", text_pane_config());
+    let (_, _, tab, cx) = open_file(cx, "/w/a.py", "x = 1\n", vim_config());
     keys(cx, "gcc");
     assert_eq!(text(&tab, cx), "# x = 1\n", "{}", summary(&tab, cx));
-    let (_, _, tab, cx) = open_file(cx, "/w/a.md", "# T\n", text_pane_config());
+    let (_, _, tab, cx) = open_file(cx, "/w/a.md", "# T\n", vim_config());
     keys(cx, "gcc");
     assert_eq!(text(&tab, cx), "# T\n");
     let notice = cx.update(|_, cx| tab.read(cx).message_text());
@@ -93,7 +93,7 @@ fn gc_uses_the_line_comment_mark_of_the_language(cx: &mut TestAppContext) {
 /// `"%` はファイルの名前（絶対パス）。名前を付けて保存したら新しい名前になる
 #[gpui_kit::test]
 fn percent_register_follows_the_file_name(cx: &mut TestAppContext) {
-    let (_, _, tab, cx) = open_file(cx, "/w/a.txt", "x\n", text_pane_config());
+    let (_, _, tab, cx) = open_file(cx, "/w/a.txt", "x\n", vim_config());
     keys(cx, "\"%p");
     assert_eq!(text(&tab, cx), "x/w/a.txt\n", "{}", summary(&tab, cx));
     keys(cx, ":sav b.txt<enter>");
@@ -116,7 +116,7 @@ fn restores_the_tab_width_set_for_the_tab(cx: &mut TestAppContext) {
     let mut session = untitled_session("a\nb\n");
     session.tabs[0].snapshot = document.snapshot();
     let host = Arc::new(MemoryHost::default());
-    let (workspace, cx) = open_window(cx, &host, Some(session), text_pane_config());
+    let (workspace, cx) = open_window(cx, &host, Some(session), vim_config());
     let tab = selected_tab(&workspace, cx);
     keys(cx, ">>ji<tab><esc>");
     assert_eq!(text(&tab, cx), "  a\n  b\n", "{}", summary(&tab, cx));

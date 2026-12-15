@@ -15,7 +15,7 @@ use zz_core::layout::view::CursorShape;
 use zz_core::vim::ModeKind;
 
 use super::TextTab;
-use super::testing::{open_window, selected_tab, summary, text_pane_config};
+use super::testing::{open_window, selected_tab, summary, vim_config};
 use crate::actions::CloseTab;
 use crate::host::memory::MemoryHost;
 use crate::host::{Session, SessionTab};
@@ -50,7 +50,7 @@ fn open_text<'a>(
     &'a mut VisualTestContext,
 ) {
     let host = Arc::new(MemoryHost::default());
-    let (workspace, cx) = open_window(cx, &host, Some(untitled_session(text)), text_pane_config());
+    let (workspace, cx) = open_window(cx, &host, Some(untitled_session(text)), vim_config());
     let tab = selected_tab(&workspace, cx);
     (workspace, tab, cx)
 }
@@ -105,7 +105,7 @@ fn files_open_in_a_text_tab(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn a_table_opens_in_a_text_tab(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default().with_file("/w/a.csv", "a,b\n1,2\n"));
-    let (workspace, cx) = open_window(cx, &host, None, text_pane_config());
+    let (workspace, cx) = open_window(cx, &host, None, vim_config());
     open_path(&workspace, cx, "/w/a.csv");
     let tab = selected_tab(&workspace, cx);
     assert!(tab.read_with(cx, |tab, _| tab.shows_table()));
@@ -137,24 +137,14 @@ fn large_text(line: &str) -> String {
 /// 大きいファイルを開くと、切ったものと戻し方を知らせる
 #[gpui_kit::test]
 fn a_large_file_tells_what_is_turned_off(cx: &mut TestAppContext) {
-    let (_, _, tab, cx) = open_file(
-        cx,
-        "/w/a.txt",
-        &large_text("line of text\n"),
-        text_pane_config(),
-    );
+    let (_, _, tab, cx) = open_file(cx, "/w/a.txt", &large_text("line of text\n"), vim_config());
     assert_eq!(message(&tab, cx).as_deref(), Some(LARGE_PLAIN_TEXT));
 }
 
 /// 色のある言語の大きいファイルでは、色付けを切ったことも知らせる
 #[gpui_kit::test]
 fn a_large_code_file_also_tells_that_highlighting_is_off(cx: &mut TestAppContext) {
-    let (_, _, tab, cx) = open_file(
-        cx,
-        "/w/a.rs",
-        &large_text("fn main() {}\n"),
-        text_pane_config(),
-    );
+    let (_, _, tab, cx) = open_file(cx, "/w/a.rs", &large_text("fn main() {}\n"), vim_config());
     assert_eq!(message(&tab, cx).as_deref(), Some(LARGE_TEXT));
 }
 
@@ -168,7 +158,7 @@ fn a_large_tab_restored_from_the_session_tells_what_is_turned_off(cx: &mut TestA
 /// 小さいファイルでは知らせない
 #[gpui_kit::test]
 fn a_small_file_tells_nothing_on_opening(cx: &mut TestAppContext) {
-    let (_, _, tab, cx) = open_file(cx, "/w/a.rs", "fn main() {}\n", text_pane_config());
+    let (_, _, tab, cx) = open_file(cx, "/w/a.rs", "fn main() {}\n", vim_config());
     assert_eq!(message(&tab, cx), None);
 }
 
@@ -204,7 +194,7 @@ fn unsaved_text_of_a_text_tab_is_kept_in_the_session(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn an_edited_file_tab_has_unsaved_changes(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "one\n"));
-    let (workspace, cx) = open_window(cx, &host, None, text_pane_config());
+    let (workspace, cx) = open_window(cx, &host, None, vim_config());
     open_path(&workspace, cx, "/w/a.txt");
     let tab = selected_tab(&workspace, cx);
     let unsaved =
@@ -242,7 +232,7 @@ fn a_restored_file_tab_puts_the_cursor_back(cx: &mut TestAppContext) {
         save_temporaries: Vec::new(),
     };
     let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", text));
-    let (workspace, cx) = open_window(cx, &host, Some(session), text_pane_config());
+    let (workspace, cx) = open_window(cx, &host, Some(session), vim_config());
     let tab = selected_tab(&workspace, cx);
     assert_eq!(cursor(&tab, cx), 5, "{}", summary(&tab, cx));
     let kept = cx.update(|_, cx| tab.read(cx).session_parts().unwrap());
@@ -286,7 +276,7 @@ fn numbered_file_session(cursor_line: usize, top_line: usize) -> (Session, Arc<M
 #[gpui_kit::test]
 fn a_restored_file_tab_puts_the_top_line_back(cx: &mut TestAppContext) {
     let (session, host) = numbered_file_session(105, 100);
-    let (workspace, cx) = open_window(cx, &host, Some(session), text_pane_config());
+    let (workspace, cx) = open_window(cx, &host, Some(session), vim_config());
     let tab = selected_tab(&workspace, cx);
     let shown = shown_text(&tab, cx);
     assert_eq!(shown.first().map(String::as_str), Some("100"), "{shown:?}");
@@ -300,7 +290,7 @@ fn a_restored_file_tab_puts_the_top_line_back(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn a_restored_file_tab_shows_the_cursor_hidden_from_the_kept_top_line(cx: &mut TestAppContext) {
     let (session, host) = numbered_file_session(0, 100);
-    let (workspace, cx) = open_window(cx, &host, Some(session), text_pane_config());
+    let (workspace, cx) = open_window(cx, &host, Some(session), vim_config());
     let tab = selected_tab(&workspace, cx);
     let shown = shown_text(&tab, cx);
     assert_eq!(shown.first().map(String::as_str), Some("0"), "{shown:?}");
@@ -310,7 +300,7 @@ fn a_restored_file_tab_shows_the_cursor_hidden_from_the_kept_top_line(cx: &mut T
 #[gpui_kit::test]
 fn a_kept_top_line_past_the_end_stops_at_the_last_line(cx: &mut TestAppContext) {
     let (session, host) = numbered_file_session(299, 1000);
-    let (workspace, cx) = open_window(cx, &host, Some(session), text_pane_config());
+    let (workspace, cx) = open_window(cx, &host, Some(session), vim_config());
     let tab = selected_tab(&workspace, cx);
     let shown = shown_text(&tab, cx);
     assert!(shown.iter().any(|line| line == "299"), "{shown:?}");
@@ -350,7 +340,7 @@ const LINE_251_COLUMN_2: usize = "0\n".len() * 10 + "00\n".len() * 90 + "000\n".
 #[gpui_kit::test]
 fn a_position_moves_the_cursor_of_an_open_text_tab(cx: &mut TestAppContext) {
     let host = numbered_file();
-    let (workspace, cx) = open_window(cx, &host, None, text_pane_config());
+    let (workspace, cx) = open_window(cx, &host, None, vim_config());
     open_path(&workspace, cx, "/w/a.txt");
     let tab = selected_tab(&workspace, cx);
     assert_eq!(cursor(&tab, cx), 0);
@@ -366,7 +356,7 @@ fn a_position_moves_the_cursor_of_an_open_text_tab(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn a_position_places_the_cursor_of_a_new_text_tab(cx: &mut TestAppContext) {
     let host = numbered_file();
-    let (workspace, cx) = open_window(cx, &host, None, text_pane_config());
+    let (workspace, cx) = open_window(cx, &host, None, vim_config());
     open_arguments(&workspace, cx, &["/w/a.txt:251:2"]);
     let tab = selected_tab(&workspace, cx);
     assert_eq!(cursor(&tab, cx), LINE_251_COLUMN_2, "{}", summary(&tab, cx));
@@ -384,7 +374,7 @@ fn a_column_past_the_end_puts_the_cursor_at_the_end_of_the_line_without_vim(
     let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "one\ntwo\n"));
     let config = AppConfig {
         keymap: KeyStyle::Plain,
-        ..text_pane_config()
+        ..vim_config()
     };
     let (workspace, cx) = open_window(cx, &host, None, config);
     open_arguments(&workspace, cx, &["/w/a.txt:1:99"]);
@@ -395,7 +385,7 @@ fn a_column_past_the_end_puts_the_cursor_at_the_end_of_the_line_without_vim(
 #[gpui_kit::test]
 fn a_column_past_the_end_is_the_last_character_with_vim(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "one\ntwo\n"));
-    let (workspace, cx) = open_window(cx, &host, None, text_pane_config());
+    let (workspace, cx) = open_window(cx, &host, None, vim_config());
     open_arguments(&workspace, cx, &["/w/a.txt:1:99"]);
     let tab = selected_tab(&workspace, cx);
     assert_eq!(cursor(&tab, cx), 2, "{}", summary(&tab, cx));
@@ -536,7 +526,7 @@ fn selected_path(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> O
 /// `:w` はファイルに書き、保存していない変更の印を消す。保存した版を覚え、元に戻すと印が付き、やり直すと消える
 #[gpui_kit::test]
 fn write_saves_the_file_and_remembers_the_saved_revision(cx: &mut TestAppContext) {
-    let (host, _, tab, cx) = open_file(cx, "/w/a.txt", "one\n", text_pane_config());
+    let (host, _, tab, cx) = open_file(cx, "/w/a.txt", "one\n", vim_config());
     keys(cx, "x:w<enter>");
     cx.run_until_parked();
     assert_eq!(file_text(&host, "/w/a.txt").as_deref(), Some("ne\n"));
@@ -551,7 +541,7 @@ fn write_saves_the_file_and_remembers_the_saved_revision(cx: &mut TestAppContext
 /// アプリの保存のコマンドも、ファイルに書く
 #[gpui_kit::test]
 fn the_save_command_saves_the_file(cx: &mut TestAppContext) {
-    let (host, _, tab, cx) = open_file(cx, "/w/a.txt", "one\n", text_pane_config());
+    let (host, _, tab, cx) = open_file(cx, "/w/a.txt", "one\n", vim_config());
     keys(cx, "x");
     act(cx, crate::actions::Save);
     cx.run_until_parked();
@@ -562,7 +552,7 @@ fn the_save_command_saves_the_file(cx: &mut TestAppContext) {
 /// 設定で末尾に改行を足すなら、書いたものにも本文にも足す
 #[gpui_kit::test]
 fn write_adds_the_final_newline_to_the_file_and_the_text(cx: &mut TestAppContext) {
-    let mut config = text_pane_config();
+    let mut config = vim_config();
     config.files.final_newline = zz_core::config::FinalNewline::Add;
     let (host, _, tab, cx) = open_file(cx, "/w/a.txt", "one", config);
     keys(cx, "x:w<enter>");
@@ -575,7 +565,7 @@ fn write_adds_the_final_newline_to_the_file_and_the_text(cx: &mut TestAppContext
 /// 読み込んだときの改行コードのまま書く
 #[gpui_kit::test]
 fn write_keeps_the_line_endings_of_the_file(cx: &mut TestAppContext) {
-    let (host, _, tab, cx) = open_file(cx, "/w/a.txt", "one\r\ntwo\r\n", text_pane_config());
+    let (host, _, tab, cx) = open_file(cx, "/w/a.txt", "one\r\ntwo\r\n", vim_config());
     keys(cx, "x:w<enter>");
     cx.run_until_parked();
     assert_eq!(
@@ -589,7 +579,7 @@ fn write_keeps_the_line_endings_of_the_file(cx: &mut TestAppContext) {
 /// `:wq` は書いてから閉じる
 #[gpui_kit::test]
 fn write_quit_saves_and_closes(cx: &mut TestAppContext) {
-    let (host, workspace, _, cx) = open_file(cx, "/w/a.txt", "one\n", text_pane_config());
+    let (host, workspace, _, cx) = open_file(cx, "/w/a.txt", "one\n", vim_config());
     assert_eq!(selected_path(&workspace, cx).as_deref(), Some("/w/a.txt"));
     keys(cx, "x:wq<enter>");
     cx.run_until_parked();
@@ -600,7 +590,7 @@ fn write_quit_saves_and_closes(cx: &mut TestAppContext) {
 /// `ZZ` は、保存していない変更があれば書いてから閉じる
 #[gpui_kit::test]
 fn exit_saves_the_changes_and_closes(cx: &mut TestAppContext) {
-    let (host, workspace, _, cx) = open_file(cx, "/w/a.txt", "one\n", text_pane_config());
+    let (host, workspace, _, cx) = open_file(cx, "/w/a.txt", "one\n", vim_config());
     assert_eq!(selected_path(&workspace, cx).as_deref(), Some("/w/a.txt"));
     keys(cx, "xZZ");
     cx.run_until_parked();
@@ -611,7 +601,7 @@ fn exit_saves_the_changes_and_closes(cx: &mut TestAppContext) {
 /// `ZZ` で変更がなくても、ファイルがほかで消えていたら、作り直さずに閉じて知らせる
 #[gpui_kit::test]
 fn exit_does_not_write_a_file_deleted_elsewhere(cx: &mut TestAppContext) {
-    let (host, workspace, _, cx) = open_file(cx, "/w/a.txt", "one\n", text_pane_config());
+    let (host, workspace, _, cx) = open_file(cx, "/w/a.txt", "one\n", vim_config());
     host.remove_file("/w/a.txt");
     keys(cx, "ZZ");
     cx.run_until_parked();
@@ -625,7 +615,7 @@ fn exit_does_not_write_a_file_deleted_elsewhere(cx: &mut TestAppContext) {
 /// `:w ファイル` は、このタブのファイルを変えずに、ほかのファイルに書く（保存していない変更の印は残る）
 #[gpui_kit::test]
 fn write_to_another_name_keeps_the_tab_on_its_file(cx: &mut TestAppContext) {
-    let (host, _, tab, cx) = open_file(cx, "/w/a.txt", "one\n", text_pane_config());
+    let (host, _, tab, cx) = open_file(cx, "/w/a.txt", "one\n", vim_config());
     keys(cx, "x:w /w/b.txt<enter>");
     cx.run_until_parked();
     assert_eq!(file_text(&host, "/w/b.txt").as_deref(), Some("ne\n"));
@@ -638,7 +628,7 @@ fn write_to_another_name_keeps_the_tab_on_its_file(cx: &mut TestAppContext) {
 /// `:sav ファイル` は、そのファイルに書いて、このタブをそのファイルにする
 #[gpui_kit::test]
 fn save_as_a_name_moves_the_tab_to_the_file(cx: &mut TestAppContext) {
-    let (host, _, tab, cx) = open_file(cx, "/w/a.txt", "one\n", text_pane_config());
+    let (host, _, tab, cx) = open_file(cx, "/w/a.txt", "one\n", vim_config());
     keys(cx, "x:sav /w/b.txt<enter>");
     cx.run_until_parked();
     assert_eq!(file_text(&host, "/w/b.txt").as_deref(), Some("ne\n"));
@@ -650,7 +640,7 @@ fn save_as_a_name_moves_the_tab_to_the_file(cx: &mut TestAppContext) {
 /// ほかで書き換えられたファイルには、`!` なしでは書かずに知らせる
 #[gpui_kit::test]
 fn write_refuses_a_file_changed_elsewhere(cx: &mut TestAppContext) {
-    let (host, _, tab, cx) = open_file(cx, "/w/a.txt", "one\n", text_pane_config());
+    let (host, _, tab, cx) = open_file(cx, "/w/a.txt", "one\n", vim_config());
     host.write_file("/w/a.txt", "other\n");
     keys(cx, "x:w<enter>");
     cx.run_until_parked();
@@ -664,7 +654,7 @@ fn write_refuses_a_file_changed_elsewhere(cx: &mut TestAppContext) {
 /// 日本語入力の変換の途中の保存は、確定した文字で、確定してから書く（確定していない文字を書かない）
 #[gpui_kit::test]
 fn saving_while_composing_writes_after_the_commit(cx: &mut TestAppContext) {
-    let (host, _, tab, cx) = open_file(cx, "/w/a.txt", "one\n", text_pane_config());
+    let (host, _, tab, cx) = open_file(cx, "/w/a.txt", "one\n", vim_config());
     keys(cx, "A");
     ime(&tab, cx, |tab, window, cx| {
         tab.replace_and_mark_text_in_range(None, "にほ", None, window, cx);
@@ -687,7 +677,7 @@ fn saving_while_composing_writes_after_the_commit(cx: &mut TestAppContext) {
 /// 書いている間にタブを閉じようとしたら、書けたら失うものがないので、尋ねずに書き終えるのを待ってから閉じる
 #[gpui_kit::test]
 fn closing_while_writing_waits_for_the_write(cx: &mut TestAppContext) {
-    let (host, workspace, _, cx) = open_file(cx, "/w/a.txt", "one\n", text_pane_config());
+    let (host, workspace, _, cx) = open_file(cx, "/w/a.txt", "one\n", vim_config());
     host.hold_lane("/w/a.txt");
     keys(cx, "x:w<enter>");
     act(cx, CloseTab);
@@ -702,7 +692,7 @@ fn closing_while_writing_waits_for_the_write(cx: &mut TestAppContext) {
 /// 読み取り専用のタブは `:w` で書かずに知らせ、`:w!` なら書く
 #[gpui_kit::test]
 fn read_only_tabs_write_only_when_forced(cx: &mut TestAppContext) {
-    let (host, _, tab, cx) = open_file(cx, "/w/a.txt", "one\n", text_pane_config());
+    let (host, _, tab, cx) = open_file(cx, "/w/a.txt", "one\n", vim_config());
     keys(cx, "x");
     cx.update(|window, cx| {
         tab.update(cx, |tab, cx| {
@@ -723,12 +713,7 @@ fn read_only_tabs_write_only_when_forced(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn saving_an_untitled_tab_asks_where_to_save(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default().with_file("/w/other.txt", ""));
-    let (workspace, cx) = open_window(
-        cx,
-        &host,
-        Some(untitled_session("memo")),
-        text_pane_config(),
-    );
+    let (workspace, cx) = open_window(cx, &host, Some(untitled_session("memo")), vim_config());
     let tab = selected_tab(&workspace, cx);
     act(cx, crate::actions::Save);
     cx.simulate_new_path_selection(|_| Some(std::path::PathBuf::from("/w/memo.txt")));
@@ -744,7 +729,7 @@ fn saving_an_untitled_tab_asks_where_to_save(cx: &mut TestAppContext) {
 /// `:wa` は、保存していない変更のあるテキストのタブも書く
 #[gpui_kit::test]
 fn write_all_saves_text_tabs(cx: &mut TestAppContext) {
-    let (host, _, tab, cx) = open_file(cx, "/w/a.txt", "one\n", text_pane_config());
+    let (host, _, tab, cx) = open_file(cx, "/w/a.txt", "one\n", vim_config());
     keys(cx, "x:wa<enter>");
     cx.run_until_parked();
     assert_eq!(file_text(&host, "/w/a.txt").as_deref(), Some("ne\n"));
@@ -764,7 +749,7 @@ fn vim_notices_are_shown(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn colon_q_closes_the_tab(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "one\n"));
-    let (workspace, cx) = open_window(cx, &host, None, text_pane_config());
+    let (workspace, cx) = open_window(cx, &host, None, vim_config());
     open_path(&workspace, cx, "/w/a.txt");
     keys(cx, ":q<enter>");
     // 最後のタブを閉じたので、空の無題のタブ（これもテキストのタブ）が残る
@@ -1148,7 +1133,7 @@ fn open_plain<'a>(
     let host = Arc::new(MemoryHost::default());
     let config = AppConfig {
         keymap: KeyStyle::Plain,
-        ..text_pane_config()
+        ..vim_config()
     };
     let (workspace, cx) = open_window(cx, &host, Some(untitled_session(text)), config);
     let tab = selected_tab(&workspace, cx);
@@ -1223,7 +1208,7 @@ fn return_to(tab: &Entity<TextTab>, cx: &mut VisualTestContext) {
 /// ほかで書き換えられたファイルは、保存していない変更がなければ、タブに戻ったときに読み直す
 #[gpui_kit::test]
 fn a_file_changed_elsewhere_is_reloaded_on_return(cx: &mut TestAppContext) {
-    let (host, _, tab, cx) = open_file(cx, "/w/a.txt", "one\n", text_pane_config());
+    let (host, _, tab, cx) = open_file(cx, "/w/a.txt", "one\n", vim_config());
     host.write_file("/w/a.txt", "two\nthree\n");
     return_to(&tab, cx);
     assert_eq!(text(&tab, cx), "two\nthree\n", "{}", summary(&tab, cx));
@@ -1233,7 +1218,7 @@ fn a_file_changed_elsewhere_is_reloaded_on_return(cx: &mut TestAppContext) {
 /// 保存していない変更があれば読み直さずに知らせる
 #[gpui_kit::test]
 fn a_file_changed_elsewhere_with_unsaved_changes_is_kept(cx: &mut TestAppContext) {
-    let (host, _, tab, cx) = open_file(cx, "/w/a.txt", "one\n", text_pane_config());
+    let (host, _, tab, cx) = open_file(cx, "/w/a.txt", "one\n", vim_config());
     keys(cx, "x");
     host.write_file("/w/a.txt", "two\n");
     return_to(&tab, cx);
@@ -1247,7 +1232,7 @@ fn a_file_changed_elsewhere_with_unsaved_changes_is_kept(cx: &mut TestAppContext
 /// `:e!` は保存していない変更を捨てて、ファイルを読み直す（元に戻すと、捨てた変更に戻る）
 #[gpui_kit::test]
 fn revert_reads_the_file_again(cx: &mut TestAppContext) {
-    let (_, _, tab, cx) = open_file(cx, "/w/a.txt", "one\n", text_pane_config());
+    let (_, _, tab, cx) = open_file(cx, "/w/a.txt", "one\n", vim_config());
     keys(cx, "x:e!<enter>");
     cx.run_until_parked();
     assert_eq!(text(&tab, cx), "one\n", "{}", summary(&tab, cx));
@@ -1259,7 +1244,7 @@ fn revert_reads_the_file_again(cx: &mut TestAppContext) {
 /// 読んだ中身が今と同じ `:e!` のあとも、次の編集は保存していない変更になる（読み直しの結果として保存済みにしない）
 #[gpui_kit::test]
 fn an_edit_after_reverting_to_the_same_text_is_unsaved(cx: &mut TestAppContext) {
-    let (_, _, tab, cx) = open_file(cx, "/w/a.txt", "one\n", text_pane_config());
+    let (_, _, tab, cx) = open_file(cx, "/w/a.txt", "one\n", vim_config());
     keys(cx, ":e!<enter>");
     cx.run_until_parked();
     assert!(!unsaved(&tab, cx), "{}", summary(&tab, cx));
@@ -1270,7 +1255,7 @@ fn an_edit_after_reverting_to_the_same_text_is_unsaved(cx: &mut TestAppContext) 
 /// 読み取り専用のタブでも、`:e!` とほかで書き換えられたときの読み直しは通す（利用者の編集ではない）
 #[gpui_kit::test]
 fn read_only_tabs_still_read_the_file_again(cx: &mut TestAppContext) {
-    let (host, _, tab, cx) = open_file(cx, "/w/a.txt", "one\n", text_pane_config());
+    let (host, _, tab, cx) = open_file(cx, "/w/a.txt", "one\n", vim_config());
     cx.update(|window, cx| {
         tab.update(cx, |tab, cx| {
             tab.send_document(DocumentEvent::ToggleReadOnly, window, cx);
@@ -1291,7 +1276,7 @@ fn read_only_tabs_still_read_the_file_again(cx: &mut TestAppContext) {
 /// パスをコピーは、テキストのタブのファイルのパスを写す
 #[gpui_kit::test]
 fn copy_path_copies_the_path_of_a_text_tab(cx: &mut TestAppContext) {
-    let (_, _, tab, cx) = open_file(cx, "/w/a.txt", "one\n", text_pane_config());
+    let (_, _, tab, cx) = open_file(cx, "/w/a.txt", "one\n", vim_config());
     act(cx, crate::actions::CopyPath);
     assert_eq!(
         clipboard(cx).as_deref(),
@@ -1304,7 +1289,7 @@ fn copy_path_copies_the_path_of_a_text_tab(cx: &mut TestAppContext) {
 /// ファイルを読み直すは、保存していない変更がなければ、尋ねずに読み直す
 #[gpui_kit::test]
 fn reload_file_reads_the_text_tab_again(cx: &mut TestAppContext) {
-    let (host, _, tab, cx) = open_file(cx, "/w/a.txt", "one\n", text_pane_config());
+    let (host, _, tab, cx) = open_file(cx, "/w/a.txt", "one\n", vim_config());
     host.write_file("/w/a.txt", "two\n");
     act(cx, crate::actions::ReloadFile);
     cx.run_until_parked();
@@ -1314,7 +1299,7 @@ fn reload_file_reads_the_text_tab_again(cx: &mut TestAppContext) {
 /// 保存していない変更があれば、読み直す前に尋ねる
 #[gpui_kit::test]
 fn reload_file_asks_before_dropping_unsaved_changes(cx: &mut TestAppContext) {
-    let (_, _, tab, cx) = open_file(cx, "/w/a.txt", "one\n", text_pane_config());
+    let (_, _, tab, cx) = open_file(cx, "/w/a.txt", "one\n", vim_config());
     keys(cx, "x");
     act(cx, crate::actions::ReloadFile);
     assert!(cx.has_pending_prompt());
@@ -1326,7 +1311,7 @@ fn reload_file_asks_before_dropping_unsaved_changes(cx: &mut TestAppContext) {
 /// 見せ方の切り替え（パレットの行番号と同じ付帯情報の操作）は、本文の画面の見せ方を変える
 #[gpui_kit::test]
 fn view_toggles_change_how_the_text_tab_shows_the_text(cx: &mut TestAppContext) {
-    let (_, _, tab, cx) = open_file(cx, "/w/a.txt", "one\n", text_pane_config());
+    let (_, _, tab, cx) = open_file(cx, "/w/a.txt", "one\n", vim_config());
     let shown = |cx: &mut VisualTestContext| {
         cx.update(|_, cx| {
             let tab = tab.read(cx);
@@ -1356,7 +1341,7 @@ fn open_read_only<'a>(
     let host = Arc::new(MemoryHost::default());
     let mut session = untitled_session(text);
     session.tabs[0].snapshot.access = Access::ReadOnly;
-    let (workspace, cx) = open_window(cx, &host, Some(session), text_pane_config());
+    let (workspace, cx) = open_window(cx, &host, Some(session), vim_config());
     let tab = selected_tab(&workspace, cx);
     (tab, cx)
 }

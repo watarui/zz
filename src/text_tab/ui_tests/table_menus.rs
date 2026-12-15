@@ -20,7 +20,7 @@ use zz_core::app::document::{Document, KnownDisk};
 use zz_core::sheet::CellPos;
 use zz_core::text::RopeText;
 
-use super::super::testing::{summary, text_pane_config};
+use super::super::testing::{summary, vim_config};
 use super::super::{Opened, TextTab};
 use crate::actions::{FilterByCellValue, FreezeColumns, NoHeaderRow, ToggleReadOnly};
 use crate::host::memory::MemoryHost;
@@ -57,7 +57,7 @@ fn open_in_root<'a>(
     let slot = built.clone();
     let (_root, cx) = cx.add_window_view(move |window, cx| {
         let host: Arc<dyn crate::host::Host> = host;
-        let tab = cx.new(|cx| TextTab::new(text_pane_config(), host, opened, window, cx));
+        let tab = cx.new(|cx| TextTab::new(vim_config(), host, opened, window, cx));
         *slot.borrow_mut() = Some(tab.clone());
         gpui_kit::base::Root::new(tab, window, cx)
     });

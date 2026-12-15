@@ -11,7 +11,7 @@ use zz_core::cli::Position;
 use zz_core::vim::ModeKind;
 
 use super::super::super::TextTab;
-use super::super::super::testing::{open_file_alone, open_window, selected_tab, text_pane_config};
+use super::super::super::testing::{open_file_alone, open_window, selected_tab, vim_config};
 use super::super::{open_path, text};
 use super::{
     TABLE, big, cell, cursor, draft, open_csv, open_table, plain, selection, shows, shows_table,
@@ -78,7 +78,7 @@ fn typing_jk_commits_and_exits(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn tsv_is_also_shown_as_table(cx: &mut TestAppContext) {
     let host = std::sync::Arc::new(MemoryHost::default().with_file("/w/a.tsv", "a\tb,c\nd\te\n"));
-    let (workspace, cx) = open_window(cx, &host, None, text_pane_config());
+    let (workspace, cx) = open_window(cx, &host, None, vim_config());
     open_path(&workspace, cx, "/w/a.tsv");
     let tab = selected_tab(&workspace, cx);
     assert!(shows_table(&tab, cx));
@@ -388,7 +388,7 @@ fn cells_are_laid_out_in_rows_and_columns(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn table_fills_body_without_hiding_status_bar(cx: &mut TestAppContext) {
     let host = std::sync::Arc::new(MemoryHost::default().with_file("/w/big.csv", &big(400, 60)));
-    let (_tab, cx) = open_file_alone(cx, &host, "/w/big.csv", text_pane_config());
+    let (_tab, cx) = open_file_alone(cx, &host, "/w/big.csv", vim_config());
     cx.update(|window, cx| {
         window.render_frame(cx);
         let viewport = window.viewport_size();

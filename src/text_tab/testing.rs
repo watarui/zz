@@ -65,7 +65,7 @@ impl TextTab {
 }
 
 /// Vim のキーを使う設定（ほかは既定）
-pub(crate) fn text_pane_config() -> AppConfig {
+pub(crate) fn vim_config() -> AppConfig {
     AppConfig {
         keymap: KeyStyle::Vim,
         ..AppConfig::default()

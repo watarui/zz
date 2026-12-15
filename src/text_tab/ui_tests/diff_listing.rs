@@ -16,7 +16,7 @@ use zz_core::vim::ModeKind;
 
 use super::super::TextTab;
 use super::super::status_bar::POSITION_ID;
-use super::super::testing::{summary, text_pane_config};
+use super::super::testing::{summary, vim_config};
 use crate::host::memory::MemoryHost;
 use crate::test_support::{act, clipboard, clipboard_key, keys, press, render};
 
@@ -78,7 +78,7 @@ fn open_with(
     });
     let host: Arc<dyn crate::host::Host> = Arc::new(MemoryHost::default());
     let (tab, cx) = cx.add_window_view(|window, cx| {
-        TextTab::diff_listing(text_pane_config(), host, listing, wrap, window, cx)
+        TextTab::diff_listing(vim_config(), host, listing, wrap, window, cx)
     });
     cx.update(|window, cx| {
         window.activate_window();
@@ -407,7 +407,7 @@ fn the_pane_draws_row_labels_instead_of_line_numbers(cx: &mut TestAppContext) {
     );
     // 設定を読み直しても、行の飾りの欄のまま
     cx.update(|window, cx| {
-        tab.update(cx, |tab, cx| tab.set_config(text_pane_config(), window, cx));
+        tab.update(cx, |tab, cx| tab.set_config(vim_config(), window, cx));
     });
     let options = tab.read_with(cx, |tab, _| tab.pane_options());
     assert!(matches!(options.line_numbers, LineNumbers::Labeled(_)));

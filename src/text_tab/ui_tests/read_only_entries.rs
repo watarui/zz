@@ -15,7 +15,7 @@ use zz_core::app::change_marks::{COMPUTE_DELAY, RowHalf};
 use zz_core::app::status_notice::Severity;
 use zz_core::config::{AppConfig, KeyStyle};
 
-use super::super::testing::{open_window, selected_tab, summary, text_pane_config};
+use super::super::testing::{open_window, selected_tab, summary, vim_config};
 use super::{open_path, text};
 use crate::actions::{
     DeleteRows, InsertRowBelow, OpenSort, RevertChange, RevertChangeHere, ToggleReadOnly,
@@ -666,7 +666,7 @@ fn run(cx: &mut TestAppContext, entry: &Entry, access: Access) -> Outcome {
             .with_file(&path, entry.text)
             .with_file("/w/other.txt", "inserted\n"),
     );
-    let mut config = text_pane_config();
+    let mut config = vim_config();
     (entry.configure)(&mut config);
     let (workspace, cx) = open_window(cx, &host, None, config);
     open_path(&workspace, cx, &path);
@@ -715,7 +715,7 @@ fn check(cx: &mut TestAppContext, entry: &Entry) {
 #[gpui_kit::test]
 fn refused_menu_undo_keeps_the_column_for_moving_up_and_down(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "abcdef\nab\nabcdef\n"));
-    let (workspace, cx) = open_window(cx, &host, None, text_pane_config());
+    let (workspace, cx) = open_window(cx, &host, None, vim_config());
     open_path(&workspace, cx, "/w/a.txt");
     let tab = selected_tab(&workspace, cx);
     keys(cx, "x0llllj");

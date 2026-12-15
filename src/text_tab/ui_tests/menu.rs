@@ -17,7 +17,7 @@ use zz_core::app::change_marks::{COMPUTE_DELAY, RowHalf};
 use zz_core::app::document::{Access, Document, KnownDisk};
 use zz_core::vim::ModeKind;
 
-use super::super::testing::text_pane_config;
+use super::super::testing::vim_config;
 use super::super::{Opened, TextTab, TextTabEvent};
 use crate::actions::ToggleReadOnly;
 use crate::body_menu;
@@ -50,7 +50,7 @@ fn open_in_root<'a>(
     let slot = built.clone();
     let (_root, cx) = cx.add_window_view(move |window, cx| {
         let host: Arc<dyn crate::host::Host> = Arc::new(MemoryHost::default());
-        let tab = cx.new(|cx| TextTab::new(text_pane_config(), host, opened, window, cx));
+        let tab = cx.new(|cx| TextTab::new(vim_config(), host, opened, window, cx));
         *slot.borrow_mut() = Some(tab.clone());
         gpui_kit::base::Root::new(tab, window, cx)
     });
@@ -219,7 +219,7 @@ fn open_file_in_root<'a>(
     let slot = built.clone();
     let (_root, cx) = cx.add_window_view(move |window, cx| {
         let host: Arc<dyn crate::host::Host> = host;
-        let tab = cx.new(|cx| TextTab::new(text_pane_config(), host, opened, window, cx));
+        let tab = cx.new(|cx| TextTab::new(vim_config(), host, opened, window, cx));
         *slot.borrow_mut() = Some(tab.clone());
         gpui_kit::base::Root::new(tab, window, cx)
     });

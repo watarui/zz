@@ -22,7 +22,7 @@ use crate::actions::{
 use crate::host::Session;
 use crate::host::memory::MemoryHost;
 use crate::tab_content::TabContent;
-use crate::text_tab::testing::text_pane_config;
+use crate::text_tab::testing::vim_config;
 use crate::workspace::Workspace;
 
 /// 選んでいるタブの種類
@@ -54,7 +54,7 @@ fn open_text_pane<'a>(
     host: &Arc<MemoryHost>,
     session: Option<Session>,
 ) -> (Entity<Workspace>, &'a mut VisualTestContext) {
-    open_with(cx, host, session, text_pane_config())
+    open_with(cx, host, session, vim_config())
 }
 
 // MARK: 起動と戻したタブ
@@ -257,7 +257,7 @@ fn a_diff_tab_compared_with_the_clipboard(cx: &mut TestAppContext) {
 /// 起動の引数の `--diff`
 #[gpui_kit::test]
 fn a_diff_argument(cx: &mut TestAppContext) {
-    let (workspace, cx) = open_launched(cx, &host(), None, text_pane_config(), Launch::DiffOnly);
+    let (workspace, cx) = open_launched(cx, &host(), None, vim_config(), Launch::DiffOnly);
     open_arguments(&workspace, cx, &["--diff", "/w/a.txt", "/w/b.txt"]);
     assert_eq!(tab_ids(&workspace, cx), [2]);
     assert_selected(&workspace, cx, Selected::Diff);

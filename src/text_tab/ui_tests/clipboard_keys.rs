@@ -11,7 +11,7 @@ use gpui_kit::TestAppContext;
 use zz_core::vim::ModeKind;
 
 use super::super::ClipboardState;
-use super::super::testing::{open_window, selected_tab, summary, text_pane_config};
+use super::super::testing::{open_window, selected_tab, summary, vim_config};
 use super::{message, mode, open_plain, open_text, text};
 use crate::host::memory::MemoryHost;
 use crate::test_support::{act, capture_log, clipboard, clipboard_key, keys, press, set_clipboard};
@@ -103,7 +103,7 @@ fn copied_visual_selection_is_put_by_vim(cx: &mut TestAppContext) {
 fn copied_visual_selection_is_put_even_if_the_clipboard_lags(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
     let session = Some(super::untitled_session("abc\ndef\n"));
-    let (workspace, cx) = open_window(cx, &host, session, text_pane_config());
+    let (workspace, cx) = open_window(cx, &host, session, vim_config());
     let tab = selected_tab(&workspace, cx);
     set_clipboard(cx, "old");
     host.lag_clipboard(Some("old"));

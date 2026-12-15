@@ -6,7 +6,7 @@ use std::sync::Arc;
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 
 use super::super::TextTab;
-use super::super::testing::{open_window, selected_tab, summary, text_pane_config};
+use super::super::testing::{open_window, selected_tab, summary, vim_config};
 use super::untitled_session;
 use crate::host::memory::MemoryHost;
 use crate::test_support::{act, keys};
@@ -41,7 +41,7 @@ fn open_unwrapped<'a>(
     text: &str,
 ) -> (Entity<TextTab>, &'a mut VisualTestContext) {
     let host = Arc::new(MemoryHost::default());
-    let mut config = text_pane_config();
+    let mut config = vim_config();
     config.editor.soft_wrap = false;
     let (workspace, cx) = open_window(cx, &host, Some(untitled_session(text)), config);
     let tab = selected_tab(&workspace, cx);

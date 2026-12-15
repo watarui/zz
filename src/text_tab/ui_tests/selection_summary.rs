@@ -15,7 +15,7 @@ use zz_core::config::{AppConfig, KeyStyle};
 
 use super::super::TextTab;
 use super::super::status_bar::{POSITION_ID, SUMMARY_ID};
-use super::super::testing::{open_window, selected_tab, summary, text_pane_config};
+use super::super::testing::{open_window, selected_tab, summary, vim_config};
 use super::{open_path, untitled_session};
 use crate::actions::{ClearFilter, OpenFilter, SelectNextOccurrence};
 use crate::host::memory::MemoryHost;
@@ -29,7 +29,7 @@ fn open<'a>(
     configure: impl FnOnce(&mut AppConfig),
 ) -> (Entity<TextTab>, &'a mut VisualTestContext) {
     let host = Arc::new(MemoryHost::default());
-    let mut config = text_pane_config();
+    let mut config = vim_config();
     configure(&mut config);
     let (workspace, cx) = open_window(cx, &host, Some(untitled_session(text)), config);
     let tab = selected_tab(&workspace, cx);
@@ -48,7 +48,7 @@ fn open_table<'a>(
 ) -> (Entity<TextTab>, &'a mut VisualTestContext) {
     const PATH: &str = "/w/a.csv";
     let host = Arc::new(MemoryHost::default().with_file(PATH, text));
-    let (workspace, cx) = open_window(cx, &host, None, text_pane_config());
+    let (workspace, cx) = open_window(cx, &host, None, vim_config());
     open_path(&workspace, cx, PATH);
     let tab = selected_tab(&workspace, cx);
     assert!(tab.read_with(cx, |tab, _| tab.shows_table()));

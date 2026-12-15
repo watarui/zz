@@ -709,7 +709,7 @@ fn write_in_text_tab<'a>(
     command: &str,
     held: &str,
 ) -> (Entity<Workspace>, &'a mut VisualTestContext) {
-    let config = crate::text_tab::testing::text_pane_config();
+    let config = crate::text_tab::testing::vim_config();
     let (workspace, cx) = open_with(cx, host, None, config);
     open_path(&workspace, cx, "/w/a.txt");
     cx.executor().advance_clock(AFTER_PERSIST);

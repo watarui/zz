@@ -10,7 +10,7 @@ use zz_core::layout::gutter::{MARK_GAP, MARK_WIDTH, NUMBERS_GAP, NUMBERS_LEFT};
 use zz_core::layout::scroll::SoftWrap;
 
 use super::super::TextTab;
-use super::super::testing::{open_window, selected_tab, summary, text_pane_config};
+use super::super::testing::{open_window, selected_tab, summary, vim_config};
 use super::{cursor, untitled_session};
 use crate::host::memory::MemoryHost;
 use crate::test_support::{keys, render};
@@ -22,7 +22,7 @@ fn open_with<'a>(
     config: impl FnOnce(&mut AppConfig),
 ) -> (Entity<TextTab>, &'a mut VisualTestContext) {
     let host = Arc::new(MemoryHost::default());
-    let mut settings = text_pane_config();
+    let mut settings = vim_config();
     config(&mut settings);
     let (workspace, cx) = open_window(cx, &host, Some(untitled_session(text)), settings);
     let tab = selected_tab(&workspace, cx);
@@ -119,7 +119,7 @@ fn a_new_config_reaches_an_open_tab(cx: &mut TestAppContext) {
     let long = format!("\tx{}", " word".repeat(400));
     let (tab, cx) = open_with(cx, &long, |_| {});
     assert!(shown_rows(&tab, cx) > 1);
-    let mut config = text_pane_config();
+    let mut config = vim_config();
     config.editor.soft_wrap = false;
     config.editor.line_numbers = false;
     config.editor.tab_width = TabWidth::new(2).expect("2 is a tab width");

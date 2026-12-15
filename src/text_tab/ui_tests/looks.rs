@@ -9,7 +9,7 @@ use zz_core::layout::invisibles::Invisible;
 use zz_core::layout::view::{GuideRole, MatchKind};
 
 use super::super::TextTab;
-use super::super::testing::{open_window, selected_tab, summary, text_pane_config};
+use super::super::testing::{open_window, selected_tab, summary, vim_config};
 use super::{open_path, open_text};
 use crate::actions::ToggleInvisibles;
 use crate::host::memory::MemoryHost;
@@ -157,7 +157,7 @@ fn guides(tab: &Entity<TextTab>, cx: &mut VisualTestContext) -> Vec<(f32, f32, G
 #[gpui_kit::test]
 fn indent_guides_are_drawn_for_code(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default().with_file("/w/a.rs", "fn f() {\n    x\n}\n"));
-    let (workspace, cx) = open_window(cx, &host, None, text_pane_config());
+    let (workspace, cx) = open_window(cx, &host, None, vim_config());
     open_path(&workspace, cx, "/w/a.rs");
     let tab = selected_tab(&workspace, cx);
     render(cx);
@@ -204,7 +204,7 @@ fn turning_vim_off_stops_painting_matches(cx: &mut TestAppContext) {
     let (_, tab, cx) = open_text(cx, "a b a\n");
     keys(cx, "/a<enter>");
     assert_eq!(matches(&tab, cx).len(), 2);
-    let mut config = text_pane_config();
+    let mut config = vim_config();
     config.keymap = KeyStyle::Plain;
     cx.update(|window, cx| tab.update(cx, |tab, cx| tab.set_config(config, window, cx)));
     render(cx);
@@ -301,7 +301,7 @@ const COLUMNS_THEME: &str = r##"{
 
 /// CSV をテキストで見せる設定に、テーマ `preset` を当てる（開いているタブは、配色が変わった知らせで色を付け直す）
 fn apply_theme(preset: &str, cx: &mut VisualTestContext) {
-    let mut config = text_pane_config();
+    let mut config = vim_config();
     config.csv.table = false;
     config.theme.preset = zz_core::config::NonBlank::parse(preset).expect("a theme name");
     cx.update(|window, cx| crate::theme::apply(&config, window, cx));
@@ -323,7 +323,7 @@ fn column_colors(tab: &Entity<TextTab>, cx: &mut VisualTestContext) -> Vec<Hsla>
 fn csv_column_colors_follow_the_theme(cx: &mut TestAppContext) {
     const PATH: &str = "/w/a.csv";
     let host = Arc::new(MemoryHost::default().with_file(PATH, "a,b,c\n"));
-    let mut config = text_pane_config();
+    let mut config = vim_config();
     config.csv.table = false;
     let (workspace, cx) = open_window(cx, &host, None, config);
     open_path(&workspace, cx, PATH);
@@ -338,7 +338,7 @@ fn csv_column_colors_follow_the_theme(cx: &mut TestAppContext) {
     apply_theme("One Dark", cx);
     assert_eq!(column_colors(&tab, cx), built_in);
     // 配色の明るい / 暗いの切り替えにも付いてくる
-    let mut config = text_pane_config();
+    let mut config = vim_config();
     config.csv.table = false;
     config.theme.appearance = zz_core::config::Appearance::Light;
     cx.update(|window, cx| crate::theme::apply(&config, window, cx));

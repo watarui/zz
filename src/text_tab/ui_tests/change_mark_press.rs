@@ -17,7 +17,7 @@ use zz_core::app::diff::LineKind;
 use zz_core::git::{Commit, FileStatus, GitInfo, Head};
 use zz_core::vim::ModeKind;
 
-use super::super::testing::{open_file_alone, open_window, selected_tab, text_pane_config};
+use super::super::testing::{open_file_alone, open_window, selected_tab, vim_config};
 use super::super::{TextTab, TextTabEvent};
 use super::{message, mode, open_path, text};
 use crate::actions::{OpenDiffHere, PreviousTab, RevertChangeHere, TogglePreview};
@@ -69,7 +69,7 @@ fn wait_for_marks(cx: &mut VisualTestContext) {
 /// 1 行目にいるところ
 fn edited_alone(cx: &mut TestAppContext) -> (Entity<TextTab>, &mut VisualTestContext) {
     let host = host_with("/w/a.txt", SAVED, None);
-    let (tab, cx) = open_file_alone(cx, &host, "/w/a.txt", text_pane_config());
+    let (tab, cx) = open_file_alone(cx, &host, "/w/a.txt", vim_config());
     keys(cx, "jrX3jddGddgg");
     wait_for_marks(cx);
     assert_eq!(text(&tab, cx), EDITED);
@@ -165,7 +165,7 @@ fn pressing_the_strip_finds_the_mark_on_the_row(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn only_the_strip_finds_a_mark(cx: &mut TestAppContext) {
     let host = host_with("/w/a.txt", EDITED, Some(SAVED));
-    let (tab, cx) = open_file_alone(cx, &host, "/w/a.txt", text_pane_config());
+    let (tab, cx) = open_file_alone(cx, &host, "/w/a.txt", vim_config());
     let on_strip = strip_point(&tab, cx, 1, RowHalf::Upper);
     assert_eq!(pressed_at(&tab, cx, on_strip), Some((BaseSource::Head, 2)));
     let (numbers, on_text) = cx.update(|_, cx| {
@@ -252,7 +252,7 @@ fn clicking_a_mark_with_a_status_bar_menu_open_closes_the_menu(cx: &mut TestAppC
 
 /// 設定 `[editor] change_marks` を替えて、開いているタブに当てる（設定を読み直したのと同じ）
 fn set_change_marks(tab: &Entity<TextTab>, on: bool, cx: &mut VisualTestContext) {
-    let mut config = text_pane_config();
+    let mut config = vim_config();
     config.editor.change_marks = on;
     cx.update(|window, cx| tab.update(cx, |tab, cx| tab.set_config(config, window, cx)));
     cx.run_until_parked();
@@ -263,7 +263,7 @@ fn set_change_marks(tab: &Entity<TextTab>, on: bool, cx: &mut VisualTestContext)
 #[gpui_kit::test]
 fn clicking_where_no_strip_is_shown_asks_for_nothing(cx: &mut TestAppContext) {
     let host = host_with("/w/a.md", "# A\n\nX\n", Some("# A\n\nb\n"));
-    let (tab, cx) = open_file_alone(cx, &host, "/w/a.md", text_pane_config());
+    let (tab, cx) = open_file_alone(cx, &host, "/w/a.md", vim_config());
     let asked = record_compare_at(&tab, cx);
     let on_mark = strip_point(&tab, cx, 2, RowHalf::Upper);
     act(cx, TogglePreview);
@@ -341,7 +341,7 @@ fn right_clicking_a_mark_asks_for_the_mark_menu_instead_of_the_text_menu(cx: &mu
 #[gpui_kit::test]
 fn the_mark_menu_items_act_on_the_pressed_mark(cx: &mut TestAppContext) {
     let host = host_with("/w/a.txt", "a\nb\nc\nd\ne\n", None);
-    let (tab, cx) = open_file_alone(cx, &host, "/w/a.txt", text_pane_config());
+    let (tab, cx) = open_file_alone(cx, &host, "/w/a.txt", vim_config());
     let asked = record_compare_at(&tab, cx);
     keys(cx, "jrX2jrY");
     wait_for_marks(cx);
@@ -464,7 +464,7 @@ fn edited_in_window(
     cx: &mut TestAppContext,
 ) -> (Entity<Workspace>, Entity<TextTab>, &mut VisualTestContext) {
     let host = host_with("/w/a.txt", SAVED, None);
-    let (workspace, cx) = open_window(cx, &host, None, text_pane_config());
+    let (workspace, cx) = open_window(cx, &host, None, vim_config());
     open_path(&workspace, cx, "/w/a.txt");
     let tab = selected_tab(&workspace, cx);
     keys(cx, "jrX3jddGddgg");
@@ -514,7 +514,7 @@ fn clicking_a_mark_opens_the_diff_with_the_saved_file_at_the_change(cx: &mut Tes
 #[gpui_kit::test]
 fn clicking_a_mark_of_a_file_in_head_opens_the_diff_with_head(cx: &mut TestAppContext) {
     let host = host_with("/w/a.txt", EDITED, Some(SAVED));
-    let (workspace, cx) = open_window(cx, &host, None, text_pane_config());
+    let (workspace, cx) = open_window(cx, &host, None, vim_config());
     open_path(&workspace, cx, "/w/a.txt");
     let tab = selected_tab(&workspace, cx);
     let logged = capture_log(|| click_strip(&tab, cx, 1, RowHalf::Upper));

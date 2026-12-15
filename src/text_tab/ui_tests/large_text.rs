@@ -13,7 +13,7 @@ use zz_core::app::document::LARGE_TEXT_BYTES;
 use zz_core::app::status_notice::Severity;
 
 use super::super::TextTab;
-use super::super::testing::{open_window, selected_tab, text_pane_config};
+use super::super::testing::{open_window, selected_tab, vim_config};
 use super::open_path;
 use crate::host::memory::MemoryHost;
 use crate::test_support::{keys, render};
@@ -67,7 +67,7 @@ fn open_with_host<'a>(
     text: &str,
 ) -> (Arc<MemoryHost>, Entity<TextTab>, &'a mut VisualTestContext) {
     let host = Arc::new(MemoryHost::default().with_file(path, text));
-    let (workspace, cx) = open_window(cx, &host, None, text_pane_config());
+    let (workspace, cx) = open_window(cx, &host, None, vim_config());
     open_path(&workspace, cx, path);
     let tab = selected_tab(&workspace, cx);
     (host, tab, cx)

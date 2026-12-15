@@ -15,7 +15,7 @@ use zz_core::app::document::DocumentEvent;
 use zz_core::app::status_notice::Severity;
 use zz_core::vim::ModeKind;
 
-use super::super::super::testing::{open_window, selected_tab, summary, text_pane_config};
+use super::super::super::testing::{open_window, selected_tab, summary, vim_config};
 use super::super::super::{TextTab, TextTabEvent};
 use super::super::{file_text, open_path, text, unsaved, untitled_session};
 use crate::host::memory::MemoryHost;
@@ -36,7 +36,7 @@ fn open_in<'a>(
     host: &Arc<MemoryHost>,
     path: &str,
 ) -> (Entity<TextTab>, &'a mut VisualTestContext) {
-    let (workspace, cx) = open_window(cx, host, None, text_pane_config());
+    let (workspace, cx) = open_window(cx, host, None, vim_config());
     open_path(&workspace, cx, path);
     let tab = selected_tab(&workspace, cx);
     (tab, cx)
@@ -59,7 +59,7 @@ fn open_untitled<'a>(
     host: &Arc<MemoryHost>,
     text: &str,
 ) -> (Entity<TextTab>, &'a mut VisualTestContext) {
-    let (workspace, cx) = open_window(cx, host, Some(untitled_session(text)), text_pane_config());
+    let (workspace, cx) = open_window(cx, host, Some(untitled_session(text)), vim_config());
     let tab = selected_tab(&workspace, cx);
     (tab, cx)
 }

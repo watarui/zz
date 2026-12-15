@@ -13,7 +13,7 @@ use zz_core::app::diff::DiffInput;
 use zz_core::app::tab_title::SideTitle;
 use zz_core::git::{Commit, FileStatus, GitInfo, Head};
 
-use super::super::testing::{open_window, text_pane_config};
+use super::super::testing::{open_window, vim_config};
 use super::{open_path, open_text};
 use crate::actions::{PreviousTab, Save};
 use crate::host::memory::MemoryHost;
@@ -56,7 +56,7 @@ fn open_file(
         Some(info) => host.with_git_status("/w/a.txt", info),
         None => host,
     });
-    let (workspace, cx) = open_window(cx, &host, None, text_pane_config());
+    let (workspace, cx) = open_window(cx, &host, None, vim_config());
     open_path(&workspace, cx, "/w/a.txt");
     (workspace, cx)
 }
@@ -122,7 +122,7 @@ fn the_status_bar_shows_the_branch_of_a_file_in_a_repository(cx: &mut TestAppCon
             )
             .with_file("/x/b.txt", "beta\n"),
     );
-    let (workspace, cx) = open_window(cx, &host, None, text_pane_config());
+    let (workspace, cx) = open_window(cx, &host, None, vim_config());
     open_path(&workspace, cx, "/w/a.txt");
     assert_eq!(git_label(cx).as_deref(), Some("main"));
     open_path(&workspace, cx, "/x/b.txt");
@@ -197,7 +197,7 @@ fn compare_with_head_in_the_git_menu_opens_the_diff(cx: &mut TestAppContext) {
             )
             .with_git_head("/w/a.txt", b"first\n"),
     );
-    let (workspace, cx) = open_window(cx, &host, None, text_pane_config());
+    let (workspace, cx) = open_window(cx, &host, None, vim_config());
     open_path(&workspace, cx, "/w/a.txt");
     open_menu(cx);
     cx.update(|window, cx| {
@@ -247,7 +247,7 @@ fn saving_reads_the_git_status_again(cx: &mut TestAppContext) {
                 info(main_branch(), FileStatus::Unmodified, Some(commit())),
             ),
     );
-    let (workspace, cx) = open_window(cx, &host, None, text_pane_config());
+    let (workspace, cx) = open_window(cx, &host, None, vim_config());
     open_path(&workspace, cx, "/w/a.txt");
     host.set_git_status(
         "/w/a.txt",
@@ -278,7 +278,7 @@ fn returning_to_a_tab_reads_the_git_status_again(cx: &mut TestAppContext) {
             )
             .with_file("/w/b.txt", "beta\n"),
     );
-    let (workspace, cx) = open_window(cx, &host, None, text_pane_config());
+    let (workspace, cx) = open_window(cx, &host, None, vim_config());
     open_path(&workspace, cx, "/w/a.txt");
     open_path(&workspace, cx, "/w/b.txt");
     host.set_git_status(
@@ -304,7 +304,7 @@ fn returning_to_the_window_reads_the_git_status_again(cx: &mut TestAppContext) {
                 info(main_branch(), FileStatus::Unmodified, Some(commit())),
             ),
     );
-    let (workspace, cx) = open_window(cx, &host, None, text_pane_config());
+    let (workspace, cx) = open_window(cx, &host, None, vim_config());
     open_path(&workspace, cx, "/w/a.txt");
     cx.deactivate_window();
     cx.run_until_parked();

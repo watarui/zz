@@ -31,7 +31,7 @@ use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 use zz_core::config::AppConfig;
 
 use super::super::TextTab;
-use super::super::testing::{open_window, selected_tab, text_pane_config};
+use super::super::testing::{open_window, selected_tab, vim_config};
 use crate::actions::{
     ClearFilter, CloseFind, FitColumnWidths, NoHeaderRow, OpenFilter, OpenFind, OpenReplace,
     ResetColumnWidths, ToggleInvisibles, ToggleSoftWrap, ToggleTable, UseThisRowAsHeader,
@@ -176,7 +176,7 @@ fn open_timed<'a>(
     // 動きは減らす（端を越えたスクロールの戻りは GPUI の時計で進み、テストの時計は進めたときだけ進むので、
     // 戻りきらずに毎フレーム描き直し、フレームを進めても次のフレームの仕事がなくならない）
     cx.update(|cx| cx.set_reduce_motion(true));
-    let mut config = text_pane_config();
+    let mut config = vim_config();
     configure(&mut config);
     let (workspace, cx) = open_window(cx, &host, None, config);
     timed(cx, &format!("open {path}"), |cx| {
@@ -219,7 +219,7 @@ fn measure_text_of(cx: &mut TestAppContext, size: usize) {
     let host = Arc::new(MemoryHost::default().with_file(path, &text));
     drop(text);
     cx.update(|cx| cx.set_reduce_motion(true));
-    let (workspace, cx) = open_window(cx, &host, None, text_pane_config());
+    let (workspace, cx) = open_window(cx, &host, None, vim_config());
     let open = timed(cx, "open (read, then draw the first screen)", |cx| {
         cx.update(|window, cx| {
             workspace.update(cx, |workspace, cx| {
@@ -295,7 +295,7 @@ fn measure_long_lines_of(cx: &mut TestAppContext, size: usize, line: usize) {
     let host = Arc::new(MemoryHost::default().with_file(path, &text));
     drop(text);
     cx.update(|cx| cx.set_reduce_motion(true));
-    let (workspace, cx) = open_window(cx, &host, None, text_pane_config());
+    let (workspace, cx) = open_window(cx, &host, None, vim_config());
     timed(cx, "open (read, then draw the first screen)", |cx| {
         cx.update(|window, cx| {
             workspace.update(cx, |workspace, cx| {

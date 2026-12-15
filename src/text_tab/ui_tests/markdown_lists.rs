@@ -9,7 +9,7 @@ use zz_core::config::{AppConfig, KeyStyle};
 use zz_core::vim::ModeKind;
 
 use super::super::TextTab;
-use super::super::testing::{summary, text_pane_config};
+use super::super::testing::{summary, vim_config};
 use super::{mode, open_file, text};
 use crate::test_support::{keys, press, primary};
 
@@ -17,7 +17,7 @@ use crate::test_support::{keys, press, primary};
 fn without_vim() -> AppConfig {
     AppConfig {
         keymap: KeyStyle::Plain,
-        ..text_pane_config()
+        ..vim_config()
     }
 }
 
@@ -28,7 +28,7 @@ fn selected(tab: &Entity<TextTab>, cx: &mut VisualTestContext) -> std::ops::Rang
 /// Vim の Insert モードの Enter は、開いた Markdown のファイルの項目を続け、記号だけの項目では終える
 #[gpui_kit::test]
 fn insert_mode_enter_continues_and_ends_items(cx: &mut TestAppContext) {
-    let (_, _, tab, cx) = open_file(cx, "/w/a.md", "- cat\n", text_pane_config());
+    let (_, _, tab, cx) = open_file(cx, "/w/a.md", "- cat\n", vim_config());
     keys(cx, "A<enter>dog<enter><enter>end<esc>");
     assert_eq!(
         text(&tab, cx),
@@ -45,7 +45,7 @@ fn insert_mode_enter_continues_and_ends_items(cx: &mut TestAppContext) {
 /// Vim の Insert モードの Tab・Shift-Tab は、項目の字下げを変える
 #[gpui_kit::test]
 fn insert_mode_tabs_shift_items(cx: &mut TestAppContext) {
-    let (_, _, tab, cx) = open_file(cx, "/w/a.md", "1. cat\n- dog\n", text_pane_config());
+    let (_, _, tab, cx) = open_file(cx, "/w/a.md", "1. cat\n- dog\n", vim_config());
     keys(cx, "jA<tab>!<esc>");
     assert_eq!(
         text(&tab, cx),

@@ -18,7 +18,7 @@ use zz_core::i18n::Message;
 use zz_core::vim::ModeKind;
 
 use super::super::TextTab;
-use super::super::testing::{open_window, selected_tab, text_pane_config};
+use super::super::testing::{open_window, selected_tab, vim_config};
 use super::open_path;
 use crate::actions::{OpenFind, ToggleReadOnly};
 use crate::host::JobKind;
@@ -48,7 +48,7 @@ fn open_window_in<'a>(
     Entity<TextTab>,
     &'a mut VisualTestContext,
 ) {
-    let mut config = text_pane_config();
+    let mut config = vim_config();
     configure(&mut config);
     let (workspace, cx) = open_window(cx, host, None, config);
     open_path(&workspace, cx, path);
@@ -346,7 +346,7 @@ fn write_quit_with_changes_neither_overwrites_nor_closes(cx: &mut TestAppContext
 #[gpui_kit::test]
 fn write_quit_without_changes_closes_without_writing(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "abc\n"));
-    let (workspace, cx) = open_window(cx, &host, None, text_pane_config());
+    let (workspace, cx) = open_window(cx, &host, None, vim_config());
     for command in [":x<enter>", "ZZ", ":wq<enter>"] {
         open_path(&workspace, cx, "/w/a.txt");
         let tab = selected_tab(&workspace, cx);

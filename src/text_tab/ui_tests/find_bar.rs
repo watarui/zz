@@ -17,7 +17,7 @@ use zz_core::layout::view::MatchKind;
 use zz_core::vim::ModeKind;
 
 use super::super::TextTab;
-use super::super::testing::{open_window, selected_tab, summary, text_pane_config};
+use super::super::testing::{open_window, selected_tab, summary, vim_config};
 use super::untitled_session;
 use crate::actions::{OpenFind, OpenReplace, ToggleSearchEverywhere};
 use crate::find_bar::{COUNT_DELAY, PATTERN_ID, REPLACEMENT_ID};
@@ -33,7 +33,7 @@ fn open<'a>(
     configure: impl FnOnce(&mut AppConfig),
 ) -> (Entity<TextTab>, &'a mut VisualTestContext) {
     let host = Arc::new(MemoryHost::default());
-    let mut config = text_pane_config();
+    let mut config = vim_config();
     configure(&mut config);
     let (workspace, cx) = open_window(cx, &host, Some(untitled_session(text)), config);
     let tab = selected_tab(&workspace, cx);

@@ -13,7 +13,7 @@ use std::sync::Arc;
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 
 use super::super::TextTab;
-use super::super::testing::{open_window, selected_tab, text_pane_config};
+use super::super::testing::{open_window, selected_tab, vim_config};
 use super::{open_path, untitled_session};
 use crate::host::memory::MemoryHost;
 use crate::test_support::keys;
@@ -31,7 +31,7 @@ fn open_in<'a>(
     Entity<TextTab>,
     &'a mut VisualTestContext,
 ) {
-    let (workspace, cx) = open_window(cx, host, None, text_pane_config());
+    let (workspace, cx) = open_window(cx, host, None, vim_config());
     open_path(&workspace, cx, path);
     let tab = selected_tab(&workspace, cx);
     (workspace, tab, cx)
@@ -43,7 +43,7 @@ fn open_untitled<'a>(
     host: &Arc<MemoryHost>,
     text: &str,
 ) -> (Entity<TextTab>, &'a mut VisualTestContext) {
-    let (workspace, cx) = open_window(cx, host, Some(untitled_session(text)), text_pane_config());
+    let (workspace, cx) = open_window(cx, host, Some(untitled_session(text)), vim_config());
     let tab = selected_tab(&workspace, cx);
     (tab, cx)
 }

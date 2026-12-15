@@ -113,7 +113,7 @@ const SETTINGS: &str = "/settings/zz/config.toml";
 
 /// 暗いテーマにした設定（タブはテキストのタブで開く）
 fn dark() -> AppConfig {
-    let mut config = crate::text_tab::testing::text_pane_config();
+    let mut config = crate::text_tab::testing::vim_config();
     config.theme.appearance = Appearance::Dark;
     config
 }

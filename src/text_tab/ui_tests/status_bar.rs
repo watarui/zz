@@ -12,7 +12,7 @@ use zz_core::vim::ModeKind;
 
 use super::super::TextTab;
 use super::super::status_bar::{NEW_FILE_ID, POSITION_ID, SUMMARY_ID};
-use super::super::testing::{open_window, selected_tab, summary, text_pane_config};
+use super::super::testing::{open_window, selected_tab, summary, vim_config};
 use super::{open_file, untitled_session};
 use crate::actions::ToggleReadOnly;
 use crate::host::memory::MemoryHost;
@@ -24,7 +24,7 @@ fn open<'a>(
     text: &str,
 ) -> (Entity<TextTab>, &'a mut VisualTestContext) {
     let host = Arc::new(MemoryHost::default());
-    let (workspace, cx) = open_window(cx, &host, Some(untitled_session(text)), text_pane_config());
+    let (workspace, cx) = open_window(cx, &host, Some(untitled_session(text)), vim_config());
     let tab = selected_tab(&workspace, cx);
     (tab, cx)
 }
@@ -140,7 +140,7 @@ fn clicking_the_read_only_icon_makes_the_tab_read_only(cx: &mut TestAppContext) 
 /// 改行コードのメニューで選んだ改行コードを付帯情報に渡し、保存するとその改行コードで書く
 #[gpui_kit::test]
 fn the_line_ending_menu_chooses_how_the_file_is_saved(cx: &mut TestAppContext) {
-    let (host, _, tab, cx) = open_file(cx, "/w/a.txt", "a\nb\n", text_pane_config());
+    let (host, _, tab, cx) = open_file(cx, "/w/a.txt", "a\nb\n", vim_config());
     let crlf = LineEnding::ALL
         .iter()
         .position(|ending| *ending == LineEnding::Crlf)
@@ -237,7 +237,7 @@ fn an_untitled_tab_has_no_new_file_mark(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn a_new_file_shows_its_mark_until_it_is_saved(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
-    let (workspace, cx) = open_window(cx, &host, None, text_pane_config());
+    let (workspace, cx) = open_window(cx, &host, None, vim_config());
     keys(cx, ":e /w/sub/new.txt<enter>");
     cx.run_until_parked();
     let tab = selected_tab(&workspace, cx);
@@ -276,7 +276,7 @@ fn open_in<'a>(
     host: &Arc<MemoryHost>,
     path: &str,
 ) -> (Entity<TextTab>, &'a mut VisualTestContext) {
-    let (workspace, cx) = open_window(cx, host, None, text_pane_config());
+    let (workspace, cx) = open_window(cx, host, None, vim_config());
     super::open_path(&workspace, cx, path);
     let tab = selected_tab(&workspace, cx);
     (tab, cx)
@@ -299,7 +299,7 @@ fn line_ending_button(cx: &mut VisualTestContext) -> Option<String> {
 /// 文字コードのメニューで選んだ文字コードを付帯情報に渡し、保存するとその文字コードで書く（中身は変えない）
 #[gpui_kit::test]
 fn the_encoding_menu_chooses_how_the_file_is_saved(cx: &mut TestAppContext) {
-    let (host, _, tab, cx) = open_file(cx, "/w/a.txt", "あ\n", text_pane_config());
+    let (host, _, tab, cx) = open_file(cx, "/w/a.txt", "あ\n", vim_config());
     // 見出し（0）のあとに保存する文字コード
     choose(
         cx,
@@ -316,7 +316,7 @@ fn the_encoding_menu_chooses_how_the_file_is_saved(cx: &mut TestAppContext) {
 /// 文字コードの項目のツールチップは、保存する文字コードだと言う 1 行
 #[gpui_kit::test]
 fn the_encoding_tooltip_says_it_is_the_encoding_for_saving(cx: &mut TestAppContext) {
-    let (_, _, _tab, cx) = open_file(cx, "/w/a.txt", "あ\n", text_pane_config());
+    let (_, _, _tab, cx) = open_file(cx, "/w/a.txt", "あ\n", vim_config());
     render(cx);
     let tooltip = cx.update(|window, _| window.find("encoding").description().map(str::to_string));
     assert_eq!(tooltip.as_deref(), Some("Encoding for saving"));
@@ -379,7 +379,7 @@ fn choosing_crlf_for_a_mixed_file_makes_every_line_crlf(cx: &mut TestAppContext)
 /// メニューで選んだあとも、キーは本文（Vim）に届く
 #[gpui_kit::test]
 fn keys_reach_the_text_again_after_choosing_from_a_menu(cx: &mut TestAppContext) {
-    let (_, _, tab, cx) = open_file(cx, "/w/a.txt", "abc\n", text_pane_config());
+    let (_, _, tab, cx) = open_file(cx, "/w/a.txt", "abc\n", vim_config());
     choose(
         cx,
         "line-ending",
@@ -421,7 +421,7 @@ fn the_language_menu_switches_a_csv_between_table_and_text_view(cx: &mut TestApp
 /// ほかの言語を選ぶと、その言語として色を付け直す（中身は変えない）
 #[gpui_kit::test]
 fn the_language_menu_changes_the_language_of_the_tab(cx: &mut TestAppContext) {
-    let (_, _, tab, cx) = open_file(cx, "/w/notes.txt", "{\"a\": 1}\n", text_pane_config());
+    let (_, _, tab, cx) = open_file(cx, "/w/notes.txt", "{\"a\": 1}\n", vim_config());
     choose_language(cx, "JSON");
     assert_eq!(tab.read_with(cx, |tab, _| tab.language_name()), "JSON");
     assert_eq!(text(&tab, cx), "{\"a\": 1}\n");
@@ -460,7 +460,7 @@ fn selecting_shows_the_cursor_position(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn selecting_without_vim_shows_the_caret_position(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
-    let mut config = text_pane_config();
+    let mut config = vim_config();
     config.keymap = zz_core::config::KeyStyle::Plain;
     let (workspace, cx) = open_window(cx, &host, Some(untitled_session("hello world\n")), config);
     let tab = selected_tab(&workspace, cx);
@@ -516,7 +516,7 @@ fn the_badge_follows_each_vim_mode(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn the_badge_has_no_mode_when_vim_is_off(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
-    let mut config = text_pane_config();
+    let mut config = vim_config();
     config.keymap = zz_core::config::KeyStyle::Plain;
     let (workspace, cx) = open_window(cx, &host, Some(untitled_session("one\n")), config);
     let tab = selected_tab(&workspace, cx);

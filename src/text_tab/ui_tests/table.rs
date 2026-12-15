@@ -30,7 +30,7 @@ use zz_core::sheet::found::Hit;
 use zz_core::vim::{ModeKind, Toggle, VimOption};
 
 use super::super::TextTab;
-use super::super::testing::{open_window, selected_tab, summary, text_pane_config};
+use super::super::testing::{open_window, selected_tab, summary, vim_config};
 use super::{file_text, message, mode, open_path, text};
 use crate::actions::{OpenFilter, OpenSort, ToggleReadOnly, ToggleSearchEverywhere, ToggleTable};
 use crate::find_bar::{PATTERN_ID, REPLACEMENT_ID};
@@ -54,7 +54,7 @@ fn open_csv<'a>(
     text: &str,
     configure: impl FnOnce(&mut AppConfig),
 ) -> (Arc<MemoryHost>, Entity<TextTab>, &'a mut VisualTestContext) {
-    let mut config = text_pane_config();
+    let mut config = vim_config();
     config.csv.table = false;
     configure(&mut config);
     let host = Arc::new(MemoryHost::default().with_file(PATH, text));
@@ -70,7 +70,7 @@ fn open_table<'a>(
     text: &str,
     configure: impl FnOnce(&mut AppConfig),
 ) -> (Arc<MemoryHost>, Entity<TextTab>, &'a mut VisualTestContext) {
-    let mut config = text_pane_config();
+    let mut config = vim_config();
     configure(&mut config);
     let host = Arc::new(MemoryHost::default().with_file(PATH, text));
     let (workspace, cx) = open_window(cx, &host, None, config);
@@ -101,7 +101,7 @@ fn open_restored<'a>(
         save_temporaries: Vec::new(),
     };
     let host = Arc::new(MemoryHost::default());
-    let (workspace, cx) = open_window(cx, &host, Some(session), text_pane_config());
+    let (workspace, cx) = open_window(cx, &host, Some(session), vim_config());
     let tab = selected_tab(&workspace, cx);
     (tab, cx)
 }
@@ -110,7 +110,7 @@ fn open_restored<'a>(
 fn table_snapshot(
     change: impl FnOnce(&mut Document, &AppConfig),
 ) -> zz_core::app::document::Snapshot {
-    let config = text_pane_config();
+    let config = vim_config();
     let mut document = Document::untitled();
     let csv = crate::languages::current()
         .by_name("CSV")
@@ -284,7 +284,7 @@ fn the_language_menu_chooses_table_or_text(cx: &mut TestAppContext) {
 /// 表にしていたタブは、セッションから戻すと表で開き、残したカーソルのセルにいる
 #[gpui_kit::test]
 fn a_table_tab_restored_from_the_session_opens_the_table(cx: &mut TestAppContext) {
-    let config = text_pane_config();
+    let config = vim_config();
     let mut document = Document::untitled();
     let csv = crate::languages::current()
         .by_name("CSV")
@@ -350,7 +350,7 @@ fn the_palette_language_chooses_table_or_text(cx: &mut TestAppContext) {
 /// CSV / TSV でなければ、表にできないと知らせる
 #[gpui_kit::test]
 fn only_csv_and_tsv_can_be_tables(cx: &mut TestAppContext) {
-    let mut config = text_pane_config();
+    let mut config = vim_config();
     config.csv.table = false;
     let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", TABLE));
     let (workspace, cx) = open_window(cx, &host, None, config);
@@ -872,7 +872,7 @@ fn leaving_the_tab_ends_the_table_selection(cx: &mut TestAppContext) {
 fn turning_vim_off_in_the_config_changes_the_table_keys(cx: &mut TestAppContext) {
     let (_, tab, cx) = open_table(cx, TABLE, |_| {});
     keys(cx, "j");
-    let mut config = text_pane_config();
+    let mut config = vim_config();
     plain(&mut config);
     cx.update(|window, cx| tab.update(cx, |tab, cx| tab.set_config(config, window, cx)));
     // Vim を使わないときは、j は文字
@@ -885,7 +885,7 @@ fn turning_vim_off_in_the_config_changes_the_table_keys(cx: &mut TestAppContext)
 fn turning_the_table_off_in_the_config_returns_to_text(cx: &mut TestAppContext) {
     let (_, tab, cx) = open_csv(cx, TABLE, |_| {});
     let set_table = |cx: &mut VisualTestContext, table: bool| {
-        let mut config = text_pane_config();
+        let mut config = vim_config();
         config.csv.table = table;
         cx.update(|window, cx| tab.update(cx, |tab, cx| tab.set_config(config, window, cx)));
     };

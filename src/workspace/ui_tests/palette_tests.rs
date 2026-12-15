@@ -484,7 +484,7 @@ fn go_to_file_selects_an_open_tab_and_previews_its_unsaved_text(cx: &mut TestApp
         selected: Some(TabId::new(1)),
         save_temporaries: Vec::new(),
     };
-    let config = crate::text_tab::testing::text_pane_config();
+    let config = crate::text_tab::testing::vim_config();
     let (workspace, cx) = open_with(cx, &host, Some(session), config);
     keys(cx, "x");
     act(cx, GoToFile);

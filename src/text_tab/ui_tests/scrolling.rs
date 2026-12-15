@@ -16,7 +16,7 @@ use zz_core::app::screen::SCROLL_MARGIN;
 use zz_core::config::{AppConfig, KeyStyle};
 
 use super::super::TextTab;
-use super::super::testing::{open_window, selected_tab, summary, text_pane_config};
+use super::super::testing::{open_window, selected_tab, summary, vim_config};
 use super::find_bar::find_and_replace;
 use super::untitled_session;
 use crate::actions::{OpenFind, ToggleSoftWrap};
@@ -30,7 +30,7 @@ fn open<'a>(
     configure: impl FnOnce(&mut AppConfig),
 ) -> (Entity<TextTab>, &'a mut VisualTestContext) {
     let host = Arc::new(MemoryHost::default());
-    let mut config = text_pane_config();
+    let mut config = vim_config();
     configure(&mut config);
     let (workspace, cx) = open_window(cx, &host, Some(untitled_session(text)), config);
     let tab = selected_tab(&workspace, cx);

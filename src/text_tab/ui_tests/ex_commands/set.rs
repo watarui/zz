@@ -12,7 +12,7 @@ use zz_core::layout::scroll::SoftWrap;
 use zz_core::layout::view::Invisibles;
 
 use super::super::super::TextTab;
-use super::super::super::testing::{summary, text_pane_config};
+use super::super::super::testing::{summary, vim_config};
 use super::super::text;
 use super::{info, notice, open, open_in};
 use crate::host::memory::MemoryHost;
@@ -45,7 +45,7 @@ fn gutter_width(tab: &Entity<TextTab>, cx: &mut VisualTestContext) -> f32 {
 /// 設定を読み直す（テキストのタブで開く既定の設定）
 fn reload_settings(tab: &Entity<TextTab>, cx: &mut VisualTestContext) {
     cx.update(|window, cx| {
-        tab.update(cx, |tab, cx| tab.set_config(text_pane_config(), window, cx));
+        tab.update(cx, |tab, cx| tab.set_config(vim_config(), window, cx));
     });
     cx.run_until_parked();
 }

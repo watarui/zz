@@ -13,7 +13,7 @@ use zz_core::config::{AppConfig, CursorBlinking};
 use zz_core::layout::cursor::CursorFrame;
 
 use super::super::TextTab;
-use super::super::testing::{open_window, selected_tab, text_pane_config};
+use super::super::testing::{open_window, selected_tab, vim_config};
 use super::untitled_session;
 use crate::host::memory::MemoryHost;
 use crate::test_support::{keys, render, settle_frames};
@@ -24,7 +24,7 @@ fn open_blinking(
     blinking: CursorBlinking,
 ) -> (Entity<TextTab>, &mut VisualTestContext) {
     let host = Arc::new(MemoryHost::default());
-    let mut config: AppConfig = text_pane_config();
+    let mut config: AppConfig = vim_config();
     config.cursor.blinking = blinking;
     let (workspace, cx) = open_window(cx, &host, Some(untitled_session("one\ntwo\n")), config);
     let tab = selected_tab(&workspace, cx);

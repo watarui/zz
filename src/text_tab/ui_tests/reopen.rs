@@ -18,7 +18,7 @@ use zz_core::git::{Commit, FileStatus, GitInfo, Head};
 use zz_core::layout::view::ChangeKind;
 
 use super::super::TextTab;
-use super::super::testing::{open_window, selected_tab, summary, text_pane_config};
+use super::super::testing::{open_window, selected_tab, summary, vim_config};
 use super::{open_path, untitled_session};
 use crate::actions::{CompareWithHead, ToggleReadOnly};
 use crate::host::memory::MemoryHost;
@@ -64,7 +64,7 @@ fn open_in(
     host: MemoryHost,
 ) -> (Arc<MemoryHost>, Entity<TextTab>, &mut VisualTestContext) {
     let host = Arc::new(host);
-    let (workspace, cx) = open_window(cx, &host, None, text_pane_config());
+    let (workspace, cx) = open_window(cx, &host, None, vim_config());
     open_path(&workspace, cx, "/w/a.txt");
     let tab = selected_tab(&workspace, cx);
     (host, tab, cx)
@@ -181,12 +181,7 @@ fn reopening_a_removed_file_keeps_the_text_and_reports_why(cx: &mut TestAppConte
 #[gpui_kit::test]
 fn the_encoding_menu_of_an_untitled_tab_has_no_reopen_items(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
-    let (_workspace, cx) = open_window(
-        cx,
-        &host,
-        Some(untitled_session("memo\n")),
-        text_pane_config(),
-    );
+    let (_workspace, cx) = open_window(cx, &host, Some(untitled_session("memo\n")), vim_config());
     cx.update(|window, cx| window.click("encoding", cx));
     cx.run_until_parked();
     cx.update(|window, _| {
@@ -208,12 +203,7 @@ fn the_encoding_menu_of_an_untitled_tab_has_no_reopen_items(cx: &mut TestAppCont
 #[gpui_kit::test]
 fn file_ops_on_an_untitled_tab_say_it_has_not_been_saved(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
-    let (workspace, cx) = open_window(
-        cx,
-        &host,
-        Some(untitled_session("memo\n")),
-        text_pane_config(),
-    );
+    let (workspace, cx) = open_window(cx, &host, Some(untitled_session("memo\n")), vim_config());
     let tab = selected_tab(&workspace, cx);
     for op in [FileOp::Reopen(TextEncoding::ShiftJis), FileOp::Reload] {
         file_op(&tab, op, cx);
@@ -311,7 +301,7 @@ fn reopened_in_head(
             .with_git_status("/w/a.txt", in_head())
             .with_git_head("/w/a.txt", &EUC_OR_SJIS),
     );
-    let (workspace, cx) = open_window(cx, &host, None, text_pane_config());
+    let (workspace, cx) = open_window(cx, &host, None, vim_config());
     open_path(&workspace, cx, "/w/a.txt");
     let tab = selected_tab(&workspace, cx);
     assert_eq!(text(&tab, cx), "あい\n", "判別では EUC-JP");
@@ -326,7 +316,7 @@ fn reopened_in_head(
 fn head_is_read_in_the_encoding_the_tab_was_reopened_with(cx: &mut TestAppContext) {
     let (_, tab, cx) = reopened_in_head(cx);
     for on in [false, true] {
-        let mut config = text_pane_config();
+        let mut config = vim_config();
         config.editor.change_marks = on;
         cx.update(|window, cx| tab.update(cx, |tab, cx| tab.set_config(config, window, cx)));
         cx.run_until_parked();

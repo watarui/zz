@@ -617,7 +617,7 @@ fn discard_while_a_failing_write<'a>(
             .with_unwritable("/w/b.txt")
             .with_unwritable("/w/copy.txt"),
     );
-    let config = crate::text_tab::testing::text_pane_config();
+    let config = crate::text_tab::testing::vim_config();
     let (workspace, cx) = open_with(cx, &host, None, config);
     open_path(&workspace, cx, "/w/a.txt");
     open_path(&workspace, cx, "/w/b.txt");

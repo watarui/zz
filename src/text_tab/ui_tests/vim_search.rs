@@ -19,7 +19,7 @@ use zz_core::pattern::{CaseSensitivity, PatternKind};
 use zz_core::vim::ModeKind;
 
 use super::super::TextTab;
-use super::super::testing::{open_window, selected_tab, summary, text_pane_config};
+use super::super::testing::{open_window, selected_tab, summary, vim_config};
 use super::untitled_session;
 use crate::actions::OpenFind;
 use crate::find_bar::{PATTERN_ID, REPLACEMENT_ID};
@@ -32,7 +32,7 @@ fn open<'a>(
     text: &str,
 ) -> (Entity<TextTab>, &'a mut VisualTestContext) {
     let host = Arc::new(MemoryHost::default());
-    let (workspace, cx) = open_window(cx, &host, Some(untitled_session(text)), text_pane_config());
+    let (workspace, cx) = open_window(cx, &host, Some(untitled_session(text)), vim_config());
     let tab = selected_tab(&workspace, cx);
     (tab, cx)
 }

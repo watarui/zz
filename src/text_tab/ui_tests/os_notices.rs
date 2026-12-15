@@ -12,7 +12,7 @@ use zz_core::app::status_notice::Severity;
 use zz_core::config::AppConfig;
 
 use super::super::TextTab;
-use super::super::testing::{open_window, selected_tab, text_pane_config};
+use super::super::testing::{open_window, selected_tab, vim_config};
 use super::open_path;
 use crate::actions::ToggleReadOnly;
 use crate::host::memory::MemoryHost;
@@ -22,7 +22,7 @@ use crate::test_support::{act, keys};
 const BLOCKED: &str = "Cannot edit: the tab is read-only";
 
 fn os_notifications() -> AppConfig {
-    let mut config = text_pane_config();
+    let mut config = vim_config();
     config.window.os_notifications = true;
     config
 }
@@ -94,7 +94,7 @@ fn info_notices_are_not_posted(cx: &mut TestAppContext) {
 /// 設定が OFF（既定）なら出さない
 #[gpui_kit::test]
 fn nothing_is_posted_by_default(cx: &mut TestAppContext) {
-    let (host, tab, cx) = open_file(cx, text_pane_config());
+    let (host, tab, cx) = open_file(cx, vim_config());
     edit_read_only(cx);
     assert_eq!(
         message(&tab, cx),

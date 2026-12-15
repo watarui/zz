@@ -471,7 +471,7 @@ fn the_top_line_of_a_text_tab_is_written_to_the_session(cx: &mut TestAppContext)
         text
     });
     let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", &text));
-    let config = crate::text_tab::testing::text_pane_config();
+    let config = crate::text_tab::testing::vim_config();
     let (workspace, cx) = crate::text_tab::testing::open_window(cx, &host, None, config);
     open_path(&workspace, cx, "/w/a.txt");
     crate::test_support::keys(cx, "7<c-e>");

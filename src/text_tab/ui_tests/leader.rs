@@ -9,7 +9,7 @@ use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 use zz_core::app::find::BarState;
 
 use super::super::TextTab;
-use super::super::testing::{open_window, selected_tab, summary, text_pane_config};
+use super::super::testing::{open_window, selected_tab, summary, vim_config};
 use super::{open_path, untitled_session};
 use crate::host::memory::MemoryHost;
 use crate::table_pane::TableOwner as _;
@@ -24,7 +24,7 @@ fn state(tab: &Entity<TextTab>, cx: &mut VisualTestContext) -> BarState {
 fn space_slash_opens_the_find_bar_in_the_table(cx: &mut TestAppContext) {
     const PATH: &str = "/w/a.csv";
     let host = Arc::new(MemoryHost::default().with_file(PATH, "a,b,c\nd,e,f\ng,h,i\n"));
-    let (workspace, cx) = open_window(cx, &host, None, text_pane_config());
+    let (workspace, cx) = open_window(cx, &host, None, vim_config());
     open_path(&workspace, cx, PATH);
     let tab = selected_tab(&workspace, cx);
     keys(cx, "j<space>/");
@@ -39,7 +39,7 @@ fn space_slash_opens_the_find_bar_in_the_table(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn without_the_leader_space_moves_right(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
-    let mut config = text_pane_config();
+    let mut config = vim_config();
     config.vim.leader = None;
     let (workspace, cx) = open_window(cx, &host, Some(untitled_session("one\n")), config);
     let tab = selected_tab(&workspace, cx);

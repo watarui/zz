@@ -14,7 +14,7 @@ use zz_core::app::status_notice::Severity;
 use zz_core::config::{AppConfig, FinalNewline};
 
 use super::super::TextTab;
-use super::super::testing::{open_window, selected_tab, text_pane_config};
+use super::super::testing::{open_window, selected_tab, vim_config};
 use super::open_path;
 use crate::host::JobKind;
 use crate::host::memory::MemoryHost;
@@ -44,7 +44,7 @@ fn open_in<'a>(
     Entity<TextTab>,
     &'a mut VisualTestContext,
 ) {
-    let mut config = text_pane_config();
+    let mut config = vim_config();
     configure(&mut config);
     let (workspace, cx) = open_window(cx, host, None, config);
     open_path(&workspace, cx, "/w/a.txt");

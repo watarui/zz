@@ -21,7 +21,7 @@ use zz_core::text::TextSource as _;
 use zz_core::vim::{ModeKind, Toggle, VimOption};
 
 use super::super::TextTab;
-use super::super::testing::{open_alone, open_window, selected_tab, summary, text_pane_config};
+use super::super::testing::{open_alone, open_window, selected_tab, summary, vim_config};
 use super::{message, open_file, text};
 use crate::actions::{FindNext, OpenFind, OpenReplace, SelectNextOccurrence, TogglePreview};
 use crate::host::memory::MemoryHost;
@@ -49,7 +49,7 @@ fn open<'a>(
     cx: &'a mut TestAppContext,
     text: &str,
 ) -> (Arc<MemoryHost>, Entity<TextTab>, &'a mut VisualTestContext) {
-    let (host, _, tab, cx) = open_file(cx, PATH, text, text_pane_config());
+    let (host, _, tab, cx) = open_file(cx, PATH, text, vim_config());
     (host, tab, cx)
 }
 
@@ -60,7 +60,7 @@ fn open_without_vim<'a>(
 ) -> (Entity<TextTab>, &'a mut VisualTestContext) {
     let config = AppConfig {
         keymap: KeyStyle::Plain,
-        ..text_pane_config()
+        ..vim_config()
     };
     let (_, _, tab, cx) = open_file(cx, PATH, text, config);
     (tab, cx)
@@ -186,7 +186,7 @@ fn open_disposable<'a>(
     text: &str,
 ) -> (Entity<TextTab>, &'a mut VisualTestContext) {
     let host = Arc::new(MemoryHost::default());
-    let config = text_pane_config();
+    let config = vim_config();
     let markdown = crate::languages::current()
         .by_name("Markdown")
         .unwrap_or_default();
@@ -285,7 +285,7 @@ fn q_closes_a_disposable_tab_in_the_preview(cx: &mut TestAppContext) {
 /// Markdown でないタブでは、切り替えずに知らせる（メニューとパレットには出しているので）
 #[gpui_kit::test]
 fn a_tab_that_is_not_markdown_only_tells(cx: &mut TestAppContext) {
-    let (_, _, tab, cx) = open_file(cx, "/w/a.txt", NOTES, text_pane_config());
+    let (_, _, tab, cx) = open_file(cx, "/w/a.txt", NOTES, vim_config());
     act(cx, TogglePreview);
     assert!(!previews(&tab, cx));
     assert_eq!(
@@ -297,7 +297,7 @@ fn a_tab_that_is_not_markdown_only_tells(cx: &mut TestAppContext) {
 /// `:set preview` も、Markdown でないタブでは知らせるだけ
 #[gpui_kit::test]
 fn set_preview_in_a_tab_that_is_not_markdown_only_tells(cx: &mut TestAppContext) {
-    let (_, _, tab, cx) = open_file(cx, "/w/a.txt", NOTES, text_pane_config());
+    let (_, _, tab, cx) = open_file(cx, "/w/a.txt", NOTES, vim_config());
     keys(cx, ":set preview<enter>");
     assert!(!previews(&tab, cx));
     assert_eq!(
@@ -312,7 +312,7 @@ fn a_tab_kept_in_the_preview_comes_back_in_a_text_tab_in_the_preview(cx: &mut Te
     let path = std::path::PathBuf::from(PATH);
     let decoded = zz_core::encoding::decode(NOTES.as_bytes()).unwrap();
     let language = crate::languages::detect(&path, NOTES);
-    let config = text_pane_config();
+    let config = vim_config();
     let mut document = Document::from_file(path, &decoded, language, KnownDisk::Unknown);
     let _ = document.handle(
         DocumentEvent::SetOption(VimOption::Preview, Toggle::On),
@@ -399,7 +399,7 @@ fn the_code_highlighter_is_kept_until_the_theme_changes(cx: &mut TestAppContext)
             .expect("描いたのにコードブロックの色付けがない")
     };
     let apply = |appearance, cx: &mut VisualTestContext| {
-        let mut config = text_pane_config();
+        let mut config = vim_config();
         config.theme.appearance = appearance;
         cx.update(|window, cx| crate::theme::apply(&config, window, cx));
     };
