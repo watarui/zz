@@ -136,6 +136,58 @@ fn a_read_only_tab_opens_in_a_text_tab_with_the_setting(cx: &mut TestAppContext)
     assert_eq!(text(&tab, cx), "memo");
 }
 
+// ---- 大きいテキスト ----
+
+/// 大きいプレーンテキストを開いたときの知らせ（Vim を使うとき。色はもともとないので挙げない）
+const LARGE_PLAIN_TEXT: &str =
+    "Large text: soft wrap and invisibles are off. To turn on: :set wrap, :set list";
+
+/// 同じ（色のある言語）
+const LARGE_TEXT: &str = "Large text: soft wrap, invisibles and syntax highlighting are off. To turn on: :set wrap, :set list, :set syntax";
+
+/// [`zz_core::app::document::LARGE_TEXT_BYTES`] を超える、短い行のテキスト
+fn large_text(line: &str) -> String {
+    line.repeat(zz_core::app::document::LARGE_TEXT_BYTES / line.len() + 1)
+}
+
+/// 大きいファイルを開くと、文書の画面と同じく、切ったものと戻し方を知らせる
+#[gpui_kit::test]
+fn a_large_file_tells_what_is_turned_off(cx: &mut TestAppContext) {
+    let (_, _, tab, cx) = open_file(
+        cx,
+        "/w/a.txt",
+        &large_text("line of text\n"),
+        text_pane_config(),
+    );
+    assert_eq!(message(&tab, cx).as_deref(), Some(LARGE_PLAIN_TEXT));
+}
+
+/// 色のある言語の大きいファイルでは、色付けを切ったことも知らせる
+#[gpui_kit::test]
+fn a_large_code_file_also_tells_that_highlighting_is_off(cx: &mut TestAppContext) {
+    let (_, _, tab, cx) = open_file(
+        cx,
+        "/w/a.rs",
+        &large_text("fn main() {}\n"),
+        text_pane_config(),
+    );
+    assert_eq!(message(&tab, cx).as_deref(), Some(LARGE_TEXT));
+}
+
+/// セッションから戻した大きい無題のタブも、同じく知らせる
+#[gpui_kit::test]
+fn a_large_tab_restored_from_the_session_tells_what_is_turned_off(cx: &mut TestAppContext) {
+    let (_, tab, cx) = open_text(cx, &large_text("line of text\n"));
+    assert_eq!(message(&tab, cx).as_deref(), Some(LARGE_PLAIN_TEXT));
+}
+
+/// 小さいファイルでは知らせない
+#[gpui_kit::test]
+fn a_small_file_tells_nothing_on_opening(cx: &mut TestAppContext) {
+    let (_, _, tab, cx) = open_file(cx, "/w/a.rs", "fn main() {}\n", text_pane_config());
+    assert_eq!(message(&tab, cx), None);
+}
+
 /// 残した無題のタブはテキストのタブで戻り、本文の画面が描き、本文をセッションに残し直す
 #[gpui_kit::test]
 fn a_restored_untitled_tab_keeps_its_text_in_the_session(cx: &mut TestAppContext) {

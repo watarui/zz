@@ -221,6 +221,10 @@ impl TextTab {
         };
         this.send_text(cx);
         this.show_selections(cx);
+        // テキストが重ければ、文書の画面と同じく、切ったものと戻し方を知らせる
+        if let Some(notice) = this.document.opening_notice(&this.config) {
+            this.notice(notice);
+        }
         // 残したいちばん上の行から描き、そこからカーソルが見えなければ見える所までスクロールする
         this.pane.update(cx, |pane, cx| {
             pane.scroll_to_line(top_line, cx);
