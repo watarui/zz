@@ -63,6 +63,8 @@ mod list_keys_tests;
 #[cfg(test)]
 mod normal_tests;
 #[cfg(test)]
+mod outside_command_line_tests;
+#[cfg(test)]
 mod outside_tests;
 #[cfg(test)]
 mod tests;
@@ -1364,22 +1366,7 @@ impl HeadlessEditor {
                 let typed = self.typed_command.clone();
                 self.handle(Event::CommandLineChanged(typed.as_str().into()))
             }
-            Key::Enter => {
-                let typed = std::mem::take(&mut self.typed_command);
-                match self.dispatch(Event::CommandLineSubmitted(typed.as_str().into())) {
-                    // 確定した `:norm` が押したキーを止めた
-                    Ok(Dispatched {
-                        handled,
-                        normal: NormalKeys::Blocked,
-                        ..
-                    }) => {
-                        requests.extend(handled.requests);
-                        return Taken::Blocked;
-                    }
-                    Ok(dispatched) => dispatched.handled,
-                    Err(Blocked) => return Taken::Blocked,
-                }
-            }
+            Key::Enter => return self.submit_typed(requests),
             Key::Escape | Key::Backspace => {
                 requests.extend(self.cancel_command_line());
                 return Taken::CommandLine;
@@ -1388,6 +1375,64 @@ impl HeadlessEditor {
         };
         requests.extend(handled.requests);
         Taken::CommandLine
+    }
+
+    /// 打ってある文字列でコマンドラインを確定する（Enter）。当てなかった依頼は `requests` に足す。確定したコマンドの
+    /// テキストを変える操作か、`:norm` が押したキーを止めたら [`Taken::Blocked`]
+    fn submit_typed(&mut self, requests: &mut Vec<VimEffect>) -> Taken {
+        let typed = std::mem::take(&mut self.typed_command);
+        match self.dispatch(Event::CommandLineSubmitted(typed.as_str().into())) {
+            // 確定した `:norm` が押したキーを止めた
+            Ok(Dispatched {
+                handled,
+                normal: NormalKeys::Blocked,
+                ..
+            }) => {
+                requests.extend(handled.requests);
+                Taken::Blocked
+            }
+            Ok(dispatched) => {
+                requests.extend(dispatched.handled.requests);
+                Taken::CommandLine
+            }
+            Err(Blocked) => Taken::Blocked,
+        }
+    }
+
+    /// 入力欄を呼ぶ側が持つコマンドライン（`:` のパレット・検索バーで打つ `/` `?`）の、打ってある文字列が `text` に
+    /// 変わった（キーで打ったときの [`Self::press`] の代わり。`/` `?` なら、開いた所から探して一致へ動く）。
+    /// コマンドラインのモードでなければ何もしない。返すのは、当てなかった依頼
+    pub fn change_command_line(&mut self, text: &str) -> Vec<VimEffect> {
+        if self.mode() != ModeKind::CommandLine {
+            return Vec::new();
+        }
+        text.clone_into(&mut self.typed_command);
+        self.handle(Event::CommandLineChanged(text.into())).requests
+    }
+
+    /// 入力欄を呼ぶ側が持つコマンドラインを、`text` で確定する（キーで打ったときの Enter と同じ）。コマンドラインの
+    /// モードでなければ何もしない（[`Taken::Nobody`]）
+    pub fn submit_command_line(&mut self, text: &str) -> Pressed {
+        let mut requests = Vec::new();
+        if self.mode() != ModeKind::CommandLine {
+            return Pressed {
+                taken: Taken::Nobody,
+                requests,
+            };
+        }
+        text.clone_into(&mut self.typed_command);
+        let taken = self.submit_typed(&mut requests);
+        Pressed { taken, requests }
+    }
+
+    /// `/` `?` で打ったパターンを、`kind`（文字どおりか正規表現か）と `case`（大文字小文字を区別するか）で読む
+    /// （[`Vim::read_typed_searches`]。検索バーで `/` `?` を打つ画面が、バーの切り替えに合わせる）
+    pub fn read_typed_searches(
+        &mut self,
+        kind: crate::pattern::PatternKind,
+        case: crate::pattern::CaseSensitivity,
+    ) {
+        self.vim.read_typed_searches(kind, case);
     }
 
     /// Vim に `event` を渡し、返った依頼を当てる（Shell と同じく、テキストを変える依頼の全部と、打つモードの間を

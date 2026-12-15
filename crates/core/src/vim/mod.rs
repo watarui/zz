@@ -59,12 +59,20 @@ pub use undo_groups::{StepCut, UndoGroups};
 pub(crate) use ex::{ExCommand, Lines};
 
 use crate::key::{Key, KeyInput, Modifier, VimKey};
-use crate::pattern::Direction;
+use crate::pattern::{CaseSensitivity, Direction, PatternKind};
 use crate::text::TextSource;
 use state::{
-    CommandLineEdit, Highlight, Memory, Mode, OneCommand, Pending, SmartCase, TrailingLine,
-    UndoOrigin,
+    CommandLineEdit, Highlight, Memory, Mode, OneCommand, Pending, TrailingLine, UndoOrigin,
 };
+
+/// `/` `?`（向き `direction`）で打った文字列 `input` のうち、パターンの所。区切り（`/` なら `/`）の後ろのオフセット
+/// （`/foo/e` の `e`）を除く。Vim の確定と同じ読み方（`\` の後ろと `[…]` の中の区切りはパターンのうち）。
+///
+/// 検索バーで打つ `/` `?` の一致を、バーが数えて塗るのに使う
+#[must_use]
+pub fn typed_search_pattern(input: &str, direction: Direction) -> &str {
+    engine::typed_pattern(input, direction)
+}
 
 /// `offset` のある行の最初の空白でない文字（空白だけの行なら最後の文字。`^` と同じ）。改行で終わるテキストの
 /// 後ろの空の行なら、その 1 つ上の行で（Vim はそこを行として数えない）。
@@ -607,24 +615,36 @@ impl Vim {
     ///
     /// 検索のコマンドライン（`/` `?`）を打ち始めたら、入力中のパターン（空なら何も出さない）で、飛ぶ先の一致を
     /// 濃くする。それ以外は直前の検索のパターンで、カーソルのある一致を濃くする（[`SearchHighlight::marks`]）。
-    /// `:nohlsearch` で消してから探し直していなければ `None`
+    /// `:nohlsearch` で消してから探し直していなければ `None`。パターンは、探したときと同じ読み方で読む
     #[must_use]
     pub fn search_highlight(&self) -> Option<SearchHighlight> {
         if let Mode::CommandLine(line) = &self.mode
             && line.prompt != CommandLineKind::Ex
             && let CommandLineEdit::Started { target } = &line.typing
         {
-            let case = self.memory.case.applying(SmartCase::Applies);
+            let reading = self
+                .memory
+                .typed_search
+                .resolve(&line.text, self.memory.case, None);
             let current = highlight::Current::Target(target.clone());
-            return SearchHighlight::new(&line.text, case.sensitivity(&line.text), current);
+            return SearchHighlight::new(&line.text, reading, current);
         }
         let search = self.memory.last_search.as_ref()?;
         if search.highlight == Highlight::Hidden {
             return None;
         }
-        let case = self.memory.case.applying(search.smart_case);
+        let reading = search
+            .reading
+            .resolve(&search.pattern, self.memory.case, None);
         let current = highlight::Current::AtCursor;
-        SearchHighlight::new(&search.pattern, case.sensitivity(&search.pattern), current)
+        SearchHighlight::new(&search.pattern, reading, current)
+    }
+
+    /// `/` `?` で打ったパターンを、`kind`（文字どおりか正規表現か）と `case`（大文字小文字を区別するか）で読む
+    /// （検索バーで `/` `?` を打つ画面が、バーの切り替えに合わせる）。そのあとの `n` `N`・空のパターンの `:s`・
+    /// 検索の強調も、探したときの読み方で読む。決めるまでは Vim の読み方（正規表現で、ignorecase と smartcase）
+    pub fn read_typed_searches(&mut self, kind: PatternKind, case: CaseSensitivity) {
+        self.memory.typed_search = state::VimSearchReading::Fixed { kind, case };
     }
 
     /// 起きたことを受け取って状態を進め、エディタへの依頼を返す

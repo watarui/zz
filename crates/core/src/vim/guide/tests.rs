@@ -26,7 +26,7 @@ use crate::text::shorten::display_width;
 use crate::vim::ModeKind;
 use crate::vim::harness::Harness;
 use crate::vim::state::{
-    Highlight, LastSearch, Mark, Memory, RegisterKind, ReplayStep, SearchSource, SmartCase,
+    Highlight, LastSearch, Mark, Memory, RegisterKind, ReplayStep, SearchSource, VimSearchReading,
 };
 
 /// 待ちに入るキーと、その待ち
@@ -192,7 +192,7 @@ fn waiting_harness(text: &str, prefix: &str) -> Harness {
     memory.last_search = Some(LastSearch {
         pattern: "e".to_string(),
         direction: crate::pattern::Direction::Forward,
-        smart_case: SmartCase::Applies,
+        reading: VimSearchReading::default(),
         highlight: Highlight::Shown,
         source: SearchSource::Typed,
     });

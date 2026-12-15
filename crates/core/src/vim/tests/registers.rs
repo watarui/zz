@@ -10,7 +10,7 @@ use crate::pattern::Direction;
 use crate::vim::effect::VimEffect;
 use crate::vim::state::{
     Highlight, LastSearch, Register, RegisterKind, RegisterName, Registers, Removal, SearchSource,
-    SmartCase, Taken,
+    Taken, VimSearchReading,
 };
 
 /// （前のテキスト, キー, あとのテキスト）。カーソルは `|`
@@ -524,7 +524,7 @@ fn searches_are_given_back_in_vim_syntax() {
     let search = |pattern: &str, direction, source| LastSearch {
         pattern: pattern.to_string(),
         direction,
-        smart_case: SmartCase::Applies,
+        reading: VimSearchReading::default(),
         highlight: Highlight::Shown,
         source,
     };

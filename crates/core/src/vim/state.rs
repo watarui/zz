@@ -1286,7 +1286,8 @@ pub struct MacroRecording {
 pub struct LastSearch {
     pub pattern: String,
     pub direction: Direction,
-    pub smart_case: SmartCase,
+    /// パターンの読み方（`n` `N` `gn`・空のパターンの `:s` `:g`・検索の強調も、これで読む）
+    pub reading: VimSearchReading,
     /// 一致する所を強調表示するか（Vim の 'hlsearch'。`:noh` で消え、次に探すとまた出る）
     pub highlight: Highlight,
     /// パターンをどう作ったか（`"/` を Vim の書き方で返すため）
@@ -1400,6 +1401,46 @@ pub enum SmartCase {
     Ignored,
 }
 
+/// Vim の検索のパターンの読み方（[`LastSearch::reading`]・[`Memory::typed_search`]）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VimSearchReading {
+    /// 正規表現（`regex` の書き方）として読み、大文字小文字は `ignorecase` `smartcase` で決める（[`SmartCase`] が
+    /// `Ignored` なら smartcase を使わない）
+    Options(SmartCase),
+    /// 決めた読み方（文字どおりか正規表現か・大文字小文字を区別するか）。検索バーで打つ `/` `?` は、バーの切り替えで
+    /// 決める
+    Fixed {
+        kind: PatternKind,
+        case: CaseSensitivity,
+    },
+}
+
+impl Default for VimSearchReading {
+    fn default() -> Self {
+        Self::Options(SmartCase::Applies)
+    }
+}
+
+impl VimSearchReading {
+    /// `pattern` を探すときのパターンの種類と大文字小文字の区別。`options` は `ignorecase` `smartcase`。`case` を
+    /// 決めていれば（`:s` のフラグの `i` `I`）、大文字小文字はそれにする
+    #[must_use]
+    pub fn resolve(
+        self,
+        pattern: &str,
+        options: CaseOptions,
+        case: Option<CaseSensitivity>,
+    ) -> (PatternKind, CaseSensitivity) {
+        match self {
+            Self::Options(smart_case) => (
+                PatternKind::Regex,
+                case.unwrap_or_else(|| options.applying(smart_case).sensitivity(pattern)),
+            ),
+            Self::Fixed { kind, case: fixed } => (kind, case.unwrap_or(fixed)),
+        }
+    }
+}
+
 /// `U` で戻す行（Neovim の `b_u_line_ptr` `b_u_line_lnum` `b_u_line_colnr`）
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct LineUndo {
@@ -1459,6 +1500,8 @@ pub struct Memory {
     /// まだなければ空（`~` は何も入れない。Neovim と同じ）
     pub previous_replacement: String,
     pub case: CaseOptions,
+    /// `/` `?` で打ったパターンの読み方（既定は Vim の読み方。検索バーで打つ画面は、バーの切り替えに合わせる）
+    pub typed_search: VimSearchReading,
     /// 記録中のマクロ（`qa` 〜 `q`）
     pub macro_recording: Option<MacroRecording>,
     /// 記録したマクロ（レジスタの名前 `a`〜`z` ごと）

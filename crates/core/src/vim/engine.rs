@@ -69,6 +69,7 @@ mod visual;
 
 pub(super) use block::block_ranges;
 pub(super) use insert::{Erase, erased};
+pub(super) use search::typed_pattern;
 pub(super) use visual::visual_selection;
 
 use std::ops::Range;

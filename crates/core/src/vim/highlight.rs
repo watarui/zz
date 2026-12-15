@@ -11,14 +11,15 @@ use crate::pattern::match_marks::{self, MatchMark};
 use crate::pattern::{CaseSensitivity, Pattern, PatternKind};
 use crate::text::TextSource;
 
-/// 強調表示するパターンと、大文字小文字の区別（ignorecase と smartcase を当てたもの）と、どの一致を
-/// 今いる一致として濃くするか。
+/// 強調表示するパターンと、その読み方（正規表現か文字どおりか・大文字小文字の区別。ignorecase と smartcase や
+/// 検索バーの切り替えを当てたもの）と、どの一致を今いる一致として濃くするか。
 ///
 /// 正規表現は、はじめて [`Self::ranges`] を呼んだときに組み立てて控える。画面は、前に塗ったときと同じ強調表示
 /// なら控えた方で求め直すので、テキストが変わるたびには組み立てない
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SearchHighlight {
     pattern: String,
+    kind: PatternKind,
     case: CaseSensitivity,
     current: Current,
     built: Built,
@@ -49,11 +50,18 @@ pub(super) enum Current {
 }
 
 impl SearchHighlight {
-    /// 空のパターンなら `None`（何も強調しない）
+    /// `pattern` を `reading`（パターンの種類と大文字小文字の区別）で読む強調表示。空のパターンなら `None`（何も
+    /// 強調しない）
     #[must_use]
-    pub(super) fn new(pattern: &str, case: CaseSensitivity, current: Current) -> Option<Self> {
+    pub(super) fn new(
+        pattern: &str,
+        reading: (PatternKind, CaseSensitivity),
+        current: Current,
+    ) -> Option<Self> {
+        let (kind, case) = reading;
         (!pattern.is_empty()).then(|| Self {
             pattern: pattern.to_string(),
+            kind,
             case,
             current,
             built: Built::default(),
@@ -84,7 +92,7 @@ impl SearchHighlight {
         let built = self
             .built
             .0
-            .get_or_init(|| Pattern::new(&self.pattern, PatternKind::Regex, self.case).ok());
+            .get_or_init(|| Pattern::new(&self.pattern, self.kind, self.case).ok());
         let Some(query) = built else {
             return Vec::new();
         };
@@ -127,7 +135,12 @@ mod tests {
     const NONE: [Range<usize>; 0] = [];
 
     fn highlight(pattern: &str) -> SearchHighlight {
-        SearchHighlight::new(pattern, CaseSensitivity::Insensitive, Current::AtCursor).unwrap()
+        SearchHighlight::new(
+            pattern,
+            (PatternKind::Regex, CaseSensitivity::Insensitive),
+            Current::AtCursor,
+        )
+        .unwrap()
     }
 
     #[test]
@@ -174,7 +187,11 @@ mod tests {
         let text = StringText::new("a(b");
         assert_eq!(highlight("(").ranges(&text, 0..1, 100), NONE);
         assert_eq!(
-            SearchHighlight::new("", CaseSensitivity::Sensitive, Current::AtCursor),
+            SearchHighlight::new(
+                "",
+                (PatternKind::Regex, CaseSensitivity::Sensitive),
+                Current::AtCursor
+            ),
             None
         );
     }
@@ -182,8 +199,12 @@ mod tests {
     #[test]
     fn follows_the_case_sensitivity() {
         let text = StringText::new("A a");
-        let sensitive =
-            SearchHighlight::new("a", CaseSensitivity::Sensitive, Current::AtCursor).unwrap();
+        let sensitive = SearchHighlight::new(
+            "a",
+            (PatternKind::Regex, CaseSensitivity::Sensitive),
+            Current::AtCursor,
+        )
+        .unwrap();
         assert_eq!(sensitive.ranges(&text, 0..1, 100), [2..3]);
         assert_eq!(highlight("a").ranges(&text, 0..1, 100), [0..1, 2..3]);
     }
@@ -203,7 +224,7 @@ mod tests {
             limit in 0usize..20,
         ) {
             let buffer = StringText::new(text.clone());
-            let Some(highlight) = SearchHighlight::new(pattern, CaseSensitivity::Insensitive, Current::AtCursor) else {
+            let Some(highlight) = SearchHighlight::new(pattern, (PatternKind::Regex, CaseSensitivity::Insensitive), Current::AtCursor) else {
                 return Ok(());
             };
             let ranges = highlight.ranges(&buffer, first..first + len, limit);
@@ -232,7 +253,7 @@ mod tests {
         ) {
             let buffer = StringText::new(text);
             let Some(highlight) =
-                SearchHighlight::new(pattern, CaseSensitivity::Insensitive, Current::AtCursor)
+                SearchHighlight::new(pattern, (PatternKind::Regex, CaseSensitivity::Insensitive), Current::AtCursor)
             else {
                 return Ok(());
             };
@@ -256,8 +277,12 @@ mod tests {
         use MatchMarkKind::{Current as Now, Match};
         let text = StringText::new("foo bar foo\nbaz foo\n");
         let kinds = |current: Current, cursor: usize| {
-            let highlight =
-                SearchHighlight::new("foo", CaseSensitivity::Insensitive, current).unwrap();
+            let highlight = SearchHighlight::new(
+                "foo",
+                (PatternKind::Regex, CaseSensitivity::Insensitive),
+                current,
+            )
+            .unwrap();
             let ranges = highlight.ranges(&text, 0..2, 100);
             highlight
                 .marks(&ranges, cursor)

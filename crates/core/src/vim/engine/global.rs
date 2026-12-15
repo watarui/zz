@@ -26,14 +26,14 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         matching: Matching,
         command: GlobalCommand,
     ) {
-        let Some((pattern, smart_case)) = self.ex_pattern(pattern) else {
+        let Some((pattern, reading)) = self.ex_pattern(pattern) else {
             return;
         };
         let pattern = pattern.as_str();
         // 中の `:s` が同じパターン（`:g/pat/s//x/`）なら、ここで組み立てたものを使い回す
-        let options = self.case_options(smart_case);
+        let options = self.vim.memory.case;
         let built = &mut self.vim.memory.built_pattern;
-        let Ok(query) = built_vim_query(built, pattern, None, options) else {
+        let Ok(query) = built_vim_query(built, pattern, reading, None, options) else {
             self.notify(Notice::InvalidPattern(pattern.into()));
             return;
         };

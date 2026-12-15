@@ -12,7 +12,9 @@ use crate::vim::effect::{InsertSource, Notice, TabRequest, Toggle, VimEffect};
 use crate::vim::ex::Joining;
 use crate::vim::ex::{CaseOption, ExCommand, Lines, ParseError, ShiftDirection, Substitute};
 use crate::vim::ex_catalog;
-use crate::vim::state::{Highlight, LastSearch, Mode, Operator, SearchSource, SmartCase};
+use crate::vim::state::{
+    Highlight, LastSearch, Mode, Operator, SearchSource, SmartCase, VimSearchReading,
+};
 use crate::vim::text::{Column, VimText};
 
 use super::Step;
@@ -184,37 +186,39 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
 
     /// `:s`。空のパターンは直前の検索のパターン
     fn substitute_with_last_pattern(&mut self, mut substitute: Substitute) {
-        let Some((pattern, smart_case)) = self.ex_pattern(&substitute.pattern) else {
+        let Some((pattern, reading)) = self.ex_pattern(&substitute.pattern) else {
             return;
         };
         substitute.pattern = pattern.into();
-        self.substitute(&substitute, smart_case);
+        self.substitute(&substitute, reading);
         // `:&` で繰り返すのは、パターンを書いた置換（`:&` 自身はフラグを書き換えない）
         self.vim.memory.last_substitute = Some(substitute);
     }
 
     /// `:s` `:g` のパターン。空なら直前の検索のパターン（なければ E35）。使ったパターンを直前の検索にする
-    /// （そのあとの `n` で探せる。向きは変えない。Vim と同じ）。直前の検索を使うなら、smartcase の扱いも引き継ぐ
-    pub(super) fn ex_pattern(&mut self, pattern: &str) -> Option<(String, SmartCase)> {
+    /// （そのあとの `n` で探せる。向きは変えない。Vim と同じ）。直前の検索を使うなら、読み方（smartcase の扱い・
+    /// 検索バーで決めた読み方）も引き継ぐ。打ったパターンは Vim の読み方
+    pub(super) fn ex_pattern(&mut self, pattern: &str) -> Option<(String, VimSearchReading)> {
         let last = self.vim.memory.last_search.as_ref();
-        let (pattern, smart_case, source) = if pattern.is_empty() {
+        let (pattern, reading, source) = if pattern.is_empty() {
             let Some(search) = last else {
                 self.notify(Notice::NoPreviousPattern);
                 return None;
             };
-            (search.pattern.clone(), search.smart_case, search.source)
+            (search.pattern.clone(), search.reading, search.source)
         } else {
-            (pattern.to_string(), SmartCase::Applies, SearchSource::Typed)
+            let reading = VimSearchReading::Options(SmartCase::Applies);
+            (pattern.to_string(), reading, SearchSource::Typed)
         };
         let direction = last.map_or(Direction::Forward, |search| search.direction);
         self.vim.memory.last_search = Some(LastSearch {
             pattern: pattern.clone(),
             direction,
-            smart_case,
+            reading,
             highlight: Highlight::Shown,
             source,
         });
-        Some((pattern, smart_case))
+        Some((pattern, reading))
     }
 
     /// 行番号を解析するための文脈（今の行・最終行・マーク）。マークには、直前の Visual モードの選択の始まりと終わり

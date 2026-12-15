@@ -6,7 +6,7 @@ use crate::pattern::{EmptyMatches, Pattern, Replacement};
 use crate::text::TextSource;
 use crate::vim::effect::Notice;
 use crate::vim::ex::{Occurrences, Substitute, expand_previous_replacement, replacement_from_vim};
-use crate::vim::state::{Mode, SmartCase};
+use crate::vim::state::{Mode, VimSearchReading};
 
 use super::Step;
 use super::search::built_vim_query;
@@ -147,12 +147,13 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     /// 移動として、始める前の位置を `''` とジャンプリストに覚える（Neovim と同じ。`:&` `&` `g&` も）。
     /// 置換文字列の `~` は前の置換文字列に広げ、広げたものを次の前の置換文字列として覚える。覚え直すのは
     /// パターンが正しいときだけで、一致しなくても覚え直す（Neovim と同じ）
-    pub(super) fn substitute(&mut self, command: &Substitute, smart_case: SmartCase) {
+    pub(super) fn substitute(&mut self, command: &Substitute, reading: VimSearchReading) {
         let from = self.ex_cursor();
-        let options = self.case_options(smart_case);
+        let options = self.vim.memory.case;
         // `:g` は一致した行ごとに `:s` を動かすので、同じパターンなら組み立て直さない
         let built = &mut self.vim.memory.built_pattern;
-        let Ok(query) = built_vim_query(built, &command.pattern, command.case, options) else {
+        let Ok(query) = built_vim_query(built, &command.pattern, reading, command.case, options)
+        else {
             self.notify(Notice::InvalidPattern(command.pattern.clone()));
             return;
         };
@@ -213,7 +214,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             command.occurrences = Occurrences::First;
             command.case = None;
         }
-        self.substitute(&command, SmartCase::Applies);
+        self.substitute(&command, VimSearchReading::default());
     }
 }
 

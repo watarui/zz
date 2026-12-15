@@ -342,11 +342,11 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         pattern: &str,
         delete: Matching,
     ) {
-        let Some((pattern, smart_case)) = self.ex_pattern(pattern) else {
+        let Some((pattern, reading)) = self.ex_pattern(pattern) else {
             return;
         };
         let pattern = pattern.as_str();
-        let Ok(query) = vim_query(pattern, None, self.case_options(smart_case)) else {
+        let Ok(query) = vim_query(pattern, reading, None, self.vim.memory.case) else {
             self.notify(Notice::InvalidPattern(pattern.into()));
             return;
         };
