@@ -18,7 +18,6 @@ mod normal_mode_selection;
 mod read_only_entries;
 mod ruler;
 mod scroll_margin;
-mod status_menus;
 mod status_position;
 mod table_a1;
 mod table_basic;
@@ -219,11 +218,6 @@ fn painted(
 /// 本文のカーソル（バイトオフセット）
 fn text_cursor(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> usize {
     view.read_with(cx, |view, cx| view.editor.read(cx).cursor())
-}
-
-fn save(view: &Entity<DocumentView>, cx: &mut VisualTestContext) {
-    cx.update(|window, cx| view.update(cx, |view, cx| view.save(window, cx)));
-    cx.run_until_parked();
 }
 
 /// 表で開く設定（既定）

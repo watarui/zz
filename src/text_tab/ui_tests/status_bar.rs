@@ -5,9 +5,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{Entity, TestAppContext, VisualTestContext};
+use gpui_kit::{Entity, ScrollDelta, TestAppContext, VisualTestContext, point, px};
 use zz_core::app::status_notice::Severity;
-use zz_core::encoding::LineEnding;
+use zz_core::encoding::{LineEnding, TextEncoding};
 
 use super::super::TextTab;
 use super::super::status_bar::{NEW_FILE_ID, POSITION_ID, SUMMARY_ID};
@@ -249,4 +249,179 @@ fn a_new_file_shows_its_mark_until_it_is_saved(cx: &mut TestAppContext) {
     assert_eq!(host.created_folders(), [std::path::PathBuf::from("/w/sub")]);
     render(cx);
     assert!(!drawn(cx, NEW_FILE_ID));
+}
+
+// MARK: 右側のメニュー
+
+/// ステータスバーの `button` を押してメニューを開き、`item` 番目の項目を押す（項目の ID は、メニューの中での並び。
+/// 区切りや見出しも 1 つと数える）
+fn choose(cx: &mut VisualTestContext, button: &'static str, item: usize) {
+    cx.update(|window, cx| window.click(button, cx));
+    cx.run_until_parked();
+    cx.update(|window, cx| window.within("popup-menu").click(item, cx));
+    cx.run_until_parked();
+}
+
+fn index_of<T: PartialEq + Copy>(items: &[T], item: T) -> usize {
+    items
+        .iter()
+        .position(|candidate| *candidate == item)
+        .expect("the item is in the menu")
+}
+
+/// ファイル `path` を外界 `host` から開く
+fn open_in<'a>(
+    cx: &'a mut TestAppContext,
+    host: &Arc<MemoryHost>,
+    path: &str,
+) -> (Entity<TextTab>, &'a mut VisualTestContext) {
+    let (workspace, cx) = open_window(cx, host, None, text_pane_config());
+    super::open_path(&workspace, cx, path);
+    let tab = selected_tab(&workspace, cx);
+    (tab, cx)
+}
+
+fn text(tab: &Entity<TextTab>, cx: &mut VisualTestContext) -> String {
+    tab.read_with(cx, |tab, _| tab.text())
+}
+
+fn unsaved(tab: &Entity<TextTab>, cx: &mut VisualTestContext) -> bool {
+    tab.read_with(cx, |tab, _| tab.has_unsaved_changes())
+}
+
+/// ステータスバーの改行コードのボタンの文字
+fn line_ending_button(cx: &mut VisualTestContext) -> Option<String> {
+    render(cx);
+    cx.update(|window, _| window.find("line-ending").label().map(str::to_string))
+}
+
+/// 文字コードのメニューで選んだ文字コードを付帯情報に渡し、保存するとその文字コードで書く（中身は変えない）
+#[gpui_kit::test]
+fn the_encoding_menu_chooses_how_the_file_is_saved(cx: &mut TestAppContext) {
+    let (host, _, tab, cx) = open_file(cx, "/w/a.txt", "あ\n", text_pane_config());
+    // 見出し（0）のあとに保存する文字コード
+    choose(
+        cx,
+        "encoding",
+        1 + index_of(&TextEncoding::ALL, TextEncoding::ShiftJis),
+    );
+    assert!(unsaved(&tab, cx), "{}", summary(&tab, cx));
+    assert_eq!(text(&tab, cx), "あ\n", "中身は変えない");
+    act(cx, crate::actions::Save);
+    cx.run_until_parked();
+    assert_eq!(host.bytes("/w/a.txt"), Some(vec![0x82, 0xA0, b'\n']));
+}
+
+/// 文字コードの項目のツールチップは、保存する文字コードだと言う 1 行
+#[gpui_kit::test]
+fn the_encoding_tooltip_says_it_is_the_encoding_for_saving(cx: &mut TestAppContext) {
+    let (_, _, _tab, cx) = open_file(cx, "/w/a.txt", "あ\n", text_pane_config());
+    render(cx);
+    let tooltip = cx.update(|window, _| window.find("encoding").description().map(str::to_string));
+    assert_eq!(tooltip.as_deref(), Some("Encoding for saving"));
+}
+
+/// Excel / スプレッドシート型の CSV（行は CRLF・セルの中は LF）は、ボタンにそう出す。表でセルを編集して保存すると、
+/// 行は CRLF・セルの中は LF で書き、ほかの改行は変わらない
+#[gpui_kit::test]
+fn an_excel_style_csv_keeps_crlf_rows_and_lf_in_cells(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_file("/w/cells.csv", "a,\"p\nq\"\r\nc,d\r\n"));
+    let (tab, cx) = open_in(cx, &host, "/w/cells.csv");
+    assert_eq!(line_ending_button(cx).as_deref(), Some("CRLF / LF"));
+    keys(cx, "jsz<s-enter>w<esc>");
+    assert_eq!(
+        text(&tab, cx),
+        "a,\"p\nq\"\n\"z\nw\",d\n",
+        "{}",
+        summary(&tab, cx)
+    );
+    act(cx, crate::actions::Save);
+    cx.run_until_parked();
+    assert_eq!(
+        host.bytes("/w/cells.csv"),
+        Some(b"a,\"p\nq\"\r\n\"z\nw\",d\r\n".to_vec())
+    );
+}
+
+/// 改行コードがばらばらのファイルは、ボタンにそう出す。足した行だけ既定（多いほう）で書き、ほかの行は元のまま
+#[gpui_kit::test]
+fn a_mixed_file_keeps_each_line_ending_and_adds_the_majority(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_bytes("/w/a.txt", b"a\r\nb\nc\r\n"));
+    let (tab, cx) = open_in(cx, &host, "/w/a.txt");
+    assert_eq!(line_ending_button(cx).as_deref(), Some("CRLF (mixed)"));
+    keys(cx, "oX<esc>");
+    assert_eq!(text(&tab, cx), "a\nX\nb\nc\n");
+    act(cx, crate::actions::Save);
+    cx.run_until_parked();
+    assert_eq!(host.bytes("/w/a.txt"), Some(b"a\r\nX\r\nb\nc\r\n".to_vec()));
+    // 保存した内容が次の元になる（まだ混在している）
+    assert_eq!(line_ending_button(cx).as_deref(), Some("CRLF (mixed)"));
+}
+
+/// 混在したファイルでメニューから CRLF を選んで保存すると、すべて CRLF になる（メニューの先頭は今の状態）
+#[gpui_kit::test]
+fn choosing_crlf_for_a_mixed_file_makes_every_line_crlf(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_bytes("/w/a.txt", b"a\r\nb\nc\r\n"));
+    let (tab, cx) = open_in(cx, &host, "/w/a.txt");
+    choose(
+        cx,
+        "line-ending",
+        1 + index_of(&LineEnding::ALL, LineEnding::Crlf),
+    );
+    assert_eq!(line_ending_button(cx).as_deref(), Some("CRLF"));
+    assert!(unsaved(&tab, cx));
+    act(cx, crate::actions::Save);
+    cx.run_until_parked();
+    assert_eq!(host.bytes("/w/a.txt"), Some(b"a\r\nb\r\nc\r\n".to_vec()));
+}
+
+/// メニューで選んだあとも、キーは本文（Vim）に届く
+#[gpui_kit::test]
+fn keys_reach_the_text_again_after_choosing_from_a_menu(cx: &mut TestAppContext) {
+    let (_, _, tab, cx) = open_file(cx, "/w/a.txt", "abc\n", text_pane_config());
+    choose(
+        cx,
+        "line-ending",
+        index_of(&LineEnding::ALL, LineEnding::Crlf),
+    );
+    keys(cx, "x");
+    assert_eq!(text(&tab, cx), "bc\n", "{}", summary(&tab, cx));
+}
+
+/// 言語のメニューを開き、`label` の項目を見える所まで巻いてから押す。言語のメニューは長いのでスクロールでき、
+/// 開くと選んでいる項目が上の端に来る（それより上の項目や、下のほうの項目は、巻かないと押せない）
+fn choose_language(cx: &mut VisualTestContext, label: &str) {
+    cx.update(|window, cx| window.click("language", cx));
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        let middle = window.find("popup-menu").bounds().center();
+        let item = window.within("popup-menu").find_by_label(label);
+        let delta = point(px(0.), middle.y - item.bounds().center().y);
+        window.scroll("popup-menu", ScrollDelta::Pixels(delta), cx);
+        let id = item.path().last().cloned().expect("a menu item has an id");
+        window.within("popup-menu").click(id, cx);
+    });
+    cx.run_until_parked();
+}
+
+/// CSV は、表で見せるもの（CSV）と色分けしたテキストで見せるもの（CSV (Text View)）を言語のメニューで選ぶ
+#[gpui_kit::test]
+fn the_language_menu_switches_a_csv_between_table_and_text_view(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_file("/w/a.csv", "a,b\nc,d\n"));
+    let (tab, cx) = open_in(cx, &host, "/w/a.csv");
+    assert!(tab.read_with(cx, |tab, _| tab.shows_table()));
+    choose_language(cx, "CSV (Text View)");
+    assert!(!tab.read_with(cx, |tab, _| tab.shows_table()));
+    choose_language(cx, "CSV");
+    assert!(tab.read_with(cx, |tab, _| tab.shows_table()));
+}
+
+/// ほかの言語を選ぶと、その言語として色を付け直す（中身は変えない）
+#[gpui_kit::test]
+fn the_language_menu_changes_the_language_of_the_tab(cx: &mut TestAppContext) {
+    let (_, _, tab, cx) = open_file(cx, "/w/notes.txt", "{\"a\": 1}\n", text_pane_config());
+    choose_language(cx, "JSON");
+    assert_eq!(tab.read_with(cx, |tab, _| tab.language_name()), "JSON");
+    assert_eq!(text(&tab, cx), "{\"a\": 1}\n");
 }
