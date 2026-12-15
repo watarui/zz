@@ -1,4 +1,5 @@
-//! 表示の切り替え（折り返し・行番号・不可視文字・読み取り専用）: ショートカット・メニューの Action と `:set`。
+//! 表示の切り替え（折り返し・行番号・不可視文字・読み取り専用）: ショートカット・メニューの Action（`:set` は
+//! テキストのタブのテスト `text_tab/ui_tests/ex_commands/set.rs`）。
 //!
 //! 切り替えたものは付帯情報（このタブだけの上書き）に入り、エディタコンポーネントの表示に反映される。
 
@@ -9,7 +10,7 @@ use gpui_kit::{Entity, Pixels, TestAppContext, VisualTestContext};
 use zz_core::config::AppConfig;
 
 use super::super::DocumentView;
-use super::{TABLE, act, keys, message, open, press, table};
+use super::{TABLE, act, message, open, press, table};
 use crate::actions::{ToggleInvisibles, ToggleLineNumbers, ToggleReadOnly, ToggleSoftWrap};
 use crate::host::memory::MemoryHost;
 
@@ -195,74 +196,7 @@ fn read_only_toggle_tells_which_way_it_switched(cx: &mut TestAppContext) {
     );
 }
 
-// MARK: `:set`
-
-#[gpui_kit::test]
-fn set_nowrap_and_set_wrap_choose_wrapping(cx: &mut TestAppContext) {
-    let (view, cx) = open(cx, "a.txt", "abc\n", |_| {});
-    keys(cx, ":set nowrap<enter>");
-    assert!(!soft_wraps(&view, cx));
-    keys(cx, ":set wrap<enter>");
-    assert!(soft_wraps(&view, cx));
-}
-
-#[gpui_kit::test]
-fn set_wrap_with_bang_or_inv_flips_wrapping(cx: &mut TestAppContext) {
-    let (view, cx) = open(cx, "a.txt", "abc\n", |_| {});
-    keys(cx, ":set wrap!<enter>");
-    assert!(!soft_wraps(&view, cx));
-    keys(cx, ":set invwrap<enter>");
-    assert!(soft_wraps(&view, cx));
-}
-
-#[gpui_kit::test]
-fn set_nonu_and_set_number_choose_line_numbers(cx: &mut TestAppContext) {
-    let (view, cx) = open(cx, "a.txt", "abc\n", |_| {});
-    let with_numbers = text_origin(&view, cx);
-    keys(cx, ":set nonu<enter>");
-    assert!(!shows_line_numbers(&view, cx));
-    assert!(text_origin(&view, cx) < with_numbers);
-    keys(cx, ":set number<enter>");
-    assert!(shows_line_numbers(&view, cx));
-    assert_eq!(text_origin(&view, cx), with_numbers);
-}
-
-#[gpui_kit::test]
-fn set_list_and_set_nolist_choose_invisibles(cx: &mut TestAppContext) {
-    let (view, cx) = open(cx, "a.txt", "abc\n", |_| {});
-    keys(cx, ":set nolist<enter>");
-    assert!(!shows_invisibles(&view, cx));
-    keys(cx, ":set list<enter>");
-    assert!(shows_invisibles(&view, cx));
-}
-
-#[gpui_kit::test]
-fn set_with_an_unknown_option_is_reported(cx: &mut TestAppContext) {
-    let (view, cx) = open(cx, "a.txt", "abc\n", |_| {});
-    keys(cx, ":set nowrapx<enter>");
-    let (shown, error) = message(&view, cx);
-    assert!(error, "{shown}");
-    assert!(shown.contains("set nowrapx"), "{shown}");
-    assert!(soft_wraps(&view, cx));
-}
-
-/// このタブで切り替えたものは、設定ファイルを読み直しても保つ
-#[gpui_kit::test]
-fn options_switched_in_the_tab_survive_a_settings_reload(cx: &mut TestAppContext) {
-    let (view, cx) = open(cx, "a.txt", "abc\n", |_| {});
-    keys(cx, ":set nowrap<enter>:set nonu<enter>:set nolist<enter>");
-    let with_numbers_hidden = text_origin(&view, cx);
-    cx.update(|window, cx| {
-        view.update(cx, |view, cx| {
-            view.set_config(AppConfig::default(), window, cx);
-        });
-    });
-    cx.run_until_parked();
-    assert!(!soft_wraps(&view, cx));
-    assert!(!shows_line_numbers(&view, cx));
-    assert!(!shows_invisibles(&view, cx));
-    assert_eq!(text_origin(&view, cx), with_numbers_hidden);
-}
+// MARK: 設定の読み直し
 
 /// 切り替えていないものは、読み直した設定ファイルに従う
 #[gpui_kit::test]

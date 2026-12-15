@@ -1,10 +1,11 @@
-//! Vim の Ex コマンドのうち、テキストのタブにつないだもの（`:norm`）。
+//! Vim の Ex コマンドのうち、テキストのタブにつないだもの（`:norm`・`:set`）。
 //!
 //! 外界は記憶だけの [`MemoryHost`]。外部コマンドは動かさず、結果はテストが渡す。届いた行の当て方と `:norm` の
 //! キーの押し方そのものは、Core のテスト（`vim/headless/incoming_tests.rs`・`normal_tests.rs`）が確かめる。
 //! テキストを変える入口は、読み取り専用のタブで止まることも、入口ごとに確かめる（[`check_read_only`]）。
 
 mod normal;
+mod set;
 
 use std::sync::Arc;
 
@@ -47,6 +48,11 @@ fn open<'a>(
 /// ステータスバーに出している文と重さ（コマンドラインを打っていれば、その文字）
 fn notice(tab: &Entity<TextTab>, cx: &mut VisualTestContext) -> Option<(String, Severity)> {
     cx.update(|_, cx| tab.read(cx).message_text())
+}
+
+/// 知らせ（エラーでない）
+fn info(text: &str) -> (String, Severity) {
+    (text.to_string(), Severity::Info)
 }
 
 /// エラーの知らせ

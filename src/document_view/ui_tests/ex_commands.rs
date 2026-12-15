@@ -1,5 +1,6 @@
 //! Vim の Ex コマンドのうち、ファイル・外部コマンド・エディタの設定に触れるもの
-//! （`:sav` `:w 名前` `:e!` `:!` `:{範囲}!` `:r !` `:set ts`）と、読み取り専用のタブの保存。
+//! （`:sav` `:w 名前` `:e!` `:!` `:{範囲}!` `:r !`）と、読み取り専用のタブの保存。`:set` は、テキストのタブの
+//! テスト（`text_tab/ui_tests/ex_commands/set.rs`）が確かめる。
 //! 行ごとに当てるコマンド（`:m` `:t`）と、`:` のパレットから打つ `:norm` も置く（`:norm` のキーの押し方は Core の
 //! `vim/headless/normal_tests.rs`）。
 //!
@@ -10,7 +11,6 @@ use std::sync::Arc;
 
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 use zz_core::app::document::Access;
-use zz_core::config::AppConfig;
 use zz_core::vim::ModeKind;
 
 use super::super::DocumentView;
@@ -738,38 +738,6 @@ fn read_command_output_is_inserted_when_only_the_text_below_changed(cx: &mut Tes
     assert!(host.finish_command(0, Ok("today\n".to_string())));
     cx.run_until_parked();
     assert_eq!(text(&view, cx), "one\ntoday\nwo\n");
-}
-
-// MARK: `:set ts`
-
-#[gpui_kit::test]
-fn set_tabstop_changes_how_far_tab_indents_in_insert_mode(cx: &mut TestAppContext) {
-    let (_, view, cx) = open_with_host(cx, "/w/a.txt", "a\n", |_| {});
-    keys(cx, ":set ts=2<enter>");
-    keys(cx, "i<tab><esc>");
-    assert_eq!(text(&view, cx), "  a\n");
-}
-
-#[gpui_kit::test]
-fn set_tabstop_also_changes_the_shift_width(cx: &mut TestAppContext) {
-    let (_, view, cx) = open_with_host(cx, "/w/a.txt", "a\n", |_| {});
-    keys(cx, ":set ts=2<enter>>>");
-    assert_eq!(text(&view, cx), "  a\n");
-}
-
-/// このタブで決めたタブの幅は、設定ファイルを読み直しても保つ（折り返しなどの切り替えと同じ）
-#[gpui_kit::test]
-fn set_tabstop_survives_a_settings_reload(cx: &mut TestAppContext) {
-    let (_, view, cx) = open_with_host(cx, "/w/a.txt", "a\nb\n", |_| {});
-    keys(cx, ":set ts=2<enter>");
-    cx.update(|window, cx| {
-        view.update(cx, |view, cx| {
-            view.set_config(AppConfig::default(), window, cx);
-        });
-    });
-    cx.run_until_parked();
-    keys(cx, ">>ji<tab><esc>");
-    assert_eq!(text(&view, cx), "  a\n  b\n");
 }
 
 // MARK: 外部コマンド

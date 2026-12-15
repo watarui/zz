@@ -2,8 +2,9 @@
 //!
 //! 決めるのは Core（`Document`。上限ちょうどの境目と、設定・このタブの切り替えとの優先は Core のテスト）。
 //! ここでは、開く・読み直す・セッションから戻すの道がそれを通り、エディタコンポーネントの折り返しが本当に切れている
-//! （長い 1 行目が 1 段のまま）ことと、`:set wrap` で入ること、エディタコンポーネントに渡る言語がプレーンテキストに
-//! なり（折りたたみの候補もない）、`:set syntax` で元の言語に戻ることを確かめる。
+//! （長い 1 行目が 1 段のまま）ことと、エディタコンポーネントに渡る言語がプレーンテキストになる（折りたたみの候補も
+//! ない）ことを確かめる。`:set wrap`・`:set syntax` で戻すことは、テキストのタブのテスト
+//! （`text_tab/ui_tests/ex_commands/set.rs`）が確かめる。
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -21,10 +22,6 @@ use crate::test_support::act;
 
 /// 大きいテキストを開いたときの知らせ（英語の文。Vim を使うとき。色のある言語）
 const LARGE_TEXT: &str = "Large text: soft wrap, invisibles and syntax highlighting are off. To turn on: :set wrap, :set list, :set syntax";
-
-/// 同じ（プレーンテキスト。色はもともとないので挙げない）
-const LARGE_PLAIN_TEXT: &str =
-    "Large text: soft wrap and invisibles are off. To turn on: :set wrap, :set list";
 
 /// 長い 1 行目（折り返せば何段にもなる）と短い 2 行目
 fn long_first_line() -> String {
@@ -56,45 +53,6 @@ fn first_line_rows(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> u
             .buffer_line_to_display_row_range(0)
             .map_or(0, |rows| rows.len())
     })
-}
-
-/// 大きいファイルは、設定が折り返す（既定）でも折り返さずに開く。`:set wrap` で、その場で折り返す。
-/// 小さいファイルは今までどおり折り返す
-#[gpui_kit::test]
-fn a_large_file_opens_without_wrapping_until_set_wrap(cx: &mut TestAppContext) {
-    {
-        let (small, cx) = open(cx, "small.txt", &long_first_line(), |_| {});
-        assert!(soft_wraps(&small, cx));
-        assert!(first_line_rows(&small, cx) > 1);
-    }
-    let (view, cx) = open(cx, "large.txt", &large_text(), |config| {
-        assert!(config.editor.soft_wrap);
-    });
-    assert!(!soft_wraps(&view, cx));
-    assert_eq!(first_line_rows(&view, cx), 1);
-    assert_eq!(
-        message(&view, cx),
-        (LARGE_PLAIN_TEXT.to_string(), false),
-        "切ったものと戻し方を知らせる"
-    );
-    keys(cx, ":set wrap<enter>");
-    assert!(soft_wraps(&view, cx));
-    assert!(first_line_rows(&view, cx) > 1);
-}
-
-/// 普通の大きさのテキストは、知らせを出さずにその場で折り返す（今までどおり）
-#[gpui_kit::test]
-fn an_ordinary_text_wraps_at_once_without_a_notice(cx: &mut TestAppContext) {
-    let (view, cx) = open(cx, "small.txt", &long_first_line(), |config| {
-        config.editor.soft_wrap = false;
-    });
-    assert_eq!(first_line_rows(&view, cx), 1);
-    keys(cx, ":set wrap<enter>");
-    assert!(
-        first_line_rows(&view, cx) > 1,
-        "フレームを進めなくても折り返す"
-    );
-    assert_eq!(message(&view, cx).0, "");
 }
 
 /// 読み直す（`:e!`）たびに、読んだテキストの大きさで決め直す。大きくなったら折り返しを切り、小さくなったら戻す
@@ -250,32 +208,6 @@ fn folds(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> usize {
     view.read_with(cx, |view, cx| view.editor.read(cx).fold_candidates().len())
 }
 
-/// 大きいファイルは、言語の色を付けずに開く（エディタコンポーネントに渡すのは文法の一覧にない名前で、文法が
-/// ないので折りたたみの候補もない）。`:set syntax` で元の言語に戻り、`:set nosyntax` でまた切れる。普通の大きさの
-/// ファイルは今までどおり色を付け、知らせない
-#[gpui_kit::test]
-fn a_large_file_opens_without_highlighting_until_set_syntax(cx: &mut TestAppContext) {
-    {
-        let (small, cx) = open(cx, "small.rs", SMALL_RUST, |_| {});
-        assert_eq!(editor_language(&small, cx), "rust");
-        assert!(folds(&small, cx) > 0);
-        assert_eq!(message(&small, cx).0, "");
-    }
-    let (view, cx) = open(cx, "large.rs", &large_rust(), |_| {});
-    assert_eq!(editor_language(&view, cx), "zz-plain:rust");
-    assert_eq!(folds(&view, cx), 0);
-    assert_eq!(message(&view, cx).0, LARGE_TEXT);
-    keys(cx, ":set syntax<enter>");
-    assert_eq!(editor_language(&view, cx), "rust");
-    assert!(
-        folds(&view, cx) > 0,
-        "Rust の木ができて、関数を折りたためる"
-    );
-    keys(cx, ":set nosyntax<enter>");
-    assert_eq!(editor_language(&view, cx), "zz-plain:rust");
-    assert_eq!(folds(&view, cx), 0, "前の言語の候補を残さない");
-}
-
 /// メニュー・パレットの切り替え（`ToggleHighlight`）も `:set syntax!` と同じ。Vim を使わないときの知らせは、戻し方を
 /// コマンドパレットの項目で書く
 #[gpui_kit::test]
@@ -290,19 +222,6 @@ fn the_highlight_toggle_turns_highlighting_back_on(cx: &mut TestAppContext) {
     assert_eq!(editor_language(&view, cx), "rust");
     act(cx, ToggleHighlight);
     assert_eq!(editor_language(&view, cx), "zz-plain:rust");
-}
-
-/// 正規表現のルールで色を付ける言語も、大きければ差し込まずに開き、`:set syntax` で差し込む
-#[gpui_kit::test]
-fn a_large_file_of_a_rule_language_opens_without_rules(cx: &mut TestAppContext) {
-    let mut text = String::new();
-    while text.len() <= LARGE_TEXT_BYTES {
-        text.push_str("# comment\nport = 1\n");
-    }
-    let (view, cx) = open(cx, "large.conf", &text, |_| {});
-    assert_eq!(editor_language(&view, cx), "zz-plain:zz-rules:Config");
-    keys(cx, ":set syntax<enter>");
-    assert_eq!(editor_language(&view, cx), "zz-rules:Config");
 }
 
 /// CSV / TSV の列の色は、見えている行にだけ付けるので、大きくても付けたまま開く（不可視文字は切る。CSV / TSV は
@@ -366,28 +285,6 @@ fn the_highlighting_is_cut_before_a_large_text_replaces_the_text(cx: &mut TestAp
     assert_eq!(editor_language(&view, cx), "rust");
 }
 
-/// 設定を読み直しても（config.toml を保存した・テーマを選んだ。言語の定義も読み直す）、大きさで切った色付けは
-/// 戻らない。`:set syntax` で選んだものも保つ
-#[gpui_kit::test]
-fn reloading_the_settings_keeps_the_highlighting(cx: &mut TestAppContext) {
-    let (view, cx) = open(cx, "large.rs", &large_rust(), |_| {});
-    let reload_settings = |cx: &mut VisualTestContext| {
-        crate::languages::install(zz_core::syntax::Languages::builtin());
-        cx.update(|window, cx| {
-            view.update(cx, |view, cx| {
-                view.set_config(AppConfig::default(), window, cx);
-            });
-        });
-        cx.run_until_parked();
-    };
-    reload_settings(cx);
-    assert_eq!(editor_language(&view, cx), "zz-plain:rust");
-    assert_eq!(folds(&view, cx), 0);
-    keys(cx, ":set syntax<enter>");
-    reload_settings(cx);
-    assert_eq!(editor_language(&view, cx), "rust");
-}
-
 /// セッションから戻した大きいタブも、色を付けずに開いて知らせる
 #[gpui_kit::test]
 fn a_large_tab_restored_from_the_session_opens_without_highlighting(cx: &mut TestAppContext) {
@@ -412,22 +309,6 @@ fn long_line() -> String {
     let line = "word ".repeat(zz_core::layout::LONG_LINE_BYTES / 5 + 1);
     assert!(line.len() > zz_core::layout::LONG_LINE_BYTES);
     format!("{line}\nend\n")
-}
-
-/// 長い行のあるファイルは、1 MiB 未満でも、設定が折り返す（既定）でも折り返さずに開き、そう知らせる。不可視文字と
-/// 色付けは切らない。`:set wrap` で、その場で折り返す
-#[gpui_kit::test]
-fn a_file_with_a_long_line_opens_without_wrapping_until_set_wrap(cx: &mut TestAppContext) {
-    let (view, cx) = open(cx, "a.txt", &long_line(), |config| {
-        assert!(config.editor.soft_wrap);
-    });
-    assert!(!soft_wraps(&view, cx));
-    assert_eq!(first_line_rows(&view, cx), 1);
-    assert_eq!(message(&view, cx), (LONG_LINE.to_string(), false));
-    assert!(view.read_with(cx, |view, _| view.document.shows_invisibles()));
-    keys(cx, ":set wrap<enter>");
-    assert!(first_line_rows(&view, cx) > 1, "その場で折り返す");
-    assert_eq!(message(&view, cx).0, "");
 }
 
 /// JSON の言語でも、長い行の知らせはほかの言語と同じ（整形は勧めない）。色付けは切らない
