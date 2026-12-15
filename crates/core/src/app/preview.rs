@@ -13,8 +13,7 @@
 //! | `n` / `N` | 次 / 前の一致へ |
 //! | `q` | プレビューをやめる（使い捨てのタブなら閉じる。決めるのは Shell） |
 //! | `:` | Vim のコマンドラインを開く（Vim を使うときだけ） |
-//! | `?` | キーガイド（このキーの一覧）を開く / 閉じる（帯はテキストと同じ。出すのは Shell） |
-//! | `<Leader>`（既定は Space） | テキストと同じく、次の 1 文字でアプリのコマンドを呼ぶ（`<Leader>?` でキーガイド、`<Leader>m` でテキストへ） |
+//! | `<Leader>`（既定は Space） | テキストと同じく、次の 1 文字でアプリのコマンドを呼ぶ（`<Leader>m` でテキストへ） |
 //!
 //! キーの表（[`KEYS`]）が正本で、キーガイドも、キーを受け取るのもこの表から引く（表にキーを足せば、キーガイドに
 //! 出て、打てば効く）:
@@ -36,9 +35,6 @@ use crate::key::{Key, KeyInput, Modifier, Reaction};
 use crate::pattern::Direction;
 use crate::vim::keymap::{self, Leader, VimKey};
 use crate::vim::{GuideEntry, GuideSection, KeyGuide, Place, Waiting, overview};
-
-/// キーガイドを開く / 閉じるキー（`<Leader>` を使わないとき、ステータスバーの案内に出す。`<Leader>?` も効く）
-pub const KEY_GUIDE_KEY: &str = "?";
 
 /// 表（[`KEYS`]）での `<Leader>` の書き方
 pub const LEADER_KEY: &str = "<Leader>";
@@ -103,7 +99,6 @@ pub const KEYS: &[PreviewKeyRow] = &[
         }],
         "App commands, as in the text",
     ),
-    row(&[key(KEY_GUIDE_KEY, PreviewEffect::KeyGuide)], "Key Guide"),
 ];
 
 /// プレビューのキーの表の 1 行（キーガイドの一覧の 1 行）
@@ -213,7 +208,7 @@ const fn key_label(key: Key) -> Option<&'static str> {
     })
 }
 
-/// プレビューの基本のキーの一覧（F1・[`KEY_GUIDE_KEY`]）: 表（[`KEYS`]）を、見出しつきの 1 段にする
+/// プレビューの基本のキーの一覧: 表（[`KEYS`]）を、見出しつきの 1 段にする
 /// （テキストの一覧と同じく、最後に閉じ方を添える）
 #[must_use]
 pub fn key_guide_overview() -> KeyGuide {
@@ -280,8 +275,6 @@ pub enum PreviewEffect {
     Leave,
     /// Vim のコマンドラインを開く（`:`）
     CommandLine,
-    /// キーガイド（このキーの一覧）を開く / 閉じる（`?`）
-    KeyGuide,
     /// アプリのコマンドを呼ぶ（`<Leader>` のあとのキー）
     RunApp(CommandId),
 }
@@ -374,7 +367,7 @@ mod tests {
         KeyInput::plain(key, Millis(0))
     }
 
-    /// 既定の `<Leader>`（Space）と、そのあとの `?` `m`
+    /// 既定の `<Leader>`（Space）と、そのあとの `k` `m`
     fn leader() -> Leader {
         let command = |key, command| LeaderCommand {
             key,
@@ -384,7 +377,7 @@ mod tests {
         Leader {
             key: Some(VimKey::Char(' ')),
             commands: vec![
-                command('?', CommandId::ToggleKeyGuide),
+                command('k', CommandId::ShowKeys),
                 command('m', CommandId::TogglePreview),
             ],
         }
@@ -518,8 +511,8 @@ mod tests {
                 let expected = match does {
                     Does::Effect(effect) => effect,
                     Does::Leader => {
-                        typed.push(key(Key::Char('?')));
-                        PreviewEffect::RunApp(CommandId::ToggleKeyGuide)
+                        typed.push(key(Key::Char('k')));
+                        PreviewEffect::RunApp(CommandId::ShowKeys)
                     }
                 };
                 let reactions: Vec<_> = typed
@@ -536,18 +529,6 @@ mod tests {
                 );
             }
         }
-    }
-
-    /// ステータスバーの案内に出すキー（[`KEY_GUIDE_KEY`]）は、キーガイドを開く / 閉じる
-    #[test]
-    fn the_key_guide_key_toggles_the_key_guide() {
-        let mut keys = PreviewKeys::default();
-        assert_eq!(KEY_GUIDE_KEY.chars().count(), 1, "1 文字のキー");
-        let ch = KEY_GUIDE_KEY.chars().next().unwrap();
-        assert_eq!(
-            press(&mut keys, key(Key::Char(ch))),
-            Reaction::Handled(vec![PreviewEffect::KeyGuide])
-        );
     }
 
     /// 一覧は、表をそのまま 1 段に並べ、テキストの一覧と同じ閉じ方を添える
@@ -577,7 +558,10 @@ mod tests {
         );
         assert!(rows.contains(&("gg Home", "Go to the top")), "{rows:?}");
         assert!(rows.contains(&("G End", "Go to the bottom")), "{rows:?}");
-        assert_eq!(rows.last(), Some(&(KEY_GUIDE_KEY, "Key Guide")));
+        assert_eq!(
+            rows.last(),
+            Some(&(LEADER_KEY, "App commands, as in the text"))
+        );
         assert!(guide.entries.is_empty() && guide.contents.is_empty());
         assert_eq!(guide.note, Some(overview::CLOSING));
     }
@@ -650,10 +634,10 @@ mod tests {
             .iter()
             .map(|entry| entry.keys.as_ref())
             .collect();
-        assert_eq!(listed, ["?", "m"]);
+        assert_eq!(listed, ["k", "m"]);
         assert_eq!(
-            press(&mut keys, key(Key::Char('?'))),
-            Reaction::Handled(vec![PreviewEffect::RunApp(CommandId::ToggleKeyGuide)])
+            press(&mut keys, key(Key::Char('k'))),
+            Reaction::Handled(vec![PreviewEffect::RunApp(CommandId::ShowKeys)])
         );
         assert_eq!(keys.waiting(), None);
         press(&mut keys, key(Key::Char(' ')));

@@ -11,7 +11,7 @@
 //! 出す中身は Core が決める（位置は [`line_and_column`]、選択の要約は
 //! [`zz_core::text::selection_summary::summarize`] と、表は `zz_core::sheet::summary`）。数える手間は行頭からの長さ・
 //! 選択の広さに比例するので、テキストの版とカーソル・選択の範囲（表は選んでいるセル）が同じなら数え直さない
-//! （[`Counted`]）。キーガイドの案内と git のメニューは、この画面にはまだない。
+//! （[`Counted`]）。git のメニューは、この画面にはまだない。
 
 use std::ops::Range;
 

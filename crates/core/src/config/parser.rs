@@ -174,7 +174,6 @@ fn read_vim(r: &mut Reader, t: &Table, vim: &mut VimConfig) {
         })
     });
     r.field(t, "vim.clipboard", &mut vim.clipboard, choice);
-    r.field(t, "vim.key_guide", &mut vim.key_guide, boolean);
     r.field(t, "vim.leader", &mut vim.leader, |v| match v.as_str() {
         Some("none") => Ok(None),
         Some(text) => one_key(text).map(|key| Some(VimKey::Char(key))),
@@ -631,14 +630,6 @@ blinking = "smooth"
         let outcome = parse("[palette]\ndouble_shift = false\n[ui]\nlanguage = \"ja\"\n").unwrap();
         assert_eq!(outcome.warnings, []);
         assert_eq!(outcome.config, AppConfig::default());
-    }
-
-    #[test]
-    fn key_guide_can_be_turned_off() {
-        assert!(parse("").unwrap().config.vim.key_guide);
-        let outcome = parse("[vim]\nkey_guide = false\n").unwrap();
-        assert_eq!(outcome.warnings, []);
-        assert!(!outcome.config.vim.key_guide);
     }
 
     /// `[keys.shortcuts]`: コマンドの ID ごとに、キー 1 つか配列。空の配列は既定のキーを外す

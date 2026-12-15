@@ -296,9 +296,9 @@ mod tests {
                     label: "Go to File",
                 },
                 LeaderCommand {
-                    key: '?',
-                    command: CommandId::ToggleKeyGuide,
-                    label: "Key Guide",
+                    key: 'k',
+                    command: CommandId::ShowKeys,
+                    label: "Keys",
                 },
             ],
         }
@@ -340,10 +340,7 @@ mod tests {
             .iter()
             .map(|entry| (entry.keys.as_ref(), entry.description))
             .collect();
-        assert_eq!(
-            entries,
-            [("Space f", "Go to File"), ("Space ?", "Key Guide")]
-        );
+        assert_eq!(entries, [("Space f", "Go to File"), ("Space k", "Keys")]);
         let comma = Leader {
             key: Some(VimKey::Char(',')),
             ..space_leader()

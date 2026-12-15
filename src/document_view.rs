@@ -29,7 +29,6 @@
 //! | `cursor` `invisibles` `diff_listing` | 本文に重ねて描くもの（カーソル・不可視文字・差分の印。差分の一覧は `Body::DiffListing`） |
 //! | `change_marks` | 行番号の左の帯に出す変更箇所の印（足した・変えた・消した行） |
 //! | `ruler` | ルーラー（スクロールバーの溝）。変更箇所のマークと検索バーの一致を描き、上流のスクロールバーを重ねる |
-//! | `key_guide` | キーガイド（続きのキーを待ったまま間が空いたら、ステータスバーのすぐ上に出す帯） |
 //! | `selection_summary` | 選択の要約（ステータスバーの位置の左に出す行数・文字数、表の個数・合計・平均） |
 //! | `find_bar` `multi_cursor` | 検索・置換、同じ語を選ぶ（本文の右クリックメニューと表示の切り替えの Action は、テキストのタブと共に使う `crate::body_menu`・`crate::view_toggles`） |
 //! | `preview` | Markdown のプレビュー（`Body::Preview`）。`PreviewPane` は Entity で、`TextView` で描く。フォーカスはふだんタブの置き場所に置く（マウスで選ぶと `TextView` が取る）。キーで読み進め、`q` でテキストに戻す |
@@ -47,7 +46,6 @@ mod find_bar;
 mod focus;
 mod git_menu;
 mod invisibles;
-mod key_guide;
 mod match_marks;
 mod multi_cursor;
 mod notices;
@@ -109,7 +107,6 @@ use cursor::Blink;
 use focus::FocusState;
 use git_menu::GitStatus;
 use invisibles::InvisibleMarks;
-use key_guide::KeyGuideBand;
 use match_marks::MatchMarks;
 use notices::Notices;
 use selection::SelectionWatch;
@@ -226,8 +223,6 @@ pub struct DocumentView {
 
     /// ステータスバーに出す知らせ
     notices: Notices,
-    /// キーガイド（続きのキーを待ったまま間が空いたら出す帯）
-    key_guide: KeyGuideBand,
     /// ステータスバーを誰が描くか
     status_bar_owner: StatusBarOwner,
     /// 開いているファイルの git の情報
@@ -415,7 +410,6 @@ impl DocumentView {
             ruler,
             match_marks: MatchMarks::new(&state, cx),
             notices: Notices::default(),
-            key_guide: KeyGuideBand::default(),
             status_bar_owner: StatusBarOwner::Own,
             git: GitStatus::default(),
             queued_save: None,
@@ -687,7 +681,6 @@ impl DocumentView {
     /// このタブを選んだ: モードに合わせてフォーカスを置く
     pub fn on_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.sync_focus(window, cx);
-        self.restart_key_guide();
         self.returned(window, cx);
     }
 
@@ -1024,16 +1017,14 @@ impl Render for DocumentView {
         let status_bar = (self.status_bar_owner == StatusBarOwner::Own)
             .then(|| self.render_status_bar(window, cx));
         let (top_margin, body, overlays) = self.render_body(window, cx);
-        // 本文の場所: 上の余白・本文・本文に重ねて描くもの・キーガイドの帯。GPUI はあとの子を上に描くので、帯は
-        // いちばんあとに置き、本文の場所の上の端か下の端に重ねる（本文の行は動かさない）
+        // 本文の場所: 上の余白・本文・本文に重ねて描くもの
         let body_area = v_flex()
             .relative()
             .flex_1()
             .min_h_0()
             .children(top_margin)
             .children(body)
-            .children(overlays)
-            .children(self.render_key_guide(window, cx));
+            .children(overlays);
         let root = v_flex()
             .size_full()
             .relative()
@@ -1119,7 +1110,7 @@ impl DocumentView {
         }
     }
 
-    /// 検索・同じ語を選ぶ・JSON の整形・表示の切り替え・キーガイド・変更の間を動くアクションを受ける
+    /// 検索・同じ語を選ぶ・JSON の整形・表示の切り替え・変更の間を動くアクションを受ける
     fn with_feature_actions(element: Div, cx: &mut Context<Self>) -> Div {
         crate::view_toggles::on_view_toggles(element, Self::send_document, cx)
             // 差分の一覧は一覧の変更の間、テキストは変更箇所の印の間を動く（表・プレビューでは動かない）
@@ -1141,6 +1132,5 @@ impl DocumentView {
             .on_action(cx.listener(Self::open_diff_here))
             .on_action(cx.listener(Self::revert_change_here))
             .on_action(cx.listener(Self::toggle_preview))
-            .on_action(cx.listener(Self::toggle_key_guide))
     }
 }

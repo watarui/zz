@@ -482,7 +482,6 @@ impl DocumentView {
 
     /// 本文（エディタコンポーネント・フォーカスの置き場所・表）にフォーカスがあるか。このタブのほかの入力欄
     /// （検索・置換・コマンドライン・表のセル・絞り込み・並べ替え）にあれば false。プレビューの中にあるときは見ない
-    /// （今の動きのまま。キーガイドの `guide_focused` とは見る所が違う）
     fn body_has_focus(&self, window: &Window, cx: &App) -> bool {
         matches!(
             self.body_focus(window, cx),

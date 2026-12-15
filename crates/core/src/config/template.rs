@@ -36,7 +36,6 @@ change_marks = true              # Marks left of the line numbers and on the scr
 [vim]
 escape_sequences = ["jk", "kj"]  # Two-key sequences that leave Insert mode (empty array to disable)
 clipboard = "always"             # Share yanks and deletes with the OS clipboard ("always" / "yank" for yanks only / "never")
-key_guide = true                 # Show the keys you can press next when you pause in the middle of a command (after g, d, " and so on)
 leader = " "                     # The <Leader> key (" " is Space): one character, or "none". The keys after it are in [keys.leader]
 
 [cursor]
@@ -65,7 +64,6 @@ f = "palette.go_to_file"         # Go to File
 d = "diff.compare_with_head"     # Compare with the last commit
 k = "zz.show_keys"               # Keys
 m = "markdown.toggle_preview"    # Markdown Preview
-"?" = "key_guide.toggle"         # Key guide
 " " = "palette.search_everywhere"  # Search Everywhere (files and commands)
 "#;
 

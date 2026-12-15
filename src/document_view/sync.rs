@@ -427,7 +427,6 @@ impl DocumentView {
         // 言語を変えて表示が移るとき: プレビューから表へは、プレビューをしまってから表を出す。表からプレビューへは、
         // 表をしまって（テキストに戻して）からプレビューを出す。表が本文の種類を替えなかったら、プレビューは 1 回目で
         // 合っているので、もう 1 度は合わせない（プレビューのままなら、列の色を作り直して比べるのを 2 回しない）
-        let shown = std::mem::discriminant(&self.body);
         self.sync_preview(window, cx);
         let before_table = std::mem::discriminant(&self.body);
         self.sync_table(window, cx);
@@ -441,9 +440,5 @@ impl DocumentView {
             &self.document,
             cx,
         );
-        // 表示を替えたら（どの入口からでも、ここを通る）、前の本文のキーガイドを残さない
-        if std::mem::discriminant(&self.body) != shown {
-            self.body_switched();
-        }
     }
 }

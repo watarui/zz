@@ -25,7 +25,6 @@ mod find_ruler;
 mod git_menu;
 mod insert_mode;
 mod invisibles;
-mod key_guide;
 mod languages;
 mod large_text;
 mod leader;

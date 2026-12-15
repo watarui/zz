@@ -2,8 +2,7 @@
 //!
 //! 中身は割り当ての表から作り、手で書き写さない: Vim の割り当ての表（[`keymap::VIM`] と [`keymap::describe`]）、
 //! Ex コマンド（[`EX_COMMANDS`]）、アプリのショートカット（Shell がコマンドの表と設定から作って渡す
-//! [`AppCommandKeys`]）、`<Leader>`（Shell が設定から作って渡す [`Leader`]）。表表示とプレビューのキーは、その
-//! タブのキーガイドで見る。
+//! [`AppCommandKeys`]）、`<Leader>`（Shell が設定から作って渡す [`Leader`]）。表表示とプレビューのキーは入れない。
 //!
 //! キーは渡された設定で効いているもの（アプリの中では今の設定、`zz --keys` では既定の設定）。設定で既定から
 //! 変えた行には印を付ける。同じ入力なら同じ出力（日付・版・OS を入れない）。
@@ -124,7 +123,7 @@ impl Doc {
 
     fn introduction(&mut self) {
         self.heading(1, "Keys");
-        self.paragraph("Which key does what in zz. Made from the key tables of zz and the settings: in the app, the keys of your settings (rows changed from the defaults are marked); zz --keys prints the default keys. The keys of the table view and the Markdown preview are in their key guide (F1).");
+        self.paragraph("Which key does what in zz. Made from the key tables of zz and the settings: in the app, the keys of your settings (rows changed from the defaults are marked); zz --keys prints the default keys.");
         self.paragraph("Where: N = Normal, V = Visual, O = after an operator (d, c, y and so on).");
     }
 

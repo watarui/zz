@@ -1219,28 +1219,25 @@ mod tests {
         let leader = Leader {
             key: Some(VimKey::Char(' ')),
             commands: vec![LeaderCommand {
-                key: '?',
-                command: CommandId::ToggleKeyGuide,
-                label: "Key Guide",
+                key: 'k',
+                command: CommandId::ShowKeys,
+                label: "Keys",
             }],
         };
         assert_eq!(
-            leader.keys_for(CommandId::ToggleKeyGuide).as_deref(),
-            Some("Space ?")
+            leader.keys_for(CommandId::ShowKeys).as_deref(),
+            Some("Space k")
         );
-        assert_eq!(leader.keys_for(CommandId::ShowKeys), None);
+        assert_eq!(leader.keys_for(CommandId::OpenFind), None);
         let comma = Leader {
             key: Some(VimKey::Char(',')),
             ..leader.clone()
         };
-        assert_eq!(
-            comma.keys_for(CommandId::ToggleKeyGuide).as_deref(),
-            Some(", ?")
-        );
+        assert_eq!(comma.keys_for(CommandId::ShowKeys).as_deref(), Some(", k"));
         let none = Leader {
             key: None,
             ..leader
         };
-        assert_eq!(none.keys_for(CommandId::ToggleKeyGuide), None);
+        assert_eq!(none.keys_for(CommandId::ShowKeys), None);
     }
 }

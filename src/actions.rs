@@ -113,9 +113,6 @@ gpui_kit::actions!(
         // Vim のコマンドライン（`document_view::command_line`）
         /// コマンドラインを閉じる（`Escape`）
         CancelCommandLine,
-        // キーガイド（`document_view::key_guide`）
-        /// 今の画面の基本のキーの一覧（キーガイド）を開く / 閉じる
-        ToggleKeyGuide,
         // 表示の切り替え（`view_toggles`）
         ToggleSoftWrap,
         ToggleLineNumbers,

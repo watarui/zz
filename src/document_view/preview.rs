@@ -7,7 +7,6 @@
 //! 読み取り専用のタブと同じく止める）。
 //!
 //! - `q`: 使い捨てのタブ（キーの一覧）なら閉じ、ほかはテキストに戻す
-//! - `?`（と F1）: プレビューのキーの一覧を、テキストと同じキーガイドの帯に出す（`key_guide`）
 //! - 見ていた所を保つ: 開くときは、カーソルの行と、エディタでその行が見えていた高さを渡す。閉じるときは、
 //!   プレビューで見ていた所の行（[`PreviewPane::seen_line`]）へカーソルを置いて見せる
 //! - 検索: いつもの検索バー（`/`・`n` `N`・Cmd-F / Ctrl-F）で、描いた文字を探す（[`find_bar`]）
@@ -18,14 +17,13 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use gpui_kit::{
-    AnyElement, App, AppContext as _, Context, IntoElement, Keystroke, KeystrokeEvent,
-    ParentElement, Styled, Window, div,
+    AnyElement, AppContext as _, Context, IntoElement, KeystrokeEvent, ParentElement, Styled,
+    Window, div,
 };
 use zz_core::app::document::DocumentEvent;
 use zz_core::app::find::FindEvent;
 use zz_core::app::preview::PreviewEffect;
 use zz_core::i18n::Message;
-use zz_core::key::Reaction;
 use zz_core::text::{RopeText, TextSource as _};
 use zz_core::vim::{Event, ScreenPosition, Toggle, VimOption};
 
@@ -87,8 +85,7 @@ impl DocumentView {
         let cursor = (line, height.unwrap_or_default());
         let pane = cx.new(|cx| PreviewPane::new(text, folder, columns, cursor, cx));
         self.body = Body::Preview(pane.clone());
-        // 開いている検索バーは閉じず、描いた文字で探し直す（キーガイドは、表示を替えた所でまとめて作り直す:
-        // `body_switched`）
+        // 開いている検索バーは閉じず、描いた文字で探し直す
         self.start_preview_find(&pane, window, cx);
         if self.has_focus(window, cx) {
             self.sync_focus(window, cx);
@@ -222,26 +219,11 @@ impl DocumentView {
                 PreviewEffect::CommandLine => {
                     self.send_to_vim(Event::Key(input), window, cx);
                 }
-                PreviewEffect::KeyGuide => self.toggle_overview("preview_key", window, cx),
-                PreviewEffect::RunApp(command) => self.run_app(command, window, cx),
+                PreviewEffect::RunApp(command) => Self::run_app(command, window, cx),
             }
         }
         cx.notify();
         true
-    }
-
-    /// プレビューで、`keystroke` がキーガイドを開く / 閉じるキー（`?`）か。プレビューのキーの状態は変えずに、
-    /// 写しで確かめる（基本のキーの一覧を出している間に打ったとき、一覧を閉じてから開き直さないため）
-    pub(super) fn preview_toggles_key_guide(&self, keystroke: &Keystroke, cx: &App) -> bool {
-        let Body::Preview(pane) = &self.body else {
-            return false;
-        };
-        let Some(input) = key_input(keystroke, self.vim.now()) else {
-            return false;
-        };
-        let mut keys = pane.read(cx).keys();
-        let leader = crate::registry::leader(&self.config);
-        keys.handle(input, &leader) == Reaction::Handled(vec![PreviewEffect::KeyGuide])
     }
 
     /// メニュー・ショートカットのコピーとすべてを選ぶを、プレビューに当てる。プレビューでなければ false

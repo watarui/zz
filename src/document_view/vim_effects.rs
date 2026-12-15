@@ -190,12 +190,8 @@ impl ScreenRows for EditorRows<'_> {
 
 impl DocumentView {
     /// アプリのコマンドを呼ぶ（`<Leader>` のあとのキー。表表示でも）: コマンドの表の Action を、キーで呼んだのと
-    /// 同じくフォーカスのある所から送る（送るのは今の処理を終えたあと）。基本のキーの一覧をその `<Leader>` のキーで
-    /// 閉じたなら、一覧を開くコマンドは呼ばない（[`Self::keeps_overview_closed`]）
-    pub(super) fn run_app(&self, command: CommandId, window: &mut Window, cx: &mut App) {
-        if self.keeps_overview_closed(command) {
-            return;
-        }
+    /// 同じくフォーカスのある所から送る（送るのは今の処理を終えたあと）
+    pub(super) fn run_app(command: CommandId, window: &mut Window, cx: &mut App) {
         match crate::registry::action(command) {
             Some(action) => window.dispatch_action(action, cx),
             None => log::error!("vim.command_without_action command={}", command.as_str()),
@@ -529,7 +525,7 @@ impl DocumentView {
                 keys,
                 global_jumps,
             } => self.run_normal(lines, &keys, global_jumps, window, cx),
-            VimEffect::RunApp(command) => self.run_app(command, window, cx),
+            VimEffect::RunApp(command) => Self::run_app(command, window, cx),
         }
         true
     }

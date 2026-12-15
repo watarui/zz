@@ -357,11 +357,6 @@ impl PreviewPane {
         self.state.read(cx).focus_handle().is_focused(window)
     }
 
-    /// プレビューのキーの状態（`g` を待っているか。写し）
-    pub const fn keys(&self) -> PreviewKeys {
-        self.keys
-    }
-
     /// 動かす
     pub fn scroll(&self, scroll: Scroll, window: &Window, cx: &App) {
         let list = self.state.read(cx).list_state();
@@ -399,12 +394,6 @@ impl PreviewPane {
                 .map_or_else(nowhere, ImageSource::Image),
             Some(ImageLocation::Web) | None => nowhere(),
         }
-    }
-
-    /// プレビューの中のフォーカス（マウスで文字を選ぶと移る所。テストで移す）
-    #[cfg(test)]
-    pub(crate) fn inner_focus_handle(&self, cx: &App) -> gpui_kit::FocusHandle {
-        self.state.read(cx).focus_handle().clone()
     }
 
     /// 数え終えた、行と対応を取ったブロックの数（数えている途中・数えないなら `None`。テストで確かめる）

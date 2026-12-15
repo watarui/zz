@@ -259,8 +259,6 @@ impl TextTab {
                 PreviewEffect::CommandLine => {
                     self.press(input, window, cx);
                 }
-                // キーガイドは、まだこの画面にない
-                PreviewEffect::KeyGuide => self.unavailable("Key Guide"),
                 PreviewEffect::RunApp(command) => match crate::registry::action(command) {
                     Some(action) => window.dispatch_action(action, cx),
                     None => {

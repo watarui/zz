@@ -257,7 +257,6 @@ const VIEW_IMPLS: &[&str] = &[
     "find_bar",
     "focus",
     "git_menu",
-    "key_guide",
     "match_marks",
     "multi_cursor",
     "notices",

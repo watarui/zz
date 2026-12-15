@@ -195,7 +195,7 @@ impl TableOwner for DocumentView {
     }
 
     fn run_app(&mut self, command: CommandId, window: &mut Window, cx: &mut Context<Self>) {
-        Self::run_app(self, command, window, cx);
+        Self::run_app(command, window, cx);
     }
 
     fn show_notice(&mut self, message: &Message, severity: Severity) {

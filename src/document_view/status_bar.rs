@@ -1,5 +1,5 @@
 //! ステータスバー（左: モード・git・打ちかけのキー・知らせ、または検索の間はモードと入力欄。
-//! 右: 選択の要約・位置とメニュー・キーガイドの案内）。
+//! 右: 選択の要約・位置とメニュー）。
 //!
 //! 知らせそのもの（出す・消す）は `notices`。
 //!
@@ -8,22 +8,18 @@
 //! 同じ作り）。
 
 use gpui_kit::base::input::{Rope, RopeExt as _};
-use gpui_kit::component::{ActiveTheme, h_flex, kbd::Kbd, tooltip::Tooltip};
-use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::component::{ActiveTheme, h_flex};
 use gpui_kit::{
-    Action, AnyElement, App, Context, FontWeight, InteractiveElement as _, IntoElement, KeyContext,
-    Keystroke, ParentElement, StatefulInteractiveElement as _, Styled, TestSupportExt as _, Window,
-    div, px, rems, rgb,
+    AnyElement, App, Context, InteractiveElement as _, IntoElement, ParentElement, Styled,
+    TestSupportExt as _, Window, div, px, rems,
 };
 use zz_core::app::document::FileWork;
-use zz_core::command::CommandId;
 use zz_core::config::TabWidth;
 use zz_core::layout::status_column::status_column;
 use zz_core::text::{RopeText, TextSource as _, floor_char_boundary};
 use zz_core::vim::{ModeKind, Vim};
 
 use super::DocumentView;
-use crate::actions::ToggleKeyGuide;
 use crate::status_parts::{CountedAt, Memo};
 
 /// ステータスバーを誰が描くか
@@ -46,10 +42,6 @@ pub(super) const FIXED_ID: &str = "status-fixed";
 /// 選択の要約（位置の左。選んでいる間だけ描く。テストで描いたかを見る）
 pub(super) const SUMMARY_ID: &str = "selection-summary";
 
-/// 右端の、キーガイドを開くキーの案内（Vim を使っている間だけ描く。テストで描いたか・位置・押すとどうなるかを見る。
-/// 場面は `status-bar.key-guide-hint` で押す。`key-guide` はキーガイドの帯そのものの名前）
-pub(super) const KEY_GUIDE_HINT_ID: &str = "key-guide-hint";
-
 /// 新しいファイル（まだファイルのないタブ）の印（保存するまで描く。テストで描いたかを見る）
 pub(super) const NEW_FILE_ID: &str = "new-file";
 
@@ -58,31 +50,6 @@ pub(super) const FILE_WORK_ID: &str = "file-work";
 
 /// ステータスバー全体（場面が `status-bar.<中の名前>` で押す所を探すときの、コンポーネントの名前）
 const STATUS_BAR_ID: &str = "status-bar";
-
-/// 右端の案内に出す、キーガイドを開くキー（`leader` は `Space ?`、`shortcut` は `F1`）。どちらの OS も `<Leader>`
-/// のほうを出す（F1 はそのまま効くが見せない。Mac のキーボードの F1 は fn が要るので、そろえて `<Leader>` に）。
-/// `<Leader>` のキーを割り当てていなければ F1 を、どちらもなければ出さない
-fn key_guide_keys(leader: Option<String>, shortcut: Option<String>) -> Option<String> {
-    leader.or(shortcut)
-}
-
-/// どこでも（文脈なしで）`action` を呼ぶアプリのショートカットの名前（`F1`。続けて打つキーは空白で区切る）
-fn shortcut_keys(action: &dyn Action, window: &Window) -> Option<String> {
-    let binding =
-        window.highest_precedence_binding_for_action_in_context(action, KeyContext::default())?;
-    let keys: Vec<String> = binding
-        .keystrokes()
-        .iter()
-        .map(|keystroke| {
-            Kbd::format(&Keystroke {
-                modifiers: *keystroke.modifiers(),
-                key: keystroke.key().into(),
-                key_char: None,
-            })
-        })
-        .collect();
-    Some(keys.join(" "))
-}
 
 /// `offset` の行と列（どちらも 1 始まり。列は VS Code と同じく、行頭から文字をコードポイントで数え、タブ文字は次の
 /// タブの位置まで進める。[`status_column`]）。テキストの外はテキストの終わり、文字の途中はその文字にする。
@@ -187,54 +154,13 @@ impl DocumentView {
         }
     }
 
-    /// ステータスバーの右端に出す、キーガイドを開くキー（[`key_guide_keys`]）。キーガイドは Vim のキーの一覧なので、
-    /// Vim を使っていないときは出さない。プレビューのキーガイドは Vim によらないので、Vim を使っていなくても出す。
-    /// プレビューでも `<Leader>` はテキストと同じ（`Space ?`）。`<Leader>` で開けない設定なら、プレビューのキー（`?`）を出す
-    pub(super) fn key_guide_hint(&self, window: &Window) -> Option<String> {
-        let shortcut = shortcut_keys(&ToggleKeyGuide, window);
-        let leader = crate::registry::leader(&self.config).keys_for(CommandId::ToggleKeyGuide);
-        if self.shows_preview() {
-            let key = leader.unwrap_or_else(|| zz_core::app::preview::KEY_GUIDE_KEY.to_string());
-            return key_guide_keys(Some(key), shortcut);
-        }
-        self.active_vim()?;
-        key_guide_keys(leader, shortcut)
-    }
-
-    /// ステータスバーの右端の、キーガイドを開くキー `keys` の案内（キーだけ）。押しても開く。
-    /// 左下のモード表示と同じく、右下の角を高さいっぱいに塗る。色はモードに合わせて変わらない
-    /// （[`crate::theme::key_guide_badge`]）
-    fn render_key_guide_hint(keys: String, cx: &Context<Self>) -> impl IntoElement + use<> {
-        let hint = div()
-            .id(KEY_GUIDE_HINT_ID)
-            .flex_none()
-            .h_full()
-            .px(rems(0.75))
-            .flex()
-            .items_center()
-            .font_weight(FontWeight::MEDIUM)
-            .cursor_pointer()
-            .tooltip(|window, cx| Tooltip::new("Key Guide").build(window, cx))
-            .on_click(cx.listener(|view, _, window, cx| {
-                view.toggle_overview("status_bar_click", window, cx);
-            }))
-            .child(keys);
-        match crate::theme::key_guide_badge(cx) {
-            Some(colors) => hint
-                .bg(rgb(colors.background.to_u32()))
-                .text_color(rgb(colors.text.to_u32()))
-                .test_support(),
-            None => hint.test_support(),
-        }
-    }
-
     /// ステータスバー（左: モード・打ちかけのキー・知らせ、または検索の間はモードと入力欄。
-    /// 右: 選択の要約・位置とメニュー・キーガイドの案内）。
+    /// 右: 選択の要約・位置とメニュー）。
     ///
     /// ウインドウが狭ければ、知らせと選択の要約を `…` で切り詰める。それでも収まらなければ、右の端から切れる
     pub fn render_status_bar(
         &self,
-        window: &Window,
+        _: &Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let position = self.position(cx);
@@ -255,18 +181,14 @@ impl DocumentView {
             Some(_) => String::new(),
             None => self.status(cx),
         };
-        let key_guide_hint = self
-            .key_guide_hint(window)
-            .map(|keys| Self::render_key_guide_hint(keys, cx));
         let left = self.render_status_left(command_line, notice, cx);
         let theme = cx.theme();
-        // 右側は、要約の分だけ縮められる。位置とメニューは縮めない（要約が長くても押し出されない）。
-        // キーガイドの案内は右端に付ける（案内を描かなければ右端を空ける）
+        // 右側は、要約の分だけ縮められる。位置とメニューは縮めない（要約が長くても押し出されない）
         let right = h_flex()
             .id(RIGHT_ID)
             .min_w_0()
             .gap(rems(0.5))
-            .when(key_guide_hint.is_none(), |this| this.pr(rems(0.75)))
+            .pr(rems(0.75))
             .items_center()
             .text_color(theme.muted_foreground)
             .children(summary)
@@ -280,7 +202,6 @@ impl DocumentView {
                     .children(menus)
                     .test_support(),
             )
-            .children(key_guide_hint)
             .test_support();
         h_flex()
             .id(STATUS_BAR_ID)
@@ -508,16 +429,5 @@ mod tests {
             let offset = at % (text.len() + 2);
             prop_assert_eq!(line_and_column(&rope, offset, tab_width()), counted(&rope, offset));
         }
-    }
-
-    /// キーガイドの案内は、どちらの OS も `<Leader>` のキーを出し、なければ F1 を出す
-    #[test]
-    fn the_key_guide_hint_prefers_the_leader() {
-        let leader = || Some("Space ?".to_string());
-        let f1 = || Some("F1".to_string());
-        assert_eq!(key_guide_keys(leader(), f1()), leader());
-        assert_eq!(key_guide_keys(leader(), None), leader());
-        assert_eq!(key_guide_keys(None, f1()), f1());
-        assert_eq!(key_guide_keys(None, None), None);
     }
 }

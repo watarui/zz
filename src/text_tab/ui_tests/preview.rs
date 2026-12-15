@@ -265,19 +265,6 @@ fn keys_scroll_the_preview(cx: &mut TestAppContext) {
     assert!(page.0 > line.0 + 3, "{line:?} {page:?}");
 }
 
-/// キーガイドはまだこの画面にないので、`?` は知らせる
-#[gpui_kit::test]
-fn the_key_guide_key_says_it_is_not_available_yet(cx: &mut TestAppContext) {
-    let (_, tab, cx) = open(cx, NOTES);
-    press(cx, toggle_key());
-    keys(cx, "?");
-    assert_eq!(
-        message(&tab, cx).as_deref(),
-        Some("Not available in this view yet: Key Guide")
-    );
-    assert!(previews(&tab, cx));
-}
-
 // ---- コピーとテキストを変えないこと ----
 
 /// コピーとすべてを選ぶは、プレビューの文字に当たる（下に隠した本文には当たらない）

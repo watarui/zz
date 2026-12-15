@@ -66,6 +66,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Arc;
 
+#[cfg(feature = "scene-player")]
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::input::TextareaState;
 use gpui_kit::component::table::TableState;
@@ -82,7 +83,7 @@ use zz_core::sheet::sort_query::Sorted;
 use zz_core::sheet::summary::{self, CellSummary};
 use zz_core::sheet::{CellPos, Delimiter, Rect, Sheet};
 use zz_core::transform::edit::TextEdit;
-use zz_core::vim::{KeyGuide, ModeKind, TabRequest, Waiting};
+use zz_core::vim::{ModeKind, TabRequest};
 
 use filter::FilterBar;
 use input::Drag;
@@ -378,21 +379,6 @@ impl TablePane {
         self.table.pending_keys()
     }
 
-    /// 続きのキーを待っているなら、その待ち（キーガイドを出す相手）
-    pub(crate) fn waiting(&self) -> Option<Waiting> {
-        self.table.waiting()
-    }
-
-    /// 今の待ちで出すキーガイド（表で受け付けるキーだけ）
-    pub(crate) fn key_guide(&self) -> Option<KeyGuide> {
-        self.table.key_guide()
-    }
-
-    /// 基本のキーの一覧（表で効くキー。セルを書いている途中は `None`）
-    pub(crate) fn key_guide_overview(&self) -> Option<KeyGuide> {
-        self.table.key_guide_overview()
-    }
-
     /// 行 `row` のセルが、上に動かずに残る見出し（列の英字の段と、その下に固定した行）に隠れない上の境
     /// （ウインドウの座標）。本体の行は見出しの下、固定した行は英字の段の下から見える。場面がセルを押す前に確かめる
     #[cfg(feature = "scene-player")]
@@ -403,38 +389,6 @@ impl TablePane {
             Some(header_row) if header_row != row => top + height * 2.,
             _ => top + height,
         }
-    }
-
-    /// カーソルの行の、上端と下端（ウインドウの座標。表が最後に配置した場所とスクロールから求める）。
-    /// キーガイドの帯がカーソルの行にかかるかを見る。見せる行にないときは `None`
-    pub(crate) fn cursor_row_span(&self, cx: &App) -> Option<(Pixels, Pixels)> {
-        let height = metrics::row_height(cx.theme().mono_font_size);
-        let top = self.area.get().top();
-        let row = self.table.cursor().row;
-        let header_row = self.header_row();
-        // 見出しは、列の名前の段と、その下に固定した行
-        if header_row == Some(row) {
-            return Some((top + height, top + height * 2.));
-        }
-        let index = self.displayed().index_without(row, header_row)?;
-        let header = if header_row.is_some() {
-            height * 2.
-        } else {
-            height
-        };
-        let scroll = self
-            .data_table
-            .read(cx)
-            .vertical_scroll_handle
-            .0
-            .borrow()
-            .base_handle
-            .offset()
-            .y;
-        #[expect(clippy::cast_precision_loss, reason = "行の数は f64 で正確に表せる")]
-        let index = index as f64;
-        let row_top = top + header + Pixels::from(height.to_f64() * index + scroll.to_f64());
-        Some((row_top, row_top + height))
     }
 
     /// ステータスバーに出す位置。表計算ソフトと同じセルの名前（`B11`。列は表の上に出す名前、行は左の行番号）

@@ -55,9 +55,9 @@ use crate::actions::{
     OpenThemesFolder, PREVIEW_CONTEXT, PreviousDiffChange, PreviousTab, Quit, ReloadFile,
     ReopenClosedTab, ResetColumnWidths, RevealInFileManager, SORT_CONTEXT, Save, SaveAs,
     SaveOverwriting, SelectNextOccurrence, SelectTheme, ShowKeys, TABLE_CONTEXT, ToggleDiffLayout,
-    ToggleDiffScope, ToggleHighlight, ToggleInvisibles, ToggleKeyGuide, ToggleLineNumbers,
-    TogglePin, TogglePreview, ToggleReadOnly, ToggleSearchEverywhere, ToggleSoftWrap, ToggleTable,
-    ToggleVim, UnfreezeColumns, UseSelectionForFind, UseThisRowAsHeader,
+    ToggleDiffScope, ToggleHighlight, ToggleInvisibles, ToggleLineNumbers, TogglePin,
+    TogglePreview, ToggleReadOnly, ToggleSearchEverywhere, ToggleSoftWrap, ToggleTable, ToggleVim,
+    UnfreezeColumns, UseSelectionForFind, UseThisRowAsHeader,
 };
 
 use zz_core::app::document::DocumentEvent;
@@ -202,7 +202,7 @@ pub enum MenuGroup {
     TabClose,
     /// Tab: タブのファイル
     TabFile,
-    /// Help: キーガイド・キーの一覧
+    /// Help: キーの一覧
     Help,
 }
 
@@ -778,10 +778,6 @@ pub fn commands() -> Vec<CommandRow> {
             "Open Log",
             &["debug performance report telemetry"],
         ),
-        // 受けるのはタブの画面（本文か表にフォーカスがあるときだけ開く）
-        command(CommandId::ToggleKeyGuide, ToggleKeyGuide)
-            .key(Exact("f1"))
-            .menu(MenuGroup::Help, "Key Guide"),
         // 受けるのはウインドウ（Linux だけ。macOS は OS のメニューバーがあり、ボタンもない）。
         // F10 は Linux のアプリでメニューを開くキー
         command(CommandId::OpenAppMenu, OpenAppMenu)

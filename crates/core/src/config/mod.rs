@@ -281,8 +281,6 @@ pub struct VimConfig {
     /// Insert から Normal へ抜ける 2 文字のシーケンス。空なら無効
     pub escape_sequences: Vec<EscapeSequence>,
     pub clipboard: ClipboardSync,
-    /// 続きのキーを待ったまま間が空いたら、次に打てるキーをキーガイドに出す
-    pub key_guide: bool,
     /// `<Leader>` にするキー（既定は Space。`None` なら使わない）。そのあとのキーは [`KeysConfig::leader`]
     pub leader: Option<VimKey>,
 }
@@ -292,7 +290,6 @@ impl Default for VimConfig {
         Self {
             escape_sequences: vec![EscapeSequence::new('j', 'k'), EscapeSequence::new('k', 'j')],
             clipboard: ClipboardSync::Always,
-            key_guide: true,
             leader: Some(VimKey::Char(' ')),
         }
     }

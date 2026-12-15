@@ -1323,7 +1323,7 @@ after = 800
 shot = "overview"
 
 [[step]]
-log = "key_guide.band_placed at=Top"
+log = "preview.opened bytes="
 
 [[step]]
 wait_log = "find_bar.opened"
@@ -1367,7 +1367,7 @@ resize = [400, 600]
         assert_eq!(scene.steps[2], Step::Shot("overview".to_string()));
         assert_eq!(
             scene.steps[3],
-            Step::Log("key_guide.band_placed at=Top".to_string())
+            Step::Log("preview.opened bytes=".to_string())
         );
         assert_eq!(
             scene.steps[4],

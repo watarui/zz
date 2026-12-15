@@ -1,12 +1,8 @@
-//! Vim のモード表示（ステータスバーの左下）と、キーガイドの案内（右下）の色。
+//! Vim のモード表示（ステータスバーの左下）の色。
 //!
 //! モード表示の地の色はモードごとに別々に、テーマファイルの色（`colors` の `vim.normal.background` など。
 //! Zed のテーマと同じ名前にした。コマンドラインの `vim.command.background` は zz だけのもの）を使い、
 //! 書かれていなければ組み込みの色（[`BUILT_IN_DARK`] / [`BUILT_IN_LIGHT`]。同梱の zz Dark / zz Light と同じ）にする。
-//!
-//! キーガイドの案内は、モードに合わせて変わらない 1 色。テーマファイルの `status_bar.key_guide.background`、
-//! 組み込みの色（[`KEY_GUIDE_DARK`] / [`KEY_GUIDE_LIGHT`]）の順。モードの色と見分けられるように、同梱の色は
-//! モードの色と同じ明るさの、色味の薄い灰色にした。
 //!
 //! 文字の色は書かせず、地の色から読みやすいものを選ぶ（[`readable_text`]）。
 //! テーマが地の色だけを書いても、文字が読めなくならないようにするため。
@@ -116,13 +112,7 @@ pub const BUILT_IN_LIGHT: PerMode<Color> = PerMode {
     command: Color::rgb(0xc5, 0xa6, 0xbf),
 };
 
-/// テーマファイルに書かれていないときの、キーガイドの案内の地の色（暗い配色）。同梱の zz Dark と同じ
-pub const KEY_GUIDE_DARK: Color = Color::rgb(0xc3, 0xbf, 0xb7);
-
-/// テーマファイルに書かれていないときの、キーガイドの案内の地の色（明るい配色）。同梱の zz Light と同じ
-pub const KEY_GUIDE_LIGHT: Color = Color::rgb(0xb6, 0xb2, 0xab);
-
-/// モード表示・キーガイドの案内を描く色の組
+/// モード表示を描く色の組
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Badge {
     pub background: Color,
@@ -149,7 +139,7 @@ impl Badge {
 /// 文字の色の候補にするテーマの色
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TextColors {
-    /// 下の地の色（モード表示とキーガイドの案内はステータスバー、ラベルは本文。淡い地の上にこの色で書くと、
+    /// 下の地の色（モード表示はステータスバー、ラベルは本文。淡い地の上にこの色で書くと、
     /// 文字を切り抜いたように見える）
     pub surface: Color,
     /// 文字色
@@ -320,12 +310,9 @@ mod tests {
             surface: hex("#e9e6e0"),
             foreground: hex("#1c1c1c"),
         };
-        for (colors, key_guide, text) in [
-            (BUILT_IN_DARK, KEY_GUIDE_DARK, DARK_TEXT),
-            (BUILT_IN_LIGHT, KEY_GUIDE_LIGHT, light),
-        ] {
+        for (colors, text) in [(BUILT_IN_DARK, DARK_TEXT), (BUILT_IN_LIGHT, light)] {
             let backgrounds = MODES.map(|mode| colors.get(mode));
-            for background in backgrounds.into_iter().chain([key_guide]) {
+            for background in backgrounds {
                 let chosen = readable_text(background, text);
                 assert!(
                     background.contrast_ratio(chosen) >= MIN_CONTRAST,
@@ -333,8 +320,6 @@ mod tests {
                 );
                 assert!(chosen == text.surface || chosen == text.foreground);
             }
-            // キーガイドの案内は、どのモードの色とも違う
-            assert!(!backgrounds.contains(&key_guide), "{key_guide}");
         }
     }
 

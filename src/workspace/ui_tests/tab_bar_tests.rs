@@ -789,7 +789,7 @@ fn a_client_decorated_window_has_one_frame(cx: &mut TestAppContext) {
         cx.update(|window, _| {
             let width = window.viewport_size().width;
             let left = window.find("mode").bounds().left();
-            let right = window.find("key-guide-hint").bounds().right();
+            let right = window.find("status-right").bounds().right();
             assert_eq!((left, right), (inset, width - inset), "{tiling:?}");
         });
     }

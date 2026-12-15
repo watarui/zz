@@ -31,13 +31,7 @@ impl DocumentView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        // 基本のキーの一覧を出している間は、閉じるキーかを先に見る（ほかのキーは閉じてから、このあとでいつもどおり効く）。
-        // `<Leader>` のキーで閉じたかは、処理し終えてから見る
-        let overview = self.overview_shown();
-        let handled =
-            self.overview_key(&event.keystroke, window, cx) || self.route_key(event, window, cx);
-        self.note_overview_leader(overview, &event.keystroke, cx);
-        handled
+        self.route_key(event, window, cx)
     }
 
     /// キーを Vim（表表示では表）・アプリ・エディタコンポーネントのどれかに回す。処理したなら true

@@ -55,7 +55,6 @@ command_ids! {
     OpenLog => "zz.open_log",
     ShowKeys => "zz.show_keys",
     InstallShellCommand => "zz.install_shell_command",
-    ToggleKeyGuide => "key_guide.toggle",
     OpenAppMenu => "zz.open_menu",
     OpenThemesFolder => "zz.open_themes_folder",
     OpenSyntaxFolder => "zz.open_syntax_folder",

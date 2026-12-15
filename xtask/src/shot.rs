@@ -2,7 +2,7 @@
 //!
 //! ```sh
 //! cargo xtask shot                    # scenes/ の場面を全部
-//! cargo xtask shot key-guide-top      # 名前を選んで
+//! cargo xtask shot find-bar-cursor    # 名前を選んで
 //! cargo xtask shot --keep …           # 一時フォルダを消さずに残す（場所を出す）
 //! cargo xtask shot --dir <フォルダ> …   # scenes/ でなく、そのフォルダの場面を流す（書きかけの場面を試す）
 //! cargo xtask shot --jobs 8          # 8 本ずつ同時に流す（既定は 1 本ずつ。lavapipe で同時に流すと描き遅れが増える）

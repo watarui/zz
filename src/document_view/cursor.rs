@@ -296,7 +296,7 @@ impl DocumentView {
     /// エディタコンポーネントのカーソルに描く。押していても選択が置いたまま（検索バーのボタンなど、本文の外を
     /// 押している）なら、離しても Vim は選択の頭を読むので、頭に描く（押している間だけ一致の後ろに描かない）。
     ///
-    /// ステータスバーの行・列、上下に余白を空けて見せる位置、キーガイドの帯をよける行も、ここを読む
+    /// ステータスバーの行・列、上下に余白を空けて見せる位置も、ここを読む
     pub(super) fn shown_cursor(&self, cx: &App) -> usize {
         let state = self.editor.read(cx);
         if let Some(head) = self.active_vim().and_then(Vim::visual_head) {
