@@ -76,10 +76,9 @@ jobs:
       - uses: actions/checkout@v7
       - uses: DeterminateSystems/nix-installer-action@v23
       - uses: Swatinem/rust-cache@v2
-      # against_core（Shell と Core の差分テスト）は件数で時間が伸びるので、ここでは流さない
       - name: Coverage of the workspace
         run: |
-          nix develop --command cargo llvm-cov --locked --workspace --no-fail-fast --html -- --skip against_core
+          nix develop --command cargo llvm-cov --locked --workspace --no-fail-fast --html
           nix develop --command cargo llvm-cov report --locked --workspace --show-missing-lines > coverage-missing.txt
           {
             echo '## Coverage'

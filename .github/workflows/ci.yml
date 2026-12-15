@@ -6,11 +6,11 @@ name: CI
 # **OS に依らない確認（書式・リント・doc・テスト・差分テスト）は Linux で見る**。
 #
 # 押すたびの待ちを短くするため、**リントとテストを別の job にして同時に流し、テストはさらに 3 つに分ける**。
-# テストの実行の時間は、zz の ui_tests が大半で、その中でも `document_view::ui_tests` が半分を超える
-# （2026-12-11 の実測。テスト 1 本ごとの時間の合計で、全体の 56 %）。そこで 3 つに分ける:
-# `document_view::ui_tests` ／ ui_tests の残り ／ ui_tests 以外ぜんぶ。
+# テストの実行の時間は、zz の ui_tests が大半で、その中でも `text_tab::ui_tests` がいちばん多い
+# （2026-12-16 の本数で、zz の ui_tests 1791 本のうち 1072 本）。そこで 3 つに分ける:
+# `text_tab::ui_tests` ／ ui_tests の残り ／ ui_tests 以外ぜんぶ。
 # **3 つを合わせるとワークスペースのテスト全部になる**（選ぶ式と、その否定を対にしてあるので、モジュールの
-# 名前が変わっても、流れないテストは出ない。あとの組が遅くなるだけ。2026-12-11 の実測で 1026 + 702 + 3399 = 5127）。
+# 名前が変わっても、流れないテストは出ない。あとの組が遅くなるだけ）。
 #
 # テストは `cargo nextest` で流す。落ちたテストを 2 回までやり直し、**やり直しで通ったものを `FLAKY` の行で
 # 教える**ので、揺れたテストを板に手で書かなくてよい（2026-12-11 の決め。名前は run の要約に出る）。
@@ -78,7 +78,7 @@ jobs:
 
   # テスト（画面を出さないテストを含む）。3 つに分けて同時に流す
   test:
-    # 一覧では「test (document-view)」などと出す（分けた中身まで名前に入れない）
+    # 一覧では「test (text-tab)」などと出す（分けた中身まで名前に入れない）
     name: test (${{ matrix.part }})
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -87,11 +87,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - part: document-view
-            tests: -p zz -E 'test(document_view::ui_tests)'
+          - part: text-tab
+            tests: -p zz -E 'test(text_tab::ui_tests)'
             saves: false
           - part: ui-rest
-            tests: -p zz -E 'test(ui_tests) and not test(document_view::ui_tests)'
+            tests: -p zz -E 'test(ui_tests) and not test(text_tab::ui_tests)'
             saves: false
           - part: rest
             tests: --workspace -E 'not test(ui_tests)'
@@ -123,8 +123,8 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
-  # 広い差分テスト。Neovim と比べる（種 2 と 5 で 1,500 件ずつ。Neovim 0.13 は devShell にある）と、Shell と Core を
-  # 比べる（300 件）。ふだんのテスト（上）は、種を決めた少しの例だけを比べる
+  # 広い差分テスト。Neovim と比べる（種 2 と 5 で 1,500 件ずつ。Neovim 0.13 は devShell にある）。ふだんのテスト
+  # （上）は、種を決めた少しの例だけを比べる
   differential:
     name: differential (${{ matrix.part }})
     runs-on: ubuntu-latest
@@ -137,8 +137,6 @@ jobs:
             command: ZZ_VIM_CASES=1500 ZZ_VIM_SEED=2 cargo test --locked -q -p zz-core against_nvim -- --ignored --nocapture
           - part: nvim seed 5
             command: ZZ_VIM_CASES=1500 ZZ_VIM_SEED=5 cargo test --locked -q -p zz-core against_nvim -- --ignored --nocapture
-          - part: shell and core
-            command: ZZ_CORE_CASES=300 cargo test --locked -q -p zz against_core -- --nocapture
     steps:
       - uses: actions/checkout@v7
       - uses: DeterminateSystems/nix-installer-action@v23
