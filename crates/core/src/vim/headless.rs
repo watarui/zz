@@ -25,8 +25,8 @@ use super::keymap;
 use super::state::{Mode, Visual, VisualKind};
 use super::text::{DisplayColumn, VimText};
 use super::{
-    Event, ModeKind, Reaction, ScreenRows, SelectionHead, Settings, View, Viewport, Vim, VimEffect,
-    Wrap,
+    CommandLineKind, Event, ModeKind, Reaction, ScreenRows, SelectionHead, Settings, View,
+    Viewport, Vim, VimEffect, Wrap,
 };
 use crate::config::{KeyStyle, TabWidth};
 use crate::encoding::LineEnding;
@@ -433,6 +433,15 @@ impl HeadlessEditor {
     #[must_use]
     pub fn mode(&self) -> ModeKind {
         self.vim.mode()
+    }
+
+    /// 開いているコマンドライン（`:` `/` `?`）の種類と、入力欄に打ってある文字列。コマンドラインのモードでなければ
+    /// `None`。Enter を渡す前に、打ってある `:` のコマンドを呼ぶ側が先に読むときに使う
+    #[must_use]
+    pub fn command_line(&self) -> Option<(CommandLineKind, &str)> {
+        self.vim
+            .command_line()
+            .map(|(kind, _)| (kind, self.typed_command.as_str()))
     }
 
     #[must_use]
@@ -894,6 +903,16 @@ impl HeadlessEditor {
         }
     }
 
+    /// コマンドラインを、打ったコマンドを実行せずに閉じる（Esc と同じ。検索の途中なら、探す前の所へカーソルが戻る）。
+    /// コマンドラインのモードでなければ何もしない。返すのは、当てなかった依頼
+    pub fn cancel_command_line(&mut self) -> Vec<VimEffect> {
+        if self.mode() != ModeKind::CommandLine {
+            return Vec::new();
+        }
+        self.typed_command.clear();
+        self.handle(Event::CommandLineCancelled).requests
+    }
+
     /// キーを押す。コマンドラインの間は入力欄へ、ほかは Vim へ。Vim が受けなかった文字・矢印・Home・End・Enter・
     /// Backspace・Delete は、エディタの打鍵として当てる。IME の変換中なら、今の変換中の文字で先に確定する
     pub fn press(&mut self, input: KeyInput) -> Pressed {
@@ -1273,8 +1292,8 @@ impl HeadlessEditor {
                 }
             }
             Key::Escape | Key::Backspace => {
-                self.typed_command.clear();
-                self.handle(Event::CommandLineCancelled)
+                requests.extend(self.cancel_command_line());
+                return Taken::CommandLine;
             }
             _ => return Taken::CommandLine,
         };

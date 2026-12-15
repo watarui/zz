@@ -1,11 +1,12 @@
 //! 画面のないエディタの、キーのほかの入口: 変更の一覧・画面の大きさ・Vim の外で置く選択・選択の入れ替え（貼り付けと
-//! 切り取り）・Vim の外での元に戻す・Vim を切ったときの打鍵・読み取り専用・複数のカーソルの打鍵
+//! 切り取り）・Vim の外での元に戻す・Vim を切ったときの打鍵・読み取り専用・複数のカーソルの打鍵・コマンドラインの
+//! 読み口と取り消し・Normal モードに戻す
 
 use super::{Editing, GraphemeWrap, HeadlessEditor, Taken};
 use crate::config::{KeyStyle, TabWidth};
 use crate::key::{Key, KeyInput, Millis, Modifier};
 use crate::text::{RopeText, Selection, Selections, TextChanges, TextSource as _};
-use crate::vim::{ModeKind, Settings, Viewport, VisibleLines};
+use crate::vim::{CommandLineKind, Event, ModeKind, Settings, Viewport, VisibleLines};
 
 fn editor(text: &str, cursor: usize) -> HeadlessEditor {
     HeadlessEditor::new(RopeText::new(text), cursor, Settings::default())
@@ -617,4 +618,146 @@ fn arrows_move_every_cursor() {
     editor.select(&cursors(&[1, 4]));
     press(&mut editor, Key::Left);
     assert_eq!(ranges(&editor), [0..0, 3..3]);
+}
+
+// ---- コマンドラインの読み口と取り消し ----
+
+/// `:` のあとに打った文字列を、種類と一緒に読める
+#[test]
+fn command_line_reads_what_is_typed_after_a_colon() {
+    let mut editor = editor("a,b\n", 0);
+    type_keys(&mut editor, ":B11");
+    assert_eq!(editor.command_line(), Some((CommandLineKind::Ex, "B11")));
+}
+
+/// 検索のコマンドラインも、種類で `:` と見分けられる
+#[test]
+fn command_line_reads_a_search_with_its_kind() {
+    let mut editor = editor("ab\n", 0);
+    type_keys(&mut editor, "/ab");
+    assert_eq!(
+        editor.command_line(),
+        Some((CommandLineKind::SearchForward, "ab"))
+    );
+}
+
+/// Visual モードの `:` は、Vim が入れておく範囲から打ち始める
+#[test]
+fn command_line_starts_from_the_range_put_in_visual_mode() {
+    let mut editor = editor("ab\n", 0);
+    type_keys(&mut editor, "v:");
+    assert_eq!(editor.command_line(), Some((CommandLineKind::Ex, "'<,'>")));
+}
+
+/// コマンドラインのモードでなければ、読めるものはない
+#[test]
+fn command_line_is_none_outside_the_command_line() {
+    let mut editor = editor("ab\n", 0);
+    assert_eq!(editor.command_line(), None);
+    type_keys(&mut editor, ":ab\u{1b}");
+    assert_eq!(editor.command_line(), None);
+    type_keys(&mut editor, "i");
+    assert_eq!(editor.command_line(), None);
+}
+
+/// 取り消すと、打ったコマンドを実行せずに閉じ、Normal モードに戻る
+#[test]
+fn cancel_command_line_closes_without_running_it() {
+    let mut editor = editor("one\ntwo\n", 0);
+    type_keys(&mut editor, ":d");
+    let requests = editor.cancel_command_line();
+    assert_eq!(text(&editor), "one\ntwo\n");
+    assert_eq!(editor.mode(), ModeKind::Normal);
+    assert_eq!(editor.command_line(), None);
+    assert_eq!(requests, []);
+}
+
+/// 検索の途中で取り消すと、探す前の所にカーソルが戻る（Esc と同じ）
+#[test]
+fn cancel_command_line_puts_the_cursor_back_after_a_search() {
+    let mut editor = editor("one two three\n", 0);
+    type_keys(&mut editor, "/two");
+    editor.cancel_command_line();
+    assert_eq!(editor.selection(), 0..0);
+}
+
+/// 取り消したあとの `:` は、空から打ち始める
+#[test]
+fn cancel_command_line_forgets_what_was_typed() {
+    let mut editor = editor("ab\n", 0);
+    type_keys(&mut editor, ":abc");
+    editor.cancel_command_line();
+    type_keys(&mut editor, ":");
+    assert_eq!(editor.command_line(), Some((CommandLineKind::Ex, "")));
+}
+
+/// コマンドラインのモードでなければ、取り消しても何も変えない
+#[test]
+fn cancel_command_line_outside_the_command_line_does_nothing() {
+    let mut editor = editor("one two\n", 4);
+    type_keys(&mut editor, "vl");
+    let requests = editor.cancel_command_line();
+    assert_eq!(requests, []);
+    assert_eq!(editor.mode(), ModeKind::Visual);
+    assert_eq!(editor.selection(), 4..6);
+}
+
+// ---- Normal モードに戻す（`Event::Activated`） ----
+
+/// 打ちかけの回数を捨てる
+#[test]
+fn activated_drops_a_pending_count() {
+    let mut editor = editor("one two\n", 0);
+    type_keys(&mut editor, "3");
+    let _ = editor.handle(Event::Activated);
+    type_keys(&mut editor, "x");
+    assert_eq!(text(&editor), "ne two\n");
+}
+
+/// 打ちかけのオペレータを捨てる
+#[test]
+fn activated_drops_a_pending_operator() {
+    let mut editor = editor("one two\n", 0);
+    type_keys(&mut editor, "d");
+    let _ = editor.handle(Event::Activated);
+    type_keys(&mut editor, "w");
+    assert_eq!(text(&editor), "one two\n");
+    assert_eq!(editor.selection(), 4..4);
+}
+
+/// Visual モードを抜け、選択をなくす
+#[test]
+fn activated_leaves_visual_mode() {
+    let mut editor = editor("one two\n", 4);
+    type_keys(&mut editor, "vl");
+    let _ = editor.handle(Event::Activated);
+    assert_eq!(editor.mode(), ModeKind::Normal);
+    assert!(editor.selection().is_empty());
+}
+
+/// コマンドラインを閉じる（打った文字列は残らない）
+#[test]
+fn activated_closes_the_command_line() {
+    let mut editor = editor("ab\n", 0);
+    type_keys(&mut editor, ":abc");
+    let _ = editor.handle(Event::Activated);
+    assert_eq!(editor.mode(), ModeKind::Normal);
+    assert_eq!(editor.command_line(), None);
+    type_keys(&mut editor, ":");
+    assert_eq!(editor.command_line(), Some((CommandLineKind::Ex, "")));
+}
+
+/// Insert モードの途中なら、そこまでの入力を 1 回の編集として閉じる（このあとの編集とは別の段）
+#[test]
+fn activated_closes_insert_input_as_one_edit() {
+    let mut editor = editor("one\n", 0);
+    type_keys(&mut editor, "Aab");
+    let _ = editor.handle(Event::Activated);
+    assert_eq!(editor.mode(), ModeKind::Normal);
+    assert_eq!(text(&editor), "oneab\n");
+    type_keys(&mut editor, "x");
+    type_keys(&mut editor, "u");
+    assert_eq!(text(&editor), "oneab\n");
+    type_keys(&mut editor, "u");
+    assert_eq!(text(&editor), "one\n");
 }
