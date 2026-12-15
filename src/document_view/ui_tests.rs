@@ -18,8 +18,6 @@ mod table_column_lines;
 mod table_column_widths;
 #[cfg(not(target_os = "macos"))]
 mod table_control_keys;
-mod table_frozen_columns;
-mod table_header_row;
 mod table_search_cells;
 
 use std::sync::Arc;
@@ -124,21 +122,6 @@ fn open_with_host<'a>(
     let host = Arc::new(MemoryHost::default().with_file(path, text));
     let (view, cx) = open_in(cx, &host, path, configure);
     (host, view, cx)
-}
-
-/// セッションから戻したタブ（付帯情報・テキスト・カーソルの位置）を、見えないウインドウに出す
-fn open_restored<'a>(
-    cx: &'a mut TestAppContext,
-    snapshot: zz_core::app::document::Snapshot,
-    text: &str,
-    cursor: usize,
-) -> (Entity<DocumentView>, &'a mut VisualTestContext) {
-    let host: Arc<dyn crate::host::Host> = Arc::new(MemoryHost::default());
-    let document = zz_core::app::document::Document::restore(snapshot, text);
-    let text = std::sync::Arc::from(text);
-    show(cx, AppConfig::default(), |config, window, cx| {
-        DocumentView::restored(config, host, document, text, cursor, window, cx)
-    })
 }
 
 /// 無題のタブを見えないウインドウに出す
@@ -256,10 +239,6 @@ fn shows(cx: &mut VisualTestContext, row: usize, column: usize) -> bool {
 
 /// 見出しと 5 行。`tokyo` で絞り込むと 1・3・5 行目が残る
 const PEOPLE: &str = "name,city\nann,tokyo\nbob,osaka\ncid,tokyo\ndan,kyoto\neve,tokyo\n";
-
-fn body(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> Vec<usize> {
-    read_table(view, cx, TablePane::body_rows).unwrap_or_default()
-}
 
 // MARK: 検索バーを使うテストの補助関数
 

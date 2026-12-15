@@ -8,6 +8,8 @@ mod a1;
 mod basic;
 mod filter;
 mod focus;
+mod frozen_columns;
+mod header_row;
 mod sort_bar;
 
 use std::sync::Arc;
