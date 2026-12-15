@@ -33,8 +33,10 @@ use crate::rope_text::same_text;
 use crate::text_pane::ChangeBase;
 
 impl TextTab {
-    /// タブに戻った: ファイルのタブなら、ディスクの今の印を I/O ワーカーで取り、届いたら付帯情報に渡す
+    /// タブに戻った: git の情報を読み直す（ほかでコミットしたかもしれない）。ファイルのタブなら、ディスクの今の印を
+    /// I/O ワーカーで取り、届いたら付帯情報に渡す
     pub fn returned(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.refresh_git(window, cx);
         let Some(path) = self.document.path() else {
             return;
         };

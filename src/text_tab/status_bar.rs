@@ -1,7 +1,7 @@
 //! テキストのタブのステータスバー（文書の画面と同じ並び）。
 //!
-//! 左: モード表示（押すと Vim を ON / OFF）・新しいファイルの印・読み書きの印・打ちかけのキーとマクロの記録と、
-//! 打っているコマンドライン（`:` `/` `?`）か最後の知らせ。右: 選択の要約・位置（`行:列`）と、読み取り専用・
+//! 左: モード表示（押すと Vim を ON / OFF）・git の表示（[`crate::git_menu`]。押すとメニュー）・新しいファイルの
+//! 印・読み書きの印・打ちかけのキーとマクロの記録と、打っているコマンドライン（`:` `/` `?`）か最後の知らせ。右: 選択の要約・位置（`行:列`）と、読み取り専用・
 //! 折り返しの切り替えと言語・改行コード・文字コードのメニュー（[`crate::status_parts`]。文字コードを指定して
 //! 開き直す項目は、この画面ではまだ並べない）。
 //!
@@ -11,7 +11,7 @@
 //! 出す中身は Core が決める（位置は [`line_and_column`]、選択の要約は
 //! [`zz_core::text::selection_summary::summarize`] と、表は `zz_core::sheet::summary`）。数える手間は行頭からの長さ・
 //! 選択の広さに比例するので、テキストの版とカーソル・選択の範囲（表は選んでいるセル）が同じなら数え直さない
-//! （[`Counted`]）。git のメニューは、この画面にはまだない。
+//! （[`Counted`]）。
 
 use std::ops::Range;
 
@@ -213,10 +213,11 @@ impl TextTab {
             .child(right)
     }
 
-    /// ステータスバーの左（モード・新しいファイル・読み書きの印・打ちかけのキーと知らせ）。知らせは、幅が足りな
-    /// ければ折り返さずに切り詰める
+    /// ステータスバーの左（モード・git・新しいファイル・読み書きの印・打ちかけのキーと知らせ）。知らせは、幅が
+    /// 足りなければ折り返さずに切り詰める
     fn render_status_left(&self, cx: &Context<Self>) -> AnyElement {
         let mode_badge = crate::status_parts::mode_badge(self.badge_mode(cx), cx);
+        let git = self.render_git_menu(cx);
         let theme = cx.theme();
         // 新しいファイルとして開いたタブは、保存するまで「新しいファイル」と出す
         let new_file = self.document.is_new_file().then(|| {
@@ -251,6 +252,7 @@ impl TextTab {
             .items_stretch()
             .gap_2()
             .child(mode_badge)
+            .children(git)
             .children(new_file)
             .children(file_work)
             .child(

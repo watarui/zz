@@ -98,6 +98,7 @@ use zz_core::vim::{Event, ModeKind, Toggle, Vim, VimOption};
 
 use crate::actions::{NextDiffChange, PREVIEW_CONTEXT, PreviousDiffChange, TABLE_CONTEXT};
 use crate::find_bar::{FindBarView, RulerMatches};
+use crate::git_menu::GitStatus;
 use crate::highlight::ColumnColors;
 use crate::highlight::editor_background;
 use crate::host::Host;
@@ -105,7 +106,6 @@ use crate::table_pane::{self, OpenTable, TablePane};
 use change_marks::ChangeMarksView;
 use cursor::Blink;
 use focus::FocusState;
-use git_menu::GitStatus;
 use invisibles::InvisibleMarks;
 use match_marks::MatchMarks;
 use notices::Notices;

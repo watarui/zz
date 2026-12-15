@@ -22,7 +22,6 @@ mod external_change;
 mod find_bar;
 mod find_bar_tab;
 mod find_ruler;
-mod git_menu;
 mod insert_mode;
 mod invisibles;
 mod languages;

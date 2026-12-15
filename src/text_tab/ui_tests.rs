@@ -1566,6 +1566,7 @@ mod change_marks;
 mod compare;
 mod diff_listing;
 mod find_bar;
+mod git;
 mod looks;
 mod measure_large;
 mod menu;

@@ -502,6 +502,8 @@ impl TextTab {
                     window,
                     cx,
                 );
+                // 保存先のパスで git の情報を読み直す（ほかでブランチを替えた・リポジトリから外したかもしれない）
+                self.refresh_git(window, cx);
                 cx.emit(TextTabEvent::PersistRequested);
                 match writing.after {
                     // 書いている間に打った文字があれば、閉じて失わない

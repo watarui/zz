@@ -30,6 +30,7 @@ mod document_view;
 mod external_command;
 mod find_bar;
 mod git;
+mod git_menu;
 mod handoff;
 mod highlight;
 mod host;

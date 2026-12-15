@@ -1,40 +1,21 @@
-//! git: ステータスバーの git の表示と、HEAD との比較を、ウインドウで確かめる。
+//! git: 文字コードを指定して開き直したタブを HEAD と比べる（テキストのタブは、文字コードを指定して開き直すことを
+//! まだできないので、文書の画面で確かめる）。
 //!
 //! git は [`Host`](crate::host::Host) 越しに動かす。テストでは `git` を動かさず、[`MemoryHost`] に置いた
-//! 情報（`with_git_status`）と `HEAD` の中身（`with_git_head`）を返す。メニューの中身そのものは
-//! `document_view` の `ui_tests::git_menu` にある。HEAD との比較（比べる操作）は、テキストのタブの
-//! `text_tab::ui_tests::compare` にある。
+//! `HEAD` の中身（`with_git_head`）を返す。ステータスバーの git の表示とメニュー・読み直す時・HEAD との比較
+//! （比べる操作）は、テキストのタブの `text_tab::ui_tests` の `git` と `compare` にある。
 
 use std::sync::Arc;
 
-use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 use zz_core::app::diff::DiffInput;
 use zz_core::app::tab_title::SideTitle;
 use zz_core::encoding::TextEncoding;
-use zz_core::git::{Commit, FileStatus, GitInfo, Head};
 
-use super::{
-    act, input, open, open_path, open_with, select_tab, selected, selected_diff, tab_ids,
-    without_vim,
-};
+use super::{act, open, open_path, selected_diff};
 use crate::host::memory::MemoryHost;
 use crate::workspace::Workspace;
-use crate::workspace::actions::{CompareWithHead, Save};
-
-fn info(branch: &str, file: FileStatus) -> GitInfo {
-    GitInfo {
-        root: "/w".into(),
-        head: Head::Branch(branch.to_string()),
-        file,
-        last_commit: Some(Commit {
-            hash: "abc1234".to_string(),
-            author: "Alice".to_string(),
-            when: "2 days ago".to_string(),
-            subject: "Fix typo".to_string(),
-        }),
-    }
-}
+use crate::workspace::actions::CompareWithHead;
 
 fn side(title: &str, text: &str) -> DiffInput {
     DiffInput {
@@ -51,16 +32,6 @@ fn versioned(name: &str, version: &str, text: &str) -> DiffInput {
     }
 }
 
-/// ステータスバーの git の表示（ブランチ名）。出ていなければ `None`
-fn git_label(cx: &mut VisualTestContext) -> Option<String> {
-    cx.update(|window, cx| {
-        window.render_frame(cx);
-        window
-            .try_find("git")
-            .map(|button| button.label().unwrap_or_default().to_string())
-    })
-}
-
 /// 選んでいる差分のタブの、変更前と変更後
 fn compared(
     workspace: &Entity<Workspace>,
@@ -71,68 +42,6 @@ fn compared(
         (view.diff().old().clone(), view.diff().new_side().clone())
     }))
 }
-
-// ---- ステータスバーの git の表示 ----
-
-#[gpui_kit::test]
-fn the_status_bar_shows_the_branch_of_a_file_in_a_repository(cx: &mut TestAppContext) {
-    let host = Arc::new(
-        MemoryHost::default()
-            .with_file("/w/a.txt", "alpha\n")
-            .with_git_status("/w/a.txt", info("main", FileStatus::Unmodified))
-            .with_file("/x/b.txt", "beta\n"),
-    );
-    let (workspace, cx) = open(cx, &host, None);
-    open_path(&workspace, cx, "/w/a.txt");
-    assert_eq!(git_label(cx).as_deref(), Some("main"));
-    // リポジトリの外のファイルには出さない
-    open_path(&workspace, cx, "/x/b.txt");
-    assert_eq!(git_label(cx), None);
-}
-
-/// 保存すると読み直す（ほかのところでブランチを替えた・リポジトリから外した）
-#[gpui_kit::test]
-fn saving_reads_the_git_status_again(cx: &mut TestAppContext) {
-    let host = Arc::new(
-        MemoryHost::default()
-            .with_file("/w/a.txt", "alpha\n")
-            .with_git_status("/w/a.txt", info("main", FileStatus::Unmodified)),
-    );
-    let (workspace, cx) = open_with(cx, &host, None, without_vim());
-    open_path(&workspace, cx, "/w/a.txt");
-    host.set_git_status("/w/a.txt", Some(info("topic", FileStatus::Modified)));
-    assert_eq!(
-        git_label(cx).as_deref(),
-        Some("main"),
-        "読み直すまでは前の情報"
-    );
-    input(cx, "x");
-    act(cx, Save);
-    assert_eq!(git_label(cx).as_deref(), Some("topic"));
-    host.set_git_status("/w/a.txt", None);
-    act(cx, Save);
-    assert_eq!(git_label(cx), None);
-}
-
-/// タブを選び直すと読み直す（ほかのところでコミットしたかもしれない）
-#[gpui_kit::test]
-fn returning_to_a_tab_reads_the_git_status_again(cx: &mut TestAppContext) {
-    let host = Arc::new(
-        MemoryHost::default()
-            .with_file("/w/a.txt", "alpha\n")
-            .with_git_status("/w/a.txt", info("main", FileStatus::Modified))
-            .with_file("/w/b.txt", "beta\n"),
-    );
-    let (workspace, cx) = open(cx, &host, None);
-    open_path(&workspace, cx, "/w/a.txt");
-    open_path(&workspace, cx, "/w/b.txt");
-    host.set_git_status("/w/a.txt", Some(info("topic", FileStatus::Unmodified)));
-    select_tab(&workspace, cx, 2);
-    assert_eq!(selected(&workspace, cx), 2);
-    assert_eq!(git_label(cx).as_deref(), Some("topic"));
-}
-
-// ---- HEAD との比較 ----
 
 /// 文字コードを指定して開き直したタブを HEAD と比べるときは、HEAD の中身もタブの文字コードで読む（判別し直すと
 /// 別の文字コードに読み違える）
@@ -164,32 +73,4 @@ fn head_contents_are_read_in_the_encoding_the_tab_was_reopened_with(cx: &mut Tes
     let (old, new) = compared(&workspace, cx).expect("the diff tab is selected");
     assert_eq!(new, side("a.txt", "､｢､､\n"));
     assert_eq!(old, versioned("a.txt", " (HEAD)", "､｢､､\n"));
-}
-
-/// ステータスバーの git のメニューの「Compare with HEAD」から、差分のタブが開く（メニュー → ウインドウ → git）
-#[gpui_kit::test]
-fn compare_with_head_in_the_git_menu_opens_the_diff(cx: &mut TestAppContext) {
-    let host = Arc::new(
-        MemoryHost::default()
-            .with_file("/w/a.txt", "alpha\n")
-            .with_git_status("/w/a.txt", info("main", FileStatus::Unmodified))
-            .with_git_head("/w/a.txt", b"first\n"),
-    );
-    let (workspace, cx) = open(cx, &host, None);
-    open_path(&workspace, cx, "/w/a.txt");
-    cx.update(|window, cx| window.click("git", cx));
-    cx.run_until_parked();
-    cx.update(|window, cx| {
-        window.render_frame(cx);
-        let item = window
-            .within("popup-menu")
-            .find_by_label("Compare with HEAD");
-        let id = item.path().last().cloned().expect("a menu item has an id");
-        window.within("popup-menu").click(id, cx);
-    });
-    cx.run_until_parked();
-    assert_eq!(tab_ids(&workspace, cx), [1, 2, 3]);
-    let (old, new) = compared(&workspace, cx).expect("the diff tab is selected");
-    assert_eq!(old, versioned("a.txt", " (HEAD)", "first\n"));
-    assert_eq!(new, side("a.txt", "alpha\n"));
 }

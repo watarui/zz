@@ -21,6 +21,7 @@ mod compare;
 mod diff_listing;
 mod effects;
 mod find;
+mod git;
 mod ime;
 mod keys;
 mod mouse;
@@ -91,6 +92,8 @@ pub struct TextTab {
     text_copy: text_copy::TextCopy,
     /// ファイルか、差分の一覧か（[`diff_listing`]）
     role: diff_listing::Role,
+    /// ステータスバーの git の表示（[`git`]）
+    git: git::Git,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -223,6 +226,7 @@ impl TextTab {
             body: preview::Body::Text,
             text_copy: text_copy::TextCopy::default(),
             role: diff_listing::Role::File,
+            git: git::Git::default(),
             _subscriptions: vec![
                 interceptor,
                 mouse,
@@ -245,6 +249,7 @@ impl TextTab {
         });
         // プレビュー・表で見せていたタブ（セッションから戻した）は、プレビュー・表で開く
         this.sync_body(window, cx);
+        this.refresh_git(window, cx);
         this
     }
 
