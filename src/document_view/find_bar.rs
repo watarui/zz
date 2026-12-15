@@ -9,7 +9,7 @@ use std::ops::Range;
 use gpui_kit::base::input::Rope;
 use gpui_kit::{App, Context, Window};
 use zz_core::app::document::Verdict;
-use zz_core::app::find::{FindEvent, FindNotice};
+use zz_core::app::find::{FindEvent, FindNotice, VimSearchStep};
 use zz_core::pattern::Direction;
 use zz_core::text::RopeText;
 use zz_core::vim::ModeKind;
@@ -118,6 +118,9 @@ impl FindBarOwner for DocumentView {
     fn show_find_notice(&mut self, notice: &FindNotice, _: &mut Context<Self>) {
         self.show_notice(notice);
     }
+
+    /// 文書の画面の `/` `?` は、検索バーでなく自分の入力欄で打つので、来ない
+    fn vim_search(&mut self, _: VimSearchStep, _: &mut Window, _: &mut Context<Self>) {}
 }
 
 impl DocumentView {

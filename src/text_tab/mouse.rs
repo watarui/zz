@@ -1,12 +1,14 @@
 //! マウス: 本文の画面が伝えた操作（[`PaneEvent`]）を、Core に置かせる選択に直す。クリックはカーソル、2 回・3 回の
 //! クリックは語・行（Core の [`ClickUnit`]）、引くと単位ごとに広げ、Shift を押しながらのクリックは今の選択の
 //! 動かない側の端から広げる。右のボタンは、本文の右クリックメニューを出す。行番号の左の帯の変更箇所の印を押したら、
-//! その変更の差分を開いてもらい、右クリックしたら印のメニューを出す（[`super::change_marks`]）。
+//! その変更の差分を開いてもらい、右クリックしたら印のメニューを出す（[`super::change_marks`]）。検索バーで Vim の
+//! `/` `?` を打っている間に本文を押したら、その検索を取り消してから押した所に置く。
 
 use std::ops::Range;
 
 use gpui_kit::component::native_menu::NativeMenu;
 use gpui_kit::{Context, Entity, Window};
+use zz_core::app::find::FindEvent;
 use zz_core::layout::click::ClickUnit;
 use zz_core::text::{Selection, Selections};
 
@@ -36,6 +38,11 @@ impl TextTab {
     ) {
         match *event {
             PaneEvent::Pressed { at, clicks, extend } => {
+                // 検索バーで打っている `/` `?` は取り消してから、押した所に置く（本文のキーが、見えないコマンドライン
+                // に入らないように）
+                if self.find.types_vim_search() {
+                    self.send_find(FindEvent::Hide, window, cx);
+                }
                 let unit = ClickUnit::of(clicks);
                 let (first, selection) = if extend {
                     let anchor = self.editor.buffer().selections().primary().anchor();

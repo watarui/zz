@@ -270,7 +270,7 @@ impl PaletteView {
         cx: &mut Context<Self>,
     ) {
         if matches!(self.content, OpenContent::Ex(_))
-            && crate::document_view::is_enter_alias(&event.keystroke)
+            && crate::key_route::is_enter_alias(&event.keystroke)
         {
             window.dispatch_action(Box::new(Confirm { secondary: false }), cx);
             cx.stop_propagation();

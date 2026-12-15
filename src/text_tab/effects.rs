@@ -128,8 +128,9 @@ impl TextTab {
             VimEffect::SetTabWidth(width) => {
                 self.send_document(DocumentEvent::SetTabWidth(width), window, cx);
             }
-            // `:` はパレットで打つ（`:norm` のキーで開いたものは、Core の画面のないエディタが見せずに取りやめる）
-            VimEffect::OpenCommandLine(kind) => self.open_command_line(kind, cx),
+            // `:` はパレット、`/` `?` は検索バーで打つ（`:norm` のキーで開いたものは、Core の画面のないエディタが
+            // 見せずに取りやめる）
+            VimEffect::OpenCommandLine(kind) => self.open_command_line(kind, window, cx),
             // テキスト・選択・元に戻すの依頼と `:norm` は、Core の画面のないエディタが当てて、ここへは来ない
             VimEffect::RunNormal { .. }
             | VimEffect::MoveCursor(_)

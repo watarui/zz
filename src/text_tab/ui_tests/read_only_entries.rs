@@ -181,6 +181,15 @@ read_only_entries! {
         after: |_, cx| keys(cx, ":%norm Ax<enter>"),
         notifies: true,
     }
+    // 検索バーで打つ Vim の `/` を、オペレータのあとで確定する（`d/t` + Enter）
+    read_only_blocks_an_operator_before_a_search_in_the_bar {
+        file: "a.txt",
+        text: "cat cat\n",
+        configure: with_vim,
+        before: nothing,
+        after: |_, cx| keys(cx, "d/t<enter>"),
+        notifies: true,
+    }
     // 検索バーの置換
     read_only_blocks_find_bar_replace {
         file: "a.txt",

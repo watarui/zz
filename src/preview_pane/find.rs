@@ -106,6 +106,8 @@ pub fn run_find<T: 'static>(
             }
             FindBarEffect::FocusEditor => found.effects.push(PreviewFindEffect::FocusText),
             FindBarEffect::Notify(notice) => found.effects.push(PreviewFindEffect::Notify(notice)),
+            // プレビューの `/` は Vim の検索ではない（バーが探して閉じる）ので、来ない
+            FindBarEffect::VimSearch(_) => {}
         }
     }
     paint(pane, find, moved, cx);

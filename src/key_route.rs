@@ -435,6 +435,19 @@ pub(crate) fn route(
         .map_or(KeyRoute::Pass, KeyRoute::Vim)
 }
 
+/// Enter の別名の Ctrl と文字か。Vim のコマンドライン（パレットの `:`・検索バーで打つ `/` `?` も）は、打つモードと
+/// 同じく読み替える（Core の [`keymap::control_alias`]。`Ctrl-J` `Ctrl-M`）
+pub(crate) fn is_enter_alias(keystroke: &Keystroke) -> bool {
+    matches!(
+        key_input(keystroke, Millis(0)),
+        Some(KeyInput {
+            key: Key::Char(ch),
+            modifier: Modifier::Control,
+            ..
+        }) if keymap::control_alias(ch, true) == Some(Key::Enter)
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

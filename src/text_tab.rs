@@ -92,6 +92,8 @@ pub struct TextTab {
     status: status_bar::Counted,
     /// 検索・置換バー
     find: FindBarView,
+    /// Vim の `/` `?` で検索バーを開く前のスクロール位置（取り消したら戻す。`/` `?` を打っていなければ `None`）
+    search_scroll: Option<zz_core::layout::scroll::Scroll>,
     /// 本文の場所に出すもの（本文の画面か、その上に重ねたプレビュー）
     body: preview::Body,
     /// 今の世代の全文の写し（全文を 1 つの文字列で使う処理は、ここから借りる）
@@ -240,6 +242,7 @@ impl TextTab {
             running_command: None,
             status: status_bar::Counted::default(),
             find,
+            search_scroll: None,
             body: preview::Body::Text,
             text_copy: text_copy::TextCopy::default(),
             role: diff_listing::Role::File,
@@ -357,9 +360,14 @@ impl TextTab {
         self.returned(window, cx);
     }
 
-    /// ほかのタブを選んで離れた: Visual モードなら Esc で抜ける（Vim の `gt` と同じく Normal モードに戻る）。表を
-    /// 出しているなら、表に知らせて表の選択をやめる（表の `gt` と同じ。テキストの Vim はいつも Normal モード）
+    /// ほかのタブを選んで離れた: 検索バーで `/` `?` を打っていたら取り消す。Visual モードなら Esc で抜ける（Vim の
+    /// `gt` と同じく Normal モードに戻る）。表を出しているなら、表に知らせて表の選択をやめる（表の `gt` と同じ。
+    /// テキストの Vim はいつも Normal モード）
     pub fn on_left(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // 検索バーで打っている `/` `?` は取り消す（戻ってきたとき、本文のキーが見えないコマンドラインに入らない）
+        if self.find.types_vim_search() {
+            self.send_find(zz_core::app::find::FindEvent::Hide, window, cx);
+        }
         if crate::table_pane::table_left(self, window, cx) {
             return;
         }
@@ -450,7 +458,8 @@ impl TextTab {
     }
 
     /// Core の入口を呼ぶ前に、最後に描いた画面の見えている範囲と折り返した行の段（`H` `L` `Ctrl-F` `gj` など）と、
-    /// テキストを変える操作を通すか（読み取り専用のタブなどでは止める）を渡す
+    /// テキストを変える操作を通すか（読み取り専用のタブなどでは止める）と、`/` `?` で打つパターンの読み方（検索
+    /// バーの切り替え。`/` `?` は検索バーで打つ）を渡す
     fn prepare(&mut self, cx: &App) {
         let pane = self.pane.read(cx);
         self.editor.set_screen(pane.viewport(), pane.screen_rows());
@@ -460,6 +469,9 @@ impl TextTab {
             Editing::Allowed
         };
         self.editor.set_editing(editing);
+        let bar = self.find.machine();
+        self.editor
+            .read_typed_searches(bar.pattern_kind(), bar.case_sensitivity());
     }
 
     /// Core の入口が返したあと: 止めたなら止めたと知らせ、返った依頼を実行する。だれかが受けたら（止めたときも）

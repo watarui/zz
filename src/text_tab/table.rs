@@ -137,9 +137,14 @@ impl TextTab {
         self.pane.read(cx).focus_handle().cloned()
     }
 
-    /// 本文にフォーカスを置く: 表で書いているセルがあればその入力欄、ほかはフォーカスの置き場所（コマンドラインの
-    /// 間も、キーはタブが横取りして Core に渡すので置き場所）
+    /// 本文にフォーカスを置く: 検索バーで Vim の `/` `?` を打っている間はその検索欄（コマンドラインは、そこで打つ）、
+    /// 表で書いているセルがあればその入力欄、ほかはフォーカスの置き場所（本文で打つコマンドラインの間も、キーは
+    /// タブが横取りして Core に渡すので置き場所）
     pub(super) fn focus_body(&self, window: &mut Window, cx: &mut App) {
+        if self.find.types_vim_search() {
+            self.find.refocus_pattern(window, cx);
+            return;
+        }
         let editing = self
             .table()
             .map(|pane| pane.read(cx))

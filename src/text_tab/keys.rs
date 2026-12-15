@@ -8,15 +8,17 @@
 //! 文字を打てるモードと Vim を切っているときだけ（文書の画面のエディタコンポーネントが受けていたときと同じ）。
 
 use gpui_kit::{App, Context, Keystroke, KeystrokeEvent, Window};
+use zz_core::app::find::FindEvent;
 use zz_core::config::KeyStyle;
 use zz_core::key::{KeyInput, Modifier};
+use zz_core::pattern::Direction;
 use zz_core::text::Selections;
 use zz_core::vim::{EditingKey, Event, ModeKind, Taken};
 
 use super::{ClipboardState, MessageLine, TextTab};
 use crate::key_route::{
-    HistoryKeys, KeyRoute, UserKeys, alias_of, app_binds, editing_key, key_input, route,
-    types_text, vim_takes_alias,
+    HistoryKeys, KeyRoute, UserKeys, alias_of, app_binds, editing_key, is_enter_alias, key_input,
+    route, types_text, vim_takes_alias,
 };
 
 impl TextTab {
@@ -38,6 +40,16 @@ impl TextTab {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        // 検索バーで打つ Vim の `/` `?` は、Enter の別名の Ctrl と文字（`Ctrl-J` `Ctrl-M`）でも確定する（キーで打つ
+        // コマンドラインと同じ。変換中は IME に任せる）
+        if self.find.types_vim_search()
+            && self.find.has_focus(window, cx)
+            && !self.find.is_composing(window, cx)
+            && is_enter_alias(&event.keystroke)
+        {
+            self.send_find(FindEvent::Enter(Direction::Forward), window, cx);
+            return true;
+        }
         // 日本語の変換中は、キーを IME に任せる
         if !self.on_body(window, cx) || self.editor.composition().is_some() {
             return false;

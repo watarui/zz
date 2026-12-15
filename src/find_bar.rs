@@ -48,7 +48,7 @@ use gpui_kit::{
 use zz_core::app::document::{LARGE_TEXT_BYTES, Verdict};
 use zz_core::app::find::{
     BarState, COUNT_LIMIT, Field, FindBar, FindBarHighlight, FindEffect, FindEvent, FindNotice,
-    count,
+    VimSearchStep, count,
 };
 use zz_core::pattern::match_marks::MatchMark;
 use zz_core::pattern::{CaseSensitivity, Direction, Pattern, PatternKind};
@@ -90,6 +90,8 @@ pub enum FindBarEffect {
     /// フォーカスを本文の側へ戻す
     FocusEditor,
     Notify(FindNotice),
+    /// 検索欄で打つ Vim の `/` `?` を、Vim のコマンドラインに渡す（本文の `/` `?` で開いたバー）
+    VimSearch(VimSearchStep),
 }
 
 /// 検索バーを持つタブの画面。依頼を 1 つずつ当てる方法を持ち、当てる順序は [`run`] に任せる
@@ -133,6 +135,10 @@ pub trait FindBarOwner: Sized + 'static {
 
     /// 知らせる（[`FindBarEffect::Notify`]）
     fn show_find_notice(&mut self, notice: &FindNotice, cx: &mut Context<Self>);
+
+    /// 検索欄で打つ Vim の `/` `?` を、Vim のコマンドラインに渡す（[`FindBarEffect::VimSearch`]。打った文字列を
+    /// 渡す・確定する・取り消す。パターンはバーの切り替えで読んでもらう）
+    fn vim_search(&mut self, step: VimSearchStep, window: &mut Window, cx: &mut Context<Self>);
 }
 
 /// [`run`] の結果
@@ -220,6 +226,7 @@ pub fn run<T: FindBarOwner>(
                 }
                 this.show_find_notice(&notice, cx);
             }
+            FindBarEffect::VimSearch(step) => this.vim_search(step, window, cx),
         }
     }
     let state = this.find_bar().state();
@@ -381,6 +388,16 @@ impl FindBarView {
         self.state() != BarState::Hidden
     }
 
+    /// 検索欄を、Vim の `/` `?` を打つ欄として開いているか（本文の `/` `?` で開いた）
+    pub fn types_vim_search(&self) -> bool {
+        self.machine.types_vim_search()
+    }
+
+    /// 検索欄にフォーカスを置き直す（打ってある文字と、その中のカーソルはそのまま）
+    pub fn refocus_pattern(&self, window: &mut Window, cx: &mut App) {
+        self.pattern.update(cx, |input, cx| input.focus(window, cx));
+    }
+
     /// 状態機械（数えた一致・選んでいる一致を読む）
     pub fn machine(&self) -> &FindBar {
         &self.machine
@@ -524,6 +541,7 @@ impl FindBarView {
                 }
                 FindEffect::FocusEditor => bar_effects.push(FindBarEffect::FocusEditor),
                 FindEffect::Notify(notice) => bar_effects.push(FindBarEffect::Notify(notice)),
+                FindEffect::VimSearch(step) => bar_effects.push(FindBarEffect::VimSearch(step)),
                 FindEffect::Count { generation, query } => {
                     self.count(generation, query, rope.clone(), window, cx);
                 }
@@ -562,6 +580,7 @@ impl FindBarView {
                 }
                 FindEffect::FocusEditor => bar_effects.push(FindBarEffect::FocusEditor),
                 FindEffect::Notify(notice) => bar_effects.push(FindBarEffect::Notify(notice)),
+                FindEffect::VimSearch(step) => bar_effects.push(FindBarEffect::VimSearch(step)),
                 // 探す相手は手元にあるので、その場で数える（裏で数えるのは本文のテキストだけ）。数えていた本文の
                 // テキストの一致は、もう要らない
                 FindEffect::Count { generation, query } => {
@@ -887,7 +906,9 @@ enum LoggedEvent {
 impl LoggedEvent {
     fn of(event: &FindEvent<'_>) -> Self {
         match event {
-            FindEvent::Show | FindEvent::ShowAsVimSearch => Self::Show,
+            FindEvent::Show | FindEvent::ShowAsVimSearch | FindEvent::ShowForVimSearch(_) => {
+                Self::Show
+            }
             FindEvent::ReplaceAll => Self::ReplaceAll,
             FindEvent::PatternChanged(_)
             | FindEvent::ReplacementChanged(_)

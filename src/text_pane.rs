@@ -466,6 +466,18 @@ impl TextPane {
         self.scroll.top.line
     }
 
+    /// 今のスクロール位置（いちばん上の画面の行と、横に送った量。あとで [`Self::restore_scroll`] で戻す）
+    pub(crate) fn scroll_position(&self) -> Scroll {
+        self.scroll
+    }
+
+    /// スクロール位置を `scroll`（[`Self::scroll_position`] で取っておいたもの）に戻す。次に描くときにカーソルを
+    /// 見せるよう頼んでいても、取りやめる（戻した位置のままにする）
+    pub(crate) fn restore_scroll(&mut self, scroll: Scroll, cx: &mut Context<Self>) {
+        self.reveal = Reveal::Nothing;
+        self.scroll_to(scroll, cx);
+    }
+
     /// 行 `line` の頭がいちばん上に来るようにスクロールする（描く最後の行までに抑える）
     pub(crate) fn scroll_to_line(&mut self, line: usize, cx: &mut Context<Self>) {
         let top = LineRow {

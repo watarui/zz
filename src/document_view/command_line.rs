@@ -12,11 +12,10 @@ use gpui_kit::component::{
 };
 use gpui_kit::{
     AnyElement, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement as _,
-    KeyDownEvent, Keystroke, ParentElement, Pixels, Styled, Subscription, TestSupportExt as _,
-    Window, div, prelude::FluentBuilder as _, px,
+    KeyDownEvent, ParentElement, Pixels, Styled, Subscription, TestSupportExt as _, Window, div,
+    prelude::FluentBuilder as _, px,
 };
-use zz_core::key::{Key, KeyInput, Millis, Modifier};
-use zz_core::vim::{CommandLineKind, Event, keymap};
+use zz_core::vim::{CommandLineKind, Event};
 
 /// `:` のバーの幅と、本文の上端からの位置（コマンドパレットの検索欄と重なる位置）
 const EX_BAR_WIDTH: Pixels = px(720.);
@@ -24,6 +23,7 @@ const EX_BAR_TOP: Pixels = px(11.);
 
 use super::DocumentView;
 use crate::actions::{COMMAND_LINE_CONTEXT, CancelCommandLine};
+use crate::key_route::is_enter_alias;
 
 /// コマンドラインの入力欄（テストで位置を読む）
 pub(super) const INPUT_ID: &str = "command-line-input";
@@ -210,17 +210,4 @@ impl crate::ex_palette::ExPaletteOwner for DocumentView {
     fn submit_to_vim(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.send_to_vim(Event::CommandLineSubmitted(text.into()), window, cx);
     }
-}
-
-/// Enter の別名の Ctrl と文字か。Vim のコマンドライン（パレットの `:` も）は、打つモードと同じく読み替える
-/// （Core の [`keymap::control_alias`]。`Ctrl-J` `Ctrl-M`）
-pub(crate) fn is_enter_alias(keystroke: &Keystroke) -> bool {
-    matches!(
-        crate::key_route::key_input(keystroke, Millis(0)),
-        Some(KeyInput {
-            key: Key::Char(ch),
-            modifier: Modifier::Control,
-            ..
-        }) if keymap::control_alias(ch, true) == Some(Key::Enter)
-    )
 }

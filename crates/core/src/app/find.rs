@@ -48,6 +48,22 @@ pub enum AfterEnter {
     Stay,
     /// 閉じて、フォーカスを本文に戻す（Vim の `/` の流儀。あとは `n` `N` で一致を送る）
     Close,
+    /// Vim の `/` `?`（向き）を打つ欄にする（本文の `/` `?` で開いた）。打った文字列は Vim のコマンドラインに渡し
+    /// （[`FindEffect::VimSearch`]）、一致へ動くのも、Enter で探して確定するのも Vim がする。Enter で閉じ、Esc で
+    /// 閉じたら Vim の検索を取り消す。検索欄の区切りの後ろ（`foo/e` の `e`）は Vim のオフセットで、バーはその前を
+    /// 数えて塗る
+    Vim(Direction),
+}
+
+/// 検索バーで打つ Vim の `/` `?` を、Vim のコマンドラインに渡すこと（[`AfterEnter::Vim`]）
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum VimSearchStep {
+    /// 打った文字列が変わった（大文字小文字・正規表現を切り替えたときも。Vim は開いた所から探し直して一致へ動く）
+    Typed(UserText),
+    /// 確定した（Vim が探して一致へ動く。オペレータのあとなら、一致までに当てる）
+    Submitted(UserText),
+    /// 取り消した（Vim は開く前の所へ戻る）
+    Cancelled,
 }
 
 /// バーの入力欄
@@ -66,8 +82,12 @@ pub enum FindEvent<'a> {
     /// 開いたまま（[`AfterEnter::Stay`]）
     Show,
     /// [`FindEvent::Show`] と同じく開くが、検索欄の Enter で一致へ移ったら閉じる（[`AfterEnter::Close`]。Vim の
-    /// `/` のように開く）
+    /// `/` のように開く。プレビューの `/`）
     ShowAsVimSearch,
+    /// [`FindEvent::Show`] と同じく開き、検索欄を Vim の `/` `?`（向き）を打つ欄にする（[`AfterEnter::Vim`]。本文の
+    /// `/` `?`）
+    ShowForVimSearch(Direction),
+    /// 閉じる。[`AfterEnter::Vim`] で開いていたら、Vim の検索を取り消す
     Hide,
     PatternChanged(UserText<&'a str>),
     ReplacementChanged(UserText<&'a str>),
@@ -76,7 +96,8 @@ pub enum FindEvent<'a> {
     /// 次（前）の一致を選ぶ
     Next(Direction),
     /// 検索欄の Enter（`Forward`）・Shift-Enter（`Backward`）: 次（前）の一致を選び、開いた入口が
-    /// [`AfterEnter::Close`] なら閉じる（見つからなくても閉じる）
+    /// [`AfterEnter::Close`] なら閉じる（見つからなくても閉じる）。[`AfterEnter::Vim`] なら、打った文字列を Vim の
+    /// 検索として確定して閉じる（向きは開いた `/` `?` のまま）
     Enter(Direction),
     /// 選んでいる一致を置き換える（Shell が当てたら [`FindEvent::Replaced`] が続き、次の一致を選ぶ）
     ReplaceCurrent,
@@ -127,6 +148,9 @@ pub enum FindEffect {
         generation: u64,
         query: Pattern,
     },
+    /// Vim の `/` `?` を打つ欄（[`AfterEnter::Vim`]）で起きたことを、Vim のコマンドラインに渡す。パターンは
+    /// バーの切り替え（[`FindBar::pattern_kind`]・[`FindBar::case_sensitivity`]）で読んでもらう
+    VimSearch(VimSearchStep),
 }
 
 /// ステータスバーに出す知らせ
@@ -432,6 +456,12 @@ impl FindBar {
         }
     }
 
+    /// Vim の `/` `?` を打つ欄として開いているか（[`AfterEnter::Vim`]）
+    #[must_use]
+    pub fn types_vim_search(&self) -> bool {
+        self.state == BarState::Open && matches!(self.after_enter, AfterEnter::Vim(_))
+    }
+
     pub fn handle<T: TextSource + ?Sized>(
         &mut self,
         event: FindEvent<'_>,
@@ -439,13 +469,22 @@ impl FindBar {
         selection: Range<usize>,
     ) -> Vec<FindEffect> {
         self.selection = selection.clone();
-        match event {
+        let mut effects = self.leave_vim_search(&event);
+        effects.extend(match event {
             FindEvent::Show => self.show(text, &selection, AfterEnter::Stay),
             FindEvent::ShowAsVimSearch => self.show(text, &selection, AfterEnter::Close),
-            FindEvent::Hide => self.hide(),
+            FindEvent::ShowForVimSearch(direction) => {
+                self.show(text, &selection, AfterEnter::Vim(direction))
+            }
+            FindEvent::Hide => {
+                let cancelled = self
+                    .types_vim_search()
+                    .then_some(FindEffect::VimSearch(VimSearchStep::Cancelled));
+                cancelled.into_iter().chain(self.hide()).collect()
+            }
             FindEvent::PatternChanged(pattern) => {
                 pattern.as_str().clone_into(&mut self.pattern);
-                self.incremental(text, &selection)
+                self.typed(text, &selection)
             }
             FindEvent::ReplacementChanged(replacement) => {
                 replacement.as_str().clone_into(&mut self.replacement);
@@ -456,46 +495,55 @@ impl FindBar {
                     CaseSensitivity::Insensitive => CaseSensitivity::Sensitive,
                     CaseSensitivity::Sensitive => CaseSensitivity::Insensitive,
                 };
-                self.incremental(text, &selection)
+                self.typed(text, &selection)
             }
             FindEvent::ToggleRegex => {
                 self.pattern_kind = match self.pattern_kind {
                     PatternKind::Literal => PatternKind::Regex,
                     PatternKind::Regex => PatternKind::Literal,
                 };
-                self.incremental(text, &selection)
+                self.typed(text, &selection)
             }
             FindEvent::Next(direction) => self.next(text, &selection, direction),
-            FindEvent::Enter(direction) => {
-                let mut effects = self.next(text, &selection, direction);
-                if self.after_enter == AfterEnter::Close {
-                    effects.extend(self.hide());
+            FindEvent::Enter(direction) => match self.after_enter {
+                AfterEnter::Vim(_) => {
+                    let typed = UserText::from(self.pattern.clone());
+                    let submitted = FindEffect::VimSearch(VimSearchStep::Submitted(typed));
+                    std::iter::once(submitted).chain(self.hide()).collect()
                 }
-                effects
-            }
+                AfterEnter::Close => {
+                    let mut effects = self.next(text, &selection, direction);
+                    effects.extend(self.hide());
+                    effects
+                }
+                AfterEnter::Stay => self.next(text, &selection, direction),
+            },
             FindEvent::ReplaceCurrent => self.replace_current(text, selection),
             FindEvent::Replaced { end } => self.select_after_replacing(text, end),
             FindEvent::ReplaceAll => self.replace_all(text),
-            FindEvent::UseSelection => {
-                let Some(selected) = single_line(text, &selection) else {
-                    return vec![FindEffect::Beep];
-                };
-                self.pattern = self.escape(&selected);
-                self.rebuild();
-                self.recount().into_iter().collect()
-            }
-            FindEvent::TextChanged => {
-                if self.state == BarState::Hidden {
-                    return Vec::new();
+            FindEvent::UseSelection => match single_line(text, &selection) {
+                Some(selected) => {
+                    self.pattern = self.escape(&selected);
+                    self.rebuild();
+                    self.recount().into_iter().collect()
                 }
-                self.recount().into_iter().collect()
-            }
-            FindEvent::TextPopulated => {
-                if self.state == BarState::Hidden {
-                    return Vec::new();
+                None => vec![FindEffect::Beep],
+            },
+            FindEvent::TextChanged => match self.state {
+                BarState::Hidden => Vec::new(),
+                BarState::Open => self.recount().into_iter().collect(),
+            },
+            FindEvent::TextPopulated => match (self.state, self.after_enter) {
+                (BarState::Hidden, _) => Vec::new(),
+                // 一致へ動くのは Vim なので、数え直すだけ
+                (BarState::Open, AfterEnter::Vim(_)) => {
+                    self.rebuild();
+                    self.recount().into_iter().collect()
                 }
-                self.incremental(text, &selection)
-            }
+                (BarState::Open, AfterEnter::Stay | AfterEnter::Close) => {
+                    self.incremental(text, &selection)
+                }
+            },
             FindEvent::SelectionChanged => Vec::new(),
             FindEvent::Counted {
                 generation,
@@ -507,6 +555,47 @@ impl FindBar {
                 }
                 Vec::new()
             }
+        });
+        effects
+    }
+
+    /// Vim の `/` `?` を打つ欄で、バーの機能（次・前の一致へ・置換・選択を検索語にする）を使ったら、ふつうの検索バー
+    /// （[`AfterEnter::Stay`]）にする: Vim の検索を取り消し（Vim は開く前の所へ戻る）、検索欄の全体を検索語として
+    /// 読み直す。バーは開いたまま、続けて Enter で一致を送れる。ほかのときは何もしない
+    fn leave_vim_search(&mut self, event: &FindEvent<'_>) -> Vec<FindEffect> {
+        let uses_the_bar = matches!(
+            event,
+            FindEvent::Next(_)
+                | FindEvent::ReplaceCurrent
+                | FindEvent::ReplaceAll
+                | FindEvent::UseSelection
+        );
+        if !uses_the_bar || !self.types_vim_search() {
+            return Vec::new();
+        }
+        self.after_enter = AfterEnter::Stay;
+        self.rebuild();
+        std::iter::once(FindEffect::VimSearch(VimSearchStep::Cancelled))
+            .chain(self.recount())
+            .collect()
+    }
+
+    /// 検索語か切り替えが変わった: Vim の `/` `?` を打つ欄なら、数え直して Vim に渡す（一致へ動くのは Vim）。
+    /// ほかは、選択の位置から後ろの最初の一致を選んで数え直す
+    fn typed<T: TextSource + ?Sized>(
+        &mut self,
+        text: &T,
+        selection: &Range<usize>,
+    ) -> Vec<FindEffect> {
+        match self.after_enter {
+            AfterEnter::Vim(_) => {
+                self.rebuild();
+                let typed = UserText::from(self.pattern.clone());
+                std::iter::once(FindEffect::VimSearch(VimSearchStep::Typed(typed)))
+                    .chain(self.recount())
+                    .collect()
+            }
+            AfterEnter::Stay | AfterEnter::Close => self.incremental(text, selection),
         }
     }
 
@@ -529,9 +618,13 @@ impl FindBar {
             .collect()
     }
 
-    /// バーを閉じて、フォーカスを本文に戻す
+    /// バーを閉じて、フォーカスを本文に戻す。Vim の `/` `?` を打つ欄だったら、ふつうの検索バーに戻す（閉じたあとの
+    /// 「次の一致」や選択を検索語にするのは、検索バーの決まりで動く。検索語は Vim に渡したパターンの所のまま）
     fn hide(&mut self) -> Vec<FindEffect> {
         self.state = BarState::Hidden;
+        if let AfterEnter::Vim(_) = self.after_enter {
+            self.after_enter = AfterEnter::Stay;
+        }
         // 数えている途中のものは捨てる（一覧は残す。開き直したら数え直す）
         self.generation += 1;
         vec![FindEffect::FocusEditor]
@@ -545,9 +638,16 @@ impl FindBar {
         }
     }
 
-    /// パターンと設定からクエリを組み立て直す（一致の一覧は数え直しが届くまで前のまま）
+    /// パターンと設定からクエリを組み立て直す（一致の一覧は数え直しが届くまで前のまま）。Vim の `/` `?` を打つ欄なら、
+    /// 区切りの後ろ（Vim のオフセット）を除いた所を探す
     fn rebuild(&mut self) {
-        self.query = build(&self.pattern, self.pattern_kind, self.case);
+        let pattern = match self.after_enter {
+            AfterEnter::Vim(direction) => {
+                crate::vim::typed_search_pattern(&self.pattern, direction)
+            }
+            AfterEnter::Stay | AfterEnter::Close => &self.pattern,
+        };
+        self.query = build(pattern, self.pattern_kind, self.case);
     }
 
     /// 一致を数え直す: 世代を上げ、開いていて探すものがあれば裏で数えるよう頼む。読めない正規表現・空の検索語なら、
@@ -1133,6 +1233,134 @@ mod tests {
         h.select(0..1);
         h.send(FindEvent::Enter(Direction::Forward));
         assert_eq!(h.bar.state(), BarState::Open);
+    }
+
+    fn typed(text: &str) -> FindEffect {
+        FindEffect::VimSearch(VimSearchStep::Typed(text.into()))
+    }
+
+    /// Vim の `/` `?` を打つ欄では、打つたびに一致を選ばず（動くのは Vim）、打った文字列を Vim に渡す。数えて塗るのは
+    /// バーのまま
+    #[test]
+    fn a_vim_search_hands_what_is_typed_to_vim_and_selects_nothing() {
+        let mut h = Harness::new("a1 a2 a3");
+        assert_eq!(
+            h.send(FindEvent::ShowForVimSearch(Direction::Forward)),
+            [FindEffect::FocusField(Field::Pattern)]
+        );
+        assert!(h.bar.types_vim_search());
+        assert_eq!(h.send(FindEvent::PatternChanged("a".into())), [typed("a")]);
+        assert_eq!(h.selection, 0..0);
+        assert_eq!(h.bar.matches(), [0..1, 3..4, 6..7]);
+        assert!(h.bar.highlight().is_some());
+    }
+
+    /// 大文字小文字・正規表現を切り替えても、選ばずに Vim に渡し直す（Vim はバーの切り替えで読み直す）
+    #[test]
+    fn toggling_in_a_vim_search_hands_the_text_to_vim_again() {
+        let mut h = Harness::new("A1 a2");
+        h.send(FindEvent::ShowForVimSearch(Direction::Forward));
+        h.send(FindEvent::PatternChanged("a".into()));
+        assert_eq!(h.send(FindEvent::ToggleCaseSensitivity), [typed("a")]);
+        assert_eq!(h.bar.matches(), [3..4]);
+        assert_eq!(h.send(FindEvent::ToggleRegex), [typed("a")]);
+        assert_eq!(h.selection, 0..0);
+    }
+
+    /// 区切りの後ろ（`/foo/e` の `e`）は Vim のオフセットなので、バーはその前を数えて塗る。`?` の区切りは `?`
+    #[test]
+    fn a_vim_search_counts_only_the_pattern_before_the_offset() {
+        let mut h = Harness::new("ab/e ab?e");
+        h.send(FindEvent::ShowForVimSearch(Direction::Forward));
+        h.send(FindEvent::PatternChanged("ab/e".into()));
+        assert_eq!(h.bar.matches(), [0..2, 5..7]);
+        assert_eq!(h.bar.pattern(), "ab/e");
+        h.send(FindEvent::Hide);
+        h.send(FindEvent::ShowForVimSearch(Direction::Backward));
+        h.send(FindEvent::PatternChanged("ab/e".into()));
+        assert_eq!(h.bar.matches(), [0..4]);
+        h.send(FindEvent::PatternChanged("ab?e".into()));
+        assert_eq!(h.bar.matches(), [0..2, 5..7]);
+    }
+
+    /// Vim の `/` `?` を打つ欄の Enter は、打った文字列（オフセットも）を Vim の検索として確定して閉じ、本文に戻る。
+    /// Shift-Enter も同じ（向きは開いた `/` `?` のまま）
+    #[test]
+    fn enter_in_a_vim_search_submits_it_to_vim_and_closes() {
+        for direction in [Direction::Forward, Direction::Backward] {
+            let mut h = Harness::new("a1 a2 a3");
+            h.send(FindEvent::ShowForVimSearch(Direction::Forward));
+            h.send(FindEvent::PatternChanged("a/e".into()));
+            assert_eq!(
+                h.send(FindEvent::Enter(direction)),
+                [
+                    FindEffect::VimSearch(VimSearchStep::Submitted("a/e".into())),
+                    FindEffect::FocusEditor
+                ]
+            );
+            assert_eq!(h.bar.state(), BarState::Hidden);
+            assert!(!h.bar.types_vim_search());
+        }
+    }
+
+    /// Vim の `/` `?` を打つ欄を閉じたら（Esc・閉じるボタン）、Vim の検索を取り消す。閉じている間に閉じても、取り消さない
+    #[test]
+    fn hiding_a_vim_search_cancels_it_in_vim() {
+        let mut h = Harness::new("a1 a2 a3");
+        h.send(FindEvent::ShowForVimSearch(Direction::Forward));
+        h.send(FindEvent::PatternChanged("a".into()));
+        assert_eq!(
+            h.send(FindEvent::Hide),
+            [
+                FindEffect::VimSearch(VimSearchStep::Cancelled),
+                FindEffect::FocusEditor
+            ]
+        );
+        assert_eq!(h.send(FindEvent::Hide), [FindEffect::FocusEditor]);
+    }
+
+    /// 検索バーとして開いたバー（Cmd-F）を閉じても、Vim には何も渡さない
+    #[test]
+    fn hiding_the_bar_opened_as_the_bar_tells_vim_nothing() {
+        let mut h = Harness::new("a1 a2 a3");
+        h.send(FindEvent::Show);
+        assert_eq!(h.send(FindEvent::Hide), [FindEffect::FocusEditor]);
+    }
+
+    /// Vim の `/` `?` を打つ欄で次へ・置換を使ったら、Vim の検索を取り消して、ふつうの検索バーとして続ける（開いたまま。
+    /// 次の Enter は次の一致を選ぶ）
+    #[test]
+    fn using_the_bar_in_a_vim_search_turns_it_into_the_bar() {
+        let mut h = Harness::new("a1 a2 a3 a4");
+        h.send(FindEvent::ShowForVimSearch(Direction::Forward));
+        h.send(FindEvent::PatternChanged("a".into()));
+        // Vim が打つたびに動いた所（開いた所の後ろの一致）
+        h.select(3..4);
+        assert_eq!(
+            h.send(FindEvent::Next(Direction::Forward)),
+            [
+                FindEffect::VimSearch(VimSearchStep::Cancelled),
+                FindEffect::Select(6..7)
+            ]
+        );
+        assert!(!h.bar.types_vim_search());
+        assert_eq!(h.bar.state(), BarState::Open);
+        assert_eq!(
+            h.send(FindEvent::Enter(Direction::Forward)),
+            [FindEffect::Select(9..10)]
+        );
+        assert_eq!(h.bar.state(), BarState::Open);
+    }
+
+    /// Vim の `/` `?` を打つ欄のあとで検索バーとして開き直したら、検索欄の全体（区切りも）を検索語にする
+    #[test]
+    fn showing_as_the_bar_after_a_vim_search_reads_the_whole_field() {
+        let mut h = Harness::new("ab/e ab");
+        h.send(FindEvent::ShowForVimSearch(Direction::Forward));
+        h.send(FindEvent::PatternChanged("ab/e".into()));
+        h.send(FindEvent::Enter(Direction::Forward));
+        h.send(FindEvent::Show);
+        assert_eq!(h.bar.matches(), [0..4]);
     }
 
     /// 次へ・前へは数え直さない（テキストも検索語も変わらない）。今いる一致の番号は、数えた一覧から決める

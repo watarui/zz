@@ -66,7 +66,6 @@ mod ui_tests;
 mod vim_effects;
 mod vim_input;
 
-pub(crate) use command_line::is_enter_alias;
 #[cfg(test)]
 pub use focus::FocusPlace;
 pub(crate) use notices::Shown;

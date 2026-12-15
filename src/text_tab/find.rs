@@ -15,7 +15,7 @@ use std::ops::Range;
 use gpui_kit::base::input::Rope;
 use gpui_kit::{App, Context, Window};
 use zz_core::app::document::Verdict;
-use zz_core::app::find::{FindEvent, FindNotice};
+use zz_core::app::find::{FindEvent, FindNotice, VimSearchStep};
 use zz_core::app::status_notice::Severity;
 use zz_core::config::KeyStyle;
 use zz_core::pattern::Direction;
@@ -114,6 +114,10 @@ impl FindBarOwner for TextTab {
 
     fn show_find_notice(&mut self, notice: &FindNotice, _: &mut Context<Self>) {
         self.set_notice(notice.to_string(), Severity::of_error(notice.is_error()));
+    }
+
+    fn vim_search(&mut self, step: VimSearchStep, window: &mut Window, cx: &mut Context<Self>) {
+        self.vim_search_step(step, window, cx);
     }
 }
 

@@ -160,12 +160,12 @@ fn matches(tab: &Entity<TextTab>, cx: &mut VisualTestContext) -> Vec<MatchKind> 
 #[gpui_kit::test]
 fn vim_search_matches_are_painted(cx: &mut TestAppContext) {
     let (_, tab, cx) = open_text(cx, "a b a\nb a\n");
-    keys(cx, "/a<cr>");
+    keys(cx, "/a<enter>");
     assert_eq!(
         matches(&tab, cx),
         [MatchKind::Other, MatchKind::Current, MatchKind::Other]
     );
-    keys(cx, ":nohlsearch<cr>");
+    keys(cx, ":nohlsearch<enter>");
     assert_eq!(matches(&tab, cx), []);
 }
 
@@ -181,7 +181,7 @@ fn matches_are_painted_while_typing_the_pattern(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn turning_vim_off_stops_painting_matches(cx: &mut TestAppContext) {
     let (_, tab, cx) = open_text(cx, "a b a\n");
-    keys(cx, "/a<cr>");
+    keys(cx, "/a<enter>");
     assert_eq!(matches(&tab, cx).len(), 2);
     let mut config = text_pane_config();
     config.keymap = KeyStyle::Plain;
