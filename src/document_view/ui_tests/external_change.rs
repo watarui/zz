@@ -471,56 +471,6 @@ fn save_as_does_not_check_and_follows_the_new_file(cx: &mut TestAppContext) {
     assert_eq!(message(&view, cx), (CHANGED_ELSEWHERE.to_string(), true));
 }
 
-/// 名前を付けて保存のダイアログで選ぶ
-fn save_as_dialog(view: &Entity<DocumentView>, cx: &mut VisualTestContext, to: &str) {
-    cx.update(|window, cx| view.update(cx, |view, cx| view.save_as(window, cx)));
-    // ダイアログは、基準のフォルダが届いてから出る
-    cx.run_until_parked();
-    let to = std::path::PathBuf::from(to);
-    cx.simulate_new_path_selection(move |_| Some(to));
-    cx.run_until_parked();
-}
-
-/// 止めた保存のあと、名前を付けて保存のダイアログで今のファイルを選んでも（別の名前で指しても）、保存と同じく
-/// 書かずに止める（`:sav` で今のファイルを指したときと同じ）。別のファイルを選べば書く
-#[gpui_kit::test]
-fn the_save_as_dialog_on_its_own_file_stops_like_saving(cx: &mut TestAppContext) {
-    let (host, view, cx) = edited_then_changed_elsewhere(cx);
-    save(&view, cx);
-    assert_eq!(message(&view, cx), (CHANGED_ELSEWHERE.to_string(), true));
-    show_other_notice(&view, cx);
-    save_as_dialog(&view, cx, "/w/a.txt");
-    assert_eq!(host.bytes("/w/a.txt").as_deref(), Some(ELSEWHERE));
-    assert_eq!(message(&view, cx), (CHANGED_ELSEWHERE.to_string(), true));
-    show_other_notice(&view, cx);
-    save_as_dialog(&view, cx, "/w/sub/../a.txt");
-    assert_eq!(host.bytes("/w/a.txt").as_deref(), Some(ELSEWHERE));
-    assert_eq!(message(&view, cx), (CHANGED_ELSEWHERE.to_string(), true));
-    assert!(unsaved(&view, cx));
-
-    save_as_dialog(&view, cx, "/w/b.txt");
-    assert_eq!(host.bytes("/w/b.txt"), Some(b"bc\n".to_vec()));
-    assert_eq!(host.bytes("/w/a.txt").as_deref(), Some(ELSEWHERE));
-}
-
-/// 名前を付けて保存のダイアログで、今のファイルを指すシンボリックリンクを選んでも、今のファイルとして保存と同じく
-/// 止める
-#[gpui_kit::test]
-fn the_save_as_dialog_on_a_link_to_its_own_file_stops_like_saving(cx: &mut TestAppContext) {
-    let host = Arc::new(
-        MemoryHost::default()
-            .with_file("/w/a.txt", "abc\n")
-            .with_symlink("/w/link.txt", "/w/a.txt"),
-    );
-    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
-    keys(cx, "x");
-    host.write_file("/w/a.txt", "from vim\n");
-    save_as_dialog(&view, cx, "/w/link.txt");
-    assert_eq!(host.bytes("/w/a.txt").as_deref(), Some(ELSEWHERE));
-    assert_eq!(message(&view, cx), (CHANGED_ELSEWHERE.to_string(), true));
-    assert!(unsaved(&view, cx));
-}
-
 /// `:e!` で読み直し、`u` で読み直す前のテキストに戻してから `:w` すると、読み直したファイルと比べる: 読み直した
 /// あとにまた書き換えられていれば止め、書き換えられていなければ書く（ほかの変更は読み直したときに見ている。
 /// Neovim も警告せずに書く）

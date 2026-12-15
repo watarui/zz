@@ -10,7 +10,9 @@
 //! しなかったときだけ本文に足す）。書いている間・日本語入力の変換の途中に頼まれたこのタブのファイルへの保存は 1 つだけ
 //! 預かり（[`QueuedSave`]）、書き終えて変換も終わってから、段取りをはじめからする。
 //!
-//! 保存先が自分のファイルかは、パスの字面で比べる（別の名前で同じファイルを指していても、別のファイルとして書く）。
+//! 名前を付けて保存・`:sav`・`:w ファイル` の保存先が自分のファイルかは、別の名前（`..` を含むパス・シンボリック
+//! リンク）で指していても、解いてから比べる（[`TextTab::with_write_target`]）。自分のファイルなら、保存と同じ段取りで
+//! 書く（ほかで書き換えられていれば止め、読み取り専用なら書かない）。
 //!
 //! 書いている間にタブを閉じても、書くことは書く。書けなかったこと・書かなかったことは、閉じたあとにウインドウが
 //! 知らせる（書いている保存と写しを [`WriteWatches`](crate::host::WriteWatches) で覚え、閉じるときに渡す）。
@@ -34,9 +36,11 @@ use zz_core::vim::Overwrite;
 
 use super::{TextTab, TextTabEvent};
 use crate::host::{
-    HostFuture, NotSaved, ParentFolder, SaveHow, SessionText, WriteOutcome, WriteWatch, Written,
+    HostFuture, NotSaved, ParentFolder, Probed, SaveHow, SessionText, WriteOutcome, WriteWatch,
+    Written,
 };
 use crate::notices::Shown;
+use crate::paths::RealPath;
 use crate::text_pane::ChangeBase;
 
 /// 裏で書いている保存: 書き始めたときに決めて、書き終えたときに使うもの（[`TextTab::write_ended`]）
@@ -270,9 +274,9 @@ impl TextTab {
         }
     }
 
-    /// 保存先を尋ねて保存し、保存できたら `after` をする。今のファイルを選んだら、保存と同じ段取りで書く。ダイアログの
-    /// 始めのフォルダは、基準のフォルダ（[`crate::host::base_directory`]）が届いてから決まる（それまでダイアログは
-    /// 出さない。文書の画面と同じ）
+    /// 保存先を尋ねて保存し、保存できたら `after` をする。今のファイル（別の名前で指していても）を選んだら、保存と同じ
+    /// 段取りで書く。ダイアログの始めのフォルダは、基準のフォルダ（[`crate::host::base_directory`]）が届いてから決まる
+    /// （それまでダイアログは出さない。文書の画面と同じ）
     fn ask_and_save(
         &mut self,
         after: AfterSave,
@@ -299,7 +303,8 @@ impl TextTab {
         .detach();
     }
 
-    /// `:sav ファイル`: そのファイルに書いて、このタブをそのファイルにする（名前をパスにしてから続ける）
+    /// `:sav ファイル`: そのファイルに書いて、このタブをそのファイルにする（名前をパスにしてから続ける）。今のファイル
+    /// （別の名前で指していても）なら `:w` と同じ
     pub(super) fn save_as_name(
         &mut self,
         name: &str,
@@ -321,8 +326,8 @@ impl TextTab {
         );
     }
 
-    /// `:w ファイル`: このタブの名前・保存した版を変えずに、テキストをそのファイルに書く。今のファイルなら `:w` と
-    /// 同じ。無題のタブなら `:sav` と同じ
+    /// `:w ファイル`: このタブの名前・保存した版を変えずに、テキストをそのファイルに書く。今のファイル（別の名前で
+    /// 指していても）なら `:w` と同じ。無題のタブなら `:sav` と同じ
     pub(super) fn write_copy_named(
         &mut self,
         name: &str,
@@ -340,18 +345,23 @@ impl TextTab {
         self.with_resolved_name(
             name,
             move |this, path, window, cx| {
-                if this.document.path() == Some(path.as_path()) {
-                    this.save_then(AfterSave::Stay, overwrite, window, cx);
-                    return;
-                }
-                this.write_copy_to(path, overwrite, cx);
+                let named = path.clone();
+                let then = move |this: &mut Self,
+                                 target: WriteTarget,
+                                 window: &mut Window,
+                                 cx: &mut Context<Self>| match target {
+                    WriteTarget::OwnFile => this.save_then(AfterSave::Stay, overwrite, window, cx),
+                    WriteTarget::OtherFile => this.write_copy_to(path, overwrite, cx),
+                };
+                this.with_write_target(&named, then, window, cx);
             },
             window,
             cx,
         );
     }
 
-    /// 名前を付けて保存の、パスが決まったあと: 今のファイルなら保存と同じ段取りで、ほかの名前なら `condition` で書く
+    /// 名前を付けて保存の、パスが決まったあと: 今のファイル（別の名前で指していても）なら保存と同じ段取りで、ほかの
+    /// ファイルなら `condition` で書く
     fn save_to_path(
         &mut self,
         path: PathBuf,
@@ -361,16 +371,63 @@ impl TextTab {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.document.path() == Some(path.as_path()) {
-            self.save_then(after, overwrite, window, cx);
-            return;
-        }
-        if self.refuse_while_busy() {
+        // 別の名前への保存は、書いている・読んでいる途中なら、自分のファイルかを調べる前に止める（自分のファイルを
+        // 調べる仕事は、同じレーンで書いている・読んでいる仕事のあとに並ぶので、待たずに知らせる）
+        if self.document.path() != Some(path.as_path()) && self.refuse_while_busy() {
             cx.notify();
             return;
         }
-        self.write_to(path, condition, overwrite, after, window, cx);
-        cx.notify();
+        let named = path.clone();
+        let then = move |this: &mut Self,
+                         target: WriteTarget,
+                         window: &mut Window,
+                         cx: &mut Context<Self>| {
+            match target {
+                WriteTarget::OwnFile => this.save_then(after, overwrite, window, cx),
+                WriteTarget::OtherFile => {
+                    this.write_to(path, condition, overwrite, after, window, cx);
+                    cx.notify();
+                }
+            }
+        };
+        self.with_write_target(&named, then, window, cx);
+    }
+
+    /// `path` がこのタブのファイルかを確かめてから `then` をする。別の名前（`..` を含むパス・シンボリックリンク）で
+    /// 指していても、同じファイルならこのタブのファイル。字面で同じならすぐ決まり、違えば調べる仕事で `path` を解き、
+    /// 届いてから続ける（待っている間にタブを閉じたら何もしない）。
+    ///
+    /// 自分のファイルは、解いたパスの表の値（読む・書く仕事が覚えた）と比べ、自分のレーンを待たない（自分のファイルの
+    /// レーンが止まっていても、別のファイルへの保存は進む）。表にまだなければ、自分のファイルも調べる仕事で解く。
+    /// 解けなかったなら、別のファイルとみなす
+    fn with_write_target(
+        &mut self,
+        path: &Path,
+        then: impl FnOnce(&mut Self, WriteTarget, &mut Window, &mut Context<Self>) + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let own = match self.document.path() {
+            None => return then(self, WriteTarget::OtherFile, window, cx),
+            Some(own) if own == path => return then(self, WriteTarget::OwnFile, window, cx),
+            Some(own) => own.to_path_buf(),
+        };
+        let own = match crate::paths::real_path(&own) {
+            RealPath::Resolved(real) => OwnReal::Known(Some(real)),
+            RealPath::Unresolvable => OwnReal::Known(None),
+            RealPath::Unknown => OwnReal::Probing(self.host.probe(&own)),
+        };
+        let probed = self.host.probe(path);
+        cx.spawn_in(window, async move |this, cx| {
+            let resolved = probed.await.resolved;
+            let own = match own {
+                OwnReal::Known(real) => real,
+                OwnReal::Probing(probing) => probing.await.resolved,
+            };
+            let target = same_file(resolved.as_deref(), own.as_deref());
+            let _ = this.update_in(cx, |this, window, cx| then(this, target, window, cx));
+        })
+        .detach();
     }
 
     /// `:e` `:sav` `:w` に書かれた名前をパスにする（[`crate::host::resolve_name`]。`:r` と同じ。相対パスは、今のファイルの
@@ -444,7 +501,8 @@ impl TextTab {
     }
 
     /// `path` に裏で書き始め、書けたら `after` をする（読み取り専用のタブのファイルへは、`Overwrite::Forced` で
-    /// なければ書かない）。I/O ワーカーが、書く直前に `condition` を確かめる
+    /// なければ書かない）。I/O ワーカーが、書く直前に `condition` を確かめる。このタブのファイルを別の名前で指して
+    /// いれば、呼ぶ前に保存の段取りへ回している（[`Self::with_write_target`]）ので、自分のファイルかは字面で比べる
     fn write_to(
         &mut self,
         path: PathBuf,
@@ -670,6 +728,22 @@ impl TextTab {
     /// 付帯情報の知らせを、ステータスバーに出す（ログには文のひな形を書く）
     pub(super) fn notice(&mut self, notice: DocumentNotice) {
         self.set_notice(Shown::of(&notice));
+    }
+}
+
+/// 保存先が自分のファイルかを比べる、自分のファイルの解いたパス（[`TextTab::with_write_target`]）
+enum OwnReal {
+    /// 解いたパスの表にあった（解けなかったなら `None`）
+    Known(Option<PathBuf>),
+    /// 表になかったので、調べる仕事で解いている
+    Probing(HostFuture<Probed>),
+}
+
+/// 解いた 2 つのパスが同じファイルか（どちらも解けて、同じ）
+fn same_file(path: Option<&Path>, own: Option<&Path>) -> WriteTarget {
+    match (path, own) {
+        (Some(path), Some(own)) if path == own => WriteTarget::OwnFile,
+        _ => WriteTarget::OtherFile,
     }
 }
 

@@ -364,34 +364,6 @@ fn saveas_from_a_read_only_tab_writes_other_files_but_not_its_own(cx: &mut TestA
     assert_eq!(host.bytes("/w/a.txt"), Some(b"abc\n".to_vec()));
 }
 
-/// 名前を付けて保存（ダイアログ）も、別のファイルには書き、自分のファイル（シンボリックリンク越しも）には書かない
-#[gpui_kit::test]
-fn save_as_dialog_from_a_read_only_tab_refuses_its_own_file(cx: &mut TestAppContext) {
-    let host = Arc::new(
-        MemoryHost::default()
-            .with_file("/w/a.txt", "abc\n")
-            .with_symlink("/w/link.txt", "/w/a.txt"),
-    );
-    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
-    keys(cx, "x");
-    act(cx, ToggleReadOnly);
-    let save_as = |cx: &mut VisualTestContext, to: &str| {
-        cx.update(|window, cx| view.update(cx, |view, cx| view.save_as(window, cx)));
-        // ダイアログは、基準のフォルダが届いてから出る
-        cx.run_until_parked();
-        let to = PathBuf::from(to);
-        cx.simulate_new_path_selection(move |_| Some(to));
-        cx.run_until_parked();
-    };
-    save_as(cx, "/w/a.txt");
-    save_as(cx, "/w/link.txt");
-    assert_eq!(host.bytes("/w/a.txt"), Some(b"abc\n".to_vec()));
-    assert_eq!(message(&view, cx), (SAVE_BLOCKED.to_string(), true));
-    save_as(cx, "/w/b.txt");
-    assert_eq!(host.bytes("/w/b.txt"), Some(b"bc\n".to_vec()));
-    assert_eq!(path(&view, cx), Some(PathBuf::from("/w/b.txt")));
-}
-
 /// 読み取り専用の無題のタブも、保存先を選べば書ける（自分のファイルはまだない）
 #[gpui_kit::test]
 fn saving_a_read_only_untitled_tab_writes_where_chosen(cx: &mut TestAppContext) {

@@ -726,6 +726,9 @@ fn write_in_text_tab<'a>(
 fn closing_the_window_waits_for_a_copy_written_from_a_text_tab(cx: &mut TestAppContext) {
     let host = renaming_host();
     let (workspace, cx) = write_in_text_tab(&host, cx, "x", "w /w/copy.txt", "/w/copy.txt");
+    // 別の名前への `:w ファイル` は、書く前に、保存先が自分のファイルかを調べる（止めているレーンでは、調べる仕事
+    // だけが進んだ）。その答えを受け取って、写しを書き始めるまで進める
+    cx.run_until_parked();
     drop(workspace);
     assert!(!close_window(cx));
     assert_eq!(cx.windows().len(), 1);

@@ -1611,6 +1611,7 @@ mod preview;
 mod read_only_entries;
 mod reopen;
 mod reveal;
+mod save_target;
 mod settings;
 mod status_bar;
 mod table;

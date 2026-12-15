@@ -24,7 +24,6 @@ use super::{
 use crate::actions::{CloseTab, GoToFile, NewTab, ToggleSearchEverywhere};
 use crate::host::JobKind;
 use crate::host::memory::MemoryHost;
-use crate::test_support::document_view_config;
 use crate::workspace::{StillReading, Workspace};
 
 fn host() -> Arc<MemoryHost> {
@@ -248,12 +247,11 @@ fn writing_a_copy_does_not_wait_for_the_lane_of_its_own_file(cx: &mut TestAppCon
 }
 
 /// 自分のファイルのレーンが止まっていても、シンボリックリンク越しに自分のファイルを指す `:w 名前` は、待たずに
-/// 自分のファイルと分かり、`:w` と同じ段取りで書き始める（自分のレーンに調べる仕事を並べない）。リンク越しに自分の
-/// ファイルと分かるのは文書の画面だけ（テキストのタブは、パスの字面で比べる）なので、文書の画面で開く
+/// 自分のファイルと分かり、`:w` と同じ段取りで書き始める（自分のレーンに調べる仕事を並べない）
 #[gpui_kit::test]
 fn writing_to_a_link_to_its_own_file_is_told_without_waiting_for_its_lane(cx: &mut TestAppContext) {
     let host = host();
-    let (workspace, cx) = open_with(cx, &host, None, document_view_config());
+    let (workspace, cx) = open_with(cx, &host, None, with_vim());
     open_path(&workspace, cx, "/w/a.txt");
     host.hold_lane("/w/a.txt");
     input(cx, "x");
@@ -277,13 +275,12 @@ fn ex(cx: &mut VisualTestContext, command: &str) {
     press(cx, "enter");
 }
 
-/// `:sav` は、新しい名前のレーンが止まっている間は何も起こさない（タブの名前も変えず、書かない）。その間もほかの
-/// タブで打てる。離すと保存して、そのファイルのタブにする。保存先を先に調べるのは文書の画面だけ（テキストのタブは、
-/// 保存先が自分のファイルかをパスの字面で比べる）なので、文書の画面で開く
+/// `:sav` は、新しい名前のレーンが止まっている間は何も起こさない（保存先が自分のファイルかを調べ終えるまで、タブの
+/// 名前も変えず、書かない）。その間もほかのタブで打てる。離すと保存して、そのファイルのタブにする
 #[gpui_kit::test]
 fn save_as_on_a_held_lane_waits_and_leaves_other_tabs_working(cx: &mut TestAppContext) {
     let host = host();
-    let (workspace, cx) = open_with(cx, &host, None, document_view_config());
+    let (workspace, cx) = open_with(cx, &host, None, with_vim());
     open_path(&workspace, cx, "/w/a.txt");
     open_path(&workspace, cx, "/w/b.txt");
     select_tab(&workspace, cx, 2);
