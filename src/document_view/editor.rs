@@ -239,7 +239,7 @@ pub(super) fn indent_guides(language: &Language) -> bool {
 
 /// エディタコンポーネントに渡す言語の名前。色を付けないタブ（[`Document::highlights`]。開いたときのテキストが
 /// 大きい・`:set nosyntax`）は文法の一覧にない名前にする（[`highlight::unhighlighted_language`]。ハイライタを
-/// 作らず、折りたたみの候補もない。括弧の補完と字下げは元の言語のまま）
+/// 作らず、折りたたみの候補もない）
 pub(super) fn editor_language(document: &Document) -> String {
     if document.highlights() {
         highlight::editor_language(document.language())
@@ -270,7 +270,6 @@ pub(super) fn new_state(
     let line_numbers = document.shows_line_numbers(config);
     let tab = tab_size(document.tab_width(config));
     let guides = indent_guides(document.language());
-    highlight::register_editing_rules(cx);
     cx.new(|cx| {
         let mut state = EditorState::new(window, cx)
             .language(editor_language)

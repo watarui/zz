@@ -415,43 +415,6 @@ fn a_large_file_opens_without_highlighting_until_set_syntax(cx: &mut TestAppCont
     assert_eq!(folds(&view, cx), 0, "前の言語の候補を残さない");
 }
 
-/// `name` のファイル（本文 `body`）の頭の上に行を開いて `typed` を打って抜け、足した所（本文の前）を返す
-fn typed_on_top(cx: &mut TestAppContext, name: &str, body: &str, typed: &str) -> String {
-    let (view, cx) = open(cx, name, body, |_| {});
-    keys(cx, &format!("ggO{typed}<esc>"));
-    let text = text(&view, cx);
-    text.strip_suffix(body)
-        .expect("本文の前に足した")
-        .to_string()
-}
-
-/// 1 行が短い（整形した）JSON で、全体で [`LARGE_TEXT_BYTES`] を超えるもの
-fn large_json() -> String {
-    let mut text = "[\n".to_string();
-    while text.len() <= LARGE_TEXT_BYTES {
-        text.push_str("  1,\n");
-    }
-    text.push_str("  1\n]\n");
-    text
-}
-
-/// 色を切った大きいテキストでも、括弧・引用符を補い、`{` のあとの Enter で字下げする（同じ言語の普通の大きさの
-/// テキストと同じ編集の決まり。JSON は `(` を補わない）
-#[gpui_kit::test]
-fn a_large_text_still_closes_brackets_and_indents(cx: &mut TestAppContext) {
-    for (name, small, large, typed) in [
-        ("a.rs", SMALL_RUST.to_string(), large_rust(), "f({<enter>x"),
-        ("a.json", "[]\n".to_string(), large_json(), "{<enter>(\"k"),
-    ] {
-        let expected = typed_on_top(cx, name, &small, typed);
-        assert!(
-            expected.contains('}') && expected.contains("\n    "),
-            "{name}: 普通の大きさなら補って字下げする: {expected:?}"
-        );
-        assert_eq!(typed_on_top(cx, name, &large, typed), expected, "{name}");
-    }
-}
-
 /// メニュー・パレットの切り替え（`ToggleHighlight`）も `:set syntax!` と同じ。Vim を使わないときの知らせは、戻し方を
 /// コマンドパレットの項目で書く
 #[gpui_kit::test]
