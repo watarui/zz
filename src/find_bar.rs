@@ -369,15 +369,6 @@ impl FindBarView {
         (bar, subscriptions)
     }
 
-    /// 入力欄の案内（テストで確かめる）
-    #[cfg(test)]
-    pub fn placeholders(&self, cx: &App) -> Vec<gpui_kit::SharedString> {
-        [&self.pattern, &self.replacement]
-            .into_iter()
-            .map(|input| input.read(cx).presentation().placeholder().clone())
-            .collect()
-    }
-
     /// 開いているか（[`BarState`]）
     pub fn state(&self) -> BarState {
         self.machine.state()

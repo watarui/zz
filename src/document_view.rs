@@ -736,18 +736,6 @@ impl DocumentView {
     }
 }
 
-/// 入力欄の案内をテストで確かめる
-#[cfg(test)]
-impl DocumentView {
-    fn placeholders(&self, cx: &App) -> Vec<gpui_kit::SharedString> {
-        let mut placeholders = self.find.placeholders(cx);
-        if let Some(pane) = self.body.table() {
-            placeholders.extend(pane.read(cx).placeholders(cx));
-        }
-        placeholders
-    }
-}
-
 /// 外から読むもの
 impl DocumentView {
     /// テストが読む、Vim のモード（Vim を使わないときも状態機械のモード）

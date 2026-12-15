@@ -6,6 +6,7 @@
 
 mod basic;
 mod focus;
+mod sort_bar;
 
 use std::sync::Arc;
 
@@ -68,6 +69,50 @@ fn open_table<'a>(
     let tab = selected_tab(&workspace, cx);
     assert!(shows_table(&tab, cx), "{}", summary(&tab, cx));
     (host, tab, cx)
+}
+
+/// セッションから戻した無題のタブ（付帯情報 `snapshot`・テキスト `text`）を、テキストのタブで開く
+fn open_restored<'a>(
+    cx: &'a mut TestAppContext,
+    snapshot: zz_core::app::document::Snapshot,
+    text: &str,
+) -> (Entity<TextTab>, &'a mut VisualTestContext) {
+    let session = Session {
+        tabs: vec![SessionTab {
+            tab: Tab {
+                id: TabId::new(1),
+                pin: Pin::Unpinned,
+            },
+            snapshot,
+            text: Some(text.into()),
+            cursor: 0,
+            top_line: 0,
+        }],
+        selected: Some(TabId::new(1)),
+        save_temporaries: Vec::new(),
+    };
+    let host = Arc::new(MemoryHost::default());
+    let (workspace, cx) = open_window(cx, &host, Some(session), text_pane_config());
+    let tab = selected_tab(&workspace, cx);
+    (tab, cx)
+}
+
+/// 表にしていたタブの付帯情報（`change` で、さらに変える）
+fn table_snapshot(
+    change: impl FnOnce(&mut Document, &AppConfig),
+) -> zz_core::app::document::Snapshot {
+    let config = text_pane_config();
+    let mut document = Document::untitled();
+    let csv = crate::languages::current()
+        .by_name("CSV")
+        .expect("a built-in language");
+    document.handle(DocumentEvent::SetLanguage(csv), &config);
+    document.handle(
+        DocumentEvent::SetOption(VimOption::Table, Toggle::On),
+        &config,
+    );
+    change(&mut document, &config);
+    document.snapshot()
 }
 
 /// Vim を使わない
