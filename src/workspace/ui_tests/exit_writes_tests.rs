@@ -697,3 +697,112 @@ fn at_most_a_hundred_temporaries_are_kept_in_the_session(cx: &mut TestAppContext
     assert_eq!(kept.last(), held_temporaries(&host).first());
     host.release_lane("/w/a.txt");
 }
+
+// MARK: テキストのタブ
+
+/// a.txt をテキストのタブで開いてセッションを書き出してから、`typed` を打って `command` を打ち、`held` のレーンの
+/// 保存を書き始めたところで待たせたままにする
+fn write_in_text_tab<'a>(
+    host: &Arc<MemoryHost>,
+    cx: &'a mut TestAppContext,
+    typed: &str,
+    command: &str,
+    held: &str,
+) -> (Entity<Workspace>, &'a mut VisualTestContext) {
+    let config = crate::text_tab::testing::text_pane_config();
+    let (workspace, cx) = open_with(cx, host, None, config);
+    open_path(&workspace, cx, "/w/a.txt");
+    cx.executor().advance_clock(AFTER_PERSIST);
+    cx.run_until_parked();
+    host.hold_lane(held);
+    input(cx, typed);
+    run_command(cx, command);
+    host.release_until_writing(held);
+    (workspace, cx)
+}
+
+/// テキストのタブで書いている `:w ファイル` の写しも、ウインドウを閉じるときに書き終えるまで待つ
+#[gpui_kit::test]
+fn closing_the_window_waits_for_a_copy_written_from_a_text_tab(cx: &mut TestAppContext) {
+    let host = renaming_host();
+    let (workspace, cx) = write_in_text_tab(&host, cx, "x", "w /w/copy.txt", "/w/copy.txt");
+    drop(workspace);
+    assert!(!close_window(cx));
+    assert_eq!(cx.windows().len(), 1);
+    assert_eq!(host.release_lane("/w/copy.txt"), 1);
+    cx.run_until_parked();
+    assert_eq!(cx.windows(), Vec::<AnyWindowHandle>::new());
+    assert_eq!(host.bytes("/w/copy.txt").as_deref(), Some(&b"bc\n"[..]));
+}
+
+/// テキストのタブで書いている間に預かった保存（書いている間の `:w`）も、ウインドウを閉じる前に書き終える（書き
+/// 終えた処理が次の保存を始めるのを待ってから、まだ書いている保存を見直す）
+#[gpui_kit::test]
+fn closing_the_window_waits_for_a_save_queued_in_a_text_tab(cx: &mut TestAppContext) {
+    let host = renaming_host();
+    let (workspace, cx) = write_in_text_tab(&host, cx, "x", "w", "/w/a.txt");
+    input(cx, "x");
+    run_command(cx, "w");
+    drop(workspace);
+    assert!(!close_window(cx));
+    assert_eq!(host.release_lane("/w/a.txt"), 1);
+    cx.run_until_parked();
+    assert_eq!(cx.windows(), Vec::<AnyWindowHandle>::new());
+    assert_eq!(host.bytes("/w/a.txt").as_deref(), Some(&b"c\n"[..]));
+}
+
+/// 書いているテキストのタブを捨てて最後のタブまで閉じたとき（`:qa!`）も、保存を書き終えてからウインドウを閉じる
+#[gpui_kit::test]
+fn closing_the_last_text_tab_while_writing_waits_for_the_write(cx: &mut TestAppContext) {
+    let host = renaming_host();
+    let (workspace, cx) = write_in_text_tab(&host, cx, "x", "w", "/w/a.txt");
+    drop(workspace);
+    run_command(cx, "qa!");
+    assert_eq!(cx.windows().len(), 1);
+    host.release_lane("/w/a.txt");
+    cx.run_until_parked();
+    assert_eq!(cx.windows(), Vec::<AnyWindowHandle>::new());
+    assert_eq!(host.bytes("/w/a.txt").as_deref(), Some(&b"bc\n"[..]));
+}
+
+/// 書いているテキストのタブは、保存していない変更がなくても（変えずに `:w`）、待つ前の書き出しでは保存していない
+/// 変更として本文ごと書き出す（書き終えずにプロセスが終わっても、本文を失わない）
+#[gpui_kit::test]
+fn the_session_keeps_the_text_of_a_text_tab_written_without_changes(cx: &mut TestAppContext) {
+    let host = renaming_host();
+    let (workspace, cx) = write_in_text_tab(&host, cx, "", "w", "/w/a.txt");
+    drop(workspace);
+    assert!(!close_window(cx));
+    let a = persisted_tab(&host, "/w/a.txt");
+    assert_eq!(a.snapshot.changes, Changes::Unsaved);
+    assert_eq!(
+        a.text.and_then(|text| text.loaded()).as_deref(),
+        Some("abc\n")
+    );
+    host.release_lane("/w/a.txt");
+    cx.run_until_parked();
+    let a = persisted_tab(&host, "/w/a.txt");
+    assert_eq!(a.snapshot.changes, Changes::Saved);
+    assert!(a.text.is_none());
+}
+
+/// 書いているテキストのタブは、書き終えるまで前に書き出した中身のまま書き出す（書きかけの間に、保存と同じ量の
+/// 本文を書き出さない）
+#[gpui_kit::test]
+fn the_session_keeps_a_text_tab_being_written_as_last_written(cx: &mut TestAppContext) {
+    let host = renaming_host();
+    let (workspace, cx) = write_in_text_tab(&host, cx, "x", "w", "/w/a.txt");
+    let texts = host.session_text_writes().len();
+    cx.executor().advance_clock(AFTER_PERSIST * 4);
+    cx.run_until_parked();
+    assert_eq!(
+        host.session_text_writes().len(),
+        texts,
+        "書いている間に本文を書き出した"
+    );
+    let a = persisted_tab(&host, "/w/a.txt");
+    assert_eq!(a.snapshot.changes, Changes::Saved, "前の中身のまま");
+    host.release_lane("/w/a.txt");
+    cx.run_until_parked();
+    drop(workspace);
+}

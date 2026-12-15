@@ -32,7 +32,6 @@ use super::{Open, Workspace};
 use crate::host::{Answer, FileRead, LoadError, SessionWritten, WriteOutcome};
 use crate::host::{Session, SessionTab, SessionText};
 use crate::notices::Shown;
-use crate::tab_content::TabContent;
 
 /// セッションに書く保存の一時ファイルの数の上限（消せずに残ったものが増え続けないよう、新しいほうから残す）
 const SAVE_TEMPORARIES_KEPT: usize = 100;
@@ -132,12 +131,11 @@ impl Workspace {
         let tabs: Vec<SessionTab> = self
             .slots_in_order()
             .filter_map(|(tab, slot)| {
-                let view = slot
+                // 裏で保存を書いているタブ（文書の画面もテキストのタブも）
+                let content = slot
                     .content()
-                    .and_then(TabContent::document)
-                    .map(|view| view.read(cx))
-                    .filter(|view| view.file_work() == Some(FileWork::Writing));
-                match (view, writing) {
+                    .filter(|content| content.file_work(cx) == Some(FileWork::Writing));
+                match (content, writing) {
                     (None, _) => slot.session_tab(tab, cx),
                     (Some(_), WritingTabs::AsLastWritten) => {
                         let kept = last.get(&tab.id)?;
@@ -147,16 +145,16 @@ impl Workspace {
                             ..kept.clone()
                         })
                     }
-                    (Some(view), WritingTabs::WithText) => view.keeps_in_session().then(|| {
-                        let (snapshot, text, cursor) = view.session_parts_while_writing(cx);
-                        SessionTab {
+                    (Some(content), WritingTabs::WithText) => {
+                        let (snapshot, text, cursor) = content.session_parts_while_writing(cx)?;
+                        Some(SessionTab {
                             tab,
                             snapshot,
                             text,
                             cursor,
-                            top_line: 0,
-                        }
-                    }),
+                            top_line: content.top_line(cx),
+                        })
+                    }
                 }
             })
             .collect();

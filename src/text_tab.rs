@@ -327,14 +327,22 @@ impl TextTab {
         let snapshot = self.document.snapshot();
         let keep_text =
             snapshot.location == Location::Untitled || snapshot.changes == Changes::Unsaved;
-        let text = keep_text.then(|| {
-            let version = TextVersion {
-                view: self.pane.entity_id().as_u64(),
-                generation: self.document.generation(),
-            };
-            SessionText::live(self.editor.text().rope().clone(), version)
-        });
+        let text = keep_text.then(|| self.session_text());
         Some((snapshot, text, self.editor.shown_cursor()))
+    }
+
+    /// セッションに残す本文（Rope の clone。版を添える）
+    fn session_text(&self) -> SessionText {
+        let version = TextVersion {
+            view: self.pane.entity_id().as_u64(),
+            generation: self.document.generation(),
+        };
+        SessionText::live(self.editor.text().rope().clone(), version)
+    }
+
+    /// 裏のスレッドでしている読み書き（[`Document::file_work`]）
+    pub fn file_work(&self) -> Option<zz_core::app::document::FileWork> {
+        self.document.file_work()
     }
 
     /// いちばん上に見えている行（セッションに残す・左右に並べた差分の一覧をそろえる）

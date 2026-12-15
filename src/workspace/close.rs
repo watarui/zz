@@ -376,11 +376,12 @@ impl Workspace {
             .iter()
             .map(|save| Box::pin(save.ended()) as HostFuture<()>)
             .collect();
+        // 書き終えた処理（預かった保存を始めるなど）を済ませるまで待つ（文書の画面もテキストのタブも）
         if !saves.is_empty() {
             ends.extend(
-                self.documents()
-                    .filter_map(|(_, view)| view.read(cx).write_finished())
-                    .map(|finished| Box::pin(finished) as HostFuture<()>),
+                self.contents_in_order()
+                    .filter_map(|(_, content)| content.write_finished(cx))
+                    .map(|finished| finished as HostFuture<()>),
             );
         }
         cover.update(cx, |cover, cx| cover.set_saves(saves, cx));

@@ -7,7 +7,7 @@
 use std::pin::Pin;
 
 use gpui_kit::{AnyView, App, Entity, Window};
-use zz_core::app::document::{CloseCheck, SaveForce, SaveVerdict, Snapshot};
+use zz_core::app::document::{CloseCheck, FileWork, SaveForce, SaveVerdict, Snapshot};
 
 use crate::diff_view::DiffView;
 use crate::document_view::DocumentView;
@@ -56,6 +56,32 @@ impl TabContent {
                 view.keeps_in_session().then(|| view.session_parts(cx))
             }
             Self::Text(tab) => tab.read(cx).session_parts(),
+            Self::Diff(_) => None,
+        }
+    }
+
+    /// 裏のスレッドでしている読み書き（差分ビューアはしない）
+    pub fn file_work(&self, cx: &App) -> Option<FileWork> {
+        match self {
+            Self::Document(view) => view.read(cx).file_work(),
+            Self::Text(tab) => tab.read(cx).file_work(),
+            Self::Diff(_) => None,
+        }
+    }
+
+    /// 裏で保存を書いている間に終了する・ウインドウを閉じるときにセッションに残す中身（保存していない変更として
+    /// 本文ごと）。差分ビューアと、残さない文書は `None`
+    pub fn session_parts_while_writing(
+        &self,
+        cx: &App,
+    ) -> Option<(Snapshot, Option<SessionText>, usize)> {
+        match self {
+            Self::Document(view) => {
+                let view = view.read(cx);
+                view.keeps_in_session()
+                    .then(|| view.session_parts_while_writing(cx))
+            }
+            Self::Text(tab) => tab.read(cx).session_parts_while_writing(),
             Self::Diff(_) => None,
         }
     }
@@ -124,7 +150,7 @@ impl TabContent {
     pub fn writes_in_flight(&self, cx: &App) -> Vec<WriteOutcome> {
         match self {
             Self::Document(view) => view.read(cx).writes_in_flight().collect(),
-            Self::Text(tab) => tab.read(cx).write_in_flight().into_iter().collect(),
+            Self::Text(tab) => tab.read(cx).writes_in_flight().collect(),
             Self::Diff(_) => Vec::new(),
         }
     }

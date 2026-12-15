@@ -1841,7 +1841,8 @@ impl Workspace {
             .filter_map(|(tab, slot)| Some((tab, slot.content()?)))
     }
 
-    /// 画面を作ってある文書のタブ（並びの順。差分ビューアと、まだ作っていないタブは除く）
+    /// 画面を作ってある文書のタブ（並びの順。差分ビューアと、まだ作っていないタブは除く。テストで確かめる）
+    #[cfg(test)]
     fn documents(&self) -> impl Iterator<Item = (Tab, &Entity<DocumentView>)> {
         self.contents_in_order()
             .filter_map(|(tab, content)| Some((tab, content.document()?)))

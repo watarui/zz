@@ -34,7 +34,7 @@ use zz_core::text::history::{EmptyLastLine, Revision};
 use zz_core::vim::Overwrite;
 
 use super::{TextTab, TextTabEvent};
-use crate::host::{NotSaved, ParentFolder, SaveHow, WriteOutcome, WriteWatch};
+use crate::host::{NotSaved, ParentFolder, SaveHow, SessionText, WriteOutcome, WriteWatch};
 use crate::text_pane::ChangeBase;
 
 /// 裏で書いている保存: 書き始めたときに決めて、書き終えたときに使うもの（[`TextTab::write_ended`]）
@@ -99,12 +99,22 @@ impl TextTab {
         self.write_watches.take()
     }
 
-    /// 裏で書いている途中の保存の結果の置き場（終了するとき・ウインドウを閉じるときに Workspace が待つ）
-    pub fn write_in_flight(&self) -> Option<WriteOutcome> {
-        self.writing
-            .as_ref()
-            .map(|writing| writing.outcome.clone())
-            .filter(WriteOutcome::is_writing)
+    /// 裏で書いている途中の保存と `:w ファイル` の写しの結果の置き場（終了するとき・ウインドウを閉じるときに
+    /// Workspace が待つ）
+    pub fn writes_in_flight(&self) -> impl Iterator<Item = WriteOutcome> + '_ {
+        self.write_watches.in_flight()
+    }
+
+    /// 終了するとき・ウインドウを閉じるときに、セッションに残す中身（[`Self::session_parts`] と同じだが、保存して
+    /// いない変更として本文ごと残す。裏で書いている保存を書き終える前にプロセスが終わると、ファイルが書きかけになり
+    /// うるため）。残さないタブは `None`
+    pub fn session_parts_while_writing(
+        &self,
+    ) -> Option<(zz_core::app::document::Snapshot, Option<SessionText>, usize)> {
+        let (mut snapshot, text, cursor) = self.session_parts()?;
+        snapshot.changes = Changes::Unsaved;
+        let text = text.unwrap_or_else(|| self.session_text());
+        Some((snapshot, Some(text), cursor))
     }
 
     /// 裏で書いている保存を書き終えたら（書けなかったときも、タブを閉じたときも）終わる Future。書いていなければ
