@@ -1,5 +1,6 @@
 //! アプリの編集のコマンド（メニュー・パレット・ショートカットから来るアクション）: 元に戻す・やり直す・コピー・
-//! 切り取り・貼り付け・全部を選ぶ・次の同じ語を選ぶを、Core の画面のないエディタの入口につなぐ。検索と置換
+//! 切り取り・貼り付け・全部を選ぶ・次の同じ語を選ぶを、Core の画面のないエディタの入口につなぐ（プレビューの間の
+//! コピーと全部を選ぶは、プレビューの文字に当てる。切り取り・貼り付けは Core が止める）。検索と置換
 //! （開く・閉じる・次・前・選択を検索語にする）は、検索バー（[`super::find`]）につなぐ。
 //!
 //! キーの割り当ては今のまま（コピーなどは文脈なしにも割り当ててあるので、本文の画面にフォーカスがあれば届く）。
@@ -13,6 +14,7 @@ use zz_core::vim::Taken;
 
 use super::{ClipboardState, MessageLine, TextTab};
 use crate::actions::SelectNextOccurrence;
+use crate::preview_pane::PreviewClip;
 
 impl TextTab {
     /// 編集のアクションを受ける
@@ -24,10 +26,17 @@ impl TextTab {
             .on_action(cx.listener(|this, _: &Redo, window, cx| {
                 this.rewind(false, window, cx);
             }))
-            .on_action(cx.listener(|this, _: &Copy, _, cx| this.copy(cx)))
+            .on_action(cx.listener(|this, _: &Copy, _, cx| {
+                if !this.preview_clip(PreviewClip::Copy, cx) {
+                    this.copy(cx);
+                }
+            }))
             .on_action(cx.listener(|this, _: &Cut, window, cx| this.cut(window, cx)))
             .on_action(cx.listener(|this, _: &Paste, window, cx| this.paste(window, cx)))
             .on_action(cx.listener(|this, _: &SelectAll, window, cx| {
+                if this.preview_clip(PreviewClip::SelectAll, cx) {
+                    return;
+                }
                 let all = Selection::new(0, this.editor.text().len());
                 this.select(&Selections::single(all), window, cx);
             }))
@@ -93,6 +102,9 @@ impl TextTab {
     /// Visual モードでは使えない（Vim は選択を 1 つとして扱う）と知らせる
     fn select_next_occurrence(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.message = MessageLine::Empty;
+        if self.refuses_find_in_preview(cx) {
+            return;
+        }
         if !self.editor.typing_directly() {
             let message =
                 Message::new("Select Next Occurrence works only in Insert mode or with Vim off");

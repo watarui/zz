@@ -367,6 +367,14 @@ impl TextPane {
         ))
     }
 
+    /// 最後に描いた主のカーソルの上端が、本文の頭（上の余白の下）からどれだけ下にあるか（プレビューを開くとき、
+    /// カーソルの行を同じ高さに見せる）。まだ描いていないか、主のカーソルが画面の外なら `None`
+    pub(crate) fn cursor_top(&self) -> Option<Pixels> {
+        let bounds = self.cursor_bounds()?;
+        let drawn = self.drawn.as_ref()?;
+        Some((bounds.top() - drawn.text_origin.y).max(px(0.)))
+    }
+
     /// 次に描くときに、主のカーソルが見えるようにスクロールする（Core の `follow`）
     pub(crate) fn reveal_cursor(&mut self, cx: &mut Context<Self>) {
         self.reveal = Reveal::Cursor;

@@ -384,12 +384,11 @@ const fn run_kind(run: &palette_entries::Run) -> &'static str {
     }
 }
 
-/// パレットの付帯情報の操作のうち、テキストのタブではまだ使えないものの名前（表とプレビューは、まだこの画面で
-/// 見せられない。言語の選び方には表の見せ方も入っている）。使えるなら `None`
+/// パレットの付帯情報の操作のうち、テキストのタブではまだ使えないものの名前（表は、まだこの画面で見せられない。
+/// 言語の選び方には表の見せ方も入っている）。使えるなら `None`
 fn unavailable_in_text_tabs(event: &DocumentEvent) -> Option<&'static str> {
     match event {
         DocumentEvent::SetOption(VimOption::Table, _) => Some("Table View"),
-        DocumentEvent::SetOption(VimOption::Preview, _) => Some("Preview"),
         DocumentEvent::Choose(_) => Some("Language"),
         _ => None,
     }

@@ -10,7 +10,6 @@ use gpui_kit::base::input::Rope;
 use gpui_kit::{App, Context, Window};
 use zz_core::app::document::Verdict;
 use zz_core::app::find::{FindEvent, FindNotice};
-use zz_core::i18n::Message;
 use zz_core::pattern::Direction;
 use zz_core::text::RopeText;
 use zz_core::vim::ModeKind;
@@ -192,11 +191,7 @@ impl DocumentView {
         if !self.shows_preview() {
             return false;
         }
-        let notice = if self.is_disposable() {
-            Message::new("Find works in the text: use Toggle Markdown Preview to leave the preview")
-        } else {
-            Message::new("Find works in the text: press q to leave the preview")
-        };
+        let notice = crate::preview_pane::find_in_text_notice(self.is_disposable());
         self.show_notice(Shown::error(&notice));
         cx.notify();
         true

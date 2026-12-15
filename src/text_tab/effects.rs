@@ -1,15 +1,17 @@
 //! Vim が返した依頼のうち、Core の画面のないエディタが当てなかったもの（テキストに関わらないもの）を実行する。
 //!
-//! `:r`・外部コマンド・`:norm` と `:g`・`:set`・`:pwd` は、まだこの画面では使えないと知らせる。
+//! `:r`・外部コマンド・`:norm` と `:g`・`:set`（`:set preview` を除く）・`:pwd` は、まだこの画面では使えないと
+//! 知らせる。
 
 use gpui_kit::{ClipboardItem, Context, Window};
 use zz_core::app::document::{AfterSave, CloseCheck};
 use zz_core::app::status_notice::Severity;
 use zz_core::layout::scroll::Placement;
 use zz_core::message;
-use zz_core::vim::{ScreenPosition, VimEffect};
+use zz_core::vim::{ScreenPosition, VimEffect, VimOption};
 
 use super::{ClipboardState, TextTab, TextTabEvent};
+use crate::preview_pane::PreviewCloser;
 use crate::text_pane::TextPane;
 
 impl TextTab {
@@ -112,6 +114,10 @@ impl TextTab {
                 self.unavailable(":!");
             }
             VimEffect::RunNormal { .. } => self.unavailable(":normal"),
+            // `:set preview` は Markdown でなければ知らせるだけ
+            VimEffect::SetOption(VimOption::Preview, toggle) => {
+                self.set_preview(toggle, PreviewCloser::Toggle, window, cx);
+            }
             VimEffect::SetOption(..) | VimEffect::SetTabWidth(_) => self.unavailable(":set"),
             // テキスト・選択・元に戻すの依頼は、Core の画面のないエディタが当てて、ここへは来ない。コマンドラインは
             // 画面の側の入力欄を使わない（打っている文字は Core が持ち、ステータスバーに出す）

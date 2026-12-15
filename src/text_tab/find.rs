@@ -44,6 +44,10 @@ impl FindBarOwner for TextTab {
         cx: &mut Context<Self>,
     ) -> Verdict {
         let _span = crate::instrument::span("find.handle");
+        // プレビューの間は、描いた文字を探す
+        if self.shows_preview() {
+            return self.run_find_in_preview(event, window, cx);
+        }
         self.prepare(cx);
         let ran = crate::find_bar::run(self, event, window, cx);
         if let Moved::To(cursor) = ran.moved {
@@ -115,13 +119,22 @@ impl FindBarOwner for TextTab {
 
 impl TextTab {
     /// 検索バーに起きたことを渡し、返った依頼を当てる（[`FindBarOwner::run_find`]）
-    fn send_find(&mut self, event: FindEvent<'_>, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn send_find(
+        &mut self,
+        event: FindEvent<'_>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let _verdict = self.run_find(event, window, cx);
     }
 
     /// 本文に塗る一致: バーを開いていればバーの一致、閉じていれば Vim の検索（Vim を使わないとき・`:noh` のあと・
     /// まだ探していないなら塗らない）。バーの選んでいる一致は、今の選択にそろえてから読む
     pub(super) fn painted_matches(&mut self) -> Option<PaintedMatches> {
+        // プレビューの間は、下に隠した本文に塗らない（バーの一致は描いた文字の位置）
+        if self.shows_preview() {
+            return None;
+        }
         if self.find.is_open() {
             self.find
                 .selection_changed(self.editor.text(), self.editor.selection());
@@ -138,7 +151,7 @@ impl TextTab {
     }
 
     /// ルーラーの一致のマークを、バーの今の状態にそろえる。閉じていれば消し、数え直しを待っている間は触らない
-    fn sync_find_ruler(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn sync_find_ruler(&mut self, cx: &mut Context<Self>) {
         match self.find.ruler_matches() {
             RulerMatches::Hidden => {
                 self.pane

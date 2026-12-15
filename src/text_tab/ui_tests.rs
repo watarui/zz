@@ -1457,6 +1457,7 @@ mod find_bar;
 mod looks;
 mod measure_large;
 mod menu;
+mod preview;
 mod reveal;
 mod settings;
 mod status_bar;

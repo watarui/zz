@@ -34,15 +34,19 @@ impl TextTab {
         cx: &mut Context<Self>,
     ) -> bool {
         // 日本語の変換中は、キーを IME に任せる
-        if !self.has_focus(window, cx) || self.editor.composition().is_some() {
+        if !self.on_body(window, cx) || self.editor.composition().is_some() {
             return false;
         }
-        // 利用者が割り当てたキーは、Vim より先にアプリが受ける
+        // 利用者が割り当てたキーは、Vim（プレビューを含む）より先にアプリが受ける
         if cx
             .try_global::<UserKeys>()
             .is_some_and(|keys| keys.takes(&event.keystroke, &window.context_stack()))
         {
             return false;
+        }
+        // プレビューのキー（Vim のコマンドラインを打っている間は、Core に渡す）
+        if self.shows_preview() && self.editor.vim().command_line().is_none() {
+            return self.preview_key(event, window, cx);
         }
         log::trace!(
             "input.key keystroke={} view=text_tab",

@@ -5,7 +5,9 @@
 //! うちテキストに関わらないもの（知らせ・閉じる・タブの操作・アプリのコマンド・スクロール・クリップボード）を
 //! 実行する（[`effects`]）。設定の `editor.text_pane` を入れたときだけ、テキストのタブをこれで開く（作るのは
 //! ウインドウ）。保存・ほかで書き換えられたときの読み直し・`:e!` は、文書の画面と同じ決まりでする（[`saving`]・
-//! [`reading`]）。外部コマンド・`:set` は、まだこの画面では使えないと知らせる。
+//! [`reading`]）。外部コマンド・`:set`（`:set preview` を除く）は、まだこの画面では使えないと知らせる。
+//!
+//! 言語が Markdown なら、本文の画面の上に、文書の画面と同じプレビューを重ねて出せる（[`preview`]）。
 //!
 //! 本文の上に、文書の画面と同じ検索・置換バーを出す（[`find`]）。画面の下に、文書の画面と同じステータスバーを出す
 //! （[`status_bar`]）。モード表示の右には、打っているコマンドライン（`:` `/` `?`）か、最後の知らせ
@@ -17,6 +19,7 @@ mod find;
 mod ime;
 mod keys;
 mod mouse;
+mod preview;
 mod reading;
 mod saving;
 mod status_bar;
@@ -26,7 +29,8 @@ use std::time::Instant;
 
 use gpui_kit::{
     App, AppContext as _, BackgroundExecutor, Context, ElementInputHandler, Entity, EventEmitter,
-    IntoElement, ParentElement as _, Render, Styled as _, Subscription, Window, canvas, div,
+    InteractiveElement as _, IntoElement, ParentElement as _, Render, Styled as _, Subscription,
+    Window, canvas, div,
 };
 use zz_core::app::document::{
     Access, Changes, CloseCheck, Document, DocumentEvent, Location, QueuedSave,
@@ -74,6 +78,8 @@ pub struct TextTab {
     status: status_bar::Counted,
     /// 検索・置換バー
     find: FindBarView,
+    /// 本文の場所に出すもの（本文の画面か、その上に重ねたプレビュー）
+    body: preview::Body,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -90,6 +96,8 @@ pub enum TextTabEvent {
     Tabs(TabRequest),
     /// テキストが変わったので、セッションに残し直す
     PersistRequested,
+    /// ファイルが落とされた（本文の画面の上に重ねたプレビューが受ける。ウインドウが開く）
+    FilesDropped(Vec<std::path::PathBuf>),
 }
 
 impl EventEmitter<TextTabEvent> for TextTab {}
@@ -177,6 +185,11 @@ impl TextTab {
             window,
             |this, _, _: &find::TextEdited, window, cx| this.text_edited(window, cx),
         );
+        // 配色（OS の外観の明るい / 暗いやテーマ）が変わったら、プレビューのコードブロックの列の色を合わせる
+        let theme_changed =
+            cx.observe_global_in::<gpui_kit::component::Theme>(window, |this, window, cx| {
+                this.sync_preview(window, cx);
+            });
         let mut this = Self {
             shown: editor.revision(),
             drawn: editor.buffer().generation(),
@@ -196,7 +209,15 @@ impl TextTab {
             queued_save: None,
             status: status_bar::Counted::default(),
             find,
-            _subscriptions: vec![interceptor, mouse, pattern, replacement, edited],
+            body: preview::Body::Text,
+            _subscriptions: vec![
+                interceptor,
+                mouse,
+                pattern,
+                replacement,
+                edited,
+                theme_changed,
+            ],
         };
         this.send_text(cx);
         this.show_selections(cx);
@@ -205,6 +226,8 @@ impl TextTab {
             pane.scroll_to_line(top_line, cx);
             pane.reveal_cursor(cx);
         });
+        // プレビューで見せていたタブ（セッションから戻した）は、プレビューで開く
+        this.sync_preview(window, cx);
         this
     }
 
@@ -358,6 +381,7 @@ impl TextTab {
         let generation = self.editor.buffer().generation();
         if generation != self.drawn {
             cx.emit(find::TextEdited);
+            self.preview_text_changed(cx);
         }
         self.drawn = generation;
         let text = self.editor.text().clone();
@@ -504,8 +528,16 @@ impl Render for TextTab {
         .absolute()
         .size_full();
         let find_bar = self.render_find_bar(cx);
+        let preview = self.render_preview(cx);
         let element = crate::view_toggles::on_view_toggles(div(), Self::send_document, cx);
+        // プレビューのときだけ効くショートカット（コピー・すべてを選ぶ）のための文脈
+        let element = if self.shows_preview() {
+            element.key_context(crate::actions::PREVIEW_CONTEXT)
+        } else {
+            element
+        };
         Self::with_edit_actions(element, cx)
+            .on_action(cx.listener(Self::toggle_preview))
             .size_full()
             .flex()
             .flex_col()
@@ -516,7 +548,8 @@ impl Render for TextTab {
                     .flex_1()
                     .min_h_0()
                     .child(self.pane.clone())
-                    .child(input_handler),
+                    .child(input_handler)
+                    .children(preview),
             )
             .child(status_bar)
     }

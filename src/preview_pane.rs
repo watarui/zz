@@ -39,6 +39,7 @@ use gpui_kit::{
 use zz_core::app::preview::blocks::{BlockLines, MAX_COUNTED_BYTES, Spot};
 use zz_core::app::preview::location::{ImageLocation, locate_image, outside_scheme};
 use zz_core::app::preview::{PreviewEffect, PreviewKeys, Scroll, Step};
+use zz_core::i18n::Message;
 use zz_core::key::{KeyInput, Reaction};
 use zz_core::syntax::Languages;
 use zz_core::vim::ScreenPosition;
@@ -469,6 +470,16 @@ pub fn open_link(url: &str, cx: &mut App) {
             cx.open_url(url);
         }
         None => log::debug!("preview.link_ignored scheme=other"),
+    }
+}
+
+/// プレビューの間に「次の同じ語を選ぶ」を選んだときの知らせ: 下に隠した本文の選択は動かさず、テキストに戻る道を
+/// 案内する。`q` でタブが閉じる使い捨てのタブ（`disposable`。キーの一覧）では、切り替えのコマンドを案内する
+pub fn find_in_text_notice(disposable: bool) -> Message {
+    if disposable {
+        Message::new("Find works in the text: use Toggle Markdown Preview to leave the preview")
+    } else {
+        Message::new("Find works in the text: press q to leave the preview")
     }
 }
 
