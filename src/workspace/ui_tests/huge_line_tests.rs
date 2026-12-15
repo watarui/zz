@@ -82,7 +82,7 @@ fn choosing_open_opens_the_file(cx: &mut TestAppContext) {
     assert_eq!(recent(&workspace, cx), [PathBuf::from("/w/huge.txt")]);
 }
 
-/// テキストのタブ（設定 `text_pane`）でも、「開く」を選べばテキストのタブで開き、最近使ったファイルに載せる
+/// 「開く」を選べばテキストのタブで開き、最近使ったファイルに載せる
 #[gpui_kit::test]
 fn choosing_open_opens_the_file_in_a_text_tab(cx: &mut TestAppContext) {
     let config = crate::text_tab::testing::text_pane_config();

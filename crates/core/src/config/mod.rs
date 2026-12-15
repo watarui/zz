@@ -197,9 +197,6 @@ pub struct EditorConfig {
     pub change_marks: bool,
     /// カーソルのある行の背景に色を付けるか
     pub highlight_current_line: bool,
-    /// テキストのタブを、zz の本文の画面（Core の本文の型と Vim で編集し、zz の `Element` で描く）で開くか。既定は
-    /// 開く。`false` なら文書の画面で開く。タブを作るときにだけ読む。ひな形と使う人向けの文書には書かない
-    pub text_pane: bool,
 }
 
 impl Default for EditorConfig {
@@ -214,7 +211,6 @@ impl Default for EditorConfig {
             line_numbers: true,
             change_marks: true,
             highlight_current_line: true,
-            text_pane: true,
         }
     }
 }

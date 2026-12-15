@@ -200,9 +200,9 @@ fn assert_told_only_the_theme(
     );
 }
 
-/// `[theme]` の明暗だけを書いた設定ファイル（`preset` は書かない。タブはテキストのタブで開く）
+/// `[theme]` の明暗だけを書いた設定ファイル（`preset` は書かない）
 fn appearance_only(_: &str) -> String {
-    "[editor]\ntext_pane = true\n[theme]\nappearance = \"dark\"\n".to_string()
+    "[theme]\nappearance = \"dark\"\n".to_string()
 }
 
 /// 選んだテーマはその場で当て、設定ファイルの `[theme]` に `preset` の行を足す（ほかの行は変えない）。書いた設定

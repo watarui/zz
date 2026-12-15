@@ -1,4 +1,4 @@
-//! テキストのタブの画面を出さないテスト: 設定での切り替え・セッション・閉じる前の確かめと、キーと Vim
+//! テキストのタブの画面を出さないテスト: 開き方・セッション・閉じる前の確かめと、キーと Vim
 
 use std::fmt::Write as _;
 use std::path::Path;
@@ -84,23 +84,13 @@ fn shown_text(tab: &Entity<TextTab>, cx: &mut VisualTestContext) -> Vec<String> 
     cx.update(|_, cx| tab.read(cx).pane().read(cx).shown_text())
 }
 
-// ---- 切り替え ----
+// ---- 開き方 ----
 
-/// 既定の設定で、ファイルはテキストのタブで開く
+/// 読み終えたファイルはテキストのタブで開き、本文の画面が行を描く
 #[gpui_kit::test]
-fn files_open_in_a_text_tab_by_default(cx: &mut TestAppContext) {
+fn files_open_in_a_text_tab(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "one\ntwo\n"));
     let (workspace, cx) = open_window(cx, &host, None, AppConfig::default());
-    open_path(&workspace, cx, "/w/a.txt");
-    let text_tab = cx.update(|_, cx| workspace.read(cx).selected_text_tab().is_some());
-    assert!(text_tab);
-}
-
-/// 設定を入れると、読み終えたファイルをテキストのタブで開き、本文の画面が行を描く
-#[gpui_kit::test]
-fn the_setting_opens_files_in_a_text_tab(cx: &mut TestAppContext) {
-    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "one\ntwo\n"));
-    let (workspace, cx) = open_window(cx, &host, None, text_pane_config());
     open_path(&workspace, cx, "/w/a.txt");
     let tab = selected_tab(&workspace, cx);
     assert_eq!(text(&tab, cx), "one\ntwo\n");
@@ -111,9 +101,9 @@ fn the_setting_opens_files_in_a_text_tab(cx: &mut TestAppContext) {
     assert_eq!(title, "a.txt");
 }
 
-/// 設定を入れると、表で開く CSV もテキストのタブで開き、表で見せる
+/// 表で開く CSV もテキストのタブで開き、表で見せる
 #[gpui_kit::test]
-fn a_table_opens_in_a_text_tab_with_the_setting(cx: &mut TestAppContext) {
+fn a_table_opens_in_a_text_tab(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default().with_file("/w/a.csv", "a,b\n1,2\n"));
     let (workspace, cx) = open_window(cx, &host, None, text_pane_config());
     open_path(&workspace, cx, "/w/a.csv");
@@ -121,9 +111,9 @@ fn a_table_opens_in_a_text_tab_with_the_setting(cx: &mut TestAppContext) {
     assert!(tab.read_with(cx, |tab, _| tab.shows_table()));
 }
 
-/// 読み取り専用で残したタブも、設定を入れればテキストのタブで開く（編集はテキストのタブが止める）
+/// 読み取り専用で残したタブもテキストのタブで開く（編集はテキストのタブが止める）
 #[gpui_kit::test]
-fn a_read_only_tab_opens_in_a_text_tab_with_the_setting(cx: &mut TestAppContext) {
+fn a_read_only_tab_opens_in_a_text_tab(cx: &mut TestAppContext) {
     let (tab, cx) = open_read_only(cx, "memo");
     let read_only = cx.update(|_, cx| tab.read(cx).is_read_only());
     assert!(read_only);
@@ -777,7 +767,7 @@ fn colon_q_closes_the_tab(cx: &mut TestAppContext) {
     let (workspace, cx) = open_window(cx, &host, None, text_pane_config());
     open_path(&workspace, cx, "/w/a.txt");
     keys(cx, ":q<enter>");
-    // 最後のタブを閉じたので、空の無題のタブ（設定を入れているので、これもテキストのタブ）が残る
+    // 最後のタブを閉じたので、空の無題のタブ（これもテキストのタブ）が残る
     let tab = selected_tab(&workspace, cx);
     let path = cx.update(|_, cx| tab.read(cx).path().map(Path::to_path_buf));
     assert_eq!(path, None, "{}", summary(&tab, cx));

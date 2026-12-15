@@ -21,11 +21,11 @@ use crate::workspace::Workspace;
 /// キーの一覧の見出し（テストは英語で動く）
 const HEADING: &str = "# Keys\n";
 
-/// テキストのタブで開く設定（Vim のキーか、使わないか）
-fn text_pane(keymap: KeyStyle) -> AppConfig {
+/// キーの流儀 `keymap`（Vim のキーか、使わないか）の設定
+fn keymap_config(keymap: KeyStyle) -> AppConfig {
     AppConfig {
         keymap,
-        ..crate::text_tab::testing::text_pane_config()
+        ..AppConfig::default()
     }
 }
 
@@ -59,7 +59,7 @@ fn text_tab_text(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> S
 #[gpui_kit::test]
 fn show_keys_opens_the_key_list_in_a_text_tab(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
-    let (workspace, cx) = open_with(cx, &host, None, text_pane(KeyStyle::Plain));
+    let (workspace, cx) = open_with(cx, &host, None, keymap_config(KeyStyle::Plain));
     act(cx, ToggleSearchEverywhere);
     input(cx, ">zz: show keys");
     press(cx, "enter");
@@ -75,7 +75,7 @@ fn show_keys_opens_the_key_list_in_a_text_tab(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn colon_help_goes_to_the_open_key_list_text_tab(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
-    let (workspace, cx) = open_with(cx, &host, None, text_pane(KeyStyle::Vim));
+    let (workspace, cx) = open_with(cx, &host, None, keymap_config(KeyStyle::Vim));
     press(cx, ":");
     input(cx, "help");
     press(cx, "enter");
@@ -101,7 +101,7 @@ fn colon_help_goes_to_the_open_key_list_text_tab(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn the_key_list_text_tab_is_not_saved_and_closes_without_asking(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
-    let (workspace, cx) = open_with(cx, &host, None, text_pane(KeyStyle::Plain));
+    let (workspace, cx) = open_with(cx, &host, None, keymap_config(KeyStyle::Plain));
     let first = tab_ids(&workspace, cx)[0];
     act(cx, ShowKeys);
     assert_keys_text_tab(&workspace, cx);
@@ -123,7 +123,7 @@ fn the_key_list_text_tab_is_not_saved_and_closes_without_asking(cx: &mut TestApp
 #[gpui_kit::test]
 fn q_closes_the_key_list_text_tab(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
-    let (workspace, cx) = open_with(cx, &host, None, text_pane(KeyStyle::Vim));
+    let (workspace, cx) = open_with(cx, &host, None, keymap_config(KeyStyle::Vim));
     let first = tab_ids(&workspace, cx)[0];
     act(cx, ShowKeys);
     assert_keys_text_tab(&workspace, cx);

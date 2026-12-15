@@ -562,7 +562,7 @@ fn opening_the_same_file_again_selects_its_tab(cx: &mut TestAppContext) {
     assert_eq!(host.recent(), [PathBuf::from("/w/a.txt")]);
 }
 
-/// テキストのタブ（設定 `text_pane`）で開いたファイルも、最近使ったファイルの先頭に出す
+/// テキストのタブで開いたファイルも、最近使ったファイルの先頭に出す
 #[gpui_kit::test]
 fn a_file_opened_as_a_text_tab_is_remembered_as_recent(cx: &mut TestAppContext) {
     let host = Arc::new(

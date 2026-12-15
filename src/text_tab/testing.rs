@@ -64,14 +64,12 @@ impl TextTab {
     }
 }
 
-/// テキストのタブで開く設定（Vim のキー）
+/// Vim のキーを使う設定（ほかは既定）
 pub(crate) fn text_pane_config() -> AppConfig {
-    let mut config = AppConfig {
+    AppConfig {
         keymap: KeyStyle::Vim,
         ..AppConfig::default()
-    };
-    config.editor.text_pane = true;
-    config
+    }
 }
 
 /// 設定 `config` と外界 `host` とセッション `session` で、ウインドウを見えない画面に出す
