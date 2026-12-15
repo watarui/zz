@@ -9,7 +9,9 @@ mod external;
 mod log;
 mod normal;
 mod read;
+mod revert;
 mod set;
+mod write;
 
 use std::sync::Arc;
 

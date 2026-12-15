@@ -14,7 +14,6 @@ mod control_aliases;
 mod current_match;
 mod cursor;
 mod edit_history;
-mod ex_commands;
 mod external_change;
 mod find_bar;
 mod find_bar_tab;
@@ -234,11 +233,6 @@ fn painted(
 /// 本文のカーソル（バイトオフセット）
 fn text_cursor(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> usize {
     view.read_with(cx, |view, cx| view.editor.read(cx).cursor())
-}
-
-/// 開いているファイル（無題のタブなら `None`）
-fn path(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> Option<std::path::PathBuf> {
-    view.read_with(cx, |view, _| view.path().map(std::path::Path::to_path_buf))
 }
 
 fn save(view: &Entity<DocumentView>, cx: &mut VisualTestContext) {
