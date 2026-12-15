@@ -1,25 +1,14 @@
-//! 本文の右クリックメニューと、行番号の左の帯の変更箇所の印の右クリックメニュー（どちらも文書の画面とテキストの
-//! タブが共に使う。項目の並べ方は、表のセル・タブと共に `menu_parts` を使う）。
+//! 本文の右クリックメニューと、行番号の左の帯の変更箇所の印の右クリックメニュー（テキストのタブが使う。項目の
+//! 並べ方は、表のセル・タブと共に `menu_parts` を使う）。
 //!
 //! 本文のメニューの項目の名前と置くまとまりはコマンドの表（[`crate::registry`]）に書き、ここではまとまりの順と区切り
 //! だけを決める。印のメニューの項目は、押した印の行を値に持つ Action なので、ここで並べる（[`change_mark_entries`]）。
 
-use gpui_kit::component::native_menu::NativeMenu;
-use gpui_kit::{App, Window};
 use zz_core::app::change_marks::RowHalf;
 
 use crate::actions::{OpenDiffHere, RevertChangeHere};
-use crate::menu_parts::{Entry, Look, native, sections};
+use crate::menu_parts::{Entry, Look, sections};
 use crate::registry::{self, BodyMenuGroup, BodyMenuState};
-
-/// 本文を右クリックしたときのメニュー（文書の画面のエディタコンポーネントに付ける）。項目は Action で、フォーカスの
-/// あるエディタに届く（ノーマルモードでも、キーを押したときと同じく文書の画面が受けてエディタコンポーネントへ渡す）。
-/// 読み取り専用のタブでは、テキストを変える項目を選べなくする
-pub(crate) fn body_menu(
-    read_only: bool,
-) -> impl Fn(NativeMenu, &mut Window, &mut App) -> NativeMenu + 'static {
-    move |menu, _, _| native(menu, entries(read_only))
-}
 
 /// 本文のメニューの並び: まとまり（取り消し・クリップボード・検索・パレット）の順に、間に区切りを入れ、
 /// まとまりの中はコマンドの表の順

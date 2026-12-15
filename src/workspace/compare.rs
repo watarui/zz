@@ -1,7 +1,7 @@
 //! 比較: 選んでいるタブ（変更後）をほかのもの（変更前）と比べて、差分ビューアを新しいタブで開く。
 //!
 //! 相手は [`Compare`]（保存されているファイル・git の HEAD・クリップボード・ほかのタブ・選んだファイル）。
-//! 選んでいるタブも相手のタブも、文書の画面かテキストのタブ（[`side_of`]）。
+//! 選んでいるタブも相手のタブも、テキストのタブ（[`side_of`]）。
 //! 起動の引数からは、タブを通さずに 2 つのファイルを比べる（`compare_files`。差分のタブを読み込み中で先に開く）。
 //! ファイルは I/O ワーカーで読み、届いてから比べる。
 //!
@@ -16,7 +16,7 @@ use std::sync::Arc;
 
 use gpui_kit::{App, AppContext as _, Context, Div, Entity, InteractiveElement as _, Window};
 use zz_core::app::diff::{self, Granularity};
-use zz_core::app::document::{DocumentNotice, FileWork};
+use zz_core::app::document::DocumentNotice;
 use zz_core::app::tab_title::SideTitle;
 use zz_core::app::tabs::{TabId, TabsEvent};
 use zz_core::encoding::{LineEnding, TextEncoding};
@@ -28,7 +28,6 @@ use super::actions::{CompareWithClipboard, CompareWithFile, CompareWithHead, Com
 use super::arguments::{ArgumentRead, Outcome};
 use super::{AfterLoad, Workspace};
 use crate::diff_view::{DiffEvent, DiffView};
-use crate::document_view::DocumentView;
 use crate::host::{FileRead, ReadAs};
 use crate::registry::Compare;
 use crate::tab_content::TabContent;
@@ -50,8 +49,8 @@ impl Workspace {
         }))
     }
 
-    /// 選んでいるタブ（変更後）を、ほかのもの（変更前）と比べて差分ビューアを開く。文書の画面のタブもテキストの
-    /// タブも比べる（差分のタブを選んでいれば何もしない）
+    /// 選んでいるテキストのタブ（変更後）を、ほかのもの（変更前）と比べて差分ビューアを開く（差分のタブを選んで
+    /// いれば何もしない）
     pub(crate) fn compare(&mut self, with: Compare, window: &mut Window, cx: &mut Context<Self>) {
         let Some(content) = self.selected_content() else {
             return;
@@ -114,15 +113,8 @@ impl Workspace {
                 let Some(other) = self.content(id) else {
                     return;
                 };
-                // 読んでいる途中のタブ（文書の画面の読み込み中と出す空の中身・読み込み中の表示）とは比べない
-                let reading = match other {
-                    TabContent::Document(view) => {
-                        view.read(cx).file_work() == Some(FileWork::Reading)
-                    }
-                    TabContent::Loading(_) => true,
-                    TabContent::Text(_) | TabContent::Diff(_) => false,
-                };
-                if reading {
+                // 読んでいる途中のタブ（読み込み中の表示）とは比べない
+                if matches!(other, TabContent::Loading(_)) {
                     self.show_error(&DocumentNotice::FileLoading.message(), cx);
                     return;
                 }
@@ -141,8 +133,8 @@ impl Workspace {
         self.open_diff_or_tell(old, new, with, None, window, cx);
     }
 
-    /// 比べる相手のタブ `id` を裏で読み終えた（[`Workspace::load_deferred`]。中身 `other` は、文書の画面かテキストの
-    /// タブ）: 頼んだときの選んでいたタブ（変更後）の中身 `new` と比べて、差分ビューアを開く
+    /// 比べる相手のタブ `id` を裏で読み終えた（[`Workspace::load_deferred`]。中身 `other` は、テキストのタブ）:
+    /// 頼んだときの選んでいたタブ（変更後）の中身 `new` と比べて、差分ビューアを開く
     pub(super) fn compare_with_loaded(
         &mut self,
         other: &TabContent,
@@ -157,7 +149,7 @@ impl Workspace {
         self.open_diff_or_tell(Ok(old), new, Compare::Tab(id), None, window, cx);
     }
 
-    /// 変更箇所の印を押した: `content` のタブ（変更後。文書の画面かテキストのタブ）を、印と同じ相手（保存されている
+    /// 変更箇所の印を押した: `content` のタブ（変更後。テキストのタブ）を、印と同じ相手（保存されている
     /// ファイルか HEAD）と比べて差分ビューアを開き、計算が済んだら今のテキストの `line` 行目（1 始まり）の変更の頭に
     /// カーソルを置く。相手の読み方と、読めないときの知らせは「比べる」と同じ
     pub(super) fn compare_at(
@@ -477,7 +469,7 @@ impl Workspace {
     pub(crate) fn selected_diff(&self) -> Option<&Entity<DiffView>> {
         match self.selected_content()? {
             TabContent::Diff(view) => Some(view),
-            TabContent::Document(_) | TabContent::Text(_) | TabContent::Loading(_) => None,
+            TabContent::Text(_) | TabContent::Loading(_) => None,
         }
     }
 
@@ -546,7 +538,6 @@ impl Compared {
 /// 差分のタブは比べる片側にしない（`None`）
 fn side_of(content: &TabContent, cx: &App) -> Option<Compared> {
     match content {
-        TabContent::Document(view) => Some(document_side(view, cx)),
         TabContent::Text(tab) => {
             let tab = tab.read(cx);
             let (text, delimiter, encoding) = tab.compared_text();
@@ -560,20 +551,6 @@ fn side_of(content: &TabContent, cx: &App) -> Option<Compared> {
             })
         }
         TabContent::Loading(_) | TabContent::Diff(_) => None,
-    }
-}
-
-/// 文書の画面のタブの今の中身（[`side_of`]）
-fn document_side(entity: &Entity<DocumentView>, cx: &App) -> Compared {
-    let view = entity.read(cx);
-    let snapshot = view.session_parts(cx).0;
-    Compared {
-        side: diff::DiffInput {
-            title: view.title(cx).into(),
-            text: view.text(cx),
-        },
-        delimiter: snapshot.language.delimiter(),
-        encoding: Some(snapshot.encoding),
     }
 }
 

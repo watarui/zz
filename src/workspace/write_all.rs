@@ -18,9 +18,47 @@ use zz_core::message;
 use zz_core::vim::Overwrite;
 
 use super::{AfterLoad, Workspace};
-use crate::document_view::{BatchReport, Skipped};
 use crate::notices::Shown;
 use crate::tab_content::TabContent;
+
+/// `:wa` で書かなかったタブ（理由ごと。名前はタブの名前）
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Skipped {
+    ReadOnly(String),
+    ChangedElsewhere(String),
+    Loading(String),
+}
+
+/// `:wa` で書かなかったタブを、まとめて知らせる所へ送る口。`:wa` で書くタブ（まだ画面を作っていないタブの読み込みも）
+/// が、書き終えるまで写しを持つ。写しが全部落ちたら（全部のタブを書き終えた・書かなかった）、受け口が閉じる。
+/// 送るものには、タブの並びの順を添える（書き終える順は、タブの並びの順と限らない）
+#[derive(Debug, Clone)]
+pub(super) struct BatchReport {
+    sender: smol::channel::Sender<(usize, Skipped)>,
+    order: usize,
+}
+
+impl BatchReport {
+    /// 送る口と、書かなかったタブを受け取る口
+    fn new() -> (Self, smol::channel::Receiver<(usize, Skipped)>) {
+        let (sender, receiver) = smol::channel::unbounded();
+        (Self { sender, order: 0 }, receiver)
+    }
+
+    /// タブの並びで `order` 番目のタブの口
+    #[must_use]
+    fn for_tab(&self, order: usize) -> Self {
+        Self {
+            sender: self.sender.clone(),
+            order,
+        }
+    }
+
+    /// 書かなかったタブを送る（受け取る側がもういなければ捨てる）
+    fn skip(&self, skipped: Skipped) {
+        let _ = self.sender.try_send((self.order, skipped));
+    }
+}
 
 /// `:wa` で書かなかったタブの名前（理由ごと。まとめて知らせる）
 #[derive(Debug, Default)]
@@ -132,8 +170,8 @@ impl Workspace {
     }
 }
 
-/// `:wa` で、タブ `content`（文書の画面かテキストのタブ）を書く。ほかで書き換えられていて書かなかったら、そのタブ
-/// では知らせずに `report` に送る（まだ画面を作っていなかったタブは、読み終えてから: `Workspace::show_loaded`）
+/// `:wa` で、タブ `content`（テキストのタブ）を書く。ほかで書き換えられていて書かなかったら、そのタブでは
+/// 知らせずに `report` に送る（まだ画面を作っていなかったタブは、読み終えてから: `Workspace::show_loaded`）
 pub(super) fn write_in_batch(
     content: &TabContent,
     overwrite: Overwrite,
@@ -142,9 +180,6 @@ pub(super) fn write_in_batch(
     cx: &mut App,
 ) {
     match content {
-        TabContent::Document(view) => view.update(cx, |view, cx| {
-            view.write_in_batch(overwrite, report, window, cx);
-        }),
         TabContent::Text(tab) => tab.update(cx, |tab, cx| {
             let title = tab.title();
             let changed = Box::new(move || report.skip(Skipped::ChangedElsewhere(title)));

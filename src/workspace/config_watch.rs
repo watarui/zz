@@ -108,9 +108,6 @@ impl Workspace {
         for content in self.all_contents() {
             let config = self.config.clone();
             match content {
-                TabContent::Document(view) => {
-                    view.update(cx, |view, cx| view.set_config(config, window, cx));
-                }
                 TabContent::Text(tab) => {
                     tab.update(cx, |tab, cx| tab.set_config(config, window, cx));
                 }

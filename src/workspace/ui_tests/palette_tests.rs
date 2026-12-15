@@ -70,7 +70,7 @@ fn soft_wraps(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Vec<
             .contents_in_order()
             .filter_map(|(_, content)| match content {
                 TabContent::Text(tab) => Some(tab.read(cx).soft_wraps()),
-                TabContent::Document(_) | TabContent::Diff(_) | TabContent::Loading(_) => None,
+                TabContent::Diff(_) | TabContent::Loading(_) => None,
             })
             .collect()
     })

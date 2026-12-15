@@ -66,13 +66,15 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Arc;
 
+#[cfg(test)]
+use gpui_kit::Window;
 #[cfg(feature = "scene-player")]
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::input::TextareaState;
 use gpui_kit::component::table::TableState;
 use gpui_kit::{
     App, Context, ElementId, Entity, EventEmitter, FocusHandle, Focusable as _, Pixels, Point,
-    Subscription, Task, WeakEntity, Window,
+    Subscription, Task, WeakEntity,
 };
 use zz_core::app::document::Access;
 use zz_core::app::table::{self, FindRequest, Notice, Settings, TableCommand};
@@ -416,11 +418,6 @@ impl TablePane {
         self.cell_editor.read(cx).focus_handle(cx)
     }
 
-    /// 表（`DataTable`）にフォーカスがあるか（セル・絞り込み・並べ替えの入力欄でなく）
-    pub(crate) fn data_table_focused(&self, window: &Window, cx: &App) -> bool {
-        self.data_table.read(cx).focus_handle(cx).is_focused(window)
-    }
-
     fn header_row(&self) -> Option<usize> {
         header_row_in(&self.data.sheet, self.header_row)
     }
@@ -507,6 +504,11 @@ impl TablePane {
 /// テストから表の今の様子を読む窓口
 #[cfg(test)]
 impl TablePane {
+    /// 表（`DataTable`）にフォーカスがあるか（セル・絞り込み・並べ替えの入力欄でなく）
+    pub(crate) fn data_table_focused(&self, window: &Window, cx: &App) -> bool {
+        self.data_table.read(cx).focus_handle(cx).is_focused(window)
+    }
+
     /// 表のカーソル（行・列）
     pub(crate) fn cursor_cell(&self) -> (usize, usize) {
         let cursor = self.table.cursor();

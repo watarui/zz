@@ -77,7 +77,6 @@ use zz_scene::keys::{KeyPress, Modifier, Press};
 use zz_scene::log_check::{self, Allowance};
 use zz_scene::scene::{self, Axis, Button, Os, Scene, Step, Target, WindowChange};
 
-use crate::document_view::DocumentView;
 use crate::table_pane::ROW_NUMBER_ID;
 use crate::text_tab::TextTab;
 use crate::workspace::{StillReading, Workspace};
@@ -712,17 +711,13 @@ impl Player {
     fn put_text(&mut self, text: &str, put: Put) -> Result<(), String> {
         self.settle()?;
         let workspace = self.workspace.clone();
-        self.with_window(|window, cx| match selected_body(&workspace, cx)? {
-            Body::Text(tab) => match put {
+        self.with_window(|window, cx| {
+            let tab = selected_body(&workspace, cx)?;
+            match put {
                 Put::Typed => TextTab::type_text(&tab, text, window, cx),
                 Put::Preedit => TextTab::compose(&tab, text, window, cx),
                 Put::Commit => TextTab::commit(&tab, text, window, cx),
-            },
-            Body::Document(view) => match put {
-                Put::Typed => DocumentView::type_text(&view, text, window, cx),
-                Put::Preedit => DocumentView::compose(&view, text, window, cx),
-                Put::Commit => DocumentView::commit(&view, text, window, cx),
-            },
+            }
         })??;
         self.settle()
     }
@@ -753,15 +748,13 @@ impl Player {
         let workspace = self.workspace.clone();
         self.with_window(|window, cx| match target {
             Target::Named(name) => named_point(window, name),
-            Target::Line { line, column } => match selected_body(&workspace, cx)? {
-                Body::Text(tab) => tab.read(cx).line_point(*line, *column, cx),
-                Body::Document(view) => view.read(cx).line_point(*line, *column, cx),
-            },
+            Target::Line { line, column } => selected_body(&workspace, cx)?
+                .read(cx)
+                .line_point(*line, *column, cx),
             Target::Cell(name) => {
-                let (id, uncovered_top) = match selected_body(&workspace, cx)? {
-                    Body::Text(tab) => tab.read(cx).cell_element(name, cx)?,
-                    Body::Document(view) => view.read(cx).cell_element(name, cx)?,
-                };
+                let (id, uncovered_top) = selected_body(&workspace, cx)?
+                    .read(cx)
+                    .cell_element(name, cx)?;
                 cell_point(window, &id, uncovered_top, name)
             }
         })?
@@ -1003,14 +996,6 @@ fn named_point(window: &Window, name: &str) -> Result<Point<Pixels>, String> {
     }
 }
 
-/// 選んでいるタブの、本文を描く画面（シナリオが押す所を聞き、文字を入れる）
-enum Body {
-    /// テキストのタブ
-    Text(Entity<TextTab>),
-    /// 文書の画面（設定 `text_pane = false`）
-    Document(Entity<DocumentView>),
-}
-
 /// 手順 `text`・`preedit`・`commit` が文字を入れる入口
 #[derive(Clone, Copy)]
 enum Put {
@@ -1022,16 +1007,16 @@ enum Put {
     Commit,
 }
 
-/// 選んでいるタブの、本文を描く画面（テキストのタブか文書の画面でなければ `Err`）
-fn selected_body(workspace: &Entity<Workspace>, cx: &gpui_kit::App) -> Result<Body, String> {
-    let workspace = workspace.read(cx);
-    if let Some(tab) = workspace.selected_text_tab() {
-        return Ok(Body::Text(tab.clone()));
-    }
+/// 選んでいるタブの、本文を描くテキストのタブ（シナリオが押す所を聞き、文字を入れる。テキストのタブでなければ
+/// `Err`）
+fn selected_body(
+    workspace: &Entity<Workspace>,
+    cx: &gpui_kit::App,
+) -> Result<Entity<TextTab>, String> {
     workspace
-        .selected_document()
+        .read(cx)
+        .selected_text_tab()
         .cloned()
-        .map(Body::Document)
         .ok_or_else(|| "the selected tab does not show a file".to_string())
 }
 

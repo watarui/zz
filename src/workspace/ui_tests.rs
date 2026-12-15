@@ -22,8 +22,8 @@
 //! | [`table_focus_tests`] | 表表示（CSV）のタブのフォーカス（タブを替えて戻る・パレットを閉じる）と、そのあとの表のキー |
 //! | [`vim_keys_tests`] | キーの表（モード × キー → 起きること）を macOS と Linux で固定する。表表示（CSV）のタブの `gt` `gT` |
 //! | [`deferred_tests`] | セッションから戻したタブの遅延（選ぶまで読まない・作らない、書き出し・同じファイル・閉じる前の確認） |
-//! | [`text_pane_entries_tests`] | テキストのタブ（設定 `text_pane`）で開くとき、どの開き方でも文書の画面を作らない（開き方ごとの `#[test]`） |
-//! | [`text_pane_loading_tests`] | テキストのタブ（設定 `text_pane`）で、ファイルを開く途中と戻したタブを読む途中（読み終えてから書く・比べる） |
+//! | [`text_pane_entries_tests`] | どの開き方でもテキストのタブで開く（開き方ごとの `#[test]`。差分のタブの一覧も） |
+//! | [`text_pane_loading_tests`] | ファイルを開く途中と戻したタブを読む途中の読み込み中の表示（読み終えてから書く・比べる・読み終えた直後の元に戻す） |
 //! | [`clipboard_keys_tests`] | 本物のアプリと同じく `Root` で包んだウインドウで、コピー・カット・貼り付けのキー |
 //! | [`settings_tests`] | 設定の読み直し（動かしている間に切り替えた Vim が残る・モードの色・構文の誤り）と、テーマを選んだときの書き先（開いている設定ファイルのタブ・後回しのタブ・読み取り専用・2 つのタブ・Insert モード） |
 //! | [`reopen_tests`] | 閉じたタブを開き直す（覚えるタブ・まとめて閉じたときの順・開けないときの知らせ・キー） |
@@ -258,14 +258,13 @@ fn selected_path(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> O
     workspace.read_with(cx, Workspace::selected_path)
 }
 
-/// 選んでいるタブの本文（テキストのタブか文書の画面。読み込み中と差分のタブは `None`）
+/// 選んでいるタブの本文（テキストのタブ。読み込み中と差分のタブは `None`）
 fn selected_document_text(
     workspace: &Entity<Workspace>,
     cx: &mut VisualTestContext,
 ) -> Option<String> {
     workspace.read_with(cx, |workspace, cx| match workspace.selected_content()? {
         TabContent::Text(tab) => Some(tab.read(cx).text()),
-        TabContent::Document(view) => Some(view.read(cx).text(cx).to_string()),
         TabContent::Diff(_) | TabContent::Loading(_) => None,
     })
 }
@@ -287,12 +286,10 @@ fn selected_is_loading(workspace: &Entity<Workspace>, cx: &mut VisualTestContext
     })
 }
 
-/// 選んでいるタブのカーソル（テキストのタブは描く位置、文書の画面はエディタのカーソル。読み込み中と差分のタブは
-/// `None`）
+/// 選んでいるテキストのタブのカーソル（描く位置。読み込み中と差分のタブは `None`）
 fn selected_cursor(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Option<usize> {
     workspace.read_with(cx, |workspace, cx| match workspace.selected_content()? {
         TabContent::Text(tab) => Some(tab.read(cx).text_cursor()),
-        TabContent::Document(view) => Some(view.read(cx).editor().read(cx).cursor()),
         TabContent::Diff(_) | TabContent::Loading(_) => None,
     })
 }
@@ -306,7 +303,6 @@ fn selected_notice(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) ->
             .read(cx)
             .shown_notice()
             .map(|(text, _)| text.to_string()),
-        TabContent::Document(view) => view.read(cx).notice_text().map(str::to_string),
         TabContent::Diff(_) => None,
     })
 }
@@ -318,7 +314,7 @@ fn selected_diff(
 ) -> Option<Entity<DiffView>> {
     workspace.read_with(cx, |workspace, _| match workspace.selected_content()? {
         TabContent::Diff(view) => Some(view.clone()),
-        TabContent::Document(_) | TabContent::Text(_) | TabContent::Loading(_) => None,
+        TabContent::Text(_) | TabContent::Loading(_) => None,
     })
 }
 

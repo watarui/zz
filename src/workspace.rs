@@ -1,8 +1,8 @@
 //! 1 つのウインドウ（タイトルバーのタブと、選んでいるタブの画面）。
 //!
 //! タブの並びは `zz-core` の状態機械（[`Tabs`]）。ここは返った依頼（[`TabsEffect`]）を解釈して、
-//! タブごとの画面（[`TabContent`]: 文書の [`DocumentView`] か、テキストのタブの [`TextTab`] か、読み込み中の表示の
-//! [`LoadingView`] か、差分の `DiffView`）を出し入れする。
+//! タブごとの画面（[`TabContent`]: テキストのタブの [`TextTab`] か、読み込み中の表示の [`LoadingView`] か、
+//! 差分の `DiffView`）を出し入れする。
 //!
 //! このファイルは全体の流れ（作る・開く・状態機械とのやり取り・描画・Action の受け口）だけを持ち、
 //! 機能はモジュールに分ける。どれも `impl Workspace` を足す形で、触るフィールドを絞っている。
@@ -23,7 +23,7 @@
 //! | [`persist`] | セッションの書き出しと復元 | `persisting`・`session_persister`・`recent` |
 //! | [`recent_files`] | 最近使ったファイル | （`Workspace` に触らない） |
 //!
-//! タブと画面には、下の小さな入口（`content` `documents` `selected_document` `send` `attach_content` `show_error`）を通して触る。
+//! タブと画面には、下の小さな入口（`content` `documents` `selected_text_tab` `send` `attach_content` `show_error`）を通して触る。
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -62,7 +62,6 @@ use crate::actions::{
     OpenRecent, OpenSettings, OpenSyntaxFolder, OpenThemesFolder, PreviousTab, Quit, ReloadFile,
     ReopenClosedTab, RevealInFileManager, Save, SaveAs, SaveOverwriting, TogglePin, ToggleVim,
 };
-use crate::document_view::{DocumentView, DocumentViewEvent};
 use crate::host::{FileRead, Host, HostFuture, ReadAs, Reveal, WriteOutcome, WriteWatch};
 use crate::host::{Session, SessionTab};
 use crate::loading_view::LoadingView;
@@ -150,7 +149,7 @@ enum AfterLoad {
     /// 選んだので見せる
     Show,
     /// `:wa`（`:wa!`）で書く。書かなかったら `:wa` がまとめて知らせる
-    Write(Overwrite, crate::document_view::BatchReport),
+    Write(Overwrite, write_all::BatchReport),
     /// 比べる相手にする: 読めたら、頼んだときの選んでいたタブ（変更後）の中身と比べて、差分ビューアを開く
     Compare(compare::Compared),
 }
@@ -165,9 +164,8 @@ impl AfterLoad {
     }
 }
 
-/// 読み込み中と出した仮の画面（文書の画面）か読み込み中の表示（テキストのタブで開くとき）と、そこで始めた読み込みの
-/// 番号。読み終えたときに、タブがまだその画面で、その読み込みを待っているかを見る（読んでいる間に閉じた・ほかの
-/// 読み込みに替わったなら、結果を当てない）
+/// 読み込み中の表示と、そこで始めた読み込みの番号。読み終えたときに、タブがまだその表示で、
+/// その読み込みを待っているかを見る（読んでいる間に閉じた・ほかの読み込みに替わったなら、結果を当てない）
 #[derive(Clone, Copy)]
 struct Placeholder {
     view: gpui_kit::EntityId,
@@ -175,15 +173,10 @@ struct Placeholder {
 }
 
 impl Placeholder {
-    /// 開く・戻す読み込みを始めた仮の画面か読み込み中の表示 `content`（仮の画面は、ここで読み込みを始める:
-    /// [`DocumentView::start_loading`]。読み込み中の表示は、作ったときに始めてある）。テキストのタブ・差分の
-    /// タブなら `None`
-    fn start(content: &TabContent, window: &mut Window, cx: &mut App) -> Option<Self> {
+    /// 開く・戻す読み込みを始めた読み込み中の表示 `content`（読み込みは、作ったときに始めてある）。テキストの
+    /// タブ・差分のタブなら `None`
+    fn start(content: &TabContent, cx: &App) -> Option<Self> {
         match content {
-            TabContent::Document(view) => Some(Self {
-                ticket: view.update(cx, |view, cx| view.start_loading(window, cx)),
-                view: view.entity_id(),
-            }),
             TabContent::Loading(view) => Some(Self {
                 ticket: view.read(cx).read_ticket(),
                 view: view.entity_id(),
@@ -192,12 +185,9 @@ impl Placeholder {
         }
     }
 
-    /// タブの中身 `content` が、まだこの仮の画面か読み込み中の表示で、この読み込みを待っているか
+    /// タブの中身 `content` が、まだこの読み込み中の表示で、この読み込みを待っているか
     fn awaited_by(self, content: Option<&TabContent>, cx: &App) -> bool {
         match content {
-            Some(TabContent::Document(view)) => {
-                view.entity_id() == self.view && view.read(cx).read_ticket() == self.ticket
-            }
             Some(TabContent::Loading(view)) => {
                 view.entity_id() == self.view && view.read(cx).read_ticket() == self.ticket
             }
@@ -209,7 +199,7 @@ impl Placeholder {
 /// 裏で読み終えた、まだ画面を作っていなかったタブ（[`Workspace::load_deferred`]）
 struct DeferredRead {
     id: TabId,
-    /// 読み込み中と出した仮の画面（読んでいる間に閉じたかを見る）
+    /// 読み込み中と出した読み込み中の表示（読んでいる間に閉じたかを見る）
     placeholder: Placeholder,
     then: AfterLoad,
     loaded: Result<Loaded, Unopened>,
@@ -260,9 +250,8 @@ enum StartupNotices {
 pub(crate) enum StillReading {
     /// 起動の引数を、まだタブに出していない（`ファイル:行` の形の名前を I/O ワーカーで調べている）
     Arguments,
-    /// 読み込み中のタブ（ファイルを開く・戻したタブを読む・差分の引数のファイルを読む途中と、頼んだ読み直し）。
-    /// 文書のタブと読み込み中の表示は読んでいるファイルのパス（無題のタブを戻しているときは `None`）、差分のタブは
-    /// `None`
+    /// 読み込み中のタブ（ファイルを開く・戻したタブを読む・差分の引数のファイルを読む途中）。読み込み中の表示は
+    /// 読んでいるファイルのパス（無題のタブを戻しているときは `None`）、差分のタブは `None`
     Tab(Option<PathBuf>),
 }
 
@@ -352,9 +341,6 @@ pub struct Workspace {
     /// ステータスバーで知らせたこと（古い順。画面を出さないテストで確かめる）
     #[cfg(test)]
     notices_shown: std::cell::RefCell<Vec<String>>,
-    /// 作った文書の画面の数（設定 `text_pane` が既定のままなら作らないことを、画面を出さないテストで確かめる）
-    #[cfg(test)]
-    document_views_made: usize,
 }
 
 /// ファイルの名前として書かれたか。末尾が `/` の名前（フォルダのつもり）と `..` で終わる名前は違う（新しいファイル
@@ -372,8 +358,8 @@ pub(super) enum IfMissing {
     Notify,
 }
 
-/// 裏で読み終えたファイル（[`Workspace::open_in_background`]）: 仮の画面を出したタブと、その画面（読んでいる間に
-/// 閉じたかを見る）、読んだパスと結果
+/// 裏で読み終えたファイル（[`Workspace::open_in_background`]）: 読み込み中の表示を出したタブと、その表示（読んで
+/// いる間に閉じたかを見る）、読んだパスと結果
 struct Read {
     id: TabId,
     placeholder: Placeholder,
@@ -415,14 +401,12 @@ impl ReadFor {
     }
 }
 
-/// タブの中身の種類（[`Workspace::text_tab_of`]）
+/// タブの中身の種類（[`Workspace::tab_kind`]）
 enum TabKind {
     /// テキストのタブ（本文の画面）で開く
     Text(Box<crate::text_tab::Opened>),
     /// テキストのタブで開くファイル・戻したタブを読む間の、読み込み中の表示（付帯情報は仮のもの）
     Loading(Box<Document>),
-    /// 文書の画面で開く
-    Document(Open),
 }
 
 /// 開くもの
@@ -445,11 +429,18 @@ pub enum Open {
         /// いちばん上に見えていた行（テキストのタブだけが使う）
         top_line: usize,
     },
-    /// 読み込み中と出す仮の画面（空の中身。[`DocumentView::placeholder`]）。付帯情報は、ファイルを開くならパスで
-    /// 決めた言語で作ったもの、戻したタブなら保存しておいたもの。読み終えたら、同じ画面に読んだもの（[`Self::File`]・
-    /// [`Self::Restored`]）を入れる（[`Workspace::populate`]）。テキストのタブで開くときは、仮の画面の代わりに
-    /// 読み込み中の表示（[`LoadingView`]）を出し、読み終えたらテキストのタブに差し替える
+    /// 読み込み中の表示（[`LoadingView`]）の仮の付帯情報（中身は空）。ファイルを開くならパスで決めた言語で作った
+    /// もの（[`file_placeholder`]）、戻したタブなら保存しておいたもの。読み終えたら、読んだもの（[`Self::File`]・
+    /// [`Self::Restored`]）のテキストのタブに差し替える（[`Workspace::populate`]）
     Placeholder(Box<Document>),
+}
+
+/// ファイル `path` を読む間の、読み込み中の表示の仮の付帯情報（[`Open::Placeholder`]）: 言語はパスで決め、中身は空。
+/// ディスクの印はまだ知らない。パスは字面と解いたパスの表で当て、ファイルシステムには触らない（まだ解いていなければ
+/// 字面だけ。読み終えたら、読む仕事が解いたパスと読んだ中身で決め直す）
+fn file_placeholder(path: PathBuf) -> Document {
+    let language = crate::languages::detect(&path, "");
+    Document::from_file(path, &DecodedFile::empty(), language, KnownDisk::Unknown)
 }
 
 /// まだ画面を作っていなかったタブを読む（I/O ワーカーで: [`Workspace::load_deferred`]）。本文のファイルを読み、
@@ -590,8 +581,6 @@ impl Workspace {
             host,
             #[cfg(test)]
             notices_shown: std::cell::RefCell::default(),
-            #[cfg(test)]
-            document_views_made: 0,
         };
         for session_tab in restored {
             let id = session_tab.tab.id;
@@ -651,9 +640,6 @@ impl Workspace {
                     return;
                 }
                 match this.selected_content().cloned() {
-                    Some(TabContent::Document(view)) => {
-                        view.update(cx, |view, cx| view.returned(window, cx));
-                    }
                     Some(TabContent::Text(tab)) => {
                         tab.update(cx, |tab, cx| tab.returned(window, cx));
                     }
@@ -753,10 +739,9 @@ impl Workspace {
         self.open_in_background(path, missing, ReadFor::Open, window, cx);
     }
 
-    /// タブをすぐ出し（読み終えるまでは、空の中身で読み込み中と出し、編集と保存を止める仮の画面。テキストのタブで
-    /// 開くときは、キーを受けない読み込み中の表示）、I/O ワーカーでパスを解いてから（[`Self::probed`]。別の名前で
-    /// 開いている同じファイルなら、読まずにそのタブを選ぶ）ファイルを読む。読めたら、同じ画面に読んだものを入れる
-    /// （テキストのタブで開くときは、テキストのタブに差し替える: [`Self::read_in_background`]）
+    /// タブをすぐ出し（読み終えるまでは、キーを受けない読み込み中の表示）、I/O ワーカーでパスを解いてから
+    /// （[`Self::probed`]。別の名前で開いている同じファイルなら、読まずにそのタブを選ぶ）ファイルを読む。読めたら、
+    /// 読んだもののテキストのタブに差し替える（[`Self::read_in_background`]）
     fn open_in_background(
         &mut self,
         path: &Path,
@@ -767,12 +752,12 @@ impl Workspace {
     ) {
         let path = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
         let id = self.next_id();
-        let placeholder = crate::document_view::file_placeholder(path.clone());
+        let placeholder = file_placeholder(path.clone());
         self.insert_document(id, Open::Placeholder(Box::new(placeholder)), window, cx);
         let Some(content) = self.content(id).cloned() else {
             return;
         };
-        let Some(placeholder) = Placeholder::start(&content, window, cx) else {
+        let Some(placeholder) = Placeholder::start(&content, cx) else {
             return;
         };
         self.send(TabsEvent::Open(id), window, cx);
@@ -862,8 +847,8 @@ impl Workspace {
         }
     }
 
-    /// 裏で読み終えた（[`Self::open_in_background`]）: 仮の画面に、読んだものを入れる（[`Self::populate`]。画面は
-    /// 作り直さず、フォーカスも置き直さない。読み込み中の表示なら、テキストのタブに差し替える）。読めなければ仮のタブを
+    /// 裏で読み終えた（[`Self::open_in_background`]）: 読み込み中の表示を、読んだもののテキストのタブに差し替える
+    /// （[`Self::populate`]）。読めなければ仮のタブを
     /// 閉じて知らせる。いちばん長い行がとても長ければ、仮のタブを閉じて尋ねる（開くのは答えのあと）。読んでいる間に
     /// 仮のタブを閉じていたら、何もしない。渡された引数なら、知らせずに結果を引数のまとまりに返す
     /// （[`Self::argument_read`]。読めたらカーソルも置く）
@@ -883,7 +868,7 @@ impl Workspace {
         let outcome = match opened {
             Ok(open) if !huge => {
                 self.populate(read.id, open, position, window, cx);
-                // 中身を入れた画面か、差し替えたテキストのタブに尋ねる
+                // 差し替えたテキストのタブに尋ねる
                 if self
                     .content(read.id)
                     .is_some_and(|content| content.remembers_as_recent(cx))
@@ -976,20 +961,16 @@ impl Workspace {
         let Some((id, _)) = self.find_file(path, cx) else {
             return;
         };
-        // 読み込んでいるタブなら、読み終えてから置く（読み込み中と出す仮の画面は、中身が空）
+        // 読み込んでいるタブなら、読み終えてから置く（読み込み中の表示は、中身を持たない）
         if matches!(self.slots.get(&id), Some(TabSlot::Loading { .. })) {
             self.positions_after_load.insert(id, position);
             return;
         }
         match self.content(id).cloned() {
-            Some(TabContent::Document(view)) => {
-                view.update(cx, |view, cx| view.go_to_position(position, window, cx));
-            }
             Some(TabContent::Text(tab)) => {
                 tab.update(cx, |tab, cx| tab.go_to_position(position, window, cx));
             }
-            // ファイルを開いている途中の読み込み中の表示は、カーソルを持たない（文書の画面の仮の画面でも、置いた位置は
-            // 中身を入れると先頭に戻る）
+            // ファイルを開いている途中の読み込み中の表示は、カーソルを持たない
             Some(TabContent::Loading(_) | TabContent::Diff(_)) | None => {}
         }
     }
@@ -1015,10 +996,6 @@ impl Workspace {
     fn open_disposable(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
         let open = self.slots_in_order().find_map(|(tab, slot)| {
             let same = match slot.content()? {
-                TabContent::Document(view) => {
-                    let view = view.read(cx);
-                    view.is_disposable() && *view.text(cx) == *text
-                }
                 TabContent::Text(text_tab) => {
                     let text_tab = text_tab.read(cx);
                     text_tab.is_disposable() && *text_tab.whole_text() == *text
@@ -1150,10 +1127,9 @@ impl Workspace {
         })
     }
 
-    /// まだ画面を作っていないタブを、裏のスレッドで読み込み始める（選ばずに）: 読み込み中と出す仮の画面（テキストの
-    /// タブで開くときは、キーを受けない読み込み中の表示）に替え（[`TabSlot::Loading`]。空の中身で、編集と保存を
-    /// 止める）、読み終えたら `then` に従う（[`Self::deferred_read`]）。まだ作っていないタブでなければ、何もせずに
-    /// `false`
+    /// まだ画面を作っていないタブを、裏のスレッドで読み込み始める（選ばずに）: キーを受けない読み込み中の表示に
+    /// 替え（[`TabSlot::Loading`]。編集と保存を止める）、読み終えたら `then` に従う（[`Self::deferred_read`]）。まだ
+    /// 作っていないタブでなければ、何もせずに `false`
     fn load_deferred(
         &mut self,
         id: TabId,
@@ -1170,8 +1146,8 @@ impl Workspace {
             None => return false,
         };
         let (placeholder, subscriptions) = self.tab_content(id, deferred.placeholder(), window, cx);
-        // 仮の付帯情報からは、仮の画面か読み込み中の表示しか作らない
-        let Some(started) = Placeholder::start(&placeholder, window, cx) else {
+        // 仮の付帯情報からは、読み込み中の表示しか作らない
+        let Some(started) = Placeholder::start(&placeholder, cx) else {
             self.slots.insert(id, TabSlot::Deferred(deferred));
             return false;
         };
@@ -1208,10 +1184,10 @@ impl Workspace {
         true
     }
 
-    /// 裏で読み終えた、まだ画面を作っていなかったタブ（[`Self::load_deferred`]）: 読めたら、仮の画面のタブを画面を
-    /// 作ったタブ（[`TabSlot::Shown`]）にし、同じ画面に読んだものを入れて（読み込み中の表示なら、テキストのタブに
-    /// 差し替えて）`then` に従う（[`Self::show_loaded`]）。読めなければ、まだ作っていないタブに戻し、閉じるか・ほかを
-    /// 選ぶか・知らせるかを Core に決めてもらう（[`Self::load_failed`]）。読んでいる間にタブを閉じていたら、何もしない
+    /// 裏で読み終えた、まだ画面を作っていなかったタブ（[`Self::load_deferred`]）: 読めたら、読み込み中の表示のタブを
+    /// 画面を作ったタブ（[`TabSlot::Shown`]）にし、読んだもののテキストのタブに差し替えて `then` に従う
+    /// （[`Self::show_loaded`]）。読めなければ、まだ作っていないタブに戻し、閉じるか・ほかを選ぶか・知らせるかを
+    /// Core に決めてもらう（[`Self::load_failed`]）。読んでいる間にタブを閉じていたら、何もしない
     fn deferred_read(&mut self, read: DeferredRead, window: &mut Window, cx: &mut Context<Self>) {
         self.selection_loads.pending.retain(|&id| id != read.id);
         let waiting = matches!(
@@ -1227,7 +1203,7 @@ impl Workspace {
             }) = self.slots.remove(&read.id)
         {
             match read.loaded {
-                // 仮の画面と購読をそのまま使う（読み終えたことの合図は、ここで落ちる）
+                // 読み込み中の表示を載せ直し、テキストのタブに差し替える（読み終えたことの合図は、ここで落ちる）
                 Ok(loaded) => {
                     self.attach_content(read.id, content, subscriptions);
                     self.show_loaded(read.id, loaded, read.then, window, cx);
@@ -1246,9 +1222,9 @@ impl Workspace {
         cx.notify();
     }
 
-    /// 読めた、まだ画面を作っていなかったタブ `id` の仮の画面に、読んだものを入れ（[`Self::populate`]。画面は作り直さず、
-    /// フォーカスも置き直さない。読み込み中の表示なら、テキストのタブに差し替える。読み込み中に置くよう頼まれた位置が
-    /// あれば置く）、`then` に従う。テキストのタブに差し替えたなら、書く・比べるのは、差し替えたテキストのタブ
+    /// 読めた、まだ画面を作っていなかったタブ `id` の読み込み中の表示を、読んだもののテキストのタブに差し替え
+    /// （[`Self::populate`]。読み込み中に置くよう頼まれた位置があれば置く）、`then` に従う。書く・比べるのは、
+    /// 差し替えたテキストのタブ
     fn show_loaded(
         &mut self,
         id: TabId,
@@ -1352,7 +1328,7 @@ impl Workspace {
     }
 
     /// 裏の保存を待ったあと（終了する・ウインドウを閉じるとき）、書けた保存を各タブの付帯情報に当てる（セッションに
-    /// 保存済みのファイルとして残す: [`DocumentView::settle_write_on_quit`]）
+    /// 保存済みのファイルとして残す: [`TextTab::settle_write_on_quit`]）
     fn settle_writes_on_quit(&self, cx: &mut App) {
         let contents: Vec<TabContent> = self
             .contents_in_order()
@@ -1360,9 +1336,6 @@ impl Workspace {
             .collect();
         for content in contents {
             match content {
-                TabContent::Document(view) => {
-                    view.update(cx, |view, _| view.settle_write_on_quit());
-                }
                 TabContent::Text(tab) => tab.update(cx, |tab, _| tab.settle_write_on_quit()),
                 TabContent::Loading(_) | TabContent::Diff(_) => {}
             }
@@ -1449,8 +1422,7 @@ impl Workspace {
         self.attach_content(id, content, subscriptions);
     }
 
-    /// タブの中身を作る: 設定の `editor.text_pane` が既定のまま（`true`）なら（[`Self::text_tab_of`]）テキストのタブか
-    /// 読み込み中の表示、`false` なら文書の画面
+    /// タブの中身を作る: テキストのタブか、読み込み中の表示（[`Self::tab_kind`]）
     fn tab_content(
         &mut self,
         id: TabId,
@@ -1458,7 +1430,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> (TabContent, Vec<Subscription>) {
-        match self.text_tab_of(open) {
+        match self.tab_kind(open) {
             TabKind::Text(opened) => {
                 let (tab, subscriptions) = self.text_tab(id, *opened, window, cx);
                 (TabContent::Text(tab), subscriptions)
@@ -1469,25 +1441,12 @@ impl Workspace {
                 // 頼みを出さず、名前も変わらないので、購読は要らない
                 (TabContent::Loading(view), Vec::new())
             }
-            TabKind::Document(open) => {
-                let (view, subscriptions) = self.document_view(id, open, window, cx);
-                (TabContent::Document(view), subscriptions)
-            }
         }
     }
 
-    /// 開くものを、テキストのタブ（本文の画面）で開くか。設定の `editor.text_pane` が既定のまま（`true`）なら、テキストの
-    /// タブか、読み込み中の表示（[`Self::text_kind`]）。設定はここでだけ読む（開いているタブは入れ替えない）
-    fn text_tab_of(&self, open: Open) -> TabKind {
-        if !self.config.editor.text_pane {
-            return TabKind::Document(open);
-        }
-        self.text_kind(open)
-    }
-
-    /// テキストのタブで開くときの中身（設定は見ない）: 仮の付帯情報（[`Open::Placeholder`]）なら読み込み中の表示、
-    /// ほか（無題・ファイル・戻したタブ・キーの一覧。プレビュー・表で見せるものも）はテキストのタブ
-    fn text_kind(&self, open: Open) -> TabKind {
+    /// 開くものの中身の種類: 仮の付帯情報（[`Open::Placeholder`]）なら読み込み中の表示、ほか（無題・ファイル・戻した
+    /// タブ・キーの一覧。プレビュー・表で見せるものも）はテキストのタブ
+    fn tab_kind(&self, open: Open) -> TabKind {
         // 読んだ文字列から Rope を作る（写しを挟まない）
         let opened = match open {
             Open::Untitled => crate::text_tab::Opened {
@@ -1593,14 +1552,8 @@ impl Workspace {
         (tab, subscriptions)
     }
 
-    /// タブ `id` の読み込み中と出した仮の画面に、読んだもの `open`（[`Open::File`]・[`Open::Restored`]）を入れ、
-    /// `position` があればカーソルを置く（[`DocumentView::populate_file`]・[`DocumentView::populate_restored`]）。
-    /// 読み込み中の表示なら、読んだもののテキストのタブに差し替える（[`Self::replace_with_text_tab`]。読み込み中の
-    /// 表示を出したのはテキストのタブで開くときなので、設定は読み直さない）。
-    ///
-    /// フォーカスは置き直さない（同じ画面の中か、パレット・問いにあるまま）。選んでいるタブなら、戻ってきたときと
-    /// 同じく、ほかで書き換えられていないかを確かめる（[`DocumentView::returned`]。仮の画面は付帯情報が違うので、
-    /// 選んだときに確かめたものは古い）
+    /// タブ `id` の読み込み中の表示を、読んだもの `open`（[`Open::File`]・[`Open::Restored`]）のテキストのタブに
+    /// 差し替える（[`Self::replace_with_text_tab`]。`position` があればカーソルを置く）
     fn populate(
         &mut self,
         id: TabId,
@@ -1610,11 +1563,8 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         match self.content(id).cloned() {
-            Some(TabContent::Document(view)) => {
-                self.populate_document(id, &view, open, position, window, cx);
-            }
             Some(TabContent::Loading(loading)) => {
-                if let TabKind::Text(opened) = self.text_kind(open) {
+                if let TabKind::Text(opened) = self.tab_kind(open) {
                     self.replace_with_text_tab(id, &loading, *opened, position, window, cx);
                 }
             }
@@ -1672,123 +1622,6 @@ impl Workspace {
             });
         })
         .detach();
-    }
-
-    /// 仮の画面 `view` に読んだもの `open` を入れる（[`Self::populate`] の、文書の画面のまま開くとき）
-    fn populate_document(
-        &self,
-        id: TabId,
-        view: &Entity<DocumentView>,
-        open: Open,
-        position: Option<cli::Position>,
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        let selected = self.tabs.selected() == id;
-        view.update(cx, |view, cx| match open {
-            Open::File { path, loaded, disk } => {
-                view.populate_file(path, loaded, disk, position, window, cx);
-            }
-            Open::Restored {
-                document,
-                text,
-                cursor,
-                ..
-            } => view.populate_restored(*document, text, cursor, position, window, cx),
-            // 読んで開くものではない
-            Open::Untitled | Open::Keys(_) | Open::Placeholder(_) => {}
-        });
-        if selected {
-            view.update(cx, |view, cx| view.returned(window, cx));
-        }
-    }
-
-    /// 文書の画面と、画面からの知らせの購読を作る（載せるのは呼び出し側）
-    fn document_view(
-        &mut self,
-        id: TabId,
-        open: Open,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> (Entity<DocumentView>, Vec<Subscription>) {
-        #[cfg(test)]
-        {
-            self.document_views_made += 1;
-        }
-        let (config, host) = (self.config.clone(), self.host.clone());
-        let view = cx.new(|cx| match open {
-            Open::Untitled => DocumentView::untitled(config, host, String::new(), window, cx),
-            Open::Keys(text) => {
-                let markdown = crate::languages::current()
-                    .by_name("Markdown")
-                    .unwrap_or_default();
-                // キーの一覧は読むためのものなので、プレビューで開く（`q` で閉じる）
-                let mut view = DocumentView::disposable(config, host, text, markdown, window, cx);
-                view.send_document(
-                    DocumentEvent::SetOption(VimOption::Preview, Toggle::On),
-                    window,
-                    cx,
-                );
-                view
-            }
-            Open::File { path, loaded, disk } => {
-                DocumentView::file(config, host, path, loaded, disk, window, cx)
-            }
-            Open::Restored {
-                document,
-                text,
-                cursor,
-                ..
-            } => DocumentView::restored(config, host, *document, text, cursor, window, cx),
-            Open::Placeholder(document) => {
-                DocumentView::placeholder(config, host, *document, window, cx)
-            }
-        });
-        view.update(cx, |view, _| view.use_ex_palette());
-        let subscriptions = vec![
-            // タイトルや未保存の印を描き直す
-            cx.observe(&view, |_, _, cx| cx.notify()),
-            cx.subscribe_in(
-                &view,
-                window,
-                move |this, emitter, event: &DocumentViewEvent, window, cx| match event {
-                    DocumentViewEvent::CloseRequested => this.request_close(id, window, cx),
-                    DocumentViewEvent::DiscardRequested => this.discard(id, window, cx),
-                    // 閉じたときだけ、閉じたあとに選ばれたタブに知らせる（ピン留めしたタブは閉じない）
-                    DocumentViewEvent::CloseWithNotice(notice) => {
-                        let shown = Shown::from(notice);
-                        this.request_close(id, window, cx);
-                        if !this.slots.contains_key(&id) {
-                            this.post_notice(shown, cx);
-                        }
-                    }
-                    // Vim の処理の途中なので、終わってから動かす（タブを移るとフォーカスも移る）
-                    DocumentViewEvent::Tabs(request) => {
-                        let request = request.clone();
-                        Self::later(window, cx, move |this, window, cx| {
-                            this.tab_request(request, window, cx);
-                        });
-                    }
-                    DocumentViewEvent::PersistRequested => this.schedule_persist(cx),
-                    DocumentViewEvent::FilesDropped(paths) => this.open_paths(paths, window, cx),
-                    DocumentViewEvent::ExPalette(text) => {
-                        let (text, tab) = (text.clone(), TabContent::Document(emitter.clone()));
-                        Self::later(window, cx, move |this, window, cx| {
-                            this.open_ex_palette(tab, &text, window, cx);
-                        });
-                    }
-                    // マウスの処理の途中なので、終わってから開く（新しいタブにフォーカスが移る）
-                    DocumentViewEvent::CompareAt { with, line } => {
-                        let (with, line) = (*with, *line);
-                        let content = TabContent::Document(emitter.clone());
-                        Self::later(window, cx, move |this, window, cx| {
-                            this.compare_at(&content, with, line, window, cx);
-                        });
-                    }
-                },
-            ),
-        ];
-        (view, subscriptions)
     }
 
     /// 今の処理（画面からの知らせの途中など）が終わってから動かす
@@ -1923,7 +1756,7 @@ impl Workspace {
         matches!(self.slots.get(&id), Some(TabSlot::Deferred(_)))
     }
 
-    /// 作ってある画面（まだ作っていないタブは `None`。読み込んでいるタブは、読み込み中と出す仮の画面）
+    /// 作ってある画面（まだ作っていないタブは `None`。読み込んでいるタブは、読み込み中の表示）
     fn content(&self, id: TabId) -> Option<&TabContent> {
         self.slots.get(&id)?.content()
     }
@@ -1951,18 +1784,12 @@ impl Workspace {
         self.content(self.tabs.selected())
     }
 
-    /// 選んでいるタブが文書なら、その画面（テストとシナリオの再生が使う）
-    #[cfg(any(test, feature = "scene-player"))]
-    pub(crate) fn selected_document(&self) -> Option<&Entity<DocumentView>> {
-        self.selected_content()?.document()
-    }
-
     /// 選んでいるタブがテキストのタブなら、そのタブ（テストとシナリオの再生が使う）
     #[cfg(any(test, feature = "scene-player"))]
     pub(crate) fn selected_text_tab(&self) -> Option<&Entity<TextTab>> {
         match self.selected_content()? {
             TabContent::Text(tab) => Some(tab),
-            TabContent::Document(_) | TabContent::Loading(_) | TabContent::Diff(_) => None,
+            TabContent::Loading(_) | TabContent::Diff(_) => None,
         }
     }
 
@@ -1991,11 +1818,6 @@ impl Workspace {
         let tabs = self
             .contents_in_order()
             .filter_map(|(_, content)| match content {
-                TabContent::Document(view) => {
-                    let view = view.read(cx);
-                    (view.file_work() == Some(zz_core::app::document::FileWork::Reading))
-                        .then(|| StillReading::Tab(view.path().map(Path::to_path_buf)))
-                }
                 // 読み込み中の表示（ファイルを開く・戻したタブを読む途中）
                 TabContent::Loading(view) => {
                     let view = view.read(cx);
@@ -2021,13 +1843,11 @@ impl Workspace {
         self.selected_path(cx)?.parent().map(Path::to_path_buf)
     }
 
-    /// `:e` に書かれた名前をパスにする。選んでいるタブが文書なら `:sav` `:r` と同じ
-    /// [`DocumentView::resolve_name`]、テキストのタブなら `:sav` `:r` と同じ [`TextTab::resolve_name`]（どちらも、
-    /// 相対パスは基準のフォルダが届いてから決まる）、差分のタブなら相対パスはホームフォルダ（決まっていなければ `/`）
-    /// から
+    /// `:e` に書かれた名前をパスにする。選んでいるタブがテキストのタブなら `:sav` `:r` と同じ
+    /// [`TextTab::resolve_name`]（相対パスは基準のフォルダが届いてから決まる）、差分のタブなら相対パスはホーム
+    /// フォルダ（決まっていなければ `/`）から
     fn resolve_name(&self, name: &str, cx: &App) -> HostFuture<PathBuf> {
         match self.selected_content() {
-            Some(TabContent::Document(view)) => return view.read(cx).resolve_name(name),
             Some(TabContent::Text(tab)) => return tab.read(cx).resolve_name(name),
             // 読み込み中の表示は `:e` を打てない
             Some(TabContent::Loading(_) | TabContent::Diff(_)) | None => {}
@@ -2079,7 +1899,7 @@ impl Workspace {
         }
     }
 
-    /// 選んでいるタブにフォーカスを置く（まだ画面を作っていなければ、裏で読み始めて、読み込み中と出す仮の画面に置く）
+    /// 選んでいるタブにフォーカスを置く（まだ画面を作っていなければ、裏で読み始めて、読み込み中の表示に置く）
     fn focus_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.load_selected(window, cx);
         if let Some(content) = self.selected_content() {
@@ -2092,7 +1912,7 @@ impl Workspace {
         self.post_notice(Shown::error(message), cx);
     }
 
-    /// 閉じるタブ（文書の画面かテキストのタブ）が裏で書いている保存（`:w ファイル` の写しも）`watches` を引き取り、
+    /// 閉じるテキストのタブが裏で書いている保存（`:w ファイル` の写しも）`watches` を引き取り、
     /// 書けなかったらログに書いて、選んでいるタブで知らせる（閉じたタブの画面には出せない。書いたつもりで本文を
     /// 捨てたままにしない）。書いている途中の保存は、終了するとき・ウインドウを閉じるときに待つものとして覚える
     fn report_writes_after_close(&mut self, watches: Vec<WriteWatch>, cx: &mut Context<Self>) {
@@ -2141,7 +1961,7 @@ impl Workspace {
     }
 
     /// 選んでいるタブが読み込み中の表示なので、頼まれた操作（保存・読み直し・付帯情報を変える・比べる）をせずに、
-    /// 読み込み中と知らせる（文書の画面の仮の画面が止めるのと同じ知らせ）
+    /// 読み込み中と知らせる
     fn refuse_while_loading(&self, cx: &mut Context<Self>) {
         self.post_notice(Shown::from(&DocumentNotice::FileLoading), cx);
     }
@@ -2156,10 +1976,6 @@ impl Workspace {
             .borrow_mut()
             .push(shown.text().to_string());
         let posted = match self.selected_content().cloned() {
-            Some(TabContent::Document(view)) => {
-                view.update(cx, |view, cx| view.post_notice(shown, cx));
-                Ok(())
-            }
             Some(TabContent::Text(tab)) => {
                 tab.update(cx, |tab, cx| tab.post_notice(shown, cx));
                 Ok(())
@@ -2199,7 +2015,6 @@ impl Workspace {
 
     fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match self.selected_content().cloned() {
-            Some(TabContent::Document(view)) => view.update(cx, |view, cx| view.save(window, cx)),
             Some(TabContent::Text(tab)) => tab.update(cx, |tab, cx| tab.save(window, cx)),
             Some(TabContent::Loading(_)) => self.refuse_while_loading(cx),
             Some(TabContent::Diff(_)) | None => {}
@@ -2208,9 +2023,6 @@ impl Workspace {
 
     fn save_as(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match self.selected_content().cloned() {
-            Some(TabContent::Document(view)) => {
-                view.update(cx, |view, cx| view.save_as(window, cx));
-            }
             Some(TabContent::Text(tab)) => tab.update(cx, |tab, cx| tab.save_as(window, cx)),
             Some(TabContent::Loading(_)) => self.refuse_while_loading(cx),
             Some(TabContent::Diff(_)) | None => {}
@@ -2220,9 +2032,6 @@ impl Workspace {
     /// パレットの「保存（ほかの変更を上書き）」
     fn save_overwriting(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match self.selected_content().cloned() {
-            Some(TabContent::Document(view)) => {
-                view.update(cx, |view, cx| view.save_overwriting(window, cx));
-            }
             Some(TabContent::Text(tab)) => {
                 tab.update(cx, |tab, cx| tab.save_overwriting(window, cx));
             }
@@ -2234,9 +2043,6 @@ impl Workspace {
     /// パレットの「ファイルを読み直す」
     fn reload_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match self.selected_content().cloned() {
-            Some(TabContent::Document(view)) => view.update(cx, |view, cx| {
-                view.file_op(FileOp::Reload, window, cx);
-            }),
             Some(TabContent::Text(tab)) => tab.update(cx, |tab, cx| {
                 tab.file_op(FileOp::Reload, window, cx);
             }),

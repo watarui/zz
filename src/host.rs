@@ -1,6 +1,6 @@
 //! Shell の外界（ファイル・設定ファイル・データフォルダ）への入口。
 //!
-//! ウインドウ（[`crate::workspace::Workspace`]）とタブの画面（[`crate::document_view::DocumentView`]）は、
+//! ウインドウ（[`crate::workspace::Workspace`]）とタブの画面（[`crate::text_tab::TextTab`]）は、
 //! ファイルを読み書きする・設定を読み書きする・セッションや最近使ったファイルを残す・git に尋ねる・
 //! ホームフォルダを知る・OS の通知を出す・端末の `zz` コマンドを入れる、をすべてこの trait 越しに頼む。
 //! 本物は [`Disk`]（ディスクに読み書きする）。

@@ -48,7 +48,6 @@ impl PreviewSource for FilePreviews {
         match (&candidate.source, &candidate.path) {
             (Source::Tab(id), _) if let Some(text) = self.tabs.get(id) => {
                 Previewed::Now(Some(match text {
-                    TabText::View(view) => go_to_file::preview_text(&view.read(cx).text(cx)),
                     // 今の世代の全文の写しを借りる（世代ごとに 1 回だけ写す）
                     TabText::Text(tab) => go_to_file::preview_text(&tab.read(cx).whole_text()),
                     TabText::FromSession(text) => go_to_file::preview_text(text),
@@ -189,22 +188,13 @@ impl Workspace {
         .detach();
     }
 
-    /// 選んでいるタブ（文書の画面かテキストのタブ）が設定ファイル `path` なら、ディスクで書き換わったかを確かめさせる
+    /// 選んでいるテキストのタブが設定ファイル `path` なら、ディスクで書き換わったかを確かめさせる
     fn recheck_settings_tab(&self, path: &Path, window: &mut Window, cx: &mut Context<Self>) {
         match self.selected_content().cloned() {
-            Some(TabContent::Document(view)) if view.read(cx).path() == Some(path) => {
-                view.update(cx, |view, cx| view.returned(window, cx));
-            }
             Some(TabContent::Text(tab)) if tab.read(cx).path() == Some(path) => {
                 tab.update(cx, |tab, cx| tab.returned(window, cx));
             }
-            Some(
-                TabContent::Document(_)
-                | TabContent::Text(_)
-                | TabContent::Loading(_)
-                | TabContent::Diff(_),
-            )
-            | None => {}
+            Some(TabContent::Text(_) | TabContent::Loading(_) | TabContent::Diff(_)) | None => {}
         }
     }
 

@@ -809,8 +809,7 @@ fn csv_columns_follow_the_applied_theme(cx: &mut gpui_kit::TestAppContext) {
     assert_eq!(chosen, ColumnColors::built_in(false).readable_on(body));
 }
 
-/// 設定の字の太さと文字の描き方を当てる。設定を読み直して変えたときも同じ道（[`apply`]）で当たる。
-/// 本文の外で本文の字を描くフォント（[`mono_font`]）は、テーマの等幅フォントに設定の太さを付けたもの
+/// 設定の字の太さと文字の描き方を当てる。設定を読み直して変えたときも同じ道（[`apply`]）で当たる
 #[gpui_kit::test]
 fn applies_font_weight_and_text_rendering(cx: &mut gpui_kit::TestAppContext) {
     use zz_core::config::FontWeight as Weight;
@@ -818,10 +817,7 @@ fn applies_font_weight_and_text_rendering(cx: &mut gpui_kit::TestAppContext) {
     let applied = |cx: &mut gpui_kit::VisualTestContext, config: &AppConfig| {
         cx.update(|window, cx| {
             apply(config, window, cx);
-            let font = mono_font(cx);
-            assert_eq!(font.family, Theme::global(cx).mono_font_family);
-            assert_eq!(font.weight, mono_font_weight(cx));
-            (font.weight, cx.text_rendering_mode())
+            (mono_font_weight(cx), cx.text_rendering_mode())
         })
     };
     let mut config = AppConfig::default();
@@ -869,8 +865,7 @@ fn the_heading_stays_bolder_than_the_body(cx: &mut gpui_kit::TestAppContext) {
     assert_eq!(heading_weight(FontWeight(900.)), FontWeight::BLACK);
 }
 
-/// 本文のフォントにない字を借りるフォントは、本文の外で本文の字を描くフォント（[`mono_font`]）にも、
-/// 等幅フォントで字を書く要素（[`MonoFallbacks`]）にも付く。`None`（ほかの OS で借り先を書いていない）なら付けない
+/// 本文のフォントにない字を借りるフォントは、等幅フォントで字を書く要素（[`MonoFallbacks`]）に付く。`None`（ほかの OS で借り先を書いていない）なら付けない
 /// （要素は外の要素のものを引き継ぐ）
 #[gpui_kit::test]
 fn mono_fallbacks_reach_fonts_and_elements(cx: &mut gpui_kit::TestAppContext) {
@@ -881,7 +876,7 @@ fn mono_fallbacks_reach_fonts_and_elements(cx: &mut gpui_kit::TestAppContext) {
             weight: FontWeight::NORMAL,
             fallbacks: Some(fallbacks.clone()),
         });
-        assert_eq!(mono_font(cx).fallbacks, Some(fallbacks.clone()));
+        assert_eq!(mono_font_fallbacks(cx), Some(fallbacks.clone()));
         let mut element = gpui_kit::div().mono_fallbacks(cx);
         assert_eq!(element.text_style().font_fallbacks, Some(fallbacks));
 
@@ -889,7 +884,7 @@ fn mono_fallbacks_reach_fonts_and_elements(cx: &mut gpui_kit::TestAppContext) {
             weight: FontWeight::NORMAL,
             fallbacks: None,
         });
-        assert_eq!(mono_font(cx).fallbacks, None);
+        assert_eq!(mono_font_fallbacks(cx), None);
         let mut element = gpui_kit::div().mono_fallbacks(cx);
         assert_eq!(element.text_style().font_fallbacks, None);
     });
@@ -912,8 +907,10 @@ fn the_fonts_written_after_the_body_font_are_mono_fallbacks(cx: &mut gpui_kit::T
         config.editor.font_family = families.and_then(FontFamilies::parse);
         cx.update(|window, cx| {
             apply(&config, window, cx);
-            let font = mono_font(cx);
-            (font.family, font.fallbacks)
+            (
+                Theme::global(cx).mono_font_family.clone(),
+                mono_font_fallbacks(cx),
+            )
         })
     };
     let fallbacks = |names: &[&str]| {

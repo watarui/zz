@@ -8,9 +8,9 @@
 //! 上の層（キーの割り当てなど）を使うので見ない。ソースの読み方は Core と同じもの（`zz_core::layering`）。
 //! モジュールのファイルは `mod name;` の宣言をたどって集める（テストのモジュールの宣言はたどらない）。
 //!
-//! モジュールの中（`document_view` の 40 ファイルあまりと `workspace`）の向きと、表（`table_pane`）とタブの画面の
-//! 間は、層ではなく 5 つの決まりで見る（「モジュールの中の向き」の節）。`impl DocumentView` のメソッドを `self` 越しに呼び合うことは、ソースのパスに
-//! 出ないので見えない。見るのは `super::` `crate::document_view::` などで型・関数・定数を名指しした所だけ。
+//! モジュールの中（`text_tab` と `workspace` など）の向きと、表（`table_pane`）とタブの画面の間は、層ではなく 3 つの
+//! 決まりで見る（「モジュールの中の向き」の節）。`impl TextTab` のメソッドを `self` 越しに呼び合うことは、ソースの
+//! パスに出ないので見えない。見るのは `super::` `crate::text_tab::` などで型・関数・定数を名指しした所だけ。
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -59,13 +59,13 @@ const LAYERS: &[&[&str]] = &[
     // 外界への入口（Host）。ファイルシステムに触る層（ファイル・セッション・設定ファイル・最近使ったもの・`zz`
     // コマンド）は、この下の非公開のモジュール
     &["host"],
-    // `:` のパレットで決めたことを当てる順序（文書の画面とテキストのタブが共に使う。表と、最近実行した Ex コマンドを
-    // 貯める所を使う）・ステータスバーに一時的に出す知らせ（文書の画面とテキストのタブが共に使う。OS の通知を外界への
+    // `:` のパレットで決めたことを当てる順序（テキストのタブと読み込み中の表示が使う。表と、最近実行した Ex コマンドを
+    // 貯める所を使う）・ステータスバーに一時的に出す知らせ（テキストのタブと読み込み中の表示が使う。OS の通知を外界への
     // 入口に頼む）
     &["ex_palette", "notices"],
-    // タブ 1 つ分の画面（上流のエディタコンポーネントで描く文書と、本文の画面で描くテキストのタブと、テキストのタブを
-    // 読み込んでいる間の読み込み中の表示。互いに使わない）
-    &["document_view", "loading_view", "text_tab"],
+    // タブ 1 つ分の画面（本文の画面で描くテキストのタブと、テキストのタブを読み込んでいる間の読み込み中の表示。互いに
+    // 使わない）
+    &["loading_view", "text_tab"],
     // タブの画面を使うもの: 差分のタブ（タブの画面を並べる）
     &["diff_view"],
     // タブの入れ物・コマンドの表から作るもの（キーの割り当て・パレットの項目・メニューバー）
@@ -208,11 +208,11 @@ fn only_the_host_uses_modules_behind_it() {
 #[test]
 fn module_files_follow_declarations_but_not_tests() {
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-    let files: Vec<String> = files_of(&src, "document_view")
+    let files: Vec<String> = files_of(&src, "workspace")
         .iter()
         .map(|file| file.strip_prefix(&src).unwrap().display().to_string())
         .collect();
-    assert!(files.contains(&"document_view/preview/find_bar.rs".to_string()));
+    assert!(files.contains(&"workspace/tab_bar/corner_marks.rs".to_string()));
     assert!(
         files.iter().all(|file| !file.contains("ui_tests")),
         "{files:?}"
@@ -221,66 +221,23 @@ fn module_files_follow_declarations_but_not_tests() {
 
 // MARK: モジュールの中の向き
 //
-// `main.rs` の直下のモジュールの中（`document_view` の `table.rs` など）どうしの向きと、表とタブの画面の間の決まり:
+// `main.rs` の直下のモジュールの中（`text_tab` の `table.rs` など）どうしの向きと、表とタブの画面の間の決まり:
 //
 // 1. 輪がない: どのモジュールでも、子のモジュールどうしの参照に輪がない（子の中のファイルはまとめて 1 つに数え、
-//    親のファイルは数えない。親は子の型を持ち、子は親の型（`DocumentView` など）に `impl` を書くので、親と子は
+//    親のファイルは数えない。親は子の型を持ち、子は親の型（`TextTab` など）に `impl` を書くので、親と子は
 //    互いに使う）
 // 2. 土台は使われるだけ: `BASES` は、同じモジュールの中で親のファイルのほかを使わない
-// 3. 表の殻は 1 枚: 表が頼むこと（`Outcome`・`TablePaneEffect`）は表（`table_pane`）の外に見せず、当てる解釈器は
-//    持ち主によらない 1 つだけ（見える範囲でコンパイラが守る）。`document_view` の中で、表の持ち主の約束
-//    （`TABLE_CONTRACT`）を名指しするのは `table.rs` だけ
-// 4. 表の中身は外を知らない: 表（`table_pane`）は、表を出すタブの画面（`TABLE_OWNERS`）を使わない（例外はない）
-// 5. タブの画面に `impl` を書くファイルは増やさない: `document_view` の中で `DocumentView` に `impl` を書くのは、
-//    `VIEW_IMPLS` のファイルだけ（新しい機能は自分の型を持つ）
+// 3. 表の中身は外を知らない: 表（`table_pane`）は、表を出すタブの画面（`TABLE_OWNERS`）を使わない（例外はない）。
+//    表が頼むこと（`Outcome`・`TablePaneEffect`）は表の外に見せず、当てる解釈器は 1 つだけ（見える範囲でコンパイラが
+//    守る）
 
-/// 土台（ほかの子に使われるだけのもの）。`document_view` の `editor`（テキストを変える唯一の入口とエディタの用意）・
-/// `notices`（知らせ）・`shared_text`（全文の写し）と、`workspace` の
-/// `tab_slot`（タブの持ち方）
-const BASES: &[(&str, &[&str])] = &[
-    ("document_view", &["editor", "notices", "shared_text"]),
-    ("workspace", &["tab_slot"]),
-];
-
-/// 表（`table_pane`）の持ち主の約束。`document_view` の中で名指しする（実装する）のは、タブの画面の側の受け口
-/// （`table.rs`）だけ
-const TABLE_CONTRACT: &[&str] = &["TableOwner"];
+/// 土台（ほかの子に使われるだけのもの）。`workspace` の `tab_slot`（タブの持ち方）
+const BASES: &[(&str, &[&str])] = &[("workspace", &["tab_slot"])];
 
 /// 表を出すタブの画面のモジュール。表はこれらを使わない（表の中身が持ち主によらないように）
-const TABLE_OWNERS: &[&str] = &["document_view", "text_tab"];
+const TABLE_OWNERS: &[&str] = &["text_tab"];
 
-/// `document_view` の中で、タブの画面（`DocumentView`）に `impl` を書いてよいファイル（`""` は親の `document_view.rs`、
-/// 入れ子は `preview/find_bar` の形）。今書いているものを並べた。増やさない（足すなら、その行に理由を書く）
-const VIEW_IMPLS: &[&str] = &[
-    "",
-    "command_line",
-    "cursor",
-    "diff_listing",
-    "edit_history",
-    "editor",
-    "ex_effects",
-    "external_change",
-    "find_bar",
-    "focus",
-    "git_menu",
-    "match_marks",
-    "multi_cursor",
-    "notices",
-    "preview",
-    "preview/find_bar",
-    "saving",
-    "scene_points",
-    "selection",
-    "selection_summary",
-    "status_bar",
-    "status_menus",
-    "sync",
-    "table",
-    "vim_effects",
-    "vim_input",
-];
-
-/// モジュールの中の 1 つ（`document_view` の中の `preview/find_bar.rs` なら `["preview", "find_bar"]`。親のファイルは `[]`）
+/// モジュールの中の 1 つ（`workspace` の中の `tab_bar/corner_marks.rs` なら `["tab_bar", "corner_marks"]`。親のファイルは `[]`）
 type Inner = Vec<String>;
 
 /// 1 つのモジュール（`main.rs` の直下）の中のファイルと、そこに書いたパス
@@ -319,7 +276,7 @@ impl Use {
     }
 }
 
-/// `src` から見たファイル（`document_view/preview/find_bar.rs` など）の、モジュールの中の位置
+/// `src` から見たファイル（`workspace/tab_bar/corner_marks.rs` など）の、モジュールの中の位置
 fn inner_of(relative: &Path) -> Inner {
     let mut inner: Inner = relative
         .with_extension("")
@@ -483,7 +440,7 @@ fn modules_have_no_cycles_inside() {
         .collect();
     let names: Vec<&str> = trees.iter().map(|tree| tree.module).collect();
     assert!(
-        ["document_view", "workspace"]
+        ["text_tab", "workspace"]
             .iter()
             .all(|module| names.contains(module)),
         "{names:?}"
@@ -556,27 +513,6 @@ fn bases_use_nothing_but_their_parent() {
 
 /// 決まり 3
 #[test]
-fn only_the_table_file_uses_the_table_contract() {
-    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-    let mut users = BTreeSet::new();
-    for file in files_of(&src, "document_view") {
-        let relative = file.strip_prefix(&src).unwrap_or(&file);
-        let names_contract = paths(&production_code(&file)).iter().any(|path| {
-            path.segments.iter().any(|segment| segment == "table_pane")
-                && path
-                    .segments
-                    .last()
-                    .is_some_and(|last| TABLE_CONTRACT.contains(&last.as_str()))
-        });
-        if names_contract {
-            users.insert(inner_of(relative).join("/"));
-        }
-    }
-    assert_eq!(users, BTreeSet::from(["table".to_string()]));
-}
-
-/// 決まり 4
-#[test]
 fn the_table_pane_does_not_use_its_owners() {
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let files = files_of(&src, "table_pane");
@@ -604,113 +540,6 @@ fn the_table_pane_does_not_use_its_owners() {
         "表はタブの画面を使わない:\n{}",
         found.join("\n")
     );
-}
-
-/// `impl` の頭（`impl` のあとから `{` の手前まで）が実装する型の名前。`impl<T> A for B<T>` なら `B`、`impl a::B` なら
-/// `B`（`for` があればそのあと。頭の型引数と `where` からあとは読まない）
-fn implemented_type(header: &str) -> Option<&str> {
-    let mut rest = header.trim_start();
-    if rest.starts_with('<') {
-        let mut depth = 0usize;
-        let end = rest.char_indices().find_map(|(at, letter)| {
-            match letter {
-                '<' => depth += 1,
-                '>' => depth -= 1,
-                _ => {}
-            }
-            (depth == 0).then_some(at + 1)
-        })?;
-        rest = &rest[end..];
-    }
-    let words: Vec<&str> = rest
-        .split_whitespace()
-        .take_while(|&word| word != "where")
-        .collect();
-    let target = words
-        .iter()
-        .rposition(|&word| word == "for")
-        .map_or(&words[..], |at| &words[at + 1..]);
-    let ty = target
-        .iter()
-        .map(|word| word.trim_start_matches('&'))
-        .find(|word| !word.is_empty() && *word != "mut" && !word.starts_with('\''))?;
-    ty.split('<').next()?.rsplit("::").next()
-}
-
-/// `code`（[`production_code`] を通したもの）で、`ty` に `impl` を書いた所の行（1 始まり）。行頭（字下げのあと）の
-/// `impl` から最初の `{` までを頭として読む（頭が行をまたいでもよい）。コメントと文字列は除いてあるので拾わない
-fn impl_lines(code: &str, ty: &str) -> Vec<usize> {
-    let mut found = Vec::new();
-    let mut start = 0;
-    for (index, line) in code.split_inclusive('\n').enumerate() {
-        let trimmed = line.trim_start();
-        let at = start + (line.len() - trimmed.len());
-        start += line.len();
-        let Some(after) = trimmed.strip_prefix("impl") else {
-            continue;
-        };
-        if !after.starts_with(|letter: char| letter.is_whitespace() || letter == '<') {
-            continue;
-        }
-        let header = code[at + "impl".len()..].split('{').next().unwrap();
-        if implemented_type(header) == Some(ty) {
-            found.push(index + 1);
-        }
-    }
-    found
-}
-
-/// 決まり 5。`impl DocumentView` を書いたファイルどうしは、メソッドを `self` 越しに呼び合って 1 つの輪になっている。
-/// この輪はほどかないが、新しい機能は入れない: 新しい機能は自分のモジュールに自分の型を持ち、`DocumentView` の
-/// フィールドを 1 つ足すだけにする（手本は `invisibles.rs` の `InvisibleMarks`）
-#[test]
-fn only_the_listed_files_write_impls_for_the_tab_view() {
-    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-    let mut files = BTreeSet::new();
-    let mut writers = BTreeSet::new();
-    let mut strays = Vec::new();
-    for file in files_of(&src, "document_view") {
-        let relative = file.strip_prefix(&src).unwrap_or(&file);
-        let name = inner_of(relative).join("/");
-        for line in impl_lines(&production_code(&file), "DocumentView") {
-            writers.insert(name.clone());
-            if !VIEW_IMPLS.contains(&name.as_str()) {
-                strays.push(format!("{}:{line}", relative.display()));
-            }
-        }
-        files.insert(name);
-    }
-    let mut problems = Vec::new();
-    if !strays.is_empty() {
-        problems.push(format!(
-            "VIEW_IMPLS にないファイルが `DocumentView` に `impl` を書いている:\n  {}\n\
-             新しい機能は自分のモジュールに自分の型を持ち、`DocumentView` のフィールドを 1 つ足す\
-             （手本は `invisibles.rs` の `InvisibleMarks`）。`impl DocumentView` は書かない。\
-             どうしても要るなら、VIEW_IMPLS に足して理由をコメントに書く",
-            strays.join("\n  ")
-        ));
-    }
-    let missing: Vec<&str> = VIEW_IMPLS
-        .iter()
-        .copied()
-        .filter(|name| !files.contains(*name))
-        .collect();
-    if !missing.is_empty() {
-        problems.push(format!(
-            "VIEW_IMPLS のファイルが `document_view` の中にない。名前を直すか、表から消す: {missing:?}"
-        ));
-    }
-    let stale: Vec<&str> = VIEW_IMPLS
-        .iter()
-        .copied()
-        .filter(|name| files.contains(*name) && !writers.contains(*name))
-        .collect();
-    if !stale.is_empty() {
-        problems.push(format!(
-            "VIEW_IMPLS のファイルが、もう `DocumentView` に `impl` を書いていない。表から消す: {stale:?}"
-        ));
-    }
-    assert!(problems.is_empty(), "{}", problems.join("\n\n"));
 }
 
 // ---- ファイルシステムに触ってよい所 ----

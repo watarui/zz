@@ -50,7 +50,6 @@ use zz_core::app::find::{
     BarState, COUNT_LIMIT, Field, FindBar, FindBarHighlight, FindEffect, FindEvent, FindNotice,
     VimSearchStep, count,
 };
-use zz_core::pattern::match_marks::MatchMark;
 use zz_core::pattern::{CaseSensitivity, Direction, Pattern, PatternKind};
 use zz_core::text::TextSource;
 use zz_core::user_text::UserText;
@@ -392,16 +391,6 @@ impl FindBarView {
     /// 状態機械（数えた一致・選んでいる一致を読む）
     pub fn machine(&self) -> &FindBar {
         &self.machine
-    }
-
-    /// 開いていれば、見えている行（`lines`）の一致。選んでいる一致を今いる一致にする（検索の一致の塗りが読む）
-    pub fn marks<T: TextSource + ?Sized>(
-        &self,
-        text: &T,
-        lines: Range<usize>,
-        limit: usize,
-    ) -> Vec<MatchMark> {
-        self.machine.marks(text, lines, limit)
     }
 
     /// 開いていて読める空でない検索語なら、一致の塗りを求める値（描くたびにバーを読まない画面が持つ）

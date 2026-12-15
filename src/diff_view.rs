@@ -1,7 +1,6 @@
 //! 差分ビューア（タブの 1 つ）。
 //!
-//! 状態は `zz-core` の [`Diff`]。差分は読み取り専用の文書として、一覧の画面（[`ListingView`]。文書の画面
-//! [`DocumentView::diff_listing`] か、設定 `[editor] text_pane` が既定のまま（`true`）ならテキストのタブ
+//! 状態は `zz-core` の [`Diff`]。差分は読み取り専用の文書として、一覧の画面（[`ListingView`]。テキストのタブ
 //! [`TextTab::diff_listing`](crate::text_tab::TextTab::diff_listing)）に入れて見せるので、カーソル・選択・コピー・
 //! Vim の移動・検索・ステータスバーがふつうのタブと同じに使える。
 //! ここは上のバー（比べる向き・並べ方・変更箇所だけ・折り返し）と、画面の組み立てを持つ:
@@ -25,9 +24,9 @@ use std::sync::Arc;
 
 use gpui_kit::component::{ActiveTheme, h_flex, v_flex};
 use gpui_kit::{
-    AnyElement, App, AppContext as _, Context, Entity, EventEmitter, FocusHandle,
-    InteractiveElement as _, IntoElement, ParentElement, Pixels, Render, Styled, Subscription,
-    Task, TestSupportExt as _, Window, div,
+    AnyElement, App, AppContext as _, Context, EventEmitter, FocusHandle, InteractiveElement as _,
+    IntoElement, ParentElement, Render, Styled, Subscription, Task, TestSupportExt as _, Window,
+    div,
 };
 use zz_core::app::diff::{
     self, Anchor, Diff, DiffLayout, DiffProgress, Granularity, Job, LineInfo, Listings,
@@ -40,7 +39,6 @@ use zz_core::transform::line_diff::Precision;
 use zz_core::vim::TabRequest;
 
 use crate::actions::{NextDiffChange, PreviousDiffChange, ToggleDiffLayout, ToggleDiffScope};
-use crate::document_view::DocumentView;
 use crate::host::Host;
 use crate::notices::Shown;
 
@@ -50,7 +48,6 @@ mod toolbar;
 #[cfg(test)]
 mod ui_tests;
 
-use self::listing_view::ListingKind;
 pub(crate) use self::listing_view::ListingView;
 use self::toolbar::{DiffToolbar, SoftWrapButton, toolbar};
 
@@ -95,15 +92,11 @@ pub struct DiffView {
     config: AppConfig,
     /// 一覧の画面に渡す外界（一覧は保存しないが、画面の作りは文書と同じ）
     host: Arc<dyn Host>,
-    /// 一覧の画面をどちらで作るか（作るときの設定で決め、設定を読み直しても替えない）
-    kind: ListingKind,
     /// ビューア全体のフォーカス（計算中はここに置く。一覧の画面はこの中にある）
     focus: FocusHandle,
     body: DiffBody,
     /// 画面からの知らせと、左右のスクロールの連動（画面を入れ替えるたびに付け直す）
     subscriptions: Vec<Subscription>,
-    /// 左右それぞれの、反映を待っているスクロール位置
-    awaited: [Option<Awaited>; 2],
     /// 左右に並べているとき、最後にフォーカスがあった側（その側のステータスバーを出す）
     focused_half: Half,
     /// 上下に並べているときの折り返し。ボタンで選ぶまでは設定に従う。
@@ -214,13 +207,11 @@ impl DiffView {
     ) -> Self {
         Self {
             diff,
-            kind: ListingKind::of(&config),
             config,
             host,
             focus: cx.focus_handle(),
             body,
             subscriptions: Vec::new(),
-            awaited: [None; 2],
             focused_half: Half::Left,
             soft_wrap: Override::FollowConfig,
             pending_soft_wrap: None,
@@ -287,28 +278,10 @@ impl DiffView {
         &self.diff
     }
 
-    /// 一覧を見せている文書の画面（ウインドウの画面を出さないテストで確かめる。テキストのタブで見せていれば空）
+    /// 一覧を見せているテキストのタブ（ウインドウの画面を出さないテストで確かめる）
     #[cfg(test)]
-    pub fn listing_views(&self) -> Vec<Entity<DocumentView>> {
-        self.views()
-            .into_iter()
-            .filter_map(|view| match view {
-                ListingView::Document(view) => Some(view),
-                ListingView::Text(_) => None,
-            })
-            .collect()
-    }
-
-    /// 一覧を見せているテキストのタブ（ウインドウの画面を出さないテストで確かめる。文書の画面で見せていれば空）
-    #[cfg(test)]
-    pub fn text_listings(&self) -> Vec<Entity<crate::text_tab::TextTab>> {
-        self.views()
-            .into_iter()
-            .filter_map(|view| match view {
-                ListingView::Document(_) => None,
-                ListingView::Text(tab) => Some(tab),
-            })
-            .collect()
+    pub fn text_listings(&self) -> Vec<gpui_kit::Entity<crate::text_tab::TextTab>> {
+        self.views().iter().map(|view| view.tab().clone()).collect()
     }
 
     /// 一覧を見せている画面の入力欄（検索バーなど）のどれかが、フォーカスを持って変換中か
@@ -364,7 +337,6 @@ impl DiffView {
         self.choose_pending_soft_wrap();
         if let Some((body, subscriptions)) = build(
             &mut self.diff,
-            self.kind,
             &self.config,
             &self.host,
             self.soft_wrap,
@@ -380,7 +352,6 @@ impl DiffView {
                 self.go_to_change(anchor, window, cx);
             }
         }
-        self.awaited = [None; 2];
         self.focused_half = Half::Left;
         cx.notify();
         drop(span);
@@ -397,7 +368,6 @@ impl DiffView {
         // 計算が済んだら、その結果と一緒に作った一覧を見せる
         self.reshaping = None;
         self.subscriptions.clear();
-        self.awaited = [None; 2];
         self.focused_half = Half::Left;
         self.on_selected(window, cx);
         cx.notify();
@@ -671,11 +641,9 @@ fn compute(job: Job, window: &mut Window, cx: &mut Context<DiffView>) -> Task<()
 
 /// 差分から画面を作る（計算中なら `None`）。上下なら、選んだ折り返し（`choice`）と設定と一覧の大きさから
 /// 決めた折り返し（大きい一覧は折り返さない）で作り、一覧の大きさを画面と一緒に持つ。左右なら行の高さをそろえるために折り返さずに作り、スクロールを
-/// 連動させる。折り返しは作るときに渡す（作ったあと最初に配置する前に変えると、エディタコンポーネントが幅 0 で
-/// 全文を折り返す。[`DocumentView::diff_listing`]）。一覧の画面は `kind` で作る
+/// 連動させる。折り返しは作るときに渡す
 fn build(
     diff: &mut Diff,
-    kind: ListingKind,
     config: &AppConfig,
     host: &Arc<dyn Host>,
     choice: Override,
@@ -685,7 +653,7 @@ fn build(
     let mut listing_view =
         |listing: zz_core::app::diff::Listing, wrap: bool, cx: &mut Context<DiffView>| {
             let (config, host) = (config.clone(), host.clone());
-            ListingView::new(kind, config, host, listing, wrap, window, cx)
+            ListingView::new(config, host, listing, wrap, window, cx)
         };
     // ふつうは裏で作ってある（計算か、並べ方の切り替えのあとに）。計算中に並べ方を切り替えたときなどは、ここで作る
     let listings = {
@@ -733,31 +701,6 @@ enum Half {
     Right,
 }
 
-impl Half {
-    fn index(self) -> usize {
-        match self {
-            Self::Left => 0,
-            Self::Right => 1,
-        }
-    }
-
-    fn other(self) -> Self {
-        match self {
-            Self::Left => Self::Right,
-            Self::Right => Self::Left,
-        }
-    }
-}
-
-/// 相手に設定したスクロール位置が反映されるのを待っている状態（文書の画面）
-#[derive(Clone, Copy)]
-struct Awaited {
-    /// 設定した位置
-    target: Pixels,
-    /// 設定する前の位置（反映されるまで、読むとこれが返る）
-    before: Pixels,
-}
-
 /// `half` の画面がスクロールしたら、相手も同じ位置にする（左右は同じ行数なので行がそろう）
 fn follow_scroll(half: Half, view: &ListingView, cx: &mut Context<DiffView>) -> Subscription {
     view.watch_scroll(move |this, cx| this.scrolled(half, cx), cx)
@@ -773,62 +716,12 @@ impl DiffView {
             Half::Left => (left, right),
             Half::Right => (right, left),
         };
-        match (source, target) {
-            (ListingView::Document(source), ListingView::Document(target)) => {
-                let (source, target) = (source.clone(), target.clone());
-                self.follow_document_scroll(half, &source, &target, cx);
-            }
-            // テキストのタブは、いちばん上の行をそろえる（スクロール位置はすぐ変わるので、待たない）
-            (ListingView::Text(source), ListingView::Text(target)) => {
-                let line = source.read(cx).top_line(cx);
-                if target.read(cx).top_line(cx) != line {
-                    target.update(cx, |target, cx| target.scroll_to_line(line, cx));
-                }
-            }
-            // 左右は同じ種類の画面で作る
-            (ListingView::Document(_), ListingView::Text(_))
-            | (ListingView::Text(_), ListingView::Document(_)) => {}
+        // いちばん上の行をそろえる（スクロール位置はすぐ変わるので、待たない）
+        let (source, target) = (source.tab(), target.tab());
+        let line = source.read(cx).top_line(cx);
+        if target.read(cx).top_line(cx) != line {
+            target.update(cx, |target, cx| target.scroll_to_line(line, cx));
         }
-    }
-
-    /// 文書の画面 `source`（`half` の側）がスクロールしたら、`target` を同じ位置にする。
-    ///
-    /// エディタコンポーネントのスクロール位置の設定は次の描画で反映され、それまでは読むと前の位置が返る。
-    /// 相手に設定した直後の「変わった」という知らせで前の位置を書き戻すと、互いに追いかけ合って
-    /// 止まらなくなるので、設定した位置が反映されるまでの知らせは無視する
-    fn follow_document_scroll(
-        &mut self,
-        half: Half,
-        source: &Entity<DocumentView>,
-        target: &Entity<DocumentView>,
-        cx: &mut Context<Self>,
-    ) {
-        let y = source.read(cx).editor().read(cx).scroll_offset().y;
-        if let Some(awaited) = self.awaited[half.index()] {
-            if y == awaited.target {
-                self.awaited[half.index()] = None;
-                return;
-            }
-            if y == awaited.before {
-                return;
-            }
-            // 待っている間に自分でスクロールした
-            self.awaited[half.index()] = None;
-        }
-        let target = target.read(cx).editor().clone();
-        let current = target.read(cx).scroll_offset();
-        if current.y == y {
-            return;
-        }
-        self.awaited[half.other().index()] = Some(Awaited {
-            target: y,
-            before: current.y,
-        });
-        target.update(cx, |target, cx| {
-            let mut next = current;
-            next.y = y;
-            target.set_scroll_offset(next, cx);
-        });
     }
 }
 
@@ -844,7 +737,7 @@ impl Render for DiffView {
                     Half::Left => left,
                     Half::Right => right,
                 };
-                Some(view.render_status_bar(window, cx))
+                Some(view.render_status_bar(cx))
             }
         };
         let body: AnyElement = match &self.body {

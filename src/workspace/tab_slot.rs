@@ -31,7 +31,6 @@ use zz_core::message;
 use zz_core::syntax::Languages;
 use zz_core::text::StringText;
 
-use crate::document_view::DocumentView;
 use crate::host::{SessionTab, SessionText, SessionTextRead, TextFile};
 use crate::tab_content::TabContent;
 use crate::text_tab::TextTab;
@@ -73,8 +72,6 @@ pub(super) enum LoadingFor {
 
 /// タブの中身のありか（ファイルの検索のプレビューに見せる）
 pub(super) enum TabText {
-    /// 文書の画面を作ってある
-    View(Entity<DocumentView>),
     /// テキストのタブを作ってある
     Text(Entity<TextTab>),
     /// まだ画面を作っていないタブの、保存しておいた本文（ファイルにある本文は先頭だけ）
@@ -363,13 +360,6 @@ impl TabSlot {
                 ..
             } => view.read(cx).tab_title().label().into_owned(),
             Self::Shown {
-                content: TabContent::Document(view),
-                ..
-            } => {
-                let name = view.read(cx).tab_name(cx);
-                name.tab_title().label().into_owned()
-            }
-            Self::Shown {
                 content: TabContent::Text(tab),
                 ..
             } => {
@@ -482,11 +472,10 @@ impl TabSlot {
     }
 
     /// ファイルの検索のプレビューに見せる中身（差分ビューアと、本文を持っていないまだ作っていないタブは `None`）。
-    /// ファイルを開いている途中の読み込み中の表示は、中身をまだ持たないので空の中身（文書の画面の仮の画面と同じ）
+    /// ファイルを開いている途中の読み込み中の表示は、中身をまだ持たないので空の中身
     pub(super) fn tab_text(&self) -> Option<TabText> {
         match self {
             Self::Shown { content, .. } => match content {
-                TabContent::Document(view) => Some(TabText::View(view.clone())),
                 TabContent::Text(tab) => Some(TabText::Text(tab.clone())),
                 TabContent::Loading(_) => Some(TabText::Loading),
                 TabContent::Diff(_) => None,

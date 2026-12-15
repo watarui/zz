@@ -1,9 +1,8 @@
-//! テキストのタブ（設定 `text_pane`）で開くとき、どの開き方でも文書の画面（`DocumentView`）を作らないこと。
+//! どの開き方でも、ファイル・無題のタブ・キーの一覧はテキストのタブで、差分の一覧もテキストのタブで開くこと。
 //!
 //! 開き方ごとに `#[test]` を 1 つ置く。開いたあとで、選んでいるタブがテキストのタブか差分のタブであることと、
-//! ウインドウが文書の画面を 1 つも作っていないこと（読み込み中の途中も。ウインドウが作った数で見る）、どのタブも
-//! 文書の画面でなく、差分のタブの一覧もテキストのタブであることを確かめる。読み込み中の表示のふるまいは
-//! `text_pane_loading_tests` にある。
+//! 差分のタブの一覧がテキストのタブであることを確かめる。読み込み中の表示のふるまいは `text_pane_loading_tests`
+//! にある。
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -31,52 +30,19 @@ use crate::workspace::Workspace;
 enum Selected {
     Text,
     Diff,
-    /// 読み込み中の表示・文書の画面・まだ画面を作っていないタブ
+    /// 読み込み中の表示・まだ画面を作っていないタブ
     Other,
 }
 
-/// 選んでいるタブが `expected` で、ウインドウが文書の画面を 1 つも作っておらず（作った数・今あるタブ・差分のタブの
-/// 一覧のどれも 0）、差分のタブの一覧はテキストのタブか
+/// 選んでいるタブが `expected` で、差分のタブなら一覧がテキストのタブか
 fn assert_selected(workspace: &Entity<Workspace>, cx: &mut VisualTestContext, expected: Selected) {
-    let (selected, made, documents, document_listings, text_listings) =
-        workspace.read_with(cx, |workspace, cx| {
-            let selected = match workspace.selected_content() {
-                Some(TabContent::Text(_)) => Selected::Text,
-                Some(TabContent::Diff(_)) => Selected::Diff,
-                Some(TabContent::Document(_) | TabContent::Loading(_)) | None => Selected::Other,
-            };
-            let contents: Vec<_> = workspace
-                .contents_in_order()
-                .map(|(_, content)| content.clone())
-                .collect();
-            let documents = contents
-                .iter()
-                .filter(|content| matches!(content, TabContent::Document(_)))
-                .count();
-            let diffs = contents.iter().filter_map(|content| match content {
-                TabContent::Diff(view) => Some(view.read(cx)),
-                TabContent::Document(_) | TabContent::Text(_) | TabContent::Loading(_) => None,
-            });
-            let (document_listings, text_listings) = diffs.fold((0, 0), |(docs, texts), view| {
-                (
-                    docs + view.listing_views().len(),
-                    texts + view.text_listings().len(),
-                )
-            });
-            (
-                selected,
-                workspace.document_views_made,
-                documents,
-                document_listings,
-                text_listings,
-            )
+    let (selected, text_listings) =
+        workspace.read_with(cx, |workspace, cx| match workspace.selected_content() {
+            Some(TabContent::Text(_)) => (Selected::Text, 0),
+            Some(TabContent::Diff(view)) => (Selected::Diff, view.read(cx).text_listings().len()),
+            Some(TabContent::Loading(_)) | None => (Selected::Other, 0),
         });
     assert_eq!(selected, expected);
-    assert_eq!(
-        (made, documents, document_listings),
-        (0, 0, 0),
-        "文書の画面を作った数・今ある文書の画面のタブ・差分のタブの文書の画面の一覧"
-    );
     if expected == Selected::Diff {
         assert!(text_listings > 0, "差分のタブの一覧はテキストのタブ");
     }

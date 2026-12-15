@@ -38,8 +38,6 @@ enum Kind {
     Text,
     /// 読み込み中の表示
     Loading,
-    /// 文書の画面
-    Document,
     /// 差分のタブ
     Diff,
     /// まだ画面を作っていない後回しのタブ
@@ -55,7 +53,6 @@ fn kind(workspace: &Entity<Workspace>, cx: &mut VisualTestContext, id: u128) -> 
             TabSlot::Shown { content, .. } | TabSlot::Loading { content, .. } => match content {
                 TabContent::Text(_) => Kind::Text,
                 TabContent::Loading(_) => Kind::Loading,
-                TabContent::Document(_) => Kind::Document,
                 TabContent::Diff(_) => Kind::Diff,
             },
         })
@@ -73,7 +70,7 @@ fn text_of(workspace: &Entity<Workspace>, cx: &mut VisualTestContext, id: u128) 
     workspace.read_with(cx, |workspace, cx| {
         match workspace.content(TabId::new(id))? {
             TabContent::Text(tab) => Some(tab.read(cx).text()),
-            TabContent::Loading(_) | TabContent::Document(_) | TabContent::Diff(_) => None,
+            TabContent::Loading(_) | TabContent::Diff(_) => None,
         }
     })
 }
@@ -95,7 +92,7 @@ fn selected_loading(
             let notice = view.shown_notice().map(|(text, _)| text.to_string());
             Some((view.file_work(), notice))
         }
-        TabContent::Text(_) | TabContent::Document(_) | TabContent::Diff(_) => None,
+        TabContent::Text(_) | TabContent::Diff(_) => None,
     })
 }
 

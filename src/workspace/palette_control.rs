@@ -36,7 +36,7 @@ pub(super) enum PaletteScope {
     /// すべてを検索
     Everywhere,
     Themes,
-    /// Vim の `:`。`:` を押したタブ（実行・取り消しを渡す先。文書の画面かテキストのタブ）
+    /// Vim の `:`。`:` を押したテキストのタブ（実行・取り消しを渡す先）
     Ex(TabContent),
 }
 
@@ -150,7 +150,7 @@ impl Workspace {
         let others = self.other_documents(cx);
         let scope = match self.selected_content() {
             Some(TabContent::Diff(_)) => palette_entries::PaletteGroupScope::Diff,
-            Some(TabContent::Document(_) | TabContent::Text(_) | TabContent::Loading(_)) | None => {
+            Some(TabContent::Text(_) | TabContent::Loading(_)) | None => {
                 palette_entries::PaletteGroupScope::Document { others: &others }
             }
         };
@@ -292,9 +292,6 @@ impl Workspace {
         log::debug!("palette.closed by={}", by.name());
         match open.scope {
             // Vim の `:` を開いていたら、Vim のコマンドラインも閉じる（実行するときは [`Self::submit_ex`]）
-            PaletteScope::Ex(TabContent::Document(view)) => {
-                view.update(cx, |view, cx| view.cancel_ex_palette(window, cx));
-            }
             PaletteScope::Ex(TabContent::Text(tab)) => {
                 tab.update(cx, |tab, cx| tab.cancel_ex_palette(window, cx));
             }
@@ -327,9 +324,6 @@ impl Workspace {
         self.focus_selected(window, cx);
         cx.notify();
         match tab {
-            TabContent::Document(view) => {
-                view.update(cx, |view, cx| view.submit_ex_palette(text, window, cx));
-            }
             TabContent::Text(tab) => {
                 tab.update(cx, |tab, cx| tab.submit_ex_palette(text, window, cx));
             }
@@ -350,9 +344,6 @@ impl Workspace {
                 window.defer(cx, move |window, cx| window.dispatch_action(action, cx));
             }
             palette_entries::Run::Document(event) => match self.selected_content().cloned() {
-                Some(TabContent::Document(view)) => {
-                    view.update(cx, |view, cx| view.send_document(event, window, cx));
-                }
                 Some(TabContent::Text(tab)) => {
                     tab.update(cx, |tab, cx| tab.send_document(event, window, cx));
                 }
@@ -362,9 +353,6 @@ impl Workspace {
             },
             palette_entries::Run::Compare(with) => self.compare(with, window, cx),
             palette_entries::Run::File(op) => match self.selected_content().cloned() {
-                Some(TabContent::Document(view)) => {
-                    view.update(cx, |view, cx| view.file_op(op, window, cx));
-                }
                 Some(TabContent::Text(tab)) => {
                     tab.update(cx, |tab, cx| tab.file_op(op, window, cx));
                 }

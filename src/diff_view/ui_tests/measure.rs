@@ -201,7 +201,7 @@ fn measure_huge_diff(cx: &mut TestAppContext) {
 /// 一覧の画面の折り返しの状態（上下なら 1 つ、左右なら左・右）
 fn listing_soft_wraps(view: &Entity<DiffView>, cx: &mut VisualTestContext) -> Vec<bool> {
     view.read_with(cx, |view, cx| {
-        view.listing_views()
+        view.text_listings()
             .iter()
             .map(|listing| listing.read(cx).soft_wraps())
             .collect()
@@ -330,9 +330,9 @@ fn measure_toggles(cx: &mut TestAppContext, old: String, new: String) {
     render(cx);
     let (status, rows) = view.read_with(cx, |view, cx| {
         let rows = view
-            .listing_views()
+            .text_listings()
             .first()
-            .map_or(0, |listing| listing.read(cx).text(cx).lines().count());
+            .map_or(0, |listing| listing.read(cx).text().lines().count());
         (view.diff().status(), rows)
     });
     eprintln!(

@@ -38,8 +38,8 @@ use gpui_kit::component::{
     Theme, ThemeConfig as ThemeFile, ThemeMode, ThemeRegistry, try_parse_color,
 };
 use gpui_kit::{
-    App, Font, FontFallbacks, FontWeight, Global, Hsla, Rgba, SharedString, Styled,
-    TextRenderingMode, Window, font, px, rgb,
+    App, FontFallbacks, FontWeight, Global, Hsla, Rgba, SharedString, Styled, TextRenderingMode,
+    Window, font, px, rgb,
 };
 use zz_core::config::mode_colors::{self, Badge, PerMode, TextColors};
 use zz_core::config::{
@@ -715,16 +715,6 @@ fn heading_weight(body: FontWeight) -> FontWeight {
 /// 本文のフォントにない字を借りるフォント（当てる前と、ほかの OS で借り先を書いていなければ `None`）
 fn mono_font_fallbacks(cx: &App) -> Option<FontFallbacks> {
     cx.try_global::<MonoFontExtras>()?.fallbacks.clone()
-}
-
-/// 本文のフォント（テーマの等幅フォントと、設定の太さ・字を借りるフォント）。エディタコンポーネントの外で本文の字を
-/// 描くとき（カーソルの下の字・改行の印・差分の行番号）に使い、エディタコンポーネントが描く本文と同じ形にする
-pub fn mono_font(cx: &App) -> Font {
-    Font {
-        weight: mono_font_weight(cx),
-        fallbacks: mono_font_fallbacks(cx),
-        ..font(Theme::global(cx).mono_font_family.clone())
-    }
 }
 
 /// テーマの等幅フォントで字を書く要素（エディタコンポーネント・表・キーの名前）に、本文のフォントにない字を

@@ -262,11 +262,6 @@ impl Notices {
         self.board.text()
     }
 
-    /// 出ている知らせが誤りか
-    pub(crate) fn shows_error(&self) -> bool {
-        self.board.shows_error()
-    }
-
     /// 出ている知らせの文と重さ
     pub(crate) fn shown(&self) -> Option<(&str, Severity)> {
         let text = self.board.text()?;

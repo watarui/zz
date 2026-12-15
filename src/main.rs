@@ -1,7 +1,7 @@
 //! zz の画面（Imperative Shell）。
 //!
 //! - [`workspace`] — ウインドウ（タイトルバーのタブ）
-//! - [`document_view`] — タブ 1 つ分の画面（エディタ・Vim・ステータスバー）
+//! - [`text_tab`] — タブ 1 つ分の画面（本文の画面・Vim・ステータスバー）
 //! - [`actions`] — ウインドウが受ける Action（タブの画面・メニュー・キーの割り当てからも送る）
 //! - [`registry`] — コマンドの表（ID・Action・既定のキー・パレットとメニューバーの項目。
 //!   キーの割り当て・パレット・メニューバーはここから作る）
@@ -26,7 +26,6 @@ mod assets;
 mod body_menu;
 mod diff_colors;
 mod diff_view;
-mod document_view;
 mod ex_palette;
 mod external_command;
 mod find_bar;
