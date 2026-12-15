@@ -203,9 +203,12 @@ impl TextTab {
         let mut editor = HeadlessEditor::new(text, cursor, settings);
         // Vim に渡した Event と反応を、文書の画面と同じ行でログに書く（`ex.handled`・`ex.ran`・`vim.handled`）
         editor.on_vim_handled(crate::logger::vim_handled);
-        // Normal モードにして、カーソルを置ける位置に直す（返る依頼はない）
-        let _ = editor.handle(Event::Activated);
         editor.set_key_style(config.keymap);
+        // Vim を使うなら、Normal モードにして、カーソルを置ける位置に直す（返る依頼はない）。Vim を切っていれば、
+        // 行の終わり（改行の前）にも置けるので、置いたままにする
+        if config.keymap == KeyStyle::Vim {
+            let _ = editor.handle(Event::Activated);
+        }
         let options = pane_options(&document, &config);
         // 変更箇所の印は、開いた時点のテキストと比べる（無題のタブは比べない）。保存したら保存した中身、読み直したら
         // 読んだ中身と比べ直す

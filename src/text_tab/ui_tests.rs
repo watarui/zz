@@ -391,6 +391,32 @@ fn a_position_places_the_cursor_of_a_new_text_tab(cx: &mut TestAppContext) {
     assert!(shown.iter().any(|line| line == "250"), "{shown:?}");
 }
 
+/// Vim を切っていれば、開いていないファイルを行の長さを超える列で開くと、カーソルは行の終わり（改行の前）。Vim を
+/// 使うなら、Normal モードで置ける位置（行の最後の文字）
+#[gpui_kit::test]
+fn a_column_past_the_end_puts_the_cursor_at_the_end_of_the_line_without_vim(
+    cx: &mut TestAppContext,
+) {
+    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "one\ntwo\n"));
+    let config = AppConfig {
+        keymap: KeyStyle::Plain,
+        ..text_pane_config()
+    };
+    let (workspace, cx) = open_window(cx, &host, None, config);
+    open_arguments(&workspace, cx, &["/w/a.txt:1:99"]);
+    let tab = selected_tab(&workspace, cx);
+    assert_eq!(cursor(&tab, cx), 3, "{}", summary(&tab, cx));
+}
+
+#[gpui_kit::test]
+fn a_column_past_the_end_is_the_last_character_with_vim(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "one\ntwo\n"));
+    let (workspace, cx) = open_window(cx, &host, None, text_pane_config());
+    open_arguments(&workspace, cx, &["/w/a.txt:1:99"]);
+    let tab = selected_tab(&workspace, cx);
+    assert_eq!(cursor(&tab, cx), 2, "{}", summary(&tab, cx));
+}
+
 /// 中身のある無題のテキストのタブは、閉じる前に尋ねる
 #[gpui_kit::test]
 fn closing_a_text_tab_with_text_asks_first(cx: &mut TestAppContext) {
