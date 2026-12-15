@@ -544,7 +544,7 @@ fn reverting_where_no_mark_is_tells_so(cx: &mut TestAppContext) {
     );
 }
 
-/// プレビューの間は、印の行でも戻さない（本文が隠れている）
+/// プレビューの間は、印の行でも戻さず、知らせもしない（本文が隠れている）
 #[gpui_kit::test]
 fn reverting_does_nothing_in_a_preview(cx: &mut TestAppContext) {
     let (tab, cx) = open_head_file(
@@ -559,6 +559,7 @@ fn reverting_does_nothing_in_a_preview(cx: &mut TestAppContext) {
     act(cx, TogglePreview);
     act(cx, RevertChange);
     assert_eq!(text(&tab, cx), "# A\n\nX\n");
+    assert_eq!(message(&tab, cx), None, "止めたとも知らせない");
     act(cx, TogglePreview);
     act(cx, RevertChange);
     assert_eq!(text(&tab, cx), "# A\n\nb\n", "テキストに戻せば戻す");
