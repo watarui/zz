@@ -10,11 +10,14 @@
 //! 言語が Markdown なら、本文の画面の上に、文書の画面と同じプレビューを重ねて出せる（[`preview`]）。CSV / TSV なら、
 //! 本文の画面の代わりに、文書の画面と同じ表を出せる（[`table`]）。
 //!
+//! 差分のタブの一覧の画面にもなる（[`TextTab::diff_listing`]。一覧だけの決まりは [`diff_listing`]）。
+//!
 //! 本文の上に、文書の画面と同じ検索・置換バーを出す（[`find`]）。画面の下に、文書の画面と同じステータスバーを出す
 //! （[`status_bar`]）。モード表示の右には、打っているコマンドライン（`:` `/` `?`）か、最後の知らせ
 //! （[`MessageLine`]）を出す。
 
 mod actions;
+mod diff_listing;
 mod effects;
 mod find;
 mod ime;
@@ -85,6 +88,8 @@ pub struct TextTab {
     body: preview::Body,
     /// 今の世代の全文の写し（全文を 1 つの文字列で使う処理は、ここから借りる）
     text_copy: text_copy::TextCopy,
+    /// ファイルか、差分の一覧か（[`diff_listing`]）
+    role: diff_listing::Role,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -216,6 +221,7 @@ impl TextTab {
             find,
             body: preview::Body::Text,
             text_copy: text_copy::TextCopy::default(),
+            role: diff_listing::Role::File,
             _subscriptions: vec![
                 interceptor,
                 mouse,
@@ -310,7 +316,7 @@ impl TextTab {
         Some((snapshot, text, self.editor.shown_cursor()))
     }
 
-    /// いちばん上に見えている行（セッションに残す）
+    /// いちばん上に見えている行（セッションに残す・左右に並べた差分の一覧をそろえる）
     pub fn top_line(&self, cx: &App) -> usize {
         self.pane.read(cx).top_line()
     }
@@ -344,10 +350,10 @@ impl TextTab {
             .vim_settings(&config, crate::registry::leader(&config));
         self.editor.set_settings(settings);
         self.editor.set_key_style(config.keymap);
-        let options = pane_options(&self.document, &config);
+        self.config = config;
+        let options = self.pane_options();
         self.pane
             .update(cx, |pane, cx| pane.set_options(options, cx));
-        self.config = config;
         crate::table_pane::sync_table_settings(self, cx);
         // 設定で表で見せるかが変わったかもしれない
         self.sync_body(window, cx);
@@ -363,7 +369,7 @@ impl TextTab {
     }
 
     /// 本文の画面にフォーカスがあるか
-    fn has_focus(&self, window: &Window, cx: &App) -> bool {
+    pub fn has_focus(&self, window: &Window, cx: &App) -> bool {
         self.pane
             .read(cx)
             .focus_handle()
@@ -550,7 +556,7 @@ fn pane_options(document: &Document, config: &AppConfig) -> PaneOptions {
 
 impl Render for TextTab {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let status_bar = self.render_status_bar(cx);
+        let status_bar = self.owns_status_bar().then(|| self.render_status_bar(cx));
         let find_bar = self.render_find_bar(cx);
         let filter_bar = crate::table_pane::render_filter_bar(self, cx);
         let sort_bar = crate::table_pane::render_sort_bar(self, cx);
@@ -577,7 +583,7 @@ impl Render for TextTab {
             .children(filter_bar)
             .children(sort_bar)
             .child(body)
-            .child(status_bar)
+            .children(status_bar)
     }
 }
 

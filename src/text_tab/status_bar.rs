@@ -92,7 +92,8 @@ impl TextTab {
         (text, severity)
     }
 
-    /// ステータスバーに出す位置（`行:列`。描いているカーソルの所で数える）。表を出していればセルの名前（`B11`）
+    /// ステータスバーに出す位置（`行:列`。描いているカーソルの所で数える）。表を出していればセルの名前（`B11`）。
+    /// 差分の一覧なら、行は一覧の行が指すファイルの行（ファイルの行でなければ何も出さない）
     pub(super) fn position(&self, cx: &App) -> String {
         if let Some(pane) = self.table() {
             return pane.read(cx).position();
@@ -108,7 +109,8 @@ impl TextTab {
             .status
             .position
             .get(at, |at| line_and_column(text, at.offset, at.tab_width));
-        format!("{line}:{column}")
+        self.shown_line(line)
+            .map_or_else(String::new, |line| format!("{line}:{column}"))
     }
 
     /// ステータスバーに出す選択の要約（選んでいなければ `None`）。Vim の矩形選択の間は出さない（主の選択は矩形の
@@ -144,8 +146,8 @@ impl TextTab {
         summary.message().map(|message| message.to_string())
     }
 
-    /// ステータスバー
-    pub(super) fn render_status_bar(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    /// ステータスバー（差分を左右に並べるときは、差分のタブがフォーカスのある側のものを描く）
+    pub fn render_status_bar(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let summary = self.selection_summary(cx).map(|summary| {
             div()
                 .id(SUMMARY_ID)
@@ -163,14 +165,19 @@ impl TextTab {
         } else {
             StatusBody::Text
         };
-        let items = crate::status_parts::document_items(
-            &self.document,
-            &self.config,
-            body,
-            Reopen::Unavailable,
-            Self::send_document,
-            cx,
-        );
+        // 差分の一覧は保存するファイルではないので、言語・改行コード・文字コードなどのメニューは出さない
+        let items = if self.is_diff_listing() {
+            Vec::new()
+        } else {
+            crate::status_parts::document_items(
+                &self.document,
+                &self.config,
+                body,
+                Reopen::Unavailable,
+                Self::send_document,
+                cx,
+            )
+        };
         let left = self.render_status_left(cx);
         let theme = cx.theme();
         // 右側は、要約の分だけ縮められる。位置とメニューは縮めない

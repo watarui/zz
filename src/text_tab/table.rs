@@ -46,6 +46,10 @@ impl TextTab {
     /// 表示が移るとき、プレビューから表へは、プレビューをしまってから表を出す。表からプレビューへは、表をしまって
     /// （テキストに戻して）からプレビューを出す
     pub(super) fn sync_body(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // 差分の一覧は、プレビューにも表にもしない
+        if self.is_diff_listing() {
+            return;
+        }
         self.sync_preview(window, cx);
         let shown = self.shows_table();
         self.sync_table(window, cx);

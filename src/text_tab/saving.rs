@@ -67,8 +67,12 @@ impl TextTab {
         self.save_checked(AfterSave::Stay, SaveForce::OtherChanges, window, cx);
     }
 
-    /// 保存先を尋ねて保存する
+    /// 保存先を尋ねて保存する（差分の一覧なら止める）
     pub fn save_as(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.refuses_to_save() {
+            cx.notify();
+            return;
+        }
         self.ask_and_save(AfterSave::Stay, Overwrite::Unforced, window, cx);
     }
 
@@ -179,7 +183,8 @@ impl TextTab {
         .detach();
     }
 
-    /// 保存して、保存できたら `after` をする。保存先がなければ尋ねる。書いている途中・変換の途中なら預かる
+    /// 保存して、保存できたら `after` をする。保存先がなければ尋ねる。書いている途中・変換の途中なら預かる。
+    /// 差分の一覧なら書かない（`:wq` は、失うものがないので閉じる）
     fn save_checked(
         &mut self,
         after: AfterSave,
@@ -187,6 +192,14 @@ impl TextTab {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.is_diff_listing() && after == AfterSave::Close {
+            cx.emit(TextTabEvent::CloseRequested);
+            return;
+        }
+        if self.refuses_to_save() {
+            cx.notify();
+            return;
+        }
         let Some(path) = self.document.path().map(Path::to_path_buf) else {
             self.ask_and_save(after, force.overwrite(), window, cx);
             return;
@@ -265,6 +278,9 @@ impl TextTab {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.refuses_to_save() {
+            return;
+        }
         let path = self.resolve_name(name);
         let condition = WriteIf::vacant_unless_forced(overwrite);
         self.save_to_path(path, condition, overwrite, AfterSave::Stay, window, cx);
@@ -279,6 +295,9 @@ impl TextTab {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.refuses_to_save() {
+            return;
+        }
         if self.document.path().is_none() {
             self.save_as_name(name, overwrite, window, cx);
             return;

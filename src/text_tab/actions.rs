@@ -69,7 +69,7 @@ impl TextTab {
     /// Vim の Visual モードなら、写す前に Vim に知らせる（次のキーの前に読み戻したとき、Vim のキーで写したときの
     /// 種類でレジスタに入れる）
     fn copy(&mut self, cx: &mut Context<Self>) {
-        let Some(text) = self.editor.copied_text() else {
+        let Some(text) = self.copied_text() else {
             return;
         };
         self.editor.selection_copied();

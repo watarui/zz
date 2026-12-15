@@ -324,7 +324,7 @@ impl TextTab {
         if reveal {
             self.pane.update(cx, super::TextPane::reveal_cursor);
         }
-        let options = super::pane_options(&self.document, &self.config);
+        let options = self.pane_options();
         self.pane
             .update(cx, |pane, cx| pane.set_options(options, cx));
         cx.notify();

@@ -70,8 +70,10 @@ impl TextTab {
                 let severity = Severity::of_error(notice.is_error());
                 self.set_notice(notice.to_string(), severity);
             }
-            VimEffect::CopyToClipboard { text, .. } => {
-                cx.write_to_clipboard(ClipboardItem::new_string(text.into_inner()));
+            // 差分の一覧なら、写さない行を除いて写す
+            VimEffect::CopyToClipboard { text, from } => {
+                let text = self.yanked_text(text.into_inner(), &from);
+                cx.write_to_clipboard(ClipboardItem::new_string(text));
                 self.clipboard = ClipboardState::Unread;
             }
             VimEffect::Close => cx.emit(TextTabEvent::CloseRequested),

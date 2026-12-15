@@ -200,6 +200,22 @@ fn breaking_a_line_with_a_strip_out_of_the_text_does_not_panic() {
 }
 
 /// 描くカーソルは、Visual モードなら選択の動く側の端の文字、ほかは選択の頭
+/// 渡した変更の始まりの行へ `]c` `[c` で動く（渡さなければ動かない）
+#[test]
+fn bracket_c_moves_to_the_change_starts_given() {
+    let mut editor = editor("a\nb\nc\nd\ne\n");
+    keys(&mut editor, "]c");
+    assert_eq!(editor.shown_cursor(), 0);
+    editor.set_change_starts(vec![1, 3]);
+    assert_eq!(editor.change_starts(), [1, 3]);
+    keys(&mut editor, "]c");
+    assert_eq!(editor.text().line_of(editor.shown_cursor()), 1);
+    keys(&mut editor, "]c");
+    assert_eq!(editor.text().line_of(editor.shown_cursor()), 3);
+    keys(&mut editor, "[c");
+    assert_eq!(editor.text().line_of(editor.shown_cursor()), 1);
+}
+
 #[test]
 fn shown_cursor_is_the_moving_end_in_visual_mode() {
     let mut editor = editor("abc\n");

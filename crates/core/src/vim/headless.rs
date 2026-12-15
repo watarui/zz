@@ -498,6 +498,17 @@ impl HeadlessEditor {
         }
     }
 
+    /// 変更の始まりの行（0 始まり、昇順）を替える。`]c` `[c` の行き先（差分の一覧なら、一覧の変更の始まり）
+    pub fn set_change_starts(&mut self, starts: Vec<usize>) {
+        self.changes = starts;
+    }
+
+    /// 変更の始まりの行（`]c` `[c` の行き先。[`Self::set_change_starts`] で渡したもの）
+    #[must_use]
+    pub fn change_starts(&self) -> &[usize] {
+        &self.changes
+    }
+
     /// 前に取り出してからのテキストの変更の一覧（[`TextBuffer::take_changes`]。Shell は描く前に取り出し、表示の
     /// キャッシュと色分けに渡す）
     pub fn take_changes(&mut self) -> TextChanges {
