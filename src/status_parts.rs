@@ -153,7 +153,7 @@ pub fn mode_badge(mode: Option<ModeKind>, cx: &App) -> impl IntoElement + use<> 
 
 /// 本文をどう見せているか（右側の項目が変わる）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum BodyKind {
+pub enum StatusBody {
     /// テキスト（プレビューも含む）。折り返しの切り替えを出す
     Text,
     /// 表。折り返さないので折り返しの切り替えは出さず、言語のメニューは表のほうを選んだ印にする
@@ -184,7 +184,7 @@ impl<T> Copy for Reopen<T> {}
 pub fn document_items<T: 'static>(
     document: &Document,
     config: &AppConfig,
-    body: BodyKind,
+    body: StatusBody,
     reopen: Reopen<T>,
     send: SendDocument<T>,
     cx: &mut Context<T>,
@@ -205,7 +205,7 @@ pub fn document_items<T: 'static>(
             }))
             .into_any_element(),
     );
-    if body == BodyKind::Text {
+    if body == StatusBody::Text {
         let soft_wraps = document.soft_wraps(config);
         let (wrap_icon, tooltip) = if soft_wraps {
             (
@@ -229,7 +229,7 @@ pub fn document_items<T: 'static>(
         );
     }
     // CSV / TSV は、表（CSV）か色分けしたテキスト（CSV (Text View)）かも、言語のメニューで選ぶ
-    let language = LanguageChoice::of(document.language(), body == BodyKind::Table);
+    let language = LanguageChoice::of(document.language(), body == StatusBody::Table);
     items.push(language_menu(language, this.clone(), send));
     items.push(line_ending_menu(
         document.line_ending_status(),

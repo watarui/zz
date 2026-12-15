@@ -16,7 +16,7 @@ use super::notices::Shown;
 use super::{Body, DocumentView};
 use crate::host::LoadError;
 use crate::prompt;
-use crate::status_parts::{BodyKind, Reopen};
+use crate::status_parts::{Reopen, StatusBody};
 
 /// ファイルに触れる操作（メニューとコマンドパレットから）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -236,8 +236,8 @@ impl DocumentView {
             return Vec::new();
         }
         let body = match self.body {
-            Body::Table { .. } => BodyKind::Table,
-            Body::Text | Body::DiffListing(_) | Body::Preview(_) => BodyKind::Text,
+            Body::Table { .. } => StatusBody::Table,
+            Body::Text | Body::DiffListing(_) | Body::Preview(_) => StatusBody::Text,
         };
         let reopen = Reopen::Offered(|view: &mut Self, encoding, window, cx| {
             view.file_op(FileOp::Reopen(encoding), window, cx);

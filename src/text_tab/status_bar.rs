@@ -26,7 +26,7 @@ use zz_core::text::TextSource as _;
 use zz_core::vim::ModeKind;
 
 use super::TextTab;
-use crate::status_parts::{BodyKind, CountedAt, Memo, Reopen};
+use crate::status_parts::{CountedAt, Memo, Reopen, StatusBody};
 
 /// ステータスバー全体（場面が `status-bar.<中の名前>` で押す所を探すときの、コンポーネントの名前）
 const STATUS_BAR_ID: &str = "status-bar";
@@ -127,7 +127,7 @@ impl TextTab {
         let items = crate::status_parts::document_items(
             &self.document,
             &self.config,
-            BodyKind::Text,
+            StatusBody::Text,
             Reopen::Unavailable,
             Self::send_document,
             cx,
