@@ -317,12 +317,14 @@ impl TextTab {
             );
         }
         let (mut reveal, mut highlight) = (false, false);
+        // 読み直しで入力を区切ったときに Vim が返した依頼（最後に実行する）
+        let mut requests = Vec::new();
         for effect in effects {
             match effect {
                 // 読み直した中身で全体を置き換える（読み取り専用でも通す）。置き換えた版を付帯情報に渡す
                 // （読み直しの結果の変化なので、保存していない変更にしない）
                 DocumentEffect::Reload { text } => {
-                    self.editor.reload(&text);
+                    requests.extend(self.editor.reload(&text));
                     // 付帯情報は、次に届く版を読み直しの結果として待つので、読んだ中身が今と同じで版が変わらなくても
                     // 渡す（渡さないと、次の利用者の編集を読み直しの結果として保存済みにしてしまう）
                     self.tell_revision(self.editor.revision());
@@ -379,6 +381,9 @@ impl TextTab {
         let options = self.pane_options();
         self.pane
             .update(cx, |pane, cx| pane.set_options(options, cx));
+        if !requests.is_empty() {
+            self.run_requests(requests, window, cx);
+        }
         cx.notify();
     }
 }

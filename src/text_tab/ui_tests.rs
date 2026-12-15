@@ -1598,6 +1598,7 @@ mod compare;
 mod diff_listing;
 mod editing_keys;
 mod ex_commands;
+mod external_change;
 mod find_bar;
 mod git;
 #[cfg(target_os = "linux")]

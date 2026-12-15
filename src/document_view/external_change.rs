@@ -211,8 +211,6 @@ impl DocumentView {
         if rope.slice(first_line.clone()) == read_first_line {
             return detected.clone();
         }
-        #[cfg(test)]
-        FIRST_LINE_COPIES.with(|copies| copies.set(copies.get() + 1));
         // 写すのは、言語の判定が見る 1 行目の頭だけ
         let head = zz_core::syntax::registry::first_line_head(&text);
         crate::languages::detect(path, &text.slice(head))
@@ -248,18 +246,6 @@ impl DocumentView {
         );
         self.log_weight(cx);
     }
-}
-
-#[cfg(test)]
-thread_local! {
-    /// このスレッドで、読み直すときに読む前のテキストの 1 行目を写した回数（とても長い 1 行を写していないかを数える）
-    static FIRST_LINE_COPIES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-/// このスレッドで、読み直すときに読む前のテキストの 1 行目を写した回数
-#[cfg(test)]
-pub(super) fn first_line_copies() -> usize {
-    FIRST_LINE_COPIES.with(std::cell::Cell::get)
 }
 
 /// 変換が終わったかを見直す間隔（[`composition_ended`]）

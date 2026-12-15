@@ -625,18 +625,24 @@ impl HeadlessEditor {
     }
 
     /// ファイルを読み直した中身 `text` でテキスト全体を置き換える（利用者の編集ではないので、テキストを変える操作を
-    /// 止めていても通す）。元に戻す 1 段にし、打っている途中なら、打った分・あとで打つ分と別の段にする。IME の
+    /// 止めていても通す）。元に戻す 1 段にし、打っている途中なら、打った分・あとで打つ分と別の段にして、入力を区切る
+    /// （Vim の外でカーソルを動かしたときと同じ。`Ctrl-U` と `.` は読み直したあとに打った分だけに効く）。IME の
     /// 変換中の文字は取り消す。Vim は、終わりの空の行を行として覚えていたら忘れる（開いただけのファイルと同じ）。
-    /// カーソルは呼ぶ側が置き直す
-    pub fn reload(&mut self, text: &str) {
+    /// カーソルは呼ぶ側が置き直す。返すのは、当てなかった依頼
+    pub fn reload(&mut self, text: &str) -> Vec<VimEffect> {
         self.buffer.cancel_composition();
         self.settle_form();
+        let mut requests = Vec::new();
+        let from = self.selection().start;
         self.buffer.seal();
+        self.cut_typing_step(from, &mut requests);
         let (selections, end) = (self.buffer.selections().clone(), self.text().len());
         // 全体の範囲への置き換えなので、当たらないことはない（当たらなければ何も変えない）
         let _ = self.buffer.edit(vec![Edit::new(0..end, text)], &selections);
         self.buffer.seal();
+        self.cut_typing_step(from, &mut requests);
         self.vim.text_reloaded();
+        requests
     }
 
     /// IME の変換中の文字を受けるか: 文字を打てるモード（Insert・置換モード）の間と、Vim を切っているとき。テキストを

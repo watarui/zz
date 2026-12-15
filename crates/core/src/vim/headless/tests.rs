@@ -611,6 +611,33 @@ fn measure_a_giant_text() {
     assert!(buffer.text().line(0).contains("cat"));
 }
 
+/// 打っている途中の読み直しは、打った分とも、そのあとで打つ分とも別の段で、入力もそこで区切る（`Ctrl-U` は
+/// 読み直したあとに打った分だけを消す）
+#[test]
+fn reloading_while_typing_is_a_step_of_its_own() {
+    use crate::text::Selections;
+
+    // 読み直したあと、呼ぶ側が行と列を保ったカーソルを置き直す（GUI と同じ）
+    let reloaded = || {
+        let mut editor = editor("one\n");
+        keys(&mut editor, "iabc");
+        let _ = editor.reload("two\n");
+        let _ = editor.select(&Selections::cursor(3));
+        editor
+    };
+    let mut editor = reloaded();
+    keys(&mut editor, "x<Esc>");
+    assert_eq!(editor.text().whole(), "twox\n");
+    keys(&mut editor, "u");
+    assert_eq!(editor.text().whole(), "two\n");
+    keys(&mut editor, "u");
+    assert_eq!(editor.text().whole(), "abcone\n");
+
+    let mut editor = reloaded();
+    keys(&mut editor, "x<C-u>");
+    assert_eq!(editor.text().whole(), "two\n");
+}
+
 /// 読み直しは、読み取り専用でも全体を置き換える 1 段。元に戻すと前のテキストに戻る
 #[test]
 fn reloading_replaces_the_whole_text_in_one_step() {
