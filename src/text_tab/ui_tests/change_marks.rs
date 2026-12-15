@@ -18,8 +18,9 @@ use zz_core::layout::view::ChangeKind;
 use super::super::TextTab;
 use super::super::testing::{open_window, selected_tab, text_pane_config};
 use super::{message, open_path, open_text};
+use crate::actions::{NextDiffChange, PreviousDiffChange, RevertChange};
 use crate::host::memory::MemoryHost;
-use crate::test_support::{keys, render};
+use crate::test_support::{act, keys, render};
 
 /// `text` のファイルを、設定 `config` のテキストのタブで開く
 fn open_file<'a>(
@@ -296,4 +297,42 @@ fn an_unreadable_head_shows_no_marks(cx: &mut TestAppContext) {
         ChangeMarksDisplay::Withheld(Withheld::Unreadable)
     );
     assert_eq!(message(&tab, cx), None);
+}
+
+// ---- まだ使えない操作 ----
+
+/// `text` のファイルを開き、`action` を送って、出した知らせを返す
+fn notice_after(cx: &mut TestAppContext, action: impl gpui_kit::Action) -> Option<String> {
+    let (tab, cx) = open_file(cx, "a\nb\n", text_pane_config());
+    keys(cx, "x");
+    pause(cx);
+    act(cx, action);
+    message(&tab, cx)
+}
+
+/// パレットの「次の変更」は、テキストのタブではまだ使えないと知らせる（黙って何もしない形にしない）
+#[gpui_kit::test]
+fn next_change_tells_it_is_not_available_yet(cx: &mut TestAppContext) {
+    assert_eq!(
+        notice_after(cx, NextDiffChange).as_deref(),
+        Some("Not available in this view yet: Next Change")
+    );
+}
+
+/// パレットの「前の変更」も、まだ使えないと知らせる
+#[gpui_kit::test]
+fn previous_change_tells_it_is_not_available_yet(cx: &mut TestAppContext) {
+    assert_eq!(
+        notice_after(cx, PreviousDiffChange).as_deref(),
+        Some("Not available in this view yet: Previous Change")
+    );
+}
+
+/// パレットの「この変更を戻す」も、まだ使えないと知らせる（テキストは変えない）
+#[gpui_kit::test]
+fn revert_change_tells_it_is_not_available_yet(cx: &mut TestAppContext) {
+    assert_eq!(
+        notice_after(cx, RevertChange).as_deref(),
+        Some("Not available in this view yet: Revert This Change")
+    );
 }

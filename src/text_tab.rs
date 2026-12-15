@@ -17,6 +17,7 @@
 //! （[`MessageLine`]）を出す。
 
 mod actions;
+mod change_marks;
 mod compare;
 mod diff_listing;
 mod effects;

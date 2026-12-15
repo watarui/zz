@@ -19,9 +19,9 @@ use crate::preview_pane::PreviewClip;
 use crate::table_pane::{self, Clip, TableOp};
 
 impl TextTab {
-    /// 編集のアクションを受ける
+    /// 編集のアクションを受ける（変更箇所の印からの操作も）
     pub(super) fn with_edit_actions(element: Div, cx: &mut Context<Self>) -> Div {
-        element
+        Self::with_change_mark_actions(element, cx)
             .on_action(cx.listener(|this, _: &Undo, window, cx| {
                 this.rewind(true, window, cx);
             }))
