@@ -1598,6 +1598,7 @@ mod clipboard_keys;
 mod command_line;
 mod compare;
 mod control_aliases;
+mod cursor;
 mod diff_listing;
 mod edit_history;
 mod editing_keys;

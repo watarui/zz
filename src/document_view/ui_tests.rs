@@ -11,7 +11,6 @@ mod change_marks;
 mod column_colors;
 #[cfg(target_os = "linux")]
 mod control_aliases;
-mod cursor;
 mod external_change;
 mod invisibles;
 mod languages;
@@ -323,28 +322,10 @@ fn body(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> Vec<usize> {
 
 // MARK: 検索バーを使うテストの補助関数
 
-/// 置換バーを開くキー（`keymap` と同じ）
-fn replace_key() -> &'static str {
-    if cfg!(target_os = "macos") {
-        "cmd-alt-f"
-    } else {
-        "ctrl-h"
-    }
-}
-
 /// バーを開いているか
 fn find_bar_state(
     view: &Entity<DocumentView>,
     cx: &mut VisualTestContext,
 ) -> zz_core::app::find::BarState {
     view.read_with(cx, |view, _| view.find.machine().state())
-}
-
-/// 置換で開いて（フォーカスは置換欄に行く）、検索語と置換文字列を打つ（欄は押してフォーカスを移す）
-fn find_and_replace(cx: &mut VisualTestContext, pattern: &str, replacement: &str) {
-    press(cx, replace_key());
-    crate::test_support::click(cx, crate::find_bar::PATTERN_ID);
-    keys(cx, pattern);
-    crate::test_support::click(cx, crate::find_bar::REPLACEMENT_ID);
-    keys(cx, replacement);
 }
