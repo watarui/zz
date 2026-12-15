@@ -19,7 +19,6 @@ mod table_column_lines;
 mod table_column_widths;
 #[cfg(not(target_os = "macos"))]
 mod table_control_keys;
-mod table_filter;
 mod table_frozen_columns;
 mod table_header_row;
 mod table_search_cells;
@@ -216,10 +215,6 @@ fn selection(
     cx: &mut VisualTestContext,
 ) -> Option<(usize, usize, usize, usize)> {
     read_table(view, cx, |pane, _| pane.selected_rect()).flatten()
-}
-
-fn draft(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> Option<String> {
-    read_table(view, cx, TablePane::draft).flatten()
 }
 
 fn mode(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> ModeKind {
