@@ -4,7 +4,7 @@ use std::ops::{Range, RangeInclusive};
 
 use crate::key::KeyInput;
 use crate::layout::cache::LayoutCache;
-use crate::layout::wrap::ScreenRow;
+use crate::layout::soft_wrap::ScreenRow;
 use crate::text::history::EditHistory;
 use crate::user_text::UserText;
 

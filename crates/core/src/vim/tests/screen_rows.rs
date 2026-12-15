@@ -14,7 +14,7 @@ use crate::layout::cache::LayoutCache;
 use crate::layout::cache::testing::measure;
 use crate::layout::scroll::testing::screen;
 use crate::layout::scroll::{Screen, SoftWrap};
-use crate::layout::wrap::ScreenRow;
+use crate::layout::soft_wrap::ScreenRow;
 use crate::vim::state::ReplayStep;
 use crate::vim::text::DisplayColumn;
 use crate::vim::{ScreenRows, Settings};

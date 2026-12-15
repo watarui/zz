@@ -11,7 +11,7 @@ pub struct ScreenRow {
     /// 画面の行の頭（行頭からのバイトの位置）
     pub start: usize,
     /// 画面の行の頭の前に空けて描くマスの数（続きの画面の行の字下げ。1 つ目の画面の行は 0）。表示の計算
-    /// （[`wrap`]）は字下げしないので、いつも 0
+    /// （[`soft_wrap`]）は字下げしないので、いつも 0
     pub indent: usize,
 }
 
@@ -21,7 +21,7 @@ const SLACK: f32 = 1e-3;
 /// 位置の表 `positions`（1 つの行の全部）を、幅 `width`（px）で画面の行に分ける。1 つ目の画面の行の頭は 0。
 /// 幅が数でなければ、分けない
 #[must_use]
-pub fn wrap(positions: &PiecePositions, width: f32) -> Vec<ScreenRow> {
+pub fn soft_wrap(positions: &PiecePositions, width: f32) -> Vec<ScreenRow> {
     let mut rows = vec![ScreenRow {
         start: 0,
         indent: 0,
@@ -48,7 +48,7 @@ mod tests {
     use crate::layout::positions::measured::{CELL, positions};
 
     fn starts(text: &str, width: f32) -> Vec<usize> {
-        wrap(&positions(text), width)
+        soft_wrap(&positions(text), width)
             .into_iter()
             .map(|row| row.start)
             .collect()
@@ -75,7 +75,7 @@ mod tests {
 
     /// 幅が数でなければ分けない
     #[test]
-    fn a_width_that_is_not_a_number_does_not_wrap() {
+    fn a_width_that_is_not_a_number_keeps_one_row() {
         assert_eq!(starts("abcdefg", f32::NAN), [0]);
     }
 
@@ -101,7 +101,7 @@ mod tests {
         #[test]
         fn rows_join_back_into_the_line(text in text(), cells in 1u16..12) {
             let width = f32::from(cells) * CELL;
-            let rows = wrap(&positions(&text), width);
+            let rows = soft_wrap(&positions(&text), width);
             prop_assert_eq!(rows[0].start, 0);
             for pair in rows.windows(2) {
                 prop_assert!(pair[0].start < pair[1].start);
@@ -121,7 +121,7 @@ mod tests {
         fn rows_fit_the_width_and_keep_graphemes_whole(text in text(), cells in 1u16..12) {
             let width = f32::from(cells) * CELL;
             let positions = positions(&text);
-            let rows = wrap(&positions, width);
+            let rows = soft_wrap(&positions, width);
             let boundaries: Vec<usize> = text.grapheme_indices(true).map(|(at, _)| at).collect();
             let mut ends: Vec<usize> = rows.iter().skip(1).map(|row| row.start).collect();
             ends.push(text.len());

@@ -14,7 +14,7 @@ use zz_core::app::document::{DocumentEvent, Verdict};
 use zz_core::command::CommandId;
 use zz_core::encoding::LineEnding;
 use zz_core::key::Millis;
-use zz_core::layout::wrap::ScreenRow;
+use zz_core::layout::soft_wrap::ScreenRow;
 use zz_core::text::{RopeText, TextSource as _};
 use zz_core::transform::typing::{
     Fixup, after_indent_backspace, after_line_break, after_line_break_at_cursors, after_tab,

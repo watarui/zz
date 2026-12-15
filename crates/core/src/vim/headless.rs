@@ -32,8 +32,8 @@ use crate::config::{KeyStyle, TabWidth};
 use crate::encoding::LineEnding;
 use crate::key::{Key, KeyInput, Millis, Modifier};
 use crate::layout::cells::grapheme_cells;
+use crate::layout::soft_wrap::ScreenRow;
 use crate::layout::view::{CursorShape, SelectionShape};
-use crate::layout::wrap::ScreenRow;
 use crate::text::history::{CursorBefore, Revision, SavedLines};
 use crate::text::{
     Composition, Edit, RopeText, Selection, Selections, StringText, TextBuffer, TextChanges,

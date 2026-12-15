@@ -11,7 +11,7 @@ use std::ops::Range;
 
 use super::chunks::CHUNK_BYTES;
 use super::positions::PiecePositions;
-use super::wrap::{ScreenRow, wrap};
+use super::soft_wrap::{ScreenRow, soft_wrap};
 use super::{as_f32, as_f64};
 
 /// 画面の上の位置: 行の中の何番目の画面の行か、と、その画面の行の左端からの x（px）
@@ -391,7 +391,7 @@ impl LineLayout {
 
 fn rows_of(positions: &PiecePositions, wrap_width: Option<f32>) -> Vec<ScreenRow> {
     match wrap_width {
-        Some(width) => wrap(positions, width),
+        Some(width) => soft_wrap(positions, width),
         None => ONE_ROW.to_vec(),
     }
 }
