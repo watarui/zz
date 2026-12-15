@@ -1571,4 +1571,5 @@ mod preview;
 mod reveal;
 mod settings;
 mod status_bar;
+mod text_copy;
 mod toggles;

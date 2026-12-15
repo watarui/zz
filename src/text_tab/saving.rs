@@ -343,7 +343,7 @@ impl TextTab {
     fn bytes_to_write(
         &mut self,
     ) -> Option<(Arc<[u8]>, FinalNewlineAdded, Option<OriginalLineEndings>)> {
-        let text = self.editor.text().rope().to_string();
+        let text = self.whole_text();
         // 空にしてから入れ直したテキストは、Vim が行として数えている終わりの空の行にも改行を付ける
         let counts_trailing_line = match self.editor.key_style() {
             KeyStyle::Vim => self.editor.vim().empty_last_line() == EmptyLastLine::Counted,
@@ -372,10 +372,10 @@ impl TextTab {
             Cow::Owned(encoded) => Some(encoded),
             Cow::Borrowed(_) => None,
         };
-        // 変えるものがなければ、写したテキストをそのまま渡す（もう一度写さない）
+        // 変えるものがなければ、全文の写しをそのまま渡す（写し直さない）
         let payload: Arc<[u8]> = match encoded {
             Some(encoded) => Arc::from(encoded),
-            None => Arc::from(text.into_bytes()),
+            None => Arc::<[u8]>::from(text),
         };
         Some((payload, final_newline, original_line_endings))
     }

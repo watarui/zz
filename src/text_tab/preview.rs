@@ -96,7 +96,7 @@ impl TextTab {
         let _span = crate::instrument::span("preview.open");
         // テキストの側は Normal モードにしておく（戻ったときに、書きかけの状態が残らないように）
         self.reset_vim_to_normal(window, cx);
-        let text: Arc<str> = Arc::from(self.editor.text().rope().to_string());
+        let text = self.whole_text();
         log::debug!("preview.opened bytes={}", text.len());
         let folder = self.preview_folder();
         let columns = ColumnColors::current(cx);
@@ -170,7 +170,7 @@ impl TextTab {
     /// テキストが変わったら（読み直したときなど）、プレビューも描き直す
     pub(super) fn preview_text_changed(&self, cx: &mut Context<Self>) {
         if let Some(pane) = self.preview() {
-            let text: Arc<str> = Arc::from(self.editor.text().rope().to_string());
+            let text = self.whole_text();
             pane.update(cx, |pane, cx| pane.set_text(text, cx));
         }
     }

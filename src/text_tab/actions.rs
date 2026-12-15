@@ -115,7 +115,7 @@ impl TextTab {
             cx.notify();
             return;
         }
-        let text = self.editor.text().rope().to_string();
+        let text = self.whole_text();
         let current = self.editor.buffer().selections().clone();
         let primary = current.primary();
         let selections = if primary.is_empty() {

@@ -23,6 +23,7 @@ mod preview;
 mod reading;
 mod saving;
 mod status_bar;
+mod text_copy;
 
 use std::sync::Arc;
 use std::time::Instant;
@@ -80,6 +81,8 @@ pub struct TextTab {
     find: FindBarView,
     /// 本文の場所に出すもの（本文の画面か、その上に重ねたプレビュー）
     body: preview::Body,
+    /// 今の世代の全文の写し（全文を 1 つの文字列で使う処理は、ここから借りる）
+    text_copy: text_copy::TextCopy,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -210,6 +213,7 @@ impl TextTab {
             status: status_bar::Counted::default(),
             find,
             body: preview::Body::Text,
+            text_copy: text_copy::TextCopy::default(),
             _subscriptions: vec![
                 interceptor,
                 mouse,
@@ -357,6 +361,13 @@ impl TextTab {
             .read(cx)
             .focus_handle()
             .is_some_and(|focus| focus.is_focused(window))
+    }
+
+    /// 今の世代の全文。世代が同じなら前と同じ写し（同じ `Arc`）を貸すので、何度呼んでも写すのは世代ごとに 1 回。
+    /// 全文を 1 つの文字列で使う処理（保存・プレビュー・次の同じ語を選ぶ）は、ここから借りる
+    fn whole_text(&self) -> Arc<str> {
+        self.text_copy
+            .get(self.editor.buffer().generation(), self.editor.text())
     }
 
     /// テキストの版が変わっていれば付帯情報に渡し、世代が変わっていれば本文の画面に描き直してもらう。版が
