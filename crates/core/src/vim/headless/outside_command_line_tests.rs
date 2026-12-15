@@ -1,6 +1,7 @@
 //! 入力欄を呼ぶ側が持つコマンドライン（`:` のパレット・検索バーで打つ `/` `?`）: 打った文字列を渡す入口
 //! （`change_command_line`）と確定する入口（`submit_command_line`）、開いている `/` `?` のパターンを検索バーで決めた
-//! 読み方で読むこと（`read_typed_searches`）。どれも、キーで打ったときと同じ Vim の決まりで動くことを確かめる
+//! 読み方で読むこと（`read_typed_searches`）、`.` とマクロで繰り返すときの読み方。どれも、キーで打ったときと同じ
+//! Vim の決まりで動くことを確かめる
 
 use super::{Editing, HeadlessEditor, Pressed, Taken};
 use crate::key::{Key, KeyInput, Millis};
@@ -277,6 +278,53 @@ fn the_search_highlight_reads_the_search_from_outside() {
     let highlight = editor.vim().search_highlight().expect("a search");
     let text = StringText::new("abc a.c\n");
     assert_eq!(highlight.ranges(&text, 0..1, 10), vec![4..7]);
+}
+
+// ---- `.` とマクロで繰り返す `/` ----
+
+/// オペレータのあとの検索（`d/a.c` を入力欄で打って確定）を `.` で繰り返すときも、Vim の読み方で読む: 正規表現
+/// （`.` は任意の 1 文字）で、小文字だけのパターンは大文字小文字を区別しない（ignorecase と smartcase）
+#[test]
+fn dot_repeats_a_search_from_outside_read_like_vim() {
+    let mut editor = editor("1 aXc\n2 AYC\n", 0);
+    submit_typed(&mut editor, "d/", "a.c");
+    assert_eq!(text(&editor), "aXc\n2 AYC\n");
+    type_keys(&mut editor, "j0.");
+    assert_eq!(text(&editor), "aXc\nAYC\n");
+}
+
+/// 大文字を含むパターンは、`.` で繰り返すときも大文字小文字を区別する（smartcase。`aYc` を飛ばして `AYc` まで）
+#[test]
+fn dot_repeats_a_search_from_outside_with_smartcase() {
+    let mut editor = editor("1 aXc AXc\n2 aYc AYc\n", 0);
+    submit_typed(&mut editor, "d/", "A.c");
+    assert_eq!(text(&editor), "AXc\n2 aYc AYc\n");
+    type_keys(&mut editor, "j0.");
+    assert_eq!(text(&editor), "AXc\nAYc\n");
+}
+
+/// マクロ（`qa…q`）に記録した、入力欄で打った `/` も、`@a` で打ち直すときは Vim の読み方で読む
+#[test]
+fn a_macro_replays_a_search_from_outside_read_like_vim() {
+    let mut editor = editor("1 aXc\n2 AYC\n", 0);
+    type_keys(&mut editor, "qa");
+    submit_typed(&mut editor, "d/", "a.c");
+    type_keys(&mut editor, "q");
+    assert_eq!(text(&editor), "aXc\n2 AYC\n");
+    type_keys(&mut editor, "j0@a");
+    assert_eq!(text(&editor), "aXc\nAYC\n");
+}
+
+/// 大文字を含むパターンは、マクロで打ち直すときも大文字小文字を区別する（smartcase）
+#[test]
+fn a_macro_replays_a_search_from_outside_with_smartcase() {
+    let mut editor = editor("1 aXc AXc\n2 aYc AYc\n", 0);
+    type_keys(&mut editor, "qa");
+    submit_typed(&mut editor, "d/", "A.c");
+    type_keys(&mut editor, "q");
+    assert_eq!(text(&editor), "AXc\n2 aYc AYc\n");
+    type_keys(&mut editor, "j0@a");
+    assert_eq!(text(&editor), "AXc\nAYc\n");
 }
 
 /// 見つからなければ、開く前の所に残り、知らせる
