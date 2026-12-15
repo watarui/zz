@@ -1,6 +1,7 @@
 //! Vim の `/` `?` は、検索バーで打つ: 開く（2 行のバーの検索欄にフォーカス）・打つたびに Vim が一致へ動き、バーが
 //! 数えて塗る・Enter で一致へ動いて閉じる・Esc でカーソルとスクロールを戻す・オペレータのあとの検索・`n` `N`・
 //! 日本語・Enter の別名の Ctrl のキー。検索バーの入口（Cmd-F など）から開いたバーの Enter は、今までどおり開いたまま。
+//! 打っている途中に次へのボタン・ほかの入口でバーを使ったら、Vim の検索を取り消して、ふつうの検索バーとして続ける。
 //! パターンの読み方は、Vim の読み方（正規表現・ignorecase と smartcase）で始まり、打っている間に押したボタンに従う。
 //! バーの切り替えとは互いに持ち越さない。
 //!
@@ -414,6 +415,32 @@ fn the_next_button_turns_the_search_into_the_find_bar(cx: &mut TestAppContext) {
     assert_eq!(selected, 6..7, "{}", summary(&tab, cx));
     press(cx, "enter");
     assert_eq!(state(&tab, cx), BarState::Open);
+}
+
+/// 検索バーで `/` を打っている途中に、ほかの入口（Cmd-F）でバーを開いたら、Vim の検索を取り消して、ふつうの
+/// 検索バーとして続ける: 打った文字は検索欄に残り、Vim は `/` を打つ前の所の Normal モードに戻る。Enter は次の一致を
+/// 選んでバーは開いたまま。Esc で閉じたら、ステータスバーにコマンドラインは出ず、本文のキーは Vim に届く
+#[gpui_kit::test]
+fn opening_the_find_bar_while_typing_a_search_cancels_the_search(cx: &mut TestAppContext) {
+    let (tab, cx) = open(cx, "a1 a2 a3\n");
+    keys(cx, "/a");
+    assert_eq!(cursor(&tab, cx), 3);
+    act(cx, OpenFind);
+    assert_eq!(state(&tab, cx), BarState::Open);
+    assert_eq!(pattern_field(&tab, cx), ("a".to_string(), true));
+    assert_eq!(mode(&tab, cx), ModeKind::Normal, "{}", summary(&tab, cx));
+    assert_eq!(cursor(&tab, cx), 0);
+    keys(cx, "<enter>");
+    assert_eq!(state(&tab, cx), BarState::Open);
+    let selected = tab.read_with(cx, |tab, _| tab.selected());
+    assert_eq!(selected, 3..4, "{}", summary(&tab, cx));
+    keys(cx, "<esc>");
+    assert_eq!(state(&tab, cx), BarState::Hidden);
+    assert_eq!(mode(&tab, cx), ModeKind::Normal);
+    let status = tab.read_with(cx, |tab, cx| tab.status_line(cx).0);
+    assert_eq!(status, "");
+    keys(cx, "x");
+    assert_eq!(text(&tab, cx), "a1 2 a3\n", "{}", summary(&tab, cx));
 }
 
 /// 次へのボタンでふつうの検索バーにしても、閉じるまでは `/` で開いたときの読み方のまま（数えた一致と、次へで選ぶ

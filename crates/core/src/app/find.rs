@@ -91,10 +91,12 @@ pub enum Field {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FindEvent<'a> {
     /// バーを開いて、検索欄にフォーカスする。1 行の選択があれば、それを検索語にする。検索欄の Enter のあとも
-    /// 開いたまま（[`AfterEnter::Stay`]）
+    /// 開いたまま（[`AfterEnter::Stay`]）。Vim の `/` `?` を打つ欄（[`AfterEnter::Vim`]）で開いていたら、Vim の検索を
+    /// 取り消して、ふつうの検索バーとして開き直す（検索語は打った文字のまま）
     Show,
     /// [`FindEvent::Show`] と同じく開くが、検索欄の Enter で一致へ移ったら閉じる（[`AfterEnter::Close`]。Vim の
-    /// `/` のように開く。プレビューの `/`）
+    /// `/` のように開く。プレビューの `/`）。Vim の `/` `?` を打つ欄で開いていたら、[`FindEvent::Show`] と同じく
+    /// 取り消す
     ShowAsVimSearch,
     /// [`FindEvent::Show`] と同じく開き、検索欄を Vim の `/` `?`（`direction`）を打つ欄にする（[`AfterEnter::Vim`]。
     /// 本文の `/` `?`）。パターンは、閉じるまで Vim の読み方で読む: 正規表現で、大文字小文字は `case`（Vim の
@@ -575,18 +577,15 @@ impl FindBar {
         self.selection = selection.clone();
         let mut effects = self.leave_vim_search(&event);
         effects.extend(match event {
-            FindEvent::Show => {
-                self.show(text, &selection, AfterEnter::Stay, PatternReading::Toggles)
-            }
-            FindEvent::ShowAsVimSearch => {
-                self.show(text, &selection, AfterEnter::Close, PatternReading::Toggles)
-            }
+            FindEvent::Show => self.show_as_the_bar(text, &selection, AfterEnter::Stay),
+            FindEvent::ShowAsVimSearch => self.show_as_the_bar(text, &selection, AfterEnter::Close),
             FindEvent::ShowForVimSearch { direction, case } => {
                 let reading = PatternReading::Vim {
                     case,
                     reading: VimSearchReading::default(),
                 };
-                self.show(text, &selection, AfterEnter::Vim(direction), reading)
+                let seed = single_line(text, &selection);
+                self.show(seed, AfterEnter::Vim(direction), reading)
             }
             FindEvent::Hide => {
                 let cancelled = self
@@ -713,19 +712,36 @@ impl FindBar {
         }
     }
 
-    /// バーを開いて、検索欄にフォーカスする（1 行の選択があれば、それを検索語にする）。検索欄の Enter のあとどうするか
-    /// と、パターンを何で読むか（`reading`。開いた入口で決まる）を覚える
-    fn show<T: TextSource + ?Sized>(
+    /// 検索バーの入口（Cmd-F・置換・メニュー・パレット・プレビューの `/`）でバーを開く。パターンはバーの切り替えで
+    /// 読む。Vim の `/` `?` を打つ欄だったら、Vim の検索を取り消して（Vim は開く前の所とモードへ戻る）、ふつうの
+    /// 検索バーとして開き直す。そのとき検索語は打った文字のまま（Vim が一致まで広げた選択を、検索語にしない）
+    fn show_as_the_bar<T: TextSource + ?Sized>(
         &mut self,
         text: &T,
         selection: &Range<usize>,
+        after_enter: AfterEnter,
+    ) -> Vec<FindEffect> {
+        if !self.types_vim_search() {
+            let seed = single_line(text, selection);
+            return self.show(seed, after_enter, PatternReading::Toggles);
+        }
+        std::iter::once(FindEffect::VimSearch(VimSearchStep::Cancelled))
+            .chain(self.show(None, after_enter, PatternReading::Toggles))
+            .collect()
+    }
+
+    /// バーを開いて、検索欄にフォーカスする（`seed` があれば、それを検索語にする。選択の 1 行）。検索欄の Enter の
+    /// あとどうするかと、パターンを何で読むか（`reading`。開いた入口で決まる）を覚える
+    fn show(
+        &mut self,
+        seed: Option<String>,
         after_enter: AfterEnter,
         reading: PatternReading,
     ) -> Vec<FindEffect> {
         self.state = BarState::Open;
         self.after_enter = after_enter;
         self.reading = reading;
-        if let Some(selected) = single_line(text, selection) {
+        if let Some(selected) = seed {
             self.pattern = self.escape(&selected);
         }
         self.rebuild();
@@ -1575,6 +1591,58 @@ mod tests {
             [FindEffect::Select(9..10)]
         );
         assert_eq!(h.bar.state(), BarState::Open);
+    }
+
+    /// Vim の `/` `?` を打つ欄で `a.c` を打ち、Vim が一致まで選択を広げた（Visual モードから打った）所で `show` を渡す。
+    /// 返った依頼を返す
+    fn show_while_typing_a_vim_search(h: &mut Harness, show: FindEvent<'_>) -> Vec<FindEffect> {
+        h.send(vim_search(Direction::Forward));
+        h.send(FindEvent::PatternChanged("a.c".into()));
+        h.selection = 0..3;
+        h.send(show)
+    }
+
+    /// Vim の `/` `?` を打っている途中に、ほかの入口（Cmd-F・置換・メニュー・パレット）でバーを開いたら、Vim の
+    /// 検索を取り消して、ふつうの検索バーとして開き直す。打った文字は検索欄に残し（選択を検索語にしない）、バーの
+    /// 切り替えで読む。閉じても、Vim にはもう何も渡さない
+    #[test]
+    fn showing_the_bar_while_typing_a_vim_search_cancels_it_in_vim() {
+        let mut h = Harness::new("abc a.c");
+        assert_eq!(
+            show_while_typing_a_vim_search(&mut h, FindEvent::Show),
+            [
+                FindEffect::VimSearch(VimSearchStep::Cancelled),
+                FindEffect::FocusField(Field::Pattern)
+            ]
+        );
+        assert!(!h.bar.types_vim_search());
+        assert_eq!(h.bar.state(), BarState::Open);
+        assert_eq!(h.bar.pattern(), "a.c");
+        assert_eq!(h.bar.pattern_kind(), PatternKind::Literal);
+        assert_eq!(h.bar.matches(), [4..7]);
+        h.select(4..7);
+        assert_eq!(
+            h.send(FindEvent::Enter(Direction::Forward)),
+            [FindEffect::Select(4..7)]
+        );
+        assert_eq!(h.bar.state(), BarState::Open);
+        assert_eq!(h.send(FindEvent::Hide), [FindEffect::FocusEditor]);
+    }
+
+    /// プレビューの `/`（Vim の `/` のように開く入口）でも、打っている Vim の検索を取り消す
+    #[test]
+    fn showing_as_a_vim_search_while_typing_a_vim_search_cancels_it_in_vim() {
+        let mut h = Harness::new("abc a.c");
+        assert_eq!(
+            show_while_typing_a_vim_search(&mut h, FindEvent::ShowAsVimSearch),
+            [
+                FindEffect::VimSearch(VimSearchStep::Cancelled),
+                FindEffect::FocusField(Field::Pattern)
+            ]
+        );
+        assert!(!h.bar.types_vim_search());
+        assert_eq!(h.bar.pattern(), "a.c");
+        assert_eq!(h.send(FindEvent::Hide), [FindEffect::FocusEditor]);
     }
 
     /// Vim の `/` `?` を打つ欄のあとで検索バーとして開き直したら、検索欄の全体（区切りも）を検索語にする
