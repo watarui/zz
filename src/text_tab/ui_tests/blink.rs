@@ -143,6 +143,25 @@ fn typing_restarts_the_blink(cx: &mut TestAppContext) {
     assert!(cursor_painted(cx));
 }
 
+/// 点滅し終えたあとでも、ほかのタブから戻ってきたら、始めから数え直してまた点滅する（選んでいない間は描かない）
+#[gpui_kit::test]
+fn returning_to_the_tab_restarts_the_blink(cx: &mut TestAppContext) {
+    let (tab, cx) = open_blinking(cx, CursorBlinking::Blink);
+    let started = blink_started(&tab, cx);
+    cx.executor().advance_clock(Duration::from_secs(10));
+    settle_frames(cx);
+    assert!(!waits_to_redraw(&tab, cx), "点滅し終えた");
+    cx.update(|window, cx| {
+        tab.update(cx, |tab, cx| {
+            tab.on_left(window, cx);
+            tab.on_selected(window, cx);
+        });
+    });
+    render(cx);
+    assert!(blink_started(&tab, cx) > started, "戻ってきたら数え直す");
+    assert!(waits_to_redraw(&tab, cx), "また点滅する");
+}
+
 /// ウインドウが前にない間は点滅させず（見せたまま、タイマーを仕掛けない）、戻ってきたら始めから数え直す
 #[gpui_kit::test]
 fn the_cursor_rests_while_the_window_is_inactive(cx: &mut TestAppContext) {

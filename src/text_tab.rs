@@ -378,10 +378,11 @@ impl TextTab {
         &self.pane
     }
 
-    /// このタブを選んだ: 本文の画面（表で書いているセルがあればその入力欄）にフォーカスを置き、クリップボードを
-    /// 次のキーの前に読み直し、ほかで書き換えられていないかを確かめる
+    /// このタブを選んだ: 本文の画面（表で書いているセルがあればその入力欄）にフォーカスを置き、カーソルの点滅を
+    /// 始めから数え直し、クリップボードを次のキーの前に読み直し、ほかで書き換えられていないかを確かめる
     pub fn on_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.focus_body(window, cx);
+        self.pane.update(cx, TextPane::restart_blink);
         self.clipboard = ClipboardState::Unread;
         self.returned(window, cx);
     }

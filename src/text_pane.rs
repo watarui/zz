@@ -294,6 +294,13 @@ impl TextPane {
         cx.notify();
     }
 
+    /// 点滅を始めから数え直す（タブに戻ってきたとき。選んでいない間は描かないので、描くときに数え直す仕組みでは
+    /// 気づけない）
+    pub(crate) fn restart_blink(&mut self, cx: &mut Context<Self>) {
+        self.blink.restart(cx.background_executor().now());
+        cx.notify();
+    }
+
     /// 選択の一覧と、塗り方・カーソルの形を替える（編集するタブ）。主のカーソルか形が変わったら、点滅を始めから
     /// 数え直す
     pub(crate) fn select(
