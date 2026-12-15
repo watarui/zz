@@ -49,7 +49,7 @@ use zz_core::app::document::{
 };
 use zz_core::app::screen::SCROLL_MARGIN;
 use zz_core::app::status_notice::Severity;
-use zz_core::config::AppConfig;
+use zz_core::config::{AppConfig, KeyStyle};
 use zz_core::key::Millis;
 use zz_core::layout::gutter::LineNumbers;
 use zz_core::layout::scroll::SoftWrap;
@@ -663,11 +663,14 @@ impl TextTab {
         .absolute()
         .size_full();
         let preview = self.render_preview(cx);
-        div()
-            .relative()
-            .flex_1()
-            .min_h_0()
-            .child(self.pane.clone())
+        let body = div().relative().flex_1().min_h_0();
+        // Vim を切っている間だけ、Linux のコピー・切り取り・貼り付け・すべてを選ぶ・やり直すのショートカットが効く文脈に
+        // する（Vim を使っている間は、同じキーが Vim のキー）
+        let body = match self.editor.key_style() {
+            KeyStyle::Plain => body.key_context(crate::actions::TEXT_WITHOUT_VIM_CONTEXT),
+            KeyStyle::Vim => body,
+        };
+        body.child(self.pane.clone())
             .child(input_handler)
             .children(preview)
             .into_any_element()

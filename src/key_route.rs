@@ -732,7 +732,9 @@ mod tests {
         }
     }
 
-    /// 表の「元に戻す」「やり直す」の行のキーは、どれも横取りが読める書き方（アプリのショートカットの修飾キー）
+    /// 表の「元に戻す」「やり直す」の行のキーは、どれも横取りが読める書き方（アプリのショートカットの修飾キー）。
+    /// Vim を切っているテキストのタブの本文の文脈のキー（Linux の Ctrl-Y）は除く: Vim を使うときは Vim のキーなので
+    /// 横取りせず、Vim を切っているときはアプリのショートカットとして届く
     #[test]
     fn every_key_of_the_undo_and_redo_rows_is_intercepted() {
         let mut rows = 0;
@@ -741,7 +743,13 @@ mod tests {
                 continue;
             }
             rows += 1;
-            for key in &command.keys {
+            let text_without_vim: &[Option<&str>] =
+                &[Some(crate::actions::TEXT_WITHOUT_VIM_CONTEXT)];
+            for key in command
+                .keys
+                .iter()
+                .filter(|key| key.contexts != text_without_vim)
+            {
                 assert!(
                     HistoryKey::of_default(key.keys).is_some(),
                     "{:?} {:?}",

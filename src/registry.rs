@@ -54,10 +54,11 @@ use crate::actions::{
     OpenFile, OpenFilter, OpenFind, OpenLog, OpenReplace, OpenSettings, OpenSort, OpenSyntaxFolder,
     OpenThemesFolder, PREVIEW_CONTEXT, PreviousDiffChange, PreviousTab, Quit, ReloadFile,
     ReopenClosedTab, ResetColumnWidths, RevealInFileManager, SORT_CONTEXT, Save, SaveAs,
-    SaveOverwriting, SelectNextOccurrence, SelectTheme, ShowKeys, TABLE_CONTEXT, ToggleDiffLayout,
-    ToggleDiffScope, ToggleHighlight, ToggleInvisibles, ToggleLineNumbers, TogglePin,
-    TogglePreview, ToggleReadOnly, ToggleSearchEverywhere, ToggleSoftWrap, ToggleTable, ToggleVim,
-    UnfreezeColumns, UseSelectionForFind, UseThisRowAsHeader,
+    SaveOverwriting, SelectNextOccurrence, SelectTheme, ShowKeys, TABLE_CONTEXT,
+    TEXT_WITHOUT_VIM_CONTEXT, ToggleDiffLayout, ToggleDiffScope, ToggleHighlight, ToggleInvisibles,
+    ToggleLineNumbers, TogglePin, TogglePreview, ToggleReadOnly, ToggleSearchEverywhere,
+    ToggleSoftWrap, ToggleTable, ToggleVim, UnfreezeColumns, UseSelectionForFind,
+    UseThisRowAsHeader,
 };
 
 use zz_core::app::change_marks::BaseSource;
@@ -618,6 +619,8 @@ const TABLE: &[Option<&str>] = &[Some(TABLE_CONTEXT)];
 const PREVIEW: &[Option<&str>] = &[Some(PREVIEW_CONTEXT)];
 const FILTER: &[Option<&str>] = &[Some(FILTER_CONTEXT)];
 const SORT: &[Option<&str>] = &[Some(SORT_CONTEXT)];
+/// Vim を切っているテキストのタブの本文
+const TEXT_WITHOUT_VIM: &[Option<&str>] = &[Some(TEXT_WITHOUT_VIM_CONTEXT)];
 
 /// 表の操作をパレットで探すときに一致させる語
 const TABLE_KEYWORDS: &[&str] = &["csv tsv table grid"];
@@ -664,7 +667,7 @@ pub fn leader(config: &AppConfig) -> Leader {
 /// 文脈の、キーの一覧での呼び名（英語）。文脈なしを含めば `None`（どこでも）。
 /// 表で使う文脈の組は、どれもここに名前がある（テストで見張る）
 pub fn scope_name(contexts: &[Option<&str>]) -> Option<&'static str> {
-    let names: [(&[Option<&str>], &'static str); 9] = [
+    let names: [(&[Option<&str>], &'static str); 10] = [
         (INPUT_ONLY, "Text fields"),
         (LISTS, "Lists"),
         (FIND_FIELDS, "Find Bar fields"),
@@ -674,6 +677,7 @@ pub fn scope_name(contexts: &[Option<&str>]) -> Option<&'static str> {
         (PREVIEW, "Markdown preview"),
         (FILTER, "Filter Bar"),
         (SORT, "Sort Bar"),
+        (TEXT_WITHOUT_VIM, "Text with Vim off"),
     ];
     if contexts.contains(&None) {
         return None;
@@ -1059,6 +1063,7 @@ pub fn commands() -> Vec<CommandRow> {
         command(CommandId::Redo, Redo)
             .key_in_because(TABLE, Primary("shift-z"), HISTORY_KEYS_IN_TEXT_AND_TABLE)
             .key_in_because(INPUT_ONLY, Primary("shift-z"), TEXT_FIELD_REDO)
+            .key_in(TEXT_WITHOUT_VIM, Linux("ctrl-y"))
             .palette(
                 PaletteGroup::Document,
                 "edit: redo",
@@ -1073,12 +1078,15 @@ pub fn commands() -> Vec<CommandRow> {
             ),
         // コピー・貼り付け・カット。macOS の Cmd-C / X / V も、エディタコンポーネントは自分の文脈（`Input`）に
         // しか割り当てないので文脈なしにも割り当てる（Vim は Cmd 付きのキーを取らない。Linux の Ctrl-C などは
-        // Vim のキーなので割り当てない）。macOS のメニューバーは文脈なしの最初のキーを出すので、Cmd を先にする。
+        // Vim のキーなので、文脈なしには割り当てず、Vim を切っているテキストのタブの本文の文脈にだけ割り当てる。
+        // 文書の画面ではエディタコンポーネントが受けていたキー）。macOS のメニューバーは文脈なしの最初のキーを出すので、
+        // Cmd を先にする。
         // Ctrl-Insert などは、エディタにフォーカスがないとき（Vim の Normal・Visual など）にも届くよう文脈なしにも
         command(CommandId::Cut, Cut)
             .key_in_because(GLOBAL, MacOs("cmd-x"), CMD_CLIPBOARD_EVERYWHERE)
             .key_in_because(GLOBAL_AND_INPUT, Exact("shift-delete"), INSERT_KEY_CLIPBOARD)
             .key_in_because(TABLE, Primary("x"), TABLE_TAKES_EDIT_KEYS)
+            .key_in(TEXT_WITHOUT_VIM, Linux("ctrl-x"))
             .menu_os(
                 MenuGroup::EditClipboard,
                 "Cut",
@@ -1099,6 +1107,7 @@ pub fn commands() -> Vec<CommandRow> {
             .key_in_because(GLOBAL_AND_INPUT, Exact("ctrl-insert"), INSERT_KEY_CLIPBOARD)
             .key_in_because(TABLE, Primary("c"), TABLE_TAKES_EDIT_KEYS)
             .key_in_because(PREVIEW, Primary("c"), PREVIEW_TAKES_SELECTION_KEYS)
+            .key_in(TEXT_WITHOUT_VIM, Linux("ctrl-c"))
             .menu_os(
                 MenuGroup::EditClipboard,
                 "Copy",
@@ -1118,6 +1127,7 @@ pub fn commands() -> Vec<CommandRow> {
             .key_in_because(GLOBAL, MacOs("cmd-v"), CMD_CLIPBOARD_EVERYWHERE)
             .key_in_because(GLOBAL_AND_INPUT, Exact("shift-insert"), INSERT_KEY_CLIPBOARD)
             .key_in_because(TABLE, Primary("v"), TABLE_TAKES_EDIT_KEYS)
+            .key_in(TEXT_WITHOUT_VIM, Linux("ctrl-v"))
             .menu_os(
                 MenuGroup::EditClipboard,
                 "Paste",
@@ -1136,6 +1146,7 @@ pub fn commands() -> Vec<CommandRow> {
         command(CommandId::SelectAll, SelectAll)
             .key_in_because(TABLE, Primary("a"), TABLE_TAKES_EDIT_KEYS)
             .key_in_because(PREVIEW, Primary("a"), PREVIEW_TAKES_SELECTION_KEYS)
+            .key_in(TEXT_WITHOUT_VIM, Linux("ctrl-a"))
             .menu_os(
                 MenuGroup::EditClipboard,
                 "Select All",

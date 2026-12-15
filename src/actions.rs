@@ -177,6 +177,10 @@ pub const FILTER_CONTEXT: &str = "TableFilter";
 /// 表の並べ替えの入力欄のキーの文脈（`Escape` で何も変えずに閉じる）
 pub const SORT_CONTEXT: &str = "TableSort";
 
+/// Vim を切っているテキストのタブの本文のキーの文脈（Linux のコピー・切り取り・貼り付け・すべてを選ぶ・やり直すの
+/// ショートカットを割り当てる。Vim を使っている間は、同じキーが Vim のキーなので付けない）
+pub const TEXT_WITHOUT_VIM_CONTEXT: &str = "TextWithoutVim";
+
 /// 最近使ったファイルを開く（メニューの項目ごとにパスを持つ）
 #[derive(Debug, Clone, PartialEq, gpui_kit::Action)]
 #[action(namespace = zz, no_json)]
