@@ -92,7 +92,6 @@ pub fn parse(text: &str) -> Result<ParseOutcome, ConfigError> {
             &mut window.os_notifications,
             boolean,
         );
-        r.field(t, "window.guide_bar", &mut window.guide_bar, boolean);
         r.field(
             t,
             "window.text_rendering",
@@ -887,18 +886,6 @@ ab = "file.save"
             rendering("\"lcd\"").warnings[0].message.to_string(),
             "window.text_rendering must be one of \"auto\" | \"grayscale\" | \"subpixel\""
         );
-    }
-
-    /// 案内バー: 既定は出す。`false` で CSV / TSV に出さない。真偽値でなければ知らせて既定のまま
-    #[test]
-    fn reads_guide_bar() {
-        assert!(parse("").unwrap().config.window.guide_bar);
-        let outcome = parse("[window]\nguide_bar = false").unwrap();
-        assert_eq!(outcome.warnings, []);
-        assert!(!outcome.config.window.guide_bar);
-        let outcome = parse("[window]\nguide_bar = \"no\"").unwrap();
-        assert!(outcome.config.window.guide_bar);
-        assert_eq!(keys(&outcome), ["window.guide_bar"]);
     }
 
     #[test]

@@ -157,25 +157,12 @@ impl ConfigEnum for FinalNewline {
 }
 
 /// ウインドウの枠まわり
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct WindowConfig {
     /// 文字の描き方（字の縁をぼかす方法）
     pub text_rendering: TextRendering,
     /// エラーの知らせを OS の通知にも出す（既定は出さない。ステータスバーにはいつも出す。[`crate::app::os_notice`]）
     pub os_notifications: bool,
-    /// CSV / TSV のテキストのタブに、案内バー（カーソルの所が何かを出す 1 行）を出す（既定は出す。
-    /// [`crate::app::guide`]）
-    pub guide_bar: bool,
-}
-
-impl Default for WindowConfig {
-    fn default() -> Self {
-        Self {
-            text_rendering: TextRendering::default(),
-            os_notifications: false,
-            guide_bar: true,
-        }
-    }
 }
 
 /// 文字の描き方（`window.text_rendering`）。字の縁を灰色の濃淡でぼかすか、画素の赤・緑・青を別々に使って

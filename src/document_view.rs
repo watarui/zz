@@ -46,7 +46,6 @@ mod external_change;
 mod find_bar;
 mod focus;
 mod git_menu;
-mod guide_bar;
 mod invisibles;
 mod key_guide;
 mod match_marks;
@@ -223,8 +222,6 @@ pub struct DocumentView {
     change_marks: ChangeMarksView,
     /// ルーラー（スクロールバーの溝）
     ruler: ruler::RulerView,
-    /// 本文の下に出す案内バー（CSV / TSV で、カーソルの所が何か）
-    guide_bar: guide_bar::GuideBarView,
     /// Vim の検索の強調表示（'hlsearch'）
     match_marks: MatchMarks,
 
@@ -425,7 +422,6 @@ impl DocumentView {
                 cx,
             ),
             ruler,
-            guide_bar: guide_bar::GuideBarView::new(state.clone()),
             match_marks: MatchMarks::new(&state, cx),
             notices: Notices::default(),
             key_guide: KeyGuideBand::default(),
@@ -669,7 +665,6 @@ impl DocumentView {
         let len = self.editor.read(cx).text().len();
         self.change_marks
             .send(ChangeMarksEvent::TextChanged { len }, &self.document, cx);
-        self.guide_bar.text_changed(cx);
     }
 
     /// エディタコンポーネントの状態が変わった（選択・スクロール・テキスト）
@@ -1043,7 +1038,6 @@ impl Render for DocumentView {
         let status_bar = (self.status_bar_owner == StatusBarOwner::Own)
             .then(|| self.render_status_bar(window, cx));
         let (top_margin, body, overlays) = self.render_body(window, cx);
-        let guide_bar = self.render_guide_bar(cx);
         // 本文の場所: 上の余白・本文・本文に重ねて描くもの・キーガイドの帯。GPUI はあとの子を上に描くので、帯は
         // いちばんあとに置き、本文の場所の上の端か下の端に重ねる（本文の行は動かさない）
         let body_area = v_flex()
@@ -1073,7 +1067,6 @@ impl Render for DocumentView {
             .children(filter_bar)
             .children(sort_bar)
             .child(body_area)
-            .children(guide_bar)
             .children(status_bar)
             .children(ex_bar)
     }
@@ -1163,15 +1156,5 @@ impl DocumentView {
             .on_action(cx.listener(Self::revert_change_here))
             .on_action(cx.listener(Self::toggle_preview))
             .on_action(cx.listener(Self::toggle_key_guide))
-    }
-}
-
-impl DocumentView {
-    /// 案内バー（出さないタブなら `None`）。出す種類を決め直してから、描いているカーソルの所を描く
-    fn render_guide_bar(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        self.guide_bar
-            .place(&self.document, &self.body, self.config.window, cx);
-        let cursor = self.shown_cursor(cx);
-        self.guide_bar.render(&self.document, cursor, cx)
     }
 }
