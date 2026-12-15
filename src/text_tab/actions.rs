@@ -13,7 +13,7 @@ use zz_core::pattern::occurrence;
 use zz_core::text::{Selection, Selections, TextSource as _};
 use zz_core::vim::Taken;
 
-use super::{ClipboardState, MessageLine, TextTab};
+use super::{ClipboardState, TextTab};
 use crate::actions::SelectNextOccurrence;
 use crate::preview_pane::PreviewClip;
 use crate::table_pane::{self, Clip, TableOp};
@@ -79,7 +79,7 @@ impl TextTab {
     /// 切り取り: コピーと同じく写し、全部の選択を消す（元に戻す 1 回分）。テキストを変える操作を止めていれば、
     /// 写さずに知らせる
     fn cut(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.message = MessageLine::Empty;
+        self.notices.clear();
         self.prepare(cx);
         let text = self.editor.copied_text();
         if text.is_some() && !self.document.blocks_edits() {
@@ -95,7 +95,7 @@ impl TextTab {
     /// 貼り付け: OS のクリップボードの文字列を貼る（Vim の Normal モードならカーソルの文字の後ろに、ほかは全部の
     /// 選択を入れ替える。Core の [`zz_core::vim::HeadlessEditor::paste`]）
     fn paste(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.message = MessageLine::Empty;
+        self.notices.clear();
         self.prepare(cx);
         let text = cx
             .read_from_clipboard()
@@ -115,7 +115,7 @@ impl TextTab {
     /// 次の出現（主の選択の後ろから探し、端で頭へ回る。どの選択とも重ならないもの）を選択に足す。Vim の Normal・
     /// Visual モードでは使えない（Vim は選択を 1 つとして扱う）と知らせる
     fn select_next_occurrence(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.message = MessageLine::Empty;
+        self.notices.clear();
         if self.refuses_find_in_preview(cx) {
             return;
         }

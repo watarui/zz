@@ -18,7 +18,8 @@ use zz_core::message;
 use zz_core::vim::Overwrite;
 
 use super::{AfterLoad, Workspace};
-use crate::document_view::{BatchReport, Shown, Skipped};
+use crate::document_view::{BatchReport, Skipped};
+use crate::notices::Shown;
 use crate::tab_content::TabContent;
 
 /// `:wa` で書かなかったタブの名前（理由ごと。まとめて知らせる）

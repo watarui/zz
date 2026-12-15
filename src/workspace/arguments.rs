@@ -25,9 +25,9 @@ use zz_core::cli::{
 use zz_core::i18n::Message;
 
 use super::{IfMissing, Opening, StartupNotices, Workspace};
-use crate::document_view::Shown;
 use crate::handoff::listen::Answer;
 use crate::host::{HostFuture, PathKind, Probed};
+use crate::notices::Shown;
 use crate::open_urls;
 
 /// 引数のまとまり 1 つの番号（[`ArgumentBatches`] の中で振る）

@@ -19,7 +19,7 @@ use zz_core::config::{AppConfig, FinalNewline};
 use zz_core::i18n::Message;
 use zz_core::vim::ModeKind;
 
-use super::super::{DocumentView, Shown};
+use super::super::DocumentView;
 use super::edit_history::{commit, mark, replace, watch_edits};
 use super::{
     count_close_requests, keys, message, mode, open_in, open_with_host, save, text, text_cursor,
@@ -28,6 +28,7 @@ use super::{
 use crate::actions::{OpenFind, ToggleReadOnly};
 use crate::host::JobKind;
 use crate::host::memory::MemoryHost;
+use crate::notices::Shown;
 use crate::table_pane::TablePane;
 use crate::test_support::{act, capture_log, primary};
 

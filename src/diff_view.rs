@@ -40,8 +40,9 @@ use zz_core::transform::line_diff::Precision;
 use zz_core::vim::TabRequest;
 
 use crate::actions::{NextDiffChange, PreviousDiffChange, ToggleDiffLayout, ToggleDiffScope};
-use crate::document_view::{DocumentView, Shown};
+use crate::document_view::DocumentView;
 use crate::host::Host;
+use crate::notices::Shown;
 
 mod listing_view;
 mod toolbar;

@@ -68,7 +68,6 @@ mod vim_input;
 
 #[cfg(test)]
 pub use focus::FocusPlace;
-pub(crate) use notices::Shown;
 pub use saving::{BatchReport, Skipped};
 
 use std::path::PathBuf;
@@ -100,13 +99,13 @@ use crate::git_menu::GitStatus;
 use crate::highlight::ColumnColors;
 use crate::highlight::editor_background;
 use crate::host::Host;
+use crate::notices::Notices;
 use crate::table_pane::{self, OpenTable, TablePane};
 use change_marks::ChangeMarksView;
 use cursor::Blink;
 use focus::FocusState;
 use invisibles::InvisibleMarks;
 use match_marks::MatchMarks;
-use notices::Notices;
 use selection::SelectionWatch;
 use selection_summary::SummaryMemo;
 use shared_text::TextCopy;

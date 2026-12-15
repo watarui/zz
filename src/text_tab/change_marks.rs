@@ -24,7 +24,7 @@ use zz_core::i18n::Message;
 use zz_core::pattern::Direction;
 use zz_core::vim::{RestoredCursor, Taken};
 
-use super::{MessageLine, TextTab, TextTabEvent};
+use super::{TextTab, TextTabEvent};
 use crate::actions::{
     NextDiffChange, OpenDiffHere, PreviousDiffChange, RevertChange, RevertChangeHere,
 };
@@ -104,7 +104,7 @@ impl TextTab {
         if !self.shows_marked_text() {
             return;
         }
-        self.message = MessageLine::Empty;
+        self.notices.clear();
         if self.document.blocks_edits() {
             self.notice_edit_blocked();
             cx.notify();

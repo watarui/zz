@@ -46,6 +46,7 @@ mod logger;
 mod login_path;
 mod menu_bar;
 mod menu_parts;
+mod notices;
 mod open_urls;
 mod palette_entries;
 mod palette_view;

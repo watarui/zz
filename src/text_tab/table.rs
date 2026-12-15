@@ -31,7 +31,7 @@ use zz_core::transform::edit::TextEdit;
 use zz_core::vim::{self, CommandLineKind, TabRequest};
 
 use super::preview::Body;
-use super::{MessageLine, TextTab, TextTabEvent};
+use super::{TextTab, TextTabEvent};
 use crate::actions::TABLE_CONTEXT;
 use crate::key_route::key_input;
 use crate::table_pane::{self, OpenTable, TableOwner, TablePane};
@@ -336,13 +336,12 @@ impl TableOwner for TextTab {
     }
 
     fn clear_notice(&mut self) {
-        self.message = MessageLine::Empty;
+        self.notices.clear();
     }
 
     fn clear_notice_showing(&mut self, message: &Message) {
-        if matches!(&self.message, MessageLine::Notice { text, .. } if *text == message.to_string())
-        {
-            self.message = MessageLine::Empty;
+        if self.notices.text() == Some(message.to_string().as_str()) {
+            self.notices.clear();
         }
     }
 

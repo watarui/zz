@@ -13,7 +13,7 @@ use gpui_kit::{Bounds, Context, EntityInputHandler, Pixels, Point, UTF16Selectio
 use zz_core::layout::utf16;
 use zz_core::text::TextSource as _;
 
-use super::{MessageLine, TextTab};
+use super::TextTab;
 
 impl TextTab {
     /// IME の受け口を登録するか: 文字を打てるモードか Vim を切っていて、テキストを変える操作を止めていないとき
@@ -30,7 +30,7 @@ impl TextTab {
 
     /// 確定した文字 `text` を、打った文字として Core に渡す
     fn commit_text(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
-        self.message = MessageLine::Empty;
+        self.notices.clear();
         self.prepare(cx);
         let requests = self.editor.commit(text, self.clock.now());
         self.after_press(requests, window, cx);

@@ -59,9 +59,10 @@ use crate::actions::{
     OpenRecent, OpenSettings, OpenSyntaxFolder, OpenThemesFolder, PreviousTab, Quit, ReloadFile,
     ReopenClosedTab, RevealInFileManager, Save, SaveAs, SaveOverwriting, TogglePin, ToggleVim,
 };
-use crate::document_view::{DocumentView, DocumentViewEvent, Shown};
+use crate::document_view::{DocumentView, DocumentViewEvent};
 use crate::host::{FileRead, Host, HostFuture, ReadAs, Reveal, WriteOutcome, WriteWatch};
 use crate::host::{Session, SessionTab};
+use crate::notices::Shown;
 use crate::status_parts::FileOp;
 use crate::tab_content::TabContent;
 use crate::text_tab::{TextTab, TextTabEvent};
@@ -2048,8 +2049,7 @@ impl Workspace {
                 Ok(())
             }
             Some(TabContent::Text(tab)) => {
-                let (text, severity) = (shown.text().to_string(), shown.severity());
-                tab.update(cx, |tab, cx| tab.post_notice(text, severity, cx));
+                tab.update(cx, |tab, cx| tab.post_notice(shown, cx));
                 Ok(())
             }
             Some(TabContent::Diff(view)) => view.update(cx, |view, cx| view.post_notice(shown, cx)),

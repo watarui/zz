@@ -19,8 +19,8 @@ use zz_core::message;
 
 use super::Workspace;
 use super::tab_slot::TabSlot;
-use crate::document_view::Shown;
 use crate::host::{Answer, Definitions, Host, Loaded, UnusableReason};
+use crate::notices::Shown;
 use crate::tab_content::TabContent;
 
 /// 読み直したもの: 使える設定と、テーマと言語の定義

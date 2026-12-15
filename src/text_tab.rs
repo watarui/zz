@@ -13,7 +13,8 @@
 //! 差分のタブの一覧の画面にもなる（[`TextTab::diff_listing`]。一覧だけの決まりは [`diff_listing`]）。
 //!
 //! 本文の上に、文書の画面と同じ検索・置換バーを出す（[`find`]）。画面の下に、文書の画面と同じステータスバーを出す
-//! （[`status_bar`]）。モード表示の右には、本文の画面で打っているコマンドラインか、最後の知らせ（[`MessageLine`]）を
+//! （[`status_bar`]）。モード表示の右には、本文の画面で打っているコマンドラインか、最後の知らせ（[`Notices`]。文書の
+//! 画面と同じく、しばらくしたら消す）を
 //! 出す。Vim の `:` は、ウインドウが出す `:` のパレットで打つ（[`command_line`]）。
 
 mod actions;
@@ -59,6 +60,7 @@ use zz_core::vim::{Editing, Event, HeadlessEditor, Pressed, TabRequest, Taken, V
 
 use crate::find_bar::FindBarView;
 use crate::host::{Host, SessionText, TextVersion, WriteWatches};
+use crate::notices::{Notices, Shown};
 use crate::text_pane::{ChangeBase, Highlight, PaneOptions, Reach, TextPane};
 
 /// テキストのタブ
@@ -74,7 +76,8 @@ pub struct TextTab {
     drawn: u64,
     /// キーの時刻を数える時計（`jk` の待ちなど。GPUI の時間で数える）
     clock: Clock,
-    message: MessageLine,
+    /// ステータスバーに出している知らせと、それを消すタイマー
+    notices: Notices,
     /// このタブで写したあと、まだ読み戻していない OS のクリップボード（次のキーの前に読んで Vim に渡す）
     clipboard: ClipboardState,
     /// 本文の上で左のボタンを押したまま引いているときの、押した所の単位と範囲
@@ -151,17 +154,6 @@ impl Clock {
     }
 }
 
-/// ステータスバーに出す知らせ
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-enum MessageLine {
-    #[default]
-    Empty,
-    Notice {
-        text: String,
-        severity: Severity,
-    },
-}
-
 /// OS のクリップボードを読み戻すか
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ClipboardState {
@@ -235,7 +227,7 @@ impl TextTab {
                 executor: cx.background_executor().clone(),
                 started: cx.background_executor().now(),
             },
-            message: MessageLine::Empty,
+            notices: Notices::default(),
             clipboard: ClipboardState::Unread,
             pressed: mouse::Pressed::Released,
             host,
@@ -401,9 +393,9 @@ impl TextTab {
         cx.notify();
     }
 
-    /// ウインドウが出す知らせ（ファイルを開けなかったなど）
-    pub fn post_notice(&mut self, text: String, severity: Severity, cx: &mut Context<Self>) {
-        self.set_notice(text, severity);
+    /// ウインドウが出す知らせ（ファイルを開けなかったなど。ログにはひな形を書く）
+    pub fn post_notice(&mut self, shown: Shown, cx: &mut Context<Self>) {
+        self.notices.post(shown);
         cx.notify();
     }
 
@@ -550,7 +542,7 @@ impl TextTab {
             "notice.shown text={} view=text_tab",
             crate::logger::value(&text)
         );
-        self.message = MessageLine::Notice { text, severity };
+        self.notices.show(text, severity);
     }
 
     /// ステータスバーのモード表示の右に出す文: 本文の画面で打っているコマンドライン、なければ知らせ（`:` のパレットで
@@ -559,10 +551,9 @@ impl TextTab {
         if let Some((kind, typed)) = self.command_line_on_body() {
             return Some((format!("{}{typed}", kind.symbol()), Severity::Info));
         }
-        match &self.message {
-            MessageLine::Empty => None,
-            MessageLine::Notice { text, severity } => Some((text.clone(), *severity)),
-        }
+        self.notices
+            .shown()
+            .map(|(text, severity)| (text.to_string(), severity))
     }
 }
 
@@ -600,6 +591,9 @@ fn pane_options(document: &Document, config: &AppConfig) -> PaneOptions {
 
 impl Render for TextTab {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // 出ている知らせを、しばらくしたら消す（知らせを出す箇所が多いので、描くときにタイマーを仕掛ける）
+        let notices_of: fn(&mut Self) -> &mut Notices = |tab| &mut tab.notices;
+        self.notices.schedule_clear(notices_of, cx);
         // フォーカスが移るとウインドウごと描き直すので、描くたびに決めて本文の画面に渡す
         let cursor = self.cursor_display(window, cx);
         self.pane.update(cx, |pane, _| pane.display_cursor(cursor));

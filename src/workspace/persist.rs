@@ -29,9 +29,9 @@ use zz_core::i18n::Message;
 use zz_core::message;
 
 use super::{Open, Workspace};
-use crate::document_view::Shown;
 use crate::host::{Answer, FileRead, LoadError, SessionWritten, WriteOutcome};
 use crate::host::{Session, SessionTab, SessionText};
+use crate::notices::Shown;
 use crate::tab_content::TabContent;
 
 /// セッションに書く保存の一時ファイルの数の上限（消せずに残ったものが増え続けないよう、新しいほうから残す）

@@ -233,7 +233,7 @@ impl TextTab {
         let Some(effects) = preview_pane::press_key(&pane, input, &leader, cx) else {
             return false;
         };
-        self.message = super::MessageLine::Empty;
+        self.notices.clear();
         for effect in effects {
             match effect {
                 PreviewEffect::Scroll(scroll) => {

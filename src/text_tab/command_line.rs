@@ -19,7 +19,7 @@ use zz_core::app::find::{FindEvent, VimSearchStep};
 use zz_core::pattern::Direction;
 use zz_core::vim::CommandLineKind;
 
-use super::{MessageLine, TextTab, TextTabEvent};
+use super::{TextTab, TextTabEvent};
 use crate::ex_palette::ExPaletteOwner;
 use crate::table_pane::TableOwner as _;
 
@@ -67,7 +67,7 @@ impl TextTab {
             // キーで打った Enter と同じく、OS のクリップボードを先に読んでから確定させる
             VimSearchStep::Submitted { text, reading } => {
                 self.search_scroll = None;
-                self.message = MessageLine::Empty;
+                self.notices.clear();
                 self.read_clipboard(cx);
                 self.sync_change_starts(cx);
                 self.editor.read_typed_searches(reading);
@@ -118,7 +118,7 @@ impl TextTab {
 impl ExPaletteOwner for TextTab {
     /// キーで打った Enter と同じく、OS のクリップボードを先に読んでから Core に確定させる
     fn submit_to_vim(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
-        self.message = MessageLine::Empty;
+        self.notices.clear();
         self.read_clipboard(cx);
         self.prepare(cx);
         // `]c` `[c` の行き先（`:norm ]c`）

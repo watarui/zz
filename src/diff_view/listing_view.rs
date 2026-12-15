@@ -15,8 +15,9 @@ use zz_core::config::AppConfig;
 use zz_core::pattern::Direction;
 
 use super::{DiffEvent, DiffView};
-use crate::document_view::{DocumentView, DocumentViewEvent, Shown};
+use crate::document_view::{DocumentView, DocumentViewEvent};
 use crate::host::Host;
+use crate::notices::Shown;
 use crate::text_pane::PaneEvent;
 use crate::text_tab::{TextTab, TextTabEvent};
 
@@ -88,10 +89,7 @@ impl ListingView {
     pub(super) fn post_notice(&self, shown: Shown, cx: &mut App) {
         match self {
             Self::Document(view) => view.update(cx, |view, cx| view.post_notice(shown, cx)),
-            Self::Text(tab) => {
-                let (text, severity) = (shown.text().to_string(), shown.severity());
-                tab.update(cx, |tab, cx| tab.post_notice(text, severity, cx));
-            }
+            Self::Text(tab) => tab.update(cx, |tab, cx| tab.post_notice(shown, cx)),
         }
     }
 

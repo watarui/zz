@@ -1,269 +1,17 @@
-//! ステータスバーに一時的に出す知らせ。
+//! ステータスバーに一時的に出す知らせの、文書の画面の口。
 //!
-//! 知らせは重さ（[`Severity`]）を持ち、誤りは赤く、長めに出す。状態機械が返す知らせ（`…Notice`）は
-//! [`Notice`] で文と重さに直す（どの知らせを誤りとして見せるかは、Core の知らせの `is_error` が決める）。
-//! 出している知らせと、それを消すタイマーをどうするかは Core の [`StatusNotices`]（sans-IO）が決め、
-//! ここはタイマー（GPUI の `Task`）を仕掛けて持つだけ。
-//!
-//! 知らせはどれも [`Shown`]（見せる文・重さ・ログに書く形）にしてから、口（[`DocumentView::show_notice`]）を通す。
-//! 口は、出した知らせをログにも 1 行書く。文には利用者の文字（パス・検索語・ファイルの中身）が入るので、`debug`
-//! （エラーは `warn`）の行には文のひな形（[`Logged`]）だけを書き、全文は `trace` の行にだけ書く:
-//!
-//! ```text
-//! notice.shown kind=info template="Saved {}"
-//! notice.shown kind=error template="Cannot open {}: {}"
-//! notice.shown kind=error shape="PatternNotFound(<8 bytes>)"
-//! notice.shown kind=error text="E486: Pattern not found: foo"      （trace）
-//! ```
-//!
-//! 設定の `window.os_notifications` が ON なら、エラーの知らせを OS の通知にも出す（[`Host::notify_os`]）。出すか・
-//! 続く同じ文をまとめるかは Core の [`OsNotices`] が決める。まとめるための記録は
-//! アプリに 1 つ（[`OsNoticeGate`]。OS の通知はウインドウとタブにかかわらず 1 か所に出るので）。知らせを出す箇所が
-//! 多いので、消すタイマーと同じく描くときに出す（ステータスバーに出るのと同じ時）。
-//!
-//! [`Host::notify_os`]: crate::host::Host::notify_os
+//! 知らせの型（[`Shown`]）と、出している知らせ・消すタイマー・OS の通知（[`Notices`]）は、テキストのタブと共に使う
+//! [`crate::notices`] にある。ここは、文書の画面の口（[`DocumentView::show_notice`]）と、描くときにタイマーを仕掛けて
+//! OS の通知を出すことだけ。
 
-use std::borrow::Cow;
-use std::fmt;
-
-use gpui_kit::{Context, Global, Task};
-use zz_core::app::document::DocumentNotice;
-use zz_core::app::find::FindNotice;
-use zz_core::app::os_notice::{OsNotices, TITLE};
-pub(super) use zz_core::app::status_notice::Severity;
-use zz_core::app::status_notice::{StatusNotices, TimerPlan};
+use gpui_kit::Context;
 use zz_core::i18n::Message;
 
+use crate::notices::Notices;
+pub(super) use crate::notices::Severity;
+pub(crate) use crate::notices::Shown;
+
 use super::DocumentView;
-
-/// 状態機械が返す知らせ: 見せる文と重さと、ログに書く形
-pub(crate) trait Notice {
-    fn text(&self) -> String;
-    fn severity(&self) -> Severity;
-    /// ログの `debug`・`warn` の行に書く形（文のひな形か、伏せた `Debug` の形。利用者の文字を含まない）
-    fn logged(&self) -> Logged;
-}
-
-impl Notice for FindNotice {
-    fn text(&self) -> String {
-        self.message().to_string()
-    }
-
-    fn severity(&self) -> Severity {
-        Severity::of_error(self.is_error())
-    }
-
-    fn logged(&self) -> Logged {
-        Logged::of(&self.message())
-    }
-}
-
-impl Notice for DocumentNotice {
-    fn text(&self) -> String {
-        self.message().to_string()
-    }
-
-    fn severity(&self) -> Severity {
-        Severity::of_error(self.is_error())
-    }
-
-    fn logged(&self) -> Logged {
-        Logged::of(&self.message())
-    }
-}
-
-/// Vim の知らせ（Vim と同じ英語の文面のまま出す）
-impl Notice for zz_core::vim::Notice {
-    fn text(&self) -> String {
-        self.to_string()
-    }
-
-    fn severity(&self) -> Severity {
-        Severity::of_error(self.is_error())
-    }
-
-    /// Vim の文（`E486: Pattern not found: {}` など）は、ひな形と値に割らず、知らせの `Debug` の形で書く
-    /// （利用者の文字の欄は `UserText` なので、伏せた形になる）。Vim にはない zz の知らせはひな形で書く
-    fn logged(&self) -> Logged {
-        self.message().map_or_else(
-            || Logged::Shape(crate::logger::shape(self)),
-            |message| Logged::of(&message),
-        )
-    }
-}
-
-/// 知らせの口（[`DocumentView::show_notice`]）に渡す知らせ: 見せる文・重さ・ログに書く形。
-///
-/// ログに書く形は、文を作ったものから取る（ひな形か、伏せた `Debug` の形）。
-/// 出来上がった文だけからは作れない（ひな形が分からなくなるので、文を作る所から [`Message`] で運ぶ）。
-/// 文は利用者の文字を含むので、`Debug` は持たない（ログの行に `{:?}` で書けないように）
-pub(crate) struct Shown {
-    text: String,
-    severity: Severity,
-    logged: Logged,
-}
-
-impl Shown {
-    /// 文から（重さは呼ぶ側が決める）
-    pub(super) fn new(message: &Message, severity: Severity) -> Self {
-        Self {
-            text: message.to_string(),
-            severity,
-            logged: Logged::of(message),
-        }
-    }
-
-    /// したことの知らせ
-    pub(crate) fn info(message: &Message) -> Self {
-        Self::new(message, Severity::Info)
-    }
-
-    /// うまくいかなかったことの知らせ
-    pub(crate) fn error(message: &Message) -> Self {
-        Self::new(message, Severity::Error)
-    }
-
-    /// いくつかの文を ` / ` でつないだ 1 つの知らせ（ひな形も ` / ` でつなぐ）
-    pub(crate) fn joined(messages: &[Message], severity: Severity) -> Self {
-        let text: Vec<String> = messages.iter().map(ToString::to_string).collect();
-        let templates: Vec<&str> = messages.iter().map(Message::template).collect();
-        Self {
-            text: text.join(JOINER),
-            severity,
-            logged: Logged::Template(Cow::Owned(templates.join(JOINER))),
-        }
-    }
-
-    /// 状態機械が返した知らせから
-    pub(crate) fn of(notice: &impl Notice) -> Self {
-        Self {
-            text: notice.text(),
-            severity: notice.severity(),
-            logged: notice.logged(),
-        }
-    }
-
-    /// 見せる文
-    pub(crate) fn text(&self) -> &str {
-        &self.text
-    }
-
-    pub(crate) const fn severity(&self) -> Severity {
-        self.severity
-    }
-
-    /// ログの `debug`・`warn` の行に書く形
-    pub(crate) const fn logged(&self) -> &Logged {
-        &self.logged
-    }
-
-    /// ログの `kind=` の値
-    pub(crate) const fn kind(&self) -> &'static str {
-        match self.severity {
-            Severity::Info => "info",
-            Severity::Error => "error",
-        }
-    }
-}
-
-impl<N: Notice> From<&N> for Shown {
-    fn from(notice: &N) -> Self {
-        Self::of(notice)
-    }
-}
-
-/// つないだ知らせの区切り
-const JOINER: &str = " / ";
-
-/// ログの `debug`・`warn` の行に書く、知らせの形（利用者の文字を含まない）。
-///
-/// 行には、頭に空白を付けた `key=value` の並びとして書く（[`fmt::Display`]。`notice.shown kind=info{}` の `{}`）:
-/// ` template="Saved {}"`・` shape="PatternNotFound(<8 bytes>)"`
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum Logged {
-    /// 文のひな形（英語の決まった文。つないだ知らせは ` / ` でつないだもの）
-    Template(Cow<'static, str>),
-    /// ひな形に割らない知らせ（Vim の文）の `Debug` の形。利用者の文字は伏せた形（`trace` のときだけ中身が出る）
-    Shape(String),
-}
-
-impl Logged {
-    fn of(message: &Message) -> Self {
-        Self::Template(Cow::Borrowed(message.template()))
-    }
-}
-
-impl fmt::Display for Logged {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Template(template) => write!(f, " template={}", crate::logger::value(template)),
-            Self::Shape(shape) => write!(f, " shape={}", crate::logger::value(shape)),
-        }
-    }
-}
-
-/// 出している知らせと、それを消すタイマー
-#[derive(Default)]
-pub(super) struct Notices {
-    board: StatusNotices,
-    /// 知らせを消すタイマー（捨てると止まる）
-    timer: Option<Task<()>>,
-    /// 出したが、まだ OS の通知に出すかを決めていない知らせ（出した順。描くときに決める）
-    unsent: Vec<Unsent>,
-}
-
-/// OS の通知に出すかを、まだ決めていない知らせ
-struct Unsent {
-    text: String,
-    severity: Severity,
-}
-
-/// OS の通知に出したもの（アプリに 1 つ。続く同じ文をまとめるため）
-#[derive(Default)]
-struct OsNoticeGate(OsNotices);
-
-impl Global for OsNoticeGate {}
-
-impl Notices {
-    fn show(&mut self, text: String, severity: Severity) {
-        self.unsent.push(Unsent {
-            text: text.clone(),
-            severity,
-        });
-        self.board.show(text, severity);
-    }
-
-    fn clear(&mut self) {
-        self.board.clear();
-    }
-
-    pub(super) fn text(&self) -> Option<&str> {
-        self.board.text()
-    }
-
-    pub(super) fn shows_error(&self) -> bool {
-        self.board.shows_error()
-    }
-
-    /// 出ている知らせを、しばらくしたら消す
-    fn schedule_clear(&mut self, cx: &mut Context<DocumentView>) {
-        match self.board.plan_timer() {
-            TimerPlan::Cancel => self.timer = None,
-            TimerPlan::Keep => {}
-            TimerPlan::Start { serial, after } => {
-                let task = cx.spawn(async move |this, cx| {
-                    cx.background_executor().timer(after).await;
-                    let _ = this.update(cx, |this, cx| {
-                        if this.notices.board.expire(serial) {
-                            cx.notify();
-                        }
-                    });
-                });
-                self.timer = Some(task);
-            }
-        }
-    }
-}
 
 impl DocumentView {
     /// ステータスバーに知らせを出して描き直す（ウインドウからの知らせ。設定ファイルの問題など）
@@ -276,17 +24,7 @@ impl DocumentView {
     ///
     /// 出した知らせをログにも書く: `debug`（エラーは `warn`）の行にはひな形だけ、`trace` の行には全文
     pub(super) fn show_notice(&mut self, shown: impl Into<Shown>) {
-        let shown = shown.into();
-        match shown.severity() {
-            Severity::Info => log::debug!("notice.shown kind=info{}", shown.logged()),
-            Severity::Error => log::warn!("notice.shown kind=error{}", shown.logged()),
-        }
-        log::trace!(
-            "notice.shown kind={} text={}",
-            shown.kind(),
-            crate::logger::value(shown.text())
-        );
-        self.notices.show(shown.text, shown.severity);
+        self.notices.post(shown);
     }
 
     /// 編集を止めた（読み取り専用のタブ・プレビューの間）と知らせる
@@ -314,82 +52,12 @@ impl DocumentView {
 
     /// 出ている知らせを、しばらくしたら消す（知らせを出す箇所が多いので、描くときにタイマーを仕掛ける）
     pub(super) fn schedule_notice_clear(&mut self, cx: &mut Context<Self>) {
-        self.notices.schedule_clear(cx);
+        let notices_of: fn(&mut Self) -> &mut Notices = |view| &mut view.notices;
+        self.notices.schedule_clear(notices_of, cx);
     }
 
     /// 前に描いてから出した知らせを、Core が決めたとおりに OS の通知にも出す（描くときに呼ぶ）
     pub(super) fn send_os_notices(&mut self, cx: &mut Context<Self>) {
-        if self.notices.unsent.is_empty() {
-            return;
-        }
-        let now = cx.background_executor().now();
-        for unsent in std::mem::take(&mut self.notices.unsent) {
-            let posted = cx.default_global::<OsNoticeGate>().0.noticed(
-                &self.config,
-                unsent.severity,
-                &unsent.text,
-                now,
-            );
-            let Some(body) = posted else {
-                continue;
-            };
-            log::debug!("notice.os_notified");
-            self.host.notify_os(TITLE, &body.into_inner(), cx);
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn notices_map_to_severity() {
-        assert_eq!(FindNotice::NotFound.severity(), Severity::Error);
-        assert_eq!(FindNotice::Replaced(2).severity(), Severity::Info);
-        assert_eq!(DocumentNotice::EditBlocked.severity(), Severity::Error);
-        assert_eq!(DocumentNotice::ReadOnly.severity(), Severity::Info);
-        assert_eq!(DocumentNotice::Editable.severity(), Severity::Info);
-        assert_eq!(DocumentNotice::Reloaded.severity(), Severity::Info);
-        assert_eq!(
-            zz_core::vim::Notice::LinesYanked(3).severity(),
-            Severity::Info
-        );
-        assert_eq!(zz_core::vim::Notice::MarkNotSet.severity(), Severity::Error);
-    }
-
-    /// ログに書く形: 文はひな形だけ（つないだ知らせは ` / ` でつなぐ）、Vim の文は知らせの Debug の形。
-    /// 差し込んだ値はどれにも入らない
-    #[test]
-    fn logged_forms_carry_templates_or_shapes_but_no_values() {
-        let saved = Shown::info(&zz_core::message!("Saved {}", "/home/someone/a.txt"));
-        assert_eq!(saved.logged().to_string(), r#" template="Saved {}""#);
-        assert_eq!(saved.kind(), "info");
-
-        let joined = Shown::joined(
-            &[
-                zz_core::message!("Saved {}", "a.txt"),
-                zz_core::message!("Cannot save: {}", "denied"),
-            ],
-            Severity::Error,
-        );
-        assert_eq!(
-            joined.logged().to_string(),
-            r#" template="Saved {} / Cannot save: {}""#
-        );
-        assert_eq!(joined.kind(), "error");
-
-        // テストのビルドは利用者の文字を見せるので、Debug の形に検索語が出る（伏せた形は場面の never_log で見る）
-        let not_found = Shown::of(&zz_core::vim::Notice::PatternNotFound("foo".into()));
-        assert_eq!(
-            not_found.logged(),
-            &Logged::Shape(r#"PatternNotFound("foo")"#.to_string())
-        );
-        assert_eq!(not_found.severity(), Severity::Error);
-        let no_comment = Shown::of(&zz_core::vim::Notice::NoLineComment);
-        assert_eq!(
-            no_comment.logged().to_string(),
-            r#" template="This language has no line comment, so gc does nothing""#
-        );
+        self.notices.send_os(&self.config, self.host.as_ref(), cx);
     }
 }

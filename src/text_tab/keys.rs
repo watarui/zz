@@ -15,7 +15,7 @@ use zz_core::pattern::Direction;
 use zz_core::text::Selections;
 use zz_core::vim::{EditingKey, Event, ModeKind, Taken};
 
-use super::{ClipboardState, MessageLine, TextTab};
+use super::{ClipboardState, TextTab};
 use crate::key_route::{
     HistoryKeys, KeyRoute, UserKeys, alias_of, app_binds, editing_key, is_enter_alias, key_input,
     route, types_text, vim_takes_alias,
@@ -134,7 +134,7 @@ impl TextTab {
         self.prepare(cx);
         let pressed = self.editor.type_editing_key(key);
         if pressed.taken != Taken::Nobody {
-            self.message = MessageLine::Empty;
+            self.notices.clear();
         }
         self.finish(pressed, window, cx)
     }
@@ -147,7 +147,7 @@ impl TextTab {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        self.message = MessageLine::Empty;
+        self.notices.clear();
         self.prepare(cx);
         let pressed = if undo {
             self.editor.undo_outside_vim()
@@ -200,7 +200,7 @@ impl TextTab {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        self.message = MessageLine::Empty;
+        self.notices.clear();
         self.read_clipboard(cx);
         self.prepare(cx);
         // `]c` `[c` の行き先（変更箇所の印の始まり）
