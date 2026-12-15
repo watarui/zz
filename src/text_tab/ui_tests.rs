@@ -1602,6 +1602,7 @@ mod ex_commands;
 mod external_change;
 mod find_bar;
 mod git;
+mod insert_mode;
 mod large_text;
 mod leader;
 #[cfg(target_os = "linux")]
@@ -1614,6 +1615,7 @@ mod os_notices;
 mod preview;
 mod read_only_entries;
 mod reopen;
+mod replace_mode;
 mod reveal;
 mod save_target;
 mod saving;

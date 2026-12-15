@@ -154,6 +154,15 @@ read_only_entries! {
         after: |_, cx| keys(cx, "ix"),
         notifies: true,
     }
+    read_only_blocks_vim_replace_mode {
+        file: "a.txt",
+        text: "cat cat\n",
+        configure: with_vim,
+        before: nothing,
+        // 読み取り専用なら `R` で置換モードに入らないので、`x` も Normal モードの `x` になって止まる
+        after: |_, cx| keys(cx, "Rx"),
+        notifies: true,
+    }
     read_only_blocks_vim_typing_after_entering_insert_mode {
         file: "a.txt",
         text: "cat cat\n",
