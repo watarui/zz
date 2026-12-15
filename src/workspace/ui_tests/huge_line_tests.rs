@@ -10,8 +10,8 @@ use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 use zz_core::layout::HUGE_LINE_BYTES;
 
 use super::{
-    file, input, open, open_arguments, open_path, open_with, press, selected_document_text,
-    selected_path, session, tab_ids, with_vim,
+    file, input, open, open_arguments, open_path, open_with, press, selected_cursor,
+    selected_document_text, selected_path, session, tab_ids, with_vim,
 };
 use crate::host::memory::MemoryHost;
 use crate::workspace::Workspace;
@@ -134,11 +134,7 @@ fn a_file_given_at_launch_is_asked_about_too(cx: &mut TestAppContext) {
     answer(cx, "Open");
     // 読み込み中のタブが 2 番を使った
     assert_eq!(tab_ids(&workspace, cx), [3]);
-    let cursor = workspace.read_with(cx, |workspace, cx| {
-        workspace
-            .selected_document()
-            .map(|view| view.read(cx).editor().read(cx).cursor())
-    });
+    let cursor = selected_cursor(&workspace, cx);
     assert_eq!(cursor, Some(HUGE_LINE_BYTES + 11), "2 行目の頭");
 }
 
@@ -202,11 +198,7 @@ fn the_same_file_opened_again_while_asking_is_asked_about_once(cx: &mut TestAppC
         [3],
         "引数で開けたので、起動のときの無題のタブを閉じた"
     );
-    let cursor = workspace.read_with(cx, |workspace, cx| {
-        workspace
-            .selected_document()
-            .map(|view| view.read(cx).editor().read(cx).cursor())
-    });
+    let cursor = selected_cursor(&workspace, cx);
     assert_eq!(cursor, Some(HUGE_LINE_BYTES + 11), "あとから渡した位置");
 }
 

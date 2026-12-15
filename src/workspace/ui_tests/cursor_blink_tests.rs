@@ -13,17 +13,13 @@ use gpui_kit::{Background, Entity, TestAppContext, VisualTestContext};
 use super::{empty_tabs, open_with, render, select_tab, selected, with_vim};
 use crate::host::memory::MemoryHost;
 use crate::test_support::settle_frames;
+use crate::text_tab::testing::selected_tab;
 use crate::workspace::Workspace;
 
-/// 選んでいるタブのカーソルの点滅を数え始めた時
+/// 選んでいるテキストのタブのカーソルの点滅を数え始めた時
 fn blink_started(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Instant {
-    workspace.read_with(cx, |workspace, cx| {
-        workspace
-            .selected_document()
-            .expect("a tab is selected")
-            .read(cx)
-            .blink_started()
-    })
+    let tab = selected_tab(workspace, cx);
+    cx.update(|_, cx| tab.read(cx).pane().read(cx).blink_started())
 }
 
 /// テストの時計を少し進める（数え直したかを時刻の違いで見分ける）
@@ -82,11 +78,14 @@ fn returning_to_a_tab_restarts_the_blink(cx: &mut TestAppContext) {
 }
 
 /// 本物の時間が止めずに見せる間（0.5 秒）を過ぎても、テストの時計を進めない限り点滅に入らない（カーソルを
-/// 見せたまま）。時計を進めれば点滅し（消える）、点滅し終えたら見せたままにする
+/// 見せたまま）。時計を進めれば点滅し（消える）、点滅し終えたら見せたままにする（見える・消えるを切り替える
+/// 点滅で確かめる。既定の縮む点滅は、消える前も同じ色の四角を描く）
 #[gpui_kit::test]
 fn the_blink_counts_with_the_gpui_clock(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
-    let (_workspace, cx) = open_with(cx, &host, Some(empty_tabs(1, 1)), with_vim());
+    let mut config = with_vim();
+    config.cursor.blinking = zz_core::config::CursorBlinking::Blink;
+    let (_workspace, cx) = open_with(cx, &host, Some(empty_tabs(1, 1)), config);
     render(cx);
     std::thread::sleep(Duration::from_millis(600));
     render(cx);

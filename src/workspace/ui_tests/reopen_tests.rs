@@ -49,12 +49,12 @@ fn paths(names: &[&str]) -> Vec<PathBuf> {
     names.iter().map(PathBuf::from).collect()
 }
 
-/// 選んでいるタブが表表示か（表のカーソルがある）
+/// 選んでいるタブが表表示か
 fn shows_table(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> bool {
     workspace.read_with(cx, |workspace, cx| {
         workspace
-            .selected_document()
-            .is_some_and(|view| !view.read(cx).summary(cx).contains("table=-"))
+            .selected_text_tab()
+            .is_some_and(|tab| tab.read(cx).shows_table())
     })
 }
 

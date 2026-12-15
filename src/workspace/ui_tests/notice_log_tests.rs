@@ -202,9 +202,9 @@ fn listing_notices(
         return Vec::new();
     };
     view.read_with(cx, |view, cx| {
-        view.listing_views()
+        view.text_listings()
             .iter()
-            .map(|listing| listing.read(cx).notice_text().map(str::to_string))
+            .map(|listing| listing.read(cx).message())
             .collect()
     })
 }

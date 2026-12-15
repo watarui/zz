@@ -14,12 +14,15 @@ use zz_core::app::document::{Changes, FileWork, Location};
 
 use super::{
     AFTER_PERSIST, act, input, last_notice, open_path, open_with, palette_open, press,
-    save_skipped_lines, select_tab, selected_document_text, selected_path, tab_ids, with_vim,
+    save_skipped_lines, select_tab, selected_document_text, selected_file_work,
+    selected_is_loading, selected_notice, selected_path, tab_ids, with_vim,
 };
 use crate::actions::{CloseTab, ToggleSearchEverywhere};
 use crate::host::memory::MemoryHost;
 use crate::host::{JobKind, SessionTab};
-use crate::test_support::capture_log;
+use crate::test_support::{capture_log, document_view_config};
+use crate::text_tab::TextTab;
+use crate::text_tab::testing::selected_tab;
 use crate::workspace::Workspace;
 use crate::workspace::close::EXIT_WAIT_LIMIT;
 
@@ -406,19 +409,7 @@ fn recent(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Vec<Path
     workspace.read_with(cx, |workspace, _| workspace.recent.paths().to_vec())
 }
 
-/// 選んでいるタブの、裏のスレッドでしている読み書き
-fn selected_file_work(
-    workspace: &Entity<Workspace>,
-    cx: &mut VisualTestContext,
-) -> Option<FileWork> {
-    workspace.read_with(cx, |workspace, cx| {
-        workspace
-            .selected_document()
-            .and_then(|view| view.read(cx).file_work())
-    })
-}
-
-/// 開くとタブをすぐ出し、読み終えるまでは空の中身で読み込み中と出して、編集を止める。最近使ったファイルに載せるのは
+/// 開くとタブをすぐ出し、読み終えるまでは読み込み中の表示を出して、打っても受けない。最近使ったファイルに載せるのは
 /// 読み終えてから。読み終えたら同じタブで中身を見せ、編集を通す
 #[gpui_kit::test]
 fn opening_shows_the_tab_at_once_and_reads_in_the_background(cx: &mut TestAppContext) {
@@ -431,12 +422,12 @@ fn opening_shows_the_tab_at_once_and_reads_in_the_background(cx: &mut TestAppCon
         selected_path(&workspace, cx),
         Some(PathBuf::from("/w/a.txt"))
     );
-    assert_eq!(selected_document_text(&workspace, cx).as_deref(), Some(""));
+    assert!(selected_is_loading(&workspace, cx));
     assert_eq!(selected_file_work(&workspace, cx), Some(FileWork::Reading));
     assert_eq!(recent(&workspace, cx), Vec::<PathBuf>::new());
     input(cx, "ix");
     press(cx, "escape");
-    assert_eq!(selected_document_text(&workspace, cx).as_deref(), Some(""));
+    assert!(selected_is_loading(&workspace, cx));
 
     release_reads(&host, "/w/a.txt", cx);
     assert_eq!(tab_ids(&workspace, cx), [1, 2]);
@@ -586,33 +577,21 @@ fn editing_a_missing_file_opens_a_new_file_once_read(cx: &mut TestAppContext) {
         Some(PathBuf::from("/w/new.txt"))
     );
     assert_eq!(selected_file_work(&workspace, cx), None);
-    assert!(workspace.read_with(cx, |workspace, cx| {
-        workspace
-            .selected_document()
-            .is_some_and(|view| view.read(cx).is_new_file())
-    }));
-}
-
-/// 選んでいるタブのステータスバーに出ている知らせ
-fn document_notice(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Option<String> {
-    workspace.read_with(cx, |workspace, cx| {
-        workspace
-            .selected_document()
-            .and_then(|view| view.read(cx).notice_text().map(str::to_string))
-    })
+    assert!(selected_tab(&workspace, cx).read_with(cx, |tab, _| tab.is_new_file()));
 }
 
 /// 開いている途中（読み込み中のタブ）の `:e!` は、読み直さずに読み込み中と知らせる（読む仕事を頼まない）。
-/// 読み終えてから打った文字は残る
+/// 読み終えてから打った文字は残る。読み込み中に `:e!` を打てるのは文書の画面の仮の画面だけ（テキストのタブで開く
+/// ときの読み込み中の表示は、キーを受けない）なので、文書の画面で開く
 #[gpui_kit::test]
 fn reverting_while_opening_keeps_what_is_typed_after_the_file_is_read(cx: &mut TestAppContext) {
     let host = host();
-    let (workspace, cx) = open_with(cx, &host, None, with_vim());
+    let (workspace, cx) = open_with(cx, &host, None, document_view_config());
     host.hold_lane("/w/a.txt");
     open_path(&workspace, cx, "/w/a.txt");
     run_command(cx, "e!");
     assert_eq!(
-        document_notice(&workspace, cx).as_deref(),
+        selected_notice(&workspace, cx).as_deref(),
         Some("The file is still loading")
     );
     assert_eq!(host.queued("/w/a.txt"), [JobKind::Probe]);
@@ -750,38 +729,29 @@ fn a_file_being_opened_is_not_remembered_as_recent_until_read(cx: &mut TestAppCo
 
 // MARK: 日本語入力で変換している途中の保存
 
-/// 選んでいるタブの本文で、`marked` を変換している途中にする（変換の途中の文字を入れたエディタコンポーネントを返す）
+/// 選んでいるテキストのタブの本文で、`marked` を変換している途中にする（そのタブを返す）
 fn compose_in_selected(
     workspace: &Entity<Workspace>,
     cx: &mut VisualTestContext,
     marked: &str,
-) -> Entity<gpui_kit::component::input::EditorState> {
+) -> Entity<TextTab> {
     use gpui_kit::EntityInputHandler as _;
-    let editor = workspace.read_with(cx, |workspace, cx| {
-        workspace
-            .selected_document()
-            .map(|view| view.read(cx).editor().clone())
-            .expect("a document tab")
-    });
+    let tab = selected_tab(workspace, cx);
     cx.update(|window, cx| {
-        editor.update(cx, |state, cx| {
-            state.replace_and_mark_text_in_range(None, marked, None, window, cx);
+        tab.update(cx, |tab, cx| {
+            tab.replace_and_mark_text_in_range(None, marked, None, window, cx);
         });
     });
     cx.run_until_parked();
-    editor
+    tab
 }
 
-/// `editor` の変換の途中の文字を `committed` に確定し、変換が終わったかを見直すまで時計を進める
-fn commit_in(
-    editor: &Entity<gpui_kit::component::input::EditorState>,
-    cx: &mut VisualTestContext,
-    committed: &str,
-) {
+/// `tab` の変換の途中の文字を `committed` に確定し、変換が終わったかを見直すまで時計を進める
+fn commit_in(tab: &Entity<TextTab>, cx: &mut VisualTestContext, committed: &str) {
     use gpui_kit::EntityInputHandler as _;
     cx.update(|window, cx| {
-        editor.update(cx, |state, cx| {
-            state.replace_text_in_range(None, committed, window, cx);
+        tab.update(cx, |tab, cx| {
+            tab.replace_text_in_range(None, committed, window, cx);
         });
     });
     cx.executor()
@@ -797,13 +767,13 @@ fn the_save_action_while_composing_writes_once_committed(cx: &mut TestAppContext
     let (workspace, cx) = open_with(cx, &host, None, with_vim());
     open_path(&workspace, cx, "/w/a.txt");
     input(cx, "xA");
-    let editor = compose_in_selected(&workspace, cx, "ね");
+    let tab = compose_in_selected(&workspace, cx, "ね");
     act(cx, crate::actions::Save);
     cx.executor()
         .advance_clock(std::time::Duration::from_millis(200));
     cx.run_until_parked();
     assert_eq!(host.bytes("/w/a.txt").as_deref(), Some(&b"abc\n"[..]));
-    commit_in(&editor, cx, "猫");
+    commit_in(&tab, cx, "猫");
     assert_eq!(host.bytes("/w/a.txt").as_deref(), Some("bc猫\n".as_bytes()));
 }
 
@@ -818,7 +788,7 @@ fn write_all_writes_a_composing_tab_once_committed(cx: &mut TestAppContext) {
     input(cx, "x");
     run_command(cx, "b 2");
     input(cx, "xA");
-    let editor = compose_in_selected(&workspace, cx, "ね");
+    let tab = compose_in_selected(&workspace, cx, "ね");
     // 変換を残したまま b.txt のタブへ移り（キーは変換に入るので Action で）、`:wa` を打つ
     let b = tab_ids(&workspace, cx)
         .iter()
@@ -835,7 +805,7 @@ fn write_all_writes_a_composing_tab_once_committed(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(host.bytes("/w/b.txt").as_deref(), Some(&b"ef\n"[..]));
     assert_eq!(host.bytes("/w/a.txt").as_deref(), Some(&b"abc\n"[..]));
-    commit_in(&editor, cx, "猫");
+    commit_in(&tab, cx, "猫");
     assert_eq!(host.bytes("/w/a.txt").as_deref(), Some("bc猫\n".as_bytes()));
 }
 

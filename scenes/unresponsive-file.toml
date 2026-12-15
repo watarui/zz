@@ -17,8 +17,9 @@ text = "plain file\n"
 [[step]]
 wait_log = "file.opened name=stuck.txt"
 
+# 普通のファイルは読み終えて、テキストのタブになっている（タブの並びの 3 つ目）
 [[step]]
-wait_log = "document.populated bytes=11"
+wait_log = "file.opened_as_text_tab tab=3"
 
 # 普通のファイルのタブで打つ
 [[step]]

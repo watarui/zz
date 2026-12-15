@@ -17,25 +17,18 @@ use zz_core::config::AppConfig;
 
 use super::{
     act, file, input, last_notice, notices_shown, open, open_arguments, open_launched, open_with,
-    pinned, selected, selected_diff, selected_document_text, selected_path, session, tab_ids,
-    untitled, wait_for_persist, without_vim,
+    pinned, selected, selected_cursor, selected_diff, selected_document_text, selected_is_loading,
+    selected_notice, selected_path, session, tab_ids, untitled, wait_for_persist, without_vim,
 };
 use crate::actions::{CloseTab, NewTab, Quit};
 use crate::host::Session;
 use crate::host::memory::MemoryHost;
-use crate::test_support::{render, room_at};
+use crate::test_support::render;
+use crate::text_tab::TextTab;
+use crate::text_tab::testing::selected_tab;
 use crate::workspace::{Remembered, Workspace};
 
 const TEXT: &str = "one\ntwo words\nthree\n";
-
-/// 選んでいるタブのカーソル（バイトのオフセット）
-fn cursor(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Option<usize> {
-    workspace.read_with(cx, |workspace, cx| {
-        workspace
-            .selected_document()
-            .map(|view| view.read(cx).editor().read(cx).cursor())
-    })
-}
 
 /// 選んでいる差分のタブの、変更前と変更後
 fn compared(
@@ -53,6 +46,16 @@ fn side(title: &str, text: &str) -> DiffInput {
         title: title.into(),
         text: text.into(),
     }
+}
+
+/// 描き直してから読む、テキストのタブの全部見えている行（上の端と下の端。0 始まり）
+fn full_lines(
+    tab: &Entity<TextTab>,
+    cx: &mut VisualTestContext,
+) -> std::ops::RangeInclusive<usize> {
+    render(cx);
+    cx.update(|_, cx| tab.read(cx).pane().read(cx).full_lines())
+        .expect("the text tab has been drawn")
 }
 
 // ---- --diff ----
@@ -217,15 +220,6 @@ fn diff_with_a_missing_file_is_reported_instead_of_opened(cx: &mut TestAppContex
     assert!(notice.starts_with("Cannot read /w/gone.txt: "), "{notice}");
 }
 
-/// 選んでいるタブのステータスバーに出ている知らせ（差分のタブなら `None`）
-fn notice_text(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Option<String> {
-    workspace.read_with(cx, |workspace, cx| {
-        workspace
-            .selected_document()
-            .and_then(|view| view.read(cx).notice_text().map(str::to_string))
-    })
-}
-
 /// 開けた差分のあとの差分が開けなかったら、始めの無題のタブを残して選び、そこで知らせる
 /// （選んでいるタブが差分のままだと、知らせを出す場所がない）。開けない方を変更後にして、変更前も読む
 #[gpui_kit::test]
@@ -245,7 +239,7 @@ fn a_diff_that_fails_after_one_that_opened_is_reported_on_the_untitled_tab(
     // 開けなかった差分の読み込み中のタブ（3）は閉じた
     assert_eq!(tab_ids(&workspace, cx), [1, 2]);
     assert_eq!(selected(&workspace, cx), 1);
-    let notice = notice_text(&workspace, cx).unwrap_or_default();
+    let notice = selected_notice(&workspace, cx).unwrap_or_default();
     assert!(notice.starts_with("Cannot read /w/gone.txt: "), "{notice}");
 }
 
@@ -270,7 +264,7 @@ fn a_diff_that_fails_before_one_that_opens_is_still_reported(cx: &mut TestAppCon
     assert_eq!(tab_ids(&workspace, cx), [1, 3]);
     assert_eq!(selected(&workspace, cx), 1);
     // ウインドウでは 2 つの失敗を、渡された順にまとめて出す（端末には返さない）
-    let notice = notice_text(&workspace, cx).unwrap_or_default();
+    let notice = selected_notice(&workspace, cx).unwrap_or_default();
     assert!(
         notice.starts_with("Cannot read /w/gone.txt: ")
             && notice.ends_with(" / Cannot open /w/missing.txt: permission denied"),
@@ -307,7 +301,7 @@ fn startup_problems_stay_visible_after_a_diff_opens(cx: &mut TestAppContext) {
     assert_eq!(tab_ids(&workspace, cx), [1, 2]);
     assert_eq!(selected(&workspace, cx), 1);
     assert_eq!(
-        notice_text(&workspace, cx).as_deref(),
+        selected_notice(&workspace, cx).as_deref(),
         Some("config.toml: bad value")
     );
 }
@@ -327,7 +321,7 @@ fn diff_and_files_open_in_the_order_given(cx: &mut TestAppContext) {
         selected_path(&workspace, cx),
         Some(PathBuf::from("/w/c.txt"))
     );
-    assert_eq!(cursor(&workspace, cx), Some(4));
+    assert_eq!(selected_cursor(&workspace, cx), Some(4));
 }
 
 // ---- パス:行:列 ----
@@ -341,7 +335,7 @@ fn a_line_suffix_puts_the_cursor_at_the_start_of_that_line(cx: &mut TestAppConte
         selected_path(&workspace, cx),
         Some(PathBuf::from("/w/a.txt"))
     );
-    assert_eq!(cursor(&workspace, cx), Some(4));
+    assert_eq!(selected_cursor(&workspace, cx), Some(4));
 }
 
 /// 行を指して開くと、その行の上下に 3 段を空けて見せる。開いたばかりの（まだ描いていない）タブでも、
@@ -356,19 +350,21 @@ fn a_line_suffix_shows_the_line_with_the_margin(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default().with_file("/w/long.txt", &text));
     let (workspace, cx) = open(cx, &host, None);
     open_arguments(&workspace, cx, &["/w/long.txt:150"]);
-    let view = workspace.read_with(cx, |workspace, _| {
-        workspace.selected_document().cloned().expect("a document")
-    });
-    let cursor = |view: &crate::document_view::DocumentView, cx: &gpui_kit::App| {
-        view.editor().read(cx).cursor()
-    };
+    let tab = selected_tab(&workspace, cx);
     // 描いてから見せ直すので、次の描画で当たる
-    render(cx);
-    let opened = room_at(&view, cx, cursor);
-    assert_eq!((opened.row, opened.below), (149, 3), "{opened:?}");
+    let opened = full_lines(&tab, cx);
+    assert_eq!(
+        selected_cursor(&workspace, cx),
+        Some(text.find("l150").unwrap())
+    );
+    assert_eq!(*opened.end(), 149 + 3, "{opened:?}");
     open_arguments(&workspace, cx, &["/w/long.txt:20"]);
-    let again = room_at(&view, cx, cursor);
-    assert_eq!((again.row, again.above), (19, 3), "{again:?}");
+    let again = full_lines(&tab, cx);
+    assert_eq!(
+        selected_cursor(&workspace, cx),
+        Some(text.find("l20").unwrap())
+    );
+    assert_eq!(*again.start(), 19 - 3, "{again:?}");
 }
 
 #[gpui_kit::test]
@@ -381,7 +377,7 @@ fn a_line_and_column_suffix_puts_the_cursor_there(cx: &mut TestAppContext) {
         Some(PathBuf::from("/w/a.txt"))
     );
     // 2 行目（4 から）の 5 文字目 = `w`
-    assert_eq!(cursor(&workspace, cx), Some(8));
+    assert_eq!(selected_cursor(&workspace, cx), Some(8));
 }
 
 /// 列は文字で数える（バイトではない）
@@ -390,7 +386,7 @@ fn the_column_counts_characters(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "あいう\n"));
     let (workspace, cx) = open(cx, &host, None);
     open_arguments(&workspace, cx, &["/w/a.txt:1:3"]);
-    assert_eq!(cursor(&workspace, cx), Some(6));
+    assert_eq!(selected_cursor(&workspace, cx), Some(6));
 }
 
 /// その名前のファイルが実際にあるなら、位置として読まずに名前として開く
@@ -405,13 +401,13 @@ fn a_file_really_named_with_a_number_suffix_is_opened_as_named(cx: &mut TestAppC
     let (workspace, cx) = open(cx, &host, None);
     open_arguments(&workspace, cx, &["/w/a:2"]);
     assert_eq!(selected_path(&workspace, cx), Some(PathBuf::from("/w/a:2")));
-    assert_eq!(cursor(&workspace, cx), Some(0));
+    assert_eq!(selected_cursor(&workspace, cx), Some(0));
     open_arguments(&workspace, cx, &["/w/a:2:3"]);
     assert_eq!(
         selected_path(&workspace, cx),
         Some(PathBuf::from("/w/a:2:3"))
     );
-    assert_eq!(cursor(&workspace, cx), Some(0));
+    assert_eq!(selected_cursor(&workspace, cx), Some(0));
 }
 
 /// `a:2:3` で `a` がなく `a:2` があるなら、`a:2` の 3 行目
@@ -421,7 +417,7 @@ fn a_name_with_a_colon_can_still_take_a_line(cx: &mut TestAppContext) {
     let (workspace, cx) = open(cx, &host, None);
     open_arguments(&workspace, cx, &["/w/a:2:3"]);
     assert_eq!(selected_path(&workspace, cx), Some(PathBuf::from("/w/a:2")));
-    assert_eq!(cursor(&workspace, cx), Some(14));
+    assert_eq!(selected_cursor(&workspace, cx), Some(14));
 }
 
 #[gpui_kit::test]
@@ -430,11 +426,11 @@ fn a_line_past_the_end_is_rounded_to_the_last_line(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "one\ntwo\nthree"));
     let (workspace, cx) = open(cx, &host, None);
     open_arguments(&workspace, cx, &["/w/a.txt:99"]);
-    assert_eq!(cursor(&workspace, cx), Some(8));
+    assert_eq!(selected_cursor(&workspace, cx), Some(8));
     // 0 行目は 1 行目
     open_arguments(&workspace, cx, &["/w/a.txt:0"]);
     assert_eq!(selected(&workspace, cx), 2);
-    assert_eq!(cursor(&workspace, cx), Some(0));
+    assert_eq!(selected_cursor(&workspace, cx), Some(0));
 }
 
 /// 行の長さを超える列は行の終わり。Vim の Normal モードでは、置ける位置（行の最後の文字）
@@ -443,7 +439,7 @@ fn a_column_past_the_end_is_rounded_to_the_end_of_the_line(cx: &mut TestAppConte
     let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", TEXT));
     let (workspace, cx) = open_with(cx, &host, None, without_vim());
     open_arguments(&workspace, cx, &["/w/a.txt:1:99"]);
-    assert_eq!(cursor(&workspace, cx), Some(3));
+    assert_eq!(selected_cursor(&workspace, cx), Some(3));
 }
 
 #[gpui_kit::test]
@@ -451,7 +447,7 @@ fn a_column_past_the_end_is_the_last_character_in_normal_mode(cx: &mut TestAppCo
     let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", TEXT));
     let (workspace, cx) = open(cx, &host, None);
     open_arguments(&workspace, cx, &["/w/a.txt:1:99"]);
-    assert_eq!(cursor(&workspace, cx), Some(2));
+    assert_eq!(selected_cursor(&workspace, cx), Some(2));
 }
 
 /// 開いているファイルなら、読み直さずにそのタブを選んでカーソルを動かす（まだ画面を作っていないタブでも）
@@ -467,12 +463,12 @@ fn a_position_moves_the_cursor_of_a_tab_that_is_already_open(cx: &mut TestAppCon
     open_arguments(&workspace, cx, &["/w/a.txt:3"]);
     assert_eq!(tab_ids(&workspace, cx), [1, 2]);
     assert_eq!(selected(&workspace, cx), 2);
-    assert_eq!(cursor(&workspace, cx), Some(14));
+    assert_eq!(selected_cursor(&workspace, cx), Some(14));
     assert_eq!(host.loads(std::path::Path::new("/w/a.txt")), 1);
     // 選んでいるタブにも
     open_arguments(&workspace, cx, &["/w/a.txt:2:2"]);
     assert_eq!(tab_ids(&workspace, cx), [1, 2]);
-    assert_eq!(cursor(&workspace, cx), Some(5));
+    assert_eq!(selected_cursor(&workspace, cx), Some(5));
     assert_eq!(host.loads(std::path::Path::new("/w/a.txt")), 1);
 }
 
@@ -505,9 +501,9 @@ fn plus_line_puts_the_cursor_on_that_line_of_the_next_file(cx: &mut TestAppConte
         selected_path(&workspace, cx),
         Some(PathBuf::from("/w/b.txt"))
     );
-    assert_eq!(cursor(&workspace, cx), Some(0));
+    assert_eq!(selected_cursor(&workspace, cx), Some(0));
     open_arguments(&workspace, cx, &["/w/a.txt"]);
-    assert_eq!(cursor(&workspace, cx), Some(14));
+    assert_eq!(selected_cursor(&workspace, cx), Some(14));
 }
 
 /// `+行` を書いたら、名前はそのまま使う（末尾の `:数字` を位置として読まない）
@@ -562,7 +558,7 @@ fn the_untitled_tab_is_closed_if_any_argument_opens(cx: &mut TestAppContext) {
     assert_eq!(titles(&workspace, cx), ["a.txt"]);
     // 開けなかったファイルは端末に返さず、ウインドウでだけ知らせる
     assert_eq!(
-        notice_text(&workspace, cx).as_deref(),
+        selected_notice(&workspace, cx).as_deref(),
         Some("Cannot open /w/gone.txt: permission denied")
     );
 }
@@ -575,7 +571,7 @@ fn the_untitled_tab_stays_if_no_argument_opens(cx: &mut TestAppContext) {
     assert_eq!(titles(&workspace, cx), ["Untitled"]);
     assert_eq!(selected_path(&workspace, cx), None);
     assert_eq!(
-        notice_text(&workspace, cx).as_deref(),
+        selected_notice(&workspace, cx).as_deref(),
         Some(
             "Cannot open /w/gone.txt: permission denied / Cannot open /w/missing.txt: permission denied"
         )
@@ -647,7 +643,7 @@ fn restored_empty_untitled_tabs_stay_if_no_argument_opens(cx: &mut TestAppContex
     let (workspace, cx) = launch(cx, &host, Some(session), &["/w/gone.txt"]);
     assert_eq!(tab_ids(&workspace, cx), [1, 2]);
     assert_eq!(
-        notice_text(&workspace, cx).as_deref(),
+        selected_notice(&workspace, cx).as_deref(),
         Some("Cannot open /w/gone.txt: permission denied")
     );
 }
@@ -749,7 +745,7 @@ fn files_handed_over_at_launch_are_opened_like_arguments(cx: &mut TestAppContext
         .expect("the channel is open");
     let (workspace, cx) = launch_handed(cx, &host, Some(session), receiver);
     assert_eq!(titles(&workspace, cx), ["memo", "a.txt", "b c.txt"]);
-    let notice = notice_text(&workspace, cx).unwrap_or_default();
+    let notice = selected_notice(&workspace, cx).unwrap_or_default();
     assert!(notice.starts_with("Cannot open /w/gone.txt: "), "{notice}");
 }
 
@@ -764,7 +760,7 @@ fn a_missing_file_handed_over_by_the_os_is_told(cx: &mut TestAppContext) {
         .expect("the channel is open");
     let (workspace, cx) = launch_handed(cx, &host, None, receiver);
     assert_eq!(titles(&workspace, cx), ["Untitled"]);
-    let notice = notice_text(&workspace, cx).unwrap_or_default();
+    let notice = selected_notice(&workspace, cx).unwrap_or_default();
     assert!(notice.starts_with("Cannot open /w/new.txt: "), "{notice}");
 }
 
@@ -779,9 +775,10 @@ fn a_handed_name_is_not_read_as_a_position(cx: &mut TestAppContext) {
     let (workspace, cx) = launch_handed(cx, &host, None, receiver);
     assert_eq!(titles(&workspace, cx), ["Untitled"]);
     assert!(
-        notice_text(&workspace, cx).is_some_and(|text| text.starts_with("Cannot open /w/a:2: ")),
+        selected_notice(&workspace, cx)
+            .is_some_and(|text| text.starts_with("Cannot open /w/a:2: ")),
         "{:?}",
-        notice_text(&workspace, cx)
+        selected_notice(&workspace, cx)
     );
 }
 
@@ -836,7 +833,7 @@ fn a_file_that_fails_before_one_that_opens_is_reported_on_the_selected_tab(
     );
     // 2 つの失敗を、渡された順にまとめて出す
     assert_eq!(
-        notice_text(&workspace, cx).as_deref(),
+        selected_notice(&workspace, cx).as_deref(),
         Some(
             "Cannot open /w/gone.txt: permission denied / Cannot open /w/missing.txt: permission denied"
         )
@@ -879,13 +876,13 @@ fn startup_problems_stay_visible_after_a_file_opens(cx: &mut TestAppContext) {
         Some(PathBuf::from("/w/a.txt"))
     );
     assert_eq!(
-        notice_text(&workspace, cx).as_deref(),
+        selected_notice(&workspace, cx).as_deref(),
         Some("config.toml: bad value / Cannot open /w/gone.txt: permission denied")
     );
     // あとから開いたもの（起動の引数ではない）には、起動のときの問題を繰り返さない
     open_arguments(&workspace, cx, &["/w/missing.txt"]);
     assert_eq!(
-        notice_text(&workspace, cx).as_deref(),
+        selected_notice(&workspace, cx).as_deref(),
         Some("Cannot open /w/missing.txt: permission denied")
     );
 }
@@ -961,7 +958,7 @@ fn startup_problems_are_shown_and_logged_once_without_arguments(cx: &mut TestApp
     assert_eq!(error_notice_lines(&lines), 1, "{lines:?}");
     assert_eq!(notices_shown(&workspace, cx), ["config.toml: bad value"]);
     assert_eq!(
-        notice_text(&workspace, cx).as_deref(),
+        selected_notice(&workspace, cx).as_deref(),
         Some("config.toml: bad value")
     );
 }
@@ -987,7 +984,7 @@ fn startup_problems_are_shown_and_logged_once_with_an_argument(cx: &mut TestAppC
     assert_eq!(notices_shown(&workspace, cx), ["config.toml: bad value"]);
     assert_eq!(titles(&workspace, cx), ["a.txt"]);
     assert_eq!(
-        notice_text(&workspace, cx).as_deref(),
+        selected_notice(&workspace, cx).as_deref(),
         Some("config.toml: bad value")
     );
 }
@@ -1013,7 +1010,7 @@ fn startup_problems_are_shown_and_logged_once_after_a_session_is_restored(cx: &m
     assert_eq!(notices_shown(&workspace, cx), ["config.toml: bad value"]);
     assert_eq!(titles(&workspace, cx), ["a.txt"]);
     assert_eq!(
-        notice_text(&workspace, cx).as_deref(),
+        selected_notice(&workspace, cx).as_deref(),
         Some("config.toml: bad value")
     );
 }
@@ -1039,7 +1036,7 @@ fn startup_problems_are_shown_once_on_the_tab_an_argument_opened_beside_restored
     );
     assert_eq!(notices_shown(&workspace, cx), ["config.toml: bad value"]);
     assert_eq!(
-        notice_text(&workspace, cx).as_deref(),
+        selected_notice(&workspace, cx).as_deref(),
         Some("config.toml: bad value")
     );
 }
@@ -1076,7 +1073,7 @@ fn a_handoff_neither_repeats_nor_clears_the_startup_problems(cx: &mut TestAppCon
     );
     assert_eq!(error_notice_lines(&lines), 0, "{lines:?}");
     assert_eq!(notices_shown(&workspace, cx), ["config.toml: bad value"]);
-    assert_eq!(notice_text(&workspace, cx), None);
+    assert_eq!(selected_notice(&workspace, cx), None);
     // 始めのタブに戻ると、知らせは残っている
     cx.update(|window, cx| {
         workspace.update(cx, |workspace, cx| {
@@ -1085,7 +1082,7 @@ fn a_handoff_neither_repeats_nor_clears_the_startup_problems(cx: &mut TestAppCon
     });
     cx.run_until_parked();
     assert_eq!(
-        notice_text(&workspace, cx).as_deref(),
+        selected_notice(&workspace, cx).as_deref(),
         Some("config.toml: bad value")
     );
 }
@@ -1114,7 +1111,7 @@ fn a_restored_tab_that_is_gone_is_told_on_the_tab_an_argument_opened(cx: &mut Te
         selected_path(&workspace, cx),
         Some(PathBuf::from("/w/c.txt"))
     );
-    let notice = notice_text(&workspace, cx);
+    let notice = selected_notice(&workspace, cx);
     assert!(
         notice
             .as_deref()
@@ -1134,7 +1131,7 @@ fn the_only_restored_tab_that_is_gone_is_told_on_the_tab_an_argument_opened(
     let restored = session(vec![file(1, "/w/gone.txt")], 1);
     let (workspace, cx) = launch(cx, &host, Some(restored), &["/w/c.txt"]);
     assert_eq!(titles(&workspace, cx), ["c.txt"]);
-    let notice = notice_text(&workspace, cx);
+    let notice = selected_notice(&workspace, cx);
     assert!(
         notice
             .as_deref()
@@ -1151,7 +1148,7 @@ fn a_restored_tab_that_is_gone_is_told_together_with_the_startup_problems(cx: &m
     let problems = ["config.toml: bad value"];
     let (workspace, cx, _sender) = launch_with_problems(cx, &host, Some(restored), &problems, &[]);
     assert_eq!(titles(&workspace, cx), ["a.txt"]);
-    let notice = notice_text(&workspace, cx);
+    let notice = selected_notice(&workspace, cx);
     assert!(
         notice.as_deref().is_some_and(|text| {
             text.starts_with("config.toml: bad value / Cannot restore the tab for /w/gone.txt: ")
@@ -1168,14 +1165,9 @@ fn visible_rows(
     workspace: &Entity<Workspace>,
     cx: &mut VisualTestContext,
 ) -> std::ops::Range<usize> {
-    crate::test_support::render(cx);
-    workspace
-        .read_with(cx, |workspace, cx| {
-            workspace
-                .selected_document()
-                .and_then(|view| view.read(cx).editor().read(cx).visible_row_range())
-        })
-        .expect("the editor has been laid out")
+    let tab = selected_tab(workspace, cx);
+    let lines = full_lines(&tab, cx);
+    *lines.start()..*lines.end() + 1
 }
 
 /// 画面の外の行を指定したら、その行が見える所までスクロールする
@@ -1407,9 +1399,9 @@ fn argument_files_show_their_tabs_at_once_and_are_read_in_the_background(cx: &mu
     // `+行` の位置は名前を調べずに決まる（`ファイル:行` の形は、どの読み方のファイルがあるかを先に調べる）
     open_arguments(&workspace, cx, &["+2", "/w/a.txt", "/w/gone.txt"]);
     assert_eq!(titles(&workspace, cx), ["Untitled", "a.txt", "gone.txt"]);
-    assert_eq!(selected_document_text(&workspace, cx).as_deref(), Some(""));
+    assert!(selected_is_loading(&workspace, cx));
     assert_eq!(
-        notice_text(&workspace, cx),
+        selected_notice(&workspace, cx),
         None,
         "読み終えるまで知らせない"
     );
@@ -1420,9 +1412,9 @@ fn argument_files_show_their_tabs_at_once_and_are_read_in_the_background(cx: &mu
         selected_path(&workspace, cx),
         Some(PathBuf::from("/w/a.txt"))
     );
-    assert_eq!(cursor(&workspace, cx), Some(4), "2 行目の頭");
+    assert_eq!(selected_cursor(&workspace, cx), Some(4), "2 行目の頭");
     assert_eq!(
-        notice_text(&workspace, cx).as_deref(),
+        selected_notice(&workspace, cx).as_deref(),
         Some("Cannot open /w/gone.txt: permission denied")
     );
 }
@@ -1439,5 +1431,5 @@ fn closing_an_argument_tab_while_it_is_read_keeps_the_untitled_tab(cx: &mut Test
     act(cx, CloseTab);
     release_reads(&host, &["/w/a.txt"], cx);
     assert_eq!(titles(&workspace, cx), ["Untitled"]);
-    assert_eq!(notice_text(&workspace, cx), None);
+    assert_eq!(selected_notice(&workspace, cx), None);
 }

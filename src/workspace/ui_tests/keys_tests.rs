@@ -2,8 +2,8 @@
 //!
 //! キーの一覧の中身（章・行）は Core の `app::key_list` のテストにある。ここでは、開くと読むだけの Markdown の
 //! タブになり（知らせは出さない）、もう開いていればそのタブへ移り、閉じるときに確かめず、セッションに残らない
-//! ことを確かめる。テキストのタブ（設定 `text_pane`）で開くときも同じことと、プレビューの `q` で閉じることを
-//! 確かめる。
+//! ことを確かめる。テキストのタブで開くときも同じことと、プレビューの `q` で閉じることを確かめる。文書の画面で
+//! 開くときのテストは、設定 `text_pane = false` で開く（[`document_view_config`]）。
 
 use std::sync::Arc;
 
@@ -15,16 +15,25 @@ use zz_core::config::{AppConfig, KeyStyle, ShortcutKey};
 
 use super::{
     act, input, open_with, press, select_tab, selected, selected_document_text, tab_ids,
-    wait_for_persist, with_vim, without_vim,
+    wait_for_persist, without_vim,
 };
 use crate::actions::{CloseTab, ShowKeys, ToggleSearchEverywhere};
 use crate::host::memory::MemoryHost;
+use crate::test_support::document_view_config;
 use crate::workspace::Workspace;
 
 /// キーの一覧の見出し（テストは英語で動く）
 const HEADING: &str = "# Keys\n";
 
-/// 選んでいるタブが、読むだけの Markdown のキーの一覧で、ステータスバーに知らせが出ていないか
+/// 文書の画面で開き、Vim を使わない設定
+fn plain_document_view() -> AppConfig {
+    AppConfig {
+        keymap: KeyStyle::Plain,
+        ..document_view_config()
+    }
+}
+
+/// 選んでいる文書の画面のタブが、読むだけの Markdown のキーの一覧で、ステータスバーに知らせが出ていないか
 fn assert_keys_tab(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) {
     let text = selected_document_text(workspace, cx).unwrap_or_default();
     assert!(text.starts_with(HEADING), "{}", &text[..text.len().min(80)]);
@@ -52,7 +61,7 @@ fn assert_keys_tab(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) {
 #[gpui_kit::test]
 fn show_keys_opens_the_key_list_read_only_without_a_notice(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
-    let (workspace, cx) = open_with(cx, &host, None, without_vim());
+    let (workspace, cx) = open_with(cx, &host, None, plain_document_view());
     act(cx, ToggleSearchEverywhere);
     input(cx, ">zz: show keys");
     press(cx, "enter");
@@ -67,7 +76,7 @@ fn show_keys_opens_the_key_list_read_only_without_a_notice(cx: &mut TestAppConte
 #[gpui_kit::test]
 fn colon_help_goes_to_the_open_key_list(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
-    let (workspace, cx) = open_with(cx, &host, None, with_vim());
+    let (workspace, cx) = open_with(cx, &host, None, document_view_config());
     press(cx, ":");
     input(cx, "help");
     press(cx, "enter");
@@ -95,7 +104,7 @@ fn colon_help_goes_to_the_open_key_list(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn the_key_list_is_not_saved_and_closes_without_asking(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
-    let (workspace, cx) = open_with(cx, &host, None, without_vim());
+    let (workspace, cx) = open_with(cx, &host, None, plain_document_view());
     let first = tab_ids(&workspace, cx)[0];
     act(cx, ShowKeys);
     assert_keys_tab(&workspace, cx);
@@ -113,7 +122,7 @@ fn the_key_list_is_not_saved_and_closes_without_asking(cx: &mut TestAppContext) 
     assert_eq!(tab_ids(&workspace, cx), [first]);
 }
 
-// MARK: テキストのタブ（設定 `text_pane`）
+// MARK: テキストのタブ
 
 /// テキストのタブで開く設定（Vim のキーか、使わないか）
 fn text_pane(keymap: KeyStyle) -> AppConfig {
@@ -239,8 +248,8 @@ fn the_key_list_shows_the_keys_of_the_settings(cx: &mut TestAppContext) {
     config.keys.leader.insert('w', Some(CommandId::Save));
     let (workspace, cx) = open_with(cx, &host, None, config);
     act(cx, ShowKeys);
-    assert_keys_tab(&workspace, cx);
-    let text = selected_document_text(&workspace, cx).unwrap_or_default();
+    assert_keys_text_tab(&workspace, cx);
+    let text = text_tab_text(&workspace, cx);
     for row in [
         "| Save `file.save` (changed in settings) | `f2` | `f2` |",
         "| `<Leader>w` | Save `file.save` (changed in settings) |",

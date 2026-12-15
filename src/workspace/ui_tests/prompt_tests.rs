@@ -13,11 +13,12 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui_kit::{
-    Entity, KeyBinding, Modifiers, ScrollDelta, TestAppContext, VisualTestContext,
+    Entity, KeyBinding, Modifiers, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext,
     test::TestWindowExt as _,
 };
 use zz_core::app::tabs::TabId;
 use zz_core::cli::Launch;
+use zz_core::config::{AppConfig, KeyStyle};
 use zz_core::encoding::TextEncoding;
 use zz_core::prompt::{Choices, Role};
 use zz_core::vim::ModeKind;
@@ -30,8 +31,9 @@ use crate::actions::{CloseTab, NewTab, OpenFind, ToggleSearchEverywhere};
 use crate::document_view::DocumentView;
 use crate::host::Session;
 use crate::host::memory::MemoryHost;
-use crate::test_support::{click, keys, primary, render};
-use crate::text_tab::testing::{selected_tab, text_pane_config};
+use crate::test_support::{click, document_view_config, keys, primary, render};
+use crate::text_tab::TextTab;
+use crate::text_tab::testing::selected_tab;
 use crate::workspace::Workspace;
 
 /// 窓を入れて、Vim を ON にし、空の無題のタブ（1）と中身が `memo` の無題のタブ（2。選んでいる）で始める
@@ -47,25 +49,9 @@ fn open_prompting(cx: &mut TestAppContext) -> (Entity<Workspace>, &mut VisualTes
     (workspace, cx)
 }
 
-/// 選んでいる文書のタブ
-fn document(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Entity<DocumentView> {
-    workspace.read_with(cx, |workspace, _| {
-        workspace
-            .selected_document()
-            .cloned()
-            .expect("a document tab")
-    })
-}
-
 /// 本文のテキスト・カーソル・Vim のモード
-fn body(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> (String, usize, ModeKind) {
-    view.read_with(cx, |view, cx| {
-        (
-            view.text(cx).to_string(),
-            view.editor().read(cx).cursor(),
-            view.vim_mode(),
-        )
-    })
+fn body(tab: &Entity<TextTab>, cx: &mut VisualTestContext) -> (String, usize, ModeKind) {
+    tab.read_with(cx, |tab, _| (tab.text(), tab.text_cursor(), tab.mode()))
 }
 
 fn prompt_shown(cx: &mut VisualTestContext) -> bool {
@@ -135,8 +121,8 @@ fn keys_reach_the_remaining_tab_after_both_prompts(cx: &mut TestAppContext) {
     assert!(!prompt_shown(cx));
     assert_eq!(tab_ids(&workspace, cx), [1]);
     keys(cx, "x");
-    let view = document(&workspace, cx);
-    assert_eq!(body(&view, cx).0, "ne");
+    let tab = selected_tab(&workspace, cx);
+    assert_eq!(body(&tab, cx).0, "ne");
 }
 
 /// 取り消せばタブは残り、隣へ移って Enter なら閉じる（キーは本物と同じ道で、窓に届く）
@@ -159,41 +145,41 @@ fn the_close_prompt_is_answered_with_keys(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn keys_do_not_reach_the_body_behind_a_prompt(cx: &mut TestAppContext) {
     let (workspace, cx) = open_prompting(cx);
-    let view = document(&workspace, cx);
-    let before = body(&view, cx);
+    let tab = selected_tab(&workspace, cx);
+    let before = body(&tab, cx);
     assert_eq!(before.2, ModeKind::Normal);
     ask_to_close(cx);
     keys(cx, "ddx:ia");
     press(cx, &primary("w"));
     press(cx, "ctrl-w");
     press(cx, &primary("t"));
-    assert_eq!(body(&view, cx), before);
+    assert_eq!(body(&tab, cx), before);
     assert_eq!(tab_ids(&workspace, cx), [1, 2]);
     assert!(prompt_shown(cx), "表にないキーでは答えない");
     press(cx, "escape");
     assert_eq!(tab_ids(&workspace, cx), [1, 2]);
     // フォーカスは本文に戻っている
     keys(cx, "x");
-    assert_eq!(body(&view, cx).0, "emo");
+    assert_eq!(body(&tab, cx).0, "emo");
 }
 
 /// 問いを出した直後（描き直す前）の 1 打鍵も、後ろの本文（Vim）に届かない。窓はキーを、作られたときから横取りする
 #[gpui_kit::test]
 fn the_first_key_right_after_the_prompt_does_not_reach_the_body(cx: &mut TestAppContext) {
     let (workspace, cx) = open_prompting(cx);
-    let view = document(&workspace, cx);
-    let before = body(&view, cx);
+    let tab = selected_tab(&workspace, cx);
+    let before = body(&tab, cx);
     act(cx, CloseTab);
     assert!(prompt_shown(cx), "閉じる前に尋ねる");
     dispatch_now(cx, "x");
     cx.run_until_parked();
-    assert_eq!(body(&view, cx), before, "x は本文の字を消さない");
+    assert_eq!(body(&tab, cx), before, "x は本文の字を消さない");
     assert!(prompt_shown(cx), "x では答えない");
     dispatch_now(cx, "n");
     cx.run_until_parked();
     assert!(!prompt_shown(cx), "n は取り消し");
     assert_eq!(tab_ids(&workspace, cx), [1, 2]);
-    assert_eq!(body(&view, cx), before);
+    assert_eq!(body(&tab, cx), before);
 }
 
 /// 問いの間のホイールは、後ろの本文に届かない（本文はスクロールしない）
@@ -208,30 +194,29 @@ fn the_wheel_does_not_scroll_the_body_behind_a_prompt(cx: &mut TestAppContext) {
     };
     let (workspace, cx) = open_with(cx, &host, Some(session), with_vim());
     cx.update(|_, cx| crate::prompt::install(cx));
-    let view = document(&workspace, cx);
-    let scroll = |view: &Entity<DocumentView>, cx: &mut VisualTestContext| -> f64 {
-        view.read_with(cx, |view, cx| view.editor().read(cx).scroll_y_f64())
-    };
+    let pane = selected_tab(&workspace, cx).read_with(cx, |tab, _| tab.pane().clone());
+    render(cx);
+    let top = |cx: &mut VisualTestContext| cx.update(|_, cx| pane.read(cx).top());
+    // 本文の画面の真ん中で、下へ 20 行分回す
     let wheel = |cx: &mut VisualTestContext| {
-        cx.update(|window, cx| {
-            window.scroll(
-                "input-state",
-                ScrollDelta::Lines(gpui_kit::point(0., -20.)),
-                cx,
-            );
+        let at = cx
+            .update(|_, cx| pane.read(cx).middle())
+            .expect("the body is drawn");
+        cx.simulate_event(ScrollEvent {
+            position: at,
+            delta: ScrollDelta::Lines(gpui_kit::point(0., -20.)),
+            ..ScrollEvent::default()
         });
         render(cx);
     };
     // 問いの前は、ホイールで本文が動く
+    let before = top(cx);
     wheel(cx);
-    let scrolled = scroll(&view, cx);
-    assert!(scrolled < 0., "問いの前はスクロールする: {scrolled}");
+    let scrolled = top(cx);
+    assert!(scrolled > before, "問いの前はスクロールする: {scrolled:?}");
     ask_to_close(cx);
     wheel(cx);
-    assert!(
-        (scroll(&view, cx) - scrolled).abs() < f64::EPSILON,
-        "問いの間はスクロールしない"
-    );
+    assert_eq!(top(cx), scrolled, "問いの間はスクロールしない");
     press(cx, "escape");
     assert!(!prompt_shown(cx));
 }
@@ -453,10 +438,8 @@ fn choose_reopen_with_shift_jis(cx: &mut VisualTestContext) {
 
 /// 選んでいるタブの本文と、保存していない変更があるか（開き直すと、ファイルの中身で変更なしになる）
 fn text_and_unsaved(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> (String, bool) {
-    let view = document(workspace, cx);
-    view.read_with(cx, |view, cx| {
-        (view.text(cx).to_string(), view.has_unsaved_changes())
-    })
+    let tab = selected_tab(workspace, cx);
+    tab.read_with(cx, |tab, _| (tab.text(), tab.has_unsaved_changes()))
 }
 
 /// キーを 1 つ、描き直しを挟まずに送る（GPUI は、描き直しが要るときだけ、キーを配る前に描く）
@@ -592,8 +575,8 @@ fn keys_right_after_answering_reach_the_window(cx: &mut TestAppContext) {
 }
 
 /// 遅いファイルととても長い行のファイルを一緒に開き、長い行のファイルを尋ねている間に遅いファイルを読み終えて
-/// テキストのタブに差し替えても、問いを取り消したあとのキーは遅いファイルのタブに届く（問いの前のフォーカスは、
-/// もうない読み込み中の表示にある）
+/// 画面を作り直しても、問いを取り消したあとのキーは遅いファイルのタブに届く（問いの前のフォーカスは、もうない
+/// 読み込み中の画面にある）
 #[gpui_kit::test]
 fn keys_reach_a_file_read_while_asking_about_another(cx: &mut TestAppContext) {
     let huge = format!("{}\n", "x".repeat(zz_core::layout::HUGE_LINE_BYTES + 10));
@@ -602,7 +585,7 @@ fn keys_reach_a_file_read_while_asking_about_another(cx: &mut TestAppContext) {
             .with_file("/w/slow.txt", "slow\n")
             .with_file("/w/huge.txt", &huge),
     );
-    let (workspace, cx) = open_with(cx, &host, None, text_pane_config());
+    let (workspace, cx) = open_with(cx, &host, None, with_vim());
     cx.update(|_, cx| crate::prompt::install(cx));
     host.hold_lane("/w/slow.txt");
     host.hold_lane("/w/huge.txt");
@@ -621,17 +604,37 @@ fn keys_reach_a_file_read_while_asking_about_another(cx: &mut TestAppContext) {
     assert!(!prompt_shown(cx));
     keys(cx, "x");
     let tab = selected_tab(&workspace, cx);
-    assert_eq!(tab.read_with(cx, |tab, _| tab.text()), "low\n");
+    assert_eq!(body(&tab, cx).0, "low\n");
 }
 
-/// 読み込み中のタブ（`/w/a.txt`。中身は `one alpha`）で `prepare` をし、問いを直に出している間に読み終えて、問いを
-/// 取り消す。読み終えても、タブの画面は読み込み中に出した画面のまま（作り直さない）
+/// 選んでいる文書の画面のタブ
+fn document(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Entity<DocumentView> {
+    workspace.read_with(cx, |workspace, _| {
+        workspace
+            .selected_document()
+            .cloned()
+            .expect("a document tab")
+    })
+}
+
+/// 文書の画面の本文のテキスト
+fn document_text(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> String {
+    view.read_with(cx, |view, cx| view.text(cx).to_string())
+}
+
+/// 文書の画面で開くウインドウで、読み込み中のタブ（`/w/a.txt`。中身は `one alpha`）で `prepare` をし、問いを直に
+/// 出している間に読み終えて、問いを取り消す。読み終えても、タブの画面は読み込み中に出した画面のまま（作り直さない）。
+/// 読み込み中に打てるのは文書の画面の仮の画面だけ（テキストのタブで開くときの読み込み中の表示は、キーを受けない）
 fn read_while_asking(
     cx: &mut TestAppContext,
     prepare: impl FnOnce(&mut VisualTestContext),
 ) -> (Entity<DocumentView>, &mut VisualTestContext) {
     let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "one alpha\n"));
-    let (workspace, cx) = open_with(cx, &host, None, with_vim());
+    let config = AppConfig {
+        keymap: KeyStyle::Vim,
+        ..document_view_config()
+    };
+    let (workspace, cx) = open_with(cx, &host, None, config);
     cx.update(|_, cx| crate::prompt::install(cx));
     host.hold_lane("/w/a.txt");
     open_path(&workspace, cx, "/w/a.txt");
@@ -644,7 +647,7 @@ fn read_while_asking(
     assert!(prompt_shown(cx), "読み終えても尋ねたまま");
     let view = document(&workspace, cx);
     assert_eq!(view.entity_id(), loading.entity_id(), "画面を作り直さない");
-    assert_eq!(body(&view, cx).0, "one alpha\n");
+    assert_eq!(document_text(&view, cx), "one alpha\n");
     press(cx, "escape");
     render(cx);
     assert!(!prompt_shown(cx));
@@ -665,7 +668,7 @@ fn keys_reach_the_find_field_after_a_prompt_answered_while_reading(cx: &mut Test
         fields,
         (Some("pattern"), "alpha".to_string(), String::new())
     );
-    assert_eq!(body(&view, cx).0, "one alpha\n");
+    assert_eq!(document_text(&view, cx), "one alpha\n");
 }
 
 /// 問いを出している間に読み終えても、答えたあとは、本文にフォーカスがあれば本文に打てる
@@ -673,5 +676,5 @@ fn keys_reach_the_find_field_after_a_prompt_answered_while_reading(cx: &mut Test
 fn keys_reach_the_body_after_a_prompt_answered_while_reading(cx: &mut TestAppContext) {
     let (view, cx) = read_while_asking(cx, |_| {});
     keys(cx, "x");
-    assert_eq!(body(&view, cx).0, "ne alpha\n");
+    assert_eq!(document_text(&view, cx), "ne alpha\n");
 }

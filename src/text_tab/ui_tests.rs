@@ -19,7 +19,9 @@ use super::testing::{open_window, selected_tab, summary, text_pane_config};
 use crate::actions::CloseTab;
 use crate::host::memory::MemoryHost;
 use crate::host::{Session, SessionTab};
-use crate::test_support::{act, clipboard, clipboard_key, keys, press, primary, set_clipboard};
+use crate::test_support::{
+    act, clipboard, clipboard_key, document_view_config, keys, press, primary, set_clipboard,
+};
 use crate::workspace::Workspace;
 
 /// 中身 `text` の無題のタブ 1 つのセッション
@@ -86,11 +88,27 @@ fn shown_text(tab: &Entity<TextTab>, cx: &mut VisualTestContext) -> Vec<String> 
 
 // ---- 切り替え ----
 
-/// 設定を入れなければ、ファイルは今の文書の画面で開く
+/// 設定を書かなければ、ファイルはテキストのタブで開く
 #[gpui_kit::test]
-fn files_open_in_the_document_view_by_default(cx: &mut TestAppContext) {
+fn files_open_in_a_text_tab_by_default(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "one\ntwo\n"));
     let (workspace, cx) = open_window(cx, &host, None, AppConfig::default());
+    open_path(&workspace, cx, "/w/a.txt");
+    let (document, text_tab) = cx.update(|_, cx| {
+        let workspace = workspace.read(cx);
+        (
+            workspace.selected_document().is_some(),
+            workspace.selected_text_tab().is_some(),
+        )
+    });
+    assert!(text_tab && !document);
+}
+
+/// 設定 `text_pane = false` を書けば、ファイルは文書の画面で開く
+#[gpui_kit::test]
+fn turning_the_setting_off_opens_files_in_the_document_view(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "one\ntwo\n"));
+    let (workspace, cx) = open_window(cx, &host, None, document_view_config());
     open_path(&workspace, cx, "/w/a.txt");
     let (document, text_tab) = cx.update(|_, cx| {
         let workspace = workspace.read(cx);

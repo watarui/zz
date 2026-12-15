@@ -15,8 +15,8 @@ use zz_core::cli::{Launch, Place, Wait};
 use zz_core::config::AppConfig;
 
 use super::{
-    last_notice, open_launched, open_path, selected, selected_document_text, selected_path,
-    tab_ids, untitled,
+    last_notice, open_launched, open_path, selected, selected_cursor, selected_document_text,
+    selected_path, tab_ids, untitled,
 };
 use crate::actions::CloseTab;
 use crate::handoff::listen::{Answer, Arrival};
@@ -113,15 +113,6 @@ fn titles(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Vec<Stri
             .slots_in_order()
             .map(|(_, slot)| slot.title(cx))
             .collect()
-    })
-}
-
-/// 選んでいるタブのカーソル（バイトのオフセット）
-fn cursor(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Option<usize> {
-    workspace.read_with(cx, |workspace, cx| {
-        workspace
-            .selected_document()
-            .map(|view| view.read(cx).editor().read(cx).cursor())
     })
 }
 
@@ -224,13 +215,16 @@ fn a_handed_position_puts_the_cursor_there(cx: &mut TestAppContext) {
         selected_path(&workspace, cx),
         Some(PathBuf::from("/w/a.txt"))
     );
-    assert_eq!(cursor(&workspace, cx), Some("one\ntwo ".len()));
+    assert_eq!(selected_cursor(&workspace, cx), Some("one\ntwo ".len()));
     hand(
         &sender,
         cx,
         handoff(Wait::No, &[("/w/b.txt", Place::Line(3))]),
     );
-    assert_eq!(cursor(&workspace, cx), Some("one\ntwo words\n".len()));
+    assert_eq!(
+        selected_cursor(&workspace, cx),
+        Some("one\ntwo words\n".len())
+    );
 }
 
 /// 開いているファイルなら、読み直さずにそのタブを選ぶだけ（位置があれば動かす）
@@ -251,7 +245,7 @@ fn an_open_file_is_selected_without_reading_it_again(cx: &mut TestAppContext) {
         selected_path(&workspace, cx),
         Some(PathBuf::from("/w/a.txt"))
     );
-    assert_eq!(cursor(&workspace, cx), Some("one\n".len()));
+    assert_eq!(selected_cursor(&workspace, cx), Some("one\n".len()));
     assert_eq!(host.loads(std::path::Path::new("/w/a.txt")), 1);
 }
 

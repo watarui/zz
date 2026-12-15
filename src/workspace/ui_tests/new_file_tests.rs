@@ -10,7 +10,7 @@ use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 
 use super::{
     input, last_notice, open, open_arguments, open_path, open_with, press, selected_document_text,
-    selected_path, tab_ids, wait_for_persist, with_vim, without_vim,
+    selected_notice, selected_path, tab_ids, wait_for_persist, with_vim, without_vim,
 };
 use crate::actions::Save;
 use crate::host::memory::MemoryHost;
@@ -21,17 +21,8 @@ use crate::workspace::Workspace;
 fn selected_is_new_file(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> bool {
     workspace.read_with(cx, |workspace, cx| {
         workspace
-            .selected_document()
-            .is_some_and(|view| view.read(cx).is_new_file())
-    })
-}
-
-/// 選んでいるタブのステータスバーに出ている知らせ
-fn selected_notice(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Option<String> {
-    workspace.read_with(cx, |workspace, cx| {
-        workspace
-            .selected_document()
-            .and_then(|view| view.read(cx).notice_text().map(str::to_string))
+            .selected_text_tab()
+            .is_some_and(|tab| tab.read(cx).is_new_file())
     })
 }
 

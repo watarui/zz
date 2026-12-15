@@ -16,6 +16,7 @@ use super::{
 use crate::actions::{NewTab, ToggleHighlight, TogglePreview};
 use crate::host::memory::{MemoryHost, PersistedSession};
 use crate::host::{Session, SessionText};
+use crate::text_tab::testing::selected_tab;
 use crate::workspace::Workspace;
 
 #[gpui_kit::test]
@@ -105,22 +106,24 @@ fn unsaved_text_is_written_to_the_session_and_restored(cx: &mut TestAppContext) 
         Some(PathBuf::from("/w/a.txt"))
     );
     assert_eq!(host.bytes("/w/a.txt").as_deref(), Some(&b"alpha\n"[..]));
-    // 本文はセッションにあるので、タブを開くためには最初に開いたときの 1 回しか読まない。もう 1 回は、保存していない
-    // 変更のある戻したタブで、変更箇所の印が比べる相手（保存済みの中身）を読んだもの
-    assert_eq!(host.loads(Path::new("/w/a.txt")), 2);
+    // 本文はセッションにあるので、最初に開いたときの 1 回しか読まない（テキストのタブの変更箇所の印は、開いた時点の
+    // 本文と比べるので、保存済みの中身も読まない）
+    assert_eq!(host.loads(Path::new("/w/a.txt")), 1);
+}
+
+/// 選んでいるテキストのタブをプレビューで見せているか
+fn previews(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> bool {
+    workspace.read_with(cx, |workspace, cx| {
+        workspace
+            .selected_text_tab()
+            .is_some_and(|tab| tab.read(cx).shows_preview())
+    })
 }
 
 /// Markdown のタブをプレビューで見せていれば、セッションから戻してもプレビューで開く
 #[gpui_kit::test]
 fn a_previewed_markdown_tab_is_restored_as_a_preview(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default().with_file("/w/a.md", "# A\n"));
-    let previews = |workspace: &Entity<Workspace>, cx: &mut VisualTestContext| {
-        workspace.read_with(cx, |workspace, cx| {
-            workspace
-                .selected_document()
-                .is_some_and(|view| view.read(cx).shows_preview())
-        })
-    };
     let session = {
         let (workspace, cx) = open_with(cx, &host, None, without_vim());
         open_path(&workspace, cx, "/w/a.md");
@@ -142,13 +145,6 @@ fn a_previewed_markdown_tab_in_the_background_is_restored_as_a_preview(cx: &mut 
             .with_file("/w/a.md", "# A\n")
             .with_file("/w/b.txt", "b\n"),
     );
-    let previews = |workspace: &Entity<Workspace>, cx: &mut VisualTestContext| {
-        workspace.read_with(cx, |workspace, cx| {
-            workspace
-                .selected_document()
-                .is_some_and(|view| view.read(cx).shows_preview())
-        })
-    };
     let session = {
         let (workspace, cx) = open_with(cx, &host, None, without_vim());
         open_path(&workspace, cx, "/w/a.md");
@@ -190,14 +186,10 @@ fn an_excel_style_csv_turned_into_plain_text_keeps_its_line_endings_after_a_rest
         let (workspace, cx) = open_with(cx, &host, None, without_vim());
         open_path(&workspace, cx, "/w/a.csv");
         let plain = crate::languages::current().plain();
+        let tab = selected_tab(&workspace, cx);
         cx.update(|window, cx| {
-            let view = workspace
-                .read(cx)
-                .selected_document()
-                .cloned()
-                .expect("a document tab");
-            view.update(cx, |view, cx| {
-                view.send_document(DocumentEvent::SetLanguage(plain), window, cx);
+            tab.update(cx, |tab, cx| {
+                tab.send_document(DocumentEvent::SetLanguage(plain), window, cx);
             });
         });
         cx.run_until_parked();
@@ -401,15 +393,20 @@ fn rust_file(id: u128, path: &str) -> crate::host::SessionTab {
     tab
 }
 
-/// 選んでいるタブのエディタコンポーネントに渡した言語の名前（色を付けないタブは `zz-plain:` で始まる）
-fn editor_language(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> String {
-    workspace.read_with(cx, |workspace, cx| {
-        workspace
-            .selected_document()
-            .map_or_else(String::new, |view| {
-                view.read(cx).editor().read(cx).language_name().to_string()
-            })
-    })
+/// 選んでいるテキストのタブの言語の名前と、色を付けるか
+fn highlighting(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> (String, bool) {
+    let tab = selected_tab(workspace, cx);
+    tab.read_with(cx, |tab, _| (tab.language_name(), tab.highlights()))
+}
+
+/// Rust で色を付ける
+fn colored() -> (String, bool) {
+    ("Rust".to_string(), true)
+}
+
+/// Rust だが色を付けない
+fn uncolored() -> (String, bool) {
+    ("Rust".to_string(), false)
 }
 
 /// 色付けの選び直し（大きいファイルで色を付ける・小さいファイルで切る。Toggle Syntax Highlighting）はセッションに
@@ -432,23 +429,23 @@ fn the_highlight_choice_is_restored_with_the_session(cx: &mut TestAppContext) {
         rust_file(3, "/w/other.rs"),
     ];
     let (workspace, cx) = open_with(cx, &host, Some(session(tabs, 1)), with_vim());
-    assert_eq!(editor_language(&workspace, cx), "zz-plain:rust");
+    assert_eq!(highlighting(&workspace, cx), uncolored());
     act(cx, ToggleHighlight);
-    assert_eq!(editor_language(&workspace, cx), "rust");
+    assert_eq!(highlighting(&workspace, cx), colored());
     select_tab(&workspace, cx, 2);
-    assert_eq!(editor_language(&workspace, cx), "rust");
+    assert_eq!(highlighting(&workspace, cx), colored());
     act(cx, ToggleHighlight);
-    assert_eq!(editor_language(&workspace, cx), "zz-plain:rust");
+    assert_eq!(highlighting(&workspace, cx), uncolored());
     select_tab(&workspace, cx, 1);
     wait_for_persist(cx);
     let saved = host.last_session().expect("the session is written");
 
     let (workspace, cx) = open_with(cx, &host, Some(saved), with_vim());
-    assert_eq!(editor_language(&workspace, cx), "rust");
+    assert_eq!(highlighting(&workspace, cx), colored());
     select_tab(&workspace, cx, 2);
-    assert_eq!(editor_language(&workspace, cx), "zz-plain:rust");
+    assert_eq!(highlighting(&workspace, cx), uncolored());
     select_last_tab(&workspace, cx);
-    assert_eq!(editor_language(&workspace, cx), "zz-plain:rust");
+    assert_eq!(highlighting(&workspace, cx), uncolored());
 }
 
 /// 色付けを切り替える（メニュー・パレット）だけでも、セッションを書き出す
@@ -460,7 +457,7 @@ fn toggling_the_highlight_writes_the_session(cx: &mut TestAppContext) {
     wait_for_persist(cx);
     let written = host.sessions().len();
     act(cx, ToggleHighlight);
-    assert_eq!(editor_language(&workspace, cx), "zz-plain:rust");
+    assert_eq!(highlighting(&workspace, cx), uncolored());
     wait_for_persist(cx);
     assert_eq!(host.sessions().len(), written + 1);
 }

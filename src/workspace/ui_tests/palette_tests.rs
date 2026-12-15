@@ -24,6 +24,7 @@ use super::{
 use crate::actions::{CloseTab, GoToFile, OpenFind, SelectTheme, ToggleSearchEverywhere};
 use crate::host::Session;
 use crate::host::memory::MemoryHost;
+use crate::tab_content::TabContent;
 use crate::test_support::{LogLine, capture_log, keys};
 use crate::workspace::Workspace;
 
@@ -66,8 +67,11 @@ fn run_from_palette(cx: &mut VisualTestContext, command: &str) {
 fn soft_wraps(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Vec<bool> {
     workspace.read_with(cx, |workspace, cx| {
         workspace
-            .documents()
-            .map(|(_, view)| view.read(cx).soft_wraps())
+            .contents_in_order()
+            .filter_map(|(_, content)| match content {
+                TabContent::Text(tab) => Some(tab.read(cx).soft_wraps()),
+                TabContent::Document(_) | TabContent::Diff(_) | TabContent::Loading(_) => None,
+            })
             .collect()
     })
 }

@@ -1,7 +1,7 @@
 //! 差分ビューア（タブの 1 つ）。
 //!
 //! 状態は `zz-core` の [`Diff`]。差分は読み取り専用の文書として、一覧の画面（[`ListingView`]。文書の画面
-//! [`DocumentView::diff_listing`] か、設定 `[editor] text_pane` を入れていればテキストのタブ
+//! [`DocumentView::diff_listing`] か、設定 `[editor] text_pane` が既定のまま（`true`）ならテキストのタブ
 //! [`TextTab::diff_listing`](crate::text_tab::TextTab::diff_listing)）に入れて見せるので、カーソル・選択・コピー・
 //! Vim の移動・検索・ステータスバーがふつうのタブと同じに使える。
 //! ここは上のバー（比べる向き・並べ方・変更箇所だけ・折り返し）と、画面の組み立てを持つ:

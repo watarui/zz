@@ -18,11 +18,13 @@ use zz_core::cli::Launch;
 use super::{
     act, file, input, last_notice, open_arguments, open_launched, open_path, open_with,
     palette_open, press, select_tab, selected, selected_diff, selected_document_text,
-    selected_path, session, tab_ids, with_vim,
+    selected_file_work, selected_is_loading, selected_notice, selected_path, session, tab_ids,
+    with_vim,
 };
 use crate::actions::{CloseTab, GoToFile, NewTab, ToggleSearchEverywhere};
 use crate::host::JobKind;
 use crate::host::memory::MemoryHost;
+use crate::test_support::document_view_config;
 use crate::workspace::{StillReading, Workspace};
 
 fn host() -> Arc<MemoryHost> {
@@ -32,18 +34,6 @@ fn host() -> Arc<MemoryHost> {
             .with_file("/w/b.txt", "def\n")
             .with_symlink("/w/link.txt", "/w/a.txt"),
     )
-}
-
-/// 選んでいるタブの、裏のスレッドでしている読み書き
-fn selected_file_work(
-    workspace: &Entity<Workspace>,
-    cx: &mut VisualTestContext,
-) -> Option<FileWork> {
-    workspace.read_with(cx, |workspace, cx| {
-        workspace
-            .selected_document()
-            .and_then(|view| view.read(cx).file_work())
-    })
 }
 
 /// 止めた `a.txt` を開いている間も、`b.txt` を開いて打て、パレットも開ける。`a.txt` のタブは読み込み中のまま。
@@ -77,7 +67,7 @@ fn opening_a_file_on_a_held_lane_leaves_other_files_working(cx: &mut TestAppCont
         selected_path(&workspace, cx),
         Some(PathBuf::from("/w/a.txt"))
     );
-    assert_eq!(selected_document_text(&workspace, cx).as_deref(), Some(""));
+    assert!(selected_is_loading(&workspace, cx));
     assert_eq!(selected_file_work(&workspace, cx), Some(FileWork::Reading));
     assert_eq!(host.queued("/w/a.txt"), [JobKind::Probe]);
 
@@ -229,8 +219,8 @@ fn saving_a_file_on_a_held_lane_leaves_other_tabs_working(cx: &mut TestAppContex
     );
     let unsaved = workspace.read_with(cx, |workspace, cx| {
         workspace
-            .selected_document()
-            .is_some_and(|view| view.read(cx).has_unsaved_changes())
+            .selected_text_tab()
+            .is_some_and(|tab| tab.read(cx).has_unsaved_changes())
     });
     assert!(unsaved);
 }
@@ -258,11 +248,12 @@ fn writing_a_copy_does_not_wait_for_the_lane_of_its_own_file(cx: &mut TestAppCon
 }
 
 /// 自分のファイルのレーンが止まっていても、シンボリックリンク越しに自分のファイルを指す `:w 名前` は、待たずに
-/// 自分のファイルと分かり、`:w` と同じ段取りで書き始める（自分のレーンに調べる仕事を並べない）
+/// 自分のファイルと分かり、`:w` と同じ段取りで書き始める（自分のレーンに調べる仕事を並べない）。リンク越しに自分の
+/// ファイルと分かるのは文書の画面だけ（テキストのタブは、パスの字面で比べる）なので、文書の画面で開く
 #[gpui_kit::test]
 fn writing_to_a_link_to_its_own_file_is_told_without_waiting_for_its_lane(cx: &mut TestAppContext) {
     let host = host();
-    let (workspace, cx) = open_with(cx, &host, None, with_vim());
+    let (workspace, cx) = open_with(cx, &host, None, document_view_config());
     open_path(&workspace, cx, "/w/a.txt");
     host.hold_lane("/w/a.txt");
     input(cx, "x");
@@ -279,15 +270,6 @@ fn writing_to_a_link_to_its_own_file_is_told_without_waiting_for_its_lane(cx: &m
     assert_eq!(selected_file_work(&workspace, cx), None);
 }
 
-/// 選んでいるタブのステータスバーに出ている知らせ
-fn document_notice(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Option<String> {
-    workspace.read_with(cx, |workspace, cx| {
-        workspace
-            .selected_document()
-            .and_then(|view| view.read(cx).notice_text().map(str::to_string))
-    })
-}
-
 /// Vim の `:` のコマンドを打って実行する
 fn ex(cx: &mut VisualTestContext, command: &str) {
     press(cx, ":");
@@ -296,11 +278,12 @@ fn ex(cx: &mut VisualTestContext, command: &str) {
 }
 
 /// `:sav` は、新しい名前のレーンが止まっている間は何も起こさない（タブの名前も変えず、書かない）。その間もほかの
-/// タブで打てる。離すと保存して、そのファイルのタブにする
+/// タブで打てる。離すと保存して、そのファイルのタブにする。保存先を先に調べるのは文書の画面だけ（テキストのタブは、
+/// 保存先が自分のファイルかをパスの字面で比べる）なので、文書の画面で開く
 #[gpui_kit::test]
 fn save_as_on_a_held_lane_waits_and_leaves_other_tabs_working(cx: &mut TestAppContext) {
     let host = host();
-    let (workspace, cx) = open_with(cx, &host, None, with_vim());
+    let (workspace, cx) = open_with(cx, &host, None, document_view_config());
     open_path(&workspace, cx, "/w/a.txt");
     open_path(&workspace, cx, "/w/b.txt");
     select_tab(&workspace, cx, 2);
@@ -402,7 +385,7 @@ fn a_file_read_after_the_text_moved_is_not_inserted(cx: &mut TestAppContext) {
         Some("new line\nabc\n")
     );
     assert_eq!(
-        document_notice(&workspace, cx).as_deref(),
+        selected_notice(&workspace, cx).as_deref(),
         Some("The text changed while waiting, so the result was not applied")
     );
 }

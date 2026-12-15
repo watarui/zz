@@ -1,8 +1,8 @@
 //! キーの表（モード × キー → 起きること）を、macOS と Linux の両方で固定する。
 //!
 //! 「操作 → Vim のキー（OS 共通）/ macOS / Linux」の表と同じものを、ここで表駆動の
-//! テストにする。キーの割り当ては「アプリ（`keymap`）」「Vim（`vim_input` と Core のキーの割り当ての表）」
-//! 「エディタコンポーネント」の 3 か所で決まるので、組み合わせた結果をウインドウ全体で確かめる。
+//! テストにする。キーの割り当ては「アプリ（`keymap`）」「キーの振り分け（`key_route`）」「Vim（Core のキーの
+//! 割り当ての表）」の 3 か所で決まるので、組み合わせた結果をウインドウ全体（テキストのタブ）で確かめる。
 //!
 //! どの行も、3 つの保存済みのファイルのタブ（真ん中を選んでいる）で始める。中身を変えていないファイルなので、
 //! タブを閉じても確認は出ない。
@@ -22,9 +22,11 @@ use super::{
     file, open_path, open_with, palette_open, selected, selected_document_text, selected_path,
     session, tab_ids,
 };
-use crate::document_view::DocumentView;
 use crate::host::memory::MemoryHost;
+use crate::table_pane::TableOwner as _;
 use crate::test_support::{input, keys as keys_in, press, primary};
+use crate::text_tab::TextTab;
+use crate::text_tab::testing::selected_tab;
 use crate::workspace::Workspace;
 
 /// 真ん中（選んでいる）のタブの中身
@@ -103,24 +105,15 @@ struct Observed {
     dialog: bool,
 }
 
-fn selected_view(
-    workspace: &Entity<Workspace>,
-    cx: &mut VisualTestContext,
-) -> Option<Entity<DocumentView>> {
-    workspace.read_with(cx, |workspace, _| workspace.selected_document().cloned())
-}
-
 fn observe(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Observed {
-    let view = selected_view(workspace, cx);
-    let (mode, line, find) = view.map_or((None, None, None), |view| {
-        view.read_with(cx, |view, cx| {
-            let state = view.editor().read(cx);
-            let cursor = state.cursor();
-            let line = state.text().to_string()[..cursor].matches('\n').count();
+    let tab = workspace.read_with(cx, |workspace, _| workspace.selected_text_tab().cloned());
+    let (mode, line, find) = tab.map_or((None, None, None), |tab| {
+        tab.read_with(cx, |tab, _| {
+            let line = tab.text()[..tab.text_cursor()].matches('\n').count();
             (
-                Some(view.vim_mode()),
+                Some(tab.mode()),
                 Some(line),
-                Some(view.find_bar_state()),
+                Some(tab.find().machine().state()),
             )
         })
     });
@@ -343,12 +336,9 @@ fn visual_gt_ends_the_selection_and_gv_selects_it_again(cx: &mut TestAppContext)
         file(3, "/w/three.txt"),
     ];
     let (workspace, cx) = open_with(cx, &host, Some(session(tabs, 2)), config);
-    let middle = selected_view(&workspace, cx).expect("the middle tab is selected");
-    let mode_and_selection = |cx: &mut VisualTestContext| {
-        middle.read_with(cx, |view, cx| {
-            (view.vim_mode(), view.editor().read(cx).selected_range())
-        })
-    };
+    let middle = selected_tab(&workspace, cx);
+    let mode_and_selection =
+        |cx: &mut VisualTestContext| middle.read_with(cx, |tab, _| (tab.mode(), tab.selected()));
     // 1 行目の `b` から 2 行目の `h` まで選ぶ（`abc def\nghi\n`）
     keys_in(cx, "lvj");
     assert_eq!(mode_and_selection(cx), (ModeKind::Visual, 1..10));
@@ -390,14 +380,10 @@ fn primary_z_undoes_in_normal_mode(cx: &mut TestAppContext) {
 const TABLE: &str = "a,b,c\nd,e,f\ng,h,i\n";
 
 /// テキストのタブ `a` `b` `c` `d`（`c` を選んでいる）のあとに CSV を表で開き、表のカーソルを 2 行目の 2 列目に動かす。
-/// タブの並びは `a` `b` `c` 表 `d`（表は 4 番目。次・前・2 番目がどれも違うタブになる）。表の画面を返す
+/// タブの並びは `a` `b` `c` 表 `d`（表は 4 番目。次・前・2 番目がどれも違うタブになる）。表のタブを返す
 fn open_table_among_tabs(
     cx: &mut TestAppContext,
-) -> (
-    Entity<Workspace>,
-    Entity<DocumentView>,
-    &mut VisualTestContext,
-) {
+) -> (Entity<Workspace>, Entity<TextTab>, &mut VisualTestContext) {
     let host = Arc::new(
         MemoryHost::default()
             .with_file("/w/a.txt", "a\n")
@@ -418,22 +404,19 @@ fn open_table_among_tabs(
     };
     let (workspace, cx) = open_with(cx, &host, Some(session(tabs, 3)), config);
     open_path(&workspace, cx, "/w/t.csv");
-    let table = selected_view(&workspace, cx).expect("the table tab is selected");
+    let table = selected_tab(&workspace, cx);
     assert_eq!(tab_ids(&workspace, cx), [1, 2, 3, 5, 4]);
     // キーが表に届いている（表のカーソルが動く）
     keys_in(cx, "jl");
-    assert_eq!(table_cursor(&table, cx), "table=1:1");
+    assert_eq!(table_cursor(&table, cx), Some((1, 1)));
     (workspace, table, cx)
 }
 
-/// 表のカーソル（`summary` の `table=行:列`。表表示でなければ `table=-`）
-fn table_cursor(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> String {
-    let summary = view.read_with(cx, DocumentView::summary);
-    summary
-        .split_whitespace()
-        .find(|word| word.starts_with("table="))
-        .unwrap_or_default()
-        .to_string()
+/// 表のカーソル（行・列。表で見せていなければ `None`）
+fn table_cursor(tab: &Entity<TextTab>, cx: &mut VisualTestContext) -> Option<(usize, usize)> {
+    tab.read_with(cx, |tab, cx| {
+        tab.table().map(|table| table.read(cx).cursor_cell())
+    })
 }
 
 /// 表にフォーカスがあるときに `keys` を打つと `path` のタブに移り、表はそのまま残る
@@ -446,11 +429,8 @@ fn table_keys_select(cx: &mut TestAppContext, keys: &str, path: &str) {
         "{keys}"
     );
     assert_eq!(tab_ids(&workspace, cx), [1, 2, 3, 5, 4], "{keys}");
-    assert_eq!(table_cursor(&table, cx), "table=1:1", "{keys}");
-    assert_eq!(
-        table.read_with(cx, |view, cx| view.text(cx).to_string()),
-        TABLE
-    );
+    assert_eq!(table_cursor(&table, cx), Some((1, 1)), "{keys}");
+    assert_eq!(table.read_with(cx, |tab, _| tab.text()), TABLE);
 }
 
 #[gpui_kit::test]
@@ -484,14 +464,9 @@ fn table_ctrl_6_goes_back_to_the_tab_you_came_from(cx: &mut TestAppContext) {
     table_keys_select(cx, "<c-6>", "/w/c.txt");
 }
 
-/// 表のモード（`summary` の `mode=`）
-fn table_mode(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> String {
-    let summary = view.read_with(cx, DocumentView::summary);
-    summary
-        .split_whitespace()
-        .find(|word| word.starts_with("mode="))
-        .unwrap_or_default()
-        .to_string()
+/// 表のモード（表で見せていなければ `None`）
+fn table_mode(tab: &Entity<TextTab>, cx: &mut VisualTestContext) -> Option<ModeKind> {
+    tab.read_with(cx, |tab, cx| tab.table().map(|table| table.read(cx).mode()))
 }
 
 /// 表で `vj` と選んでから `keys` を打つと、選択をやめて `path` のタブに移る（テキストと同じ）。離れた表は
@@ -499,15 +474,15 @@ fn table_mode(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> String
 fn table_visual_keys_select(cx: &mut TestAppContext, keys: &str, path: &str) {
     let (workspace, table, cx) = open_table_among_tabs(cx);
     keys_in(cx, "vj");
-    assert_eq!(table_mode(&table, cx), "mode=Visual", "{keys}");
+    assert_eq!(table_mode(&table, cx), Some(ModeKind::Visual), "{keys}");
     keys_in(cx, keys);
     assert_eq!(
         selected_path(&workspace, cx),
         Some(PathBuf::from(path)),
         "{keys}"
     );
-    assert_eq!(table_mode(&table, cx), "mode=Normal", "{keys}");
-    assert_eq!(table_cursor(&table, cx), "table=2:1", "{keys}");
+    assert_eq!(table_mode(&table, cx), Some(ModeKind::Normal), "{keys}");
+    assert_eq!(table_cursor(&table, cx), Some((2, 1)), "{keys}");
 }
 
 #[gpui_kit::test]
@@ -547,7 +522,7 @@ fn cell_name_typed_in_the_table_goes_to_the_cell_and_lowercase_stays_a_vim_comma
     input(cx, "C3");
     press(cx, "enter");
     assert!(!palette_open(&workspace, cx));
-    assert_eq!(table_cursor(&table, cx), "table=2:2");
+    assert_eq!(table_cursor(&table, cx), Some((2, 2)));
     assert_eq!(
         selected_path(&workspace, cx),
         Some(PathBuf::from("/w/t.csv"))

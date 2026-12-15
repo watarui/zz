@@ -767,13 +767,13 @@ ab = "file.save"
         assert!(!outcome.config.editor.highlight_current_line);
     }
 
-    /// テキストのタブを本文の画面で開くかは、既定で開かない（今の画面のまま）。書いたときだけ開く
+    /// テキストのタブを本文の画面で開くかは、既定で開く。`false` を書いたときだけ、文書の画面で開く
     #[test]
-    fn text_pane_is_off_unless_written() {
-        assert!(!AppConfig::default().editor.text_pane);
-        let outcome = parse("[editor]\ntext_pane = true").unwrap();
+    fn text_pane_is_on_unless_turned_off() {
+        assert!(AppConfig::default().editor.text_pane);
+        let outcome = parse("[editor]\ntext_pane = false").unwrap();
         assert_eq!(outcome.warnings, []);
-        assert!(outcome.config.editor.text_pane);
+        assert!(!outcome.config.editor.text_pane);
     }
 
     #[test]

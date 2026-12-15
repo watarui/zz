@@ -6,7 +6,6 @@
 
 use std::sync::Arc;
 
-use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 use zz_core::app::diff::DiffLayout;
 
@@ -97,7 +96,7 @@ fn reloaded_settings_reach_an_open_diff_tab(cx: &mut TestAppContext) {
     let soft_wraps = |workspace: &Entity<Workspace>, cx: &mut VisualTestContext| {
         let view = selected_diff(workspace, cx).expect("the diff tab is selected");
         view.read_with(cx, |view, cx| {
-            view.listing_views()
+            view.text_listings()
                 .iter()
                 .map(|listing| listing.read(cx).soft_wraps())
                 .collect::<Vec<_>>()
@@ -124,18 +123,17 @@ fn listing_notices(
         return Vec::new();
     };
     view.read_with(cx, |view, cx| {
-        view.listing_views()
+        view.text_listings()
             .iter()
-            .map(|listing| listing.read(cx).notice_text().map(str::to_string))
+            .map(|listing| listing.read(cx).message())
             .collect()
     })
 }
 
-/// 左右に並べ、右の一覧をクリックしてフォーカスを置く
+/// 左右に並べ、右の一覧をクリックしてフォーカスを置く（右の一覧は、本文の画面が埋める）
 fn split_and_focus_the_right(cx: &mut VisualTestContext) {
     click(cx, "diff-split");
-    cx.update(|window, cx| window.within("diff-right").click("input-state", cx));
-    cx.run_until_parked();
+    click(cx, "diff-right");
 }
 
 /// 上下の一覧なら、ウインドウからの知らせ（閉じたタブがない）はその一覧のステータスバーに出す
@@ -248,14 +246,14 @@ fn the_diff_tab_opens_before_the_diff_is_computed(cx: &mut TestAppContext) {
     assert_eq!(selected(&workspace, cx), 2);
     let view = selected_diff(&workspace, cx).expect("the diff tab is selected");
     assert!(view.read_with(cx, |view, _| view.is_computing()));
-    assert!(view.read_with(cx, |view, _| view.listing_views().is_empty()));
+    assert!(view.read_with(cx, |view, _| view.text_listings().is_empty()));
     assert_eq!(
         view.read_with(cx, |view, _| view.title()),
         "Clipboard ↔ abc"
     );
     cx.run_until_parked();
     assert!(!view.read_with(cx, |view, _| view.is_computing()));
-    assert_eq!(view.read_with(cx, |view, _| view.listing_views().len()), 1);
+    assert_eq!(view.read_with(cx, |view, _| view.text_listings().len()), 1);
 }
 
 /// 計算中にタブを閉じたら、計算の結果は当てずに捨てる（差分ビューアは残らず、知らせも出ない）
@@ -295,17 +293,17 @@ fn a_diff_finished_in_the_background_does_not_take_the_focus(cx: &mut TestAppCon
     assert!(!view.read_with(cx, |view, _| view.is_computing()));
     let focused = cx.update(|window, cx| {
         view.read(cx)
-            .listing_views()
+            .text_listings()
             .iter()
             .any(|listing| listing.read(cx).has_focus(window, cx))
     });
     assert!(!focused);
-    // フォーカスは選んだ文書のタブにある
-    let document = cx.update(|window, cx| {
+    // フォーカスは選んだテキストのタブにある
+    let text = cx.update(|window, cx| {
         workspace
             .read(cx)
-            .selected_document()
-            .is_some_and(|view| view.read(cx).has_focus(window, cx))
+            .selected_text_tab()
+            .is_some_and(|tab| tab.read(cx).has_focus(window, cx))
     });
-    assert!(document);
+    assert!(text);
 }

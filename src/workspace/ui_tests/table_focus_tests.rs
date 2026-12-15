@@ -1,22 +1,24 @@
 //! 表表示（CSV）のタブのフォーカス: タブを替えて戻ったとき・パレットを開いて閉じたとき。
 //!
-//! 表は自分のフォーカスを持たず、タブの画面の置き場所・セルの入力欄・バーの入力欄のどれかに置く
-//! （`document_view` の `table_focus` のテスト）。ここでは、ウインドウがタブを替える・パレットを閉じるときに
-//! 置き直したフォーカスで、表のキーが続けて効くことを確かめる。
+//! 表のフォーカスは、表（`DataTable`）・セルの入力欄・バーの入力欄のどれかに置く。ここでは、ウインドウがタブを
+//! 替える・パレットを閉じるときに置き直したフォーカスで、テキストのタブの表のキーが続けて効くことを確かめる。
 
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 use zz_core::config::{AppConfig, KeyStyle};
+use zz_core::vim::ModeKind;
 
 use super::{
     act, file, input, open_path, open_with, palette_open, press, select_tab, selected_path, session,
 };
 use crate::actions::{OpenFilter, ToggleSearchEverywhere};
-use crate::document_view::{DocumentView, FocusPlace};
 use crate::host::memory::MemoryHost;
+use crate::table_pane::TableOwner as _;
 use crate::test_support::keys;
+use crate::text_tab::TextTab;
+use crate::text_tab::testing::selected_tab;
 use crate::workspace::Workspace;
 
 /// 表で開く CSV の中身
@@ -27,8 +29,8 @@ fn open_text_and_table(
     cx: &mut TestAppContext,
 ) -> (
     Entity<Workspace>,
-    Entity<DocumentView>,
-    Entity<DocumentView>,
+    Entity<TextTab>,
+    Entity<TextTab>,
     &mut VisualTestContext,
 ) {
     let host = Arc::new(
@@ -46,46 +48,67 @@ fn open_text_and_table(
         Some(session(vec![file(1, "/w/a.txt")], 1)),
         config,
     );
-    let text = selected_document(&workspace, cx);
+    let text = selected_tab(&workspace, cx);
     open_path(&workspace, cx, "/w/t.csv");
-    let table = selected_document(&workspace, cx);
-    assert_eq!(summary_word(&table, cx, "table"), "table=0:0", "表で開く");
+    let table = selected_tab(&workspace, cx);
+    assert_eq!(cell(&table, cx), (0, 0), "表で開く");
     (workspace, text, table, cx)
 }
 
-fn selected_document(
-    workspace: &Entity<Workspace>,
-    cx: &mut VisualTestContext,
-) -> Entity<DocumentView> {
-    workspace.read_with(cx, |workspace, _| {
-        workspace
-            .selected_document()
-            .cloned()
-            .expect("a document tab is selected")
+/// 表のタブのどこにフォーカスがあるか
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Place {
+    /// 表（`DataTable`）か本文の画面（キーを表に回す所）
+    Table,
+    /// 表のセルの入力欄
+    CellEditor,
+    /// 表の絞り込みの入力欄
+    FilterInput,
+    /// このタブの外か、上のどれでもない所
+    Elsewhere,
+}
+
+fn place(tab: &Entity<TextTab>, cx: &mut VisualTestContext) -> Place {
+    cx.update(|window, cx| {
+        let tab = tab.read(cx);
+        let Some(table) = tab.table().map(|pane| pane.read(cx)) else {
+            return Place::Elsewhere;
+        };
+        if table.data_table_focused(window, cx) || tab.has_focus(window, cx) {
+            Place::Table
+        } else if table.cell_editor_focus(cx).is_focused(window) {
+            Place::CellEditor
+        } else if table.filter_focused(window, cx) {
+            Place::FilterInput
+        } else {
+            Place::Elsewhere
+        }
     })
 }
 
-fn place(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> FocusPlace {
-    cx.update(|window, cx| view.read(cx).focus_place(window, cx))
+fn has_focus(tab: &Entity<TextTab>, cx: &mut VisualTestContext) -> bool {
+    cx.update(|window, cx| tab.read(cx).has_focus(window, cx))
 }
 
-fn has_focus(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> bool {
-    cx.update(|window, cx| view.read(cx).has_focus(window, cx))
+/// 表のカーソル（行・列。0 始まり）
+fn cell(tab: &Entity<TextTab>, cx: &mut VisualTestContext) -> (usize, usize) {
+    tab.read_with(cx, |tab, cx| {
+        tab.table()
+            .expect("the table is shown")
+            .read(cx)
+            .cursor_cell()
+    })
 }
 
-/// タブの画面の要約（`summary`）のうち、`name=` で始まる語（`table=1:1` `mode=Normal`）
-fn summary_word(view: &Entity<DocumentView>, cx: &mut VisualTestContext, name: &str) -> String {
-    let summary = view.read_with(cx, DocumentView::summary);
-    let prefix = format!("{name}=");
-    summary
-        .split_whitespace()
-        .find(|word| word.starts_with(&prefix))
-        .unwrap_or_default()
-        .to_string()
+/// 表のモード
+fn table_mode(tab: &Entity<TextTab>, cx: &mut VisualTestContext) -> ModeKind {
+    tab.read_with(cx, |tab, cx| {
+        tab.table().expect("the table is shown").read(cx).mode()
+    })
 }
 
-fn text_of(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> String {
-    view.read_with(cx, |view, cx| view.text(cx).to_string())
+fn text_of(tab: &Entity<TextTab>, cx: &mut VisualTestContext) -> String {
+    tab.read_with(cx, |tab, _| tab.text())
 }
 
 /// 17
@@ -93,7 +116,7 @@ fn text_of(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> String {
 fn returning_with_gt_and_capital_gt_keeps_keys_in_the_table(cx: &mut TestAppContext) {
     let (workspace, text, table, cx) = open_text_and_table(cx);
     keys(cx, "jl");
-    assert_eq!(summary_word(&table, cx, "table"), "table=1:1");
+    assert_eq!(cell(&table, cx), (1, 1));
     keys(cx, "gt");
     assert_eq!(
         selected_path(&workspace, cx),
@@ -105,11 +128,10 @@ fn returning_with_gt_and_capital_gt_keeps_keys_in_the_table(cx: &mut TestAppCont
         selected_path(&workspace, cx),
         Some(PathBuf::from("/w/t.csv"))
     );
-    assert!(has_focus(&table, cx));
     assert!(!has_focus(&text, cx));
-    assert_eq!(place(&table, cx), FocusPlace::Holder);
+    assert_eq!(place(&table, cx), Place::Table);
     keys(cx, "j");
-    assert_eq!(summary_word(&table, cx, "table"), "table=2:1");
+    assert_eq!(cell(&table, cx), (2, 1));
     assert_eq!(
         text_of(&text, cx),
         "abc\n",
@@ -124,24 +146,24 @@ fn returning_with_gt_and_capital_gt_keeps_keys_in_the_table(cx: &mut TestAppCont
 fn switching_tabs_while_editing_a_cell(cx: &mut TestAppContext) {
     let (workspace, text, table, cx) = open_text_and_table(cx);
     keys(cx, "jsx");
-    assert_eq!(place(&table, cx), FocusPlace::CellEditor);
+    assert_eq!(place(&table, cx), Place::CellEditor);
     select_tab(&workspace, cx, 1);
     assert_eq!(
         selected_path(&workspace, cx),
         Some(PathBuf::from("/w/a.txt"))
     );
     assert_eq!(text_of(&table, cx), "a,b,c\nx,e,f\ng,h,i\n");
-    assert_eq!(summary_word(&table, cx, "mode"), "mode=Normal");
+    assert_eq!(table_mode(&table, cx), ModeKind::Normal);
     select_tab(&workspace, cx, 2);
     assert_eq!(
         selected_path(&workspace, cx),
         Some(PathBuf::from("/w/t.csv"))
     );
     assert_eq!(text_of(&table, cx), "a,b,c\nx,e,f\ng,h,i\n");
-    assert_eq!(summary_word(&table, cx, "mode"), "mode=Normal");
-    assert_eq!(place(&table, cx), FocusPlace::Holder);
+    assert_eq!(table_mode(&table, cx), ModeKind::Normal);
+    assert_eq!(place(&table, cx), Place::Table);
     keys(cx, "j");
-    assert_eq!(summary_word(&table, cx, "table"), "table=2:0");
+    assert_eq!(cell(&table, cx), (2, 0));
     assert_eq!(text_of(&text, cx), "abc\n");
 }
 
@@ -151,7 +173,7 @@ fn switching_tabs_while_editing_a_cell(cx: &mut TestAppContext) {
 fn switching_tabs_while_the_filter_input_is_focused(cx: &mut TestAppContext) {
     let (workspace, text, table, cx) = open_text_and_table(cx);
     act(cx, OpenFilter);
-    assert_eq!(place(&table, cx), FocusPlace::FilterInput);
+    assert_eq!(place(&table, cx), Place::FilterInput);
     keys(cx, "e");
     select_tab(&workspace, cx, 1);
     assert_eq!(
@@ -163,10 +185,10 @@ fn switching_tabs_while_the_filter_input_is_focused(cx: &mut TestAppContext) {
         selected_path(&workspace, cx),
         Some(PathBuf::from("/w/t.csv"))
     );
-    assert_eq!(place(&table, cx), FocusPlace::Holder);
+    assert_eq!(place(&table, cx), Place::Table);
     // 条件で残った行（見出しと `d,e,f`）の間だけを動く（`g,h,i` は隠れたまま）
     keys(cx, "jj");
-    assert_eq!(summary_word(&table, cx, "table"), "table=1:0");
+    assert_eq!(cell(&table, cx), (1, 0));
     assert_eq!(text_of(&text, cx), "abc\n");
     assert_eq!(text_of(&table, cx), TABLE);
 }
@@ -180,10 +202,10 @@ fn table_command_from_the_palette_keeps_keys_in_the_table(cx: &mut TestAppContex
     press(cx, "enter");
     assert!(!palette_open(&workspace, cx));
     assert_eq!(text_of(&table, cx), "a,b,c\n,,\nd,e,f\ng,h,i\n");
-    assert_eq!(summary_word(&table, cx, "table"), "table=1:0");
-    assert_eq!(place(&table, cx), FocusPlace::Holder);
+    assert_eq!(cell(&table, cx), (1, 0));
+    assert_eq!(place(&table, cx), Place::Table);
     keys(cx, "j");
-    assert_eq!(summary_word(&table, cx, "table"), "table=2:0");
+    assert_eq!(cell(&table, cx), (2, 0));
 }
 
 /// 21
@@ -192,11 +214,11 @@ fn closing_the_palette_returns_focus_to_the_table(cx: &mut TestAppContext) {
     let (workspace, _text, table, cx) = open_text_and_table(cx);
     act(cx, ToggleSearchEverywhere);
     assert!(palette_open(&workspace, cx));
-    assert_eq!(place(&table, cx), FocusPlace::Elsewhere);
+    assert_eq!(place(&table, cx), Place::Elsewhere);
     press(cx, "escape");
     assert!(!palette_open(&workspace, cx));
-    assert_eq!(place(&table, cx), FocusPlace::Holder);
+    assert_eq!(place(&table, cx), Place::Table);
     keys(cx, "j");
-    assert_eq!(summary_word(&table, cx, "table"), "table=1:0");
+    assert_eq!(cell(&table, cx), (1, 0));
     assert_eq!(text_of(&table, cx), TABLE);
 }

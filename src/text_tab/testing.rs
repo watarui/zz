@@ -42,6 +42,26 @@ impl TextTab {
     pub(crate) fn message(&self) -> Option<String> {
         self.message_text().map(|(text, _)| text)
     }
+
+    /// Vim の打ちかけのキー（テキストの Vim の。表のものではない）
+    pub(crate) fn pending_keys(&self) -> String {
+        self.editor.vim().pending_keys()
+    }
+
+    /// 色を付けるか（付帯情報の `Document::highlights`）
+    pub(crate) fn highlights(&self) -> bool {
+        self.document.highlights()
+    }
+
+    /// 付帯情報の言語の名前
+    pub(crate) fn language_name(&self) -> String {
+        self.document.language().name().to_string()
+    }
+
+    /// 新しいファイルとして開いたタブで、まだ保存していないか（付帯情報の `Document::is_new_file`）
+    pub(crate) fn is_new_file(&self) -> bool {
+        self.document.is_new_file()
+    }
 }
 
 /// テキストのタブで開く設定（Vim のキー）

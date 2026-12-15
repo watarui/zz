@@ -9,8 +9,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui_kit::{
-    Entity, EntityInputHandler as _, Modifiers, MouseButton, Pixels, Point, ScrollDelta,
-    ScrollEvent, TestAppContext, VisualTestContext, point,
+    Entity, EntityInputHandler as _, Modifiers, MouseButton, Point, ScrollDelta, ScrollEvent,
+    TestAppContext, VisualTestContext, point,
 };
 use zz_core::app::double_shift::MAX_INTERVAL;
 
@@ -20,6 +20,7 @@ use super::{
 };
 use crate::actions::NewTab;
 use crate::host::memory::MemoryHost;
+use crate::text_tab::testing::selected_tab;
 use crate::workspace::Workspace;
 
 /// Shift だけを押して離す（GPUI がそれを `shift` の打鍵にする）
@@ -70,14 +71,10 @@ fn scroll_center_with(cx: &mut VisualTestContext, modifiers: Modifiers) {
     cx.simulate_modifiers_change(Modifiers::none());
 }
 
-/// 選んでいる文書のタブの、本文の縦のスクロールの位置（下へ送ると負になる）
-fn body_scroll_y(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Pixels {
-    workspace.read_with(cx, |workspace, cx| {
-        workspace
-            .selected_document()
-            .map(|view| view.read(cx).editor().read(cx).scroll_offset().y)
-            .expect("a document tab")
-    })
+/// 選んでいるテキストのタブの、いちばん上に見えている行（下へ送ると増える）
+fn body_top_line(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> usize {
+    let tab = selected_tab(workspace, cx);
+    cx.update(|_, cx| tab.read(cx).top_line(cx))
 }
 
 fn everywhere_shown(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> bool {
@@ -224,15 +221,12 @@ fn a_scroll_between_does_not_open(cx: &mut TestAppContext) {
         Some(session(vec![untitled(1, &text)], 1)),
         with_vim(),
     );
-    assert_eq!(body_scroll_y(&workspace, cx), Pixels::ZERO);
+    assert_eq!(body_top_line(&workspace, cx), 0);
     tap_shift(cx);
     scroll_center_with(cx, Modifiers::none());
     tap_shift(cx);
     assert!(!palette_open(&workspace, cx));
-    assert!(
-        body_scroll_y(&workspace, cx) < Pixels::ZERO,
-        "本文がスクロールする"
-    );
+    assert!(body_top_line(&workspace, cx) > 0, "本文がスクロールする");
     tap_shift(cx);
     assert!(everywhere_shown(&workspace, cx));
 }
@@ -299,17 +293,12 @@ fn shifts_while_composing_do_not_open(cx: &mut TestAppContext) {
         Some(session(vec![untitled(1, "abc")], 1)),
         without_vim(),
     );
-    let editor = workspace.read_with(cx, |workspace, cx| {
-        workspace
-            .selected_document()
-            .map(|view| view.read(cx).editor().clone())
-            .expect("a document tab")
-    });
+    let tab = selected_tab(&workspace, cx);
     let set = |cx: &mut VisualTestContext, marked: Option<&str>| {
         cx.update(|window, cx| {
-            editor.update(cx, |state, cx| match marked {
-                Some(text) => state.replace_and_mark_text_in_range(None, text, None, window, cx),
-                None => state.replace_text_in_range(None, "亜", window, cx),
+            tab.update(cx, |tab, cx| match marked {
+                Some(text) => tab.replace_and_mark_text_in_range(None, text, None, window, cx),
+                None => tab.replace_text_in_range(None, "亜", window, cx),
             });
         });
         cx.run_until_parked();

@@ -352,7 +352,7 @@ pub struct Workspace {
     /// ステータスバーで知らせたこと（古い順。画面を出さないテストで確かめる）
     #[cfg(test)]
     notices_shown: std::cell::RefCell<Vec<String>>,
-    /// 作った文書の画面の数（設定 `text_pane` を入れたら作らないことを、画面を出さないテストで確かめる）
+    /// 作った文書の画面の数（設定 `text_pane` が既定のままなら作らないことを、画面を出さないテストで確かめる）
     #[cfg(test)]
     document_views_made: usize,
 }
@@ -1449,8 +1449,8 @@ impl Workspace {
         self.attach_content(id, content, subscriptions);
     }
 
-    /// タブの中身を作る: 設定の `editor.text_pane` を入れていれば（[`Self::text_tab_of`]）テキストのタブか読み込み中の
-    /// 表示、ほかは文書の画面
+    /// タブの中身を作る: 設定の `editor.text_pane` が既定のまま（`true`）なら（[`Self::text_tab_of`]）テキストのタブか
+    /// 読み込み中の表示、`false` なら文書の画面
     fn tab_content(
         &mut self,
         id: TabId,
@@ -1476,8 +1476,8 @@ impl Workspace {
         }
     }
 
-    /// 開くものを、テキストのタブ（本文の画面）で開くか。設定の `editor.text_pane` を入れていれば、テキストのタブか、
-    /// 読み込み中の表示（[`Self::text_kind`]）。設定はここでだけ読む（開いているタブは入れ替えない）
+    /// 開くものを、テキストのタブ（本文の画面）で開くか。設定の `editor.text_pane` が既定のまま（`true`）なら、テキストの
+    /// タブか、読み込み中の表示（[`Self::text_kind`]）。設定はここでだけ読む（開いているタブは入れ替えない）
     fn text_tab_of(&self, open: Open) -> TabKind {
         if !self.config.editor.text_pane {
             return TabKind::Document(open);
@@ -1945,13 +1945,6 @@ impl Workspace {
     fn contents_in_order(&self) -> impl Iterator<Item = (Tab, &TabContent)> {
         self.slots_in_order()
             .filter_map(|(tab, slot)| Some((tab, slot.content()?)))
-    }
-
-    /// 画面を作ってある文書のタブ（並びの順。差分ビューアと、まだ作っていないタブは除く。テストで確かめる）
-    #[cfg(test)]
-    fn documents(&self) -> impl Iterator<Item = (Tab, &Entity<DocumentView>)> {
-        self.contents_in_order()
-            .filter_map(|(tab, content)| Some((tab, content.document()?)))
     }
 
     fn selected_content(&self) -> Option<&TabContent> {

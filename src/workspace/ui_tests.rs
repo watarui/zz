@@ -259,15 +259,56 @@ fn selected_path(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> O
     workspace.read_with(cx, Workspace::selected_path)
 }
 
-/// 選んでいるタブの中身
+/// 選んでいるタブの本文（テキストのタブか文書の画面。読み込み中と差分のタブは `None`）
 fn selected_document_text(
     workspace: &Entity<Workspace>,
     cx: &mut VisualTestContext,
 ) -> Option<String> {
+    workspace.read_with(cx, |workspace, cx| match workspace.selected_content()? {
+        TabContent::Text(tab) => Some(tab.read(cx).text()),
+        TabContent::Document(view) => Some(view.read(cx).text(cx).to_string()),
+        TabContent::Diff(_) | TabContent::Loading(_) => None,
+    })
+}
+
+/// 選んでいるタブの、裏のスレッドでしている読み書き
+fn selected_file_work(
+    workspace: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+) -> Option<zz_core::app::document::FileWork> {
     workspace.read_with(cx, |workspace, cx| {
-        workspace
-            .selected_document()
-            .map(|view| view.read(cx).text(cx).to_string())
+        workspace.selected_content()?.file_work(cx)
+    })
+}
+
+/// 選んでいるタブが、読み込み中の表示（`LoadingView`）か
+fn selected_is_loading(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> bool {
+    workspace.read_with(cx, |workspace, _| {
+        matches!(workspace.selected_content(), Some(TabContent::Loading(_)))
+    })
+}
+
+/// 選んでいるタブのカーソル（テキストのタブは描く位置、文書の画面はエディタのカーソル。読み込み中と差分のタブは
+/// `None`）
+fn selected_cursor(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Option<usize> {
+    workspace.read_with(cx, |workspace, cx| match workspace.selected_content()? {
+        TabContent::Text(tab) => Some(tab.read(cx).text_cursor()),
+        TabContent::Document(view) => Some(view.read(cx).editor().read(cx).cursor()),
+        TabContent::Diff(_) | TabContent::Loading(_) => None,
+    })
+}
+
+/// 選んでいるタブのステータスバーに出ている知らせ（テキストのタブは本文の画面で打っているコマンドラインも。差分の
+/// タブは `None`）
+fn selected_notice(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Option<String> {
+    workspace.read_with(cx, |workspace, cx| match workspace.selected_content()? {
+        TabContent::Text(tab) => tab.read(cx).message(),
+        TabContent::Loading(view) => view
+            .read(cx)
+            .shown_notice()
+            .map(|(text, _)| text.to_string()),
+        TabContent::Document(view) => view.read(cx).notice_text().map(str::to_string),
+        TabContent::Diff(_) => None,
     })
 }
 
@@ -288,11 +329,11 @@ fn diff_highlights(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) ->
         return Vec::new();
     };
     view.read_with(cx, |view, cx| {
-        view.listing_views()
+        view.text_listings()
             .iter()
             .flat_map(|listing| {
                 let listing = listing.read(cx);
-                let text = listing.text(cx);
+                let text = listing.text();
                 let lines = listing.listing_lines().unwrap_or_default();
                 lines
                     .iter()

@@ -264,9 +264,9 @@ fn undo_and_redo_from_the_palette_without_vim(cx: &mut TestAppContext) {
     assert_eq!(text(cx).as_deref(), Some("abc"));
     run_from_palette(cx, "edit: redo");
     assert_eq!(text(cx).as_deref(), Some("xabc"));
-    // フォーカスは本文にあるので、そのまま打てる（カーソルはやり直した所の頭）
+    // フォーカスは本文にあるので、そのまま打てる（カーソルは、やり直した段のあとの選択の所）
     input(cx, "z");
-    assert_eq!(text(cx).as_deref(), Some("zxabc"));
+    assert_eq!(text(cx).as_deref(), Some("xzabc"));
 }
 
 /// Vim を入れていても同じ。戻ったあとも Normal のまま（`x` で 1 文字消える）

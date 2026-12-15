@@ -15,7 +15,7 @@ use zz_core::app::document::{Changes, KnownDisk};
 use super::{
     act, diff_highlights, file, input, last_notice, open_path, open_with, press, primary,
     save_skipped_lines, select_last_tab, select_tab, selected_diff, selected_document_text,
-    session, untitled, with_vim, without_vim,
+    selected_notice, session, untitled, with_vim, without_vim,
 };
 use crate::actions::{CompareWithSaved, ReloadFile, Save, SaveOverwriting, ToggleSearchEverywhere};
 use crate::host::Session;
@@ -32,15 +32,6 @@ const CHANGED_ELSEWHERE_VIM: &str =
 
 /// ほかのアプリが書いた中身
 const ELSEWHERE: &[u8] = b"from vim\n";
-
-/// 選んでいるタブのステータスバーに出ている知らせ
-fn notice_text(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Option<String> {
-    workspace.read_with(cx, |workspace, cx| {
-        workspace
-            .selected_document()
-            .and_then(|view| view.read(cx).notice_text().map(str::to_string))
-    })
-}
 
 /// すべてを検索を開き、`>` に続けて `command` を打って実行する
 fn run_from_palette(cx: &mut VisualTestContext, command: &str) {
@@ -73,7 +64,7 @@ fn without_vim_the_save_key_and_the_menu_stop_and_the_palette_overwrites(cx: &mu
     press(cx, &primary("s"));
     assert_eq!(host.bytes("/w/a.txt").as_deref(), Some(ELSEWHERE));
     assert_eq!(
-        notice_text(&workspace, cx).as_deref(),
+        selected_notice(&workspace, cx).as_deref(),
         Some(CHANGED_ELSEWHERE_PLAIN)
     );
     act(cx, Save);
@@ -202,7 +193,7 @@ fn a_restored_tab_blocks_saves_from_when_it_was_restored(cx: &mut TestAppContext
     act(cx, Save);
     assert_eq!(host.bytes("/w/a.txt").as_deref(), Some(ELSEWHERE));
     assert_eq!(
-        notice_text(&workspace, cx).as_deref(),
+        selected_notice(&workspace, cx).as_deref(),
         Some(CHANGED_ELSEWHERE_VIM)
     );
 }
@@ -231,13 +222,13 @@ fn a_restored_tab_with_unsaved_changes_blocks_saves_before_it_is_selected(cx: &m
     );
     // 選んだときに気づいて知らせる（読み直さない）
     assert_eq!(
-        notice_text(&workspace, cx).as_deref(),
+        selected_notice(&workspace, cx).as_deref(),
         Some(CHANGED_ELSEWHERE_VIM)
     );
     act(cx, Save);
     assert_eq!(host.bytes("/w/a.txt").as_deref(), Some(ELSEWHERE));
     assert_eq!(
-        notice_text(&workspace, cx).as_deref(),
+        selected_notice(&workspace, cx).as_deref(),
         Some(CHANGED_ELSEWHERE_VIM)
     );
 }
@@ -285,7 +276,7 @@ fn a_file_changed_while_zz_was_closed_is_noticed_at_the_next_start(cx: &mut Test
         Some("ef\n")
     );
     assert_eq!(
-        notice_text(&workspace, cx).as_deref(),
+        selected_notice(&workspace, cx).as_deref(),
         Some(CHANGED_ELSEWHERE_VIM)
     );
     run_command(cx, "wa");
@@ -307,7 +298,7 @@ fn a_file_changed_while_zz_was_closed_is_noticed_at_the_next_start(cx: &mut Test
         Some("bc\n")
     );
     assert_eq!(
-        notice_text(&workspace, cx).as_deref(),
+        selected_notice(&workspace, cx).as_deref(),
         Some(CHANGED_ELSEWHERE_VIM)
     );
 }
@@ -336,7 +327,7 @@ fn a_saved_file_changed_while_zz_was_closed_is_read_silently_at_the_next_start(
         selected_document_text(&workspace, cx).as_deref(),
         Some("b from vim\n")
     );
-    assert_eq!(notice_text(&workspace, cx), None);
+    assert_eq!(selected_notice(&workspace, cx), None);
     input(cx, "x");
     run_command(cx, "w");
     assert_eq!(host.bytes("/w/b.txt").as_deref(), Some(&b" from vim\n"[..]));
@@ -345,7 +336,7 @@ fn a_saved_file_changed_while_zz_was_closed_is_read_silently_at_the_next_start(
         selected_document_text(&workspace, cx).as_deref(),
         Some("a from vim\n")
     );
-    assert_eq!(notice_text(&workspace, cx), None);
+    assert_eq!(selected_notice(&workspace, cx), None);
     input(cx, "x");
     run_command(cx, "w");
     assert_eq!(host.bytes("/w/a.txt").as_deref(), Some(&b" from vim\n"[..]));
@@ -405,7 +396,7 @@ fn returning_to_the_window_checks_the_selected_tab_and_selecting_checks_the_othe
         Some("b from vim\n")
     );
     assert_eq!(
-        notice_text(&workspace, cx).as_deref(),
+        selected_notice(&workspace, cx).as_deref(),
         Some("Reloaded: the file was changed elsewhere")
     );
     assert_eq!(host.loads(Path::new("/w/a.txt")), a_loads);
@@ -416,7 +407,7 @@ fn returning_to_the_window_checks_the_selected_tab_and_selecting_checks_the_othe
         Some("bc\n")
     );
     assert_eq!(
-        notice_text(&workspace, cx).as_deref(),
+        selected_notice(&workspace, cx).as_deref(),
         Some(CHANGED_ELSEWHERE_VIM)
     );
 }
@@ -444,7 +435,7 @@ fn write_from_the_command_line_does_not_overwrite_a_change_found_right_before_wr
     cx.run_until_parked();
     assert_eq!(host.bytes("/w/a.txt").as_deref(), Some(ELSEWHERE));
     assert_eq!(
-        notice_text(&workspace, cx).as_deref(),
+        selected_notice(&workspace, cx).as_deref(),
         Some(CHANGED_ELSEWHERE_VIM)
     );
 }
@@ -467,7 +458,7 @@ fn a_diff_tab_is_not_checked(cx: &mut TestAppContext) {
 
     input(cx, "gT");
     assert_eq!(
-        notice_text(&workspace, cx).as_deref(),
+        selected_notice(&workspace, cx).as_deref(),
         Some(CHANGED_ELSEWHERE_VIM)
     );
 }
@@ -510,13 +501,13 @@ fn a_save_in_the_other_tab_of_the_same_file_stops_the_save_with_changes(cx: &mut
         Some("bc\n")
     );
     assert_eq!(
-        notice_text(&workspace, cx).as_deref(),
+        selected_notice(&workspace, cx).as_deref(),
         Some(CHANGED_ELSEWHERE_VIM)
     );
     run_command(cx, "w");
     assert_eq!(host.bytes("/w/a.txt").as_deref(), Some(&b"new"[..]));
     assert_eq!(
-        notice_text(&workspace, cx).as_deref(),
+        selected_notice(&workspace, cx).as_deref(),
         Some(CHANGED_ELSEWHERE_VIM)
     );
 
@@ -568,14 +559,14 @@ fn a_change_elsewhere_stops_both_tabs_of_the_same_file(cx: &mut TestAppContext) 
     run_command(cx, "w");
     assert_eq!(host.bytes("/w/a.txt").as_deref(), Some(ELSEWHERE));
     assert_eq!(
-        notice_text(&workspace, cx).as_deref(),
+        selected_notice(&workspace, cx).as_deref(),
         Some(CHANGED_ELSEWHERE_VIM)
     );
     select_tab(&workspace, cx, 2);
     run_command(cx, "w");
     assert_eq!(host.bytes("/w/a.txt").as_deref(), Some(ELSEWHERE));
     assert_eq!(
-        notice_text(&workspace, cx).as_deref(),
+        selected_notice(&workspace, cx).as_deref(),
         Some(CHANGED_ELSEWHERE_VIM)
     );
 }

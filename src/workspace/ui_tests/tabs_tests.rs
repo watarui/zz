@@ -23,6 +23,7 @@ use crate::actions::{
 };
 use crate::host::memory::MemoryHost;
 use crate::test_support::{capture_log, keys};
+use zz_core::layout::view::MatchKind;
 
 // ---- 選ぶ ----
 
@@ -803,20 +804,22 @@ fn match_marks_belong_to_their_own_tab(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
     let tabs = session(vec![untitled(1, "foo foo"), untitled(2, "foo foo")], 1);
     let (workspace, cx) = open_with(cx, &host, Some(tabs), with_vim());
+    // 本文の画面が塗った一致の種類（前から順に。カーソルのある一致が `Current`）
     let marks = |cx: &mut gpui_kit::VisualTestContext| {
         render(cx);
         workspace.read_with(cx, |workspace, cx| {
             workspace
-                .selected_document()
-                .map(|view| view.read(cx).match_mark_ranges(cx))
+                .selected_text_tab()
+                .map(|tab| tab.read(cx).pane().read(cx).drawn_matches())
         })
     };
+    let both = vec![MatchKind::Other, MatchKind::Current];
     crate::test_support::keys(cx, "/foo<enter>");
-    assert_eq!(marks(cx), Some(vec![0..3, 4..7]));
+    assert_eq!(marks(cx), Some(both.clone()));
     select_tab(&workspace, cx, 2);
     assert_eq!(marks(cx), Some(vec![]), "探していないタブには出さない");
     select_tab(&workspace, cx, 1);
-    assert_eq!(marks(cx), Some(vec![0..3, 4..7]), "戻れば残っている");
+    assert_eq!(marks(cx), Some(both), "戻れば残っている");
     press(cx, ":");
     input(cx, "noh");
     press(cx, "enter");

@@ -777,12 +777,6 @@ impl DocumentView {
         self.vim.machine.pending_keys()
     }
 
-    /// テストが読む、検索バーを開いているか
-    #[cfg(test)]
-    pub fn find_bar_state(&self) -> zz_core::app::find::BarState {
-        self.find.machine().state()
-    }
-
     /// テストが読む、検索バーのフォーカスのある欄（`"pattern"` か `"replacement"`）と、2 つの欄の中身（検索語・
     /// 置換文字列）
     #[cfg(test)]
@@ -795,12 +789,6 @@ impl DocumentView {
     pub fn find_matches(&self) -> (usize, Option<usize>) {
         let machine = self.find.machine();
         (machine.matches().len(), machine.current())
-    }
-
-    /// テストが読む、カーソルの点滅を数え始めた時
-    #[cfg(test)]
-    pub fn blink_started(&self) -> std::time::Instant {
-        self.cursor.started()
     }
 
     /// テストが失敗したときに読む、今の状態の要約（モード・カーソル・選択・見えている行・表・知らせ・テキスト）
