@@ -145,7 +145,7 @@ fn the_diff_listing_has_no_strip(cx: &mut TestAppContext) {
         crate::shortcuts::bind(cx);
         crate::theme::load(cx);
     });
-    let (holder, cx) = cx.add_window_view(|_, _| super::measure::Holder(None));
+    let (holder, cx) = cx.add_window_view(|_, _| crate::test_support::DiffHolder(None));
     let diff = cx.update(|window, cx| {
         let (old, new) = (side("old.txt", "a\nb\n"), side("new.txt", "a\nc\n"));
         let config = crate::test_support::document_view_config();

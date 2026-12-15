@@ -285,7 +285,7 @@ fn the_text_left_formula_matches_the_search_in_a_diff_listing(cx: &mut TestAppCo
         crate::shortcuts::bind(cx);
         crate::theme::load(cx);
     });
-    let (holder, cx) = cx.add_window_view(|_, _| super::measure::Holder(None));
+    let (holder, cx) = cx.add_window_view(|_, _| crate::test_support::DiffHolder(None));
     cx.update(|window, _| window.activate_window());
     let diff = cx.update(|window, cx| {
         let view = cx.new(|cx| {

@@ -26,8 +26,6 @@ mod languages;
 mod leader;
 mod markdown_preview;
 mod match_marks;
-mod measure;
-mod measure_large;
 mod mode_badge;
 mod multi_cursor;
 mod normal_mode_selection;

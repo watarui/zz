@@ -2,7 +2,7 @@
 //!
 //! キーを押す・文字を打つ・アクションを送る・要素を押す・クリップボードを読み書きする・描く、と、
 //! 失敗したときに読む状態の要約、本文のカーソルの上下に見えている段の数（Vim の 'scrolloff'）、
-//! ログの行を捕まえる道具（[`capture_log`]）。
+//! ログの行を捕まえる道具（[`capture_log`]）、差分ビューアだけを出す空の画面（[`DiffHolder`]）。
 //! 画面ごとの開き方や読み方は、それぞれの `ui_tests` に置く。
 
 use std::cell::RefCell;
@@ -10,11 +10,25 @@ use std::sync::Once;
 
 use gpui_kit::base::input::BufferPoint;
 use gpui_kit::test::TestWindowExt;
-use gpui_kit::{Action, App, ClipboardItem, ElementId, Entity, VisualTestContext};
+use gpui_kit::{
+    Action, App, ClipboardItem, Context, ElementId, Entity, IntoElement, ParentElement as _,
+    Render, Styled as _, VisualTestContext, Window, div,
+};
 use zz_core::config::AppConfig;
 use zz_core::text::{RopeText, TextSource as _};
 
+use crate::diff_view::DiffView;
 use crate::document_view::DocumentView;
+
+/// 差分ビューアを入れる空の画面（`add_window_view` は裏の仕事まで済ませるので、ウインドウを先に出しておき、
+/// あとから差分ビューアを入れる）
+pub struct DiffHolder(pub Option<Entity<DiffView>>);
+
+impl Render for DiffHolder {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div().size_full().children(self.0.clone())
+    }
+}
 
 /// 本文を文書の画面（`DocumentView`）で開く設定（`[editor] text_pane = false`。ほかは既定）。文書の画面だけの話を
 /// 確かめるテストが使う。文書の画面を消すときは、このヘルパーを使うテストも一緒に消す

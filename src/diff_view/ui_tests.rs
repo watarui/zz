@@ -1385,3 +1385,5 @@ fn switching_keeps_the_cursor_on_the_no_newline_marker(cx: &mut TestAppContext) 
     assert_eq!(shown(&view, cx), ["a\nb\nNo newline at the end\nb"]);
     assert_eq!(cursor_lines(&view, cx), ["No newline at the end"]);
 }
+
+mod measure;
