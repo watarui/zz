@@ -14,7 +14,6 @@ mod external_change;
 mod read_only_entries;
 mod ruler;
 mod scroll_margin;
-mod table_a1;
 mod table_column_lines;
 mod table_column_widths;
 #[cfg(not(target_os = "macos"))]
