@@ -672,6 +672,18 @@ fn vim_insert_enter_strips_the_indent_at_every_cursor() {
     assert_eq!(ranges(&editor), [7..7, 15..15]);
 }
 
+/// 主のカーソルの行が字下げだけでも、行の途中で改行したカーソルの行の字下げは消さない（1 つのカーソルで行の途中で
+/// 改行したときと同じ）
+#[test]
+fn vim_insert_enter_keeps_the_indent_where_the_line_goes_on() {
+    let mut editor = editor("  foo\n  foo.bar\n", 2);
+    type_keys(&mut editor, "i");
+    let words = vec![Selection::new(2, 5), Selection::new(8, 11)];
+    editor.select(&Selections::new(words, 0).expect("two selections"));
+    type_keys(&mut editor, "\r\rx");
+    assert_eq!(text(&editor), "  \n\n  x\n  \n  \n  x.bar\n");
+}
+
 /// Insert モードの `Ctrl-W` は、どのカーソルでも、そのカーソルの前の 1 語を消す。1 回の元に戻すで全部戻る
 #[test]
 fn vim_insert_ctrl_w_reaches_every_cursor() {

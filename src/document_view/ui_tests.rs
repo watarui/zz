@@ -25,7 +25,6 @@ mod languages;
 mod markdown_preview;
 mod match_marks;
 mod mode_badge;
-mod multi_cursor;
 mod normal_mode_selection;
 mod read_only_entries;
 mod ruler;
