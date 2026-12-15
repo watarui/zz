@@ -45,7 +45,7 @@ pub const COMPOSITION_UNDERLINE: f32 = 1.0;
 /// 選んだ改行の幅（空白の幅に対する割合）
 pub const NEWLINE_WIDTH: f32 = 0.5;
 
-/// スクロールバーのつまみの最短の長さ（px。エディタコンポーネントの既定と同じ）
+/// スクロールバーのつまみの最短の長さ（px）
 pub const THUMB_MIN_LENGTH: f32 = 48.0;
 
 /// 選択をどう塗るか

@@ -514,7 +514,8 @@ mod tests {
             ("default.NIX", "Nix"),
             (".gitignore", "Plain Text"),
             ("notes", "Plain Text"),
-            // 選んでも色が付かない（エディタコンポーネントに色の付け方がない）言語は入れていない
+            // 組み込みの Tree-sitter の文法（ルートの `Cargo.toml` で gpui-kit に選んだもの）がない言語は入れていない
+            // （選んでも色が付かない）
             ("Program.cs", "Plain Text"),
             ("main.swift", "Plain Text"),
             ("CMakeLists.txt", "Plain Text"),

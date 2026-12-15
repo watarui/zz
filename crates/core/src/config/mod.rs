@@ -8,7 +8,7 @@
 //! 決まりごと:
 //! - `window.tabbing`（macOS のウインドウのタブ化）はない。zz は自前のタブバーを使う。
 //! - `editor.font_family` の既定は「指定なし」（OS が等幅に選ぶフォント。Linux は fontconfig の `monospace`、
-//!   macOS は SF Mono。使えなければエディタコンポーネントの既定のフォント）。OS ごとに入っているフォントが違うため。
+//!   macOS は SF Mono。使えなければ gpui-component の既定の等幅フォント）。OS ごとに入っているフォントが違うため。
 //!   VS Code と同じくカンマで区切って候補を並べられ、入っている最初のものを使う（[`FontFamilies`]）。
 //!   選んだフォントにない字は、そのあとに書いた入っているフォントから書いた順に借り、Linux ではさらに OS が
 //!   言語ごとに等幅に選ぶフォントから借りる（[`fallback_fonts`]）。
@@ -181,7 +181,7 @@ impl ConfigEnum for TextRendering {
     reason = "設定ファイルの独立した ON / OFF の項目をそのまま持つ"
 )]
 pub struct EditorConfig {
-    /// `None` なら OS が等幅に選ぶフォント（[`system_font`]。使えなければエディタコンポーネントの既定のフォント）
+    /// `None` なら OS が等幅に選ぶフォント（[`system_font`]。使えなければ gpui-component の既定の等幅フォント）
     pub font_family: Option<FontFamilies>,
     /// 0 より大きく 200 以下
     pub font_size: f64,

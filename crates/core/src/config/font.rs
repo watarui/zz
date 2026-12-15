@@ -10,7 +10,7 @@
 //! 書いていないとき（と候補の `monospace`）は、先に使うフォント（[`PREFERRED_MONO_FONTS`]。Zed の既定の本文の
 //! フォントと IBM Plex Mono）のうち入っている最初のものを使う（[`preferred_mono_font`]。フォントは同梱しない）。
 //! どれも入っていなければ、OS が等幅に選ぶフォントを使う（macOS は SF Mono、Linux は fontconfig の `monospace`
-//! （[`system_font`]）。引くのは Shell）。使えなければエディタコンポーネントの既定のフォント。
+//! （[`system_font`]）。引くのは Shell）。使えなければ gpui-component の既定の等幅フォント。
 //! UI のフォントも、テーマが決めていなければ Linux では OS が UI 向きに選ぶもの（fontconfig の `sans-serif`）。
 //!
 //! 書いたどのフォントにもない字（DejaVu Sans Mono の日本語など）は、Linux では OS が言語ごとに等幅に選ぶフォント

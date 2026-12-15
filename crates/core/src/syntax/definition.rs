@@ -113,7 +113,7 @@ impl std::error::Error for LanguageDefinitionError {}
 pub enum Engine {
     /// 色を付けない
     Plain,
-    /// 組み込みの文法（エディタコンポーネントの Tree-sitter）の名前
+    /// 組み込みの文法（上流の文法の一覧にある Tree-sitter の文法。Shell は上流の `SyntaxHighlighter` で使う）の名前
     Grammar(String),
     /// 区切り文字で列に分ける（CSV / TSV）
     Table(Delimiter),
