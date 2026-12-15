@@ -302,38 +302,20 @@ impl DocumentView {
             history: Some(self.history.history()),
         };
         let mode = self.vim.mode();
-        // `:` のコマンドラインの確定（Ex）か。確定するとコマンドラインは閉じるので、渡す前に見る
-        let ex = matches!(event, Event::CommandLineSubmitted(_))
-            && matches!(
-                self.vim.machine.command_line(),
-                Some((CommandLineKind::Ex, _))
-            );
+        // 渡す前に開いていたコマンドライン（`:` の確定か。確定するとコマンドラインは閉じるので、渡す前に見る）
+        let command_line = self.vim.machine.command_line().map(|(kind, _)| kind);
         let _span = crate::instrument::span("vim.key");
         let reaction = self.vim.machine.handle(event, &view);
-        // 依頼を当てる前に読む（当てる間に Vim に渡す知らせ（元に戻したあとの選択の変化など）で消える）
-        let ran_ex = self.vim.machine.ran_ex();
-        // Event → Effect の行。Event と反応は別々に上限で切る（貼り付けた本文・クリップボードの全部を持つものでも
-        // 行が伸びない）。`:` の確定は、どのコマンドが走ったかを追えるよう debug に書く（打った文字は伏せた形で
-        // 出る）。キーと `/` `?` の確定は trace にだけ書く
-        if ex {
-            if let Some(shown) = crate::logger::shape_at(log::Level::Debug, &event) {
-                log::debug!(
-                    "ex.handled {shown} -> {}",
-                    crate::logger::shape(&reaction.effects())
-                );
-            }
-        } else if let Some(shown) = crate::logger::shape_at(log::Level::Trace, &event) {
-            log::trace!(
-                "vim.handled {shown} {mode:?} -> {:?} {}",
-                self.vim.mode(),
-                crate::logger::shape(&reaction)
-            );
-        }
-        // 走った Ex コマンドの一覧の行の名前（一覧にある決まった名前なので debug に書く）。再生の中（`:g` の中の
-        // コマンド・マクロ・`@:`）で走ったものは入らない（`:g` そのものは入る）。`:norm` が打つキーはキーの行だけ
-        if let Some(name) = ran_ex {
-            log::debug!("ex.ran name={}", crate::logger::value(name));
-        }
+        // Event → Effect の行（テキストのタブと同じ書き方。走った Ex コマンドの名前は、依頼を当てる前に読む: 当てる間に
+        // Vim に渡す知らせ（元に戻したあとの選択の変化など）で消える）
+        crate::logger::vim_handled(&zz_core::vim::VimHandled {
+            event,
+            before: mode,
+            after: self.vim.mode(),
+            command_line,
+            reaction: &reaction,
+            ran_ex: self.vim.machine.ran_ex(),
+        });
         reaction
     }
 

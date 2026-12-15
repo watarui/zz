@@ -188,6 +188,8 @@ impl TextTab {
         let cursor = zz_core::text::floor_char_boundary(&text, cursor.min(text.len()));
         let settings = document.vim_settings(&config, crate::registry::leader(&config));
         let mut editor = HeadlessEditor::new(text, cursor, settings);
+        // Vim に渡した Event と反応を、文書の画面と同じ行でログに書く（`ex.handled`・`ex.ran`・`vim.handled`）
+        editor.on_vim_handled(crate::logger::vim_handled);
         // Normal モードにして、カーソルを置ける位置に直す（返る依頼はない）
         let _ = editor.handle(Event::Activated);
         editor.set_key_style(config.keymap);

@@ -96,6 +96,25 @@ pub struct HeadlessEditor {
     keys: KeyStyle,
     /// テキストを変える操作を通すか（読み取り専用のテキストでは止める）
     editing: Editing,
+    /// Vim に Event を渡すたびに呼ぶ口（呼ぶ側がログの Event → Effect の行を書く。[`Self::on_vim_handled`]）
+    on_vim: fn(&VimHandled<'_>),
+}
+
+/// Vim に渡した Event 1 つと、その反応（[`HeadlessEditor::on_vim_handled`] の口に渡す）。キーで渡したものも、Vim の外の
+/// 知らせ（選択が変わった・クリップボードを読んだなど）も、`:norm` が押したキーも、渡すたびに 1 つ。テキストを変える
+/// 操作を止めて Vim を操作の前に戻すときも、戻す前に渡す
+pub struct VimHandled<'a> {
+    pub event: Event<'a>,
+    /// 渡す前のモード
+    pub before: ModeKind,
+    /// 渡したあとのモード
+    pub after: ModeKind,
+    /// 渡す前に開いていたコマンドラインの種類（`:` の確定と `/` `?` の確定を分ける。開いていなければ `None`）
+    pub command_line: Option<CommandLineKind>,
+    /// Vim の反応そのまま（当てた依頼も入っている）
+    pub reaction: &'a Reaction,
+    /// 走った Ex コマンドの一覧の行の名前（[`Vim::ran_ex`]。依頼を当てる前に読む）
+    pub ran_ex: Option<&'static str>,
 }
 
 /// テキストを変える操作を通すか（[`HeadlessEditor::set_editing`]）。止めるのは、テキストを変える操作と、文字を
@@ -315,7 +334,13 @@ impl HeadlessEditor {
             arrow_column: None,
             keys: KeyStyle::Vim,
             editing: Editing::Allowed,
+            on_vim: |_| {},
         }
+    }
+
+    /// Vim に Event を渡すたびに `on_vim` を呼ぶ（呼ぶ側がログに書く。Core はログを書かない）
+    pub fn on_vim_handled(&mut self, on_vim: fn(&VimHandled<'_>)) {
+        self.on_vim = on_vim;
     }
 
     /// テキスト
@@ -1474,9 +1499,21 @@ impl HeadlessEditor {
         };
         // 止めたときに戻せるよう、操作の前の Vim を取っておく（止めるときだけ）
         let before = (self.editing == Editing::Blocked).then(|| self.vim.clone());
+        let (mode_before, command_line) = (
+            self.vim.mode(),
+            self.vim.command_line().map(|(kind, _)| kind),
+        );
         let reaction = self.vim.handle(event, &view);
         // 依頼を当てる間に Vim に渡す知らせ（元に戻したあとの選択の変化など）で変わる前に読む
         let failed = self.vim.failed();
+        (self.on_vim)(&VimHandled {
+            event,
+            before: mode_before,
+            after: self.vim.mode(),
+            command_line,
+            reaction: &reaction,
+            ran_ex: self.vim.ran_ex(),
+        });
         if let (Some(before), Reaction::Handled(effects)) = (before, &reaction) {
             // テキストを変える依頼と、文字を打つモードに入る操作を止める（入ってから打つ文字は Vim を通らない）
             let enters_typing = self.mode().types_text() && !before.mode().types_text();

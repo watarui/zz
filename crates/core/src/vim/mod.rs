@@ -43,7 +43,7 @@ pub use guide::{
 };
 pub use headless::{
     Editing, EditingKey, EditingMotion, Erasure, GraphemeWrap, Handled, HeadlessEditor, Held,
-    IncomingLines, Os, Pressed, Received, RestoredCursor, Taken,
+    IncomingLines, Os, Pressed, Received, RestoredCursor, Taken, VimHandled,
 };
 pub use highlight::SearchHighlight;
 pub use input::{Event, SelectionHead, View, Viewport, VisibleLines};
