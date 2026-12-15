@@ -574,7 +574,10 @@ impl TextTab {
                 self.send_document(DocumentEvent::WriteFailed { disk: None }, window, cx);
                 match (writing.changed_elsewhere, reason) {
                     // `:wa` がまとめて知らせる
-                    (Some(report), NotWritten::ChangedElsewhere) => report(),
+                    (Some(report), NotWritten::ChangedElsewhere) => {
+                        log_skipped_in_batch(&writing.path);
+                        report();
+                    }
                     (_, NotWritten::ChangedElsewhere)
                         if writing.after == AfterSave::Close
                             && !edited
@@ -665,4 +668,13 @@ impl TextTab {
             Severity::of_error(notice.is_error()),
         );
     }
+}
+
+/// `:wa` で、ほかで書き換えられていたので書かなかったことを、ログに書く（文書の画面と同じ行。知らせは `:wa` が
+/// まとめて出す）
+fn log_skipped_in_batch(path: &Path) {
+    log::debug!(
+        "file.save_skipped name={} reason=changed_elsewhere",
+        crate::logger::file_value(path)
+    );
 }

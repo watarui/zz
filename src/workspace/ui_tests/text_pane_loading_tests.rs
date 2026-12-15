@@ -20,12 +20,13 @@ use super::deferred_loading_tests::{
 };
 use super::{
     act, file, input, last_notice, open_arguments, open_path, open_with, palette_open, press,
-    primary, select_tab, selected, selected_diff, session, tab_ids, untitled,
+    primary, save_skipped_lines, select_tab, selected, selected_diff, session, tab_ids, untitled,
 };
 use crate::actions::{CloseTab, CompareWithClipboard, GoToFile, Quit, ToggleSearchEverywhere};
 use crate::host::memory::MemoryHost;
 use crate::host::{JobKind, Session, SessionText};
 use crate::tab_content::TabContent;
+use crate::test_support::capture_log;
 use crate::text_tab::testing::{selected_tab, text_pane_config};
 use crate::workspace::tab_slot::TabSlot;
 use crate::workspace::{StillReading, Workspace};
@@ -604,7 +605,7 @@ fn write_all_writes_a_restored_tab_as_a_text_tab_once_read(cx: &mut TestAppConte
 }
 
 /// `:wa` で読み終えてから書くテキストのタブも、戻したあとにほかで書き換えられていれば書かずに飛ばし、ほかの
-/// 飛ばしたタブとまとめて知らせる。`:wa!` は上書きする
+/// 飛ばしたタブとまとめて知らせる（ログにも書く）。`:wa!` は上書きする
 #[gpui_kit::test]
 fn write_all_skips_a_restored_text_tab_whose_file_changed_elsewhere(cx: &mut TestAppContext) {
     let host = host();
@@ -615,7 +616,11 @@ fn write_all_skips_a_restored_text_tab_whose_file_changed_elsewhere(cx: &mut Tes
     let session = session(vec![untitled(1, ""), edited], 1);
     let (workspace, cx) = open_text_pane(cx, &host, Some(session));
     host.write_file("/w/a.txt", "from vim\n");
-    run_command(cx, "wa");
+    let logged = capture_log(|| run_command(cx, "wa"));
+    assert_eq!(
+        save_skipped_lines(&logged),
+        ["file.save_skipped name=a.txt reason=changed_elsewhere"]
+    );
     assert_eq!(host.bytes("/w/a.txt").as_deref(), Some(&b"from vim\n"[..]));
     assert_eq!(kind(&workspace, cx, 2), Some(Kind::Text));
     assert_eq!(
