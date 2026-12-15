@@ -15,18 +15,24 @@
 //! 「この変更を戻す」は、印の変更を比べる相手の中身に戻す（確かめない。元に戻す 1 回で戻る）。置き換えは本文の画面が
 //! 出している印から作り（[`crate::text_pane::TextPane::restoration`]）、当てるのは Core の画面のないエディタ
 //! （`HeadlessEditor::restore`）。
+//!
+//! 保存していない変更を残して戻したタブは、比べる相手の保存済みの中身がディスクにしかない。本文の画面が頼んだら
+//! （`PaneEvent::ReadSaved`）、ディスクから読んで返す（[`TextTab::read_saved`]）。HEAD の中身を読むのは `git`。
 
 use gpui_kit::component::native_menu::NativeMenu;
 use gpui_kit::{Context, Div, InteractiveElement as _, Pixels, Point, Window};
 use zz_core::app::change_marks::{MarkPress, MarkTarget, Restoration};
 use zz_core::i18n::Message;
 use zz_core::pattern::Direction;
+use zz_core::text::{RopeText, TextSource as _};
 use zz_core::vim::{RestoredCursor, Taken};
 
+use super::git::Unreadable;
 use super::{TextTab, TextTabEvent};
 use crate::actions::{
     NextDiffChange, OpenDiffHere, PreviousDiffChange, RevertChange, RevertChangeHere,
 };
+use crate::host::ReadAs;
 use crate::notices::Shown;
 use crate::registry::Compare;
 
@@ -156,6 +162,48 @@ impl TextTab {
             Some(press) => Self::open_change_diff(press, cx),
             None => log::debug!("change_marks.open_refused reason=no_mark"),
         }
+    }
+
+    /// 本文の画面が、変更箇所の印の比べる相手（ディスクの保存済みの中身）を頼んだ（番号 `ticket`）: I/O ワーカーで、
+    /// タブの文字コードで読み（読めなければ判別する。文書の画面と同じ読み方）、返す。読めなかったときは、知らせを
+    /// 出さずに印を出さない。前に頼まれた読みの結果は、本文の画面が番号を見て捨てる
+    pub(super) fn read_saved(&mut self, ticket: u64, window: &mut Window, cx: &mut Context<Self>) {
+        let encoding = self.document.encoding();
+        let reading = self
+            .document
+            .path()
+            .map(|path| self.host.read_file(path, ReadAs::Like(encoding)));
+        cx.spawn_in(window, async move |this, cx| {
+            let read = match reading {
+                None => Err(Unreadable::NoFile),
+                Some(reading) => match reading.await.file {
+                    // Rope を作るのは中身の長さに比例するので、画面のスレッドでしない
+                    Ok(file) => Ok(cx
+                        .background_executor()
+                        .spawn(async move { RopeText::new(&file.text) })
+                        .await),
+                    Err(error) => Err(Unreadable::from(error)),
+                },
+            };
+            let _ = this.update(cx, |this, cx| {
+                let saved = match read {
+                    Ok(text) => {
+                        log::debug!("change_marks.base_read source=saved bytes={}", text.len());
+                        Some(text)
+                    }
+                    Err(reason) => {
+                        log::warn!(
+                            "change_marks.base_unreadable source=saved reason={}",
+                            reason.name()
+                        );
+                        None
+                    }
+                };
+                this.pane
+                    .update(cx, |pane, cx| pane.base_read(ticket, saved, cx));
+            });
+        })
+        .detach();
     }
 
     /// 押した印と同じ相手の差分のタブを、その変更の行で開くようウインドウに頼む（このタブのカーソル・選択・モードは

@@ -16,6 +16,7 @@ use zz_core::text::{RopeText, TextSource as _};
 
 use super::TextTab;
 use crate::git_menu::{GitOwner, GitStatus};
+use crate::host::LoadError;
 
 /// テキストのタブの git の状態
 #[derive(Default)]
@@ -26,20 +27,32 @@ pub(super) struct Git {
     head: Option<Task<()>>,
 }
 
-/// HEAD の中身を読めなかったわけ（ログの `reason=` の値。git の答えの文やパスは書かない）
+/// 変更箇所の印の比べる相手（HEAD の中身・ディスクの保存済みの中身）を読めなかったわけ（ログの `reason=` の値。
+/// git の答えの文やパスは書かない。文書の画面と同じ値）
 #[derive(Debug, Clone, Copy)]
-enum Unreadable {
+pub(super) enum Unreadable {
     Git,
     Encoding,
+    Io,
     NoFile,
 }
 
 impl Unreadable {
-    fn name(self) -> &'static str {
+    pub(super) fn name(self) -> &'static str {
         match self {
             Self::Git => "git",
             Self::Encoding => "encoding",
+            Self::Io => "io",
             Self::NoFile => "no_file",
+        }
+    }
+}
+
+impl From<LoadError> for Unreadable {
+    fn from(error: LoadError) -> Self {
+        match error {
+            LoadError::Io(_) => Self::Io,
+            LoadError::UnknownEncoding | LoadError::NotEncoding(_) => Self::Encoding,
         }
     }
 }
@@ -108,7 +121,7 @@ impl TextTab {
                     }
                 };
                 this.pane
-                    .update(cx, |pane, cx| pane.head_read(ticket, head, cx));
+                    .update(cx, |pane, cx| pane.base_read(ticket, head, cx));
             });
         }));
     }

@@ -276,37 +276,6 @@ fn unsaved_changes_are_compared_with_the_text_on_disk(cx: &mut TestAppContext) {
     assert_eq!(ranges(&view, cx), [2..2], "ディスクの b を消した境目");
 }
 
-/// 判別すると EUC-JP の「あい」になるバイト列（1 行）。文字コードを Shift_JIS にすると、半角カナ 4 文字になる
-const EUC_OR_SJIS: [u8; 5] = [0xA4, 0xA2, 0xA4, 0xA4, b'\n'];
-
-/// 文字コードを Shift_JIS に指定して開き直す
-fn reopen_as_shift_jis(view: &Entity<DocumentView>, cx: &mut VisualTestContext) {
-    cx.update(|window, cx| {
-        view.update(cx, |view, cx| {
-            view.file_op(
-                crate::status_parts::FileOp::Reopen(zz_core::encoding::TextEncoding::ShiftJis),
-                window,
-                cx,
-            );
-        });
-    });
-    cx.run_until_parked();
-    assert_eq!(text(view, cx), "､｢､､\n");
-}
-
-/// 文字コードを指定して開き直したタブに保存していない変更があれば、ディスクの保存済みの中身もタブの文字コードで読む
-#[gpui_kit::test]
-fn the_saved_text_is_read_in_the_encoding_the_tab_was_reopened_with(cx: &mut TestAppContext) {
-    let host = Arc::new(MemoryHost::default().with_bytes("/w/a.txt", &EUC_OR_SJIS));
-    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
-    cx.run_until_parked();
-    reopen_as_shift_jis(&view, cx);
-    keys(cx, "ox<escape>");
-    set_change_marks(&view, false, cx);
-    set_change_marks(&view, true, cx);
-    assert_eq!(ranges(&view, cx), [13..15], "足した x の行だけ");
-}
-
 /// 出した印は、計算し直すまでもエディタコンポーネントが編集に追従させる。印の頭に打った字は印の外になる（範囲が
 /// 後ろへずれるだけで、行は同じ）。計算し直すと行の頭からの印になる
 #[gpui_kit::test]

@@ -3,8 +3,8 @@
 //! 比べる相手の行に戻す。
 //!
 //! 比べる相手は、ファイルが HEAD にあれば HEAD の中身、なければ開いた・保存した・読み直した時点のテキスト（保存済みの
-//! 中身）。git の情報と HEAD の中身は `MemoryHost` に置く（`with_git_status`・`with_git_head`。置かなければ
-//! リポジトリの外）。
+//! 中身。保存していない変更を残して戻したタブは、ディスクのファイル）。git の情報と HEAD の中身は `MemoryHost` に
+//! 置く（`with_git_status`・`with_git_head`。置かなければリポジトリの外）。
 #![expect(
     clippy::single_range_in_vec_init,
     reason = "印が 1 つだけの期待値をそのまま書く"
@@ -16,9 +16,11 @@ use std::sync::Arc;
 
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 use zz_core::app::change_marks::{COMPUTE_DELAY, ChangeMarksDisplay, Withheld};
-use zz_core::app::document::LARGE_TEXT_BYTES;
+use zz_core::app::document::{Changes, Document, KnownDisk, LARGE_TEXT_BYTES};
 use zz_core::app::status_notice::Severity;
+use zz_core::app::tabs::{Pin, Tab, TabId};
 use zz_core::config::AppConfig;
+use zz_core::encoding::TextEncoding;
 use zz_core::git::{Commit, FileStatus, GitInfo, Head};
 use zz_core::layout::view::ChangeKind;
 use zz_core::vim::ModeKind;
@@ -28,6 +30,7 @@ use super::super::testing::{open_file_alone, open_window, selected_tab, text_pan
 use super::{message, open_path, open_text, text};
 use crate::actions::{NextDiffChange, PreviousDiffChange, RevertChange, TogglePreview};
 use crate::host::memory::MemoryHost;
+use crate::host::{Session, SessionTab};
 use crate::test_support::{act, keys, render};
 
 /// `text` のファイルを、設定 `config` のテキストのタブで開く
@@ -175,6 +178,89 @@ fn saving_an_untitled_tab_starts_comparing(cx: &mut TestAppContext) {
     keys(cx, "x");
     pause(cx);
     assert_eq!(marks(&tab, cx), [(ChangeKind::Modified, 0..1)]);
+}
+
+// ---- 保存していない変更を残して戻したタブ ----
+
+/// 保存していない変更（本文 `text`）を残したファイル `/w/a.txt` のタブ 1 つのセッション。タブの文字コードは
+/// `encoding`
+fn edited_session(text: &str, encoding: TextEncoding) -> Session {
+    let path = PathBuf::from("/w/a.txt");
+    let decoded = zz_core::encoding::decode(text.as_bytes()).expect("UTF-8 text");
+    let language = crate::languages::detect(&path, text);
+    let mut snapshot = Document::from_file(path, &decoded, language, KnownDisk::Unknown).snapshot();
+    snapshot.changes = Changes::Unsaved;
+    snapshot.encoding = encoding;
+    Session {
+        tabs: vec![SessionTab {
+            tab: Tab {
+                id: TabId::new(1),
+                pin: Pin::Unpinned,
+            },
+            snapshot,
+            text: Some(text.into()),
+            cursor: 0,
+            top_line: 0,
+        }],
+        selected: Some(TabId::new(1)),
+        save_temporaries: Vec::new(),
+    }
+}
+
+/// 外界 `host` で、セッション `session` から戻したタブを開き、比べる相手を読み終えるまで待つ
+fn open_restored<'a>(
+    cx: &'a mut TestAppContext,
+    host: &Arc<MemoryHost>,
+    session: Session,
+) -> (Entity<TextTab>, &'a mut VisualTestContext) {
+    let (workspace, cx) = open_window(cx, host, Some(session), text_pane_config());
+    let tab = selected_tab(&workspace, cx);
+    cx.run_until_parked();
+    render(cx);
+    (tab, cx)
+}
+
+/// 保存していない変更を残して戻したタブは、戻した本文でなく、ディスクの保存済みの中身と比べる（終了の前に変えた
+/// 所にも、印が出る）
+#[gpui_kit::test]
+fn a_tab_restored_with_unsaved_changes_is_compared_with_the_file(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "a\nb\nc\n"));
+    let session = edited_session("a\nB\nc\n", TextEncoding::Utf8);
+    let (tab, cx) = open_restored(cx, &host, session);
+    assert_eq!(marks(&tab, cx), [(ChangeKind::Modified, 1..2)]);
+    assert_eq!(display(&tab, cx), ChangeMarksDisplay::Marked);
+}
+
+/// 判別すると EUC-JP の「あい」になるバイト列（1 行）。文字コードを Shift_JIS として読むと、半角カナ 4 文字になる
+const EUC_OR_SJIS: [u8; 5] = [0xA4, 0xA2, 0xA4, 0xA4, b'\n'];
+
+/// 文字コードを指定して開き直したタブを、保存していない変更を残して戻したら、ディスクの保存済みの中身もタブの
+/// 文字コードで読む（判別し直して読み違えない）
+#[gpui_kit::test]
+fn the_saved_text_is_read_in_the_encoding_of_the_restored_tab(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_bytes("/w/a.txt", &EUC_OR_SJIS));
+    let session = edited_session("､｢､､\nx\n", TextEncoding::ShiftJis);
+    let (tab, cx) = open_restored(cx, &host, session);
+    assert_eq!(
+        marks(&tab, cx),
+        [(ChangeKind::Added, 1..2)],
+        "足した x の行だけ"
+    );
+}
+
+/// 保存していない変更を残して戻したタブのファイルが消えていて読めなければ、印を出さない（戻した本文とも比べない）
+#[gpui_kit::test]
+fn a_restored_tab_without_its_file_shows_no_marks(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let session = edited_session("a\nb\n", TextEncoding::Utf8);
+    let (tab, cx) = open_restored(cx, &host, session);
+    keys(cx, "x");
+    pause(cx);
+    assert_eq!(marks(&tab, cx), []);
+    assert_eq!(
+        display(&tab, cx),
+        ChangeMarksDisplay::Withheld(Withheld::Unreadable)
+    );
 }
 
 // ---- HEAD と比べる ----

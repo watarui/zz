@@ -84,8 +84,11 @@ pub(crate) enum PaneEvent {
     /// いちばん上に見えている行が変わった（描いたときに知らせる。左右に並べた差分の一覧が、相手をそろえる）
     Scrolled,
     /// 変更箇所の印の比べる相手（HEAD の中身）を読んでほしい。持ち主が読み、番号 `ticket` と一緒に
-    /// [`TextPane::head_read`](super::TextPane::head_read) で返す
+    /// [`TextPane::base_read`](super::TextPane::base_read) で返す
     ReadHead { ticket: u64 },
+    /// 変更箇所の印の比べる相手（ディスクの保存済みの中身。保存していない変更を残して戻したタブ）を読んでほしい。
+    /// 持ち主が読み、番号 `ticket` と一緒に [`TextPane::base_read`](super::TextPane::base_read) で返す
+    ReadSaved { ticket: u64 },
 }
 
 impl Input {

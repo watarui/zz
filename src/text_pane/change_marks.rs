@@ -4,9 +4,12 @@
 //! 比べる相手は、文書の画面と同じく、ファイルが HEAD にあれば HEAD の中身、なければ保存済みの中身（どちらにするかは、
 //! 持ち主が渡す git の情報 [`Tracking`] で状態機械が決める。git の情報が届くまでは印を出さない）。
 //!
-//! - 保存済みの中身は、持ち主が渡す（[`ChangeBase`]）。相手を読む頼みには、渡された中身ですぐに答える。
+//! - 保存済みの中身は、持ち主が渡す（[`ChangeBase`]）。相手を読む頼みには、渡された中身ですぐに答える。保存して
+//!   いない変更を残して戻したタブは、保存済みの中身がディスクにしかないので（[`ChangeBase::OnDisk`]）、持ち主に
+//!   読むよう頼み（[`PaneEvent::ReadSaved`]）、返ってきたもの（[`TextPane::base_read`]）を、状態機械が受け取ったら
+//!   保存済みの中身として持つ。
 //! - HEAD の中身は、本文の画面からは読めない（外界に触らない）ので、持ち主に読むよう頼み（[`PaneEvent::ReadHead`]）、
-//!   返ってきたもの（[`TextPane::head_read`]）を、状態機械が受け取って「読めた」と言う間だけ持つ。
+//!   返ってきたもの（[`TextPane::base_read`]）を、状態機械が受け取って「読めた」と言う間だけ持つ。
 //!
 //! 計算は文書の画面と同じく、打つのが止まってから（[`zz_core::app::change_marks::COMPUTE_DELAY`]）裏で [`marks`] を
 //! 呼ぶ。大きいテキストで出さないのも、状態機械が決める。
@@ -39,6 +42,9 @@ pub(crate) enum ChangeBase {
     Nothing,
     /// 保存済みの中身（LF にそろえた UTF-8）。HEAD にないファイルは、これと比べる
     Text(RopeText),
+    /// 保存済みの中身は、ディスクのファイル（保存していない変更を残して戻したタブ。持っている本文は保存済みの中身では
+    /// ない）。比べる相手を読む頼みが来たら、持ち主に読むよう頼み（[`PaneEvent::ReadSaved`]）、読めたら `Text` にする
+    OnDisk,
 }
 
 /// 変更箇所の印の持ち主（本文の画面 1 つに 1 つ）
@@ -95,7 +101,18 @@ impl ChangeTracker {
         match (self.machine.base_source(), &self.saved) {
             (Some(BaseSource::Head), _) => self.head.clone(),
             (Some(BaseSource::Saved), ChangeBase::Text(saved)) => Some(saved.clone()),
-            (Some(BaseSource::Saved), ChangeBase::Nothing) | (None, _) => None,
+            (Some(BaseSource::Saved), ChangeBase::Nothing | ChangeBase::OnDisk) | (None, _) => None,
+        }
+    }
+
+    /// 状態機械が、比べる相手を「読めた」と言った: 持ち主が読んで返した中身 `read` を持つ。HEAD と比べているなら
+    /// HEAD の中身として（「読めた」の間だけ）、保存済みの中身と比べているなら保存済みの中身として（ディスクから
+    /// 読んだもの。渡された保存済みの中身ですぐに答えたときは `read` がない）
+    fn took_base(&mut self, read: Option<RopeText>) {
+        match (self.machine.base_source(), read) {
+            (Some(BaseSource::Head), read) => self.head = read,
+            (Some(BaseSource::Saved), Some(read)) => self.saved = ChangeBase::Text(read),
+            (Some(BaseSource::Saved) | None, None) | (None, Some(_)) => {}
         }
     }
 }
@@ -106,7 +123,7 @@ impl TextPane {
     pub(crate) fn compare_with(&mut self, base: ChangeBase, cx: &mut Context<Self>) {
         let file = match base {
             ChangeBase::Nothing => FileKind::Untitled,
-            ChangeBase::Text(_) => FileKind::File,
+            ChangeBase::Text(_) | ChangeBase::OnDisk => FileKind::File,
         };
         self.changes.saved = base;
         self.run_changes(ChangeMarksEvent::Located(file), cx);
@@ -125,19 +142,20 @@ impl TextPane {
         self.run_changes(ChangeMarksEvent::GitRead(tracking), cx);
     }
 
-    /// 頼んだ HEAD の中身（[`PaneEvent::ReadHead`] の番号 `ticket`）が届いた（読めなければ `None`）。状態機械が
-    /// 受け取ったときだけ持つ（番号が今のものでなければ捨てる）
-    pub(crate) fn head_read(
+    /// 頼んだ比べる相手の中身（[`PaneEvent::ReadHead`] の HEAD の中身か、[`PaneEvent::ReadSaved`] のディスクの
+    /// 保存済みの中身。番号 `ticket`）が届いた（読めなければ `None`）。状態機械が受け取ったときだけ持つ（番号が
+    /// 今のものでなければ捨てる）
+    pub(crate) fn base_read(
         &mut self,
         ticket: u64,
-        head: Option<RopeText>,
+        read: Option<RopeText>,
         cx: &mut Context<Self>,
     ) {
-        let outcome = match &head {
+        let outcome = match &read {
             Some(text) => BaseOutcome::Read { len: text.len() },
             None => BaseOutcome::Failed,
         };
-        self.run_changes_with(ChangeMarksEvent::BaseRead { ticket, outcome }, head, cx);
+        self.run_changes_with(ChangeMarksEvent::BaseRead { ticket, outcome }, read, cx);
     }
 
     /// 帯の設定を状態機械に合わせる（作ったとき・見せ方を替えたとき。同じ値なら状態機械が何もしない）
@@ -163,8 +181,9 @@ impl TextPane {
         self.run_changes_with(event, None, cx);
     }
 
-    /// [`Self::run_changes`] と同じ。`read` は読めた HEAD の中身で、状態機械が受け取って「読めた」になったときだけ
-    /// 持つ。保存済みの中身を読む頼みには、すぐに答えて続ける。HEAD の中身を読む頼みは、持ち主に渡す
+    /// [`Self::run_changes`] と同じ。`read` は持ち主が読んだ比べる相手の中身で、状態機械が受け取って「読めた」に
+    /// なったときだけ持つ。保存済みの中身を読む頼みには、持っている中身ですぐに答えて続ける（ディスクにしかなければ、
+    /// 持ち主に渡す）。HEAD の中身を読む頼みは、持ち主に渡す
     fn run_changes_with(
         &mut self,
         event: ChangeMarksEvent,
@@ -176,7 +195,7 @@ impl TextPane {
             let held = self.changes.machine.holds_base();
             let effects = self.changes.machine.handle(event);
             if !held && self.changes.machine.holds_base() {
-                self.changes.head = read;
+                self.changes.took_base(read);
             }
             for effect in effects {
                 match effect {
@@ -191,13 +210,17 @@ impl TextPane {
                     ChangeMarksEffect::ReadBase {
                         source: BaseSource::Saved,
                         ticket,
-                    } => {
-                        let outcome = match &self.changes.saved {
-                            ChangeBase::Text(base) => BaseOutcome::Read { len: base.len() },
-                            ChangeBase::Nothing => BaseOutcome::Failed,
-                        };
-                        events.push((ChangeMarksEvent::BaseRead { ticket, outcome }, None));
-                    }
+                    } => match &self.changes.saved {
+                        ChangeBase::Text(base) => {
+                            let outcome = BaseOutcome::Read { len: base.len() };
+                            events.push((ChangeMarksEvent::BaseRead { ticket, outcome }, None));
+                        }
+                        ChangeBase::Nothing => {
+                            let outcome = BaseOutcome::Failed;
+                            events.push((ChangeMarksEvent::BaseRead { ticket, outcome }, None));
+                        }
+                        ChangeBase::OnDisk => cx.emit(PaneEvent::ReadSaved { ticket }),
+                    },
                     ChangeMarksEffect::ReadBase {
                         source: BaseSource::Head,
                         ticket,

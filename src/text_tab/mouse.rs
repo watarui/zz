@@ -73,6 +73,7 @@ impl TextTab {
             }
             PaneEvent::Scrolled => {}
             PaneEvent::ReadHead { ticket } => self.read_head(ticket, window, cx),
+            PaneEvent::ReadSaved { ticket } => self.read_saved(ticket, window, cx),
         }
     }
 }

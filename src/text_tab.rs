@@ -212,11 +212,13 @@ impl TextTab {
             let _ = editor.handle(Event::Activated);
         }
         let options = pane_options(&document, &config);
-        // 変更箇所の印は、開いた時点のテキストと比べる（無題のタブは比べない）。保存したら保存した中身、読み直したら
+        // 変更箇所の印は、開いた時点のテキストと比べる（無題のタブは比べない）。保存していない変更を残して戻したタブは、
+        // 戻した本文でなく、ディスクの保存済みの中身と比べる（比べるときに読む）。保存したら保存した中身、読み直したら
         // 読んだ中身と比べ直す
-        let base = match document.path() {
-            Some(_) => ChangeBase::Text(editor.text().clone()),
-            None => ChangeBase::Nothing,
+        let base = match (document.path(), document.changes()) {
+            (None, _) => ChangeBase::Nothing,
+            (Some(_), Changes::Saved) => ChangeBase::Text(editor.text().clone()),
+            (Some(_), Changes::Unsaved) => ChangeBase::OnDisk,
         };
         let pane = cx.new(|cx| {
             let mut pane = TextPane::new(options, Reach::Editing, cx);
