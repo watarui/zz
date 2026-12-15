@@ -146,7 +146,7 @@ fn find(cx: &mut VisualTestContext, pattern: &str) {
 }
 
 /// 置換で開いて、検索語と置換文字列を打つ（欄は押してフォーカスを移す）
-fn find_and_replace(cx: &mut VisualTestContext, pattern: &str, replacement: &str) {
+pub(super) fn find_and_replace(cx: &mut VisualTestContext, pattern: &str, replacement: &str) {
     press(cx, replace_key());
     click(cx, PATTERN_ID);
     keys(cx, pattern);

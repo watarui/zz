@@ -36,8 +36,6 @@ mod table_header_row;
 mod table_search_cells;
 mod table_sort_bar;
 mod view_toggles;
-mod vim_screen_rows;
-mod vim_scroll;
 
 use std::sync::Arc;
 

@@ -1623,6 +1623,7 @@ mod replace_mode;
 mod reveal;
 mod save_target;
 mod saving;
+mod scrolling;
 mod settings;
 mod status_bar;
 mod table;
