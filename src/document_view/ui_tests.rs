@@ -13,7 +13,6 @@ mod column_colors;
 mod control_aliases;
 mod current_match;
 mod cursor;
-mod edit_history;
 mod external_change;
 mod find_bar;
 mod find_bar_tab;

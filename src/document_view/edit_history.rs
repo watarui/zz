@@ -347,13 +347,6 @@ impl EditRecorder {
     pub(super) fn resynced(&self) -> usize {
         self.resynced
     }
-
-    /// テストで、テキストに起きていない編集を履歴にだけ記録する（履歴とテキストが食い違った所を作る）
-    #[cfg(test)]
-    pub(super) fn record_phantom(&mut self, patch: TextPatch) {
-        self.history.record(patch, CursorBefore::default());
-        self.history.seal();
-    }
 }
 
 /// 記録と段の区切り

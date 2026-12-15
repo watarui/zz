@@ -1599,6 +1599,7 @@ mod command_line;
 mod compare;
 mod control_aliases;
 mod diff_listing;
+mod edit_history;
 mod editing_keys;
 mod ex_commands;
 mod external_change;

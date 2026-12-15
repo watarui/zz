@@ -6,6 +6,7 @@ use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
 
+use gpui_kit::base::input::{Redo, Undo};
 use gpui_kit::component::input::InputEvent;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext, px, size};
@@ -735,6 +736,27 @@ fn pressing_the_fields_focuses_them_with_text_on_the_clipboard(cx: &mut TestAppC
         (Some("pattern"), "two!".into(), "2".into())
     );
     assert_eq!(text(&tab, cx), "one two\n");
+}
+
+/// 検索語の入力欄に打っている間の元に戻す・やり直すは、入力欄のもの（アプリのショートカットでも、メニューの
+/// アクションでも）。本文は変えない
+#[gpui_kit::test]
+fn the_pattern_field_keeps_its_own_undo(cx: &mut TestAppContext) {
+    let (tab, cx) = open(cx, "abc\n", |_| {});
+    keys(cx, "x");
+    find(cx, "zz");
+    let pattern = |cx: &mut VisualTestContext| pattern_field(&tab, cx).0;
+    assert_eq!(pattern(cx), "zz");
+    press(cx, &primary("z"));
+    assert_ne!(pattern(cx), "zz", "検索の入力欄が戻る");
+    press(cx, &primary("shift-z"));
+    assert_eq!(pattern(cx), "zz", "検索の入力欄でやり直す");
+    press(cx, &primary("z"));
+    act(cx, Redo);
+    assert_eq!(pattern(cx), "zz");
+    act(cx, Undo);
+    assert_ne!(pattern(cx), "zz");
+    assert_eq!(text(&tab, cx), "bc\n", "本文は変えない");
 }
 
 // MARK: Tab で欄をめぐる

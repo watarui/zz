@@ -594,6 +594,72 @@ fn copy_paste_and_undo_shortcuts_work_in_the_table(cx: &mut TestAppContext) {
     );
 }
 
+/// Vim を使わない表でも、アプリのショートカットで 1 段ずつ戻り、やり直せる
+#[gpui_kit::test]
+fn undo_shortcuts_step_through_table_edits_without_vim(cx: &mut TestAppContext) {
+    let (_, tab, cx) = open_table(cx, TABLE, plain);
+    keys(cx, "<down>xy<enter><del>");
+    let trail = [
+        "a,b,c\nxy,e,f\n,h,i\nj,k,l\n",
+        "a,b,c\nxy,e,f\ng,h,i\nj,k,l\n",
+        TABLE,
+    ];
+    assert_eq!(text(&tab, cx), trail[0], "{}", summary(&tab, cx));
+    for expected in &trail[1..] {
+        press(cx, &primary("z"));
+        assert_eq!(text(&tab, cx), *expected);
+    }
+    for expected in trail.iter().rev().skip(1) {
+        press(cx, &primary("shift-z"));
+        assert_eq!(text(&tab, cx), *expected);
+    }
+}
+
+/// セル・絞り込みバー・並べ替えバーに打っている間の元に戻す・やり直すは、その入力欄のもの。本文は変えない
+#[gpui_kit::test]
+fn table_inputs_keep_their_own_undo(cx: &mut TestAppContext) {
+    let (_, tab, cx) = open_table(cx, TABLE, |_| {});
+    keys(cx, "x");
+    let edited = TABLE.replacen('a', "", 1);
+    assert_eq!(text(&tab, cx), edited);
+    keys(cx, "jszz");
+    assert_eq!(draft(&tab, cx).as_deref(), Some("zz"));
+    press(cx, &primary("z"));
+    assert_ne!(draft(&tab, cx).as_deref(), Some("zz"), "セルの入力欄が戻る");
+    press(cx, &primary("shift-z"));
+    assert_eq!(draft(&tab, cx).as_deref(), Some("zz"), "セルでやり直す");
+    press(cx, &primary("z"));
+    assert_eq!(text(&tab, cx), edited, "本文は変えない");
+    keys(cx, "<esc>u");
+    assert_eq!(text(&tab, cx), edited, "セルを書いた分だけ戻る");
+    act(cx, OpenFilter);
+    keys(cx, "zz");
+    let filter = |cx: &mut VisualTestContext| read_table(&tab, cx, |pane, _| pane.filter_query());
+    assert_eq!(filter(cx).as_deref(), Some("zz"));
+    press(cx, &primary("z"));
+    assert_ne!(filter(cx).as_deref(), Some("zz"), "絞り込みの入力欄が戻る");
+    press(cx, &primary("shift-z"));
+    assert_eq!(
+        filter(cx).as_deref(),
+        Some("zz"),
+        "絞り込みの入力欄でやり直す"
+    );
+    keys(cx, "<esc>");
+    act(cx, OpenSort);
+    keys(cx, "name");
+    let sort = |cx: &mut VisualTestContext| read_table(&tab, cx, TablePane::sort_query);
+    assert_eq!(sort(cx).as_deref(), Some("name"));
+    press(cx, &primary("z"));
+    assert_ne!(sort(cx).as_deref(), Some("name"), "並べ替えの入力欄が戻る");
+    press(cx, &primary("shift-z"));
+    assert_eq!(
+        sort(cx).as_deref(),
+        Some("name"),
+        "並べ替えの入力欄でやり直す"
+    );
+    assert_eq!(text(&tab, cx), edited, "本文は変えない");
+}
+
 // MARK: ステータスバー
 
 /// 位置はセルの名前（列は見出しの英字、行は左の行番号）

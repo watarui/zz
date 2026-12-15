@@ -5,12 +5,22 @@
 
 use std::time::Duration;
 
-use gpui_kit::{Entity, TestAppContext, VisualTestContext};
+use gpui_kit::{Entity, EntityInputHandler as _, TestAppContext, VisualTestContext};
 
 use super::super::DocumentView;
-use super::edit_history::mark;
 use super::{message, open_with_host, text};
 use crate::host::memory::MemoryHost;
+
+/// 日本語入力で `marked` を変換中にする
+fn mark(view: &Entity<DocumentView>, cx: &mut VisualTestContext, marked: &str) {
+    let state = view.read_with(cx, |view, _| view.editor.clone());
+    cx.update(|window, cx| {
+        state.update(cx, |state, cx| {
+            state.replace_and_mark_text_in_range(None, marked, None, window, cx);
+        });
+    });
+    cx.run_until_parked();
+}
 
 /// 戻ったときに読み直した知らせ
 const RELOADED: &str = "Reloaded: the file was changed elsewhere";
