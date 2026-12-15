@@ -94,7 +94,7 @@ impl TextTab {
 
     /// ステータスバーに出す位置（`行:列`。描いているカーソルの所で数える）。表を出していればセルの名前（`B11`）。
     /// 差分の一覧なら、行は一覧の行が指すファイルの行（ファイルの行でなければ何も出さない）
-    pub(super) fn position(&self, cx: &App) -> String {
+    pub(crate) fn position(&self, cx: &App) -> String {
         if let Some(pane) = self.table() {
             return pane.read(cx).position();
         }

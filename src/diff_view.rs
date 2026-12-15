@@ -1,7 +1,9 @@
 //! 差分ビューア（タブの 1 つ）。
 //!
-//! 状態は `zz-core` の [`Diff`]。差分は読み取り専用の文書の画面（[`DocumentView::diff_listing`]）に入れて見せるので、
-//! カーソル・選択・コピー・Vim の移動・検索・ステータスバーがふつうのタブと同じに使える。
+//! 状態は `zz-core` の [`Diff`]。差分は読み取り専用の文書として、一覧の画面（[`ListingView`]。文書の画面
+//! [`DocumentView::diff_listing`] か、設定 `[editor] text_pane` を入れていればテキストのタブ
+//! [`TextTab::diff_listing`](crate::text_tab::TextTab::diff_listing)）に入れて見せるので、カーソル・選択・コピー・
+//! Vim の移動・検索・ステータスバーがふつうのタブと同じに使える。
 //! ここは上のバー（比べる向き・並べ方・変更箇所だけ・折り返し）と、画面の組み立てを持つ:
 //! 上下なら画面 1 つ、左右なら 2 つを並べてスクロールをそろえる。
 //! 並べ方などを切り替えたら、差分を作り直して画面ごと入れ替える。
@@ -38,14 +40,17 @@ use zz_core::transform::line_diff::Precision;
 use zz_core::vim::TabRequest;
 
 use crate::actions::{NextDiffChange, PreviousDiffChange, ToggleDiffLayout, ToggleDiffScope};
-use crate::document_view::{DocumentView, DocumentViewEvent, Shown};
+use crate::document_view::{DocumentView, Shown};
 use crate::host::Host;
 
+mod listing_view;
 mod toolbar;
 
 #[cfg(test)]
 mod ui_tests;
 
+use self::listing_view::ListingKind;
+pub(crate) use self::listing_view::ListingView;
 use self::toolbar::{DiffToolbar, SoftWrapButton, toolbar};
 
 /// 差分ビューアのキーの文脈
@@ -67,19 +72,16 @@ enum DiffBody {
     Computing { _work: Task<()> },
     /// 上下に並べた一覧。`size` は一覧のテキストの大きさ（作るたびに決める。大きければ、作るときは選んだものにも
     /// 設定にもかかわらず折り返さない。[`Diff::soft_wraps`]）
-    Unified {
-        view: Entity<DocumentView>,
-        size: TextSize,
-    },
+    Unified { view: ListingView, size: TextSize },
     Split {
-        left: Entity<DocumentView>,
-        right: Entity<DocumentView>,
+        left: ListingView,
+        right: ListingView,
     },
 }
 
 impl DiffBody {
     /// フォーカスを置く画面（左右なら左。読み込み中・計算中はない）
-    fn first(&self) -> Option<&Entity<DocumentView>> {
+    fn first(&self) -> Option<&ListingView> {
         match self {
             Self::Unified { view, .. } | Self::Split { left: view, .. } => Some(view),
             Self::Reading | Self::Computing { .. } => None,
@@ -92,6 +94,8 @@ pub struct DiffView {
     config: AppConfig,
     /// 一覧の画面に渡す外界（一覧は保存しないが、画面の作りは文書と同じ）
     host: Arc<dyn Host>,
+    /// 一覧の画面をどちらで作るか（作るときの設定で決め、設定を読み直しても替えない）
+    kind: ListingKind,
     /// ビューア全体のフォーカス（計算中はここに置く。一覧の画面はこの中にある）
     focus: FocusHandle,
     body: DiffBody,
@@ -209,6 +213,7 @@ impl DiffView {
     ) -> Self {
         Self {
             diff,
+            kind: ListingKind::of(&config),
             config,
             host,
             focus: cx.focus_handle(),
@@ -245,16 +250,16 @@ impl DiffView {
                 // 左右なら左にフォーカスを置くので、ステータスバーを出す側も左にする（描き直す前に届いたウインドウからの
                 // 知らせも、このあと見える左に出す: [`Self::post_notice`]）
                 self.focused_half = Half::Left;
-                view.update(cx, |view, cx| view.on_selected(window, cx));
+                view.on_selected(window, cx);
             }
             None => window.focus(&self.focus, cx),
         }
     }
 
-    /// ほかのタブを選んで離れた: 一覧の画面のどれも、Visual モードなら抜ける（[`DocumentView::on_left`]）
+    /// ほかのタブを選んで離れた: 一覧の画面のどれも、Visual モードなら抜ける
     pub fn on_left(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         for view in self.views() {
-            view.update(cx, |view, cx| view.on_left(window, cx));
+            view.on_left(window, cx);
         }
     }
 
@@ -271,7 +276,7 @@ impl DiffView {
                 Half::Right => right,
             },
         };
-        view.update(cx, |view, cx| view.post_notice(shown, cx));
+        view.post_notice(shown, cx);
         Ok(())
     }
 
@@ -281,21 +286,27 @@ impl DiffView {
         &self.diff
     }
 
-    /// 一覧を見せている画面（ウインドウの画面を出さないテストで確かめる）
+    /// 一覧を見せている文書の画面（ウインドウの画面を出さないテストで確かめる。テキストのタブで見せていれば空）
     #[cfg(test)]
     pub fn listing_views(&self) -> Vec<Entity<DocumentView>> {
         self.views()
+            .into_iter()
+            .filter_map(|view| match view {
+                ListingView::Document(view) => Some(view),
+                ListingView::Text(_) => None,
+            })
+            .collect()
     }
 
     /// 一覧を見せている画面の入力欄（検索バーなど）のどれかが、フォーカスを持って変換中か
     pub fn is_composing(&self, window: &Window, cx: &App) -> bool {
         self.views()
             .iter()
-            .any(|view| view.read(cx).is_composing(window, cx))
+            .any(|view| view.is_composing(window, cx))
     }
 
     /// 一覧を見せている画面（上下なら 1 つ、左右なら左・右の順）
-    fn views(&self) -> Vec<Entity<DocumentView>> {
+    fn views(&self) -> Vec<ListingView> {
         match &self.body {
             DiffBody::Reading | DiffBody::Computing { .. } => Vec::new(),
             DiffBody::Unified { view, .. } => vec![view.clone()],
@@ -321,13 +332,12 @@ impl DiffView {
     pub fn set_config(&mut self, config: AppConfig, window: &mut Window, cx: &mut Context<Self>) {
         let previous = std::mem::replace(&mut self.config, config);
         for view in self.views() {
-            let config = self.config.clone();
-            view.update(cx, |view, cx| view.set_config(config, window, cx));
+            view.set_config(self.config.clone(), window, cx);
         }
         if let DiffBody::Unified { view, size } = &self.body {
             let wrap = self.diff.soft_wraps(self.soft_wrap, &self.config, *size);
             if wrap != self.diff.soft_wraps(self.soft_wrap, &previous, *size) {
-                view.update(cx, |view, cx| view.set_soft_wrap(wrap, window, cx));
+                view.set_soft_wrap(wrap, window, cx);
             }
         }
     }
@@ -341,6 +351,7 @@ impl DiffView {
         self.choose_pending_soft_wrap();
         if let Some((body, subscriptions)) = build(
             &mut self.diff,
+            self.kind,
             &self.config,
             &self.host,
             self.soft_wrap,
@@ -434,9 +445,9 @@ impl DiffView {
             self.keep = None;
             self.reshaping = None;
             if let (DiffBody::Unified { view, .. }, Some(wrap)) = (&self.body, chosen)
-                && view.read(cx).soft_wraps() != wrap
+                && view.soft_wraps(cx) != wrap
             {
-                view.update(cx, |view, cx| view.set_soft_wrap(wrap, window, cx));
+                view.set_soft_wrap(wrap, window, cx);
             }
             cx.notify();
             return;
@@ -493,7 +504,7 @@ impl DiffView {
     }
 
     /// カーソルのある一覧の画面（左右ならフォーカスのある側。なければ最後にあった側）
-    fn cursor_view(&self, window: &Window, cx: &App) -> Option<Entity<DocumentView>> {
+    fn cursor_view(&self, window: &Window, cx: &App) -> Option<ListingView> {
         match &self.body {
             DiffBody::Reading | DiffBody::Computing { .. } => None,
             DiffBody::Unified { view, .. } => Some(view.clone()),
@@ -509,14 +520,14 @@ impl DiffView {
     /// 左右に並べた一覧のうち、フォーカスのある側。どちらにもなければ最後にあった側
     fn half_in_focus(
         &self,
-        left: &Entity<DocumentView>,
-        right: &Entity<DocumentView>,
+        left: &ListingView,
+        right: &ListingView,
         window: &Window,
         cx: &App,
     ) -> Half {
-        if right.read(cx).has_focus(window, cx) {
+        if right.has_focus(window, cx) {
             Half::Right
-        } else if left.read(cx).has_focus(window, cx) {
+        } else if left.has_focus(window, cx) {
             Half::Left
         } else {
             self.focused_half
@@ -527,7 +538,7 @@ impl DiffView {
     fn listing_lines(&self, cx: &App) -> Vec<Rc<[LineInfo]>> {
         self.views()
             .iter()
-            .filter_map(|view| view.read(cx).listing_lines())
+            .filter_map(|view| view.listing_lines(cx))
             .collect()
     }
 
@@ -538,7 +549,7 @@ impl DiffView {
         };
         let lines = self.listing_lines(cx);
         let sides: Vec<&[LineInfo]> = lines.iter().map(|lines| &**lines).collect();
-        diff::anchor_at(&sides, view.read(cx).cursor_row(cx))
+        diff::anchor_at(&sides, view.cursor_row(cx))
     }
 
     /// `anchor` の行にカーソルを置く（左右なら両側とも同じ行に）
@@ -547,7 +558,7 @@ impl DiffView {
         let sides: Vec<&[LineInfo]> = lines.iter().map(|lines| &**lines).collect();
         let row = diff::row_of(&sides, anchor);
         for view in self.views() {
-            view.update(cx, |view, cx| view.go_to_row(row, window, cx));
+            view.go_to_row(row, window, cx);
         }
     }
 
@@ -557,14 +568,14 @@ impl DiffView {
         let sides: Vec<&[LineInfo]> = lines.iter().map(|lines| &**lines).collect();
         let row = diff::change_row(&sides, anchor);
         for view in self.views() {
-            view.update(cx, |view, cx| view.go_to_row(row, window, cx));
+            view.go_to_row(row, window, cx);
         }
     }
 
     /// 次 / 前の変更へ（パレットから。カーソルのある側で）
     fn jump_to_change(&self, direction: Direction, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(view) = self.cursor_view(window, cx) {
-            view.update(cx, |view, cx| view.jump_to_change(direction, window, cx));
+            view.jump_to_change(direction, window, cx);
         }
     }
 
@@ -591,7 +602,7 @@ impl DiffView {
         match (&self.body, self.diff.layout()) {
             (DiffBody::Unified { view, .. }, DiffLayout::Unified) => Some(
                 self.pending_soft_wrap
-                    .unwrap_or_else(|| view.read(cx).soft_wraps()),
+                    .unwrap_or_else(|| view.soft_wraps(cx)),
             ),
             _ => None,
         }
@@ -648,9 +659,10 @@ fn compute(job: Job, window: &mut Window, cx: &mut Context<DiffView>) -> Task<()
 /// 差分から画面を作る（計算中なら `None`）。上下なら、選んだ折り返し（`choice`）と設定と一覧の大きさから
 /// 決めた折り返し（大きい一覧は折り返さない）で作り、一覧の大きさを画面と一緒に持つ。左右なら行の高さをそろえるために折り返さずに作り、スクロールを
 /// 連動させる。折り返しは作るときに渡す（作ったあと最初に配置する前に変えると、エディタコンポーネントが幅 0 で
-/// 全文を折り返す。[`DocumentView::diff_listing`]）
+/// 全文を折り返す。[`DocumentView::diff_listing`]）。一覧の画面は `kind` で作る
 fn build(
     diff: &mut Diff,
+    kind: ListingKind,
     config: &AppConfig,
     host: &Arc<dyn Host>,
     choice: Override,
@@ -660,25 +672,8 @@ fn build(
     let mut listing_view =
         |listing: zz_core::app::diff::Listing, wrap: bool, cx: &mut Context<DiffView>| {
             let (config, host) = (config.clone(), host.clone());
-            cx.new(|cx| DocumentView::diff_listing(config, host, listing, wrap, window, cx))
+            ListingView::new(kind, config, host, listing, wrap, window, cx)
         };
-    // 一覧は保存せず、`:` はパレットにせず、表にもせず（落としたファイルはウインドウの受け口に届く）、変更箇所の
-    // 帯も持たないので、残りの知らせ（書き出し・パレット・表に落としたファイル・帯の印を押した）は来ても捨てる
-    let relay = |view: &Entity<DocumentView>, cx: &mut Context<DiffView>| {
-        cx.subscribe(view, |_, _, event: &DocumentViewEvent, cx| match event {
-            // 差分の一覧には捨てる変更がない
-            DocumentViewEvent::CloseRequested
-            | DocumentViewEvent::DiscardRequested
-            | DocumentViewEvent::CloseWithNotice(_) => {
-                cx.emit(DiffEvent::CloseRequested);
-            }
-            DocumentViewEvent::Tabs(request) => cx.emit(DiffEvent::Tabs(request.clone())),
-            DocumentViewEvent::PersistRequested
-            | DocumentViewEvent::ExPalette(_)
-            | DocumentViewEvent::FilesDropped(_)
-            | DocumentViewEvent::CompareAt { .. } => {}
-        })
-    };
     // ふつうは裏で作ってある（計算か、並べ方の切り替えのあとに）。計算中に並べ方を切り替えたときなどは、ここで作る
     let listings = {
         let _span = crate::instrument::span("diff.listings");
@@ -694,7 +689,7 @@ fn build(
                 log::debug!("diff.unwrapped reason=large_text bytes={bytes}");
             }
             let view = listing_view(listing, wrap, cx);
-            let subscriptions = vec![relay(&view, cx)];
+            let subscriptions = vec![view.relay(cx)];
             (DiffBody::Unified { view, size }, subscriptions)
         }
         Listings::Split { left, right } => {
@@ -702,14 +697,14 @@ fn build(
             let right = listing_view(right, false, cx);
             // ステータスバーは左右で 1 本にして、フォーカスのある側のものを下に出す
             for view in [&left, &right] {
-                view.update(cx, DocumentView::delegate_status_bar);
+                view.delegate_status_bar(cx);
             }
             let subscriptions = vec![
-                relay(&left, cx),
-                relay(&right, cx),
+                left.relay(cx),
+                right.relay(cx),
                 // モードやカーソルの位置が変わったら、ステータスバーを描き直す
-                cx.observe(&left, |_, _, cx| cx.notify()),
-                cx.observe(&right, |_, _, cx| cx.notify()),
+                left.observe(cx),
+                right.observe(cx),
                 follow_scroll(Half::Left, &left, cx),
                 follow_scroll(Half::Right, &right, cx),
             ];
@@ -741,7 +736,7 @@ impl Half {
     }
 }
 
-/// 相手に設定したスクロール位置が反映されるのを待っている状態
+/// 相手に設定したスクロール位置が反映されるのを待っている状態（文書の画面）
 #[derive(Clone, Copy)]
 struct Awaited {
     /// 設定した位置
@@ -751,21 +746,12 @@ struct Awaited {
 }
 
 /// `half` の画面がスクロールしたら、相手も同じ位置にする（左右は同じ行数なので行がそろう）
-fn follow_scroll(
-    half: Half,
-    view: &Entity<DocumentView>,
-    cx: &mut Context<DiffView>,
-) -> Subscription {
-    let editor = view.read(cx).editor().clone();
-    cx.observe(&editor, move |this, _, cx| this.scrolled(half, cx))
+fn follow_scroll(half: Half, view: &ListingView, cx: &mut Context<DiffView>) -> Subscription {
+    view.watch_scroll(move |this, cx| this.scrolled(half, cx), cx)
 }
 
 impl DiffView {
-    /// `half` の画面の状態が変わった。自分でスクロールしたのなら、相手を同じ位置にする。
-    ///
-    /// エディタコンポーネントのスクロール位置の設定は次の描画で反映され、それまでは読むと前の位置が返る。
-    /// 相手に設定した直後の「変わった」という知らせで前の位置を書き戻すと、互いに追いかけ合って
-    /// 止まらなくなるので、設定した位置が反映されるまでの知らせは無視する
+    /// `half` の画面の状態が変わった。自分でスクロールしたのなら、相手を同じ位置にする
     fn scrolled(&mut self, half: Half, cx: &mut Context<Self>) {
         let DiffBody::Split { left, right } = &self.body else {
             return;
@@ -774,6 +760,36 @@ impl DiffView {
             Half::Left => (left, right),
             Half::Right => (right, left),
         };
+        match (source, target) {
+            (ListingView::Document(source), ListingView::Document(target)) => {
+                let (source, target) = (source.clone(), target.clone());
+                self.follow_document_scroll(half, &source, &target, cx);
+            }
+            // テキストのタブは、いちばん上の行をそろえる（スクロール位置はすぐ変わるので、待たない）
+            (ListingView::Text(source), ListingView::Text(target)) => {
+                let line = source.read(cx).top_line(cx);
+                if target.read(cx).top_line(cx) != line {
+                    target.update(cx, |target, cx| target.scroll_to_line(line, cx));
+                }
+            }
+            // 左右は同じ種類の画面で作る
+            (ListingView::Document(_), ListingView::Text(_))
+            | (ListingView::Text(_), ListingView::Document(_)) => {}
+        }
+    }
+
+    /// 文書の画面 `source`（`half` の側）がスクロールしたら、`target` を同じ位置にする。
+    ///
+    /// エディタコンポーネントのスクロール位置の設定は次の描画で反映され、それまでは読むと前の位置が返る。
+    /// 相手に設定した直後の「変わった」という知らせで前の位置を書き戻すと、互いに追いかけ合って
+    /// 止まらなくなるので、設定した位置が反映されるまでの知らせは無視する
+    fn follow_document_scroll(
+        &mut self,
+        half: Half,
+        source: &Entity<DocumentView>,
+        target: &Entity<DocumentView>,
+        cx: &mut Context<Self>,
+    ) {
         let y = source.read(cx).editor().read(cx).scroll_offset().y;
         if let Some(awaited) = self.awaited[half.index()] {
             if y == awaited.target {
@@ -815,9 +831,7 @@ impl Render for DiffView {
                     Half::Left => left,
                     Half::Right => right,
                 };
-                Some(view.update(cx, |view, cx| {
-                    view.render_status_bar(window, cx).into_any_element()
-                }))
+                Some(view.render_status_bar(window, cx))
             }
         };
         let body: AnyElement = match &self.body {
@@ -835,12 +849,19 @@ impl Render for DiffView {
                 .child("Computing differences…")
                 .test_support()
                 .into_any_element(),
-            DiffBody::Unified { view, .. } => view.clone().into_any_element(),
+            DiffBody::Unified { view, .. } => view.element(),
             DiffBody::Split { left, right } => h_flex()
                 .size_full()
                 .items_stretch()
                 // 左右それぞれの中を、画面を出さないテストで探せるように名前を付ける
-                .child(div().id("diff-left").flex_1().min_w_0().child(left.clone()))
+                .child(
+                    div()
+                        .id("diff-left")
+                        .flex_1()
+                        .min_w_0()
+                        .child(left.element())
+                        .test_support(),
+                )
                 .child(
                     div()
                         .id("diff-right")
@@ -848,7 +869,8 @@ impl Render for DiffView {
                         .min_w_0()
                         .border_l_1()
                         .border_color(border)
-                        .child(right.clone()),
+                        .child(right.element())
+                        .test_support(),
                 )
                 .into_any_element(),
         };

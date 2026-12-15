@@ -9,7 +9,7 @@ use zz_core::cli::Launch;
 use zz_core::config::{AppConfig, KeyStyle};
 use zz_core::vim::ModeKind;
 
-use super::{TextPane, TextTab};
+use super::TextTab;
 use crate::host::Session;
 use crate::host::memory::MemoryHost;
 use crate::workspace::{Remembered, Workspace};
@@ -37,10 +37,6 @@ impl TextTab {
     /// ステータスバーに出している文（コマンドラインか知らせ）
     pub(crate) fn message(&self) -> Option<String> {
         self.message_text().map(|(text, _)| text)
-    }
-
-    pub(crate) fn pane(&self) -> &Entity<TextPane> {
-        &self.pane
     }
 }
 

@@ -321,6 +321,11 @@ impl TextTab {
         self.pane.read(cx).top_line()
     }
 
+    /// 本文の画面（差分のタブが、スクロールの知らせを受ける）
+    pub(crate) fn pane(&self) -> &Entity<TextPane> {
+        &self.pane
+    }
+
     /// このタブを選んだ: 本文の画面（表で書いているセルがあればその入力欄）にフォーカスを置き、クリップボードを
     /// 次のキーの前に読み直し、ほかで書き換えられていないかを確かめる
     pub fn on_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {

@@ -327,10 +327,6 @@ impl TextPane {
 
     /// 行の飾りを替える（差分の一覧。なければ `None`）。描くのは、見せ方の行番号が飾りの欄
     /// （[`LineNumbers::Labeled`]）のときだけ
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "差分の一覧を見せるテキストのタブが使う")
-    )]
     pub(crate) fn label_rows(&mut self, labels: Option<Rc<dyn RowLabels>>, cx: &mut Context<Self>) {
         self.row_labels = labels;
         cx.notify();

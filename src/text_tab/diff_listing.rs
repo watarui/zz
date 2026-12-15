@@ -11,10 +11,6 @@
 //! - `]c` `[c` とパレットの「次の変更」「前の変更」は、一覧の変更の始まり（`change_starts`）へ動く
 //! - コピーとヤンクは、省略の行・空き行・最後の改行がない印を除いて写す（`copy_text`・`copy_yanked`）
 //! - 保存・表・プレビューは、入口で止める。変更箇所の印の帯とルーラーの変更箇所のマークは出さない
-#![cfg_attr(
-    not(test),
-    expect(dead_code, reason = "差分のタブが一覧の画面として使う")
-)]
 
 use std::ops::Range;
 use std::rc::Rc;
@@ -233,7 +229,7 @@ impl TextTab {
     }
 
     /// いちばん上に見えている行が `line` になるようにスクロールする（左右に並べた一覧をそろえる）
-    pub fn scroll_to_line(&self, line: usize, cx: &mut App) {
+    pub fn scroll_to_line(&mut self, line: usize, cx: &mut Context<Self>) {
         self.pane
             .update(cx, |pane, cx| pane.scroll_to_line(line, cx));
     }
