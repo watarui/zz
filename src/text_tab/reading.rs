@@ -30,7 +30,6 @@ use zz_core::vim::ModeKind;
 use super::{TextTab, TextTabEvent};
 use crate::host::{Answer, FileRead, LoadError, ReadAs};
 use crate::rope_text::same_text;
-use crate::text_pane::ChangeBase;
 
 impl TextTab {
     /// タブに戻った: git の情報を読み直す（ほかでコミットしたかもしれない）。ファイルのタブなら、ディスクの今の印を
@@ -284,9 +283,10 @@ impl TextTab {
                 DocumentEffect::Reload { text } => {
                     self.editor.reload(&text);
                     self.show_text(cx);
-                    // 変更箇所の印は、読んだ中身と比べ直す
-                    let read = ChangeBase::Text(self.editor.text().clone());
-                    self.pane.update(cx, |pane, cx| pane.compare_with(read, cx));
+                    // 変更箇所の印の保存済みの中身を、読んだ中身にする（保存済みの中身と比べていれば比べ直す）
+                    let read = self.editor.text().clone();
+                    self.pane
+                        .update(cx, |pane, cx| pane.saved_changed(read, cx));
                 }
                 // 読み込み中の仮の画面はないので来ない
                 DocumentEffect::Populate { .. } => {

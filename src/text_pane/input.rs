@@ -57,7 +57,8 @@ enum Drag {
     Text,
 }
 
-/// 編集するタブの画面が、持ち主に伝えるマウスの操作（位置はテキストの頭からのバイト）
+/// 編集するタブの画面が、持ち主に伝えること: マウスの操作（位置はテキストの頭からのバイト）・スクロール・変更箇所の
+/// 印の比べる相手を読む頼み
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum PaneEvent {
     /// 左のボタンを押した（`clicks` は続けて押した回数、`extend` は Shift を押しながら）
@@ -72,6 +73,9 @@ pub(crate) enum PaneEvent {
     ContextMenu { position: Point<Pixels> },
     /// いちばん上に見えている行が変わった（描いたときに知らせる。左右に並べた差分の一覧が、相手をそろえる）
     Scrolled,
+    /// 変更箇所の印の比べる相手（HEAD の中身）を読んでほしい。持ち主が読み、番号 `ticket` と一緒に
+    /// [`TextPane::head_read`](super::TextPane::head_read) で返す
+    ReadHead { ticket: u64 },
 }
 
 impl Input {

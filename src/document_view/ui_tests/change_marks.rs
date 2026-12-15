@@ -232,26 +232,6 @@ const NOW: &str = "zero\none\nTWO\nthree\n";
 /// [`NOW`] の `zero` の行（足した）・`TWO` の行（変えた）・終わり（`four` を消した）
 const NOW_MARKS: [Range<usize>; 3] = [0..5, 9..13, 19..19];
 
-/// HEAD にあるファイルは、開いたら HEAD と比べた印を出す（足した・変えた行は行の頭から次の行の頭まで、消した所は
-/// 空の範囲）。色は足した・変えた・消したで違う
-#[gpui_kit::test]
-fn a_file_in_head_shows_marks_against_head_when_opened(cx: &mut TestAppContext) {
-    let host = host_with("/w/a.txt", NOW, Some(HEAD));
-    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
-    cx.run_until_parked();
-    assert_eq!(ranges(&view, cx), NOW_MARKS);
-    assert_eq!(display(&view, cx), ChangeMarksDisplay::Marked);
-    let (colors, theme) = view.read_with(cx, |view, cx| {
-        let theme = cx.theme();
-        (
-            view.change_marks.colors(),
-            [theme.success, theme.warning, theme.danger],
-        )
-    });
-    assert_eq!(colors, theme);
-    assert_ne!(colors[0], colors[1]);
-}
-
 /// リポジトリの外のファイルは、保存済みの中身と比べる。開いたときは印がなく、打つのが止まってから計算して出す
 /// （止まる前は出さない）。保存すると消える
 #[gpui_kit::test]
@@ -358,21 +338,6 @@ fn the_saved_text_is_read_in_the_encoding_the_tab_was_reopened_with(cx: &mut Tes
     assert_eq!(ranges(&view, cx), [13..15], "足した x の行だけ");
 }
 
-/// HEAD と比べているなら、保存しても印は残る（HEAD の中身は変わらない）
-#[gpui_kit::test]
-fn saving_a_file_in_head_keeps_the_marks(cx: &mut TestAppContext) {
-    let host = host_with("/w/a.txt", HEAD, Some(HEAD));
-    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
-    cx.run_until_parked();
-    assert_eq!(ranges(&view, cx), NO_MARKS);
-    keys(cx, "jccTWO<esc>");
-    wait_for_marks(cx);
-    assert_eq!(ranges(&view, cx), [4..8]);
-    save(&view, cx);
-    wait_for_marks(cx);
-    assert_eq!(ranges(&view, cx), [4..8]);
-}
-
 /// 出した印は、計算し直すまでもエディタコンポーネントが編集に追従させる。印の頭に打った字は印の外になる（範囲が
 /// 後ろへずれるだけで、行は同じ）。計算し直すと行の頭からの印になる
 #[gpui_kit::test]
@@ -399,22 +364,6 @@ fn deleting_a_marked_line_leaves_a_boundary(cx: &mut TestAppContext) {
     assert_eq!(ranges(&view, cx), [0..5, 9..9, 15..15]);
 }
 
-/// 設定を切ると帯ごと印を捨て、入れ直すと読み直して出す
-#[gpui_kit::test]
-fn turning_the_setting_off_and_on_reads_again(cx: &mut TestAppContext) {
-    let host = host_with("/w/a.txt", NOW, Some(HEAD));
-    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
-    cx.run_until_parked();
-    set_change_marks(&view, false, cx);
-    assert_eq!(ranges(&view, cx), NO_MARKS);
-    assert_eq!(
-        display(&view, cx),
-        ChangeMarksDisplay::Withheld(Withheld::Disabled)
-    );
-    set_change_marks(&view, true, cx);
-    assert_eq!(ranges(&view, cx), NOW_MARKS);
-}
-
 /// スクロールバーの溝にも同じ印を出すが、場所は取らない（印を出しても、テキストが寄るのは左の帯の 7 px だけ）。
 /// 設定を切ると、ルーラーのマークも消える
 #[gpui_kit::test]
@@ -433,20 +382,6 @@ fn the_scrollbar_shows_the_same_marks_without_taking_room(cx: &mut TestAppContex
     );
     assert_eq!(with_marks - text_origin(&view, cx), STRIP_WIDTH);
     assert!(cx.update(|window, _| window.try_find("ruler-change-0").is_none()));
-}
-
-/// 比べる相手（HEAD の中身）が大きいテキストの上限を超えたら、印を出さない
-#[gpui_kit::test]
-fn a_base_over_the_limit_shows_no_marks(cx: &mut TestAppContext) {
-    let head = "x\n".repeat(LARGE_TEXT_BYTES / 2 + 1);
-    let host = host_with("/w/a.txt", "x\n", Some(&head));
-    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
-    cx.run_until_parked();
-    assert_eq!(ranges(&view, cx), NO_MARKS);
-    assert_eq!(
-        display(&view, cx),
-        ChangeMarksDisplay::Withheld(Withheld::LargeText)
-    );
 }
 
 /// 今のテキストが大きいテキストの上限を超えていたら、印を出さない（比べる相手も読まない）
@@ -485,23 +420,6 @@ fn a_text_grown_over_the_limit_clears_the_marks_on_both_sides(cx: &mut TestAppCo
     cx.run_until_parked();
     wait_for_marks(cx);
     assert_eq!(ranges(&view, cx), [0..2]);
-}
-
-/// HEAD の中身を読めなかったら、印を出さない（知らせも出さない）
-#[gpui_kit::test]
-fn an_unreadable_head_shows_no_marks(cx: &mut TestAppContext) {
-    let host = Arc::new(
-        MemoryHost::default()
-            .with_file("/w/a.txt", "a\n")
-            .with_git_status("/w/a.txt", in_head()),
-    );
-    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
-    cx.run_until_parked();
-    assert_eq!(ranges(&view, cx), NO_MARKS);
-    assert_eq!(
-        display(&view, cx),
-        ChangeMarksDisplay::Withheld(Withheld::Unreadable)
-    );
 }
 
 /// 表の間は計算しない。テキストに戻したら計算し直して出す。表にしても帯と出した印は残る

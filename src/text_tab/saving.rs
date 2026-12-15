@@ -477,7 +477,9 @@ impl TextTab {
                 } else {
                     writing.revision
                 };
-                // 変更箇所の印は、書いた中身と比べ直す（足した改行も入れる）
+                // 変更箇所の印の保存済みの中身を、書いた中身にする（足した改行も入れる。保存済みの中身と比べて
+                // いれば比べ直し、HEAD と比べていれば印はそのまま）。保存先が変わったら（無題のタブ・名前を付けて
+                // 保存）、場所が変わったとして、git の情報を待ち直す（文書の画面と同じ）
                 let saved = match (writing.final_newline, edited) {
                     (FinalNewlineAdded::Unchanged, _) => writing.text,
                     (FinalNewlineAdded::Added, false) => self.editor.text().clone(),
@@ -485,8 +487,13 @@ impl TextTab {
                         RopeText::new(&format!("{}\n", writing.text.rope()))
                     }
                 };
+                let same_file = self.document.path() == Some(writing.path.as_path());
                 self.pane.update(cx, |pane, cx| {
-                    pane.compare_with(ChangeBase::Text(saved), cx);
+                    if same_file {
+                        pane.saved_changed(saved, cx);
+                    } else {
+                        pane.compare_with(ChangeBase::Text(saved), cx);
+                    }
                 });
                 self.set_notice(saved_notice(&writing.path).to_string(), Severity::Info);
                 let detected = crate::languages::detect_path(&writing.path);

@@ -196,6 +196,11 @@ impl TextPane {
         })
     }
 
+    /// 変更箇所の印を出しているか、出していないわけ
+    pub(crate) fn change_marks_display(&self) -> zz_core::app::change_marks::ChangeMarksDisplay {
+        self.changes.display()
+    }
+
     /// 最後に描いたルーラーの変更箇所のマークの種類（前から順に）
     pub(crate) fn ruler_changes(&self) -> Vec<ChangeKind> {
         self.drawn.as_ref().map_or_else(Vec::new, |drawn| {

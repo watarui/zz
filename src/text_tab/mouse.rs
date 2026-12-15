@@ -25,7 +25,7 @@ pub(super) enum Pressed {
 }
 
 impl TextTab {
-    /// 本文の画面が伝えたマウスの操作
+    /// 本文の画面が伝えたマウスの操作（変更箇所の印の比べる相手を読む頼みは、git の読み口 [`super::git`] に回す）
     pub(super) fn pane_event(
         &mut self,
         _: &Entity<TextPane>,
@@ -60,6 +60,7 @@ impl TextTab {
                 native(NativeMenu::new(), entries).show(position, window, cx);
             }
             PaneEvent::Scrolled => {}
+            PaneEvent::ReadHead { ticket } => self.read_head(ticket, window, cx),
         }
     }
 }
