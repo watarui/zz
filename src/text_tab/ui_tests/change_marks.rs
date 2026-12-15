@@ -128,6 +128,31 @@ fn an_untitled_tab_has_no_marks(cx: &mut TestAppContext) {
     assert_eq!(marks(&tab, cx), []);
 }
 
+/// 無題のタブも、ファイルのタブと同じ幅の帯の場所を取る（保存して印が出たとき、本文が動かない）
+#[gpui_kit::test]
+fn an_untitled_tab_reserves_the_strip(cx: &mut TestAppContext) {
+    let (_, untitled, cx) = open_text(cx, "a\nb\n");
+    render(cx);
+    let reserved = gutter_width(&untitled, cx);
+    let (file, cx) = open_file(&mut cx.cx, "a\nb\n", text_pane_config());
+    assert_eq!(reserved, gutter_width(&file, cx));
+}
+
+/// 行番号を消しても、帯は場所を取ったまま（テキストの左に残る）
+#[gpui_kit::test]
+fn the_strip_stays_without_line_numbers(cx: &mut TestAppContext) {
+    let mut off = text_pane_config();
+    off.editor.change_marks = false;
+    let (tab, cx) = open_file(cx, "a\nb\n", off);
+    keys(cx, ":set nonu<enter>");
+    render(cx);
+    let without = gutter_width(&tab, cx);
+    set_change_marks(&tab, true, cx);
+    keys(cx, ":set nonu<enter>");
+    render(cx);
+    assert!(gutter_width(&tab, cx) > without, "{without}");
+}
+
 // ---- 比べる相手を差し替える ----
 
 /// `text` のファイルを開き、外界も返す
@@ -369,6 +394,7 @@ fn turning_the_setting_off_and_on_reads_again(cx: &mut TestAppContext) {
     let (tab, cx) = open_in_head(cx, NOW, Some(HEAD));
     set_change_marks(&tab, false, cx);
     assert_eq!(marks(&tab, cx), []);
+    assert_eq!(ruler(&tab, cx), []);
     assert_eq!(
         display(&tab, cx),
         ChangeMarksDisplay::Withheld(Withheld::Disabled)
@@ -388,6 +414,41 @@ fn a_base_over_the_limit_shows_no_marks(cx: &mut TestAppContext) {
         display(&tab, cx),
         ChangeMarksDisplay::Withheld(Withheld::LargeText)
     );
+}
+
+/// 開いたテキストが大きいテキストの上限を超えていたら、印を出さない
+#[gpui_kit::test]
+fn a_text_over_the_limit_shows_no_marks(cx: &mut TestAppContext) {
+    let text = "x\n".repeat(LARGE_TEXT_BYTES / 2 + 1);
+    let (tab, cx) = open_in_head(cx, &text, Some("x\n"));
+    assert_eq!(marks(&tab, cx), []);
+    assert_eq!(
+        display(&tab, cx),
+        ChangeMarksDisplay::Withheld(Withheld::LargeText)
+    );
+}
+
+/// 打って今のテキストが上限を超えたら、帯とルーラーの印を消す（計算し直さずに消すだけ）。上限の内に戻れば、また出す
+#[gpui_kit::test]
+fn a_text_grown_over_the_limit_clears_the_marks_on_both_sides(cx: &mut TestAppContext) {
+    // 上限まであと 2 バイト。1 行目だけが違う
+    let rest = "x\n".repeat(LARGE_TEXT_BYTES / 2 - 2);
+    let now = ["b\n", &rest].concat();
+    let head = ["a\n", &rest].concat();
+    let (tab, cx) = open_in_head(cx, &now, Some(&head));
+    assert_eq!(mark_ranges(&tab, cx), [0..2]);
+    keys(cx, "A123<esc>");
+    render(cx);
+    assert_eq!(marks(&tab, cx), []);
+    assert_eq!(ruler(&tab, cx), []);
+    assert_eq!(
+        display(&tab, cx),
+        ChangeMarksDisplay::Withheld(Withheld::LargeText)
+    );
+    keys(cx, "u");
+    pause(cx);
+    assert_eq!(mark_ranges(&tab, cx), [0..2]);
+    assert_eq!(ruler(&tab, cx), [ChangeKind::Modified]);
 }
 
 /// HEAD の中身を読めなかったら、印を出さない（保存済みの中身とも比べない。知らせも出さない）

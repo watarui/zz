@@ -572,44 +572,6 @@ impl ChangeMarksView {
         self.ruler.show(gutter, kinds, palette.ruler());
         self.shown = hunks;
     }
-
-    /// 帯の場所を取っているか（テストで確かめる）
-    #[cfg(test)]
-    pub(super) fn has_strip(&self) -> bool {
-        matches!(self.strip, Strip::Reserved { .. })
-    }
-
-    /// 左の帯の印の範囲（エディタコンポーネントが編集に追従させた今の範囲。帯がなければ空。テストで確かめる）
-    #[cfg(test)]
-    pub(super) fn ranges(&self, cx: &App) -> Vec<std::ops::Range<usize>> {
-        match &self.strip {
-            Strip::Reserved { gutter, .. } => gutter.get_ranges(cx),
-            Strip::Released => Vec::new(),
-        }
-    }
-
-    /// 最後に見た印の色（足した・変えた・消した。テストで確かめる）
-    #[cfg(test)]
-    pub(super) fn colors(&self) -> [Hsla; 3] {
-        let Palette {
-            added,
-            modified,
-            removed,
-        } = self.palette;
-        [added, modified, removed]
-    }
-
-    /// 印を出しているか、出していないわけ（テストで確かめる）
-    #[cfg(test)]
-    pub(super) fn display(&self) -> ChangeMarksDisplay {
-        self.machine.display()
-    }
-
-    /// 比べる相手の写しを持っているか、が状態機械の「読めた」と同じか（テストで確かめる）
-    #[cfg(test)]
-    pub(super) fn holds_base_as_told(&self) -> bool {
-        self.base.is_some() == self.machine.holds_base()
-    }
 }
 
 /// 出していないわけの、ログの `reason=` の値
