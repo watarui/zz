@@ -1,0 +1,126 @@
+# 本文の画面で見せる差分のタブ（cargo xtask shot diff-text-pane）。設定の editor.text_pane は開発の間だけの切り替え
+about = "editor.text_pane を入れると、差分のタブ（zz --diff）の一覧をテキストのタブ（本文の画面）で見せる。上下の一覧は、行番号の欄に変更前と変更後の行番号を並べ、足した行（+、緑）と消した行（−、赤）に行の背景を塗り、行の中で変わった文字を濃く塗る。変更から離れた行は省いた印（⋯ N lines）の 1 行にまとめ、最後の改行がない側には No newline at the end の行を出す（どちらも薄い背景）。左右に並べると、左は変更前の行番号だけ、右は変更後の行番号だけを出し、相手側にしかない行の場所は空き行（薄い背景）で空ける。全行にして左の上でホイールを回すと、右も同じ行までスクロールする。]c で次の変更へ動くと、ステータスバーにはファイルの行を出す"
+open = ["--diff", "old.txt", "new.txt"]
+config = '''
+[editor]
+text_pane = true
+
+[cursor]
+blinking = "solid"
+'''
+
+# 3 行目と 28 行目の中を変え、10 行目を消し、20 行目の後ろに 2 行足し、変更後は最後の改行で終わらない
+[[file]]
+name = "old.txt"
+text = """
+line 1
+line 2
+let total = price * count;
+line 4
+line 5
+line 6
+line 7
+line 8
+line 9
+line 10: removed in the new text
+line 11
+line 12
+line 13
+line 14
+line 15
+line 16
+line 17
+line 18
+line 19
+line 20
+line 21
+line 22
+line 23
+line 24
+line 25
+line 26
+line 27
+the quick brown fox
+line 29
+line 30
+"""
+
+[[file]]
+name = "new.txt"
+text = """
+line 1
+line 2
+let total = price * quantity;
+line 4
+line 5
+line 6
+line 7
+line 8
+line 9
+line 11
+line 12
+line 13
+line 14
+line 15
+line 16
+line 17
+line 18
+line 19
+line 20
+added line one
+added line two
+line 21
+line 22
+line 23
+line 24
+line 25
+line 26
+line 27
+the quick red fox
+line 29
+line 30"""
+
+[[step]]
+wait_log = "diff.computed"
+
+[[step]]
+shot = "unified"
+
+[[step]]
+keys = "<Shift><Shift>"
+
+[[step]]
+keys = ">split<CR>"
+after = 800
+
+[[step]]
+shot = "split"
+
+[[step]]
+keys = "<Shift><Shift>"
+
+[[step]]
+keys = ">all lines<CR>"
+after = 800
+
+[[step]]
+wheel = 2
+at = [320, 400]
+after = 500
+
+[[step]]
+shot = "split-all-lines-scrolled"
+
+[[step]]
+keys = "<Shift><Shift>"
+
+[[step]]
+keys = ">unified<CR>"
+after = 800
+
+[[step]]
+keys = "gg]c]c"
+after = 500
+
+[[step]]
+shot = "unified-all-lines-next-change"
