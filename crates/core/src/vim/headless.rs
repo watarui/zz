@@ -46,6 +46,7 @@ use crate::transform::typing::after_line_break_at_cursors;
 
 mod editing_keys;
 mod incoming;
+mod list_keys;
 mod normal;
 
 pub use editing_keys::{EditingKey, EditingMotion, Erasure, Held, Os};
@@ -57,6 +58,8 @@ mod editing_keys_tests;
 mod find_bar_tests;
 #[cfg(test)]
 mod incoming_tests;
+#[cfg(test)]
+mod list_keys_tests;
 #[cfg(test)]
 mod normal_tests;
 #[cfg(test)]
@@ -1097,7 +1100,8 @@ impl HeadlessEditor {
     ///
     /// 編集と移動は、どの選択にも当てる（複数のカーソル）。Shift を押しながらの矢印・Home・End は、選択の動く側の端を
     /// 動かして選択を広げる（Vim を切っているときだけ。Vim は自分で受ける）。押したキーが編集のキーの表にあれば
-    /// （`editing`）、エディタとして直に打つ状態なら、その操作を当てる（[`Self::apply_editing_key`]）
+    /// （`editing`）、エディタとして直に打つ状態なら、その操作を当てる（[`Self::apply_editing_key`]）。Vim を切って
+    /// いるときの Enter・Tab・Shift-Tab は、先にリストの項目かを見る（[`Self::list_key`]）
     fn type_in_editor(
         &mut self,
         key: Key,
@@ -1105,6 +1109,11 @@ impl HeadlessEditor {
         editing: Option<EditingKey>,
         requests: &mut Vec<VimEffect>,
     ) -> Taken {
+        if self.keys == KeyStyle::Plain
+            && let Some(taken) = self.list_key(key, modifier)
+        {
+            return taken;
+        }
         if let Some(editing) = editing
             && self.typing_directly()
         {

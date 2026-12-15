@@ -1571,6 +1571,7 @@ mod ex_commands;
 mod find_bar;
 mod git;
 mod looks;
+mod markdown_lists;
 mod measure_large;
 mod menu;
 mod preview;

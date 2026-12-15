@@ -53,6 +53,57 @@ fn enter_in_insert_mode_continues_and_ends_items() {
     ]);
 }
 
+/// Enter で番号の桁が増え、チェックボックスは空にし、入れ子の項目の記号だけの項目は親の字下げへ浅くしてから終える
+#[test]
+fn enter_continues_numbers_checkboxes_and_nested_items() {
+    check(&[
+        (
+            "9. ca|t\n- [x] dog",
+            "A<CR>ten<Esc>jA<CR>owl<Esc>",
+            "9. cat\n10. ten\n- [x] dog\n- [ ] ow|l",
+        ),
+        (
+            "1. cat\n   - ki|t",
+            "A<CR><CR>dog<Esc>",
+            "1. cat\n   - kit\n- do|g",
+        ),
+        (
+            "1. cat\n   - kit\n- do|g",
+            "A<CR><CR>end<Esc>",
+            "1. cat\n   - kit\n- dog\nen|d",
+        ),
+    ]);
+}
+
+/// `1.` `1.` と同じ番号が続いていれば、Enter で続ける項目も同じ番号にする（最初の項目では下の兄弟を見る）
+#[test]
+fn enter_repeats_the_number_of_items_numbered_alike() {
+    check(&[
+        (
+            "1. cat\n1. do|g",
+            "A<CR>owl<Esc>",
+            "1. cat\n1. dog\n1. ow|l",
+        ),
+        (
+            "1. ca|t\n1. dog",
+            "A<CR>owl<Esc>",
+            "1. cat\n1. ow|l\n1. dog",
+        ),
+    ]);
+}
+
+/// 項目を続けて打った入力は、記号だけの項目を終えたあとも、元に戻す 1 回で入る前に戻る（やり直すと戻る）
+#[test]
+fn an_insert_with_list_keys_is_undone_at_once() {
+    let mut vim = Harness::with_settings("- ca|t", markdown());
+    vim.keys("A<CR>dog<CR><CR>end<Esc>");
+    assert_eq!(vim.text().whole(), "- cat\n- dog\nend");
+    vim.keys("u");
+    assert_eq!(vim.text().whole(), "- cat");
+    vim.keys("<C-r>");
+    assert_eq!(vim.text().whole(), "- cat\n- dog\nend");
+}
+
 /// `o` は、今の行の行末で Enter を打ったときと同じ印の行を下に開く。`O` は、今の行と同じ印（番号も今の行の
 /// もの）の行を上に開く。どちらも下の番号は振り直さない（Enter と同じ）
 #[test]
@@ -135,6 +186,8 @@ fn erasing_the_marker_after_open_line_is_repeated() {
         ("- |a\n- b", "qqo<BS><BS>x<Esc>jq@q", "- a\nx\n- b\n|x"),
         // 印の空白だけを消した入力も、そのとおりに繰り返す
         ("- |a\n- b", "o<BS>x<Esc>j.", "- a\n-x\n- b\n-|x"),
+        // 入る前からあった字を消す Backspace も、繰り返す
+        ("ab|cd\nefgh", "A<BS><BS>x<Esc>j.", "abx\nef|x"),
     ]);
 }
 

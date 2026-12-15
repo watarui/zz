@@ -314,20 +314,6 @@ fn leaving_insert_mode_with_jk(cx: &mut TestAppContext) {
     undoes_in_steps(&view, cx, &trail, vim_undo, vim_redo);
 }
 
-/// Markdown の箇条書きの Enter（次の項目の印を Vim が頼んで入れ、空の項目で Enter すると印を消す）
-#[gpui_kit::test]
-fn markdown_list_continuation(cx: &mut TestAppContext) {
-    let (view, cx) = open(cx, "a.md", "- cat\n", |_| {});
-    keys(cx, "A<enter>dog<enter><enter>end<esc>");
-    undoes_in_steps(
-        &view,
-        cx,
-        &["- cat\n- dog\nend\n", "- cat\n"],
-        vim_undo,
-        vim_redo,
-    );
-}
-
 // MARK: Vim を使わないとき
 
 #[gpui_kit::test]
