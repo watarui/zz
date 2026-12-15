@@ -1,17 +1,16 @@
-//! シンタックスハイライトを gpui-component のエディタコンポーネントに渡す。
+//! シンタックスハイライトの色の付け方（本文の画面と、Markdown のプレビューのコードブロックが使う）。
 //!
 //! 色の付け方は言語の定義（`zz_core::syntax::Engine`）で決まる:
 //!
-//! - `Grammar` / `Plain`: エディタコンポーネントの Tree-sitter に任せる（ここでは言語名を渡すだけ）。
-//!   gpui-kit の文法の一覧にない文法は、起動のときに [`register_grammars`] で足す
+//! - `Grammar` / `Plain`: 上流の Tree-sitter のハイライタ（`SyntaxHighlighter`）に任せる（ここでは文法の名前を
+//!   決めるだけ: [`editor_language`]）。gpui-kit の文法の一覧にない文法は、起動のときに [`register_grammars`] で足す
 //! - `Table`（CSV / TSV）: 列ごとの色。列分けは `zz_core::syntax::delimited`、色は設定・テーマファイル・組み込みの
 //!   順に決め、どの出どころの色も本文の地の上で読める濃さに直す（[`ColumnColors`]・[`readable`]）
 //! - `Rules`: 定義ファイルの正規表現のルール（`zz_core::syntax::rules`）。色はテーマの `syntax` から名前で引く
 //!
-//! `Table`・`Rules` は、どちらも 1 行ずつ色を付ける（`zz_core::syntax::lines::LineScanner`）ので、
-//! エディタコンポーネントのハイライトの差し込み口（`InputHighlighter`）には同じ [`LineHighlighter`] で載せる。
-//! エディタコンポーネントは描く範囲の色だけを `styles` で聞いてくるので、色を付けるのは見えている行だけ、
-//! 編集されたら覚え書きを編集した行から後ろだけ捨てる。テキスト全体の写しは作らない。
+//! `Table`・`Rules` は、どちらも 1 行ずつ色を付ける（`zz_core::syntax::lines::LineScanner`）ので、本文の画面には
+//! 同じ [`LineHighlighter`] で渡す（[`line_coloring`]）。本文の画面は描く範囲の色だけを聞いてくるので、色を付けるのは
+//! 見えている行だけ。テキスト全体の写しは作らない。
 //!
 //! Markdown のプレビューのコードブロックにも、同じ 3 つの色の付け方（Tree-sitter・ルール・列の色）で色を付ける
 //! （[`code_block_highlighter`]）。
@@ -22,32 +21,28 @@ use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use gpui_kit::base::input::{
-    EditorState, FoldRange, HighlightStyleResolver, InputEdit, InputHighlighter,
-    InputHighlighterFactory, Rope,
-};
+use gpui_kit::base::input::{HighlightStyleResolver, Rope};
 use gpui_kit::base::text::CodeBlock;
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::highlighter::{
     GrammarConfig, HighlightTheme, LanguageRegistry, SyntaxHighlighter,
 };
-use gpui_kit::{App, Context, HighlightStyle, Hsla, SharedString, Window, rgb};
+use gpui_kit::{App, HighlightStyle, Hsla, SharedString, rgb};
 use zz_core::config::mode_colors::MIN_CONTRAST;
 use zz_core::sheet::Delimiter;
 use zz_core::syntax::delimited::Delimited;
 use zz_core::syntax::lines::{LineScanner, LineStates, runs};
 use zz_core::syntax::rules::RuleSet;
 use zz_core::syntax::{Engine, Language, Languages, code_block_word};
-use zz_core::text::{RopeText, StringText, TextSource};
+use zz_core::text::{RopeText, StringText};
 
-/// ルールで色を付ける言語を、エディタコンポーネントに渡すときの名前の頭。
-/// Tree-sitter の文法の名前（`json` `bash` など）とぶつからないようにする
+/// ルールで色を付ける言語の、色の付け方の名前の頭。Tree-sitter の文法の名前（`json` `bash` など）とぶつからない
+/// ようにする
 const RULES_PREFIX: &str = "zz-rules:";
 
-/// エディタコンポーネントに渡す言語名（`EditorState::language` / `set_highlighter`）。
-///
-/// 差し込み口の作り方（[`factory`]）は名前しか受け取れないので、ルールの言語は名前に言語の名前を入れておき、
-/// そこから言語の一覧を引き直す
+/// 言語の色の付け方の名前。Tree-sitter の言語は文法の名前（上流のハイライタに渡す）、CSV / TSV は `csv` `tsv`、
+/// ルールの言語は頭に [`RULES_PREFIX`] を付けた言語の名前（1 行ずつ色を付けるもの（[`line_coloring`]）が、名前から
+/// 言語の一覧を引き直す）。本文の画面は、この名前が変わったときだけ色の付け方を作り直す
 pub fn editor_language(language: &Language) -> String {
     match language.engine() {
         Engine::Plain => "text".to_string(),
@@ -58,27 +53,7 @@ pub fn editor_language(language: &Language) -> String {
     }
 }
 
-/// 色を付けないタブで、エディタコンポーネントに渡す言語の名前の頭。文法の一覧にない名前にして、Tree-sitter の
-/// 解析（色付け・折りたたみの候補・括弧を補うときに文字列の中かを見る解析）をどれも作らせない
-const PLAIN_PREFIX: &str = "zz-plain:";
-
-/// 色を付けないタブ（大きいテキスト・`:set nosyntax`）で、エディタコンポーネントに渡す言語の名前。
-///
-/// エディタコンポーネントは、渡した名前で色の付け方と編集の決まり（括弧・引用符を補う・括弧のあとの字下げ）の
-/// 両方を引く。プレーンテキストの名前（`text`）にすると、編集の決まりもプレーンテキストのもの（どれもしない）に
-/// なるので、文法の一覧にない名前（`zz-plain:rust` など）にする。編集の決まりは、知らない名前と同じ既定のもの
-/// （丸・角・波括弧と 2 種の引用符を補い、括弧で字下げする）になる。文字列やコメントの中かは見ない（解析しないので、
-/// どこでも括弧を補う）
-pub fn unhighlighted_language(language: &Language) -> String {
-    match language.engine() {
-        Engine::Plain => "text".to_string(),
-        Engine::Grammar(_) | Engine::Table(_) | Engine::Rules(_) => {
-            format!("{PLAIN_PREFIX}{}", editor_language(language))
-        }
-    }
-}
-
-/// gpui-kit の文法の一覧にない Tree-sitter の文法を、エディタコンポーネントの文法の一覧に足す
+/// gpui-kit の文法の一覧にない Tree-sitter の文法を、上流の文法の一覧に足す
 /// （起動のときに 1 回。言語の定義ファイルの `grammar` の名前で引かれる）。
 ///
 /// 色の付け方（highlights）と、中に別の言語を埋め込む所（injections。Nix の `buildPhase = ''…''` の
@@ -95,17 +70,6 @@ pub fn register_grammars() {
             "",
         ),
     );
-}
-
-/// ハイライトを差し込む言語か（列ごとの色・ルール）。
-///
-/// 差し込むと gpui-component の Tree-sitter のハイライトは使われなくなるので、
-/// [`factory`] はこれが `true` の言語のエディタにだけ設定する
-pub fn plugs_in(language: &Language) -> bool {
-    match language.engine() {
-        Engine::Table(_) | Engine::Rules(_) => true,
-        Engine::Plain | Engine::Grammar(_) => false,
-    }
 }
 
 /// 言語名が CSV / TSV なら区切り文字を返す
@@ -141,7 +105,7 @@ const BUILT_IN: [(u32, u32); 12] = [
 
 /// 本文の背景色（色分けのテーマが持つ。なければ画面の背景色）。
 ///
-/// 色分けのテーマを読むのはこの層なので、本文を描く側（`document_view`）もここから引く
+/// 色分けのテーマを読むのはこの層なので、本文を描く側（本文の画面・表・プレビュー）もここから引く
 pub(crate) fn editor_background(cx: &App) -> Hsla {
     let theme = cx.theme();
     theme
@@ -168,7 +132,7 @@ fn readable(color: Hsla, background: Hsla) -> Hsla {
 /// 今の配色のテーマファイルの `csv.columns`（[`crate::theme::csv_columns`]）、組み込みの 12 色（配色の明るい /
 /// 暗いに合わせる）の順に、あるものを使い、どちらの色も本文の地の上で読める濃さに直す（[`readable`]。
 /// 薄い色を書いたテーマでも、字が地に埋もれない）。
-/// 色はハイライトの作り方（[`factory`]）を作るときに決まるので、これが変わったら作り直して差し込み直す。
+/// 色は 1 行ずつ色を付けるもの（[`line_coloring`]）を作るときに決まるので、これが変わったら作り直す。
 /// 作り直すかを比べられるよう、決めた色を値として持つ（同じ暗い配色どうしでテーマを替えても、
 /// 本文の地だけが変わって色が変わったときも気づける）
 #[derive(Debug, Clone, PartialEq)]
@@ -213,21 +177,6 @@ impl ColumnColors {
     }
 }
 
-/// エディタコンポーネントに渡すハイライトの作り方。[`editor_language`] の名前から、列ごとの色・ルールの
-/// ハイライトを作る。それ以外の言語では何も返さない。
-///
-/// 差し込むと gpui-component の Tree-sitter のハイライトは使われなくなるので、
-/// [`plugs_in`] の言語のエディタにだけ設定する。
-pub fn factory(column_colors: &ColumnColors) -> InputHighlighterFactory {
-    let colors = column_colors.colors();
-    Rc::new(move |language: &str| {
-        Some(match line_highlighter(language, &colors)? {
-            Lines::Table(highlighter) => Box::new(highlighter) as Box<dyn InputHighlighter>,
-            Lines::Rules(highlighter) => Box::new(highlighter),
-        })
-    })
-}
-
 /// 1 行ずつ色を付ける言語（CSV / TSV・ルール）の、本文の画面の色の付け方。ほかの言語は `None`
 pub(crate) fn line_coloring(
     language: &Language,
@@ -249,13 +198,11 @@ enum Lines {
 
 /// [`editor_language`] の名前 `language` の、1 行ずつ色を付けるもの。列ごとの色・ルールの言語でなければ `None`
 fn line_highlighter(language: &str, colors: &Rc<[Hsla]>) -> Option<Lines> {
-    let name = SharedString::from(language.to_string());
     if let Some(delimiter) = delimiter_for(language) {
         let colors = colors.clone();
         let paint =
             move |column: usize, _: &dyn HighlightStyleResolver| column_style(&colors, column);
         return Some(Lines::Table(LineHighlighter::new(
-            name,
             Delimited::new(delimiter),
             "highlight.table",
             paint,
@@ -268,15 +215,13 @@ fn line_highlighter(language: &str, colors: &Rc<[Hsla]>) -> Option<Lines> {
         resolve_style(resolver, names.scope_name(scope))
     };
     Some(Lines::Rules(LineHighlighter::new(
-        name,
         rules,
         "highlight.rules",
         paint,
     )))
 }
 
-/// 1 行ずつ色を付けるもの（[`LineHighlighter`]）を、本文の画面が使う口。エディタコンポーネントを通さずに、
-/// テキストを置き換えて、範囲の色を聞く
+/// 1 行ずつ色を付けるもの（[`LineHighlighter`]）を、本文の画面が使う口。テキストを置き換えて、範囲の色を聞く
 pub(crate) trait LineColoring {
     /// テキストを置き換える（行頭の状態の覚え書きを全部捨てる）
     fn replace(&mut self, text: &Rope);
@@ -291,104 +236,8 @@ pub(crate) trait LineColoring {
 
 impl<L: LineScanner + 'static> LineColoring for LineHighlighter<L> {
     fn replace(&mut self, text: &Rope) {
-        self.changed(text, 0);
-    }
-
-    fn styles(
-        &self,
-        range: &Range<usize>,
-        resolver: &dyn HighlightStyleResolver,
-    ) -> Vec<(Range<usize>, HighlightStyle)> {
-        InputHighlighter::styles(self, range, resolver)
-    }
-}
-
-/// 列の色（色は 1 色以上ある（[`ColumnColors`]）。列の番号で繰り返す）
-fn column_style(colors: &[Hsla], column: usize) -> HighlightStyle {
-    HighlightStyle {
-        color: colors.get(column % colors.len().max(1)).copied(),
-        ..HighlightStyle::default()
-    }
-}
-
-/// 色の種類を、エディタコンポーネントのスタイルにする関数
-type Paint<M> = Box<dyn Fn(M, &dyn HighlightStyleResolver) -> HighlightStyle>;
-
-/// 1 行ずつ色を付けるもの（[`LineScanner`]）を、エディタコンポーネントの差し込み口に載せる
-struct LineHighlighter<L: LineScanner> {
-    language: SharedString,
-    scanner: L,
-    paint: Paint<L::ColorTag>,
-    /// 処理時間を記録する名前（`crate::instrument`）
-    span: &'static str,
-    /// 最後に知らされたテキスト（Rope の写しは安い）
-    text: Rope,
-    /// 行頭の状態の覚え書き。`styles` は `&self` なので `RefCell` に入れる
-    states: RefCell<LineStates<L::State>>,
-}
-
-impl<L: LineScanner> LineHighlighter<L> {
-    fn new(
-        language: SharedString,
-        scanner: L,
-        span: &'static str,
-        paint: impl Fn(L::ColorTag, &dyn HighlightStyleResolver) -> HighlightStyle + 'static,
-    ) -> Self {
-        Self {
-            language,
-            scanner,
-            paint: Box::new(paint),
-            span,
-            text: Rope::new(),
-            states: RefCell::new(LineStates::new()),
-        }
-    }
-
-    /// テキストが変わった。`line` 行目より後ろの、行頭の状態の覚え書きを捨てる
-    fn changed(&mut self, text: &Rope, line: usize) {
         self.text = text.clone();
-        self.states.get_mut().invalidate_from(line);
-    }
-}
-
-/// 編集の始まりの行（編集のあとのテキストで数える。始まりより前は編集で変わらない）
-fn edited_line(edit: &InputEdit, text: &Rope) -> usize {
-    RopeText(text).line_of(edit.start_byte)
-}
-
-impl<L: LineScanner + 'static> InputHighlighter for LineHighlighter<L> {
-    fn language(&self) -> SharedString {
-        self.language.clone()
-    }
-
-    fn update(
-        &mut self,
-        edit: Option<InputEdit>,
-        text: &Rope,
-        _folding: bool,
-        _window: &mut Window,
-        _cx: &mut Context<EditorState>,
-    ) {
-        // 編集の位置が分からなければ、先頭から見直す
-        let line = edit.map_or(0, |edit| edited_line(&edit, text));
-        self.changed(text, line);
-    }
-
-    fn update_batch(
-        &mut self,
-        edits: &[(InputEdit, Rope)],
-        _folding: bool,
-        _window: &mut Window,
-        _cx: &mut Context<EditorState>,
-    ) {
-        // どの編集の始まりよりも前の行は変わっていない。いちばん上の行から後ろを見直す
-        let line = edits
-            .iter()
-            .map(|(edit, text)| edited_line(edit, text))
-            .min();
-        if let (Some(line), Some((_, text))) = (line, edits.last()) {
-            self.changed(text, line);
-        }
+        self.states.get_mut().invalidate_from(0);
     }
 
     fn styles(
@@ -411,9 +260,44 @@ impl<L: LineScanner + 'static> InputHighlighter for LineHighlighter<L> {
             })
             .collect()
     }
+}
 
-    fn fold_ranges(&self, _text: &Rope) -> Vec<FoldRange> {
-        Vec::new()
+/// 列の色（色は 1 色以上ある（[`ColumnColors`]）。列の番号で繰り返す）
+fn column_style(colors: &[Hsla], column: usize) -> HighlightStyle {
+    HighlightStyle {
+        color: colors.get(column % colors.len().max(1)).copied(),
+        ..HighlightStyle::default()
+    }
+}
+
+/// 色の種類を、描くときのスタイルにする関数
+type Paint<M> = Box<dyn Fn(M, &dyn HighlightStyleResolver) -> HighlightStyle>;
+
+/// 1 行ずつ色を付けるもの（[`LineScanner`]）に、テキストと行頭の状態の覚え書きを持たせたもの
+struct LineHighlighter<L: LineScanner> {
+    scanner: L,
+    paint: Paint<L::ColorTag>,
+    /// 処理時間を記録する名前（`crate::instrument`）
+    span: &'static str,
+    /// 最後に渡されたテキスト（Rope の写しは安い）
+    text: Rope,
+    /// 行頭の状態の覚え書き。`styles` は `&self` なので `RefCell` に入れる
+    states: RefCell<LineStates<L::State>>,
+}
+
+impl<L: LineScanner> LineHighlighter<L> {
+    fn new(
+        scanner: L,
+        span: &'static str,
+        paint: impl Fn(L::ColorTag, &dyn HighlightStyleResolver) -> HighlightStyle + 'static,
+    ) -> Self {
+        Self {
+            scanner,
+            paint: Box::new(paint),
+            span,
+            text: Rope::new(),
+            states: RefCell::new(LineStates::new()),
+        }
     }
 }
 
@@ -421,9 +305,9 @@ impl<L: LineScanner + 'static> InputHighlighter for LineHighlighter<L> {
 pub type CodeBlockHighlighter =
     dyn Fn(&CodeBlock) -> Vec<(Range<usize>, HighlightStyle)> + Send + Sync;
 
-/// Markdown のプレビューのコードブロックに、エディタと同じ色を付けるもの。コードブロックに書いた言語を zz の言語に
+/// Markdown のプレビューのコードブロックに、本文と同じ色を付けるもの。コードブロックに書いた言語を zz の言語に
 /// 当て（[`Languages::for_code_block`]）、その言語の色の付け方（Tree-sitter・ルール・列の色）で塗る。zz の言語に
-/// なければ、エディタコンポーネントの文法の一覧から名前で引く。
+/// なければ、上流の文法の一覧から名前で引く。
 ///
 /// `TextView` は塗った色を、渡したものが同じ `Arc` の間だけ覚えておくので、作り直すのは決め手（テーマ・言語の一覧・
 /// 列の色）が変わったときだけにする
@@ -440,7 +324,7 @@ pub fn code_block_highlighter(
         let code = block.code();
         match languages.for_code_block(&info) {
             Some(language) => code_styles(&language, &code, theme.as_ref(), &colors),
-            // zz の言語にない文法でも、エディタコンポーネントが知っているもの（Astro・Svelte・SCSS・MDX など。
+            // zz の言語にない文法でも、上流が知っているもの（Astro・Svelte・SCSS・MDX など。
             // gpui-kit の別名）は、その文法で塗る。一覧の名前と別名は小文字なので、小文字にして引く
             None => code_block_word(&info)
                 .and_then(|word| LanguageRegistry::singleton().language(&word.to_ascii_lowercase()))
@@ -520,7 +404,7 @@ fn resolve_style(resolver: &dyn HighlightStyleResolver, name: &str) -> Highlight
 mod tests {
     use super::*;
     use zz_core::syntax::{LanguageDefinition, Languages};
-    use zz_core::text::StringText;
+    use zz_core::text::{StringText, TextSource as _};
 
     const DEFINITION: &str = r#"
 name = "Test"
@@ -681,14 +565,9 @@ scope = "number"
         assert_eq!(name("CSV"), "csv");
         assert_eq!(name("TSV"), "tsv");
         assert_eq!(name("Config"), "zz-rules:Config");
-        for language in languages.all() {
-            let plugged = delimiter_for(&editor_language(language)).is_some()
-                || editor_language(language).starts_with(RULES_PREFIX);
-            assert_eq!(plugs_in(language), plugged, "{}", language.name());
-        }
     }
 
-    /// 表のエンジンの言語は、どの区切り文字でも、エディタコンポーネントに渡す名前（[`editor_language`]）から
+    /// 表のエンジンの言語は、どの区切り文字でも、色の付け方の名前（[`editor_language`]）から
     /// 元の区切り文字に戻る（[`delimiter_for`]）
     #[test]
     fn table_languages_round_trip_through_the_editor_language_name() {
@@ -708,37 +587,7 @@ scope = "number"
         }
     }
 
-    /// 色を付けないタブの名前は、プレーンテキストなら `text`、ほかは元の名前に `zz-plain:` を付けたもの。
-    /// `zz-plain:` の名前はどれもエディタコンポーネントの文法の一覧になく（Tree-sitter のハイライタも、括弧を補う
-    /// ときの解析も作られない）、どの名前にも差し込み口（[`factory`]）は色を付けない
-    #[test]
-    fn unhighlighted_names_have_no_grammar() {
-        register_grammars();
-        let languages = Languages::builtin();
-        let name = |language: &str| unhighlighted_language(&languages.by_name(language).unwrap());
-        assert_eq!(unhighlighted_language(&languages.plain()), "text");
-        assert_eq!(name("Rust"), "zz-plain:rust");
-        assert_eq!(name("JSON"), "zz-plain:json");
-        assert_eq!(name("CSV"), "zz-plain:csv");
-        assert_eq!(name("Config"), "zz-plain:zz-rules:Config");
-        for language in languages
-            .all()
-            .iter()
-            .filter(|language| !language.is_plain())
-        {
-            let factory = factory(&ColumnColors::built_in(false));
-            let name = unhighlighted_language(language);
-            if name != "text" {
-                assert!(
-                    LanguageRegistry::singleton().language(&name).is_none(),
-                    "{name}"
-                );
-            }
-            assert!(factory(&name).is_none(), "{name}");
-        }
-    }
-
-    /// 組み込みの言語の `grammar` の名前は、どれもエディタコンポーネントの文法の一覧で文法まで引け、色の付け方
+    /// 組み込みの言語の `grammar` の名前は、どれも上流の文法の一覧で文法まで引け、色の付け方
     /// （highlights の問い合わせ）が空でなく、文法と一緒に読める（`text` に落ちない）。選んでも色が付かない言語を
     /// メニューに並べない（gpui-kit にない文法は [`register_grammars`] で足す。Cargo.toml の gpui-kit の feature で
     /// 文法を入れ忘れても落ちる）
@@ -791,7 +640,7 @@ scope = "number"
         }
     }
 
-    /// エディタコンポーネントの Tree-sitter の文法 `grammar` で `text` に色を付け、
+    /// 上流の Tree-sitter の文法 `grammar` で `text` に色を付け、
     /// `text` の中の `part`（最初に現れる所）の先頭に付いた色の種類を返す関数を作る
     fn grammar_kinds(grammar: &str, text: &str) -> impl Fn(&str) -> Option<&'static str> {
         use gpui_kit::component::highlighter::SyntaxHighlighter;
@@ -923,7 +772,7 @@ scope = "number"
         assert!(!painted(None));
     }
 
-    /// zz の言語にない文法でも、エディタコンポーネントが別名で知っているもの（SCSS・Svelte など）は、その文法で塗る
+    /// zz の言語にない文法でも、上流が別名で知っているもの（SCSS・Svelte など）は、その文法で塗る
     #[test]
     fn code_blocks_in_grammars_outside_zz_languages_are_painted() {
         register_grammars();
