@@ -1,5 +1,6 @@
 //! 変更箇所の印: 比べる相手と比べた、足した・変えた・消した行の印を、行番号の左の帯とルーラーに描く。次の変更・前の
-//! 変更（Vim の `]c` `[c` とパレット）は、印の始まりの行へ動く。
+//! 変更（Vim の `]c` `[c` とパレット）は、印の始まりの行へ動く。「この変更を戻す」は、カーソルの行の印の変更を
+//! 比べる相手の行に戻す。
 //!
 //! 比べる相手は、ファイルが HEAD にあれば HEAD の中身、なければ開いた・保存した・読み直した時点のテキスト（保存済みの
 //! 中身）。git の情報と HEAD の中身は `MemoryHost` に置く（`with_git_status`・`with_git_head`。置かなければ
@@ -16,14 +17,18 @@ use std::sync::Arc;
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 use zz_core::app::change_marks::{COMPUTE_DELAY, ChangeMarksDisplay, Withheld};
 use zz_core::app::document::LARGE_TEXT_BYTES;
+use zz_core::app::status_notice::Severity;
 use zz_core::config::AppConfig;
 use zz_core::git::{Commit, FileStatus, GitInfo, Head};
 use zz_core::layout::view::ChangeKind;
+use zz_core::vim::ModeKind;
 
 use super::super::TextTab;
-use super::super::testing::{open_window, selected_tab, text_pane_config};
+use super::super::testing::{open_file_alone, open_window, selected_tab, text_pane_config};
 use super::{message, open_path, open_text, text};
-use crate::actions::{NextDiffChange, PreviousDiffChange, RevertChange, TogglePreview};
+use crate::actions::{
+    NextDiffChange, PreviousDiffChange, RevertChange, TogglePreview, ToggleReadOnly,
+};
 use crate::host::memory::MemoryHost;
 use crate::test_support::{act, keys, render};
 
@@ -454,22 +459,181 @@ fn nothing_moves_in_an_untitled_tab(cx: &mut TestAppContext) {
     assert_eq!(cursor_line(&tab, cx), 1);
 }
 
-// ---- まだ使えない操作 ----
+// ---- 変更を戻す ----
 
-/// `text` のファイルを開き、`action` を送って、出した知らせを返す
-fn notice_after(cx: &mut TestAppContext, action: impl gpui_kit::Action) -> Option<String> {
-    let (tab, cx) = open_file(cx, "a\nb\n", text_pane_config());
-    keys(cx, "x");
-    pause(cx);
-    act(cx, action);
-    message(&tab, cx)
+/// 保存済みと比べる印のどれも、カーソルをその行に置いてパレットの「この変更を戻す」を選ぶと、保存済みの行に戻り、
+/// カーソルは戻した行の頭へ動く（変えた行・途中で消した所・終わりで消した所）。`u` 1 回で前に戻る。戻した直後は、
+/// 計算したときの行のまま印が残り（計算し直すのを待たない。本文の画面の印は編集に追従しない）、計算し直すと消える
+#[gpui_kit::test]
+fn reverting_a_mark_restores_the_saved_lines_and_u_undoes_it(cx: &mut TestAppContext) {
+    let (tab, cx) = edited_outside_git(cx);
+    for (to_line, reverted, line, right_after, recomputed) in [
+        (
+            "2G",
+            "1\n2\n3\n4\n6\n7\n8\n",
+            2,
+            vec![2..4, 8..8, 14..14],
+            vec![8..8, 14..14],
+        ),
+        (
+            "5G",
+            "1\nX\n3\n4\n5\n6\n7\n8\n",
+            5,
+            vec![2..4, 8..8, 14..14],
+            vec![2..4, 16..16],
+        ),
+        (
+            "G",
+            "1\nX\n3\n4\n6\n7\n8\n9\n",
+            8,
+            vec![2..4, 8..8, 14..14],
+            vec![2..4, 8..8],
+        ),
+    ] {
+        keys(cx, to_line);
+        act(cx, RevertChange);
+        assert_eq!(text(&tab, cx), reverted, "{to_line}");
+        assert_eq!(cursor_line(&tab, cx), line, "{to_line}");
+        assert_eq!(
+            mark_ranges(&tab, cx),
+            right_after,
+            "{to_line}: 計算し直す前"
+        );
+        pause(cx);
+        assert_eq!(mark_ranges(&tab, cx), recomputed, "{to_line}");
+        keys(cx, "u");
+        assert_eq!(text(&tab, cx), EDITED, "{to_line}: u 1 回で戻る");
+        pause(cx);
+        assert_eq!(mark_ranges(&tab, cx), [2..4, 8..8, 14..14], "{to_line}");
+    }
 }
 
-/// パレットの「この変更を戻す」は、テキストのタブではまだ使えないと知らせる（テキストは変えない）
+/// HEAD と比べるファイルは、保存しても印が残り、戻すと HEAD の行になる（足した行は消え、変えた行は HEAD の行に、
+/// 終わりで消した行は戻る）。全部戻すと HEAD と同じになり、計算し直すと印はなくなる
 #[gpui_kit::test]
-fn revert_change_tells_it_is_not_available_yet(cx: &mut TestAppContext) {
+fn reverting_marks_against_head_restores_the_lines_of_head(cx: &mut TestAppContext) {
+    let (tab, cx) = open_in_head(cx, NOW, Some(HEAD));
+    keys(cx, ":w<enter>");
+    cx.run_until_parked();
+    pause(cx);
+    assert_eq!(mark_ranges(&tab, cx), [0..5, 9..13, 19..19]);
+    for (to_line, reverted, recomputed) in [
+        ("gg", "one\nTWO\nthree\n", vec![4..8, 14..14]),
+        ("2G", "one\ntwo\nthree\n", vec![14..14]),
+        ("G", HEAD, Vec::new()),
+    ] {
+        keys(cx, to_line);
+        act(cx, RevertChange);
+        assert_eq!(text(&tab, cx), reverted, "{to_line}");
+        pause(cx);
+        assert_eq!(mark_ranges(&tab, cx), recomputed, "{to_line}");
+    }
+    keys(cx, "u");
+    assert_eq!(text(&tab, cx), "one\ntwo\nthree\n", "u 1 回で 1 つ前に戻る");
+}
+
+/// カーソルの行に印がなければ、テキストを変えずに知らせる（誤りの色でない）
+#[gpui_kit::test]
+fn reverting_where_no_mark_is_tells_so(cx: &mut TestAppContext) {
+    let (tab, cx) = edited_outside_git(cx);
+    act(cx, RevertChange);
+    assert_eq!(text(&tab, cx), EDITED);
     assert_eq!(
-        notice_after(cx, RevertChange).as_deref(),
-        Some("Not available in this view yet: Revert This Change")
+        cx.update(|_, cx| tab.read(cx).message_text()),
+        Some(("No change on the cursor line".to_string(), Severity::Info))
     );
+}
+
+/// プレビューの間は、印の行でも戻さない（本文が隠れている）
+#[gpui_kit::test]
+fn reverting_does_nothing_in_a_preview(cx: &mut TestAppContext) {
+    let (tab, cx) = open_head_file(
+        cx,
+        "/w/a.md",
+        "# A\n\nX\n",
+        Some("# A\n\nb\n"),
+        text_pane_config(),
+    );
+    assert_eq!(mark_ranges(&tab, cx), [5..7]);
+    keys(cx, "G");
+    act(cx, TogglePreview);
+    act(cx, RevertChange);
+    assert_eq!(text(&tab, cx), "# A\n\nX\n");
+    act(cx, TogglePreview);
+    act(cx, RevertChange);
+    assert_eq!(text(&tab, cx), "# A\n\nb\n", "テキストに戻せば戻す");
+}
+
+/// 打った直後（計算し直す前）に戻しても、出している印の行を行ごと相手の行に戻す（印の中で打った分ごと戻る）
+#[gpui_kit::test]
+fn reverting_right_after_typing_restores_whole_lines(cx: &mut TestAppContext) {
+    let (tab, cx) = edited_outside_git(cx);
+    keys(cx, "2GAyz<esc>");
+    act(cx, RevertChange);
+    assert_eq!(text(&tab, cx), "1\n2\n3\n4\n6\n7\n8\n");
+    keys(cx, "u");
+    assert_eq!(text(&tab, cx), "1\nXyz\n3\n4\n6\n7\n8\n");
+}
+
+/// Insert モードで打っている途中に戻すと、打った分と別の段になる（`u` 1 回で、戻したことだけを取り消す）。
+/// Insert モードのまま
+#[gpui_kit::test]
+fn reverting_while_typing_is_its_own_undo_step(cx: &mut TestAppContext) {
+    let (tab, cx) = edited_outside_git(cx);
+    keys(cx, "2GAw");
+    act(cx, RevertChange);
+    assert_eq!(text(&tab, cx), "1\n2\n3\n4\n6\n7\n8\n");
+    assert_eq!(cx.update(|_, cx| tab.read(cx).mode()), ModeKind::Insert);
+    keys(cx, "<esc>u");
+    assert_eq!(text(&tab, cx), "1\nXw\n3\n4\n6\n7\n8\n");
+}
+
+/// 戻したテキストは、比べる相手と 1 バイトも違わない: 改行で終わらないテキストの終わりで消した・足した所、頭で
+/// 消した所、CRLF のファイル（本文は LF にそろえて比べる。保存すると元の CRLF で書き、ファイルも元と同じになる）。
+/// カーソルは戻した行の頭（終わりで消した所なら、足した改行の後ろの行。足した行を消したなら、その上の行）
+#[gpui_kit::test]
+fn reverting_gives_the_base_byte_for_byte(cx: &mut TestAppContext) {
+    for (name, file, edit, to_line, base, line) in [
+        ("end-removed", "a\nb\nc", "Gdd", "G", "a\nb\nc", 3),
+        ("end-added", "a\nb", "Goc<esc>", "G", "a\nb", 2),
+        ("head-removed", "a\nb\nc\n", "ggdd", "gg", "a\nb\nc\n", 1),
+        ("crlf", "a\r\nb\r\nc\r\n", "jrX", "2G", "a\nb\nc\n", 2),
+        ("crlf-end-removed", "a\r\nb\r\nc", "Gdd", "G", "a\nb\nc", 3),
+    ] {
+        let path = format!("/w/{name}.txt");
+        let host = Arc::new(MemoryHost::default().with_file(&path, file));
+        let (tab, cx) = open_file_alone(cx, &host, &path, text_pane_config());
+        keys(cx, edit);
+        pause(cx);
+        assert_eq!(mark_ranges(&tab, cx).len(), 1, "{name}");
+        keys(cx, to_line);
+        act(cx, RevertChange);
+        assert_eq!(text(&tab, cx), base, "{name}");
+        assert_eq!(cursor_line(&tab, cx), line, "{name}");
+        keys(cx, ":w<enter>");
+        cx.run_until_parked();
+        assert_eq!(
+            host.bytes(&path),
+            Some(file.as_bytes().to_vec()),
+            "{name}: 保存したファイル"
+        );
+    }
+}
+
+/// 読み取り専用のタブでは、カーソルの行に印があっても戻さず、止めたことを知らせる。読み取り専用をやめれば戻す
+#[gpui_kit::test]
+fn read_only_blocks_revert_this_change(cx: &mut TestAppContext) {
+    let (tab, cx) = open_file(cx, "cat cat\n", text_pane_config());
+    keys(cx, "x");
+    pause(cx);
+    act(cx, ToggleReadOnly);
+    act(cx, RevertChange);
+    assert_eq!(text(&tab, cx), "at cat\n");
+    assert_eq!(
+        message(&tab, cx).as_deref(),
+        Some("Cannot edit: the tab is read-only")
+    );
+    act(cx, ToggleReadOnly);
+    act(cx, RevertChange);
+    assert_eq!(text(&tab, cx), "cat cat\n");
 }

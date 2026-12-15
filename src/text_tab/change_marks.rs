@@ -1,5 +1,6 @@
 //! 変更箇所の印からの操作: 行番号の左の帯の印を押す（その変更の差分を開く）・次の変更と前の変更へ動く（Vim の
-//! `]c` `[c` と、パレットの「次の変更」「前の変更」）と、パレットの「この変更を戻す」を受ける。
+//! `]c` `[c` と、パレットの「次の変更」「前の変更」）・カーソルの行の変更を戻す（パレットの「この変更を戻す」）を
+//! 受ける。
 //!
 //! 印を押したことは本文の画面が伝え（`PaneEvent::MarkPressed`）、印と同じ相手と比べる差分のタブはウインドウに
 //! 開いてもらう（[`TextTabEvent::CompareAt`]）。
@@ -9,13 +10,18 @@
 //! 動かない（本文が隠れている）。差分の一覧は、作ったときに渡した一覧の変更の始まりのまま（パレットの「次の変更」
 //! 「前の変更」は、差分のタブ（`DiffView`）が一覧の変更の間を動くので、外へ回す）。
 //!
-//! パレットの「この変更を戻す」は、ファイルのタブではまだ使えない。黙って何もしない形にせず、まだ使えないと知らせる。
+//! 「この変更を戻す」は、印の変更を比べる相手の中身に戻す（確かめない。元に戻す 1 回で戻る）。置き換えは本文の画面が
+//! 出している印から作り（[`crate::text_pane::TextPane::restoration`]）、当てるのは Core の画面のないエディタ
+//! （`HeadlessEditor::restore`）。
 
 use gpui_kit::{Context, Div, InteractiveElement as _, Window};
-use zz_core::app::change_marks::MarkPress;
+use zz_core::app::change_marks::{MarkPress, MarkTarget, Restoration};
+use zz_core::app::status_notice::Severity;
+use zz_core::i18n::Message;
 use zz_core::pattern::Direction;
+use zz_core::vim::{RestoredCursor, Taken};
 
-use super::{TextTab, TextTabEvent};
+use super::{MessageLine, TextTab, TextTabEvent};
 use crate::actions::{NextDiffChange, PreviousDiffChange, RevertChange};
 use crate::registry::Compare;
 
@@ -29,8 +35,10 @@ impl TextTab {
             .on_action(cx.listener(|this, _: &PreviousDiffChange, window, cx| {
                 this.move_between_changes(Direction::Backward, window, cx);
             }))
-            .on_action(cx.listener(|this, _: &RevertChange, _, cx| {
-                this.tell_unavailable("Revert This Change", cx);
+            .on_action(cx.listener(|this, _: &RevertChange, window, cx| {
+                let line = this.cursor_row(cx);
+                let target = MarkTarget::CursorLine(line);
+                this.revert_mark(target, RestoredCursor::LineStart, window, cx);
             }))
     }
 
@@ -70,6 +78,44 @@ impl TextTab {
         }
         self.sync_change_starts(cx);
         self.jump_to_change(direction, window, cx);
+    }
+
+    /// `target` の印の変更を、比べる相手の中身に戻す（カーソルは `cursor`）。本文がファイルのテキストでなければ
+    /// （表・プレビュー・差分の一覧）何もしない。テキストを変える操作を止めているなら（読み取り専用など）止めて
+    /// 知らせる。カーソルの行に印がなければ知らせる（押した印がなくなっていたときは知らせない）
+    fn revert_mark(
+        &mut self,
+        target: MarkTarget,
+        cursor: RestoredCursor,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.shows_marked_text() {
+            return;
+        }
+        self.message = MessageLine::Empty;
+        if self.document.blocks_edits() {
+            self.notice_edit_blocked();
+            cx.notify();
+            return;
+        }
+        let Some(Restoration { range, text }) = self.pane.read(cx).restoration(target) else {
+            log::debug!("change_marks.revert_refused reason=no_mark");
+            if matches!(target, MarkTarget::CursorLine(_)) {
+                let message = Message::new("No change on the cursor line");
+                self.set_notice(message.to_string(), Severity::Info);
+                cx.notify();
+            }
+            return;
+        };
+        let (bytes_out, bytes_in) = (range.len(), text.len());
+        self.prepare(cx);
+        let pressed = self.editor.restore(range, &text, cursor);
+        let reverted = pressed.taken == Taken::Editor;
+        self.finish(pressed, window, cx);
+        if reverted {
+            log::debug!("change_marks.reverted bytes_out={bytes_out} bytes_in={bytes_in}");
+        }
     }
 
     /// 押した印と同じ相手の差分のタブを、その変更の行で開くようウインドウに頼む（このタブのカーソル・選択・モードは

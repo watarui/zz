@@ -13,7 +13,8 @@
 //!
 //! 出している印は、計算したときの行のまま描く（文書の画面のエディタコンポーネントと違い、計算し直すまでの間に
 //! 編集に追従させない）。印を押した所から当たる印を探すのも（[`TextPane::mark_press`]）、`]c` `[c` の行き先も
-//! （[`TextPane::change_starts`]）、出している印の行を今のテキストのバイトの範囲にして、Core の関数で決める。
+//! （[`TextPane::change_starts`]）、変更を戻す置き換えも（[`TextPane::restoration`]）、出している印の行を今の
+//! テキストのバイトの範囲にして、Core の関数で決める。
 
 use std::time::Duration;
 
@@ -22,8 +23,8 @@ use std::ops::Range;
 
 use zz_core::app::change_marks::{
     BaseOutcome, BaseSource, ChangeHunk, ChangeMark, ChangeMarks, ChangeMarksBodyKind,
-    ChangeMarksEffect, ChangeMarksEvent, FileKind, MarkPress, RowHalf, Setting, Tracking,
-    change_starts, marks,
+    ChangeMarksEffect, ChangeMarksEvent, FileKind, MarkPress, MarkTarget, Restoration, RowHalf,
+    Setting, Tracking, change_starts, marks, restoration,
 };
 use zz_core::layout::gutter::MarkStrip;
 use zz_core::layout::view::ChangedLines;
@@ -291,6 +292,21 @@ impl TextPane {
     pub(crate) fn mark_press(&self, row: usize, half: RowHalf) -> Option<MarkPress> {
         let source = self.changes.machine.base_source()?;
         MarkPress::on_row(&self.text, &self.change_ranges(), row, half, source)
+    }
+
+    /// `target` の印の変更を、比べる相手の中身に戻す置き換え（Core の `restoration`。当たる印がない・比べる相手を
+    /// 読めていなければ `None`）。戻す所は出している印の範囲（今のテキストに当てたもの）を行に広げたもの、中身は
+    /// その印を計算したときの相手の行で、計算し直すのを待たない。当てるのは持ち主（Core の画面のないエディタ）
+    pub(crate) fn restoration(&self, target: MarkTarget) -> Option<Restoration> {
+        if !self.changes.machine.holds_base() {
+            return None;
+        }
+        let base = self.changes.base()?;
+        let ranges = self.change_ranges();
+        let index = target.find(&self.text, &ranges)?;
+        let (hunk, region) = (self.changes.hunks.get(index)?, ranges.get(index)?);
+        let base = crate::rope_text::whole(base.rope());
+        Some(restoration(&base, &hunk.base, &self.text, region))
     }
 }
 
