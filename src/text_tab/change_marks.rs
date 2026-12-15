@@ -1,9 +1,11 @@
-//! 変更箇所の印からの操作: 行番号の左の帯の印を押す（その変更の差分を開く）・次の変更と前の変更へ動く（Vim の
-//! `]c` `[c` と、パレットの「次の変更」「前の変更」）・カーソルの行の変更を戻す（パレットの「この変更を戻す」）を
-//! 受ける。
+//! 変更箇所の印からの操作: 行番号の左の帯の印を押す（その変更の差分を開く）・印を右クリックする（その変更の差分を
+//! 開く・その変更を戻すのメニュー）・次の変更と前の変更へ動く（Vim の `]c` `[c` と、パレットの「次の変更」
+//! 「前の変更」）・カーソルの行の変更を戻す（パレットの「この変更を戻す」）を受ける。
 //!
-//! 印を押したことは本文の画面が伝え（`PaneEvent::MarkPressed`）、印と同じ相手と比べる差分のタブはウインドウに
-//! 開いてもらう（[`TextTabEvent::CompareAt`]）。
+//! 印を押したことは本文の画面が伝え（`PaneEvent::MarkPressed`・`PaneEvent::MarkMenu`）、印と同じ相手と比べる差分の
+//! タブはウインドウに開いてもらう（[`TextTabEvent::CompareAt`]）。印のメニューの並びは、文書の画面と同じ
+//! `body_menu::change_mark_entries`。メニューの項目（`OpenDiffHere`・`RevertChangeHere`）は押した行と半分を持ち、
+//! 選んだときに本文の画面が出している印から引き直す（印がなくなっていれば何もしない）。
 //!
 //! 次・前の変更の行き先は、本文の画面が出している印の始まりの行（[`crate::text_pane::TextPane::change_starts`]）。
 //! Vim のキーを渡す前に Core の画面のないエディタへ渡す（[`TextTab::sync_change_starts`]）。表・プレビューの間は
@@ -14,7 +16,8 @@
 //! 出している印から作り（[`crate::text_pane::TextPane::restoration`]）、当てるのは Core の画面のないエディタ
 //! （`HeadlessEditor::restore`）。
 
-use gpui_kit::{Context, Div, InteractiveElement as _, Window};
+use gpui_kit::component::native_menu::NativeMenu;
+use gpui_kit::{Context, Div, InteractiveElement as _, Pixels, Point, Window};
 use zz_core::app::change_marks::{MarkPress, MarkTarget, Restoration};
 use zz_core::app::status_notice::Severity;
 use zz_core::i18n::Message;
@@ -22,7 +25,9 @@ use zz_core::pattern::Direction;
 use zz_core::vim::{RestoredCursor, Taken};
 
 use super::{MessageLine, TextTab, TextTabEvent};
-use crate::actions::{NextDiffChange, PreviousDiffChange, RevertChange};
+use crate::actions::{
+    NextDiffChange, OpenDiffHere, PreviousDiffChange, RevertChange, RevertChangeHere,
+};
 use crate::registry::Compare;
 
 impl TextTab {
@@ -39,6 +44,12 @@ impl TextTab {
                 let line = this.cursor_row(cx);
                 let target = MarkTarget::CursorLine(line);
                 this.revert_mark(target, RestoredCursor::LineStart, window, cx);
+            }))
+            .on_action(cx.listener(Self::open_diff_here))
+            .on_action(cx.listener(|this, action: &RevertChangeHere, window, cx| {
+                let (row, half) = (action.row, action.half);
+                let target = MarkTarget::Pressed { row, half };
+                this.revert_mark(target, RestoredCursor::Kept, window, cx);
             }))
     }
 
@@ -115,6 +126,35 @@ impl TextTab {
         self.finish(pressed, window, cx);
         if reverted {
             log::debug!("change_marks.reverted bytes_out={bytes_out} bytes_in={bytes_in}");
+        }
+    }
+
+    /// 印を右クリックした: 押した印の差分を開く・押した印の変更を戻すのメニューを、押した所に出す（読み取り専用の
+    /// タブでは、戻すを選べない）
+    pub(super) fn show_mark_menu(
+        &self,
+        press: MarkPress,
+        position: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.shows_marked_text() {
+            return;
+        }
+        log::debug!("change_marks.menu line={}", press.line);
+        let entries =
+            crate::body_menu::change_mark_entries(press.row, press.half, self.is_read_only());
+        crate::menu_parts::native(NativeMenu::new(), entries).show(position, window, cx);
+    }
+
+    /// 印のメニューで、押した印の差分を開く（選んだときの印から引き直す。印がなくなっていれば何もしない）
+    fn open_diff_here(&mut self, action: &OpenDiffHere, _: &mut Window, cx: &mut Context<Self>) {
+        if !self.shows_marked_text() {
+            return;
+        }
+        match self.pane.read(cx).mark_press(action.row, action.half) {
+            Some(press) => Self::open_change_diff(press, cx),
+            None => log::debug!("change_marks.open_refused reason=no_mark"),
         }
     }
 

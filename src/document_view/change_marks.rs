@@ -14,8 +14,8 @@
 //!
 //! 帯の印の今の範囲の始まりの行は、Vim の `]c` `[c` とパレットの「次の変更」「前の変更」の行き先にもなる
 //! （[`ChangeMarksView::starts`]）。左の帯の印を押した所からは、当たる印と、差分のタブでカーソルを置く行を探す
-//! （[`ChangeMarksView::pressed`]。押したときの頼みはタブの画面が出す）。右クリックのメニューの並びもここで作る
-//! （[`menu_entries`]）。
+//! （[`ChangeMarksView::pressed`]。押したときの頼みはタブの画面が出す）。右クリックのメニューの並びは、テキストの
+//! タブと共に使う `body_menu::change_mark_entries`。
 //!
 //! 帯の印（カーソルの行の印か、押した印）の変更を、比べる相手の中身に戻す置き換えも作る
 //! （[`ChangeMarksView::restoration`]。当てるのはタブの画面）。戻す所は帯の印の今の範囲（編集に追従させたもの）、
@@ -40,9 +40,7 @@ use zz_core::text::RopeText;
 
 use super::ruler::{ChangeColors, RulerChanges};
 use super::{Body, DocumentView};
-use crate::actions::{OpenDiffHere, RevertChangeHere};
 use crate::host::{FileRead, Host, HostFuture, LoadError, ReadAs};
-use crate::menu_parts::{Entry, Look};
 
 /// 印の色（テーマから。出すたびに読む）。「変えた」の色を替えるときは、ここの 1 行を替える
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -137,23 +135,6 @@ impl From<LoadError> for Unreadable {
             LoadError::UnknownEncoding | LoadError::NotEncoding(_) => Self::Encoding,
         }
     }
-}
-
-/// 帯の印の右クリックのメニューの並び: 押した印の差分を開く・押した印の変更を戻す（読み取り専用のタブでは選べない）。
-/// どちらも押した行と半分を持ち、選んだときに今の帯の印から引き直す
-pub(super) fn menu_entries(row: usize, half: RowHalf, read_only: bool) -> Vec<Entry> {
-    vec![
-        Entry::Item {
-            label: "Open Diff Here",
-            action: Box::new(OpenDiffHere { row, half }),
-            look: Look::Plain,
-        },
-        Entry::Item {
-            label: "Revert This Change",
-            action: Box::new(RevertChangeHere { row, half }),
-            look: Look::disabled_if(read_only),
-        },
-    ]
 }
 
 /// 変更箇所の印の状態（タブ 1 つに 1 つ）
@@ -607,32 +588,6 @@ impl ChangeMarksView {
         }
     }
 
-    /// 帯の `row` 行目（0 始まり）の上半分の点（ウインドウの座標）。本文の左端から 1 px ずつ右へ、エディタコンポーネント
-    /// が印の列と答える所を探す（帯がない・その行が見えていなければ `None`。右クリックのメニューのテストで押す。
-    /// そのテストは Linux だけ）
-    #[cfg(all(test, not(any(target_os = "macos", target_os = "windows"))))]
-    pub(super) fn strip_point(&self, row: usize, cx: &App) -> Option<Point<Pixels>> {
-        if !self.has_strip() {
-            return None;
-        }
-        let state = self.editor.read(cx);
-        let y = state.row_bounds(row)?.top() + gpui_kit::px(2.);
-        let left = state.input_bounds().left();
-        (0..200_u16)
-            .map(|dx| gpui_kit::point(left + gpui_kit::px(f32::from(dx)), y))
-            .find(|&at| {
-                state.hit_test(at).is_some_and(|hit| {
-                    matches!(
-                        hit.area,
-                        InputHitArea::Gutter {
-                            column: Some(GutterColumn::Decorations),
-                            ..
-                        }
-                    )
-                })
-            })
-    }
-
     /// 最後に見た印の色（足した・変えた・消した。テストで確かめる）
     #[cfg(test)]
     pub(super) fn colors(&self) -> [Hsla; 3] {
@@ -672,63 +627,9 @@ fn withheld_name(reason: Withheld) -> &'static str {
 #[cfg(test)]
 mod tests {
     use gpui_kit::{hsla, red};
-    use zz_core::app::change_marks::{ChangeMark, RowHalf};
+    use zz_core::app::change_marks::ChangeMark;
 
-    use super::{Palette, menu_entries};
-    use crate::actions::{OpenDiffHere, RevertChangeHere};
-    use crate::menu_parts::tests::shown_actions;
-    use crate::menu_parts::{Entry, Look};
-
-    /// 印の右クリックのメニューは、差分を開く・戻すの 2 つで、どちらも押した行と半分を持つ。読み取り専用のタブでは
-    /// 戻すだけを選べない
-    #[test]
-    fn the_mark_menu_carries_the_pressed_place() {
-        let entries = menu_entries(4, RowHalf::Lower, false);
-        assert_eq!(
-            shown_actions(&entries),
-            ["zz::OpenDiffHere", "zz::RevertChangeHere"]
-        );
-        let opens = |entry: &Entry| match entry {
-            Entry::Item { action, .. } => action.as_any().downcast_ref::<OpenDiffHere>().cloned(),
-            _ => None,
-        };
-        let reverts = |entry: &Entry| match entry {
-            Entry::Item { action, .. } => {
-                action.as_any().downcast_ref::<RevertChangeHere>().cloned()
-            }
-            _ => None,
-        };
-        assert_eq!(
-            entries.iter().find_map(opens),
-            Some(OpenDiffHere {
-                row: 4,
-                half: RowHalf::Lower
-            })
-        );
-        assert_eq!(
-            entries.iter().find_map(reverts),
-            Some(RevertChangeHere {
-                row: 4,
-                half: RowHalf::Lower
-            })
-        );
-        let disabled = |read_only| -> Vec<bool> {
-            menu_entries(0, RowHalf::Upper, read_only)
-                .iter()
-                .map(|entry| {
-                    matches!(
-                        entry,
-                        Entry::Item {
-                            look: Look::Disabled,
-                            ..
-                        }
-                    )
-                })
-                .collect()
-        };
-        assert_eq!(disabled(false), [false, false]);
-        assert_eq!(disabled(true), [false, true]);
-    }
+    use super::Palette;
 
     /// 印は種類の色で出す
     #[test]

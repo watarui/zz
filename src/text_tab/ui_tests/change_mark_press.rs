@@ -11,7 +11,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{Entity, Modifiers, Pixels, Point, TestAppContext, VisualTestContext};
+use gpui_kit::{Entity, Modifiers, MouseButton, Pixels, Point, TestAppContext, VisualTestContext};
 use zz_core::app::change_marks::{BaseSource, COMPUTE_DELAY, RowHalf};
 use zz_core::app::diff::LineKind;
 use zz_core::git::{Commit, FileStatus, GitInfo, Head};
@@ -20,10 +20,11 @@ use zz_core::vim::ModeKind;
 use super::super::testing::{open_file_alone, open_window, selected_tab, text_pane_config};
 use super::super::{TextTab, TextTabEvent};
 use super::{message, mode, open_path, text};
-use crate::actions::{PreviousTab, TogglePreview};
+use crate::actions::{OpenDiffHere, PreviousTab, RevertChangeHere, TogglePreview, ToggleReadOnly};
 use crate::host::memory::MemoryHost;
 use crate::registry::Compare;
 use crate::test_support::{LogLine, act, capture_log, keys, render};
+use crate::text_pane::PaneEvent;
 use crate::workspace::Workspace;
 
 /// 保存済みの中身
@@ -275,6 +276,159 @@ fn clicking_where_no_strip_is_shown_asks_for_nothing(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(asked.borrow().len(), 0, "設定を切った");
     assert_eq!(message(&tab, cx), None);
+}
+
+// ---- 右クリックのメニュー ----
+
+/// 本文の画面が持ち主に伝えた、印のメニューと本文のメニューの頼み（印のメニューは押した印の差分のタブの行）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Asked {
+    MarkMenu(usize),
+    TextMenu,
+}
+
+/// 本文の画面が持ち主に伝えた右クリックのメニューの頼みを貯める
+fn record_menus(tab: &Entity<TextTab>, cx: &mut VisualTestContext) -> Rc<RefCell<Vec<Asked>>> {
+    let asked = Rc::new(RefCell::new(Vec::new()));
+    let sink = asked.clone();
+    let pane = cx.update(|_, cx| tab.read(cx).pane().clone());
+    cx.update(|_, cx| {
+        cx.subscribe(&pane, move |_, event: &PaneEvent, _| match event {
+            PaneEvent::MarkMenu { press, .. } => {
+                sink.borrow_mut().push(Asked::MarkMenu(press.line));
+            }
+            PaneEvent::ContextMenu { .. } => sink.borrow_mut().push(Asked::TextMenu),
+            _ => {}
+        })
+        .detach();
+    });
+    asked
+}
+
+/// `at` を右クリックする
+fn right_click_at(cx: &mut VisualTestContext, at: Point<Pixels>) {
+    cx.simulate_mouse_move(at, None, Modifiers::none());
+    cx.simulate_mouse_down(at, MouseButton::Right, Modifiers::none());
+    cx.simulate_mouse_up(at, MouseButton::Right, Modifiers::none());
+    cx.run_until_parked();
+}
+
+/// 変更箇所の印の上の右クリックは、本文のメニューの代わりに、押した印のメニューを頼む（カーソル・選択・モードは
+/// 動かない）。帯の上でも印のない行なら、今までどおり本文のメニュー
+#[gpui_kit::test]
+fn right_clicking_a_mark_asks_for_the_mark_menu_instead_of_the_text_menu(cx: &mut TestAppContext) {
+    let (tab, cx) = edited_alone(cx);
+    let asked = record_menus(&tab, cx);
+    keys(cx, "5GVj");
+    let before = (selected(&tab, cx), mode(&tab, cx));
+    let on_mark = strip_point(&tab, cx, 1, RowHalf::Upper);
+    let logged = capture_log(|| right_click_at(cx, on_mark));
+    assert_eq!(*asked.borrow(), [Asked::MarkMenu(2)]);
+    let menu = logged
+        .iter()
+        .filter(|line| line.text.starts_with("change_marks.menu"))
+        .map(|line| line.text.clone())
+        .collect::<Vec<_>>();
+    assert_eq!(menu, ["change_marks.menu line=2"]);
+    assert_eq!((selected(&tab, cx), mode(&tab, cx)), before);
+    let no_mark = strip_point(&tab, cx, 2, RowHalf::Upper);
+    right_click_at(cx, no_mark);
+    assert_eq!(*asked.borrow(), [Asked::MarkMenu(2), Asked::TextMenu]);
+}
+
+/// 印のメニューの「この変更を戻す」は、押した印（カーソルの行ではない）を比べる相手の行に戻し、カーソルは同じ字の
+/// 上のまま（`u` 1 回で戻る）。「ここの差分を開く」は、押した印の差分のタブを頼む
+#[gpui_kit::test]
+fn the_mark_menu_items_act_on_the_pressed_mark(cx: &mut TestAppContext) {
+    let host = host_with("/w/a.txt", "a\nb\nc\nd\ne\n", None);
+    let (tab, cx) = open_file_alone(cx, &host, "/w/a.txt", text_pane_config());
+    let asked = record_compare_at(&tab, cx);
+    keys(cx, "jrX2jrY");
+    wait_for_marks(cx);
+    let upper = RowHalf::Upper;
+    act(
+        cx,
+        RevertChangeHere {
+            row: 1,
+            half: upper,
+        },
+    );
+    assert_eq!(text(&tab, cx), "a\nb\nc\nY\ne\n");
+    assert_eq!(
+        cx.update(|_, cx| tab.read(cx).text_cursor()),
+        6,
+        "Y の上のまま"
+    );
+    keys(cx, "u");
+    assert_eq!(text(&tab, cx), "a\nX\nc\nY\ne\n");
+    wait_for_marks(cx);
+    act(
+        cx,
+        OpenDiffHere {
+            row: 1,
+            half: upper,
+        },
+    );
+    assert_eq!(*asked.borrow(), [(Compare::Saved, 2)]);
+    assert_eq!(text(&tab, cx), "a\nX\nc\nY\ne\n");
+}
+
+/// 選んだときに押した印がなくなっていれば、どちらの項目も何もしない（知らせもしない）
+#[gpui_kit::test]
+fn the_mark_menu_items_do_nothing_once_the_mark_is_gone(cx: &mut TestAppContext) {
+    let (tab, cx) = edited_alone(cx);
+    let asked = record_compare_at(&tab, cx);
+    let upper = RowHalf::Upper;
+    let logged = capture_log(|| {
+        act(
+            cx,
+            RevertChangeHere {
+                row: 0,
+                half: upper,
+            },
+        );
+        act(
+            cx,
+            OpenDiffHere {
+                row: 0,
+                half: upper,
+            },
+        );
+    });
+    assert_eq!(text(&tab, cx), EDITED);
+    assert_eq!(message(&tab, cx), None);
+    assert_eq!(asked.borrow().len(), 0);
+    let refused = logged
+        .iter()
+        .filter(|line| line.text.contains("_refused"))
+        .map(|line| line.text.clone())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        refused,
+        [
+            "change_marks.revert_refused reason=no_mark",
+            "change_marks.open_refused reason=no_mark"
+        ]
+    );
+}
+
+/// 読み取り専用のタブでは、印のメニューの「この変更を戻す」も戻さず、止めたことを知らせる
+#[gpui_kit::test]
+fn read_only_blocks_revert_change_here(cx: &mut TestAppContext) {
+    let (tab, cx) = edited_alone(cx);
+    act(cx, ToggleReadOnly);
+    act(
+        cx,
+        RevertChangeHere {
+            row: 1,
+            half: RowHalf::Upper,
+        },
+    );
+    assert_eq!(text(&tab, cx), EDITED);
+    assert_eq!(
+        message(&tab, cx).as_deref(),
+        Some("Cannot edit: the tab is read-only")
+    );
 }
 
 // ---- 差分のタブを開く ----

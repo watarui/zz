@@ -75,6 +75,12 @@ pub(crate) enum PaneEvent {
     /// 行番号の左の帯の、変更箇所の印を左のボタンで 1 回押した（`press` は当たった印。持ち主が、その印と同じ相手と
     /// 比べる差分のタブを開いてもらう）
     MarkPressed { press: MarkPress },
+    /// 行番号の左の帯の、変更箇所の印を右のボタンで押した（`position` はウインドウの座標。持ち主が、押した印の
+    /// メニューを出す）
+    MarkMenu {
+        press: MarkPress,
+        position: Point<Pixels>,
+    },
     /// いちばん上に見えている行が変わった（描いたときに知らせる。左右に並べた差分の一覧が、相手をそろえる）
     Scrolled,
     /// 変更箇所の印の比べる相手（HEAD の中身）を読んでほしい。持ち主が読み、番号 `ticket` と一緒に
@@ -139,11 +145,12 @@ pub(super) fn listen(pane: &Entity<TextPane>, hitbox: &Hitbox, reach: Reach, win
             MouseButton::Left => pane.update(cx, |pane, cx| {
                 pane.press_track(event.position, cx)
                     || (reach == Reach::Editing
-                        && (pane.press_mark(event, cx) || pane.press_text(event, window, cx)))
+                        && (pane.press_mark(event, window, cx)
+                            || pane.press_text(event, window, cx)))
             }),
-            MouseButton::Right if reach == Reach::Editing => {
-                pane.update(cx, |pane, cx| pane.press_menu(event.position, window, cx))
-            }
+            MouseButton::Right if reach == Reach::Editing => pane.update(cx, |pane, cx| {
+                pane.press_mark(event, window, cx) || pane.press_menu(event.position, window, cx)
+            }),
             _ => false,
         };
         if taken {
@@ -226,10 +233,16 @@ impl TextPane {
         true
     }
 
-    /// 行番号の左の帯の上を、左のボタンで 1 回押した: 押した行に変更箇所の印があれば、持ち主に伝える（カーソルも
-    /// 選択も動かさず、引くのも待たない）。伝えたら `true`。印のない行・帯の外・2 回目からのクリックは、本文を押した
-    /// のと同じに扱う
-    fn press_mark(&mut self, event: &MouseDownEvent, cx: &mut Context<Self>) -> bool {
+    /// 行番号の左の帯の上を 1 回押した: 押した行に変更箇所の印があれば、持ち主に伝える（左のボタンは押した印、
+    /// 右のボタンは印のメニュー。右のボタンは、メニューの項目の Action が持ち主のタブに届くようにフォーカスを取る）。
+    /// カーソルも選択も動かさず、引くのも待たない。伝えたら `true`。印のない行・帯の外・2 回目からのクリックは、本文を
+    /// 押したのと同じに扱う
+    fn press_mark(
+        &mut self,
+        event: &MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
         if event.click_count != 1 {
             return false;
         }
@@ -239,7 +252,17 @@ impl TextPane {
         let Some(press) = self.mark_press(row, half) else {
             return false;
         };
-        cx.emit(PaneEvent::MarkPressed { press });
+        match event.button {
+            MouseButton::Left => cx.emit(PaneEvent::MarkPressed { press }),
+            MouseButton::Right => {
+                if let Some(scrolling) = self.scrolling() {
+                    window.focus(&scrolling.focus.clone(), cx);
+                }
+                let position = event.position;
+                cx.emit(PaneEvent::MarkMenu { press, position });
+            }
+            _ => return false,
+        }
         true
     }
 

@@ -26,7 +26,6 @@ use zz_core::text::RopeText;
 
 use zz_core::vim::{Event, ModeKind, normal_mode_paste};
 
-use super::change_marks;
 use super::command_line::ExUi;
 use super::edit_history::UndoDirection;
 use super::editor::TextChange;
@@ -305,7 +304,7 @@ impl DocumentView {
         if menu {
             log::debug!("change_marks.menu line={}", press.line);
             let read_only = self.document.access() == Access::ReadOnly;
-            let entries = change_marks::menu_entries(press.row, press.half, read_only);
+            let entries = crate::body_menu::change_mark_entries(press.row, press.half, read_only);
             crate::menu_parts::native(NativeMenu::new(), entries).show(event.position, window, cx);
         } else {
             Self::open_change_diff(press, cx);
@@ -386,17 +385,6 @@ impl DocumentView {
             with: Compare::from(press.source),
             line: press.line,
         });
-    }
-
-    /// 帯の `row` 行目（0 始まり）の上半分の、押す所（ウインドウの座標。帯がない・その行が見えていなければ `None`。
-    /// 右クリックのメニューのテストで押す。そのテストは Linux だけ）
-    #[cfg(all(test, not(any(target_os = "macos", target_os = "windows"))))]
-    pub(crate) fn change_mark_point(
-        &self,
-        row: usize,
-        cx: &App,
-    ) -> Option<gpui_kit::Point<gpui_kit::Pixels>> {
-        self.change_marks.strip_point(row, cx)
     }
 
     /// マウスのボタンを離した: ドラッグの間ためていた選択の変化を Vim に伝え、フォーカスを置き直す
