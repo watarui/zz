@@ -266,6 +266,20 @@ fn leaving_the_tab_ends_visual_mode(cx: &mut TestAppContext) {
     assert_eq!(tab.read_with(cx, |tab, _| tab.mode()), ModeKind::Normal);
 }
 
+/// 一覧には `:` のパレットを出す所がないので、`:` で打つ文字は一覧の Vim が持ち、ステータスバーに出す
+#[gpui_kit::test]
+fn the_command_line_is_typed_in_the_listing_and_shown_in_the_status_bar(cx: &mut TestAppContext) {
+    let (tab, cx) = open(cx);
+    keys(cx, ":se");
+    assert_eq!(
+        tab.read_with(cx, |tab, _| tab.message()).as_deref(),
+        Some(":se")
+    );
+    keys(cx, "<esc>");
+    assert_eq!(tab.read_with(cx, |tab, _| tab.message()), None);
+    assert_eq!(tab.read_with(cx, |tab, _| tab.mode()), ModeKind::Normal);
+}
+
 /// `:w` は書かずに知らせる（保存先も尋ねない）
 #[gpui_kit::test]
 fn writing_is_refused(cx: &mut TestAppContext) {

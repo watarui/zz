@@ -1502,6 +1502,13 @@ impl Workspace {
                     }
                     TextTabEvent::PersistRequested => this.schedule_persist(cx),
                     TextTabEvent::FilesDropped(paths) => this.open_paths(paths, window, cx),
+                    // Vim の処理の途中なので、終わってから開く（パレットにフォーカスが移る）
+                    TextTabEvent::ExPalette(text) => {
+                        let (text, tab) = (text.clone(), TabContent::Text(emitter.clone()));
+                        Self::later(window, cx, move |this, window, cx| {
+                            this.open_ex_palette(tab, &text, window, cx);
+                        });
+                    }
                     // マウスの処理の途中なので、終わってから開く（新しいタブにフォーカスが移る）
                     TextTabEvent::CompareAt { with, line } => {
                         let (with, line) = (*with, *line);
@@ -1657,9 +1664,9 @@ impl Workspace {
                     DocumentViewEvent::PersistRequested => this.schedule_persist(cx),
                     DocumentViewEvent::FilesDropped(paths) => this.open_paths(paths, window, cx),
                     DocumentViewEvent::ExPalette(text) => {
-                        let (text, view) = (text.clone(), emitter.clone());
+                        let (text, tab) = (text.clone(), TabContent::Document(emitter.clone()));
                         Self::later(window, cx, move |this, window, cx| {
-                            this.open_ex_palette(view, &text, window, cx);
+                            this.open_ex_palette(tab, &text, window, cx);
                         });
                     }
                     // マウスの処理の途中なので、終わってから開く（新しいタブにフォーカスが移る）
@@ -1857,6 +1864,21 @@ impl Workspace {
             TabContent::Text(tab) => Some(tab),
             TabContent::Document(_) | TabContent::Diff(_) => None,
         }
+    }
+
+    /// 開いている `:` のパレットの入力欄の文字（`:` のパレットを開いていなければ `None`。テストで確かめる）
+    #[cfg(test)]
+    pub(crate) fn ex_palette_query(&self, cx: &App) -> Option<String> {
+        self.palette
+            .as_ref()
+            .filter(|open| matches!(open.scope, palette_control::PaletteScope::Ex(_)))
+            .map(|open| open.view.read(cx).query_text(cx))
+    }
+
+    /// パレットを開いているか（テストで確かめる）
+    #[cfg(test)]
+    pub(crate) fn palette_is_open(&self) -> bool {
+        self.palette.is_some()
     }
 
     /// まだ読んでいるもの（起動の引数をまだタブに出していなければ頭に [`StillReading::Arguments`]、続けて読み込み中の

@@ -74,7 +74,13 @@ fn filter_on_some_lines_leaves_the_other_lines(cx: &mut TestAppContext) {
 fn filter_from_visual_mode_replaces_the_selected_lines(cx: &mut TestAppContext) {
     let (host, tab, cx) = open(cx, "a\nb\nc\n");
     keys(cx, "jVj:");
-    assert_eq!(notice(&tab, cx), Some(info(":'<,'>")));
+    let typed = cx.update(|_, cx| {
+        let tab = tab.read(cx);
+        tab.editor
+            .command_line()
+            .map(|(_, typed)| typed.to_string())
+    });
+    assert_eq!(typed.as_deref(), Some("'<,'>"));
     keys(cx, "!sort -r<enter>");
     assert_eq!(host.commands(), ["sort -r"]);
     assert_eq!(host.command_input(0).as_deref(), Some("b\nc\n"));

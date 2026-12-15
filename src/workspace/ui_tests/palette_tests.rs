@@ -17,9 +17,9 @@ use zz_core::command::CommandId;
 use zz_core::config::{AppConfig, Appearance};
 
 use super::{
-    PaletteScope, act, file, input, last_notice, open, open_path, open_vim, open_with,
-    palette_open, press, render, select_last_tab, select_tab, selected, selected_document_text,
-    selected_path, session, shown, tab_ids, untitled, with_vim, without_vim,
+    PaletteScope, act, file, input, last_notice, open, open_path, open_with, palette_open, press,
+    render, select_last_tab, select_tab, selected, selected_document_text, selected_path, session,
+    shown, tab_ids, untitled, without_vim,
 };
 use crate::actions::{CloseTab, GoToFile, OpenFind, SelectTheme, ToggleSearchEverywhere};
 use crate::host::Session;
@@ -132,28 +132,6 @@ fn switching_tabs_closes_the_palette(cx: &mut TestAppContext) {
     );
 }
 
-/// `:` のパレットを開いたままタブを移っても、`:` を押したタブの Vim はコマンドラインに残らない
-#[gpui_kit::test]
-fn switching_tabs_from_the_vim_command_palette_leaves_its_command_line(cx: &mut TestAppContext) {
-    let host = Arc::new(MemoryHost::default());
-    let session = session(vec![untitled(1, "abc"), untitled(2, "")], 1);
-    let (workspace, cx) = open_with(cx, &host, Some(session), with_vim());
-    press(cx, ":");
-    assert!(shown(&workspace, cx, |scope| matches!(
-        scope,
-        PaletteScope::Ex(_)
-    )));
-    press(cx, "ctrl-tab");
-    assert!(!palette_open(&workspace, cx));
-    press(cx, "ctrl-shift-tab");
-    // Normal モードに戻っている（`x` で 1 文字消える）
-    press(cx, "x");
-    assert_eq!(
-        selected_document_text(&workspace, cx).as_deref(),
-        Some("bc")
-    );
-}
-
 /// 読めないファイル `path` だけを置いた環境
 fn unreadable(path: &str) -> Arc<MemoryHost> {
     let host = Arc::new(MemoryHost::default().with_file(path, "abc\n"));
@@ -251,52 +229,6 @@ fn a_document_command_from_the_palette_changes_only_the_selected_tab(cx: &mut Te
     assert_eq!(soft_wraps(&workspace, cx), [true, true]);
     run_from_palette(cx, "edit: toggle soft wrap");
     assert_eq!(soft_wraps(&workspace, cx), [true, false]);
-}
-
-/// Vim の `:` のパレットでふつうのコマンドを選ぶと実行し、Vim はコマンドラインを抜ける
-#[gpui_kit::test]
-fn an_ordinary_command_from_the_vim_command_palette_runs_and_leaves_the_command_line(
-    cx: &mut TestAppContext,
-) {
-    let host = Arc::new(MemoryHost::default());
-    let (workspace, cx) = open_vim(cx, &host);
-    press(cx, ":");
-    input(cx, "toggle soft wrap");
-    // 先頭の行は打ったものを Vim のコマンドとして実行する行なので、次の行のふつうのコマンドを選ぶ
-    press(cx, "down");
-    press(cx, "enter");
-    assert!(!palette_open(&workspace, cx));
-    assert_eq!(soft_wraps(&workspace, cx), [false]);
-    press(cx, "x");
-    assert_eq!(
-        selected_document_text(&workspace, cx).as_deref(),
-        Some("bc")
-    );
-}
-
-/// 読み取り専用のタブで、`:` のパレットから編集するコマンドを実行すると、止めてパレットを閉じ、Normal モードに戻る
-/// （コマンドラインに残ると、見えない入力欄にキーが取られる）
-#[gpui_kit::test]
-fn an_editing_vim_command_in_a_read_only_tab_is_refused_and_leaves_the_command_line(
-    cx: &mut TestAppContext,
-) {
-    let host = Arc::new(MemoryHost::default());
-    let (workspace, cx) = open_vim(cx, &host);
-    run_from_palette(cx, "edit: toggle read only");
-    press(cx, ":");
-    input(cx, "s/a/z/");
-    press(cx, "enter");
-    assert!(!palette_open(&workspace, cx));
-    assert_eq!(
-        selected_document_text(&workspace, cx).as_deref(),
-        Some("abc")
-    );
-    // Normal モードなので、`:` でまたパレットが開く
-    press(cx, ":");
-    assert!(shown(&workspace, cx, |scope| matches!(
-        scope,
-        PaletteScope::Ex(_)
-    )));
 }
 
 // ---- テーマ ----
@@ -627,128 +559,6 @@ fn escape_on_the_theme_picker_keeps_the_theme(cx: &mut TestAppContext) {
     assert!(!palette_open(&workspace, cx));
     let after = workspace.read_with(cx, |w, _| w.config.theme.preset.to_string());
     assert_eq!(after, before);
-}
-
-#[gpui_kit::test]
-fn vim_colon_opens_the_palette_and_escape_also_closes_the_command_line(cx: &mut TestAppContext) {
-    let host = Arc::new(MemoryHost::default());
-    let (workspace, cx) = open_vim(cx, &host);
-    press(cx, ":");
-    assert!(palette_open(&workspace, cx));
-    press(cx, "escape");
-    assert!(!palette_open(&workspace, cx));
-    // Vim はノーマルモードに戻っている（`x` で 1 文字消える）
-    press(cx, "x");
-    assert_eq!(
-        selected_document_text(&workspace, cx).as_deref(),
-        Some("bc")
-    );
-}
-
-/// `:` のパレットで一覧の行と同じ名前の `:set` を打って Enter を押すと、打ったとおりに切り替わる
-/// （`:set nowrap` で折り返しが切れる。`:set syntax`・`:set nosyntax`・`:set list`・`:set number` では、
-/// 一覧の先頭の `:set wrap` を走らせて折り返しを入れたりしない）
-#[gpui_kit::test]
-fn vim_colon_palette_runs_the_set_command_as_typed(cx: &mut TestAppContext) {
-    let host = Arc::new(MemoryHost::default());
-    let (workspace, cx) = open_vim(cx, &host);
-    assert_eq!(soft_wraps(&workspace, cx), [true]);
-    let run = |cx: &mut VisualTestContext, command: &str| {
-        press(cx, ":");
-        input(cx, command);
-        press(cx, "enter");
-        assert!(!palette_open(&workspace, cx), "{command}");
-    };
-    run(cx, "set nowrap");
-    assert_eq!(soft_wraps(&workspace, cx), [false], "set nowrap");
-    for command in ["set syntax", "set nosyntax", "set list", "set number"] {
-        run(cx, command);
-        assert_eq!(soft_wraps(&workspace, cx), [false], "{command}");
-    }
-    run(cx, "set wrap");
-    assert_eq!(soft_wraps(&workspace, cx), [true], "set wrap");
-}
-
-/// `:` のパレットの頭に、最近実行した Ex コマンドを新しい順に並べる。何も打たずに Enter でいちばん新しいものを、
-/// 下へ 1 つ動いてから Enter でその前のものを、もう 1 度実行する
-#[gpui_kit::test]
-fn vim_colon_palette_lists_recent_commands_first(cx: &mut TestAppContext) {
-    let host = Arc::new(MemoryHost::default());
-    let (workspace, cx) = open_vim(cx, &host);
-    for command in ["s/a/x/", "s/b/y/"] {
-        press(cx, ":");
-        input(cx, command);
-        press(cx, "enter");
-    }
-    assert_eq!(
-        selected_document_text(&workspace, cx).as_deref(),
-        Some("xyc")
-    );
-    press(cx, "u");
-    press(cx, "u");
-    press(cx, ":");
-    press(cx, "enter");
-    assert_eq!(
-        selected_document_text(&workspace, cx).as_deref(),
-        Some("ayc")
-    );
-    press(cx, ":");
-    press(cx, "down");
-    press(cx, "enter");
-    assert_eq!(
-        selected_document_text(&workspace, cx).as_deref(),
-        Some("xyc")
-    );
-}
-
-/// Visual モードから開いた `:` のパレットは、入力欄に `'<,'>` を入れて開く。範囲が入っていても一覧の行は出て、
-/// 選んだ行（`:sort`）は範囲を残して選んだ行に当たる。打った文字は `'<,'>` の付いたまま、最近実行した Ex コマンドに
-/// 並ぶ
-#[gpui_kit::test]
-fn vim_colon_palette_from_visual_mode_starts_with_the_selection_range(cx: &mut TestAppContext) {
-    let host = Arc::new(MemoryHost::default());
-    let session = session(vec![untitled(1, "c\nb\na\nz")], 1);
-    let (workspace, cx) = open_with(cx, &host, Some(session), with_vim());
-    press(cx, "V");
-    press(cx, "j");
-    press(cx, "j");
-    press(cx, ":");
-    let query = |workspace: &Entity<Workspace>, cx: &mut VisualTestContext| {
-        workspace.read_with(cx, |workspace, cx| {
-            workspace
-                .palette
-                .as_ref()
-                .map(|open| open.view.read(cx).query_text(cx))
-        })
-    };
-    assert_eq!(query(&workspace, cx).as_deref(), Some("'<,'>"));
-    // 先頭は打ったものをそのまま実行する行、2 行目が一覧の `:sort`
-    input(cx, "sor");
-    press(cx, "down");
-    press(cx, "enter");
-    assert!(!palette_open(&workspace, cx));
-    assert_eq!(
-        selected_document_text(&workspace, cx).as_deref(),
-        Some("a\nb\nc\nz")
-    );
-    let recent: Vec<String> = cx.update(|_, cx| {
-        crate::recent_ex_commands::current(cx)
-            .iter()
-            .map(|text| text.as_str().to_string())
-            .collect()
-    });
-    assert_eq!(recent, ["'<,'>sort"]);
-}
-
-#[gpui_kit::test]
-fn vim_colon_palette_hands_the_command_to_vim(cx: &mut TestAppContext) {
-    let host = Arc::new(MemoryHost::default());
-    let (workspace, cx) = open_vim(cx, &host);
-    press(cx, ":");
-    input(cx, "enew");
-    press(cx, "enter");
-    assert!(!palette_open(&workspace, cx));
-    assert_eq!(tab_ids(&workspace, cx), [1, 2]);
 }
 
 // ---- ログ ----

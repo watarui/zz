@@ -24,7 +24,6 @@ const EX_BAR_TOP: Pixels = px(11.);
 
 use super::DocumentView;
 use crate::actions::{COMMAND_LINE_CONTEXT, CancelCommandLine};
-use crate::table_pane;
 
 /// コマンドラインの入力欄（テストで位置を読む）
 pub(super) const INPUT_ID: &str = "command-line-input";
@@ -108,22 +107,18 @@ impl DocumentView {
         cx.notify();
     }
 
-    /// コマンドラインで決めた（入力欄の Enter・パレット）。表表示の `:` の表のコマンド（`:B11`）なら表が受け、
-    /// ほか（検索の `/` `?` も）は Vim に渡す
+    /// コマンドラインで決めた（入力欄の Enter・パレット）。`:` なら、決めた順序（最近の一覧・表のコマンド `:B11`・
+    /// Vim）はテキストのタブと共に使う [`crate::ex_palette::submit`] に任せる。検索の `/` `?` は Vim に渡す
     fn submit_command_line(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let ex = matches!(
+        if matches!(
             self.vim.machine.command_line(),
             Some((CommandLineKind::Ex, _))
-        );
-        // `:` のパレットの頭に並べるために覚える
-        if ex {
-            crate::recent_ex_commands::remember(text, cx);
-        }
-        if ex && table_pane::table_ex(self, text, window, cx) {
+        ) {
+            crate::ex_palette::submit(self, text, window, cx);
             return;
         }
         self.send_to_vim(Event::CommandLineSubmitted(text.into()), window, cx);
-        // 表表示なら、`:10` などで動いたエディタのカーソルのセルへ付いていく
+        // 表表示なら、エディタのカーソルのセルへ付いていく
         self.table_follow_editor_later(window, cx);
     }
 
@@ -208,6 +203,12 @@ impl DocumentView {
                     )
                     .test_support(),
             )
+    }
+}
+
+impl crate::ex_palette::ExPaletteOwner for DocumentView {
+    fn submit_to_vim(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.send_to_vim(Event::CommandLineSubmitted(text.into()), window, cx);
     }
 }
 

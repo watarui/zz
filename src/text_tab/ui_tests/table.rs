@@ -390,7 +390,6 @@ fn colon_and_a_cell_name_go_to_the_cell(cx: &mut TestAppContext) {
     let (_, tab, cx) = open_table(cx, TABLE, |_| {});
     keys(cx, ":C3");
     assert_eq!(mode(&tab, cx), ModeKind::CommandLine);
-    assert_eq!(message(&tab, cx).as_deref(), Some(":C3"));
     keys(cx, "<enter>");
     assert_eq!(cursor(&tab, cx), (2, 2));
     assert_eq!(mode(&tab, cx), ModeKind::Normal);

@@ -10,16 +10,15 @@ use std::sync::Arc;
 
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 use zz_core::app::document::Access;
-use zz_core::vim::ModeKind;
 
 use super::super::DocumentView;
 use super::{
-    count_close_requests, keys, message, mode, open, open_in, open_untitled, open_with_host, path,
-    save, text, text_cursor, text_view,
+    count_close_requests, keys, message, open, open_in, open_untitled, open_with_host, path, save,
+    text, text_cursor, text_view,
 };
 use crate::actions::ToggleReadOnly;
 use crate::host::memory::MemoryHost;
-use crate::test_support::{LogLine, act, capture_log, summary};
+use crate::test_support::{LogLine, act, capture_log};
 
 /// ホームフォルダ（無題のタブの相対パスと外部コマンドの基準）。記憶の中だけに置く
 const HOME: &str = "/home/u";
@@ -518,51 +517,6 @@ fn revert_puts_the_cursor_line_at_the_center(cx: &mut TestAppContext) {
 
 // MARK: `:norm`（`:` のパレット）・`:m` `:t`
 
-/// `:norm` の中で開くコマンドラインのテストで開く本文
-const NORM_TEXT: &str = "x a\nb a\nc b\n";
-
-/// `:` をパレットに出すタブでも、`:norm` の中で開いたコマンドラインはパレットに出さず（出してほしいと知らせるのは、
-/// 打った `:` の分だけ）、打ち終えたらパレットを閉じた形（`ExUi::Palette { open: false }`）に戻っている。
-/// 続けて打つキーは Vim に届く
-#[gpui_kit::test]
-fn norm_does_not_ask_for_the_palette_for_a_command_line_in_its_keys(cx: &mut TestAppContext) {
-    use super::super::DocumentViewEvent;
-    use super::super::command_line::ExUi;
-
-    let (view, cx) = open(cx, "a.txt", NORM_TEXT, text_view);
-    view.update(cx, |view, _| view.use_ex_palette());
-    let asked = std::rc::Rc::new(std::cell::Cell::new(0));
-    let counter = asked.clone();
-    cx.update(|_, cx| {
-        cx.subscribe(&view, move |_, event: &DocumentViewEvent, _| {
-            if matches!(event, DocumentViewEvent::ExPalette(_)) {
-                counter.set(counter.get() + 1);
-            }
-        })
-        .detach();
-    });
-    for (typed, command) in ["%norm :s/a/x/", "1,2norm /b", "g/b/norm ?b"]
-        .into_iter()
-        .enumerate()
-    {
-        keys(cx, ":");
-        cx.update(|window, cx| {
-            view.update(cx, |view, cx| view.submit_ex_palette(command, window, cx));
-        });
-        cx.run_until_parked();
-        let shown = summary(&view, cx);
-        assert_eq!(asked.get(), typed + 1, "{command}\n{shown}");
-        assert_eq!(text(&view, cx), NORM_TEXT, "{command}\n{shown}");
-        assert_eq!(mode(&view, cx), ModeKind::Normal, "{command}\n{shown}");
-        view.read_with(cx, |view, _| {
-            assert!(view.vim.machine.command_line().is_none(), "{command}");
-            assert_eq!(view.vim.ex_ui, ExUi::Palette { open: false }, "{command}");
-        });
-    }
-    keys(cx, "x");
-    assert_eq!(text(&view, cx), "x a\nb a\n b\n");
-}
-
 #[gpui_kit::test]
 fn move_and_copy_lines_with_m_and_t(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.txt", "a\nb\nc\n", text_view);
@@ -577,12 +531,10 @@ fn move_and_copy_lines_with_m_and_t(cx: &mut TestAppContext) {
 /// 回数を付けた `:` で開く本文（5 行）
 const COUNTED_TEXT: &str = "abc\ndef\nghi\njkl\nmno\n";
 
-/// 回数を付けて開いた `:` は、入力欄（浮かせたバー）にも、パレットに頼む文字にも範囲が入っている。行の数を越える
-/// 範囲を確定したら、範囲が正しくないと知らせる
+/// 回数を付けて開いた `:` は、入力欄（浮かせたバー）に範囲が入っている。行の数を越える範囲を確定したら、範囲が
+/// 正しくないと知らせる（パレットに頼む文字は、テキストのタブのテスト `a_counted_colon_opens_the_palette_with_its_range`）
 #[gpui_kit::test]
-fn the_range_of_a_counted_colon_shows_in_the_bar_and_the_palette(cx: &mut TestAppContext) {
-    use super::super::DocumentViewEvent;
-
+fn the_range_of_a_counted_colon_shows_in_the_bar(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.txt", COUNTED_TEXT, text_view);
     let field = |view: &Entity<DocumentView>, cx: &mut VisualTestContext| {
         view.read_with(cx, |view, cx| {
@@ -599,27 +551,6 @@ fn the_range_of_a_counted_colon_shows_in_the_bar_and_the_palette(cx: &mut TestAp
     assert_eq!(text(&view, cx), COUNTED_TEXT);
     let (shown, error) = message(&view, cx);
     assert!(error && shown.contains("Invalid range"), "{shown}");
-
-    view.update(cx, |view, _| view.use_ex_palette());
-    let asked = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
-    let seen = asked.clone();
-    cx.update(|_, cx| {
-        cx.subscribe(&view, move |_, event: &DocumentViewEvent, _| {
-            if let DocumentViewEvent::ExPalette(text) = event {
-                seen.borrow_mut().push(text.clone());
-            }
-        })
-        .detach();
-    });
-    keys(cx, "2:");
-    assert_eq!(*asked.borrow(), [".,.+1"]);
-    cx.update(|window, cx| {
-        view.update(cx, |view, cx| {
-            view.submit_ex_palette(".,.+1norm x", window, cx);
-        });
-    });
-    cx.run_until_parked();
-    assert_eq!(text(&view, cx), "bc\nef\nghi\njkl\nmno\n");
 }
 
 // MARK: ログの行

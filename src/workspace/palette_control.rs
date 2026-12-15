@@ -17,7 +17,7 @@ use zz_core::command::CommandId;
 
 use super::Workspace;
 use super::actions::{GoToFile, SelectTheme, ToggleSearchEverywhere};
-use crate::document_view::{DocumentView, FileOp};
+use crate::document_view::FileOp;
 use crate::host::Answer;
 use crate::palette_entries;
 use crate::palette_view::{PaletteContent, PaletteEvent, PaletteView};
@@ -37,8 +37,8 @@ pub(super) enum PaletteScope {
     /// すべてを検索
     Everywhere,
     Themes,
-    /// Vim の `:`。`:` を押したタブ（実行・取り消しを渡す先）
-    Ex(Entity<DocumentView>),
+    /// Vim の `:`。`:` を押したタブ（実行・取り消しを渡す先。文書の画面かテキストのタブ）
+    Ex(TabContent),
 }
 
 impl PaletteScope {
@@ -158,17 +158,17 @@ impl Workspace {
         palette_entries::entries(scope)
     }
 
-    /// `:` のパレットを開く。`text` は Vim が入れた最初の文字（Visual からなら `'<,'>`）
+    /// `:` のパレットを開く。`tab` は `:` を押したタブ、`text` は Vim が入れた最初の文字（Visual からなら `'<,'>`）
     pub(super) fn open_ex_palette(
         &mut self,
-        view: Entity<DocumentView>,
+        tab: TabContent,
         text: &str,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let text = text.to_string();
         self.open_palette(
-            PaletteScope::Ex(view),
+            PaletteScope::Ex(tab),
             |this, _, cx| PaletteContent::Ex {
                 text,
                 entries: this.palette_entries(cx),
@@ -293,14 +293,19 @@ impl Workspace {
         log::debug!("palette.closed by={}", by.name());
         match open.scope {
             // Vim の `:` を開いていたら、Vim のコマンドラインも閉じる（実行するときは [`Self::submit_ex`]）
-            PaletteScope::Ex(view) => {
+            PaletteScope::Ex(TabContent::Document(view)) => {
                 view.update(cx, |view, cx| view.cancel_ex_palette(window, cx));
+            }
+            PaletteScope::Ex(TabContent::Text(tab)) => {
+                tab.update(cx, |tab, cx| tab.cancel_ex_palette(window, cx));
             }
             // テーマを試しに当てていたら、設定のテーマに戻す（選んだときは、設定を変えてから当て直す）
             PaletteScope::Themes => {
                 crate::theme::apply(&self.config, window, cx);
             }
-            PaletteScope::Files | PaletteScope::Everywhere => {}
+            PaletteScope::Files
+            | PaletteScope::Everywhere
+            | PaletteScope::Ex(TabContent::Diff(_)) => {}
         }
         self.focus_selected(window, cx);
         cx.notify();
@@ -310,7 +315,7 @@ impl Workspace {
     fn submit_ex(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
         // 後始末（Vim のコマンドラインの取り消し）をせずに閉じる
         let Some(OpenPalette {
-            scope: PaletteScope::Ex(view),
+            scope: PaletteScope::Ex(tab),
             ..
         }) = self.palette.take()
         else {
@@ -321,7 +326,15 @@ impl Workspace {
         log::trace!("palette.closed with=ex text={}", crate::logger::value(text));
         self.focus_selected(window, cx);
         cx.notify();
-        view.update(cx, |view, cx| view.submit_ex_palette(text, window, cx));
+        match tab {
+            TabContent::Document(view) => {
+                view.update(cx, |view, cx| view.submit_ex_palette(text, window, cx));
+            }
+            TabContent::Text(tab) => {
+                tab.update(cx, |tab, cx| tab.submit_ex_palette(text, window, cx));
+            }
+            TabContent::Diff(_) => {}
+        }
     }
 
     /// パレットで選ばれた操作を実行する（パレットはもう閉じて、フォーカスはタブに戻っている）

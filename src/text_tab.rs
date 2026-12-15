@@ -13,11 +13,12 @@
 //! 差分のタブの一覧の画面にもなる（[`TextTab::diff_listing`]。一覧だけの決まりは [`diff_listing`]）。
 //!
 //! 本文の上に、文書の画面と同じ検索・置換バーを出す（[`find`]）。画面の下に、文書の画面と同じステータスバーを出す
-//! （[`status_bar`]）。モード表示の右には、打っているコマンドライン（`:` `/` `?`）か、最後の知らせ
-//! （[`MessageLine`]）を出す。
+//! （[`status_bar`]）。モード表示の右には、本文の画面で打っているコマンドラインか、最後の知らせ（[`MessageLine`]）を
+//! 出す。Vim の `:` は、ウインドウが出す `:` のパレットで打つ（[`command_line`]）。
 
 mod actions;
 mod change_marks;
+mod command_line;
 mod compare;
 mod diff_listing;
 mod effects;
@@ -117,6 +118,10 @@ pub enum TextTabEvent {
     PersistRequested,
     /// ファイルが落とされた（本文の画面の上に重ねたプレビューが受ける。ウインドウが開く）
     FilesDropped(Vec<std::path::PathBuf>),
+    /// Vim の `:` を開いた: `:` のパレットを出す（中身は Vim が入れた最初の文字。Visual からなら `'<,'>`）。決めたら
+    /// [`TextTab::submit_ex_palette`]、取り消したら [`TextTab::cancel_ex_palette`] を呼んでもらう。出す所がなければ
+    /// （差分の一覧）、打った文字は Core が持ち、ステータスバーに出す
+    ExPalette(String),
     /// 変更箇所の印を押した: 印と同じ相手（`with`）の差分のタブを開き、今のテキストの `line` 行目（1 始まり）の変更の
     /// 頭にカーソルを置く（[`change_marks`]）
     CompareAt {
@@ -533,9 +538,10 @@ impl TextTab {
         self.message = MessageLine::Notice { text, severity };
     }
 
-    /// ステータスバーのモード表示の右に出す文: 打っているコマンドライン、なければ知らせ
+    /// ステータスバーのモード表示の右に出す文: 本文の画面で打っているコマンドライン、なければ知らせ（`:` のパレットで
+    /// 打っている文字は、パレットの入力欄に見えている）
     fn message_text(&self) -> Option<(String, Severity)> {
-        if let Some((kind, typed)) = self.editor.vim().command_line() {
+        if let Some((kind, typed)) = self.command_line_on_body() {
             return Some((format!("{}{typed}", kind.symbol()), Severity::Info));
         }
         match &self.message {

@@ -471,18 +471,6 @@ fn registers_follow_the_clipboard(cx: &mut TestAppContext) {
     assert_eq!(text(&tab, cx), "abcXY", "{}", summary(&tab, cx));
 }
 
-/// `:` のコマンドラインは、打っている文字をステータスバーに出し、Enter で実行する
-#[gpui_kit::test]
-fn the_command_line_shows_what_is_typed_and_runs(cx: &mut TestAppContext) {
-    let (_, tab, cx) = open_text(cx, "a\nb\nc");
-    keys(cx, ":2d");
-    assert_eq!(mode(&tab, cx), ModeKind::CommandLine);
-    assert_eq!(message(&tab, cx).as_deref(), Some(":2d"));
-    keys(cx, "<enter>");
-    assert_eq!(text(&tab, cx), "a\nc", "{}", summary(&tab, cx));
-    assert_eq!(mode(&tab, cx), ModeKind::Normal);
-}
-
 // ---- 保存 ----
 
 /// ファイル `path`（中身 `text`）を、設定 `config` のテキストのタブで開く
@@ -1535,6 +1523,7 @@ fn dragging_below_the_pane_scrolls(cx: &mut TestAppContext) {
 mod blink;
 mod change_mark_press;
 mod change_marks;
+mod command_line;
 mod compare;
 mod diff_listing;
 mod editing_keys;

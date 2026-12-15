@@ -225,9 +225,11 @@ impl ListingView {
                 | TextTabEvent::DiscardRequested
                 | TextTabEvent::CloseWithNotice(_) => cx.emit(DiffEvent::CloseRequested),
                 TextTabEvent::Tabs(request) => cx.emit(DiffEvent::Tabs(request.clone())),
-                // 一覧には変更箇所の印の帯がないので、印を押したことは来ない
+                // 一覧には変更箇所の印の帯がないので、印を押したことは来ない。`:` はパレットにせず、一覧の Vim が
+                // 打った文字を持つ（ステータスバーに出す）
                 TextTabEvent::PersistRequested
                 | TextTabEvent::FilesDropped(_)
+                | TextTabEvent::ExPalette(_)
                 | TextTabEvent::CompareAt { .. } => {}
             }),
         }

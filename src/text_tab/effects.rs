@@ -128,10 +128,10 @@ impl TextTab {
             VimEffect::SetTabWidth(width) => {
                 self.send_document(DocumentEvent::SetTabWidth(width), window, cx);
             }
-            // テキスト・選択・元に戻すの依頼と `:norm` は、Core の画面のないエディタが当てて、ここへは来ない。
-            // コマンドラインは画面の側の入力欄を使わない（打っている文字は Core が持ち、ステータスバーに出す）
-            VimEffect::OpenCommandLine(_)
-            | VimEffect::RunNormal { .. }
+            // `:` はパレットで打つ（`:norm` のキーで開いたものは、Core の画面のないエディタが見せずに取りやめる）
+            VimEffect::OpenCommandLine(kind) => self.open_command_line(kind, cx),
+            // テキスト・選択・元に戻すの依頼と `:norm` は、Core の画面のないエディタが当てて、ここへは来ない
+            VimEffect::RunNormal { .. }
             | VimEffect::MoveCursor(_)
             | VimEffect::Select(_)
             | VimEffect::SelectBlock(_)

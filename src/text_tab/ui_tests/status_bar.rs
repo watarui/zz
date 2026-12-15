@@ -106,14 +106,14 @@ fn block_selection_hides_the_selection_summary(cx: &mut TestAppContext) {
     assert_eq!(selection_summary(&tab, cx), None, "{}", summary(&tab, cx));
 }
 
-/// 打ちかけのキーと、打っているコマンドラインを、モード表示の右に出す
+/// 打ちかけのキーを、モード表示の右に出す（`:` は、パレットの入力欄に見えているので出さない）
 #[gpui_kit::test]
-fn pending_keys_and_the_command_line_are_shown(cx: &mut TestAppContext) {
+fn pending_keys_are_shown(cx: &mut TestAppContext) {
     let (tab, cx) = open(cx, "abc\n");
     keys(cx, "2d");
     assert_eq!(status_line(&tab, cx), "2d");
     keys(cx, "<esc>:se");
-    assert_eq!(status_line(&tab, cx), ":se");
+    assert_eq!(status_line(&tab, cx), "");
 }
 
 /// マクロを記録している間は、そう出す

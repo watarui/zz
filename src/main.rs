@@ -27,6 +27,7 @@ mod body_menu;
 mod diff_colors;
 mod diff_view;
 mod document_view;
+mod ex_palette;
 mod external_command;
 mod find_bar;
 mod git;

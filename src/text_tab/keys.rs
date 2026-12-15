@@ -199,7 +199,7 @@ impl TextTab {
 
     /// このタブで写したあと・選んだあとに読んでいない OS のクリップボードを読み、Vim のレジスタに渡す
     /// （`p` が、ほかでコピーしたものを貼るように）
-    fn read_clipboard(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn read_clipboard(&mut self, cx: &mut Context<Self>) {
         if self.clipboard == ClipboardState::Read {
             return;
         }
