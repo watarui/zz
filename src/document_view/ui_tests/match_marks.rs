@@ -288,7 +288,16 @@ fn the_text_left_formula_matches_the_search_in_a_diff_listing(cx: &mut TestAppCo
     let (holder, cx) = cx.add_window_view(|_, _| super::measure::Holder(None));
     cx.update(|window, _| window.activate_window());
     let diff = cx.update(|window, cx| {
-        let view = cx.new(|cx| DiffView::new(old, new, AppConfig::default(), host, window, cx));
+        let view = cx.new(|cx| {
+            DiffView::new(
+                old,
+                new,
+                crate::test_support::document_view_config(),
+                host,
+                window,
+                cx,
+            )
+        });
         holder.update(cx, |holder, _| holder.0 = Some(view.clone()));
         view
     });

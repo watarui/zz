@@ -5,6 +5,9 @@
 //! 読めなければ、選んだときと同じく閉じて知らせる。`:wa` と、ほかのタブと比べるときは、まだ読んでいないタブを裏で
 //! 読んでから書く・比べる。読むのを待たせるのは [`MemoryHost::hold_lane`]（読むファイルのレーンと、セッションの本文の
 //! ファイルのフォルダ `/s` のレーン）。
+//!
+//! 読み込み中に空の中身を見せて打ったものを受けるのは、文書の画面の仮の画面だけなので、その様子を確かめるテストは
+//! 文書の画面で開く（[`document_view_config`]）。テキストのタブで開くときの同じ状況は `text_pane_loading_tests` にある。
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -24,6 +27,7 @@ use crate::actions::{CloseTab, ToggleSearchEverywhere};
 use crate::host::memory::MemoryHost;
 use crate::host::{Session, SessionTab, SessionText};
 use crate::registry::Compare;
+use crate::test_support::document_view_config;
 use crate::workspace::{Remembered, Workspace};
 use zz_core::config::AppConfig;
 
@@ -133,7 +137,7 @@ fn the_selected_tab_is_shown_at_once_and_read_in_the_background(cx: &mut TestApp
     let host = host();
     host.hold_lane("/w/a.txt");
     let session = session(vec![file(1, "/w/a.txt"), file(2, "/w/b.txt")], 1);
-    let (workspace, cx) = open_with(cx, &host, Some(session), with_vim());
+    let (workspace, cx) = open_with(cx, &host, Some(session), document_view_config());
     assert_eq!(tab_ids(&workspace, cx), [1, 2]);
     assert_eq!(
         selected_path(&workspace, cx),
@@ -193,7 +197,7 @@ fn selecting_a_restored_tab_shows_it_at_once_and_reads_in_the_background(cx: &mu
     let mut memo = untitled(2, "");
     memo.text = Some(saved_text(&host, 2, "memo\nmore"));
     let session = session(vec![file(1, "/w/a.txt"), memo], 1);
-    let (workspace, cx) = open_with(cx, &host, Some(session), with_vim());
+    let (workspace, cx) = open_with(cx, &host, Some(session), document_view_config());
     host.hold_lane("/s");
     select_tab(&workspace, cx, 2);
     assert_eq!(selected(&workspace, cx), 2);
@@ -226,7 +230,12 @@ fn the_session_keeps_the_saved_text_of_a_tab_being_read(cx: &mut TestAppContext)
         "unsaved\n",
     )));
     host.hold_lane("/s");
-    let (workspace, cx) = open_with(cx, &host, Some(session(vec![tab], 1)), with_vim());
+    let (workspace, cx) = open_with(
+        cx,
+        &host,
+        Some(session(vec![tab], 1)),
+        document_view_config(),
+    );
     assert_eq!(selected_file_work(&workspace, cx), Some(FileWork::Reading));
     let written = persist_now(&workspace, &host, cx);
     let kept = &written.tabs[0];
@@ -288,7 +297,7 @@ fn saving_a_tab_being_read_is_refused(cx: &mut TestAppContext) {
     let host = host();
     host.hold_lane("/s");
     let session = session(vec![edited(&host, 1, "/w/a.txt", "unsaved\n")], 1);
-    let (workspace, cx) = open_with(cx, &host, Some(session), with_vim());
+    let (workspace, cx) = open_with(cx, &host, Some(session), document_view_config());
     run_command(cx, "w");
     assert_eq!(host.bytes("/w/a.txt").as_deref(), Some(&b"alpha\n"[..]));
     assert_eq!(
@@ -310,7 +319,7 @@ fn write_all_skips_a_tab_being_read_and_writes_one_not_read_yet_once_read(cx: &m
         ],
         1,
     );
-    let (workspace, cx) = open_with(cx, &host, Some(session), with_vim());
+    let (workspace, cx) = open_with(cx, &host, Some(session), document_view_config());
     run_command(cx, "wa");
     assert_eq!(last_notice(&workspace, cx), None);
     assert_eq!(host.bytes("/w/b.txt").as_deref(), Some(&b"beta\n"[..]));
@@ -419,7 +428,7 @@ fn reverting_while_restoring_keeps_what_is_typed_after_the_tab_is_read(cx: &mut 
     let host = host();
     host.hold_lane("/w/a.txt");
     let session = session(vec![file(1, "/w/a.txt"), file(2, "/w/b.txt")], 1);
-    let (workspace, cx) = open_with(cx, &host, Some(session), with_vim());
+    let (workspace, cx) = open_with(cx, &host, Some(session), document_view_config());
     run_command(cx, "e!");
     assert_eq!(
         document_notice(&workspace, cx).as_deref(),
@@ -443,7 +452,7 @@ fn reverting_while_restoring_keeps_what_is_typed_after_the_tab_is_read(cx: &mut 
 fn a_restored_file_that_is_gone_closes_its_tab_once_read(cx: &mut TestAppContext) {
     let host = host();
     let session = session(vec![file(1, "/w/a.txt"), file(2, "/w/gone.txt")], 1);
-    let (workspace, cx) = open_with(cx, &host, Some(session), with_vim());
+    let (workspace, cx) = open_with(cx, &host, Some(session), document_view_config());
     host.hold_lane("/w/gone.txt");
     select_tab(&workspace, cx, 2);
     assert_eq!(tab_ids(&workspace, cx), [1, 2]);

@@ -7,23 +7,24 @@
 //!
 //! 確認ダイアログを出している間に読み終えるテストは、ダイアログの窓を入れる `prompt_tests` にある（窓を入れるのは
 //! そのファイルだけ）。
+//!
+//! 仮の画面は文書の画面だけのものなので、どのテストも文書の画面で開く（[`document_view_config`]）。テキストのタブで
+//! 開くときの読み込み中の表示は、キーを受けない（`text_pane_loading_tests`）。
 
 use std::path::Path;
 use std::sync::Arc;
 
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 use zz_core::app::document::{Changes, DocumentEvent};
-use zz_core::config::AppConfig;
+use zz_core::config::{AppConfig, KeyStyle};
 use zz_core::vim::ModeKind;
 
-use super::{
-    act, file, input, open_arguments, open_path, open_with, press, session, with_vim, without_vim,
-};
+use super::{act, file, input, open_arguments, open_path, open_with, press, session};
 use crate::actions::{OpenFilter, OpenFind, OpenReplace, OpenSort};
 use crate::document_view::{DocumentView, FocusPlace};
 use crate::host::memory::MemoryHost;
 use crate::table_pane::TableOwner as _;
-use crate::test_support::keys;
+use crate::test_support::{document_view_config, keys};
 use crate::workspace::Workspace;
 
 /// テキストのファイルの中身（`pha` は 1 行目の 6 バイト目と、2 行目の 16 バイト目）
@@ -31,6 +32,22 @@ const TEXT: &str = "one alpha\ntwo alpha\n";
 
 /// 表で開く CSV の中身
 const PEOPLE: &str = "name,city\nann,tokyo\nbob,osaka\ncid,tokyo\ndan,kyoto\neve,tokyo\n";
+
+/// 文書の画面で開き、Vim を使う設定
+fn with_vim() -> AppConfig {
+    AppConfig {
+        keymap: KeyStyle::Vim,
+        ..document_view_config()
+    }
+}
+
+/// 文書の画面で開き、Vim を使わない設定
+fn without_vim() -> AppConfig {
+    AppConfig {
+        keymap: KeyStyle::Plain,
+        ..document_view_config()
+    }
+}
 
 /// 読み込み中のタブを作る入口
 #[derive(Debug, Clone, Copy)]

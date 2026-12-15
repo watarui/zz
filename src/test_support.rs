@@ -11,9 +11,18 @@ use std::sync::Once;
 use gpui_kit::base::input::BufferPoint;
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{Action, App, ClipboardItem, ElementId, Entity, VisualTestContext};
+use zz_core::config::AppConfig;
 use zz_core::text::{RopeText, TextSource as _};
 
 use crate::document_view::DocumentView;
+
+/// 本文を文書の画面（`DocumentView`）で開く設定（`[editor] text_pane = false`。ほかは既定）。文書の画面だけの話を
+/// 確かめるテストが使う。文書の画面を消すときは、このヘルパーを使うテストも一緒に消す
+pub fn document_view_config() -> AppConfig {
+    let mut config = AppConfig::default();
+    config.editor.text_pane = false;
+    config
+}
 
 /// アプリのショートカットの修飾キーを付けたキー（macOS は Cmd、Linux は Ctrl。`shortcuts` と同じ）
 pub fn primary(key: &str) -> String {
