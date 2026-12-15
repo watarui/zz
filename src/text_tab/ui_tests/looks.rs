@@ -247,3 +247,17 @@ fn only_matches_on_the_screen_are_painted(cx: &mut TestAppContext) {
         }
     }
 }
+
+/// 3 行にまたがる一致も塗る（カーソルは 1 行目の行末で、一致の中なので濃い）
+#[gpui_kit::test]
+fn a_match_across_three_lines_is_painted(cx: &mut TestAppContext) {
+    let (_, tab, cx) = open_text(cx, "fox bar \nx\nfox\n");
+    keys(cx, "/bar \\nx\\nfox<enter>gg$");
+    render(cx);
+    assert_eq!(
+        matches(&tab, cx),
+        [MatchKind::Current],
+        "{}",
+        summary(&tab, cx)
+    );
+}
