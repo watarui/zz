@@ -49,7 +49,6 @@ mod table_frozen_columns;
 mod table_header_row;
 mod table_search_cells;
 mod table_sort_bar;
-mod user_shortcuts;
 mod view_toggles;
 mod vim_screen_rows;
 mod vim_scroll;

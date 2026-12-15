@@ -1622,5 +1622,6 @@ mod status_bar;
 mod table;
 mod text_copy;
 mod toggles;
+mod user_shortcuts;
 mod vim_search;
 mod vim_settings;
