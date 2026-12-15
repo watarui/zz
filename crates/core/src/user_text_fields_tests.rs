@@ -49,10 +49,6 @@ const MORE_ROOTS: &[(&str, &str)] = &[
 /// 手書きの `Debug` を持つ型（中は見ない）と、どう伏せるか
 const HAND_WRITTEN_DEBUG: &[(&str, &str)] = &[
     (
-        "app::document::Location",
-        "ファイルのパスは UserPath と同じく伏せる（ふだんはファイルの名前だけ）",
-    ),
-    (
         "encoding::line_ending::OriginalLineEndings",
         "行ごとのハッシュ（本文から作った値）は行の数だけを出す",
     ),

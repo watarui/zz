@@ -1,7 +1,7 @@
 //! タブ 1 つ分の文書の付帯情報（場所・文字コード・言語・未保存か・表示の切り替え）の状態機械。
 //!
-//! テキスト本体はエディタコンポーネントが持つ。ここではテキストの「付帯情報」だけを持ち、
-//! テキストは [`TextSource`] で読む。
+//! テキスト本体は、画面のないエディタ（[`crate::vim::HeadlessEditor`]）が持つ。ここではテキストの「付帯情報」だけを
+//! 持ち、テキストは [`TextSource`] で読む。
 //!
 //! 設計:
 //! - `bool` を並べず、意味のある状態を enum にする（[`Location`] `Changes` `Access` [`Override`]）。
@@ -115,7 +115,7 @@ use crate::text::history::Revision;
 use crate::text::{EmptiedNewline, StringText, TextSource, floor_char_boundary, line_end};
 use crate::user_text::{UserPath, UserText};
 use crate::vim::keymap::{self, Leader};
-use crate::vim::{ModeKind, Overwrite, Settings, Toggle, VimOption};
+use crate::vim::{Overwrite, Settings, Toggle, VimOption};
 
 /// 文書の置き場所
 #[derive(Clone, PartialEq, Eq)]
@@ -125,8 +125,8 @@ pub enum Location {
     File(PathBuf),
 }
 
-/// パスは利用者のパスと同じく伏せる（[`UserPath`] の `Debug`。ふだんはファイルの名前だけ）。付帯情報ごと渡す
-/// Event（[`DocumentEvent::Opened`]）のログの行に、フォルダの名前を出さないため
+/// パスは利用者のパスと同じく伏せる（[`UserPath`] の `Debug`。ふだんはファイルの名前だけ）。付帯情報
+/// （[`Document`]）を `Debug` の形でログの行に書くときに、フォルダの名前を出さないため
 impl std::fmt::Debug for Location {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
@@ -342,22 +342,11 @@ pub enum DocumentEvent {
     /// （[`Self::Loaded`]・[`Self::ReadFailed`]）まで、テキストを変える編集と保存を止め、タブに戻ったときの確かめも
     /// しない。前に頼んだ読み込み（[`Document::read_ticket`]）と、裏で尋ねているディスクの印・読み直しの結果は古くなる
     ReadStarted,
-    /// 読み込み中のタブ（仮の画面）で、開く・戻すための読み込みを裏で始めた。読み終えたら、同じ画面に読んだ中身を
-    /// 入れる（[`Self::Opened`]）。それまでは [`Self::ReadStarted`] と同じくテキストを変える編集と保存を止め、
-    /// 読み直しも止める（[`Document::reread_blocked`]。読み直しが読めないと、空の中身のまま保存できてしまう）。
-    /// 今の言語を、仮の画面を作ったときの言語として覚える（読み込み中に選び直したかを、読み終えたときに見る）
+    /// 読み込み中の表示（Shell の `LoadingView`）の仮の付帯情報で、開く・戻すための読み込みを裏で始めた。読み終えたら、
+    /// Shell が読んだもので作ったテキストのタブに差し替える（この付帯情報には、読んだ中身を入れない）。それまでは
+    /// [`Self::ReadStarted`] と同じくテキストを変える編集と保存を止め、読み直しも止める（[`Document::reread_blocked`]。
+    /// 読み直しが読めないと、空の中身のまま保存できてしまう）
     OpeningStarted,
-    /// 読み込み中のタブ（仮の画面）で、開く・戻すための読み込みを読み終えた。画面は作り直さず、同じ画面に読んだ中身を
-    /// 入れる（[`DocumentEffect::Populate`]）。`document` は読んだもので作った付帯情報（ファイルなら
-    /// [`Document::from_file`]、戻したタブならセッションから戻したもの）、`text` は読んだ中身、`cursor` は入れたあとの
-    /// カーソル（Shell が決めた `text` の中のバイトオフセット）。付帯情報は、読んだものから決まるものを `document` から、
-    /// 読み込み中に利用者が変えられるものを今のものから取る（`Document::opened`）。読み込み中のタブでなければ
-    /// 何もしない
-    Opened {
-        document: Box<Document>,
-        text: UserText<Arc<str>>,
-        cursor: usize,
-    },
     /// 頼んで読み始めたファイルを読めなかった（知らせるのは Shell）
     ReadFailed,
     /// このタブの保存で、裏で書き始めた（名前を付けて保存も）。書き終える（[`Self::Saved`]・[`Self::WriteFailed`]）まで
@@ -461,9 +450,10 @@ pub enum DocumentEffect {
     Reload {
         text: UserText,
     },
-    /// 読み込み中のタブ（仮の画面）に、読んだ中身を入れる（[`DocumentEvent::Opened`]。利用者の編集ではないので、
-    /// 読み取り専用のタブでも通す）。開くのは編集ではないので、元に戻す履歴は入れた中身から始め（空の中身へは
-    /// 戻れない）、テキストの変化として付帯情報には知らせない（入れた中身が最初の版）
+    /// 読み込み中のタブ（仮の画面）に、読んだ中身を入れる（利用者の編集ではないので、読み取り専用のタブでも通す）。
+    /// 開くのは編集ではないので、元に戻す履歴は入れた中身から始め（空の中身へは戻れない）、テキストの変化として
+    /// 付帯情報には知らせない（入れた中身が最初の版）。今の [`Document::handle`] は、これを返さない（読み込み中の表示は、
+    /// 読み終えたら Shell がテキストのタブに差し替える）
     Populate {
         text: UserText<Arc<str>>,
     },
@@ -655,12 +645,12 @@ impl std::fmt::Display for TabName {
     }
 }
 
-/// 操作を通すか（読み取り専用のタブとプレビューの間の Vim の操作・編集、読み取り専用のタブの書き込み）。
+/// 操作を通すか（読み取り専用のタブとプレビューの間の編集、読み取り専用のタブの書き込み）。
 /// 自分のファイルへの保存は [`SaveVerdict`]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Verdict {
     Allow,
-    /// 通さない。編集なら、Shell は（Vim の操作なら Vim の状態を操作の前に戻して）[`Document::blocked_edit_notice`] を知らせる
+    /// 通さない。編集なら、Shell は [`Document::blocked_edit_notice`] を知らせる
     Block,
 }
 
@@ -797,9 +787,8 @@ enum Busy {
 /// 何のためにファイルを読んでいるか（[`Busy::Reading`]）
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum ReadPurpose {
-    /// 読み込み中のタブ（仮の画面）で、開く・戻すために読んでいる（[`DocumentEvent::OpeningStarted`]）。`language` は
-    /// 読み始めたときの言語（仮の画面を作ったときの言語。[`Document::language_after_opening`]）
-    Opening { language: Language },
+    /// 読み込み中のタブ（仮の画面）で、開く・戻すために読んでいる（[`DocumentEvent::OpeningStarted`]）
+    Opening,
     /// 利用者が頼んで読み直している（[`DocumentEvent::ReadStarted`]）
     Rereading,
 }
@@ -820,8 +809,8 @@ enum Answer {
 
 /// テキストの変化が何によるものか。
 ///
-/// エディタコンポーネントは、利用者の編集でも Shell の置き換えでも同じ知らせ（[`DocumentEvent::TextChanged`]）を
-/// 出すので、変化の知らせだけでは読み直しかどうかが分からない。読み直しの置き換え（[`DocumentEffect::Reload`]）を
+/// Shell は、利用者の編集でも読み直しの置き換えでも同じ知らせ（[`DocumentEvent::TextChanged`]）を渡すので、
+/// 変化の知らせだけでは読み直しかどうかが分からない。読み直しの置き換え（[`DocumentEffect::Reload`]）を
 /// 頼んだら、次に届く変化はその結果（ファイルと同じテキストの版）なので、ここに覚えておく
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ChangeSource {
@@ -1212,18 +1201,6 @@ impl Document {
         }
     }
 
-    /// 読み込み中のタブ（仮の画面）で、開く読み込みの途中か（読んだものを [`DocumentEvent::Opened`] で入れられる）
-    #[must_use]
-    pub const fn is_opening(&self) -> bool {
-        matches!(
-            self.busy,
-            Busy::Reading {
-                purpose: ReadPurpose::Opening { .. },
-                ..
-            }
-        )
-    }
-
     /// 利用者が頼んで読んでいる読み込みの番号（読んでいなければ `None`）。頼んだときに受け取ったものと違えば、
     /// 読んだものは古いので捨てる（あとでもう 1 度頼んだ）
     #[must_use]
@@ -1242,7 +1219,7 @@ impl Document {
         match self.busy {
             Busy::Writing { .. } => Some(DocumentNotice::FileSaving),
             Busy::Reading {
-                purpose: ReadPurpose::Opening { .. },
+                purpose: ReadPurpose::Opening,
                 ..
             } => Some(DocumentNotice::FileLoading),
             Busy::Idle
@@ -1306,7 +1283,7 @@ impl Document {
             .resolve(self.weight.shows_invisibles())
     }
 
-    /// 言語の色を付けるか。付けないなら、Shell はエディタコンポーネントに言語を渡さない（プレーンテキストにする）
+    /// 言語の色を付けるか。付けないなら、Shell の本文の画面は言語の色を付けない（プレーンテキストと同じに描く）
     #[must_use]
     pub fn highlights(&self) -> bool {
         self.options.highlight.resolve(self.default_highlight())
@@ -1522,11 +1499,6 @@ impl Document {
             DocumentEvent::FreezeColumns(count) => persist_change(&mut self.frozen_columns, count),
             DocumentEvent::ReadStarted => self.read_started(ReadPurpose::Rereading),
             DocumentEvent::OpeningStarted => self.opening_started(),
-            DocumentEvent::Opened {
-                document,
-                text,
-                cursor,
-            } => self.opened(*document, text, cursor, config),
             DocumentEvent::ReadFailed => self.read_ended(),
             DocumentEvent::WriteStarted(revision) => self.write_started(revision),
             DocumentEvent::WriteFailed { disk } => self.write_failed(disk),
@@ -1543,12 +1515,9 @@ impl Document {
         vec![DocumentEffect::Persist]
     }
 
-    /// 読み込み中のタブ（仮の画面）で、開く・戻すために読み始めた。今の言語を覚える（読み終えたときに、読み込み中に
-    /// 選び直したかを見る）
+    /// 読み込み中のタブ（仮の画面）で、開く・戻すために読み始めた
     fn opening_started(&mut self) -> Vec<DocumentEffect> {
-        self.read_started(ReadPurpose::Opening {
-            language: self.language.clone(),
-        })
+        self.read_started(ReadPurpose::Opening)
     }
 
     /// 読み始めた: 前に頼んだ読み込みと、裏で尋ねている印・読み直しを古くする。読み直しを頼めない間
@@ -1746,82 +1715,6 @@ impl Document {
             .collect()
     }
 
-    /// 読み込み中のタブ（仮の画面）で、開く・戻す読み込みを読み終えた（[`DocumentEvent::Opened`]）: 画面を作り直さずに
-    /// 中身を入れるので、仮の画面の付帯情報（自分）と、読んだもので作った付帯情報 `read` を合わせる。
-    ///
-    /// - 読んだものから決まるもの（[`Self::set_file`] が決めるもの）と、保存済みかは `read` のもの
-    /// - 読み込み中に利用者が変えられるもの（表示の切り替え・読み取り専用・見出しの行・固定する列）は自分のもの
-    ///   （何も変えていなければ `read` と同じ）
-    /// - 言語は [`Self::language_after_opening`]
-    /// - 世代は自分のものから続けて上げる（仮の画面で頼んだ裏の問い合わせを古くする。セッションの書き出しは、エディタと
-    ///   世代の組で本文の変化を見るので、作り直さない画面では世代が上がらないと変化を見落とす）。保存の回数と読み直しの
-    ///   回数も自分のものから続ける
-    /// - テキストの版は、入れた中身を最初の版にする（Shell は元に戻す履歴を入れた中身で作り直す）
-    ///
-    /// 返すのは、折り返しを切る（折り返していて、読んだもので折り返さなくなるときだけ）・色付け・中身を入れる・
-    /// カーソル（文字の境目に丸める）・書き出し・開いたときの知らせ（重ければ。[`Self::opening_notice`]）の順。
-    /// 読み込み中のタブでなければ何もしない（ログは、受けた Event と空の結果を Shell が書く）
-    fn opened(
-        &mut self,
-        read: Document,
-        text: UserText<Arc<str>>,
-        cursor: usize,
-        config: &AppConfig,
-    ) -> Vec<DocumentEffect> {
-        let Busy::Reading {
-            purpose: ReadPurpose::Opening {
-                language: opened_as,
-            },
-            ..
-        } = &self.busy
-        else {
-            return Vec::new();
-        };
-        let opened_as = opened_as.clone();
-        let wrapped = self.soft_wraps(config);
-        let language = self.language_after_opening(read.language.clone(), &opened_as);
-        let placeholder = std::mem::replace(self, read);
-        self.options = placeholder.options;
-        self.access = placeholder.access;
-        self.header_row = placeholder.header_row;
-        self.frozen_columns = placeholder.frozen_columns;
-        self.language = placeholder.language;
-        self.language = language;
-        self.generation = placeholder.generation + 1;
-        self.saves = placeholder.saves;
-        self.reads = placeholder.reads;
-        self.revision = Revision::default();
-        self.next_change = ChangeSource::Edit;
-        self.busy = Busy::Idle;
-        let turn_off =
-            (wrapped && !self.soft_wraps(config)).then_some(DocumentEffect::TurnOffSoftWrap);
-        let cursor = text.floor_char_boundary(cursor);
-        let notice = self.opening_notice(config).map(DocumentEffect::Notify);
-        turn_off
-            .into_iter()
-            .chain([
-                DocumentEffect::Highlight,
-                DocumentEffect::Populate { text },
-                DocumentEffect::MoveCursor(cursor),
-                DocumentEffect::Persist,
-            ])
-            .chain(notice)
-            .collect()
-    }
-
-    /// 中身を入れたあとの言語（[`Self::opened`]）: 読み込み中に選び直していなければ（今の言語が、仮の画面を作ったときの
-    /// 言語 `opened_as` のまま）読んだものの言語 `read`、選び直していれば選んだ言語（[`Self::language_after_reading`]
-    /// と同じ決まり）。決まった言語が今の言語と同じ名前なら、
-    /// 今の言語にする（読み込み中に言語の定義を読み直していれば、今の言語のほうが新しい定義を持つ）
-    fn language_after_opening(&self, read: Language, opened_as: &Language) -> Language {
-        let language = self.language_after_reading(read, opened_as);
-        if language == self.language {
-            self.language.clone()
-        } else {
-            language
-        }
-    }
-
     /// 読んだあとの言語: 今の言語がファイルの名前と読む前の中身から決めたもの（`detected_before`）なら、読んだ
     /// 中身から決めたもの（`detected`）にする。違えば（言語のメニューで選んだ）今の言語を保つ
     fn language_after_reading(&self, detected: Language, detected_before: &Language) -> Language {
@@ -1986,45 +1879,17 @@ impl Document {
     }
 
     /// 編集を止めることがあるか（プレビューで見せている間・頼んだ読み込みの途中・読み取り専用のタブ）。Shell は、
-    /// Vim の操作を止めたときに戻せるよう、そのときだけ操作の前の Vim を取っておく
+    /// これを Core の `HeadlessEditor` に渡す。`HeadlessEditor` は、止めるときだけ操作の前の Vim を取っておき、
+    /// テキストを変える操作を止めたら戻す
     #[must_use]
     pub fn blocks_edits(&self) -> bool {
         self.edit_block().is_some()
     }
 
-    /// エディタコンポーネントを読み取り専用にするか（利用者がエディタコンポーネントで直にする編集を捨てさせる。
-    /// 読み取り専用のタブと、頼んだ読み込みの途中。プレビューの間はエディタコンポーネントを出さない）
-    #[must_use]
-    pub fn editor_read_only(&self) -> bool {
-        self.access == Access::ReadOnly || matches!(self.busy, Busy::Reading { .. })
-    }
-
-    /// 止めた編集の知らせ（[`Self::judge_vim`]・[`Self::judge_edit`] が止めたとき）
+    /// 止めた編集の知らせ（[`Self::blocks_edits`] のときに止めた編集）
     #[must_use]
     pub fn blocked_edit_notice(&self) -> DocumentNotice {
         self.edit_block().unwrap_or(DocumentNotice::EditBlocked)
-    }
-
-    /// 読み取り専用のタブ・プレビュー・頼んだ読み込みの途中に、Vim の操作（返した `effects` と、操作の前後の
-    /// モード）を通すか。テキストを変える操作と、挿入モードに入る操作を止める。カーソルの移動は通す
-    #[must_use]
-    pub fn judge_vim(
-        &self,
-        effects: &[crate::vim::VimEffect],
-        before: ModeKind,
-        after: ModeKind,
-    ) -> Verdict {
-        if !self.blocks_edits() {
-            return Verdict::Allow;
-        }
-        let edits = effects.iter().any(crate::vim::VimEffect::edits_text);
-        // Insert・置換モードに入るのも止める（入ってから打つ文字は Vim を通らない・止める前に上書きが始まる）
-        let enters_typing = after.types_text() && !before.types_text();
-        if edits || enters_typing {
-            Verdict::Block
-        } else {
-            Verdict::Allow
-        }
     }
 
     /// 読み取り専用のタブ・プレビュー・頼んだ読み込みの途中に、Vim 以外の編集（変換・置換・メニューの元に戻す・
@@ -2117,7 +1982,7 @@ impl Document {
         let opening = matches!(
             self.busy,
             Busy::Reading {
-                purpose: ReadPurpose::Opening { .. },
+                purpose: ReadPurpose::Opening,
                 ..
             }
         );
