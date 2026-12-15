@@ -8,6 +8,7 @@
 //! ものを確かめるときは、置き場を通さずに [`read_back`] で読む。
 
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use gpui_kit::base::input::Rope;
 use zz_core::app::document::Document;
@@ -58,15 +59,36 @@ fn session(tabs: Vec<SessionTab>) -> Session {
     }
 }
 
-/// 持ち主と決まった置き場（そのデータフォルダの持ち主の置き場が、ほかに残っていないこと）
+/// 持ち主と決まった置き場（そのデータフォルダの持ち主の置き場が、ほかに残っていないこと。捨てた直後の前の置き場の
+/// 錠が外れるのは待つ: [`claim_after_drop`]）
 fn claimed(dir: &Path) -> Store {
     let mut store = Store::new(dir);
     assert_eq!(
-        store.claim(),
+        claim_after_drop(&mut store),
         Holder::This,
         "前の持ち主の置き場が残っている"
     );
     store
+}
+
+/// 前の置き場を捨てた直後に、`store` で `session.lock` をつかむ（[`Store::claim`]）。ほかの zz が持ち主と答えたら、
+/// 2 秒まで、10 ms ごとにつかみ直す。
+///
+/// 錠（flock）は、開いたファイルに付く。同じプロセスのほかのテストのスレッドが子プロセスを作ると、子は、作られた
+/// ときに開いていた錠のファイルを、exec するまで持つ（`O_CLOEXEC` で開いたファイルも、exec までは閉じない）。その
+/// 間に前の置き場を捨てても、錠は外れない。本番の zz は、置き場をプロセスが終わるまで捨てず、同じプロセスで
+/// つかみ直さない（[`Store::claim`] は待たない）
+fn claim_after_drop(store: &mut Store) -> Holder {
+    let deadline = Instant::now() + Duration::from_secs(2);
+    loop {
+        let holder = store.claim();
+        if holder == Holder::This || Instant::now() >= deadline {
+            return holder;
+        }
+        // 置き場は 1 度目の答えを覚えているので、つかむ前に戻す
+        store.hold = Hold::Untried;
+        std::thread::sleep(Duration::from_millis(10));
+    }
 }
 
 /// 次の zz として読む（前の持ち主の置き場は捨ててあること。読んだ zz はそのまま動いている）
@@ -606,7 +628,7 @@ fn only_one_store_claims_the_session() {
     drop(first);
     assert_eq!(second.claim(), Holder::Another);
     let mut third = Store::new(&dir);
-    assert_eq!(third.claim(), Holder::This);
+    assert_eq!(claim_after_drop(&mut third), Holder::This);
     // 錠のファイルは空のまま残す（消すと、つかんでいる zz と次の zz が別のファイルをつかむ）
     assert_eq!(std::fs::read(dir.join(HOLDER_LOCK)).unwrap(), b"");
     std::fs::remove_dir_all(dir).unwrap();
@@ -783,7 +805,7 @@ fn a_store_that_has_not_claimed_the_session_does_not_touch_it() {
     assert_eq!(text_files(&dir), written);
     // 古い残りものの片付けも始められない。持ち主と決まれば始められる
     assert!(untried.cleanup_permit().is_none());
-    assert_eq!(untried.claim(), Holder::This);
+    assert_eq!(claim_after_drop(&mut untried), Holder::This);
     assert!(untried.cleanup_permit().is_some());
     std::fs::remove_dir_all(dir).unwrap();
 }

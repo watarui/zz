@@ -1,15 +1,25 @@
 use super::store::Store;
 use super::*;
 
-/// 持ち主と決まった置き場（読み書きするのは持ち主だけ。そのフォルダの持ち主の置き場が、ほかに残っていないこと）
+/// 持ち主と決まった置き場（読み書きするのは持ち主だけ。そのフォルダの持ち主の置き場が、ほかに残っていないこと）。
+/// ほかの zz が持ち主と答えたら、2 秒まで、10 ms ごとに置き場を作り直してつかみ直す。
+///
+/// 錠（flock）は、開いたファイルに付く。同じプロセスのほかのテストのスレッドが子プロセスを作ると、子は、作られた
+/// ときに開いていた錠のファイルを、exec するまで持つ。その間に前の置き場を捨てても、錠は外れない（置き場のテストの
+/// `claim_after_drop` と同じ）
 fn claimed(dir: &Path) -> Store {
-    let mut store = Store::new(dir);
-    assert_eq!(
-        store.claim(),
-        Holder::This,
-        "前の持ち主の置き場が残っている"
-    );
-    store
+    let deadline = std::time::Instant::now() + Duration::from_secs(2);
+    loop {
+        let mut store = Store::new(dir);
+        if store.claim() == Holder::This {
+            return store;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "前の持ち主の置き場が残っている"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
 }
 
 fn session_tab(location: Location, text: Option<&str>) -> SessionTab {
