@@ -3,22 +3,22 @@
 //! 読み方で読むこと（`read_typed_searches`）、`.` とマクロで繰り返すときの読み方。どれも、キーで打ったときと同じ
 //! Vim の決まりで動くことを確かめる
 
-use super::{Editing, HeadlessEditor, Pressed, Taken};
+use super::{Editing, Editor, Pressed, Taken};
 use crate::key::{Key, KeyInput, Millis};
 use crate::pattern::{CaseSensitivity, PatternKind};
 use crate::text::{RopeText, StringText};
 use crate::vim::{CommandLineKind, ModeKind, Settings, VimSearchReading};
 
-fn editor(text: &str, cursor: usize) -> HeadlessEditor {
-    HeadlessEditor::new(RopeText::new(text), cursor, Settings::default())
+fn editor(text: &str, cursor: usize) -> Editor {
+    Editor::new(RopeText::new(text), cursor, Settings::default())
 }
 
-fn text(editor: &HeadlessEditor) -> String {
+fn text(editor: &Editor) -> String {
     editor.text().rope().to_string()
 }
 
 /// 文字を 1 つずつ押す（`\u{1b}` は Esc）
-fn type_keys(editor: &mut HeadlessEditor, keys: &str) {
+fn type_keys(editor: &mut Editor, keys: &str) {
     for ch in keys.chars() {
         let key = match ch {
             '\u{1b}' => Key::Escape,
@@ -29,7 +29,7 @@ fn type_keys(editor: &mut HeadlessEditor, keys: &str) {
 }
 
 /// `opener`（`/` `d/` `3?` など）で開いたコマンドラインに、入力欄で打ったときと同じく 1 文字ずつ渡してから確定する
-fn submit_typed(editor: &mut HeadlessEditor, opener: &str, typed: &str) -> Pressed {
+fn submit_typed(editor: &mut Editor, opener: &str, typed: &str) -> Pressed {
     type_keys(editor, opener);
     change_and_submit(editor, typed)
 }
@@ -37,7 +37,7 @@ fn submit_typed(editor: &mut HeadlessEditor, opener: &str, typed: &str) -> Press
 /// `opener` で開いた `/` `?` のパターンを `reading` で読むと決めてから（検索バーのボタンを押した）、
 /// [`submit_typed`] と同じく打って確定する
 fn submit_read(
-    editor: &mut HeadlessEditor,
+    editor: &mut Editor,
     opener: &str,
     typed: &str,
     reading: VimSearchReading,
@@ -48,7 +48,7 @@ fn submit_read(
 }
 
 /// 開いているコマンドラインに `typed` を 1 文字ずつ渡してから確定する
-fn change_and_submit(editor: &mut HeadlessEditor, typed: &str) -> Pressed {
+fn change_and_submit(editor: &mut Editor, typed: &str) -> Pressed {
     let mut ends: Vec<usize> = typed.char_indices().map(|(at, _)| at).skip(1).collect();
     ends.push(typed.len());
     for end in ends {

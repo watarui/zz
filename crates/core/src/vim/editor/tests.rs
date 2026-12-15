@@ -1,22 +1,22 @@
 //! 画面のないエディタの口: 当てなかった依頼の返し方・押したキーをだれが受けたか・折り返し
 
-use super::{Editing, GraphemeWrap, HeadlessEditor, Taken};
+use super::{Editing, Editor, GraphemeWrap, Taken};
 use crate::config::TabWidth;
 use crate::key::{Key, KeyInput, Millis, Modifier};
 use crate::text::history::{Revision, SavedLines};
 use crate::text::{RopeText, TextSource as _};
 use crate::vim::{CommandLineKind, ModeKind, Notice, Overwrite, ScreenRows, Settings, VimEffect};
 
-fn editor(text: &str) -> HeadlessEditor {
-    HeadlessEditor::new(RopeText::new(text), 0, Settings::default())
+fn editor(text: &str) -> Editor {
+    Editor::new(RopeText::new(text), 0, Settings::default())
 }
 
-fn press(editor: &mut HeadlessEditor, key: Key) -> super::Pressed {
+fn press(editor: &mut Editor, key: Key) -> super::Pressed {
     editor.press(KeyInput::plain(key, Millis(0)))
 }
 
 /// 文字を 1 つずつ押し（`\r` は Enter）、当てなかった依頼をつなげて返す
-fn requests_of(editor: &mut HeadlessEditor, keys: &str) -> Vec<VimEffect> {
+fn requests_of(editor: &mut Editor, keys: &str) -> Vec<VimEffect> {
     let mut requests = Vec::new();
     for ch in keys.chars() {
         let key = if ch == '\r' {
@@ -30,7 +30,7 @@ fn requests_of(editor: &mut HeadlessEditor, keys: &str) -> Vec<VimEffect> {
 }
 
 /// キーを順に押し、押すたびにだれが受けたかを返す（キーの書き方は [`inputs`]）
-fn keys(editor: &mut HeadlessEditor, keys: &str) -> Vec<Taken> {
+fn keys(editor: &mut Editor, keys: &str) -> Vec<Taken> {
     inputs(keys)
         .into_iter()
         .map(|input| editor.press(input).taken)
@@ -396,7 +396,7 @@ fn control_keys_on_the_command_line_edit_it_like_neovim() {
 // MARK: 保存の前後
 
 /// GUI の保存と同じ順で、終わりに改行を足して保存したことにする（段を切る → 書く → 足す → 段を切る）。保存した版を返す
-fn save_adding_final_newline(editor: &mut HeadlessEditor) -> Revision {
+fn save_adding_final_newline(editor: &mut Editor) -> Revision {
     editor.seal();
     editor.append_final_newline();
     editor.seal()
@@ -409,7 +409,7 @@ fn the_added_final_newline_is_one_step_that_keeps_the_cursor() {
     let mut editor = editor("ab\ncd");
     keys(&mut editor, "jxggl");
     let saved = save_adding_final_newline(&mut editor);
-    let state = |editor: &HeadlessEditor| (editor.text().whole().into_owned(), editor.selection());
+    let state = |editor: &Editor| (editor.text().whole().into_owned(), editor.selection());
     assert_eq!(state(&editor), ("ab\nd\n".into(), 1..1));
     assert_eq!(editor.revision(), saved);
     keys(&mut editor, "u");
@@ -553,7 +553,7 @@ fn measure_a_giant_text() {
     let rope = RopeText::new(&text);
     report("開く（Rope を作る）", started);
     let started = Instant::now();
-    let mut editor = HeadlessEditor::new(rope, 0, Settings::default());
+    let mut editor = Editor::new(rope, 0, Settings::default());
     report("画面のないエディタを作る", started);
     drop(text);
     keys(&mut editor, &format!("{}Gi", rows / 2));

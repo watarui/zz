@@ -1,4 +1,4 @@
-//! IME の変換（[`HeadlessEditor::compose`](crate::vim::HeadlessEditor::compose)・`commit`・`cancel_composition`）。
+//! IME の変換（[`Editor::compose`](crate::vim::Editor::compose)・`commit`・`cancel_composition`）。
 //! 変換中の文字は Vim にも履歴にも伝えず、確定した文字は Vim から見て打った文字になる
 
 use super::Harness;

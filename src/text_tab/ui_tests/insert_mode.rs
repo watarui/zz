@@ -1,6 +1,6 @@
 //! Insert モードの、時間と画面の外からの移動とのつなぎ: `jk` の待ちを GPUI の時計で数えること、Insert モードのまま
 //! 行へ跳んだら入力を区切ること。`jk` で抜ける・自動の字下げ・Tab と Backspace の幅は Core のテスト
-//! （`vim/tests/auto_indent.rs`・`vim/headless/outside_tests.rs` など）。
+//! （`vim/tests/auto_indent.rs`・`vim/editor/outside_tests.rs` など）。
 
 use std::time::Duration;
 

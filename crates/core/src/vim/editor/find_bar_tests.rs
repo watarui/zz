@@ -1,28 +1,28 @@
 //! 画面のないエディタの、検索バーからの入口: 一致を選ぶ・一致を置き換える（Vim には選択が変わったと知らせない）
 
-use super::{Editing, HeadlessEditor, Taken};
+use super::{Editing, Editor, Taken};
 use crate::config::KeyStyle;
 use crate::key::{Key, KeyInput, Millis, Modifier};
 use crate::text::RopeText;
 use crate::vim::{ModeKind, Settings};
 
-fn editor(text: &str) -> HeadlessEditor {
-    HeadlessEditor::new(RopeText::new(text), 0, Settings::default())
+fn editor(text: &str) -> Editor {
+    Editor::new(RopeText::new(text), 0, Settings::default())
 }
 
 /// Vim を切った画面のないエディタ
-fn plain(text: &str) -> HeadlessEditor {
+fn plain(text: &str) -> Editor {
     let mut editor = editor(text);
     editor.set_key_style(KeyStyle::Plain);
     editor
 }
 
-fn text(editor: &HeadlessEditor) -> String {
+fn text(editor: &Editor) -> String {
     editor.text().rope().to_string()
 }
 
 /// キーを順に押す。`<Esc>` と Ctrl の付いた文字（`<C-o>`）は 1 つのキー、ほかは文字
-fn type_keys(editor: &mut HeadlessEditor, keys: &str) {
+fn type_keys(editor: &mut Editor, keys: &str) {
     let mut rest = keys;
     while let Some(first) = rest.chars().next() {
         let (key, modifier, after) = if let Some(after) = rest.strip_prefix("<Esc>") {

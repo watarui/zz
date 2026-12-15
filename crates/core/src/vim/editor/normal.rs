@@ -1,7 +1,7 @@
 //! `:norm キー` と `:g/pattern/norm キー`（[`VimEffect::RunNormal`]）: 行ごとに、Vim にキーを押す（Neovim の
 //! `:normal`）。
 //!
-//! キーは打ったキーと同じく [`HeadlessEditor::dispatch`] で Vim に渡し、依頼を当てる。Vim が受けなかった文字（Insert
+//! キーは打ったキーと同じく [`Editor::dispatch`] で Vim に渡し、依頼を当てる。Vim が受けなかった文字（Insert
 //! モードで打つ文字）は、エディタの打鍵として入れる。押している間は Vim に知らせておき
 //! （[`crate::vim::Vim::normal_keys_started`]）、押したキーをマクロの記録に入れず、開いたコマンドラインを呼ぶ側に
 //! 見せない。
@@ -10,7 +10,7 @@ use crate::key::{Key, KeyInput, Millis, Modifier};
 use crate::text::TextSource as _;
 use crate::vim::{Event, KeptJumps, NormalLines, Reaction, VimEffect};
 
-use super::{Dispatched, Handled, HeadlessEditor, NormalKeys, Taken};
+use super::{Dispatched, Editor, Handled, NormalKeys, Taken};
 
 /// `:norm` が押したキー 1 つのあと、その行の残りのキーを押すか
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -21,7 +21,7 @@ enum Next {
     Stop,
 }
 
-impl HeadlessEditor {
+impl Editor {
     /// `:norm キー`。各行で `{行}G0` のあとにキー `keys` を時刻 `now` に押し、最後に Esc で抜ける（範囲がなければ
     /// 今のカーソルで押す）。キーで行が増えたり減ったりするので、その分だけ次の行をずらす（`lines` は昇順）。
     ///

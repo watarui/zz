@@ -2,32 +2,32 @@
 //! 切り取り）・Vim の外での元に戻す・変更箇所の印の変更を戻す・Vim を切ったときの打鍵・読み取り専用・複数のカーソルの
 //! 打鍵・コマンドラインの読み口と取り消し・Normal モードに戻す
 
-use super::{Editing, GraphemeWrap, HeadlessEditor, RestoredCursor, Taken};
+use super::{Editing, Editor, GraphemeWrap, RestoredCursor, Taken};
 use crate::config::{KeyStyle, TabWidth};
 use crate::key::{Key, KeyInput, Millis, Modifier};
 use crate::text::{RopeText, Selection, Selections, TextChanges, TextSource as _};
 use crate::vim::{CommandLineKind, Event, ModeKind, Settings, Viewport, VisibleLines};
 
-fn editor(text: &str, cursor: usize) -> HeadlessEditor {
-    HeadlessEditor::new(RopeText::new(text), cursor, Settings::default())
+fn editor(text: &str, cursor: usize) -> Editor {
+    Editor::new(RopeText::new(text), cursor, Settings::default())
 }
 
 /// Vim を切った画面のないエディタ
-fn plain(text: &str, cursor: usize) -> HeadlessEditor {
+fn plain(text: &str, cursor: usize) -> Editor {
     let mut editor = editor(text, cursor);
     editor.set_key_style(KeyStyle::Plain);
     editor
 }
 
-fn text(editor: &HeadlessEditor) -> String {
+fn text(editor: &Editor) -> String {
     editor.text().rope().to_string()
 }
 
-fn press(editor: &mut HeadlessEditor, key: Key) -> Taken {
+fn press(editor: &mut Editor, key: Key) -> Taken {
     editor.press(KeyInput::plain(key, Millis(0))).taken
 }
 
-fn press_with(editor: &mut HeadlessEditor, key: Key, modifier: Modifier) -> Taken {
+fn press_with(editor: &mut Editor, key: Key, modifier: Modifier) -> Taken {
     editor
         .press(KeyInput {
             key,
@@ -38,7 +38,7 @@ fn press_with(editor: &mut HeadlessEditor, key: Key, modifier: Modifier) -> Take
 }
 
 /// 文字を 1 つずつ押す（`\u{1b}` は Esc、`\r` は Enter）
-fn type_keys(editor: &mut HeadlessEditor, keys: &str) {
+fn type_keys(editor: &mut Editor, keys: &str) {
     for ch in keys.chars() {
         let key = match ch {
             '\u{1b}' => Key::Escape,
@@ -55,7 +55,7 @@ fn cursors(at: &[usize]) -> Selections {
     Selections::new(all, 0).unwrap()
 }
 
-fn ranges(editor: &HeadlessEditor) -> Vec<std::ops::Range<usize>> {
+fn ranges(editor: &Editor) -> Vec<std::ops::Range<usize>> {
     editor.block_selections()
 }
 
@@ -476,7 +476,7 @@ fn vim_off_leaves_escape_alone() {
 
 // ---- 読み取り専用 ----
 
-fn read_only(text: &str) -> HeadlessEditor {
+fn read_only(text: &str) -> Editor {
     let mut editor = editor(text, 0);
     editor.set_editing(Editing::Blocked);
     editor

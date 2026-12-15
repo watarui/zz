@@ -1,8 +1,8 @@
 //! 外から届く行（`:r` で読んだファイル・外部コマンドの出力と、`:{範囲}!` の出力）を、テキストに当てる。
 //!
 //! ファイルを読むのと外部コマンドを動かすのは呼ぶ側（Shell）。呼ぶ側は、Vim の依頼（[`VimEffect::InsertLines`]・
-//! [`VimEffect::FilterThroughExternal`]）を受けたら、[`HeadlessEditor::incoming_insertion`]・
-//! [`HeadlessEditor::incoming_filter`] で頼みを作って持っておき、届いた中身と一緒に [`HeadlessEditor::receive_lines`]
+//! [`VimEffect::FilterThroughExternal`]）を受けたら、[`Editor::incoming_insertion`]・
+//! [`Editor::incoming_filter`] で頼みを作って持っておき、届いた中身と一緒に [`Editor::receive_lines`]
 //! に渡す。待っている間に打てるので、届いたときに、まだ同じ所に当てられるかを確かめる。
 
 use std::ops::Range;
@@ -15,9 +15,9 @@ use crate::transform::command_output::{
 };
 use crate::vim::VimEffect;
 
-use super::{Editing, HeadlessEditor};
+use super::{Editing, Editor};
 
-/// 外から届く行を当てる頼み（[`HeadlessEditor::receive_lines`]）。頼んだときのテキストを覚えておき、届いたときに、
+/// 外から届く行を当てる頼み（[`Editor::receive_lines`]）。頼んだときのテキストを覚えておき、届いたときに、
 /// 待っている間にテキストが変わっていないかを確かめる
 pub struct IncomingLines(Incoming);
 
@@ -45,7 +45,7 @@ impl IncomingLines {
     }
 }
 
-/// 届いた行を当てた結果（[`HeadlessEditor::receive_lines`]）
+/// 届いた行を当てた結果（[`Editor::receive_lines`]）
 pub enum Received {
     /// 当てた（入力と同じ出力のフィルタは、テキストを変えずに、やり直せる段だけを捨てた）。中身は当てなかった依頼
     Applied(Vec<VimEffect>),
@@ -55,7 +55,7 @@ pub enum Received {
     Blocked,
 }
 
-impl HeadlessEditor {
+impl Editor {
     /// `:r` の依頼（[`VimEffect::InsertLines`] の `at` と `newline_before`）を受けた: 届いた中身を `at` に行として
     /// 差し込む頼みを作る（今のテキストを覚える）
     #[must_use]

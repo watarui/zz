@@ -4,10 +4,10 @@
 //! エディタのどの選択にも当てる。
 //!
 //! 表を引くのは Shell（押したキーを [`Key`] と押していた修飾キーの組 [`Held`] に直してから）。当てるのは、エディタと
-//! して直に打つ状態（Vim を切っているか、Insert・置換モード。[`HeadlessEditor::typing_directly`]）の間だけ。
+//! して直に打つ状態（Vim を切っているか、Insert・置換モード。[`Editor::typing_directly`]）の間だけ。
 //! Vim に渡るキーは、
-//! Vim が受けなかったときだけ当てる（[`HeadlessEditor::press_with`]）。Vim に渡らないキー（Option・Alt の組・Home・
-//! End など）は [`HeadlessEditor::type_editing_key`] で当てる。
+//! Vim が受けなかったときだけ当てる（[`Editor::press_with`]）。Vim に渡らないキー（Option・Alt の組・Home・
+//! End など）は [`Editor::type_editing_key`] で当てる。
 //!
 //! 表に入れないもの: zz がアプリのコマンドとして持つキー（コピー・切り取り・貼り付け・すべてを選ぶ・元に戻す・
 //! やり直す・検索・置換）と、カーソルを上下に足すキー・OS の文字の一覧を出すキー・コードの操作のキー。
@@ -18,7 +18,7 @@
 use std::collections::BTreeSet;
 use std::ops::Range;
 
-use super::{Editing, Erasing, HeadlessEditor, Pressed, Taken};
+use super::{Editing, Editor, Erasing, Pressed, Taken};
 use crate::config::TabWidth;
 use crate::key::{Key, Millis};
 use crate::text::{Edit, RopeText, Selection};
@@ -80,7 +80,7 @@ impl EditingMotion {
         matches!(self, Self::Up | Self::Down | Self::PageUp | Self::PageDown)
     }
 
-    /// エディタの打鍵の矢印・Home・End（[`HeadlessEditor::type_in_editor`] が受けるキー）の動かす先
+    /// エディタの打鍵の矢印・Home・End（[`Editor::type_in_editor`] が受けるキー）の動かす先
     pub(super) const fn of_arrow(key: Key) -> Option<Self> {
         match key {
             Key::Left => Some(Self::Left),
@@ -367,7 +367,7 @@ fn vertical(
     })
 }
 
-impl HeadlessEditor {
+impl Editor {
     /// Vim に渡らない編集のキー `key`（Option・Alt の組・Home・End など。表は [`EditingKey::of`]）を押す: エディタと
     /// して直に打つ状態（[`Self::typing_directly`]）なら当てる。ほかのモード（Normal・Visual・コマンドライン）では
     /// 何もしない（[`Taken::Nobody`]）。テキストを変える操作を止めていれば [`Taken::Blocked`]。IME の変換中なら、

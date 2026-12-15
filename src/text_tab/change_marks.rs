@@ -14,7 +14,7 @@
 //!
 //! 「この変更を戻す」は、印の変更を比べる相手の中身に戻す（確かめない。元に戻す 1 回で戻る）。置き換えは本文の画面が
 //! 出している印から作り（[`crate::text_pane::TextPane::restoration`]）、当てるのは Core の画面のないエディタ
-//! （`HeadlessEditor::restore`）。
+//! （`Editor::restore`）。
 //!
 //! 保存していない変更を残して戻したタブは、比べる相手の保存済みの中身がディスクにしかない。本文の画面が頼んだら
 //! （`PaneEvent::ReadSaved`）、ディスクから読んで返す（[`TextTab::read_saved`]）。HEAD の中身を読むのは `git`。

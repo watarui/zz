@@ -1,10 +1,10 @@
-//! `:norm` と `:g/…/norm`: 画面のないエディタが行ごとにキーを押す（[`super::HeadlessEditor::run_normal`]）。
+//! `:norm` と `:g/…/norm`: 画面のないエディタが行ごとにキーを押す（[`super::Editor::run_normal`]）。
 //! 期待値は Neovim で確かめた（ほかに書いたものを除く）
 
 use crate::key::{Key, KeyInput, Millis};
 use crate::text::TextSource as _;
 use crate::vim::harness::Harness;
-use crate::vim::{CommandLineKind, Editing, HeadlessEditor, ModeKind, Taken, VimEffect};
+use crate::vim::{CommandLineKind, Editing, Editor, ModeKind, Taken, VimEffect};
 
 /// カーソルの行と列（1 から。ステータスバーと同じく、列は行頭からの文字の数。ここで使うテキストにタブはない）
 fn place(vim: &Harness) -> String {
@@ -575,7 +575,7 @@ fn nothing_to_undo_stops_the_keys_of_norm() {
 fn blocked_editing_stops_the_rest_of_a_normal_command() {
     let enter = |vim: &mut Harness| {
         let input = KeyInput::plain(Key::Enter, Millis(1_000));
-        HeadlessEditor::press(vim, input)
+        Editor::press(vim, input)
     };
     let mut vim = Harness::new("|abc def\n");
     vim.set_editing(Editing::Blocked);

@@ -6,7 +6,7 @@
 //! バーの切り替えとは互いに持ち越さない。
 //!
 //! 一致へ動く決まり・オフセット・オペレータの範囲・最後の検索として覚えることは、Core のテスト
-//! （`vim/headless/outside_command_line_tests.rs`・`app/find.rs`）が確かめる。ここでは、テキストのタブのつなぎを
+//! （`vim/editor/outside_command_line_tests.rs`・`app/find.rs`）が確かめる。ここでは、テキストのタブのつなぎを
 //! 確かめる。
 
 use std::sync::Arc;

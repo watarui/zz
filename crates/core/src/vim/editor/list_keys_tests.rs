@@ -2,7 +2,7 @@
 //! 終え）、Tab・Shift-Tab が字下げを変える。置き換えそのものの仕様は `transform::lists`、Vim の Insert モードの経路は
 //! `vim::tests::lists`
 
-use super::{Editing, HeadlessEditor, Taken};
+use super::{Editing, Editor, Taken};
 use crate::config::KeyStyle;
 use crate::key::{Key, KeyInput, Millis, Modifier};
 use crate::text::{RopeText, Selection, Selections};
@@ -10,26 +10,26 @@ use crate::transform::lists::Lists;
 use crate::vim::Settings;
 
 /// Vim を切った、言語が `lists` のエディタ（カーソルは `cursor`）
-fn plain_with(text: &str, cursor: usize, lists: Lists) -> HeadlessEditor {
+fn plain_with(text: &str, cursor: usize, lists: Lists) -> Editor {
     let settings = Settings {
         lists,
         ..Settings::default()
     };
-    let mut editor = HeadlessEditor::new(RopeText::new(text), cursor, settings);
+    let mut editor = Editor::new(RopeText::new(text), cursor, settings);
     editor.set_key_style(KeyStyle::Plain);
     editor
 }
 
 /// Vim を切った、言語が Markdown のエディタ
-fn markdown(text: &str, cursor: usize) -> HeadlessEditor {
+fn markdown(text: &str, cursor: usize) -> Editor {
     plain_with(text, cursor, Lists::Markdown)
 }
 
-fn text(editor: &HeadlessEditor) -> String {
+fn text(editor: &Editor) -> String {
     editor.text().rope().to_string()
 }
 
-fn press(editor: &mut HeadlessEditor, key: Key, modifier: Modifier) -> Taken {
+fn press(editor: &mut Editor, key: Key, modifier: Modifier) -> Taken {
     editor
         .press(KeyInput {
             key,
@@ -40,7 +40,7 @@ fn press(editor: &mut HeadlessEditor, key: Key, modifier: Modifier) -> Taken {
 }
 
 /// キーを順に押す（`<end>` `<down>` `<enter>` `<tab>` `<s-tab>` は 1 つのキー、ほかは文字）
-fn keys(editor: &mut HeadlessEditor, keys: &str) {
+fn keys(editor: &mut Editor, keys: &str) {
     let mut rest = keys;
     while !rest.is_empty() {
         let named = [

@@ -8,13 +8,13 @@
 //! 日本語入力の変換中（marked text がある間）は、呼び出し側がキーを Vim に渡さないこと。
 
 mod comments;
+mod editor;
 mod effect;
 mod engine;
 mod ex;
 pub mod ex_catalog;
 mod format;
 mod guide;
-mod headless;
 mod highlight;
 mod input;
 mod jumplist;
@@ -32,6 +32,10 @@ mod tests;
 /// 今のモード（[`Vim::mode`]）。定義は設定（`config`）からも使えるよう Vim より下の層にあり、
 /// 外からは Vim のモードとしてこの名前で使う
 pub use crate::mode::ModeKind;
+pub use editor::{
+    Editing, EditingKey, EditingMotion, Editor, Erasure, GraphemeWrap, Handled, Held,
+    IncomingLines, Os, Pressed, Received, RestoredCursor, Taken, VimHandled,
+};
 pub use effect::{
     CommandLineKind, InsertSource, NormalLines, Notice, Overwrite, Reaction, ScreenPosition,
     TabRequest, Toggle, VimEffect, VimOption,
@@ -40,10 +44,6 @@ pub(crate) use guide::overview;
 pub use guide::{
     CONTENT_ROWS, GuideContent, GuideEntry, GuideSection, KEY_GUIDE_DELAY, KeyGuide,
     LEADER_GUIDE_DELAY, PREVIEW_WIDTH, Waiting,
-};
-pub use headless::{
-    Editing, EditingKey, EditingMotion, Erasure, GraphemeWrap, Handled, HeadlessEditor, Held,
-    IncomingLines, Os, Pressed, Received, RestoredCursor, Taken, VimHandled,
 };
 pub use highlight::SearchHighlight;
 pub use input::{Event, SelectionHead, View, Viewport, VisibleLines};

@@ -2,13 +2,13 @@
 //! （記号だけの項目では浅くするか終え）、Tab・Shift-Tab で字下げを変える。置き換えは Vim の Insert モードと同じ
 //! [`Lists::key_edit`]（言語が Markdown のときだけ。Vim の設定の `lists`）。
 
-use super::{Editing, HeadlessEditor, Taken};
+use super::{Editing, Editor, Taken};
 use crate::key::{Key, Modifier};
 use crate::text::{Edit, Selections};
 use crate::transform::lists::{Around, Lists};
 use crate::vim::text::VimText;
 
-impl HeadlessEditor {
+impl Editor {
     /// Vim を切っているときの Enter・Tab・Shift-Tab: 主のカーソルの行がリストの項目なら、置き換えを元に戻す 1 回分の
     /// 編集として当て、カーソルを 1 つにして置き換えたあとの所へ置く（ほかのカーソルは消える）。
     /// 止めていれば [`Taken::Blocked`]。ほかのキー・項目でない行・選択がある・言語がリストを続けない・柵で囲んだ

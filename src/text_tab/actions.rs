@@ -94,7 +94,7 @@ impl TextTab {
     }
 
     /// 貼り付け: OS のクリップボードの文字列を貼る（Vim の Normal モードならカーソルの文字の後ろに、ほかは全部の
-    /// 選択を入れ替える。Core の [`zz_core::vim::HeadlessEditor::paste`]）
+    /// 選択を入れ替える。Core の [`zz_core::vim::Editor::paste`]）
     fn paste(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.notices.clear();
         self.prepare(cx);

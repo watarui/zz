@@ -2,7 +2,7 @@
 
 use proptest::prelude::*;
 
-use super::{Editing, HeadlessEditor, IncomingLines, Received};
+use super::{Editing, Editor, IncomingLines, Received};
 use crate::config::KeyStyle;
 use crate::text::{RopeText, Selections, TextSource as _};
 use crate::transform::command_output::TEXT_CHANGED_WHILE_WAITING;
@@ -283,7 +283,7 @@ proptest! {
         content in "[xy\n]{0,6}",
         cursor in 0usize..20,
     ) {
-        let mut editor = HeadlessEditor::new(RopeText::new(&text), 0, Settings::default());
+        let mut editor = Editor::new(RopeText::new(&text), 0, Settings::default());
         editor.set_key_style(KeyStyle::Plain);
         let cursor = crate::text::floor_char_boundary(editor.text(), cursor.min(text.len()));
         let _ = editor.select(&Selections::cursor(cursor));

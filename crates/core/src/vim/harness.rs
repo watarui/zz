@@ -4,7 +4,7 @@
 //! （`test-support` の機能で Shell にも見せるが、Shell のテストは今は使っていない）。
 //! カーソル位置はテキスト中の `|` で表す（`|` 自体はテキストに含めない）。
 //!
-//! 依頼を当てるのは製品の画面のないエディタ（[`HeadlessEditor`]）。[`Harness`] はそれを持ち、
+//! 依頼を当てるのは製品の画面のないエディタ（[`Editor`]）。[`Harness`] はそれを持ち、
 //! テストの書き方（`|` のカーソル・`<Esc>` のキーの書き方・時計・当てなかった依頼をためる欄）で包む。中の欄と
 //! 関数は [`Deref`] 越しに同じ名前で見せる。
 
@@ -12,14 +12,14 @@ use crate::text::TextSource as _;
 use std::ops::{Deref, DerefMut};
 
 use super::state::{Insert, Mode};
-use super::{Event, GraphemeWrap, HeadlessEditor, Reaction, Settings, Taken, VimEffect};
+use super::{Editor, Event, GraphemeWrap, Reaction, Settings, Taken, VimEffect};
 use crate::key::{Key, KeyInput, Millis, Modifier};
 use crate::text::RopeText;
 
-/// 画面のないエディタ（[`HeadlessEditor`]）を、テストの書き方で包んだもの。中の欄と関数は [`Deref`] 越しに
+/// 画面のないエディタ（[`Editor`]）を、テストの書き方で包んだもの。中の欄と関数は [`Deref`] 越しに
 /// 同じ名前で読み書きできる
 pub struct Harness {
-    editor: HeadlessEditor,
+    editor: Editor,
     pub(in crate::vim) now: u64,
     /// 知らせ（文面）
     pub messages: Vec<String>,
@@ -30,7 +30,7 @@ pub struct Harness {
 }
 
 impl Deref for Harness {
-    type Target = HeadlessEditor;
+    type Target = Editor;
 
     fn deref(&self) -> &Self::Target {
         &self.editor
@@ -61,7 +61,7 @@ impl Harness {
         let cursor = marked.find('|').unwrap_or(0);
         let text = RopeText::new(&marked.replacen('|', "", 1));
         Self {
-            editor: HeadlessEditor::new(text, cursor, settings),
+            editor: Editor::new(text, cursor, settings),
             now: 1_000,
             messages: Vec::new(),
             others: Vec::new(),
@@ -120,7 +120,7 @@ impl Harness {
         self.press((Key::Char(ch), Modifier::Control), 10);
     }
 
-    /// 時計を `interval` だけ進めてキーを押す（[`HeadlessEditor::press`]）。Vim が受けたかを
+    /// 時計を `interval` だけ進めてキーを押す（[`Editor::press`]）。Vim が受けたかを
     /// [`Self::last_handled`] に残す（コマンドラインの入力欄が受けたときは変えない）
     pub fn press(&mut self, (key, modifier): (Key, Modifier), interval: u64) {
         self.now += interval;
@@ -143,7 +143,7 @@ impl Harness {
         self.handle(Event::CommandLineSubmitted(input.into()));
     }
 
-    /// Vim に `event` を渡し、返った依頼を当てる（[`HeadlessEditor::handle`]）。当てなかった依頼をためる
+    /// Vim に `event` を渡し、返った依頼を当てる（[`Editor::handle`]）。当てなかった依頼をためる
     pub fn handle(&mut self, event: Event<'_>) -> Reaction {
         let handled = self.editor.handle(event);
         self.collect(handled.requests);

@@ -1,4 +1,4 @@
-//! テキストのタブ（`TextTab`）: Core の画面のないエディタ（`HeadlessEditor`。Vim と本文の型）と付帯情報
+//! テキストのタブ（`TextTab`）: Core の画面のないエディタ（`Editor`。Vim と本文の型）と付帯情報
 //! （`Document`）を持ち、本文の画面（`TextPane`）で描く。
 //!
 //! 編集を当てるのは Core だけで、ここはテキストを変えない。キーを Core のキーに直して渡し（[`keys`]）、返った依頼の
@@ -55,9 +55,7 @@ use zz_core::layout::scroll::SoftWrap;
 use zz_core::layout::view::{IndentGuides, Invisibles};
 use zz_core::text::history::Revision;
 use zz_core::text::{RopeText, TextSource as _};
-use zz_core::vim::{
-    Editing, Event, HeadlessEditor, ModeKind, Pressed, TabRequest, Taken, VimEffect,
-};
+use zz_core::vim::{Editing, Editor, Event, ModeKind, Pressed, TabRequest, Taken, VimEffect};
 
 use crate::find_bar::FindBarView;
 use crate::host::{Host, SessionText, TextVersion, WriteWatches};
@@ -66,7 +64,7 @@ use crate::text_pane::{ChangeBase, Highlight, PaneOptions, Reach, TextPane};
 
 /// テキストのタブ
 pub struct TextTab {
-    editor: HeadlessEditor,
+    editor: Editor,
     document: Document,
     pane: Entity<TextPane>,
     config: AppConfig,
@@ -203,7 +201,7 @@ impl TextTab {
         } = opened;
         let cursor = zz_core::text::floor_char_boundary(&text, cursor.min(text.len()));
         let settings = document.vim_settings(&config, crate::registry::leader(&config));
-        let mut editor = HeadlessEditor::new(text, cursor, settings);
+        let mut editor = Editor::new(text, cursor, settings);
         // 改行で終わっているかを、付帯情報が追い始める（空にしてから入れ直したテキストの保存で、終わりの改行を戻す）
         document.note_text(editor.text());
         // Vim に渡した Event と反応を、ログに書く（`ex.handled`・`ex.ran`・`vim.handled`）

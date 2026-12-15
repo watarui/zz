@@ -1,6 +1,6 @@
 //! Insert モードの改行・Tab・字下げの中の Backspace のあとで、Vim の字下げに合わせる直し。
 //!
-//! 画面のないエディタ（`HeadlessEditor`）が使うのは [`after_line_break_at_cursors`] だけ: 複数のカーソルで改行
+//! 画面のないエディタ（`Editor`）が使うのは [`after_line_break_at_cursors`] だけ: 複数のカーソルで改行
 //! したとき、どのカーソルにも改行と字下げを入れたあと、カーソルごとに改行した行の字下げを消す。カーソルが
 //! 1 つなら、画面のないエディタは Vim が頼む置き換えをそのまま当てる。
 //! 1 つのカーソルの直し（[`after_line_break`]・[`after_tab`]・[`after_indent_backspace`] が返す [`Fixup`]）は、

@@ -6,14 +6,14 @@
 //!
 //! 元に戻す・やり直すは、履歴（[`EditHistory`](crate::text::history::EditHistory)）と段のまとまり
 //! （[`UndoGroups`]）で当て、カーソルは [`TextBuffer::undo`] の返す所と [`Vim::cursor_after_rewind`] で置く。
-//! 編集は当てる直前のカーソル（[`HeadlessEditor::selection()`] の頭）と一緒に記録する。Vim が
+//! 編集は当てる直前のカーソル（[`Editor::selection()`] の頭）と一緒に記録する。Vim が
 //! [`VimEffect::CursorBeforeChange`] で伝えたカーソルは、開いている段のまとまりに預ける
 //! （[`EditHistory::set_cursor_before`](crate::text::history::EditHistory::set_cursor_before)。まとまりの段が覚える）
 //!
 //! Visual モードの選択は、Vim の位置のまま本文の型に入れる（`anchor` は選び始めた文字、`head` は Vim のカーソルの
 //! 文字。矩形選択は行ごとの選択で、主の選択はカーソルの行）。表示の計算は、この選択を
-//! [`HeadlessEditor::selection_shape`] の塗り方で描き、カーソルを主の選択の `head` に描く。Vim に渡す選択と、
-//! 読む関数（[`HeadlessEditor::selection()`] など）が返す範囲は、エディタの形（カーソルの文字の後ろまで・いつも
+//! [`Editor::selection_shape`] の塗り方で描き、カーソルを主の選択の `head` に描く。Vim に渡す選択と、
+//! 読む関数（[`Editor::selection()`] など）が返す範囲は、エディタの形（カーソルの文字の後ろまで・いつも
 //! 前向き・矩形選択は上の行の範囲が先頭）に直したもの
 //!
 //! `:norm` のキーも、ここで押す（[`normal`]）。外から届く行（`:r` の中身・`:{範囲}!` の出力）は、Shell が読んで・
@@ -75,7 +75,7 @@ mod tests;
 ///
 /// 欄は crate の中（Core のテスト）からだけ読み書きする。crate の外は読む口（[`Self::text()`] など）だけを使う
 /// （テキストと元に戻す履歴は、本文の型の中にあり、別々に入れ替えられない）
-pub struct HeadlessEditor {
+pub struct Editor {
     pub(crate) vim: Vim,
     /// テキスト・選択の一覧・元に戻す履歴
     buffer: TextBuffer,
@@ -101,7 +101,7 @@ pub struct HeadlessEditor {
     on_vim: fn(&VimHandled<'_>),
 }
 
-/// Vim に渡した Event 1 つと、その反応（[`HeadlessEditor::on_vim_handled`] の口に渡す）。キーで渡したものも、Vim の外の
+/// Vim に渡した Event 1 つと、その反応（[`Editor::on_vim_handled`] の口に渡す）。キーで渡したものも、Vim の外の
 /// 知らせ（選択が変わった・クリップボードを読んだなど）も、`:norm` が押したキーも、渡すたびに 1 つ。テキストを変える
 /// 操作を止めて Vim を操作の前に戻すときも、戻す前に渡す
 pub struct VimHandled<'a> {
@@ -118,7 +118,7 @@ pub struct VimHandled<'a> {
     pub ran_ex: Option<&'static str>,
 }
 
-/// テキストを変える操作を通すか（[`HeadlessEditor::set_editing`]）。止めるのは、テキストを変える操作と、文字を
+/// テキストを変える操作を通すか（[`Editor::set_editing`]）。止めるのは、テキストを変える操作と、文字を
 /// 打つモード（Insert・置換）に入る操作。カーソルの移動・選択・写すことは通す
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Editing {
@@ -131,7 +131,7 @@ pub enum Editing {
 /// テキストを変える操作を止めた（[`Editing::Blocked`]。何も変えていない）
 struct Blocked;
 
-/// [`HeadlessEditor::dispatch`] で Vim に渡して、依頼を当てた結果
+/// [`Editor::dispatch`] で Vim に渡して、依頼を当てた結果
 struct Dispatched {
     handled: Handled,
     /// Vim がイベントを失敗にしたか（[`Vim::failed`]。依頼を当てる間に Vim に渡す知らせで変わるので、当てる前に
@@ -206,12 +206,12 @@ impl Erasing {
     }
 }
 
-/// 本文の型の選択が、どの形で入っているか（[`HeadlessEditor::form`]）。読む関数は、これを見てエディタの形の範囲に
+/// 本文の型の選択が、どの形で入っているか（[`Editor::form`]）。読む関数は、これを見てエディタの形の範囲に
 /// 直す。Vim のモードからは決められない: Vim の外で置いた選択は、Vim に知らせるまで Visual モードの間も範囲の形で、
 /// Visual モードから開いた検索のコマンドラインは、Vim の選択のあとに検索の一致を選ぶ
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum SelectionForm {
-    /// Visual モードで Vim が選んだ形（[`HeadlessEditor::select_visual`]）。`anchor` は選び始めた文字、`head` は Vim の
+    /// Visual モードで Vim が選んだ形（[`Editor::select_visual`]）。`anchor` は選び始めた文字、`head` は Vim の
     /// カーソルの文字。矩形選択は、矩形に届く行ごとの選択（両端は矩形の左右の端の文字）とカーソルの行の選択で、
     /// 主の選択はカーソルの行
     Visual(VisualKind),
@@ -219,7 +219,7 @@ enum SelectionForm {
     Range,
 }
 
-/// [`HeadlessEditor::handle`] の結果
+/// [`Editor::handle`] の結果
 pub struct Handled {
     /// Vim の反応そのまま（当てた依頼も入っている）
     pub reaction: Reaction,
@@ -227,7 +227,7 @@ pub struct Handled {
     pub requests: Vec<VimEffect>,
 }
 
-/// [`HeadlessEditor::press`] の結果
+/// [`Editor::press`] の結果
 pub struct Pressed {
     pub taken: Taken,
     /// 当てなかった依頼（[`Handled::requests`] と同じ）
@@ -252,7 +252,7 @@ pub enum Taken {
     Blocked,
 }
 
-/// 変更箇所の印の変更を戻したあとのカーソル（[`HeadlessEditor::restore`]）
+/// 変更箇所の印の変更を戻したあとのカーソル（[`Editor::restore`]）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RestoredCursor {
     /// 戻した行の頭（パレットの「この変更を戻す」。カーソルの行の印を戻す）
@@ -319,7 +319,7 @@ fn word_erased(typed: &str) -> usize {
     end
 }
 
-impl HeadlessEditor {
+impl Editor {
     /// Normal モードで、カーソルを `cursor` に置いて始める
     #[must_use]
     pub fn new(text: RopeText, cursor: usize, settings: Settings) -> Self {

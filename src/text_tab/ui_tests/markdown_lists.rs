@@ -2,7 +2,7 @@
 //! Shift-Tab が項目の字下げを変える。Vim の Insert モードと Vim を切っているときの両方の、キーからのつなぎを確かめる。
 //!
 //! 行の置き換えの仕様は `zz_core::transform::lists`、Vim の経路（`.`・マクロ・回数）は Core の `vim::tests::lists`、
-//! Vim を切っているときの経路は Core の `vim::headless::list_keys_tests`。
+//! Vim を切っているときの経路は Core の `vim::editor::list_keys_tests`。
 
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 use zz_core::config::{AppConfig, KeyStyle};

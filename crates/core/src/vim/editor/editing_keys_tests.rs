@@ -6,31 +6,29 @@ use std::ops::Range;
 use proptest::prelude::*;
 use unicode_segmentation::UnicodeSegmentation as _;
 
-use super::{
-    Editing, EditingKey, EditingMotion as Motion, Erasure, HeadlessEditor, Held, Os, Taken,
-};
+use super::{Editing, EditingKey, EditingMotion as Motion, Editor, Erasure, Held, Os, Taken};
 use crate::config::{KeyStyle, TabWidth};
 use crate::key::{Key, KeyInput, Millis, Modifier};
 use crate::text::{RopeText, Selection, Selections, TextSource as _};
 use crate::vim::{ModeKind, Settings, Viewport};
 
-fn editor(text: &str, cursor: usize) -> HeadlessEditor {
-    HeadlessEditor::new(RopeText::new(text), cursor, Settings::default())
+fn editor(text: &str, cursor: usize) -> Editor {
+    Editor::new(RopeText::new(text), cursor, Settings::default())
 }
 
 /// Vim を切った画面のないエディタ
-fn plain(text: &str, cursor: usize) -> HeadlessEditor {
+fn plain(text: &str, cursor: usize) -> Editor {
     let mut editor = editor(text, cursor);
     editor.set_key_style(KeyStyle::Plain);
     editor
 }
 
-fn text(editor: &HeadlessEditor) -> String {
+fn text(editor: &Editor) -> String {
     editor.text().rope().to_string()
 }
 
 /// 全部の選択（`anchor`・`head` の組）
-fn selections(editor: &HeadlessEditor) -> Vec<(usize, usize)> {
+fn selections(editor: &Editor) -> Vec<(usize, usize)> {
     editor
         .buffer()
         .selections()
@@ -41,7 +39,7 @@ fn selections(editor: &HeadlessEditor) -> Vec<(usize, usize)> {
 }
 
 /// 全部のカーソルの位置
-fn heads(editor: &HeadlessEditor) -> Vec<usize> {
+fn heads(editor: &Editor) -> Vec<usize> {
     editor
         .buffer()
         .selections()
@@ -57,7 +55,7 @@ fn cursors(at: &[usize]) -> Selections {
     Selections::new(all, 0).unwrap()
 }
 
-fn type_key(editor: &mut HeadlessEditor, key: EditingKey) -> Taken {
+fn type_key(editor: &mut Editor, key: EditingKey) -> Taken {
     editor.type_editing_key(key).taken
 }
 
@@ -692,7 +690,7 @@ fn text_and_cursors() -> impl Strategy<Value = (String, Vec<usize>)> {
 }
 
 /// 選択の両端（範囲）
-fn ends(editor: &HeadlessEditor) -> Vec<Range<usize>> {
+fn ends(editor: &Editor) -> Vec<Range<usize>> {
     editor
         .buffer()
         .selections()

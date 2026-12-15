@@ -36,7 +36,7 @@ pub enum VimEffect {
     ///
     /// 範囲で頼まない（[`VimEffect::Replace`] にしない）のは、複数のカーソル（本文の型の複数の選択）で打っていると、
     /// どのカーソルの前にも 1 文字目が入っていて、その位置は Vim でなく、画面のないエディタ
-    /// （[`crate::vim::HeadlessEditor`]）しか知らないため
+    /// （[`crate::vim::Editor`]）しか知らないため
     EraseTypedEscape,
     /// Insert モードの Enter: 改行と次の行の字下げはエディタに任せ（エディタの Enter と同じ）、そのあと改行した行の
     /// `strip`（自動で入れたまま何も打たなかった字下げ）を消す。カーソルは新しい行に残す（Vim の 'autoindent' と同じ）。
