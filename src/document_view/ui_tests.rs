@@ -11,7 +11,6 @@ mod change_marks;
 #[cfg(target_os = "linux")]
 mod control_aliases;
 mod external_change;
-mod normal_mode_selection;
 mod read_only_entries;
 mod ruler;
 mod scroll_margin;
@@ -173,42 +172,6 @@ fn message(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> (String, 
             view.notices.shows_error(),
         )
     })
-}
-
-/// 本文の選択（エディタコンポーネントの選択。複数あるときは、最後に動かしたもの）
-fn selected(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> std::ops::Range<usize> {
-    view.read_with(cx, |view, cx| view.editor.read(cx).selected_range())
-}
-
-/// エディタコンポーネントが選択の色で塗る範囲（1 つだけ選んでいるとき。塗らなければ `None`）。描いてから読む
-fn painted(
-    view: &Entity<DocumentView>,
-    cx: &mut VisualTestContext,
-) -> Option<std::ops::Range<usize>> {
-    let ranges: Vec<_> = cx.update(|window, cx| {
-        window.render_frame(cx);
-        let view = view.read(cx);
-        let state = view.editor.read(cx);
-        if !window.is_window_active() || !state.has_selection_focus(window, cx) {
-            return Vec::new();
-        }
-        // 矩形選択は行ごとの範囲、複数の選択（次の同じ語など）はそのすべて
-        let ranges = if view.active_vim_mode() == Some(ModeKind::VisualBlock) {
-            view.vim.block.clone()
-        } else {
-            state
-                .selections()
-                .into_iter()
-                .map(|(range, _)| range)
-                .collect()
-        };
-        ranges
-            .into_iter()
-            .filter(|range| !range.is_empty())
-            .collect()
-    });
-    assert!(ranges.len() <= 1, "{ranges:?}");
-    ranges.into_iter().next()
 }
 
 /// 本文のカーソル（バイトオフセット）

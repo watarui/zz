@@ -1617,6 +1617,7 @@ mod markdown_lists;
 mod measure_large;
 mod menu;
 mod multi_cursor;
+mod normal_mode_selection;
 mod os_notices;
 mod preview;
 mod read_only_entries;
