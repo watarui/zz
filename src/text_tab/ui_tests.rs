@@ -1565,6 +1565,7 @@ mod blink;
 mod change_marks;
 mod compare;
 mod diff_listing;
+mod ex_commands;
 mod find_bar;
 mod git;
 mod looks;

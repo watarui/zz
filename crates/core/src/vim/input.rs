@@ -33,7 +33,7 @@ pub enum Event<'a> {
     /// 直前。Visual モードなら、次に読むクリップボードがその選択なら、Vim のキーで写したときの種類（矩形・文字単位）で
     /// レジスタに入れる。Visual モードでなければ何もしない
     SelectionCopied,
-    /// Shell の `:norm` がキーを押し終えた（押し始めは [`crate::vim::Vim::normal_keys_started`]）。Insert モードの
+    /// `:norm` がキーを押し終えた（押し始めは [`crate::vim::Vim::normal_keys_started`]）。Insert モードの
     /// `Ctrl-O` で打った `:norm` なら、ここで Insert モードへ戻る
     NormalKeysFinished,
 }

@@ -4600,9 +4600,9 @@ fn visual_marks_in_ex_commands_from_normal_mode_are_compared() {
 /// Visual モードから開いた `:`（コマンドラインに `'<,'>` を入れて開く）で実行したコマンドと、`":` と `@:` `@@`
 /// （`'<,'>` の付いたまま覚えるので、`@:` は直前の選択の行にもう一度当たる）。`:` だけの Enter（`'>` の行へ動く）、
 /// `'<,'>` を消して打ったコマンド（選択の始まりの行に当たる）、範囲のまま打ったコマンドのあとのカーソル（選択の
-/// 始まり）も比べる。`:norm` と `:!` は Shell が動かすので、ここでは比べない（`vim/tests/ex_more.rs` の
+/// 始まり）も比べる。`:norm` と `:!` はここでは比べない（`:!` は Shell が動かす。`vim/tests/ex_more.rs` の
 /// `repeating_normal_from_visual_mode_runs_on_the_selected_lines`・`bang_from_visual_mode_filters_the_selected_lines`
-/// が、選んだ行に頼むことを確かめる）
+/// が、選んだ行に当たることを確かめる）
 #[test]
 fn colon_register_after_visual_mode_is_compared() {
     let lines = "|aaa\naaa\naaa\naaa";

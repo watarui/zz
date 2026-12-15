@@ -117,7 +117,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         let Some(one) = self.vim.one_command else {
             return;
         };
-        // `Ctrl-O` で打った `:norm` のキーを Shell が押している間は待つ（押し終えたら [`Event::NormalKeysFinished`]）
+        // `Ctrl-O` で打った `:norm` のキーを押している間は待つ（押し終えたら [`Event::NormalKeysFinished`]）
         if self.vim.normal_depth() > one.normal_depth {
             return;
         }

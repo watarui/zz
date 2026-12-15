@@ -1,6 +1,7 @@
 //! Vim が返した依頼のうち、Core の画面のないエディタが当てなかったもの（テキストに関わらないもの）を実行する。
 //!
-//! `:r`・外部コマンド・`:norm` と `:g`・`:set`（`:set preview` を除く）は、まだこの画面では使えないと知らせる。
+//! `:r`・外部コマンド・`:set`（`:set preview` を除く）は、まだこの画面では使えないと知らせる。`:norm` のキーは、
+//! Core の画面のないエディタが押す。
 
 use gpui_kit::{ClipboardItem, Context, Window};
 use zz_core::app::document::{AfterSave, CloseCheck};
@@ -110,15 +111,15 @@ impl TextTab {
             VimEffect::RunExternal(_) | VimEffect::FilterThroughExternal { .. } => {
                 self.unavailable(":!");
             }
-            VimEffect::RunNormal { .. } => self.unavailable(":normal"),
             // `:set preview` は Markdown でなければ知らせるだけ
             VimEffect::SetOption(VimOption::Preview, toggle) => {
                 self.set_preview(toggle, PreviewCloser::Toggle, window, cx);
             }
             VimEffect::SetOption(..) | VimEffect::SetTabWidth(_) => self.unavailable(":set"),
-            // テキスト・選択・元に戻すの依頼は、Core の画面のないエディタが当てて、ここへは来ない。コマンドラインは
-            // 画面の側の入力欄を使わない（打っている文字は Core が持ち、ステータスバーに出す）
+            // テキスト・選択・元に戻すの依頼と `:norm` は、Core の画面のないエディタが当てて、ここへは来ない。
+            // コマンドラインは画面の側の入力欄を使わない（打っている文字は Core が持ち、ステータスバーに出す）
             VimEffect::OpenCommandLine(_)
+            | VimEffect::RunNormal { .. }
             | VimEffect::MoveCursor(_)
             | VimEffect::Select(_)
             | VimEffect::SelectBlock(_)

@@ -630,85 +630,89 @@ fn a_partial_range_on_a_write_is_refused_with_e140() {
     );
 }
 
+/// 打ってあるコマンドラインを `command` にして確定し、Vim が頼んだ `:norm`（画面のないエディタは、頼まれたキーを
+/// その場で押す）
+fn normal_requested(vim: &mut Harness, command: &str) -> Option<VimEffect> {
+    vim.handle(Event::CommandLineChanged(command.into()));
+    let reaction = vim.handle(Event::CommandLineSubmitted(command.into()));
+    reaction
+        .effects()
+        .iter()
+        .find(|effect| matches!(effect, VimEffect::RunNormal { .. }))
+        .cloned()
+}
+
 /// 範囲があれば各行の行頭から、なければ今のカーソルのまま押す（Neovim と同じ）。Visual モードから開いた `:` は
 /// `'<,'>` が入っているので、選んだ行に押す
 #[test]
 fn normal_runs_keys_on_each_line() {
-    assert_eq!(
-        run("|a\nb\nc", "%norm A;").others,
-        [VimEffect::RunNormal {
-            lines: NormalLines::Starts(vec![0, 1, 2]),
-            keys: "A;".into(),
-            global_jumps: None,
-        }]
-    );
-    assert_eq!(
-        run("a\n|b", "norm! x").others,
-        [VimEffect::RunNormal {
-            lines: NormalLines::Cursor,
-            keys: "x".into(),
-            global_jumps: None,
-        }]
-    );
-    assert_eq!(
-        run("a\n|b", ".norm x").others,
-        [VimEffect::RunNormal {
-            lines: NormalLines::Starts(vec![1]),
-            keys: "x".into(),
-            global_jumps: None,
-        }]
-    );
-    let mut vim = Harness::new("|a\nb\nc");
-    vim.keys("Vj:norm x<CR>");
-    assert_eq!(
-        vim.others,
-        [
-            VimEffect::OpenCommandLine(CommandLineKind::Ex),
-            VimEffect::RunNormal {
-                lines: NormalLines::Starts(vec![0, 1]),
-                keys: "x".into(),
+    let cases = [
+        (
+            "|a\nb\nc",
+            "",
+            "%norm A;",
+            NormalLines::Starts(vec![0, 1, 2]),
+            "A;",
+            "a;\nb;\nc|;",
+        ),
+        ("a\n|b", "", "norm! x", NormalLines::Cursor, "x", "a\n|"),
+        (
+            "a\n|b",
+            "",
+            ".norm x",
+            NormalLines::Starts(vec![1]),
+            "x",
+            "a\n|",
+        ),
+        (
+            "|a\nb\nc",
+            "Vj",
+            "'<,'>norm x",
+            NormalLines::Starts(vec![0, 1]),
+            "x",
+            "\n|\nc",
+        ),
+    ];
+    for (marked, before, command, lines, keys, after) in cases {
+        let mut vim = Harness::new(marked);
+        vim.keys(&format!("{before}:"));
+        assert_eq!(
+            normal_requested(&mut vim, command),
+            Some(VimEffect::RunNormal {
+                lines,
+                keys: keys.into(),
                 global_jumps: None,
-            }
-        ]
-    );
+            }),
+            ":{command}"
+        );
+        assert_eq!(vim.marked(), after, ":{command}");
+        assert_eq!(vim.mode(), ModeKind::Normal, ":{command}");
+    }
 }
 
 /// Visual モードから実行した `:norm` を `@:` で繰り返すと、カーソルの行でなく、直前の Visual モードの選択の行に
-/// もう一度頼む（`":` は `'<,'>norm Ax`。Neovim 0.13 と同じ）
+/// もう一度キーを押す（`":` は `'<,'>norm Ax`。Neovim 0.13 と同じ）
 #[test]
 fn repeating_normal_from_visual_mode_runs_on_the_selected_lines() {
     let mut vim = Harness::new("|a\nb\nc\nd");
-    vim.keys("Vj:norm Ax<CR>G");
-    vim.others.clear();
-    vim.keys("@:");
-    assert_eq!(
-        vim.others,
-        [VimEffect::RunNormal {
-            lines: NormalLines::Starts(vec![0, 1]),
-            keys: "Ax".into(),
-            global_jumps: None,
-        }]
-    );
+    vim.keys("Vj:norm Ax<CR>G@:");
+    assert_eq!(vim.text().whole(), "axx\nbxx\nc\nd");
+    let mut vim = Harness::new("|aaa\naaa\naaa\naaa\n");
+    vim.keys("Vj:norm Ax<CR>G@:");
+    assert_eq!(vim.text().whole(), "aaaxx\naaaxx\naaa\naaa\n");
 }
 
-/// マクロを記録している間に Shell の `:norm` が押すキーは、記録に入れない（入力の始まりも覚えない）。記録に残るのは
-/// 打った `:` と確定した `norm Ax` だけで、再生すると `:norm` をもう一度頼む（Neovim のレジスタは `:norm Ax^M`）。
+/// マクロを記録している間に `:norm` が押すキーは、記録に入れない（入力の始まりも覚えない）。記録に残るのは
+/// 打った `:` と確定した `norm Ax` だけで、再生すると `:norm` をもう一度走らせる（Neovim のレジスタは `:norm Ax^M`）。
 /// `:norm` の中の `q` で始めた記録には、そのあとに打ったキーから残す（Neovim のレジスタは `jAz^[`）
 #[test]
 fn keys_pressed_by_normal_stay_out_of_the_macro_being_recorded() {
     use crate::vim::state::ReplayStep;
 
-    // Shell の `:norm` の代わりに、行のキーを押す
-    let press = |vim: &mut Harness, keys: &str| {
-        vim.vim.normal_keys_started();
-        assert!(vim.vim.pressing_normal());
-        vim.keys(keys);
-        vim.handle(crate::vim::Event::NormalKeysFinished);
-        assert!(!vim.vim.pressing_normal());
-    };
     let mut vim = Harness::new("|a\nb\nc");
     vim.keys("qq:norm Ax<CR>");
-    press(&mut vim, "Ax<Esc>");
+    assert_eq!(vim.marked(), "a|x\nb\nc");
+    assert!(!vim.vim.pressing_normal());
     let recording = vim.vim.memory.macro_recording.clone().unwrap();
     assert_eq!(recording.insert_start, None);
     assert!(
@@ -719,22 +723,11 @@ fn keys_pressed_by_normal_stay_out_of_the_macro_being_recorded() {
         "{:?}",
         recording.steps
     );
-    vim.keys("qj");
-    vim.others.clear();
-    vim.keys("@q");
-    assert_eq!(vim.marked(), "ax\n|b\nc");
-    assert_eq!(
-        vim.others,
-        [VimEffect::RunNormal {
-            lines: NormalLines::Cursor,
-            keys: "Ax".into(),
-            global_jumps: None,
-        }]
-    );
+    vim.keys("qj@q");
+    assert_eq!(vim.marked(), "ax\nb|x\nc");
 
     let mut vim = Harness::new("|a\nb\nc");
     vim.keys(":norm qwAy<CR>");
-    press(&mut vim, "qwAy<Esc>");
     vim.keys("jAz<Esc>qgg@w");
     assert_eq!(vim.marked(), "ay\nbz|z\nc");
 }

@@ -15,8 +15,8 @@
 //! 読む関数（[`HeadlessEditor::selection()`] など）が返す範囲は、エディタの形（カーソルの文字の後ろまで・いつも
 //! 前向き・矩形選択は上の行の範囲が先頭）に直したもの
 //!
-//! 外から届く行（`:r` の中身・`:{範囲}!` の出力）は、Shell が読んで・動かして、届いたものをここで当てる
-//! （[`incoming`]）
+//! `:norm` のキーも、ここで押す（[`normal`]）。外から届く行（`:r` の中身・`:{範囲}!` の出力）は、Shell が読んで・
+//! 動かして、届いたものをここで当てる（[`incoming`]）
 
 use std::ops::Range;
 
@@ -45,6 +45,7 @@ use crate::text::{
 use crate::transform::typing::after_line_break_at_cursors;
 
 mod incoming;
+mod normal;
 
 pub use incoming::{IncomingLines, Received};
 
@@ -52,6 +53,8 @@ pub use incoming::{IncomingLines, Received};
 mod find_bar_tests;
 #[cfg(test)]
 mod incoming_tests;
+#[cfg(test)]
+mod normal_tests;
 #[cfg(test)]
 mod outside_tests;
 #[cfg(test)]
@@ -98,6 +101,25 @@ pub enum Editing {
 
 /// テキストを変える操作を止めた（[`Editing::Blocked`]。何も変えていない）
 struct Blocked;
+
+/// [`HeadlessEditor::dispatch`] で Vim に渡して、依頼を当てた結果
+struct Dispatched {
+    handled: Handled,
+    /// Vim がイベントを失敗にしたか（[`Vim::failed`]。依頼を当てる間に Vim に渡す知らせで変わるので、当てる前に
+    /// 読む）。`:norm` は、キーが失敗したら、その行の残りのキーを押さない
+    failed: bool,
+    /// 当てた `:norm` が押したキーを止めたか
+    normal: NormalKeys,
+}
+
+/// `:norm` が押したキーを、テキストを変える操作として止めたか（[`Editing::Blocked`]）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum NormalKeys {
+    /// 止めなかった（`:norm` を当てなかったときも）
+    Pressed,
+    /// どれかを止めた。`:norm` を走らせたキーを [`Taken::Blocked`] にして、呼ぶ側に止めたと知らせてもらう
+    Blocked,
+}
 
 /// Insert モードで押した、カーソルの前か後ろを消すキー
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -195,7 +217,8 @@ pub enum Taken {
     /// だれも受けなかった（何も変えていない）
     Nobody,
     /// テキストを変える操作なので止めた（[`Editing::Blocked`]。何も変えておらず、Vim も操作の前に戻した。呼ぶ側は
-    /// 止めたことを知らせる）
+    /// 止めたことを知らせる）。`:norm` が押したキーを止めたときは、`:norm` を走らせたキー（確定の Enter・`@:` など）も
+    /// これを返す（止めたキーより前に押したキーの分は、当てたまま）
     Blocked,
 }
 
@@ -970,14 +993,21 @@ impl HeadlessEditor {
                 };
                 let taken = match self.dispatch(Event::Key(input)) {
                     Err(Blocked) => Taken::Blocked,
-                    Ok(Handled {
-                        reaction,
-                        requests: handled,
+                    Ok(Dispatched {
+                        handled:
+                            Handled {
+                                reaction,
+                                requests: handled,
+                            },
+                        normal,
+                        ..
                     }) => {
                         requests = handled;
-                        match reaction {
-                            Reaction::Handled(_) => Taken::Vim,
-                            Reaction::PassThrough => {
+                        match (reaction, normal) {
+                            // `@:` などで走らせた `:norm` のキーを止めた
+                            (_, NormalKeys::Blocked) => Taken::Blocked,
+                            (Reaction::Handled(_), NormalKeys::Pressed) => Taken::Vim,
+                            (Reaction::PassThrough, NormalKeys::Pressed) => {
                                 self.type_in_editor(typed.0, typed.1, &mut requests)
                             }
                         }
@@ -1307,7 +1337,16 @@ impl HeadlessEditor {
             Key::Enter => {
                 let typed = std::mem::take(&mut self.typed_command);
                 match self.dispatch(Event::CommandLineSubmitted(typed.as_str().into())) {
-                    Ok(handled) => handled,
+                    // 確定した `:norm` が押したキーを止めた
+                    Ok(Dispatched {
+                        handled,
+                        normal: NormalKeys::Blocked,
+                        ..
+                    }) => {
+                        requests.extend(handled.requests);
+                        return Taken::Blocked;
+                    }
+                    Ok(dispatched) => dispatched.handled,
                     Err(Blocked) => return Taken::Blocked,
                 }
             }
@@ -1326,15 +1365,18 @@ impl HeadlessEditor {
     /// いて（[`Editing::Blocked`]）、`event` がテキストを変えるなら、何も当てずに Vim を操作の前に戻し、反応は空で返す
     /// （キーなら [`Self::press`] が [`Taken::Blocked`] を返す）
     pub fn handle(&mut self, event: Event<'_>) -> Handled {
-        self.dispatch(event).unwrap_or_else(|Blocked| Handled {
-            reaction: Reaction::Handled(Vec::new()),
-            requests: Vec::new(),
-        })
+        match self.dispatch(event) {
+            Ok(dispatched) => dispatched.handled,
+            Err(Blocked) => Handled {
+                reaction: Reaction::Handled(Vec::new()),
+                requests: Vec::new(),
+            },
+        }
     }
 
     /// [`Self::handle`] の中身。テキストを変える操作を止めたら `Err`（GUI と同じく、Vim を操作の前に戻す。確定した
     /// Ex コマンドを止めたなら、コマンドラインを閉じて Normal モードに戻す）
-    fn dispatch(&mut self, event: Event<'_>) -> Result<Handled, Blocked> {
+    fn dispatch(&mut self, event: Event<'_>) -> Result<Dispatched, Blocked> {
         // IME の変換中なら、今の変換中の文字で先に確定する（打った文字として）。キーでなければ時刻が分からないので、
         // 時刻 0 に打ったことにする（続けて打つキーと、脱出シーケンスにならない）
         let at = match &event {
@@ -1362,6 +1404,8 @@ impl HeadlessEditor {
         // 止めたときに戻せるよう、操作の前の Vim を取っておく（止めるときだけ）
         let before = (self.editing == Editing::Blocked).then(|| self.vim.clone());
         let reaction = self.vim.handle(event, &view);
+        // 依頼を当てる間に Vim に渡す知らせ（元に戻したあとの選択の変化など）で変わる前に読む
+        let failed = self.vim.failed();
         if let (Some(before), Reaction::Handled(effects)) = (before, &reaction) {
             // テキストを変える依頼と、文字を打つモードに入る操作を止める（入ってから打つ文字は Vim を通らない）
             let enters_typing = self.mode().types_text() && !before.mode().types_text();
@@ -1373,13 +1417,14 @@ impl HeadlessEditor {
                 return Err(Blocked);
             }
         }
+        let mut normal = NormalKeys::Pressed;
         if let Reaction::Handled(effects) = &reaction {
             let edits = effects.iter().any(VimEffect::edits_text);
             let mode = Some(self.mode());
             let cut = self.vim.step_cut();
             self.groups
                 .before_effects(self.buffer.history_mut(), mode, edits, cut);
-            self.apply(effects, erasing, &mut requests);
+            normal = self.apply(effects, erasing, at, &mut requests);
             let mode = Some(self.mode());
             self.groups
                 .after_effects(self.buffer.history_mut(), mode, edits, cut);
@@ -1392,7 +1437,11 @@ impl HeadlessEditor {
             None if !self.vim.mode.shows_visual_selection() => self.settle_form(),
             None => {}
         }
-        Ok(Handled { reaction, requests })
+        Ok(Dispatched {
+            handled: Handled { reaction, requests },
+            failed,
+            normal,
+        })
     }
 
     /// Visual モードの選択 `visual` を、Vim の位置のまま本文の型に入れる（[`SelectionForm::Visual`]）: 文字単位・
@@ -1526,15 +1575,19 @@ impl HeadlessEditor {
     ///
     /// Insert モードの打鍵で Vim が主のカーソルにだけ当てる依頼（打った 1 文字目を消す・Tab・字下げの中の
     /// Backspace・改行した行の字下げを消す・`erasing` のキーで主のカーソルの前か後ろを消す）は、複数のカーソルなら、
-    /// どのカーソルにも同じ決まりで当て、どのカーソルも残す
+    /// どのカーソルにも同じ決まりで当て、どのカーソルも残す。
+    ///
+    /// `:norm` のキーは、ここで時刻 `now` に押す（[`Self::run_normal`]）。返すのは、そのキーを止めたか
     fn apply(
         &mut self,
         effects: &[VimEffect],
         erasing: Option<Erasing>,
+        now: Millis,
         requests: &mut Vec<VimEffect>,
-    ) {
+    ) -> NormalKeys {
         // 消す依頼をどのカーソルにも当てたら、続くカーソルの移動は当てない（どのカーソルも残す）
         let mut spread = false;
+        let mut normal = NormalKeys::Pressed;
         for effect in effects {
             let every = self.buffer.selections().as_slice().len() > 1;
             if every && self.apply_at_every_cursor(effect) {
@@ -1595,7 +1648,21 @@ impl HeadlessEditor {
                         .vim
                         .command_line()
                         .map_or_else(String::new, |(_, text)| text.to_string());
-                    requests.push(effect.clone());
+                    // `:norm` が押したキーで開いたものは、呼ぶ側に見せない（その行のキーが終われば取りやめる）
+                    if !self.vim.pressing_normal() {
+                        requests.push(effect.clone());
+                    }
+                }
+                VimEffect::RunNormal {
+                    lines,
+                    keys,
+                    global_jumps,
+                } => {
+                    let pressed =
+                        self.run_normal(lines, keys, global_jumps.clone(), now, requests);
+                    if pressed == NormalKeys::Blocked {
+                        normal = NormalKeys::Blocked;
+                    }
                 }
                 VimEffect::Notify(_)
                 | VimEffect::CopyToClipboard { .. }
@@ -1615,11 +1682,9 @@ impl HeadlessEditor {
                 | VimEffect::InsertLines { .. }
                 | VimEffect::RunExternal(_)
                 | VimEffect::FilterThroughExternal { .. }
-                // `:norm` のキーは押さない。呼ぶ側が押し、押し終えたら [`Event::NormalKeysFinished`] を渡す
-                // （`Ctrl-O` で打った `:norm` は、それまで Insert モードへ戻らない）
-                | VimEffect::RunNormal { .. }
                 | VimEffect::RunApp(_) => requests.push(effect.clone()),
             }
         }
+        normal
     }
 }

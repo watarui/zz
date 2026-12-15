@@ -6,7 +6,7 @@
 
 use super::Harness;
 use crate::text::TextSource as _;
-use crate::vim::{ModeKind, VimEffect};
+use crate::vim::ModeKind;
 
 const LINES: &str = "|a\nb\nc\nd\ne\nf\ng\nh";
 
@@ -272,33 +272,16 @@ fn the_list_keeps_the_last_hundred_places() {
     assert!(vim.vim.failed());
 }
 
-/// `:g/pattern/norm` の中のキーは、飛ぶ移動として覚えない（Shell に頼み、押し終えたら頼みに付けた `''` とジャンプリストに
-/// 戻してもらう。`:norm` だけなら覚える）。`''` は、最初の行の最初のコマンドを打ち終えたときのカーソルが始める前の位置と
-/// 同じなら 1 つ前のもの（Neovim の `checkpcmark`。期待値は Neovim で確かめた）
+/// `:g/pattern/norm` の中のキーは、飛ぶ移動として覚えない（押し終えたら、頼みに付けた `''` とジャンプリストに戻す。
+/// `:norm` だけなら覚える）。`''` は、最初の行の最初のコマンドを打ち終えたときのカーソルが始める前の位置と同じなら
+/// 1 つ前のもの（Neovim の `checkpcmark`。期待値は Neovim で確かめた）
 #[test]
 fn keys_from_global_normal_keep_the_jumps() {
-    let global_jumps = |vim: &Harness| {
-        vim.others.iter().find_map(|effect| match effect {
-            VimEffect::RunNormal { global_jumps, .. } => Some(global_jumps.clone()),
-            _ => None,
-        })
-    };
-    let mut vim = Harness::new(LINES);
-    vim.keys(":%norm G<CR>");
-    assert_eq!(global_jumps(&vim), Some(None));
-    // Shell の代わりに、3 行目から `:g/b/norm jk` を押す。`j` で始めた 3 行目へ戻るので、`''` は `3G` の前の 1 行目。
-    // 最初のコマンドが `k` なら 3 行目のまま。中の `G` は覚えない
+    // 3 行目から `:g/b/norm {first}G` を押す。`j` で始めた 3 行目へ戻るので、`''` は `3G` の前の 1 行目。最初の
+    // コマンドが `k` なら 3 行目のまま。中の `G` は覚えない
     for (first, line) in [("j", 0), ("k", 2)] {
         let mut vim = Harness::new(LINES);
-        vim.keys("3G:g/b/norm jk<CR>");
-        let mut kept = global_jumps(&vim).flatten().expect(":g から頼む");
-        vim.keys("2G0");
-        vim.keys(first);
-        assert!(vim.vim.ended_command());
-        let cursor = vim.selection().start;
-        kept.settle(vim.text(), cursor);
-        vim.keys("G");
-        vim.vim.restore_jumps(kept);
+        vim.keys(&format!("3G:g/b/norm {first}G<CR>"));
         let remembered: Vec<usize> = vim
             .vim
             .memory
@@ -344,7 +327,7 @@ fn a_command_ends_where_neovim_checks_the_context_mark() {
     }
 }
 
-/// Shell の `:norm` の手順: 行のキー（`c)x<Esc>`）を押し終えたら `''` を決め（[`crate::vim::Vim::settle_jump`]）、
+/// `:norm` の手順: 行のキー（`c)x<Esc>`）を押し終えたら `''` を決め（[`crate::vim::Vim::settle_jump`]）、
 /// 次の行へ動くキーの間は取っておいて戻す。抜けたあとのカーソルが `''` と同じなので、`''` は 1 つ前の 3 行目
 /// （決めずに取っておくと、次の行へ動いたあとのカーソルで決め直して 1 行目のまま）
 #[test]
@@ -368,7 +351,7 @@ fn settling_before_the_next_line_keeps_the_settled_context_mark() {
     }
 }
 
-/// 取っておいた飛ぶ前の位置に戻すと、そのあとの飛ぶ移動を忘れる（Shell が `:norm` の行頭へ動くのに使う）
+/// 取っておいた飛ぶ前の位置に戻すと、そのあとの飛ぶ移動を忘れる（`:norm` が行頭へ動くのに使う）
 #[test]
 fn restoring_kept_jumps_forgets_later_jumps() {
     for (keys, line) in [("<C-o>", 0), ("<C-o><C-o>", 0), ("''", 0)] {

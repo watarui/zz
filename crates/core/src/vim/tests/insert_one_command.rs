@@ -292,7 +292,7 @@ fn leaving_with_jk_right_after_coming_back_types_nothing() {
     assert_eq!(vim.marked(), "jxabcd\nej|xf");
 }
 
-/// `Ctrl-O` で打った `:norm` は、Shell がキーを押し終えてから（[`Event::NormalKeysFinished`]）Insert モードへ戻る。
+/// `Ctrl-O` で打った `:norm` は、キーを押し終えてから（[`Event::NormalKeysFinished`]）Insert モードへ戻る。
 /// 戻る所は、ほかのコマンドと同じ決まり（行末で押して最後の文字の上なら行末、`$` のあとは行末）。
 /// 期待値は Neovim 0.13 で確かめた（`feedkeys(…, "tx")`）
 #[test]
@@ -310,10 +310,6 @@ fn normal_typed_after_ctrl_o_comes_back_to_insert_mode() {
     for (before, start, keys, after) in cases {
         let mut vim = Harness::new(before);
         vim.keys(&format!("{start}<C-o>:norm {keys}<CR>"));
-        // Shell の `:norm` の代わりに、キーを押して Esc で終え、押し終えたことを知らせる
-        vim.vim.normal_keys_started();
-        vim.keys(&format!("{keys}<Esc>"));
-        vim.handle(Event::NormalKeysFinished);
         assert_eq!(
             vim.mode(),
             ModeKind::Insert,
@@ -331,9 +327,6 @@ fn ctrl_o_pressed_by_normal_does_not_wait_for_it_to_finish() {
     let mut vim = Harness::new("|ab cd");
     vim.keys("qqi<C-o>dw<Esc>q");
     vim.keys(":norm @q<CR>");
-    vim.vim.normal_keys_started();
-    vim.keys("@q<Esc>");
-    vim.handle(Event::NormalKeysFinished);
     assert_eq!(vim.mode(), ModeKind::Normal);
     assert_eq!(vim.vim.one_command, None);
 }

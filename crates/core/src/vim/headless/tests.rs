@@ -182,7 +182,7 @@ fn a_replacement_that_cannot_be_recorded_is_not_applied() {
             text: "x".into(),
             saved: SavedLines::Changed,
         };
-        editor.apply(&[replace], None, &mut Vec::new());
+        editor.apply(&[replace], None, Millis(0), &mut Vec::new());
         assert_eq!(editor.text().whole(), "abあ\n", "{range:?}");
     }
     assert_eq!((editor.undo_steps(), editor.revision()), (0, before));
@@ -194,7 +194,7 @@ fn breaking_a_line_with_a_strip_out_of_the_text_does_not_panic() {
     let mut editor = editor("ab");
     editor.set_selection(1..1);
     let effect = VimEffect::BreakLine { strip: 0..100 };
-    editor.apply(&[effect], None, &mut Vec::new());
+    editor.apply(&[effect], None, Millis(0), &mut Vec::new());
     assert_eq!(editor.text().whole(), "a\nb");
     assert!(editor.selection().end <= editor.text().whole().len());
 }

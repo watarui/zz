@@ -6,7 +6,8 @@
 //!
 //! 段の区切りは Neovim に合わせる（Vim のキーで動かすときの期待値は `nvim --clean --headless` で確かめたもの）。
 //! Vim を使わないときは、Core の打鍵の自動結合の規則で区切る。後半は、元に戻す・やり直すの入口（キー・メニュー・
-//! ほかの入力欄）と、同じ更新の中の編集と元に戻す（`:norm`・マクロの中の `u`）。
+//! ほかの入力欄）と、同じ更新の中の編集と元に戻す（マクロの中の `u`）。`:norm` の段は Core の
+//! `vim/headless/normal_tests.rs`。
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -572,22 +573,6 @@ fn table_edit_without_vim(cx: &mut TestAppContext) {
     undoes_in_steps(&view, cx, &trail, shortcut_undo, shortcut_redo);
 }
 
-// MARK: `:norm`
-
-/// `:norm` の全部の行で 1 段（Neovim と同じ）
-#[gpui_kit::test]
-fn norm_is_one_step(cx: &mut TestAppContext) {
-    let (view, cx) = open(cx, "a.txt", "a\nb\nc\n", |_| {});
-    keys(cx, ":%norm Ax<enter>");
-    undoes_in_steps(
-        &view,
-        cx,
-        &["ax\nbx\ncx\n", "a\nb\nc\n"],
-        vim_undo,
-        vim_redo,
-    );
-}
-
 // MARK: 複数のカーソル
 
 #[gpui_kit::test]
@@ -817,21 +802,6 @@ fn undoing_a_large_replacement_applies_only_the_change(cx: &mut TestAppContext) 
     assert_eq!(text(&view, cx), lowered);
     assert_eq!(*edits.borrow(), [2, 2, 2]);
     assert_eq!(resynced(&view, cx), 0);
-}
-
-/// `:norm` は行ごとに変化の知らせが来るが、付帯情報などに配るのは全部の行を当てたあとの 1 回
-#[gpui_kit::test]
-fn norm_tells_the_text_change_once(cx: &mut TestAppContext) {
-    let (view, cx) = open(cx, "a.txt", "a\nb\nc\n", |_| {});
-    let generation =
-        |cx: &mut VisualTestContext| view.read_with(cx, |view, _| view.document.generation());
-    let before = generation(cx);
-    keys(cx, ":%norm Ax<enter>");
-    assert_eq!(text(&view, cx), "ax\nbx\ncx\n");
-    assert_eq!(generation(cx), before + 1);
-    keys(cx, "u");
-    assert_eq!(text(&view, cx), "a\nb\nc\n");
-    assert_eq!(generation(cx), before + 2);
 }
 
 /// テキストの変化の知らせを受けて履歴を追いつかせる（今のテキストと履歴の写しを比べる。10 MB で約 1 万の塊）
@@ -1097,25 +1067,7 @@ fn measure_recording_in_a_large_text(cx: &mut TestAppContext) {
     assert_eq!(resynced(&view, cx), 0);
 }
 
-// MARK: 同じ更新の中の編集と元に戻す（`:norm`・マクロの中の `u`）。期待値は Neovim
-
-/// `abc` で `x` のあと `:norm xu` は、`:norm` の中の `x` だけを戻す（前の `x` は戻さない）。続けて `u` で前の `x` を戻す
-#[gpui_kit::test]
-fn norm_x_u_undoes_only_its_own_change(cx: &mut TestAppContext) {
-    let (view, cx) = open(cx, "a.txt", "abc\n", |_| {});
-    keys(cx, "x:norm xu<enter>");
-    assert_eq!(text(&view, cx), "bc\n");
-    keys(cx, "u");
-    assert_eq!(text(&view, cx), "abc\n");
-    keys(cx, "<c-r>");
-    assert_eq!(text(&view, cx), "bc\n");
-    keys(cx, "<c-r>");
-    assert_eq!(
-        text(&view, cx),
-        "c\n",
-        "`:norm` の中で戻した `x` もやり直せる"
-    );
-}
+// MARK: 同じ更新の中の編集と元に戻す（マクロの中の `u`）。期待値は Neovim
 
 /// Vim の何も変えない変更（同じ文字への `r`、行頭の `d0`。`.` で繰り返しても）のあとは、やり直せない（Neovim は
 /// 何も変えなくても段を作り、やり直せる段を捨てる）。何も打たない入力のあとは、やり直せる
@@ -1130,60 +1082,16 @@ fn vim_change_that_changes_nothing_drops_the_steps_to_redo(cx: &mut TestAppConte
     assert_eq!(text(&view, cx), "b\n");
 }
 
-/// 別の行の `:2norm xu` も、その行の `x` だけを戻す（前の行の `x` の位置に文字を入れない）
+/// 戻す段のない `u`・やり直す段のない `Ctrl-R` で、マクロはその行の残りのキーをやめる（Neovim と同じ）。`2u` で
+/// 1 段しかなければ、戻せるだけ戻してやめる（`:norm` の分は Core の `vim/headless/normal_tests.rs`）
 #[gpui_kit::test]
-fn norm_x_u_on_another_line(cx: &mut TestAppContext) {
-    let (view, cx) = open(cx, "a.txt", "ab\ncd\n", |_| {});
-    keys(cx, "x:2norm xu<enter>");
-    assert_eq!(text(&view, cx), "b\ncd\n");
-    keys(cx, "u");
-    assert_eq!(text(&view, cx), "ab\ncd\n");
-}
-
-/// `:norm xux` は `x` 1 回分が残り、`u` 1 回で戻る（`u` のあとの変更は新しい段）
-#[gpui_kit::test]
-fn norm_x_u_x_leaves_one_step(cx: &mut TestAppContext) {
-    let (view, cx) = open(cx, "a.txt", "abc\n", |_| {});
-    keys(cx, "x:norm xux<enter>");
-    assert_eq!(text(&view, cx), "c\n");
-    keys(cx, "u");
-    assert_eq!(text(&view, cx), "bc\n");
-    keys(cx, "u");
-    assert_eq!(text(&view, cx), "abc\n");
-}
-
-/// `:%norm xu` と `:norm ddu` は何も変えない
-#[gpui_kit::test]
-fn norm_with_undo_on_every_line_changes_nothing(cx: &mut TestAppContext) {
-    let (view, cx) = open(cx, "a.txt", "abc\ndef\n", |_| {});
-    keys(cx, ":%norm xu<enter>");
-    assert_eq!(text(&view, cx), "abc\ndef\n");
-    keys(cx, "u");
-    assert_eq!(text(&view, cx), "abc\ndef\n");
-    keys(cx, ":norm ddu<enter>");
-    assert_eq!(text(&view, cx), "abc\ndef\n");
-}
-
-/// 戻す段のない `u`・やり直す段のない `Ctrl-R` で、マクロも `:norm` もその行の残りのキーをやめる（Neovim と同じ）。
-/// `:norm` は次の行へは進む。`2u` で 1 段しかなければ、戻せるだけ戻してやめる。失敗したモーションでも同じ
-#[gpui_kit::test]
-fn nothing_to_undo_stops_a_macro_and_the_keys_of_norm(cx: &mut TestAppContext) {
+fn nothing_to_undo_stops_a_macro(cx: &mut TestAppContext) {
     let cases = [
         ("abc\n", "qauxqu@a", "abc\n"),
         ("abc\n", "qa<c-r>xq@a", "bc\n"),
         ("abc\n", "xqa<c-r>xq@a", "c\n"),
         ("abc\n", "qa:u<enter>xqu@a", "abc\n"),
-        ("abc\n", "x:norm uux<enter>", "abc\n"),
-        ("abc\n", "x:norm 2u<enter>", "abc\n"),
         ("abc\n", "x2u", "abc\n"),
-        ("abc\n", "x:norm 2ux<enter>", "abc\n"),
-        ("abc\nabc\n", ":%norm ux<enter>", "abc\nabc\n"),
-        ("abc\nabc\n", ":g/a/norm ux<enter>", "abc\nabc\n"),
-        (
-            "abc\nabc\n",
-            ":%norm fzx<enter>:%norm $x<enter>",
-            "ab\nab\n",
-        ),
     ];
     for (before, typed, after) in cases {
         let (view, cx) = open(cx, "a.txt", before, |_| {});

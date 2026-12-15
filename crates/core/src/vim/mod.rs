@@ -132,7 +132,7 @@ pub struct Vim {
     ran_ex: Option<&'static str>,
     /// 再生中のマクロの深さ（0 なら再生していない）
     macro_depth: usize,
-    /// Shell の `:norm` が押しているキーの入れ子の深さ（0 なら押していない。[`Vim::normal_keys_started`]）
+    /// `:norm` が押しているキーの入れ子の深さ（0 なら押していない。[`Vim::normal_keys_started`]）
     pressing_normal: usize,
     /// 打ったキーでなく、Neovim が打ち直すキー（`.` と、回数付きの置換モードの打ち直し）を処理している。
     /// 打ち直すキーは、Neovim の既定のキーの割り当て（`<C-W>` を `<C-G>u<C-W>` にするなど）を通らない
@@ -456,25 +456,25 @@ impl Vim {
         self.macro_depth > 0 || self.retyping
     }
 
-    /// Shell の `:norm` がキーを押し始めた（押し終えたら [`Event::NormalKeysFinished`]。マクロの中の `:norm` で
+    /// `:norm` がキーを押し始めた（押し終えたら [`Event::NormalKeysFinished`]。マクロの中の `:norm` で
     /// 入れ子になる）。押している間のキーは、記録中のマクロに入れない（Neovim と同じ。記録に残るのは、打った
     /// `:norm …` の確定だけ）。`:norm` の中の `q` で記録を始める・止めるのは、打ったときと同じ
     pub fn normal_keys_started(&mut self) {
         self.pressing_normal += 1;
     }
 
-    /// Shell の `:norm` がキーを押し終えた（[`Event::NormalKeysFinished`]）
+    /// `:norm` がキーを押し終えた（[`Event::NormalKeysFinished`]）
     fn normal_keys_finished(&mut self) {
         self.pressing_normal = self.pressing_normal.saturating_sub(1);
     }
 
-    /// Shell の `:norm` がキーを押している間か（[`Vim::normal_keys_started`]）
+    /// `:norm` がキーを押している間か（[`Vim::normal_keys_started`]）
     #[must_use]
     pub fn pressing_normal(&self) -> bool {
         self.pressing_normal > 0
     }
 
-    /// Shell の `:norm` が押している深さ（入れ子の数。押していなければ 0）
+    /// `:norm` が押している深さ（入れ子の数。押していなければ 0）
     pub(crate) fn normal_depth(&self) -> usize {
         self.pressing_normal
     }
@@ -504,7 +504,7 @@ impl Vim {
     /// `c)` `cas` などで Insert モードに入って、まだ決めていない `''` を、今のカーソル（`cursor`）で決める: カーソルが
     /// `''` と同じなら 1 つ前の `''` に戻す（Neovim は Insert モードを抜けたときに `checkpcmark` する）。
     ///
-    /// ふだんは Insert モードを抜けたあとの最初のキーで決める。Shell の `:norm` は、各行のキーを押し終えたら
+    /// ふだんは Insert モードを抜けたあとの最初のキーで決める。`:norm` は、各行のキーを押し終えたら
     /// （次の行の行頭へキーで動く前に）呼ぶ。動くキーの間は飛ぶ前の位置を取っておいて戻す（[`Vim::kept_jumps`]）ので、
     /// そこで決めると決めたことまで戻り、次の行のカーソルで決め直してしまう
     pub fn settle_jump<T: TextSource + ?Sized>(&mut self, text: &T, cursor: usize) {
@@ -520,7 +520,7 @@ impl Vim {
     /// などのあとの文字を待っておらず、回数を打ちかけていない。オペレータやレジスタの名前だけを打ったところ（`d` `"a`）も、
     /// Neovim では 1 つのコマンドを終えている（そこで `checkpcmark` する）。
     ///
-    /// Shell の `:g/pattern/norm` が、最初のコマンドのあとで `''` を決めるのに使う（[`KeptJumps::settle`]）
+    /// `:g/pattern/norm` が、最初のコマンドのあとで `''` を決めるのに使う（[`KeptJumps::settle`]）
     #[must_use]
     pub fn ended_command(&self) -> bool {
         matches!(self.mode, Mode::Normal | Mode::Visual(_))
