@@ -31,8 +31,10 @@ use zz_core::git::GitInfo;
 use zz_core::cli::Launch;
 use zz_core::config::NonBlank;
 use zz_core::i18n::Message;
+use zz_core::message;
+use zz_core::user_text::UserText;
 
-use crate::external_command::CommandFailure;
+use crate::external_command::{CommandFailure, External};
 use io_worker::{DataJob, IoWorker, Places, answer_of, merged_answer_of};
 
 mod config_file;
@@ -541,6 +543,65 @@ fn wait_for(writes: &[WriteOutcome], limit: Duration) -> Vec<WriteOutcome> {
 
 /// 外部コマンドの結果（標準出力か、利用者に見せる失敗の理由と終了コード）を待つ Future
 pub type CommandOutput = HostFuture<Result<String, CommandFailure>>;
+
+/// 相対パス（`:e` `:sav` `:r`）・外部コマンド・保存先を尋ねるダイアログの基準にするフォルダ: 今のファイル `file` の
+/// フォルダ。なければ・消えていればホーム、ホームも決まっていなければ `/`。フォルダがあるかは I/O ワーカーで調べる
+/// ので、決まったら届く（文書の画面とテキストのタブが共に使う）
+pub fn base_directory(host: &dyn Host, file: Option<&Path>) -> HostFuture<PathBuf> {
+    let folder = file.and_then(Path::parent).map(Path::to_path_buf);
+    let fallback = host.home_dir().unwrap_or_else(|| PathBuf::from("/"));
+    let Some(folder) = folder else {
+        return Box::pin(std::future::ready(fallback));
+    };
+    let probing = host.probe(&folder);
+    Box::pin(async move {
+        if probing.await.is_folder() {
+            folder
+        } else {
+            fallback
+        }
+    })
+}
+
+/// 書かれた名前（`:e` `:sav` `:r`）をパスにする（[`crate::paths::resolve`]）。相対パスなら、基準のフォルダ
+/// （[`base_directory`]）が届いてから決まる。絶対パス（`~/` も）なら基準のフォルダを調べない（今のファイルの
+/// フォルダのレーンが止まっていても進む）
+pub fn resolve_name(host: &dyn Host, file: Option<&Path>, name: &str) -> HostFuture<PathBuf> {
+    let home = host.home_dir();
+    let named = crate::paths::resolve(name, Path::new(""), home.as_deref());
+    if named.is_absolute() {
+        return Box::pin(std::future::ready(named));
+    }
+    let base = base_directory(host, file);
+    Box::pin(async move { base.await.join(named) })
+}
+
+/// 外部コマンド `command` を、今のファイル `file` の基準のフォルダ（[`base_directory`]）で動かし、`input` を標準入力に
+/// 渡す（`:!` `:r !` `:{範囲}!`。文書の画面とテキストのタブが共に使う）。動かし始めた・終わったことをログに書く
+/// （`external` は使い方。コマンドの文・入力・出力は書かない）。失敗したら、利用者に見せる文（コマンドの文と理由）を
+/// 返す。返した Future を捨てるとプロセスも止まる。作業フォルダが届くまでは動かさない
+pub fn run_external(
+    host: &Arc<dyn Host>,
+    file: Option<&Path>,
+    external: External,
+    command: UserText,
+    input: String,
+) -> HostFuture<Result<String, Message>> {
+    log::debug!(
+        "ex.external_started kind={} input_bytes={}",
+        external.name(),
+        input.len()
+    );
+    let started = Instant::now();
+    let directory = base_directory(host.as_ref(), file);
+    let host = host.clone();
+    Box::pin(async move {
+        let directory = directory.await;
+        let job = host.run_external_command(&command, input, &directory);
+        crate::external_command::finished(job.await, started)
+            .map_err(|error| message!("{}: {}", command.as_str(), error))
+    })
+}
 
 /// ファイルマネージャでの見せ方
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

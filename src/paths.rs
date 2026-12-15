@@ -175,7 +175,7 @@ pub fn abbreviate(path: &Path, home: Option<&Path>) -> String {
 }
 
 /// `:e` `:sav` `:r` に書かれた名前をパスにする。`~/` は `home`（[`crate::host::Host::home_dir`]。なければ `~` のまま）、
-/// 相対パスは `base`（基準のフォルダ。`DocumentView::base_directory`）から
+/// 相対パスは `base`（基準のフォルダ。[`crate::host::base_directory`]）から
 pub fn resolve(name: &str, base: &Path, home: Option<&Path>) -> PathBuf {
     let path = match (name.strip_prefix("~/"), home) {
         (Some(rest), Some(home)) => home.join(rest),

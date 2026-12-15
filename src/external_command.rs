@@ -11,6 +11,7 @@ use crate::login_path::ChildEnv;
 use std::os::unix::process::CommandExt as _;
 use std::path::Path;
 use std::process::Stdio;
+use std::time::Instant;
 
 use smol::io::AsyncWriteExt as _;
 use zz_core::encoding::LineEnding;
@@ -30,6 +31,55 @@ impl CommandFailure {
         Self {
             message: UserText::from(message.into()),
             code,
+        }
+    }
+}
+
+/// 外部コマンドの使い方（ログの `ex.external_started kind=`）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum External {
+    /// `:!コマンド`（出力をステータスバーに出す）
+    Run,
+    /// `:r !コマンド`（出力を差し込む）
+    Read,
+    /// `:{範囲}!コマンド`（範囲を入力に渡し、出力で置き換える）
+    Filter,
+}
+
+impl External {
+    /// ログに書く名前
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Run => "run",
+            Self::Read => "read",
+            Self::Filter => "filter",
+        }
+    }
+}
+
+/// 外部コマンドが終わった（`started` は動かし始めた時）: 成否・終了コード・かかった時間・出力の大きさをログに書き
+/// （成功は debug、失敗は warn。コマンドの文と出力・失敗の文は書かない）、失敗は利用者に見せる文にする
+pub fn finished(
+    result: Result<String, CommandFailure>,
+    started: Instant,
+) -> Result<String, String> {
+    let ms = started.elapsed().as_millis();
+    match result {
+        Ok(output) => {
+            log::debug!(
+                "ex.external_finished ok=true code=0 ms={ms} output_bytes={}",
+                output.len()
+            );
+            Ok(output)
+        }
+        Err(failure) => {
+            log::warn!(
+                "ex.external_finished ok=false code={} ms={ms}",
+                failure
+                    .code
+                    .map_or_else(|| "none".to_string(), |code| code.to_string())
+            );
+            Err(failure.message.into_inner())
         }
     }
 }

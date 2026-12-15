@@ -1,10 +1,11 @@
-//! Vim の Ex コマンドのうち、テキストのタブにつないだもの（`:norm`・`:set`）。
+//! Vim の Ex コマンドのうち、テキストのタブにつないだもの（`:norm`・`:set`・`:r`）。
 //!
 //! 外界は記憶だけの [`MemoryHost`]。外部コマンドは動かさず、結果はテストが渡す。届いた行の当て方と `:norm` の
 //! キーの押し方そのものは、Core のテスト（`vim/headless/incoming_tests.rs`・`normal_tests.rs`）が確かめる。
 //! テキストを変える入口は、読み取り専用のタブで止まることも、入口ごとに確かめる（[`check_read_only`]）。
 
 mod normal;
+mod read;
 mod set;
 
 use std::sync::Arc;
@@ -58,6 +59,25 @@ fn info(text: &str) -> (String, Severity) {
 /// エラーの知らせ
 fn error(text: &str) -> (String, Severity) {
     (text.to_string(), Severity::Error)
+}
+
+/// 描くカーソルの位置
+fn cursor(tab: &Entity<TextTab>, cx: &mut VisualTestContext) -> usize {
+    cx.update(|_, cx| tab.read(cx).text_cursor())
+}
+
+/// 日本語入力で変換している途中か
+fn composing(tab: &Entity<TextTab>, cx: &mut VisualTestContext) -> bool {
+    cx.update(|_, cx| tab.read(cx).editor.composition().is_some())
+}
+
+/// 待っている間にテキストが変わって、当てなかったときの知らせ
+const TEXT_CHANGED: &str = "The text changed while waiting, so the result was not applied";
+
+/// 0 番目の外部コマンドを `output` で終わらせる。読み取り専用で動かさなかったなら何もしない
+fn finish_first(host: &MemoryHost, cx: &mut VisualTestContext, output: &str) {
+    let _ = host.finish_command(0, Ok(output.to_string()));
+    cx.run_until_parked();
 }
 
 // MARK: 読み取り専用

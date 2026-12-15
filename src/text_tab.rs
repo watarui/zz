@@ -5,7 +5,7 @@
 //! うちテキストに関わらないもの（知らせ・閉じる・タブの操作・アプリのコマンド・スクロール・クリップボード）を
 //! 実行する（[`effects`]）。設定の `editor.text_pane` を入れたときだけ、テキストのタブをこれで開く（作るのは
 //! ウインドウ）。保存・ほかで書き換えられたときの読み直し・`:e!` は、文書の画面と同じ決まりでする（[`saving`]・
-//! [`reading`]）。`:set` は [`ex`]。`:r`・外部コマンドは、まだこの画面では使えないと知らせる。
+//! [`reading`]）。`:set`・`:r` は [`ex`]。外部コマンド（`:!`・`:{範囲}!`）は、まだこの画面では使えないと知らせる。
 //!
 //! 言語が Markdown なら、本文の画面の上に、文書の画面と同じプレビューを重ねて出せる（[`preview`]）。CSV / TSV なら、
 //! 本文の画面の代わりに、文書の画面と同じ表を出せる（[`table`]）。
@@ -40,7 +40,7 @@ use std::time::Instant;
 use gpui_kit::{
     App, AppContext as _, BackgroundExecutor, Context, ElementInputHandler, Entity, EventEmitter,
     InteractiveElement as _, IntoElement, ParentElement as _, Render, Styled as _, Subscription,
-    Window, canvas, div,
+    Task, Window, canvas, div,
 };
 use zz_core::app::document::{
     Access, Changes, CloseCheck, Document, DocumentEvent, Location, QueuedSave,
@@ -84,6 +84,9 @@ pub struct TextTab {
     writing: Option<saving::Writing>,
     /// 書いている間・変換の途中に頼まれた、このタブのファイルへの保存
     queued_save: Option<QueuedSave>,
+    /// `:!` `:r !` `:{範囲}!` で動かしている外部コマンド（[`ex`]）。捨てるとプロセスも止まる（タブを閉じたとき・次の
+    /// コマンドを動かしたとき）
+    running_command: Option<Task<()>>,
     /// ステータスバーの位置と選択の要約を、最後に数えた所（描くたびには数え直さない）
     status: status_bar::Counted,
     /// 検索・置換バー
@@ -223,6 +226,7 @@ impl TextTab {
             host,
             writing: None,
             queued_save: None,
+            running_command: None,
             status: status_bar::Counted::default(),
             find,
             body: preview::Body::Text,

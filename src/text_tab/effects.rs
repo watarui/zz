@@ -1,7 +1,7 @@
 //! Vim が返した依頼のうち、Core の画面のないエディタが当てなかったもの（テキストに関わらないもの）を実行する。
 //!
-//! `:set` は [`super::ex`]。`:r`・外部コマンドは、まだこの画面では使えないと知らせる。`:norm` のキーは、Core の
-//! 画面のないエディタが押す。
+//! `:set`・`:r` は [`super::ex`]。外部コマンド（`:!`・`:{範囲}!`）は、まだこの画面では使えないと知らせる。
+//! `:norm` のキーは、Core の画面のないエディタが押す。
 
 use gpui_kit::{ClipboardItem, Context, Window};
 use zz_core::app::document::{AfterSave, CloseCheck, DocumentEvent};
@@ -107,7 +107,11 @@ impl TextTab {
                 self.save_as_name(&name, overwrite, window, cx);
             }
             VimEffect::Revert => self.revert(window, cx),
-            VimEffect::InsertLines { .. } => self.unavailable(":r"),
+            VimEffect::InsertLines {
+                source,
+                at,
+                newline_before,
+            } => self.insert_lines(source, at, newline_before, window, cx),
             VimEffect::RunExternal(_) | VimEffect::FilterThroughExternal { .. } => {
                 self.unavailable(":!");
             }

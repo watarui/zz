@@ -1,6 +1,6 @@
 //! Vim の Ex コマンドのうち、ファイル・外部コマンド・エディタの設定に触れるもの
-//! （`:sav` `:w 名前` `:e!` `:!` `:{範囲}!` `:r !`）と、読み取り専用のタブの保存。`:set` は、テキストのタブの
-//! テスト（`text_tab/ui_tests/ex_commands/set.rs`）が確かめる。
+//! （`:sav` `:w 名前` `:e!` `:!` `:{範囲}!`）と、読み取り専用のタブの保存。`:set` と `:r` は、テキストのタブの
+//! テスト（`text_tab/ui_tests/ex_commands/`）が確かめる。
 //! 行ごとに当てるコマンド（`:m` `:t`）と、`:` のパレットから打つ `:norm` も置く（`:norm` のキーの押し方は Core の
 //! `vim/headless/normal_tests.rs`）。
 //!
@@ -688,91 +688,6 @@ fn filter_output_arriving_while_typing_is_an_undo_step_of_its_own(cx: &mut TestA
     assert_eq!(text(&view, cx), "b\nz\n");
 }
 
-// MARK: `:r !`
-
-/// Insert モードで打っている途中に出力が届いても、出力は打った分とも、そのあとで打つ分とも別の段。カーソルは
-/// 打っている所のまま（差し込んだ最初の行へ動かさない）
-#[gpui_kit::test]
-fn read_command_output_arriving_while_typing_is_an_undo_step_of_its_own(cx: &mut TestAppContext) {
-    let (host, view, cx) = open_with_host(cx, "/w/a.txt", "one\ntwo\n", |_| {});
-    keys(cx, ":r !date<enter>jAabc");
-    assert!(host.finish_command(0, Ok("today\n".to_string())));
-    cx.run_until_parked();
-    assert_eq!(text(&view, cx), "one\ntoday\ntwoabc\n");
-    keys(cx, "x<esc>");
-    assert_eq!(text(&view, cx), "one\ntoday\ntwoabcx\n");
-    keys(cx, "u");
-    assert_eq!(text(&view, cx), "one\ntoday\ntwoabc\n");
-    keys(cx, "u");
-    assert_eq!(text(&view, cx), "one\ntwoabc\n");
-    keys(cx, "u");
-    assert_eq!(text(&view, cx), "one\ntwo\n");
-}
-
-/// 待っている間に差し込む位置より前を書き換えたら、出力は差し込まない（行の途中に入れない）
-#[gpui_kit::test]
-fn read_command_output_is_not_inserted_when_the_text_above_changed_while_waiting(
-    cx: &mut TestAppContext,
-) {
-    let (host, view, cx) = open_with_host(cx, "/w/a.txt", "one\ntwo\n", |_| {});
-    keys(cx, ":r !date<enter>");
-    keys(cx, "x");
-    assert!(host.finish_command(0, Ok("today\n".to_string())));
-    cx.run_until_parked();
-    assert_eq!(text(&view, cx), "ne\ntwo\n");
-    assert_eq!(
-        message(&view, cx),
-        (
-            "The text changed while waiting, so the result was not applied".to_string(),
-            true
-        )
-    );
-}
-
-/// 差し込む位置より後ろを書き換えただけなら、そのまま差し込む
-#[gpui_kit::test]
-fn read_command_output_is_inserted_when_only_the_text_below_changed(cx: &mut TestAppContext) {
-    let (host, view, cx) = open_with_host(cx, "/w/a.txt", "one\ntwo\n", |_| {});
-    keys(cx, ":r !date<enter>");
-    keys(cx, "jx");
-    assert!(host.finish_command(0, Ok("today\n".to_string())));
-    cx.run_until_parked();
-    assert_eq!(text(&view, cx), "one\ntoday\nwo\n");
-}
-
-// MARK: 外部コマンド
-
-/// `:r !` で外部コマンドを動かし、その結果をテストが渡す（外部コマンドは記憶だけの外界が受ける）
-#[gpui_kit::test]
-fn read_command_inserts_the_command_output(cx: &mut TestAppContext) {
-    let (host, view, cx) = open_with_host(cx, "/w/a.txt", "one\n", |_| {});
-    keys(cx, ":r !echo hi<enter>");
-    assert_eq!(host.commands(), ["echo hi"]);
-    assert!(host.finish_command(0, Ok("hi\n".to_string())));
-    cx.run_until_parked();
-    assert_eq!(text(&view, cx), "one\nhi\n");
-    // 失敗はエラーとして知らせ、テキストは変えない
-    keys(cx, ":r !nope<enter>");
-    assert!(host.finish_command(1, Err(CommandFailure::new("not found", Some(127)))));
-    cx.run_until_parked();
-    assert_eq!(text(&view, cx), "one\nhi\n");
-    let (shown, error) = message(&view, cx);
-    assert!(error && shown.contains("not found"), "{shown}");
-}
-
-/// 次のコマンドを動かすと、前のコマンドは止まり、その結果は当たらない
-#[gpui_kit::test]
-fn a_new_command_replaces_the_running_one(cx: &mut TestAppContext) {
-    let (host, view, cx) = open_with_host(cx, "/w/a.txt", "one\n", |_| {});
-    keys(cx, ":r !first<enter>");
-    keys(cx, ":r !second<enter>");
-    // 前のコマンドを待っていた側は、もういない（捨てられて、プロセスも止まる）
-    assert!(!host.finish_command(0, Ok("first\n".to_string())));
-    assert!(host.finish_command(1, Ok("second\n".to_string())));
-    cx.run_until_parked();
-    assert_eq!(text(&view, cx), "one\nsecond\n");
-}
-
 // MARK: `:norm`（`:` のパレット）・`:m` `:t`
 
 /// `:norm` の中で開くコマンドラインのテストで開く本文
@@ -1066,30 +981,6 @@ fn external_commands_are_logged_without_their_text(cx: &mut TestAppContext) {
 /// 変換している途中か
 fn composing(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> bool {
     view.read_with(cx, |view, cx| view.editor.read(cx).is_composing())
-}
-
-/// `:r !` の出力が、日本語入力で変換している途中に届いたら差し込まず、待っている間にテキストが変わったと知らせる
-/// （変換中の文字は履歴に入っていないので、差し込むと変換中の文字と入れ替わる）。変換はそのまま続けられる
-#[gpui_kit::test]
-fn read_bang_output_is_not_inserted_while_composing(cx: &mut TestAppContext) {
-    let (host, view, cx) = open_with_host(cx, "/w/a.txt", "abc\ndef\n", |_| {});
-    keys(cx, ":r !date<enter>");
-    keys(cx, "GA");
-    mark(&view, cx, "ね");
-    assert!(host.finish_command(0, Ok("X\n".to_string())));
-    cx.run_until_parked();
-    assert_eq!(text(&view, cx), "abc\ndefね\n");
-    assert!(composing(&view, cx));
-    assert_eq!(
-        message(&view, cx),
-        (
-            "The text changed while waiting, so the result was not applied".to_string(),
-            true
-        )
-    );
-    commit(&view, cx, "猫");
-    keys(cx, "<esc>");
-    assert_eq!(text(&view, cx), "abc\ndef猫\n");
 }
 
 /// `:{範囲}!` の出力も、変換している途中に届いたら当てない

@@ -5,8 +5,7 @@
 //! 続ける。
 
 use std::ops::Range;
-use std::path::{Path, PathBuf};
-use std::time::Instant;
+use std::path::PathBuf;
 
 use gpui_kit::base::input::RopeExt as _;
 use gpui_kit::{App, Context, Window};
@@ -16,7 +15,8 @@ use zz_core::key::{Key, KeyInput};
 use zz_core::message;
 use zz_core::text::RopeText;
 use zz_core::transform::command_output::{
-    fit_filter_output, inserted_lines, output_preview, still_insertable,
+    TEXT_CHANGED_WHILE_WAITING, fit_filter_output, inserted_lines, moved_through, output_notice,
+    still_insertable,
 };
 use zz_core::user_text::UserText;
 use zz_core::vim::{Event, InsertSource, KeptJumps, ModeKind, NormalLines, Overwrite};
@@ -24,49 +24,20 @@ use zz_core::vim::{Event, InsertSource, KeptJumps, ModeKind, NormalLines, Overwr
 use super::DocumentView;
 use super::editor::TextChange;
 use super::notices::Shown;
-use crate::external_command::CommandFailure;
+use crate::external_command::External;
 use crate::host::{HostFuture, ReadAs};
 use zz_core::app::document::AfterSave;
 
-/// 外部コマンドを待っている間にテキストが変わって、結果を当てなかったときの知らせ（英語）
-const TEXT_CHANGED_WHILE_WAITING: &str =
-    "The text changed while waiting, so the result was not applied";
-
 impl DocumentView {
-    /// 相対パス（`:e` `:sav` `:r`）・外部コマンド・保存先を尋ねるダイアログの基準にするフォルダ（今のファイルの
-    /// フォルダ。なければ・消えていればホーム、ホームも決まっていなければ `/`）。フォルダがあるかは I/O ワーカーで
-    /// 調べるので、決まったら届く（頼んだときのファイルのフォルダで決める）
+    /// 相対パス・外部コマンド・保存先を尋ねるダイアログの基準にするフォルダ（[`crate::host::base_directory`]。
+    /// 頼んだときのファイルのフォルダで決める）
     pub(crate) fn base_directory(&self) -> HostFuture<PathBuf> {
-        let folder = self
-            .document
-            .path()
-            .and_then(Path::parent)
-            .map(Path::to_path_buf);
-        let fallback = self.host.home_dir().unwrap_or_else(|| PathBuf::from("/"));
-        let Some(folder) = folder else {
-            return Box::pin(std::future::ready(fallback));
-        };
-        let probing = self.host.probe(&folder);
-        Box::pin(async move {
-            if probing.await.is_folder() {
-                folder
-            } else {
-                fallback
-            }
-        })
+        crate::host::base_directory(self.host.as_ref(), self.document.path())
     }
 
-    /// `:e` `:sav` `:r` に書かれた名前をパスにする（[`crate::paths::resolve`]）。相対パスなら、基準のフォルダ
-    /// （[`Self::base_directory`]）が届いてから決まる。絶対パス（`~/` も）なら基準のフォルダを調べない（今のファイルの
-    /// フォルダのレーンが止まっていても進む）
+    /// `:e` `:sav` `:r` に書かれた名前をパスにする（[`crate::host::resolve_name`]）
     pub(crate) fn resolve_name(&self, name: &str) -> HostFuture<PathBuf> {
-        let home = self.host.home_dir();
-        let named = crate::paths::resolve(name, Path::new(""), home.as_deref());
-        if named.is_absolute() {
-            return Box::pin(std::future::ready(named));
-        }
-        let base = self.base_directory();
-        Box::pin(async move { base.await.join(named) })
+        crate::host::resolve_name(self.host.as_ref(), self.document.path(), name)
     }
 
     /// 書かれた名前をパスにし（[`Self::resolve_name`]）、届いたら `then` をする（閉じたタブには何もしない）
@@ -301,11 +272,7 @@ impl DocumentView {
             command,
             String::new(),
             |this, output, _, cx| {
-                let preview = output_preview(&output).map_or_else(
-                    || Message::new("(no output)"),
-                    |preview| message!("{}", preview),
-                );
-                this.show_notice(Shown::info(&preview));
+                this.show_notice(Shown::info(&output_notice(&output)));
                 cx.notify();
             },
             window,
@@ -382,8 +349,8 @@ impl DocumentView {
         text.slice(range.start.min(end)..end).to_string()
     }
 
-    /// 外部コマンドを裏で動かし、成功したら `done` を呼ぶ。失敗したらステータスバーに出す。
-    /// 動かし始めた・終わったことをログに書く（`external` は使い方。コマンドの文・入力・出力は書かない）
+    /// 外部コマンドを裏で動かし（[`crate::host::run_external`]）、成功したら `done` を呼ぶ。失敗したらステータスバーに
+    /// 出す
     fn spawn_command(
         &mut self,
         external: External,
@@ -393,33 +360,21 @@ impl DocumentView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        log::debug!(
-            "ex.external_started kind={} input_bytes={}",
-            external.name(),
-            input.len()
-        );
-        let started = Instant::now();
-        let directory = self.base_directory();
         self.show_notice(Shown::info(&message!("Running: {}", command)));
+        let running =
+            crate::host::run_external(&self.host, self.document.path(), external, command, input);
         cx.notify();
-        let host = self.host.clone();
         // 持っておく（`detach` しない）。タブを閉じる・次のコマンドを動かすと捨てられ、プロセスも止まる。
-        // 前のコマンドの結果が、あとから当たることもない。作業フォルダが届くまでは動かさない
+        // 前のコマンドの結果が、あとから当たることもない
         self.vim.run(cx.spawn_in(window, async move |this, cx| {
-            let directory = directory.await;
-            let job = host.run_external_command(&command, input, &directory);
-            let result = finished(job.await, started);
+            let result = running.await;
             let _ = this.update_in(cx, |this, window, cx| {
                 // 終わった。このあとに `.await` はないので、ここで自分を捨てても取り消しにはならない
                 this.vim.finished();
                 match result {
                     Ok(output) => done(this, output, window, cx),
                     Err(error) => {
-                        this.show_notice(Shown::error(&message!(
-                            "{}: {}",
-                            command.as_str(),
-                            error
-                        )));
+                        this.show_notice(Shown::error(&error));
                         cx.notify();
                     }
                 }
@@ -527,60 +482,6 @@ impl DocumentView {
                 &RopeText(self.editor.read(cx).text()),
                 self.shown_cursor(cx),
             );
-        }
-    }
-}
-
-/// 外部コマンドの使い方（ログの `ex.external_started kind=`）
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum External {
-    /// `:!コマンド`（出力をステータスバーに出す）
-    Run,
-    /// `:r !コマンド`（出力を差し込む）
-    Read,
-    /// `:{範囲}!コマンド`（範囲を入力に渡し、出力で置き換える）
-    Filter,
-}
-
-impl External {
-    const fn name(self) -> &'static str {
-        match self {
-            Self::Run => "run",
-            Self::Read => "read",
-            Self::Filter => "filter",
-        }
-    }
-}
-
-/// 外部コマンドが終わった: 成否・終了コード・かかった時間・出力の大きさをログに書き（成功は debug、失敗は warn。
-/// コマンドの文と出力・失敗の文は書かない）、失敗は利用者に見せる文にする
-/// `range` を長さ `inserted` の文字列に置き換えたあとの、`offset` の所（範囲の後ろならずらし、範囲の中なら範囲の頭）
-fn moved_through(offset: usize, range: &Range<usize>, inserted: usize) -> usize {
-    if offset >= range.end {
-        offset - range.len() + inserted
-    } else {
-        offset.min(range.start)
-    }
-}
-
-fn finished(result: Result<String, CommandFailure>, started: Instant) -> Result<String, String> {
-    let ms = started.elapsed().as_millis();
-    match result {
-        Ok(output) => {
-            log::debug!(
-                "ex.external_finished ok=true code=0 ms={ms} output_bytes={}",
-                output.len()
-            );
-            Ok(output)
-        }
-        Err(failure) => {
-            log::warn!(
-                "ex.external_finished ok=false code={} ms={ms}",
-                failure
-                    .code
-                    .map_or_else(|| "none".to_string(), |code| code.to_string())
-            );
-            Err(failure.message.into_inner())
         }
     }
 }
