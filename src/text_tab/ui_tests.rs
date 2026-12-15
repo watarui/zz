@@ -1323,7 +1323,7 @@ fn view_toggles_change_how_the_text_tab_shows_the_text(cx: &mut TestAppContext) 
     assert_ne!(shown(cx), before, "{}", summary(&tab, cx));
 }
 
-// ---- 読み取り専用 ----
+// ---- 読み取り専用（テキストを変える入口ごとに止まることは `read_only_entries`） ----
 
 /// 読み取り専用の無題のタブを、テキストのタブで開く
 fn open_read_only<'a>(
@@ -1340,15 +1340,6 @@ fn open_read_only<'a>(
 
 const BLOCKED: &str = "Cannot edit: the tab is read-only";
 
-/// Vim のキーの編集を止め、止めたと知らせる
-#[gpui_kit::test]
-fn read_only_blocks_vim_keys(cx: &mut TestAppContext) {
-    let (tab, cx) = open_read_only(cx, "abc");
-    keys(cx, "x");
-    assert_eq!(text(&tab, cx), "abc");
-    assert_eq!(message(&tab, cx).as_deref(), Some(BLOCKED));
-}
-
 /// Insert モードに入れず、IME の受け口も登録しない
 #[gpui_kit::test]
 fn read_only_blocks_insert_mode_and_ime(cx: &mut TestAppContext) {
@@ -1362,35 +1353,15 @@ fn read_only_blocks_insert_mode_and_ime(cx: &mut TestAppContext) {
     assert_eq!(text(&tab, cx), "abc");
 }
 
-/// 貼り付けを止める
+/// 切り取りを止めたら、写しもしない（止めて知らせることは、入口の表 `read_only_entries` で確かめる）
 #[gpui_kit::test]
-fn read_only_blocks_paste(cx: &mut TestAppContext) {
-    let (tab, cx) = open_read_only(cx, "abc");
-    set_clipboard(cx, "XY");
-    act(cx, gpui_kit::base::input::Paste);
-    assert_eq!(text(&tab, cx), "abc");
-    assert_eq!(message(&tab, cx).as_deref(), Some(BLOCKED));
-}
-
-/// 切り取りを止め、写しもしない
-#[gpui_kit::test]
-fn read_only_blocks_cut(cx: &mut TestAppContext) {
+fn read_only_cut_keeps_the_clipboard(cx: &mut TestAppContext) {
     let (tab, cx) = open_read_only(cx, "abc");
     set_clipboard(cx, "kept");
     keys(cx, "vl");
     act(cx, gpui_kit::base::input::Cut);
     assert_eq!(text(&tab, cx), "abc");
     assert_eq!(clipboard(cx).as_deref(), Some("kept"));
-    assert_eq!(message(&tab, cx).as_deref(), Some(BLOCKED));
-}
-
-/// アプリの元に戻すを止める
-#[gpui_kit::test]
-fn read_only_blocks_the_undo_command(cx: &mut TestAppContext) {
-    let (tab, cx) = open_read_only(cx, "abc");
-    act(cx, gpui_kit::base::input::Undo);
-    assert_eq!(text(&tab, cx), "abc");
-    assert_eq!(message(&tab, cx).as_deref(), Some(BLOCKED));
 }
 
 /// コピーと移動は通す
@@ -1575,6 +1546,7 @@ mod markdown_lists;
 mod measure_large;
 mod menu;
 mod preview;
+mod read_only_entries;
 mod reveal;
 mod settings;
 mod status_bar;

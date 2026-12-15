@@ -7,10 +7,7 @@ use gpui_kit::{EntityInputHandler as _, TestAppContext};
 use zz_core::app::status_notice::Severity;
 
 use super::super::{ime, text};
-use super::{
-    ReadOnlyEntry, TEXT_CHANGED, check_read_only, composing, cursor, error, finish_first, notice,
-    open, open_in,
-};
+use super::{TEXT_CHANGED, composing, cursor, error, notice, open, open_in};
 use crate::external_command::CommandFailure;
 use crate::host::memory::MemoryHost;
 use crate::test_support::keys;
@@ -139,43 +136,4 @@ fn read_bang_output_is_not_inserted_while_composing(cx: &mut TestAppContext) {
     });
     keys(cx, "<esc>");
     assert_eq!(text(&tab, cx), "abc\ndef猫\n");
-}
-
-// MARK: 読み取り専用
-
-#[gpui_kit::test]
-fn read_only_blocks_reading_a_file_in(cx: &mut TestAppContext) {
-    check_read_only(
-        cx,
-        &ReadOnlyEntry {
-            before: |_, _| {},
-            after: |_, cx| keys(cx, ":r other.txt<enter>"),
-        },
-    );
-}
-
-#[gpui_kit::test]
-fn read_only_blocks_reading_a_command_output_in(cx: &mut TestAppContext) {
-    check_read_only(
-        cx,
-        &ReadOnlyEntry {
-            before: |_, _| {},
-            after: |host, cx| {
-                keys(cx, ":r !date<enter>");
-                finish_first(host, cx, "today\n");
-            },
-        },
-    );
-}
-
-/// 外部コマンドを待っている間に読み取り専用にした: 結果を当てない
-#[gpui_kit::test]
-fn read_only_blocks_a_command_output_that_arrives_later(cx: &mut TestAppContext) {
-    check_read_only(
-        cx,
-        &ReadOnlyEntry {
-            before: |_, cx| keys(cx, ":r !date<enter>"),
-            after: |host, cx| finish_first(host, cx, "today\n"),
-        },
-    );
 }

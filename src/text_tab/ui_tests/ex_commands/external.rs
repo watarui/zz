@@ -6,10 +6,7 @@ use zz_core::vim::ModeKind;
 
 use super::super::super::testing::summary;
 use super::super::{ime, mode, text};
-use super::{
-    BLOCKED, ReadOnlyEntry, TEXT_CHANGED, check_read_only, composing, cursor, error, finish_first,
-    info, notice, open,
-};
+use super::{BLOCKED, TEXT_CHANGED, composing, cursor, error, info, notice, open};
 use crate::actions::ToggleReadOnly;
 use crate::external_command::CommandFailure;
 use crate::test_support::{LogLine, act, capture_log, keys};
@@ -286,32 +283,6 @@ fn external_commands_are_logged_without_their_text(cx: &mut TestAppContext) {
 }
 
 // MARK: 読み取り専用
-
-#[gpui_kit::test]
-fn read_only_blocks_filtering_a_range_through_a_command(cx: &mut TestAppContext) {
-    check_read_only(
-        cx,
-        &ReadOnlyEntry {
-            before: |_, _| {},
-            after: |host, cx| {
-                keys(cx, ":%!tr a-z A-Z<enter>");
-                finish_first(host, cx, "CAT CAT\n");
-            },
-        },
-    );
-}
-
-/// 外部コマンドを待っている間に読み取り専用にした: 結果を当てない
-#[gpui_kit::test]
-fn read_only_blocks_a_filtered_range_that_arrives_later(cx: &mut TestAppContext) {
-    check_read_only(
-        cx,
-        &ReadOnlyEntry {
-            before: |_, cx| keys(cx, ":%!tr a-z A-Z<enter>"),
-            after: |host, cx| finish_first(host, cx, "CAT CAT\n"),
-        },
-    );
-}
 
 /// 読み取り専用なら、`:r !` と `:{範囲}!` は外部コマンドを動かさない（止めて知らせ、コマンドラインは閉じて Normal
 /// モードに戻る）。`:!`（出力を知らせるだけ）は動かす

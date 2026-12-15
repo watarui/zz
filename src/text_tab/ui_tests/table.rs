@@ -6,7 +6,7 @@
 
 use std::sync::Arc;
 
-use gpui_kit::base::input::{Copy, Paste};
+use gpui_kit::base::input::Copy;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{App, Entity, TestAppContext, VisualTestContext};
 use zz_core::app::document::{Document, DocumentEvent, LanguageChoice};
@@ -357,36 +357,7 @@ fn clicking_a_cell_moves_there(cx: &mut TestAppContext) {
     assert_eq!(text(&tab, cx), "a,b,c\nd,e,f\ng,,i\nj,k,l\n");
 }
 
-// MARK: 読み取り専用
-
-#[gpui_kit::test]
-fn read_only_stops_writing_a_cell(cx: &mut TestAppContext) {
-    let (_, tab, cx) = open_table(cx, TABLE, |_| {});
-    act(cx, ToggleReadOnly);
-    keys(cx, "s");
-    assert_eq!(draft(&tab, cx), None);
-    assert_eq!(text(&tab, cx), TABLE);
-    assert_eq!(message(&tab, cx).as_deref(), Some(READ_ONLY));
-}
-
-#[gpui_kit::test]
-fn read_only_stops_deleting_a_row(cx: &mut TestAppContext) {
-    let (_, tab, cx) = open_table(cx, TABLE, |_| {});
-    act(cx, ToggleReadOnly);
-    keys(cx, "dd");
-    assert_eq!(text(&tab, cx), TABLE);
-    assert_eq!(message(&tab, cx).as_deref(), Some(READ_ONLY));
-}
-
-#[gpui_kit::test]
-fn read_only_stops_sorting(cx: &mut TestAppContext) {
-    let (_, tab, cx) = open_table(cx, PEOPLE, |_| {});
-    act(cx, ToggleReadOnly);
-    keys(cx, "jl");
-    act(cx, SortAscending);
-    assert_eq!(text(&tab, cx), PEOPLE);
-    assert_eq!(message(&tab, cx).as_deref(), Some(READ_ONLY));
-}
+// MARK: 読み取り専用（テキストを変える入口ごとに止まることは `read_only_entries`）
 
 #[gpui_kit::test]
 fn read_only_does_not_open_the_sort_bar(cx: &mut TestAppContext) {
@@ -398,15 +369,6 @@ fn read_only_does_not_open_the_sort_bar(cx: &mut TestAppContext) {
         Some(false)
     );
     assert_eq!(message(&tab, cx).as_deref(), Some(READ_ONLY));
-}
-
-#[gpui_kit::test]
-fn read_only_stops_pasting(cx: &mut TestAppContext) {
-    let (_, tab, cx) = open_table(cx, TABLE, |_| {});
-    act(cx, ToggleReadOnly);
-    cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string("x".to_string()));
-    act(cx, Paste);
-    assert_eq!(text(&tab, cx), TABLE);
 }
 
 /// 読み取り専用でも、動く・選ぶ・写すはできる

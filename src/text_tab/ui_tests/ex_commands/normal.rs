@@ -5,7 +5,7 @@ use zz_core::vim::ModeKind;
 
 use super::super::super::testing::summary;
 use super::super::{mode, text};
-use super::{BLOCKED, ReadOnlyEntry, check_read_only, error, notice, open};
+use super::{BLOCKED, error, notice, open};
 use crate::actions::ToggleReadOnly;
 use crate::test_support::{act, clipboard, keys, set_clipboard};
 
@@ -23,17 +23,6 @@ fn norm_tells_the_text_change_once(cx: &mut TestAppContext) {
     keys(cx, "u");
     assert_eq!(text(&tab, cx), "a\nb\nc\n");
     assert_eq!(generation(cx), before + 2);
-}
-
-#[gpui_kit::test]
-fn read_only_blocks_the_norm_command(cx: &mut TestAppContext) {
-    check_read_only(
-        cx,
-        &ReadOnlyEntry {
-            before: |_, _| {},
-            after: |_, cx| keys(cx, ":%norm Ax<enter>"),
-        },
-    );
 }
 
 /// 読み取り専用で `:normal` の編集を止めたら、その行の残りのキーは打たない（`A` を止めたあとの `ye` で、
