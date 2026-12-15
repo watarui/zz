@@ -1594,6 +1594,7 @@ mod base_folder;
 mod blink;
 mod change_mark_press;
 mod change_marks;
+mod clipboard_keys;
 mod command_line;
 mod compare;
 mod control_aliases;

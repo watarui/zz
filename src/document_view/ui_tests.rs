@@ -8,7 +8,6 @@
 
 mod against_core;
 mod change_marks;
-mod clipboard_keys;
 mod column_colors;
 #[cfg(target_os = "linux")]
 mod control_aliases;
@@ -58,7 +57,7 @@ use zz_core::sheet::CellPos;
 use zz_core::vim::ModeKind;
 
 use crate::host::memory::MemoryHost;
-use crate::test_support::{act, clipboard, keys, press, primary, summary};
+use crate::test_support::{act, keys, press, primary, summary};
 
 use super::DocumentView;
 use crate::table_pane::{TableOwner as _, TablePane, cell_id};

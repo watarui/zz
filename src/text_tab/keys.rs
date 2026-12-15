@@ -10,6 +10,7 @@
 use gpui_kit::{App, Context, Keystroke, KeystrokeEvent, Window};
 use zz_core::app::find::FindEvent;
 use zz_core::config::KeyStyle;
+use zz_core::encoding::LineEnding;
 use zz_core::key::{KeyInput, Modifier};
 use zz_core::pattern::Direction;
 use zz_core::text::Selections;
@@ -210,19 +211,20 @@ impl TextTab {
         }
     }
 
-    /// このタブで写したあと・選んだあとに読んでいない OS のクリップボードを読み、Vim のレジスタに渡す
-    /// （`p` が、ほかでコピーしたものを貼るように）
+    /// このタブで写したあと・選んだあとに読んでいない OS のクリップボードを外界から読み、改行を LF にそろえて Vim の
+    /// レジスタに渡す（`p` が、ほかでコピーしたものを貼るように）
     pub(super) fn read_clipboard(&mut self, cx: &mut Context<Self>) {
         if self.clipboard == ClipboardState::Read {
             return;
         }
         self.clipboard = ClipboardState::Read;
-        let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) else {
+        let Some(text) = self.host.read_clipboard(cx) else {
             return;
         };
+        let text = LineEnding::normalize(&text);
         let handled = self
             .editor
-            .handle(Event::ClipboardRead(text.as_str().into()));
+            .handle(Event::ClipboardRead(text.as_ref().into()));
         // クリップボードを読んでもテキストは変わらず、返る依頼もない
         drop(handled);
     }
