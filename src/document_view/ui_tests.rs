@@ -23,7 +23,6 @@ mod find_ruler;
 mod insert_mode;
 mod invisibles;
 mod languages;
-mod large_text;
 mod leader;
 mod markdown_preview;
 mod match_marks;

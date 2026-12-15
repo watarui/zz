@@ -28,19 +28,6 @@ pub(super) struct Applied {
     highlighter: String,
     /// 差し込んだハイライトの、列の色の決め手（配色・設定が変わったら差し込み直す）
     column_colors: ColumnColors,
-    /// 読み直した中身（と JSON を置き直したもの）で全文を置き換えた直後に、エディタコンポーネントが新しい全文を
-    /// 折り返していたか（古い順。置き換えたあとの見た目は折り返しを切る順によらないので、テストで置き換えの途中を
-    /// 確かめる）
-    #[cfg(test)]
-    reloads: Vec<bool>,
-    /// 読み直した中身で全文を置き換えた直後に、エディタコンポーネントに渡してあった言語の名前（古い順。[`Self::reloads`]
-    /// と同じく、置き換えの途中を確かめる）
-    #[cfg(test)]
-    reload_highlighters: Vec<String>,
-    /// 読み込み中のタブに読んだ中身を入れた直後に、エディタコンポーネントがその中身を折り返していたか（古い順。
-    /// [`Self::reloads`] と同じく、入れる途中を確かめる）
-    #[cfg(test)]
-    populates: Vec<bool>,
 }
 
 impl Applied {
@@ -57,12 +44,6 @@ impl Applied {
             language: document.language().clone(),
             highlighter: editor_language(document),
             column_colors,
-            #[cfg(test)]
-            reloads: Vec::new(),
-            #[cfg(test)]
-            reload_highlighters: Vec::new(),
-            #[cfg(test)]
-            populates: Vec::new(),
         }
     }
 
@@ -78,58 +59,11 @@ impl Applied {
         &self.language
     }
 
-    /// エディタコンポーネントに渡した言語の名前（テストで確かめる）
-    #[cfg(test)]
-    pub(super) fn highlighter(&self) -> &str {
-        &self.highlighter
-    }
-
     /// 差し込んだ列の色（テストで確かめる）
     #[cfg(test)]
     pub(super) fn column_colors(&self) -> &ColumnColors {
         &self.column_colors
     }
-
-    /// 読み直した中身で置き換えた直後に、エディタコンポーネントが折り返していたか（古い順。テストで確かめる）
-    #[cfg(test)]
-    pub(super) fn reloads(&self) -> &[bool] {
-        &self.reloads
-    }
-
-    /// 読み直した中身で置き換えた直後に、エディタコンポーネントに渡してあった言語の名前（古い順。テストで確かめる）
-    #[cfg(test)]
-    pub(super) fn reload_highlighters(&self) -> &[String] {
-        &self.reload_highlighters
-    }
-
-    /// 読み直した中身（と JSON を置き直したもの）で置き換えた直後の、エディタコンポーネントの折り返し（折り返して
-    /// いれば、段が行より多い）と、渡してあった言語の名前を覚える
-    #[cfg(test)]
-    pub(super) fn record_reload(&mut self, state: &gpui_kit::component::input::EditorState) {
-        self.reloads.push(wraps(state));
-        self.reload_highlighters
-            .push(state.language_name().to_string());
-    }
-
-    /// 読み込み中のタブに読んだ中身を入れた直後に、エディタコンポーネントが折り返していたか（古い順。テストで
-    /// 確かめる）
-    #[cfg(test)]
-    pub(super) fn populates(&self) -> &[bool] {
-        &self.populates
-    }
-
-    /// 読み込み中のタブに読んだ中身を入れた直後の、エディタコンポーネントの折り返しを覚える
-    #[cfg(test)]
-    pub(super) fn record_populate(&mut self, state: &gpui_kit::component::input::EditorState) {
-        self.populates.push(wraps(state));
-    }
-}
-
-/// エディタコンポーネントが今の中身を折り返しているか（段が行より多い）
-#[cfg(test)]
-fn wraps(state: &gpui_kit::component::input::EditorState) -> bool {
-    let map = state.display_map();
-    map.wrap_row_count() > map.buffer_line_count()
 }
 
 #[cfg(test)]
@@ -242,15 +176,11 @@ impl DocumentView {
                 DocumentEffect::Reload { text } => {
                     let change = TextChange::Reload { text: &text };
                     self.change_text_outside_vim(change, window, cx);
-                    #[cfg(test)]
-                    self.applied.record_reload(self.editor.read(cx));
                     self.vim.machine.text_reloaded();
                 }
                 // 読み込み中のタブに、読んだ中身を入れる（利用者の編集ではないので、元に戻す履歴は入れた中身から始める）
                 DocumentEffect::Populate { text } => {
                     self.populate_text(text.into_inner(), window, cx);
-                    #[cfg(test)]
-                    self.applied.record_populate(self.editor.read(cx));
                 }
                 DocumentEffect::MoveCursor(offset) => self.select(offset..offset, cx),
                 DocumentEffect::CenterCursorLine => {

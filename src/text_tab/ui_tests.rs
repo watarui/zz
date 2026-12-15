@@ -1602,6 +1602,7 @@ mod ex_commands;
 mod external_change;
 mod find_bar;
 mod git;
+mod large_text;
 #[cfg(target_os = "linux")]
 mod linux_edit_keys;
 mod looks;
