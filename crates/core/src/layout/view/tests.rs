@@ -844,3 +844,169 @@ fn indent_guides_skip_wrapped_rows() {
     assert!(list.rows.len() > 2, "{:?}", rows(&list));
     assert_eq!(guides(&list), [(0.0, 20.0, GuideRole::Active)]);
 }
+
+/// 行ごとに決まった飾りを返す読み口（読んだ行を覚えて、見えている行の分だけ読むことを確かめる）
+#[derive(Debug)]
+struct Labels {
+    rows: Vec<RowLabel>,
+    fills: Vec<RangeFill>,
+    read: std::cell::RefCell<Vec<usize>>,
+}
+
+impl Labels {
+    fn new(rows: Vec<RowLabel>, fills: Vec<RangeFill>) -> Self {
+        Self {
+            rows,
+            fills,
+            read: std::cell::RefCell::default(),
+        }
+    }
+}
+
+impl RowLabels for Labels {
+    fn line_count(&self) -> usize {
+        self.rows.len()
+    }
+
+    fn digits(&self) -> crate::layout::row_labels::LabelDigits {
+        crate::layout::row_labels::LabelDigits::default()
+    }
+
+    fn label(&self, line: usize) -> RowLabel {
+        self.read.borrow_mut().push(line);
+        self.rows[line]
+    }
+
+    fn fills(&self, _: Range<usize>) -> Vec<RangeFill> {
+        self.fills.clone()
+    }
+}
+
+fn label(old: Option<usize>, new: Option<usize>) -> RowLabel {
+    use crate::layout::row_labels::{RowBackground, RowSign};
+    let (sign, background) = match (old, new) {
+        (Some(_), None) => (RowSign::Minus, RowBackground::Removed),
+        (None, Some(_)) => (RowSign::Plus, RowBackground::Added),
+        _ => (RowSign::Blank, RowBackground::Plain),
+    };
+    RowLabel {
+        old,
+        new,
+        sign,
+        background,
+    }
+}
+
+/// 行の飾りは、見えている画面の行の分だけ読む。折り返した続きの画面の行にも同じ飾りが入る（背景を塗るため）
+#[test]
+fn row_labels_are_read_only_for_the_visible_rows() {
+    let text = StringText::new(format!("a\n{}\nc\nd\ne", "b".repeat(25)));
+    let selections = selections(&[(0, 0)], 0);
+    let labels = Labels::new(
+        vec![
+            label(Some(1), Some(1)),
+            label(Some(2), None),
+            label(None, Some(2)),
+            label(Some(3), Some(3)),
+            label(Some(4), Some(4)),
+        ],
+        Vec::new(),
+    );
+    let input = ViewInput {
+        row_labels: Some(&labels),
+        ..input(&text, &selections)
+    };
+    let list = render(&input, Scroll::default(), &screen(3, SoftWrap::On));
+    let drawn: Vec<(usize, Option<usize>, Option<RowLabel>)> = list
+        .rows
+        .iter()
+        .map(|row| (row.line, row.number, row.label))
+        .collect();
+    assert_eq!(
+        drawn,
+        [
+            (0, Some(1), Some(label(Some(1), Some(1)))),
+            (1, Some(2), Some(label(Some(2), None))),
+            (1, None, Some(label(Some(2), None))),
+        ]
+    );
+    let mut read = labels.read.borrow().clone();
+    read.sort_unstable();
+    read.dedup();
+    assert_eq!(read, [0, 1], "見えていない行は読まない");
+}
+
+/// 飾りのある行の数より後ろの行と、飾りを渡さない画面には、飾りを入れない
+#[test]
+fn rows_past_the_labels_have_no_label() {
+    let text = StringText::new("a\nb");
+    let selections = selections(&[(0, 0)], 0);
+    let labels = Labels::new(vec![label(Some(1), Some(1))], Vec::new());
+    let labeled = ViewInput {
+        row_labels: Some(&labels),
+        ..input(&text, &selections)
+    };
+    let list = render(&labeled, Scroll::default(), &screen(3, SoftWrap::On));
+    assert_eq!(list.rows[1].label, None);
+    let plain = render(
+        &input(&text, &selections),
+        Scroll::default(),
+        &screen(3, SoftWrap::On),
+    );
+    assert!(plain.rows.iter().all(|row| row.label.is_none()));
+}
+
+/// 範囲の塗りは、画面の行ごとの四角（角は丸めない）。折り返した行は画面の行ごとに分け、見えていない所は入れない
+#[test]
+fn fills_are_rectangles_per_screen_row() {
+    use crate::layout::row_labels::FillKind;
+    let text = StringText::new(format!("ab\n{}\nc\nd", "x".repeat(25)));
+    let selections = selections(&[(0, 0)], 0);
+    let fills = [
+        RangeFill {
+            range: 1..2,
+            kind: FillKind::Removed,
+        },
+        RangeFill {
+            range: 3 + 18..3 + 22,
+            kind: FillKind::Added,
+        },
+        RangeFill {
+            range: 29..29,
+            kind: FillKind::Added,
+        },
+        // 画面の外（3 行の画面で、4 行目）
+        RangeFill {
+            range: 31..32,
+            kind: FillKind::Added,
+        },
+    ];
+    let input = ViewInput {
+        fills: &fills,
+        ..input(&text, &selections)
+    };
+    let list = render(&input, Scroll::default(), &screen(3, SoftWrap::On));
+    let rect = |x: f32, y: f32, width: f32| Rect {
+        x,
+        y,
+        width,
+        height: 20.0,
+    };
+    assert_eq!(
+        list.fills,
+        [
+            FillDraw {
+                kind: FillKind::Removed,
+                rect: rect(10.0, 0.0, 10.0),
+            },
+            FillDraw {
+                kind: FillKind::Added,
+                rect: rect(180.0, 20.0, 20.0),
+            },
+            FillDraw {
+                kind: FillKind::Added,
+                rect: rect(0.0, 40.0, 20.0),
+            },
+        ]
+    );
+}

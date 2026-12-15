@@ -33,6 +33,8 @@ pub(crate) fn input<'a, T: TextSource + ?Sized>(
         invisibles: Invisibles::Hidden,
         indent_guides: IndentGuides::Hidden,
         empty_last_line: EmptyLastLine::Counted,
+        row_labels: None,
+        fills: &[],
     }
 }
 

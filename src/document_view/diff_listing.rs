@@ -14,9 +14,10 @@ use gpui_kit::{
     AnyElement, App, Bounds, ClipboardItem, ContentMask, Context, Hsla, IntoElement as _, Pixels,
     SharedString, Styled, TextAlign, TextRun, Window, canvas, fill, point, px, size,
 };
-use zz_core::app::diff::{LineInfo, LineKind, Listing, change_starts, copy_text, copy_yanked};
+use zz_core::app::diff::{LineInfo, Listing, ListingLabels, change_starts, copy_text, copy_yanked};
 use zz_core::app::document::Document;
 use zz_core::config::AppConfig;
+use zz_core::layout::row_labels::{FillKind, LabelColumns, RowBackground, RowLabels as _, RowSign};
 use zz_core::pattern::Direction;
 use zz_core::text::{RopeText, TextSource as _};
 use zz_core::vim::ModeKind;
@@ -28,27 +29,12 @@ const CELL: f32 = 0.62;
 
 /// 重ねて描く差分の情報
 pub(super) struct DiffMarks {
-    lines: Rc<[LineInfo]>,
+    /// 行ごとの情報と、行番号の欄・記号・行の背景の答え
+    labels: ListingLabels,
     /// 変更の始まりの行（`]c` `[c` の行き先）
     changes: Vec<usize>,
-    /// 変更前 / 変更後の行番号の桁数（その欄を出さないなら 0）
-    old_digits: usize,
-    new_digits: usize,
     /// 変わった文字の装飾（持っている間だけ描かれる）
     _marks: RangeDecorationCollection,
-}
-
-/// 左の余白の中の配置（1 文字分を単位にした位置）
-#[derive(Clone, Copy)]
-struct Columns {
-    /// 変更前の行番号の右端
-    old_right: usize,
-    /// 変更後の行番号の右端
-    new_right: usize,
-    /// `+` `−` の左端
-    sign: usize,
-    /// 全体の幅
-    width: usize,
 }
 
 impl DiffMarks {
@@ -59,26 +45,12 @@ impl DiffMarks {
 
     /// 一覧の `row` 段目（0 始まり）の、ファイルの行番号（1 始まり。[`LineInfo::file_line`]）
     pub(super) fn file_line(&self, row: usize) -> Option<usize> {
-        self.lines.get(row)?.file_line()
+        self.labels.lines().get(row)?.file_line()
     }
 
-    fn columns(&self) -> Columns {
-        // 左端に 1 文字分、欄の間に 1 文字分、記号の左右に 1 文字分ずつ空ける
-        let old_right = 1 + self.old_digits;
-        let new_right = if self.new_digits == 0 {
-            old_right
-        } else if self.old_digits == 0 {
-            1 + self.new_digits
-        } else {
-            old_right + 1 + self.new_digits
-        };
-        let sign = new_right + 1;
-        Columns {
-            old_right,
-            new_right,
-            sign,
-            width: sign + 2,
-        }
+    /// 左の余白の中の配置（1 文字分を単位にした位置）
+    fn columns(&self) -> LabelColumns {
+        LabelColumns::of(self.labels.digits())
     }
 
     /// 左に取る余白の幅
@@ -92,13 +64,6 @@ fn cells(count: usize, font_size: Pixels) -> Pixels {
     #[expect(clippy::cast_precision_loss, reason = "桁数は小さい")]
     let count = count as f32;
     font_size * CELL * count
-}
-
-fn digits(numbers: impl Iterator<Item = Option<usize>>) -> usize {
-    numbers
-        .flatten()
-        .max()
-        .map_or(0, |most| most.to_string().len())
 }
 
 /// 行の種類ごとの色
@@ -125,12 +90,12 @@ impl Colors {
         }
     }
 
-    fn tint(self, kind: LineKind) -> Option<Hsla> {
-        match kind {
-            LineKind::Same => None,
-            LineKind::Added => Some(self.added),
-            LineKind::Removed => Some(self.removed),
-            LineKind::Skipped | LineKind::Filler | LineKind::NoNewline(_) => Some(self.skipped),
+    fn tint(self, background: RowBackground) -> Option<Hsla> {
+        match background {
+            RowBackground::Plain => None,
+            RowBackground::Added => Some(self.added),
+            RowBackground::Removed => Some(self.removed),
+            RowBackground::Marker | RowBackground::Filler => Some(self.skipped),
         }
     }
 }
@@ -159,29 +124,27 @@ impl DocumentView {
             let theme = cx.theme();
             (theme.success.opacity(0.4), theme.danger.opacity(0.4))
         };
-        let marks: Vec<_> = lines
-            .iter()
-            .flat_map(|line| {
-                let color = if line.kind == LineKind::Added {
-                    added
-                } else {
-                    removed
+        let changes = change_starts(&lines);
+        let labels = ListingLabels::new(lines.into());
+        let marks: Vec<_> = labels
+            .fills(0..labels.line_count())
+            .into_iter()
+            .map(|fill| {
+                let color = match fill.kind {
+                    FillKind::Added => added,
+                    FillKind::Removed => removed,
                 };
-                line.changed.iter().map(move |range| {
-                    RangeDecoration::new(range.clone())
-                        .with_style(RangeDecorationStyle::Fill)
-                        .with_color(color)
-                })
+                RangeDecoration::new(fill.range)
+                    .with_style(RangeDecorationStyle::Fill)
+                    .with_color(color)
             })
             .collect();
         let marks = this.editor.update(cx, |state, cx| {
             state.create_range_decorations_collection(marks, cx)
         });
         this.body = Body::DiffListing(DiffMarks {
-            changes: change_starts(&lines),
-            old_digits: digits(lines.iter().map(|line| line.old)),
-            new_digits: digits(lines.iter().map(|line| line.new)),
-            lines: lines.into(),
+            labels,
+            changes,
             _marks: marks,
         });
         // 差分の一覧では行番号を自分で描くので、エディタコンポーネントの行番号を消す
@@ -196,7 +159,7 @@ impl DocumentView {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let diff_marks = self.body.diff_marks()?;
-        let lines = diff_marks.lines.clone();
+        let labels = diff_marks.labels.clone();
         let columns = diff_marks.columns();
         let colors = Colors::new(cx);
         let theme = cx.theme();
@@ -239,11 +202,12 @@ impl DocumentView {
                         Bounds::new(point(left, input.origin.y), size(width, input.size.height));
                     window.with_content_mask(Some(ContentMask { bounds: clip }), |window| {
                         for (row, bounds) in rows {
-                            let Some(line) = lines.get(row) else {
+                            if row >= labels.line_count() {
                                 continue;
-                            };
+                            }
+                            let line = labels.label(row);
                             let top = bounds.origin.y;
-                            if let Some(tint) = colors.tint(line.kind) {
+                            if let Some(tint) = colors.tint(line.background) {
                                 let band =
                                     Bounds::new(point(left, top), size(width, bounds.size.height));
                                 window.paint_quad(fill(band, tint));
@@ -270,16 +234,8 @@ impl DocumentView {
                             if let Some(new) = line.new {
                                 label(new.to_string(), Some(columns.new_right), 0);
                             }
-                            let sign = match line.kind {
-                                LineKind::Added => "+",
-                                LineKind::Removed => "−",
-                                LineKind::Same
-                                | LineKind::Skipped
-                                | LineKind::Filler
-                                | LineKind::NoNewline(_) => "",
-                            };
-                            if !sign.is_empty() {
-                                label(sign.to_string(), None, columns.sign);
+                            if line.sign != RowSign::Blank {
+                                label(line.sign.symbol().to_string(), None, columns.sign);
                             }
                         }
                     });
@@ -321,7 +277,7 @@ pub(super) fn changes_in<'a>(body: &'a Body, change_marks: &'a ChangeMarksView) 
 impl DocumentView {
     /// 差分の一覧の行の情報（ふつうの文書なら `None`）
     pub fn listing_lines(&self) -> Option<Rc<[LineInfo]>> {
-        Some(self.body.diff_marks()?.lines.clone())
+        Some(self.body.diff_marks()?.labels.lines().clone())
     }
 
     /// 変更の始まりの行（[`changes_in`]）
@@ -336,7 +292,7 @@ impl DocumentView {
             return text;
         };
         let listing = RopeText(self.editor.read(cx).text());
-        copy_yanked(&listing, &diff_marks.lines, &text, from)
+        copy_yanked(&listing, diff_marks.labels.lines(), &text, from)
     }
 
     /// 差分の一覧で選んでいる所を、省略の行・空き行を除いてクリップボードに写す。
@@ -356,7 +312,7 @@ impl DocumentView {
         }
         let copied = copy_text(
             &RopeText(self.editor.read(cx).text()),
-            &diff_marks.lines,
+            diff_marks.labels.lines(),
             &pieces,
         );
         cx.write_to_clipboard(ClipboardItem::new_string(copied));

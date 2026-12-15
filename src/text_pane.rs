@@ -571,6 +571,8 @@ impl TextPane {
             invisibles: self.options.invisibles,
             indent_guides: self.options.indent_guides,
             empty_last_line: self.empty_last_line,
+            row_labels: None,
+            fills: &[],
         };
         let shape = |piece: &Piece| {
             let line_start = self.text.line_start(piece.key().line);

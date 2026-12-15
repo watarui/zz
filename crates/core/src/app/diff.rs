@@ -24,8 +24,10 @@ use crate::transform::line_diff::{
     self, Counts, DiffSide, Precision, Row, SideBySide, SplitHalf, UnifiedLine,
 };
 
+mod labels;
 mod rows;
 
+pub use labels::ListingLabels;
 pub use rows::{Anchor, anchor_at, change_row, change_starts, copy_text, copy_yanked, row_of};
 
 /// 並べ方（GitHub と同じ）

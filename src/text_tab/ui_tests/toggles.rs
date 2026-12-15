@@ -56,6 +56,7 @@ fn toggle_line_numbers_action_flips_line_numbers(cx: &mut TestAppContext) {
     let expected = match before {
         LineNumbers::Shown => LineNumbers::Hidden,
         LineNumbers::Hidden => LineNumbers::Shown,
+        LineNumbers::Labeled(_) => unreachable!("ファイルのタブは行の飾りを出さない"),
     };
     assert_eq!(
         options(&tab, cx).line_numbers,

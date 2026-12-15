@@ -21,6 +21,7 @@ use super::indent_guides;
 use super::invisibles::Invisible;
 use super::line::LineLayout;
 use super::outline::{Contour, Span, outline};
+use super::row_labels::{FillKind, RangeFill, RowLabel, RowLabels};
 use super::scroll::{LineRow, Screen, Scroll, SoftWrap};
 use crate::config::CursorBlinking;
 use crate::text::history::EmptyLastLine;
@@ -114,6 +115,11 @@ pub struct ViewInput<'a, T: TextSource + ?Sized> {
     pub indent_guides: IndentGuides,
     /// 改行で終わるテキストの後ろの空の行を、行として描くか（[`drawn_lines`]）
     pub empty_last_line: EmptyLastLine,
+    /// 行の飾り（差分の一覧の行番号の欄・記号・行の背景。なければ `None`）。見えている行の分だけ読む
+    pub row_labels: Option<&'a dyn RowLabels>,
+    /// 本文に塗る範囲（差分の変わった文字。頭の位置の順。見えている行の分）。検索の一致と同じく画面の行ごとに
+    /// 求め、角は丸めない
+    pub fills: &'a [RangeFill],
 }
 
 impl<T: TextSource + ?Sized> ViewInput<'_, T> {
@@ -173,6 +179,9 @@ pub struct RowDraw {
     pub number: Option<usize>,
     /// 描く配置した文字列と、その左端の x（行を測っていなければ空）
     pub pieces: Vec<PieceDraw>,
+    /// 行の飾り（[`ViewInput::row_labels`] があるときだけ）。折り返した続きの画面の行にも、行の背景を塗るために
+    /// 同じ飾りを入れる（欄と記号は、行番号のある画面の行にだけ描く）
+    pub label: Option<RowLabel>,
 }
 
 /// 配置した文字列 1 つを描く位置
@@ -231,6 +240,13 @@ pub struct GuideDraw {
     /// 線の四角（左端が線を引く桁の所。幅は [`GUIDE_WIDTH`]）
     pub rect: Rect,
     pub role: GuideRole,
+}
+
+/// 本文に塗る範囲の、画面の行 1 つ分の四角
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FillDraw {
+    pub kind: FillKind,
+    pub rect: Rect,
 }
 
 /// 不可視文字の記号 1 つ
@@ -368,6 +384,8 @@ pub struct DrawList {
     pub current_line: Option<Rect>,
     pub selections: Vec<Contour>,
     pub matches: Vec<MatchDraw>,
+    /// 本文に塗る範囲（[`ViewInput::fills`] の範囲ごとに、画面の行ごと）
+    pub fills: Vec<FillDraw>,
     pub cursors: Vec<CursorDraw>,
     /// 変換中の文字の下線（変換中の文字の範囲ごとに、画面の行ごと）
     pub composition: Vec<Rect>,
@@ -474,10 +492,14 @@ pub fn view<T: TextSource + ?Sized>(
     };
     let (frame, redraw) = cursor::frame(input.blinking, since_ms);
     DrawList {
-        rows: rows.iter().map(|row| row.draw(edge, screen)).collect(),
+        rows: rows
+            .iter()
+            .map(|row| row.draw(edge, screen, input.row_labels))
+            .collect(),
         current_line: screen_view.current_line(text.line_of(primary_head(input))),
         selections: screen_view.selections(input),
         matches: screen_view.matches(input),
+        fills: screen_view.fills(input.fills),
         cursors: screen_view.cursors(input, frame),
         composition: screen_view.composition(input.composition),
         invisibles: match input.invisibles {
@@ -613,7 +635,8 @@ impl<'a> Row<'a> {
         (inside && local <= self.line_len).then_some(local)
     }
 
-    fn draw(&self, edge: f64, screen: &Screen) -> RowDraw {
+    /// 描く画面の行。行の飾り `labels` があれば、その行の飾りを入れる（飾りのある行の数より後ろの行には入れない）
+    fn draw(&self, edge: f64, screen: &Screen, labels: Option<&dyn RowLabels>) -> RowDraw {
         let pieces = match self.layout {
             None => Vec::new(),
             Some(layout) if layout.is_chunked() => {
@@ -647,6 +670,9 @@ impl<'a> Row<'a> {
             right: self.x(self.bytes.end, screen),
             number: (self.nth == 0).then_some(self.line + 1),
             pieces,
+            label: labels
+                .filter(|labels| self.line < labels.line_count())
+                .map(|labels| labels.label(self.line)),
         }
     }
 
@@ -787,6 +813,31 @@ impl<T: TextSource + ?Sized> ScreenView<'_, '_, T> {
                 contours: self.outline(range, MATCH_RADIUS),
             })
             .filter(|found| !found.contours.is_empty())
+            .collect()
+    }
+
+    /// 本文に塗る範囲の、画面の行ごとの四角（見えている所にかかる範囲だけ。空の範囲は塗らない）
+    fn fills(&self, fills: &[RangeFill]) -> Vec<FillDraw> {
+        let visible = self.visible_bytes();
+        let first = fills.partition_point(|fill| fill.range.end < visible.start);
+        fills[first..]
+            .iter()
+            .take_while(|fill| fill.range.start < visible.end)
+            .filter(|fill| !fill.range.is_empty())
+            .flat_map(|fill| {
+                self.rows.iter().filter_map(move |row| {
+                    let span = row.span(&fill.range, self.screen)?;
+                    Some(FillDraw {
+                        kind: fill.kind,
+                        rect: Rect {
+                            x: span.left,
+                            y: row.y,
+                            width: span.right - span.left,
+                            height: self.screen.line_height,
+                        },
+                    })
+                })
+            })
             .collect()
     }
 
