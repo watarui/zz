@@ -447,6 +447,19 @@ read_only_entries! {
         after: |_, cx| press(cx, "ctrl-v"),
         notifies: true,
     }
+    // Linux の Vim の Insert モードの貼り付けのキー
+    #[cfg(target_os = "linux")]
+    read_only_blocks_ctrl_v_in_insert_mode {
+        file: "a.txt",
+        text: "cat cat\n",
+        configure: with_vim,
+        before: |_, cx| {
+            set_clipboard(cx, "Z");
+            keys(cx, "i");
+        },
+        after: |_, cx| press(cx, "ctrl-v"),
+        notifies: true,
+    }
     #[cfg(target_os = "linux")]
     read_only_blocks_ctrl_y_without_vim {
         file: "a.txt",

@@ -1,7 +1,8 @@
 //! Linux の、本文のコピー・切り取り・貼り付け・すべてを選ぶ・やり直すのキー（`Ctrl-C`・`Ctrl-X`・`Ctrl-V`・`Ctrl-A`・
 //! `Ctrl-Y`）。文書の画面ではエディタコンポーネントが受けていたキーで、テキストのタブでは、Vim を切っている間だけ
 //! アプリのコマンドの割り当て（Vim を切っている本文の文脈）で受ける。Vim を使っている間は、どれも Vim のキーのまま
-//! （矩形選択・数を増やす・減らす・スクロール・取り消し）。
+//! （矩形選択・数を増やす・減らす・スクロール・取り消し）。ただし、Vim が受けない Insert モードの `Ctrl-V` は、
+//! 貼り付けの割り当て（Insert モードの本文の文脈）で受ける。
 //!
 //! キーは Linux のものなので、このモジュールは Linux でだけ動く。入口ごとに 1 本のテストにする。
 
@@ -119,4 +120,21 @@ fn with_vim_ctrl_y_does_not_redo(cx: &mut TestAppContext) {
     assert_eq!(text(&tab, cx), "abc");
     press(cx, "ctrl-y");
     assert_eq!(text(&tab, cx), "abc", "{}", summary(&tab, cx));
+}
+
+// ---- Vim の Insert モードの Ctrl-V は、貼り付け ----
+
+#[gpui_kit::test]
+fn with_vim_ctrl_v_pastes_in_insert_mode(cx: &mut TestAppContext) {
+    let (_, tab, cx) = open_text(cx, "abcd\n  efgh\nij\nklmn\n");
+    set_clipboard(cx, "XY");
+    keys(cx, "i");
+    press(cx, "ctrl-v");
+    assert_eq!(
+        text(&tab, cx),
+        "XYabcd\n  efgh\nij\nklmn\n",
+        "{}",
+        summary(&tab, cx)
+    );
+    assert_eq!(mode(&tab, cx), ModeKind::Insert);
 }

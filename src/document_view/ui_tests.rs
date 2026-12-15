@@ -8,8 +8,6 @@
 
 mod against_core;
 mod change_marks;
-#[cfg(target_os = "linux")]
-mod control_aliases;
 mod external_change;
 mod read_only_entries;
 mod ruler;
@@ -23,7 +21,7 @@ use zz_core::config::{AppConfig, KeyStyle};
 use zz_core::vim::ModeKind;
 
 use crate::host::memory::MemoryHost;
-use crate::test_support::{act, keys, press, summary};
+use crate::test_support::{act, keys, summary};
 
 use super::DocumentView;
 

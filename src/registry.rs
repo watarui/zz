@@ -58,7 +58,7 @@ use crate::actions::{
     TEXT_WITHOUT_VIM_CONTEXT, ToggleDiffLayout, ToggleDiffScope, ToggleHighlight, ToggleInvisibles,
     ToggleLineNumbers, TogglePin, TogglePreview, ToggleReadOnly, ToggleSearchEverywhere,
     ToggleSoftWrap, ToggleTable, ToggleVim, UnfreezeColumns, UseSelectionForFind,
-    UseThisRowAsHeader,
+    UseThisRowAsHeader, VIM_INSERT_CONTEXT,
 };
 
 use zz_core::app::change_marks::BaseSource;
@@ -621,6 +621,8 @@ const FILTER: &[Option<&str>] = &[Some(FILTER_CONTEXT)];
 const SORT: &[Option<&str>] = &[Some(SORT_CONTEXT)];
 /// Vim を切っているテキストのタブの本文
 const TEXT_WITHOUT_VIM: &[Option<&str>] = &[Some(TEXT_WITHOUT_VIM_CONTEXT)];
+/// Vim の Insert モードのテキストのタブの本文
+const VIM_INSERT: &[Option<&str>] = &[Some(VIM_INSERT_CONTEXT)];
 
 /// 表の操作をパレットで探すときに一致させる語
 const TABLE_KEYWORDS: &[&str] = &["csv tsv table grid"];
@@ -667,7 +669,7 @@ pub fn leader(config: &AppConfig) -> Leader {
 /// 文脈の、キーの一覧での呼び名（英語）。文脈なしを含めば `None`（どこでも）。
 /// 表で使う文脈の組は、どれもここに名前がある（テストで見張る）
 pub fn scope_name(contexts: &[Option<&str>]) -> Option<&'static str> {
-    let names: [(&[Option<&str>], &'static str); 10] = [
+    let names: [(&[Option<&str>], &'static str); 11] = [
         (INPUT_ONLY, "Text fields"),
         (LISTS, "Lists"),
         (FIND_FIELDS, "Find Bar fields"),
@@ -678,6 +680,7 @@ pub fn scope_name(contexts: &[Option<&str>]) -> Option<&'static str> {
         (FILTER, "Filter Bar"),
         (SORT, "Sort Bar"),
         (TEXT_WITHOUT_VIM, "Text with Vim off"),
+        (VIM_INSERT, "Vim Insert mode"),
     ];
     if contexts.contains(&None) {
         return None;
@@ -704,6 +707,8 @@ const CMD_CLIPBOARD_EVERYWHERE: &str = "The editor binds these only inside its t
 /// Linux の Shift-Delete / Ctrl-Insert / Shift-Insert
 const INSERT_KEY_CLIPBOARD: &str =
     "On Linux, Ctrl-X / C / V are Vim keys, so the old Insert-key shortcuts take their place";
+/// Linux の Vim の Insert モードの Ctrl-V
+const INSERT_MODE_PASTE: &str = "Pastes in Vim's Insert mode, as in text fields. zz does not insert the next key literally as Neovim does";
 /// 一覧の Ctrl-N / Ctrl-P
 const LIST_UP_DOWN: &str =
     "Up and down in lists. Inside a list this wins over Ctrl-P (go to file) on Linux";
@@ -1079,6 +1084,7 @@ pub fn commands() -> Vec<CommandRow> {
         // コピー・貼り付け・カット。macOS の Cmd-C / X / V も、エディタコンポーネントは自分の文脈（`Input`）に
         // しか割り当てないので文脈なしにも割り当てる（Vim は Cmd 付きのキーを取らない。Linux の Ctrl-C などは
         // Vim のキーなので、文脈なしには割り当てず、Vim を切っているテキストのタブの本文の文脈にだけ割り当てる。
+        // Vim が受けない Insert モードの Ctrl-V は、Insert モードの本文の文脈にも割り当てる。
         // 文書の画面ではエディタコンポーネントが受けていたキー）。macOS のメニューバーは文脈なしの最初のキーを出すので、
         // Cmd を先にする。
         // Ctrl-Insert などは、エディタにフォーカスがないとき（Vim の Normal・Visual など）にも届くよう文脈なしにも
@@ -1128,6 +1134,7 @@ pub fn commands() -> Vec<CommandRow> {
             .key_in_because(GLOBAL_AND_INPUT, Exact("shift-insert"), INSERT_KEY_CLIPBOARD)
             .key_in_because(TABLE, Primary("v"), TABLE_TAKES_EDIT_KEYS)
             .key_in(TEXT_WITHOUT_VIM, Linux("ctrl-v"))
+            .key_in_because(VIM_INSERT, Linux("ctrl-v"), INSERT_MODE_PASTE)
             .menu_os(
                 MenuGroup::EditClipboard,
                 "Paste",

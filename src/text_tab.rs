@@ -58,7 +58,9 @@ use zz_core::layout::scroll::SoftWrap;
 use zz_core::layout::view::{IndentGuides, Invisibles};
 use zz_core::text::history::Revision;
 use zz_core::text::{RopeText, TextSource as _};
-use zz_core::vim::{Editing, Event, HeadlessEditor, Pressed, TabRequest, Taken, VimEffect};
+use zz_core::vim::{
+    Editing, Event, HeadlessEditor, ModeKind, Pressed, TabRequest, Taken, VimEffect,
+};
 
 use crate::find_bar::FindBarView;
 use crate::host::{Host, SessionText, TextVersion, WriteWatches};
@@ -710,9 +712,13 @@ impl TextTab {
         let preview = self.render_preview(cx);
         let body = div().relative().flex_1().min_h_0();
         // Vim を切っている間だけ、Linux のコピー・切り取り・貼り付け・すべてを選ぶ・やり直すのショートカットが効く文脈に
-        // する（Vim を使っている間は、同じキーが Vim のキー）
+        // する（Vim を使っている間は、同じキーが Vim のキー）。Vim の Insert モードの間は、Vim が受けない Linux の
+        // Ctrl-V（貼り付け）が効く文脈にする
         let body = match self.editor.key_style() {
             KeyStyle::Plain => body.key_context(crate::actions::TEXT_WITHOUT_VIM_CONTEXT),
+            KeyStyle::Vim if self.editor.mode() == ModeKind::Insert => {
+                body.key_context(crate::actions::VIM_INSERT_CONTEXT)
+            }
             KeyStyle::Vim => body,
         };
         body.child(self.pane.clone())

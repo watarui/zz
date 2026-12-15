@@ -181,6 +181,10 @@ pub const SORT_CONTEXT: &str = "TableSort";
 /// ショートカットを割り当てる。Vim を使っている間は、同じキーが Vim のキーなので付けない）
 pub const TEXT_WITHOUT_VIM_CONTEXT: &str = "TextWithoutVim";
 
+/// Vim の Insert モードのテキストのタブの本文のキーの文脈（Linux の貼り付けの Ctrl-V を割り当てる。Vim は Insert
+/// モードの Ctrl-V を受けない）
+pub const VIM_INSERT_CONTEXT: &str = "VimInsert";
+
 /// 最近使ったファイルを開く（メニューの項目ごとにパスを持つ）
 #[derive(Debug, Clone, PartialEq, gpui_kit::Action)]
 #[action(namespace = zz, no_json)]
