@@ -708,3 +708,21 @@ fn check(cx: &mut TestAppContext, entry: &Entry) {
         );
     }
 }
+
+// MARK: 入口の表の外のテスト
+
+/// 読み取り専用のタブで断ったメニューの元に戻すは、上下に動くときに保つ列を消さない
+#[gpui_kit::test]
+fn refused_menu_undo_keeps_the_column_for_moving_up_and_down(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "abcdef\nab\nabcdef\n"));
+    let (workspace, cx) = open_window(cx, &host, None, text_pane_config());
+    open_path(&workspace, cx, "/w/a.txt");
+    let tab = selected_tab(&workspace, cx);
+    keys(cx, "x0llllj");
+    act(cx, ToggleReadOnly);
+    act(cx, Undo);
+    assert_eq!(text(&tab, cx), "bcdef\nab\nabcdef\n");
+    keys(cx, "j");
+    let cursor = tab.read_with(cx, |tab, _| tab.text_cursor());
+    assert_eq!(cursor, 13, "{}", summary(&tab, cx));
+}
