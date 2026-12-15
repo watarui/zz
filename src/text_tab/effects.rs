@@ -1,6 +1,7 @@
 //! Vim が返した依頼のうち、Core の画面のないエディタが当てなかったもの（テキストに関わらないもの）を実行する。
 //!
-//! `:set`・`:r`・外部コマンドは [`super::ex`]。`:norm` のキーは、Core の画面のないエディタが押す。
+//! `:r`・外部コマンドは [`super::ex`]。`:set` は付帯情報に渡す（[`super::TextTab::send_document`]）。`:norm` のキーは、
+//! Core の画面のないエディタが押す。
 
 use gpui_kit::{ClipboardItem, Context, Window};
 use zz_core::app::document::{AfterSave, CloseCheck, DocumentEvent};
@@ -119,11 +120,13 @@ impl TextTab {
             VimEffect::SetOption(VimOption::Preview, toggle) => {
                 self.set_preview(toggle, PreviewCloser::Toggle, window, cx);
             }
+            // `:set`・`:set ts`: 付帯情報に渡し、見せ方・表・色付けと Vim の設定（`:set ts` の幅は `>>` と Insert
+            // モードの Tab の幅にもなる）を合わせ直す
             VimEffect::SetOption(option, toggle) => {
-                self.set_option(DocumentEvent::SetOption(option, toggle), window, cx);
+                self.send_document(DocumentEvent::SetOption(option, toggle), window, cx);
             }
             VimEffect::SetTabWidth(width) => {
-                self.set_option(DocumentEvent::SetTabWidth(width), window, cx);
+                self.send_document(DocumentEvent::SetTabWidth(width), window, cx);
             }
             // テキスト・選択・元に戻すの依頼と `:norm` は、Core の画面のないエディタが当てて、ここへは来ない。
             // コマンドラインは画面の側の入力欄を使わない（打っている文字は Core が持ち、ステータスバーに出す）

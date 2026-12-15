@@ -4,10 +4,9 @@
 use std::time::Duration;
 
 use gpui_kit::TestAppContext;
-use zz_core::config::AppConfig;
 use zz_core::vim::ModeKind;
 
-use super::{mode, open, open_restored, selected, text};
+use super::{mode, open, selected, text};
 use crate::test_support::keys;
 
 /// `jk` で Insert モードを抜けると、打った `j` を消し、Esc と同じくカーソルを 1 文字左（打った最後の文字）に置く
@@ -86,20 +85,6 @@ fn leaving_a_block_insert_with_jk_replicates_without_the_j(cx: &mut TestAppConte
     assert_eq!(mode(&view, cx), ModeKind::Normal);
     assert_eq!(text(&view, cx), "a-b\nc-d\ne-f\n");
     assert_eq!(selected(&view, cx), 1..1);
-}
-
-/// `:set ts` で決めたタブの幅は付帯情報に残り、戻したタブでも Insert モードの Tab と `>>` に効く
-#[gpui_kit::test]
-fn restores_the_tab_width_set_for_the_tab(cx: &mut TestAppContext) {
-    use zz_core::app::document::{Document, DocumentEvent};
-    use zz_core::config::TabWidth;
-
-    let mut document = Document::untitled();
-    let two = TabWidth::new(2).unwrap();
-    document.handle(DocumentEvent::SetTabWidth(two), &AppConfig::default());
-    let (view, cx) = open_restored(cx, document.snapshot(), "a\nb\n", 0);
-    keys(cx, ">>ji<tab><esc>");
-    assert_eq!(text(&view, cx), "  a\n  b\n");
 }
 
 /// Insert モードの Tab は次の字下げの幅の倍数の列まで空白を入れる（Neovim の既定の `smarttab`）

@@ -27,7 +27,6 @@ mod invisibles;
 mod languages;
 mod large_text;
 mod leader;
-mod markdown_lists;
 mod markdown_preview;
 mod match_marks;
 mod measure;

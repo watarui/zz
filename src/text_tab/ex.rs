@@ -1,5 +1,5 @@
-//! Vim の Ex コマンドのうち、タブの見せ方・ファイル・外部コマンドに触れる依頼を実行する（`:set` `:r` `:!`
-//! `:{範囲}!`）。
+//! Vim の Ex コマンドのうち、ファイル・外部コマンドに触れる依頼を実行する（`:r` `:!` `:{範囲}!`。`:set` は付帯情報に
+//! 渡すだけで、Vim の設定はそのあとで当て直す: `TextTab::send_document`）。
 //!
 //! テキストを変えるのは Core の画面のないエディタで、ここは付帯情報に渡す・ファイルを I/O ワーカーで読む・外部
 //! コマンドを今のファイルのフォルダで裏で動かす（待っている間も打てる）だけ。届いた中身を当てるか（待っている間に
@@ -8,7 +8,6 @@
 use std::ops::Range;
 
 use gpui_kit::{Context, Window};
-use zz_core::app::document::DocumentEvent;
 use zz_core::app::status_notice::Severity;
 use zz_core::message;
 use zz_core::transform::command_output::{TEXT_CHANGED_WHILE_WAITING, output_notice};
@@ -20,21 +19,6 @@ use crate::external_command::External;
 use crate::host::ReadAs;
 
 impl TextTab {
-    /// `:set`（`:set preview` を除く）と `:set ts`: 付帯情報に渡し（見せ方・表・色付けを合わせ直す）、Vim の設定を
-    /// 当て直す（`:set ts` の幅は、`>>` と Insert モードの Tab の幅にもなる）
-    pub(super) fn set_option(
-        &mut self,
-        event: DocumentEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.send_document(event, window, cx);
-        let settings = self
-            .document
-            .vim_settings(&self.config, crate::registry::leader(&self.config));
-        self.editor.set_settings(settings);
-    }
-
     /// `:r ファイル` `:r !コマンド`: ファイルは I/O ワーカーで読み、外部コマンドは裏で動かす。届いたら、`at`（カーソルの
     /// 行の下）に行として差し込む
     pub(super) fn insert_lines(

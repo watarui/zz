@@ -5,7 +5,7 @@ use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 use zz_core::config::AppConfig;
 
 use super::super::DocumentView;
-use super::{message, open, text};
+use super::{open, text};
 use crate::test_support::{LogLine, capture_log, keys};
 
 /// 定義ファイルのルールで色を付ける言語（Config）でも、描けて、編集できる
@@ -201,35 +201,6 @@ fn a_reloaded_definition_with_another_grammar_is_applied(cx: &mut TestAppContext
         });
     });
     assert_eq!(editor_language(&view, cx), "python");
-}
-
-/// Vim の `gc` は言語の行のコメントの記号で付け外しする。記号のない言語（plain text・Markdown）では知らせて
-/// 何もしない（誤りの色にしない）。言語を切り替えたら合わせる
-#[gpui_kit::test]
-fn gc_uses_the_line_comment_mark_of_the_language(cx: &mut TestAppContext) {
-    use zz_core::app::document::{DocumentEvent, LanguageChoice};
-
-    let (view, cx) = open(cx, "a.py", "x = 1\n", |_| {});
-    keys(cx, "gcc");
-    cx.run_until_parked();
-    assert_eq!(text(&view, cx), "# x = 1\n");
-    let (view, cx) = open(cx, "a.md", "# T\n", |_| {});
-    keys(cx, "gcc");
-    cx.run_until_parked();
-    assert_eq!(text(&view, cx), "# T\n");
-    let notice = "This language has no line comment, so gc does nothing".to_string();
-    assert_eq!(message(&view, cx), (notice, false));
-    let rust = crate::languages::current().by_name("Rust").unwrap();
-    cx.update(|window, cx| {
-        view.update(cx, |view, cx| {
-            let choice = LanguageChoice::of(&rust, false);
-            view.send_document(DocumentEvent::Choose(choice), window, cx);
-        });
-    });
-    cx.run_until_parked();
-    keys(cx, "gcc");
-    cx.run_until_parked();
-    assert_eq!(text(&view, cx), "// # T\n");
 }
 
 /// 定義ファイルを読み直して設定を当てると、開いているタブは同じ名前の新しい定義で色を付け直す

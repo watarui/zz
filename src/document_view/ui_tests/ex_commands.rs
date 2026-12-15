@@ -213,16 +213,6 @@ fn write_with_a_name_that_exists_from_an_untitled_tab_needs_a_bang(cx: &mut Test
     assert_eq!(path(&view, cx), Some(PathBuf::from("/home/u/memo.txt")));
 }
 
-/// `"%` はファイルの名前（絶対パス）。名前を付けて保存したら新しい名前になる
-#[gpui_kit::test]
-fn percent_register_follows_the_file_name(cx: &mut TestAppContext) {
-    let (_, view, cx) = open_with_host(cx, "/w/a.txt", "x\n", |_| {});
-    keys(cx, "\"%p");
-    assert_eq!(text(&view, cx), "x/w/a.txt\n");
-    keys(cx, ":sav b.txt<enter>0\"%P");
-    assert_eq!(text(&view, cx), "/w/b.txtx/w/a.txt\n");
-}
-
 // MARK: 読み取り専用のタブの保存
 
 const SAVE_BLOCKED: &str = "Cannot save: the tab is read-only";

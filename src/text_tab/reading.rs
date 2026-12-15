@@ -266,8 +266,8 @@ impl TextTab {
     }
 
     /// 付帯情報に `event` を渡し、返った依頼を実行する（テキストの置き換え・カーソル・知らせ・読み直し・残し直す・
-    /// 色付けし直す）。終わったら、変わったテキストと選択と見せ方を本文の画面に渡す（パレットの見せ方の切り替えも
-    /// ここを通る）
+    /// 色付けし直す）。終わったら、Vim の設定を当て直し、変わったテキストと選択と見せ方を本文の画面に渡す（パレットの
+    /// 見せ方の切り替え・言語のメニュー・保存も、ここを通る）
     pub fn send_document(
         &mut self,
         event: DocumentEvent,
@@ -320,6 +320,12 @@ impl TextTab {
         if highlight {
             self.send_text(cx);
         }
+        // Vim の設定は付帯情報から決まるので、当て直す（言語を替えたらリストを続けるかと `gc` の注釈の記号、名前を
+        // 付けて保存したら `"%` のファイルの名前、`:set ts` なら `>>` と Insert モードの Tab の幅）
+        let settings = self
+            .document
+            .vim_settings(&self.config, crate::registry::leader(&self.config));
+        self.editor.set_settings(settings);
         // プレビュー・表で見せるか（言語・表示の切り替え）を合わせる
         self.sync_body(window, cx);
         self.show_selections(cx);
