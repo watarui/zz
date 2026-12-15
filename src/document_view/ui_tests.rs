@@ -12,7 +12,6 @@ mod column_colors;
 #[cfg(target_os = "linux")]
 mod control_aliases;
 mod external_change;
-mod invisibles;
 mod languages;
 mod mode_badge;
 mod normal_mode_selection;

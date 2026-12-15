@@ -182,12 +182,6 @@ impl InvisibleMarks {
         self.shown
     }
 
-    /// 枠で囲んでいる範囲（テストで確かめる）
-    #[cfg(test)]
-    pub(super) fn framed(&self, cx: &App) -> Vec<Range<usize>> {
-        self.marks.get_ranges(cx)
-    }
-
     /// 不可視文字を表示するかが変わっていたら、枠を調べ直す（か消す）
     pub(super) fn set_shown(&mut self, shown: bool, view: WeakEntity<DocumentView>, cx: &mut App) {
         if shown != self.shown {

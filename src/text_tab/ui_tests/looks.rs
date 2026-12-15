@@ -11,8 +11,9 @@ use zz_core::layout::view::{GuideRole, MatchKind};
 use super::super::TextTab;
 use super::super::testing::{open_window, selected_tab, summary, text_pane_config};
 use super::{open_path, open_text};
+use crate::actions::ToggleInvisibles;
 use crate::host::memory::MemoryHost;
-use crate::test_support::{keys, render};
+use crate::test_support::{act, keys, render};
 
 /// 最後に描いた画面の行の行番号（折り返した続きの画面の行は `None`）
 fn numbers(tab: &Entity<TextTab>, cx: &mut VisualTestContext) -> Vec<Option<usize>> {
@@ -71,6 +72,26 @@ fn blanks_and_newlines_are_drawn_as_marks(cx: &mut TestAppContext) {
     assert_eq!(
         invisibles(&tab, cx),
         [Invisible::Newline, Invisible::Space, Invisible::Tab]
+    );
+}
+
+/// 不可視文字を隠すと、記号も枠もその場で描かなくなる。見せ直すと、また描く
+#[gpui_kit::test]
+fn hiding_invisibles_stops_drawing_their_marks(cx: &mut TestAppContext) {
+    let (_, tab, cx) = open_text(cx, "a b\u{3000}c\n");
+    assert_ne!(invisibles(&tab, cx), []);
+    act(cx, ToggleInvisibles);
+    render(cx);
+    assert_eq!(invisibles(&tab, cx), []);
+    act(cx, ToggleInvisibles);
+    render(cx);
+    assert_eq!(
+        invisibles(&tab, cx),
+        [
+            Invisible::Newline,
+            Invisible::Space,
+            Invisible::FullWidthSpace
+        ]
     );
 }
 
