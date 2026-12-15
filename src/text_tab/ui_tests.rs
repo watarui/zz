@@ -1596,6 +1596,7 @@ mod change_mark_press;
 mod change_marks;
 mod command_line;
 mod compare;
+mod control_aliases;
 mod diff_listing;
 mod editing_keys;
 mod ex_commands;

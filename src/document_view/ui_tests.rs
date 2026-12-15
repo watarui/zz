@@ -11,6 +11,7 @@ mod body_menu;
 mod change_marks;
 mod clipboard_keys;
 mod column_colors;
+#[cfg(target_os = "linux")]
 mod control_aliases;
 mod current_match;
 mod cursor;
