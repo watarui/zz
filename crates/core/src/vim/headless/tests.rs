@@ -509,8 +509,8 @@ fn grapheme_wrap_counts_tabs_with_its_width() {
     assert_eq!(rows(8), [0, 3]);
 }
 
-/// 元に戻すパッチのどれかがテキストと合わなければ、1 つも当てずにテキストを変えない（Shell の
-/// `EditRecorder::step` と同じく、写しの上で全部を確かめてから当てる。合わなかった履歴は Shell と同じく消す）
+/// 元に戻すパッチのどれかがテキストと合わなければ、1 つも当てずにテキストを変えない（写しの上で全部を確かめてから
+/// 当てる。合わなかった履歴は消す）
 #[test]
 fn an_undo_with_a_patch_that_does_not_match_leaves_the_text() {
     // 矩形の挿入は、1 行目に打った分とほかの行に入れた分の 2 つのパッチで 1 段になる

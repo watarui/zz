@@ -1688,8 +1688,7 @@ impl HeadlessEditor {
     /// カーソルを置いて、打つモードでなければ Vim に知らせる（Normal モードの位置に直す。知らせて当てなかった依頼は
     /// `requests` に足す）
     fn rewind(&mut self, undo: bool, requests: &mut Vec<VimEffect>) {
-        // 戻す段がないか、段のパッチがテキストと合わなければ（履歴を捨てて。Shell の `EditRecorder::step` と同じ）
-        // 何も変えない
+        // 戻す段がないか、段のパッチがテキストと合わなければ（履歴を捨てて）何も変えない
         let empty_last_line = self.vim.empty_last_line();
         let landing = if undo {
             self.buffer.undo(empty_last_line)
