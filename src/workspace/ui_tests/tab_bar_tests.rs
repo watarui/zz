@@ -788,9 +788,13 @@ fn a_client_decorated_window_has_one_frame(cx: &mut TestAppContext) {
         render(cx);
         cx.update(|window, _| {
             let width = window.viewport_size().width;
-            let left = window.find("mode").bounds().left();
-            let right = window.find("status-right").bounds().right();
-            assert_eq!((left, right), (inset, width - inset), "{tiling:?}");
+            // ステータスバーは中身の幅いっぱいなので、その左右の端で、中身がどこまであるかを見る
+            let bar = window.find("status-bar").bounds();
+            assert_eq!(
+                (bar.left(), bar.right()),
+                (inset, width - inset),
+                "{tiling:?}"
+            );
         });
     }
 }
