@@ -1,11 +1,11 @@
-//! テキストのタブ（設定 `text_pane`）で開くときの、ファイルを開く途中と、戻したタブ（後回しのタブ）を読む途中。
+//! テキストのタブで開くときの、ファイルを開く途中と、戻したタブ（後回しのタブ）を読む途中。
 //!
-//! 文書の画面で開くときの同じ状況のテストは、`deferred_loading_tests`・`held_lane_tests`・`populate_tests` に
-//! ある。ここでは、読んでいる間は読み込み中の表示（`LoadingView`）を出して、打ったキーを受けず（アプリのコマンドは
-//! ウインドウが受ける）、読み終えたらテキストのタブになることと、読んでいる間の閉じる・`:wa`・終了・セッション・
-//! タブバー・ファイルの検索のプレビュー・比べるを確かめる。`:wa` と比べる相手にしたときは、読み終えたテキストの
-//! タブで書く・比べる。読むのを待たせるのは [`MemoryHost::hold_lane`]（読むファイルのレーンと、セッションの本文の
-//! ファイルのフォルダ `/s` のレーン）。
+//! 読んでいる間は読み込み中の表示（`LoadingView`）を出して、打ったキーを受けず（アプリのコマンドはウインドウが
+//! 受ける）、読み終えたらテキストのタブになることと、読んでいる間の閉じる・`:wa`・終了・セッション・タブバー・
+//! ファイルの検索のプレビュー・比べると、読み終えた直後の元に戻すを確かめる。`:wa` と比べる相手にしたときは、
+//! 読み終えたテキストのタブで書く・比べる。読むのを待たせるのは [`MemoryHost::hold_lane`]（読むファイルのレーンと、
+//! セッションの本文のファイルのフォルダ `/s` のレーン）。戻したタブを裏で読む流れ（選ぶ・読めないとき・起動の
+//! 知らせ）は `deferred_loading_tests` と `held_lane_tests` にある。
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -706,4 +706,55 @@ fn comparing_with_a_restored_tab_opens_the_diff_with_its_text_tab_once_read(
         (view.diff().old().clone(), view.diff().new_side().clone())
     });
     assert_eq!((&*old.text, &*new.text), ("beta\n", "alpha\n"));
+}
+
+// MARK: 読み終えた直後の元に戻す
+
+/// 選んでいるテキストのタブに、保存していない変更があるか
+fn selected_unsaved(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> bool {
+    selected_tab(workspace, cx).read_with(cx, |tab, _| tab.has_unsaved_changes())
+}
+
+/// ファイルを開く途中で読み終えた直後の `u` は何もしない（読み込み中の空の中身に戻らない）。ファイルは保存済みのまま
+#[gpui_kit::test]
+fn undo_right_after_opening_a_file_does_nothing(cx: &mut TestAppContext) {
+    let host = host();
+    let (workspace, cx) = open_text_pane(cx, &host, None);
+    host.hold_lane("/w/a.txt");
+    open_path(&workspace, cx, "/w/a.txt");
+    assert_eq!(selected_kind(&workspace, cx), Some(Kind::Loading));
+    release_reads(&host, &["/w/a.txt"], cx);
+    input(cx, "u");
+    assert_eq!(selected_text(&workspace, cx).as_deref(), Some("alpha\n"));
+    assert!(!selected_unsaved(&workspace, cx));
+}
+
+/// 戻したタブを読み終えた直後の `u` は何もしない（読み込み中の空の中身に戻らない）。ファイルは保存済みのまま
+#[gpui_kit::test]
+fn undo_right_after_reading_a_restored_tab_does_nothing(cx: &mut TestAppContext) {
+    let host = host();
+    host.hold_lane("/w/a.txt");
+    let session = session(vec![file(1, "/w/a.txt")], 1);
+    let (workspace, cx) = open_text_pane(cx, &host, Some(session));
+    assert_eq!(selected_kind(&workspace, cx), Some(Kind::Loading));
+    release_reads(&host, &["/w/a.txt"], cx);
+    input(cx, "u");
+    assert_eq!(selected_text(&workspace, cx).as_deref(), Some("alpha\n"));
+    assert!(!selected_unsaved(&workspace, cx));
+}
+
+/// 保存していない変更を残した戻したタブは、読み終えても保存していない変更のまま。直後の `u` は何もしない
+#[gpui_kit::test]
+fn a_restored_tab_with_unsaved_changes_stays_unsaved(cx: &mut TestAppContext) {
+    let host = host();
+    host.hold_lane("/s");
+    let session = session(vec![edited(&host, 1, "/w/a.txt", "edited\n")], 1);
+    let (workspace, cx) = open_text_pane(cx, &host, Some(session));
+    assert_eq!(selected_kind(&workspace, cx), Some(Kind::Loading));
+    release_reads(&host, &["/s"], cx);
+    assert_eq!(selected_text(&workspace, cx).as_deref(), Some("edited\n"));
+    assert!(selected_unsaved(&workspace, cx));
+    input(cx, "u");
+    assert_eq!(selected_text(&workspace, cx).as_deref(), Some("edited\n"));
+    assert!(selected_unsaved(&workspace, cx));
 }

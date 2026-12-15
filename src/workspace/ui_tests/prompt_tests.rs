@@ -18,7 +18,6 @@ use gpui_kit::{
 };
 use zz_core::app::tabs::TabId;
 use zz_core::cli::Launch;
-use zz_core::config::{AppConfig, KeyStyle};
 use zz_core::encoding::TextEncoding;
 use zz_core::prompt::{Choices, Role};
 use zz_core::vim::ModeKind;
@@ -27,11 +26,10 @@ use super::{
     act, input, open_launched, open_path, open_with, open_wrapped, palette_open, press, tab_ids,
     untitled, with_vim, without_vim,
 };
-use crate::actions::{CloseTab, NewTab, OpenFind, ToggleSearchEverywhere};
-use crate::document_view::DocumentView;
+use crate::actions::{CloseTab, NewTab, ToggleSearchEverywhere};
 use crate::host::Session;
 use crate::host::memory::MemoryHost;
-use crate::test_support::{click, document_view_config, keys, primary, render};
+use crate::test_support::{click, keys, primary, render};
 use crate::text_tab::TextTab;
 use crate::text_tab::testing::selected_tab;
 use crate::workspace::Workspace;
@@ -605,76 +603,4 @@ fn keys_reach_a_file_read_while_asking_about_another(cx: &mut TestAppContext) {
     keys(cx, "x");
     let tab = selected_tab(&workspace, cx);
     assert_eq!(body(&tab, cx).0, "low\n");
-}
-
-/// 選んでいる文書の画面のタブ
-fn document(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Entity<DocumentView> {
-    workspace.read_with(cx, |workspace, _| {
-        workspace
-            .selected_document()
-            .cloned()
-            .expect("a document tab")
-    })
-}
-
-/// 文書の画面の本文のテキスト
-fn document_text(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> String {
-    view.read_with(cx, |view, cx| view.text(cx).to_string())
-}
-
-/// 文書の画面で開くウインドウで、読み込み中のタブ（`/w/a.txt`。中身は `one alpha`）で `prepare` をし、問いを直に
-/// 出している間に読み終えて、問いを取り消す。読み終えても、タブの画面は読み込み中に出した画面のまま（作り直さない）。
-/// 読み込み中に打てるのは文書の画面の仮の画面だけ（テキストのタブで開くときの読み込み中の表示は、キーを受けない）
-fn read_while_asking(
-    cx: &mut TestAppContext,
-    prepare: impl FnOnce(&mut VisualTestContext),
-) -> (Entity<DocumentView>, &mut VisualTestContext) {
-    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "one alpha\n"));
-    let config = AppConfig {
-        keymap: KeyStyle::Vim,
-        ..document_view_config()
-    };
-    let (workspace, cx) = open_with(cx, &host, None, config);
-    cx.update(|_, cx| crate::prompt::install(cx));
-    host.hold_lane("/w/a.txt");
-    open_path(&workspace, cx, "/w/a.txt");
-    let loading = document(&workspace, cx);
-    prepare(cx);
-    let answer = ask_directly(cx);
-    host.release_lane("/w/a.txt");
-    cx.run_until_parked();
-    render(cx);
-    assert!(prompt_shown(cx), "読み終えても尋ねたまま");
-    let view = document(&workspace, cx);
-    assert_eq!(view.entity_id(), loading.entity_id(), "画面を作り直さない");
-    assert_eq!(document_text(&view, cx), "one alpha\n");
-    press(cx, "escape");
-    render(cx);
-    assert!(!prompt_shown(cx));
-    assert_eq!(*answer.borrow(), Some(Role::Cancel));
-    (view, cx)
-}
-
-/// 問いを出している間に読み終えても、答えたあとは、検索欄にフォーカスがあれば検索欄に打てる
-#[gpui_kit::test]
-fn keys_reach_the_find_field_after_a_prompt_answered_while_reading(cx: &mut TestAppContext) {
-    let (view, cx) = read_while_asking(cx, |cx| {
-        act(cx, OpenFind);
-        keys(cx, "al");
-    });
-    keys(cx, "pha");
-    let fields = cx.update(|window, cx| view.read(cx).find_fields(window, cx));
-    assert_eq!(
-        fields,
-        (Some("pattern"), "alpha".to_string(), String::new())
-    );
-    assert_eq!(document_text(&view, cx), "one alpha\n");
-}
-
-/// 問いを出している間に読み終えても、答えたあとは、本文にフォーカスがあれば本文に打てる
-#[gpui_kit::test]
-fn keys_reach_the_body_after_a_prompt_answered_while_reading(cx: &mut TestAppContext) {
-    let (view, cx) = read_while_asking(cx, |_| {});
-    keys(cx, "x");
-    assert_eq!(document_text(&view, cx), "ne alpha\n");
 }

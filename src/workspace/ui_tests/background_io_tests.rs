@@ -15,12 +15,12 @@ use zz_core::app::document::{Changes, FileWork, Location};
 use super::{
     AFTER_PERSIST, act, input, last_notice, open_path, open_with, palette_open, press,
     save_skipped_lines, select_tab, selected_document_text, selected_file_work,
-    selected_is_loading, selected_notice, selected_path, tab_ids, with_vim,
+    selected_is_loading, selected_path, tab_ids, with_vim,
 };
 use crate::actions::{CloseTab, ToggleSearchEverywhere};
 use crate::host::memory::MemoryHost;
 use crate::host::{JobKind, SessionTab};
-use crate::test_support::{capture_log, document_view_config};
+use crate::test_support::capture_log;
 use crate::text_tab::TextTab;
 use crate::text_tab::testing::selected_tab;
 use crate::workspace::Workspace;
@@ -578,31 +578,6 @@ fn editing_a_missing_file_opens_a_new_file_once_read(cx: &mut TestAppContext) {
     );
     assert_eq!(selected_file_work(&workspace, cx), None);
     assert!(selected_tab(&workspace, cx).read_with(cx, |tab, _| tab.is_new_file()));
-}
-
-/// 開いている途中（読み込み中のタブ）の `:e!` は、読み直さずに読み込み中と知らせる（読む仕事を頼まない）。
-/// 読み終えてから打った文字は残る。読み込み中に `:e!` を打てるのは文書の画面の仮の画面だけ（テキストのタブで開く
-/// ときの読み込み中の表示は、キーを受けない）なので、文書の画面で開く
-#[gpui_kit::test]
-fn reverting_while_opening_keeps_what_is_typed_after_the_file_is_read(cx: &mut TestAppContext) {
-    let host = host();
-    let (workspace, cx) = open_with(cx, &host, None, document_view_config());
-    host.hold_lane("/w/a.txt");
-    open_path(&workspace, cx, "/w/a.txt");
-    run_command(cx, "e!");
-    assert_eq!(
-        selected_notice(&workspace, cx).as_deref(),
-        Some("The file is still loading")
-    );
-    assert_eq!(host.queued("/w/a.txt"), [JobKind::Probe]);
-    release_reads(&host, "/w/a.txt", cx);
-    assert_eq!(selected_file_work(&workspace, cx), None);
-    input(cx, "ix");
-    press(cx, "escape");
-    assert_eq!(
-        selected_document_text(&workspace, cx).as_deref(),
-        Some("xabc\n")
-    );
 }
 
 /// 開いている途中の読み直しが読めなくても、空の中身のまま保存できるようにならない（ファイルを 0 バイトにしない）

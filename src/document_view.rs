@@ -61,8 +61,6 @@ mod status_bar;
 mod status_menus;
 mod sync;
 mod table;
-#[cfg(test)]
-mod ui_tests;
 mod vim_effects;
 mod vim_input;
 

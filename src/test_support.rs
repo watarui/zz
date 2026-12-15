@@ -14,7 +14,6 @@ use gpui_kit::{
     Action, App, ClipboardItem, Context, ElementId, Entity, IntoElement, ParentElement as _,
     Render, Styled as _, VisualTestContext, Window, div,
 };
-use zz_core::config::AppConfig;
 use zz_core::text::{RopeText, TextSource as _};
 
 use crate::diff_view::DiffView;
@@ -28,14 +27,6 @@ impl Render for DiffHolder {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         div().size_full().children(self.0.clone())
     }
-}
-
-/// 本文を文書の画面（`DocumentView`）で開く設定（`[editor] text_pane = false`。ほかは既定）。文書の画面だけの話を
-/// 確かめるテストが使う。文書の画面を消すときは、このヘルパーを使うテストも一緒に消す
-pub fn document_view_config() -> AppConfig {
-    let mut config = AppConfig::default();
-    config.editor.text_pane = false;
-    config
 }
 
 /// アプリのショートカットの修飾キーを付けたキー（macOS は Cmd、Linux は Ctrl。`shortcuts` と同じ）
@@ -144,11 +135,6 @@ pub fn settle_frames(cx: &mut VisualTestContext) {
         ran == 0
     });
     assert!(settled, "次のフレームの仕事がなくならない");
-}
-
-/// 失敗したときに読む、タブの画面の状態の要約。`assert_eq!(…, "{}", summary(&view, cx))` のように使う
-pub fn summary(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> String {
-    view.read_with(cx, DocumentView::summary)
 }
 
 /// 捕まえたログの 1 行（[`capture_log`]）

@@ -4,12 +4,10 @@
 //! 画面を作り直す。読んでいる間も、セッションの書き出し・閉じる前の確認・タブの名前は、保存しておいた中身から答える。
 //! 読めなければ、選んだときと同じく閉じて知らせる。`:wa` と、ほかのタブと比べるときは、まだ読んでいないタブを裏で
 //! 読んでから書く・比べる。読むのを待たせるのは [`MemoryHost::hold_lane`]（読むファイルのレーンと、セッションの本文の
-//! ファイルのフォルダ `/s` のレーン）。
-//!
-//! 読み込み中に空の中身を見せて打ったものを受けるのは、文書の画面の仮の画面だけなので、その様子を確かめるテストは
-//! 文書の画面で開く（[`document_view_config`]）。テキストのタブで開くときの同じ状況は `text_pane_loading_tests` にある。
+//! ファイルのフォルダ `/s` のレーン）。読み込み中の表示（`LoadingView`）そのもののふるまいは
+//! `text_pane_loading_tests` にある。
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
@@ -20,14 +18,13 @@ use zz_core::i18n::Message;
 
 use super::{
     act, file, input, last_notice, notices_shown, open_arguments, open_with, palette_open, press,
-    select_tab, selected, selected_diff, selected_document_text, selected_path, session, tab_ids,
-    untitled, with_vim,
+    select_tab, selected, selected_diff, selected_document_text, selected_file_work,
+    selected_is_loading, selected_notice, session, tab_ids, untitled, with_vim,
 };
-use crate::actions::{CloseTab, ToggleSearchEverywhere};
+use crate::actions::{CloseTab, Save, ToggleSearchEverywhere};
 use crate::host::memory::MemoryHost;
 use crate::host::{Session, SessionTab, SessionText};
 use crate::registry::Compare;
-use crate::test_support::document_view_config;
 use crate::workspace::{Remembered, Workspace};
 use zz_core::config::AppConfig;
 
@@ -74,27 +71,6 @@ pub(super) fn release_reads(host: &MemoryHost, lanes: &[&str], cx: &mut VisualTe
     cx.run_until_parked();
 }
 
-/// 選んでいるタブの、裏のスレッドでしている読み書き
-fn selected_file_work(
-    workspace: &Entity<Workspace>,
-    cx: &mut VisualTestContext,
-) -> Option<FileWork> {
-    workspace.read_with(cx, |workspace, cx| {
-        workspace
-            .selected_document()
-            .and_then(|view| view.read(cx).file_work())
-    })
-}
-
-/// 選んでいるタブのステータスバーに出ている知らせ
-fn document_notice(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Option<String> {
-    workspace.read_with(cx, |workspace, cx| {
-        workspace
-            .selected_document()
-            .and_then(|view| view.read(cx).notice_text().map(str::to_string))
-    })
-}
-
 /// タブバーに出す名前（並びの順）
 pub(super) fn titles(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Vec<String> {
     workspace.read_with(cx, |workspace, cx| {
@@ -130,40 +106,6 @@ pub(super) fn compare_with_tab(
 
 // MARK: 読んでいる間
 
-/// 起動のときに選んでいたタブは、タブをすぐ見せて裏で読む。読み終えるまでは空の中身で読み込み中と出し、打っても
-/// 変えない。読み終えたら同じタブで中身を見せ、編集を通す
-#[gpui_kit::test]
-fn the_selected_tab_is_shown_at_once_and_read_in_the_background(cx: &mut TestAppContext) {
-    let host = host();
-    host.hold_lane("/w/a.txt");
-    let session = session(vec![file(1, "/w/a.txt"), file(2, "/w/b.txt")], 1);
-    let (workspace, cx) = open_with(cx, &host, Some(session), document_view_config());
-    assert_eq!(tab_ids(&workspace, cx), [1, 2]);
-    assert_eq!(
-        selected_path(&workspace, cx),
-        Some(PathBuf::from("/w/a.txt"))
-    );
-    assert_eq!(titles(&workspace, cx), ["a.txt", "b.txt"]);
-    assert_eq!(selected_document_text(&workspace, cx).as_deref(), Some(""));
-    assert_eq!(selected_file_work(&workspace, cx), Some(FileWork::Reading));
-    input(cx, "ix");
-    press(cx, "escape");
-    assert_eq!(selected_document_text(&workspace, cx).as_deref(), Some(""));
-
-    release_reads(&host, &["/w/a.txt"], cx);
-    assert_eq!(tab_ids(&workspace, cx), [1, 2]);
-    assert_eq!(
-        selected_document_text(&workspace, cx).as_deref(),
-        Some("alpha\n")
-    );
-    assert_eq!(selected_file_work(&workspace, cx), None);
-    input(cx, "x");
-    assert_eq!(
-        selected_document_text(&workspace, cx).as_deref(),
-        Some("lpha\n")
-    );
-}
-
 /// 起動のときに選んでいたタブを、パレットを出している間に読み終えても、タブはフォーカスを取らず、キーはパレットに
 /// 届く。閉じると、読み終えたタブにフォーカスが戻る
 #[gpui_kit::test]
@@ -190,18 +132,19 @@ fn a_tab_read_while_the_palette_is_open_leaves_the_keys_in_the_palette(cx: &mut 
     );
 }
 
-/// あとから選んだ戻したタブも、タブをすぐ見せて裏で読む（無題のタブの名前は、読み終える前も本文の先頭で決まる）
+/// あとから選んだ戻したタブも、読み込み中の表示ですぐ見せて裏で読む（無題のタブの名前は、読み終える前も本文の
+/// 先頭で決まる）
 #[gpui_kit::test]
 fn selecting_a_restored_tab_shows_it_at_once_and_reads_in_the_background(cx: &mut TestAppContext) {
     let host = host();
     let mut memo = untitled(2, "");
     memo.text = Some(saved_text(&host, 2, "memo\nmore"));
     let session = session(vec![file(1, "/w/a.txt"), memo], 1);
-    let (workspace, cx) = open_with(cx, &host, Some(session), document_view_config());
+    let (workspace, cx) = open_with(cx, &host, Some(session), with_vim());
     host.hold_lane("/s");
     select_tab(&workspace, cx, 2);
     assert_eq!(selected(&workspace, cx), 2);
-    assert_eq!(selected_document_text(&workspace, cx).as_deref(), Some(""));
+    assert!(selected_is_loading(&workspace, cx));
     assert_eq!(selected_file_work(&workspace, cx), Some(FileWork::Reading));
     assert_eq!(titles(&workspace, cx), ["a.txt", "memo"]);
     release_reads(&host, &["/s"], cx);
@@ -210,46 +153,6 @@ fn selecting_a_restored_tab_shows_it_at_once_and_reads_in_the_background(cx: &mu
         Some("memo\nmore")
     );
     assert_eq!(selected_file_work(&workspace, cx), None);
-}
-
-/// 読んでいる間（終了するときも）、セッションには保存しておいた中身（本文のファイル・保存していない変更）を
-/// そのまま書く。空の中身の読み込み中のタブで、保存していない本文を消さない
-#[gpui_kit::test]
-fn the_session_keeps_the_saved_text_of_a_tab_being_read(cx: &mut TestAppContext) {
-    let host = Arc::new(
-        MemoryHost::default()
-            .with_file("/w/a.txt", "alpha\n")
-            .with_session_text("/s/1.txt", b"unsaved\n"),
-    );
-    let mut tab = file(1, "/w/a.txt");
-    tab.snapshot.changes = Changes::Unsaved;
-    let reference = crate::host::TextRef::new("/s/1.txt".to_string(), 8);
-    tab.text = Some(SessionText::File(crate::host::TextFile::new(
-        PathBuf::from("/s/1.txt"),
-        reference,
-        "unsaved\n",
-    )));
-    host.hold_lane("/s");
-    let (workspace, cx) = open_with(
-        cx,
-        &host,
-        Some(session(vec![tab], 1)),
-        document_view_config(),
-    );
-    assert_eq!(selected_file_work(&workspace, cx), Some(FileWork::Reading));
-    let written = persist_now(&workspace, &host, cx);
-    let kept = &written.tabs[0];
-    assert_eq!(kept.snapshot.changes, Changes::Unsaved);
-    assert!(
-        matches!(&kept.text, Some(SessionText::File(file)) if file.path() == Path::new("/s/1.txt")),
-        "{:?}",
-        kept.text
-    );
-    release_reads(&host, &["/s"], cx);
-    assert_eq!(
-        selected_document_text(&workspace, cx).as_deref(),
-        Some("unsaved\n")
-    );
 }
 
 /// 読んでいる間にタブを閉じると、失うもの（無題のタブの中身）があれば確かめる（読み込み中のタブの空の中身で
@@ -291,46 +194,19 @@ fn closing_a_tab_being_read_opens_nothing_once_read(cx: &mut TestAppContext) {
     );
 }
 
-/// 読んでいる間の `:w` は止めて、読み込み中と知らせる（保存していない変更をまだ読んでいない空の中身で書かない）
+/// 読んでいる間の保存は止めて、読み込み中と知らせる（保存していない変更をまだ読んでいない空の中身で書かない）
 #[gpui_kit::test]
 fn saving_a_tab_being_read_is_refused(cx: &mut TestAppContext) {
     let host = host();
     host.hold_lane("/s");
     let session = session(vec![edited(&host, 1, "/w/a.txt", "unsaved\n")], 1);
-    let (workspace, cx) = open_with(cx, &host, Some(session), document_view_config());
-    run_command(cx, "w");
+    let (workspace, cx) = open_with(cx, &host, Some(session), with_vim());
+    act(cx, Save);
     assert_eq!(host.bytes("/w/a.txt").as_deref(), Some(&b"alpha\n"[..]));
     assert_eq!(
-        document_notice(&workspace, cx).as_deref(),
+        selected_notice(&workspace, cx).as_deref(),
         Some("The file is still loading")
     );
-}
-
-/// `:wa` は、読んでいる途中の戻したタブを飛ばし、まだ読んでいない戻したタブは裏で読んでから書く。飛ばしたタブは、
-/// 書くタブを全部書き終えてから、まとめて知らせる
-#[gpui_kit::test]
-fn write_all_skips_a_tab_being_read_and_writes_one_not_read_yet_once_read(cx: &mut TestAppContext) {
-    let host = host();
-    host.hold_lane("/s");
-    let session = session(
-        vec![
-            edited(&host, 1, "/w/a.txt", "unsaved\n"),
-            edited(&host, 2, "/w/b.txt", "changed\n"),
-        ],
-        1,
-    );
-    let (workspace, cx) = open_with(cx, &host, Some(session), document_view_config());
-    run_command(cx, "wa");
-    assert_eq!(last_notice(&workspace, cx), None);
-    assert_eq!(host.bytes("/w/b.txt").as_deref(), Some(&b"beta\n"[..]));
-    release_reads(&host, &["/s"], cx);
-    assert_eq!(
-        last_notice(&workspace, cx).as_deref(),
-        Some("Tabs still loading were not saved: a.txt")
-    );
-    assert_eq!(host.bytes("/w/b.txt").as_deref(), Some(&b"changed\n"[..]));
-    assert_eq!(host.bytes("/w/a.txt").as_deref(), Some(&b"alpha\n"[..]));
-    assert_eq!(selected(&workspace, cx), 1);
 }
 
 /// `:wqa` で、まだ読んでいない戻したタブに保存していない変更があっても、尋ねずに読み終えて書き終えるのを待ち、
@@ -421,51 +297,7 @@ fn comparing_with_a_tab_being_read_says_it_is_loading(cx: &mut TestAppContext) {
     );
 }
 
-/// 読み込み中の戻したタブの `:e!` は、読み直さずに読み込み中と知らせる（読む仕事を頼まない）。読み終えてから打った
-/// 文字は残る
-#[gpui_kit::test]
-fn reverting_while_restoring_keeps_what_is_typed_after_the_tab_is_read(cx: &mut TestAppContext) {
-    let host = host();
-    host.hold_lane("/w/a.txt");
-    let session = session(vec![file(1, "/w/a.txt"), file(2, "/w/b.txt")], 1);
-    let (workspace, cx) = open_with(cx, &host, Some(session), document_view_config());
-    run_command(cx, "e!");
-    assert_eq!(
-        document_notice(&workspace, cx).as_deref(),
-        Some("The file is still loading")
-    );
-    assert_eq!(host.queued("/w/a.txt"), [crate::host::JobKind::Read]);
-    release_reads(&host, &["/w/a.txt"], cx);
-    assert_eq!(selected_file_work(&workspace, cx), None);
-    input(cx, "ix");
-    press(cx, "escape");
-    assert_eq!(
-        selected_document_text(&workspace, cx).as_deref(),
-        Some("xalpha\n")
-    );
-}
-
 // MARK: 読めなかったとき
-
-/// 読めなかったら、選んだときと同じくタブを閉じて隣のタブを選び、知らせる（読み終えるまではタブバーに残る）
-#[gpui_kit::test]
-fn a_restored_file_that_is_gone_closes_its_tab_once_read(cx: &mut TestAppContext) {
-    let host = host();
-    let session = session(vec![file(1, "/w/a.txt"), file(2, "/w/gone.txt")], 1);
-    let (workspace, cx) = open_with(cx, &host, Some(session), document_view_config());
-    host.hold_lane("/w/gone.txt");
-    select_tab(&workspace, cx, 2);
-    assert_eq!(tab_ids(&workspace, cx), [1, 2]);
-    assert_eq!(selected_file_work(&workspace, cx), Some(FileWork::Reading));
-    release_reads(&host, &["/w/gone.txt"], cx);
-    assert_eq!(tab_ids(&workspace, cx), [1]);
-    assert_eq!(selected(&workspace, cx), 1);
-    let notice = last_notice(&workspace, cx).unwrap_or_default();
-    assert!(
-        notice.starts_with("Cannot restore the tab for /w/gone.txt: "),
-        "{notice}"
-    );
-}
 
 /// 読んでいる間にほかのタブを選んでも、読めなければそのタブを閉じて、選んでいるタブで知らせる
 #[gpui_kit::test]
