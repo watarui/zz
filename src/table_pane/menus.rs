@@ -180,7 +180,7 @@ pub(crate) fn table_menu(clicked: MenuContext, scope: MenuScope) -> Vec<Entry> {
 
 /// 右クリックした場所
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum MenuTarget {
+pub(super) enum MenuTarget {
     Cell(CellPos),
     Row(usize),
     Column(usize),
@@ -230,7 +230,7 @@ impl MenuTarget {
 
 impl TablePane {
     /// メニュー・コマンドパレット・ショートカットからの操作を当てて、タブの画面に頼むことを返す
-    pub(crate) fn run(&mut self, op: TableOp, window: &mut Window, cx: &mut App) -> Outcome {
+    pub(super) fn run(&mut self, op: TableOp, window: &mut Window, cx: &mut App) -> Outcome {
         match op {
             TableOp::OpenFilter => {
                 self.open_filter(window, cx);
@@ -327,7 +327,7 @@ impl TablePane {
 
     /// 表の右クリックメニュー（`scope` は出す項目の範囲）。項目は Action で、フォーカスのあるタブの画面に届く
     /// （押せるかどうかは、付帯情報の写し（読み取り専用か・見出しの行）と絞り込みで決める）
-    pub(crate) fn context_menu(&self, scope: MenuScope) -> NativeMenu {
+    pub(super) fn context_menu(&self, scope: MenuScope) -> NativeMenu {
         native(NativeMenu::new(), table_menu(self.clicked(), scope))
     }
 

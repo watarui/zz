@@ -22,6 +22,7 @@ use super::{
 use crate::actions::{OpenFilter, OpenFind, OpenReplace, OpenSort};
 use crate::document_view::{DocumentView, FocusPlace};
 use crate::host::memory::MemoryHost;
+use crate::table_pane::TableOwner as _;
 use crate::test_support::keys;
 use crate::workspace::Workspace;
 
@@ -249,12 +250,17 @@ fn filter_bar(entry: Entry, cx: &mut TestAppContext) {
     tab.cx.run_until_parked();
     let view = tab.view.clone();
     assert_eq!(
-        view.read_with(tab.cx, DocumentView::table_filter)
+        view.read_with(tab.cx, |view, cx| view
+            .table()
+            .map(|pane| pane.read(cx).filter_query()))
             .as_deref(),
         Some("B:tokyo")
     );
     assert_eq!(
-        view.read_with(tab.cx, DocumentView::table_body_rows),
+        view.read_with(tab.cx, |view, cx| {
+            view.table()
+                .map_or_else(Vec::new, |pane| pane.read(cx).body_rows(cx))
+        }),
         [1, 3, 5]
     );
     assert_eq!(tab.place(), FocusPlace::FilterInput);

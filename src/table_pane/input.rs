@@ -28,7 +28,7 @@ pub(crate) enum Clip {
 
 /// 表の中で起きたこと（セル・見出しのマウス、絞り込み・並べ替えの入力欄、セルの入力欄）
 #[derive(Debug, Clone, Copy)]
-pub(crate) enum Ui {
+pub(super) enum Ui {
     /// セルを押した（`double`: ダブルクリック、`extend`: Shift を押したまま）
     Pressed {
         pos: CellPos,
@@ -60,7 +60,7 @@ pub(crate) enum Ui {
 }
 
 /// 共通のキー（`key_input`）のうち、表に渡すもの。アプリのショートカット（Cmd 付き）は渡さない
-pub(crate) fn table_key(input: KeyInput) -> Option<KeyInput> {
+pub(super) fn table_key(input: KeyInput) -> Option<KeyInput> {
     (input.modifier != Modifier::Primary).then_some(input)
 }
 
@@ -88,7 +88,7 @@ impl KeyFocus {
 
 impl TablePane {
     /// キーを横取りして表の状態機械に渡すか（`on_holder`: フォーカスがタブの画面の置き場所にあるか）
-    pub(crate) fn takes_keys(&self, on_holder: bool, window: &Window, cx: &App) -> bool {
+    pub(super) fn takes_keys(&self, on_holder: bool, window: &Window, cx: &App) -> bool {
         let editor = self.cell_editor.read(cx);
         let focus = if editor.focus_handle(cx).is_focused(window) {
             KeyFocus::CellEditor {
@@ -117,7 +117,7 @@ impl TablePane {
     }
 
     /// 表の中で起きたことを状態機械に渡し、タブの画面に頼むことを返す
-    pub(crate) fn ui(&mut self, ui: Ui, window: &mut Window, cx: &mut App) -> Outcome {
+    pub(super) fn ui(&mut self, ui: Ui, window: &mut Window, cx: &mut App) -> Outcome {
         match ui {
             Ui::Pressed {
                 pos,

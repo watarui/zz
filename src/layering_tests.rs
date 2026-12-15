@@ -220,7 +220,9 @@ fn module_files_follow_declarations_but_not_tests() {
 //    親のファイルは数えない。親は子の型を持ち、子は親の型（`DocumentView` など）に `impl` を書くので、親と子は
 //    互いに使う）
 // 2. 土台は使われるだけ: `BASES` は、同じモジュールの中で親のファイルのほかを使わない
-// 3. 表の殻は 1 枚: `document_view` の中で、表との約束（`TABLE_CONTRACT`）を使うのは `table.rs` だけ
+// 3. 表の殻は 1 枚: 表が頼むこと（`Outcome`・`TablePaneEffect`）は表（`table_pane`）の外に見せず、当てる解釈器は
+//    持ち主によらない 1 つだけ（見える範囲でコンパイラが守る）。`document_view` の中で、表の持ち主の約束
+//    （`TABLE_CONTRACT`）を名指しするのは `table.rs` だけ
 // 4. 表の中身は外を知らない: 表（`table_pane`）は、表を出すタブの画面（`TABLE_OWNERS`）を使わない（例外はない）
 // 5. タブの画面に `impl` を書くファイルは増やさない: `document_view` の中で `DocumentView` に `impl` を書くのは、
 //    `VIEW_IMPLS` のファイルだけ（新しい機能は自分の型を持つ）
@@ -233,9 +235,9 @@ const BASES: &[(&str, &[&str])] = &[
     ("workspace", &["tab_slot"]),
 ];
 
-/// 表（`table_pane`）とタブの画面の約束の型（表が頼むこと）。`document_view` の中で使うのは、タブの画面の側の受け口
+/// 表（`table_pane`）の持ち主の約束。`document_view` の中で名指しする（実装する）のは、タブの画面の側の受け口
 /// （`table.rs`）だけ
-const TABLE_CONTRACT: &[&str] = &["Outcome", "TablePaneEffect"];
+const TABLE_CONTRACT: &[&str] = &["TableOwner"];
 
 /// 表を出すタブの画面のモジュール。表はこれらを使わない（表の中身が持ち主によらないように）
 const TABLE_OWNERS: &[&str] = &["document_view", "text_tab"];

@@ -153,9 +153,9 @@ impl DocumentView {
         match &self.body {
             // プレビューのキーは Vim を使わないときも同じ。打ちかけは `g` だけなので、待ちだけで見分けられる
             Body::Preview(pane) => Some((pane.read(cx).keys().waiting()?, String::new())),
-            Body::Table { pane, .. } => {
+            Body::Table(table) => {
                 self.active_vim()?;
-                let pane = pane.read(cx);
+                let pane = table.pane().read(cx);
                 Some((pane.waiting()?, pane.pending_keys()))
             }
             Body::Text | Body::DiffListing(_) => {
@@ -415,7 +415,7 @@ impl DocumentView {
     pub(super) fn shown_key_guide(&self, cx: &App) -> Option<KeyGuide> {
         if self.key_guide.overview {
             return match &self.body {
-                Body::Table { pane, .. } => pane.read(cx).key_guide_overview(),
+                Body::Table(table) => table.pane().read(cx).key_guide_overview(),
                 Body::Preview(_) => Some(zz_core::app::preview::key_guide_overview()),
                 Body::Text | Body::DiffListing(_) => Some(self.vim.machine.key_guide_overview()),
             };
@@ -424,7 +424,7 @@ impl DocumentView {
             return None;
         }
         match &self.body {
-            Body::Table { pane, .. } => pane.read(cx).key_guide(),
+            Body::Table(table) => table.pane().read(cx).key_guide(),
             Body::Preview(pane) => pane
                 .read(cx)
                 .keys()

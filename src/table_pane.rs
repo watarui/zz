@@ -17,19 +17,18 @@
 //! 先頭にテキストのカーソルも置いておくので、テキスト表示に戻すと同じ場所から続けられる。
 //!
 //! 表（[`TablePane`]。Entity）とタブの画面の約束:
-//! - 表は、表の中で済むことを済ませ、タブの画面に頼むことをデータ（[`Outcome`]）にする。タブの画面は
-//!   ひとつの解釈器で並んだ順に当てる。
+//! - 表は、表の中で済むことを済ませ、タブの画面に頼むことをデータ（[`Outcome`]）にする。頼まれたことは、
+//!   持ち主によらない 1 つの解釈器（`owner`）が並んだ順に、タブの画面のメソッド（[`TableOwner`]）で当てる。
 //! - 道は 2 本。タブの画面から頼んだこと（起きたこと `TableEvent`・操作 [`TableOp`]）は、戻り値の `Outcome` で
 //!   その場で受ける。表の中で始まったこと（セルのマウス・自分の入力欄。`Ui`）は、表が当ててから `cx.emit` で知らせる
 //!   （届くのは、いちばん外側の更新が終わったとき）。頼まれたことを `emit` で返したり、表の中で始まったことを
 //!   戻り値で返したりはしない。
-//! - 表はタブの画面のハンドルを持たない。タブの画面は、表を更新するときハンドルを写してから `update` し、
-//!   返ったあとで `Outcome` を当てる（更新中の表を、もう 1 度更新しない）。
+//! - 表はタブの画面のハンドルを持たない。表を更新するときはハンドルを写してから `update` し、返ったあとで
+//!   `Outcome` を当てる（更新中の表を、もう 1 度更新しない）。
 //! - フォーカスは表に持たせない（置き場所はタブの画面の側。キーはタブの画面が横取りして表に回し、
 //!   アクションはタブの根の要素で受ける）。
-//! - 表はタブの画面を名指ししない。タブの画面の側の受け口（表を出す・しまう、表に頼む入口と知らせの購読、
-//!   頼まれたことを当てる解釈器、表のアクションの受け口、本文の場所に表を置く所とバーを置く所）は、タブの画面の
-//!   モジュール（文書の画面なら `document_view` の `table`）にある。
+//! - 表はタブの画面を名指ししない。タブの画面は [`TableOwner`] を実装し（文書の画面なら `document_view` の
+//!   `table`）、表を出す・しまう、表に頼む、表とバーを置くのは、`owner` の関数を呼んで済ませる。
 //!
 //! モジュールの分担:
 //! - このファイル: 表表示の間だけ持つ状態（[`TablePane`]）と、約束の型（[`Outcome`] [`TablePaneEffect`] [`TableOp`]）・
@@ -47,6 +46,8 @@
 //! - `widths`: すべての列の幅を中身に合わせる・開いたときの幅に戻す
 //! - `menus`: 右クリックメニューと、操作（`TableOp`）を表に当てる所（並べ替え・行と列の挿入と削除・
 //!   見出しの行）
+//! - `owner`: 表の持ち主の約束（[`TableOwner`]）と、持ち主によらない受け口（表を出す・しまう、表に頼む入口と
+//!   知らせの購読、頼まれたことを当てる解釈器、表のアクションの受け口、表とバーを置く所）
 
 mod cells;
 mod column_lines;
@@ -56,6 +57,7 @@ mod input;
 mod lifecycle;
 mod menus;
 mod metrics;
+mod owner;
 mod render;
 mod sort_bar;
 mod widths;
@@ -87,8 +89,13 @@ use input::Drag;
 use render::TableDelegate;
 use sort_bar::SortBar;
 
-pub(crate) use input::{Clip, Ui, table_key};
+pub(crate) use input::Clip;
 pub use menus::sort_items;
+pub(crate) use owner::{
+    OpenTable, TableOwner, render_filter_bar, render_sort_bar, render_table, sync_table,
+    sync_table_settings, table_ex, table_follow_editor, table_key, table_left, table_op,
+    table_released, table_text_changed, with_table_actions,
+};
 // 右クリックメニューを画面のテストで読む（OS のメニューは中を読めないので、macOS では画面のテストがない）
 #[cfg(all(test, not(any(target_os = "macos", target_os = "windows"))))]
 pub(crate) use menus::{MenuContext, MenuScope, table_menu};
@@ -171,7 +178,7 @@ fn header_row_in(sheet: &Sheet, header_row: Option<usize>) -> Option<usize> {
 /// スクロール）は、返す前に表が自分で済ませている。タブの画面が当てるのは、テキスト・エディタのカーソル・フォーカス・
 /// 検索バー・コマンドライン・タブの並び・知らせ・付帯情報・右クリックメニューに触れるものだけ
 #[derive(Default)]
-pub(crate) struct Outcome(Vec<TablePaneEffect>);
+struct Outcome(Vec<TablePaneEffect>);
 
 impl EventEmitter<Outcome> for TablePane {}
 
@@ -199,7 +206,7 @@ impl Outcome {
     }
 
     /// 頼むことを、当てる順に
-    pub(crate) fn effects(&self) -> &[TablePaneEffect] {
+    fn effects(&self) -> &[TablePaneEffect] {
         &self.0
     }
 
@@ -209,7 +216,7 @@ impl Outcome {
 }
 
 /// 表の頼みごと 1 つ
-pub(crate) enum TablePaneEffect {
+enum TablePaneEffect {
     /// 出ている知らせを消す（表を押した。次の操作を始めたとき）。押したことの頼みより先に置く
     ClearMessage,
     /// テキストを置き換える（`change_text`）。1 回に多くても 1 つ
@@ -478,19 +485,19 @@ impl TablePane {
     }
 
     /// 区切り文字（表で見せる言語が変わったかを、タブの画面が比べる）
-    pub(crate) fn delimiter(&self) -> Delimiter {
+    fn delimiter(&self) -> Delimiter {
         self.data.sheet.delimiter()
     }
 
     /// 設定（キーの流儀・`jk` の設定）が変わった
-    pub(crate) fn set_settings(&mut self, settings: Settings) {
+    fn set_settings(&mut self, settings: Settings) {
         self.table.set_settings(settings);
     }
 
     /// 表をしまうときに、テキストのカーソルを置く所: 表のカーソルがあったセルから続ける（[`TableEntry::resume`]）。
     /// 書きかけのセルの確定で変わったかもしれないので、`text`（今の版の全文）で位置を決める（表が索引を作った写しの
     /// ままなら、変わっていないので、その索引を使う。大きい表で作り直さない）
-    pub(crate) fn resume_offset(&self, text: &Arc<str>) -> usize {
+    fn resume_offset(&self, text: &Arc<str>) -> usize {
         let reindexed;
         let sheet = if Arc::ptr_eq(text, &self.data.text) {
             &self.data.sheet
@@ -503,7 +510,7 @@ impl TablePane {
 
     /// 付帯情報の写しを入れ直す（付帯情報に起きたことを当てるたびに来る。同じなら何もしない）。
     /// 見出しの行が変わっていたら見せる行を決め直し、見出しの行か固定する列が変わっていたら描くための写しも入れ直す
-    pub(crate) fn set_document(
+    fn set_document(
         &mut self,
         access: Access,
         header_row: Option<usize>,

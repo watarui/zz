@@ -18,8 +18,10 @@ use super::edit_history::UndoDirection;
 use super::editor::TextChange;
 use super::{Body, DocumentView};
 use crate::key_route::{
-    HistoryKeys, KeyRoute, UserKeys, alias_of, app_binds, route, types_text, vim_takes_alias,
+    HistoryKeys, KeyRoute, UserKeys, alias_of, app_binds, key_input, route, types_text,
+    vim_takes_alias,
 };
+use crate::table_pane;
 
 impl DocumentView {
     /// キーを処理する。処理した（エディタコンポーネントに渡さない）なら true。
@@ -53,7 +55,12 @@ impl DocumentView {
             return false;
         }
         match self.body {
-            Body::Table { .. } => return self.table_key(event, window, cx),
+            Body::Table(_) => {
+                let Some(input) = key_input(&event.keystroke, self.vim.now()) else {
+                    return false;
+                };
+                return table_pane::table_key(self, input, window, cx);
+            }
             Body::Preview(_) => return self.preview_key(event, window, cx),
             Body::Text | Body::DiffListing(_) => {}
         }

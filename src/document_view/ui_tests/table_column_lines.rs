@@ -11,7 +11,7 @@ use gpui_kit::{Bounds, Entity, Pixels, TestAppContext, VisualTestContext, px};
 use super::super::DocumentView;
 use super::{TABLE, big, cell, keys, open, table};
 use crate::actions::OpenFilter;
-use crate::table_pane::{TABLE_ID, row_number_id};
+use crate::table_pane::{TABLE_ID, TableOwner as _, row_number_id};
 use crate::test_support::act;
 
 /// 最後の行より下に引く線と、表の場所
@@ -21,7 +21,9 @@ fn lines(
 ) -> (Vec<Bounds<Pixels>>, Bounds<Pixels>) {
     cx.update(|window, cx| {
         window.render_frame(cx);
-        let (lines, area) = view.read(cx).table_lines_below_rows(window, cx);
+        let (lines, area) = view.read(cx).table().map_or_else(Default::default, |pane| {
+            pane.read(cx).drawn_column_lines(window, cx)
+        });
         // 線を描く `canvas` は、表の場所にちょうど重なる（ずれると、線が見える所の外に出る）
         assert_eq!(area, window.find(TABLE_ID).bounds());
         (lines, area)

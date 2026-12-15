@@ -3,14 +3,14 @@
 //!
 //! 状態機械に渡すところ・索引を作り直すところ・セルの入力欄を開くところは表の中で済むので [`TablePane`] のメソッド。
 
+use std::ops::Range;
 use std::sync::Arc;
 
-use gpui_kit::component::input::EditorState;
 use gpui_kit::{App, ClipboardItem, Context, Focusable as _, Window};
 use zz_core::app::table::{Caret, Draft, Reaction, SortJob, TableEffect, TableEvent, View};
 use zz_core::config::KeyStyle;
 use zz_core::sheet::follow::followed_row;
-use zz_core::text::{RopeText, common_prefix, floor_char_boundary};
+use zz_core::text::{TextSource, common_prefix, floor_char_boundary};
 use zz_core::transform::edit::TextEdit;
 use zz_core::vim::clamp_normal;
 
@@ -21,7 +21,7 @@ impl TablePane {
     ///
     /// テキストの置き換えを頼まなかったら、描くための写しを入れ直し、カーソルを見える位置に保って、
     /// 最後に [`TablePaneEffect::Settled`] を足す（頼んだら、テキストが変わった知らせのあとで同じことをする）
-    pub(crate) fn handle(
+    pub(super) fn handle(
         &mut self,
         event: TableEvent<'_>,
         window: &mut Window,
@@ -157,7 +157,7 @@ impl TablePane {
     /// テキストが変わった:索引を作り直し、見出しの行を付いていかせて、見せる行を決め直し、状態機械に知らせる。
     /// 見出しの行が動いたら、付帯情報に入れ直す頼み（[`TablePaneEffect::SetHeaderRow`]）を先頭に置く。
     /// 裏で並べ替えを計算していたらやめる（前のテキストで計算したものなので、状態機械も結果を捨てる）
-    pub(crate) fn text_changed(
+    pub(super) fn text_changed(
         &mut self,
         text: Arc<str>,
         window: &mut Window,
@@ -197,25 +197,29 @@ impl TablePane {
         (offset, header_moved)
     }
 
-    /// エディタのカーソルを置き直す先: 表のカーソルがあるセルの先頭（エディタのカーソルがもうそのセルにあれば、
-    /// その位置のまま）。Vim のキーなら、Normal モードの Vim が置ける所に丸める（表を見せている間は Vim に知らせない
-    /// ので、表の側で Vim と同じ所にしておく。[`zz_core::vim::clamp_normal`]）。丸めるとセルの外へ出る（行の終わりの
-    /// 空のセル）なら丸めない。そのセルの中を選んでいれば（検索バーの一致）、選んだまま。今のカーソルから動かさなくて
-    /// よければ `None`
-    pub(crate) fn editor_offset(&self, editor: &EditorState, keys: KeyStyle) -> Option<usize> {
+    /// テキストのカーソルを置き直す先: 表のカーソルがあるセルの先頭（テキストのカーソル `current` がもうそのセルに
+    /// あれば、その位置のまま）。Vim のキーなら、Normal モードの Vim が置ける所に丸める（表を見せている間は Vim に
+    /// 知らせないので、表の側で Vim と同じ所にしておく。[`zz_core::vim::clamp_normal`]）。丸めるとセルの外へ出る
+    /// （行の終わりの空のセル）なら丸めない。そのセルの中を選んでいれば（`selection`。検索バーの一致）、選んだまま。
+    /// 今のカーソルから動かさなくてよければ `None`
+    pub(crate) fn editor_offset(
+        &self,
+        text: &impl TextSource,
+        current: usize,
+        selection: &Range<usize>,
+        keys: KeyStyle,
+    ) -> Option<usize> {
         let sheet = &self.data.sheet;
         let cursor = self.table.cursor();
-        let text = RopeText(editor.text());
-        let current = editor.cursor();
         let offset = if sheet.locate(current) != cursor {
-            floor_char_boundary(&text, sheet.offset_of(cursor))
-        } else if editor.selected_range().is_empty() {
+            floor_char_boundary(text, sheet.offset_of(cursor))
+        } else if selection.is_empty() {
             current
         } else {
             return None;
         };
         let offset = match keys {
-            KeyStyle::Vim => Some(clamp_normal(&text, offset))
+            KeyStyle::Vim => Some(clamp_normal(text, offset))
                 .filter(|&clamped| sheet.locate(clamped) == cursor)
                 .unwrap_or(offset),
             KeyStyle::Plain => offset,
@@ -238,7 +242,7 @@ impl TablePane {
     }
 
     /// 表の中（`DataTable` か、セルの入力欄）にフォーカスがあるか
-    pub(crate) fn has_focus(&self, window: &Window, cx: &App) -> bool {
+    pub(super) fn has_focus(&self, window: &Window, cx: &App) -> bool {
         self.data_table.read(cx).focus_handle(cx).is_focused(window)
             || self
                 .cell_editor

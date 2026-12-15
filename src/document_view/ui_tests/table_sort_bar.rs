@@ -16,7 +16,7 @@ use super::{
     PEOPLE, act, body, cell, cursor, keys, message, open, table, text, text_cursor, text_view,
 };
 use crate::actions::{CloseSort, OpenFilter, OpenSort, ToggleReadOnly, ToggleTable};
-use crate::table_pane::SortAscending;
+use crate::table_pane::{SortAscending, TableOwner as _, TablePane};
 use crate::test_support::summary;
 
 /// `city`（B 列）の昇順、同じなら `name`（A 列）の降順に並べた [`PEOPLE`]
@@ -24,27 +24,30 @@ const BY_CITY_THEN_NAME_DOWN: &str =
     "name,city\ndan,kyoto\nbob,osaka\neve,tokyo\ncid,tokyo\nann,tokyo\n";
 
 fn is_open(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> bool {
-    view.read_with(cx, DocumentView::table_sort_open)
+    super::read_table(view, cx, |pane, _| pane.sort_open()).unwrap_or_default()
 }
 
 fn is_focused(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> bool {
-    cx.update(|window, cx| view.read(cx).table_sort_focused(window, cx))
+    cx.update(|window, cx| {
+        view.read(cx)
+            .table()
+            .is_some_and(|pane| pane.read(cx).sort_focused(window, cx))
+    })
 }
 
 /// 入力欄の中身
 fn query(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> String {
-    view.read_with(cx, DocumentView::table_sort_query)
-        .unwrap_or_default()
+    super::read_table(view, cx, TablePane::sort_query).unwrap_or_default()
 }
 
 /// 見出しに出している印（列と印）
 fn marks(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> Vec<(usize, String)> {
-    view.read_with(cx, DocumentView::table_sort_marks)
+    super::read_table(view, cx, TablePane::sort_marks).unwrap_or_default()
 }
 
 /// バーに出している誤り
 fn error(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> Option<String> {
-    view.read_with(cx, DocumentView::table_sort_error)
+    super::read_table(view, cx, |pane, _| pane.sort_error()).flatten()
 }
 
 fn mark(column: usize, mark: &str) -> (usize, String) {
@@ -289,7 +292,7 @@ fn works_together_with_the_filter_bar(cx: &mut TestAppContext) {
         "隠れた行も並べ替える"
     );
     assert_eq!(
-        view.read_with(cx, DocumentView::table_filter).as_deref(),
+        super::read_table(&view, cx, |pane, _| pane.filter_query()).as_deref(),
         Some("tokyo"),
         "絞り込みはそのまま"
     );
@@ -397,7 +400,7 @@ fn escape_closes_only_the_sort_bar_when_the_filter_bar_is_also_open(cx: &mut Tes
     keys(cx, "-B<esc>");
     assert!(!is_open(&view, cx) && !is_focused(&view, cx));
     assert_eq!(
-        view.read_with(cx, DocumentView::table_filter).as_deref(),
+        super::read_table(&view, cx, |pane, _| pane.filter_query()).as_deref(),
         Some("tokyo"),
         "絞り込みはやめない"
     );

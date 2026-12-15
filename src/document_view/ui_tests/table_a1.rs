@@ -12,10 +12,11 @@ use zz_core::vim::ModeKind;
 use super::super::DocumentView;
 use super::{PEOPLE, TABLE, big, cursor, keys, message, mode, open, table, text_cursor, text_view};
 use crate::actions::{OpenSort, ToggleTable};
+use crate::table_pane::TablePane;
 use crate::test_support::{LogLine, act, capture_log};
 
 fn heads(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> Vec<String> {
-    view.read_with(cx, DocumentView::table_column_labels)
+    super::read_table(view, cx, TablePane::column_labels).unwrap_or_default()
 }
 
 fn position(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> String {

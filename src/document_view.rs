@@ -33,7 +33,7 @@
 //! | `selection_summary` | 選択の要約（ステータスバーの位置の左に出す行数・文字数、表の個数・合計・平均） |
 //! | `find_bar` `multi_cursor` | 検索・置換、同じ語を選ぶ（本文の右クリックメニューと表示の切り替えの Action は、テキストのタブと共に使う `crate::body_menu`・`crate::view_toggles`） |
 //! | `preview` | Markdown のプレビュー（`Body::Preview`）。`PreviewPane` は Entity で、`TextView` で描く。フォーカスはふだんタブの置き場所に置く（マウスで選ぶと `TextView` が取る）。キーで読み進め、`q` でテキストに戻す |
-//! | `table` | CSV / TSV の表表示（`Body::Table`）の、タブの画面の側の受け口（表を出す・しまう所、表に頼む入口と知らせの購読、頼まれたことを当てる解釈器、表のアクションの受け口、表とバーを置く所）。表（`crate::table_pane` の `TablePane`）は Entity で、自分の描画・入力欄・セルのマウスを持ち、フォーカスは持たない。表の中で済むことを済ませ、タブの画面に頼むことを `Outcome` にする（タブの画面から頼んだことは戻り値、表の中で始まったことは `emit`） |
+//! | `table` | CSV / TSV の表表示（`Body::Table`）の、タブの画面の側の受け口。表の持ち主の約束（`crate::table_pane` の `TableOwner`）を文書の画面の動きで実装する（差分の一覧とプレビューは表にしない・エディタコンポーネントは表の下に隠す）。表を出す・しまう、表に頼む入口と知らせの購読、頼まれたことを当てる解釈器、表のアクションの受け口、表とバーを置く所は、`table_pane` の持ち主によらない関数。表（`TablePane`）は Entity で、自分の描画・入力欄・セルのマウスを持ち、フォーカスは持たない |
 
 mod change_marks;
 mod command_line;
@@ -105,7 +105,7 @@ use crate::find_bar::{FindBarView, RulerMatches};
 use crate::highlight::ColumnColors;
 use crate::highlight::editor_background;
 use crate::host::Host;
-use crate::table_pane::TablePane;
+use crate::table_pane::{self, OpenTable, TablePane};
 use change_marks::ChangeMarksView;
 use cursor::Blink;
 use focus::FocusState;
@@ -152,12 +152,9 @@ enum Body {
     Text,
     /// 差分の一覧（テキストに重ねて描く印を持つ）
     DiffListing(diff_listing::DiffMarks),
-    /// CSV / TSV の表（エディタコンポーネントは表の下に隠して描く）。`_outcomes` は、表の中で始まったことの
-    /// 知らせ（表が頼むこと）の購読
-    Table {
-        pane: Entity<TablePane>,
-        _outcomes: Subscription,
-    },
+    /// CSV / TSV の表と、表の中で始まったことの知らせ（表が頼むこと）の購読（エディタコンポーネントは表の下に
+    /// 隠して描く）
+    Table(OpenTable),
     /// Markdown のプレビュー（エディタコンポーネントはプレビューの下に隠して描く）
     Preview(Entity<crate::preview_pane::PreviewPane>),
 }
@@ -166,15 +163,15 @@ impl Body {
     /// 表表示なら、表
     fn table(&self) -> Option<&Entity<TablePane>> {
         match self {
-            Self::Table { pane, .. } => Some(pane),
+            Self::Table(table) => Some(table.pane()),
             Self::Text | Self::DiffListing(_) | Self::Preview(_) => None,
         }
     }
 
     /// 表表示なら表を取り出して、テキストに戻す（表でなければそのまま）
-    fn take_table(&mut self) -> Option<Entity<TablePane>> {
+    fn take_table(&mut self) -> Option<OpenTable> {
         match std::mem::replace(self, Self::Text) {
-            Self::Table { pane, .. } => Some(pane),
+            Self::Table(table) => Some(table),
             other => {
                 *self = other;
                 None
@@ -611,7 +608,7 @@ impl DocumentView {
         };
         self.vim_text_populated(cursor, window, cx);
         self.send_find(FindEvent::TextPopulated, window, cx);
-        self.table_follow_editor(window, cx);
+        table_pane::table_follow_editor(self, window, cx);
         self.reveal_cursor(cx);
         self.log_weight(cx);
         self.refresh_file_mode(cx);
@@ -663,7 +660,7 @@ impl DocumentView {
     /// 検索バーには、呼び出し側が知らせる（テキストが変わったときと、読み込み中のタブに中身を入れたときで、知らせ方が
     /// 違う）
     fn distribute_text(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.table_text_changed(window, cx);
+        table_pane::table_text_changed(self, window, cx);
         self.preview_text_changed(cx);
         if self.invisibles.is_shown() {
             let view = cx.entity().downgrade();
@@ -720,7 +717,7 @@ impl DocumentView {
     /// 同じ。テキストの Vim はいつも Normal モード）。プレビューでは、テキストの Vim はいつも Normal モードなので何もしない
     pub fn on_left(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.wrap_when_left();
-        if self.table_left(window, cx) {
+        if table_pane::table_left(self, window, cx) {
             return;
         }
         let Some(head) = self.active_vim().and_then(Vim::visual_head) else {
@@ -852,7 +849,8 @@ impl DocumentView {
         let visible = state
             .visible_row_range()
             .map_or_else(|| "-".to_string(), |rows| format!("{rows:?}"));
-        let table = self.table_cursor(cx).map_or_else(
+        let table = self.body.table().map(|pane| pane.read(cx).cursor_cell());
+        let table = table.map_or_else(
             || "-".to_string(),
             |(row, column)| format!("{row}:{column}"),
         );
@@ -900,7 +898,7 @@ impl DocumentView {
         self.place_cursor_outside_vim(offset, window, cx);
         self.reveal_cursor(cx);
         // 表で開いたなら、置いたカーソルのセルへ
-        self.table_follow_editor(window, cx);
+        table_pane::table_follow_editor(self, window, cx);
         cx.notify();
     }
 
@@ -1039,8 +1037,8 @@ impl Render for DocumentView {
         self.schedule_notice_clear(cx);
         self.send_os_notices(cx);
         let find_bar = self.find.render(cx);
-        let filter_bar = self.render_filter_bar(cx);
-        let sort_bar = self.render_sort_bar(cx);
+        let filter_bar = table_pane::render_filter_bar(self, cx);
+        let sort_bar = table_pane::render_sort_bar(self, cx);
         let ex_bar = self.render_ex_bar(cx);
         let status_bar = (self.status_bar_owner == StatusBarOwner::Own)
             .then(|| self.render_status_bar(window, cx));
@@ -1062,14 +1060,14 @@ impl Render for DocumentView {
             .track_focus(&self.focus.holder);
         // 表表示のときだけ効くショートカット（コピーなど）と、プレビューのときだけ効くキーのための文脈
         let root = match self.body {
-            Body::Table { .. } => root.key_context(TABLE_CONTEXT),
+            Body::Table(_) => root.key_context(TABLE_CONTEXT),
             Body::Preview(_) => root.key_context(PREVIEW_CONTEXT),
             Body::Text | Body::DiffListing(_) => root,
         };
         let root = Self::with_mouse_tracking(root, cx);
         let root = Self::with_edit_actions(root, cx);
         let root = self.with_ignored_edit_notice(root, cx);
-        let root = Self::with_table_actions(root, cx);
+        let root = table_pane::with_table_actions(root, cx);
         Self::with_feature_actions(root, cx)
             .children(find_bar)
             .children(filter_bar)
@@ -1096,12 +1094,19 @@ impl DocumentView {
             .context_menu(crate::body_menu::body_menu(read_only));
         // 表表示とプレビューでは、エディタは下に隠れていて溝は見えないので、溝のマークを描かない
         self.ruler.set_visibility(match self.body {
-            Body::Table { .. } | Body::Preview(_) => ruler::Visibility::Hidden,
+            Body::Table(_) | Body::Preview(_) => ruler::Visibility::Hidden,
             Body::Text | Body::DiffListing(_) => ruler::Visibility::Shown,
         });
         match self.body {
-            // 表表示なら、本文の場所に表を出す（エディタは表の下に隠して描く）
-            Body::Table { .. } => (None, self.render_table(editor, cx), Vec::new()),
+            // 表表示なら、本文の場所に表を出す（エディタは表の下に隠して描く）。表は下に隠したエディタへのマウスを
+            // 遮り、遮るとウインドウのファイルの受け口にも届かないので、落とされたファイルはウインドウへ渡す
+            Body::Table(_) => {
+                let dropped = |_: &mut Self, paths, cx: &mut Context<Self>| {
+                    cx.emit(DocumentViewEvent::FilesDropped(paths));
+                };
+                let table = table_pane::render_table(self, editor, dropped, cx);
+                (None, table, Vec::new())
+            }
             // プレビューなら、本文の場所にプレビューを出す（エディタはプレビューの下に隠して描く）
             Body::Preview(_) => (None, self.render_preview(editor, cx), Vec::new()),
             Body::Text | Body::DiffListing(_) => {

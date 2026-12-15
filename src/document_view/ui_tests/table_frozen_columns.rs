@@ -15,6 +15,7 @@ use zz_core::config::AppConfig;
 use super::super::DocumentView;
 use super::{big, cell, cursor, message, open, open_restored, shows, table, text};
 use crate::actions::{FreezeColumns, OpenFind, ToggleReadOnly, UnfreezeColumns};
+use crate::table_pane::{TableOwner as _, TablePane};
 use crate::test_support::{act, keys, render};
 
 /// 固定する列の数（付帯情報）と、表が固定して描いている列の数
@@ -22,7 +23,8 @@ fn frozen(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> (usize, us
     view.read_with(cx, |view, cx| {
         (
             view.document.frozen_columns(),
-            view.table_frozen_columns(cx),
+            view.table()
+                .map_or(0, |pane| pane.read(cx).drawn_frozen_columns(cx)),
         )
     })
 }
@@ -118,9 +120,9 @@ fn search_colors_frozen_cells_while_scrolled(cx: &mut TestAppContext) {
     act(cx, OpenFind);
     keys(cx, "r5-c0");
     render(cx);
-    let (_, columns) = view.read_with(cx, DocumentView::table_visible);
+    let (_, columns) = super::read_table(&view, cx, TablePane::visible).unwrap_or_default();
     assert!(columns.start > 2 * columns.len(), "{columns:?}");
-    let cells = view.read_with(cx, DocumentView::table_found_cells);
+    let cells = super::read_table(&view, cx, TablePane::found_cells).unwrap_or_default();
     assert!(
         cells
             .iter()

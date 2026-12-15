@@ -15,7 +15,7 @@ use zz_core::sheet::found::Hit;
 use super::super::DocumentView;
 use super::{PEOPLE, act, big, cell, cursor, keys, open, shows, table, text};
 use crate::actions::{ClearFilter, CloseFind, FindPrevious, OpenFilter, OpenFind, ToggleTable};
-use crate::table_pane::TABLE_ID;
+use crate::table_pane::{TABLE_ID, TableOwner as _, TablePane};
 use crate::test_support::render;
 
 const NONE: [(usize, usize, Hit); 0] = [];
@@ -23,7 +23,7 @@ const NONE: [(usize, usize, Hit); 0] = [];
 /// 描いてから、検索の一致で塗るセルを読む（行・列と、選んでいる一致か。行と列の順）
 fn found(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> Vec<(usize, usize, Hit)> {
     render(cx);
-    view.read_with(cx, DocumentView::table_found_cells)
+    super::read_table(view, cx, TablePane::found_cells).unwrap_or_default()
 }
 
 /// 一致を含むセルの行（重なりなし・昇順）
@@ -41,7 +41,9 @@ fn color(
     column: usize,
 ) -> Option<Hsla> {
     view.read_with(cx, |view, cx| {
-        view.table_found_color(CellPos::new(row, column), cx)
+        view.table()?
+            .read(cx)
+            .found_color(CellPos::new(row, column), cx)
     })
 }
 
@@ -55,7 +57,7 @@ fn visible(
     view: &Entity<DocumentView>,
     cx: &mut VisualTestContext,
 ) -> (std::ops::Range<usize>, std::ops::Range<usize>) {
-    view.read_with(cx, DocumentView::table_visible)
+    super::read_table(view, cx, TablePane::visible).unwrap_or_default()
 }
 
 /// 検索バーを開いて、検索語を打つ
@@ -155,7 +157,10 @@ fn rows_hidden_by_the_filter_are_not_colored(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "p.csv", PEOPLE, table);
     act(cx, OpenFilter);
     keys(cx, "osaka<enter>");
-    assert_eq!(view.read_with(cx, DocumentView::table_body_rows), [2]);
+    assert_eq!(
+        super::read_table(&view, cx, TablePane::body_rows).unwrap_or_default(),
+        [2]
+    );
     // a は name（固定した見出しの行）・ann・osaka・dan にある。隠した ann と dan の行は塗らない
     find(cx, "a");
     assert_eq!(found(&view, cx), [(0, 0, Hit::Current), (2, 1, Hit::Match)]);
@@ -292,7 +297,7 @@ fn scrolling_the_table_searches_the_cells_coming_into_view(cx: &mut TestAppConte
     });
     let (body, columns) = visible(&view, cx);
     assert!(body.start > before.end, "{before:?} -> {body:?}");
-    let cells = view.read_with(cx, DocumentView::table_found_cells);
+    let cells = super::read_table(&view, cx, TablePane::found_cells).unwrap_or_default();
     for index in body {
         for column in columns.clone() {
             assert!(

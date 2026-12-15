@@ -33,8 +33,6 @@ use zz_core::app::os_notice::{OsNotices, TITLE};
 pub(super) use zz_core::app::status_notice::Severity;
 use zz_core::app::status_notice::{StatusNotices, TimerPlan};
 use zz_core::i18n::Message;
-use zz_core::sheet::edit::{Order, Sort};
-use zz_core::sheet::sort_query::Sorted;
 
 use super::DocumentView;
 
@@ -94,38 +92,6 @@ impl Notice for zz_core::vim::Notice {
     }
 }
 
-impl Notice for zz_core::app::table::Notice {
-    fn text(&self) -> String {
-        self.message().to_string()
-    }
-
-    fn severity(&self) -> Severity {
-        Severity::of_error(self.is_error())
-    }
-
-    fn logged(&self) -> Logged {
-        Logged::of(&self.message())
-    }
-}
-
-/// 並べ替えバーで並べ替えた知らせ
-impl Notice for Sorted {
-    fn text(&self) -> String {
-        sorted_text(self)
-    }
-
-    fn severity(&self) -> Severity {
-        Severity::Info
-    }
-
-    fn logged(&self) -> Logged {
-        Logged::Template(Cow::Borrowed(SORTED))
-    }
-}
-
-/// 並べ替えた知らせのひな形（鍵をつないだ文を 1 つの値として差し込む）
-const SORTED: &str = "Sorted by {}";
-
 /// 知らせの口（[`DocumentView::show_notice`]）に渡す知らせ: 見せる文・重さ・ログに書く形。
 ///
 /// ログに書く形は、文を作ったものから取る（ひな形か、伏せた `Debug` の形）。
@@ -139,7 +105,7 @@ pub(crate) struct Shown {
 
 impl Shown {
     /// 文から（重さは呼ぶ側が決める）
-    fn new(message: &Message, severity: Severity) -> Self {
+    pub(super) fn new(message: &Message, severity: Severity) -> Self {
         Self {
             text: message.to_string(),
             severity,
@@ -234,22 +200,6 @@ impl fmt::Display for Logged {
             Self::Shape(shape) => write!(f, " shape={}", crate::logger::value(shape)),
         }
     }
-}
-
-/// 並べ替えた鍵の並びを文にする: `Sorted by B, then D (Newest First)`。
-/// 並べ方の言葉はメニューと同じ（[`Sort::label`]）で、自動の昇順は、ふつうの並べ方なので書かない
-fn sorted_text(sorted: &Sorted) -> String {
-    let keys: Vec<String> = sorted
-        .keys()
-        .iter()
-        .map(|(name, sort)| {
-            if *sort == Sort::from(Order::Ascending) {
-                return name.clone();
-            }
-            format!("{name} ({})", sort.label())
-        })
-        .collect();
-    Message::with(SORTED, vec![keys.join(", then ")]).to_string()
 }
 
 /// 出している知らせと、それを消すタイマー
@@ -408,34 +358,6 @@ mod tests {
             Severity::Info
         );
         assert_eq!(zz_core::vim::Notice::MarkNotSet.severity(), Severity::Error);
-    }
-
-    /// 並べ替えの知らせ: 鍵を大事な順につなぎ、並べ方はメニューと同じ言葉で添える（自動の昇順は添えない）
-    #[test]
-    fn sorted_notice_joins_the_keys_in_each_language() {
-        use zz_core::sheet::sort_query::{SortQuery, describe};
-        use zz_core::sheet::{Delimiter, Sheet};
-
-        let text = "Name,Age,Date\nb,30,2026-01-02\n";
-        let sheet = Sheet::parse(text, Delimiter::Comma);
-        let sorted = |query: &str| {
-            let keys = SortQuery::parse(query)
-                .resolve(&sheet)
-                .ready()
-                .expect("keys");
-            describe(&keys)
-        };
-        let all = sorted("B -C:date A:az");
-        assert_eq!(
-            sorted_text(&all),
-            "Sorted by B, then C (Newest First), then A (A to Z)"
-        );
-        assert_eq!(
-            sorted_text(&sorted("-B A:len")),
-            "Sorted by B (Descending), then A (Shortest First)"
-        );
-        assert_eq!(all.severity(), Severity::Info);
-        assert_eq!(all.logged().to_string(), r#" template="Sorted by {}""#);
     }
 
     /// ログに書く形: 文はひな形だけ（つないだ知らせは ` / ` でつなぐ）、Vim の文は知らせの Debug の形。

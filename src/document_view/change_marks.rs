@@ -351,7 +351,7 @@ impl ChangeMarksView {
     ) {
         let body = match body {
             Body::Text => ChangeMarksBodyKind::Text,
-            Body::Table { .. } | Body::Preview(_) => ChangeMarksBodyKind::Covered,
+            Body::Table(_) | Body::Preview(_) => ChangeMarksBodyKind::Covered,
             Body::DiffListing(_) => ChangeMarksBodyKind::Listing,
         };
         let setting = Setting::from(on);

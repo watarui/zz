@@ -236,7 +236,7 @@ impl DocumentView {
             return Vec::new();
         }
         let body = match self.body {
-            Body::Table { .. } => StatusBody::Table,
+            Body::Table(_) => StatusBody::Table,
             Body::Text | Body::DiffListing(_) | Body::Preview(_) => StatusBody::Text,
         };
         let reopen = Reopen::Offered(|view: &mut Self, encoding, window, cx| {

@@ -72,7 +72,7 @@ mod vim_scroll;
 use std::sync::Arc;
 
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{Entity, TestAppContext, VisualTestContext};
+use gpui_kit::{App, Entity, TestAppContext, VisualTestContext};
 use zz_core::config::{AppConfig, KeyStyle};
 use zz_core::sheet::CellPos;
 use zz_core::vim::ModeKind;
@@ -81,7 +81,7 @@ use crate::host::memory::MemoryHost;
 use crate::test_support::{act, clipboard, keys, press, primary, summary};
 
 use super::DocumentView;
-use crate::table_pane::cell_id;
+use crate::table_pane::{TableOwner as _, TablePane, cell_id};
 
 // MARK: どのテストも使う補助関数
 
@@ -305,23 +305,34 @@ fn plain_table(config: &mut AppConfig) {
     config.keymap = KeyStyle::Plain;
 }
 
+/// 表の今の様子を、表（[`TablePane`]）の読み口で読む。表表示でなければ `None`
+fn read_table<R>(
+    view: &Entity<DocumentView>,
+    cx: &mut VisualTestContext,
+    read: impl FnOnce(&TablePane, &App) -> R,
+) -> Option<R> {
+    view.read_with(cx, |view, cx| {
+        view.table().map(|pane| read(pane.read(cx), cx))
+    })
+}
+
 fn text(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> String {
     view.read_with(cx, DocumentView::text).to_string()
 }
 
 fn cursor(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> (usize, usize) {
-    view.read_with(cx, DocumentView::table_cursor).unwrap()
+    read_table(view, cx, |pane, _| pane.cursor_cell()).unwrap()
 }
 
 fn selection(
     view: &Entity<DocumentView>,
     cx: &mut VisualTestContext,
 ) -> Option<(usize, usize, usize, usize)> {
-    view.read_with(cx, DocumentView::table_selection)
+    read_table(view, cx, |pane, _| pane.selected_rect()).flatten()
 }
 
 fn draft(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> Option<String> {
-    view.read_with(cx, DocumentView::table_draft)
+    read_table(view, cx, TablePane::draft).flatten()
 }
 
 fn mode(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> ModeKind {
@@ -366,5 +377,5 @@ fn shows(cx: &mut VisualTestContext, row: usize, column: usize) -> bool {
 const PEOPLE: &str = "name,city\nann,tokyo\nbob,osaka\ncid,tokyo\ndan,kyoto\neve,tokyo\n";
 
 fn body(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> Vec<usize> {
-    view.read_with(cx, DocumentView::table_body_rows)
+    read_table(view, cx, TablePane::body_rows).unwrap_or_default()
 }

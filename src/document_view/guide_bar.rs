@@ -276,7 +276,7 @@ const fn body_kind(body: &Body) -> GuideBodyKind {
     match body {
         Body::Text => GuideBodyKind::Text,
         Body::DiffListing(_) => GuideBodyKind::DiffListing,
-        Body::Table { .. } => GuideBodyKind::Table,
+        Body::Table(_) => GuideBodyKind::Table,
         Body::Preview(_) => GuideBodyKind::Preview,
     }
 }

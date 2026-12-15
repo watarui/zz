@@ -28,6 +28,7 @@ use super::{
 use crate::actions::{OpenFind, ToggleReadOnly};
 use crate::host::JobKind;
 use crate::host::memory::MemoryHost;
+use crate::table_pane::TablePane;
 use crate::test_support::{act, capture_log, primary};
 
 /// 止めたときの知らせ（Vim を使っているとき）
@@ -1075,12 +1076,18 @@ fn returning_to_an_unreadable_file_tells_once(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn returning_reloads_a_table(cx: &mut TestAppContext) {
     let (host, view, cx) = open_with_host(cx, "/w/a.csv", "h\n1\n", super::table);
-    assert_eq!(view.read_with(cx, DocumentView::table_body_rows), [1]);
+    assert_eq!(
+        super::read_table(&view, cx, TablePane::body_rows).unwrap_or_default(),
+        [1]
+    );
     host.write_file("/w/a.csv", "h\n1\n2\n3\n");
     return_to(&view, cx);
     assert_eq!(text(&view, cx), "h\n1\n2\n3\n");
     assert!(view.read_with(cx, |view, _| view.shows_table()));
-    assert_eq!(view.read_with(cx, DocumentView::table_body_rows), [1, 2, 3]);
+    assert_eq!(
+        super::read_table(&view, cx, TablePane::body_rows).unwrap_or_default(),
+        [1, 2, 3]
+    );
 }
 
 /// Markdown のプレビューで見せているタブも読み直し、プレビューのまま（読み直しは編集ではない）

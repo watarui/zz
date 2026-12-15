@@ -259,7 +259,7 @@ impl TablePane {
 
     /// 検索の一致を含むセルを、表が最後に配置した見えている行と列の前後 1 画面分で求め直し、描くための写しに入れる。
     /// 検索バーを閉じていれば（`matches` が `None`）消す
-    pub(crate) fn refresh_found(&self, matches: Option<Matches<'_>>, cx: &mut App) {
+    pub(super) fn refresh_found(&self, matches: Option<Matches<'_>>, cx: &mut App) {
         let found = matches.map_or_else(Found::default, |matches| {
             let data_table = self.data_table.read(cx);
             let visible = data_table.visible_range();
@@ -279,7 +279,7 @@ impl TablePane {
     }
 
     /// 表が最後に配置した見えている所を、求めた検索の一致のセルが覆っているか
-    pub(crate) fn found_covers_view(&self, cx: &App) -> bool {
+    pub(super) fn found_covers_view(&self, cx: &App) -> bool {
         let data_table = self.data_table.read(cx);
         let visible = data_table.visible_range();
         let delegate = data_table.delegate();

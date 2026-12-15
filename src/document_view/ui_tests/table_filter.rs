@@ -8,7 +8,9 @@ use super::super::DocumentView;
 use super::super::editor::TextChange;
 use super::{PEOPLE, TABLE, big, body, cell, cursor, draft, open, selection, shows, table, text};
 use crate::actions::{ClearFilter, FilterByCellValue, OpenFilter};
-use crate::table_pane::{SortAscending, SortDescending, column_label_id, row_number_id};
+use crate::table_pane::{
+    SortAscending, SortDescending, TableOwner as _, TablePane, column_label_id, row_number_id,
+};
 use crate::test_support::{act, keys, primary};
 
 // MARK: 並べ替え
@@ -34,7 +36,7 @@ fn sorts_by_cursor_column(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn header_row_stays_visible_when_scrolling(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "big.csv", &big(400, 6), table);
-    let body = view.read_with(cx, DocumentView::table_body_rows);
+    let body = super::read_table(&view, cx, TablePane::body_rows).unwrap_or_default();
     assert_eq!(body.first(), Some(&1), "1 行目は本体に並べない");
     assert_eq!(body.len(), 399);
     cx.update(|window, cx| {
@@ -96,21 +98,28 @@ fn sticky_header_row_is_navigable_and_editable(cx: &mut TestAppContext) {
 fn single_row_table_has_only_header_row(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.csv", "a,b\n", table);
     assert_eq!(
-        view.read_with(cx, DocumentView::table_body_rows),
+        super::read_table(&view, cx, TablePane::body_rows).unwrap_or_default(),
         [0usize; 0]
     );
     assert!(shows(cx, 0, 0));
     // 行を足すと、本体に並ぶ
     keys(cx, "ox<esc>");
     assert_eq!(text(&view, cx), "a,b\nx,\n");
-    assert_eq!(view.read_with(cx, DocumentView::table_body_rows), [1]);
+    assert_eq!(
+        super::read_table(&view, cx, TablePane::body_rows).unwrap_or_default(),
+        [1]
+    );
     assert!(shows(cx, 1, 0));
 }
 
 // MARK: 絞り込み
 
 pub(super) fn filter_focused(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> bool {
-    cx.update(|window, cx| view.read(cx).table_filter_focused(window, cx))
+    cx.update(|window, cx| {
+        view.read(cx)
+            .table()
+            .is_some_and(|pane| pane.read(cx).filter_focused(window, cx))
+    })
 }
 
 #[gpui_kit::test]
@@ -146,7 +155,7 @@ fn filter_shows_only_matching_rows(cx: &mut TestAppContext) {
     // 表での Esc は、絞り込みをやめない
     keys(cx, "<esc>");
     assert_eq!(
-        view.read_with(cx, DocumentView::table_filter).as_deref(),
+        super::read_table(&view, cx, |pane, _| pane.filter_query()).as_deref(),
         Some("tokyo")
     );
     // 入力欄での Esc で、絞り込みをやめて表に戻る
@@ -167,10 +176,12 @@ fn filter_checks_the_header_row_too(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.csv", "tokyo,1\nosaka,2\ntokyo,3\n", table);
     let header_background = |cx: &mut VisualTestContext| {
         view.read_with(cx, |view, cx| {
-            view.table_header_background(CellPos::new(0, 1), cx)
+            view.table()?
+                .read(cx)
+                .header_background(CellPos::new(0, 1), cx)
         })
     };
-    let counts = |cx: &mut VisualTestContext| view.read_with(cx, DocumentView::table_filter_counts);
+    let counts = |cx: &mut VisualTestContext| super::read_table(&view, cx, |pane, _| pane.counts());
     assert_eq!(
         header_background(cx),
         None,
@@ -202,10 +213,10 @@ fn filter_is_evaluated_in_the_background(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "p.csv", PEOPLE, table);
     act(cx, OpenFilter);
     cx.update(|window, cx| window.input("tokyo", cx));
-    assert!(view.read_with(cx, DocumentView::table_filter_evaluating));
+    assert!(super::read_table(&view, cx, |pane, _| pane.filter_evaluating()).unwrap_or_default());
     assert_eq!(body(&view, cx), [1, 2, 3, 4, 5], "済むまでは前の行のまま");
     cx.run_until_parked();
-    assert!(!view.read_with(cx, DocumentView::table_filter_evaluating));
+    assert!(!super::read_table(&view, cx, |pane, _| pane.filter_evaluating()).unwrap_or_default());
     assert_eq!(body(&view, cx), [1, 3, 5]);
 }
 
@@ -225,7 +236,7 @@ fn filter_result_for_an_old_text_is_dropped(cx: &mut TestAppContext) {
             let _verdict = view.change_text(change, window, cx);
         });
     });
-    assert!(!view.read_with(cx, DocumentView::table_filter_evaluating));
+    assert!(!super::read_table(&view, cx, |pane, _| pane.filter_evaluating()).unwrap_or_default());
     assert_eq!(
         body(&view, cx),
         [1, 2, 5],
@@ -262,7 +273,7 @@ fn filter_by_cell_value(cx: &mut TestAppContext) {
     cx.update(|window, cx| window.click(cell(4, 1), cx));
     act(cx, FilterByCellValue);
     assert_eq!(
-        view.read_with(cx, DocumentView::table_filter).as_deref(),
+        super::read_table(&view, cx, |pane, _| pane.filter_query()).as_deref(),
         Some("B=\"kyoto\"")
     );
     assert_eq!(body(&view, cx), [4]);
@@ -270,7 +281,7 @@ fn filter_by_cell_value(cx: &mut TestAppContext) {
     act(cx, ClearFilter);
     assert_eq!(body(&view, cx), [1, 2, 3, 4, 5]);
     assert_eq!(
-        view.read_with(cx, DocumentView::table_filter).as_deref(),
+        super::read_table(&view, cx, |pane, _| pane.filter_query()).as_deref(),
         Some("")
     );
 }
@@ -288,7 +299,7 @@ fn filter_by_cell_value_uses_the_letter_even_when_a_header_is_a_letter(cx: &mut 
     cx.update(|window, cx| window.click(cell(2, 0), cx));
     act(cx, FilterByCellValue);
     assert_eq!(
-        view.read_with(cx, DocumentView::table_filter).as_deref(),
+        super::read_table(&view, cx, |pane, _| pane.filter_query()).as_deref(),
         Some("A=\"osaka\"")
     );
     assert_eq!(body(&view, cx), [2]);
@@ -375,13 +386,17 @@ fn filter_with_or_and_regex(cx: &mut TestAppContext) {
     cx.update(|window, cx| window.press(&primary("a"), cx));
     keys(cx, "A:/^[ab]/");
     assert_eq!(body(&view, cx), [1, 2]);
-    assert_eq!(view.read_with(cx, DocumentView::table_filter_error), None);
+    assert_eq!(
+        super::read_table(&view, cx, |pane, _| pane.filter_error()).flatten(),
+        None
+    );
     // 正しくない正規表現は、どの行にも合わず、バーに知らせる
     cx.update(|window, cx| window.press(&primary("a"), cx));
     keys(cx, "/(/");
     assert_eq!(body(&view, cx), [0usize; 0]);
     assert_eq!(
-        view.read_with(cx, DocumentView::table_filter_error)
+        super::read_table(&view, cx, |pane, _| pane.filter_error())
+            .flatten()
             .as_deref(),
         Some("Invalid regular expression: /(/")
     );
@@ -390,7 +405,8 @@ fn filter_with_or_and_regex(cx: &mut TestAppContext) {
     keys(cx, "C=x");
     assert_eq!(body(&view, cx), [0usize; 0]);
     assert_eq!(
-        view.read_with(cx, DocumentView::table_filter_error)
+        super::read_table(&view, cx, |pane, _| pane.filter_error())
+            .flatten()
             .as_deref(),
         Some("No such column: C")
     );

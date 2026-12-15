@@ -23,7 +23,7 @@ use super::{TableData, TablePane, header_row_in};
 impl TablePane {
     /// `text`（今の版の全文）を `delimiter` で区切った表を作る（`offset` は表にしたときのテキストのカーソル。
     /// `document` からは、読み取り専用か・見出しの行・固定する列を写す）
-    pub(crate) fn new(
+    pub(super) fn new(
         text: Arc<str>,
         delimiter: Delimiter,
         offset: usize,

@@ -17,6 +17,7 @@ use zz_core::syntax::Language;
 use super::editor::{TextChange, editor_language, indent_guides, plugs_in, tab_size};
 use super::{DocumentView, DocumentViewEvent};
 use crate::highlight::{self, ColumnColors};
+use crate::table_pane;
 
 /// エディタコンポーネントに最後に入れた値（変わったときだけ入れ直すための覚え）
 pub(super) struct Applied {
@@ -177,7 +178,7 @@ impl DocumentView {
         if keymap_switched {
             self.keymap_switched(window, cx);
         }
-        self.sync_table_settings(cx);
+        table_pane::sync_table_settings(self, cx);
         // 言語の定義ファイルを読み直していれば、同じ名前の新しい定義に差し替えて色を付け直す
         let languages = crate::languages::current();
         if let Some(language) = languages.by_name(self.document.language().name()) {

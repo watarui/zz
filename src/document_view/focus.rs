@@ -38,7 +38,7 @@ use super::{Body, DocumentView, DocumentViewEvent};
 use crate::actions::{OpenDiffHere, RevertChange, RevertChangeHere};
 use crate::preview_pane::PreviewClip;
 use crate::registry::Compare;
-use crate::table_pane::{Clip, TableOp};
+use crate::table_pane::{self, Clip, TableOp};
 
 /// フォーカスの置き場所と、フォーカスを動かしてはいけない間の印
 pub(super) struct FocusState {
@@ -109,8 +109,8 @@ impl BodyKind {
     fn of(body: &Body, cx: &App) -> Self {
         match body {
             Body::Text | Body::DiffListing(_) => Self::Text,
-            Body::Table { pane, .. } => Self::Table {
-                editing: pane.read(cx).is_editing(),
+            Body::Table(table) => Self::Table {
+                editing: table.pane().read(cx).is_editing(),
             },
             Body::Preview(_) => Self::Preview,
         }
@@ -438,7 +438,7 @@ impl DocumentView {
         if !self.focus.release_mouse() {
             return;
         }
-        self.table_released(window, cx);
+        table_pane::table_released(self, window, cx);
         log::debug!("focus.mouse_released");
         self.check_selection(window, cx);
         // バーのコピーのボタンなどを押したかもしれない（書いた直後には読まない: [`Self::read_clipboard_before_next_key`]）
@@ -501,7 +501,8 @@ impl DocumentView {
             return Some(BodyFocus::Editor);
         }
         match &self.body {
-            Body::Table { pane, .. } => pane
+            Body::Table(table) => table
+                .pane()
                 .read(cx)
                 .data_table_focused(window, cx)
                 .then_some(BodyFocus::Table),
@@ -631,14 +632,14 @@ impl DocumentView {
                 Self::read_clipboard_before_next_key(window, cx);
             }))
             .on_action(cx.listener(|this, action: &Cut, w, cx| {
-                if !this.table_op(TableOp::Clip(Clip::Cut), w, cx)
+                if !table_pane::table_op(this, TableOp::Clip(Clip::Cut), w, cx)
                     && !this.preview_clip(PreviewClip::Refuse, cx)
                 {
                     this.forward_edit(action, w, cx);
                 }
             }))
             .on_action(cx.listener(|this, action: &Paste, w, cx| {
-                if !this.table_op(TableOp::Clip(Clip::Paste), w, cx)
+                if !table_pane::table_op(this, TableOp::Clip(Clip::Paste), w, cx)
                     && !this.preview_clip(PreviewClip::Refuse, cx)
                     && !this.paste_in_normal_mode(w, cx)
                 {
@@ -646,14 +647,14 @@ impl DocumentView {
                 }
             }))
             .on_action(cx.listener(|this, action: &Copy, w, cx| {
-                if !this.table_op(TableOp::Clip(Clip::Copy), w, cx)
+                if !table_pane::table_op(this, TableOp::Clip(Clip::Copy), w, cx)
                     && !this.preview_clip(PreviewClip::Copy, cx)
                 {
                     this.forward(action, w, cx);
                 }
             }))
             .on_action(cx.listener(|this, action: &SelectAll, w, cx| {
-                if !this.table_op(TableOp::Clip(Clip::SelectAll), w, cx)
+                if !table_pane::table_op(this, TableOp::Clip(Clip::SelectAll), w, cx)
                     && !this.preview_clip(PreviewClip::SelectAll, cx)
                 {
                     // Visual で全部を選んでいて範囲が変わらなくても、Vim には外で選んだと知らせる
@@ -692,16 +693,18 @@ impl DocumentView {
     /// 今フォーカスのある場所
     pub fn focus_place(&self, window: &Window, cx: &App) -> FocusPlace {
         let focused = |handle: FocusHandle| handle.is_focused(window);
-        let table = self.body.table();
-        if focused(self.focus.holder.clone()) || self.data_table_focused(window, cx) {
+        let table = self.body.table().map(|pane| pane.read(cx));
+        if focused(self.focus.holder.clone())
+            || table.is_some_and(|pane| pane.data_table_focused(window, cx))
+        {
             FocusPlace::Holder
         } else if focused(self.editor.read(cx).focus_handle(cx)) {
             FocusPlace::Editor
-        } else if table.is_some_and(|pane| focused(pane.read(cx).cell_editor_focus(cx))) {
+        } else if table.is_some_and(|pane| focused(pane.cell_editor_focus(cx))) {
             FocusPlace::CellEditor
-        } else if self.table_filter_focused(window, cx) {
+        } else if table.is_some_and(|pane| pane.filter_focused(window, cx)) {
             FocusPlace::FilterInput
-        } else if self.table_sort_focused(window, cx) {
+        } else if table.is_some_and(|pane| pane.sort_focused(window, cx)) {
             FocusPlace::SortInput
         } else if self.find.fields(window, cx).0.is_some() {
             FocusPlace::FindInput

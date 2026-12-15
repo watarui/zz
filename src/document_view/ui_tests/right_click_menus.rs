@@ -30,7 +30,7 @@ use crate::body_menu;
 use crate::host::memory::MemoryHost;
 use crate::menu_parts::{Entry, Look};
 use crate::registry::Compare;
-use crate::table_pane::{self, MenuContext, MenuScope, column_label_id, row_number_id};
+use crate::table_pane::{self, MenuContext, MenuScope, TablePane, column_label_id, row_number_id};
 use crate::test_support::{render, set_clipboard};
 
 /// ファイルを開いた画面を、根の画面（`Root`）の中に置いて見えないウインドウに出す。Linux の右クリックメニュー
@@ -330,15 +330,14 @@ fn bars_opened_from_the_table_menu_take_the_keys(cx: &mut TestAppContext) {
     choose(cx, cell(2, 1), "Filter…");
     keys(cx, "osaka");
     assert_eq!(
-        view.read_with(cx, DocumentView::table_filter).as_deref(),
+        super::read_table(&view, cx, |pane, _| pane.filter_query()).as_deref(),
         Some("osaka")
     );
     keys(cx, "<esc>");
     choose(cx, cell(2, 1), "Sort…");
     keys(cx, "-name");
     assert_eq!(
-        view.read_with(cx, DocumentView::table_sort_query)
-            .as_deref(),
+        super::read_table(&view, cx, TablePane::sort_query).as_deref(),
         Some("-name")
     );
     assert_eq!(text(&view, cx), csv, "打った文字は表に届かない");

@@ -22,6 +22,7 @@ use crate::actions::{
     CloseFind, FindNext, FindPrevious, OpenFind, OpenReplace, UseSelectionForFind,
 };
 use crate::find_bar::{FindBarEffect, FindBarOwner, FindBarView, Moved, StateChange};
+use crate::table_pane;
 
 /// 依頼の当て方。一致を選ぶ・置き換えるときは、Vim の外で選択が変わったと取り違えて Vim に渡さない（渡すと Vim が
 /// フォーカスをエディタ側へ戻し、入力欄から外れる）
@@ -91,7 +92,7 @@ impl FindBarOwner for DocumentView {
         }
         self.select(range, cx);
         self.expect_current_selection(cx);
-        self.table_follow_editor(window, cx);
+        table_pane::table_follow_editor(self, window, cx);
     }
 
     /// Vim の Insert・置換モードで打っている途中なら、置き換えは打った分とも、あとで打つ分とも別の段

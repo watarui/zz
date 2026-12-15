@@ -22,6 +22,7 @@ use super::super::editor::TextChange;
 use super::{TABLE, message, open, selected, table, text, text_cursor, without_vim};
 use crate::actions::SelectNextOccurrence;
 use crate::find_bar::{PATTERN_ID, REPLACEMENT_ID};
+use crate::table_pane::TablePane;
 use crate::test_support::{act, click, clipboard_key, keys, press, primary, set_clipboard};
 
 /// 履歴がテキストと合わず、捨てたときの知らせ
@@ -1004,7 +1005,8 @@ fn table_inputs_keep_their_own_undo(cx: &mut TestAppContext) {
     assert_eq!(text(&view, cx), edited, "セルを書いた分だけ戻る");
     act(cx, crate::actions::OpenFilter);
     keys(cx, "zz");
-    let filter = |cx: &mut VisualTestContext| view.read_with(cx, DocumentView::table_filter);
+    let filter =
+        |cx: &mut VisualTestContext| super::read_table(&view, cx, |pane, _| pane.filter_query());
     assert_eq!(filter(cx).as_deref(), Some("zz"));
     shortcut_undo(cx);
     assert_ne!(filter(cx).as_deref(), Some("zz"), "絞り込みの入力欄が戻る");
@@ -1017,7 +1019,7 @@ fn table_inputs_keep_their_own_undo(cx: &mut TestAppContext) {
     keys(cx, "<esc>");
     act(cx, crate::actions::OpenSort);
     keys(cx, "name");
-    let sort = |cx: &mut VisualTestContext| view.read_with(cx, DocumentView::table_sort_query);
+    let sort = |cx: &mut VisualTestContext| super::read_table(&view, cx, TablePane::sort_query);
     assert_eq!(sort(cx).as_deref(), Some("name"));
     shortcut_undo(cx);
     assert_ne!(sort(cx).as_deref(), Some("name"), "並べ替えの入力欄が戻る");

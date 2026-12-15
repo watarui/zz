@@ -24,6 +24,7 @@ const EX_BAR_TOP: Pixels = px(11.);
 
 use super::DocumentView;
 use crate::actions::{COMMAND_LINE_CONTEXT, CancelCommandLine};
+use crate::table_pane;
 
 /// コマンドラインの入力欄（テストで位置を読む）
 pub(super) const INPUT_ID: &str = "command-line-input";
@@ -118,7 +119,7 @@ impl DocumentView {
         if ex {
             crate::recent_ex_commands::remember(text, cx);
         }
-        if ex && self.table_ex(text, window, cx) {
+        if ex && table_pane::table_ex(self, text, window, cx) {
             return;
         }
         self.send_to_vim(Event::CommandLineSubmitted(text.into()), window, cx);

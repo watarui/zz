@@ -314,7 +314,7 @@ pub(super) fn changes_in<'a>(body: &'a Body, change_marks: &'a ChangeMarksView) 
     match body {
         Body::DiffListing(diff_marks) => diff_marks.changes(),
         Body::Text => change_marks.starts(),
-        Body::Table { .. } | Body::Preview(_) => &[],
+        Body::Table(_) | Body::Preview(_) => &[],
     }
 }
 

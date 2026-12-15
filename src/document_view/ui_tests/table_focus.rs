@@ -21,8 +21,8 @@ use crate::actions::{
 };
 use crate::table_pane::{
     SortAToZ, SortAscending, SortDescending, SortLargestFirst, SortLongestFirst, SortNewestFirst,
-    SortOldestFirst, SortShortestFirst, SortSmallestFirst, SortZToA, column_label_id,
-    row_number_id,
+    SortOldestFirst, SortShortestFirst, SortSmallestFirst, SortZToA, TableOwner as _, TablePane,
+    column_label_id, row_number_id,
 };
 use crate::test_support::{act, clipboard, clipboard_key, keys, press, primary, set_clipboard};
 
@@ -37,7 +37,7 @@ fn shows_table(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> bool 
 
 /// 絞り込みの条件（入力欄の文字列）
 fn filter(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> Option<String> {
-    view.read_with(cx, DocumentView::table_filter)
+    super::read_table(view, cx, |pane, _| pane.filter_query())
 }
 
 /// 引用符のない CSV で、セルの先頭のバイトオフセット
@@ -486,7 +486,10 @@ fn header_row_follows_through_edits_and_undo(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "p.csv", PEOPLE, table);
     let header = |view: &Entity<DocumentView>, cx: &mut VisualTestContext| {
         view.read_with(cx, |view, cx| {
-            (view.document.header_row(), view.table_header_row(cx))
+            let drawn = view
+                .table()
+                .and_then(|pane| pane.read(cx).drawn_header_row(cx));
+            (view.document.header_row(), drawn)
         })
     };
     assert_eq!(header(&view, cx), (Some(0), Some(0)));
@@ -585,15 +588,14 @@ fn pressing_bar_inputs_focuses_them_with_text_on_the_clipboard(cx: &mut TestAppC
     assert_eq!(place(&view, cx), FocusPlace::SortInput, "押し直しても");
     keys(cx, "-name");
     assert_eq!(
-        view.read_with(cx, DocumentView::table_sort_query)
-            .as_deref(),
+        super::read_table(&view, cx, TablePane::sort_query).as_deref(),
         Some("-name")
     );
     assert_eq!(text(&view, cx), PEOPLE, "打った文字は表に届かない");
     assert_eq!(cursor(&view, cx), (1, 1));
     // 閉じるボタン: 何も変えずに閉じて、表に戻る
     click(cx, "sort-hide".into());
-    assert!(!view.read_with(cx, DocumentView::table_sort_open));
+    assert!(!super::read_table(&view, cx, |pane, _| pane.sort_open()).unwrap_or_default());
     assert_eq!(place(&view, cx), FocusPlace::Holder);
     assert_eq!(text(&view, cx), PEOPLE);
     keys(cx, "j");
