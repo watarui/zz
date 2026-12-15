@@ -34,7 +34,9 @@ use zz_core::text::history::{EmptyLastLine, Revision};
 use zz_core::vim::Overwrite;
 
 use super::{TextTab, TextTabEvent};
-use crate::host::{NotSaved, ParentFolder, SaveHow, SessionText, WriteOutcome, WriteWatch};
+use crate::host::{
+    HostFuture, NotSaved, ParentFolder, SaveHow, SessionText, WriteOutcome, WriteWatch,
+};
 use crate::text_pane::ChangeBase;
 
 /// 裏で書いている保存: 書き始めたときに決めて、書き終えたときに使うもの（[`TextTab::write_ended`]）
@@ -266,7 +268,9 @@ impl TextTab {
         }
     }
 
-    /// 保存先を尋ねて保存し、保存できたら `after` をする。今のファイルを選んだら、保存と同じ段取りで書く
+    /// 保存先を尋ねて保存し、保存できたら `after` をする。今のファイルを選んだら、保存と同じ段取りで書く。ダイアログの
+    /// 始めのフォルダは、基準のフォルダ（[`crate::host::base_directory`]）が届いてから決まる（それまでダイアログは
+    /// 出さない。文書の画面と同じ）
     fn ask_and_save(
         &mut self,
         after: AfterSave,
@@ -274,10 +278,15 @@ impl TextTab {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let directory = self.base_directory();
+        let directory = crate::host::base_directory(self.host.as_ref(), self.document.path());
         let suggested = self.document.suggested_name(self.editor.text());
-        let answer = cx.prompt_for_new_path(&directory, Some(&suggested));
         cx.spawn_in(window, async move |this, cx| {
+            let directory = directory.await;
+            let Ok(answer) = this.update(cx, |_, cx| {
+                cx.prompt_for_new_path(&directory, Some(&suggested))
+            }) else {
+                return;
+            };
             let Ok(Ok(Some(path))) = answer.await else {
                 return;
             };
@@ -288,7 +297,7 @@ impl TextTab {
         .detach();
     }
 
-    /// `:sav ファイル`: そのファイルに書いて、このタブをそのファイルにする
+    /// `:sav ファイル`: そのファイルに書いて、このタブをそのファイルにする（名前をパスにしてから続ける）
     pub(super) fn save_as_name(
         &mut self,
         name: &str,
@@ -299,9 +308,15 @@ impl TextTab {
         if self.refuses_to_save() {
             return;
         }
-        let path = self.resolve_name(name);
         let condition = WriteIf::vacant_unless_forced(overwrite);
-        self.save_to_path(path, condition, overwrite, AfterSave::Stay, window, cx);
+        self.with_resolved_name(
+            name,
+            move |this, path, window, cx| {
+                this.save_to_path(path, condition, overwrite, AfterSave::Stay, window, cx);
+            },
+            window,
+            cx,
+        );
     }
 
     /// `:w ファイル`: このタブの名前・保存した版を変えずに、テキストをそのファイルに書く。今のファイルなら `:w` と
@@ -320,12 +335,18 @@ impl TextTab {
             self.save_as_name(name, overwrite, window, cx);
             return;
         }
-        let path = self.resolve_name(name);
-        if self.document.path() == Some(path.as_path()) {
-            self.save_then(AfterSave::Stay, overwrite, window, cx);
-            return;
-        }
-        self.write_copy_to(path, overwrite, cx);
+        self.with_resolved_name(
+            name,
+            move |this, path, window, cx| {
+                if this.document.path() == Some(path.as_path()) {
+                    this.save_then(AfterSave::Stay, overwrite, window, cx);
+                    return;
+                }
+                this.write_copy_to(path, overwrite, cx);
+            },
+            window,
+            cx,
+        );
     }
 
     /// 名前を付けて保存の、パスが決まったあと: 今のファイルなら保存と同じ段取りで、ほかの名前なら `condition` で書く
@@ -350,20 +371,26 @@ impl TextTab {
         cx.notify();
     }
 
-    /// 書かれた名前をパスにする（相対パスは、今のファイルのフォルダか、なければホームのフォルダから）
-    pub fn resolve_name(&self, name: &str) -> PathBuf {
-        let home = self.host.home_dir();
-        crate::paths::resolve(name, &self.base_directory(), home.as_deref())
+    /// `:e` `:sav` `:w` に書かれた名前をパスにする（[`crate::host::resolve_name`]。`:r` と同じ。相対パスは、今のファイルの
+    /// フォルダがあればそこから、なければホームのフォルダから。基準のフォルダは、届いてから決まる）
+    pub fn resolve_name(&self, name: &str) -> HostFuture<PathBuf> {
+        crate::host::resolve_name(self.host.as_ref(), self.document.path(), name)
     }
 
-    /// 名前を付けるときの基準のフォルダ: 今のファイルのフォルダ、なければホームのフォルダ
-    fn base_directory(&self) -> PathBuf {
-        self.document
-            .path()
-            .and_then(Path::parent)
-            .map(Path::to_path_buf)
-            .or_else(|| self.host.home_dir())
-            .unwrap_or_else(|| PathBuf::from("/"))
+    /// 書かれた名前をパスにし（[`Self::resolve_name`]）、届いたら `then` をする（閉じたタブには何もしない）
+    fn with_resolved_name(
+        &self,
+        name: &str,
+        then: impl FnOnce(&mut Self, PathBuf, &mut Window, &mut Context<Self>) + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let resolving = self.resolve_name(name);
+        cx.spawn_in(window, async move |this, cx| {
+            let path = resolving.await;
+            let _ = this.update_in(cx, |this, window, cx| then(this, path, window, cx));
+        })
+        .detach();
     }
 
     /// 書いている・読んでいる途中なら、知らせて真（別の名前への保存は、書き終えるまで・読み終えるまで止める）

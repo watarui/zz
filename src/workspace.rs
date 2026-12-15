@@ -1918,14 +1918,13 @@ impl Workspace {
     }
 
     /// `:e` に書かれた名前をパスにする。選んでいるタブが文書なら `:sav` `:r` と同じ
-    /// [`DocumentView::resolve_name`]（相対パスは、基準のフォルダが届いてから決まる）、テキストのタブなら `:sav` と
-    /// 同じ [`TextTab::resolve_name`]、差分のタブなら相対パスはホームフォルダ（決まっていなければ `/`）から
+    /// [`DocumentView::resolve_name`]、テキストのタブなら `:sav` `:r` と同じ [`TextTab::resolve_name`]（どちらも、
+    /// 相対パスは基準のフォルダが届いてから決まる）、差分のタブなら相対パスはホームフォルダ（決まっていなければ `/`）
+    /// から
     fn resolve_name(&self, name: &str, cx: &App) -> HostFuture<PathBuf> {
         match self.selected_content() {
             Some(TabContent::Document(view)) => return view.read(cx).resolve_name(name),
-            Some(TabContent::Text(tab)) => {
-                return Box::pin(std::future::ready(tab.read(cx).resolve_name(name)));
-            }
+            Some(TabContent::Text(tab)) => return tab.read(cx).resolve_name(name),
             Some(TabContent::Diff(_)) | None => {}
         }
         let home = self.host.home_dir();

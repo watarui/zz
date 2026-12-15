@@ -8,7 +8,6 @@
 
 mod against_core;
 mod background_io;
-mod base_folder;
 mod body_menu;
 mod change_marks;
 mod clipboard_keys;
