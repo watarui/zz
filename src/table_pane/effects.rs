@@ -181,7 +181,6 @@ impl TablePane {
     /// そのセルへ付いていく）と、見出しの行が付いていって動いた先（動いていなければ `None`）を返す
     fn reindex(&mut self, text: Arc<str>) -> (usize, Option<usize>) {
         // どこから変わったか。元に戻したときなど、表が頼んでいない変化では、そのセルへ付いていく
-        // （エディタコンポーネントは、元に戻してもカーソルを変えた場所へ動かさない）
         let offset = common_prefix(&self.data.text, &text);
         let data = TableData::new(text, self.data.sheet.delimiter());
         // 見出しの行は番号で覚えているので、それより上で行が足された・消されたら、同じ行に付いていかせる
@@ -198,9 +197,9 @@ impl TablePane {
     }
 
     /// テキストのカーソルを置き直す先: 表のカーソルがあるセルの先頭（テキストのカーソル `current` がもうそのセルに
-    /// あれば、その位置のまま）。Vim のキーなら、Normal モードの Vim が置ける所に丸める（表を見せている間は Vim に
-    /// 知らせないので、表の側で Vim と同じ所にしておく。[`zz_core::vim::clamp_normal`]）。丸めるとセルの外へ出る
-    /// （行の終わりの空のセル）なら丸めない。そのセルの中を選んでいれば（`selection`。検索バーの一致）、選んだまま。
+    /// あれば、その位置のまま）。Vim のキーなら、Normal モードの Vim が置ける所に丸める
+    /// （[`zz_core::vim::clamp_normal`]。タブの画面は、置いたあと Vim の外で選択が変わったと Vim に知らせ、Normal
+    /// モードの Vim も同じ所に丸める）。丸めるとセルの外へ出る（行の終わりの空のセル）なら丸めない。そのセルの中を選んでいれば（`selection`。検索バーの一致）、選んだまま。
     /// 今のカーソルから動かさなくてよければ `None`
     pub(crate) fn editor_offset(
         &self,

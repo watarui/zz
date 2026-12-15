@@ -586,17 +586,17 @@ impl CommandRow {
 
 // MARK: キーの文脈
 
-/// エディタコンポーネントの文字入力の文脈
+/// 上流の入力欄（`Input`）の文字入力の文脈
 const INPUT: Option<&str> = Some("Input");
 
 /// 文脈なし（どこにフォーカスがあっても）
 const GLOBAL: &[Option<&str>] = &[None];
 
-/// 文脈なしと、エディタコンポーネントの入力欄の中。入力欄が同じキーを持つとき（検索など）も、こちらを先に受ける
+/// 文脈なしと、上流の入力欄の中。入力欄が同じキーを持つとき（検索など）も、こちらを先に受ける
 /// （同じ深さならあとに割り当てたものが効く）
 const GLOBAL_AND_INPUT: &[Option<&str>] = &[None, INPUT];
 
-/// エディタコンポーネントの入力欄の中だけ
+/// 上流の入力欄の中だけ
 const INPUT_ONLY: &[Option<&str>] = &[INPUT];
 
 /// 一覧（コマンドパレット・ファイルの検索・テーマ・メニュー）。入力欄にフォーカスがあっても届くよう、
@@ -609,7 +609,7 @@ const LISTS: &[Option<&str>] = &[
     Some("PopupMenu"),
 ];
 
-/// 検索・置換バーの入力欄（エディタコンポーネントが入力欄に割り当てる Tab と、ウインドウの Tab より先に受ける）
+/// 検索・置換バーの入力欄（上流の入力欄が自分に割り当てる Tab と、ウインドウの Tab より先に受ける）
 const FIND_FIELDS: &[Option<&str>] = &[Some("FindBar > Input")];
 
 const FIND_BAR: &[Option<&str>] = &[Some(FIND_BAR_CONTEXT)];
@@ -709,7 +709,7 @@ const INSERT_MODE_PASTE: &str = "Pastes in Vim's Insert mode, as in text fields.
 /// 一覧の Ctrl-N / Ctrl-P
 const LIST_UP_DOWN: &str =
     "Up and down in lists. Inside a list this wins over Ctrl-P (go to file) on Linux";
-/// 入力欄のやり直す（Linux の Ctrl-Shift-Z。macOS の Cmd-Shift-Z はエディタも割り当てる）
+/// 入力欄のやり直す（Linux の Ctrl-Shift-Z。macOS の Cmd-Shift-Z は上流の入力欄も割り当てる）
 const TEXT_FIELD_REDO: &str = "On Linux the editor binds only Ctrl-Y to redo in text fields. Ctrl-Shift-Z redoes there too, as it does in the text";
 /// macOS の入力欄の Emacs 風のキー
 const MACOS_TEXT_FIELD_KEYS: &str = "Emacs-style keys of macOS text fields. On Linux, Ctrl is the shortcut modifier, so they are not bound";
@@ -990,7 +990,7 @@ pub fn commands() -> Vec<CommandRow> {
             )
             .menu(MenuGroup::TabFile, "Reveal in Finder")
             .tab_menu(TabMenuGroup::File, REVEAL_LABEL, DisabledWithoutPath),
-        // MARK: 検索（エディタコンポーネントにも検索があるので、入力欄の中でもこちらを先に受ける）
+        // MARK: 検索（入力欄の中でもこちらを先に受ける）
         command(CommandId::OpenFind, OpenFind)
             .key_in(GLOBAL_AND_INPUT, Primary("f"))
             .palette(
@@ -1045,9 +1045,9 @@ pub fn commands() -> Vec<CommandRow> {
         command(CommandId::CloseFind, CloseFind)
             .key_in(FIND_BAR, Exact("escape"))
             .about("Close the Find Bar"),
-        // MARK: 編集（エディタコンポーネントの Action）
-        // 表表示（CSV / TSV）では、セルを書いているとき以外はエディタコンポーネントにフォーカスがないので、
-        // エディタコンポーネントのショートカットが効かない。メニューバーのない環境でも使えるよう表でも受ける
+        // MARK: 編集（上流の入力欄の Action）
+        // 表表示（CSV / TSV）では、セルを書いているとき以外は入力欄にフォーカスがないので、上流の入力欄の
+        // ショートカットが効かない。メニューバーのない環境でも使えるよう表でも受ける
         command(CommandId::Undo, Undo)
             .key_in_because(TABLE, Primary("z"), HISTORY_KEYS_IN_TEXT_AND_TABLE)
             .palette(
@@ -1078,12 +1078,12 @@ pub fn commands() -> Vec<CommandRow> {
                 "Redo",
                 BodyMenuState::DisabledWhenReadOnly,
             ),
-        // コピー・貼り付け・カット。macOS の Cmd-C / X / V も、エディタコンポーネントは自分の文脈（`Input`）に
+        // コピー・貼り付け・カット。macOS の Cmd-C / X / V も、上流の入力欄は自分の文脈（`Input`）に
         // しか割り当てないので文脈なしにも割り当てる（Vim は Cmd 付きのキーを取らない。Linux の Ctrl-C などは
         // Vim のキーなので、文脈なしには割り当てず、Vim を切っているテキストのタブの本文の文脈にだけ割り当てる。
         // Vim が受けない Insert モードの Ctrl-V は、Insert モードの本文の文脈にも割り当てる）。macOS のメニューバーは文脈なしの最初のキーを出すので、
         // Cmd を先にする。
-        // Ctrl-Insert などは、エディタにフォーカスがないとき（Vim の Normal・Visual など）にも届くよう文脈なしにも
+        // Ctrl-Insert などは、入力欄の外（テキストのタブの本文など）にも届くよう文脈なしにも
         command(CommandId::Cut, Cut)
             .key_in_because(GLOBAL, MacOs("cmd-x"), CMD_CLIPBOARD_EVERYWHERE)
             .key_in_because(GLOBAL_AND_INPUT, Exact("shift-delete"), INSERT_KEY_CLIPBOARD)
@@ -1532,7 +1532,7 @@ pub fn commands() -> Vec<CommandRow> {
         command(CommandId::ListSelectUp, SelectUp)
             .key_in_because(LISTS, Exact("ctrl-p"), LIST_UP_DOWN)
             .about("Previous Item in the List"),
-        // macOS の文字入力で使える Emacs 風のキー（エディタコンポーネントが持つ Ctrl-A / Ctrl-E のほか）。
+        // macOS の文字入力で使える Emacs 風のキー（上流の入力欄が持つ Ctrl-A / Ctrl-E のほか）。
         // Linux の Ctrl は Cmd の代わりのショートカットに使うので割り当てない
         command(CommandId::InputDeleteToEndOfLine, DeleteToEndOfLine)
             .key_in_because(INPUT_ONLY, MacOs("ctrl-k"), MACOS_TEXT_FIELD_KEYS)

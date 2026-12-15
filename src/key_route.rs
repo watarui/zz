@@ -1,8 +1,8 @@
 //! キーの振り分け: GPUI のキーを zz-core のキー（[`KeyInput`]）に直し、本文のキーを Vim・アプリ・エディタの
 //! どこへ回すかを決める。
 //!
-//! タブの画面（テキストの Vim と表）と、本文の画面のタブが、ここで直したものを受け取る。それぞれが使わないキーは、
-//! 渡す側が除く（Vim は [`for_vim`]、表は `table/input.rs` の `table_key`）。
+//! テキストのタブ（本文の Vim・表・プレビュー）が、ここで直したものを受け取る。それぞれが使わないキーは、
+//! 渡す側が除く（Vim は [`for_vim`]、表は `table_pane/input.rs` の `table_key`）。
 //! 利用者が設定で割り当てたキー（[`UserKeys`]）は、Vim より先にアプリに任せる。
 //! キーをどこへ回すか（[`route`]）と、Vim に渡すキーの選り分け（[`for_vim`]）は GPUI の画面に触らない関数にして、
 //! テストで確かめる。元に戻す・やり直すとして横取りするキー（[`HistoryKeys`]）は、コマンドの表から引いて渡す。
@@ -188,14 +188,14 @@ pub(crate) fn alias_of(input: KeyInput, typing: bool) -> Option<Key> {
     }
 }
 
-/// 別名のキーを Vim に渡すか。今の文脈でアプリかエディタコンポーネントが割り当てているキー（`app_binds`）は
+/// 別名のキーを Vim に渡すか。今の文脈で割り当て（アプリのコマンドなど）があるキー（`app_binds`）は
 /// 渡さず、今までどおりそちらに任せる（Linux の Ctrl-H の置換（どのモードでも）・Ctrl-P のファイルの検索）。
 /// 別名でないキーは、割り当てがあっても Vim が先（[`route`]）
 pub(crate) fn vim_takes_alias(alias: Option<Key>, app_binds: bool) -> bool {
     alias.is_none() || !app_binds
 }
 
-/// 今の文脈（外からフォーカスのある所まで）で、`keystroke` にアプリかエディタコンポーネントの割り当てがあるか
+/// 今の文脈（外からフォーカスのある所まで）で、`keystroke` に割り当て（アプリのコマンドなど）があるか
 /// （GPUI がキーから割り当てを引くのと同じ決め方）。読み替えた先のキー（`alias`）と同じ Action の割り当ては
 /// 数えない: macOS の入力欄の Emacs 風の Ctrl-H は Backspace キーと同じ Action なので、Vim の Backspace に回す
 /// （置換モードで元の字に戻る・字下げの中で Backspace キーと同じに消す）
@@ -232,7 +232,7 @@ fn alias_keystroke(alias: Key) -> Option<Keystroke> {
 /// 本文にフォーカスがあるときのキーの回し先
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum KeyRoute {
-    /// 横取りしない（エディタコンポーネントやアプリのショートカットに任せる）
+    /// 横取りしない（受け取った側が、編集のキーや打った文字として当てるか、アプリのショートカットに任せる）
     Pass,
     /// 選択を外す
     Deselect,
@@ -383,9 +383,10 @@ impl HistoryKeys {
     }
 }
 
-/// エディタコンポーネントに文字として入るキーか（修飾キーなし、または Shift だけで印字できる文字を打つ）。
-/// 改行・タブなどの制御文字はエディタコンポーネントのアクションになり、修飾キーとの組み合わせはショートカットに任せる
-/// （macOS の Option との組み合わせで打つ記号も、ショートカットのことがあるので含めない）
+/// 文字として入るキーか（修飾キーなし、または Shift だけで印字できる文字を打つ）。文字を打てるモードでは、テキストの
+/// タブはこのキーを IME の受け口に任せ、確定した文字として受ける。改行・タブなどの制御文字は文字として入れず、
+/// 修飾キーとの組み合わせはショートカットに任せる（macOS の Option との組み合わせで打つ記号も、ショートカットの
+/// ことがあるので含めない）
 pub(crate) fn types_text(keystroke: &Keystroke) -> bool {
     let modifiers = keystroke.modifiers;
     let shortcut = modifiers.control || modifiers.alt || modifiers.platform || modifiers.function;
@@ -399,10 +400,9 @@ pub(crate) fn types_text(keystroke: &Keystroke) -> bool {
 /// キーをどこへ回すかを決める。
 ///
 /// - 元に戻す / やり直す（`history` のキー。既定はアプリのショートカットの修飾キーと Z・Shift-Z）: Vim を使うときも
-///   使わないときも、どのモードでも Core の履歴で当てる（エディタコンポーネントの割り当てには任せない。Linux の
-///   Ctrl-Shift-Z もやり直す）
-/// - Vim OFF（`vim` が `None`）: 普通のエディタとして、Esc で選択を外すだけ（エディタコンポーネントは Esc で何もしない）。
-///   Enter・Tab・Shift-Tab は、先にリストの項目かを見る
+///   使わないときも、どのモードでも Core の履歴で当てる（Linux の Ctrl-Shift-Z もやり直す）
+/// - Vim OFF（`vim` が `None`）: 普通のエディタとして、Esc で選択を外すだけ。Enter・Tab・Shift-Tab は、先にリストの
+///   項目かを見る
 /// - Vim ON: Vim のキーに直せるものを Vim に渡す
 pub(crate) fn route(
     keystroke: &Keystroke,
@@ -666,7 +666,7 @@ mod tests {
     }
 
     /// 元に戻す / やり直すのショートカットは、どのモードでも（Vim を使わないときも）Core の履歴で当てる
-    /// （エディタコンポーネントの割り当てに任せない。Linux の Ctrl-Shift-Z も、Insert モードや Vim なしでやり直す）
+    /// （Linux の Ctrl-Shift-Z も、Insert モードや Vim なしでやり直す）
     #[test]
     fn undo_and_redo_shortcuts_go_to_the_history_in_every_mode() {
         // アプリのショートカットの修飾キー（Linux は Ctrl）

@@ -1,10 +1,10 @@
 //! CSV / TSV の表表示（[`TablePane`]）。タブの画面が本文の場所に出す。
 //!
-//! 状態は `zz-core` の状態機械（[`table::Table`]）。テキストはエディタコンポーネントが持ったままで（元に戻す履歴もそのまま）、
+//! 状態は `zz-core` の状態機械（[`table::Table`]）。テキストはタブの画面が持ったままで（元に戻す履歴もそのまま）、
 //! ここは
 //! - テキストから索引（[`Sheet`]）を作って、表のコンポーネント（gpui-component の `DataTable`）に描かせ、
 //! - キー・マウス・クリップボードの操作を `TableEvent` にして渡し、返った依頼（`TableEffect`）を
-//!   エディタコンポーネントとセルの入力欄に当てる。
+//!   タブの画面（テキストの置き換え・元に戻すなど。[`TableOwner`]）とセルの入力欄に当てる。
 //!
 //! `DataTable` に任せるのは、行と列の配置・見えている範囲だけを描くこと・スクロール・列の幅の変更。
 //! カーソルと選択は `DataTable` のものを使わず、セルを描くときに自分で塗る（`DataTable` は 1 つのセルしか選べないため）。
@@ -220,7 +220,7 @@ impl Outcome {
 enum TablePaneEffect {
     /// 出ている知らせを消す（表を押した。次の操作を始めたとき）。押したことの頼みより先に置く
     ClearMessage,
-    /// テキストを置き換える（`change_text`）。1 回に多くても 1 つ
+    /// テキストを置き換える（[`TableOwner::replace_text`]）。1 回に多くても 1 つ
     Replace(TextEdit),
     Undo,
     Redo,
@@ -334,7 +334,8 @@ pub(crate) struct TablePane {
     header_row: Option<usize>,
     /// 左から固定する列の数（付帯情報の写し。0 は固定しない。表の列より多ければ、表の列までを固定して描く）
     frozen_columns: usize,
-    /// 付帯情報の読み取り専用か（写し。テキストを変えるかを状態機械が前もって決める。最後の門は `change_text`）
+    /// 付帯情報の読み取り専用か（写し。テキストを変えるかを状態機械が前もって決める。最後に止めるのは、タブの画面の
+    /// [`TableOwner::replace_text`]）
     access: Access,
     /// 絞り込みの条件と入力欄
     filter: FilterBar,

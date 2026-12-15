@@ -106,11 +106,13 @@ pub(crate) trait TableOwner: FindBarOwner {
     fn redo(&mut self, window: &mut Window, cx: &mut Context<Self>);
 
     /// テキストのカーソルを、表のカーソルのセルに置く（置く先は [`TablePane::editor_offset`] に、今のテキストと
-    /// カーソルと選択を渡して求める。動かさなくてよければ置かない。Vim には知らせない）。ステータスバーの位置・
+    /// カーソルと選択を渡して求める。動かさなくてよければ置かない。置いたら、Vim を使っていれば、Vim の外で選択が
+    /// 変わったと Vim に知らせる）。ステータスバーの位置・
     /// 元に戻したときの位置・テキスト表示に戻したときの位置になる
     fn place_text_cursor(&mut self, cx: &mut Context<Self>);
 
-    /// テキストのカーソルを `offset` に置く（表をしまうとき。Vim には知らせない）
+    /// テキストのカーソルを `offset` に置く（表をしまうとき。Vim を使っていれば、Vim の外で選択が変わったと Vim に
+    /// 知らせる）
     fn place_text_cursor_at(&mut self, offset: usize, cx: &mut Context<Self>);
 
     /// テキストの Vim を Normal モードにする（表を出す・しまうとき。書きかけの状態を残さない）

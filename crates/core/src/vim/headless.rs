@@ -1,12 +1,13 @@
 //! 画面のないエディタ: Vim の依頼（[`VimEffect`]）を、自分の持つテキスト・選択・元に戻す履歴に当てる。
 //!
-//! GUI ではエディタコンポーネントと Shell の解釈器がする仕事を、GPUI を使わずにする。テキスト・選択・元に戻す
-//! 履歴は本文の型（[`TextBuffer`]）で持つ。テストの道具（`vim::harness`）は、これをテストの書き方で包んで使う。
+//! GPUI を使わずにする。Shell のテキストのタブはこれを持ち、当てなかった依頼（保存・外部コマンドなど）だけを自分で
+//! 実行し、描くのは Shell の本文の画面がする。テキスト・選択・元に戻す履歴は本文の型（[`TextBuffer`]）で持つ。
+//! テストの道具（`vim::harness`）は、これをテストの書き方で包んで使う。
 //!
-//! 元に戻す・やり直すは、Shell と同じ履歴（[`EditHistory`](crate::text::history::EditHistory)）と段のまとまり
-//! （[`UndoGroups`]）で当て、カーソルも Shell と同じく [`TextBuffer::undo`] の返す所と
-//! [`Vim::cursor_after_rewind`] で置く。編集は当てる直前のカーソル（[`HeadlessEditor::selection()`] の頭）と一緒に
-//! 記録する。Vim が [`VimEffect::CursorBeforeChange`] で伝えたカーソルは、開いている段のまとまりに預ける
+//! 元に戻す・やり直すは、履歴（[`EditHistory`](crate::text::history::EditHistory)）と段のまとまり
+//! （[`UndoGroups`]）で当て、カーソルは [`TextBuffer::undo`] の返す所と [`Vim::cursor_after_rewind`] で置く。
+//! 編集は当てる直前のカーソル（[`HeadlessEditor::selection()`] の頭）と一緒に記録する。Vim が
+//! [`VimEffect::CursorBeforeChange`] で伝えたカーソルは、開いている段のまとまりに預ける
 //! （[`EditHistory::set_cursor_before`](crate::text::history::EditHistory::set_cursor_before)。まとまりの段が覚える）
 //!
 //! Visual モードの選択は、Vim の位置のまま本文の型に入れる（`anchor` は選び始めた文字、`head` は Vim のカーソルの
@@ -70,13 +71,13 @@ mod outside_tests;
 mod tests;
 
 /// 画面のないエディタ: Vim の依頼を、自分の持つテキスト・選択・元に戻す履歴に当てる。
-/// GUI ではエディタコンポーネントと Shell の解釈器がする仕事。
+/// Shell のテキストのタブも、これを持って使う。
 ///
 /// 欄は crate の中（Core のテスト）からだけ読み書きする。crate の外は読む口（[`Self::text()`] など）だけを使う
 /// （テキストと元に戻す履歴は、本文の型の中にあり、別々に入れ替えられない）
 pub struct HeadlessEditor {
     pub(crate) vim: Vim,
-    /// テキスト・選択の一覧・元に戻す履歴（Shell と同じ履歴）
+    /// テキスト・選択の一覧・元に戻す履歴
     buffer: TextBuffer,
     /// 本文の型の選択が、どの形で入っているか
     form: SelectionForm,
@@ -85,12 +86,12 @@ pub struct HeadlessEditor {
     pub(crate) changes: Vec<usize>,
     /// 長い行の段（`gj` `gk`）。`None` なら折り返さない（`nowrap`）
     pub(crate) wrap: Option<Box<dyn ScreenRows>>,
-    /// 元に戻す段のまとまり（Shell と同じもの）
+    /// 元に戻す段のまとまり
     groups: UndoGroups,
     /// コマンドライン（`:` `/` `?`）に打っている文字列。画面の側の入力欄の代わり
     typed_command: String,
-    /// 打つモードの上下の矢印で保ちたい見た目の列（続けて押す間だけ。ほかのキーで忘れる。GUI のエディタ
-    /// コンポーネントと Neovim の `curswant` と同じ）
+    /// 打つモードの上下の矢印で保ちたい見た目の列（続けて押す間だけ。ほかのキーで忘れる。Neovim の `curswant` と
+    /// 同じ）
     arrow_column: Option<usize>,
     /// キーを Vim に通すか（[`KeyStyle::Plain`] なら、キーは全部エディタの打鍵として当てる）
     keys: KeyStyle,
@@ -600,7 +601,7 @@ impl HeadlessEditor {
 
     /// 次の編集を、元に戻す新しい段にして（保存の前と後の打鍵を 1 段にまとめない）、今の版を返す。保存するときに
     /// 書く前と、終わりの改行を足したあとに呼び、返った版を保存した版として覚える。打つモードの途中なら、入ってから
-    /// 抜けるまでの段はつないだまま（GUI の保存と同じ）
+    /// 抜けるまでの段はつないだまま
     pub fn seal(&mut self) -> Revision {
         self.buffer.seal();
         self.buffer.revision()
@@ -712,12 +713,12 @@ impl HeadlessEditor {
         }
     }
 
-    /// Vim の外（マウス・次の同じ語を選ぶ）で選択の一覧を置き、GUI でエディタコンポーネントの選択が Vim の外で
-    /// 変わったときと同じく Vim に知らせる（[`Event::SelectionChanged`]。範囲のある選択なら Vim は Visual モードに入り、
-    /// 空の選択なら Visual モードを抜ける。打つモードの途中なら入力を区切る）。今と同じ選択なら何もしない。Vim を切っているか、コマンドライン・置換
-    /// モードなら知らせない（置換モードは、次のキーでカーソルが動いたのに気づく）。空の選択を Normal・Visual モードで
-    /// 改行で終わるテキストの後ろの空の行に置いたら、Vim がその行を覚えていなければ最後の行へ置き直す。返すのは、
-    /// 当てなかった依頼
+    /// Vim の外（マウス・次の同じ語を選ぶ）で選択の一覧を置き、Vim の外で選択が変わったと Vim に知らせる
+    /// （[`Event::SelectionChanged`]。範囲のある選択なら Vim は Visual モードに入り、空の選択なら Visual モードを
+    /// 抜ける。打つモードの途中なら入力を区切る）。今と同じ選択なら何もしない。Vim を切っているか、コマンドライン・
+    /// 置換モードなら知らせない（置換モードは、次のキーでカーソルが動いたのに気づく）。空の選択を Normal・Visual
+    /// モードで改行で終わるテキストの後ろの空の行に置いたら、Vim がその行を覚えていなければ最後の行へ置き直す。
+    /// 返すのは、当てなかった依頼
     pub fn select(&mut self, selections: &Selections) -> Vec<VimEffect> {
         let selections = selections.clamped(self.text());
         if self.form == SelectionForm::Range && *self.buffer.selections() == selections {
@@ -871,7 +872,7 @@ impl HeadlessEditor {
         }
     }
 
-    /// Vim の外で選択が変わったことを Vim に知らせる（[`Self::select`]。GUI の選択の見張りと同じ）
+    /// Vim の外で選択が変わったことを Vim に知らせる（[`Self::select`]）
     fn tell_selection_changed(&mut self) -> Vec<VimEffect> {
         if self.keys == KeyStyle::Plain
             || matches!(self.mode(), ModeKind::CommandLine | ModeKind::Replace)
@@ -891,7 +892,7 @@ impl HeadlessEditor {
     }
 
     /// アプリのコピー・切り取りで写す文字列: 空でない選択の中身（Vim の Visual の選択なら、エディタの形の範囲）を、
-    /// テキストの順に改行でつないだもの（エディタコンポーネントと同じ）。どれも空なら `None`
+    /// テキストの順に改行でつないだもの。どれも空なら `None`
     #[must_use]
     pub fn copied_text(&self) -> Option<String> {
         let texts: Vec<String> = self
@@ -942,7 +943,7 @@ impl HeadlessEditor {
     }
 
     /// どの選択も `text` に入れ替える。選択が 2 つ以上で、`text` の行の数（最後の改行の後ろは数えない）が選択の数と
-    /// 同じなら、選択ごとに 1 行ずつ入れる（エディタコンポーネントの貼り付けと同じ）
+    /// 同じなら、選択ごとに 1 行ずつ入れる
     fn edit_lines_or_whole(&mut self, text: &str) {
         let lines: Vec<&str> = text.split_terminator('\n').collect();
         let count = self.block_selections().len();
@@ -955,7 +956,7 @@ impl HeadlessEditor {
     }
 
     /// アプリの貼り付け: Vim の Normal モードなら、カーソルの文字の後ろに入れ、貼った最後の文字の上に置く
-    /// （[`normal_mode_paste`](super::normal_mode_paste)。GUI と Neovim の `nvim_paste` と同じ）。ほかのモードと Vim を
+    /// （[`normal_mode_paste`](super::normal_mode_paste)。Neovim の `nvim_paste` と同じ）。ほかのモードと Vim を
     /// 切っているときは、全部の選択を入れ替える（[`Self::replace_selections`]）。元に戻す 1 回分。空の文字列なら
     /// 何もしない
     pub fn paste(&mut self, text: &str) -> Pressed {
@@ -991,8 +992,8 @@ impl HeadlessEditor {
         }
     }
 
-    /// アプリのコマンドの元に戻す（Vim のキーを通さない。どのモードでも）。GUI と同じく、Vim を使っていれば、変わった
-    /// 行に置くときの列を今のカーソルの保ちたい列にしてから戻し（[`Vim::prepare_rewind`]）、Vim が決めた所へカーソルを
+    /// アプリのコマンドの元に戻す（Vim のキーを通さない。どのモードでも）。Vim を使っていれば、変わった行に置くときの
+    /// 列を今のカーソルの保ちたい列にしてから戻し（[`Vim::prepare_rewind`]）、Vim が決めた所へカーソルを
     /// 置く（Insert モードでなければ Vim に知らせ、Insert モードなら打つモードの段を切る）。Vim を切っていれば、
     /// 戻した段の前の選択の一覧に戻す。戻す段がなければ [`Taken::Nobody`]、止めていれば [`Taken::Blocked`]
     pub fn undo_outside_vim(&mut self) -> Pressed {
@@ -1208,7 +1209,7 @@ impl HeadlessEditor {
                 self.edit_each(|_, selection| Edit::new(selection.range(), typed.as_str()));
             }
             // エディタの Tab（Vim を切っているとき。Vim は自分で受ける）: どの選択にも、字下げの幅の空白を入れる
-            // （エディタコンポーネントと同じく、次の字下げの位置までではなく決まった数）。選択のあるときの、行ごとの
+            // （次の字下げの位置までではなく、決まった数）。選択のあるときの、行ごとの
             // 字下げはしない
             Key::Tab => {
                 if self.keys != KeyStyle::Plain
@@ -1485,7 +1486,7 @@ impl HeadlessEditor {
         self.vim.read_typed_searches(reading);
     }
 
-    /// Vim に `event` を渡し、返った依頼を当てる（Shell と同じく、テキストを変える依頼の全部と、打つモードの間を
+    /// Vim に `event` を渡し、返った依頼を当てる（テキストを変える依頼の全部と、打つモードの間を
     /// 元に戻す 1 段にまとめる）。IME の変換中なら、今の変換中の文字で先に確定する。テキストを変える操作を止めて
     /// いて（[`Editing::Blocked`]）、`event` がテキストを変えるなら、何も当てずに Vim を操作の前に戻し、反応は空で返す
     /// （キーなら [`Self::press`] が [`Taken::Blocked`] を返す）
@@ -1499,7 +1500,7 @@ impl HeadlessEditor {
         }
     }
 
-    /// [`Self::handle`] の中身。テキストを変える操作を止めたら `Err`（GUI と同じく、Vim を操作の前に戻す。確定した
+    /// [`Self::handle`] の中身。テキストを変える操作を止めたら `Err`（Vim を操作の前に戻す。確定した
     /// Ex コマンドを止めたなら、コマンドラインを閉じて Normal モードに戻す）
     fn dispatch(&mut self, event: Event<'_>) -> Result<Dispatched, Blocked> {
         // IME の変換中なら、今の変換中の文字で先に確定する（打った文字として）。キーでなければ時刻が分からないので、
@@ -1625,7 +1626,7 @@ impl HeadlessEditor {
     }
 
     /// `range` を `text` に置き換え、カーソルを置き換えた後ろへ。置き換える前のカーソルと一緒に履歴に記録する
-    /// （Shell と同じく、頼んだ置き換えのパッチ:
+    /// （頼んだ置き換えのパッチ:
     /// [`TextPatch::replacing`](crate::text::history::TextPatch::replacing)。段は変わった行だけを保存する）
     fn replace(&mut self, range: Range<usize>, text: &str) {
         self.replace_saving(range, text, SavedLines::Changed);
@@ -1684,7 +1685,7 @@ impl HeadlessEditor {
         }
     }
 
-    /// 元に戻す（`undo` が false ならやり直す）。Shell と同じく、パッチを当てながら置く所を追い、Vim が決めた所へ
+    /// 元に戻す（`undo` が false ならやり直す）。パッチを当てながら置く所を追い、Vim が決めた所へ
     /// カーソルを置いて、打つモードでなければ Vim に知らせる（Normal モードの位置に直す。知らせて当てなかった依頼は
     /// `requests` に足す）
     fn rewind(&mut self, undo: bool, requests: &mut Vec<VimEffect>) {
