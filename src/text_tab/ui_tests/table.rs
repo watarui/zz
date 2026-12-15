@@ -5,6 +5,7 @@
 //! 細かい動き（セルの入力欄・マウス・配置・各バー・フォーカス）は `table/` の下のファイルに分けてある。
 
 mod basic;
+mod focus;
 
 use std::sync::Arc;
 
