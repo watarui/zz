@@ -1,4 +1,5 @@
-//! スクロール: 画面の大きさ（[`Screen`]）と、スクロール位置（[`Scroll`]）と、カーソルを見せる動かし方（[`follow`]）。
+//! スクロール: 画面の大きさ（[`Screen`]）と、スクロール位置（[`Scroll`]）と、カーソルを見せる動かし方（[`follow`]）と、
+//! 画面の大きさが変わったときの動かし方（[`resized`]）。
 //!
 //! スクロール位置は、px でなく行で持つ（いちばん上に見えている行と、その行の中の画面の行）。折り返しているとき、
 //! 測っていない行の高さは分からないので、px で持つと、行を測るたびに画面が動いてしまう。測っていない行は、
@@ -262,13 +263,183 @@ pub fn follow<T: TextSource + ?Sized>(
 ) -> Scroll {
     let line = text.line_of(cursor);
     let offset = cursor.saturating_sub(text.line_start(line));
-    let row = cache.line(line).map_or(0, |layout| layout.row_of(offset));
-    let top = follow_top(scroll.top, LineRow { line, row }, screen, cache);
+    let top = follow_top(scroll.top, cursor_row(cursor, text, cache), screen, cache);
     let left = match screen.soft_wrap {
         SoftWrap::On => Left::default(),
         SoftWrap::Off => follow_left(scroll.left, line, offset, screen, cache),
     };
     Scroll { top, left }
+}
+
+/// カーソル（テキストの頭からのバイトの位置 `cursor`）の行と、その行の中の画面の行（測っていない行は 0）
+fn cursor_row<T: TextSource + ?Sized>(cursor: usize, text: &T, cache: &LayoutCache) -> LineRow {
+    let line = text.line_of(cursor);
+    let offset = cursor.saturating_sub(text.line_start(line));
+    let row = cache.line(line).map_or(0, |layout| layout.row_of(offset));
+    LineRow { line, row }
+}
+
+/// いちばん上の画面の行を、その行の画面の行の数の内に抑えたもの（折り返しが減ったあと）
+fn clamped(top: LineRow, cache: &LayoutCache) -> LineRow {
+    LineRow {
+        row: top.row.min(cache.row_count(top.line) - 1),
+        ..top
+    }
+}
+
+/// カーソルの画面の行が、画面にどう見えているか（[`sight`]。本文の画面が描くたびに覚えて、大きさが変わったら
+/// [`resized`] に渡す）
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Sight {
+    /// 見えていない（画面の外か、下の端で欠けている）か、まだ描いていない
+    #[default]
+    Hidden,
+    /// 全部見えている。その上と下に全部見えている画面の行の数（下は、最後の行より下の空きも数える）
+    Shown { above: usize, below: usize },
+}
+
+/// スクロール位置 `scroll` の画面 `screen` で、カーソル（テキストの頭からのバイトの位置 `cursor`）の画面の行がどう
+/// 見えているか。測っていない行は、画面の行 1 つと数える
+#[must_use]
+pub fn sight<T: TextSource + ?Sized>(
+    scroll: Scroll,
+    cursor: usize,
+    text: &T,
+    screen: &Screen,
+    cache: &LayoutCache,
+) -> Sight {
+    let cursor = cursor_row(cursor, text, cache);
+    let top = clamped(scroll.top, cache);
+    if cursor < top {
+        return Sight::Hidden;
+    }
+    let rows = screen.rows();
+    let above = rows_between(top, cursor, rows, cache);
+    if above < rows {
+        Sight::Shown {
+            above,
+            below: rows - 1 - above,
+        }
+    } else {
+        Sight::Hidden
+    }
+}
+
+/// 画面が高くなったときに、最後の行より下の余分な空きを詰めるか（[`resized`]）
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Fit {
+    /// 詰めない（ウインドウの大きさを変えた）
+    #[default]
+    Skip,
+    /// 詰める（検索バーを開いた・閉じた）
+    Requested,
+}
+
+/// 大きさが変わる前に描いたときのもの（[`resized`]）
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Resize {
+    /// 前に描いたときの画面
+    pub before: Screen,
+    /// 前に描いたときの、カーソルの画面の行の見え方
+    pub seen: Sight,
+    /// 画面が高くなったら、最後の行より下の余分な空きを詰めるか
+    pub fit: Fit,
+}
+
+/// 画面の大きさ（幅か高さ）が `resize.before` から `screen` に変わったあとのスクロール位置。変わっていなければ
+/// 動かさない。Vim は画面の大きさが変わってもカーソル（テキストの頭からのバイトの位置 `cursor`）を見せたままにする。
+///
+/// - 詰める（[`Fit::Requested`]）ときに画面が高くなったら、最後の行（描く `lines` 行の最後の行）より下の空きの
+///   うち、カーソルの画面の行の下の [`Screen::margin`] を除いた余分な空きを、上へ戻して詰める。戻すのは、高くなった
+///   画面の行の数までと、テキストの頭まで（それより前からあった空きは、利用者がホイールで自分で空けたものなので残す）
+/// - ほかは、前に見えていたカーソル（`resize.seen`）が外れたか、上か下の余白が前より狭まって [`Screen::margin`] に
+///   足りなくなったら、[`follow`] で縦にだけ見せ直す（横には動かさない）。低くすると下の端が隠れ、幅を変えると
+///   折り返しでカーソルの画面の行が動く。前から足りなかった余白（ホイールでカーソルを端に置いた）は、さらに
+///   狭まらなければ、そのためには動かさない。前から見えていなかった（ホイールで外へ出していた）なら動かさない
+///
+/// 測っていない行は、画面の行 1 つと数える
+#[must_use]
+pub fn resized<T: TextSource + ?Sized>(
+    scroll: Scroll,
+    resize: &Resize,
+    cursor: usize,
+    lines: usize,
+    text: &T,
+    screen: &Screen,
+    cache: &LayoutCache,
+) -> Scroll {
+    let before = &resize.before;
+    #[expect(
+        clippy::float_cmp,
+        reason = "同じ求め方の値どうしで、変わったかだけを見る"
+    )]
+    let same = before.width == screen.width && before.height == screen.height;
+    if same {
+        return scroll;
+    }
+    let grown = screen.rows().saturating_sub(before.rows());
+    if resize.fit == Fit::Requested && grown > 0 {
+        return fitted(scroll, cursor, lines, grown, text, screen, cache);
+    }
+    let Sight::Shown {
+        above: was_above,
+        below: was_below,
+    } = resize.seen
+    else {
+        return scroll;
+    };
+    let margin = screen.margin();
+    match sight(scroll, cursor, text, screen, cache) {
+        Sight::Shown { above, below }
+            if above >= margin.min(was_above) && below >= margin.min(was_below) =>
+        {
+            scroll
+        }
+        Sight::Shown { .. } | Sight::Hidden => Scroll {
+            top: follow(scroll, cursor, text, screen, cache).top,
+            ..scroll
+        },
+    }
+}
+
+/// 最後の行（描く `lines` 行の最後の行）より下の余分な空きを、上へ `grown` 画面の行まで戻して詰めたスクロール位置
+/// （[`resized`]）。カーソルの画面の行の下の [`Screen::margin`] は残す
+fn fitted<T: TextSource + ?Sized>(
+    scroll: Scroll,
+    cursor: usize,
+    lines: usize,
+    grown: usize,
+    text: &T,
+    screen: &Screen,
+    cache: &LayoutCache,
+) -> Scroll {
+    let rows = screen.rows();
+    let top = clamped(scroll.top, cache);
+    let last_line = lines.max(1) - 1;
+    let last = LineRow {
+        line: last_line,
+        row: cache.row_count(last_line) - 1,
+    };
+    // いちばん上から、最後の行の最後の画面の行までと、カーソルの画面の行の下の余白まで
+    let text_rows = if top <= last {
+        rows_between(top, last, rows, cache) + 1
+    } else {
+        0
+    };
+    let cursor = cursor_row(cursor, text, cache);
+    let cursor_rows = if top <= cursor {
+        rows_between(top, cursor, rows, cache) + screen.margin() + 1
+    } else {
+        0
+    };
+    let spare = rows.saturating_sub(text_rows.max(cursor_rows)).min(grown);
+    if spare == 0 {
+        return scroll;
+    }
+    Scroll {
+        top: up(top, spare, cache),
+        ..scroll
+    }
 }
 
 /// カーソルの行を置く所（Vim の `zt` `zz` `zb`）
@@ -309,10 +480,7 @@ pub fn place<T: TextSource + ?Sized>(
 fn follow_top(top: LineRow, cursor: LineRow, screen: &Screen, cache: &LayoutCache) -> LineRow {
     let rows = screen.rows();
     let margin = screen.margin();
-    let top = LineRow {
-        row: top.row.min(cache.row_count(top.line) - 1),
-        ..top
-    };
+    let top = clamped(top, cache);
     if cursor < top {
         return up(cursor, margin, cache);
     }
@@ -774,6 +942,211 @@ mod tests {
         });
         assert_eq!(scroll, scrolled(6, 1, 6));
         assert_eq!(buffer.text().line(6), "a");
+    }
+
+    /// カーソルの画面の行の上と下に、全部見えている画面の行を数える。画面の外と、下の端で欠けた画面の行は見えていない
+    #[test]
+    fn the_sight_counts_the_rows_around_the_cursor() {
+        let text = lines(100);
+        let screen = screen(10, SoftWrap::On);
+        let cache = LayoutCache::default();
+        let at = |line| sight(top(10), text.line_start(line), &text, &screen, &cache);
+        assert_eq!(at(12), Sight::Shown { above: 2, below: 7 });
+        assert_eq!(at(19), Sight::Shown { above: 9, below: 0 });
+        assert_eq!(at(9), Sight::Hidden);
+        assert_eq!(at(20), Sight::Hidden);
+        let cut = Screen {
+            height: 9.5 * 20.0,
+            ..screen
+        };
+        assert_eq!(
+            sight(top(10), text.line_start(19), &text, &cut, &cache),
+            Sight::Hidden
+        );
+    }
+
+    /// 前に描いたときの画面 `before` と、そのときのカーソルの見え方 `seen` から、画面 `screen` に変わったあとの
+    /// いちばん上（`lines` 行を描く）
+    fn resized_top(
+        scroll: Scroll,
+        (before, seen, fit): (Screen, Sight, Fit),
+        cursor: usize,
+        text: &StringText,
+        screen: &Screen,
+        cache: &LayoutCache,
+    ) -> LineRow {
+        let resize = Resize { before, seen, fit };
+        let lines = text.line_count() - 1;
+        resized(scroll, &resize, cursor, lines, text, screen, cache).top
+    }
+
+    /// 低くして、見えていたカーソルが下の端の外へ出たら、下に余白を空けて見せ直す
+    #[test]
+    fn lowering_the_screen_shows_a_cursor_that_was_in_view_again() {
+        let text = lines(100);
+        let cache = LayoutCache::default();
+        let cursor = text.line_start(26);
+        let seen = Sight::Shown {
+            above: 16,
+            below: 3,
+        };
+        let now = screen(10, SoftWrap::On);
+        let moved = resized_top(
+            top(10),
+            (screen(20, SoftWrap::On), seen, Fit::Skip),
+            cursor,
+            &text,
+            &now,
+            &cache,
+        );
+        assert_eq!(moved, LineRow { line: 20, row: 0 });
+    }
+
+    /// 前に見えていなかったカーソル（ホイールで外へ出した）は、低くしても見せ直さない。大きさが変わっていなければ、
+    /// カーソルが外れていても動かさない
+    #[test]
+    fn resizing_leaves_a_cursor_that_was_out_of_view() {
+        let text = lines(100);
+        let cache = LayoutCache::default();
+        let cursor = text.line_start(26);
+        let now = screen(10, SoftWrap::On);
+        let hidden = (screen(20, SoftWrap::On), Sight::Hidden, Fit::Skip);
+        assert_eq!(
+            resized_top(top(0), hidden, cursor, &text, &now, &cache),
+            LineRow::default()
+        );
+        let seen = Sight::Shown { above: 6, below: 3 };
+        let same = (now, seen, Fit::Requested);
+        assert_eq!(
+            resized_top(top(0), same, cursor, &text, &now, &cache),
+            LineRow::default()
+        );
+    }
+
+    /// 前から足りなかった余白（ホイールでカーソルをいちばん上に置いた）は、狭まらなければ、そのためには動かさない
+    #[test]
+    fn resizing_keeps_a_margin_that_was_already_short() {
+        let text = lines(100);
+        let cache = LayoutCache::default();
+        let cursor = text.line_start(10);
+        let seen = Sight::Shown {
+            above: 0,
+            below: 19,
+        };
+        let now = screen(18, SoftWrap::On);
+        let moved = resized_top(
+            top(10),
+            (screen(20, SoftWrap::On), seen, Fit::Skip),
+            cursor,
+            &text,
+            &now,
+            &cache,
+        );
+        assert_eq!(moved, LineRow { line: 10, row: 0 });
+    }
+
+    /// 狭めて折り返しが増え、カーソルが下の端の外へ押し出されたら、画面の行で数えて下に余白を空けて見せ直す
+    #[test]
+    fn narrowing_the_screen_shows_a_cursor_pushed_down_by_wrapping() {
+        let text = StringText::new(format!("{}\n", "a".repeat(30)).repeat(30));
+        let now = screen(10, SoftWrap::On);
+        let mut cache = LayoutCache::default();
+        // 幅 20 マスの画面では、どの行も 2 つの画面の行
+        for line in 0..=6 {
+            measure(&mut cache, line, &"a".repeat(30), &now);
+        }
+        let before = Screen {
+            width: now.width * 2.0,
+            ..now
+        };
+        let seen = Sight::Shown { above: 6, below: 3 };
+        let cursor = text.line_start(6);
+        let moved = resized_top(
+            top(0),
+            (before, seen, Fit::Skip),
+            cursor,
+            &text,
+            &now,
+            &cache,
+        );
+        assert_eq!(moved, LineRow { line: 3, row: 0 });
+    }
+
+    /// 折り返さないときに低くして見せ直しても、横には動かさない
+    #[test]
+    fn showing_the_cursor_again_after_resizing_does_not_scroll_sideways() {
+        let long = "a".repeat(100);
+        let text = StringText::new(format!("{long}\n").repeat(30));
+        let now = screen(10, SoftWrap::Off);
+        let mut cache = LayoutCache::default();
+        measure(&mut cache, 26, &long, &now);
+        let seen = Sight::Shown {
+            above: 16,
+            below: 3,
+        };
+        let resize = Resize {
+            before: screen(20, SoftWrap::Off),
+            seen,
+            fit: Fit::Skip,
+        };
+        // カーソルは 26 行目の 50 バイト目（左右の外）
+        let cursor = text.line_start(26) + 50;
+        let lines = text.line_count() - 1;
+        let moved = resized(top(10), &resize, cursor, lines, &text, &now, &cache);
+        assert_eq!(moved.top, LineRow { line: 20, row: 0 });
+        assert_eq!(moved.left, Left::default());
+    }
+
+    /// 詰めるよう頼まれて（検索バーを閉じた）高くなったら、最後の行より下の空きのうち、カーソルの下の余白より余分な
+    /// 所を、高くなった画面の行の数まで上へ戻して詰める。テキストの頭より上へは行かない。頼まれていなければ詰めない
+    #[test]
+    fn a_taller_screen_fits_the_space_below_the_last_line() {
+        let text = lines(20);
+        let cache = LayoutCache::default();
+        let cursor = text.line_start(19);
+        let now = screen(10, SoftWrap::On);
+        let seen = Sight::Shown { above: 3, below: 3 };
+        let fit = |rows, fit| {
+            resized_top(
+                top(16),
+                (screen(rows, SoftWrap::On), seen, fit),
+                cursor,
+                &text,
+                &now,
+                &cache,
+            )
+            .line
+        };
+        assert_eq!(fit(7, Fit::Requested), 13);
+        assert_eq!(fit(9, Fit::Requested), 15);
+        assert_eq!(fit(7, Fit::Skip), 16);
+        let short = lines(8);
+        let at_head = resized_top(
+            top(3),
+            (screen(8, SoftWrap::On), seen, Fit::Requested),
+            short.line_start(7),
+            &short,
+            &screen(20, SoftWrap::On),
+            &cache,
+        );
+        assert_eq!(at_head, LineRow::default());
+    }
+
+    /// 本文の途中では、最後の行より下に空きがないので詰めない
+    #[test]
+    fn a_taller_screen_in_the_middle_of_the_text_does_not_move() {
+        let text = lines(100);
+        let cache = LayoutCache::default();
+        let seen = Sight::Shown { above: 6, below: 3 };
+        let moved = resized_top(
+            top(44),
+            (screen(10, SoftWrap::On), seen, Fit::Requested),
+            text.line_start(50),
+            &text,
+            &screen(13, SoftWrap::On),
+            &cache,
+        );
+        assert_eq!(moved, LineRow { line: 44, row: 0 });
     }
 
     fn wrapped_text() -> impl Strategy<Value = Vec<usize>> {

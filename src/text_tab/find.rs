@@ -24,9 +24,9 @@ use super::TextTab;
 use crate::actions::{
     CloseFind, FindNext, FindPrevious, OpenFind, OpenReplace, UseSelectionForFind,
 };
-use crate::find_bar::{FindBarEffect, FindBarOwner, FindBarView, Moved, RulerMatches};
+use crate::find_bar::{FindBarEffect, FindBarOwner, FindBarView, Moved, RulerMatches, StateChange};
 use crate::notices::Shown;
-use crate::text_pane::PaintedMatches;
+use crate::text_pane::{PaintedMatches, TextPane};
 
 /// テキストのタブのテキストが変わった（自分で受けて、開いている検索バーに数え直してもらう。テキストを変える入口に
 /// ウインドウを渡さないものがあるので、変わったことだけを知らせ、受けたときにウインドウをもらう）
@@ -55,6 +55,12 @@ impl FindBarOwner for TextTab {
                 Some(at) => pane.reveal(at, cx),
                 None => pane.reveal_cursor(cx),
             });
+        }
+        // 開いた・閉じたら、本文の画面の高さが次に描くときに変わる。高くなったら、最後の行より下の余分な空きを詰める
+        // （低くなってカーソルの下の余白が欠けたら、ウインドウを低くしたときと同じく、本文の画面が見せ直す）。表を
+        // 出している間は、本文の画面を描かない
+        if ran.state == StateChange::Changed && !self.shows_table() {
+            self.pane.update(cx, TextPane::fit_after_resize);
         }
         // 開いた・閉じたら、塗る一致が替わる（開いた・閉じただけでは選択は変わらない）
         self.show_selections(cx);

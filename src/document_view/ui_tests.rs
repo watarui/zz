@@ -21,7 +21,7 @@ use zz_core::config::{AppConfig, KeyStyle};
 use zz_core::vim::ModeKind;
 
 use crate::host::memory::MemoryHost;
-use crate::test_support::{act, keys, summary};
+use crate::test_support::keys;
 
 use super::DocumentView;
 
@@ -162,14 +162,4 @@ fn text(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> String {
 
 fn mode(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> ModeKind {
     view.read_with(cx, DocumentView::shown_mode)
-}
-
-// MARK: 検索バーを使うテストの補助関数
-
-/// バーを開いているか
-fn find_bar_state(
-    view: &Entity<DocumentView>,
-    cx: &mut VisualTestContext,
-) -> zz_core::app::find::BarState {
-    view.read_with(cx, |view, _| view.find.machine().state())
 }

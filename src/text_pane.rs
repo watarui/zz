@@ -40,7 +40,9 @@ use zz_core::layout::cache::{LayoutCache, LineChange, Piece, PieceKey};
 use zz_core::layout::gutter::{Gutter, LineNumbers};
 use zz_core::layout::line::{ScreenPoint, offset_at};
 use zz_core::layout::row_labels::{RangeFill, RowLabel, RowLabels};
-use zz_core::layout::scroll::{LineRow, Placement, Screen, Scroll, SoftWrap, follow, place};
+use zz_core::layout::scroll::{
+    Fit, LineRow, Placement, Resize, Screen, Scroll, Sight, SoftWrap, follow, place, resized, sight,
+};
 use zz_core::layout::view::{
     self, CursorDisplay, CursorRole, CursorShape, DrawList, IndentGuides, Invisibles,
     SelectionShape, ViewInput, plan,
@@ -135,6 +137,8 @@ pub(crate) struct TextPane {
     cursor_shape: CursorShape,
     /// 次に描くときに、どこが見えるようにスクロールするか
     reveal: Reveal,
+    /// 次に描くときに画面が高くなっていたら、最後の行より下の余分な空きを詰めるか（検索バーを開いた・閉じた）
+    fit: Fit,
     /// IME の変換中の文字の範囲（下線を引く）
     composition: Vec<Range<usize>>,
     /// 塗る検索の一致（Vim の 'hlsearch' か検索バーの一致。塗らなければ `None`）
@@ -175,6 +179,9 @@ pub(super) struct Drawn {
     gutter: Gutter,
     /// いちばん上に見えていた行（変わったら、持ち主に知らせる）
     top_line: usize,
+    /// 主のカーソルの画面の行がどう見えていたか（次に描くときに画面の大きさが変わっていたら、Core の `resized` に
+    /// 渡す）
+    cursor: Sight,
 }
 
 /// 描くのに要る、フォントの値（フレームごとに、受け継いだ字のスタイルから作る）
@@ -228,6 +235,7 @@ impl TextPane {
             shape: SelectionShape::Exclusive,
             cursor_shape: CursorShape::Bar,
             reveal: Reveal::Nothing,
+            fit: Fit::Skip,
             composition: Vec::new(),
             matches: None,
             ruler_matches: Vec::new(),
@@ -455,6 +463,13 @@ impl TextPane {
     /// 選択など、主のカーソルでない所を見せる）
     pub(crate) fn reveal(&mut self, offset: usize, cx: &mut Context<Self>) {
         self.reveal = Reveal::At(offset);
+        cx.notify();
+    }
+
+    /// 次に描くときに、画面が高くなっていたら、最後の行より下の余分な空きを詰める（検索バーを開いた・閉じた。
+    /// Core の `resized`）。カーソルの下の余白は残す
+    pub(crate) fn fit_after_resize(&mut self, cx: &mut Context<Self>) {
+        self.fit = Fit::Requested;
         cx.notify();
     }
 
@@ -700,8 +715,9 @@ impl TextPane {
             shape: &shape,
         };
         measuring.measure(self.scroll);
-        let reveal = std::mem::replace(&mut self.reveal, Reveal::Nothing);
-        self.scroll = measuring.reveal(reveal, self.scroll);
+        // 画面の大きさが前に描いたときから変わっていたら、それに合わせて動かしてから、頼まれた所を見せる
+        self.scroll = measuring.resized(self.drawn.as_ref(), &mut self.fit, self.scroll);
+        self.scroll = measuring.reveal(&mut self.reveal, self.scroll);
         // 一致は測る所を変えないので、スクロール位置が決まってから求める
         let (matches, current_match) = painted_matches(
             self.matches.as_ref(),
@@ -747,7 +763,8 @@ impl TextPane {
         }
     }
 
-    /// 描いたものを覚える。いちばん上に見えている行が前に描いたときから変わっていたら、持ち主に知らせる
+    /// 描いたものと、主のカーソルの画面の行の見え方を覚える。いちばん上に見えている行が前に描いたときから変わって
+    /// いたら、持ち主に知らせる
     fn remember_drawn(
         &mut self,
         list: DrawList,
@@ -761,6 +778,8 @@ impl TextPane {
             .drawn
             .as_ref()
             .is_some_and(|drawn| drawn.top_line != top_line);
+        let head = self.selections.primary().head();
+        let cursor = sight(self.scroll, head, &self.text, &screen, &self.layout);
         self.drawn = Some(Drawn {
             list,
             screen,
@@ -771,6 +790,7 @@ impl TextPane {
             ),
             gutter,
             top_line,
+            cursor,
         });
         if scrolled {
             cx.emit(PaneEvent::Scrolled);
@@ -947,8 +967,45 @@ impl<S: Fn(&Piece) -> (Vec<ShapedRun>, ShapedPiece)> Measuring<'_, S> {
         self.shapes.retain(|key| drawn.contains(key));
     }
 
-    /// `reveal` の所が見えるようにスクロールした位置（動いた先の見える行も配置する）
-    fn reveal(&mut self, reveal: Reveal, scroll: Scroll) -> Scroll {
+    /// 画面の大きさが前に描いたとき（`drawn`）から変わったあとのスクロール位置（Core の `resized`。`fit` は、高く
+    /// なったら最後の行より下の余分な空きを詰めるかの頼みで、このフレームで使い切る）。まだ描いていなければ動かさ
+    /// ない。動いたら、動いた先の見える行も配置する。上へ戻した先の行は測っていないことがあるので、測ってから
+    /// もう 1 度求める
+    fn resized(&mut self, drawn: Option<&Drawn>, fit: &mut Fit, scroll: Scroll) -> Scroll {
+        let fit = std::mem::take(fit);
+        let Some(drawn) = drawn else {
+            return scroll;
+        };
+        let resize = Resize {
+            before: drawn.screen,
+            seen: drawn.cursor,
+            fit,
+        };
+        let head = self.input.selections.primary().head();
+        let lines = self.input.lines();
+        let mut moved = scroll;
+        for _ in 0..2 {
+            moved = resized(
+                scroll,
+                &resize,
+                head,
+                lines,
+                self.input.text,
+                self.screen,
+                self.layout,
+            );
+            if moved == scroll {
+                break;
+            }
+            self.measure(moved);
+        }
+        moved
+    }
+
+    /// `reveal` の所が見えるようにスクロールした位置（動いた先の見える行も配置する）。`reveal` の頼みは、このフレームで
+    /// 使い切る
+    fn reveal(&mut self, reveal: &mut Reveal, scroll: Scroll) -> Scroll {
+        let reveal = std::mem::replace(reveal, Reveal::Nothing);
         let text = self.input.text;
         match reveal {
             Reveal::Nothing => scroll,
