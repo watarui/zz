@@ -388,7 +388,7 @@ fn the_last_row_is_drawn_even_after_the_final_newline(cx: &mut TestAppContext) {
 fn a_delegated_status_bar_is_not_drawn(cx: &mut TestAppContext) {
     let (tab, cx) = open(cx);
     assert!(drawn(cx, POSITION_ID));
-    tab.update(cx, TextTab::delegate_status_bar);
+    tab.update(cx, TextTab::place_in_split);
     assert!(!drawn(cx, POSITION_ID));
 }
 

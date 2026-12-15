@@ -695,9 +695,9 @@ fn build(
         Listings::Split { left, right } => {
             let left = listing_view(left, false, cx);
             let right = listing_view(right, false, cx);
-            // ステータスバーは左右で 1 本にして、フォーカスのある側のものを下に出す
+            // ステータスバーは左右で 1 本にして、フォーカスのある側のものを下に出す。カーソルもフォーカスのある側にだけ描く
             for view in [&left, &right] {
-                view.delegate_status_bar(cx);
+                view.place_in_split(cx);
             }
             let subscriptions = vec![
                 left.relay(cx),

@@ -719,6 +719,31 @@ fn blinking_decides_the_next_redraw() {
     );
 }
 
+/// カーソルを描かないなら、現在行も塗らず、点滅していても描き直さない（選択は塗る）
+#[test]
+fn a_hidden_cursor_draws_neither_the_cursor_nor_the_current_line() {
+    let text = StringText::new("ab\ncd");
+    let selections = selections(&[(0, 1)], 0);
+    let hidden = ViewInput {
+        blinking: CursorBlinking::Blink,
+        cursor_display: CursorDisplay::Hidden,
+        ..input(&text, &selections)
+    };
+    let list = render(&hidden, Scroll::default(), &screen(3, SoftWrap::On));
+    assert!(list.cursors.is_empty(), "{:?}", list.cursors);
+    assert_eq!(list.current_line, None);
+    assert_eq!(list.redraw, Redraw::Never);
+    let shown = render(
+        &input(&text, &selections),
+        Scroll::default(),
+        &screen(3, SoftWrap::On),
+    );
+    assert_eq!(shown.cursors.len(), 1);
+    assert!(shown.current_line.is_some());
+    assert_eq!(list.selections, shown.selections, "選択は同じに塗る");
+    assert_eq!(list.selections.len(), 1);
+}
+
 /// 4 MiB の 1 行の終わりにカーソルを置いて描いても、読むのは見えているかたまりの近くだけ（行の長さに比例しない）
 #[test]
 fn a_huge_line_reads_only_what_is_visible() {

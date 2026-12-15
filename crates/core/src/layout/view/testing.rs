@@ -3,7 +3,8 @@
 use std::ops::Range;
 
 use super::{
-    CursorShape, DrawList, IndentGuides, Invisibles, SelectionShape, ViewInput, plan, view,
+    CursorDisplay, CursorShape, DrawList, IndentGuides, Invisibles, SelectionShape, ViewInput,
+    plan, view,
 };
 use crate::config::CursorBlinking;
 use crate::layout::cache::LayoutCache;
@@ -13,7 +14,7 @@ use crate::layout::scroll::{Screen, Scroll};
 use crate::text::history::EmptyLastLine;
 use crate::text::{Selections, TextSource};
 
-/// 選択の外は既定（塗り方は `anchor` と `head` の間だけ・縦線のカーソル・点滅しない・終わりの空の行も描く・ほかは空）
+/// 選択の外は既定（塗り方は `anchor` と `head` の間だけ・縦線のカーソルを描く・点滅しない・終わりの空の行も描く・ほかは空）
 /// の本文の状態
 pub(crate) fn input<'a, T: TextSource + ?Sized>(
     text: &'a T,
@@ -25,6 +26,7 @@ pub(crate) fn input<'a, T: TextSource + ?Sized>(
         shape: SelectionShape::Exclusive,
         cursor_shape: CursorShape::Bar,
         blinking: CursorBlinking::Solid,
+        cursor_display: CursorDisplay::Shown,
         composition: &[],
         matches: &[],
         current_match: None,

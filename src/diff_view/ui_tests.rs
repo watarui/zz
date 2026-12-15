@@ -734,6 +734,55 @@ fn scrolling_one_side_scrolls_the_other_to_the_same_line(
     assert_eq!(after_right[0], after_right[1]);
 }
 
+/// テキストのタブのそれぞれの一覧が、最後に描いた画面にカーソルと現在行を描いたか
+fn drawn_cursors(view: &Entity<DiffView>, cx: &mut VisualTestContext) -> Vec<(bool, bool)> {
+    render(cx);
+    view.read_with(cx, |view, cx| {
+        view.views()
+            .iter()
+            .map(|listing| match listing {
+                ListingView::Text(tab) => {
+                    let pane = tab.read(cx).pane().read(cx);
+                    (
+                        !pane.drawn_cursors().is_empty(),
+                        pane.current_line().is_some(),
+                    )
+                }
+                ListingView::Document(_) => unreachable!("テキストのタブで開いた"),
+            })
+            .collect()
+    })
+}
+
+/// テキストのタブで左右に並べたら、フォーカスのある側（検索バーにフォーカスがあるときも）だけに、カーソルと現在行を
+/// 描く（文書の画面と同じ）。上下の一覧はいつも描く
+#[gpui_kit::test]
+fn side_by_side_text_tabs_draw_the_cursor_only_on_the_focused_side(cx: &mut TestAppContext) {
+    let (view, cx) = open(ListingKind::Text, cx, "a\nb\nc\n", "a\nB\nc\n");
+    assert_eq!(drawn_cursors(&view, cx), [(true, true)]);
+    click(cx, "diff-split");
+    assert_eq!(drawn_cursors(&view, cx), [(true, true), (false, false)]);
+    click_side(ListingKind::Text, cx, "diff-right");
+    assert_eq!(drawn_cursors(&view, cx), [(false, false), (true, true)]);
+    act(cx, crate::actions::OpenFind);
+    let body_focused = cx.update(|window, cx| {
+        view.read(cx)
+            .views()
+            .iter()
+            .map(|listing| listing.has_focus(window, cx))
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(
+        body_focused,
+        [false, false],
+        "右の検索バーにフォーカスがある"
+    );
+    assert_eq!(drawn_cursors(&view, cx), [(false, false), (true, true)]);
+    keys(cx, "<esc>");
+    click(cx, "diff-unified");
+    assert_eq!(drawn_cursors(&view, cx), [(true, true)]);
+}
+
 /// 左右に並べているときのステータスバーは、最後にフォーカスを置いた側のもの
 fn the_status_bar_follows_the_focused_side(kind: ListingKind, cx: &mut TestAppContext) {
     let (view, cx) = open(kind, cx, "a\nb\nc\n", "a\nB\nc\n");

@@ -42,8 +42,8 @@ use zz_core::layout::line::{ScreenPoint, offset_at};
 use zz_core::layout::row_labels::{RangeFill, RowLabel, RowLabels};
 use zz_core::layout::scroll::{LineRow, Placement, Screen, Scroll, SoftWrap, follow, place};
 use zz_core::layout::view::{
-    self, CursorRole, CursorShape, DrawList, IndentGuides, Invisibles, SelectionShape, ViewInput,
-    plan,
+    self, CursorDisplay, CursorRole, CursorShape, DrawList, IndentGuides, Invisibles,
+    SelectionShape, ViewInput, plan,
 };
 use zz_core::pattern::match_marks::MatchMarkKind;
 use zz_core::syntax::Language;
@@ -143,6 +143,8 @@ pub(crate) struct TextPane {
     ruler_matches: Vec<Range<usize>>,
     /// 改行で終わるテキストの後ろの空の行を、行として描くか（編集するタブは Vim が決める。読むだけの画面は描かない）
     empty_last_line: EmptyLastLine,
+    /// カーソルと現在行を描くか（持ち主が、描くたびにフォーカスを見て決める）
+    cursor_display: CursorDisplay,
     options: PaneOptions,
     layout: LayoutCache,
     scroll: Scroll,
@@ -228,6 +230,7 @@ impl TextPane {
             matches: None,
             ruler_matches: Vec::new(),
             empty_last_line: EmptyLastLine::Uncounted,
+            cursor_display: CursorDisplay::Shown,
             options,
             layout: LayoutCache::default(),
             scroll: Scroll::default(),
@@ -338,6 +341,11 @@ impl TextPane {
             LineNumbers::Labeled(_) => self.row_labels.clone(),
             LineNumbers::Shown | LineNumbers::Hidden => None,
         }
+    }
+
+    /// カーソルと現在行を描くかを替える。持ち主が描くたびに（この画面を描く前に）呼ぶので、描き直しは頼まない
+    pub(crate) fn display_cursor(&mut self, display: CursorDisplay) {
+        self.cursor_display = display;
     }
 
     /// 改行で終わるテキストの後ろの空の行を、行として描くかを替える（編集するタブ。Vim が行として覚えているか）
@@ -597,6 +605,7 @@ impl TextPane {
             shape: self.shape,
             cursor_shape: self.cursor_shape,
             blinking,
+            cursor_display: self.cursor_display,
             composition: &self.composition,
             matches: &[],
             current_match: None,

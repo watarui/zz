@@ -69,6 +69,13 @@ pub enum CursorShape {
     Underline,
 }
 
+/// カーソルを描くか。描かないなら、現在行も塗らず、点滅で描き直さない（左右に並べた差分の一覧の、フォーカスのない側）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CursorDisplay {
+    Shown,
+    Hidden,
+}
+
 /// 不可視文字の記号を出すか
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Invisibles {
@@ -102,6 +109,8 @@ pub struct ViewInput<'a, T: TextSource + ?Sized> {
     pub shape: SelectionShape,
     pub cursor_shape: CursorShape,
     pub blinking: CursorBlinking,
+    /// カーソルと現在行を描くか
+    pub cursor_display: CursorDisplay,
     /// 変換中の文字の範囲（選択ごとに 1 つ。本文の型の [`crate::text::Composition::ranges`]。変換していなければ空）
     pub composition: &'a [Range<usize>],
     /// 本文に塗る検索の一致（頭の位置の順。見えている行の分）
@@ -491,16 +500,24 @@ pub fn view<T: TextSource + ?Sized>(
         screen,
     };
     let (frame, redraw) = cursor::frame(input.blinking, since_ms);
+    let (current_line, cursors, redraw) = match input.cursor_display {
+        CursorDisplay::Shown => (
+            screen_view.current_line(text.line_of(primary_head(input))),
+            screen_view.cursors(input, frame),
+            redraw,
+        ),
+        CursorDisplay::Hidden => (None, Vec::new(), Redraw::Never),
+    };
     DrawList {
         rows: rows
             .iter()
             .map(|row| row.draw(edge, screen, input.row_labels))
             .collect(),
-        current_line: screen_view.current_line(text.line_of(primary_head(input))),
+        current_line,
         selections: screen_view.selections(input),
         matches: screen_view.matches(input),
         fills: screen_view.fills(input.fills),
-        cursors: screen_view.cursors(input, frame),
+        cursors,
         composition: screen_view.composition(input.composition),
         invisibles: match input.invisibles {
             Invisibles::Shown => screen_view.invisibles(),

@@ -430,6 +430,11 @@ impl FindBarView {
         })
     }
 
+    /// 検索語・置換文字列の入力欄のどちらかにフォーカスがあるか
+    pub fn has_focus(&self, window: &Window, cx: &App) -> bool {
+        self.focused_field(window, cx).is_some()
+    }
+
     /// フォーカスのある入力欄
     fn focused_field(&self, window: &Window, cx: &App) -> Option<Field> {
         let focused = |input: &Entity<InputState>| {

@@ -171,15 +171,16 @@ impl ListingView {
         }
     }
 
-    /// ステータスバーを差分のタブに任せる（左右に並べた 2 つの一覧で 1 本にする）
-    pub(super) fn delegate_status_bar(&self, cx: &mut App) {
+    /// 左右に並べた一覧の片方にする: ステータスバーは差分のタブに任せる（2 つの一覧で 1 本にする）。カーソルは
+    /// フォーカスのある側にだけ描く（文書の画面は、もとからフォーカスのない間は描かない）
+    pub(super) fn place_in_split(&self, cx: &mut App) {
         match self {
             Self::Document(view) => view.update(cx, DocumentView::delegate_status_bar),
-            Self::Text(tab) => tab.update(cx, TextTab::delegate_status_bar),
+            Self::Text(tab) => tab.update(cx, TextTab::place_in_split),
         }
     }
 
-    /// 任された（[`Self::delegate_status_bar`]）ステータスバー
+    /// 任された（[`Self::place_in_split`]）ステータスバー
     pub(super) fn render_status_bar(&self, window: &Window, cx: &mut App) -> AnyElement {
         match self {
             Self::Document(view) => view.update(cx, |view, cx| {

@@ -11,6 +11,8 @@
 //! - `]c` `[c` とパレットの「次の変更」「前の変更」は、一覧の変更の始まり（`change_starts`）へ動く
 //! - コピーとヤンクは、省略の行・空き行・最後の改行がない印を除いて写す（`copy_text`・`copy_yanked`）
 //! - 保存・表・プレビューは、入口で止める。変更箇所の印の帯とルーラーの変更箇所のマークは出さない
+//! - 左右に並べた一覧の片方なら、ステータスバーは差分のタブが 1 本にまとめて描き、カーソルと現在行はフォーカスの
+//!   ある間だけ描く
 
 use std::ops::Range;
 use std::rc::Rc;
@@ -18,11 +20,14 @@ use std::sync::Arc;
 
 use gpui_kit::{App, Context, Window};
 use zz_core::app::change_marks::Setting;
-use zz_core::app::diff::{LineInfo, Listing, ListingLabels, change_starts, copy_text, copy_yanked};
+use zz_core::app::diff::{
+    DiffLayout, LineInfo, Listing, ListingLabels, change_starts, copy_text, copy_yanked,
+};
 use zz_core::app::document::{Document, DocumentEvent, DocumentNotice};
 use zz_core::config::AppConfig;
 use zz_core::layout::gutter::LineNumbers;
 use zz_core::layout::row_labels::RowLabels as _;
+use zz_core::layout::view::CursorDisplay;
 use zz_core::pattern::Direction;
 use zz_core::text::history::EmptyLastLine;
 use zz_core::text::{RopeText, Selections, TextSource as _};
@@ -44,17 +49,8 @@ pub(super) enum Role {
 pub(super) struct ListingRole {
     /// 行ごとの情報と、行の飾りの答え（本文の画面と共に持つ）
     labels: Rc<ListingLabels>,
-    /// ステータスバーをだれが描くか
-    status_bar: StatusBarOwner,
-}
-
-/// ステータスバーをだれが描くか
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum StatusBarOwner {
-    /// このタブの下に自分で描く
-    Own,
-    /// 外側が描く（差分を左右に並べるとき、2 つの画面で 1 本にする）
-    Parent,
+    /// 上下の一覧か、左右に並べた一覧の片方か
+    layout: DiffLayout,
 }
 
 impl TextTab {
@@ -84,7 +80,7 @@ impl TextTab {
         let labels = Rc::new(ListingLabels::new(lines.into()));
         this.role = Role::DiffListing(ListingRole {
             labels: labels.clone(),
-            status_bar: StatusBarOwner::Own,
+            layout: DiffLayout::Unified,
         });
         let (options, empty_last_line) = (this.pane_options(), this.drawn_empty_last_line());
         this.pane.update(cx, |pane, cx| {
@@ -127,18 +123,32 @@ impl TextTab {
         }
     }
 
-    /// ステータスバーを外側（差分のタブ）に任せる（左右に並べた 2 つの一覧で 1 本にする）
-    pub fn delegate_status_bar(&mut self, cx: &mut Context<Self>) {
+    /// 左右に並べた一覧の片方にする: ステータスバーは外側（差分のタブ）に任せ（2 つの一覧で 1 本にする）、カーソルと
+    /// 現在行はフォーカスのある間だけ描く
+    pub fn place_in_split(&mut self, cx: &mut Context<Self>) {
         if let Role::DiffListing(listing) = &mut self.role {
-            listing.status_bar = StatusBarOwner::Parent;
+            listing.layout = DiffLayout::Split;
             cx.notify();
         }
     }
 
-    /// ステータスバーを自分で描くか
+    /// ステータスバーを自分で描くか（左右に並べた一覧の片方なら描かない）
     pub(super) fn owns_status_bar(&self) -> bool {
         self.listing()
-            .is_none_or(|listing| listing.status_bar == StatusBarOwner::Own)
+            .is_none_or(|listing| listing.layout == DiffLayout::Unified)
+    }
+
+    /// カーソルと現在行を描くか。左右に並べた一覧の片方は、フォーカス（本文か検索バー）のある間だけ描く（文書の画面と
+    /// 同じ）。ほかはいつも描く
+    pub(super) fn cursor_display(&self, window: &Window, cx: &App) -> CursorDisplay {
+        let split = self
+            .listing()
+            .is_some_and(|listing| listing.layout == DiffLayout::Split);
+        if split && !self.has_focus(window, cx) && !self.find.has_focus(window, cx) {
+            CursorDisplay::Hidden
+        } else {
+            CursorDisplay::Shown
+        }
     }
 
     /// 改行で終わるテキストの後ろの空の行を、行として描くか。差分の一覧ならいつも描く（一覧の行の 1 つ。左右に並べた
