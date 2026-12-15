@@ -205,6 +205,17 @@ fn the_replace_shortcut_opens_the_find_bar(cx: &mut TestAppContext) {
     assert_eq!(pattern_field(&tab, cx), (String::new(), true));
 }
 
+/// macOS では、Vim の Normal モードでも Cmd-F で開く（Linux の Ctrl-F は Vim が先に受ける）
+#[cfg(target_os = "macos")]
+#[gpui_kit::test]
+fn cmd_f_opens_the_find_bar_even_in_vim_normal_mode(cx: &mut TestAppContext) {
+    let (tab, cx) = open(cx, "one two\n", |_| {});
+    press(cx, "cmd-f");
+    assert_eq!(state(&tab, cx), BarState::Open);
+    assert_eq!(pattern_field(&tab, cx), (String::new(), true));
+    assert_eq!(mode(&tab, cx), ModeKind::Normal);
+}
+
 // MARK: 探す
 
 #[gpui_kit::test]
@@ -1309,4 +1320,70 @@ fn showing_the_bar_is_logged_at_debug_and_typing_only_at_trace(cx: &mut TestAppC
             .any(|text| text.starts_with("find_bar.handled PatternChanged(\"two\") -> [")),
         "{typed:#?}"
     );
+}
+
+// MARK: macOS の入力欄の Emacs 風のキー
+//
+// Linux の Ctrl はショートカットに使うので割り当てない
+
+/// 検索欄に `abcd` を打ってから、左へ `left` 回動かす
+#[cfg(target_os = "macos")]
+fn typed_in_the_pattern_field(
+    cx: &mut TestAppContext,
+    left: usize,
+) -> (Entity<TextTab>, &mut VisualTestContext) {
+    let (tab, cx) = open(cx, "one two\n", without_vim);
+    find(cx, "abcd");
+    for _ in 0..left {
+        press(cx, "left");
+    }
+    (tab, cx)
+}
+
+/// macOS の入力欄の Ctrl-K は、カーソルから行の終わりまでを消す
+#[cfg(target_os = "macos")]
+#[gpui_kit::test]
+fn ctrl_k_in_the_pattern_field_deletes_to_the_end_on_macos(cx: &mut TestAppContext) {
+    let (tab, cx) = typed_in_the_pattern_field(cx, 2);
+    press(cx, "ctrl-k");
+    assert_eq!(pattern_field(&tab, cx), ("ab".to_string(), true));
+}
+
+/// macOS の入力欄の Ctrl-D は、カーソルの次の 1 文字を消す
+#[cfg(target_os = "macos")]
+#[gpui_kit::test]
+fn ctrl_d_in_the_pattern_field_deletes_the_next_character_on_macos(cx: &mut TestAppContext) {
+    let (tab, cx) = typed_in_the_pattern_field(cx, 2);
+    press(cx, "ctrl-d");
+    assert_eq!(pattern_field(&tab, cx), ("abd".to_string(), true));
+}
+
+/// macOS の入力欄の Ctrl-H は、カーソルの前の 1 文字を消す
+#[cfg(target_os = "macos")]
+#[gpui_kit::test]
+fn ctrl_h_in_the_pattern_field_deletes_the_previous_character_on_macos(cx: &mut TestAppContext) {
+    let (tab, cx) = typed_in_the_pattern_field(cx, 0);
+    press(cx, "ctrl-h");
+    assert_eq!(pattern_field(&tab, cx), ("abc".to_string(), true));
+}
+
+/// macOS の入力欄の Ctrl-F は、カーソルを右へ 1 文字動かす
+#[cfg(target_os = "macos")]
+#[gpui_kit::test]
+fn ctrl_f_in_the_pattern_field_moves_right_on_macos(cx: &mut TestAppContext) {
+    let (tab, cx) = typed_in_the_pattern_field(cx, 3);
+    press(cx, "ctrl-f");
+    keys(cx, "X");
+    assert_eq!(pattern_field(&tab, cx), ("abXcd".to_string(), true));
+}
+
+/// macOS の入力欄の Ctrl-B は、カーソルを左へ 1 文字動かす
+#[cfg(target_os = "macos")]
+#[gpui_kit::test]
+fn ctrl_b_in_the_pattern_field_moves_left_on_macos(cx: &mut TestAppContext) {
+    let (tab, cx) = typed_in_the_pattern_field(cx, 0);
+    press(cx, "ctrl-b");
+    press(cx, "ctrl-b");
+    keys(cx, "X");
+    assert_eq!(pattern_field(&tab, cx), ("abXcd".to_string(), true));
 }

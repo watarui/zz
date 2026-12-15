@@ -22,7 +22,7 @@ use zz_core::app::screen::SCROLL_MARGIN;
 use super::super::DocumentView;
 use super::super::editor::display_row;
 use super::super::status_bar::MODE_BADGE_ID;
-use super::find_bar::find_and_replace;
+use super::find_and_replace;
 use super::{act, keys, open, open_untitled, press, primary, summary, without_vim};
 use crate::actions::{OpenFind, SelectNextOccurrence};
 use crate::host::memory::MemoryHost;
@@ -494,7 +494,7 @@ fn replacing_all_moves_to_the_last_replaced_line_with_the_margin(cx: &mut TestAp
     let (view, cx) = open(cx, "a.txt", &with_marks(200, &[10, 40]), |_| {});
     find_and_replace(cx, "mark", "done");
     keys(cx, "<esc>G");
-    press(cx, super::find_bar::replace_key());
+    press(cx, super::replace_key());
     click(cx, "replace-all");
     assert!(!super::text(&view, cx).contains("mark"), "置き換えていない");
     assert_revealed(&view, cx, "上へ", 40, Side::Above);
@@ -526,7 +526,7 @@ fn closing_the_bar_in_a_short_file_shows_the_head_again(cx: &mut TestAppContext)
         summary(&view, cx)
     );
     keys(cx, "<esc>");
-    assert_eq!(super::find_bar::state(&view, cx), BarState::Hidden);
+    assert_eq!(super::find_bar_state(&view, cx), BarState::Hidden);
     let closed = room(&view, cx);
     assert_eq!(
         (closed.row, closed.top),

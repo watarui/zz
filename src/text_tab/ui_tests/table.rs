@@ -20,6 +20,7 @@ use super::super::TextTab;
 use super::super::testing::{open_window, selected_tab, summary, text_pane_config};
 use super::{file_text, message, mode, open_path, text};
 use crate::actions::{OpenFilter, OpenSort, ToggleReadOnly, ToggleSearchEverywhere, ToggleTable};
+use crate::find_bar::{PATTERN_ID, REPLACEMENT_ID};
 use crate::host::memory::MemoryHost;
 use crate::host::{Session, SessionTab};
 use crate::table_pane::{SortAscending, TABLE_ID, TableOwner as _, TablePane, cell_id};
@@ -566,6 +567,30 @@ fn matching_cells_are_colored(cx: &mut TestAppContext) {
             (5, 1, Hit::Match)
         ])
     );
+}
+
+/// 表の `/` で開くのも 2 行のバー。Tab で置換欄へ移り、すべて置換できる（表はテキストの変化から作り直る）
+#[gpui_kit::test]
+fn the_table_slash_opens_the_two_row_bar_and_replaces_all(cx: &mut TestAppContext) {
+    let (_, tab, cx) = open_table(cx, TABLE, |_| {});
+    keys(cx, "/e");
+    render(cx);
+    let two_rows = cx.update(|window, _| {
+        let pattern = window.find(PATTERN_ID).bounds();
+        window
+            .try_find(REPLACEMENT_ID)
+            .is_some_and(|replacement| replacement.bounds().top() >= pattern.bottom())
+    });
+    assert!(two_rows, "置換欄は検索欄の下の行");
+    press(cx, "tab");
+    keys(cx, "E");
+    assert_eq!(
+        cx.update(|window, cx| tab.read(cx).find().fields(window, cx)),
+        (Some("replacement"), "e".into(), "E".into())
+    );
+    crate::test_support::click(cx, "replace-all");
+    assert_eq!(text(&tab, cx), "a,b,c\nd,E,f\ng,h,i\nj,k,l\n");
+    assert!(shows_table(&tab, cx), "{}", summary(&tab, cx));
 }
 
 // MARK: ショートカット

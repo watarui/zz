@@ -534,7 +534,7 @@ fn undo_and_redo_land_like_neovim(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn undoing_replacements_from_the_find_bar_lands_on_the_replaced_word(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.txt", "cat cat cat\n", |_| {});
-    super::find_bar::find_and_replace(cx, "cat", "cow");
+    super::find_and_replace(cx, "cat", "cow");
     keys(cx, "<enter><enter><enter>");
     assert_eq!(text(&view, cx), "cow cow cow\n");
     keys(cx, "<esc>");
