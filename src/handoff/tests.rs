@@ -4,7 +4,7 @@ use std::io::{BufRead as _, BufReader, Write as _};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use zz_core::cli::Place;
 use zz_core::cli::handoff::HandedFile;
@@ -122,7 +122,25 @@ fn without_a_listener_nothing_is_delivered() {
     std::fs::create_dir_all(&folder.0).expect("the folder is made");
     drop(UnixListener::bind(folder.0.join(SOCKET)).expect("a socket is made"));
     assert!(folder.0.join(SOCKET).exists());
-    assert_eq!(deliver(&folder.0, &sent), Err(NoListener));
+    assert_eq!(deliver_after_close(&folder.0, &sent), Err(NoListener));
+}
+
+/// 受け口のソケットを閉じた直後に渡す（[`deliver`]）。返事がないと答えたら、2 秒まで、10 ms ごとに渡し直す。
+///
+/// ソケットは、開いた記述子が全部閉じるまで受け口のまま残る。同じプロセスのほかのテストのスレッドが子プロセスを
+/// 作ると、子は、作られたときに開いていた記述子を、exec するまで持つ（close-on-exec を付けた記述子も、exec までは
+/// 閉じない）。その間に受け口を閉じても、渡し役はつながる。だれも受けないので、子が exec して記述子を閉じると切れて、
+/// 渡し役は返事がないとして終わる（[`ACCEPT_LIMIT`] までは待たない）。本番の受け口は、プロセスが終わるまで閉じず、
+/// 終了するときはソケットのファイルを先に消す
+fn deliver_after_close(dir: &Path, handoff: &Handoff) -> Result<Given, NoListener> {
+    let deadline = Instant::now() + Duration::from_secs(2);
+    loop {
+        let given = deliver(dir, handoff);
+        if given != Ok(Given::Failed(Failure::NoAnswer)) || Instant::now() >= deadline {
+            return given;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
 }
 
 /// `wait` の頼みは、返事の 1 行（`closed` / `unopened`）まで戻らない。返事の口を捨てたら、切れたとして 1
