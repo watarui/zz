@@ -14,30 +14,20 @@ mod external_change;
 mod read_only_entries;
 mod ruler;
 mod scroll_margin;
-mod table_column_lines;
-mod table_column_widths;
-#[cfg(not(target_os = "macos"))]
-mod table_control_keys;
-mod table_search_cells;
 
 use std::sync::Arc;
 
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{App, Entity, TestAppContext, VisualTestContext};
+use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 use zz_core::config::{AppConfig, KeyStyle};
-use zz_core::sheet::CellPos;
 use zz_core::vim::ModeKind;
 
 use crate::host::memory::MemoryHost;
 use crate::test_support::{act, keys, press, summary};
 
 use super::DocumentView;
-use crate::table_pane::{TableOwner as _, TablePane, cell_id};
 
 // MARK: どのテストも使う補助関数
-
-/// 3 列 4 行の表
-const TABLE: &str = "a,b,c\nd,e,f\ng,h,i\nj,k,l\n";
 
 /// ファイルを開いた画面を、見えないウインドウに出す
 fn open<'a>(
@@ -162,83 +152,19 @@ fn table(config: &mut AppConfig) {
     config.csv.table = true;
 }
 
-/// CSV をテキスト表示で開く設定
-fn text_view(config: &mut AppConfig) {
-    config.csv.table = false;
-}
-
 /// 表で開き、Vim は使わない設定
 fn plain_table(config: &mut AppConfig) {
     config.csv.table = true;
     config.keymap = KeyStyle::Plain;
 }
 
-/// 表の今の様子を、表（[`TablePane`]）の読み口で読む。表表示でなければ `None`
-fn read_table<R>(
-    view: &Entity<DocumentView>,
-    cx: &mut VisualTestContext,
-    read: impl FnOnce(&TablePane, &App) -> R,
-) -> Option<R> {
-    view.read_with(cx, |view, cx| {
-        view.table().map(|pane| read(pane.read(cx), cx))
-    })
-}
-
 fn text(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> String {
     view.read_with(cx, DocumentView::text).to_string()
-}
-
-fn cursor(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> (usize, usize) {
-    read_table(view, cx, |pane, _| pane.cursor_cell()).unwrap()
-}
-
-fn selection(
-    view: &Entity<DocumentView>,
-    cx: &mut VisualTestContext,
-) -> Option<(usize, usize, usize, usize)> {
-    read_table(view, cx, |pane, _| pane.selected_rect()).flatten()
 }
 
 fn mode(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> ModeKind {
     view.read_with(cx, DocumentView::shown_mode)
 }
-
-fn cell(row: usize, column: usize) -> gpui_kit::ElementId {
-    cell_id(CellPos::new(row, column))
-}
-
-// MARK: 表のテストが使う補助関数
-
-/// `rows` 行 `columns` 列の表（セルは `r行-c列`）
-fn big(rows: usize, columns: usize) -> String {
-    (0..rows)
-        .map(|row| {
-            let cells: Vec<String> = (0..columns)
-                .map(|column| format!("r{row}-c{column}"))
-                .collect();
-            cells.join(",") + "\n"
-        })
-        .collect()
-}
-
-/// セルが、ウインドウの中に見えているか
-fn shows(cx: &mut VisualTestContext, row: usize, column: usize) -> bool {
-    cx.update(|window, cx| {
-        window.render_frame(cx);
-        let viewport = window.viewport_size();
-        window.try_find(cell(row, column)).is_some_and(|cell| {
-            let bounds = cell.bounds();
-            cell.visible()
-                && bounds.origin.x >= gpui_kit::px(0.)
-                && bounds.origin.y >= gpui_kit::px(0.)
-                && bounds.origin.x + bounds.size.width <= viewport.width
-                && bounds.origin.y + bounds.size.height <= viewport.height
-        })
-    })
-}
-
-/// 見出しと 5 行。`tokyo` で絞り込むと 1・3・5 行目が残る
-const PEOPLE: &str = "name,city\nann,tokyo\nbob,osaka\ncid,tokyo\ndan,kyoto\neve,tokyo\n";
 
 // MARK: 検索バーを使うテストの補助関数
 

@@ -29,12 +29,6 @@ use super::{Body, DocumentView, DocumentViewEvent};
 use crate::table_pane::{self, OpenTable, TableOwner, TablePane};
 
 impl DocumentView {
-    /// 表表示にしているか
-    #[cfg(test)]
-    pub(in crate::document_view) fn shows_table(&self) -> bool {
-        matches!(self.body, Body::Table(_))
-    }
-
     /// Vim の外でカーソルを置いたときに、Vim に知らせて置ける位置へ直させるか。Vim を通して打っていて
     /// （Vim を使い、Insert モードでない）、エディタコンポーネントが表の下に隠れていないとき。
     /// 表表示では、エディタの選択は表のカーソルを写したものなので、Vim には渡さない

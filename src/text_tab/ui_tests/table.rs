@@ -6,10 +6,15 @@
 
 mod a1;
 mod basic;
+mod column_lines;
+mod column_widths;
+#[cfg(not(target_os = "macos"))]
+mod control_keys;
 mod filter;
 mod focus;
 mod frozen_columns;
 mod header_row;
+mod search_cells;
 mod sort_bar;
 
 use std::sync::Arc;
