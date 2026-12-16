@@ -228,25 +228,9 @@ fn base_line_start(base: &str, line: usize) -> usize {
     }
 }
 
-/// 帯の印（今のテキストでのバイトの範囲。空の範囲は消した所の境目）の、始まりの行（0 始まり・昇順・重複なし）。
-/// `]c` `[c` とパレットの「次の変更」「前の変更」の行き先。
-///
-/// 範囲は、出しているマークの行を今のテキストに当てたもの（[`ChangeMark::bytes`]。計算し直す前の、古いマークも
-/// 含む）。足した・変えた印は最初の行、消した所の印は境目のすぐ下の行（ファイルの終わりの境目は、Vim が数える
-/// 最後の行）で、差分モードの Neovim の行き先と同じ。テキストの外にかかる範囲は捨てる
-#[must_use]
-pub fn change_starts(text: &impl TextSource, ranges: &[Range<usize>]) -> Vec<usize> {
-    let mut starts: Vec<usize> = ranges
-        .iter()
-        .filter_map(|range| change_start(text, range))
-        .collect();
-    starts.sort_unstable();
-    starts.dedup();
-    starts
-}
-
 /// マーク（計算したときの行のまま。今のテキスト `text` に当てる）の始まりの行（0 始まり・昇順・重複なし）。
-/// マークを [`ChangeMark::bytes`] で今のバイトの範囲にしてから [`change_starts`] に渡したものと同じ。
+/// `]c` `[c` とパレットの「次の変更」「前の変更」の行き先。マークを [`ChangeMark::bytes`] で今のバイトの範囲に
+/// してから [`change_start`] で求め、並べて重なりを除いたものと同じ。
 ///
 /// マークが多くても軽くするため、行の頭を求めずに決まるマーク（[`ChangeMark::start_line`]）は、行の番号だけで
 /// 決める（テキストが変わるたびに、キーを渡す前に呼ぶ）
@@ -264,7 +248,11 @@ pub fn mark_starts<'a>(
     starts
 }
 
-/// ガターの変更箇所のマーク 1 つ（[`change_starts`] と同じ範囲）の始まりの行（0 始まり）。テキストの外にかかる範囲は `None`
+/// 帯の印 1 つ（今のテキストでのバイトの範囲。空の範囲は消した所の境目）の始まりの行（0 始まり）。
+///
+/// 範囲は、出しているマークの行を今のテキストに当てたもの（[`ChangeMark::bytes`]。計算し直す前の、古いマークも
+/// 含む）。足した・変えた印は最初の行、消した所の印は境目のすぐ下の行（ファイルの終わりの境目は、Vim が数える
+/// 最後の行）で、差分モードの Neovim の行き先と同じ。テキストの外にかかる範囲は `None`
 #[must_use]
 pub fn change_start(text: &impl TextSource, range: &Range<usize>) -> Option<usize> {
     if range.start.max(range.end) > text.len() {
@@ -284,7 +272,8 @@ pub enum RowHalf {
     Lower,
 }
 
-/// `line` の行（0 始まり）の帯を押したときに当たる印（`ranges` の番号）。`ranges` は [`change_starts`] と同じ帯の印。
+/// `line` の行（0 始まり）の帯を押したときに当たる印（`ranges` の番号）。`ranges` は帯の印（[`change_start`] と同じ
+/// 今のテキストでのバイトの範囲）。
 ///
 /// 行の印（足した・変えた）でその行を含むものが先。なければ、押した半分の側の境目にある消した所の印（上半分なら
 /// その行の上の境目、下半分ならその行の下の境目）。テキストの外にかかる範囲は当たらない
@@ -310,9 +299,10 @@ pub fn mark_at_row(
     })
 }
 
-/// カーソルが `line` の行（0 始まり）にあるときの印（`ranges` の番号）。`ranges` は [`change_starts`] と同じ帯の印。
+/// カーソルが `line` の行（0 始まり）にあるときの印（`ranges` の番号）。`ranges` は帯の印（[`change_start`] と同じ
+/// 今のテキストでのバイトの範囲）。
 ///
-/// 行の印（足した・変えた）でその行を含むものが先。なければ、消した所の印で、行き先の行（[`change_starts`] と同じ。
+/// 行の印（足した・変えた）でその行を含むものが先。なければ、消した所の印で、行き先の行（[`change_start`] と同じ。
 /// 境目のすぐ下の行、ファイルの終わりの境目は Vim が数える最後の行）がその行のもの。`]c` で着いた行では当たる。
 /// テキストの外にかかる範囲は当たらない
 #[must_use]
