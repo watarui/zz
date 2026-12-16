@@ -520,18 +520,6 @@ impl From<bool> for Setting {
     }
 }
 
-/// 本文の種類を、帯から見て分けたもの（帯の場所を空けるか、印を計算するか。表とプレビューは同じ）
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ChangeMarksBodyKind {
-    /// テキスト。帯の場所を空け、印を計算する
-    Text,
-    /// テキストを下に隠して描く表・プレビュー。帯の場所は空けたまま、計算はしない（出したマークは消さずに残す。
-    /// テキストに戻ったら計算し直す）
-    Covered,
-    /// 差分の一覧。帯の場所を空けない（一覧は自分で印を描く）
-    Listing,
-}
-
 /// タブがファイルに結び付いているか
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FileKind {
@@ -626,8 +614,6 @@ pub enum BaseOutcome {
 pub enum Withheld {
     /// 設定で切ってある
     Disabled,
-    /// 差分の一覧（帯がない）
-    Listing,
     /// 無題のタブ（比べる相手がない）
     Untitled,
     /// git の情報・比べる相手・計算を待っている
@@ -649,11 +635,8 @@ pub enum ChangeMarksDisplay {
 /// 状態機械への入力
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ChangeMarksEvent {
-    /// 設定と本文の種類を合わせた（同じ値でも来る。カーソルが動くたびに来る）
-    Placed {
-        setting: Setting,
-        body: ChangeMarksBodyKind,
-    },
+    /// 帯の設定を合わせた（本文の画面を作ったとき・見せ方を替えたとき。同じ値でも来る）
+    Placed { setting: Setting },
     /// タブの場所が変わった（名前を付けて保存・無題のタブを保存）。git の情報を待ち直す
     Located(FileKind),
     /// git の情報を読んだ（開いた・保存した・タブに戻った。同じ値でも来る）
@@ -736,7 +719,6 @@ enum Painted {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChangeMarks {
     setting: Setting,
-    body: ChangeMarksBodyKind,
     /// 今の本文のバイト数
     text_len: usize,
     base: Base,
@@ -748,12 +730,11 @@ pub struct ChangeMarks {
 }
 
 impl ChangeMarks {
-    /// 作ったときは設定を切った・テキストを出した形から始める（すぐに [`ChangeMarksEvent::Placed`] で合わせる）
+    /// 作ったときは設定を切った形から始める（すぐに [`ChangeMarksEvent::Placed`] で合わせる）
     #[must_use]
     pub fn new(file: FileKind, text_len: usize) -> Self {
         Self {
             setting: Setting::Off,
-            body: ChangeMarksBodyKind::Text,
             text_len,
             base: Base::located(file),
             generation: 0,
@@ -764,7 +745,7 @@ impl ChangeMarks {
 
     pub fn handle(&mut self, event: ChangeMarksEvent) -> Vec<ChangeMarksEffect> {
         match event {
-            ChangeMarksEvent::Placed { setting, body } => self.placed(setting, body),
+            ChangeMarksEvent::Placed { setting } => self.placed(setting),
             ChangeMarksEvent::Located(file) => {
                 self.base = Base::located(file);
                 self.forget();
@@ -774,10 +755,10 @@ impl ChangeMarks {
             ChangeMarksEvent::SavedChanged => self.saved_changed(),
             ChangeMarksEvent::BaseRead { ticket, outcome } => self.base_read(ticket, outcome),
             ChangeMarksEvent::TextChanged { len } => self.text_changed(len),
-            // 今の世代の計算は、相手を読めていてテキストを出している間にしか頼まない（世代が同じでも、頼んで
-            // いない世代の結果は捨てる。作ったばかりの世代 0 など）
+            // 今の世代の計算は、帯があって相手を読めている間にしか頼まない（世代が同じでも、頼んでいない世代の
+            // 結果は捨てる。作ったばかりの世代 0 など）
             ChangeMarksEvent::Computed { generation, marked } => {
-                if generation != self.generation || !self.computes() || !self.holds_base() {
+                if generation != self.generation || !self.has_strip() || !self.holds_base() {
                     return Vec::new();
                 }
                 self.painted = Painted::Marks;
@@ -793,12 +774,10 @@ impl ChangeMarks {
     /// 印を出しているか、出していないわけ
     #[must_use]
     pub fn display(&self) -> ChangeMarksDisplay {
-        let withheld = match (self.setting, self.body, self.base) {
-            (Setting::Off, _, _) => Withheld::Disabled,
-            (_, ChangeMarksBodyKind::Listing, _) => Withheld::Listing,
-            (_, _, Base::Untitled) => Withheld::Untitled,
+        let withheld = match (self.setting, self.base) {
+            (Setting::Off, _) => Withheld::Disabled,
+            (_, Base::Untitled) => Withheld::Untitled,
             (
-                _,
                 _,
                 Base::Known {
                     read: Read::TooLarge,
@@ -807,7 +786,6 @@ impl ChangeMarks {
             ) => Withheld::TooLarge,
             _ if self.text_len > MAX_MARKED_BYTES => Withheld::TooLarge,
             (
-                _,
                 _,
                 Base::Known {
                     read: Read::Unreadable,
@@ -820,12 +798,6 @@ impl ChangeMarks {
             },
         };
         ChangeMarksDisplay::Withheld(withheld)
-    }
-
-    /// 最後に合わせた設定と本文の種類（同じなら送らなくてよい）
-    #[must_use]
-    pub fn placement(&self) -> (Setting, ChangeMarksBodyKind) {
-        (self.setting, self.body)
     }
 
     /// 比べる相手を読めた状態か（Shell が写しを持つのは、この間だけ）
@@ -849,14 +821,9 @@ impl ChangeMarks {
         }
     }
 
-    /// 帯の場所を空けるか: 設定が ON で、差分の一覧でない
+    /// 帯の場所を空けて印を計算するか: 設定が ON
     fn has_strip(&self) -> bool {
-        self.setting == Setting::On && self.body != ChangeMarksBodyKind::Listing
-    }
-
-    /// 印を計算するか: 帯があって、テキストを出している
-    fn computes(&self) -> bool {
-        self.has_strip() && self.body == ChangeMarksBodyKind::Text
+        self.setting == Setting::On
     }
 
     /// 途中の読みと計算を捨て、出した印を忘れる（Shell は [`ChangeMarksEffect::Clear`] か
@@ -889,9 +856,9 @@ impl ChangeMarks {
         })
     }
 
-    /// テキストを出していて、相手を読めていて、本文が上限を超えていなければ、世代を上げて計算を頼む
+    /// 帯があって、相手を読めていて、本文が上限を超えていなければ、世代を上げて計算を頼む
     fn compute(&mut self, wait: Duration) -> Option<ChangeMarksEffect> {
-        if !self.computes() || !self.holds_base() || self.text_len > MAX_MARKED_BYTES {
+        if !self.has_strip() || !self.holds_base() || self.text_len > MAX_MARKED_BYTES {
             return None;
         }
         self.generation += 1;
@@ -901,35 +868,23 @@ impl ChangeMarks {
         })
     }
 
-    /// 帯ができたら相手を読む。帯がなくなったら全部捨てる。テキストに戻ったら計算し直し、隠したら途中の計算を捨てる
-    /// （出したマークは消さずに残す）
-    fn placed(&mut self, setting: Setting, body: ChangeMarksBodyKind) -> Vec<ChangeMarksEffect> {
-        if (setting, body) == self.placement() {
+    /// 帯ができたら相手を読む。帯がなくなったら全部捨てる
+    fn placed(&mut self, setting: Setting) -> Vec<ChangeMarksEffect> {
+        if setting == self.setting {
             return Vec::new();
         }
-        let (had_strip, computed) = (self.has_strip(), self.computes());
         self.setting = setting;
-        self.body = body;
-        match (had_strip, self.has_strip()) {
-            (false, true) => std::iter::once(ChangeMarksEffect::ReserveStrip)
+        match setting {
+            Setting::On => std::iter::once(ChangeMarksEffect::ReserveStrip)
                 .chain(self.read())
                 .collect(),
-            (true, false) => {
+            Setting::Off => {
                 if let Base::Known { read, .. } = &mut self.base {
                     *read = Read::Unread;
                 }
                 self.forget();
                 vec![ChangeMarksEffect::ReleaseStrip]
             }
-            (true, true) => match (computed, self.computes()) {
-                (false, true) => self.compute(Duration::ZERO).into_iter().collect(),
-                (true, false) => {
-                    self.generation += 1;
-                    Vec::new()
-                }
-                _ => Vec::new(),
-            },
-            (false, false) => Vec::new(),
         }
     }
 

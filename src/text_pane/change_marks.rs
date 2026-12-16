@@ -25,9 +25,9 @@ use gpui_kit::{Context, Task};
 use std::ops::Range;
 
 use zz_core::app::change_marks::{
-    BaseOutcome, BaseSource, ChangeHunk, ChangeMark, ChangeMarks, ChangeMarksBodyKind,
-    ChangeMarksEffect, ChangeMarksEvent, FileKind, MarkPress, MarkTarget, Restoration, RowHalf,
-    Setting, Tracking, mark_starts, marks, restoration,
+    BaseOutcome, BaseSource, ChangeHunk, ChangeMark, ChangeMarks, ChangeMarksEffect,
+    ChangeMarksEvent, FileKind, MarkPress, MarkTarget, Restoration, RowHalf, Setting, Tracking,
+    mark_starts, marks, restoration,
 };
 use zz_core::layout::gutter::MarkStrip;
 use zz_core::layout::view::ChangedLines;
@@ -160,13 +160,7 @@ impl TextPane {
 
     /// 帯の設定を状態機械に合わせる（作ったとき・見せ方を替えたとき。同じ値なら状態機械が何もしない）
     pub(super) fn place_changes(&mut self, setting: Setting, cx: &mut Context<Self>) {
-        self.run_changes(
-            ChangeMarksEvent::Placed {
-                setting,
-                body: ChangeMarksBodyKind::Text,
-            },
-            cx,
-        );
+        self.run_changes(ChangeMarksEvent::Placed { setting }, cx);
     }
 
     /// テキストが変わったことを状態機械に伝える（出している印の始まりの行の覚えは捨てる）

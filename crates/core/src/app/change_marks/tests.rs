@@ -1015,14 +1015,13 @@ proptest! {
 
 // 状態機械
 
-const ON_TEXT: ChangeMarksEvent = ChangeMarksEvent::Placed {
+const ON: ChangeMarksEvent = ChangeMarksEvent::Placed {
     setting: Setting::On,
-    body: ChangeMarksBodyKind::Text,
 };
 
-fn placed(setting: Setting, body: ChangeMarksBodyKind) -> ChangeMarksEvent {
-    ChangeMarksEvent::Placed { setting, body }
-}
+const OFF: ChangeMarksEvent = ChangeMarksEvent::Placed {
+    setting: Setting::Off,
+};
 
 fn head(n: u64) -> Tracking {
     Tracking::InHead(HeadStamp(n))
@@ -1067,7 +1066,7 @@ fn computed(generation: u64, hunks: Vec<ChangeHunk>) -> ChangeMarksEvent {
 /// 開いたファイル（`len` バイト）で帯を取り、git の情報が届いて、読みを頼んだところ
 fn reading(tracking: Tracking, len: usize) -> (ChangeMarks, u64) {
     let mut machine = ChangeMarks::new(FileKind::File, len);
-    assert_eq!(machine.handle(ON_TEXT), [ChangeMarksEffect::ReserveStrip]);
+    assert_eq!(machine.handle(ON), [ChangeMarksEffect::ReserveStrip]);
     let effects = machine.handle(ChangeMarksEvent::GitRead(tracking));
     let ticket = ticket_in(&effects);
     (machine, ticket)
@@ -1105,7 +1104,7 @@ fn opening_a_file_reads_the_base_and_shows_the_marks() {
         ChangeMarksDisplay::Withheld(Withheld::Disabled)
     );
     // git の情報が届くまでは読まない
-    assert_eq!(machine.handle(ON_TEXT), [ChangeMarksEffect::ReserveStrip]);
+    assert_eq!(machine.handle(ON), [ChangeMarksEffect::ReserveStrip]);
     assert_eq!(
         machine.display(),
         ChangeMarksDisplay::Withheld(Withheld::NotYet)
@@ -1142,7 +1141,7 @@ fn opening_a_file_reads_the_base_and_shows_the_marks() {
 #[test]
 fn a_file_in_head_reads_head() {
     let mut machine = ChangeMarks::new(FileKind::File, 10);
-    machine.handle(ON_TEXT);
+    machine.handle(ON);
     let effects = machine.handle(ChangeMarksEvent::GitRead(head(1)));
     assert!(matches!(
         effects[..],
@@ -1157,7 +1156,7 @@ fn a_file_in_head_reads_head() {
 #[test]
 fn the_base_source_is_known_once_git_is_read() {
     let mut machine = ChangeMarks::new(FileKind::File, 10);
-    machine.handle(ON_TEXT);
+    machine.handle(ON);
     assert_eq!(machine.base_source(), None);
     machine.handle(ChangeMarksEvent::GitRead(Tracking::NotInHead));
     assert_eq!(machine.base_source(), Some(BaseSource::Saved));
@@ -1172,7 +1171,7 @@ fn the_base_source_is_known_once_git_is_read() {
 #[test]
 fn an_untitled_tab_reserves_the_strip_and_never_reads() {
     let mut machine = ChangeMarks::new(FileKind::Untitled, 10);
-    assert_eq!(machine.handle(ON_TEXT), [ChangeMarksEffect::ReserveStrip]);
+    assert_eq!(machine.handle(ON), [ChangeMarksEffect::ReserveStrip]);
     assert_eq!(
         machine.handle(ChangeMarksEvent::GitRead(Tracking::NotInHead)),
         []
@@ -1185,83 +1184,34 @@ fn an_untitled_tab_reserves_the_strip_and_never_reads() {
     );
 }
 
-/// 同じ設定と本文の種類は何度来ても何もしない（カーソルが動くたびに来る）
+/// 同じ設定は何度来ても何もしない（見せ方のほかの所を替えても来る）
 #[test]
 fn placing_the_same_values_does_nothing() {
     let mut machine = marked(Tracking::NotInHead);
-    assert_eq!(machine.handle(ON_TEXT), []);
-    assert_eq!(
-        machine.placement(),
-        (Setting::On, ChangeMarksBodyKind::Text)
-    );
+    assert_eq!(machine.handle(ON), []);
+    assert_eq!(machine.display(), ChangeMarksDisplay::Marked);
 }
 
 /// 設定を切ると帯をなくし、読んだものを忘れる。入れ直すと読み直す。切る前の読み・計算の結果は捨てる
 #[test]
 fn turning_off_releases_the_strip_and_turning_on_reads_again() {
     let (mut machine, ticket) = reading(Tracking::NotInHead, 10);
-    assert_eq!(
-        machine.handle(placed(Setting::Off, ChangeMarksBodyKind::Text)),
-        [ChangeMarksEffect::ReleaseStrip]
-    );
+    assert_eq!(machine.handle(OFF), [ChangeMarksEffect::ReleaseStrip]);
     assert_eq!(
         machine.display(),
         ChangeMarksDisplay::Withheld(Withheld::Disabled)
     );
     assert_eq!(machine.handle(read(ticket, 10)), []);
-    let effects = machine.handle(ON_TEXT);
+    let effects = machine.handle(ON);
     assert_eq!(effects[0], ChangeMarksEffect::ReserveStrip);
     let again = ticket_in(&effects);
     assert_ne!(again, ticket);
 
     let (mut machine, generation) = computing(Tracking::NotInHead);
-    machine.handle(placed(Setting::Off, ChangeMarksBodyKind::Text));
+    machine.handle(OFF);
     assert!(!machine.holds_base());
-    machine.handle(ON_TEXT);
+    machine.handle(ON);
     assert_eq!(machine.handle(computed(generation, Vec::new())), []);
-}
-
-/// 表・プレビューの間は計算しない（印は残す）。テキストに戻ると計算し直す
-#[test]
-fn covered_text_keeps_its_marks_and_recomputes_on_return() {
-    let (mut machine, generation) = computing(Tracking::NotInHead);
-    assert_eq!(
-        machine.handle(placed(Setting::On, ChangeMarksBodyKind::Covered)),
-        []
-    );
-    // 隠す前に頼んだ計算は捨てる
-    assert_eq!(machine.handle(computed(generation, Vec::new())), []);
-    assert_eq!(
-        machine.handle(ChangeMarksEvent::TextChanged { len: 11 }),
-        []
-    );
-    let effects = machine.handle(ON_TEXT);
-    assert_eq!(
-        effects,
-        [ChangeMarksEffect::Compute {
-            generation: generation_in(&effects),
-            wait: Duration::ZERO
-        }]
-    );
-
-    let mut machine = marked(Tracking::NotInHead);
-    machine.handle(placed(Setting::On, ChangeMarksBodyKind::Covered));
-    assert_eq!(machine.display(), ChangeMarksDisplay::Marked);
-}
-
-/// 差分の一覧には帯がない
-#[test]
-fn the_diff_listing_has_no_strip() {
-    let mut machine = ChangeMarks::new(FileKind::Untitled, 10);
-    machine.handle(ON_TEXT);
-    assert_eq!(
-        machine.handle(placed(Setting::On, ChangeMarksBodyKind::Listing)),
-        [ChangeMarksEffect::ReleaseStrip]
-    );
-    assert_eq!(
-        machine.display(),
-        ChangeMarksDisplay::Withheld(Withheld::Listing)
-    );
 }
 
 /// 名前を付けて保存したら、印と写しを捨てて git の情報を待ち直す
@@ -1342,7 +1292,7 @@ fn saving_reads_the_saved_base_again_but_not_head() {
     assert_eq!(machine.display(), ChangeMarksDisplay::Marked);
     // git の情報を待っている間も何もしない
     let mut machine = ChangeMarks::new(FileKind::File, 10);
-    machine.handle(ON_TEXT);
+    machine.handle(ON);
     assert_eq!(machine.handle(ChangeMarksEvent::SavedChanged), []);
 }
 
@@ -1461,7 +1411,7 @@ fn a_large_text_within_the_limit_is_marked() {
 #[test]
 fn a_text_over_the_limit_at_opening_is_not_read() {
     let mut machine = ChangeMarks::new(FileKind::File, L + 1);
-    machine.handle(ON_TEXT);
+    machine.handle(ON);
     assert_eq!(
         machine.handle(ChangeMarksEvent::GitRead(Tracking::NotInHead)),
         []
@@ -1491,7 +1441,7 @@ fn restyling_recomputes_only_shown_marks() {
     ));
 }
 
-/// 出していないわけは、設定 → 差分の一覧 → 無題 → 大きさ → 読めない の順に見る
+/// 出していないわけは、設定 → 無題 → 大きさ → 読めない の順に見る
 #[test]
 fn withheld_reasons_have_an_order() {
     let mut machine = ChangeMarks::new(FileKind::Untitled, L + 1);
@@ -1499,12 +1449,7 @@ fn withheld_reasons_have_an_order() {
         machine.display(),
         ChangeMarksDisplay::Withheld(Withheld::Disabled)
     );
-    machine.handle(placed(Setting::On, ChangeMarksBodyKind::Listing));
-    assert_eq!(
-        machine.display(),
-        ChangeMarksDisplay::Withheld(Withheld::Listing)
-    );
-    machine.handle(ON_TEXT);
+    machine.handle(ON);
     assert_eq!(
         machine.display(),
         ChangeMarksDisplay::Withheld(Withheld::Untitled)
@@ -1593,7 +1538,7 @@ fn the_head_stamp_follows_the_commit_not_the_file_status() {
 /// 状態機械への入力（番号と世代は、最後に頼まれたものか古いものかで選ぶ）
 #[derive(Debug, Clone)]
 enum Step {
-    Placed(Setting, ChangeMarksBodyKind),
+    Placed(Setting),
     Located(FileKind),
     GitRead(Tracking),
     SavedChanged,
@@ -1607,11 +1552,6 @@ enum Step {
 
 fn step() -> impl Strategy<Value = Step> {
     let setting = prop_oneof![Just(Setting::On), Just(Setting::Off)];
-    let body = prop_oneof![
-        Just(ChangeMarksBodyKind::Text),
-        Just(ChangeMarksBodyKind::Covered),
-        Just(ChangeMarksBodyKind::Listing)
-    ];
     let tracking = prop_oneof![Just(Tracking::NotInHead), Just(head(1)), Just(head(2))];
     let outcome = prop_oneof![
         Just(BaseOutcome::Read { len: 10 }),
@@ -1620,7 +1560,7 @@ fn step() -> impl Strategy<Value = Step> {
     ];
     let len = prop_oneof![Just(0), Just(10), Just(L), Just(L + 1)];
     prop_oneof![
-        (setting, body).prop_map(|(setting, body)| Step::Placed(setting, body)),
+        setting.prop_map(Step::Placed),
         prop_oneof![Just(FileKind::Untitled), Just(FileKind::File)].prop_map(Step::Located),
         tracking.prop_map(Step::GitRead),
         Just(Step::SavedChanged),
@@ -1643,9 +1583,14 @@ proptest! {
     ) {
         let mut machine = ChangeMarks::new(file, 10);
         let (mut strip, mut last_ticket, mut last_generation) = (false, 0, 0);
+        // 最後に合わせた設定（作ったときは切ってある）
+        let mut placed = Setting::Off;
         for step in steps {
             let event = match step {
-                Step::Placed(setting, body) => placed(setting, body),
+                Step::Placed(setting) => {
+                    placed = setting;
+                    ChangeMarksEvent::Placed { setting }
+                }
                 Step::Located(kind) => ChangeMarksEvent::Located(kind),
                 Step::GitRead(tracking) => ChangeMarksEvent::GitRead(tracking),
                 Step::SavedChanged => ChangeMarksEvent::SavedChanged,
@@ -1686,8 +1631,7 @@ proptest! {
                     }
                 }
             }
-            let (setting, body) = machine.placement();
-            prop_assert_eq!(strip, setting == Setting::On && body != ChangeMarksBodyKind::Listing);
+            prop_assert_eq!(strip, placed == Setting::On);
         }
     }
 }
