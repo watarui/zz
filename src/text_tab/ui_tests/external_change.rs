@@ -1257,8 +1257,17 @@ fn commit(tab: &Entity<TextTab>, cx: &mut VisualTestContext, text: &str) {
     });
 }
 
+/// 変換を取り消す（確定せずに変換中の文字を消す。日本語入力で Esc を押した）
+fn cancel_composition(tab: &Entity<TextTab>, cx: &mut VisualTestContext) {
+    super::ime(tab, cx, |tab, window, cx| {
+        tab.replace_and_mark_text_in_range(None, "", None, window, cx);
+        tab.unmark_text(window, cx);
+    });
+}
+
 /// 日本語入力で変換している途中にタブに戻っても、読み直さない（変換中の文字は付帯情報にも履歴にも入っていないので、
-/// 読み直すと変換中の文字と入れ替わる）。確定したら保存していない変更なので、次に戻ったときは知らせる
+/// 読み直すと変換中の文字と入れ替わる）。確定したら、預かった印は当てずに捨てる。保存していない変更なので、次に
+/// 戻ったときは知らせる
 #[gpui_kit::test]
 fn returning_while_composing_does_not_reload(cx: &mut TestAppContext) {
     let (host, tab, cx) = open_with_host(cx, "/w/a.txt", "abc\n", |_| {});
@@ -1275,4 +1284,122 @@ fn returning_while_composing_does_not_reload(cx: &mut TestAppContext) {
     return_to(&tab, cx);
     assert_eq!(text(&tab, cx), "abc猫\n");
     assert_eq!(message(&tab, cx), (CHANGED_ELSEWHERE.to_string(), true));
+}
+
+/// 変換している途中に戻ったときの印は預かり、変換を取り消したら（テキストは変えていない）当てて読み直す
+#[gpui_kit::test]
+fn returning_while_composing_reloads_once_the_composition_is_cancelled(cx: &mut TestAppContext) {
+    let (host, tab, cx) = open_with_host(cx, "/w/a.txt", "abc\n", |_| {});
+    keys(cx, "A");
+    mark(&tab, cx, "ね");
+    host.write_file("/w/a.txt", "from vim\n");
+    return_to(&tab, cx);
+    assert_eq!(text(&tab, cx), "abcね\n");
+    cancel_composition(&tab, cx);
+    assert_eq!(text(&tab, cx), "from vim\n");
+    assert_eq!(message(&tab, cx), (RELOADED.to_string(), false));
+}
+
+/// 読み直しを頼んだあと、読んだものが届く前に変換を始めても、置き換えない。取り消したら当てる（届いたものを
+/// 捨てると、付帯情報の世代は変わらないので、その書き換えにはもう応じたことになり、次に戻っても読み直さない）
+#[gpui_kit::test]
+fn a_reload_that_arrives_while_composing_is_applied_once_the_composition_is_cancelled(
+    cx: &mut TestAppContext,
+) {
+    let (host, tab, cx) = open_with_host(cx, "/w/a.txt", "abc\n", |_| {});
+    host.hold_lane("/w/a.txt");
+    host.write_file("/w/a.txt", "from vim\n");
+    return_to(&tab, cx);
+    // 印が届き、読み直しを頼む（読んだものはまだ待たせている）
+    release_next(&host, cx);
+    keys(cx, "A");
+    mark(&tab, cx, "ね");
+    release_next(&host, cx);
+    assert_eq!(text(&tab, cx), "abcね\n");
+    assert!(composing(&tab, cx));
+    cancel_composition(&tab, cx);
+    assert_eq!(text(&tab, cx), "from vim\n");
+}
+
+/// 読み直しを預かったまま変換を確定した: 打った文字があるので読み直しは当てず、ほかで書き換えられた扱いのまま
+/// （保存していない変更があって外で書き換えられたときと同じく、保存は止めて、ほかのアプリの中身を上書きしない）
+#[gpui_kit::test]
+fn committing_the_composition_drops_the_held_reload_and_saving_stops(cx: &mut TestAppContext) {
+    let (host, tab, cx) = open_with_host(cx, "/w/a.txt", "abc\n", |_| {});
+    host.hold_lane("/w/a.txt");
+    host.write_file("/w/a.txt", "from vim\n");
+    return_to(&tab, cx);
+    release_next(&host, cx);
+    keys(cx, "A");
+    mark(&tab, cx, "ね");
+    // 読んだものが届く（変換の途中なので預かる）
+    release_lane(&host, cx);
+    commit(&tab, cx, "猫");
+    keys(cx, "<esc>");
+    assert_eq!(text(&tab, cx), "abc猫\n");
+    assert!(unsaved(&tab, cx));
+    keys(cx, ":w<enter>");
+    assert_eq!(host.bytes("/w/a.txt").as_deref(), Some(ELSEWHERE));
+    assert_eq!(message(&tab, cx), (CHANGED_ELSEWHERE.to_string(), true));
+    assert_eq!(text(&tab, cx), "abc猫\n");
+}
+
+/// 1 つの変換の途中に、読み直した中身と、そのあとのまた別の書き換えの印が届いた: 預かるのはあとの 1 つだけで、
+/// 取り消したら新しい書き換えを読み直す。前の読み直しの中身は当てない（元に戻すと、読み直す前のテキストに戻る）
+#[gpui_kit::test]
+fn two_changes_while_composing_reload_only_the_later_one(cx: &mut TestAppContext) {
+    let (host, tab, cx) = open_with_host(cx, "/w/a.txt", "abc\n", |_| {});
+    host.hold_lane("/w/a.txt");
+    host.write_file("/w/a.txt", "one\n");
+    return_to(&tab, cx);
+    // 印が届き、読み直しを頼む
+    release_next(&host, cx);
+    keys(cx, "A");
+    mark(&tab, cx, "ね");
+    // 1 度目の読み直しが届く
+    release_next(&host, cx);
+    host.write_file("/w/a.txt", "two\n");
+    return_to(&tab, cx);
+    // 2 度目の書き換えの印が届く
+    release_lane(&host, cx);
+    assert_eq!(text(&tab, cx), "abcね\n");
+    cancel_composition(&tab, cx);
+    assert_eq!(text(&tab, cx), "two\n");
+    keys(cx, "<esc>u");
+    assert_eq!(text(&tab, cx), "abc\n");
+}
+
+/// 1 つの変換の途中に 2 度戻った: 預かるのはあとの印だけで、取り消したらそれで読み直す（覚える印は新しいものなので、
+/// 次の保存を止めない）
+#[gpui_kit::test]
+fn returning_twice_while_composing_keeps_the_later_stamp(cx: &mut TestAppContext) {
+    let (host, tab, cx) = open_with_host(cx, "/w/a.txt", "abc\n", |_| {});
+    keys(cx, "A");
+    mark(&tab, cx, "ね");
+    host.write_file("/w/a.txt", "one\n");
+    return_to(&tab, cx);
+    host.write_file("/w/a.txt", "two\n");
+    return_to(&tab, cx);
+    cancel_composition(&tab, cx);
+    assert_eq!(text(&tab, cx), "two\n");
+    keys(cx, "<esc>0x:w<enter>");
+    assert_eq!(host.bytes("/w/a.txt"), Some(b"wo\n".to_vec()));
+}
+
+/// 読み直しを預かっている間にまた戻っても、そのあとに書き換えられていなければ、預かった読み直しを残す（同じ書き換えの
+/// 印に替えると、付帯情報はその書き換えにもう読み直しを頼んでいるので応じ直さず、読み直しが消える）
+#[gpui_kit::test]
+fn returning_again_while_a_reload_is_held_keeps_the_reload(cx: &mut TestAppContext) {
+    let (host, tab, cx) = open_with_host(cx, "/w/a.txt", "abc\n", |_| {});
+    host.hold_lane("/w/a.txt");
+    host.write_file("/w/a.txt", "from vim\n");
+    return_to(&tab, cx);
+    release_next(&host, cx);
+    keys(cx, "A");
+    mark(&tab, cx, "ね");
+    release_next(&host, cx);
+    return_to(&tab, cx);
+    release_lane(&host, cx);
+    cancel_composition(&tab, cx);
+    assert_eq!(text(&tab, cx), "from vim\n");
 }

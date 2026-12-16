@@ -44,7 +44,8 @@ use gpui_kit::{
     Task, Window, canvas, div,
 };
 use zz_core::app::document::{
-    Access, Changes, CloseCheck, Document, DocumentEvent, Location, QueuedSave,
+    Access, Changes, CloseCheck, Document, DocumentEvent, Location, QueuedExternalChange,
+    QueuedSave,
 };
 use zz_core::app::screen::SCROLL_MARGIN;
 use zz_core::app::status_notice::Severity;
@@ -89,6 +90,9 @@ pub struct TextTab {
     queued_save: Option<QueuedSave>,
     /// 変換の途中に頼まれた、ほかのファイルへの保存と写し（変換が終わったら頼まれた順に書く）
     writes_after_composition: Vec<saving::DeferredWrite>,
+    /// 変換の途中に届いた、外の変更を確かめた結果（タブに戻ったときの印か、読み直した中身。変換が終わったら決め直す:
+    /// [`reading`]）
+    queued_external_change: Option<QueuedExternalChange>,
     /// 裏で書いている保存と `:w ファイル` の写しの、書き終えた合図と結果（タブを閉じたらウインドウに渡す）
     write_watches: WriteWatches,
     /// `:!` `:r !` `:{範囲}!` で動かしている外部コマンド（[`ex`]）。捨てるとプロセスも止まる（タブを閉じたとき・次の
@@ -261,6 +265,7 @@ impl TextTab {
             writing: None,
             queued_save: None,
             writes_after_composition: Vec::new(),
+            queued_external_change: None,
             write_watches: WriteWatches::default(),
             running_command: None,
             status: status_bar::Counted::default(),

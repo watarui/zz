@@ -7,14 +7,16 @@
 //! 印を取るのも読むのも I/O ワーカーで、結果には取り始めたときの世代を添え、届くまでに保存・読み直し・編集を
 //! 挟んでいたら捨てる（[`Document::is_current`](zz_core::app::document::Document::is_current)）。
 //!
-//! 日本語入力の変換の途中に届いた結果は、当てずに捨てる（次に戻ったときに確かめ直す。`:e!` はもう 1 度頼む）。
+//! 日本語入力の変換の途中に届いた、タブに戻ったときの印とほかで書き換えられたときの読み直しは、当てずに 1 つだけ
+//! 預かり、変換が終わったら今届いたものとして決め直す（[`QueuedExternalChange`]。取り消したなら当て、確定したなら
+//! 捨てる）。`:e!` などで頼んだ読み込みは、変換の途中に届いたら捨てる（もう 1 度頼む）。
 
 use std::path::{Path, PathBuf};
 
 use gpui_kit::{Context, Window};
 use zz_core::app::document::{
     Changes, CursorKeeping, DiskStamp, DiskTicket, DocumentEffect, DocumentEvent, KeptCursor,
-    Reading,
+    QueuedExternalChange, Reading,
 };
 use zz_core::config::KeyStyle;
 use zz_core::encoding::{DecodedFile, TextEncoding};
@@ -50,11 +52,7 @@ impl TextTab {
         cx.spawn_in(window, async move |this, cx| {
             let answer = stamp.await;
             let _ = this.update_in(cx, |this, window, cx| match answer {
-                Answer::Done(disk) if this.is_current(ticket, "disk_stamp") => {
-                    let can_redo = this.editor.redo_steps() > 0;
-                    this.send_document(DocumentEvent::Returned { disk, can_redo }, window, cx);
-                }
-                Answer::Done(_) => {}
+                Answer::Done(disk) => this.stamp_arrived(disk, ticket, window, cx),
                 Answer::Merged => log::debug!("external_change.stamp_merged view=text_tab"),
             });
         })
@@ -166,6 +164,26 @@ impl TextTab {
         .detach();
     }
 
+    /// タブに戻ったときに取ったディスクの印 `disk` が届いた（`ticket` は取り始めたときの世代）: 古ければ捨て、変換の
+    /// 途中なら預かり、ほかは付帯情報に渡す
+    fn stamp_arrived(
+        &mut self,
+        disk: Option<DiskStamp>,
+        ticket: DiskTicket,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.is_current(ticket, "disk_stamp") {
+            return;
+        }
+        if self.editor.composition().is_some() {
+            self.queue_external_change(QueuedExternalChange::Stamp { disk, ticket });
+            return;
+        }
+        let can_redo = self.editor.redo_steps() > 0;
+        self.send_document(DocumentEvent::Returned { disk, can_redo }, window, cx);
+    }
+
     /// ほかで書き換えられた、保存していない変更のないタブのファイルを、今の文字コードで読み直す（付帯情報の
     /// [`DocumentEffect::ReadAgain`]）。`disk` は読む前に取った印、`ticket` は頼まれたときの世代
     fn read_again(
@@ -175,21 +193,77 @@ impl TextTab {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(path) = self.document.path().map(Path::to_path_buf) else {
+        let Some(path) = self.document.path() else {
             return;
         };
         let loading = self
             .host
-            .read_file(&path, ReadAs::Exactly(self.document.encoding()));
+            .read_file(path, ReadAs::Exactly(self.document.encoding()));
         cx.spawn_in(window, async move |this, cx| {
             let loaded = loading.await.file;
             let _ = this.update_in(cx, |this, window, cx| {
-                if this.is_current(ticket, "reload") {
-                    this.apply_read_again(path, loaded, disk, window, cx);
-                }
+                this.read_again_arrived(loaded, disk, ticket, window, cx);
             });
         })
         .detach();
+    }
+
+    /// ほかで書き換えられたので読み直した中身 `loaded` が届いた（`disk` は読む前の印、`ticket` は頼まれたときの世代）:
+    /// 古ければ捨て、変換の途中なら（読めていれば）預かり、ほかは当てる。読めなかったと知らせるのは、変換の途中でも
+    /// すぐ（テキストは変えない）
+    fn read_again_arrived(
+        &mut self,
+        loaded: Result<DecodedFile, LoadError>,
+        disk: DiskStamp,
+        ticket: DiskTicket,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.is_current(ticket, "reload") {
+            return;
+        }
+        // 世代が同じなら、頼んだときと同じファイル（名前を付けて保存すると、世代が進む）
+        let Some(path) = self.document.path().map(Path::to_path_buf) else {
+            return;
+        };
+        match loaded {
+            Ok(file) if self.editor.composition().is_some() => {
+                self.queue_external_change(QueuedExternalChange::ReadAgain { file, disk, ticket });
+            }
+            loaded => self.apply_read_again(path, loaded, disk, window, cx),
+        }
+    }
+
+    /// 変換の途中に届いた、外の変更を確かめた結果 `change` を、変換が終わるまで預かる（預かっていれば重ねて 1 つに
+    /// する: [`QueuedExternalChange::merged`]）
+    fn queue_external_change(&mut self, change: QueuedExternalChange) {
+        let what = match change {
+            QueuedExternalChange::Stamp { .. } => "disk_stamp",
+            QueuedExternalChange::ReadAgain { .. } => "reload",
+        };
+        log::debug!("external_change.held what={what} reason=composing view=text_tab");
+        self.queued_external_change = Some(match self.queued_external_change.take() {
+            Some(queued) => queued.merged(change),
+            None => change,
+        });
+    }
+
+    /// 変換の途中に預かった、外の変更を確かめた結果を、変換が終わっていれば今届いたものとして決め直す: 尋ね始めたあとに
+    /// 保存・読み直し・編集がなければ（変換を取り消した）当て、あれば（確定した）捨てる。捨てても覚えている印は古い
+    /// ままなので、ほかで書き換えられた扱いが続く（保存は止まり、次に戻ったときに知らせる）
+    pub(super) fn settle_external_change(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.editor.composition().is_some() {
+            return;
+        }
+        match self.queued_external_change.take() {
+            None => {}
+            Some(QueuedExternalChange::Stamp { disk, ticket }) => {
+                self.stamp_arrived(disk, ticket, window, cx);
+            }
+            Some(QueuedExternalChange::ReadAgain { file, disk, ticket }) => {
+                self.read_again_arrived(Ok(file), disk, ticket, window, cx);
+            }
+        }
     }
 
     /// 裏で読み直したものでテキストを置き換える。テキストが今のものと同じなら、置き換えずに印だけを渡す
@@ -226,11 +300,6 @@ impl TextTab {
 
     /// 裏で尋ねた結果（`what`）が、尋ね始めたあとの保存・読み直し・編集で古くなっていないか（古ければログに書く）
     fn is_current(&self, ticket: DiskTicket, what: &str) -> bool {
-        // 変換中の文字は、まだ付帯情報にも履歴にも入っていない（当てると、変換中の文字と入れ替わる）
-        if self.editor.composition().is_some() {
-            log::debug!("external_change.dropped what={what} reason=composing view=text_tab");
-            return false;
-        }
         let current = self.document.is_current(ticket);
         if !current {
             log::debug!("external_change.dropped what={what} reason=superseded view=text_tab");

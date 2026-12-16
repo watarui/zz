@@ -37,7 +37,8 @@ impl TextTab {
         self.show_selections(cx);
     }
 
-    /// Core が当てなかった依頼を実行し、預かった保存を書き、IME の候補の窓の位置を尋ね直してもらう
+    /// Core が当てなかった依頼を実行し、変換の途中に預かった外の変更の結果と保存を片付け、IME の候補の窓の位置を
+    /// 尋ね直してもらう
     pub(super) fn run_requests(
         &mut self,
         requests: Vec<VimEffect>,
@@ -55,6 +56,9 @@ impl TextTab {
             }
             self.run(effect, window, cx);
         }
+        // 変換の途中に預かった外の変更の結果は、変換が終わったら当てるか捨てる。預かった保存より先にする（書き始めると、
+        // 預かった結果は古くなって捨てる）
+        self.settle_external_change(window, cx);
         // 変換の途中に預かった保存は、変換が終わったら書く
         self.run_queued_save(window, cx);
         // IME の候補の窓の位置を、次に描いたあとで尋ね直してもらう
