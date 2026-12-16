@@ -63,6 +63,19 @@ pub enum Redraw {
     Never,
 }
 
+impl Redraw {
+    /// `self` と `other` の早いほう（描き直しを頼むものが 2 つ以上あるとき、1 つにまとめる。毎フレームがいちばん早い）
+    #[must_use]
+    pub fn sooner(self, other: Self) -> Self {
+        match (self, other) {
+            (Self::EveryFrame, _) | (_, Self::EveryFrame) => Self::EveryFrame,
+            (Self::After(a), Self::After(b)) => Self::After(a.min(b)),
+            (Self::After(ms), Self::Never) | (Self::Never, Self::After(ms)) => Self::After(ms),
+            (Self::Never, Self::Never) => Self::Never,
+        }
+    }
+}
+
 /// 打鍵やカーソルの移動から `since_ms` ミリ秒たったときの見え方と、次に描き直す時
 #[must_use]
 pub fn frame(blinking: CursorBlinking, since_ms: u64) -> (CursorFrame, Redraw) {
@@ -333,6 +346,22 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// 2 つの描き直す時をまとめると、早いほうになる（毎フレームがいちばん早く、描き直さないがいちばん遅い）
+    #[test]
+    fn the_sooner_redraw_wins() {
+        assert_eq!(
+            Redraw::After(300).sooner(Redraw::After(100)),
+            Redraw::After(100)
+        );
+        assert_eq!(
+            Redraw::After(300).sooner(Redraw::EveryFrame),
+            Redraw::EveryFrame
+        );
+        assert_eq!(Redraw::Never.sooner(Redraw::After(300)), Redraw::After(300));
+        assert_eq!(Redraw::EveryFrame.sooner(Redraw::Never), Redraw::EveryFrame);
+        assert_eq!(Redraw::Never.sooner(Redraw::Never), Redraw::Never);
     }
 
     #[test]

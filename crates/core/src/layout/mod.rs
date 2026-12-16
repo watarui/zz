@@ -15,6 +15,7 @@ pub mod row_labels;
 pub mod scroll;
 pub mod soft_wrap;
 pub mod status_column;
+pub mod thumb_fade;
 pub mod utf16;
 pub mod view;
 
