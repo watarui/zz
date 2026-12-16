@@ -36,8 +36,9 @@
 //! またぐ `d%` も行単位にならない）、括弧のない行の `d%` `>%` がカーソルの文字・行に当たる。
 //!
 //! 違ってよいと決めたもの・まだ決めていないものは、作るキーに入れない:
-//! - Insert モードの Enter: 画面のないエディタが、エディタの Enter として改行と字下げを入れ、カーソルの後ろの空白を
-//!   残す（Neovim は 'autoindent' のとき消す）
+//! - Insert モードで、行の途中で改行してから何も打たずにもう 1 度打つ Enter（`i<CR><CR>`）: Neovim は 'autoindent' で
+//!   入れた字下げに何も打っていなければ、行の途中でも改行した行の字下げを消す。zz は行末で改行したときだけ消す
+//!   （まだ決めていない。1 つの入力で打つ Enter は 1 つまで）
 //! - 前置き・1 文字を待つキー・オペレータのあとの Ctrl のキー（`g<C-d>` `f<C-r>` `d<C-r>`）: zz はそれだけを
 //!   打ったのと同じに効く（Neovim は何もしない）
 //! - 最後の行が空のテキスト: zz は改行で終わるテキストの後ろの空の行を、カーソルが乗るか Vim の編集で足すまで
@@ -208,7 +209,7 @@ enum Skip {
     /// 貼った行の後ろに空の行を残し、zz は残さない。文字単位の Visual の `p` `P` で行を貼ると、Neovim は貼ったあとの
     /// 終わりの空の行を消し、zz は残す
     EmptyText,
-    /// Insert モードの `Ctrl-R` で打ったように入れた改行を含む入力を、`.` か `".`（`".p`、Insert モードの
+    /// Enter か、Insert モードの `Ctrl-R` で打ったように入れた改行を含む入力を、`.` か `".`（`".p`、Insert モードの
     /// `Ctrl-R .`）で繰り返す。zz は入った文字（改行のあとの自動の字下げも）をそのまま入れ、Neovim は打った文字を
     /// 打ち直す（改行のたびに、そこでの字下げを入れ、カーソルの後ろの空白を消す）
     LineBreakRetyped,
@@ -493,8 +494,9 @@ const OPERATORS: &[&str] = &[
     "d", "c", "y", ">", "<", "gu", "gU", "g~", "g?", "gq", "gw", "gc",
 ];
 /// Insert モードで打つもの（`Ctrl-R` でレジスタも入れ（`Ctrl-R .` は入力し直す）、`Ctrl-T` `Ctrl-D` で字下げをずらし、
-/// `Ctrl-Y` で上の行の文字を写す）。Insert モードに入れなかったとき（`c` のモーションが失敗した）に Normal の `Ctrl-D`
-/// `Ctrl-Y`（画面送り）にならないよう、その前は `a`（Normal なら Insert に入る）
+/// `Ctrl-Y` で上の行の文字を写し、Enter で改行する。Enter は 1 つまで: モジュールの説明）。Insert モードに
+/// 入れなかったとき（`c` のモーションが失敗した）に Normal の `Ctrl-D` `Ctrl-Y`（画面送り）にならないよう、その前は
+/// `a`（Normal なら Insert に入る）
 const TYPED: &[&str] = &[
     "",
     "Z",
@@ -512,6 +514,9 @@ const TYPED: &[&str] = &[
     "<C-r>:",
     "a<C-y>",
     "a<C-y><C-y>",
+    "<CR>",
+    "Z<CR>Z",
+    "Z <CR>",
 ];
 /// `<…>` で書くキー（[`Harness::keys`] と同じ書き方）
 const SPECIAL_KEYS: &[&str] = &[
@@ -3059,10 +3064,8 @@ fn pastes(vim: &Harness, key: &str) -> bool {
     }
 }
 
-/// 次に `key` を打つと、最後に入力したもの（`".`）を入れる: `".p` `".gP` など、Insert モードの `Ctrl-R .`
-/// 次に `key` を打つと、改行を含む入力（Insert モードの `Ctrl-R` で打ったように入れたもの）を `.` か `".` で
-/// 繰り返す（[`Skip::LineBreakRetyped`]。差分テストは Insert モードで Enter を打たないので、入力の改行は
-/// `Ctrl-R` で入れたもの）
+/// 次に `key` を打つと、改行を含む入力（Enter で打ったか、Insert モードの `Ctrl-R` で打ったように入れたもの）を
+/// `.` か `".` で繰り返す（[`Skip::LineBreakRetyped`]）
 fn line_break_retyped(vim: &Harness, key: &str) -> bool {
     let has_line_break = |pieces: &[ReplayStep], text: &str| {
         text.contains('\n')
@@ -3090,6 +3093,7 @@ fn line_break_retyped(vim: &Harness, key: &str) -> bool {
         })
 }
 
+/// 次に `key` を打つと、最後に入力したもの（`".`）を入れる: `".p` `".gP` など、Insert モードの `Ctrl-R .`
 fn reads_last_inserted(vim: &Harness, key: &str) -> bool {
     match &vim.vim.mode {
         Mode::Insert(insert) => insert.register.is_some() && key == ".",
@@ -4113,11 +4117,14 @@ fn control_aliases_are_compared_with_neovim() {
             (lines, "i<C-j>Z<Esc>"),
             (lines, "i<C-m>Z<Esc>"),
             (lines, "jA<C-j>Z<Esc>"),
+            // 字下げの頭で改行すると、カーソルの後ろの空白を消す（Enter と同じ）
+            (lines, "j0i<C-j>Z<Esc>"),
+            (lines, "j0i<C-m>Z<Esc>"),
             (lines, "i<C-i>Z<Esc>"),
             (lines, "jI<C-i><C-h>Z<Esc>"),
             (lines, "iXY<C-h>Z<Esc>j."),
             (lines, "qqiXY<C-h>Z<Esc>jq@q"),
-            // Enter のあとに空白が残る行は比べない（Insert モードの Enter の、決めた違い）
+            // マクロは入った文字を入れ直す（Neovim は打ち直す）ので、繰り返す所は字下げも後ろの空白もない行
             (lines, "qqi<C-j>Z<Esc>jjq@q"),
             // 置換モード
             (lines, "RXY<C-h>Z<Esc>"),
