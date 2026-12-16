@@ -23,6 +23,7 @@ pub mod key;
 pub mod layout;
 pub mod metrics;
 mod mode;
+pub mod next;
 pub mod pattern;
 pub mod prompt;
 pub mod real_path;
