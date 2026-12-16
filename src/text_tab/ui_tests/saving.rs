@@ -8,6 +8,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use gpui_kit::base::input::SelectAll;
 use gpui_kit::{Entity, EntityInputHandler as _, TestAppContext, VisualTestContext};
 use zz_core::app::document::DocumentEvent;
 use zz_core::app::save_method::{InPlaceReason, SaveMethod};
@@ -380,7 +381,8 @@ fn undoing_the_emptying_stops_getting_back_the_final_newline(cx: &mut TestAppCon
 #[gpui_kit::test]
 fn without_vim_an_emptied_file_is_written_as_it_is(cx: &mut TestAppContext) {
     let (host, _, tab, cx) = open_a(cx, "a\n", without_vim(vim_config()));
-    press(cx, &primary("a"));
+    // macOS の Cmd-A はメニューから届き、テストの画面にはメニューがないので、全部選ぶ操作を直接送る
+    act(cx, SelectAll);
     press(cx, "backspace");
     assert_eq!(text(&tab, cx), "", "{}", summary(&tab, cx));
     keys(cx, "b");
