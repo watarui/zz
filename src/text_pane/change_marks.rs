@@ -25,9 +25,9 @@ use gpui_kit::{Context, Task};
 use std::ops::Range;
 
 use zz_core::app::change_marks::{
-    BaseOutcome, BaseSource, ChangeHunk, ChangeMark, ChangeMarks, ChangeMarksEffect,
-    ChangeMarksEvent, FileKind, MarkPress, MarkTarget, Restoration, RowHalf, Setting, Tracking,
-    mark_starts, marks, restoration,
+    BaseOutcome, BaseSource, ChangeHunk, ChangeMark, ChangeMarks, ChangeMarksDisplay,
+    ChangeMarksEffect, ChangeMarksEvent, FileKind, MarkPress, MarkTarget, Restoration, RowHalf,
+    Setting, Tracking, mark_starts, marks, restoration,
 };
 use zz_core::layout::gutter::MarkStrip;
 use zz_core::layout::view::ChangedLines;
@@ -184,6 +184,7 @@ impl TextPane {
         read: Option<RopeText>,
         cx: &mut Context<Self>,
     ) {
+        let before = self.changes.machine.display();
         let mut events = vec![(event, read)];
         while let Some((event, read)) = events.pop() {
             let held = self.changes.machine.holds_base();
@@ -241,6 +242,14 @@ impl TextPane {
                 "{:?}",
                 self.changes.machine.display()
             );
+        }
+        // 出していないわけが、ほかに気づける所のないものに変わったら書く（同じわけが続く間は書かない）
+        let after = self.changes.machine.display();
+        if after != before
+            && let ChangeMarksDisplay::Withheld(reason) = after
+            && let Some(name) = reason.logged_name()
+        {
+            log::debug!("change_marks.withheld reason={name}");
         }
     }
 

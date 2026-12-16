@@ -1638,3 +1638,13 @@ proptest! {
         }
     }
 }
+
+/// 出していないわけのうち、ログに書くのは、ほかに気づける所のない 2 つだけ
+#[test]
+fn only_reasons_without_another_sign_are_logged() {
+    assert_eq!(Withheld::TooLarge.logged_name(), Some("too_large"));
+    assert_eq!(Withheld::Unreadable.logged_name(), Some("unreadable"));
+    for reason in [Withheld::Disabled, Withheld::Untitled, Withheld::NotYet] {
+        assert_eq!(reason.logged_name(), None, "{reason:?}");
+    }
+}

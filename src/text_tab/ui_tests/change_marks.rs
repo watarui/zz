@@ -31,7 +31,7 @@ use super::{message, open_path, open_text, text};
 use crate::actions::{NextDiffChange, PreviousDiffChange, RevertChange, TogglePreview};
 use crate::host::memory::MemoryHost;
 use crate::host::{Session, SessionTab};
-use crate::test_support::{act, keys, render};
+use crate::test_support::{act, capture_log, keys, render};
 
 /// `text` のファイルを、設定 `config` のテキストのタブで開く
 fn open_file<'a>(
@@ -483,6 +483,49 @@ fn an_unreadable_head_shows_no_marks(cx: &mut TestAppContext) {
         ChangeMarksDisplay::Withheld(Withheld::Unreadable)
     );
     assert_eq!(message(&tab, cx), None);
+}
+
+// ---- 出していないわけのログ ----
+
+/// `run` の間に書いた、印を出していないわけのログ（`change_marks.withheld`）の行
+fn withheld_lines(run: impl FnOnce()) -> Vec<String> {
+    capture_log(run)
+        .into_iter()
+        .filter(|line| line.text.starts_with("change_marks.withheld"))
+        .map(|line| line.text)
+        .collect()
+}
+
+/// 印を出せるタブを開いただけでは、出していないわけを書かない（途中の「まだ」は書かない）
+#[gpui_kit::test]
+fn opening_a_tab_logs_no_withheld_reason(cx: &mut TestAppContext) {
+    let logged = withheld_lines(|| {
+        let (_, cx) = open_in_head(cx, "b\n", Some("a\n"));
+        pause(cx);
+    });
+    assert_eq!(logged, [] as [&str; 0]);
+}
+
+/// HEAD の中身を読めず印を出さないと決まったら、わけを 1 行書く
+#[gpui_kit::test]
+fn an_unreadable_head_logs_the_withheld_reason(cx: &mut TestAppContext) {
+    let logged = withheld_lines(|| {
+        let (_, cx) = open_in_head(cx, "a\n", None);
+        keys(cx, "x");
+        pause(cx);
+    });
+    assert_eq!(logged, ["change_marks.withheld reason=unreadable"]);
+}
+
+/// 開いたテキストが印を出す上限を超えていたら、わけを 1 行書く
+#[gpui_kit::test]
+fn a_text_over_the_limit_logs_the_withheld_reason(cx: &mut TestAppContext) {
+    let text = kib_lines(MAX_MARKED_BYTES + 1);
+    let logged = withheld_lines(|| {
+        let (_, cx) = open_in_head(cx, &text, Some("x\n"));
+        pause(cx);
+    });
+    assert_eq!(logged, ["change_marks.withheld reason=too_large"]);
 }
 
 // ---- 次の変更・前の変更 ----

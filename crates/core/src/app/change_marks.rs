@@ -614,6 +614,20 @@ pub enum Withheld {
     TooLarge,
 }
 
+impl Withheld {
+    /// 出していないわけのログ（`change_marks.withheld reason=…`）に書く名前。ほかに気づける所がないわけ（大きすぎる・
+    /// 比べる相手を読めない）だけを書き、ほかは `None`（設定で切った・無題のタブは見て分かり、「まだ」はタブを開くたびに
+    /// 通るので書かない）
+    #[must_use]
+    pub const fn logged_name(self) -> Option<&'static str> {
+        match self {
+            Self::TooLarge => Some("too_large"),
+            Self::Unreadable => Some("unreadable"),
+            Self::Disabled | Self::Untitled | Self::NotYet => None,
+        }
+    }
+}
+
 /// 帯に印を出しているか
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ChangeMarksDisplay {
