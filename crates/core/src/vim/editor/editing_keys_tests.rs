@@ -591,6 +591,18 @@ fn shift_arrows_extend_the_selection_in_insert_mode() {
     assert_eq!(editor.mode(), ModeKind::Insert);
 }
 
+/// Insert モードの Shift-Enter（Vim には Enter として渡る）は、Vim が受けなければ編集のキーの改行のまま: カーソルの
+/// 後ろの空白を残し、行の字下げを次の行にも入れる（Enter は空白を消す）
+#[test]
+fn shift_enter_in_insert_mode_keeps_the_blanks_after_the_cursor() {
+    let mut editor = editor("  a  b", 3);
+    let _ = editor.press(KeyInput::plain(Key::Char('i'), Millis(0)));
+    let enter = KeyInput::plain(Key::Enter, Millis(0));
+    let pressed = editor.press_with(enter, mac_os(Key::Enter, Held::Shift));
+    assert_eq!(pressed.taken, Taken::Editor);
+    assert_eq!(text(&editor), "  a\n    b");
+}
+
 /// 読み取り専用なら、消す・改行・字下げは止め、動く・選ぶは通す
 #[test]
 fn read_only_blocks_the_editing_keys_that_edit() {

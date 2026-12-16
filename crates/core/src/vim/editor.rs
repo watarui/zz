@@ -319,6 +319,21 @@ fn word_erased(typed: &str) -> usize {
     end
 }
 
+/// Vim の Insert モードの Enter で、範囲 `range`（カーソルか選択）に当てる編集（Neovim の 'autoindent' の改行）:
+/// 範囲を改行に置き換え、範囲の前までの字下げ（範囲が字下げの中から始まるなら、そこまでの空白）を新しい行に入れ、
+/// 範囲の後ろの空白（その行の中のスペースとタブ）も消す。Vim を切っているときの Enter は、後ろの空白を残し、行の
+/// 字下げ全体を入れる（[`Editor::type_in_editor`]）
+fn insert_line_break(text: &RopeText, range: Range<usize>) -> Edit {
+    let text = VimText::new(text);
+    let line = text.line(range.start);
+    let indent = text.line_range(line).start..text.indent_end(line).min(range.start);
+    let mut end = range.end;
+    while matches!(text.char_at(end), Some(' ' | '\t')) {
+        end += 1;
+    }
+    Edit::new(range.start..end, format!("\n{}", text.substring(indent)))
+}
+
 impl Editor {
     /// Normal モードで、カーソルを `cursor` に置いて始める
     #[must_use]
@@ -1231,7 +1246,13 @@ impl Editor {
                     self.move_each(motion, moved, requests);
                 }
             }
-            // エディタの Enter: どの選択も、改行して、その行の字下げを次の行にも入れる
+            // Vim の Insert モードの Enter（Vim が受けなかった Enter）: どの選択も、カーソルの後ろの空白を消して
+            // 改行する
+            Key::Enter if self.keys == KeyStyle::Vim => {
+                self.edit_each(|text, selection| insert_line_break(text, selection.range()));
+            }
+            // Vim を切っているときの Enter: どの選択も、改行して、その行の字下げを次の行にも入れる（カーソルの後ろの
+            // 空白は残す）
             Key::Enter => {
                 self.edit_each(|text, selection| {
                     let text = VimText::new(text);
@@ -1274,12 +1295,10 @@ impl Editor {
         }
     }
 
-    /// エディタの Enter の代わり: 改行して、カーソルの行の字下げを次の行にも入れる
+    /// Vim の Insert モードの Enter の代わり（[`insert_line_break`]。カーソルは 1 つ）
     fn enter(&mut self) {
-        let text = VimText::new(self.buffer.text());
-        let at = self.selection();
-        let indent = text.indentation(text.line(at.start));
-        self.replace(at, &format!("\n{indent}"));
+        let edit = insert_line_break(self.buffer.text(), self.selection());
+        self.replace(edit.range, &edit.text);
     }
 
     /// 複数のカーソルのとき、Insert モードの打鍵で Vim が主のカーソルにだけ当てる依頼（打った 1 文字目を消す・Tab・
@@ -1325,14 +1344,10 @@ impl Editor {
     }
 
     /// 複数のカーソルで、自動で入れた字下げに何も打たずに改行した（[`VimEffect::BreakLine`]）: どのカーソルも
-    /// エディタの Enter と同じく改行して字下げを続け、カーソルごとに、改行した行に残った字下げを消す
-    /// （[`after_line_break_at_cursors`]）。どのカーソルも残す
+    /// Insert モードの Enter と同じく改行して字下げを続け（[`insert_line_break`]）、カーソルごとに、改行した行に
+    /// 残った字下げを消す（[`after_line_break_at_cursors`]）。どのカーソルも残す
     fn break_line_at_cursors(&mut self) {
-        self.edit_each(|text, selection| {
-            let text = VimText::new(text);
-            let indent = text.indentation(text.line(selection.start()));
-            Edit::new(selection.range(), format!("\n{indent}"))
-        });
+        self.edit_each(|text, selection| insert_line_break(text, selection.range()));
         let selections = self.buffer.selections().clone();
         let heads: Vec<usize> = selections.as_slice().iter().map(|s| s.head()).collect();
         let (strips, moved) = after_line_break_at_cursors(self.buffer.text(), &heads);

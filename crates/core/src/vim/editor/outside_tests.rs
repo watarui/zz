@@ -684,6 +684,17 @@ fn vim_insert_enter_keeps_the_indent_where_the_line_goes_on() {
     assert_eq!(text(&editor), "  \n\n  x\n  \n  \n  x.bar\n");
 }
 
+/// Insert モードの Enter は、どのカーソルでも、カーソルの後ろの空白を消してから改行する（字下げはカーソルの前まで）
+#[test]
+fn vim_insert_enter_removes_the_blanks_after_every_cursor() {
+    let mut editor = editor("a  b\n  c  d", 0);
+    type_keys(&mut editor, "i");
+    editor.select(&cursors(&[1, 8]));
+    type_keys(&mut editor, "\r");
+    assert_eq!(text(&editor), "a\nb\n  c\n  d");
+    assert_eq!(ranges(&editor), [2..2, 10..10]);
+}
+
 /// Insert モードの `Ctrl-W` は、どのカーソルでも、そのカーソルの前の 1 語を消す。1 回の元に戻すで全部戻る
 #[test]
 fn vim_insert_ctrl_w_reaches_every_cursor() {
@@ -760,6 +771,14 @@ fn enter_reaches_every_cursor() {
     editor.select(&cursors(&[2, 5]));
     press(&mut editor, Key::Enter);
     assert_eq!(text(&editor), " a\n \n b\n ");
+}
+
+/// Vim を切っているときの Enter は、カーソルの後ろの空白を残し、行の字下げを次の行にも入れる
+#[test]
+fn vim_off_enter_keeps_the_blanks_after_the_cursor() {
+    let mut editor = plain("  a  b", 3);
+    press(&mut editor, Key::Enter);
+    assert_eq!(text(&editor), "  a\n    b");
 }
 
 /// 矢印はどのカーソルも動かす

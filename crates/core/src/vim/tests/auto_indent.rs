@@ -1,8 +1,10 @@
-//! 自動で入れた字下げの後始末（Vim の 'autoindent' と同じ）。
+//! 自動で入れた字下げの後始末と、Insert モードの Enter（Vim の 'autoindent' と同じ）。
 //!
 //! `o` `O` `cc` `S` は前の行の字下げを入れて Insert モードに入る。何も打たずに抜けたら、その字下げを消す
 //! （空の行に空白を残さない）。何も打たずに改行したら、その行の字下げを消して新しい行へ移す。
 //! 打った・カーソルを動かしたら、もう消さない。
+//!
+//! Enter は、カーソルの前までの字下げを新しい行に入れ、カーソルの後ろの空白を消してから改行する。
 
 use super::Harness;
 use crate::text::TextSource as _;
@@ -155,4 +157,40 @@ fn a_break_in_a_block_insert_also_removes_an_untouched_indent() {
         vim.keys(keys);
         assert_eq!(vim.marked(), after, "{keys:?}");
     }
+}
+
+/// 空白の上で Enter を打つと、カーソルの後ろの空白を消してから改行する（Neovim の 'autoindent'）。期待値は
+/// Neovim（`nvim --clean --headless`）で確かめた
+#[test]
+fn enter_on_blanks_removes_the_blanks_after_the_cursor() {
+    let mut vim = Harness::new("foo|   bar");
+    vim.keys("i<CR><Esc>");
+    assert_eq!(vim.marked(), "foo\n|bar");
+}
+
+/// 語のすぐ後ろの空白で改行しても、新しい行は字下げのすぐ後ろから語が始まる
+#[test]
+fn enter_after_a_word_keeps_only_the_indent_on_the_new_line() {
+    let mut vim = Harness::new("    foo| bar");
+    vim.keys("i<CR><Esc>");
+    assert_eq!(vim.marked(), "    foo\n   | bar");
+}
+
+/// カーソルの前の空白は消さない（語の上で改行したら、前の行の終わりの空白は残る）
+#[test]
+fn enter_on_a_word_keeps_the_blanks_before_the_cursor() {
+    let mut vim = Harness::new("foo   |bar");
+    vim.keys("i<CR><Esc>");
+    assert_eq!(vim.marked(), "foo   \n|bar");
+}
+
+/// 字下げの中で改行したら、新しい行の字下げはカーソルの前までの空白だけ（後ろの空白は消す）
+#[test]
+fn enter_inside_the_indent_indents_the_new_line_up_to_the_cursor() {
+    let mut vim = Harness::new("  |  foo");
+    vim.keys("i<CR><Esc>");
+    assert_eq!(vim.marked(), "  \n | foo");
+    let mut vim = Harness::new("|    foo");
+    vim.keys("i<CR><Esc>");
+    assert_eq!(vim.marked(), "\n|foo");
 }
