@@ -1,0 +1,1858 @@
+//! Neovim と比べる差分テスト（たくさん比べるのは手で動かす）
+//!
+//! 書き直している Vim の基準は Neovim（`nvim --clean --headless`）。同じテキスト・カーソルに同じキーを送り、Neovim と
+//! [`Harness`] のテキストとカーソルを比べる。キーは `feedkeys(…, "tx")` で打ったキーとして渡す（`:normal` は失敗した
+//! キーのあとを捨てるので、打ったときと違う）。食い違いは、コマンド・行・語を減らして短くしてから並べる。
+//!
+//! ```sh
+//! cargo test -p zz-core next::tests::against_nvim -- --ignored --nocapture
+//! ZZ_VIM_CASES=5000 ZZ_VIM_SEED=7 cargo test -p zz-core next::tests::against_nvim -- --ignored --nocapture
+//! # 筋を狙って流す（筋の名前は `FOCUS`）
+//! ZZ_VIM_FOCUS=block cargo test -p zz-core next::tests::against_nvim -- --ignored --nocapture
+//! # 1 つだけ比べる（カーソルは `|`、行は `\n` で区切る。最後に `\n` を書けば改行で終わるファイル）
+//! ZZ_VIM_TEXT='foo\nb|ar\n' ZZ_VIM_KEYS='dk' cargo test -p zz-core next::tests::against_nvim -- --ignored --nocapture
+//! ```
+//!
+//! 比べる Neovim は `ZZ_NVIM_BIN`（なければ `PATH` の `nvim`）。期待値は Neovim 0.13.0 で確かめた。Neovim でない・0.13 より
+//! 古ければ動かさない。ふだんの `cargo test` でも、Neovim があれば種を決めた少しの例
+//! （[`a_sample_of_random_cases_matches_nvim`]）を比べ、違ってよいと決めていない違いがあれば落ちる。
+//!
+//! テキストはファイルとして渡す。改行で終わるファイル（4 件に 3 件）は、Neovim が書いたファイルとそのまま比べる。
+//! 改行で終わらないファイルは、Neovim が書くときに足す最後の改行と zz の最後の改行を外して比べる。終わりの空の行は
+//! Neovim と同じく行に数えないので、最後の行が空の例も作る。
+//!
+//! zz の設定で決まるもの（字下げは空白・幅は 4、`J` で空白を 2 つにしない、0 で始まる数を 8 進数にしない）は
+//! [`ZZ_DEFAULTS`] で Neovim の側を合わせる。filetype は決めない。Neovim が `--clean` でも読み込むプラグイン matchit は
+//! 読み込まない（zz の `%` は組み込みの `%`）。
+//!
+//! 起動したままの Neovim の状態のうち、結果を変えるものは比べる前にそろえる: `''` は 1 行目の行頭、ジャンプリストは
+//! 空、名前のないレジスタ（と `"0`）は `R`（zz の側も同じにする）。キーを打ち終えたら、Neovim のカーソルを置ける所へ
+//! 寄せてから読む（矩形の `<` などは、次のコマンドまで行末より後ろに残す。zz はコマンドのたびに寄せる）。
+//!
+//! 作るキー（ステップ 2a で当てるもの）: 動き（回数も）、オペレータ `d` `y` `>` `<` `gu` `gU` `g~` `g?` とモーション・
+//! テキストオブジェクト・重ねた形（`dd` `gUU` `gugu`）・オペレータのあとの `v` `V` `Ctrl-V`、`x` `X` `D` `Y`、`p` `P`
+//! `gp` `gP`（レジスタの名前つきも）、`r` `~` `J` `gJ` `Ctrl-A` `Ctrl-X` `]<Space>` `[<Space>`、Visual（文字・行・矩形）と
+//! その中のオペレータ・`o` `O`・`gv`・テキストオブジェクト、印（`m` `'` `` ` ``）、`Ctrl-O` `Ctrl-I`、`u` `Ctrl-R`。
+//! レジスタは、オペレータ・`x` `X` `D` `Y` `p` `P`・選択に当てる Visual の操作（`p` のほか）の前に付ける。
+//!
+//! 作らないキー（まだ当てない・違ってよいと決めたもの）:
+//! - 打つモードに入るもの（`i` `a` `o` `c` `s` `R` など）・`.`・マクロ（ステップ 2b）、検索（`/` `?` `n` `*` `#` `gn`）と
+//!   Ex（2c）、`gq` `gw`、文のモーションとテキストオブジェクト（`(` `)` `is` `as`。zz にない）、`gc`
+//! - 画面の大きさで決まるもの（`H` `M` `L` `Ctrl-D` など）と、Neovim では差分モードでだけ動く `]c` `[c`
+//! - `Space` `Backspace`（zz は行頭・行末で止まる）
+//! - 元に戻す・やり直す（`u` `Ctrl-R`）は、最後のコマンドとしてだけ作り、テキストだけを比べる。zz は戻した変更の頭に
+//!   カーソルを置き、Neovim と違ってよいと決めている（そのあとのキーはカーソルで結果が変わる）
+//! - 選択が 1 文字より広い Visual でのテキストオブジェクト（広げる動きを簡略にしている）。テキストオブジェクトは
+//!   Visual に入った直後にだけ打つ
+//! - 文字を読むコマンド（`f` `t` `r` `m` など）の直後の、Neovim の割り当て（`]<Space>` `[<Space>` と Normal の
+//!   `Y`）。文字を読むコマンドが失敗すると Neovim は割り当てを捨てるので、前に `1` を付けて作る
+//! - `g?` のあとの `v` `V` `Ctrl-V` に続く `?`（Neovim は検索にする）。重ねた形は `g?g?` で作る
+//!
+//! 違ってよいと決めたもので、キーを作るときに避けられないものは、zz で動かして見つけたらその例を比べない
+//! （[`Watch`] が見分ける）。見分けは [`Skip`] の変種 1 つずつで、変種の doc に Neovim とどう違うかを書く。
+//! [`against_nvim`] は終わりに、変種ごとに比べなかった件数を出す。
+
+use std::num::NonZero;
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::path::Path;
+use std::process::{Command as Process, Stdio};
+use std::time::{Duration, Instant};
+
+use crate::config::ClipboardSync;
+use crate::next::command::{
+    BlockReach, Command, CommandKind, Count, MarkName, Motion, ObjectKind, Operation, Operator,
+    Put, PutCursor, RegisterName, Scope, Target, TextObject, VisualKind,
+};
+use crate::next::harness::Harness;
+use crate::next::machine::Taken;
+use crate::next::mark::{JumpList, Marks};
+use crate::next::parse::tests::inputs;
+use crate::next::parse::{Context, Parsed, Recording, parse};
+use crate::next::register::{Register, RegisterKind, RegisterSource};
+use crate::next::state::{LastVisual, Mode};
+use crate::next::text::block::corner_columns;
+use crate::next::text::{DisplayColumn, VimText};
+use crate::pattern::Direction;
+
+/// 差分テストが「比べない」と決める見分け（1 つにつき変種 1 つ）。変種の doc に、Neovim とどう違うかを書く
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Skip {
+    /// 失敗したモーション（最後の行で回数付きの `$` `g_`、テキストの先頭の `b` `B` `ge` `gE`、付けていない印への
+    /// `` `a `` `'a`。オペレータのあとも）。Neovim は失敗しても `j` `k` で保つ列を変え、zz は失敗したモーションは
+    /// 何も変えない
+    FailedMotion,
+    /// カーソルがもう段の最初の空白でない文字にあって動かない `g^`（オペレータのあとも）。Neovim は `j` `k` で保つ
+    /// 列を 0 にする
+    ScreenLineStartInPlace,
+    /// 行頭で、大文字・小文字のオペレータ（`g?` も）に動かないモーションを付ける（`gu0` `g~h` `gU^`、テキストの先頭の
+    /// `g~{`、オペレータのあとの `v` で空にした範囲 `g~v~`）。Neovim は 1 行目ではカーソルの 1 文字を、ほかの行では
+    /// 行全体を変え、zz は何も変えない
+    CaseOperatorAtLineStart,
+    /// 最後の行で 3 行以上をつなごうとする `J` `gJ`（`3J`）。Neovim は行頭へ動き、zz は何もしない
+    JoinFromLastLine,
+    /// 行を足す・消す・2 行以上を変える編集の前から覚えていた位置（`a`〜`z` の印・`''`・ジャンプリスト・`gv` と
+    /// `'<` `'>` の選択）を使う。Neovim は印を行に合わせて動かし、zz は動かさない
+    MarkMovedByEdit,
+    /// テキストを変えるコマンドが何も変えなかったあとの `u` `Ctrl-R`（字下げのない行の `<`、小文字だけの `gu` など）。
+    /// Neovim は何も変えない段を作り、zz は作らない
+    EmptyUndoStep,
+    /// 単語のテキストオブジェクトが行の終わりを越えそうなとき: カーソルから行末まで空白だけ（空の行も）の `aw` `aW`、
+    /// 後ろに空白のない行の最後の単語の `aw`（矩形で違いが出る）と、回数を付けて行末に届く `3iw` `2aW` など。
+    /// Neovim は次の行まで広げ（届かなければカーソルを動かして失敗し）、zz は行の中にとどめる
+    WordObjectPastTheLine,
+    /// テキストの最後の行が空で、その上にカーソルがあるときの `iw` `iW`。Neovim は前の行の最後の文字まで戻って選び、
+    /// zz は空の行だけを選ぶ
+    InnerWordOnEmptyLastLine,
+    /// 括弧のテキストオブジェクトで、カーソルを囲む組も同じ行の後ろの組もないとき（zz は失敗する）。Neovim は次の行
+    /// より後ろの組を選ぶ
+    BracketObjectPastTheLine,
+    /// 2 つの文字列の間（行頭から数えて偶数個の引用符のあとで、後ろにも引用符がある所）で引用符のテキストオブジェクト
+    /// を当てる。zz は次の文字列を、Neovim は前の文字列の閉じ側から次の引用符までを選ぶ
+    QuoteBetweenStrings,
+    /// 全角の文字がある行にかかる矩形（Visual の矩形と、オペレータのあとの `Ctrl-V`）。zz は端にかかった全角の文字を
+    /// 丸ごと含め、Neovim は空白に割る
+    BlockOverWideCharacters,
+    /// 行のないテキスト（空のテキスト）での `p` `P`（Visual でも）と、空の 1 行だけのテキストか、すべての行を選んだ
+    /// 行単位の Visual での `p` `P`。Neovim は行のないバッファ（すべての行を消したあと・Visual で選択を消したあと）に
+    /// 貼ると、空の行を残す（`ab` で `ddp` は空の行と `ab`）。選択を消して行がなくなったときは、カーソルを最後の行の
+    /// 行末へ動かす
+    EmptyText,
+    /// 改行で終わらないテキストで、最後の行を空にする（`x` `D` `r<CR>`、空の行の下の最後の行を消す `dd` など）。zz は
+    /// 最後の改行のあとの空の行を行に数えないので、空になった最後の行は行でなくなり（テキストは改行で終わる）、
+    /// Neovim は空の行として残す。違ってよいかは決めていない
+    OpenLastLineEmptied,
+    /// まだ何も入力していない `".` を `gp` `gP` で貼る（Visual でも）。Neovim は E29 で失敗したうえで、カーソルを
+    /// 1 文字右へ動かし（貼ったものの後ろへ動かす `l` を、貼れたかを見ずに打つ）、zz は何もしない。違ってよいかは
+    /// 決めていない
+    DotRegisterPutBeforeInsert,
+    /// `$` で行末まで動かした（保つ列が行末の）文字単位の Visual の `Ctrl-A` `Ctrl-X`。Neovim は、選択の終わりに
+    /// かかった数を行末まで読み（`{d}` と `  0x1f` の 2 行の x の上で `vgg$<C-a>` は `0x20`）、zz は選択の中だけを
+    /// 読む（同じキーで `1x1f`）。違ってよいかは決めていない
+    NumberPastTheSelectionAfterDollar,
+    /// 行末まで（`$`）の矩形で取ったものを貼る（設計で決めた違い）。Neovim は矩形の左端に届かない行を矩形の幅より
+    /// 1 つ多い空白にし、貼るときはほかの行を矩形の幅までしか埋めない。zz はほかの行を矩形のいちばん広い行まで埋める
+    BlockToLineEndPut,
+    /// どの行も右端に届かない矩形（空の行だけの矩形、Visual の `g$` で改行の上まで広げた矩形）で取ったものを貼る。
+    /// Neovim はレジスタに矩形の幅を覚え、貼るとき後ろに文字がある行を矩形の幅まで空白で埋める（空の行の矩形を
+    /// `ab` の前に貼ると ` ab`）。zz のレジスタは行の中身だけを持ち、いちばん広い行までしか埋めない。違ってよいかは
+    /// 決めていない
+    BlockWiderThanItsRows,
+    /// 矩形の左端に届かない行がある矩形を写して（`y` `Y`）貼る。Neovim はその行を矩形の幅の空白として写し、zz は
+    /// 空の行として写す。違ってよいかは決めていない（行末まで（`$`）の矩形では、違ってよいと決めている）
+    BlockYankOverShortLines,
+}
+
+impl Skip {
+    /// すべての変種（終わりに、変種ごとに比べなかった件数を出す）
+    const ALL: &[Self] = &[
+        Self::FailedMotion,
+        Self::ScreenLineStartInPlace,
+        Self::CaseOperatorAtLineStart,
+        Self::JoinFromLastLine,
+        Self::MarkMovedByEdit,
+        Self::EmptyUndoStep,
+        Self::WordObjectPastTheLine,
+        Self::InnerWordOnEmptyLastLine,
+        Self::BracketObjectPastTheLine,
+        Self::QuoteBetweenStrings,
+        Self::BlockOverWideCharacters,
+        Self::EmptyText,
+        Self::OpenLastLineEmptied,
+        Self::DotRegisterPutBeforeInsert,
+        Self::NumberPastTheSelectionAfterDollar,
+        Self::BlockToLineEndPut,
+        Self::BlockWiderThanItsRows,
+        Self::BlockYankOverShortLines,
+    ];
+}
+
+/// 乱数（xorshift64*）。依存を増やさず、種で同じ例を作り直せる
+struct Rng(u64);
+
+impl Rng {
+    fn next(&mut self) -> u64 {
+        self.0 ^= self.0 >> 12;
+        self.0 ^= self.0 << 25;
+        self.0 ^= self.0 >> 27;
+        self.0.wrapping_mul(0x2545_F491_4F6C_DD1D)
+    }
+
+    fn below(&mut self, n: usize) -> usize {
+        let n = u64::try_from(n).unwrap();
+        usize::try_from(self.next() % n).unwrap()
+    }
+
+    fn pick<'a>(&mut self, items: &[&'a str]) -> &'a str {
+        items[self.below(items.len())]
+    }
+
+    fn chance(&mut self, percent: usize) -> bool {
+        self.below(100) < percent
+    }
+}
+
+/// 1 つの例。キーはコマンドごと（短くするときの単位）
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Case {
+    lines: Vec<String>,
+    /// 改行で終わるファイルか
+    eol: bool,
+    /// 行（0 始まり）と、行頭からのバイト数
+    cursor: (usize, usize),
+    commands: Vec<String>,
+}
+
+impl Case {
+    /// カーソルを `|` で書き込んだテキスト（行は `\n` で区切る。最後が `\n` なら改行で終わるファイル）と、1 つの
+    /// コマンドの例
+    fn from_marked(marked: &str, keys: &str) -> Self {
+        let offset = marked.find('|').unwrap_or(0);
+        let text = marked.replacen('|', "", 1);
+        let (body, eol) = match text.strip_suffix('\n') {
+            Some(body) => (body, true),
+            None => (text.as_str(), false),
+        };
+        let lines: Vec<String> = body.split('\n').map(str::to_string).collect();
+        let before = &text[..offset];
+        let line = before.matches('\n').count().min(lines.len() - 1);
+        let column = offset - before.rfind('\n').map_or(0, |newline| newline + 1);
+        Self {
+            lines,
+            eol,
+            cursor: (line, column),
+            commands: vec![keys.to_string()],
+        }
+    }
+
+    /// ファイルの中身
+    fn text(&self) -> String {
+        let mut text = self.lines.join("\n");
+        if self.eol {
+            text.push('\n');
+        }
+        text
+    }
+
+    fn offset(&self) -> usize {
+        let (line, column) = self.cursor;
+        self.lines[..line]
+            .iter()
+            .map(|line| line.len() + 1)
+            .sum::<usize>()
+            + column
+    }
+
+    fn marked(&self) -> String {
+        let mut text = self.text();
+        text.insert(self.offset(), '|');
+        text
+    }
+
+    /// 改行で終わらないファイルの最後の行が空（それは改行で終わるファイルと同じなので作らない）
+    fn ends_with_an_open_empty_line(&self) -> bool {
+        !self.eol && self.lines.len() > 1 && self.lines.last().is_some_and(String::is_empty)
+    }
+}
+
+/// テキストと、カーソル（行と、行頭からのバイト数）
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Outcome {
+    text: String,
+    cursor: (usize, usize),
+}
+
+impl Outcome {
+    /// テキスト `text` の位置 `offset` にカーソルがある結果
+    fn at(text: String, offset: usize) -> Self {
+        let offset = offset.min(text.len());
+        let before = &text[..offset];
+        let line = before.matches('\n').count();
+        let column = offset - before.rfind('\n').map_or(0, |newline| newline + 1);
+        Self {
+            text,
+            cursor: (line, column),
+        }
+    }
+
+    fn marked(&self) -> String {
+        let (line, column) = self.cursor;
+        let mut lines: Vec<String> = self.text.split('\n').map(str::to_string).collect();
+        if let Some(text) = lines.get_mut(line)
+            && text.is_char_boundary(column.min(text.len()))
+        {
+            text.insert(column.min(text.len()), '|');
+        }
+        lines.join("\n")
+    }
+
+    /// 同じ結果か。改行で終わらないファイル（`eol` が偽）なら最後の改行を外して比べ、`text_only` ならカーソルは比べない
+    fn matches(&self, other: &Self, eol: bool, text_only: bool) -> bool {
+        let text = |outcome: &Self| {
+            if eol {
+                outcome.text.clone()
+            } else {
+                let text = &outcome.text;
+                text.strip_suffix('\n').unwrap_or(text).to_string()
+            }
+        };
+        text(self) == text(other) && (text_only || self.cursor == other.cursor)
+    }
+}
+
+const WORDS: &[&str] = &[
+    "foo",
+    "bar",
+    "a",
+    "x1",
+    "-7",
+    "009",
+    "0x1f",
+    "foo.bar",
+    "(b c)",
+    "{d}",
+    "[e]",
+    "\"q r\"",
+    "'s'",
+    "<i>t</i>",
+    ",",
+    "-",
+    "日本語",
+    "テスト。",
+    "ｆｏｏ",
+    "!?",
+    "end.",
+    "ok!)",
+    "why?'",
+    "x.]",
+];
+const INDENTS: &[&str] = &["", "", "", "  ", "    "];
+const FIND_TARGETS: &[&str] = &["o", "a", "b", ".", "(", ")", "{", "}", "語", "\"", " "];
+const MOTIONS: &[&str] = &[
+    "h", "l", "j", "k", "w", "W", "b", "B", "e", "E", "0", "^", "$", "G", "gg", "ge", "gE", "%",
+    "{", "}", "+", "-", "_", "g_", "|", "[(", "[{", "])", "]}", "g0", "g^", "g$", "gM", "gj", "gk",
+    "<CR>",
+];
+const OBJECTS: &[&str] = &[
+    "iw", "aw", "iW", "aW", "i(", "a(", "ib", "i{", "a{", "i[", "a[", "i\"", "a\"", "i'", "a'",
+    "it", "at", "ip", "ap", "i<", "a<", "il", "al",
+];
+const OPERATORS: &[&str] = &["d", "y", ">", "<", "gu", "gU", "g~", "g?"];
+/// Visual で選択に当てる操作（選択を抜ける）
+const VISUAL_ACTIONS: &[&str] = &[
+    "d", "y", "x", "X", "D", "Y", "~", "u", "U", "gu", "gU", "g~", "g?", ">", "<", "J", "gJ", "rQ",
+    "p", "P", "gp", "gP", "<C-a>", "<C-x>", "g<C-a>", "g<C-x>", "<Esc>", "o<Esc>", "O<Esc>",
+];
+/// レジスタを前に付ける Visual の操作
+const VISUAL_REGISTER_ACTIONS: &[&str] = &[
+    "d", "y", "x", "X", "D", "Y", "~", "u", "U", "gu", "gU", "g~", "g?", ">", "<", "J", "gJ",
+];
+/// 印を付ける・使うキー
+const MARK_KEYS: &[&str] = &[
+    "ma", "mb", "'a", "`a", "'b", "`b", "d'a", "y`a", "d`b", "g~'a",
+];
+/// 直前の選択の `'<` `'>`
+const VISUAL_MARK_KEYS: &[&str] = &["vj<Esc>`<", "Vk<Esc>`>", "<C-v>jl<Esc>d`<", "v$<Esc>y'>"];
+/// 飛ぶ移動（`''` とジャンプリストに前の位置を覚える）と、覚えるかが紛らわしいもの（`m'` は今の位置を覚える）
+const JUMPS: &[&str] = &[
+    "G", "gg", "3G", "2gg", "50%", "%", "{", "}", "m'", "m`", "y}", "dG", "'a", "`a", "ma",
+];
+/// 元に戻す・やり直す（回数も。やり直すものがないこともある）
+const HISTORY: &[&str] = &[
+    "u", "u", "uu", "2u", "u<C-r>", "u<C-r>u", "<C-r>", "3u<C-r>",
+];
+/// `<…>` で書くキー（[`inputs`] と同じ書き方）
+const SPECIAL_KEYS: &[&str] = &["Esc", "CR", "C-v", "C-a", "C-x", "C-o", "C-i", "C-r"];
+/// 始めにレジスタに入れておく文字列
+const REGISTER: &str = "R";
+
+/// 画面の上で 2 列になる文字を含む語
+fn is_wide(word: &str) -> bool {
+    !word.is_ascii()
+}
+
+fn line(rng: &mut Rng, wide: bool) -> String {
+    let words: Vec<&str> = (0..rng.below(5))
+        .map(|_| {
+            loop {
+                let word = rng.pick(WORDS);
+                if wide || !is_wide(word) {
+                    break word;
+                }
+            }
+        })
+        .collect();
+    format!("{}{}", rng.pick(INDENTS), words.join(" "))
+}
+
+fn count(rng: &mut Rng) -> &'static str {
+    if rng.chance(20) {
+        rng.pick(&["2", "3"])
+    } else {
+        ""
+    }
+}
+
+/// 回数とモーション。回数のあとの `0` は回数の桁になるので、`0` には回数を付けない
+fn counted_motion(rng: &mut Rng) -> String {
+    let count = count(rng);
+    let motion = motion(rng);
+    if motion == "0" {
+        motion
+    } else {
+        format!("{count}{motion}")
+    }
+}
+
+fn motion(rng: &mut Rng) -> String {
+    if rng.chance(25) {
+        let find = rng.pick(&["f", "t", "F", "T"]);
+        format!("{find}{}", rng.pick(FIND_TARGETS))
+    } else if rng.chance(10) {
+        rng.pick(&[";", ","]).to_string()
+    } else {
+        rng.pick(MOTIONS).to_string()
+    }
+}
+
+/// オペレータ・消す・貼るキーの前に付けるレジスタ（4 回に 1 回）。名前付き・追記・ヤンク・番号・小さな削除・
+/// ブラックホール・読むだけのレジスタ。`"+` は OS のクリップボードなので比べない。`"%` は Neovim 側が一時ファイルの
+/// 名前になるので作らない
+fn register(rng: &mut Rng) -> &'static str {
+    if rng.chance(25) {
+        rng.pick(&[
+            "\"a", "\"b", "\"A", "\"0", "\"1", "\"2", "\"-", "\"_", "\".", "\"/", "\":",
+        ])
+    } else {
+        ""
+    }
+}
+
+/// オペレータのあとに付ける `v` `V` `Ctrl-V`（範囲の形を決める。ときどき）
+fn force(rng: &mut Rng) -> &'static str {
+    if rng.chance(15) {
+        rng.pick(&["v", "V", "<C-v>"])
+    } else {
+        ""
+    }
+}
+
+/// 同じオペレータを重ねた形（`dd` `>>` `guu` `gugu`）
+fn doubled(rng: &mut Rng, operator: &str) -> String {
+    match operator.strip_prefix('g') {
+        Some(_) if rng.chance(50) => operator.to_string(),
+        Some(second) => second.to_string(),
+        None => operator.to_string(),
+    }
+}
+
+fn operator_command(rng: &mut Rng) -> String {
+    let register = register(rng);
+    let operator = rng.pick(OPERATORS);
+    let mut count = count(rng);
+    let mut target = match rng.below(3) {
+        0 => motion(rng),
+        1 => format!("{}{}", self::count(rng), rng.pick(OBJECTS)),
+        _ => doubled(rng, operator),
+    };
+    if target == "0" {
+        count = "";
+    }
+    let force = force(rng);
+    // Neovim は `g?` のあとの `v` などに続く `?` を、重ねた形でなく検索にする
+    if !force.is_empty() && target == "?" {
+        target = operator.to_string();
+    }
+    format!("{register}{count}{operator}{force}{target}")
+}
+
+/// 1 つのキーで済む編集（回数も。消す・貼るキーにはレジスタも）
+fn edit_command(rng: &mut Rng) -> String {
+    let key = rng.pick(&[
+        "x", "X", "D", "Y", "p", "P", "gp", "gP", "J", "gJ", "~", "<C-a>", "<C-x>", "rQ", "r-",
+        "r<CR>",
+    ]);
+    let register = if matches!(key, "x" | "X" | "D" | "Y" | "p" | "P" | "gp" | "gP") {
+        register(rng)
+    } else {
+        ""
+    };
+    format!("{register}{}{key}", count(rng))
+}
+
+fn visual_command(rng: &mut Rng) -> String {
+    let start = rng.pick(&["v", "V", "<C-v>"]);
+    let mut keys = start.to_string();
+    // テキストオブジェクトは、選択が 1 文字のとき（入った直後）だけ（モジュールの説明）
+    if rng.chance(25) {
+        keys += count(rng);
+        keys += rng.pick(OBJECTS);
+    }
+    for _ in 0..rng.below(3) {
+        keys += &counted_motion(rng);
+        if rng.chance(15) {
+            keys += rng.pick(&["o", "O"]);
+        }
+    }
+    let action = rng.pick(VISUAL_ACTIONS);
+    let register = if VISUAL_REGISTER_ACTIONS.contains(&action) {
+        register(rng)
+    } else {
+        ""
+    };
+    // ときどき、抜けて動いてから `gv` で選び直して当てる
+    if rng.chance(15) {
+        keys = format!("{keys}<Esc>{}gv", counted_motion(rng));
+    }
+    format!("{keys}{register}{action}")
+}
+
+/// 空の行を足す `]<Space>` `[<Space>`
+fn blank_lines_command(rng: &mut Rng) -> String {
+    format!("{}{} ", count(rng), rng.pick(&["]", "["]))
+}
+
+/// コマンドが 1 文字を読むキー（`f` `t` `F` `T` `r` `m` `'` `` ` `` とその文字）で終わるかもしれない（違っても
+/// 困らない）。Neovim は、それが失敗すると、直後のキーが割り当て（[`starts_with_a_mapping`]）なら捨てる
+fn ends_with_char(keys: &str) -> bool {
+    let keys = key_tokens(keys);
+    let before = keys.len().checked_sub(2).and_then(|index| keys.get(index));
+    matches!(
+        before,
+        Some(&("f" | "t" | "F" | "T" | "r" | "m" | "'" | "`"))
+    )
+}
+
+/// コマンドが、Neovim の既定の割り当て（`]<Space>` `[<Space>`、Normal の `Y`）で始まる。前に回数 `1` を付ければ
+/// 割り当てで始まらない
+fn starts_with_a_mapping(keys: &str) -> bool {
+    keys.starts_with("] ") || keys.starts_with("[ ") || keys.starts_with('Y')
+}
+
+fn command(rng: &mut Rng) -> String {
+    match rng.below(10) {
+        0..=2 => counted_motion(rng),
+        3 | 4 => operator_command(rng),
+        5 => edit_command(rng),
+        6 | 7 => visual_command(rng),
+        8 => rng.pick(MARK_KEYS).to_string(),
+        _ if rng.chance(30) => rng.pick(VISUAL_MARK_KEYS).to_string(),
+        _ => blank_lines_command(rng),
+    }
+}
+
+/// いくつか飛んでから、前の位置へ戻る（`''` とバッククォート 2 つ）・ジャンプリストをたどる（`Ctrl-O` `Ctrl-I`。
+/// ときどき回数も）。始めは飛ぶ移動（前のコマンドが 1 文字を読むキーで終わっても、Ctrl のキーを読ませない）
+fn jump_command(rng: &mut Rng) -> String {
+    let mut keys = String::new();
+    for _ in 0..=rng.below(3) {
+        keys += rng.pick(JUMPS);
+    }
+    for _ in 0..=rng.below(4) {
+        let count = rng.pick(&["", "", "", "2", "3", "9"]);
+        match rng.below(7) {
+            0..=2 => keys.extend([count, "<C-o>"]),
+            3 | 4 => keys.extend([count, "<C-i>"]),
+            5 => keys += rng.pick(&["''", "``"]),
+            _ => keys += rng.pick(JUMPS),
+        }
+    }
+    keys
+}
+
+fn case(rng: &mut Rng, wide: bool) -> Case {
+    let lines: Vec<String> = (0..=rng.below(4)).map(|_| line(rng, wide)).collect();
+    let commands = |rng: &mut Rng| (0..=rng.below(3)).map(|_| command(rng)).collect();
+    case_on(rng, lines, commands)
+}
+
+/// 行 `lines` にカーソルを置き、`commands` でコマンドを作った例。改行で終わるかと、ほかの筋のキー（空の行を足す・
+/// 飛ぶ・元に戻す）は別の乱数で決めて足す（足す前と同じ種で同じ例になる）
+fn case_on(
+    rng: &mut Rng,
+    lines: Vec<String>,
+    commands: impl FnOnce(&mut Rng) -> Vec<String>,
+) -> Case {
+    let row = rng.below(lines.len());
+    let starts: Vec<usize> = lines[row].char_indices().map(|(at, _)| at).collect();
+    let column = if starts.is_empty() {
+        0
+    } else {
+        starts[rng.below(starts.len())]
+    };
+    let mut commands = commands(rng);
+    let mut more = Rng(rng.0 ^ 0x9E37_79B9_7F4A_7C15);
+    let mut eol = more.chance(75);
+    let empty_last = lines.len() > 1 && lines.last().is_some_and(String::is_empty);
+    eol |= empty_last;
+    if more.chance(10) {
+        let at = more.below(commands.len() + 1);
+        commands.insert(at, blank_lines_command(&mut more));
+    }
+    if more.chance(20) {
+        let at = more.below(commands.len() + 1);
+        commands.insert(at, jump_command(&mut more));
+    }
+    // 元に戻す・やり直すは最後に（モジュールの説明）
+    if more.chance(25) {
+        let mut keys = more.pick(HISTORY).to_string();
+        if commands.last().is_some_and(|keys| ends_with_char(keys)) {
+            keys.insert(0, '1');
+        }
+        commands.push(keys);
+    }
+    // 1 文字を読むキーの直後の割り当てには回数を付ける（[`ends_with_char`]）
+    for index in 1..commands.len() {
+        if ends_with_char(&commands[index - 1]) && starts_with_a_mapping(&commands[index]) {
+            commands[index].insert(0, '1');
+        }
+    }
+    Case {
+        lines,
+        eol,
+        cursor: (row, column),
+        commands,
+    }
+}
+
+/// 例を 1 つ作る（[`case`] と筋ごとの作り手）
+type MakeCase = fn(&mut Rng) -> Case;
+
+/// 重点モード（`ZZ_VIM_FOCUS=<筋>`）の作り手。ふだんの作り手は操作を広く混ぜるので、1 つの筋に当たる例は少ない。
+/// 筋が分かっているときは、その形を必ず入れて作るほうが速い
+const FOCUS: &[(&str, MakeCase)] = &[
+    ("undo-redo", undo_redo_case),
+    ("jumps", jumps_case),
+    ("block", block_case),
+    ("put", put_case),
+];
+
+/// 筋 **元に戻す・やり直す**: いくつか変えてから `u` と `<C-r>` を打つ
+fn undo_redo_case(rng: &mut Rng) -> Case {
+    let lines = (0..=rng.below(4)).map(|_| line(rng, true)).collect();
+    let mut case = case_on(rng, lines, |rng| {
+        (0..=rng.below(2))
+            .map(|_| match rng.below(3) {
+                0 => operator_command(rng),
+                1 => edit_command(rng),
+                _ => visual_command(rng),
+            })
+            .collect()
+    });
+    if !case.commands.last().is_some_and(|keys| {
+        HISTORY
+            .iter()
+            .any(|history| keys.trim_start_matches('1') == *history)
+    }) {
+        case.commands.push(rng.pick(HISTORY).to_string());
+    }
+    case
+}
+
+/// 筋 **`Ctrl-O` `Ctrl-I`（跳んだ所の記録）と印**: 何度か跳んでから、記録をたどる
+fn jumps_case(rng: &mut Rng) -> Case {
+    let lines = (0..=rng.below(5)).map(|_| line(rng, true)).collect();
+    case_on(rng, lines, |rng| {
+        let mut jumps = jump_command(rng);
+        if !jumps.contains("<C-o>") && !jumps.contains("<C-i>") {
+            jumps += rng.pick(&["<C-o>", "<C-i>", "2<C-o>", "<C-o><C-i>"]);
+        }
+        let mut commands = vec![jumps];
+        if rng.chance(50) {
+            commands.push(operator_command(rng));
+            commands.push(jump_command(rng));
+        }
+        commands
+    })
+}
+
+/// 筋 **矩形**: 矩形の Visual で選んで当てる（矩形のヤンクを貼るのも）
+fn block_case(rng: &mut Rng) -> Case {
+    let lines = (0..=rng.below(4) + 1).map(|_| line(rng, true)).collect();
+    case_on(rng, lines, |rng| {
+        let mut commands = Vec::new();
+        for _ in 0..=rng.below(2) {
+            let mut keys = visual_command(rng);
+            while !keys.starts_with("<C-v>") {
+                keys = visual_command(rng);
+            }
+            commands.push(keys);
+            if rng.chance(40) {
+                commands.push(counted_motion(rng));
+                commands.push(rng.pick(&["p", "P", "gp", "gP"]).to_string());
+            }
+        }
+        commands
+    })
+}
+
+/// 筋 **レジスタと貼り付け**: 名前つきのレジスタにヤンク・削除してから貼る
+fn put_case(rng: &mut Rng) -> Case {
+    let lines = (0..=rng.below(4)).map(|_| line(rng, true)).collect();
+    case_on(rng, lines, |rng| {
+        let mut commands = Vec::new();
+        for _ in 0..=rng.below(3) {
+            commands.push(match rng.below(3) {
+                0 => operator_command(rng),
+                1 => visual_command(rng),
+                _ => counted_motion(rng),
+            });
+            let name = rng.pick(&["", "\"a", "\"A", "\"0", "\"1", "\"2", "\"-"]);
+            let put = rng.pick(&["p", "P", "gp", "gP"]);
+            commands.push(format!("{name}{}{put}", count(rng)));
+        }
+        commands
+    })
+}
+
+/// Vim の文字列（`"…"`）の中身。`<Esc>` などは `\<Esc>` にする
+fn vim_string(keys: &str) -> String {
+    let mut out = String::new();
+    for key in key_tokens(keys) {
+        if key.len() > 1 && key.starts_with('<') {
+            out.push('\\');
+            out.push_str(key);
+        } else {
+            if matches!(key, "\\" | "\"") {
+                out.push('\\');
+            }
+            out.push_str(key);
+        }
+    }
+    out
+}
+
+/// キーを 1 つずつに分ける（`<Esc>` などは 1 つ）
+fn key_tokens(keys: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let mut rest = keys;
+    while let Some(ch) = rest.chars().next() {
+        let length = if ch == '<'
+            && let Some(close) = rest.find('>')
+            && SPECIAL_KEYS.contains(&&rest[1..close])
+        {
+            close + 1
+        } else {
+            ch.len_utf8()
+        };
+        out.push(&rest[..length]);
+        rest = &rest[length..];
+    }
+    out
+}
+
+/// `ZZ_VIM_FOCUS=<筋>` で選んだ作り手（[`FOCUS`]）。書いていなければ `None`、名前が違えば止まる
+fn focus() -> Option<MakeCase> {
+    let name = std::env::var("ZZ_VIM_FOCUS").ok()?;
+    if name.is_empty() {
+        return None;
+    }
+    let found = FOCUS
+        .iter()
+        .find(|(key, _)| *key == name)
+        .map(|&(_, make)| make);
+    assert!(
+        found.is_some(),
+        "ZZ_VIM_FOCUS={name} は知らない筋。どれか: {}",
+        FOCUS
+            .iter()
+            .map(|(key, _)| *key)
+            .collect::<Vec<_>>()
+            .join(" / ")
+    );
+    found
+}
+
+/// 比べる Neovim（環境変数 `ZZ_NVIM_BIN`。なければ `PATH` の `nvim`）
+fn nvim_program() -> String {
+    std::env::var("ZZ_NVIM_BIN").unwrap_or_else(|_| "nvim".to_string())
+}
+
+/// 比べる Neovim のいちばん古い版（期待値はこの版で確かめた）
+const OLDEST_NVIM: (u32, u32) = (0, 13);
+
+/// 比べる Neovim の版（`nvim --version` の 1 行目）。見つからない・Neovim でない・[`OLDEST_NVIM`] より古ければ、
+/// そのわけ
+fn nvim_version() -> Result<String, String> {
+    let program = nvim_program();
+    let version = Process::new(&program)
+        .arg("--version")
+        .stderr(Stdio::null())
+        .output()
+        .ok()
+        .filter(|output| output.status.success())
+        .map(|output| String::from_utf8_lossy(&output.stdout).into_owned())
+        .ok_or_else(|| format!("{program} が見つからない（ZZ_NVIM_BIN で Neovim を指す）"))?;
+    let first = version.lines().next().unwrap_or_default().to_string();
+    let Some(number) = first.strip_prefix("NVIM v") else {
+        return Err(format!(
+            "{program} は Neovim ではない（ZZ_NVIM_BIN で Neovim を指す。devShell では設定済み）: {first}"
+        ));
+    };
+    if major_minor(number).is_some_and(|version| version >= OLDEST_NVIM) {
+        Ok(first)
+    } else {
+        let (major, minor) = OLDEST_NVIM;
+        Err(format!(
+            "{program} は Neovim {major}.{minor} より古い（ZZ_NVIM_BIN で {major}.{minor} 以降を指す。devShell では設定済み）: {first}"
+        ))
+    }
+}
+
+/// `0.13.0` `0.14.0-dev-123+g…` の (major, minor)
+fn major_minor(number: &str) -> Option<(u32, u32)> {
+    let mut parts = number.split(['.', '-', '+']);
+    let major = parts.next()?.parse().ok()?;
+    let minor = parts.next()?.parse().ok()?;
+    Some((major, minor))
+}
+
+/// ふだんの `cargo test` で Neovim と比べるテストの入口: 比べる Neovim があれば、例を置く一時ディレクトリ
+/// （テストごとに別）。`ZZ_NVIM_BIN` を決めていなくて `PATH` に Neovim がない・古ければ `None`（比べない）。
+/// `ZZ_NVIM_BIN` を決めているのに Neovim でない・古ければ落とす
+fn nvim_temp_dir(name: &str) -> Option<std::path::PathBuf> {
+    if let Err(reason) = nvim_version() {
+        assert!(std::env::var_os("ZZ_NVIM_BIN").is_none(), "{reason}");
+        eprintln!("{name}: Neovim と比べない（{reason}）");
+        return None;
+    }
+    let dir = std::env::temp_dir().join(format!(
+        "zz-next-against-nvim-{}-{name}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&dir).ok()?;
+    Some(dir)
+}
+
+/// zz の既定に合わせる（字下げは空白で、ずらす幅とタブの幅は 4、`J` で空白を 2 つにしない、0 で始まる数を 8 進数に
+/// しない）
+const ZZ_DEFAULTS: &str =
+    "set autoindent shiftwidth=4 tabstop=4 expandtab nojoinspaces nrformats=bin,hex";
+
+/// Neovim が終わるのを待つ長さ。時間で切るのは Neovim が本当に止まったときだけにする（エラーのあとで約 1 秒ずつ
+/// 待つことがあるので、それよりずっと長くする）
+const NVIM_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// Neovim で動かす。[`NVIM_TIMEOUT`] のうちに終わらなかった・読めなかったら `None`
+fn run_nvim(case: &Case, dir: &Path) -> Option<Outcome> {
+    let input = dir.join("in");
+    let output = dir.join("out.txt");
+    let position = dir.join("pos.txt");
+    std::fs::write(&input, case.text()).ok()?;
+    let _ = std::fs::remove_file(&output);
+    let _ = std::fs::remove_file(&position);
+    let (line, column) = case.cursor;
+    let keys = case.commands.concat();
+    let write_position = format!(
+        "call writefile([line('.') .. ' ' .. col('.')], '{}')",
+        position.display()
+    );
+    let write_text = format!("wq! {}", output.display());
+    let commands = [
+        format!("call feedkeys(\"{}\", \"tx\")", vim_string(&keys)),
+        // カーソルを置ける所へ寄せる（矩形の `<` などは行末より後ろに置いたままにし、次のコマンドで寄せる。zz は
+        // コマンドのたびに寄せる）
+        "call cursor(line('.'), col('.'))".to_string(),
+        write_position,
+        write_text,
+        "q!".to_string(),
+    ];
+    let mut child = Process::new(nvim_program())
+        // 利用者の設定・プラグイン・shada を読まず、スワップファイルを作らない
+        .args(["--clean", "--headless", "-n", "-i", "NONE"])
+        .args(["--cmd", "set fileencodings=utf-8"])
+        // filetype を決めない（zz は言語で Vim の動きを変えない）
+        .args(["--cmd", "let g:did_load_filetypes = 1"])
+        // matchit を読み込まない（zz の `%` は組み込みの `%`）
+        .args(["--cmd", "let g:loaded_matchit = 1"])
+        // モードを表示しない（表示すると、エラーのあとで Visual モードに入るたびに数秒待つ）
+        .args(["--cmd", "set noshowmode"])
+        .args(["-c", ZZ_DEFAULTS])
+        // 名前のないレジスタを空にしない（`"0` にも入る。zz の側も合わせる）
+        .args(["-c", &format!("call setreg('\"', '{REGISTER}', 'c')")])
+        // 1 行目の行頭を `''` に覚え直す。起動したままの `''` は、その前の `''` も覚えていて、最初のコマンドが
+        // `''` の所で終わるとそちらに戻す（`checkpcmark`）
+        .args(["-c", "call cursor(1, 1) | normal! m'"])
+        .arg("-c")
+        .arg(format!("call cursor({}, {})", line + 1, column + 1))
+        // ファイルを開いた所を覚えたジャンプリストを空にする（`''` はそこのまま。zz の側も合わせる）
+        .args(["-c", "clearjumps"])
+        .args(commands.iter().flat_map(|command| ["-c", command.as_str()]))
+        .arg(&input)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    let started = Instant::now();
+    while child.try_wait().ok()?.is_none() {
+        if started.elapsed() > NVIM_TIMEOUT {
+            let _ = child.kill();
+            return None;
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let text = std::fs::read_to_string(&output).ok()?;
+    let position = std::fs::read_to_string(&position).ok()?;
+    let mut numbers = position
+        .split_whitespace()
+        .map(|number| number.parse::<usize>().ok());
+    let (Some(Some(line)), Some(Some(column))) = (numbers.next(), numbers.next()) else {
+        return None;
+    };
+    Some(Outcome {
+        text,
+        cursor: (line - 1, column - 1),
+    })
+}
+
+/// 例をそれぞれ Neovim で動かす（いくつかのスレッドで並べて。結果は例の順）
+fn run_nvim_all(cases: &[Case], dir: &Path) -> Vec<Option<Outcome>> {
+    let threads = std::thread::available_parallelism().map_or(1, NonZero::get);
+    let chunk = cases.len().div_ceil(threads).max(1);
+    std::thread::scope(|scope| {
+        let workers: Vec<_> = cases
+            .chunks(chunk)
+            .enumerate()
+            .map(|(index, chunk)| {
+                let dir = dir.join(index.to_string());
+                scope.spawn(move || {
+                    std::fs::create_dir_all(&dir).expect("一時ディレクトリを作れない");
+                    chunk
+                        .iter()
+                        .map(|case| run_nvim(case, &dir))
+                        .collect::<Vec<_>>()
+                })
+            })
+            .collect();
+        workers
+            .into_iter()
+            .flat_map(|worker| worker.join().expect("Neovim を動かすスレッドが落ちた"))
+            .collect()
+    })
+}
+
+/// zz で動かした結果
+struct ZzRun {
+    outcome: Outcome,
+    /// 違ってよいと決めた操作をしたなら、最初に当たったその見分け
+    skip: Option<Skip>,
+    /// 元に戻す・やり直すを打った（テキストだけを比べる）
+    rewound: bool,
+}
+
+/// zz の Vim（[`Harness`]）を、例の始めの状態にする（Neovim の起動のときの状態に合わせる）
+fn start_zz(case: &Case) -> Harness {
+    let mut vim = Harness::new(&case.marked());
+    // Neovim の `setreg('"', …)` は `"0` にも入る
+    let register = Register {
+        text: REGISTER.to_string(),
+        kind: RegisterKind::Charwise,
+    };
+    let _ =
+        vim.vim
+            .memory
+            .registers
+            .write(None, register, RegisterSource::Yank, ClipboardSync::Never);
+    // Neovim の側は、1 行目の行頭を `''` に覚えてから始める
+    vim.vim
+        .memory
+        .marks
+        .set_context(crate::next::mark::Mark { line: 0, column: 0 });
+    // `--headless` の Neovim は 80 列の画面に折り返す（`g0` `g$` `gj` の段）
+    vim.wrap_at(80);
+    vim
+}
+
+/// zz で動かす。落ちたら `None`
+fn run_zz(case: &Case) -> Option<ZzRun> {
+    catch_unwind(AssertUnwindSafe(|| {
+        let mut vim = start_zz(case);
+        let mut watch = Watch::default();
+        let keys = case.commands.concat();
+        for key in key_tokens(&keys) {
+            for input in inputs(key) {
+                let command = completed(&vim, input);
+                let before = Before::of(&vim);
+                if let Some(command) = &command {
+                    watch.before(&vim, command);
+                }
+                vim.press(input);
+                if let Some(command) = &command {
+                    watch.after(&vim, command, &before);
+                }
+            }
+        }
+        ZzRun {
+            outcome: Outcome::at(vim.text(), vim.vim.cursor),
+            skip: watch.skip,
+            rewound: watch.rewound,
+        }
+    }))
+    .ok()
+}
+
+/// 次に `input` を打つと打ち終えるコマンド
+fn completed(vim: &Harness, input: crate::key::KeyInput) -> Option<Command> {
+    let context = Context {
+        keymap: &vim.vim.settings.keymap,
+        mode: vim.vim.command_mode(),
+        recording: Recording::Stopped,
+    };
+    match parse(&context, vim.vim.pending(), input) {
+        Parsed::Complete(command) => Some(command),
+        _ => None,
+    }
+}
+
+/// コマンドを打つ前の様子
+struct Before {
+    text: String,
+    cursor: usize,
+}
+
+impl Before {
+    fn of(vim: &Harness) -> Self {
+        Self {
+            text: vim.text(),
+            cursor: vim.vim.cursor,
+        }
+    }
+}
+
+/// 違ってよいと決めた操作（[`Skip`]）を、コマンドを打つ前と後に見分ける
+#[derive(Default)]
+struct Watch {
+    skip: Option<Skip>,
+    rewound: bool,
+    /// テキストを変えるコマンドが、何も変えなかった（[`Skip::EmptyUndoStep`]）
+    unchanged_change: bool,
+    /// 行を足す・消す・2 行以上を変える編集のときに覚えていた印と選択（[`Skip::MarkMovedByEdit`]）
+    moved: Vec<(Marks, Option<LastVisual>)>,
+    /// 行を足す・消す・2 行以上を変える編集のときに、ジャンプリストに位置があった
+    jumps_moved: bool,
+    /// Neovim と形の違う矩形のレジスタを取ったかもしれない（あとの `p` `P` を比べない見分け。
+    /// [`Skip::BlockToLineEndPut`] [`Skip::BlockWiderThanItsRows`] [`Skip::BlockYankOverShortLines`]）
+    block_taken: Option<Skip>,
+}
+
+impl Watch {
+    fn note(&mut self, skip: Skip, applies: bool) {
+        if applies {
+            self.skip = self.skip.or(Some(skip));
+        }
+    }
+
+    /// コマンドを打つ前
+    fn before(&mut self, vim: &Harness, command: &Command) {
+        if matches!(command.kind, CommandKind::Undo | CommandKind::Redo) {
+            self.rewound = true;
+            self.note(Skip::EmptyUndoStep, self.unchanged_change);
+        }
+        self.note(Skip::MarkMovedByEdit, self.uses_moved_mark(vim, command));
+        if let (Some(skip), CommandKind::Put(_)) = (self.block_taken, command.kind) {
+            self.note(skip, true);
+        }
+        let taken = [
+            (
+                Skip::BlockToLineEndPut,
+                takes_block_to_line_end(vim, command),
+            ),
+            (
+                Skip::BlockWiderThanItsRows,
+                block_wider_than_its_rows(vim, command),
+            ),
+            (
+                Skip::BlockYankOverShortLines,
+                block_yank_over_short_lines(vim, command),
+            ),
+        ]
+        .into_iter()
+        .find_map(|(skip, applies)| applies.then_some(skip));
+        self.block_taken = self.block_taken.or(taken);
+        self.note(
+            Skip::CaseOperatorAtLineStart,
+            case_operator_at_line_start(vim, command),
+        );
+        self.note(
+            Skip::JoinFromLastLine,
+            joins_from_the_last_line(vim, command),
+        );
+        self.note(
+            Skip::WordObjectPastTheLine,
+            word_object_past_the_line(vim, command),
+        );
+        self.note(
+            Skip::InnerWordOnEmptyLastLine,
+            inner_word_on_empty_last_line(vim, command),
+        );
+        self.note(
+            Skip::QuoteBetweenStrings,
+            quote_between_strings(vim, command),
+        );
+        self.note(
+            Skip::BlockOverWideCharacters,
+            block_over_wide_characters(vim, command),
+        );
+        // 差分テストは入力しないので、`".` はいつも空
+        self.note(
+            Skip::DotRegisterPutBeforeInsert,
+            matches!(
+                command.kind,
+                CommandKind::Put(Put {
+                    cursor: PutCursor::PastText,
+                    ..
+                })
+            ) && command.register == Some(RegisterName::ReadOnly('.')),
+        );
+        let text = vim.text();
+        let visual = matches!(vim.vim.mode, Mode::Visual(_));
+        let all_lines = match vim.vim.mode {
+            Mode::Visual(visual) if visual.kind == VisualKind::Line => {
+                let text = VimText::new(vim.buffer.text());
+                let (anchor, head) = (text.line(visual.anchor), text.line(vim.vim.cursor));
+                anchor.min(head) == 0 && anchor.max(head) == text.last_line()
+            }
+            _ => false,
+        };
+        self.note(
+            Skip::EmptyText,
+            matches!(command.kind, CommandKind::Put(_))
+                && (text.is_empty() || (visual && text == "\n") || all_lines),
+        );
+        self.note(
+            Skip::NumberPastTheSelectionAfterDollar,
+            matches!(command.kind, CommandKind::Increment(_))
+                && matches!(vim.vim.mode, Mode::Visual(visual) if visual.kind == VisualKind::Char)
+                && vim.vim.column == Some(DisplayColumn::End),
+        );
+    }
+
+    /// コマンドを打ったあと（`before` は打つ前の様子）
+    fn after(&mut self, vim: &Harness, command: &Command, before: &Before) {
+        let text = vim.text();
+        if changes_text(command) && text == before.text && !self.rewound {
+            self.unchanged_change = true;
+        }
+        if vim.last == Taken::Failed
+            && let Some(on_failure) = column_on_failure(command)
+        {
+            self.note(Skip::FailedMotion, kept_column_differs(vim, on_failure));
+        }
+        let bracket = object_of(command)
+            .is_some_and(|(object, _)| matches!(object.kind, ObjectKind::Bracket(_)));
+        self.note(
+            Skip::BracketObjectPastTheLine,
+            bracket && vim.last == Taken::Failed,
+        );
+        self.note(
+            Skip::OpenLastLineEmptied,
+            !before.text.is_empty() && !before.text.ends_with('\n') && text.ends_with('\n'),
+        );
+        let in_place = matches!(motion_of(command), Some(Motion::ScreenRowFirstNonBlank))
+            && vim.vim.cursor == before.cursor
+            && kept_column(vim) != DisplayColumn::At(0);
+        self.note(Skip::ScreenLineStartInPlace, in_place);
+        if moves_lines(&before.text, &text) {
+            let memory = &vim.vim.memory;
+            self.moved.push((memory.marks.clone(), memory.last_visual));
+            self.jumps_moved |= memory.jumps != JumpList::default();
+        }
+    }
+
+    /// コマンドが、行を動かす編集の前から覚えていた位置を使う
+    fn uses_moved_mark(&self, vim: &Harness, command: &Command) -> bool {
+        let memory = &vim.vim.memory;
+        let visual_moved = || {
+            memory.last_visual.is_some()
+                && self
+                    .moved
+                    .iter()
+                    .any(|(_, last)| *last == memory.last_visual)
+        };
+        match command.kind {
+            CommandKind::Jump(_) => self.jumps_moved,
+            CommandKind::Reselect => visual_moved(),
+            _ => match used_mark(command) {
+                Some(MarkName::Letter(letter)) => memory.marks.letter(letter).is_some_and(|mark| {
+                    self.moved
+                        .iter()
+                        .any(|(marks, _)| marks.letter(letter) == Some(mark))
+                }),
+                Some(MarkName::Context) => memory.marks.context().is_some_and(|mark| {
+                    self.moved
+                        .iter()
+                        .any(|(marks, _)| marks.context() == Some(mark))
+                }),
+                Some(MarkName::LastSelection(_)) => visual_moved(),
+                None => false,
+            },
+        }
+    }
+}
+
+/// コマンドが動く先の印
+fn used_mark(command: &Command) -> Option<MarkName> {
+    match motion_of(command)? {
+        Motion::Mark { name, .. } => Some(name),
+        _ => None,
+    }
+}
+
+/// コマンドのモーション（動き・オペレータのモーション）
+const fn motion_of(command: &Command) -> Option<Motion> {
+    match command.kind {
+        CommandKind::Move(motion)
+        | CommandKind::Operate(Operation {
+            target: Target::Motion(motion),
+            ..
+        }) => Some(motion),
+        _ => None,
+    }
+}
+
+/// テキストを変えるはずのコマンド（Neovim は何も変えなくても元に戻す段を作ることがある）
+const fn changes_text(command: &Command) -> bool {
+    match command.kind {
+        CommandKind::Operate(operation) => !matches!(operation.operator, Operator::Yank),
+        CommandKind::Put(_)
+        | CommandKind::ReplaceChar(_)
+        | CommandKind::ToggleCaseChar
+        | CommandKind::Join(_)
+        | CommandKind::Increment(_)
+        | CommandKind::BlankLines(_) => true,
+        _ => false,
+    }
+}
+
+/// 行の数が変わった・2 行以上が変わった（Neovim が印を動かす編集。1 行の中の編集では動かさない）
+fn moves_lines(before: &str, after: &str) -> bool {
+    let before: Vec<&str> = before.split('\n').collect();
+    let after: Vec<&str> = after.split('\n').collect();
+    let changed = before
+        .iter()
+        .zip(&after)
+        .filter(|(before, after)| before != after)
+        .count();
+    before.len() != after.len() || changed >= 2
+}
+
+/// 失敗しても Neovim が保ちたい列を変えるモーションで、変えた先（[`Skip::FailedMotion`]）
+#[derive(Debug, Clone, Copy)]
+enum OnFailure {
+    /// `$` `g_`: 行末
+    LineEnd,
+    /// `b` `B` `ge` `gE`: カーソルの列
+    Cursor,
+}
+
+const fn column_on_failure(command: &Command) -> Option<OnFailure> {
+    match motion_of(command) {
+        Some(Motion::LineEnd | Motion::LastNonBlank) => Some(OnFailure::LineEnd),
+        Some(Motion::WordBackward(_) | Motion::WordEndBackward(_) | Motion::Mark { .. }) => {
+            Some(OnFailure::Cursor)
+        }
+        _ => None,
+    }
+}
+
+/// `j` `k` で保つ列（決めていなければカーソルの列）
+fn kept_column(vim: &Harness) -> DisplayColumn {
+    vim.vim.kept_column(&VimText::new(vim.buffer.text()))
+}
+
+/// 失敗したモーションのあと、zz の保ちたい列が、Neovim の変えた先（[`OnFailure`]）と違うか
+fn kept_column_differs(vim: &Harness, on_failure: OnFailure) -> bool {
+    match on_failure {
+        OnFailure::LineEnd => vim.vim.column != Some(DisplayColumn::End),
+        OnFailure::Cursor => {
+            let text = VimText::new(vim.buffer.text());
+            let cursor = text.cursor_display_column(vim.vim.cursor, vim.vim.settings.tab_width);
+            kept_column(vim) != DisplayColumn::At(cursor)
+        }
+    }
+}
+
+/// 次のコマンドが、行頭で大文字・小文字のオペレータを動かないモーションで当てる（[`Skip::CaseOperatorAtLineStart`]）
+fn case_operator_at_line_start(vim: &Harness, command: &Command) -> bool {
+    let CommandKind::Operate(Operation {
+        operator,
+        target,
+        forced,
+    }) = command.kind
+    else {
+        return false;
+    };
+    let case_operator = matches!(
+        operator,
+        Operator::Lowercase | Operator::Uppercase | Operator::ToggleCase | Operator::Rot13
+    );
+    if !case_operator || !matches!(vim.vim.mode, Mode::Normal) {
+        return false;
+    }
+    let text = VimText::new(vim.buffer.text());
+    let cursor = vim.vim.cursor;
+    let line = text.line(cursor);
+    let at_start = text.line_range(line).start == cursor;
+    if forced == Some(VisualKind::Char) {
+        return at_start || matches!(target, Target::Object(_));
+    }
+    let count = command.count.map_or(1, Count::get);
+    at_start
+        && match target {
+            Target::Motion(Motion::LineStart | Motion::ScreenRowStart | Motion::Left) => true,
+            Target::Motion(Motion::Column) => count <= 1,
+            Target::Motion(Motion::FirstNonBlank | Motion::ScreenRowFirstNonBlank) => {
+                text.first_non_blank(line) == cursor
+            }
+            Target::Motion(Motion::LineMiddle) => {
+                let tab = vim.vim.settings.tab_width;
+                let width = text.display_column(text.line_range(line).end, tab);
+                let column = match command.count.map(Count::get) {
+                    Some(percent @ 1..=100) => width * percent / 100,
+                    _ => width / 2,
+                };
+                text.display_offset(line, DisplayColumn::At(column), tab) == cursor
+            }
+            Target::Motion(Motion::Paragraph(Direction::Backward)) => cursor == 0,
+            _ => false,
+        }
+}
+
+/// 次のコマンドが、最後の行で 3 行以上をつなごうとする `J` `gJ`（[`Skip::JoinFromLastLine`]）
+fn joins_from_the_last_line(vim: &Harness, command: &Command) -> bool {
+    let text = VimText::new(vim.buffer.text());
+    matches!(command.kind, CommandKind::Join(_))
+        && matches!(vim.vim.mode, Mode::Normal)
+        && command.count.is_some_and(|count| count.get() >= 3)
+        && text.line(vim.vim.cursor) == text.last_line()
+}
+
+/// コマンドが選ぶテキストオブジェクトと回数（オペレータのあとか Visual）
+fn object_of(command: &Command) -> Option<(TextObject, usize)> {
+    let count = command.count.map_or(1, Count::get);
+    match command.kind {
+        CommandKind::Operate(Operation {
+            target: Target::Object(object),
+            ..
+        })
+        | CommandKind::SelectObject(object) => Some((object, count)),
+        _ => None,
+    }
+}
+
+/// 次のコマンドが選ぶテキストオブジェクトと回数・選ぶ所（カーソル）。Visual なら選択が 1 文字のときだけ（広げる
+/// ときは選び方が違う）
+fn object_at_cursor(vim: &Harness, command: &Command) -> Option<(TextObject, usize, usize)> {
+    let (object, count) = object_of(command)?;
+    let cursor = vim.vim.cursor;
+    match vim.vim.mode {
+        Mode::Visual(visual) if visual.anchor != cursor => None,
+        _ => Some((object, count, cursor)),
+    }
+}
+
+/// 次のコマンドが、行の終わりを越えそうな単語のテキストオブジェクト（[`Skip::WordObjectPastTheLine`]）: カーソル
+/// から行末まで空白だけの `aw` `aW` か、回数分を続けると行末に届く（届かずに見つからないのも）
+fn word_object_past_the_line(vim: &Harness, command: &Command) -> bool {
+    let Some((object, count, cursor)) = object_at_cursor(vim, command) else {
+        return false;
+    };
+    let ObjectKind::Word(kind) = object.kind else {
+        return false;
+    };
+    let text = VimText::new(vim.buffer.text());
+    let line_end = text.line_range(text.line(cursor)).end;
+    let blank_to_the_end = text
+        .substring(cursor.min(line_end)..line_end)
+        .trim_matches([' ', '\t'])
+        .is_empty();
+    if object.scope == Scope::Around && blank_to_the_end {
+        return true;
+    }
+    let Some(mut range) = text.word_object(cursor, object.scope, kind) else {
+        return true;
+    };
+    // 後ろに空白のない行の最後の単語の `aw`: Neovim は次の行の頭まで選ぶ（文字単位なら、消す範囲は同じになる）
+    if object.scope == Scope::Around
+        && range.end == line_end
+        && text.line(cursor) < text.last_line()
+    {
+        return true;
+    }
+    if count < 2 {
+        return false;
+    }
+    for _ in 1..count {
+        if range.end >= text.line_range(text.line(range.start)).end {
+            return true;
+        }
+        let Some(next) = text.word_object(range.end, object.scope, kind) else {
+            return true;
+        };
+        range.end = next.end;
+    }
+    false
+}
+
+/// 次のコマンドが、行末まで（`$`）の矩形か、オペレータのあとの `Ctrl-V` でテキストを取るかもしれない
+/// （[`Skip::BlockToLineEndPut`]）
+fn takes_block_to_line_end(vim: &Harness, command: &Command) -> bool {
+    match (vim.vim.mode, command.kind) {
+        // 矩形の `D` は、左端から行末まで
+        (
+            Mode::Visual(visual),
+            CommandKind::Operate(Operation {
+                target: Target::SelectedLines(BlockReach::ToLineEnd),
+                ..
+            }),
+        ) => visual.kind == VisualKind::Block,
+        (Mode::Visual(visual), CommandKind::Operate(_) | CommandKind::Put(_)) => {
+            visual.kind == VisualKind::Block && vim.vim.column == Some(DisplayColumn::End)
+        }
+        (
+            _,
+            CommandKind::Operate(Operation {
+                forced: Some(VisualKind::Block),
+                ..
+            }),
+        ) => true,
+        _ => false,
+    }
+}
+
+/// 次のコマンドが、どの行も右端に届かない矩形の選択から取る（[`Skip::BlockWiderThanItsRows`]）
+fn block_wider_than_its_rows(vim: &Harness, command: &Command) -> bool {
+    let Mode::Visual(visual) = vim.vim.mode else {
+        return false;
+    };
+    if visual.kind != VisualKind::Block
+        || !matches!(command.kind, CommandKind::Operate(_) | CommandKind::Put(_))
+    {
+        return false;
+    }
+    let text = VimText::new(vim.buffer.text());
+    let tab_width = vim.vim.settings.tab_width;
+    let block = vim.vim.block(&text, visual.anchor, vim.vim.cursor);
+    let (left, right) = corner_columns(&text, visual.anchor, vim.vim.cursor, tab_width);
+    let widest = block
+        .ranges(&text, tab_width)
+        .iter()
+        .map(|range| {
+            text.display_column(range.end, tab_width) - text.display_column(range.start, tab_width)
+        })
+        .max()
+        .unwrap_or(0);
+    widest < right + 1 - left
+}
+
+/// 次のコマンドが、左端に届かない行がある矩形の選択を写す（[`Skip::BlockYankOverShortLines`]）
+fn block_yank_over_short_lines(vim: &Harness, command: &Command) -> bool {
+    let Mode::Visual(visual) = vim.vim.mode else {
+        return false;
+    };
+    let CommandKind::Operate(Operation { operator, .. }) = command.kind else {
+        return false;
+    };
+    if visual.kind != VisualKind::Block || operator != Operator::Yank {
+        return false;
+    }
+    let text = VimText::new(vim.buffer.text());
+    let tab_width = vim.vim.settings.tab_width;
+    let block = vim.vim.block(&text, visual.anchor, vim.vim.cursor);
+    block
+        .lines
+        .clone()
+        .any(|line| text.display_column(text.line_range(line).end, tab_width) < block.left)
+}
+
+/// 次のコマンドが、テキストの最後の空の行の `iw` `iW`（[`Skip::InnerWordOnEmptyLastLine`]）
+fn inner_word_on_empty_last_line(vim: &Harness, command: &Command) -> bool {
+    let Some((object, _, cursor)) = object_at_cursor(vim, command) else {
+        return false;
+    };
+    let text = VimText::new(vim.buffer.text());
+    let line = text.line(cursor);
+    matches!(object.kind, ObjectKind::Word(_))
+        && object.scope == Scope::Inner
+        && line > 0
+        && line == text.last_line()
+        && text.line_range(line).is_empty()
+}
+
+/// 次のコマンドが、2 つの文字列の間の引用符のテキストオブジェクト（[`Skip::QuoteBetweenStrings`]）: カーソルが
+/// 引用符の上になく、その前に（行頭から数えて。`\` のあとの引用符は数えない）偶数個の引用符があり、後ろにも
+/// 引用符がある
+fn quote_between_strings(vim: &Harness, command: &Command) -> bool {
+    let Some((object, _, cursor)) = object_at_cursor(vim, command) else {
+        return false;
+    };
+    let ObjectKind::Quote(quote) = object.kind else {
+        return false;
+    };
+    let quote = quote.char();
+    let text = VimText::new(vim.buffer.text());
+    let line = text.line_range(text.line(cursor));
+    let column = cursor - line.start;
+    let (mut before, mut after) = (0_usize, 0_usize);
+    let mut escaped = false;
+    for (index, ch) in text.substring(line).char_indices() {
+        if escaped {
+            escaped = false;
+        } else if ch == '\\' {
+            escaped = true;
+        } else if ch == quote {
+            match index.cmp(&column) {
+                std::cmp::Ordering::Less => before += 1,
+                std::cmp::Ordering::Equal => return false,
+                std::cmp::Ordering::Greater => after += 1,
+            }
+        }
+    }
+    before > 0 && before.is_multiple_of(2) && after > 0
+}
+
+/// 次のコマンドを、全角の文字がある行にかかる矩形で当てる（[`Skip::BlockOverWideCharacters`]）: 矩形の Visual なら
+/// 選択の行、オペレータのあとの `Ctrl-V` ならどこまで届くか分からないのでテキスト全体を見る
+fn block_over_wide_characters(vim: &Harness, command: &Command) -> bool {
+    let text = VimText::new(vim.buffer.text());
+    let wide = |first: usize, last: usize| {
+        text.substring(text.line_range(first).start..text.line_range(last).end)
+            .chars()
+            .any(|ch| unicode_width::UnicodeWidthChar::width(ch) == Some(2))
+    };
+    match (vim.vim.mode, command.kind) {
+        (Mode::Visual(visual), _) if visual.kind == VisualKind::Block => {
+            let (anchor, head) = (text.line(visual.anchor), text.line(vim.vim.cursor));
+            wide(anchor.min(head), anchor.max(head))
+        }
+        (
+            Mode::Normal,
+            CommandKind::Operate(Operation {
+                forced: Some(VisualKind::Block),
+                ..
+            }),
+        ) => wide(0, text.last_line()),
+        _ => false,
+    }
+}
+
+/// Neovim と違えば（違ってよいと決めた操作をしたなら比べない）、両方の結果
+fn differs(case: &Case, dir: &Path) -> Option<(Outcome, Option<Outcome>)> {
+    compare(case, run_nvim(case, dir)?).ok().flatten()
+}
+
+/// zz を動かして Neovim の結果 `expected` と比べる。違えば両方の結果。違ったのが、違ってよいと決めた操作をした
+/// 例なら、その見分け（`Err`）
+fn compare(case: &Case, expected: Outcome) -> Result<Option<(Outcome, Option<Outcome>)>, Skip> {
+    let Some(run) = run_zz(case) else {
+        return Ok(Some((expected, None)));
+    };
+    if run.outcome.matches(&expected, case.eol, run.rewound) {
+        return Ok(None);
+    }
+    match run.skip {
+        Some(skip) => Err(skip),
+        None => Ok(Some((expected, Some(run.outcome)))),
+    }
+}
+
+/// 1 つ小さくした例（コマンド・カーソルのない行・行の最後の語を 1 つ外す）
+fn smaller(case: &Case) -> Vec<Case> {
+    let mut out = Vec::new();
+    if case.commands.len() > 1 {
+        for index in 0..case.commands.len() {
+            let mut smaller = case.clone();
+            smaller.commands.remove(index);
+            out.push(smaller);
+        }
+    }
+    for index in 0..case.lines.len() {
+        if index != case.cursor.0 {
+            let mut smaller = case.clone();
+            smaller.lines.remove(index);
+            if index < smaller.cursor.0 {
+                smaller.cursor.0 -= 1;
+            }
+            out.push(smaller);
+        }
+    }
+    for index in 0..case.lines.len() {
+        let Some(space) = case.lines[index].rfind(' ') else {
+            continue;
+        };
+        let mut smaller = case.clone();
+        smaller.lines[index].truncate(space);
+        let fits = index != case.cursor.0 || case.cursor.1 < space || case.cursor.1 == 0;
+        if fits {
+            out.push(smaller);
+        }
+    }
+    out.retain(|case| !case.ends_with_an_open_empty_line());
+    out
+}
+
+fn shrink(mut case: Case, dir: &Path) -> Case {
+    while let Some(next) = smaller(&case)
+        .into_iter()
+        .find(|candidate| differs(candidate, dir).is_some())
+    {
+        case = next;
+    }
+    case
+}
+
+/// 指定した 1 つの例を両方で動かして見せる
+fn compare_one(marked: &str, keys: &str, dir: &Path) {
+    let case = Case::from_marked(marked, keys);
+    let vim = run_nvim(&case, dir).map_or_else(|| "（止まった）".to_string(), |vim| vim.marked());
+    let zz = run_zz(&case).map_or_else(
+        || "（落ちた）".to_string(),
+        |run| {
+            let skip = run.skip.map(|skip| format!(" 比べない: {skip:?}"));
+            format!("{:?}{}", run.outcome.marked(), skip.unwrap_or_default())
+        },
+    );
+    println!(
+        "keys {keys:?}\n  before {:?}\n  nvim   {vim:?}\n  zz     {zz}",
+        case.marked()
+    );
+}
+
+fn setting<T: std::str::FromStr>(name: &str, default: T) -> T {
+    std::env::var(name)
+        .ok()
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(default)
+}
+
+#[test]
+fn nvim_versions_are_read_as_major_and_minor() {
+    assert_eq!(major_minor("0.13.0"), Some((0, 13)));
+    assert_eq!(major_minor("0.14.0-dev-12+gabc"), Some((0, 14)));
+    assert_eq!(major_minor("1.0.0"), Some((1, 0)));
+    assert_eq!(major_minor("x.y"), None);
+    assert!(major_minor("0.12.6").is_some_and(|version| version < OLDEST_NVIM));
+}
+
+#[test]
+fn keys_are_split_like_the_harness_reads_them() {
+    assert_eq!(
+        key_tokens("<C-v>j<<Esc>] "),
+        ["<C-v>", "j", "<", "<Esc>", "]", " "]
+    );
+    assert_eq!(vim_string("\"ad<CR>"), "\\\"ad\\<CR>");
+}
+
+/// 比べない見分けのどれにも、それに当たる例がある（Neovim は要らない）
+#[test]
+fn every_skip_has_a_case() {
+    let cases: &[(Skip, &str, &str)] = &[
+        (Skip::FailedMotion, "|a\nbcd\n", "$bj"),
+        (
+            Skip::ScreenLineStartInPlace,
+            "    |abc\nabcdefgh\n",
+            "lhg^j",
+        ),
+        (Skip::CaseOperatorAtLineStart, "|abc\n", "gu0"),
+        (Skip::JoinFromLastLine, "a\n|b\n", "3J"),
+        (Skip::MarkMovedByEdit, "a\n|b\n", "maggdd'a"),
+        (Skip::EmptyUndoStep, "|a\n", "x<<u"),
+        (Skip::WordObjectPastTheLine, "|  \nfoo\n", "daw"),
+        (Skip::InnerWordOnEmptyLastLine, "ab\n|\n", "diw"),
+        (Skip::BracketObjectPastTheLine, "|x\n(a)\n", "di("),
+        (Skip::QuoteBetweenStrings, "\"a\" |b \"c\"\n", "di\""),
+        (Skip::BlockOverWideCharacters, "|ab\nテスト\n", "<C-v>jd"),
+        (Skip::EmptyText, "|\n", "Vp"),
+        (Skip::OpenLastLineEmptied, "a\n|b", "x"),
+        (Skip::DotRegisterPutBeforeInsert, "|ab\n", "\".gp"),
+        (
+            Skip::NumberPastTheSelectionAfterDollar,
+            "{d}\n  0|x1f\n",
+            "vgg$<C-a>",
+        ),
+        (Skip::BlockToLineEndPut, "|ab\nc\nde\n", "<C-v>jj$yp"),
+        (Skip::BlockWiderThanItsRows, "|\nab\n", "<C-v>yjP"),
+        (Skip::BlockYankOverShortLines, "a|b\n\ncd\n", "<C-v>jjyP"),
+    ];
+    assert_eq!(
+        cases.len(),
+        Skip::ALL.len(),
+        "変種が増えたら、この表にも足す"
+    );
+    for &(skip, marked, keys) in cases {
+        let case = Case::from_marked(marked, keys);
+        let found = run_zz(&case).and_then(|run| run.skip);
+        assert_eq!(found, Some(skip), "{marked:?} {keys:?}");
+    }
+}
+
+/// 重点モード（[`FOCUS`]）は、その筋に当たるキーを必ず作る（Neovim は要らない）
+#[test]
+fn each_focus_makes_the_keys_of_its_own_thread() {
+    let wanted: &[(&str, &[&str])] = &[
+        ("undo-redo", &["u", "<C-r>"]),
+        ("jumps", &["<C-o>", "<C-i>"]),
+        ("block", &["<C-v>"]),
+        ("put", &["p", "P"]),
+    ];
+    assert_eq!(wanted.len(), FOCUS.len(), "筋が増えたら、この表にも足す");
+    for &(name, hallmarks) in wanted {
+        let found = FOCUS.iter().find(|(key, _)| *key == name);
+        let Some(&(_, make)) = found else {
+            unreachable!("{name} が FOCUS にない")
+        };
+        let mut rng = Rng(1);
+        for _ in 0..300 {
+            let keys = make(&mut rng).commands.join("");
+            assert!(
+                hallmarks.iter().any(|hallmark| keys.contains(hallmark)),
+                "{name}: {hallmarks:?} のどれも入っていない: {keys:?}"
+            );
+        }
+    }
+}
+
+#[test]
+#[ignore = "Neovim が要る（手で動かす）"]
+fn against_nvim() {
+    let version = nvim_version();
+    assert!(version.is_ok(), "{}", version.unwrap_err());
+    let dir = std::env::temp_dir().join(format!("zz-next-against-nvim-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    if let (Ok(marked), Ok(keys)) = (std::env::var("ZZ_VIM_TEXT"), std::env::var("ZZ_VIM_KEYS")) {
+        compare_one(&marked.replace("\\n", "\n"), &keys, &dir);
+        let _ = std::fs::remove_dir_all(&dir);
+        return;
+    }
+    let cases: usize = setting("ZZ_VIM_CASES", 500);
+    let seed: u64 = setting("ZZ_VIM_SEED", 1);
+    let sample = match focus() {
+        Some(make) => random_sample(cases, seed, &dir, make),
+        None => random_sample(cases, seed, &dir, |rng| case(rng, true)),
+    };
+    let _ = std::fs::remove_dir_all(&dir);
+    eprintln!(
+        "{} / {cases} 件を Neovim で動かした。違ってよいと決めた操作をしたので比べなかった件数:",
+        sample.ran
+    );
+    for (skip, count) in &sample.skipped {
+        eprintln!("  {skip:?}: {count}");
+    }
+    assert!(
+        sample.report.is_empty(),
+        "{} / {cases} 件が Neovim と違う。短くしたもの:\n{}",
+        sample.failures,
+        sample.report.join("\n")
+    );
+    sample.assert_all_ran(cases, seed);
+}
+
+/// ふだんの `cargo test` で、種を決めた少しの例を Neovim と比べる（Neovim があるときだけ）。作るキーや zz を変えて、
+/// 決めていない違いが出たら気づくため。たくさん比べるのは手で動かす [`against_nvim`]。落ちたら、並べた例を
+/// `ZZ_VIM_TEXT` `ZZ_VIM_KEYS` で 1 つずつ比べる
+#[test]
+fn a_sample_of_random_cases_matches_nvim() {
+    let Some(dir) = nvim_temp_dir("sample") else {
+        return;
+    };
+    let (cases, seed) = (300, 2);
+    let sample = random_sample(cases, seed, &dir, |rng| case(rng, true));
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(
+        sample.report.is_empty(),
+        "{} / {cases} 件（ZZ_VIM_SEED={seed}）が Neovim と違う。短くしたもの:\n{}",
+        sample.failures,
+        sample.report.join("\n")
+    );
+    sample.assert_all_ran(cases, seed);
+}
+
+/// [`random_sample`] の結果
+struct Sample {
+    /// Neovim で動いた件数
+    ran: usize,
+    /// Neovim から結果を受け取れなかった例の説明。比べていないので、食い違いが隠れているかもしれない
+    stalled: Vec<String>,
+    /// 違ってよいと決めた操作をしたので比べなかった件数（[`Skip::ALL`] の順に、どの変種も）
+    skipped: Vec<(Skip, usize)>,
+    /// Neovim と違った件数
+    failures: usize,
+    /// 短くした違う例（40 件まで）の説明
+    report: Vec<String>,
+}
+
+impl Sample {
+    /// どの例も Neovim で動いたこと。動かなかった例は比べていないので、捨てて通さずに落とす
+    fn assert_all_ran(&self, cases: usize, seed: u64) {
+        assert!(
+            self.stalled.is_empty(),
+            "{} / {cases} 件（ZZ_VIM_SEED={seed}）で Neovim から結果を受け取れなかった（{} 秒で終わらなかったなど）:\n{}",
+            self.stalled.len(),
+            NVIM_TIMEOUT.as_secs(),
+            self.stalled.join("\n")
+        );
+    }
+}
+
+/// 種 `seed` から `cases` 件の例を `make` で作って Neovim と比べる
+fn random_sample(cases: usize, seed: u64, dir: &Path, make: impl Fn(&mut Rng) -> Case) -> Sample {
+    // xorshift の種は 0 にしない
+    let mut rng = Rng(seed.max(1));
+    let generated: Vec<Case> = (0..cases).map(|_| make(&mut rng)).collect();
+    let expected = run_nvim_all(&generated, dir);
+    let mut found: Vec<Case> = Vec::new();
+    let mut skipped: Vec<(Skip, usize)> = Skip::ALL.iter().map(|&skip| (skip, 0)).collect();
+    let (mut ran, mut failures) = (0, 0);
+    let mut stalled = Vec::new();
+    for (case, expected) in generated.into_iter().zip(expected) {
+        let Some(expected) = expected else {
+            stalled.push(format!(
+                "keys {:?}\n  before {:?}",
+                case.commands.concat(),
+                case.marked()
+            ));
+            continue;
+        };
+        ran += 1;
+        match compare(&case, expected) {
+            Ok(Some(_)) => {}
+            Ok(None) => continue,
+            Err(skip) => {
+                if let Some((_, count)) = skipped.iter_mut().find(|(known, _)| *known == skip) {
+                    *count += 1;
+                }
+                continue;
+            }
+        }
+        failures += 1;
+        if found.len() < 40 {
+            let small = shrink(case, dir);
+            if !found.contains(&small) {
+                found.push(small);
+            }
+        }
+    }
+    let report = found
+        .iter()
+        .filter_map(|case| {
+            let (vim, zz) = differs(case, dir)?;
+            let zz = zz.map_or_else(
+                || "（落ちた）".to_string(),
+                |zz| format!("{:?}", zz.marked()),
+            );
+            Some(format!(
+                "keys {:?}\n  before {:?}\n  nvim   {:?}\n  zz     {zz}",
+                case.commands.concat(),
+                case.marked(),
+                vim.marked(),
+            ))
+        })
+        .collect();
+    Sample {
+        ran,
+        stalled,
+        skipped,
+        failures,
+        report,
+    }
+}

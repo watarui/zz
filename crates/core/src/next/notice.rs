@@ -1,0 +1,116 @@
+//! 知らせ: ステータスバーに出す文面。Vim の知らせは Neovim と同じ文面
+
+use std::fmt;
+
+use unicode_segmentation::UnicodeSegmentation;
+
+use crate::user_text::UserText;
+
+/// 知らせ（2b・2c で足す）
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Notice {
+    /// `gc` で、言語に行のコメントがない
+    NoLineComment,
+    /// 3 行以上をヤンクした（Neovim の 'report'）
+    LinesYanked(usize),
+    /// 3 行以上を消した
+    FewerLines(usize),
+    MarkNotSet,
+    NothingInRegister(char),
+    InvalidRegister(char),
+    /// `ga`（カーソルの見た目の 1 文字。空の行なら空）
+    CharacterCode(UserText),
+    /// `g8`（[`Notice::CharacterCode`] と同じ文字の UTF-8 のバイト）
+    CharacterBytes(UserText),
+}
+
+impl fmt::Display for Notice {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NoLineComment => {
+                f.write_str("This language has no line comment, so gc does nothing")
+            }
+            // 1 のときは単数形（Vim と同じ文面）
+            Self::LinesYanked(1) => f.write_str("1 line yanked"),
+            Self::LinesYanked(count) => write!(f, "{count} lines yanked"),
+            Self::FewerLines(1) => f.write_str("1 line less"),
+            Self::FewerLines(count) => write!(f, "{count} fewer lines"),
+            Self::MarkNotSet => f.write_str("E20: Mark not set"),
+            Self::NothingInRegister(name) => write!(f, "E353: Nothing in register {name}"),
+            Self::InvalidRegister(name) => write!(f, "E354: Invalid register name: '{name}'"),
+            Self::CharacterCode(character) | Self::CharacterBytes(character)
+                if character.is_empty() =>
+            {
+                f.write_str("NUL")
+            }
+            Self::CharacterCode(character) => character_code(f, character),
+            Self::CharacterBytes(character) => {
+                let chars: Vec<String> = character
+                    .chars()
+                    .map(|ch| {
+                        let mut bytes = [0; 4];
+                        let hex: Vec<String> = ch
+                            .encode_utf8(&mut bytes)
+                            .bytes()
+                            .map(|byte| format!("{byte:02x}"))
+                            .collect();
+                        hex.join(" ")
+                    })
+                    .collect();
+                f.write_str(&chars.join(" + "))
+            }
+        }
+    }
+}
+
+/// `ga` の文面（Neovim と同じ）。ASCII の文字は `<a>  97,  Hex 61,  Octal 141`、ほかは
+/// `<€> 8364, Hex 20ac, Octal 20254`。続く文字は空白で区切って並べ、合成する文字は `< ́>` のように空白に重ねる。
+/// zz はダイグラフを持たないので、Neovim がダイグラフのある文字で出す `Oct … Digr …` は出さない
+fn character_code(f: &mut fmt::Formatter<'_>, character: &str) -> fmt::Result {
+    for (index, ch) in character.chars().enumerate() {
+        let code = u32::from(ch);
+        if index == 0 && ch.is_ascii() {
+            let shown = match ch {
+                '\u{7f}' => "^?".to_string(),
+                ch if ch.is_ascii_control() => {
+                    format!("^{}", char::from_u32(code + 0x40).unwrap_or('?'))
+                }
+                ch => ch.to_string(),
+            };
+            write!(f, "<{shown}>  {code},  Hex {code:02x},  Octal {code:03o}")?;
+            continue;
+        }
+        if index > 0 {
+            f.write_str(" ")?;
+        }
+        // 前の文字に付くもの（結合文字・ZWJ・肌の色など）は、Neovim と同じく空白に重ねて見せる
+        let composing = index > 0 && format!("a{ch}").graphemes(true).count() == 1;
+        let space = if composing { " " } else { "" };
+        if ch.is_control() {
+            write!(f, "<{space}<{code:02x}>>")?;
+        } else {
+            write!(f, "<{space}{ch}>")?;
+        }
+        if code < 0x10000 {
+            write!(f, " {code}, Hex {code:04x}, Octal {code:o}")?;
+        } else {
+            write!(f, " {code}, Hex {code:08x}, Octal {code:o}")?;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn character_codes_read_like_neovim() {
+        let code = Notice::CharacterCode("a".into()).to_string();
+        assert_eq!(code, "<a>  97,  Hex 61,  Octal 141");
+        let euro = Notice::CharacterCode("€".into()).to_string();
+        assert_eq!(euro, "<€> 8364, Hex 20ac, Octal 20254");
+        let bytes = Notice::CharacterBytes("é".into()).to_string();
+        assert_eq!(bytes, "c3 a9");
+    }
+}

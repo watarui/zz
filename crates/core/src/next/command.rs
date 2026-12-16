@@ -445,6 +445,14 @@ pub enum ObjectKind {
     Line,
 }
 
+impl ObjectKind {
+    /// 選ぶ前の位置を `''` とジャンプリストに覚えるか（括弧・タグ。Neovim の `current_block` `current_tagblock`）
+    #[must_use]
+    pub const fn is_jump(self) -> bool {
+        matches!(self, Self::Bracket(_) | Self::Tag)
+    }
+}
+
 /// テキストオブジェクトの `i`（内側）と `a`（周りも含む）
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Scope {
@@ -465,6 +473,19 @@ pub enum Pair {
     Angle,
 }
 
+impl Pair {
+    /// 開き括弧と閉じ括弧
+    #[must_use]
+    pub const fn chars(self) -> (char, char) {
+        match self {
+            Self::Paren => ('(', ')'),
+            Self::Square => ('[', ']'),
+            Self::Brace => ('{', '}'),
+            Self::Angle => ('<', '>'),
+        }
+    }
+}
+
 /// 引用符
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Quote {
@@ -474,6 +495,18 @@ pub enum Quote {
     Single,
     /// `` ` ``
     Back,
+}
+
+impl Quote {
+    /// 引用符の文字
+    #[must_use]
+    pub const fn char(self) -> char {
+        match self {
+            Self::Double => '"',
+            Self::Single => '\'',
+            Self::Back => '`',
+        }
+    }
 }
 
 /// 貼り方

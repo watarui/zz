@@ -1,0 +1,338 @@
+//! 動き（モーション）
+
+use crate::next::command::WordKind;
+use crate::next::harness::Harness;
+use crate::next::machine::Taken;
+use crate::next::text::VimText;
+use crate::text::StringText;
+
+#[test]
+fn hjkl() {
+    let mut vim = Harness::new("a|bc\ndef\ng");
+    vim.keys("l");
+    assert_eq!(vim.marked(), "ab|c\ndef\ng");
+    vim.keys("l");
+    assert_eq!(vim.marked(), "ab|c\ndef\ng", "行末を越えない");
+    assert_eq!(vim.last, Taken::Failed);
+    vim.keys("j");
+    assert_eq!(vim.marked(), "abc\nde|f\ng");
+    vim.keys("j");
+    assert_eq!(vim.marked(), "abc\ndef\n|g");
+    vim.keys("k");
+    assert_eq!(vim.marked(), "abc\nde|f\ng", "元の列を覚えている");
+    vim.keys("hhh");
+    assert_eq!(vim.marked(), "abc\n|def\ng", "行頭を越えない");
+}
+
+#[test]
+fn motion_with_count() {
+    let mut vim = Harness::new("|1\n2\n3\n4\n5");
+    vim.keys("3j");
+    assert_eq!(vim.marked(), "1\n2\n3\n|4\n5");
+    vim.keys("10k");
+    assert_eq!(vim.marked(), "|1\n2\n3\n4\n5");
+}
+
+#[test]
+fn line_start_and_end() {
+    let mut vim = Harness::new("  ab|cd\nxy");
+    vim.keys("0");
+    assert_eq!(vim.marked(), "|  abcd\nxy");
+    vim.keys("$");
+    assert_eq!(vim.marked(), "  abc|d\nxy");
+    vim.keys("j");
+    assert_eq!(vim.marked(), "  abcd\nx|y", "$ のあとは行末を保つ");
+    vim.keys("k^");
+    assert_eq!(vim.marked(), "  |abcd\nxy");
+}
+
+#[test]
+fn gg_and_upper_g() {
+    let mut vim = Harness::new("a\n  b\nc|c\nd");
+    vim.keys("gg");
+    assert_eq!(vim.marked(), "|a\n  b\ncc\nd");
+    vim.keys("G");
+    assert_eq!(vim.marked(), "a\n  b\ncc\n|d");
+    // 列を保つ（Neovim の既定 `nostartofline`）。短い行で丸めても、保ちたい列は覚えている
+    vim.keys("2G");
+    assert_eq!(vim.marked(), "a\n | b\ncc\nd");
+    vim.keys("3gg");
+    assert_eq!(vim.marked(), "a\n  b\nc|c\nd");
+}
+
+/// 改行で終わるテキストの後ろの空の行は、行に数えない（Neovim と同じ）
+#[test]
+fn the_empty_line_after_the_final_newline_is_not_a_line() {
+    let mut vim = Harness::new("|a\nb\n");
+    vim.keys("G");
+    assert_eq!(vim.marked(), "a\n|b\n");
+    vim.keys("j");
+    assert_eq!(vim.marked(), "a\n|b\n");
+    assert_eq!(vim.last, Taken::Failed);
+}
+
+#[test]
+fn word_motion() {
+    let mut vim = Harness::new("|foo.bar  baz\n\nqux");
+    vim.keys("w");
+    assert_eq!(vim.marked(), "foo|.bar  baz\n\nqux");
+    vim.keys("w");
+    assert_eq!(vim.marked(), "foo.|bar  baz\n\nqux");
+    vim.keys("w");
+    assert_eq!(vim.marked(), "foo.bar  |baz\n\nqux");
+    vim.keys("w");
+    assert_eq!(vim.marked(), "foo.bar  baz\n|\nqux", "空の行で止まる");
+    vim.keys("w");
+    assert_eq!(vim.marked(), "foo.bar  baz\n\n|qux");
+    vim.keys("b");
+    assert_eq!(vim.marked(), "foo.bar  baz\n|\nqux");
+    vim.keys("bb");
+    assert_eq!(vim.marked(), "foo.|bar  baz\n\nqux");
+    vim.keys("e");
+    assert_eq!(vim.marked(), "foo.ba|r  baz\n\nqux");
+    vim.keys("e");
+    assert_eq!(vim.marked(), "foo.bar  ba|z\n\nqux");
+}
+
+/// テキストの端での `w` `e` `b`: 最後の単語の `w` `e` は最後の文字へ、最初の単語の `b` は頭へ（Vim と同じ）
+#[test]
+fn word_motions_stop_at_the_ends_of_the_text() {
+    let mut vim = Harness::new("foo |bar");
+    vim.keys("w");
+    assert_eq!(vim.marked(), "foo ba|r");
+    assert_eq!(vim.last, Taken::Failed, "次の単語がない `w` は失敗");
+    vim.keys("e");
+    assert_eq!(vim.marked(), "foo ba|r");
+    let mut vim = Harness::new("foo |bar");
+    vim.keys("b");
+    assert_eq!(vim.marked(), "|foo bar");
+    let mut vim = Harness::new("  |foo");
+    vim.keys("b");
+    assert_eq!(vim.marked(), "|  foo", "頭の空白の上で止まる");
+}
+
+/// 行末からの `w` は、次の行の字下げを飛ばして最初の単語へ（空の行でだけ止まる）
+#[test]
+fn word_forward_skips_the_indent_of_the_next_line() {
+    let mut vim = Harness::new("|foo\n  bar");
+    vim.keys("w");
+    assert_eq!(vim.marked(), "foo\n  |bar");
+}
+
+/// `^` は、空白だけの行では最後の空白へ
+#[test]
+fn first_non_blank_on_a_blank_line_is_its_last_character() {
+    let mut vim = Harness::new("|a\n   \nb");
+    vim.keys("j^");
+    assert_eq!(vim.marked(), "a\n  | \nb");
+}
+
+/// 2 行目より後ろでも、`h` は前の文字（複数バイト）の頭へ
+#[test]
+fn moving_left_over_multibyte_characters_on_a_later_line() {
+    let mut vim = Harness::new("a\nあい|う");
+    vim.keys("h");
+    assert_eq!(vim.marked(), "a\nあ|いう");
+    vim.keys("h");
+    assert_eq!(vim.marked(), "a\n|あいう");
+}
+
+#[test]
+fn japanese_word_motion() {
+    let mut vim = Harness::new("|これはテスト用の文章");
+    vim.keys("w");
+    assert_eq!(vim.marked(), "これは|テスト用の文章");
+    vim.keys("w");
+    assert_eq!(vim.marked(), "これはテスト|用の文章");
+    vim.keys("e");
+    assert_eq!(
+        vim.marked(),
+        "これはテスト用|の文章",
+        "1 文字の単語からは次の単語の末尾へ"
+    );
+}
+
+/// 頭から `w` で止まる所の文字を、テキストの終わりまで順に集める
+fn word_starts(text: &str) -> Vec<String> {
+    let source = StringText::new(text);
+    let text = VimText::new(&source);
+    let mut starts = Vec::new();
+    let mut offset = 0;
+    while offset < text.len() {
+        starts.push(text.substring(offset..text.next(offset)));
+        offset = text.word_forward(offset, WordKind::Word);
+    }
+    starts
+}
+
+/// 文字の種類（英数字・ひらがな・カタカナ・漢字・記号）が変わる所で単語が切れる
+#[test]
+fn words_break_where_the_kind_of_character_changes() {
+    assert_eq!(
+        word_starts("aかbカcｶd漢e、f"),
+        ["a", "か", "b", "カ", "c", "ｶ", "d", "漢", "e", "、", "f"]
+    );
+}
+
+/// 全角の英数字は英数字と、全角の記号は記号と、全角の空白・ノーブレークスペースは空白と同じ種類（Vim と同じ）
+#[test]
+fn wide_characters_belong_to_the_same_kinds_as_narrow_ones() {
+    assert_eq!(word_starts("ａｂｃabc、!x"), ["ａ", "、", "x"]);
+    assert_eq!(word_starts("あ　い\u{a0}う"), ["あ", "い", "う"]);
+}
+
+/// `々` `〆` `〇` は漢字と同じ種類（「人々」を 1 つの単語にする）
+#[test]
+fn iteration_mark_belongs_to_kanji() {
+    assert_eq!(word_starts("人々は〇〇"), ["人", "は", "〇"]);
+}
+
+#[test]
+fn moves_over_emoji_one_char_at_a_time() {
+    let mut vim = Harness::new("|a😀b");
+    vim.keys("l");
+    assert_eq!(vim.marked(), "a|😀b");
+    vim.keys("l");
+    assert_eq!(vim.marked(), "a😀|b");
+    vim.keys("h");
+    assert_eq!(vim.marked(), "a|😀b");
+}
+
+#[test]
+fn find_and_repeat() {
+    let mut vim = Harness::new("|a-b-c-d");
+    vim.keys("f-");
+    assert_eq!(vim.marked(), "a|-b-c-d");
+    vim.keys(";");
+    assert_eq!(vim.marked(), "a-b|-c-d");
+    vim.keys(",");
+    assert_eq!(vim.marked(), "a|-b-c-d");
+    let mut vim = Harness::new("a|-b-c-d-e");
+    vim.keys("2t-");
+    assert_eq!(vim.marked(), "a-b-|c-d-e");
+    // `;` で `t` を繰り返すと、すぐ隣の文字は飛ばす（Neovim の既定の 'cpoptions'）
+    vim.keys(";");
+    assert_eq!(vim.marked(), "a-b-c-|d-e");
+}
+
+#[test]
+fn matching_bracket_and_percent() {
+    let mut vim = Harness::new("|f(a[b]c)\nx\ny\nz");
+    vim.keys("%");
+    assert_eq!(vim.marked(), "f(a[b]c|)\nx\ny\nz");
+    vim.keys("%");
+    assert_eq!(vim.marked(), "f|(a[b]c)\nx\ny\nz");
+    vim.keys("50%");
+    assert_eq!(vim.marked(), "f(a[b]c)\n|x\ny\nz");
+}
+
+#[test]
+fn paragraphs() {
+    let mut vim = Harness::new("|a\nb\n\nc\n\nd");
+    vim.keys("}");
+    assert_eq!(vim.marked(), "a\nb\n|\nc\n\nd");
+    vim.keys("2}");
+    assert_eq!(vim.marked(), "a\nb\n\nc\n\n|d");
+    vim.keys("{");
+    assert_eq!(vim.marked(), "a\nb\n\nc\n|\nd");
+}
+
+#[test]
+fn marks_and_the_context_mark() {
+    let mut vim = Harness::new("|abc\ndef\nghi");
+    vim.keys("lmajG");
+    assert_eq!(vim.marked(), "abc\ndef\ng|hi");
+    vim.keys("`a");
+    assert_eq!(vim.marked(), "a|bc\ndef\nghi");
+    vim.keys("''");
+    assert_eq!(vim.marked(), "abc\ndef\n|ghi");
+    vim.keys("'b");
+    assert_eq!(vim.messages, ["E20: Mark not set"]);
+}
+
+/// 印の行が消えて、丸めた先の行で印の列が幅の広い文字の途中に当たったら、その文字の頭へ寄せる
+#[test]
+fn a_mark_in_the_middle_of_a_wide_char_goes_to_its_start() {
+    let mut vim = Harness::new("  テスト\nqq |r");
+    vim.keys("madd`a");
+    assert_eq!(vim.marked(), "  |テスト");
+}
+
+/// オペレータに渡した飛ぶ移動は、カーソルが動く前の位置に戻るなら（`y}`）、`''` を変えない（Neovim の
+/// `checkpcmark`。Neovim で確かめた）
+#[test]
+fn an_operator_that_ends_where_it_started_keeps_the_context_mark() {
+    let mut vim = Harness::new("|a\nb\n\nc");
+    vim.keys("Gggjy}''");
+    assert_eq!(vim.marked(), "a\nb\n\n|c");
+}
+
+/// 動かなかった飛ぶ移動も、ジャンプリストには前の位置を足す（`''` は変えない。Neovim で確かめた）。ここでは
+/// 2 つめの `2gg` が足した 2 行目が、最初の `}` が足した 2 行目を捨てさせ、`2<C-o>` はたどれない
+#[test]
+fn a_jump_that_stays_still_adds_to_the_jump_list() {
+    let mut vim = Harness::new("\n    - fo|o\n\n");
+    vim.keys("}2gg2gg2<C-o>");
+    assert_eq!(vim.marked(), "\n|    - foo\n\n");
+    assert_eq!(vim.last, Taken::Failed);
+}
+
+/// 保つ列が短い行の終わりを越えていても、寄せたあとの位置が動く前と同じなら、`''` を変えない
+#[test]
+fn a_jump_that_stays_after_clamping_keeps_the_context_mark() {
+    let mut vim = Harness::new("x\n  ab|c");
+    vim.keys("gggg``");
+    assert_eq!(vim.marked(), "x\n  ab|c");
+}
+
+#[test]
+fn the_jump_list_goes_back_and_forth() {
+    let mut vim = Harness::new("|a\nb\nc\nd");
+    vim.keys("G");
+    vim.keys("gg");
+    vim.keys("<C-o>");
+    assert_eq!(vim.marked(), "a\nb\nc\n|d");
+    // 戻るときに今の位置を足し、同じ行の古い場所を消すので、`G` の前の 1 行目はもうない（Neovim と同じ）
+    vim.keys("<C-o>");
+    assert_eq!(vim.marked(), "a\nb\nc\n|d");
+    assert_eq!(vim.last, Taken::Failed);
+    vim.keys("<C-i>");
+    assert_eq!(vim.marked(), "|a\nb\nc\nd");
+}
+
+/// `Ctrl-O` `Ctrl-I` は `''` を変えない。ジャンプリストの先端から戻るときだけ、戻る前の位置を `''` にも覚える
+/// （Neovim で確かめた）
+#[test]
+fn going_through_the_jump_list_keeps_the_context_mark() {
+    let mut vim = Harness::new("    |a\n\n");
+    vim.keys("}<C-o>``");
+    assert_eq!(vim.marked(), "    a\n|\n");
+    let mut vim = Harness::new("    |a\n\n");
+    vim.keys("}<C-o><C-i>``");
+    assert_eq!(vim.marked(), "    a\n|\n");
+    // 先端から戻っても、着いた所が戻る前の位置なら `''` は変えない
+    let mut vim = Harness::new(",\n|\n");
+    vim.keys("{}2<C-o>''");
+    assert_eq!(vim.marked(), "|,\n\n");
+}
+
+#[test]
+fn the_jump_list_keeps_one_place_per_line() {
+    let mut vim = Harness::new("|a\nb\nc\nd");
+    vim.keys("G2Ggg<C-o><C-o>");
+    assert_eq!(vim.marked(), "a\nb\nc\n|d");
+}
+
+#[test]
+fn screen_rows_when_long_lines_wrap() {
+    let mut vim = Harness::new("|abcdefgh\nxy");
+    vim.wrap_at(3);
+    vim.keys("gj");
+    assert_eq!(vim.marked(), "abc|defgh\nxy");
+    vim.keys("g$");
+    assert_eq!(vim.marked(), "abcde|fgh\nxy");
+    vim.keys("g0");
+    assert_eq!(vim.marked(), "abc|defgh\nxy");
+    vim.keys("2gj");
+    assert_eq!(vim.marked(), "abcdefgh\n|xy");
+}

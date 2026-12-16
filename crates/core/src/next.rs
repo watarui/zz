@@ -7,6 +7,27 @@
 //! 古い Vim を消したら、このモジュールの名前を `vim` に戻す。
 
 pub mod command;
+mod edit;
+mod execute;
 pub mod guide;
+#[cfg(test)]
+pub mod harness;
 pub mod keymap;
+pub mod machine;
+pub mod mark;
+pub mod motion;
+pub mod notice;
+mod number;
+mod object;
+mod operate;
 pub mod parse;
+mod reach;
+pub mod register;
+mod span;
+pub mod state;
+pub mod step;
+pub mod text;
+mod visual;
+
+#[cfg(test)]
+mod tests;
