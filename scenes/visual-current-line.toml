@@ -1,7 +1,7 @@
 # Visual モードの今の行の印（cargo xtask shot visual-current-line）。印は行番号の色と行の地の色
-# （editor.highlight_current_line）。上流のエディタコンポーネントは選択の終わり（行で選ぶと次の行の頭）の行を今の行として
-# 塗るので、Visual の 3 つのモードの間は印を出さない。Normal に戻るとカーソルの行に出す
-about = "Visual の 3 つのモード（v・V・Ctrl-V、下へ伸ばしても上へ伸ばしても）の間は、今の行の印（行番号の色と地の色）をどの行にも出さず、選択の色だけが見える。Esc で Normal に戻ると、カーソルの行に印が出る"
+# （editor.highlight_current_line）。Visual の 3 つのモードの間も、選択の起点の行や、行で選んだ選択の次の行でなく、
+# カーソルの行に出す。Normal に戻っても同じくカーソルの行に出す
+about = "Visual の 3 つのモード（v・V・Ctrl-V、下へ伸ばしても上へ伸ばしても）の間も、今の行の印（行番号の色と地の色）をカーソルのある行（伸ばした先の行）に出し、選択の色はその上に塗る。選択の起点の行と、行で選んだ選択の次の行には出さない。Esc で Normal に戻っても、カーソルの行に印が出る"
 open = ["sample.txt"]
 config = '''
 [cursor]
