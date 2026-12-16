@@ -417,6 +417,28 @@ impl TextBuffer {
         self.rewind(&replay, empty_last_line)
     }
 
+    /// 履歴を 1 段戻し、当てた後のテキストで変わった所の頭（[`Replay::change_start`]）を返す。書き直している
+    /// Vim の `u` が、カーソルをそこへ置く。戻す段がないか、段のパッチがテキストと合わずに履歴を捨てたら `None`
+    /// （テキストは変えない）。何も変えない段なら、戻す前のカーソル。変換中なら、先に確定する
+    pub fn undo_to_change(&mut self) -> Option<usize> {
+        self.finish_composition();
+        let replay = self.history.undo()?;
+        self.rewind_to_change(&replay)
+    }
+
+    /// 履歴を 1 段進める。ほかは [`Self::undo_to_change`] と同じ
+    pub fn redo_to_change(&mut self) -> Option<usize> {
+        self.finish_composition();
+        let replay = self.history.redo()?;
+        self.rewind_to_change(&replay)
+    }
+
+    fn rewind_to_change(&mut self, replay: &Replay) -> Option<usize> {
+        let before = self.selections.primary().start();
+        self.rewind(replay, EmptyLastLine::Uncounted)?;
+        Some(replay.change_start().unwrap_or(before))
+    }
+
     /// 履歴の 1 回分を区切る（次の編集を新しい段にする: [`EditHistory::seal`]）。変換中なら、先に確定する
     pub fn seal(&mut self) {
         self.finish_composition();
