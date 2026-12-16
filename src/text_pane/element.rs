@@ -9,8 +9,8 @@
 //! 5. 行番号か行の飾りの欄（配置した行の `paint`。番号は右にそろえ、記号は左にそろえる）と、変更箇所の印
 //!    （`paint_quad`。四角は Core が決める）
 //! 6. カーソル（`paint_quad`。ブロックカーソルは、四角の上に書記素を背景の色で描く。編集するタブの画面だけ）
-//! 7. ルーラー（スクロールバーの溝の変更箇所のマーク）とスクロールバーのつまみ（`paint_quad`。スクロールを受ける
-//!    画面だけ）
+//! 7. ルーラー（縦のスクロールバーの溝の変更箇所のマーク）と、縦と横のスクロールバーのつまみ（`paint_quad`。
+//!    スクロールを受ける画面だけ。ルーラーはいつも描き、つまみは出しているときだけ、その濃さで描く）
 //!
 //! 色は描くたびにテーマから読む。
 
@@ -140,7 +140,7 @@ impl Element for TextElement {
             }
             if frame.reach != Reach::Wheel {
                 paint_ruler(window, bounds, frame, &colors);
-                paint_thumb(window, bounds, frame, colors.thumb);
+                paint_thumbs(window, bounds, origin.x, frame, colors.thumb);
             }
         });
         input::listen(&self.pane, hitbox, frame.reach, window);
@@ -520,25 +520,46 @@ fn paint_composition(window: &mut Window, origin: Point<Pixels>, frame: &Frame, 
     }
 }
 
-/// スクロールバーのつまみ（溝に収まらない分があるときだけ）
-fn paint_thumb(window: &mut Window, bounds: Bounds<Pixels>, frame: &Frame, color: Hsla) {
-    let scrollbar = &frame.list.scrollbar;
-    if scrollbar.thumb.fills_track() {
-        return;
-    }
-    let track = input::track(bounds);
-    let thumb = scrollbar.thumb.span(f32::from(track.size.height));
-    window.paint_quad(
-        fill(
+/// スクロールバーのつまみ（溝に収まらない分があり、消えきっていないときだけ。濃さは色の濃さに掛ける）。縦の
+/// つまみは右の溝の真ん中に縦に、横のつまみは下の溝（本文の左端 `text_left` から）の真ん中に横に置く
+fn paint_thumbs(
+    window: &mut Window,
+    bounds: Bounds<Pixels>,
+    text_left: Pixels,
+    frame: &Frame,
+    color: Hsla,
+) {
+    let inset = px((TRACK_WIDTH - THUMB_WIDTH) / 2.0);
+    let vertical = frame.list.scrollbar.thumb;
+    if frame.thumbs.vertical > 0.0 && !vertical.fills_track() {
+        let track = input::track(bounds);
+        let span = vertical.span(f32::from(track.size.height));
+        paint_thumb(
+            window,
             Bounds::new(
-                point(
-                    track.left() + px((TRACK_WIDTH - THUMB_WIDTH) / 2.0),
-                    track.top() + px(thumb.start),
-                ),
-                size(px(THUMB_WIDTH), px(thumb.end - thumb.start)),
+                point(track.left() + inset, track.top() + px(span.start)),
+                size(px(THUMB_WIDTH), px(span.end - span.start)),
             ),
-            color,
-        )
-        .corner_radii(px(THUMB_WIDTH / 2.0)),
-    );
+            color.opacity(frame.thumbs.vertical),
+        );
+    }
+    if let Some(sideways) = frame.list.sideways
+        && frame.thumbs.sideways > 0.0
+    {
+        let track = input::sideways_track(bounds, text_left);
+        let span = sideways.thumb.span(f32::from(track.size.width));
+        paint_thumb(
+            window,
+            Bounds::new(
+                point(track.left() + px(span.start), track.top() + inset),
+                size(px(span.end - span.start), px(THUMB_WIDTH)),
+            ),
+            color.opacity(frame.thumbs.sideways),
+        );
+    }
+}
+
+/// つまみ 1 本（角を丸めた四角）
+fn paint_thumb(window: &mut Window, thumb: Bounds<Pixels>, color: Hsla) {
+    window.paint_quad(fill(thumb, color).corner_radii(px(THUMB_WIDTH / 2.0)));
 }

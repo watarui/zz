@@ -1,4 +1,6 @@
-//! 入力: ホイール・スクロールバー・キーを、Core のスクロール位置（行で持つ `Scroll`）の動きに直す。
+//! 入力: ホイール・スクロールバー・キーを、Core のスクロール位置（行で持つ `Scroll`）の動きに直す。スクロールバーは、
+//! 右の縦のものと、折り返さないときの下の横のもの（Core の `SidewaysBar`）。溝にマウスを乗せたこと・つまみを引いた
+//! ことは、つまみの出し方（[`super::thumbs`]）に伝える。
 //!
 //! ここが受けるのはスクロールだけ（編集するタブのキーは、持ち主のタブが受ける）。どれだけ動かすか（行の数え方・止まる所・つまみの位置と溝の割合の
 //! 対応）は Core が決める。編集するタブの画面（[`Reach::Editing`]）は、本文の上で押した・引いたテキストの位置と、
@@ -7,14 +9,16 @@
 
 use gpui_kit::{
     Bounds, Context, DispatchPhase, Entity, FocusHandle, Hitbox, KeyDownEvent, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollDelta, ScrollEvent, Window,
-    px,
+    MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollDelta,
+    ScrollEvent, Window, px,
 };
 use zz_core::app::change_marks::{MarkPress, RowHalf, pressed_row};
-use zz_core::layout::scroll::Wheel;
-use zz_core::layout::view::top_at;
+use zz_core::layout::scroll::{Scroll, Wheel};
+use zz_core::layout::thumb_fade::Grab;
+use zz_core::layout::view::{Thumb, top_at};
 
-use super::TextPane;
+use super::thumbs::{Bar, Thumbs};
+use super::{Drawn, TextPane};
 
 /// スクロールバーの溝の幅（px）
 pub(super) const TRACK_WIDTH: f32 = 12.0;
@@ -44,14 +48,17 @@ pub(super) struct Scrolling {
     focus: FocusHandle,
     wheel: Wheel,
     drag: Drag,
+    /// 縦と横のつまみの出し方
+    thumbs: Thumbs,
 }
 
 /// スクロールバーのつまみか、本文を引いているか
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Drag {
     Idle,
-    /// つまみの上端から `grab` px の所をつかんでいる
+    /// スクロールバー `bar` のつまみの頭（縦は上端、横は左端）から `grab` px の所をつかんでいる
     Thumb {
+        bar: Bar,
         grab: f32,
     },
     /// 本文の上で押したまま引いている（編集するタブ。選択を広げる）
@@ -108,6 +115,14 @@ impl Input {
             Self::Edits(_) => Reach::Editing,
         }
     }
+
+    /// つまみの出し方（スクロールバーを持たない、ホイールだけを受ける画面は `None`）
+    pub(super) fn thumbs(&mut self) -> Option<&mut Thumbs> {
+        match self {
+            Self::Wheel(_) => None,
+            Self::Scrolls(scrolling) | Self::Edits(scrolling) => Some(&mut scrolling.thumbs),
+        }
+    }
 }
 
 impl Scrolling {
@@ -116,6 +131,7 @@ impl Scrolling {
             focus: cx.focus_handle(),
             wheel: Wheel::default(),
             drag: Drag::Idle,
+            thumbs: Thumbs::default(),
         }
     }
 
@@ -124,8 +140,8 @@ impl Scrolling {
     }
 }
 
-/// 画面 `hitbox` の上のマウスを受ける（描くときに毎フレーム登録する）。ボタンは、スクロールバーを持つ画面
-/// （`reach` が [`Reach::Wheel`] でない）だけが受ける
+/// 画面 `hitbox` の上のマウスを受ける（描くときに毎フレーム登録する）。ボタンと溝の上のマウスは、スクロールバーを
+/// 持つ画面（`reach` が [`Reach::Wheel`] でない）だけが受ける
 pub(super) fn listen(pane: &Entity<TextPane>, hitbox: &Hitbox, reach: Reach, window: &mut Window) {
     let wheel = (pane.clone(), hitbox.clone());
     window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
@@ -160,26 +176,75 @@ pub(super) fn listen(pane: &Entity<TextPane>, hitbox: &Hitbox, reach: Reach, win
             cx.stop_propagation();
         }
     });
-    let drag = pane.clone();
-    window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
-        if phase == DispatchPhase::Bubble && event.pressed_button == Some(MouseButton::Left) {
-            drag.update(cx, |pane, cx| pane.drag(event.position, cx));
+    let moving = (pane.clone(), hitbox.clone());
+    window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
+        let (pane, hitbox) = &moving;
+        if phase != DispatchPhase::Bubble {
+            return;
+        }
+        let over = hitbox.is_hovered(window).then_some(event.position);
+        pane.update(cx, |pane, cx| {
+            pane.hover(over, cx);
+            if event.pressed_button == Some(MouseButton::Left) {
+                pane.drag(event.position, cx);
+            }
+        });
+    });
+    let leave = pane.clone();
+    window.on_mouse_event(move |_: &MouseExitEvent, phase, _, cx| {
+        if phase == DispatchPhase::Bubble {
+            leave.update(cx, |pane, cx| pane.hover(None, cx));
         }
     });
     let release = pane.clone();
     window.on_mouse_event(move |_: &MouseUpEvent, phase, _, cx| {
         if phase == DispatchPhase::Bubble {
-            release.update(cx, |pane, _| pane.release_thumb());
+            release.update(cx, TextPane::release_thumb);
         }
     });
 }
 
-/// 画面 `bounds` の、スクロールバーの溝
+/// 画面 `bounds` の、縦のスクロールバーの溝（右の端。上から下まで）
 pub(super) fn track(bounds: Bounds<Pixels>) -> Bounds<Pixels> {
     Bounds::from_corners(
         Point::new(bounds.right() - px(TRACK_WIDTH), bounds.top()),
         bounds.bottom_right(),
     )
+}
+
+/// 画面 `bounds` の、横のスクロールバーの溝（下の端。本文の左端 `text_left` から縦の溝の左まで）
+pub(super) fn sideways_track(bounds: Bounds<Pixels>, text_left: Pixels) -> Bounds<Pixels> {
+    Bounds::from_corners(
+        Point::new(text_left, bounds.bottom() - px(TRACK_WIDTH)),
+        Point::new(bounds.right() - px(TRACK_WIDTH), bounds.bottom()),
+    )
+}
+
+/// 最後に描いた画面 `drawn` の、スクロールバー `bar` の溝の場所とつまみ（横のスクロールバーがなければ `None`）
+fn bar_of(drawn: &Drawn, bar: Bar) -> Option<(Bounds<Pixels>, Thumb)> {
+    match bar {
+        Bar::Vertical => Some((track(drawn.bounds), drawn.list.scrollbar.thumb)),
+        Bar::Sideways => drawn.list.sideways.map(|sideways| {
+            (
+                sideways_track(drawn.bounds, drawn.text_origin.x),
+                sideways.thumb,
+            )
+        }),
+    }
+}
+
+/// 溝 `track`（スクロールバー `bar` のもの）の頭から `position` までの長さと、溝の長さ（px。縦は上から、横は左から）
+fn along(bar: Bar, track: Bounds<Pixels>, position: Point<Pixels>) -> (f32, f32) {
+    match bar {
+        Bar::Vertical => (
+            f32::from(position.y - track.top()),
+            f32::from(track.size.height),
+        ),
+        Bar::Sideways => (
+            f32::from(position.x - track.left()),
+            f32::from(track.size.width),
+        ),
+    }
 }
 
 impl TextPane {
@@ -211,27 +276,37 @@ impl TextPane {
         self.scroll_to(scroll, cx);
     }
 
+    /// `position`（ウインドウの座標）の上にあるスクロールバーの溝（最後に描いた画面で決める。横の溝は、横の
+    /// スクロールバーがあるときだけ）
+    fn track_at(&self, position: Point<Pixels>) -> Option<Bar> {
+        let drawn = self.drawn.as_ref()?;
+        [Bar::Vertical, Bar::Sideways]
+            .into_iter()
+            .find(|&bar| bar_of(drawn, bar).is_some_and(|(track, _)| track.contains(&position)))
+    }
+
     /// 左のボタンを `position` で押した。スクロールバーの溝の上なら、つまみをつかむ（つまみの外なら、つまみの
-    /// 真ん中をそこへ動かしてからつかむ）。つかんだら `true`
+    /// 真ん中をそこへ動かしてからつかむ。つまみが消えていても同じ）。つかんだら `true`
     fn press_track(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) -> bool {
-        let Some(drawn) = &self.drawn else {
+        let Some(bar) = self.track_at(position) else {
             return false;
         };
-        let track = track(drawn.bounds);
-        if !track.contains(&position) {
+        let Some((track, thumb)) = self.drawn.as_ref().and_then(|drawn| bar_of(drawn, bar)) else {
             return false;
-        }
-        let length = f32::from(track.size.height);
-        let y = f32::from(position.y - track.top());
-        let thumb = drawn.list.scrollbar.thumb.span(length);
-        let grab = if thumb.contains(&y) {
-            y - thumb.start
+        };
+        let (at, length) = along(bar, track, position);
+        let span = thumb.span(length);
+        let grab = if span.contains(&at) {
+            at - span.start
         } else {
-            (thumb.end - thumb.start) / 2.0
+            (span.end - span.start) / 2.0
         };
+        let now = cx.background_executor().now();
         if let Some(scrolling) = self.scrolling() {
-            scrolling.drag = Drag::Thumb { grab };
+            scrolling.drag = Drag::Thumb { bar, grab };
+            scrolling.thumbs.grab(bar, Grab::Dragging, now);
         }
+        cx.notify();
         self.drag_thumb(position, cx);
         true
     }
@@ -312,10 +387,7 @@ impl TextPane {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let Some(drawn) = &self.drawn else {
-            return false;
-        };
-        if track(drawn.bounds).contains(&position) {
+        if self.drawn.is_none() || self.track_at(position).is_some() {
             return false;
         }
         if let Some(scrolling) = self.scrolling() {
@@ -353,34 +425,60 @@ impl TextPane {
         }
     }
 
-    /// つまみをつかんだまま、`position` に動かした
+    /// つまみをつかんだまま、`position` に動かした（縦のつまみは、いちばん上の画面の行を、横のつまみは、本文の
+    /// 左端に見せる x を変える）
     fn drag_thumb(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
         let Some(Scrolling {
-            drag: Drag::Thumb { grab },
+            drag: Drag::Thumb { bar, grab },
             ..
         }) = self.scrolling()
         else {
             return;
         };
-        let grab = *grab;
+        let (bar, grab) = (*bar, *grab);
         let Some(drawn) = &self.drawn else {
             return;
         };
-        let track = track(drawn.bounds);
-        let top = f32::from(position.y - track.top()) - grab;
-        let fraction = drawn
-            .list
-            .scrollbar
-            .thumb
-            .fraction_at(top, f32::from(track.size.height));
-        let top = top_at(self.lines(), fraction, &drawn.screen, &self.layout);
-        let scroll = zz_core::layout::scroll::Scroll { top, ..self.scroll };
+        let Some((track, thumb)) = bar_of(drawn, bar) else {
+            return;
+        };
+        let (at, length) = along(bar, track, position);
+        let fraction = thumb.fraction_at(at - grab, length);
+        let scroll = match (bar, drawn.list.sideways) {
+            (Bar::Vertical, _) => Scroll {
+                top: top_at(self.lines(), fraction, &drawn.screen, &self.layout),
+                ..self.scroll
+            },
+            (Bar::Sideways, Some(sideways)) => {
+                sideways.scroll_at(fraction, self.scroll, &drawn.screen, &self.layout)
+            }
+            (Bar::Sideways, None) => return,
+        };
         self.scroll_to(scroll, cx);
     }
 
-    fn release_thumb(&mut self) {
-        if let Some(scrolling) = self.scrolling() {
-            scrolling.drag = Drag::Idle;
+    /// 左のボタンを離した: つまみを引いていたなら、つまみの出し方に伝える（そこから消えるまでを数え直す）
+    fn release_thumb(&mut self, cx: &mut Context<Self>) {
+        let now = cx.background_executor().now();
+        let Some(scrolling) = self.scrolling() else {
+            return;
+        };
+        if let Drag::Thumb { bar, .. } = scrolling.drag {
+            scrolling.thumbs.grab(bar, Grab::Released, now);
+            cx.notify();
+        }
+        scrolling.drag = Drag::Idle;
+    }
+
+    /// マウスが `position`（ウインドウの座標。この画面の上にない・ウインドウの外なら `None`）に来た: 溝の上に来た
+    /// か、溝から離れたら、つまみの出し方に伝えて描き直す
+    fn hover(&mut self, position: Option<Point<Pixels>>, cx: &mut Context<Self>) {
+        let over = position.and_then(|position| self.track_at(position));
+        let now = cx.background_executor().now();
+        if let Some(scrolling) = self.scrolling()
+            && scrolling.thumbs.hover(over, now)
+        {
+            cx.notify();
         }
     }
 
@@ -412,11 +510,7 @@ impl TextPane {
         cx.stop_propagation();
     }
 
-    pub(super) fn scroll_to(
-        &mut self,
-        scroll: zz_core::layout::scroll::Scroll,
-        cx: &mut Context<Self>,
-    ) {
+    pub(super) fn scroll_to(&mut self, scroll: Scroll, cx: &mut Context<Self>) {
         if scroll != self.scroll {
             self.scroll = scroll;
             cx.notify();

@@ -10,7 +10,9 @@
 //! 1. Core の `plan` が返した、測ってほしい文字列（`Piece`）を配置し（[`shape`]）、表示のキャッシュに入れる。
 //!    空になるまで繰り返す
 //! 2. Core の `view` が返した描くものの列（`DrawList`）を、配置した行と一緒に [`element`] が描く
-//! 3. 描くものの列の「次に描き直す時」（カーソルの点滅）のとおりに、描き直しを頼む（[`blink`]）
+//! 3. 前に描いたときからスクロールしていたら、そのスクロールバーのつまみを出す（[`thumbs`]）
+//! 4. 描くものの列の「次に描き直す時」（カーソルの点滅）と、つまみが薄くなる時の早いほうに、描き直しを頼む
+//!    （[`redraw`]）
 //!
 //! 字の大きさは、親の要素の字の大きさを受け継ぐ（等幅のフォント・太さ・借り先・行の高さは、この画面が決める）。
 
@@ -20,11 +22,14 @@ mod colors;
 mod element;
 mod input;
 mod invisibles;
+mod redraw;
 mod shape;
+mod thumbs;
 
 use std::collections::HashSet;
 use std::ops::Range;
 use std::rc::Rc;
+use std::time::Instant;
 
 use gpui_kit::base::input::Rope;
 use gpui_kit::component::ActiveTheme as _;
@@ -37,6 +42,7 @@ use zz_core::app::change_marks::Setting;
 use zz_core::app::find::FindBarHighlight;
 use zz_core::config::{CursorBlinking, TabWidth};
 use zz_core::layout::cache::{LayoutCache, LineChange, Piece, PieceKey};
+use zz_core::layout::cursor::Redraw;
 use zz_core::layout::gutter::{Gutter, LineNumbers};
 use zz_core::layout::line::{ScreenPoint, offset_at};
 use zz_core::layout::row_labels::{RangeFill, RowLabel, RowLabels};
@@ -63,7 +69,9 @@ use element::TextElement;
 use input::Input;
 pub(crate) use input::{PaneEvent, Reach};
 use invisibles::InvisibleMarks;
+use redraw::RedrawTimer;
 use shape::{ShapedPiece, Shapes, Typeface, shape_piece};
+use thumbs::{Bar, ThumbLooks};
 use zz_core::layout::positions::ShapedRun;
 
 /// 行の高さ（字の大きさに対する割合）
@@ -160,6 +168,8 @@ pub(crate) struct TextPane {
     /// 最後に描いたもの（スクロールバーを押した所の判定とテストが読む）
     drawn: Option<Drawn>,
     blink: Blink,
+    /// 次に描き直すタイマー（カーソルの点滅とつまみの出し方）
+    redraw: RedrawTimer,
     /// 変更箇所の印
     changes: ChangeTracker,
     /// 行の飾り（差分の一覧の行番号の欄・記号・行の背景と、変わった文字の塗り）。行番号の代わりに飾りの欄を出す
@@ -177,8 +187,10 @@ pub(super) struct Drawn {
     text_origin: Point<Pixels>,
     /// ガター（変更箇所の印の帯を押した所の判定が読む）
     gutter: Gutter,
-    /// いちばん上に見えていた行（変わったら、持ち主に知らせる）
-    top_line: usize,
+    /// いちばん上に見えていた画面の行（行が変わったら、持ち主に知らせる。変わったら縦のつまみを出す）
+    top: LineRow,
+    /// 本文の左端に見えていた、行の頭からの x（px。変わったら横のつまみを出す）
+    edge: f64,
     /// 主のカーソルの画面の行がどう見えていたか（次に描くときに画面の大きさが変わっていたら、Core の `resized` に
     /// 渡す）
     cursor: Sight,
@@ -202,6 +214,8 @@ pub(super) struct Frame {
     rows: Vec<RowShapes>,
     /// どの入力でスクロールするか（スクロールバーは [`Reach::Wheel`] でない画面だけが描く）
     reach: Reach,
+    /// 縦と横のつまみの濃さ
+    thumbs: ThumbLooks,
     /// カーソルごとの、上に描く文字（ブロックカーソルの書記素を、背景の色で配置したもの。`list.cursors` と同じ順）
     glyphs: Vec<Option<ShapedLine>>,
     /// 不可視文字の記号（描く不可視文字があるときだけ配置する）
@@ -250,6 +264,7 @@ impl TextPane {
             input: Input::new(reach, cx),
             drawn: None,
             blink: Blink::new(cx.background_executor().now()),
+            redraw: RedrawTimer::default(),
             changes: ChangeTracker::new(),
             row_labels: None,
         };
@@ -649,7 +664,7 @@ impl TextPane {
     }
 
     /// 1 フレームで描くものを作る: 見えている文字列を配置して表示のキャッシュに入れ、描くものの列を作る。カーソルの
-    /// 点滅で次に描き直す時を仕掛ける
+    /// 点滅とつまみの出し方で、次に描き直す時を仕掛ける
     fn frame(
         &mut self,
         bounds: Bounds<Pixels>,
@@ -748,36 +763,40 @@ impl TextPane {
             .iter()
             .map(|cursor| self.cursor_glyph(cursor, window, look, cx))
             .collect();
-        self.remember_drawn(list.clone(), screen, bounds, gutter, cx);
-        self.schedule_redraw(list.redraw, now, window, cx);
-        let marks = (!list.invisibles.is_empty())
-            .then(|| InvisibleMarks::shape(window, &look.typeface, cx));
+        let (thumbs, redraw) = self.remember_drawn(list.clone(), screen, bounds, gutter, now, cx);
+        self.schedule_redraw(list.redraw.sooner(redraw), now, window, cx);
         Frame {
+            marks: (!list.invisibles.is_empty())
+                .then(|| InvisibleMarks::shape(window, &look.typeface, cx)),
             list,
             gutter,
             line_height: look.line_height,
             rows,
             reach: self.input.reach(),
+            thumbs,
             glyphs,
-            marks,
         }
     }
 
-    /// 描いたものと、主のカーソルの画面の行の見え方を覚える。いちばん上に見えている行が前に描いたときから変わって
-    /// いたら、持ち主に知らせる
+    /// 描いたものと、主のカーソルの画面の行の見え方を覚える。前に描いたときからスクロールしていたら、そのつまみを
+    /// 出し、いちばん上に見えている行が変わっていたら、持ち主に知らせる。つまみの濃さと、つまみのために次に描き
+    /// 直す時を返す
     fn remember_drawn(
         &mut self,
         list: DrawList,
         screen: Screen,
         bounds: Bounds<Pixels>,
         gutter: Gutter,
+        now: Instant,
         cx: &mut Context<Self>,
-    ) {
-        let top_line = self.scroll.top.line;
+    ) -> (ThumbLooks, Redraw) {
+        let top = self.scroll.top;
+        let edge = self.scroll.left.edge(&self.layout, &screen);
+        let (thumbs, redraw) = self.show_thumbs(&list, top, edge, now);
         let scrolled = self
             .drawn
             .as_ref()
-            .is_some_and(|drawn| drawn.top_line != top_line);
+            .is_some_and(|drawn| drawn.top.line != top.line);
         let head = self.selections.primary().head();
         let cursor = sight(self.scroll, head, &self.text, &screen, &self.layout);
         self.drawn = Some(Drawn {
@@ -789,12 +808,39 @@ impl TextPane {
                 bounds.top() + px(TOP_PADDING),
             ),
             gutter,
-            top_line,
+            top,
+            edge,
             cursor,
         });
         if scrolled {
             cx.emit(PaneEvent::Scrolled);
         }
+        (thumbs, redraw)
+    }
+
+    /// 前に描いたときから、いちばん上の画面の行が変わっていたら縦の、本文の左端に見えている x が変わっていたら横の
+    /// つまみを出す（描くつまみがあるときだけ。`list` は今描くもの）。今のつまみの濃さと、つまみのために次に描き直す
+    /// 時を返す。スクロールバーを持たない画面は、つまみを描かず、描き直さない
+    fn show_thumbs(
+        &mut self,
+        list: &DrawList,
+        top: LineRow,
+        edge: f64,
+        now: Instant,
+    ) -> (ThumbLooks, Redraw) {
+        let before = self.drawn.as_ref().map(|drawn| (drawn.top, drawn.edge));
+        let Some(thumbs) = self.input.thumbs() else {
+            return (ThumbLooks::HIDDEN, Redraw::Never);
+        };
+        if let Some((before_top, before_edge)) = before {
+            if before_top != top && !list.scrollbar.thumb.fills_track() {
+                thumbs.scrolled(Bar::Vertical, now);
+            }
+            if (before_edge - edge).abs() > f64::EPSILON && list.sideways.is_some() {
+                thumbs.scrolled(Bar::Sideways, now);
+            }
+        }
+        thumbs.look(now)
     }
 
     /// 描く行ごとの、配置した文字列と行番号

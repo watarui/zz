@@ -4,7 +4,7 @@ use std::ops::Range;
 use std::time::Instant;
 
 use gpui_kit::component::ActiveTheme as _;
-use gpui_kit::{App, Hsla, Pixels, Point, Window};
+use gpui_kit::{App, Bounds, Hsla, Pixels, Point, Window};
 use zz_core::app::change_marks::{MarkPress, RowHalf};
 use zz_core::layout::cursor::CursorFrame;
 use zz_core::layout::invisibles::Invisible;
@@ -14,7 +14,7 @@ use zz_core::layout::view::{ChangeKind, CursorShape, GuideRole, MarkKind, MatchK
 use zz_core::text::TextSource as _;
 
 use super::TextPane;
-use super::input::{Input, track};
+use super::input::{Input, sideways_track, track};
 
 /// 最後に描いた画面の行 1 つ
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -133,6 +133,28 @@ impl TextPane {
             .span(f32::from(track.size.height));
         let top = f32::from(track.top());
         Some(top + thumb.start..top + thumb.end)
+    }
+
+    /// 縦のスクロールバーの溝（ウインドウの座標。まだ描いていなければ `None`）
+    pub(crate) fn track_bounds(&self) -> Option<Bounds<Pixels>> {
+        Some(track(self.drawn.as_ref()?.bounds))
+    }
+
+    /// 横のスクロールバーの溝（ウインドウの座標。横のスクロールバーがなければ `None`）
+    pub(crate) fn sideways_track_bounds(&self) -> Option<Bounds<Pixels>> {
+        let drawn = self.drawn.as_ref()?;
+        drawn.list.sideways?;
+        Some(sideways_track(drawn.bounds, drawn.text_origin.x))
+    }
+
+    /// 横のスクロールバーのつまみの左端と右端（ウインドウの座標の px。横のスクロールバーがなければ `None`）
+    pub(crate) fn sideways_thumb(&self) -> Option<Range<f32>> {
+        let drawn = self.drawn.as_ref()?;
+        let bar = drawn.list.sideways?;
+        let track = sideways_track(drawn.bounds, drawn.text_origin.x);
+        let thumb = bar.thumb.span(f32::from(track.size.width));
+        let left = f32::from(track.left());
+        Some(left + thumb.start..left + thumb.end)
     }
 
     /// スクロールバーの溝の真ん中の x（ウインドウの座標の px）
@@ -262,9 +284,9 @@ impl TextPane {
         self.blink.started()
     }
 
-    /// カーソルの点滅で、描き直すタイマーを仕掛けているか
+    /// カーソルの点滅かつまみの出し方で、描き直すタイマーを仕掛けているか
     pub(crate) fn waits_to_redraw(&self) -> bool {
-        self.blink.is_waiting()
+        self.redraw.is_waiting()
     }
 
     /// 最後に描いたカーソルの見え方（濃さと高さの割合）

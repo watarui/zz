@@ -1580,6 +1580,7 @@ mod replace_mode;
 mod reveal;
 mod save_target;
 mod saving;
+mod scrollbar;
 mod scrolling;
 mod selection_summary;
 mod settings;
