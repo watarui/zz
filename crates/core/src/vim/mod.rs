@@ -24,7 +24,7 @@ mod state;
 mod text;
 mod undo_groups;
 
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 pub mod harness;
 #[cfg(test)]
 mod tests;

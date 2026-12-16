@@ -83,7 +83,8 @@ fontdb = { version = "0.23.0", default-features = false, features = ["memmap"] }
 [dev-dependencies]
 # 文法の feature は [dependencies] のものと合わさる
 gpui-kit = { version = "=1.0.0", features = ["test-support"] }
-# Shell と Core の差分テストで、Core の側をエディタの代わりの道具（Harness）で動かす
+# Shell のテストが、Core の層のテストのソースの読み方（`layering`）を使い、利用者の文字（`user_text`）を
+# 初めから見せる
 zz-core = { path = "crates/core", features = ["test-support"] }
 # セッションの形式（session.json）が書いて読むと元に戻ることのプロパティテスト（zz-core と同じ版）
 proptest = "1.12.0"

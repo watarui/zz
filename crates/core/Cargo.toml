@@ -30,8 +30,8 @@ percent-encoding = "2.3.2"
 ropey = { version = "=2.0.0-beta.1", features = ["metric_lines_lf"] }
 
 [features]
-# Shell のテストが、画面のないエディタをテストの書き方で包んだもの（`vim::harness::Harness`）と、層のテストの
-# ソースの読み方（`layering`）を使うため。製品には入れない
+# Shell のテストが、層のテストのソースの読み方（`layering`）を使うため。利用者の文字（`user_text`）も、このときは
+# 初めから見せる。製品には入れない
 test-support = []
 
 [dev-dependencies]
