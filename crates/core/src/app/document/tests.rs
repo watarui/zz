@@ -301,17 +301,15 @@ fn load_file() {
         },
         &config(),
     );
-    // 折り返す plain text から、既定で折り返さない CSV になるので、置き換える前に折り返しを切ってもらう
     assert_eq!(
-        effects[..2],
-        [
-            DocumentEffect::TurnOffSoftWrap,
-            DocumentEffect::Reload {
-                text: "a,b\n".into()
-            }
-        ]
+        effects[0],
+        DocumentEffect::Reload {
+            text: "a,b\n".into()
+        }
     );
     assert!(effects.contains(&DocumentEffect::Highlight));
+    // 折り返す plain text から、既定で折り返さない CSV になった
+    assert!(!document.soft_wraps(&config()));
     assert_eq!(document.path(), Some(Path::new("/tmp/x.csv")));
     assert_eq!(document.language(), &language("CSV"));
     assert_eq!(
@@ -699,16 +697,18 @@ fn editing_and_saving_keep_the_wrapping_decided_when_read() {
     );
 }
 
-/// 読み直す（文字コードを指定して開き直す・`:e!`）・セッションから戻すたびに、そのときのテキストで決め直す
+/// 読み直す（文字コードを指定して開き直す・`:e!`）・セッションから戻すたびに、そのときのテキストで決め直す。
+/// 長い行のあるテキストを読んだときのほか、言語が変わって従う設定が変わったときも折り返さなくなる。このタブで選んだ
+/// 折り返しは、長い行ができても続く。大きくなっただけでは切らない
 #[test]
 fn reading_again_decides_the_wrapping_again() {
     let config = config();
-    let reload = |document: &mut Document, text: &str| {
+    let reload = |document: &mut Document, path: &str, text: &str| {
         document.handle(
             DocumentEvent::Loaded {
-                path: PathBuf::from("/tmp/a.txt").into(),
+                path: PathBuf::from(path).into(),
                 document: decoded(text),
-                language: language("Plain Text"),
+                language: Languages::builtin().detect(path, text),
                 detected_before: Language::default(),
                 disk: None,
                 reading: ASKED,
@@ -719,128 +719,30 @@ fn reading_again_decides_the_wrapping_again() {
     let (small, long) = ("abc\n", long_text());
     let mut document = from_file("/tmp/a.txt", &decoded(&long));
     assert!(!document.soft_wraps(&config));
-    reload(&mut document, small);
+    reload(&mut document, "/tmp/a.txt", small);
     assert!(document.soft_wraps(&config));
-    reload(&mut document, &long);
+    reload(&mut document, "/tmp/a.txt", &long);
     assert!(!document.soft_wraps(&config));
     // 戻すときは、戻したテキスト（読み直したもの・セッションに残したもの）の行の長さ
     assert!(Document::restore(document.snapshot(), small).soft_wraps(&config));
     let untitled = Document::untitled().snapshot();
     assert!(!Document::restore(untitled, &long).soft_wraps(&config));
-}
-
-/// 読み直して折り返さなくなるときだけ、テキストを置き換える前に折り返しを切ってもらう（`TurnOffSoftWrap` を `Reload` の前に）。
-/// 長い行のあるテキストを読んだときのほか、言語が変わって従う設定が変わったときも。折り返したままのとき・折り返すように
-/// なるとき（入れるのは置き換えたあとの Shell）・もともと折り返さないときは頼まない
-#[test]
-fn reading_again_turns_off_soft_wrap_before_the_text_is_replaced_only_when_the_wrapping_ends() {
-    let config = config();
-    let reload = |document: &mut Document, path: &str, text: &str| {
-        let effects = document.handle(
-            DocumentEvent::Loaded {
-                path: PathBuf::from(path).into(),
-                document: decoded(text),
-                language: Languages::builtin().detect(path, text),
-                detected_before: Language::default(),
-                disk: None,
-                reading: ASKED,
-            },
-            &config,
-        );
-        let reload = effects
-            .iter()
-            .position(|effect| matches!(effect, DocumentEffect::Reload { .. }))
-            .expect("読み直しの置き換えがある");
-        let turn_off = effects
-            .iter()
-            .position(|effect| *effect == DocumentEffect::TurnOffSoftWrap);
-        if let Some(turn_off) = turn_off {
-            assert!(turn_off < reload, "置き換える前に切る: {effects:?}");
-        }
-        turn_off.is_some()
-    };
-    let (small, long) = ("abc\n", long_text());
-    let mut document = from_file("/tmp/a.txt", &decoded(small));
-    assert!(
-        !reload(&mut document, "/tmp/a.txt", small),
-        "折り返したまま"
-    );
-    assert!(reload(&mut document, "/tmp/a.txt", &long), "長い行ができた");
-    assert!(
-        !reload(&mut document, "/tmp/a.txt", &long),
-        "もう切れている"
-    );
-    assert!(
-        !reload(&mut document, "/tmp/a.txt", small),
-        "折り返すようになる"
-    );
     // 言語が変わって、CSV になった（折り返さない）
-    assert!(reload(&mut document, "/tmp/a.csv", small));
+    let mut csv = from_file("/tmp/a.txt", &decoded(small));
+    reload(&mut csv, "/tmp/a.csv", small);
+    assert!(!csv.soft_wraps(&config));
     // このタブで選んだ折り返しは、長い行ができても続く
     let mut chosen = from_file("/tmp/a.txt", &decoded(small));
     chosen.handle(
         DocumentEvent::SetOption(VimOption::Wrap, Toggle::On),
         &config,
     );
-    assert!(!reload(&mut chosen, "/tmp/a.txt", &long));
+    reload(&mut chosen, "/tmp/a.txt", &long);
+    assert!(chosen.soft_wraps(&config));
     // 大きくなっただけでは切らない
     let mut grown = from_file("/tmp/a.txt", &decoded(small));
-    assert!(!reload(
-        &mut grown,
-        "/tmp/a.txt",
-        &text_of(LARGE_TEXT_BYTES + 1)
-    ));
+    reload(&mut grown, "/tmp/a.txt", &text_of(LARGE_TEXT_BYTES + 1));
     assert!(grown.soft_wraps(&config));
-}
-
-/// 読み直して色付けをやめるとき（大きくなった）だけ、テキストを置き換える前に色付けを合わせてもらう（`Highlight` を
-/// `Reload` の前に）。色付けを続けるとき・始めるとき（小さくなった）・もともと付けないときは、今までどおり置き換えた
-/// あと（順の決まりは `DocumentEffect::Highlight`）
-#[test]
-fn reading_again_turns_off_highlighting_before_the_text_is_replaced_only_when_it_ends() {
-    let config = config();
-    // 置き換えの前に色付けを合わせてもらうか（色付けは、置き換えの前か後のどちらか 1 回だけ頼む）
-    let reload = |document: &mut Document, text: &str| {
-        let path = "/tmp/a.rs";
-        let effects = document.handle(
-            DocumentEvent::Loaded {
-                path: PathBuf::from(path).into(),
-                document: decoded(text),
-                language: Languages::builtin().detect(path, text),
-                detected_before: document.language().clone(),
-                disk: None,
-                reading: ASKED,
-            },
-            &config,
-        );
-        let position = |wanted: fn(&DocumentEffect) -> bool| {
-            let found: Vec<usize> = (0..effects.len())
-                .filter(|&at| wanted(&effects[at]))
-                .collect();
-            assert_eq!(found.len(), 1, "{effects:?}");
-            found[0]
-        };
-        let reload = position(|effect| matches!(effect, DocumentEffect::Reload { .. }));
-        let highlight = position(|effect| *effect == DocumentEffect::Highlight);
-        highlight < reload
-    };
-    let small = "fn f() {}\n";
-    let large = format!("{small}{}", text_of(LARGE_TEXT_BYTES + 1));
-    let mut document = from_file("/tmp/a.rs", &decoded(small));
-    assert!(document.highlights());
-    assert!(!reload(&mut document, small), "付けたまま");
-    assert!(reload(&mut document, &large), "大きくなった");
-    assert!(!document.highlights());
-    assert!(!reload(&mut document, &large), "もう切れている");
-    assert!(!reload(&mut document, small), "付けるようになる");
-    assert!(document.highlights());
-    // このタブで選んだ色付けは、大きくなっても続く
-    document.handle(
-        DocumentEvent::SetOption(VimOption::Highlight, Toggle::On),
-        &config,
-    );
-    assert!(!reload(&mut document, &large));
-    assert!(document.highlights());
 }
 
 /// 差分の一覧の折り返しは差分のビューアが決めるので、長い行のせいで折り返さないのではない

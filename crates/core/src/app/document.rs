@@ -371,13 +371,6 @@ impl KeptCursor {
 /// 付帯情報（[`Document`]）が Shell にしてほしいこと
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DocumentEffect {
-    /// 折り返しを、続く置き換え（[`Self::Reload`]）より先に切る。読み直して折り返さなくなるとき（大きいテキストを
-    /// 読んだ・言語が変わって従う設定が変わった）だけ、`Reload` の前に返す。
-    ///
-    /// `Reload` より先に返すのは、消したエディタコンポーネントのための決まり（折り返したまま全文を置き換えると、
-    /// 新しい全文をその場で折り返した）。テキストのタブは、これを受けても何もしない。折り返すかは、エフェクトを
-    /// 全部当てたあとに、見せ方と一緒に本文の画面へ渡し直す。本文の画面は、描くときに見えている行だけを折り返す
-    TurnOffSoftWrap,
     /// ファイルを読み直した中身でテキスト全体を置き換える（利用者の編集ではないので、読み取り専用のタブでも通す）
     Reload {
         text: UserText,
@@ -395,12 +388,7 @@ pub enum DocumentEffect {
         disk: DiskStamp,
         ticket: DiskTicket,
     },
-    /// シンタックスハイライトをやり直す（間引くのは Shell）。読み直して色付けをやめるとき（大きいテキストを読んだ）
-    /// だけ、[`Self::Reload`] の前に返す。ほかの読み直しでは `Reload` のあと。
-    ///
-    /// 順を分けるのは、消したエディタコンポーネントのための決まり（色を付けたまま置き換えると、新しい全文を解析
-    /// した）。テキストのタブは、エフェクトを全部当てたあとに、テキストと色を付けるかを一緒に本文の画面へ渡すので、
-    /// 順に頼らない
+    /// シンタックスハイライトをやり直す（間引くのは Shell）
     Highlight,
     /// セッション（タブの並びと無題のタブ）を書き出す（persist。間引くのは Shell）
     Persist,
@@ -800,10 +788,7 @@ impl Document {
 
     /// 差分の一覧（読み取り専用の無題のタブ）。折り返すかは作るときに決める（差分ビューアが、並べ方と
     /// 選んだものと一覧の大きさから決めた値。設定を読み直しても、このタブとして選んだものと同じく変えない）。
-    /// `text` は一覧のテキストで、重さ（[`TextWeight`]）を決める。
-    ///
-    /// 作るときに決めるのは、消したエディタコンポーネントのための決まり（作ったあとで決めると、最初に配置する前に
-    /// 幅 0 で全文を折り返した）。今の本文の画面は、描くときに見えている行だけを、そのときの幅で折り返す
+    /// `text` は一覧のテキストで、重さ（[`TextWeight`]）を決める
     #[must_use]
     pub fn diff_listing(soft_wrap: bool, text: &str) -> Self {
         let soft_wrap = if soft_wrap {
@@ -1550,11 +1535,8 @@ impl Document {
         vec![Highlight, Persist]
     }
 
-    /// ファイルを読み込んだ: 付帯情報をファイルのものにし、テキストを置き換えてもらう（[`Reading::Unchanged`] なら
-    /// 置き換えない）。読んだテキストの大きさ・言語で折り返さなくなるなら、置き換える前に折り返しを切ってもらう
-    /// （[`DocumentEffect::TurnOffSoftWrap`]）。色付けをやめるなら、置き換える前に色付けを合わせてもらう
-    /// （[`DocumentEffect::Highlight`]。ほかのときは置き換えたあと）。カーソルと知らせは、何のために読んだか
-    /// （`reading`）で決める
+    /// ファイルを読み込んだ: 付帯情報をファイルのものにし、テキストを置き換えてもらってから、色付けをやり直して
+    /// もらう（[`Reading::Unchanged`] なら置き換えない）。カーソルと知らせは、何のために読んだか（`reading`）で決める
     fn loaded(
         &mut self,
         path: PathBuf,
@@ -1598,19 +1580,8 @@ impl Document {
                     .collect();
             }
         };
-        let wrapped = self.soft_wraps(config);
-        let highlighted = self.highlights();
         let before = self.weight;
         self.set_file(path, &document, language, KnownDisk::from(disk));
-        let turn_off =
-            (wrapped && !self.soft_wraps(config)).then_some(DocumentEffect::TurnOffSoftWrap);
-        // 色付けをやめるなら、置き換える前に合わせてもらう。続ける・始めるなら置き換えたあと（順の決まりは
-        // `DocumentEffect::Highlight`）
-        let (highlight_before, highlight_after) = if highlighted && !self.highlights() {
-            (Some(DocumentEffect::Highlight), None)
-        } else {
-            (None, Some(DocumentEffect::Highlight))
-        };
         // 重くなったら、切ったものを知らせる（読み直したという知らせより後に出して、そちらを見せる）
         let heavier = self
             .weight
@@ -1625,20 +1596,18 @@ impl Document {
         self.next_change = ChangeSource::Reload;
         let text = StringText::new(document.text.into_inner());
         let cursor = cursor.offset_in(&text);
-        turn_off
-            .into_iter()
-            .chain(highlight_before)
-            .chain([
-                DocumentEffect::Reload {
-                    text: text.into_string().into(),
-                },
-                DocumentEffect::MoveCursor(cursor),
-            ])
-            .chain(highlight_after)
-            .chain([DocumentEffect::Persist])
-            .chain(after)
-            .chain(heavier)
-            .collect()
+        [
+            DocumentEffect::Reload {
+                text: text.into_string().into(),
+            },
+            DocumentEffect::MoveCursor(cursor),
+            DocumentEffect::Highlight,
+            DocumentEffect::Persist,
+        ]
+        .into_iter()
+        .chain(after)
+        .chain(heavier)
+        .collect()
     }
 
     /// 読んだあとの言語: 今の言語がファイルの名前と読む前の中身から決めたもの（`detected_before`）なら、読んだ
