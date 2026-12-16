@@ -13,9 +13,9 @@ use unicode_segmentation::UnicodeSegmentation;
 
 use crate::config::TabWidth;
 use crate::layout::cells::grapheme_cells;
+use crate::layout::screen::ScreenRows;
 use crate::layout::soft_wrap::ScreenRow;
 use crate::text::TextSource;
-use crate::vim::input::ScreenRows;
 
 use super::{DisplayColumn, VimText};
 

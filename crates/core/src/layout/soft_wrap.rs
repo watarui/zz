@@ -5,7 +5,7 @@
 
 use super::positions::PiecePositions;
 
-/// 折り返した行の 1 つ（画面の行）。Vim の `gj` `gk` にも、この形で渡す（[`crate::vim::ScreenRows`]）
+/// 折り返した行の 1 つ（画面の行）。Vim の `gj` `gk` にも、この形で渡す（[`super::screen::ScreenRows`]）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ScreenRow {
     /// 画面の行の頭（行頭からのバイトの位置）

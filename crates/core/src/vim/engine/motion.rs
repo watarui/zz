@@ -5,10 +5,10 @@
 
 use std::ops::RangeInclusive;
 
+use crate::layout::screen::{ScreenRows, VisibleLines, Wrap};
 use crate::pattern::Direction;
 use crate::text::TextSource;
 use crate::vim::effect::VimEffect;
-use crate::vim::input::{ScreenRows, VisibleLines, Wrap};
 use crate::vim::keymap::{Motion, ScreenLine};
 use crate::vim::state::{CharFindStop, MarkJump, Operator, Visual, VisualKind};
 use crate::vim::text::{CharClass, Column, DisplayColumn, ScreenMove};

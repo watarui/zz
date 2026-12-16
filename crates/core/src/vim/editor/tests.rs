@@ -3,9 +3,10 @@
 use super::{Editing, Editor, GraphemeWrap, Taken};
 use crate::config::TabWidth;
 use crate::key::{Key, KeyInput, Millis, Modifier};
+use crate::layout::screen::ScreenRows;
 use crate::text::history::{Revision, SavedLines};
 use crate::text::{RopeText, TextSource as _};
-use crate::vim::{CommandLineKind, ModeKind, Notice, Overwrite, ScreenRows, Settings, VimEffect};
+use crate::vim::{CommandLineKind, ModeKind, Notice, Overwrite, Settings, VimEffect};
 
 fn editor(text: &str) -> Editor {
     Editor::new(RopeText::new(text), 0, Settings::default())

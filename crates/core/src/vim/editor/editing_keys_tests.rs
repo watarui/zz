@@ -9,8 +9,9 @@ use unicode_segmentation::UnicodeSegmentation as _;
 use super::{Editing, EditingKey, EditingMotion as Motion, Editor, Erasure, Held, Os, Taken};
 use crate::config::{KeyStyle, TabWidth};
 use crate::key::{Key, KeyInput, Millis, Modifier};
+use crate::layout::screen::Viewport;
 use crate::text::{RopeText, Selection, Selections, TextSource as _};
-use crate::vim::{ModeKind, Settings, Viewport};
+use crate::vim::{ModeKind, Settings};
 
 fn editor(text: &str, cursor: usize) -> Editor {
     Editor::new(RopeText::new(text), cursor, Settings::default())

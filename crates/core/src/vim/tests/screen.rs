@@ -2,10 +2,10 @@
 //! カーソルの行は Neovim（`nvim --clean --headless`。画面は 22 行、'scrolloff' は 0）で確かめた。
 
 use super::Harness;
+use crate::layout::screen::{Viewport, VisibleLines};
 use crate::text::TextSource as _;
 use crate::vim::ModeKind;
 use crate::vim::effect::{ScreenPosition, TabRequest, VimEffect};
-use crate::vim::input::{Viewport, VisibleLines};
 
 /// `l1`〜`l100` の 100 行。カーソルは `line` 行目（0 始まり）の先頭、見えているのは `top` 行目からの 22 行
 fn hundred_lines(line: usize, top: usize, margin: usize) -> Harness {

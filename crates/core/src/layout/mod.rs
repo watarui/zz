@@ -12,6 +12,7 @@ pub mod line;
 pub mod outline;
 pub mod positions;
 pub mod row_labels;
+pub mod screen;
 pub mod scroll;
 pub mod soft_wrap;
 pub mod status_column;

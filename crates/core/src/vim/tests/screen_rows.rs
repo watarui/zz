@@ -1,6 +1,6 @@
 //! 折り返した段で上下に動く `gj` `gk`。
 //!
-//! 段は Shell が渡す（[`crate::vim::ScreenRows`]）。ここでは、決まった列数で書記素ごとに切る段（[`Harness::wrap_at`]。
+//! 段は Shell が渡す（[`crate::layout::screen::ScreenRows`]）。ここでは、決まった列数で書記素ごとに切る段（[`Harness::wrap_at`]。
 //! Neovim の既定の `wrap` と同じ形）を渡し、期待値は Neovim（`nvim --clean --headless`・`columns=20`・`nonumber`）で
 //! 確かめた。zz のエディタのように語の区切りで切れて、続きの段を字下げした段は、手で並べた段（[`Rows`]）で確かめる。
 
@@ -12,12 +12,13 @@ use crate::config::TabWidth;
 use crate::key::{Key, KeyInput, Millis};
 use crate::layout::cache::LayoutCache;
 use crate::layout::cache::testing::measure;
+use crate::layout::screen::ScreenRows;
 use crate::layout::scroll::testing::screen;
 use crate::layout::scroll::{Screen, SoftWrap};
 use crate::layout::soft_wrap::ScreenRow;
+use crate::vim::Settings;
 use crate::vim::state::ReplayStep;
 use crate::vim::text::DisplayColumn;
-use crate::vim::{ScreenRows, Settings};
 
 /// 46 文字（20 列で 20 / 20 / 6 文字の 3 段）・`short`・36 文字（20 / 16 の 2 段）
 const TEXT: &str =

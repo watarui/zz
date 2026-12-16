@@ -29,13 +29,14 @@ use super::keymap;
 use super::state::{Mode, Visual, VisualKind};
 use super::text::{DisplayColumn, VimText};
 use super::{
-    CommandLineKind, Event, ModeKind, Reaction, ScreenRows, SelectionHead, Settings, View,
-    Viewport, Vim, VimEffect, VimSearchReading, Wrap,
+    CommandLineKind, Event, ModeKind, Reaction, SelectionHead, Settings, View, Vim, VimEffect,
+    VimSearchReading,
 };
 use crate::config::{KeyStyle, TabWidth};
 use crate::encoding::LineEnding;
 use crate::key::{Key, KeyInput, Millis, Modifier};
 use crate::layout::cells::grapheme_cells;
+use crate::layout::screen::{ScreenRows, Viewport, Wrap};
 use crate::layout::soft_wrap::ScreenRow;
 use crate::layout::view::{CursorShape, SelectionShape};
 use crate::text::history::{CursorBefore, Revision, SavedLines};

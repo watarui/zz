@@ -5,8 +5,9 @@
 use super::{Editing, Editor, GraphemeWrap, RestoredCursor, Taken};
 use crate::config::{KeyStyle, TabWidth};
 use crate::key::{Key, KeyInput, Millis, Modifier};
+use crate::layout::screen::{Viewport, VisibleLines};
 use crate::text::{RopeText, Selection, Selections, TextChanges, TextSource as _};
-use crate::vim::{CommandLineKind, Event, ModeKind, Settings, Viewport, VisibleLines};
+use crate::vim::{CommandLineKind, Event, ModeKind, Settings};
 
 fn editor(text: &str, cursor: usize) -> Editor {
     Editor::new(RopeText::new(text), cursor, Settings::default())

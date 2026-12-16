@@ -46,6 +46,7 @@ use zz_core::layout::cursor::Redraw;
 use zz_core::layout::gutter::{Gutter, LineNumbers};
 use zz_core::layout::line::{ScreenPoint, offset_at};
 use zz_core::layout::row_labels::{RangeFill, RowLabel, RowLabels};
+use zz_core::layout::screen::{ScreenRows, Viewport, VisibleLines, WrappedRows};
 use zz_core::layout::scroll::{
     Fit, LineRow, Placement, Resize, Screen, Scroll, Sight, SoftWrap, follow, place, resized, sight,
 };
@@ -57,7 +58,7 @@ use zz_core::pattern::match_marks::MatchMarkKind;
 use zz_core::syntax::Language;
 use zz_core::text::history::EmptyLastLine;
 use zz_core::text::{RopeText, Selections, TextChanges, TextSource as _, floor_char_boundary};
-use zz_core::vim::{ScreenRows, SearchHighlight, Viewport, VisibleLines, WrappedRows};
+use zz_core::vim::SearchHighlight;
 
 use crate::theme::{MonoFallbacks as _, mono_font_weight};
 use blink::Blink;

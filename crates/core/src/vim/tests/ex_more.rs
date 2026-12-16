@@ -856,7 +856,8 @@ fn m_quote_sets_the_context_mark() {
 #[test]
 fn replays_ask_for_a_single_edit() {
     use crate::key::{Key, KeyInput, Millis};
-    use crate::vim::{Event, SelectionHead, View, Wrap};
+    use crate::layout::screen::Wrap;
+    use crate::vim::{Event, SelectionHead, View};
     let press = |vim: &mut Harness, keys: &str| -> Vec<VimEffect> {
         let mut last = Vec::new();
         for ch in keys.chars() {
@@ -931,9 +932,10 @@ fn replays_ask_for_a_single_edit() {
 #[test]
 fn undo_inside_a_macro_rewinds_a_copy_of_the_history() {
     use crate::key::{Key, KeyInput, Millis};
+    use crate::layout::screen::Wrap;
     use crate::text::StringText;
     use crate::text::history::{CursorBefore, EditHistory, TextPatch};
-    use crate::vim::{Event, SelectionHead, View, Wrap};
+    use crate::vim::{Event, SelectionHead, View};
     // マクロ `a` は `ux`（記録する間の `u` と `x` は Harness が当てる。ここでは記録だけを使う）
     let mut vim = Harness::new("|abc ef\n");
     vim.keys("qauxq");
@@ -1012,8 +1014,9 @@ fn undo_inside_a_macro_rewinds_a_copy_of_the_history() {
 #[test]
 fn undo_inside_a_macro_lands_on_the_cursor_before_the_change() {
     use crate::key::{Key, KeyInput, Millis};
+    use crate::layout::screen::Wrap;
     use crate::text::history::EditHistory;
-    use crate::vim::{Event, SelectionHead, View, Wrap};
+    use crate::vim::{Event, SelectionHead, View};
     let play = |vim: &mut Harness, keys: &str| -> Vec<VimEffect> {
         let history = EditHistory::new();
         let mut last = Vec::new();
@@ -1087,9 +1090,10 @@ fn undo_inside_a_macro_lands_on_the_cursor_before_the_change() {
 #[test]
 fn undo_with_nothing_to_undo_fails_and_stops_a_macro() {
     use crate::key::{Key, KeyInput, Millis, Modifier};
+    use crate::layout::screen::Wrap;
     use crate::text::StringText;
     use crate::text::history::{CursorBefore, EditHistory, TextPatch};
-    use crate::vim::{Event, SelectionHead, View, Wrap};
+    use crate::vim::{Event, SelectionHead, View};
     let empty = EditHistory::new();
     let mut one = EditHistory::new();
     let before = StringText::new("xabc\n".to_string());

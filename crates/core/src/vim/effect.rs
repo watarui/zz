@@ -100,7 +100,7 @@ pub enum VimEffect {
     /// 表示を行単位でスクロールする（正なら下へ）
     ScrollLines(isize),
     /// `zt` `zz` `zb`: カーソルの行が画面の上・真ん中・下に来るようにスクロールする（エディタがカーソルの上下に
-    /// 残す行（[`super::Viewport::scroll_margin`]）の分は空ける。Vim の 'scrolloff' と同じ）
+    /// 残す行（[`crate::layout::screen::Viewport::scroll_margin`]）の分は空ける。Vim の 'scrolloff' と同じ）
     ScrollCursorTo(ScreenPosition),
     /// `:set`
     SetOption(VimOption, Toggle),

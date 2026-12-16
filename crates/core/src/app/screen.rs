@@ -6,7 +6,7 @@
 /// 置き換えたりしたあと・元に戻したあと・差分の一覧で変更へ動いたあと・同じ語を選ぶ（Cmd-D）で出現を足したあと・
 /// `zz file:line` で行を指して開いたあとに、zz がこの数を空けてスクロールする（Shell の本文の画面。
 /// [`crate::layout::scroll::follow`]）。マウス・ホイール・表表示・スクロールだけの頼みでは空けない。Vim の `zt`
-/// `Ctrl-E` なども同じ数を空ける（[`crate::vim::Viewport::scroll_margin`]）。画面が低ければ
+/// `Ctrl-E` なども同じ数を空ける（[`crate::layout::screen::Viewport::scroll_margin`]）。画面が低ければ
 /// [`crate::layout::scroll::Screen::margin`] で抑える。
 ///
 /// ファイルの終わりでも、最後の行の下の空きを使って空ける。Neovim は最後の行より下へはスクロールしないので、そこは

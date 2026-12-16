@@ -9,13 +9,14 @@ use std::borrow::Cow;
 use std::ops::Range;
 
 use crate::key::{Key, KeyInput, Millis, Modifier};
+use crate::layout::screen::{Viewport, Wrap};
 use crate::text::history::{
     CursorAfter, CursorBefore, EditHistory, EmptyLastLine, SavedLines, TextPatch,
 };
 use crate::text::{EditableText as _, StringText, TextSource};
 use crate::vim::Vim;
 use crate::vim::effect::{CommandLineKind, Reaction, VimEffect};
-use crate::vim::input::{Event, SelectionHead, View, Viewport, Wrap};
+use crate::vim::input::{Event, SelectionHead, View};
 use crate::vim::state::{
     ChangeRecording, CommandLine, Inserted, LastChange, Mode, ReplayStep, VisualKeys,
 };
@@ -555,7 +556,7 @@ pub(super) fn retype_insert(
 /// キーごとに前のキーの編集を当てたテキストが要るので、テキストを写して持つ（[`ReplayText`]。写すのは 1 度）。
 ///
 /// 折り返し（`wrap`）は始めたときのエディタのもの。段を尋ねるときに行の中身も渡すので、再生の途中で変えた行は
-/// 答えが返らず、折り返していない行として動く（[`crate::vim::ScreenRows`]）。
+/// 答えが返らず、折り返していない行として動く（[`crate::layout::screen::ScreenRows`]）。
 ///
 /// 再生の中の元に戻す・やり直す（`u` `Ctrl-R`）は、エディタが渡した履歴（[`View::history`]）の写しで、エディタと
 /// 同じように当てる（[`Rewind`]）。続きのキーは、戻した後のテキストと、戻した所に置いたカーソルで動く
