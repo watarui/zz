@@ -30,6 +30,7 @@
 
 use std::time::SystemTime;
 
+use crate::encoding::DecodedFile;
 use crate::vim::Overwrite;
 
 /// ある時点の、ディスクのファイルの印
@@ -128,6 +129,48 @@ pub enum FileWork {
 /// （[`super::Document::read_ticket`]）、あとでもう 1 度頼んだので、届いたものは古い
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ReadTicket(pub(super) u64);
+
+/// 日本語入力の変換の途中に届いた、外の変更を確かめた結果（タブに戻ったときに取ったディスクの印か、ほかで書き換え
+/// られたので読み直した中身）。変換中の文字は、まだ付帯情報にも履歴にも入っていないので、Shell は当てずに 1 つだけ
+/// 預かる（当てると、変換中の文字と入れ替わる）。
+///
+/// 変換が終わったら、今届いたものとして世代（[`DiskTicket`]）で決め直す。変換を取り消したなら世代はそのままなので
+/// 当てる。確定したなら、打った文字の編集で世代が進んでいるので捨てる: 覚えている印は古いままなので、ほかで書き換え
+/// られた扱いが続く（保存は書く直前の確かめで止まり、次にタブに戻ったときに知らせる）。捨てずに預かるのは、取り消した
+/// あとの保存が、ほかで書き換えられたとして止まらないようにするため
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum QueuedExternalChange {
+    /// タブに戻ったときに取ったディスクの印（ファイルがない・取れなければ `None`）。付帯情報にはまだ渡していない
+    /// （[`super::DocumentEvent::Returned`]）
+    Stamp {
+        disk: Option<DiskStamp>,
+        ticket: DiskTicket,
+    },
+    /// ほかで書き換えられたので読み直した中身（[`super::DocumentEffect::ReadAgain`]。`disk` は読む前の印、`ticket` は
+    /// 読み直しを頼んだときの世代）
+    ReadAgain {
+        file: DecodedFile,
+        disk: DiskStamp,
+        ticket: DiskTicket,
+    },
+}
+
+impl QueuedExternalChange {
+    /// 預かっている結果に、あとに届いた結果 `later` を重ねる: あとに届いたほうを預かる。ただし、読み直した中身は、
+    /// あとに届いた印が読み直しを頼んだときの印のあとの書き換えを示さなければ（同じ印・ファイルがない）残す。読み直しは
+    /// その印への応じ方なので、印に替えると、付帯情報は同じ印にはもう読み直しを頼んだとして応じ直さず、読み直しが消える
+    #[must_use]
+    pub fn merged(self, later: Self) -> Self {
+        match (self, later) {
+            (Self::ReadAgain { file, disk, ticket }, Self::Stamp { disk: now, .. })
+                if !KnownDisk::Stamp(disk).changed_since(now) =>
+            {
+                Self::ReadAgain { file, disk, ticket }
+            }
+            (_, later) => later,
+        }
+    }
+}
 
 /// 自分のファイルへの保存で、何を押し切るか
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -426,5 +469,64 @@ mod tests {
             WriteIf::Vacant.check(Some(stamp(10, 100))),
             Err(NotWritten::Exists)
         );
+    }
+
+    /// 尋ね始めたときの世代（中身は使わない）
+    fn ticket() -> DiskTicket {
+        super::super::Document::untitled().disk_ticket()
+    }
+
+    /// 預かったタブに戻ったときの印
+    fn queued_stamp(disk: Option<DiskStamp>) -> QueuedExternalChange {
+        QueuedExternalChange::Stamp {
+            disk,
+            ticket: ticket(),
+        }
+    }
+
+    /// 印 `disk` の書き換えを読み直した、預かった中身
+    fn queued_read(disk: DiskStamp) -> QueuedExternalChange {
+        QueuedExternalChange::ReadAgain {
+            file: DecodedFile::empty(),
+            disk,
+            ticket: ticket(),
+        }
+    }
+
+    /// 変換の途中に 2 度戻ったら、あとの印を預かる
+    #[test]
+    fn a_later_stamp_replaces_a_queued_stamp() {
+        let first = queued_stamp(Some(stamp(10, 100)));
+        let later = queued_stamp(Some(stamp(11, 100)));
+        assert_eq!(first.merged(later.clone()), later);
+    }
+
+    /// 預かった印のあとに読み直した中身が届いたら、読み直した中身を預かる
+    #[test]
+    fn a_read_replaces_a_queued_stamp() {
+        let read = queued_read(stamp(10, 100));
+        assert_eq!(
+            queued_stamp(Some(stamp(10, 100))).merged(read.clone()),
+            read
+        );
+    }
+
+    /// 読み直した中身を預かっている間に、そのあとのまた別の書き換えの印が届いたら、その印を預かる（取り消したら、新しい
+    /// 書き換えを読み直す）
+    #[test]
+    fn a_stamp_of_a_later_change_replaces_a_queued_read() {
+        let later = queued_stamp(Some(stamp(11, 100)));
+        assert_eq!(queued_read(stamp(10, 100)).merged(later.clone()), later);
+    }
+
+    /// 読み直した中身を預かっている間に、同じ書き換えの印か、ファイルがない印が届いても、読み直した中身を残す
+    #[test]
+    fn the_same_stamp_or_no_file_keeps_a_queued_read() {
+        let read = queued_read(stamp(10, 100));
+        assert_eq!(
+            read.clone().merged(queued_stamp(Some(stamp(10, 100)))),
+            read
+        );
+        assert_eq!(read.clone().merged(queued_stamp(None)), read);
     }
 }

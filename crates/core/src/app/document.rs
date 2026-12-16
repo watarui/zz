@@ -28,8 +28,8 @@ mod disk;
 mod weight;
 
 pub use disk::{
-    DiskStamp, DiskTicket, FileWork, KnownDisk, NotWritten, ReadTicket, SaveForce, SaveVerdict,
-    WriteIf,
+    DiskStamp, DiskTicket, FileWork, KnownDisk, NotWritten, QueuedExternalChange, ReadTicket,
+    SaveForce, SaveVerdict, WriteIf,
 };
 pub use weight::{HugeLine, LARGE_TEXT_BYTES, LineLength, TextSize, TextWeight};
 
