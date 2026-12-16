@@ -470,7 +470,7 @@ pub struct DrawList {
     pub gutter: Vec<GutterMark>,
     /// 縦のスクロールバー（つまみとルーラー）
     pub scrollbar: Scrollbar,
-    /// 横のスクロールバー（折り返さず、横に送れるときだけ: [`sideways_bar`]）
+    /// 横のスクロールバー（折り返さず、見えている行が本文より広いか、右へ送ってあるときだけ）
     pub sideways: Option<SidewaysBar>,
     /// 次に描き直す時（カーソルの点滅が決める）
     pub redraw: Redraw,
