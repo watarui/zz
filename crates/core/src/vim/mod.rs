@@ -354,9 +354,10 @@ impl Vim {
     /// 覚えていなければ（ファイルから開いただけのテキストなど。`j` `G` も行かない）、`k` と同じく最後の行の行頭。
     /// ほかはそのまま。
     ///
-    /// Shell は、利用者がマウスなどでそこへ動かしたら（Insert モードを除く）、置き直してから Vim に知らせる。
-    /// 入れてしまうと、カーソルが乗ったので Vim がその行を覚え、開いた直後と `j` `G` の動きが変わる。
-    /// Shell が自分で置いたもの（チャットの書き始め・差分の印の行など）は置き直さない
+    /// 画面のないエディタ（[`Editor`]）は、Normal・Visual モードで Vim の外でカーソルを置いたら（[`Editor::select`]）、
+    /// これで置き直してから Vim に知らせる。入れてしまうと、カーソルが乗ったので Vim がその行を覚え、開いた直後と
+    /// `j` `G` の動きが変わる。検索バーで置き換えたあと（[`Editor::replace_match`]）も、Normal モードなら同じく
+    /// 置き直す
     #[must_use]
     pub fn off_trailing_line<T: TextSource + ?Sized>(&self, text: &T, offset: usize) -> usize {
         if self.remembers_trailing_line() {
