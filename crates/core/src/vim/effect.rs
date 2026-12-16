@@ -43,8 +43,9 @@ pub enum VimEffect {
     /// 残す（Vim の 'autoindent' と同じ）。
     ///
     /// 改行を [`VimEffect::Replace`] で頼まないのは、次の行の字下げの決め方（次の行が深ければそれに合わせる など）と、
-    /// 複数のカーソルへの改行がエディタにあるため。複数のカーソルで打っているときは、Shell がカーソルごとに改行した行を
-    /// 見て、同じく字下げだけの行の字下げを消す（[`crate::transform::typing::after_line_break_at_cursors`]）
+    /// 複数のカーソルへの改行がエディタにあるため。複数のカーソルで打っているときは、画面のないエディタがカーソル
+    /// ごとに改行した行を見て、同じく字下げだけの行の字下げを消す
+    /// （[`crate::transform::typing::after_line_break_at_cursors`]）
     BreakLine {
         strip: Range<usize>,
     },
