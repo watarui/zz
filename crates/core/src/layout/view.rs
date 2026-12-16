@@ -308,41 +308,63 @@ pub struct RulerRect {
     pub rect: Rect,
 }
 
-/// スクロールバー（溝の長さに対する割合。測っていない行は画面の行 1 つと見積もる）
-#[derive(Debug, Clone, PartialEq)]
-pub struct Scrollbar {
-    pub thumb_top: f32,
-    pub thumb_bottom: f32,
-    pub marks: Vec<RulerMark>,
+/// スクロールバーのつまみの両端（溝の長さに対する割合。0 が溝の頭、1 が溝の終わり）。縦のつまみは上端と下端、横の
+/// つまみは左端と右端。縦と横で、溝の割合と px の行き来を同じ計算にするため、両端だけを持つ型にする
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Thumb {
+    pub start: f32,
+    pub end: f32,
 }
 
-impl Scrollbar {
-    /// 長さ `track` px の溝の中の、つまみの上端と下端（px）。短すぎるつまみは [`THUMB_MIN_LENGTH`] まで伸ばし、
-    /// 伸ばした分だけ、上端が動ける範囲を縮める（いちばん上で溝の上端、いちばん下で溝の下端に着く）
+impl Thumb {
+    /// 長さ `track` px の溝の中の、つまみの頭と終わり（px）。短すぎるつまみは [`THUMB_MIN_LENGTH`] まで伸ばし、
+    /// 伸ばした分だけ、頭が動ける範囲を縮める（いちばん頭で溝の頭、いちばん終わりで溝の終わりに着く）
     #[must_use]
-    pub fn thumb(&self, track: f32) -> Range<f32> {
+    pub fn span(self, track: f32) -> Range<f32> {
         let (length, movable) = self.lengths(track);
-        let top = if movable > 0.0 {
-            (self.thumb_top / movable) * (track - length)
+        let start = if movable > 0.0 {
+            (self.start / movable) * (track - length)
         } else {
             0.0
         };
-        top..top + length
+        start..start + length
     }
 
-    /// つまみの上端を溝の `top` px に置いたときの、いちばん上の画面の行の割合（[`top_at`] に渡す。
-    /// [`Self::thumb`] の逆）
+    /// つまみの頭を溝の `start` px に置いたときの、つまみの頭の割合（縦は [`top_at`]、横は
+    /// [`SidewaysBar::scroll_at`] に渡す。[`Self::span`] の逆）
     #[must_use]
-    pub fn fraction_at(&self, top: f32, track: f32) -> f32 {
+    pub fn fraction_at(self, start: f32, track: f32) -> f32 {
         let (length, movable) = self.lengths(track);
         let room = track - length;
         if room > 0.0 {
-            (top / room).clamp(0.0, 1.0) * movable
+            (start / room).clamp(0.0, 1.0) * movable
         } else {
             0.0
         }
     }
 
+    /// 溝の全体を占めるか（溝に収まらない分がない。つまみは描かない）
+    #[must_use]
+    pub fn fills_track(self) -> bool {
+        self.start <= 0.0 && self.end >= 1.0
+    }
+
+    /// つまみの長さ（px）と、つまみの頭が動ける割合
+    fn lengths(self, track: f32) -> (f32, f32) {
+        let share = (self.end - self.start).clamp(0.0, 1.0);
+        let length = (share * track).max(THUMB_MIN_LENGTH).min(track.max(0.0));
+        (length, 1.0 - share)
+    }
+}
+
+/// 縦のスクロールバー（溝の長さに対する割合。測っていない行は画面の行 1 つと見積もる）
+#[derive(Debug, Clone, PartialEq)]
+pub struct Scrollbar {
+    pub thumb: Thumb,
+    pub marks: Vec<RulerMark>,
+}
+
+impl Scrollbar {
     /// 幅 `width` px・長さ `track` px の溝に描く、ルーラーのマークの四角（[`Self::marks`] の順。あとのものが前のものの
     /// 上に重なる）。変更箇所のマークは溝の左の 3 分の 1、一致は真ん中の 3 分の 1 に置く（右の 3 分の 1 は空ける）。
     /// [`RULER_MIN_MARK_HEIGHT`] より低いマークは、真ん中を保って伸ばし、溝の中に収める。
@@ -401,12 +423,30 @@ impl Scrollbar {
                 painted
             })
     }
+}
 
-    /// つまみの長さ（px）と、つまみの上端が動ける割合
-    fn lengths(&self, track: f32) -> (f32, f32) {
-        let share = (self.thumb_bottom - self.thumb_top).clamp(0.0, 1.0);
-        let length = (share * track).max(THUMB_MIN_LENGTH).min(track.max(0.0));
-        (length, 1.0 - share)
+/// 横のスクロールバー（折り返さないときだけ。溝の全体は、行の頭から `width` px までに当たる）
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SidewaysBar {
+    /// つまみの左端と右端（溝の長さに対する割合）
+    pub thumb: Thumb,
+    /// 溝の全体に当たる幅（px。行の頭から）
+    pub width: f64,
+}
+
+impl SidewaysBar {
+    /// つまみの左端を溝の割合 `fraction`（[`Thumb::fraction_at`]）に置いたときのスクロール位置（`scroll` を横に
+    /// だけ送る。送れる所は [`Scroll::right`] と同じ）
+    #[must_use]
+    pub fn scroll_at(
+        &self,
+        fraction: f32,
+        scroll: Scroll,
+        screen: &Screen,
+        cache: &LayoutCache,
+    ) -> Scroll {
+        let edge = f64::from(fraction.clamp(0.0, 1.0)) * self.width;
+        scroll.right(edge - scroll.left.edge(cache, screen), screen, cache)
     }
 }
 
@@ -428,7 +468,10 @@ pub struct DrawList {
     /// 字下げの線（画面の行ごとに、引く本数だけ）
     pub indent_guides: Vec<GuideDraw>,
     pub gutter: Vec<GutterMark>,
+    /// 縦のスクロールバー（つまみとルーラー）
     pub scrollbar: Scrollbar,
+    /// 横のスクロールバー（折り返さず、横に送れるときだけ: [`sideways_bar`]）
+    pub sideways: Option<SidewaysBar>,
     /// 次に描き直す時（カーソルの点滅が決める）
     pub redraw: Redraw,
 }
@@ -557,8 +600,35 @@ pub fn view<T: TextSource + ?Sized>(
         },
         gutter: screen_view.gutter(input.changes, input.lines()),
         scrollbar: scrollbar(input, scroll, screen, cache),
+        sideways: sideways_bar(rows.iter().filter_map(|row| row.layout), edge, screen),
         redraw,
     }
+}
+
+/// 横のスクロールバー。折り返さず、見えている行 `layouts` のいちばん右の端に行の終わりの空白 1 つを足した所か、
+/// 今の左端 `edge` から画面の幅の所が、本文の幅を超えるときだけ（横に送れる範囲は [`Scroll::right`] と同じく、
+/// 行の終わりの空白 1 つまで。見えている行がどれも短くても、右へ送ってあれば、戻れるように出す）。測っていない行は
+/// 数えない
+fn sideways_bar<'a>(
+    layouts: impl Iterator<Item = &'a LineLayout>,
+    edge: f64,
+    screen: &Screen,
+) -> Option<SidewaysBar> {
+    if screen.soft_wrap == SoftWrap::On {
+        return None;
+    }
+    let widest = layouts
+        .map(|layout| layout.x_of(layout.len()))
+        .fold(0.0, f64::max);
+    let view = f64::from(screen.width);
+    let width = (widest + f64::from(screen.space_width)).max(edge + view);
+    (width > view && view > 0.0).then(|| SidewaysBar {
+        thumb: Thumb {
+            start: as_f32(edge / width),
+            end: as_f32((edge + view) / width),
+        },
+        width,
+    })
 }
 
 /// 主の選択の `head`
@@ -1193,7 +1263,7 @@ impl RowEstimate {
     }
 }
 
-/// スクロールバーの溝の割合 `fraction`（つまみの上端の位置。[`Scrollbar::fraction_at`]）に、いちばん上に見せる
+/// スクロールバーの溝の割合 `fraction`（つまみの上端の位置。[`Thumb::fraction_at`]）に、いちばん上に見せる
 /// 画面の行。溝の長さは、つまみと同じく「全部の画面の行 + 画面の分 − 1」で、測っていない行は画面の行 1 つと数える。
 /// `lines` は描く行の数（[`drawn_lines`]。1 以上）
 #[must_use]
@@ -1270,8 +1340,10 @@ fn scrollbar<T: TextSource + ?Sized>(
         bottom: ratio(rows_before((last + 1).min(lines))),
     }));
     Scrollbar {
-        thumb_top: ratio(top),
-        thumb_bottom: ratio(top + visible),
+        thumb: Thumb {
+            start: ratio(top),
+            end: ratio(top + visible),
+        },
         marks,
     }
 }

@@ -126,7 +126,11 @@ impl TextPane {
     pub(crate) fn thumb(&self) -> Option<Range<f32>> {
         let drawn = self.drawn.as_ref()?;
         let track = track(drawn.bounds);
-        let thumb = drawn.list.scrollbar.thumb(f32::from(track.size.height));
+        let thumb = drawn
+            .list
+            .scrollbar
+            .thumb
+            .span(f32::from(track.size.height));
         let top = f32::from(track.top());
         Some(top + thumb.start..top + thumb.end)
     }

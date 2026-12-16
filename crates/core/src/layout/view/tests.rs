@@ -426,8 +426,10 @@ fn a_removal_at_the_end_marks_the_bottom_of_the_last_drawn_line() {
 fn ruler_marks_are_placed_in_their_lanes() {
     let mark = |kind, top, bottom| RulerMark { kind, top, bottom };
     let bar = Scrollbar {
-        thumb_top: 0.0,
-        thumb_bottom: 0.5,
+        thumb: Thumb {
+            start: 0.0,
+            end: 0.5,
+        },
         marks: vec![
             mark(MarkKind::Change(ChangeKind::Added), 0.25, 0.5),
             mark(MarkKind::Change(ChangeKind::Removed), 0.5, 0.5),
@@ -474,8 +476,10 @@ fn opaque_ruler_marks_of_a_kind_merge_where_they_meet() {
         MarkKind::Change(ChangeKind::Modified),
     );
     let bar = Scrollbar {
-        thumb_top: 0.0,
-        thumb_bottom: 0.5,
+        thumb: Thumb {
+            start: 0.0,
+            end: 0.5,
+        },
         marks: vec![
             mark(added, 0.0, 0.25),
             // 接する
@@ -564,8 +568,10 @@ proptest! {
         };
         let opaque = |kind| opaque[index(kind)];
         let bar = Scrollbar {
-            thumb_top: 0.0,
-            thumb_bottom: 1.0,
+            thumb: Thumb {
+                start: 0.0,
+                end: 1.0,
+            },
             marks: marks
                 .iter()
                 .map(|&(kind, top, length)| RulerMark {
@@ -599,8 +605,8 @@ fn the_scrollbar_estimates_unmeasured_lines() {
     let list = render(&input, Scroll::default(), &screen(10, SoftWrap::On));
     // 100 行のうち 1 行目が画面の行 3 つ: 全部で 102。溝は 102 + 10 - 1
     let length = 111.0;
-    assert_eq!(list.scrollbar.thumb_top, 0.0);
-    assert_eq!(list.scrollbar.thumb_bottom, 10.0 / length);
+    assert_eq!(list.scrollbar.thumb.start, 0.0);
+    assert_eq!(list.scrollbar.thumb.end, 10.0 / length);
     assert_eq!(
         list.scrollbar.marks,
         [RulerMark {
@@ -649,16 +655,12 @@ fn the_ruler_marks_the_lines_of_the_ruler_matches() {
 /// つまみは溝の割合を px にしたもの。短すぎるつまみは最短の長さまで伸ばし、両端に着ける
 #[test]
 fn the_thumb_has_a_minimum_length() {
-    let bar = |top: f32, bottom: f32| Scrollbar {
-        thumb_top: top,
-        thumb_bottom: bottom,
-        marks: Vec::new(),
-    };
-    assert_eq!(bar(0.25, 0.75).thumb(200.0), 50.0..150.0);
+    let bar = |start: f32, end: f32| Thumb { start, end };
+    assert_eq!(bar(0.25, 0.75).span(200.0), 50.0..150.0);
     assert_eq!(bar(0.25, 0.75).fraction_at(50.0, 200.0), 0.25);
     // 1% のつまみは 48 px。上端は 0 から 200 − 48 まで
-    assert_eq!(bar(0.0, 0.01).thumb(200.0), 0.0..48.0);
-    assert_eq!(bar(0.99, 1.0).thumb(200.0), 152.0..200.0);
+    assert_eq!(bar(0.0, 0.01).span(200.0), 0.0..48.0);
+    assert_eq!(bar(0.99, 1.0).span(200.0), 152.0..200.0);
     assert_eq!(bar(0.99, 1.0).fraction_at(152.0, 200.0), 0.99);
     assert_eq!(bar(0.0, 0.01).fraction_at(-10.0, 200.0), 0.0);
 }
@@ -698,7 +700,103 @@ fn the_top_follows_the_fraction_of_the_track() {
         ..Scroll::default()
     };
     let list = view(&input(&text, &selections), scroll, &screen, &cache, 0);
-    assert_eq!(list.scrollbar.thumb_top, 50.0 / 111.0);
+    assert_eq!(list.scrollbar.thumb.start, 50.0 / 111.0);
+}
+
+/// 溝の全体を占めるつまみ（全部が見えている）だけを、描かないつまみとみなす
+#[test]
+fn only_a_thumb_over_the_whole_track_fills_it() {
+    let thumb = |start: f32, end: f32| Thumb { start, end };
+    assert!(thumb(0.0, 1.0).fills_track());
+    assert!(!thumb(0.0, 0.99).fills_track());
+    assert!(!thumb(0.01, 1.0).fills_track());
+}
+
+/// 横に送った量 `x`（px。1 行目から数える）の、いちばん上が行 `top` のスクロール位置で、`text` を描いた横の
+/// スクロールバー（画面は幅 200 px・高さ 5 行。1 マス 10 px）
+fn sideways_of(text: &str, top: usize, x: f64, soft_wrap: SoftWrap) -> Option<SidewaysBar> {
+    let text = StringText::new(text);
+    let selections = selections(&[(0, 0)], 0);
+    let scroll = Scroll {
+        top: LineRow { line: top, row: 0 },
+        left: Left {
+            x,
+            ..Left::default()
+        },
+    };
+    render(&input(&text, &selections), scroll, &screen(5, soft_wrap)).sideways
+}
+
+/// 横のスクロールバーは、折り返さないとき、見えている行のどれかが本文の幅より広いときだけ出る。溝の全体は、
+/// いちばん広い行に行の終わりの空白 1 つを足した幅で、つまみは見えている所
+#[test]
+fn the_sideways_bar_appears_for_a_wide_visible_line() {
+    let wide = format!("{}\nb\nc", "a".repeat(30));
+    assert_eq!(
+        sideways_of(&wide, 0, 0.0, SoftWrap::Off),
+        Some(SidewaysBar {
+            thumb: Thumb {
+                start: 0.0,
+                end: 200.0 / 310.0,
+            },
+            width: 310.0,
+        })
+    );
+    assert_eq!(sideways_of(&wide, 0, 0.0, SoftWrap::On), None);
+    assert_eq!(sideways_of("abc\ndef", 0, 0.0, SoftWrap::Off), None);
+    // 19 マスと行の終わりの空白 1 つは、20 マスの本文にちょうど収まる。20 マスは収まらない
+    assert_eq!(sideways_of(&"a".repeat(19), 0, 0.0, SoftWrap::Off), None);
+    assert!(sideways_of(&"a".repeat(20), 0, 0.0, SoftWrap::Off).is_some());
+}
+
+/// 見えていない行が広くても、横のスクロールバーは出ない。右へ送ってあれば、見えている行が短くても、戻れるように
+/// 出す（溝の全体は、今の左端から本文の幅の所まで）
+#[test]
+fn the_sideways_bar_counts_only_the_visible_lines() {
+    let text = format!("{}{}", "s\n".repeat(10), "a".repeat(30));
+    assert_eq!(sideways_of(&text, 0, 0.0, SoftWrap::Off), None);
+    assert!(sideways_of(&text, 8, 0.0, SoftWrap::Off).is_some());
+    assert_eq!(
+        sideways_of(&text, 0, 100.0, SoftWrap::Off),
+        Some(SidewaysBar {
+            thumb: Thumb {
+                start: 100.0 / 300.0,
+                end: 1.0,
+            },
+            width: 300.0,
+        })
+    );
+}
+
+/// 横のつまみを溝の割合の所に置くと、その割合の所まで横に送る。右は、いちばん広い行の終わりの空白 1 つが見える所まで
+#[test]
+fn the_sideways_thumb_moves_the_left_edge() {
+    let text = StringText::new(format!("{}\nb", "a".repeat(30)));
+    let selections = selections(&[(0, 0)], 0);
+    let screen = screen(5, SoftWrap::Off);
+    let mut cache = LayoutCache::default();
+    let input = input(&text, &selections);
+    measure_all(&input, Scroll::default(), &screen, &mut cache);
+    let list = view(&input, Scroll::default(), &screen, &cache, 0);
+    let bar = list
+        .sideways
+        .expect("the first line is wider than the screen");
+    // 溝を 310 px にすると、つまみは 200 px で、溝の 1 px が 1 px 送る
+    let edge = |fraction: f32| {
+        bar.scroll_at(fraction, Scroll::default(), &screen, &cache)
+            .left
+            .edge(&cache, &screen)
+    };
+    let near = |at: f32, expected: f64| {
+        let edge = edge(bar.thumb.fraction_at(at, 310.0));
+        assert!((edge - expected).abs() < 1e-3, "{at} px: {edge}");
+    };
+    near(55.0, 55.0);
+    near(500.0, 110.0);
+    near(-5.0, 0.0);
+    let right = bar.scroll_at(1.0, Scroll::default(), &screen, &cache);
+    let list = view(&input, right, &screen, &cache, 0);
+    assert_eq!(list.sideways.map(|bar| bar.thumb.end), Some(1.0));
 }
 
 /// 改行で終わるテキストの後ろの空の行は、行に数えないなら描かない（行番号も出さない）。スクロールバーの溝も、
@@ -714,7 +812,7 @@ fn the_empty_line_after_the_final_newline_is_not_drawn() {
     let list = render(&uncounted, Scroll::default(), &screen(1, SoftWrap::On));
     assert_eq!(rows(&list).len(), 1);
     assert_eq!(
-        (list.scrollbar.thumb_top, list.scrollbar.thumb_bottom),
+        (list.scrollbar.thumb.start, list.scrollbar.thumb.end),
         (0.0, 0.5)
     );
     let list = render(&uncounted, Scroll::default(), &screen(5, SoftWrap::On));

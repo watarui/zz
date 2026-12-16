@@ -223,7 +223,7 @@ impl TextPane {
         }
         let length = f32::from(track.size.height);
         let y = f32::from(position.y - track.top());
-        let thumb = drawn.list.scrollbar.thumb(length);
+        let thumb = drawn.list.scrollbar.thumb.span(length);
         let grab = if thumb.contains(&y) {
             y - thumb.start
         } else {
@@ -371,6 +371,7 @@ impl TextPane {
         let fraction = drawn
             .list
             .scrollbar
+            .thumb
             .fraction_at(top, f32::from(track.size.height));
         let top = top_at(self.lines(), fraction, &drawn.screen, &self.layout);
         let scroll = zz_core::layout::scroll::Scroll { top, ..self.scroll };

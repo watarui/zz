@@ -523,11 +523,11 @@ fn paint_composition(window: &mut Window, origin: Point<Pixels>, frame: &Frame, 
 /// スクロールバーのつまみ（溝に収まらない分があるときだけ）
 fn paint_thumb(window: &mut Window, bounds: Bounds<Pixels>, frame: &Frame, color: Hsla) {
     let scrollbar = &frame.list.scrollbar;
-    if scrollbar.thumb_top <= 0.0 && scrollbar.thumb_bottom >= 1.0 {
+    if scrollbar.thumb.fills_track() {
         return;
     }
     let track = input::track(bounds);
-    let thumb = scrollbar.thumb(f32::from(track.size.height));
+    let thumb = scrollbar.thumb.span(f32::from(track.size.height));
     window.paint_quad(
         fill(
             Bounds::new(
