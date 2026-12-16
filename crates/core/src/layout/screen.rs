@@ -86,6 +86,88 @@ impl VisibleLines {
     pub fn head_hidden(&self) -> bool {
         self.head_hidden
     }
+
+    /// 行 `line` を、見えている行の上下に `margin` 段を残す内側へ寄せる（Vim の `H` `M` `L` の行き先。Neovim の
+    /// 'scrolloff' の `cursor_correct`）。余白は、エディタと同じく段（折り返したあとの画面の行）で数える。
+    /// 見えている一番上がテキストの頭（1 行目の頭）なら上には残さず、最後の行（`last_line`）が見えていれば下には
+    /// 残さない。頭が上の端より上に隠れた一番上の行は、上の余白に数えるだけで、行き先にしない。畳んで隠れた行（段の
+    /// ない行）も行き先にせず、その上の段のある行（畳んだ所の頭の行）へ寄せる。
+    ///
+    /// 行の切れ目で上下に余白を残せる行があれば、その内側へ（Neovim と同じ行）。見えている段が足りなければ、下と上から
+    /// 1 行ずつ交互に削って残った所へ寄せる（Neovim と同じ順）。ただし、折り返した長い行が余白にかかって行の切れ目では
+    /// 残せないときは、頭の段の上下に余白が残る行へ寄せる（エディタはカーソルの段から余白を数えるので、行の終わりが
+    /// 下の余白にかかってもスクロールしない）
+    #[must_use]
+    pub fn keep_margin(&self, line: usize, last_line: usize, margin: usize) -> usize {
+        let shown = self.shown();
+        let lines = self.lines();
+        let (first, last) = (*lines.start(), *lines.end());
+        let rows = |at: usize| shown.get(at).map_or(0, |&(_, rows)| rows);
+        // 行き先にできる行（テキストの中にあり、頭が見えている）の番号の範囲（`shown` の何番目か）
+        let in_text = shown
+            .iter()
+            .take_while(|&&(shown_line, _)| shown_line <= last_line)
+            .count();
+        let low_end = usize::from(self.head_hidden);
+        if in_text <= low_end {
+            // テキストの後ろだけか、頭の隠れた行だけが見えている
+            return shown
+                .first()
+                .map_or(last_line, |&(shown_line, _)| shown_line.min(last_line));
+        }
+        let high_end = in_text - 1;
+        let above_wanted = if first == 0 && !self.head_hidden {
+            0
+        } else {
+            margin
+        };
+        let below_wanted = if last >= last_line { 0 } else { margin };
+        let (mut low, mut high) = (low_end, high_end);
+        // 頭の隠れた一番上の行の段は上の余白に、テキストの後ろの段は下の余白に数える
+        let mut above = if self.head_hidden { rows(0) } else { 0 };
+        let mut below: usize = (in_text..shown.len()).map(rows).sum();
+        while (above < above_wanted || below < below_wanted) && low < high {
+            if below < below_wanted && (below <= above || above >= above_wanted) {
+                below += rows(high);
+                high -= 1;
+            } else {
+                above += rows(low);
+                low += 1;
+            }
+        }
+        // `low`〜`high` 番目の行のうち、行き先に近い行（行き先が畳んで隠れた行なら、その上の段のある行）
+        let nearest = |low: usize, high: usize| {
+            let at = (low..=high)
+                .rev()
+                .find(|&at| {
+                    shown
+                        .get(at)
+                        .is_some_and(|&(shown_line, _)| shown_line <= line)
+                })
+                .unwrap_or(low);
+            shown.get(at).map_or(line, |&(shown_line, _)| shown_line)
+        };
+        if above >= above_wanted && below >= below_wanted {
+            return nearest(low, high);
+        }
+        // 頭の段（見えている段の一番上から数える）の上下に余白が残る行
+        let total: usize = shown.iter().map(|&(_, rows)| rows).sum();
+        if above_wanted + below_wanted < total {
+            let room = above_wanted..=total - 1 - below_wanted;
+            let mut head = 0;
+            let mut fitting = None::<(usize, usize)>;
+            for at in 0..=high_end {
+                if at >= low_end && room.contains(&head) {
+                    fitting = Some(fitting.map_or((at, at), |(top, _)| (top, at)));
+                }
+                head += rows(at);
+            }
+            if let Some((top, bottom)) = fitting {
+                return nearest(top, bottom);
+            }
+        }
+        nearest(low, high)
+    }
 }
 
 /// 行がどの段に折り返されているかを答える（`gj` `gk` が使う）。
@@ -155,3 +237,6 @@ impl std::fmt::Debug for Wrap<'_> {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;
