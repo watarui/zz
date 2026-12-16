@@ -595,28 +595,6 @@ fn a_requested_replacement_keeps_its_head_inside_the_line() {
     );
 }
 
-/// 本当に変わる所は、頭と末尾の同じ所を文字の境目で削ったもの。何も変えないなら `None`
-#[test]
-fn the_changed_part_drops_the_same_head_and_tail() {
-    let changed = |offset: usize, old: &str, new: &str| {
-        let patch = TextPatch {
-            offset,
-            old: old.to_string(),
-            new: new.to_string(),
-            saved: SavedLines::Range,
-        };
-        patch
-            .changed()
-            .map(|(range, text)| (range, text.to_string()))
-    };
-    assert_eq!(changed(4, "cat", "cow"), Some((5..7, "ow".to_string())));
-    assert_eq!(changed(0, "abc", "abXc"), Some((2..2, "X".to_string())));
-    assert_eq!(changed(0, "aXa", "aa"), Some((1..2, String::new())));
-    assert_eq!(changed(1, "あé", "い©"), Some((1..6, "い©".to_string())));
-    assert_eq!(changed(3, "same", "same"), None);
-    assert_eq!(changed(3, "", ""), None);
-}
-
 /// 頼んだ置き換えのパッチを、範囲の全部を写してから削って作る（前の作り方。塊ずつ比べる今の作り方と比べる）
 fn replacing_by_copying(
     text: &StringText,
@@ -698,35 +676,6 @@ proptest! {
         let text = StringText::new(text);
         let patch = TextPatch::replacing(&text, range.clone(), &new, SavedLines::Changed);
         prop_assert_eq!(patch, replacing_by_copying(&text, range, &new));
-    }
-
-    /// 本当に変わる所だけを当てても、パッチを当てたのと同じテキストになる。変わる所はパッチの範囲の中で、
-    /// それ以上縮まない（置き換える前と後の、最初の文字どうし・最後の文字どうしが違う。片方が空なら挿入か削除）
-    #[test]
-    fn applying_only_the_changed_part_gives_the_same_text(
-        (text, range, new) in long_replacement(),
-        saved in prop_oneof![Just(SavedLines::Changed), Just(SavedLines::Range)],
-    ) {
-        let patch = TextPatch::replacing(&StringText::new(text.as_str()), range, &new, saved).unwrap();
-        let mut expected = text.clone();
-        patch.apply(&mut expected).unwrap();
-        let mut applied = text.clone();
-        match patch.changed() {
-            None => prop_assert!(patch.is_noop()),
-            Some((range, replacement)) => {
-                let whole = patch.old_range();
-                prop_assert!(whole.start <= range.start && range.end <= whole.end);
-                let removed = &text[range.clone()];
-                prop_assert!(
-                    removed.is_empty()
-                        || replacement.is_empty()
-                        || (removed.chars().next() != replacement.chars().next()
-                            && removed.chars().last() != replacement.chars().last())
-                );
-                applied.replace_range(range, replacement);
-            }
-        }
-        prop_assert!(applied == expected, "当てたテキストが違う");
     }
 }
 

@@ -28,10 +28,7 @@ use std::fmt;
 use std::ops::Range;
 
 use super::selection::Selections;
-use super::{
-    COMPARE_BLOCK, EditableText, TextSource, common_prefix, common_suffix, floor_char_boundary,
-    same_head, same_tail,
-};
+use super::{COMPARE_BLOCK, EditableText, TextSource, floor_char_boundary, same_head, same_tail};
 
 /// 段が持つ文字列のバイト数の合計の上限（置き換える前と後の文字列の長さの和を数える）
 pub const MAX_HISTORY_BYTES: usize = 64 * 1024 * 1024;
@@ -157,23 +154,6 @@ impl TextPatch {
             new: new[head..new.len() - tail].to_string(),
             saved,
         })
-    }
-
-    /// 本当に変わる所: 置き換える前と後で同じ頭と末尾を削った、当てる前のテキストの範囲と、そこに入れる文字列
-    /// （何も変えないパッチなら `None`）。当てた結果はパッチを当てたものと同じ。
-    ///
-    /// 本番のコードで呼ぶ所は今はない（テストだけが使う。消したエディタコンポーネントに、大きな置き換えの変わらない
-    /// 所まで入れ直させないために使っていた）。履歴に残すパッチは削らない（元に戻したカーソルを置く所は、頼んだ所
-    /// から決める: [`Self::replacing`]）
-    #[must_use]
-    pub fn changed(&self) -> Option<(Range<usize>, &str)> {
-        let head = common_prefix(&self.old, &self.new);
-        if head == self.old.len() && head == self.new.len() {
-            return None;
-        }
-        let tail = common_suffix(&self.old[head..], &self.new[head..]);
-        let range = self.offset + head..self.offset + self.old.len() - tail;
-        Some((range, &self.new[head..self.new.len() - tail]))
     }
 
     /// 置き換えた位置
