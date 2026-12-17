@@ -47,6 +47,13 @@ cases! {
     dot_after_a_visual_search_reselects_the_same_size: "|ab cd ab cd\n", "v/c<CR>dw." => "d |d\n";
     a_macro_of_a_search: "|a1 a2 a3 a4", "qa/a<CR>q@a" => "a1 a2 |a3 a4";
     a_macro_of_a_delete_to_a_search: "|a1 a2 a3 a4", "qad/a<CR>q@a" => "|a3 a4";
+    // Visual から開いた `:` は、閉じたら保つ列を選択の始まりから決め直す（Neovim と同じ）
+    a_cancelled_colon_from_visual_forgets_the_kept_column: "abc|d\nab\nabcd\n", "jv:<Esc>j" => "abcd\nab\na|bcd\n";
+    a_yank_from_visual_forgets_the_kept_column: "abc|d\nab\nabcd\n", "jv:y<CR>j" => "abcd\nab\na|bcd\n";
+    a_goto_from_visual_forgets_the_kept_column: "abc|d\nab\nabcd\n", "jv:<CR>j" => "abcd\nab\na|bcd\n";
+    // 範囲だけの `:` と `:m` は、選択の端の列へ動く（Neovim と同じ）
+    a_goto_from_visual_goes_to_the_column_of_the_moved_end: "a|bcd\nabcd\nabcd\nabcd\n", "vll:<C-u>4<CR>" => "abcd\nabcd\nabcd\nabc|d\n";
+    a_move_from_visual_goes_to_the_column_of_the_moved_end: "  |-\n", "V:m$<CR>" => "  |-\n";
 }
 
 #[test]

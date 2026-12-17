@@ -172,13 +172,28 @@ pub(super) fn changed(
 
 /// 閉じる（Esc・空のコマンドラインでの BS）。Visual から開いた `/` `?` は Visual に戻る。Visual から開いた `:` は、
 /// 確定したときと同じく Normal に戻り、選択の始まり（行単位なら起点の行の頭と動く側の端の前の方、矩形なら左上の
-/// 角）に置く（Neovim は Visual の `:` をオペレータとして扱うので、`:` を打った時点で Visual を抜けている）
+/// 角）に置く（Neovim は Visual の `:` をオペレータとして扱うので、`:` を打った時点で Visual を抜けている）。保つ列は
+/// 選択の始まりから決め直す（Neovim と同じ）
 pub(super) fn cancelled(vim: &Vim, line: &CommandLine, text: &RopeText) -> Step {
     let mut step = Step::stay(vim);
     let (mode, at) = closed(vim, line, &VimText::new(text));
     step.mode = mode;
     step.place = Place::At(at);
+    if from_visual(line) {
+        step.column = None;
+    }
     step
+}
+
+/// Visual から開いた `:` か
+const fn from_visual(line: &CommandLine) -> bool {
+    matches!(
+        line,
+        CommandLine::Ex {
+            visual: Some(_),
+            ..
+        }
+    )
 }
 
 /// 閉じたあとのモードとカーソル
@@ -214,12 +229,20 @@ pub(super) fn submitted(
         }
         CommandLine::Ex { .. } => {
             let (mode, cursor) = closed(vim, line, &vim_text);
+            // Visual から開いたなら、選択の始まりへ動く前の端の保つ列を渡す。Neovim は選択の始まりへ動くときに保つ
+            // 列を決め直す印を立て、値は端の列のまま残す。範囲だけの `:` や `:m` `:d` はその値の列へ動き、そのあとの
+            // 保つ列は着いた所から決め直す。保つ列を変えないコマンド（`:y` など）のあとも、決め直す
+            let column = from_visual(line).then(|| vim.kept_column(&vim_text));
             let closed = Vim {
                 mode,
                 cursor,
+                column: column.or(vim.column),
                 ..vim.clone()
             };
             let mut step = ex(&closed, input, Within::Typed, text);
+            if column.is_some() && step.column == column {
+                step.column = None;
+            }
             // 空の `:` は覚えない（Neovim と同じ）。読めなかったものと、読み取り専用で断ったものも覚える
             if !input.trim().is_empty() {
                 step.remember.push(Remember::Ex(input.into()));
