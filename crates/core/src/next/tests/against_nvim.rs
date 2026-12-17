@@ -79,7 +79,8 @@
 //! | `gv` で選び直した矩形の `.` が、矩形より短い行に当たるとき | `ab` `c` と空の行で `<C-v>lj<Esc>gvdj.` | 矩形を作り直して当てる | 失敗する |
 //! | `Ctrl-O` の中の `.` | `xiy<C-o>.` | `Ctrl-O` の前の変更（`x`） | 区切った今の入力（`iy`） |
 //! | Visual の空のレジスタの `p` | | 選択を消してから失敗する | 何も変えずに失敗する |
-//! | `"` `.` など（名前付き・番号・クリップボード・文字単位の `-` のほか）の `Ctrl-R` | `yyo<C-r>"<Esc>` | 打ったものとして入れる（改行に字下げが付く） | そのまま 1 つの編集で入れる |
+//! | `"` `.` など（名前付き・番号・クリップボード・文字単位の `-` のほか）の `Ctrl-R` | `vjyo<C-r>"<Esc>` | 打ったものとして入れる（改行に字下げが付く） | そのまま 1 つの編集で入れる |
+//! | 行単位のレジスタの `Ctrl-R` | `"ayyo<C-r>a<Esc>` | 2 行以上なら今の行の上に入れる。1 行なら割った行の字下げを変える | カーソルの所にそのまま入れる |
 //! | `Ctrl-R` で入れた入力の `.`（レジスタの中身が変わったとき） | `i<C-r>"<Esc>lyl.` | 入った文字を打ち直す | レジスタを読み直す |
 //!
 //! 写さないと決めた Neovim の細かい動き（よく使うものと易しいものに限る方針。どれも [`Skip`] の変種で比べない）:
@@ -200,10 +201,10 @@ enum Skip {
     /// 範囲に、行の全体でなく文字の範囲として当てる（`vlX` のあとの `.` は 2 文字を消す）。zz は行の全体に当てる
     /// （2b で違ってよいと決めた）
     WholeLinesFromVisualThenDot,
-    /// 改行を含むレジスタを `Ctrl-R Ctrl-R`（`Ctrl-O` `Ctrl-P` も）で入れる。zz は `Ctrl-R` と同じに、中身をそのまま
-    /// 1 つの編集で入れ（設計で決めたこと）、Neovim は改行を Enter と同じに入れる（後ろの空白を消し、字下げを付ける。`Ctrl-O` は
-    /// 行単位なら上の行に入れる）
-    LiteralRegisterWithNewline,
+    /// 行単位のレジスタを `Ctrl-R`（`Ctrl-R Ctrl-R` なども）で入れる。zz は中身をそのまま 1 つの編集でカーソルの所に
+    /// 入れ（利用者が決めた違い）、Neovim は 2 行以上なら `P` と同じく今の行の上に入れてカーソルを今の行の行頭へ
+    /// 動かし、1 行なら行を割ったあとの行の字下げを変える
+    LinewiseRegister,
     /// 回数を付けた `.` で、Visual で当てた変更をくり返す。Neovim は回数を `3v` のように選択の大きさに掛け、
     /// さらに選び直した範囲から数え直す。zz はコマンドの回数を置き換える。回数を付けた Visual の `I` `A`（`2I`）を
     /// `.` でくり返すときも、Neovim はその回数を捨て、zz は残す（2b で違ってよいと決めた）
@@ -284,9 +285,9 @@ enum Skip {
     /// のあとは行末に入り直さない。zz はほかの動きと同じに行末に入り直す（写さないと決めた Neovim の細かい動き）
     LineStartInCtrlOAtLastCharacter,
     /// 名前付き（`a`〜`z` `A`〜`Z`）・番号（`0`〜`9`）・クリップボード（`+` `*`）・文字単位の `-` のほかのレジスタ
-    /// （`"` `.` など）を `Ctrl-R` で入れ、中身に改行かタブがある。Neovim 0.13 は中身を打ったものとして入れ（改行の
-    /// あとに字下げが付き、タブは空白になる）、zz はどのレジスタも中身をそのまま 1 つの編集で入れる（利用者が決めた
-    /// 違い）
+    /// （`"` `.` など）を `Ctrl-R` で入れ、中身に改行かタブがある（`Ctrl-R Ctrl-R` なら改行がある。`.` は
+    /// `Ctrl-R Ctrl-O` なども）。Neovim 0.13 はその文字を打ったものとして入れ（改行のあとに字下げが付き、タブは空白に
+    /// なる）、zz はどのレジスタも中身をそのまま 1 つの編集で入れる（利用者が決めた違い）
     TypedRegister,
     /// Replace モードで、行頭で `Ctrl-W` `Ctrl-U` を打つ。Neovim は前の行の行末へ動くだけで（既定の割り当てが前に
     /// 付ける `<C-G>u` が入力の始まりを置き直すため）、zz は前の行とつなぐ（写さないと決めた Neovim の細かい動き）
@@ -353,7 +354,7 @@ impl Skip {
         Self::ArrowThenDot,
         Self::RegisterThenDot,
         Self::WholeLinesFromVisualThenDot,
-        Self::LiteralRegisterWithNewline,
+        Self::LinewiseRegister,
         Self::CountedVisualDot,
         Self::EmptyChangeOnEmptyLine,
         Self::ColumnInCountedInsert,
@@ -1493,6 +1494,8 @@ struct Watch {
     last_change_pasted: Vec<(char, String)>,
     /// 打つモードで、直前に `Ctrl-R` を打った
     after_ctrl_r: bool,
+    /// 打つモードで、直前に `Ctrl-R` のあとの `Ctrl-R` `Ctrl-O` `Ctrl-P` を打った（その文字。[`Skip::TypedRegister`]）
+    register_prefix: Option<char>,
     /// 流しているマクロのキー（[`Self::after_key`] で見る）
     played: Option<Vec<crate::key::KeyInput>>,
     /// 打つモードで `Ctrl-W` か `Ctrl-U` を打った（マクロの中でも。[`Skip::UndoAfterCut`]）
@@ -1706,36 +1709,57 @@ impl Watch {
         self.cut |=
             input.modifier == Modifier::Control && matches!(input.key, Key::Char('w' | 'u'));
         self.typed_counted_or_replaced(vim, typing, input);
-        if let Some(name) = pasted {
-            let content = pasted_content(vim, name);
-            // `Ctrl-R` のすぐあとなら `Ctrl-R a`、`Ctrl-R Ctrl-R` などのあとなら `Ctrl-R Ctrl-R a`
-            let typed_in_nvim = self.after_ctrl_r && typed_by_nvim(vim, name);
-            self.note(
-                Skip::TypedRegister,
-                typed_in_nvim && content.contains(['\n', '\t']),
-            );
-            self.note(
-                Skip::LiteralRegisterWithNewline,
-                !self.after_ctrl_r && content.contains('\n'),
-            );
-            self.last_char = content.chars().last();
-            if !content.is_empty() {
-                self.pasted.push((name, content));
+        match pasted {
+            Some(name) => self.pasted_register(vim, name),
+            None => {
+                self.last_char = match input.key {
+                    Key::Char(ch) if input.modifier == Modifier::None => Some(ch),
+                    _ => None,
+                };
             }
-        } else {
-            self.last_char = match input.key {
-                Key::Char(ch) if input.modifier == Modifier::None => Some(ch),
-                _ => None,
-            };
         }
+        self.register_prefix = match input.key {
+            Key::Char(ch @ ('r' | 'o' | 'p'))
+                if self.after_ctrl_r && input.modifier == Modifier::Control =>
+            {
+                Some(ch)
+            }
+            _ => None,
+        };
         let control_r = input.modifier == Modifier::Control && input.key == Key::Char('r');
         self.after_ctrl_r = control_r && !self.after_ctrl_r;
+    }
+
+    /// 打つモードで、`Ctrl-R` のあとのレジスタの名前 `name` を打つ（[`Skip::LinewiseRegister`]
+    /// [`Skip::TypedRegister`] [`Skip::RegisterThenDot`]）
+    fn pasted_register(&mut self, vim: &Harness, name: char) {
+        let content = pasted_content(vim, name);
+        let linewise = vim
+            .vim
+            .register(name)
+            .is_some_and(|register| register.kind == RegisterKind::Linewise);
+        self.note(Skip::LinewiseRegister, linewise && !content.is_empty());
+        // Neovim が打ったものとして入れる文字（`Ctrl-R a`、`Ctrl-R Ctrl-R a`、`Ctrl-R Ctrl-O a` の順に少ない）
+        let typed: &[char] = match (self.register_prefix, name) {
+            (None, _) | (_, '.') => &['\n', '\t'],
+            (Some('r'), _) => &['\n'],
+            _ => &[],
+        };
+        self.note(
+            Skip::TypedRegister,
+            typed_by_nvim(vim, name) && content.contains(typed),
+        );
+        self.last_char = content.chars().last();
+        if !content.is_empty() {
+            self.pasted.push((name, content));
+        }
     }
 
     /// 打つモードの外で、打つモードのキーを打つ（[`Skip::TypingKeyOutsideTyping`]）
     fn typed_outside(&mut self, vim: &Harness, input: crate::key::KeyInput) {
         use crate::key::{Key, Modifier};
         self.after_ctrl_r = false;
+        self.register_prefix = None;
         self.last_char = None;
         let typing_key = matches!(
             input.key,
@@ -2967,11 +2991,7 @@ const SKIP_CASES: &[(Skip, &str, &str)] = &[
     (Skip::ArrowThenDot, "|ab\n", "ix<Left>y<Esc>."),
     (Skip::RegisterThenDot, "|ab\n", "i<C-r>\"<Esc>lyl."),
     (Skip::WholeLinesFromVisualThenDot, "|ab\ncd\n", "vlX."),
-    (
-        Skip::LiteralRegisterWithNewline,
-        "|ab\n",
-        "yyo<C-r><C-r>\"<Esc>",
-    ),
+    (Skip::LinewiseRegister, "|ab\n", "\"ayyo<C-r>a<Esc>"),
     (Skip::CountedVisualDot, "|abcdefghijkl\n", "vlx3."),
     (Skip::EmptyChangeOnEmptyLine, "ab\n|\n", "kyljC<C-r>\"<Esc>"),
     (Skip::ColumnInCountedInsert, " \n|\n", "2i  <Up>x<Esc>"),
@@ -3002,7 +3022,7 @@ const SKIP_CASES: &[(Skip, &str, &str)] = &[
         "|a\n",
         "A<C-o>0-<Esc>",
     ),
-    (Skip::TypedRegister, "|ab\n", "yyo<C-r>\"<Esc>"),
+    (Skip::TypedRegister, "|ab\ncd\n", "vjyo<C-r>\"<Esc>"),
     (Skip::KeysAfterUndo, "a|b\n", "ix<C-o>uy<Esc>"),
     (Skip::ShiftAfterTypedZero, "|ab\n", "I  0<C-d><Esc>"),
     (Skip::EraseAfterMovedStart, "|abc!\n", "ix<End>-<C-w><Esc>"),
