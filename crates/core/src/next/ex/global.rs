@@ -41,18 +41,19 @@ pub(super) fn parse(
         return None;
     }
     let (pattern, command) = pattern_and_rest(&spec[delimiter.len_utf8()..], delimiter);
-    let command = command?.trim_matches(is_space);
+    // 終わりの空白は、中の `:norm` のキーに残す
+    let command = command?.trim_start_matches(is_space);
     let matching = if invert {
         Matching::NotMatching
     } else {
         Matching::Matching
     };
     // コマンドがなければ Vim は一致した行を並べて見せる（`:p`）。zz では読めないコマンドにする
-    if command.is_empty() {
+    if command.trim_end_matches(is_space).is_empty() {
         return None;
     }
     let command = match parse_ex(command, &anywhere(scene)) {
-        _ if matches!(command, "d" | "delete") => GlobalCommand::Delete,
+        _ if matches!(command.trim_end_matches(is_space), "d" | "delete") => GlobalCommand::Delete,
         Ok(ExCommand::Normal { lines: None, keys }) => GlobalCommand::Normal(keys),
         Ok(_) => GlobalCommand::Ex(command.into()),
         Err(_) => return None,

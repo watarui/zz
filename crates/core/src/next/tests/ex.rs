@@ -440,6 +440,11 @@ cases! {
     normal_skips_the_rest_of_a_failed_line: "|ab\nb", ":%norm fbD<CR>" => "a\n|b";
     normal_on_the_selected_lines: "|a\nb\nc", "Vj:norm x<CR>" => "\n|\nc";
     normal_with_a_bang: "|ab\nc", ":norm! x<CR>" => "|b\nc";
+    normal_keeps_the_trailing_spaces: "|ab", ":norm Ax <CR>" => "abx| ";
+    normal_skips_every_leading_space: "|ab", ":norm  ix<CR>" => "|xab";
+    normal_with_a_bang_skips_every_leading_space: "|ab", ":norm!  ix<CR>" => "|xab";
+    normal_on_a_range_keeps_the_trailing_spaces: "|ab\ncd", ":%norm Ax <CR>" => "abx \ncdx| ";
+    global_normal_keeps_the_trailing_spaces: "|ab\ncd", ":g/a/norm Ax <CR>" => "abx| \ncd";
     repeat_the_last_ex: "|a\nb\nc\nd", ":norm Ax<CR>j@:j@@" => "ax\nbx\nc|x\nd";
     repeat_a_normal_from_visual_on_the_selected_lines: "|a\nb\nc\nd", "Vj:norm Ax<CR>G@:" => "axx\nbx|x\nc\nd";
 }

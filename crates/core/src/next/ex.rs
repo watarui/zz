@@ -295,10 +295,12 @@ impl<'a> Scene<'a> {
 /// 打った Ex コマンド `input` を、今の様子 `scene` で読む。読めなければ、そのわけの知らせ（E492・E16・E20・
 /// E481・E140・E134。どれも Neovim と同じ順で決める）
 pub fn parse(input: &str, scene: &Scene<'_>) -> Result<ExCommand, Notice> {
-    let trimmed = input.trim_matches(is_space);
-    checked(trimmed, scene).map_err(|error| error.notice(trimmed))
+    // 終わりの空白は、`:norm` のキーに残す（ほかのコマンドは読むときに飛ばす）
+    let trimmed = input.trim_start_matches(is_space);
+    checked(trimmed, scene).map_err(|error| error.notice(trimmed.trim_end_matches(is_space)))
 }
 
+/// `trimmed` は前の空白を除いた入力（終わりの空白は残す）
 fn checked(trimmed: &str, scene: &Scene<'_>) -> Result<ExCommand, ParseError> {
     let (explicit, rest) = parse_range(trimmed, scene)?;
     let command = parse_body(trimmed, explicit.clone(), rest, scene).ok_or(ParseError::Unknown)?;
@@ -348,7 +350,7 @@ fn checked(trimmed: &str, scene: &Scene<'_>) -> Result<ExCommand, ParseError> {
 }
 
 /// 範囲を読んだあとの残り（`rest`。コマンド名と引数）を読む。範囲 `explicit` は最後の行で切り詰めていない。
-/// `trimmed` は範囲を含めた入力全体。
+/// `trimmed` は範囲を含めた入力全体（前の空白は除き、終わりの空白は残す）。
 ///
 /// 受ける名前を足したら、`:` の候補の一覧（[`catalog`]）にも載せる（`ex/catalog_tests.rs` が、ここと
 /// [`parse_tabs`]・[`parse_set`] の `match name` の腕を読んで突き合わせる）
@@ -364,7 +366,9 @@ fn parse_body(
 ) -> Option<ExCommand> {
     let current = scene.current..scene.current + 1;
     let whole = 0..scene.last + 1;
-    let body = rest.trim_matches(is_space);
+    // `:norm` のキーのほかは、終わりの空白を読まない
+    let rest = rest.trim_start_matches(is_space);
+    let body = rest.trim_end_matches(is_space);
 
     if body.is_empty() {
         // 範囲だけなら、その最後の行へ動く（`:10` `:$`）
@@ -377,6 +381,8 @@ fn parse_body(
         .find(|(_, ch)| !ch.is_alphabetic())
         .map_or(body.len(), |(at, _)| at);
     let (name, after_name) = body.split_at(name_len);
+    // `:norm` のキー（`:g` の中の `:norm` も）には、終わりの空白も残す
+    let with_trailing_spaces = &rest[name_len..];
     let argument = after_name.trim_matches(is_space);
     let bare = |command: ExCommand| (argument.is_empty() || argument == "!").then_some(command);
     let app = ExCommand::App;
@@ -429,7 +435,7 @@ fn parse_body(
             what,
         }),
         "g" | "global" | "v" | "vglobal" => {
-            global::parse(name, after_name, explicit.unwrap_or(whole), scene)
+            global::parse(name, with_trailing_spaces, explicit.unwrap_or(whole), scene)
         }
         "wa" | "wall" => {
             overwrite().map(|overwrite| app(AppRequest::Tabs(TabRequest::WriteAll(overwrite))))
@@ -463,8 +469,11 @@ fn parse_body(
             before: target()?,
         }),
         "norm" | "normal" => {
-            let keys = after_name.strip_prefix('!').unwrap_or(after_name);
-            let keys = keys.strip_prefix(is_space).unwrap_or(keys);
+            // 前の空白は区切りとして飛ばし、終わりの空白はキーに残す（Neovim と同じ。`:norm Ax ` は `x ` を足す）
+            let keys = with_trailing_spaces
+                .strip_prefix('!')
+                .unwrap_or(with_trailing_spaces)
+                .trim_start_matches(is_space);
             (!keys.is_empty()).then(|| ExCommand::Normal {
                 lines: explicit,
                 keys: typed_keys(keys),
