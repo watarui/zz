@@ -13,7 +13,7 @@
 use std::collections::VecDeque;
 use std::sync::Arc;
 
-use super::renumber::Renumbering;
+use super::renumber::{LineShift, Renumbering};
 use super::state::Resume;
 use super::step::{Feed, OnFail, Origin, Queued, Rounds};
 
@@ -121,22 +121,33 @@ impl PendingLines {
         self.lines.is_empty()
     }
 
-    /// 編集に合わせて行の番号を直す（消えた行は捨てる）。変わる範囲より下の行は、少ない方の側を書き換えてずらす
+    /// 編集に合わせて行の番号を直す（消えた行は捨てる）。編集 1 つずつ、下の編集から当てる
     fn renumber(&mut self, renumbering: &Renumbering) {
-        let (span, moved) = renumbering.span();
+        for shift in renumbering.bottom_up() {
+            self.shift(shift);
+        }
+    }
+
+    /// 編集 1 つに合わせて行の番号を直す。1 行ずつ追うのは、その編集の [`LineShift::window`] の中の行だけで、その下の
+    /// 行は、上と下の少ない方の側を書き換えてずらす（下を一度にずらすときは `offset` を変える）
+    fn shift(&mut self, shift: &LineShift) {
+        let window = shift.window();
         let offset = self.offset;
         let first_at_or_after = |line: usize| {
             let line = isize::try_from(line).unwrap_or(isize::MAX);
             self.lines.partition_point(|&value| value + offset < line)
         };
-        let (low, high) = (first_at_or_after(span.start), first_at_or_after(span.end));
-        // 範囲の中の行は、1 行ずつ追う
+        let (low, high) = (
+            first_at_or_after(window.start),
+            first_at_or_after(window.end),
+        );
         let middle: Vec<Option<isize>> = (low..high)
             .map(|index| {
                 let line = usize::try_from(self.lines[index] + offset).ok()?;
-                isize::try_from(renumbering.line(line)?).ok()
+                isize::try_from(shift.line(line)?).ok()
             })
             .collect();
+        let moved = shift.moved();
         if moved != 0 {
             let len = self.lines.len();
             if len - high <= high {
@@ -325,6 +336,8 @@ impl Queue {
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
+
+    use proptest::prelude::*;
 
     use super::{Next, PLAY_LIMIT, Queue, Source};
     use crate::key::{Key, KeyInput, Millis};
@@ -577,6 +590,23 @@ mod tests {
         assert_eq!(queue.next(), Some(Next::Line(6, Source::Macro)));
     }
 
+    /// 上の行を消して最後に足す編集（`:m$`）では、間の行が 1 つ上へずれる
+    #[test]
+    fn pending_lines_between_two_edits_follow_both() {
+        let text = RopeText::new("0\n1\n2\n3\n4\n5\n");
+        let mut queue = Queue::default();
+        queue.push(vec![lines("", &[2, 3, 4, 5])], Source::Pressed, None);
+        let edits = [Edit::new(12..12, "1\n"), Edit::new(2..4, "")];
+        queue.renumber(&Renumbering::new(&edits, &text));
+        let mut started = Vec::new();
+        while let Some(next) = queue.next() {
+            if let Next::Line(line, _) = next {
+                started.push(line);
+            }
+        }
+        assert_eq!(started, [1, 2, 3, 4]);
+    }
+
     /// 編集より下の行が多くても少なくても、同じに直る
     #[test]
     fn pending_lines_below_an_edit_shift_whichever_side_is_shorter() {
@@ -599,6 +629,69 @@ mod tests {
             }
             let expected: Vec<usize> = (0..11).collect();
             assert_eq!(started, expected, "{edited} 行目を消した");
+        }
+    }
+
+    /// 中身がどれも違う行のテキスト（`l0` `l1` …）
+    fn distinct_lines(count: usize) -> String {
+        let mut text = (0..count)
+            .map(|line| format!("l{line}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        text.push('\n');
+        text
+    }
+
+    /// 重ならず、くっつかない（間に 1 バイト以上ある）編集
+    fn edits(len: usize) -> impl Strategy<Value = Vec<Edit>> {
+        let texts = prop::sample::select(&["", "\n", "x", "x\n", "\ny", "a\nb\n"][..]);
+        prop::collection::vec((0..=len, 0..4usize, texts), 0..4).prop_map(move |picked| {
+            let mut edits: Vec<Edit> = Vec::new();
+            let mut sorted = picked;
+            sorted.sort_by_key(|(start, ..)| *start);
+            let mut free = 0;
+            for (start, length, text) in sorted {
+                let start = start.max(free);
+                let end = (start + length).min(len);
+                if start > len || start > end {
+                    break;
+                }
+                edits.push(Edit::new(start..end, text));
+                free = end + 1;
+            }
+            edits
+        })
+    }
+
+    proptest! {
+        /// 編集ごとに直した、まだ流していない行は、1 行ずつ [`Renumbering::line`] で追った行と同じ（消えた行は
+        /// 飛ばす）
+        #[test]
+        fn pending_lines_equal_following_each_line(
+            count in 1usize..12,
+            pending in prop::collection::btree_set(0usize..12, 0..12),
+            edits in edits(30),
+        ) {
+            let text = distinct_lines(count);
+            let len = text.len();
+            let edits: Vec<Edit> = edits.into_iter().filter(|edit| edit.range.end <= len).collect();
+            let rope = RopeText::new(&text);
+            let pending: Vec<usize> = pending.into_iter().filter(|&line| line < count).collect();
+            let renumbering = Renumbering::new(&edits, &rope);
+            let expected: Vec<usize> = pending
+                .iter()
+                .filter_map(|&line| renumbering.line(line))
+                .collect();
+            let mut queue = Queue::default();
+            queue.push(vec![lines("", &pending)], Source::Pressed, None);
+            queue.renumber(&renumbering);
+            let mut started = Vec::new();
+            while let Some(next) = queue.next() {
+                if let Next::Line(line, _) = next {
+                    started.push(line);
+                }
+            }
+            prop_assert_eq!(started, expected, "{:?}", edits);
         }
     }
 }

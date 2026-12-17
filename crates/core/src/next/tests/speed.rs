@@ -72,3 +72,15 @@ fn global_move_to_the_top() {
 fn global_substitute() {
     measure(&same("x"), "g/x/s/x/y/");
 }
+
+#[test]
+#[ignore = "時間を測る（リリースビルドで手で動かす）"]
+fn global_move_to_the_end() {
+    // 最後の行だけ一致させず、全部を動かしたあとのテキストを前と変える
+    let numbered = (1..LINES)
+        .map(|line| format!("x{line}"))
+        .collect::<Vec<_>>()
+        .join("\n")
+        + "\na\n";
+    measure(&numbered, "g/x/m$");
+}

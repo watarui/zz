@@ -35,7 +35,7 @@ pub(super) struct Renumbering {
 
 /// 行の数を変える編集 1 つ
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct LineShift {
+pub(super) struct LineShift {
     /// 頭の行（s）
     first: usize,
     /// 終わりの行（e）
@@ -139,6 +139,25 @@ impl LineShift {
         })
     }
 
+    /// 1 行ずつ確かめる行（頭の行から、どれも `moved` だけずれる行の前まで）
+    pub(super) fn window(&self) -> Range<usize> {
+        self.first..self.threshold().max(self.first)
+    }
+
+    /// [`Self::window`] より下の行がずれる数
+    pub(super) const fn moved(&self) -> isize {
+        self.moved
+    }
+
+    /// この編集 1 つだけで、編集の前の行 `line` が、編集のあとにどの行になるか（消えたか、前の行につながったら
+    /// `None`）
+    pub(super) fn line(&self, line: usize) -> Option<usize> {
+        match self.effect(line) {
+            Effect::Shift(moved) => line.checked_add_signed(moved),
+            Effect::Removed | Effect::Joined { .. } => None,
+        }
+    }
+
     /// これより下の行（この行も）は、どれも `moved` だけずれる
     const fn threshold(&self) -> usize {
         match self.shape {
@@ -181,22 +200,15 @@ impl Renumbering {
         self.shifts.is_empty()
     }
 
-    /// 1 行ずつ確かめる行の範囲と、その下の行のずれ（この範囲より上の行は変わらない）
-    pub(super) fn span(&self) -> (Range<usize>, isize) {
-        let low = self.shifts.first().map_or(0, |shift| shift.first);
-        let high = self
-            .shifts
-            .iter()
-            .map(LineShift::threshold)
-            .max()
-            .unwrap_or(0);
-        (
-            low..high.max(low),
-            self.shifts.iter().map(|shift| shift.moved).sum(),
-        )
+    /// 編集 1 つずつの行の変え方を、下の編集から順に。この順に 1 つずつ当てると、どの編集も、それより上の行を
+    /// 変えないので、まだ当てていない編集の行の番号は、当てる前のテキストのまま読める（行ごとの枠の行の列を、
+    /// 編集ごとに直すため。間の行を 1 行ずつ追わずに済む）
+    pub(super) fn bottom_up(&self) -> impl Iterator<Item = &LineShift> {
+        self.shifts.iter().rev()
     }
 
     /// 編集の前の行 `line` が、編集のあとにどの行になるか（消えたか、前の行につながったら `None`）
+    #[cfg(test)]
     pub(super) fn line(&self, line: usize) -> Option<usize> {
         match self.fate(line, 0) {
             Fate::Line(line) => Some(line),
