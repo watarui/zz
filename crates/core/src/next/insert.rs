@@ -527,7 +527,8 @@ impl Keyed<'_> {
     }
 
     /// Backspace: 1 文字消す（行頭なら前の行とつなぐ）。字下げの中なら、1 つ前の字下げの幅の倍数の列まで消す
-    /// （Neovim の 'smarttab'。タブを消して行き過ぎたら空白で埋める）
+    /// （Neovim の 'smarttab'。タブを消して行き過ぎたら空白で埋める）。何も打っていない字下げを行頭まで消したら、
+    /// そのあと `Ctrl-T` で入れた字下げは打ったものになる（Neovim と同じ）
     fn backspace(&self, caret: Caret) -> Edited {
         let text = self.text;
         if caret.at == 0 {
@@ -537,11 +538,12 @@ impl Keyed<'_> {
             let tab_width = self.vim.settings.tab_width;
             let fill = " ".repeat(target.saturating_sub(text.display_column(from, tab_width)));
             let at = from + fill.len();
+            let line_start = text.line_range(text.line_of(at)).start;
             return Edited {
                 caret: Caret {
                     at,
                     start: caret.start.min(at),
-                    ..caret
+                    blank: caret.blank.filter(|_| at > line_start),
                 },
                 edit: Some(Edit::new(from..caret.at, fill)),
             };

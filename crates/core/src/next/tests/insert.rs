@@ -51,6 +51,8 @@ cases! {
     ctrl_t_indents_the_line: "  |ab\n", "ix<C-t>y<Esc>" => "    x|yab\n";
     ctrl_d_outdents_the_line: "      a|b\n", "a<C-d>x<Esc>" => "    ab|x\n";
     ctrl_t_on_an_untouched_indent: "  |ab\n", "o<C-t><Esc>" => "  ab\n|\n";
+    ctrl_t_after_erasing_the_auto_indent: "  |ab\n", "o<BS><C-t><Esc>" => "  ab\n   | \n";
+    ctrl_t_after_erasing_part_of_the_auto_indent: "        |ab\n", "o<BS><C-t><Esc>" => "        ab\n|\n";
     ctrl_u_after_ctrl_t_stops_at_the_shifted_start: "|ab\n", "A-<C-t><C-u>x<Esc>" => "    ab|x\n";
     ctrl_y_copies_the_character_above: "abc\n|xy\n", "i<C-y><C-y><Esc>" => "abc\na|bxy\n";
     ctrl_y_without_a_line_above: "|ab\n", "i<C-y>x<Esc>" => "|xab\n";
