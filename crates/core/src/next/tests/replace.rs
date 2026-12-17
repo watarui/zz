@@ -74,3 +74,27 @@ fn an_escape_sequence_leaves_replace_like_escape() {
     vim.keys("Rjk");
     assert_eq!(vim.marked(), "|abcd\n");
 }
+
+/// Enter で足した、何も打っていない字下げは、`jk` で抜けても消す（Esc と同じ。Neovim の Esc も消す）
+#[test]
+fn an_escape_sequence_after_enter_drops_the_untouched_indent() {
+    let settings = crate::next::state::Settings {
+        escape_sequences: vec![crate::config::EscapeSequence::new('j', 'k')],
+        ..crate::next::state::Settings::default()
+    };
+    let mut vim = Harness::with_settings("  qux 4|1\n", settings);
+    vim.keys("Ra<CR>jk");
+    assert_eq!(vim.marked(), "  qux 4a\n|\n");
+}
+
+/// 行の途中の Enter のあとの `jk` は、字下げを残す（Esc と同じ。Neovim の Esc も残す）
+#[test]
+fn an_escape_sequence_after_enter_in_the_middle_keeps_the_indent() {
+    let settings = crate::next::state::Settings {
+        escape_sequences: vec![crate::config::EscapeSequence::new('j', 'k')],
+        ..crate::next::state::Settings::default()
+    };
+    let mut vim = Harness::with_settings("  qux 4|1\n", settings);
+    vim.keys("R<CR>jk");
+    assert_eq!(vim.marked(), "  qux 4\n | 1\n");
+}

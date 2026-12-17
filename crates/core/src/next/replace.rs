@@ -174,10 +174,15 @@ impl Keyed<'_> {
         stack: Vec<Replaced>,
         awaiting: Awaiting,
     ) -> Step {
+        // 抜ける 2 文字の 1 文字目は、まだ打ったことにしない（何も打っていない字下げを、`jk` で抜けても消す）
+        let blank = match awaiting {
+            Awaiting::Escape(..) => self.typing.blank,
+            _ => None,
+        };
         let caret = Caret {
             at,
             start: self.typing.start.min(at),
-            blank: None,
+            blank,
         };
         let edit = Edit::new(range, inserted);
         let mut step = self.stay(vec![edit], &[caret], TypingKind::Replace(stack), awaiting);
