@@ -158,8 +158,8 @@ pub(in crate::next) fn replacement(replacement: &str) -> Replacement {
 /// それで読み直す）。空でなければ Vim の読み方で読む（読めなければ E383）。同じパターンを前の置換か直前の検索で
 /// 組み立ててあれば、それを使う（`:g` の中の `:s` は行ごとに読むので、正規表現を行ごとに組み立て直さない）。
 ///
-/// 使ったパターンを直前の検索として覚え、強調も出す（そのあとの `n` で探せる。向きとオフセットは変えない。Vim と
-/// 同じ）
+/// 使ったパターンを直前の検索として覚え、強調も出す（そのあとの `n` で探せる。向きとオフセットは変えず、フラグの
+/// `i` `I` は残さない。Vim と同じ）
 pub(super) fn pattern(
     vim: &Vim,
     source: &str,
@@ -186,11 +186,22 @@ pub(super) fn pattern(
     } else {
         built(vim, source, Syntax::Regex, case, step)?
     };
+    // フラグの `i` `I` は直前の検索に残さない（`n` は設定の `ignorecase` `smartcase` で探す。Neovim と同じ）
+    let searched = match case {
+        CaseRule::Options => built.clone(),
+        CaseRule::IgnoreCase | CaseRule::Fixed(_) => self::built(
+            vim,
+            built.source(),
+            built.reading().syntax,
+            CaseRule::Options,
+            step,
+        )?,
+    };
     let shown =
-        last.is_some_and(|last| last.pattern == built && last.highlight == Highlight::Shown);
+        last.is_some_and(|last| last.pattern == searched && last.highlight == Highlight::Shown);
     if !shown {
         step.remember.push(Remember::Search(LastSearch {
-            pattern: built.clone(),
+            pattern: searched,
             direction: last.map_or(Direction::Forward, |last| last.direction),
             offset: last.map_or_default(|last| last.offset),
             highlight: Highlight::Shown,

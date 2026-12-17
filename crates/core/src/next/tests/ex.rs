@@ -263,6 +263,13 @@ fn a_pattern_that_cannot_be_read_fails() {
     assert_eq!(vim.messages.len(), 1);
 }
 
+// `:s` のフラグの `i` `I` は、直前の検索に残らない（`n` は `ignorecase` と `smartcase` で探す。Neovim と同じ）
+
+cases! {
+    next_after_a_substitute_with_the_match_case_flag_ignores_case: "|ab\nAB", ":s/a/x/I<CR>n" => "xb\n|AB";
+    next_after_a_substitute_with_the_ignore_case_flag_uses_smartcase: "|aB\nAB", ":s/B/x/i<CR>n" => "ax\nA|B";
+}
+
 /// `:s` のパターンは、直前の検索になる（`n` で探せる）
 #[test]
 fn next_finds_the_substitute_pattern() {
