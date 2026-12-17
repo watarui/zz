@@ -12,7 +12,7 @@ use super::super::state::{
     CaseRule, Highlight, LastSearch, Occurrences, SearchReading, Substitution, Syntax, Vim,
 };
 use super::super::step::{Failed, Place, Remember, Step};
-use super::super::text::VimText;
+use super::super::text::{DisplayColumn, VimText};
 use super::apply::{followed_jumps, for_each_line};
 use super::{Flags, Within, is_space};
 use crate::pattern::Direction;
@@ -278,7 +278,8 @@ pub(super) fn with_global_pattern(
 }
 
 /// `:&` `:&&` と Normal の `&`: 直前の置換を `lines` に繰り返す（なければ E33）。`flags` が
-/// [`Flags::Dropped`] なら、フラグを引き継がない（1 行に 1 か所、大文字小文字は設定で読み直す）
+/// [`Flags::Dropped`] なら、フラグを引き継がない（1 行に 1 か所、大文字小文字は設定で読み直す）。`$` のあと
+/// （行末に保つ列）なら、カーソルは置き換えた行の行末
 pub(in crate::next) fn repeat_substitution(
     vim: &Vim,
     lines: &Range<usize>,
@@ -320,6 +321,17 @@ pub(in crate::next) fn repeat_substitution(
         }
     };
     substitute(vim, lines, &substitution, within, text, step);
+    // `$` で行末に保っていた列なら、置き換えた行の行末へ動き、行末に保ち続ける（Neovim と同じ。Vi に合わせた癖で、
+    // くり返すときだけ。`:g` の中では動かない）
+    if let (Within::Typed, Some(DisplayColumn::End), Place::FirstNonBlank { line }) =
+        (within, vim.column, step.place)
+    {
+        step.place = Place::Column {
+            line,
+            column: DisplayColumn::End,
+        };
+        step.column = Some(DisplayColumn::End);
+    }
 }
 
 /// `lines` の各行を `what` で置換する（1 つの `Step`）。カーソルは最後に置き換えた行（置き換えで足した改行の分だけ

@@ -206,6 +206,12 @@ fn double_ampersand_keeps_the_case_changes() {
 
 cases! {
     ampersand_after_a_global_takes_its_pattern: "|ab\nb", ":s/a/X/<CR>:g/b/norm l<CR>&" => "Xb\n|X";
+    // 直前の置換をくり返すときは、`$` で行末に保っていた列なら、置き換えた行の行末へ動く（Neovim と同じ）
+    ampersand_after_a_dollar_goes_to_the_line_end: "|ab\n", ":s/^/x/<CR>$&" => "xxa|b\n";
+    repeated_substitute_after_a_dollar_goes_to_the_line_end: "|ab\n", ":s/^/x/<CR>$:s<CR>" => "xxa|b\n";
+    repeated_substitute_after_a_dollar_keeps_the_column: "|ab\nabcd\n", ":s/^/x/<CR>$&j" => "xxab\nabc|d\n";
+    // 新しいパターンの `:s` は、`$` のあとも最初の空白でない文字へ動く
+    substitute_after_a_dollar_goes_to_the_first_non_blank: "|ab\n", ":s/^/x/<CR>$:s/^/y/<CR>" => "|yxab\n";
     ampersand_after_a_global_without_a_match_takes_its_pattern: "|ab\nb", ":s/a/X/<CR>:g/q/norm l<CR>&" => "|Xb\nb";
     ampersand_after_a_vglobal_takes_its_pattern: "|ab\nc", ":s/a/X/<CR>:v/c/norm j<CR>&" => "Xb\n|X";
     double_ampersand_after_a_global_keeps_the_flags: "|aX\nx", ":s/a/Z/i<CR>:g/X/norm l<CR>j:&&<CR>" => "ZX\n|Z";
