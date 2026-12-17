@@ -34,5 +34,6 @@ mod read_only;
 mod repeat;
 mod replace;
 mod search;
+mod speed;
 mod steps;
 mod visual;
