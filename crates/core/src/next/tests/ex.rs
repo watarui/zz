@@ -735,6 +735,14 @@ fn a_mark_on_a_deleted_last_line_without_a_newline_is_deleted() {
     assert_eq!(vim.messages, ["E20: Mark not set"]);
 }
 
+/// 改行で終わらない最後の行を消したら、その行の `''` も消える（Neovim と同じ）
+#[test]
+fn the_context_mark_on_a_deleted_last_line_is_removed() {
+    let mut vim = after("abc\nd|e", "m`:2d<CR>");
+    vim.keys("``");
+    assert_eq!(vim.marked(), "|abc");
+}
+
 #[test]
 fn a_mark_on_a_last_line_deleted_by_ex_is_deleted() {
     let mut vim = after("a\nb\n|c", "ma:d<CR>");
