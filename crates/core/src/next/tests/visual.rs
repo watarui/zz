@@ -428,6 +428,18 @@ fn block_put_pads_short_pieces_to_keep_the_columns() {
     assert_eq!(vim.marked(), "日本\n語\n|日本XY\n語  XY");
 }
 
+/// 後ろに文字のない行に矩形を回数分貼るとき、埋めないのは最後の 1 つの後ろだけで、レジスタの文字列の後ろの空白は
+/// 残す（Neovim で確かめた）
+#[test]
+fn counted_block_put_keeps_the_trailing_blanks_of_the_register() {
+    let mut vim = Harness::new("| \n");
+    vim.keys("<C-v>x2gp");
+    assert_eq!(vim.marked(), " | \n");
+    let mut vim = Harness::new("|a \nbcd\n");
+    vim.keys("<C-v>j$dk2p");
+    assert_eq!(vim.marked(), "|a  a \nbcdbcd\n");
+}
+
 /// 矩形の `p` に 1 行の文字列: 各行の矩形を同じ文字列で置き換え、消した矩形はレジスタへ
 #[test]
 fn putting_characters_over_a_block_replaces_each_line() {

@@ -112,17 +112,16 @@ impl<'a> BlockPaste<'a> {
         }
     }
 
-    /// 1 行を貼る文字列: 後ろに文字が続くなら（回数分くり返すときも）矩形の幅まで空白で埋めて、回数分くり返す
+    /// 1 行を貼る文字列: 矩形の幅まで空白で埋めて、回数分くり返す。後ろに文字が続かないなら、最後の 1 つは埋めない
+    /// （レジスタの文字列の後ろの空白は残す。Neovim と同じ）
     fn row(&self, piece: &str, follows: bool) -> String {
-        let mut one = piece.to_string();
-        if follows || self.times > 1 {
-            let own = display_width(piece, self.column, self.tab_width);
-            one.push_str(&" ".repeat(self.width.saturating_sub(own)));
+        let own = display_width(piece, self.column, self.tab_width);
+        let padded = format!("{piece}{}", " ".repeat(self.width.saturating_sub(own)));
+        if follows {
+            return padded.repeat(self.times);
         }
-        let mut all = one.repeat(self.times);
-        if !follows {
-            all.truncate(all.trim_end_matches(' ').len().max(piece.len()));
-        }
+        let mut all = padded.repeat(self.times.saturating_sub(1));
+        all.push_str(piece);
         all
     }
 
