@@ -30,7 +30,8 @@ pub(super) enum TypedRange {
 /// 越える範囲も、そのまま返す。
 ///
 /// `,` の前後の省いた行番号は今の行（`:,+1d` は `:.,.+1d`）。`;` は、後ろの行番号を前の行番号の行から数え、
-/// 後ろを省いたら前の行番号の行（`:3;+1d` は 3〜4 行目、`:3;d` は 3 行目）。どれも Neovim と同じ
+/// 後ろを省いたら前の行番号の行（`:3;+1d` は 3〜4 行目、`:3;d` は 3 行目）。3 つ以上の行番号は、最後の 2 つを
+/// 範囲にする（`:1,2,3d` は 2〜3 行目。Visual から開いた `:'<,'>` の後ろに打った範囲も）。どれも Neovim と同じ
 pub(super) fn parse_range<'a>(
     input: &'a str,
     scene: &Scene<'_>,
@@ -39,27 +40,31 @@ pub(super) fn parse_range<'a>(
         return Ok((Some(TypedRange::Lines(0..scene.last + 1)), rest));
     }
     let current = Ok(scene.current + 1);
-    let (first, rest) = match address(input, scene) {
+    let (mut last, mut rest) = match address(input, scene) {
         Some(found) => found,
         None if input.starts_with([',', ';']) => (current, input),
         None => return Ok((None, input)),
     };
-    let (last, rest) = if let Some(after) = rest.strip_prefix(',') {
-        address(after, scene).unwrap_or((current, after))
-    } else if let Some(after) = rest.strip_prefix(';') {
-        // 前の行番号が行にならなければ、範囲は E16 になるので、後ろはどこから数えてもよい（印だけを確かめる）
-        let from_first = Scene {
-            current: match first {
-                Ok(line) => line.saturating_sub(1),
-                Err(Unresolved::MarkNotSet) => return Err(ParseError::MarkNotSet),
-                Err(Unresolved::NotALine) => 0,
-            },
-            ..scene.clone()
+    let mut first = last;
+    // `;` で数え始める行を、後ろの行番号すべてに残す（Neovim はカーソルを動かす）
+    let mut here = scene.clone();
+    loop {
+        // 範囲から落ちる行番号の印も確かめる（Neovim は読むたびに E20 で断る）
+        if last == Err(Unresolved::MarkNotSet) {
+            return Err(ParseError::MarkNotSet);
+        }
+        let next = if let Some(after) = rest.strip_prefix(',') {
+            address(after, &here).unwrap_or((Ok(here.current + 1), after))
+        } else if let Some(after) = rest.strip_prefix(';') {
+            // 前の行番号が行にならなければ、範囲はたいてい E16 になるので、後ろは先頭の行から数える
+            here.current = last.map_or(0, |line| line.saturating_sub(1));
+            address(after, &here).unwrap_or((last, after))
+        } else {
+            break;
         };
-        address(after, &from_first).unwrap_or((first, after))
-    } else {
-        (first, rest)
-    };
+        first = last;
+        (last, rest) = next;
+    }
     let range = match (first, last) {
         (Err(Unresolved::MarkNotSet), _) | (_, Err(Unresolved::MarkNotSet)) => {
             return Err(ParseError::MarkNotSet);

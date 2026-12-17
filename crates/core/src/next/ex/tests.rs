@@ -99,6 +99,9 @@ reads! {
     numbers_after_an_address_add_up: ".1+1d" at (4, 9) => Ok(ExCommand::Delete(6..7));
     a_bare_plus_goes_to_the_next_line: "+" at (4, 9) => Ok(ExCommand::Goto(5));
     an_omitted_first_address_is_the_cursor_line: ",+1d" at (4, 9) => Ok(ExCommand::Delete(4..6));
+    the_last_two_of_three_addresses_are_the_range: "1,2,3d" at (4, 9) => Ok(ExCommand::Delete(1..3));
+    a_semicolon_counts_the_third_address_from_the_second: "1,3;+1d" at (4, 9) => Ok(ExCommand::Delete(2..4));
+    the_last_two_of_four_addresses_are_the_range: "1,2,3,5d" at (4, 9) => Ok(ExCommand::Delete(2..5));
     both_omitted_addresses_are_the_cursor_line: ",d" at (4, 9) => Ok(ExCommand::Delete(4..5));
     an_omitted_first_address_before_the_last_line: ",$d" at (4, 9) => Ok(ExCommand::Delete(4..10));
     an_omitted_second_address_is_the_cursor_line: "2,d" at (4, 9) => Ok(ExCommand::Delete(1..5));
@@ -167,6 +170,7 @@ reads_marked! {
     the_selection_end_is_its_last_line: "'>d" => Ok(ExCommand::Delete(3..4));
     a_selection_mark_takes_an_offset: "'>+1d" => Ok(ExCommand::Delete(4..5));
     a_number_after_a_mark_adds_to_it: "'>1d" => Ok(ExCommand::Delete(4..5));
+    an_address_after_the_selection_marks_ends_the_range: "'<,'>,5d" => Ok(ExCommand::Delete(3..5));
     a_selection_mark_is_a_target: "m'>" => Ok(ExCommand::Move { lines: 0..1, before: 4 });
     a_mark_alone_goes_to_its_line: "'b" => Ok(ExCommand::Goto(3));
 }
