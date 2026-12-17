@@ -63,7 +63,7 @@ impl Keyed<'_> {
     }
 
     /// Enter: Insert と同じに改行する（後ろの空白と、何も打っていない字下げを消し、字下げを入れる）。改行と字下げは、
-    /// BS で別々に消す（`Ctrl-U` は字下げだけを消す）
+    /// BS で別々に消す（字下げの中の BS は、ずらす幅の倍数の列まで戻す。`Ctrl-U` は字下げだけを消す）
     fn break_line_over(&self, replaced: &[Replaced]) -> Step {
         let caret = Caret {
             at: self.vim.cursor,
@@ -73,12 +73,19 @@ impl Keyed<'_> {
         let moved = self.break_line(caret);
         let mut stack = replaced.to_vec();
         // 消した字下げは、Enter で足したもの
-        if untouched_before(self.text, caret).is_some()
-            && matches!(stack.last(), Some(Replaced::Added(_)))
-        {
-            stack.pop();
+        if let Some(untouched) = untouched_before(self.text, caret) {
+            let mut left = untouched.len();
+            while left > 0
+                && let Some(&Replaced::Added(length)) = stack.last()
+            {
+                left = left.saturating_sub(length);
+                stack.pop();
+            }
         }
-        let indent = moved.edit.as_ref().map_or(0, |edit| edit.text.len() - 1);
+        let indent = moved
+            .edit
+            .as_ref()
+            .map_or("", |edit| edit.text.get(1..).unwrap_or_default());
         // カーソルの後ろで消した空白は、改行が上書きしたものとして覚え、BS で改行を消すときに戻す（Neovim と同じ）
         let dropped = moved.edit.as_ref().map_or_else(String::new, |edit| {
             self.text.substring(caret.at..edit.range.end.max(caret.at))
@@ -88,9 +95,12 @@ impl Keyed<'_> {
         } else {
             Replaced::Over(dropped)
         });
-        if indent > 0 {
-            stack.push(Replaced::Added(indent));
-        }
+        // 字下げは 1 文字ずつ足したものとして覚え、BS でずらす幅の倍数の列まで戻せるようにする（Neovim と同じ）
+        stack.extend(
+            indent
+                .graphemes(true)
+                .map(|grapheme| Replaced::Added(grapheme.len())),
+        );
         let mut step = self.stay(
             moved.edit.into_iter().collect(),
             &[moved.caret],

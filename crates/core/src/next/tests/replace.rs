@@ -11,6 +11,9 @@ cases! {
     backspace_removes_a_line_break: "|abc\n", "Rx<CR>y<BS><BS>z<Esc>" => "x|zc\n";
     backspace_over_a_line_break_restores_the_dropped_blanks: "'s'| !?\n", "R<CR><BS><Esc>" => "'s|' !?\n";
     backspace_over_the_indent_and_a_line_break_restores_the_dropped_blanks: "  a|b  cd\n", "Rx<CR><BS><BS><Esc>" => "  a|x  cd\n";
+    // Enter で入れた字下げの中でも、BS はずらす幅の倍数の列まで戻す（Neovim と同じ）
+    backspace_in_the_indent_of_a_line_break_goes_back_a_shift_width: "      a|bc\n", "R<CR><BS>x<Esc>" => "      a\n    |xc\n";
+    backspace_twice_in_the_indent_of_a_line_break_removes_it: "      a|bc\n", "R<CR><BS><BS>x<Esc>" => "      a\n|xc\n";
     r_with_a_count_overwrites_again: "|abcdef\n", "2Rxy<Esc>" => "xyx|yef\n";
     backspace_removes_appended_characters: "|abc\n", "Rxyzw<BS><BS><BS><BS><BS>q<Esc>" => "|qbc\n";
     an_arrow_restarts_replacing: "|abc\n", "lR<Left>x<Esc>" => "|xbc\n";
