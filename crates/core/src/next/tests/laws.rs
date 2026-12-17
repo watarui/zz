@@ -20,126 +20,21 @@ use crate::next::text::VimText;
 use crate::text::RopeText;
 
 /// コマンドを作るキーのかけら: Normal・Visual のコマンドと、打つモードのキーと `.` と、検索とコマンドラインの
-/// キーと、Ex コマンド（`u` `U` `Ctrl-R` `:u` は除く。戻す法則で数を合わせるため）
+/// キー（`u` `U` `Ctrl-R` は除く。戻す法則で数を合わせるため）
 const KEYS: &[&str] = &[
-    "h",
-    "j",
-    "k",
-    "l",
-    "w",
-    "b",
-    "e",
-    "W",
-    "0",
-    "$",
-    "^",
-    "gg",
-    "G",
-    "}",
-    "{",
-    "%",
-    "fa",
-    "t(",
-    ";",
-    ",",
-    "d",
-    "c",
-    "y",
-    "dd",
-    "cc",
-    "yy",
-    ">",
-    "<",
-    ">>",
-    "<<",
-    "g~",
-    "gu",
-    "gU",
-    "x",
-    "X",
-    "D",
-    "C",
-    "s",
-    "p",
-    "P",
-    "gp",
-    "gP",
-    "ra",
-    "r<CR>",
-    "~",
-    "J",
-    "gJ",
-    "<C-a>",
-    "<C-x>",
-    "]<Space>",
-    "[<Space>",
-    "iw",
-    "aw",
-    "i(",
-    "a(",
-    "i\"",
-    "a\"",
-    "ip",
-    "ap",
-    "it",
-    "il",
-    "al",
-    "v",
-    "V",
-    "<C-v>",
-    "o",
-    "O",
-    "gv",
-    "<Esc>",
-    "2",
-    "3",
-    "\"a",
-    "\"_",
-    "ma",
-    "'a",
-    "`a",
-    "''",
-    "<C-o>",
-    "i",
-    "a",
-    "A",
-    "I",
-    "gI",
-    "gi",
-    "S",
-    "R",
-    ".",
-    "<CR>",
-    "<BS>",
-    "<Del>",
-    "<Tab>",
-    "<Left>",
-    "<Right>",
-    "<Up>",
-    "<Down>",
-    "<Home>",
-    "<End>",
-    "<C-w>",
-    "<C-t>",
-    "<C-d>",
-    "<C-y>",
-    "/",
-    "?",
-    "/a<CR>",
-    "?b<CR>",
-    "/a/e<CR>",
-    "/\\n<CR>",
-    "/(<CR>",
-    "n",
-    "N",
-    "*",
-    "#",
-    "g*",
-    "gn",
-    "gN",
-    "<C-l>",
-    ":",
-    "<C-u>",
+    "h", "j", "k", "l", "w", "b", "e", "W", "0", "$", "^", "gg", "G", "}", "{", "%", "fa", "t(",
+    ";", ",", "d", "c", "y", "dd", "cc", "yy", ">", "<", ">>", "<<", "g~", "gu", "gU", "x", "X",
+    "D", "C", "s", "p", "P", "gp", "gP", "ra", "r<CR>", "~", "J", "gJ", "<C-a>", "<C-x>",
+    "]<Space>", "[<Space>", "iw", "aw", "i(", "a(", "i\"", "a\"", "ip", "ap", "it", "il", "al",
+    "v", "V", "<C-v>", "o", "O", "gv", "<Esc>", "2", "3", "\"a", "\"_", "ma", "'a", "`a", "''",
+    "<C-o>", "i", "a", "A", "I", "gI", "gi", "S", "R", ".", "<CR>", "<BS>", "<Del>", "<Tab>",
+    "<Left>", "<Right>", "<Up>", "<Down>", "<Home>", "<End>", "<C-w>", "<C-t>", "<C-d>", "<C-y>",
+    "/", "?", "/a<CR>", "?b<CR>", "/a/e<CR>", "/\\n<CR>", "/(<CR>", "n", "N", "*", "#", "g*", "gn",
+    "gN", "<C-l>", ":", "<C-u>",
+];
+
+/// Ex コマンドのキー（`:u` は除く。戻す法則で数を合わせるため）
+const EX_KEYS: &[&str] = &[
     ":2,3d<CR>",
     ":%s/a/b/g<CR>",
     ":s/b/x<CR>",
@@ -158,8 +53,13 @@ const KEYS: &[&str] = &[
     ":'<,'>s/a/(&)/<CR>",
 ];
 
+/// コマンドを作るキーのかけら（[`KEYS`] と [`EX_KEYS`]）
+fn any_key() -> impl Strategy<Value = &'static str> {
+    prop::sample::select([KEYS, EX_KEYS].concat())
+}
+
 fn keys() -> impl Strategy<Value = Vec<&'static str>> {
-    prop::collection::vec(prop::sample::select(KEYS), 0..16)
+    prop::collection::vec(any_key(), 0..16)
 }
 
 /// テキストを変えない動き
@@ -210,7 +110,7 @@ const CHANGES: &[&str] = &[
 /// マクロに記録するキー（打つモードのキーは、入って打って抜けるかけら）
 fn recorded() -> impl Strategy<Value = Vec<String>> {
     let piece = prop_oneof![
-        prop::sample::select(KEYS).prop_map(str::to_string),
+        any_key().prop_map(str::to_string),
         (prop::sample::select(ENTERS), typed_keys())
             .prop_map(|(enter, typed)| format!("{enter}{}<Esc>", typed.concat())),
     ];
@@ -462,7 +362,7 @@ proptest! {
 
     /// `execute` は Vim もテキストも書き換えず、同じものからは同じ値を返す
     #[test]
-    fn execute_is_pure(text in text(), keys in keys(), command in prop::sample::select(KEYS)) {
+    fn execute_is_pure(text in text(), keys in keys(), command in any_key()) {
         let mut vim = Harness::new(&format!("|{text}"));
         for key in keys {
             vim.keys(key);
@@ -919,7 +819,7 @@ proptest! {
     fn read_only_changes_nothing(
         text in text(),
         keys in prop::collection::vec(
-            prop::sample::select(READ_ONLY_KEYS),
+            prop::sample::select([READ_ONLY_KEYS, READ_ONLY_EX_KEYS].concat()),
             0..16,
         ),
     ) {
@@ -951,75 +851,18 @@ const PATTERN_PIECES: &[&str] = &[
     "a", "b", " ", "/", "e", "+1", "(", ".", "\\n", "e\u{301}", "<",
 ];
 
-/// 読み取り専用の法則のキー: [`KEYS`] からヤンクを除き、元に戻す・やり直す・マクロを足したもの
+/// 読み取り専用の法則のキー: [`KEYS`] からヤンクを除き、元に戻す・やり直す・マクロを足したもの（Ex は
+/// [`READ_ONLY_EX_KEYS`]）
 const READ_ONLY_KEYS: &[&str] = &[
-    "h",
-    "j",
-    "w",
-    "$",
-    "G",
-    "d",
-    "c",
-    "dd",
-    "cc",
-    ">>",
-    "g~",
-    "x",
-    "D",
-    "C",
-    "s",
-    "p",
-    "P",
-    "ra",
-    "~",
-    "J",
-    "<C-a>",
-    "iw",
-    "ip",
-    "v",
-    "V",
-    "<C-v>",
-    "o",
-    "O",
-    "gv",
-    "<Esc>",
-    "2",
-    "\"a",
-    "<C-o>",
-    "i",
-    "a",
-    "A",
-    "I",
-    "gi",
-    "S",
-    "R",
-    ".",
-    "<CR>",
-    "<BS>",
-    "<Del>",
-    "<C-w>",
-    "<C-t>",
-    "<C-d>",
-    "u",
-    "U",
-    "<C-r>",
-    "qa",
-    "q",
-    "@a",
-    "@@",
-    "/a<CR>",
-    "?b<CR>",
-    "d/a<CR>",
-    "c/b<CR>",
-    "/",
-    "n",
-    "N",
-    "dn",
-    "cgn",
-    "*",
-    "gn",
-    "<C-l>",
-    ":",
+    "h", "j", "w", "$", "G", "d", "c", "dd", "cc", ">>", "g~", "x", "D", "C", "s", "p", "P", "ra",
+    "~", "J", "<C-a>", "iw", "ip", "v", "V", "<C-v>", "o", "O", "gv", "<Esc>", "2", "\"a", "<C-o>",
+    "i", "a", "A", "I", "gi", "S", "R", ".", "<CR>", "<BS>", "<Del>", "<C-w>", "<C-t>", "<C-d>",
+    "u", "U", "<C-r>", "qa", "q", "@a", "@@", "/a<CR>", "?b<CR>", "d/a<CR>", "c/b<CR>", "/", "n",
+    "N", "dn", "cgn", "*", "gn", "<C-l>", ":",
+];
+
+/// 読み取り専用の法則の Ex コマンドのキー（テキストを変えるものと、Shell に行を入れる・`!` で流す頼み）
+const READ_ONLY_EX_KEYS: &[&str] = &[
     ":2,3d<CR>",
     ":%s/a/b/g<CR>",
     "&",

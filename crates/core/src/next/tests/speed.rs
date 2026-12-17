@@ -59,7 +59,11 @@ fn substitute_on_every_line() {
 #[test]
 #[ignore = "時間を測る（リリースビルドで手で動かす）"]
 fn global_move_to_the_top() {
-    let numbered: String = (0..LINES).map(|line| format!("{line}\n")).collect();
+    let numbered = (0..LINES)
+        .map(|line| line.to_string())
+        .collect::<Vec<_>>()
+        .join("\n")
+        + "\n";
     measure(&numbered, "g/^/m0");
 }
 
