@@ -16,6 +16,7 @@ use super::super::state::{Mode, Vim};
 use super::super::step::{Failed, Feed, OnFail, Origin, Place, Queued, Rounds, Step};
 use super::super::text::VimText;
 use super::apply::{REPORT, followed_jumps, for_each_line, removed_lines};
+use super::substitute::pattern_and_rest;
 use super::{ExCommand, GlobalCommand, Matching, Scene, Within, is_space, parse as parse_ex};
 use crate::text::{Edit, RopeText};
 
@@ -36,11 +37,11 @@ pub(super) fn parse(
     };
     let spec = spec.trim_start_matches(is_space);
     let delimiter = spec.chars().next()?;
-    if delimiter.is_alphanumeric() {
+    if delimiter.is_alphanumeric() || delimiter == '\\' {
         return None;
     }
-    let (pattern, command) = spec[delimiter.len_utf8()..].split_once(delimiter)?;
-    let command = command.trim_matches(is_space);
+    let (pattern, command) = pattern_and_rest(&spec[delimiter.len_utf8()..], delimiter);
+    let command = command?.trim_matches(is_space);
     let matching = if invert {
         Matching::NotMatching
     } else {

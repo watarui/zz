@@ -355,6 +355,9 @@ cases! {
     global_substitute_goes_on_after_lines_without_a_match: "|xa\nxb\nc", ":g/x/s/a/y/<CR>" => "xy\n|xb\nc";
     global_normal_skips_the_rest_of_a_failed_line: "|xa\nxb\nxc", ":g/x/norm fbD<CR>" => "xa\nx\n|xc";
     global_with_another_delimiter: "|a\nx\nb", ":g#x#d<CR>" => "a\n|b";
+    global_pattern_with_an_escaped_delimiter: "|a/b\nc", r":g/a\/b/d<CR>" => "|c";
+    global_pattern_with_another_escaped_delimiter: "|a#b\nc", r":g#a\#b#d<CR>" => "|c";
+    global_command_keeps_its_escaped_delimiters: "|a/b\nc", r":g/a\/b/s/a\/b/x/<CR>" => "|x\nc";
 }
 
 #[test]

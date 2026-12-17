@@ -42,32 +42,10 @@ impl SubstituteArgs {
         if delimiter.is_alphanumeric() || delimiter == '\\' {
             return None;
         }
-        let mut parts: Vec<String> = Vec::new();
-        let mut current = String::new();
-        let mut escaping = false;
-        for ch in body[delimiter.len_utf8()..].chars() {
-            if escaping {
-                if ch != delimiter || parts.len() == 1 {
-                    current.push('\\');
-                }
-                current.push(ch);
-                escaping = false;
-            } else if ch == '\\' {
-                escaping = true;
-            } else if ch == delimiter && parts.len() < 2 {
-                parts.push(std::mem::take(&mut current));
-            } else {
-                current.push(ch);
-            }
-        }
-        if escaping {
-            current.push('\\');
-        }
-        parts.push(current);
-        let mut parts = parts.into_iter();
-        let pattern = parts.next()?;
-        let replacement = parts.next().unwrap_or_default();
-        let flags = parts.next().unwrap_or_default();
+        let (pattern, rest) = pattern_and_rest(&body[delimiter.len_utf8()..], delimiter);
+        let (replacement, flags) =
+            rest.map_or(("", None), |rest| split_at_delimiter(rest, delimiter));
+        let flags = flags.unwrap_or_default();
         if !flags.chars().all(|ch| "giI".contains(ch)) {
             return None;
         }
@@ -89,6 +67,45 @@ impl SubstituteArgs {
             case,
         })
     }
+}
+
+/// 区切りの文字 `delimiter` のあとの `text` から、パターン（`\` の付かない次の区切りの文字の前まで。区切りの
+/// 文字の前の `\` は外す）と、その区切りのあと（区切りがなければ `None`）を読む（`:s` と `:g` で同じ）
+pub(super) fn pattern_and_rest(text: &str, delimiter: char) -> (String, Option<&str>) {
+    let (pattern, rest) = split_at_delimiter(text, delimiter);
+    let mut unescaped = String::with_capacity(pattern.len());
+    let mut chars = pattern.chars();
+    while let Some(ch) = chars.next() {
+        if ch != '\\' {
+            unescaped.push(ch);
+            continue;
+        }
+        match chars.next() {
+            Some(next) if next == delimiter => unescaped.push(next),
+            Some(next) => {
+                unescaped.push('\\');
+                unescaped.push(next);
+            }
+            None => unescaped.push('\\'),
+        }
+    }
+    (unescaped, rest)
+}
+
+/// `text` を、`\` の付かない最初の `delimiter` の前と、そのあと（なければ `None`）に分ける（`\` は次の 1 文字と
+/// 組で読む）
+fn split_at_delimiter(text: &str, delimiter: char) -> (&str, Option<&str>) {
+    let mut escaping = false;
+    for (index, ch) in text.char_indices() {
+        if escaping {
+            escaping = false;
+        } else if ch == '\\' {
+            escaping = true;
+        } else if ch == delimiter {
+            return (&text[..index], Some(&text[index + ch.len_utf8()..]));
+        }
+    }
+    (text, None)
 }
 
 /// Vim の置換文字列（Neovim の `sub-replace-special`）を読む（total function）:
