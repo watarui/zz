@@ -18,7 +18,7 @@ pub(super) const PLAY_LIMIT: usize = 100_000;
 pub(super) enum Source {
     /// `press` に渡されたキー
     Pressed,
-    /// マクロと `Ctrl-R a` で流したもの
+    /// マクロで流したもの
     Macro,
     /// `.` と回数付きの入力の残りの中で流したもの（直前の変更と `".` を書き換えない）
     Repeat,

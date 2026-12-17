@@ -15,11 +15,11 @@ use std::ops::Range;
 use unicode_segmentation::UnicodeSegmentation as _;
 
 use super::command::{RegisterName, WordKind};
-use super::state::{Awaiting, Caret, PasteAs, Typing, TypingKind, Vim};
-use super::step::{Change, Failed, Feed, Origin, Place, Queued, Remember, Seam, Step};
+use super::state::{Awaiting, Caret, Typing, TypingKind, Vim};
+use super::step::{Change, Failed, Place, Remember, Seam, Step};
 use super::text::{CharClass, DisplayColumn, VimText};
 use crate::config::TabWidth;
-use crate::key::{Key, KeyInput, Millis, Modifier};
+use crate::key::{Key, KeyInput, Modifier};
 use crate::layout::cells::grapheme_cells;
 use crate::text::{Edit, RopeText};
 use crate::transform::lists::{Around, Lists};
@@ -102,8 +102,8 @@ pub(super) fn typed(vim: &Vim, typing: &Typing, key: KeyInput, text: &RopeText) 
         text: &text,
         key,
     };
-    if let Awaiting::Register(paste) = typing.awaiting {
-        return Some(keyed.register(paste));
+    if matches!(typing.awaiting, Awaiting::Register | Awaiting::RegisterName) {
+        return Some(keyed.register());
     }
     let read = read(key)?;
     if let (Awaiting::Escape(first, at), TypingKey::Char(second)) = (typing.awaiting, read)
@@ -377,7 +377,7 @@ impl Keyed<'_> {
                 Vec::new(),
                 &self.carets(),
                 self.typing.kind.clone(),
-                Awaiting::Register(PasteAs::Keys),
+                Awaiting::Register,
             ),
             TypingKey::Arrow(arrow) => self.arrow(arrow),
             TypingKey::Char(ch) => self.insert_char(ch),
@@ -733,19 +733,17 @@ impl Keyed<'_> {
         }
     }
 
-    /// `Ctrl-R` のあとのキー: レジスタの中身を、文字のキーとして流す（`Keys`）か、そのまま入れる（`Literal`）。
-    /// `Ctrl-R` `Ctrl-O` `Ctrl-P` なら、次のレジスタをそのまま入れる。ほかのキー（Esc も）は取りやめる
-    fn register(&self, paste: PasteAs) -> Step {
+    /// `Ctrl-R` のあとのキー: レジスタの中身を、そのまま 1 つの編集で入れる（どのレジスタも。改行のあとに字下げを
+    /// 足さない）。`Ctrl-R` のすぐあとの `Ctrl-R` `Ctrl-O` `Ctrl-P` は読み捨てて、次のレジスタの名前を待つ
+    /// （`Ctrl-R Ctrl-R a` も `Ctrl-R a` と同じに入れる）。ほかのキー（Esc も）は取りやめる
+    fn register(&self) -> Step {
         let carets = self.carets();
         let kind = self.typing.kind.clone();
         let read = read(self.key);
-        if let (Some(TypingKey::Control('r' | 'o' | 'p')), PasteAs::Keys) = (read, paste) {
-            return self.stay(
-                Vec::new(),
-                &carets,
-                kind,
-                Awaiting::Register(PasteAs::Literal),
-            );
+        if let (Some(TypingKey::Control('r' | 'o' | 'p')), Awaiting::Register) =
+            (read, self.typing.awaiting)
+        {
+            return self.stay(Vec::new(), &carets, kind, Awaiting::RegisterName);
         }
         let mut step = self.stay(Vec::new(), &carets, kind, Awaiting::Nothing);
         let Some(TypingKey::Char(name)) = read else {
@@ -755,25 +753,14 @@ impl Keyed<'_> {
             step.result = Err(Failed);
             return step;
         };
-        // 空のレジスタは何も打たない（自動の字下げも、まだ打っていないまま。Neovim と同じ）
+        // 空のレジスタは何も入れない（自動の字下げも、まだ打っていないまま。Neovim と同じ）
         if content.is_empty() {
             return step;
         }
-        match paste {
-            PasteAs::Keys => {
-                step.feeds.push(Feed {
-                    items: keys_of(&content, self.key.at),
-                    times: 1,
-                    origin: Origin::Register,
-                    line: None,
-                });
-                step
-            }
-            PasteAs::Literal => self.paste(&carets, &content),
-        }
+        self.paste(&carets, &content)
     }
 
-    /// `Ctrl-R Ctrl-R a`: 中身をそのまま 1 つの編集で入れる（打つモードの記録には `Ctrl-R Ctrl-R a` を足す）
+    /// 中身をそのまま 1 つの編集で入れる（打つモードの記録には `Ctrl-R a` を足す。`.` はレジスタを読み直す）
     fn paste(&self, carets: &[Caret], content: &str) -> Step {
         let (edits, carets) = each(carets, |caret| Edited {
             edit: Some(Edit::new(caret.at..caret.at, content)),
@@ -788,8 +775,7 @@ impl Keyed<'_> {
             modifier: Modifier::Control,
             ..KeyInput::plain(Key::Char('r'), self.key.at)
         };
-        step.remember
-            .extend([control, control, self.key].map(Remember::Key));
+        step.remember.extend([control, self.key].map(Remember::Key));
         step
     }
 
@@ -807,19 +793,4 @@ impl Keyed<'_> {
                 .map_or_default(|register| register.text.clone()),
         })
     }
-}
-
-/// 文字列を、打つモードで打つキーの列にする（改行は Enter、タブは Tab）
-fn keys_of(content: &str, at: Millis) -> std::sync::Arc<[Queued]> {
-    content
-        .chars()
-        .map(|ch| {
-            let key = match ch {
-                '\n' | '\r' => Key::Enter,
-                '\t' => Key::Tab,
-                _ => Key::Char(ch),
-            };
-            Queued::Key(KeyInput::plain(key, at))
-        })
-        .collect()
 }

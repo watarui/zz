@@ -58,7 +58,7 @@ pub(super) struct Step {
     pub remember: Vec<Remember>,
     /// Shell に頼むもの
     pub effects: Vec<Effect>,
-    /// このあと続けて流すもの（`.`・`@a`・`3ix<Esc>` の残り・`Ctrl-R a`）。前から順に流す
+    /// このあと続けて流すもの（`.`・`@a`・`3ix<Esc>` の残り）。前から順に流す
     pub feeds: Vec<Feed>,
     /// 打つモードの途中で、元に戻す段を切るか
     pub seam: Seam,
@@ -91,8 +91,6 @@ pub(super) enum Queued {
 pub(super) enum Origin {
     /// マクロ（`@a`）。直前の変更を書き換える。流した回数を数えて、上限で止める
     Macro,
-    /// `Ctrl-R a`（レジスタの中身を文字のキーとして流す）
-    Register,
     /// `.` と回数付きの入力の残り（直前の変更と `".` を書き換えない）
     Repeat,
 }

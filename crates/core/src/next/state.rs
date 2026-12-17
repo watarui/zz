@@ -183,17 +183,10 @@ pub(super) enum Awaiting {
     Nothing,
     /// 抜ける 2 文字（`jk`）の 1 文字目を打った（文字と時刻）
     Escape(char, Millis),
-    /// `Ctrl-R` のあとのレジスタの名前
-    Register(PasteAs),
-}
-
-/// `Ctrl-R` で入れるレジスタの中身の入れ方
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum PasteAs {
-    /// 文字のキーとして打つ（`Ctrl-R a`）
-    Keys,
-    /// そのまま 1 つの編集で入れる（`Ctrl-R Ctrl-R a`）
-    Literal,
+    /// `Ctrl-R` のあとのキー（レジスタの名前か、`Ctrl-R` `Ctrl-O` `Ctrl-P`）
+    Register,
+    /// `Ctrl-R Ctrl-R`（`Ctrl-O` `Ctrl-P` も）のあとのレジスタの名前
+    RegisterName,
 }
 
 /// `Ctrl-O` のコマンドを終えたら、打つモードに入り直すか

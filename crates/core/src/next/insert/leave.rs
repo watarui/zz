@@ -204,7 +204,7 @@ impl Keyed<'_> {
         };
         let escape = match self.typing.awaiting {
             Awaiting::Escape(first, _) => Some(first),
-            Awaiting::Nothing | Awaiting::Register(_) => None,
+            Awaiting::Nothing | Awaiting::Register | Awaiting::RegisterName => None,
         };
         let (mut typed_end, mut stripped) = (vim.cursor, None);
         let mut first = true;

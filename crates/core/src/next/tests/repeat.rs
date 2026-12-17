@@ -42,14 +42,14 @@ cases! {
     dot_after_gv_of_lines_to_the_line_end_reaches_the_line_end: "|ab\ncd\nefgh\nijklmn\n", "vj$<Esc>gvUjj0." => "AB\nCD\n|EFGH\nIJKLMN\n";
 }
 
-/// `.` は、打った字の列と同じ（Ctrl-R の中身ではなく、入った字を打ち直す）
+/// `Ctrl-R` で入れた入力の `.` は、レジスタを読み直す（Neovim は入った文字を打ち直す。違ってよいと決めた）
 #[test]
-fn dot_types_the_text_that_was_put_by_ctrl_r() {
+fn dot_reads_the_register_of_ctrl_r_again() {
     let mut vim = Harness::new("|ab cd\n");
     vim.keys("yiwA <C-r>\"<Esc>");
-    vim.keys("yiw");
-    vim.keys("0.");
-    assert_eq!(vim.marked(), "ab cd ab a|b\n");
+    vim.keys("0wyiw");
+    vim.keys(".");
+    assert_eq!(vim.marked(), "ab cd ab c|d\n");
 }
 
 /// Visual で失敗した動きは、`.` で選び直すキーに入らない（Neovim と同じ）

@@ -69,9 +69,17 @@ cases! {
 // `Ctrl-R`
 
 cases! {
-    ctrl_r_types_the_register: "|ab cd\n", "yiwwi<C-r>\"<Esc>" => "ab a|bcd\n";
-    ctrl_r_types_a_line_register: "|ab\ncd\n", "yyjo<C-r>0<Esc>" => "ab\ncd\nab\n|\n";
+    ctrl_r_inserts_the_register: "|ab cd\n", "yiwwi<C-r>\"<Esc>" => "ab a|bcd\n";
+    ctrl_r_inserts_a_line_register: "|ab\ncd\n", "yyjo<C-r>0<Esc>" => "ab\ncd\nab\n|\n";
     ctrl_r_ctrl_r_inserts_the_register: "|ab cd\n", "yiwwi<C-r><C-r>\"<Esc>" => "ab a|bcd\n";
+    // どのレジスタも、中身をそのまま 1 つの編集で入れる（改行のあとに字下げを足さない）
+    ctrl_r_inserts_a_one_line_register_as_it_is:
+        "foo  bar\n  |x\n", "k0\"ay$jA<CR><C-r>a<Esc>" => "foo  bar\n  x\n  foo  ba|r\n";
+    ctrl_r_inserts_a_register_of_lines_as_it_is:
+        "    foo\n    bar\n  |x\n", "gg\"a2yyGA<CR><C-r>a<Esc>" => "    foo\n    bar\n  x\n      foo\n    bar\n|\n";
+    ctrl_r_inserts_a_charwise_register_with_a_newline_as_it_is:
+        "foo x\n  bar y\n  ab|cd\n", "gg0vj$h\"ayGA<CR><C-r>az<Esc>" => "foo x\n  bar y\n  abcd\n  foo x\n  bar y|z\n";
+    ctrl_r_ctrl_r_ctrl_r_cancels_the_register: "|ab\n", "\"byl\"ayli<C-r><C-r><C-r>b<Esc>" => "|bab\n";
 }
 
 // `Ctrl-O`（打っている途中で終わるものは、zz の打つモードのカーソルで書いた）

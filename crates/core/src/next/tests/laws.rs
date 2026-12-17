@@ -13,7 +13,7 @@ use crate::next::machine::{Editing, Taken};
 use crate::next::motion::Screen;
 use crate::next::parse::tests::inputs;
 use crate::next::parse::{Context, Parsed, Recording, parse};
-use crate::next::state::{Awaiting, Mode, PasteAs, Settings};
+use crate::next::state::{Awaiting, Mode, Settings};
 use crate::next::step::{Place, Step};
 use crate::next::text::VimText;
 use crate::text::RopeText;
@@ -480,8 +480,8 @@ proptest! {
     }
 
     /// 打つモードの記録（Esc で抜けたあとの直前の変更のキー）は、入ってから打ったキーのうち Vim が受けたものから、
-    /// 何もしなかった（消せず、動きもしなかった）消すキーを除き、`Ctrl-R a` をレジスタの中身の文字（改行は Enter、タブは Tab）に、
-    /// `Ctrl-R Ctrl-R a` をそのキーに置き換えたもの（空のレジスタは何も足さない）
+    /// 何もしなかった（消せず、動きもしなかった）消すキーを除き、`Ctrl-R a`（`Ctrl-R Ctrl-R a` も）を `Ctrl-R a` に
+    /// 置き換えたもの（空のレジスタは何も足さない）
     #[test]
     fn typing_records_the_keys_vim_took(
         text in text(),
@@ -508,24 +508,17 @@ proptest! {
             vim.press(input);
             let awaits_register = matches!(
                 &vim.vim.mode,
-                Mode::Typing(typing) if matches!(typing.awaiting, Awaiting::Register(_))
+                Mode::Typing(typing)
+                    if matches!(typing.awaiting, Awaiting::Register | Awaiting::RegisterName)
             );
             match awaiting {
-                Awaiting::Register(PasteAs::Keys) if !awaits_register => {
-                    expected.extend(content.chars().map(|ch| {
-                        let key = match ch {
-                            '\n' | '\r' => Key::Enter,
-                            '\t' => Key::Tab,
-                            _ => Key::Char(ch),
-                        };
-                        (key, Modifier::None)
-                    }));
-                }
-                Awaiting::Register(PasteAs::Literal) if !content.is_empty() => {
+                Awaiting::Register | Awaiting::RegisterName
+                    if !awaits_register && !content.is_empty() =>
+                {
                     let control_r = (Key::Char('r'), Modifier::Control);
-                    expected.extend([control_r, control_r, (input.key, input.modifier)]);
+                    expected.extend([control_r, (input.key, input.modifier)]);
                 }
-                Awaiting::Register(_) => {}
+                Awaiting::Register | Awaiting::RegisterName => {}
                 // `Ctrl-R`（レジスタの名前を待つ）
                 _ if awaits_register => {}
                 _ => {
