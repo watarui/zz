@@ -261,6 +261,23 @@ fn replace_with_a_line_break_at_the_end_keeps_the_column_after_the_indent() {
     assert_eq!(vim.marked(), "ab|cdef\n  x\n\n");
 }
 
+/// `r<CR>` は打つモードを抜けたときと同じく、打ち終わった所（新しい行の字下げの後ろ）を `gi` の位置として覚える
+/// （Neovim で確かめた）
+#[test]
+fn replace_with_a_line_break_remembers_where_typing_ended() {
+    let mut vim = Harness::new("  |'s'");
+    vim.keys("r<CR>gix<Esc>");
+    assert_eq!(vim.marked(), "  \n  |xs'");
+}
+
+/// 字下げを入れなかった `r<CR>` は、新しい行の頭を `gi` の位置として覚える（Neovim で確かめた）
+#[test]
+fn replace_with_a_line_break_at_the_end_remembers_the_line_start() {
+    let mut vim = Harness::new("  a|b\n");
+    vim.keys("r<CR>kgix<Esc>");
+    assert_eq!(vim.marked(), "  a\n|x\n");
+}
+
 #[test]
 fn visual_replace_keeps_line_breaks() {
     let mut vim = Harness::new("a|bc\nde");

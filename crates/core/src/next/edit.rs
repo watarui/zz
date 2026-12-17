@@ -9,6 +9,7 @@ use unicode_segmentation::UnicodeSegmentation as _;
 use super::command::{
     Command, Count, Increment, Joining, Put, PutCursor, PutSide, RegisterName, Sequence, Sign,
 };
+use super::mark::Mark;
 use super::notice::Notice;
 use super::number;
 use super::register::{Register, RegisterKind, RegisterOne, RegisterSource, Removal};
@@ -602,6 +603,11 @@ impl Vim {
                 String::new()
             };
             let at = cursor + 1 + indent.len().saturating_sub(1);
+            // 打つモードを抜けたときと同じく、打ち終わった所（新しい行の字下げの後ろ）を `gi` の位置にする
+            step.remember.push(Remember::InsertMark(Mark {
+                line: line + 1,
+                column: indent.len(),
+            }));
             step.edit(
                 text,
                 vec![Edit::new(cursor..rest, format!("\n{indent}"))],
