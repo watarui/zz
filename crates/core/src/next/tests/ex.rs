@@ -740,6 +740,14 @@ fn a_mark_on_an_empty_line_above_a_deleted_last_line_stays() {
     assert_eq!(vim.messages, [] as [&str; 0]);
 }
 
+// 空の行とつないでも、つないだ行の印は残る（Neovim で確かめた）
+
+cases! {
+    a_mark_on_a_line_joined_with_an_empty_line_stays: "|a\n\nb", "ma:j<CR>G'a" => "|a\nb";
+    a_mark_on_a_line_joined_with_an_empty_line_by_j_stays: "|a\n\nb", "maJG'a" => "|a\nb";
+    a_global_join_skips_a_line_joined_into_the_one_above: "|ab\n\n\nc", ":g/^/j<CR>" => "ab\n|c";
+}
+
 #[test]
 fn a_mark_below_a_global_delete_moves_up() {
     let mut vim = after("|x\na\nx\nb", "Gmagg:g/x/d<CR>");

@@ -12,7 +12,7 @@
 //! | s < X < e | 消える |
 //! | s = e で、範囲が空・行頭にある・足す文字列が改行で終わる（`O` `P`） | X = s は n だけ下へ |
 //! | s = e のほか（行の中の編集） | X = s はそのまま |
-//! | s < e で、範囲が行頭から行頭まで（`dd`） | s は消え、e は s + n へ |
+//! | s < e で、範囲が行頭から行頭まで、足す文字列が空か改行で終わる（`dd`） | s は消え、e は s + n へ |
 //! | s < e で、範囲が s の行末（改行）からテキストの終わりまでで、足す文字列が空（改行で終わらない最後の行を、前の行の改行ごと消す） | s は残り、s の下から e までが消える |
 //! | s < e で、範囲が行頭からテキストの終わりまでで、足す文字列が空（全部の行を消す） | s も e も消える |
 //! | s < e のほか（`J`。行末の改行を消す） | s は残り、e は s につながる（足す文字列に改行があれば消える） |
@@ -53,7 +53,7 @@ enum Shape {
     OpensAbove,
     /// s = e のほか（行の中で改行を足す）: s はそのまま
     InLine,
-    /// 行頭から行頭まで（`dd`）: s から e の前までが消え、e は s + n へ
+    /// 行頭から行頭までを、空か改行で終わる文字列で置き換える（`dd`）: s から e の前までが消え、e は s + n へ
     WholeLines,
     /// s の行末（改行）からテキストの終わりまでを空にする（改行で終わらない最後の行を、前の行の改行ごと消す）:
     /// s は残り、s の下から e までが消える
@@ -115,7 +115,11 @@ impl LineShift {
             } else {
                 Shape::InLine
             }
-        } else if start == first_start && end == last_start {
+        } else if start == first_start
+            && end == last_start
+            && (edit.text.is_empty() || edit.text.ends_with('\n'))
+        {
+            // 足す文字列が改行で終わらなければ、行を丸ごと置き換えたのでなく、空の行 e とつないだ（下の `Joins`）
             Shape::WholeLines
         } else if end == before.len()
             && edit.text.is_empty()
@@ -326,6 +330,16 @@ mod tests {
         assert_eq!(follow("a\n  b\nc", &edits, 0), Some(0));
         assert_eq!(follow("a\n  b\nc", &edits, 1), None);
         assert_eq!(follow("a\n  b\nc", &edits, 2), Some(1));
+    }
+
+    #[test]
+    fn joining_an_empty_line_keeps_the_first_line() {
+        // `J` `:j` の 1 行目（"a\n" と空の行を "a" に。範囲は行頭から次の行頭までで `dd` と同じだが、足す文字列が
+        // 改行で終わらない）
+        let edits = [Edit::new(0..2, "a")];
+        assert_eq!(follow("a\n\nc", &edits, 0), Some(0));
+        assert_eq!(follow("a\n\nc", &edits, 1), None);
+        assert_eq!(follow("a\n\nc", &edits, 2), Some(1));
     }
 
     #[test]
