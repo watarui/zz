@@ -145,7 +145,7 @@ pub enum GlobalCommand {
     /// `norm キー`（行ごとにキーを流す）
     Normal(Arc<[KeyInput]>),
     /// ほかの Ex コマンド（行ごとに、その時点のテキストで読み直して当てる）
-    Ex(Arc<str>),
+    Ex(UserText),
 }
 
 /// 検索で大文字小文字をどう扱うかの設定（Vim の `ignorecase` と `smartcase`）
@@ -340,7 +340,7 @@ fn checked(trimmed: &str, scene: &Scene<'_>) -> Result<ExCommand, ParseError> {
         command: GlobalCommand::Ex(inner),
         ..
     } = &command
-        && !global::runs(inner, scene)
+        && !global::runs(inner.as_str(), scene)
     {
         return Err(ParseError::NotInGlobal);
     }

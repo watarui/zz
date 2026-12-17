@@ -116,7 +116,9 @@ pub(super) fn global(
     let items: Arc<[Queued]> = match command {
         GlobalCommand::Delete => return delete_lines(vim, &matched, from, text, step),
         GlobalCommand::Normal(keys) => keys.iter().map(|&key| Queued::Key(key)).collect(),
-        GlobalCommand::Ex(command) => Arc::new([Queued::Ex(command, Within::Global)]),
+        GlobalCommand::Ex(command) => {
+            Arc::new([Queued::Ex(Arc::from(command.as_str()), Within::Global)])
+        }
     };
     let on_fail = if items.iter().all(|item| matches!(item, Queued::Key(_))) {
         OnFail::SkipRound
