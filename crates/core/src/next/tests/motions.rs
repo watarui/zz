@@ -372,6 +372,26 @@ fn the_jump_list_keeps_one_place_per_line() {
     assert_eq!(vim.marked(), "a\nb\nc\n|d");
 }
 
+/// 動けない `gk`（最初の段）・`gj`（最後の段）も、保つ列へ動いてから失敗する（Neovim と同じ。保つ列と
+/// カーソルの列が違うのは、`:g` で行頭へ動いたあとなど）
+fn assert_screen_row_move_goes_to_the_kept_column(keys: &str) {
+    let mut vim = Harness::new("abcd|efgh\n");
+    vim.wrap_at(80);
+    vim.keys(keys);
+    assert_eq!(vim.marked(), "abcd|efgh\n", "{keys}");
+    assert_eq!(vim.last, Taken::Failed, "{keys}");
+}
+
+#[test]
+fn gk_on_the_first_row_goes_to_the_kept_column() {
+    assert_screen_row_move_goes_to_the_kept_column(":g/a/s/q/r/<CR>gk");
+}
+
+#[test]
+fn gj_on_the_last_row_goes_to_the_kept_column() {
+    assert_screen_row_move_goes_to_the_kept_column(":g/a/s/q/r/<CR>gj");
+}
+
 #[test]
 fn screen_rows_when_long_lines_wrap() {
     let mut vim = Harness::new("|abcdefgh\nxy");

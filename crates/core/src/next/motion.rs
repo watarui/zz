@@ -250,7 +250,7 @@ impl<T: TextSource + ?Sized> Moving<'_, '_, T> {
                     };
                     return self.resolve(vertical, from, count);
                 }
-                let Some(moved) = text.screen_move(
+                let moved = text.screen_move(
                     self.screen.rows(),
                     from,
                     self.column,
@@ -258,9 +258,7 @@ impl<T: TextSource + ?Sized> Moving<'_, '_, T> {
                     direction,
                     self.mover.end(),
                     self.tab_width,
-                ) else {
-                    return Moved::Failed;
-                };
+                );
                 let column = Wanted::Set(moved.column);
                 if !moved.complete {
                     return Moved::Partly {
@@ -662,22 +660,17 @@ impl<T: TextSource + ?Sized> Moving<'_, '_, T> {
             self.mover.end(),
             self.tab_width,
         );
-        match moved {
-            Some(moved) if moved.complete => Moved::To(Reach {
+        if moved.complete {
+            Moved::To(Reach {
                 to: moved.offset,
                 kind: Reaching::Inclusive,
                 column: Wanted::Set(DisplayColumn::End),
-            }),
-            Some(moved) => Moved::Partly {
+            })
+        } else {
+            Moved::Partly {
                 to: moved.offset,
                 column: Wanted::Set(DisplayColumn::End),
-            },
-            None => Moved::Partly {
-                to: text
-                    .screen_row_bounds(self.screen.rows(), from, self.mover.end())
-                    .1,
-                column: Wanted::Set(DisplayColumn::End),
-            },
+            }
         }
     }
 

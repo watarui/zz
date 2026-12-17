@@ -33,8 +33,8 @@ impl<T: TextSource + ?Sized> VimText<'_, T> {
     /// `from` から段を `count` 個、下（`Forward`）か上へ動いた行き先。`want` は保ちたい列、`end` が
     /// [`CursorEnd::Newline`] なら行の最後の段で改行の位置にも置く（文字・矩形の Visual）。`rows` が `None` なら、どの行も 1 段。
     ///
-    /// 1 段も動けなければ（最初の段の `gk`・最後の段の `gj`）`None`。途中で端に着いたら、そこまで動いて
-    /// [`ScreenMove::complete`] を false にする（Neovim と同じく、呼び出し側が失敗にする）
+    /// 端に着いたら、そこまで動いて [`ScreenMove::complete`] を false にする（Neovim と同じく、呼び出し側が失敗に
+    /// する）。1 段も動けなければ（最初の段の `gk`・最後の段の `gj`）、今の段の保ちたい列へ動く（Neovim と同じ）
     #[expect(
         clippy::too_many_arguments,
         reason = "段で動くのに要る値をそのまま受け取る"
@@ -48,7 +48,7 @@ impl<T: TextSource + ?Sized> VimText<'_, T> {
         direction: Direction,
         end: CursorEnd,
         tab_width: TabWidth,
-    ) -> Option<ScreenMove> {
+    ) -> ScreenMove {
         let mut line = self.line(from);
         let mut line_rows = self.screen_rows(rows, line);
         let line_start = self.line_range(line).start;
@@ -95,15 +95,12 @@ impl<T: TextSource + ?Sized> VimText<'_, T> {
             }
             moved += 1;
         }
-        if moved == 0 {
-            return None;
-        }
         let (offset, column) = self.land(line, &line_rows, row, x, end, tab_width);
-        Some(ScreenMove {
+        ScreenMove {
             offset,
             column,
             complete: moved == count,
-        })
+        }
     }
 
     /// `offset` のある段の頭と、段の最後の文字（`g0` `g$`）。行の最後の段なら行の最後の文字で、`end` が
