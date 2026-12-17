@@ -394,11 +394,31 @@ fn delete_to_n_shows_the_highlight_again() {
     assert_eq!(shown("/b<CR><C-l>dn").len(), 2);
 }
 
+// ほかのコマンドは、隠した強調を出さない
+
 #[test]
-fn other_commands_keep_the_highlight_hidden() {
-    for keys in ["u", "ix<Esc>", "v<Esc>", "/<Esc>", "/a<Esc>"] {
-        assert_eq!(shown(&format!("/b<CR><C-l>{keys}")), [], "{keys}");
-    }
+fn undo_keeps_the_highlight_hidden() {
+    assert_eq!(shown("/b<CR><C-l>u"), []);
+}
+
+#[test]
+fn typing_keeps_the_highlight_hidden() {
+    assert_eq!(shown("/b<CR><C-l>ix<Esc>"), []);
+}
+
+#[test]
+fn visual_keeps_the_highlight_hidden() {
+    assert_eq!(shown("/b<CR><C-l>v<Esc>"), []);
+}
+
+#[test]
+fn an_empty_cancelled_search_keeps_the_highlight_hidden() {
+    assert_eq!(shown("/b<CR><C-l>/<Esc>"), []);
+}
+
+#[test]
+fn a_cancelled_search_keeps_the_highlight_hidden() {
+    assert_eq!(shown("/b<CR><C-l>/a<Esc>"), []);
 }
 
 #[test]
