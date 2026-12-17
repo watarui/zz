@@ -14,8 +14,10 @@ pub enum Notice {
     NoLineComment,
     /// 3 行以上をヤンクした（Neovim の 'report'）
     LinesYanked(usize),
-    /// 3 行以上を消した
+    /// 3 行以上を消した（全部の行を消したときは [`Notice::NoLinesInBuffer`]）
     FewerLines(usize),
+    /// 全部の行を消した（消した行の数によらない。Neovim と同じ）
+    NoLinesInBuffer,
     MarkNotSet,
     NothingInRegister(char),
     InvalidRegister(char),
@@ -87,6 +89,7 @@ impl fmt::Display for Notice {
             Self::LinesYanked(count) => write!(f, "{count} lines yanked"),
             Self::FewerLines(1) => f.write_str("1 line less"),
             Self::FewerLines(count) => write!(f, "{count} fewer lines"),
+            Self::NoLinesInBuffer => f.write_str("--No lines in buffer--"),
             Self::MarkNotSet => f.write_str("E20: Mark not set"),
             Self::NothingInRegister(name) => write!(f, "E353: Nothing in register {name}"),
             Self::InvalidRegister(name) => write!(f, "E354: Invalid register name: '{name}'"),

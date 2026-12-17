@@ -38,7 +38,7 @@ mod substitute;
 use address::{TypedRange, address, parse_range};
 use catalog::Ranged;
 
-pub(super) use apply::{apply, repeat_substitution};
+pub(super) use apply::{apply, removed_notice, repeat_substitution};
 pub use request::{AppRequest, InsertSource, Overwrite, TabRequest, Toggle, VimOption};
 pub use substitute::SubstituteArgs;
 

@@ -184,6 +184,22 @@ fn sort_lines(
     }
 }
 
+/// テキスト `text`（消す前）から行を `removed` 行消した知らせ。全部の行を消したら、行の数によらず行がないこと、
+/// ほかは 3 行以上なら消した行の数（Neovim と同じ）。テキストが空（0 バイト）なら知らせない（Neovim は行のない
+/// バッファでは何もしない）
+pub(in crate::next) fn removed_notice(
+    removed: usize,
+    text: &VimText<'_, RopeText>,
+) -> Option<Notice> {
+    if text.is_empty() {
+        None
+    } else if removed > text.last_line() {
+        Some(Notice::NoLinesInBuffer)
+    } else {
+        (removed > REPORT).then_some(Notice::FewerLines(removed))
+    }
+}
+
 /// `:retab`: 範囲の行のタブを空白に直す（今のタブの幅で）。幅を書いたら、Shell にタブの幅を変えるよう頼む
 fn retab(
     vim: &Vim,
@@ -319,19 +335,13 @@ fn delete(
     let removal = Removal::of(register.kind, &register.text, RegisterOne::Lines);
     step.store(None, register, RegisterSource::Delete(removal));
     let edits = removed_lines(text, first, last);
-    // 消した行の数（終わりの空の行は数えない。`dd` と同じ）
-    let removed = edits
-        .iter()
-        .map(|edit| text.substring(edit.range.clone()).matches('\n').count())
-        .sum::<usize>()
-        .min(text.last_line());
     step.edit(text, edits, Place::FirstNonBlank { line: first });
     step.column = None;
     if within == Within::Global {
         return;
     }
-    if removed > REPORT {
-        step.notify(Notice::FewerLines(removed));
+    if let Some(notice) = removed_notice(lines.len(), text) {
+        step.notify(notice);
     }
     // 飛ぶ前の位置は、消したあとのテキストの行で覚える。カーソルの行を消したなら、ジャンプリストにだけ範囲の
     // 最初の行で（Neovim は `''` を前のものに戻すが、ジャンプリストには残す）

@@ -367,6 +367,12 @@ fn global_delete_of_more_than_two_lines_says_how_many() {
 }
 
 #[test]
+fn global_delete_of_every_line_says_there_are_no_lines() {
+    let vim = after("|a\nb\nc\nd", ":g/^/d<CR>");
+    assert_eq!(vim.messages, ["--No lines in buffer--"]);
+}
+
+#[test]
 fn global_delete_stores_the_lines_in_the_unnamed_register() {
     let vim = after("|a\nx1\nb\nx2", ":g/x/d<CR>");
     assert_eq!(vim.register('"').as_deref(), Some("x2\n"));

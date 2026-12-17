@@ -127,6 +127,26 @@ fn delete_of_more_than_two_lines_says_how_many() {
     assert_eq!(harness.messages, ["3 fewer lines"]);
 }
 
+/// 全部の行を消したら、消した行の数でなく、行がないことを知らせる（Neovim と同じ。行の数によらない）
+#[test]
+fn delete_of_every_line_says_there_are_no_lines() {
+    let harness = ex("|a\nb\nc\nd", "%d");
+    assert_eq!(harness.messages, ["--No lines in buffer--"]);
+}
+
+#[test]
+fn delete_of_every_line_of_a_short_text_says_there_are_no_lines() {
+    let harness = ex("|a\nb\n", "%d");
+    assert_eq!(harness.messages, ["--No lines in buffer--"]);
+}
+
+/// 空の 1 行だけのテキストの `:d` は、テキストを変えないが、行がないことを知らせる（Neovim と同じ）
+#[test]
+fn delete_on_the_only_empty_line_says_there_are_no_lines() {
+    let harness = ex("|\n", "d");
+    assert_eq!(harness.messages, ["--No lines in buffer--"]);
+}
+
 #[test]
 fn delete_of_two_lines_says_nothing() {
     let harness = ex("|a\nb\nc\nd", "1,2d");

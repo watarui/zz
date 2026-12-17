@@ -241,6 +241,21 @@ fn yanking_three_lines_or_more_reports_the_count() {
     assert_eq!(vim.messages[1], "3 fewer lines");
 }
 
+/// 全部の行を消したら、消した行の数でなく、行がないことを知らせる（Neovim と同じ。行の数によらない）
+#[test]
+fn deleting_every_line_says_there_are_no_lines() {
+    let mut vim = Harness::new("|a\nb\nc\nd");
+    vim.keys("dG");
+    assert_eq!(vim.messages, ["--No lines in buffer--"]);
+}
+
+#[test]
+fn deleting_the_only_line_says_there_are_no_lines() {
+    let mut vim = Harness::new("|a");
+    vim.keys("dd");
+    assert_eq!(vim.messages, ["--No lines in buffer--"]);
+}
+
 /// 名前を付けたレジスタは、名前のないレジスタも同じ中身にする。大文字は後ろに足す
 #[test]
 fn named_registers_and_appending() {

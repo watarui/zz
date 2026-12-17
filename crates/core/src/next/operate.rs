@@ -7,6 +7,7 @@ use super::command::{
     BlockReach, Command, Count, Motion, ObjectKind, Operation, Operator, PendingOperator,
     RegisterName, Scope, Target, VisualKind,
 };
+use super::ex;
 use super::motion::{Moved, Mover, Reach, Reaching, Screen, Wanted};
 use super::notice::Notice;
 use super::register::{RegisterOne, RegisterSource, Removal};
@@ -513,15 +514,20 @@ impl Vim {
                 .map(|range| Edit::new(range, ""))
                 .collect(),
         };
-        // 消した行の数（終わりの空の行は数えない）
-        let removed = edits
-            .iter()
-            .map(|edit| text.substring(edit.range.clone()).matches('\n').count())
-            .sum::<usize>()
-            .min(text.last_line());
+        // 消した行の数（行単位なら範囲の行の数。ほかは消した改行の数で、終わりの空の行は数えない）
+        let removed = match span {
+            Span::Lines { first, last } => last - first + 1,
+            Span::Chars(_) | Span::Block(_) => edits
+                .iter()
+                .map(|edit| text.substring(edit.range.clone()).matches('\n').count())
+                .sum::<usize>()
+                .min(text.last_line()),
+        };
         step.change = Change::of(text, edits);
-        if operator != Operator::Change && removed > 2 {
-            step.notify(Notice::FewerLines(removed));
+        if operator != Operator::Change
+            && let Some(notice) = ex::removed_notice(removed, text)
+        {
+            step.notify(notice);
         }
     }
 

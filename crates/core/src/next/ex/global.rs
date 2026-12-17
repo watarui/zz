@@ -15,7 +15,7 @@ use super::super::span::Span;
 use super::super::state::{Mode, Vim};
 use super::super::step::{Failed, Feed, OnFail, Origin, Place, Queued, Rounds, Step};
 use super::super::text::VimText;
-use super::apply::{REPORT, followed_jumps, for_each_line, removed_lines};
+use super::apply::{followed_jumps, for_each_line, removed_lines, removed_notice};
 use super::substitute::pattern_and_rest;
 use super::{ExCommand, GlobalCommand, Matching, Scene, Within, is_space, parse as parse_ex};
 use crate::text::{Edit, RopeText};
@@ -183,9 +183,8 @@ fn delete_lines(
         .extend(followed_jumps(from, &edits, text, |_| false));
     step.edit(text, edits, Place::FirstNonBlank { line: landed });
     step.column = None;
-    let removed = deleted.len();
-    if removed > REPORT {
-        step.notify(Notice::FewerLines(removed));
+    if let Some(notice) = removed_notice(deleted.len(), text) {
+        step.notify(notice);
     }
     step
 }
