@@ -2,6 +2,8 @@
 //! 期待値は Neovim（`nvim --clean --headless`、`shiftwidth=4 tabstop=4 expandtab`）で確かめたもの。パターンは
 //! zz の書き方（`regex` crate）
 
+use proptest::prelude::*;
+
 use crate::mode::ModeKind;
 use crate::next::ex::{AppRequest, Overwrite, TabRequest};
 use crate::next::harness::Harness;
@@ -115,6 +117,88 @@ cases! {
     substitute_with_the_i_flag_ignores_case: "|a A", ":set noic<CR>:s/A/b/i<CR>" => "|b A";
     substitute_in_the_last_selection: "|a\na\na", "Vj<Esc>:'<,'>s/a/b/<CR>" => "b\n|b\na";
     substitute_from_visual: "|a\na\na", "Vj:s/a/b/<CR>" => "b\n|b\na";
+}
+
+/// `before` で `:input` を打つと、テキストが `after` になる（カーソルは見ない）
+macro_rules! substitutes {
+    ($($name:ident: $before:literal, $input:literal => $after:literal;)*) => {
+        $(
+            #[test]
+            fn $name() {
+                assert_eq!(after($before, &format!(":{}<CR>", $input)).text(), $after, ":{}", $input);
+            }
+        )*
+    };
+}
+
+substitutes! {
+    substitute_without_g_replaces_the_first_on_each_line: "|a-a\na-a", "%s/a/X/" => "X-a\nX-a";
+    substitute_on_a_range: "a\n|a\na\na", "3,4s/a/Y/" => "a\na\nY\nY";
+    substitute_with_groups_and_another_delimiter: "|key=value", r"s#(\w+)=(\w+)#\2: \1 (&)#" => "value: key (key=value)";
+    substitute_with_an_escaped_delimiter: "|a/b", r"s/\//-/" => "a-b";
+    substitute_with_special_characters_in_the_replacement: "|ab$", r"s/(a)(b)/\2-&-\&-$/" => "b-ab-&-$$";
+    // 空にも一致するパターン（Neovim 0.13 と同じ規則。空でない一致のすぐ後ろの空の一致は飛ばし、一致のあとで
+    // 行末に着いたら行末の空の一致は置き換えない）
+    substitute_empty_matches_around_a_run: "|baaac", "s/a*/X/g" => "XbXc";
+    substitute_empty_matches_at_the_end: "|baaacaa", "s/a*/X/g" => "XbXcX";
+    substitute_an_empty_match_of_the_whole_line: "|aaa", "s/a*/X/g" => "X";
+    substitute_empty_matches_between_chars: "|abc", "s/x*/-/g" => "-a-b-c";
+    substitute_empty_matches_between_wide_chars: "|あい", "s/x*/-/g" => "-あ-い";
+    substitute_empty_matches_after_a_match: "|a,b", "s/,*/-/g" => "-a-b";
+    substitute_empty_matches_around_two_runs: "|abba", "s/b*/X/g" => "XaXa";
+    substitute_optional_matches: "|aXbX", "s/X?/-/g" => "-a-b-";
+    substitute_the_end_of_the_line: "|abc", "s/$/X/g" => "abcX";
+    substitute_the_start_of_the_line: "|abc", "s/^/X/g" => "Xabc";
+    substitute_on_an_empty_text: "|", "s/a*/X/g" => "X";
+    substitute_the_first_empty_match_without_g: "|baaac", "s/a*/X/" => "Xbaaac";
+    // 置換文字列の大文字・小文字の指定（`\u` `\l` `\U` `\L` `\e` `\E`）
+    substitute_with_an_upper_case_first_letter: "|bla bla", r"s/\w+/\u\0/g" => "Bla Bla";
+    substitute_with_lower_then_upper_first: "|BLA bla", r"s/\w+/\L\u\0/g" => "Bla Bla";
+    substitute_with_a_lower_case_first_letter: "|FOO", r"s/FOO/\l&/" => "fOO";
+    substitute_with_upper_case: "|foo bar", r"s/foo/\U&x/" => "FOOX bar";
+    substitute_with_lower_case: "|FOO BAR", r"s/FOO BAR/\L&/" => "foo bar";
+    substitute_one_char_change_wins_over_upper_then_lower: "|BLA bla", r"s/\w+/\u\L\0/g" => "Bla Bla";
+    substitute_one_char_change_wins_over_upper: "|abc Abc", r"s/\w+/\U\l&/g" => "aBC aBC";
+    substitute_case_changes_with_groups: "|ab", r"s/(a)(b)/\U\u\2\L\1X\eY/" => "BaxY";
+    substitute_lower_first_then_upper: "|ab", r"s/(a)(b)/\l\U\2\1/" => "bA";
+    substitute_upper_then_lower_first: "|ab", r"s/(a)(b)/\u\l\1\2/" => "ab";
+    substitute_lower_then_upper_all: "|ab", r"s/(a)(b)/\L\U\1\2/" => "AB";
+    substitute_capital_e_ends_the_change: "|foo bar", r"s/(foo) (bar)/\U\1\E-\2/" => "FOO-bar";
+    substitute_small_e_ends_the_change: "|foo bar", r"s/(foo) (bar)/\U\1\e-\2/" => "FOO-bar";
+    substitute_e_ends_a_one_char_change: "|abc", r"s/abc/\u\Ex&/" => "xabc";
+    substitute_a_change_skips_an_empty_group: "|ab cd", r"s/(x*)a/\u\1b/" => "Bb cd";
+    substitute_a_change_does_not_apply_to_a_tab: "|ab", r"s/a/\u\tz/" => "\tzb";
+    substitute_a_change_does_not_apply_to_a_line_break: "|ab cd", r"s/a/\u\rz/" => "\nzb cd";
+    substitute_a_change_starts_again_for_each_match: "|a b a", r"s/a/&\U/g" => "a b a";
+    substitute_upper_case_one_char_to_one_char: "|ßtraße ǆ İx", r"s/\S+/\U&/g" => "ẞTRAẞE Ǆ İX";
+    substitute_lower_case_one_char_to_one_char: "|ßtraße ǆ İX", r"s/\S+/\L&/g" => "ßtraße ǆ ix";
+    substitute_upper_case_keeps_chars_without_one_char_upper: "|ŉ ﬀ ᾳ ᾀ", r"s/\S+/\U&/g" => "ŉ ﬀ ᾼ ᾈ";
+    substitute_upper_case_full_width: "|ｆｏｏ", r"s/ｆｏｏ/\u&/" => "Ｆｏｏ";
+}
+
+#[test]
+fn substitute_empty_matches_on_every_line_says_how_many() {
+    let vim = after("|ab\n\ncd", ":%s/x*/-/g<CR>");
+    assert_eq!(vim.text(), "-a-b\n-\n-c-d");
+    assert_eq!(vim.messages, ["5 substitutions on 3 lines"]);
+}
+
+#[test]
+fn substitute_of_one_match_says_nothing() {
+    let vim = after("|a-a", ":s/a/X/<CR>");
+    assert_eq!(vim.messages, Vec::<String>::new());
+}
+
+#[test]
+fn substitute_of_two_matches_on_a_line_says_how_many() {
+    let vim = after("|a-a", ":s/a/X/g<CR>");
+    assert_eq!(vim.messages, ["2 substitutions on 1 line"]);
+}
+
+#[test]
+fn double_ampersand_keeps_the_case_changes() {
+    let vim = after("|a a\na a", ":s/a/\\U&y/g<CR>j:&&<CR>");
+    assert_eq!(vim.marked(), "AY AY\n|AY AY");
 }
 
 #[test]
@@ -601,4 +685,16 @@ cases! {
     global_delete_of_every_line_keeps_an_empty_last_line: "|a\n\n", ":g/^/d<CR>" => "|\n";
     global_delete_of_every_line_ending_in_a_line_with_text: "|\na\n", ":g/^/d<CR>" => "|";
     global_delete_on_the_only_empty_line_leaves_it: "|\n", ":g/^/d<CR>" => "|\n";
+}
+
+proptest! {
+    /// Vim の置換文字列は、どんな文字列でも読め、置換しても落ちず、カーソルはテキストの中の文字の頭
+    #[test]
+    fn any_vim_replacement_string_works(replacement in r"[\\&a-zA-Zß0-9uUlLeE$ ~]{0,12}") {
+        let vim = after("|ab ab\nab", &format!(":%s/(a)(b)/{replacement}/g<CR>"));
+        let text = vim.text();
+        let (_, head) = vim.selection();
+        prop_assert!(head <= text.len());
+        prop_assert!(text.is_char_boundary(head));
+    }
 }
