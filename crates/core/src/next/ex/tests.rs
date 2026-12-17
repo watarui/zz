@@ -96,7 +96,6 @@ reads! {
     plus_counts_from_a_number: "2+3d" at (4, 9) => Ok(ExCommand::Delete(4..5));
     offsets_add_up: ".+1-2d" at (4, 9) => Ok(ExCommand::Delete(3..4));
     a_bare_plus_goes_to_the_next_line: "+" at (4, 9) => Ok(ExCommand::Goto(5));
-    a_line_before_the_first_is_not_read: "-9d" at (4, 9) => unknown("-9d");
     an_omitted_first_address_is_the_cursor_line: ",+1d" at (4, 9) => Ok(ExCommand::Delete(4..6));
     both_omitted_addresses_are_the_cursor_line: ",d" at (4, 9) => Ok(ExCommand::Delete(4..5));
     an_omitted_first_address_before_the_last_line: ",$d" at (4, 9) => Ok(ExCommand::Delete(4..10));
@@ -118,6 +117,13 @@ reads! {
     a_range_up_to_the_last_line_is_valid: "3d" at (0, 2) => Ok(ExCommand::Delete(2..3));
     a_line_beyond_the_last_goes_to_the_last: "99" at (0, 2) => Ok(ExCommand::Goto(2));
     an_unknown_name_after_a_range_beyond_is_unknown: "4foo" at (0, 2) => unknown("4foo");
+    a_range_before_the_first_line_is_invalid: "-9d" at (4, 9) => Err(Notice::InvalidRange);
+    a_line_before_the_first_does_not_go_to_the_first: "-5" at (1, 2) => Err(Notice::InvalidRange);
+    a_second_address_before_the_first_line_is_invalid: "2,-5d" at (1, 2) => Err(Notice::InvalidRange);
+    a_semicolon_after_a_line_before_the_first_is_invalid: "-5;+1d" at (1, 2) => Err(Notice::InvalidRange);
+    an_unknown_name_after_a_range_before_the_first_is_unknown: "-5foo" at (1, 2) => unknown("-5foo");
+    no_range_allowed_comes_before_a_range_before_the_first: "-5noh" at (1, 2) => Err(Notice::NoRangeAllowed);
+    a_range_before_the_first_comes_before_a_partial_write: "-5w" at (1, 2) => Err(Notice::InvalidRange);
     a_range_on_nohlsearch_is_refused: "1,2noh" at (0, 3) => Err(Notice::NoRangeAllowed);
     a_range_on_revert_is_refused: "1,2e!" at (0, 3) => Err(Notice::NoRangeAllowed);
     a_range_on_set_is_refused: "2set ic" at (0, 3) => Err(Notice::NoRangeAllowed);

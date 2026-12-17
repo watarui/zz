@@ -634,6 +634,14 @@ fn a_macro_goes_on_after_asking_to_write() {
     assert_eq!(vim.text(), "c");
 }
 
+/// 先頭の行より前の行へは動かない（Neovim と同じ E16）
+#[test]
+fn going_before_the_first_line_is_an_invalid_range() {
+    let vim = after("a\n|b\nc", ":-5<CR>");
+    assert_eq!(vim.marked(), "a\n|b\nc");
+    assert_eq!(vim.messages, ["E16: Invalid range"]);
+}
+
 // 編集に合わせて動く印
 
 #[test]

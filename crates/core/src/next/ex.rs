@@ -35,7 +35,7 @@ mod global;
 mod request;
 mod substitute;
 
-use address::{address, parse_range};
+use address::{TypedRange, address, parse_range};
 use catalog::Ranged;
 
 pub(super) use apply::{apply, repeat_substitution};
@@ -215,7 +215,7 @@ pub enum Within {
 enum ParseError {
     /// 知らないコマンドか、引数が不正（E492）
     Unknown,
-    /// 範囲か行き先が最後の行を越える（E16）
+    /// 範囲か行き先が最後の行を越えるか、範囲が行にならない行を指す（先頭の行より前など）（E16）
     InvalidRange,
     /// 範囲に使った印が付いていない（E20）
     MarkNotSet,
@@ -302,7 +302,13 @@ pub fn parse(input: &str, scene: &Scene<'_>) -> Result<ExCommand, Notice> {
 
 /// `trimmed` は前の空白を除いた入力（終わりの空白は残す）
 fn checked(trimmed: &str, scene: &Scene<'_>) -> Result<ExCommand, ParseError> {
-    let (explicit, rest) = parse_range(trimmed, scene)?;
+    let (typed, rest) = parse_range(trimmed, scene)?;
+    // 行にならない行を指す範囲は、コマンドを読み、範囲を受けるかを見てから断る（Neovim と同じ順）。それまでは
+    // 先頭の行の範囲として読む
+    let explicit = typed.as_ref().map(|typed| match typed {
+        TypedRange::Lines(lines) => lines.clone(),
+        TypedRange::NotALine => 0..1,
+    });
     let command = parse_body(trimmed, explicit.clone(), rest, scene).ok_or(ParseError::Unknown)?;
     let whole = 0..scene.last + 1;
     let writes_part = match (&explicit, &command) {
@@ -322,11 +328,14 @@ fn checked(trimmed: &str, scene: &Scene<'_>) -> Result<ExCommand, ParseError> {
         },
     };
     // 行番号だけ（`:99`）は最後の行へ動く。ほかのコマンドは、最後の行を越える範囲なら何もしない（`:4d` の打ち
-    // 間違いで最後の行を消さない。Vim の E16 と同じ）。`:m` `:t` の行き先も同じ（`:m+1` を最後の行で）
+    // 間違いで最後の行を消さない。Vim の E16 と同じ）。`:m` `:t` の行き先も同じ（`:m+1` を最後の行で）。
+    // 先頭の行より前を指す範囲は、行番号だけ（`:-5`）でも E16
     let beyond = explicit.is_some_and(|range| range.end > whole.end)
         || matches!(command,
             ExCommand::Move { before, .. } | ExCommand::Copy { before, .. } if before > whole.end);
-    if beyond && !matches!(command, ExCommand::Goto(_)) {
+    if (beyond && !matches!(command, ExCommand::Goto(_)))
+        || matches!(typed, Some(TypedRange::NotALine))
+    {
         return Err(ParseError::InvalidRange);
     }
     if writes_part {
