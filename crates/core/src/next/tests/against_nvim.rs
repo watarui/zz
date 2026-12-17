@@ -75,6 +75,8 @@
 //! | 打った `Ctrl-W` で区切った入力の `u` のあとのカーソル | `ifoo<C-w>bar<Esc>u` | 入力の終わり | 変更の頭 |
 //! | マクロが Visual のまま終わる、行単位の Visual の `@` | `qqvldqVj@q` | Visual を次の行へ持ち越す | 行ごとに抜ける |
 //! | `gv` で選び直した選択の `.` が、テキストの終わりを越えるとき | `Vk<Esc>gvd.` を最後の行で | 残りの行を消す | 失敗する |
+//! | `gv` で選び直した選択の `.` の大きさ（全角の文字かタブのある行） | `日本` で `vl<Esc>gvd`、`abcd` で `.` | 表示の列で測る（4 文字を消す） | 文字の数で測る（2 文字を消す） |
+//! | `gv` で選び直した矩形の `.` が、矩形より短い行に当たるとき | `ab` `c` と空の行で `<C-v>lj<Esc>gvdj.` | 矩形を作り直して当てる | 失敗する |
 //! | `Ctrl-O` の中の `.` | `xiy<C-o>.` | `Ctrl-O` の前の変更（`x`） | 区切った今の入力（`iy`） |
 //! | Visual の空のレジスタの `p` | | 選択を消してから失敗する | 何も変えずに失敗する |
 //!
@@ -97,6 +99,7 @@ use std::num::NonZero;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
 use std::process::{Command as Process, Stdio};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crate::config::ClipboardSync;
@@ -220,6 +223,13 @@ enum Skip {
     /// `gv` で選び直した（大きさで覚えた）選択に当てた変更を、下に行が足りない所で `.` でくり返す。Neovim は最後の
     /// 行までの選択にして当て、zz は選び直す動きが失敗して何もしない（2b で違ってよいと決めた）
     SizedVisualDotPastTheEnd,
+    /// `gv` で選び直した文字・矩形の選択に当てた変更を `.` でくり返すとき、選び直した選択の行か、`.` が当たる行に
+    /// 全角の文字かタブがある。zz は選択の大きさを文字の数で覚え、Neovim は表示の列で覚える（`日本` で
+    /// `vl<Esc>gvd` のあと、`abcd` の上の `.` は、Neovim は 4 文字を、zz は 2 文字を消す）。違ってよいと決めた
+    SizedVisualDotOverWideCharacters,
+    /// `gv` で選び直した矩形に当てた変更を `.` でくり返すとき、`.` が当たる行に、矩形の右端に届かない行がある。
+    /// Neovim は表示の列で矩形を作り直して当て、zz は短い行で右へ動けずに失敗する。違ってよいと決めた
+    SizedBlockDotOverShortLines,
     /// 打つモードで、矢印のあと文字を打つ前に、そのまま入れるレジスタ（`Ctrl-R -` `Ctrl-R Ctrl-O` など）を入れ、
     /// あとで BS・`Ctrl-W`・`Ctrl-U` を打つ。Neovim は、そのあとに打った文字から入力が始まったとみて、入れた文字の
     /// 手前で止まる。zz は矢印の所から始まったとみる。Neovim の癖として合わせない
@@ -355,6 +365,8 @@ impl Skip {
         Self::PasteAfterArrowErased,
         Self::VisualPutOfEmptyRegister,
         Self::SizedVisualDotPastTheEnd,
+        Self::SizedVisualDotOverWideCharacters,
+        Self::SizedBlockDotOverShortLines,
         Self::MappingAfterFailedCharCommand,
         Self::FailedMotionInVisualThenDot,
         Self::UndoAfterCut,
@@ -1514,6 +1526,12 @@ struct Watch {
     arrow_pressed: bool,
     /// 今のキーは、打つモードの BS・`Ctrl-W`・`Ctrl-U`
     erase_pressed: bool,
+    /// 今の Visual は `gv` で選び直した。値は、選び直した選択の行に全角の文字かタブがあるか
+    /// （[`Skip::SizedVisualDotOverWideCharacters`]）
+    reselected: Option<bool>,
+    /// `gv` で選び直した選択に当てた最後の変更の、選択を作り直すコマンドと、選び直した選択の行に全角の文字かタブが
+    /// あったか（[`Skip::SizedVisualDotOverWideCharacters`] [`Skip::SizedBlockDotOverShortLines`]）
+    sized_change: Option<(Arc<[Command]>, bool)>,
 }
 
 /// 矢印のあと、文字を打つ前に `Ctrl-R -` などで入れたか（[`Skip::PasteAfterArrowErased`]）
@@ -1858,6 +1876,18 @@ impl Watch {
                 self.last_change_skip = Some(Skip::FailedMotionInVisualThenDot);
             }
         }
+        // `gv` で選び直した選択に当てた変更（`.` で覚え直したときも、同じ `gv` の選択のまま）
+        if vim.vim.memory.last_change != before.last_change
+            && let (
+                Some(LastChange {
+                    visual: Some(visual),
+                    ..
+                }),
+                Some(wide),
+            ) = (&vim.vim.memory.last_change, self.reselected)
+        {
+            self.sized_change = Some((Arc::clone(visual), wide));
+        }
         // `Ctrl-O` のあとは、入り直す入力まで持ち越す
         if !matches!(vim.vim.mode, Mode::Typing(_)) && vim.vim.resume == Resume::No {
             self.typing_skip = None;
@@ -2041,6 +2071,27 @@ impl Watch {
                 )
             });
         self.note(Skip::SizedVisualDotPastTheEnd, past_the_end);
+        if let (Some((sized, measured_wide)), Some(visual)) = (&self.sized_change, &last.visual)
+            && sized == visual
+        {
+            let (kind, down, right) = sized_selection(sized);
+            let (first, last_line) = (
+                text.line(vim.vim.cursor),
+                (text.line(vim.vim.cursor) + down).min(text.last_line()),
+            );
+            self.note(
+                Skip::SizedVisualDotOverWideCharacters,
+                kind != VisualKind::Line && (*measured_wide || wide_or_tab(vim, first, last_line)),
+            );
+            let tab_width = vim.vim.settings.tab_width;
+            let right_edge = text.display_column(vim.vim.cursor, tab_width) + right + 1;
+            let short = (first..=last_line)
+                .any(|line| text.display_column(text.line_range(line).end, tab_width) < right_edge);
+            self.note(
+                Skip::SizedBlockDotOverShortLines,
+                kind == VisualKind::Block && short,
+            );
+        }
         let whole_lines = matches!(
             last.command.kind,
             CommandKind::Operate(Operation {
@@ -2181,6 +2232,17 @@ impl Watch {
         if matches!(before.mode, Mode::Normal) && matches!(vim.vim.mode, Mode::Visual(_)) {
             self.visual_motion_failed = false;
             self.visual_found_enter_key = false;
+        }
+        if command.kind == CommandKind::Reselect
+            && vim.last == Taken::Done
+            && let Some(visual) = vim.vim.visual()
+        {
+            let view = VimText::new(vim.buffer.text());
+            let (anchor, head) = (view.line(visual.anchor), view.line(vim.vim.cursor));
+            self.reselected = Some(wide_or_tab(vim, anchor.min(head), anchor.max(head)));
+        } else if !matches!(before.mode, Mode::Visual(_)) && matches!(vim.vim.mode, Mode::Visual(_))
+        {
+            self.reselected = None;
         }
         let found_enter_key = matches!(
             command.kind,
@@ -2698,6 +2760,31 @@ fn block_over_wide_characters(vim: &Harness, command: &Command) -> bool {
     }
 }
 
+/// 行 `first` から `last` までに、全角の文字かタブがある（[`Skip::SizedVisualDotOverWideCharacters`]）
+fn wide_or_tab(vim: &Harness, first: usize, last: usize) -> bool {
+    let text = VimText::new(vim.buffer.text());
+    text.substring(text.line_range(first).start..text.line_range(last).end)
+        .chars()
+        .any(|ch| ch == '\t' || unicode_width::UnicodeWidthChar::width(ch) == Some(2))
+}
+
+/// 選択を作り直すコマンドの、最後の Visual の種類と、下へ動く行数と、右へ動く文字数
+/// （[`Skip::SizedVisualDotOverWideCharacters`] [`Skip::SizedBlockDotOverShortLines`]）
+fn sized_selection(commands: &[Command]) -> (VisualKind, usize, usize) {
+    let mut kind = VisualKind::Char;
+    let (mut down, mut right) = (0, 0);
+    for command in commands {
+        let count = command.count.map_or(1, Count::get);
+        match command.kind {
+            CommandKind::Visual(visual) => kind = visual,
+            CommandKind::Move(Motion::Down) => down += count,
+            CommandKind::Move(Motion::Right) => right += count,
+            _ => {}
+        }
+    }
+    (kind, down, right)
+}
+
 /// Neovim と違えば（違ってよいと決めた操作をしたなら比べない）、両方の結果
 fn differs(case: &Case, dir: &Path) -> Option<(Outcome, Option<Outcome>)> {
     compare(case, run_nvim(case, dir)?).ok().flatten()
@@ -2899,6 +2986,16 @@ const SKIP_CASES: &[(Skip, &str, &str)] = &[
         Skip::SizedVisualDotPastTheEnd,
         "ab\ncd\n|ef\n",
         "Vk<Esc>gvd.",
+    ),
+    (
+        Skip::SizedVisualDotOverWideCharacters,
+        "|日本\nabcd\n",
+        "vl<Esc>gvdj0.",
+    ),
+    (
+        Skip::SizedBlockDotOverShortLines,
+        "|ab\nc\n\n",
+        "<C-v>lj<Esc>gvdj.",
     ),
     (
         Skip::MappingAfterFailedCharCommand,
