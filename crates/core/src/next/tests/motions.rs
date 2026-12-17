@@ -272,12 +272,22 @@ fn marks_and_the_context_mark() {
     assert_eq!(vim.messages, ["E20: Mark not set"]);
 }
 
-/// 印の行が消えて、丸めた先の行で印の列が幅の広い文字の途中に当たったら、その文字の頭へ寄せる
+/// 印の列が、行の中の編集で幅の広い文字の途中に当たったら、その文字の頭へ寄せる（行の中の編集は印の列を
+/// 動かさない。Neovim と同じ）
 #[test]
 fn a_mark_in_the_middle_of_a_wide_char_goes_to_its_start() {
-    let mut vim = Harness::new("  テスト\nqq |r");
+    let mut vim = Harness::new("ab|cd");
+    vim.keys("ma0sテ<Esc>`a");
+    assert_eq!(vim.marked(), "|テbcd");
+}
+
+/// 印の行を消したら、印も消える（Neovim と同じ。前は消えた所の行へ寄せていた）
+#[test]
+fn a_mark_on_a_deleted_line_is_deleted() {
+    let mut vim = Harness::new("a\nb|b\nc");
     vim.keys("madd`a");
-    assert_eq!(vim.marked(), "  |テスト");
+    assert_eq!(vim.marked(), "a\n|c");
+    assert_eq!(vim.messages, ["E20: Mark not set"]);
 }
 
 /// オペレータに渡した飛ぶ移動は、カーソルが動く前の位置に戻るなら（`y}`）、`''` を変えない（Neovim の

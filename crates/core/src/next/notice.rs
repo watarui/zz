@@ -27,8 +27,23 @@ pub enum Notice {
     PatternNotFound(UserText),
     /// 正規表現として読めない検索のパターン
     InvalidPattern(UserText),
-    /// まだ探していないのに、直前の検索を使った（`n` `gn` と空の `/`）
+    /// まだ探していないのに、直前の検索を使った（`n` `gn` と空の `/`・`:s//x/`）
     NoPreviousPattern,
+    /// まだ置換していないのに、直前の置換を使った（`&` `:&` `:&&`）
+    NoPreviousSubstitute,
+    /// まだ Ex コマンドを確定していないのに、直前の Ex コマンドを使った（`@:`）
+    NoPreviousCommandLine,
+    /// 2 か所以上を置換した（`:s`。置換した数と行の数）
+    Substitutions {
+        count: usize,
+        lines: usize,
+    },
+    /// `:g` で、どの行もパターンに一致しない（パターン。Neovim と同じく E486 にしない）
+    NoLineMatched(UserText),
+    /// `:v` で、どの行もパターンに一致した（パターン）
+    EveryLineMatched(UserText),
+    /// `:g` の中で受けないコマンド（テキストを変える Ex と `norm` のほか。打った文字列）
+    NotInGlobal(UserText),
     /// `*` `#` で、カーソルの行に単語がない（Visual の `*` `#` で、選んだ文字列が空）
     NoStringUnderCursor,
     /// E492（読めない Ex コマンド。打った文字列）
@@ -58,6 +73,10 @@ pub enum Notice {
 }
 
 impl fmt::Display for Notice {
+    #[expect(
+        clippy::too_many_lines,
+        reason = "知らせの文面を、変種ごとに 1 つの match に並べて見渡せるようにする"
+    )]
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::NoLineComment => {
@@ -78,6 +97,28 @@ impl fmt::Display for Notice {
                 write!(f, "E383: Invalid search string: {}", pattern.as_str())
             }
             Self::NoPreviousPattern => f.write_str("E35: No previous regular expression"),
+            Self::NoPreviousSubstitute => {
+                f.write_str("E33: No previous substitute regular expression")
+            }
+            Self::NoPreviousCommandLine => f.write_str("E30: No previous command line"),
+            Self::Substitutions { count, lines } => {
+                let count = if *count == 1 {
+                    "1 substitution".to_string()
+                } else {
+                    format!("{count} substitutions")
+                };
+                let lines = if *lines == 1 {
+                    "1 line".to_string()
+                } else {
+                    format!("{lines} lines")
+                };
+                write!(f, "{count} on {lines}")
+            }
+            Self::NoLineMatched(pattern) => write!(f, "Pattern not found: {}", pattern.as_str()),
+            Self::EveryLineMatched(pattern) => {
+                write!(f, "Pattern found in every line: {}", pattern.as_str())
+            }
+            Self::NotInGlobal(input) => write!(f, "Not allowed in :g: {}", input.as_str()),
             Self::NoStringUnderCursor => f.write_str("E348: No string under cursor"),
             Self::CharacterCode(character) | Self::CharacterBytes(character)
                 if character.is_empty() =>

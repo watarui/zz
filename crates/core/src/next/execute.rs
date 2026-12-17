@@ -3,11 +3,12 @@
 //! `execute` は Vim もテキストも書き換えない純粋な関数で、コマンドの種類ごとに振り分ける。ここには、カーソルを
 //! 動かすだけのコマンド（動き・印・ジャンプリスト・スクロール）も置く。テキストを変えるコマンドは `operate`
 //! （オペレータ）と `edit`（貼り付けと短い編集）、Visual は `visual`、テキストオブジェクトは `object`、打つモードに
-//! 入るコマンドは `insert`、`.` とマクロは `repeat`、コマンドラインは `command_line`、検索は `search` にある。`&`
-//! （`:s` の繰り返し）は、まだ当てずに失敗にする。
+//! 入るコマンドは `insert`、`.` とマクロは `repeat`、コマンドラインは `command_line`、検索は `search`、`&`
+//! （`:&&` と同じ）は `ex` にある。
 
-use super::command::{Command, CommandKind, Count, MarkName, Motion, PageSize, Scroll};
+use super::command::{Command, CommandKind, Count, MarkName, Motion, PageSize, Scroll, TabMove};
 use super::command_line;
+use super::ex::{self, AppRequest, Overwrite, TabRequest};
 use super::mark::Mark;
 use super::motion::{Moved, Screen};
 use super::notice::Notice;
@@ -54,11 +55,18 @@ pub(super) fn execute(vim: &Vim, command: Command, text: &RopeText, screen: Scre
         CommandKind::Tab(tab) => {
             let mut step = Step::stay(vim);
             step.leave_visual(vim, &text);
-            step.effects.push(Effect::Tab(tab));
+            step.effects.extend(
+                tab_requests(tab, count)
+                    .into_iter()
+                    .map(|request| Effect::App(AppRequest::Tabs(request))),
+            );
             step
         }
-        CommandKind::SaveAndClose => asking(vim, Effect::SaveAndClose),
-        CommandKind::CloseWithoutSaving => asking(vim, Effect::CloseWithoutSaving),
+        // `ZZ` は `:x`、`ZQ` は `:q!` と同じ
+        CommandKind::SaveAndClose => {
+            asking(vim, Effect::App(AppRequest::Exit(Overwrite::Unforced)))
+        }
+        CommandKind::CloseWithoutSaving => asking(vim, Effect::App(AppRequest::Discard)),
         CommandKind::App(id) => asking(vim, Effect::RunApp(id)),
         CommandKind::CharacterCode | CommandKind::CharacterBytes => {
             let line_end = text.line_range(text.line(vim.cursor)).end;
@@ -90,8 +98,9 @@ pub(super) fn execute(vim: &Vim, command: Command, text: &RopeText, screen: Scre
             step.remember.push(Remember::Highlight(Highlight::Hidden));
             step
         }
-        // `&`（`:s` の繰り返し）は、まだ当てずに失敗にする
-        CommandKind::RepeatSubstitute => Step::failed(vim),
+        CommandKind::RepeatSubstitute => {
+            ex::repeat_substitution(vim, count.map_or(1, Count::get), &text)
+        }
     }
 }
 
@@ -100,6 +109,28 @@ pub(super) fn escape(vim: &Vim, text: &RopeText) -> Step {
     let mut step = Step::stay(vim);
     step.leave_visual(vim, &VimText::new(text));
     step
+}
+
+/// タブを選ぶキーの頼み: `{N}gt` `{N}]B` `{N}[B` `{N}Ctrl-^` は N 番目のタブ、回数なしの `gt` は次のタブ、
+/// `{N}gT` `{N}[b` は N 個前のタブ、`{N}]b` は N 個先のタブ（端で反対へ回る）、回数なしの `]B` は最後のタブ、
+/// `[B` は最初のタブ、`Ctrl-^` は前に選んでいたタブ
+fn tab_requests(tab: TabMove, count: Option<Count>) -> Vec<TabRequest> {
+    let count = count.map(Count::get);
+    let times = count.unwrap_or(1);
+    match (tab, count) {
+        (
+            TabMove::Neighbor(Direction::Forward) | TabMove::End(_) | TabMove::Alternate,
+            Some(number),
+        ) => vec![TabRequest::Go(number.saturating_sub(1))],
+        (TabMove::Alternate, None) => vec![TabRequest::Alternate],
+        (TabMove::Neighbor(Direction::Forward), None) => vec![TabRequest::Next],
+        (TabMove::Neighbor(Direction::Backward) | TabMove::Cycle(Direction::Backward), _) => {
+            vec![TabRequest::Previous; times]
+        }
+        (TabMove::Cycle(Direction::Forward), _) => vec![TabRequest::Next; times],
+        (TabMove::End(Direction::Forward), None) => vec![TabRequest::Last],
+        (TabMove::End(Direction::Backward), None) => vec![TabRequest::Go(0)],
+    }
 }
 
 /// Shell に頼むだけで、ほかは変えない

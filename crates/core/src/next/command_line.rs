@@ -6,13 +6,14 @@
 //! 返す。
 //!
 //! 確定した `/` `?` は、ここで探して動く（待っているオペレータがあれば、見つけた所までに当てる）。確定した `:` は
-//! [`ex`] に渡す。
+//! [`ex`] で読んで当て、`":` に覚える。
 
 use std::iter::once;
 
 use unicode_segmentation::UnicodeSegmentation as _;
 
 use super::command::{Command, CommandKind, CommandLineKind, Count, Operator};
+use super::ex::{self as ex_command, Scene, Within};
 use super::machine::CommandLineInput;
 use super::notice::Notice;
 use super::search::{Pattern, find, search_reach, split_search};
@@ -218,15 +219,32 @@ pub(super) fn submitted(
                 cursor,
                 ..vim.clone()
             };
-            ex(&closed, input, text)
+            let mut step = ex(&closed, input, Within::Typed, text);
+            // 空の `:` は覚えない（Neovim と同じ）。読めなかったものと、読み取り専用で断ったものも覚える
+            if !input.trim().is_empty() {
+                step.remember.push(Remember::Ex(input.into()));
+            }
+            step
         }
     }
 }
 
-/// 確定した `:` の文字列 `input` を当てる（`vim` はコマンドラインを閉じたあとの Vim: Normal で、Visual から
-/// 開いたなら選択の始まりにいる）。Ex はまだ当てず、失敗にする
-fn ex(vim: &Vim, _input: &str, _text: &RopeText) -> Step {
-    Step::failed(vim)
+/// Ex コマンドの文字列 `input` を、今のテキストで読んで当てる（確定した `:` と、`:g` の中の Ex と `@:`）。`vim` は
+/// Normal で、`:` を確定したなら、閉じたあとの Vim（Visual から開いたなら選択の始まりにいる）。読めなければ、
+/// そのわけを知らせて失敗する。当てたあとは Normal
+pub(super) fn ex(vim: &Vim, input: &str, within: Within, text: &RopeText) -> Step {
+    let scene = Scene::of(vim, &VimText::new(text));
+    match ex_command::parse(input, &scene) {
+        Ok(command) => ex_command::apply(vim, command, within, text),
+        Err(notice) => {
+            let mut step = Step {
+                mode: Mode::Normal,
+                ..Step::failed(vim)
+            };
+            step.notify(notice);
+            step
+        }
+    }
 }
 
 /// 確定した `/` `?`: 打ったパターンとオフセットを読んで直前の検索にし（強調も出す）、カーソルから回数分探して

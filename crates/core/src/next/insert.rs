@@ -785,6 +785,10 @@ impl Keyed<'_> {
         Some(match RegisterName::parse(name)? {
             RegisterName::ReadOnly('.') => memory.last_inserted.clone(),
             RegisterName::ReadOnly('%') => self.vim.settings.file_name.clone().unwrap_or_default(),
+            RegisterName::ReadOnly(':') => memory
+                .last_ex
+                .as_ref()
+                .map_or_default(|last| last.as_str().to_string()),
             RegisterName::ReadOnly('/') => memory
                 .last_search
                 .as_ref()

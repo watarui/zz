@@ -14,6 +14,7 @@ use super::mark::{JumpList, Mark, Marks};
 use super::motion::Mover;
 use super::parse::{CommandMode, Pending};
 use super::register::{Register, Registers};
+use super::renumber::{OnRemoved, Renumbering};
 use super::search::Pattern;
 use super::text::block::Block;
 use super::text::{CursorEnd, DisplayColumn, VimText};
@@ -23,6 +24,7 @@ use crate::mode::ModeKind;
 use crate::pattern::{CaseSensitivity, Direction};
 use crate::text::{RopeText, Selection, Selections};
 use crate::transform::lists::Lists;
+use crate::user_text::UserText;
 
 /// Vim の設定
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -246,6 +248,24 @@ pub(super) struct LastSearch {
     pub highlight: Highlight,
 }
 
+/// 直前の置換（`&` `:&` `:&&` で繰り返す。行の範囲は持たない）
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Substitution {
+    /// 置換フラグの `i` `I` も込みで読んだパターン（`:&` は、フラグを引き継がずに読み直す）
+    pub pattern: Pattern,
+    /// 置換文字列（Vim の書き方のまま。`&` `\1` `\u` `\r` などは当てるときに読む。`~` はただの文字）
+    pub replacement: UserText,
+    pub occurrences: Occurrences,
+}
+
+/// 1 行の中で置き換える数
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Occurrences {
+    First,
+    /// `g`
+    All,
+}
+
 /// 検索のオフセット（`/foo/e+1`。Vim の `:help search-offset`）
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(super) struct SearchOffset {
@@ -420,8 +440,29 @@ pub(super) struct Memory {
     /// 戻した選択は、大きさで作り直すコマンド）。Visual で当てたコマンドの `.` が、これで選び直す
     pub reselect: Vec<Command>,
     pub last_search: Option<LastSearch>,
+    pub last_substitution: Option<Substitution>,
+    /// `":` と `@:`: 最後に確定した Ex コマンド
+    pub last_ex: Option<UserText>,
     /// `ignorecase` と `smartcase`
     pub case: CaseOptions,
+}
+
+impl Memory {
+    /// 編集に合わせて印を動かす（`'a`〜`'z`・`''`・ジャンプリスト・`'<` `'>`・`gi` の位置）
+    pub(super) fn renumber(&mut self, renumbering: &Renumbering) {
+        self.marks.renumber(renumbering);
+        self.jumps.renumber(renumbering);
+        if let Some(last) = &mut self.last_visual {
+            for mark in [&mut last.anchor, &mut last.head] {
+                if let Some(moved) = renumbering.mark(*mark, OnRemoved::Kept) {
+                    *mark = moved;
+                }
+            }
+        }
+        self.last_insert = self
+            .last_insert
+            .and_then(|mark| renumbering.mark(mark, OnRemoved::Dropped));
+    }
 }
 
 /// Vim の状態

@@ -5,7 +5,8 @@
 use super::super::harness::Harness;
 use super::super::machine::{Outcome, Taken};
 use super::super::mark::Mark;
-use super::super::step::Effect;
+use super::super::state::{CaseOptions, Highlight};
+use super::super::step::{Change, Effect, Feed, OnFail, Origin, Queued, Remember, Rounds};
 use super::super::text::VimText;
 use super::*;
 use crate::text::RopeText;
@@ -372,13 +373,78 @@ fn write_asks_the_app() {
 }
 
 #[test]
-fn nohlsearch_is_not_applied_yet() {
-    assert_eq!(ex("|a", "noh").last, Taken::Failed);
+fn nohlsearch_hides_the_highlight() {
+    let vim = Harness::new("|a").vim;
+    let step = apply(
+        &vim,
+        ExCommand::NoHighlight,
+        Within::Typed,
+        &RopeText::new("a"),
+    );
+    assert_eq!(step.remember, [Remember::Highlight(Highlight::Hidden)]);
 }
 
 #[test]
-fn normal_is_not_applied_yet() {
-    let harness = ex("|a", "norm x");
-    assert_eq!(harness.last, Taken::Failed);
-    assert_eq!(harness.marked(), "|a");
+fn set_ignorecase_flips_only_that_option() {
+    let vim = Harness::new("|a").vim;
+    let command = ExCommand::SetCase(CaseOption::IgnoreCase, Toggle::Flip);
+    let step = apply(&vim, command, Within::Typed, &RopeText::new("a"));
+    let case = CaseOptions {
+        ignore_case: false,
+        smart_case: true,
+    };
+    assert_eq!(step.remember, [Remember::Case(case)]);
+}
+
+/// 範囲付きの `:norm` は、範囲の行の列を持つ枠を 1 つ返す（失敗した行は残りを捨てて次の行へ）
+#[test]
+fn ranged_normal_feeds_the_keys_on_each_line() {
+    let vim = Harness::new("|a\nb\nc").vim;
+    let command = ExCommand::Normal {
+        lines: Some(1..3),
+        keys: typed_keys("x"),
+    };
+    let step = apply(&vim, command, Within::Typed, &RopeText::new("a\nb\nc"));
+    assert_eq!(step.change, Change::None);
+    assert_eq!(
+        step.feeds,
+        [Feed {
+            items: typed_keys("x")
+                .iter()
+                .map(|&key| Queued::Key(key))
+                .collect(),
+            rounds: Rounds::Lines(vec![1, 2]),
+            origin: Origin::Macro,
+            on_fail: OnFail::SkipRound,
+        }]
+    );
+}
+
+/// 範囲のない `:norm` は、回数 1 の枠（行を動かさない）
+#[test]
+fn normal_without_a_range_feeds_the_keys_once() {
+    let vim = Harness::new("|a").vim;
+    let command = ExCommand::Normal {
+        lines: None,
+        keys: typed_keys("x"),
+    };
+    let step = apply(&vim, command, Within::Typed, &RopeText::new("a"));
+    assert_eq!(
+        step.feeds
+            .iter()
+            .map(|feed| &feed.rounds)
+            .collect::<Vec<_>>(),
+        [&Rounds::Times(1)]
+    );
+}
+
+/// `:g/pat/d` は、一致した行をまとめて 1 つの `Step` で消す（行ごとに流さない）
+#[test]
+fn global_delete_is_one_step() {
+    let vim = Harness::new("|x\na\nx").vim;
+    let text = RopeText::new("x\na\nx");
+    let command = parse("g/x/d", &Scene::of(&vim, &VimText::new(&text)));
+    let step = command.map(|command| apply(&vim, command, Within::Typed, &text));
+    assert!(step.as_ref().is_ok_and(|step| step.feeds.is_empty()));
+    assert!(step.is_ok_and(|step| step.change.edits().len() == 2));
 }

@@ -4,13 +4,20 @@
 //! 流し終えてから下の枠へ戻る（マクロの中で呼んだマクロと `.` は、呼んだ枠の上に積む）。流し終えた枠は、次を
 //! 取り出すときに下ろす（流したものが失敗したとき、どの枠の中だったかが残るように）。
 //!
-//! 行ごとに流す枠（[`Feed::line`]）は、始めるときと流し終えたときを知らせ、中で失敗したら、その枠の残りだけを
-//! 捨てて次へ進む。`Ctrl-O` のあとのコマンドが積んだ枠の下には、入り直す印を置く（失敗で枠を捨てても残す）。
+//! 枠は中身を何回か流す（[`Rounds`]）。行ごとの枠（[`Rounds::Lines`]）は、回の頭でその行へ動くことを知らせ、
+//! まだ流していない行の番号を、編集を当てるたびに直す（[`Queue::renumber`]）。失敗したときに回の残りだけを捨てる
+//! 枠（[`OnFail::SkipRound`]）は、回を終えるたびに知らせ（残った打つモードなどを抜けるため）、中で失敗したら、
+//! その回の残りだけを捨てて次の回へ進む。`Ctrl-O` のあとのコマンドが積んだ枠の下には、入り直す印を置く（失敗で枠を
+//! 捨てても残す）。
 
+use std::collections::VecDeque;
+use std::sync::Arc;
+
+use super::renumber::Renumbering;
 use super::state::Resume;
-use super::step::{Feed, Origin, Queued};
+use super::step::{Feed, OnFail, Origin, Queued, Rounds};
 
-/// マクロを流す回数の上限（`press` 1 回で。自分を呼んで止まらないマクロを止める）
+/// マクロを流す回数の上限（`press` 1 回で。自分を呼んで止まらないマクロを止める）。行ごとの枠の回は数えない
 pub(super) const PLAY_LIMIT: usize = 100_000;
 
 /// 当てるものの出どころ
@@ -18,7 +25,7 @@ pub(super) const PLAY_LIMIT: usize = 100_000;
 pub(super) enum Source {
     /// `press` に渡されたキー
     Pressed,
-    /// マクロで流したもの
+    /// マクロで流したもの（`:g`・`:norm`・`@:` も）
     Macro,
     /// `.` と回数付きの入力の残りの中で流したもの（直前の変更と `".` を書き換えない）
     Repeat,
@@ -43,15 +50,40 @@ enum Frame {
 /// 流している枠
 #[derive(Debug)]
 struct Fed {
-    feed: Feed,
-    /// 次に流すものの位置
-    next: usize,
-    /// 何回目か（0 から）
-    round: usize,
+    items: Arc<[Queued]>,
+    origin: Origin,
+    on_fail: OnFail,
+    /// まだ始めていない回
+    left: Left,
+    /// 今の回の様子
+    round: Round,
     /// この枠の出どころ（この枠か、この枠を積んだものが `.` などの `Repeat` なら `Repeat`）
     source: Source,
-    /// 行ごとの枠を始めたか
-    started: bool,
+}
+
+/// まだ始めていない回
+#[derive(Debug)]
+enum Left {
+    Times(usize),
+    Lines(PendingLines),
+}
+
+/// 今の回の様子
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Round {
+    /// 回を始めていない
+    Idle,
+    /// 流している（次に流すものの位置）
+    Running(usize),
+    /// 流し終えた（[`OnFail::SkipRound`] の枠が、終えたことを知らせる前）
+    Ending,
+}
+
+/// まだ流していない行（前から順）。行は、覚えた値に `offset` を足したもの（下の行を一度にずらすため）
+#[derive(Debug, Default)]
+struct PendingLines {
+    lines: VecDeque<isize>,
+    offset: isize,
 }
 
 /// 待ち行列から次に取り出したもの
@@ -59,19 +91,110 @@ struct Fed {
 pub(super) enum Next {
     /// 流すもの 1 つ
     Item(Queued, Source),
-    /// 行ごとの枠を始める: この行の頭へ動いてから流す
+    /// 行ごとの枠の回を始める: この行の頭へ動いてから流す
     Line(usize, Source),
-    /// 行ごとの枠を流し終えた（中で失敗したときも）: 残った打ちかけ・打つモード・Visual を抜ける
-    LineDone(Source),
+    /// [`OnFail::SkipRound`] の枠の回を流し終えた（中で失敗したときも）: 残った打ちかけ・打つモード・Visual を抜ける
+    RoundDone(Source),
     /// `Ctrl-O` のあとのコマンドが積んだ枠を流し終えた（中で失敗したときも）: 打つモードに入り直す
     Rejoin(Resume, Source),
     /// マクロを流した回数が上限を越えた（入り直す印のほかは捨てた）
     Limit,
 }
 
+impl PendingLines {
+    fn new(lines: Vec<usize>) -> Self {
+        Self {
+            lines: lines
+                .into_iter()
+                .filter_map(|line| isize::try_from(line).ok())
+                .collect(),
+            offset: 0,
+        }
+    }
+
+    fn pop_front(&mut self) -> Option<usize> {
+        let line = self.lines.pop_front()?;
+        usize::try_from(line + self.offset).ok()
+    }
+
+    fn is_empty(&self) -> bool {
+        self.lines.is_empty()
+    }
+
+    /// 編集に合わせて行の番号を直す（消えた行は捨てる）。変わる範囲より下の行は、少ない方の側を書き換えてずらす
+    fn renumber(&mut self, renumbering: &Renumbering) {
+        let (span, moved) = renumbering.span();
+        let offset = self.offset;
+        let first_at_or_after = |line: usize| {
+            let line = isize::try_from(line).unwrap_or(isize::MAX);
+            self.lines.partition_point(|&value| value + offset < line)
+        };
+        let (low, high) = (first_at_or_after(span.start), first_at_or_after(span.end));
+        // 範囲の中の行は、1 行ずつ追う
+        let middle: Vec<Option<isize>> = (low..high)
+            .map(|index| {
+                let line = usize::try_from(self.lines[index] + offset).ok()?;
+                isize::try_from(renumbering.line(line)?).ok()
+            })
+            .collect();
+        if moved != 0 {
+            let len = self.lines.len();
+            if len - high <= high {
+                for value in self.lines.range_mut(high..) {
+                    *value += moved;
+                }
+            } else {
+                self.offset += moved;
+                for value in self.lines.range_mut(..high) {
+                    *value -= moved;
+                }
+            }
+        }
+        for (index, line) in (low..high).zip(&middle) {
+            if let Some(line) = line {
+                self.lines[index] = line - self.offset;
+            }
+        }
+        for (index, line) in (low..high).zip(&middle).rev() {
+            if line.is_none() {
+                self.lines.remove(index);
+            }
+        }
+    }
+}
+
 impl Fed {
-    fn exhausted(&self) -> bool {
-        self.feed.items.is_empty() || self.round >= self.feed.times
+    fn new(feed: Feed, source: Source) -> Self {
+        let left = match feed.rounds {
+            Rounds::Times(times) => Left::Times(times),
+            Rounds::Lines(lines) => Left::Lines(PendingLines::new(lines)),
+        };
+        Self {
+            items: feed.items,
+            origin: feed.origin,
+            on_fail: feed.on_fail,
+            left,
+            round: Round::Idle,
+            source,
+        }
+    }
+
+    /// まだ始めていない回がない
+    fn no_rounds_left(&self) -> bool {
+        match &self.left {
+            Left::Times(times) => *times == 0,
+            Left::Lines(lines) => lines.is_empty(),
+        }
+    }
+
+    /// もう何も取り出さない（下ろしても、取り出すものが変わらない）
+    fn spent(&self) -> bool {
+        let round_over = match self.round {
+            Round::Idle => true,
+            Round::Running(next) => next >= self.items.len() && self.on_fail == OnFail::StopAll,
+            Round::Ending => false,
+        };
+        round_over && self.no_rounds_left()
     }
 }
 
@@ -80,8 +203,7 @@ impl Queue {
     /// 先に下ろす（自分を呼ぶマクロが、枠を重ねていかないように）。`rejoin` があれば、積む枠の下に入り直す印を置く
     pub(super) fn push(&mut self, feeds: Vec<Feed>, parent: Source, rejoin: Option<Resume>) {
         while let Some(Frame::Feed(fed)) = self.frames.last()
-            && fed.exhausted()
-            && fed.feed.line.is_none()
+            && fed.spent()
         {
             self.frames.pop();
         }
@@ -93,13 +215,7 @@ impl Queue {
             } else {
                 Source::Macro
             };
-            Frame::Feed(Fed {
-                feed,
-                next: 0,
-                round: 0,
-                source,
-                started: false,
-            })
+            Frame::Feed(Fed::new(feed, source))
         }));
     }
 
@@ -114,53 +230,81 @@ impl Queue {
                 }
                 Frame::Feed(fed) => fed,
             };
-            if let (Some(line), false) = (fed.feed.line, fed.started) {
-                fed.started = true;
-                return Some(Next::Line(line, fed.source));
-            }
-            let item = fed.feed.items.get(fed.next).copied();
-            let Some(item) = item.filter(|_| !fed.exhausted()) else {
-                let (line, source) = (fed.feed.line, fed.source);
-                self.frames.pop();
-                if line.is_some() {
-                    return Some(Next::LineDone(source));
+            match fed.round {
+                Round::Idle => {
+                    let line = match &mut fed.left {
+                        // 中身のない枠は、回数が残っていても流し終える（`3@a` の `a` が空のとき）
+                        Left::Times(0) => None,
+                        Left::Times(_) if fed.items.is_empty() => None,
+                        Left::Times(times) => {
+                            *times -= 1;
+                            Some(None)
+                        }
+                        Left::Lines(lines) => lines.pop_front().map(Some),
+                    };
+                    let Some(line) = line else {
+                        self.frames.pop();
+                        continue;
+                    };
+                    fed.round = Round::Running(0);
+                    if let Some(line) = line {
+                        return Some(Next::Line(line, fed.source));
+                    }
+                    if fed.origin == Origin::Macro && !fed.items.is_empty() {
+                        self.played += 1;
+                        if self.played > PLAY_LIMIT {
+                            self.drop_above(0);
+                            return Some(Next::Limit);
+                        }
+                    }
                 }
-                continue;
-            };
-            if fed.next == 0 && fed.feed.origin == Origin::Macro {
-                self.played += 1;
-                if self.played > PLAY_LIMIT {
-                    self.drop_above(0);
-                    return Some(Next::Limit);
+                Round::Running(next) => {
+                    if let Some(item) = fed.items.get(next) {
+                        fed.round = Round::Running(next + 1);
+                        return Some(Next::Item(item.clone(), fed.source));
+                    }
+                    fed.round = match fed.on_fail {
+                        OnFail::SkipRound => Round::Ending,
+                        OnFail::StopAll => Round::Idle,
+                    };
+                }
+                Round::Ending => {
+                    fed.round = Round::Idle;
+                    return Some(Next::RoundDone(fed.source));
                 }
             }
-            fed.next += 1;
-            if fed.next == fed.feed.items.len() {
-                fed.next = 0;
-                fed.round += 1;
-            }
-            return Some(Next::Item(item, fed.source));
         }
     }
 
-    /// 流したもの（か、行ごとの枠の始まり）が失敗した: 囲む行ごとの枠より上の枠を捨て、その行ごとの枠は流し終えた
-    /// ことにする（次に [`Next::LineDone`] を返す）。行ごとの枠がなければ全部を捨てて true。どちらも、入り直す印は
-    /// 残す
+    /// 流したもの（か、行ごとの枠の回の始まり）が失敗した: 囲む [`OnFail::SkipRound`] の枠より上の枠を捨て、その枠の
+    /// 今の回は流し終えたことにする（次に [`Next::RoundDone`] を返す）。そういう枠がなければ全部を捨てて true。
+    /// どちらも、入り直す印は残す
     pub(super) fn fail(&mut self) -> bool {
-        let fence = self
-            .frames
-            .iter()
-            .rposition(|frame| matches!(frame, Frame::Feed(fed) if fed.feed.line.is_some()));
+        let fence = self.frames.iter().rposition(
+            |frame| matches!(frame, Frame::Feed(fed) if fed.on_fail == OnFail::SkipRound),
+        );
         let Some(index) = fence else {
             self.drop_above(0);
             return true;
         };
         self.drop_above(index + 1);
         if let Some(Frame::Feed(fed)) = self.frames.get_mut(index) {
-            fed.started = true;
-            fed.round = fed.feed.times;
+            fed.round = Round::Ending;
         }
         false
+    }
+
+    /// 編集に合わせて、行ごとの枠のまだ流していない行の番号を直す
+    pub(super) fn renumber(&mut self, renumbering: &Renumbering) {
+        for frame in &mut self.frames {
+            if let Frame::Feed(Fed {
+                left: Left::Lines(lines),
+                ..
+            }) = frame
+            {
+                lines.renumber(renumbering);
+            }
+        }
     }
 
     /// 全部を捨てる（タブを替えた・閉じた。入り直す印も捨てる）
@@ -184,8 +328,10 @@ mod tests {
 
     use super::{Next, PLAY_LIMIT, Queue, Source};
     use crate::key::{Key, KeyInput, Millis};
+    use crate::next::renumber::Renumbering;
     use crate::next::state::{Rejoin, Resume, TypingKind};
-    use crate::next::step::{Feed, Origin, Queued};
+    use crate::next::step::{Feed, OnFail, Origin, Queued, Rounds};
+    use crate::text::{Edit, RopeText};
 
     fn key(ch: char) -> Queued {
         Queued::Key(KeyInput::plain(Key::Char(ch), Millis(0)))
@@ -194,17 +340,22 @@ mod tests {
     fn feed(keys: &str, times: usize, origin: Origin) -> Feed {
         Feed {
             items: keys.chars().map(key).collect::<Arc<[Queued]>>(),
-            times,
+            rounds: Rounds::Times(times),
             origin,
-            line: None,
+            on_fail: OnFail::StopAll,
+        }
+    }
+
+    fn lines(keys: &str, lines: &[usize]) -> Feed {
+        Feed {
+            rounds: Rounds::Lines(lines.to_vec()),
+            on_fail: OnFail::SkipRound,
+            ..feed(keys, 1, Origin::Macro)
         }
     }
 
     fn line(keys: &str, line: usize) -> Feed {
-        Feed {
-            line: Some(line),
-            ..feed(keys, 1, Origin::Macro)
-        }
+        lines(keys, &[line])
     }
 
     fn item(ch: char, source: Source) -> Next {
@@ -264,9 +415,9 @@ mod tests {
         queue.push(vec![line("a", 4), line("", 5)], Source::Pressed, None);
         assert_eq!(queue.next(), Some(Next::Line(4, Source::Macro)));
         assert_eq!(queue.next(), Some(item('a', Source::Macro)));
-        assert_eq!(queue.next(), Some(Next::LineDone(Source::Macro)));
+        assert_eq!(queue.next(), Some(Next::RoundDone(Source::Macro)));
         assert_eq!(queue.next(), Some(Next::Line(5, Source::Macro)));
-        assert_eq!(queue.next(), Some(Next::LineDone(Source::Macro)));
+        assert_eq!(queue.next(), Some(Next::RoundDone(Source::Macro)));
         assert_eq!(queue.next(), None);
     }
 
@@ -280,7 +431,7 @@ mod tests {
         queue.push(vec![feed("xy", 1, Origin::Macro)], Source::Macro, None);
         assert_eq!(queue.next(), Some(item('x', Source::Macro)));
         assert!(!queue.fail());
-        assert_eq!(queue.next(), Some(Next::LineDone(Source::Macro)));
+        assert_eq!(queue.next(), Some(Next::RoundDone(Source::Macro)));
         assert_eq!(queue.next(), Some(Next::Line(1, Source::Macro)));
     }
 
@@ -290,7 +441,7 @@ mod tests {
         queue.push(vec![line("a", 9)], Source::Pressed, None);
         assert_eq!(queue.next(), Some(Next::Line(9, Source::Macro)));
         assert!(!queue.fail());
-        assert_eq!(queue.next(), Some(Next::LineDone(Source::Macro)));
+        assert_eq!(queue.next(), Some(Next::RoundDone(Source::Macro)));
         assert_eq!(queue.next(), None);
     }
 
@@ -349,5 +500,105 @@ mod tests {
             None,
         );
         assert_eq!(queue.next(), None);
+    }
+
+    #[test]
+    fn a_feed_of_lines_starts_each_line_in_turn() {
+        let mut queue = Queue::default();
+        queue.push(vec![lines("a", &[1, 3])], Source::Pressed, None);
+        assert_eq!(queue.next(), Some(Next::Line(1, Source::Macro)));
+        assert_eq!(queue.next(), Some(item('a', Source::Macro)));
+        assert_eq!(queue.next(), Some(Next::RoundDone(Source::Macro)));
+        assert_eq!(queue.next(), Some(Next::Line(3, Source::Macro)));
+        assert_eq!(queue.next(), Some(item('a', Source::Macro)));
+        assert_eq!(queue.next(), Some(Next::RoundDone(Source::Macro)));
+        assert_eq!(queue.next(), None);
+    }
+
+    /// 行ごとの枠の中で失敗したら、その行の残りを捨てて次の行へ
+    #[test]
+    fn a_failure_on_a_line_goes_on_to_the_next_line_of_the_same_feed() {
+        let mut queue = Queue::default();
+        queue.push(vec![lines("ab", &[0, 1])], Source::Pressed, None);
+        assert_eq!(queue.next(), Some(Next::Line(0, Source::Macro)));
+        assert_eq!(queue.next(), Some(item('a', Source::Macro)));
+        assert!(!queue.fail());
+        assert_eq!(queue.next(), Some(Next::RoundDone(Source::Macro)));
+        assert_eq!(queue.next(), Some(Next::Line(1, Source::Macro)));
+        assert_eq!(queue.next(), Some(item('a', Source::Macro)));
+        assert_eq!(queue.next(), Some(item('b', Source::Macro)));
+    }
+
+    /// 失敗したら全部を止める行ごとの枠（`:g` の中の Ex）は、回の終わりを知らせず、失敗で全部を捨てる
+    #[test]
+    fn a_failure_in_a_feed_of_lines_that_stops_all_drops_everything() {
+        let mut queue = Queue::default();
+        let feed = Feed {
+            on_fail: OnFail::StopAll,
+            ..lines("a", &[0, 1])
+        };
+        queue.push(vec![feed], Source::Pressed, None);
+        assert_eq!(queue.next(), Some(Next::Line(0, Source::Macro)));
+        assert_eq!(queue.next(), Some(item('a', Source::Macro)));
+        assert_eq!(queue.next(), Some(Next::Line(1, Source::Macro)));
+        assert!(queue.fail());
+        assert_eq!(queue.next(), None);
+    }
+
+    /// 行ごとの枠の回は、マクロを流した回数に数えない
+    #[test]
+    fn rounds_on_lines_do_not_count_toward_the_limit() {
+        let mut queue = Queue::default();
+        let many: Vec<usize> = (0..=PLAY_LIMIT).collect();
+        queue.push(vec![lines("", &many)], Source::Pressed, None);
+        let mut started = 0;
+        while let Some(next) = queue.next() {
+            assert_ne!(next, Next::Limit);
+            if matches!(next, Next::Line(..)) {
+                started += 1;
+            }
+        }
+        assert_eq!(started, PLAY_LIMIT + 1);
+    }
+
+    /// 編集で、まだ流していない行の番号が直る（消えた行は飛ばす）
+    #[test]
+    fn pending_lines_follow_the_edits() {
+        let text = RopeText::new("0\n1\n2\n3\n4\n5\n");
+        let mut queue = Queue::default();
+        queue.push(vec![lines("", &[0, 2, 3, 5])], Source::Pressed, None);
+        assert_eq!(queue.next(), Some(Next::Line(0, Source::Macro)));
+        // 1 行目の上に 2 行足し、3 行目（"2"）を消す
+        let edits = [Edit::new(2..2, "a\nb\n"), Edit::new(4..6, "")];
+        queue.renumber(&Renumbering::new(&edits, &text));
+        assert_eq!(queue.next(), Some(Next::RoundDone(Source::Macro)));
+        assert_eq!(queue.next(), Some(Next::Line(4, Source::Macro)));
+        assert_eq!(queue.next(), Some(Next::RoundDone(Source::Macro)));
+        assert_eq!(queue.next(), Some(Next::Line(6, Source::Macro)));
+    }
+
+    /// 編集より下の行が多くても少なくても、同じに直る
+    #[test]
+    fn pending_lines_below_an_edit_shift_whichever_side_is_shorter() {
+        for edited in [0, 8] {
+            let text = RopeText::new(&"x\n".repeat(12));
+            let mut queue = Queue::default();
+            queue.push(
+                vec![lines("", &(0..12).collect::<Vec<_>>())],
+                Source::Pressed,
+                None,
+            );
+            // `edited` 行目を消す
+            let start = edited * 2;
+            queue.renumber(&Renumbering::new(&[Edit::new(start..start + 2, "")], &text));
+            let mut started = Vec::new();
+            while let Some(next) = queue.next() {
+                if let Next::Line(line, _) = next {
+                    started.push(line);
+                }
+            }
+            let expected: Vec<usize> = (0..11).collect();
+            assert_eq!(started, expected, "{edited} 行目を消した");
+        }
     }
 }

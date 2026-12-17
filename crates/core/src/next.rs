@@ -28,6 +28,7 @@ pub mod parse;
 mod queue;
 mod reach;
 pub mod register;
+mod renumber;
 mod repeat;
 mod replace;
 mod search;

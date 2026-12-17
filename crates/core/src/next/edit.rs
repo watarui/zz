@@ -260,6 +260,17 @@ impl Vim {
                 step.notify(Notice::NothingInRegister('.'));
                 Err(Failed)
             }
+            Some(RegisterName::ReadOnly(':')) => {
+                if let Some(last) = &self.memory.last_ex {
+                    Ok(Some(Register {
+                        text: last.as_str().to_string(),
+                        kind: RegisterKind::Charwise,
+                    }))
+                } else {
+                    step.notify(Notice::NoPreviousCommandLine);
+                    Err(Failed)
+                }
+            }
             Some(RegisterName::ReadOnly('/')) => {
                 if let Some(last) = &self.memory.last_search {
                     Ok(Some(Register {

@@ -5,7 +5,9 @@ use std::ops::Range;
 use proptest::prelude::*;
 
 use super::super::mark::{Mark, Marks};
+use super::super::state::{CaseRule, Occurrences};
 use super::*;
+use crate::pattern::CaseSensitivity;
 
 /// カーソルが `current` 行目、最後の行が `last` 行目（どれも 0 始まり）で、印も選択もない様子で読む
 fn parse_at(input: &str, current: usize, last: usize) -> Result<ExCommand, Notice> {
@@ -230,10 +232,115 @@ reads! {
     ignorecase_is_flipped: "set ic!" at (0, 0) => Ok(ExCommand::SetCase(CaseOption::IgnoreCase, Toggle::Flip));
     set_without_an_option_is_unknown: "set" at (0, 0) => unknown("set");
     textwidth_is_not_an_option: "set tw=79" at (0, 0) => unknown("set tw=79");
-    patterns_are_not_read_yet_in_substitute: "s/a/b/" at (0, 0) => unknown("s/a/b/");
-    patterns_are_not_read_yet_in_global: "g/a/d" at (0, 0) => unknown("g/a/d");
-    patterns_are_not_read_yet_in_vglobal: "v/a/d" at (0, 0) => unknown("v/a/d");
-    patterns_are_not_read_yet_in_repeated_substitutes: "%&&" at (0, 0) => unknown("%&&");
+}
+
+// 置換と `:g`
+
+fn substitute(
+    lines: Range<usize>,
+    pattern: &str,
+    replacement: &str,
+    occurrences: Occurrences,
+    case: CaseRule,
+) -> ExCommand {
+    ExCommand::Substitute {
+        lines,
+        what: SubstituteArgs {
+            pattern: pattern.into(),
+            replacement: replacement.into(),
+            occurrences,
+            case,
+        },
+    }
+}
+
+fn global(
+    lines: Range<usize>,
+    pattern: &str,
+    matching: Matching,
+    command: GlobalCommand,
+) -> ExCommand {
+    ExCommand::Global {
+        lines,
+        pattern: pattern.into(),
+        matching,
+        command,
+    }
+}
+
+reads! {
+    substitute_on_the_cursor_line: "s/a/b/" at (2, 9) => Ok(substitute(2..3, "a", "b", Occurrences::First, CaseRule::Options));
+    substitute_with_flags: "%s/a\\/b/c/gI" at (2, 9) => Ok(substitute(0..10, "a/b", "c", Occurrences::All, CaseRule::Fixed(CaseSensitivity::Sensitive)));
+    substitute_ignoring_case: "s/a/b/i" at (0, 0) => Ok(substitute(0..1, "a", "b", Occurrences::First, CaseRule::Fixed(CaseSensitivity::Insensitive)));
+    substitute_with_an_empty_pattern_uses_the_last_search: "s//c/" at (0, 0) => Ok(substitute(0..1, "", "c", Occurrences::First, CaseRule::Options));
+    substitute_keeps_the_backslash_before_the_delimiter_in_the_replacement: "s/a/b\\/c/" at (0, 0) => Ok(substitute(0..1, "a", "b\\/c", Occurrences::First, CaseRule::Options));
+    substitute_skips_spaces_before_the_delimiter: "s /a/b/" at (0, 0) => Ok(substitute(0..1, "a", "b", Occurrences::First, CaseRule::Options));
+    substitute_with_another_delimiter: "s#a#b#g" at (0, 0) => Ok(substitute(0..1, "a", "b", Occurrences::All, CaseRule::Options));
+    substitute_without_a_replacement_deletes: "s/a" at (0, 0) => Ok(substitute(0..1, "a", "", Occurrences::First, CaseRule::Options));
+    substitute_with_an_unknown_flag_is_unknown: "s/a/b/x" at (0, 0) => unknown("s/a/b/x");
+    substitute_with_a_delimiter_after_the_flags_is_unknown: "s/a/b/g/" at (0, 0) => unknown("s/a/b/g/");
+    substitute_cannot_use_a_letter_as_the_delimiter: "s1a1b1" at (0, 0) => unknown("s1a1b1");
+    substitute_cannot_use_a_backslash_as_the_delimiter: "s\\a\\b\\" at (0, 0) => unknown("s\\a\\b\\");
+    bare_substitute_repeats_without_flags: "s" at (2, 9) => Ok(ExCommand::RepeatSubstitute { lines: 2..3, flags: Flags::Dropped });
+    ampersand_repeats_without_flags: "&" at (2, 9) => Ok(ExCommand::RepeatSubstitute { lines: 2..3, flags: Flags::Dropped });
+    double_ampersand_repeats_with_flags: "%&&" at (2, 9) => Ok(ExCommand::RepeatSubstitute { lines: 0..10, flags: Flags::Kept });
+    ampersand_with_more_is_unknown: "&x" at (0, 0) => unknown("&x");
+    global_runs_an_ex_command: "g/a/s/x/y/" at (0, 3) => Ok(global(0..4, "a", Matching::Matching, GlobalCommand::Ex("s/x/y/".into())));
+    vglobal_runs_on_other_lines: "v/a/ m0" at (0, 3) => Ok(global(0..4, "a", Matching::NotMatching, GlobalCommand::Ex("m0".into())));
+    inverted_global_runs_normal_keys: "g!/a/norm A;" at (0, 3) => Ok(global(0..4, "a", Matching::NotMatching, GlobalCommand::Normal(keys("A;"))));
+    global_delete_deletes_at_once: "2,3g/a/delete" at (0, 3) => Ok(global(1..3, "a", Matching::Matching, GlobalCommand::Delete));
+    global_reads_its_command_anywhere_on_the_last_line: "g/x/m+1" at (3, 3) => Ok(global(0..4, "x", Matching::Matching, GlobalCommand::Ex("m+1".into())));
+    global_reads_its_range_anywhere_on_the_last_line: "g/x/.,+1d" at (3, 3) => Ok(global(0..4, "x", Matching::Matching, GlobalCommand::Ex(".,+1d".into())));
+    global_reads_its_command_anywhere_on_the_first_line: "g/x/m-2" at (0, 3) => Ok(global(0..4, "x", Matching::Matching, GlobalCommand::Ex("m-2".into())));
+    global_with_a_ranged_normal_runs_it_as_ex: "g/x/.+1norm A;" at (3, 3) => Ok(global(0..4, "x", Matching::Matching, GlobalCommand::Ex(".+1norm A;".into())));
+    global_inside_global_is_refused: "g/x/g/y/d" at (0, 3) => Err(Notice::NotInGlobal("g/x/g/y/d".into()));
+    global_refuses_a_request_to_the_app: "g/x/w" at (0, 3) => Err(Notice::NotInGlobal("g/x/w".into()));
+    global_refuses_undo: "g/x/u" at (0, 3) => Err(Notice::NotInGlobal("g/x/u".into()));
+    global_refuses_a_yank: "g/x/y" at (0, 3) => Err(Notice::NotInGlobal("g/x/y".into()));
+    global_with_an_unknown_command_is_unknown: "g/x/+1zzz" at (3, 3) => unknown("g/x/+1zzz");
+    global_without_a_command_is_unknown: "g/x/" at (0, 3) => unknown("g/x/");
+    global_cannot_use_a_letter_as_the_delimiter: "gaxad" at (0, 3) => unknown("gaxad");
+}
+
+#[test]
+fn reads_the_replacement_string() {
+    use crate::pattern::{
+        CaseChange, Replacement,
+        ReplacementPiece::{Case, Group, Text},
+    };
+    let read = substitute::replacement;
+    let pieces = Replacement::from_pieces;
+    assert_eq!(
+        read(r"\1-&"),
+        pieces(vec![Group(1), Text("-".into()), Group(0)])
+    );
+    assert_eq!(read(r"\&$"), pieces(vec![Text("&$".into())]));
+    assert_eq!(read(r"a\nb\t\r"), pieces(vec![Text("a\nb\t\n".into())]));
+    assert_eq!(read(r"\\"), pieces(vec![Text(r"\".into())]));
+    assert_eq!(read("x\\"), pieces(vec![Text(r"x\".into())]), "末尾の \\");
+    assert_eq!(
+        read(r"\12"),
+        pieces(vec![Group(1), Text("2".into())]),
+        "数字は 1 桁"
+    );
+    assert_eq!(
+        read("a~b"),
+        pieces(vec![Text("a~b".into())]),
+        "`~` はただの文字"
+    );
+    assert_eq!(
+        read(r"\u\l\U\L\e\Ex"),
+        pieces(vec![
+            Case(CaseChange::UpperNext),
+            Case(CaseChange::LowerNext),
+            Case(CaseChange::Upper),
+            Case(CaseChange::Lower),
+            Case(CaseChange::End),
+            Case(CaseChange::End),
+            Text("x".into()),
+        ])
+    );
+    assert_eq!(read(""), pieces(Vec::new()));
 }
 
 // Shell に頼むもの
@@ -306,16 +413,18 @@ reads! {
 }
 
 #[test]
-fn commands_that_change_the_text_say_so() {
-    assert!(parse_at("d", 0, 3).is_ok_and(|command| command.changes_text()));
-    assert!(parse_at("m0", 1, 3).is_ok_and(|command| command.changes_text()));
+fn commands_that_change_the_text_run_in_global() {
+    assert!(parse_at("d", 0, 3).is_ok_and(|command| command.runs_in_global()));
+    assert!(parse_at("m0", 1, 3).is_ok_and(|command| command.runs_in_global()));
+    assert!(parse_at("s/a/b/", 1, 3).is_ok_and(|command| command.runs_in_global()));
+    assert!(parse_at("norm x", 0, 3).is_ok_and(|command| command.runs_in_global()));
 }
 
 #[test]
-fn commands_that_leave_the_text_say_so() {
-    assert!(parse_at("y", 0, 3).is_ok_and(|command| !command.changes_text()));
-    assert!(parse_at("norm x", 0, 3).is_ok_and(|command| !command.changes_text()));
-    assert!(parse_at("r x", 0, 3).is_ok_and(|command| !command.changes_text()));
+fn commands_that_leave_the_text_do_not_run_in_global() {
+    assert!(parse_at("y", 0, 3).is_ok_and(|command| !command.runs_in_global()));
+    assert!(parse_at("r x", 0, 3).is_ok_and(|command| !command.runs_in_global()));
+    assert!(parse_at("g/a/d", 0, 3).is_ok_and(|command| !command.runs_in_global()));
 }
 
 /// 範囲・コマンド名・区切りになる文字に寄せて作る、打つ文字列
@@ -365,6 +474,9 @@ fn lines_inside(command: &ExCommand, last: usize) -> bool {
         | ExCommand::Shift { lines, .. }
         | ExCommand::Sort(lines, _)
         | ExCommand::Retab { lines, .. }
+        | ExCommand::Substitute { lines, .. }
+        | ExCommand::RepeatSubstitute { lines, .. }
+        | ExCommand::Global { lines, .. }
         | ExCommand::App(AppRequest::Filter { lines, .. }) => inside(lines, last),
         ExCommand::Move { lines, before } | ExCommand::Copy { lines, before } => {
             inside(lines, last) && *before <= last + 1

@@ -7,8 +7,9 @@
 use std::cmp::Reverse;
 use std::sync::Arc;
 
-use super::command::{CharFind, Command, CommandLineKind, RegisterName, ScreenPosition, TabMove};
-use super::ex::AppRequest;
+use super::command::{CharFind, Command, CommandLineKind, RegisterName, ScreenPosition};
+use super::ex::{AppRequest, Within};
+use super::state::Substitution;
 use super::mark::{JumpList, Mark};
 use super::notice::Notice;
 use super::register::{Register, RegisterSource};
@@ -38,9 +39,7 @@ pub enum Effect {
     ScrollLines(isize),
     /// カーソルの行を画面の上・真ん中・下に置く（`zt` `zz` `zb`）
     ScrollCursorTo(ScreenPosition),
-    Tab(TabMove),
-    SaveAndClose,
-    CloseWithoutSaving,
+    /// アプリのコマンドを呼ぶ（キーの表に置いた、Vim の外のコマンド）
     RunApp(CommandId),
     /// コマンドラインを開いた（`text` は、開いたときに入れておく文字列。`'<,'>` など）。`machine` が、キーを
     /// 当てる前と後のモードを比べて出す（流している途中で開いて閉じたものは出さない）
@@ -50,7 +49,7 @@ pub enum Effect {
     },
     /// コマンドラインを閉じた
     CloseCommandLine,
-    /// Ex コマンドが頼むもの（保存・閉じる・タブ・表示の設定・外部コマンド）
+    /// 保存・閉じる・タブ・表示の設定・外部コマンドを頼む（Ex コマンドと `ZZ` `ZQ` `gt` など）
     App(AppRequest),
 }
 
@@ -80,22 +79,40 @@ pub(super) struct Step {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Feed {
     pub items: Arc<[Queued]>,
-    /// 流す回数（`3@a`。中身を回数分は写さない）
-    pub times: usize,
+    pub rounds: Rounds,
     pub origin: Origin,
-    /// 行ごとに流すなら、始める行（行単位の Visual の `@`。2c の `:g` と範囲付きの `:norm` も）。`machine` は、
-    /// その行の頭へ動いてから流し、流し終えたら残った打ちかけ・打つモード・Visual を抜ける。途中で失敗したら、
-    /// この枠だけを捨てて次へ進む。`None` なら、途中で失敗したら囲む行ごとの枠まで全部を捨てる
-    pub line: Option<usize>,
+    pub on_fail: OnFail,
+}
+
+/// 中身を何回流すか
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum Rounds {
+    /// 回数（`3@a`。中身を回数分は写さない）
+    Times(usize),
+    /// 行ごとに 1 回（`:g`・範囲付きの `:norm`・行単位の Visual の `@`）。`machine` は、回の頭でその行の頭へ動く。
+    /// まだ流していない行の番号は、編集を当てるたびに直す（消えた行は飛ばす）
+    Lines(Vec<usize>),
+}
+
+/// 中で失敗したらどうするか
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum OnFail {
+    /// 囲む [`OnFail::SkipRound`] の枠まで全部を捨てる（マクロ・`.`・`:g` の中の Ex）
+    StopAll,
+    /// この枠の今の回の残りを捨てて、次の回へ進む（`:norm`・行単位の Visual の `@`）。回を終えるたびに、残った
+    /// 打ちかけ・打つモード・Visual を抜ける
+    SkipRound,
 }
 
 /// 流すもの 1 つ
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Queued {
     /// 打ったときと同じく読むキー
     Key(KeyInput),
     /// parse を通さずに当てるコマンド（`.` と、`.` で選択を作り直すコマンド）
     Command(Command),
+    /// Ex コマンドの文字列（`:g` の中の Ex と `@:`）。流すときに、その時点のテキストで読んで当てる
+    Ex(Arc<str>, Within),
 }
 
 /// 流すものの出どころ（打ったキーは、どれでもない）
@@ -205,14 +222,11 @@ pub(super) enum Remember {
     Search(LastSearch),
     /// 検索の強調を出すか（`n` は、直前の検索を覚え直さずに出す）
     Highlight(Highlight),
+    /// 直前の置換（`&` `:&` `:&&`）
+    Substitution(Substitution),
+    /// 直前の Ex コマンド（`":` と `@:`）
+    Ex(UserText),
     /// 検索の大文字小文字の設定（直前の検索のパターンも、新しい設定で組み立て直す）
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "作るのは `:set ic` `:set scs` で、まだ当てていない"
-        )
-    )]
     Case(CaseOptions),
 }
 
@@ -332,6 +346,11 @@ impl Edits {
     /// 当てる順の編集
     pub(super) fn into_vec(self) -> Vec<Edit> {
         self.0
+    }
+
+    /// 当てる順の編集（当てる前のテキストの座標）
+    pub(super) fn as_slice(&self) -> &[Edit] {
+        &self.0
     }
 
     /// いちばん前の編集の頭（当てる前のテキストの位置）

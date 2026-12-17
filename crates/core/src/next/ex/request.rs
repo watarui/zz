@@ -50,6 +50,30 @@ pub enum AppRequest {
     },
 }
 
+impl AppRequest {
+    /// タブを替えるか閉じる頼みごとか（出したら、流している残りの枠を捨てる。その先は別のタブに当てるものかも
+    /// しれないので）
+    #[must_use]
+    pub const fn leaves(&self) -> bool {
+        match self {
+            Self::Tabs(_)
+            | Self::Close
+            | Self::Discard
+            | Self::Exit(_)
+            | Self::WriteAndClose(_)
+            | Self::Revert => true,
+            Self::Write(_)
+            | Self::WriteCopy { .. }
+            | Self::SaveAs { .. }
+            | Self::SetOption(..)
+            | Self::SetTabWidth(_)
+            | Self::InsertLines { .. }
+            | Self::RunExternal(_)
+            | Self::Filter { .. } => false,
+        }
+    }
+}
+
 /// 読み取り専用のタブのファイルにも書くか（`:w!` `:wq!` `:wa!` `:sav!` の `!`）。
 /// `!` は、読んだあとにほかで書き換えられたファイルへの上書きも通す（Vim と同じ）
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -79,6 +103,8 @@ pub enum TabRequest {
     Previous,
     /// `:b 3` `:tabn 3`。タブの位置（0 始まり。`:b 3` なら 2）
     Go(usize),
+    /// 最後のタブ（`]B`。Ex コマンドからは作らない）
+    Last,
     /// 前に選んでいたタブ（`:b#` `:e#`。Vim の alternate file）
     Alternate,
     /// `:enew` `:tabnew`（新しい空のタブ）

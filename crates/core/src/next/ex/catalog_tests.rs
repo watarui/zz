@@ -6,8 +6,6 @@
 //!   `:tabn` と `:tabn 3`）、一覧の行と読む関数の分かれ方が 1 対 1 にならないため
 //! - 逆に、一覧に載っている名前は、どれも読む関数が受ける。引数を続けない行は `catalog.rs` の
 //!   `every_name_without_an_argument_runs`、引数を続ける行はここで確かめる
-//!
-//! パターンを使うコマンド（[`uses_pattern`]）は、まだ読まないので飛ばす
 
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -17,7 +15,7 @@ use regex::Regex;
 use super::super::mark::Marks;
 use super::super::notice::Notice;
 use super::catalog::{EX_COMMANDS, Ranged, typed_range};
-use super::{ExCommand, Scene, parse, uses_pattern};
+use super::{ExCommand, Scene, parse};
 
 /// 読む関数は受けるが、一覧に載せないコマンドの名前と、そのわけ
 const UNLISTED: &[(&str, &str)] = &[(
@@ -214,15 +212,6 @@ const ARGUMENTS: &[(&str, &str)] = &[
     ("!", "date"),
 ];
 
-/// パターンを使うコマンドで、まだ読まないもの（[`uses_pattern`]）。範囲を前に付けた名前（`%s`）も
-fn reads_later(typed: &str) -> bool {
-    let body = typed.trim_start_matches(|ch: char| ch.is_ascii_digit() || matches!(ch, '%' | ','));
-    let name_len = body
-        .find(|ch: char| !ch.is_alphabetic())
-        .unwrap_or(body.len());
-    uses_pattern(body, &body[..name_len])
-}
-
 /// カーソルが 1 行目、最後の行が 21 行目の様子（印はない）で読む
 fn parsed(input: &str) -> Result<ExCommand, Notice> {
     let marks = Marks::default();
@@ -250,9 +239,6 @@ fn every_listed_name_with_an_argument_parses() {
             .chain(entry.related);
         for name in names {
             let typed = format!("{name}{argument}");
-            if reads_later(&typed) {
-                continue;
-            }
             assert!(parsed(&typed).is_ok(), ":{typed}（:{} の行）", entry.name);
         }
     }
@@ -268,7 +254,7 @@ fn every_listed_name_with_an_argument_parses() {
 #[test]
 fn the_range_mark_of_every_row_agrees_with_parse() {
     for entry in EX_COMMANDS {
-        if !typed_range(entry.name).is_empty() || reads_later(entry.name) {
+        if !typed_range(entry.name).is_empty() {
             continue;
         }
         let argument = ARGUMENTS

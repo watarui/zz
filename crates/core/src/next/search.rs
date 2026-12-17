@@ -55,6 +55,16 @@ impl Pattern {
         self.built.text()
     }
 
+    /// 読み方
+    pub(super) const fn reading(&self) -> SearchReading {
+        self.reading
+    }
+
+    /// 組み立てたパターン（`:s` が置き換えに使う）
+    pub(super) fn built(&self) -> &crate::pattern::Pattern {
+        &self.built
+    }
+
     /// 大文字小文字の設定 `case` で組み立て直したもの
     pub(super) fn with_case(&self, case: CaseOptions) -> Self {
         Self::new(self.source(), self.reading, case).unwrap_or_else(|_| self.clone())

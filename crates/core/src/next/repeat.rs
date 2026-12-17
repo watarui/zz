@@ -15,12 +15,17 @@ use super::command::{
     Command, CommandKind, Count, Motion, Operation, Operator, PendingOperator, RegisterName,
     Replay, VisualKind,
 };
+use super::ex::Within;
+use super::notice::Notice;
 use super::state::{Vim, Visual};
-use super::step::{Feed, Origin, Queued, Remember, Step};
+use super::step::{Failed, Feed, OnFail, Origin, Queued, Remember, Rounds, Step};
 use super::text::{DisplayColumn, VimText};
 use crate::config::TabWidth;
 use crate::key::{Key, KeyInput, Millis};
 use crate::text::RopeText;
+
+/// `@:` で流す直前の Ex コマンドの、マクロとしての名前（`@@` が覚える）
+const EX_REGISTER: char = ':';
 
 impl CommandKind {
     /// 成功したら直前の変更として覚えるコマンドか（打つモードに入るものは、抜けるときに覚える）
@@ -96,9 +101,9 @@ impl Vim {
         }
         step.feeds.push(Feed {
             items: items.into(),
-            times: 1,
+            rounds: Rounds::Times(1),
             origin: Origin::Repeat,
-            line: None,
+            on_fail: OnFail::StopAll,
         });
         step
     }
@@ -117,8 +122,8 @@ impl Vim {
         step
     }
 
-    /// `@{名前}` `@@`: マクロを回数分流す。行単位の Visual なら、選んだ行ごとに、行頭から流す（1 行で失敗したら、
-    /// その行の残りを捨てて次の行へ）
+    /// `@{名前}` `@@` `@:`: マクロ（`@:` は直前の Ex コマンド）を回数分流す。行単位の Visual なら、選んだ行ごとに、
+    /// 行頭から流す（1 行で失敗したら、その行の残りを捨てて次の行へ）。`@:` のあとの `@@` も直前の Ex コマンド
     pub(super) fn play(
         &self,
         replay: Replay,
@@ -128,32 +133,42 @@ impl Vim {
         let name = match replay {
             Replay::Macro(name) => Some(name),
             Replay::Last => self.memory.last_macro,
-            // 2c: `@:`
-            Replay::Ex => None,
+            Replay::Ex => Some(EX_REGISTER),
         };
-        let Some((name, keys)) = name.and_then(|name| Some((name, self.memory.macros.get(&name)?)))
-        else {
+        let Some(name) = name else {
             return Step::failed(self);
         };
         let mut step = Step::stay(self);
+        let items: Arc<[Queued]> = if name == EX_REGISTER {
+            let Some(last) = &self.memory.last_ex else {
+                step.notify(Notice::NoPreviousCommandLine);
+                step.result = Err(Failed);
+                return step;
+            };
+            Arc::new([Queued::Ex(Arc::from(last.as_str()), Within::Typed)])
+        } else {
+            let Some(keys) = self.memory.macros.get(&name) else {
+                return Step::failed(self);
+            };
+            keys.iter().map(|&key| Queued::Key(key)).collect()
+        };
         step.remember.push(Remember::Played(name));
-        let items: Arc<[Queued]> = keys.iter().map(|&key| Queued::Key(key)).collect();
         match self.visual() {
             Some(visual) if visual.kind == VisualKind::Line => {
                 let (first, last) = self.selected_lines(text, visual);
                 step.leave_visual(self, text);
-                step.feeds.extend((first..=last).map(|line| Feed {
-                    items: items.clone(),
-                    times: 1,
+                step.feeds.push(Feed {
+                    items,
+                    rounds: Rounds::Lines((first..=last).collect()),
                     origin: Origin::Macro,
-                    line: Some(line),
-                }));
+                    on_fail: OnFail::SkipRound,
+                });
             }
             _ => step.feeds.push(Feed {
                 items,
-                times: count.map_or(1, Count::get),
+                rounds: Rounds::Times(count.map_or(1, Count::get)),
                 origin: Origin::Macro,
-                line: None,
+                on_fail: OnFail::StopAll,
             }),
         }
         step

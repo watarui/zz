@@ -17,7 +17,9 @@ use crate::next::mark::Mark;
 use crate::next::state::{
     Awaiting, LastChange, Mode, Rejoin, Replaced, Resume, Typing, TypingKind, Vim,
 };
-use crate::next::step::{Change, Feed, Origin, Place, Queued, Remember, Seam, Step};
+use crate::next::step::{
+    Change, Feed, OnFail, Origin, Place, Queued, Remember, Rounds, Seam, Step,
+};
 use crate::next::text::{DisplayColumn, VimText};
 use crate::text::{Edit, RopeText};
 
@@ -280,7 +282,7 @@ impl Keyed<'_> {
             .chain(keys.iter().map(|&key| Queued::Key(key)))
             .collect();
         let items: Arc<[Queued]> = (1..rounds(typing.command))
-            .flat_map(|_| round.iter().copied())
+            .flat_map(|_| round.iter().cloned())
             .chain(once(key(Key::Escape)))
             .collect();
         let command = typing.command.map(|command| Command {
@@ -291,9 +293,9 @@ impl Keyed<'_> {
         step.remember.push(Remember::ResetKeys);
         step.feeds.push(Feed {
             items,
-            times: 1,
+            rounds: Rounds::Times(1),
             origin: Origin::Repeat,
-            line: None,
+            on_fail: OnFail::StopAll,
         });
     }
 

@@ -129,14 +129,24 @@ fn closing_colon_from_visual_goes_to_the_selection_start() {
     assert_eq!(vim.marked(), "abc\nde|f\nghi\n");
 }
 
-/// 確定した `:` は、まだ当てずに失敗にする（Normal に戻る）
+/// Visual から確定した `:` は、選択の行に当てて Normal に戻る
 #[test]
-fn a_submitted_colon_is_not_applied_yet() {
-    let mut vim = Harness::new("ab|c\ndef\n");
+fn a_submitted_colon_from_visual_applies_to_the_selected_lines() {
+    let mut vim = Harness::new("ab|c\ndef\nghi\n");
     vim.keys("vj:d<CR>");
+    assert_eq!(vim.last, Taken::Done);
+    assert_eq!(vim.mode(), ModeKind::Normal);
+    assert_eq!(vim.marked(), "|ghi\n");
+}
+
+/// 読めない `:` は、わけを知らせて失敗にする（Normal に戻る）
+#[test]
+fn an_unknown_colon_fails_and_goes_back_to_normal() {
+    let mut vim = Harness::new("ab|c\ndef\n");
+    vim.keys("vj:zzz<CR>");
     assert_eq!(vim.last, Taken::Failed);
     assert_eq!(vim.mode(), ModeKind::Normal);
-    assert_eq!(vim.marked(), "ab|c\ndef\n");
+    assert_eq!(vim.messages, ["E492: Not an editor command: '<,'>zzz"]);
 }
 
 /// 入力欄で打つ経路: 打っている途中は見つけた範囲を選び、取り消したら開いた所に戻る

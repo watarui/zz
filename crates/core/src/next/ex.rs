@@ -2,18 +2,9 @@
 //! [`ExCommand`] → [`super::step::Step`]）。
 //!
 //! 読む関数はテキストを見ず、今の様子（[`Scene`]: カーソルの行・最後の行・印）だけで読む。行の範囲は、読むときに
-//! 0 始まりの半開区間に直し、テキストの中にあることを確かめる（越えれば E16）。当てる関数は、ほかのコマンドと
-//! 同じく `Step` を返す（テキストを変える Ex は `Change::Edits`、Shell に頼むものは `Effect::App`）。
-//!
-//! パターンを使うコマンド（`:s` `:&` `:&&` `:g` `:v`）は、まだ読まない（[`uses_pattern`]）。
-
-#![cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "コマンドラインから読む関数と当てる関数を呼ぶまで、本番のコードからは使わない"
-    )
-)]
+//! 0 始まりの半開区間に直し、テキストの中にあることを確かめる（越えれば E16）。パターンは文字列のまま持ち、当てる
+//! ときに組み立てる（空なら直前の検索のパターン）。当てる関数は、ほかのコマンドと同じく `Step` を返す（テキストを
+//! 変える Ex は `Change::Edits`、Shell に頼むものは `Effect::App`、`:g` と `:norm` は行ごとに流す枠）。
 
 use std::ops::Range;
 use std::sync::Arc;
@@ -21,35 +12,35 @@ use std::sync::Arc;
 use super::command::Joining;
 use super::mark::Marks;
 use super::notice::Notice;
+use super::state::Vim;
+use super::text::VimText;
 use super::text::indent::Shift;
 use crate::config::TabWidth;
 use crate::key::{Key, KeyInput, Millis};
 use crate::pattern::CaseSensitivity;
+use crate::text::RopeText;
 use crate::user_text::UserText;
 
 mod address;
 mod apply;
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "パレットの `:` の候補を引く関数は、新しい Vim に切り替えるまで本番のコードから使わない"
+    )
+)]
 mod catalog;
-mod renumber;
+mod global;
 mod request;
+mod substitute;
 
 use address::{address, parse_range};
 use catalog::Ranged;
 
-#[cfg_attr(
-    not(test),
-    expect(
-        unused_imports,
-        reason = "コマンドラインから当てる関数を呼ぶまで、本番のコードからは使わない"
-    )
-)]
-pub(super) use apply::apply;
-#[expect(
-    unused_imports,
-    reason = "編集のあとで行と印を追う所（コマンドラインと印）から呼ぶまで、使わない"
-)]
-pub(super) use renumber::shifted;
+pub(super) use apply::{apply, repeat_substitution};
 pub use request::{AppRequest, InsertSource, Overwrite, TabRequest, Toggle, VimOption};
+pub use substitute::SubstituteArgs;
 
 /// 読み終えた Ex コマンド。行の範囲は、読むときに 0 始まりの半開区間（空でない）に直し、テキストの中にあることを
 /// 確かめてある
@@ -92,6 +83,23 @@ pub enum ExCommand {
         lines: Range<usize>,
         width: Option<TabWidth>,
     },
+    /// `:s/パターン/置換文字列/フラグ`
+    Substitute {
+        lines: Range<usize>,
+        what: SubstituteArgs,
+    },
+    /// `:&` `:&&` と、引数のない `:s`（直前の置換を繰り返す）
+    RepeatSubstitute {
+        lines: Range<usize>,
+        flags: Flags,
+    },
+    /// `:g/パターン/コマンド` `:g!` `:v`。パターンが空なら直前の検索のパターン
+    Global {
+        lines: Range<usize>,
+        pattern: UserText,
+        matching: Matching,
+        command: GlobalCommand,
+    },
     /// `:norm キー`。範囲がなければ `lines` は `None`（今のカーソルで 1 度押す）
     Normal {
         lines: Option<Range<usize>>,
@@ -109,6 +117,35 @@ pub enum ExCommand {
     Marks,
     /// Shell に頼むもの
     App(AppRequest),
+}
+
+/// 直前の置換を繰り返すときのフラグ
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Flags {
+    /// 引き継がない（`:&` と引数のない `:s`。1 行に 1 か所、大文字小文字は設定で決める）
+    Dropped,
+    /// 引き継ぐ（`:&&` と Normal の `&`）
+    Kept,
+}
+
+/// `:g` が当てる行
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Matching {
+    /// パターンに一致する行（`:g`）
+    Matching,
+    /// 一致しない行（`:g!` `:v`）
+    NotMatching,
+}
+
+/// `:g` の中のコマンド（`:g` を読むときに 1 度だけ、受けるものかを確かめる）
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum GlobalCommand {
+    /// `d`（一致した行を 1 つの編集でまとめて消す）
+    Delete,
+    /// `norm キー`（行ごとにキーを流す）
+    Normal(Arc<[KeyInput]>),
+    /// ほかの Ex コマンド（行ごとに、その時点のテキストで読み直して当てる）
+    Ex(Arc<str>),
 }
 
 /// 検索で大文字小文字をどう扱うかの設定（Vim の `ignorecase` と `smartcase`）
@@ -188,6 +225,8 @@ enum ParseError {
     PartialWrite,
     /// `:m` の行き先が移す行の中（E134）
     MoveIntoItself,
+    /// `:g` の中で受けないコマンド
+    NotInGlobal,
 }
 
 impl ParseError {
@@ -200,15 +239,16 @@ impl ParseError {
             Self::NoRangeAllowed => Notice::NoRangeAllowed,
             Self::PartialWrite => Notice::PartialWrite,
             Self::MoveIntoItself => Notice::MoveIntoItself,
+            Self::NotInGlobal => Notice::NotInGlobal(input.into()),
         }
     }
 }
 
 impl ExCommand {
-    /// テキストを編集（`Change::Edits`）で変えるか（`:g` の中で受けるコマンドを決めるのに使う）。Shell が変える
-    /// `:r` `:{範囲}!` と、元に戻す・やり直すは含めない
+    /// `:g` の中で受けるか: テキストを編集（`Change::Edits`）で変える Ex と `:norm`。Shell に頼むもの（Shell が
+    /// テキストを変える `:r` `:{範囲}!` も）・元に戻す・やり直す・`:g` の中の `:g` は受けない
     #[must_use]
-    pub const fn changes_text(&self) -> bool {
+    pub const fn runs_in_global(&self) -> bool {
         match self {
             Self::Delete(_)
             | Self::Join { .. }
@@ -216,11 +256,14 @@ impl ExCommand {
             | Self::Move { .. }
             | Self::Copy { .. }
             | Self::Sort(..)
-            | Self::Retab { .. } => true,
+            | Self::Retab { .. }
+            | Self::Substitute { .. }
+            | Self::RepeatSubstitute { .. }
+            | Self::Normal { .. } => true,
             Self::Nothing
             | Self::Goto(_)
             | Self::Yank(_)
-            | Self::Normal { .. }
+            | Self::Global { .. }
             | Self::NoHighlight
             | Self::Undo
             | Self::Redo
@@ -228,6 +271,23 @@ impl ExCommand {
             | Self::Registers(_)
             | Self::Marks
             | Self::App(_) => false,
+        }
+    }
+}
+
+impl<'a> Scene<'a> {
+    /// Vim の今の様子: カーソルの行・最後の行・印・直前の選択の行（Visual から開いた `:` なら、その選択）
+    pub(super) fn of(vim: &'a Vim, text: &VimText<'_, RopeText>) -> Self {
+        let last = text.last_line();
+        let selected = vim.memory.last_visual.as_ref().map(|visual| {
+            let (anchor, head) = (visual.anchor.line.min(last), visual.head.line.min(last));
+            anchor.min(head)..anchor.max(head) + 1
+        });
+        Self {
+            current: text.line(vim.cursor),
+            last,
+            marks: &vim.memory.marks,
+            selected,
         }
     }
 }
@@ -276,13 +336,15 @@ fn checked(trimmed: &str, scene: &Scene<'_>) -> Result<ExCommand, ParseError> {
     {
         return Err(ParseError::MoveIntoItself);
     }
+    if let ExCommand::Global {
+        command: GlobalCommand::Ex(inner),
+        ..
+    } = &command
+        && !global::runs(inner, scene)
+    {
+        return Err(ParseError::NotInGlobal);
+    }
     Ok(command)
-}
-
-/// パターンを使うコマンド（`:s` `:&` `:&&` `:g` `:v`）か。範囲を除いた本体 `body` と、その頭の名前 `name` で決める。
-/// まだ読まない（読む関数は、パターンの型と一緒に足す）ので、[`parse`] は読めないコマンド（E492）にする
-fn uses_pattern(body: &str, name: &str) -> bool {
-    body.starts_with('&') || matches!(name, "s" | "substitute" | "g" | "global" | "v" | "vglobal")
 }
 
 /// 範囲を読んだあとの残り（`rest`。コマンド名と引数）を読む。範囲 `explicit` は最後の行で切り詰めていない。
@@ -315,9 +377,6 @@ fn parse_body(
         .find(|(_, ch)| !ch.is_alphabetic())
         .map_or(body.len(), |(at, _)| at);
     let (name, after_name) = body.split_at(name_len);
-    if uses_pattern(body, name) {
-        return None;
-    }
     let argument = after_name.trim_matches(is_space);
     let bare = |command: ExCommand| (argument.is_empty() || argument == "!").then_some(command);
     let app = ExCommand::App;
@@ -346,8 +405,32 @@ fn parse_body(
             None => AppRequest::RunExternal(command.into()),
         }));
     }
+    if let Some(flags) = body.strip_prefix('&') {
+        // `:&` `:&&`
+        let flags = match flags.trim_matches(is_space) {
+            "" => Flags::Dropped,
+            "&" => Flags::Kept,
+            _ => return None,
+        };
+        return Some(ExCommand::RepeatSubstitute {
+            lines: range(),
+            flags,
+        });
+    }
     let target = || parse_target(argument, scene);
     match name {
+        // 引数のない `:s` は、直前の置換をフラグを引き継がずに繰り返す
+        "s" | "substitute" if argument.is_empty() => Some(ExCommand::RepeatSubstitute {
+            lines: range(),
+            flags: Flags::Dropped,
+        }),
+        "s" | "substitute" => SubstituteArgs::parse(after_name).map(|what| ExCommand::Substitute {
+            lines: range(),
+            what,
+        }),
+        "g" | "global" | "v" | "vglobal" => {
+            global::parse(name, after_name, explicit.unwrap_or(whole), scene)
+        }
         "wa" | "wall" => {
             overwrite().map(|overwrite| app(AppRequest::Tabs(TabRequest::WriteAll(overwrite))))
         }

@@ -1,7 +1,9 @@
 //! 印（`ma` `'a` `` `a ``）・飛ぶ前の位置（`''`）・ジャンプリスト（`Ctrl-O` `Ctrl-I`）。
 //!
-//! 位置は行と、行頭からのバイト数（[`Mark`]）で持ち、編集で行がずれても追いかけない。使うときに、今のテキストの
-//! 中へ丸める（[`Mark::offset`]）。
+//! 位置は行と、行頭からのバイト数（[`Mark`]）で持つ。編集で行がずれたら、`machine` が行を追う
+//! （[`super::renumber`]。Neovim と同じく、消えた行の `'a`〜`'z` と `''` は消し、ジャンプリストは消えた所の行へ
+//! 寄せる。行の中の編集では列を動かさない）。元に戻す・やり直すでは追わないので、使うときに、今のテキストの中へ
+//! 丸める（[`Mark::offset`]）。
 //!
 //! ジャンプリストの動きは Neovim の既定（`jumpoptions` は `clean` だけ）と同じ:
 //! - 覚える（[`JumpList::push`]）: 末尾に足し、今いる所を末尾の後ろ（先端）にする。戻っている途中で覚えても、
@@ -12,6 +14,7 @@
 
 use std::collections::{BTreeMap, VecDeque};
 
+use super::renumber::{OnRemoved, Renumbering};
 use super::text::VimText;
 use crate::pattern::Direction;
 use crate::text::TextSource;
@@ -70,6 +73,19 @@ impl Marks {
     pub const fn context(&self) -> Option<Mark> {
         self.context
     }
+
+    /// 編集に合わせて動かす（消えた行の印は消す）
+    pub(super) fn renumber(&mut self, renumbering: &Renumbering) {
+        self.letters = std::mem::take(&mut self.letters)
+            .into_iter()
+            .filter_map(|(letter, mark)| {
+                Some((letter, renumbering.mark(mark, OnRemoved::Dropped)?))
+            })
+            .collect();
+        self.context = self
+            .context
+            .and_then(|mark| renumbering.mark(mark, OnRemoved::Dropped));
+    }
 }
 
 /// 覚えた位置と、今いる所
@@ -89,6 +105,15 @@ impl JumpList {
         }
         self.places.push_back(place);
         self.index = self.places.len();
+    }
+
+    /// 編集に合わせて動かす（消えた行の位置は、消えた所の行へ寄せる）
+    pub(super) fn renumber(&mut self, renumbering: &Renumbering) {
+        for place in &mut self.places {
+            if let Some(mark) = renumbering.mark(*place, OnRemoved::Kept) {
+                *place = mark;
+            }
+        }
     }
 
     /// 先端にいる（まだ `Ctrl-O` で戻っていない）

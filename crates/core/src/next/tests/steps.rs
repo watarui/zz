@@ -13,7 +13,9 @@ use crate::next::parse::tests::inputs;
 use crate::next::parse::{Context, Parsed, Pending, Recording, parse};
 use crate::next::register::{Register, RegisterKind, RegisterSource, Removal};
 use crate::next::state::{LastChange, Mode, Settings, Typing, Vim};
-use crate::next::step::{Change, Effect, Feed, Origin, Place, Queued, Remember, Step};
+use crate::next::step::{
+    Change, Effect, Feed, OnFail, Origin, Place, Queued, Remember, Rounds, Step,
+};
 use crate::text::{Edit, RopeText, Selections, TextBuffer, TextSource as _};
 
 /// Normal モードで `cursor` にいる Vim
@@ -293,9 +295,9 @@ fn dot_feeds_the_command_and_the_typed_keys() {
         step.feeds,
         [Feed {
             items: items.into(),
-            times: 1,
+            rounds: Rounds::Times(1),
             origin: Origin::Repeat,
-            line: None,
+            on_fail: OnFail::StopAll,
         }]
     );
 }
@@ -313,9 +315,9 @@ fn play_feeds_the_macro_keys_with_the_count() {
         step.feeds,
         [Feed {
             items: keys.into_iter().map(Queued::Key).collect(),
-            times: 3,
+            rounds: Rounds::Times(3),
             origin: Origin::Macro,
-            line: None,
+            on_fail: OnFail::StopAll,
         }]
     );
 }

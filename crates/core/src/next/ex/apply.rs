@@ -1,7 +1,8 @@
-//! 読んだ Ex コマンドを当てる（[`apply`]。パターンを使わないもの）。
+//! 読んだ Ex コマンドを当てる（[`apply`]）。`:s` は `substitute.rs`、`:g` は `global.rs` にある。
 //!
 //! どれも、ほかのコマンドと同じく `Step` を返すだけで、Vim と本文の型を書き換えない。当てたあとのカーソル・
-//! レジスタ・知らせ・飛ぶ前の位置は、Neovim（`nvim --clean --headless`）と同じ。
+//! レジスタ・知らせ・飛ぶ前の位置は、Neovim（`nvim --clean --headless`）と同じ。`:norm` と `:g` は、行ごとに流す
+//! 枠を返す。
 
 use std::ops::Range;
 
@@ -12,12 +13,20 @@ use super::super::edit::join;
 use super::super::mark::Mark;
 use super::super::notice::Notice;
 use super::super::register::{RegisterOne, RegisterSource, Removal};
+use super::super::renumber::{OnRemoved, Renumbering};
 use super::super::span::Span;
-use super::super::state::{Mode, Vim};
-use super::super::step::{Change, Effect, Failed, Place, Remember, Step};
+use super::super::state::{CaseOptions, CaseRule, Highlight, Mode, Vim};
+use super::super::step::{
+    Change, Effect, Failed, Feed, OnFail, Origin, Place, Queued, Remember, Rounds, Step,
+};
 use super::super::text::VimText;
 use super::super::text::indent::{Shift, shift_line};
-use super::{AppRequest, Duplicates, ExCommand, SortKey, SortOptions, SortOrder, Within};
+use super::global::global;
+use super::substitute::{pattern, repeat_substitution as repeat, substitute, substitution};
+use super::{
+    AppRequest, CaseOption, Duplicates, ExCommand, Flags, SortKey, SortOptions, SortOrder, Toggle,
+    Within,
+};
 use crate::config::TabWidth;
 use crate::layout::cells::grapheme_cells;
 use crate::pattern::CaseSensitivity;
@@ -25,7 +34,13 @@ use crate::text::{Edit, RopeText};
 use crate::user_text::UserText;
 
 /// これより多くの行を変えたら知らせる（Neovim の 'report' の既定）
-const REPORT: usize = 2;
+pub(super) const REPORT: usize = 2;
+
+/// 一度にまとめて写す行の数（[`for_each_line`]）。テストでは小さくして、まとまりの境目を通す
+#[cfg(not(test))]
+const LINES_AT_ONCE: usize = 4096;
+#[cfg(test)]
+const LINES_AT_ONCE: usize = 3;
 
 /// `command` を、今のテキスト `text` に当てる。`within` が [`Within::Global`] なら、行ごとの知らせを出さず、飛ぶ前の
 /// 位置を覚えない。当てたあとは Normal モード
@@ -73,69 +88,213 @@ pub(in crate::next) fn apply(
             move_lines(vim, &lines, before, within, &text, &mut step);
         }
         ExCommand::Copy { lines, before } => {
-            let column = vim.kept_column(&text);
-            let copied = text.substring(text.lines_content(lines.start, lines.end - 1));
-            let landed = before + lines.len() - 1;
-            step.edit(
-                &text,
-                vec![added_lines(&text, before, &copied)],
-                Place::Column {
-                    line: landed,
-                    column,
-                },
-            );
-            step.column = Some(column);
-            if typed && lines.len() > REPORT {
-                step.notify(Notice::MoreLines(lines.len()));
-            }
+            copy_lines(vim, &lines, before, within, &text, &mut step);
         }
-        ExCommand::Sort(lines, options) => {
-            let contents = lines.clone().map(|line| text.line_text(line)).collect();
-            let sorted = sorted(contents, options);
-            let removed = lines.len() - sorted.len();
-            let range = text.lines_content(lines.start, lines.end - 1);
-            step.edit(
-                &text,
-                vec![Edit::new(range, sorted.join("\n"))],
-                Place::FirstNonBlank { line: lines.start },
-            );
-            step.column = None;
-            if typed && removed > REPORT {
-                step.notify(Notice::FewerLines(removed));
-            }
-        }
-        ExCommand::Retab { lines, width } => {
-            let tab_width = vim.settings.tab_width;
-            let expanded: Vec<String> = lines
-                .clone()
-                .map(|line| expand_tabs(&text.line_text(line), tab_width))
-                .collect();
-            let range = text.lines_content(lines.start, lines.end - 1);
-            // カーソルの行は動かさず、保っていた列へ（Neovim と同じ）
-            let column = vim.kept_column(&text);
-            let line = text.line(vim.cursor);
-            step.edit(
-                &text,
-                vec![Edit::new(range, expanded.join("\n"))],
-                Place::Column { line, column },
-            );
-            step.column = Some(column);
-            if let Some(width) = width {
-                step.effects
-                    .push(Effect::App(AppRequest::SetTabWidth(width)));
-            }
-        }
+        ExCommand::Sort(lines, options) => sort_lines(&lines, options, within, &text, &mut step),
+        ExCommand::Retab { lines, width } => retab(vim, &lines, width, &text, &mut step),
         ExCommand::Undo => rewind(Change::Undo(1), &mut step),
         ExCommand::Redo => rewind(Change::Redo(1), &mut step),
         ExCommand::Registers(names) => step.notify(Notice::Registers(registers(vim, &names))),
         ExCommand::Marks => step.notify(Notice::Marks(marks(vim, &text))),
         ExCommand::App(request) => step.effects.push(Effect::App(request)),
-        // 検索の強調・大文字小文字の設定・`:norm` は、まだ当てない（覚える所と、`:norm` のキーを当てる枠がまだない）
-        ExCommand::NoHighlight | ExCommand::SetCase(..) | ExCommand::Normal { .. } => {
-            step.result = Err(Failed);
+        ExCommand::NoHighlight => step.remember.push(Remember::Highlight(Highlight::Hidden)),
+        ExCommand::SetCase(option, toggle) => {
+            step.remember
+                .push(Remember::Case(set_case(vim.memory.case, option, toggle)));
         }
+        ExCommand::Normal { lines, keys } => step.feeds.push(Feed {
+            items: keys.iter().map(|&key| Queued::Key(key)).collect(),
+            rounds: lines.map_or(Rounds::Times(1), |lines| Rounds::Lines(lines.collect())),
+            origin: Origin::Macro,
+            on_fail: OnFail::SkipRound,
+        }),
+        ExCommand::Substitute { lines, what } => match substitution(vim, &what, &mut step) {
+            Ok(what) => {
+                substitute(vim, &lines, &what, within, &text, &mut step);
+                step.remember.push(Remember::Substitution(what));
+            }
+            Err(Failed) => step.result = Err(Failed),
+        },
+        ExCommand::RepeatSubstitute { lines, flags } => {
+            repeat(vim, &lines, flags, within, &text, &mut step);
+        }
+        ExCommand::Global {
+            lines,
+            pattern: source,
+            matching,
+            command,
+        } => match pattern(vim, source.as_str(), CaseRule::Options, &mut step) {
+            Ok(pattern) => {
+                let remember = std::mem::take(&mut step.remember);
+                step = global(vim, &lines, &pattern, matching, command, &text);
+                step.remember.splice(0..0, remember);
+            }
+            Err(Failed) => step.result = Err(Failed),
+        },
     }
     step
+}
+
+/// `:t`: 範囲の行を、`before` 行目の前に写す。カーソルは写した最後の行で、保っていた列へ
+fn copy_lines(
+    vim: &Vim,
+    lines: &Range<usize>,
+    before: usize,
+    within: Within,
+    text: &VimText<'_, RopeText>,
+    step: &mut Step,
+) {
+    let column = vim.kept_column(text);
+    let copied = text.substring(text.lines_content(lines.start, lines.end - 1));
+    let landed = before + lines.len() - 1;
+    step.edit(
+        text,
+        vec![added_lines(text, before, &copied)],
+        Place::Column {
+            line: landed,
+            column,
+        },
+    );
+    step.column = Some(column);
+    if within == Within::Typed && lines.len() > REPORT {
+        step.notify(Notice::MoreLines(lines.len()));
+    }
+}
+
+/// `:sort`: 範囲の行を並べ替える。カーソルは範囲の最初の行の最初の空白でない文字
+fn sort_lines(
+    lines: &Range<usize>,
+    options: SortOptions,
+    within: Within,
+    text: &VimText<'_, RopeText>,
+    step: &mut Step,
+) {
+    let contents = lines.clone().map(|line| text.line_text(line)).collect();
+    let sorted = sorted(contents, options);
+    let removed = lines.len() - sorted.len();
+    let range = text.lines_content(lines.start, lines.end - 1);
+    step.edit(
+        text,
+        vec![Edit::new(range, sorted.join("\n"))],
+        Place::FirstNonBlank { line: lines.start },
+    );
+    step.column = None;
+    if within == Within::Typed && removed > REPORT {
+        step.notify(Notice::FewerLines(removed));
+    }
+}
+
+/// `:retab`: 範囲の行のタブを空白に直す（今のタブの幅で）。幅を書いたら、Shell にタブの幅を変えるよう頼む
+fn retab(
+    vim: &Vim,
+    lines: &Range<usize>,
+    width: Option<TabWidth>,
+    text: &VimText<'_, RopeText>,
+    step: &mut Step,
+) {
+    let tab_width = vim.settings.tab_width;
+    let expanded: Vec<String> = lines
+        .clone()
+        .map(|line| expand_tabs(&text.line_text(line), tab_width))
+        .collect();
+    let range = text.lines_content(lines.start, lines.end - 1);
+    // カーソルの行は動かさず、保っていた列へ（Neovim と同じ）
+    let column = vim.kept_column(text);
+    let line = text.line(vim.cursor);
+    step.edit(
+        text,
+        vec![Edit::new(range, expanded.join("\n"))],
+        Place::Column { line, column },
+    );
+    step.column = Some(column);
+    if let Some(width) = width {
+        step.effects
+            .push(Effect::App(AppRequest::SetTabWidth(width)));
+    }
+}
+
+/// Normal の `&`（`:&&` と同じ。回数があれば、カーソルの行から回数分の行）
+pub(in crate::next) fn repeat_substitution(
+    vim: &Vim,
+    count: usize,
+    text: &VimText<'_, RopeText>,
+) -> Step {
+    let mut step = Step {
+        mode: Mode::Normal,
+        ..Step::stay(vim)
+    };
+    let first = text.line(vim.cursor);
+    let lines = first..first + count.max(1);
+    if lines.end > text.last_line() + 1 {
+        step.notify(Notice::InvalidRange);
+        step.result = Err(Failed);
+        return step;
+    }
+    repeat(vim, &lines, Flags::Kept, Within::Typed, text, &mut step);
+    step
+}
+
+/// `:set ic` `:set noscs` `:set ic!` を当てた設定
+fn set_case(case: CaseOptions, option: CaseOption, toggle: Toggle) -> CaseOptions {
+    let toggled = |on: bool| match toggle {
+        Toggle::On => true,
+        Toggle::Off => false,
+        Toggle::Flip => !on,
+    };
+    match option {
+        CaseOption::IgnoreCase => CaseOptions {
+            ignore_case: toggled(case.ignore_case),
+            ..case
+        },
+        CaseOption::SmartCase => CaseOptions {
+            smart_case: toggled(case.smart_case),
+            ..case
+        },
+    }
+}
+
+/// 飛ぶ前の位置 `from`（編集の前のテキスト `text` の位置）を、編集 `edits` を当てたあとの位置で覚える `Remember`
+/// （Neovim は、覚えてから編集で動かす）。`from` の行が消えたなら `''` には覚えず、ジャンプリストには消えた所の行で
+/// 覚える。当てたあとの `from` を `stays` が当てたあとのカーソルと同じとみたら、ジャンプリストにだけ覚える
+/// （Neovim の `setpcmark` と `checkpcmark`）
+pub(super) fn followed_jumps(
+    from: Mark,
+    edits: &[Edit],
+    text: &VimText<'_, RopeText>,
+    stays: impl FnOnce(Mark) -> bool,
+) -> Vec<Remember> {
+    let renumbering = Renumbering::new(edits, text.source());
+    let context = renumbering
+        .mark(from, OnRemoved::Dropped)
+        .filter(|mark| !stays(*mark));
+    let jump = renumbering.mark(from, OnRemoved::Kept);
+    context
+        .map(Remember::Context)
+        .into_iter()
+        .chain(jump.map(Remember::Jump))
+        .collect()
+}
+
+/// 範囲の行を前から順に、行の番号と頭の位置と中身（改行を含まない）で `visit` に渡す。1 行ずつ読むと（Rope では
+/// 行ごとに木をたどる）、行の多いテキストの `:%s` で、それがいちばん重いので、[`LINES_AT_ONCE`] 行ずつまとめて
+/// 写し、改行で切る
+pub(super) fn for_each_line(
+    text: &VimText<'_, RopeText>,
+    lines: Range<usize>,
+    mut visit: impl FnMut(usize, usize, &str),
+) {
+    let mut first = lines.start;
+    while first < lines.end {
+        let end = first.saturating_add(LINES_AT_ONCE).min(lines.end);
+        let start = text.line_range(first).start;
+        let block = text.substring(start..text.line_range(end - 1).end);
+        let mut offset = start;
+        for (line, content) in (first..end).zip(block.split('\n')) {
+            visit(line, offset, content);
+            offset += content.len() + 1;
+        }
+        first = end;
+    }
 }
 
 /// `:u` `:red`: `u` `Ctrl-R` と同じく、カーソルは戻した・やり直した変更の頭
@@ -217,7 +376,7 @@ fn jumped(from: Mark, stays: bool) -> Vec<Remember> {
 
 /// 行 `first` から `last` までを消す編集（テキストが空なら何もしない）。改行で終わらない最後の行まで消すなら、
 /// 前の行の改行も消す
-fn removed_lines(text: &VimText<'_, RopeText>, first: usize, last: usize) -> Vec<Edit> {
+pub(super) fn removed_lines(text: &VimText<'_, RopeText>, first: usize, last: usize) -> Vec<Edit> {
     if text.is_empty() {
         return Vec::new();
     }
@@ -441,10 +600,25 @@ fn registers(vim: &Vim, names: &UserText) -> Vec<(char, UserText)> {
         .chain('a'..='z')
         .chain(['-', '+'])
         .filter_map(|key| Some((key, vim.register(key)?.text.clone())));
+    let memory = &vim.memory;
     let file_name = vim.settings.file_name.clone().unwrap_or_default();
-    let read_only = [('.', vim.memory.last_inserted.clone()), ('%', file_name)]
-        .into_iter()
-        .filter(|(_, text)| !text.is_empty());
+    let last_ex = memory
+        .last_ex
+        .as_ref()
+        .map_or_default(|input| input.as_str().to_string());
+    let last_search = memory
+        .last_search
+        .as_ref()
+        .map_or_default(|last| last.pattern.source().to_string());
+    // Neovim と同じ順（`.` `:` `%` `/`）
+    let read_only = [
+        ('.', memory.last_inserted.clone()),
+        (':', last_ex),
+        ('%', file_name),
+        ('/', last_search),
+    ]
+    .into_iter()
+    .filter(|(_, text)| !text.is_empty());
     stored
         .chain(read_only)
         .filter(|(key, _)| wanted(*key))

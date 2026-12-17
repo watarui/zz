@@ -108,6 +108,11 @@ impl<'a, T: TextSource + ?Sized> VimText<'a, T> {
         }
     }
 
+    /// 読んでいるテキスト
+    pub const fn source(&self) -> &'a T {
+        self.source
+    }
+
     pub fn len(&self) -> usize {
         self.source.len()
     }

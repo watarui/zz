@@ -4,8 +4,10 @@
 //! 値にする。どちらも Vim もテキストも書き換えない。Vim と本文の型（[`TextBuffer`]）を書き換えるのは、ここ
 //! （`impl Vim` の `&mut self` の関数）だけ。
 //!
-//! `Step` が続けて流すもの（`.`・マクロ・回数付きの入力の残り）は、`press` の中の待ち行列（`queue.rs` の `Queue`）に積み、
-//! 打ったキーと同じ道を通す。元に戻す 1 段は `press` 1 回で、打つモードの間はつなぐ（本文の型のまとまり）。
+//! `Step` が続けて流すもの（`.`・マクロ・回数付きの入力の残り・`:g`・`:norm`・`@:`）は、`press` の中の待ち行列
+//! （`queue.rs` の `Queue`）に積み、打ったキーと同じく当てる。元に戻す 1 段は `press` 1 回で、打つモードの間は
+//! つなぐ（本文の型のまとまり）。編集を当てるたびに、待ち行列の行ごとの枠のまだ流していない行と、印の行を追う
+//! （`renumber.rs`）。
 //!
 //! Vim の位置（カーソルと Visual の両端、打つモードの全部のカーソル）は Vim が持ち、キーを受けるたびに、位置から
 //! 作った選択を本文の型に書く（`Vim::show`）。Vim の外で選択が変わったら、呼ぶ側が [`Vim::follow`] で知らせる。
@@ -15,13 +17,15 @@
 //! 渡せる。どちらの入口も同じ `run` を通り、`run` の前と後のモードを比べて、コマンドラインを開く・閉じる頼みを出す。
 
 use super::command::{Command, CommandLineKind, RegisterName};
-use super::command_line::{cancelled, changed, keyed, recorded_keys, submitted};
+use super::command_line::{cancelled, changed, ex, keyed, recorded_keys, submitted};
+use super::ex::AppRequest;
 use super::execute::{escape, execute};
 use super::follow::followed;
 use super::insert::{rejoined, typed};
 use super::motion::Screen;
 use super::parse::{Context, Parsed, Pending, Recording, parse};
 use super::queue::{Next, Queue, Source};
+use super::renumber::Renumbering;
 use super::repeat::{reselect, sized};
 use super::state::{CommandLine, LastChange, Mode, Resume, SearchReading, Vim};
 use super::step::{Change, Effect, Feed, Queued, Remember, Seam, Step};
@@ -177,7 +181,7 @@ impl Vim {
         let fed = self.drain(buffer, screen, editing, &mut queue, &mut outcome);
         // 流し終えてもコマンドラインが開いたままなら、閉じる
         if fed && matches!(self.mode, Mode::CommandLine(_)) {
-            self.leave_rest(buffer, screen, Source::Macro, editing);
+            self.leave_rest(buffer, screen, Source::Macro, editing, &mut queue);
         }
         if !matches!(self.mode, Mode::Typing(_)) {
             buffer.history_mut().end_group();
@@ -233,7 +237,7 @@ impl Vim {
             } => submitted(self, line, typed, *reading, at, text),
             CommandLineInput::Cancelled => cancelled(self, line, text),
         };
-        let done = self.take(step, buffer, Source::Pressed, editing, None);
+        let done = self.take(step, buffer, Source::Pressed, editing, None, queue);
         (
             self.proceed(done, buffer, Source::Pressed, editing, queue, paused),
             keys,
@@ -264,7 +268,7 @@ impl Vim {
                     // `.` が途中で止まったら、残った Visual と打つモードを抜ける（選び直しに失敗した Visual と、
                     // 読み取り専用で断った回数付きの入力の残り）
                     if source == Source::Repeat {
-                        self.leave_rest(buffer, screen, source, editing);
+                        self.leave_rest(buffer, screen, source, editing, queue);
                     }
                     if done.taken == Taken::Blocked {
                         outcome.taken = Taken::Blocked;
@@ -274,14 +278,14 @@ impl Vim {
                     }
                 }
                 Next::Line(line, _) => {
-                    if !self.start_line(buffer.text(), line) {
-                        queue.fail();
+                    if !self.start_line(buffer.text(), line) && queue.fail() {
+                        outcome.taken = Taken::Failed;
                     }
                 }
-                Next::LineDone(source) => self.leave_rest(buffer, screen, source, editing),
+                Next::RoundDone(source) => self.leave_rest(buffer, screen, source, editing, queue),
                 Next::Rejoin(resume, source) => {
                     self.resume = resume;
-                    self.rejoin(buffer, source, editing);
+                    self.rejoin(buffer, source, editing, queue);
                 }
                 Next::Limit => outcome.taken = Taken::Failed,
             }
@@ -303,10 +307,14 @@ impl Vim {
     ) -> Done {
         let paused = self.paused();
         let done = match item {
-            Queued::Key(key) => self.key(buffer, screen, key, source, editing),
+            Queued::Key(key) => self.key(buffer, screen, key, source, editing, queue),
             Queued::Command(command) => {
                 let step = execute(self, command, buffer.text(), screen);
-                self.take(step, buffer, source, editing, Some(command))
+                self.take(step, buffer, source, editing, Some(command), queue)
+            }
+            Queued::Ex(input, within) => {
+                let step = ex(self, &input, within, buffer.text());
+                self.take(step, buffer, source, editing, None, queue)
             }
         };
         self.proceed(done, buffer, source, editing, queue, paused)
@@ -324,14 +332,10 @@ impl Vim {
     ) -> Done {
         let feeds = std::mem::take(&mut done.feeds);
         // タブを替える・閉じる・アプリのコマンドを呼んだら、その先は別のタブに当てるものかもしれない
-        let leaves = done.effects.iter().any(|effect| {
-            matches!(
-                effect,
-                Effect::Tab(_)
-                    | Effect::SaveAndClose
-                    | Effect::CloseWithoutSaving
-                    | Effect::RunApp(_)
-            )
+        let leaves = done.effects.iter().any(|effect| match effect {
+            Effect::RunApp(_) => true,
+            Effect::App(request) => request.leaves(),
+            _ => false,
         });
         if leaves {
             queue.clear();
@@ -341,7 +345,7 @@ impl Vim {
         } else {
             queue.push(feeds, source, None);
             if paused && done.taken != Taken::Passed {
-                self.rejoin(buffer, source, editing);
+                self.rejoin(buffer, source, editing, queue);
             }
         }
         done
@@ -355,6 +359,7 @@ impl Vim {
         key: KeyInput,
         source: Source,
         editing: Editing,
+        queue: &mut Queue,
     ) -> Done {
         let step = match &self.mode {
             Mode::Typing(typing) => Some(typed(self, typing, key, buffer.text())),
@@ -363,7 +368,7 @@ impl Vim {
         };
         if let Some(step) = step {
             return match step {
-                Some(step) => self.take(step, buffer, source, editing, None),
+                Some(step) => self.take(step, buffer, source, editing, None, queue),
                 None => Done::only(Taken::Passed),
             };
         }
@@ -386,11 +391,11 @@ impl Vim {
         match parsed {
             Parsed::Complete(command) => {
                 let step = execute(self, command, buffer.text(), screen);
-                self.take(step, buffer, source, editing, Some(command))
+                self.take(step, buffer, source, editing, Some(command), queue)
             }
             Parsed::Escaped => {
                 let step = escape(self, buffer.text());
-                self.take(step, buffer, source, editing, None)
+                self.take(step, buffer, source, editing, None, queue)
             }
             Parsed::Refused => Done::only(Taken::Failed),
             Parsed::Passed => Done::only(Taken::Passed),
@@ -399,8 +404,9 @@ impl Vim {
     }
 
     /// コマンドを当てた結果を、自分と本文の型に当てる。テキストを先に変え、当てられなければ（編集の範囲が今の
-    /// テキストに合わない）ほかは何も当てずに失敗する。当てられたら、覚えることを書き、モード・列・位置を書く。
-    /// `command` は parse を通したか流したコマンド（`.` と Visual の選び直しのために覚える）
+    /// テキストに合わない）ほかは何も当てずに失敗する。当てられたら、編集に合わせて印と待ち行列の行を追い、覚える
+    /// ことを書き（位置は当てたあとのテキストのもの）、モード・列・位置を書く。`command` は parse を通したか流した
+    /// コマンド（`.` と Visual の選び直しのために覚える）
     fn take(
         &mut self,
         mut step: Step,
@@ -408,24 +414,33 @@ impl Vim {
         source: Source,
         editing: Editing,
         command: Option<Command>,
+        queue: &mut Queue,
     ) -> Done {
         if let Some(refused) = self.refused(&mut step, source, editing) {
             // コマンドラインからなら、閉じることだけを当てる（断られた `:d` のあとに、コマンドラインのまま
-            // 残らないように）。テキストに触れずに覚えること（直前の検索）は覚える
+            // 残らないように）。テキストに触れずに覚えること（直前の検索・`":`）は覚える。Shell への頼みごとは
+            // 出さない（テキストを変える頼みごとで断ったので）
             if let (Taken::Blocked, Mode::CommandLine(line)) = (refused, &self.mode) {
                 let mut closing = cancelled(self, line, buffer.text());
-                closing.effects = step.effects;
+                closing.effects = step
+                    .effects
+                    .into_iter()
+                    .filter(|effect| matches!(effect, Effect::Notify(_)))
+                    .collect();
                 closing.remember = step
                     .remember
                     .into_iter()
                     .filter(|remember| {
                         matches!(
                             remember,
-                            Remember::Search(_) | Remember::Highlight(_) | Remember::Case(_)
+                            Remember::Search(_)
+                                | Remember::Highlight(_)
+                                | Remember::Case(_)
+                                | Remember::Ex(_)
                         )
                     })
                     .collect();
-                let done = self.take(closing, buffer, source, editing, None);
+                let done = self.take(closing, buffer, source, editing, None, queue);
                 return Done {
                     taken: Taken::Blocked,
                     ..done
@@ -437,11 +452,19 @@ impl Vim {
         if step.seam == Seam::Cut && pressed {
             buffer.history_mut().cut();
         }
+        let renumbering = match &step.change {
+            Change::Edits(edits) => Renumbering::new(edits.as_slice(), buffer.text()),
+            Change::None | Change::Undo(_) | Change::Redo(_) => Renumbering::default(),
+        };
         let (change_start, rewound) = match change_text(buffer, step.change) {
             Changed::Refused => return Done::only(Taken::Failed),
             Changed::Done(at) => (at, true),
             Changed::RanOut(at) => (at, false),
         };
+        if !renumbering.is_empty() {
+            self.memory.renumber(&renumbering);
+            queue.renumber(&renumbering);
+        }
         if step.seam == Seam::CutAfter && pressed {
             buffer.history_mut().cut();
         }
@@ -494,12 +517,21 @@ impl Vim {
         }
     }
 
-    /// `step` を当てないわけ: 読み取り専用なのにテキストを変えるか打つモードに入る（打つモードの途中で読み取り
-    /// 専用になったら、抜けられるように編集だけを捨てる）か、マクロと `.` の途中の `u` `Ctrl-R`
+    /// `step` を当てないわけ: 読み取り専用なのにテキストを変えるか打つモードに入るか、テキストを変える頼みごと
+    /// （`:r` `:{範囲}!`）を出す（打つモードの途中で読み取り専用になったら、抜けられるように編集だけを捨てる）か、
+    /// マクロと `.` の途中の `u` `Ctrl-R`
     fn refused(&self, step: &mut Step, source: Source, editing: Editing) -> Option<Taken> {
         let was_typing = matches!(self.mode, Mode::Typing(_));
         let typing = matches!(step.mode, Mode::Typing(_));
-        if editing == Editing::Blocked && (step.change != Change::None || (typing && !was_typing)) {
+        let requests_edit = step.effects.iter().any(|effect| {
+            matches!(
+                effect,
+                Effect::App(AppRequest::InsertLines { .. } | AppRequest::Filter { .. })
+            )
+        });
+        if editing == Editing::Blocked
+            && (step.change != Change::None || (typing && !was_typing) || requests_edit)
+        {
             if was_typing && !typing {
                 step.change = Change::None;
             } else {
@@ -513,7 +545,14 @@ impl Vim {
     /// 打ったキーのコマンドとして `step` を当てる（テストで、作った値を当てる）
     #[cfg(test)]
     pub(super) fn apply(&mut self, step: Step, buffer: &mut TextBuffer) -> Outcome {
-        let done = self.take(step, buffer, Source::Pressed, Editing::Allowed, None);
+        let done = self.take(
+            step,
+            buffer,
+            Source::Pressed,
+            Editing::Allowed,
+            None,
+            &mut Queue::default(),
+        );
         Outcome {
             taken: done.taken,
             effects: done.effects,
@@ -554,7 +593,13 @@ impl Vim {
 
     /// `Ctrl-O` のあとのコマンドを終えた: 打つモードに入ったなら入り直すのをやめ、Normal で打ちかけがなければ
     /// 入り直す。Visual の途中とオペレータ待ちなら持ち越す
-    fn rejoin(&mut self, buffer: &mut TextBuffer, source: Source, editing: Editing) {
+    fn rejoin(
+        &mut self,
+        buffer: &mut TextBuffer,
+        source: Source,
+        editing: Editing,
+        queue: &mut Queue,
+    ) {
         let Resume::After { kind, at } = self.resume.clone() else {
             return;
         };
@@ -564,7 +609,7 @@ impl Vim {
                 // 入り直す前に、Normal のカーソルを文字の上へ（最後の語での `w` は行末に置く）
                 self.settle(buffer.text());
                 let step = rejoined(self, kind, at, buffer.text());
-                if self.take(step, buffer, source, editing, None).taken == Taken::Blocked {
+                if self.take(step, buffer, source, editing, None, queue).taken == Taken::Blocked {
                     self.resume = Resume::No;
                 }
             }
@@ -572,7 +617,7 @@ impl Vim {
         }
     }
 
-    /// 行ごとの枠を始める: この行の頭へ動く。行がなければ false
+    /// 行ごとの枠の回を始める: この行の頭へ動く。行がなければ false
     fn start_line(&mut self, text: &RopeText, line: usize) -> bool {
         let text = VimText::new(text);
         if line > text.last_line() {
@@ -583,29 +628,27 @@ impl Vim {
         true
     }
 
-    /// 残った打ちかけ・打つモード・Visual と `Ctrl-O` のあとを、Esc と同じ道で抜ける（行ごとの枠の終わりと、
-    /// 止まった `.`）。Esc が積むもの（回数付きの入力の残り）は流さない
+    /// 残った打ちかけ・打つモード・Visual と `Ctrl-O` のあとを、Esc と同じく抜ける（`:norm` と行単位の Visual の
+    /// `@` の回の終わりと、止まった `.`）。Esc が積むもの（回数付きの入力の残り）は流さない。Esc の編集（打つモード
+    /// を抜けるときに消す字下げ）でも、待ち行列の行を追う
     fn leave_rest(
         &mut self,
         buffer: &mut TextBuffer,
         screen: Screen<'_>,
         source: Source,
         editing: Editing,
+        queue: &mut Queue,
     ) {
         // `Ctrl-O` のあとの Visual は、Esc で入り直してからもう 1 度 Esc で抜ける
         for _ in 0..3 {
             if matches!(self.mode, Mode::Normal) && self.pending.is_idle() && !self.paused() {
                 return;
             }
-            let escape = Queued::Key(KeyInput::plain(Key::Escape, Millis(0)));
-            self.item(
-                buffer,
-                screen,
-                escape,
-                source,
-                editing,
-                &mut Queue::default(),
-            );
+            let paused = self.paused();
+            let escape = KeyInput::plain(Key::Escape, Millis(0));
+            let mut done = self.key(buffer, screen, escape, source, editing, queue);
+            done.feeds.clear();
+            self.proceed(done, buffer, source, editing, queue, paused);
         }
     }
 
@@ -613,13 +656,14 @@ impl Vim {
     /// 位置で打ち続ける（空でない選択なら、入力を終えて Visual に移り、抜けたら入り直す）。ほかのモードでは、選択が
     /// 空なら Normal、空でなければ Visual にする。コマンドラインを開いていたら、閉じてから選択に合わせる
     pub fn follow(&mut self, buffer: &mut TextBuffer) {
+        let mut queue = Queue::default();
         if let Mode::CommandLine(line) = &self.mode {
             let step = cancelled(self, line, buffer.text());
-            self.take(step, buffer, Source::Pressed, Editing::Allowed, None);
+            self.take(step, buffer, Source::Pressed, Editing::Allowed, None, &mut queue);
         }
         let step = followed(self, buffer.text(), buffer.selections());
         self.pending = Pending::default();
-        self.take(step, buffer, Source::Pressed, Editing::Allowed, None);
+        self.take(step, buffer, Source::Pressed, Editing::Allowed, None, &mut queue);
         if let Some(visual) = self.visual() {
             let text = VimText::new(buffer.text());
             self.memory.reselect = sized(&text, visual, self.cursor, None, self.settings.tab_width);
@@ -693,6 +737,8 @@ impl Vim {
             Remember::Played(name) => memory.last_macro = Some(name),
             Remember::Resume(resume) => self.resume = resume,
             Remember::Search(search) => memory.last_search = Some(search),
+            Remember::Substitution(substitution) => memory.last_substitution = Some(substitution),
+            Remember::Ex(input) => memory.last_ex = Some(input),
             Remember::Highlight(highlight) => {
                 if let Some(last) = &mut memory.last_search {
                     last.highlight = highlight;

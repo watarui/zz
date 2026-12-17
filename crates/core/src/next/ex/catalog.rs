@@ -6,7 +6,7 @@
 //! この一覧の行で決める。
 
 use super::super::text::indent::Shift;
-use super::{AppRequest, ExCommand, TabRequest, VimOption};
+use super::{AppRequest, ExCommand, Matching, TabRequest, VimOption};
 
 /// 候補の 1 つ
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -422,6 +422,13 @@ pub(super) fn catalog_name(input: &str, command: &ExCommand) -> Option<&'static 
         ExCommand::Move { .. } => "m",
         ExCommand::Copy { .. } => "t",
         ExCommand::Normal { .. } => "norm",
+        ExCommand::RepeatSubstitute { .. } if body.starts_with('&') => "&",
+        // 引数のない `:s` は `s` の行
+        ExCommand::Substitute { .. } | ExCommand::RepeatSubstitute { .. } => "s",
+        ExCommand::Global { matching, .. } => match matching {
+            Matching::Matching => "g",
+            Matching::NotMatching => "v",
+        },
         ExCommand::Retab { .. } => "retab",
         ExCommand::Registers(_) => "reg",
         ExCommand::Marks => "marks",
@@ -444,7 +451,8 @@ pub(super) fn catalog_name(input: &str, command: &ExCommand) -> Option<&'static 
                 TabRequest::List => "ls",
                 TabRequest::Next => "bn",
                 TabRequest::Previous => "bp",
-                TabRequest::Go(_) => named(["b", "bn"], typed),
+                // `Last` は Ex コマンドからは作らない（`]B`）
+                TabRequest::Go(_) | TabRequest::Last => named(["b", "bn"], typed),
                 TabRequest::Alternate => named(["b", "e"], typed),
                 TabRequest::New => named(["enew", "e"], typed),
                 TabRequest::Edit(_) => named(["e", "enew"], typed),
@@ -530,17 +538,11 @@ fn set_option(body: &str) -> &str {
 #[cfg(test)]
 mod tests {
     use super::super::super::mark::{Mark, Marks};
-    use super::super::{Scene, parse, uses_pattern};
+    use super::super::{Scene, parse};
     use super::*;
 
     fn commands(text: &str) -> Vec<&'static str> {
         matching(text).iter().map(|entry| entry.name).collect()
-    }
-
-    /// パターンを使うコマンドで、まだ読まないもの（[`uses_pattern`]）。読む関数を足したら、これで飛ばすのをやめる
-    fn reads_later(input: &str) -> bool {
-        let body = typed_body(input);
-        uses_pattern(body, typed_name(body))
     }
 
     /// カーソルが 3 行目、最後の行が 21 行目で、`'a` が 5 行目、直前の選択が 2〜3 行目の様子で読む
@@ -598,7 +600,7 @@ mod tests {
             let names = std::iter::once(&entry.name)
                 .chain(entry.aliases)
                 .chain(entry.related);
-            for name in names.filter(|name| !reads_later(name)) {
+            for name in names {
                 assert!(parsed(name).is_ok(), "{name} ({})", entry.name);
             }
         }
@@ -656,9 +658,6 @@ mod tests {
             let argument = entry.argument.map_or("", |_| argument(entry.name));
             for name in std::iter::once(&entry.name).chain(entry.aliases) {
                 let input = format!("{name}{argument}");
-                if reads_later(&input) {
-                    continue;
-                }
                 assert_eq!(
                     row_name(&input),
                     Some(expected),
@@ -696,9 +695,7 @@ mod tests {
                 folded.typed,
                 argument(folded.typed.trim_end_matches('!'))
             );
-            if !reads_later(&input) {
-                assert_eq!(row_name(&input), Some(folded.row), ":{input}");
-            }
+            assert_eq!(row_name(&input), Some(folded.row), ":{input}");
             assert!(
                 EX_COMMANDS.iter().any(|entry| entry.name == folded.row),
                 "{}",
@@ -730,6 +727,7 @@ mod tests {
         forced_bdelete_counts_as_bd: "bd!" => "bd";
         tabclose_counts_as_bd: "tabc" => "bd";
         ranged_yank_counts_as_yank: "3 y" => "y";
+        relative_repeat_with_flags_counts_as_ampersand: "-1&&" => "&";
         short_tabstop_counts_as_tabstop: "set ts=8" => "set tabstop=4";
         short_set_counts_as_set: "se tabstop=2" => "set tabstop=4";
         short_shiftwidth_counts_as_shiftwidth: "set sw=2" => "set shiftwidth=4";
@@ -746,6 +744,12 @@ mod tests {
         tabnew_counts_as_enew: "tabnew" => "enew";
         tabnew_with_a_file_counts_as_enew: "tabnew memo.txt" => "enew";
         tabedit_with_a_file_counts_as_e: "tabe memo.txt" => "e";
+        bare_substitute_counts_as_s: "s" => "s";
+        whole_substitute_counts_as_s: "%s" => "s";
+        ranged_substitute_counts_as_s: "3,5s/a/b/g" => "s";
+        selected_substitute_counts_as_s: "'<,'>s/a/b/" => "s";
+        ampersand_counts_as_ampersand: "&" => "&";
+        selected_repeat_with_flags_counts_as_ampersand: "'<,'>&&" => "&";
         forced_write_counts_as_w: "w!" => "w";
         forced_wq_counts_as_wq: "wq!" => "wq";
         forced_exit_counts_as_x: "x!" => "x";
@@ -762,6 +766,9 @@ mod tests {
         forced_normal_counts_as_norm: "%norm! x" => "norm";
         nohl_counts_as_noh: "nohl" => "noh";
         filter_counts_as_bang: ".!sort" => "!";
+        global_substitute_counts_as_g: "g/a/s/a/b/" => "g";
+        inverted_global_counts_as_v: "g!/a/norm x" => "v";
+        vglobal_counts_as_v: "vglobal/a/m0" => "v";
         help_with_a_topic_counts_as_help: "h dd" => "help";
         named_registers_count_as_reg: "reg a" => "reg";
         read_command_counts_as_r: "r !date" => "r";
