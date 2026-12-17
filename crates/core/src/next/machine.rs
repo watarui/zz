@@ -617,14 +617,13 @@ impl Vim {
         }
     }
 
-    /// 行ごとの枠の回を始める: この行の頭へ動く。行がなければ false
+    /// 行ごとの枠の回を始める: この行の頭へ動く（上下に動くときに保つ列は変えない。Neovim と同じ）。行がなければ false
     fn start_line(&mut self, text: &RopeText, line: usize) -> bool {
         let text = VimText::new(text);
         if line > text.last_line() {
             return false;
         }
         self.cursor = text.line_range(line).start;
-        self.column = None;
         true
     }
 

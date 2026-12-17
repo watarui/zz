@@ -129,6 +129,8 @@ pub(super) fn global(
     };
     step.remember
         .extend(followed_jumps(from, &[], text, |_| false));
+    // 回の頭で行頭へ動いても、上下に動くときに保つ列は、打つ前のまま（Neovim と同じ）
+    step.column = Some(vim.kept_column(text));
     step.feeds.push(Feed {
         items,
         rounds: Rounds::Lines(matched),

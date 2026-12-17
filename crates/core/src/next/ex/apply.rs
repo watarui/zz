@@ -102,12 +102,16 @@ pub(in crate::next) fn apply(
             step.remember
                 .push(Remember::Case(set_case(vim.memory.case, option, toggle)));
         }
-        ExCommand::Normal { lines, keys } => step.feeds.push(Feed {
-            items: keys.iter().map(|&key| Queued::Key(key)).collect(),
-            rounds: lines.map_or(Rounds::Times(1), |lines| Rounds::Lines(lines.collect())),
-            origin: Origin::Macro,
-            on_fail: OnFail::SkipRound,
-        }),
+        ExCommand::Normal { lines, keys } => {
+            // 回の頭で行頭へ動いても、上下に動くときに保つ列は、打つ前のまま（Neovim と同じ）
+            step.column = Some(vim.kept_column(&text));
+            step.feeds.push(Feed {
+                items: keys.iter().map(|&key| Queued::Key(key)).collect(),
+                rounds: lines.map_or(Rounds::Times(1), |lines| Rounds::Lines(lines.collect())),
+                origin: Origin::Macro,
+                on_fail: OnFail::SkipRound,
+            });
+        }
         ExCommand::Substitute { lines, what } => match substitution(vim, &what, &mut step) {
             Ok(what) => {
                 substitute(vim, &lines, &what, within, &text, &mut step);

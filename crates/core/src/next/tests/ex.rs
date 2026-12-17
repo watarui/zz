@@ -453,6 +453,11 @@ cases! {
     global_normal_keeps_the_trailing_spaces: "|ab\ncd", ":g/a/norm Ax <CR>" => "abx| \ncd";
     repeat_the_last_ex: "|a\nb\nc\nd", ":norm Ax<CR>j@:j@@" => "ax\nbx\nc|x\nd";
     repeat_a_normal_from_visual_on_the_selected_lines: "|a\nb\nc\nd", "Vj:norm Ax<CR>G@:" => "axx\nbx|x\nc\nd";
+    normal_on_a_range_keeps_the_kept_column: "abc|d\nx\nyyyy", ":1,2norm j<CR>" => "abcd\nx\nyyy|y";
+    global_normal_keeps_the_kept_column: "abcd|ef\nx\nyyyyyy\nz\n", ":g/^[ax]/norm j<CR>" => "abcdef\nx\nyyyy|yy\nz\n";
+    global_without_a_change_keeps_the_kept_column: "end. bar| 日本語\nbar\n", ":g/e./s/Foo/x/gI<CR>j" => "end. bar 日本語\nba|r\n";
+    a_column_dropped_in_a_round_is_taken_from_the_next_line_start: "abcd|ef\nabcdef\nabcdef\nabcdef\n", ":1,2norm xj<CR>" => "bcdef\nbcdef\n|abcdef\nabcdef\n";
+    a_macro_on_selected_lines_starts_from_the_line_start: "abcd|ef\nx\nyyyyyy\nz\n", "qqjqkVj@q" => "abcdef\nx\n|yyyyyy\nz\n";
 }
 
 /// `:norm` のキーは、どれも同じ時刻に押したことにするので、打つモードの `jk` で抜けない。打ち終えたら Normal に戻る

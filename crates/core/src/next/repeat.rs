@@ -157,6 +157,8 @@ impl Vim {
             Some(visual) if visual.kind == VisualKind::Line => {
                 let (first, last) = self.selected_lines(text, visual);
                 step.leave_visual(self, text);
+                // Neovim は `:'<,'>normal @` で流すので、保つ列は選んだ最初の行の行頭から取り直す
+                step.column = None;
                 step.feeds.push(Feed {
                     items,
                     rounds: Rounds::Lines((first..=last).collect()),
