@@ -659,11 +659,25 @@ impl Vim {
         let mut queue = Queue::default();
         if let Mode::CommandLine(line) = &self.mode {
             let step = cancelled(self, line, buffer.text());
-            self.take(step, buffer, Source::Pressed, Editing::Allowed, None, &mut queue);
+            self.take(
+                step,
+                buffer,
+                Source::Pressed,
+                Editing::Allowed,
+                None,
+                &mut queue,
+            );
         }
         let step = followed(self, buffer.text(), buffer.selections());
         self.pending = Pending::default();
-        self.take(step, buffer, Source::Pressed, Editing::Allowed, None, &mut queue);
+        self.take(
+            step,
+            buffer,
+            Source::Pressed,
+            Editing::Allowed,
+            None,
+            &mut queue,
+        );
         if let Some(visual) = self.visual() {
             let text = VimText::new(buffer.text());
             self.memory.reselect = sized(&text, visual, self.cursor, None, self.settings.tab_width);

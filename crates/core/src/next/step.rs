@@ -9,10 +9,10 @@ use std::sync::Arc;
 
 use super::command::{CharFind, Command, CommandLineKind, RegisterName, ScreenPosition};
 use super::ex::{AppRequest, Within};
-use super::state::Substitution;
 use super::mark::{JumpList, Mark};
 use super::notice::Notice;
 use super::register::{Register, RegisterSource};
+use super::state::Substitution;
 use super::state::{
     Awaiting, Caret, CaseOptions, Highlight, LastChange, LastSearch, LastVisual, Mode, Resume,
     Typing, TypingKind, Vim,
