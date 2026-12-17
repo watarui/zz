@@ -76,9 +76,9 @@ pub(super) fn parse_range<'a>(
 
 /// 1 つの行番号。Vim と同じ 1 始まりで、`0` は先頭の行の前（`:m0` の行き先。範囲なら先頭の行）。
 /// 印（`'a` `''` `'<` `'>`）が付いていなければ値は [`Unresolved::MarkNotSet`]。
-/// 後ろに `+2` `-1` `+`（`+1` と同じ）を続けて、そこからずらせる。`+2` だけなら今の行から
-/// （`:.,+1d`）。0 より前へずれたら値は [`Unresolved::NotALine`]（範囲なら E16、`:m` `:t` の行き先なら読めない
-/// コマンド）
+/// 後ろに `+2` `-1` `+`（`+1` と同じ）を続けて、そこからずらせる（符号のない数は `+` と同じ。`.2` は `.+2`、
+/// `'>1` は `'>+1`。Neovim と同じ）。`+2` だけなら今の行から（`:.,+1d`）。0 より前へずれたら値は
+/// [`Unresolved::NotALine`]（範囲なら E16、`:m` `:t` の行き先なら読めないコマンド）
 pub(super) fn address<'a>(input: &'a str, scene: &Scene<'_>) -> Option<(Line, &'a str)> {
     let (base, mut rest) = match base_address(input, scene) {
         Some(found) => found,
@@ -86,8 +86,16 @@ pub(super) fn address<'a>(input: &'a str, scene: &Scene<'_>) -> Option<(Line, &'
         None => return None,
     };
     let mut line = base;
-    while let Some(sign) = rest.chars().next().filter(|ch| matches!(ch, '+' | '-')) {
-        let after = &rest[1..];
+    while let Some(next) = rest
+        .chars()
+        .next()
+        .filter(|ch| matches!(ch, '+' | '-') || ch.is_ascii_digit())
+    {
+        let (sign, after) = if next.is_ascii_digit() {
+            ('+', rest)
+        } else {
+            (next, &rest[1..])
+        };
         let digits = leading_digits(after);
         let amount = if digits == 0 {
             1

@@ -95,6 +95,8 @@ reads! {
     minus_counts_from_the_last_line: "$-1,$d" at (4, 9) => Ok(ExCommand::Delete(8..10));
     plus_counts_from_a_number: "2+3d" at (4, 9) => Ok(ExCommand::Delete(4..5));
     offsets_add_up: ".+1-2d" at (4, 9) => Ok(ExCommand::Delete(3..4));
+    a_number_after_an_address_adds_to_it: ".2" at (4, 9) => Ok(ExCommand::Goto(6));
+    numbers_after_an_address_add_up: ".1+1d" at (4, 9) => Ok(ExCommand::Delete(6..7));
     a_bare_plus_goes_to_the_next_line: "+" at (4, 9) => Ok(ExCommand::Goto(5));
     an_omitted_first_address_is_the_cursor_line: ",+1d" at (4, 9) => Ok(ExCommand::Delete(4..6));
     both_omitted_addresses_are_the_cursor_line: ",d" at (4, 9) => Ok(ExCommand::Delete(4..5));
@@ -164,6 +166,7 @@ reads_marked! {
     the_selection_start_is_its_first_line: "'<d" => Ok(ExCommand::Delete(1..2));
     the_selection_end_is_its_last_line: "'>d" => Ok(ExCommand::Delete(3..4));
     a_selection_mark_takes_an_offset: "'>+1d" => Ok(ExCommand::Delete(4..5));
+    a_number_after_a_mark_adds_to_it: "'>1d" => Ok(ExCommand::Delete(4..5));
     a_selection_mark_is_a_target: "m'>" => Ok(ExCommand::Move { lines: 0..1, before: 4 });
     a_mark_alone_goes_to_its_line: "'b" => Ok(ExCommand::Goto(3));
 }
