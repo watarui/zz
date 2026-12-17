@@ -773,8 +773,11 @@ impl Vim {
         // 改行で終わらない最後の行は、改行で終えてから足す（終わりの空の行は行に数えないので、改行を足すだけでは
         // 足した行か、空のテキストのカーソルの行が行でなくなる）
         let open = line_range.end == text.len();
+        // 下に足す行は、次の行の頭に入れる（空の行の行末は行頭でもあるので、行末に入れると、行を下へ押したことに
+        // なって印が動く）
         let (at, newlines, target) = match direction {
-            Direction::Forward => (line_range.end, count + usize::from(open), cursor),
+            Direction::Forward if open => (line_range.end, count + 1, cursor),
+            Direction::Forward => (line_range.end + 1, count, cursor),
             Direction::Backward => (
                 line_range.start,
                 count + usize::from(open && line_range.is_empty()),

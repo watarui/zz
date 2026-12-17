@@ -378,6 +378,14 @@ fn blank_lines_above_and_below() {
     assert_eq!(vim.marked(), "a\n\n\n|b\n\nc");
 }
 
+/// 空の行の下に足しても、その行の印は動かない（足した行は下の行。Neovim で確かめた）
+#[test]
+fn blank_lines_below_an_empty_line_keep_its_marks() {
+    let mut vim = Harness::new("x\n|\ny\n");
+    vim.keys("ma]<Space>gg'a");
+    assert_eq!(vim.marked(), "x\n|\n\ny\n");
+}
+
 /// 改行で終わらない最後の行の下に足すときは、その行を改行で終えてから足す（終わりの空の行は行に数えないので、
 /// 改行を 1 つ足すだけでは行が増えない。Neovim で確かめた）
 #[test]
