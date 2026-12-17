@@ -38,6 +38,8 @@ cases! {
     dot_in_ctrl_o_repeats_the_input_cut_by_ctrl_o: "|abc def\n", "xiy<C-o>.z<Esc>" => "y|zybc def\n";
     dot_in_ctrl_o_right_after_entering_repeats_the_empty_input: "|abc def\n", "xi<C-o>.z<Esc>" => "|zbc def\n";
     dot_after_a_change_cut_by_an_arrow_types_the_rest: "|ab cd\n", "wcw<Left>x<Esc>0." => "|xabx \n";
+    dot_after_gv_of_a_selection_to_the_line_end_reaches_the_line_end: "a|b\ncdef\nxyz\n", "v$<Esc>gvUj0." => "aB\n|CDEF\nxyz\n";
+    dot_after_gv_of_lines_to_the_line_end_reaches_the_line_end: "|ab\ncd\nefgh\nijklmn\n", "vj$<Esc>gvUjj0." => "AB\nCD\n|EFGH\nIJKLMN\n";
 }
 
 /// `.` は、打った字の列と同じ（Ctrl-R の中身ではなく、入った字を打ち直す）

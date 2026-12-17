@@ -108,9 +108,13 @@ impl Keyed<'_> {
         } else {
             stack.push(Replaced::Added(first));
         }
-        if inserted.len() > first {
-            stack.push(Replaced::Added(inserted.len() - first));
-        }
+        // Tab の残りの空白は 1 文字ずつ足したものとして覚え、BS で 1 つずつ消す（Neovim と同じ）
+        stack.extend(
+            inserted
+                .graphemes(true)
+                .skip(1)
+                .map(|grapheme| Replaced::Added(grapheme.len())),
+        );
         let awaiting = match ch {
             Some(ch) if self.vim.settings.starts_escape(ch) => Awaiting::Escape(ch, self.key.at),
             _ => Awaiting::Nothing,
@@ -131,7 +135,9 @@ impl Keyed<'_> {
         let mut stack = replaced.to_vec();
         let mut at = end;
         let mut put = String::new();
-        loop {
+        // テキストの頭より前には戻せない（覚えた元の文字があっても。結合文字で上書きしたあとの BS は、書記素ごと
+        // 戻るので、覚えたものが残ることがある。Neovim と同じ）
+        while at > 0 {
             match stack.pop() {
                 Some(Replaced::Over(original)) => {
                     at = text.previous(at);
@@ -139,12 +145,11 @@ impl Keyed<'_> {
                 }
                 Some(Replaced::Added(length)) => at = at.saturating_sub(length),
                 // 覚えたものがなければ左へ動くだけ（行頭なら前の行の行末へ。Neovim と同じ）
-                None if at > 0 => {
+                None => {
                     let previous = text.previous(at);
                     put.insert_str(0, &text.substring(previous..at));
                     at = previous;
                 }
-                None => break,
             }
             match back {
                 Back::One => break,

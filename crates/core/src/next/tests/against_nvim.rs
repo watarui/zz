@@ -54,6 +54,9 @@
 //! - 文字を読むコマンド（`f` `t` `r` `m` など）の直後の、Neovim の割り当て（`]<Space>` `[<Space>` と Normal の
 //!   `Y`）。文字を読むコマンドが失敗すると Neovim は割り当てを捨てるので、前に `1` を付けて作る
 //! - `g?` のあとの `v` `V` `Ctrl-V` に続く `?`（Neovim は検索にする）。重ねた形は `g?g?` で作る
+//! - 文字・行単位の Visual の `I` `A` と、zz の打つモードにないキー（`Ctrl-A` `Ctrl-V` など）。どちらも zz にない。
+//!   マクロが途中で止まると Visual や打つモードのまま次のキーを受けるので、出たら比べない
+//!   （[`Skip::VisualInsertOutsideBlock`] [`Skip::KeyNotTakenInTyping`]）
 //!
 //! 違ってよいと決めたもので、キーを作るときに避けられないものは、zz で動かして見つけたらその例を比べない
 //! （[`Watch`] が見分ける）。見分けは [`Skip`] の変種 1 つずつで、変種の doc に Neovim とどう違うかを書く。
@@ -79,11 +82,16 @@
 //!
 //! - `0 Ctrl-D`（打った `0` を消して、字下げを全部消す）と `^ Ctrl-D`（[`Skip::ShiftAfterTypedZero`]）
 //! - `Ctrl-R -` を、文字単位のときだけそのまま入れる決まり。zz はほかのレジスタと同じに、打ったものとして入れる
-//!   （[`Skip::SmallDeleteRegisterThenDot`]）
+//!   （[`Skip::SmallDeleteRegisterThenDot`] [`Skip::SmallDeleteRegisterWithNewline`]）
 //! - Replace モードの `Ctrl-W` `Ctrl-U` が、行頭では上の行へ動くだけになる決まり（[`Skip::ReplaceEraseAtLineStart`]）
 //! - `o` `O` で開いた行で、`Ctrl-W` `Ctrl-U` が自動の字下げも消す決まり（作るキーでは違いが出ないので、見分けはない）
 //! - `A<C-o>0` が 1 文字の行で行末に入り直さない決まり（[`Skip::LineStartInCtrlOAtLastCharacter`]）と、`A<C-o>dd` で
 //!   保ちたい列を残す決まり（[`Skip::ColumnAfterOperatorInCtrlO`]）
+//!
+//! Neovim の不具合として合わせないもの（Vim 9.1 は zz と同じ。[`Skip`] の変種で比べない）:
+//!
+//! - 同じ Visual の中で `a` `i` `o` `r`（大文字も）を探す `f` `t` `F` `T` のあとの、回数付きの矩形の `I` `A`。Neovim は
+//!   そのあとに打ったキーまで文字として打ち直す（[`Skip::CountedBlockInsertAfterFind`]）
 
 use std::num::NonZero;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -110,9 +118,9 @@ use crate::pattern::Direction;
 /// 差分テストが「比べない」と決める見分け（1 つにつき変種 1 つ）。変種の doc に、Neovim とどう違うかを書く
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Skip {
-    /// 失敗したモーション（最後の行で回数付きの `$` `g_`、テキストの先頭の `b` `B` `ge` `gE`、付けていない印への
-    /// `` `a `` `'a`。オペレータのあとも）。Neovim は失敗しても `j` `k` で保つ列を変え、zz は失敗したモーションは
-    /// 何も変えない
+    /// 失敗したモーション（最後の行で回数付きの `$` `g_`、テキストの先頭の `b` `B` `ge` `gE`、テキストの終わりの
+    /// `w` `W`、付けていない印への `` `a `` `'a`。オペレータのあとも）。Neovim は失敗しても `j` `k` で保つ列を変え、
+    /// zz は失敗したモーションは何も変えない
     FailedMotion,
     /// カーソルがもう段の最初の空白でない文字にあって動かない `g^`（オペレータのあとも）。Neovim は `j` `k` で保つ
     /// 列を 0 にする
@@ -136,8 +144,8 @@ enum Skip {
     /// テキストの最後の行が空で、その上にカーソルがあるときの `iw` `iW`。Neovim は前の行の最後の文字まで戻って選び、
     /// zz は空の行だけを選ぶ
     InnerWordOnEmptyLastLine,
-    /// 括弧のテキストオブジェクトで、カーソルを囲む組も同じ行の後ろの組もないとき（zz は失敗する）。Neovim は次の行
-    /// より後ろの組を選ぶ
+    /// 括弧のテキストオブジェクトで、カーソルを囲む組も同じ行の後ろの組もないとき（zz は失敗する。`.` でくり返した
+    /// ときも）。Neovim は次の行より後ろの組を選ぶ
     BracketObjectPastTheLine,
     /// 2 つの文字列の間（行頭から数えて偶数個の引用符のあとで、後ろにも引用符がある所）で引用符のテキストオブジェクト
     /// を当てる。zz は次の文字列を、Neovim は前の文字列の閉じ側から次の引用符までを選ぶ
@@ -146,7 +154,7 @@ enum Skip {
     /// 丸ごと含め、Neovim は空白に割る
     BlockOverWideCharacters,
     /// 行のないテキスト（空のテキスト）での `p` `P`（Visual でも）と、空の 1 行だけのテキストか、すべての行を選んだ
-    /// 行単位の Visual での `p` `P`。Neovim は行のないバッファ（すべての行を消したあと・Visual で選択を消したあと）に
+    /// 行単位の Visual での `p` `P`（`.` で選び直したときも）。Neovim は行のないバッファ（すべての行を消したあと・Visual で選択を消したあと）に
     /// 貼ると、空の行を残す（`ab` で `ddp` は空の行と `ab`）。選択を消して行がなくなったときは、カーソルを最後の行の
     /// 行末へ動かす。空のテキストで打つモードに入ったときも同じで、Neovim は打ったあとの行に改行を付ける（`O` は
     /// 空の行を残す）
@@ -242,10 +250,10 @@ enum Skip {
     /// 失敗した `Ctrl-A` `Ctrl-X`・貼り付け（空のレジスタの `p` など）・Visual で当てた変更（最後の行の `VJ` など）の
     /// あとの `.`。Neovim は失敗したそれらも直前の変更に覚え、zz は成功したコマンドだけを覚える（設計で決めたこと）
     FailedChangeThenDot,
-    /// Visual で前へ進む語の動き（`w` `e` `E` など）が失敗してから当てた変更の `.`。Neovim は、失敗した動きを
-    /// 選び直すキーに残すことがあり（`k` や `b` の失敗は残さない）、くり返して失敗すると `.` をやめる。zz は失敗した
-    /// キーをいつも残さない（2b で違ってよいと決めた）
-    FailedWordMotionInVisualThenDot,
+    /// Visual で前へ進む語の動き（`w` `e` `E` など）か画面の行の動き（`gj` `gk`。回数の分は動けなかった `2gk` など）
+    /// が失敗してから当てた変更の `.`。Neovim は、失敗した動きを選び直すキーに残すことがあり（`k` や `b` の失敗は
+    /// 残さない）、くり返して失敗すると `.` をやめる。zz は失敗したキーをいつも残さない（2b で違ってよいと決めた）
+    FailedMotionInVisualThenDot,
     /// 打つモードの `Ctrl-W` `Ctrl-U`（Neovim の既定の割り当ては、前に `<C-G>u` を付ける）で段を切ったあとの `u`
     /// `Ctrl-R`。Neovim は、切った段を戻すとカーソルを切ったときの位置に置き、マクロの中で切っても段を分ける。
     /// zz は戻した変更の頭に置き、マクロは `u` 1 回で全部を戻す（マクロは設計で決めた違い。カーソルの位置は 2b で
@@ -275,10 +283,13 @@ enum Skip {
     /// `0 Ctrl-D`（打った `0` を消して字下げを全部消す）・`^ Ctrl-D`（字下げを消し、次の行で戻す）にする。zz は
     /// ふつうの `Ctrl-D`（写さないと決めた Neovim の細かい動き）
     ShiftAfterTypedZero,
-    /// 打つモードで、入力の始まりが動いたあとの `Ctrl-W` `Ctrl-U`: 何か打ってから右か下へ動いた（矢印・Home・End）、
-    /// `Ctrl-O` のあと行末に入り直した、BS・`Ctrl-W`・`Ctrl-U` で改行を消した。zz は、動いた先・入り直した行末・
-    /// つないだ所で 1 度止まる。Neovim は、右へ動いたときは元の始まりで、行末に入り直したときは最後の文字の前で
-    /// 止まり、改行を消したあとは前の行で止まらない。違ってよいかは決めていない
+    /// 打つモードで、入力の始まりが動いたあとの `Ctrl-W` `Ctrl-U`: 右へ動いた（矢印・End。何も打たずに同じ行で
+    /// 動いたときも）、左へ動いたが入った所より右にいる（`ixy<Left><C-u>`。Replace モードも）、何か打ってから下へ
+    /// 動いた、`Ctrl-O` のあと行末に入り直した、BS・`Ctrl-W`・`Ctrl-U` で入力の始まりより前（改行も）を消した。zz
+    /// は、動いた先・入り直した行末・消して着いた所で 1 度止まる。Neovim は、左右へ動いたときは元の始まりで（既定の
+    /// 割り当てが前に付ける `<C-G>u` は、元の始まりを置き直さない）、行末に
+    /// 入り直したときは最後の文字の前で、行の中で始まりより前を消したあとは元の始まりの列で止まり、改行を消した
+    /// あとは前の行で止まらない。違ってよいかは決めていない
     EraseAfterMovedStart,
     /// マクロの中の `Ctrl-O` のあとで、打つモードに入るオペレータ（`cw` など）を打つ。Neovim は、打ったキーでない
     /// ときは、その入力を Esc で抜けたあと `Ctrl-O` の前の打つモードに入り直す。zz は打ったときと同じに Normal に
@@ -287,6 +298,22 @@ enum Skip {
     /// `Ctrl-O u` で元に戻したあとに、Esc のほかのキーを打つ。zz は戻した変更の頭にカーソルを置き（違ってよいと
     /// 決めている）、そのあとのキーはカーソルで結果が変わる（元に戻すのは、ふだんは最後のコマンドとしてだけ作る）
     KeysAfterUndo,
+    /// 文字・行単位の Visual で `I` `A` を打つ（作るキーにはなく、マクロを Visual の中で流したときに出る）。zz には
+    /// ない（2b で入れたのは矩形の `I` `A` だけ）。Neovim は選んだ範囲の前・後ろに打つ
+    VisualInsertOutsideBlock,
+    /// 打つモードで、zz の打つモードにないキー（`Ctrl-A` `Ctrl-X` `Ctrl-V` など）を打つ（マクロが打つモードの途中で
+    /// 止まったあとの、Normal のコマンドのキーなど）。zz は受けず（2b で入れた打つモードのキーの表にないものは、
+    /// アプリに任せる）、Neovim は `Ctrl-A` で最後に打った文字列を入れ、`Ctrl-V` で次の文字をそのまま入れるなどする
+    KeyNotTakenInTyping,
+    /// `Ctrl-R -` で、改行を含む文字単位の `-`（`"-c{` などで入れたもの）を入れる。Neovim は文字単位の `-` を
+    /// そのまま入れ、さらに中身を行の数だけくり返して入れる（2 行なら 2 度）。zz はほかのレジスタと同じに、打った
+    /// ものとして入れる（写さないと決めた Neovim の細かい動き）
+    SmallDeleteRegisterWithNewline,
+    /// 同じ Visual の中で `a` `i` `o` `r`（大文字も）を探す `f` `t` `F` `T` が成功したあとの、回数付きの矩形の
+    /// `I` `A`（`<C-v>fo3A0<Esc>`）。Neovim 0.13 は回数の分を打ち直すとき、探した文字を打つモードに入るキーと
+    /// 読み違え、そのあとに打ったキー（動き・`A` など）まで文字として入れる（`o` なら行も開く）。zz と Vim 9.1 は、
+    /// 打った文字だけを打ち直す。Neovim の不具合として合わせない
+    CountedBlockInsertAfterFind,
 }
 
 impl Skip {
@@ -329,7 +356,7 @@ impl Skip {
         Self::VisualPutOfEmptyRegister,
         Self::SizedVisualDotPastTheEnd,
         Self::MappingAfterFailedCharCommand,
-        Self::FailedWordMotionInVisualThenDot,
+        Self::FailedMotionInVisualThenDot,
         Self::UndoAfterCut,
         Self::VisualLinePlayAcrossModes,
         Self::DotInCtrlO,
@@ -341,6 +368,10 @@ impl Skip {
         Self::EraseAfterMovedStart,
         Self::ChangeInCtrlOInMacro,
         Self::KeysAfterUndo,
+        Self::VisualInsertOutsideBlock,
+        Self::KeyNotTakenInTyping,
+        Self::SmallDeleteRegisterWithNewline,
+        Self::CountedBlockInsertAfterFind,
     ];
 }
 
@@ -1448,8 +1479,11 @@ struct Watch {
     played: Option<Vec<crate::key::KeyInput>>,
     /// 打つモードで `Ctrl-W` か `Ctrl-U` を打った（マクロの中でも。[`Skip::UndoAfterCut`]）
     cut: bool,
-    /// 今の Visual で、前へ進む語の動きが失敗した（[`Skip::FailedWordMotionInVisualThenDot`]）
-    visual_word_failed: bool,
+    /// 今の Visual で、前へ進む語の動きか画面の行の動きが失敗した（[`Skip::FailedMotionInVisualThenDot`]）
+    visual_motion_failed: bool,
+    /// 今の Visual で、打つモードに入るキーの文字を探す `f` `t` `F` `T` が成功した
+    /// （[`Skip::CountedBlockInsertAfterFind`]）
+    visual_found_enter_key: bool,
     /// 直前のコマンドが、失敗した 1 文字を読むコマンドだった（`.` とマクロで流したものも。
     /// [`Skip::MappingAfterFailedCharCommand`]）
     char_failed: bool,
@@ -1474,6 +1508,8 @@ struct Watch {
     typed_any: bool,
     /// 今の打つモードで、入力の始まりが Neovim と違う所へ動いた（[`Skip::EraseAfterMovedStart`]）
     start_moved: bool,
+    /// 今の打つモードに入ったときの、入力の始まり（[`Skip::EraseAfterMovedStart`]）
+    entered_at: usize,
     /// 今のキーは、打つモードの矢印・Home・End
     arrow_pressed: bool,
     /// 今のキーは、打つモードの BS・`Ctrl-W`・`Ctrl-U`
@@ -1509,6 +1545,11 @@ impl Watch {
             Skip::KeysAfterUndo,
             self.undone_in_pause && input.key != crate::key::Key::Escape,
         );
+        let visual_insert = matches!(vim.vim.mode, Mode::Visual(visual) if visual.kind != VisualKind::Block)
+            && vim.vim.pending().continuation().is_none()
+            && input.modifier == crate::key::Modifier::None
+            && matches!(input.key, crate::key::Key::Char('A' | 'I'));
+        self.note(Skip::VisualInsertOutsideBlock, visual_insert);
         let before = Before::of(vim);
         self.typed(vim, input);
         if let Some(command) = &command {
@@ -1518,6 +1559,10 @@ impl Watch {
         if let Some(command) = &command {
             self.after(vim, command, &before);
         }
+        self.note(
+            Skip::KeyNotTakenInTyping,
+            matches!(before.mode, Mode::Typing(_)) && vim.last == Taken::Passed,
+        );
         // 字下げを変えなかった打つモードの `Ctrl-D` も、Neovim は元に戻す段を作る
         let shift = input.modifier == crate::key::Modifier::Control
             && matches!(input.key, crate::key::Key::Char('d' | 't'));
@@ -1569,6 +1614,13 @@ impl Watch {
         if let Some(skip) = typed_key_skip(self.after_ctrl_r, input) {
             self.typing_skip = self.typing_skip.or(Some(skip));
         }
+        let small_delete_lines = vim.vim.register('-').is_some_and(|register| {
+            register.kind == RegisterKind::Charwise && register.text.contains('\n')
+        });
+        self.note(
+            Skip::SmallDeleteRegisterWithNewline,
+            self.after_ctrl_r && input.key == Key::Char('-') && small_delete_lines,
+        );
         let plain =
             input.modifier == Modifier::None && matches!(input.key, Key::Char(_) | Key::Escape);
         let control = |ch: char| input.modifier == Modifier::Control && input.key == Key::Char(ch);
@@ -1587,10 +1639,6 @@ impl Watch {
             Skip::ShiftAfterTypedZero,
             control('d') && matches!(self.last_char, Some('0' | '^')),
         );
-        self.note(
-            Skip::EraseAfterMovedStart,
-            (control('w') || control('u')) && self.start_moved,
-        );
         self.arrow_pressed = arrow;
         self.erase_pressed = erase;
         self.typed_any |= !arrow && input.key != Key::Escape;
@@ -1603,6 +1651,11 @@ impl Watch {
         self.note(
             Skip::PasteAfterArrowErased,
             erase && self.paste_after_arrow == PasteAfterArrow::Pasted,
+        );
+        // 上の 2 つより広いので、あとで見分ける
+        self.note(
+            Skip::EraseAfterMovedStart,
+            (control('w') || control('u')) && self.start_moved,
         );
         let literal =
             self.after_ctrl_r && (input.key == Key::Char('-') || control('o') || control('p'));
@@ -1704,6 +1757,43 @@ impl Watch {
         }
     }
 
+    /// 入力の始まりが Neovim と違う所へ動いたか（[`Skip::EraseAfterMovedStart`]）
+    fn track_start(&mut self, vim: &Harness, before: &Before, text: &str) {
+        match (&before.mode, &vim.vim.mode) {
+            (Mode::Typing(typing), Mode::Typing(_)) => {
+                let lines = |text: &str| text.matches('\n').count();
+                let line_of = |text: &str, at: usize| text.get(..at).map_or(0, lines);
+                if self.arrow_pressed {
+                    let same_line =
+                        line_of(&before.text, before.cursor) == line_of(text, vim.vim.cursor);
+                    // 左へ動いても、入った所より右で同じ行なら、Neovim は入った所の列で止まる
+                    let left_after_entry = vim.vim.cursor < before.cursor
+                        && vim.vim.cursor > self.entered_at
+                        && line_of(text, self.entered_at) == line_of(text, vim.vim.cursor);
+                    self.start_moved = (vim.vim.cursor > before.cursor
+                        && (self.typed_any || same_line))
+                        || left_after_entry;
+                } else if self.erase_pressed
+                    && (lines(text) < lines(&before.text) || vim.vim.cursor < typing.start)
+                {
+                    self.start_moved = true;
+                }
+            }
+            (_, Mode::Typing(entered)) => {
+                let view = VimText::new(vim.buffer.text());
+                let range = view.line_range(view.line(vim.vim.cursor));
+                self.typed_any = false;
+                self.entered_at = entered.start;
+                self.start_moved =
+                    before.paused && !range.is_empty() && vim.vim.cursor == range.end;
+            }
+            _ => {
+                self.typed_any = false;
+                self.start_moved = false;
+            }
+        }
+    }
+
     /// キーを打ったあと（打つモードのキーも。`before` は打つ前の様子）
     fn after_key(&mut self, vim: &Harness, before: &Before) {
         let text = vim.text();
@@ -1717,28 +1807,7 @@ impl Watch {
                 self.paste_after_arrow = PasteAfterArrow::No;
             }
         }
-        // 入力の始まりが Neovim と違う所へ動いたか（[`Skip::EraseAfterMovedStart`]）
-        match (&before.mode, &vim.vim.mode) {
-            (Mode::Typing(_), Mode::Typing(_)) => {
-                let lines = |text: &str| text.matches('\n').count();
-                if self.arrow_pressed {
-                    self.start_moved = self.typed_any && vim.vim.cursor > before.cursor;
-                } else if self.erase_pressed && lines(&text) < lines(&before.text) {
-                    self.start_moved = true;
-                }
-            }
-            (_, Mode::Typing(_)) => {
-                let view = VimText::new(vim.buffer.text());
-                let range = view.line_range(view.line(vim.vim.cursor));
-                self.typed_any = false;
-                self.start_moved =
-                    before.paused && !range.is_empty() && vim.vim.cursor == range.end;
-            }
-            _ => {
-                self.typed_any = false;
-                self.start_moved = false;
-            }
-        }
+        self.track_start(vim, before, &text);
         let simulated = std::mem::take(&mut self.simulated);
         if let Some(keys) = self.played.take() {
             // マクロの中のキーは見えないので、マクロのキーから見積もる: 印を使うキーと、中の `.` と、中の入力を
@@ -1785,8 +1854,8 @@ impl Watch {
                 .last_change
                 .as_ref()
                 .is_some_and(|last| last.visual.is_some());
-            if from_visual && self.visual_word_failed {
-                self.last_change_skip = Some(Skip::FailedWordMotionInVisualThenDot);
+            if from_visual && self.visual_motion_failed {
+                self.last_change_skip = Some(Skip::FailedMotionInVisualThenDot);
             }
         }
         // `Ctrl-O` のあとは、入り直す入力まで持ち越す
@@ -1829,6 +1898,13 @@ impl Watch {
         self.note(
             Skip::EmptyChangeOnEmptyLine,
             empty_change_on_empty_line(vim, command),
+        );
+        self.note(
+            Skip::CountedBlockInsertAfterFind,
+            self.visual_found_enter_key
+                && matches!(vim.vim.mode, Mode::Visual(_))
+                && matches!(command.kind, CommandKind::BlockInsert(_))
+                && command.count.is_some_and(|count| count.get() > 1),
         );
         if matches!(command.kind, CommandKind::Undo | CommandKind::Redo) {
             self.note(Skip::UndoAfterCut, self.cut);
@@ -1891,21 +1967,7 @@ impl Watch {
             ) && command.register == Some(RegisterName::ReadOnly('.'))
                 && vim.register('.').is_none(),
         );
-        let text = vim.text();
-        let visual = matches!(vim.vim.mode, Mode::Visual(_));
-        let all_lines = match vim.vim.mode {
-            Mode::Visual(visual) if visual.kind == VisualKind::Line => {
-                let text = VimText::new(vim.buffer.text());
-                let (anchor, head) = (text.line(visual.anchor), text.line(vim.vim.cursor));
-                anchor.min(head) == 0 && anchor.max(head) == text.last_line()
-            }
-            _ => false,
-        };
-        self.note(
-            Skip::EmptyText,
-            matches!(command.kind, CommandKind::Put(_))
-                && (text.is_empty() || (visual && text == "\n") || all_lines),
-        );
+        self.note(Skip::EmptyText, put_into_empty_text(vim, command));
         self.note(
             Skip::NumberPastTheSelectionAfterDollar,
             matches!(command.kind, CommandKind::Increment(_))
@@ -1995,6 +2057,17 @@ impl Watch {
             Skip::WholeLinesFromVisualThenDot,
             whole_lines && !from_lines,
         );
+        // すべての行を選び直して貼る `.`（貼ったあとのテキストが、貼ったレジスタの中身だけになる）
+        let all_lines_put = from_lines
+            && matches!(last.command.kind, CommandKind::Put(_))
+            && vim
+                .register(last.command.register.map_or('"', RegisterName::key))
+                .is_some_and(|put| {
+                    let mut fork = vim.fork();
+                    fork.keys(".");
+                    fork.text() == put
+                });
+        self.note(Skip::EmptyText, all_lines_put);
         let counted_insert = last.command.count.is_some()
             && matches!(
                 last.command.kind,
@@ -2073,11 +2146,19 @@ impl Watch {
         {
             self.note(Skip::FailedMotion, kept_column_differs(vim, on_failure));
         }
-        let bracket = object_of(command)
-            .is_some_and(|(object, _)| matches!(object.kind, ObjectKind::Bracket(_)));
+        let bracket = |command: &Command| {
+            object_of(command)
+                .is_some_and(|(object, _)| matches!(object.kind, ObjectKind::Bracket(_)))
+        };
+        // `.` でくり返した括弧のテキストオブジェクトも
+        let repeated_bracket = command.kind == CommandKind::Repeat
+            && before
+                .last_change
+                .as_ref()
+                .is_some_and(|last| bracket(&last.command));
         self.note(
             Skip::BracketObjectPastTheLine,
-            bracket && vim.last == Taken::Failed,
+            (bracket(command) || repeated_bracket) && vim.last == Taken::Failed,
         );
         self.note(
             Skip::EmptyText,
@@ -2098,14 +2179,27 @@ impl Watch {
             self.last_change_skip = Some(Skip::FailedChangeThenDot);
         }
         if matches!(before.mode, Mode::Normal) && matches!(vim.vim.mode, Mode::Visual(_)) {
-            self.visual_word_failed = false;
+            self.visual_motion_failed = false;
+            self.visual_found_enter_key = false;
         }
+        let found_enter_key = matches!(
+            command.kind,
+            CommandKind::Move(Motion::FindChar {
+                target: 'a' | 'A' | 'i' | 'I' | 'o' | 'O' | 'r' | 'R',
+                ..
+            })
+        );
+        self.visual_found_enter_key |=
+            found_enter_key && matches!(vim.vim.mode, Mode::Visual(_)) && vim.last == Taken::Done;
+        // Neovim が選び直すキーに残す失敗: 前へ進む語の動きと、失敗しても動いた動き（回数の分は動けなかった `2gk` など）
         let forward_word = matches!(
             command.kind,
             CommandKind::Move(Motion::WordForward(_) | Motion::WordEnd(_))
         );
-        self.visual_word_failed |=
-            forward_word && matches!(vim.vim.mode, Mode::Visual(_)) && vim.last == Taken::Failed;
+        let moved = matches!(command.kind, CommandKind::Move(_)) && vim.vim.cursor != before.cursor;
+        self.visual_motion_failed |= (forward_word || moved)
+            && matches!(vim.vim.mode, Mode::Visual(_))
+            && vim.last == Taken::Failed;
         let in_place = matches!(motion_of(command), Some(Motion::ScreenRowFirstNonBlank))
             && vim.vim.cursor == before.cursor
             && kept_column(vim) != DisplayColumn::At(0);
@@ -2165,6 +2259,22 @@ fn typed_key_skip(after_ctrl_r: bool, input: crate::key::KeyInput) -> Option<Ski
     } else {
         None
     }
+}
+
+/// 空のテキスト・空の 1 行だけのテキストに貼るか、すべての行を選んだ行単位の Visual で貼る（[`Skip::EmptyText`]）
+fn put_into_empty_text(vim: &Harness, command: &Command) -> bool {
+    let text = vim.text();
+    let visual = matches!(vim.vim.mode, Mode::Visual(_));
+    let all_lines = match vim.vim.mode {
+        Mode::Visual(visual) if visual.kind == VisualKind::Line => {
+            let text = VimText::new(vim.buffer.text());
+            let (anchor, head) = (text.line(visual.anchor), text.line(vim.vim.cursor));
+            anchor.min(head) == 0 && anchor.max(head) == text.last_line()
+        }
+        _ => false,
+    };
+    matches!(command.kind, CommandKind::Put(_))
+        && (text.is_empty() || (visual && text == "\n") || all_lines)
 }
 
 /// 空のレジスタを Visual で貼る（[`Skip::VisualPutOfEmptyRegister`]）
@@ -2297,9 +2407,12 @@ enum OnFailure {
 const fn column_on_failure(command: &Command) -> Option<OnFailure> {
     match motion_of(command) {
         Some(Motion::LineEnd | Motion::LastNonBlank) => Some(OnFailure::LineEnd),
-        Some(Motion::WordBackward(_) | Motion::WordEndBackward(_) | Motion::Mark { .. }) => {
-            Some(OnFailure::Cursor)
-        }
+        Some(
+            Motion::WordForward(_)
+            | Motion::WordBackward(_)
+            | Motion::WordEndBackward(_)
+            | Motion::Mark { .. },
+        ) => Some(OnFailure::Cursor),
         _ => None,
     }
 }
@@ -2792,13 +2905,21 @@ const SKIP_CASES: &[(Skip, &str, &str)] = &[
         "   | \n",
         "qqlFoq0@q] ",
     ),
-    (
-        Skip::FailedWordMotionInVisualThenDot,
-        "xyz abc|d\n",
-        "vEUu.",
-    ),
+    (Skip::FailedMotionInVisualThenDot, "xyz abc|d\n", "vEUu."),
     (Skip::UndoAfterCut, "|x\n", "ifoo<C-w>bar<Esc>u"),
     (Skip::VisualLinePlayAcrossModes, "|a\nb\n", "qqvlqVj@q"),
+    (Skip::VisualInsertOutsideBlock, "|ab\n", "vlAx<Esc>"),
+    (Skip::KeyNotTakenInTyping, "|ab\n", "ix<C-a><Esc>"),
+    (
+        Skip::SmallDeleteRegisterWithNewline,
+        "a\nb|c\n",
+        "\"-d{O<C-r>-<Esc>",
+    ),
+    (
+        Skip::CountedBlockInsertAfterFind,
+        "|xoy\n",
+        "<C-v>fo3A0<Esc>",
+    ),
 ];
 
 /// 比べない見分けのどれにも、それに当たる例がある（Neovim は要らない）

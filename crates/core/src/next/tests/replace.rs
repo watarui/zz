@@ -30,6 +30,9 @@ cases! {
     backspace_at_the_line_start_moves_to_the_line_above: "ab\n|cd\n", "R<BS><BS>x<Esc>" => "a|x\ncd\n";
     backspace_in_the_indent_goes_back_a_shift_width: "  |ab\n", "R<BS>x<Esc>" => "|x ab\n";
     backspace_in_the_indent_restores_the_typed_characters: "      |x\n", "Rab<BS><BS><BS>y<Esc>" => "    |y x\n";
+    backspace_at_the_text_start_restores_nothing: "|a b\n", "Re\u{301}<BS><BS><Esc>" => "| b\n";
+    backspace_after_a_tab_removes_one_space: "|!?\n", "R}<Tab><BS><Esc>" => "} | \n";
+    backspace_after_a_tab_restores_the_overwritten_character_last: "|!?\n", "R}<Tab><BS><BS><BS><Esc>" => "|}?\n";
 }
 
 /// Replace は主のカーソル 1 つだけ（矩形の選択から入っても 1 つにする）

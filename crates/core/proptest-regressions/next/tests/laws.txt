@@ -21,3 +21,4 @@ cc bb111909fa6aee82f395d6a9691e143d35f3163ffeaf605cd4c987b57f1c9490 # shrinks to
 cc b934c4404ca75a79a36156169e122183923e5bb33138bbfba62579490c5c7ec5 # shrinks to text = "\t\u{301}", motions = [], enter = "i", typed = ["<CR>"], after = []
 cc 3077f79c32662e74166260b3a9ac5b3ca43e58d500c56c1c140a384a19c8b3c9 # shrinks to text = "a1", motions = ["l"], enter = "R", typed = ["<BS>"]
 cc 14267a57b89e48eff467c5921f15cc4298ea7940283f13e26994e1a3341db4cb # shrinks to text = "1\"", motions = ["l"], enter = "2R", typed = ["<BS>"], after = []
+cc 88abe9ef8df784d4189058560b2737baa0a34ba35f862549a204016007a78c7f # shrinks to text = "a ", motions = [], enter = "R", typed = ["e\u{301}", "<BS>", "<BS>"]

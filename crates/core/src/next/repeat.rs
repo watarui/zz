@@ -182,7 +182,7 @@ pub(super) fn reselect(
 }
 
 /// Vim の外で作った選択と `gv` で戻した選択を、`.` で同じ大きさに作り直すコマンド（行数と、1 行なら文字数・
-/// 何行かなら終わりの列。矩形は幅の文字数か、`$` なら行末まで）
+/// 何行かなら終わりの列。矩形は幅の文字数。`$` で行末まで伸ばした選択は、文字単位も矩形も行末まで。Neovim と同じ）
 pub(super) fn sized(
     text: &VimText<'_, RopeText>,
     visual: Visual,
@@ -205,14 +205,14 @@ pub(super) fn sized(
     let chars = |range: Range<usize>| text.substring(range).graphemes(true).count();
     let right = match kind {
         VisualKind::Line => 0,
+        VisualKind::Char | VisualKind::Block if column == Some(DisplayColumn::End) => {
+            commands.push(command(CommandKind::Move(Motion::LineEnd), 0));
+            0
+        }
         VisualKind::Char if lines == 0 => chars(start..end),
         VisualKind::Char => {
             let column = text.cursor_display_column(end, tab_width);
             commands.push(command(CommandKind::Move(Motion::Column), column + 1));
-            0
-        }
-        VisualKind::Block if column == Some(DisplayColumn::End) => {
-            commands.push(command(CommandKind::Move(Motion::LineEnd), 0));
             0
         }
         VisualKind::Block => {

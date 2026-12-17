@@ -16,7 +16,7 @@ use unicode_segmentation::UnicodeSegmentation as _;
 
 use super::command::{RegisterName, WordKind};
 use super::state::{Awaiting, Caret, PasteAs, Typing, TypingKind, Vim};
-use super::step::{Change, Failed, Feed, Origin, Queued, Remember, Seam, Step};
+use super::step::{Change, Failed, Feed, Origin, Place, Queued, Remember, Seam, Step};
 use super::text::{CharClass, DisplayColumn, VimText};
 use crate::config::TabWidth;
 use crate::key::{Key, KeyInput, Millis, Modifier};
@@ -333,7 +333,9 @@ impl Keyed<'_> {
         self.typing.carets(self.vim.cursor)
     }
 
-    /// 打つモードのまま、`edits` を当てて `carets`（主のカーソルが先）に置く
+    /// 打つモードのまま、`edits` を当てて `carets`（主のカーソルが先）に置く。何も変えず主のカーソルも動かない
+    /// キー（消せない BS、写すもののない `Ctrl-Y`、動けない矢印、`Ctrl-R` のあとの空のレジスタ）は、保ちたい列を
+    /// 残す（Neovim と同じ）
     pub(super) fn stay(
         &self,
         edits: Vec<Edit>,
@@ -344,6 +346,9 @@ impl Keyed<'_> {
         let mut step = Step::stay(self.vim);
         step.change = Change::of(self.text, edits);
         step.typing(self.vim, kind, self.typing.command, carets, awaiting);
+        if step.change == Change::None && step.place == Place::At(self.vim.cursor) {
+            step.column = self.vim.column;
+        }
         step
     }
 
@@ -586,7 +591,8 @@ impl Keyed<'_> {
     }
 
     /// `Ctrl-T`（`deeper`）`Ctrl-D`: 行の字下げを 1 段ずらす（字下げの幅の倍数にそろえ、空白で入れ直す）。カーソルは
-    /// 同じ文字の上に残り、字下げの中なら最初の空白でない文字までの列の差を保つ
+    /// 同じ文字の上に残り、字下げの中なら最初の空白でない文字までの列の差を保つ。行に空白でない文字があれば、
+    /// 何も打っていない字下げは打ったものになる（空白だけの行なら、ずらした字下げもまだ打っていない。Neovim と同じ）
     fn shift(&self, caret: Caret, deeper: bool) -> Edited {
         let text = self.text;
         let tab_width = self.vim.settings.tab_width;
@@ -611,11 +617,8 @@ impl Keyed<'_> {
                     column - body + new_indent
                 }
         };
-        let new_line = format!(
-            "{}{}",
-            " ".repeat(new_indent),
-            line.get(body..).unwrap_or_default()
-        );
+        let content = line.get(body..).unwrap_or_default();
+        let new_line = format!("{}{content}", " ".repeat(new_indent));
         let at = moved(caret.at);
         // 入力の始まりも同じだけずらす（行頭のままのものと、前の行のものは動かさない。Neovim と同じ）
         let start = if caret.start > range.start && caret.start <= range.end {
@@ -623,8 +626,9 @@ impl Keyed<'_> {
         } else {
             caret.start
         };
+        let blank = caret.blank.filter(|_| content.is_empty());
         Edited {
-            caret: Caret { at, start, ..caret },
+            caret: Caret { at, start, blank },
             edit: Some(Edit::new(range, new_line)),
         }
     }

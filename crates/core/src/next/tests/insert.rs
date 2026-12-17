@@ -143,6 +143,13 @@ cases! {
     down_removes_an_untouched_indent: "  |ab\ncd\n", "O<Down>x<Esc>" => "\n  |xab\ncd\n";
     left_keeps_an_untouched_indent: "  |ab\n", "o<Left><Esc>" => "  ab\n|  \n";
     home_drops_the_count: "|ab\n", "3ix<Home><Esc>" => "|xab\n";
+    ctrl_t_before_text_touches_the_auto_indent: "|ab\n", "i<CR><C-t><CR><Esc>" => "\n    \n   | ab\n";
+    ctrl_d_before_text_touches_the_auto_indent: "        |ab\n", "i<CR><C-d><CR><Esc>" => "        \n    \n   | ab\n";
+    block_a_with_a_count_after_finding_an_o_types_the_text_again: "a |end. oxa\n", "<C-v>fo3A0<Esc>" => "a |end. o000xa\n";
+    ctrl_y_that_copies_nothing_keeps_the_column: "|\n  -\n", "i<End><C-y><Down><Esc>" => "\n  |-\n";
+    a_backspace_that_erases_nothing_keeps_the_column: "|\n  -\n", "i<End><BS><Down><Esc>" => "\n  |-\n";
+    ctrl_r_with_an_empty_register_keeps_the_column: "|\n  -\n", "i<End><C-r>b<Down><Esc>" => "\n  |-\n";
+    a_failing_right_keeps_the_column: "  bar\n|x\n", "i<End><Right><Up><Esc>" => "  ba|r\nx\n";
 }
 
 /// 矩形の `I` は、打つたびに選んだ全部の行に入る（打っている途中は、どの行にもカーソルがある）
