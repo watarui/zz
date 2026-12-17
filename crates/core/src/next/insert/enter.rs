@@ -113,9 +113,15 @@ impl Vim {
         let head = self
             .opened_item(line, direction, text)
             .unwrap_or_else(|| text.indentation(line));
+        // 下に開く行は、次の行の頭に入れる（空の行の行末は行頭でもあるので、行末に入れると、行を下へ押したことに
+        // なって印が動く）。改行で終わらない最後の行では、行末に改行から入れる
         let (edit, line_start) = match direction {
-            Direction::Forward => (
+            Direction::Forward if range.end == text.len() => (
                 Edit::new(range.end..range.end, format!("\n{head}")),
+                range.end + 1,
+            ),
+            Direction::Forward => (
+                Edit::new(range.end + 1..range.end + 1, format!("{head}\n")),
                 range.end + 1,
             ),
             Direction::Backward => (

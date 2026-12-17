@@ -22,6 +22,8 @@ cases! {
     capital_o_opens_a_line_above_with_the_indent: "  |ab\n", "Ox<Esc>" => "  |x\n  ab\n";
     leaving_an_untouched_indent_removes_it: "  |ab\n", "o<Esc>" => "  ab\n|\n";
     o_with_a_count_opens_the_lines_again: "  |ab\n", "3ox<Esc>" => "  ab\n  x\n  x\n  |x\n";
+    o_on_an_empty_line_keeps_its_marks: "x\n|\ny\n", "maoz<Esc>gg'a" => "x\n|\nz\ny\n";
+    o_on_the_last_line_without_a_newline: "x\n|y", "oz<Esc>" => "x\ny\n|z";
     cw_changes_to_the_word_end: "|a b\n", "cwfoo<Esc>" => "fo|o b\n";
     cc_keeps_the_indent_of_the_first_line: "  |ab\ncd\n", "ccx<Esc>" => "  |x\ncd\n";
     cc_without_typing_removes_the_indent: "  |ab\n", "cc<Esc>" => "|\n";
