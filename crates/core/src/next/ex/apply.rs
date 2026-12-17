@@ -374,10 +374,10 @@ fn jumped(from: Mark, stays: bool) -> Vec<Remember> {
     }
 }
 
-/// 行 `first` から `last` までを消す編集（テキストが空なら何もしない）。改行で終わらない最後の行まで消すなら、
-/// 前の行の改行も消す
+/// 行 `first` から `last` までを消す編集。改行で終わらない最後の行まで消すなら、前の行の改行も消す。テキストが空の
+/// 1 行だけなら何もしない（`dd` と同じ。Neovim の `del_lines` は空のバッファでは何もしない）
 pub(super) fn removed_lines(text: &VimText<'_, RopeText>, first: usize, last: usize) -> Vec<Edit> {
-    if text.is_empty() {
+    if text.last_line() == 0 && text.line_range(0).is_empty() {
         return Vec::new();
     }
     let start = text.line_range(first).start;

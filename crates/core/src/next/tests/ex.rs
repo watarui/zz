@@ -588,3 +588,17 @@ fn a_mark_below_a_global_delete_moves_up() {
     vim.keys("gg`a");
     assert_eq!(vim.marked(), "a\n|b");
 }
+
+/// 空の 1 行だけのテキストの `:d` は、テキストを変えない（`dd` と同じ。Neovim と同じ）
+#[test]
+fn delete_on_the_only_empty_line_leaves_it() {
+    let vim = after("|\n", ":d<CR>");
+    assert_eq!(vim.marked(), "|\n");
+    assert_eq!(vim.register('"').as_deref(), Some("\n"));
+}
+
+cases! {
+    global_delete_of_every_line_keeps_an_empty_last_line: "|a\n\n", ":g/^/d<CR>" => "|\n";
+    global_delete_of_every_line_ending_in_a_line_with_text: "|\na\n", ":g/^/d<CR>" => "|";
+    global_delete_on_the_only_empty_line_leaves_it: "|\n", ":g/^/d<CR>" => "|\n";
+}

@@ -155,8 +155,18 @@ fn delete_lines(
         let removal = Removal::of(register.kind, &register.text, RegisterOne::Lines);
         step.store(None, register, RegisterSource::Delete(removal));
     }
+    // 行ごとの `:d` は、空の 1 行だけになったテキストでは何もしないので、全部の行を消すとき、最後の行が空なら残る
+    let last_line = text.last_line();
+    let deleted = match matched.split_last() {
+        Some((&last, rest))
+            if matched.len() == last_line + 1 && text.line_range(last).is_empty() =>
+        {
+            rest
+        }
+        _ => matched,
+    };
     let mut edits: Vec<Edit> = Vec::new();
-    let mut runs = matched.iter().copied().peekable();
+    let mut runs = deleted.iter().copied().peekable();
     while let Some(first) = runs.next() {
         let mut last = first;
         while runs.next_if(|&line| line == last + 1).is_some() {
@@ -164,13 +174,12 @@ fn delete_lines(
         }
         edits.extend(removed_lines(text, first, last));
     }
-    let last_deleted = matched.len() - 1;
-    let landed = matched[last_deleted] - last_deleted;
+    let landed = deleted.last().map_or(0, |&last| last + 1 - deleted.len());
     step.remember
         .extend(followed_jumps(from, &edits, text, |_| false));
     step.edit(text, edits, Place::FirstNonBlank { line: landed });
     step.column = None;
-    let removed = matched.len().min(text.last_line() + 1);
+    let removed = deleted.len();
     if removed > REPORT {
         step.notify(Notice::FewerLines(removed));
     }
