@@ -24,3 +24,4 @@ cc 14267a57b89e48eff467c5921f15cc4298ea7940283f13e26994e1a3341db4cb # shrinks to
 cc 88abe9ef8df784d4189058560b2737baa0a34ba35f862549a204016007a78c7f # shrinks to text = "a ", motions = [], enter = "R", typed = ["e\u{301}", "<BS>", "<BS>"]
 cc 1741e8e3c8262e3ff8cbd5045b097402b02622a0e51ba6d81a3408446ca8ea12 # shrinks to text = "<a>x</a>\nfoo(bar, \"baz\")\n\n  qux 41\n", motions = ["G", "$"], enter = "R", typed = ["<C-r>a", "<CR>"], after = []
 cc ceef5b462884735059f4ed88c05d4b31fee94eddd6b01d1f1c13053761473c5a # shrinks to text = "\n", motions = [], pattern = ".", name = "v"
+cc e31540b15541d6cedd5bdaf3fa37e454a9b85197f46f50e8b89a514bcdb12397 # shrinks to text = "\t", keys = ["v", "i", ":%norm Ax<CR>"]

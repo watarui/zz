@@ -311,7 +311,8 @@ proptest! {
     }
 
     /// 変えたコマンドの数だけ `u` を押すと、前のテキストに戻る（テキストか元に戻す段を変えたキーのかけらを数える。
-    /// 打つモードを抜けるときに、何も打っていない字下げを消すこともあるので、抜ける Esc も数える）
+    /// 1 つのかけらが何段も足したら、足した段の数だけ数える（`vi` に `:` を取られた Ex のかけらは、Normal の
+    /// キーの列になる）。打つモードを抜けるときに、何も打っていない字下げを消すこともあるので、抜ける Esc も数える）
     #[test]
     fn undo_restores_the_text(text in text(), keys in keys()) {
         let mut vim = Harness::new(&format!("|{text}"));
@@ -319,12 +320,15 @@ proptest! {
         let changed = |vim: &mut Harness, keys: &str| {
             let (before, steps) = (vim.text(), vim.buffer.history().undo_steps());
             vim.keys(keys);
-            vim.text() != before || vim.buffer.history().undo_steps() != steps
+            let after = vim.buffer.history().undo_steps();
+            after
+                .saturating_sub(steps)
+                .max(usize::from(vim.text() != before || after != steps))
         };
         for key in keys {
-            changes += usize::from(changed(&mut vim, key));
+            changes += changed(&mut vim, key);
         }
-        changes += usize::from(changed(&mut vim, "<Esc><Esc><Esc>"));
+        changes += changed(&mut vim, "<Esc><Esc><Esc>");
         for _ in 0..changes {
             vim.keys("u");
         }
