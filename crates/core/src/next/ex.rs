@@ -1,7 +1,9 @@
-//! `:` で打った Ex コマンドを読む関数（[`parse`]。文字列 → [`ExCommand`]）。
+//! `:` で打った Ex コマンドを読む関数（[`parse`]。文字列 → [`ExCommand`]）と、当てる関数（[`apply()`]。
+//! [`ExCommand`] → [`super::step::Step`]）。
 //!
 //! 読む関数はテキストを見ず、今の様子（[`Scene`]: カーソルの行・最後の行・印）だけで読む。行の範囲は、読むときに
-//! 0 始まりの半開区間に直し、テキストの中にあることを確かめる（越えれば E16）。
+//! 0 始まりの半開区間に直し、テキストの中にあることを確かめる（越えれば E16）。当てる関数は、ほかのコマンドと
+//! 同じく `Step` を返す（テキストを変える Ex は `Change::Edits`、Shell に頼むものは `Effect::App`）。
 //!
 //! パターンを使うコマンド（`:s` `:&` `:&&` `:g` `:v`）は、まだ読まない（[`uses_pattern`]）。
 
@@ -9,7 +11,7 @@
     not(test),
     expect(
         dead_code,
-        reason = "コマンドラインから読む関数を呼ぶまで、本番のコードからは使わない"
+        reason = "コマンドラインから読む関数と当てる関数を呼ぶまで、本番のコードからは使わない"
     )
 )]
 
@@ -26,6 +28,7 @@ use crate::pattern::CaseSensitivity;
 use crate::user_text::UserText;
 
 mod address;
+mod apply;
 mod catalog;
 mod renumber;
 mod request;
@@ -33,6 +36,14 @@ mod request;
 use address::{address, parse_range};
 use catalog::Ranged;
 
+#[cfg_attr(
+    not(test),
+    expect(
+        unused_imports,
+        reason = "コマンドラインから当てる関数を呼ぶまで、本番のコードからは使わない"
+    )
+)]
+pub(super) use apply::apply;
 #[expect(
     unused_imports,
     reason = "編集のあとで行と印を追う所（コマンドラインと印）から呼ぶまで、使わない"
@@ -151,6 +162,15 @@ pub struct Scene<'a> {
     pub marks: &'a Marks,
     /// 直前の選択の行（`'<` から `'>` まで。空でない）
     pub selected: Option<Range<usize>>,
+}
+
+/// どこで当てるか
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Within {
+    /// コマンドラインで打った（`@:` も）
+    Typed,
+    /// `:g` が一致した行ごとに当てる。行ごとの知らせを出さず、飛ぶ前の位置を覚えない（Neovim と同じ）
+    Global,
 }
 
 /// 読めなかったわけ（[`ParseError::notice`] で知らせにする）
@@ -601,6 +621,8 @@ fn parse_set(argument: &str) -> Option<ExCommand> {
     Some(ExCommand::App(AppRequest::SetOption(option, toggle)))
 }
 
+#[cfg(test)]
+mod apply_tests;
 #[cfg(test)]
 mod catalog_tests;
 #[cfg(test)]

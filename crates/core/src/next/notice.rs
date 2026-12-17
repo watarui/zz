@@ -4,6 +4,7 @@ use std::fmt;
 
 use unicode_segmentation::UnicodeSegmentation;
 
+use super::text::indent::Shift;
 use crate::user_text::UserText;
 
 /// 知らせ
@@ -40,6 +41,20 @@ pub enum Notice {
     PartialWrite,
     /// E134（`:m` の行き先が移す行の中）
     MoveIntoItself,
+    /// 3 行以上を足した（`:t`）
+    MoreLines(usize),
+    /// 3 行以上を移した（`:m`）
+    LinesMoved(usize),
+    /// 3 行以上の字下げを `times` 回ずらした（`:>` `:<`）
+    LinesShifted {
+        lines: usize,
+        direction: Shift,
+        times: usize,
+    },
+    /// `:reg`（名前と中身。空なら `Registers: (empty)`）
+    Registers(Vec<(char, UserText)>),
+    /// `:marks`（印・行（1 始まり）・列（0 始まり）・その行の文字。空なら E283）
+    Marks(Vec<(char, usize, usize, UserText)>),
 }
 
 impl fmt::Display for Notice {
@@ -77,6 +92,49 @@ impl fmt::Display for Notice {
             Self::NoRangeAllowed => f.write_str("E481: No range allowed"),
             Self::PartialWrite => f.write_str("E140: Use ! to write partial buffer"),
             Self::MoveIntoItself => f.write_str("E134: Cannot move a range of lines into itself"),
+            Self::MoreLines(1) => f.write_str("1 more line"),
+            Self::MoreLines(count) => write!(f, "{count} more lines"),
+            Self::LinesMoved(1) => f.write_str("1 line moved"),
+            Self::LinesMoved(count) => write!(f, "{count} lines moved"),
+            Self::LinesShifted {
+                lines,
+                direction,
+                times,
+            } => {
+                let lines = if *lines == 1 {
+                    "1 line".to_string()
+                } else {
+                    format!("{lines} lines")
+                };
+                let operator = match direction {
+                    Shift::Indent => '>',
+                    Shift::Outdent => '<',
+                };
+                let times = if *times == 1 {
+                    "1 time".to_string()
+                } else {
+                    format!("{times} times")
+                };
+                write!(f, "{lines} {operator}ed {times}")
+            }
+            Self::Registers(registers) if registers.is_empty() => f.write_str("Registers: (empty)"),
+            Self::Registers(registers) => {
+                let shown: Vec<String> = registers
+                    .iter()
+                    .map(|(name, text)| format!("\"{name}  {}", preview(text)))
+                    .collect();
+                f.write_str(&shown.join("   "))
+            }
+            Self::Marks(marks) if marks.is_empty() => f.write_str("E283: No marks set"),
+            Self::Marks(marks) => {
+                let shown: Vec<String> = marks
+                    .iter()
+                    .map(|(mark, line, column, text)| {
+                        format!("{mark} {line}:{column} {}", preview(text))
+                    })
+                    .collect();
+                f.write_str(&shown.join("   "))
+            }
             Self::CharacterBytes(character) => {
                 let chars: Vec<String> = character
                     .chars()
@@ -93,6 +151,19 @@ impl fmt::Display for Notice {
                 f.write_str(&chars.join(" + "))
             }
         }
+    }
+}
+
+/// ステータスバーの 1 行に収まるよう、改行を `^J`、タブを `^I` にして、60 文字より長ければ縮める
+fn preview(text: &str) -> String {
+    const LIMIT: usize = 60;
+    let flat = text.replace('\n', "^J").replace('\t', "^I");
+    if flat.chars().count() > LIMIT {
+        let mut short: String = flat.chars().take(LIMIT).collect();
+        short.push('…');
+        short
+    } else {
+        flat
     }
 }
 
@@ -145,5 +216,49 @@ mod tests {
         assert_eq!(euro, "<€> 8364, Hex 20ac, Octal 20254");
         let bytes = Notice::CharacterBytes("é".into()).to_string();
         assert_eq!(bytes, "c3 a9");
+    }
+
+    /// レジスタと印の中身は、改行やタブを記号にして 1 行に収め、長ければ縮める
+    #[test]
+    fn registers_and_marks_are_shown_on_one_line() {
+        let one = |text: &str| Notice::Registers(vec![('"', text.into())]).to_string();
+        assert_eq!(one("a\tb\nc"), "\"\"  a^Ib^Jc");
+        let long = "x".repeat(61);
+        assert_eq!(one(&long), format!("\"\"  {}…", "x".repeat(60)));
+        let exactly = "y".repeat(60);
+        assert_eq!(one(&exactly), format!("\"\"  {exactly}"));
+        assert_eq!(
+            Notice::Registers(vec![('"', "a".into()), ('a', "c\n".into())]).to_string(),
+            "\"\"  a   \"a  c^J"
+        );
+        assert_eq!(
+            Notice::Registers(Vec::new()).to_string(),
+            "Registers: (empty)"
+        );
+        assert_eq!(
+            Notice::Marks(vec![
+                ('a', 3, 0, "line\n".into()),
+                ('b', 1, 2, "top".into())
+            ])
+            .to_string(),
+            "a 3:0 line^J   b 1:2 top"
+        );
+        assert_eq!(Notice::Marks(Vec::new()).to_string(), "E283: No marks set");
+    }
+
+    /// 字下げをずらした知らせは、行と回数が 1 なら単数形（Neovim と同じ）
+    #[test]
+    fn shifted_lines_read_like_neovim() {
+        let shifted = |lines, direction, times| {
+            Notice::LinesShifted {
+                lines,
+                direction,
+                times,
+            }
+            .to_string()
+        };
+        assert_eq!(shifted(3, Shift::Indent, 1), "3 lines >ed 1 time");
+        assert_eq!(shifted(4, Shift::Outdent, 2), "4 lines <ed 2 times");
+        assert_eq!(shifted(1, Shift::Indent, 3), "1 line >ed 3 times");
     }
 }

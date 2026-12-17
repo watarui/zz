@@ -30,7 +30,7 @@ use crate::text::{Edit, RopeText};
 /// 前の行が空白で終わる、次の行が `)` で始まるときは空白を入れない（前の行が空白だけなら、その前の行の終わりは
 /// 見ない。Neovim の `do_join` の `endcurr1`）。前の行がコメントの中で終わるなら、つなぐ行の頭のコメントの記号を
 /// 消す（Neovim の既定の `formatoptions` の `j`。`Spaced` なら記号の後ろの空白も）
-fn join(
+pub(super) fn join(
     first: String,
     rest: impl IntoIterator<Item = String>,
     joining: Joining,
