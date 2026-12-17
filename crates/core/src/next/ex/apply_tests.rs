@@ -313,6 +313,7 @@ applies! {
     sort_unique: "|b\na\nb\na\nc\na", "sort u" => "|a\nb\nc";
     sort_by_number: "|x10\nx9\ny", "sort n" => "|y\nx9\nx10";
     sort_in_reverse: "|a\nc\nb", "sort!" => "|c\nb\na";
+    sort_of_one_line_stays: "a\n  b|c", "2sort" => "a\n  b|c";
     retab_expands_tabs: "\t|x", "retab" => "    |x";
     retab_keeps_the_cursor_line: "\tx\n|y", "1retab" => "    x\n|y";
     retab_uses_the_old_width: "\t|x", "retab 8" => "    |x";

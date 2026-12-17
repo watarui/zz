@@ -161,7 +161,8 @@ fn copy_lines(
     }
 }
 
-/// `:sort`: 範囲の行を並べ替える。カーソルは範囲の最初の行の最初の空白でない文字
+/// `:sort`: 範囲の行を並べ替える。カーソルは範囲の最初の行の最初の空白でない文字。範囲が 1 行なら、カーソルも
+/// 動かさずに何もしない（Neovim と同じ）
 fn sort_lines(
     lines: &Range<usize>,
     options: SortOptions,
@@ -169,6 +170,9 @@ fn sort_lines(
     text: &VimText<'_, RopeText>,
     step: &mut Step,
 ) {
+    if lines.len() <= 1 {
+        return;
+    }
     let contents = lines.clone().map(|line| text.line_text(line)).collect();
     let sorted = sorted(contents, options);
     let removed = lines.len() - sorted.len();
