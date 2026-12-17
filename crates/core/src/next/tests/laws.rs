@@ -6,20 +6,21 @@ use unicode_segmentation::UnicodeSegmentation as _;
 use crate::config::{EscapeSequence, TabWidth};
 use crate::key::{Key, KeyInput, Modifier};
 use crate::layout::screen::{Viewport, Wrap};
+use crate::next::command_line::keyed;
 use crate::next::execute::execute;
 use crate::next::harness::Harness;
 use crate::next::insert::typed;
-use crate::next::machine::{Editing, Taken};
+use crate::next::machine::{CommandLineInput, Editing, Taken};
 use crate::next::motion::Screen;
 use crate::next::parse::tests::inputs;
 use crate::next::parse::{Context, Parsed, Recording, parse};
-use crate::next::state::{Awaiting, Mode, Settings};
+use crate::next::state::{Awaiting, CommandLine, Mode, SearchReading, Settings};
 use crate::next::step::{Place, Step};
 use crate::next::text::VimText;
 use crate::text::RopeText;
 
-/// コマンドを作るキーのかけら: 2a のコマンドと、打つモードのキーと `.`（`u` `U` `Ctrl-R` は除く。戻す法則で数を
-/// 合わせるため）
+/// コマンドを作るキーのかけら: Normal・Visual のコマンドと、打つモードのキーと `.` と、検索とコマンドラインの
+/// キー（`u` `U` `Ctrl-R` は除く。戻す法則で数を合わせるため）
 const KEYS: &[&str] = &[
     "h", "j", "k", "l", "w", "b", "e", "W", "0", "$", "^", "gg", "G", "}", "{", "%", "fa", "t(",
     ";", ",", "d", "c", "y", "dd", "cc", "yy", ">", "<", ">>", "<<", "g~", "gu", "gU", "x", "X",
@@ -28,6 +29,8 @@ const KEYS: &[&str] = &[
     "v", "V", "<C-v>", "o", "O", "gv", "<Esc>", "2", "3", "\"a", "\"_", "ma", "'a", "`a", "''",
     "<C-o>", "i", "a", "A", "I", "gI", "gi", "S", "R", ".", "<CR>", "<BS>", "<Del>", "<Tab>",
     "<Left>", "<Right>", "<Up>", "<Down>", "<Home>", "<End>", "<C-w>", "<C-t>", "<C-d>", "<C-y>",
+    "/", "?", "/a<CR>", "?b<CR>", "/a/e<CR>", "/\\n<CR>", "/(<CR>", "n", "N", "*", "#", "g*", "gn",
+    "gN", "<C-l>", ":", "<C-u>",
 ];
 
 fn keys() -> impl Strategy<Value = Vec<&'static str>> {
@@ -76,7 +79,7 @@ fn typed_keys() -> impl Strategy<Value = Vec<&'static str>> {
 /// テキストを変える Normal のコマンド（Visual と番号付きのレジスタは除く。`.` が大きさや番号で当て直すため）
 const CHANGES: &[&str] = &[
     "x", "dw", "dd", "D", "cwz<Esc>", "ccz<Esc>", "p", "P", "ra", "~", "J", ">>", "<<", "g~w",
-    "<C-a>", "3x", "2dd",
+    "<C-a>", "3x", "2dd", "d/a<CR>", "d?b<CR>",
 ];
 
 /// マクロに記録するキー（打つモードのキーは、入って打って抜けるかけら）
@@ -152,6 +155,24 @@ fn assert_placed(vim: &Harness) -> Result<(), TestCaseError> {
     let text = vim.text();
     let cursor = vim.vim.cursor;
     prop_assert!(on_grapheme_start(&text, cursor), "{:?}", vim.marked());
+    if let Mode::CommandLine(
+        CommandLine::Search {
+            visual: Some(visual),
+            ..
+        }
+        | CommandLine::Ex {
+            visual: Some(visual),
+            ..
+        },
+    ) = &vim.vim.mode
+    {
+        prop_assert!(
+            on_grapheme_start(&text, visual.anchor),
+            "{:?}",
+            vim.marked()
+        );
+        return Ok(());
+    }
     if let Mode::Typing(typing) = &vim.vim.mode {
         for caret in typing.carets(cursor) {
             prop_assert!(on_grapheme_start(&text, caret.at), "{:?}", vim.marked());
@@ -180,10 +201,13 @@ fn assert_placed(vim: &Harness) -> Result<(), TestCaseError> {
 }
 
 /// 次に `input` を押すと打ち終えるコマンドを当てた値（打ち終えなければ `None`）。打つモードでは、打つキーを
-/// 当てた値
+/// 当てた値。コマンドラインでは、コマンドラインのキーを当てた値
 fn next_step(vim: &Harness, input: KeyInput) -> Option<Step> {
     if let Mode::Typing(typing) = &vim.vim.mode {
         return typed(&vim.vim, typing, input, vim.buffer.text());
+    }
+    if let Mode::CommandLine(line) = &vim.vim.mode {
+        return keyed(&vim.vim, line, input, vim.buffer.text());
     }
     let context = Context {
         keymap: &vim.vim.settings.keymap,
@@ -323,6 +347,17 @@ proptest! {
             for input in inputs(command) {
                 let first = typed(&vim.vim, typing, input, vim.buffer.text());
                 let second = typed(&vim.vim, typing, input, vim.buffer.text());
+                prop_assert_eq!(first, second);
+            }
+            prop_assert_eq!(&vim.vim, &before);
+            prop_assert_eq!(vim.text(), text);
+            return Ok(());
+        }
+        if let Mode::CommandLine(line) = &vim.vim.mode {
+            let (before, text) = (vim.vim.clone(), vim.text());
+            for input in inputs(command) {
+                let first = keyed(&vim.vim, line, input, vim.buffer.text());
+                let second = keyed(&vim.vim, line, input, vim.buffer.text());
                 prop_assert_eq!(first, second);
             }
             prop_assert_eq!(&vim.vim, &before);
@@ -647,6 +682,80 @@ proptest! {
         }
     }
 
+    /// 探して一致に着いたあとの `n` のあとの `N`（`N` のあとの `n` も）は、同じ一致に戻る（回数も同じなら）
+    #[test]
+    fn n_then_upper_n_returns_to_the_match(
+        text in text(),
+        motions in motions(),
+        search in prop::sample::select(SEARCHES),
+        count in prop::sample::select(&["", "2", "3"][..]),
+        there in prop::sample::select(&["n", "N"][..]),
+    ) {
+        let mut vim = harness(&text, &motions);
+        vim.keys(search);
+        if !vim.messages.is_empty() {
+            return Ok(());
+        }
+        let found = vim.marked();
+        let back = if there == "n" { "N" } else { "n" };
+        vim.keys(&format!("{count}{there}{count}{back}"));
+        prop_assert_eq!(vim.marked(), found, "{} {}{}", search, count, there);
+    }
+
+    /// コマンドラインでキーを打つのと、入力欄で打って（途中の文字列を 1 字ずつ知らせて）確定・取り消すのは、
+    /// 同じ結果（テキスト・カーソル・モード・直前の検索・直前の変更）になる（消すキーは使わない）。確定したなら、
+    /// マクロにも同じキーを記録する。取り消したなら、入力欄の経路は打った文字を記録しない（Esc だけ）
+    #[test]
+    fn the_input_field_equals_typing_keys(
+        text in text(),
+        motions in motions(),
+        open in prop::sample::select(OPENS),
+        typed in prop::collection::vec(prop::sample::select(PATTERN_PIECES), 0..5),
+        submit in prop::bool::ANY,
+    ) {
+        let mut keyed = harness(&text, &motions);
+        let mut field = harness(&text, &motions);
+        for vim in [&mut keyed, &mut field] {
+            vim.keys("qa");
+            vim.keys(open);
+        }
+        if !matches!(keyed.vim.mode, Mode::CommandLine(_)) {
+            return Ok(());
+        }
+        let typed = typed.concat();
+        keyed.keys(&typed);
+        keyed.keys(if submit { "<CR>" } else { "<Esc>" });
+        // 入力欄には、開いたときに入れておいた文字列（`'<,'>` など）が先に入っている
+        let mut so_far = field.vim.command_line_text().map_or_default(|(_, text)| text.to_string());
+        for ch in typed.chars() {
+            so_far.push(ch);
+            field.command_line(CommandLineInput::Changed {
+                text: so_far.clone(),
+                reading: SearchReading::VIM,
+            });
+        }
+        field.command_line(if submit {
+            CommandLineInput::Submitted { text: so_far, reading: SearchReading::VIM }
+        } else {
+            CommandLineInput::Cancelled
+        });
+        for vim in [&mut keyed, &mut field] {
+            vim.keys("<Esc>q");
+        }
+        let case = format!("{open} {typed:?} {submit}");
+        prop_assert_eq!(field.marked(), keyed.marked(), "{}", case);
+        prop_assert_eq!(field.mode(), keyed.mode(), "{}", case);
+        prop_assert_eq!(&field.vim.memory.last_search, &keyed.vim.memory.last_search, "{}", case);
+        prop_assert_eq!(&field.vim.memory.last_change, &keyed.vim.memory.last_change, "{}", case);
+        let recorded = |vim: &Harness| bare(&vim.vim.memory.macros.get(&'a').cloned().unwrap_or_default());
+        let mut expected = recorded(&keyed);
+        if !submit {
+            let opened = inputs(open).len();
+            expected.drain(opened..opened + inputs(&typed).len());
+        }
+        prop_assert_eq!(recorded(&field), expected, "{}", case);
+    }
+
     /// 読み取り専用では、どのキーの列でもテキストが変わらず、モードが `Typing` にならない。ヤンクのほかは、
     /// レジスタも変わらない
     #[test]
@@ -671,10 +780,25 @@ proptest! {
     }
 }
 
+/// 一致に着く検索
+const SEARCHES: &[&str] = &[
+    "/a<CR>", "/b<CR>", "/ab<CR>", "/aa<CR>", "/a b<CR>", "?a<CR>", "?b<CR>", "/a/e<CR>", "*", "#",
+    "g*",
+];
+
+/// コマンドラインを開くキー
+const OPENS: &[&str] = &["/", "?", "2/", "d/", "c/", "y?", "v/", "V?", ":", "vj:"];
+
+/// コマンドラインで打つ文字列のかけら（区切りの `/` とオフセット、読めないパターン、結合文字、`<` も）
+const PATTERN_PIECES: &[&str] = &[
+    "a", "b", " ", "/", "e", "+1", "(", ".", "\\n", "e\u{301}", "<",
+];
+
 /// 読み取り専用の法則のキー: [`KEYS`] からヤンクを除き、元に戻す・やり直す・マクロを足したもの
 const READ_ONLY_KEYS: &[&str] = &[
     "h", "j", "w", "$", "G", "d", "c", "dd", "cc", ">>", "g~", "x", "D", "C", "s", "p", "P", "ra",
     "~", "J", "<C-a>", "iw", "ip", "v", "V", "<C-v>", "o", "O", "gv", "<Esc>", "2", "\"a", "<C-o>",
     "i", "a", "A", "I", "gi", "S", "R", ".", "<CR>", "<BS>", "<Del>", "<C-w>", "<C-t>", "<C-d>",
-    "u", "U", "<C-r>", "qa", "q", "@a", "@@",
+    "u", "U", "<C-r>", "qa", "q", "@a", "@@", "/a<CR>", "?b<CR>", "d/a<CR>", "c/b<CR>", "/", "n",
+    "N", "dn", "cgn", "*", "gn", "<C-l>", ":",
 ];
