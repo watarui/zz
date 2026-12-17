@@ -598,9 +598,12 @@ fn sorted(mut lines: Vec<String>, options: SortOptions) -> Vec<String> {
     lines
 }
 
-/// `:sort n`: 行の中の最初の整数（`-` がすぐ前にあれば負。数がなければ `None`。i64 に収まらなければ端の値）
+/// `:sort n`: 行の中の最初の整数（`-` がすぐ前にあれば負。数がなければ `None`。i64 に収まらなければ端の値）。
+/// 数字のない行でも、行末が `-` なら 0（Neovim と同じ。`-` を数の頭として読む）
 fn first_number(line: &str) -> Option<i64> {
-    let start = line.find(|ch: char| ch.is_ascii_digit())?;
+    let Some(start) = line.find(|ch: char| ch.is_ascii_digit()) else {
+        return line.ends_with('-').then_some(0);
+    };
     let digits = &line[start..];
     let end = digits
         .find(|ch: char| !ch.is_ascii_digit())
@@ -711,6 +714,12 @@ mod tests {
         assert_eq!(first_number("a 10 20"), Some(10));
         assert_eq!(first_number("none"), None);
         assert_eq!(first_number("99999999999999999999"), Some(i64::MAX));
+    }
+
+    #[test]
+    fn first_number_reads_a_minus_sign_at_the_line_end_as_zero() {
+        assert_eq!(first_number("a-"), Some(0));
+        assert_eq!(first_number("a- x"), None);
     }
 
     #[test]

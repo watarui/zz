@@ -333,6 +333,7 @@ applies! {
     sort_lands_on_the_first_line: "a\n  c\n  |b", "2,3sort" => "a\n  |b\n  c";
     sort_unique: "|b\na\nb\na\nc\na", "sort u" => "|a\nb\nc";
     sort_by_number: "|x10\nx9\ny", "sort n" => "|y\nx9\nx10";
+    sort_by_number_reads_a_minus_sign_at_the_line_end: "|a-\nb\nc -1", "sort n" => "|b\nc -1\na-";
     sort_in_reverse: "|a\nc\nb", "sort!" => "|c\nb\na";
     sort_of_one_line_stays: "a\n  b|c", "2sort" => "a\n  b|c";
     retab_expands_tabs: "\t|x", "retab" => "    |x";
