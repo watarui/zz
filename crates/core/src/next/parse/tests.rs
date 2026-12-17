@@ -69,6 +69,8 @@ fn named_key(name: &str) -> Option<KeyInput> {
         "Right" => Key::Right,
         "Up" => Key::Up,
         "Down" => Key::Down,
+        "Home" => Key::Home,
+        "End" => Key::End,
         "PageUp" => Key::PageUp,
         "PageDown" => Key::PageDown,
         "Space" => Key::Char(' '),

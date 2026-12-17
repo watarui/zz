@@ -13,8 +13,8 @@ use super::notice::Notice;
 use super::number;
 use super::register::{Register, RegisterKind, RegisterOne, RegisterSource, Removal};
 use super::span::Span;
-use super::state::{Mode, Vim, Visual};
-use super::step::{Failed, Place, Step};
+use super::state::{Mode, Rejoin, Resume, Vim, Visual};
+use super::step::{Failed, Place, Remember, Step};
 use super::text::block::Block;
 use super::text::case::{Case, convert_case};
 use super::text::comment::{ends_in_comment, leader_to_remove};
@@ -249,6 +249,16 @@ impl Vim {
                 })),
                 None => Err(Failed),
             },
+            Some(RegisterName::ReadOnly('.')) if !self.memory.last_inserted.is_empty() => {
+                Ok(Some(Register {
+                    text: self.memory.last_inserted.clone(),
+                    kind: RegisterKind::Charwise,
+                }))
+            }
+            Some(RegisterName::ReadOnly('.')) => {
+                step.notify(Notice::NothingInRegister('.'));
+                Err(Failed)
+            }
             Some(RegisterName::ReadOnly(_)) => Err(Failed),
             Some(RegisterName::Unsupported(ch)) => {
                 step.notify(Notice::InvalidRegister(ch));
@@ -330,13 +340,27 @@ impl Vim {
                     _ => cursor,
                 };
                 let end = at + content.len();
-                // 複数行なら貼った頭の文字へ、1 行なら貼った最後の文字へ（Vim と同じ）。空なら動かない
+                // 複数行なら貼った頭の文字へ、1 行なら貼った最後の文字へ（Vim と同じ）。`Ctrl-O` から貼ったら、
+                // 1 行は貼ったものの後ろへ（そこから打ち続ける）。空なら動かない
                 let place = match put.cursor {
                     _ if content.is_empty() => Place::At(cursor),
                     PutCursor::OnText if content.contains('\n') => Place::At(at),
+                    PutCursor::OnText if self.paused() => Place::At(end),
                     PutCursor::OnText => Place::Before(end),
                     PutCursor::PastText => Place::At(end),
                 };
+                // 行末に貼ったら、行末に入り直す（Normal のカーソルは最後の文字の上に置き直すので、入り直す所で
+                // 行末を覚える）
+                if let Resume::After { kind, .. } = &self.resume
+                    && at == text.line_range(line).end
+                    && !content.is_empty()
+                    && !content.contains('\n')
+                {
+                    step.remember.push(Remember::Resume(Resume::After {
+                        kind: kind.clone(),
+                        at: Rejoin::LineEnd(line),
+                    }));
+                }
                 (vec![Edit::new(at..at, content)], place)
             }
         };
@@ -587,7 +611,7 @@ impl Vim {
         step
     }
 
-    /// `~`: カーソルから回数分の文字の大文字・小文字を入れ替えて、右へ進む（行末で止まる）
+    /// `~`: カーソルから回数分の文字の大文字・小文字を入れ替えて、右へ進む（行末で止まる）。空の行では失敗する
     pub(super) fn toggle_case_char(
         &self,
         count: Option<Count>,
@@ -595,10 +619,10 @@ impl Vim {
     ) -> Step {
         let cursor = self.cursor;
         let line_range = text.line_range(text.line(cursor));
-        let mut step = Step::stay(self);
         if line_range.is_empty() {
-            return step;
+            return Step::failed(self);
         }
+        let mut step = Step::stay(self);
         let end = (0..count.map_or(1, Count::get)).fold(cursor, |at, _| {
             if at < line_range.end {
                 text.next(at)
@@ -626,7 +650,7 @@ impl Vim {
                 let (first, last) = self.selected_lines(text, visual);
                 (first, last.max(first + 1))
             }
-            Mode::Normal => {
+            Mode::Normal | Mode::Typing(_) => {
                 let first = text.line(self.cursor);
                 (first, first + count.map_or(2, Count::get).max(2) - 1)
             }

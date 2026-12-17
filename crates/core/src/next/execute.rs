@@ -2,8 +2,8 @@
 //!
 //! `execute` は Vim もテキストも書き換えない純粋な関数で、コマンドの種類ごとに振り分ける。ここには、カーソルを
 //! 動かすだけのコマンド（動き・印・ジャンプリスト・スクロール）も置く。テキストを変えるコマンドは `operate`
-//! （オペレータ）と `edit`（貼り付けと短い編集）、Visual は `visual`、テキストオブジェクトは `object` にある。
-//! 打つモード・`.`・マクロ（2b）と、検索・Ex（2c）のコマンドは、まだ当てずに失敗にする。
+//! （オペレータ）と `edit`（貼り付けと短い編集）、Visual は `visual`、テキストオブジェクトは `object`、打つモードに
+//! 入るコマンドは `insert`、`.` とマクロは `repeat` にある。検索・Ex（2c）のコマンドは、まだ当てずに失敗にする。
 
 use super::command::{Command, CommandKind, Count, MarkName, Motion, PageSize, Scroll};
 use super::mark::Mark;
@@ -73,16 +73,16 @@ pub(super) fn execute(vim: &Vim, command: Command, text: &RopeText, screen: Scre
             };
             asking(vim, Effect::Notify(notice))
         }
-        // 2b: 打つモード・`.`・マクロ。2c: 検索・Ex・`:s` の繰り返し
-        CommandKind::Insert(_)
-        | CommandKind::BlockInsert(_)
-        | CommandKind::OpenLine(_)
-        | CommandKind::ReplaceMode
-        | CommandKind::Repeat
-        | CommandKind::Record(_)
-        | CommandKind::StopRecording
-        | CommandKind::Play(_)
-        | CommandKind::RepeatSubstitute
+        CommandKind::Insert(at) => vim.insert(at, command, &text),
+        CommandKind::BlockInsert(edge) => vim.block_insert(edge, command, &text),
+        CommandKind::OpenLine(direction) => vim.open_line(direction, command, &text),
+        CommandKind::ReplaceMode => vim.replace_mode(command),
+        CommandKind::Repeat => vim.repeat(count),
+        CommandKind::Record(name) => vim.record(name),
+        CommandKind::StopRecording => vim.stop_recording(),
+        CommandKind::Play(replay) => vim.play(replay, count, &text),
+        // 2c: 検索・Ex・`:s` の繰り返し
+        CommandKind::RepeatSubstitute
         | CommandKind::SelectMatch(_)
         | CommandKind::SearchSelection(_)
         | CommandKind::CommandLine(..)

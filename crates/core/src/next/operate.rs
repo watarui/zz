@@ -12,7 +12,7 @@ use super::notice::Notice;
 use super::reach::remembered;
 use super::register::{RegisterOne, RegisterSource, Removal};
 use super::span::{Landing, Operand, Shaping, Span, reach_span};
-use super::state::{Mode, Vim, Visual};
+use super::state::{Mode, TypingKind, Vim, Visual};
 use super::step::{Change, Failed, Place, Step};
 use super::text::VimText;
 use super::text::case::{Case, convert_case};
@@ -67,7 +67,7 @@ impl Vim {
         // Visual の回数は、ずらす段数（`V3>`）
         let times = match self.mode {
             Mode::Visual(_) => command.count.map_or(1, Count::get),
-            Mode::Normal => 1,
+            Mode::Normal | Mode::Typing(_) => 1,
         };
         step.leave_visual(self, text);
         step.column = None;
@@ -80,6 +80,10 @@ impl Vim {
             }
             Operator::Delete | Operator::Change => {
                 self.remove(operator, &operand, command.register, text, &mut step);
+                if operator == Operator::Change && step.result.is_ok() {
+                    let carets = self.changed_carets(&operand, &step, text);
+                    self.enter_typing(&mut step, command, TypingKind::Insert, &carets);
+                }
                 return step;
             }
             Operator::Indent => self.shift(Shift::Indent, &operand, times, text),
@@ -111,9 +115,9 @@ impl Vim {
         screen: Screen<'_>,
         step: &mut Step,
     ) -> Result<Operand, Failed> {
-        match (self.mode, operation.target) {
-            (Mode::Visual(visual), Target::Selection) => Ok(self.selected(text, visual)),
-            (Mode::Visual(visual), Target::SelectedLines(reach)) => {
+        match (self.visual(), operation.target) {
+            (Some(visual), Target::Selection) => Ok(self.selected(text, visual)),
+            (Some(visual), Target::SelectedLines(reach)) => {
                 Ok(match (visual.kind, reach) {
                     (VisualKind::Block, BlockReach::AsIs) => self.selected(text, visual),
                     (VisualKind::Block, BlockReach::ToLineEnd) => {
@@ -133,7 +137,7 @@ impl Vim {
                     ),
                 })
             }
-            (Mode::Normal, Target::Lines) => {
+            (None, Target::Lines) => {
                 if operation.forced.is_none() {
                     return self.lines_operand(operation.operator, command.count, text);
                 }
@@ -142,7 +146,7 @@ impl Vim {
                 let reach = self.lines_reach(operation.operator, command.count, text)?;
                 Ok(self.reach_operand(operation, from, reach, from.min(reach.to), text))
             }
-            (Mode::Normal, Target::Motion(motion)) => {
+            (None, Target::Motion(motion)) => {
                 let from = self.cursor;
                 let reach =
                     self.operator_reach(operation.operator, motion, command, text, screen, step)?;
@@ -157,7 +161,7 @@ impl Vim {
                     ..self.reach_operand(operation, from, reach, start, text)
                 })
             }
-            (Mode::Normal, Target::Object(object)) => {
+            (None, Target::Object(object)) => {
                 let found = self.object_reach(object, command.count, operation.forced, text);
                 // 括弧・タグは、見つからなくても探す前の位置を覚える（Neovim と同じ）
                 if object.kind.is_jump() {
@@ -180,10 +184,10 @@ impl Vim {
                     operand
                 })
             }
-            (Mode::Normal, Target::Comments) => Ok(self.comments_operand(text)),
+            (None, Target::Comments) => Ok(self.comments_operand(text)),
             // 2c: 検索の一致
-            (Mode::Normal, Target::Match(_) | Target::Selection | Target::SelectedLines(_))
-            | (Mode::Visual(_), _) => Err(Failed),
+            (None, Target::Match(_) | Target::Selection | Target::SelectedLines(_))
+            | (Some(_), _) => Err(Failed),
         }
     }
 
@@ -375,7 +379,9 @@ impl Vim {
         step: &mut Step,
     ) {
         step.place = Place::At(operand.start);
+        // 読むだけのレジスタには書けない（Neovim と同じく失敗にする。マクロはそこで止まる）
         if matches!(name, Some(RegisterName::ReadOnly(_))) {
+            step.result = Err(Failed);
             return;
         }
         let register = operand.span.register(text, self.settings.tab_width);
@@ -387,8 +393,8 @@ impl Vim {
         }
     }
 
-    /// `d` `c`: 消したものをレジスタに入れる。`c` は、消したあとに入力を始める所へカーソルを置く（打つモードに入る
-    /// のは 2b）。3 行より多く消したら知らせる
+    /// `d` `c`: 消したものをレジスタに入れる。`c` は、消したあとに入力を始める所へカーソルを置く（打つモードには
+    /// `operate` が入れる）。3 行より多く消したら知らせる
     fn remove(
         &self,
         operator: Operator,
@@ -401,14 +407,14 @@ impl Vim {
         // 読むだけのレジスタには書けない（消す前に断る。Neovim と同じ）。行単位なら、カーソルは最初の行の保っていた
         // 列へ（Neovim は行単位の `d` のあと、列を打つ前に戻す）。文字単位の選択なら、選択の前の端
         if matches!(name, Some(RegisterName::ReadOnly(_))) {
-            match (&operand.span, self.mode) {
+            match (&operand.span, self.visual()) {
                 (Span::Lines { first, .. }, _) => {
                     step.place = Place::Column {
                         line: *first,
                         column: self.kept_column(text),
                     };
                 }
-                (Span::Chars(_), Mode::Visual(visual)) => {
+                (Span::Chars(_), Some(visual)) => {
                     step.place = Place::At(visual.anchor.min(self.cursor));
                 }
                 _ => {}

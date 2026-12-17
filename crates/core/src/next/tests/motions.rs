@@ -94,21 +94,34 @@ fn word_motion() {
     assert_eq!(vim.marked(), "foo.bar  ba|z\n\nqux");
 }
 
-/// テキストの端での `w` `e` `b`: 最後の単語の `w` `e` は最後の文字へ、最初の単語の `b` は頭へ（Vim と同じ）
+/// テキストの端での `w` `e` `b`: 最後の単語の `w` `e` は最後の文字へ動いて成功し、最後の文字からは失敗する。
+/// 最初の単語の `b` は頭へ（Neovim と同じ）
 #[test]
 fn word_motions_stop_at_the_ends_of_the_text() {
     let mut vim = Harness::new("foo |bar");
     vim.keys("w");
     assert_eq!(vim.marked(), "foo ba|r");
-    assert_eq!(vim.last, Taken::Failed, "次の単語がない `w` は失敗");
+    assert_eq!(vim.last, Taken::Done, "最後の単語の `w` は成功");
+    vim.keys("w");
+    assert_eq!(vim.last, Taken::Failed, "最後の文字の `w` は失敗");
     vim.keys("e");
     assert_eq!(vim.marked(), "foo ba|r");
+    assert_eq!(vim.last, Taken::Failed, "最後の文字の `e` は失敗");
     let mut vim = Harness::new("foo |bar");
     vim.keys("b");
     assert_eq!(vim.marked(), "|foo bar");
     let mut vim = Harness::new("  |foo");
     vim.keys("b");
     assert_eq!(vim.marked(), "|  foo", "頭の空白の上で止まる");
+}
+
+/// 終わりの空の行の 1 つ上の空の行からの `w` は、終わりの空の行へ動く（最後の行から進むときだけ失敗する。Neovim と同じ）
+#[test]
+fn word_forward_from_an_empty_line_reaches_the_empty_last_line() {
+    let mut vim = Harness::new("|\n\n");
+    vim.keys("w");
+    assert_eq!(vim.marked(), "\n|\n");
+    assert_eq!(vim.last, Taken::Done);
 }
 
 /// 行末からの `w` は、次の行の字下げを飛ばして最初の単語へ（空の行でだけ止まる）
@@ -213,6 +226,15 @@ fn find_and_repeat() {
     // `;` で `t` を繰り返すと、すぐ隣の文字は飛ばす（Neovim の既定の 'cpoptions'）
     vim.keys(";");
     assert_eq!(vim.marked(), "a-b-c-|d-e");
+}
+
+/// 空の行で `,` `;` が繰り返す `t` は、隣の文字を飛ばすときに次の行へ出ない（失敗する）
+#[test]
+fn repeating_till_on_an_empty_line_stays_on_the_line() {
+    let mut vim = Harness::new("|\nab(\n");
+    vim.keys("T(,");
+    assert_eq!(vim.marked(), "|\nab(\n");
+    assert_eq!(vim.last, Taken::Failed);
 }
 
 #[test]

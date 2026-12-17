@@ -1,5 +1,5 @@
 //! テキストオブジェクト（`iw` `aw` `i(` `a"` `it` `ip` `il` `al`）。期待値は Neovim（`nvim --clean --headless`）で
-//! 確かめた。`c` は消すところまでで、モードは Normal のまま（打つモードはあとのステップ）
+//! 確かめた。`c` は消して打つモードに入る
 
 use crate::mode::ModeKind;
 use crate::next::harness::Harness;
@@ -56,12 +56,12 @@ like_neovim! {
 }
 
 #[test]
-fn ciw_deletes_the_word_and_stays_in_normal_mode() {
+fn ciw_deletes_the_word_and_starts_typing() {
     let mut vim = Harness::new("say he|llo!");
     vim.keys("ciw");
-    assert_eq!(vim.text(), "say !");
+    assert_eq!(vim.marked(), "say |!");
     assert_eq!(vim.register('"').as_deref(), Some("hello"));
-    assert_eq!(vim.mode(), ModeKind::Normal);
+    assert_eq!(vim.mode(), ModeKind::Insert);
 }
 
 /// 単語の回数は行をまたがない。行の終わりで足りなければ失敗し、カーソルも動かさない（Neovim は次の行へ続け、
@@ -100,9 +100,9 @@ like_neovim! {
 fn ci_quote_deletes_the_inside() {
     let mut vim = Harness::new(r#"f("a|bc", 'd')"#);
     vim.keys(r#"ci""#);
-    assert_eq!(vim.text(), r#"f("", 'd')"#);
+    assert_eq!(vim.marked(), r#"f("|", 'd')"#);
     assert_eq!(vim.register('"').as_deref(), Some("abc"));
-    assert_eq!(vim.mode(), ModeKind::Normal);
+    assert_eq!(vim.mode(), ModeKind::Insert);
 }
 
 // 括弧
@@ -504,6 +504,15 @@ fn visual_inner_quote_twice_takes_the_quotes() {
     let mut vim = Harness::new(r#"x "a|b" y"#);
     vim.keys(r#"vi"i""#);
     assert_eq!(vim.selected_text(), r#""ab""#);
+}
+
+/// 空の引用符の `vi"` は、引用符の 2 つを選ぶ（カーソルは開く方。Neovim と同じ）
+#[test]
+fn visual_inner_quote_of_empty_quotes_takes_the_quotes() {
+    let mut vim = Harness::new(r#"x "|" y"#);
+    vim.keys(r#"vi""#);
+    assert_eq!(vim.selected_text(), r#""""#);
+    assert_eq!(vim.vim.cursor, 2);
 }
 
 /// 括弧は、今の選択より広い組の中身

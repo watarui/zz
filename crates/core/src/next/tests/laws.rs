@@ -3,31 +3,114 @@
 use proptest::prelude::*;
 use unicode_segmentation::UnicodeSegmentation as _;
 
-use crate::config::TabWidth;
-use crate::key::KeyInput;
+use crate::config::{EscapeSequence, TabWidth};
+use crate::key::{Key, KeyInput, Modifier};
 use crate::layout::screen::{Viewport, Wrap};
 use crate::next::execute::execute;
 use crate::next::harness::Harness;
+use crate::next::insert::typed;
+use crate::next::machine::{Editing, Taken};
 use crate::next::motion::Screen;
 use crate::next::parse::tests::inputs;
 use crate::next::parse::{Context, Parsed, Recording, parse};
-use crate::next::state::Mode;
+use crate::next::state::{Awaiting, Mode, PasteAs, Settings};
 use crate::next::step::{Place, Step};
 use crate::next::text::VimText;
 use crate::text::RopeText;
 
-/// 2a のコマンドを作るキーのかけら（`u` `U` `Ctrl-R` は除く。戻す法則で数を合わせるため）
+/// コマンドを作るキーのかけら: 2a のコマンドと、打つモードのキーと `.`（`u` `U` `Ctrl-R` は除く。戻す法則で数を
+/// 合わせるため）
 const KEYS: &[&str] = &[
     "h", "j", "k", "l", "w", "b", "e", "W", "0", "$", "^", "gg", "G", "}", "{", "%", "fa", "t(",
     ";", ",", "d", "c", "y", "dd", "cc", "yy", ">", "<", ">>", "<<", "g~", "gu", "gU", "x", "X",
     "D", "C", "s", "p", "P", "gp", "gP", "ra", "r<CR>", "~", "J", "gJ", "<C-a>", "<C-x>",
     "]<Space>", "[<Space>", "iw", "aw", "i(", "a(", "i\"", "a\"", "ip", "ap", "it", "il", "al",
     "v", "V", "<C-v>", "o", "O", "gv", "<Esc>", "2", "3", "\"a", "\"_", "ma", "'a", "`a", "''",
-    "<C-o>",
+    "<C-o>", "i", "a", "A", "I", "gI", "gi", "S", "R", ".", "<CR>", "<BS>", "<Del>", "<Tab>",
+    "<Left>", "<Right>", "<Up>", "<Down>", "<Home>", "<End>", "<C-w>", "<C-t>", "<C-d>", "<C-y>",
 ];
 
 fn keys() -> impl Strategy<Value = Vec<&'static str>> {
     prop::collection::vec(prop::sample::select(KEYS), 0..16)
+}
+
+/// テキストを変えない動き
+const MOTIONS: &[&str] = &[
+    "h", "j", "k", "l", "w", "b", "e", "0", "$", "^", "gg", "G", "}", "fa", "<C-o>",
+];
+
+fn motions() -> impl Strategy<Value = Vec<&'static str>> {
+    prop::collection::vec(prop::sample::select(MOTIONS), 0..4)
+}
+
+/// 打つモードに入るキー
+const ENTERS: &[&str] = &[
+    "i", "a", "I", "A", "gI", "o", "O", "s", "S", "C", "cc", "cw", "ciw", "3i", "2o", "2a", "R",
+    "2R", "<C-v>jI", "<C-v>jA", "<C-v>jlc", "<C-v>j$A",
+];
+
+/// 打つモードで打つキー（入力を区切るキーと `Ctrl-O` は除く）
+const TYPED: &[&str] = &[
+    "x",
+    "y",
+    " ",
+    "(",
+    "\"",
+    "あ",
+    "e\u{301}",
+    "<CR>",
+    "<BS>",
+    "<Del>",
+    "<Tab>",
+    "<C-t>",
+    "<C-d>",
+    "<C-y>",
+    "<C-r>a",
+    "<C-r><C-r>a",
+];
+
+fn typed_keys() -> impl Strategy<Value = Vec<&'static str>> {
+    prop::collection::vec(prop::sample::select(TYPED), 0..6)
+}
+
+/// テキストを変える Normal のコマンド（Visual と番号付きのレジスタは除く。`.` が大きさや番号で当て直すため）
+const CHANGES: &[&str] = &[
+    "x", "dw", "dd", "D", "cwz<Esc>", "ccz<Esc>", "p", "P", "ra", "~", "J", ">>", "<<", "g~w",
+    "<C-a>", "3x", "2dd",
+];
+
+/// マクロに記録するキー（打つモードのキーは、入って打って抜けるかけら）
+fn recorded() -> impl Strategy<Value = Vec<String>> {
+    let piece = prop_oneof![
+        prop::sample::select(KEYS).prop_map(str::to_string),
+        (prop::sample::select(ENTERS), typed_keys())
+            .prop_map(|(enter, typed)| format!("{enter}{}<Esc>", typed.concat())),
+    ];
+    prop::collection::vec(piece, 0..8)
+}
+
+/// 矩形の Visual から打つモードに入るキー（選択を作るキーと、入るキー）
+const BLOCK_ENTERS: &[(&str, &str)] = &[
+    ("<C-v>j", "I"),
+    ("<C-v>j", "A"),
+    ("<C-v>jl", "c"),
+    ("<C-v>j$", "A"),
+    ("<C-v>jjl", "I"),
+];
+
+/// `text` の頭から `motions` で動いた Vim（`Ctrl-R a` のために、頭の 1 文字を `"a` に入れておく）
+fn harness(text: &str, motions: &[&str]) -> Harness {
+    harness_with(text, motions, Settings::default())
+}
+
+/// [`harness`] の、設定 `settings` で動かすもの
+fn harness_with(text: &str, motions: &[&str], settings: Settings) -> Harness {
+    let mut vim = Harness::with_settings(&format!("|{text}"), settings);
+    vim.keys("\"ayl");
+    for motion in motions {
+        vim.keys(motion);
+    }
+    vim
 }
 
 /// テキストのかけら: 全角の字・結合文字（行頭に来るものも）・絵文字（肌の色・国旗。コードポイントが 2 つ）・
@@ -45,6 +128,19 @@ fn text() -> impl Strategy<Value = String> {
     ]
 }
 
+/// キーの列から、押した時刻を除いたもの
+fn bare(keys: &[KeyInput]) -> Vec<(Key, Modifier)> {
+    keys.iter()
+        .map(|input| (input.key, input.modifier))
+        .collect()
+}
+
+/// 前を消すキー（BS・`Ctrl-W`・`Ctrl-U`）
+fn erases(input: KeyInput) -> bool {
+    input.key == Key::Backspace
+        || (input.modifier == Modifier::Control && matches!(input.key, Key::Char('w' | 'u')))
+}
+
 /// 書記素の頭か（テキストの終わりも）
 fn on_grapheme_start(text: &str, at: usize) -> bool {
     at == text.len() || text.grapheme_indices(true).any(|(start, _)| start == at)
@@ -56,6 +152,13 @@ fn assert_placed(vim: &Harness) -> Result<(), TestCaseError> {
     let text = vim.text();
     let cursor = vim.vim.cursor;
     prop_assert!(on_grapheme_start(&text, cursor), "{:?}", vim.marked());
+    if let Mode::Typing(typing) = &vim.vim.mode {
+        for caret in typing.carets(cursor) {
+            prop_assert!(on_grapheme_start(&text, caret.at), "{:?}", vim.marked());
+            prop_assert!(caret.start <= text.len(), "{:?}", vim.marked());
+        }
+        return Ok(());
+    }
     if let Mode::Visual(visual) = vim.vim.mode {
         prop_assert!(
             on_grapheme_start(&text, visual.anchor),
@@ -76,8 +179,12 @@ fn assert_placed(vim: &Harness) -> Result<(), TestCaseError> {
     Ok(())
 }
 
-/// 次に `input` を押すと打ち終えるコマンドを当てた値（打ち終えなければ `None`）
+/// 次に `input` を押すと打ち終えるコマンドを当てた値（打ち終えなければ `None`）。打つモードでは、打つキーを
+/// 当てた値
 fn next_step(vim: &Harness, input: KeyInput) -> Option<Step> {
+    if let Mode::Typing(typing) = &vim.vim.mode {
+        return typed(&vim.vim, typing, input, vim.buffer.text());
+    }
     let context = Context {
         keymap: &vim.vim.settings.keymap,
         mode: vim.vim.command_mode(),
@@ -154,19 +261,21 @@ proptest! {
         }
     }
 
-    /// 変えたコマンドの数だけ `u` を押すと、前のテキストに戻る
+    /// 変えたコマンドの数だけ `u` を押すと、前のテキストに戻る（テキストか元に戻す段を変えたキーのかけらを数える。
+    /// 打つモードを抜けるときに、何も打っていない字下げを消すこともあるので、抜ける Esc も数える）
     #[test]
     fn undo_restores_the_text(text in text(), keys in keys()) {
         let mut vim = Harness::new(&format!("|{text}"));
         let mut changes = 0;
+        let changed = |vim: &mut Harness, keys: &str| {
+            let (before, steps) = (vim.text(), vim.buffer.history().undo_steps());
+            vim.keys(keys);
+            vim.text() != before || vim.buffer.history().undo_steps() != steps
+        };
         for key in keys {
-            let before = vim.text();
-            vim.keys(key);
-            if vim.text() != before {
-                changes += 1;
-            }
+            changes += usize::from(changed(&mut vim, key));
         }
-        vim.keys("<Esc><Esc>");
+        changes += usize::from(changed(&mut vim, "<Esc><Esc><Esc>"));
         for _ in 0..changes {
             vim.keys("u");
         }
@@ -209,6 +318,17 @@ proptest! {
         for key in keys {
             vim.keys(key);
         }
+        if let Mode::Typing(typing) = &vim.vim.mode {
+            let (before, text) = (vim.vim.clone(), vim.text());
+            for input in inputs(command) {
+                let first = typed(&vim.vim, typing, input, vim.buffer.text());
+                let second = typed(&vim.vim, typing, input, vim.buffer.text());
+                prop_assert_eq!(first, second);
+            }
+            prop_assert_eq!(&vim.vim, &before);
+            prop_assert_eq!(vim.text(), text);
+            return Ok(());
+        }
         let context = Context {
             keymap: &vim.vim.settings.keymap,
             mode: vim.vim.command_mode(),
@@ -234,4 +354,334 @@ proptest! {
             prop_assert_eq!(vim.text(), text);
         }
     }
+
+    /// 打つモードに入って何かを打ち、Esc で抜けたあとの `u` 1 回で、入る前のテキストに戻る
+    #[test]
+    fn undo_restores_the_text_before_typing(
+        text in text(),
+        motions in motions(),
+        enter in prop::sample::select(ENTERS),
+        typed in typed_keys(),
+    ) {
+        let mut vim = harness(&text, &motions);
+        vim.keys(enter);
+        for key in &typed {
+            vim.keys(key);
+        }
+        vim.keys("<Esc>");
+        prop_assert_eq!(vim.mode(), crate::mode::ModeKind::Normal);
+        vim.keys("u");
+        prop_assert_eq!(vim.text(), text);
+    }
+
+    /// 変更のコマンドのあとの `.` は、同じ位置で同じキーを打ち直したのと同じテキストになる（テキストを変えた
+    /// コマンドのあと。打つモードの入力は、記録したキーを打ち直す。何も消せなかった BS などは記録に入らない）
+    #[test]
+    fn dot_equals_typing_again(
+        text in text(),
+        before in motions(),
+        change in prop_oneof![
+            prop::sample::select(CHANGES).prop_map(|change| (change.to_string(), None)),
+            (prop::sample::select(ENTERS), typed_keys()).prop_map(|(enter, typed)| {
+                (format!("{enter}{}<Esc>", typed.concat()), Some(enter))
+            }),
+        ],
+        after in motions(),
+    ) {
+        let (change, enter) = change;
+        if change.starts_with("<C-v>") {
+            return Ok(());
+        }
+        let mut dot = harness(&text, &before);
+        let start = dot.text();
+        dot.keys(&change);
+        if dot.text() == start {
+            return Ok(());
+        }
+        let typed = dot
+            .vim
+            .memory
+            .last_change
+            .as_ref()
+            .map_or_default(|last| last.keys.clone());
+        let mut again = harness(&text, &before);
+        again.keys(&change);
+        for motion in &after {
+            dot.keys(motion);
+            again.keys(motion);
+        }
+        dot.keys(".");
+        match enter {
+            Some(enter) => {
+                again.keys(enter);
+                for input in typed {
+                    again.press(input);
+                }
+                again.keys("<Esc>");
+            }
+            None => again.keys(&change),
+        }
+        prop_assert_eq!(dot.text(), again.text(), "{:?}", change);
+    }
+
+    /// `qa` キーの列 `q` のあとの `@a` は、同じ所から記録したキーの列を打ち直したのと同じテキストになる（失敗した
+    /// キーで止まる）
+    #[test]
+    fn a_macro_equals_typing_again(
+        text in text(),
+        before in motions(),
+        keys in recorded(),
+        after in motions(),
+    ) {
+        let keys = format!("{}<Esc><Esc><Esc>", keys.concat());
+        let mut played = harness(&text, &before);
+        played.keys("qa");
+        played.keys(&keys);
+        played.keys("q");
+        let mut again = harness(&text, &before);
+        again.keys(&keys);
+        for motion in &after {
+            played.keys(motion);
+            again.keys(motion);
+        }
+        played.keys("@a");
+        // 記録したキー（Vim が受けなかったキーは入らない）を打ち直す。流すマクロは、失敗したキーと、Vim が受け
+        // なかったキーで止まる
+        let recorded = played.vim.memory.macros.get(&'a').cloned().unwrap_or_default();
+        for input in recorded {
+            again.press(input);
+            if again.last != Taken::Done {
+                break;
+            }
+        }
+        prop_assert_eq!(played.text(), again.text(), "{:?}", keys);
+    }
+
+    /// マクロの記録は、記録している間に打ったキーから、Vim が受けなかったキー（`Passed`）を除いたもの（始めの
+    /// `qa` と終わりの `q` は入らない）
+    #[test]
+    fn a_macro_records_the_keys_vim_took(
+        text in text(),
+        before in motions(),
+        keys in recorded(),
+    ) {
+        let mut vim = harness(&text, &before);
+        vim.keys("qa");
+        let mut taken = Vec::new();
+        for input in inputs(&format!("{}<Esc><Esc><Esc>", keys.concat())) {
+            vim.press(input);
+            if vim.last != Taken::Passed {
+                taken.push(input);
+            }
+        }
+        vim.keys("q");
+        let recorded = vim.vim.memory.macros.get(&'a').cloned().unwrap_or_default();
+        prop_assert_eq!(bare(&recorded), bare(&taken), "{:?}", keys);
+    }
+
+    /// 打つモードの記録（Esc で抜けたあとの直前の変更のキー）は、入ってから打ったキーのうち Vim が受けたものから、
+    /// 何もしなかった（消せず、動きもしなかった）消すキーを除き、`Ctrl-R a` をレジスタの中身の文字（改行は Enter、タブは Tab）に、
+    /// `Ctrl-R Ctrl-R a` をそのキーに置き換えたもの（空のレジスタは何も足さない）
+    #[test]
+    fn typing_records_the_keys_vim_took(
+        text in text(),
+        motions in motions(),
+        enter in prop::sample::select(ENTERS),
+        typed in typed_keys(),
+    ) {
+        let mut vim = harness(&text, &motions);
+        vim.keys(enter);
+        if !matches!(vim.vim.mode, Mode::Typing(_)) {
+            return Ok(());
+        }
+        let mut expected = Vec::new();
+        for input in typed.iter().flat_map(|key| inputs(key)) {
+            let before = (vim.text(), vim.vim.cursor);
+            let awaiting = match &vim.vim.mode {
+                Mode::Typing(typing) => typing.awaiting,
+                _ => Awaiting::Nothing,
+            };
+            let content = match input.key {
+                Key::Char(name) => vim.register(name).unwrap_or_default(),
+                _ => String::new(),
+            };
+            vim.press(input);
+            let awaits_register = matches!(
+                &vim.vim.mode,
+                Mode::Typing(typing) if matches!(typing.awaiting, Awaiting::Register(_))
+            );
+            match awaiting {
+                Awaiting::Register(PasteAs::Keys) if !awaits_register => {
+                    expected.extend(content.chars().map(|ch| {
+                        let key = match ch {
+                            '\n' | '\r' => Key::Enter,
+                            '\t' => Key::Tab,
+                            _ => Key::Char(ch),
+                        };
+                        (key, Modifier::None)
+                    }));
+                }
+                Awaiting::Register(PasteAs::Literal) if !content.is_empty() => {
+                    let control_r = (Key::Char('r'), Modifier::Control);
+                    expected.extend([control_r, control_r, (input.key, input.modifier)]);
+                }
+                Awaiting::Register(_) => {}
+                // `Ctrl-R`（レジスタの名前を待つ）
+                _ if awaits_register => {}
+                _ => {
+                    let erased_nothing = erases(input) && (vim.text(), vim.vim.cursor) == before;
+                    if vim.last != Taken::Passed && !erased_nothing {
+                        expected.push((input.key, input.modifier));
+                    }
+                }
+            }
+        }
+        vim.keys("<Esc>");
+        let recorded = vim
+            .vim
+            .memory
+            .last_change
+            .as_ref()
+            .map_or_default(|last| last.keys.clone());
+        prop_assert_eq!(bare(&recorded), expected, "{} {:?}", enter, typed);
+    }
+
+    /// `jk` を抜ける 2 文字に設定したとき、打ったあと `jk` で抜けるのは、Esc で抜けるのと同じ（テキスト・カーソル・
+    /// モード・直前の変更。そのあとの `.` も）
+    #[test]
+    fn leaving_with_jk_equals_escape(
+        text in text(),
+        motions in motions(),
+        enter in prop::sample::select(ENTERS),
+        typed in typed_keys(),
+        after in motions(),
+    ) {
+        let settings = Settings {
+            escape_sequences: vec![EscapeSequence::new('j', 'k')],
+            ..Settings::default()
+        };
+        let mut esc = harness_with(&text, &motions, settings.clone());
+        let mut jk = harness_with(&text, &motions, settings);
+        for vim in [&mut esc, &mut jk] {
+            vim.keys(enter);
+            for key in &typed {
+                vim.keys(key);
+            }
+        }
+        esc.keys("<Esc>");
+        jk.keys("jk");
+        prop_assert_eq!(jk.marked(), esc.marked(), "{} {:?}", enter, typed);
+        prop_assert_eq!(jk.mode(), esc.mode());
+        prop_assert_eq!(&jk.vim.memory.last_change, &esc.vim.memory.last_change);
+        for motion in &after {
+            esc.keys(motion);
+            jk.keys(motion);
+        }
+        esc.keys(".");
+        jk.keys(".");
+        prop_assert_eq!(jk.marked(), esc.marked(), "{} {:?}", enter, typed);
+    }
+
+    /// 矩形の Visual から入った入力の `.` は、同じ位置で、選択を作るキーと入るキーと記録したキーを打ち直したのと同じ
+    /// テキストになる（選択を作る動きがどちらかで失敗したら比べない）
+    #[test]
+    fn dot_of_a_block_insert_equals_typing_again(
+        text in text(),
+        before in motions(),
+        block in prop::sample::select(BLOCK_ENTERS),
+        typed in typed_keys(),
+        after in motions(),
+    ) {
+        let (select, enter) = block;
+        let mut dot = harness(&text, &before);
+        let start = dot.text();
+        for input in inputs(select) {
+            dot.press(input);
+            if dot.last != Taken::Done {
+                return Ok(());
+            }
+        }
+        dot.keys(&format!("{enter}{}<Esc>", typed.concat()));
+        if dot.text() == start {
+            return Ok(());
+        }
+        let keys = dot
+            .vim
+            .memory
+            .last_change
+            .as_ref()
+            .map_or_default(|last| last.keys.clone());
+        let mut again = dot.fork();
+        for motion in &after {
+            dot.keys(motion);
+            again.keys(motion);
+        }
+        dot.keys(".");
+        for input in inputs(select) {
+            again.press(input);
+            if again.last != Taken::Done {
+                return Ok(());
+            }
+        }
+        again.keys(enter);
+        for input in keys {
+            again.press(input);
+        }
+        again.keys("<Esc>");
+        prop_assert_eq!(dot.text(), again.text(), "{}{} {:?}", select, enter, typed);
+    }
+
+    /// マクロを流したあとの `u` 1 回で、流す前のテキストに戻る（流してテキストが変わったとき）
+    #[test]
+    fn undo_after_a_macro_restores_the_text(
+        text in text(),
+        before in motions(),
+        keys in recorded(),
+        after in motions(),
+    ) {
+        let mut vim = harness(&text, &before);
+        vim.keys("qa");
+        vim.keys(&format!("{}<Esc><Esc><Esc>", keys.concat()));
+        vim.keys("q");
+        for motion in &after {
+            vim.keys(motion);
+        }
+        let before = vim.text();
+        vim.keys("@a<Esc><Esc><Esc>");
+        if vim.text() != before {
+            vim.keys("u");
+            prop_assert_eq!(vim.text(), before, "{:?}", keys);
+        }
+    }
+
+    /// 読み取り専用では、どのキーの列でもテキストが変わらず、モードが `Typing` にならない。ヤンクのほかは、
+    /// レジスタも変わらない
+    #[test]
+    fn read_only_changes_nothing(
+        text in text(),
+        keys in prop::collection::vec(
+            prop::sample::select(READ_ONLY_KEYS),
+            0..16,
+        ),
+    ) {
+        let mut vim = Harness::new(&format!("|{text}"));
+        vim.keys("ix<Esc>");
+        vim.editing = Editing::Blocked;
+        let text = vim.text();
+        let registers = vim.vim.memory.registers.clone();
+        for key in keys {
+            vim.keys(key);
+            prop_assert_eq!(vim.text(), text.clone(), "{}", key);
+            prop_assert_eq!(&vim.vim.memory.registers, &registers, "{}", key);
+            prop_assert!(!matches!(vim.vim.mode, Mode::Typing(_)), "{}", key);
+        }
+    }
 }
+
+/// 読み取り専用の法則のキー: [`KEYS`] からヤンクを除き、元に戻す・やり直す・マクロを足したもの
+const READ_ONLY_KEYS: &[&str] = &[
+    "h", "j", "w", "$", "G", "d", "c", "dd", "cc", ">>", "g~", "x", "D", "C", "s", "p", "P", "ra",
+    "~", "J", "<C-a>", "iw", "ip", "v", "V", "<C-v>", "o", "O", "gv", "<Esc>", "2", "\"a", "<C-o>",
+    "i", "a", "A", "I", "gi", "S", "R", ".", "<CR>", "<BS>", "<Del>", "<C-w>", "<C-t>", "<C-d>",
+    "u", "U", "<C-r>", "qa", "q", "@a", "@@",
+];

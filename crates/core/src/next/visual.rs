@@ -12,7 +12,7 @@ impl Vim {
     pub(super) fn toggle_visual(&self, kind: VisualKind, text: &VimText<'_, RopeText>) -> Step {
         let mut step = Step::stay(self);
         match self.mode {
-            Mode::Normal => {
+            Mode::Normal | Mode::Typing(_) => {
                 step.mode = Mode::Visual(Visual {
                     kind,
                     anchor: self.cursor,

@@ -5,15 +5,19 @@
 //! （編集のあったコマンドを覚える）・マクロ（失敗で止める）を、返ってきた値を見るだけで書ける。
 
 use std::cmp::Reverse;
+use std::sync::Arc;
 
-use super::command::{CharFind, RegisterName, ScreenPosition, TabMove};
+use super::command::{CharFind, Command, RegisterName, ScreenPosition, TabMove};
 use super::mark::{JumpList, Mark};
 use super::notice::Notice;
 use super::register::{Register, RegisterSource};
-use super::state::{LastVisual, Mode, Vim};
+use super::state::{
+    Awaiting, Caret, LastChange, LastVisual, Mode, Resume, Typing, TypingKind, Vim,
+};
 use super::text::{DisplayColumn, VimText};
 use crate::command::CommandId;
 use crate::config::TabWidth;
+use crate::key::KeyInput;
 use crate::text::{Edit, RopeText, TextSource};
 use crate::user_text::UserText;
 
@@ -54,6 +58,54 @@ pub(super) struct Step {
     pub remember: Vec<Remember>,
     /// Shell に頼むもの
     pub effects: Vec<Effect>,
+    /// このあと続けて流すもの（`.`・`@a`・`3ix<Esc>` の残り・`Ctrl-R a`）。前から順に流す
+    pub feeds: Vec<Feed>,
+    /// 打つモードの途中で、元に戻す段を切るか
+    pub seam: Seam,
+}
+
+/// 続けて流すもの（`machine` の待ち行列に枠として積む）
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Feed {
+    pub items: Arc<[Queued]>,
+    /// 流す回数（`3@a`。中身を回数分は写さない）
+    pub times: usize,
+    pub origin: Origin,
+    /// 行ごとに流すなら、始める行（行単位の Visual の `@`。2c の `:g` と範囲付きの `:norm` も）。`machine` は、
+    /// その行の頭へ動いてから流し、流し終えたら残った打ちかけ・打つモード・Visual を抜ける。途中で失敗したら、
+    /// この枠だけを捨てて次へ進む。`None` なら、途中で失敗したら囲む行ごとの枠まで全部を捨てる
+    pub line: Option<usize>,
+}
+
+/// 流すもの 1 つ
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Queued {
+    /// 打ったときと同じく読むキー
+    Key(KeyInput),
+    /// parse を通さずに当てるコマンド（`.` と、`.` で選択を作り直すコマンド）
+    Command(Command),
+}
+
+/// 流すものの出どころ（打ったキーは、どれでもない）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Origin {
+    /// マクロ（`@a`）。直前の変更を書き換える。流した回数を数えて、上限で止める
+    Macro,
+    /// `Ctrl-R a`（レジスタの中身を文字のキーとして流す）
+    Register,
+    /// `.` と回数付きの入力の残り（直前の変更と `".` を書き換えない）
+    Repeat,
+}
+
+/// 打つモードの途中で、元に戻す段を切るか（打ったキーのときだけ切る）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Seam {
+    Joined,
+    /// 編集の前で段を切る（`Ctrl-W` `Ctrl-U`。Neovim の既定の割り当てと同じ。`Ctrl-O` のあとに入り直すときも）
+    Cut,
+    /// 編集のあとで段を切る（矢印・`Ctrl-O`・外の変更で入力を区切ったとき。そのとき消す触っていない字下げは、前の
+    /// 段に入れる。Neovim と同じ）
+    CutAfter,
 }
 
 /// テキストの変え方
@@ -122,6 +174,23 @@ pub(super) enum Remember {
     Find(CharFind, char),
     /// `gv` と `'<` `'>` のための最後の選択
     Visual(LastVisual),
+    /// 直前の変更（`.`）
+    Change(LastChange),
+    /// `".`（最後に入れた文字列）
+    Inserted(String),
+    /// `gi` で入る所
+    InsertMark(Mark),
+    /// 打つモードの記録（[`super::state::Memory::typing_keys`]）に、このキーを足す
+    Key(KeyInput),
+    /// 打つモードの記録を空にする（入ったとき・入力を区切ったとき）
+    ResetKeys,
+    /// マクロの記録を始める（大文字は後ろに足す）
+    Record(RegisterName),
+    StopRecording,
+    /// `@@` のために、流したマクロの名前を覚える
+    Played(char),
+    /// `Ctrl-O` のコマンドのあとに入り直すか
+    Resume(Resume),
 }
 
 impl Step {
@@ -131,10 +200,12 @@ impl Step {
             result: Ok(()),
             change: Change::None,
             place: Place::At(vim.cursor),
-            mode: vim.mode,
+            mode: vim.mode.clone(),
             column: vim.column,
             remember: Vec::new(),
             effects: Vec::new(),
+            feeds: Vec::new(),
+            seam: Seam::Joined,
         }
     }
 
@@ -182,6 +253,29 @@ impl Step {
             self.remember.push(Remember::Visual(last));
             self.mode = Mode::Normal;
         }
+    }
+
+    /// 打つモードにして、主のカーソルに置く（[`Typing`] を組み立てるのはここだけ）。`carets` は主のカーソルが先で、
+    /// 位置は編集を当てたあとのテキストのもの（空なら `vim` のカーソル）。保ちたい列は捨てる
+    pub(super) fn typing(
+        &mut self,
+        vim: &Vim,
+        kind: TypingKind,
+        command: Option<Command>,
+        carets: &[Caret],
+        awaiting: Awaiting,
+    ) {
+        let primary = carets.first().copied().unwrap_or(Caret::at(vim.cursor));
+        self.mode = Mode::Typing(Typing {
+            kind,
+            command,
+            start: primary.start,
+            blank: primary.blank,
+            others: carets.iter().skip(1).copied().collect(),
+            awaiting,
+        });
+        self.place = Place::At(primary.at);
+        self.column = None;
     }
 }
 

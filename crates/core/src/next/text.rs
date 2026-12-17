@@ -135,6 +135,11 @@ impl<'a, T: TextSource + ?Sized> VimText<'a, T> {
         self.source.line_of(offset).min(self.last_line())
     }
 
+    /// `offset` のある行。終わりの空の行も行に数える（打つモードは、そこにも文字を入れる）
+    pub fn line_of(&self, offset: usize) -> usize {
+        self.source.line_of(offset)
+    }
+
     /// 最後の行。改行で終わるテキストの後ろの空の行は、行に数えない（Vim の行は、どれも改行で終わる）
     pub fn last_line(&self) -> usize {
         let last = self.source.line_count().saturating_sub(1);

@@ -5,10 +5,10 @@
 
 use unicode_segmentation::UnicodeSegmentation;
 
-use super::machine::{Outcome, Taken};
+use super::machine::{Editing, Outcome, Taken};
 use super::motion::Screen;
 use super::parse::tests::inputs;
-use super::state::{Settings, Vim};
+use super::state::{Mode, Settings, Vim};
 use super::step::Effect;
 use crate::config::TabWidth;
 use crate::key::{KeyInput, Millis};
@@ -19,6 +19,7 @@ use crate::mode::ModeKind;
 use crate::text::{RopeText, Selection, Selections, TextBuffer, TextSource as _};
 
 /// 決まった列数で、書記素ごとに切る段（テストの折り返し）
+#[derive(Clone, Copy)]
 struct GraphemeWrap {
     columns: usize,
     tab_width: TabWidth,
@@ -62,6 +63,8 @@ pub struct Harness {
     pub effects: Vec<Effect>,
     /// 直前のキーの結果
     pub last: Taken,
+    /// テキストを変えるコマンドを通すか（読み取り専用のタブなら `Blocked`）
+    pub editing: Editing,
 }
 
 impl Harness {
@@ -76,8 +79,8 @@ impl Harness {
         let cursor = marked.find('|').unwrap_or(0);
         let text = RopeText::new(&marked.replacen('|', "", 1));
         let mut vim = Vim::new(settings);
-        let buffer = TextBuffer::new(text, &Selections::cursor(cursor));
-        vim.follow(&buffer);
+        let mut buffer = TextBuffer::new(text, &Selections::cursor(cursor));
+        vim.follow(&mut buffer);
         Self {
             vim,
             buffer,
@@ -88,6 +91,25 @@ impl Harness {
             messages: Vec::new(),
             effects: Vec::new(),
             last: Taken::Done,
+            editing: Editing::Allowed,
+        }
+    }
+
+    /// 同じテキスト・選択・Vim の写し（元に戻す履歴は写さない）
+    #[must_use]
+    pub fn fork(&self) -> Self {
+        let text = RopeText::new(&self.text());
+        Self {
+            vim: self.vim.clone(),
+            buffer: TextBuffer::new(text, self.buffer.selections()),
+            viewport: self.viewport.clone(),
+            wrap: self.wrap,
+            changes: self.changes.clone(),
+            now: self.now,
+            messages: Vec::new(),
+            effects: Vec::new(),
+            last: self.last,
+            editing: self.editing,
         }
     }
 
@@ -99,11 +121,23 @@ impl Harness {
         });
     }
 
-    /// カーソル位置に `|` を入れたテキスト（Visual なら動く側の端）
+    /// カーソル位置に `|` を入れたテキスト（Visual なら動く側の端。打つモードなら全部のカーソル）
     #[must_use]
     pub fn marked(&self) -> String {
         let mut text = self.text();
-        text.insert(self.vim.cursor.min(text.len()), '|');
+        let carets: Vec<usize> = match &self.vim.mode {
+            Mode::Typing(typing) => typing
+                .carets(self.vim.cursor)
+                .iter()
+                .map(|caret| caret.at)
+                .collect(),
+            Mode::Normal | Mode::Visual(_) => vec![self.vim.cursor],
+        };
+        let mut carets: Vec<usize> = carets.into_iter().map(|at| at.min(text.len())).collect();
+        carets.sort_unstable();
+        for &at in carets.iter().rev() {
+            text.insert(at, '|');
+        }
         text
     }
 
@@ -143,7 +177,16 @@ impl Harness {
     pub fn select(&mut self, anchor: usize, head: usize) {
         self.buffer
             .select(&Selections::single(Selection::new(anchor, head)));
-        self.vim.follow(&self.buffer);
+        self.vim.follow(&mut self.buffer);
+    }
+
+    /// Vim の外でカーソルを並べる（主は最初のもの。Alt-クリックで足したカーソル）
+    pub fn carets(&mut self, at: &[usize]) {
+        let selections = at.iter().map(|&at| Selection::cursor(at)).collect();
+        if let Some(selections) = Selections::new(selections, 0) {
+            self.buffer.select(&selections);
+        }
+        self.vim.follow(&mut self.buffer);
     }
 
     /// キーを順に押す
@@ -151,6 +194,11 @@ impl Harness {
         for input in inputs(keys) {
             self.press(input);
         }
+    }
+
+    /// 時計を進める（`jk` の待ち時間を過ぎる）
+    pub const fn wait(&mut self, millis: u64) {
+        self.now += millis;
     }
 
     /// 時計を進めてキーを押し、結果をためる
@@ -169,7 +217,9 @@ impl Harness {
             wrap,
             changes: &self.changes,
         };
-        let Outcome { taken, effects } = self.vim.press(&mut self.buffer, screen, input);
+        let Outcome { taken, effects } =
+            self.vim
+                .press(&mut self.buffer, screen, input, self.editing);
         self.last = taken;
         for effect in effects {
             match effect {

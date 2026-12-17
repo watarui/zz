@@ -9,9 +9,11 @@
 pub mod command;
 mod edit;
 mod execute;
+mod follow;
 pub mod guide;
 #[cfg(test)]
 pub mod harness;
+mod insert;
 pub mod keymap;
 pub mod machine;
 pub mod mark;
@@ -21,8 +23,11 @@ mod number;
 mod object;
 mod operate;
 pub mod parse;
+mod queue;
 mod reach;
 pub mod register;
+mod repeat;
+mod replace;
 mod span;
 pub mod state;
 pub mod step;

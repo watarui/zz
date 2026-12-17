@@ -277,6 +277,15 @@ fn tilde_toggles_case_and_moves_right() {
     assert_eq!(vim.marked(), "Ab|C");
 }
 
+/// 空の行の `~` は失敗する（Neovim と同じ。マクロはそこで止まる）
+#[test]
+fn tilde_on_an_empty_line_fails() {
+    let mut vim = Harness::new("a\n|\nb\n");
+    vim.keys("~");
+    assert_eq!(vim.marked(), "a\n|\nb\n");
+    assert_eq!(vim.last, Taken::Failed);
+}
+
 #[test]
 fn join_lines() {
     let mut vim = Harness::new("|a\n  b\nc");

@@ -573,12 +573,12 @@ fn backtick_marks_of_a_linewise_selection_are_the_line_ends() {
     assert_eq!(vim.marked(), "ab|c\ndefgh\nij");
 }
 
-/// 矩形の `c` は行ごとに消す（打つモードに入るのは、あとのステップ）
+/// 矩形の `c` は行ごとに消し、それぞれの行の左の列にカーソルを置いて打つモードに入る
 #[test]
 fn block_c_deletes_each_piece() {
     let mut vim = Harness::new("|foo = 1\nbar = 2");
     vim.keys("<C-v>jllc");
-    assert_eq!(vim.marked(), "| = 1\n = 2");
+    assert_eq!(vim.marked(), "| = 1\n| = 2");
     assert_eq!(vim.register('"').as_deref(), Some("foo\nbar"));
 }
 

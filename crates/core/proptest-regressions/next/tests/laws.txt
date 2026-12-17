@@ -1,0 +1,23 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 6505c2c0a7955a34e9f748a4087eb7d444ef3122c82d60e33b8954077f23573d # shrinks to text = "", keys = ["iw"]
+cc acfe10295f9cff795c5e9c1b460cc86408f8081c325de4c01983ec53e184676c # shrinks to text = "", before = [], keys = ["R0<C-d>x<Esc>"], after = []
+cc 2de489a7979de68dc89d3ef4dbab5206ce8efa4a50176c308717b48474de3b76 # shrinks to text = "<a>x</a>\nfoo(bar, \"baz\")\n\n  qux 41\n", before = [], change = "<C-a>", after = ["G"]
+cc 2167dd17b6c2f6873bac2ca6b3932b66a4d43c97faa6c928af3e74edb068427f # shrinks to text = "", before = [], change = "sx<C-r>\"<Esc>", after = []
+cc 9e01da816b8470531aca9658adab0b2af4d49d5a4b7b914eaae84930e34899c2 # shrinks to text = "", before = [], keys = ["s<Esc>", "s<CR>x<Esc>"], after = []
+cc 2a580c198b14769fd3e6405d884b84d04ed59fa26467e61b361aa798da4ab3ec # shrinks to text = " ", keys = ["cc"]
+cc 592d4b7cc83eff6ea006cdf9f4ea8489e1743d6912fbfcd0ad6c8451f33ecfd7 # shrinks to text = "(", before = [], keys = ["iw", "<C-o>", "yy", "h"], after = []
+cc b70f55928b62704dfb9b3f903bc07c87a57bb47231068ca1fa7a205f439fb141 # shrinks to text = "", before = [], keys = ["gv", "d", "C", "<C-v>jI<Esc>"], after = []
+cc 81e5dfae049c786e683411195fabc95b181ff07a9ca1a44fb64abcb043d160c6 # shrinks to text = "", keys = ["S", "h", "<Esc>", "."]
+cc 15e8788e21b863cc41fb2f387093370adf18e2527f507d675374d8e9d78ea762 # shrinks to text = "<a>x</a>\nfoo(bar, \"baz\")\n\n  qux 41\n", before = [], change = "O<C-d><BS><Esc>", after = ["G"]
+cc beca1516826042e57c8d98c8ac3b64f05bf089e239eb270b15b0522b1636b881 # shrinks to text = "\t", keys = ["v", "p"]
+cc 12f56a7b2625657bc595d65b5b579cd454d7b9492668a356c3a48bde034ba260 # shrinks to text = "", motions = [], enter = "i", typed = ["<C-r><C-r>a"]
+cc 18cc945bbdc9e699c7a97d15e87c065ed127214e687caed0502ac878efa7b717 # shrinks to text = "(a\na", motions = ["l"], enter = "<C-v>jA", typed = ["<CR>"], after = []
+cc bb111909fa6aee82f395d6a9691e143d35f3163ffeaf605cd4c987b57f1c9490 # shrinks to text = "", motions = [], enter = "R", typed = ["<C-r>a"]
+cc b934c4404ca75a79a36156169e122183923e5bb33138bbfba62579490c5c7ec5 # shrinks to text = "\t\u{301}", motions = [], enter = "i", typed = ["<CR>"], after = []
+cc 3077f79c32662e74166260b3a9ac5b3ca43e58d500c56c1c140a384a19c8b3c9 # shrinks to text = "a1", motions = ["l"], enter = "R", typed = ["<BS>"]
+cc 14267a57b89e48eff467c5921f15cc4298ea7940283f13e26994e1a3341db4cb # shrinks to text = "1\"", motions = ["l"], enter = "2R", typed = ["<BS>"], after = []

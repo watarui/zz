@@ -334,6 +334,8 @@ impl Vim {
                     ObjectKind::Tag if object.scope == Scope::Inner => {
                         self.inner_tag(text, start..end, count)?
                     }
+                    // 空の引用符は、引用符の 2 つを選ぶ（カーソルは開く方。Neovim の `current_quote`）
+                    ObjectKind::Quote(_) if end == start => (start, text.previous(start)),
                     // 中身がなければ選ばない
                     _ if end == start || last < start => return None,
                     _ => (start, last),

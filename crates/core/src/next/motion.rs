@@ -301,10 +301,16 @@ impl<T: TextSource + ?Sized> Moving<'_, '_, T> {
                 reach(at, Reaching::Exclusive)
             }
             Motion::WordEnd(kind) => {
-                let to = repeat(from, &|at| text.word_end(at, kind));
+                let mut to = from;
+                let mut stuck = false;
+                for _ in 0..times {
+                    let next = text.word_end(to, kind);
+                    stuck |= next == to;
+                    to = next;
+                }
                 // 先に単語がなければ、`word_end` は最後の文字（空白のことも）・空の最後の行か元の位置を返す。
-                // オペレータなしなら動くが失敗する（マクロが止まる。Vim と同じ）
-                let ran_out = to == from
+                // 回数の途中でそうなっても、オペレータなしなら動くが失敗する（マクロが止まる。Vim と同じ）
+                let ran_out = stuck
                     || to == text.content_end()
                     || text.word_class(to, kind) == CharClass::Blank;
                 // Visual では、最後の行の行末（改行の位置）まで動く（Neovim の `end_word` はそこで止まり、Normal
@@ -512,9 +518,9 @@ impl<T: TextSource + ?Sized> Moving<'_, '_, T> {
         if till && repeat == Repeat::Again && times == 1 {
             let line = text.line_range(text.line(from));
             at = match find.direction {
-                Direction::Forward => text.next(from),
+                Direction::Forward if from < line.end => text.next(from),
                 Direction::Backward if from > line.start => text.previous(from),
-                Direction::Backward => return Moved::Failed,
+                Direction::Forward | Direction::Backward => return Moved::Failed,
             };
         }
         for _ in 0..times {
@@ -556,12 +562,28 @@ impl<T: TextSource + ?Sized> Moving<'_, '_, T> {
     }
 
     /// `w`: オペレータの最後の 1 回で次の行へ進む場合は、行末で止める（`dw` で改行を消さない）。空の行からなら
-    /// 次の行の頭で止める（Neovim の `fwd_word` は最初の 1 文字で行をまたいだら止まる）。次の単語がなくテキストの
-    /// 終わりまで来たら、オペレータなしなら動くが失敗する（Vim と同じ。空の最後の行に止まった `w` は次の単語と同じ）
+    /// 次の行の頭で止める（Neovim の `fwd_word` は最初の 1 文字で行をまたいだら止まる）。最後の単語をたどって
+    /// テキストの終わりに着いたら成功し、最後の文字から進もうとしたら失敗する（空の最後の行に止まった `w` は次の
+    /// 単語と同じ）
     fn word_forward(&self, kind: WordKind, from: usize, times: usize) -> Moved {
         let text = self.text;
+        let end = text.content_end();
+        let last_line = text.last_line();
+        let last_line_empty = text.line_range(last_line).is_empty();
         let mut at = from;
         for index in 0..times {
+            // カーソルの動きで、最後の行の最後の文字か終わりの空の行から進もうとしたら失敗（Visual は終わりまで
+            // 動く。マクロはそこで止まる。Neovim の `fwd_word`）
+            if self.mover.moves_cursor() && text.line(at) == last_line && text.next(at) >= end {
+                let to = if self.mover == Mover::Visual { end } else { at };
+                if to == from {
+                    return Moved::Failed;
+                }
+                return Moved::Partly {
+                    to,
+                    column: Wanted::Cursor,
+                };
+            }
             let next = text.word_forward(at, kind);
             at = if !self.mover.moves_cursor()
                 && index + 1 == times
@@ -572,13 +594,10 @@ impl<T: TextSource + ?Sized> Moving<'_, '_, T> {
             } else {
                 next
             };
-        }
-        let ran_out = at == text.content_end() && !text.line_range(text.line(at)).is_empty();
-        if ran_out && self.mover.moves_cursor() {
-            return Moved::Partly {
-                to: at,
-                column: Wanted::Cursor,
-            };
+            // 最後の単語をたどって終わりに着いたら、残りの回数を数えずに成功
+            if next == end && !last_line_empty {
+                break;
+            }
         }
         Moved::To(Reach {
             to: at,

@@ -1,17 +1,19 @@
 //! コマンドを当てた値（`Step`）を、本文の型なしで確かめる（`execute` は Vim もテキストも読むだけ）
 
+use crate::key::{Key, KeyInput, Millis};
 use crate::layout::screen::{Viewport, Wrap};
-use crate::next::command::{Command, RegisterName};
+use crate::next::command::{Command, Count, RegisterName};
 use crate::next::execute::{escape, execute};
 use crate::next::harness::Harness;
+use crate::next::insert::typed;
 use crate::next::machine::{Outcome, Taken};
 use crate::next::motion::Screen;
 use crate::next::notice::Notice;
 use crate::next::parse::tests::inputs;
 use crate::next::parse::{Context, Parsed, Pending, Recording, parse};
 use crate::next::register::{Register, RegisterKind, RegisterSource, Removal};
-use crate::next::state::{Mode, Settings, Vim};
-use crate::next::step::{Change, Effect, Place, Remember, Step};
+use crate::next::state::{LastChange, Mode, Settings, Typing, Vim};
+use crate::next::step::{Change, Effect, Feed, Origin, Place, Queued, Remember, Step};
 use crate::text::{Edit, RopeText, Selections, TextBuffer, TextSource as _};
 
 /// Normal モードで `cursor` にいる Vim
@@ -184,7 +186,7 @@ fn a_step_whose_edits_do_not_fit_the_text_changes_nothing() {
     assert_eq!(stale.effects, [Effect::Notify(Notice::FewerLines(3))]);
     let mut buffer = TextBuffer::new(RopeText::new("a"), &Selections::cursor(0));
     let before = vim.clone();
-    let outcome = vim.take(stale, &mut buffer);
+    let outcome = vim.apply(stale, &mut buffer);
     assert_eq!(
         outcome,
         Outcome {
@@ -203,4 +205,125 @@ fn undo_running_out_keeps_what_it_undid_and_fails() {
     vim.keys("xx3u");
     assert_eq!(vim.marked(), "|abc");
     assert_eq!(vim.last, Taken::Failed);
+}
+
+/// 打つモードの `vim` の様子（`i` を当てたあと）
+fn typing_of(vim: &Vim) -> Typing {
+    match &vim.mode {
+        Mode::Typing(typing) => typing.clone(),
+        other => unreachable!("打つモードでない: {other:?}"),
+    }
+}
+
+/// `i` は、テキストを変えずに打つモードに入る値を返す（直前の変更は、抜けるときに覚える）
+#[test]
+fn insert_enters_typing_without_edits() {
+    let step = step(&vim_at(1), "ab", "i");
+    assert_eq!(step.change, Change::None);
+    let Mode::Typing(typing) = &step.mode else {
+        unreachable!("`i` は打つモードに入る");
+    };
+    assert_eq!(typing.start, 1);
+    assert!(step.remember.contains(&Remember::ResetKeys));
+    assert!(
+        !step
+            .remember
+            .iter()
+            .any(|remember| matches!(remember, Remember::Change(_)))
+    );
+}
+
+/// 打つモードの文字は、カーソルの所に入れる編集と、打ったキーを覚えるものを返す
+#[test]
+fn a_typed_character_returns_the_insertion() {
+    let mut vim = vim_at(1);
+    vim.mode = step(&vim, "ab", "i").mode;
+    let key = KeyInput::plain(Key::Char('x'), Millis(0));
+    let step = typed(&vim, &typing_of(&vim), key, &RopeText::new("ab"));
+    let step = step.expect("文字は打つモードのキー");
+    assert_eq!(step.change.edits(), [Edit::new(1..1, "x")]);
+    assert_eq!(step.place, Place::At(2));
+    assert!(step.remember.contains(&Remember::Key(key)));
+}
+
+/// Esc は Normal モードに戻り、入ったコマンドと打ったキーを直前の変更として覚える値を返す
+#[test]
+fn escape_from_typing_remembers_the_change() {
+    let mut vim = vim_at(1);
+    let insert = command(&vim, "i");
+    vim.mode = step(&vim, "ab", "i").mode;
+    let key = KeyInput::plain(Key::Char('x'), Millis(0));
+    vim.memory.typing_keys = vec![key];
+    vim.cursor = 2;
+    let escape = KeyInput::plain(Key::Escape, Millis(0));
+    let step = typed(&vim, &typing_of(&vim), escape, &RopeText::new("axb"));
+    let step = step.expect("Esc は打つモードのキー");
+    assert_eq!(step.change, Change::None);
+    assert_eq!(step.mode, Mode::Normal);
+    assert!(step.remember.contains(&Remember::Change(LastChange {
+        command: insert,
+        visual: None,
+        keys: vec![key],
+    })));
+    assert!(step.remember.contains(&Remember::Inserted("x".to_string())));
+}
+
+/// `.` は、回数を置き換えたコマンドと打ったキーと Esc を、流すものとして返す（当てるのは `machine`）
+#[test]
+fn dot_feeds_the_command_and_the_typed_keys() {
+    let mut vim = vim_at(0);
+    let insert = command(&vim, "i");
+    let key = KeyInput::plain(Key::Char('x'), Millis(0));
+    vim.memory.last_change = Some(LastChange {
+        command: insert,
+        visual: None,
+        keys: vec![key],
+    });
+    let step = step(&vim, "ab", "3.");
+    assert_eq!(step.change, Change::None);
+    let items = [
+        Queued::Command(Command {
+            count: Count::new(3),
+            ..insert
+        }),
+        Queued::Key(key),
+        Queued::Key(KeyInput::plain(Key::Escape, Millis(0))),
+    ];
+    assert_eq!(
+        step.feeds,
+        [Feed {
+            items: items.into(),
+            times: 1,
+            origin: Origin::Repeat,
+            line: None,
+        }]
+    );
+}
+
+/// `3@a` は、マクロのキーを回数ごと流すものとして返す（中身は回数分を写さない）
+#[test]
+fn play_feeds_the_macro_keys_with_the_count() {
+    let mut vim = vim_at(0);
+    let keys = inputs("xp");
+    vim.memory.macros.insert('a', keys.clone());
+    let step = step(&vim, "ab", "3@a");
+    assert_eq!(step.change, Change::None);
+    assert_eq!(step.remember, [Remember::Played('a')]);
+    assert_eq!(
+        step.feeds,
+        [Feed {
+            items: keys.into_iter().map(Queued::Key).collect(),
+            times: 3,
+            origin: Origin::Macro,
+            line: None,
+        }]
+    );
+}
+
+/// 覚えていないマクロの `@` は、流すものを返さずに失敗する
+#[test]
+fn play_of_an_empty_register_fails() {
+    let step = step(&vim_at(0), "ab", "@b");
+    assert!(step.result.is_err());
+    assert_eq!(step.feeds, []);
 }
