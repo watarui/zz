@@ -6,3 +6,4 @@
 # everyone who runs the test benefits from these saved cases.
 cc 30e5cbb11ceb77f5305476e9a93076fbd33cc037aa3be943b3f93fd2686c1a66 # shrinks to case = Case { count: 1, newline_at_end: false, deleted: [true], added: [0, 0] }
 cc 61d9b54cc4ad3318a23dbee7ba5b38f94016dfa8725a8977995e2cbcef620a10 # shrinks to case = Case { count: 1, newline_at_end: false, deleted: [true], added: [0, 1] }
+cc 58e8f3e64a5bfe21a84c9c2620c0de2006a36e1a78740ad704ee673e6f052737 # shrinks to case = Case { count: 2, newline_at_end: false, deleted: [false, true], added: [0, 0, 0] }

@@ -13,7 +13,8 @@
 //! | s = e で、範囲が空・行頭にある・足す文字列が改行で終わる（`O` `P`） | X = s は n だけ下へ |
 //! | s = e のほか（行の中の編集） | X = s はそのまま |
 //! | s < e で、範囲が行頭から行頭まで（`dd`） | s は消え、e は s + n へ |
-//! | s < e で、範囲が行頭からテキストの終わりまでで、足す文字列が空（改行で終わらない最後の行まで消す） | s も e も消える |
+//! | s < e で、範囲が s の行末（改行）からテキストの終わりまでで、足す文字列が空（改行で終わらない最後の行を、前の行の改行ごと消す） | s は残り、s の下から e までが消える |
+//! | s < e で、範囲が行頭からテキストの終わりまでで、足す文字列が空（全部の行を消す） | s も e も消える |
 //! | s < e のほか（`J`。行末の改行を消す） | s は残り、e は s につながる（足す文字列に改行があれば消える） |
 //!
 //! 印は Neovim と同じく、消えた行の `'a`〜`'z`・`''`・`gi` の位置は消し、`'<` `'>` とジャンプリストは消えた所の行へ
@@ -54,7 +55,10 @@ enum Shape {
     InLine,
     /// 行頭から行頭まで（`dd`）: s から e の前までが消え、e は s + n へ
     WholeLines,
-    /// 行頭からテキストの終わりまでを空にする（改行で終わらない最後の行まで消す）: s から e までが消える
+    /// s の行末（改行）からテキストの終わりまでを空にする（改行で終わらない最後の行を、前の行の改行ごと消す）:
+    /// s は残り、s の下から e までが消える
+    BelowToTheEnd,
+    /// 行頭からテキストの終わりまでを空にする（全部の行を消す）: s から e までが消える
     ToTheEnd,
     /// 改行を足さずに、s と e をつなぐ（`J`）: s は残り、s と e の間が消え、e は s につながる
     Joins {
@@ -113,6 +117,12 @@ impl LineShift {
             }
         } else if start == first_start && end == last_start {
             Shape::WholeLines
+        } else if end == before.len()
+            && edit.text.is_empty()
+            && start == first_start + before.line(first).len()
+        {
+            // s が空の行なら、s の行頭からでもあり、全部の行を消す編集と見分けられない。s を残す方に読む
+            Shape::BelowToTheEnd
         } else if start == first_start && end == before.len() && edit.text.is_empty() {
             Shape::ToTheEnd
         } else if added > 0 {
@@ -164,7 +174,9 @@ impl LineShift {
             Shape::OpensAbove => self.first,
             Shape::InLine => self.first + 1,
             Shape::WholeLines => self.last,
-            Shape::ToTheEnd | Shape::Joins { .. } | Shape::Splices => self.last + 1,
+            Shape::BelowToTheEnd | Shape::ToTheEnd | Shape::Joins { .. } | Shape::Splices => {
+                self.last + 1
+            }
         }
     }
 
@@ -177,7 +189,9 @@ impl LineShift {
         }
         match self.shape {
             Shape::InLine => Effect::Shift(0),
-            Shape::Joins { .. } | Shape::Splices if line == self.first => Effect::Shift(0),
+            Shape::BelowToTheEnd | Shape::Joins { .. } | Shape::Splices if line == self.first => {
+                Effect::Shift(0)
+            }
             Shape::Joins { kept, removed } if line == self.last => Effect::Joined { kept, removed },
             _ => Effect::Removed,
         }
@@ -323,6 +337,25 @@ mod tests {
     }
 
     #[test]
+    fn a_mark_on_a_deleted_last_line_without_a_newline_is_dropped() {
+        let renumbering = Renumbering::new(&[Edit::new(3..5, "")], &RopeText::new("a\nb\nc"));
+        let mark = Mark { line: 2, column: 0 };
+        assert_eq!(renumbering.mark(mark, OnRemoved::Dropped), None);
+        assert_eq!(
+            renumbering.mark(mark, OnRemoved::Kept),
+            Some(Mark { line: 1, column: 0 })
+        );
+    }
+
+    #[test]
+    fn deleting_the_last_line_below_an_empty_line_keeps_the_empty_line() {
+        // 前の行が空なので、前の行の改行から消す範囲は、前の行の行頭からでもある
+        let edits = [Edit::new(2..4, "")];
+        assert_eq!(follow("a\n\nc", &edits, 1), Some(1));
+        assert_eq!(follow("a\n\nc", &edits, 2), None);
+    }
+
+    #[test]
     fn deleting_every_line_without_a_newline_removes_the_first_line_too() {
         let edits = [Edit::new(0..3, "")];
         assert_eq!(follow("a\nb", &edits, 0), None);
@@ -459,7 +492,20 @@ mod tests {
             let edits = case.edits();
             let after = applied(&before, &edits);
             let after_lines: Vec<&str> = after.split('\n').collect();
+            let renumbering = Renumbering::new(&edits, &RopeText::new(&before));
             for (line, content) in case.lines().iter().enumerate() {
+                // 印は、追った行へ同じ列のまま動き、消えた行の印は消える。消えた所へ寄せる印は、テキストの中に残る
+                let mark = Mark { line, column: 2 };
+                prop_assert_eq!(
+                    renumbering.mark(mark, OnRemoved::Dropped),
+                    follow(&before, &edits, line).map(|line| Mark { line, ..mark }),
+                    "{:?} の {} 行目の印 → {:?}", before, line, after
+                );
+                let kept = renumbering.mark(mark, OnRemoved::Kept).map(|mark| mark.line);
+                prop_assert!(
+                    kept.is_some_and(|kept| kept < after_lines.len()),
+                    "{:?} の {} 行目の印 → {:?} の {:?} 行目", before, line, after, kept
+                );
                 match follow(&before, &edits, line) {
                     // 改行で終わらない 1 行だけのテキストを全部消すと、行の中を消したのと見分けられないので、行は
                     // 空の行として残る

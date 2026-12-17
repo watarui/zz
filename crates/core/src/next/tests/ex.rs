@@ -666,6 +666,33 @@ fn a_mark_on_a_joined_line_moves_onto_the_joined_line() {
     assert_eq!(vim.marked(), "ab |cd");
 }
 
+/// 改行で終わらない最後の行を消したら、その行の印も消える（Neovim と同じ）
+#[test]
+fn a_mark_on_a_deleted_last_line_without_a_newline_is_deleted() {
+    let mut vim = after("a\nb\n|c", "madd");
+    vim.keys("gg'a");
+    assert_eq!(vim.marked(), "|a\nb");
+    assert_eq!(vim.messages, ["E20: Mark not set"]);
+}
+
+#[test]
+fn a_mark_on_a_last_line_deleted_by_ex_is_deleted() {
+    let mut vim = after("a\nb\n|c", "ma:d<CR>");
+    vim.keys("gg'a");
+    assert_eq!(vim.marked(), "|a\nb");
+    assert_eq!(vim.messages, ["E20: Mark not set"]);
+}
+
+/// 改行で終わらない最後の行を消しても、その上の空の行の印は残る（Neovim と同じ）。zz では、残った空の行は
+/// テキストの終わりの改行になって行に数えないので、印へ飛ぶと最後の行へ行く（Neovim は空の行へ行く）
+#[test]
+fn a_mark_on_an_empty_line_above_a_deleted_last_line_stays() {
+    let mut vim = after("a\n|\nc", "majdd");
+    vim.keys("gg'a");
+    assert_eq!(vim.marked(), "|a\n");
+    assert_eq!(vim.messages, [] as [&str; 0]);
+}
+
 #[test]
 fn a_mark_below_a_global_delete_moves_up() {
     let mut vim = after("|x\na\nx\nb", "Gmagg:g/x/d<CR>");
