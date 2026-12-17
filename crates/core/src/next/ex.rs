@@ -27,11 +27,17 @@ use crate::user_text::UserText;
 
 mod address;
 mod catalog;
+mod renumber;
 mod request;
 
 use address::{address, parse_range};
 use catalog::Ranged;
 
+#[expect(
+    unused_imports,
+    reason = "編集のあとで行と印を追う所（コマンドラインと印）から呼ぶまで、使わない"
+)]
+pub(super) use renumber::shifted;
 pub use request::{AppRequest, InsertSource, Overwrite, TabRequest, Toggle, VimOption};
 
 /// 読み終えた Ex コマンド。行の範囲は、読むときに 0 始まりの半開区間（空でない）に直し、テキストの中にあることを
