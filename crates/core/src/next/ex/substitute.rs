@@ -245,6 +245,27 @@ pub(super) fn substitution(
     })
 }
 
+/// 直前の置換 `last` のパターンを、`:g` `:v` のパターン `pattern` に替えたもの（置換文字列とフラグは `last` のまま。
+/// フラグの `i` `I` で読んでいたら、`pattern` もそれで読み直す）。Neovim と同じく、`:g` のパターンは直前の置換の
+/// パターンにもなる
+pub(super) fn with_global_pattern(
+    vim: &Vim,
+    last: &Substitution,
+    pattern: &Pattern,
+    step: &mut Step,
+) -> Result<Substitution, Failed> {
+    let pattern = match last.pattern.reading().case {
+        CaseRule::Options => pattern.clone(),
+        case @ (CaseRule::IgnoreCase | CaseRule::Fixed(_)) => {
+            built(vim, pattern.source(), pattern.reading().syntax, case, step)?
+        }
+    };
+    Ok(Substitution {
+        pattern,
+        ..last.clone()
+    })
+}
+
 /// `:&` `:&&` と Normal の `&`: 直前の置換を `lines` に繰り返す（なければ E33）。`flags` が
 /// [`Flags::Dropped`] なら、フラグを引き継がない（1 行に 1 か所、大文字小文字は設定で読み直す）
 pub(in crate::next) fn repeat_substitution(

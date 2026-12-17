@@ -201,6 +201,26 @@ fn double_ampersand_keeps_the_case_changes() {
     assert_eq!(vim.marked(), "AY AY\n|AY AY");
 }
 
+// `:g` `:v` のパターンは、直前の置換のパターンにもなる（置換文字列とフラグは前の置換のまま。一致する行がなくても。
+// Neovim と同じ）
+
+cases! {
+    ampersand_after_a_global_takes_its_pattern: "|ab\nb", ":s/a/X/<CR>:g/b/norm l<CR>&" => "Xb\n|X";
+    ampersand_after_a_global_without_a_match_takes_its_pattern: "|ab\nb", ":s/a/X/<CR>:g/q/norm l<CR>&" => "|Xb\nb";
+    ampersand_after_a_vglobal_takes_its_pattern: "|ab\nc", ":s/a/X/<CR>:v/c/norm j<CR>&" => "Xb\n|X";
+    double_ampersand_after_a_global_keeps_the_flags: "|aX\nx", ":s/a/Z/i<CR>:g/X/norm l<CR>j:&&<CR>" => "ZX\n|Z";
+}
+
+#[test]
+fn ampersand_after_a_global_without_a_match_fails() {
+    let vim = after("|ab\nb", ":s/a/X/<CR>:g/q/norm l<CR>&");
+    assert_eq!(
+        vim.messages.last().map(String::as_str),
+        Some("E486: Pattern not found: q")
+    );
+    assert_eq!(vim.last, Taken::Failed);
+}
+
 #[test]
 fn substitute_without_a_match_fails_with_e486() {
     let vim = after("|ab", ":s/x/y/<CR>");

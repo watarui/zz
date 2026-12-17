@@ -22,7 +22,9 @@ use super::super::step::{
 use super::super::text::VimText;
 use super::super::text::indent::{Shift, shift_line};
 use super::global::global;
-use super::substitute::{pattern, repeat_substitution as repeat, substitute, substitution};
+use super::substitute::{
+    pattern, repeat_substitution as repeat, substitute, substitution, with_global_pattern,
+};
 use super::{
     Alone, AppRequest, CaseOption, Duplicates, ExCommand, Flags, SortKey, SortOptions, SortOrder,
     Toggle, Within,
@@ -133,7 +135,16 @@ pub(in crate::next) fn apply(
             command,
         } => match pattern(vim, source.as_str(), CaseRule::Options, &mut step) {
             Ok(pattern) => {
-                let remember = std::mem::take(&mut step.remember);
+                let mut remember = std::mem::take(&mut step.remember);
+                // パターンは直前の置換のパターンにもなる（中のコマンドが置換すれば、それがあとで上書きする）
+                if let Some(last) = &vim.memory.last_substitution {
+                    let Ok(substitution) = with_global_pattern(vim, last, &pattern, &mut step)
+                    else {
+                        step.result = Err(Failed);
+                        return step;
+                    };
+                    remember.push(Remember::Substitution(substitution));
+                }
                 step = global(vim, &lines, &pattern, matching, command, &text);
                 step.remember.splice(0..0, remember);
             }
