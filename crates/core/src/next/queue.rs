@@ -607,29 +607,36 @@ mod tests {
         assert_eq!(started, [1, 2, 3, 4]);
     }
 
-    /// 編集より下の行が多くても少なくても、同じに直る
-    #[test]
-    fn pending_lines_below_an_edit_shift_whichever_side_is_shorter() {
-        for edited in [0, 8] {
-            let text = RopeText::new(&"x\n".repeat(12));
-            let mut queue = Queue::default();
-            queue.push(
-                vec![lines("", &(0..12).collect::<Vec<_>>())],
-                Source::Pressed,
-                None,
-            );
-            // `edited` 行目を消す
-            let start = edited * 2;
-            queue.renumber(&Renumbering::new(&[Edit::new(start..start + 2, "")], &text));
-            let mut started = Vec::new();
-            while let Some(next) = queue.next() {
-                if let Next::Line(line, _) = next {
-                    started.push(line);
-                }
+    /// 12 行の行ごとの枠で、`edited` 行目を消したあとに流した行
+    fn started_after_deleting(edited: usize) -> Vec<usize> {
+        let text = RopeText::new(&"x\n".repeat(12));
+        let mut queue = Queue::default();
+        queue.push(
+            vec![lines("", &(0..12).collect::<Vec<_>>())],
+            Source::Pressed,
+            None,
+        );
+        let start = edited * 2;
+        queue.renumber(&Renumbering::new(&[Edit::new(start..start + 2, "")], &text));
+        let mut started = Vec::new();
+        while let Some(next) = queue.next() {
+            if let Next::Line(line, _) = next {
+                started.push(line);
             }
-            let expected: Vec<usize> = (0..11).collect();
-            assert_eq!(started, expected, "{edited} 行目を消した");
         }
+        started
+    }
+
+    /// 編集より下の行が多ければ、上の行を書き換えてずらす
+    #[test]
+    fn pending_lines_below_an_edit_near_the_top_shift_up() {
+        assert_eq!(started_after_deleting(0), (0..11).collect::<Vec<_>>());
+    }
+
+    /// 編集より下の行が少なければ、下の行を書き換えてずらす
+    #[test]
+    fn pending_lines_below_an_edit_near_the_bottom_shift_up() {
+        assert_eq!(started_after_deleting(8), (0..11).collect::<Vec<_>>());
     }
 
     /// 中身がどれも違う行のテキスト（`l0` `l1` …）
