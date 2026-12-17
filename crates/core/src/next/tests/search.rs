@@ -238,6 +238,8 @@ cases! {
     gn_in_visual_on_the_last_line: "x foo ab foo\nf|oo bar", "/foo<CR>``vgn<Esc>" => "x foo ab foo\nfo|o bar";
     gn_twice_in_visual_wraps: "x foo ab foo\nf|oo bar", "/foo<CR>``vgngn<Esc>" => "x |foo ab foo\nfoo bar";
 
+    esc_after_gn_uses_the_cursor_column: "|x foo\nabcdefgh\nfoo", "/foo<CR>0gn<Esc>j" => "x foo\nabcd|efgh\nfoo";
+    esc_after_gn_in_visual_uses_the_cursor_column: "|x foo\nabcdefgh\nfoo", "/foo<CR>0vgn<Esc>j" => "x foo\nabcd|efgh\nfoo";
     j_after_gn_uses_the_kept_column: "|x foo\nabcdefgh\nfoo", "/foo<CR>0gnjd" => "x |bcdefgh\nfoo";
     dgn_keeps_the_kept_column: "|x foo\nabcdefgh\nfoo", "/foo<CR>0dgnj" => "x \na|bcdefgh\nfoo";
 }

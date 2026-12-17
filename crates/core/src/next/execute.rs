@@ -104,10 +104,14 @@ pub(super) fn execute(vim: &Vim, command: Command, text: &RopeText, screen: Scre
     }
 }
 
-/// `Esc`: Visual モードを抜ける（Normal モードでは何もしない）
+/// `Esc`: Visual モードを抜け、保ちたい列を捨てる（次の上下の動きはカーソルの列から。Neovim と同じ）。Normal
+/// モードでは何もしない
 pub(super) fn escape(vim: &Vim, text: &RopeText) -> Step {
     let mut step = Step::stay(vim);
-    step.leave_visual(vim, &VimText::new(text));
+    if vim.visual().is_some() {
+        step.leave_visual(vim, &VimText::new(text));
+        step.column = None;
+    }
     step
 }
 

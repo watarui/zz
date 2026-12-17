@@ -224,6 +224,10 @@ like_neovim! {
     l_from_the_last_character_reaches_the_newline: "|abc\ndefgh\nij", "llvlld" => "ab|defgh\nij";
     h_goes_back_from_the_newline: "|abc\ndefgh\nij", "v$hd" => "|\ndefgh\nij";
     esc_on_the_newline_lands_on_the_last_char: "|abc\ndefgh\nij", "v$<Esc>" => "ab|c\ndefgh\nij";
+    esc_forgets_the_kept_column: "|abc\nabcdef\n", "v$<Esc>j" => "abc\nab|cdef\n";
+    esc_forgets_the_column_kept_before_visual: "|abcdefgh\nab\nabcdefgh", "6ljv<Esc>j" => "abcdefgh\nab\na|bcdefgh";
+    control_c_forgets_the_kept_column: "|abcdefgh\nab\nabcdefgh", "6ljv<C-c>j" => "abcdefgh\nab\na|bcdefgh";
+    leaving_with_v_keeps_the_kept_column: "|abcdefgh\nab\nabcdefgh", "6ljvvj" => "abcdefgh\nab\nabcdef|gh";
     j_after_dollar_stays_on_the_newline: "|abc\ndefgh\nij", "v$jd" => "|ij";
     k_after_dollar_stays_on_the_newline: "|abc\ndefgh\nij", "jjv$kd" => "abc\ndefgh|j";
     dollar_then_block_stays_on_one_line: "|abc\ndefgh\nij", "v$<C-v>d" => "|\ndefgh\nij";
