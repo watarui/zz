@@ -79,7 +79,15 @@ impl Keyed<'_> {
             stack.pop();
         }
         let indent = moved.edit.as_ref().map_or(0, |edit| edit.text.len() - 1);
-        stack.push(Replaced::Added(1));
+        // カーソルの後ろで消した空白は、改行が上書きしたものとして覚え、BS で改行を消すときに戻す（Neovim と同じ）
+        let dropped = moved.edit.as_ref().map_or_else(String::new, |edit| {
+            self.text.substring(caret.at..edit.range.end.max(caret.at))
+        });
+        stack.push(if dropped.is_empty() {
+            Replaced::Added(1)
+        } else {
+            Replaced::Over(dropped)
+        });
         if indent > 0 {
             stack.push(Replaced::Added(indent));
         }

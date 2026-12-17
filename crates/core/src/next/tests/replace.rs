@@ -9,6 +9,8 @@ cases! {
     backspace_before_the_start_only_moves: "|abc\n", "R<BS><BS>x<Esc>" => "|xbc\n";
     backspace_restores_the_original_characters: "|abc\n", "lRxy<BS><BS><BS>z<Esc>" => "|zbc\n";
     backspace_removes_a_line_break: "|abc\n", "Rx<CR>y<BS><BS>z<Esc>" => "x|zc\n";
+    backspace_over_a_line_break_restores_the_dropped_blanks: "'s'| !?\n", "R<CR><BS><Esc>" => "'s|' !?\n";
+    backspace_over_the_indent_and_a_line_break_restores_the_dropped_blanks: "  a|b  cd\n", "Rx<CR><BS><BS><Esc>" => "  a|x  cd\n";
     r_with_a_count_overwrites_again: "|abcdef\n", "2Rxy<Esc>" => "xyx|yef\n";
     backspace_removes_appended_characters: "|abc\n", "Rxyzw<BS><BS><BS><BS><BS>q<Esc>" => "|qbc\n";
     an_arrow_restarts_replacing: "|abc\n", "lR<Left>x<Esc>" => "|xbc\n";
