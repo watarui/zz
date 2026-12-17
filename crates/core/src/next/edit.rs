@@ -68,6 +68,23 @@ pub(super) fn join(
     (result, join_point)
 }
 
+/// 行 `first` から `last` までを、つないだ文字列 `joined` に置き換える編集（`J` `:j`）。つないだものが空で、最後の
+/// 行が改行で終わる空の行なら、`first` より後ろの行を改行ごと消す編集にする（同じテキストになる）。行頭から次の
+/// 行頭までを空にする編集は、行を追うときに `dd` と同じく頭の行を消したとみるので、残る行が `first` だと分かる
+/// ようにする（Neovim と同じく、印と `:g` の行は `first` に残る）
+pub(super) fn join_edit(
+    text: &VimText<'_, RopeText>,
+    first: usize,
+    last: usize,
+    joined: String,
+) -> Edit {
+    let last_line = text.line_range_with_newline(last);
+    if joined.is_empty() && last_line.len() == 1 {
+        return Edit::new(text.line_range(first + 1).start..last_line.end, "");
+    }
+    Edit::new(text.lines_content(first, last), joined)
+}
+
 /// 回数に向きの符号を付ける
 fn signed(count: usize, sign: Sign) -> i64 {
     let count = i64::try_from(count).unwrap_or(i64::MAX);
@@ -699,10 +716,13 @@ impl Vim {
             (first + 1..=last).map(|line| text.line_text(line)),
             joining,
         );
-        let range = text.lines_content(first, last);
-        let at = range.start + join_point;
+        let at = text.line_range(first).start + join_point;
         step.column = None;
-        step.edit(text, vec![Edit::new(range, joined)], Place::At(at));
+        step.edit(
+            text,
+            vec![join_edit(text, first, last, joined)],
+            Place::At(at),
+        );
         step
     }
 

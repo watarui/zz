@@ -746,6 +746,8 @@ cases! {
     a_mark_on_a_line_joined_with_an_empty_line_stays: "|a\n\nb", "ma:j<CR>G'a" => "|a\nb";
     a_mark_on_a_line_joined_with_an_empty_line_by_j_stays: "|a\n\nb", "maJG'a" => "|a\nb";
     a_global_join_skips_a_line_joined_into_the_one_above: "|ab\n\n\nc", ":g/^/j<CR>" => "ab\n|c";
+    a_mark_on_an_empty_line_joined_with_an_empty_line_stays: "|\n\nb", "maJG'a" => "|\nb";
+    a_global_join_of_empty_lines_skips_the_joined_line: "|\n\n\nc", ":g/^$/j<CR>" => "\n|c";
 }
 
 #[test]

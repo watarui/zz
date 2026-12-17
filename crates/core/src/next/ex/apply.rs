@@ -9,7 +9,7 @@ use std::ops::Range;
 use unicode_segmentation::UnicodeSegmentation;
 
 use super::super::command::Joining;
-use super::super::edit::join;
+use super::super::edit::{join, join_edit};
 use super::super::mark::Mark;
 use super::super::notice::Notice;
 use super::super::register::{RegisterOne, RegisterSource, Removal};
@@ -466,7 +466,7 @@ fn join_lines(
     );
     step.edit(
         text,
-        vec![Edit::new(text.lines_content(first, last), joined)],
+        vec![join_edit(text, first, last, joined)],
         Place::FirstNonBlank { line: first },
     );
     step.column = None;
