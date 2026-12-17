@@ -23,6 +23,7 @@ macro_rules! cases {
 mod against_nvim;
 mod command_line;
 mod edits;
+mod ex;
 mod insert;
 mod laws;
 mod macros;

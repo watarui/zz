@@ -1,0 +1,590 @@
+//! キーで打った `:` から当てる Ex コマンド（`:s` `:&` `&` `:g` `:v` `:norm` `@:`）と、編集に合わせて動く印。
+//! 期待値は Neovim（`nvim --clean --headless`、`shiftwidth=4 tabstop=4 expandtab`）で確かめたもの。パターンは
+//! zz の書き方（`regex` crate）
+
+use crate::mode::ModeKind;
+use crate::next::ex::{AppRequest, Overwrite, TabRequest};
+use crate::next::harness::Harness;
+use crate::next::machine::{Editing, Taken};
+use crate::next::mark::Mark;
+use crate::next::state::Highlight;
+use crate::next::step::Effect;
+use crate::user_text::UserText;
+
+/// 覚えている直前の Ex（`":`）
+fn last_ex(vim: &Harness) -> Option<&str> {
+    vim.vim.memory.last_ex.as_ref().map(UserText::as_str)
+}
+
+/// Shell への頼みのうち、コマンドラインを開く・閉じる頼みを除いたもの
+fn app_effects(vim: &Harness) -> Vec<&Effect> {
+    vim.effects
+        .iter()
+        .filter(|effect| {
+            !matches!(
+                effect,
+                Effect::OpenCommandLine { .. } | Effect::CloseCommandLine
+            )
+        })
+        .collect()
+}
+
+/// `marked` のテキストで `keys` を打った Harness
+fn after(marked: &str, keys: &str) -> Harness {
+    let mut vim = Harness::new(marked);
+    vim.keys(keys);
+    vim
+}
+
+// 行を追う: `:g` の中の編集が、まだ流していない行の番号を直す
+
+cases! {
+    global_move_to_the_top_reverses_the_lines: "|a\nb\nc\nd", ":g/^/m0<CR>" => "|d\nc\nb\na";
+    global_move_of_the_matching_lines_to_the_top: "|1\nx2\n3\nx4", ":g/x/m0<CR>" => "|x4\nx2\n1\n3";
+    global_join_skips_the_joined_lines: "|x1\nx2\nx3\nx4", ":g/x/j<CR>" => "x1 x2\n|x3 x4";
+    global_copy_below_skips_the_copies: "|x1\na\nx2\nb", ":g/x/t.<CR>" => "x1\nx1\na\nx2\n|x2\nb";
+    global_normal_follows_the_lines_it_opens: "|x1\na\nx2\nb", ":g/x/norm Onew<CR>" => "new\nx1\na\nne|w\nx2\nb";
+}
+
+// 例
+
+#[test]
+fn a_ranged_delete_is_undone_at_once() {
+    let mut vim = after("|a\nb\nc\nd", ":2,3d<CR>");
+    assert_eq!(vim.marked(), "a\n|d");
+    vim.keys("u");
+    assert_eq!(vim.text(), "a\nb\nc\nd");
+}
+
+#[test]
+fn substitute_on_every_line_says_how_many() {
+    let vim = after("|a a\na", ":%s/a/b/g<CR>");
+    assert_eq!(vim.marked(), "b b\n|b");
+    assert_eq!(vim.messages, ["3 substitutions on 2 lines"]);
+}
+
+#[test]
+fn a_global_move_is_undone_at_once() {
+    let mut vim = after("|1\nx2\n3\nx4", ":g/x/m0<CR>");
+    assert_eq!(vim.text(), "x4\nx2\n1\n3");
+    vim.keys("u");
+    assert_eq!(vim.text(), "1\nx2\n3\nx4");
+}
+
+cases! {
+    normal_on_every_line: "|a\nb", ":%norm Ax<CR>" => "ax\nb|x";
+}
+
+#[test]
+fn write_asks_the_app_and_keeps_the_text() {
+    let vim = after("|a", ":w<CR>");
+    assert_eq!(
+        app_effects(&vim),
+        [&Effect::App(AppRequest::Write(Overwrite::Unforced))]
+    );
+    assert_eq!(vim.marked(), "|a");
+}
+
+#[test]
+fn read_only_refuses_a_delete_and_goes_back_to_normal() {
+    let mut vim = Harness::new("|a\nb");
+    vim.editing = Editing::Blocked;
+    vim.keys(":d<CR>");
+    assert_eq!(vim.marked(), "|a\nb");
+    assert_eq!(vim.mode(), ModeKind::Normal);
+    assert_eq!(vim.last, Taken::Blocked);
+}
+
+// 置換
+
+cases! {
+    substitute_the_first_match_on_the_cursor_line: "|a a\na", ":s/a/b/<CR>" => "|b a\na";
+    substitute_lands_on_the_first_non_blank_of_the_last_changed_line: "|a\n  a\nb", ":%s/a/b/<CR>" => "b\n  |b\nb";
+    substitute_with_a_group: "|ab", ":s/(a)(b)/\\2\\1/<CR>" => "|ba";
+    substitute_with_the_whole_match: "|ab", ":s/a/<&>/<CR>" => "|<a>b";
+    substitute_with_an_escaped_ampersand: "|ab", ":s/a/\\&/<CR>" => "|&b";
+    substitute_with_a_line_break_goes_to_the_new_line: "|ab", ":s/a/\\r/<CR>" => "\n|b";
+    substitute_with_an_upper_case_word: "|bla bla", ":s/\\w+/\\u\\0/g<CR>" => "|Bla Bla";
+    substitute_with_a_tilde_puts_a_tilde: "|ab", ":s/b/x/<CR>:s/a/~/<CR>" => "|~x";
+    substitute_with_an_empty_pattern_uses_the_last_search: "|ab ab", "/b<CR>:s//x/<CR>" => "|ax ab";
+    substitute_without_a_replacement_deletes: "|ab", ":s/a<CR>" => "|b";
+    substitute_ignores_case_by_default: "|A a", ":s/a/b/<CR>" => "|b a";
+    substitute_with_an_upper_case_letter_respects_case: "|a A", ":s/A/b/<CR>" => "|a b";
+    substitute_respects_case_without_ignorecase: "|A a", ":set noic<CR>:s/a/b/<CR>" => "|A b";
+    substitute_ignores_case_without_smartcase: "|a A", ":set nosmartcase<CR>:s/A/b/<CR>" => "|b A";
+    substitute_with_the_i_flag_ignores_case: "|a A", ":set noic<CR>:s/A/b/i<CR>" => "|b A";
+    substitute_in_the_last_selection: "|a\na\na", "Vj<Esc>:'<,'>s/a/b/<CR>" => "b\n|b\na";
+    substitute_from_visual: "|a\na\na", "Vj:s/a/b/<CR>" => "b\n|b\na";
+}
+
+#[test]
+fn substitute_without_a_match_fails_with_e486() {
+    let vim = after("|ab", ":s/x/y/<CR>");
+    assert_eq!(vim.marked(), "|ab");
+    assert_eq!(vim.messages, ["E486: Pattern not found: x"]);
+    assert_eq!(vim.last, Taken::Failed);
+}
+
+#[test]
+fn substitute_without_a_match_stops_a_macro() {
+    let vim = after("|ab\nab", "qq:s/b/x/<CR>jq@q");
+    assert_eq!(vim.text(), "ax\nax");
+    let vim = after("|ab\nab\nab", "qq:s/b/x/<CR>jqgg@q@q");
+    assert_eq!(
+        vim.text(),
+        "ax\nab\nab",
+        "1 行目で見つからず、`j` を押さない"
+    );
+}
+
+#[test]
+fn an_empty_pattern_without_a_previous_search_fails_with_e35() {
+    let vim = after("|a", ":s//x/<CR>");
+    assert_eq!(vim.marked(), "|a");
+    assert_eq!(vim.messages, ["E35: No previous regular expression"]);
+}
+
+#[test]
+fn a_global_with_an_empty_pattern_without_a_previous_search_fails_with_e35() {
+    let vim = after("|a", ":g//d<CR>");
+    assert_eq!(vim.marked(), "|a");
+    assert_eq!(vim.messages, ["E35: No previous regular expression"]);
+}
+
+#[test]
+fn a_pattern_that_cannot_be_read_fails() {
+    let vim = after("|a(", ":s/(/x/<CR>");
+    assert_eq!(vim.marked(), "|a(");
+    assert_eq!(vim.last, Taken::Failed);
+    assert_eq!(vim.messages.len(), 1);
+}
+
+/// `:s` のパターンは、直前の検索になる（`n` で探せる）
+#[test]
+fn next_finds_the_substitute_pattern() {
+    let vim = after("|ab\nab\nab", ":s/b/x/<CR>n");
+    assert_eq!(vim.marked(), "ax\na|b\nab");
+}
+
+#[test]
+fn substitute_away_from_the_cursor_remembers_where_it_was() {
+    let mut vim = after("a\nb|b\nc", ":3s/c/x/<CR>");
+    assert_eq!(vim.marked(), "a\nbb\n|x");
+    vim.keys("``");
+    assert_eq!(vim.marked(), "a\nb|b\nx");
+}
+
+#[test]
+fn substitute_that_ends_where_it_started_keeps_the_context_mark() {
+    let vim = after("|a\nb\nc", "Ggg:s/a/x/<CR>");
+    assert_eq!(
+        vim.vim.memory.marks.context(),
+        Some(Mark { line: 2, column: 0 })
+    );
+}
+
+#[test]
+fn repeat_substitute_drops_or_keeps_the_flags() {
+    let mut vim = after("|a a\na a\na a", ":s/a/b/g<CR>");
+    assert_eq!(vim.text(), "b b\na a\na a");
+    vim.keys("j:&<CR>");
+    assert_eq!(vim.text(), "b b\nb a\na a", ":& はフラグを引き継がない");
+    vim.keys("j:&&<CR>");
+    assert_eq!(vim.text(), "b b\nb a\nb b", ":&& はフラグを引き継ぐ");
+}
+
+#[test]
+fn bare_substitute_repeats_the_last_one() {
+    let vim = after("|x\nx", ":s/x/y/<CR>:2s<CR>");
+    assert_eq!(vim.text(), "y\ny");
+}
+
+#[test]
+fn ampersand_keeps_the_flags() {
+    let vim = after("|a a\na a", ":s/a/b/g<CR>j&");
+    assert_eq!(vim.marked(), "b b\n|b b");
+}
+
+#[test]
+fn ampersand_with_a_count_repeats_on_the_lines_below() {
+    let vim = after("|a\na\na\na", ":s/a/b/<CR>j3&");
+    assert_eq!(vim.marked(), "b\nb\nb\n|b");
+    assert_eq!(vim.messages, ["3 substitutions on 3 lines"]);
+}
+
+#[test]
+fn ampersand_beyond_the_last_line_is_an_invalid_range() {
+    let vim = after("|a\na", ":s/a/b/<CR>j3&");
+    assert_eq!(vim.text(), "b\na");
+    assert_eq!(vim.messages, ["E16: Invalid range"]);
+}
+
+#[test]
+fn ampersand_without_a_previous_substitute_fails_with_e33() {
+    let vim = after("|a", "&");
+    assert_eq!(
+        vim.messages,
+        ["E33: No previous substitute regular expression"]
+    );
+    assert_eq!(vim.last, Taken::Failed);
+}
+
+#[test]
+fn colon_ampersand_without_a_previous_substitute_fails_with_e33() {
+    let vim = after("|a", ":&<CR>");
+    assert_eq!(
+        vim.messages,
+        ["E33: No previous substitute regular expression"]
+    );
+}
+
+#[test]
+fn ampersand_keeps_the_case_changes() {
+    let vim = after("|a\nb\na", ":s/a/\\u&x/<CR>jj&");
+    assert_eq!(vim.marked(), "Ax\nb\n|Ax");
+}
+
+/// `:&` はフラグを捨てるので、`i` で読んだパターンも、設定で読み直す
+#[test]
+fn colon_ampersand_reads_the_pattern_with_the_options_again() {
+    let vim = after("|A\nA", ":set noic<CR>:s/a/b/i<CR>j:&<CR>");
+    assert_eq!(vim.text(), "b\nA");
+    assert_eq!(vim.messages, ["E486: Pattern not found: a"]);
+}
+
+/// 置換は全部の行を 1 つの編集にまとめ、`u` 1 回で戻る
+#[test]
+fn a_substitute_on_many_lines_is_undone_at_once() {
+    let mut vim = after("|a\na\na", ":%s/a/b/<CR>");
+    vim.keys("u");
+    assert_eq!(vim.text(), "a\na\na");
+}
+
+// `:g` と `:v`
+
+cases! {
+    global_delete: "|a\nx\nb\nx", ":g/x/d<CR>" => "a\n|b";
+    vglobal_delete: "|a\nx\nb\nx", ":v/x/d<CR>" => "x\n|x";
+    inverted_global_delete: "|a\nx\nb\nx", ":g!/x/d<CR>" => "x\n|x";
+    global_delete_in_a_range: "x\n|a\nb", ":2,3g/./d<CR>" => "|x";
+    global_delete_in_the_middle_keeps_the_line_before: "a\n|b\nc", ":2g/./d<CR>" => "a\n|c";
+    global_substitute_goes_on_after_lines_without_a_match: "|xa\nxb\nc", ":g/x/s/a/y/<CR>" => "xy\n|xb\nc";
+    global_normal_skips_the_rest_of_a_failed_line: "|xa\nxb\nxc", ":g/x/norm fbD<CR>" => "xa\nx\n|xc";
+    global_with_another_delimiter: "|a\nx\nb", ":g#x#d<CR>" => "a\n|b";
+}
+
+#[test]
+fn global_delete_of_more_than_two_lines_says_how_many() {
+    let vim = after("|a\nx\nb\nx\nx", ":g/x/d<CR>");
+    assert_eq!(vim.messages, ["3 fewer lines"]);
+}
+
+#[test]
+fn global_delete_stores_the_lines_in_the_unnamed_register() {
+    let vim = after("|a\nx1\nb\nx2", ":g/x/d<CR>");
+    assert_eq!(vim.register('"').as_deref(), Some("x2\n"));
+}
+
+#[test]
+fn global_without_a_match_says_so_without_failing() {
+    let vim = after("|a\nb", ":g/q/d<CR>");
+    assert_eq!(vim.marked(), "|a\nb");
+    assert_eq!(vim.messages, ["Pattern not found: q"]);
+    assert_eq!(vim.last, Taken::Done);
+}
+
+#[test]
+fn vglobal_where_every_line_matches_says_so() {
+    let vim = after("|x\nx", ":v/x/d<CR>");
+    assert_eq!(vim.marked(), "|x\nx");
+    assert_eq!(vim.messages, ["Pattern found in every line: x"]);
+}
+
+/// `:g` の中の Ex のエラーは、残りの行を流さずに止める（Neovim と同じ）
+#[test]
+fn an_error_inside_global_stops_it() {
+    let vim = after("|x1\nx2\nx3", ":g/x/.,.+1j<CR>");
+    assert_eq!(vim.marked(), "x1 x2\n|x3");
+    assert_eq!(vim.messages, ["E16: Invalid range"]);
+}
+
+/// `:g` の中では、行ごとの知らせ（置換の数など）を出さない
+#[test]
+fn global_says_nothing_for_each_line() {
+    let vim = after("|xa a\nxa a", ":g/x/s/a/b/g<CR>");
+    assert_eq!(vim.text(), "xb b\nxb b");
+    assert_eq!(vim.messages, Vec::<String>::new());
+}
+
+#[test]
+fn global_refuses_another_global() {
+    let vim = after("|x", ":g/x/g/x/d<CR>");
+    assert_eq!(vim.marked(), "|x");
+    assert_eq!(vim.messages, ["Not allowed in :g: g/x/g/x/d"]);
+}
+
+#[test]
+fn global_refuses_a_request_to_the_app() {
+    let vim = after("|x", ":g/x/w<CR>");
+    assert_eq!(app_effects(&vim), [] as [&Effect; 0]);
+    assert_eq!(vim.messages, ["Not allowed in :g: g/x/w"]);
+}
+
+#[test]
+fn a_global_normal_is_undone_at_once() {
+    let mut vim = after("|x1\na\nx2\nb", ":g/x/norm Onew<CR>");
+    vim.keys("u");
+    assert_eq!(vim.text(), "x1\na\nx2\nb");
+}
+
+#[test]
+fn global_remembers_where_it_started() {
+    let mut vim = after("|a\nb\nc", ":g/c/s/c/y/<CR>");
+    assert_eq!(vim.marked(), "a\nb\n|y");
+    vim.keys("``");
+    assert_eq!(vim.marked(), "|a\nb\ny");
+}
+
+// `:norm` と `@:`
+
+cases! {
+    normal_without_a_range_runs_at_the_cursor: "a\n|bc", ":norm x<CR>" => "a\n|c";
+    normal_on_a_range: "|a\nb\nc\nd", ":2,3norm Ax<CR>" => "a\nbx\nc|x\nd";
+    normal_skips_the_rest_of_a_failed_line: "|ab\nb", ":%norm fbD<CR>" => "a\n|b";
+    normal_on_the_selected_lines: "|a\nb\nc", "Vj:norm x<CR>" => "\n|\nc";
+    normal_with_a_bang: "|ab\nc", ":norm! x<CR>" => "|b\nc";
+    repeat_the_last_ex: "|a\nb\nc\nd", ":norm Ax<CR>j@:j@@" => "ax\nbx\nc|x\nd";
+    repeat_a_normal_from_visual_on_the_selected_lines: "|a\nb\nc\nd", "Vj:norm Ax<CR>G@:" => "axx\nbx|x\nc\nd";
+}
+
+/// `:norm` のキーは、どれも同じ時刻に押したことにするので、打つモードの `jk` で抜けない。打ち終えたら Normal に戻る
+#[test]
+fn normal_does_not_leave_typing_on_jk() {
+    let vim = after("|a", ":norm ijk<CR>");
+    assert_eq!(vim.marked(), "j|ka");
+    assert_eq!(vim.mode(), ModeKind::Normal);
+}
+
+#[test]
+fn repeat_without_a_previous_ex_fails_with_e30() {
+    let vim = after("|a\nb", "@:");
+    assert_eq!(vim.messages, ["E30: No previous command line"]);
+    assert_eq!(vim.last, Taken::Failed);
+}
+
+#[test]
+fn a_normal_on_a_range_is_undone_at_once() {
+    let mut vim = after("|a\nb\nc", ":%norm Ax<CR>");
+    vim.keys("u");
+    assert_eq!(vim.text(), "a\nb\nc");
+}
+
+/// `:norm` が押すキーは、記録しているマクロに入れない（記録に残るのは打った `:norm Ax<CR>`）
+#[test]
+fn keys_pressed_by_normal_stay_out_of_the_macro_being_recorded() {
+    let vim = after("|a\nb\nc", "qq:norm Ax<CR>qj@q");
+    assert_eq!(vim.marked(), "ax\nb|x\nc");
+}
+
+// 覚えるもの
+
+#[test]
+fn colon_register_holds_the_last_ex() {
+    let vim = after("|a", ":s/a/b/<CR>");
+    assert_eq!(last_ex(&vim), Some("s/a/b/"));
+}
+
+#[test]
+fn colon_register_holds_an_ex_that_failed() {
+    let vim = after("|a", ":zzz<CR>");
+    assert_eq!(last_ex(&vim), Some("zzz"));
+}
+
+#[test]
+fn colon_register_is_pasted() {
+    let vim = after("|a", ":s/a/b/<CR>\":p");
+    assert_eq!(vim.marked(), "bs/a/b|/");
+}
+
+#[test]
+fn an_empty_colon_is_not_remembered() {
+    let vim = after("|a", ":s/a/b/<CR>:<CR>");
+    assert_eq!(last_ex(&vim), Some("s/a/b/"));
+}
+
+#[test]
+fn registers_list_the_last_ex_and_the_last_search() {
+    let vim = after("|ab", "/b<CR>:noh<CR>:reg :/<CR>");
+    assert_eq!(
+        vim.messages.last().map(String::as_str),
+        Some("\":  noh   \"/  b")
+    );
+}
+
+#[test]
+fn nohlsearch_hides_the_highlight() {
+    let vim = after("|ab", "/b<CR>:noh<CR>");
+    let highlight = vim
+        .vim
+        .memory
+        .last_search
+        .as_ref()
+        .map(|last| last.highlight);
+    assert_eq!(highlight, Some(Highlight::Hidden));
+}
+
+#[test]
+fn set_ignorecase_changes_the_search() {
+    let vim = after("|a A", ":set noic<CR>/a<CR>");
+    assert_eq!(vim.marked(), "|a A", "見つかるのは自分だけ（折り返す）");
+    let vim = after("|a A", ":set noic<CR>:set ic<CR>/a<CR>");
+    assert_eq!(vim.marked(), "a |A");
+}
+
+// 読み取り専用
+
+#[test]
+fn read_only_refuses_a_substitute_but_remembers_it() {
+    let mut vim = Harness::new("|a");
+    vim.editing = Editing::Blocked;
+    vim.keys(":s/a/b/<CR>");
+    assert_eq!(vim.marked(), "|a");
+    assert_eq!(vim.last, Taken::Blocked);
+    assert_eq!(last_ex(&vim), Some("s/a/b/"));
+}
+
+#[test]
+fn read_only_refuses_a_global_delete() {
+    let mut vim = Harness::new("|x\na");
+    vim.editing = Editing::Blocked;
+    vim.keys(":g/x/d<CR>");
+    assert_eq!(vim.marked(), "|x\na");
+    assert_eq!(vim.last, Taken::Blocked);
+}
+
+#[test]
+fn read_only_refuses_a_filter() {
+    let mut vim = Harness::new("|b\na");
+    vim.editing = Editing::Blocked;
+    vim.keys(":%!sort<CR>");
+    assert_eq!(app_effects(&vim), [] as [&Effect; 0]);
+    assert_eq!(vim.last, Taken::Blocked);
+}
+
+#[test]
+fn read_only_allows_a_write() {
+    let mut vim = Harness::new("|a");
+    vim.editing = Editing::Blocked;
+    vim.keys(":w<CR>");
+    assert_eq!(
+        app_effects(&vim),
+        [&Effect::App(AppRequest::Write(Overwrite::Unforced))]
+    );
+}
+
+// Shell に頼むキー
+
+#[test]
+fn zz_asks_to_write_and_close() {
+    let vim = after("|a", "ZZ");
+    assert_eq!(
+        vim.effects,
+        [Effect::App(AppRequest::Exit(Overwrite::Unforced))]
+    );
+}
+
+#[test]
+fn zq_asks_to_close_without_writing() {
+    let vim = after("|a", "ZQ");
+    assert_eq!(vim.effects, [Effect::App(AppRequest::Discard)]);
+}
+
+#[test]
+fn gt_asks_for_the_next_tab() {
+    let vim = after("|a", "gt");
+    assert_eq!(
+        vim.effects,
+        [Effect::App(AppRequest::Tabs(TabRequest::Next))]
+    );
+}
+
+#[test]
+fn counted_gt_asks_for_that_tab() {
+    let vim = after("|a", "3gt");
+    assert_eq!(
+        vim.effects,
+        [Effect::App(AppRequest::Tabs(TabRequest::Go(2)))]
+    );
+}
+
+#[test]
+fn counted_gt_backward_asks_for_previous_tabs() {
+    let vim = after("|a", "2gT");
+    assert_eq!(
+        vim.effects,
+        [
+            Effect::App(AppRequest::Tabs(TabRequest::Previous)),
+            Effect::App(AppRequest::Tabs(TabRequest::Previous)),
+        ]
+    );
+}
+
+/// タブを替える頼みのあとのマクロのキーは捨てる（替えた先のテキストに当てない）
+#[test]
+fn a_macro_stops_after_asking_for_another_tab() {
+    let vim = after("|ab", "qqgtxq@q");
+    assert_eq!(vim.text(), "b");
+}
+
+#[test]
+fn a_macro_goes_on_after_asking_to_write() {
+    let vim = after("|abc", "qq:w<CR>xq@q");
+    assert_eq!(vim.text(), "c");
+}
+
+// 編集に合わせて動く印
+
+#[test]
+fn a_mark_below_a_deleted_line_moves_up() {
+    let mut vim = after("a\nb\n|c", "ma:1d<CR>");
+    vim.keys("gg'a");
+    assert_eq!(vim.marked(), "b\n|c");
+}
+
+#[test]
+fn the_context_mark_below_a_deleted_line_moves_up() {
+    let vim = after("|a\nb\nc\nd", "Gggdd''");
+    assert_eq!(vim.marked(), "b\nc\n|d");
+}
+
+#[test]
+fn insert_again_follows_the_lines_above() {
+    let vim = after("|a\nb\nc\nd", "jjixy<Esc>gg:1d<CR>gix<Esc>");
+    assert_eq!(vim.marked(), "b\nxy|xc\nd");
+}
+
+#[test]
+fn the_last_selection_follows_the_lines_above() {
+    let vim = after("|a\nb\nc\nd", "jVj<Esc>gg:1d<CR>gvd");
+    assert_eq!(vim.marked(), "|d");
+}
+
+#[test]
+fn the_jump_list_follows_the_lines_above() {
+    let vim = after("|a\nb\nc\nd\ne", "Gggjj:1d<CR><C-o>");
+    assert_eq!(vim.marked(), "b\n|c\nd\ne");
+}
+
+#[test]
+fn a_mark_on_a_joined_line_moves_onto_the_joined_line() {
+    let mut vim = after("|ab\n  cd", "jllmakJ");
+    vim.keys("0`a");
+    assert_eq!(vim.marked(), "ab |cd");
+}
+
+#[test]
+fn a_mark_below_a_global_delete_moves_up() {
+    let mut vim = after("|x\na\nx\nb", "Gmagg:g/x/d<CR>");
+    vim.keys("gg`a");
+    assert_eq!(vim.marked(), "a\n|b");
+}
