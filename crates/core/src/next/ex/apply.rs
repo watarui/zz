@@ -24,8 +24,8 @@ use super::super::text::indent::{Shift, shift_line};
 use super::global::global;
 use super::substitute::{pattern, repeat_substitution as repeat, substitute, substitution};
 use super::{
-    AppRequest, CaseOption, Duplicates, ExCommand, Flags, SortKey, SortOptions, SortOrder, Toggle,
-    Within,
+    Alone, AppRequest, CaseOption, Duplicates, ExCommand, Flags, SortKey, SortOptions, SortOrder,
+    Toggle, Within,
 };
 use crate::config::TabWidth;
 use crate::layout::cells::grapheme_cells;
@@ -78,7 +78,11 @@ pub(in crate::next) fn apply(
                 step.notify(Notice::LinesYanked(lines.len()));
             }
         }
-        ExCommand::Join { lines, joining } => join_lines(vim, &lines, joining, &text, &mut step),
+        ExCommand::Join {
+            lines,
+            joining,
+            alone,
+        } => join_lines(vim, &lines, joining, alone, &text, &mut step),
         ExCommand::Shift {
             lines,
             direction,
@@ -422,12 +426,13 @@ fn added_lines(text: &VimText<'_, RopeText>, before: usize, lines: &str) -> Edit
     }
 }
 
-/// `:j` `:j!`: カーソルはつないだ行の最初の空白でない文字。つなぐ行がなければ（最後の行の `:j`）、その行の同じ
-/// バイトの列へ動いて失敗する（Neovim と同じく、マクロはそこで止まる）
+/// `:j` `:j!`: カーソルはつないだ行の最初の空白でない文字。つなぐ行がなければ、その行の同じバイトの列へ動く。
+/// 最後の行の `:j` なら失敗する（[`Alone`]。Neovim と同じく、マクロはそこで止まる）
 fn join_lines(
     vim: &Vim,
     lines: &Range<usize>,
     joining: Joining,
+    alone: Alone,
     text: &VimText<'_, RopeText>,
     step: &mut Step,
 ) {
@@ -438,7 +443,9 @@ fn join_lines(
             line: first,
             column,
         };
-        step.result = Err(Failed);
+        if alone == Alone::Fails {
+            step.result = Err(Failed);
+        }
         return;
     }
     let (joined, _) = join(

@@ -224,6 +224,27 @@ fn join_on_the_last_line_fails() {
     assert_eq!(harness.last, Taken::Failed);
 }
 
+// 同じ行を 2 つ書いた範囲（`:2,2j`・先頭の行の `:.-1,.j`・1 行のテキストの `:%j`）は、つながずにその行へ動く
+// （行頭からのバイト数は保つ。Neovim と同じ）
+
+applies! {
+    join_the_same_line_twice_goes_to_it: "abcd|ef
+d
+ghi", "2,2j" => "abcdef
+|d
+ghi";
+    join_from_line_zero_to_the_first_line_does_nothing: "ab|c
+d", ".-1,.j" => "ab|c
+d";
+    join_the_whole_of_one_line_does_nothing: "a|bc", "%j!" => "a|bc";
+}
+
+#[test]
+fn join_the_same_line_twice_succeeds() {
+    let harness = ex("abcd|ef\nd\nghi", "2,2j");
+    assert_eq!(harness.last, Taken::Done);
+}
+
 // 字下げをずらす
 
 applies! {

@@ -174,10 +174,11 @@ reads! {
     delete_defaults_to_the_cursor_line: "d" at (2, 9) => Ok(ExCommand::Delete(2..3));
     delete_takes_no_argument: "d x" at (2, 9) => unknown("d x");
     yank_has_a_long_name: "yank" at (2, 9) => Ok(ExCommand::Yank(2..3));
-    join_on_one_line_joins_the_next: "j" at (2, 9) => Ok(ExCommand::Join { lines: 2..4, joining: Joining::Spaced });
-    join_with_a_bang_joins_raw: "j!" at (2, 9) => Ok(ExCommand::Join { lines: 2..4, joining: Joining::Raw });
-    join_on_the_last_line_has_nothing_to_join: "$j" at (2, 9) => Ok(ExCommand::Join { lines: 9..10, joining: Joining::Spaced });
-    join_takes_a_range: "1,4join" at (2, 9) => Ok(ExCommand::Join { lines: 0..4, joining: Joining::Spaced });
+    join_on_one_line_joins_the_next: "j" at (2, 9) => Ok(ExCommand::Join { lines: 2..4, joining: Joining::Spaced, alone: Alone::Fails });
+    join_with_a_bang_joins_raw: "j!" at (2, 9) => Ok(ExCommand::Join { lines: 2..4, joining: Joining::Raw, alone: Alone::Fails });
+    join_on_the_last_line_has_nothing_to_join: "$j" at (2, 9) => Ok(ExCommand::Join { lines: 9..10, joining: Joining::Spaced, alone: Alone::Fails });
+    join_the_same_line_twice_stays: "3,3j" at (2, 9) => Ok(ExCommand::Join { lines: 2..3, joining: Joining::Spaced, alone: Alone::Stays });
+    join_takes_a_range: "1,4join" at (2, 9) => Ok(ExCommand::Join { lines: 0..4, joining: Joining::Spaced, alone: Alone::Stays });
     indent_shifts_once: "2,4>" at (2, 9) => Ok(ExCommand::Shift { lines: 1..4, direction: Shift::Indent, times: 1 });
     repeated_indent_shifts_more: ">>" at (2, 9) => Ok(ExCommand::Shift { lines: 2..3, direction: Shift::Indent, times: 2 });
     outdent_shifts_back: "<" at (2, 9) => Ok(ExCommand::Shift { lines: 2..3, direction: Shift::Outdent, times: 1 });

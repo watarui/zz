@@ -54,10 +54,12 @@ pub enum ExCommand {
     Delete(Range<usize>),
     /// `:y`
     Yank(Range<usize>),
-    /// `:j` `:j!`（1 行だけなら次の行と。次の行がなければ 1 行のまま）
+    /// `:j` `:j!`（行番号を 1 つだけ書いたら次の行と。次の行がなければ 1 行のまま）。`alone` は、1 行のまま（つなぐ
+    /// 行がない）ときにすること
     Join {
         lines: Range<usize>,
         joining: Joining,
+        alone: Alone,
     },
     /// `:>` `:<`（`:>>` のように重ねると回数）
     Shift {
@@ -117,6 +119,15 @@ pub enum ExCommand {
     Marks,
     /// Shell に頼むもの
     App(AppRequest),
+}
+
+/// `:j` の範囲が 1 行のまま（つなぐ行がない）ときにすること。どちらも、その行の行頭から同じバイト数の所へ動く
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Alone {
+    /// 行番号を 1 つだけ書いた、最後の行の `:j`: 失敗する
+    Fails,
+    /// 行番号を 2 つ書いて同じ行（`:2,2j`、1 行のテキストの `:%j`）: つながずに済ませる（Neovim と同じ）
+    Stays,
 }
 
 /// 直前の置換を繰り返すときのフラグ
@@ -569,13 +580,19 @@ fn parse_body(
                 _ => return None,
             };
             let range = range();
-            // 1 行だけなら次の行とつなぐ
-            let lines = if range.len() > 1 {
-                range
+            // 行番号を 1 つだけ書いたら次の行とつなぐ。2 つ書いたら、同じ行でもそのまま
+            let written = &trimmed[..trimmed.len() - rest.len()];
+            let (lines, alone) = if range.len() > 1 || written.contains([',', ';', '%']) {
+                (range, Alone::Stays)
             } else {
-                range.start..(range.start + 2).min(whole.end).max(range.end)
+                let next = range.start..(range.start + 2).min(whole.end).max(range.end);
+                (next, Alone::Fails)
             };
-            Some(ExCommand::Join { lines, joining })
+            Some(ExCommand::Join {
+                lines,
+                joining,
+                alone,
+            })
         }
         "sor" | "sort" => {
             let order = if after_name.starts_with('!') {
