@@ -348,6 +348,23 @@ fn going_through_the_jump_list_keeps_the_context_mark() {
     assert_eq!(vim.marked(), "|,\n\n");
 }
 
+/// ジャンプリストの行が消えてテキストの最後の行より後ろになったら、そこへは動かずに E19 で失敗する（たどった
+/// 所は進める。Neovim で確かめた）
+#[test]
+fn a_jump_past_the_last_line_fails() {
+    let mut vim = Harness::new("ab|cd\nx\n");
+    vim.keys("2ggdG<C-o>");
+    assert_eq!(vim.marked(), "ab|cd\n");
+    assert_eq!(vim.last, Taken::Failed);
+    assert_eq!(
+        vim.messages.last().map(String::as_str),
+        Some("E19: Mark has invalid line number")
+    );
+    vim.keys("<C-o>");
+    assert_eq!(vim.marked(), "ab|cd\n");
+    assert_eq!(vim.last, Taken::Failed);
+}
+
 #[test]
 fn the_jump_list_keeps_one_place_per_line() {
     let mut vim = Harness::new("|a\nb\nc\nd");

@@ -19,6 +19,8 @@ pub enum Notice {
     /// 全部の行を消した（消した行の数によらない。Neovim と同じ）
     NoLinesInBuffer,
     MarkNotSet,
+    /// 印の行が、テキストの最後の行より後ろ（消えた行に寄せたジャンプリストの位置）
+    MarkPastTheEnd,
     NothingInRegister(char),
     InvalidRegister(char),
     /// `ga`（カーソルの見た目の 1 文字。空の行なら空）
@@ -91,6 +93,7 @@ impl fmt::Display for Notice {
             Self::FewerLines(count) => write!(f, "{count} fewer lines"),
             Self::NoLinesInBuffer => f.write_str("--No lines in buffer--"),
             Self::MarkNotSet => f.write_str("E20: Mark not set"),
+            Self::MarkPastTheEnd => f.write_str("E19: Mark has invalid line number"),
             Self::NothingInRegister(name) => write!(f, "E353: Nothing in register {name}"),
             Self::InvalidRegister(name) => write!(f, "E354: Invalid register name: '{name}'"),
             Self::PatternNotFound(pattern) => {

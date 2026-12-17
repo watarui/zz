@@ -197,7 +197,8 @@ impl Vim {
     }
 
     /// `Ctrl-O` `Ctrl-I`: ジャンプリストを回数分たどる。たどれなくても、詰めたジャンプリストは覚える。`''` は、
-    /// 先端から戻って別の所に着いたときだけ今の位置にする（Neovim と同じ）
+    /// 先端から戻って別の所に着いたときだけ今の位置にする。着いた位置の行が最後の行より後ろ（消えた行に寄せた
+    /// 位置）なら、たどった所は進めたまま、動かずに失敗する（どれも Neovim と同じ）
     fn jump(
         &self,
         direction: Direction,
@@ -214,6 +215,11 @@ impl Vim {
             step.result = Err(Failed);
             return step;
         };
+        if to.line > text.last_line() {
+            step.result = Err(Failed);
+            step.notify(Notice::MarkPastTheEnd);
+            return step;
+        }
         let to = to.offset(text);
         // 着いた所が戻る前の位置なら覚えない（Neovim の `checkpcmark`）
         if from_tip && to != self.cursor {
