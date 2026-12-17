@@ -10,8 +10,12 @@
 //! Vim の位置（カーソルと Visual の両端、打つモードの全部のカーソル）は Vim が持ち、キーを受けるたびに、位置から
 //! 作った選択を本文の型に書く（`Vim::show`）。Vim の外で選択が変わったら、呼ぶ側が [`Vim::follow`] で知らせる。
 //! 本文の型に複数の選択があるとき、Normal と Visual のコマンドは主の選択だけに当て、選択を 1 つにする。
+//!
+//! コマンドライン（`/` `?` `:`）は、キーで打つ（`press`）ほかに、呼ぶ側の入力欄で打って [`Vim::command_line`] で
+//! 渡せる。どちらの入口も同じ `run` を通り、`run` の前と後のモードを比べて、コマンドラインを開く・閉じる頼みを出す。
 
-use super::command::{Command, RegisterName};
+use super::command::{Command, CommandLineKind, RegisterName};
+use super::command_line::{cancelled, changed, keyed, recorded_keys, submitted};
 use super::execute::{escape, execute};
 use super::follow::followed;
 use super::insert::{rejoined, typed};
@@ -19,7 +23,7 @@ use super::motion::Screen;
 use super::parse::{Context, Parsed, Pending, Recording, parse};
 use super::queue::{Next, Queue, Source};
 use super::repeat::{reselect, sized};
-use super::state::{LastChange, Mode, Resume, Vim};
+use super::state::{CommandLine, LastChange, Mode, Resume, SearchReading, Vim};
 use super::step::{Change, Effect, Feed, Queued, Remember, Seam, Step};
 use super::text::VimText;
 use crate::key::{Key, KeyInput, Millis};
@@ -53,6 +57,30 @@ pub enum Editing {
     Allowed,
     /// 読み取り専用: テキストを変えるコマンドと、打つモードに入るコマンドを断る
     Blocked,
+}
+
+/// 呼ぶ側の入力欄で打ったコマンドライン（検索バー・パレット）。改行を含む文字列（貼り付け）は、最初の行だけを読む
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CommandLineInput {
+    /// 打った文字列が変わった（読み方は、検索バーのボタンで決めたもの）
+    Changed {
+        text: String,
+        reading: SearchReading,
+    },
+    /// Enter で確定した
+    Submitted {
+        text: String,
+        reading: SearchReading,
+    },
+    /// Esc で閉じた
+    Cancelled,
+}
+
+/// `run` に渡すもの
+enum Entry {
+    Key(KeyInput),
+    /// 入力欄で打ったコマンドラインと、その時刻
+    Line(CommandLineInput, Millis),
 }
 
 /// 1 つ当てた結果
@@ -92,34 +120,65 @@ impl Vim {
         key: KeyInput,
         editing: Editing,
     ) -> Outcome {
+        self.run(buffer, screen, Entry::Key(key), editing)
+    }
+
+    /// 呼ぶ側の入力欄で打ったコマンドラインを受ける（`at` は受けた時刻）。キーで打ったのと同じく当てる。コマンド
+    /// ラインを開いていなければ受けない（`Passed`）。マクロの記録には、確定した文字列を文字のキーの列と Enter として
+    /// （取り消したら Esc を）足す
+    pub fn command_line(
+        &mut self,
+        buffer: &mut TextBuffer,
+        screen: Screen<'_>,
+        input: CommandLineInput,
+        at: Millis,
+        editing: Editing,
+    ) -> Outcome {
+        self.run(buffer, screen, Entry::Line(input, at), editing)
+    }
+
+    /// 入口（`press` と `command_line`）が受けたものを当て、続けて流すものを流す。元に戻す段は、打つモードの
+    /// 間のほかは、ここで区切る。前と後でコマンドラインを開いた・閉じたなら、その頼みを出す
+    fn run(
+        &mut self,
+        buffer: &mut TextBuffer,
+        screen: Screen<'_>,
+        entry: Entry,
+        editing: Editing,
+    ) -> Outcome {
         if !buffer.history().is_open() {
             buffer.history_mut().begin_group();
         }
         // キーとキーの間にテキストが変わっていても、置ける所から始める
         self.settle(buffer.text());
+        let before = self.command_line_kind();
         let mut queue = Queue::default();
         let recording = self.memory.recording.is_some();
-        let done = self.item(
-            buffer,
-            screen,
-            Queued::Key(key),
-            Source::Pressed,
-            editing,
-            &mut queue,
-        );
+        let (done, keys) = match entry {
+            Entry::Key(key) => {
+                let item = Queued::Key(key);
+                let done = self.item(buffer, screen, item, Source::Pressed, editing, &mut queue);
+                (done, vec![key])
+            }
+            Entry::Line(input, at) => self.line(buffer, &input, at, editing, &mut queue),
+        };
         // 記録には、受けたキーを足す（記録を始めた・止めたキーは足さない）
         if recording
             && done.taken != Taken::Passed
-            && let Some((_, keys)) = &mut self.memory.recording
+            && let Some((_, recorded)) = &mut self.memory.recording
         {
-            keys.push(key);
+            recorded.extend(keys);
         }
         let passed = done.taken == Taken::Passed;
         let mut outcome = Outcome {
             taken: done.taken,
             effects: done.effects,
         };
-        self.drain(buffer, screen, editing, &mut queue, &mut outcome);
+        let fed = self.drain(buffer, screen, editing, &mut queue, &mut outcome);
+        // 流し終えてもコマンドラインが開いたままなら、閉じる
+        if fed && matches!(self.mode, Mode::CommandLine(_)) {
+            self.leave_rest(buffer, screen, Source::Macro, editing);
+        }
         if !matches!(self.mode, Mode::Typing(_)) {
             buffer.history_mut().end_group();
         }
@@ -127,11 +186,62 @@ impl Vim {
         if !passed {
             self.show(buffer);
         }
+        match (before, &self.mode) {
+            (None, Mode::CommandLine(line)) => outcome.effects.push(Effect::OpenCommandLine {
+                kind: line.kind(),
+                text: UserText::new(line.text().to_string()),
+            }),
+            (Some(_), mode) if !matches!(mode, Mode::CommandLine(_)) => {
+                outcome.effects.push(Effect::CloseCommandLine);
+            }
+            _ => {}
+        }
         outcome
     }
 
+    /// 開いているコマンドラインの種類
+    fn command_line_kind(&self) -> Option<CommandLineKind> {
+        match &self.mode {
+            Mode::CommandLine(line) => Some(line.kind()),
+            _ => None,
+        }
+    }
+
+    /// 入力欄で打ったコマンドラインを当てる。当てた結果と、マクロの記録に足すキーを返す
+    fn line(
+        &mut self,
+        buffer: &mut TextBuffer,
+        input: &CommandLineInput,
+        at: Millis,
+        editing: Editing,
+        queue: &mut Queue,
+    ) -> (Done, Vec<KeyInput>) {
+        let Mode::CommandLine(line) = &self.mode else {
+            return (Done::only(Taken::Passed), Vec::new());
+        };
+        let keys = recorded_keys(line, input, at);
+        let paused = self.paused();
+        let text = buffer.text();
+        let step = match input {
+            CommandLineInput::Changed {
+                text: typed,
+                reading,
+            } => changed(self, line, typed, *reading, text),
+            CommandLineInput::Submitted {
+                text: typed,
+                reading,
+            } => submitted(self, line, typed, *reading, at, text),
+            CommandLineInput::Cancelled => cancelled(self, line, text),
+        };
+        let done = self.take(step, buffer, Source::Pressed, editing, None);
+        (
+            self.proceed(done, buffer, Source::Pressed, editing, queue, paused),
+            keys,
+        )
+    }
+
     /// 待ち行列が空になるまで当てる。流したものが失敗したら枠を捨て、全部を捨てたら失敗にする（読み取り専用で
-    /// 断ったなら `Blocked`）
+    /// 断ったなら `Blocked`）。何か流したら true
     fn drain(
         &mut self,
         buffer: &mut TextBuffer,
@@ -139,8 +249,10 @@ impl Vim {
         editing: Editing,
         queue: &mut Queue,
         outcome: &mut Outcome,
-    ) {
+    ) -> bool {
+        let mut fed = false;
         while let Some(next) = queue.next() {
+            fed = true;
             self.settle(buffer.text());
             match next {
                 Next::Item(item, source) => {
@@ -174,6 +286,7 @@ impl Vim {
                 Next::Limit => outcome.taken = Taken::Failed,
             }
         }
+        fed
     }
 
     /// 1 つ当て、積むものを待ち行列に積む。`Ctrl-O` のあとのコマンドなら、それが積んだ枠を流し終えてから
@@ -189,13 +302,26 @@ impl Vim {
         queue: &mut Queue,
     ) -> Done {
         let paused = self.paused();
-        let mut done = match item {
+        let done = match item {
             Queued::Key(key) => self.key(buffer, screen, key, source, editing),
             Queued::Command(command) => {
                 let step = execute(self, command, buffer.text(), screen);
                 self.take(step, buffer, source, editing, Some(command))
             }
         };
+        self.proceed(done, buffer, source, editing, queue, paused)
+    }
+
+    /// 当てた結果 `done` が積むものを待ち行列に積む。`paused` は、当てる前に `Ctrl-O` のあとだったか
+    fn proceed(
+        &mut self,
+        mut done: Done,
+        buffer: &mut TextBuffer,
+        source: Source,
+        editing: Editing,
+        queue: &mut Queue,
+        paused: bool,
+    ) -> Done {
         let feeds = std::mem::take(&mut done.feeds);
         // タブを替える・閉じる・アプリのコマンドを呼んだら、その先は別のタブに当てるものかもしれない
         let leaves = done.effects.iter().any(|effect| {
@@ -221,7 +347,7 @@ impl Vim {
         done
     }
 
-    /// キーを 1 つ当てる: 打つモードなら `typed`、Normal と Visual なら `parse` で読む
+    /// キーを 1 つ当てる: 打つモードなら `typed`、コマンドラインなら `keyed`、Normal と Visual なら `parse` で読む
     fn key(
         &mut self,
         buffer: &mut TextBuffer,
@@ -230,8 +356,13 @@ impl Vim {
         source: Source,
         editing: Editing,
     ) -> Done {
-        if let Mode::Typing(typing) = &self.mode {
-            return match typed(self, typing, key, buffer.text()) {
+        let step = match &self.mode {
+            Mode::Typing(typing) => Some(typed(self, typing, key, buffer.text())),
+            Mode::CommandLine(line) => Some(keyed(self, line, key, buffer.text())),
+            Mode::Normal | Mode::Visual(_) => None,
+        };
+        if let Some(step) = step {
+            return match step {
                 Some(step) => self.take(step, buffer, source, editing, None),
                 None => Done::only(Taken::Passed),
             };
@@ -279,6 +410,27 @@ impl Vim {
         command: Option<Command>,
     ) -> Done {
         if let Some(refused) = self.refused(&mut step, source, editing) {
+            // コマンドラインからなら、閉じることだけを当てる（断られた `:d` のあとに、コマンドラインのまま
+            // 残らないように）。テキストに触れずに覚えること（直前の検索）は覚える
+            if let (Taken::Blocked, Mode::CommandLine(line)) = (refused, &self.mode) {
+                let mut closing = cancelled(self, line, buffer.text());
+                closing.effects = step.effects;
+                closing.remember = step
+                    .remember
+                    .into_iter()
+                    .filter(|remember| {
+                        matches!(
+                            remember,
+                            Remember::Search(_) | Remember::Highlight(_) | Remember::Case(_)
+                        )
+                    })
+                    .collect();
+                let done = self.take(closing, buffer, source, editing, None);
+                return Done {
+                    taken: Taken::Blocked,
+                    ..done
+                };
+            }
             return Done::only(refused);
         }
         let pressed = source == Source::Pressed;
@@ -299,6 +451,8 @@ impl Vim {
         }
         effects.extend(step.effects);
         let was_visual = self.visual().is_some();
+        let was_command_line = matches!(self.mode, Mode::CommandLine(_));
+        let before = self.cursor;
         self.mode = step.mode;
         self.column = step.column;
         self.cursor = step.place.offset(
@@ -313,6 +467,20 @@ impl Vim {
         };
         if let Some(command) = command {
             self.note(buffer.text(), command, was_visual, taken, source);
+        }
+        // Visual から開いた `/` `?` で動いたら、`.` は同じ大きさで選び直す（打った検索はコマンドで作り直せない）
+        if was_command_line
+            && self.cursor != before
+            && let Some(visual) = self.visual()
+        {
+            let text = VimText::new(buffer.text());
+            self.memory.reselect = sized(
+                &text,
+                visual,
+                self.cursor,
+                self.column,
+                self.settings.tab_width,
+            );
         }
         let feeds = if taken == Taken::Done {
             step.feeds
@@ -400,7 +568,7 @@ impl Vim {
                     self.resume = Resume::No;
                 }
             }
-            Mode::Normal | Mode::Visual(_) => {}
+            Mode::Normal | Mode::Visual(_) | Mode::CommandLine(_) => {}
         }
     }
 
@@ -443,8 +611,12 @@ impl Vim {
 
     /// Vim の外で選択が変わった（クリック・ドラッグ・すべてを選択）。打つモードなら、入力を区切って全部の選択の
     /// 位置で打ち続ける（空でない選択なら、入力を終えて Visual に移り、抜けたら入り直す）。ほかのモードでは、選択が
-    /// 空なら Normal、空でなければ Visual にする
+    /// 空なら Normal、空でなければ Visual にする。コマンドラインを開いていたら、閉じてから選択に合わせる
     pub fn follow(&mut self, buffer: &mut TextBuffer) {
+        if let Mode::CommandLine(line) = &self.mode {
+            let step = cancelled(self, line, buffer.text());
+            self.take(step, buffer, Source::Pressed, Editing::Allowed, None);
+        }
         let step = followed(self, buffer.text(), buffer.selections());
         self.pending = Pending::default();
         self.take(step, buffer, Source::Pressed, Editing::Allowed, None);
@@ -520,6 +692,18 @@ impl Vim {
             }
             Remember::Played(name) => memory.last_macro = Some(name),
             Remember::Resume(resume) => self.resume = resume,
+            Remember::Search(search) => memory.last_search = Some(search),
+            Remember::Highlight(highlight) => {
+                if let Some(last) = &mut memory.last_search {
+                    last.highlight = highlight;
+                }
+            }
+            Remember::Case(case) => {
+                memory.case = case;
+                if let Some(last) = &mut memory.last_search {
+                    last.pattern = last.pattern.with_case(case);
+                }
+            }
         }
     }
 
@@ -542,6 +726,23 @@ impl Vim {
                 for caret in &mut typing.others {
                     caret.at = clamp(caret.at);
                     caret.start = caret.start.min(text.len());
+                }
+            }
+            Mode::CommandLine(line) => {
+                self.cursor = clamp(self.cursor);
+                let (CommandLine::Search { visual, .. } | CommandLine::Ex { visual, .. }) = line;
+                if let Some(visual) = visual {
+                    visual.anchor = clamp(visual.anchor);
+                }
+                if let CommandLine::Search {
+                    found: found @ Some(_),
+                    ..
+                } = line
+                {
+                    *found = found
+                        .take()
+                        .filter(|found| found.end <= text.len())
+                        .map(|found| clamp(found.start)..clamp(found.end));
                 }
             }
         }

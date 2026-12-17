@@ -7,6 +7,7 @@
 //! 古い Vim を消したら、このモジュールの名前を `vim` に戻す。
 
 pub mod command;
+mod command_line;
 mod edit;
 mod execute;
 mod follow;
@@ -28,6 +29,7 @@ mod reach;
 pub mod register;
 mod repeat;
 mod replace;
+mod search;
 mod span;
 pub mod state;
 pub mod step;

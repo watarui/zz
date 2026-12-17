@@ -5,7 +5,7 @@
 
 use unicode_segmentation::UnicodeSegmentation;
 
-use super::machine::{Editing, Outcome, Taken};
+use super::machine::{CommandLineInput, Editing, Outcome, Taken};
 use super::motion::Screen;
 use super::parse::tests::inputs;
 use super::state::{Mode, Settings, Vim};
@@ -131,7 +131,7 @@ impl Harness {
                 .iter()
                 .map(|caret| caret.at)
                 .collect(),
-            Mode::Normal | Mode::Visual(_) => vec![self.vim.cursor],
+            Mode::Normal | Mode::Visual(_) | Mode::CommandLine(_) => vec![self.vim.cursor],
         };
         let mut carets: Vec<usize> = carets.into_iter().map(|at| at.min(text.len())).collect();
         carets.sort_unstable();
@@ -217,9 +217,32 @@ impl Harness {
             wrap,
             changes: &self.changes,
         };
-        let Outcome { taken, effects } =
-            self.vim
-                .press(&mut self.buffer, screen, input, self.editing);
+        let outcome = self
+            .vim
+            .press(&mut self.buffer, screen, input, self.editing);
+        self.take(outcome);
+    }
+
+    /// 時計を進めて、入力欄で打ったコマンドラインを渡し、結果をためる
+    pub fn command_line(&mut self, input: CommandLineInput) {
+        self.now += 10;
+        let wrap = match &self.wrap {
+            Some(rows) => Wrap::On(rows),
+            None => Wrap::Off,
+        };
+        let screen = Screen {
+            viewport: &self.viewport,
+            wrap,
+            changes: &self.changes,
+        };
+        let at = Millis(self.now);
+        let outcome = self
+            .vim
+            .command_line(&mut self.buffer, screen, input, at, self.editing);
+        self.take(outcome);
+    }
+
+    fn take(&mut self, Outcome { taken, effects }: Outcome) {
         self.last = taken;
         for effect in effects {
             match effect {

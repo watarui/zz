@@ -4,12 +4,11 @@
 //! どの関数も Vim とテキストを読むだけで、結果を [`Step`] で返す。
 
 use super::command::{
-    BlockReach, Command, Count, Motion, ObjectKind, Operation, Operator, RegisterName, Scope,
-    Target, VisualKind,
+    BlockReach, Command, Count, Motion, ObjectKind, Operation, Operator, PendingOperator,
+    RegisterName, Scope, Target, VisualKind,
 };
 use super::motion::{Moved, Mover, Reach, Reaching, Screen, Wanted};
 use super::notice::Notice;
-use super::reach::remembered;
 use super::register::{RegisterOne, RegisterSource, Removal};
 use super::span::{Landing, Operand, Shaping, Span, reach_span};
 use super::state::{Mode, TypingKind, Vim, Visual};
@@ -64,34 +63,66 @@ impl Vim {
             step.result = Err(Failed);
             return step;
         };
+        self.apply_operand(operation.operator, command, &operand, text, step)
+    }
+
+    /// オペレータのあとの検索（`d/foo<CR>`）: カーソルから、見つけた所 `reach` までに当てる（`command` は開いた
+    /// コマンド）。探して消したものは、1 行の中でも `"1` に入れる（Neovim の `use_reg_one`）。動く前の位置を
+    /// `''` とジャンプリストに覚える
+    pub(super) fn operate_to(
+        &self,
+        pending: PendingOperator,
+        command: Command,
+        reach: Reach,
+        text: &VimText<'_, RopeText>,
+        mut step: Step,
+    ) -> Step {
+        let from = self.cursor;
+        let start = from.min(reach.to);
+        step.remember.extend(self.jumped(text, from, start));
+        let operand = Operand {
+            register_one: RegisterOne::Always,
+            ..self.reach_operand(pending, from, reach, start, text)
+        };
+        self.apply_operand(pending.operator, command, &operand, text, step)
+    }
+
+    /// オペレータを範囲 `operand` に当てる。Visual なら抜ける
+    fn apply_operand(
+        &self,
+        operator: Operator,
+        command: Command,
+        operand: &Operand,
+        text: &VimText<'_, RopeText>,
+        mut step: Step,
+    ) -> Step {
         // Visual の回数は、ずらす段数（`V3>`）
         let times = match self.mode {
             Mode::Visual(_) => command.count.map_or(1, Count::get),
-            Mode::Normal | Mode::Typing(_) => 1,
+            Mode::Normal | Mode::Typing(_) | Mode::CommandLine(_) => 1,
         };
         step.leave_visual(self, text);
         step.column = None;
-        let operator = operation.operator;
         // テキストを変えるだけのオペレータは、編集と当てたあとのカーソルを返す
         let (edits, place) = match operator {
             Operator::Yank => {
-                self.yank(text, &operand, command.register, &mut step);
+                self.yank(text, operand, command.register, &mut step);
                 return step;
             }
             Operator::Delete | Operator::Change => {
-                self.remove(operator, &operand, command.register, text, &mut step);
+                self.remove(operator, operand, command.register, text, &mut step);
                 if operator == Operator::Change && step.result.is_ok() {
-                    let carets = self.changed_carets(&operand, &step, text);
+                    let carets = self.changed_carets(operand, &step, text);
                     self.enter_typing(&mut step, command, TypingKind::Insert, &carets);
                 }
                 return step;
             }
-            Operator::Indent => self.shift(Shift::Indent, &operand, times, text),
-            Operator::Outdent => self.shift(Shift::Outdent, &operand, times, text),
-            Operator::Lowercase => self.convert(Case::Lower, &operand, text),
-            Operator::Uppercase => self.convert(Case::Upper, &operand, text),
-            Operator::ToggleCase => self.convert(Case::Toggle, &operand, text),
-            Operator::Rot13 => self.convert(Case::Rot13, &operand, text),
+            Operator::Indent => self.shift(Shift::Indent, operand, times, text),
+            Operator::Outdent => self.shift(Shift::Outdent, operand, times, text),
+            Operator::Lowercase => self.convert(Case::Lower, operand, text),
+            Operator::Uppercase => self.convert(Case::Upper, operand, text),
+            Operator::ToggleCase => self.convert(Case::Toggle, operand, text),
+            Operator::Rot13 => self.convert(Case::Rot13, operand, text),
             Operator::Comment => {
                 // 行のコメントの記号のない言語では、知らせて何もしない
                 let Some(mark) = &self.settings.line_comment else {
@@ -99,7 +130,7 @@ impl Vim {
                     step.notify(Notice::NoLineComment);
                     return step;
                 };
-                comment(mark, &operand, text)
+                comment(mark, operand, text)
             }
         };
         step.edit(text, edits, place);
@@ -115,6 +146,10 @@ impl Vim {
         screen: Screen<'_>,
         step: &mut Step,
     ) -> Result<Operand, Failed> {
+        let pending = PendingOperator {
+            operator: operation.operator,
+            forced: operation.forced,
+        };
         match (self.visual(), operation.target) {
             (Some(visual), Target::Selection) => Ok(self.selected(text, visual)),
             (Some(visual), Target::SelectedLines(reach)) => {
@@ -144,7 +179,7 @@ impl Vim {
                 // 重ねた形の前の `v` `V` `Ctrl-V` は、行単位の行き先として範囲の形を変える
                 let from = self.cursor;
                 let reach = self.lines_reach(operation.operator, command.count, text)?;
-                Ok(self.reach_operand(operation, from, reach, from.min(reach.to), text))
+                Ok(self.reach_operand(pending, from, reach, from.min(reach.to), text))
             }
             (None, Target::Motion(motion)) => {
                 let from = self.cursor;
@@ -158,7 +193,7 @@ impl Vim {
                 }
                 Ok(Operand {
                     register_one: motion.register_one(),
-                    ..self.reach_operand(operation, from, reach, start, text)
+                    ..self.reach_operand(pending, from, reach, start, text)
                 })
             }
             (None, Target::Object(object)) => {
@@ -174,7 +209,7 @@ impl Vim {
                 let yank_all = object.kind == ObjectKind::Line
                     && object.scope == Scope::Around
                     && operation.operator == Operator::Yank;
-                let operand = self.reach_operand(operation, from, reach, from, text);
+                let operand = self.reach_operand(pending, from, reach, from, text);
                 Ok(if yank_all {
                     Operand {
                         start: self.cursor,
@@ -185,9 +220,16 @@ impl Vim {
                 })
             }
             (None, Target::Comments) => Ok(self.comments_operand(text)),
-            // 2c: 検索の一致
-            (None, Target::Match(_) | Target::Selection | Target::SelectedLines(_))
-            | (Some(_), _) => Err(Failed),
+            (None, Target::Match(direction)) => {
+                match self.match_selection(direction, command.count, text) {
+                    Ok((anchor, head)) => Ok(self.match_operand(anchor, head, text)),
+                    Err(notice) => {
+                        step.notify(notice);
+                        Err(Failed)
+                    }
+                }
+            }
+            (None, Target::Selection | Target::SelectedLines(_)) | (Some(_), _) => Err(Failed),
         }
     }
 
@@ -246,28 +288,40 @@ impl Vim {
         })
     }
 
+    /// `dgn` `cgn`: 直前の検索の一致（`anchor` から `head` まで）を、文字単位の Visual で選んだのと同じく当てる
+    fn match_operand(&self, anchor: usize, head: usize, text: &VimText<'_, RopeText>) -> Operand {
+        let (lower, upper) = (anchor.min(head), anchor.max(head));
+        let end = text.next(upper).min(text.content_end().max(lower));
+        Operand {
+            span: Span::Chars(lower..end),
+            start: lower,
+            landing: Landing::Column(self.kept_column(text)),
+            register_one: RegisterOne::Lines,
+        }
+    }
+
     /// モーション・テキストオブジェクトの行き先 `reach` までの範囲（`from` は範囲のもう一方の端、`start` は
     /// 当てたあとにカーソルを置く範囲の頭。矩形にしたら左上の角）
     fn reach_operand(
         &self,
-        operation: Operation,
+        pending: PendingOperator,
         from: usize,
         reach: Reach,
         start: usize,
         text: &VimText<'_, RopeText>,
     ) -> Operand {
         let tab_width = self.settings.tab_width;
-        let (span, shaping) = reach_span(text, from, reach, operation.forced, tab_width);
-        let span = if operation.operator == Operator::Delete && operation.forced.is_none() {
+        let (span, shaping) = reach_span(text, from, reach, pending.forced, tab_width);
+        let span = if pending.operator == Operator::Delete && pending.forced.is_none() {
             blank_around(text, span)
         } else {
             span
         };
         // `>` `<` は、モーションが決めた列へ（`>g$`）。`V` で行単位にしたら、カーソルの列を保つ（`>V$`。Neovim と同じ）
-        let landing = match (shaping, operation.operator, reach.column) {
+        let landing = match (shaping, pending.operator, reach.column) {
             (Shaping::ExclusiveLinewise, Operator::Delete, _) => Landing::FirstNonBlank,
             (_, Operator::Indent | Operator::Outdent, Wanted::Set(column))
-                if operation.forced != Some(VisualKind::Line) =>
+                if pending.forced != Some(VisualKind::Line) =>
             {
                 Landing::Column(column)
             }
@@ -350,10 +404,9 @@ impl Vim {
                 column: Wanted::Cursor,
             });
         }
-        step.remember.extend(remembered(motion));
         let moving = self.moving(text, screen, Mover::Operator(operator));
         let moved = self
-            .resolve(&moving, motion, command.count)
+            .resolve(&moving, motion, command.count, &mut step.remember)
             .unwrap_or_else(|notice| {
                 step.notify(notice);
                 Moved::Failed

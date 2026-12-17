@@ -21,6 +21,7 @@ macro_rules! cases {
 }
 
 mod against_nvim;
+mod command_line;
 mod edits;
 mod insert;
 mod laws;
@@ -31,5 +32,6 @@ mod operators;
 mod read_only;
 mod repeat;
 mod replace;
+mod search;
 mod steps;
 mod visual;

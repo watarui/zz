@@ -234,7 +234,8 @@ fn put_lines(
 
 impl Vim {
     /// 貼るレジスタの中身。`"_` は何も貼らない（`None`）。空なら E353 を知らせて失敗、zz が持たないレジスタは
-    /// E354。`"%` はファイルの名前。ほかの読むだけのレジスタ（`".` `":` `"/`）は 2b・2c
+    /// E354。`"%` はファイルの名前、`".` は最後に入れた文字列、`"/` は直前の検索のパターン（zz が読む書き方のまま）。
+    /// `":` は、まだ貼らずに失敗にする
     fn register_to_put(
         &self,
         name: Option<RegisterName>,
@@ -258,6 +259,17 @@ impl Vim {
             Some(RegisterName::ReadOnly('.')) => {
                 step.notify(Notice::NothingInRegister('.'));
                 Err(Failed)
+            }
+            Some(RegisterName::ReadOnly('/')) => {
+                if let Some(last) = &self.memory.last_search {
+                    Ok(Some(Register {
+                        text: last.pattern.source().to_string(),
+                        kind: RegisterKind::Charwise,
+                    }))
+                } else {
+                    step.notify(Notice::NothingInRegister('/'));
+                    Err(Failed)
+                }
             }
             Some(RegisterName::ReadOnly(_)) => Err(Failed),
             Some(RegisterName::Unsupported(ch)) => {
@@ -650,7 +662,7 @@ impl Vim {
                 let (first, last) = self.selected_lines(text, visual);
                 (first, last.max(first + 1))
             }
-            Mode::Normal | Mode::Typing(_) => {
+            Mode::Normal | Mode::Typing(_) | Mode::CommandLine(_) => {
                 let first = text.line(self.cursor);
                 (first, first + count.map_or(2, Count::get).max(2) - 1)
             }

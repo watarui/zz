@@ -3,14 +3,15 @@
 //! `execute` は Vim もテキストも書き換えない純粋な関数で、コマンドの種類ごとに振り分ける。ここには、カーソルを
 //! 動かすだけのコマンド（動き・印・ジャンプリスト・スクロール）も置く。テキストを変えるコマンドは `operate`
 //! （オペレータ）と `edit`（貼り付けと短い編集）、Visual は `visual`、テキストオブジェクトは `object`、打つモードに
-//! 入るコマンドは `insert`、`.` とマクロは `repeat` にある。検索・Ex（2c）のコマンドは、まだ当てずに失敗にする。
+//! 入るコマンドは `insert`、`.` とマクロは `repeat`、コマンドラインは `command_line`、検索は `search` にある。`&`
+//! （`:s` の繰り返し）は、まだ当てずに失敗にする。
 
 use super::command::{Command, CommandKind, Count, MarkName, Motion, PageSize, Scroll};
+use super::command_line;
 use super::mark::Mark;
 use super::motion::{Moved, Screen};
 use super::notice::Notice;
-use super::reach::remembered;
-use super::state::Vim;
+use super::state::{Highlight, Vim};
 use super::step::{Change, Effect, Failed, Place, Remember, Step};
 use super::text::VimText;
 use crate::layout::screen::VisibleLines;
@@ -81,12 +82,16 @@ pub(super) fn execute(vim: &Vim, command: Command, text: &RopeText, screen: Scre
         CommandKind::Record(name) => vim.record(name),
         CommandKind::StopRecording => vim.stop_recording(),
         CommandKind::Play(replay) => vim.play(replay, count, &text),
-        // 2c: 検索・Ex・`:s` の繰り返し
-        CommandKind::RepeatSubstitute
-        | CommandKind::SelectMatch(_)
-        | CommandKind::SearchSelection(_)
-        | CommandKind::CommandLine(..)
-        | CommandKind::NoHighlight => Step::failed(vim),
+        CommandKind::CommandLine(kind, _) => command_line::open(vim, command, kind, &text),
+        CommandKind::SearchSelection(direction) => vim.search_selection(direction, count, &text),
+        CommandKind::SelectMatch(direction) => vim.select_match(direction, count, &text),
+        CommandKind::NoHighlight => {
+            let mut step = Step::stay(vim);
+            step.remember.push(Remember::Highlight(Highlight::Hidden));
+            step
+        }
+        // `&`（`:s` の繰り返し）は、まだ当てずに失敗にする
+        CommandKind::RepeatSubstitute => Step::failed(vim),
     }
 }
 
@@ -115,11 +120,10 @@ impl Vim {
         screen: Screen<'_>,
     ) -> Step {
         let mut step = Step::stay(self);
-        step.remember.extend(remembered(motion));
         let moving = self.moving(text, screen, self.mover());
         let kept = moving.column;
         let moved = self
-            .resolve(&moving, motion, count)
+            .resolve(&moving, motion, count, &mut step.remember)
             .unwrap_or_else(|notice| {
                 step.notify(notice);
                 Moved::Failed

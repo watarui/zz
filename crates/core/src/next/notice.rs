@@ -6,7 +6,7 @@ use unicode_segmentation::UnicodeSegmentation;
 
 use crate::user_text::UserText;
 
-/// 知らせ（2b・2c で足す）
+/// 知らせ
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Notice {
     /// `gc` で、言語に行のコメントがない
@@ -22,6 +22,14 @@ pub enum Notice {
     CharacterCode(UserText),
     /// `g8`（[`Notice::CharacterCode`] と同じ文字の UTF-8 のバイト）
     CharacterBytes(UserText),
+    /// 検索で見つからない（パターン）
+    PatternNotFound(UserText),
+    /// 正規表現として読めない検索のパターン
+    InvalidPattern(UserText),
+    /// まだ探していないのに、直前の検索を使った（`n` `gn` と空の `/`）
+    NoPreviousPattern,
+    /// `*` `#` で、カーソルの行に単語がない（Visual の `*` `#` で、選んだ文字列が空）
+    NoStringUnderCursor,
 }
 
 impl fmt::Display for Notice {
@@ -38,6 +46,14 @@ impl fmt::Display for Notice {
             Self::MarkNotSet => f.write_str("E20: Mark not set"),
             Self::NothingInRegister(name) => write!(f, "E353: Nothing in register {name}"),
             Self::InvalidRegister(name) => write!(f, "E354: Invalid register name: '{name}'"),
+            Self::PatternNotFound(pattern) => {
+                write!(f, "E486: Pattern not found: {}", pattern.as_str())
+            }
+            Self::InvalidPattern(pattern) => {
+                write!(f, "E383: Invalid search string: {}", pattern.as_str())
+            }
+            Self::NoPreviousPattern => f.write_str("E35: No previous regular expression"),
+            Self::NoStringUnderCursor => f.write_str("E348: No string under cursor"),
             Self::CharacterCode(character) | Self::CharacterBytes(character)
                 if character.is_empty() =>
             {

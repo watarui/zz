@@ -3,19 +3,24 @@
 //! 状態を書き換えるのは `machine` だけ（コマンドを当てた値を当てる所）。ここの関数は、どれも `&self` で読む。
 
 use std::collections::BTreeMap;
+use std::ops::Range;
 use std::sync::Arc;
 
-use super::command::{Command, CommandKind, InsertAt, RegisterName, VisualKind};
+use super::command::{
+    Command, CommandKind, CommandLineKind, Count, InsertAt, RegisterName, VisualKind,
+};
 use super::keymap::Keymap;
 use super::mark::{JumpList, Mark, Marks};
 use super::motion::Mover;
 use super::parse::{CommandMode, Pending};
 use super::register::{Register, Registers};
+use super::search::Pattern;
 use super::text::block::Block;
 use super::text::{CursorEnd, DisplayColumn, VimText};
 use crate::config::{ClipboardSync, EscapeSequence, TabWidth};
 use crate::key::{KeyInput, Millis};
 use crate::mode::ModeKind;
+use crate::pattern::{CaseSensitivity, Direction};
 use crate::text::{RopeText, Selection, Selections};
 use crate::transform::lists::Lists;
 
@@ -101,13 +106,171 @@ pub(super) struct Visual {
     pub anchor: usize,
 }
 
-/// モード（2c で `CommandLine` を足す）
+/// モード
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Mode {
     Normal,
     Visual(Visual),
     /// Insert と Replace
     Typing(Typing),
+    /// `/` `?` `:` を打っている。カーソルは開いたときのまま（Visual から開いたなら動く側の端）
+    CommandLine(CommandLine),
+}
+
+/// 開いているコマンドライン
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum CommandLine {
+    /// `/` `?`
+    Search {
+        /// 開いたコマンド（向き・回数・待っているオペレータも込み）。確定で読み、`.` のために覚える
+        opened: Command,
+        text: String,
+        /// パターンの読み方（検索バーのボタンで変わる）
+        reading: SearchReading,
+        /// Visual から開いたなら、その選択（閉じたら戻る）
+        visual: Option<Visual>,
+        /// 打っている途中の検索で見つけた範囲（選択として見せる）
+        found: Option<Range<usize>>,
+    },
+    /// `:`
+    Ex {
+        text: String,
+        /// 開いたときの回数（`3:` は `.,.+2` を入れて開いた）
+        count: Option<Count>,
+        /// Visual から開いたなら、その選択（確定でも取り消しでも Normal に戻り、選択の始まりに置く）
+        visual: Option<Visual>,
+    },
+}
+
+impl CommandLine {
+    /// コマンドラインの種類
+    pub(super) const fn kind(&self) -> CommandLineKind {
+        match self {
+            Self::Search { opened, .. } => match opened.kind {
+                CommandKind::CommandLine(CommandLineKind::SearchBackward, _) => {
+                    CommandLineKind::SearchBackward
+                }
+                _ => CommandLineKind::SearchForward,
+            },
+            Self::Ex { .. } => CommandLineKind::Ex,
+        }
+    }
+
+    /// 打った文字列
+    pub(super) fn text(&self) -> &str {
+        match self {
+            Self::Search { text, .. } | Self::Ex { text, .. } => text,
+        }
+    }
+}
+
+/// 検索のパターンの読み方
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SearchReading {
+    pub syntax: Syntax,
+    pub case: CaseRule,
+}
+
+impl SearchReading {
+    /// Vim の読み方: 正規表現として読み、大文字小文字は `ignorecase` と `smartcase` で決める
+    pub const VIM: Self = Self {
+        syntax: Syntax::Regex,
+        case: CaseRule::Options,
+    };
+}
+
+impl Default for SearchReading {
+    fn default() -> Self {
+        Self::VIM
+    }
+}
+
+/// パターンの書き方
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Syntax {
+    /// 正規表現（`regex` crate の書き方）
+    Regex,
+    /// 文字どおり
+    Literal,
+}
+
+/// 大文字小文字を区別するかの決め方
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CaseRule {
+    /// `ignorecase` と `smartcase` で決める（`/` `?`）
+    Options,
+    /// `ignorecase` だけで決める（`*` `#`。Vim と同じく `smartcase` を使わない）
+    IgnoreCase,
+    /// 決めた区別（検索バーのボタン）
+    Fixed(CaseSensitivity),
+}
+
+/// 検索の大文字小文字の設定（`:set ic` `:set scs`。既定はどちらも入）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CaseOptions {
+    pub ignore_case: bool,
+    pub smart_case: bool,
+}
+
+impl Default for CaseOptions {
+    fn default() -> Self {
+        Self {
+            ignore_case: true,
+            smart_case: true,
+        }
+    }
+}
+
+impl CaseOptions {
+    /// `pattern` を `rule` で読むときの大文字小文字の区別。`smartcase` は、パターンに大文字があれば区別する
+    pub(super) fn sensitivity(self, rule: CaseRule, pattern: &str) -> CaseSensitivity {
+        let smart = match rule {
+            CaseRule::Fixed(case) => return case,
+            CaseRule::Options => self.smart_case,
+            CaseRule::IgnoreCase => false,
+        };
+        if self.ignore_case && !(smart && pattern.chars().any(char::is_uppercase)) {
+            CaseSensitivity::Insensitive
+        } else {
+            CaseSensitivity::Sensitive
+        }
+    }
+}
+
+/// 直前の検索（`n` `N` `gn` と強調が読む）
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct LastSearch {
+    pub pattern: Pattern,
+    pub direction: Direction,
+    pub offset: SearchOffset,
+    pub highlight: Highlight,
+}
+
+/// 検索のオフセット（`/foo/e+1`。Vim の `:help search-offset`）
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(super) struct SearchOffset {
+    pub from: OffsetFrom,
+    /// 文字数（`from` が `Line` なら行数）。負なら前へ
+    pub amount: isize,
+}
+
+/// オフセットを数え始める所
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(super) enum OffsetFrom {
+    /// 一致の頭（`s` `b` と、オフセットなし）
+    #[default]
+    Start,
+    /// 一致の最後の文字（`e`）
+    End,
+    /// 一致の行（`+1` `-2`。行単位）
+    Line,
+}
+
+/// 検索の強調を出すか（`:noh` と `Ctrl-L` で消し、次の検索で出す）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Highlight {
+    Shown,
+    Hidden,
 }
 
 /// 打つモードの様子。主のカーソルは [`Vim::cursor`]。組み立てるのは `Step::typing` だけ
@@ -231,7 +394,7 @@ pub(super) struct LastVisual {
     pub column: Option<DisplayColumn>,
 }
 
-/// コマンドをまたいで覚えること（2c で最後の検索を足す）
+/// コマンドをまたいで覚えること
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub(super) struct Memory {
     pub registers: Registers,
@@ -256,6 +419,9 @@ pub(super) struct Memory {
     /// 今の Visual の選択を作り直すコマンド（Visual に入ってから当てたコマンド。Vim の外で作った選択と `gv` で
     /// 戻した選択は、大きさで作り直すコマンド）。Visual で当てたコマンドの `.` が、これで選び直す
     pub reselect: Vec<Command>,
+    pub last_search: Option<LastSearch>,
+    /// `ignorecase` と `smartcase`
+    pub case: CaseOptions,
 }
 
 /// Vim の状態
@@ -307,6 +473,16 @@ impl Vim {
                 kind: TypingKind::Replace(_),
                 ..
             }) => ModeKind::Replace,
+            Mode::CommandLine(_) => ModeKind::CommandLine,
+        }
+    }
+
+    /// 開いているコマンドラインの種類と、打った文字列（開いていなければ `None`）
+    #[must_use]
+    pub fn command_line_text(&self) -> Option<(CommandLineKind, &str)> {
+        match &self.mode {
+            Mode::CommandLine(line) => Some((line.kind(), line.text())),
+            _ => None,
         }
     }
 
@@ -330,7 +506,7 @@ impl Vim {
     /// コマンドを打つモード（打つモードのキーは parse を通らないので、Normal と同じ）
     pub(super) const fn command_mode(&self) -> CommandMode {
         match &self.mode {
-            Mode::Normal | Mode::Typing(_) => CommandMode::Normal,
+            Mode::Normal | Mode::Typing(_) | Mode::CommandLine(_) => CommandMode::Normal,
             Mode::Visual(visual) => CommandMode::Visual(visual.kind),
         }
     }
@@ -339,14 +515,14 @@ impl Vim {
     pub(super) const fn visual(&self) -> Option<Visual> {
         match &self.mode {
             Mode::Visual(visual) => Some(*visual),
-            Mode::Normal | Mode::Typing(_) => None,
+            Mode::Normal | Mode::Typing(_) | Mode::CommandLine(_) => None,
         }
     }
 
     /// モーションで動かすカーソル（Normal のカーソルか Visual の動く側の端）
     pub(super) const fn mover(&self) -> Mover {
         match &self.mode {
-            Mode::Normal | Mode::Typing(_) => Mover::Normal,
+            Mode::Normal | Mode::Typing(_) | Mode::CommandLine(_) => Mover::Normal,
             Mode::Visual(_) => Mover::Visual,
         }
     }
@@ -377,11 +553,15 @@ impl Vim {
     }
 
     /// Vim の位置から作った選択: Normal はカーソル、文字の Visual は両端の文字を含む範囲、行の Visual は両端の
-    /// 行の全部（最後の行の改行まで）、矩形は行ごとの範囲（主の選択は動く側の端の行）
+    /// 行の全部（最後の行の改行まで）、矩形は行ごとの範囲（主の選択は動く側の端の行）。コマンドラインは、打って
+    /// いる途中の検索で見つけた範囲（なければカーソル）
     pub(super) fn selections(&self, text: &RopeText) -> Selections {
         let text = VimText::new(text);
         let visual = match &self.mode {
-            Mode::Normal => return Selections::cursor(self.cursor),
+            Mode::CommandLine(CommandLine::Search {
+                found: Some(found), ..
+            }) => return Selections::single(Selection::new(found.start, found.end)),
+            Mode::Normal | Mode::CommandLine(_) => return Selections::cursor(self.cursor),
             Mode::Typing(typing) => {
                 let carets = typing.carets(self.cursor);
                 let cursors = carets.iter().map(|caret| Selection::cursor(caret.at));

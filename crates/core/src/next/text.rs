@@ -6,6 +6,7 @@
 //! Vim の行は、どれも改行で終わる（Neovim と同じ）。改行で終わるテキストの後ろの空の行（終わりの空の行）は、
 //! 行に数えない（[`VimText::last_line`]）。
 
+use std::borrow::Cow;
 use std::cell::RefCell;
 use std::ops::Range;
 
@@ -113,6 +114,11 @@ impl<'a, T: TextSource + ?Sized> VimText<'a, T> {
 
     pub fn is_empty(&self) -> bool {
         self.source.len() == 0
+    }
+
+    /// テキストの全部（1 つの塊なら写さずに借りる）
+    pub fn whole(&self) -> Cow<'a, str> {
+        self.source.whole()
     }
 
     fn with_line<R>(&self, line: usize, f: impl FnOnce(&str) -> R) -> R {

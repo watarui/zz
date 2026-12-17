@@ -1,8 +1,8 @@
 //! 直前の変更の繰り返し（`.`）と、マクロの記録と再生（`q` `@`）。
 //!
 //! どちらも、覚えたものを待ち行列に流す `Step` を返すだけで、当てるのは `machine`（打ったときと同じ道を通す）。
-//! `.` は、選択を作り直すコマンド（Visual で当てたコマンドなら）・回数を置き換えたコマンド・打つモードで打った
-//! キーと Esc を流す。マクロは、記録したキーを流す。選択を作り直すコマンドを覚え直す計算（[`reselect`]）も
+//! `.` は、選択を作り直すコマンド（Visual で当てたコマンドなら）・回数を置き換えたコマンド・打つモードと
+//! コマンドラインで打ったキーと Esc を流す。マクロは、記録したキーを流す。選択を作り直すコマンドを覚え直す計算（[`reselect`]）も
 //! ここに置く。
 
 use std::iter::once;
@@ -12,7 +12,8 @@ use std::sync::Arc;
 use unicode_segmentation::UnicodeSegmentation as _;
 
 use super::command::{
-    Command, CommandKind, Count, Motion, Operation, Operator, RegisterName, Replay, VisualKind,
+    Command, CommandKind, Count, Motion, Operation, Operator, PendingOperator, RegisterName,
+    Replay, VisualKind,
 };
 use super::state::{Vim, Visual};
 use super::step::{Feed, Origin, Queued, Remember, Step};
@@ -38,7 +39,7 @@ impl CommandKind {
         }
     }
 
-    /// 打つモードに入るコマンドか
+    /// 打つモードに入るコマンドか（`c/foo<CR>` は、確定してから入る）
     pub(super) const fn enters_typing(self) -> bool {
         matches!(
             self,
@@ -50,6 +51,13 @@ impl CommandKind {
                     operator: Operator::Change,
                     ..
                 })
+                | Self::CommandLine(
+                    _,
+                    Some(PendingOperator {
+                        operator: Operator::Change,
+                        ..
+                    })
+                )
         )
     }
 }
@@ -79,8 +87,11 @@ impl Vim {
             .flat_map(|commands| commands.iter().map(|&command| Queued::Command(command)))
             .collect();
         items.push(Queued::Command(command));
-        if command.kind.enters_typing() {
+        // 打つモードと、コマンドライン（`d/foo<CR>` の `foo` と Enter）で打ったキー
+        if command.kind.enters_typing() || matches!(command.kind, CommandKind::CommandLine(..)) {
             items.extend(last.keys.iter().map(|&key| Queued::Key(key)));
+        }
+        if command.kind.enters_typing() {
             items.push(Queued::Key(KeyInput::plain(Key::Escape, Millis(0))));
         }
         step.feeds.push(Feed {

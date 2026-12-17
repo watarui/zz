@@ -1,7 +1,7 @@
 //! モーションの行き先を、Vim の状態（保つ列・印・最後の `f`）から決める。動きとオペレータの両方が使う。
 //!
-//! 行き先の計算は [`Moving::resolve`] にある。ここでは、覚えていることを読むモーション（印・`;` `,`）の行き先と、
-//! 飛ぶ移動の前の位置を `''` とジャンプリストに覚えることを決める。
+//! 行き先の計算は [`Moving::resolve`] にある。ここでは、覚えていることを読むモーション（印・`;` `,`・検索）の
+//! 行き先と、飛ぶ移動の前の位置を `''` とジャンプリストに覚えることを決める。
 
 use super::command::{CharFind, Count, MarkName, Motion, SelectionEnd, VisualKind, Way};
 use super::mark::Mark;
@@ -12,14 +12,6 @@ use super::step::Remember;
 use super::text::{CursorEnd, VimText};
 use crate::pattern::Direction;
 use crate::text::RopeText;
-
-/// モーションを打つと覚えること（`;` `,` のための最後の `f` `t`。動けなくても覚える。Neovim と同じ）
-pub(super) const fn remembered(motion: Motion) -> Option<Remember> {
-    match motion {
-        Motion::FindChar { find, target } => Some(Remember::Find(find, target)),
-        _ => None,
-    }
-}
 
 impl Vim {
     /// モーションを読む様子（`mover` は動かすもの）
@@ -38,16 +30,29 @@ impl Vim {
         }
     }
 
-    /// カーソルからのモーションの行き先。印・`;` `,` は覚えていることから決める。印を付けていなければ、その知らせ
-    /// （E20）
+    /// カーソルからのモーションの行き先。印・`;` `,`・`n` `N` は覚えていることから決める。モーションを打つと
+    /// 覚えること（`;` `,` のための最後の `f` `t`、`*` `#` の検索、検索の強調。どれも動けなくても覚える。Neovim と
+    /// 同じ）は `remember` に足す。印を付けていない（E20）・見つからない（E486）などは、その知らせ
     pub(super) fn resolve(
         &self,
         moving: &Moving<'_, '_, RopeText>,
         motion: Motion,
         count: Option<Count>,
+        remember: &mut Vec<Remember>,
     ) -> Result<Moved, Notice> {
         let from = self.cursor;
+        let end = moving.mover.end();
         match motion {
+            Motion::FindChar { find, target } => {
+                remember.push(Remember::Find(find, target));
+                Ok(moving.resolve(motion, from, count))
+            }
+            Motion::SearchAgain(way) => self
+                .search_again(way, count, moving.text, end, remember)
+                .map(Moved::To),
+            Motion::SearchWord { direction, word } => self
+                .search_word(direction, word, count, moving.text, end, remember)
+                .map(Moved::To),
             Motion::Mark { name, jump } => match self.mark_position(name, moving.text) {
                 Some(at) => Ok(moving.mark(at, jump)),
                 None => Err(Notice::MarkNotSet),

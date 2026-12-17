@@ -7,12 +7,13 @@
 use std::cmp::Reverse;
 use std::sync::Arc;
 
-use super::command::{CharFind, Command, RegisterName, ScreenPosition, TabMove};
+use super::command::{CharFind, Command, CommandLineKind, RegisterName, ScreenPosition, TabMove};
 use super::mark::{JumpList, Mark};
 use super::notice::Notice;
 use super::register::{Register, RegisterSource};
 use super::state::{
-    Awaiting, Caret, LastChange, LastVisual, Mode, Resume, Typing, TypingKind, Vim,
+    Awaiting, Caret, CaseOptions, Highlight, LastChange, LastSearch, LastVisual, Mode, Resume,
+    Typing, TypingKind, Vim,
 };
 use super::text::{DisplayColumn, VimText};
 use crate::command::CommandId;
@@ -40,6 +41,14 @@ pub enum Effect {
     SaveAndClose,
     CloseWithoutSaving,
     RunApp(CommandId),
+    /// コマンドラインを開いた（`text` は、開いたときに入れておく文字列。`'<,'>` など）。`machine` が、キーを
+    /// 当てる前と後のモードを比べて出す（流している途中で開いて閉じたものは出さない）
+    OpenCommandLine {
+        kind: CommandLineKind,
+        text: UserText,
+    },
+    /// コマンドラインを閉じた
+    CloseCommandLine,
 }
 
 /// コマンドを当てた結果（値）。`execute` は Vim もテキストも書き換えず、これを返す
@@ -189,6 +198,19 @@ pub(super) enum Remember {
     Played(char),
     /// `Ctrl-O` のコマンドのあとに入り直すか
     Resume(Resume),
+    /// 直前の検索（`n` `N` `gn` と強調が読む）
+    Search(LastSearch),
+    /// 検索の強調を出すか（`n` は、直前の検索を覚え直さずに出す）
+    Highlight(Highlight),
+    /// 検索の大文字小文字の設定（直前の検索のパターンも、新しい設定で組み立て直す）
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "作るのは `:set ic` `:set scs` で、まだ当てていない"
+        )
+    )]
+    Case(CaseOptions),
 }
 
 impl Step {
