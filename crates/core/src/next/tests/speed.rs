@@ -84,3 +84,28 @@ fn global_move_to_the_end() {
         + "\na\n";
     measure(&numbered, "g/x/m$");
 }
+
+/// `text` で `keys` を打ってから `:input` を打ち、当てた時間を出す（テキストを変えないコマンドを測る）
+fn measure_moves(text: &str, keys: &str, input: &str) -> Duration {
+    let mut vim = Harness::new(&format!("|{text}"));
+    vim.keys(keys);
+    vim.keys(&format!(":{input}"));
+    let started = Instant::now();
+    vim.keys("<CR>");
+    let applied = started.elapsed();
+    assert_eq!(vim.text(), text, ":{input}");
+    eprintln!("{LINES} 行の {keys} のあとの :{input}: {applied:.2?}");
+    applied
+}
+
+#[test]
+#[ignore = "時間を測る（リリースビルドで手で動かす）"]
+fn search_next_on_every_line() {
+    measure_moves(&same("x"), "/x<CR>", "%norm n");
+}
+
+#[test]
+#[ignore = "時間を測る（リリースビルドで手で動かす）"]
+fn search_previous_on_every_line() {
+    measure_moves(&same("x"), "/x<CR>", "%norm N");
+}

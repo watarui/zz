@@ -1,9 +1,10 @@
 //! 検索: パターンを組み立て（[`Pattern`]）、テキストの一致を探す（[`find`]）。`/` `?` `n` `N` の行き先と
 //! オフセット、`*` `#` のパターン、Visual の `*` `#`、`gn` `gN` で選ぶ範囲、検索の強調で塗る一致もここで決める。
 //!
-//! 一致はテキスト全体から集め（[`vim_matches`]）、その並びから要る 1 つを選ぶ（[`next_match`]）。どの関数も Vim と
-//! テキストを読むだけで、Vim に覚えさせることは [`Step`] か `Remember` で返す。
+//! 一致は、探し始めた所の行から要る分の行だけを探す（[`Matches`]。テキスト全体を集めない。決まりは
+//! [`line_matches`]）。どの関数も Vim とテキストを読むだけで、Vim に覚えさせることは [`Step`] か `Remember` で返す。
 
+use std::borrow::Cow;
 use std::ops::Range;
 
 use regex::Regex;
@@ -25,6 +26,9 @@ use crate::text::{RopeText, TextSource};
 
 /// 強調で塗る一致の数の上限
 const HIGHLIGHT_LIMIT: usize = 10_000;
+
+/// 一致を探すときに、はじめに写す行の数（見つからなければ、写す行を倍々に広げる）
+const CHUNK_LINES: usize = 64;
 
 /// 読んだパターン。比べるのは元の文字列と読み方（と、それで決まる大文字小文字の区別）。組み立てた正規表現を
 /// 持ち回る（`Debug` は検索語を伏せる）
@@ -81,13 +85,50 @@ impl Pattern {
     }
 }
 
-/// Vim の検索が当てる一致を、テキストの頭から順に（空の一致は除く）。
+/// Vim の検索が当てる一致を、`text`（改行で終わる）の行の頭 `from` から順に（空の一致は除く）。
 ///
-/// Vim の行は最後の行も改行で終わる（`\n` は最後の行の行末にも当たる）ので、改行で終わらないテキストには番兵の改行を
-/// 足して探し、一致の終わりは元のテキストの中に丸める。行ごとに行頭から重ならないように探し、行をまたぐ一致の
-/// あとは次の行の行頭から探し直す（Vim の `cpoptions` の `c`）。そのため、行をまたぐ一致と次の行の一致は重なる
-/// ことがある（`abc\nabc\nabc` の `c\nabc` は 1 行目と 2 行目の `c` から）。書記素の途中から始まる一致は取らず、
-/// その書記素の後ろから探し直す（旗の絵文字の 2 つ目の文字など。終わりは書記素の途中でもよい。Neovim と同じ）
+/// Vim の行は最後の行も改行で終わる（`\n` は最後の行の行末にも当たる）ので、改行で終わらないテキストは、番兵の改行を
+/// 足して渡す。行ごとに行頭から重ならないように探し、行をまたぐ一致のあとは次の行の行頭から探し直す（Vim の
+/// `cpoptions` の `c`）。そのため、行をまたぐ一致と次の行の一致は重なることがある（`abc\nabc\nabc` の `c\nabc` は
+/// 1 行目と 2 行目の `c` から）。どの行の一致も、その行の頭から探した一致と同じになるので、どの行の頭から探し
+/// 始めても、そこより後ろの一致は、テキストの頭から探したものと同じ（[`Matches`]）。書記素の途中から始まる一致は
+/// 取らず、その書記素の後ろから探し直す（旗の絵文字の 2 つ目の文字など。終わりは書記素の途中でもよい。Neovim と同じ）
+fn line_matches<'h>(
+    text: &'h str,
+    from: usize,
+    regex: &'h Regex,
+) -> impl Iterator<Item = Range<usize>> + 'h {
+    let mut at = from;
+    // 最後に探した行の終わり（改行の位置）。一致の行がそこを越えたときだけ探し直す（一致ごとに探すと、改行のない
+    // 長い 1 行では一致の数 × 行の長さになる）
+    let mut line_end = None;
+    std::iter::from_fn(move || {
+        while at <= text.len() {
+            let range = regex.find_at(text, at)?.range();
+            if !grapheme_start(text, range.start) {
+                at = next_grapheme_start(text, range.start);
+                continue;
+            }
+            if range.is_empty() {
+                at = range.start + text[range.start..].chars().next()?.len_utf8();
+                continue;
+            }
+            let end = match line_end {
+                Some(end) if range.start <= end => end,
+                _ => text[range.start..]
+                    .find('\n')
+                    .map_or(text.len(), |end| range.start + end),
+            };
+            line_end = Some(end);
+            at = if range.end > end { end + 1 } else { range.end };
+            return Some(range);
+        }
+        None
+    })
+}
+
+/// テキスト全体の一致（[`line_matches`]。改行で終わらなければ番兵の改行を足し、一致の終わりはテキストの中に丸める）
+#[cfg(test)]
 fn vim_matches(text: &str, regex: &Regex) -> Vec<Range<usize>> {
     let len = text.len();
     let ended;
@@ -97,38 +138,9 @@ fn vim_matches(text: &str, regex: &Regex) -> Vec<Range<usize>> {
         ended = format!("{text}\n");
         ended.as_str()
     };
-    let mut matches = Vec::new();
-    let mut at = 0;
-    // 最後に探した行の終わり（改行の位置）。一致の行がそこを越えたときだけ探し直す（一致ごとに探すと、改行のない
-    // 長い 1 行では一致の数 × 行の長さになる）
-    let mut line_end = None;
-    while let Some(found) = regex.find_at(text, at) {
-        let range = found.range();
-        if !grapheme_start(text, range.start) {
-            at = next_grapheme_start(text, range.start);
-            continue;
-        }
-        if range.is_empty() {
-            let Some(ch) = text[range.start..].chars().next() else {
-                break;
-            };
-            at = range.start + ch.len_utf8();
-            continue;
-        }
-        let end = match line_end {
-            Some(end) if range.start <= end => end,
-            _ => text[range.start..]
-                .find('\n')
-                .map_or(text.len(), |end| range.start + end),
-        };
-        line_end = Some(end);
-        at = if range.end > end { end + 1 } else { range.end };
-        matches.push(range.start..range.end.min(len));
-        if at > text.len() {
-            break;
-        }
-    }
-    matches
+    line_matches(text, 0, regex)
+        .map(|range| range.start..range.end.min(len))
+        .collect()
 }
 
 /// `at` が書記素の頭（テキストの頭と終わりも）
@@ -147,56 +159,215 @@ fn next_grapheme_start(text: &str, at: usize) -> usize {
         .unwrap_or(text.len())
 }
 
-/// テキストの全部の一致（[`vim_matches`]。空のパターンなら空）。全文は、1 つの塊なら写さずに借りる
-fn all_matches(text: &VimText<'_, RopeText>, pattern: &Pattern) -> Vec<Range<usize>> {
-    pattern
-        .regex()
-        .map_or_else(Vec::new, |regex| vim_matches(&text.whole(), regex))
+/// 一致のどこを、探し始めた所と比べるか
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum MatchEdge {
+    /// 一致の頭
+    Start,
+    /// 一致の最後の文字（Vim の `SEARCH_END`。後ろへなら、カーソルの行より前で始まる一致は数えない）
+    LastChar,
 }
 
-/// 一致の並び `matches`（[`vim_matches`]）のうち、`from` の後ろ（前）で最初に当たるもの（Vim の `searchit` の
-/// 1 回分）。`from` が `None` ならテキストの外から（後ろへなら最初の、前へなら最後の一致）。`end` なら一致の
-/// 最後の文字で比べる（`SEARCH_END`。後ろへなら カーソルの行より前で始まる一致は数えない）。`wrap` なら、端まで
-/// 見つからなければ反対の端から続ける
-fn next_match<T: TextSource + ?Sized>(
-    text: &VimText<'_, T>,
-    matches: &[Range<usize>],
-    from: Option<usize>,
-    direction: Direction,
-    end: bool,
-    wrap: bool,
-) -> Option<Range<usize>> {
-    let edge = || match direction {
-        Direction::Forward => matches.first(),
-        Direction::Backward => matches.last(),
-    };
-    let Some(from) = from else {
-        return edge().cloned();
-    };
-    let found = match direction {
-        Direction::Forward => {
-            let line = text.line(from);
-            let next = text.next(from);
-            let line_end = text.line_range(line).end;
-            matches.iter().find(|range| {
-                if end {
-                    text.line(range.start) >= line && last_char(text, range) > from
-                } else {
+/// テキストの端まで見つからなかったとき
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AtTheEdge {
+    /// 反対の端から続ける（Vim の 'wrapscan'）
+    Wrap,
+    /// 見つからないことにする
+    Stop,
+}
+
+/// パターンの一致を、要る所だけ探す。テキスト全体を集めず、探し始めた所の行から、後ろへ（前へ）
+/// [`CHUNK_LINES`] 行から倍々に広げて探す（手間は、探し始めた所から見つかった一致までの長さで決まる）。どの行の
+/// 頭から探しても、テキストの頭から探した一致と同じものが見つかる（[`line_matches`]）
+struct Matches<'a, T: TextSource + ?Sized> {
+    text: &'a VimText<'a, T>,
+    regex: &'a Regex,
+    haystack: Haystack<'a>,
+    /// はじめに探す行の数（[`CHUNK_LINES`]。テストでは小さくして、広げるところを試す）
+    chunk: usize,
+}
+
+/// 探す文字列
+enum Haystack<'a> {
+    /// 行の中だけで一致するパターン（[`line_local`]）: 探す行だけを写す（写した行の一致は、写した所の外の文字に
+    /// よらない）
+    Lines,
+    /// 行をまたぐかもしれないパターン: テキスト全体（改行で終わらなければ、番兵の改行を足したもの）
+    Whole(Cow<'a, str>),
+}
+
+/// パターンが行の中だけで一致する（改行に当たらず、テキストの頭と終わりも見ない）。分からなければ `false`。
+/// 改行に当たらないと分かる `\` の書き方は、記号の文字（`\.` `\[` など）と `\b` `\B` `\d` `\w` `\S` だけにする（`\s`
+/// `\n` `\x0a` は改行に当たり、`[\t-\r]` は範囲に改行を含む）。ほかに改行に当たりうるのは、改行などの制御文字・
+/// 否定の `[^`・`[:space:]` などの名前の付いた文字の組・旗の `s`。テキストの頭と終わりを見るのは、`\A` `\z` と
+/// 旗の `m`（`(?-m)` の `^` `$`）
+fn line_local(pattern: &Pattern) -> bool {
+    let source = pattern.source();
+    if source.chars().any(char::is_control) {
+        return false;
+    }
+    if pattern.reading().syntax == Syntax::Literal {
+        return true;
+    }
+    let mut chars = source.chars().peekable();
+    while let Some(ch) = chars.next() {
+        match ch {
+            '\\' => {
+                let within_a_line =
+                    |escaped: char| escaped.is_ascii_punctuation() || "bBdwS".contains(escaped);
+                if !chars.next().is_some_and(within_a_line) {
+                    return false;
+                }
+            }
+            '[' if chars.peek().is_some_and(|next| matches!(next, '^' | ':')) => return false,
+            '(' if chars.peek() == Some(&'?') => {
+                let flags: String = chars
+                    .clone()
+                    .take_while(|&flag| flag != ':' && flag != ')')
+                    .collect();
+                if flags.contains(['s', 'm']) {
+                    return false;
+                }
+            }
+            _ => {}
+        }
+    }
+    true
+}
+
+impl<'a, T: TextSource + ?Sized> Matches<'a, T> {
+    /// 空のパターンなら `None`
+    fn new(text: &'a VimText<'a, T>, pattern: &'a Pattern) -> Option<Self> {
+        let regex = pattern.regex()?;
+        let haystack = if line_local(pattern) {
+            Haystack::Lines
+        } else {
+            let mut whole = text.whole();
+            if !text.ends_with_newline() {
+                whole.to_mut().push('\n');
+            }
+            Haystack::Whole(whole)
+        };
+        Some(Self {
+            text,
+            regex,
+            haystack,
+            chunk: CHUNK_LINES,
+        })
+    }
+
+    /// 行 `first` から行 `end` の前までで始まる一致を、頭から順に
+    fn starting_in(&self, first: usize, end: usize) -> Vec<Range<usize>> {
+        let text = self.text;
+        let start = text.line_range(first).start;
+        let limit = if end > text.last_line() {
+            text.len() + 1
+        } else {
+            text.line_range(end).start
+        };
+        let clamp = |range: Range<usize>| range.start..range.end.min(text.len());
+        match &self.haystack {
+            Haystack::Whole(whole) => line_matches(whole, start, self.regex)
+                .take_while(|range| range.start < limit)
+                .map(clamp)
+                .collect(),
+            Haystack::Lines => {
+                // 行の終わりの改行まで写す（`$` `\b` は改行を見る）
+                let mut lines = text.substring(start..limit.min(text.len()));
+                if limit > text.len() && !text.ends_with_newline() {
+                    lines.push('\n');
+                }
+                line_matches(&lines, 0, self.regex)
+                    .map(|range| range.start + start..range.end + start)
+                    .take_while(|range| range.start < limit)
+                    .map(clamp)
+                    .collect()
+            }
+        }
+    }
+
+    /// 行 `line` から後ろへ順に見て、`wanted` に合う最初の一致
+    fn first_from(
+        &self,
+        line: usize,
+        wanted: impl Fn(&Range<usize>) -> bool,
+    ) -> Option<Range<usize>> {
+        let end_of_text = self.text.last_line() + 1;
+        let (mut first, mut lines) = (line.min(end_of_text), self.chunk);
+        while first < end_of_text {
+            let end = first.saturating_add(lines).min(end_of_text);
+            if let Some(found) = self.starting_in(first, end).into_iter().find(&wanted) {
+                return Some(found);
+            }
+            first = end;
+            lines = lines.saturating_mul(2);
+        }
+        None
+    }
+
+    /// 行 `line` から前へさかのぼって見て、`wanted` に合う最後の一致
+    fn last_through(
+        &self,
+        line: usize,
+        wanted: impl Fn(&Range<usize>) -> bool,
+    ) -> Option<Range<usize>> {
+        let (mut end, mut lines) = (line.min(self.text.last_line()) + 1, self.chunk);
+        while end > 0 {
+            let first = end.saturating_sub(lines);
+            if let Some(found) = self.starting_in(first, end).into_iter().rev().find(&wanted) {
+                return Some(found);
+            }
+            end = first;
+            lines = lines.saturating_mul(2);
+        }
+        None
+    }
+
+    /// `from` の後ろ（前）で最初に当たる一致（Vim の `searchit` の 1 回分）。`from` が `None` ならテキストの外から
+    /// （後ろへなら最初の、前へなら最後の一致）。`edge` が一致のどこで比べるかを、`at_the_edge` が端まで見つから
+    /// なかったときを決める
+    fn next(
+        &self,
+        from: Option<usize>,
+        direction: Direction,
+        edge: MatchEdge,
+        at_the_edge: AtTheEdge,
+    ) -> Option<Range<usize>> {
+        let text = self.text;
+        let outermost = || match direction {
+            Direction::Forward => self.first_from(0, |_| true),
+            Direction::Backward => self.last_through(text.last_line(), |_| true),
+        };
+        let Some(from) = from else {
+            return outermost();
+        };
+        let found = match direction {
+            Direction::Forward => {
+                let line = text.line(from);
+                let next = text.next(from);
+                let line_end = text.line_range(line).end;
+                self.first_from(line, |range| match edge {
+                    MatchEdge::LastChar => {
+                        text.line(range.start) >= line && last_char(text, range) > from
+                    }
                     // 行末（改行の上）で始まる一致は、1 つ前の位置で始まるとみなす（Vim と同じ。行末の文字の
                     // 上から `/\n` で次の行へ進む）
-                    range.start > next || range.start == next && next != line_end
-                }
-            })
-        }
-        Direction::Backward => matches.iter().rev().find(|range| {
-            if end {
-                last_char(text, range) < from
-            } else {
-                range.start < from
+                    MatchEdge::Start => {
+                        range.start > next || range.start == next && next != line_end
+                    }
+                })
             }
-        }),
-    };
-    found.or_else(|| if wrap { edge() } else { None }).cloned()
+            Direction::Backward => self.last_through(text.line(from), |range| match edge {
+                MatchEdge::LastChar => last_char(text, range) < from,
+                MatchEdge::Start => range.start < from,
+            }),
+        };
+        found.or_else(|| match at_the_edge {
+            AtTheEdge::Wrap => outermost(),
+            AtTheEdge::Stop => None,
+        })
+    }
 }
 
 /// 一致の最後の文字（Vim の `SEARCH_END` の位置。改行で終わる一致なら、その改行）
@@ -213,11 +384,11 @@ pub(super) fn find(
     count: usize,
     direction: Direction,
 ) -> Option<Range<usize>> {
-    let matches = all_matches(text, pattern);
+    let matches = Matches::new(text, pattern)?;
     let mut found = None;
     let mut at = from;
     for _ in 0..count.max(1) {
-        let range = next_match(text, &matches, Some(at), direction, false, true)?;
+        let range = matches.next(Some(at), direction, MatchEdge::Start, AtTheEdge::Wrap)?;
         at = range.start;
         found = Some(range);
     }
@@ -306,8 +477,13 @@ pub(super) fn search_reach(
     offset: SearchOffset,
     end: CursorEnd,
 ) -> Result<Reach, Notice> {
-    let matches = all_matches(text, pattern);
+    let matches = Matches::new(text, pattern).ok_or_else(|| pattern.not_found())?;
     let by_end = offset.from == OffsetFrom::End;
+    let edge = if by_end {
+        MatchEdge::LastChar
+    } else {
+        MatchEdge::Start
+    };
     // 戻り切れなければテキストの外から探す（Vim と同じ）
     let mut at = if offset.from == OffsetFrom::Line || offset.amount == 0 {
         Some(from)
@@ -315,7 +491,8 @@ pub(super) fn search_reach(
         step_chars(text, from, -offset.amount).ok()
     };
     for _ in 0..count.max(1) {
-        let found = next_match(text, &matches, at, direction, by_end, true)
+        let found = matches
+            .next(at, direction, edge, AtTheEdge::Wrap)
             .ok_or_else(|| pattern.not_found())?;
         at = Some(if by_end {
             last_char(text, &found)
@@ -638,9 +815,11 @@ impl Vim {
             .last_search
             .as_ref()
             .ok_or(Notice::NoPreviousPattern)?;
-        let matches = all_matches(text, &last.pattern);
         let count = count.map_or(1, Count::get);
-        match_to_select(text, &matches, self.cursor, self.visual(), direction, count)
+        Matches::new(text, &last.pattern)
+            .and_then(|matches| {
+                match_to_select(&matches, self.cursor, self.visual(), direction, count)
+            })
             .ok_or_else(|| last.pattern.not_found())
     }
 
@@ -725,13 +904,13 @@ fn head_after_selection_start<T: TextSource + ?Sized>(
 /// 端から）、戻って回数分探す（カーソルの上の一致にも当たる）。Visual なら 1 文字先から探して選択を広げる。後ろへ
 /// 探すとき、カーソルが選択の動かない端より前なら、最初の前への 1 つを探さない
 fn match_to_select<T: TextSource + ?Sized>(
-    text: &VimText<'_, T>,
-    matches: &[Range<usize>],
+    matches: &Matches<'_, T>,
     cursor: usize,
     visual: Option<Visual>,
     direction: Direction,
     count: usize,
 ) -> Option<(usize, usize)> {
+    let text = matches.text;
     let forward = direction == Direction::Forward;
     let skip_first = forward && visual.is_some_and(|visual| cursor < visual.anchor);
     let mut at = Some(match (visual, forward) {
@@ -746,23 +925,25 @@ fn match_to_select<T: TextSource + ?Sized>(
         }
         // 前へ探すときは、一致の最後の文字で比べる
         let ahead = forward == (round == 1);
-        let (search_direction, end) = if ahead {
-            (Direction::Forward, false)
+        let (search_direction, edge) = if ahead {
+            (Direction::Forward, MatchEdge::Start)
         } else {
-            (Direction::Backward, true)
+            (Direction::Backward, MatchEdge::LastChar)
         };
-        let times = if round == 1 { count } else { 1 };
+        let (times, at_the_edge) = if round == 1 {
+            (count, AtTheEdge::Wrap)
+        } else {
+            (1, AtTheEdge::Stop)
+        };
         found = None;
         for _ in 0..times {
-            let Some(range) = next_match(text, matches, at, search_direction, end, round == 1)
-            else {
+            let Some(range) = matches.next(at, search_direction, edge, at_the_edge) else {
                 found = None;
                 break;
             };
-            at = Some(if end {
-                last_char(text, &range)
-            } else {
-                range.start
+            at = Some(match edge {
+                MatchEdge::LastChar => last_char(text, &range),
+                MatchEdge::Start => range.start,
             });
             found = Some(range);
         }
@@ -996,12 +1177,117 @@ mod tests {
         assert_eq!(vim_matches("ab\n", &regex_of("\n")), [2..3]);
     }
 
+    /// 手本: テキスト全体の一致（[`vim_matches`]）を集め、その並びから `from` の後ろ（前）で最初に当たるものを選ぶ
+    fn model_next(
+        text: &VimText<'_, RopeText>,
+        matches: &[Range<usize>],
+        from: Option<usize>,
+        direction: Direction,
+        edge: MatchEdge,
+        at_the_edge: AtTheEdge,
+    ) -> Option<Range<usize>> {
+        let outermost = || match direction {
+            Direction::Forward => matches.first(),
+            Direction::Backward => matches.last(),
+        };
+        let Some(from) = from else {
+            return outermost().cloned();
+        };
+        let found = match direction {
+            Direction::Forward => {
+                let line = text.line(from);
+                let next = text.next(from);
+                let line_end = text.line_range(line).end;
+                matches.iter().find(|range| match edge {
+                    MatchEdge::LastChar => {
+                        text.line(range.start) >= line && last_char(text, range) > from
+                    }
+                    MatchEdge::Start => {
+                        range.start > next || range.start == next && next != line_end
+                    }
+                })
+            }
+            Direction::Backward => matches.iter().rev().find(|range| match edge {
+                MatchEdge::LastChar => last_char(text, range) < from,
+                MatchEdge::Start => range.start < from,
+            }),
+        };
+        found
+            .or_else(|| (at_the_edge == AtTheEdge::Wrap).then(outermost).flatten())
+            .cloned()
+    }
+
+    /// 行の中だけで一致するか（行をまたぐかもしれないものは、テキスト全体から探す）
+    fn line_local_of(pattern: &str) -> bool {
+        let pattern =
+            Pattern::new(pattern, SearchReading::VIM, case(false, false)).expect("正しいパターン");
+        line_local(&pattern)
+    }
+
+    #[test]
+    fn a_pattern_within_a_line_is_line_local() {
+        assert!(line_local_of("ab"));
+        assert!(line_local_of(r"(?-u:\b)foo(?-u:\b)"));
+        assert!(line_local_of(r"\w+\d\S$"));
+        assert!(line_local_of(r"a\[^b"));
+    }
+
+    #[test]
+    fn a_pattern_that_can_match_a_newline_is_not_line_local() {
+        assert!(!line_local_of(r"a\nb"));
+        assert!(!line_local_of(r"a\s"));
+        assert!(!line_local_of("[^a]"));
+        assert!(!line_local_of("[[:space:]]"));
+        assert!(!line_local_of(r"\x0a"));
+        assert!(!line_local_of(r"[\t-\r]"));
+        assert!(!line_local_of("(?s)a.b"));
+    }
+
+    #[test]
+    fn a_pattern_that_looks_at_the_text_ends_is_not_line_local() {
+        assert!(!line_local_of(r"\Aa"));
+        assert!(!line_local_of(r"a\z"));
+        assert!(!line_local_of("(?-m)^a"));
+    }
+
     proptest::proptest! {
         /// 行の終わりを一致ごとに探し直さなくても、決まりをそのまま書いた模型と同じ一致になる
         #[test]
         fn the_matches_follow_the_rules(text in texts(), pattern in patterns()) {
             let regex = regex_of(pattern);
             proptest::prop_assert_eq!(vim_matches(&text, &regex), model_all_matches(&regex, &text));
+        }
+
+        /// 要る行だけを探しても、テキスト全体の一致から選んだものと同じ一致に当たる（はじめに探す行を少なくして、
+        /// 広げるところも試す）
+        #[test]
+        fn the_next_match_is_the_one_chosen_from_all_matches(
+            text in texts(),
+            pattern in patterns(),
+            from in proptest::option::of(0usize..=48),
+            forward in proptest::bool::ANY,
+            by_last_char in proptest::bool::ANY,
+            wrap in proptest::bool::ANY,
+            chunk in 1usize..4,
+        ) {
+            let reading = SearchReading {
+                case: CaseRule::Fixed(CaseSensitivity::Sensitive),
+                ..SearchReading::VIM
+            };
+            let pattern = Pattern::new(pattern, reading, case(false, false)).expect("正しいパターン");
+            let rope = RopeText::new(&text);
+            let view = VimText::new(&rope);
+            let from = from.map(|from| text.floor_char_boundary(from.min(text.len())));
+            let direction = if forward { Direction::Forward } else { Direction::Backward };
+            let edge = if by_last_char { MatchEdge::LastChar } else { MatchEdge::Start };
+            let at_the_edge = if wrap { AtTheEdge::Wrap } else { AtTheEdge::Stop };
+            let all = vim_matches(&text, pattern.regex().expect("空でないパターン"));
+            let mut matches = Matches::new(&view, &pattern).expect("空でないパターン");
+            matches.chunk = chunk;
+            proptest::prop_assert_eq!(
+                matches.next(from, direction, edge, at_the_edge),
+                model_next(&view, &all, from, direction, edge, at_the_edge)
+            );
         }
     }
 }
