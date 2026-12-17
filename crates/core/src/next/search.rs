@@ -7,6 +7,7 @@
 use std::ops::Range;
 
 use regex::Regex;
+use unicode_segmentation::GraphemeCursor;
 
 use super::command::{Count, VisualKind, Way, WordKind, WordMatch};
 use super::motion::{Reach, Reaching, Wanted};
@@ -85,7 +86,8 @@ impl Pattern {
 /// Vim の行は最後の行も改行で終わる（`\n` は最後の行の行末にも当たる）ので、改行で終わらないテキストには番兵の改行を
 /// 足して探し、一致の終わりは元のテキストの中に丸める。行ごとに行頭から重ならないように探し、行をまたぐ一致の
 /// あとは次の行の行頭から探し直す（Vim の `cpoptions` の `c`）。そのため、行をまたぐ一致と次の行の一致は重なる
-/// ことがある（`abc\nabc\nabc` の `c\nabc` は 1 行目と 2 行目の `c` から）
+/// ことがある（`abc\nabc\nabc` の `c\nabc` は 1 行目と 2 行目の `c` から）。書記素の途中から始まる一致は取らず、
+/// その書記素の後ろから探し直す（旗の絵文字の 2 つ目の文字など。終わりは書記素の途中でもよい。Neovim と同じ）
 fn vim_matches(text: &str, regex: &Regex) -> Vec<Range<usize>> {
     let len = text.len();
     let ended;
@@ -102,6 +104,10 @@ fn vim_matches(text: &str, regex: &Regex) -> Vec<Range<usize>> {
     let mut line_end = None;
     while let Some(found) = regex.find_at(text, at) {
         let range = found.range();
+        if !grapheme_start(text, range.start) {
+            at = next_grapheme_start(text, range.start);
+            continue;
+        }
         if range.is_empty() {
             let Some(ch) = text[range.start..].chars().next() else {
                 break;
@@ -123,6 +129,22 @@ fn vim_matches(text: &str, regex: &Regex) -> Vec<Range<usize>> {
         }
     }
     matches
+}
+
+/// `at` が書記素の頭（テキストの頭と終わりも）
+fn grapheme_start(text: &str, at: usize) -> bool {
+    GraphemeCursor::new(at, text.len(), true)
+        .is_boundary(text, 0)
+        .unwrap_or(true)
+}
+
+/// `at` より後ろの、次の書記素の頭（なければテキストの終わり）
+fn next_grapheme_start(text: &str, at: usize) -> usize {
+    GraphemeCursor::new(at, text.len(), true)
+        .next_boundary(text, 0)
+        .ok()
+        .flatten()
+        .unwrap_or(text.len())
 }
 
 /// テキストの全部の一致（[`vim_matches`]。空のパターンなら空）。全文は、1 つの塊なら写さずに借りる
@@ -779,6 +801,8 @@ fn match_to_select<T: TextSource + ?Sized>(
 
 #[cfg(test)]
 mod tests {
+    use unicode_segmentation::UnicodeSegmentation as _;
+
     use super::*;
     use crate::pattern::CaseSensitivity;
 
@@ -865,12 +889,25 @@ mod tests {
     }
 
     /// [`vim_matches`] の決まりをそのまま書いた模型: テキストの頭から、行ごとに行頭から重ならないように探し、
-    /// 行をまたぐ一致のあとは次の行の行頭から探し直す。空の一致は除く
+    /// 行をまたぐ一致のあとは次の行の行頭から探し直す。空の一致と、書記素の途中から始まる一致は除く
     fn model_matches(regex: &Regex, text: &str) -> Vec<Range<usize>> {
+        let starts: Vec<usize> = text
+            .grapheme_indices(true)
+            .map(|(start, _)| start)
+            .chain([text.len()])
+            .collect();
         let mut matches = Vec::new();
         let mut at = 0;
         while let Some(found) = regex.find_at(text, at) {
             let range = found.range();
+            if !starts.contains(&range.start) {
+                at = starts
+                    .iter()
+                    .copied()
+                    .find(|&start| start > range.start)
+                    .unwrap_or(text.len());
+                continue;
+            }
             let line_end = text[range.start..]
                 .find('\n')
                 .map_or(text.len(), |end| range.start + end);
@@ -926,13 +963,15 @@ mod tests {
             "[^a]",
             "あ",
             "b[^b]*a",
+            "🇯",
+            "a🇯",
         ])
     }
 
-    /// 同じ字の続く短いテキスト（`aaaa` の `aa` のように、どこから数えるかで一致が変わる）と、全角の字も混ぜた
-    /// テキスト
+    /// 同じ字の続く短いテキスト（`aaaa` の `aa` のように、どこから数えるかで一致が変わる）と、全角の字や旗の絵文字の
+    /// 文字（2 つで 1 つの書記素になり、書記素の途中から始まる一致ができる）も混ぜたテキスト
     fn texts() -> impl proptest::strategy::Strategy<Value = String> {
-        proptest::prop_oneof!["[aab\n]{0,16}", "[ab\nあ]{0,40}"]
+        proptest::prop_oneof!["[aab\n]{0,16}", "[ab\nあ]{0,40}", "[ab\n🇯]{0,24}"]
     }
 
     fn regex_of(pattern: &str) -> Regex {

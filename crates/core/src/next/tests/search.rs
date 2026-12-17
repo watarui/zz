@@ -36,6 +36,10 @@ cases! {
     n_after_question_mark_goes_backward: "a1 a2 a|3", "?a\\d<CR>n" => "a1 |a2 a3";
     upper_n_after_question_mark_goes_forward: "a1 a2 a|3", "?a\\d<CR>nN" => "a1 a2 |a3";
     search_moves_to_the_next_line: "|ab\ncd", "/c<CR>" => "ab\n|cd";
+    a_match_starting_inside_a_grapheme_is_skipped: "|🇯🇵a🇯🇯🇵1🇯", "/🇯<CR>n" => "🇯🇵a🇯🇯🇵1|🇯";
+    a_match_ending_inside_a_grapheme_is_taken: "|🇯🇵a🇯🇯🇵1🇯", "/🇯<CR>nn" => "|🇯🇵a🇯🇯🇵1🇯";
+    a_flag_half_is_not_found_inside_the_flag: "|🇯🇵a🇯🇯🇵1🇯", "/🇵<CR>n" => "🇯🇵a🇯🇯|🇵1🇯";
+    n_then_upper_n_over_flags_returns_to_the_match: "|🇯🇵a🇯🇯🇵1🇯", "}*2n2N" => "|🇯🇵a🇯🇯🇵1🇯";
     a_pattern_not_found_stays: "a|bc", "/zzz<CR>" => "a|bc";
     smartcase_ignores_case_for_a_lowercase_pattern: "|x Foo foo", "/foo<CR>" => "x |Foo foo";
     smartcase_keeps_case_for_an_uppercase_pattern: "|x Foo foo Foo", "/Foo<CR>n" => "x Foo foo |Foo";
