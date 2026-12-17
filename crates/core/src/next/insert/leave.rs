@@ -49,6 +49,8 @@ struct Left {
     typed_end: usize,
     /// 主のカーソルの前の空白を消したなら、消した空白の後ろの列（`O<Esc>j` で下の行の字下げの後ろへ）
     stripped: Option<DisplayColumn>,
+    /// `jk` の 1 文字目を消す（Replace なら元に戻す）編集だけ（何も打っていない空白を消す前。Esc なら空）
+    sequence: Vec<Edit>,
 }
 
 /// 入ったコマンドの、入力を繰り返す回数（`3ix<Esc>`。`3cw` の回数は範囲のもの）
@@ -182,7 +184,7 @@ impl Keyed<'_> {
             // 何も入れなかった矩形の `I` `A` と、最初の行から出た（改行した）ものは、ふつうの Esc と同じ
             Leave::Escape | Leave::Sequence => {
                 step.column = left.stripped;
-                match self.block_corner() {
+                match self.block_corner(&left.sequence) {
                     Some(corner @ Place::Column { line: top, .. })
                         if typing.start < typed_end && top == line =>
                     {
@@ -209,6 +211,7 @@ impl Keyed<'_> {
             Awaiting::Nothing | Awaiting::Register | Awaiting::RegisterName => None,
         };
         let (mut typed_end, mut stripped) = (vim.cursor, None);
+        let mut sequence = Vec::new();
         let mut first = true;
         let (edits, carets) = each(&self.typing.carets(vim.cursor), |caret| {
             let primary = std::mem::replace(&mut first, false);
@@ -231,6 +234,7 @@ impl Keyed<'_> {
                 if let (Some(Replaced::Over(original)), true) = (replaced.last(), primary) {
                     put.clone_from(original);
                 }
+                sequence.push(Edit::new(from..to, put.clone()));
             }
             let line_end = text.line_range(text.line_of(caret.at)).end;
             if blank == Blank::Strip
@@ -261,6 +265,7 @@ impl Keyed<'_> {
             carets,
             typed_end,
             stripped,
+            sequence,
         }
     }
 
@@ -299,8 +304,10 @@ impl Keyed<'_> {
         });
     }
 
-    /// 矩形の `I` `A` なら、抜けたあとのカーソル（矩形の左上の角）
-    fn block_corner(&self) -> Option<Place> {
+    /// 矩形の `I` `A` なら、抜けたあとのカーソル（矩形の左上の角）。角の列は、覚えた選択の両端の印の列のうち
+    /// 左のもの。`jk` で抜けるなら、1 文字目を消す編集 `sequence` を当てた行で数える（Esc で抜けたときと同じ行。
+    /// 何も打っていない空白を消す前）
+    fn block_corner(&self, sequence: &[Edit]) -> Option<Place> {
         let Some(Command {
             kind: CommandKind::BlockInsert(_),
             ..
@@ -311,7 +318,23 @@ impl Keyed<'_> {
         let last = self.vim.memory.last_visual?;
         let text = self.text;
         let tab_width = self.vim.settings.tab_width;
-        let column = |mark: Mark| text.display_column(mark.offset(text), tab_width);
+        let column = |mark: Mark| {
+            let range = text.line_range(mark.line.min(text.last_line()));
+            let mut line = text.substring(range.clone());
+            // 行をつないだあとは 1 行にカーソルがいくつもあるので、後ろの編集から当てる
+            let mut edits: Vec<&Edit> = sequence
+                .iter()
+                .filter(|edit| range.start <= edit.range.start && edit.range.end <= range.end)
+                .collect();
+            edits.sort_by_key(|edit| std::cmp::Reverse(edit.range.start));
+            for edit in edits {
+                let local = edit.range.start - range.start..edit.range.end - range.start;
+                line.replace_range(local, &edit.text);
+            }
+            let line = RopeText::new(&line);
+            let line = VimText::new(&line);
+            line.display_column(line.char_start(mark.column.min(line.len())), tab_width)
+        };
         Some(Place::Column {
             line: last.anchor.line.min(last.head.line),
             column: DisplayColumn::At(column(last.anchor).min(column(last.head))),

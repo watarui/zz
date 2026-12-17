@@ -233,6 +233,36 @@ fn an_escape_sequence_before_a_combining_mark_leaves_like_escape() {
     assert_eq!(vim.mode(), ModeKind::Normal);
 }
 
+/// 矩形の `A` で BS を打って行が短くなったあとも、`jk` で抜けたカーソルは Esc で抜けたときと同じ（矩形の左上の角）
+#[test]
+fn an_escape_sequence_leaves_a_shortened_block_like_escape() {
+    let settings = Settings {
+        escape_sequences: vec![EscapeSequence::new('j', 'k')],
+        ..Settings::default()
+    };
+    let marked = "|\n \u{1f1ef}(\n\u{3042}";
+    let mut escape = Harness::with_settings(marked, settings.clone());
+    escape.keys("e<C-v>j$A<BS>x<Esc>");
+    assert_eq!(escape.marked(), "\n |\u{1f1ef}x\nx");
+    let mut sequence = Harness::with_settings(marked, settings);
+    sequence.keys("e<C-v>j$A<BS>xjk");
+    assert_eq!(sequence.marked(), escape.marked());
+}
+
+/// 矩形の `A` で行をつないで 1 行にカーソルがいくつもあっても、`jk` で抜けたカーソルは Esc で抜けたときと同じ
+#[test]
+fn an_escape_sequence_leaves_a_joined_block_like_escape() {
+    let settings = Settings {
+        escape_sequences: vec![EscapeSequence::new('j', 'k')],
+        ..Settings::default()
+    };
+    let mut escape = Harness::with_settings("|\na", settings.clone());
+    escape.keys("<C-v>jA<Del><Esc>");
+    let mut sequence = Harness::with_settings("|\na", settings);
+    sequence.keys("<C-v>jA<Del>jk");
+    assert_eq!(sequence.marked(), escape.marked());
+}
+
 /// Tab をタブの文字で入れる設定
 #[test]
 fn tab_can_insert_a_tab_character() {
