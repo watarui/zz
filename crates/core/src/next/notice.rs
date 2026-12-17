@@ -30,6 +30,16 @@ pub enum Notice {
     NoPreviousPattern,
     /// `*` `#` で、カーソルの行に単語がない（Visual の `*` `#` で、選んだ文字列が空）
     NoStringUnderCursor,
+    /// E492（読めない Ex コマンド。打った文字列）
+    NotAnEditorCommand(UserText),
+    /// E16（範囲か行き先が最後の行を越える）
+    InvalidRange,
+    /// E481（範囲を受けないコマンドに範囲を付けた）
+    NoRangeAllowed,
+    /// E140（名前のない `:w` `:wq` `:x` に、テキストの一部の行の範囲を付けた）
+    PartialWrite,
+    /// E134（`:m` の行き先が移す行の中）
+    MoveIntoItself,
 }
 
 impl fmt::Display for Notice {
@@ -60,6 +70,13 @@ impl fmt::Display for Notice {
                 f.write_str("NUL")
             }
             Self::CharacterCode(character) => character_code(f, character),
+            Self::NotAnEditorCommand(input) => {
+                write!(f, "E492: Not an editor command: {}", input.as_str())
+            }
+            Self::InvalidRange => f.write_str("E16: Invalid range"),
+            Self::NoRangeAllowed => f.write_str("E481: No range allowed"),
+            Self::PartialWrite => f.write_str("E140: Use ! to write partial buffer"),
+            Self::MoveIntoItself => f.write_str("E134: Cannot move a range of lines into itself"),
             Self::CharacterBytes(character) => {
                 let chars: Vec<String> = character
                     .chars()

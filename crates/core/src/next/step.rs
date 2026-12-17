@@ -8,6 +8,7 @@ use std::cmp::Reverse;
 use std::sync::Arc;
 
 use super::command::{CharFind, Command, CommandLineKind, RegisterName, ScreenPosition, TabMove};
+use super::ex::AppRequest;
 use super::mark::{JumpList, Mark};
 use super::notice::Notice;
 use super::register::{Register, RegisterSource};
@@ -49,6 +50,8 @@ pub enum Effect {
     },
     /// コマンドラインを閉じた
     CloseCommandLine,
+    /// Ex コマンドが頼むもの（保存・閉じる・タブ・表示の設定・外部コマンド）
+    App(AppRequest),
 }
 
 /// コマンドを当てた結果（値）。`execute` は Vim もテキストも書き換えず、これを返す
