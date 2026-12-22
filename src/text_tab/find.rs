@@ -44,7 +44,7 @@ impl FindBarOwner for TextTab {
     ) -> Verdict {
         let _span = crate::instrument::span("find.handle");
         // プレビューの間は、描いた文字を探す
-        if self.shows_preview() {
+        if self.body.preview().is_some() {
             return self.run_find_in_preview(event, window, cx);
         }
         self.prepare(cx);
@@ -58,7 +58,7 @@ impl FindBarOwner for TextTab {
         // 開いた・閉じたら、本文の画面の高さが次に描くときに変わる。高くなったら、最後の行より下の余分な空きを詰める
         // （低くなってカーソルの下の余白が欠けたら、ウインドウを低くしたときと同じく、本文の画面が見せ直す）。表を
         // 出している間は、本文の画面を描かない
-        if ran.state == StateChange::Changed && !self.shows_table() {
+        if ran.state == StateChange::Changed && self.body.shows_text() {
             self.text_view.pane().update(cx, TextPane::fit_after_resize);
         }
         // 開いた・閉じたら、塗る一致が替わる（開いた・閉じただけでは選択は変わらない）
@@ -138,7 +138,7 @@ impl TextTab {
     /// まだ探していないなら塗らない）。バーの選んでいる一致は、今の選択にそろえてから読む
     pub(super) fn painted_matches(&mut self) -> Option<PaintedMatches> {
         // プレビューの間は、下に隠した本文に塗らない（バーの一致は描いた文字の位置）
-        if self.shows_preview() {
+        if self.body.preview().is_some() {
             return None;
         }
         if self.find.is_open() {

@@ -19,12 +19,11 @@ use gpui_kit::{
     TestSupportExt as _, Window, div, px, relative,
 };
 use zz_core::command::CommandId;
-use zz_core::config::KeyStyle;
 use zz_core::vim::guide::{self, KeyGuide};
 use zz_core::vim::keymap::Lead;
 
 use super::TextTab;
-use super::preview::Body;
+use super::body::Reader;
 use crate::actions::ToggleKeyGuide;
 use crate::theme::MonoFallbacks as _;
 
@@ -35,14 +34,6 @@ pub(super) const BAND_ID: &str = "key-guide";
 const ENTRY_WIDTH: f32 = 264.;
 /// キーの欄の幅（これより長いキーの並びは、キーの分だけ広げる）
 const KEYS_WIDTH: f32 = 52.;
-
-/// キーを読んでいる本文
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Reader {
-    Text,
-    Table,
-    Preview,
-}
 
 /// 続きのキーの待ち（どの本文の、どの打ちかけか）。同じ前置きが続いても（`d` のあとの回数）、打ちかけのキーが
 /// 変わるので、間を数え直す
@@ -167,49 +158,19 @@ impl TextTab {
         self.key_guide = KeyGuideBand::default();
     }
 
-    /// 今キーを読んでいる本文。プレビューのキーは、Vim を切っていても同じ
+    /// 今キーを読んでいる本文（本文にフォーカスがなければ `None`）
     fn reader(&self, window: &Window, cx: &App) -> Option<Reader> {
-        if !self.on_body(window, cx) {
-            return None;
-        }
-        let reader = match &self.body {
-            Body::Preview(_) => return Some(Reader::Preview),
-            Body::Table(table) if table.pane().read(cx).is_editing() => return None,
-            Body::Table(_) => Reader::Table,
-            Body::Text => Reader::Text,
-        };
-        (self.editor.key_style() == KeyStyle::Vim).then_some(reader)
+        self.on_body(window, cx)
+            .then(|| self.body.reader(self.editor.key_style(), cx))
+            .flatten()
     }
 
     /// キーガイドを出す相手になる待ち
     fn guide_wait(&self, window: &Window, cx: &App) -> Option<Wait> {
         let reader = self.reader(window, cx)?;
-        self.next_keys(reader, cx)?;
-        let (lead, keys) = match &self.body {
-            Body::Text => {
-                let vim = self.editor.vim()?;
-                (vim.pending().lead(), vim.pending_keys())
-            }
-            Body::Table(table) => {
-                let pane = table.pane().read(cx);
-                (pane.lead(), pane.pending_keys())
-            }
-            Body::Preview(pane) => (pane.read(cx).keys().lead(), String::new()),
-        };
+        self.body.next_keys(&self.editor, &self.config, cx)?;
+        let (lead, keys) = self.body.pending(&self.editor, cx)?;
         Some(Wait { reader, lead, keys })
-    }
-
-    /// 続きのキー（待っていなければ `None`）
-    fn next_keys(&self, reader: Reader, cx: &App) -> Option<KeyGuide> {
-        match (reader, &self.body) {
-            (Reader::Text, _) => self.editor.key_guide(),
-            (_, Body::Table(table)) => table.pane().read(cx).key_guide(),
-            (_, Body::Preview(pane)) => pane
-                .read(cx)
-                .keys()
-                .key_guide(&crate::registry::leader(&self.config)),
-            (Reader::Table | Reader::Preview, Body::Text) => None,
-        }
     }
 
     /// 待ちとフォーカスに合わせる: 待ちが変わったら、帯を消してタイマーを掛け直す。基本のキーの一覧は、キーを読む
@@ -253,14 +214,10 @@ impl TextTab {
 
     /// 帯に出すキーガイド（出していなければ `None`）
     pub(super) fn shown_key_guide(&self, cx: &App) -> Option<KeyGuide> {
-        match (&self.key_guide.shown, &self.body) {
-            (Shown::Nothing | Shown::Soon { .. }, _) => None,
-            (Shown::Next(wait), _) => self.next_keys(wait.reader, cx),
-            (Shown::Overview(_), Body::Text) => Some(self.editor.key_overview()),
-            (Shown::Overview(_), Body::Table(table)) => table.pane().read(cx).key_guide_overview(),
-            (Shown::Overview(_), Body::Preview(_)) => {
-                Some(zz_core::app::preview::key_guide_overview())
-            }
+        match &self.key_guide.shown {
+            Shown::Nothing | Shown::Soon { .. } => None,
+            Shown::Next(_) => self.body.next_keys(&self.editor, &self.config, cx),
+            Shown::Overview(_) => self.body.key_overview(&self.editor, cx),
         }
     }
 
@@ -284,12 +241,7 @@ impl TextTab {
 
     fn render_key_guide(&self, window: &Window, cx: &App) -> Option<Div> {
         let guide = self.shown_key_guide(cx)?;
-        let row = match &self.body {
-            Body::Text => self.text_view.pane().read(cx).cursor_row(),
-            Body::Table(table) => table.pane().read(cx).cursor_row(cx),
-            // プレビューにはカーソルがない
-            Body::Preview(_) => None,
-        };
+        let row = self.body.cursor_row(&self.text_view, cx);
         // カーソルの行の真ん中が下半分にあれば、上の端に出す（帯は半分より 1 行の半分だけ低いので、どちらの端でも
         // カーソルの行にかからない）
         let on_top = row

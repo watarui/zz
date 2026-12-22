@@ -17,6 +17,7 @@ use zz_core::text::Selections;
 use zz_core::vim::ModeKind;
 use zz_core::vim::editor::{EditingKey, Taken};
 
+use super::body::Body;
 use super::{ClipboardState, TextTab};
 use crate::key_route::{
     HistoryKeys, KeyRoute, UserKeys, alias_of, app_binds, editing_key, is_enter_alias, key_input,
@@ -63,13 +64,14 @@ impl TextTab {
         {
             return false;
         }
-        // 表のキー（Vim のコマンドラインを打っている間は、Core に渡す）。表が受けなかったキーは、アプリと入力欄に任せる
-        if self.shows_table() && self.editor.command_line().is_none() {
-            return self.table_key(event, window, cx);
-        }
-        // プレビューのキー（Vim のコマンドラインを打っている間は、Core に渡す）
-        if self.shows_preview() && self.editor.command_line().is_none() {
-            return self.preview_key(event, window, cx);
+        // 表・プレビューのキー（Vim のコマンドラインを打っている間は、Core に渡す）。表が受けなかったキーは、アプリと
+        // 入力欄に任せる
+        if self.editor.command_line().is_none() {
+            match self.body {
+                Body::Text => {}
+                Body::Table(_) => return self.table_key(event, window, cx),
+                Body::Preview(_) => return self.preview_key(event, window, cx),
+            }
         }
         log::trace!(
             "input.key keystroke={} view=text_tab",

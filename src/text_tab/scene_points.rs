@@ -11,6 +11,7 @@ use zz_core::sheet::CellPos;
 use zz_core::text::TextSource as _;
 
 use super::TextTab;
+use super::body::Body;
 use crate::table_pane::{TableOwner as _, cell_id};
 
 impl TextTab {
@@ -23,11 +24,10 @@ impl TextTab {
         column: usize,
         cx: &App,
     ) -> Result<Point<Pixels>, String> {
-        if self.shows_table() {
-            return Err(format!("line {line}: the tab shows a table"));
-        }
-        if self.shows_preview() {
-            return Err(format!("line {line}: the tab shows the preview"));
+        match self.body {
+            Body::Text => {}
+            Body::Table(_) => return Err(format!("line {line}: the tab shows a table")),
+            Body::Preview(_) => return Err(format!("line {line}: the tab shows the preview")),
         }
         let text = self.editor.text();
         let count = text.line_count();

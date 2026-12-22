@@ -6,7 +6,8 @@
 //! 開き直す項目を選ぶと、[`TextTab::file_op`] に渡す）。
 //!
 //! 表を出している間は、表のモード（コマンドラインを打っている間は COMMAND）・表の打ちかけの
-//! キー・セルの名前の位置（`B11`）・選んでいるセルの要約を出し、折り返しの切り替えは出さない（`StatusBody::Table`）。
+//! キー・セルの名前の位置（`B11`）・選んでいるセルの要約を出し、折り返しの切り替えは出さない
+//! （[`super::body::Body::status`]）。
 //!
 //! 出す中身は Core が決める（位置は [`line_and_column`]、選択の要約は
 //! [`zz_core::text::selection_summary::summarize`] と、表は `zz_core::sheet::summary`）。数える手間は行頭からの長さ・
@@ -30,7 +31,7 @@ use zz_core::text::TextSource as _;
 use zz_core::vim::ModeKind;
 
 use super::TextTab;
-use crate::status_parts::{CountedAt, FileOp, Memo, Reopen, StatusBody};
+use crate::status_parts::{CountedAt, FileOp, Memo, Reopen};
 use crate::table_pane::{SelectedCells, TableOwner as _};
 
 /// ステータスバー全体（場面が `status-bar.<中の名前>` で押す所を探すときの、コンポーネントの名前）
@@ -154,11 +155,6 @@ impl TextTab {
             .id(POSITION_ID)
             .child(self.position(cx))
             .test_support();
-        let body = if self.shows_table() {
-            StatusBody::Table
-        } else {
-            StatusBody::Text
-        };
         // 差分の一覧は保存するファイルではないので、言語・改行コード・文字コードなどのメニューは出さない
         let items = if self.is_diff_listing() {
             Vec::new()
@@ -169,7 +165,7 @@ impl TextTab {
             crate::status_parts::document_items(
                 &self.document,
                 &self.config,
-                body,
+                self.body.status(),
                 reopen,
                 Self::send_document,
                 cx,

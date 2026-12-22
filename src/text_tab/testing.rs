@@ -50,6 +50,16 @@ impl TextTab {
             .map_or_default(zz_core::vim::state::Vim::pending_keys)
     }
 
+    /// 表で見せているか
+    pub(crate) fn shows_table(&self) -> bool {
+        self.body.table().is_some()
+    }
+
+    /// プレビューで見せているか
+    pub(crate) fn shows_preview(&self) -> bool {
+        self.body.preview().is_some()
+    }
+
     /// 色を付けるか（付帯情報の `Document::highlights`）
     pub(crate) fn highlights(&self) -> bool {
         self.document.highlights()

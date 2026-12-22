@@ -32,7 +32,7 @@ use zz_core::transform::edit::TextEdit;
 use zz_core::vim::TabRequest;
 use zz_core::vim::keymap::Keymap;
 
-use super::preview::Body;
+use super::body::Body;
 use super::{TextTab, TextTabEvent};
 use crate::actions::TABLE_CONTEXT;
 use crate::key_route::key_input;
@@ -40,41 +40,6 @@ use crate::notices::Shown;
 use crate::table_pane::{self, OpenTable, TableOwner, TablePane};
 
 impl TextTab {
-    /// 表で見せているか
-    pub(crate) fn shows_table(&self) -> bool {
-        matches!(self.body, Body::Table(_))
-    }
-
-    /// 本文の場所に出すもの（プレビューか表）を、付帯情報（言語と表示の切り替え）と設定に合わせる。言語を変えて
-    /// 表示が移るとき、プレビューから表へは、プレビューをしまってから表を出す。表からプレビューへは、表をしまって
-    /// （テキストに戻して）からプレビューを出す
-    pub(super) fn sync_body(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        // 差分の一覧は、プレビューにも表にもしない
-        if self.is_diff_listing() {
-            return;
-        }
-        self.sync_preview(window, cx);
-        let shown = self.shows_table();
-        self.sync_table(window, cx);
-        if shown && !self.shows_table() {
-            self.sync_preview(window, cx);
-        }
-    }
-
-    /// 表で見せるかどうかを合わせる（[`table_pane::sync_table`]。プレビューは表にしない）
-    fn sync_table(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        match self.body {
-            Body::Preview(_) => {}
-            Body::Text | Body::Table(_) => table_pane::sync_table(self, window, cx),
-        }
-    }
-
-    /// 表の中（`DataTable` か、セルの入力欄）にフォーカスがあるか（表を出していなければ false）
-    pub(super) fn table_has_focus(&self, window: &Window, cx: &App) -> bool {
-        self.table()
-            .is_some_and(|pane| pane.read(cx).has_focus(window, cx))
-    }
-
     /// 表の入力欄（セル・絞り込み・並べ替え）のどれかが、フォーカスを持って変換中か（表を出していなければ false）
     pub(super) fn table_is_composing(&self, window: &Window, cx: &App) -> bool {
         self.table()
@@ -121,12 +86,9 @@ impl TextTab {
         }
     }
 
-    /// 表を出しているなら、いちばん外側の要素に、表のときだけ効くショートカットの文脈と、フォーカスの置き場所と、
+    /// 表を出している間、いちばん外側の要素に、表のときだけ効くショートカットの文脈と、フォーカスの置き場所と、
     /// マウスのボタンを離したことを表に知らせる受け口を付ける
     pub(super) fn with_table_root(&self, element: Div, cx: &mut Context<Self>) -> Div {
-        if !self.shows_table() {
-            return element;
-        }
         let element = element.key_context(TABLE_CONTEXT);
         let element = match self.holder(cx) {
             Some(holder) => element.track_focus(&holder),
@@ -169,10 +131,7 @@ impl TextTab {
 
 impl TableOwner for TextTab {
     fn table(&self) -> Option<&Entity<TablePane>> {
-        match &self.body {
-            Body::Table(table) => Some(table.pane()),
-            Body::Text | Body::Preview(_) => None,
-        }
+        self.body.table()
     }
 
     fn set_table(&mut self, table: Option<OpenTable>) -> Option<OpenTable> {

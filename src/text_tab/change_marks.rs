@@ -61,7 +61,7 @@ impl TextTab {
 
     /// 本文がファイルのテキストか（表・プレビュー・差分の一覧では、印からの操作をしない）
     fn shows_marked_text(&self) -> bool {
-        !self.is_diff_listing() && !self.shows_table() && !self.shows_preview()
+        !self.is_diff_listing() && self.body.shows_text()
     }
 
     /// Vim の `]c` `[c` の行き先を、Core の画面のないエディタに渡す: ファイルのタブは、本文の画面が出している印の

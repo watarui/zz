@@ -5,7 +5,8 @@
 //! メニュー・パレット・ショートカット・`<Leader>m`）と `:set preview`。Markdown でなければ知らせるだけ。
 //!
 //! - 本文の画面はプレビューの下に描いたままにし、フォーカスもそこに置く（キーはテキストのタブが横取りして、
-//!   プレビューのキーに回す。マウスで文字を選ぶと `TextView` が自分の中にフォーカスを取るが、どちらでも回す）。
+//!   プレビューのキーに回す。マウスで文字を選ぶと、gpui-component の `TextView` が自分の中にフォーカスを取るが、
+//!   どちらでも回す）。
 //!   Vim のコマンドライン（`:`）を打っている間だけ、キーを Core に渡す
 //! - プレビューの間は、Core の付帯情報がテキストを変える操作を止める（読み取り専用のタブと同じ `Editing::Blocked`）
 //! - コピーとすべてを選ぶは、プレビューの文字に当てる
@@ -16,9 +17,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use gpui_kit::{
-    AnyElement, AppContext as _, Context, Entity, IntoElement as _, KeystrokeEvent, Window,
-};
+use gpui_kit::{AnyElement, AppContext as _, Context, IntoElement as _, KeystrokeEvent, Window};
 use zz_core::app::document::{DocumentEvent, Verdict};
 use zz_core::app::find::FindEvent;
 use zz_core::app::preview::PreviewEffect;
@@ -28,47 +27,15 @@ use zz_core::vim::command::ScreenPosition;
 use zz_core::vim::editor::Editing;
 use zz_core::vim::{Toggle, VimOption};
 
+use super::body::Body;
 use super::{TextTab, TextTabEvent};
 use crate::actions::TogglePreview;
 use crate::highlight::ColumnColors;
 use crate::key_route::key_input;
 use crate::notices::Shown;
 use crate::preview_pane::{self, PreviewClip, PreviewCloser, PreviewFindEffect, PreviewPane};
-use crate::table_pane::OpenTable;
-
-/// 本文の場所に出すもの
-pub(super) enum Body {
-    /// 本文の画面
-    Text,
-    /// 本文の画面の上に重ねた Markdown のプレビュー
-    Preview(Entity<PreviewPane>),
-    /// 表（CSV / TSV。本文の画面は描かない。[`super::table`]）
-    Table(OpenTable),
-}
 
 impl TextTab {
-    /// プレビューで見せているか
-    pub(crate) fn shows_preview(&self) -> bool {
-        matches!(self.body, Body::Preview(_))
-    }
-
-    /// 見せているプレビュー
-    fn preview(&self) -> Option<&Entity<PreviewPane>> {
-        match &self.body {
-            Body::Preview(pane) => Some(pane),
-            Body::Text | Body::Table(_) => None,
-        }
-    }
-
-    /// キーを受ける所にフォーカスがあるか（本文の画面か、マウスで文字を選んだプレビューの中か、表の中）
-    pub(super) fn on_body(&self, window: &Window, cx: &gpui_kit::App) -> bool {
-        self.has_focus(window, cx)
-            || self
-                .preview()
-                .is_some_and(|pane| pane.read(cx).focused(window, cx))
-            || self.table_has_focus(window, cx)
-    }
-
     /// プレビューで見せるかどうかを、付帯情報（言語と表示の切り替え）に合わせる
     pub(super) fn sync_preview(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match (&self.body, self.document.previews()) {
@@ -131,7 +98,10 @@ impl TextTab {
 
     fn close_preview(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let focused = self.on_body(window, cx);
-        let seen = self.preview().and_then(|pane| pane.read(cx).seen_line(cx));
+        let seen = self
+            .body
+            .preview()
+            .and_then(|pane| pane.read(cx).seen_line(cx));
         self.body = Body::Text;
         self.reset_vim_to_normal(window, cx);
         // 開いている検索バーは、テキストで探し直す。閉じていれば、プレビューの間に消さなかったルーラーの一致を消す
@@ -185,7 +155,7 @@ impl TextTab {
 
     /// テキストが変わったら（読み直したときなど）、プレビューも描き直す
     pub(super) fn preview_text_changed(&self, cx: &mut Context<Self>) {
-        if let Some(pane) = self.preview() {
+        if let Some(pane) = self.body.preview() {
             let text = self.whole_text();
             pane.update(cx, |pane, cx| pane.set_text(text, cx));
         }
@@ -216,13 +186,13 @@ impl TextTab {
             cx.notify();
             return;
         }
-        let shown = self.shows_preview();
+        let shown = self.body.preview().is_some();
         self.send_document(
             DocumentEvent::SetOption(VimOption::Preview, toggle),
             window,
             cx,
         );
-        if shown && !self.shows_preview() {
+        if shown && self.body.preview().is_none() {
             log::debug!("preview.closed by={}", by.name());
         }
     }
@@ -234,7 +204,7 @@ impl TextTab {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let Some(pane) = self.preview().cloned() else {
+        let Some(pane) = self.body.preview().cloned() else {
             return false;
         };
         let Some(input) = key_input(&event.keystroke, self.clock.now()) else {
@@ -280,7 +250,7 @@ impl TextTab {
     /// メニュー・ショートカットのコピーとすべてを選ぶを、プレビューに当てる。プレビューでなければ false（切り取りと
     /// 貼り付けは、Core がテキストを変える操作として止める）
     pub(super) fn preview_clip(&mut self, clip: PreviewClip, cx: &mut Context<Self>) -> bool {
-        let Some(pane) = self.preview().cloned() else {
+        let Some(pane) = self.body.preview().cloned() else {
             return false;
         };
         match clip {
@@ -298,7 +268,7 @@ impl TextTab {
     /// プレビューで見せているなら、次の同じ語を選ばずにテキストに戻る道を知らせる（下に隠した本文の選択を黙って
     /// 動かさない）。知らせたら true
     pub(super) fn refuses_find_in_preview(&mut self, cx: &mut Context<Self>) -> bool {
-        if !self.shows_preview() {
+        if self.body.preview().is_none() {
             return false;
         }
         let notice = preview_pane::find_in_text_notice(self.document.is_disposable());
@@ -315,7 +285,7 @@ impl TextTab {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Verdict {
-        let Some(pane) = self.preview().cloned() else {
+        let Some(pane) = self.body.preview().cloned() else {
             return Verdict::Allow;
         };
         let found = preview_pane::run_find(&pane, &mut self.find, event, window, cx);
@@ -341,7 +311,7 @@ impl TextTab {
     /// プレビューの描いた文字が変わったかもしれない（`TextViewState` が描き直しを頼んだ）: 変わっていて、検索バーを
     /// 開いていれば探し直す（塗るだけの描き直しでは探さない）
     fn preview_rendered_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(pane) = self.preview() else {
+        let Some(pane) = self.body.preview() else {
             return;
         };
         if self.find.is_open() && pane.read(cx).rendered_changed(cx) {
@@ -352,7 +322,7 @@ impl TextTab {
     /// 本文の画面の上に重ねるプレビュー（見せていなければ `None`）。下の本文の画面へのマウスを遮り、落とされた
     /// ファイルはウインドウに渡す
     pub(super) fn render_preview(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let pane = self.preview()?;
+        let pane = self.body.preview()?;
         let tab = cx.entity().downgrade();
         Some(
             preview_pane::overlay(pane, move |paths, cx| {
@@ -366,7 +336,7 @@ impl TextTab {
 /// テストが読む、プレビュー
 #[cfg(test)]
 impl TextTab {
-    pub(crate) fn preview_pane(&self) -> Option<&Entity<PreviewPane>> {
-        self.preview()
+    pub(crate) fn preview_pane(&self) -> Option<&gpui_kit::Entity<PreviewPane>> {
+        self.body.preview()
     }
 }

@@ -15,6 +15,7 @@
 //! 右には、本文の画面で打っているコマンドラインか、最後の知らせ（[`Notices`]。しばらくしたら消す）を出す。Vim の `:` は、ウインドウが出す `:` のパレットで打つ（[`command_line`]）。
 
 mod actions;
+mod body;
 mod change_marks;
 mod command_line;
 mod compare;
@@ -62,6 +63,7 @@ use zz_core::vim::ModeKind;
 use zz_core::vim::TabRequest;
 use zz_core::vim::editor::{Editing, Editor, Pressed, Taken};
 
+use self::body::Body;
 use crate::find_bar::FindBarView;
 use crate::host::{Host, SessionText, TextVersion, WriteWatches};
 use crate::notices::{Notices, Shown};
@@ -102,8 +104,8 @@ pub struct TextTab {
     status: status_bar::Counted,
     /// 検索・置換バー
     find: FindBarView,
-    /// 本文の場所に出すもの（本文の画面か、その上に重ねたプレビュー）
-    body: preview::Body,
+    /// 本文の場所に出すもの（本文の画面・その上に重ねたプレビュー・表）
+    body: Body,
     /// 今の世代の全文の写し（全文を 1 つの文字列で使う処理は、ここから借りる）
     text_copy: text_copy::TextCopy,
     /// ファイルか、差分の一覧か（[`diff_listing`]）
@@ -268,7 +270,7 @@ impl TextTab {
             running_command: None,
             status: status_bar::Counted::default(),
             find,
-            body: preview::Body::Text,
+            body: Body::Text,
             text_copy: text_copy::TextCopy::default(),
             role: diff_listing::Role::File,
             git: git::Git::default(),
@@ -656,13 +658,12 @@ impl Render for TextTab {
         };
         let body = self.with_key_guide(body, window, cx);
         let element = crate::view_toggles::on_view_toggles(div(), Self::send_document, cx);
-        // プレビューのときだけ効くショートカット（コピー・すべてを選ぶ）のための文脈
-        let element = if self.shows_preview() {
-            element.key_context(crate::actions::PREVIEW_CONTEXT)
-        } else {
-            element
+        let element = match self.body {
+            Body::Text => element,
+            // プレビューのときだけ効くショートカット（コピー・すべてを選ぶ）のための文脈
+            Body::Preview(_) => element.key_context(crate::actions::PREVIEW_CONTEXT),
+            Body::Table(_) => self.with_table_root(element, cx),
         };
-        let element = self.with_table_root(element, cx);
         let element = crate::table_pane::with_table_actions(element, cx);
         Self::with_edit_actions(element, cx)
             .on_action(cx.listener(Self::toggle_preview))
