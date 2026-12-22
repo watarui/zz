@@ -56,14 +56,16 @@ use crate::command::CommandId;
 use crate::config::{EscapeSequence, KeyStyle};
 use crate::i18n::Message;
 use crate::key::{KeyInput, Millis};
+use crate::mode::ModeKind;
+use crate::next::command::PutSide;
+use crate::next::keymap::Keymap;
 use crate::sheet::edit::{Sort, SortKeys};
 use crate::sheet::shown::Shown;
 use crate::sheet::sort_query::Sorted;
 use crate::sheet::{CellPos, Quotes, Rect, Sheet};
 use crate::transform::edit::TextEdit;
 use crate::user_text::UserText;
-use crate::vim::keymap::{self, Binding, Leader, PutSide};
-use crate::vim::{ModeKind, TabRequest};
+use crate::vim::TabRequest;
 pub use actions::SortJob;
 use actions::Sorting;
 
@@ -76,10 +78,9 @@ use vim_keys::Pending;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Settings {
     pub keymap: KeyStyle,
-    /// Vim のキーの割り当て（テキストの Vim と同じ表。表では読み替えて使う）
-    pub bindings: &'static [Binding],
-    /// `<Leader>` とそのあとのキー（テキストの Vim と同じ。既定は使わない）
-    pub leader: Leader,
+    /// Vim のキーの割り当て（テキストの Vim と同じ表。表では読み替えて使う）と、`<Leader>` とそのあとのキー（既定は
+    /// 使わない）
+    pub vim_keys: Keymap,
     /// セルを書いている途中から抜ける 2 文字（`jk` など。Vim のキーのときだけ。2 文字目を待つ時間は
     /// [`ESCAPE_TIMEOUT_MS`](crate::vim::ESCAPE_TIMEOUT_MS)）
     pub escape_sequences: Vec<EscapeSequence>,
@@ -89,8 +90,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             keymap: KeyStyle::Vim,
-            bindings: keymap::VIM,
-            leader: Leader::default(),
+            vim_keys: Keymap::default(),
             escape_sequences: vec![EscapeSequence::new('j', 'k'), EscapeSequence::new('k', 'j')],
         }
     }

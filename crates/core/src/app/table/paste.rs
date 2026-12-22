@@ -6,9 +6,9 @@ use std::iter;
 use super::operator::{REPORT, Register};
 use super::sync::After;
 use super::{Mode, Notice, Selection, Step, insert_at};
+use crate::next::command::PutSide;
 use crate::sheet::{CellPos, Rect, edit};
 use crate::transform::edit::TextEdit;
-use crate::vim::keymap::PutSide;
 
 /// 値がちょうど 1 つならその値（範囲をその値で埋める）
 fn single_value(values: &[Vec<String>]) -> Option<&str> {

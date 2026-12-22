@@ -1,12 +1,12 @@
-//! Vim のキー。テキストの Vim と同じキーの割り当ての表（[`crate::vim::keymap`]。設定の
-//! [`Settings::bindings`](super::Settings::bindings)）を引き、割り当て先（テキストの言葉: 語・行・文字）を
+//! Vim のキー。テキストの Vim と同じキーの割り当ての表（[`crate::next::keymap`]。設定の
+//! [`Settings::vim_keys`](super::Settings::vim_keys)）を引き、割り当て先（テキストの言葉: 語・行・文字）を
 //! 表の言葉（[`TableMeaning`]: セル・行）に読み替える（[`translated`]）。表に専用の割り当ての表はないので、
 //! 割り当てを替えれば表のキーも変わり、`gt` `gT` も同じ `g` の行から、`]b` `[b` も同じ `]` `[` の行から効く。
 //!
 //! 回数・オペレータ（`d` `y` `c`）・前置き（`g` `]` `[`）は [`Pending`] に貯める。読み替えられない
 //! 割り当て先（テキストオブジェクト・`z` `Z`・語の終わりへ戻るなど）は受け付けず、打ちかけを捨てる。テキストで次の 1 文字を
-//! 待つキー（`q` `@` `"` `m` `'` `` ` `` `f` `F` `t` `T` `r`）は、受けて次の 1 文字も捨てる（[`Skip`]。捨てた文字で
-//! セルを書き始めない）。
+//! 待つキー（`q` `@` `"` `m` `'` `` ` `` `f` `F` `t` `T` `r`）は、受けて次の 1 文字も捨てる（[`Pending::skip`]。捨てた
+//! 文字でセルを書き始めない）。
 //! 読み替えると今の表の動きと違ってしまう少しのキーは、表を引く前に見る（[`meaning`]）。
 //!
 //! キーガイド（[`Table::key_guide`]。`guide`）も同じ表から作り、読み替えられる行だけを出す。
@@ -20,14 +20,15 @@ use super::motion::{Motion, column_of, first_row, last_row};
 use super::operator::Operator;
 use super::{Caret, FindRequest, Mode, Notice, Selection, Shape, Step, Table, TableEffect};
 use crate::command::CommandId;
-use crate::key::{Key, KeyInput, MAX_COUNT, Modifier};
+use crate::key::{Key, KeyInput, MAX_COUNT, Modifier, VimKey};
+use crate::next::command::{
+    self, CommandKind, CommandLineKind, InsertAt, Operation, PageSize, Put, PutCursor, PutSide,
+    Scroll, TabMove, Target, VisualKind, Way,
+};
+use crate::next::keymap::{Bound, CharCommand, Keymap, Lead, Place};
 use crate::pattern::Direction;
 use crate::sheet::{CellPos, Rect};
-use crate::vim::CommandLineKind;
-use crate::vim::keymap::{
-    self, Binding, Bound, CharCommand, CharFind, CharFindStop, InsertAt, KeyCommand, Lead, Leader,
-    MarkJump, PutSide, TabMove, VimKey, VisualKind,
-};
+use crate::vim::{self, TabRequest};
 
 /// 入力途中のキー（`2d3` `dg` など）
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -37,64 +38,22 @@ pub(super) struct Pending {
     operator: Option<(Operator, Option<usize>)>,
     /// 前置き（表で待つのは `g` `]` `[` `<Leader>`）
     lead: Option<Lead>,
-    /// 捨てるために待っている次の 1 文字
-    skip: Option<Skip>,
+    /// 次の 1 文字を捨てるために待っているキー（`qa` `@a` `ra` の `a` でセルを書き始めない）。表にはマクロの記録と
+    /// 再生・選べるレジスタ・印・セルの中の文字を探す動きがない
+    skip: Option<CharCommand>,
 }
 
-/// 受け付けずに捨てるために待つ、次の 1 文字（テキストの Vim で次の 1 文字を待つキーのあと。`qa` `@a` `ra` の `a` で
-/// セルを書き始めない）
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Skip {
-    /// `q` のあとのマクロのレジスタ（表ではマクロを記録できない）
-    MacroRegister,
-    /// 1 文字を待つキー（`@` `"` `m` `'` `` ` `` `f` `F` `t` `T` `r`）のあとの 1 文字。表にはマクロの再生・選べる
-    /// レジスタ・印・セルの中の文字を探す動きがない
-    CharOf(CharCommand),
-}
-
-impl Skip {
-    /// 待っている間にステータスバーに出すキー（既定の割り当ての字）
-    const fn key(self) -> char {
-        match self {
-            Self::MacroRegister => 'q',
-            Self::CharOf(command) => match command {
-                CharCommand::Replace => 'r',
-                CharCommand::Find(CharFind {
-                    direction: Direction::Forward,
-                    stop: CharFindStop::On,
-                }) => 'f',
-                CharCommand::Find(CharFind {
-                    direction: Direction::Backward,
-                    stop: CharFindStop::On,
-                }) => 'F',
-                CharCommand::Find(CharFind {
-                    direction: Direction::Forward,
-                    stop: CharFindStop::Before,
-                }) => 't',
-                CharCommand::Find(CharFind {
-                    direction: Direction::Backward,
-                    stop: CharFindStop::Before,
-                }) => 'T',
-                CharCommand::SetMark => 'm',
-                CharCommand::JumpMark(MarkJump::Line) => '\'',
-                CharCommand::JumpMark(MarkJump::Exact) => '`',
-                CharCommand::Record => 'q',
-                CharCommand::Play => '@',
-                CharCommand::Register => '"',
-            },
-        }
-    }
-
-    /// 捨てたときの知らせ。マクロ（`q` `@`）だけ知らせる（表にはキーを打ち直す再生がなく、記録・再生したつもりで
-    /// 続けないように）。ほかは知らせない（受け付けないほかのキーと同じ。効かないことがすぐ見える）
-    fn notice(self) -> Option<Notice> {
-        match self {
-            Self::MacroRegister | Self::CharOf(CharCommand::Record) => {
-                Some(Notice::NoMacroRecording)
-            }
-            Self::CharOf(CharCommand::Play) => Some(Notice::NoMacroPlaying),
-            Self::CharOf(_) => None,
-        }
+/// `command` のあとの 1 文字を捨てたときの知らせ。マクロ（`q` `@`）だけ知らせる（表にはキーを打ち直す再生がなく、
+/// 記録・再生したつもりで続けないように）。ほかは知らせない（受け付けないほかのキーと同じ。効かないことがすぐ見える）
+const fn skip_notice(command: CharCommand) -> Option<Notice> {
+    match command {
+        CharCommand::Record => Some(Notice::NoMacroRecording),
+        CharCommand::Play => Some(Notice::NoMacroPlaying),
+        CharCommand::Replace
+        | CharCommand::Find(_)
+        | CharCommand::SetMark
+        | CharCommand::JumpMark(_)
+        | CharCommand::Register => None,
     }
 }
 
@@ -131,8 +90,8 @@ enum TableMeaning {
     Tab(TabMove),
     /// アプリのコマンドを呼ぶ（`<Leader>` のあとのキー）
     App(CommandId),
-    /// 次の 1 文字を待って捨てる（`q` `@` などテキストで次の 1 文字を待つキー。[`Skip`]）
-    Skip(Skip),
+    /// 次の 1 文字を待って捨てる（`q` `@` などテキストで次の 1 文字を待つキー）
+    Skip(CharCommand),
 }
 
 /// オペレータを当てる範囲
@@ -164,13 +123,20 @@ enum Span {
 }
 
 /// テキストの割り当て先を、表の言葉に読み替える。`None` は表では受け付けないキー（キーガイドにも出さない）
-fn translated(bound: Bound, place: keymap::Place) -> Option<TableMeaning> {
-    use keymap::Place::{AfterOperator, Normal, Visual};
+fn translated(bound: Bound, place: Place) -> Option<TableMeaning> {
+    use Place::{AfterOperator, Normal, Visual};
     match (bound, place) {
         (Bound::Motion(motion), AfterOperator(operator)) => {
             Some(TableMeaning::Apply(Operator::of(operator)?, reach(motion)?))
         }
-        (Bound::Motion(motion), Normal | Visual) => moved(motion).map(TableMeaning::Move),
+        // 直前の検索を繰り返すキーは、検索バーに頼む
+        (Bound::Motion(command::Motion::SearchAgain(way)), Normal | Visual(_)) => {
+            Some(TableMeaning::Find(match way {
+                Way::Same => FindRequest::Next,
+                Way::Reversed => FindRequest::Previous,
+            }))
+        }
+        (Bound::Motion(motion), Normal | Visual(_)) => moved(motion).map(TableMeaning::Move),
         // 同じオペレータを重ねたら行（`dd` `yy`）。`cc` はセルを書き直す
         (Bound::Operator(operator), AfterOperator(pending)) if operator == pending => {
             let operator = Operator::of(operator)?;
@@ -181,137 +147,155 @@ fn translated(bound: Bound, place: keymap::Place) -> Option<TableMeaning> {
             Some(TableMeaning::Apply(operator, span))
         }
         (Bound::Operator(operator), Normal) => Operator::of(operator).map(TableMeaning::Operator),
-        (Bound::Operator(operator), Visual) => Some(TableMeaning::Apply(
+        (Bound::Operator(operator), Visual(_)) => Some(TableMeaning::Apply(
             Operator::of(operator)?,
             Span::Selection,
         )),
-        (Bound::Lead(Lead::G), _) => Some(TableMeaning::Lead(Lead::G)),
         // `]` `[` も `g` と同じく次のキーまで読む。そのあとで表が受けるのは、Normal のタブを選ぶキー
         // （`]b` `[b` `]B` `[B`）だけ
-        (Bound::Lead(lead @ Lead::Bracket(_)), _) => Some(TableMeaning::Lead(lead)),
-        // `<Leader>` とそのあとのキーは、テキストと同じ（Normal・Visual だけ）
-        (Bound::Lead(Lead::Leader), Normal | Visual) => Some(TableMeaning::Lead(Lead::Leader)),
-        (Bound::App(command), Normal | Visual) => Some(TableMeaning::App(command)),
+        (Bound::Lead(lead @ (Lead::G | Lead::Bracket(_))), _) => Some(TableMeaning::Lead(lead)),
         (Bound::Command(command), Normal) => normal_command(command),
-        (Bound::Command(command), Visual) => visual_command(command),
+        (Bound::Command(command), Visual(_)) => visual_command(command),
         // 1 文字待ちは、どこでも次の 1 文字を待って捨てる（オペレータのあとの `f` `'` は、オペレータも捨てる）
-        (Bound::Char(command), _) => Some(TableMeaning::Skip(Skip::CharOf(command))),
-        // オペレータのあとは、範囲を決めるキー（と `g` `]` `[`）だけ。ほかの前置き・テキストオブジェクトは使わない
-        (
-            Bound::Operator(_) | Bound::Command(_) | Bound::App(_) | Bound::Lead(Lead::Leader),
-            AfterOperator(_),
-        )
-        | (Bound::Lead(Lead::Z | Lead::Scroll) | Bound::TextObject(_), _) => None,
+        (Bound::Wait(command), _) => Some(TableMeaning::Skip(command)),
+        // オペレータのあとは、範囲を決めるキー（と `g` `]` `[`）だけ。ほかの前置き・テキストオブジェクト・範囲の形を
+        // 決めるキーは使わない。`<Leader>` は割り当ての表にない（[`meaning`]）
+        (Bound::Operator(_) | Bound::Command(_), AfterOperator(_))
+        | (
+            Bound::Lead(Lead::Z | Lead::Scroll | Lead::Leader) | Bound::Object(_) | Bound::Force(_),
+            _,
+        ) => None,
     }
 }
 
 /// Normal・Visual のモーション → カーソルの動き。セルには単語も WORD もないので、`w` `W` と語の終わりへの `e` `E` は
 /// 次のセル、`b` `B` は前のセル
-const fn moved(motion: keymap::Motion) -> Option<Motion> {
-    use keymap::Motion as M;
+const fn moved(motion: command::Motion) -> Option<Motion> {
+    use command::Motion as M;
     Some(match motion {
         M::Left => Motion::Left,
         M::Right => Motion::Right,
         M::Up => Motion::Up,
         M::Down => Motion::Down,
-        M::WordForward { .. } | M::WordEnd { .. } => Motion::NextCell,
-        M::WordBackward { .. } => Motion::PreviousCell,
+        M::WordForward(_) | M::WordEnd(_) => Motion::NextCell,
+        M::WordBackward(_) => Motion::PreviousCell,
         M::LineStart | M::FirstNonBlank => Motion::RowStart,
         M::LineEnd => Motion::RowEnd,
         M::Column => Motion::Column,
-        M::FirstLine(_) => Motion::FirstRow,
-        M::LastLine(_) => Motion::LastRow,
+        M::FirstLine => Motion::FirstRow,
+        M::LastLine => Motion::LastRow,
         _ => return None,
     })
 }
 
 /// オペレータのあとのモーション → オペレータを当てる範囲（`w` `W` `e` `E` は右のセル。`b` `B` は受け付けない）
-const fn reach(motion: keymap::Motion) -> Option<Span> {
-    use keymap::Motion as M;
+const fn reach(motion: command::Motion) -> Option<Span> {
+    use command::Motion as M;
     Some(match motion {
-        M::Right | M::WordForward { .. } | M::WordEnd { .. } => Span::Cells,
+        M::Right | M::WordForward(_) | M::WordEnd(_) => Span::Cells,
         M::LineEnd => Span::RowEnd,
         M::Column => Span::ToColumn,
         M::Down => Span::Down,
         M::Up => Span::Up,
-        M::LastLine(_) => Span::ToLastRow,
-        M::FirstLine(_) => Span::ToFirstRow,
+        M::LastLine => Span::ToLastRow,
+        M::FirstLine => Span::ToFirstRow,
         _ => return None,
     })
 }
 
 /// Normal のコマンド
-fn normal_command(command: KeyCommand) -> Option<TableMeaning> {
+fn normal_command(command: CommandKind) -> Option<TableMeaning> {
     Some(match command {
-        KeyCommand::Insert(InsertAt::Cursor | InsertAt::FirstNonBlank) => {
+        CommandKind::Insert(InsertAt::Cursor | InsertAt::FirstNonBlank) => {
             TableMeaning::Edit(Caret::Start)
         }
-        KeyCommand::Insert(InsertAt::After | InsertAt::LineEnd) => TableMeaning::Edit(Caret::End),
-        KeyCommand::OpenLine(direction) => TableMeaning::OpenRow(side(direction)),
-        KeyCommand::Operate(keymap::Operator::Change, _)
-        | KeyCommand::OperateLines(keymap::Operator::Change) => {
-            TableMeaning::Apply(Operator::Change, Span::Cell)
+        CommandKind::Insert(InsertAt::After | InsertAt::LineEnd) => TableMeaning::Edit(Caret::End),
+        CommandKind::OpenLine(direction) => TableMeaning::OpenRow(side(direction)),
+        CommandKind::Operate(Operation {
+            operator, target, ..
+        }) => {
+            let operator = Operator::of(operator)?;
+            let span = match (operator, target) {
+                (Operator::Change, _) => Span::Cell,
+                // オペレータのあとのモーションと同じく読む（`x` は `dl` で右のセル、`D` は `d$`。`X` は `dh` で
+                // 受け付けない）
+                (Operator::Delete, Target::Motion(motion)) => reach(motion)?,
+                // 表では行をヤンクする（テキストの `Y` は `y$`）
+                (Operator::Yank, Target::Motion(command::Motion::LineEnd)) => Span::Rows,
+                _ => return None,
+            };
+            TableMeaning::Apply(operator, span)
         }
-        // オペレータのあとのモーションと同じく読む（`x` は `dl` で右のセル、`D` は `d$`。`X` は `dh` で受け付けない）
-        KeyCommand::Operate(keymap::Operator::Delete, motion) => {
-            TableMeaning::Apply(Operator::Delete, reach(motion)?)
-        }
-        // 表では行をヤンクする（テキストの `Y` は `y$`）
-        KeyCommand::Operate(keymap::Operator::Yank, keymap::Motion::LineEnd) => {
-            TableMeaning::Apply(Operator::Yank, Span::Rows)
-        }
-        KeyCommand::Put(side) => TableMeaning::Paste(side),
-        KeyCommand::Undo => TableMeaning::Undo,
+        CommandKind::Put(Put {
+            side,
+            cursor: PutCursor::OnText,
+        }) => TableMeaning::Paste(side),
+        CommandKind::Undo => TableMeaning::Undo,
         other => return either_command(other),
     })
 }
 
 /// Visual のコマンド（オペレータを当てるものは、選んでいる範囲に当てる。選んだ行全体にヤンクする `Y` だけは、
 /// 表の Normal の `Y` と同じく行をコピーする）
-fn visual_command(command: KeyCommand) -> Option<TableMeaning> {
+fn visual_command(command: CommandKind) -> Option<TableMeaning> {
     Some(match command {
-        KeyCommand::SwapVisualEnds => TableMeaning::SwapEnds,
-        KeyCommand::VisualLines {
-            operator: keymap::Operator::Yank,
-            ..
-        } => TableMeaning::Apply(Operator::Yank, Span::SelectedRows),
-        KeyCommand::Operate(operator, _)
-        | KeyCommand::OperateLines(operator)
-        | KeyCommand::VisualLines { operator, .. } => {
-            TableMeaning::Apply(Operator::of(operator)?, Span::Selection)
+        CommandKind::SwapEnds(_) => TableMeaning::SwapEnds,
+        CommandKind::Operate(Operation {
+            operator, target, ..
+        }) => {
+            let operator = Operator::of(operator)?;
+            let span = match (operator, target) {
+                (Operator::Yank, Target::SelectedLines(_)) => Span::SelectedRows,
+                _ => Span::Selection,
+            };
+            TableMeaning::Apply(operator, span)
         }
-        KeyCommand::Put(_) => TableMeaning::PasteOver,
+        CommandKind::Put(Put {
+            cursor: PutCursor::OnText,
+            ..
+        }) => TableMeaning::PasteOver,
         other => return either_command(other),
     })
 }
 
 /// Normal でも Visual でも同じ意味のコマンド
-const fn either_command(command: KeyCommand) -> Option<TableMeaning> {
+const fn either_command(command: CommandKind) -> Option<TableMeaning> {
     Some(match command {
         // `Ctrl-V`（矩形）も、表ではセルの範囲
-        KeyCommand::Visual(VisualKind::Char | VisualKind::Block) => {
+        CommandKind::Visual(VisualKind::Char | VisualKind::Block) => {
             TableMeaning::ToggleVisual(Shape::Cells)
         }
-        KeyCommand::Visual(VisualKind::Line) => TableMeaning::ToggleVisual(Shape::Rows),
-        KeyCommand::Redo => TableMeaning::Redo,
-        KeyCommand::SearchAgain { reversed: false } => TableMeaning::Find(FindRequest::Next),
-        KeyCommand::SearchAgain { reversed: true } => TableMeaning::Find(FindRequest::Previous),
+        CommandKind::Visual(VisualKind::Line) => TableMeaning::ToggleVisual(Shape::Rows),
+        CommandKind::Redo => TableMeaning::Redo,
         // `/` `?` は検索バーを開く（向きは検索バーで選ぶ）
-        KeyCommand::CommandLine(
+        CommandKind::CommandLine(
             CommandLineKind::SearchForward | CommandLineKind::SearchBackward,
+            _,
         ) => TableMeaning::Find(FindRequest::Open),
-        KeyCommand::CommandLine(CommandLineKind::Ex) => TableMeaning::CommandLine,
-        KeyCommand::ScrollPage { half, direction } => TableMeaning::Move(match (half, direction) {
-            (true, Direction::Forward) => Motion::HalfPageDown,
-            (true, Direction::Backward) => Motion::HalfPageUp,
-            (false, Direction::Forward) => Motion::PageDown,
-            (false, Direction::Backward) => Motion::PageUp,
-        }),
-        KeyCommand::Tab(tab) => TableMeaning::Tab(tab),
-        // 表にはキーを打ち直す再生（`.`・マクロ）がない
-        KeyCommand::ToggleRecording => TableMeaning::Skip(Skip::MacroRegister),
+        CommandKind::CommandLine(CommandLineKind::Ex, _) => TableMeaning::CommandLine,
+        CommandKind::Scroll(Scroll::Page { size, direction }) => {
+            TableMeaning::Move(match (size, direction) {
+                (PageSize::Half, Direction::Forward) => Motion::HalfPageDown,
+                (PageSize::Half, Direction::Backward) => Motion::HalfPageUp,
+                (PageSize::Full, Direction::Forward) => Motion::PageDown,
+                (PageSize::Full, Direction::Backward) => Motion::PageUp,
+            })
+        }
+        CommandKind::Tab(tab) => TableMeaning::Tab(tab),
         _ => return None,
     })
+}
+
+/// タブを選ぶキーの頼み。頼みの型は、Shell がテキストのタブの Vim から受けるものと同じ
+fn tab_requests(tab: TabMove, count: Option<usize>) -> Vec<TabRequest> {
+    use vim::keymap::TabMove as T;
+    let tab = match tab {
+        TabMove::Neighbor(direction) => T::Neighbor(direction),
+        TabMove::Cycle(direction) => T::Cycle(direction),
+        TabMove::End(direction) => T::End(direction),
+        TabMove::Alternate => T::Alternate,
+    };
+    vim::keymap::tab_requests(tab, count)
 }
 
 /// 行を入れる側（下に開く `o`（Forward）は後ろ）
@@ -322,24 +306,32 @@ const fn side(direction: Direction) -> PutSide {
     }
 }
 
-/// 前置き `lead` のあとで打った `ch` の、表での意味（`None` は受け付けない）。割り当ての表と `<Leader>` を
-/// テキストと同じく引いて（[`keymap::lookup_with`]）読み替える。読み替えると今の表の動きと違ってしまうキーだけは、
-/// ここで決める
-fn meaning(
-    bindings: &[Binding],
-    leader: &Leader,
-    lead: Option<Lead>,
-    ch: char,
-    place: keymap::Place,
-) -> Option<TableMeaning> {
-    let bound = keymap::lookup_with(bindings, leader, lead, VimKey::Char(ch), place)?;
+/// 前置き `lead` のあとで打った `ch` の、表での意味（`None` は受け付けない）。`<Leader>` とそのあとのキーは
+/// テキストと同じで（Normal・Visual だけ）、ほかは割り当ての表を引いて読み替える。読み替えると今の表の動きと違って
+/// しまうキーだけは、ここで決める
+fn meaning(keymap: &Keymap, lead: Option<Lead>, ch: char, place: Place) -> Option<TableMeaning> {
+    let key = VimKey::Char(ch);
+    if lead == Some(Lead::Leader) {
+        return keymap.leader.command(ch).map(TableMeaning::App);
+    }
+    let after_operator = matches!(place, Place::AfterOperator(_));
+    if lead.is_none() && !after_operator && keymap.leader.key == Some(key) {
+        return Some(TableMeaning::Lead(Lead::Leader));
+    }
+    let bound = keymap.lookup(lead, key, place)?;
     match (lead, ch, place, bound) {
         // 空白はテキストでは右へ動き、Visual の `R` はテキストでは選んだ行全体を書き換える。表ではどちらも何もしない
-        // （Visual の `X` `D` `C` `S` は選択に当てる。`<Leader>` にしたキーなら `<Leader>`）
-        (None, ' ', _, Bound::Motion(_))
-        | (None, 'R', keymap::Place::Visual, Bound::Command(_)) => None,
+        // （Visual の `X` `D` `C` `S` は選択に当てる）
+        (None, ' ', _, Bound::Motion(_)) | (None, 'R', Place::Visual(_), Bound::Command(_)) => None,
         _ => translated(bound, place),
     }
+}
+
+/// Ctrl と `ch` の、表での意味: 場所によらず、前置きのない Normal の行を引いて、その場所で読み替える
+fn control_meaning(keymap: &Keymap, ch: char, place: Place) -> Option<TableMeaning> {
+    keymap
+        .lookup(None, VimKey::Control(ch), Place::Normal)
+        .and_then(|bound| translated(bound, place))
 }
 
 /// 回数どうしを掛ける（`2d3d` は 6 行）
@@ -376,19 +368,20 @@ impl Table {
         }
         keys.extend(self.pending.count.map(|count| count.to_string()));
         keys.extend(self.pending.lead.map(Lead::key));
-        keys.extend(self.pending.skip.map(Skip::key));
+        keys.extend(self.pending.skip.map(CharCommand::key));
         keys
     }
 
-    /// キーを打つ場所（割り当ての表を引くときの場所）。セルを書いている途中は `None`
-    fn place(&self) -> Option<keymap::Place> {
+    /// キーを打つ場所（割り当ての表を引くときの場所。Visual は、行を選んでいても文字の Visual として引く）。セルを
+    /// 書いている途中は `None`
+    fn place(&self) -> Option<Place> {
         let operator = self.pending.operator.map(|(operator, _)| operator.vim());
         match (self.mode, operator) {
             (Mode::Normal | Mode::Visual { .. }, Some(operator)) => {
-                Some(keymap::Place::AfterOperator(operator))
+                Some(Place::AfterOperator(operator))
             }
-            (Mode::Normal, None) => Some(keymap::Place::Normal),
-            (Mode::Visual { .. }, None) => Some(keymap::Place::Visual),
+            (Mode::Normal, None) => Some(Place::Normal),
+            (Mode::Visual { .. }, None) => Some(Place::Visual(VisualKind::Char)),
             (Mode::Editing { .. }, _) => None,
         }
     }
@@ -424,13 +417,7 @@ impl Step<'_, '_> {
         let Some(place) = self.table.place() else {
             return false;
         };
-        let bound = keymap::lookup(
-            self.table.settings.bindings,
-            None,
-            VimKey::Control(ch),
-            keymap::Place::Normal,
-        );
-        let Some(key) = bound.and_then(|bound| translated(bound, place)) else {
+        let Some(key) = control_meaning(&self.table.settings.vim_keys, ch, place) else {
             return false;
         };
         self.run(
@@ -449,7 +436,7 @@ impl Step<'_, '_> {
         // 待っていた 1 文字を受けたとき）
         if let Some(skip) = pending.skip {
             self.table.pending = Pending::default();
-            if let Some(notice) = skip.notice() {
+            if let Some(notice) = skip_notice(skip) {
                 self.notify(notice);
             }
             return;
@@ -467,10 +454,11 @@ impl Step<'_, '_> {
             }
             _ => {}
         }
-        let settings = &self.table.settings;
-        let found = self.table.place().and_then(|place| {
-            meaning(settings.bindings, &settings.leader, pending.lead, ch, place)
-        });
+        let keymap = &self.table.settings.vim_keys;
+        let found = self
+            .table
+            .place()
+            .and_then(|place| meaning(keymap, pending.lead, ch, place));
         match found {
             Some(key) => self.run(key, pending),
             None => self.table.pending = Pending::default(),
@@ -532,7 +520,7 @@ impl Step<'_, '_> {
             // テキストと同じく、Visual なら選択をやめてから移る
             TableMeaning::Tab(tab) => {
                 self.collapse();
-                let requests = keymap::tab_requests(tab, count);
+                let requests = tab_requests(tab, count);
                 self.out.extend(requests.into_iter().map(TableEffect::Tabs));
             }
             // テキストと同じく、Visual の選択はそのまま

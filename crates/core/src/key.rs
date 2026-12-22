@@ -40,7 +40,7 @@ pub enum Modifier {
     Primary,
 }
 
-/// 文字のキー 1 つ（修飾なしか Ctrl 付き）。Vim のキーの割り当ての表（[`crate::vim::keymap`]）で引くキー
+/// 文字のキー 1 つ（修飾なしか Ctrl 付き）。Vim のキーの割り当ての表（[`crate::next::keymap`]）で引くキー
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum VimKey {
     Char(char),

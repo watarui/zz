@@ -2,8 +2,8 @@
 
 use super::sync::After;
 use super::{Caret, Mode, Notice, Selection, Shape, Step};
+use crate::next::command;
 use crate::sheet::{CellPos, edit};
-use crate::vim;
 
 /// これより多い行をヤンク・削除・貼り付けしたら知らせる（Vim の `report` と同じ）
 pub(super) const REPORT: usize = 2;
@@ -18,8 +18,8 @@ pub(super) enum Operator {
 
 impl Operator {
     /// Vim のオペレータから（表で使わないもの（字下げ・大文字小文字）は `None`）
-    pub(super) const fn of(operator: vim::keymap::Operator) -> Option<Self> {
-        use vim::keymap::Operator as Vim;
+    pub(super) const fn of(operator: command::Operator) -> Option<Self> {
+        use command::Operator as Vim;
         match operator {
             Vim::Delete => Some(Self::Delete),
             Vim::Yank => Some(Self::Yank),
@@ -30,15 +30,13 @@ impl Operator {
             | Vim::Uppercase
             | Vim::ToggleCase
             | Vim::Rot13
-            | Vim::Format
-            | Vim::FormatKeepCursor
             | Vim::Comment => None,
         }
     }
 
     /// 同じ Vim のオペレータ（割り当ての表を引く場所・打ちかけのキーの書き方）
-    pub(super) const fn vim(self) -> vim::keymap::Operator {
-        use vim::keymap::Operator as Vim;
+    pub(super) const fn vim(self) -> command::Operator {
+        use command::Operator as Vim;
         match self {
             Self::Delete => Vim::Delete,
             Self::Yank => Vim::Yank,

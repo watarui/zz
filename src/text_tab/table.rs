@@ -27,9 +27,10 @@ use zz_core::command::CommandId;
 use zz_core::config::{AppConfig, KeyStyle};
 use zz_core::i18n::Message;
 use zz_core::key::{Key, KeyInput};
+use zz_core::next::keymap::Keymap;
 use zz_core::text::Selections;
 use zz_core::transform::edit::TextEdit;
-use zz_core::vim::{self, TabRequest};
+use zz_core::vim::TabRequest;
 
 use super::preview::Body;
 use super::{TextTab, TextTabEvent};
@@ -199,9 +200,10 @@ impl TableOwner for TextTab {
     fn table_settings(&self) -> Settings {
         Settings {
             keymap: self.config.keymap,
-            // テキストの Vim（`Document::vim_settings`）と同じ割り当て
-            bindings: vim::keymap::VIM,
-            leader: crate::registry::leader(&self.config),
+            vim_keys: Keymap {
+                leader: crate::registry::leader(&self.config),
+                ..Keymap::default()
+            },
             escape_sequences: self.config.vim.escape_sequences.clone(),
         }
     }

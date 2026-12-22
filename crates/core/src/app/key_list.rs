@@ -11,8 +11,10 @@ use crate::app::double_shift;
 use crate::command::CommandId;
 use crate::config::{KeysConfig, VimConfig};
 use crate::i18n::fill;
+use crate::key::VimKey;
+use crate::next::command::{Operator, VisualKind};
 use crate::next::ex_catalog::EX_COMMANDS;
-use crate::vim::keymap::{self, Binding, Bound, Lead, Leader, Operator, Place, VimKey, key_name};
+use crate::next::keymap::{self, Binding, Bound, Lead, Leader, Place, key_name};
 
 /// アプリのショートカット 1 つ（Shell がコマンドの表と設定から作って渡す。Core は Action を知らない）
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -124,7 +126,7 @@ impl Doc {
     fn introduction(&mut self) {
         self.heading(1, "Keys");
         self.paragraph("Which key does what in zz. Made from the key tables of zz and the settings: in the app, the keys of your settings (rows changed from the defaults are marked); zz --keys prints the default keys.");
-        self.paragraph("Where: N = Normal, V = Visual, O = after an operator (d, c, y and so on).");
+        self.paragraph("Where: N = Normal, V = Visual, B = Visual Block only, O = after an operator (d, c, y and so on).");
     }
 
     /// 「Vim のキー」の章。`<Leader>` のキーがあれば「最初のキー」の頭に `<Leader>` の行を置き、そのキーの表の行からは
@@ -150,7 +152,7 @@ impl Doc {
                         code(&key_name(None, key)),
                         Some(key) != default_leader_key(),
                     ),
-                    places_letters(&[Place::Normal, Place::Visual]),
+                    places_letters(&[Place::Normal, Place::Visual(VisualKind::Char)]),
                     escape(keymap::describe(Bound::Lead(Lead::Leader))),
                 ]);
             }
@@ -162,7 +164,7 @@ impl Doc {
                         let places = typed_places(binding, leader);
                         (!places.is_empty()).then(|| {
                             vec![
-                                code(&key_name(binding.lead, binding.chord)),
+                                code(&key_name(binding.lead, binding.key)),
                                 places_letters(&places),
                                 escape(keymap::describe(binding.bound)),
                             ]
@@ -305,18 +307,24 @@ fn default_leader_key() -> Option<VimKey> {
     VimConfig::default().leader
 }
 
-/// 割り当ての表の行を打てる場所（Normal・Visual・オペレータのあとの順。オペレータのあとは `d` で代表する）:
+/// 割り当ての表の行を打てる場所（Normal・Visual・矩形の Visual・オペレータのあとの順。オペレータのあとは `d` で
+/// 代表する）。矩形の Visual は、矩形でだけ効く行のときに出す（ほかの Visual でも効くなら Visual で代表する）。
 /// `<Leader>` のキーの前置きのない行からは、`<Leader>` になる場所（Normal・Visual）を外す（残らなければ空）
 fn typed_places(binding: &Binding, leader: &Leader) -> Vec<Place> {
-    let all = [
+    const VISUAL: Place = Place::Visual(VisualKind::Char);
+    const BLOCK: Place = Place::Visual(VisualKind::Block);
+    let is_leader = binding.lead.is_none() && leader.key == Some(binding.key);
+    [
         Place::Normal,
-        Place::Visual,
+        VISUAL,
+        BLOCK,
         Place::AfterOperator(Operator::Delete),
-    ];
-    all.into_iter()
-        .filter(|&place| binding.places.contains(place))
-        .filter(|&place| binding.lead.is_some() || !leader.starts(binding.chord, place))
-        .collect()
+    ]
+    .into_iter()
+    .filter(|&place| binding.places.contains(place))
+    .filter(|&place| place != BLOCK || !binding.places.contains(VISUAL))
+    .filter(|place| !is_leader || matches!(place, Place::AfterOperator(_)))
+    .collect()
 }
 
 /// 場所の書き方（`N V O`）
@@ -325,7 +333,8 @@ fn places_letters(places: &[Place]) -> String {
         .iter()
         .map(|place| match place {
             Place::Normal => "N",
-            Place::Visual => "V",
+            Place::Visual(VisualKind::Block) => "B",
+            Place::Visual(VisualKind::Char | VisualKind::Line) => "V",
             Place::AfterOperator(_) => "O",
         })
         .collect::<Vec<_>>()
@@ -350,7 +359,7 @@ fn escape(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::vim::keymap::LeaderCommand;
+    use crate::next::keymap::LeaderCommand;
 
     fn shortcuts() -> Vec<AppCommandKeys> {
         vec![
@@ -454,9 +463,26 @@ mod tests {
         let text = key_list();
         let vim = chapter(&text, "Vim keys");
         for binding in keymap::VIM {
-            let key = code(&key_name(binding.lead, binding.chord));
+            let key = code(&key_name(binding.lead, binding.key));
             assert!(vim.contains(&format!("| {key} |")), "{key}");
         }
+    }
+
+    /// 矩形の Visual だけで効くキーは、ほかの場所の同じキーと別の行に出る
+    #[test]
+    fn keys_only_for_visual_block_have_their_own_row() {
+        let text = key_list();
+        let rows: Vec<Vec<String>> = rows(chapter(&text, "Vim keys"))
+            .into_iter()
+            .filter(|row| row[0] == "`I`")
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                ["`I`", "N", "Insert at the first non-blank character"],
+                ["`I`", "B", "Insert on every line of the block"],
+            ]
+        );
     }
 
     /// どの Ex コマンドも、「Ex コマンド」の章に出る

@@ -39,14 +39,14 @@ use crate::encoding::{
     DecodedFile, DefaultLineEndings, EncodeError, LineEnding, OriginalLineEndings, SaveLineEndings,
     TextEncoding,
 };
+use crate::next::keymap::Leader;
 use crate::sheet::Delimiter;
 use crate::sheet::line_endings::{self, Judged};
 use crate::syntax::{Language, Languages};
 use crate::text::history::Revision;
 use crate::text::{EmptiedNewline, StringText, TextSource, floor_char_boundary, line_end};
 use crate::user_text::{UserPath, UserText};
-use crate::vim::keymap::{self, Leader};
-use crate::vim::{Overwrite, Settings, Toggle, VimOption};
+use crate::vim::{self, Overwrite, Settings, Toggle, VimOption};
 
 /// 文書の置き場所
 #[derive(Clone, PartialEq, Eq)]
@@ -1246,8 +1246,19 @@ impl Document {
             escape_sequences: config.vim.escape_sequences.clone(),
             shift_width: self.tab_width(config),
             clipboard: config.vim.clipboard,
-            bindings: keymap::VIM,
-            leader,
+            bindings: vim::keymap::VIM,
+            leader: vim::keymap::Leader {
+                key: leader.key,
+                commands: leader
+                    .commands
+                    .into_iter()
+                    .map(|command| vim::keymap::LeaderCommand {
+                        key: command.key,
+                        command: command.command,
+                        label: command.label,
+                    })
+                    .collect(),
+            },
             lists: self.language.lists(),
             file_name: self.path().map(|path| path.display().to_string()),
             line_comment: self.language.line_comment().map(str::to_string),

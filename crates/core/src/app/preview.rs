@@ -31,10 +31,10 @@ pub mod location;
 use std::borrow::Cow;
 
 use crate::command::CommandId;
-use crate::key::{Key, KeyInput, Modifier, Reaction};
+use crate::key::{Key, KeyInput, Modifier, Reaction, VimKey};
+use crate::next::guide::{self, GuideEntry, GuideSection, KeyGuide};
+use crate::next::keymap::{self, Leader};
 use crate::pattern::Direction;
-use crate::vim::keymap::{self, Leader, VimKey};
-use crate::vim::{GuideEntry, GuideSection, KeyGuide, Place, Waiting, overview};
 
 /// 表（[`KEYS`]）での `<Leader>` の書き方
 pub const LEADER_KEY: &str = "<Leader>";
@@ -224,7 +224,7 @@ pub fn key_guide_overview() -> KeyGuide {
             title: "Markdown preview",
             entries,
         }],
-        note: Some(overview::CLOSING),
+        note: Some(guide::CLOSING),
         ..KeyGuide::listing(Vec::new(), None)
     }
 }
@@ -302,15 +302,15 @@ impl PreviewKeys {
     pub fn handle(&mut self, input: KeyInput, leader: &Leader) -> Reaction<PreviewEffect> {
         let lead = std::mem::take(&mut self.lead);
         let plain = match (input.modifier, input.key) {
-            (Modifier::None, Key::Char(ch)) => Some(VimKey::Char(ch)),
+            (Modifier::None, Key::Char(ch)) => Some(ch),
             _ => None,
         };
         if lead == Lead::Leader {
             // 割り当てのないキー（Esc も）は、打ちかけの `<Leader>` をやめるだけ
-            let command = plain.and_then(|chord| leader.command(chord));
+            let command = plain.and_then(|ch| leader.command(ch));
             return Reaction::Handled(command.map(PreviewEffect::RunApp).into_iter().collect());
         }
-        if plain.is_some_and(|chord| leader.starts(chord, Place::Normal)) {
+        if plain.is_some_and(|ch| leader.key == Some(VimKey::Char(ch))) {
             self.lead = Lead::Leader;
             return Reaction::Handled(Vec::new());
         }
@@ -321,9 +321,7 @@ impl PreviewKeys {
         {
             return Reaction::Handled(vec![effect]);
         }
-        if plain == Some(VimKey::Char('g'))
-            && row_keys().any(|key| after_g_name(key.name).is_some())
-        {
+        if plain == Some('g') && row_keys().any(|key| after_g_name(key.name).is_some()) {
             self.lead = Lead::G;
             return Reaction::Handled(Vec::new());
         }
@@ -337,23 +335,15 @@ impl PreviewKeys {
         }
     }
 
-    /// 続きのキーを待っているなら、その待ち（`g` と `<Leader>` のあと。キーガイドを出すまでの間はテキストと同じ）
-    #[must_use]
-    pub const fn waiting(self) -> Option<Waiting> {
-        match self.lead {
-            Lead::None => None,
-            Lead::G => Some(Waiting::G(Place::Normal)),
-            Lead::Leader => Some(Waiting::Leader(Place::Normal)),
-        }
-    }
-
-    /// 今の待ちで出すキーガイド（`g` のあとに打てるキーか、`<Leader>` のあとのコマンド）
+    /// 続きのキーを待っているなら、そのキーガイド（`g` のあとに打てるキーか、`<Leader>` のあとのコマンド）
     #[must_use]
     pub fn key_guide(self, leader: &Leader) -> Option<KeyGuide> {
-        match self.waiting()? {
-            Waiting::G(_) => Some(KeyGuide::listing(after_g(), None)),
-            waiting => Some(waiting.guide(&[], leader)),
-        }
+        let entries = match self.lead {
+            Lead::None => return None,
+            Lead::G => after_g(),
+            Lead::Leader => guide::leader_entries(leader),
+        };
+        Some(KeyGuide::listing(entries, None))
     }
 }
 
@@ -361,7 +351,7 @@ impl PreviewKeys {
 mod tests {
     use super::*;
     use crate::key::Millis;
-    use crate::vim::keymap::LeaderCommand;
+    use crate::next::keymap::LeaderCommand;
 
     fn key(key: Key) -> KeyInput {
         KeyInput::plain(key, Millis(0))
@@ -562,18 +552,16 @@ mod tests {
             rows.last(),
             Some(&(LEADER_KEY, "App commands, as in the text"))
         );
-        assert!(guide.entries.is_empty() && guide.contents.is_empty());
-        assert_eq!(guide.note, Some(overview::CLOSING));
+        assert_eq!(guide.entries, Vec::new());
+        assert_eq!(guide.note, Some(guide::CLOSING));
     }
 
     /// `g` を打つと待ちになり、キーガイドは `g`（先頭へ）だけ。そのキーを打つと先頭へ動き、待ちは消える
     #[test]
     fn the_key_guide_after_g_lists_what_follows_g() {
         let mut keys = PreviewKeys::default();
-        assert_eq!(keys.waiting(), None);
         assert_eq!(keys.key_guide(&leader()), None);
         press(&mut keys, key(Key::Char('g')));
-        assert_eq!(keys.waiting(), Some(Waiting::G(Place::Normal)));
         let guide = keys.key_guide(&leader()).expect("g を待っている");
         let rows: Vec<(&str, &str)> = guide
             .entries
@@ -582,12 +570,11 @@ mod tests {
             .collect();
         assert_eq!(rows, [("g", "Go to the top")]);
         assert_eq!(scrolls(&mut keys, key(Key::Char('g'))), Some(Scroll::Top));
-        assert_eq!(keys.waiting(), None);
         assert_eq!(keys.key_guide(&leader()), None);
         // ほかのキーでも待ちは消える
         press(&mut keys, key(Key::Char('g')));
         press(&mut keys, key(Key::Escape));
-        assert_eq!(keys.waiting(), None);
+        assert_eq!(keys.key_guide(&leader()), None);
     }
 
     /// アプリのショートカット（Cmd・Ctrl-Tab など）と、プレビューで使わないキーは渡す。`Ctrl-D` は Ctrl と `d` で、
@@ -627,7 +614,6 @@ mod tests {
             press(&mut keys, key(Key::Char(' '))),
             Reaction::Handled(Vec::new())
         );
-        assert_eq!(keys.waiting(), Some(Waiting::Leader(Place::Normal)));
         let guide = keys.key_guide(&leader()).expect("キーガイド");
         let listed: Vec<&str> = guide
             .entries
@@ -639,7 +625,7 @@ mod tests {
             press(&mut keys, key(Key::Char('k'))),
             Reaction::Handled(vec![PreviewEffect::RunApp(CommandId::ShowKeys)])
         );
-        assert_eq!(keys.waiting(), None);
+        assert_eq!(keys.key_guide(&leader()), None);
         press(&mut keys, key(Key::Char(' ')));
         assert_eq!(
             press(&mut keys, key(Key::Char('m'))),
@@ -649,7 +635,7 @@ mod tests {
         for other in [Key::Char('j'), Key::Escape] {
             press(&mut keys, key(Key::Char(' ')));
             assert_eq!(press(&mut keys, key(other)), Reaction::Handled(Vec::new()));
-            assert_eq!(keys.waiting(), None);
+            assert_eq!(keys.key_guide(&leader()), None);
         }
         // `<Leader>` を使わない設定なら、Space は受け取らない
         let mut keys = PreviewKeys::default();

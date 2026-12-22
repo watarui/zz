@@ -65,7 +65,7 @@ use zz_core::app::document::DocumentEvent;
 use zz_core::app::tabs::TabId;
 use zz_core::command::CommandId;
 use zz_core::config::AppConfig;
-use zz_core::vim::keymap::{Leader, LeaderCommand};
+use zz_core::next::keymap::{Leader, LeaderCommand};
 use zz_core::vim::{self, VimOption};
 
 // 表を短く書くため、キーの書き方と、タブの右クリックメニューでの見せ方の名前をそのまま使う

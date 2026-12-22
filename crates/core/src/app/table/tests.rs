@@ -12,12 +12,11 @@ use proptest::prelude::*;
 
 use super::*;
 use crate::command::CommandId;
-use crate::key::{Key, Modifier};
+use crate::key::{Key, Modifier, VimKey};
+use crate::next::keymap::{Binding, Leader, LeaderCommand, VIM};
 use crate::sheet::Delimiter;
 use crate::sheet::edit::{Order, SortKeys};
 use crate::sheet::filter::Filter;
-use crate::vim::keymap::{Leader, LeaderCommand, Operator as VimOperator, VimKey};
-use crate::vim::{Place, Waiting};
 
 struct Harness {
     table: Table,
@@ -1279,22 +1278,21 @@ fn guide_keys(table: &Harness) -> Vec<String> {
     })
 }
 
-/// `g` のあとのキーガイドは、表で受け付けるキーだけ（本文の Vim の `gu` `gj` などは出さない）。待ちは本文の Vim と同じ形
+/// `g` のあとのキーガイドは、表で受け付けるキーだけ（本文の Vim の `gu` `gj` などは出さない）
 #[test]
 fn g_hints_list_only_the_keys_the_table_takes() {
     let cases = [
-        ("g", Place::Normal, vec!["g", "t", "T"]),
-        ("2g", Place::Normal, vec!["g", "t", "T"]),
-        ("vg", Place::Visual, vec!["g", "t", "T"]),
-        ("Vg", Place::Visual, vec!["g", "t", "T"]),
-        ("dg", Place::AfterOperator(VimOperator::Delete), vec!["g"]),
-        ("yg", Place::AfterOperator(VimOperator::Yank), vec!["g"]),
-        ("cg", Place::AfterOperator(VimOperator::Change), vec!["g"]),
+        ("g", vec!["g", "t", "T"]),
+        ("2g", vec!["g", "t", "T"]),
+        ("vg", vec!["g", "t", "T"]),
+        ("Vg", vec!["g", "t", "T"]),
+        ("dg", vec!["g"]),
+        ("yg", vec!["g"]),
+        ("cg", vec!["g"]),
     ];
-    for (keys, place, listed) in cases {
+    for (keys, listed) in cases {
         let mut table = Harness::new(TABLE);
         table.keys(keys);
-        assert_eq!(table.table.waiting(), Some(Waiting::G(place)), "{keys}");
         assert_eq!(guide_keys(&table), listed, "{keys}");
     }
     // キーガイドの説明は本文の Vim と同じ文
@@ -1308,7 +1306,11 @@ fn g_hints_list_only_the_keys_the_table_takes() {
         .collect();
     assert_eq!(
         descriptions,
-        ["Go to the first line", "Next tab", "Previous tab"]
+        [
+            "Go to the first line (with a count, that line)",
+            "Next tab",
+            "Previous tab"
+        ]
     );
 }
 
@@ -1318,7 +1320,6 @@ fn hints_are_only_while_waiting() {
     for keys in ["", "2", "v", "i", "dz"] {
         let mut table = Harness::new(TABLE);
         table.keys(keys);
-        assert_eq!(table.table.waiting(), None, "{keys:?}");
         assert_eq!(table.table.key_guide(), None, "{keys:?}");
     }
 }
@@ -1337,19 +1338,14 @@ fn operator_hints_come_from_the_table_reading() {
         ("g", "More commands follow"),
     ];
     let cases = [
-        ("d", VimOperator::Delete, ("d", "The whole row")),
-        ("2d3", VimOperator::Delete, ("d", "The whole row")),
-        ("y", VimOperator::Yank, ("y", "The whole row")),
-        ("c", VimOperator::Change, ("c", "The cell")),
+        ("d", ("d", "The whole row")),
+        ("2d3", ("d", "The whole row")),
+        ("y", ("y", "The whole row")),
+        ("c", ("c", "The cell")),
     ];
-    for (keys, operator, doubled) in cases {
+    for (keys, doubled) in cases {
         let mut table = Harness::new(TABLE);
         table.keys(keys);
-        assert_eq!(
-            table.table.waiting(),
-            Some(Waiting::Operator(operator)),
-            "{keys}"
-        );
         let guide = table.table.key_guide().expect("キーガイド");
         let entries: Vec<(&str, &str)> = guide
             .entries
@@ -1652,13 +1648,16 @@ fn with_leader(key: char) -> Harness {
     let mut table = Harness::new(TABLE);
     table.table = Table::new(Settings {
         keymap: KeyStyle::Vim,
-        leader: Leader {
-            key: Some(VimKey::Char(key)),
-            commands: vec![LeaderCommand {
-                key: 'f',
-                command: CommandId::GoToFile,
-                label: "Go to File",
-            }],
+        vim_keys: Keymap {
+            leader: Leader {
+                key: Some(VimKey::Char(key)),
+                commands: vec![LeaderCommand {
+                    key: 'f',
+                    command: CommandId::GoToFile,
+                    label: "Go to File",
+                }],
+            },
+            ..Keymap::default()
         },
         ..Settings::default()
     });
@@ -1671,7 +1670,6 @@ fn with_leader(key: char) -> Harness {
 fn leader_runs_app_commands_in_the_table() {
     let mut table = with_leader(' ');
     table.keys(" ");
-    assert_eq!(table.table.waiting(), Some(Waiting::Leader(Place::Normal)));
     assert_eq!(table.table.pending_keys(), "<Leader>");
     assert_eq!(guide_keys(&table), ["f"]);
     table.keys("f");
@@ -1713,7 +1711,7 @@ fn leader_runs_app_commands_in_the_table() {
 fn leader_can_be_another_key_in_the_table() {
     let mut table = with_leader(',');
     table.keys(",");
-    assert_eq!(table.table.waiting(), Some(Waiting::Leader(Place::Normal)));
+    assert_eq!(table.table.pending_keys(), "<Leader>");
     table.keys("f");
     assert_eq!(table.log, [TableEffect::RunApp(CommandId::GoToFile)]);
 }
@@ -1728,11 +1726,11 @@ fn swapped_bindings_change_the_table_keys_and_hints() {
         'T' => 't',
         other => other,
     };
-    let swapped: Vec<Binding> = crate::vim::keymap::VIM
+    let swapped: Vec<Binding> = VIM
         .iter()
-        .map(|binding| match binding.chord {
+        .map(|binding| match binding.key {
             VimKey::Char(ch) => Binding {
-                chord: VimKey::Char(swap(ch)),
+                key: VimKey::Char(swap(ch)),
                 ..*binding
             },
             VimKey::Control(_) => *binding,
@@ -1740,7 +1738,10 @@ fn swapped_bindings_change_the_table_keys_and_hints() {
         .collect();
     let mut table = Harness::new(TABLE);
     table.table.set_settings(Settings {
-        bindings: Box::leak(swapped.into_boxed_slice()),
+        vim_keys: Keymap {
+            bindings: Box::leak(swapped.into_boxed_slice()),
+            ..Keymap::default()
+        },
         ..Settings::default()
     });
     table.keys("h");

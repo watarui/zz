@@ -41,9 +41,9 @@ use zz_core::app::preview::location::{ImageLocation, locate_image, outside_schem
 use zz_core::app::preview::{PreviewEffect, PreviewKeys, Scroll, Step};
 use zz_core::i18n::Message;
 use zz_core::key::{KeyInput, Reaction};
+use zz_core::next::keymap::Leader;
 use zz_core::syntax::Languages;
 use zz_core::vim::ScreenPosition;
-use zz_core::vim::keymap::Leader;
 
 use crate::highlight::editor_background;
 use crate::highlight::{self, CodeBlockHighlighter, ColumnColors};

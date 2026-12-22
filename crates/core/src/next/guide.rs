@@ -57,7 +57,7 @@ pub struct KeyGuide {
 }
 
 impl KeyGuide {
-    const fn listing(entries: Vec<GuideEntry>, note: Option<&'static str>) -> Self {
+    pub(crate) const fn listing(entries: Vec<GuideEntry>, note: Option<&'static str>) -> Self {
         Self {
             entries,
             sections: Vec::new(),
@@ -105,13 +105,13 @@ const fn entry(keys: &'static str, description: &'static str) -> GuideEntry {
     }
 }
 
-/// 一覧の 1 行: 割り当て先（この順にキーを並べる）と説明（英語）
-struct Item {
-    targets: &'static [Bound],
+/// 一覧の 1 行: 割り当て先（この順にキーを並べる。表表示の一覧は表の言葉で書く）と説明（英語）
+pub(crate) struct Item<T: 'static = Bound> {
+    targets: &'static [T],
     description: &'static str,
 }
 
-const fn item(targets: &'static [Bound], description: &'static str) -> Item {
+pub(crate) const fn item<T>(targets: &'static [T], description: &'static str) -> Item<T> {
     Item {
         targets,
         description,
@@ -178,7 +178,7 @@ fn operator_guide(keymap: &Keymap, operator: Operator) -> KeyGuide {
         keys: Cow::Owned(operator.line_key().to_string()),
         description: "The whole line",
     }];
-    entries.extend(items(OPERATOR_TARGETS, |target| {
+    entries.extend(items(OPERATOR_TARGETS, |&target| {
         key_for(keymap, place, target)
     }));
     KeyGuide::listing(entries, Some("Any other motion or text object works too"))
@@ -205,7 +205,7 @@ fn after_lead(keymap: &Keymap, lead: Lead, place: Place) -> Vec<GuideEntry> {
 }
 
 /// `<Leader>` のあと: 割り当てたコマンドの名前（設定の順。キーガイドに書けない文字のキーは出さない）
-fn leader_entries(leader: &Leader) -> Vec<GuideEntry> {
+pub(crate) fn leader_entries(leader: &Leader) -> Vec<GuideEntry> {
     leader
         .commands
         .iter()
@@ -299,14 +299,10 @@ fn key_for(keymap: &Keymap, place: Place, target: Bound) -> Option<String> {
 
 /// 一覧の行から、キーガイドの行を作る。行のキーは `key` が割り当て先ごとに引き（効くキーのない割り当て先は
 /// 飛ばす。どれもなければ行ごと出さない）
-fn items(rows: &[Item], key: impl Fn(Bound) -> Option<String>) -> Vec<GuideEntry> {
+fn items<T>(rows: &[Item<T>], key: impl Fn(&T) -> Option<String>) -> Vec<GuideEntry> {
     rows.iter()
         .filter_map(|item| {
-            let keys: Vec<String> = item
-                .targets
-                .iter()
-                .filter_map(|&target| key(target))
-                .collect();
+            let keys: Vec<String> = item.targets.iter().filter_map(&key).collect();
             (!keys.is_empty()).then(|| GuideEntry {
                 keys: Cow::Owned(keys.join(" ")),
                 description: item.description,
@@ -316,9 +312,9 @@ fn items(rows: &[Item], key: impl Fn(Bound) -> Option<String>) -> Vec<GuideEntry
 }
 
 /// 基本のキーの一覧の段: 見出し（英語）と行
-struct Section {
-    title: &'static str,
-    items: &'static [Item],
+pub(crate) struct Section<T: 'static = Bound> {
+    pub(crate) title: &'static str,
+    pub(crate) items: &'static [Item<T>],
 }
 
 pub const MOVE: &str = "Move";
@@ -466,15 +462,27 @@ const OVERVIEW: &[Section] = &[
 /// 足す（`<Leader>` を使わないなら出さない）
 #[must_use]
 pub fn overview(keymap: &Keymap) -> KeyGuide {
-    let mut sections: Vec<GuideSection> = OVERVIEW
+    overview_of(
+        OVERVIEW,
+        |&target| key_for(keymap, Place::Normal, target),
+        &keymap.leader,
+    )
+}
+
+/// 段のデータ `sections` から、基本のキーの一覧を作る。行のキーは `key` が割り当て先ごとに引き、最後に
+/// `<Leader>` の段を足す
+pub(crate) fn overview_of<T>(
+    sections: &[Section<T>],
+    key: impl Fn(&T) -> Option<String>,
+    leader: &Leader,
+) -> KeyGuide {
+    let mut sections: Vec<GuideSection> = sections
         .iter()
         .map(|section| GuideSection {
             title: section.title,
-            entries: items(section.items, |target| {
-                key_for(keymap, Place::Normal, target)
-            }),
+            entries: items(section.items, &key),
         })
-        .chain(leader_section(&keymap.leader))
+        .chain(leader_section(leader))
         .collect();
     sections.retain(|section| !section.entries.is_empty());
     KeyGuide {
