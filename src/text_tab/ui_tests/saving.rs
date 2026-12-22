@@ -139,6 +139,82 @@ fn without_vim(mut config: AppConfig) -> AppConfig {
 
 // MARK: 書けなかったとき・文字コード
 
+// ---- マクロの中の保存 ----
+
+/// マクロの中の `:w` は、流した時点の本文を書く。あとのキーで変えた分は、保存していない変更として残る
+#[gpui_kit::test]
+fn a_write_in_a_macro_saves_the_text_of_that_moment(cx: &mut TestAppContext) {
+    let (host, _workspace, tab, cx) = open_a(cx, "one\ntwo\nthree\n", vim_config());
+    keys(cx, "qq:w<enter>ddq");
+    cx.run_until_parked();
+    keys(cx, "@q");
+    cx.run_until_parked();
+    assert_eq!(text(&tab, cx), "three\n");
+    assert_eq!(
+        file_text(&host, "/w/a.txt").as_deref(),
+        Some("two\nthree\n")
+    );
+    assert!(unsaved(&tab, cx));
+}
+
+/// マクロの中の `:w` のあとの編集を元に戻すと、保存済みに戻る（書いた版と同じテキストになるため）
+#[gpui_kit::test]
+fn undoing_the_edit_after_a_write_in_a_macro_leaves_nothing_unsaved(cx: &mut TestAppContext) {
+    let (_host, _workspace, tab, cx) = open_a(cx, "one\ntwo\nthree\n", vim_config());
+    keys(cx, "qq:w<enter>ddq");
+    cx.run_until_parked();
+    keys(cx, "@q");
+    cx.run_until_parked();
+    keys(cx, "u");
+    cx.run_until_parked();
+    assert_eq!(text(&tab, cx), "two\nthree\n");
+    assert!(!unsaved(&tab, cx));
+}
+
+/// マクロの中の 2 つ目の `:w` は、1 つ目を書いている間に頼まれても、2 つ目を流した時点の本文を書く
+#[gpui_kit::test]
+fn a_second_write_in_a_macro_saves_the_text_of_its_own_moment(cx: &mut TestAppContext) {
+    let (host, _workspace, tab, cx) = open_a(cx, "1\n2\n3\n4\n5\n", vim_config());
+    keys(cx, "qq:w<enter>dd:w<enter>ddq");
+    cx.run_until_parked();
+    keys(cx, "@q");
+    cx.run_until_parked();
+    assert_eq!(text(&tab, cx), "5\n");
+    assert_eq!(file_text(&host, "/w/a.txt").as_deref(), Some("4\n5\n"));
+    assert!(unsaved(&tab, cx));
+}
+
+/// マクロの中の `:w ファイル` も、流した時点の本文を書く
+#[gpui_kit::test]
+fn a_copy_written_in_a_macro_has_the_text_of_that_moment(cx: &mut TestAppContext) {
+    let (host, _workspace, tab, cx) = open_a(cx, "one\ntwo\nthree\n", vim_config());
+    keys(cx, "qq:w! /w/copy.txt<enter>ddq");
+    cx.run_until_parked();
+    keys(cx, "@q");
+    cx.run_until_parked();
+    assert_eq!(text(&tab, cx), "three\n");
+    assert_eq!(
+        file_text(&host, "/w/copy.txt").as_deref(),
+        Some("two\nthree\n")
+    );
+}
+
+/// マクロの中の `:sav ファイル` も、流した時点の本文を書く。あとのキーで変えた分は、保存していない変更として残る
+#[gpui_kit::test]
+fn a_save_as_in_a_macro_saves_the_text_of_that_moment(cx: &mut TestAppContext) {
+    let (host, _workspace, tab, cx) = open_a(cx, "one\ntwo\nthree\n", vim_config());
+    keys(cx, "qq:sav! /w/b.txt<enter>ddq");
+    cx.run_until_parked();
+    keys(cx, "@q");
+    cx.run_until_parked();
+    assert_eq!(text(&tab, cx), "three\n");
+    assert_eq!(
+        file_text(&host, "/w/b.txt").as_deref(),
+        Some("two\nthree\n")
+    );
+    assert!(unsaved(&tab, cx));
+}
+
 /// 書けなければ、変更は保存していないまま残り、エラーとして知らせる
 #[gpui_kit::test]
 fn failed_save_keeps_the_changes_and_reports_an_error(cx: &mut TestAppContext) {
@@ -556,6 +632,7 @@ fn write_quit_while_composing_writes_and_closes_once_committed(cx: &mut TestAppC
             tab.save_then(
                 zz_core::app::document::AfterSave::Close,
                 Overwrite::Unforced,
+                None,
                 window,
                 cx,
             );
@@ -573,7 +650,7 @@ fn writing_a_copy_while_composing_writes_once_committed(cx: &mut TestAppContext)
     let (host, _, tab, cx) = composing_on_a_new_line(cx);
     cx.update(|window, cx| {
         tab.update(cx, |tab, cx| {
-            tab.write_copy_named("b.txt", Overwrite::Unforced, window, cx);
+            tab.write_copy_named("b.txt", Overwrite::Unforced, None, window, cx);
         });
     });
     cx.run_until_parked();
@@ -586,7 +663,7 @@ fn save_as_name_while_composing_writes_once_committed(cx: &mut TestAppContext) {
     let (host, _, tab, cx) = composing_on_a_new_line(cx);
     cx.update(|window, cx| {
         tab.update(cx, |tab, cx| {
-            tab.save_as_name("b.txt", Overwrite::Unforced, window, cx);
+            tab.save_as_name("b.txt", Overwrite::Unforced, None, window, cx);
         });
     });
     cx.run_until_parked();

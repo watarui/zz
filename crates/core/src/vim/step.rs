@@ -10,6 +10,7 @@ use std::sync::Arc;
 
 use super::command::{CharFind, Command, CommandLineKind, RegisterName, ScreenPosition};
 use super::ex::{AppRequest, Within};
+use super::incoming::AskedText;
 use super::mark::{JumpList, Mark};
 use super::notice::Notice;
 use super::register::{Register, RegisterSource};
@@ -57,6 +58,12 @@ pub enum Effect {
     CloseCommandLine,
     /// 保存・閉じる・タブ・表示の設定・外部コマンドを頼む（Ex コマンドと `ZZ` `ZQ` `gt` など）
     App(AppRequest),
+    /// テキストを書く頼み（[`AppRequest::writes_text`]）のうち、頼んだあとに、流した残りのキーがテキストを変えたもの。
+    /// 今のテキストでなく、頼んだときのテキスト `asked` を書く
+    AppAsOf {
+        request: AppRequest,
+        asked: AskedText,
+    },
 }
 
 /// コマンドを当てた結果（値）。`execute` は Vim もテキストも書き換えず、これを返す

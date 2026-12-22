@@ -23,6 +23,7 @@ use super::command_line::{cancelled, changed, ex, keyed, recorded_keys, submitte
 use super::ex::AppRequest;
 use super::execute::{escape, execute};
 use super::follow::followed;
+use super::incoming::AskedText;
 use super::insert::{rejoined, typed};
 use super::mark::Mark;
 use super::motion::Screen;
@@ -193,6 +194,13 @@ impl Vim {
         self.settle(buffer.text());
         if !passed {
             self.show(buffer);
+        }
+        for effect in &mut outcome.effects {
+            if let Effect::AppAsOf { request, asked } = effect
+                && asked.revision() == buffer.revision()
+            {
+                *effect = Effect::App(request.clone());
+            }
         }
         match (before, &self.mode) {
             (None, Mode::CommandLine(line)) => outcome.effects.push(Effect::OpenCommandLine {
@@ -478,7 +486,14 @@ impl Vim {
         for remember in step.remember {
             self.remember(remember, source, &step.yanked, &mut effects);
         }
-        effects.extend(step.effects);
+        effects.extend(step.effects.into_iter().map(|effect| match effect {
+            // 流したものなら、このあとの残りのキーがテキストを変えるかもしれない（変えなければ `run` が戻す）
+            Effect::App(request) if !pressed && request.writes_text() => Effect::AppAsOf {
+                request,
+                asked: AskedText::of(buffer),
+            },
+            effect => effect,
+        }));
         let was_visual = self.visual().is_some();
         self.mode = step.mode;
         self.column = step.column;

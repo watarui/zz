@@ -49,7 +49,6 @@ use gpui_kit::{
 };
 use zz_core::app::document::{
     Access, Changes, CloseCheck, Document, DocumentEvent, Location, Loss, QueuedExternalChange,
-    QueuedSave,
 };
 use zz_core::app::screen::SCROLL_MARGIN;
 use zz_core::app::status_notice::Severity;
@@ -90,7 +89,7 @@ pub struct TextTab {
     /// 裏で書いている保存（書いていなければ `None`）
     writing: Option<saving::Writing>,
     /// 書いている間・変換の途中に頼まれた、このタブのファイルへの保存
-    queued_save: Option<QueuedSave>,
+    queued_save: Option<saving::Queued>,
     /// 変換の途中に頼まれた、ほかのファイルへの保存と写し（変換が終わったら頼まれた順に書く）
     writes_after_composition: Vec<saving::DeferredWrite>,
     /// 変換の途中に届いた、外の変更を確かめた結果（タブに戻ったときの印か、読み直した中身。変換が終わったら決め直す:

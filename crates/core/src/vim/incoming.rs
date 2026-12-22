@@ -1,4 +1,5 @@
-//! 外から届く行（`:r` で読んだファイル・外部コマンドの出力と、`:{範囲}!` の出力）を当てる頼み（[`IncomingLines`]）。
+//! 外から届く行（`:r` で読んだファイル・外部コマンドの出力と、`:{範囲}!` の出力）を当てる頼み（[`IncomingLines`]）と、
+//! 書くことを頼んだときのテキスト（[`AskedText`]）。
 //!
 //! 頼んだときの行とテキストを覚えておき、届いたときに、まだ同じ所に当てられるかを確かめる（当てるのは
 //! `Editor::receive_lines`）。Ex コマンドを当てるときに作る。呼ぶ側が受け取るのは、マクロなどの残りのキーを流し
@@ -8,7 +9,8 @@ use std::fmt;
 use std::ops::Range;
 
 use super::text::VimText;
-use crate::text::{RopeText, TextSource as _};
+use crate::text::history::Revision;
+use crate::text::{RopeText, TextBuffer, TextSource as _};
 use crate::user_text::UserText;
 
 /// 外から届く行を当てる頼み。頼んだときのテキストを覚えておく
@@ -30,6 +32,32 @@ pub(super) enum Incoming {
         range: Range<usize>,
         input: UserText,
     },
+}
+
+/// 書くことを頼んだときのテキストと、その版（マクロの中の `:w`。呼ぶ側が受け取るのは、残りのキーを流し終えてから）
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AskedText {
+    text: TextBefore,
+    revision: Revision,
+}
+
+impl AskedText {
+    pub(super) fn of(buffer: &TextBuffer) -> Self {
+        Self {
+            text: TextBefore(buffer.text().clone()),
+            revision: buffer.revision(),
+        }
+    }
+
+    #[must_use]
+    pub const fn text(&self) -> &RopeText {
+        &self.text.0
+    }
+
+    #[must_use]
+    pub const fn revision(&self) -> Revision {
+        self.revision
+    }
 }
 
 /// 頼んだときのテキスト

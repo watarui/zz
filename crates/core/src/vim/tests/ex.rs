@@ -87,6 +87,34 @@ fn write_asks_the_app_and_keeps_the_text() {
     assert_eq!(vim.marked(), "|a");
 }
 
+/// マクロの中の `:w` のあとでテキストが変わったら、頼んだときのテキストを添える
+#[test]
+fn a_write_in_a_macro_carries_the_text_of_that_moment() {
+    let mut vim = after("|a\nb\nc", "qq:w<CR>ddq");
+    vim.keys("@q");
+    let effects = app_effects(&vim);
+    let asked = effects.iter().rev().find_map(|effect| match effect {
+        Effect::AppAsOf { request, asked } => Some((request, asked.text().rope().to_string())),
+        _ => None,
+    });
+    assert_eq!(
+        asked,
+        Some((&AppRequest::Write(Overwrite::Unforced), "b\nc".to_string()))
+    );
+    assert_eq!(vim.text(), "c");
+}
+
+/// マクロの最後の `:w` は、いつもの `:w` と同じ頼みになる
+#[test]
+fn a_write_at_the_end_of_a_macro_asks_like_a_typed_one() {
+    let mut vim = after("|a\nb\nc", "qqdd:w<CR>q");
+    vim.keys("@q");
+    assert_eq!(
+        app_effects(&vim).last(),
+        Some(&&Effect::App(AppRequest::Write(Overwrite::Unforced)))
+    );
+}
+
 #[test]
 fn read_only_refuses_a_delete_and_goes_back_to_normal() {
     let mut vim = Harness::new("|a\nb");

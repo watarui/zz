@@ -31,7 +31,7 @@ use zz_core::encoding::{OriginalLineEndings, TextEncoding};
 use zz_core::message;
 use zz_core::text::RopeText;
 use zz_core::text::history::Revision;
-use zz_core::vim::Overwrite;
+use zz_core::vim::{AskedText, Overwrite};
 
 use super::{TextTab, TextTabEvent};
 use crate::host::{
@@ -44,6 +44,21 @@ use crate::text_pane::ChangeBase;
 
 /// 変換の途中に頼まれた、ほかのファイルへの書き込み（変換が終わったら [`TextTab::run_queued_save`] が実行する）
 pub(super) type DeferredWrite = Box<dyn FnOnce(&mut TextTab, &mut Window, &mut Context<TextTab>)>;
+
+/// 書き方と、書くテキスト（[`TextTab::write_to`]）
+struct Write {
+    condition: WriteIf,
+    overwrite: Overwrite,
+    after: AfterSave,
+    /// 頼んだときのテキスト（マクロの中の `:w`）。`None` なら、書き始めるときのテキストを書く
+    asked: Option<AskedText>,
+}
+
+/// 預かった保存と、頼んだときのテキスト（[`Write::asked`]）
+pub(super) struct Queued {
+    save: QueuedSave,
+    asked: Option<AskedText>,
+}
 
 /// 裏で書いている保存: 書き始めたときに決めて、書き終えたときに使うもの（[`TextTab::write_ended`]）
 pub(super) struct Writing {
@@ -72,12 +87,12 @@ pub type ChangedElsewhere = Box<dyn FnOnce()>;
 impl TextTab {
     /// 保存する（保存のショートカット・メニュー・パレット）。無題のタブなら保存先を尋ねる
     pub fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.save_checked(AfterSave::Stay, SaveForce::Unforced, window, cx);
+        self.save_checked(AfterSave::Stay, SaveForce::Unforced, None, window, cx);
     }
 
     /// 保存する。読んだあとにほかで書き換えられていても上書きする（パレットの「保存（ほかの変更を上書き）」）
     pub fn save_overwriting(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.save_checked(AfterSave::Stay, SaveForce::OtherChanges, window, cx);
+        self.save_checked(AfterSave::Stay, SaveForce::OtherChanges, None, window, cx);
     }
 
     /// 保存先を尋ねて保存する（差分の一覧なら止める）
@@ -98,7 +113,13 @@ impl TextTab {
         cx: &mut Context<Self>,
     ) {
         let writing_before = self.writing.is_some();
-        self.save_checked(AfterSave::Stay, SaveForce::from(overwrite), window, cx);
+        self.save_checked(
+            AfterSave::Stay,
+            SaveForce::from(overwrite),
+            None,
+            window,
+            cx,
+        );
         if !writing_before && let Some(writing) = self.writing.as_mut() {
             writing.changed_elsewhere = Some(changed_elsewhere);
         }
@@ -169,10 +190,11 @@ impl TextTab {
         &mut self,
         after: AfterSave,
         overwrite: Overwrite,
+        asked: Option<AskedText>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.save_checked(after, SaveForce::from(overwrite), window, cx);
+        self.save_checked(after, SaveForce::from(overwrite), asked, window, cx);
     }
 
     /// `:x` `ZZ` で失うものがないときに閉じる。読んだ・保存したことのあるファイルがほかで消えていたら、作り直さずに、
@@ -217,6 +239,7 @@ impl TextTab {
         &mut self,
         after: AfterSave,
         force: SaveForce,
+        asked: Option<AskedText>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -234,7 +257,7 @@ impl TextTab {
         };
         let verdict = self.document.judge_save(force);
         if verdict == SaveVerdict::AfterWriting || self.editor.composition().is_some() {
-            self.queue_save(QueuedSave { after, force });
+            self.queue_save(QueuedSave { after, force }, asked);
             return;
         }
         // `:wq` で、読み取り専用・読み込み中で書けないが、書くもの（保存していない変更）もないなら、書かずに閉じる
@@ -248,22 +271,28 @@ impl TextTab {
         match verdict {
             SaveVerdict::ReadOnly => self.notice(DocumentNotice::SaveBlocked),
             SaveVerdict::Reading => self.notice(DocumentNotice::FileLoading),
-            SaveVerdict::AfterWriting => self.queue_save(QueuedSave { after, force }),
+            SaveVerdict::AfterWriting => self.queue_save(QueuedSave { after, force }, asked),
             SaveVerdict::Write => {
-                let condition = self.document.write_if(force);
-                self.write_to(path, condition, force.overwrite(), after, window, cx);
+                let write = Write {
+                    condition: self.document.write_if(force),
+                    overwrite: force.overwrite(),
+                    after,
+                    asked,
+                };
+                self.write_to(path, write, window, cx);
             }
         }
         cx.notify();
     }
 
-    /// 書いている間・変換の途中に頼まれた保存を預かる（預かっていれば重ねる）
-    fn queue_save(&mut self, queued: QueuedSave) {
+    /// 書いている間・変換の途中に頼まれた保存を預かる（預かっていれば重ねる。書くテキストは、あとの頼みのもの）
+    fn queue_save(&mut self, queued: QueuedSave, asked: Option<AskedText>) {
         log::debug!("file.save_queued view=text_tab");
-        self.queued_save = Some(match self.queued_save {
-            Some(earlier) => earlier.merged(queued),
+        let save = match &self.queued_save {
+            Some(earlier) => earlier.save.merged(queued),
             None => queued,
-        });
+        };
+        self.queued_save = Some(Queued { save, asked });
     }
 
     /// 預かった保存があり、書いている途中でも変換の途中でもなければ、段取りをはじめからする。変換の途中に頼まれた
@@ -278,14 +307,14 @@ impl TextTab {
         if self.writing.is_some() {
             return;
         }
-        if let Some(queued) = self.queued_save.take() {
-            self.save_checked(queued.after, queued.force, window, cx);
+        if let Some(Queued { save, asked }) = self.queued_save.take() {
+            self.save_checked(save.after, save.force, asked, window, cx);
         }
     }
 
-    /// 保存先を尋ねて保存し、保存できたら `after` をする。今のファイル（別の名前で指していても）を選んだら、保存と同じ
-    /// 段取りで書く。ダイアログの始めのフォルダは、基準のフォルダ（[`crate::host::base_directory`]）が届いてから決まる
-    /// （それまでダイアログは出さない）
+    /// 保存先を尋ねて保存し、保存できたら `after` をする。書くのは、保存先を選んだときの
+    /// テキスト。今のファイル（別の名前で指していても）を選んだら、保存と同じ段取りで書く。ダイアログの始めのフォルダは、
+    /// 基準のフォルダ（[`crate::host::base_directory`]）が届いてから決まる（それまでダイアログは出さない）
     fn ask_and_save(
         &mut self,
         after: AfterSave,
@@ -306,7 +335,13 @@ impl TextTab {
                 return;
             };
             let _ = this.update_in(cx, |this, window, cx| {
-                this.save_to_path(path, WriteIf::Always, overwrite, after, window, cx);
+                let write = Write {
+                    condition: WriteIf::Always,
+                    overwrite,
+                    after,
+                    asked: None,
+                };
+                this.save_to_path(path, write, window, cx);
             });
         })
         .detach();
@@ -318,17 +353,23 @@ impl TextTab {
         &mut self,
         name: &str,
         overwrite: Overwrite,
+        asked: Option<AskedText>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if self.refuses_to_save() {
             return;
         }
-        let condition = WriteIf::vacant_unless_forced(overwrite);
+        let write = Write {
+            condition: WriteIf::vacant_unless_forced(overwrite),
+            overwrite,
+            after: AfterSave::Stay,
+            asked,
+        };
         self.with_resolved_name(
             name,
             move |this, path, window, cx| {
-                this.save_to_path(path, condition, overwrite, AfterSave::Stay, window, cx);
+                this.save_to_path(path, write, window, cx);
             },
             window,
             cx,
@@ -341,6 +382,7 @@ impl TextTab {
         &mut self,
         name: &str,
         overwrite: Overwrite,
+        asked: Option<AskedText>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -348,7 +390,7 @@ impl TextTab {
             return;
         }
         if self.document.path().is_none() {
-            self.save_as_name(name, overwrite, window, cx);
+            self.save_as_name(name, overwrite, asked, window, cx);
             return;
         }
         self.with_resolved_name(
@@ -359,8 +401,10 @@ impl TextTab {
                                  target: WriteTarget,
                                  window: &mut Window,
                                  cx: &mut Context<Self>| match target {
-                    WriteTarget::OwnFile => this.save_then(AfterSave::Stay, overwrite, window, cx),
-                    WriteTarget::OtherFile => this.write_copy_to(path, overwrite, cx),
+                    WriteTarget::OwnFile => {
+                        this.save_then(AfterSave::Stay, overwrite, asked, window, cx);
+                    }
+                    WriteTarget::OtherFile => this.write_copy_to(path, overwrite, asked, cx),
                 };
                 this.with_write_target(&named, then, window, cx);
             },
@@ -370,13 +414,11 @@ impl TextTab {
     }
 
     /// 名前を付けて保存の、パスが決まったあと: 今のファイル（別の名前で指していても）なら保存と同じ段取りで、ほかの
-    /// ファイルなら `condition` で書く
+    /// ファイルなら `write` の条件で書く
     fn save_to_path(
         &mut self,
         path: PathBuf,
-        condition: WriteIf,
-        overwrite: Overwrite,
-        after: AfterSave,
+        write: Write,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -392,9 +434,11 @@ impl TextTab {
                          window: &mut Window,
                          cx: &mut Context<Self>| {
             match target {
-                WriteTarget::OwnFile => this.save_then(after, overwrite, window, cx),
+                WriteTarget::OwnFile => {
+                    this.save_then(write.after, write.overwrite, write.asked, window, cx);
+                }
                 WriteTarget::OtherFile => {
-                    this.write_to(path, condition, overwrite, after, window, cx);
+                    this.write_to(path, write, window, cx);
                     cx.notify();
                 }
             }
@@ -471,11 +515,16 @@ impl TextTab {
         true
     }
 
-    /// 本文を書くバイト列にする（`Err` なら、その文字コードで書けない字があると知らせてある）
+    /// 本文（`asked` があれば、頼んだときの本文）を書くバイト列にする（`None` なら、その文字コードで
+    /// 書けない字があると知らせてある）
     fn bytes_to_write(
         &mut self,
+        asked: Option<&AskedText>,
     ) -> Option<(Arc<[u8]>, FinalNewlineAdded, Option<OriginalLineEndings>)> {
-        let text = self.whole_text();
+        let text = match asked {
+            Some(asked) => Arc::from(crate::rope_text::whole(asked.text().rope())),
+            None => self.whole_text(),
+        };
         let saved = match self.document.save_bytes(&text, &self.config) {
             Ok(saved) => saved,
             Err(error) => {
@@ -501,15 +550,14 @@ impl TextTab {
         Some((payload, final_newline, original_line_endings))
     }
 
-    /// `path` に裏で書き始め、書けたら `after` をする（読み取り専用のタブのファイルへは、`Overwrite::Forced` で
-    /// なければ書かない）。I/O ワーカーが、書く直前に `condition` を確かめる。このタブのファイルを別の名前で指して
-    /// いれば、呼ぶ前に保存の段取りへ回している（[`Self::with_write_target`]）ので、自分のファイルかは字面で比べる
+    /// `path` に裏で書き始め、書けたら `write.after` をする（読み取り専用のタブのファイルへは、`Overwrite::Forced` で
+    /// なければ書かない）。I/O ワーカーが、書く直前に条件を確かめる。頼んだときのテキストを書くなら、そのあとの編集は、
+    /// 書いている間の編集と同じに扱う（保存していない変更として残る）。このタブのファイルを別の名前で指していれば、呼ぶ
+    /// 前に保存の段取りへ回している（[`Self::with_write_target`]）ので、自分のファイルかは字面で比べる
     fn write_to(
         &mut self,
         path: PathBuf,
-        condition: WriteIf,
-        overwrite: Overwrite,
-        after: AfterSave,
+        write: Write,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -518,10 +566,16 @@ impl TextTab {
             log::debug!("file.save_held reason=composing view=text_tab");
             self.writes_after_composition
                 .push(Box::new(move |this, window, cx| {
-                    this.write_to(path, condition, overwrite, after, window, cx);
+                    this.write_to(path, write, window, cx);
                 }));
             return;
         }
+        let Write {
+            condition,
+            overwrite,
+            after,
+            asked,
+        } = write;
         let target = if self.document.path() == Some(path.as_path()) {
             WriteTarget::OwnFile
         } else {
@@ -535,17 +589,25 @@ impl TextTab {
             return;
         }
         // 保存の前と後の打鍵を 1 段にまとめない（保存した版を履歴に残し、元に戻して保存した時に戻れるように）
-        let revision = self.editor.seal();
-        let Some((payload, final_newline, original_line_endings)) = self.bytes_to_write() else {
+        let current = self.editor.seal();
+        let revision = asked.as_ref().map_or(current, AskedText::revision);
+        let Some((payload, final_newline, original_line_endings)) =
+            self.bytes_to_write(asked.as_ref())
+        else {
             return;
         };
+        let text = asked.map_or_else(|| self.editor.text().clone(), |asked| asked.text().clone());
         // 新しいファイルのタブを自分のファイルへ保存するなら、親のフォルダを作る
         let parent = if self.document.is_new_file() && target == WriteTarget::OwnFile {
             ParentFolder::Create
         } else {
             ParentFolder::Existing
         };
-        self.send_document(DocumentEvent::WriteStarted(revision), window, cx);
+        let started = DocumentEvent::WriteStarted {
+            written: revision,
+            current,
+        };
+        self.send_document(started, window, cx);
         let outcome = WriteOutcome::default();
         let watched = self.write_watches.watch(&path, &outcome);
         let how = SaveHow { condition, parent };
@@ -561,7 +623,7 @@ impl TextTab {
             outcome,
             changed_elsewhere: None,
             finished: smol::channel::bounded(1),
-            text: self.editor.text().clone(),
+            text,
         });
         cx.spawn_in(window, async move |this, cx| {
             written.await;
@@ -689,17 +751,23 @@ impl TextTab {
 
     /// テキストを `path`（このタブのファイルでない）に裏で書く。このタブのファイル・保存した版・本文は変えない。
     /// `!` がなければ、書く直前に名前にもう何かあれば書かない（Neovim の E13）
-    fn write_copy_to(&mut self, path: PathBuf, overwrite: Overwrite, cx: &mut Context<Self>) {
+    fn write_copy_to(
+        &mut self,
+        path: PathBuf,
+        overwrite: Overwrite,
+        asked: Option<AskedText>,
+        cx: &mut Context<Self>,
+    ) {
         // 変換の途中なら、確定していない文字を写さないよう、変換が終わってから写す
         if self.editor.composition().is_some() {
             log::debug!("file.copy_held reason=composing view=text_tab");
             self.writes_after_composition
                 .push(Box::new(move |this, _, cx| {
-                    this.write_copy_to(path, overwrite, cx);
+                    this.write_copy_to(path, overwrite, asked, cx);
                 }));
             return;
         }
-        let Some((payload, _, _)) = self.bytes_to_write() else {
+        let Some((payload, _, _)) = self.bytes_to_write(asked.as_ref()) else {
             cx.notify();
             return;
         };

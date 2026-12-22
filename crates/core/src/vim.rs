@@ -43,7 +43,7 @@ pub use ex::catalog as ex_catalog;
 /// タブを選ぶキー（`gt` など）の頼み。表も同じ読み方で使う
 pub use execute::tab_requests;
 /// 外から届く行を当てる頼み（[`AppRequest`] が持つ）
-pub use incoming::IncomingLines;
+pub use incoming::{AskedText, IncomingLines};
 pub use insert::ESCAPE_TIMEOUT_MS;
 pub use search::{SearchHighlight, typed_search_pattern};
 

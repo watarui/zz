@@ -6,7 +6,7 @@
 use gpui_kit::{ClipboardItem, Context, Window};
 use zz_core::app::document::{AfterSave, CloseCheck, DocumentEvent};
 use zz_core::vim::step::Effect;
-use zz_core::vim::{AppRequest, VimOption};
+use zz_core::vim::{AppRequest, AskedText, VimOption};
 
 use super::{ClipboardState, TextTab, TextTabEvent};
 use crate::notices::Shown;
@@ -83,27 +83,34 @@ impl TextTab {
                 self.open_command_line(kind, text.as_str(), window, cx);
             }
             Effect::CloseCommandLine => self.command_line_closed(window, cx),
-            Effect::App(request) => self.run_app_request(request, window, cx),
+            Effect::App(request) => self.run_app_request(request, None, window, cx),
+            Effect::AppAsOf { request, asked } => {
+                self.run_app_request(request, Some(asked), window, cx);
+            }
         }
     }
 
-    /// Ex コマンドと、同じことをするキー（`ZZ` `gt` など）が頼む、アプリの操作を実行する
+    /// Ex コマンドと、同じことをするキー（`ZZ` `gt` など）が頼む、アプリの操作を実行する。書く頼みなら、`asked` が
+    /// あればそのテキストを、なければ今のテキストを書く
     fn run_app_request(
         &mut self,
         request: AppRequest,
+        asked: Option<AskedText>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         match request {
-            AppRequest::Write(overwrite) => self.save_then(AfterSave::Stay, overwrite, window, cx),
+            AppRequest::Write(overwrite) => {
+                self.save_then(AfterSave::Stay, overwrite, asked, window, cx);
+            }
             AppRequest::WriteAndClose(overwrite) => {
-                self.save_then(AfterSave::Close, overwrite, window, cx);
+                self.save_then(AfterSave::Close, overwrite, None, window, cx);
             }
             AppRequest::WriteCopy { name, overwrite } => {
-                self.write_copy_named(&name, overwrite, window, cx);
+                self.write_copy_named(&name, overwrite, asked, window, cx);
             }
             AppRequest::SaveAs { name, overwrite } => {
-                self.save_as_name(&name, overwrite, window, cx);
+                self.save_as_name(&name, overwrite, asked, window, cx);
             }
             AppRequest::Close => cx.emit(TextTabEvent::CloseRequested),
             AppRequest::Discard => cx.emit(TextTabEvent::DiscardRequested),
@@ -111,7 +118,7 @@ impl TextTab {
             AppRequest::Exit(overwrite) => match self.close_check() {
                 CloseCheck::Close => self.close_unless_gone(window, cx),
                 CloseCheck::Confirm(_) | CloseCheck::AfterWriting(_) => {
-                    self.save_then(AfterSave::Close, overwrite, window, cx);
+                    self.save_then(AfterSave::Close, overwrite, None, window, cx);
                 }
             },
             AppRequest::Revert => self.revert(window, cx),

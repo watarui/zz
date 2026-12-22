@@ -51,6 +51,16 @@ pub enum AppRequest {
 }
 
 impl AppRequest {
+    /// テキストを書いて、開いたままにする頼みごとか（マクロの中なら、このあともテキストを変えうる。書いてから閉じる
+    /// 頼みごとは、残りの枠を捨てるので（[`Self::leaves`]）、あとで変わらない）
+    #[must_use]
+    pub const fn writes_text(&self) -> bool {
+        matches!(
+            self,
+            Self::Write(_) | Self::WriteCopy { .. } | Self::SaveAs { .. }
+        )
+    }
+
     /// タブを替えるか閉じる頼みごとか（出したら、流している残りの枠を捨てる。その先は別のタブに当てるものかも
     /// しれないので）
     #[must_use]

@@ -2906,7 +2906,7 @@ fn returning_while_reading_or_writing_does_nothing() {
         Vec::<DocumentEffect>::new()
     );
     let _ = file.handle(DocumentEvent::ReadFailed, &config());
-    let _ = file.handle(DocumentEvent::WriteStarted(Revision::default()), &config());
+    let _ = file.handle(write_started(Revision::default()), &config());
     assert_eq!(
         file.handle(returned(elsewhere), &config()),
         Vec::<DocumentEffect>::new()
@@ -2923,7 +2923,7 @@ fn writing_becomes_saved_only_when_it_ends() {
     let mut file = read_with(Some(read));
     let _ = file.handle(edited(1), &config());
     let ticket = file.disk_ticket();
-    let _ = file.handle(DocumentEvent::WriteStarted(Revision::default()), &config());
+    let _ = file.handle(write_started(Revision::default()), &config());
     assert_eq!(file.file_work(), Some(FileWork::Writing));
     assert!(!file.is_current(ticket));
     assert_eq!(file.changes(), Changes::Unsaved);
@@ -2946,7 +2946,7 @@ fn a_failed_write_remembers_the_stamp_taken_after_it() {
     let torn = stamp(2, 2);
     let mut file = read_with(Some(read));
     let _ = file.handle(edited(1), &config());
-    let _ = file.handle(DocumentEvent::WriteStarted(Revision::default()), &config());
+    let _ = file.handle(write_started(Revision::default()), &config());
     assert_eq!(
         file.handle(DocumentEvent::WriteFailed { disk: Some(torn) }, &config()),
         [DocumentEffect::Persist]
@@ -2979,7 +2979,7 @@ fn a_failed_write_stays_unsaved() {
     let read = stamp(1, 4);
     let mut file = read_with(Some(read));
     let _ = file.handle(edited(1), &config());
-    let _ = file.handle(DocumentEvent::WriteStarted(Revision::default()), &config());
+    let _ = file.handle(write_started(Revision::default()), &config());
     // 書いている間に止めていたセッションの書き出しを頼み直す（書いていなければ頼まない）
     assert_eq!(
         file.handle(DocumentEvent::WriteFailed { disk: None }, &config()),
@@ -3002,7 +3002,7 @@ fn a_failed_write_stays_unsaved() {
 fn editing_while_writing_stays_unsaved() {
     let mut file = read_with(Some(stamp(1, 4)));
     let _ = file.handle(edited(1), &config());
-    let _ = file.handle(DocumentEvent::WriteStarted(Revision::default()), &config());
+    let _ = file.handle(write_started(Revision::default()), &config());
     let _ = file.handle(edited(2), &config());
     let _ = file.handle(saved_at(1, Some(stamp(2, 4))), &config());
     assert_eq!(file.changes(), Changes::Unsaved);
@@ -3016,7 +3016,7 @@ fn editing_while_writing_stays_unsaved() {
 fn the_saved_revision_may_arrive_before_its_change() {
     let mut file = read_with(Some(stamp(1, 4)));
     let _ = file.handle(edited(1), &config());
-    let _ = file.handle(DocumentEvent::WriteStarted(Revision::default()), &config());
+    let _ = file.handle(write_started(Revision::default()), &config());
     let _ = file.handle(saved_at(2, Some(stamp(2, 5))), &config());
     assert_eq!(file.changes(), Changes::Saved);
     let _ = file.handle(edited(2), &config());
@@ -3027,7 +3027,7 @@ fn the_saved_revision_may_arrive_before_its_change() {
 #[test]
 fn changing_the_encoding_while_writing_stays_unsaved() {
     let mut file = read_with(Some(stamp(1, 4)));
-    let _ = file.handle(DocumentEvent::WriteStarted(Revision::default()), &config());
+    let _ = file.handle(write_started(Revision::default()), &config());
     let _ = file.handle(
         DocumentEvent::SetEncoding(TextEncoding::ShiftJis),
         &config(),
@@ -3044,7 +3044,7 @@ fn closing_while_writing_decides_after_the_write() {
     let text = StringText::new("x");
     let mut file = read_with(Some(stamp(1, 4)));
     let _ = file.handle(edited(1), &config());
-    let _ = file.handle(DocumentEvent::WriteStarted(Revision::default()), &config());
+    let _ = file.handle(write_started(Revision::default()), &config());
     assert_eq!(
         file.close_check(&text),
         CloseCheck::AfterWriting(Loss::UnsavedChanges)
@@ -3054,7 +3054,7 @@ fn closing_while_writing_decides_after_the_write() {
 
     let mut failing = read_with(Some(stamp(1, 4)));
     let _ = failing.handle(edited(1), &config());
-    let _ = failing.handle(DocumentEvent::WriteStarted(Revision::default()), &config());
+    let _ = failing.handle(write_started(Revision::default()), &config());
     let _ = failing.handle(DocumentEvent::WriteFailed { disk: None }, &config());
     assert_eq!(
         failing.close_check(&text),
@@ -3068,7 +3068,7 @@ fn closing_while_writing_decides_after_the_write() {
 fn an_edit_noticed_after_its_write_started_is_not_an_edit_while_writing() {
     let text = StringText::new("x");
     let mut file = read_with(Some(stamp(1, 4)));
-    let _ = file.handle(DocumentEvent::WriteStarted(revision(1)), &config());
+    let _ = file.handle(write_started(revision(1)), &config());
     let _ = file.handle(edited(1), &config());
     assert_eq!(
         file.close_check(&text),
@@ -3078,13 +3078,28 @@ fn an_edit_noticed_after_its_write_started_is_not_an_edit_while_writing() {
     assert_eq!(file.changes(), Changes::Saved);
 }
 
+/// 頼んだときのテキストを書くあいだに、もう編集してあれば（マクロの `:w<CR>dd`）、書き終えても保存していない変更が残る。
+/// 変化の知らせが、書き始める前に届いていても同じ
+#[test]
+fn writing_an_older_text_keeps_the_later_edit_unsaved() {
+    let mut file = read_with(Some(stamp(1, 4)));
+    let _ = file.handle(edited(2), &config());
+    let started = DocumentEvent::WriteStarted {
+        written: revision(1),
+        current: revision(2),
+    };
+    let _ = file.handle(started, &config());
+    let _ = file.handle(saved_at(1, Some(stamp(2, 4))), &config());
+    assert_eq!(file.changes(), Changes::Unsaved);
+}
+
 /// 書いている間に編集した・文字コードを変えたら、書けても保存していない変更が残るので、待たずに確かめる
 #[test]
 fn closing_after_changes_made_while_writing_asks_at_once() {
     let text = StringText::new("x");
     let mut file = read_with(Some(stamp(1, 4)));
     let _ = file.handle(edited(1), &config());
-    let _ = file.handle(DocumentEvent::WriteStarted(Revision::default()), &config());
+    let _ = file.handle(write_started(Revision::default()), &config());
     let _ = file.handle(edited(2), &config());
     assert_eq!(
         file.close_check(&text),
@@ -3092,7 +3107,7 @@ fn closing_after_changes_made_while_writing_asks_at_once() {
     );
 
     let mut encoded = read_with(Some(stamp(1, 4)));
-    let _ = encoded.handle(DocumentEvent::WriteStarted(Revision::default()), &config());
+    let _ = encoded.handle(write_started(Revision::default()), &config());
     let _ = encoded.handle(
         DocumentEvent::SetEncoding(TextEncoding::ShiftJis),
         &config(),
@@ -3122,12 +3137,12 @@ fn only_unsaved_changes_are_decided_once_written() {
 #[test]
 fn closing_while_writing_without_a_loss_closes_at_once() {
     let mut file = read_with(Some(stamp(1, 4)));
-    let _ = file.handle(DocumentEvent::WriteStarted(Revision::default()), &config());
+    let _ = file.handle(write_started(Revision::default()), &config());
     assert_eq!(file.close_check(&StringText::new("x")), CloseCheck::Close);
 
     let mut untitled = Document::untitled();
     let _ = untitled.handle(edited(1), &config());
-    let _ = untitled.handle(DocumentEvent::WriteStarted(Revision::default()), &config());
+    let _ = untitled.handle(write_started(Revision::default()), &config());
     assert_eq!(
         untitled.close_check(&StringText::new("memo")),
         CloseCheck::AfterWriting(Loss::UntitledContent)
@@ -3154,7 +3169,7 @@ fn saved_at(edits: usize, disk: Option<DiskStamp>) -> DocumentEvent {
 #[test]
 fn reading_does_not_start_while_writing() {
     let mut file = read_with(Some(stamp(1, 4)));
-    let _ = file.handle(DocumentEvent::WriteStarted(Revision::default()), &config());
+    let _ = file.handle(write_started(Revision::default()), &config());
     let _ = file.handle(DocumentEvent::ReadStarted, &config());
     assert_eq!(file.file_work(), Some(FileWork::Writing));
     assert_eq!(file.read_ticket(), None);
@@ -3220,4 +3235,12 @@ fn queued_saves_keep_closing_and_take_the_later_force() {
         stay(SaveForce::Forced).merged(stay(SaveForce::OtherChanges)),
         stay(SaveForce::OtherChanges)
     );
+}
+
+/// 今のテキスト（版 `revision`）を書き始めた
+fn write_started(revision: Revision) -> DocumentEvent {
+    DocumentEvent::WriteStarted {
+        written: revision,
+        current: revision,
+    }
 }
