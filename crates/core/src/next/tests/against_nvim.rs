@@ -174,7 +174,7 @@ use crate::pattern::Direction;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Skip {
     /// 失敗したモーション（最後の行で回数付きの `$` `g_`、テキストの先頭の `b` `B` `ge` `gE`、テキストの終わりの
-    /// `w` `W`、付けていない印への `` `a `` `'a`、見つからない `/` `?` `n` `N`。オペレータのあとも）と、失敗したテキストオブジェクト。Neovim は失敗
+    /// `w` `W`（行末で打った `Ctrl-O` のあとでは `e` `E` も）、付けていない印への `` `a `` `'a`、見つからない `/` `?` `n` `N`。オペレータのあとも）と、失敗したテキストオブジェクト。Neovim は失敗
     /// しても `j` `k` で保つ列を変え、zz は失敗したモーションは何も変えない
     FailedMotion,
     /// カーソルがもう段の最初の空白でない文字にあって動かない `g^`（オペレータのあとも）。Neovim は `j` `k` で保つ
@@ -4025,7 +4025,7 @@ fn opens_line(typing: &crate::next::state::Typing) -> bool {
 enum OnFailure {
     /// `$` `g_`: 行末
     LineEnd,
-    /// `b` `B` `ge` `gE`、印、検索（`/` `?` `n` `N`）、テキストオブジェクト: カーソルの列
+    /// `w` `W` `b` `B` `ge` `gE`、行末で打った `Ctrl-O` のあとの `e` `E`、印、検索（`/` `?` `n` `N`）、テキストオブジェクト: カーソルの列
     Cursor,
 }
 
@@ -4037,6 +4037,7 @@ fn column_on_failure(command: &Command) -> Option<OnFailure> {
         Some(Motion::LineEnd | Motion::LastNonBlank) => Some(OnFailure::LineEnd),
         Some(
             Motion::WordForward(_)
+            | Motion::WordEnd(_)
             | Motion::WordBackward(_)
             | Motion::WordEndBackward(_)
             | Motion::Mark { .. }
@@ -4057,7 +4058,18 @@ fn kept_column_differs(vim: &Harness, on_failure: OnFailure) -> bool {
         OnFailure::LineEnd => vim.vim.column != Some(DisplayColumn::End),
         OnFailure::Cursor => {
             let text = VimText::new(vim.buffer.text());
-            let cursor = text.cursor_display_column(vim.vim.cursor, vim.vim.settings.tab_width);
+            let line = text.line(vim.vim.cursor);
+            let range = text.line_range(line);
+            // `Ctrl-O` のあとで行末にいたら、Neovim は最後の文字の列にしてから、行末に入り直す
+            let at = if matches!(vim.vim.mode, Mode::Typing(_))
+                && !range.is_empty()
+                && vim.vim.cursor == range.end
+            {
+                text.last_char_start(line)
+            } else {
+                vim.vim.cursor
+            };
+            let cursor = text.cursor_display_column(at, vim.vim.settings.tab_width);
             kept_column(vim) != DisplayColumn::At(cursor)
         }
     }
@@ -4816,6 +4828,15 @@ fn a_block_replaced_by_a_put_is_taken_over_short_lines() {
     let skip = Some(Skip::BlockTakenOverShortLines);
     assert_eq!(skip_of("abc\n\nx|b\n", "<C-v>kkgPgP"), skip);
     assert_eq!(skip_of("abc\n\nx|b\n", "<C-v>kkPP"), None);
+}
+
+/// 行末で打った `Ctrl-O` のあとの `w` も、失敗したモーション（Neovim は要らない）
+#[test]
+fn a_failed_word_motion_at_the_line_end_in_ctrl_o() {
+    assert_eq!(
+        skip_of("ab|cd\n{d\n", "jA<C-o>w<Up>x<Esc>"),
+        Some(Skip::FailedMotion)
+    );
 }
 
 /// 見つからない `n` も、失敗したモーション（Neovim は要らない）
