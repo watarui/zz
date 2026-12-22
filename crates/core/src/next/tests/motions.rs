@@ -405,3 +405,54 @@ fn screen_rows_when_long_lines_wrap() {
     vim.keys("2gj");
     assert_eq!(vim.marked(), "abcdefgh\n|xy");
 }
+
+cases! {
+    ge_goes_to_the_end_of_the_word_before: "ab cd |ef", "ge" => "ab c|d ef";
+    counted_ge_stops_at_the_start_of_the_text: "\nab |cd", "3ge" => "|\nab cd";
+    ge_after_an_operator_takes_both_ends: " ab |cd", "d3ge" => "|d";
+    plus_after_an_operator_fails_on_the_last_line: "a\n|b", "d+" => "a\n|b";
+    minus_after_an_operator_fails_on_the_first_line: "|a\nb", "d-" => "|a\nb";
+    minus_after_an_operator_takes_the_line_above: "a\nb\n|c", "d-" => "|a";
+    counted_underscore_takes_the_lines_below: "|a\nb\nc", "d2_" => "|c";
+    counted_underscore_fails_on_the_last_line: "a\n|b", "d2_" => "a\n|b";
+    g_underscore_stays_on_a_blank_line: "a\n  |  ", "g_" => "a\n|    ";
+    percent_of_the_lines_rounds_up: "|a\nb\nc", "50%" => "a\n|b\nc";
+    percent_over_a_hundred_fails: "|a\nb\nc", "101%" => "|a\nb\nc";
+    a_paragraph_motion_with_too_large_a_count_fails: "|a\n\nb\n\nc", "d9}" => "|a\n\nb\n\nc";
+    a_failed_motion_in_visual_keeps_the_newline_selected: "x\n|abc\n", "v$wd" => "x\n|\n";
+    a_macro_key_after_an_operator_only_cancels_it: "|ab\ncd", "d@jx" => "ab\n|d";
+    ctrl_a_after_an_operator_only_cancels_it: "|5 a", "d<C-a>x" => "| a";
+    gi_after_an_operator_only_cancels_it: "a|bcd", "dgix" => "a|cd";
+}
+
+/// 1 段 4 文字で折り返す画面でキーを押したあとのテキスト
+fn on_rows_of_four(before: &str, keys: &str) -> String {
+    let mut vim = Harness::new(before);
+    vim.wrap_at(4);
+    vim.keys(keys);
+    vim.marked()
+}
+
+/// 短い段で手前に止まっても、保つ列は段を越えて残る
+#[test]
+fn screen_row_moves_keep_the_column_over_a_short_row() {
+    assert_eq!(
+        on_rows_of_four("abc|defghij\nklmnopqr", "gjgjgj"),
+        "abcdefghij\nklm|nopqr"
+    );
+}
+
+#[test]
+fn gj_after_an_operator_deletes_up_to_the_same_column_of_the_next_row() {
+    assert_eq!(on_rows_of_four("a|bcdefgh\nxy", "dgj"), "a|fgh\nxy");
+}
+
+#[test]
+fn a_failed_gj_after_an_operator_changes_nothing() {
+    assert_eq!(on_rows_of_four("abcde|f", "dgj"), "abcde|f");
+}
+
+#[test]
+fn a_counted_gj_past_the_last_row_stops_on_the_last_row() {
+    assert_eq!(on_rows_of_four("|abcdef", "9gj"), "abcd|ef");
+}
