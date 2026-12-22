@@ -704,6 +704,8 @@ impl Vim {
             return step;
         };
         step.leave_visual(self, text);
+        // 見つからなくても、保つ列はカーソルの列から取り直す
+        step.column = None;
         let selected = self.selected_string(text, visual);
         if selected.is_empty() {
             step.notify(Notice::NoStringUnderCursor);
@@ -743,7 +745,6 @@ impl Vim {
         };
         let to = text.clamp_normal(found.start);
         step.place = Place::At(to);
-        step.column = None;
         step.remember.extend(self.jumped(text, from, to));
         step
     }

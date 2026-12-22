@@ -101,6 +101,7 @@ cases! {
     visual_star_of_lines: "|ab x\nab y\nab z\nab x\nab y", "Vj*" => "ab x\nab y\nab z\n|ab x\nab y";
     visual_hash_of_lines: "|ab x\nab y\nab z\nab x\nab y", "Vj#" => "ab x\nab y\nab z\n|ab x\nab y";
     visual_hash_of_lines_upward: "|ab x\nab y\nab z\nab x\nab y", "jVk#" => "ab x\nab y\nab z\n|ab x\nab y";
+    visual_star_that_finds_nothing_forgets_the_kept_column: "a foo!)\nabc fooo!!|)\n", "<C-v>k*j" => "a foo!)\nabc fo|oo!!)\n";
     visual_star_of_a_block: "|ab x\nab y\nab z\nab x\nab y", "<C-v>jl*" => "ab x\na|b y\nab z\nab x\nab y";
     visual_hash_of_a_block: "a|b x\nab y\nab z\nab x\nab y", "<C-v>jh#" => "ab x\n|ab y\nab z\nab x\nab y";
 }
