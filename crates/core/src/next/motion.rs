@@ -147,20 +147,6 @@ impl Motion {
         )
     }
 
-    /// 回数を行の番号（`G` `gg` `{N}%`）・何行目か（`H` `L`）・列（`|`）として読むか。回数がないときの意味が、
-    /// 1 回と違うもの
-    #[must_use]
-    pub const fn reads_count_as_place(self) -> bool {
-        matches!(
-            self,
-            Self::FirstLine
-                | Self::LastLine
-                | Self::ScreenLine(_)
-                | Self::MatchingBracket
-                | Self::LineMiddle
-        )
-    }
-
     /// このモーションで消したものを `"1` へ入れるか: 括弧・段落・`` ` `` の印・検索なら 1 行の中でも入れる（Neovim
     /// の `use_reg_one`）
     #[must_use]
