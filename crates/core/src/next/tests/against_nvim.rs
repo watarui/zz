@@ -2486,24 +2486,7 @@ impl Watch {
                 && input.modifier == crate::key::Modifier::None
                 && matches!(input.key, crate::key::Key::Char(':' | '/' | '?')),
         );
-        let g_insert = matches!(vim.vim.mode, Mode::Visual(_))
-            && vim.vim.pending().continuation()
-                == Some(crate::next::parse::Continuation::Lead(
-                    crate::next::keymap::Lead::G,
-                ))
-            && input.modifier == crate::key::Modifier::None
-            && matches!(input.key, crate::key::Key::Char('I' | 'i'));
-        self.note(Skip::GInsertInVisual, g_insert);
-        self.note(
-            Skip::OperatorThenLineStartInsert,
-            vim.vim.pending().operator().is_some()
-                && vim.vim.pending().continuation()
-                    == Some(crate::next::parse::Continuation::Lead(
-                        crate::next::keymap::Lead::G,
-                    ))
-                && input.modifier == crate::key::Modifier::None
-                && input.key == crate::key::Key::Char('I'),
-        );
+        self.before_g_insert(vim, input);
         self.note(
             Skip::OperatorThenExCommand,
             vim.vim.pending().operator().is_some()
@@ -2558,6 +2541,27 @@ impl Watch {
             self.unchanged_change = true;
         }
         self.after_press(vim, input, &before);
+    }
+
+    /// `g` のあとの `I` `i` を打つ前（[`Skip::GInsertInVisual`] [`Skip::OperatorThenLineStartInsert`]）
+    fn before_g_insert(&mut self, vim: &Harness, input: crate::key::KeyInput) {
+        use crate::key::{Key, Modifier};
+        let pending = vim.vim.pending();
+        let after_g = input.modifier == Modifier::None
+            && pending.continuation()
+                == Some(crate::next::parse::Continuation::Lead(
+                    crate::next::keymap::Lead::G,
+                ));
+        self.note(
+            Skip::GInsertInVisual,
+            after_g
+                && matches!(vim.vim.mode, Mode::Visual(_))
+                && matches!(input.key, Key::Char('I' | 'i')),
+        );
+        self.note(
+            Skip::OperatorThenLineStartInsert,
+            after_g && pending.operator().is_some() && input.key == Key::Char('I'),
+        );
     }
 
     /// キーを打ったあと（[`Skip::MarkAfterEnterAtLineStart`] [`Skip::LineUndo`] と [`Self::after_key`]）
@@ -3598,22 +3602,9 @@ impl Watch {
         {
             self.note(Skip::FailedMotion, kept_column_differs(vim, on_failure));
         }
-        let bracket = |command: &Command| {
-            object_of(command)
-                .is_some_and(|(object, _)| matches!(object.kind, ObjectKind::Bracket(_)))
-        };
-        // `.` でくり返した括弧のテキストオブジェクトも（Visual の選択を作り直すものも）
-        let repeated_bracket =
-            command.kind == CommandKind::Repeat
-                && before.last_change.as_ref().is_some_and(|last| {
-                    bracket(&last.command)
-                        || last.visual.iter().flat_map(|items| items.iter()).any(
-                            |item| matches!(item, Queued::Command(command) if bracket(command)),
-                        )
-                });
         self.note(
             Skip::BracketObjectPastTheLine,
-            (bracket(command) || repeated_bracket) && vim.last == Taken::Failed,
+            vim.last == Taken::Failed && uses_bracket_object(command, before),
         );
         self.note(
             Skip::EmptyText,
@@ -4090,6 +4081,25 @@ fn retypes_differently(vim: &Harness) -> bool {
         .split('\n')
         .any(|part| part.starts_with(blank) || part.ends_with(blank));
     inserted.contains('\n') && (indented || blank_at_break || vim.vim.visual().is_some())
+}
+
+/// コマンドが括弧のテキストオブジェクトを使うか（`.` でくり返した変更と、`.` が Visual の選択を作り直すものも。
+/// [`Skip::BracketObjectPastTheLine`]）
+fn uses_bracket_object(command: &Command, before: &Before) -> bool {
+    let bracket = |command: &Command| {
+        object_of(command).is_some_and(|(object, _)| matches!(object.kind, ObjectKind::Bracket(_)))
+    };
+    let repeated = || {
+        before.last_change.as_ref().is_some_and(|last| {
+            bracket(&last.command)
+                || last
+                    .visual
+                    .iter()
+                    .flat_map(|items| items.iter())
+                    .any(|item| matches!(item, Queued::Command(command) if bracket(command)))
+        })
+    };
+    bracket(command) || (command.kind == CommandKind::Repeat && repeated())
 }
 
 /// 失敗しても Neovim が保ちたい列を変えるモーションで、変えた先（[`Skip::FailedMotion`]）
