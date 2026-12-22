@@ -117,6 +117,7 @@
 //! - マクロが打つモードのまま終わったあとに続けて打った入力の `u`（[`Skip::UndoAfterMacroLeftTyping`]）
 //! - 範囲付きの `:norm` で、回の中の編集が行の数を変える（[`Skip::NormalRangeFollowsLines`]。設計と Neovim の食い違い）
 //! - 空の一致を持つ直前の検索の `n` `N` `gn` `gN`（[`Skip::EmptyMatchSearch`]。設計と Neovim の食い違い）
+//! - オペレータのあとの `gI`（[`Skip::OperatorThenLineStartInsert`]）
 //! - オペレータのあとの `:`（[`Skip::OperatorThenExCommand`]）と、パターンがなくて断った `:s` の置換文字列を
 //!   `&` でくり返す（[`Skip::SubstituteWithoutPattern`]）
 //!
@@ -395,6 +396,9 @@ enum Skip {
     /// 動きとして当てる（`d:1,2s/a/x/<CR>` は置換してから、動いた所までを消す）。zz はオペレータのあとの `:` を
     /// 受けず、オペレータを捨てて残りのキーをコマンドとして読む（仮）
     OperatorThenExCommand,
+    /// オペレータのあとに `gI` を打つ（失敗した `gn` のあとの `d` が待ったままのときなど）。Neovim は行頭へ動いてから
+    /// オペレータを捨て、zz は動かずに捨てる（仮）
+    OperatorThenLineStartInsert,
     /// パターンがなくて断った `:s`（直前の検索がないときの `:s//x/`）のあとの、置換をくり返す `&` `:&` `:&&`。
     /// Neovim は断っても置換文字列とフラグを覚え、あとの `:g` のパターンと合わせて置換する。zz は何も覚えない（仮）
     SubstituteWithoutPattern,
@@ -555,6 +559,7 @@ impl Skip {
         Self::NormalRangeFollowsLines,
         Self::EmptyMatchSearch,
         Self::OperatorThenExCommand,
+        Self::OperatorThenLineStartInsert,
         Self::SubstituteWithoutPattern,
         Self::StarInsideLongerWord,
         Self::JoinedExAddresses,
@@ -2455,6 +2460,16 @@ impl Watch {
             && input.modifier == crate::key::Modifier::None
             && matches!(input.key, crate::key::Key::Char('I' | 'i'));
         self.note(Skip::GInsertInVisual, g_insert);
+        self.note(
+            Skip::OperatorThenLineStartInsert,
+            vim.vim.pending().operator().is_some()
+                && vim.vim.pending().continuation()
+                    == Some(crate::next::parse::Continuation::Lead(
+                        crate::next::keymap::Lead::G,
+                    ))
+                && input.modifier == crate::key::Modifier::None
+                && input.key == crate::key::Key::Char('I'),
+        );
         self.note(
             Skip::OperatorThenExCommand,
             vim.vim.pending().operator().is_some()
@@ -4595,6 +4610,7 @@ const SKIP_CASES: &[(Skip, &str, &str)] = &[
         ":1,2norm dd<CR>",
     ),
     (Skip::EmptyMatchSearch, "|a\nb\n", ":s/^/x/<CR>n"),
+    (Skip::OperatorThenLineStartInsert, "  a|b\n", "dgI"),
     (Skip::OperatorThenExCommand, "|a\nb\n", "d:1,2s/a/x/<CR>"),
     (
         Skip::SubstituteWithoutPattern,
