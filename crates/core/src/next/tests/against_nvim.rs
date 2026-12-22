@@ -468,7 +468,7 @@ enum Skip {
     /// `Ctrl-R Ctrl-O` なども）。Neovim 0.13 はその文字を打ったものとして入れ（改行のあとに字下げが付き、タブは空白に
     /// なる）、zz はどのレジスタも中身をそのまま 1 つの編集で入れる（利用者が決めた違い）
     TypedRegister,
-    /// Replace モードで、行頭で `Ctrl-W` `Ctrl-U` を打つ。Neovim は前の行の行末へ動くだけで（既定の割り当てが前に
+    /// Replace モードで、行頭で `Ctrl-W` `Ctrl-U` を打つか、それで消したあとに行頭か字下げの中で BS を打つ。Neovim は前の行の行末へ動くだけで（既定の割り当てが前に
     /// 付ける `<C-G>u` が入力の始まりを置き直すため）、zz は前の行とつなぐ（写さないと決めた Neovim の細かい動き）
     ReplaceEraseAtLineStart,
     /// 打った `0` か `^` の直後の、打つモードの `Ctrl-D`（`Ctrl-R` で打ったレジスタの中身の最後の文字も）。Neovim は
@@ -3050,6 +3050,18 @@ impl Watch {
                 line > 0 && vim.vim.cursor == text.line_range(line).start,
             );
         }
+        // 消したあとの BS も、Neovim は置き直した入力の始まりの行の行頭と字下げの中では動くだけ
+        if input.key == Key::Backspace
+            && replace
+            && self.typing_skip == Some(Skip::ReplaceEraseRepeated)
+        {
+            let text = VimText::new(vim.buffer.text());
+            let line = text.line(vim.vim.cursor);
+            self.note(
+                Skip::ReplaceEraseAtLineStart,
+                line > 0 && vim.vim.cursor <= text.indent_end(line),
+            );
+        }
         let copy = input.modifier == Modifier::Control && input.key == Key::Char('y');
         if copy && typing.awaiting == crate::next::state::Awaiting::Nothing {
             self.typing_skip = self.typing_skip.or(Some(Skip::CopiedCharacterRetyped));
@@ -5242,6 +5254,15 @@ fn a_counted_erase_of_a_line_break() {
     assert_eq!(
         skip_of("foo.bar\n|  x\n", "2gI<C-w> <Esc>"),
         Some(Skip::CountedEraseAfterMovedStart)
+    );
+}
+
+/// Replace モードの `Ctrl-W` で行頭まで消したあとの BS も比べない（Neovim は要らない）
+#[test]
+fn a_backspace_after_an_erase_to_the_line_start_in_replace() {
+    assert_eq!(
+        skip_of("ab|cdefgh\n", "R<CR>xyz<C-w><BS><Esc>"),
+        Some(Skip::ReplaceEraseAtLineStart)
     );
 }
 
