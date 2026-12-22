@@ -17,7 +17,7 @@ use super::renumber::MovedLines;
 use super::state::Substitution;
 use super::state::{
     Awaiting, Caret, CaseOptions, Highlight, LastChange, LastSearch, LastVisual, Mode, Resume,
-    Typing, TypingKind, Vim,
+    SelectionSize, Typing, TypingKind, Vim,
 };
 use super::text::{DisplayColumn, VimText};
 use crate::command::CommandId;
@@ -235,6 +235,8 @@ pub(super) enum Remember {
     Find(CharFind, char),
     /// `gv` と `'<` `'>` のための最後の選択
     Visual(LastVisual),
+    /// 回数付きの `v` `V` `Ctrl-V` のための、オペレータを当てた選択の大きさ
+    Size(SelectionSize),
     /// 直前の変更（`.`）
     Change(LastChange),
     /// 今の Visual の選択を作り直すもの（[`super::state::Memory::reselect`]）の後ろに足す

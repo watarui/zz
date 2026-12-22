@@ -449,6 +449,26 @@ pub(super) struct LastVisual {
     pub column: Option<DisplayColumn>,
 }
 
+/// 選択の大きさ（回数付きの `v` `V` `Ctrl-V` が、これに回数を掛けて選ぶ）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct SelectionSize {
+    pub kind: VisualKind,
+    /// 行の数
+    pub lines: usize,
+    pub right: SizeRight,
+}
+
+/// [`SelectionSize`] の右の端（見た目の列で数える）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum SizeRight {
+    /// 始まりからの幅（1 行の文字単位の選択と矩形）
+    Width(usize),
+    /// 最後の行のこの列まで（何行かの文字単位の選択）
+    Column(usize),
+    /// 行末まで（`$` で選んだ）
+    LineEnd,
+}
+
 /// コマンドをまたいで覚えること
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub(super) struct Memory {
@@ -458,6 +478,8 @@ pub(super) struct Memory {
     /// `;` `,` で繰り返す、最後の `f` `F` `t` `T` と文字
     pub last_find: Option<(super::command::CharFind, char)>,
     pub last_visual: Option<LastVisual>,
+    /// 最後にオペレータを当てた選択の大きさ
+    pub last_size: Option<SelectionSize>,
     pub last_change: Option<LastChange>,
     /// マクロ（レジスタとは別に持つ）
     pub macros: BTreeMap<char, Vec<KeyInput>>,

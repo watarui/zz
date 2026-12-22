@@ -953,6 +953,7 @@ impl Vim {
             Remember::Jumps(jumps) => memory.jumps = jumps,
             Remember::Find(find, target) => memory.last_find = Some((find, target)),
             Remember::Visual(last) => memory.last_visual = Some(last),
+            Remember::Size(size) => memory.last_size = Some(size),
             Remember::Change(change) if source == Source::Repeat => {
                 if let Some(last) = &mut memory.last_change
                     && last.command.kind == change.command.kind

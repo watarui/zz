@@ -22,20 +22,31 @@ use crate::text::RopeText;
 /// `command` を当てた結果。`vim` と `text` は読むだけ
 pub(super) fn execute(vim: &Vim, command: Command, text: &RopeText, screen: Screen<'_>) -> Step {
     let text = VimText::new(text);
+    let mut step = by_kind(vim, command, &text, screen);
+    let size = vim.acted_size(command.kind, &text);
+    step.remember.extend(size.map(Remember::Size));
+    step
+}
+
+/// `command` の種類ごとの結果
+fn by_kind(vim: &Vim, command: Command, text: &VimText<'_, RopeText>, screen: Screen<'_>) -> Step {
     let count = command.count;
     match command.kind {
-        CommandKind::Move(motion) => vim.move_by(motion, count, &text, screen),
-        CommandKind::Operate(operation) => vim.operate(operation, command, &text, screen),
-        CommandKind::SelectObject(object) => vim.select_object(object, count, &text),
-        CommandKind::Put(put) => vim.put(put, command, &text),
-        CommandKind::ReplaceChar(ch) => vim.replace_char(ch, count, &text),
-        CommandKind::ToggleCaseChar => vim.toggle_case_char(count, &text),
-        CommandKind::Join(joining) => vim.join(joining, count, &text),
-        CommandKind::Increment(increment) => vim.increment(increment, count, &text),
-        CommandKind::BlankLines(direction) => vim.blank_lines(direction, count, &text),
-        CommandKind::Visual(kind) => vim.toggle_visual(kind, &text),
-        CommandKind::Reselect => vim.reselect(&text),
-        CommandKind::SwapEnds(swap) => vim.swap_ends(swap, &text),
+        CommandKind::Move(motion) => vim.move_by(motion, count, text, screen),
+        CommandKind::Operate(operation) => vim.operate(operation, command, text, screen),
+        CommandKind::SelectObject(object) => vim.select_object(object, count, text),
+        CommandKind::Put(put) => vim.put(put, command, text),
+        CommandKind::ReplaceChar(ch) => vim.replace_char(ch, count, text),
+        CommandKind::ToggleCaseChar => vim.toggle_case_char(count, text),
+        CommandKind::Join(joining) => vim.join(joining, count, text),
+        CommandKind::Increment(increment) => vim.increment(increment, count, text),
+        CommandKind::BlankLines(direction) => vim.blank_lines(direction, count, text),
+        CommandKind::Visual(kind) => match count {
+            Some(count) if vim.visual().is_none() => vim.sized_visual(kind, count, text, screen),
+            _ => vim.toggle_visual(kind, text),
+        },
+        CommandKind::Reselect => vim.reselect(text),
+        CommandKind::SwapEnds(swap) => vim.swap_ends(swap, text),
         CommandKind::Undo | CommandKind::Redo => {
             let times = count.map_or(1, Count::get);
             Step {
@@ -49,12 +60,12 @@ pub(super) fn execute(vim: &Vim, command: Command, text: &RopeText, screen: Scre
                 ..Step::stay(vim)
             }
         }
-        CommandKind::SetMark(name) => vim.set_mark(name, &text),
-        CommandKind::Jump(direction) => vim.jump(direction, count, &text),
-        CommandKind::Scroll(scroll) => vim.scroll(scroll, count, &text, screen),
+        CommandKind::SetMark(name) => vim.set_mark(name, text),
+        CommandKind::Jump(direction) => vim.jump(direction, count, text),
+        CommandKind::Scroll(scroll) => vim.scroll(scroll, count, text, screen),
         CommandKind::Tab(tab) => {
             let mut step = Step::stay(vim);
-            step.leave_visual(vim, &text);
+            step.leave_visual(vim, text);
             step.effects.extend(
                 tab_requests(tab, count.map(Count::get))
                     .into_iter()
@@ -82,24 +93,24 @@ pub(super) fn execute(vim: &Vim, command: Command, text: &RopeText, screen: Scre
             };
             asking(vim, Effect::Notify(notice))
         }
-        CommandKind::Insert(at) => vim.insert(at, command, &text),
-        CommandKind::BlockInsert(edge) => vim.block_insert(edge, command, &text),
-        CommandKind::OpenLine(direction) => vim.open_line(direction, command, &text),
+        CommandKind::Insert(at) => vim.insert(at, command, text),
+        CommandKind::BlockInsert(edge) => vim.block_insert(edge, command, text),
+        CommandKind::OpenLine(direction) => vim.open_line(direction, command, text),
         CommandKind::ReplaceMode => vim.replace_mode(command),
         CommandKind::Repeat => vim.repeat(count),
         CommandKind::Record(name) => vim.record(name),
         CommandKind::StopRecording => vim.stop_recording(),
-        CommandKind::Play(replay) => vim.play(replay, count, &text),
-        CommandKind::CommandLine(kind, _) => command_line::open(vim, command, kind, &text),
-        CommandKind::SearchSelection(direction) => vim.search_selection(direction, count, &text),
-        CommandKind::SelectMatch(direction) => vim.select_match(direction, count, &text),
+        CommandKind::Play(replay) => vim.play(replay, count, text),
+        CommandKind::CommandLine(kind, _) => command_line::open(vim, command, kind, text),
+        CommandKind::SearchSelection(direction) => vim.search_selection(direction, count, text),
+        CommandKind::SelectMatch(direction) => vim.select_match(direction, count, text),
         CommandKind::NoHighlight => {
             let mut step = Step::stay(vim);
             step.remember.push(Remember::Highlight(Highlight::Hidden));
             step
         }
         CommandKind::RepeatSubstitute => {
-            ex::repeat_substitution(vim, count.map_or(1, Count::get), &text)
+            ex::repeat_substitution(vim, count.map_or(1, Count::get), text)
         }
     }
 }

@@ -640,3 +640,28 @@ like_neovim! {
     join_that_cannot_join_goes_to_the_selection_start: "ab|c", "vhJ" => "a|bc";
     join_that_cannot_join_goes_to_the_top_left_corner: "    ok!) b|ar", "<C-v>^OJ" => "    |ok!) bar";
 }
+
+// 回数付きの `v` `V` `Ctrl-V`: 最後に選択へ当てたオペレータの選択の大きさに回数を掛けて選ぶ。まだなければ、回数の
+// 文字か行を選ぶ
+
+like_neovim! {
+    counted_v_selects_the_characters: "|abcd efgh", "3vd" => "|d efgh";
+    counted_v_stops_at_the_line_end: "a|bc\nd", "9vd" => "a|d";
+    counted_upper_v_selects_the_lines: "|ab\ncd\nef\ngh", "3Vd" => "|gh";
+    counted_block_selects_the_columns: "|abcd\nefgh", "2<C-v>jd" => "|cd\ngh";
+    counted_v_multiplies_the_last_width: "|ab cd ef gh ij kl mn", "vlyw3vd" => "ab |gh ij kl mn";
+    counted_v_takes_the_last_kind: "|abc\ndef\nghi\njkl\nmno\npqr", "Vjyj2vd" => "abc\n|pqr";
+    counted_v_multiplies_the_last_lines: "|abc\ndef\nghi\njkl\nmno\npqr", "Vjyj2Vd" => "abc\n|pqr";
+    counted_v_ends_at_the_last_column: "a|bcd\nefgh\nijkl\nmnop\nqrst", "vjyjj1vd" => "abcd\nefgh\ni|op\nqrst";
+    counted_v_multiplies_the_last_block: "|abcd\nefgh\nijkl\nmnop\nqrst", "<C-v>jlyjj2vd" => "abcd\nefgh\n|\n\n";
+    counted_v_goes_to_the_line_end_again: "|abcd\nefgh\nijkl\nmnop\nqrst", "vj$yj1vd" => "abcd\n|mnop\nqrst";
+    one_v_selects_the_same_size: "|ab cd ef gh", "vlyw1vd" => "ab | ef gh";
+    one_v_without_a_last_selection: "|abc", "1vd" => "|bc";
+    counted_v_forgets_nothing_after_esc: "|abcdefgh", "vlyvlll<Esc>01vd" => "|cdefgh";
+    counted_v_after_a_linewise_operator: "|ab\ncd\nef", "vYj1vd" => "ab\n|ef";
+    dot_after_a_counted_v_multiplies_again: "|abcdefghijklmnopqrstuvwxyz0123456789", "vly3vd." => "|yz0123456789";
+    dot_after_a_counted_v_and_a_motion: "|abcdefghijklmnopqrstuvwxyz0123456789", "3vld." => "|rstuvwxyz0123456789";
+    counted_v_after_the_dot_of_a_counted_v: "|abcdefghijklmnopqrstuvwxyz0123456789", "3vd.1vd" => "|vwxyz0123456789";
+    counted_v_after_a_command_line: "|abcdefghij", "vl:s/a/b/<CR>2vd" => "|efghij";
+    counted_v_after_a_dot: "|abcdefghijklmnop", "vld.1vd" => "|ghijklmnop";
+}
