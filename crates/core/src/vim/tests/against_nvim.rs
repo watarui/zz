@@ -389,8 +389,8 @@ enum Skip {
     /// 保っていた列があれば、Neovim は上下に動くときに保つ列をそのまま残し（`abcd` の d から空の行へ `j` で動いて
     /// `:$d` のあとの `k` は d へ）、なければカーソルの列にする。zz はどちらもカーソルの列にする（仮）
     ColumnAfterLastLinesDeleted,
-    /// Visual で、選択の頭へ動いたカーソルがタブの上にあり、そのまま（Visual を抜けたあとも）ほかの行へ動く。保つ列を、Neovim はタブの始めの
-    /// 列に、zz は Normal と同じくタブの終わりの列にする（仮）
+    /// Visual で、選択の頭へ動いたカーソルがタブの上にあり、そのまま Visual を抜けてからほかの行へ動く。保つ列を、
+    /// Neovim はタブの始めの列に、zz は Normal と同じくタブの終わりの列にする（仮）
     TabAtVisualHead,
     /// オペレータを飛ぶ動き（`G` `%` `}` など）に当てて、カーソルの所から後ろを変えたあとの `''`。Neovim は、編集の
     /// あとのカーソルが当てる前の位置から離れていれば（行末から寄った・打った文字の後ろにいるなど）、当てる前の位置を
@@ -2659,7 +2659,8 @@ impl Watch {
             .filter(|_| vim.text() == before.text && !matches!(vim.vim.mode, Mode::Typing(_)));
         self.note(
             Skip::TabAtVisualHead,
-            kept.is_some_and(|at| text.line(at) != text.line(cursor)),
+            !matches!(before.mode, Mode::Visual(_))
+                && kept.is_some_and(|at| text.line(at) != text.line(cursor)),
         );
         self.tab_head = if tab_at_visual_head(vim) {
             Some(cursor)
@@ -5107,12 +5108,12 @@ fn a_shift_beside_a_tab_indented_line_is_compared() {
     assert_eq!(skip_of("|ab\n\tcd\n", ">>"), None);
 }
 
-/// 選択の頭のタブに乗っただけなら比べ、そこからほかの行へ動いたら比べない（Neovim は要らない）
+/// 選択の頭のタブに乗ってから Visual の中で動くなら比べ、抜けてからほかの行へ動いたら比べない（Neovim は要らない）
 #[test]
-fn a_tab_at_the_visual_head_matters_only_for_vertical_motions() {
-    assert_eq!(skip_of("a\t|bc\nabcdefgh\n", "vhd"), None);
+fn a_tab_at_the_visual_head_matters_only_after_leaving_visual() {
+    assert_eq!(skip_of("a\t|bc\nabcdefgh\n", "vhjd"), None);
     assert_eq!(
-        skip_of("a\t|bc\nabcdefgh\n", "vhj"),
+        skip_of("a\t|bc\nabcdefgh\n", "vh<Esc>j"),
         Some(Skip::TabAtVisualHead)
     );
 }

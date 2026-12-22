@@ -679,6 +679,10 @@ like_neovim! {
     counted_v_forgets_the_kept_column: "|abcd\nef\n", "jk2v>" => " |   abcd\nef\n";
     counted_upper_v_keeps_the_column_over_a_shorter_line:
         "abcdefgh ijklmn opq\n    end. abcdefg h|ij\n-7\n", "2Vd" => "abcdefgh ijklmn op|q\n";
+    a_tab_at_the_moving_front_end_keeps_its_first_column:
+        "\ta b\n    c d x|e\n  \n", "Vk^hX" => "|  \n";
+    moving_down_from_a_tab_at_the_front_end_goes_to_its_first_column:
+        "a\n\tb b\n    c d x|e\n  \n", "vk0jd" => "a\n\tb b\n|\n  \n";
 }
 
 // 最後の行の空の矩形に、行の多い矩形を貼る

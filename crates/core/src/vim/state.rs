@@ -724,10 +724,17 @@ impl Vim {
         self.mover().end()
     }
 
-    /// 上下に動くときに保つ列（覚えていなければカーソルの列）
+    /// 上下に動くときに保つ列（覚えていなければカーソルの列。タブの上なら、Normal ではタブの最後の列、Visual の
+    /// 選択の頭ではタブの最初の列。Neovim と同じ）
     pub(super) fn kept_column(&self, text: &VimText<'_, RopeText>) -> DisplayColumn {
+        let tab_width = self.settings.tab_width;
         self.column.unwrap_or_else(|| {
-            DisplayColumn::At(text.cursor_display_column(self.cursor, self.settings.tab_width))
+            DisplayColumn::At(match self.visual() {
+                Some(visual) if self.cursor < visual.anchor => {
+                    text.display_column(self.cursor, tab_width)
+                }
+                _ => text.cursor_display_column(self.cursor, tab_width),
+            })
         })
     }
 
