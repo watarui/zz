@@ -6,7 +6,7 @@ publish = false
 
 [workspace]
 members = ["crates/core", "crates/scene", "xtask"]
-# `cargo test` などを引数なしで実行したとき、ロジックの crate・配布物を作る道具も対象にする
+# `cargo test` などを引数なしで実行したとき、ロジックの crate・開発のツールも対象にする
 default-members = [".", "crates/core", "crates/scene", "xtask"]
 
 [dependencies]

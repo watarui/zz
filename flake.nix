@@ -186,7 +186,7 @@
               version = (pkgs.lib.importTOML ./Cargo.toml).package.version;
               src = ./.;
               cargoLock.lockFile = ./Cargo.lock;
-              # 配布物を作る道具（xtask）は入れない
+              # 開発のツール（xtask）は入れない
               cargoBuildFlags = [
                 "--package"
                 "zz"
@@ -214,11 +214,9 @@
             pkgs.cargo-mutants
             # `quality.yml` がテストのメモリーに上限を掛ける `prlimit`
             pkgs.util-linux
-            # zz が外界に出す口（`git`・`ps`）と、Linux の配布物（`cargo xtask dist` の `nix build`）。
-            # 手元に何が入っているかに関わらず、devShell の中では同じものを使う
+            # zz が外界に出す口（`git`・`ps`）。手元に何が入っているかに関わらず、devShell の中では同じものを使う
             pkgs.git
             pkgs.procps
-            pkgs.nix
             # 差分テストの基準と、手で確かめるときの `nvim` を同じ 1 つにする（下の PATH の決まりと合わせて、
             # `$ZZ_NVIM_BIN` と `nvim` の版が食い違う余地をなくす）
             (nvim pkgs)

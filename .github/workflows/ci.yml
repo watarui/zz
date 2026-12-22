@@ -20,7 +20,6 @@ name: CI
 # 時間のかかる確認と、取るのを待たされる macOS は別のワークフローに分けている:
 # - nightly.yml:   macOS の確認（番人ではなく見張り。runner が取れないことがあるので夜に 1 回）とカバレッジ
 # - nix-build.yml: Linux のパッケージ（`nix build`）。作り方に関わるファイルを変えたときとタグ
-# - release.yml:   macOS の配布物（`cargo xtask dist`）。作り方に関わるファイルを変えたときとタグ
 # - quality.yml:   ミューテーションテスト・依存の脆弱性（手動）
 # - upstream.yml:  上流（gpui-kit・gpui）の新しい版が出ていないか（週 1 回。出ていれば落ちて知らせる）
 # - scenes.yml:    シナリオ（手順とログで合否を決め、画像を撮る）を Linux の CPU 描画（lavapipe）で

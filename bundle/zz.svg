@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
   <!-- zz のアイコン: 小文字の z を 2 つ、同じ太さの線で同じ大きさに並べる（2 つ目だけ色を変える）。
        艶のない黒の地に線だけ（グラデーションや影は付けない）。
-       macOS の bundle/zz.icns はこの絵から作ったもの（作り方は xtask の `icon`） -->
+       macOS のアイコン（.icns）は、flake.nix の `icns` がこの絵から作る -->
   <rect x="100" y="100" width="824" height="824" rx="184" fill="#111214"/>
   <g fill="none" stroke-width="64" stroke-linecap="round" stroke-linejoin="round">
     <path d="M262 408 H462 L262 616 H462" stroke="#f4f2ee"/>

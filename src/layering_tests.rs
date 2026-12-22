@@ -601,7 +601,7 @@ const FILESYSTEM_ALLOWED: &[(&str, &str)] = &[
     ),
     // 開発のツール（crate の根で許す）
     ("crates/scene/src/lib.rs", "シナリオのファイルを読む"),
-    ("xtask/src/main.rs", "配布物を作る・シナリオを実行する"),
+    ("xtask/src/main.rs", "シナリオを実行する・時間を測る"),
 ];
 
 /// `rustix::fs` を名指ししてよい所（ファイルの拡張属性と、書けるかの問い合わせ。clippy の表に全部は書けない）

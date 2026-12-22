@@ -14,7 +14,7 @@ macOS では rustup の下でそのまま動き、どちらも `rust-toolchain.t
 ./x cargo test
 ./x cargo test -p zz ui_tests                 # 画面を出さない GUI のテスト
 RUSTDOCFLAGS="-D warnings" ./x cargo doc --no-deps --document-private-items
-nix build                                     # Linux のパッケージ（./x は要らない）
+nix build                                     # 配布するパッケージ（Linux と macOS。./x は要らない）
 ```
 
 変えたら、少なくとも fmt・clippy・触った crate のテストを実行する。並行して作業しているときは
