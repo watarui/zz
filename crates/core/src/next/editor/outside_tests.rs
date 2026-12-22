@@ -23,6 +23,76 @@ fn selecting_a_range_enters_visual_mode() {
     assert_eq!(editor.selection(), 1..4);
 }
 
+/// 下から上へ全部を選んでも、カーソルは選んだ先の頭にある（行単位の Visual にするのは、頭から終わりへ選んだとき）
+#[test]
+fn selecting_everything_backward_keeps_the_cursor_at_the_start() {
+    let mut editor = editor("|abc\ndef\n");
+    editor.select(&one(8, 0));
+    assert_eq!(editor.mode(), ModeKind::Visual);
+    assert_eq!(editor.shown_cursor(), 0);
+    assert_eq!(editor.selection(), 0..8);
+}
+
+/// もう同じ範囲を文字単位で選んでいても、行単位にする（`d` でテキストが空になる）
+#[test]
+fn select_all_turns_a_selection_of_everything_linewise() {
+    let mut editor = editor("|abc\ndef\n");
+    keys(&mut editor, "vG$");
+    editor.select_all();
+    assert_eq!(editor.mode(), ModeKind::VisualLine);
+    keys(&mut editor, "d");
+    assert_eq!(text(&editor), "");
+}
+
+/// 打つモードで次の同じ語を選ぶと、打つモードのまま選択として見せ、次に打った文字がどれも置き換える。消したのも
+/// 打ったのも、元に戻す 1 段
+#[test]
+fn typing_replaces_every_selected_occurrence() {
+    let mut editor = editor("|ab x ab y");
+    keys(&mut editor, "i");
+    let both = Selections::new(vec![Selection::new(0, 2), Selection::new(5, 7)], 0).unwrap();
+    editor.select_occurrences(&both);
+    assert_eq!(editor.mode(), ModeKind::Insert);
+    assert_eq!(*editor.buffer().selections(), both);
+    keys(&mut editor, "YZ");
+    assert_eq!(text(&editor), "YZ x YZ y");
+    keys(&mut editor, "<Esc>u");
+    assert_eq!(text(&editor), "ab x ab y");
+}
+
+/// 打つモードで Shift と矢印で作った選択からも、次の同じ語を選べて、打つモードに戻る
+#[test]
+fn occurrences_after_a_selection_made_while_typing_return_to_typing() {
+    let mut editor = editor("|ab x ab");
+    keys(&mut editor, "i");
+    editor.select(&one(0, 2));
+    assert!(editor.selects_directly());
+    let both = Selections::new(vec![Selection::new(0, 2), Selection::new(5, 7)], 0).unwrap();
+    editor.select_occurrences(&both);
+    keys(&mut editor, "Z");
+    assert_eq!(text(&editor), "Z x Z");
+    assert_eq!(editor.mode(), ModeKind::Insert);
+}
+
+/// Normal モードと Vim のキーで入った Visual モードでは、次の同じ語を選べない
+#[test]
+fn vim_visual_mode_takes_no_occurrences() {
+    let mut editor = editor("|ab x ab");
+    assert!(!editor.selects_directly());
+    keys(&mut editor, "v");
+    assert!(!editor.selects_directly());
+}
+
+/// 行の終わりまでを切り取ったら、カーソルは残った最後の文字の上
+#[test]
+fn cutting_to_the_line_end_puts_the_cursor_on_the_last_character() {
+    let mut editor = editor("|abc def\n");
+    keys(&mut editor, "wv$");
+    editor.replace_selections("");
+    assert_eq!(marked(&editor), "abc| ");
+    assert_eq!(editor.selection(), 3..3);
+}
+
 /// 空の選択を置くと Visual モードを抜け、カーソルを置ける所に直す
 #[test]
 fn selecting_a_cursor_leaves_visual_mode() {

@@ -8,7 +8,7 @@ use gpui_kit::base::input::{Copy, Cut, Paste, SelectAll};
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{ClipboardItem, Entity, TestAppContext, VisualTestContext};
 use zz_core::cli::Position;
-use zz_core::vim::ModeKind;
+use zz_core::next::ModeKind;
 
 use super::super::super::TextTab;
 use super::super::super::testing::{open_file_alone, open_window, selected_tab, vim_config};

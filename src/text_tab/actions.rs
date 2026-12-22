@@ -9,9 +9,9 @@
 use gpui_kit::base::input::{Copy, Cut, Paste, Redo, SelectAll, Undo};
 use gpui_kit::{ClipboardItem, Context, Div, InteractiveElement as _, Window};
 use zz_core::i18n::Message;
+use zz_core::next::editor::Taken;
 use zz_core::pattern::occurrence;
-use zz_core::text::{Selection, Selections, TextSource as _};
-use zz_core::vim::Taken;
+use zz_core::text::{Selection, Selections};
 
 use super::{ClipboardState, TextTab};
 use crate::actions::SelectNextOccurrence;
@@ -52,8 +52,9 @@ impl TextTab {
                 {
                     return;
                 }
-                let all = Selection::new(0, this.editor.text().len());
-                this.select(&Selections::single(all), window, cx);
+                this.prepare(cx);
+                let requests = this.editor.select_all();
+                this.after_press(requests, window, cx);
             }))
             .on_action(cx.listener(|this, _: &SelectNextOccurrence, window, cx| {
                 this.select_next_occurrence(window, cx);
@@ -94,7 +95,7 @@ impl TextTab {
     }
 
     /// 貼り付け: OS のクリップボードの文字列を貼る（Vim の Normal モードならカーソルの文字の後ろに、ほかは全部の
-    /// 選択を入れ替える。Core の [`zz_core::vim::Editor::paste`]）
+    /// 選択を入れ替える。Core の [`zz_core::next::editor::Editor::paste`]）
     fn paste(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.notices.clear();
         self.prepare(cx);
@@ -120,7 +121,7 @@ impl TextTab {
         if self.refuses_find_in_preview(cx) {
             return;
         }
-        if !self.editor.typing_directly() {
+        if !self.editor.selects_directly() {
             let message =
                 Message::new("Select Next Occurrence works only in Insert mode or with Vim off");
             self.set_notice(Shown::error(&message));
@@ -151,7 +152,9 @@ impl TextTab {
             // 主の選択はそのまま（足した出現は、主の選択の後ろへ順に並ぶ）
             Selections::new(all, current.primary_index()).unwrap_or(current)
         };
-        self.select(&selections, window, cx);
+        self.prepare(cx);
+        let requests = self.editor.select_occurrences(&selections);
+        self.after_press(requests, window, cx);
         // 主のカーソルでなく、足した選択が見えるようにスクロールする
         if let Some(added) = selections.as_slice().last() {
             let head = added.head();

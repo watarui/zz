@@ -9,10 +9,10 @@ use std::sync::Arc;
 use gpui_kit::{App, ClipboardItem, Context, Focusable as _, Window};
 use zz_core::app::table::{Caret, Draft, Reaction, SortJob, TableEffect, TableEvent, View};
 use zz_core::config::KeyStyle;
+use zz_core::next::text::VimText;
 use zz_core::sheet::follow::followed_row;
 use zz_core::text::{TextSource, common_prefix, floor_char_boundary};
 use zz_core::transform::edit::TextEdit;
-use zz_core::vim::clamp_normal;
 
 use super::{Outcome, TableData, TablePane, TablePaneEffect};
 
@@ -198,7 +198,7 @@ impl TablePane {
 
     /// テキストのカーソルを置き直す先: 表のカーソルがあるセルの先頭（テキストのカーソル `current` がもうそのセルに
     /// あれば、その位置のまま）。Vim のキーなら、Normal モードの Vim が置ける所に丸める
-    /// （[`zz_core::vim::clamp_normal`]。タブの画面は、置いたあと Vim の外で選択が変わったと Vim に知らせ、Normal
+    /// （[`VimText::clamp_normal`]。タブの画面は、置いたあと Vim の外で選択が変わったと Vim に知らせ、Normal
     /// モードの Vim も同じ所に丸める）。丸めるとセルの外へ出る（行の終わりの空のセル）なら丸めない。そのセルの中を選んでいれば（`selection`。検索バーの一致）、選んだまま。
     /// 今のカーソルから動かさなくてよければ `None`
     pub(crate) fn editor_offset(
@@ -218,7 +218,7 @@ impl TablePane {
             return None;
         };
         let offset = match keys {
-            KeyStyle::Vim => Some(clamp_normal(text, offset))
+            KeyStyle::Vim => Some(VimText::new(text).clamp_normal(offset))
                 .filter(|&clamped| sheet.locate(clamped) == cursor)
                 .unwrap_or(offset),
             KeyStyle::Plain => offset,

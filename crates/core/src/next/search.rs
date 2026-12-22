@@ -20,8 +20,8 @@ use super::state::{
 };
 use super::step::{Failed, Place, Remember, Step};
 use super::text::{CharClass, CursorEnd, VimText};
+use crate::pattern::Direction;
 use crate::pattern::match_marks::{self, MatchMark};
-use crate::pattern::{Direction, PatternKind};
 use crate::text::{RopeText, TextSource};
 
 /// 強調で塗る一致の数の上限
@@ -45,11 +45,7 @@ impl Pattern {
         reading: SearchReading,
         case: CaseOptions,
     ) -> Result<Self, Notice> {
-        let kind = match reading.syntax {
-            Syntax::Regex => PatternKind::Regex,
-            Syntax::Literal => PatternKind::Literal,
-        };
-        let sensitivity = case.sensitivity(reading.case, source);
+        let (kind, sensitivity) = reading.resolve(source, case);
         crate::pattern::Pattern::new(source, kind, sensitivity)
             .map(|built| Self { reading, built })
             .map_err(|_| Notice::InvalidPattern(source.into()))
@@ -830,12 +826,11 @@ impl Vim {
             .ok_or_else(|| last.pattern.not_found())
     }
 
-    /// 検索の強調で塗る一致: 見えている行 `visible`（0 始まり。終わりを含まない）と前後 1 画面分の中で、多くても
-    /// 1 万個。`/` `?` を打っている途中は、打ったパターンの一致を塗り、打っている途中の検索で見つけた範囲を濃く
-    /// する（何も打っていなければ、直前の検索のまま）。ほかは、直前の検索の一致（`:noh` と `Ctrl-L` のあとは、次に
-    /// 探すまで塗らない）を塗り、カーソルのある一致を濃くする
+    /// 検索の強調（塗るものがなければ `None`）。`/` `?` を打っている途中は、打ったパターンを塗り、打っている途中の検索で
+    /// 見つけた範囲を濃くする（何も打っていなければ、直前の検索のまま）。ほかは、直前の検索を塗り（`:noh` と `Ctrl-L` の
+    /// あとは、次に探すまで塗らない）、カーソルのある一致を濃くする
     #[must_use]
-    pub fn search_highlight(&self, text: &RopeText, visible: Range<usize>) -> Vec<MatchMark> {
+    pub fn search_highlight(&self) -> Option<SearchHighlight> {
         if let Mode::CommandLine(
             line @ CommandLine::Search {
                 text: typed,
@@ -848,22 +843,44 @@ impl Vim {
             && let (pattern, _) = split_search(typed, direction)
             && !pattern.is_empty()
         {
-            let Ok(pattern) = Pattern::new(pattern, *reading, self.memory.case) else {
-                return Vec::new();
-            };
-            let ranges = highlight_ranges(text, &pattern, visible);
-            return match_marks::marks(&ranges, found.clone());
+            return Some(SearchHighlight {
+                pattern: Pattern::new(pattern, *reading, self.memory.case).ok()?,
+                current: Current::Found(found.clone()),
+            });
         }
-        let Some(last) = self
-            .memory
-            .last_search
-            .as_ref()
-            .filter(|last| last.highlight == Highlight::Shown)
-        else {
-            return Vec::new();
+        let last = self.memory.last_search.as_ref()?;
+        (last.highlight == Highlight::Shown).then(|| SearchHighlight {
+            pattern: last.pattern.clone(),
+            current: Current::At(self.cursor),
+        })
+    }
+}
+
+/// 検索の強調（[`Vim::search_highlight`]）: 塗るパターンと、濃くする一致。見えている行が決まる、描くときまで持てる
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SearchHighlight {
+    pattern: Pattern,
+    current: Current,
+}
+
+/// 濃くする一致
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Current {
+    /// 打っている途中の検索で見つけた範囲
+    Found(Option<Range<usize>>),
+    /// この位置（カーソル）のある一致
+    At(usize),
+}
+
+impl SearchHighlight {
+    /// 塗る一致: 見えている行 `visible`（0 始まり。終わりを含まない）と前後 1 画面分の中で、多くても 1 万個
+    #[must_use]
+    pub fn marks(&self, text: &RopeText, visible: Range<usize>) -> Vec<MatchMark> {
+        let ranges = highlight_ranges(text, &self.pattern, visible);
+        let current = match &self.current {
+            Current::Found(found) => found.clone(),
+            Current::At(cursor) => match_marks::containing(&ranges, *cursor),
         };
-        let ranges = highlight_ranges(text, &last.pattern, visible);
-        let current = match_marks::containing(&ranges, self.cursor);
         match_marks::marks(&ranges, current)
     }
 }

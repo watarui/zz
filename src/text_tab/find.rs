@@ -16,9 +16,8 @@ use gpui_kit::base::input::Rope;
 use gpui_kit::{App, Context, Window};
 use zz_core::app::document::Verdict;
 use zz_core::app::find::{FindEvent, FindNotice, VimSearchStep};
-use zz_core::config::KeyStyle;
+use zz_core::next::editor::Taken;
 use zz_core::pattern::Direction;
-use zz_core::vim::Taken;
 
 use super::TextTab;
 use crate::actions::{
@@ -147,14 +146,8 @@ impl TextTab {
                 .selection_changed(self.editor.text(), self.editor.selection());
             return self.find.highlight().map(PaintedMatches::FindBar);
         }
-        match self.editor.key_style() {
-            KeyStyle::Vim => self
-                .editor
-                .vim()
-                .search_highlight()
-                .map(PaintedMatches::Vim),
-            KeyStyle::Plain => None,
-        }
+        let search = self.editor.vim()?.search_highlight();
+        search.map(PaintedMatches::Vim)
     }
 
     /// ルーラーの一致のマークを、バーの今の状態にそろえる。閉じていれば消し、数え直しを待っている間は触らない

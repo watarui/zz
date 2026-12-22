@@ -129,7 +129,8 @@ fn a_search_is_read_literally_when_the_bar_says_so() {
     keys(&mut editor, "n");
     assert_eq!(editor.shown_cursor(), 8);
     let vim = editor.vim().expect("Vim で動いている");
-    let marks = vim.search_highlight(editor.text(), 0..editor.text().line_count());
+    let search = vim.search_highlight().expect("強調");
+    let marks = search.marks(editor.text(), 0..editor.text().line_count());
     assert_eq!(marks.len(), 2);
 }
 

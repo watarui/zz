@@ -8,7 +8,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use gpui_kit::base::input::SelectAll;
+use gpui_kit::base::input::{Paste, SelectAll};
 use gpui_kit::{Entity, EntityInputHandler as _, TestAppContext, VisualTestContext};
 use zz_core::app::document::DocumentEvent;
 use zz_core::app::save_method::{InPlaceReason, SaveMethod};
@@ -16,14 +16,15 @@ use zz_core::app::status_notice::Severity;
 use zz_core::app::tabs::TabId;
 use zz_core::config::{AppConfig, FinalNewline, KeyStyle};
 use zz_core::encoding::TextEncoding;
-use zz_core::vim::{ModeKind, Overwrite};
+use zz_core::next::ModeKind;
+use zz_core::next::Overwrite;
 
 use super::super::TextTab;
 use super::super::testing::{open_window, selected_tab, summary, vim_config};
 use super::{file_text, ime, message, mode, open_path, text, unsaved, untitled_session};
 use crate::host::Session;
 use crate::host::memory::MemoryHost;
-use crate::test_support::{act, keys, press, primary};
+use crate::test_support::{act, keys, press, primary, set_clipboard};
 use crate::workspace::Workspace;
 
 /// 外界 `host` の `path` を、設定 `config` のテキストのタブで開く
@@ -332,13 +333,13 @@ fn saving_adds_a_final_newline_that_undo_takes_back(cx: &mut TestAppContext) {
 }
 
 /// 改行で終わっていたファイルを空にしてから入れ直したら、既定（`keep`）でも終わりの改行を戻して書く（Neovim と
-/// 同じ）。Vim が行として数えている終わりの空の行にも付け、足したあとも同じ行に見える（`G` は空の行へ）。空のまま・
+/// 同じ）。最後に打った Enter は終わりの改行になる（その後ろの空の行は行に数えない）。空のまま・
 /// 改行で終わらなかったファイルは、そのまま書く
 #[gpui_kit::test]
 fn an_emptied_file_filled_again_gets_back_its_final_newline(cx: &mut TestAppContext) {
     for (file, typed, written, last_line) in [
         ("ab\n", "ggdGix<esc>", "x\n", "1:1"),
-        ("ab\n", "ggdGix<enter><esc>", "x\n\n", "2:1"),
+        ("ab\n", "ggdGix<enter><esc>", "x\n", "1:1"),
         ("ab\n", "ggdG", "", "1:1"),
         ("ab", "ggdGix<esc>", "x", "1:1"),
     ] {
@@ -356,21 +357,30 @@ fn an_emptied_file_filled_again_gets_back_its_final_newline(cx: &mut TestAppCont
     }
 }
 
-/// 空にした編集を元に戻したら、終わりの改行を戻さない（元に戻してから末尾の改行を消したら、改行なしで書く）。
-/// やり直して空にしたあとの版に戻ったら、また戻す
+/// 空にした編集を元に戻したら、終わりの改行を戻さない（元に戻してから、改行で終わらない `b` を全部に貼り替えたら、
+/// 改行なしで書く）
 #[gpui_kit::test]
 fn undoing_the_emptying_stops_getting_back_the_final_newline(cx: &mut TestAppContext) {
-    for (typed, written) in [
-        ("xddiy<esc>uuA<right><bs><esc>", "b"),
-        ("xddiy<esc>uu<c-r><c-r>", "y\n"),
-        ("xggcGy<esc>u<c-r>", "y\n"),
-    ] {
+    let (host, _, tab, cx) = open_a(cx, "ab\n", vim_config());
+    keys(cx, "xddiy<esc>uu");
+    assert_eq!(text(&tab, cx), "b\n");
+    act(cx, SelectAll);
+    set_clipboard(cx, "b");
+    act(cx, Paste);
+    save(cx);
+    assert_eq!(file_text(&host, "/w/a.txt").as_deref(), Some("b"));
+}
+
+/// やり直して空にしたあとの版に戻ったら、終わりの改行をまた戻す
+#[gpui_kit::test]
+fn redoing_the_emptying_gets_back_the_final_newline_again(cx: &mut TestAppContext) {
+    for typed in ["xddiy<esc>uu<c-r><c-r>", "xggcGy<esc>u<c-r>"] {
         let (host, _, _, cx) = open_a(cx, "ab\n", vim_config());
         keys(cx, typed);
         save(cx);
         assert_eq!(
             file_text(&host, "/w/a.txt").as_deref(),
-            Some(written),
+            Some("y\n"),
             "{typed}"
         );
     }
@@ -390,17 +400,17 @@ fn without_vim_an_emptied_file_is_written_as_it_is(cx: &mut TestAppContext) {
     assert_eq!(file_text(&host, "/w/a.txt").as_deref(), Some("b"));
 }
 
-/// 足した改行は、前の編集と別の 1 段。元に戻しても、やり直しても、カーソルは動かない（Vim を使わないときも。
-/// 元に戻す・やり直すはアプリのショートカット）
+/// 足した改行は、前の編集と別の 1 段。足してもカーソルは動かない。元に戻す・やり直すのカーソルは、Vim なら
+/// 変えた所の頭（終わりの空の行は行に数えないので、最後の行）、Vim を使わなければ（アプリのショートカット）動かない
 #[gpui_kit::test]
-fn the_added_final_newline_is_one_step_that_keeps_the_cursor(cx: &mut TestAppContext) {
+fn the_added_final_newline_is_one_step(cx: &mut TestAppContext) {
     let (undo, redo) = (
         format!("<{}>", primary("z")),
         format!("<{}>", primary("shift-z")),
     );
-    let vim = ["jxggl", "u", "<c-r>"];
-    let plain = ["<down><delete><up><right>", &undo, &redo];
-    for ([edit, undo, redo], config) in [
+    let vim = ["jxggl", "u", "<c-r>", "2:1"];
+    let plain = ["<down><delete><up><right>", &undo, &redo, "1:2"];
+    for ([edit, undo, redo, back], config) in [
         (vim, adding_final_newline()),
         (plain, without_vim(adding_final_newline())),
     ] {
@@ -410,9 +420,9 @@ fn the_added_final_newline_is_one_step_that_keeps_the_cursor(cx: &mut TestAppCon
         save(cx);
         assert_eq!(state(cx), ("ab\nd\n".into(), "1:2".into()), "{edit}");
         keys(cx, undo);
-        assert_eq!(state(cx), ("ab\nd".into(), "1:2".into()), "{undo}");
+        assert_eq!(state(cx), ("ab\nd".into(), back.into()), "{undo}");
         keys(cx, redo);
-        assert_eq!(state(cx), ("ab\nd\n".into(), "1:2".into()), "{redo}");
+        assert_eq!(state(cx), ("ab\nd\n".into(), back.into()), "{redo}");
         keys(cx, undo);
         keys(cx, undo);
         assert_eq!(state(cx), ("ab\ncd".into(), "2:1".into()), "{undo}{undo}");

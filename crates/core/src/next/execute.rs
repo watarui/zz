@@ -56,7 +56,7 @@ pub(super) fn execute(vim: &Vim, command: Command, text: &RopeText, screen: Scre
             let mut step = Step::stay(vim);
             step.leave_visual(vim, &text);
             step.effects.extend(
-                tab_requests(tab, count)
+                tab_requests(tab, count.map(Count::get))
                     .into_iter()
                     .map(|request| Effect::App(AppRequest::Tabs(request))),
             );
@@ -118,8 +118,8 @@ pub(super) fn escape(vim: &Vim, text: &RopeText) -> Step {
 /// タブを選ぶキーの頼み: `{N}gt` `{N}]B` `{N}[B` `{N}Ctrl-^` は N 番目のタブ、回数なしの `gt` は次のタブ、
 /// `{N}gT` `{N}[b` は N 個前のタブ、`{N}]b` は N 個先のタブ（端で反対へ回る）、回数なしの `]B` は最後のタブ、
 /// `[B` は最初のタブ、`Ctrl-^` は前に選んでいたタブ
-fn tab_requests(tab: TabMove, count: Option<Count>) -> Vec<TabRequest> {
-    let count = count.map(Count::get);
+#[must_use]
+pub fn tab_requests(tab: TabMove, count: Option<usize>) -> Vec<TabRequest> {
     let times = count.unwrap_or(1);
     match (tab, count) {
         (

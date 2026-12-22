@@ -12,9 +12,10 @@ use zz_core::app::find::FindEvent;
 use zz_core::config::KeyStyle;
 use zz_core::encoding::LineEnding;
 use zz_core::key::{KeyInput, Modifier};
+use zz_core::next::ModeKind;
+use zz_core::next::editor::{EditingKey, Taken};
 use zz_core::pattern::Direction;
 use zz_core::text::Selections;
-use zz_core::vim::{EditingKey, Event, ModeKind, Taken};
 
 use super::{ClipboardState, TextTab};
 use crate::key_route::{
@@ -63,11 +64,11 @@ impl TextTab {
             return false;
         }
         // 表のキー（Vim のコマンドラインを打っている間は、Core に渡す）。表が受けなかったキーは、アプリと入力欄に任せる
-        if self.shows_table() && self.editor.vim().command_line().is_none() {
+        if self.shows_table() && self.editor.command_line().is_none() {
             return self.table_key(event, window, cx);
         }
         // プレビューのキー（Vim のコマンドラインを打っている間は、Core に渡す）
-        if self.shows_preview() && self.editor.vim().command_line().is_none() {
+        if self.shows_preview() && self.editor.command_line().is_none() {
             return self.preview_key(event, window, cx);
         }
         log::trace!(
@@ -183,28 +184,27 @@ impl TextTab {
         self.sync_change_starts(cx);
         // ジャンプリストをたどるキーかは、ログに書くためだけに見る（キーの表を引くので、debug のログが切れていれば
         // 見ない）
-        let jump = if log::log_enabled!(log::Level::Debug) {
-            self.editor.vim().jump_key(input)
-        } else {
-            None
-        };
+        let jump = log::log_enabled!(log::Level::Debug)
+            .then(|| self.editor.vim()?.jump_key(input))
+            .flatten();
+        let before = self.editor.shown_cursor();
         let pressed = self.editor.press_with(input, editing);
         let taken = self.finish(pressed, window, cx);
         if let Some(direction) = jump {
-            self.log_jump(direction, cx);
+            self.log_jump(direction, before, cx);
         }
         taken
     }
 
-    /// ジャンプリストをたどるキーで動いたか、たどれなかったかと、そのあとのカーソル（`行:列`）を debug のログに
+    /// ジャンプリストをたどるキーで、カーソルが `before` から動いたかと、そのあとのカーソル（`行:列`）を debug のログに
     /// 書く。Vim の状態機械はログを書かないので、Vim の結果を受け取ったここで書く
-    fn log_jump(&self, direction: Direction, cx: &App) {
+    fn log_jump(&self, direction: Direction, before: usize, cx: &App) {
         let key = match direction {
             Direction::Backward => "Ctrl-O",
             Direction::Forward => "Ctrl-I",
         };
         let at = self.position(cx);
-        if self.editor.vim().failed() {
+        if self.editor.shown_cursor() == before {
             log::debug!("jump_list.stayed key={key} cursor={at}");
         } else {
             log::debug!("jump_list.moved key={key} cursor={at}");
@@ -222,11 +222,7 @@ impl TextTab {
             return;
         };
         let text = LineEnding::normalize(&text);
-        let handled = self
-            .editor
-            .handle(Event::ClipboardRead(text.as_ref().into()));
-        // クリップボードを読んでもテキストは変わらず、返る依頼もない
-        drop(handled);
+        self.editor.clipboard_read(&text);
     }
 }
 

@@ -9,9 +9,10 @@ use std::ops::Range;
 
 use gpui_kit::{Context, Window};
 use zz_core::message;
+use zz_core::next::InsertSource;
+use zz_core::next::editor::{IncomingLines, Received};
 use zz_core::transform::command_output::{TEXT_CHANGED_WHILE_WAITING, output_notice};
 use zz_core::user_text::UserText;
-use zz_core::vim::{IncomingLines, InsertSource, Received};
 
 use super::TextTab;
 use crate::external_command::External;
@@ -19,17 +20,16 @@ use crate::host::ReadAs;
 use crate::notices::Shown;
 
 impl TextTab {
-    /// `:r ファイル` `:r !コマンド`: ファイルは I/O ワーカーで読み、外部コマンドは裏で動かす。届いたら、`at`（カーソルの
-    /// 行の下）に行として差し込む
+    /// `:r ファイル` `:r !コマンド`: ファイルは I/O ワーカーで読み、外部コマンドは裏で動かす。届いたら、行 `at` の前に
+    /// 行として差し込む
     pub(super) fn insert_lines(
         &mut self,
         source: InsertSource,
         at: usize,
-        newline_before: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let incoming = self.editor.incoming_insertion(at, newline_before);
+        let incoming = self.editor.incoming_insertion(at);
         match source {
             InsertSource::File(name) => {
                 let resolving =
@@ -84,15 +84,15 @@ impl TextTab {
         );
     }
 
-    /// `:{範囲}!コマンド`: 範囲の行をコマンドの標準入力に渡し、届いた出力で置き換える
+    /// `:{範囲}!コマンド`: 行 `lines` をコマンドの標準入力に渡し、届いた出力で置き換える
     pub(super) fn filter_lines(
         &mut self,
-        range: Range<usize>,
+        lines: Range<usize>,
         command: UserText,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let incoming = self.editor.incoming_filter(range);
+        let incoming = self.editor.incoming_filter(lines);
         let input = incoming.input().to_string();
         self.spawn_external(
             External::Filter,
@@ -147,7 +147,7 @@ impl TextTab {
     ) {
         self.prepare(cx);
         match self.editor.receive_lines(incoming, content) {
-            Received::Applied(requests) => self.after_press(requests, window, cx),
+            Received::Applied => self.after_press(Vec::new(), window, cx),
             Received::Stale => {
                 self.set_notice(Shown::error(&zz_core::i18n::Message::new(
                     TEXT_CHANGED_WHILE_WAITING,

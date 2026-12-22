@@ -1,7 +1,7 @@
 //! ほかのキーの別名の Ctrl と文字（`Ctrl-H` は Backspace、`Ctrl-J` `Ctrl-N` は `j`、`Ctrl-P` は `k`、`Ctrl-M` は Enter、
 //! Insert の `Ctrl-I` は Tab。コマンドラインの `Ctrl-J` `Ctrl-M` は Enter）が、アプリの割り当てとぶつからずに Vim か
 //! 入力欄に届くこと。読み替えの表と、読み替えた先のキーと同じ結果になることは Core のテスト
-//! （`vim/tests/control_aliases.rs`）。
+//! （`next/insert.rs`・`next/command_line.rs`）。
 //!
 //! 今の文脈でアプリが割り当てているキーは、Vim に渡さずアプリが受ける: Linux の Ctrl-H（置換。Insert モードでも）・
 //! Ctrl-P（ファイルの検索）。macOS では、どのモードでも Vim が受ける。
@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 use zz_core::app::find::BarState;
-use zz_core::vim::ModeKind;
+use zz_core::next::ModeKind;
 
 use super::super::TextTab;
 use super::super::testing::{open_window, selected_tab, summary, vim_config};
@@ -82,7 +82,7 @@ fn ctrl_p_and_ctrl_h_stay_app_shortcuts_on_linux(cx: &mut TestAppContext) {
 }
 
 /// Insert の `Ctrl-J` `Ctrl-M` は Enter（字下げを引き継ぐ）、`Ctrl-I` は Tab（字下げの幅まで）。`.` は、Enter を
-/// 打ったときと同じに繰り返す
+/// 打ったときと同じに繰り返す（繰り返す行の字下げを引き継ぐ）
 #[gpui_kit::test]
 fn ctrl_j_m_i_type_enter_and_tab_in_insert_mode(cx: &mut TestAppContext) {
     let (_, tab, cx) = open_text(cx, LINES);
@@ -111,7 +111,7 @@ fn ctrl_j_m_i_type_enter_and_tab_in_insert_mode(cx: &mut TestAppContext) {
     keys(cx, "Z<esc>gg.");
     assert_eq!(
         text(&tab, cx),
-        "    abcd\nZ\n  efgh\n  X\n  Y\nij\nklmn\nZ\n",
+        "    abcd\n    Z\n  efgh\n  X\n  Y\nij\nklmn\nZ\n",
         "{}",
         summary(&tab, cx)
     );

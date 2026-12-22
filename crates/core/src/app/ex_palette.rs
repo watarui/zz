@@ -192,7 +192,8 @@ pub fn ex_text(query: &str) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::vim::{ExCommand, Lines};
+    use crate::next::mark::Marks;
+    use crate::next::{Scene, parse_ex};
     use proptest::prelude::*;
 
     fn palette() -> ExPalette {
@@ -447,12 +448,14 @@ mod tests {
     /// 渡すものが打ったものと同じ文字か、読んだ結果が同じコマンドなら走る（`write` を打って `w` を渡すのはよい）。
     /// 走らなければ、何を打って何を選んだかの文
     fn runs_as_typed(palette: &ExPalette, typed: &str) -> Result<(), String> {
-        let lines = Lines {
+        let marks = Marks::default();
+        let scene = Scene {
             current: 0,
             last: 20,
-            marks: Vec::new(),
+            marks: &marks,
+            selected: None,
         };
-        let parse = |text: &str| ExCommand::parse(text, &lines).ok();
+        let parse = |text: &str| parse_ex(text, &scene).ok();
         let expected = ex_text(typed).trim();
         let submitted = match palette.choose(typed, 0) {
             Some(ExChoice::Submit(submitted)) => submitted,

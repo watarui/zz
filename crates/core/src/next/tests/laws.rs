@@ -14,6 +14,7 @@ use crate::next::machine::{CommandLineInput, Editing, Taken};
 use crate::next::motion::Screen;
 use crate::next::parse::tests::inputs;
 use crate::next::parse::{Context, Parsed, Recording, parse};
+use crate::next::queue::Source;
 use crate::next::state::{Awaiting, CommandLine, Mode, SearchReading, Settings};
 use crate::next::step::{Place, Step};
 use crate::next::text::VimText;
@@ -229,7 +230,7 @@ fn assert_placed(vim: &Harness) -> Result<(), TestCaseError> {
 /// 当てた値。コマンドラインでは、コマンドラインのキーを当てた値
 fn next_step(vim: &Harness, input: KeyInput) -> Option<Step> {
     if let Mode::Typing(typing) = &vim.vim.mode {
-        return typed(&vim.vim, typing, input, vim.buffer.text());
+        return typed(&vim.vim, typing, input, Source::Pressed, vim.buffer.text());
     }
     if let Mode::CommandLine(line) = &vim.vim.mode {
         return keyed(&vim.vim, line, input, vim.buffer.text());
@@ -374,8 +375,8 @@ proptest! {
         if let Mode::Typing(typing) = &vim.vim.mode {
             let (before, text) = (vim.vim.clone(), vim.text());
             for input in inputs(command) {
-                let first = typed(&vim.vim, typing, input, vim.buffer.text());
-                let second = typed(&vim.vim, typing, input, vim.buffer.text());
+                let first = typed(&vim.vim, typing, input, Source::Pressed, vim.buffer.text());
+                let second = typed(&vim.vim, typing, input, Source::Pressed, vim.buffer.text());
                 prop_assert_eq!(first, second);
             }
             prop_assert_eq!(&vim.vim, &before);

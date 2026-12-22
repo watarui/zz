@@ -7,7 +7,7 @@ use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 use zz_core::app::find::BarState;
 use zz_core::command::CommandId;
 use zz_core::config::ShortcutKey;
-use zz_core::vim::ModeKind;
+use zz_core::next::ModeKind;
 
 use super::super::TextTab;
 use super::super::testing::{open_window, selected_tab, summary, vim_config};

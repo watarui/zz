@@ -19,8 +19,8 @@ use gpui_kit::{
 use zz_core::app::tabs::TabId;
 use zz_core::cli::Launch;
 use zz_core::encoding::TextEncoding;
+use zz_core::next::ModeKind;
 use zz_core::prompt::{Choices, Role};
-use zz_core::vim::ModeKind;
 
 use super::{
     act, input, open_launched, open_path, open_with, open_wrapped, palette_open, press, tab_ids,

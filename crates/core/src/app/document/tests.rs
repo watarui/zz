@@ -1248,11 +1248,11 @@ fn previewing_blocks_edits_like_read_only() {
     let config = config();
     let preview = |document: &mut Document, toggle| {
         document.handle(
-            DocumentEvent::SetOption(crate::vim::VimOption::Preview, toggle),
+            DocumentEvent::SetOption(crate::next::VimOption::Preview, toggle),
             &config,
         );
     };
-    preview(&mut document, crate::vim::Toggle::On);
+    preview(&mut document, crate::next::Toggle::On);
     assert!(
         !document.blocks_edits(),
         "プレーンテキストはプレビューにならない"
@@ -1269,7 +1269,7 @@ fn previewing_blocks_edits_like_read_only() {
         document.blocked_edit_notice(),
         DocumentNotice::PreviewBlocksEdit
     );
-    preview(&mut document, crate::vim::Toggle::Off);
+    preview(&mut document, crate::next::Toggle::Off);
     assert_eq!(document.blocked_edit_notice(), DocumentNotice::EditBlocked);
     document.handle(DocumentEvent::ToggleReadOnly, &config);
     assert!(!document.blocks_edits());
@@ -2690,18 +2690,18 @@ fn adding_final_newline() -> AppConfig {
 fn a_final_newline_is_added_only_to_text_without_one() {
     let document = opened();
     let add = adding_final_newline();
-    assert!(document.adds_final_newline("a", false, &add));
-    assert!(document.adds_final_newline("a\nb", false, &add));
+    assert!(document.adds_final_newline("a", &add));
+    assert!(document.adds_final_newline("a\nb", &add));
     assert!(
-        document.adds_final_newline("a\n ", false, &add),
+        document.adds_final_newline("a\n ", &add),
         "空白だけの行でも"
     );
-    assert!(!document.adds_final_newline("a\n", false, &add));
-    assert!(!document.adds_final_newline("a\n\n", false, &add));
+    assert!(!document.adds_final_newline("a\n", &add));
+    assert!(!document.adds_final_newline("a\n\n", &add));
     // 空のファイルは空のまま（Vim も空のバッファは 0 バイトで書く）
-    assert!(!document.adds_final_newline("", false, &add));
+    assert!(!document.adds_final_newline("", &add));
     // 既定は足さない
-    assert!(!document.adds_final_newline("a", false, &config()));
+    assert!(!document.adds_final_newline("a", &config()));
 }
 
 /// CRLF のファイルでは、足した改行も CRLF で書く（テキストは LF で持ち、新しい行はファイルの改行コードで書く）
@@ -2709,7 +2709,7 @@ fn a_final_newline_is_added_only_to_text_without_one() {
 fn a_final_newline_added_to_a_crlf_file_is_written_as_crlf() {
     let document = from_file("/repo/a.txt", &decoded("a\r\nb"));
     let add = adding_final_newline();
-    assert!(document.adds_final_newline("a\nb", false, &add));
+    assert!(document.adds_final_newline("a\nb", &add));
     let saved = document.save_line_endings("a\nb\n");
     assert_eq!(saved.apply("a\nb\n"), "a\r\nb\r\n");
     // 混在したファイルは、足した改行を一番多い改行コードで書く
@@ -2719,7 +2719,7 @@ fn a_final_newline_added_to_a_crlf_file_is_written_as_crlf() {
 }
 
 /// 改行で終わっていたテキストを空にしてから入れ直したものは、設定によらず改行を戻して書く（Neovim と同じ）。
-/// Vim が終わりの空の行を行として数えていれば、その行にも付ける。空のまま・改行で終わらなかったテキスト・
+/// 空のまま・改行で終わらなかったテキスト・
 /// 保存したあと・読み直したあとは足さない
 #[test]
 fn a_text_emptied_and_filled_again_gets_back_its_final_newline() {
@@ -2728,12 +2728,11 @@ fn a_text_emptied_and_filled_again_gets_back_its_final_newline() {
     let mut document = opened();
     document.note_text(&text("a\n"));
     document.note_text(&text(""));
-    assert!(!document.adds_final_newline("", false, &keep));
+    assert!(!document.adds_final_newline("", &keep));
     document.note_text(&text("x"));
-    assert!(document.adds_final_newline("x", false, &keep));
-    assert!(document.adds_final_newline("x", false, &adding_final_newline()));
-    assert!(!document.adds_final_newline("x\n", false, &keep));
-    assert!(document.adds_final_newline("x\n", true, &keep));
+    assert!(document.adds_final_newline("x", &keep));
+    assert!(document.adds_final_newline("x", &adding_final_newline()));
+    assert!(!document.adds_final_newline("x\n", &keep));
     let saved = DocumentEvent::Saved {
         path: PathBuf::from("/repo/a.txt").into(),
         revision: Revision::default(),
@@ -2743,13 +2742,13 @@ fn a_text_emptied_and_filled_again_gets_back_its_final_newline() {
         disk: None,
     };
     document.handle(saved, &keep);
-    assert!(!document.adds_final_newline("x", false, &keep));
+    assert!(!document.adds_final_newline("x", &keep));
     // 改行で終わらなかったテキストを空にしたなら、改行なしのまま
     let mut document = opened();
     document.note_text(&text("a"));
     document.note_text(&text(""));
     document.note_text(&text("x"));
-    assert!(!document.adds_final_newline("x", false, &keep));
+    assert!(!document.adds_final_newline("x", &keep));
 }
 
 /// 空にした編集を元に戻している間は改行を戻さず、やり直して空にした版以後に戻ったら、また戻す（空にして入れ直した
@@ -2767,20 +2766,19 @@ fn undoing_the_emptying_stops_getting_back_the_final_newline_until_it_is_redone(
     change(&mut document, "b\n", 1);
     change(&mut document, "", 2);
     change(&mut document, "x", 3);
-    assert!(document.adds_final_newline("x", false, &keep));
+    assert!(document.adds_final_newline("x", &keep));
     // 2 段を元に戻して、空にする前の版へ
     change(&mut document, "b\n", 1);
-    assert!(!document.adds_final_newline("b\n", true, &keep));
     // やり直すと、空を通らずに入れ直したテキストへ戻ることもある
     change(&mut document, "x", 3);
-    assert!(document.adds_final_newline("x", false, &keep));
+    assert!(document.adds_final_newline("x", &keep));
     // 元に戻してから新しく編集した（末尾の改行を消した）
     change(&mut document, "b\n", 1);
     change(&mut document, "b", 4);
-    assert!(!document.adds_final_newline("b", false, &keep));
+    assert!(!document.adds_final_newline("b", &keep));
     change(&mut document, "b\n", 1);
     change(&mut document, "b", 4);
-    assert!(!document.adds_final_newline("b", false, &keep));
+    assert!(!document.adds_final_newline("b", &keep));
 }
 
 /// 空にしたテキストに改行を戻すのは、Vim を使うときだけ（Neovim に合わせたもの。Vim を使わないときは、全部選んで
@@ -2797,14 +2795,14 @@ fn only_vim_gets_back_the_final_newline_until_the_saved_text_comes_back() {
     document.handle(edited(1), &keep);
     document.note_text(&text("b"));
     document.handle(edited(2), &keep);
-    assert!(document.adds_final_newline("b", false, &keep));
-    assert!(!document.adds_final_newline("b", false, &plain));
+    assert!(document.adds_final_newline("b", &keep));
+    assert!(!document.adds_final_newline("b", &plain));
     // 元に戻して読んだときの中身に戻り、そこから改行で終わらないテキストにした
     document.note_text(&text("a\n"));
     document.handle(edited(0), &keep);
     document.note_text(&text("a"));
     document.handle(edited(3), &keep);
-    assert!(!document.adds_final_newline("a", false, &keep));
+    assert!(!document.adds_final_newline("a", &keep));
 }
 
 /// 読み取り専用のタブ（`:w!` で書く）とプレビューの間は足さない（本文を変えずに、テキストのまま書く）
@@ -2813,9 +2811,9 @@ fn no_final_newline_is_added_while_edits_are_blocked() {
     let mut document = opened();
     let add = adding_final_newline();
     document.handle(DocumentEvent::ToggleReadOnly, &add);
-    assert!(!document.adds_final_newline("a", false, &add));
+    assert!(!document.adds_final_newline("a", &add));
     document.handle(DocumentEvent::ToggleReadOnly, &add);
-    assert!(document.adds_final_newline("a", false, &add));
+    assert!(document.adds_final_newline("a", &add));
 }
 
 // MARK: 裏のスレッドでの読み書き（読んでいる間・書いている間）
@@ -3182,7 +3180,7 @@ fn a_location_shows_like_a_path() {
 #[test]
 fn save_bytes_borrow_the_text_when_nothing_changes() {
     let file = from_file("a.txt", &loaded("a\n", TextEncoding::Utf8, LineEnding::Lf));
-    let saved = file.save_bytes("a\nb\n", false, &config()).unwrap();
+    let saved = file.save_bytes("a\nb\n", &config()).unwrap();
     assert!(matches!(saved.bytes, Cow::Borrowed(b"a\nb\n")));
     assert_eq!(saved.final_newline, FinalNewlineAdded::Unchanged);
 }
@@ -3196,7 +3194,7 @@ fn save_bytes_add_the_final_newline_in_the_line_ending_of_the_file() {
     );
     let mut add = config();
     add.files.final_newline = FinalNewline::Add;
-    let saved = file.save_bytes("a\nb", false, &add).unwrap();
+    let saved = file.save_bytes("a\nb", &add).unwrap();
     assert_eq!(&*saved.bytes, b"a\r\nb\r\n");
     assert_eq!(saved.final_newline, FinalNewlineAdded::Added);
 }

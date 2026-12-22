@@ -1,7 +1,7 @@
 //! Vim のコマンドライン（`:` `/` `?`）を、入力欄で打つ: `:` はウインドウが出す `:` のパレット、`/` `?` は本文の上の
 //! 検索バー。どちらも入力欄なので、日本語も打てる。
 //!
-//! Vim が `:` を開いたら（`VimEffect::OpenCommandLine`）、ウインドウにパレットを出してもらう
+//! Vim が `:` を開いたら（`Effect::OpenCommandLine`）、ウインドウにパレットを出してもらう
 //! （[`TextTabEvent::ExPalette`]）。パレットで決めたら、決めた順序（最近実行した Ex コマンドに足す・表のコマンド
 //! `:B11`・Vim に確定する）を [`crate::ex_palette::submit`] に任せ、取り消したら Vim の
 //! コマンドラインを閉じる。パレットを出す所のない差分の一覧では、打った文字は Core の画面のないエディタが持ち
@@ -18,8 +18,9 @@
 
 use gpui_kit::{Context, Window};
 use zz_core::app::find::{FindEvent, VimSearchStep};
+use zz_core::next::command::CommandLineKind;
+use zz_core::next::state::Vim;
 use zz_core::pattern::Direction;
-use zz_core::vim::CommandLineKind;
 
 use super::{TextTab, TextTabEvent};
 use crate::ex_palette::ExPaletteOwner;
@@ -30,24 +31,30 @@ impl TextTab {
     pub(super) fn open_command_line(
         &mut self,
         kind: CommandLineKind,
+        text: &str,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let direction = match kind {
             CommandLineKind::Ex => {
-                let text = self
-                    .editor
-                    .command_line()
-                    .map_or_else(String::new, |(_, text)| text.to_string());
-                cx.emit(TextTabEvent::ExPalette(text));
+                cx.emit(TextTabEvent::ExPalette(text.to_string()));
                 return;
             }
             CommandLineKind::SearchForward => Direction::Forward,
             CommandLineKind::SearchBackward => Direction::Backward,
         };
         self.search_scroll = Some(self.pane.read(cx).scroll_position());
-        let case = self.editor.vim().case_options();
+        let case = self.editor.vim().map_or_default(Vim::case_options);
         self.send_find(FindEvent::ShowForVimSearch { direction, case }, window, cx);
+    }
+
+    /// Vim がコマンドラインを閉じた。検索バー・パレットで決めた・取り消したときは、そちらが先に閉じている。Vim の外の
+    /// 操作（元に戻すなど）で閉じたときは、`/` `?` を打っていた検索バーもここで閉じる（スクロール位置は戻さない）
+    pub(super) fn command_line_closed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.find.types_vim_search() {
+            self.search_scroll = None;
+            self.send_find(FindEvent::Hide, window, cx);
+        }
     }
 
     /// 検索バーで打つ Vim の `/` `?` を、Core のコマンドラインに渡す（[`crate::find_bar::FindBarOwner::vim_search`]）。

@@ -46,6 +46,8 @@ use std::time::{Duration, Instant};
 
 use log::{Level, LevelFilter, Log, Metadata, Record};
 use zz_core::config::LogLevel;
+use zz_core::next::command::CommandLineKind;
+use zz_core::next::editor::{VimHandled, VimInput};
 
 /// 残しておく、前の起動のログの数
 const KEEP: u32 = 5;
@@ -273,23 +275,19 @@ pub fn shape_at(level: Level, value: &impl std::fmt::Debug) -> Option<String> {
 /// `vim.handled` を trace に（キーごとに出るため）。Event と反応は別々に上限で切る（貼り付けた本文・クリップボードの
 /// 全部を持つものでも、行が伸びない。打った文字は伏せた形で出る）。走った Ex コマンドの一覧の行の名前（決まった名前）は
 /// `ex.ran` を debug に。再生の中（`:g` の中のコマンド・マクロ・`@:`）で走ったものは、Vim が名前を返さない
-pub fn vim_handled(handled: &zz_core::vim::VimHandled<'_>) {
-    use zz_core::vim::{CommandLineKind, Event};
-    let ex = matches!(handled.event, Event::CommandLineSubmitted(_))
+pub fn vim_handled(handled: &VimHandled<'_>) {
+    let ex = matches!(handled.input, VimInput::CommandLineSubmitted(_))
         && handled.command_line == Some(CommandLineKind::Ex);
     if ex {
-        if let Some(shown) = shape_at(Level::Debug, &handled.event) {
-            log::debug!(
-                "ex.handled {shown} -> {}",
-                shape(&handled.reaction.effects())
-            );
+        if let Some(shown) = shape_at(Level::Debug, &handled.input) {
+            log::debug!("ex.handled {shown} -> {}", shape(&handled.outcome.effects));
         }
-    } else if let Some(shown) = shape_at(Level::Trace, &handled.event) {
+    } else if let Some(shown) = shape_at(Level::Trace, &handled.input) {
         log::trace!(
             "vim.handled {shown} {:?} -> {:?} {}",
             handled.before,
             handled.after,
-            shape(handled.reaction)
+            shape(handled.outcome)
         );
     }
     if let Some(name) = handled.ran_ex {

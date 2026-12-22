@@ -18,7 +18,6 @@ use super::{Editing, Editor, Keys, Taken, edit_each};
 use crate::config::TabWidth;
 use crate::key::{Key, KeyInput, Millis, Modifier};
 use crate::next::command::WordKind;
-use crate::next::state::Vim;
 use crate::next::step::Effect;
 use crate::next::text::{DisplayColumn, VimText};
 use crate::text::{Edit, RopeText, Selection};
@@ -373,8 +372,7 @@ impl Editor {
         at: Millis,
         requests: &mut Vec<Effect>,
     ) -> Taken {
-        let paused_visual = self.vim().is_some_and(Vim::paused) && self.mode().is_visual();
-        if !self.typing_directly() && !paused_visual {
+        if !self.selects_directly() {
             return Taken::Nobody;
         }
         if key.edits() && self.editing == Editing::Blocked {

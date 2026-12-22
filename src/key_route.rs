@@ -15,8 +15,9 @@ use gpui_kit::{App, Global, KeyBinding, KeyContext, Keymap, Keystroke, Operating
 use zz_core::command::CommandId;
 use zz_core::config::ShortcutKey;
 use zz_core::key::{Key, KeyInput, Millis, Modifier};
-use zz_core::vim::keymap;
-use zz_core::vim::{EditingKey, Held, ModeKind, Os};
+use zz_core::next::ModeKind;
+use zz_core::next::editor::{EditingKey, Held, Os};
+use zz_core::next::parse;
 
 use crate::registry::{self, CommandRow, KeyNotation};
 
@@ -179,11 +180,12 @@ pub(crate) fn for_vim(input: KeyInput, mode: ModeKind) -> Option<KeyInput> {
     }
 }
 
-/// ほかのキーの別名の Ctrl と文字（Core の [`keymap::control_alias`]。`Ctrl-H` は Backspace、Normal・Visual の
+/// ほかのキーの別名の Ctrl と文字（Core の [`parse::alias`]。`Ctrl-H` は Backspace、Normal・Visual の
 /// `Ctrl-N` は下の矢印など）なら、読み替えた先のキー。`typing` は、文字を打つモード（Insert・置換）か
 pub(crate) fn alias_of(input: KeyInput, typing: bool) -> Option<Key> {
     match (input.key, input.modifier) {
-        (Key::Char(ch), Modifier::Control) => keymap::control_alias(ch, typing),
+        (Key::Char(ch), Modifier::Control) if typing => parse::typing_alias(ch),
+        (Key::Char(ch), Modifier::Control) => parse::alias(ch, None),
         _ => None,
     }
 }
@@ -436,7 +438,7 @@ pub(crate) fn route(
 }
 
 /// Enter の別名の Ctrl と文字か。Vim のコマンドライン（パレットの `:`・検索バーで打つ `/` `?` も）は、打つモードと
-/// 同じく読み替える（Core の [`keymap::control_alias`]。`Ctrl-J` `Ctrl-M`）
+/// 同じく読み替える（Core の [`parse::typing_alias`]。`Ctrl-J` `Ctrl-M`）
 pub(crate) fn is_enter_alias(keystroke: &Keystroke) -> bool {
     matches!(
         key_input(keystroke, Millis(0)),
@@ -444,7 +446,7 @@ pub(crate) fn is_enter_alias(keystroke: &Keystroke) -> bool {
             key: Key::Char(ch),
             modifier: Modifier::Control,
             ..
-        }) if keymap::control_alias(ch, true) == Some(Key::Enter)
+        }) if parse::typing_alias(ch) == Some(Key::Enter)
     )
 }
 
@@ -864,7 +866,7 @@ mod tests {
     /// 編集のキーは、押していた修飾キーの組で Core の表を引く（Fn と、表が使わない組は引かない）
     #[test]
     fn editing_keys_are_looked_up_with_the_held_modifiers() {
-        use zz_core::vim::EditingMotion;
+        use zz_core::next::editor::EditingMotion;
         let of = |keys: &'static str| editing_key(&Keystroke::parse(keys).unwrap());
         assert_eq!(
             of("shift-left"),
@@ -883,7 +885,7 @@ mod tests {
     #[cfg(target_os = "macos")]
     #[test]
     fn editing_keys_come_from_the_mac_os_table() {
-        use zz_core::vim::{EditingMotion, Erasure};
+        use zz_core::next::editor::{EditingMotion, Erasure};
         let of = |keys: &'static str| editing_key(&Keystroke::parse(keys).unwrap());
         assert_eq!(
             of("alt-left"),
@@ -904,7 +906,7 @@ mod tests {
     #[cfg(not(target_os = "macos"))]
     #[test]
     fn editing_keys_come_from_the_linux_table() {
-        use zz_core::vim::{EditingMotion, Erasure};
+        use zz_core::next::editor::{EditingMotion, Erasure};
         let of = |keys: &'static str| editing_key(&Keystroke::parse(keys).unwrap());
         assert_eq!(
             of("ctrl-left"),

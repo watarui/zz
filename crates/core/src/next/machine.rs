@@ -29,11 +29,11 @@ use super::parse::{Parsed, Pending, parse};
 use super::queue::{Next, Queue, Source};
 use super::renumber::Renumbering;
 use super::repeat::{reselect, sized};
-use super::state::{CommandLine, LastChange, Mode, Resume, SearchReading, Settings, Vim};
+use super::state::{Caret, CommandLine, LastChange, Mode, Resume, SearchReading, Settings, Vim};
 use super::step::{Change, Effect, Feed, Queued, Remember, Seam, Step};
 use super::text::{DisplayColumn, VimText};
 use crate::key::{Key, KeyInput, Millis};
-use crate::text::{Edit, RopeText, Selections, TextBuffer, TextSource as _};
+use crate::text::{Edit, RopeText, Selection, Selections, TextBuffer, TextSource as _};
 use crate::transform::command_output::moved_through;
 use crate::user_text::UserText;
 
@@ -365,7 +365,7 @@ impl Vim {
         queue: &mut Queue,
     ) -> Done {
         let step = match &self.mode {
-            Mode::Typing(typing) => Some(typed(self, typing, key, buffer.text())),
+            Mode::Typing(typing) => Some(typed(self, typing, key, source, buffer.text())),
             Mode::CommandLine(line) => Some(keyed(self, line, key, buffer.text())),
             Mode::Normal | Mode::Visual(_) => None,
         };
@@ -411,15 +411,10 @@ impl Vim {
     ) -> Done {
         if let Some(refused) = self.refused(&mut step, source, editing) {
             // コマンドラインからなら、閉じることだけを当てる（断られた `:d` のあとに、コマンドラインのまま
-            // 残らないように）。テキストに触れずに覚えること（直前の検索・`":`）は覚える。Shell への頼みごとは
-            // 出さない（テキストを変える頼みごとで断ったので）
+            // 残らないように）。テキストに触れずに覚えること（直前の検索・`":`）は覚える。知らせと Shell への
+            // 頼みごとは出さない（変えていないのに「2 substitutions」などと知らせないように）
             if let (Taken::Blocked, Mode::CommandLine(line)) = (refused, &self.mode) {
                 let mut closing = cancelled(self, line, buffer.text());
-                closing.effects = step
-                    .effects
-                    .into_iter()
-                    .filter(|effect| matches!(effect, Effect::Notify(_)))
-                    .collect();
                 closing.remember = step
                     .remember
                     .into_iter()
@@ -675,6 +670,7 @@ impl Vim {
             let text = VimText::new(buffer.text());
             self.memory.reselect = sized(&text, visual, self.cursor, None, self.settings.tab_width);
         }
+        self.show(buffer);
     }
 
     /// Vim の外の操作のあと: `Ctrl-O` のあとなら打つモードに入り直し、打つモードでなければ元に戻す段を閉じて、位置を
@@ -731,20 +727,37 @@ impl Vim {
         self.show(buffer);
     }
 
-    /// 打つモードで `range`（検索バーで選んだ一致）を消し、その頭で打ち続ける。消したのは、続けて打つ分と同じ段
-    /// （元に戻す 1 回で、一致も戻る）
-    pub(super) fn erase_while_typing(&mut self, buffer: &mut TextBuffer, range: Range<usize>) {
+    /// 打つモードで、選択として見せている `selected`（検索バーの一致・次の同じ語）を消し、それぞれの頭で打ち続ける。
+    /// 消したのは、続けて打つ分と同じ段（元に戻す 1 回で、消したものも戻る）
+    pub(super) fn erase_while_typing(&mut self, buffer: &mut TextBuffer, selected: &Selections) {
         let before = buffer.snapshot();
-        let start = Selections::cursor(range.start);
-        buffer.select(&start);
+        let starts = selected.map(|one| Selection::cursor(one.start()));
+        buffer.select(&starts);
         self.follow(buffer);
         if !buffer.history().is_open() {
             buffer.history_mut().begin_group();
         }
-        let erased = Edit::new(range, "");
+        let mut erased: Vec<Edit> = selected
+            .as_slice()
+            .iter()
+            .map(|one| Edit::new(one.range(), ""))
+            .collect();
+        erased.reverse();
         // 今のテキストの選択の範囲なので、当たらないことはない（当たらなければ何も変えない）
-        if buffer.edit(vec![erased.clone()], &start).is_ok() {
-            self.memory.renumber(&Renumbering::new(&[erased], &before));
+        if buffer.edit(erased.clone(), &starts).is_ok() {
+            self.memory.renumber(&Renumbering::new(&erased, &before));
+            let moved = |at: usize| {
+                erased
+                    .iter()
+                    .fold(at, |at, edit| moved_through(at, &edit.range, 0))
+            };
+            self.cursor = moved(self.cursor);
+            if let Mode::Typing(typing) = &mut self.mode {
+                typing.start = moved(typing.start);
+                for other in &mut typing.others {
+                    *other = Caret::at(moved(other.at));
+                }
+            }
         }
         self.show(buffer);
     }

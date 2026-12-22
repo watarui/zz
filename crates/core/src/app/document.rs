@@ -1,6 +1,6 @@
 //! タブ 1 つ分の文書の付帯情報（場所・文字コード・言語・未保存か・表示の切り替え）の状態機械。
 //!
-//! テキスト本体は、画面のないエディタ（[`crate::vim::Editor`]）が持つ。ここではテキストの「付帯情報」だけを
+//! テキスト本体は、画面のないエディタ（[`crate::next::editor::Editor`]）が持つ。ここではテキストの「付帯情報」だけを
 //! 持ち、テキストは [`TextSource`] で読む。
 //!
 //! 設計:
@@ -39,14 +39,15 @@ use crate::encoding::{
     DecodedFile, DefaultLineEndings, EncodeError, LineEnding, OriginalLineEndings, SaveLineEndings,
     TextEncoding,
 };
-use crate::next::keymap::Leader;
+use crate::next::keymap::{Keymap, Leader};
+use crate::next::state::{Settings, TabInput};
+use crate::next::{Overwrite, Toggle, VimOption};
 use crate::sheet::Delimiter;
 use crate::sheet::line_endings::{self, Judged};
 use crate::syntax::{Language, Languages};
 use crate::text::history::Revision;
 use crate::text::{EmptiedNewline, StringText, TextSource, floor_char_boundary, line_end};
 use crate::user_text::{UserPath, UserText};
-use crate::vim::{self, Overwrite, Settings, Toggle, VimOption};
 
 /// 文書の置き場所
 #[derive(Clone, PartialEq, Eq)]
@@ -953,23 +954,15 @@ impl Document {
     ///
     /// Vim を使うときは、改行で終わっていたテキストを空にしてから入れ直したものに、設定によらず、空にしたことで
     /// 落ちた改行を戻す（[`EmptiedNewline`]。Neovim と同じ。Vim を使わないときは、全部選んで貼ったときと同じく
-    /// テキストのまま）。Vim が終わりの空の行を行として数えている（`counts_trailing_line`）なら、その行にも改行を
-    /// 付ける（`ggdG` のあとの `ix<CR><Esc>` は `x` と空の行を書く）
+    /// テキストのまま）
     #[must_use]
-    pub fn adds_final_newline(
-        &self,
-        text: &str,
-        counts_trailing_line: bool,
-        config: &AppConfig,
-    ) -> bool {
+    pub fn adds_final_newline(&self, text: &str, config: &AppConfig) -> bool {
         if text.is_empty() || self.judge_edit() != Verdict::Allow {
             return false;
         }
         let unterminated = !text.ends_with('\n');
-        let restores = config.keymap == KeyStyle::Vim
-            && self
-                .emptied_newline
-                .restores(unterminated || counts_trailing_line);
+        let restores =
+            config.keymap == KeyStyle::Vim && self.emptied_newline.restores(unterminated);
         match config.files.final_newline {
             FinalNewline::Keep => restores,
             FinalNewline::Add => restores || unterminated,
@@ -1000,10 +993,9 @@ impl Document {
     pub fn save_bytes<'a>(
         &self,
         text: &'a str,
-        counts_trailing_line: bool,
         config: &AppConfig,
     ) -> Result<SaveBytes<'a>, EncodeError> {
-        let final_newline = self.adds_final_newline(text, counts_trailing_line, config);
+        let final_newline = self.adds_final_newline(text, config);
         let written: Cow<'a, str> = if final_newline {
             Cow::Owned(format!("{text}\n"))
         } else {
@@ -1243,22 +1235,15 @@ impl Document {
     #[must_use]
     pub fn vim_settings(&self, config: &AppConfig, leader: Leader) -> Settings {
         Settings {
-            escape_sequences: config.vim.escape_sequences.clone(),
-            shift_width: self.tab_width(config),
-            clipboard: config.vim.clipboard,
-            bindings: vim::keymap::VIM,
-            leader: vim::keymap::Leader {
-                key: leader.key,
-                commands: leader
-                    .commands
-                    .into_iter()
-                    .map(|command| vim::keymap::LeaderCommand {
-                        key: command.key,
-                        command: command.command,
-                        label: command.label,
-                    })
-                    .collect(),
+            keymap: Keymap {
+                leader,
+                ..Keymap::default()
             },
+            shift_width: self.tab_width(config),
+            tab_width: self.tab_width(config),
+            clipboard: config.vim.clipboard,
+            tab_input: TabInput::Spaces,
+            escape_sequences: config.vim.escape_sequences.clone(),
             lists: self.language.lists(),
             file_name: self.path().map(|path| path.display().to_string()),
             line_comment: self.language.line_comment().map(str::to_string),

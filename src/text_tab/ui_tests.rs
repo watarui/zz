@@ -12,7 +12,7 @@ use zz_core::app::screen::SCROLL_MARGIN;
 use zz_core::app::tabs::{Pin, Tab, TabId};
 use zz_core::config::{AppConfig, KeyStyle};
 use zz_core::layout::view::CursorShape;
-use zz_core::vim::ModeKind;
+use zz_core::next::ModeKind;
 
 use super::TextTab;
 use super::testing::{open_window, selected_tab, summary, vim_config};
@@ -1085,12 +1085,17 @@ fn the_paste_key_inserts_at_the_cursor_in_insert_mode(cx: &mut TestAppContext) {
     assert_eq!(mode(&tab, cx), ModeKind::Insert);
 }
 
-/// 全部を選ぶと、Vim は Visual モードに入る
+/// 全部を選ぶと、Vim は行単位の Visual モードに入る（`ggVG` と同じ）
 #[gpui_kit::test]
 fn select_all_enters_visual_mode(cx: &mut TestAppContext) {
     let (_, tab, cx) = open_text(cx, "abc\ndef");
     act(cx, gpui_kit::base::input::SelectAll);
-    assert_eq!(mode(&tab, cx), ModeKind::Visual, "{}", summary(&tab, cx));
+    assert_eq!(
+        mode(&tab, cx),
+        ModeKind::VisualLine,
+        "{}",
+        summary(&tab, cx)
+    );
     act(cx, gpui_kit::base::input::Copy);
     assert_eq!(clipboard(cx).as_deref(), Some("abc\ndef"));
 }
@@ -1325,8 +1330,8 @@ fn view_toggles_change_how_the_text_tab_shows_the_text(cx: &mut TestAppContext) 
     cx.update(|window, cx| {
         tab.update(cx, |tab, cx| {
             let flip = DocumentEvent::SetOption(
-                zz_core::vim::VimOption::LineNumbers,
-                zz_core::vim::Toggle::Flip,
+                zz_core::next::VimOption::LineNumbers,
+                zz_core::next::Toggle::Flip,
             );
             tab.send_document(flip, window, cx);
         });

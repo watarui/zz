@@ -5,7 +5,7 @@
 
 use gpui_kit::{Context, InteractiveElement, Window};
 use zz_core::app::document::DocumentEvent;
-use zz_core::vim::{Toggle, VimOption};
+use zz_core::next::{Toggle, VimOption};
 
 use crate::actions::{
     ToggleHighlight, ToggleInvisibles, ToggleLineNumbers, ToggleReadOnly, ToggleSoftWrap,

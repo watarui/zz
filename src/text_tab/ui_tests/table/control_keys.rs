@@ -5,7 +5,7 @@
 //! `Shift-Insert`）。macOS では、これらのキーは Cmd で押すので、Linux でだけ確かめる。
 
 use gpui_kit::TestAppContext;
-use zz_core::vim::ModeKind;
+use zz_core::next::ModeKind;
 
 use super::super::text;
 use super::{TABLE, cursor, open_table, selection, table_mode};

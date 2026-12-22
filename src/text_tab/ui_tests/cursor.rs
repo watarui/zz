@@ -1,14 +1,14 @@
 //! カーソル: Visual の動く側の端に描くブロック・Vim を使わない選択の間の現在行・マウスで押した所（Visual を
-//! 抜けたあとの `gv`・覚えた終わりの空の行）・Vim のキーを通らない元に戻すのあとの位置。
+//! 抜けたあとの `gv`）・終わりの空の行・Vim のキーを通らない元に戻すのあとの位置。
 //!
-//! 元に戻したあとの位置のきまりそのものは Core の `vim/tests/undo_cursor.rs`、終わりの空の行を覚えるきまりは
-//! `vim/tests/trailing_line.rs`。ここでは画面の入口（ショートカット・メニュー・検索バー・マウス）がそこへつながる
+//! 元に戻したあとの位置のきまりそのものは Core の `next/tests/edits.rs`・`next/tests/against_nvim.rs`。
+//! ここでは画面の入口（ショートカット・メニュー・検索バー・マウス）がそこへつながる
 //! ことを確かめる。
 
 use gpui_kit::base::input::Undo;
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 use zz_core::layout::view::CursorShape;
-use zz_core::vim::ModeKind;
+use zz_core::next::ModeKind;
 
 use super::super::TextTab;
 use super::super::testing::summary;
@@ -70,22 +70,18 @@ fn a_click_out_of_visual_mode_keeps_the_selection_for_gv(cx: &mut TestAppContext
     assert_eq!(selected(&tab, cx), 0..8, "{}", summary(&tab, cx));
 }
 
-/// 覚えた終わりの空の行は、Normal モードでマウスで押してもそこに置く。Insert モードで Enter のあと、マウスで上の
-/// 行を押して離れても覚える
+/// 終わりの改行の後ろの空の行には、Insert モードでだけカーソルが乗る。抜けると最後の行へ戻り、`j` でも行かない
 #[gpui_kit::test]
-fn a_remembered_empty_last_line_takes_clicks(cx: &mut TestAppContext) {
-    let (_, tab, cx) = open_text(cx, "");
-    keys(cx, "iabc<enter><esc>k");
-    click_at(&tab, cx, 4, 1, false);
-    assert_eq!(cursor(&tab, cx), 4, "{}", summary(&tab, cx));
-    keys(cx, "kj");
-    assert_eq!(cursor(&tab, cx), 4, "{}", summary(&tab, cx));
+fn the_empty_last_line_takes_the_cursor_only_while_typing(cx: &mut TestAppContext) {
     let (_, tab, cx) = open_text(cx, "");
     keys(cx, "iabc<enter>");
+    assert_eq!(cursor(&tab, cx), 4, "{}", summary(&tab, cx));
     click_at(&tab, cx, 1, 1, false);
     assert_eq!(mode(&tab, cx), ModeKind::Insert);
+    keys(cx, "<down>");
+    assert_eq!(position(&tab, cx), "1:2", "{}", summary(&tab, cx));
     keys(cx, "<esc>j");
-    assert_eq!(cursor(&tab, cx), 4, "{}", summary(&tab, cx));
+    assert_eq!(cursor(&tab, cx), 0, "{}", summary(&tab, cx));
 }
 
 /// 検索バーで 1 つずつ置き換えた（`cat` を `cow` に。頭の `c` は同じ）のを元に戻すと、置き換えた語の頭へ
@@ -109,8 +105,8 @@ fn undoing_replacements_from_the_find_bar_lands_on_the_replaced_word(cx: &mut Te
     assert_eq!(text(&tab, cx), "cow cow cow\n");
 }
 
-/// Vim のキーを通さずに（Cmd-Z・メニューで）元に戻しても、`u` と同じ所（`:2t3` で写した行を、写した行の行末から
-/// 消し戻すと、`:` を打つ前のカーソル。Neovim の `u` と同じ `1:3`）
+/// Vim のキーを通さずに（Cmd-Z・メニューで）元に戻しても、`u` と同じ所（`:2t3` で写した最後の行を、写した行の行末から
+/// 消し戻すと、変更の頭に残った最後の行。Neovim の `u` と同じ `3:3`）
 fn undo_lands_like_vim_undo(cx: &mut TestAppContext, undo: impl FnOnce(&mut VisualTestContext)) {
     let (_, tab, cx) = open_text(cx, "abc\nfoo bar\nxyz\n");
     keys(cx, "ll:2t3<enter>G$");
@@ -121,7 +117,7 @@ fn undo_lands_like_vim_undo(cx: &mut TestAppContext, undo: impl FnOnce(&mut Visu
         "{}",
         summary(&tab, cx)
     );
-    assert_eq!(position(&tab, cx), "1:3");
+    assert_eq!(position(&tab, cx), "3:3");
     assert_eq!(mode(&tab, cx), ModeKind::Normal);
 }
 

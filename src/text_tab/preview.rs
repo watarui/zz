@@ -24,8 +24,9 @@ use zz_core::app::find::FindEvent;
 use zz_core::app::preview::PreviewEffect;
 use zz_core::i18n::Message;
 use zz_core::layout::scroll::Placement;
+use zz_core::next::command::ScreenPosition;
+use zz_core::next::{Toggle, VimOption};
 use zz_core::text::{Selections, TextSource as _};
-use zz_core::vim::{Event, ScreenPosition, Toggle, VimOption};
 
 use super::{TextTab, TextTabEvent};
 use crate::actions::TogglePreview;
@@ -151,8 +152,8 @@ impl TextTab {
             return;
         }
         self.prepare(cx);
-        let handled = self.editor.handle(Event::Activated);
-        self.after_press(handled.requests, window, cx);
+        let requests = self.editor.return_to_normal();
+        self.after_press(requests, window, cx);
     }
 
     /// 行 `line`（範囲の外は最後の行）の頭にカーソルを置き（Vim にも知らせる）、本文の画面の `position` に見せる

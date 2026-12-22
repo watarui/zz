@@ -28,10 +28,10 @@ use zz_core::config::AppConfig;
 use zz_core::layout::gutter::LineNumbers;
 use zz_core::layout::row_labels::RowLabels as _;
 use zz_core::layout::view::CursorDisplay;
+use zz_core::next::{Toggle, VimOption};
 use zz_core::pattern::Direction;
 use zz_core::text::history::EmptyLastLine;
 use zz_core::text::{RopeText, Selections, TextSource as _};
-use zz_core::vim::{Toggle, VimOption};
 
 use super::{Opened, TextTab};
 use crate::host::Host;
@@ -152,10 +152,10 @@ impl TextTab {
     }
 
     /// 改行で終わるテキストの後ろの空の行を、行として描くか。差分の一覧ならいつも描く（一覧の行の 1 つ。左右に並べた
-    /// 一覧の行がそろうように）。ほかは Vim が行として覚えているか
+    /// 一覧の行がそろうように）。ほかは描かない（Neovim と同じく、行に数えない）
     pub(super) fn drawn_empty_last_line(&self) -> EmptyLastLine {
         match self.role {
-            Role::File => self.editor.vim().empty_last_line(),
+            Role::File => EmptyLastLine::Uncounted,
             Role::DiffListing(_) => EmptyLastLine::Counted,
         }
     }
@@ -228,7 +228,8 @@ impl TextTab {
         cx: &mut Context<Self>,
     ) {
         let line = self.cursor_row(cx);
-        let row = zz_core::vim::change_line(self.editor.change_starts(), line, direction, 1);
+        let row =
+            zz_core::next::motion::change_line(self.editor.change_starts(), line, direction, 1);
         if let Some(row) = row {
             self.go_to_row(row, window, cx);
         }

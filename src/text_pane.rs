@@ -54,11 +54,11 @@ use zz_core::layout::view::{
     self, CursorDisplay, CursorRole, CursorShape, DrawList, IndentGuides, Invisibles,
     SelectionShape, ViewInput, plan,
 };
+use zz_core::next::SearchHighlight;
 use zz_core::pattern::match_marks::MatchMarkKind;
 use zz_core::syntax::Language;
 use zz_core::text::history::EmptyLastLine;
 use zz_core::text::{RopeText, Selections, TextChanges, TextSource as _, floor_char_boundary};
-use zz_core::vim::SearchHighlight;
 
 use crate::theme::{MonoFallbacks as _, mono_font_weight};
 use blink::Blink;
@@ -739,7 +739,6 @@ impl TextPane {
             self.matches.as_ref(),
             &self.text,
             self.scroll.top.line,
-            self.selections.primary().head(),
             &screen,
         );
         // 変わった文字の塗りも、見えている行の分だけ読む
@@ -931,13 +930,12 @@ pub(crate) enum PaintedMatches {
 }
 
 /// 塗る一致 `matches` の、見えている行（いちばん上の行 `top` から、画面の行の数より 1 つ多い行まで）の一致と、その
-/// うち今いる一致（Vim の検索は `cursor` のある一致か打っている間は飛ぶ先、検索バーは選んでいる一致）の番号。
+/// うち今いる一致（Vim の検索はカーソルのある一致か打っている間は飛ぶ先、検索バーは選んでいる一致）の番号。
 /// 一致を求める手間は、見えている行の長さで決まる
 fn painted_matches(
     matches: Option<&PaintedMatches>,
     text: &RopeText,
     top: usize,
-    cursor: usize,
     screen: &Screen,
 ) -> (Vec<Range<usize>>, Option<usize>) {
     let Some(matches) = matches else {
@@ -945,10 +943,7 @@ fn painted_matches(
     };
     let lines = top..(top + screen.visible_rows() + 1).min(text.line_count());
     let marks = match matches {
-        PaintedMatches::Vim(search) => {
-            let ranges = search.ranges(text, lines, MATCH_LIMIT);
-            search.marks(&ranges, cursor)
-        }
+        PaintedMatches::Vim(search) => search.marks(text, lines),
         PaintedMatches::FindBar(found) => found.marks(text, lines, MATCH_LIMIT),
     };
     let current = marks

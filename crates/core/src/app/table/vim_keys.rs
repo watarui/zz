@@ -26,9 +26,9 @@ use crate::next::command::{
     Scroll, TabMove, Target, VisualKind, Way,
 };
 use crate::next::keymap::{Bound, CharCommand, Keymap, Lead, Place};
+use crate::next::tab_requests;
 use crate::pattern::Direction;
 use crate::sheet::{CellPos, Rect};
-use crate::vim::{self, TabRequest};
 
 /// 入力途中のキー（`2d3` `dg` など）
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -284,18 +284,6 @@ const fn either_command(command: CommandKind) -> Option<TableMeaning> {
         CommandKind::Tab(tab) => TableMeaning::Tab(tab),
         _ => return None,
     })
-}
-
-/// タブを選ぶキーの頼み。頼みの型は、Shell がテキストのタブの Vim から受けるものと同じ
-fn tab_requests(tab: TabMove, count: Option<usize>) -> Vec<TabRequest> {
-    use vim::keymap::TabMove as T;
-    let tab = match tab {
-        TabMove::Neighbor(direction) => T::Neighbor(direction),
-        TabMove::Cycle(direction) => T::Cycle(direction),
-        TabMove::End(direction) => T::End(direction),
-        TabMove::Alternate => T::Alternate,
-    };
-    vim::keymap::tab_requests(tab, count)
 }
 
 /// 行を入れる側（下に開く `o`（Forward）は後ろ）

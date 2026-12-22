@@ -2,7 +2,7 @@
 //! 外部コマンドを動かし始めた・終わったことのログの行も確かめる
 
 use gpui_kit::{EntityInputHandler as _, TestAppContext};
-use zz_core::vim::ModeKind;
+use zz_core::next::ModeKind;
 
 use super::super::super::testing::summary;
 use super::super::{ime, mode, text};

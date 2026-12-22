@@ -8,7 +8,7 @@ use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 use zz_core::cli::Launch;
 use zz_core::config::{AppConfig, KeyStyle};
-use zz_core::vim::ModeKind;
+use zz_core::next::ModeKind;
 
 use zz_core::app::document::{Document, KnownDisk};
 use zz_core::text::RopeText;
@@ -45,7 +45,9 @@ impl TextTab {
 
     /// Vim の打ちかけのキー（テキストの Vim の。表のものではない）
     pub(crate) fn pending_keys(&self) -> String {
-        self.editor.vim().pending_keys()
+        self.editor
+            .vim()
+            .map_or_default(zz_core::next::state::Vim::pending_keys)
     }
 
     /// 色を付けるか（付帯情報の `Document::highlights`）

@@ -17,8 +17,9 @@ use zz_core::app::find::FindEvent;
 use zz_core::app::preview::blocks::{BlockLines, MAX_COUNTED_BYTES};
 use zz_core::app::tabs::{Pin, Tab, TabId};
 use zz_core::config::{AppConfig, KeyStyle};
+use zz_core::next::ModeKind;
+use zz_core::next::{Toggle, VimOption};
 use zz_core::text::TextSource as _;
-use zz_core::vim::{ModeKind, Toggle, VimOption};
 
 use super::super::TextTab;
 use super::super::testing::{open_alone, open_window, selected_tab, summary, vim_config};

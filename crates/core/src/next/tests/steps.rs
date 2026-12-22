@@ -11,6 +11,7 @@ use crate::next::motion::Screen;
 use crate::next::notice::Notice;
 use crate::next::parse::tests::inputs;
 use crate::next::parse::{Context, Parsed, Pending, Recording, parse};
+use crate::next::queue::Source;
 use crate::next::register::{Register, RegisterKind, RegisterSource, Removal};
 use crate::next::state::{LastChange, Mode, Settings, Typing, Vim};
 use crate::next::step::{
@@ -241,7 +242,13 @@ fn a_typed_character_returns_the_insertion() {
     let mut vim = vim_at(1);
     vim.mode = step(&vim, "ab", "i").mode;
     let key = KeyInput::plain(Key::Char('x'), Millis(0));
-    let step = typed(&vim, &typing_of(&vim), key, &RopeText::new("ab"));
+    let step = typed(
+        &vim,
+        &typing_of(&vim),
+        key,
+        Source::Pressed,
+        &RopeText::new("ab"),
+    );
     let step = step.expect("文字は打つモードのキー");
     assert_eq!(step.change.edits(), [Edit::new(1..1, "x")]);
     assert_eq!(step.place, Place::At(2));
@@ -258,7 +265,13 @@ fn escape_from_typing_remembers_the_change() {
     vim.memory.typing_keys = vec![key];
     vim.cursor = 2;
     let escape = KeyInput::plain(Key::Escape, Millis(0));
-    let step = typed(&vim, &typing_of(&vim), escape, &RopeText::new("axb"));
+    let step = typed(
+        &vim,
+        &typing_of(&vim),
+        escape,
+        Source::Pressed,
+        &RopeText::new("axb"),
+    );
     let step = step.expect("Esc は打つモードのキー");
     assert_eq!(step.change, Change::None);
     assert_eq!(step.mode, Mode::Normal);

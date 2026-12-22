@@ -9,7 +9,7 @@ use std::sync::Arc;
 use super::command::{
     Command, CommandKind, CommandLineKind, Count, InsertAt, RegisterName, VisualKind,
 };
-use super::keymap::Keymap;
+use super::keymap::{Bound, Keymap, Place};
 use super::mark::{JumpList, Mark, Marks};
 use super::motion::Mover;
 use super::parse::{CommandMode, Context, Pending, Recording};
@@ -19,9 +19,9 @@ use super::search::Pattern;
 use super::text::block::Block;
 use super::text::{CursorEnd, DisplayColumn, VimText};
 use crate::config::{ClipboardSync, EscapeSequence, TabWidth};
-use crate::key::{KeyInput, Millis};
+use crate::key::{Key, KeyInput, Millis, Modifier, VimKey};
 use crate::mode::ModeKind;
-use crate::pattern::{CaseSensitivity, Direction};
+use crate::pattern::{CaseSensitivity, Direction, PatternKind};
 use crate::text::{RopeText, Selection, Selections};
 use crate::transform::lists::Lists;
 use crate::user_text::UserText;
@@ -179,6 +179,28 @@ impl SearchReading {
         syntax: Syntax::Regex,
         case: CaseRule::Options,
     };
+
+    /// 決めた読み方（検索バーのボタン）
+    #[must_use]
+    pub const fn fixed(kind: PatternKind, case: CaseSensitivity) -> Self {
+        Self {
+            syntax: match kind {
+                PatternKind::Regex => Syntax::Regex,
+                PatternKind::Literal => Syntax::Literal,
+            },
+            case: CaseRule::Fixed(case),
+        }
+    }
+
+    /// `pattern` を探すときの、パターンの種類と大文字小文字の区別。`options` は `ignorecase` と `smartcase`
+    #[must_use]
+    pub fn resolve(self, pattern: &str, options: CaseOptions) -> (PatternKind, CaseSensitivity) {
+        let kind = match self.syntax {
+            Syntax::Regex => PatternKind::Regex,
+            Syntax::Literal => PatternKind::Literal,
+        };
+        (kind, options.sensitivity(self.case, pattern))
+    }
 }
 
 impl Default for SearchReading {
@@ -559,6 +581,24 @@ impl Vim {
             format!("(insert) {keys}").trim_end().to_string()
         } else {
             keys
+        }
+    }
+
+    /// 次に `input` を受けると、Normal モードで前置きなしに（回数は付けてよい）打ったジャンプリストをたどるキー
+    /// （`Ctrl-O` `Ctrl-I`）になるなら、その向き（呼ぶ側が、動いたかをログに書く）
+    #[must_use]
+    pub fn jump_key(&self, input: KeyInput) -> Option<Direction> {
+        let (Key::Char(ch), Modifier::Control) = (input.key, input.modifier) else {
+            return None;
+        };
+        let plain = self.pending.typed().chars().all(|ch| ch.is_ascii_digit());
+        if self.mode() != ModeKind::Normal || !plain {
+            return None;
+        }
+        let keymap = &self.settings.keymap;
+        match keymap.lookup(None, VimKey::Control(ch), Place::Normal) {
+            Some(Bound::Command(CommandKind::Jump(direction))) => Some(direction),
+            _ => None,
         }
     }
 

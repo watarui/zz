@@ -493,7 +493,7 @@ cases! {
     a_macro_on_selected_lines_starts_from_the_line_start: "abcd|ef\nx\nyyyyyy\nz\n", "qqjqkVj@q" => "abcdef\nx\n|yyyyyy\nz\n";
 }
 
-/// `:norm` のキーは、どれも同じ時刻に押したことにするので、打つモードの `jk` で抜けない。打ち終えたら Normal に戻る
+/// `:norm` のキーは、打つモードの `jk` で抜けない（抜ける 2 文字は、押したキーだけで読む）。打ち終えたら Normal に戻る
 #[test]
 fn normal_does_not_leave_typing_on_jk() {
     let vim = after("|a", ":norm ijk<CR>");

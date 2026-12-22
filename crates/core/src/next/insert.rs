@@ -16,6 +16,7 @@ use unicode_segmentation::UnicodeSegmentation as _;
 
 use super::command::{RegisterName, WordKind};
 use super::parse::typing_alias;
+use super::queue::Source;
 use super::state::{Awaiting, Caret, Typing, TypingKind, Vim};
 use super::step::{Change, Failed, Place, Remember, Seam, Step};
 use super::text::{CharClass, DisplayColumn, VimText};
@@ -96,8 +97,15 @@ const fn read(key: KeyInput) -> Option<TypingKey> {
     })
 }
 
-/// 打つモードのキーを 1 つ当てる。Vim のキーでなければ `None`（呼ぶ側が当てる）
-pub(super) fn typed(vim: &Vim, typing: &Typing, key: KeyInput, text: &RopeText) -> Option<Step> {
+/// 打つモードのキーを 1 つ当てる。Vim のキーでなければ `None`（呼ぶ側が当てる）。`jk` などの抜ける 2 文字は、押した
+/// キーだけで読む（`source`。`:norm` とマクロの `jk` は文字のまま打つ）
+pub(super) fn typed(
+    vim: &Vim,
+    typing: &Typing,
+    key: KeyInput,
+    source: Source,
+    text: &RopeText,
+) -> Option<Step> {
     let text = VimText::new(text);
     let keyed = Keyed {
         vim,
@@ -110,8 +118,8 @@ pub(super) fn typed(vim: &Vim, typing: &Typing, key: KeyInput, text: &RopeText) 
     }
     let read = read(key)?;
     if let (Awaiting::Escape(first, at), TypingKey::Char(second)) = (typing.awaiting, read)
-        && key.at > at
-        && key.at.0 - at.0 <= ESCAPE_TIMEOUT_MS
+        && source == Source::Pressed
+        && key.at.0.saturating_sub(at.0) <= ESCAPE_TIMEOUT_MS
         && vim.settings.escapes(first, second)
     {
         return Some(keyed.leave(Leave::Sequence));

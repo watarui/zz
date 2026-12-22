@@ -1,10 +1,10 @@
 //! 置換モード（`R`）の、画面とのつなぎ: 日本語入力で確定した文字列も打った文字として上書きすること、下線の
-//! カーソルとステータスバーの表示。上書き・Backspace で戻す・回数と `.` は Core のテスト（`vim/tests/replace_mode.rs`）。
+//! カーソルとステータスバーの表示。上書き・Backspace で戻す・回数と `.` は Core のテスト（`next/tests/replace.rs`）。
 //! 読み取り専用で入らないことは `read_only_entries.rs`。
 
 use gpui_kit::{EntityInputHandler as _, TestAppContext};
 use zz_core::layout::view::CursorShape;
-use zz_core::vim::ModeKind;
+use zz_core::next::ModeKind;
 
 use super::super::TextTab;
 use super::super::testing::summary;

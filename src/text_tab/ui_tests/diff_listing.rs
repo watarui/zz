@@ -11,8 +11,8 @@ use zz_core::app::find::BarState;
 use zz_core::layout::gutter::LineNumbers;
 use zz_core::layout::row_labels::{RowBackground, RowSign};
 use zz_core::layout::scroll::SoftWrap;
+use zz_core::next::ModeKind;
 use zz_core::pattern::Direction;
-use zz_core::vim::ModeKind;
 
 use super::super::TextTab;
 use super::super::status_bar::POSITION_ID;

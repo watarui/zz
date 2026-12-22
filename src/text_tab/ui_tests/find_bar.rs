@@ -14,7 +14,7 @@ use zz_core::app::document::LARGE_TEXT_BYTES;
 use zz_core::app::find::{BarState, COUNT_LIMIT};
 use zz_core::config::{AppConfig, KeyStyle};
 use zz_core::layout::view::MatchKind;
-use zz_core::vim::ModeKind;
+use zz_core::next::ModeKind;
 
 use super::super::TextTab;
 use super::super::testing::{open_window, selected_tab, summary, vim_config};
@@ -985,7 +985,7 @@ fn replacing_the_last_match_from_visual_mode_returns_to_normal_mode(cx: &mut Tes
     assert_eq!(text(&tab, cx), "x do\n");
 }
 
-/// 置き換えた文字の後ろが、改行で終わるテキストの後ろの空の行なら、Vim ではそこに入らず最後の行の行頭へ。
+/// 置き換えた文字の後ろが、改行で終わるテキストの後ろの空の行なら、Vim ではそこに入らず最後の行の最後の文字へ。
 /// フォーカスは置換欄のまま
 #[gpui_kit::test]
 fn replacing_the_last_match_keeps_the_cursor_off_the_trailing_line(cx: &mut TestAppContext) {
@@ -998,7 +998,7 @@ fn replacing_the_last_match_keeps_the_cursor_off_the_trailing_line(cx: &mut Test
     keys(cx, "$1<enter>");
     assert_eq!(text(&tab, cx), "ca\n");
     assert_eq!(fields(&tab, cx).0, Some("replacement"));
-    assert_eq!(position(&tab, cx), "1:1");
+    assert_eq!(position(&tab, cx), "1:2");
 }
 
 #[gpui_kit::test]

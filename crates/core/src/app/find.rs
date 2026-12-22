@@ -24,7 +24,9 @@
 use std::ops::Range;
 
 use crate::i18n::Message;
+use crate::next::state::{CaseOptions, SearchReading};
 use crate::next::text::VimText;
+use crate::next::typed_search_pattern;
 
 use crate::pattern::match_marks::{self, MatchMark};
 use crate::pattern::{
@@ -32,7 +34,6 @@ use crate::pattern::{
 };
 use crate::text::{Patched, TextSource};
 use crate::user_text::UserText;
-use crate::vim::{CaseOptions, VimSearchReading};
 
 /// 一致を数える上限（これより多ければ「20000+」と見せる）
 pub const COUNT_LIMIT: usize = 20_000;
@@ -68,12 +69,12 @@ pub enum VimSearchStep {
     /// 一致へ動く）
     Typed {
         text: UserText,
-        reading: VimSearchReading,
+        reading: SearchReading,
     },
     /// 確定した（Vim が探して一致へ動く。オペレータのあとなら、一致までに当てる）
     Submitted {
         text: UserText,
-        reading: VimSearchReading,
+        reading: SearchReading,
     },
     /// 取り消した（Vim は開く前の所へ戻る）
     Cancelled,
@@ -306,10 +307,10 @@ enum PatternReading {
     Toggles,
     /// 本文の `/` `?` で開いたときの読み方（閉じるまで。次へのボタンなどでふつうの検索バーにしても続く）。開いたときは
     /// Vim の読み方（正規表現で、大文字小文字は `case` の ignorecase と smartcase）で、打っている間にボタンを押したら、
-    /// そのとき見せていた読み方を切り替えたもの（[`VimSearchReading::Fixed`]）
+    /// そのとき見せていた読み方を切り替えたもの（[`SearchReading::fixed`]）
     Vim {
         case: CaseOptions,
-        reading: VimSearchReading,
+        reading: SearchReading,
     },
 }
 
@@ -396,18 +397,15 @@ impl FindBar {
     fn reading_now(&self) -> (PatternKind, CaseSensitivity) {
         match self.reading {
             PatternReading::Toggles => (self.pattern_kind, self.case),
-            PatternReading::Vim { case, reading } => reading.resolve(self.searched(), case, None),
+            PatternReading::Vim { case, reading } => reading.resolve(self.searched(), case),
         }
     }
 
     /// Vim に渡す読み方: `/` `?` で開いたときの読み方。バーの切り替えで読んでいるなら、その切り替え
-    fn vim_reading(&self) -> VimSearchReading {
+    fn vim_reading(&self) -> SearchReading {
         match self.reading {
             PatternReading::Vim { reading, .. } => reading,
-            PatternReading::Toggles => VimSearchReading::Fixed {
-                kind: self.pattern_kind,
-                case: self.case,
-            },
+            PatternReading::Toggles => SearchReading::fixed(self.pattern_kind, self.case),
         }
     }
 
@@ -440,7 +438,7 @@ impl FindBar {
                 self.case = case;
             }
             PatternReading::Vim { reading, .. } => {
-                *reading = VimSearchReading::Fixed { kind, case };
+                *reading = SearchReading::fixed(kind, case);
             }
         }
     }
@@ -448,9 +446,7 @@ impl FindBar {
     /// 探すパターン: Vim の `/` `?` を打つ欄なら区切りの後ろ（Vim のオフセット）を除いた所、ほかは検索欄の全体
     fn searched(&self) -> &str {
         match self.after_enter {
-            AfterEnter::Vim(direction) => {
-                crate::vim::typed_search_pattern(&self.pattern, direction)
-            }
+            AfterEnter::Vim(direction) => typed_search_pattern(&self.pattern, direction),
             AfterEnter::Stay | AfterEnter::Close => &self.pattern,
         }
     }
@@ -579,7 +575,7 @@ impl FindBar {
             FindEvent::ShowForVimSearch { direction, case } => {
                 let reading = PatternReading::Vim {
                     case,
-                    reading: VimSearchReading::default(),
+                    reading: SearchReading::default(),
                 };
                 let seed = single_line(text, &selection);
                 self.show(seed, AfterEnter::Vim(direction), reading)
@@ -1362,11 +1358,11 @@ mod tests {
 
     /// 打った文字列 `text` を、Vim の読み方で読んでもらう
     fn typed(text: &str) -> FindEffect {
-        typed_as(text, VimSearchReading::default())
+        typed_as(text, SearchReading::default())
     }
 
     /// 打った文字列 `text` を、`reading` で読んでもらう
-    fn typed_as(text: &str, reading: VimSearchReading) -> FindEffect {
+    fn typed_as(text: &str, reading: SearchReading) -> FindEffect {
         FindEffect::VimSearch(VimSearchStep::Typed {
             text: text.into(),
             reading,
@@ -1397,10 +1393,7 @@ mod tests {
         h.send(vim_search(Direction::Forward));
         h.send(FindEvent::PatternChanged("a.".into()));
         assert_eq!(h.bar.matches(), [0..2, 4..6, 8..10]);
-        let literal = VimSearchReading::Fixed {
-            kind: PatternKind::Literal,
-            case: CaseSensitivity::Insensitive,
-        };
+        let literal = SearchReading::fixed(PatternKind::Literal, CaseSensitivity::Insensitive);
         assert_eq!(h.send(FindEvent::ToggleRegex), [typed_as("a.", literal)]);
         assert_eq!(h.bar.matches(), [0..2, 4..6]);
         // 決めたあとは smartcase を使わない（大文字を打っても区別しない）
@@ -1410,10 +1403,8 @@ mod tests {
         );
         assert_eq!(h.bar.matches(), [0..2, 4..6]);
         assert_eq!(h.bar.case_sensitivity(), CaseSensitivity::Insensitive);
-        let sensitive_literal = VimSearchReading::Fixed {
-            kind: PatternKind::Literal,
-            case: CaseSensitivity::Sensitive,
-        };
+        let sensitive_literal =
+            SearchReading::fixed(PatternKind::Literal, CaseSensitivity::Sensitive);
         assert_eq!(
             h.send(FindEvent::ToggleCaseSensitivity),
             [typed_as("A.", sensitive_literal)]
@@ -1520,7 +1511,7 @@ mod tests {
             h.send(FindEvent::PatternChanged("a/e".into()));
             let submitted = VimSearchStep::Submitted {
                 text: "a/e".into(),
-                reading: VimSearchReading::default(),
+                reading: SearchReading::default(),
             };
             assert_eq!(
                 h.send(FindEvent::Enter(direction)),

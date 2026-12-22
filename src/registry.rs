@@ -66,7 +66,7 @@ use zz_core::app::tabs::TabId;
 use zz_core::command::CommandId;
 use zz_core::config::AppConfig;
 use zz_core::next::keymap::{Leader, LeaderCommand};
-use zz_core::vim::{self, VimOption};
+use zz_core::next::{Toggle, VimOption};
 
 // 表を短く書くため、キーの書き方と、タブの右クリックメニューでの見せ方の名前をそのまま使う
 use KeyNotation::{Exact, Linux, MacOs, PerOs, Primary, ViewToggle};
@@ -1184,7 +1184,7 @@ pub fn commands() -> Vec<CommandRow> {
                 "edit: toggle soft wrap",
                 "Toggle Soft Wrap",
                 &[],
-                PaletteRun::Document(DocumentEvent::SetOption(VimOption::Wrap, vim::Toggle::Flip)),
+                PaletteRun::Document(DocumentEvent::SetOption(VimOption::Wrap, Toggle::Flip)),
             )
             .menu_as_palette(MenuGroup::ViewToggles),
         command(CommandId::ToggleLineNumbers, ToggleLineNumbers)
@@ -1196,7 +1196,7 @@ pub fn commands() -> Vec<CommandRow> {
                 &[],
                 PaletteRun::Document(DocumentEvent::SetOption(
                     VimOption::LineNumbers,
-                    vim::Toggle::Flip,
+                    Toggle::Flip,
                 )),
             )
             .menu_as_palette(MenuGroup::ViewToggles),
@@ -1209,7 +1209,7 @@ pub fn commands() -> Vec<CommandRow> {
                 &["whitespace list"],
                 PaletteRun::Document(DocumentEvent::SetOption(
                     VimOption::Invisibles,
-                    vim::Toggle::Flip,
+                    Toggle::Flip,
                 )),
             )
             .menu_as_palette(MenuGroup::ViewToggles),
@@ -1221,7 +1221,7 @@ pub fn commands() -> Vec<CommandRow> {
                 &["color"],
                 PaletteRun::Document(DocumentEvent::SetOption(
                     VimOption::Highlight,
-                    vim::Toggle::Flip,
+                    Toggle::Flip,
                 )),
             )
             .menu_as_palette(MenuGroup::ViewToggles),

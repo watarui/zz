@@ -23,9 +23,9 @@ use gpui_kit::component::native_menu::NativeMenu;
 use gpui_kit::{Context, Div, InteractiveElement as _, Pixels, Point, Window};
 use zz_core::app::change_marks::{MarkPress, MarkTarget, Restoration};
 use zz_core::i18n::Message;
+use zz_core::next::editor::{RestoredCursor, Taken};
 use zz_core::pattern::Direction;
 use zz_core::text::{RopeText, TextSource as _};
-use zz_core::vim::{RestoredCursor, Taken};
 
 use super::git::Unreadable;
 use super::{TextTab, TextTabEvent};

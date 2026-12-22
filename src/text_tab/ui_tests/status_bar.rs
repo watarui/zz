@@ -8,7 +8,7 @@ use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{Entity, ScrollDelta, TestAppContext, VisualTestContext, point, px};
 use zz_core::app::status_notice::Severity;
 use zz_core::encoding::{LineEnding, TextEncoding};
-use zz_core::vim::ModeKind;
+use zz_core::next::ModeKind;
 
 use super::super::TextTab;
 use super::super::status_bar::{NEW_FILE_ID, POSITION_ID, SUMMARY_ID};

@@ -8,7 +8,7 @@
 use std::sync::Arc;
 
 use gpui_kit::TestAppContext;
-use zz_core::vim::ModeKind;
+use zz_core::next::ModeKind;
 
 use super::super::ClipboardState;
 use super::super::testing::{open_window, selected_tab, summary, vim_config};
@@ -201,21 +201,21 @@ fn p_turns_carriage_returns_copied_elsewhere_into_newlines(cx: &mut TestAppConte
     assert_eq!(text(&tab, cx), "x\ny\nzabc\n", "{}", summary(&tab, cx));
 }
 
-/// Insert モードで選んでコピーしたものを、Normal モードの `P` で貼る
+/// Insert モードで選んで（選ぶと Visual モード）コピーしたものを、Normal モードの `P` で貼る。1 つ目の Esc は、選択を
+/// なくして Insert モードに戻る
 #[gpui_kit::test]
 fn p_pastes_text_copied_in_insert_mode(cx: &mut TestAppContext) {
     let (_, tab, cx) = open_text(cx, "abc\n");
     keys(cx, "i<right><s-right><s-right>");
     assert_eq!(selected(&tab, cx), 1..3, "{}", summary(&tab, cx));
     act(cx, gpui_kit::base::input::Copy);
-    keys(cx, "<esc>0P");
+    keys(cx, "<esc><esc>0P");
     assert_eq!(text(&tab, cx), "bcabc\n", "{}", summary(&tab, cx));
 }
 
-/// 数万文字を貼っても、Vim の Event → Effect の行（`vim.handled`。trace）は、Event と反応のそれぞれが上限で切れ、
-/// 貼った長さに比例して伸びない（読んだクリップボードの知らせは Event が、`p` は置き換えの依頼が全部を持つ）
+/// 数万文字を貼っても、Vim にキーを渡した行（`vim.handled`。trace）は、貼った長さに比例して伸びず、貼った文字を出さない
 #[gpui_kit::test]
-fn the_handled_lines_of_a_long_paste_are_cut_at_the_limit(cx: &mut TestAppContext) {
+fn the_handled_lines_of_a_long_paste_stay_short(cx: &mut TestAppContext) {
     use crate::logger::{CUT, SHAPE_LIMIT};
 
     let (_, tab, cx) = open_text(cx, "abc\n");
@@ -228,19 +228,9 @@ fn the_handled_lines_of_a_long_paste_are_cut_at_the_limit(cx: &mut TestAppContex
         .filter(|line| line.text.starts_with("vim.handled "))
         .map(|line| line.text.as_str())
         .collect();
-    // Event と反応の 2 つの形に、モードの名前と区切りの分だけ足したもの
+    assert_eq!(handled.len(), 1, "{handled:?}");
+    // キーと反応の 2 つの形に、モードの名前と区切りの分だけ足したもの
     let longest = 2 * (SHAPE_LIMIT + CUT.len()) + 64;
-    for line in &handled {
-        assert!(line.len() <= longest, "{} バイト", line.len());
-    }
-    let read = handled
-        .iter()
-        .find(|line| line.starts_with("vim.handled ClipboardRead("))
-        .expect("クリップボードを読んだ行");
-    assert!(read.contains(CUT), "Event が切れていない: {read}");
-    let pasted = handled
-        .iter()
-        .find(|line| line.starts_with("vim.handled Key("))
-        .expect("p の行");
-    assert!(pasted.ends_with(CUT), "反応が切れていない: {pasted}");
+    assert!(handled[0].len() <= longest, "{} バイト", handled[0].len());
+    assert!(!handled[0].contains("0123456789"), "{}", handled[0]);
 }

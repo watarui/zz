@@ -15,7 +15,7 @@ use gpui_kit::{App, Context, Window};
 use zz_core::app::document::{SaveForce, SaveVerdict};
 use zz_core::app::status_notice::Severity;
 use zz_core::message;
-use zz_core::vim::Overwrite;
+use zz_core::next::Overwrite;
 
 use super::{AfterLoad, Workspace};
 use crate::notices::Shown;

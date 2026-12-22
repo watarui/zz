@@ -13,7 +13,7 @@ use std::sync::Arc;
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 use zz_core::app::document::{Changes, FileWork, KnownDisk, Location};
 use zz_core::app::tabs::TabId;
-use zz_core::vim::ModeKind;
+use zz_core::next::ModeKind;
 
 use super::deferred_loading_tests::{
     compare_with_tab, edited, host, persist_now, release_reads, run_command, saved_text, titles,

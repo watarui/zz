@@ -57,6 +57,7 @@ use crate::config::{EscapeSequence, KeyStyle};
 use crate::i18n::Message;
 use crate::key::{KeyInput, Millis};
 use crate::mode::ModeKind;
+use crate::next::TabRequest;
 use crate::next::command::PutSide;
 use crate::next::keymap::Keymap;
 use crate::sheet::edit::{Sort, SortKeys};
@@ -65,7 +66,6 @@ use crate::sheet::sort_query::Sorted;
 use crate::sheet::{CellPos, Quotes, Rect, Sheet};
 use crate::transform::edit::TextEdit;
 use crate::user_text::UserText;
-use crate::vim::TabRequest;
 pub use actions::SortJob;
 use actions::Sorting;
 
@@ -82,7 +82,7 @@ pub struct Settings {
     /// 使わない）
     pub vim_keys: Keymap,
     /// セルを書いている途中から抜ける 2 文字（`jk` など。Vim のキーのときだけ。2 文字目を待つ時間は
-    /// [`ESCAPE_TIMEOUT_MS`](crate::vim::ESCAPE_TIMEOUT_MS)）
+    /// [`ESCAPE_TIMEOUT_MS`](crate::next::ESCAPE_TIMEOUT_MS)）
     pub escape_sequences: Vec<EscapeSequence>,
 }
 

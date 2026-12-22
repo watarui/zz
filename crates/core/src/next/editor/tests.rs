@@ -519,6 +519,20 @@ fn an_escape_sequence_in_a_commit_drops_the_rest() {
     assert_eq!(text(&editor), "ab\n");
 }
 
+/// 抜ける 2 文字を 1 回で確定しても、打ったのと同じに抜ける
+#[test]
+fn an_escape_sequence_committed_at_once_leaves_typing() {
+    let settings = Settings {
+        escape_sequences: vec![EscapeSequence::new('j', 'k')],
+        ..Settings::default()
+    };
+    let mut editor = editor_with("|ab\n", settings);
+    keys(&mut editor, "i");
+    editor.commit("jk", Millis(100));
+    assert_eq!(editor.mode(), ModeKind::Normal);
+    assert_eq!(text(&editor), "ab\n");
+}
+
 #[test]
 fn normal_mode_takes_no_composition() {
     let mut editor = editor("|ab\n");

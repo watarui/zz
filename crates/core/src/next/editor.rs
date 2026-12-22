@@ -538,6 +538,32 @@ impl Editor {
         requests
     }
 
+    /// OS の編集のキーと、次の同じ語を選ぶ操作を受けるか: 文字をそのまま打てる間と、打つモードの間に作った選択
+    /// （Visual を抜けたら打つモードに戻る）がある間
+    #[must_use]
+    pub fn selects_directly(&self) -> bool {
+        self.typing_directly() || (self.mode().is_visual() && self.vim().is_some_and(Vim::paused))
+    }
+
+    /// 次の同じ語を選んだ `selections`（どれも空でない）。Vim なら、Visual にせず打つモードのまま、それぞれの後ろに
+    /// カーソルを置き、次のキーまで選択として見せる（次に打つ文字などの受け方は [`Self::select_match`] と同じ）。Vim を
+    /// 切っていれば、そのまま選ぶ
+    pub fn select_occurrences(&mut self, selections: &Selections) -> Vec<Effect> {
+        let mut requests = self.finish_composition(Millis::default());
+        let shown = selections.clamped(self.text());
+        requests.extend(self.place(&shown.map(|one| Selection::cursor(one.end()))));
+        self.buffer.select(&shown);
+        requests
+    }
+
+    /// 全部を選ぶ。Vim なら、全部の行の行単位の Visual（`ggVG` と同じ。もう同じ範囲を選んでいても、行単位にする）
+    pub fn select_all(&mut self) -> Vec<Effect> {
+        let mut requests = self.finish_composition(Millis::default());
+        let all = Selection::new(0, self.text().len());
+        requests.extend(self.place(&Selections::single(all)));
+        requests
+    }
+
     /// ほかのタブへ移ったので、Visual モードを抜ける（Visual の `gt` と同じ）。打つモードの `Ctrl-O` から入った Visual
     /// なら、打つモードへ戻る。Visual でなければ何もしない
     pub fn leave_visual_for_tab(&mut self) {
@@ -805,7 +831,8 @@ impl Editor {
         }
     }
 
-    /// 打つモードで検索バーの一致を選択として見せているとき（打つモードの間に空でない選択があるのは、このときだけ）に、
+    /// 打つモードで検索バーの一致か次の同じ語を選択として見せているとき（打つモードの間に空でない選択があるのは、この
+    /// ときだけ）に、
     /// 文字を打つキーか Backspace・Delete を押したら、一致を消す。それでキーの役目が済んだ（Backspace・Delete）なら true
     fn erase_selected_match(&mut self, input: KeyInput) -> bool {
         let types = match (input.key, input.modifier) {
@@ -813,14 +840,14 @@ impl Editor {
             (Key::Backspace | Key::Delete, Modifier::None) => false,
             _ => return false,
         };
-        let matched = self.buffer.selections().primary();
+        let matched = self.buffer.selections().clone();
         match &mut self.keys {
             Keys::Vim(vim)
                 if self.editing == Editing::Allowed
                     && vim.mode().types_text()
-                    && !matched.is_empty() =>
+                    && !matched.primary().is_empty() =>
             {
-                vim.erase_while_typing(&mut self.buffer, matched.range());
+                vim.erase_while_typing(&mut self.buffer, &matched);
                 !types
             }
             Keys::Vim(_) | Keys::Plain(_) => false,

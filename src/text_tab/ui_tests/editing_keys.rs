@@ -1,11 +1,11 @@
 //! OS の編集のキー（語ごとの移動・行頭まで消すなど）が、テキストの
 //! タブで Core に届くこと: Vim を切っているとき・Vim の Insert モード（Vim に渡るキーと渡らないキー）で当て、Normal
 //! モードでは当てず、読み取り専用なら止める。キーは動いている OS のもの（macOS と Linux で分ける）。表と当て方の
-//! 中身は Core のテスト（`vim::editor::editing_keys_tests`）。
+//! 中身は Core のテスト（`next::editor::editing_keys_tests`）。
 
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
+use zz_core::next::ModeKind;
 use zz_core::text::TextSource as _;
-use zz_core::vim::ModeKind;
 
 use super::super::TextTab;
 use super::super::testing::summary;
@@ -70,14 +70,15 @@ fn insert_mode_moves_with_home_and_end(cx: &mut TestAppContext) {
     assert_eq!(mode(&tab, cx), ModeKind::Insert);
 }
 
-/// Vim の Insert モードの Shift と矢印は、Vim が受けないので、Insert モードのまま選択を広げる
+/// Vim の Insert モードの Shift と矢印は、選択を作って Visual モードに入る。`c` で置き換えて打ち続けられる
 #[gpui_kit::test]
 fn insert_mode_shift_arrows_extend_the_selection(cx: &mut TestAppContext) {
     let (_, tab, cx) = open_text(cx, "abcdef");
     keys(cx, "i<s-right><s-right>");
     assert_eq!(selected(&tab, cx), 0..2, "{}", summary(&tab, cx));
+    assert_eq!(mode(&tab, cx), ModeKind::Visual);
+    keys(cx, "cX");
     assert_eq!(mode(&tab, cx), ModeKind::Insert);
-    keys(cx, "X");
     assert_eq!(text(&tab, cx), "Xcdef", "{}", summary(&tab, cx));
 }
 

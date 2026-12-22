@@ -7,7 +7,7 @@
 //! キーは Linux のものなので、このモジュールは Linux でだけ動く。入口ごとに 1 本のテストにする。
 
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
-use zz_core::vim::ModeKind;
+use zz_core::next::ModeKind;
 
 use super::super::TextTab;
 use super::super::testing::summary;

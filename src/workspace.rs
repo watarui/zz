@@ -53,8 +53,8 @@ use zz_core::config::{AppConfig, KeyStyle, NonBlank};
 use zz_core::encoding::DecodedFile;
 use zz_core::i18n::Message;
 use zz_core::message;
+use zz_core::next::{Overwrite, TabRequest, Toggle, VimOption};
 use zz_core::text::RopeText;
-use zz_core::vim::{Overwrite, TabRequest, Toggle, VimOption};
 
 // 機能ごとのモジュールは、この取り込みを通して `super::actions::…` で使う
 use crate::actions::{
@@ -2102,6 +2102,10 @@ impl Workspace {
             TabRequest::WriteAll(overwrite) => self.write_all(overwrite, window, cx),
             TabRequest::CloseAll => self.close_unpinned(window, cx),
             TabRequest::DiscardAll => self.discard_unpinned(window, cx),
+            TabRequest::WriteAndCloseAll(overwrite) => {
+                self.write_all(overwrite, window, cx);
+                self.close_unpinned(window, cx);
+            }
             TabRequest::Keys => self.open_keys(window, cx),
         }
     }

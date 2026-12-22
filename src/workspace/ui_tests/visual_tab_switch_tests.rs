@@ -15,7 +15,7 @@ use std::sync::Arc;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 use zz_core::app::tabs::TabId;
-use zz_core::vim::ModeKind;
+use zz_core::next::ModeKind;
 
 use super::{
     act, file, input, open_path, open_with, press, select_tab, selected, selected_diff, session,

@@ -15,7 +15,7 @@ use zz_core::app::save_method::{FailedStep, SaveMethod};
 use zz_core::app::status_notice::Severity;
 use zz_core::config::{AppConfig, FinalNewline, KeyStyle};
 use zz_core::i18n::Message;
-use zz_core::vim::ModeKind;
+use zz_core::next::ModeKind;
 
 use super::super::TextTab;
 use super::super::testing::{open_window, selected_tab, vim_config};
@@ -1149,17 +1149,17 @@ fn reloading_detects_the_language_again_unless_chosen(cx: &mut TestAppContext) {
     assert_eq!(language(&tab, cx), "Plain Text");
 }
 
-/// 読み直しも元に戻す 1 段: 戻すと読み直す前のテキストと、読み直す前に乗っていた所（Neovim と同じく、段が覚えた
-/// 変える前のカーソル）。やり直すと読み直したテキスト（Vim を使わないときも）
+/// 読み直しも元に戻す 1 段: 戻すと読み直す前のテキスト。カーソルは、`u` なら変えた所の頭、Vim を使わなければ
+/// 読み直す前に乗っていた所。やり直すと読み直したテキスト
 #[gpui_kit::test]
-fn undoing_a_reload_goes_back_to_the_cursor_before_it(cx: &mut TestAppContext) {
+fn undoing_a_reload_goes_back_to_the_text_before_it(cx: &mut TestAppContext) {
     let (undo, redo) = (
         format!("<{}>", primary("z")),
         format!("<{}>", primary("shift-z")),
     );
-    let vim = ["jjl", "u", "<c-r>"];
-    let plain = ["<down><down><right>", &undo, &redo];
-    for ([moves, undo, redo], configure) in
+    let vim = ["jjl", "u", "<c-r>", "1:1"];
+    let plain = ["<down><down><right>", &undo, &redo, "3:2"];
+    for ([moves, undo, redo, back], configure) in
         [(vim, (|_| {}) as fn(&mut AppConfig)), (plain, without_vim)]
     {
         let (host, tab, cx) = open_with_host(cx, "/w/a.txt", "one\ntwo\nthree\n", configure);
@@ -1169,7 +1169,7 @@ fn undoing_a_reload_goes_back_to_the_cursor_before_it(cx: &mut TestAppContext) {
         assert_eq!(text(&tab, cx), "first line\nsecond\n");
         keys(cx, undo);
         assert_eq!(text(&tab, cx), "one\ntwo\nthree\n", "{undo}");
-        assert_eq!(tab.read_with(cx, TextTab::position), "3:2", "{undo}");
+        assert_eq!(tab.read_with(cx, TextTab::position), back, "{undo}");
         assert!(unsaved(&tab, cx));
         keys(cx, redo);
         assert_eq!(text(&tab, cx), "first line\nsecond\n", "{redo}");

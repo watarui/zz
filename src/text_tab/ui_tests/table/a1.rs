@@ -6,7 +6,7 @@
 
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
-use zz_core::vim::ModeKind;
+use zz_core::next::ModeKind;
 
 use super::super::super::TextTab;
 use super::super::{message, mode};
@@ -153,24 +153,20 @@ fn a_cell_name_with_a_visual_range_is_left_to_vim(cx: &mut TestAppContext) {
     assert_eq!(message(&tab, cx).as_deref(), Some("E20: Mark not set"));
 }
 
-/// 表のコマンドでセルへ動いても、テキストの Vim のジャンプリストと `''` は変わらない（表の `G` `gg` と同じく、
-/// 表の中の移動はテキストの Vim の飛ぶ移動として覚えない。Neovim の `:3` も飛ぶ移動ではない）
+/// 表のコマンドでセルへ動いても、テキストの Vim のジャンプリストは変わらない（表の `G` `gg` と同じく、表の中の移動は
+/// テキストの Vim の飛ぶ移動として覚えない）。テキスト表示に戻した `Ctrl-O` は、表にする前の `G` の前へ戻る
 #[gpui_kit::test]
 fn a_cell_command_does_not_touch_the_jump_list(cx: &mut TestAppContext) {
     let (_, tab, cx) = open_csv(cx, TABLE, |_| {});
-    let jumps =
-        |cx: &mut VisualTestContext| tab.read_with(cx, |tab, _| tab.editor.vim().kept_jumps());
-    let empty = jumps(cx);
-    // テキスト表示の `G` で、ジャンプリストに 1 つ積んでから表にする
+    let start = text_cursor(&tab, cx);
     keys(cx, "G");
     act(cx, ToggleTable);
-    let before = jumps(cx);
-    assert_ne!(before, empty);
     keys(cx, ":C3<enter>");
     assert_eq!(cursor(&tab, cx), (2, 2));
-    keys(cx, ":A1<enter>");
-    assert_eq!(cursor(&tab, cx), (0, 0));
-    assert_eq!(jumps(cx), before);
+    keys(cx, ":B2<enter>");
+    act(cx, ToggleTable);
+    keys(cx, "<c-o>");
+    assert_eq!(text_cursor(&tab, cx), start);
 }
 
 /// 下と右へスクロールした表で `:A1` を打つと、左上のセルへ戻り、そのセルが見える所までスクロールし直す

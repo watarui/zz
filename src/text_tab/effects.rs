@@ -1,12 +1,14 @@
-//! Vim が返した依頼のうち、Core の画面のないエディタが当てなかったもの（テキストに関わらないもの）を実行する。
+//! Core の画面のないエディタの入口が返した依頼（知らせ・保存・閉じる・スクロールなど）を実行する。テキストと選択は、
+//! Core が当て終えている。
 //!
-//! `:r`・外部コマンドは [`super::ex`]。`:set` は付帯情報に渡す（[`super::TextTab::send_document`]）。`:norm` のキーは、
-//! Core の画面のないエディタが押す。
+//! `:r`・外部コマンドは [`super::ex`]。`:set` は付帯情報に渡す（[`super::TextTab::send_document`]）。
 
 use gpui_kit::{ClipboardItem, Context, Window};
 use zz_core::app::document::{AfterSave, CloseCheck, DocumentEvent};
 use zz_core::layout::scroll::Placement;
-use zz_core::vim::{ScreenPosition, VimEffect, VimOption};
+use zz_core::next::command::ScreenPosition;
+use zz_core::next::step::Effect;
+use zz_core::next::{AppRequest, VimOption};
 
 use super::{ClipboardState, TextTab, TextTabEvent};
 use crate::notices::Shown;
@@ -18,12 +20,12 @@ impl TextTab {
     /// スクロールしてもらい、残りの依頼を実行する
     pub(super) fn after_press(
         &mut self,
-        requests: Vec<VimEffect>,
+        requests: Vec<Effect>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.show_changes(cx);
-        if !requests.iter().any(VimEffect::scrolls_view) {
+        if !requests.iter().any(scrolls_view) {
             self.pane.update(cx, TextPane::reveal_cursor);
         }
         self.run_requests(requests, window, cx);
@@ -41,19 +43,11 @@ impl TextTab {
     /// 尋ね直してもらう
     pub(super) fn run_requests(
         &mut self,
-        requests: Vec<VimEffect>,
+        requests: Vec<Effect>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let mut requests = requests.into_iter().peekable();
-        while let Some(effect) = requests.next() {
-            // `:wq` は `Write` と `Close` の組: 書けてから閉じる
-            if let VimEffect::Write(overwrite) = effect
-                && requests.next_if_eq(&VimEffect::Close).is_some()
-            {
-                self.save_then(AfterSave::Close, overwrite, window, cx);
-                continue;
-            }
+        for effect in requests {
             self.run(effect, window, cx);
         }
         // 変換の途中に預かった外の変更の結果は、変換が終わったら当てるか捨てる。預かった保存より先にする（書き始めると、
@@ -67,30 +61,20 @@ impl TextTab {
     }
 
     /// 依頼を 1 つ実行する（依頼を足したら、ここで分けるまでコンパイルが通らないよう、すべての依頼を並べる）
-    fn run(&mut self, effect: VimEffect, window: &mut Window, cx: &mut Context<Self>) {
+    fn run(&mut self, effect: Effect, window: &mut Window, cx: &mut Context<Self>) {
         match effect {
             // ログには Vim の知らせの形かひな形を書く
-            VimEffect::Notify(notice) => self.set_notice(Shown::of(&notice)),
+            Effect::Notify(notice) => self.set_notice(Shown::of(&notice)),
             // 差分の一覧なら、写さない行を除いて写す
-            VimEffect::CopyToClipboard { text, from } => {
+            Effect::CopyToClipboard { text, from } => {
                 let text = self.yanked_text(text.into_inner(), &from);
                 cx.write_to_clipboard(ClipboardItem::new_string(text));
                 self.clipboard = ClipboardState::Unread;
             }
-            VimEffect::Close => cx.emit(TextTabEvent::CloseRequested),
-            VimEffect::Discard => cx.emit(TextTabEvent::DiscardRequested),
-            // `:x` `ZZ`: 閉じても失うものがなければ書かずに閉じ、あれば書けてから閉じる
-            VimEffect::Exit(overwrite) => match self.close_check() {
-                CloseCheck::Close => self.close_unless_gone(window, cx),
-                CloseCheck::Confirm(_) | CloseCheck::AfterWriting(_) => {
-                    self.save_then(AfterSave::Close, overwrite, window, cx);
-                }
-            },
-            VimEffect::Tabs(request) => cx.emit(TextTabEvent::Tabs(request)),
-            VimEffect::ScrollLines(lines) => {
+            Effect::ScrollLines(lines) => {
                 self.pane.update(cx, |pane, cx| pane.scroll_rows(lines, cx));
             }
-            VimEffect::ScrollCursorTo(position) => {
+            Effect::ScrollCursorTo(position) => {
                 let placement = match position {
                     ScreenPosition::Top => Placement::Top,
                     ScreenPosition::Center => Placement::Center,
@@ -99,53 +83,62 @@ impl TextTab {
                 self.pane
                     .update(cx, |pane, cx| pane.place_cursor_line(placement, cx));
             }
-            VimEffect::RunApp(command) => Self::dispatch_command(command, window, cx),
-            VimEffect::Write(overwrite) => self.save_then(AfterSave::Stay, overwrite, window, cx),
-            VimEffect::WriteCopy { name, overwrite } => {
+            Effect::RunApp(command) => Self::dispatch_command(command, window, cx),
+            // `:` はパレット、`/` `?` は検索バーで打つ
+            Effect::OpenCommandLine { kind, text } => {
+                self.open_command_line(kind, text.as_str(), window, cx);
+            }
+            Effect::CloseCommandLine => self.command_line_closed(window, cx),
+            Effect::App(request) => self.run_app_request(request, window, cx),
+        }
+    }
+
+    /// Ex コマンドと、同じことをするキー（`ZZ` `gt` など）が頼む、アプリの操作を実行する
+    fn run_app_request(
+        &mut self,
+        request: AppRequest,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match request {
+            AppRequest::Write(overwrite) => self.save_then(AfterSave::Stay, overwrite, window, cx),
+            AppRequest::WriteAndClose(overwrite) => {
+                self.save_then(AfterSave::Close, overwrite, window, cx);
+            }
+            AppRequest::WriteCopy { name, overwrite } => {
                 self.write_copy_named(&name, overwrite, window, cx);
             }
-            VimEffect::SaveAs { name, overwrite } => {
+            AppRequest::SaveAs { name, overwrite } => {
                 self.save_as_name(&name, overwrite, window, cx);
             }
-            VimEffect::Revert => self.revert(window, cx),
-            VimEffect::InsertLines {
-                source,
-                at,
-                newline_before,
-            } => self.insert_lines(source, at, newline_before, window, cx),
-            VimEffect::RunExternal(command) => self.run_external(command, window, cx),
-            VimEffect::FilterThroughExternal { range, command } => {
-                self.filter_lines(range, command, window, cx);
-            }
+            AppRequest::Close => cx.emit(TextTabEvent::CloseRequested),
+            AppRequest::Discard => cx.emit(TextTabEvent::DiscardRequested),
+            // `:x` `ZZ`: 閉じても失うものがなければ書かずに閉じ、あれば書けてから閉じる
+            AppRequest::Exit(overwrite) => match self.close_check() {
+                CloseCheck::Close => self.close_unless_gone(window, cx),
+                CloseCheck::Confirm(_) | CloseCheck::AfterWriting(_) => {
+                    self.save_then(AfterSave::Close, overwrite, window, cx);
+                }
+            },
+            AppRequest::Revert => self.revert(window, cx),
+            AppRequest::Tabs(request) => cx.emit(TextTabEvent::Tabs(request)),
             // `:set preview` は Markdown でなければ知らせるだけ
-            VimEffect::SetOption(VimOption::Preview, toggle) => {
+            AppRequest::SetOption(VimOption::Preview, toggle) => {
                 self.set_preview(toggle, PreviewCloser::Toggle, window, cx);
             }
             // `:set`・`:set ts`: 付帯情報に渡し、見せ方・表・色付けと Vim の設定（`:set ts` の幅は `>>` と Insert
             // モードの Tab の幅にもなる）を合わせ直す
-            VimEffect::SetOption(option, toggle) => {
+            AppRequest::SetOption(option, toggle) => {
                 self.send_document(DocumentEvent::SetOption(option, toggle), window, cx);
             }
-            VimEffect::SetTabWidth(width) => {
+            AppRequest::SetTabWidth(width) => {
                 self.send_document(DocumentEvent::SetTabWidth(width), window, cx);
             }
-            // `:` はパレット、`/` `?` は検索バーで打つ（`:norm` のキーで開いたものは、Core の画面のないエディタが
-            // 見せずに取りやめる）
-            VimEffect::OpenCommandLine(kind) => self.open_command_line(kind, window, cx),
-            // テキスト・選択・元に戻すの依頼と `:norm` は、Core の画面のないエディタが当てて、ここへは来ない
-            VimEffect::RunNormal { .. }
-            | VimEffect::MoveCursor(_)
-            | VimEffect::Select(_)
-            | VimEffect::SelectBlock(_)
-            | VimEffect::Replace { .. }
-            | VimEffect::EraseTypedEscape
-            | VimEffect::BreakLine { .. }
-            | VimEffect::InsertTab { .. }
-            | VimEffect::IndentBackspace { .. }
-            | VimEffect::CursorBeforeChange(_)
-            | VimEffect::Undo
-            | VimEffect::Redo
-            | VimEffect::DropRedo => {}
+            AppRequest::InsertLines { source, at } => self.insert_lines(source, at, window, cx),
+            AppRequest::RunExternal(command) => self.run_external(command, window, cx),
+            AppRequest::Filter { lines, command } => {
+                self.filter_lines(lines, command, window, cx);
+            }
         }
     }
 
@@ -160,4 +153,9 @@ impl TextTab {
             None => log::error!("vim.command_without_action command={}", command.as_str()),
         }
     }
+}
+
+/// 画面をスクロールする依頼か
+const fn scrolls_view(effect: &Effect) -> bool {
+    matches!(effect, Effect::ScrollLines(_) | Effect::ScrollCursorTo(_))
 }

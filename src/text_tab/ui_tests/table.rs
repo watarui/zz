@@ -25,9 +25,10 @@ use gpui_kit::{App, Entity, TestAppContext, VisualTestContext};
 use zz_core::app::document::{Document, DocumentEvent, LanguageChoice};
 use zz_core::app::tabs::{Pin, Tab, TabId};
 use zz_core::config::{AppConfig, KeyStyle};
+use zz_core::next::ModeKind;
+use zz_core::next::{Toggle, VimOption};
 use zz_core::sheet::CellPos;
 use zz_core::sheet::found::Hit;
-use zz_core::vim::{ModeKind, Toggle, VimOption};
 
 use super::super::TextTab;
 use super::super::testing::{open_window, selected_tab, summary, vim_config};

@@ -4,19 +4,19 @@
 
 use gpui_kit::base::input::SelectAll;
 use gpui_kit::{Modifiers, MouseButton, TestAppContext, px};
-use zz_core::vim::ModeKind;
+use zz_core::next::ModeKind;
 
 use super::super::testing::summary;
 use super::{cursor, mode, open_text, point_of, selected, text};
 use crate::test_support::{act, keys};
 
-/// 「すべてを選択」は最後の改行まで選び、`d` で本文が空になる
+/// 「すべてを選択」は全部の行を行単位で選び（`ggVG` と同じ）、`d` で本文が空になる
 #[gpui_kit::test]
 fn select_all_then_d_empties_the_text(cx: &mut TestAppContext) {
     let (_, tab, cx) = open_text(cx, "abc\ndef\n");
     act(cx, SelectAll);
     assert_eq!(selected(&tab, cx), 0..8, "{}", summary(&tab, cx));
-    assert_eq!(mode(&tab, cx), ModeKind::Visual);
+    assert_eq!(mode(&tab, cx), ModeKind::VisualLine);
     keys(cx, "d");
     assert_eq!(text(&tab, cx), "", "{}", summary(&tab, cx));
 }

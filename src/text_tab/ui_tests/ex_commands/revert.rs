@@ -33,24 +33,19 @@ fn revert_on_an_untitled_tab_says_there_is_no_file_to_read(cx: &mut TestAppConte
     assert_eq!(text(&tab, cx), "emo\n");
 }
 
-/// `:e!` で読み直したら、カーソルが乗って行として覚えた終わりの空の行を忘れる（開いただけのファイルと同じく、
-/// `j` `G` はそこへ行かない）
+/// 改行で終わらないファイルの最後の行の下に `o` で足した空の行は、終わりの改行になる（行に数えないので、カーソルは
+/// 最後の行へ戻る）。`:e!` で読み直しても同じで、`j` `G` はそこへ行かない
 #[gpui_kit::test]
-fn revert_forgets_the_empty_last_line_the_cursor_has_been_on(cx: &mut TestAppContext) {
+fn the_empty_last_line_is_not_a_line_before_and_after_revert(cx: &mut TestAppContext) {
     let (host, tab, cx) = open(cx, "abc");
     keys(cx, "o<esc>:w<enter>kj");
     assert_eq!(host.bytes("/w/a.txt"), Some(b"abc\n".to_vec()));
-    assert_eq!(
-        cursor(&tab, cx),
-        4,
-        "覚えた終わりの空の行\n{}",
-        summary(&tab, cx)
-    );
+    assert_eq!(cursor(&tab, cx), 2, "{}", summary(&tab, cx));
     keys(cx, ":e!<enter>");
     assert_eq!(text(&tab, cx), "abc\n");
-    assert_eq!(cursor(&tab, cx), 0, "{}", summary(&tab, cx));
+    assert_eq!(cursor(&tab, cx), 2, "{}", summary(&tab, cx));
     keys(cx, "jG");
-    assert_eq!(cursor(&tab, cx), 0, "{}", summary(&tab, cx));
+    assert_eq!(cursor(&tab, cx), 2, "{}", summary(&tab, cx));
 }
 
 /// `:e!`（と文字コードを指定して開き直す）は、読み直す前のカーソルの行と列に置く（Neovim と同じ）。列はバイトで

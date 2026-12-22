@@ -29,13 +29,13 @@ use zz_core::command::CommandId;
 use zz_core::config::AppConfig;
 use zz_core::i18n::Message;
 use zz_core::key::KeyInput;
+use zz_core::next::{TabRequest, Toggle, VimOption};
 use zz_core::pattern::Direction;
 use zz_core::sheet::Delimiter;
 use zz_core::sheet::edit::{Order, Sort, SortBy};
 use zz_core::sheet::found::Matches;
 use zz_core::sheet::sort_query::Sorted;
 use zz_core::transform::edit::TextEdit;
-use zz_core::vim::{TabRequest, Toggle, VimOption};
 
 use super::input::{self, Ui};
 use super::{

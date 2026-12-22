@@ -26,8 +26,8 @@ use zz_core::app::selection_summary::Summary;
 use zz_core::app::status_notice::Severity;
 use zz_core::config::KeyStyle;
 use zz_core::layout::status_column::line_and_column;
+use zz_core::next::ModeKind;
 use zz_core::text::TextSource as _;
-use zz_core::vim::ModeKind;
 
 use super::TextTab;
 use crate::status_parts::{CountedAt, FileOp, Memo, Reopen, StatusBody};
@@ -69,16 +69,10 @@ impl TextTab {
     /// モード表示の右に出す文字と、その重さ（打ちかけのキー（表を出していれば表の）とマクロの記録のあとに、
     /// コマンドラインか知らせ）
     pub(super) fn status_line(&self, cx: &App) -> (String, Severity) {
-        let (pending, recording) = match (self.editor.key_style(), self.table()) {
-            (KeyStyle::Vim, Some(pane)) => (
-                pane.read(cx).pending_keys(),
-                self.editor.vim().recording_macro(),
-            ),
-            (KeyStyle::Vim, None) => (
-                self.editor.vim().pending_keys(),
-                self.editor.vim().recording_macro(),
-            ),
-            (KeyStyle::Plain, _) => (String::new(), None),
+        let (pending, recording) = match (self.editor.vim(), self.table()) {
+            (Some(vim), Some(pane)) => (pane.read(cx).pending_keys(), vim.recording_macro()),
+            (Some(vim), None) => (vim.pending_keys(), vim.recording_macro()),
+            (None, _) => (String::new(), None),
         };
         let message = self.message_text();
         let severity = message

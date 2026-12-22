@@ -31,7 +31,7 @@
 use std::time::SystemTime;
 
 use crate::encoding::DecodedFile;
-use crate::vim::Overwrite;
+use crate::next::Overwrite;
 
 /// ある時点の、ディスクのファイルの印
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -21,7 +21,8 @@ use gpui_kit::{
 use zz_core::app::document::{Access, Document, DocumentEvent, LanguageChoice, LineEndingStatus};
 use zz_core::config::{AppConfig, TabWidth};
 use zz_core::encoding::{LineEnding, TextEncoding};
-use zz_core::vim::{ModeKind, Toggle, VimOption};
+use zz_core::next::ModeKind;
+use zz_core::next::{Toggle, VimOption};
 
 use crate::actions::ToggleVim;
 use crate::view_toggles::SendDocument;

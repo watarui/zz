@@ -1,5 +1,5 @@
-//! 書き直している Vim。古い [`crate::vim`] を置き換えるまでは、本番のコードが使うのは、割り当ての表（[`keymap`]）・
-//! キーガイド（[`guide`]）・Ex コマンドの一覧（[`ex_catalog`]）と、テキストを読む補助（[`text`]）だけ。
+//! 書き直した Vim と、Vim を使う画面のないエディタ（[`editor`]）。古い [`crate::vim`] は、もう本番のコードから使って
+//! いない（消すまで残っている）。
 //!
 //! キーを読む関数（[`parse::parse`]。キーの列を [`command::Command`] にする）と、コマンドを当てる関数の 2 つの
 //! 純粋な関数に分ける。キーを読む関数はテキストを見ない。どのキーで何をするかは 1 つの表（[`keymap`]）に置き、
@@ -42,11 +42,19 @@ mod visual;
 
 /// `:` の候補とキーの一覧に出す Ex コマンドの一覧
 pub use ex::catalog as ex_catalog;
+/// タブを選ぶキー（`gt` など）の頼み。表も同じ読み方で使う
+pub use execute::tab_requests;
 pub use insert::ESCAPE_TIMEOUT_MS;
-pub use search::typed_search_pattern;
+pub use search::{SearchHighlight, typed_search_pattern};
 
+/// ステータスバーに出すモード
+pub use crate::mode::ModeKind;
 /// Vim が呼ぶ側に頼む、アプリの操作
 pub use ex::{AppRequest, InsertSource, Overwrite, TabRequest, Toggle, VimOption};
+
+/// 打った Ex コマンドを読む関数（`:` のパレットが打ったとおりのコマンドを渡すかのテストが使う）
+#[cfg(test)]
+pub(crate) use ex::{Scene, parse as parse_ex};
 
 #[cfg(test)]
 mod tests;

@@ -608,6 +608,18 @@ pub enum CommandLineKind {
     Ex,
 }
 
+impl CommandLineKind {
+    /// 打った文字列の前に出す記号
+    #[must_use]
+    pub const fn symbol(self) -> char {
+        match self {
+            Self::SearchForward => '/',
+            Self::SearchBackward => '?',
+            Self::Ex => ':',
+        }
+    }
+}
+
 /// 再生するマクロ
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Replay {

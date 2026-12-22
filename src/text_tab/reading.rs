@@ -23,10 +23,10 @@ use zz_core::encoding::{DecodedFile, TextEncoding};
 use zz_core::i18n::Message;
 use zz_core::layout::scroll::Placement;
 use zz_core::message;
+use zz_core::next::ModeKind;
 use zz_core::prompt::Choices;
 use zz_core::syntax::Language;
-use zz_core::text::{Selection, Selections, TextSource as _};
-use zz_core::vim::ModeKind;
+use zz_core::text::TextSource as _;
 
 use super::{TextTab, TextTabEvent};
 use crate::host::{Answer, FileRead, LoadError, ReadAs};
@@ -392,14 +392,12 @@ impl TextTab {
             None => {}
         }
         let (mut reveal, mut highlight) = (false, false);
-        // 読み直しで入力を区切ったときに Vim が返した依頼（最後に実行する）
-        let mut requests = Vec::new();
         for effect in effects {
             match effect {
                 // 読み直した中身で全体を置き換える（読み取り専用でも通す）。置き換えた版を付帯情報に渡す
                 // （読み直しの結果の変化なので、保存していない変更にしない）
                 DocumentEffect::Reload { text } => {
-                    requests.extend(self.editor.reload(&text));
+                    self.editor.reload(&text);
                     // 付帯情報は、次に届く版を読み直しの結果として待つので、読んだ中身が今と同じで版が変わらなくても
                     // 渡す（渡さないと、次の利用者の編集を読み直しの結果として保存済みにしてしまう）
                     self.tell_revision(self.editor.revision());
@@ -414,9 +412,7 @@ impl TextTab {
                         self.editor.text(),
                         offset.min(self.editor.text().len()),
                     );
-                    let cursor = Selections::single(Selection::new(offset, offset));
-                    // Vim の外で置いたカーソル（返る依頼はカーソルの形だけで、描くときに読む）
-                    let _ = self.editor.select(&cursor);
+                    self.editor.place_cursor(offset);
                     reveal = true;
                 }
                 DocumentEffect::CenterCursorLine => {
@@ -450,9 +446,6 @@ impl TextTab {
         let options = self.pane_options();
         self.pane
             .update(cx, |pane, cx| pane.set_options(options, cx));
-        if !requests.is_empty() {
-            self.run_requests(requests, window, cx);
-        }
         cx.notify();
     }
 }

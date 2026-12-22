@@ -34,9 +34,9 @@ use zz_core::app::diff::{
 use zz_core::app::document::{Override, TextSize};
 use zz_core::app::tab_title::{SideTitle, TabTitle};
 use zz_core::config::AppConfig;
+use zz_core::next::TabRequest;
 use zz_core::pattern::Direction;
 use zz_core::transform::line_diff::Precision;
-use zz_core::vim::TabRequest;
 
 use crate::actions::{NextDiffChange, PreviousDiffChange, ToggleDiffLayout, ToggleDiffScope};
 use crate::host::Host;

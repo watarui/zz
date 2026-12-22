@@ -27,12 +27,11 @@ use zz_core::app::document::{
     NOT_CLOSED_TEXT_CHANGED, NotWritten, QueuedSave, SaveBytes, SaveForce, SaveVerdict, Verdict,
     WriteIf, WriteTarget, saved_notice,
 };
-use zz_core::config::KeyStyle;
 use zz_core::encoding::{OriginalLineEndings, TextEncoding};
 use zz_core::message;
+use zz_core::next::Overwrite;
 use zz_core::text::RopeText;
-use zz_core::text::history::{EmptyLastLine, Revision};
-use zz_core::vim::Overwrite;
+use zz_core::text::history::Revision;
 
 use super::{TextTab, TextTabEvent};
 use crate::host::{
@@ -477,15 +476,7 @@ impl TextTab {
         &mut self,
     ) -> Option<(Arc<[u8]>, FinalNewlineAdded, Option<OriginalLineEndings>)> {
         let text = self.whole_text();
-        // 空にしてから入れ直したテキストは、Vim が行として数えている終わりの空の行にも改行を付ける
-        let counts_trailing_line = match self.editor.key_style() {
-            KeyStyle::Vim => self.editor.vim().empty_last_line() == EmptyLastLine::Counted,
-            KeyStyle::Plain => false,
-        };
-        let saved = match self
-            .document
-            .save_bytes(&text, counts_trailing_line, &self.config)
-        {
+        let saved = match self.document.save_bytes(&text, &self.config) {
             Ok(saved) => saved,
             Err(error) => {
                 let error = crate::host::SaveError::Encode(error);

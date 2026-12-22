@@ -54,9 +54,11 @@ use zz_core::key::Millis;
 use zz_core::layout::gutter::LineNumbers;
 use zz_core::layout::scroll::SoftWrap;
 use zz_core::layout::view::{IndentGuides, Invisibles};
+use zz_core::next::ModeKind;
+use zz_core::next::TabRequest;
+use zz_core::next::editor::{Editing, Editor, Pressed, Taken};
 use zz_core::text::history::Revision;
 use zz_core::text::{RopeText, TextSource as _};
-use zz_core::vim::{Editing, Editor, Event, ModeKind, Pressed, TabRequest, Taken, VimEffect};
 
 use crate::find_bar::FindBarView;
 use crate::host::{Host, SessionText, TextVersion, WriteWatches};
@@ -211,10 +213,9 @@ impl TextTab {
         // Vim に渡した Event と反応を、ログに書く（`ex.handled`・`ex.ran`・`vim.handled`）
         editor.on_vim_handled(crate::logger::vim_handled);
         editor.set_key_style(config.keymap);
-        // Vim を使うなら、Normal モードにして、カーソルを置ける位置に直す（返る依頼はない）。Vim を切っていれば、
-        // 行の終わり（改行の前）にも置けるので、置いたままにする
-        if config.keymap == KeyStyle::Vim {
-            let _ = editor.handle(Event::Activated);
+        // Vim を切っていれば、行の終わり（改行の前）にも置ける（作ったときは Vim の Normal モードで、置ける所に直る）
+        if config.keymap == KeyStyle::Plain {
+            editor.place_cursor(cursor);
         }
         let options = pane_options(&document, &config);
         // 変更箇所の印は、開いた時点のテキストと比べる（無題のタブは比べない）。保存していない変更を残して戻したタブは、
@@ -413,7 +414,7 @@ impl TextTab {
         if crate::table_pane::table_left(self, window, cx) {
             return;
         }
-        if self.editor.vim().visual_head().is_some() {
+        if self.editor.mode().is_visual() {
             self.editor.leave_visual_for_tab();
             self.show_changes(cx);
             log::debug!("vim.visual_left by=tab_switch");
@@ -559,7 +560,7 @@ impl TextTab {
         cx: &mut Context<Self>,
     ) {
         self.prepare(cx);
-        let requests: Vec<VimEffect> = self.editor.select(selections);
+        let requests = self.editor.select(selections);
         self.after_press(requests, window, cx);
     }
 
@@ -581,7 +582,7 @@ impl TextTab {
     /// 選択の一覧と、Core が決める塗り方・カーソルの形と、IME の変換中の文字の範囲と、塗る検索の一致を、本文の
     /// 画面に渡す
     fn show_selections(&mut self, cx: &mut Context<Self>) {
-        let selections = self.editor.buffer().selections().clone();
+        let selections = self.editor.drawn_selections();
         let (shape, cursor) = (self.editor.selection_shape(), self.editor.cursor_shape());
         let composition = self
             .editor

@@ -334,8 +334,9 @@ fn changing_the_case_options_rebuilds_the_last_search() {
 /// 塗る一致（範囲と種類）
 fn marks(vim: &Harness) -> Vec<(Range<usize>, MatchMarkKind)> {
     vim.vim
-        .search_highlight(vim.buffer.text(), 0..10)
+        .search_highlight()
         .into_iter()
+        .flat_map(|search| search.marks(vim.buffer.text(), 0..10))
         .map(|mark| (mark.range, mark.kind))
         .collect()
 }
@@ -471,9 +472,10 @@ fn the_highlight_reads_only_around_the_visible_lines() {
     let text: String = (0..30).map(|_| "a\n").collect();
     let mut vim = Harness::new(&format!("|{text}"));
     vim.keys("/a<CR>");
-    let marks = vim.vim.search_highlight(vim.buffer.text(), 10..20);
+    let search = vim.vim.search_highlight().expect("強調");
+    let marks = search.marks(vim.buffer.text(), 10..20);
     assert_eq!(marks.len(), 30);
-    let marks = vim.vim.search_highlight(vim.buffer.text(), 12..14);
+    let marks = search.marks(vim.buffer.text(), 12..14);
     assert_eq!(marks.len(), 6);
     assert_eq!(marks.first().map(|mark| mark.range.clone()), Some(20..21));
 }
