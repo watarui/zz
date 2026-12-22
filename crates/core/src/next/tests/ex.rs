@@ -471,6 +471,21 @@ fn global_remembers_where_it_started() {
     assert_eq!(vim.marked(), "|a\nb\ny");
 }
 
+// `:g` が終わったときに当てるもの
+
+cases! {
+    global_substitute_ends_on_the_first_non_blank_of_the_last_matched_line: "a\n|  b\n", ":g/^/s/a/x/<CR>" => "x\n  |b\n";
+    global_substitute_ends_on_the_last_blank_of_a_blank_line: "xb\n|    \n", ":g/^/s/x/y/<CR>" => "yb\n   | \n";
+    global_substitute_without_a_change_stays_at_the_line_start: "a\n|  b\n", ":g/^/s/q/x/<CR>" => "a\n|  b\n";
+    global_normal_takes_the_kept_column_from_the_end_of_each_round: "abc\nabc\n|abc\n", ":g/a/norm l<CR>k" => "abc\na|bc\nabc\n";
+    global_normal_keeps_the_column_after_deleting_lines: "b|ar\n  (b\nxyz(b\n", ":1,2g/b/norm dd<CR>j" => "x|yz(b\n";
+    global_substitute_that_stops_at_an_invalid_range_ends_on_the_first_non_blank: "|xa\n  xb\n", ":g/x/.,+1s/a/y/<CR>" => "xy\n  |xb\n";
+    global_that_ends_where_it_started_keeps_the_context_mark: "|  a\n", "m'$:g/^/s/$/Z/<CR>``" => "|  aZ\n";
+    global_delete_that_ends_where_it_started_keeps_the_context_mark: "b\n  |a\nc\n", "Gkl:g/b/d<CR>``" => "  |a\nc\n";
+    global_normal_checks_the_context_mark_after_its_first_command: "b\n|abc\nc\n", "3G2G:g/a/norm lh<CR>``" => "b\n|abc\nc\n";
+    global_normal_that_deletes_the_starting_line_goes_back_to_the_older_context: "b\n|a\nc\n", "ggG:2<CR>:g/a/norm dd<CR>``" => "|b\nc\n";
+}
+
 // `:norm` と `@:`
 
 cases! {

@@ -80,6 +80,8 @@ pub(super) struct Step {
     pub feeds: Vec<Feed>,
     /// 打つモードの途中で、元に戻す段を切るか
     pub seam: Seam,
+    /// `:s` が置き換えた（同じ文字列への置き換えも。[`GlobalRun::substituted`]）
+    pub substituted: bool,
 }
 
 /// 続けて流すもの（`machine` の待ち行列に枠として積む）
@@ -99,6 +101,28 @@ pub(super) enum Rounds {
     /// 行ごとに 1 回（`:g`・範囲付きの `:norm`・行単位の Visual の `@`）。`machine` は、回の頭でその行の頭へ動く。
     /// まだ流していない行の番号は、編集を当てるたびに直す（消えた行は飛ばす）
     Lines(Vec<usize>),
+    /// `:g` `:v` の、一致した行ごとに 1 回（[`Self::Lines`] と同じに流し、終わったら [`GlobalRun`] を当てる）
+    Global(Vec<usize>, GlobalRun),
+}
+
+/// 流している `:g` `:v` の様子。流し終えたとき（中で失敗したときも）に `machine` が当てる
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct GlobalRun {
+    pub inner: GlobalInner,
+    /// `:g` が飛ぶ前の位置（`''`）を覚え直す前の `''`。`:g` で動かなかったか、覚え直した行が消えたら、これに戻す
+    /// （Neovim の `checkpcmark`）。確かめたら `None` にする
+    pub previous: Option<Mark>,
+    /// 中の `:s` が置き換えた（終わりに、今の行の最初の空白でない文字へ動く。Neovim の `global_need_beginline`）
+    pub substituted: bool,
+}
+
+/// `:g` `:v` の中で流すもの
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum GlobalInner {
+    Ex,
+    /// `:norm` のキー。回ごとに 1 つの `:norm` なので、回の終わりに、上下に動くときに保つ列をカーソルの列で決める。
+    /// `''` は、最初の Normal のコマンドのあとで確かめる（どちらも Neovim と同じ）
+    Normal,
 }
 
 /// 中で失敗したらどうするか
@@ -251,6 +275,7 @@ impl Step {
             effects: Vec::new(),
             feeds: Vec::new(),
             seam: Seam::Joined,
+            substituted: false,
         }
     }
 

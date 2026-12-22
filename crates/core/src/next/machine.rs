@@ -24,13 +24,14 @@ use super::ex::AppRequest;
 use super::execute::{escape, execute};
 use super::follow::followed;
 use super::insert::{rejoined, typed};
+use super::mark::Mark;
 use super::motion::Screen;
 use super::parse::{Parsed, Pending, parse};
 use super::queue::{Next, Queue, Source};
 use super::renumber::Renumbering;
 use super::repeat::{reselect, sized};
 use super::state::{Caret, CommandLine, LastChange, Mode, Resume, SearchReading, Settings, Vim};
-use super::step::{Change, Effect, Feed, Queued, Remember, Seam, Step};
+use super::step::{Change, Effect, Feed, GlobalInner, GlobalRun, Queued, Remember, Seam, Step};
 use super::text::{DisplayColumn, VimText};
 use crate::key::{Key, KeyInput, Millis};
 use crate::text::{Edit, RopeText, Selection, Selections, TextBuffer, TextSource as _};
@@ -265,6 +266,7 @@ impl Vim {
                 Next::Item(item, source) => {
                     let done = self.item(buffer, screen, item, source, editing, queue);
                     outcome.effects.extend(done.effects);
+                    self.check_first_normal(buffer.text(), queue);
                     if done.taken == Taken::Done {
                         continue;
                     }
@@ -285,7 +287,15 @@ impl Vim {
                         outcome.taken = Taken::Failed;
                     }
                 }
-                Next::RoundDone(source) => self.leave_rest(buffer, screen, source, editing, queue),
+                Next::RoundDone(source) => {
+                    self.leave_rest(buffer, screen, source, editing, queue);
+                    if queue.ends_global_normal() {
+                        self.settle(buffer.text());
+                        self.check_first_normal(buffer.text(), queue);
+                        self.column = Some(self.kept_column(&VimText::new(buffer.text())));
+                    }
+                }
+                Next::GlobalDone(run) => self.global_done(buffer.text(), run),
                 Next::Rejoin(resume, source) => {
                     self.resume = resume;
                     self.rejoin(buffer, source, editing, queue);
@@ -456,6 +466,11 @@ impl Vim {
         if step.seam == Seam::CutAfter && pressed {
             buffer.history_mut().cut();
         }
+        if step.substituted
+            && let Some(run) = queue.global()
+        {
+            run.substituted = true;
+        }
         let mut effects = Vec::new();
         for remember in step.remember {
             self.remember(remember, source, &step.yanked, &mut effects);
@@ -613,6 +628,43 @@ impl Vim {
         }
         self.cursor = text.line_range(line).start;
         true
+    }
+
+    /// 中が `:norm` の `:g` で、最初の Normal のコマンドを終えたら、飛ぶ前の位置を確かめる
+    fn check_first_normal(&mut self, text: &RopeText, queue: &mut Queue) {
+        if matches!(self.mode, Mode::Typing(_) | Mode::CommandLine(_))
+            || !self.pending.ends_normal_command()
+        {
+            return;
+        }
+        if let Some(run) = queue.global()
+            && run.inner == GlobalInner::Normal
+        {
+            self.check_context(text, run.previous.take());
+        }
+    }
+
+    /// `:g` を流し終えた: 中の `:s` が置き換えたなら、今の行の最初の空白でない文字へ動く。飛ぶ前の位置を確かめる
+    fn global_done(&mut self, text: &RopeText, run: GlobalRun) {
+        if run.substituted {
+            let text = VimText::new(text);
+            self.cursor = text.first_non_blank(text.line(self.cursor));
+            self.column = None;
+            self.settle(text.source());
+        }
+        self.check_context(text, run.previous);
+    }
+
+    /// `''` がカーソルと同じ所か、`''` の行が消えていたら、`:g` の前の `''` に戻す（Neovim の `checkpcmark`）
+    fn check_context(&mut self, text: &RopeText, previous: Option<Mark>) {
+        let Some(previous) = previous else {
+            return;
+        };
+        let cursor = Mark::at(&VimText::new(text), self.cursor);
+        let marks = &mut self.memory.marks;
+        if marks.context().is_none_or(|mark| mark == cursor) {
+            marks.set_context(previous);
+        }
     }
 
     /// 残った打ちかけ・打つモード・Visual と `Ctrl-O` のあとを、Esc と同じく抜ける（`:norm` と行単位の Visual の

@@ -98,6 +98,12 @@ impl Pending {
         }
     }
 
+    /// Neovim なら Normal のコマンドを 1 つ終えた所（何も打ちかけていないか、レジスタの名前かオペレータを打ち終えた）
+    pub(super) fn ends_normal_command(&self) -> bool {
+        self.is_idle()
+            || (self.continuation.is_none() && (self.register.is_some() || self.operator.is_some()))
+    }
+
     /// 待っているオペレータ
     #[must_use]
     pub const fn operator(&self) -> Option<PendingOperator> {

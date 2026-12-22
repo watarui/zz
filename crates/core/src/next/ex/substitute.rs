@@ -391,6 +391,7 @@ pub(super) fn substitute(
     }
     step.edit(text, edits, Place::FirstNonBlank { line: landed });
     step.column = None;
+    step.substituted = true;
 }
 
 /// 1 行を置換した結果と、置き換えた数（置き換えなければ `None`）

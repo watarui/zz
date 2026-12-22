@@ -13,7 +13,9 @@ use super::super::register::{RegisterOne, RegisterSource, Removal};
 use super::super::search::Pattern;
 use super::super::span::Span;
 use super::super::state::{Mode, Vim};
-use super::super::step::{Failed, Feed, OnFail, Origin, Place, Queued, Rounds, Step};
+use super::super::step::{
+    Failed, Feed, GlobalInner, GlobalRun, OnFail, Origin, Place, Queued, Rounds, Step,
+};
 use super::super::text::VimText;
 use super::apply::{followed_jumps, for_each_line, removed_lines, removed_notice};
 use super::substitute::pattern_and_rest;
@@ -84,7 +86,7 @@ fn anywhere<'a>(scene: &Scene<'a>) -> Scene<'a> {
 
 /// `:g`: `lines` の中で `pattern` に一致する（`matching` が [`Matching::NotMatching`] なら一致しない）行ごとに
 /// `command` を当てる枠を返す。一致する行がなければ知らせだけ（Neovim と同じく失敗にしない）。始める前の位置を、
-/// 飛ぶ前の位置として 1 度だけ覚える（あとの編集で印と一緒に動く）
+/// 飛ぶ前の位置として 1 度だけ覚える（あとの編集で印と一緒に動く。終わったときに確かめる。[`GlobalRun`]）
 pub(super) fn global(
     vim: &Vim,
     lines: &Range<usize>,
@@ -115,17 +117,18 @@ pub(super) fn global(
         return step;
     }
     let from = Mark::at(text, vim.cursor);
-    let items: Arc<[Queued]> = match command {
+    let (items, inner, on_fail): (Arc<[Queued]>, _, _) = match command {
         GlobalCommand::Delete => return delete_lines(vim, &matched, from, text, step),
-        GlobalCommand::Normal(keys) => keys.iter().map(|&key| Queued::Key(key)).collect(),
-        GlobalCommand::Ex(command) => {
-            Arc::new([Queued::Ex(Arc::from(command.as_str()), Within::Global)])
-        }
-    };
-    let on_fail = if items.iter().all(|item| matches!(item, Queued::Key(_))) {
-        OnFail::SkipRound
-    } else {
-        OnFail::StopAll
+        GlobalCommand::Normal(keys) => (
+            keys.iter().map(|&key| Queued::Key(key)).collect(),
+            GlobalInner::Normal,
+            OnFail::SkipRound,
+        ),
+        GlobalCommand::Ex(command) => (
+            Arc::new([Queued::Ex(Arc::from(command.as_str()), Within::Global)]),
+            GlobalInner::Ex,
+            OnFail::StopAll,
+        ),
     };
     step.remember
         .extend(followed_jumps(from, &[], text, |_| false));
@@ -133,7 +136,14 @@ pub(super) fn global(
     step.column = Some(vim.kept_column(text));
     step.feeds.push(Feed {
         items,
-        rounds: Rounds::Lines(matched),
+        rounds: Rounds::Global(
+            matched,
+            GlobalRun {
+                inner,
+                previous: vim.memory.marks.context(),
+                substituted: false,
+            },
+        ),
         origin: Origin::Macro,
         on_fail,
     });
@@ -181,8 +191,22 @@ fn delete_lines(
         edits.extend(removed_lines(text, first, last));
     }
     let landed = deleted.last().map_or(0, |&last| last + 1 - deleted.len());
+    // 当てたあとのカーソルの行の、消す前の行（最後に消した行の次の行。なければ、残った最後の行）
+    let landed_before = match deleted.last() {
+        Some(&last) if last == last_line => (0..last)
+            .rev()
+            .find(|line| deleted.binary_search(line).is_err()),
+        Some(&last) => Some(last + 1),
+        None => Some(0),
+    };
+    let landed_mark = landed_before.map(|before| Mark {
+        line: before - deleted.partition_point(|&line| line < before),
+        column: text.first_non_blank(before) - text.line_range(before).start,
+    });
     step.remember
-        .extend(followed_jumps(from, &edits, text, |_| false));
+        .extend(followed_jumps(from, &edits, text, |mark| {
+            Some(mark) == landed_mark
+        }));
     step.edit(text, edits, Place::FirstNonBlank { line: landed });
     step.column = None;
     if let Some(notice) = removed_notice(deleted.len(), text) {

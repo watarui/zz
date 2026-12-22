@@ -8,14 +8,14 @@
 //! まだ流していない行の番号を、編集を当てるたびに直す（[`Queue::renumber`]）。失敗したときに回の残りだけを捨てる
 //! 枠（[`OnFail::SkipRound`]）は、回を終えるたびに知らせ（残った打つモードなどを抜けるため）、中で失敗したら、
 //! その回の残りだけを捨てて次の回へ進む。`Ctrl-O` のあとのコマンドが積んだ枠の下には、入り直す印を置く（失敗で枠を
-//! 捨てても残す）。
+//! 捨てても残す）。`:g` の枠の下にも、終わったときに当てるもの（[`GlobalRun`]）を同じように置く。
 
 use std::collections::VecDeque;
 use std::sync::Arc;
 
-use super::renumber::{LineShift, Renumbering};
+use super::renumber::{LineShift, OnRemoved, Renumbering};
 use super::state::Resume;
-use super::step::{Feed, OnFail, Origin, Queued, Rounds};
+use super::step::{Feed, GlobalInner, GlobalRun, OnFail, Origin, Queued, Rounds};
 
 /// マクロを流す回数の上限（`press` 1 回で。自分を呼んで止まらないマクロを止める）。行ごとの枠の回は数えない
 pub(super) const PLAY_LIMIT: usize = 100_000;
@@ -45,6 +45,8 @@ enum Frame {
     Feed(Fed),
     /// `Ctrl-O` のあとのコマンドが積んだ枠の下に置く、入り直す印（出どころは、そのコマンドのもの）
     Rejoin(Resume, Source),
+    /// `:g` の枠の下に置く、流している様子
+    Global(GlobalRun),
 }
 
 /// 流している枠
@@ -97,6 +99,8 @@ pub(super) enum Next {
     RoundDone(Source),
     /// `Ctrl-O` のあとのコマンドが積んだ枠を流し終えた（中で失敗したときも）: 打つモードに入り直す
     Rejoin(Resume, Source),
+    /// `:g` の枠を流し終えた（中で失敗したときも）
+    GlobalDone(GlobalRun),
     /// マクロを流した回数が上限を越えた（入り直す印のほかは捨てた）
     Limit,
 }
@@ -178,7 +182,9 @@ impl Fed {
     fn new(feed: Feed, source: Source) -> Self {
         let left = match feed.rounds {
             Rounds::Times(times) => Left::Times(times),
-            Rounds::Lines(lines) => Left::Lines(PendingLines::new(lines)),
+            Rounds::Lines(lines) | Rounds::Global(lines, _) => {
+                Left::Lines(PendingLines::new(lines))
+            }
         };
         Self {
             items: feed.items,
@@ -220,13 +226,19 @@ impl Queue {
         }
         self.frames
             .extend(rejoin.map(|resume| Frame::Rejoin(resume, parent)));
-        self.frames.extend(feeds.into_iter().rev().map(|feed| {
+        self.frames.extend(feeds.into_iter().rev().flat_map(|feed| {
             let source = if feed.origin == Origin::Repeat || parent == Source::Repeat {
                 Source::Repeat
             } else {
                 Source::Macro
             };
-            Frame::Feed(Fed::new(feed, source))
+            let global = match &feed.rounds {
+                Rounds::Global(_, run) => Some(Frame::Global(*run)),
+                Rounds::Times(_) | Rounds::Lines(_) => None,
+            };
+            global
+                .into_iter()
+                .chain([Frame::Feed(Fed::new(feed, source))])
         }));
     }
 
@@ -236,6 +248,11 @@ impl Queue {
             let fed = match self.frames.last_mut()? {
                 Frame::Rejoin(resume, source) => {
                     let next = Next::Rejoin(resume.clone(), *source);
+                    self.frames.pop();
+                    return Some(next);
+                }
+                Frame::Global(run) => {
+                    let next = Next::GlobalDone(*run);
                     self.frames.pop();
                     return Some(next);
                 }
@@ -289,7 +306,7 @@ impl Queue {
 
     /// 流したもの（か、行ごとの枠の回の始まり）が失敗した: 囲む [`OnFail::SkipRound`] の枠より上の枠を捨て、その枠の
     /// 今の回は流し終えたことにする（次に [`Next::RoundDone`] を返す）。そういう枠がなければ全部を捨てて true。
-    /// どちらも、入り直す印は残す
+    /// どちらも、入り直す印と `:g` の様子は残す
     pub(super) fn fail(&mut self) -> bool {
         let fence = self.frames.iter().rposition(
             |frame| matches!(frame, Frame::Feed(fed) if fed.on_fail == OnFail::SkipRound),
@@ -308,14 +325,35 @@ impl Queue {
     /// 編集に合わせて、行ごとの枠のまだ流していない行の番号を直す
     pub(super) fn renumber(&mut self, renumbering: &Renumbering) {
         for frame in &mut self.frames {
-            if let Frame::Feed(Fed {
-                left: Left::Lines(lines),
-                ..
-            }) = frame
-            {
-                lines.renumber(renumbering);
+            match frame {
+                Frame::Feed(Fed {
+                    left: Left::Lines(lines),
+                    ..
+                }) => lines.renumber(renumbering),
+                Frame::Global(run) => {
+                    run.previous = run
+                        .previous
+                        .and_then(|mark| renumbering.mark(mark, OnRemoved::Dropped));
+                }
+                Frame::Feed(_) | Frame::Rejoin(..) => {}
             }
         }
+    }
+
+    /// いちばん内側の、流している `:g` の様子
+    pub(super) fn global(&mut self) -> Option<&mut GlobalRun> {
+        self.frames.iter_mut().rev().find_map(|frame| match frame {
+            Frame::Global(run) => Some(run),
+            Frame::Feed(_) | Frame::Rejoin(..) => None,
+        })
+    }
+
+    /// 回を終えた枠（いちばん上の枠）が、中が `:norm` の `:g` のものか
+    pub(super) fn ends_global_normal(&self) -> bool {
+        matches!(
+            self.frames.as_slice(),
+            [.., Frame::Global(run), Frame::Feed(_)] if run.inner == GlobalInner::Normal
+        )
     }
 
     /// 全部を捨てる（タブを替えた・閉じた。入り直す印も捨てる）
@@ -323,12 +361,12 @@ impl Queue {
         self.frames.clear();
     }
 
-    /// `keep` 個より上の枠を捨てる（入り直す印は残す）
+    /// `keep` 個より上の枠を捨てる（入り直す印と `:g` の様子は残す）
     fn drop_above(&mut self, keep: usize) {
         let mut count = 0;
         self.frames.retain(|frame| {
             count += 1;
-            count <= keep || matches!(frame, Frame::Rejoin(..))
+            count <= keep || matches!(frame, Frame::Rejoin(..) | Frame::Global(_))
         });
     }
 }
