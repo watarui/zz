@@ -555,6 +555,13 @@ like_neovim! {
         "|X\nabcd\na\nabcd", "ylj2l<C-v>jjp" => "X\nab|Xd\na\nabXd";
     putting_over_a_block_fills_lines_ending_at_its_left_column:
         "|X\nabc\nab\nabc", "ylj2l<C-v>jjp" => "X\nab|X\nabX\nabX";
+    // 矩形のレジスタは、左の列に届かない行にも、空白で埋めて入れる
+    a_block_put_over_a_taller_block_pads_a_short_line:
+        "PQ\nRS\nTU\n  abc\nx\n  c|de", "gg0<C-v>jly4G^<C-v>jjp" => "PQ\nRS\nTU\n  |PQbc\nx RS\n  de";
+    a_block_put_over_an_empty_line_pads_it:
+        "PQ\nRS\nTU\n  abc\n\n  c|de", "gg0<C-v>jjly4G^<C-v>jjp" => "PQ\nRS\nTU\n  |PQbc\n  RS\n  TUde";
+    gp_of_a_block_past_a_short_line:
+        "PQ\nRS\nTU\n  abc\n\n  c|de", "gg0<C-v>jly4G^<C-v>jjgp" => "PQ\nRS\nTU\n  PQbc\n  R|S\n  de";
     // 選択より行の多い矩形は、残りを下の行の同じ列に入れる
     a_taller_block_put_over_a_block_continues_below:
         "|a1\nb2\nc3", "<C-v>jjyl<C-v>p" => "a|a\nbb2\ncc3";

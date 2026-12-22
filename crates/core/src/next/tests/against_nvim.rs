@@ -781,6 +781,12 @@ const VISUAL_ACTIONS: &[&str] = &[
 const COUNTED_VISUAL: &[&str] = &[
     "1vd", "3vd", "2Vd", "2<C-v>d", "3vy", "2v>", "1vjd", "2v<Esc>",
 ];
+/// 矩形をヤンクして、行の数の違う矩形に貼るキー
+const BLOCK_OVER_BLOCK: &[&str] = &[
+    "<C-v>jlyj<C-v>jjp",
+    "<C-v>jjly$<C-v>jP",
+    "<C-v>lywj<C-v>jjgp",
+];
 /// レジスタを前に付ける Visual の操作
 const VISUAL_REGISTER_ACTIONS: &[&str] = &[
     "d", "y", "x", "X", "D", "Y", "~", "u", "U", "gu", "gU", "g~", "g?", ">", "<", "J", "gJ",
@@ -1187,6 +1193,7 @@ fn command(rng: &mut Rng) -> String {
         8 => rng.pick(MARK_KEYS).to_string(),
         9 if rng.chance(30) => rng.pick(VISUAL_MARK_KEYS).to_string(),
         9 if rng.chance(30) => rng.pick(COUNTED_VISUAL).to_string(),
+        9 if rng.chance(20) => rng.pick(BLOCK_OVER_BLOCK).to_string(),
         9 => blank_lines_command(rng),
         10 | 11 => typing_command(rng),
         12 | 13 => search_command(rng),

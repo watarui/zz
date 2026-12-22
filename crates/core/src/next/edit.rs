@@ -177,7 +177,7 @@ impl<'a> BlockPaste<'a> {
 }
 
 /// 消す編集（`edits`。行ごとに 1 つ）に、矩形のレジスタ `paste` の中身を上から行ごとに入れる（矩形の左の列に
-/// 届かない短い行には入れない）。余った行は、消す行 `rows` の下の行の、左の列に入れる。貼ったあとのカーソル
+/// 届かない短い行は、左を空白で埋める）。余った行は、消す行 `rows` の下の行の、左の列に入れる。貼ったあとのカーソル
 /// （左上の角。`gp` `gP` は最後の行の、貼ったものの後ろ）を返す。消す編集がなければ `None`
 fn fill_block_rows(
     text: &VimText<'_, RopeText>,
@@ -191,11 +191,16 @@ fn fill_block_rows(
     let (inside, below) = pieces.split_at(pieces.len().min(edits.len()));
     for (edit, piece) in edits.iter_mut().zip(inside) {
         let start = edit.range.start;
-        if edit.range.is_empty() && text.display_column(start, paste.tab_width) < paste.column {
-            continue;
-        }
-        let follows = edit.range.end < text.line_range(text.line(start)).end;
-        edit.text = paste.row(piece, follows);
+        let line_end = text.line_range(text.line(start)).end;
+        let row = paste.row(piece, edit.range.end < line_end);
+        // 左の列に届かない短い行は、範囲が行末の空の範囲になる
+        let missing = if start == line_end {
+            let reached = text.display_column(start, paste.tab_width);
+            paste.column.saturating_sub(reached)
+        } else {
+            0
+        };
+        edit.text = format!("{}{row}", " ".repeat(missing));
     }
     edits.extend(paste.edits(text, below, rows.end));
     match cursor {
@@ -496,7 +501,8 @@ impl Vim {
 
     /// 矩形の選択への `p` `P`: 矩形を消して、そこに貼る（Neovim と同じ）。1 行の文字単位のレジスタはどの行にも
     /// 同じものを、矩形のレジスタは行ごとの文字列を入れる（選択より多い行は下の行の同じ列に入れ、少なければ残りの
-    /// 行は消すだけ）。どちらも、矩形の左の列に届かない短い行には入れない。行単位のレジスタは、`P` なら矩形の上
+    /// 行は消すだけ）。矩形の左の列に届かない短い行には、文字単位のレジスタは入れず、矩形のレジスタは左を空白で
+    /// 埋めて入れる。行単位のレジスタは、`P` なら矩形の上
     /// （矩形が最初の行の行末まで届き、その前に文字が残るなら、最初の行の下）、`p` なら下に貼る。複数行の文字単位の
     /// レジスタは、左上の角に貼る
     fn put_over_block(
