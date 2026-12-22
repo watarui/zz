@@ -326,7 +326,8 @@ enum Skip {
     /// あとの `.`。Neovim は失敗したそれらも直前の変更に覚え、zz は成功したコマンドだけを覚える（設計で決めたこと）
     FailedChangeThenDot,
     /// Visual で前へ進む語の動き（`w` `e` `E` など）・検索（`n` `/foo<CR>` など）か画面の行の動き（`gj` `gk`。回数の
-    /// 分は動けなかった `2gk` など）が失敗してから当てた変更の `.`。Neovim は、失敗した動きを選び直すキーに残すことがあり（`k` や `b` の失敗は
+    /// 分は動けなかった `2gk` など）か、カーソルを行の頭へ動かしたテキストオブジェクト（最後の 1 行だけの段落の
+    /// `Vip`）が失敗してから当てた変更の `.`。Neovim は、失敗した動きを選び直すキーに残すことがあり（`k` や `b` の失敗は
     /// 残さない）、くり返して失敗すると `.` をやめる。zz は失敗したキーをいつも残さない（2b で違ってよいと決めた）
     FailedMotionInVisualThenDot,
     /// 打つモードの `Ctrl-W` `Ctrl-U`（Neovim の既定の割り当ては、前に `<C-G>u` を付ける）で段を切ったあとの `u`
@@ -3572,7 +3573,9 @@ impl Watch {
                     | Motion::SearchWord { .. }
             )
         );
-        let moved = matches!(command.kind, CommandKind::Move(_)) && vim.vim.cursor != before.cursor;
+        // 失敗しても動いたテキストオブジェクトも（最後の 1 行だけの段落で、カーソルを行の頭へ動かす `Vip` など）
+        let moved = (matches!(command.kind, CommandKind::Move(_)) || object_of(command).is_some())
+            && vim.vim.cursor != before.cursor;
         self.visual_motion_failed |= (forward_word || moved)
             && matches!(vim.vim.mode, Mode::Visual(_))
             && vim.last == Taken::Failed;
@@ -4712,6 +4715,16 @@ fn a_failed_search_is_a_failed_motion() {
         skip_of("|abc\nabcdef\n", "$/zzz<CR>j"),
         Some(Skip::FailedMotion)
     );
+}
+
+/// 最後の 1 行だけの段落の `Vip` は、行の頭へ動いて失敗する。動かなければ比べる（Neovim は要らない）
+#[test]
+fn a_failed_object_that_moves_is_kept_for_dot() {
+    assert_eq!(
+        skip_of("a|b\n", "Vip~."),
+        Some(Skip::FailedMotionInVisualThenDot)
+    );
+    assert_eq!(skip_of("|ab\n", "Vip~."), None);
 }
 
 /// 見つからない `n` も、失敗したモーション（Neovim は要らない）
