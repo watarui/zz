@@ -124,7 +124,8 @@
 //!   `&` でくり返す（[`Skip::SubstituteWithoutPattern`]）
 //!
 //! Ex で、違ってよいと決めたもの（[`Skip`] の変種で比べない）: 後ろ向きの範囲（[`Skip::BackwardsExRange`]）、
-//! `:>` `:<` のあとの保つ列（[`Skip::ShiftCommandColumn`]）、ASCII の語の文字でない文字を含む語の `*` `#`
+//! `:>` `:<` のあとの保つ列（[`Skip::ShiftCommandColumn`]）、最後の行までを消す `:d` のあとの保つ列
+//! （[`Skip::ColumnAfterLastLinesDeleted`]。仮）、ASCII の語の文字でない文字を含む語の `*` `#`
 //! （[`Skip::StarInsideLongerWord`]）。`:g` の中の合計の知らせは、知らせを比べないので見分けない。範囲の行番号を
 //! `,` `;` を挟まずに続けた Ex（[`Skip::JoinedExAddresses`]）と、`q:`（[`Skip::CommandLineWindow`]）と、行末から消した `Ctrl-O` のあとの
 //! オペレータ（[`Skip::LineEndAfterOperatorInCtrlO`]）は、違ってよいかをまだ決めていない（仮）
@@ -378,6 +379,10 @@ enum Skip {
     /// Ex の `:>` `:<`（`:g` の中も・`@:` も）で、上下に動くときに保つ列が変わる。Neovim は打つ前の列のまま、zz は
     /// 動いた先の列にする（違ってよいと決めている）
     ShiftCommandColumn,
+    /// カーソルの下の、最後の行までを Ex の `:d` で消す（カーソルは残った最後の行の、同じ所のまま）。消した最初の行に
+    /// 保っていた列があれば、Neovim は上下に動くときに保つ列をそのまま残し（`abcd` の d から空の行へ `j` で動いて
+    /// `:$d` のあとの `k` は d へ）、なければカーソルの列にする。zz はどちらもカーソルの列にする（仮）
+    ColumnAfterLastLinesDeleted,
     /// Visual で、選択の頭へ動いたカーソルがタブの上にある。そこから上下に動くときに保つ列を、Neovim はタブの始めの
     /// 列に、zz は Normal と同じくタブの終わりの列にする（仮）
     TabAtVisualHead,
@@ -559,6 +564,7 @@ impl Skip {
         Self::UndoAfterMacroLeftTyping,
         Self::BackwardsExRange,
         Self::ShiftCommandColumn,
+        Self::ColumnAfterLastLinesDeleted,
         Self::ShiftOverTabIndent,
         Self::TabAtVisualHead,
         Self::ContextAfterOperatorInPlace,
@@ -2388,6 +2394,8 @@ struct ExSent {
     column: DisplayColumn,
     /// 送る前の行の数
     lines: usize,
+    /// 送る前のテキストとカーソル（[`Skip::ColumnAfterLastLinesDeleted`]）
+    before: (String, usize),
     /// 何も変えなくても Neovim が元に戻す段を作るコマンド（[`keeps_an_undo_step`]）で、送る前のテキスト
     /// （[`Skip::EmptyUndoStep`]）
     undo_step_over: Option<String>,
@@ -2636,6 +2644,7 @@ impl Watch {
             follows_lines,
             column: vim.vim.kept_column(&text),
             lines,
+            before: (vim.text(), vim.vim.cursor),
             undo_step_over: undo_step.then(|| vim.text()),
             empty: if !vim.text().is_empty() {
                 EmptyText::Lines
@@ -2672,6 +2681,10 @@ impl Watch {
         self.note(
             Skip::NormalRangeFollowsLines,
             sent.follows_lines && text.last_line() + 1 != sent.lines,
+        );
+        self.note(
+            Skip::ColumnAfterLastLinesDeleted,
+            keeps_column_over_deleted_lines(vim, &sent),
         );
         // パターンがなくて断った `:s` も、Neovim は置換文字列とフラグを覚える
         if sent.substitutes
@@ -3516,6 +3529,7 @@ impl Watch {
                 follows_lines: text.line(visual.anchor) != text.line(vim.vim.cursor),
                 column: vim.vim.kept_column(&text),
                 lines: text.last_line() + 1,
+                before: (vim.text(), vim.vim.cursor),
                 undo_step_over: None,
                 empty: EmptyText::Lines,
                 substitutes: false,
@@ -4018,6 +4032,26 @@ fn opens_line(typing: &crate::next::state::Typing) -> bool {
     typing
         .command
         .is_some_and(|command| matches!(command.kind, CommandKind::OpenLine(_)))
+}
+
+/// 送った Ex コマンドが、カーソルの下の最後の行までを消し、消した最初の行に、保っていた列がある
+/// （[`Skip::ColumnAfterLastLinesDeleted`]）
+fn keeps_column_over_deleted_lines(vim: &Harness, sent: &ExSent) -> bool {
+    let text = VimText::new(vim.buffer.text());
+    let (before, cursor) = &sent.before;
+    let after = vim.text();
+    let deleted = before.strip_prefix(after.as_str()).unwrap_or_default();
+    let DisplayColumn::At(column) = sent.column else {
+        return false;
+    };
+    let width: usize = deleted
+        .lines()
+        .next()
+        .map_or(0, unicode_width::UnicodeWidthStr::width);
+    *cursor == vim.vim.cursor
+        && text.line(*cursor) == text.last_line()
+        && vim.vim.kept_column(&text) != sent.column
+        && column < width
 }
 
 /// 失敗しても Neovim が保ちたい列を変えるモーションで、変えた先（[`Skip::FailedMotion`]）
@@ -4650,6 +4684,11 @@ const SKIP_CASES: &[(Skip, &str, &str)] = &[
     (Skip::EditingKeyInDotRegister, "a|b\n", "ix<C-w>y<Esc>\".p"),
     (Skip::StarOnBlockToLineEnd, "|abc\n\nx\n", "<C-v>j$*"),
     (Skip::BackwardsExRange, "|ab\n", ":2,$s/a/b/<CR>x"),
+    (
+        Skip::ColumnAfterLastLinesDeleted,
+        "abc|d\n\nabcd\n",
+        "j:$d<CR>k",
+    ),
     (Skip::ShiftCommandColumn, "  a|bc\n", ":<<CR>"),
     (Skip::ShiftOverTabIndent, "\ta|bc\n", ">>"),
     (Skip::TabAtVisualHead, "\ta|bc\nabcdefgh\n", "v0<Esc>j"),
