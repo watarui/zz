@@ -134,7 +134,8 @@
 //! 飛ぶ前の位置とジャンプリスト（[`Skip::JumpAfterMovedLines`]）、文字単位で行をまたいで消したあとの印
 //! （[`Skip::MarkAfterCharwiseJoin`]）、行頭で Enter を打って割った行の印（[`Skip::MarkAfterEnterAtLineStart`]）、
 //! 字下げにタブがある行の `>` `<`（[`Skip::ShiftOverTabIndent`]）、Visual の選択の頭のタブ
-//! （[`Skip::TabAtVisualHead`]）、オペレータを飛ぶ動きに当てたあとの `''`
+//! （[`Skip::TabAtVisualHead`]）、最後の選択の行を最後の行まで消したあとの `` `< ``
+//! （[`Skip::SelectionMarkAfterLastLinesDeleted`]）、オペレータを飛ぶ動きに当てたあとの `''`
 //! （[`Skip::ContextAfterOperatorInPlace`]）、改行を含む `".` を貼る（[`Skip::DotRegisterWithNewline`]）、Visual の
 //! `r<CR>`（[`Skip::VisualReplaceWithNewline`]）、`gv` の行単位の選択に当てた変更の `$` のあとの `.`
 //! （[`Skip::SizedLinesDotAfterDollar`]）、空の行だけの矩形に行単位で貼る（[`Skip::LinesPutOverEmptyBlock`]）
@@ -157,7 +158,8 @@ use crate::config::ClipboardSync;
 use crate::pattern::Direction;
 use crate::vim::command::{
     BlockReach, Command, CommandKind, Count, InsertAt, MarkName, Motion, ObjectKind, Operation,
-    Operator, PutCursor, PutSide, RegisterName, Replay, Scope, Target, TextObject, VisualKind, Way,
+    Operator, PutCursor, PutSide, RegisterName, Replay, Scope, SelectionEnd, Target, TextObject,
+    VisualKind, Way,
 };
 use crate::vim::harness::Harness;
 use crate::vim::machine::Taken;
@@ -166,7 +168,7 @@ use crate::vim::motion::{Reach, Reaching};
 use crate::vim::parse::tests::inputs;
 use crate::vim::parse::{Context, Parsed, Pending, Recording, parse};
 use crate::vim::register::{Register, RegisterKind, RegisterSource};
-use crate::vim::state::{CommandLine, LastChange, Mode, Rejoin, Resume};
+use crate::vim::state::{CommandLine, LastChange, LastVisual, Mode, Rejoin, Resume};
 use crate::vim::step::Queued;
 use crate::vim::text::block::corner_columns;
 use crate::vim::text::{CursorEnd, DisplayColumn, VimText};
@@ -393,6 +395,9 @@ enum Skip {
     /// Visual で、選択の頭へ動いたカーソルがタブの上にあり、そのまま Visual を抜けてからほかの行へ動く。保つ列を、
     /// Neovim はタブの始めの列に、zz は Normal と同じくタブの終わりの列にする（仮）
     TabAtVisualHead,
+    /// 最後の選択の端の行を、テキストの最後の行まで消したあとの、その端の印（`` `< `` `'>` など）。Neovim は失敗し、
+    /// zz は残った最後の行へ動く（仮）
+    SelectionMarkAfterLastLinesDeleted,
     /// オペレータを飛ぶ動き（`G` `%` `}` など）に当てて、カーソルの所から後ろを変えたあとの `''`。Neovim は、編集の
     /// あとのカーソルが当てる前の位置から離れていれば（行末から寄った・打った文字の後ろにいるなど）、当てる前の位置を
     /// 覚え、zz は覚えない（仮）
@@ -575,6 +580,7 @@ impl Skip {
         Self::ColumnAfterLastLinesDeleted,
         Self::ShiftOverTabIndent,
         Self::TabAtVisualHead,
+        Self::SelectionMarkAfterLastLinesDeleted,
         Self::ContextAfterOperatorInPlace,
         Self::NormalRangeFollowsLines,
         Self::EmptyMatchSearch,
@@ -2300,6 +2306,8 @@ struct Before {
     text: String,
     cursor: usize,
     mode: Mode,
+    /// 選択の両端の行（Visual なら今の選択、ほかは最後の選択）
+    selected_lines: Option<(usize, usize)>,
     last_change: Option<LastChange>,
     /// `Ctrl-O` のあとのコマンドを待っていた
     paused: bool,
@@ -2313,10 +2321,36 @@ impl Before {
             text: vim.text(),
             cursor: vim.vim.cursor,
             mode: vim.vim.mode.clone(),
+            selected_lines: match vim.vim.visual() {
+                Some(visual) => {
+                    let text = VimText::new(vim.buffer.text());
+                    Some((text.line(visual.anchor), text.line(vim.vim.cursor)))
+                }
+                None => vim
+                    .vim
+                    .memory
+                    .last_visual
+                    .map(|last| (last.anchor.line, last.head.line)),
+            },
             last_change: vim.vim.memory.last_change.clone(),
             paused: vim.vim.resume != Resume::No,
             idle: vim.vim.pending().is_idle(),
         }
+    }
+
+    /// `last_line` より下の行にあった、選択の端
+    fn selection_ends(&self, last_line: usize) -> Vec<SelectionEnd> {
+        let Some((one, other)) = self.selected_lines else {
+            return Vec::new();
+        };
+        [
+            (SelectionEnd::Start, one.min(other)),
+            (SelectionEnd::End, one.max(other)),
+        ]
+        .into_iter()
+        .filter(|&(_, line)| line > last_line)
+        .map(|(end, _)| end)
+        .collect()
     }
 }
 
@@ -2430,6 +2464,9 @@ struct Watch {
     /// Visual の選択の頭で、カーソルがタブの上にいた位置（そこから動くか、テキストを変えたら忘れる。
     /// [`Skip::TabAtVisualHead`]）
     tab_head: Option<usize>,
+    /// 最後の行まで消したときの、行が消えた最後の選択の端と、消したあとの最後の選択
+    /// （[`Skip::SelectionMarkAfterLastLinesDeleted`]）
+    deleted_ends: Option<(Vec<SelectionEnd>, LastVisual)>,
     /// 今の Visual は `gv` で選び直した。値は、選び直した選択の行に全角の文字かタブがあるか
     /// （[`Skip::SizedVisualDotOverWideCharacters`]）
     reselected: Option<bool>,
@@ -3285,8 +3322,19 @@ impl Watch {
             Skip::OpenLastLineEmptied,
             !before.text.is_empty() && !before.text.ends_with('\n') && text.ends_with('\n'),
         );
-        if moves_lines(&before.text, &text) {
+        self.track_lines(vim, before, &text);
+    }
+
+    /// 行を動かす編集なら、そのときの印を覚える。最後の行まで消したなら、行が消えた選択の端も覚える
+    /// （[`Skip::SelectionMarkAfterLastLinesDeleted`]）
+    fn track_lines(&mut self, vim: &Harness, before: &Before, text: &str) {
+        if moves_lines(&before.text, text) {
             self.lines_moved(vim);
+        }
+        if last_lines_deleted(&before.text, text) {
+            let last_line = VimText::new(vim.buffer.text()).last_line();
+            let ends = before.selection_ends(last_line);
+            self.deleted_ends = vim.vim.memory.last_visual.map(|last| (ends, last));
         }
     }
 
@@ -3905,6 +3953,13 @@ impl Watch {
             Skip::JumpAfterMovedLines,
             self.uses_moved_mark(vim, command),
         );
+        self.note(
+            Skip::SelectionMarkAfterLastLinesDeleted,
+            self.deleted_ends.as_ref().is_some_and(|(ends, last)| {
+                memory.last_visual == Some(*last)
+                    && matches!(used_mark(command), Some(MarkName::LastSelection(end)) if ends.contains(&end))
+            }),
+        );
     }
 
     /// コマンドが、行を動かす編集の前から覚えていた飛ぶ前の位置かジャンプリストを使う
@@ -4053,6 +4108,13 @@ fn typed_skip(keys: &[crate::key::KeyInput]) -> Option<Skip> {
             key.modifier == crate::key::Modifier::Control && key.key == crate::key::Key::Char('r');
         typed_key_skip(key).or(control_r.then_some(Skip::RegisterThenDot))
     })
+}
+
+/// テキストの後ろの行だけを、最後の行まで消した
+fn last_lines_deleted(before: &str, after: &str) -> bool {
+    before
+        .strip_prefix(after.trim_end_matches('\n'))
+        .is_some_and(|deleted| deleted.trim_end_matches('\n').contains('\n'))
 }
 
 /// コマンドが動く先の印
@@ -4901,6 +4963,11 @@ const SKIP_CASES: &[(Skip, &str, &str)] = &[
     (Skip::ShiftOverTabIndent, "\ta|bc\n", ">>"),
     (Skip::TabAtVisualHead, "\ta|bc\nabcdefgh\n", "v0<Esc>j"),
     (
+        Skip::SelectionMarkAfterLastLinesDeleted,
+        "ab\ncd|e\n",
+        "v<Esc>ddgg`<",
+    ),
+    (
         Skip::ContextAfterOperatorInPlace,
         "foo\n | b (c)\n",
         "m'd%k''",
@@ -5118,6 +5185,17 @@ fn a_tab_at_the_visual_head_matters_only_after_leaving_visual() {
     assert_eq!(
         skip_of("a\t|bc\nabcdefgh\n", "vh<Esc>j"),
         Some(Skip::TabAtVisualHead)
+    );
+}
+
+/// 行が残った端の印は比べ、行を消した端の印は比べない（Neovim は要らない）
+#[test]
+fn a_selection_mark_matters_only_when_its_line_is_left() {
+    let text = "ab\n|cd\nef\ngh\n";
+    assert_eq!(skip_of(text, "vj<Esc>dGgg`<"), None);
+    assert_eq!(
+        skip_of(text, "vj<Esc>dGgg`>"),
+        Some(Skip::SelectionMarkAfterLastLinesDeleted)
     );
 }
 
