@@ -309,6 +309,16 @@ fn document(session_tab: &SessionTab) -> Document {
     Document::restore(session_tab.snapshot.clone(), "")
 }
 
+/// タブへの問いに答えるもの（[`TabSlot::answers_from`]）
+enum AnswersFrom<'a> {
+    /// 作ってある画面
+    Content(&'a TabContent),
+    /// 新しく開く途中のファイルの、読み込み中の表示（仮の付帯情報）
+    Opening(&'a Entity<LoadingView>),
+    /// まだ画面を作っていないタブ（読んでいる途中も）の、保存しておいた中身
+    Stored(&'a Deferred),
+}
+
 impl TabSlot {
     pub(super) fn shown(content: TabContent, subscriptions: Vec<Subscription>) -> Self {
         Self::Shown {
@@ -337,6 +347,22 @@ impl TabSlot {
         })
     }
 
+    /// 名前・パス・セッションに残すものなどの問いに、何から答えるか
+    const fn answers_from(&self) -> AnswersFrom<'_> {
+        match self {
+            Self::Shown { content, .. } => AnswersFrom::Content(content),
+            Self::Loading {
+                view,
+                source: LoadingSource::File,
+            } => AnswersFrom::Opening(view),
+            Self::Deferred(deferred)
+            | Self::Loading {
+                source: LoadingSource::Deferred { deferred, .. },
+                ..
+            } => AnswersFrom::Stored(deferred),
+        }
+    }
+
     /// 読み終えて作ってある画面（読み込んでいるタブと、まだ作っていないタブは `None`）
     pub(super) fn content(&self) -> Option<&TabContent> {
         match self {
@@ -351,127 +377,74 @@ impl TabSlot {
     }
 
     pub(super) fn title(&self, cx: &App) -> String {
-        match self {
-            Self::Shown { content, .. } => content.title(cx),
-            Self::Loading {
-                view,
-                source: LoadingSource::File,
-            } => view.read(cx).title(),
-            Self::Deferred(deferred)
-            | Self::Loading {
-                source: LoadingSource::Deferred { deferred, .. },
-                ..
-            } => deferred.title.clone().render(),
+        match self.answers_from() {
+            AnswersFrom::Content(content) => content.title(cx),
+            AnswersFrom::Opening(view) => view.read(cx).title(),
+            AnswersFrom::Stored(deferred) => deferred.title.clone().render(),
         }
     }
 
     /// タブバーに出す名前（40 桁に切り詰める。差分のタブは左右を別々に切る。無題のタブの行は、
     /// 切り詰める前の行を末尾で 1 度だけ切る）
     pub(super) fn label(&self, cx: &App) -> String {
-        match self {
-            Self::Shown {
-                content: TabContent::Diff(view),
-                ..
-            } => view.read(cx).tab_title().label().into_owned(),
-            Self::Shown {
-                content: TabContent::Text(tab),
-                ..
-            } => {
+        match self.answers_from() {
+            AnswersFrom::Content(TabContent::Diff(view)) => {
+                view.read(cx).tab_title().label().into_owned()
+            }
+            AnswersFrom::Content(TabContent::Text(tab)) => {
                 let name = tab.read(cx).tab_name();
                 name.tab_title().label().into_owned()
             }
-            Self::Loading {
-                view,
-                source: LoadingSource::File,
-            } => {
+            AnswersFrom::Opening(view) => {
                 let name = view.read(cx).tab_name();
                 name.tab_title().label().into_owned()
             }
-            Self::Deferred(deferred)
-            | Self::Loading {
-                source: LoadingSource::Deferred { deferred, .. },
-                ..
-            } => deferred.title.tab_title().label().into_owned(),
+            AnswersFrom::Stored(deferred) => deferred.title.tab_title().label().into_owned(),
         }
     }
 
     /// 開いているファイル（無題のタブ・差分ビューアなら `None`）
     pub(super) fn path(&self, cx: &App) -> Option<PathBuf> {
-        match self {
-            Self::Shown { content, .. } => content.path(cx),
-            Self::Loading {
-                view,
-                source: LoadingSource::File,
-            } => view.read(cx).path().map(Path::to_path_buf),
-            Self::Deferred(deferred)
-            | Self::Loading {
-                source: LoadingSource::Deferred { deferred, .. },
-                ..
-            } => deferred.path().map(Path::to_path_buf),
+        match self.answers_from() {
+            AnswersFrom::Content(content) => content.path(cx),
+            AnswersFrom::Opening(view) => view.read(cx).path().map(Path::to_path_buf),
+            AnswersFrom::Stored(deferred) => deferred.path().map(Path::to_path_buf),
         }
     }
 
     /// 開いているファイルの名前（パスを写さずに読む）
     pub(super) fn file_name<'a>(&'a self, cx: &'a App) -> Option<&'a std::ffi::OsStr> {
-        match self {
-            Self::Shown { content, .. } => content.file_name(cx),
-            Self::Loading {
-                view,
-                source: LoadingSource::File,
-            } => view.read(cx).path()?.file_name(),
-            Self::Deferred(deferred)
-            | Self::Loading {
-                source: LoadingSource::Deferred { deferred, .. },
-                ..
-            } => deferred.path()?.file_name(),
+        match self.answers_from() {
+            AnswersFrom::Content(content) => content.file_name(cx),
+            AnswersFrom::Opening(view) => view.read(cx).path()?.file_name(),
+            AnswersFrom::Stored(deferred) => deferred.path()?.file_name(),
         }
     }
 
     pub(super) fn has_unsaved_changes(&self, cx: &App) -> bool {
-        match self {
-            Self::Shown { content, .. } => content.has_unsaved_changes(cx),
-            Self::Loading {
-                view,
-                source: LoadingSource::File,
-            } => view.read(cx).has_unsaved_changes(),
-            Self::Deferred(deferred)
-            | Self::Loading {
-                source: LoadingSource::Deferred { deferred, .. },
-                ..
-            } => deferred.has_unsaved_changes(),
+        match self.answers_from() {
+            AnswersFrom::Content(content) => content.has_unsaved_changes(cx),
+            AnswersFrom::Opening(view) => view.read(cx).has_unsaved_changes(),
+            AnswersFrom::Stored(deferred) => deferred.has_unsaved_changes(),
         }
     }
 
     /// 読み取り専用の文書のタブか（まだ作っていないタブは、保存しておいた付帯情報で答える）
     pub(super) fn is_read_only(&self, cx: &App) -> bool {
-        match self {
-            Self::Shown { content, .. } => content.is_read_only(cx),
-            Self::Loading {
-                view,
-                source: LoadingSource::File,
-            } => view.read(cx).is_read_only(),
-            Self::Deferred(deferred)
-            | Self::Loading {
-                source: LoadingSource::Deferred { deferred, .. },
-                ..
-            } => deferred.is_read_only(),
+        match self.answers_from() {
+            AnswersFrom::Content(content) => content.is_read_only(cx),
+            AnswersFrom::Opening(view) => view.read(cx).is_read_only(),
+            AnswersFrom::Stored(deferred) => deferred.is_read_only(),
         }
     }
 
     /// 最近開いたファイルに足すか（まだファイルのない新しいファイルのタブは足さない。
     /// [`zz_core::app::document::Document::remembers_as_recent`] と同じ答え）
     pub(super) fn remembers_as_recent(&self, cx: &App) -> bool {
-        match self {
-            Self::Shown { content, .. } => content.remembers_as_recent(cx),
-            Self::Loading {
-                view,
-                source: LoadingSource::File,
-            } => view.read(cx).remembers_as_recent(),
-            Self::Deferred(deferred)
-            | Self::Loading {
-                source: LoadingSource::Deferred { deferred, .. },
-                ..
-            } => document(&deferred.session_tab).remembers_as_recent(),
+        match self.answers_from() {
+            AnswersFrom::Content(content) => content.remembers_as_recent(cx),
+            AnswersFrom::Opening(view) => view.read(cx).remembers_as_recent(),
+            AnswersFrom::Stored(deferred) => document(&deferred.session_tab).remembers_as_recent(),
         }
     }
 
@@ -479,17 +452,10 @@ impl TabSlot {
     /// まだ作っていないタブは、保存しておいた本文で答える（保存済みのファイルで本文を持っていなければ、
     /// 読まないと分からないので空でない扱い）。新しく開く途中のファイルは、中身がまだないので空
     pub(super) fn is_text_empty(&self, cx: &App) -> bool {
-        match self {
-            Self::Shown { content, .. } => content.is_text_empty(cx),
-            Self::Loading {
-                source: LoadingSource::File,
-                ..
-            } => true,
-            Self::Deferred(deferred)
-            | Self::Loading {
-                source: LoadingSource::Deferred { deferred, .. },
-                ..
-            } => {
+        match self.answers_from() {
+            AnswersFrom::Content(content) => content.is_text_empty(cx),
+            AnswersFrom::Opening(_) => true,
+            AnswersFrom::Stored(deferred) => {
                 match (&deferred.session_tab.text, deferred.path()) {
                     (Some(text), _) => text.is_empty(),
                     // 本文のない無題のタブは、空で開く（`persist::open_from_session`）
@@ -536,20 +502,13 @@ impl TabSlot {
     /// ファイルの検索のプレビューに見せる中身（差分ビューアと、本文を持っていないまだ作っていないタブは `None`）。
     /// ファイルを開いている途中の読み込み中の表示は、中身をまだ持たないので空の中身
     pub(super) fn tab_text(&self) -> Option<TabText> {
-        match self {
-            Self::Shown { content, .. } => match content {
+        match self.answers_from() {
+            AnswersFrom::Content(content) => match content {
                 TabContent::Text(tab) => Some(TabText::Text(tab.clone())),
                 TabContent::Diff(_) => None,
             },
-            Self::Loading {
-                source: LoadingSource::File,
-                ..
-            } => Some(TabText::Loading),
-            Self::Deferred(deferred)
-            | Self::Loading {
-                source: LoadingSource::Deferred { deferred, .. },
-                ..
-            } => deferred
+            AnswersFrom::Opening(_) => Some(TabText::Loading),
+            AnswersFrom::Stored(deferred) => deferred
                 .session_tab
                 .text
                 .as_ref()
@@ -561,8 +520,8 @@ impl TabSlot {
     /// する。まだ作っていないタブとそれを読み込んでいるタブは、戻したときの中身をそのまま返す（本文も写さない）。新しく
     /// 開く途中のファイルは、本文を書かず、保存済みのファイルのタブとして残す
     pub(super) fn session_tab(&self, tab: Tab, cx: &App) -> Option<SessionTab> {
-        match self {
-            Self::Shown { content, .. } => {
+        match self.answers_from() {
+            AnswersFrom::Content(content) => {
                 let (snapshot, text, cursor) = content.session_parts(cx)?;
                 Some(SessionTab {
                     tab,
@@ -572,26 +531,17 @@ impl TabSlot {
                     top_line: content.top_line(cx),
                 })
             }
-            Self::Loading {
-                view,
-                source: LoadingSource::File,
-            } => Some(SessionTab {
+            AnswersFrom::Opening(view) => Some(SessionTab {
                 tab,
                 snapshot: view.read(cx).session_snapshot()?,
                 text: None,
                 cursor: 0,
                 top_line: 0,
             }),
-            Self::Deferred(deferred)
-            | Self::Loading {
-                source: LoadingSource::Deferred { deferred, .. },
-                ..
-            } if document(&deferred.session_tab).is_disposable() => None,
-            Self::Deferred(deferred)
-            | Self::Loading {
-                source: LoadingSource::Deferred { deferred, .. },
-                ..
-            } => Some(SessionTab {
+            AnswersFrom::Stored(deferred) if document(&deferred.session_tab).is_disposable() => {
+                None
+            }
+            AnswersFrom::Stored(deferred) => Some(SessionTab {
                 tab,
                 ..deferred.session_tab.clone()
             }),
