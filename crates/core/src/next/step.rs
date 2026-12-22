@@ -13,6 +13,7 @@ use super::ex::{AppRequest, Within};
 use super::mark::{JumpList, Mark};
 use super::notice::Notice;
 use super::register::{Register, RegisterSource};
+use super::renumber::MovedLines;
 use super::state::Substitution;
 use super::state::{
     Awaiting, Caret, CaseOptions, Highlight, LastChange, LastSearch, LastVisual, Mode, Resume,
@@ -82,6 +83,8 @@ pub(super) struct Step {
     pub seam: Seam,
     /// `:s` が置き換えた（同じ文字列への置き換えも。[`GlobalRun::substituted`]）
     pub substituted: bool,
+    /// `:m` で移した行（編集に合わせて印を動かすのに使う）
+    pub moved: Option<MovedLines>,
 }
 
 /// 続けて流すもの（`machine` の待ち行列に枠として積む）
@@ -276,6 +279,7 @@ impl Step {
             feeds: Vec::new(),
             seam: Seam::Joined,
             substituted: false,
+            moved: None,
         }
     }
 

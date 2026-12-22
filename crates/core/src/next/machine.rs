@@ -451,7 +451,9 @@ impl Vim {
             buffer.history_mut().cut();
         }
         let renumbering = match &step.change {
-            Change::Edits(edits) => Renumbering::new(edits.as_slice(), buffer.text()),
+            Change::Edits(edits) => {
+                Renumbering::new(edits.as_slice(), buffer.text()).with_moved(step.moved)
+            }
             Change::None | Change::Undo(_) | Change::Redo(_) => Renumbering::default(),
         };
         let (change_start, rewound) = match change_text(buffer, step.change) {
@@ -466,10 +468,8 @@ impl Vim {
         if step.seam == Seam::CutAfter && pressed {
             buffer.history_mut().cut();
         }
-        if step.substituted
-            && let Some(run) = queue.global()
-        {
-            run.substituted = true;
+        if step.substituted {
+            queue.note_substituted();
         }
         let mut effects = Vec::new();
         for remember in step.remember {

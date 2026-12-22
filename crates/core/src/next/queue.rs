@@ -348,6 +348,13 @@ impl Queue {
         })
     }
 
+    /// 中の `:s` が置き換えたことを、流している `:g` に覚える
+    pub(super) fn note_substituted(&mut self) {
+        if let Some(run) = self.global() {
+            run.substituted = true;
+        }
+    }
+
     /// 回を終えた枠（いちばん上の枠）が、中が `:norm` の `:g` のものか
     pub(super) fn ends_global_normal(&self) -> bool {
         matches!(

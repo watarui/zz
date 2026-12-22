@@ -20,6 +20,9 @@
 //! 印は Neovim と同じく、消えた行の `'a`〜`'z`・`''`・`gi` の位置は消し、`'<` `'>` とジャンプリストは消えた所の行へ
 //! 寄せる。つながった行の印は、つないだ行の、残った文字の列へ動く（`J` が消した字下げの中の印は、残った文字の頭へ）。
 //! 行の中の編集では、列は動かさない
+//!
+//! `:m` は、足すと消すの 2 つの編集だが、印は Neovim と同じく、移した行と一緒に行き先へ動く（[`MovedLines`]）。
+//! 行ごとの枠の行は、移した行を消えたとみて流さない（どちらも Neovim と同じ）
 
 use std::ops::Range;
 
@@ -32,6 +35,16 @@ use crate::text::{Edit, TextSource};
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub(super) struct Renumbering {
     shifts: Vec<LineShift>,
+    /// `:m` の編集なら、移した行（印だけが使う）
+    moved: Option<MovedLines>,
+}
+
+/// `:m` で移した行（どれも当てる前の行の番号）
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct MovedLines {
+    pub lines: Range<usize>,
+    /// この行の前へ移す（移す範囲の外）
+    pub before: usize,
 }
 
 /// 行の数を変える編集 1 つ
@@ -96,6 +109,27 @@ pub(super) enum OnRemoved {
     Dropped,
     /// 消えた所の行へ寄せる（`'<` `'>`・ジャンプリスト。Neovim の `one_adjust_nodel`）
     Kept,
+}
+
+impl MovedLines {
+    /// 移す前の行 `line` が、移したあとにどの行になるか（移した行は行き先へ、間の行は移した行の数だけずれる）
+    const fn line(&self, line: usize) -> usize {
+        let Range { start, end } = self.lines;
+        let count = end - start;
+        if start <= line && line < end {
+            if self.before <= start {
+                line - start + self.before
+            } else {
+                line + self.before - end
+            }
+        } else if self.before <= line && line < start {
+            line + count
+        } else if end <= line && line < self.before {
+            line - count
+        } else {
+            line
+        }
+    }
 }
 
 impl LineShift {
@@ -210,12 +244,20 @@ impl Renumbering {
             .filter_map(|edit| LineShift::new(edit, before))
             .collect();
         shifts.sort_by_key(|shift| shift.first);
-        Self { shifts }
+        Self {
+            shifts,
+            moved: None,
+        }
+    }
+
+    /// `:m` の編集として、印を `moved` に合わせて動かす
+    pub(super) fn with_moved(self, moved: Option<MovedLines>) -> Self {
+        Self { moved, ..self }
     }
 
     /// どの行の番号も変えない
     pub(super) fn is_empty(&self) -> bool {
-        self.shifts.is_empty()
+        self.shifts.is_empty() && self.moved.is_none()
     }
 
     /// 編集 1 つずつの行の変え方を、下の編集から順に。この順に 1 つずつ当てると、どの編集も、それより上の行を
@@ -236,6 +278,10 @@ impl Renumbering {
 
     /// 印 `mark` の、編集のあとの位置（消えた行の印は `removed` で決める）
     pub(super) fn mark(&self, mark: Mark, removed: OnRemoved) -> Option<Mark> {
+        if let Some(moved) = &self.moved {
+            let line = moved.line(mark.line);
+            return Some(Mark { line, ..mark });
+        }
         match self.fate(mark.line, mark.column) {
             Fate::Line(line) => Some(Mark { line, ..mark }),
             Fate::Removed { at } => {

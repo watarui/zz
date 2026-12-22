@@ -13,7 +13,7 @@ use super::super::edit::{join, join_edit};
 use super::super::mark::Mark;
 use super::super::notice::Notice;
 use super::super::register::{RegisterOne, RegisterSource, Removal};
-use super::super::renumber::{OnRemoved, Renumbering};
+use super::super::renumber::{MovedLines, OnRemoved, Renumbering};
 use super::super::span::Span;
 use super::super::state::{CaseOptions, CaseRule, Highlight, Mode, Vim};
 use super::super::step::{
@@ -541,7 +541,8 @@ fn settled_column(content: &str, column: usize) -> usize {
 }
 
 /// `:m`: 移す先に足す編集と、元の行を消す編集の 2 つ（どれも当てる前の座標）。カーソルは移した最後の行の、保って
-/// いた列。移す先が今の所と同じなら（`:m.` `:m-2`）テキストを変えず、カーソルだけをそこへ動かす（Neovim と同じ）
+/// いた列。移す先が今の所と同じなら（`:m.` `:m-2`）テキストを変えず、カーソルだけをそこへ動かす（Neovim と同じ）。印は
+/// 移した行と一緒に動く（[`MovedLines`]）
 fn move_lines(
     vim: &Vim,
     lines: &Range<usize>,
@@ -572,6 +573,10 @@ fn move_lines(
     edits.push(added_lines(text, before, &moved));
     let place = step.place;
     step.edit(text, edits, place);
+    step.moved = Some(MovedLines {
+        lines: lines.clone(),
+        before,
+    });
     if within == Within::Typed && count > REPORT {
         step.notify(Notice::LinesMoved(count));
     }

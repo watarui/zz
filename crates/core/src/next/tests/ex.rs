@@ -471,6 +471,24 @@ fn global_remembers_where_it_started() {
     assert_eq!(vim.marked(), "|a\nb\ny");
 }
 
+// `:m` で移した行の印
+
+cases! {
+    a_mark_on_a_line_moved_up_follows_it: "|a\nabc\nc\n", "jllma:m0<CR>G`a" => "ab|c\na\nc\n";
+    a_mark_on_a_line_moved_down_follows_it: "|a\nabc\nc\n", "jllma:m$<CR>gg`a" => "a\nc\nab|c\n";
+    a_mark_inside_a_moved_range_keeps_its_line: "|a\nb\nc\nd\n", "jjma:2,3m0<CR>G'a" => "b\n|c\na\nd\n";
+    a_mark_above_a_line_moved_up_is_pushed_down: "|a\nb\nc\n", "ma:3m0<CR>'a" => "c\n|a\nb\n";
+    a_mark_below_a_line_moved_down_is_pulled_up: "|a\nb\nc\n", "jma:1m$<CR>'a" => "|b\nc\na\n";
+    a_mark_outside_a_move_stays: "|a\nb\nc\n", "Gma:1m2<CR>'a" => "b\na\n|c\n";
+    a_mark_on_a_last_line_without_a_newline_follows_the_move: "a\nb\n|c", "ma:m0<CR>G'a" => "|c\na\nb";
+    marks_follow_a_global_move: "|a\nxb\nc\nxd\n", "jma:g/x/m0<CR>G'a" => "xd\n|xb\na\nc\n";
+    the_last_selection_follows_a_move: "|a\nb\nc\nd\n", "jVj<Esc>:2,3m$<CR>gg`<" => "a\nd\n|b\nc\n";
+    the_context_mark_below_a_line_moved_down_is_pulled_up: "a\nb\n|c\nd\n", "G:1m$<CR>''" => "b\n|c\nd\na\n";
+    the_context_mark_on_the_moved_line_follows_it: "a\n|b\nc\nd\n", "G:2m0<CR>''" => "|b\na\nc\nd\n";
+    a_jump_on_a_moved_line_follows_it: "a\nb\n|c\nd\n", "G:3m0<CR>G<C-o><C-o>" => "|c\na\nb\nd\n";
+    last_insert_follows_a_move: "|a\nb\nc\n", "ix<Esc>:1m$<CR>gggiy<Esc>" => "b\nc\nx|ya\n";
+}
+
 // `:g` が終わったときに当てるもの
 
 cases! {

@@ -167,7 +167,7 @@ use crate::pattern::Direction;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Skip {
     /// 失敗したモーション（最後の行で回数付きの `$` `g_`、テキストの先頭の `b` `B` `ge` `gE`、テキストの終わりの
-    /// `w` `W`、付けていない印への `` `a `` `'a`、見つからない `/` `?` `n` `N`。オペレータのあとも）。Neovim は失敗
+    /// `w` `W`、付けていない印への `` `a `` `'a`、見つからない `/` `?` `n` `N`。オペレータのあとも）と、失敗したテキストオブジェクト。Neovim は失敗
     /// しても `j` `k` で保つ列を変え、zz は失敗したモーションは何も変えない
     FailedMotion,
     /// カーソルがもう段の最初の空白でない文字にあって動かない `g^`（オペレータのあとも）。Neovim は `j` `k` で保つ
@@ -182,7 +182,7 @@ enum Skip {
     /// 行を足す・消す・2 行以上を変える編集（行単位の Visual で貼るのも）の前から覚えていた飛ぶ前の位置
     /// （`''` など）とジャンプリスト（`Ctrl-O` `Ctrl-I`）を使う。Neovim は消えた行の位置を、同じ行のジャンプ
     /// リストの位置を 1 つにまとめる（列は見ない）・`''` を前に覚えていた位置に戻す（`checkpcmark`）などの細かい
-    /// 決まりで動かし、zz はその一部を写していない（`dG` のあとの `3<C-o>` と `''`、`:m` のあとの `Ctrl-O` など。仮）
+    /// 決まりで動かし、zz はその一部を写していない（`dG` のあとの `3<C-o>` と `''` など。`:m` は比べる。仮）
     JumpAfterMovedLines,
     /// テキストを変えるコマンドが何も変えなかったあとの `u` `Ctrl-R`（字下げのない行の `<`、小文字だけの `gu`、打つ
     /// モードの最後の行の行末の `Del`、Replace モードで何も消さない BS、一致した所を同じ文字列に置き換えた `:s`
@@ -1426,13 +1426,25 @@ fn ex_case(rng: &mut Rng) -> Case {
                 0..=2 => ex_command(rng),
                 3 => counted_motion(rng),
                 4 => search_command(rng),
-                5 => rng.pick(MARK_KEYS).to_string(),
+                5 if rng.chance(50) => rng.pick(MARK_KEYS).to_string(),
+                5 => marked_move(rng),
                 6 => format!("qq{}q{}@q", ex_command(rng), counted_motion(rng)),
                 _ => command(rng),
             });
         }
         commands
     })
+}
+
+/// 印を付けて動いてから、`:m` で行を移し、印・飛ぶ前の位置・ジャンプリスト・入力を終えた所へ戻る
+fn marked_move(rng: &mut Rng) -> String {
+    format!(
+        "ma{}:{}{}<CR>{}",
+        counted_motion(rng),
+        rng.pick(EX_RANGES),
+        rng.pick(&["m0", "m$", "m+1", "m-2", "m1"]),
+        rng.pick(&["'a", "`a", "''", "``", "<C-o>", "2<C-o>", "gix<Esc>", "`<"])
+    )
 }
 
 /// 筋 **マクロ**: 記録して流す
@@ -2288,6 +2300,9 @@ struct Watch {
     typed_after_macro: bool,
     /// 今の打つモードに入ったときの、入力の始まり（[`Skip::EraseAfterMovedStart`]）
     entered_at: usize,
+    /// 今のキーが送る Ex コマンドは `:m`（中が `m` の `:g` も）。行と一緒に印を動かすので、行を動かした編集に数えない
+    /// （[`Skip::JumpAfterMovedLines`]）
+    ex_moves_lines: bool,
     /// 今のキーは、打つモードの矢印・Home・End
     arrow_pressed: bool,
     /// 今のキーは、打つモードの BS・`Ctrl-W`・`Ctrl-U`
@@ -2519,6 +2534,8 @@ impl Watch {
             Skip::SubstituteWithoutPattern,
             repeats && self.replacement_without_pattern,
         );
+        self.ex_moves_lines =
+            rest.starts_with('m') || inner.is_some_and(|inner| inner.starts_with('m'));
         let shifts = rest.starts_with(['>', '<'])
             || inner.is_some_and(|inner| inner.starts_with(['>', '<']));
         let follows_lines =
@@ -2642,6 +2659,7 @@ impl Watch {
         use crate::key::{Key, Modifier};
         self.arrow_pressed = false;
         self.erase_pressed = false;
+        self.ex_moves_lines = false;
         let typing = match &vim.vim.mode {
             Mode::Typing(typing) => typing,
             // コマンドラインで打つキーは、打つモードのキーでもコマンドでもない
@@ -3060,6 +3078,9 @@ impl Watch {
 
     /// 行を動かす編集のあとに、そのときの印を覚える（[`Skip::JumpAfterMovedLines`]）
     fn lines_moved(&mut self, vim: &Harness) {
+        if self.ex_moves_lines {
+            return;
+        }
         let memory = &vim.vim.memory;
         self.moved.push(memory.marks.context());
         self.jumps_moved |= memory.jumps != JumpList::default();
@@ -3850,11 +3871,14 @@ fn moves_lines(before: &str, after: &str) -> bool {
 enum OnFailure {
     /// `$` `g_`: 行末
     LineEnd,
-    /// `b` `B` `ge` `gE`、印、検索（`/` `?` `n` `N`）: カーソルの列
+    /// `b` `B` `ge` `gE`、印、検索（`/` `?` `n` `N`）、テキストオブジェクト: カーソルの列
     Cursor,
 }
 
-const fn column_on_failure(command: &Command) -> Option<OnFailure> {
+fn column_on_failure(command: &Command) -> Option<OnFailure> {
+    if object_of(command).is_some() {
+        return Some(OnFailure::Cursor);
+    }
     match motion_of(command) {
         Some(Motion::LineEnd | Motion::LastNonBlank) => Some(OnFailure::LineEnd),
         Some(
