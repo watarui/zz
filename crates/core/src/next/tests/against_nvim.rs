@@ -95,7 +95,6 @@
 //! - `0 Ctrl-D`（打った `0` を消して、字下げを全部消す）と `^ Ctrl-D`（[`Skip::ShiftAfterTypedZero`]）
 //! - `Ctrl-R -` で、改行を含む文字単位の `-` を入れるときの決まり（[`Skip::SmallDeleteRegisterWithNewline`]）
 //! - Replace モードの `Ctrl-W` `Ctrl-U` が、行頭では上の行へ動くだけになる決まり（[`Skip::ReplaceEraseAtLineStart`]）
-//! - `o` `O` で開いた行で、`Ctrl-W` `Ctrl-U` が自動の字下げも消す決まり（作るキーでは違いが出ないので、見分けはない）
 //! - `A<C-o>0` が 1 文字の行で行末に入り直さない決まり（[`Skip::LineStartInCtrlOAtLastCharacter`]）と、`A<C-o>dd` で
 //!   保ちたい列を残す決まり（[`Skip::ColumnAfterOperatorInCtrlO`]）
 //!
@@ -461,7 +460,7 @@ enum Skip {
     ShiftAfterTypedZero,
     /// 打つモードで、入力の始まりが動いたあとの `Ctrl-W` `Ctrl-U`: 右へ動いた（矢印・End。何も打たずに同じ行で
     /// 動いたときも。何か打ったあとの、動かなかった矢印・End も）、左へ動いたが入った所より右にいる（`ixy<Left><C-u>`。Replace モードも）、何か打ってから下へ
-    /// 動いた、`Ctrl-O` のあと行末に入り直した、BS・`Ctrl-W`・`Ctrl-U` で入力の始まりより前（改行も）を消した。zz
+    /// 動いた、ほかの行の、入った所の列より右へ動いた（`o` `O` で開いた行に入った所は行頭）、`Ctrl-O` のあと行末に入り直した、BS・`Ctrl-W`・`Ctrl-U` で入力の始まりより前（改行も）を消した。zz
     /// は、動いた先・入り直した行末・消して着いた所で 1 度止まる。Neovim は、左右へ動いたときは元の始まりで（既定の
     /// 割り当てが前に付ける `<C-G>u` は、元の始まりを置き直さない）、行末に
     /// 入り直したときは最後の文字の前で、行の中で始まりより前を消したあとは元の始まりの列で止まり、改行を消した
@@ -2343,6 +2342,8 @@ struct Watch {
     typed_after_macro: bool,
     /// 今の打つモードに入ったときの、入力の始まり（[`Skip::EraseAfterMovedStart`]）
     entered_at: usize,
+    /// その、Neovim での行の中の位置（`o` `O` で開いた行では行頭）
+    entered_column: usize,
     /// 今のキーが送る Ex コマンドは `:m`（中が `m` の `:g` も）。行と一緒に印を動かすので、行を動かした編集に数えない
     /// （[`Skip::JumpAfterMovedLines`]）
     ex_moves_lines: bool,
@@ -2972,12 +2973,18 @@ impl Watch {
                     let left_after_entry = vim.vim.cursor < before.cursor
                         && vim.vim.cursor > self.entered_at
                         && line_of(text, self.entered_at) == line_of(text, vim.vim.cursor);
+                    // ほかの行へ動いても、入った所の列より右なら、Neovim は元の始まりのまま
+                    let view = VimText::new(vim.buffer.text());
+                    let column = vim.vim.cursor - view.line_range(view.line(vim.vim.cursor)).start;
+                    let past_entry = !same_line && column > self.entered_column;
                     // 何か打ったあとは、動かなかった矢印・End でも、zz は入力の始まりを置き直す
                     self.start_moved = (vim.vim.cursor > before.cursor && same_line)
                         || (vim.vim.cursor >= before.cursor && self.typed_any)
-                        || left_after_entry;
+                        || left_after_entry
+                        || past_entry;
                 } else if self.erase_pressed
-                    && (lines(text) < lines(&before.text) || vim.vim.cursor < typing.start)
+                    && (lines(text) < lines(&before.text)
+                        || (vim.vim.cursor < typing.start && !opens_line(typing)))
                 {
                     self.start_moved = true;
                 }
@@ -2987,6 +2994,11 @@ impl Watch {
                 let range = view.line_range(view.line(vim.vim.cursor));
                 self.typed_any = false;
                 self.entered_at = entered.start;
+                self.entered_column = if opens_line(entered) {
+                    0
+                } else {
+                    entered.start.saturating_sub(range.start)
+                };
                 self.start_moved =
                     before.paused && !range.is_empty() && vim.vim.cursor == range.end;
             }
@@ -3936,6 +3948,13 @@ fn moves_lines(before: &str, after: &str) -> bool {
         .filter(|(before, after)| before != after)
         .count();
     before.len() != after.len() || changed >= 2
+}
+
+/// `o` `O` で開いた行に打っている（入力をまだ区切っていない）
+fn opens_line(typing: &crate::next::state::Typing) -> bool {
+    typing
+        .command
+        .is_some_and(|command| matches!(command.kind, CommandKind::OpenLine(_)))
 }
 
 /// 失敗しても Neovim が保ちたい列を変えるモーションで、変えた先（[`Skip::FailedMotion`]）

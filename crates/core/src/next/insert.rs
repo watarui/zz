@@ -14,7 +14,7 @@ use std::ops::Range;
 
 use unicode_segmentation::UnicodeSegmentation as _;
 
-use super::command::{RegisterName, WordKind};
+use super::command::{Command, CommandKind, RegisterName, WordKind};
 use super::parse::typing_alias;
 use super::queue::Source;
 use super::state::{Awaiting, Caret, Typing, TypingKind, Vim};
@@ -589,9 +589,20 @@ impl Keyed<'_> {
         }
     }
 
-    /// `Ctrl-W` `Ctrl-U`（[`erased`]）
+    /// `Ctrl-W` `Ctrl-U`（[`erased`]）。`o` `O` で開いた行の字下げの中では、入力の始まりで止まらない（自動の字下げも、
+    /// 打った空白と同じに消す。Neovim は、開いた行の頭を入力の始まりにする）
     fn erase(&self, caret: Caret, erase: Erase) -> Edited {
-        match erased(self.text, caret.at, caret.start, erase) {
+        let opened = matches!(
+            self.typing.command,
+            Some(Command {
+                kind: CommandKind::OpenLine(_),
+                ..
+            })
+        );
+        // 上の行とつないだあとは、元からあった文字の後ろが入力の始まりになる
+        let in_indent = caret.start <= self.text.indent_end(self.text.line_of(caret.start));
+        let start = if opened && in_indent { 0 } else { caret.start };
+        match erased(self.text, caret.at, start, erase) {
             Some(range) => Edited {
                 caret: Caret {
                     at: range.start,

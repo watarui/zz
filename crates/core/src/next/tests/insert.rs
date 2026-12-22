@@ -56,6 +56,10 @@ cases! {
     delete_removes_the_character_after: "ab|c\n", "i<Del>x<Esc>" => "ab|x\n";
     delete_at_the_line_end_joins_the_next_line: "|ab\ncd\n", "A<Del>x<Esc>" => "ab|xcd\n";
     ctrl_w_erases_a_word: "foo b|ar\n", "a<C-w>x<Esc>" => "foo |xr\n";
+    ctrl_w_after_blanks_on_an_opened_line: "    |a\n", "o  <C-w>-<Esc>" => "    a\n|-\n";
+    ctrl_u_after_blanks_on_an_opened_line: "    |a\n", "O  <C-u>-<Esc>" => "|-\n    a\n";
+    ctrl_w_on_an_opened_line_joined_to_the_line_above: "ab|c\n", "o<BS>x<C-w>-<Esc>" => "abc|-\n";
+    ctrl_w_after_blanks_stops_at_the_insert_start: "    |a\n", "A  <C-w>-<Esc>" => "    a|-\n";
     ctrl_w_stops_once_at_the_insert_start: "ab|c\n", "ix<C-w><C-w>y<Esc>" => "|yc\n";
     ctrl_u_keeps_the_indent: "  foo b|ar\n", "a<C-u>x<Esc>" => "  |xr\n";
     ctrl_u_erases_to_the_line_start: "ab|c\n", "a<C-u>y<Esc>" => "|y\n";
