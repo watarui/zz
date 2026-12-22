@@ -672,3 +672,11 @@ like_neovim! {
     counted_v_after_a_command_line: "|abcdefghij", "vl:s/a/b/<CR>2vd" => "|efghij";
     counted_v_after_a_dot: "|abcdefghijklmnop", "vld.1vd" => "|ghijklmnop";
 }
+
+// 動けないモーションのあと・短い行へ動いたあとの、保ちたい列
+
+like_neovim! {
+    counted_v_forgets_the_kept_column: "|abcd\nef\n", "jk2v>" => " |   abcd\nef\n";
+    counted_upper_v_keeps_the_column_over_a_shorter_line:
+        "abcdefgh ijklmn opq\n    end. abcdefg h|ij\n-7\n", "2Vd" => "abcdefgh ijklmn op|q\n";
+}

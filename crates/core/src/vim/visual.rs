@@ -47,11 +47,12 @@ impl Vim {
                 VisualKind::Char | VisualKind::Block => Motion::Right,
             };
             if let Some(more) = Count::new(count.get() - 1)
-                && let Moved::To(Reach { to, .. }) | Moved::Partly { to, .. } = self
+                && let Moved::To(Reach { to, column, .. }) | Moved::Partly { to, column } = self
                     .moving(text, screen, Mover::Visual)
                     .resolve(motion, anchor, Some(more))
             {
                 step.place = Place::At(to);
+                step.column = column.kept(self.kept_column(text));
             }
             return step;
         };
