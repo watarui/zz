@@ -118,8 +118,18 @@ impl Vim {
                 }
                 return step;
             }
-            Operator::Indent => self.shift(Shift::Indent, operand, times, text),
-            Operator::Outdent => self.shift(Shift::Outdent, operand, times, text),
+            Operator::Indent | Operator::Outdent => {
+                // `Ctrl-O` から戻るときに、行末より右の列なら行末に入り直すよう、着く列を保つ（Neovim と同じ）
+                if let (true, Landing::Column(column)) = (self.paused(), operand.landing) {
+                    step.column = Some(column);
+                }
+                let shift = if operator == Operator::Indent {
+                    Shift::Indent
+                } else {
+                    Shift::Outdent
+                };
+                self.shift(shift, operand, times, text)
+            }
             Operator::Lowercase => self.convert(Case::Lower, operand, text),
             Operator::Uppercase => self.convert(Case::Upper, operand, text),
             Operator::ToggleCase => self.convert(Case::Toggle, operand, text),

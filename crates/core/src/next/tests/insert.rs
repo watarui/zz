@@ -393,6 +393,13 @@ cases! {
     dot_register_put_at_the_line_end_after_ctrl_o_keeps_typing: "fo|o\n", "Axy<C-o>\".pz<Esc>" => "fooxyxy|z\n";
     dot_register_put_after_ctrl_o_goes_after_the_typed_enter: "|ab\n", "i<CR><C-o>\".Px<Esc>" => "\n\n|xab\n";
     ctrl_o_and_esc_without_typing_keep_the_dot_register: "abc|def\n", "i0<C-o>l<Esc>\".p" => "abc0d|0ef\n";
+    join_with_an_empty_line_after_ctrl_o_types_at_the_line_end: "ab|c\n\nd\n", "i<C-o>gJy<Esc>" => "abc|y\nd\n";
+    join_in_visual_after_ctrl_o_types_at_the_line_end: "a|bc\n\nd\n", "i<C-o>vjJy<Esc>" => "abc|y\nd\n";
+    screen_row_end_after_ctrl_o_goes_past_the_text: "a|bc\n", "i<C-o>g$Z<Esc>" => "abc|Z\n";
+    screen_row_end_after_ctrl_o_keeps_the_column_past_the_text: "a|bc\nabcdefgh\n", "i<C-o>g$<C-o>jZ<Esc>" => "abc\nabc|Zdefgh\n";
+    indent_to_the_screen_row_end_after_ctrl_o: "a|bc\n", "i<C-o>>g$Z<Esc>" => "   |Z abc\n";
+    indent_to_the_line_end_after_ctrl_o: "a|bc\n", "i<C-o>>$Z<Esc>" => "    abc|Z\n";
+    outdent_to_the_screen_row_end_after_ctrl_o: "  a|bc\n", "i<C-o><g$Z<Esc>" => "abc|Z\n";
     tilde_at_the_line_end_after_ctrl_o_goes_past_the_text: "fo|o\n", "A<C-o>~x<Esc>" => "foO|x\n";
     tilde_on_the_last_character_after_ctrl_o_goes_past_the_text: "fo|o\n", "i<C-o>~x<Esc>" => "foO|x\n";
     tilde_with_a_count_to_the_line_end_after_ctrl_o_goes_past_the_text: "f|oo\n", "i<C-o>5~x<Esc>" => "fOO|x\n";

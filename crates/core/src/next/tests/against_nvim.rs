@@ -839,7 +839,7 @@ const REPLACE_KEYS: &[&str] = &[
 const PAUSED: &[&str] = &[
     "l", "h", "$", "0", "w", "b", "j", "k", "dd", "x", "p", "zz", "2w", ".", "@q", "u", "dw", "cw",
     "vd", "Vd", "vly", "v~", "/o<CR>", "?a<CR>", "n", "N", "*", "#", "dn", "d/b<CR>", "/<BS>",
-    "/x<Esc>", "~", "3~", "\".p", "\".P",
+    "/x<Esc>", "~", "3~", "\".p", "\".P", "J", "gJ", "vjJ", "g$", ">$", ">g$", "<g$",
 ];
 /// 矩形の入力で、文字のほかに打つキー
 const BLOCK_KEYS: &[&str] = &[

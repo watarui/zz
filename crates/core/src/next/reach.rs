@@ -5,11 +5,11 @@
 
 use super::command::{CharFind, Count, MarkName, Motion, SelectionEnd, VisualKind, Way};
 use super::mark::Mark;
-use super::motion::{Moved, Mover, Moving, Repeat, Screen};
+use super::motion::{Moved, Mover, Moving, Reach, Repeat, Screen, Wanted};
 use super::notice::Notice;
 use super::state::Vim;
 use super::step::Remember;
-use super::text::{CursorEnd, VimText};
+use super::text::{CursorEnd, DisplayColumn, VimText};
 use crate::pattern::Direction;
 use crate::text::RopeText;
 
@@ -75,6 +75,29 @@ impl Vim {
                     count.map_or(1, Count::get),
                     Repeat::Again,
                 ))
+            }
+            // `Ctrl-O` のあとの `g$` は、行末なら最後の文字の後ろの列を保つ（入り直すときに行末へ動く。`>g$` の
+            // あとの列も。Neovim は、`Ctrl-O` のあとは行末にもカーソルを置ける）
+            Motion::ScreenRowEnd if self.paused() && end == CursorEnd::LastChar => {
+                Ok(match moving.resolve(motion, from, count) {
+                    Moved::To(
+                        reach @ Reach {
+                            to,
+                            column: Wanted::Set(DisplayColumn::At(_)),
+                            ..
+                        },
+                    ) => {
+                        let next = moving.text.next(to);
+                        let line_end = moving.text.line_range(moving.text.line(to)).end;
+                        let column = if next == line_end { next } else { to };
+                        let column = moving.text.display_column(column, moving.tab_width);
+                        Moved::To(Reach {
+                            column: Wanted::Set(DisplayColumn::At(column)),
+                            ..reach
+                        })
+                    }
+                    moved => moved,
+                })
             }
             _ => Ok(moving.resolve(motion, from, count)),
         }

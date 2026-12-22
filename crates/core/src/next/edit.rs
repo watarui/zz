@@ -395,16 +395,12 @@ impl Vim {
                 };
                 // 行末に貼ったら、行末に入り直す（Normal のカーソルは最後の文字の上に置き直すので、入り直す所で
                 // 行末を覚える）
-                if let Resume::After { kind, .. } = &self.resume
-                    && !typed
+                if !typed
                     && at == text.line_range(line).end
                     && !content.is_empty()
                     && !content.contains('\n')
                 {
-                    step.remember.push(Remember::Resume(Resume::After {
-                        kind: kind.clone(),
-                        at: Rejoin::LineEnd(line),
-                    }));
+                    self.rejoin_at_line_end(line, &mut step);
                 }
                 (vec![Edit::new(at..at, content)], place)
             }
@@ -685,16 +681,22 @@ impl Vim {
         let next = cursor + toggled.len();
         step.column = None;
         // 行末まで変えて `Ctrl-O` から戻るときは、最後の文字を越えて行末に入り直す（Neovim と同じ）
-        if let Resume::After { kind, .. } = &self.resume
-            && end == line_range.end
-        {
-            step.remember.push(Remember::Resume(Resume::After {
-                kind: kind.clone(),
-                at: Rejoin::LineEnd(text.line(cursor)),
-            }));
+        if end == line_range.end {
+            self.rejoin_at_line_end(text.line(cursor), &mut step);
         }
         step.edit(text, vec![Edit::new(cursor..end, toggled)], Place::At(next));
         step
+    }
+
+    /// `Ctrl-O` のコマンドが行 `line` の最後の文字の後ろに着くので、入り直すときは行末に置く（Normal のカーソルは
+    /// 最後の文字の上に寄るので、`step` に覚えさせる）。`Ctrl-O` のあとでなければ何もしない
+    fn rejoin_at_line_end(&self, line: usize, step: &mut Step) {
+        if let Resume::After { kind, .. } = &self.resume {
+            step.remember.push(Remember::Resume(Resume::After {
+                kind: kind.clone(),
+                at: Rejoin::LineEnd(line),
+            }));
+        }
     }
 
     /// `J` `gJ`: カーソルの行から回数分の行（2 行より少なければ 2 行）を 1 行につなぐ。Visual なら選んだ行（1 行
@@ -733,6 +735,10 @@ impl Vim {
         );
         let at = text.line_range(first).start + join_point;
         step.column = None;
+        // つないだ所が行末（空の行をつないだ）なら、`Ctrl-O` から戻るときは行末に入り直す（Neovim と同じ）
+        if join_point == joined.len() {
+            self.rejoin_at_line_end(first, &mut step);
+        }
         step.edit(
             text,
             vec![join_edit(text, first, last, joined)],
