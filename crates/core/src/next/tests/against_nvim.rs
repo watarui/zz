@@ -390,7 +390,7 @@ enum Skip {
     /// あとのカーソルが当てる前の位置から離れていれば（行末から寄った・打った文字の後ろにいるなど）、当てる前の位置を
     /// 覚え、zz は覚えない（仮）
     ContextAfterOperatorInPlace,
-    /// 字下げにタブがある行のあるテキストでの `>` `<`（`:>` `:<` と、`:norm` の中も）。Neovim は字下げ全体を
+    /// 字下げにタブがある行をずらす `>` `<`（`:>` `:<` と、`:norm` の中も）。Neovim は字下げ全体を
     /// 'expandtab' の空白で入れ直し、zz はタブで字下げした行にタブを足し引きする（仮）
     ShiftOverTabIndent,
     /// 範囲付きの `:norm` と行単位の Visual の `@` で、回の中の編集が行の数を変える。zz はまだ流していない行を編集に
@@ -2391,6 +2391,8 @@ struct Watch {
 struct ExSent {
     /// `:>` `:<` か、中が `>` `<` の `:g`（[`Skip::ShiftCommandColumn`]）
     shifts: bool,
+    /// どこかに `>` `<` を含む（`:norm` の中も。[`Skip::ShiftOverTabIndent`]）
+    shifts_somewhere: bool,
     /// 2 行以上の範囲付きの `:norm`・行単位の Visual の `@`（[`Skip::NormalRangeFollowsLines`]）
     follows_lines: bool,
     /// 送る前の、上下に動くときに保つ列
@@ -2656,12 +2658,9 @@ impl Watch {
         };
         let undo_step = keeps_an_undo_step(rest, more_than_one_line)
             || inner.is_some_and(|inner| keeps_an_undo_step(inner, true));
-        self.note(
-            Skip::ShiftOverTabIndent,
-            ex.contains(['>', '<']) && has_tab_indent(vim),
-        );
         self.ex_sent = Some(ExSent {
             shifts,
+            shifts_somewhere: ex.contains(['>', '<']),
             follows_lines,
             column: vim.vim.kept_column(&text),
             lines,
@@ -2695,6 +2694,10 @@ impl Watch {
             return;
         };
         let text = VimText::new(vim.buffer.text());
+        self.note(
+            Skip::ShiftOverTabIndent,
+            sent.shifts_somewhere && shifts_tab_indent(&sent.before.0, &vim.text()),
+        );
         self.note(
             Skip::ShiftCommandColumn,
             sent.shifts && vim.vim.kept_column(&text) != sent.column,
@@ -3278,10 +3281,6 @@ impl Watch {
         .find_map(|(skip, applies)| applies.then_some(skip));
         self.block_taken = self.block_taken.or(taken);
         self.note(
-            Skip::ShiftOverTabIndent,
-            shifts(vim, command) && has_tab_indent(vim),
-        );
-        self.note(
             Skip::CaseOperatorAtLineStart,
             case_operator_at_line_start(vim, command),
         );
@@ -3547,6 +3546,7 @@ impl Watch {
             let text = VimText::new(vim.buffer.text());
             self.ex_sent = Some(ExSent {
                 shifts: false,
+                shifts_somewhere: false,
                 follows_lines: text.line(visual.anchor) != text.line(vim.vim.cursor),
                 column: vim.vim.kept_column(&text),
                 lines: text.last_line() + 1,
@@ -3570,6 +3570,10 @@ impl Watch {
     fn after(&mut self, vim: &Harness, command: &Command, before: &Before) {
         self.after_kinds(vim, command, before);
         let text = vim.text();
+        self.note(
+            Skip::ShiftOverTabIndent,
+            shifts(vim, command) && shifts_tab_indent(&before.text, &text),
+        );
         let repeated = command.kind == CommandKind::Repeat
             && before
                 .last_change
@@ -4153,11 +4157,15 @@ fn tab_at_visual_head(vim: &Harness) -> bool {
     })
 }
 
-/// 字下げにタブがある行があるか（[`Skip::ShiftOverTabIndent`]）
-fn has_tab_indent(vim: &Harness) -> bool {
-    vim.text()
-        .lines()
-        .any(|line| line.trim_start_matches(' ').starts_with('\t'))
+/// `before` を `after` に変えたシフトが、字下げにタブがある行をずらしたか（空白だけの行は、変わらなくても。行の数が
+/// 変わっていたら、どの行をずらしたか分からないので、すべての行を見る。[`Skip::ShiftOverTabIndent`]）
+fn shifts_tab_indent(before: &str, after: &str) -> bool {
+    let same_lines = before.lines().count() == after.lines().count();
+    let after = after.lines().map(Some).chain(std::iter::repeat(None));
+    before.lines().zip(after).any(|(line, after)| {
+        line.trim_start_matches(' ').starts_with('\t')
+            && (!same_lines || after != Some(line) || line.trim().is_empty())
+    })
 }
 
 /// 次のコマンドが、行頭で大文字・小文字のオペレータを動かないモーションで当てる（[`Skip::CaseOperatorAtLineStart`]）
