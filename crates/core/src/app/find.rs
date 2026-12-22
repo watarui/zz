@@ -24,6 +24,7 @@
 use std::ops::Range;
 
 use crate::i18n::Message;
+use crate::next::text::VimText;
 
 use crate::pattern::match_marks::{self, MatchMark};
 use crate::pattern::{
@@ -878,7 +879,7 @@ impl FindBar {
     /// [`EmptyMatches::Skipped`]）だけで、最初の一致の頭から最後の一致の終わりまでを 1 回で置き換える
     /// （[`Pattern::replace_span`]）。
     /// カーソルは、最後に置き換えた所の行の最初の空白でない文字へ（Neovim の `:%s` と同じ。置換文字列に改行が
-    /// あれば、その後ろの行。[`crate::vim::first_non_blank_at`]。置き換えたあとのテキストは写さずに [`Patched`] で読む）。
+    /// あれば、その後ろの行。[`VimText::first_non_blank`]。置き換えたあとのテキストは写さずに [`Patched`] で読む）。
     /// 置き換えるものがなければ知らせるだけ（読めない正規表現なら [`FindEffect::Beep`]、一致がなければ
     /// 「見つからない」）
     fn replace_all<T: TextSource + ?Sized>(&mut self, text: &T) -> Vec<FindEffect> {
@@ -897,7 +898,8 @@ impl FindBar {
         };
         let cursor = {
             let replaced = Patched::new(text, span.range.clone(), &span.text);
-            crate::vim::first_non_blank_at(&replaced, span.last_replaced.end)
+            let replaced = VimText::new(&replaced);
+            replaced.first_non_blank(replaced.line(span.last_replaced.end))
         };
         self.selection = cursor..cursor;
         vec![
