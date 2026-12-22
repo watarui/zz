@@ -10,6 +10,7 @@ use unicode_segmentation::UnicodeSegmentation;
 
 use super::super::command::Joining;
 use super::super::edit::{join, join_edit};
+use super::super::incoming::IncomingLines;
 use super::super::mark::Mark;
 use super::super::notice::Notice;
 use super::super::register::{RegisterOne, RegisterSource, Removal};
@@ -57,7 +58,6 @@ pub(in crate::next) fn apply(
         mode: Mode::Normal,
         ..Step::stay(vim)
     };
-    let typed = within == Within::Typed;
     match command {
         ExCommand::Nothing => {}
         ExCommand::Goto(line) => {
@@ -66,21 +66,7 @@ pub(in crate::next) fn apply(
             step.column = Some(column);
         }
         ExCommand::Delete(lines) => delete(vim, &lines, within, &text, &mut step),
-        ExCommand::Yank(lines) => {
-            let span = Span::Lines {
-                first: lines.start,
-                last: lines.end - 1,
-            };
-            step.yanked = span.pieces(&text, vim.settings.tab_width);
-            step.store(
-                None,
-                span.register(&text, vim.settings.tab_width),
-                RegisterSource::Yank,
-            );
-            if typed && lines.len() > REPORT {
-                step.notify(Notice::LinesYanked(lines.len()));
-            }
-        }
+        ExCommand::Yank(lines) => yank(vim, &lines, within, &text, &mut step),
         ExCommand::Join {
             lines,
             joining,
@@ -104,6 +90,16 @@ pub(in crate::next) fn apply(
         ExCommand::Registers(names) => step.notify(Notice::Registers(registers(vim, &names))),
         ExCommand::Marks => step.notify(Notice::Marks(marks(vim, &text))),
         ExCommand::App(request) => step.effects.push(Effect::App(request)),
+        ExCommand::InsertLines { source, at } => {
+            let incoming = IncomingLines::insertion(&text, at);
+            let request = AppRequest::InsertLines { source, incoming };
+            step.effects.push(Effect::App(request));
+        }
+        ExCommand::Filter { lines, command } => {
+            let incoming = IncomingLines::filter(&text, &lines);
+            let request = AppRequest::Filter { command, incoming };
+            step.effects.push(Effect::App(request));
+        }
         ExCommand::NoHighlight => step.remember.push(Remember::Highlight(Highlight::Hidden)),
         ExCommand::SetCase(option, toggle) => {
             step.remember
@@ -153,6 +149,29 @@ pub(in crate::next) fn apply(
         },
     }
     step
+}
+
+/// `:y`: 範囲の行を写す
+fn yank(
+    vim: &Vim,
+    lines: &Range<usize>,
+    within: Within,
+    text: &VimText<'_, RopeText>,
+    step: &mut Step,
+) {
+    let span = Span::Lines {
+        first: lines.start,
+        last: lines.end - 1,
+    };
+    step.yanked = span.pieces(text, vim.settings.tab_width);
+    step.store(
+        None,
+        span.register(text, vim.settings.tab_width),
+        RegisterSource::Yank,
+    );
+    if within == Within::Typed && lines.len() > REPORT {
+        step.notify(Notice::LinesYanked(lines.len()));
+    }
 }
 
 /// `:t`: 範囲の行を、`before` 行目の前に写す。カーソルは写した最後の行で、保っていた列へ

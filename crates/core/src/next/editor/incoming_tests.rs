@@ -3,17 +3,20 @@
 use proptest::prelude::*;
 
 use super::tests::{editor, keys, marked, plain, requests, text};
-use super::{Editing, Editor, IncomingLines, Received};
+use super::{Editing, Editor, Received};
 use crate::next::ex::AppRequest;
+use crate::next::incoming::IncomingLines;
 use crate::next::step::Effect;
+use crate::next::text::VimText;
 use crate::text::{Selections, floor_char_boundary};
 
 /// 打ったキーで Vim が頼んだ `:r` か `:{範囲}!` から、頼みを作る
 fn requested(vim: &mut Editor, keys: &str) -> IncomingLines {
     let asked = requests(vim, keys);
     let incoming = asked.iter().find_map(|effect| match effect {
-        Effect::App(AppRequest::InsertLines { at, .. }) => Some(vim.incoming_insertion(*at)),
-        Effect::App(AppRequest::Filter { lines, .. }) => Some(vim.incoming_filter(lines.clone())),
+        Effect::App(
+            AppRequest::InsertLines { incoming, .. } | AppRequest::Filter { incoming, .. },
+        ) => Some(incoming.clone()),
         _ => None,
     });
     assert!(
@@ -89,6 +92,33 @@ fn read_lines_are_inserted_when_only_the_text_below_changed() {
         Received::Applied
     ));
     assert_eq!(text(&vim), "one\ntoday\nwo\n");
+}
+
+/// マクロの中の `:r` は、頼んだときの行に当てる。残りのキーが前の行を消していたら、差し込まない
+#[test]
+fn read_lines_asked_in_a_macro_are_not_inserted_after_its_keys_changed_the_text() {
+    let mut vim = editor("|1\n2\n3\n");
+    keys(&mut vim, "qa:2r x<CR>ggddq");
+    let incoming = requested(&mut vim, "@a");
+    assert!(matches!(
+        vim.receive_lines(incoming, "x\n"),
+        Received::Stale
+    ));
+    assert_eq!(text(&vim), "3\n");
+}
+
+/// マクロの中の `:{範囲}!` は、残りのキーがテキストを変えていても、頼んだときの行を渡す
+#[test]
+fn a_filter_asked_in_a_macro_takes_the_lines_at_that_time() {
+    let mut vim = editor("|1\n2\n3\n4\n5\n");
+    keys(&mut vim, "qa:3!x<CR>ggddq");
+    let incoming = requested(&mut vim, "@a");
+    assert_eq!(incoming.input(), "4\n");
+    assert!(matches!(
+        vim.receive_lines(incoming, "x\n"),
+        Received::Stale
+    ));
+    assert_eq!(text(&vim), "3\n4\n5\n");
 }
 
 /// Insert モードで打っている途中に届いても、打った分とも、そのあとで打つ分とも別の段。カーソルは打っている所のまま
@@ -266,7 +296,7 @@ proptest! {
         let cursor = floor_char_boundary(editor.text(), cursor.min(text.len()));
         editor.select(&Selections::cursor(cursor));
         let before = editor.buffer().selections().clone();
-        let incoming = editor.incoming_insertion(line);
+        let incoming = IncomingLines::insertion(&VimText::new(editor.text()), line);
         prop_assert!(matches!(editor.receive_lines(incoming, &content), Received::Applied));
         let inserted = self::text(&editor);
         editor.undo_outside_vim();

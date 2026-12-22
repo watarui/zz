@@ -68,6 +68,19 @@ fn filter_on_some_lines_leaves_the_other_lines(cx: &mut TestAppContext) {
     assert_eq!(cursor(&tab, cx), 2);
 }
 
+/// マクロの中の `:{範囲}!` は、頼んだときの行をコマンドに渡す。残りのキーで行がずれていたら、置き換えずに知らせる
+#[gpui_kit::test]
+fn filter_in_a_macro_passes_the_lines_at_that_time(cx: &mut TestAppContext) {
+    let (host, tab, cx) = open(cx, "1\n2\n3\n4\n5\n");
+    keys(cx, "qa:3!x<enter>ggddq");
+    keys(cx, "@a");
+    assert_eq!(host.command_input(1).as_deref(), Some("4\n"));
+    assert!(host.finish_command(1, Ok("new\n".to_string())));
+    cx.run_until_parked();
+    assert_eq!(text(&tab, cx), "3\n4\n5\n");
+    assert_eq!(notice(&tab, cx), Some(error(TEXT_CHANGED)));
+}
+
 /// Visual モードから開いた `:` は入力欄に `'<,'>` を入れて開くので、続けて打った `!sort -r` は選んだ行だけを
 /// コマンドに通して置き換える（`:'<,'>!sort -r`。カーソルは置き換えた範囲の先頭。Neovim 0.13 と同じ）
 #[gpui_kit::test]

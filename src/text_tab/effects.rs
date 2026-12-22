@@ -134,10 +134,12 @@ impl TextTab {
             AppRequest::SetTabWidth(width) => {
                 self.send_document(DocumentEvent::SetTabWidth(width), window, cx);
             }
-            AppRequest::InsertLines { source, at } => self.insert_lines(source, at, window, cx),
+            AppRequest::InsertLines { source, incoming } => {
+                self.insert_lines(source, incoming, window, cx);
+            }
             AppRequest::RunExternal(command) => self.run_external(command, window, cx),
-            AppRequest::Filter { lines, command } => {
-                self.filter_lines(lines, command, window, cx);
+            AppRequest::Filter { command, incoming } => {
+                self.filter_lines(command, incoming, window, cx);
             }
         }
     }

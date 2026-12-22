@@ -433,6 +433,8 @@ pub(super) fn catalog_name(input: &str, command: &ExCommand) -> Option<&'static 
         ExCommand::Registers(_) => "reg",
         ExCommand::Marks => "marks",
         ExCommand::SetCase(..) => "set ignorecase",
+        ExCommand::InsertLines { .. } => "r",
+        ExCommand::Filter { .. } => "!",
         ExCommand::App(request) => match request {
             AppRequest::SetOption(option, _) => match option {
                 VimOption::Wrap => "set wrap",
@@ -463,6 +465,7 @@ pub(super) fn catalog_name(input: &str, command: &ExCommand) -> Option<&'static 
             },
             AppRequest::SaveAs { .. } => "sav",
             AppRequest::Revert => "e!",
+            // 行に当てる 2 つは、当てるときに作る（読んだものは `ExCommand` の変種）
             AppRequest::InsertLines { .. } => "r",
             AppRequest::RunExternal(_) | AppRequest::Filter { .. } => "!",
             AppRequest::SetTabWidth(_) => {

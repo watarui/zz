@@ -407,22 +407,22 @@ reads! {
     set_tabstop: "set ts=8" at (0, 0) => Ok(app(AppRequest::SetTabWidth(TabWidth::new(8).unwrap_or_default())));
     set_shiftwidth: "se shiftwidth=2" at (0, 0) => Ok(app(AppRequest::SetTabWidth(TabWidth::new(2).unwrap_or_default())));
     a_zero_width_is_unknown: "set sw=0" at (0, 0) => unknown("set sw=0");
-    read_a_file_below_the_cursor_line: "r memo.txt" at (2, 9) => Ok(app(AppRequest::InsertLines {
+    read_a_file_below_the_cursor_line: "r memo.txt" at (2, 9) => Ok(ExCommand::InsertLines {
         source: InsertSource::File("memo.txt".into()),
         at: 3,
-    }));
-    read_a_command_at_the_top: "0r !date" at (2, 9) => Ok(app(AppRequest::InsertLines {
+    });
+    read_a_command_at_the_top: "0r !date" at (2, 9) => Ok(ExCommand::InsertLines {
         source: InsertSource::External("date".into()),
         at: 0,
-    }));
-    read_below_a_range: "2,3r x" at (2, 9) => Ok(app(AppRequest::InsertLines {
+    });
+    read_below_a_range: "2,3r x" at (2, 9) => Ok(ExCommand::InsertLines {
         source: InsertSource::File("x".into()),
         at: 3,
-    }));
+    });
     read_needs_a_source: "r" at (2, 9) => unknown("r");
     read_needs_a_command_after_the_bang: "r !" at (2, 9) => unknown("r !");
     run_a_command: "!ls -a" at (2, 9) => Ok(app(AppRequest::RunExternal("ls -a".into())));
-    filter_lines: ".,+1!sort" at (2, 9) => Ok(app(AppRequest::Filter { lines: 2..4, command: "sort".into() }));
+    filter_lines: ".,+1!sort" at (2, 9) => Ok(ExCommand::Filter { lines: 2..4, command: "sort".into() });
     a_bang_needs_a_command: "!" at (2, 9) => unknown("!");
 }
 
@@ -491,12 +491,12 @@ fn lines_inside(command: &ExCommand, last: usize) -> bool {
         | ExCommand::Substitute { lines, .. }
         | ExCommand::RepeatSubstitute { lines, .. }
         | ExCommand::Global { lines, .. }
-        | ExCommand::App(AppRequest::Filter { lines, .. }) => inside(lines, last),
+        | ExCommand::Filter { lines, .. } => inside(lines, last),
         ExCommand::Move { lines, before } | ExCommand::Copy { lines, before } => {
             inside(lines, last) && *before <= last + 1
         }
         ExCommand::Normal { lines, .. } => lines.as_ref().is_none_or(|lines| inside(lines, last)),
-        ExCommand::App(AppRequest::InsertLines { at, .. }) => *at <= last + 1,
+        ExCommand::InsertLines { at, .. } => *at <= last + 1,
         ExCommand::Nothing
         | ExCommand::NoHighlight
         | ExCommand::Undo

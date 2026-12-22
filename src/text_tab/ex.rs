@@ -3,14 +3,12 @@
 //!
 //! テキストを変えるのは Core の画面のないエディタで、ここは付帯情報に渡す・ファイルを I/O ワーカーで読む・外部
 //! コマンドを今のファイルのフォルダで裏で動かす（待っている間も打てる）だけ。届いた中身を当てるか（待っている間に
-//! テキストが変わっていないか）は、依頼を受けたときに作った頼み（[`IncomingLines`]）で Core が決める。
-
-use std::ops::Range;
+//! テキストが変わっていないか）は、依頼に入っている頼み（[`IncomingLines`]。頼んだときの行とテキストを覚えている）で Core が決める。
 
 use gpui_kit::{Context, Window};
 use zz_core::message;
-use zz_core::next::InsertSource;
-use zz_core::next::editor::{IncomingLines, Received};
+use zz_core::next::editor::Received;
+use zz_core::next::{IncomingLines, InsertSource};
 use zz_core::transform::command_output::{TEXT_CHANGED_WHILE_WAITING, output_notice};
 use zz_core::user_text::UserText;
 
@@ -20,16 +18,15 @@ use crate::host::ReadAs;
 use crate::notices::Shown;
 
 impl TextTab {
-    /// `:r ファイル` `:r !コマンド`: ファイルは I/O ワーカーで読み、外部コマンドは裏で動かす。届いたら、行 `at` の前に
-    /// 行として差し込む
+    /// `:r ファイル` `:r !コマンド`: ファイルは I/O ワーカーで読み、外部コマンドは裏で動かす。届いたら、頼み
+    /// `incoming` のとおりに行として差し込む
     pub(super) fn insert_lines(
         &mut self,
         source: InsertSource,
-        at: usize,
+        incoming: IncomingLines,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let incoming = self.editor.incoming_insertion(at);
         match source {
             InsertSource::File(name) => {
                 let resolving =
@@ -84,15 +81,14 @@ impl TextTab {
         );
     }
 
-    /// `:{範囲}!コマンド`: 行 `lines` をコマンドの標準入力に渡し、届いた出力で置き換える
+    /// `:{範囲}!コマンド`: 頼み `incoming` の行をコマンドの標準入力に渡し、届いた出力で置き換える
     pub(super) fn filter_lines(
         &mut self,
-        lines: Range<usize>,
         command: UserText,
+        incoming: IncomingLines,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let incoming = self.editor.incoming_filter(lines);
         let input = incoming.input().to_string();
         self.spawn_external(
             External::Filter,

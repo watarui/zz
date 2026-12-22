@@ -112,6 +112,16 @@ pub enum ExCommand {
     Marks,
     /// Shell に頼むもの
     App(AppRequest),
+    /// `:r ファイル` `:r !コマンド`: 行 `at` の前（0 〜 行数）に差し込む
+    InsertLines {
+        source: InsertSource,
+        at: usize,
+    },
+    /// `:{範囲}!コマンド`: 範囲の行をコマンドに通して、出力で置き換える
+    Filter {
+        lines: Range<usize>,
+        command: UserText,
+    },
 }
 
 /// `:j` の範囲が 1 行のまま（つなぐ行がない）ときにすること。どちらも、その行の行頭から同じバイト数の所へ動く
@@ -274,6 +284,8 @@ impl ExCommand {
             | Self::SetCase(..)
             | Self::Registers(_)
             | Self::Marks
+            | Self::InsertLines { .. }
+            | Self::Filter { .. }
             | Self::App(_) => false,
         }
     }
@@ -422,13 +434,13 @@ fn parse_body(
         if command.is_empty() {
             return None;
         }
-        return Some(app(match explicit {
-            Some(lines) => AppRequest::Filter {
+        return Some(match explicit {
+            Some(lines) => ExCommand::Filter {
                 lines,
                 command: command.into(),
             },
-            None => AppRequest::RunExternal(command.into()),
-        }));
+            None => app(AppRequest::RunExternal(command.into())),
+        });
     }
     if let Some(flags) = body.strip_prefix('&') {
         // `:&` `:&&`
@@ -536,7 +548,7 @@ fn parse_body(
                 Some(range) => range.end,
                 None => current.end,
             };
-            Some(app(AppRequest::InsertLines { source, at }))
+            Some(ExCommand::InsertLines { source, at })
         }
         "w" | "write" => overwrite()
             .map(|overwrite| app(AppRequest::Write(overwrite)))

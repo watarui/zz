@@ -56,6 +56,7 @@ const HAND_WRITTEN_DEBUG: &[(&str, &str)] = &[
         "syntax::registry::Language",
         "言語の名前だけを出す（定義の中身は出さない）",
     ),
+    ("next::incoming::TextBefore", "長さだけを出す"),
     (
         "pattern::Pattern",
         "検索語は UserText で伏せ、正規表現（Debug が検索語を出す）は出さない",

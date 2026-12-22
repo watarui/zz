@@ -1,7 +1,6 @@
 //! Ex コマンドが Shell に頼むもの（保存・閉じる・タブ・表示の設定・外部コマンド）
 
-use std::ops::Range;
-
+use super::super::incoming::IncomingLines;
 use crate::config::TabWidth;
 use crate::user_text::UserText;
 
@@ -36,17 +35,18 @@ pub enum AppRequest {
     SetOption(VimOption, Toggle),
     /// `:set tabstop=4` `:set shiftwidth=4` と `:retab 4`（zz の字下げの幅はタブの幅と同じ 1 つ）
     SetTabWidth(TabWidth),
-    /// `:r ファイル` `:r !コマンド`: 行 `at` の前（0 〜 行数）に差し込む。行は、読んだときのテキストのもの
+    /// `:r ファイル` `:r !コマンド`: 届いた中身を `incoming` のとおりに差し込む
     InsertLines {
         source: InsertSource,
-        at: usize,
+        incoming: IncomingLines,
     },
     /// `:!コマンド`
     RunExternal(UserText),
-    /// `:{範囲}!コマンド`: 範囲の行をコマンドに通して、出力で置き換える
+    /// `:{範囲}!コマンド`: 範囲の行（[`IncomingLines::input`]）をコマンドに通して、`incoming` のとおりに出力で
+    /// 置き換える
     Filter {
-        lines: Range<usize>,
         command: UserText,
+        incoming: IncomingLines,
     },
 }
 

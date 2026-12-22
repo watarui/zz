@@ -38,7 +38,7 @@ mod shown;
 
 pub use super::machine::Editing;
 pub use editing_keys::{EditingKey, EditingMotion, Erasure, Held, Os};
-pub use incoming::{IncomingLines, Received};
+pub use incoming::Received;
 pub use plain::Plain;
 
 #[cfg(test)]
