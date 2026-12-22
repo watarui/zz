@@ -234,6 +234,18 @@ impl Composition {
     pub fn text(&self) -> &str {
         &self.text
     }
+
+    /// 変換を始める前のテキスト（確定した文字だけのもの）
+    #[must_use]
+    pub const fn before(&self) -> &RopeText {
+        &self.before
+    }
+
+    /// 変換を始める前の選択の一覧
+    #[must_use]
+    pub const fn selections_before(&self) -> &Selections {
+        &self.selections_before
+    }
 }
 
 /// 本文の型: タブ 1 つのテキスト・選択の一覧・元に戻す履歴・IME の変換中の範囲。使い方はモジュールの説明

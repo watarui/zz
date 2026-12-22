@@ -377,16 +377,17 @@ impl TextTab {
         let keep_text =
             snapshot.location == Location::Untitled || snapshot.changes == Changes::Unsaved;
         let text = keep_text.then(|| self.session_text());
-        Some((snapshot, text, self.editor.shown_cursor()))
+        Some((snapshot, text, self.editor.committed().1))
     }
 
-    /// セッションに残す本文（Rope の clone。版を添える）
+    /// セッションに残す本文（確定したテキストの Rope の clone。版を添える）。変換中の文字は入れない: 変換を取り消しても
+    /// 残し直さないので、入れると残り続ける
     fn session_text(&self) -> SessionText {
         let version = TextVersion {
             view: self.text_screen.pane().entity_id().as_u64(),
             generation: self.document.generation(),
         };
-        SessionText::live(self.editor.text().rope().clone(), version)
+        SessionText::live(self.editor.committed().0.rope().clone(), version)
     }
 
     /// 裏のスレッドでしている読み書き（[`Document::file_work`]）

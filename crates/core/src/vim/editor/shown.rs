@@ -63,6 +63,18 @@ impl Editor {
         }
     }
 
+    /// 確定したテキストと、そのカーソル（セッションに残すもの）。IME の変換中なら、変換を始める前のもの
+    #[must_use]
+    pub fn committed(&self) -> (&RopeText, usize) {
+        match self.composition() {
+            Some(composition) => (
+                composition.before(),
+                composition.selections_before().primary().head(),
+            ),
+            None => (self.text(), self.shown_cursor()),
+        }
+    }
+
     /// 主の選択の範囲（空ならカーソルの位置）。Visual なら、動く側の端の文字の後ろまで（行単位なら行の全部、矩形なら
     /// 動く側の端の行の分）
     #[must_use]

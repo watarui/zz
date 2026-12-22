@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use gpui_kit::{Entity, TestAppContext, VisualTestContext};
+use gpui_kit::{Entity, EntityInputHandler as _, TestAppContext, VisualTestContext};
 use zz_core::app::document::DocumentEvent;
 
 use super::{
@@ -483,4 +483,60 @@ fn the_top_line_of_a_text_tab_is_written_to_the_session(cx: &mut TestAppContext)
         .find(|tab| tab.snapshot.location.path() == Some(Path::new("/w/a.txt")))
         .map(|tab| tab.top_line);
     assert_eq!(top_line, Some(7), "{written:?}");
+}
+
+/// 選んでいるテキストのタブで、IME の変換中の文字を `text` にする
+fn compose(workspace: &Entity<Workspace>, cx: &mut VisualTestContext, text: &str) {
+    let tab = selected_tab(workspace, cx);
+    cx.update(|window, cx| {
+        tab.update(cx, |tab, cx| {
+            tab.replace_and_mark_text_in_range(None, text, None, window, cx);
+        });
+    });
+    cx.run_until_parked();
+}
+
+/// いちばん新しいセッションの、最初のタブの本文とカーソル
+fn first_tab_written(host: &MemoryHost) -> (Option<SessionText>, usize) {
+    let session = host.last_session().expect("the session is written");
+    (session.tabs[0].text.clone(), session.tabs[0].cursor)
+}
+
+/// IME の変換中に書くセッションには、確定した文字だけを残す（カーソルは変換を始めた所）。変換中の文字のまま確定したら、
+/// その文字も残す
+#[gpui_kit::test]
+fn the_session_has_only_the_committed_text_while_composing(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "alpha\n"));
+    let tabs = vec![file(1, "/w/a.txt")];
+    let (workspace, cx) = open_with(cx, &host, Some(session(tabs, 1)), without_vim());
+    input(cx, "X");
+    compose(&workspace, cx, "に");
+    compose(&workspace, cx, "にほ");
+    wait_for_persist(cx);
+    assert_eq!(
+        first_tab_written(&host),
+        (Some(SessionText::from("Xalpha\n")), 1)
+    );
+    let tab = selected_tab(&workspace, cx);
+    cx.update(|window, cx| tab.update(cx, |tab, cx| tab.unmark_text(window, cx)));
+    wait_for_persist(cx);
+    assert_eq!(
+        first_tab_written(&host),
+        (Some(SessionText::from("Xにほalpha\n")), 7)
+    );
+}
+
+/// 変換中に終了しても、セッションには確定した文字だけを残す
+#[gpui_kit::test]
+fn quitting_while_composing_keeps_only_the_committed_text(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "alpha\n"));
+    let tabs = vec![file(1, "/w/a.txt")];
+    let (workspace, cx) = open_with(cx, &host, Some(session(tabs, 1)), without_vim());
+    input(cx, "X");
+    compose(&workspace, cx, "にほ");
+    cx.update(|_, cx| workspace.update(cx, |workspace, cx| workspace.persist_now(cx)));
+    assert_eq!(
+        first_tab_written(&host),
+        (Some(SessionText::from("Xalpha\n")), 1)
+    );
 }
