@@ -109,6 +109,8 @@
 //!
 //! - マクロの中で、コマンドラインを Esc で閉じる（[`Skip::EscapeOnCommandLineInMacro`]）
 //! - `Ctrl-O` のあとの検索が、オフセットで最後の行の行末へ出る（[`Skip::SearchPastTheEndInCtrlO`]）
+//! - 1 つの入力で、`Ctrl-O` のあとに `".` を貼り、もう一度 `Ctrl-O` を打ったあとの `".`
+//!   （[`Skip::DotRegisterAfterPutInCtrlO`]）
 //! - 打つモードで編集のキーを打ったあとの `".`（[`Skip::EditingKeyInDotRegister`]）と、自動の字下げのあとの
 //!   `Ctrl-R -`（[`Skip::BlankPastedAfterAutoIndent`]）
 //! - 行末まで伸ばした矩形の Visual の `*` `#`（[`Skip::StarOnBlockToLineEnd`]）
@@ -396,6 +398,10 @@ enum Skip {
     /// 動きとして当てる（`d:1,2s/a/x/<CR>` は置換してから、動いた所までを消す）。zz はオペレータのあとの `:` を
     /// 受けず、オペレータを捨てて残りのキーをコマンドとして読む（仮）
     OperatorThenExCommand,
+    /// 1 つの入力で、`Ctrl-O` のあとに `".` を貼り（`p` `P`）、もう一度 `Ctrl-O` を打ったあとの `".` と `.`。Neovim は
+    /// 2 回目の `Ctrl-O` のあとに打ったキーも文字として `".` に入れ（`i1<C-o>".P<C-o>l<Esc>` の `".` は `l`）、あとの
+    /// 入力のあとにも残ることがある。zz は打った文字だけを覚える。Neovim の癖として合わせない（仮）
+    DotRegisterAfterPutInCtrlO,
     /// オペレータのあとに `gI` を打つ（失敗した `gn` のあとの `d` が待ったままのときなど）。Neovim は行頭へ動いてから
     /// オペレータを捨て、zz は動かずに捨てる（仮）
     OperatorThenLineStartInsert,
@@ -559,6 +565,7 @@ impl Skip {
         Self::NormalRangeFollowsLines,
         Self::EmptyMatchSearch,
         Self::OperatorThenExCommand,
+        Self::DotRegisterAfterPutInCtrlO,
         Self::OperatorThenLineStartInsert,
         Self::SubstituteWithoutPattern,
         Self::StarInsideLongerWord,
@@ -2292,6 +2299,8 @@ struct Watch {
     context_at_operator: Option<Mark>,
     /// 流しているマクロのキー（[`Self::after_key`] で見る）
     played: Option<Vec<crate::key::KeyInput>>,
+    /// `Ctrl-O` のあとに `".` を貼ったか（[`Skip::DotRegisterAfterPutInCtrlO`]）
+    dot_put_in_pause: DotPutInPause,
     /// 打つモードで `Ctrl-W` か `Ctrl-U` を打った（マクロの中でも。[`Skip::UndoAfterCut`]）
     cut: bool,
     /// 今の Visual で、前へ進む語の動きか画面の行の動きが失敗した（[`Skip::FailedMotionInVisualThenDot`]）
@@ -2412,6 +2421,17 @@ enum PasteAfterArrow {
     Arrow,
     /// そのあと、そのまま入れた
     Pasted,
+}
+
+/// `Ctrl-O` のあとに `".` を貼ったか（[`Skip::DotRegisterAfterPutInCtrlO`]）
+#[derive(Default, Clone, Copy, PartialEq, Eq)]
+enum DotPutInPause {
+    #[default]
+    No,
+    /// 今の入力で貼った
+    Put,
+    /// そのあと、同じ入力でもう一度 `Ctrl-O` を打った（Neovim の `".` は zz と違ったまま）
+    PausedAgain,
 }
 
 impl Watch {
@@ -2857,6 +2877,9 @@ impl Watch {
                 self.editing_in_dot = std::mem::take(&mut self.editing_in_insert) || kept;
             }
             (_, Mode::Typing(_)) => {
+                if !before.paused && self.dot_put_in_pause == DotPutInPause::Put {
+                    self.dot_put_in_pause = DotPutInPause::No;
+                }
                 self.editing_in_insert = false;
                 self.erased_in_counted = false;
                 self.moved_in_counted = false;
@@ -2871,6 +2894,10 @@ impl Watch {
         self.note(
             Skip::EditingKeyInDotRegister,
             name == '.' && self.editing_in_dot,
+        );
+        self.note(
+            Skip::DotRegisterAfterPutInCtrlO,
+            name == '.' && self.dot_put_in_pause == DotPutInPause::PausedAgain,
         );
         self.note(
             Skip::StarPatternRegister,
@@ -3285,6 +3312,14 @@ impl Watch {
             command.register == Some(RegisterName::ReadOnly('.')) && self.editing_in_dot,
         );
         let paused = vim.vim.resume != Resume::No;
+        let reads_dot = command.register == Some(RegisterName::ReadOnly('.'));
+        self.note(
+            Skip::DotRegisterAfterPutInCtrlO,
+            reads_dot && self.dot_put_in_pause == DotPutInPause::PausedAgain,
+        );
+        if reads_dot && paused {
+            self.dot_put_in_pause = DotPutInPause::Put;
+        }
         let past =
             matches!(command.kind, CommandKind::Put(put) if put.cursor == PutCursor::PastText);
         let empty = vim.vim.memory.last_inserted.is_empty();
@@ -3306,6 +3341,9 @@ impl Watch {
         let Resume::After { at, .. } = vim.vim.resume else {
             return;
         };
+        if self.dot_put_in_pause == DotPutInPause::Put {
+            self.dot_put_in_pause = DotPutInPause::PausedAgain;
+        }
         let text = VimText::new(vim.buffer.text());
         let line = text.line(vim.vim.cursor);
         let range = text.line_range(line);
@@ -3348,6 +3386,10 @@ impl Watch {
             self.note(skip, true);
         }
         self.note(Skip::DotInCtrlO, self.pause_cut);
+        self.note(
+            Skip::DotRegisterAfterPutInCtrlO,
+            self.dot_put_in_pause == DotPutInPause::PausedAgain,
+        );
         let register_changed = self
             .last_change_pasted
             .iter()
@@ -4611,6 +4653,11 @@ const SKIP_CASES: &[(Skip, &str, &str)] = &[
     ),
     (Skip::EmptyMatchSearch, "|a\nb\n", ":s/^/x/<CR>n"),
     (Skip::OperatorThenLineStartInsert, "  a|b\n", "dgI"),
+    (
+        Skip::DotRegisterAfterPutInCtrlO,
+        "ab|cd efg\n",
+        "i1<C-o>\".P<C-o>l<Esc>\".P",
+    ),
     (Skip::OperatorThenExCommand, "|a\nb\n", "d:1,2s/a/x/<CR>"),
     (
         Skip::SubstituteWithoutPattern,
