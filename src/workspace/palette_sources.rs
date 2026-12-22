@@ -194,7 +194,7 @@ impl Workspace {
             Some(TabContent::Text(tab)) if tab.read(cx).path() == Some(path) => {
                 tab.update(cx, |tab, cx| tab.returned(window, cx));
             }
-            Some(TabContent::Text(_) | TabContent::Loading(_) | TabContent::Diff(_)) | None => {}
+            Some(TabContent::Text(_) | TabContent::Diff(_)) | None => {}
         }
     }
 

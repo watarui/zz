@@ -150,7 +150,8 @@ impl Workspace {
         let others = self.other_documents(cx);
         let scope = match self.selected_content() {
             Some(TabContent::Diff(_)) => palette_entries::PaletteGroupScope::Diff,
-            Some(TabContent::Text(_) | TabContent::Loading(_)) | None => {
+            // 読み込んでいるタブ（`None`）も文書
+            Some(TabContent::Text(_)) | None => {
                 palette_entries::PaletteGroupScope::Document { others: &others }
             }
         };
@@ -299,10 +300,9 @@ impl Workspace {
             PaletteScope::Themes => {
                 crate::theme::apply(&self.config, window, cx);
             }
-            // 読み込み中の表示は `:` を打てない
             PaletteScope::Files
             | PaletteScope::Everywhere
-            | PaletteScope::Ex(TabContent::Loading(_) | TabContent::Diff(_)) => {}
+            | PaletteScope::Ex(TabContent::Diff(_)) => {}
         }
         self.focus_selected(window, cx);
         cx.notify();
@@ -327,7 +327,7 @@ impl Workspace {
             TabContent::Text(tab) => {
                 tab.update(cx, |tab, cx| tab.submit_ex_palette(text, window, cx));
             }
-            TabContent::Loading(_) | TabContent::Diff(_) => {}
+            TabContent::Diff(_) => {}
         }
     }
 
@@ -343,22 +343,17 @@ impl Workspace {
             palette_entries::Run::Action(action) => {
                 window.defer(cx, move |window, cx| window.dispatch_action(action, cx));
             }
-            palette_entries::Run::Document(event) => match self.selected_content().cloned() {
-                Some(TabContent::Text(tab)) => {
+            palette_entries::Run::Document(event) => {
+                if let Some(tab) = self.text_tab_or_refuse(cx) {
                     tab.update(cx, |tab, cx| tab.send_document(event, window, cx));
                 }
-                // 読み込み中の表示は、付帯情報を変える操作をせずに読み込み中と知らせる
-                Some(TabContent::Loading(_)) => self.refuse_while_loading(cx),
-                Some(TabContent::Diff(_)) | None => {}
-            },
+            }
             palette_entries::Run::Compare(with) => self.compare(with, window, cx),
-            palette_entries::Run::File(op) => match self.selected_content().cloned() {
-                Some(TabContent::Text(tab)) => {
+            palette_entries::Run::File(op) => {
+                if let Some(tab) = self.text_tab_or_refuse(cx) {
                     tab.update(cx, |tab, cx| tab.file_op(op, window, cx));
                 }
-                Some(TabContent::Loading(_)) => self.refuse_while_loading(cx),
-                Some(TabContent::Diff(_)) | None => {}
-            },
+            }
         }
     }
 

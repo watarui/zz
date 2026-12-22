@@ -18,7 +18,7 @@ use zz_core::i18n::Message;
 use zz_core::message;
 
 use super::Workspace;
-use super::tab_slot::TabSlot;
+use super::tab_slot::{LoadingSource, TabSlot};
 use crate::host::{Answer, Definitions, Host, Loaded, UnusableReason};
 use crate::notices::Shown;
 use crate::tab_content::TabContent;
@@ -105,16 +105,19 @@ impl Workspace {
     /// 今の設定（`self.config`）を配色とすべてのタブに当てる
     pub(super) fn push_config(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         crate::theme::apply(&self.config, window, cx);
-        for content in self.all_contents() {
+        for slot in self.slots.values() {
             let config = self.config.clone();
-            match content {
-                TabContent::Text(tab) => {
-                    tab.update(cx, |tab, cx| tab.set_config(config, window, cx));
-                }
-                TabContent::Loading(view) => view.update(cx, |view, _| view.set_config(config)),
-                TabContent::Diff(view) => {
-                    view.update(cx, |view, cx| view.set_config(config, window, cx));
-                }
+            match slot {
+                TabSlot::Shown { content, .. } => match content {
+                    TabContent::Text(tab) => {
+                        tab.update(cx, |tab, cx| tab.set_config(config, window, cx));
+                    }
+                    TabContent::Diff(view) => {
+                        view.update(cx, |view, cx| view.set_config(config, window, cx));
+                    }
+                },
+                TabSlot::Loading { view, .. } => view.update(cx, |view, _| view.set_config(config)),
+                TabSlot::Deferred(_) => {}
             }
         }
         cx.notify();
@@ -173,10 +176,15 @@ impl Workspace {
         problems.extend(crate::theme::register_read(definitions.themes, cx));
         crate::languages::install(definitions.languages);
         problems.extend(definitions.problems);
-        // まだ画面を作っていないタブ（読み込んでいるタブも）には設定が届かないので、言語をここで今の定義に差し替える
+        // まだ画面を作っていないタブ（それを読み込んでいるタブも）には設定が届かないので、言語をここで今の定義に差し替える
         let languages = crate::languages::current();
         for slot in self.slots.values_mut() {
-            if let TabSlot::Deferred(deferred) | TabSlot::Loading { deferred, .. } = slot {
+            if let TabSlot::Deferred(deferred)
+            | TabSlot::Loading {
+                source: LoadingSource::Deferred { deferred, .. },
+                ..
+            } = slot
+            {
                 deferred.refresh_language(&languages);
             }
         }

@@ -40,7 +40,7 @@ fn assert_selected(workspace: &Entity<Workspace>, cx: &mut VisualTestContext, ex
         workspace.read_with(cx, |workspace, cx| match workspace.selected_content() {
             Some(TabContent::Text(_)) => (Selected::Text, 0),
             Some(TabContent::Diff(view)) => (Selected::Diff, view.read(cx).text_listings().len()),
-            Some(TabContent::Loading(_)) | None => (Selected::Other, 0),
+            None => (Selected::Other, 0),
         });
     assert_eq!(selected, expected);
     if expected == Selected::Diff {

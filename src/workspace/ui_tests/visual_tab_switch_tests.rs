@@ -63,7 +63,7 @@ fn text_tab(
         .read_with(cx, |workspace, _| {
             match workspace.content(TabId::new(id))? {
                 TabContent::Text(tab) => Some(tab.clone()),
-                TabContent::Diff(_) | TabContent::Loading(_) => None,
+                TabContent::Diff(_) => None,
             }
         })
         .expect("the tab is a text tab")

@@ -185,8 +185,7 @@ pub(super) fn write_in_batch(
             let changed = Box::new(move || report.skip(Skipped::ChangedElsewhere(title)));
             tab.write_in_batch(overwrite, changed, window, cx);
         }),
-        // 読み込み中は書かない（[`SaveVerdict::Reading`]）
-        TabContent::Loading(_) | TabContent::Diff(_) => {}
+        TabContent::Diff(_) => {}
     }
 }
 

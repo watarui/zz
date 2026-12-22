@@ -59,7 +59,7 @@ impl Workspace {
             Open::File { path, loaded, .. } => {
                 HugeLine::of(&loaded.text).map(|huge| (path.clone(), huge))
             }
-            Open::Untitled | Open::Keys(_) | Open::Restored { .. } | Open::Placeholder(_) => None,
+            Open::Untitled | Open::Keys(_) | Open::Restored { .. } => None,
         };
         let Some((path, huge)) = huge else {
             let path = file_path(&open).map(Path::to_path_buf);
@@ -112,7 +112,7 @@ impl Workspace {
                 )
             }
             // 並べるのは読んだファイルだけ
-            Open::Untitled | Open::Keys(_) | Open::Restored { .. } | Open::Placeholder(_) => (
+            Open::Untitled | Open::Keys(_) | Open::Restored { .. } => (
                 format!("Open \"{}\"?", crate::logger::name_of(&waiting.path)),
                 waiting.item.huge.detail(&Language::default()),
             ),
@@ -177,6 +177,6 @@ impl Workspace {
 fn file_path(open: &Open) -> Option<&Path> {
     match open {
         Open::File { path, .. } => Some(path),
-        Open::Untitled | Open::Keys(_) | Open::Restored { .. } | Open::Placeholder(_) => None,
+        Open::Untitled | Open::Keys(_) | Open::Restored { .. } => None,
     }
 }

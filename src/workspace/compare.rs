@@ -26,6 +26,7 @@ use zz_core::sheet::Delimiter;
 
 use super::actions::{CompareWithClipboard, CompareWithFile, CompareWithHead, CompareWithSaved};
 use super::arguments::{ArgumentRead, Outcome};
+use super::tab_slot::TabSlot;
 use super::{AfterLoad, Workspace};
 use crate::diff_view::{DiffEvent, DiffView};
 use crate::host::{FileRead, ReadAs};
@@ -52,14 +53,15 @@ impl Workspace {
     /// 選んでいるテキストのタブ（変更後）を、ほかのもの（変更前）と比べて差分ビューアを開く（差分のタブを選んで
     /// いれば何もしない）
     pub(crate) fn compare(&mut self, with: Compare, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(content) = self.selected_content() else {
-            return;
+        let content = match self.selected_slot() {
+            Some(TabSlot::Shown { content, .. }) => content,
+            // 中身がまだないので比べず、読み込み中と知らせる
+            Some(TabSlot::Loading { .. }) => {
+                self.refuse_while_loading(cx);
+                return;
+            }
+            Some(TabSlot::Deferred(_)) | None => return,
         };
-        // 読み込み中の表示（中身はまだない）は比べず、読み込み中と知らせる
-        if matches!(content, TabContent::Loading(_)) {
-            self.refuse_while_loading(cx);
-            return;
-        }
         let Some(new) = side_of(content, cx) else {
             return;
         };
@@ -105,19 +107,21 @@ impl Workspace {
                 })
                 .ok_or(Message::new("No text on the clipboard")),
             Compare::Tab(id) => {
-                // まだ画面を作っていないタブなら、裏で読み終えてから比べる（選びはしない: [`Self::compare_with_loaded`]）
-                if self.is_deferred(id) {
-                    self.load_deferred(id, AfterLoad::Compare(new), window, cx);
-                    return;
-                }
-                let Some(other) = self.content(id) else {
-                    return;
+                let other = match self.slots.get(&id) {
+                    Some(TabSlot::Shown { content, .. }) => content,
+                    // まだ画面を作っていないタブなら、裏で読み終えてから比べる（選びはしない:
+                    // [`Self::compare_with_loaded`]）
+                    Some(TabSlot::Deferred(_)) => {
+                        self.load_deferred(id, AfterLoad::Compare(new), window, cx);
+                        return;
+                    }
+                    // 読んでいる途中のタブとは比べない
+                    Some(TabSlot::Loading { .. }) => {
+                        self.show_error(&DocumentNotice::FileLoading.message(), cx);
+                        return;
+                    }
+                    None => return,
                 };
-                // 読んでいる途中のタブ（読み込み中の表示）とは比べない
-                if matches!(other, TabContent::Loading(_)) {
-                    self.show_error(&DocumentNotice::FileLoading.message(), cx);
-                    return;
-                }
                 // 差分のタブは比べる相手に並べない
                 let Some(side) = side_of(other, cx) else {
                     return;
@@ -469,7 +473,7 @@ impl Workspace {
     pub(crate) fn selected_diff(&self) -> Option<&Entity<DiffView>> {
         match self.selected_content()? {
             TabContent::Diff(view) => Some(view),
-            TabContent::Text(_) | TabContent::Loading(_) => None,
+            TabContent::Text(_) => None,
         }
     }
 
@@ -534,8 +538,8 @@ impl Compared {
     }
 }
 
-/// タブの今の中身（保存前の変更も含む）。区切り文字は、タブの今の言語のもの。読み込み中の表示（中身はまだない）と
-/// 差分のタブは比べる片側にしない（`None`）
+/// タブの今の中身（保存前の変更も含む）。区切り文字は、タブの今の言語のもの。差分のタブは比べる片側にしない
+/// （`None`）
 fn side_of(content: &TabContent, cx: &App) -> Option<Compared> {
     match content {
         TabContent::Text(tab) => {
@@ -550,7 +554,7 @@ fn side_of(content: &TabContent, cx: &App) -> Option<Compared> {
                 encoding: Some(encoding),
             })
         }
-        TabContent::Loading(_) | TabContent::Diff(_) => None,
+        TabContent::Diff(_) => None,
     }
 }
 

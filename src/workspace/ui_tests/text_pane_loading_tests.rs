@@ -50,9 +50,9 @@ fn kind(workspace: &Entity<Workspace>, cx: &mut VisualTestContext, id: u128) -> 
         let slot = workspace.slots.get(&TabId::new(id))?;
         Some(match slot {
             TabSlot::Deferred(_) => Kind::NotYetCreated,
-            TabSlot::Shown { content, .. } | TabSlot::Loading { content, .. } => match content {
+            TabSlot::Loading { .. } => Kind::Loading,
+            TabSlot::Shown { content, .. } => match content {
                 TabContent::Text(_) => Kind::Text,
-                TabContent::Loading(_) => Kind::Loading,
                 TabContent::Diff(_) => Kind::Diff,
             },
         })
@@ -70,7 +70,7 @@ fn text_of(workspace: &Entity<Workspace>, cx: &mut VisualTestContext, id: u128) 
     workspace.read_with(cx, |workspace, cx| {
         match workspace.content(TabId::new(id))? {
             TabContent::Text(tab) => Some(tab.read(cx).text()),
-            TabContent::Loading(_) | TabContent::Diff(_) => None,
+            TabContent::Diff(_) => None,
         }
     })
 }
@@ -86,13 +86,13 @@ fn selected_loading(
     workspace: &Entity<Workspace>,
     cx: &mut VisualTestContext,
 ) -> Option<(Option<FileWork>, Option<String>)> {
-    workspace.read_with(cx, |workspace, cx| match workspace.selected_content()? {
-        TabContent::Loading(view) => {
+    workspace.read_with(cx, |workspace, cx| match workspace.selected_slot()? {
+        TabSlot::Loading { view, .. } => {
             let view = view.read(cx);
             let notice = view.shown_notice().map(|(text, _)| text.to_string());
             Some((view.file_work(), notice))
         }
-        TabContent::Text(_) | TabContent::Diff(_) => None,
+        TabSlot::Shown { .. } | TabSlot::Deferred(_) => None,
     })
 }
 

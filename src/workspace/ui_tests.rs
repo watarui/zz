@@ -51,6 +51,7 @@ use zz_core::cli::Launch;
 use zz_core::config::{AppConfig, KeyStyle};
 
 use super::palette_control::PaletteScope;
+use super::tab_slot::TabSlot;
 use super::{Remembered, Workspace};
 use crate::actions::{CloseOtherTabs, CloseTab, NewTab, TogglePin};
 use crate::diff_view::DiffView;
@@ -265,7 +266,7 @@ fn selected_document_text(
 ) -> Option<String> {
     workspace.read_with(cx, |workspace, cx| match workspace.selected_content()? {
         TabContent::Text(tab) => Some(tab.read(cx).text()),
-        TabContent::Diff(_) | TabContent::Loading(_) => None,
+        TabContent::Diff(_) => None,
     })
 }
 
@@ -274,15 +275,17 @@ fn selected_file_work(
     workspace: &Entity<Workspace>,
     cx: &mut VisualTestContext,
 ) -> Option<zz_core::app::document::FileWork> {
-    workspace.read_with(cx, |workspace, cx| {
-        workspace.selected_content()?.file_work(cx)
+    workspace.read_with(cx, |workspace, cx| match workspace.selected_slot()? {
+        TabSlot::Shown { content, .. } => content.file_work(cx),
+        TabSlot::Loading { view, .. } => view.read(cx).file_work(),
+        TabSlot::Deferred(_) => None,
     })
 }
 
 /// 選んでいるタブが、読み込み中の表示（`LoadingView`）か
 fn selected_is_loading(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> bool {
     workspace.read_with(cx, |workspace, _| {
-        matches!(workspace.selected_content(), Some(TabContent::Loading(_)))
+        matches!(workspace.selected_slot(), Some(TabSlot::Loading { .. }))
     })
 }
 
@@ -290,20 +293,27 @@ fn selected_is_loading(workspace: &Entity<Workspace>, cx: &mut VisualTestContext
 fn selected_cursor(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Option<usize> {
     workspace.read_with(cx, |workspace, cx| match workspace.selected_content()? {
         TabContent::Text(tab) => Some(tab.read(cx).text_cursor()),
-        TabContent::Diff(_) | TabContent::Loading(_) => None,
+        TabContent::Diff(_) => None,
     })
 }
 
 /// 選んでいるタブのステータスバーに出ている知らせ（テキストのタブは本文の画面で打っているコマンドラインも。差分の
 /// タブは `None`）
 fn selected_notice(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Option<String> {
-    workspace.read_with(cx, |workspace, cx| match workspace.selected_content()? {
-        TabContent::Text(tab) => tab.read(cx).message(),
-        TabContent::Loading(view) => view
+    workspace.read_with(cx, |workspace, cx| match workspace.selected_slot()? {
+        TabSlot::Shown {
+            content: TabContent::Text(tab),
+            ..
+        } => tab.read(cx).message(),
+        TabSlot::Loading { view, .. } => view
             .read(cx)
             .shown_notice()
             .map(|(text, _)| text.to_string()),
-        TabContent::Diff(_) => None,
+        TabSlot::Shown {
+            content: TabContent::Diff(_),
+            ..
+        }
+        | TabSlot::Deferred(_) => None,
     })
 }
 
@@ -314,7 +324,7 @@ fn selected_diff(
 ) -> Option<Entity<DiffView>> {
     workspace.read_with(cx, |workspace, _| match workspace.selected_content()? {
         TabContent::Diff(view) => Some(view.clone()),
-        TabContent::Text(_) | TabContent::Loading(_) => None,
+        TabContent::Text(_) => None,
     })
 }
 

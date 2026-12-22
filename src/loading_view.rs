@@ -9,8 +9,8 @@
 //! 打ったものを受けないのは、受けると、読み込み中に変えた値を読んだ結果と合わせる規則・読み込みの番号の照合・
 //! 知らせの保留が要るため。
 //!
-//! タブの名前・閉じる前の確認・`:wa` で書くか・セッションに残すものは、仮の付帯情報（パスで決めた言語。戻したタブ
-//! なら残したもの。中身は空で、開く読み込みの途中）から答える。
+//! ファイルを開く途中の、タブの名前・閉じる前の確認・セッションに残すものは、仮の付帯情報（パスで決めた言語。中身は
+//! 空で、開く読み込みの途中）から答える。戻したタブを読む途中は、ウインドウが後回しのタブの中身から答える。
 
 use std::path::Path;
 use std::sync::Arc;
@@ -21,14 +21,13 @@ use gpui_kit::{
     Styled as _, TestSupportExt as _, Window, div, px, rems,
 };
 use zz_core::app::document::{
-    Access, Changes, CloseCheck, Document, DocumentEvent, FileWork, ReadTicket, SaveForce,
-    SaveVerdict, Snapshot, TabName,
+    Access, Changes, CloseCheck, Document, DocumentEvent, ReadTicket, Snapshot, TabName,
 };
 use zz_core::app::status_notice::Severity;
 use zz_core::config::AppConfig;
 use zz_core::text::StringText;
 
-use crate::host::{Host, SessionText};
+use crate::host::Host;
 use crate::notices::{Notices, Shown};
 
 /// 読み込み中であることを出す要素の ID（テキストのタブのステータスバーで、裏のスレッドの読み書きを出す要素と同じ ID）
@@ -94,11 +93,6 @@ impl LoadingView {
         self.document.access() == Access::ReadOnly
     }
 
-    /// `:wa` で書くか（読み込みの途中なので書かない: [`SaveVerdict::Reading`]）
-    pub fn judge_save(&self, force: SaveForce) -> SaveVerdict {
-        self.document.judge_save(force)
-    }
-
     /// 閉じる前に確かめるか（中身はまだないので、空の中身で答える）
     pub fn close_check(&self) -> CloseCheck {
         self.document.close_check(&StringText::new(""))
@@ -109,18 +103,18 @@ impl LoadingView {
         self.document.remembers_as_recent()
     }
 
-    /// 裏のスレッドでしている読み書き（読み込み中）
-    pub fn file_work(&self) -> Option<FileWork> {
+    /// 裏のスレッドでしている読み書き（読み込み中。テストで確かめる）
+    #[cfg(test)]
+    pub fn file_work(&self) -> Option<zz_core::app::document::FileWork> {
         self.document.file_work()
     }
 
-    /// セッションに残す中身（付帯情報・本文・カーソル）。本文は持たない（中身はまだない）ので、ファイルを開く途中
-    /// なら保存済みのファイルのタブとして残り、次に戻すときに読み直す。戻したタブを読む途中は、ウインドウが後回しの
-    /// タブの中身から答える（ここには尋ねない）。セッションに残さないタブは `None`
-    pub fn session_parts(&self) -> Option<(Snapshot, Option<SessionText>, usize)> {
+    /// セッションに残す付帯情報。本文は持たない（中身はまだない）ので、保存済みのファイルのタブとして残り、次に戻す
+    /// ときに読み直す。セッションに残さないタブは `None`
+    pub fn session_snapshot(&self) -> Option<Snapshot> {
         self.document
             .keeps_in_session()
-            .then(|| (self.document.snapshot(), None, 0))
+            .then(|| self.document.snapshot())
     }
 
     /// このタブを選んだ: フォーカスを置く（キーは受けないが、アプリのコマンドはウインドウに届く）
