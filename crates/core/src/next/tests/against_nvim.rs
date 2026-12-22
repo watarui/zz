@@ -152,7 +152,7 @@ use std::time::{Duration, Instant};
 use crate::config::ClipboardSync;
 use crate::next::command::{
     BlockReach, Command, CommandKind, Count, InsertAt, MarkName, Motion, ObjectKind, Operation,
-    Operator, PutCursor, RegisterName, Replay, Scope, Target, TextObject, VisualKind, Way,
+    Operator, PutCursor, PutSide, RegisterName, Replay, Scope, Target, TextObject, VisualKind, Way,
 };
 use crate::next::harness::Harness;
 use crate::next::machine::Taken;
@@ -241,9 +241,9 @@ enum Skip {
     /// `ab` の前に貼ると ` ab`）。zz のレジスタは行の中身だけを持ち、いちばん広い行までしか埋めない。違ってよいかは
     /// 決めていない
     BlockWiderThanItsRows,
-    /// 矩形の左端に届かない行がある矩形を写して（`y` `Y`）貼る。Neovim はその行を矩形の幅の空白として写し、zz は
-    /// 空の行として写す。違ってよいかは決めていない（行末まで（`$`）の矩形では、違ってよいと決めている）
-    BlockYankOverShortLines,
+    /// 矩形の左端に届かない行がある矩形をレジスタに取って（`y` `d` `c` と、Visual の `p` `gp` `gP`）貼る。Neovim は
+    /// その行を矩形の幅の空白として取り、zz は空の行として取る。違ってよいかは決めていない（行末まで（`$`）の矩形では、違ってよいと決めている）
+    BlockTakenOverShortLines,
     /// 打つモードのキー（Space・Backspace・Delete・Tab・矢印・Home・End・`Ctrl-W` `Ctrl-U` `Ctrl-T` `Ctrl-D`
     /// `Ctrl-Y`）を、打つモードの外でコマンドとして打つ（打つモードに入るコマンドが失敗したとき）。zz の Normal の
     /// Space と Backspace は行頭・行末で止まり（2a で決めた違い）、ほかは画面の動き・窓のコマンドか、zz が受けない
@@ -513,7 +513,7 @@ impl Skip {
         Self::NumberPastTheSelectionAfterDollar,
         Self::BlockToLineEndPut,
         Self::BlockWiderThanItsRows,
-        Self::BlockYankOverShortLines,
+        Self::BlockTakenOverShortLines,
         Self::TypingKeyOutsideTyping,
         Self::ArrowThenDot,
         Self::RegisterThenDot,
@@ -2266,7 +2266,7 @@ struct Watch {
     /// 行を足す・消す・2 行以上を変える編集のときに、ジャンプリストに位置があった
     jumps_moved: bool,
     /// Neovim と形の違う矩形のレジスタを取ったかもしれない（あとの `p` `P` を比べない見分け。
-    /// [`Skip::BlockToLineEndPut`] [`Skip::BlockWiderThanItsRows`] [`Skip::BlockYankOverShortLines`]）
+    /// [`Skip::BlockToLineEndPut`] [`Skip::BlockWiderThanItsRows`] [`Skip::BlockTakenOverShortLines`]）
     block_taken: Option<Skip>,
     /// 今の打つモードで、`.` が Neovim と違ってよいキーを打った（[`Skip::ArrowThenDot`] など）
     typing_skip: Option<Skip>,
@@ -3194,8 +3194,8 @@ impl Watch {
                 block_wider_than_its_rows(vim, command),
             ),
             (
-                Skip::BlockYankOverShortLines,
-                block_yank_over_short_lines(vim, command),
+                Skip::BlockTakenOverShortLines,
+                block_taken_over_short_lines(vim, command),
             ),
         ]
         .into_iter()
@@ -4278,15 +4278,23 @@ fn block_wider_than_its_rows(vim: &Harness, command: &Command) -> bool {
     widest < right + 1 - left
 }
 
-/// 次のコマンドが、左端に届かない行がある矩形の選択を写す（[`Skip::BlockYankOverShortLines`]）
-fn block_yank_over_short_lines(vim: &Harness, command: &Command) -> bool {
+/// 次のコマンドが、左端に届かない行がある矩形の選択をレジスタに取る（[`Skip::BlockTakenOverShortLines`]）
+fn block_taken_over_short_lines(vim: &Harness, command: &Command) -> bool {
     let Some(visual) = vim.vim.visual() else {
         return false;
     };
-    let CommandKind::Operate(Operation { operator, .. }) = command.kind else {
-        return false;
+    let takes = match command.kind {
+        CommandKind::Operate(Operation { operator, .. }) => {
+            matches!(
+                operator,
+                Operator::Yank | Operator::Delete | Operator::Change
+            )
+        }
+        // Visual の `P` は、置き換えた選択をレジスタに入れない
+        CommandKind::Put(put) => put.side == PutSide::After || put.cursor == PutCursor::PastText,
+        _ => false,
     };
-    if visual.kind != VisualKind::Block || operator != Operator::Yank {
+    if visual.kind != VisualKind::Block || !takes {
         return false;
     }
     let text = VimText::new(vim.buffer.text());
@@ -4538,7 +4546,7 @@ const SKIP_CASES: &[(Skip, &str, &str)] = &[
     ),
     (Skip::BlockToLineEndPut, "|ab\nc\nde\n", "<C-v>jj$yp"),
     (Skip::BlockWiderThanItsRows, "|\nab\n", "<C-v>yjP"),
-    (Skip::BlockYankOverShortLines, "a|b\n\ncd\n", "<C-v>jjyP"),
+    (Skip::BlockTakenOverShortLines, "a|b\n\ncd\n", "<C-v>jjyP"),
     (Skip::TypingKeyOutsideTyping, "|ab\n", "<BS>"),
     (Skip::ArrowThenDot, "|ab\n", "ix<Left>y<Esc>."),
     (Skip::RegisterThenDot, "|ab\n", "i<C-r>\"<Esc>lyl."),
@@ -4737,6 +4745,14 @@ fn a_dot_reselecting_a_bracket_object_past_the_line() {
         skip_of("a\n|x (b)\n", "vi(~k."),
         Some(Skip::BracketObjectPastTheLine)
     );
+}
+
+/// 矩形を貼るもので置き換えても、左端に届かない行がレジスタに入る（Neovim は要らない）
+#[test]
+fn a_block_replaced_by_a_put_is_taken_over_short_lines() {
+    let skip = Some(Skip::BlockTakenOverShortLines);
+    assert_eq!(skip_of("abc\n\nx|b\n", "<C-v>kkgPgP"), skip);
+    assert_eq!(skip_of("abc\n\nx|b\n", "<C-v>kkPP"), None);
 }
 
 /// 見つからない `n` も、失敗したモーション（Neovim は要らない）
