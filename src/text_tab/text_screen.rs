@@ -1,4 +1,4 @@
-//! テキストの画面（[`TextView`]）: 本文の画面（[`TextPane`]）と、それを見せるためだけの状態。
+//! テキストの画面（[`TextScreen`]）: 本文の画面（[`TextPane`]）と、それを見せるためだけの状態。
 //!
 //! 文書の側（テキスト・Vim・付帯情報・保存）は [`super::TextTab`] が持ち、ここは文書を持たない。表・プレビューを
 //! 見せている間も捨てない（その上に見せるものを替えるだけ。[`super::body`]）。
@@ -14,7 +14,7 @@ use super::mouse::Pressed;
 use crate::text_pane::{Highlight, PaintedMatches, TextPane};
 
 /// テキストの画面
-pub(super) struct TextView {
+pub(super) struct TextScreen {
     pane: Entity<TextPane>,
     /// 本文の画面に最後に渡したテキストの世代（変わったら、測ったものを捨てて描き直してもらう。変換中の文字でも
     /// 変わる）
@@ -25,7 +25,7 @@ pub(super) struct TextView {
     search_scroll: Option<Scroll>,
 }
 
-impl TextView {
+impl TextScreen {
     /// 本文の画面 `pane`（`editor` のテキストは、まだ渡していない）から作る
     pub(super) fn new(pane: Entity<TextPane>, editor: &Editor) -> Self {
         Self {

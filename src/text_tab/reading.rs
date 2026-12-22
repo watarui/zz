@@ -404,7 +404,7 @@ impl TextTab {
                     self.show_text(cx);
                     // 変更箇所の印の保存済みの中身を、読んだ中身にする（保存済みの中身と比べていれば比べ直す）
                     let read = self.editor.text().clone();
-                    self.text_view
+                    self.text_screen
                         .pane()
                         .update(cx, |pane, cx| pane.saved_changed(read, cx));
                 }
@@ -417,7 +417,8 @@ impl TextTab {
                     reveal = true;
                 }
                 DocumentEffect::CenterCursorLine => {
-                    self.text_view.place_cursor_line(ScreenPosition::Center, cx);
+                    self.text_screen
+                        .place_cursor_line(ScreenPosition::Center, cx);
                 }
                 DocumentEffect::ReadAgain { disk, ticket } => {
                     self.read_again(disk, ticket, window, cx);
@@ -441,12 +442,12 @@ impl TextTab {
         self.sync_body(window, cx);
         self.show_selections(cx);
         if reveal {
-            self.text_view
+            self.text_screen
                 .pane()
                 .update(cx, super::TextPane::reveal_cursor);
         }
         let options = self.pane_options();
-        self.text_view
+        self.text_screen
             .pane()
             .update(cx, |pane, cx| pane.set_options(options, cx));
         cx.notify();

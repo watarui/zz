@@ -71,7 +71,7 @@ impl TextTab {
             return;
         }
         let starts = if self.shows_marked_text() {
-            self.text_view
+            self.text_screen
                 .pane()
                 .update(cx, |pane, _| pane.change_starts())
         } else {
@@ -118,7 +118,8 @@ impl TextTab {
             cx.notify();
             return;
         }
-        let Some(Restoration { range, text }) = self.text_view.pane().read(cx).restoration(target)
+        let Some(Restoration { range, text }) =
+            self.text_screen.pane().read(cx).restoration(target)
         else {
             log::debug!("change_marks.revert_refused reason=no_mark");
             if matches!(target, MarkTarget::CursorLine(_)) {
@@ -162,7 +163,7 @@ impl TextTab {
             return;
         }
         match self
-            .text_view
+            .text_screen
             .pane()
             .read(cx)
             .mark_press(action.row, action.half)
@@ -207,7 +208,7 @@ impl TextTab {
                         None
                     }
                 };
-                this.text_view
+                this.text_screen
                     .pane()
                     .update(cx, |pane, cx| pane.base_read(ticket, saved, cx));
             });

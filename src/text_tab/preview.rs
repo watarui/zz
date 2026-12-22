@@ -5,7 +5,7 @@
 //! メニュー・パレット・ショートカット・`<Leader>m`）と `:set preview`。Markdown でなければ知らせるだけ。
 //!
 //! - 本文の画面はプレビューの下に描いたままにし、フォーカスもそこに置く（キーはテキストのタブが横取りして、
-//!   プレビューのキーに回す。マウスで文字を選ぶと、gpui-component の `TextView` が自分の中にフォーカスを取るが、
+//!   プレビューのキーに回す。マウスで文字を選ぶと、gpui-base の `TextView` が自分の中にフォーカスを取るが、
 //!   どちらでも回す）。
 //!   Vim のコマンドライン（`:`）を打っている間だけ、キーを Core に渡す
 //! - プレビューの間は、Core の付帯情報がテキストを変える操作を止める（読み取り専用のタブと同じ `Editing::Blocked`）
@@ -82,7 +82,7 @@ impl TextTab {
         // カーソルの行を、本文の画面で見えていた高さに見せる（まだ描いていなければ一番上に）
         let line = self.editor.text().line_of(self.editor.shown_cursor());
         let height = self
-            .text_view
+            .text_screen
             .pane()
             .read(cx)
             .cursor_top()
@@ -117,7 +117,7 @@ impl TextTab {
         }
         // プレビューの中にフォーカスがあったら（マウスで選んでいた）、本文の画面に戻す
         if focused {
-            self.text_view.focus(window, cx);
+            self.text_screen.focus(window, cx);
         }
     }
 
@@ -150,7 +150,7 @@ impl TextTab {
         let requests = self.editor.select(&Selections::cursor(offset));
         self.show_changes(cx);
         self.run_requests(requests, window, cx);
-        self.text_view.place_cursor_line(position, cx);
+        self.text_screen.place_cursor_line(position, cx);
     }
 
     /// テキストが変わったら（読み直したときなど）、プレビューも描き直す
@@ -294,7 +294,7 @@ impl TextTab {
                 PreviewFindEffect::EditRefused => {
                     self.preview_clip(PreviewClip::Refuse, cx);
                 }
-                PreviewFindEffect::FocusText => self.text_view.focus(window, cx),
+                PreviewFindEffect::FocusText => self.text_screen.focus(window, cx),
                 PreviewFindEffect::Notify(notice) => {
                     self.set_notice(Shown::of(&notice));
                 }

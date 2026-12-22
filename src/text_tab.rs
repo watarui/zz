@@ -6,7 +6,7 @@
 //! 実行する（[`effects`]）。ファイル・無題のタブ・キーの一覧・差分の一覧は、どれもこれで開く（作るのはウインドウ）。
 //! 保存・ほかで書き換えられたときの読み直し・`:e!` は [`saving`]・[`reading`]。`:r`・外部コマンドは [`ex`]。
 //!
-//! テキストの画面（本文の画面と、それだけの状態）は [`text_view`]。本文の場所には、その上に重ねたプレビュー
+//! テキストの画面（本文の画面と、それだけの状態）は [`text_screen`]。本文の場所には、その上に重ねたプレビュー
 //! （[`preview`]。言語が Markdown のとき）か、代わりの表（[`table`]。CSV / TSV のとき）も出せる。どれを出しているかと、
 //! それで変わることは [`body`]。
 //!
@@ -37,7 +37,7 @@ mod scene_points;
 mod status_bar;
 mod table;
 mod text_copy;
-mod text_view;
+mod text_screen;
 
 use std::sync::Arc;
 use std::time::Instant;
@@ -75,7 +75,7 @@ pub struct TextTab {
     editor: Editor,
     document: Document,
     /// テキストの画面（表・プレビューを見せている間も持つ）
-    text_view: text_view::TextView,
+    text_screen: text_screen::TextScreen,
     config: AppConfig,
     /// 付帯情報に最後に渡したテキストの版（保存していない変更の印に使う）
     shown: Revision,
@@ -248,14 +248,14 @@ impl TextTab {
             cx.observe_global_in::<gpui_kit::component::Theme>(window, |this, window, cx| {
                 let language = this.document.language().clone();
                 let highlight = Highlight::from(this.document.highlights());
-                this.text_view
+                this.text_screen
                     .pane()
                     .update(cx, |pane, cx| pane.theme_changed(&language, highlight, cx));
                 this.sync_preview(window, cx);
             });
         let mut this = Self {
             shown: editor.revision(),
-            text_view: text_view::TextView::new(pane, &editor),
+            text_screen: text_screen::TextScreen::new(pane, &editor),
             editor,
             document,
             config,
@@ -296,7 +296,7 @@ impl TextTab {
             this.notice(notice);
         }
         // 残したいちばん上の行から描き、そこからカーソルが見えなければ見える所までスクロールする
-        this.text_view.pane().update(cx, |pane, cx| {
+        this.text_screen.pane().update(cx, |pane, cx| {
             pane.scroll_to_line(top_line, cx);
             pane.reveal_cursor(cx);
         });
@@ -384,7 +384,7 @@ impl TextTab {
     /// セッションに残す本文（Rope の clone。版を添える）
     fn session_text(&self) -> SessionText {
         let version = TextVersion {
-            view: self.text_view.pane().entity_id().as_u64(),
+            view: self.text_screen.pane().entity_id().as_u64(),
             generation: self.document.generation(),
         };
         SessionText::live(self.editor.text().rope().clone(), version)
@@ -397,19 +397,19 @@ impl TextTab {
 
     /// いちばん上に見えている行（セッションに残す・左右に並べた差分の一覧をそろえる）
     pub fn top_line(&self, cx: &App) -> usize {
-        self.text_view.pane().read(cx).top_line()
+        self.text_screen.pane().read(cx).top_line()
     }
 
     /// 本文の画面（差分のタブが、スクロールの知らせを受ける）
     pub(crate) fn pane(&self) -> &Entity<TextPane> {
-        self.text_view.pane()
+        self.text_screen.pane()
     }
 
     /// このタブを選んだ: 本文の画面（表で書いているセルがあればその入力欄）にフォーカスを置き、カーソルの点滅を
     /// 始めから数え直し、クリップボードを次のキーの前に読み直し、ほかで書き換えられていないかを確かめる
     pub fn on_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.focus_body(window, cx);
-        self.text_view.pane().update(cx, TextPane::restart_blink);
+        self.text_screen.pane().update(cx, TextPane::restart_blink);
         self.clipboard = ClipboardState::Unread;
         self.restart_key_guide();
         self.returned(window, cx);
@@ -449,7 +449,7 @@ impl TextTab {
             self.send_document(DocumentEvent::DefinitionReloaded(language), window, cx);
         }
         let options = self.pane_options();
-        self.text_view
+        self.text_screen
             .pane()
             .update(cx, |pane, cx| pane.set_options(options, cx));
         crate::table_pane::sync_table_settings(self, cx);
@@ -493,7 +493,7 @@ impl TextTab {
         if changed {
             self.tell_revision(revision);
         }
-        if self.text_view.is_behind(&self.editor) {
+        if self.text_screen.is_behind(&self.editor) {
             self.send_text(cx);
         }
         changed
@@ -509,20 +509,20 @@ impl TextTab {
             .handle(DocumentEvent::TextChanged(revision), &self.config);
     }
 
-    /// 今のテキストを本文の画面に渡す（[`text_view::TextView::show_text`]）。世代が変わっていれば、変わったと知らせる（[`find::TextEdited`]）
+    /// 今のテキストを本文の画面に渡す（[`text_screen::TextScreen::show_text`]）。世代が変わっていれば、変わったと知らせる（[`find::TextEdited`]）
     fn send_text(&mut self, cx: &mut Context<Self>) {
-        if self.text_view.is_behind(&self.editor) {
+        if self.text_screen.is_behind(&self.editor) {
             cx.emit(find::TextEdited);
             self.preview_text_changed(cx);
         }
-        self.text_view
+        self.text_screen
             .show_text(&mut self.editor, &self.document, cx);
     }
 
     /// Core の入口を呼ぶ前に、最後に描いた画面の見えている範囲と折り返した行の段（`H` `L` `Ctrl-F` `gj` など）と、
     /// テキストを変える操作を通すか（読み取り専用のタブなどでは止める）を渡す
     fn prepare(&mut self, cx: &App) {
-        let pane = self.text_view.pane().read(cx);
+        let pane = self.text_screen.pane().read(cx);
         self.editor.set_screen(pane.viewport(), pane.screen_rows());
         let editing = if self.document.blocks_edits() {
             Editing::Blocked
@@ -576,11 +576,11 @@ impl TextTab {
         cx.notify();
     }
 
-    /// 選択・カーソル・変換中の文字・検索の一致を、本文の画面に渡す（[`text_view::TextView::show_selections`]）
+    /// 選択・カーソル・変換中の文字・検索の一致を、本文の画面に渡す（[`text_screen::TextScreen::show_selections`]）
     fn show_selections(&mut self, cx: &mut Context<Self>) {
         let empty_last_line = self.drawn_empty_last_line();
         let matches = self.painted_matches();
-        self.text_view
+        self.text_screen
             .show_selections(&self.editor, empty_last_line, matches, cx);
     }
 
@@ -643,7 +643,7 @@ impl Render for TextTab {
         self.recover_focus(window, cx);
         // フォーカスが移るとウインドウごと描き直すので、描くたびに決めて本文の画面に渡す
         let cursor = self.cursor_display(window, cx);
-        self.text_view
+        self.text_screen
             .pane()
             .update(cx, |pane, _| pane.display_cursor(cursor));
         let status_bar = self.owns_status_bar().then(|| self.render_status_bar(cx));
@@ -683,7 +683,7 @@ impl TextTab {
     fn render_text_body(&self, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
         // IME の受け口は、描くたびに登録し直す（文字を打てるモードの間だけ。フォーカスがなければ GPUI が登録しない）
         let input = self
-            .text_view
+            .text_screen
             .focus_handle(cx)
             .filter(|_| self.takes_text_input())
             .map(|focus| (focus, cx.entity()));
@@ -709,7 +709,7 @@ impl TextTab {
             }
             KeyStyle::Vim => body,
         };
-        body.child(self.text_view.pane().clone())
+        body.child(self.text_screen.pane().clone())
             .child(input_handler)
             .children(preview)
             .into_any_element()

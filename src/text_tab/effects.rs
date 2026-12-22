@@ -24,7 +24,7 @@ impl TextTab {
     ) {
         self.show_changes(cx);
         if !requests.iter().any(scrolls_view) {
-            self.text_view.pane().update(cx, TextPane::reveal_cursor);
+            self.text_screen.pane().update(cx, TextPane::reveal_cursor);
         }
         self.run_requests(requests, window, cx);
     }
@@ -70,12 +70,12 @@ impl TextTab {
                 self.clipboard = ClipboardState::Unread;
             }
             Effect::ScrollLines(lines) => {
-                self.text_view
+                self.text_screen
                     .pane()
                     .update(cx, |pane, cx| pane.scroll_rows(lines, cx));
             }
             Effect::ScrollCursorTo(position) => {
-                self.text_view.place_cursor_line(position, cx);
+                self.text_screen.place_cursor_line(position, cx);
             }
             Effect::RunApp(command) => self.dispatch_command(command, window, cx),
             // `:` はパレット、`/` `?` は検索バーで打つ

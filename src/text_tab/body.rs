@@ -2,7 +2,7 @@
 //!
 //! 種類で答えが変わることは、できるだけここに集める（種類を足したら、ここの `match` でコンパイラが教える）。
 //! 出す・しまうのは、プレビューが [`super::preview`]、表が [`super::table`]。テキストの画面
-//! （[`super::text_view::TextView`]）は、どれを出している間もタブが持つ。
+//! （[`super::text_screen::TextScreen`]）は、どれを出している間もタブが持つ。
 
 use std::ops::Range;
 
@@ -13,7 +13,7 @@ use zz_core::vim::guide::KeyGuide;
 use zz_core::vim::keymap::Lead;
 
 use super::TextTab;
-use super::text_view::TextView;
+use super::text_screen::TextScreen;
 use crate::preview_pane::PreviewPane;
 use crate::status_parts::StatusBody;
 use crate::table_pane::{self, OpenTable, TablePane};
@@ -130,9 +130,13 @@ impl Body {
     }
 
     /// カーソルの行（本文の場所の上の端から）と、本文の場所の高さ。プレビューにはカーソルがない
-    pub(super) fn cursor_row(&self, view: &TextView, cx: &App) -> Option<(Range<Pixels>, Pixels)> {
+    pub(super) fn cursor_row(
+        &self,
+        screen: &TextScreen,
+        cx: &App,
+    ) -> Option<(Range<Pixels>, Pixels)> {
         match self {
-            Self::Text => view.pane().read(cx).cursor_row(),
+            Self::Text => screen.pane().read(cx).cursor_row(),
             Self::Table(table) => table.pane().read(cx).cursor_row(cx),
             Self::Preview(_) => None,
         }
@@ -169,7 +173,7 @@ impl TextTab {
     /// 間も下に描いたままなので、そのまま使う）
     pub(super) fn holder(&self, cx: &App) -> Option<FocusHandle> {
         match self.body {
-            Body::Text | Body::Preview(_) => self.text_view.focus_handle(cx),
+            Body::Text | Body::Preview(_) => self.text_screen.focus_handle(cx),
             Body::Table(_) => Some(self.table_focus.clone()),
         }
     }
@@ -206,7 +210,7 @@ impl TextTab {
     fn focus_is_astray(&self, window: &Window, cx: &App) -> bool {
         let hidden = match self.body {
             Body::Text | Body::Preview(_) => Some(self.table_focus.clone()),
-            Body::Table(_) => self.text_view.focus_handle(cx),
+            Body::Table(_) => self.text_screen.focus_handle(cx),
         };
         hidden.is_some_and(|focus| focus.is_focused(window))
     }

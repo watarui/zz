@@ -241,7 +241,7 @@ impl TextTab {
 
     fn render_key_guide(&self, window: &Window, cx: &App) -> Option<Div> {
         let guide = self.shown_key_guide(cx)?;
-        let row = self.body.cursor_row(&self.text_view, cx);
+        let row = self.body.cursor_row(&self.text_screen, cx);
         // カーソルの行の真ん中が下半分にあれば、上の端に出す（帯は半分より 1 行の半分だけ低いので、どちらの端でも
         // カーソルの行にかからない）
         let on_top = row

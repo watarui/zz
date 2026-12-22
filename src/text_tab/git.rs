@@ -64,7 +64,7 @@ impl GitOwner for TextTab {
 
     /// 変更箇所の印に渡す（比べる相手が HEAD か保存済みの中身かが決まる）
     fn git_read(&mut self, tracking: Tracking, cx: &mut Context<Self>) {
-        self.text_view
+        self.text_screen
             .pane()
             .update(cx, |pane, cx| pane.git_read(tracking, cx));
     }
@@ -122,7 +122,7 @@ impl TextTab {
                         None
                     }
                 };
-                this.text_view
+                this.text_screen
                     .pane()
                     .update(cx, |pane, cx| pane.base_read(ticket, head, cx));
             });

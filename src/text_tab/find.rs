@@ -50,7 +50,7 @@ impl FindBarOwner for TextTab {
         self.prepare(cx);
         let ran = crate::find_bar::run(self, event, window, cx);
         if let Moved::To(cursor) = ran.moved {
-            self.text_view.pane().update(cx, |pane, cx| match cursor {
+            self.text_screen.pane().update(cx, |pane, cx| match cursor {
                 Some(at) => pane.reveal(at, cx),
                 None => pane.reveal_cursor(cx),
             });
@@ -59,7 +59,9 @@ impl FindBarOwner for TextTab {
         // （低くなってカーソルの下の余白が欠けたら、ウインドウを低くしたときと同じく、本文の画面が見せ直す）。表を
         // 出している間は、本文の画面を描かない
         if ran.state == StateChange::Changed && self.body.shows_text() {
-            self.text_view.pane().update(cx, TextPane::fit_after_resize);
+            self.text_screen
+                .pane()
+                .update(cx, TextPane::fit_after_resize);
         }
         // 開いた・閉じたら、塗る一致が替わる（開いた・閉じただけでは選択は変わらない）
         self.show_selections(cx);
@@ -154,7 +156,7 @@ impl TextTab {
     pub(super) fn sync_find_ruler(&mut self, cx: &mut Context<Self>) {
         match self.find.ruler_matches() {
             RulerMatches::Hidden => {
-                self.text_view
+                self.text_screen
                     .pane()
                     .update(cx, |pane, cx| pane.show_ruler_matches(&[], cx));
             }
@@ -162,7 +164,7 @@ impl TextTab {
             // 今のマークと同じなら出し直さない
             RulerMatches::Counted(groups) => {
                 let shown = self
-                    .text_view
+                    .text_screen
                     .pane()
                     .update(cx, |pane, cx| pane.show_ruler_matches(groups, cx));
                 if shown {
