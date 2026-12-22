@@ -55,8 +55,8 @@
 //! - 元に戻す・やり直す（`u` `Ctrl-R`）は、最後のコマンドとしてだけ作り、テキストだけを比べる。zz は戻した変更の頭に
 //!   カーソルを置き、Neovim と違ってよいと決めている（そのあとのキーはカーソルで結果が変わる）。`Ctrl-O u` は打つ
 //!   モードの中でも作り、そのあとに打ったキーがあれば比べない（[`Skip::KeysAfterUndo`]）
-//! - 選択が 1 文字より広い Visual でのテキストオブジェクト（広げる動きを簡略にしている）。テキストオブジェクトは
-//!   Visual に入った直後にだけ打つ
+//! - 選択が 1 文字より広い Visual でのテキストオブジェクトは、よく使う重ね方（[`WIDENED`]）だけを作る。細かい
+//!   広げ方は違ってよいと決めている（[`Skip::WidenedObjectDetails`]）
 //! - 文字を読むコマンド（`f` `t` `r` `m` など。それで終わるかもしれない `.` `@` も）の直後の、Neovim の割り当て
 //!   （`]<Space>` `[<Space>` と Normal の `Y`）。文字を読むコマンドが失敗すると Neovim は割り当てを捨て、成功しても
 //!   割り当ての変更を前の変更と同じ元に戻す段に入れるので、前に `1` を付けて作る
@@ -208,6 +208,11 @@ enum Skip {
     /// 括弧のテキストオブジェクトで、カーソルを囲む組も同じ行の後ろの組もないとき（zz は失敗する。`.` でくり返した
     /// ときと、`.` が `vi(` の選択を作り直すときも）。Neovim は次の行より後ろの組を選ぶ
     BracketObjectPastTheLine,
+    /// 選択が 1 文字より広い Visual でのテキストオブジェクトのうち、違ってよいと決めた細かい広げ方: 単語が行の終わりに
+    /// 届く（Neovim は次の行へ）、開き括弧から始まる選択、広げられ
+    /// ない括弧とタグ、複数バイトの文字で終わる文字列の中身（Neovim は中身を選んでいるとみない）、`\` のある行の
+    /// 引用符、行頭の引用符から前へ広げる `i"`
+    WidenedObjectDetails,
     /// 2 つの文字列の間（行頭から数えて偶数個の引用符のあとで、後ろにも引用符がある所）で引用符のテキストオブジェクト
     /// を当てる。zz は次の文字列を、Neovim は前の文字列の閉じ側から次の引用符までを選ぶ
     QuoteBetweenStrings,
@@ -520,6 +525,7 @@ impl Skip {
         Self::WordObjectPastTheLine,
         Self::InnerWordOnEmptyLastLine,
         Self::BracketObjectPastTheLine,
+        Self::WidenedObjectDetails,
         Self::QuoteBetweenStrings,
         Self::BlockOverWideCharacters,
         Self::EmptyText,
@@ -780,6 +786,38 @@ const VISUAL_ACTIONS: &[&str] = &[
 /// 回数付きで Visual に入るキー（最後にオペレータを当てた選択の大きさに回数を掛ける）と、選択に当てる操作
 const COUNTED_VISUAL: &[&str] = &[
     "1vd", "3vd", "2Vd", "2<C-v>d", "3vy", "2v>", "1vjd", "2v<Esc>",
+];
+/// Visual でテキストオブジェクトを重ねるか、選択を広げてから当てるキー
+const WIDENED: &[&str] = &[
+    "vi\"i\"",
+    "vi\"i\"i\"",
+    "va\"a\"",
+    "va\"i\"",
+    "vi\"a\"",
+    "vi\"oi\"",
+    "vli\"",
+    "vha\"",
+    "vi'i'",
+    "vawaw",
+    "vawoaw",
+    "vhaw",
+    "vawo2aw",
+    "viwiw",
+    "viwoiw",
+    "vaWaW",
+    "vitit",
+    "vititit",
+    "vitat",
+    "vatat",
+    "vlit",
+    "vi(i(",
+    "va(a(",
+    "vlli(",
+    "vhhi(",
+    "vi{i{",
+    "va[a[",
+    "vipip",
+    "vapap",
 ];
 /// 矩形をヤンクして、行の数の違う矩形に貼るキー
 const BLOCK_OVER_BLOCK: &[&str] = &[
@@ -1194,6 +1232,9 @@ fn command(rng: &mut Rng) -> String {
         9 if rng.chance(30) => rng.pick(VISUAL_MARK_KEYS).to_string(),
         9 if rng.chance(30) => rng.pick(COUNTED_VISUAL).to_string(),
         9 if rng.chance(20) => rng.pick(BLOCK_OVER_BLOCK).to_string(),
+        9 if rng.chance(60) => {
+            format!("{}{}", rng.pick(WIDENED), rng.pick(&["d", "y", "<Esc>"]))
+        }
         9 => blank_lines_command(rng),
         10 | 11 => typing_command(rng),
         12 | 13 => search_command(rng),
@@ -3700,10 +3741,14 @@ impl Watch {
         self.note(Skip::ScreenLineStartInPlace, in_place);
     }
 
-    /// `Ctrl-O` のあとのオペレータ・`.`・マクロ・行単位の Visual で貼ったあと・行をまたいで消したあと
-    /// （[`Skip::ColumnAfterOperatorInCtrlO`] [`Skip::RegisterThenDot`] [`Skip::UndoAfterMacroLeftTyping`]
+    /// `Ctrl-O` のあとのオペレータ・`.`・マクロ・行単位の Visual で貼ったあと・行をまたいで消したあと・選択を
+    /// テキストオブジェクトで広げたあと（[`Skip::WidenedObjectDetails`] [`Skip::ColumnAfterOperatorInCtrlO`] [`Skip::RegisterThenDot`] [`Skip::UndoAfterMacroLeftTyping`]
     /// [`Skip::JumpAfterMovedLines`] [`Skip::MarkAfterCharwiseJoin`]）
     fn after_kinds(&mut self, vim: &Harness, command: &Command, before: &Before) {
+        self.note(
+            Skip::WidenedObjectDetails,
+            widens_in_detail(vim, command, before),
+        );
         if matches!(
             command.kind,
             CommandKind::Operate(Operation {
@@ -4363,6 +4408,35 @@ fn object_at_cursor(vim: &Harness, command: &Command) -> Option<(TextObject, usi
     }
 }
 
+/// 当てたコマンドが、1 文字より広い選択を Neovim と違えてよい形で広げた（[`Skip::WidenedObjectDetails`]）
+fn widens_in_detail(vim: &Harness, command: &Command, before: &Before) -> bool {
+    let (CommandKind::SelectObject(object), Mode::Visual(visual)) = (command.kind, &before.mode)
+    else {
+        return false;
+    };
+    if visual.anchor == before.cursor {
+        return false;
+    }
+    let text = VimText::new(vim.buffer.text());
+    let lower = visual.anchor.min(before.cursor);
+    let upper = visual.anchor.max(before.cursor);
+    let failed = vim.last == Taken::Failed;
+    let range = text.line_range(text.line(vim.vim.cursor));
+    match object.kind {
+        ObjectKind::Word(_) => {
+            failed || text.next(vim.vim.cursor) >= range.end || vim.vim.cursor == range.start
+        }
+        ObjectKind::Bracket(pair) => failed || text.char_at(lower) == Some(pair.chars().0),
+        ObjectKind::Tag => failed,
+        ObjectKind::Quote(_) => {
+            text.char_at(upper).is_some_and(|ch| ch.len_utf8() > 1)
+                || text.substring(range.clone()).contains('\\')
+                || lower == range.start
+        }
+        ObjectKind::Paragraph | ObjectKind::Line => false,
+    }
+}
+
 /// 次のコマンドが、行の終わりを越えそうな単語のテキストオブジェクト（[`Skip::WordObjectPastTheLine`]）: カーソル
 /// から行末まで空白だけの `aw` `aW` か、回数分を続けると行末に届く（届かずに見つからないのも）
 fn word_object_past_the_line(vim: &Harness, command: &Command) -> bool {
@@ -4765,6 +4839,7 @@ const SKIP_CASES: &[(Skip, &str, &str)] = &[
     (Skip::WordObjectPastTheLine, "|  \nfoo\n", "daw"),
     (Skip::InnerWordOnEmptyLastLine, "ab\n|\n", "diw"),
     (Skip::BracketObjectPastTheLine, "|x\n(a)\n", "di("),
+    (Skip::WidenedObjectDetails, "a|b\ncd\n", "viwiwd"),
     (Skip::QuoteBetweenStrings, "\"a\" |b \"c\"\n", "di\""),
     (Skip::BlockOverWideCharacters, "|ab\nテスト\n", "<C-v>jd"),
     (Skip::EmptyText, "|\n", "Vp"),
