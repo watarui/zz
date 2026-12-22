@@ -22,7 +22,7 @@ use zz_core::text::RopeText;
 
 use super::super::testing::{summary, vim_config};
 use super::super::{Opened, TextTab};
-use crate::actions::{FilterByCellValue, FreezeColumns, NoHeaderRow, ToggleReadOnly};
+use crate::actions::{FilterByCellValue, FreezeColumns, NoHeaderRow, ToggleReadOnly, ToggleTable};
 use crate::host::memory::MemoryHost;
 use crate::menu_parts::{Entry, Look};
 use crate::table_pane::{
@@ -356,4 +356,25 @@ fn bars_opened_from_the_table_menu_take_the_keys(cx: &mut TestAppContext) {
         Some("-name")
     );
     assert_eq!(text(&tab, cx), csv, "打った文字は表に届かない");
+}
+
+/// メニューからテキストに戻したあとも、キーは本文に届き、もう一度表にすると表に届く（メニューは、開く前に
+/// フォーカスのあった所へフォーカスを戻す）
+#[gpui_kit::test]
+fn keys_reach_the_text_after_the_menu_shows_the_text_view(cx: &mut TestAppContext) {
+    let (tab, cx) = open_in_root(cx, "a.csv", "a,b\nc,d\n");
+    // 行のない所のメニューは項目が少なく、下の項目までウインドウに収まる
+    let below = cx.update(|window, _| {
+        let last = window.find(cell(1, 0)).bounds();
+        point(last.center().x, last.bottom() + px(40.))
+    });
+    right_click_at(cx, below);
+    press_item(cx, "Show as Text View");
+    assert!(!tab.read_with(cx, |tab, _| tab.shows_table()));
+    keys(cx, "x");
+    assert_eq!(text(&tab, cx), ",b\nc,d\n", "{}", summary(&tab, cx));
+    act(cx, ToggleTable);
+    keys(cx, "j");
+    assert_eq!(cursor(&tab, cx), (1, 0));
+    assert_eq!(text(&tab, cx), ",b\nc,d\n");
 }

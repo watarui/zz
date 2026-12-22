@@ -418,6 +418,22 @@ fn the_language_menu_switches_a_csv_between_table_and_text_view(cx: &mut TestApp
     assert!(tab.read_with(cx, |tab, _| tab.shows_table()));
 }
 
+/// 言語のメニューで表とテキストを替えたあとも、キーは今見せているほうに届く（メニューは、開く前にフォーカスの
+/// あった所へフォーカスを戻す）
+#[gpui_kit::test]
+fn keys_reach_the_shown_body_after_the_language_menu_switches_it(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_file("/w/a.csv", "a,b\nc,d\n"));
+    let (tab, cx) = open_in(cx, &host, "/w/a.csv");
+    choose_language(cx, "CSV (Text View)");
+    keys(cx, "x");
+    assert_eq!(text(&tab, cx), ",b\nc,d\n", "{}", summary(&tab, cx));
+    choose_language(cx, "CSV");
+    assert_eq!(position(&tab, cx), "A1");
+    keys(cx, "jl");
+    assert_eq!(position(&tab, cx), "B2");
+    assert_eq!(text(&tab, cx), ",b\nc,d\n");
+}
+
 /// ほかの言語を選ぶと、その言語として色を付け直す（中身は変えない）
 #[gpui_kit::test]
 fn the_language_menu_changes_the_language_of_the_tab(cx: &mut TestAppContext) {

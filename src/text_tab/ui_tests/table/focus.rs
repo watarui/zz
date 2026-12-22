@@ -62,8 +62,7 @@ fn place(tab: &Entity<TextTab>, cx: &mut VisualTestContext) -> Place {
                 return Place::Holder;
             }
         }
-        let holder = tab.pane().read(cx).focus_handle().cloned();
-        if holder.is_some_and(|holder| holder.is_focused(window)) {
+        if tab.has_focus(window, cx) {
             Place::Holder
         } else {
             Place::Elsewhere
