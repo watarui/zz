@@ -566,6 +566,32 @@ like_neovim! {
         "aa bb c|c dd", "vh2awd" => "| dd", Some("aa bb cc");
     inner_word_going_back:
         "aa bb c|c dd", "vhiwiwd" => "aa | dd", Some("bb cc");
+    inner_quote_three_times_reaches_the_next_string:
+        "x \"|ab\" \"cd\" y", "vi\"i\"i\"d" => "x |\" y", Some("\"ab\" \"cd");
+    around_quote_twice_reaches_the_next_string:
+        "x \"|ab\" \"cd\" y", "va\"a\"d" => "x |y", Some("\"ab\" \"cd\" ");
+    around_then_inner_quote_leaves_the_last_quote:
+        "x \"|ab\" \"cd\" y", "va\"i\"d" => "x |\" y", Some("\"ab\" \"cd");
+    around_quote_after_the_inner_text:
+        "x \"|ab\" \"cd\" y", "vi\"a\"d" => "x |\"cd\" y", Some("\"ab\" ");
+    inner_quote_after_the_ends_are_swapped:
+        "x \"|ab\" \"cd\" y", "vi\"oi\"d" => "x | \"cd\" y", Some("\"ab\"");
+    counted_inner_quote_after_the_inner_text:
+        "x \"|ab\" \"cd\" y", "vi\"2i\"d" => "x | \"cd\" y", Some("\"ab\"");
+    inner_quote_from_a_selection_ending_on_the_quote:
+        "x \"|ab\" \"cd\" y", "vf\"i\"d" => "x \"|\" y", Some("ab\" \"cd");
+    around_quote_going_back:
+        "x \"ab\" \"c|d\" y", "vF\"a\"d" => "x |\" y", Some("\"ab\" \"cd");
+    inner_quote_between_strings_goes_to_the_next_quote:
+        "x \"ab\"| \"cd\" y", "vli\"d" => "x \"ab\"|\" y", Some(" \"cd");
+    inner_quote_from_before_the_string:
+        "|x \"ab\" \"cd\" y", "vli\"d" => "x \"|\" \"cd\" y", Some("ab");
+    inner_quote_of_wide_characters_twice_takes_the_quotes:
+        "x \"|あい\" y", "vi\"i\"d" => "x | y", Some("\"あい\"");
+    inner_quote_over_two_lines_fails:
+        "x \"|ab\"\ny", "vji\"d" => "x |\"", Some("ab\"\ny");
+    inner_quote_in_linewise_visual_becomes_charwise:
+        "x \"|ab\" \"cd\" y", "Vli\"d" => "x | \"cd\" y", Some("\"ab\"");
     inner_tag_twice_takes_the_tag_itself:
         "<a><b>x|y</b></a>", "vititd" => "<a>|</a>", Some("<b>xy</b>");
     inner_tag_three_times_takes_the_outer_tag:

@@ -129,10 +129,16 @@ impl<T: TextSource + ?Sized> VimText<'_, T> {
             .0
             .iter()
             .find(|[_, close]| offset <= *close)?;
-        if scope == Scope::Inner {
-            return Some(self.next(open)..close);
-        }
-        // 後ろの空白を含める。なければ前の空白を含める（`aw` と違い、字下げも含める。Vim と同じ）
+        Some(if scope == Scope::Inner {
+            self.next(open)..close
+        } else {
+            self.around_quotes(open, close)
+        })
+    }
+
+    /// 引用符 `open` から `close` までと、後ろの空白。なければ前の空白（`aw` と違い、字下げも含める。Vim と同じ）
+    fn around_quotes(&self, open: usize, close: usize) -> Range<usize> {
+        let line = self.line_range(self.line(open));
         let mut upper = self.next(close);
         while upper < line.end && self.word_class(upper, WordKind::Word) == CharClass::Blank {
             upper = self.next(upper);
@@ -145,7 +151,71 @@ impl<T: TextSource + ?Sized> VimText<'_, T> {
                 lower = self.previous(lower);
             }
         }
-        Some(lower..upper)
+        lower..upper
+    }
+
+    /// 1 文字より広い選択（動かない側の端の文字は `anchor`、動く側は `head`）を `i"` `a"` で広げた、新しい両端
+    /// （`anchor` の側が先。Neovim の `current_quote`）。動く側の端が引用符ならその先の文字列まで、そうでなければ
+    /// その先の最初の引用符の組まで。中身を選んでいるときの `i"` と、回数付きの `i"` は引用符も含める。引用符に
+    /// かかっていない選択だけ、動かない側の端も組の端に替える。1 行の中だけ
+    ///
+    /// 中身を選んでいるかは文字で確かめる（Neovim はバイトで確かめるので、中身が複数バイトの文字で終わると違う）
+    pub fn wider_quote_object(
+        &self,
+        (anchor, head): (usize, usize),
+        quote: char,
+        scope: Scope,
+        count: usize,
+    ) -> Option<(usize, usize)> {
+        let forward = head >= anchor;
+        let (lower, upper) = (anchor.min(head), anchor.max(head));
+        if self.line(lower) != self.line(upper) {
+            return None;
+        }
+        let line = self.line_range(self.line(lower));
+        let quotes = self.quotes_on(&line, quote);
+        // 動く側の端から先へ、近い順に 2 つ
+        let (near, far) = if forward {
+            let mut later = quotes.iter().copied().filter(|&at| at > head);
+            (later.next()?, later.next())
+        } else {
+            let mut earlier = quotes.iter().rev().copied().filter(|&at| at < head);
+            (earlier.next()?, earlier.next())
+        };
+        let (open, close) = if quotes.contains(&head) {
+            // 先に引用符が 1 つしかなければ、動く側の端の引用符と組にする
+            let far = far.unwrap_or(head);
+            (near.min(far), near.max(far))
+        } else {
+            let pairs = quotes.as_chunks::<2>().0;
+            let &[open, close] = pairs
+                .iter()
+                .find(|[open, close]| (*open..=*close).contains(&near))?;
+            (open, close)
+        };
+        let after_quote = lower > line.start && quotes.contains(&self.previous(lower));
+        let before_quote = quotes.contains(&self.next(upper));
+        let whole_text = after_quote && before_quote;
+        let range = if scope == Scope::Around {
+            self.around_quotes(open, close)
+        } else if count > 1 || whole_text {
+            open..self.next(close)
+        } else {
+            self.next(open)..close
+        };
+        let touches_quote = quotes.iter().any(|at| (lower..=upper).contains(at));
+        let beside_quote = if forward { after_quote } else { before_quote };
+        let replaces_anchor = !touches_quote && (whole_text || !beside_quote);
+        let (first, last) = (range.start, self.previous(range.end));
+        let (near_anchor, near_head) = if forward {
+            (first, last)
+        } else {
+            (last, first)
+        };
+        Some((
+            if replaces_anchor { near_anchor } else { anchor },
+            near_head,
+        ))
     }
 
     /// 行 `line` の中の引用符 `quote` の位置（前から順。`\\` のあとの引用符は数えない）

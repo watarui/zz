@@ -5,9 +5,9 @@
 //!
 //! - 回数: 単語・段落はその数だけ続けて選び（`3iw` `2ip`。単語は行をまたがない）、括弧・タグはその数だけ外側の
 //!   組（`2i(` `2it`）、`i"` は引用符も含める（`2i"`）。行（`il` `al`）は回数を使わない
-//! - Visual で選択が 1 文字なら、その範囲を選び直す。広ければ、単語・段落は動く側の端を回数分先へ、括弧・タグ・
-//!   引用符は今の選択より広い組を内側から探す。Neovim の細かい広げ方（`vi(` で中身が 1 文字なら外へ、など）は
-//!   写さない
+//! - Visual で選択が 1 文字なら、その範囲を選び直す。広ければ、単語・段落は動く側の端を回数分先へ、括弧は
+//!   今の選択に収まらない組を内側から探し、タグは中身・タグごと・外側の中身の順に、引用符は中身・引用符も・次の
+//!   文字列までの順に広げる。Neovim の細かい広げ方（`vi(` で中身が 1 文字なら外へ、単語で次の行へ、など）は写さない
 //! - 括弧・タグは、選ぶ前の位置を `''` とジャンプリストに覚える（選択を広げるときは覚えない）
 
 use std::ops::Range;
@@ -373,8 +373,8 @@ impl Vim {
     }
 
     /// 選択が 1 文字より広いとき: 単語・段落は動く側の端を回数分先へ（行単位の選択は、単語なら文字単位に。段落は、
-    /// テキストの端に着いたら、そこまで広げて失敗する）、括弧・タグ・引用符は、今の選択より広い組を
-    /// 内側から探して文字単位で選ぶ（引用符は矩形のまま）。行は選び直す。選んだ Visual と動く側の端と、回数分を
+    /// テキストの端に着いたら、そこまで広げて失敗する）、括弧は、今の選択に収まらない組を内側から
+    /// 探して文字単位で選ぶ。タグと引用符は [`VimText::wider_tag_object`] と [`VimText::wider_quote_object`]。行は選び直す。選んだ Visual と動く側の端と、回数分を
     /// たどれたか
     fn widened(
         &self,
@@ -422,12 +422,17 @@ impl Vim {
                 };
                 Some((visual, text.previous(range.end).max(range.start), Ok(())))
             }
-            ObjectKind::Bracket(_) | ObjectKind::Quote(_) => {
-                let (lower, upper) = (visual.anchor.min(head), visual.anchor.max(head));
-                let kind = match (visual.kind, object.kind) {
-                    (VisualKind::Block, ObjectKind::Quote(_)) => VisualKind::Block,
-                    _ => VisualKind::Char,
+            ObjectKind::Quote(quote) => {
+                let ends = (visual.anchor, head);
+                let (anchor, head) = text.wider_quote_object(ends, quote.char(), scope, count)?;
+                let kind = match visual.kind {
+                    VisualKind::Block => VisualKind::Block,
+                    VisualKind::Char | VisualKind::Line => VisualKind::Char,
                 };
+                Some((Visual { kind, anchor }, head, Ok(())))
+            }
+            ObjectKind::Bracket(_) => {
+                let (lower, upper) = (visual.anchor.min(head), visual.anchor.max(head));
                 let mut previous = None;
                 for nth in count.. {
                     let found = find(text, object, lower, nth)?;
@@ -440,7 +445,7 @@ impl Vim {
                     {
                         return Some((
                             Visual {
-                                kind,
+                                kind: VisualKind::Char,
                                 anchor: start,
                             },
                             last,
