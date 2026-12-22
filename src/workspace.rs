@@ -303,8 +303,8 @@ pub struct Workspace {
     startup_notices: StartupNotices,
     /// 選んだ、まだ画面を作っていないタブを裏で読んでいる間の記録
     selection_loads: SelectionLoads,
-    /// 読み込んでいるタブに、読み終えたら置くカーソル（起動の引数・`zz` コマンドの `ファイル:行` で、まだ画面を作って
-    /// いないタブを選んだ: [`Self::go_to_position`]）
+    /// 読み込んでいるタブに、読み終えたら置くカーソル（起動の引数・`zz` コマンドの `ファイル:行` で、開いている途中の
+    /// ファイルのタブか、まだ画面を作っていないタブを選んだ: [`Self::go_to_position`]）
     positions_after_load: HashMap<TabId, cli::Position>,
     /// 起動のときにあった無題のタブ（セッションから戻したもの・戻すタブがなくて作ったもの）。
     /// 引数を開き終えたら、それぞれ閉じるかを決めて忘れる（[`Self::open_arguments`]）
@@ -782,10 +782,16 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> bool {
         if !placeholder.awaited_by(self.slots.get(&id), cx) {
+            self.positions_after_load.remove(&id);
             self.open_dropped(purpose, window, cx);
             return false;
         }
-        let position = purpose.position();
+        // 解いている間に、同じファイルを位置付きで開いていれば、その位置
+        let position = self
+            .positions_after_load
+            .get(&id)
+            .copied()
+            .or(purpose.position());
         let same = self.tabs_of_file(path, cx).find(|&(tab, _)| tab != id);
         let outcome = if let Some((other, opened)) = same {
             log::debug!("file.open_same_file tab={}", other.get());
@@ -831,6 +837,8 @@ impl Workspace {
     /// 仮のタブを閉じていたら、何もしない。渡された引数なら、知らせずに結果を引数のまとまりに返す
     /// （[`Self::argument_read`]。読めたらカーソルも置く）
     fn read_in_background(&mut self, read: Read, window: &mut Window, cx: &mut Context<Self>) {
+        // 読んでいる間に、同じファイルを位置付きで開いていれば、その位置
+        let asked = self.positions_after_load.remove(&read.id);
         if !read.placeholder.awaited_by(self.slots.get(&read.id), cx) {
             self.open_dropped(read.purpose, window, cx);
             return;
@@ -842,7 +850,7 @@ impl Workspace {
             read.result.file,
         );
         let huge = matches!(&opened, Ok(Open::File { loaded, .. }) if HugeLine::of(&loaded.text).is_some());
-        let position = read.purpose.position();
+        let position = asked.or(read.purpose.position());
         let outcome = match opened {
             Ok(open) if !huge => {
                 self.populate(read.id, open, position, window, cx);
@@ -898,6 +906,7 @@ impl Workspace {
         }
         // 画面を先に外す（閉じたタブの一覧に入れない）
         self.slots.remove(&id);
+        self.positions_after_load.remove(&id);
         self.send_after_read(TabsEvent::Close(id, CloseMode::Force), window, cx);
     }
 
@@ -944,19 +953,12 @@ impl Workspace {
                 content: TabContent::Text(tab),
                 ..
             }) => tab.update(cx, |tab, cx| tab.go_to_position(position, window, cx)),
-            // 読み込み中の表示は、カーソルを持たない。戻したタブなら、読み終えてから置く
-            Some(TabSlot::Loading {
-                source: LoadingSource::Deferred { .. },
-                ..
-            }) => {
+            // 読み込み中の表示は、カーソルを持たないので、読み終えてから置く
+            Some(TabSlot::Loading { .. }) => {
                 self.positions_after_load.insert(id, position);
             }
             Some(
-                TabSlot::Loading {
-                    source: LoadingSource::File,
-                    ..
-                }
-                | TabSlot::Shown {
+                TabSlot::Shown {
                     content: TabContent::Diff(_),
                     ..
                 }

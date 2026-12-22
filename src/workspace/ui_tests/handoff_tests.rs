@@ -20,8 +20,8 @@ use super::{
 };
 use crate::actions::CloseTab;
 use crate::handoff::listen::{Answer, Arrival};
-use crate::host::Session;
 use crate::host::memory::MemoryHost;
+use crate::host::{JobKind, Session};
 use crate::test_support::act;
 use crate::workspace::Workspace;
 
@@ -458,4 +458,78 @@ fn closing_the_window_answers_every_wait(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(answered(&first), [WaitOutcome::Closed]);
     assert_eq!(answered(&second), [WaitOutcome::Closed]);
+}
+
+/// 開いている途中のファイルを、行を指定してもう一度開くと、読み終えてからその行にカーソルを置く
+#[gpui_kit::test]
+fn a_line_given_while_the_file_is_being_read_is_placed_after_the_read(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", TEXT));
+    let (workspace, cx, sender) = launch(cx, &host, None);
+    host.hold_lane("/w/a.txt");
+    open_path(&workspace, cx, "/w/a.txt");
+    let tabs = tab_ids(&workspace, cx);
+    hand(
+        &sender,
+        cx,
+        handoff(Wait::No, &[("/w/a.txt", Place::Line(3))]),
+    );
+    assert_eq!(tab_ids(&workspace, cx), tabs);
+
+    host.release_lane("/w/a.txt");
+    cx.run_until_parked();
+    assert_eq!(
+        selected_document_text(&workspace, cx).as_deref(),
+        Some(TEXT)
+    );
+    assert_eq!(selected_cursor(&workspace, cx), Some(14));
+}
+
+/// `ファイル:行` の形の名前を、開いている途中のファイルを読み終える前に調べ終えても、読み終えてからその行にカーソルを
+/// 置く
+#[gpui_kit::test]
+fn a_name_with_a_line_probed_before_the_read_is_placed_after_the_read(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", TEXT));
+    let (workspace, cx, sender) = launch(cx, &host, None);
+    host.hold_lane("/w/a.txt");
+    open_path(&workspace, cx, "/w/a.txt");
+    hand(
+        &sender,
+        cx,
+        handoff(Wait::No, &[("/w/a.txt:3", Place::FromName)]),
+    );
+    assert_eq!(host.queued("/w/a.txt"), [JobKind::Probe, JobKind::Probe]);
+    for _ in 0..2 {
+        host.release_next("/w/a.txt");
+        cx.run_until_parked();
+    }
+    assert_eq!(host.queued("/w/a.txt"), [JobKind::Read]);
+
+    host.release_lane("/w/a.txt");
+    cx.run_until_parked();
+    assert_eq!(selected_cursor(&workspace, cx), Some(14));
+}
+
+/// 開いている途中のファイルが、別の名前で開いているファイルと同じと分かったら、待っていた行には、そのタブのカーソルを
+/// 置く
+#[gpui_kit::test]
+fn a_line_given_while_opening_another_name_goes_to_the_open_tab(cx: &mut TestAppContext) {
+    let host = Arc::new(
+        MemoryHost::default()
+            .with_file("/w/a.txt", TEXT)
+            .with_symlink("/w/link.txt", "/w/a.txt"),
+    );
+    let (workspace, cx, sender) = launch(cx, &host, None);
+    open_path(&workspace, cx, "/w/a.txt");
+    let tabs = tab_ids(&workspace, cx);
+    host.hold_lane("/w/link.txt");
+    open_path(&workspace, cx, "/w/link.txt");
+    hand(
+        &sender,
+        cx,
+        handoff(Wait::No, &[("/w/link.txt", Place::Line(3))]),
+    );
+    host.release_lane("/w/link.txt");
+    cx.run_until_parked();
+    assert_eq!(tab_ids(&workspace, cx), tabs);
+    assert_eq!(selected_cursor(&workspace, cx), Some(14));
 }
