@@ -8,14 +8,14 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use gpui_kit::{Entity, TestAppContext, VisualTestContext};
-use zz_core::app::document::FileWork;
+use gpui_kit::{Entity, EntityInputHandler as _, TestAppContext, VisualTestContext};
+use zz_core::app::document::{CloseCheck, FileWork, Loss};
 use zz_core::app::status_notice::Severity;
 use zz_core::config::{AppConfig, FinalNewline};
 
 use super::super::TextTab;
 use super::super::testing::{open_window, selected_tab, vim_config};
-use super::open_path;
+use super::{ime, open_path};
 use crate::host::JobKind;
 use crate::host::memory::MemoryHost;
 use crate::test_support::{act, keys};
@@ -472,4 +472,101 @@ fn revert_while_writing_is_refused(cx: &mut TestAppContext) {
     keys(cx, ":e!<enter>");
     assert_eq!(text(&tab, cx), "bc\n");
     assert_eq!(message(&tab, cx).0, "Reopened with UTF-8");
+}
+
+// MARK: 書いている間の日本語入力の変換
+
+/// 末尾に改行を足す設定で `ab`（終わりに改行がない）を開き、`x` を足して保存し、書き終える前に `ね` を変換している
+/// 画面（`save_and_insert` は、保存して Insert モードに入るまでのキー）
+fn composing_while_writing<'a>(
+    cx: &'a mut TestAppContext,
+    save_and_insert: &str,
+) -> (
+    Arc<MemoryHost>,
+    Entity<Workspace>,
+    Entity<TextTab>,
+    &'a mut VisualTestContext,
+) {
+    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "ab"));
+    let (workspace, tab, cx) = open_in(cx, &host, |config| {
+        config.files.final_newline = FinalNewline::Add;
+    });
+    host.hold_lane("/w/a.txt");
+    keys(cx, "Ax<esc>");
+    keys(cx, save_and_insert);
+    host.release_until_writing("/w/a.txt");
+    cx.run_until_parked();
+    compose(&tab, cx, "ね");
+    assert_eq!(text(&tab, cx), "abxね");
+    (host, workspace, tab, cx)
+}
+
+/// 変換中の文字を `marked` にする（空なら取り消す）
+fn compose(tab: &Entity<TextTab>, cx: &mut VisualTestContext, marked: &str) {
+    ime(tab, cx, |tab, window, cx| {
+        tab.replace_and_mark_text_in_range(None, marked, None, window, cx);
+    });
+}
+
+/// 書いている間に始めた変換を取り消したら、書いた中身のまま保存済み。変換中の文字も足した改行も本文に残らない
+#[gpui_kit::test]
+fn a_composition_cancelled_after_the_write_leaves_the_written_text(cx: &mut TestAppContext) {
+    let (host, _workspace, tab, cx) = composing_while_writing(cx, ":w<enter>A");
+    assert_eq!(release_writes(&host, cx), 1);
+    assert_eq!(bytes(&host, "/w/a.txt"), "abx\n");
+    assert_eq!(text(&tab, cx), "abxね");
+    compose(&tab, cx, "");
+    assert_eq!(text(&tab, cx), "abx");
+    assert!(!unsaved(&tab, cx));
+}
+
+/// 書いている間に始めた変換を確定したら、確定した文字だけが入り、保存していない変更になる
+#[gpui_kit::test]
+fn a_composition_committed_after_the_write_is_unsaved(cx: &mut TestAppContext) {
+    let (host, _workspace, tab, cx) = composing_while_writing(cx, ":w<enter>A");
+    assert_eq!(release_writes(&host, cx), 1);
+    ime(&tab, cx, |tab, window, cx| {
+        tab.replace_text_in_range(None, "猫", window, cx);
+    });
+    assert_eq!(text(&tab, cx), "abx猫");
+    assert_eq!(bytes(&host, "/w/a.txt"), "abx\n");
+    assert!(unsaved(&tab, cx));
+}
+
+/// `:wq` で書いている間に変換を始めたら、変換中の文字を失わないように、閉じずに知らせる
+#[gpui_kit::test]
+fn a_composition_while_writing_keeps_the_tab_open(cx: &mut TestAppContext) {
+    let (host, workspace, tab, cx) = composing_while_writing(cx, ":wq<enter>A");
+    assert_eq!(release_writes(&host, cx), 1);
+    assert!(!closed(&workspace, &tab, cx));
+    assert_eq!(message(&tab, cx), (NOT_CLOSED.to_string(), true));
+    assert_eq!(text(&tab, cx), "abxね");
+}
+
+/// `:x` で、ファイルが消えていないかを調べている間に変換を始めたら、閉じない
+#[gpui_kit::test]
+fn a_composition_while_exiting_keeps_the_tab_open(cx: &mut TestAppContext) {
+    let (host, workspace, tab, cx) = opened(cx);
+    host.hold_lane("/w/a.txt");
+    keys(cx, ":x<enter>A");
+    compose(&tab, cx, "ね");
+    host.release_lane("/w/a.txt");
+    cx.run_until_parked();
+    assert!(!closed(&workspace, &tab, cx));
+    assert_eq!(text(&tab, cx), "abcね\n");
+}
+
+/// 変換中の文字があるタブは、ほかに保存していない変更がなくても、閉じる前に確かめる
+#[gpui_kit::test]
+fn closing_while_composing_asks_first(cx: &mut TestAppContext) {
+    let (_host, _workspace, tab, cx) = opened(cx);
+    keys(cx, "A");
+    compose(&tab, cx, "ね");
+    let check = |tab: &TextTab, _: &gpui_kit::App| tab.close_check();
+    assert_eq!(
+        tab.read_with(cx, check),
+        CloseCheck::Confirm(Loss::UnsavedChanges)
+    );
+    compose(&tab, cx, "");
+    assert_eq!(tab.read_with(cx, check), CloseCheck::Close);
 }

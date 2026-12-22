@@ -494,6 +494,18 @@ fn a_cancelled_composition_leaves_nothing() {
     assert_eq!(marked(&editor), "|ab\n");
 }
 
+/// 変換の途中なら、保存の終わりの改行を足さず、変換もそのまま
+#[test]
+fn no_final_newline_is_added_while_composing() {
+    let mut editor = editor("a|b");
+    keys(&mut editor, "A");
+    editor.compose("か");
+    editor.append_final_newline();
+    assert_eq!(text(&editor), "abか");
+    editor.cancel_composition();
+    assert_eq!(text(&editor), "ab");
+}
+
 /// 変換中にほかのキーを押したら、先に確定する
 #[test]
 fn a_key_commits_the_composition_first() {

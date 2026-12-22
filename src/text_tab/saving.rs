@@ -177,8 +177,8 @@ impl TextTab {
 
     /// `:x` `ZZ` で失うものがないときに閉じる。読んだ・保存したことのあるファイルがほかで消えていたら、作り直さずに、
     /// 知らせて閉じる（[`Document::file_gone`](zz_core::app::document::Document::file_gone)）。消えたかは調べる仕事で
-    /// 確かめ、届いてから閉じる（印を覚えていないタブは、調べずにすぐ閉じる）。待っている間に本文が変わったら、
-    /// 閉じずに `:x` をやめる（打った文字を失わない）
+    /// 確かめ、届いてから閉じる（印を覚えていないタブは、調べずにすぐ閉じる）。待っている間に本文が変わったら
+    /// （変換を始めたときも）、閉じずに `:x` をやめる（打った文字を失わない）
     pub(super) fn close_unless_gone(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let path = self
             .document
@@ -194,7 +194,7 @@ impl TextTab {
         cx.spawn_in(window, async move |this, cx| {
             let probed = probed.await;
             let _ = this.update(cx, |this, cx| {
-                if this.document.generation() != generation {
+                if this.document.generation() != generation || this.editor.composition().is_some() {
                     log::debug!("file.exit_dropped reason=text_changed view=text_tab");
                     return;
                 }
@@ -579,7 +579,9 @@ impl TextTab {
         let Some(writing) = self.writing.take() else {
             return;
         };
-        let edited = self.editor.revision() != writing.revision;
+        // 変換中の文字は版に出ないので、変換の途中も、書いたものと違うとする
+        let edited =
+            self.editor.revision() != writing.revision || self.editor.composition().is_some();
         match writing.outcome.take() {
             Some(Ok(written)) => {
                 self.log_overwritten(&writing, &written);

@@ -385,8 +385,11 @@ impl Editor {
     }
 
     /// 保存で書いたテキストにそろえて、終わりに改行を足す（足すかは呼ぶ側が決める）。選択もモードも変えず、打っている
-    /// 途中なら打っている段に入れる
+    /// 途中なら打っている段に入れる。変換の途中なら何もしない（足すと、変換中の文字を確定してしまう）
     pub fn append_final_newline(&mut self) {
+        if self.buffer.composition().is_some() {
+            return;
+        }
         match &self.keys {
             Keys::Vim(vim) => vim.append_newline(&mut self.buffer),
             Keys::Plain(_) => {

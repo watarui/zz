@@ -45,7 +45,7 @@ use gpui_kit::{
     Task, Window, canvas, div,
 };
 use zz_core::app::document::{
-    Access, Changes, CloseCheck, Document, DocumentEvent, Location, QueuedExternalChange,
+    Access, Changes, CloseCheck, Document, DocumentEvent, Location, Loss, QueuedExternalChange,
     QueuedSave,
 };
 use zz_core::app::screen::SCROLL_MARGIN;
@@ -330,9 +330,16 @@ impl TextTab {
         self.document.access() == Access::ReadOnly
     }
 
-    /// 閉じる前に確かめるか
+    /// 閉じる前に確かめるか。変換中の文字は版に出ず、書いている保存にも入らないので、変換の途中なら確かめる
     pub fn close_check(&self) -> CloseCheck {
-        self.document.close_check(self.editor.text())
+        match self.document.close_check(self.editor.text()) {
+            CloseCheck::Close | CloseCheck::AfterWriting(_)
+                if self.editor.composition().is_some() =>
+            {
+                CloseCheck::Confirm(Loss::UnsavedChanges)
+            }
+            check => check,
+        }
     }
 
     /// このタブのファイルに保存するか（付帯情報が、ディスクを見ずに決める。`:wa` も使う）
