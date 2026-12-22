@@ -918,7 +918,7 @@ impl Editor {
             if vim.mode() == ModeKind::CommandLine {
                 requests.push(Effect::CloseCommandLine);
             }
-            vim.return_to_normal(&mut self.buffer, self.screen.get());
+            vim.return_to_normal(&mut self.buffer, self.screen.get(), self.editing);
         }
         requests
     }

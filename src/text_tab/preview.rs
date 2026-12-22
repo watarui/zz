@@ -25,6 +25,7 @@ use zz_core::app::preview::PreviewEffect;
 use zz_core::i18n::Message;
 use zz_core::layout::scroll::Placement;
 use zz_core::next::command::ScreenPosition;
+use zz_core::next::editor::Editing;
 use zz_core::next::{Toggle, VimOption};
 use zz_core::text::{Selections, TextSource as _};
 
@@ -152,6 +153,11 @@ impl TextTab {
             return;
         }
         self.prepare(cx);
+        // プレビューに替えるところなら、付帯情報はもう編集を止めている。打つモードを抜けるときの編集（`o` が入れた
+        // 字下げを消す）は、本文の打鍵の終わりなので通す
+        if !self.document.blocks_finishing_edits() {
+            self.editor.set_editing(Editing::Allowed);
+        }
         let requests = self.editor.return_to_normal();
         self.after_press(requests, window, cx);
     }

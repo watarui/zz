@@ -1761,7 +1761,14 @@ impl Document {
     fn edit_block(&self) -> Option<DocumentNotice> {
         if self.previews() {
             Some(DocumentNotice::PreviewBlocksEdit)
-        } else if matches!(self.busy, Busy::Reading { .. }) {
+        } else {
+            self.text_block()
+        }
+    }
+
+    /// プレビューのほかに、編集を止めるわけ
+    fn text_block(&self) -> Option<DocumentNotice> {
+        if matches!(self.busy, Busy::Reading { .. }) {
             Some(DocumentNotice::FileLoading)
         } else {
             (self.access == Access::ReadOnly).then_some(DocumentNotice::EditBlocked)
@@ -1774,6 +1781,13 @@ impl Document {
     #[must_use]
     pub fn blocks_edits(&self) -> bool {
         self.edit_block().is_some()
+    }
+
+    /// プレビューを開くところでも、編集を止めるか（頼んだ読み込みの途中・読み取り専用のタブ）。プレビューに替える
+    /// 前に、打ちかけの編集を終えるときに使う
+    #[must_use]
+    pub fn blocks_finishing_edits(&self) -> bool {
+        self.text_block().is_some()
     }
 
     /// 止めた編集の知らせ（[`Self::blocks_edits`] のときに止めた編集）

@@ -23,8 +23,10 @@ use zz_core::text::TextSource as _;
 
 use super::super::TextTab;
 use super::super::testing::{open_alone, open_window, selected_tab, summary, vim_config};
-use super::{message, open_file, text};
-use crate::actions::{FindNext, OpenFind, OpenReplace, SelectNextOccurrence, TogglePreview};
+use super::{message, mode, open_file, text};
+use crate::actions::{
+    FindNext, OpenFind, OpenReplace, SelectNextOccurrence, TogglePreview, ToggleReadOnly,
+};
 use crate::host::memory::MemoryHost;
 use crate::host::{Session, SessionTab};
 use crate::test_support::{
@@ -1200,4 +1202,29 @@ fn the_preview_blocks_match_the_blocks_counted_in_core(cx: &mut TestAppContext) 
     press(cx, toggle_key());
     let (_, count) = item_top(&tab, cx, 0);
     assert_eq!(count, BlockLines::of(notes).len());
+}
+
+// MARK: 打っている途中で開く
+
+/// 読み取り専用にしたタブなら、プレビューを開いて打つモードを抜けても、`o` が入れた字下げを消さない
+#[gpui_kit::test]
+fn opening_the_preview_of_a_read_only_tab_keeps_its_text(cx: &mut TestAppContext) {
+    let (_, tab, cx) = open(cx, "  a\n");
+    keys(cx, "o");
+    assert_eq!(text(&tab, cx), "  a\n  \n");
+    act(cx, ToggleReadOnly);
+    act(cx, TogglePreview);
+    assert!(previews(&tab, cx));
+    assert_eq!(text(&tab, cx), "  a\n  \n");
+    act(cx, TogglePreview);
+    assert_eq!(mode(&tab, cx), ModeKind::Normal);
+}
+
+/// 書けるタブなら、プレビューを開いて打つモードを抜けるときに、Esc と同じく `o` が入れた字下げを消す
+#[gpui_kit::test]
+fn opening_the_preview_drops_an_untouched_indent(cx: &mut TestAppContext) {
+    let (_, tab, cx) = open(cx, "  a\n");
+    keys(cx, "o");
+    act(cx, TogglePreview);
+    assert_eq!(text(&tab, cx), "  a\n\n");
 }

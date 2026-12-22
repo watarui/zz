@@ -873,13 +873,18 @@ impl Vim {
     }
 
     /// Esc を続けて打ったのと同じく、打ちかけ・打つモード・Visual・コマンドラインを抜けて Normal にする（回数付きの
-    /// 入力の残りは打たない）
-    pub(super) fn return_to_normal(&mut self, buffer: &mut TextBuffer, screen: Screen<'_>) {
+    /// 入力の残りは打たない）。`editing` が止めているなら、抜けるときの編集（`o` が入れた字下げを消す）はしない
+    pub(super) fn return_to_normal(
+        &mut self,
+        buffer: &mut TextBuffer,
+        screen: Screen<'_>,
+        editing: Editing,
+    ) {
         self.leave_rest(
             buffer,
             screen,
             Source::Pressed,
-            Editing::Allowed,
+            editing,
             &mut Queue::default(),
         );
         self.settle_outside(buffer);

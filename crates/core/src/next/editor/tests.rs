@@ -608,6 +608,17 @@ fn returning_to_normal_closes_the_typed_step() {
     assert_eq!(text(&editor), "one\n");
 }
 
+/// 止めているなら、打つモードを抜けるときに `o` が入れた字下げを消さない（テキストを変えない）
+#[test]
+fn returning_to_normal_while_blocked_keeps_the_text() {
+    let mut editor = editor("  |a\n");
+    keys(&mut editor, "o");
+    editor.set_editing(Editing::Blocked);
+    editor.return_to_normal();
+    assert_eq!(editor.mode(), ModeKind::Normal);
+    assert_eq!(text(&editor), "  a\n  \n");
+}
+
 /// `Ctrl-O` のあとでも、打つモードに戻らない
 #[test]
 fn returning_to_normal_after_ctrl_o_does_not_resume_typing() {
