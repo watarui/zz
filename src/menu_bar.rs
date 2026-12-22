@@ -211,10 +211,10 @@ mod tests {
         }
     }
 
-    /// 最後のメニューは Help で、キーの一覧が並ぶ
+    /// 最後のメニューは Help で、キーガイド・キーの一覧の順に並ぶ
     #[test]
-    fn the_help_menu_lists_the_keys() {
-        use crate::actions::ShowKeys;
+    fn the_help_menu_lists_the_key_guide_and_the_keys() {
+        use crate::actions::{ShowKeys, ToggleKeyGuide};
         let menus = menus(&[]);
         let help = menus.last().expect("メニュー");
         assert_eq!(help.name.as_ref(), "Help");
@@ -226,7 +226,7 @@ mod tests {
                 _ => None,
             })
             .collect();
-        assert_eq!(actions, [ShowKeys.name()]);
+        assert_eq!(actions, [ToggleKeyGuide.name(), ShowKeys.name()]);
     }
 
     /// 最近使ったファイルは Open Recent に、渡した順（新しい順）に [`MENU_RECENT`] 個まで並ぶ

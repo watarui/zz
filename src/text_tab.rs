@@ -24,6 +24,7 @@ mod ex;
 mod find;
 mod git;
 mod ime;
+mod key_guide;
 mod keys;
 mod mouse;
 mod preview;
@@ -114,6 +115,8 @@ pub struct TextTab {
     role: diff_listing::Role,
     /// ステータスバーの git の表示（[`git`]）
     git: git::Git,
+    /// 続きのキーと、基本のキーの一覧を出す帯（[`key_guide`]）
+    key_guide: key_guide::KeyGuideBand,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -276,6 +279,7 @@ impl TextTab {
             text_copy: text_copy::TextCopy::default(),
             role: diff_listing::Role::File,
             git: git::Git::default(),
+            key_guide: key_guide::KeyGuideBand::default(),
             _subscriptions: vec![
                 interceptor,
                 mouse,
@@ -400,6 +404,7 @@ impl TextTab {
         self.focus_body(window, cx);
         self.pane.update(cx, TextPane::restart_blink);
         self.clipboard = ClipboardState::Unread;
+        self.restart_key_guide();
         self.returned(window, cx);
     }
 
@@ -666,6 +671,7 @@ impl Render for TextTab {
             Some(table) => table,
             None => self.render_text_body(cx),
         };
+        let body = self.with_key_guide(body, window, cx);
         let element = crate::view_toggles::on_view_toggles(div(), Self::send_document, cx);
         // プレビューのときだけ効くショートカット（コピー・すべてを選ぶ）のための文脈
         let element = if self.shows_preview() {
@@ -677,6 +683,7 @@ impl Render for TextTab {
         let element = crate::table_pane::with_table_actions(element, cx);
         Self::with_edit_actions(element, cx)
             .on_action(cx.listener(Self::toggle_preview))
+            .on_action(cx.listener(Self::toggle_key_guide))
             .size_full()
             .flex()
             .flex_col()

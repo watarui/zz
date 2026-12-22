@@ -281,7 +281,7 @@ impl TableOwner for TextTab {
     }
 
     fn run_app(&mut self, command: CommandId, window: &mut Window, cx: &mut Context<Self>) {
-        Self::dispatch_command(command, window, cx);
+        self.dispatch_command(command, window, cx);
     }
 
     fn show_notice(&mut self, message: &Message, severity: Severity) {

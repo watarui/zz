@@ -1,0 +1,37 @@
+# キーガイド（cargo xtask shot key-guide）
+about = "続きのキーを待つと下の端に帯が出る。カーソルが下のほうなら、F1 の一覧は上の端に出て、カーソルの行を隠さない。Esc で閉じる"
+open = ["sample.txt"]
+
+[[file]]
+name = "sample.txt"
+lines = 200
+
+[[step]]
+keys = "g"
+
+[[step]]
+wait = 700
+
+[[step]]
+shot = "after-g"
+
+[[step]]
+keys = "<Esc>G"
+
+[[step]]
+keys = "<F1>"
+
+[[step]]
+wait_log = "key_guide.overview_opened"
+
+[[step]]
+shot = "overview-top"
+
+[[step]]
+keys = "<Esc>"
+
+[[step]]
+wait_log = "key_guide.overview_closed by=key"
+
+[[step]]
+shot = "closed"

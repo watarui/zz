@@ -66,7 +66,6 @@ use std::sync::Arc;
 
 #[cfg(test)]
 use gpui_kit::Window;
-#[cfg(feature = "scene-player")]
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::input::TextareaState;
 use gpui_kit::component::table::TableState;
@@ -79,6 +78,8 @@ use zz_core::app::table::{self, FindRequest, Notice, Settings, TableCommand};
 use zz_core::command::CommandId;
 use zz_core::next::ModeKind;
 use zz_core::next::TabRequest;
+use zz_core::next::guide::KeyGuide;
+use zz_core::next::keymap::Lead;
 use zz_core::sheet::resume::TableEntry;
 use zz_core::sheet::shown::Shown;
 use zz_core::sheet::sort_query::Sorted;
@@ -379,6 +380,39 @@ impl TablePane {
     /// ステータスバーに出す入力途中のキー
     pub(crate) fn pending_keys(&self) -> String {
         self.table.pending_keys()
+    }
+
+    /// 続きのキーを待っている前置き
+    pub(crate) const fn lead(&self) -> Option<Lead> {
+        self.table.lead()
+    }
+
+    /// 続きのキーのキーガイド（表で受け付けるキーだけ）
+    pub(crate) fn key_guide(&self) -> Option<KeyGuide> {
+        self.table.key_guide()
+    }
+
+    /// 基本のキーの一覧（表で効くキー。セルを書いている途中は `None`）
+    pub(crate) fn key_guide_overview(&self) -> Option<KeyGuide> {
+        self.table.key_guide_overview()
+    }
+
+    /// カーソルの行（表の上の端から）と、表の高さ（キーガイドの帯をどちらの端に出すかを決める）。見せる行に
+    /// なければ `None`
+    pub(crate) fn cursor_row(&self, cx: &App) -> Option<(std::ops::Range<Pixels>, Pixels)> {
+        let height = metrics::row_height(cx.theme().mono_font_size);
+        let row = self.table.cursor().row;
+        let header_row = self.header_row();
+        // 列の名前の段と、その下に固定した行のあとに、見えている本体の行が続く
+        let above = if header_row == Some(row) {
+            1
+        } else {
+            let first = self.data_table.read(cx).visible_range().rows().start;
+            let index = self.displayed().index_without(row, header_row)?;
+            1 + usize::from(header_row.is_some()) + index.saturating_sub(first)
+        };
+        let top = height * above;
+        Some((top..top + height, self.area.get().size.height))
     }
 
     /// 行 `row` のセルが、上に動かずに残る見出し（列の英字の段と、その下に固定した行）に隠れない上の境

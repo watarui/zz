@@ -469,6 +469,14 @@ impl TextPane {
         Some((bounds.top() - drawn.text_origin.y).max(px(0.)))
     }
 
+    /// 最後に描いた主のカーソルの画面の行（画面の上の端から）と、画面の高さ（キーガイドの帯をどちらの端に出すかを決める）
+    pub(crate) fn cursor_row(&self) -> Option<(std::ops::Range<Pixels>, Pixels)> {
+        let cursor = self.cursor_bounds()?;
+        let drawn = self.drawn.as_ref()?.bounds;
+        let top = drawn.top();
+        Some((cursor.top() - top..cursor.bottom() - top, drawn.size.height))
+    }
+
     /// 次に描くときに、主のカーソルが見えるようにスクロールする（Core の `follow`）
     pub(crate) fn reveal_cursor(&mut self, cx: &mut Context<Self>) {
         self.reveal = Reveal::Cursor;
@@ -633,6 +641,12 @@ impl TextPane {
             Input::Wheel(_) => None,
             Input::Scrolls(scrolling) | Input::Edits(scrolling) => Some(scrolling.focus()),
         }
+    }
+
+    /// 最後に描いた画面の全体（ウインドウの座標。テストで確かめる）
+    #[cfg(test)]
+    pub(crate) fn drawn_bounds(&self) -> Option<Bounds<Pixels>> {
+        self.drawn.as_ref().map(|drawn| drawn.bounds)
     }
 
     /// 今のテキスト（テストで確かめる）

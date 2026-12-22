@@ -266,15 +266,7 @@ impl TextTab {
                 PreviewEffect::CommandLine => {
                     self.press(input, window, cx);
                 }
-                PreviewEffect::RunApp(command) => match crate::registry::action(command) {
-                    Some(action) => window.dispatch_action(action, cx),
-                    None => {
-                        log::error!(
-                            "preview.command_without_action command={}",
-                            command.as_str()
-                        );
-                    }
-                },
+                PreviewEffect::RunApp(command) => self.dispatch_command(command, window, cx),
             }
         }
         cx.notify();

@@ -1566,6 +1566,7 @@ mod external_change;
 mod find_bar;
 mod git;
 mod insert_mode;
+mod key_guide;
 mod languages;
 mod large_text;
 mod leader;

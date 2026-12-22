@@ -64,6 +64,7 @@ f = "palette.go_to_file"         # Go to File
 d = "diff.compare_with_head"     # Compare with the last commit
 k = "zz.show_keys"               # Keys
 m = "markdown.toggle_preview"    # Markdown Preview
+"?" = "key_guide.toggle"         # Key guide
 " " = "palette.search_everywhere"  # Search Everywhere (files and commands)
 "#;
 

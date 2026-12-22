@@ -110,6 +110,9 @@ gpui_kit::actions!(
         // 変更箇所の印（`text_tab::change_marks`）
         /// カーソルのある行の変更を、比べる相手（HEAD か保存済みのファイル）の中身に戻す
         RevertChange,
+        // キーガイド（`text_tab::key_guide`）
+        /// 今の本文の基本のキーの一覧を開く / 閉じる
+        ToggleKeyGuide,
         // 表示の切り替え（`view_toggles`）
         ToggleSoftWrap,
         ToggleLineNumbers,

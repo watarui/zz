@@ -55,9 +55,9 @@ use crate::actions::{
     PreviousDiffChange, PreviousTab, Quit, ReloadFile, ReopenClosedTab, ResetColumnWidths,
     RevealInFileManager, SORT_CONTEXT, Save, SaveAs, SaveOverwriting, SelectNextOccurrence,
     SelectTheme, ShowKeys, TABLE_CONTEXT, TEXT_WITHOUT_VIM_CONTEXT, ToggleDiffLayout,
-    ToggleDiffScope, ToggleHighlight, ToggleInvisibles, ToggleLineNumbers, TogglePin,
-    TogglePreview, ToggleReadOnly, ToggleSearchEverywhere, ToggleSoftWrap, ToggleTable, ToggleVim,
-    UnfreezeColumns, UseSelectionForFind, UseThisRowAsHeader, VIM_INSERT_CONTEXT,
+    ToggleDiffScope, ToggleHighlight, ToggleInvisibles, ToggleKeyGuide, ToggleLineNumbers,
+    TogglePin, TogglePreview, ToggleReadOnly, ToggleSearchEverywhere, ToggleSoftWrap, ToggleTable,
+    ToggleVim, UnfreezeColumns, UseSelectionForFind, UseThisRowAsHeader, VIM_INSERT_CONTEXT,
 };
 
 use zz_core::app::change_marks::BaseSource;
@@ -213,7 +213,7 @@ pub enum MenuGroup {
     TabClose,
     /// Tab: タブのファイル
     TabFile,
-    /// Help: キーの一覧
+    /// Help: キーガイド・キーの一覧
     Help,
 }
 
@@ -795,6 +795,10 @@ pub fn commands() -> Vec<CommandRow> {
             "Open Log",
             &["debug performance report telemetry"],
         ),
+        // 受けるのはタブの画面（本文か表かプレビューにフォーカスがあるときだけ開く）
+        command(CommandId::ToggleKeyGuide, ToggleKeyGuide)
+            .key(Exact("f1"))
+            .menu(MenuGroup::Help, "Key Guide"),
         // 受けるのはウインドウ（Linux だけ。macOS は OS のメニューバーがあり、ボタンもない）。
         // F10 は Linux のアプリでメニューを開くキー
         command(CommandId::OpenAppMenu, OpenAppMenu)

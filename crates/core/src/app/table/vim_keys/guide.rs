@@ -19,6 +19,12 @@ use crate::next::guide::{self, GuideEntry, KeyGuide, Section, item};
 use crate::next::keymap::{Bound, Keymap, Lead, Place, describe, key_name};
 
 impl Table {
+    /// 続きのキーを待っている前置き（キーガイドを出すまでの間が変わる: [`guide::delay`]）
+    #[must_use]
+    pub const fn lead(&self) -> Option<Lead> {
+        self.pending.lead
+    }
+
     /// 続きのキーを待っているなら、そのキーガイド。割り当ての表のうち、表で受け付ける（読み替えられる）行だけから
     /// 作る。Visual・オペレータのあとの `]` `[` のあとに表が受けるキーはないので出さない
     #[must_use]

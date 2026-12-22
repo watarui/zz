@@ -335,6 +335,16 @@ impl PreviewKeys {
         }
     }
 
+    /// 続きのキーを待っている前置き（キーガイドを出すまでの間が変わる: [`guide::delay`]）
+    #[must_use]
+    pub const fn lead(self) -> Option<keymap::Lead> {
+        match self.lead {
+            Lead::None => None,
+            Lead::G => Some(keymap::Lead::G),
+            Lead::Leader => Some(keymap::Lead::Leader),
+        }
+    }
+
     /// 続きのキーを待っているなら、そのキーガイド（`g` のあとに打てるキーか、`<Leader>` のあとのコマンド）
     #[must_use]
     pub fn key_guide(self, leader: &Leader) -> Option<KeyGuide> {

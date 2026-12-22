@@ -83,7 +83,7 @@ impl TextTab {
                 self.pane
                     .update(cx, |pane, cx| pane.place_cursor_line(placement, cx));
             }
-            Effect::RunApp(command) => Self::dispatch_command(command, window, cx),
+            Effect::RunApp(command) => self.dispatch_command(command, window, cx),
             // `:` はパレット、`/` `?` は検索バーで打つ
             Effect::OpenCommandLine { kind, text } => {
                 self.open_command_line(kind, text.as_str(), window, cx);
@@ -142,12 +142,16 @@ impl TextTab {
         }
     }
 
-    /// アプリのコマンドを呼ぶ（Vim と表の `<Leader>` のあとのキー）
+    /// アプリのコマンドを呼ぶ（Vim・表・プレビューの `<Leader>` のあとのキー）
     pub(super) fn dispatch_command(
+        &self,
         command: zz_core::command::CommandId,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.keeps_overview_closed(command) {
+            return;
+        }
         match crate::registry::action(command) {
             Some(action) => window.dispatch_action(action, cx),
             None => log::error!("vim.command_without_action command={}", command.as_str()),

@@ -29,14 +29,14 @@ impl TextTab {
         let weak = cx.entity().downgrade();
         cx.intercept_keystrokes(move |event, window, cx| {
             let Some(this) = weak.upgrade() else { return };
-            if this.update(cx, |this, cx| this.handle_key(event, window, cx)) {
+            if this.update(cx, |this, cx| this.take_key(event, window, cx)) {
                 cx.stop_propagation();
             }
         })
     }
 
     /// キーを処理する。処理した（アプリに渡さない）なら true
-    fn handle_key(
+    pub(super) fn handle_key(
         &mut self,
         event: &KeystrokeEvent,
         window: &mut Window,
