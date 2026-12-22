@@ -202,7 +202,7 @@ enum Skip {
     /// zz は空の行だけを選ぶ
     InnerWordOnEmptyLastLine,
     /// 括弧のテキストオブジェクトで、カーソルを囲む組も同じ行の後ろの組もないとき（zz は失敗する。`.` でくり返した
-    /// ときも）。Neovim は次の行より後ろの組を選ぶ
+    /// ときと、`.` が `vi(` の選択を作り直すときも）。Neovim は次の行より後ろの組を選ぶ
     BracketObjectPastTheLine,
     /// 2 つの文字列の間（行頭から数えて偶数個の引用符のあとで、後ろにも引用符がある所）で引用符のテキストオブジェクト
     /// を当てる。zz は次の文字列を、Neovim は前の文字列の閉じ側から次の引用符までを選ぶ
@@ -3506,12 +3506,15 @@ impl Watch {
             object_of(command)
                 .is_some_and(|(object, _)| matches!(object.kind, ObjectKind::Bracket(_)))
         };
-        // `.` でくり返した括弧のテキストオブジェクトも
-        let repeated_bracket = command.kind == CommandKind::Repeat
-            && before
-                .last_change
-                .as_ref()
-                .is_some_and(|last| bracket(&last.command));
+        // `.` でくり返した括弧のテキストオブジェクトも（Visual の選択を作り直すものも）
+        let repeated_bracket =
+            command.kind == CommandKind::Repeat
+                && before.last_change.as_ref().is_some_and(|last| {
+                    bracket(&last.command)
+                        || last.visual.iter().flat_map(|items| items.iter()).any(
+                            |item| matches!(item, Queued::Command(command) if bracket(command)),
+                        )
+                });
         self.note(
             Skip::BracketObjectPastTheLine,
             (bracket(command) || repeated_bracket) && vim.last == Taken::Failed,
@@ -4725,6 +4728,15 @@ fn a_failed_object_that_moves_is_kept_for_dot() {
         Some(Skip::FailedMotionInVisualThenDot)
     );
     assert_eq!(skip_of("|ab\n", "Vip~."), None);
+}
+
+/// `.` が `vi(` の選択を作り直すときも、括弧の組を探す（Neovim は要らない）
+#[test]
+fn a_dot_reselecting_a_bracket_object_past_the_line() {
+    assert_eq!(
+        skip_of("a\n|x (b)\n", "vi(~k."),
+        Some(Skip::BracketObjectPastTheLine)
+    );
 }
 
 /// 見つからない `n` も、失敗したモーション（Neovim は要らない）
