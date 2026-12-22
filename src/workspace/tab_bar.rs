@@ -28,10 +28,10 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AppContext as _, Context, DispatchPhase, HitboxBehavior, InteractiveElement as _, IntoElement,
-    MouseButton, MouseDownEvent, ParentElement as _, Pixels, Point, Render, ScrollDelta,
-    ScrollEvent, ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _,
-    TestSupportExt as _, Window, canvas, div, px,
+    AnyView, App, AppContext as _, Context, DispatchPhase, HitboxBehavior, InteractiveElement as _,
+    IntoElement, MouseButton, MouseDownEvent, ParentElement as _, Pixels, Point, Render,
+    ScrollDelta, ScrollEvent, ScrollHandle, SharedString, StatefulInteractiveElement as _,
+    Styled as _, TestSupportExt as _, Window, canvas, div, px,
 };
 use zz_core::app::tabs::{Pin, TabId, TabsEvent};
 use zz_core::app::{tab_names, tab_queries};
@@ -40,7 +40,7 @@ use super::tab_slot::TabSlot;
 use super::{Open, Workspace};
 use crate::menu_parts::{Entry, Look, native};
 use crate::registry::{self, TabMenuGroup, TabMenuState};
-use corner_marks::{CornerMarks, MarkColors};
+use corner_marks::{CornerMarks, Mark, MarkColors};
 
 mod corner_marks;
 
@@ -450,13 +450,9 @@ impl Workspace {
         match pin {
             Pin::Pinned => item
                 .prefix(
-                    marks.start_edge().child(
-                        div()
-                            .id(("unpin", number))
-                            .absolute()
-                            .top_0()
-                            .left_0()
-                            .size(corner_marks::HIT_SIZE)
+                    marks.start_edge(number).child(
+                        Mark::Pinned
+                            .hit_area(number)
                             .cursor_pointer()
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 cx.stop_propagation();
@@ -465,8 +461,8 @@ impl Workspace {
                             .test_support(),
                     ),
                 )
-                .suffix(marks.end_edge()),
-            Pin::Unpinned => item.prefix(marks.start_edge()).suffix(
+                .suffix(marks.end_edge(number)),
+            Pin::Unpinned => item.prefix(marks.start_edge(number)).suffix(
                 h_flex()
                     .child(
                         Button::new(("close", number))
@@ -478,7 +474,7 @@ impl Workspace {
                                 this.request_close(id, window, cx);
                             })),
                     )
-                    .child(marks.end_edge()),
+                    .child(marks.end_edge(number)),
             ),
         }
     }
@@ -556,8 +552,22 @@ fn with_tooltip(tab: Tab, text: Option<String>) -> Tab {
     let Some(text) = text else {
         return tab;
     };
-    let text = SharedString::from(text);
-    tab.tooltip(move |window, cx| Tooltip::new(text.clone()).build(window, cx))
+    tab.tooltip(tooltip_of(text.into()))
+}
+
+/// タブと、その隅の印のツールチップ。上流の文だけのツールチップは UI テストから見えないので、中身をここで描く
+fn tooltip_of(text: SharedString) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
+    move |window, cx| {
+        let text = text.clone();
+        Tooltip::element(move |_, _| {
+            div()
+                .id("tab-tooltip")
+                .aria_label(text.clone())
+                .child(text.clone())
+                .test_support()
+        })
+        .build(window, cx)
+    }
 }
 
 /// ドラッグしているタブ（ドラッグ中はこれを描いて見せる）

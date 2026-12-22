@@ -1,6 +1,7 @@
 //! タブの隅の印。タブの様子を、隅に描く小さな直角三角形で示す（右上 = 保存していない変更、
 //! 左上 = ピン留め（押すとピンを外す）、左下 = 読み取り専用）。名前の横に印を置かないので、タブの幅は変わらない。
-//! 色が見分けにくくても、どの隅にあるかで区別できる。
+//! 色が見分けにくくても、どの隅にあるかで区別できる。印にマウスを載せると、その印の意味をツールチップで出す
+//! （[`Mark::hint`]）。
 //!
 //! gpui-component のタブは、渡した子を内側の箱（余白があり、はみ出しを切る箱）に入れるので、そこからは
 //! タブの隅に届かない。そこで、タブの左右の端に置く要素（`Tab::prefix` / `Tab::suffix`）に、タブの高さ
@@ -9,18 +10,18 @@
 use gpui_kit::component::Theme;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    Bounds, Div, Hsla, IntoElement, ParentElement as _, PathBuilder, Pixels, Point, Styled as _,
-    canvas, div, point, px,
+    Bounds, Div, Hsla, InteractiveElement as _, IntoElement, ParentElement as _, PathBuilder,
+    Pixels, Point, Stateful, StatefulInteractiveElement as _, Styled, canvas, div, point, px,
 };
 use zz_core::app::tabs::Pin;
 
-use super::TAB_HEIGHT;
+use super::{TAB_HEIGHT, tooltip_of};
 
 /// 隅の三角の、直角をはさむ辺の長さ
 const SIZE: Pixels = px(9.);
 
-/// 押せる隅の印（ピン留め）の、押せる所の大きさ（隅から。三角より少し大きくして押しやすく）
-pub(super) const HIT_SIZE: Pixels = px(12.);
+/// マウスを受ける所（説明を出す・ピンを外す）の大きさ（隅から。三角より少し大きくして狙いやすく）
+const HIT_SIZE: Pixels = px(12.);
 
 /// タブの隅の印の色（印を出さない隅は `None`。右下には印を出さない）
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -51,6 +52,51 @@ impl MarkColors {
     }
 }
 
+/// 隅の印の種類
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Mark {
+    Unsaved,
+    Pinned,
+    ReadOnly,
+}
+
+impl Mark {
+    /// マウスを載せたときに出す説明
+    const fn hint(self) -> &'static str {
+        match self {
+            Self::Unsaved => "Unsaved changes",
+            Self::Pinned => "Pinned (click to unpin)",
+            Self::ReadOnly => "Read-only",
+        }
+    }
+
+    /// マウスを受ける所の要素の ID の名前（番号は文書の ID）
+    const fn id(self) -> &'static str {
+        match self {
+            Self::Unsaved => "unsaved",
+            Self::Pinned => "unpin",
+            Self::ReadOnly => "read-only",
+        }
+    }
+
+    const fn corner(self) -> (Side, Height) {
+        match self {
+            Self::Unsaved => (Side::Right, Height::Top),
+            Self::Pinned => (Side::Left, Height::Top),
+            Self::ReadOnly => (Side::Left, Height::Bottom),
+        }
+    }
+
+    /// 印の隅で、マウスを受けて説明を出す所。タブのツールチップ（パス）の内側に置くので、後から描くこちらが出る
+    pub(super) fn hit_area(self, number: u64) -> Stateful<Div> {
+        let (side, height) = self.corner();
+        at_corner(div(), side, height)
+            .size(HIT_SIZE)
+            .id((self.id(), number))
+            .tooltip(tooltip_of(self.hint().into()))
+    }
+}
+
 impl CornerMarks {
     /// タブの様子から、どの隅にどの色の印を出すかを決める
     pub(super) fn of(unsaved: bool, pin: Pin, read_only: bool, colors: MarkColors) -> Self {
@@ -61,14 +107,24 @@ impl CornerMarks {
         }
     }
 
-    /// タブの左の端に置く箱（左の 2 隅の印）
-    pub(super) fn start_edge(self) -> Div {
-        edge(Side::Left, self.top_left, self.bottom_left)
+    /// タブの左の端に置く箱（左の 2 隅の印）。ピン留めの印のマウスを受ける所は、押せるようにする側が足す
+    pub(super) fn start_edge(self, number: u64) -> Div {
+        edge()
+            .when_some(self.top_left, |this, color| {
+                this.child(triangle_of(Mark::Pinned, color))
+            })
+            .when_some(self.bottom_left, |this, color| {
+                this.child(triangle_of(Mark::ReadOnly, color))
+                    .child(Mark::ReadOnly.hit_area(number))
+            })
     }
 
     /// タブの右の端に置く箱（右上の印）
-    pub(super) fn end_edge(self) -> Div {
-        edge(Side::Right, self.top_right, None)
+    pub(super) fn end_edge(self, number: u64) -> Div {
+        edge().when_some(self.top_right, |this, color| {
+            this.child(triangle_of(Mark::Unsaved, color))
+                .child(Mark::Unsaved.hit_area(number))
+        })
     }
 }
 
@@ -85,23 +141,26 @@ enum Height {
 }
 
 /// タブの高さいっぱいで幅 0 の箱。印は箱の外（タブの内側）へ広がるように描く
-fn edge(side: Side, top: Option<Hsla>, bottom: Option<Hsla>) -> Div {
-    div()
-        .relative()
-        .flex_none()
-        .w_0()
-        .h(TAB_HEIGHT)
-        .when_some(top, |this, color| {
-            this.child(mark(side, Height::Top, color))
-        })
-        .when_some(bottom, |this, color| {
-            this.child(mark(side, Height::Bottom, color))
-        })
+fn edge() -> Div {
+    div().relative().flex_none().w_0().h(TAB_HEIGHT)
 }
 
-/// 隅 1 つの三角
-fn mark(side: Side, height: Height, color: Hsla) -> impl IntoElement {
-    canvas(
+/// 箱の隅に置く
+fn at_corner<E: Styled>(element: E, side: Side, height: Height) -> E {
+    let element = match side {
+        Side::Left => element.absolute().left_0(),
+        Side::Right => element.absolute().right_0(),
+    };
+    match height {
+        Height::Top => element.top_0(),
+        Height::Bottom => element.bottom_0(),
+    }
+}
+
+/// 印 1 つの三角
+fn triangle_of(mark: Mark, color: Hsla) -> impl IntoElement {
+    let (side, height) = mark.corner();
+    let triangle = canvas(
         |_, _, _| {},
         move |bounds, (), window, _| {
             let [a, b, c] = triangle(bounds, side, height);
@@ -114,17 +173,8 @@ fn mark(side: Side, height: Height, color: Hsla) -> impl IntoElement {
                 window.paint_path(path, color);
             }
         },
-    )
-    .absolute()
-    .size(SIZE)
-    .map(|this| match side {
-        Side::Left => this.left_0(),
-        Side::Right => this.right_0(),
-    })
-    .map(|this| match height {
-        Height::Top => this.top_0(),
-        Height::Bottom => this.bottom_0(),
-    })
+    );
+    at_corner(triangle, side, height).size(SIZE)
 }
 
 /// 箱 `bounds` の隅に直角を置いた三角の 3 つの頂点（直角の頂点が先）

@@ -1,7 +1,7 @@
 //! タブバーのマウスの操作（選ぶ・閉じる・ピンを外す・中ボタン・右クリック・並べ替え・左右のスクロール）。
 //!
 //! タブの要素は、タブの並び（`tab-strip`）の中で並びの番号（0 始まり）を ID に持つ。
-//! パスのツールチップは、画面を出さないテストでは出ないので確かめない（場面 `tab-marks` で撮って見る）。
+//! ツールチップの見た目は、シナリオ `tab-marks` で撮って見る。
 //!
 //! 右クリックのメニューは、macOS と Windows では OS が出す（画面を出さないテストでは出ない）。そこで、OS のメニューが
 //! 選んだ項目を送る順に Action を送って確かめる。Linux のメニューは `Root` の上に描くので、`Root` で包んだウインドウで
@@ -9,12 +9,13 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
 use gpui_kit::test::{ClickOptions, ElementSnapshot, TestWindowExt as _};
 use gpui_kit::{
     Action, Context, ElementId, Entity, IntoElement, Modifiers, MouseButton, MouseDownEvent,
-    ParentElement as _, PlatformInput, Render, ScrollDelta, ScrollEvent, Styled as _,
-    TestAppContext, VisualTestContext, Window, div, point, px, size,
+    ParentElement as _, Pixels, PlatformInput, Point, Render, ScrollDelta, ScrollEvent,
+    Styled as _, TestAppContext, VisualTestContext, Window, div, point, px, size,
 };
 use zz_core::app::tabs::Pin;
 use zz_core::config::AppConfig;
@@ -24,11 +25,11 @@ use super::{
     act, empty_tabs, open, open_path, open_wrapped, pinned, render, select_last_tab, select_tab,
     selected, selected_path, session, tab_ids, untitled, wait_for_persist,
 };
-use crate::actions::{CloseTab, CopyPath, ReopenClosedTab, TogglePin};
+use crate::actions::{CloseTab, CopyPath, NewTab, ReopenClosedTab, TogglePin, ToggleReadOnly};
 use crate::host::memory::MemoryHost;
-use crate::test_support::{click, clipboard, set_clipboard};
+use crate::test_support::{click, clipboard, press, set_clipboard};
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-use {super::open_in_root, crate::actions::CompareWithClipboard, crate::test_support::press};
+use {super::open_in_root, crate::actions::CompareWithClipboard};
 
 /// タブの並びの `index` 番目（0 始まり）のタブ
 fn tab(cx: &mut VisualTestContext, index: usize) -> ElementSnapshot {
@@ -210,6 +211,127 @@ fn the_pin_mark_unpins_its_tab_and_keeps_the_selection(cx: &mut TestAppContext) 
         ]
     });
     assert_eq!(found, [true, false]);
+}
+
+// ---- 隅の印の説明 ----
+
+/// 出ているツールチップの文（出ていなければ `None`）
+fn tooltip(cx: &mut VisualTestContext) -> Option<String> {
+    cx.update(|window, _| {
+        let tooltip = window.try_find("tab-tooltip")?;
+        tooltip.label().map(str::to_string)
+    })
+}
+
+/// マウスを `at` に載せて、ツールチップが出るまで待つ
+fn hover(cx: &mut VisualTestContext, at: Point<Pixels>) {
+    cx.simulate_mouse_move(at, None, Modifiers::none());
+    cx.executor().advance_clock(Duration::from_secs(1));
+    cx.run_until_parked();
+    render(cx);
+}
+
+/// タブの隅（枠線の内側から 4 px 入った所）
+#[derive(Clone, Copy)]
+enum Corner {
+    TopLeft,
+    TopRight,
+    BottomLeft,
+}
+
+fn hover_corner(cx: &mut VisualTestContext, corner: Corner) {
+    let tab = tab(cx, 0).bounds();
+    let inset = px(4.);
+    let at = match corner {
+        Corner::TopLeft => tab.origin + point(inset, inset),
+        Corner::TopRight => tab.top_right() + point(-inset, inset),
+        Corner::BottomLeft => tab.bottom_left() + point(inset, -inset),
+    };
+    hover(cx, at);
+}
+
+/// 保存していない変更のある、読み取り専用のファイルのタブ 1 つ（タブ自身にも、パスのツールチップがある）
+fn open_marked_tab(cx: &mut TestAppContext) -> &mut VisualTestContext {
+    let host = Arc::new(MemoryHost::default().with_file(MARKED_FILE, "alpha\n"));
+    let (workspace, cx) = open(cx, &host, None);
+    open_path(&workspace, cx, MARKED_FILE);
+    // 最初からある無題のタブは閉じる
+    select_tab(&workspace, cx, 1);
+    act(cx, CloseTab);
+    press(cx, "x");
+    act(cx, ToggleReadOnly);
+    render(cx);
+    assert_eq!(tab_ids(&workspace, cx).len(), 1);
+    cx
+}
+
+const MARKED_FILE: &str = "/w/a.txt";
+
+/// 右上の印にマウスを載せると、タブのパスでなく、その印の説明が出る
+#[gpui_kit::test]
+fn hovering_the_unsaved_mark_explains_it(cx: &mut TestAppContext) {
+    let cx = open_marked_tab(cx);
+    hover_corner(cx, Corner::TopRight);
+    assert_eq!(tooltip(cx).as_deref(), Some("Unsaved changes"));
+}
+
+/// 左下の印にマウスを載せると、読み取り専用と説明する
+#[gpui_kit::test]
+fn hovering_the_read_only_mark_explains_it(cx: &mut TestAppContext) {
+    let cx = open_marked_tab(cx);
+    hover_corner(cx, Corner::BottomLeft);
+    assert_eq!(tooltip(cx).as_deref(), Some("Read-only"));
+}
+
+/// 左上の印にマウスを載せると、ピン留めと、押すと外れることを説明する
+#[gpui_kit::test]
+fn hovering_the_pin_mark_explains_it(cx: &mut TestAppContext) {
+    let cx = open_marked_tab(cx);
+    act(cx, TogglePin);
+    render(cx);
+    hover_corner(cx, Corner::TopLeft);
+    assert_eq!(tooltip(cx).as_deref(), Some("Pinned (click to unpin)"));
+}
+
+/// 印のない隅では、タブのほかの所と同じく、パスが出る
+#[gpui_kit::test]
+fn a_corner_without_a_mark_shows_the_tooltip_of_the_tab(cx: &mut TestAppContext) {
+    let cx = open_marked_tab(cx);
+    hover_corner(cx, Corner::TopLeft);
+    assert_eq!(tooltip(cx).as_deref(), Some(MARKED_FILE));
+}
+
+/// 印からタブの真ん中へマウスを動かすと、印の説明が消えて、パスが出る
+#[gpui_kit::test]
+fn leaving_a_mark_shows_the_tooltip_of_the_tab(cx: &mut TestAppContext) {
+    let cx = open_marked_tab(cx);
+    hover_corner(cx, Corner::TopRight);
+    let center = tab(cx, 0).bounds().center();
+    hover(cx, center);
+    assert_eq!(tooltip(cx).as_deref(), Some(MARKED_FILE));
+}
+
+/// タブの真ん中から印へマウスを動かすと、パスに代わって、印の説明が出る
+#[gpui_kit::test]
+fn entering_a_mark_from_the_tab_explains_it(cx: &mut TestAppContext) {
+    let cx = open_marked_tab(cx);
+    let center = tab(cx, 0).bounds().center();
+    hover(cx, center);
+    hover_corner(cx, Corner::TopRight);
+    assert_eq!(tooltip(cx).as_deref(), Some("Unsaved changes"));
+}
+
+/// 印の上を押しても、タブのほかの所と同じく、そのタブを選ぶ
+#[gpui_kit::test]
+fn clicking_the_unsaved_mark_selects_the_tab(cx: &mut TestAppContext) {
+    let cx = open_marked_tab(cx);
+    act(cx, NewTab);
+    render(cx);
+    assert_eq!(tab(cx, 0).selected(), Some(false));
+    let at = tab(cx, 0).bounds().top_right() + point(px(-4.), px(4.));
+    cx.simulate_click(at, Modifiers::none());
+    render(cx);
+    assert_eq!(tab(cx, 0).selected(), Some(true));
 }
 
 /// 中ボタン（ホイール）のクリックで閉じる。ピン留めしたタブは閉じない
