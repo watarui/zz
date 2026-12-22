@@ -78,7 +78,7 @@ impl KeyGuide {
     }
 }
 
-/// キーガイドを出すまでの間。`lead` は、続きのキーを待っている前置き（Vim なら [`Pending::lead`]。表とプレビューは、
+/// キーガイドを出すまでの間。`lead` は、続きのキーを待っている前置き（Vim と表は [`Pending::lead`]。プレビューは、
 /// 自分の打ちかけの前置き）
 #[must_use]
 pub const fn delay(lead: Option<Lead>) -> Duration {

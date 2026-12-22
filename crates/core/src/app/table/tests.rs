@@ -1799,6 +1799,39 @@ fn an_arrow_after_an_operator_cancels_it_and_moves() {
     assert_eq!(table.table.pending_keys(), "");
 }
 
+/// オペレータを取り消した矢印は、オペレータの前の回数を使わない
+#[test]
+fn an_arrow_ignores_the_count_before_an_operator() {
+    let mut table = Harness::new(TABLE);
+    table.keys("2d<Down>");
+    assert_eq!(table.cursor(), (1, 0));
+    assert_eq!(table.text, TABLE);
+}
+
+/// オペレータのあとに打った回数だけを使い、前の回数とは掛けない
+#[test]
+fn an_arrow_takes_only_the_count_after_an_operator() {
+    let mut table = Harness::new("a\nb\nc\nd\ne\nf\ng\nh\n");
+    table.keys("2d3<Down>");
+    assert_eq!(table.cursor(), (3, 0));
+    assert_eq!(table.table.pending_keys(), "");
+}
+
+#[test]
+fn an_arrow_after_a_bracket_takes_the_count() {
+    let mut table = Harness::new(TABLE);
+    table.keys("2]<Down>");
+    assert_eq!(table.cursor(), (2, 0));
+}
+
+/// 1 文字待ち（`f`）は、回数ごと捨てる
+#[test]
+fn an_arrow_after_f_drops_the_count() {
+    let mut table = Harness::new(TABLE);
+    table.keys("2f<Down>");
+    assert_eq!(table.cursor(), (1, 0));
+}
+
 /// Backspace は、打ちかけによらず、セルを空にする（テキストの `h` にはならない）
 #[test]
 fn backspace_after_an_operator_clears_the_cell() {

@@ -104,6 +104,12 @@ impl Pending {
             || (self.continuation.is_none() && (self.register.is_some() || self.operator.is_some()))
     }
 
+    /// 今打っている回数（オペレータ・レジスタの名前の前に打ち終えた回数は含まない。`2d3` なら 3）
+    #[must_use]
+    pub const fn count(&self) -> Option<Count> {
+        self.count
+    }
+
     /// 待っているオペレータ
     #[must_use]
     pub const fn operator(&self) -> Option<PendingOperator> {

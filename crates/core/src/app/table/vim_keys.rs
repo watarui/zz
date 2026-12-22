@@ -19,14 +19,14 @@ use super::motion::{Motion, column_of, first_row, last_row};
 use super::operator::Operator;
 use super::{Caret, FindRequest, Mode, Notice, Selection, Shape, Step, Table, TableEffect};
 use crate::command::CommandId;
-use crate::key::{Key, KeyInput, Millis, Modifier};
+use crate::key::{Key, KeyInput, Modifier};
 use crate::pattern::Direction;
 use crate::sheet::{CellPos, Rect};
 use crate::vim::command::{
     self, Command, CommandKind, CommandLineKind, Count, InsertAt, Operation, PageSize, Put,
     PutCursor, PutSide, Scroll, TabMove, Target, VisualKind, Way,
 };
-use crate::vim::keymap::{CharCommand, Keymap, Place};
+use crate::vim::keymap::{CharCommand, Keymap, Lead, Place};
 use crate::vim::parse::{CommandMode, Context, Continuation, Parsed, Pending, Recording, parse};
 use crate::vim::tab_requests;
 
@@ -266,16 +266,14 @@ fn read(keymap: &Keymap, mode: CommandMode, pending: Pending, input: KeyInput) -
     })
 }
 
-/// 打ちかけの回数（`3<Down>` の 3）。打ちかけは回数だけを見せないので、続けて既定の割り当てで下矢印を読み、打ち終えた
-/// コマンドの回数を見る
-fn typed_count(pending: Pending) -> Option<usize> {
-    let context = Context {
-        keymap: &Keymap::default(),
-        mode: CommandMode::Normal,
-        recording: Recording::Stopped,
-    };
-    match parse(&context, pending, KeyInput::plain(Key::Down, Millis(0))) {
-        Parsed::Complete(command) => command.count.map(Count::get),
+/// 文字でないキー（矢印・Tab など）に使う回数（`3<Down>` の 3）。1 文字待ち・テキストオブジェクト・`z` `Z` のあとは、
+/// 続くどのキーも表で受けないので、回数ごと捨てる
+const fn special_key_count(pending: &Pending) -> Option<usize> {
+    match (pending.continuation(), pending.count()) {
+        (
+            None | Some(Continuation::Lead(Lead::G | Lead::Bracket(_) | Lead::Leader)),
+            Some(count),
+        ) => Some(count.get()),
         _ => None,
     }
 }
@@ -313,7 +311,7 @@ impl Step<'_, '_> {
             }
             (key, modifier) => {
                 // 文字でないキーは、打ちかけのオペレータを取り消してから扱う（`parse` に渡すと `dj` などになる）
-                let count = typed_count(mem::take(&mut self.table.pending));
+                let count = special_key_count(&mem::take(&mut self.table.pending));
                 self.special_key(key, modifier, count)
             }
         }
