@@ -240,4 +240,30 @@ impl Vim {
             Span::Chars(_) => vec![Caret::at(at)],
         }
     }
+
+    /// 読むだけのレジスタを付けた `c`（`"/cw`）が、消さずに入力を始めるカーソル: 範囲の始まり。矩形なら、左の列に
+    /// 届く行のそれぞれの左の列。行単位の Visual なら、起点の行の行頭とカーソルの前の方（Neovim と同じ）
+    pub(in crate::vim) fn refused_carets(
+        &self,
+        operand: &Operand,
+        text: &VimText<'_, RopeText>,
+    ) -> Vec<Caret> {
+        let tab_width = self.settings.tab_width;
+        match (&operand.span, self.visual()) {
+            (Span::Block(block), _) => block
+                .lines
+                .clone()
+                .filter(|&line| {
+                    let end = text.line_range(line).end;
+                    text.display_column(end, tab_width) >= block.left
+                })
+                .map(|line| Caret::at(block.range(text, line, tab_width).start))
+                .collect(),
+            (Span::Lines { .. }, Some(visual)) => {
+                let anchor = text.line_range(text.line(visual.anchor)).start;
+                vec![Caret::at(anchor.min(self.cursor))]
+            }
+            (Span::Lines { .. } | Span::Chars(_), _) => vec![Caret::at(operand.start)],
+        }
+    }
 }

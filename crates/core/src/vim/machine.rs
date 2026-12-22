@@ -264,6 +264,7 @@ impl Vim {
             self.settle(buffer.text());
             match next {
                 Next::Item(item, source) => {
+                    let was_typing = matches!(self.mode, Mode::Typing(_));
                     let done = self.item(buffer, screen, item, source, editing, queue);
                     outcome.effects.extend(done.effects);
                     self.check_first_normal(buffer.text(), queue);
@@ -271,8 +272,10 @@ impl Vim {
                         continue;
                     }
                     // `.` が途中で止まったら、残った Visual と打つモードを抜ける（選び直しに失敗した Visual と、
-                    // 読み取り専用で断った回数付きの入力の残り）
-                    if source == Source::Repeat {
+                    // 読み取り専用で断った回数付きの入力の残り）。失敗しても打つモードに入るコマンド（`"/cw`）なら、
+                    // 入ったところで止まる（Neovim は残りのキーを捨てる）
+                    let entered = !was_typing && matches!(self.mode, Mode::Typing(_));
+                    if source == Source::Repeat && !entered {
                         self.leave_rest(buffer, screen, source, editing, queue);
                     }
                     if done.taken == Taken::Blocked {

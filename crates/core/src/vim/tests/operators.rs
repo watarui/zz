@@ -524,3 +524,66 @@ fn one_command_is_one_undo_step() {
     vim.keys("u");
     assert_eq!(vim.text(), "a\nb\nc\nd");
 }
+
+// 読むだけのレジスタを付けた `c`: 失敗するが、消さずに範囲の始まりから入力を始める（どれも Neovim で確かめた）
+
+cases! {
+    change_into_a_read_only_register_types_without_deleting:
+        "ab|c d\n", "\".cwZ<Esc>" => "ab|Zc d\n";
+    change_back_into_a_read_only_register_types_at_the_start:
+        "ab|c d\n", "\".cbZ<Esc>" => "|Zabc d\n";
+    change_line_into_a_read_only_register_types_at_the_indent:
+        "  ab|c d\n", "\"/ccZ<Esc>" => "  |Zabc d\n";
+    change_lines_into_a_read_only_register_types_at_the_cursor:
+        "  ab|c d\nef\n", "\"/2ccZ<Esc>" => "  ab|Zc d\nef\n";
+    change_up_into_a_read_only_register_types_on_the_upper_line:
+        "abc\nab|cd\n", "\"/ckZ<Esc>" => "ab|Zc\nabcd\n";
+    change_to_a_search_into_a_read_only_register_types_at_the_cursor:
+        "a|b cd\n", "\"/c/d<CR>Z<Esc>" => "a|Zb cd\n";
+    substitute_line_into_a_read_only_register_types_at_the_indent:
+        "  ab|c d\n", "\"/SZ<Esc>" => "  |Zabc d\n";
+    change_to_the_line_end_into_a_read_only_register:
+        "  ab|c d\n", "\"/CZ<Esc>" => "  ab|Zc d\n";
+    substitute_into_a_read_only_register: "ab|c d\n", "\"/sZ<Esc>" => "ab|Zc d\n";
+    change_selected_characters_into_a_read_only_register:
+        "ab|c d\n", "vh\"/cZ<Esc>" => "a|Zbc d\n";
+    change_selected_line_into_a_read_only_register_types_at_the_line_start:
+        "  ab|c d\nef\n", "V\"/cZ<Esc>" => "|Z  abc d\nef\n";
+    change_lines_selected_down_into_a_read_only_register:
+        "abcd\nab|cd\nx\n", "Vj\"/cZ<Esc>" => "abcd\n|Zabcd\nx\n";
+    change_lines_selected_up_into_a_read_only_register_types_at_the_cursor:
+        "abc\nab|c\n", "Vk\"/cZ<Esc>" => "ab|Zc\nabc\n";
+    change_lines_selected_up_past_the_line_end_into_a_read_only_register:
+        "abc\nabc|d\n", "Vk\"/cZ<Esc>" => "abc|Z\nabcd\n";
+    change_lines_selected_to_the_line_end_into_a_read_only_register:
+        "ab\nc|d\n", "Vk$\"/c<Esc>" => "a|b\ncd\n";
+    change_whole_lines_of_characters_into_a_read_only_register:
+        "abc\nab|c\n", "vk\"/SZ<Esc>" => "ab|Zc\nabc\n";
+    change_block_into_a_read_only_register_types_on_the_lines_it_reaches:
+        "ab|c d\nefgh\nx\nabcdefg\n", "l<C-v>jjj\"/cZ<Esc>" => "abc|Z d\nefgZh\nx\nabcZdefg\n";
+    change_block_to_the_line_end_into_a_read_only_register:
+        "ab|c d\nefgh\n", "<C-v>j\"/CZ<Esc>" => "ab|Zc d\nefZgh\n";
+    change_into_a_read_only_register_stops_the_macro:
+        "ab|c d\n", "qa\"/cwZ<Esc>xq@a<Esc>" => "a|bc d\n";
+    dot_of_a_change_into_a_read_only_register_stops_in_insert:
+        "ab|c d\n", "\".cwZ<Esc>.Q<Esc>" => "ab|QZc d\n";
+    dot_of_selected_lines_into_a_read_only_register_stops_in_insert:
+        "abc\nabc\nab|c\n", "Vk\"/cQ<Esc>ll.<Esc>" => "ab|c\nabQc\nabc\n";
+    norm_of_a_change_into_a_read_only_register_leaves_insert:
+        "  ab|cd ef\n", ":norm \"/cwZ<CR>" => "  a|bcd ef\n";
+    an_empty_change_into_a_read_only_register_does_not_fail:
+        "|abc\n", "qa\"/c0Z<Esc>q@a" => "|ZZabc\n";
+    undo_after_a_change_into_a_read_only_register:
+        "ab|c d\n", "\"/ciwZ<Esc>u" => "|abc d\n";
+}
+
+/// 消さないので、レジスタも変えない
+#[test]
+fn change_into_a_read_only_register_keeps_the_registers() {
+    let mut vim = Harness::new("a|b cd");
+    vim.keys("yl\"/cw");
+    assert_eq!(vim.last, Taken::Failed);
+    vim.keys("x<Esc>");
+    assert_eq!(vim.text(), "axb cd");
+    assert_eq!(vim.register('"').as_deref(), Some("b"));
+}

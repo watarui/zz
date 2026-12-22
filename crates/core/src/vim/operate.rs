@@ -112,8 +112,14 @@ impl Vim {
             }
             Operator::Delete | Operator::Change => {
                 self.remove(operator, operand, command.register, text, &mut step);
-                if operator == Operator::Change && step.result.is_ok() {
-                    let carets = self.changed_carets(operand, &step, text);
+                if operator == Operator::Change {
+                    // 読むだけのレジスタに断られても、消さずに入力を始める（続けて打つ文字が Normal のコマンドに
+                    // ならないように。Neovim と同じ）
+                    let carets = if step.result.is_ok() {
+                        self.changed_carets(operand, &step, text)
+                    } else {
+                        self.refused_carets(operand, text)
+                    };
                     self.enter_typing(&mut step, command, TypingKind::Insert, &carets);
                 }
                 return step;
@@ -258,11 +264,12 @@ impl Vim {
             return Err(Failed);
         }
         let last = (line + times - 1).min(text.last_line());
-        // 大文字・小文字は、最後の行の最初の空白でない文字へ動いてから当てる（`guu` のカーソルはそこと元の位置の
-        // 前の方。Vim と同じ）
-        let start = match case_of(operator) {
-            Some(_) => self.cursor.min(text.first_non_blank(last)),
-            None => self.cursor,
+        // `c` と大文字・小文字は、最後の行の最初の空白でない文字へ動いてから当てる（`guu` のカーソルと、消さずに
+        // 入力を始める `"/cc` の位置は、そこと元の位置の前の方。Vim と同じ）
+        let start = if operator == Operator::Change || case_of(operator).is_some() {
+            self.cursor.min(text.first_non_blank(last))
+        } else {
+            self.cursor
         };
         Ok(Operand {
             span: Span::Lines { first: line, last },
@@ -459,7 +466,7 @@ impl Vim {
     }
 
     /// `d` `c`: 消したものをレジスタに入れる。`c` は、消したあとに入力を始める所へカーソルを置く（打つモードには
-    /// `operate` が入れる）。3 行より多く消したら知らせる
+    /// `operate` が入れる）。3 行より多く消したら知らせる。読むだけのレジスタなら、消さずに失敗する
     fn remove(
         &self,
         operator: Operator,
@@ -469,24 +476,6 @@ impl Vim {
         step: &mut Step,
     ) {
         step.place = Place::At(operand.start);
-        // 読むだけのレジスタには書けない（消す前に断る。Neovim と同じ）。行単位なら、カーソルは最初の行の保っていた
-        // 列へ（Neovim は行単位の `d` のあと、列を打つ前に戻す）。文字単位の選択なら、選択の前の端
-        if matches!(name, Some(RegisterName::ReadOnly(_))) {
-            match (&operand.span, self.visual()) {
-                (Span::Lines { first, .. }, _) => {
-                    step.place = Place::Column {
-                        line: *first,
-                        column: self.kept_column(text),
-                    };
-                }
-                (Span::Chars(_), Some(visual)) => {
-                    step.place = Place::At(visual.anchor.min(self.cursor));
-                }
-                _ => {}
-            }
-            step.result = Err(Failed);
-            return;
-        }
         let tab_width = self.settings.tab_width;
         let span = &operand.span;
         match span {
@@ -504,6 +493,24 @@ impl Vim {
             // テキストが空なら何もしない（Neovim は行のないバッファでは何もしない）
             Span::Lines { .. } if text.is_empty() => return,
             _ => {}
+        }
+        // 読むだけのレジスタには書けない（消す前に断る。消すものがなければ断らない。Neovim と同じ）。行単位なら、カーソルは最初の行の保っていた
+        // 列へ（Neovim は行単位の `d` のあと、列を打つ前に戻す）。文字単位の選択なら、選択の前の端
+        if matches!(name, Some(RegisterName::ReadOnly(_))) {
+            match (&operand.span, self.visual()) {
+                (Span::Lines { first, .. }, _) => {
+                    step.place = Place::Column {
+                        line: *first,
+                        column: self.kept_column(text),
+                    };
+                }
+                (Span::Chars(_), Some(visual)) => {
+                    step.place = Place::At(visual.anchor.min(self.cursor));
+                }
+                _ => {}
+            }
+            step.result = Err(Failed);
+            return;
         }
         let register = span.register(text, tab_width);
         let register_one = match span {
