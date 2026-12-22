@@ -8,8 +8,8 @@
 //!
 //! - テキストの置き換えは `replace_match`（元に戻す 1 回分。読み取り専用なら止めて知らせる）、元に戻す・やり直すは
 //!   `undo_outside_vim`・`redo_outside_vim`、テキストのカーソルを置くのは `select`（Vim の外で置いた扱い）
-//! - 表を出している間、本文の画面（`TextPane`）は描かない。本文の画面のフォーカスは、タブのいちばん外側の要素に
-//!   付け替えて、フォーカスの置き場所にする（キーはタブが横取りして表に回す）
+//! - 表を出している間、本文の画面（`TextPane`）は描かない。フォーカスは、タブのいちばん外側の要素に付けた、表の
+//!   置き場所（`table_focus`）に置く（キーはタブが横取りして表に回す）
 //! - 表の `:` は、テキストの Vim のコマンドラインを開く（打つのは `:` のパレット。`:B11` を表に読ませるのは
 //!   [`crate::ex_palette::submit`]）
 //! - プレビュー（Markdown）は表にしない
@@ -17,8 +17,8 @@
 use std::sync::Arc;
 
 use gpui_kit::{
-    AnyElement, App, Context, Div, Entity, FocusHandle, InteractiveElement as _, KeystrokeEvent,
-    MouseMoveEvent, MouseUpEvent, Window, div,
+    AnyElement, App, Context, Div, Entity, InteractiveElement as _, KeystrokeEvent, MouseMoveEvent,
+    MouseUpEvent, Window, div,
 };
 use zz_core::app::document::{Document, DocumentEvent};
 use zz_core::app::status_notice::Severity;
@@ -60,41 +60,12 @@ impl TextTab {
         table_pane::table_key(self, input, window, cx)
     }
 
-    /// フォーカスの置き場所（本文の画面のフォーカス。表を出している間は、タブのいちばん外側の要素に付け替える）
-    fn holder(&self, cx: &App) -> Option<FocusHandle> {
-        self.text_view.focus_handle(cx)
-    }
-
-    /// 本文にフォーカスを置く: 検索バーで Vim の `/` `?` を打っている間はその検索欄（コマンドラインは、そこで打つ）、
-    /// 表で書いているセルがあればその入力欄、ほかはフォーカスの置き場所（本文で打つコマンドラインの間も、キーは
-    /// タブが横取りして Core に渡すので置き場所）
-    pub(super) fn focus_body(&self, window: &mut Window, cx: &mut App) {
-        if self.find.types_vim_search() {
-            self.find.refocus_pattern(window, cx);
-            return;
-        }
-        let editing = self
-            .table()
-            .map(|pane| pane.read(cx))
-            .filter(|pane| pane.is_editing() && self.editor.command_line().is_none())
-            .map(|pane| pane.cell_editor_focus(cx));
-        let Some(focus) = editing.or_else(|| self.holder(cx)) else {
-            return;
-        };
-        if !focus.is_focused(window) {
-            window.focus(&focus, cx);
-        }
-    }
-
     /// 表を出している間、いちばん外側の要素に、表のときだけ効くショートカットの文脈と、フォーカスの置き場所と、
     /// マウスのボタンを離したことを表に知らせる受け口を付ける
     pub(super) fn with_table_root(&self, element: Div, cx: &mut Context<Self>) -> Div {
-        let element = element.key_context(TABLE_CONTEXT);
-        let element = match self.holder(cx) {
-            Some(holder) => element.track_focus(&holder),
-            None => element,
-        };
         element
+            .key_context(TABLE_CONTEXT)
+            .track_focus(&self.table_focus)
             .capture_any_mouse_up(cx.listener(|_, _: &MouseUpEvent, window, cx| {
                 // 表の中の受け口が押したのを終えてから知らせる
                 let this = cx.entity().downgrade();

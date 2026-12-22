@@ -6,7 +6,7 @@
 
 use std::ops::Range;
 
-use gpui_kit::{App, Context, Entity, Pixels, Window};
+use gpui_kit::{App, Context, Entity, FocusHandle, Pixels, Window};
 use zz_core::config::{AppConfig, KeyStyle};
 use zz_core::vim::editor::Editor;
 use zz_core::vim::guide::KeyGuide;
@@ -163,5 +163,63 @@ impl TextTab {
     /// キーを受ける所にフォーカスがあるか（本文の画面か、マウスで文字を選んだプレビューの中か、表の中）
     pub(super) fn on_body(&self, window: &Window, cx: &App) -> bool {
         self.has_focus(window, cx) || self.body.contains_focus(window, cx)
+    }
+
+    /// フォーカスの置き場所: 表を出している間は表の置き場所（タブのいちばん外側の要素）、ほかは本文の画面（プレビューの
+    /// 間も下に描いたままなので、そのまま使う）
+    pub(super) fn holder(&self, cx: &App) -> Option<FocusHandle> {
+        match self.body {
+            Body::Text | Body::Preview(_) => self.text_view.focus_handle(cx),
+            Body::Table(_) => Some(self.table_focus.clone()),
+        }
+    }
+
+    /// 本文のフォーカスの置き場所にフォーカスがあるか
+    pub fn has_focus(&self, window: &Window, cx: &App) -> bool {
+        self.holder(cx)
+            .is_some_and(|focus| focus.is_focused(window))
+    }
+
+    /// 本文にフォーカスを置く: 検索バーで Vim の `/` `?` を打っている間はその検索欄（コマンドラインは、そこで打つ）、
+    /// 表で書いているセルがあればその入力欄、ほかはフォーカスの置き場所（本文で打つコマンドラインの間も、キーは
+    /// タブが横取りして Core に渡すので置き場所）
+    pub(super) fn focus_body(&self, window: &mut Window, cx: &mut App) {
+        if self.find.types_vim_search() {
+            self.find.refocus_pattern(window, cx);
+            return;
+        }
+        let editing = self
+            .body
+            .table()
+            .map(|pane| pane.read(cx))
+            .filter(|pane| pane.is_editing() && self.editor.command_line().is_none())
+            .map(|pane| pane.cell_editor_focus(cx));
+        let Some(focus) = editing.or_else(|| self.holder(cx)) else {
+            return;
+        };
+        if !focus.is_focused(window) {
+            window.focus(&focus, cx);
+        }
+    }
+
+    /// 今は描いていないほうの置き場所にフォーカスがあるか
+    fn focus_is_astray(&self, window: &Window, cx: &App) -> bool {
+        let hidden = match self.body {
+            Body::Text | Body::Preview(_) => Some(self.table_focus.clone()),
+            Body::Table(_) => self.text_view.focus_handle(cx),
+        };
+        hidden.is_some_and(|focus| focus.is_focused(window))
+    }
+
+    /// 描いていないほうの置き場所にフォーカスが戻っていたら、見せている本文へ移す（描くたびに確かめる）。メニューは、
+    /// 閉じるときに、開く前にフォーカスのあった所へ戻す。メニューで表とテキストを替えると、そこはもう描いていない
+    pub(super) fn recover_focus(&self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.focus_is_astray(window, cx) {
+            cx.defer_in(window, |this, window, cx| {
+                if this.focus_is_astray(window, cx) {
+                    this.focus_body(window, cx);
+                }
+            });
+        }
     }
 }

@@ -6,8 +6,9 @@
 //! 実行する（[`effects`]）。ファイル・無題のタブ・キーの一覧・差分の一覧は、どれもこれで開く（作るのはウインドウ）。
 //! 保存・ほかで書き換えられたときの読み直し・`:e!` は [`saving`]・[`reading`]。`:r`・外部コマンドは [`ex`]。
 //!
-//! 言語が Markdown なら、本文の画面の上にプレビューを重ねて出せる（[`preview`]）。CSV / TSV なら、本文の画面の
-//! 代わりに表を出せる（[`table`]）。
+//! テキストの画面（本文の画面と、それだけの状態）は [`text_view`]。本文の場所には、その上に重ねたプレビュー
+//! （[`preview`]。言語が Markdown のとき）か、代わりの表（[`table`]。CSV / TSV のとき）も出せる。どれを出しているかと、
+//! それで変わることは [`body`]。
 //!
 //! 差分のタブの一覧の画面にもなる（[`TextTab::diff_listing`]。一覧だけの決まりは [`diff_listing`]）。
 //!
@@ -43,8 +44,8 @@ use std::time::Instant;
 
 use gpui_kit::{
     App, AppContext as _, BackgroundExecutor, Context, ElementInputHandler, Entity, EventEmitter,
-    InteractiveElement as _, IntoElement, ParentElement as _, Render, Styled as _, Subscription,
-    Task, Window, canvas, div,
+    FocusHandle, InteractiveElement as _, IntoElement, ParentElement as _, Render, Styled as _,
+    Subscription, Task, Window, canvas, div,
 };
 use zz_core::app::document::{
     Access, Changes, CloseCheck, Document, DocumentEvent, Location, Loss, QueuedExternalChange,
@@ -106,6 +107,9 @@ pub struct TextTab {
     find: FindBarView,
     /// 本文の場所に出すもの（本文の画面・その上に重ねたプレビュー・表）
     body: Body,
+    /// 表を出している間のフォーカスの置き場所。メニューが、表をしまったあとにも戻してくるので、タブが持ち続ける
+    /// （[`TextTab::recover_focus`]）
+    table_focus: FocusHandle,
     /// 今の世代の全文の写し（全文を 1 つの文字列で使う処理は、ここから借りる）
     text_copy: text_copy::TextCopy,
     /// ファイルか、差分の一覧か（[`diff_listing`]）
@@ -271,6 +275,7 @@ impl TextTab {
             status: status_bar::Counted::default(),
             find,
             body: Body::Text,
+            table_focus: cx.focus_handle(),
             text_copy: text_copy::TextCopy::default(),
             role: diff_listing::Role::File,
             git: git::Git::default(),
@@ -472,13 +477,6 @@ impl TextTab {
         cx.notify();
     }
 
-    /// 本文の画面にフォーカスがあるか
-    pub fn has_focus(&self, window: &Window, cx: &App) -> bool {
-        self.text_view
-            .focus_handle(cx)
-            .is_some_and(|focus| focus.is_focused(window))
-    }
-
     /// 今の世代の全文。世代が同じなら前と同じ写し（同じ `Arc`）を貸すので、何度呼んでも写すのは世代ごとに 1 回。
     /// 全文を 1 つの文字列で使う処理（保存・プレビュー・次の同じ語を選ぶ・ファイルの検索のプレビュー）は、ここから
     /// 借りる
@@ -642,6 +640,7 @@ impl Render for TextTab {
         let notices_of: fn(&mut Self) -> &mut Notices = |tab| &mut tab.notices;
         self.notices.schedule_clear(notices_of, cx);
         self.notices.send_os(&self.config, self.host.as_ref(), cx);
+        self.recover_focus(window, cx);
         // フォーカスが移るとウインドウごと描き直すので、描くたびに決めて本文の画面に渡す
         let cursor = self.cursor_display(window, cx);
         self.text_view

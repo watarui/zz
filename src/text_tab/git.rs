@@ -77,9 +77,9 @@ impl TextTab {
         self.git.status.refresh(reading, window, cx);
     }
 
-    /// ステータスバーの git の表示（メニューのアクションは、本文の画面のフォーカスから送る）
+    /// ステータスバーの git の表示（メニューのアクションは、本文のフォーカスの置き場所から送る）
     pub(super) fn render_git_menu(&self, cx: &App) -> Option<AnyElement> {
-        let focus = self.text_view.focus_handle(cx)?;
+        let focus = self.holder(cx)?;
         self.git.status.render(&focus, cx)
     }
 

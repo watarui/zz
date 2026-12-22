@@ -215,6 +215,8 @@ fn open_table<T: TableOwner>(
     let _span = crate::instrument::span("table.open");
     // テキストの側は Normal モードにしておく（戻ったときに、書きかけの状態が残らないように）
     this.reset_to_normal(window, cx);
+    // 置き場所は、表を入れると表のものに替わる
+    let focused = this.has_focus(window, cx);
     let (text, offset) = (this.table_text(cx), this.text_cursor(cx));
     let settings = this.table_settings();
     let document = this.document();
@@ -235,7 +237,7 @@ fn open_table<T: TableOwner>(
         _outcomes: outcomes,
     }));
     table_event(this, TableEvent::Opened { offset }, window, cx);
-    if this.has_focus(window, cx) {
+    if focused {
         this.refocus(window, cx);
     }
 }
