@@ -202,7 +202,15 @@ fn fill_block_rows(
         };
         edit.text = format!("{}{row}", " ".repeat(missing));
     }
-    edits.extend(paste.edits(text, below, rows.end));
+    let mut below = paste.edits(text, below, rows.end);
+    // 最後の行の行末に入れた行があれば、足す行はその後ろにつなぐ（同じ位置の 2 つの編集にしない）
+    if let (Some(last), Some(next)) = (edits.last_mut(), below.first())
+        && last.range == next.range
+    {
+        last.text.push_str(&next.text);
+        below.remove(0);
+    }
+    edits.extend(below);
     match cursor {
         PutCursor::OnText => corner.map(Place::At),
         PutCursor::PastText => Some(Place::Column {

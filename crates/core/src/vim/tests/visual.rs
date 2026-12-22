@@ -680,3 +680,10 @@ like_neovim! {
     counted_upper_v_keeps_the_column_over_a_shorter_line:
         "abcdefgh ijklmn opq\n    end. abcdefg h|ij\n-7\n", "2Vd" => "abcdefgh ijklmn op|q\n";
 }
+
+// 最後の行の空の矩形に、行の多い矩形を貼る
+
+like_neovim! {
+    a_taller_block_put_over_an_empty_last_line_keeps_the_order:
+        "|a\n", "] <C-v>jlyj<C-v>p" => "a\n|a\n\n";
+}
