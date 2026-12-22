@@ -230,8 +230,8 @@ enum Skip {
     /// 決めていない。`Ctrl-O` のあとでは
     /// `p` `P` でも、Neovim はカーソルを動かしたり、マクロを止めずに続けたりする
     DotRegisterPutBeforeInsert,
-    /// 改行を含む `".` を貼る（Visual でも）。Neovim は打つモードで打ち直すので、貼った所の字下げが入り、改行の後ろの
-    /// 空白が消える。zz は入った文字を貼る（仮）
+    /// 改行を含む `".` を、字下げのある行か Visual で貼るか、改行の隣に空白がある `".` を貼る。Neovim は打つモードで
+    /// 打ち直すので、貼った所の字下げが入り、改行の後ろの空白が消える。zz は入った文字を貼る（仮）
     DotRegisterWithNewline,
     /// `$` で行末まで動かした（保つ列が行末の）文字単位の Visual の `Ctrl-A` `Ctrl-X`。Neovim は、選択の終わりに
     /// かかった数を行末まで読み（`{d}` と `  0x1f` の 2 行の x の上で `vgg$<C-a>` は `0x20`）、zz は選択の中だけを
@@ -3363,8 +3363,7 @@ impl Watch {
         );
         self.note(
             Skip::DotRegisterWithNewline,
-            command.register == Some(RegisterName::ReadOnly('.'))
-                && vim.vim.memory.last_inserted.contains('\n'),
+            reads_dot && retypes_differently(vim),
         );
     }
 
@@ -4077,6 +4076,19 @@ fn keeps_column_over_deleted_lines(vim: &Harness, sent: &ExSent) -> bool {
         && text.line(*cursor) == text.last_line()
         && vim.vim.kept_column(&text) != sent.column
         && column < width
+}
+
+/// `".` を打つモードで打ち直すと、貼るのと違うかもしれない（[`Skip::DotRegisterWithNewline`]）
+fn retypes_differently(vim: &Harness) -> bool {
+    let inserted = &vim.vim.memory.last_inserted;
+    let text = VimText::new(vim.buffer.text());
+    let line = text.line(vim.vim.cursor);
+    let indented = text.indent_end(line) > text.line_range(line).start;
+    let blank = |ch: char| ch == ' ' || ch == '\t';
+    let blank_at_break = inserted
+        .split('\n')
+        .any(|part| part.starts_with(blank) || part.ends_with(blank));
+    inserted.contains('\n') && (indented || blank_at_break || vim.vim.visual().is_some())
 }
 
 /// 失敗しても Neovim が保ちたい列を変えるモーションで、変えた先（[`Skip::FailedMotion`]）
