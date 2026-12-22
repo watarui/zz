@@ -41,6 +41,11 @@ mod visual;
 
 /// `:` の候補とキーの一覧に出す Ex コマンドの一覧
 pub use ex::catalog as ex_catalog;
+pub use insert::ESCAPE_TIMEOUT_MS;
+pub use search::typed_search_pattern;
+
+/// Vim が呼ぶ側に頼む、アプリの操作
+pub use ex::{AppRequest, InsertSource, Overwrite, TabRequest, Toggle, VimOption};
 
 #[cfg(test)]
 mod tests;

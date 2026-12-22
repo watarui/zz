@@ -5,6 +5,7 @@ use std::fmt;
 use unicode_segmentation::UnicodeSegmentation;
 
 use super::text::indent::Shift;
+use crate::i18n::Message;
 use crate::user_text::UserText;
 
 /// 知らせ
@@ -76,6 +77,57 @@ pub enum Notice {
     Marks(Vec<(char, usize, usize, UserText)>),
 }
 
+impl Notice {
+    /// エラーか（色を変えて出す）。Neovim が E 番号を付けるものと、受けなかった Ex コマンド
+    #[must_use]
+    pub const fn is_error(&self) -> bool {
+        match self {
+            Self::MarkNotSet
+            | Self::MarkPastTheEnd
+            | Self::NothingInRegister(_)
+            | Self::InvalidRegister(_)
+            | Self::PatternNotFound(_)
+            | Self::InvalidPattern(_)
+            | Self::NoPreviousPattern
+            | Self::NoPreviousSubstitute
+            | Self::NoPreviousCommandLine
+            | Self::NotInGlobal(_)
+            | Self::NoStringUnderCursor
+            | Self::NotAnEditorCommand(_)
+            | Self::InvalidRange
+            | Self::NoRangeAllowed
+            | Self::PartialWrite
+            | Self::MoveIntoItself => true,
+            Self::NoLineComment
+            | Self::LinesYanked(_)
+            | Self::FewerLines(_)
+            | Self::NoLinesInBuffer
+            | Self::CharacterCode(_)
+            | Self::CharacterBytes(_)
+            | Self::Substitutions { .. }
+            | Self::NoLineMatched(_)
+            | Self::EveryLineMatched(_)
+            | Self::MoreLines(_)
+            | Self::LinesMoved(_)
+            | Self::LinesShifted { .. }
+            | Self::Registers(_)
+            | Self::Marks(_) => false,
+        }
+    }
+
+    /// Vim にはない知らせの文（ログにはひな形で書く）。Vim の知らせと、利用者の文字の入る知らせは `None`（ログには、
+    /// 伏せた `Debug` の形で書く）。画面には、どちらも [`fmt::Display`] の文面を出す
+    #[must_use]
+    pub fn message(&self) -> Option<Message> {
+        match self {
+            Self::NoLineComment => Some(Message::new(NO_LINE_COMMENT)),
+            _ => None,
+        }
+    }
+}
+
+const NO_LINE_COMMENT: &str = "This language has no line comment, so gc does nothing";
+
 impl fmt::Display for Notice {
     #[expect(
         clippy::too_many_lines,
@@ -83,9 +135,7 @@ impl fmt::Display for Notice {
     )]
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::NoLineComment => {
-                f.write_str("This language has no line comment, so gc does nothing")
-            }
+            Self::NoLineComment => f.write_str(NO_LINE_COMMENT),
             // 1 のときは単数形（Vim と同じ文面）
             Self::LinesYanked(1) => f.write_str("1 line yanked"),
             Self::LinesYanked(count) => write!(f, "{count} lines yanked"),
@@ -263,6 +313,22 @@ mod tests {
         assert_eq!(euro, "<€> 8364, Hex 20ac, Octal 20254");
         let bytes = Notice::CharacterBytes("é".into()).to_string();
         assert_eq!(bytes, "c3 a9");
+    }
+
+    /// 言語に行のコメントがない知らせだけ、文をひな形でログに書ける。どちらもエラーではない
+    #[test]
+    fn only_the_notice_vim_does_not_have_carries_a_message() {
+        assert!(Notice::NoLineComment.message().is_some());
+        assert!(!Notice::NoLineComment.is_error());
+        assert!(Notice::LinesYanked(3).message().is_none());
+    }
+
+    #[test]
+    fn a_notice_with_an_e_number_is_an_error() {
+        assert!(Notice::MarkPastTheEnd.is_error());
+        assert!(Notice::MoveIntoItself.is_error());
+        assert!(!Notice::NoLinesInBuffer.is_error());
+        assert!(!Notice::MoreLines(3).is_error());
     }
 
     /// レジスタと印の中身は、改行やタブを記号にして 1 行に収め、長ければ縮める

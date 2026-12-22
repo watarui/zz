@@ -89,6 +89,15 @@ impl Pending {
         self.continuation
     }
 
+    /// 前置き（`g` `z` `<Leader>` など）のあとのキーを待っていれば、その前置き
+    #[must_use]
+    pub const fn lead(&self) -> Option<Lead> {
+        match self.continuation {
+            Some(Continuation::Lead(lead)) => Some(lead),
+            _ => None,
+        }
+    }
+
     /// 待っているオペレータ
     #[must_use]
     pub const fn operator(&self) -> Option<PendingOperator> {
@@ -186,13 +195,25 @@ fn read(context: &Context, pending: &Pending, input: KeyInput) -> Option<Read> {
     }
 }
 
-/// Ctrl と `ch` が、ほかのキーの別名なら、そのキー
-const fn alias(ch: char, continuation: Option<Continuation>) -> Option<Key> {
+/// 打つモードで（`r` のあとも）、Ctrl と `ch` がほかのキーの別名なら、そのキー
+#[must_use]
+pub const fn typing_alias(ch: char) -> Option<Key> {
+    match ch {
+        'h' => Some(Key::Backspace),
+        'j' | 'm' => Some(Key::Enter),
+        'i' => Some(Key::Tab),
+        _ => None,
+    }
+}
+
+/// Ctrl と `ch` が、ほかのキーの別名なら、そのキー（Normal・Visual モード。`continuation` は続きの待ち）
+#[must_use]
+pub const fn alias(ch: char, continuation: Option<Continuation>) -> Option<Key> {
     match (continuation, ch) {
         (Some(Continuation::Lead(_)), _) => None,
-        (_, 'h') => Some(Key::Backspace),
-        (_, 'm') | (Some(Continuation::Char(CharCommand::Replace)), 'j') => Some(Key::Enter),
-        (Some(Continuation::Char(CharCommand::Replace)), 'i') => Some(Key::Tab),
+        (Some(Continuation::Char(CharCommand::Replace)), 'i' | 'j') | (_, 'h' | 'm') => {
+            typing_alias(ch)
+        }
         (_, 'j' | 'n') => Some(Key::Down),
         (_, 'p') => Some(Key::Up),
         _ => None,

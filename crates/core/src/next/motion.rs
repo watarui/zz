@@ -717,7 +717,8 @@ fn screen_line(
 
 /// `]c` `[c`: 変更の始まりの行（`changes`。昇順）を、`line` から回数分たどった行。途中で尽きたらそこで止まる。
 /// 1 つも動けなければ `None`（Neovim の差分モードと同じ。変更の中にいるときの `[c` は、その変更の始まりへ）
-fn change_line(
+#[must_use]
+pub fn change_line(
     changes: &[usize],
     line: usize,
     direction: Direction,

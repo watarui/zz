@@ -395,6 +395,13 @@ pub(super) fn find(
     found
 }
 
+/// `/` `?`（向き `direction`）で打った文字列 `input` のうち、パターンの所（区切りの後ろのオフセットを除く）。検索バーで
+/// 打つ `/` `?` の一致を、バーが数えて塗るのに使う
+#[must_use]
+pub fn typed_search_pattern(input: &str, direction: Direction) -> &str {
+    split_search(input, direction).0
+}
+
 /// `/` `?` で打った文字列を、パターンと、区切り（`/` なら `/`、`?` なら `?`）の後ろのオフセットに分ける。区切りを
 /// 打たなければオフセットはない。`\` の後ろと `[…]` の中の区切りはパターンのうち（Vim と同じ。パターンは `regex`
 /// の書き方なので、`\/` `\?` はそのまま `regex` に渡す）

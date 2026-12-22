@@ -15,6 +15,7 @@ use std::ops::Range;
 use unicode_segmentation::UnicodeSegmentation as _;
 
 use super::command::{RegisterName, WordKind};
+use super::parse::typing_alias;
 use super::state::{Awaiting, Caret, Typing, TypingKind, Vim};
 use super::step::{Change, Failed, Place, Remember, Seam, Step};
 use super::text::{CharClass, DisplayColumn, VimText};
@@ -28,7 +29,7 @@ pub(super) use enter::rejoined;
 pub(super) use leave::{Leave, cut, cut_change};
 
 /// `jk` の 2 文字目を待つ時間（ミリ秒）
-const ESCAPE_TIMEOUT_MS: u64 = 200;
+pub const ESCAPE_TIMEOUT_MS: u64 = 200;
 
 /// 打つモードで読み替えたキー
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -68,15 +69,17 @@ pub(super) enum Erase {
 /// キーを読み替える。打つモードのキーでなければ `None`（Cmd の付いたキー・表にない Ctrl のキーなど）。
 /// `Ctrl-H` は Backspace、`Ctrl-M` `Ctrl-J` は Enter、`Ctrl-I` は Tab、`Ctrl-[` `Ctrl-C` は Esc（Neovim と同じ）
 const fn read(key: KeyInput) -> Option<TypingKey> {
+    if let (Key::Char(ch), Modifier::Control) = (key.key, key.modifier)
+        && let Some(alias) = typing_alias(ch)
+    {
+        return read(KeyInput::plain(alias, key.at));
+    }
     Some(match (key.key, key.modifier) {
         (_, Modifier::Primary) => return None,
         (Key::Escape, _) | (Key::Char('[' | 'c'), Modifier::Control) => TypingKey::Escape,
-        (Key::Backspace, Modifier::None) | (Key::Char('h'), Modifier::Control) => {
-            TypingKey::Backspace
-        }
-        (Key::Enter, Modifier::None | Modifier::Shift)
-        | (Key::Char('m' | 'j'), Modifier::Control) => TypingKey::Enter,
-        (Key::Tab, Modifier::None) | (Key::Char('i'), Modifier::Control) => TypingKey::Tab,
+        (Key::Backspace, Modifier::None) => TypingKey::Backspace,
+        (Key::Enter, Modifier::None | Modifier::Shift) => TypingKey::Enter,
+        (Key::Tab, Modifier::None) => TypingKey::Tab,
         (Key::Tab, Modifier::Shift) => TypingKey::ShiftTab,
         (Key::Delete, Modifier::None) => TypingKey::Delete,
         (Key::Char(ch @ ('w' | 'u' | 't' | 'd' | 'y' | 'r' | 'o')), Modifier::Control) => {
