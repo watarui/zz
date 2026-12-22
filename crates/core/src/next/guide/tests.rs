@@ -251,7 +251,7 @@ fn the_guide_after_the_leader_shows_sooner() {
     let keymap = keymap();
     let context = context(&keymap, CommandMode::Normal);
     let delays = ["<Space>", "g"].map(|keys| match run(&context, keys) {
-        Parsed::Incomplete(pending) => Some(delay(&pending)),
+        Parsed::Incomplete(pending) => Some(delay(pending.lead())),
         _ => None,
     });
     assert_eq!(delays, [Some(LEADER_GUIDE_DELAY), Some(KEY_GUIDE_DELAY)]);

@@ -12,7 +12,7 @@ use super::command::{
 use super::keymap::Keymap;
 use super::mark::{JumpList, Mark, Marks};
 use super::motion::Mover;
-use super::parse::{CommandMode, Pending};
+use super::parse::{CommandMode, Context, Pending, Recording};
 use super::register::{Register, Registers};
 use super::renumber::{OnRemoved, Renumbering};
 use super::search::Pattern;
@@ -260,7 +260,7 @@ pub(super) struct Substitution {
 
 /// 1 行の中で置き換える数
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Occurrences {
+pub enum Occurrences {
     First,
     /// `g`
     All,
@@ -533,6 +533,48 @@ impl Vim {
         self.pending
     }
 
+    /// 今の設定
+    #[must_use]
+    pub const fn settings(&self) -> &Settings {
+        &self.settings
+    }
+
+    /// 検索の大文字小文字の設定（`:set ic` `:set scs` で変わる）
+    #[must_use]
+    pub const fn case_options(&self) -> CaseOptions {
+        self.memory.case
+    }
+
+    /// 記録しているマクロの名前（記録していなければ `None`）
+    #[must_use]
+    pub fn recording_macro(&self) -> Option<char> {
+        self.memory.recording.as_ref().map(|(name, _)| *name)
+    }
+
+    /// ステータスバーに出す打ちかけのキー。打つモードの `Ctrl-O` のあとなら、頭に `(insert)` を付ける
+    #[must_use]
+    pub fn pending_keys(&self) -> String {
+        let keys = self.pending.typed();
+        if self.paused() {
+            format!("(insert) {keys}").trim_end().to_string()
+        } else {
+            keys
+        }
+    }
+
+    /// キーを読む関数とキーガイドに渡す、今の様子
+    pub(super) const fn context(&self) -> Context<'_> {
+        Context {
+            keymap: &self.settings.keymap,
+            mode: self.command_mode(),
+            recording: if self.memory.recording.is_some() {
+                Recording::Running
+            } else {
+                Recording::Stopped
+            },
+        }
+    }
+
     /// `Ctrl-O` のあとで、コマンドを終えたら打つモードに入り直すか
     pub(super) const fn paused(&self) -> bool {
         !matches!(self.resume, Resume::No)
@@ -542,6 +584,39 @@ impl Vim {
     #[must_use]
     pub fn register(&self, name: char) -> Option<&Register> {
         self.memory.registers.get(Some(RegisterName::parse(name)?))
+    }
+
+    /// 並べて見せるレジスタの名前と中身（`:reg` の順。読むだけのレジスタ `.` `:` `%` `/` は、空なら除いて最後に）
+    pub(super) fn listed_registers(&self) -> impl Iterator<Item = (char, &str)> {
+        let stored = ['"', '0']
+            .into_iter()
+            .chain('1'..='9')
+            .chain('a'..='z')
+            .chain(['-', '+'])
+            .filter_map(|key| Some((key, self.register(key)?.text.as_str())));
+        let memory = &self.memory;
+        let last_search = memory.last_search.as_ref();
+        let read_only = [
+            ('.', Some(memory.last_inserted.as_str())),
+            (':', memory.last_ex.as_ref().map(UserText::as_str)),
+            ('%', self.settings.file_name.as_deref()),
+            ('/', last_search.map(|last| last.pattern.source())),
+        ]
+        .into_iter()
+        .filter_map(|(key, text)| Some((key, text?)))
+        .filter(|(_, text)| !text.is_empty());
+        stored.chain(read_only)
+    }
+
+    /// 並べて見せる印（`:marks` の順。`'` と `a`〜`z`）
+    pub(super) fn listed_marks(&self) -> impl Iterator<Item = (char, Mark)> {
+        let marks = &self.memory.marks;
+        let letters = ('a'..='z').filter_map(|letter| Some((letter, marks.letter(letter)?)));
+        marks
+            .context()
+            .map(|mark| ('\'', mark))
+            .into_iter()
+            .chain(letters)
     }
 
     /// コマンドを打つモード（打つモードのキーは parse を通らないので、Normal と同じ）

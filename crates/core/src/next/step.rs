@@ -5,6 +5,7 @@
 //! （編集のあったコマンドを覚える）・マクロ（失敗で止める）を、返ってきた値を見るだけで書ける。
 
 use std::cmp::Reverse;
+use std::ops::Range;
 use std::sync::Arc;
 
 use super::command::{CharFind, Command, CommandLineKind, RegisterName, ScreenPosition};
@@ -33,8 +34,12 @@ pub(super) struct Failed;
 pub enum Effect {
     /// 知らせ（ステータスバーに出す文面）
     Notify(Notice),
-    /// OS のクリップボードに書く（行単位のレジスタは改行で終わる）
-    CopyToClipboard(UserText),
+    /// OS のクリップボードに書く（行単位のレジスタは改行で終わる）。`from` は、ヤンクした範囲（矩形なら行ごと。消した
+    /// ものなら空）。差分の一覧が、写さない行を除くのに使う
+    CopyToClipboard {
+        text: UserText,
+        from: Vec<Range<usize>>,
+    },
     /// 表示を行数だけスクロールする（正なら下へ）
     ScrollLines(isize),
     /// カーソルの行を画面の上・真ん中・下に置く（`zt` `zz` `zb`）
@@ -67,6 +72,8 @@ pub(super) struct Step {
     pub column: Option<DisplayColumn>,
     /// Vim が覚えること（前から順に書く）
     pub remember: Vec<Remember>,
+    /// ヤンクした範囲（[`Effect::CopyToClipboard`] の `from`）
+    pub yanked: Vec<Range<usize>>,
     /// Shell に頼むもの
     pub effects: Vec<Effect>,
     /// このあと続けて流すもの（`.`・`@a`・`3ix<Esc>` の残り）。前から順に流す
@@ -240,6 +247,7 @@ impl Step {
             mode: vim.mode.clone(),
             column: vim.column,
             remember: Vec::new(),
+            yanked: Vec::new(),
             effects: Vec::new(),
             feeds: Vec::new(),
             seam: Seam::Joined,

@@ -3,7 +3,7 @@
 //!
 //! 中身は、キーを読む関数と同じ割り当ての表（[`Keymap`]）と、テキストオブジェクトの表（[`OBJECTS`]）から作る。
 //! 1 文字待ちのあとに打てる名前（レジスタ・印・マクロ）の行はここに書き、名前の型の `parse` と食い違わない
-//! ことをテストが確かめる。レジスタ・印・マクロの中身を添えるのは、Vim の状態を持つ側。出すまでの間
+//! ことをテストが確かめる。レジスタ・印・マクロの中身は [`Vim::key_guide`]（`contents`）が添える。出すまでの間
 //! （[`delay`]）を待つのは Shell。
 
 use std::borrow::Cow;
@@ -18,6 +18,12 @@ use super::command::{
 };
 use super::keymap::{Bound, CharCommand, Keymap, Lead, Leader, OBJECTS, Place, describe, key_name};
 use super::parse::{Context, Continuation, Pending};
+#[cfg(doc)]
+use super::state::Vim;
+
+mod contents;
+
+pub use contents::{CONTENT_ROWS, GuideContent, PREVIEW_WIDTH};
 
 /// 続きのキーを待ち始めてからキーガイドを出すまでの間。すぐ次を打つ人には見えない
 pub const KEY_GUIDE_DELAY: Duration = Duration::from_millis(600);
@@ -49,6 +55,10 @@ pub struct GuideSection {
 /// キーガイド（と、基本のキーの一覧）
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KeyGuide {
+    /// 中身つきの行（表より前に出す。レジスタ・印・マクロの待ちで、中身のあるものがあるときだけ）
+    pub contents: Vec<GuideContent>,
+    /// 中身があるのに [`Self::contents`] に出し切れなかった件数
+    pub more: usize,
     pub entries: Vec<GuideEntry>,
     /// 見出しつきの段（基本のキーの一覧だけで、待ちのキーガイドでは空）
     pub sections: Vec<GuideSection>,
@@ -59,6 +69,8 @@ pub struct KeyGuide {
 impl KeyGuide {
     pub(crate) const fn listing(entries: Vec<GuideEntry>, note: Option<&'static str>) -> Self {
         Self {
+            contents: Vec::new(),
+            more: 0,
             entries,
             sections: Vec::new(),
             note,
@@ -66,11 +78,12 @@ impl KeyGuide {
     }
 }
 
-/// 打ちかけ `pending` のキーガイドを出すまでの間
+/// キーガイドを出すまでの間。`lead` は、続きのキーを待っている前置き（Vim なら [`Pending::lead`]。表とプレビューは、
+/// 自分の打ちかけの前置き）
 #[must_use]
-pub const fn delay(pending: &Pending) -> Duration {
-    match pending.continuation() {
-        Some(Continuation::Lead(Lead::Leader)) => LEADER_GUIDE_DELAY,
+pub const fn delay(lead: Option<Lead>) -> Duration {
+    match lead {
+        Some(Lead::Leader) => LEADER_GUIDE_DELAY,
         _ => KEY_GUIDE_DELAY,
     }
 }
@@ -486,9 +499,8 @@ pub(crate) fn overview_of<T>(
         .collect();
     sections.retain(|section| !section.entries.is_empty());
     KeyGuide {
-        entries: Vec::new(),
         sections,
-        note: Some(CLOSING),
+        ..KeyGuide::listing(Vec::new(), Some(CLOSING))
     }
 }
 

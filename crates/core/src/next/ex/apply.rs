@@ -71,6 +71,7 @@ pub(in crate::next) fn apply(
                 first: lines.start,
                 last: lines.end - 1,
             };
+            step.yanked = span.pieces(&text, vim.settings.tab_width);
             step.store(
                 None,
                 span.register(&text, vim.settings.tab_width),
@@ -633,33 +634,7 @@ fn expand_tabs(line: &str, tab_width: TabWidth) -> String {
 /// 読むだけのレジスタ `.` `%`
 fn registers(vim: &Vim, names: &UserText) -> Vec<(char, UserText)> {
     let wanted = |key: char| names.is_empty() || names.contains(key);
-    let stored = ['"', '0']
-        .into_iter()
-        .chain('1'..='9')
-        .chain('a'..='z')
-        .chain(['-', '+'])
-        .filter_map(|key| Some((key, vim.register(key)?.text.clone())));
-    let memory = &vim.memory;
-    let file_name = vim.settings.file_name.clone().unwrap_or_default();
-    let last_ex = memory
-        .last_ex
-        .as_ref()
-        .map_or_default(|input| input.as_str().to_string());
-    let last_search = memory
-        .last_search
-        .as_ref()
-        .map_or_default(|last| last.pattern.source().to_string());
-    // Neovim と同じ順（`.` `:` `%` `/`）
-    let read_only = [
-        ('.', memory.last_inserted.clone()),
-        (':', last_ex),
-        ('%', file_name),
-        ('/', last_search),
-    ]
-    .into_iter()
-    .filter(|(_, text)| !text.is_empty());
-    stored
-        .chain(read_only)
+    vim.listed_registers()
         .filter(|(key, _)| wanted(*key))
         .map(|(key, text)| (key, text.into()))
         .collect()
@@ -668,13 +643,7 @@ fn registers(vim: &Vim, names: &UserText) -> Vec<(char, UserText)> {
 /// `:marks` に並べる印: `'` と `a`〜`z`（行がテキストの中にあるもの）。行は 1 始まりで、その行の前後の空白を
 /// 除いた中身を添える
 fn marks(vim: &Vim, text: &VimText<'_, RopeText>) -> Vec<(char, usize, usize, UserText)> {
-    let marks = &vim.memory.marks;
-    let letters = ('a'..='z').filter_map(|letter| Some((letter, marks.letter(letter)?)));
-    marks
-        .context()
-        .map(|mark| ('\'', mark))
-        .into_iter()
-        .chain(letters)
+    vim.listed_marks()
         .filter(|(_, mark)| mark.line <= text.last_line())
         .map(|(name, mark)| {
             let content = text.line_text(mark.line).trim().into();

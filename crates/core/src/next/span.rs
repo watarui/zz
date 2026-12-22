@@ -138,6 +138,19 @@ impl Span {
         }
     }
 
+    /// 範囲そのもの（矩形なら行ごと。行単位は、最後の行の改行を含めない）
+    pub(super) fn pieces<T: TextSource + ?Sized>(
+        &self,
+        text: &VimText<'_, T>,
+        tab_width: TabWidth,
+    ) -> Vec<Range<usize>> {
+        match self {
+            Self::Chars(range) => vec![range.clone()],
+            Self::Lines { first, last } => vec![text.lines_content(*first, *last)],
+            Self::Block(block) => block.ranges(text, tab_width),
+        }
+    }
+
     /// 範囲のテキストを、レジスタの形にする（行単位はどの行も改行で終わる。Neovim と同じ。矩形は行ごとの文字列を
     /// 改行でつなぐ）
     pub(super) fn register<T: TextSource + ?Sized>(

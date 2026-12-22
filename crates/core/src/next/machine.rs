@@ -16,6 +16,8 @@
 //! コマンドライン（`/` `?` `:`）は、キーで打つ（`press`）ほかに、呼ぶ側の入力欄で打って [`Vim::command_line`] で
 //! 渡せる。どちらの入口も同じ `run` を通り、`run` の前と後のモードを比べて、コマンドラインを開く・閉じる頼みを出す。
 
+use std::ops::Range;
+
 use super::command::{Command, CommandLineKind, RegisterName};
 use super::command_line::{cancelled, changed, ex, keyed, recorded_keys, submitted};
 use super::ex::AppRequest;
@@ -470,7 +472,7 @@ impl Vim {
         }
         let mut effects = Vec::new();
         for remember in step.remember {
-            self.remember(remember, source, &mut effects);
+            self.remember(remember, source, &step.yanked, &mut effects);
         }
         effects.extend(step.effects);
         let was_visual = self.visual().is_some();
@@ -692,8 +694,14 @@ impl Vim {
 
     /// 覚えることを 1 つ書く。レジスタに書いて OS のクリップボードにも写すなら、それを頼む。`.` の中では、
     /// `".` を書かず、直前の変更は回数とレジスタだけを残す（`3.` の `.` も 3 回打つ。回数の 2 回目からは回数を
-    /// 持たずに入り直すので、回数のないものでは回数を消さない）
-    fn remember(&mut self, remember: Remember, source: Source, effects: &mut Vec<Effect>) {
+    /// 持たずに入り直すので、回数のないものでは回数を消さない）。`yanked` は、ヤンクした範囲
+    fn remember(
+        &mut self,
+        remember: Remember,
+        source: Source,
+        yanked: &[Range<usize>],
+        effects: &mut Vec<Effect>,
+    ) {
         let memory = &mut self.memory;
         match remember {
             Remember::Register {
@@ -705,9 +713,10 @@ impl Vim {
                     memory
                         .registers
                         .write(name, register, source, self.settings.clipboard);
-                effects.extend(
-                    copied.map(|copied| Effect::CopyToClipboard(UserText::new(copied.text))),
-                );
+                effects.extend(copied.map(|copied| Effect::CopyToClipboard {
+                    text: UserText::new(copied.text),
+                    from: yanked.to_vec(),
+                }));
             }
             Remember::Mark(letter, mark) => memory.marks.set_letter(letter, mark),
             Remember::Context(mark) => memory.marks.set_context(mark),

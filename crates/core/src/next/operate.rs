@@ -439,6 +439,7 @@ impl Vim {
             return;
         }
         let register = operand.span.register(text, self.settings.tab_width);
+        step.yanked = operand.span.pieces(text, self.settings.tab_width);
         step.store(name, register, RegisterSource::Yank);
         let (first, last) = operand.span.lines(text);
         let lines = last - first + 1;
