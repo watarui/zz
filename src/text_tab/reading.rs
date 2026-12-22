@@ -21,12 +21,12 @@ use zz_core::app::document::{
 use zz_core::config::KeyStyle;
 use zz_core::encoding::{DecodedFile, TextEncoding};
 use zz_core::i18n::Message;
-use zz_core::layout::scroll::Placement;
 use zz_core::message;
 use zz_core::prompt::Choices;
 use zz_core::syntax::Language;
 use zz_core::text::TextSource as _;
 use zz_core::vim::ModeKind;
+use zz_core::vim::command::ScreenPosition;
 
 use super::{TextTab, TextTabEvent};
 use crate::host::{Answer, FileRead, LoadError, ReadAs};
@@ -404,7 +404,8 @@ impl TextTab {
                     self.show_text(cx);
                     // 変更箇所の印の保存済みの中身を、読んだ中身にする（保存済みの中身と比べていれば比べ直す）
                     let read = self.editor.text().clone();
-                    self.pane
+                    self.text_view
+                        .pane()
                         .update(cx, |pane, cx| pane.saved_changed(read, cx));
                 }
                 DocumentEffect::MoveCursor(offset) => {
@@ -416,8 +417,7 @@ impl TextTab {
                     reveal = true;
                 }
                 DocumentEffect::CenterCursorLine => {
-                    self.pane
-                        .update(cx, |pane, cx| pane.place_cursor_line(Placement::Center, cx));
+                    self.text_view.place_cursor_line(ScreenPosition::Center, cx);
                 }
                 DocumentEffect::ReadAgain { disk, ticket } => {
                     self.read_again(disk, ticket, window, cx);
@@ -441,10 +441,13 @@ impl TextTab {
         self.sync_body(window, cx);
         self.show_selections(cx);
         if reveal {
-            self.pane.update(cx, super::TextPane::reveal_cursor);
+            self.text_view
+                .pane()
+                .update(cx, super::TextPane::reveal_cursor);
         }
         let options = self.pane_options();
-        self.pane
+        self.text_view
+            .pane()
             .update(cx, |pane, cx| pane.set_options(options, cx));
         cx.notify();
     }

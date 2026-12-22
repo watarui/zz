@@ -97,7 +97,7 @@ impl TextTab {
 
     /// フォーカスの置き場所（本文の画面のフォーカス。表を出している間は、タブのいちばん外側の要素に付け替える）
     fn holder(&self, cx: &App) -> Option<FocusHandle> {
-        self.pane.read(cx).focus_handle().cloned()
+        self.text_view.focus_handle(cx)
     }
 
     /// 本文にフォーカスを置く: 検索バーで Vim の `/` `?` を打っている間はその検索欄（コマンドラインは、そこで打つ）、

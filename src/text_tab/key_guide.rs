@@ -285,7 +285,7 @@ impl TextTab {
     fn render_key_guide(&self, window: &Window, cx: &App) -> Option<Div> {
         let guide = self.shown_key_guide(cx)?;
         let row = match &self.body {
-            Body::Text => self.pane.read(cx).cursor_row(),
+            Body::Text => self.text_view.pane().read(cx).cursor_row(),
             Body::Table(table) => table.pane().read(cx).cursor_row(cx),
             // プレビューにはカーソルがない
             Body::Preview(_) => None,

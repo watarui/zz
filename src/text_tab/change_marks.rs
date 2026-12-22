@@ -71,7 +71,9 @@ impl TextTab {
             return;
         }
         let starts = if self.shows_marked_text() {
-            self.pane.update(cx, |pane, _| pane.change_starts())
+            self.text_view
+                .pane()
+                .update(cx, |pane, _| pane.change_starts())
         } else {
             Vec::new()
         };
@@ -116,7 +118,8 @@ impl TextTab {
             cx.notify();
             return;
         }
-        let Some(Restoration { range, text }) = self.pane.read(cx).restoration(target) else {
+        let Some(Restoration { range, text }) = self.text_view.pane().read(cx).restoration(target)
+        else {
             log::debug!("change_marks.revert_refused reason=no_mark");
             if matches!(target, MarkTarget::CursorLine(_)) {
                 let message = Message::new("No change on the cursor line");
@@ -158,7 +161,12 @@ impl TextTab {
         if !self.shows_marked_text() {
             return;
         }
-        match self.pane.read(cx).mark_press(action.row, action.half) {
+        match self
+            .text_view
+            .pane()
+            .read(cx)
+            .mark_press(action.row, action.half)
+        {
             Some(press) => Self::open_change_diff(press, cx),
             None => log::debug!("change_marks.open_refused reason=no_mark"),
         }
@@ -199,7 +207,8 @@ impl TextTab {
                         None
                     }
                 };
-                this.pane
+                this.text_view
+                    .pane()
                     .update(cx, |pane, cx| pane.base_read(ticket, saved, cx));
             });
         })

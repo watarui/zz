@@ -49,7 +49,7 @@ impl TextTab {
                 .sum::<usize>();
         // 描いた画面の行で探し、押したときと同じ決め方でその桁に当たるかを確かめる（横にスクロールしていると、行番号
         // の欄に重なるか本文の外になる）
-        let pane = self.pane.read(cx);
+        let pane = self.text_view.pane().read(cx);
         pane.point_of(offset)
             .filter(|at| pane.offset_of_point(*at) == Some(offset))
             .ok_or_else(|| {

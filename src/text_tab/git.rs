@@ -64,7 +64,9 @@ impl GitOwner for TextTab {
 
     /// 変更箇所の印に渡す（比べる相手が HEAD か保存済みの中身かが決まる）
     fn git_read(&mut self, tracking: Tracking, cx: &mut Context<Self>) {
-        self.pane.update(cx, |pane, cx| pane.git_read(tracking, cx));
+        self.text_view
+            .pane()
+            .update(cx, |pane, cx| pane.git_read(tracking, cx));
     }
 }
 
@@ -77,8 +79,8 @@ impl TextTab {
 
     /// ステータスバーの git の表示（メニューのアクションは、本文の画面のフォーカスから送る）
     pub(super) fn render_git_menu(&self, cx: &App) -> Option<AnyElement> {
-        let focus = self.pane.read(cx).focus_handle()?;
-        self.git.status.render(focus, cx)
+        let focus = self.text_view.focus_handle(cx)?;
+        self.git.status.render(&focus, cx)
     }
 
     /// 本文の画面が、変更箇所の印の比べる相手（HEAD の中身）を頼んだ（番号 `ticket`）: git から読み、タブの今の
@@ -120,7 +122,8 @@ impl TextTab {
                         None
                     }
                 };
-                this.pane
+                this.text_view
+                    .pane()
                     .update(cx, |pane, cx| pane.base_read(ticket, head, cx));
             });
         }));

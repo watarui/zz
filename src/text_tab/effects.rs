@@ -5,8 +5,6 @@
 
 use gpui_kit::{ClipboardItem, Context, Window};
 use zz_core::app::document::{AfterSave, CloseCheck, DocumentEvent};
-use zz_core::layout::scroll::Placement;
-use zz_core::vim::command::ScreenPosition;
 use zz_core::vim::step::Effect;
 use zz_core::vim::{AppRequest, VimOption};
 
@@ -26,7 +24,7 @@ impl TextTab {
     ) {
         self.show_changes(cx);
         if !requests.iter().any(scrolls_view) {
-            self.pane.update(cx, TextPane::reveal_cursor);
+            self.text_view.pane().update(cx, TextPane::reveal_cursor);
         }
         self.run_requests(requests, window, cx);
     }
@@ -72,16 +70,12 @@ impl TextTab {
                 self.clipboard = ClipboardState::Unread;
             }
             Effect::ScrollLines(lines) => {
-                self.pane.update(cx, |pane, cx| pane.scroll_rows(lines, cx));
+                self.text_view
+                    .pane()
+                    .update(cx, |pane, cx| pane.scroll_rows(lines, cx));
             }
             Effect::ScrollCursorTo(position) => {
-                let placement = match position {
-                    ScreenPosition::Top => Placement::Top,
-                    ScreenPosition::Center => Placement::Center,
-                    ScreenPosition::Bottom => Placement::Bottom,
-                };
-                self.pane
-                    .update(cx, |pane, cx| pane.place_cursor_line(placement, cx));
+                self.text_view.place_cursor_line(position, cx);
             }
             Effect::RunApp(command) => self.dispatch_command(command, window, cx),
             // `:` はパレット、`/` `?` は検索バーで打つ

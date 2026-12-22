@@ -82,7 +82,7 @@ impl TextTab {
             layout: DiffLayout::Unified,
         });
         let (options, empty_last_line) = (this.pane_options(), this.drawn_empty_last_line());
-        this.pane.update(cx, |pane, cx| {
+        this.text_view.pane().update(cx, |pane, cx| {
             pane.label_rows(Some(labels), cx);
             pane.set_options(options, cx);
             pane.count_empty_last_line(empty_last_line, cx);
@@ -251,7 +251,8 @@ impl TextTab {
 
     /// いちばん上に見えている行が `line` になるようにスクロールする（左右に並べた一覧をそろえる）
     pub fn scroll_to_line(&mut self, line: usize, cx: &mut Context<Self>) {
-        self.pane
+        self.text_view
+            .pane()
             .update(cx, |pane, cx| pane.scroll_to_line(line, cx));
     }
 }

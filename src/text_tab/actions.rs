@@ -158,7 +158,9 @@ impl TextTab {
         // 主のカーソルでなく、足した選択が見えるようにスクロールする
         if let Some(added) = selections.as_slice().last() {
             let head = added.head();
-            self.pane.update(cx, |pane, cx| pane.reveal(head, cx));
+            self.text_view
+                .pane()
+                .update(cx, |pane, cx| pane.reveal(head, cx));
         }
     }
 }

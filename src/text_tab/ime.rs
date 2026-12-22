@@ -116,7 +116,7 @@ impl EntityInputHandler for TextTab {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<Bounds<Pixels>> {
-        self.pane.read(cx).cursor_bounds()
+        self.text_view.pane().read(cx).cursor_bounds()
     }
 
     fn character_index_for_point(

@@ -606,7 +606,7 @@ impl TextTab {
                     }
                 };
                 let same_file = self.document.path() == Some(writing.path.as_path());
-                self.pane.update(cx, |pane, cx| {
+                self.text_view.pane().update(cx, |pane, cx| {
                     if same_file {
                         pane.saved_changed(saved, cx);
                     } else {

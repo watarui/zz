@@ -52,11 +52,11 @@ impl TextTab {
                     let selection = Selection::new(first.start, first.end);
                     (first, selection)
                 };
-                self.pressed = Pressed::Held { unit, first };
+                self.text_view.pressed = Pressed::Held { unit, first };
                 self.select(&Selections::single(selection), window, cx);
             }
             PaneEvent::Dragged { at } => {
-                let Pressed::Held { unit, first } = &self.pressed else {
+                let Pressed::Held { unit, first } = &self.text_view.pressed else {
                     return;
                 };
                 let selection = unit.dragged(self.editor.text(), first, at);

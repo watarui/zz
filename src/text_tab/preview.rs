@@ -23,7 +23,6 @@ use zz_core::app::document::{DocumentEvent, Verdict};
 use zz_core::app::find::FindEvent;
 use zz_core::app::preview::PreviewEffect;
 use zz_core::i18n::Message;
-use zz_core::layout::scroll::Placement;
 use zz_core::text::{Selections, TextSource as _};
 use zz_core::vim::command::ScreenPosition;
 use zz_core::vim::editor::Editing;
@@ -115,7 +114,12 @@ impl TextTab {
         let columns = ColumnColors::current(cx);
         // カーソルの行を、本文の画面で見えていた高さに見せる（まだ描いていなければ一番上に）
         let line = self.editor.text().line_of(self.editor.shown_cursor());
-        let height = self.pane.read(cx).cursor_top().unwrap_or_default();
+        let height = self
+            .text_view
+            .pane()
+            .read(cx)
+            .cursor_top()
+            .unwrap_or_default();
         let pane = cx.new(|cx| PreviewPane::new(text, folder, columns, (line, height), cx));
         self.body = Body::Preview(pane.clone());
         // 開いている検索バーは閉じず、描いた文字で探し直す
@@ -142,8 +146,8 @@ impl TextTab {
             self.place_cursor_at_line(line, position, window, cx);
         }
         // プレビューの中にフォーカスがあったら（マウスで選んでいた）、本文の画面に戻す
-        if focused && let Some(focus) = self.pane.read(cx).focus_handle().cloned() {
-            window.focus(&focus, cx);
+        if focused {
+            self.text_view.focus(window, cx);
         }
     }
 
@@ -176,13 +180,7 @@ impl TextTab {
         let requests = self.editor.select(&Selections::cursor(offset));
         self.show_changes(cx);
         self.run_requests(requests, window, cx);
-        let placement = match position {
-            ScreenPosition::Top => Placement::Top,
-            ScreenPosition::Center => Placement::Center,
-            ScreenPosition::Bottom => Placement::Bottom,
-        };
-        self.pane
-            .update(cx, |pane, cx| pane.place_cursor_line(placement, cx));
+        self.text_view.place_cursor_line(position, cx);
     }
 
     /// テキストが変わったら（読み直したときなど）、プレビューも描き直す
@@ -326,11 +324,7 @@ impl TextTab {
                 PreviewFindEffect::EditRefused => {
                     self.preview_clip(PreviewClip::Refuse, cx);
                 }
-                PreviewFindEffect::FocusText => {
-                    if let Some(focus) = self.pane.read(cx).focus_handle().cloned() {
-                        window.focus(&focus, cx);
-                    }
-                }
+                PreviewFindEffect::FocusText => self.text_view.focus(window, cx),
                 PreviewFindEffect::Notify(notice) => {
                     self.set_notice(Shown::of(&notice));
                 }

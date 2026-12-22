@@ -43,7 +43,7 @@ impl TextTab {
             CommandLineKind::SearchForward => Direction::Forward,
             CommandLineKind::SearchBackward => Direction::Backward,
         };
-        self.search_scroll = Some(self.pane.read(cx).scroll_position());
+        self.text_view.remember_scroll(cx);
         let case = self.editor.vim().map_or_default(Vim::case_options);
         self.send_find(FindEvent::ShowForVimSearch { direction, case }, window, cx);
     }
@@ -52,7 +52,7 @@ impl TextTab {
     /// 操作（元に戻すなど）で閉じたときは、`/` `?` を打っていた検索バーもここで閉じる（スクロール位置は戻さない）
     pub(super) fn command_line_closed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.find.types_vim_search() {
-            self.search_scroll = None;
+            self.text_view.forget_scroll();
             self.send_find(FindEvent::Hide, window, cx);
         }
     }
@@ -75,7 +75,7 @@ impl TextTab {
             }
             // キーで打った Enter と同じく、OS のクリップボードを先に読んでから確定させる
             VimSearchStep::Submitted { text, reading } => {
-                self.search_scroll = None;
+                self.text_view.forget_scroll();
                 self.notices.clear();
                 self.read_clipboard(cx);
                 self.sync_change_starts(cx);
@@ -87,10 +87,7 @@ impl TextTab {
             VimSearchStep::Cancelled => {
                 let requests = self.editor.cancel_command_line();
                 self.after_press(requests, window, cx);
-                if let Some(scroll) = self.search_scroll.take() {
-                    self.pane
-                        .update(cx, |pane, cx| pane.restore_scroll(scroll, cx));
-                }
+                self.text_view.restore_scroll(cx);
             }
         }
     }
