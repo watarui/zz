@@ -364,7 +364,8 @@ enum Skip {
     /// `Ctrl-D`・`Ctrl-T` を打ったあとに読む。Neovim は打ったキーをそのまま覚えて打ち直し（`ix<C-w>y` は `x^Wy`。
     /// 入力の始まりより前も消し、字下げも変える）、zz は入れた文字列だけを覚える（仮）
     EditingKeyInDotRegister,
-    /// 行末まで伸ばした（`$`）矩形の Visual で、動く側の端の列が反対の端の列より左か同じときの `*` `#`。Neovim の既定の
+    /// 行末まで伸ばした（`$`）矩形の Visual で、動く側の端の列が反対の端の列より左か同じか、反対の端が空の行にある
+    /// ときの `*` `#`。Neovim の既定の
     /// 割り当ては、そのときは行末まで伸ばしたことを見ずに、両端の列の間だけで探す文字列を作り（`abc` と空の行で
     /// `<C-v>j$*` は `\Va\n`）、zz は行末まで取る（仮）
     StarOnBlockToLineEnd,
@@ -4350,7 +4351,8 @@ fn search_reach_ending(
     .ok()
 }
 
-/// 行末まで伸ばした矩形の Visual で、動く側の端が反対の端より左か同じ列にあって、`*` `#` を打つ
+/// 行末まで伸ばした矩形の Visual で、動く側の端が反対の端より左か同じ列にあるか、反対の端が空の行にあって、
+/// `*` `#` を打つ
 /// （[`Skip::StarOnBlockToLineEnd`]）
 fn star_on_block_to_line_end(vim: &Harness, command: &Command) -> bool {
     let Some(visual) = vim.vim.visual() else {
@@ -4361,8 +4363,9 @@ fn star_on_block_to_line_end(vim: &Harness, command: &Command) -> bool {
     matches!(command.kind, CommandKind::SearchSelection(_))
         && visual.kind == VisualKind::Block
         && vim.vim.column == Some(DisplayColumn::End)
-        && text.display_column(vim.vim.cursor, tab_width)
-            <= text.display_column(visual.anchor, tab_width)
+        && (text.line_range(text.line(visual.anchor)).is_empty()
+            || text.display_column(vim.vim.cursor, tab_width)
+                <= text.display_column(visual.anchor, tab_width))
 }
 
 /// `Ctrl-O` のあとの検索（オペレータのあとも）が、オフセットで最後の行の行末へ出る（[`Skip::SearchPastTheEndInCtrlO`]）
@@ -5115,6 +5118,15 @@ fn a_tab_at_the_visual_head_matters_only_after_leaving_visual() {
     assert_eq!(
         skip_of("a\t|bc\nabcdefgh\n", "vh<Esc>j"),
         Some(Skip::TabAtVisualHead)
+    );
+}
+
+/// 空の行から行末まで伸ばした矩形の `*` `#` も比べない（Neovim は要らない）
+#[test]
+fn a_star_on_a_block_from_an_empty_line_to_the_line_end() {
+    assert_eq!(
+        skip_of("|\nbar x.]\n\"q\n", "<C-v>3g$3#"),
+        Some(Skip::StarOnBlockToLineEnd)
     );
 }
 
