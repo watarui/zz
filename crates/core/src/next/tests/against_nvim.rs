@@ -110,11 +110,10 @@
 //!
 //! - マクロの中で、コマンドラインを Esc で閉じる（[`Skip::EscapeOnCommandLineInMacro`]）
 //! - `Ctrl-O` のあとの検索が、オフセットで最後の行の行末へ出る（[`Skip::SearchPastTheEndInCtrlO`]）
-//! - Visual の中の検索で選んでから当てた変更の `.`（[`Skip::VisualSearchThenDot`]。zz の不具合）
 //! - 打つモードで編集のキーを打ったあとの `".`（[`Skip::EditingKeyInDotRegister`]）と、自動の字下げのあとの
 //!   `Ctrl-R -`（[`Skip::BlankPastedAfterAutoIndent`]）
 //! - 行末まで伸ばした矩形の Visual の `*` `#`（[`Skip::StarOnBlockToLineEnd`]）
-//! - Visual の `gI`（[`Skip::LineStartInsertInVisual`]）
+//! - Visual の `gI` `gi`（[`Skip::GInsertInVisual`]）
 //! - 回数付きの入力で、入力の始まりが動いたあとの `Ctrl-W` `Ctrl-U`（[`Skip::CountedEraseAfterMovedStart`]）
 //! - マクロが打つモードのまま終わったあとに続けて打った入力の `u`（[`Skip::UndoAfterMacroLeftTyping`]）
 //! - 範囲付きの `:norm` で、回の中の編集が行の数を変える（[`Skip::NormalRangeFollowsLines`]。設計と Neovim の食い違い）
@@ -159,6 +158,7 @@ use crate::next::parse::tests::inputs;
 use crate::next::parse::{Context, Parsed, Pending, Recording, parse};
 use crate::next::register::{Register, RegisterKind, RegisterSource};
 use crate::next::state::{CommandLine, LastChange, Mode, Rejoin, Resume};
+use crate::next::step::Queued;
 use crate::next::text::block::corner_columns;
 use crate::next::text::{CursorEnd, DisplayColumn, VimText};
 use crate::pattern::Direction;
@@ -317,10 +317,6 @@ enum Skip {
     /// 分は動けなかった `2gk` など）が失敗してから当てた変更の `.`。Neovim は、失敗した動きを選び直すキーに残すことがあり（`k` や `b` の失敗は
     /// 残さない）、くり返して失敗すると `.` をやめる。zz は失敗したキーをいつも残さない（2b で違ってよいと決めた）
     FailedMotionInVisualThenDot,
-    /// Visual で `/` `?` を確定して選択を動かしてから当てた変更の `.`。Neovim 0.13 は選び直すときに打った検索を
-    /// 打ち直し（`v/c<CR>d` の `.` は、カーソルから `c` を探し直して選ぶ）、zz は同じ大きさで選び直す（zz の不具合。
-    /// 選び直すコマンドの列に、コマンドラインで打ったキーを入れられないため。仮）
-    VisualSearchThenDot,
     /// 打つモードの `Ctrl-W` `Ctrl-U`（Neovim の既定の割り当ては、前に `<C-G>u` を付ける）で段を切ったあとの `u`
     /// `Ctrl-R`。Neovim は、切った段を戻すとカーソルを切ったときの位置に置き、マクロの中で切っても段を分ける。
     /// zz は戻した変更の頭に置き、マクロは `u` 1 回で全部を戻す（マクロは設計で決めた違い。カーソルの位置は 2b で
@@ -349,9 +345,9 @@ enum Skip {
     /// 割り当ては、そのときは行末まで伸ばしたことを見ずに、両端の列の間だけで探す文字列を作り（`abc` と空の行で
     /// `<C-v>j$*` は `\Va\n`）、zz は行末まで取る（仮）
     StarOnBlockToLineEnd,
-    /// Visual で `gI` を打つ（止まったマクロが Visual に残したまま `@@` で流すときなど）。Neovim は行頭へ動いてから
-    /// 鳴らし、zz は動かずに鳴らす（仮）
-    LineStartInsertInVisual,
+    /// Visual で `gI` `gi` を打つ（止まったマクロが Visual に残したまま `@@` で流すときなど）。Neovim は行頭へ、
+    /// `gi` では最後に入力した所へ動いてから鳴らし、zz は動かずに鳴らす（仮）
+    GInsertInVisual,
     /// マクロが打つモードのまま終わった（`<C-o>j` が失敗して止まったなど）あとに、続けて打ってから `u` `Ctrl-R` で
     /// 戻す。Neovim はマクロのあとに打ったキーから段を分け、zz はマクロと同じ入力の段に続ける（仮）
     UndoAfterMacroLeftTyping,
@@ -516,7 +512,6 @@ impl Skip {
         Self::SizedBlockDotOverShortLines,
         Self::MappingAfterFailedCharCommand,
         Self::FailedMotionInVisualThenDot,
-        Self::VisualSearchThenDot,
         Self::UndoAfterCut,
         Self::VisualLinePlayAcrossModes,
         Self::DotInCtrlO,
@@ -524,7 +519,7 @@ impl Skip {
         Self::BlankPastedAfterAutoIndent,
         Self::EditingKeyInDotRegister,
         Self::StarOnBlockToLineEnd,
-        Self::LineStartInsertInVisual,
+        Self::GInsertInVisual,
         Self::CountedEraseAfterMovedStart,
         Self::UndoAfterMacroLeftTyping,
         Self::BackwardsExRange,
@@ -1401,6 +1396,7 @@ fn search_case(rng: &mut Rng) -> Case {
                 0..=2 => search_command(rng),
                 3 => counted_motion(rng),
                 4 => dot_command(rng),
+                5 if rng.chance(50) => searched_visual_dot(rng),
                 5 => visual_command(rng),
                 6 => typing_command(rng),
                 _ => format!(
@@ -1414,6 +1410,23 @@ fn search_case(rng: &mut Rng) -> Case {
         }
         commands
     })
+}
+
+/// Visual の中で探して選んでから変え、動いてから `.` でくり返す
+fn searched_visual_dot(rng: &mut Rng) -> String {
+    let delimiter = rng.pick(&["/", "?"]);
+    let pattern = rng.pick(SEARCH_PATTERNS);
+    format!(
+        "{}{}{}{delimiter}{pattern}{}<CR>{}{}{}",
+        rng.pick(&["v", "v", "V", "<C-v>"]),
+        counted_motion(rng),
+        count(rng),
+        rng.pick(&["", "", "{}e", "{}+1", "{}s-1"])
+            .replace("{}", delimiter),
+        rng.pick(&["d", "~", "gU", "cx<Esc>", "rQ", "p"]),
+        counted_motion(rng),
+        dot_command(rng)
+    )
 }
 
 /// 筋 **Ex**: Ex コマンドと、その前後に動き・検索・変更・マクロ
@@ -2246,8 +2259,6 @@ struct Watch {
     cut: bool,
     /// 今の Visual で、前へ進む語の動きか画面の行の動きが失敗した（[`Skip::FailedMotionInVisualThenDot`]）
     visual_motion_failed: bool,
-    /// 今の Visual で、`/` `?` を確定して選択を動かした（[`Skip::VisualSearchThenDot`]）
-    visual_searched: bool,
     /// 直前の変更を、行単位の Visual で当てた（`ViW` のように、行単位から文字単位に変えたものは入らない。
     /// [`Skip::WholeLinesFromVisualThenDot`]）
     line_visual_change: bool,
@@ -2312,7 +2323,7 @@ struct Watch {
     reselected: Option<bool>,
     /// `gv` で選び直した選択に当てた最後の変更の、選択を作り直すコマンドと、選び直した選択の行に全角の文字かタブが
     /// あったか（[`Skip::SizedVisualDotOverWideCharacters`] [`Skip::SizedBlockDotOverShortLines`]）
-    sized_change: Option<(Arc<[Command]>, bool)>,
+    sized_change: Option<(Arc<[Queued]>, bool)>,
 }
 
 /// Ex コマンドを送る前の様子（[`Watch::before_ex`]。送ったあとに [`Watch::after_ex`] で見分ける）
@@ -2400,14 +2411,14 @@ impl Watch {
                 && input.modifier == crate::key::Modifier::None
                 && matches!(input.key, crate::key::Key::Char(':' | '/' | '?')),
         );
-        let line_start_insert = matches!(vim.vim.mode, Mode::Visual(_))
+        let g_insert = matches!(vim.vim.mode, Mode::Visual(_))
             && vim.vim.pending().continuation()
                 == Some(crate::next::parse::Continuation::Lead(
                     crate::next::keymap::Lead::G,
                 ))
             && input.modifier == crate::key::Modifier::None
-            && input.key == crate::key::Key::Char('I');
-        self.note(Skip::LineStartInsertInVisual, line_start_insert);
+            && matches!(input.key, crate::key::Key::Char('I' | 'i'));
+        self.note(Skip::GInsertInVisual, g_insert);
         self.note(
             Skip::OperatorThenExCommand,
             vim.vim.pending().operator().is_some()
@@ -2443,9 +2454,6 @@ impl Watch {
         }
         vim.press(input);
         self.after_ex(vim);
-        self.visual_searched |= closed.is_some()
-            && matches!(vim.vim.mode, Mode::Visual(_))
-            && vim.vim.cursor != before.cursor;
         if let Some(command) = &command {
             self.after(vim, command, &before);
         }
@@ -3036,9 +3044,6 @@ impl Watch {
             if from_visual && self.visual_motion_failed {
                 self.last_change_skip = Some(Skip::FailedMotionInVisualThenDot);
             }
-            if from_visual && self.visual_searched {
-                self.last_change_skip = Some(Skip::VisualSearchThenDot);
-            }
         }
         // `gv` で選び直した選択に当てた変更（`.` で覚え直したときも、同じ `gv` の選択のまま）
         if vim.vim.memory.last_change != before.last_change
@@ -3290,7 +3295,7 @@ impl Watch {
             .any(|item| {
                 matches!(
                     item,
-                    Command { kind: CommandKind::Move(Motion::Down), count: Some(count), .. }
+                    Queued::Command(Command { kind: CommandKind::Move(Motion::Down), count: Some(count), .. })
                         if count.get() > below
                 )
             });
@@ -3327,7 +3332,9 @@ impl Watch {
             .visual
             .as_deref()
             .and_then(<[_]>::first)
-            .is_some_and(|first| first.kind == CommandKind::Visual(VisualKind::Line));
+            .is_some_and(|first| {
+                matches!(first, Queued::Command(command) if command.kind == CommandKind::Visual(VisualKind::Line))
+            });
         self.note(
             Skip::WholeLinesFromVisualThenDot,
             whole_lines && !self.line_visual_change,
@@ -3466,10 +3473,13 @@ impl Watch {
         {
             self.last_change_skip = Some(Skip::FailedChangeThenDot);
         }
-        if matches!(before.mode, Mode::Normal) && matches!(vim.vim.mode, Mode::Visual(_)) {
+        // マクロが Visual の中で止まったときは、写した Vim で見分けたもの（[`Self::simulate`]）を残す
+        if matches!(before.mode, Mode::Normal)
+            && matches!(vim.vim.mode, Mode::Visual(_))
+            && !matches!(command.kind, CommandKind::Play(_))
+        {
             self.visual_motion_failed = false;
             self.visual_found_enter_key = false;
-            self.visual_searched = false;
         }
         if command.kind == CommandKind::Reselect
             && vim.last == Taken::Done
@@ -4256,10 +4266,13 @@ fn wide_or_tab(vim: &Harness, first: usize, last: usize) -> bool {
 
 /// 選択を作り直すコマンドの、最後の Visual の種類と、下へ動く行数と、右へ動く文字数
 /// （[`Skip::SizedVisualDotOverWideCharacters`] [`Skip::SizedBlockDotOverShortLines`]）
-fn sized_selection(commands: &[Command]) -> (VisualKind, usize, usize) {
+fn sized_selection(items: &[Queued]) -> (VisualKind, usize, usize) {
     let mut kind = VisualKind::Char;
     let (mut down, mut right) = (0, 0);
-    for command in commands {
+    for item in items {
+        let Queued::Command(command) = item else {
+            continue;
+        };
         let count = command.count.map_or(1, Count::get);
         match command.kind {
             CommandKind::Visual(visual) => kind = visual,
@@ -4471,11 +4484,7 @@ const SKIP_CASES: &[(Skip, &str, &str)] = &[
         "o<C-o>d/b<CR>x<Esc>",
     ),
     (Skip::StarPatternRegister, "|foo\n", "*\"/P"),
-    (
-        Skip::LineStartInsertInVisual,
-        "xa|bcdef\n",
-        "<C-v>lgIx<Esc>",
-    ),
+    (Skip::GInsertInVisual, "xa|bcdef\n", "<C-v>lgIx<Esc>"),
     (
         Skip::CountedEraseAfterMovedStart,
         "  |-\n",
@@ -4537,7 +4546,6 @@ const SKIP_CASES: &[(Skip, &str, &str)] = &[
         "qqlFoq0@q] ",
     ),
     (Skip::FailedMotionInVisualThenDot, "xyz abc|d\n", "vEUu."),
-    (Skip::VisualSearchThenDot, "|ab cd\nabxxxc\n", "v/c<CR>dj0."),
     (Skip::UndoAfterCut, "|x\n", "ifoo<C-w>bar<Esc>u"),
     (Skip::VisualLinePlayAcrossModes, "|a\nb\n", "qqvlqVj@q"),
     (Skip::VisualInsertOutsideBlock, "|ab\n", "vlAx<Esc>"),

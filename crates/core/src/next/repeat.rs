@@ -89,7 +89,7 @@ impl Vim {
         let mut items: Vec<Queued> = last
             .visual
             .iter()
-            .flat_map(|commands| commands.iter().map(|&command| Queued::Command(command)))
+            .flat_map(|items| items.iter().cloned())
             .collect();
         items.push(Queued::Command(command));
         // 打つモードと、コマンドライン（`d/foo<CR>` の `foo` と Enter）で打ったキー
@@ -177,16 +177,17 @@ impl Vim {
     }
 }
 
-/// コマンド `command` を当てたあと（`vim` は当てたあと）の、選択を作り直すコマンド（[`super::state::Memory::reselect`]）。
+/// コマンド `command` を当てたあと（`vim` は当てたあと）の、選択を作り直すもの（[`super::state::Memory::reselect`]）。
 /// 変えないなら `None`。Visual に入ったコマンドから始め、Visual の中で成功したコマンドを足す（Neovim も、失敗した
-/// 動きは繰り返さない）。`gv` で戻した選択は、打ち直せないので大きさで作り直す（Neovim と同じ）
+/// 動きは繰り返さない。確定した `/` `?` は `command_line` が足す）。`gv` で戻した選択は、打ち直せないので
+/// 大きさで作り直す（Neovim と同じ）
 pub(super) fn reselect(
     vim: &Vim,
     text: &VimText<'_, RopeText>,
     command: Command,
     was_visual: bool,
     done: bool,
-) -> Option<Vec<Command>> {
+) -> Option<Vec<Queued>> {
     let visual = vim.visual()?;
     match (was_visual, done) {
         (_, true) if command.kind == CommandKind::Reselect => Some(sized(
@@ -196,13 +197,13 @@ pub(super) fn reselect(
             vim.column,
             vim.settings.tab_width,
         )),
-        (false, _) => Some(vec![command]),
+        (false, _) => Some(vec![Queued::Command(command)]),
         (true, true) => Some(
             vim.memory
                 .reselect
                 .iter()
-                .copied()
-                .chain(once(command))
+                .cloned()
+                .chain(once(Queued::Command(command)))
                 .collect(),
         ),
         (true, false) => None,
@@ -217,12 +218,14 @@ pub(super) fn sized(
     head: usize,
     column: Option<DisplayColumn>,
     tab_width: TabWidth,
-) -> Vec<Command> {
+) -> Vec<Queued> {
     let Visual { kind, anchor } = visual;
-    let command = |kind: CommandKind, count: usize| Command {
-        count: Count::new(count),
-        register: None,
-        kind,
+    let command = |kind: CommandKind, count: usize| {
+        Queued::Command(Command {
+            count: Count::new(count),
+            register: None,
+            kind,
+        })
     };
     let (start, end) = (anchor.min(head), anchor.max(head));
     let lines = text.line(end) - text.line(start);

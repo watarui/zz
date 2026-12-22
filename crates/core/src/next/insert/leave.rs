@@ -106,8 +106,8 @@ pub(in crate::next) fn cut(
     step
 }
 
-/// Visual で当てて入ったコマンドなら、選択を作り直すコマンド
-fn reselected(vim: &Vim, typing: &Typing) -> Option<Arc<[Command]>> {
+/// Visual で当てて入ったコマンドなら、選択を作り直すもの
+fn reselected(vim: &Vim, typing: &Typing) -> Option<Arc<[Queued]>> {
     let visual = matches!(
         typing.command.map(|command| command.kind),
         Some(

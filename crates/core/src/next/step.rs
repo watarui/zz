@@ -237,6 +237,8 @@ pub(super) enum Remember {
     Visual(LastVisual),
     /// 直前の変更（`.`）
     Change(LastChange),
+    /// 今の Visual の選択を作り直すもの（[`super::state::Memory::reselect`]）の後ろに足す
+    Reselect(Vec<Queued>),
     /// `".`（最後に入れた文字列）
     Inserted(String),
     /// `gi` で入る所

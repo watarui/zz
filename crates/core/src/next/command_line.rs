@@ -20,7 +20,7 @@ use super::search::{Pattern, find, search_reach, split_search};
 use super::state::{
     CommandLine, Highlight, LastChange, LastSearch, Mode, SearchReading, Vim, Visual,
 };
-use super::step::{Failed, Place, Remember, Step};
+use super::step::{Failed, Place, Queued, Remember, Step};
 use super::text::{CursorEnd, VimText};
 use crate::key::{Key, KeyInput, Millis, Modifier};
 use crate::pattern::Direction;
@@ -276,7 +276,8 @@ pub(super) fn ex(vim: &Vim, input: &str, within: Within, text: &RopeText) -> Ste
 /// まま（`/<CR>`。`//<CR>` はオフセットを外す）。見つからなければ失敗する（E486）。
 ///
 /// `.` のために、オペレータのあとの検索は、開いたコマンドと、打った文字のキーと Enter を覚える（`c` は打つモードの
-/// 記録の頭に足し、抜けるときに覚える）。`step` は閉じたモードにしてある
+/// 記録の頭に足し、抜けるときに覚える）。Visual の中の検索も、選択を作り直すものとして同じように覚える。
+/// `step` は閉じたモードにしてある
 fn searched(
     vim: &Vim,
     opened: Command,
@@ -332,14 +333,21 @@ fn searched(
         Ok(reach) => reach,
         Err(notice) => return fail(step, notice),
     };
+    let keys = typed_keys(input, at);
     let Some(pending) = operator else {
+        // 元の所へ戻った検索は、Neovim も打ち直さない
+        if matches!(step.mode, Mode::Visual(_)) && reach.to != vim.cursor {
+            let keys = keys.into_iter().map(Queued::Key);
+            step.remember.push(Remember::Reselect(
+                once(Queued::Command(opened)).chain(keys).collect(),
+            ));
+        }
         step.place = Place::At(reach.to);
         step.column = None;
         step.remember.extend(vim.jumped(text, vim.cursor, reach.to));
         return step;
     };
     let mut step = vim.operate_to(pending, opened, reach, text, step);
-    let keys = typed_keys(input, at);
     match pending.operator {
         Operator::Change if matches!(step.mode, Mode::Typing(_)) => {
             step.remember.extend(keys.into_iter().map(Remember::Key));

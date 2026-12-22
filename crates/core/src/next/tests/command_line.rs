@@ -44,7 +44,14 @@ cases! {
     cancelled_search_after_ctrl_o_resumes_typing: "|abc\n", "ix<C-o>/b<Esc>y<Esc>" => "x|yabc\n";
     a_search_in_visual_extends_the_selection: "|ab cd ef", "v/d<CR>d" => "| ef";
     a_cancelled_search_in_visual_keeps_the_selection: "|ab cd ef", "vl/d<Esc>d" => "| cd ef";
-    dot_after_a_visual_search_reselects_the_same_size: "|ab cd ab cd\n", "v/c<CR>dw." => "d |d\n";
+    dot_after_a_visual_search_searches_again: "|ab cd\nabxxxc\n", "v/c<CR>dj0." => "d\n|\n";
+    dot_after_a_visual_search_with_an_offset_searches_again: "|ab cd ab cd ab cd\n", "v/d/b-1<CR>d0." => "|d ab cd\n";
+    dot_after_a_backward_visual_search_searches_again: "ab cd ab cd ab c|d\n", "v?d<CR>d$." => "ab |c\n";
+    dot_after_a_change_of_a_visual_search_searches_again: "|ab cd ab cd ab cd\n", "v/d<CR>cXY<Esc>." => "XX|Y ab cd\n";
+    dot_after_a_block_search_searches_again: "|ab cd\nab cd ab\nab cd\n", "<C-v>/cd ab<CR>dj0." => "d\n|d ab\nab cd\n";
+    dot_after_a_visual_search_uses_its_own_pattern: "|ab cd ab cd ab cd\n", "v/d<CR>d/b<CR>." => " a| ab cd\n";
+    dot_after_a_visual_search_back_to_the_same_place_keeps_the_size: "-7 |abc defg\n", "v?a<CR>d0." => "|7 bc defg\n";
+    dot_after_a_cancelled_visual_search_keeps_the_size: "|ab cd\n", "v/d<Esc>d." => "| cd\n";
     a_macro_of_a_search: "|a1 a2 a3 a4", "qa/a<CR>q@a" => "a1 a2 |a3 a4";
     a_macro_of_a_delete_to_a_search: "|a1 a2 a3 a4", "qad/a<CR>q@a" => "|a3 a4";
     // Visual から開いた `:` は、閉じたら保つ列を選択の始まりから決め直す（Neovim と同じ）

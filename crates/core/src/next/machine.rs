@@ -477,8 +477,6 @@ impl Vim {
         }
         effects.extend(step.effects);
         let was_visual = self.visual().is_some();
-        let was_command_line = matches!(self.mode, Mode::CommandLine(_));
-        let before = self.cursor;
         self.mode = step.mode;
         self.column = step.column;
         self.cursor = step.place.offset(
@@ -493,20 +491,6 @@ impl Vim {
         };
         if let Some(command) = command {
             self.note(buffer.text(), command, was_visual, taken, source);
-        }
-        // Visual から開いた `/` `?` で動いたら、`.` は同じ大きさで選び直す（打った検索はコマンドで作り直せない）
-        if was_command_line
-            && self.cursor != before
-            && let Some(visual) = self.visual()
-        {
-            let text = VimText::new(buffer.text());
-            self.memory.reselect = sized(
-                &text,
-                visual,
-                self.cursor,
-                self.column,
-                self.settings.tab_width,
-            );
         }
         let feeds = if taken == Taken::Done {
             step.feeds
@@ -961,6 +945,7 @@ impl Vim {
                 }
             }
             Remember::Change(last) => memory.last_change = Some(last),
+            Remember::Reselect(items) => memory.reselect.extend(items),
             Remember::Inserted(_) if source == Source::Repeat => {}
             Remember::Inserted(inserted) => memory.last_inserted = inserted,
             Remember::InsertMark(mark) => memory.last_insert = Some(mark),

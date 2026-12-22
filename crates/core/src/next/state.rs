@@ -16,6 +16,7 @@ use super::parse::{CommandMode, Context, Pending, Recording};
 use super::register::{Register, Registers};
 use super::renumber::{OnRemoved, Renumbering};
 use super::search::Pattern;
+use super::step::Queued;
 use super::text::block::Block;
 use super::text::{CursorEnd, DisplayColumn, VimText};
 use crate::config::{ClipboardSync, EscapeSequence, TabWidth};
@@ -420,8 +421,8 @@ pub(super) enum Rejoin {
 pub(super) struct LastChange {
     /// 回数とレジスタも込み。`.` は parse を通さずにこれを当てる
     pub command: Command,
-    /// Visual で当てたコマンドなら、選択を作り直すコマンド（[`Memory::reselect`]）
-    pub visual: Option<Arc<[Command]>>,
+    /// Visual で当てたコマンドなら、選択を作り直すもの（[`Memory::reselect`]）
+    pub visual: Option<Arc<[Queued]>>,
     /// 打つモードに入るコマンドなら、打つモードで打ったキー（Esc は入れない）
     pub keys: Vec<KeyInput>,
 }
@@ -458,9 +459,10 @@ pub(super) struct Memory {
     pub last_inserted: String,
     /// `gi` で入る所（最後に打つモードを抜けた所）
     pub last_insert: Option<Mark>,
-    /// 今の Visual の選択を作り直すコマンド（Visual に入ってから当てたコマンド。Vim の外で作った選択と `gv` で
-    /// 戻した選択は、大きさで作り直すコマンド）。Visual で当てたコマンドの `.` が、これで選び直す
-    pub reselect: Vec<Command>,
+    /// 今の Visual の選択を作り直すもの（Visual に入ってから当てたコマンドと、確定した `/` `?` で打ったキー。Vim の
+    /// 外で作った選択と `gv` で戻した選択は、大きさで作り直すコマンド）。Visual で当てたコマンドの `.` が、これで
+    /// 選び直す
+    pub reselect: Vec<Queued>,
     pub last_search: Option<LastSearch>,
     pub last_substitution: Option<Substitution>,
     /// `":` と `@:`: 最後に確定した Ex コマンド
