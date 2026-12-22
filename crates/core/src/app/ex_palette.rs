@@ -16,8 +16,8 @@
 
 use std::collections::VecDeque;
 
+use crate::next::ex_catalog::{self, ExEntry, Ranged};
 use crate::user_text::UserText;
-use crate::vim::ex_catalog::{self, ExEntry, Ranged};
 
 /// 最近実行した Ex コマンド（新しい順）。打ったとおりの文字（前後の空白と、先頭の `:` を 1 つ除く）で持ち、同じものは
 /// 1 つにまとめて新しい所へ動かす。[`Self::LIMIT`] 件まで。覚えるのはアプリを閉じるまで（ファイルに残さない）

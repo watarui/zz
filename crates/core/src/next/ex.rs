@@ -23,14 +23,7 @@ use crate::user_text::UserText;
 
 mod address;
 mod apply;
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "パレットの `:` の候補を引く関数は、新しい Vim に切り替えるまで本番のコードから使わない"
-    )
-)]
-mod catalog;
+pub mod catalog;
 mod global;
 mod request;
 mod substitute;

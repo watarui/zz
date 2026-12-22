@@ -11,7 +11,7 @@ use crate::app::double_shift;
 use crate::command::CommandId;
 use crate::config::{KeysConfig, VimConfig};
 use crate::i18n::fill;
-use crate::vim::ex_catalog::EX_COMMANDS;
+use crate::next::ex_catalog::EX_COMMANDS;
 use crate::vim::keymap::{self, Binding, Bound, Lead, Leader, Operator, Place, VimKey, key_name};
 
 /// アプリのショートカット 1 つ（Shell がコマンドの表と設定から作って渡す。Core は Action を知らない）

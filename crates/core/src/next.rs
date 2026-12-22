@@ -1,4 +1,5 @@
-//! 書き直している Vim。古い [`crate::vim`] を置き換えるまでは、本番のコードから使わない。
+//! 書き直している Vim。古い [`crate::vim`] を置き換えるまでは、本番のコードが使うのは、割り当ての表（[`keymap`]）・
+//! キーガイド（[`guide`]）・Ex コマンドの一覧（[`ex_catalog`]）と、テキストを読む補助（[`text`]）だけ。
 //!
 //! キーを読む関数（[`parse::parse`]。キーの列を [`command::Command`] にする）と、コマンドを当てる関数の 2 つの
 //! 純粋な関数に分ける。キーを読む関数はテキストを見ない。どのキーで何をするかは 1 つの表（[`keymap`]）に置き、
@@ -37,6 +38,9 @@ pub mod state;
 pub mod step;
 pub mod text;
 mod visual;
+
+/// `:` の候補とキーの一覧に出す Ex コマンドの一覧
+pub use ex::catalog as ex_catalog;
 
 #[cfg(test)]
 mod tests;
