@@ -438,6 +438,46 @@ fn gcc_toggles_a_line_comment() {
     assert_eq!(vim.marked(), "  a|b\n  // c");
 }
 
+/// 選択の端が空の行なら、その行にはコメントを付けない（Neovim と同じ）
+#[test]
+fn visual_gc_ending_on_an_empty_line_leaves_that_line() {
+    let mut vim = with_comment("\n, x|1\n\n");
+    vim.keys("vjgc");
+    assert_eq!(vim.marked(), "\n// |, x1\n\n");
+}
+
+/// 空の行から上へ選んでも、空の行にはコメントを付けない（Neovim と同じ）
+#[test]
+fn visual_gc_upward_from_an_empty_line_leaves_that_line() {
+    let mut vim = with_comment("\n, x1\n|\n");
+    vim.keys("vkgc");
+    assert_eq!(vim.marked(), "\n|// , x1\n\n");
+}
+
+/// 間の空の行にも、いちばん浅い字下げに合わせてコメントを付ける（Neovim と同じ）
+#[test]
+fn visual_gc_comments_empty_lines_between_lines() {
+    let mut vim = with_comment("  a|b\n\n    cd\n");
+    vim.keys("vjjgc");
+    assert_eq!(vim.marked(), "  /|/ ab\n  //\n  //   cd\n");
+}
+
+/// もう一度当てると元に戻る（Neovim と同じ）
+#[test]
+fn visual_gc_twice_restores_the_lines() {
+    let mut vim = with_comment("  a|b\n\n    cd\n");
+    vim.keys("vjjgcgvgc");
+    assert_eq!(vim.marked(), "  a|b\n\n    cd\n");
+}
+
+/// 空の行だけなら何もしない（Neovim と同じ）
+#[test]
+fn gcc_on_an_empty_line_does_nothing() {
+    let mut vim = with_comment("a\n|\n");
+    vim.keys("gcc");
+    assert_eq!(vim.marked(), "a\n|\n");
+}
+
 #[test]
 fn gc_without_a_comment_mark_reports_it() {
     let mut vim = Harness::new("|a");

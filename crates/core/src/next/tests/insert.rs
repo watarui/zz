@@ -34,6 +34,15 @@ cases! {
 // Enter・Tab・消すキー・字下げ
 
 cases! {
+    enter_turns_a_tab_indent_into_spaces: "\tfoo| bar\n", "i<CR><Esc>" => "\tfoo\n   | bar\n";
+    enter_turns_spaces_and_a_tab_into_spaces_of_the_same_width: "  \tfoo|bar\n", "i<CR>x<Esc>" => "  \tfoo\n    |xbar\n";
+    o_turns_a_tab_indent_into_spaces: "\tfo|o\n", "ox<Esc>" => "\tfoo\n    |x\n";
+    capital_o_turns_a_tab_indent_into_spaces: "\tfo|o\n", "Ox<Esc>" => "    |x\n\tfoo\n";
+    replace_mode_enter_turns_a_tab_indent_into_spaces: "\tfoo| bar\n", "R<CR>x<Esc>" => "\tfoo\n    |xar\n";
+    r_enter_turns_a_tab_indent_into_spaces: "\tfoo| bar\n", "r<CR>" => "\tfoo\n   | bar\n";
+    two_enters_leave_an_empty_line: "  foo| bar\n", "i<CR><CR><Esc>" => "  foo\n\n | bar\n";
+    shift_enter_drops_the_blanks_after_the_cursor: "  foo|  bar\n", "i<S-CR>x<Esc>" => "  foo\n  |xbar\n";
+    dot_after_enter_drops_the_blanks_again: "foo|   bar\nbaz   qux\n", "i<CR><Esc>j03l." => "foo\nbar\nbaz\n|qux\n";
     enter_keeps_the_indent_in_the_middle_of_a_line: "    foo|bar\n", "i<CR><Esc>" => "    foo\n   | bar\n";
     enter_in_the_indent_takes_the_blanks_before_the_cursor: "  |  ok\n", "i<CR><Esc>" => "  \n | ok\n";
     enter_drops_the_blanks_after_the_cursor: "    foo|  bar\n", "i<CR>x<Esc>" => "    foo\n    |xbar\n";
@@ -370,4 +379,29 @@ fn two_carets_on_a_line_shift_it_once() {
     vim.carets(&[6, 7]);
     vim.keys("<C-w>");
     assert_eq!(vim.marked(), "    |cd ef\n");
+}
+
+// `Ctrl-O` のあとの `".p` `".P` と `~`
+
+cases! {
+    dot_register_put_after_ctrl_o_keeps_typing: "fo|o\n", "ixy<C-o>\".pz<Esc>" => "foxyox|zy\n";
+    dot_register_put_before_after_ctrl_o_keeps_typing: "fo|o\n", "ixy<C-o>\".Pz<Esc>" => "foxyx|zyo\n";
+    dot_register_put_at_the_line_end_after_ctrl_o_keeps_typing: "fo|o\n", "Axy<C-o>\".pz<Esc>" => "fooxyxy|z\n";
+    dot_register_put_after_ctrl_o_goes_after_the_typed_enter: "|ab\n", "i<CR><C-o>\".Px<Esc>" => "\n\n|xab\n";
+    ctrl_o_and_esc_without_typing_keep_the_dot_register: "abc|def\n", "i0<C-o>l<Esc>\".p" => "abc0d|0ef\n";
+    tilde_at_the_line_end_after_ctrl_o_goes_past_the_text: "fo|o\n", "A<C-o>~x<Esc>" => "foO|x\n";
+    tilde_on_the_last_character_after_ctrl_o_goes_past_the_text: "fo|o\n", "i<C-o>~x<Esc>" => "foO|x\n";
+    tilde_with_a_count_to_the_line_end_after_ctrl_o_goes_past_the_text: "f|oo\n", "i<C-o>5~x<Esc>" => "fOO|x\n";
+}
+
+/// Tab でタブを入れる設定なら、字下げのタブをそのまま新しい行に入れる
+#[test]
+fn enter_keeps_a_tab_indent_when_tab_types_a_tab() {
+    let settings = Settings {
+        tab_input: TabInput::Tab,
+        ..Settings::default()
+    };
+    let mut vim = Harness::with_settings("\tfoo| bar\n", settings);
+    vim.keys("i<CR>x<Esc>");
+    assert_eq!(vim.marked(), "\tfoo\n\t|xbar\n");
 }

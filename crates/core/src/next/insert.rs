@@ -222,7 +222,7 @@ fn shift_caret(caret: Caret, shift: isize) -> Caret {
 }
 
 /// 行頭から始まる `text` の見た目の幅
-fn display_width(text: &str, tab_width: TabWidth) -> usize {
+pub(super) fn display_width(text: &str, tab_width: TabWidth) -> usize {
     text.graphemes(true).fold(0, |column, grapheme| {
         column + grapheme_cells(grapheme, column, tab_width)
     })
@@ -480,6 +480,7 @@ impl Keyed<'_> {
         // 字下げは、カーソルより前の部分の字下げ（字下げの中で改行したら、カーソルまでの空白。Neovim と同じ）
         let before = text.substring(text.line_range(line).start..caret.at);
         let indent = &before[..before.len() - before.trim_start_matches([' ', '\t']).len()];
+        let indent = self.vim.settings.auto_indent(indent.to_string());
         let from = untouched_before(text, caret).map_or(caret.at, |range| range.start);
         let rest = text.substring(caret.at..text.line_range(line).end);
         let to = caret.at + rest.len() - rest.trim_start_matches([' ', '\t']).len();

@@ -141,13 +141,16 @@ impl Keyed<'_> {
             keys.pop();
         }
         step.remember.extend(cut_change(vim, typing, keys.clone()));
-        step.remember.extend([
-            Remember::Inserted(text.substring(typing.start.min(typed_end)..typed_end)),
-            Remember::InsertMark(Mark {
-                line,
-                column: typed_end - range.start,
-            }),
-        ]);
+        // 区切ったあとに何も打っていなければ、`".` は区切る前のもののまま（Neovim と同じ）
+        if typing.command.is_some() || typing.start < typed_end {
+            step.remember.push(Remember::Inserted(
+                text.substring(typing.start.min(typed_end)..typed_end),
+            ));
+        }
+        step.remember.push(Remember::InsertMark(Mark {
+            line,
+            column: typed_end - range.start,
+        }));
         if again {
             // `jk` の 1 文字目で上書きした文字は戻したので、BS で戻す文字から外す
             let kind = match (&typing.kind, how) {

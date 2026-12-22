@@ -381,9 +381,13 @@ impl Vim {
                 };
                 let end = at + content.len();
                 // 複数行なら貼った頭の文字へ、1 行なら貼った最後の文字へ（Vim と同じ）。`Ctrl-O` から貼ったら、
-                // 1 行は貼ったものの後ろへ（そこから打ち続ける）。空なら動かない
+                // 1 行は貼ったものの後ろへ（そこから打ち続ける）。`".` は、Neovim が打つモードで打ち直して抜ける
+                // ので、どちらでも最後の文字へ。空なら動かない
+                let typed = command.register == Some(RegisterName::ReadOnly('.'));
                 let place = match put.cursor {
                     _ if content.is_empty() => Place::At(cursor),
+                    PutCursor::OnText if typed && content.ends_with('\n') => Place::At(end),
+                    PutCursor::OnText if typed => Place::Before(end),
                     PutCursor::OnText if content.contains('\n') => Place::At(at),
                     PutCursor::OnText if self.paused() => Place::At(end),
                     PutCursor::OnText => Place::Before(end),
@@ -392,6 +396,7 @@ impl Vim {
                 // 行末に貼ったら、行末に入り直す（Normal のカーソルは最後の文字の上に置き直すので、入り直す所で
                 // 行末を覚える）
                 if let Resume::After { kind, .. } = &self.resume
+                    && !typed
                     && at == text.line_range(line).end
                     && !content.is_empty()
                     && !content.contains('\n')
@@ -613,7 +618,8 @@ impl Vim {
             let rest = end + blanks;
             let indent_end = text.indent_end(line).min(cursor);
             let indent = if rest < line_end {
-                text.substring(text.line_range(line).start..indent_end)
+                let indent = text.substring(text.line_range(line).start..indent_end);
+                self.settings.auto_indent(indent)
             } else {
                 let width = text.display_column(indent_end, self.settings.tab_width);
                 step.column = Some(DisplayColumn::At(width));
@@ -678,6 +684,15 @@ impl Vim {
         let toggled = convert_case(Case::Toggle, &text.substring(cursor..end));
         let next = cursor + toggled.len();
         step.column = None;
+        // 行末まで変えて `Ctrl-O` から戻るときは、最後の文字を越えて行末に入り直す（Neovim と同じ）
+        if let Resume::After { kind, .. } = &self.resume
+            && end == line_range.end
+        {
+            step.remember.push(Remember::Resume(Resume::After {
+                kind: kind.clone(),
+                at: Rejoin::LineEnd(text.line(cursor)),
+            }));
+        }
         step.edit(text, vec![Edit::new(cursor..end, toggled)], Place::At(next));
         step
     }

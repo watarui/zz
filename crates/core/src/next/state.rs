@@ -9,6 +9,7 @@ use std::sync::Arc;
 use super::command::{
     Command, CommandKind, CommandLineKind, Count, InsertAt, RegisterName, VisualKind,
 };
+use super::insert::display_width;
 use super::keymap::{Bound, Keymap, Place};
 use super::mark::{JumpList, Mark, Marks};
 use super::motion::Mover;
@@ -82,6 +83,17 @@ impl Settings {
                 " ".repeat(width - column % width)
             }
             TabInput::Tab => "\t".to_string(),
+        }
+    }
+
+    /// 上の行の字下げ `indent` から、改行した新しい行に入れる字下げ。Tab で空白を入れるなら、同じ幅の空白にする
+    /// （Neovim の 'expandtab' と同じ）
+    pub(super) fn auto_indent(&self, indent: String) -> String {
+        match self.tab_input {
+            TabInput::Spaces if indent.contains('\t') => {
+                " ".repeat(display_width(&indent, self.tab_width))
+            }
+            TabInput::Spaces | TabInput::Tab => indent,
         }
     }
 }
