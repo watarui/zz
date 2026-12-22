@@ -51,13 +51,12 @@ use zz_core::layout::scroll::{
     Fit, LineRow, Placement, Resize, Screen, Scroll, Sight, SoftWrap, follow, place, resized, sight,
 };
 use zz_core::layout::view::{
-    self, CursorDisplay, CursorRole, CursorShape, DrawList, IndentGuides, Invisibles,
-    SelectionShape, ViewInput, plan,
+    self, CursorDisplay, CursorRole, CursorShape, DrawList, EmptyLastLine, IndentGuides,
+    Invisibles, SelectionShape, ViewInput, plan,
 };
 use zz_core::next::SearchHighlight;
 use zz_core::pattern::match_marks::MatchMarkKind;
 use zz_core::syntax::Language;
-use zz_core::text::history::EmptyLastLine;
 use zz_core::text::{RopeText, Selections, TextChanges, TextSource as _, floor_char_boundary};
 
 use crate::theme::{MonoFallbacks as _, mono_font_weight};

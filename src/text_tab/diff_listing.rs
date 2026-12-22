@@ -27,10 +27,9 @@ use zz_core::app::document::{Document, DocumentEvent, DocumentNotice};
 use zz_core::config::AppConfig;
 use zz_core::layout::gutter::LineNumbers;
 use zz_core::layout::row_labels::RowLabels as _;
-use zz_core::layout::view::CursorDisplay;
+use zz_core::layout::view::{CursorDisplay, EmptyLastLine};
 use zz_core::next::{Toggle, VimOption};
 use zz_core::pattern::Direction;
-use zz_core::text::history::EmptyLastLine;
 use zz_core::text::{RopeText, Selections, TextSource as _};
 
 use super::{Opened, TextTab};

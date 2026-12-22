@@ -3,15 +3,14 @@
 use std::ops::Range;
 
 use super::{
-    CursorDisplay, CursorShape, DrawList, IndentGuides, Invisibles, SelectionShape, ViewInput,
-    plan, view,
+    CursorDisplay, CursorShape, DrawList, EmptyLastLine, IndentGuides, Invisibles, SelectionShape,
+    ViewInput, plan, view,
 };
 use crate::config::CursorBlinking;
 use crate::layout::cache::LayoutCache;
 use crate::layout::cache::testing::measure_piece;
 use crate::layout::outline::{Contour, Point, Segment};
 use crate::layout::scroll::{Screen, Scroll};
-use crate::text::history::EmptyLastLine;
 use crate::text::{Selections, TextSource};
 
 /// 選択の外は既定（塗り方は `anchor` と `head` の間だけ・縦線のカーソルを描く・点滅しない・終わりの空の行も描く・ほかは空）

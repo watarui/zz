@@ -1077,7 +1077,7 @@ fn change_text(buffer: &mut TextBuffer, change: Change) -> Changed {
                 Err(_) => Changed::Refused,
             }
         }
-        Change::Undo(times) => rewind(buffer, times, TextBuffer::undo_to_change),
-        Change::Redo(times) => rewind(buffer, times, TextBuffer::redo_to_change),
+        Change::Undo(times) => rewind(buffer, times, TextBuffer::undo),
+        Change::Redo(times) => rewind(buffer, times, TextBuffer::redo),
     }
 }

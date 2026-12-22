@@ -24,7 +24,7 @@ use crate::encoding::LineEnding;
 use crate::key::{Key, KeyInput, Millis, Modifier};
 use crate::layout::screen::{ScreenRows, Viewport, Wrap};
 use crate::mode::ModeKind;
-use crate::text::history::{EmptyLastLine, Revision};
+use crate::text::history::Revision;
 use crate::text::{
     Composition, Edit, RopeText, Selection, Selections, TextBuffer, TextChanges, TextSource as _,
 };
@@ -732,23 +732,15 @@ impl Editor {
     /// アプリのコマンドの元に戻す（どのモードでも）。Vim なら、`u` と同じく、戻した変更の頭にカーソルを置く（打つモード
     /// なら、そこで打ち続ける）。Vim を切っていれば、戻した段の前の選択の一覧に戻す。戻す段がなければ [`Taken::Nobody`]
     pub fn undo_outside_vim(&mut self) -> Pressed {
-        self.rewind(TextBuffer::undo_to_change, |buffer| {
-            buffer.undo(EmptyLastLine::Uncounted).is_some()
-        })
+        self.rewind(TextBuffer::undo)
     }
 
     /// アプリのコマンドのやり直す（[`Self::undo_outside_vim`] と同じ決まり。Vim を切っていれば、その段の後の選択の一覧）
     pub fn redo_outside_vim(&mut self) -> Pressed {
-        self.rewind(TextBuffer::redo_to_change, |buffer| {
-            buffer.redo(EmptyLastLine::Uncounted).is_some()
-        })
+        self.rewind(TextBuffer::redo)
     }
 
-    fn rewind(
-        &mut self,
-        vim_rewind: fn(&mut TextBuffer) -> Option<usize>,
-        plain_rewind: fn(&mut TextBuffer) -> bool,
-    ) -> Pressed {
+    fn rewind(&mut self, one: fn(&mut TextBuffer) -> Option<usize>) -> Pressed {
         if self.editing == Editing::Blocked {
             return Taken::Blocked.alone();
         }
@@ -756,7 +748,7 @@ impl Editor {
         let rewound = match &mut self.keys {
             Keys::Vim(vim) => {
                 let open = vim.mode() == ModeKind::CommandLine;
-                let rewound = vim.rewind_outside(&mut self.buffer, vim_rewind);
+                let rewound = vim.rewind_outside(&mut self.buffer, one);
                 if open && rewound {
                     requests.push(Effect::CloseCommandLine);
                 }
@@ -764,7 +756,7 @@ impl Editor {
             }
             Keys::Plain(plain) => {
                 plain.column = None;
-                plain_rewind(&mut self.buffer)
+                one(&mut self.buffer).is_some()
             }
         };
         let taken = if rewound {

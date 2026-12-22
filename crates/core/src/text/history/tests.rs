@@ -6,12 +6,20 @@ use std::collections::HashMap;
 use proptest::prelude::*;
 
 use super::*;
-use crate::text::{StringText, next_char, previous_char};
+use crate::text::{RopeText, Selection, Selections, StringText, next_char, previous_char};
 
 /// テキストと、それに起きた編集を記録する履歴
 struct Typist {
     text: String,
     history: EditHistory,
+}
+
+/// `replay` の全部のパッチを順に当てる
+fn apply(replay: &Replay, text: &mut String) -> Result<(), PatchError> {
+    replay
+        .patches
+        .iter()
+        .try_for_each(|patch| patch.apply(text))
 }
 
 impl Typist {
@@ -33,11 +41,16 @@ impl Typist {
         patch
     }
 
+    /// 1 回の編集を記録する（選択の一覧は、選択の一覧のテストのほかでは見ない）
+    fn record(&mut self, patches: Vec<TextPatch>) {
+        let selections = Selections::cursor(0);
+        self.history.record_edit(patches, &selections, &selections);
+    }
+
     /// 1 か所の編集
     fn replace(&mut self, range: Range<usize>, new: &str) {
-        let cursor = CursorBefore::at(&StringText::new(self.text.as_str()), range.start);
         let patch = self.patch(range, new);
-        self.history.record(patch, cursor);
+        self.record(vec![patch]);
     }
 
     /// `at` から 1 文字ずつ打つ
@@ -71,7 +84,7 @@ impl Typist {
             .iter()
             .map(|&site| self.patch(site..site, typed))
             .collect();
-        self.history.record_edit(patches, CursorBefore::default());
+        self.record(patches);
         // 前のカーソルで入れた分だけ後ろへずれる
         let count = sites.len();
         sites
@@ -98,7 +111,7 @@ impl Typist {
                 patches.push(self.patch(range, ""));
             }
         }
-        self.history.record_edit(patches, CursorBefore::default());
+        self.record(patches);
         // どのカーソルも、それより前のカーソルで消した分だけ前へずれる
         let mut moved = vec![0; ranges.len()];
         let mut removed_before = 0;
@@ -114,7 +127,7 @@ impl Typist {
         let Some(replay) = self.history.undo() else {
             return false;
         };
-        replay.apply(&mut self.text).unwrap();
+        apply(&replay, &mut self.text).unwrap();
         true
     }
 
@@ -122,7 +135,7 @@ impl Typist {
         let Some(replay) = self.history.redo() else {
             return false;
         };
-        replay.apply(&mut self.text).unwrap();
+        apply(&replay, &mut self.text).unwrap();
         true
     }
 
@@ -150,7 +163,7 @@ fn typing_one_character_at_a_time_is_one_step() {
     assert_eq!(t.undo_steps(), ["x\n"]);
     // つないだ打鍵は 1 つのパッチにまとめる
     let replay = t.history.clone().undo().unwrap();
-    assert_eq!(replay.patches().len(), 1);
+    assert_eq!(replay.patches.len(), 1);
 }
 
 /// 空白の後に空白でない文字を打ったら、語の始まりとして切る（空白は前の語に付ける）
@@ -528,7 +541,7 @@ fn patches_check_ranges_and_character_boundaries() {
     assert_eq!(applied, "aあb");
 }
 
-/// 元に戻す・やり直すの変更の始まり（Vim を使わないときにカーソルを置く所）は、何かを変えるパッチの頭のうち、
+/// 元に戻す・やり直すの変更の始まり（Vim の `u` がカーソルを置く所）は、何かを変えるパッチの頭のうち、
 /// いちばん前。前と後で頭の文字が同じでも飛ばさない（`cat` を `cow` にしたのを戻すと `c` の所）
 #[test]
 fn change_start_is_the_head_of_the_patch() {
@@ -554,8 +567,7 @@ fn change_start_is_the_head_of_the_patch() {
 #[test]
 fn a_requested_replacement_keeps_its_head_inside_the_line() {
     let replacing = |text: &str, range: Range<usize>, new: &str| {
-        let patch =
-            TextPatch::replacing(&StringText::new(text), range, new, SavedLines::Changed).unwrap();
+        let patch = TextPatch::replacing(&StringText::new(text), range, new).unwrap();
         (
             patch.offset(),
             patch.old_text().to_string(),
@@ -589,7 +601,7 @@ fn a_requested_replacement_keeps_its_head_inside_the_line() {
     assert_eq!(replacing("xé\n", 1..3, "ũ"), patch(1, "é", "ũ"));
     // 何も変えない置き換えは、何も変えないパッチ
     assert!(
-        TextPatch::replacing(&StringText::new("abc\n"), 1..2, "b", SavedLines::Changed)
+        TextPatch::replacing(&StringText::new("abc\n"), 1..2, "b")
             .unwrap()
             .is_noop()
     );
@@ -634,7 +646,6 @@ fn replacing_by_copying(
         offset: start + head,
         old: old[head..old.len() - tail].to_string(),
         new: new[head..new.len() - tail].to_string(),
-        saved: SavedLines::Changed,
     })
 }
 
@@ -674,43 +685,9 @@ proptest! {
         (text, range, new) in long_replacement(),
     ) {
         let text = StringText::new(text);
-        let patch = TextPatch::replacing(&text, range.clone(), &new, SavedLines::Changed);
+        let patch = TextPatch::replacing(&text, range.clone(), &new);
         prop_assert_eq!(patch, replacing_by_copying(&text, range, &new));
     }
-}
-
-// MARK: 元に戻した・やり直したあとのカーソル
-
-/// `text` の (行, 列)
-fn offset_of(text: &str, (line, column): (usize, usize)) -> usize {
-    let buffer = StringText::new(text);
-    buffer.line_start(line) + column
-}
-
-/// 元に戻す（やり直す）段を、`cursor`（元に戻す前のカーソル）から当てて、テキストとカーソルを置く所を返す
-/// （終わりの空の行は行に数えない）
-fn rewind(t: &mut Typist, undo: bool, cursor: usize) -> CursorAfter {
-    rewind_counting(t, undo, cursor, EmptyLastLine::Uncounted)
-}
-
-/// [`rewind`] と同じ。終わりの空の行を行に数えるかは `empty_last_line`
-fn rewind_counting(
-    t: &mut Typist,
-    undo: bool,
-    cursor: usize,
-    empty_last_line: EmptyLastLine,
-) -> CursorAfter {
-    let replay = if undo {
-        t.history.undo()
-    } else {
-        t.history.redo()
-    }
-    .unwrap();
-    let (text, landing) = replay
-        .applied(&StringText::new(t.text.as_str()), cursor, empty_last_line)
-        .unwrap();
-    t.text = text.into_string();
-    landing
 }
 
 /// 1 段の全部のパッチを、写しに順に当てる（1 つのパッチの範囲は、前のパッチを当てたあとのテキストで数える）。
@@ -725,12 +702,9 @@ fn applied_puts_every_patch_on_a_copy_in_order() {
     assert_eq!(t.text, "XYbc\nDef\n");
     let replay = t.history.undo().unwrap();
     let before = StringText::new(t.text.as_str());
-    let (after, landing) = replay
-        .applied(&before, 0, EmptyLastLine::Uncounted)
-        .unwrap();
+    let after = replay.applied(&before, |_, _| {}).unwrap();
     assert_eq!(after.as_str(), "abc\ndef\n");
     assert_eq!(after.line_count(), 3, "行頭の位置も当てたあとのもの");
-    assert_eq!(landing, CursorAfter::At(4));
     assert_eq!(before.as_str(), "XYbc\nDef\n");
 }
 
@@ -746,243 +720,15 @@ fn applied_returns_the_error_of_a_patch_that_does_not_fit() {
     // 1 つ目に当てるパッチ（`XY` を `a` に）は当たるが、2 つ目（`D` を `d` に）の所が違う
     let differs = StringText::new("XYbc\nZef\n");
     assert_eq!(
-        replay.applied(&differs, 0, EmptyLastLine::Uncounted),
+        replay.applied(&differs, |_, _| {}),
         Err(PatchError::Mismatch)
     );
     assert_eq!(differs.as_str(), "XYbc\nZef\n");
     let short = StringText::new("XY");
     assert_eq!(
-        replay.applied(&short, 0, EmptyLastLine::Uncounted),
+        replay.applied(&short, |_, _| {}),
         Err(PatchError::OutOfRange)
     );
-}
-
-/// 1 段の編集（当てる順の置き換え。範囲はそのときのテキストで）を、`from`（変える前のカーソル）から記録し、
-/// `undone`（元に戻す前のカーソル）から元に戻して、すぐやり直す。元に戻したあととやり直したあとの置く所を
-/// (行, 列) か行で返す
-fn undo_and_redo(
-    text: &str,
-    from: (usize, usize),
-    edits: &[(Range<usize>, &str)],
-    undone: (usize, usize),
-) -> (Landed, Landed) {
-    let mut t = Typist::new(text);
-    t.history.begin_group();
-    let mut cursor = CursorBefore::at(&StringText::new(text), offset_of(text, from));
-    for (range, new) in edits {
-        let patch = t.patch(range.clone(), new);
-        t.history.record(patch, cursor);
-        // 段の 2 つ目からのカーソルは捨てる
-        cursor = CursorBefore::default();
-    }
-    t.history.end_group();
-    let at = offset_of(&t.text, undone);
-    let after_undo = rewind(&mut t, true, at);
-    let undo = Landed::of(&t.text, after_undo);
-    let at = match after_undo {
-        CursorAfter::At(at) | CursorAfter::Unmoved(at) => at,
-        CursorAfter::OnLine(line) => StringText::new(t.text.as_str()).line_start(line),
-    };
-    let after_redo = rewind(&mut t, false, at);
-    (undo, Landed::of(&t.text, after_redo))
-}
-
-/// 置く所を (行, 列) で
-#[derive(Debug, PartialEq, Eq)]
-enum Landed {
-    At(usize, usize),
-    OnLine(usize),
-    Unmoved(usize, usize),
-}
-
-impl Landed {
-    fn of(text: &str, after: CursorAfter) -> Self {
-        let buffer = StringText::new(text);
-        let place = |at: usize| {
-            let line = buffer.line_of(at);
-            (line, at - buffer.line_start(line))
-        };
-        match after {
-            CursorAfter::At(at) => {
-                let (line, column) = place(at);
-                Self::At(line, column)
-            }
-            CursorAfter::OnLine(line) => Self::OnLine(line),
-            CursorAfter::Unmoved(at) => {
-                let (line, column) = place(at);
-                Self::Unmoved(line, column)
-            }
-        }
-    }
-}
-
-const TEXT: &str = "foo bar\n    qux 12 quux\nbaz\nend line\nlast\n";
-
-/// 変えた行の上にカーソルがあれば、元に戻しても、やり直しても変える前のカーソル（`dd` のやり直しも行頭ではない）
-#[test]
-fn rewinding_lands_on_the_cursor_before_the_change() {
-    // `dd`（1,8）
-    let line = 8..24;
-    assert_eq!(
-        undo_and_redo(TEXT, (1, 8), &[(line, "")], (1, 0)),
-        (Landed::At(1, 8), Landed::At(1, 3))
-    );
-    // 行末の `x`（1,14）: やり直したあとは短くなった行の長さまで（Normal モードの丸めは Vim）
-    assert_eq!(
-        undo_and_redo(TEXT, (1, 14), &[(22..23, "")], (1, 13)),
-        (Landed::At(1, 14), Landed::At(1, 14))
-    );
-    // `yyp`（1,8）: 貼った行の 1 つ上も「中」
-    assert_eq!(
-        undo_and_redo(TEXT, (1, 8), &[(24..24, "    qux 12 quux\n")], (2, 4)),
-        (Landed::At(1, 8), Landed::At(1, 8))
-    );
-    // `Oabc<Esc>`（1,8）: 行を足してから打った。やり直すと 1,8 を新しい行 `    abc` の長さまでに
-    assert_eq!(
-        undo_and_redo(TEXT, (1, 8), &[(8..8, "    \n"), (12..12, "abc")], (1, 6)),
-        (Landed::At(1, 8), Landed::At(1, 7))
-    );
-}
-
-/// 元に戻すと、変えた行から外れていても変える前のカーソル（Neovim 0.13）。やり直すと、変えた行から外れていれば、
-/// 変わった最初の行の保ちたい列。行を丸めて変える前のカーソルの行でなくなっても同じ
-#[test]
-fn redoing_away_from_the_cursor_lands_on_the_first_changed_line() {
-    // `3dd`（1,8。残り 1 行）: やり直すと 1 行目は残らない
-    let text = "foo bar\n    qux 12 quux\nbaz\nend line\n";
-    assert_eq!(
-        undo_and_redo(text, (1, 8), &[(8..text.len(), "")], (0, 0)),
-        (Landed::At(1, 8), Landed::OnLine(0))
-    );
-    // `gqip`（2,5。4 行が 1 行に）: やり直すと外れる
-    let text = "aaa bbb\nccc ddd\neee fff\nggg hhh\n\nz\n";
-    assert_eq!(
-        undo_and_redo(text, (2, 5), &[(7..31, " ccc ddd eee fff ggg hhh")], (0, 0)),
-        (Landed::At(2, 5), Landed::OnLine(0))
-    );
-    // `:2t3`（0,3）: 元に戻すと、足した行から離れた変える前のカーソルへ
-    assert_eq!(
-        undo_and_redo(TEXT, (0, 3), &[(28..28, "    qux 12 quux\n")], (3, 4)),
-        (Landed::At(0, 3), Landed::OnLine(3))
-    );
-    // `:3d`（0,3）: 行を消しただけのかたまりは、最後のかたまりで何も決めていないときだけ、その行
-    assert_eq!(
-        undo_and_redo(TEXT, (0, 3), &[(24..28, "")], (2, 0)),
-        (Landed::At(0, 3), Landed::OnLine(2))
-    );
-}
-
-/// 終わりの改行を足しただけの段（保存で足した改行）は、終わりの空の行を行に数えないなら行を変えていないので、戻しても
-/// やり直してもカーソルを動かさない（変える前のカーソルの行にいなくても）。数えるなら（Vim の編集で足した行）、最後の
-/// 行を足したものとして、元に戻すと変える前のカーソルへ（Neovim は `ab` `cd` `ef` の 3 行目の `Go<Esc>ggu` で、`o` を
-/// 打つ前の 3 行目へ）
-#[test]
-fn a_step_that_only_adds_the_final_newline_leaves_the_cursor() {
-    let text = "ab\ncd\nef";
-    let record = |from| {
-        let mut t = Typist::new(text);
-        let from = CursorBefore::at(&StringText::new(text), offset_of(text, from));
-        let patch = t.patch(8..8, "\n");
-        t.history.record(patch, from);
-        t.history.seal();
-        t
-    };
-    for (line, column) in [(0, 1), (1, 1), (2, 0)] {
-        let mut t = record((2, 1));
-        let at = offset_of(&t.text, (line, column));
-        let after = rewind(&mut t, true, at);
-        assert_eq!(t.text, text);
-        assert_eq!(Landed::of(&t.text, after), Landed::Unmoved(line, column));
-        let at = offset_of(&t.text, (line, column));
-        let after = rewind(&mut t, false, at);
-        assert_eq!(Landed::of(&t.text, after), Landed::Unmoved(line, column));
-    }
-    let mut t = record((2, 1));
-    let at = offset_of(&t.text, (0, 1));
-    let after = rewind_counting(&mut t, true, at, EmptyLastLine::Counted);
-    assert_eq!(Landed::of(&t.text, after), Landed::At(2, 1));
-    // 行を足したものは、数えなくても行を変えている（`ab` `cd` `ef` と終わりの改行の 1 行目から `Go<Esc>ggu`）
-    let text = "ab\ncd\nef\n";
-    let mut t = Typist::new(text);
-    let from = CursorBefore::at(&StringText::new(text), offset_of(text, (2, 1)));
-    let patch = t.patch(8..8, "\n");
-    t.history.record(patch, from);
-    t.history.seal();
-    let at = offset_of(&t.text, (0, 1));
-    let after = rewind(&mut t, true, at);
-    assert_eq!(Landed::of(&t.text, after), Landed::At(2, 1));
-}
-
-/// 当てる順に見て、変える前のカーソルを決めたら、それより下のかたまりは見ない（`x k x` のマクロを戻すと最初の `x` の所）
-#[test]
-fn rewinding_stops_looking_below_the_decided_line() {
-    assert_eq!(
-        undo_and_redo(TEXT, (2, 0), &[(24..25, ""), (8..9, "")], (1, 0)),
-        (Landed::At(2, 0), Landed::At(2, 0))
-    );
-}
-
-/// 段のカーソルは、段を始めた編集のもの（つないだ打鍵・区切りの中の 2 つ目からは捨てる）
-#[test]
-fn a_step_keeps_the_cursor_of_its_first_edit() {
-    let mut t = Typist::new("abc\ndef\n");
-    t.type_at(5, "xy");
-    assert_eq!(
-        t.history.clone().undo().unwrap().cursor(),
-        CursorBefore::at(&StringText::new("abc\ndef\n"), 5)
-    );
-    t.history.begin_group();
-    t.replace(0..1, "");
-    t.replace(3..4, "");
-    t.history.end_group();
-    assert_eq!(t.history.clone().undo().unwrap().cursor().line(), 0);
-}
-
-/// 区切りに預けた変える前のカーソルは、区切りの段がまだ始まっていなければ、次に始める段が覚える（段を切っても残る）。
-/// 段を始めたあとに預けたもの・区切りの外で預けたものは使わない
-#[test]
-fn a_cursor_set_before_the_step_starts_is_kept_by_the_step() {
-    let text = "abc\ndef\n";
-    let at = |offset| CursorBefore::at(&StringText::new(text), offset);
-    let mut t = Typist::new(text);
-    t.history.set_cursor_before(at(1));
-    t.history.begin_group();
-    t.history.set_cursor_before(at(6));
-    t.history.cut();
-    t.replace(0..1, "");
-    t.history.set_cursor_before(at(2));
-    t.history.cut();
-    t.replace(4..5, "");
-    t.history.end_group();
-    // 2 つ目の段は、その編集の前のカーソル（1 つ目の編集のあとのテキストの 4）
-    let second = CursorBefore::at(&StringText::new("bc\ndef\n"), 4);
-    assert_eq!(t.history.clone().undo().unwrap().cursor(), second);
-    t.history.undo().unwrap().apply(&mut t.text).unwrap();
-    assert_eq!(t.history.undo().unwrap().cursor(), at(6));
-}
-
-/// 行のかたまりを、行を全部読んで比べる素朴な作り
-fn naive_changed_lines(text: &str, range: Range<usize>, new: &str) -> (usize, usize) {
-    let buffer = StringText::new(text);
-    let first = buffer.line_of(range.start);
-    let start = buffer.line_start(first);
-    let last = buffer.line_of(range.end);
-    let end = buffer.line_start(last) + buffer.line(last).len();
-    let before: Vec<&str> = text[start..end].split('\n').collect();
-    let replaced = format!(
-        "{}{new}{}",
-        &text[start..range.start],
-        &text[range.end..end]
-    );
-    let after: Vec<&str> = replaced.split('\n').collect();
-    let shared = before.len().min(after.len());
-    let lead = (0..shared)
-        .take_while(|&index| before[index] == after[index])
-        .count();
-    let trail = (0..shared - lead)
-        .take_while(|&back| before[before.len() - 1 - back] == after[after.len() - 1 - back])
-        .count();
-    (first + lead, after.len() - lead - trail)
 }
 
 /// 当てる前の位置は、範囲より前（頭も）はそのまま、後ろ（終わりも）は伸び縮みの分だけずれ、範囲の中は頭へ寄る
@@ -1139,8 +885,7 @@ impl Model {
             Op::Undo => self.undo()?,
             Op::Redo => {
                 if let Some(replay) = self.typist.history.redo() {
-                    replay
-                        .apply(&mut self.typist.text)
+                    apply(&replay, &mut self.typist.text)
                         .map_err(|error| TestCaseError::fail(format!("redo: {error}")))?;
                 }
             }
@@ -1154,12 +899,11 @@ impl Model {
         let Some(replay) = self.typist.history.undo() else {
             return Ok(());
         };
-        replay
-            .apply(&mut self.typist.text)
+        apply(&replay, &mut self.typist.text)
             .map_err(|error| TestCaseError::fail(format!("undo: {error}")))?;
         let mut probe = self.typist.history.clone();
         let mut again = self.typist.text.clone();
-        probe.redo().unwrap().apply(&mut again).unwrap();
+        apply(&probe.redo().unwrap(), &mut again).unwrap();
         prop_assert_eq!((again, probe.revision()), before);
         Ok(())
     }
@@ -1217,8 +961,7 @@ proptest! {
         // 全部戻す
         let t = &mut model.typist;
         while let Some(replay) = t.history.undo() {
-            replay
-                .apply(&mut t.text)
+            apply(&replay, &mut t.text)
                 .map_err(|error| TestCaseError::fail(format!("undo all: {error}")))?;
         }
         let revision = t.history.revision();
@@ -1231,10 +974,10 @@ proptest! {
         // 全部やり直して、また全部戻しても同じ
         let bottom = t.text.clone();
         while let Some(replay) = t.history.redo() {
-            replay.apply(&mut t.text).unwrap();
+            apply(&replay, &mut t.text).unwrap();
         }
         while let Some(replay) = t.history.undo() {
-            replay.apply(&mut t.text).unwrap();
+            apply(&replay, &mut t.text).unwrap();
         }
         prop_assert_eq!(&t.text, &bottom);
     }
@@ -1263,24 +1006,6 @@ proptest! {
         }
     }
 
-    /// 行のかたまりは、行の頭と残りを読まずに求めても、行を全部読んで比べたものと同じ
-    #[test]
-    fn changed_lines_match_comparing_whole_lines(
-        text in "[ab\nあ]{0,12}",
-        start in 0usize..20,
-        end in 0usize..20,
-        new in "[ab\nあ]{0,6}",
-    ) {
-        let (start, end) = (start.min(text.len()), end.min(text.len()));
-        prop_assume!(start <= end && text.is_char_boundary(start) && text.is_char_boundary(end));
-        let buffer = StringText::new(text.as_str());
-        let patch = TextPatch::new(&buffer, start..end, new.as_str()).unwrap();
-        prop_assert_eq!(
-            changed_lines(&patch, &buffer),
-            naive_changed_lines(&text, start..end, &new)
-        );
-    }
-
     /// 頼んだ置き換えのパッチは、当てると頼んだとおりに置き換えたテキストになり、頼んだ範囲の中にあり、文字を割らない
     #[test]
     fn a_requested_replacement_gives_the_requested_text(
@@ -1291,7 +1016,7 @@ proptest! {
     ) {
         let (start, end) = (start.min(text.len()), end.min(text.len()));
         prop_assume!(start <= end && text.is_char_boundary(start) && text.is_char_boundary(end));
-        let patch = TextPatch::replacing(&StringText::new(text.as_str()), start..end, &new, SavedLines::Changed)
+        let patch = TextPatch::replacing(&StringText::new(text.as_str()), start..end, &new)
             .unwrap();
         prop_assert!(start <= patch.old_range().start && patch.old_range().end <= end);
         prop_assert!(text.is_char_boundary(patch.old_range().start));
@@ -1324,7 +1049,6 @@ proptest! {
             1..12,
         ),
     ) {
-        use crate::text::{RopeText, Selection, Selections};
         let mut rope = RopeText::new(&text);
         let mut history = EditHistory::new();
         let mut selections = Selections::cursor(0);
@@ -1344,7 +1068,6 @@ proptest! {
             }
             let before = selections.clone();
             let patch = TextPatch::new(&rope, start..end, new.as_str()).unwrap();
-            let cursor = CursorBefore::at(&rope, before.primary().start());
             if !step_open {
                 steps.push(((rope.whole().into_owned(), before.clone()), (String::new(), before.clone())));
                 step_open = true;
@@ -1352,7 +1075,7 @@ proptest! {
             rope.replace(start..end, &new);
             let chosen = chosen.into_iter().map(|(anchor, head)| Selection::new(anchor, head)).collect();
             selections = Selections::new(chosen, 0).unwrap().clamped(&rope);
-            history.record_selected(vec![patch], cursor, &before, &selections);
+            history.record_edit(vec![patch], &before, &selections);
             if let Some(step) = steps.last_mut() {
                 step.1 = (rope.whole().into_owned(), selections.clone());
             }
@@ -1361,26 +1084,15 @@ proptest! {
         prop_assert_eq!(history.undo_steps(), steps.len());
         for ((text, selections), _) in steps.iter().rev() {
             let replay = history.undo().unwrap();
-            let (after, _) = replay.applied(&rope, 0, EmptyLastLine::Uncounted).unwrap();
-            rope = after;
+            rope = replay.applied(&rope, |_, _| {}).unwrap();
             prop_assert_eq!(&rope.whole(), text);
-            prop_assert_eq!(replay.selections(), Some(selections));
+            prop_assert_eq!(replay.selections(), selections);
         }
         for (_, (text, selections)) in &steps {
             let replay = history.redo().unwrap();
-            let (after, _) = replay.applied(&rope, 0, EmptyLastLine::Uncounted).unwrap();
-            rope = after;
+            rope = replay.applied(&rope, |_, _| {}).unwrap();
             prop_assert_eq!(&rope.whole(), text);
-            prop_assert_eq!(replay.selections(), Some(selections));
+            prop_assert_eq!(replay.selections(), selections);
         }
     }
-}
-
-/// 選択の一覧を記録しなかった段（Shell と Vim の再生の写しが記録する段）は、選択の一覧を返さない
-#[test]
-fn a_step_recorded_without_selections_returns_none() {
-    let mut t = Typist::new("abc");
-    t.replace(0..1, "x");
-    let replay = t.history.undo().unwrap();
-    assert_eq!(replay.selections(), None);
 }

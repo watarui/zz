@@ -12,13 +12,8 @@
 //! - **上限**（[`MAX_HISTORY_BYTES`]）: 段が持つ文字列のバイト数の合計が上限を超えたら、古い段から捨てる。
 //!   捨てた段より前の版には戻れなくなる（保存した時の版がそこにあれば、もう「変更なし」にはならない）。
 //!   いちばん新しい段は、上限より大きくても捨てない（1 回の大きな編集も 1 回は戻せる）。
-//! - **変える前のカーソル**（[`CursorBefore`]）: 段ごとに、その段を始めた編集を当てる直前のカーソルを 1 つ覚える
-//!   （明示の区切りの中なら、区切りに預けたカーソル: [`EditHistory::set_cursor_before`]。Vim がコマンドを打ち始めた
-//!   所）。元に戻したあとは、そこへ戻す。やり直したあとにカーソルを置く所は、それと当てるパッチから
-//!   [`CursorTracker`] が決める（どちらも Neovim と同じきまり）
-//! - **前後の選択の一覧**（[`Selections`]）: 本文の型（[`super::TextBuffer`]）が記録した段は、段の最初の編集の前の
-//!   選択の一覧と、最後の編集の後の選択の一覧を持つ（[`EditHistory::record_selected`]）。元に戻すと前の一覧、
-//!   やり直すと後の一覧を返す（[`Replay::selections`]）
+//! - **前後の選択の一覧**（[`Selections`]）: 段は、最初の編集の前と、最後の編集の後の選択の一覧を持つ。元に戻すと
+//!   前の一覧、やり直すと後の一覧を返す（[`Replay::selections`]）
 //!
 //! 1 回の編集は、カーソルの数だけのパッチ（当てた順）。複数のカーソルの編集は、後ろの位置から当てる
 //! （前の位置は後ろの編集でずれない）。
@@ -42,26 +37,6 @@ pub struct TextPatch {
     offset: usize,
     old: String,
     new: String,
-    saved: SavedLines,
-}
-
-/// 置き換えを元に戻す段に記録するときに、段が保存する行（Neovim の `u_save` の範囲）。やり直したカーソルを、
-/// 保存した行に変える前のカーソルがあればそこへ戻すのに使う（[`CursorTracker`]）
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum SavedLines {
-    /// 変わった行だけ（Neovim は変える行ごとに保存する: `:s` `:g` `:retab` `:m`、打った文字など）。置き換えは、前と
-    /// 後で同じ頭の行を削って記録する（[`TextPatch::replacing`]）
-    #[default]
-    Changed,
-    /// 置き換える範囲にかかる行の全部（Neovim は、変わらない行も含めて範囲の全部を保存する: `>` `<` `g~` `gu`
-    /// `gU` `g?`、Visual の `r` `p` `Ctrl-A`、`:>` `:<` `:sort`）。置き換えは頼んだ範囲のまま記録する
-    Range,
-    /// `:m` で `moved` 行を、その上の `skipped` 行の上へ動かした（範囲は飛び越える行と動かす行の全部を、入れ替えた
-    /// 1 つの置き換え）。置き換えは頼んだ範囲のまま記録する。Neovim は、移した先に足す段と元の行を消す段の 2 つを
-    /// 保存するので、やり直したカーソルはその 2 つの段として決める（[`CursorTracker`]）
-    MovedUp { moved: usize, skipped: usize },
-    /// `:m` で `moved` 行を、その下の `skipped` 行の下へ動かした（[`Self::MovedUp`] と同じく、入れ替えた 1 つの置き換え）
-    MovedDown { moved: usize, skipped: usize },
 }
 
 /// パッチを作れない・当てられないわけ
@@ -103,14 +78,11 @@ impl TextPatch {
             offset: range.start,
             old: text.slice(range),
             new: new.into(),
-            saved: SavedLines::Changed,
         })
     }
 
-    /// `text` の `range` を `new` に置き換えると頼んで当てた編集（zz が当てた置き換え）。段が保存する行が範囲の全部
-    /// （[`SavedLines::Range`]）か、`:m` で入れ替えた行（[`SavedLines::MovedUp`] `MovedDown`）なら、頼んだ範囲の
-    /// まま持つ。変わった行だけ（[`SavedLines::Changed`]）なら、変えない所を削って持つが、頭は頼んだ所から動かし
-    /// すぎない（元に戻したカーソルを置く行と所の元。[`Replay::applied`]・[`Replay::change_start`]）:
+    /// `text` の `range` を `new` に置き換えると頼んで当てた編集（zz が当てた置き換え）。変えない所を削って持つが、
+    /// 頭は頼んだ所から動かしすぎない（元に戻したカーソルを置く所の元。[`Replay::change_start`]）:
     ///
     /// - 前と後で頭から同じ行（改行まで同じ所）は削る（`:s` は範囲の行の全部を置き換えるが、変わった最初の行から）
     /// - そこが行頭なら、前と後で同じ字下げ（空白とタブ）も削る（`cc` は字下げの後から）
@@ -127,14 +99,7 @@ impl TextPatch {
         text: &T,
         range: Range<usize>,
         new: &str,
-        saved: SavedLines,
     ) -> Result<Self, PatchError> {
-        if saved != SavedLines::Changed {
-            return Ok(Self {
-                saved,
-                ..Self::new(text, range, new)?
-            });
-        }
         check_range(text, &range)?;
         let start = range.start;
         // 前と後で同じ頭（ここまでは前と後が同じバイトなので、`new` で見てよい）
@@ -152,7 +117,6 @@ impl TextPatch {
             offset: start + head,
             old: text.slice(start + head..range.end - tail),
             new: new[head..new.len() - tail].to_string(),
-            saved,
         })
     }
 
@@ -193,7 +157,6 @@ impl TextPatch {
             offset: self.offset,
             old: self.new.clone(),
             new: self.old.clone(),
-            saved: self.saved,
         }
     }
 
@@ -339,369 +302,26 @@ fn same_tail_in<T: TextSource + ?Sized>(
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct Revision(u64);
 
-/// 変える前のカーソル: 段の最初の編集を記録したときのカーソル（その編集を当てる前のテキストでの行と、行頭からの
-/// バイト数）。明示の区切りに預けたものがあれば、そちら（[`EditHistory::set_cursor_before`]）。元に戻す・やり直すの
-/// あとにカーソルを置く所を決める（[`CursorTracker`]。Neovim の `uh_cursor`）
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct CursorBefore {
-    line: usize,
-    column: usize,
-}
-
-impl CursorBefore {
-    /// `text`（編集を当てる前）の `offset` にあるカーソル（テキストの外なら末尾）
-    #[must_use]
-    pub fn at<T: TextSource + ?Sized>(text: &T, offset: usize) -> Self {
-        let offset = offset.min(text.len());
-        let line = text.line_of(offset);
-        Self {
-            line,
-            column: offset - text.line_start(line),
-        }
-    }
-
-    /// 行（テストが確かめる）
-    #[cfg(test)]
-    pub(crate) fn line(self) -> usize {
-        self.line
-    }
-}
-
-/// 元に戻した・やり直したあとにカーソルを置く所（[`Replay::applied`]）
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CursorAfter {
-    /// 変える前のカーソル（今のテキストのオフセット。列は行の長さまでに丸め、文字の途中なら頭へ）
-    At(usize),
-    /// この行の、保ちたい列（Vim の `curswant`。列を決めるのは Vim）
-    OnLine(usize),
-    /// 行を変えていない（変えたのが、行に数えない終わりの改行だけ。保存で足した改行など）ので、元に戻す前のカーソルの
-    /// まま（今のテキストのオフセット）
-    Unmoved(usize),
-}
-
-/// 改行で終わるテキストの後ろの空の行（終わりの空の行）を、元に戻した・やり直したカーソルを決めるときに行に数えるか
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum EmptyLastLine {
-    /// 数えない: 最後の改行は最後の行の終わりの印（ファイルから開いただけのテキスト。Vim を使わないときも）。
-    /// その改行を足す・消すだけのパッチは、行を変えないものとして見る
-    Uncounted,
-    /// 数える（Vim が行として覚えている: カーソルが乗った・Vim の編集で足した）
-    Counted,
-}
-
-/// 元に戻す・やり直すのパッチを当てながら、カーソルを置く所を追う（Neovim の `u_undoredo` と同じきまり）。
-///
-/// 元に戻したなら、変える前のカーソルへ、行も列もそのまま置く（その行があれば。Neovim 0.13 から）。ただし、
-/// 下のきまりでどのかたまりも見なかった（行を変えていない）なら、元に戻す前のカーソルのまま。
-///
-/// やり直したなら、パッチごとに、変わる行のかたまり（最初の行 f と、当てたあとの行数 n。前と後で同じ頭と末尾の行は数えない）を
-/// 当てる順に見る。変える前のカーソルの行が、段が保存した行（[`SavedLines`]。変わった行だけなら変わる行のかたまり、
-/// 範囲の全部ならパッチの範囲にかかる行）か、その上下 1 行の中なら、変える前のカーソルに決める。
-/// 外れていれば変わった最初の行（行が消えただけのかたまりは、最後のかたまりで、まだ何も決めていないときだけ）。
-/// 決めた行より下から保存した行は見ない。決めた行が変える前のカーソルの 1 つ下なら 1 つ上にし、変える前のカーソルの行に
-/// なれば変える前のカーソルへ、ならなければその行の保ちたい列へ置く。
-///
-/// `:m` を 1 つにした置き換え（[`SavedLines::MovedUp`] `MovedDown`）は、やり直すとき、Neovim が保存する 2 つの段
-/// （移した先に足す段と、元の行を消す段）として見る（`before_patch` の中の `before_move`）。
-///
-/// 終わりの空の行を行に数えないなら（[`EmptyLastLine::Uncounted`]）、その行だけを変えるかたまり（終わりの改行を足した・
-/// 消しただけ）は見ない（Neovim の行は改行で終わり、終わりの改行は行でない）。どのかたまりでも決まらなければ、元に戻す前の
-/// カーソルのまま（[`CursorAfter::Unmoved`]）
-#[derive(Debug, Clone)]
-pub struct CursorTracker {
-    direction: Direction,
-    remembered: CursorBefore,
-    /// 置く行（まだ何も決めていなければ、元に戻す前のカーソルの行）
-    line: usize,
-    /// 決めた行。これより下のかたまりは見ない（まだ決めていなければ `None`）
-    limit: Option<usize>,
-    /// まだ見ていないパッチの数
-    remaining: usize,
-    /// 元に戻す前のカーソル（当てたパッチの分だけずらす）
-    cursor: usize,
-    empty_last_line: EmptyLastLine,
-}
-
-impl CursorTracker {
-    /// パッチ `patch` を `text`（当てる前）に当てる前に呼ぶ（[`Replay::patches`] の順に、全部のパッチで）
-    fn before_patch<T: TextSource + ?Sized>(&mut self, patch: &TextPatch, text: &T) {
-        self.remaining = self.remaining.saturating_sub(1);
-        self.cursor = patch.map_offset(self.cursor);
-        if patch.is_noop() {
-            return;
-        }
-        if self.direction == Direction::Redo
-            && let Some(steps) = MoveSteps::of(patch.saved, text.line_of(patch.offset))
-        {
-            self.before_move(steps);
-            return;
-        }
-        let (first, lines) = changed_lines(patch, text);
-        // 段が保存した行（Neovim の `u_save` の範囲。範囲の全部なら、変わらない頭と末尾の行も）
-        let (top, size) = match patch.saved {
-            SavedLines::Changed => (first, lines),
-            SavedLines::Range | SavedLines::MovedUp { .. } | SavedLines::MovedDown { .. } => (
-                text.line_of(patch.offset),
-                patch.new.matches('\n').count() + 1,
-            ),
-        };
-        if self.limit.is_some_and(|limit| top >= limit)
-            || (self.empty_last_line == EmptyLastLine::Uncounted
-                && only_the_empty_last_line(patch, text, first))
-        {
-            return;
-        }
-        let remembered = self.remembered.line;
-        if top <= remembered + 1 && remembered <= top + size {
-            self.line = remembered;
-            self.limit = Some(remembered);
-        } else if lines > 0 || (self.remaining == 0 && self.limit.is_none()) {
-            self.line = first;
-            self.limit = Some(first);
-        }
-    }
-
-    /// `:m` を 1 つにした置き換えを、Neovim が保存する 2 つの段（足す段・消す段の順）としてやり直す。どちらかの段の
-    /// 保存した行かその上下 1 行の中に、変える前のカーソルの行があれば、そこに決める（Neovim は、足す段で変わった
-    /// 最初の行に決めたあとでも、消す段でこれを見る）。なければ、足す段で変わった最初の行（足した最初の行。消す段で
-    /// 上の行が消えても、ずらさない）
-    fn before_move(&mut self, steps: MoveSteps) {
-        let remembered = self.remembered.line;
-        // ほかのパッチで決めた行より下から保存した段は見ない（[`Self::before_patch`] と同じ）
-        let seen = |top: usize| self.limit.is_none_or(|limit| top < limit);
-        let near = |top: usize, size: usize| top <= remembered + 1 && remembered <= top + size;
-        if (seen(steps.added) && near(steps.added, steps.moved))
-            || (seen(steps.removed) && near(steps.removed, 0))
-        {
-            self.line = remembered;
-            self.limit = Some(remembered);
-        } else if seen(steps.added) {
-            self.line = steps.added;
-            self.limit = Some(steps.added);
-        }
-    }
-
-    /// 全部のパッチを当てたあとのテキスト `text` で、カーソルを置く所
-    #[must_use]
-    fn finish<T: TextSource + ?Sized>(self, text: &T) -> CursorAfter {
-        if self.limit.is_none() {
-            return CursorAfter::Unmoved(self.cursor.min(text.len()));
-        }
-        let count = text.line_count();
-        let remembered = self.remembered;
-        if self.direction == Direction::Undo && remembered.line < count {
-            return CursorAfter::At(remembered.on(text));
-        }
-        // 改行で終わるテキストの後ろの空の行は、行に数えない（Neovim の行は、どれも改行で終わる）
-        let last = if count > 1 && text.line_start(count - 1) == text.len() {
-            count - 2
-        } else {
-            count - 1
-        };
-        let mut line = self.line.min(last);
-        if line > 0 && remembered.line + 1 == line {
-            line -= 1;
-        }
-        if line != remembered.line {
-            return CursorAfter::OnLine(line);
-        }
-        CursorAfter::At(remembered.on(text))
-    }
-}
-
-impl CursorBefore {
-    /// `text`（行 `line` があること）での所: 列は行の長さまでに丸め、文字の途中なら頭へ
-    fn on<T: TextSource + ?Sized>(self, text: &T) -> usize {
-        let start = text.line_start(self.line);
-        let mut at = start + self.column.min(line_end(text, self.line) - start);
-        while !text.is_char_boundary(at) {
-            at -= 1;
-        }
-        at
-    }
-}
-
-/// `:m` を 1 つにした置き換え（[`SavedLines::MovedUp`] `MovedDown`）を、Neovim の `do_move` が保存する 2 つの段に
-/// したもの。段の行は、その段を当てる前のテキストで、保存した最初の行（Neovim の `ue_top` と同じ数）
-#[derive(Debug, Clone, Copy)]
-struct MoveSteps {
-    /// 移した先に足す段（先に当てる）。当てたあとは、動かした行の数だけ行がある
-    added: usize,
-    /// 元の行を消す段（足す段のあとのテキストで）。当てたあとは行がない
-    removed: usize,
-    /// 動かした行の数
-    moved: usize,
-}
-
-impl MoveSteps {
-    /// `saved` が `:m` なら、置き換えの範囲の最初の行が `first` のときの 2 つの段
-    fn of(saved: SavedLines, first: usize) -> Option<Self> {
-        match saved {
-            // 飛び越える行の上に足し、足したあとの元の行を消す
-            SavedLines::MovedUp { moved, skipped } => Some(Self {
-                added: first,
-                removed: first + skipped + moved,
-                moved,
-            }),
-            // 飛び越える行の下に足し、元の行を消す
-            SavedLines::MovedDown { moved, skipped } => Some(Self {
-                added: first + moved + skipped,
-                removed: first,
-                moved,
-            }),
-            SavedLines::Changed | SavedLines::Range => None,
-        }
-    }
-}
-
-/// 段を当てる向き
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Direction {
-    Undo,
-    Redo,
-}
-
-/// `text`（当てる前）に `patch` を当てると変わる行のかたまり（`first` から）が、改行で終わるテキストの後ろの空の行
-/// だけにあるか（終わりの改行を足した・消しただけ）: 当てる前と後のどちらでも、`first` が、終わりの空の行を数えない
-/// 行の数より後ろで、その行の数が変わらない（`abc` と空の行の、空の行を消す `Gdd` は、終わりの改行の後ろを消したように
-/// 見えるが、中身の行が 1 つ減る）
-fn only_the_empty_last_line<T: TextSource + ?Sized>(
-    patch: &TextPatch,
-    text: &T,
-    first: usize,
-) -> bool {
-    let range = patch.old_range();
-    let newlines = |text: &str| text.matches('\n').count();
-    let before = text.line_count();
-    let after = before + newlines(&patch.new) - newlines(&patch.old);
-    let ended = before > 1 && text.line_start(before - 1) == text.len();
-    // 当てた後のテキストの最後の文字が改行か（パッチが終わりまで届かなければ、当てる前と同じ）
-    let ends = if range.end < text.len() {
-        ended
-    } else if patch.new.is_empty() {
-        range.start > 0 && text.line_start(text.line_of(range.start)) == range.start
-    } else {
-        patch.new.ends_with('\n')
-    };
-    let lines_before = before - usize::from(ended);
-    let lines_after = after - usize::from(ends);
-    lines_before == lines_after && first >= lines_before
-}
-
-/// 行 `line` の終わり（改行の前）
-fn line_end<T: TextSource + ?Sized>(text: &T, line: usize) -> usize {
-    if line + 1 < text.line_count() {
-        text.line_start(line + 1) - 1
-    } else {
-        text.len()
-    }
-}
-
-/// 行のかたまりの 1 行: パッチの文字列を改行で分けた 1 つ（`piece`）に、パッチの前の行の頭（最初の行だけ）と、
-/// パッチの後ろの行の残り（最後の行だけ）を付けたもの
-#[derive(Clone, Copy)]
-struct BlockLine<'a> {
-    head: bool,
-    piece: &'a str,
-    tail: bool,
-}
-
-impl<'a> BlockLine<'a> {
-    fn of(pieces: &[&'a str], index: usize) -> Self {
-        Self {
-            head: index == 0,
-            piece: pieces[index],
-            tail: index + 1 == pieces.len(),
-        }
-    }
-}
-
-/// `text`（当てる前）に `patch` を当てると変わる行のかたまり: 最初の行と、当てたあとの行数。前と後で同じ頭と末尾の
-/// 行は数えない。
-///
-/// 行の頭（パッチより前）と残り（パッチより後ろ）は、比べる 2 行の両方にあれば同じなので読まない。片方にだけあれば、
-/// 長さが同じときだけ、もう片方のパッチの文字列の長さまで読んで比べる（長い 1 行の全部は読まない）
-fn changed_lines<T: TextSource + ?Sized>(patch: &TextPatch, text: &T) -> (usize, usize) {
-    let range = patch.old_range();
-    let first = text.line_of(range.start);
-    let head = text.line_start(first)..range.start;
-    let tail = range.end..line_end(text, text.line_of(range.end));
-    let old: Vec<&str> = patch.old.split('\n').collect();
-    let new: Vec<&str> = patch.new.split('\n').collect();
-    let same = |a: BlockLine<'_>, b: BlockLine<'_>| {
-        let len = |line: BlockLine<'_>| {
-            usize::from(line.head) * head.len()
-                + line.piece.len()
-                + usize::from(line.tail) * tail.len()
-        };
-        if len(a) != len(b) {
-            return false;
-        }
-        let bytes = |line: BlockLine<'_>, other: BlockLine<'_>| {
-            let mut bytes = String::new();
-            if line.head && !other.head {
-                bytes.push_str(&text.slice(head.clone()));
-            }
-            bytes.push_str(line.piece);
-            if line.tail && !other.tail {
-                bytes.push_str(&text.slice(tail.clone()));
-            }
-            bytes
-        };
-        bytes(a, b) == bytes(b, a)
-    };
-    let shared = old.len().min(new.len());
-    let above = (0..shared)
-        .take_while(|&index| same(BlockLine::of(&old, index), BlockLine::of(&new, index)))
-        .count();
-    let below = (0..shared - above)
-        .take_while(|&back| {
-            same(
-                BlockLine::of(&old, old.len() - 1 - back),
-                BlockLine::of(&new, new.len() - 1 - back),
-            )
-        })
-        .count();
-    (first + above, new.len() - above - below)
-}
-
-/// 元に戻す・やり直すで当てるパッチの列（当てる順）と、その段の変える前のカーソルと、当てたあとの選択の一覧
+/// 元に戻す・やり直すで当てるパッチの列（当てる順）と、当てたあとの選択の一覧
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Replay {
-    direction: Direction,
     patches: Vec<TextPatch>,
-    cursor: CursorBefore,
-    /// 当てたあとの選択の一覧（元に戻すなら段の前、やり直すなら段の後）。選択の一覧を記録しなかった段なら `None`
-    selections: Option<Selections>,
+    selections: Selections,
 }
 
 impl Replay {
-    /// 当てるパッチ（当てる順）
-    #[must_use]
-    pub fn patches(&self) -> &[TextPatch] {
-        &self.patches
-    }
-
-    /// 段の変える前のカーソル（テストが確かめる）
-    #[cfg(test)]
-    pub(crate) fn cursor(&self) -> CursorBefore {
-        self.cursor
-    }
-
     /// 当てたあとの選択の一覧: 元に戻すなら段の最初の編集の前、やり直すなら段の最後の編集の後
-    /// （[`EditHistory::record_selected`] で記録した段だけ。ほかは `None`）
     #[must_use]
-    pub fn selections(&self) -> Option<&Selections> {
-        self.selections.as_ref()
+    pub fn selections(&self) -> &Selections {
+        &self.selections
     }
 
-    /// `text` の写しに全部のパッチを順に当て、当てたあとのテキストと、カーソルを置く所を返す。`cursor` は元に戻す前の
-    /// カーソル、`empty_last_line` は終わりの空の行を行に数えるか。パッチごとに、確かめ（[`TextPatch::check`]）、
-    /// カーソルの追い方（[`CursorTracker`]）に当てる前のテキストを見せ、当てる。
+    /// `text` の写しに全部のパッチを順に当てて返す。パッチごとに、確かめて（[`TextPatch::check`]）から当て、その
+    /// パッチと当てた直後のテキストを `observe` に見せる（本文の型が、当てた変更を 1 つずつ記録する:
+    /// [`super::TextChange`]）。
     ///
-    /// 元に戻す・やり直すの 1 段を当てるのは、どこもこの関数（タブの画面・画面のないエディタ・`.` とマクロの中の `u`）。
-    /// 写しを返すので、途中のパッチが当たらなくても、テキストが半分だけ変わることはない。当たらなかったときの扱い
-    /// （履歴を捨てるか、失敗を返すか）は呼ぶ側が決める
+    /// 写しを返すので、途中のパッチが当たらなくても、テキストが半分だけ変わることはない。当たらなかったときに履歴を
+    /// 捨てるかは、呼ぶ側が決める
     ///
     /// # Errors
     ///
@@ -709,63 +329,21 @@ impl Replay {
     pub fn applied<T: EditableText + Clone>(
         &self,
         text: &T,
-        cursor: usize,
-        empty_last_line: EmptyLastLine,
-    ) -> Result<(T, CursorAfter), PatchError> {
-        self.applied_observing(text, cursor, empty_last_line, |_, _| {})
-    }
-
-    /// [`Self::applied`] と同じだが、パッチを 1 つ当てるたびに、そのパッチと当てた直後のテキストを `observe` に
-    /// 見せる（本文の型が、当てた変更を 1 つずつ記録する: [`super::TextChange`]）
-    ///
-    /// # Errors
-    ///
-    /// [`Self::applied`] と同じ
-    pub fn applied_observing<T: EditableText + Clone>(
-        &self,
-        text: &T,
-        cursor: usize,
-        empty_last_line: EmptyLastLine,
         mut observe: impl FnMut(&TextPatch, &T),
-    ) -> Result<(T, CursorAfter), PatchError> {
+    ) -> Result<T, PatchError> {
         let mut after = text.clone();
-        let mut tracker = self.cursor_tracker(text, cursor, empty_last_line);
         for patch in &self.patches {
             patch.check(&after)?;
-            tracker.before_patch(patch, &after);
             after.replace(patch.old_range(), patch.new_text());
             observe(patch, &after);
         }
-        let landing = tracker.finish(&after);
-        Ok((after, landing))
+        Ok(after)
     }
 
-    /// パッチを当てながらカーソルを置く所を追う係。`cursor` は元に戻す前のカーソル（`text` は元に戻す前のテキスト）、
-    /// `empty_last_line` は終わりの空の行を行に数えるか
-    #[must_use]
-    fn cursor_tracker<T: TextSource + ?Sized>(
-        &self,
-        text: &T,
-        cursor: usize,
-        empty_last_line: EmptyLastLine,
-    ) -> CursorTracker {
-        let cursor = cursor.min(text.len());
-        CursorTracker {
-            direction: self.direction,
-            remembered: self.cursor,
-            line: text.line_of(cursor),
-            limit: None,
-            remaining: self.patches.len(),
-            cursor,
-            empty_last_line,
-        }
-    }
-
-    /// 当てた後のテキストで、変更の始まり（Vim を使わずに元に戻す・やり直すときにカーソルを置く所）: 何かを変える
-    /// パッチの頭のうち、いちばん前。前と後で頭の文字が同じパッチ（`cat` を `cow` に）も、その文字を飛ばさずに
-    /// パッチの頭（zz が当てた置き換えは [`TextPatch::replacing`] で、頼んだ所から記録する）。段の中で書いてから
-    /// 元に戻した所があると、本当に違う所より手前になることがある。何も変えないなら `None`。Vim で動かすときの
-    /// 置く所は [`Self::applied`]（Neovim と同じきまり）
+    /// 当てた後のテキストで、変更の始まり（Vim の `u` がカーソルを置く所）: 何かを変えるパッチの頭のうち、いちばん前。
+    /// 前と後で頭の文字が同じパッチ（`cat` を `cow` に）も、その文字を飛ばさずにパッチの頭（zz が当てた置き換えは
+    /// [`TextPatch::replacing`] で、頼んだ所から記録する）。段の中で書いてから元に戻した所があると、本当に違う所より
+    /// 手前になることがある。何も変えないなら `None`
     #[must_use]
     pub fn change_start(&self) -> Option<usize> {
         self.patches
@@ -773,15 +351,6 @@ impl Replay {
             .filter(|patch| !patch.is_noop())
             .map(TextPatch::offset)
             .min()
-    }
-
-    /// `text` に順に当てる
-    ///
-    /// # Errors
-    ///
-    /// 当てられないパッチがあれば、そのわけ（[`TextPatch::apply`]）。そこまでのパッチは当てたまま
-    pub fn apply(&self, text: &mut String) -> Result<(), PatchError> {
-        self.patches.iter().try_for_each(|patch| patch.apply(text))
     }
 }
 
@@ -969,10 +538,8 @@ enum Tail {
 /// 明示の区切りの段を始めたか
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum GroupStep {
-    /// まだ始めていない。`opened_at` は、段を始める前に預けた変える前のカーソル
-    /// （[`EditHistory::set_cursor_before`]）か、区切りの中で何も変えない編集をしたときの、最初のそのカーソル
-    /// （[`EditHistory::record_edit`]）
-    NotStarted { opened_at: Option<CursorBefore> },
+    /// まだ始めていない
+    NotStarted,
     /// 始めた（最後の段がその区切りの段）
     Started,
 }
@@ -990,53 +557,13 @@ struct Step {
     after: Revision,
     /// 持っている文字列のバイト数
     bytes: usize,
-    /// 変える前のカーソル（この段を始めた編集のもの）
-    cursor: CursorBefore,
-    /// 前後の選択の一覧（[`EditHistory::record_selected`] で記録したときだけ）
-    selections: Option<StepSelections>,
-}
-
-/// 段の前後の選択の一覧
-#[derive(Debug, Clone)]
-struct StepSelections {
-    /// 段の最初の編集の前
-    before: Selections,
-    /// 段の最後の編集の後
-    after: Selections,
+    /// 最初の編集の前の選択の一覧
+    selections_before: Selections,
+    /// 最後の編集の後の選択の一覧
+    selections_after: Selections,
 }
 
 impl Step {
-    fn new(
-        edit: Vec<TextPatch>,
-        (before, after): (Revision, Revision),
-        cursor: CursorBefore,
-        selections: Option<StepSelections>,
-    ) -> Self {
-        Self {
-            last_edit: edit.len(),
-            bytes: edit.iter().map(TextPatch::bytes).sum(),
-            patches: edit,
-            before,
-            after,
-            cursor,
-            selections,
-        }
-    }
-
-    /// 段に編集を足したときの、前後の選択の一覧（前は段の最初のまま、後は足した編集の後）
-    fn extend_selections(&mut self, selections: Option<StepSelections>) {
-        let Some(added) = selections else {
-            return;
-        };
-        self.selections = Some(match self.selections.take() {
-            Some(StepSelections { before, .. }) => StepSelections {
-                before,
-                after: added.after,
-            },
-            None => added,
-        });
-    }
-
     fn last_edit(&self) -> &[TextPatch] {
         &self.patches[self.patches.len() - self.last_edit..]
     }
@@ -1144,7 +671,7 @@ impl EditHistory {
             },
             Tail::Sealed | Tail::Run(_) => Tail::Group {
                 depth: 1,
-                step: GroupStep::NotStarted { opened_at: None },
+                step: GroupStep::NotStarted,
             },
         };
     }
@@ -1169,30 +696,9 @@ impl EditHistory {
     }
 
     /// 次の編集を新しい段にする。明示の区切りが開いていれば、開いたまま区切りの中で新しい段にする（Vim の
-    /// Insert モードでカーソルを動かした。Neovim と同じく、動く前と後の入力は別の段）。区切りの段がまだ始まって
-    /// いなければ、預けた変える前のカーソル（[`Self::set_cursor_before`]）は残す（まだ何も変えていない）
+    /// Insert モードでカーソルを動かした。Neovim と同じく、動く前と後の入力は別の段）
     pub fn cut(&mut self) {
-        if !matches!(
-            self.tail,
-            Tail::Group {
-                step: GroupStep::NotStarted { .. },
-                ..
-            }
-        ) {
-            self.tail = self.restarted();
-        }
-    }
-
-    /// 明示の区切りが開いていて、区切りの段がまだ始まっていなければ、次に始める段の変える前のカーソルを `cursor`
-    /// にする（Vim がコマンドを打ち始めた所。[`Self::record_edit`] の `cursor` より先に使う）。ほかのときは何もしない
-    pub fn set_cursor_before(&mut self, cursor: CursorBefore) {
-        if let Tail::Group {
-            step: GroupStep::NotStarted { opened_at },
-            ..
-        } = &mut self.tail
-        {
-            *opened_at = Some(cursor);
-        }
+        self.tail = self.restarted();
     }
 
     /// 何も変えない変更をした: やり直せる段を捨て、打鍵のつながりを切る（Neovim は何も変えなくても段を作り、
@@ -1204,75 +710,23 @@ impl EditHistory {
         self.seal();
     }
 
-    /// 1 か所の編集を記録する（[`Self::record_edit`]）
-    pub fn record(&mut self, patch: TextPatch, cursor: CursorBefore) {
-        self.record_edit(vec![patch], cursor);
-    }
-
-    /// [`Self::record_edit`] と同じく 1 回の編集を記録し、その前後の選択の一覧も段に記録する（段を始めた編集なら
-    /// 前の一覧を、どの編集でも後の一覧を）。本文の型（[`super::TextBuffer`]）が使う
-    pub fn record_selected(
+    /// 1 回の編集（カーソルの数だけのパッチ。当てた順）と、その前後の選択の一覧を記録する。明示の区切りが開いていれば
+    /// その段に足し、開いていなければ、打鍵の自動結合の規則（[`joins`]）でつながれば前の段に、つながらなければ新しい
+    /// 段にする。やり直せる段は捨てる。何も変えない編集は記録せず、打鍵のつながりを切る
+    pub fn record_edit(
         &mut self,
         patches: Vec<TextPatch>,
-        cursor: CursorBefore,
-        before: &Selections,
-        after: &Selections,
-    ) {
-        let selections = StepSelections {
-            before: before.clone(),
-            after: after.clone(),
-        };
-        self.record_with(patches, cursor, Some(selections));
-    }
-
-    /// 1 回の編集（カーソルの数だけのパッチ。当てた順）を記録する。明示の区切りが開いていればその段に足し、
-    /// 開いていなければ、打鍵の自動結合の規則（[`joins`]）でつながれば前の段に、つながらなければ新しい段にする。
-    /// やり直せる段は捨てる。何も変えない編集は記録せず、打鍵のつながりを切る。
-    ///
-    /// `cursor` は、その編集を当てる直前のカーソル（主のカーソル）。新しい段を始めた編集のものだけを段に残す
-    /// （Neovim と同じく、段の最初の変更のときのカーソル）。ただし明示の区切りの中で、段を始める前に変える前の
-    /// カーソルを預けていたら（[`Self::set_cursor_before`]）それ、何も変えない編集をしていたら、最初のそのカーソル
-    /// （Neovim は変える前に段を始める: 字下げだけの行の `cc` は何も変えないが、そのあと抜けて字下げを消しても、
-    /// 打っても、段は `cc` のカーソルから）
-    pub fn record_edit(&mut self, patches: Vec<TextPatch>, cursor: CursorBefore) {
-        self.record_with(patches, cursor, None);
-    }
-
-    /// [`Self::record_edit`] の中身（`selections` は前後の選択の一覧。記録しないなら `None`）
-    fn record_with(
-        &mut self,
-        patches: Vec<TextPatch>,
-        cursor: CursorBefore,
-        selections: Option<StepSelections>,
+        selections_before: &Selections,
+        selections_after: &Selections,
     ) {
         let edit: Vec<TextPatch> = patches
             .into_iter()
             .filter(|patch| !patch.is_noop())
             .collect();
         if edit.is_empty() {
-            if let Tail::Group {
-                step:
-                    GroupStep::NotStarted {
-                        opened_at: opened_at @ None,
-                    },
-                ..
-            } = &mut self.tail
-            {
-                *opened_at = Some(cursor);
-            }
             self.seal();
             return;
         }
-        let cursor = match self.tail {
-            Tail::Group {
-                step:
-                    GroupStep::NotStarted {
-                        opened_at: Some(opened_at),
-                    },
-                ..
-            } => opened_at,
-            _ => cursor,
-        };
         for step in self.redo.drain(..) {
             self.bytes -= step.bytes;
         }
@@ -1294,18 +748,24 @@ impl EditHistory {
                 merge(&mut step.patches[start..], &edit, kind);
                 step.after = after;
                 step.bytes += added;
-                step.extend_selections(selections);
+                step.selections_after = selections_after.clone();
             }
             (Placement::Append, Some(step)) => {
                 step.last_edit = edit.len();
                 step.patches.extend(edit);
                 step.after = after;
                 step.bytes += added;
-                step.extend_selections(selections);
+                step.selections_after = selections_after.clone();
             }
-            _ => self
-                .undo
-                .push_back(Step::new(edit, (before, after), cursor, selections)),
+            _ => self.undo.push_back(Step {
+                last_edit: edit.len(),
+                patches: edit,
+                before,
+                after,
+                bytes: added,
+                selections_before: selections_before.clone(),
+                selections_after: selections_after.clone(),
+            }),
         }
         self.revision = after;
         self.bytes += added;
@@ -1355,13 +815,10 @@ impl EditHistory {
         let step = self.undo.pop_back()?;
         self.revision = step.before;
         let patches = step.patches.iter().rev().map(TextPatch::inverse).collect();
-        let cursor = step.cursor;
-        let selections = step.selections.as_ref().map(|both| both.before.clone());
+        let selections = step.selections_before.clone();
         self.redo.push(step);
         Some(Replay {
-            direction: Direction::Undo,
             patches,
-            cursor,
             selections,
         })
     }
@@ -1373,13 +830,10 @@ impl EditHistory {
         let step = self.redo.pop()?;
         self.revision = step.after;
         let patches = step.patches.clone();
-        let cursor = step.cursor;
-        let selections = step.selections.as_ref().map(|both| both.after.clone());
+        let selections = step.selections_after.clone();
         self.undo.push_back(step);
         Some(Replay {
-            direction: Direction::Redo,
             patches,
-            cursor,
             selections,
         })
     }
@@ -1400,7 +854,7 @@ impl EditHistory {
         match self.tail {
             Tail::Group { depth, .. } => Tail::Group {
                 depth,
-                step: GroupStep::NotStarted { opened_at: None },
+                step: GroupStep::NotStarted,
             },
             Tail::Sealed | Tail::Run(_) => Tail::Sealed,
         }

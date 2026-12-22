@@ -15,10 +15,7 @@
 
 use std::ops::Range;
 
-use super::history::{
-    CursorAfter, CursorBefore, EditHistory, EmptyLastLine, PatchError, Replay, Revision,
-    SavedLines, TextPatch,
-};
+use super::history::{EditHistory, PatchError, Replay, Revision, TextPatch};
 use super::selection::{Selection, Selections};
 use super::{EditableText as _, RopeText, TextSource as _};
 
@@ -35,19 +32,15 @@ pub struct Edit {
     pub range: Range<usize>,
     /// 入れる文字列
     pub text: String,
-    /// 元に戻す段が保存する行（Vim のきまりで、やり直したカーソルを置く所を決める。ふつうは
-    /// [`SavedLines::Changed`]）
-    pub saved: SavedLines,
 }
 
 impl Edit {
-    /// `range` を `text` に置き換える頼み（段が保存するのは変わった行: [`SavedLines::Changed`]）
+    /// `range` を `text` に置き換える頼み
     #[must_use]
     pub fn new(range: Range<usize>, text: impl Into<String>) -> Self {
         Self {
             range,
             text: text.into(),
-            saved: SavedLines::Changed,
         }
     }
 }
@@ -315,8 +308,8 @@ impl TextBuffer {
         &self.history
     }
 
-    /// 元に戻す履歴を書き換える口。Vim の段のまとまり（コマンド・打つモードの間）の区切りと、段に預ける変更の前の
-    /// カーソル、やり直す段を捨てるのにだけ使う。編集の記録は、テキストと一緒に [`Self::edit`] で当てる
+    /// 元に戻す履歴を書き換える口。Vim の段のまとまり（コマンド・打つモードの間）の区切りと、やり直す段を
+    /// 捨てるのにだけ使う。編集の記録は、テキストと一緒に [`Self::edit`] で当てる
     pub(crate) fn history_mut(&mut self) -> &mut EditHistory {
         &mut self.history
     }
@@ -400,43 +393,20 @@ impl TextBuffer {
         self.selections = selections.clamped(&self.text);
     }
 
-    /// 履歴を 1 段戻す。テキストと、その段の前の選択の一覧が戻る。`empty_last_line` は、終わりの空の行を行に数えるか
-    /// （Vim のきまりでカーソルを置く所を決める）。返すのは、Vim のきまりでカーソルを置く所（[`Replay::applied`]）。
-    /// 戻す段がないか、段のパッチがテキストと合わずに履歴を捨てたら `None`（テキストは変えない）。変換中なら、
-    /// 先に確定する
-    pub fn undo(&mut self, empty_last_line: EmptyLastLine) -> Option<CursorAfter> {
+    /// 履歴を 1 段戻す。テキストと、その段の前の選択の一覧が戻る。返すのは、当てた後のテキストで変わった所の頭
+    /// （[`Replay::change_start`]。Vim の `u` がカーソルをそこへ置く。何も変えない段なら、戻す前のカーソル）。戻す段が
+    /// ないか、段のパッチがテキストと合わずに履歴を捨てたら `None`（テキストは変えない）。変換中なら、先に確定する
+    pub fn undo(&mut self) -> Option<usize> {
         self.finish_composition();
         let replay = self.history.undo()?;
-        self.rewind(&replay, empty_last_line)
+        self.rewind(&replay)
     }
 
     /// 履歴を 1 段進める。テキストと、その段の後の選択の一覧が戻る。ほかは [`Self::undo`] と同じ
-    pub fn redo(&mut self, empty_last_line: EmptyLastLine) -> Option<CursorAfter> {
+    pub fn redo(&mut self) -> Option<usize> {
         self.finish_composition();
         let replay = self.history.redo()?;
-        self.rewind(&replay, empty_last_line)
-    }
-
-    /// 履歴を 1 段戻し、当てた後のテキストで変わった所の頭（[`Replay::change_start`]）を返す。書き直している
-    /// Vim の `u` が、カーソルをそこへ置く。戻す段がないか、段のパッチがテキストと合わずに履歴を捨てたら `None`
-    /// （テキストは変えない）。何も変えない段なら、戻す前のカーソル。変換中なら、先に確定する
-    pub fn undo_to_change(&mut self) -> Option<usize> {
-        self.finish_composition();
-        let replay = self.history.undo()?;
-        self.rewind_to_change(&replay)
-    }
-
-    /// 履歴を 1 段進める。ほかは [`Self::undo_to_change`] と同じ
-    pub fn redo_to_change(&mut self) -> Option<usize> {
-        self.finish_composition();
-        let replay = self.history.redo()?;
-        self.rewind_to_change(&replay)
-    }
-
-    fn rewind_to_change(&mut self, replay: &Replay) -> Option<usize> {
-        let before = self.selections.primary().start();
-        self.rewind(replay, EmptyLastLine::Uncounted)?;
-        Some(replay.change_start().unwrap_or(before))
+        self.rewind(&replay)
     }
 
     /// 履歴の 1 回分を区切る（次の編集を新しい段にする: [`EditHistory::seal`]）。変換中なら、先に確定する
@@ -521,12 +491,11 @@ impl TextBuffer {
     /// 途中の編集が当たらなければ何も変えない
     fn apply(&mut self, edits: Vec<Edit>, selections: &Selections) -> Result<(), PatchError> {
         let before = self.selections.clone();
-        let cursor = CursorBefore::at(&self.text, before.primary().start());
         let mut text = self.text.clone();
         let mut patches = Vec::with_capacity(edits.len());
         let mut changes = ChangeCollector::new(&self.changes);
         for edit in edits {
-            let patch = TextPatch::replacing(&text, edit.range, &edit.text, edit.saved)?;
+            let patch = TextPatch::replacing(&text, edit.range, &edit.text)?;
             text.replace(patch.old_range(), patch.new_text());
             changes.note(&patch, &text);
             patches.push(patch);
@@ -534,31 +503,24 @@ impl TextBuffer {
         self.text = text;
         self.push_changes(changes);
         self.selections = selections.clamped(&self.text);
-        self.history
-            .record_selected(patches, cursor, &before, &self.selections);
+        self.history.record_edit(patches, &before, &self.selections);
         Ok(())
     }
 
     /// 元に戻す・やり直すの 1 段を当てる（[`Self::undo`] と [`Self::redo`] の中身）
-    fn rewind(&mut self, replay: &Replay, empty_last_line: EmptyLastLine) -> Option<CursorAfter> {
-        let cursor = self.selections.primary().start();
+    fn rewind(&mut self, replay: &Replay) -> Option<usize> {
+        let before = self.selections.primary().start();
         let mut changes = ChangeCollector::new(&self.changes);
-        let applied =
-            replay.applied_observing(&self.text, cursor, empty_last_line, |patch, after| {
-                changes.note(patch, after);
-            });
-        let Ok((text, landing)) = applied else {
-            // 写しに当てて確かめたので、テキストは変わっていない（Shell の元に戻すと同じく、合わない履歴は捨てる）
+        let applied = replay.applied(&self.text, |patch, after| changes.note(patch, after));
+        let Ok(text) = applied else {
+            // 写しに当てて確かめたので、テキストは変わっていない（合わない履歴は捨てる）
             self.history.clear();
             return None;
         };
         self.text = text;
         self.push_changes(changes);
-        self.selections = match replay.selections() {
-            Some(selections) => selections.clamped(&self.text),
-            None => self.selections.mapped(replay.patches()).clamped(&self.text),
-        };
-        Some(landing)
+        self.selections = replay.selections().clamped(&self.text);
+        Some(replay.change_start().unwrap_or(before))
     }
 
     /// 履歴に記録せずに、範囲ごとに文字列を入れる（変換中の文字）。範囲は今のテキストの位置で、前から順に並び、

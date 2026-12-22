@@ -101,8 +101,8 @@ fn ends_with_newline<T: TextSource + ?Sized>(text: &T) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::text::StringText;
-    use crate::text::history::{CursorBefore, EditHistory, TextPatch};
+    use crate::text::history::{EditHistory, TextPatch};
+    use crate::text::{Selections, StringText};
 
     fn after(texts: &[&str]) -> EmptiedNewline {
         let mut memory = EmptiedNewline::new(&StringText::new(texts[0].to_string()));
@@ -126,7 +126,11 @@ mod tests {
         let mut history = EditHistory::new();
         for _ in 0..edits {
             let patch = TextPatch::new(&StringText::new(String::new()), 0..0, "x");
-            history.record(patch.unwrap(), CursorBefore::default());
+            history.record_edit(
+                vec![patch.unwrap()],
+                &Selections::cursor(0),
+                &Selections::cursor(1),
+            );
             history.seal();
         }
         history.revision()

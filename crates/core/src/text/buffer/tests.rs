@@ -136,13 +136,13 @@ fn undo_after_typing_at_each_cursor_restores_the_text_and_the_cursors() {
     type_text(&mut b, "X");
     type_text(&mut b, "Y");
     assert_eq!(b.history().undo_steps(), 1);
-    assert!(b.undo(EmptyLastLine::Uncounted).is_some());
+    assert!(b.undo().is_some());
     assert_eq!(whole(&b), "ab\ncd\n");
     assert_eq!(heads(&b), [0, 3]);
-    assert!(b.redo(EmptyLastLine::Uncounted).is_some());
+    assert!(b.redo().is_some());
     assert_eq!(whole(&b), "XYab\nXYcd\n");
     assert_eq!(heads(&b), [2, 7]);
-    assert!(b.redo(EmptyLastLine::Uncounted).is_none());
+    assert!(b.redo().is_none());
 }
 
 /// 範囲がテキストの外・文字の途中の編集は、1 つもあてない
@@ -236,8 +236,8 @@ fn one_edit_beyond_the_limit_becomes_all() {
     type_text(&mut b, "w");
     assert!(matches!(b.take_changes(), TextChanges::All));
     assert!(matches!(b.take_changes(), TextChanges::Each(changes) if changes.is_empty()));
-    b.undo(EmptyLastLine::Uncounted);
-    b.undo(EmptyLastLine::Uncounted);
+    b.undo();
+    b.undo();
     assert_eq!(whole(&b), "x".repeat(MAX_LISTED_CHANGES + 1));
     assert!(matches!(b.take_changes(), TextChanges::All));
 }
@@ -259,7 +259,7 @@ fn composing_then_committing_equals_committing_at_once() {
         assert_eq!(committed.history().undo_steps(), 1);
         assert!(composed.composition().is_none());
         // 元に戻すと、変換を始める前に戻る
-        composed.undo(EmptyLastLine::Uncounted);
+        composed.undo();
         assert_eq!(whole(&composed), "ab\ncd");
         assert_eq!(
             composed.selections(),
@@ -405,10 +405,10 @@ fn run(buffer: &mut TextBuffer, op: &Op) {
             buffer.select(&Selections::new(all, *primary).unwrap());
         }
         Op::Undo => {
-            buffer.undo(EmptyLastLine::Uncounted);
+            buffer.undo();
         }
         Op::Redo => {
-            buffer.redo(EmptyLastLine::Uncounted);
+            buffer.redo();
         }
         Op::Seal => buffer.seal(),
         Op::Compose(text) => buffer.compose(text),
@@ -448,7 +448,7 @@ proptest! {
         for op in &ops {
             match op {
                 Op::Undo => {
-                    let landed = b.undo(EmptyLastLine::Uncounted);
+                    let landed = b.undo();
                     prop_assert_eq!(landed.is_some(), !done.is_empty());
                     if let Some(step) = done.pop() {
                         prop_assert_eq!(&state(&b), &step.0);
@@ -456,7 +456,7 @@ proptest! {
                     }
                 }
                 Op::Redo => {
-                    let landed = b.redo(EmptyLastLine::Uncounted);
+                    let landed = b.redo();
                     prop_assert_eq!(landed.is_some(), !undone.is_empty());
                     if let Some(step) = undone.pop() {
                         prop_assert_eq!(&state(&b), &step.1);
@@ -612,11 +612,11 @@ fn committing_undoing_and_redoing_advance_the_generation() {
     assert_eq!(whole(&b), "a亜b");
     let committed = b.generation();
     assert!(committed > composing);
-    b.undo(EmptyLastLine::Uncounted);
+    b.undo();
     assert_eq!(whole(&b), "ab");
     let undone = b.generation();
     assert!(undone > committed);
-    b.redo(EmptyLastLine::Uncounted);
+    b.redo();
     assert!(b.generation() > undone);
 }
 

@@ -1,7 +1,7 @@
 use super::*;
 use crate::encoding::DetectedLineEndings;
-use crate::text::StringText;
-use crate::text::history::{CursorBefore, EditHistory, TextPatch};
+use crate::text::history::{EditHistory, TextPatch};
+use crate::text::{Selections, StringText};
 use crate::transform::lists::Lists;
 
 /// 頼まれて読み直した（`:e!`。カーソルは先頭にあった）
@@ -21,10 +21,8 @@ fn config() -> AppConfig {
 fn revision(edits: usize) -> Revision {
     let mut history = EditHistory::new();
     for _ in 0..edits {
-        history.record(
-            TextPatch::new(&StringText::new(""), 0..0, "x").unwrap(),
-            CursorBefore::default(),
-        );
+        let patch = TextPatch::new(&StringText::new(""), 0..0, "x").unwrap();
+        history.record_edit(vec![patch], &Selections::cursor(0), &Selections::cursor(1));
         history.seal();
     }
     history.revision()

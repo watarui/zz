@@ -415,7 +415,7 @@ fn same_tail(a: &[u8], b: &[u8]) -> usize {
 ///
 /// 行ごとに比べるので、テキスト全体を写さない（Rope のまま比べられる）。外のコマンドの出力を入れる前に、入れる所より
 /// 前が変わっていないかを確かめるのに使う（元に戻したカーソルの置き場所には使わない。それは
-/// [`history::Replay::applied`] と [`history::Replay::change_start`]）。行が足されただけ・消されただけの
+/// [`history::Replay::change_start`]）。行が足されただけ・消されただけの
 /// ときは、同じだった最後の行の末尾
 #[must_use]
 pub fn first_difference<A, B>(old: &A, new: &B) -> Option<usize>

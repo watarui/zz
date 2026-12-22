@@ -24,7 +24,6 @@ use super::outline::{Contour, Span, outline};
 use super::row_labels::{FillKind, RangeFill, RowLabel, RowLabels};
 use super::scroll::{LineRow, Screen, Scroll, SoftWrap};
 use crate::config::CursorBlinking;
-use crate::text::history::EmptyLastLine;
 use crate::text::{Selection, Selections, TextSource, floor_char_boundary, next_char};
 
 /// 選択の角の半径（px）
@@ -137,6 +136,15 @@ impl<T: TextSource + ?Sized> ViewInput<'_, T> {
     pub fn lines(&self) -> usize {
         drawn_lines(self.text, self.selections, self.empty_last_line)
     }
+}
+
+/// 改行で終わるテキストの後ろの空の行を、描くときに行に数えるか（[`drawn_lines`]）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EmptyLastLine {
+    /// 数えない: 最後の改行は最後の行の終わりの印（ファイルのテキスト）
+    Uncounted,
+    /// 数える: 最後の改行の後ろも 1 行（差分の一覧）
+    Counted,
 }
 
 /// 描く行の数。改行で終わるテキストの後ろの空の行は、行に数えないなら（[`EmptyLastLine::Uncounted`]）描かない
