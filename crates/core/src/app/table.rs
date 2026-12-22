@@ -23,7 +23,7 @@
 //! | --- | --- |
 //! | `table.rs` | 公開する型・状態（[`Table`] とモード）・入口（[`Table::handle`]）と振り分け |
 //! | `keys.rs` | キーの振り分け。どちらの流儀でも同じキー（矢印・Tab・Enter・Delete・Esc）と、Vim を使わないときの文字 |
-//! | `vim_keys.rs` | Vim のキー。テキストの Vim と同じキーの割り当ての表を引き、表の言葉（セル・行）に読み替える。回数・オペレータ（`d` `y` `c`）・`g` を貯める。`g` のあとのキーガイド |
+//! | `vim_keys.rs` | Vim のキー。テキストの Vim と同じ関数で読み、打ち終えたコマンドを表の言葉（セル・行）に読み替えて当てる。`g` やオペレータのあとのキーガイド |
 //! | `motion.rs` | カーソルの動き（隠れた行を飛ばす） |
 //! | `selection.rs` | 選んでいる範囲（`v` `V`・すべて選ぶ・タブを離れたら外す）と、操作を当てる範囲の作り方 |
 //! | `filter.rs` | 絞り込みとの連携（見せる行・隠れた行を飛ばす・条件が変わったとき） |
@@ -66,6 +66,7 @@ use crate::user_text::UserText;
 use crate::vim::TabRequest;
 use crate::vim::command::PutSide;
 use crate::vim::keymap::Keymap;
+use crate::vim::parse::Pending;
 pub use actions::SortJob;
 use actions::Sorting;
 
@@ -73,7 +74,6 @@ use super::document::Access;
 pub use ex::{TABLE_EX_COMMANDS, TableEx, TableExCommand, TableExEntry};
 use operator::Register;
 use sync::{After, Return};
-use vim_keys::Pending;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Settings {

@@ -33,16 +33,6 @@ impl Operator {
             | Vim::Comment => None,
         }
     }
-
-    /// 同じ Vim のオペレータ（割り当ての表を引く場所・打ちかけのキーの書き方）
-    pub(super) const fn vim(self) -> command::Operator {
-        use command::Operator as Vim;
-        match self {
-            Self::Delete => Vim::Delete,
-            Self::Yank => Vim::Yank,
-            Self::Change => Vim::Change,
-        }
-    }
 }
 
 /// ヤンク・削除したもの。行は生の文字列で持ち、入れ直してもクォートの付け方が変わらないようにする

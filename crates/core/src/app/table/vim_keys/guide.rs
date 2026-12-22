@@ -1,98 +1,119 @@
 //! 表のキーガイド（読むだけ。キーの処理は親の `vim_keys`）。
 //!
-//! - 前置き（`g` `]` `[` `<Leader>`）のあとは、割り当ての表の行のうち、表で受け付ける（読み替えられる）ものを
-//!   テキストと同じ説明で並べる
-//! - オペレータ（`d` `y` `c`）のあとは、割り当ての表の行をキーを打ったときと同じ入口（親の `meaning`）で読み替えて
-//!   作る。手書きの表は持たない（テキストのオペレータのあとは代表的なモーションの表）
-//! - 基本のキーの一覧（F1・`<Leader>?`）は、テキストと同じ作り方で、並べる割り当て先を表の言葉で書く。キーは、
-//!   割り当ての表の行をキーを打ったときと同じ入口（親の `meaning`）で読み替えて引く
+//! - 前置き（`g` `]` `[` `<Leader>`）とオペレータ（`d` `y` `c`）のあとは、割り当ての表の行のキーを、打ったときと同じ
+//!   入口（親の `read`）で打ちかけに続けて読み、表で受けるものを並べる。手書きの表は持たない（テキストの
+//!   オペレータのあとは代表的なモーションの表）。前置きのあとの説明はテキストと同じ
+//! - 基本のキーの一覧（F1・`<Leader>?`）は、テキストと同じ作り方で、割り当て先ごとの説明を表の言葉で書く
 
 use std::borrow::Cow;
 
-use super::{
-    Caret, FindRequest, Motion, Operator, Shape, Span, Table, TableMeaning, control_meaning,
-    meaning, translated,
+use super::{Read, Span, Table, TableMeaning, read};
+use crate::key::{Key, KeyInput, Millis, VimKey};
+use crate::pattern::Direction;
+use crate::vim::command::{
+    self, CommandKind, CommandLineKind, InsertAt, Motion, Operation, PageSize, Put, PutCursor,
+    PutSide, Scroll, Target, VisualKind, Way, WordKind,
 };
-use crate::key::VimKey;
-use crate::vim::command::PutSide;
 use crate::vim::guide::{self, GuideEntry, KeyGuide, Section, item};
 use crate::vim::keymap::{Bound, Keymap, Lead, Place, describe, key_name};
+use crate::vim::parse::{CommandMode, Continuation, Pending};
 
 impl Table {
     /// 続きのキーを待っている前置き（キーガイドを出すまでの間が変わる: [`guide::delay`]）
     #[must_use]
     pub const fn lead(&self) -> Option<Lead> {
-        self.pending.lead
+        self.pending.lead()
     }
 
-    /// 続きのキーを待っているなら、そのキーガイド。割り当ての表のうち、表で受け付ける（読み替えられる）行だけから
-    /// 作る。Visual・オペレータのあとの `]` `[` のあとに表が受けるキーはないので出さない
+    /// 続きのキーを待っているなら、そのキーガイド。続くどのキーも表で受けないとき（`z`・`gu`・オペレータのあとの
+    /// `]` など）は出さない
     #[must_use]
     pub fn key_guide(&self) -> Option<KeyGuide> {
-        let place = self.place()?;
+        let mode = self.command_mode()?;
         let keymap = &self.settings.vim_keys;
-        let entries = match self.pending.lead {
-            Some(Lead::Leader) => guide::leader_entries(&keymap.leader),
-            Some(lead) if takes_keys_after(lead, place) => after_lead(keymap, lead, place),
-            Some(_) => return None,
+        let entries = match self.pending.continuation() {
+            Some(Continuation::Lead(Lead::Leader)) => {
+                return Some(KeyGuide::listing(
+                    guide::leader_entries(&keymap.leader),
+                    None,
+                ));
+            }
+            Some(Continuation::Lead(lead)) => after_lead(keymap, mode, self.pending, lead),
+            Some(Continuation::Char(_) | Continuation::Object(_)) => return None,
             None => {
-                self.pending.operator?;
-                after_operator(keymap, place)
+                self.pending.operator()?;
+                after_operator(keymap, mode, self.pending)
             }
         };
-        Some(KeyGuide::listing(entries, None))
+        (!entries.is_empty()).then(|| KeyGuide::listing(entries, None))
     }
 
     /// 基本のキーの一覧（F1・`<Leader>?`）。モードによらず、Normal で打つ今の割り当てのキー。
     /// セルを書いている途中は `None`
     #[must_use]
     pub fn key_guide_overview(&self) -> Option<KeyGuide> {
-        self.place()?;
+        self.command_mode()?;
         let keymap = &self.settings.vim_keys;
-        let key = |&target: &TableMeaning| table_key(keymap, target);
+        let key = |&target: &Bound| normal_key(keymap, target);
         Some(guide::overview_of(TABLE, key, &keymap.leader))
     }
 }
 
-/// 表の基本のキーの一覧（Normal で打つキーの、表での意味）
-const TABLE: &[Section<TableMeaning>] = &[
+const fn motion(motion: Motion) -> Bound {
+    Bound::Motion(motion)
+}
+
+const fn command(command: CommandKind) -> Bound {
+    Bound::Command(command)
+}
+
+const fn half_page(direction: Direction) -> Bound {
+    command(CommandKind::Scroll(Scroll::Page {
+        size: PageSize::Half,
+        direction,
+    }))
+}
+
+const fn put(side: PutSide) -> Bound {
+    command(CommandKind::Put(Put {
+        side,
+        cursor: PutCursor::OnText,
+    }))
+}
+
+/// 表の基本のキーの一覧（Normal で打つキー）。割り当て先はテキストの言葉、説明は表での意味
+const TABLE: &[Section] = &[
     Section {
         title: guide::MOVE,
         items: &[
             item(
                 &[
-                    TableMeaning::Move(Motion::Left),
-                    TableMeaning::Move(Motion::Down),
-                    TableMeaning::Move(Motion::Up),
-                    TableMeaning::Move(Motion::Right),
+                    motion(Motion::Left),
+                    motion(Motion::Down),
+                    motion(Motion::Up),
+                    motion(Motion::Right),
                 ],
                 "Left / down / up / right",
             ),
             item(
                 &[
-                    TableMeaning::Move(Motion::NextCell),
-                    TableMeaning::Move(Motion::PreviousCell),
+                    motion(Motion::WordForward(WordKind::Word)),
+                    motion(Motion::WordBackward(WordKind::Word)),
                 ],
                 "Next / previous cell",
             ),
             item(
-                &[
-                    TableMeaning::Move(Motion::RowStart),
-                    TableMeaning::Move(Motion::RowEnd),
-                ],
+                &[motion(Motion::LineStart), motion(Motion::LineEnd)],
                 "First / last cell of the row",
             ),
             item(
-                &[
-                    TableMeaning::Move(Motion::FirstRow),
-                    TableMeaning::Move(Motion::LastRow),
-                ],
+                &[motion(Motion::FirstLine), motion(Motion::LastLine)],
                 "First / last row",
             ),
             item(
                 &[
-                    TableMeaning::Move(Motion::HalfPageDown),
-                    TableMeaning::Move(Motion::HalfPageUp),
+                    half_page(Direction::Forward),
+                    half_page(Direction::Backward),
                 ],
                 "Half a screen down / up",
             ),
@@ -103,38 +124,42 @@ const TABLE: &[Section<TableMeaning>] = &[
         items: &[
             item(
                 &[
-                    TableMeaning::Edit(Caret::Start),
-                    TableMeaning::Edit(Caret::End),
+                    command(CommandKind::Insert(InsertAt::Cursor)),
+                    command(CommandKind::Insert(InsertAt::After)),
                 ],
                 "Edit the cell from its start / end",
             ),
             item(
                 &[
-                    TableMeaning::OpenRow(PutSide::After),
-                    TableMeaning::OpenRow(PutSide::Before),
+                    command(CommandKind::OpenLine(Direction::Forward)),
+                    command(CommandKind::OpenLine(Direction::Backward)),
                 ],
                 "Add a row below / above and edit it",
             ),
             item(
                 &[
-                    TableMeaning::Operator(Operator::Delete),
-                    TableMeaning::Operator(Operator::Change),
-                    TableMeaning::Operator(Operator::Yank),
+                    Bound::Operator(command::Operator::Delete),
+                    Bound::Operator(command::Operator::Change),
+                    Bound::Operator(command::Operator::Yank),
                 ],
                 "Delete / change / copy, then a motion",
             ),
             item(
-                &[TableMeaning::Apply(Operator::Delete, Span::Cells)],
+                &[command(CommandKind::Operate(Operation {
+                    operator: command::Operator::Delete,
+                    target: Target::Motion(Motion::Right),
+                    forced: None,
+                }))],
                 "Cut the cell (it is emptied)",
             ),
             item(
-                &[
-                    TableMeaning::Paste(PutSide::After),
-                    TableMeaning::Paste(PutSide::Before),
-                ],
+                &[put(PutSide::After), put(PutSide::Before)],
                 "Paste after / before",
             ),
-            item(&[TableMeaning::Undo, TableMeaning::Redo], "Undo / redo"),
+            item(
+                &[command(CommandKind::Undo), command(CommandKind::Redo)],
+                "Undo / redo",
+            ),
         ],
     },
     Section {
@@ -142,87 +167,92 @@ const TABLE: &[Section<TableMeaning>] = &[
         items: &[
             item(
                 &[
-                    TableMeaning::ToggleVisual(Shape::Cells),
-                    TableMeaning::ToggleVisual(Shape::Rows),
+                    command(CommandKind::Visual(VisualKind::Char)),
+                    command(CommandKind::Visual(VisualKind::Line)),
                 ],
                 "Select cells / rows",
             ),
             item(
-                &[TableMeaning::Find(FindRequest::Open)],
+                &[command(CommandKind::CommandLine(
+                    CommandLineKind::SearchForward,
+                    None,
+                ))],
                 "Open the Find Bar",
             ),
             item(
                 &[
-                    TableMeaning::Find(FindRequest::Next),
-                    TableMeaning::Find(FindRequest::Previous),
+                    motion(Motion::SearchAgain(Way::Same)),
+                    motion(Motion::SearchAgain(Way::Reversed)),
                 ],
                 "Next / previous match",
             ),
-            item(&[TableMeaning::CommandLine], "Type an Ex command"),
+            item(
+                &[command(CommandKind::CommandLine(CommandLineKind::Ex, None))],
+                "Type an Ex command",
+            ),
         ],
     },
 ];
 
-/// 表での意味が `target` になる、Normal のキー（割り当ての表の順で初めのもの）。キーを打ったときと同じ入口から引く
-fn table_key(keymap: &Keymap, target: TableMeaning) -> Option<String> {
-    let place = Place::Normal;
+/// 割り当て先が `target` の、Normal のキー（割り当ての表の順で初めのもの。`<Leader>` に取られたキーは除く）
+fn normal_key(keymap: &Keymap, target: Bound) -> Option<String> {
     keymap
         .bindings
         .iter()
-        .filter(|binding| binding.places.contains(place))
-        .find(|binding| {
-            let meaning = match binding.key {
-                VimKey::Char(ch) => meaning(keymap, binding.lead, ch, place),
-                VimKey::Control(ch) => control_meaning(keymap, ch, place),
-            };
-            meaning == Some(target)
-        })
+        .filter(|binding| binding.bound == target && binding.places.contains(Place::Normal))
+        .find(|binding| binding.lead.is_some() || keymap.leader.key != Some(binding.key))
         .map(|binding| key_name(binding.lead, binding.key))
 }
 
-/// 前置き `lead` を打ったあとに、表が受けるキーがあるか
-fn takes_keys_after(lead: Lead, place: Place) -> bool {
-    match lead {
-        Lead::G | Lead::Leader => true,
-        Lead::Bracket(_) => place == Place::Normal,
-        Lead::Z | Lead::Scroll => false,
-    }
+/// 打ちかけに続けて割り当ての表の `key` を打ったときの読み方。キーガイドに書けないキー（Ctrl 付きなど）は `None`
+fn read_listed(
+    keymap: &Keymap,
+    mode: CommandMode,
+    pending: Pending,
+    key: VimKey,
+) -> Option<(&'static str, Read)> {
+    let VimKey::Char(ch) = key else {
+        return None;
+    };
+    let input = KeyInput::plain(Key::Char(ch), Millis(0));
+    Some((key.label()?, read(keymap, mode, pending, input)))
 }
 
-/// 前置き（`g` `]` `[`）のあとのキーガイド: 割り当ての表の、キーガイドに出す行のうち、表で受け付けるもの（表の順）
-fn after_lead(keymap: &Keymap, lead: Lead, place: Place) -> Vec<GuideEntry> {
+/// 前置き `lead` まで打った `pending` のあとのキーガイド: 割り当ての表の、キーガイドに出す行のうち、表で受けるもの
+/// （表の順）
+fn after_lead(keymap: &Keymap, mode: CommandMode, pending: Pending, lead: Lead) -> Vec<GuideEntry> {
     keymap
-        .listed(lead, place)
-        .filter(|binding| translated(binding.bound, place).is_some())
-        .filter_map(|binding| {
-            Some(GuideEntry {
-                keys: Cow::Borrowed(binding.key.label()?),
-                description: describe(binding.bound),
-            })
-        })
+        .listed(lead, pending.place(mode))
+        .filter_map(
+            |binding| match read_listed(keymap, mode, pending, binding.key)? {
+                (label, Read::Run(..)) => Some(GuideEntry {
+                    keys: Cow::Borrowed(label),
+                    description: describe(binding.bound),
+                }),
+                _ => None,
+            },
+        )
         .collect()
 }
 
-/// オペレータのあと（`place`）のキーガイド: 割り当ての表の前置きなしの文字のキーを、キーを打ったときと同じく読み替え、
-/// 範囲を決めるキーと前置きを並べる（表の順。同じ説明のキーは 1 行にまとめる）。同じオペレータを重ねるキー
-/// （`dd` `cc`）は先頭に出す
-fn after_operator(keymap: &Keymap, place: Place) -> Vec<GuideEntry> {
+/// オペレータまで打った `pending` のあとのキーガイド: 割り当ての表の前置きなしの文字のキーを、打ったときと同じく
+/// 読み、範囲を決めるキーと、そのあとに受けるキーのある前置きを並べる（表の順。同じ説明のキーは 1 行にまとめる）。
+/// 同じオペレータを重ねるキー（`dd` `cc`）は先頭に出す
+fn after_operator(keymap: &Keymap, mode: CommandMode, pending: Pending) -> Vec<GuideEntry> {
+    let place = pending.place(mode);
     let mut rows: Vec<(bool, &'static str, Vec<&'static str>)> = Vec::new();
     let first_keys = keymap
         .bindings
         .iter()
         .filter(|binding| binding.lead.is_none() && binding.places.contains(place));
     for binding in first_keys {
-        let VimKey::Char(ch) = binding.key else {
+        let Some((label, read)) = read_listed(keymap, mode, pending, binding.key) else {
             continue;
         };
-        let Some(label) = binding.key.label() else {
-            continue;
-        };
-        let description = match meaning(keymap, None, ch, place) {
-            Some(TableMeaning::Apply(_, span)) => span_text(span),
-            Some(TableMeaning::Lead(lead)) => {
-                takes_keys_after(lead, place).then(|| describe(Bound::Lead(lead)))
+        let description = match (read, binding.bound) {
+            (Read::Run(TableMeaning::Apply(_, span), _), _) => span_text(span),
+            (Read::Wait(next), Bound::Lead(lead)) => {
+                (!after_lead(keymap, mode, next, lead).is_empty()).then(|| describe(binding.bound))
             }
             _ => None,
         };
