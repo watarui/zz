@@ -304,6 +304,12 @@ pub fn parse(input: &str, scene: &Scene<'_>) -> Result<ExCommand, Notice> {
     checked(trimmed, scene).map_err(|error| error.notice(trimmed.trim_end_matches(is_space)))
 }
 
+/// 打った Ex コマンド `input` の、一覧の行の名前（決まった名前なので、ログに書ける）。読めないものと空の `:` は `None`
+pub(super) fn listed_name(input: &str, scene: &Scene<'_>) -> Option<&'static str> {
+    let command = parse(input, scene).ok()?;
+    catalog::catalog_name(input, &command)
+}
+
 /// `trimmed` は前の空白を除いた入力（終わりの空白は残す）
 fn checked(trimmed: &str, scene: &Scene<'_>) -> Result<ExCommand, ParseError> {
     let (typed, rest) = parse_range(trimmed, scene)?;

@@ -119,7 +119,7 @@ fn erase_word(typed: &str) -> &str {
 }
 
 /// 開いている `/` `?` の読み方（`:` は Vim の読み方）
-const fn reading_of(line: &CommandLine) -> SearchReading {
+pub(super) const fn reading_of(line: &CommandLine) -> SearchReading {
     match line {
         CommandLine::Search { reading, .. } => *reading,
         CommandLine::Ex { .. } => SearchReading::VIM,

@@ -261,7 +261,11 @@ impl Registers {
             self.clipboard = None;
             return;
         }
-        let register = Register::from_clipboard(text);
+        self.clipboard_known(Register::from_clipboard(text), sync);
+    }
+
+    /// OS のクリップボードの中身が `register` だと分かった（[`Self::clipboard_read`] と同じ所に入れる）
+    pub fn clipboard_known(&mut self, register: Register, sync: ClipboardSync) {
         if sync != ClipboardSync::Never {
             self.unnamed = Some(register.clone());
         }

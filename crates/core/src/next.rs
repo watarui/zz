@@ -10,6 +10,7 @@
 pub mod command;
 mod command_line;
 mod edit;
+pub mod editor;
 mod ex;
 mod execute;
 mod follow;

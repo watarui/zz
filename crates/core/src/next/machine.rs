@@ -25,15 +25,16 @@ use super::execute::{escape, execute};
 use super::follow::followed;
 use super::insert::{rejoined, typed};
 use super::motion::Screen;
-use super::parse::{Context, Parsed, Pending, Recording, parse};
+use super::parse::{Parsed, Pending, parse};
 use super::queue::{Next, Queue, Source};
 use super::renumber::Renumbering;
 use super::repeat::{reselect, sized};
-use super::state::{CommandLine, LastChange, Mode, Resume, SearchReading, Vim};
+use super::state::{CommandLine, LastChange, Mode, Resume, SearchReading, Settings, Vim};
 use super::step::{Change, Effect, Feed, Queued, Remember, Seam, Step};
-use super::text::VimText;
+use super::text::{DisplayColumn, VimText};
 use crate::key::{Key, KeyInput, Millis};
-use crate::text::{RopeText, Selections, TextBuffer};
+use crate::text::{Edit, RopeText, Selections, TextBuffer, TextSource as _};
+use crate::transform::command_output::moved_through;
 use crate::user_text::UserText;
 
 /// キーを受けた結果
@@ -374,17 +375,7 @@ impl Vim {
                 None => Done::only(Taken::Passed),
             };
         }
-        let recording = if self.memory.recording.is_some() {
-            Recording::Running
-        } else {
-            Recording::Stopped
-        };
-        let context = Context {
-            keymap: &self.settings.keymap,
-            mode: self.command_mode(),
-            recording,
-        };
-        let parsed = parse(&context, self.pending, key);
+        let parsed = parse(&self.context(), self.pending, key);
         self.pending = match parsed {
             Parsed::Incomplete(pending) => pending,
             Parsed::Passed => self.pending,
@@ -655,7 +646,8 @@ impl Vim {
 
     /// Vim の外で選択が変わった（クリック・ドラッグ・すべてを選択）。打つモードなら、入力を区切って全部の選択の
     /// 位置で打ち続ける（空でない選択なら、入力を終えて Visual に移り、抜けたら入り直す）。ほかのモードでは、選択が
-    /// 空なら Normal、空でなければ Visual にする。コマンドラインを開いていたら、閉じてから選択に合わせる
+    /// 空なら Normal、空でなければ Visual にする。コマンドラインを開いていたら、閉じてから選択に合わせる。`Ctrl-O` の
+    /// あと（打つモードの間に作った選択も）なら、選択が空になったところで打つモードに入り直す
     pub fn follow(&mut self, buffer: &mut TextBuffer) {
         let mut queue = Queue::default();
         if let Mode::CommandLine(line) = &self.mode {
@@ -682,6 +674,157 @@ impl Vim {
         if let Some(visual) = self.visual() {
             let text = VimText::new(buffer.text());
             self.memory.reselect = sized(&text, visual, self.cursor, None, self.settings.tab_width);
+        }
+    }
+
+    /// Vim の外の操作のあと: `Ctrl-O` のあとなら打つモードに入り直し、打つモードでなければ元に戻す段を閉じて、位置を
+    /// 本文の型に書く
+    fn settle_outside(&mut self, buffer: &mut TextBuffer) {
+        self.rejoin(
+            buffer,
+            Source::Pressed,
+            Editing::Allowed,
+            &mut Queue::default(),
+        );
+        if !matches!(self.mode, Mode::Typing(_)) {
+            buffer.history_mut().end_group();
+        }
+        self.settle(buffer.text());
+        self.show(buffer);
+    }
+
+    /// Vim の外の編集（貼り付け・一致の置き換え・届いた行・OS の編集のキー）を当てる。`edit` は、本文の型の編集を
+    /// 1 回だけ当て、当てた編集（当てる前のテキストの位置。後ろから並べる）を返す。
+    ///
+    /// 打った分ともあとで打つ分とも別の、元に戻す 1 段にする。Visual なら抜け（`gv` のために選択を覚える）、印を
+    /// 編集に合わせて動かしてから、`edit` が置いた選択に合わせる（[`Self::follow`]。打つモードなら入力を区切って
+    /// 続ける）。コマンドラインを開いていたら、開いたまま、カーソルを編集に合わせて動かすだけにする
+    pub(super) fn edit_outside(
+        &mut self,
+        buffer: &mut TextBuffer,
+        edit: impl FnOnce(&mut TextBuffer) -> Vec<Edit>,
+    ) {
+        let before = buffer.snapshot();
+        self.leave_visual_outside(&before);
+        buffer.history_mut().cut();
+        let edits = edit(buffer);
+        buffer.history_mut().cut();
+        self.memory.renumber(&Renumbering::new(&edits, &before));
+        let Mode::CommandLine(line) = &mut self.mode else {
+            self.follow(buffer);
+            return;
+        };
+        let moved = |at: usize| {
+            edits.iter().fold(at, |at, edit| {
+                moved_through(at, &edit.range, edit.text.len())
+            })
+        };
+        self.cursor = moved(self.cursor);
+        let (CommandLine::Search { visual, .. } | CommandLine::Ex { visual, .. }) = line;
+        if let Some(visual) = visual {
+            visual.anchor = moved(visual.anchor);
+        }
+        if let CommandLine::Search { found, .. } = line {
+            *found = None;
+        }
+        self.settle(buffer.text());
+        self.show(buffer);
+    }
+
+    /// Vim の外（アプリの元に戻す・やり直す）で `rewind` を 1 回当て、戻した変更の頭にカーソルを置く。戻す段が
+    /// なければ何も変えずに false
+    pub(super) fn rewind_outside(
+        &mut self,
+        buffer: &mut TextBuffer,
+        rewind: fn(&mut TextBuffer) -> Option<usize>,
+    ) -> bool {
+        let before = buffer.snapshot();
+        let Some(at) = rewind(buffer) else {
+            return false;
+        };
+        self.leave_visual_outside(&before);
+        buffer.select(&Selections::cursor(at));
+        self.follow(buffer);
+        true
+    }
+
+    /// Visual なら、`text` での選択を `gv` のために覚えて、打ちかけごと抜ける（カーソルは動く側の端のまま）
+    fn leave_visual_outside(&mut self, text: &RopeText) {
+        if let Some(last) = self.left_visual(&VimText::new(text)) {
+            self.memory.last_visual = Some(last);
+            self.mode = Mode::Normal;
+            self.pending = Pending::default();
+        }
+    }
+
+    /// ほかのタブへ移ったので、Visual を抜ける（Visual の `gt` と同じく、カーソルは動く側の端で、上下に動くときに保つ
+    /// 列は変えない）。Visual でなければ何もしない
+    pub(super) fn leave_visual_for_tab(&mut self, buffer: &mut TextBuffer) {
+        if self.visual().is_some() {
+            self.leave_visual_outside(buffer.text());
+            self.settle_outside(buffer);
+        }
+    }
+
+    /// カーソルを `at` に置く。[`Self::follow`] と違い、コマンドラインを開いていたら開いたままにする（打っている途中に
+    /// ファイルを読み直したとき）
+    pub(super) fn place_cursor(&mut self, buffer: &mut TextBuffer, at: usize) {
+        if let Mode::CommandLine(line) = &mut self.mode {
+            if let CommandLine::Search { found, .. } = line {
+                *found = None;
+            }
+            self.cursor = at;
+            self.settle(buffer.text());
+            self.show(buffer);
+        } else {
+            buffer.select(&Selections::cursor(at));
+            self.follow(buffer);
+        }
+    }
+
+    /// 終わりに改行を足す（保存で書いたテキストにそろえる）。位置もモードも変えず、打つモードの途中なら打っている段に
+    /// 入れる
+    pub(super) fn append_newline(&self, buffer: &mut TextBuffer) {
+        let (end, selections) = (buffer.text().len(), buffer.selections().clone());
+        // 終わりへの挿入なので、当たらないことはない（当たらなければ何も変えない）
+        let _ = buffer.edit(vec![Edit::new(end..end, "\n")], &selections);
+        self.show(buffer);
+    }
+
+    /// Esc を続けて打ったのと同じく、打ちかけ・打つモード・Visual・コマンドラインを抜けて Normal にする（回数付きの
+    /// 入力の残りは打たない）
+    pub(super) fn return_to_normal(&mut self, buffer: &mut TextBuffer, screen: Screen<'_>) {
+        self.leave_rest(
+            buffer,
+            screen,
+            Source::Pressed,
+            Editing::Allowed,
+            &mut Queue::default(),
+        );
+        self.settle_outside(buffer);
+    }
+
+    /// 上下に動くときに保つ列を決める（呼ぶ側が上下に動かしたとき）
+    pub(super) const fn keep_column(&mut self, column: DisplayColumn) {
+        self.column = Some(column);
+    }
+
+    /// 設定を替える（次のキーから効く）
+    pub(super) fn set_settings(&mut self, settings: Settings) {
+        self.settings = settings;
+    }
+
+    /// アプリのコピー・切り取りで Visual の選択を写した: Vim のキーで写したときと同じ種類（文字・行・矩形）で `"+` に
+    /// 入れる（つなぐ設定なら、名前のないレジスタにも）。呼ぶ側が次に読むクリップボードがこの中身なら、
+    /// [`Self::clipboard_read`] はこのまま残す
+    pub(super) fn selection_copied(&mut self, text: &RopeText) {
+        if let Some(visual) = self.visual() {
+            let text = VimText::new(text);
+            let span = self.selected(&text, visual).span;
+            let register = span.register(&text, self.settings.tab_width);
+            self.memory
+                .registers
+                .clipboard_known(register, self.settings.clipboard);
         }
     }
 
@@ -817,7 +960,7 @@ impl Vim {
     }
 
     /// Vim の位置から作った選択を本文の型に書く（同じなら書かない）
-    fn show(&self, buffer: &mut TextBuffer) {
+    pub(super) fn show(&self, buffer: &mut TextBuffer) {
         let selections = self.selections(buffer.text());
         if *buffer.selections() != selections {
             buffer.select(&selections);
