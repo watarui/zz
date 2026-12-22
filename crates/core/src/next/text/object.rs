@@ -187,6 +187,29 @@ impl<T: TextSource + ?Sized> VimText<'_, T> {
         })
     }
 
+    /// 1 文字より広い選択（両端の文字は `lower` と `upper`）を `it` `at` で広げた範囲（Neovim の
+    /// `current_tagblock`）: `lower` の手前の開きタグの組の、内側から数えて `count` 番目。`it` で、もうその中身を
+    /// 選んでいるなら、タグごと
+    pub fn wider_tag_object(
+        &self,
+        lower: usize,
+        upper: usize,
+        scope: Scope,
+        count: usize,
+    ) -> Option<Range<usize>> {
+        let (open, close) = self
+            .tag_pairs()
+            .into_iter()
+            .filter(|(open, close)| open.start < lower && lower <= close.start)
+            .nth(count.saturating_sub(1))?;
+        let selected = open.end == lower && close.start == self.next(upper);
+        Some(if scope == Scope::Around || selected {
+            open.start..close.end
+        } else {
+            open.end..close.start
+        })
+    }
+
     /// テキストの中のタグの組（開きタグと閉じタグの範囲）。閉じタグの順に並ぶ
     fn tag_pairs(&self) -> Vec<(Range<usize>, Range<usize>)> {
         let Some(tag) = TAG.as_ref() else {

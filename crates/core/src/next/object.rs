@@ -402,7 +402,16 @@ impl Vim {
             ObjectKind::Line => self
                 .reselected(object, count, visual, text)
                 .map(|(visual, head)| (visual, head, Ok(()))),
-            ObjectKind::Bracket(_) | ObjectKind::Tag | ObjectKind::Quote(_) => {
+            ObjectKind::Tag => {
+                let (lower, upper) = (visual.anchor.min(head), visual.anchor.max(head));
+                let range = text.wider_tag_object(lower, upper, scope, count)?;
+                let visual = Visual {
+                    kind: VisualKind::Char,
+                    anchor: range.start,
+                };
+                Some((visual, text.previous(range.end).max(range.start), Ok(())))
+            }
+            ObjectKind::Bracket(_) | ObjectKind::Quote(_) => {
                 let (lower, upper) = (visual.anchor.min(head), visual.anchor.max(head));
                 let kind = match (visual.kind, object.kind) {
                     (VisualKind::Block, ObjectKind::Quote(_)) => VisualKind::Block,

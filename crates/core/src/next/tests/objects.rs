@@ -523,11 +523,13 @@ fn visual_inner_bracket_twice_takes_the_outer_pair() {
     assert_eq!(vim.selected_text(), "a, (bc), c");
 }
 
-/// タグは、今の選択より広いタグの中身（Neovim は中身を選んでいればまずタグごと選ぶ: `vitit` は `<b>yz</b>`）
+/// タグの中身を選んでいれば、まずタグごと、次に 1 つ外のタグの中身
 #[test]
-fn visual_inner_tag_twice_takes_the_outer_tag() {
+fn visual_inner_tag_repeats_take_the_tag_and_then_the_outer_text() {
     let mut vim = Harness::new("<a>x<b>y|z</b></a>");
     vim.keys("vitit");
+    assert_eq!(vim.selected_text(), "<b>yz</b>");
+    vim.keys("it");
     assert_eq!(vim.selected_text(), "x<b>yz</b>");
 }
 
@@ -552,6 +554,20 @@ like_neovim! {
         "f(a, (b|b), c)", "vhhi(d" => "f(|)", Some("a, (bb), c");
     around_then_inner_bracket_without_an_outer_pair_fails:
         "x (a|bc) y", "va(i(d" => "x | y", Some("(abc)");
+    inner_tag_twice_takes_the_tag_itself:
+        "<a><b>x|y</b></a>", "vititd" => "<a>|</a>", Some("<b>xy</b>");
+    inner_tag_three_times_takes_the_outer_tag:
+        "<a><b>x|y</b></a>", "vitititd" => "|", Some("<a><b>xy</b></a>");
+    inner_tag_three_times_with_blanks_takes_the_outer_text:
+        "<a> <b>x|y</b> </a>", "vitititd" => "<a>|</a>", Some(" <b>xy</b> ");
+    inner_tag_twice_over_lines:
+        "<a>\n  <b>x|y</b>\n</a>", "vititd" => "<a>\n | \n</a>", Some("<b>xy</b>");
+    around_then_inner_tag:
+        "<a><b>x|y</b></a>", "vatitd" => "|", Some("<a><b>xy</b></a>");
+    around_tag_twice:
+        "<a><b>x|y</b></a>", "vatatd" => "|", Some("<a><b>xy</b></a>");
+    inner_tag_from_a_selection_past_the_text_takes_the_text:
+        "<a><b>x|y</b></a>", "vlitd" => "<a><b>|</b></a>", Some("xy");
 }
 
 // 括弧・タグは、選ぶ前の位置を `''` とジャンプリストに覚える
