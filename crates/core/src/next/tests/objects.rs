@@ -554,6 +554,18 @@ like_neovim! {
         "f(a, (b|b), c)", "vhhi(d" => "f(|)", Some("a, (bb), c");
     around_then_inner_bracket_without_an_outer_pair_fails:
         "x (a|bc) y", "va(i(d" => "x | y", Some("(abc)");
+    around_word_going_back_takes_the_word_before:
+        "aa bb c|c dd", "vawoawd" => "aa |dd", Some("bb cc ");
+    around_word_going_back_from_the_word_start_takes_the_word_before:
+        "aa bb c|c dd", "vhawd" => "aa | dd", Some("bb cc");
+    around_word_going_back_inside_a_word_takes_the_blank_before:
+        "aa bb cc|c dd", "vhawd" => "aa bb| dd", Some(" ccc");
+    around_word_going_back_from_a_blank_takes_the_blank_before_the_word:
+        "aa bb c|c dd", "vhhawd" => "aa| dd", Some(" bb cc");
+    counted_around_word_going_back:
+        "aa bb c|c dd", "vh2awd" => "| dd", Some("aa bb cc");
+    inner_word_going_back:
+        "aa bb c|c dd", "vhiwiwd" => "aa | dd", Some("bb cc");
     inner_tag_twice_takes_the_tag_itself:
         "<a><b>x|y</b></a>", "vititd" => "<a>|</a>", Some("<b>xy</b>");
     inner_tag_three_times_takes_the_outer_tag:

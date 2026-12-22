@@ -157,7 +157,7 @@ fn paragraphs<T: TextSource + ?Sized>(
     Some((first, last))
 }
 
-/// 単語 1 つ分先の動く側の端（前へ選んでいれば前の単語の頭）。行の端なら `None`
+/// 単語 1 つ分先の動く側の端（前へ選んでいれば、行の頭の側の端）。行の端なら `None`
 fn next_word<T: TextSource + ?Sized>(
     text: &VimText<'_, T>,
     at: usize,
@@ -173,7 +173,18 @@ fn next_word<T: TextSource + ?Sized>(
         }
         Some(text.previous(text.word_object(next, scope, kind)?.end))
     } else if at > line.start {
-        Some(text.word_object(text.previous(at), scope, kind)?.start)
+        let blank = |at: usize| text.word_class(at, kind) == CharClass::Blank;
+        let run_start = |at: usize| Some(text.word_object(at, Scope::Inner, kind)?.start);
+        let before = text.previous(at);
+        let start = run_start(before)?;
+        // `aw` は、空白とその前の単語か、単語とその前の空白
+        if scope == Scope::Around
+            && start > line.start
+            && (blank(before) || blank(text.previous(start)))
+        {
+            return run_start(text.previous(start));
+        }
+        Some(start)
     } else {
         None
     }
