@@ -1246,11 +1246,11 @@ fn previewing_blocks_edits_like_read_only() {
     let config = config();
     let preview = |document: &mut Document, toggle| {
         document.handle(
-            DocumentEvent::SetOption(crate::next::VimOption::Preview, toggle),
+            DocumentEvent::SetOption(crate::vim::VimOption::Preview, toggle),
             &config,
         );
     };
-    preview(&mut document, crate::next::Toggle::On);
+    preview(&mut document, crate::vim::Toggle::On);
     assert!(
         !document.blocks_edits(),
         "プレーンテキストはプレビューにならない"
@@ -1267,7 +1267,7 @@ fn previewing_blocks_edits_like_read_only() {
         document.blocked_edit_notice(),
         DocumentNotice::PreviewBlocksEdit
     );
-    preview(&mut document, crate::next::Toggle::Off);
+    preview(&mut document, crate::vim::Toggle::Off);
     assert_eq!(document.blocked_edit_notice(), DocumentNotice::EditBlocked);
     document.handle(DocumentEvent::ToggleReadOnly, &config);
     assert!(!document.blocks_edits());

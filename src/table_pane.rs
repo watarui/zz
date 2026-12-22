@@ -76,16 +76,16 @@ use gpui_kit::{
 use zz_core::app::document::Access;
 use zz_core::app::table::{self, FindRequest, Notice, Settings, TableCommand};
 use zz_core::command::CommandId;
-use zz_core::next::ModeKind;
-use zz_core::next::TabRequest;
-use zz_core::next::guide::KeyGuide;
-use zz_core::next::keymap::Lead;
 use zz_core::sheet::resume::TableEntry;
 use zz_core::sheet::shown::Shown;
 use zz_core::sheet::sort_query::Sorted;
 use zz_core::sheet::summary::{self, CellSummary};
 use zz_core::sheet::{CellPos, Delimiter, Rect, Sheet};
 use zz_core::transform::edit::TextEdit;
+use zz_core::vim::ModeKind;
+use zz_core::vim::TabRequest;
+use zz_core::vim::guide::KeyGuide;
+use zz_core::vim::keymap::Lead;
 
 use filter::FilterBar;
 use input::Drag;

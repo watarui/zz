@@ -14,9 +14,9 @@ use super::{
     meaning, translated,
 };
 use crate::key::VimKey;
-use crate::next::command::PutSide;
-use crate::next::guide::{self, GuideEntry, KeyGuide, Section, item};
-use crate::next::keymap::{Bound, Keymap, Lead, Place, describe, key_name};
+use crate::vim::command::PutSide;
+use crate::vim::guide::{self, GuideEntry, KeyGuide, Section, item};
+use crate::vim::keymap::{Bound, Keymap, Lead, Place, describe, key_name};
 
 impl Table {
     /// 続きのキーを待っている前置き（キーガイドを出すまでの間が変わる: [`guide::delay`]）

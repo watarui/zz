@@ -1,11 +1,11 @@
 //! Insert モードの、時間と画面の外からの移動とのつなぎ: `jk` の待ちを GPUI の時計で数えること、Insert モードのまま
 //! 行へ跳んだら入力を区切ること。`jk` で抜ける・自動の字下げ・Tab と Backspace の幅は Core のテスト
-//! （`next/tests/insert.rs`・`next/editor/outside_tests.rs` など）。
+//! （`vim/tests/insert.rs`・`vim/editor/outside_tests.rs` など）。
 
 use std::time::Duration;
 
 use gpui_kit::TestAppContext;
-use zz_core::next::ModeKind;
+use zz_core::vim::ModeKind;
 
 use super::super::testing::summary;
 use super::{mode, open_text, text};

@@ -1,7 +1,7 @@
 //! キーガイド: 続きのキーを待ったまま間が空いたときだけ、本文の端に帯で出る。F1・`<Leader>?` では、基本のキーの
 //! 一覧をすぐ出す。
 //!
-//! 並べる中身は Core のテスト（`next/guide/tests.rs` と、表・プレビューのもの）が確かめる。ここでは画面との
+//! 並べる中身は Core のテスト（`vim/guide/tests.rs` と、表・プレビューのもの）が確かめる。ここでは画面との
 //! つなぎ（間を待つタイマー・次のキーや Esc で消えること・出さないとき・描く所）を確かめる。
 
 use std::time::Duration;
@@ -10,8 +10,8 @@ use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 use zz_core::app::find::BarState;
 use zz_core::config::KeyStyle;
-use zz_core::next::ModeKind;
-use zz_core::next::guide::{KEY_GUIDE_DELAY, KeyGuide, LEADER_GUIDE_DELAY};
+use zz_core::vim::ModeKind;
+use zz_core::vim::guide::{KEY_GUIDE_DELAY, KeyGuide, LEADER_GUIDE_DELAY};
 
 use super::super::TextTab;
 use super::super::key_guide::BAND_ID;

@@ -7,10 +7,10 @@
 
 use gpui_kit::{Context, Window};
 use zz_core::message;
-use zz_core::next::editor::Received;
-use zz_core::next::{IncomingLines, InsertSource};
 use zz_core::transform::command_output::{TEXT_CHANGED_WHILE_WAITING, output_notice};
 use zz_core::user_text::UserText;
+use zz_core::vim::editor::Received;
+use zz_core::vim::{IncomingLines, InsertSource};
 
 use super::TextTab;
 use crate::external_command::External;

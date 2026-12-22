@@ -15,9 +15,9 @@ use gpui_kit::{App, Global, KeyBinding, KeyContext, Keymap, Keystroke, Operating
 use zz_core::command::CommandId;
 use zz_core::config::ShortcutKey;
 use zz_core::key::{Key, KeyInput, Millis, Modifier};
-use zz_core::next::ModeKind;
-use zz_core::next::editor::{EditingKey, Held, Os};
-use zz_core::next::parse;
+use zz_core::vim::ModeKind;
+use zz_core::vim::editor::{EditingKey, Held, Os};
+use zz_core::vim::parse;
 
 use crate::registry::{self, CommandRow, KeyNotation};
 
@@ -866,7 +866,7 @@ mod tests {
     /// 編集のキーは、押していた修飾キーの組で Core の表を引く（Fn と、表が使わない組は引かない）
     #[test]
     fn editing_keys_are_looked_up_with_the_held_modifiers() {
-        use zz_core::next::editor::EditingMotion;
+        use zz_core::vim::editor::EditingMotion;
         let of = |keys: &'static str| editing_key(&Keystroke::parse(keys).unwrap());
         assert_eq!(
             of("shift-left"),
@@ -885,7 +885,7 @@ mod tests {
     #[cfg(target_os = "macos")]
     #[test]
     fn editing_keys_come_from_the_mac_os_table() {
-        use zz_core::next::editor::{EditingMotion, Erasure};
+        use zz_core::vim::editor::{EditingMotion, Erasure};
         let of = |keys: &'static str| editing_key(&Keystroke::parse(keys).unwrap());
         assert_eq!(
             of("alt-left"),
@@ -906,7 +906,7 @@ mod tests {
     #[cfg(not(target_os = "macos"))]
     #[test]
     fn editing_keys_come_from_the_linux_table() {
-        use zz_core::next::editor::{EditingMotion, Erasure};
+        use zz_core::vim::editor::{EditingMotion, Erasure};
         let of = |keys: &'static str| editing_key(&Keystroke::parse(keys).unwrap());
         assert_eq!(
             of("ctrl-left"),

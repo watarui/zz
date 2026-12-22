@@ -23,7 +23,6 @@ pub mod key;
 pub mod layout;
 pub mod metrics;
 mod mode;
-pub mod next;
 pub mod pattern;
 pub mod prompt;
 pub mod real_path;
@@ -32,6 +31,7 @@ pub mod syntax;
 pub mod text;
 pub mod transform;
 pub mod user_text;
+pub mod vim;
 
 #[cfg(any(test, feature = "test-support"))]
 pub mod layering;

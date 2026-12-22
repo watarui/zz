@@ -1,6 +1,6 @@
 //! キーの語彙: 押されたキー・修飾キー・割り当ての表で引く文字のキー・時刻・受け取ったかどうか・回数の上限。
 //!
-//! テキストの Vim（[`crate::next`]）と表（[`crate::app::table`]）は、同じ型でキーを受け取る。
+//! テキストの Vim（[`crate::vim`]）と表（[`crate::app::table`]）は、同じ型でキーを受け取る。
 //! Shell は GPUI のキーをここの型に 1 か所で直してから、それぞれが使わないキーを除いて渡す。
 
 /// 回数（`3j` の 3 など）の上限（`99999` まで）
@@ -40,7 +40,7 @@ pub enum Modifier {
     Primary,
 }
 
-/// 文字のキー 1 つ（修飾なしか Ctrl 付き）。Vim のキーの割り当ての表（[`crate::next::keymap`]）で引くキー
+/// 文字のキー 1 つ（修飾なしか Ctrl 付き）。Vim のキーの割り当ての表（[`crate::vim::keymap`]）で引くキー
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum VimKey {
     Char(char),

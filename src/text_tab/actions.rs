@@ -9,9 +9,9 @@
 use gpui_kit::base::input::{Copy, Cut, Paste, Redo, SelectAll, Undo};
 use gpui_kit::{ClipboardItem, Context, Div, InteractiveElement as _, Window};
 use zz_core::i18n::Message;
-use zz_core::next::editor::Taken;
 use zz_core::pattern::occurrence;
 use zz_core::text::{Selection, Selections};
+use zz_core::vim::editor::Taken;
 
 use super::{ClipboardState, TextTab};
 use crate::actions::SelectNextOccurrence;
@@ -95,7 +95,7 @@ impl TextTab {
     }
 
     /// 貼り付け: OS のクリップボードの文字列を貼る（Vim の Normal モードならカーソルの文字の後ろに、ほかは全部の
-    /// 選択を入れ替える。Core の [`zz_core::next::editor::Editor::paste`]）
+    /// 選択を入れ替える。Core の [`zz_core::vim::editor::Editor::paste`]）
     fn paste(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.notices.clear();
         self.prepare(cx);

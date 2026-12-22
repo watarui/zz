@@ -46,8 +46,8 @@ use std::time::{Duration, Instant};
 
 use log::{Level, LevelFilter, Log, Metadata, Record};
 use zz_core::config::LogLevel;
-use zz_core::next::command::CommandLineKind;
-use zz_core::next::editor::{VimHandled, VimInput};
+use zz_core::vim::command::CommandLineKind;
+use zz_core::vim::editor::{VimHandled, VimInput};
 
 /// 残しておく、前の起動のログの数
 const KEEP: u32 = 5;

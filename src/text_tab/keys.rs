@@ -12,10 +12,10 @@ use zz_core::app::find::FindEvent;
 use zz_core::config::KeyStyle;
 use zz_core::encoding::LineEnding;
 use zz_core::key::{KeyInput, Modifier};
-use zz_core::next::ModeKind;
-use zz_core::next::editor::{EditingKey, Taken};
 use zz_core::pattern::Direction;
 use zz_core::text::Selections;
+use zz_core::vim::ModeKind;
+use zz_core::vim::editor::{EditingKey, Taken};
 
 use super::{ClipboardState, TextTab};
 use crate::key_route::{

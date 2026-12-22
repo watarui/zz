@@ -16,8 +16,8 @@ use gpui_kit::base::input::Rope;
 use gpui_kit::{App, Context, Window};
 use zz_core::app::document::Verdict;
 use zz_core::app::find::{FindEvent, FindNotice, VimSearchStep};
-use zz_core::next::editor::Taken;
 use zz_core::pattern::Direction;
+use zz_core::vim::editor::Taken;
 
 use super::TextTab;
 use crate::actions::{

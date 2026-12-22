@@ -13,7 +13,7 @@ use std::sync::Arc;
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 use zz_core::app::document::DocumentEvent;
 use zz_core::app::status_notice::Severity;
-use zz_core::next::ModeKind;
+use zz_core::vim::ModeKind;
 
 use super::super::super::testing::{open_window, selected_tab, summary, vim_config};
 use super::super::super::{TextTab, TextTabEvent};

@@ -27,10 +27,10 @@ use zz_core::command::CommandId;
 use zz_core::config::{AppConfig, KeyStyle};
 use zz_core::i18n::Message;
 use zz_core::key::{Key, KeyInput};
-use zz_core::next::TabRequest;
-use zz_core::next::keymap::Keymap;
 use zz_core::text::Selections;
 use zz_core::transform::edit::TextEdit;
+use zz_core::vim::TabRequest;
+use zz_core::vim::keymap::Keymap;
 
 use super::preview::Body;
 use super::{TextTab, TextTabEvent};

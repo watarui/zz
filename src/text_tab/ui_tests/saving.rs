@@ -16,8 +16,8 @@ use zz_core::app::status_notice::Severity;
 use zz_core::app::tabs::TabId;
 use zz_core::config::{AppConfig, FinalNewline, KeyStyle};
 use zz_core::encoding::TextEncoding;
-use zz_core::next::ModeKind;
-use zz_core::next::Overwrite;
+use zz_core::vim::ModeKind;
+use zz_core::vim::Overwrite;
 
 use super::super::TextTab;
 use super::super::testing::{open_window, selected_tab, summary, vim_config};

@@ -29,9 +29,9 @@ use zz_core::app::document::{
 };
 use zz_core::encoding::{OriginalLineEndings, TextEncoding};
 use zz_core::message;
-use zz_core::next::Overwrite;
 use zz_core::text::RopeText;
 use zz_core::text::history::Revision;
+use zz_core::vim::Overwrite;
 
 use super::{TextTab, TextTabEvent};
 use crate::host::{

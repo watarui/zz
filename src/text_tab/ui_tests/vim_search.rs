@@ -6,7 +6,7 @@
 //! バーの切り替えとは互いに持ち越さない。
 //!
 //! 一致へ動く決まり・オフセット・オペレータの範囲・最後の検索として覚えることは、Core のテスト
-//! （`next/editor/command_line_tests.rs`・`app/find.rs`）が確かめる。ここでは、テキストのタブのつなぎを
+//! （`vim/editor/command_line_tests.rs`・`app/find.rs`）が確かめる。ここでは、テキストのタブのつなぎを
 //! 確かめる。
 
 use std::sync::Arc;
@@ -15,8 +15,8 @@ use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 use zz_core::app::find::BarState;
 use zz_core::layout::view::MatchKind;
-use zz_core::next::ModeKind;
 use zz_core::pattern::{CaseSensitivity, PatternKind};
+use zz_core::vim::ModeKind;
 
 use super::super::TextTab;
 use super::super::testing::{open_window, selected_tab, summary, vim_config};

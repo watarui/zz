@@ -23,7 +23,7 @@ use zz_core::config::AppConfig;
 use zz_core::encoding::TextEncoding;
 use zz_core::git::{Commit, FileStatus, GitInfo, Head};
 use zz_core::layout::view::ChangeKind;
-use zz_core::next::ModeKind;
+use zz_core::vim::ModeKind;
 
 use super::super::TextTab;
 use super::super::testing::{open_file_alone, open_window, selected_tab, vim_config};

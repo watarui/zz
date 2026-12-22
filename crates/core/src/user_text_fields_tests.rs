@@ -13,7 +13,7 @@
 //!
 //! どの表の行も 1 度は当たること（直したあとに古い行が残ると落ちる）。
 //!
-//! 型の名前は、定義のあるモジュールから書く（`next::notice::Notice`。同じ名前の型がほかのモジュールにもあるため）。
+//! 型の名前は、定義のあるモジュールから書く（`vim::notice::Notice`。同じ名前の型がほかのモジュールにもあるため）。
 //! 欄は、enum なら `変種.欄`（名前のない欄は `変種.0`）、struct なら `欄`（名前のない欄は `0`）、型の別名なら `=`。
 //! 欄の型に書いた名前は、その場に書いたパス → 同じモジュールの定義 → ファイルの中で同じ名前で終わるパス（`use`）の
 //! 順に定義へたどる。どれでも決まらなければ、同じ名前の定義をすべてたどる（多めに見る）。
@@ -56,7 +56,7 @@ const HAND_WRITTEN_DEBUG: &[(&str, &str)] = &[
         "syntax::registry::Language",
         "言語の名前だけを出す（定義の中身は出さない）",
     ),
-    ("next::incoming::TextBefore", "長さだけを出す"),
+    ("vim::incoming::TextBefore", "長さだけを出す"),
     (
         "pattern::Pattern",
         "検索語は UserText で伏せ、正規表現（Debug が検索語を出す）は出さない",
@@ -76,7 +76,7 @@ const FIXED_NAMES: &[(&str, &str, &str)] = &[(
 
 /// 読んだソースの 1 ファイル
 struct Source {
-    /// crate の根からのモジュールのパス（`next::notice`。根は空）
+    /// crate の根からのモジュールのパス（`vim::notice`。根は空）
     module: String,
     /// コメント・文字列・テストの項目を除いたコード
     code: String,
@@ -84,7 +84,7 @@ struct Source {
 
 /// 型の定義
 struct Definition {
-    /// `next::notice::Notice`
+    /// `vim::notice::Notice`
     qualified: String,
     name: String,
     /// 定義のあるファイルの番号（[`Source`]）

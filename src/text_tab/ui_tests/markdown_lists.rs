@@ -1,12 +1,12 @@
 //! Markdown のリスト: 言語が Markdown のテキストのタブで、Enter が項目を続け（記号だけの項目では終え）、Tab と
 //! Shift-Tab が項目の字下げを変える。Vim の Insert モードと Vim を切っているときの両方の、キーからのつなぎを確かめる。
 //!
-//! 行の置き換えの仕様は `zz_core::transform::lists`、Vim の経路（`.`・マクロ・回数）は Core の `next::tests::insert`、
-//! Vim を切っているときの経路は Core の `next::editor::plain_tests`。
+//! 行の置き換えの仕様は `zz_core::transform::lists`、Vim の経路（`.`・マクロ・回数）は Core の `vim::tests::insert`、
+//! Vim を切っているときの経路は Core の `vim::editor::plain_tests`。
 
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 use zz_core::config::{AppConfig, KeyStyle};
-use zz_core::next::ModeKind;
+use zz_core::vim::ModeKind;
 
 use super::super::TextTab;
 use super::super::testing::{summary, vim_config};

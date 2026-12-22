@@ -1,4 +1,4 @@
-//! Vim のキー。テキストの Vim と同じキーの割り当ての表（[`crate::next::keymap`]。設定の
+//! Vim のキー。テキストの Vim と同じキーの割り当ての表（[`crate::vim::keymap`]。設定の
 //! [`Settings::vim_keys`](super::Settings::vim_keys)）を引き、割り当て先（テキストの言葉: 語・行・文字）を
 //! 表の言葉（[`TableMeaning`]: セル・行）に読み替える（[`translated`]）。表に専用の割り当ての表はないので、
 //! 割り当てを替えれば表のキーも変わり、`gt` `gT` も同じ `g` の行から、`]b` `[b` も同じ `]` `[` の行から効く。
@@ -21,14 +21,14 @@ use super::operator::Operator;
 use super::{Caret, FindRequest, Mode, Notice, Selection, Shape, Step, Table, TableEffect};
 use crate::command::CommandId;
 use crate::key::{Key, KeyInput, MAX_COUNT, Modifier, VimKey};
-use crate::next::command::{
+use crate::pattern::Direction;
+use crate::sheet::{CellPos, Rect};
+use crate::vim::command::{
     self, CommandKind, CommandLineKind, InsertAt, Operation, PageSize, Put, PutCursor, PutSide,
     Scroll, TabMove, Target, VisualKind, Way,
 };
-use crate::next::keymap::{Bound, CharCommand, Keymap, Lead, Place};
-use crate::next::tab_requests;
-use crate::pattern::Direction;
-use crate::sheet::{CellPos, Rect};
+use crate::vim::keymap::{Bound, CharCommand, Keymap, Lead, Place};
+use crate::vim::tab_requests;
 
 /// 入力途中のキー（`2d3` `dg` など）
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

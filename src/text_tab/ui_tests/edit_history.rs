@@ -2,7 +2,7 @@
 //! 貼り付けとカット・複数のカーソル）で編集してから、元に戻すを 1 回ずつ走らせたテキストの列が期待どおりで、戻す
 //! ものがなくなったら変わらず、やり直すで逆の順にたどれることを確かめる（[`undoes_in_steps`]）。
 //!
-//! 段の区切りそのものは Core のテスト（Vim のキーは `next/tests/` の Neovim との比べ合わせ、Vim を使わない打鍵は
+//! 段の区切りそのものは Core のテスト（Vim のキーは `vim/tests/` の Neovim との比べ合わせ、Vim を使わない打鍵は
 //! `text/history/tests.rs`）。表の入力欄の元に戻すは `table.rs`、検索バーの入力欄は `find_bar.rs`。
 
 use gpui_kit::base::input::{Cut, Paste, Redo, Undo};

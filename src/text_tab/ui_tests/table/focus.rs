@@ -9,7 +9,7 @@ use gpui_kit::test::{TestEventExt as _, TestWindowExt as _};
 use gpui_kit::{Entity, MouseButton, TestAppContext, VisualTestContext, point, px};
 use zz_core::app::status_notice::Severity;
 use zz_core::i18n::Message;
-use zz_core::next::ModeKind;
+use zz_core::vim::ModeKind;
 
 use super::super::super::TextTab;
 use super::super::{message, mode, text};

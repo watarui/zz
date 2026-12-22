@@ -49,7 +49,7 @@ use zz_core::config::{
 use zz_core::i18n::Message;
 use zz_core::jsonc;
 use zz_core::message;
-use zz_core::next::ModeKind;
+use zz_core::vim::ModeKind;
 
 /// 同梱のテーマ（設定フォルダに書き出すときのファイル名と中身）
 pub(crate) const BUNDLED: [(&str, &str); 4] = [

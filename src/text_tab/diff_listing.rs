@@ -28,9 +28,9 @@ use zz_core::config::AppConfig;
 use zz_core::layout::gutter::LineNumbers;
 use zz_core::layout::row_labels::RowLabels as _;
 use zz_core::layout::view::{CursorDisplay, EmptyLastLine};
-use zz_core::next::{Toggle, VimOption};
 use zz_core::pattern::Direction;
 use zz_core::text::{RopeText, Selections, TextSource as _};
+use zz_core::vim::{Toggle, VimOption};
 
 use super::{Opened, TextTab};
 use crate::host::Host;
@@ -228,7 +228,7 @@ impl TextTab {
     ) {
         let line = self.cursor_row(cx);
         let row =
-            zz_core::next::motion::change_line(self.editor.change_starts(), line, direction, 1);
+            zz_core::vim::motion::change_line(self.editor.change_starts(), line, direction, 1);
         if let Some(row) = row {
             self.go_to_row(row, window, cx);
         }

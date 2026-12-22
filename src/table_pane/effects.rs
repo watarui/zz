@@ -9,10 +9,10 @@ use std::sync::Arc;
 use gpui_kit::{App, ClipboardItem, Context, Focusable as _, Window};
 use zz_core::app::table::{Caret, Draft, Reaction, SortJob, TableEffect, TableEvent, View};
 use zz_core::config::KeyStyle;
-use zz_core::next::text::VimText;
 use zz_core::sheet::follow::followed_row;
 use zz_core::text::{TextSource, common_prefix, floor_char_boundary};
 use zz_core::transform::edit::TextEdit;
+use zz_core::vim::text::VimText;
 
 use super::{Outcome, TableData, TablePane, TablePaneEffect};
 

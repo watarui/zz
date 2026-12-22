@@ -23,7 +23,7 @@
 //! # 入れないもの
 //!
 //! - Vim のキー: Action ではなく、タブの画面が先に横取りする（`text_tab::keys`）
-//! - Ex コマンドの一覧（`:w` など）: Core の `next::ex_catalog`。Vim の状態機械が解釈するもので、Action を送らない
+//! - Ex コマンドの一覧（`:w` など）: Core の `vim::ex_catalog`。Vim の状態機械が解釈するもので、Action を送らない
 //! - パレットの値で増える項目（列ごとの並べ替え・ほかのタブと比べる・文字コード・改行コード・言語）:
 //!   値の一覧から作る（`palette`）
 //! - メニューバーの最近使ったファイル（`OpenRecent { path }`）: ファイルごとに値を持つ Action なので `menu_bar` で作る
@@ -65,8 +65,8 @@ use zz_core::app::document::DocumentEvent;
 use zz_core::app::tabs::TabId;
 use zz_core::command::CommandId;
 use zz_core::config::AppConfig;
-use zz_core::next::keymap::{Leader, LeaderCommand};
-use zz_core::next::{Toggle, VimOption};
+use zz_core::vim::keymap::{Leader, LeaderCommand};
+use zz_core::vim::{Toggle, VimOption};
 
 // 表を短く書くため、キーの書き方と、タブの右クリックメニューでの見せ方の名前をそのまま使う
 use KeyNotation::{Exact, Linux, MacOs, PerOs, Primary, ViewToggle};

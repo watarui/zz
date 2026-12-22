@@ -31,7 +31,7 @@
 //!
 //! どれもカーソルの行と上の行の文字列から、行の中の置き換え（[`LineEdit`]）か開く行の頭を決める純粋関数。リストの
 //! 項目でなければ `None` を返し、呼び出し側はふつうの Enter・Tab・`o` `O` にする。Vim の Insert モードと `o` `O`
-//! （`next::insert`）と、Vim を使わないときの打鍵（`next::editor`）が同じものを使う。Neovim は filetype が markdown
+//! （`vim::insert`）と、Vim を使わないときの打鍵（`vim::editor`）が同じものを使う。Neovim は filetype が markdown
 //! でも `formatoptions` に `r` `o` を持たず、リストを続けない。これは zz が足すもの。
 
 use std::ops::Range;

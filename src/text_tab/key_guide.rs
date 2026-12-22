@@ -2,7 +2,7 @@
 //! F1 と `<Leader>?`（[`ToggleKeyGuide`]）では、待ちがなくてもすぐに、今の本文（テキスト・表・プレビュー）の基本の
 //! キーの一覧を同じ帯に出す。
 //!
-//! 何を並べるか・どれだけ間を空けるかは Core（`next::guide` と、表・プレビューのもの）が決める。ここは、待ちが
+//! 何を並べるか・どれだけ間を空けるかは Core（`vim::guide` と、表・プレビューのもの）が決める。ここは、待ちが
 //! 変わったらタイマーを掛け直し、切れたら帯を出すだけ。待ちを変える所が多い（キー・マウス・フォーカス・設定）ので、
 //! 描くときに見比べる。
 //!
@@ -20,8 +20,8 @@ use gpui_kit::{
 };
 use zz_core::command::CommandId;
 use zz_core::config::KeyStyle;
-use zz_core::next::guide::{self, KeyGuide};
-use zz_core::next::keymap::Lead;
+use zz_core::vim::guide::{self, KeyGuide};
+use zz_core::vim::keymap::Lead;
 
 use super::TextTab;
 use super::preview::Body;

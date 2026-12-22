@@ -24,9 +24,9 @@
 use std::ops::Range;
 
 use crate::i18n::Message;
-use crate::next::state::{CaseOptions, SearchReading};
-use crate::next::text::VimText;
-use crate::next::typed_search_pattern;
+use crate::vim::state::{CaseOptions, SearchReading};
+use crate::vim::text::VimText;
+use crate::vim::typed_search_pattern;
 
 use crate::pattern::match_marks::{self, MatchMark};
 use crate::pattern::{

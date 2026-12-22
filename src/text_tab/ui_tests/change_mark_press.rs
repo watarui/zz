@@ -15,7 +15,7 @@ use gpui_kit::{Entity, Modifiers, MouseButton, Pixels, Point, TestAppContext, Vi
 use zz_core::app::change_marks::{BaseSource, COMPUTE_DELAY, RowHalf};
 use zz_core::app::diff::LineKind;
 use zz_core::git::{Commit, FileStatus, GitInfo, Head};
-use zz_core::next::ModeKind;
+use zz_core::vim::ModeKind;
 
 use super::super::testing::{open_file_alone, open_window, selected_tab, vim_config};
 use super::super::{TextTab, TextTabEvent};

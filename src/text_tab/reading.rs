@@ -23,10 +23,10 @@ use zz_core::encoding::{DecodedFile, TextEncoding};
 use zz_core::i18n::Message;
 use zz_core::layout::scroll::Placement;
 use zz_core::message;
-use zz_core::next::ModeKind;
 use zz_core::prompt::Choices;
 use zz_core::syntax::Language;
 use zz_core::text::TextSource as _;
+use zz_core::vim::ModeKind;
 
 use super::{TextTab, TextTabEvent};
 use crate::host::{Answer, FileRead, LoadError, ReadAs};

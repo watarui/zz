@@ -6,9 +6,9 @@
 use gpui_kit::{ClipboardItem, Context, Window};
 use zz_core::app::document::{AfterSave, CloseCheck, DocumentEvent};
 use zz_core::layout::scroll::Placement;
-use zz_core::next::command::ScreenPosition;
-use zz_core::next::step::Effect;
-use zz_core::next::{AppRequest, VimOption};
+use zz_core::vim::command::ScreenPosition;
+use zz_core::vim::step::Effect;
+use zz_core::vim::{AppRequest, VimOption};
 
 use super::{ClipboardState, TextTab, TextTabEvent};
 use crate::notices::Shown;

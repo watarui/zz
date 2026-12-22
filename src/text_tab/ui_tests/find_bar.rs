@@ -14,7 +14,7 @@ use zz_core::app::document::LARGE_TEXT_BYTES;
 use zz_core::app::find::{BarState, COUNT_LIMIT};
 use zz_core::config::{AppConfig, KeyStyle};
 use zz_core::layout::view::MatchKind;
-use zz_core::next::ModeKind;
+use zz_core::vim::ModeKind;
 
 use super::super::TextTab;
 use super::super::testing::{open_window, selected_tab, summary, vim_config};

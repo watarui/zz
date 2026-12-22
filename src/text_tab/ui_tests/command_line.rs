@@ -11,7 +11,7 @@ use std::sync::Arc;
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 use zz_core::app::tabs::{Pin, Tab, TabId};
 use zz_core::layout::scroll::SoftWrap;
-use zz_core::next::ModeKind;
+use zz_core::vim::ModeKind;
 
 use super::super::testing::{open_window, selected_tab, summary, vim_config};
 use super::super::{TextTab, TextTabEvent};

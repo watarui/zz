@@ -15,7 +15,7 @@ use zz_core::app::save_method::{FailedStep, SaveMethod};
 use zz_core::app::status_notice::Severity;
 use zz_core::config::{AppConfig, FinalNewline, KeyStyle};
 use zz_core::i18n::Message;
-use zz_core::next::ModeKind;
+use zz_core::vim::ModeKind;
 
 use super::super::TextTab;
 use super::super::testing::{open_window, selected_tab, vim_config};

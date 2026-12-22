@@ -6,7 +6,7 @@ use gpui_kit::base::input::{Copy, Cut, SelectAll};
 use gpui_kit::{
     Entity, Modifiers, MouseButton, MouseDownEvent, TestAppContext, VisualTestContext, px,
 };
-use zz_core::next::ModeKind;
+use zz_core::vim::ModeKind;
 
 use super::super::TextTab;
 use super::super::testing::summary;

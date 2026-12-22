@@ -1,11 +1,11 @@
 //! OS の編集のキー（語ごとの移動・行頭まで消すなど）が、テキストの
 //! タブで Core に届くこと: Vim を切っているとき・Vim の Insert モード（Vim に渡るキーと渡らないキー）で当て、Normal
 //! モードでは当てず、読み取り専用なら止める。キーは動いている OS のもの（macOS と Linux で分ける）。表と当て方の
-//! 中身は Core のテスト（`next::editor::editing_keys_tests`）。
+//! 中身は Core のテスト（`vim::editor::editing_keys_tests`）。
 
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
-use zz_core::next::ModeKind;
 use zz_core::text::TextSource as _;
+use zz_core::vim::ModeKind;
 
 use super::super::TextTab;
 use super::super::testing::summary;

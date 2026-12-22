@@ -15,7 +15,7 @@ use gpui_kit::{
 };
 use zz_core::app::change_marks::{COMPUTE_DELAY, RowHalf};
 use zz_core::app::document::{Access, Document, KnownDisk};
-use zz_core::next::ModeKind;
+use zz_core::vim::ModeKind;
 
 use super::super::testing::vim_config;
 use super::super::{Opened, TextTab, TextTabEvent};

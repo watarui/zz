@@ -18,9 +18,9 @@
 
 use gpui_kit::{Context, Window};
 use zz_core::app::find::{FindEvent, VimSearchStep};
-use zz_core::next::command::CommandLineKind;
-use zz_core::next::state::Vim;
 use zz_core::pattern::Direction;
+use zz_core::vim::command::CommandLineKind;
+use zz_core::vim::state::Vim;
 
 use super::{TextTab, TextTabEvent};
 use crate::ex_palette::ExPaletteOwner;

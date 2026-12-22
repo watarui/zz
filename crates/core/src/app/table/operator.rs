@@ -2,8 +2,8 @@
 
 use super::sync::After;
 use super::{Caret, Mode, Notice, Selection, Shape, Step};
-use crate::next::command;
 use crate::sheet::{CellPos, edit};
+use crate::vim::command;
 
 /// これより多い行をヤンク・削除・貼り付けしたら知らせる（Vim の `report` と同じ）
 pub(super) const REPORT: usize = 2;

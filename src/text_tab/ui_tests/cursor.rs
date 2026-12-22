@@ -1,14 +1,14 @@
 //! カーソル: Visual の動く側の端に描くブロック・Vim を使わない選択の間の現在行・マウスで押した所（Visual を
 //! 抜けたあとの `gv`）・終わりの空の行・Vim のキーを通らない元に戻すのあとの位置。
 //!
-//! 元に戻したあとの位置のきまりそのものは Core の `next/tests/edits.rs`・`next/tests/against_nvim.rs`。
+//! 元に戻したあとの位置のきまりそのものは Core の `vim/tests/edits.rs`・`vim/tests/against_nvim.rs`。
 //! ここでは画面の入口（ショートカット・メニュー・検索バー・マウス）がそこへつながる
 //! ことを確かめる。
 
 use gpui_kit::base::input::Undo;
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 use zz_core::layout::view::CursorShape;
-use zz_core::next::ModeKind;
+use zz_core::vim::ModeKind;
 
 use super::super::TextTab;
 use super::super::testing::summary;

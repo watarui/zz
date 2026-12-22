@@ -13,9 +13,9 @@ use crate::command::CommandId;
 use crate::config::{KeysConfig, VimConfig};
 use crate::i18n::fill;
 use crate::key::VimKey;
-use crate::next::command::{Operator, VisualKind};
-use crate::next::ex_catalog::EX_COMMANDS;
-use crate::next::keymap::{self, Binding, Bound, Lead, Leader, Place, key_name};
+use crate::vim::command::{Operator, VisualKind};
+use crate::vim::ex_catalog::EX_COMMANDS;
+use crate::vim::keymap::{self, Binding, Bound, Lead, Leader, Place, key_name};
 
 /// アプリのショートカット 1 つ（Shell がコマンドの表と設定から作って渡す。Core は Action を知らない）
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -360,7 +360,7 @@ fn escape(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::next::keymap::LeaderCommand;
+    use crate::vim::keymap::LeaderCommand;
 
     fn shortcuts() -> Vec<AppCommandKeys> {
         vec![

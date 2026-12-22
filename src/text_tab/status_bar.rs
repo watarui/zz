@@ -26,8 +26,8 @@ use zz_core::app::selection_summary::Summary;
 use zz_core::app::status_notice::Severity;
 use zz_core::config::KeyStyle;
 use zz_core::layout::status_column::line_and_column;
-use zz_core::next::ModeKind;
 use zz_core::text::TextSource as _;
+use zz_core::vim::ModeKind;
 
 use super::TextTab;
 use crate::status_parts::{CountedAt, FileOp, Memo, Reopen, StatusBody};

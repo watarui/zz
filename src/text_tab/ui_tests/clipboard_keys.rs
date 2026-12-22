@@ -8,7 +8,7 @@
 use std::sync::Arc;
 
 use gpui_kit::TestAppContext;
-use zz_core::next::ModeKind;
+use zz_core::vim::ModeKind;
 
 use super::super::ClipboardState;
 use super::super::testing::{open_window, selected_tab, summary, vim_config};

@@ -1,6 +1,6 @@
 //! タブ 1 つ分の文書の付帯情報（場所・文字コード・言語・未保存か・表示の切り替え）の状態機械。
 //!
-//! テキスト本体は、画面のないエディタ（[`crate::next::editor::Editor`]）が持つ。ここではテキストの「付帯情報」だけを
+//! テキスト本体は、画面のないエディタ（[`crate::vim::editor::Editor`]）が持つ。ここではテキストの「付帯情報」だけを
 //! 持ち、テキストは [`TextSource`] で読む。
 //!
 //! 設計:
@@ -39,15 +39,15 @@ use crate::encoding::{
     DecodedFile, DefaultLineEndings, EncodeError, LineEnding, OriginalLineEndings, SaveLineEndings,
     TextEncoding,
 };
-use crate::next::keymap::{Keymap, Leader};
-use crate::next::state::{Settings, TabInput};
-use crate::next::{Overwrite, Toggle, VimOption};
 use crate::sheet::Delimiter;
 use crate::sheet::line_endings::{self, Judged};
 use crate::syntax::{Language, Languages};
 use crate::text::history::Revision;
 use crate::text::{EmptiedNewline, StringText, TextSource, floor_char_boundary, line_end};
 use crate::user_text::{UserPath, UserText};
+use crate::vim::keymap::{Keymap, Leader};
+use crate::vim::state::{Settings, TabInput};
+use crate::vim::{Overwrite, Toggle, VimOption};
 
 /// 文書の置き場所
 #[derive(Clone, PartialEq, Eq)]

@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 use zz_core::config::{AppConfig, KeyStyle};
-use zz_core::next::ModeKind;
+use zz_core::vim::ModeKind;
 
 use super::{
     act, file, input, open_path, open_with, palette_open, press, select_tab, selected_path, session,

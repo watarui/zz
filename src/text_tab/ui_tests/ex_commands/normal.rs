@@ -1,7 +1,7 @@
 //! `:norm` と `:g/…/norm`: キーは Core の画面のないエディタが押し、テキストのタブは結果を受ける
 
 use gpui_kit::{TestAppContext, VisualTestContext};
-use zz_core::next::ModeKind;
+use zz_core::vim::ModeKind;
 
 use super::super::super::testing::summary;
 use super::super::{mode, text};

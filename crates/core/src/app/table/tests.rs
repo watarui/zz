@@ -13,10 +13,10 @@ use proptest::prelude::*;
 use super::*;
 use crate::command::CommandId;
 use crate::key::{Key, Modifier, VimKey};
-use crate::next::keymap::{Binding, Leader, LeaderCommand, VIM};
 use crate::sheet::Delimiter;
 use crate::sheet::edit::{Order, SortKeys};
 use crate::sheet::filter::Filter;
+use crate::vim::keymap::{Binding, Leader, LeaderCommand, VIM};
 
 struct Harness {
     table: Table,

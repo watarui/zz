@@ -7,8 +7,8 @@ use super::motion::Motion;
 use super::sync::After;
 use super::{Caret, Draft, Mode, Pending, Settings, Step, TableEffect};
 use crate::key::{Key, KeyInput, Millis, Modifier};
-use crate::next::ESCAPE_TIMEOUT_MS;
 use crate::sheet::edit;
+use crate::vim::ESCAPE_TIMEOUT_MS;
 
 /// 入力欄を閉じたあとの行き先
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

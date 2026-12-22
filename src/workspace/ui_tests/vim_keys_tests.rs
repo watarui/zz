@@ -16,7 +16,7 @@ use std::sync::Arc;
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 use zz_core::app::find::BarState;
 use zz_core::config::{AppConfig, KeyStyle};
-use zz_core::next::ModeKind;
+use zz_core::vim::ModeKind;
 
 use super::{
     file, open_path, open_with, palette_open, selected, selected_document_text, selected_path,

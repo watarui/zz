@@ -75,7 +75,7 @@ impl Notice for DocumentNotice {
 }
 
 /// Vim の知らせ（Vim と同じ英語の文面のまま出す）
-impl Notice for zz_core::next::notice::Notice {
+impl Notice for zz_core::vim::notice::Notice {
     fn text(&self) -> String {
         self.to_string()
     }
@@ -326,11 +326,11 @@ mod tests {
         assert_eq!(DocumentNotice::Editable.severity(), Severity::Info);
         assert_eq!(DocumentNotice::Reloaded.severity(), Severity::Info);
         assert_eq!(
-            zz_core::next::notice::Notice::LinesYanked(3).severity(),
+            zz_core::vim::notice::Notice::LinesYanked(3).severity(),
             Severity::Info
         );
         assert_eq!(
-            zz_core::next::notice::Notice::MarkNotSet.severity(),
+            zz_core::vim::notice::Notice::MarkNotSet.severity(),
             Severity::Error
         );
     }
@@ -357,15 +357,13 @@ mod tests {
         assert_eq!(joined.kind(), "error");
 
         // テストのビルドは利用者の文字を見せるので、Debug の形に検索語が出る（伏せた形は場面の never_log で見る）
-        let not_found = Shown::of(&zz_core::next::notice::Notice::PatternNotFound(
-            "foo".into(),
-        ));
+        let not_found = Shown::of(&zz_core::vim::notice::Notice::PatternNotFound("foo".into()));
         assert_eq!(
             not_found.logged(),
             &Logged::Shape(r#"PatternNotFound("foo")"#.to_string())
         );
         assert_eq!(not_found.severity(), Severity::Error);
-        let no_comment = Shown::of(&zz_core::next::notice::Notice::NoLineComment);
+        let no_comment = Shown::of(&zz_core::vim::notice::Notice::NoLineComment);
         assert_eq!(
             no_comment.logged().to_string(),
             r#" template="This language has no line comment, so gc does nothing""#

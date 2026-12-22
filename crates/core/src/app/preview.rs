@@ -32,9 +32,9 @@ use std::borrow::Cow;
 
 use crate::command::CommandId;
 use crate::key::{Key, KeyInput, Modifier, Reaction, VimKey};
-use crate::next::guide::{self, GuideEntry, GuideSection, KeyGuide};
-use crate::next::keymap::{self, Leader};
 use crate::pattern::Direction;
+use crate::vim::guide::{self, GuideEntry, GuideSection, KeyGuide};
+use crate::vim::keymap::{self, Leader};
 
 /// 表（[`KEYS`]）での `<Leader>` の書き方
 pub const LEADER_KEY: &str = "<Leader>";
@@ -361,7 +361,7 @@ impl PreviewKeys {
 mod tests {
     use super::*;
     use crate::key::Millis;
-    use crate::next::keymap::LeaderCommand;
+    use crate::vim::keymap::LeaderCommand;
 
     fn key(key: Key) -> KeyInput {
         KeyInput::plain(key, Millis(0))

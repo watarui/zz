@@ -1,5 +1,5 @@
 //! `<Leader>`（既定は Space）のあとのキーでアプリのコマンドを呼ぶ。キーの読み方（Visual・回数・オペレータのあと・
-//! 別のキー）は Core のテスト（`next/parse/tests.rs` と表の `leader_runs_app_commands_in_the_table`）が確かめる。
+//! 別のキー）は Core のテスト（`vim/parse/tests.rs` と表の `leader_runs_app_commands_in_the_table`）が確かめる。
 //! 本文の Normal の `<Leader>/` は `find_bar.rs`。ここでは、表から呼んだコマンドがタブに届くことと、設定
 //! `vim.leader` がテキストのタブの Vim に届くことを確かめる。
 

@@ -12,7 +12,7 @@ use zz_core::app::screen::SCROLL_MARGIN;
 use zz_core::app::tabs::{Pin, Tab, TabId};
 use zz_core::config::{AppConfig, KeyStyle};
 use zz_core::layout::view::CursorShape;
-use zz_core::next::ModeKind;
+use zz_core::vim::ModeKind;
 
 use super::TextTab;
 use super::testing::{open_window, selected_tab, summary, vim_config};
@@ -1330,8 +1330,8 @@ fn view_toggles_change_how_the_text_tab_shows_the_text(cx: &mut TestAppContext) 
     cx.update(|window, cx| {
         tab.update(cx, |tab, cx| {
             let flip = DocumentEvent::SetOption(
-                zz_core::next::VimOption::LineNumbers,
-                zz_core::next::Toggle::Flip,
+                zz_core::vim::VimOption::LineNumbers,
+                zz_core::vim::Toggle::Flip,
             );
             tab.send_document(flip, window, cx);
         });

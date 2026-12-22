@@ -55,11 +55,11 @@ use zz_core::key::Millis;
 use zz_core::layout::gutter::LineNumbers;
 use zz_core::layout::scroll::SoftWrap;
 use zz_core::layout::view::{IndentGuides, Invisibles};
-use zz_core::next::ModeKind;
-use zz_core::next::TabRequest;
-use zz_core::next::editor::{Editing, Editor, Pressed, Taken};
 use zz_core::text::history::Revision;
 use zz_core::text::{RopeText, TextSource as _};
+use zz_core::vim::ModeKind;
+use zz_core::vim::TabRequest;
+use zz_core::vim::editor::{Editing, Editor, Pressed, Taken};
 
 use crate::find_bar::FindBarView;
 use crate::host::{Host, SessionText, TextVersion, WriteWatches};

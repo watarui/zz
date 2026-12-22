@@ -7,11 +7,11 @@ use std::ops::Range;
 
 use super::sync::After;
 use super::{Mode, Pending, Selection, Shape, Step, TableCommand, TableEffect, insert_at};
-use crate::next::command::PutSide;
 use crate::sheet::edit::SortKeys;
 use crate::sheet::sort_query::Sorted;
 use crate::sheet::{CellPos, Rect, Sheet, edit, sort_query};
 use crate::transform::edit::TextEdit;
+use crate::vim::command::PutSide;
 
 /// 行を並べ替える計算（鍵の読み取りと並べ替え）。どのスレッドで動かしてもよい
 #[derive(Debug, Clone, PartialEq, Eq)]
