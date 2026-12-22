@@ -283,6 +283,7 @@ const JUMP_MARK: &[GuideEntry] = &[
     entry("a-z", "Jump to a mark"),
     entry("' `", "Jump back to where you were"),
     entry("< >", "Start / end of the last selection"),
+    entry("^", "Where you last left Insert mode"),
 ];
 
 const RECORD: &[GuideEntry] = &[

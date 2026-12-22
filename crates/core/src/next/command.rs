@@ -402,6 +402,8 @@ pub enum MarkName {
     Context,
     /// `<`（Start）と `>`（End）: 直前の選択の始まりと終わり。飛ぶだけで、付けられない
     LastSelection(SelectionEnd),
+    /// `^`: 最後に打つモードを抜けた所（`gi` で入る所）。飛ぶだけで、付けられない
+    LastInsert,
 }
 
 impl MarkName {
@@ -413,6 +415,7 @@ impl MarkName {
             '\'' | '`' => Self::Context,
             '<' => Self::LastSelection(SelectionEnd::Start),
             '>' => Self::LastSelection(SelectionEnd::End),
+            '^' => Self::LastInsert,
             _ => return None,
         })
     }

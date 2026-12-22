@@ -131,6 +131,7 @@ impl Vim {
         let mark = match name {
             MarkName::Letter(letter) => self.memory.marks.letter(letter)?,
             MarkName::Context => self.memory.marks.context()?,
+            MarkName::LastInsert => self.memory.last_insert?,
             MarkName::LastSelection(end) => {
                 let last = self.memory.last_visual?;
                 let (start, finish) = if (last.anchor.line, last.anchor.column)

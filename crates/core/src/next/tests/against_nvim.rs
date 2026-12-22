@@ -783,7 +783,7 @@ const VISUAL_REGISTER_ACTIONS: &[&str] = &[
 ];
 /// 印を付ける・使うキー
 const MARK_KEYS: &[&str] = &[
-    "ma", "mb", "'a", "`a", "'b", "`b", "d'a", "y`a", "d`b", "g~'a",
+    "ma", "mb", "'a", "`a", "'b", "`b", "d'a", "y`a", "d`b", "g~'a", "`^", "'^", "d`^", "y'^",
 ];
 /// 直前の選択の `'<` `'>`
 const VISUAL_MARK_KEYS: &[&str] = &["vj<Esc>`<", "Vk<Esc>`>", "<C-v>jl<Esc>d`<", "v$<Esc>y'>"];

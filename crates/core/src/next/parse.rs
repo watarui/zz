@@ -392,7 +392,7 @@ impl Pending {
                 Some(name @ (MarkName::Letter(_) | MarkName::Context)) => {
                     self.complete(CommandKind::SetMark(name))
                 }
-                Some(MarkName::LastSelection(_)) | None => Parsed::Refused,
+                Some(MarkName::LastSelection(_) | MarkName::LastInsert) | None => Parsed::Refused,
             },
             CharCommand::JumpMark(jump) => MarkName::parse(ch).map_or(Parsed::Refused, |name| {
                 self.motion(Motion::Mark { name, jump })

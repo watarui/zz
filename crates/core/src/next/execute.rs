@@ -182,7 +182,7 @@ impl Vim {
         step
     }
 
-    /// `m{a-z}` `m'`（`m<` `m>` は表が受け付けない）
+    /// `m{a-z}` `m'`（`m<` `m>` `m^` は表が受け付けない）
     fn set_mark(&self, name: MarkName, text: &VimText<'_, RopeText>) -> Step {
         let mut step = Step::stay(self);
         let mark = Mark::at(text, self.cursor);
@@ -191,7 +191,7 @@ impl Vim {
             MarkName::Context => step
                 .remember
                 .extend([Remember::Context(mark), Remember::Jump(mark)]),
-            MarkName::LastSelection(_) => {}
+            MarkName::LastSelection(_) | MarkName::LastInsert => {}
         }
         step
     }

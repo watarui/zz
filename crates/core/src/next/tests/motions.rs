@@ -456,3 +456,15 @@ fn a_failed_gj_after_an_operator_changes_nothing() {
 fn a_counted_gj_past_the_last_row_stops_on_the_last_row() {
     assert_eq!(on_rows_of_four("|abcdef", "9gj"), "abcd|ef");
 }
+
+// 最後に打つモードを抜けた所の印（`` `^ `` `'^`）。抜けたときのカーソルの前ではなく、打ち終わった所を指す
+cases! {
+    last_insert_mark_goes_after_the_typed_text: "a|bc def\n  ghi jkl\nmno", "wiXY<Esc>gg`^" => "abc XY|def\n  ghi jkl\nmno";
+    last_insert_mark_with_a_quote_goes_to_the_line: "a|bc def\n  ghi jkl\nmno", "wiXY<Esc>G'^" => "|abc XYdef\n  ghi jkl\nmno";
+    last_insert_mark_at_the_line_end_stops_on_the_last_character: "a|bc def\n  ghi jkl\nmno", "jAXY<Esc>gg`^" => "abc def\n  ghi jklX|Y\nmno";
+    last_insert_mark_after_a_change: "a|bc def\n  ghi jkl\nmno", "wcwZ<Esc>G`^" => "abc |Z\n  ghi jkl\nmno";
+    last_insert_mark_after_an_operator: "a|bc def\n  ghi jkl\nmno", "jAXY<Esc>ggd`^" => "abc de|Y\nmno";
+    last_insert_mark_line_after_an_operator: "a|bc def\n  ghi jkl\nmno", "jAXY<Esc>ggd'^" => "mn|o";
+    last_insert_mark_in_visual: "a|bc def\n  ghi jkl\nmno", "jAXY<Esc>ggv`^d" => "abc de|mno";
+    last_insert_mark_cannot_be_set: "a|bc\ndef", "ix<Esc>jm^gg`^" => "ax|bc\ndef";
+}
