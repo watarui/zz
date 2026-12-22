@@ -541,6 +541,19 @@ fn visual_inner_bracket_without_an_outer_pair_fails() {
     assert_eq!(vim.selected_text(), "ab");
 }
 
+// 重ねる・選択を広げてから当てる（消した結果で確かめる）
+
+like_neovim! {
+    inner_bracket_from_a_selection_past_the_pair_takes_the_pair:
+        "f(a, (b|b), c)", "vlli(d" => "f(a, (|), c)", Some("bb");
+    inner_bracket_from_a_selection_on_the_closing_bracket:
+        "f(a, (b|b), c)", "vli(d" => "f(a, (|), c)", Some("bb");
+    inner_bracket_from_a_selection_starting_outside:
+        "f(a, (b|b), c)", "vhhi(d" => "f(|)", Some("a, (bb), c");
+    around_then_inner_bracket_without_an_outer_pair_fails:
+        "x (a|bc) y", "va(i(d" => "x | y", Some("(abc)");
+}
+
 // 括弧・タグは、選ぶ前の位置を `''` とジャンプリストに覚える
 
 #[test]

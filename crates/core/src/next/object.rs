@@ -416,8 +416,6 @@ impl Vim {
                     }
                     previous = Some(found);
                     if let Found::Chars { start, last, .. } = found
-                        && start <= lower
-                        && last >= upper
                         && (start < lower || last > upper)
                     {
                         return Some((
