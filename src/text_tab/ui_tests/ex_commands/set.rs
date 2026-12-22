@@ -66,6 +66,15 @@ fn set_tabstop_also_changes_the_shift_width(cx: &mut TestAppContext) {
     assert_eq!(text(&tab, cx), "  a\n");
 }
 
+/// 字下げの幅はタブの幅と同じ 1 つなので、`:set sw` は `:set ts` と同じに効く
+#[gpui_kit::test]
+fn set_shiftwidth_changes_the_shift_width(cx: &mut TestAppContext) {
+    let (_, tab, cx) = open(cx, "a\n");
+    keys(cx, ":set sw=2<enter>>>");
+    assert_eq!(text(&tab, cx), "  a\n");
+    assert_eq!(options(&tab, cx).tab_width.get(), 2);
+}
+
 /// このタブで決めたタブの幅は、設定ファイルを読み直しても保つ（折り返しなどの切り替えと同じ）
 #[gpui_kit::test]
 fn set_tabstop_survives_a_settings_reload(cx: &mut TestAppContext) {
