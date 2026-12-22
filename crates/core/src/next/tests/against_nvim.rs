@@ -211,8 +211,9 @@ enum Skip {
     /// 2 つの文字列の間（行頭から数えて偶数個の引用符のあとで、後ろにも引用符がある所）で引用符のテキストオブジェクト
     /// を当てる。zz は次の文字列を、Neovim は前の文字列の閉じ側から次の引用符までを選ぶ
     QuoteBetweenStrings,
-    /// 全角の文字かタブがある行にかかる矩形（Visual の矩形と、オペレータのあとの `Ctrl-V`、矩形で当てた変更の `.`）。zz は
-    /// 端にかかった文字を丸ごと含め、Neovim は空白に割る
+    /// 全角の文字かタブにかかる矩形（Visual の矩形。オペレータのあとの `Ctrl-V` と、矩形で当てた変更の `.` は、どこまで
+    /// 届くか分からないので、届きうる行に全角の文字かタブがあるとき）と、矩形のレジスタを貼る列が全角の文字かタブの
+    /// 途中に当たるとき。zz は端にかかった文字を丸ごと含め、Neovim は空白に割る
     BlockOverWideCharacters,
     /// 行のないテキスト（空のテキスト）での `p` `P`（Visual でも）と、空の 1 行だけのテキストか、すべての行を選んだ
     /// 行単位の Visual での `p` `P`（`.` で選び直したときも）。Neovim は行のないバッファ（すべての行を消したあと・Visual で選択を消したあと）に
@@ -4503,8 +4504,7 @@ fn block_over_wide_characters(vim: &Harness, command: &Command) -> bool {
     let wide = |first: usize, last: usize| wide_or_tab(vim, first, last);
     match (vim.vim.visual(), command.kind) {
         (Some(visual), _) if visual.kind == VisualKind::Block => {
-            let (anchor, head) = (text.line(visual.anchor), text.line(vim.vim.cursor));
-            wide(anchor.min(head), anchor.max(head))
+            block_touches_wide(vim, visual.anchor)
         }
         (
             None,
@@ -4513,8 +4513,62 @@ fn block_over_wide_characters(vim: &Harness, command: &Command) -> bool {
                 ..
             }),
         ) => wide(0, text.last_line()),
+        (None, CommandKind::Put(_)) => block_put_inside_wide(vim, command),
         _ => false,
     }
+}
+
+/// 角 `anchor` とカーソルの矩形の列に、全角の文字かタブがかかる（[`Skip::BlockOverWideCharacters`]）
+fn block_touches_wide(vim: &Harness, anchor: usize) -> bool {
+    let text = VimText::new(vim.buffer.text());
+    let tab_width = vim.vim.settings.tab_width;
+    let (left, right) = corner_columns(&text, anchor, vim.vim.cursor, tab_width);
+    let to_line_end = vim.vim.column == Some(DisplayColumn::End);
+    let (first, last) = (text.line(anchor), text.line(vim.vim.cursor));
+    (first.min(last)..=first.max(last))
+        .flat_map(|line| wide_columns(vim, line))
+        .any(|(start, end)| end > left && (to_line_end || start <= right))
+}
+
+/// 矩形のレジスタを貼る列（カーソルの文字の前か後ろ）が、貼る行のどれかで、全角の文字かタブの途中に当たる
+/// （[`Skip::BlockOverWideCharacters`]）
+fn block_put_inside_wide(vim: &Harness, command: &Command) -> bool {
+    let name = command.register.map_or('"', RegisterName::key);
+    let Some(register) = vim.vim.register(name) else {
+        return false;
+    };
+    if register.kind != RegisterKind::Blockwise {
+        return false;
+    }
+    let text = VimText::new(vim.buffer.text());
+    let tab_width = vim.vim.settings.tab_width;
+    let cursor = vim.vim.cursor;
+    let edges = [cursor, text.next(cursor)].map(|at| text.display_column(at, tab_width));
+    let first = text.line(cursor);
+    let last = (first + register.text.matches('\n').count()).min(text.last_line());
+    (first..=last)
+        .flat_map(|line| wide_columns(vim, line))
+        .any(|(start, end)| edges.iter().any(|&edge| start < edge && edge < end))
+}
+
+/// 行 `line` の全角の文字とタブのそれぞれが占める、始めの列と終わりの次の列
+fn wide_columns(vim: &Harness, line: usize) -> Vec<(usize, usize)> {
+    let text = VimText::new(vim.buffer.text());
+    let column = |at: usize| text.display_column(at, vim.vim.settings.tab_width);
+    let range = text.line_range(line);
+    text.substring(range.clone())
+        .char_indices()
+        .filter(|&(_, ch)| is_wide_or_tab(ch))
+        .map(|(at, ch)| {
+            let at = range.start + at;
+            (column(at), column(at + ch.len_utf8()))
+        })
+        .collect()
+}
+
+/// 全角の文字かタブ
+fn is_wide_or_tab(ch: char) -> bool {
+    ch == '\t' || unicode_width::UnicodeWidthChar::width(ch) == Some(2)
 }
 
 /// 行 `first` から `last` までに、全角の文字かタブがある（[`Skip::BlockOverWideCharacters`]
@@ -4523,7 +4577,7 @@ fn wide_or_tab(vim: &Harness, first: usize, last: usize) -> bool {
     let text = VimText::new(vim.buffer.text());
     text.substring(text.line_range(first).start..text.line_range(last).end)
         .chars()
-        .any(|ch| ch == '\t' || unicode_width::UnicodeWidthChar::width(ch) == Some(2))
+        .any(is_wide_or_tab)
 }
 
 /// 変更 `last` の選択を、行単位の Visual から作り直すか
@@ -4917,6 +4971,47 @@ fn a_failed_word_motion_at_the_line_end_in_ctrl_o() {
         skip_of("ab|cd\n{d\n", "jA<C-o>w<Up>x<Esc>"),
         Some(Skip::FailedMotion)
     );
+}
+
+/// 矩形がタブにかからなければ、同じ行の後ろにタブがあっても比べる（Neovim は要らない）
+#[test]
+fn a_block_beside_a_tab_is_compared() {
+    assert_eq!(skip_of("a|b\tc\nabc\td\n", "<C-v>jd"), None);
+    assert_eq!(
+        skip_of("a|b\tc\nabc\td\n", "<C-v>jld"),
+        Some(Skip::BlockOverWideCharacters)
+    );
+}
+
+/// 矩形のレジスタを、下の行のタブの途中の列に貼る（Neovim は要らない）
+#[test]
+fn a_block_put_inside_a_tab() {
+    assert_eq!(
+        skip_of("ab|cd\nabcd\nx\ty\n", "<C-v>jyj0lp"),
+        Some(Skip::BlockOverWideCharacters)
+    );
+}
+
+/// タブで字下げした行をずらさなければ、`>` を比べる（Neovim は要らない）
+#[test]
+fn a_shift_beside_a_tab_indented_line_is_compared() {
+    assert_eq!(skip_of("|ab\n\tcd\n", ">>"), None);
+}
+
+/// 選択の頭のタブに乗っただけなら比べ、そこからほかの行へ動いたら比べない（Neovim は要らない）
+#[test]
+fn a_tab_at_the_visual_head_matters_only_for_vertical_motions() {
+    assert_eq!(skip_of("a\t|bc\nabcdefgh\n", "vhd"), None);
+    assert_eq!(
+        skip_of("a\t|bc\nabcdefgh\n", "vhj"),
+        Some(Skip::TabAtVisualHead)
+    );
+}
+
+/// 字下げのない行に貼る、改行の隣に空白がない `".` は比べる（Neovim は要らない）
+#[test]
+fn a_dot_register_with_a_plain_newline_is_compared() {
+    assert_eq!(skip_of("|ab\n", "ix<CR>y<Esc>\".p"), None);
 }
 
 /// 見つからない `n` も、失敗したモーション（Neovim は要らない）
