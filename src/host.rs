@@ -2,7 +2,7 @@
 //!
 //! ウインドウ（[`crate::workspace::Workspace`]）とタブの画面（[`crate::text_tab::TextTab`]）は、
 //! ファイルを読み書きする・設定を読み書きする・セッションや最近使ったファイルを残す・git に尋ねる・
-//! ホームフォルダを知る・OS の通知を出す・端末の `zz` コマンドを入れる、をすべてこの trait 越しに頼む。
+//! ホームフォルダを知る・OS の通知を出す、をすべてこの trait 越しに頼む。
 //! 本物は [`Disk`]（ディスクに読み書きする）。
 //! テストでは記憶だけの実装を渡すので、見えないウインドウでタブやパレットを動かしても、
 //! 利用者の設定フォルダやデータフォルダには触らない。
@@ -10,7 +10,7 @@
 //! 1 つの trait にまとめたのは、差し替える単位が「本物の環境か、テストの環境か」の 1 つだけだから
 //! （ファイルだけ本物で設定は偽物、という組み合わせは要らない）。
 //!
-//! ファイルシステムに触る層（ファイル・セッション・設定ファイル・最近使ったもの・入力の記録・`zz` コマンド）は、このモジュールの下の非公開のモジュールに置く。画面のコードからはブロックする関数が
+//! ファイルシステムに触る層（ファイル・セッション・設定ファイル・最近使ったもの・入力の記録）は、このモジュールの下の非公開のモジュールに置く。画面のコードからはブロックする関数が
 //! 見えないので、呼ぶとコンパイルが通らない。画面のコードが使う型と、ファイルに触らない関数だけを、ここから
 //! 公開する。
 
@@ -43,7 +43,6 @@ mod file;
 mod io_worker;
 mod recent_store;
 mod session;
-mod zz_command;
 
 pub use config_file::{Loaded, UnusableReason, log_loaded};
 pub use definitions::Definitions;
@@ -54,7 +53,6 @@ pub use io_worker::{DataKind, JobKind};
 pub use session::{Session, SessionTab, SessionText, SessionTextRead, TextFile, TextVersion};
 #[cfg(test)]
 pub use session::{TextRef, kept_text_path};
-pub use zz_command::{Installed, NotInstalled};
 
 /// 画面が外界に頼むこと。裏のスレッド（セッションの書き出し）からも呼ぶので `Send + Sync`
 pub trait Host: Send + Sync {
@@ -315,12 +313,6 @@ pub trait Host: Send + Sync {
 
     /// ホームフォルダ（`$HOME`）。決まっていなければ `None`
     fn home_dir(&self) -> Option<PathBuf>;
-
-    /// 端末から zz を開く `zz` コマンドを入れる（パレットの「シェルコマンドを入れる」）。macOS は
-    /// `/usr/local/bin/zz` にこの実行ファイルへのリンクを置き（書けなければ OS の管理者のパスワードのダイアログを
-    /// 出す）、Linux はパッケージが入れているので何もしない（[`zz_command`]）。入れなかったら、取り消したのか
-    /// 知らせる文か
-    fn install_zz_command(&self) -> HostFuture<Result<Installed, NotInstalled>>;
 }
 
 /// 外界の結果を待つ Future。画面のスレッドで待つ（`Send` でなくてよい）
@@ -730,11 +722,6 @@ impl Host for Disk {
 
     fn home_dir(&self) -> Option<PathBuf> {
         crate::paths::home()
-    }
-
-    /// 裏のスレッドで入れる（管理者のパスワードのダイアログに答えるまで、画面を止めない）
-    fn install_zz_command(&self) -> HostFuture<Result<Installed, NotInstalled>> {
-        Box::pin(smol::unblock(zz_command::install))
     }
 }
 

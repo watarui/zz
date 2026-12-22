@@ -577,7 +577,6 @@ const FILESYSTEM_ALLOWED: &[(&str, &str)] = &[
         "src/host/recent_store.rs",
         "最近使ったファイルとコマンドを読み書きする",
     ),
-    ("src/host/zz_command.rs", "端末の zz コマンドのリンクを置く"),
     (
         "src/handoff/listen.rs",
         "起動と終了のときに、受け口のソケットと錠のファイルを作る・消す",

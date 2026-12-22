@@ -88,7 +88,6 @@ mod tab_slot;
 #[cfg(test)]
 mod ui_tests;
 mod write_all;
-mod zz_command;
 
 use double_shift::DoubleShiftWatch;
 use huge_line::{HugeLineQueue, Opening};
@@ -2148,7 +2147,6 @@ impl Workspace {
             .on_action(cx.listener(|this, _: &actions::ShowKeys, window, cx| {
                 this.open_keys(window, cx);
             }))
-            .on_action(cx.listener(Self::install_zz_command))
             .on_action(cx.listener(|this, _: &OpenThemesFolder, _, cx| {
                 this.open_folder(crate::paths::themes_dir(), cx);
             }))

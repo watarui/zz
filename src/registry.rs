@@ -812,17 +812,6 @@ pub fn commands() -> Vec<CommandRow> {
                 &["keybindings shortcuts keymap vim cheat sheet help"],
             )
             .menu_as_palette(MenuGroup::Help),
-        // 端末から zz を開く `zz` コマンドを入れる（macOS。Linux はパッケージが入れている）。入口はパレットだけ
-        command(
-            CommandId::InstallShellCommand,
-            crate::actions::InstallShellCommand,
-        )
-        .palette(
-            PaletteGroup::Workspace,
-            "zz: install shell command",
-            "Install Shell Command",
-            &["cli path terminal"],
-        ),
         command(CommandId::OpenThemesFolder, OpenThemesFolder)
             .palette(
                 PaletteGroup::Workspace,
