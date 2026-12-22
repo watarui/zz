@@ -32,11 +32,6 @@ pub mod syntax;
 pub mod text;
 pub mod transform;
 pub mod user_text;
-#[expect(
-    unused_imports,
-    reason = "表のキーガイドが書き直した Vim（`next`）のものを使うようになり、`guide::overview` を外へ出す行が余った。古い Vim は消すまで変えない"
-)]
-pub mod vim;
 
 #[cfg(any(test, feature = "test-support"))]
 pub mod layering;

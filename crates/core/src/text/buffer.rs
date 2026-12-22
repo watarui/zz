@@ -504,14 +504,6 @@ impl TextBuffer {
         std::mem::replace(&mut self.changes, TextChanges::Each(Vec::new()))
     }
 
-    /// 履歴の外でテキストを置き換える（テストが、Vim の外で変わったテキストを作る）。選択は丸め直す
-    #[cfg(test)]
-    pub(crate) fn set_text_unrecorded(&mut self, text: &str) {
-        self.text = RopeText::new(text);
-        self.selections = self.selections.clamped(&self.text);
-        self.generation = self.generation.wrapping_add(1);
-    }
-
     /// 変換中なら、今の変換中の文字で確定する
     fn finish_composition(&mut self) {
         if let Some(composition) = &self.composition {

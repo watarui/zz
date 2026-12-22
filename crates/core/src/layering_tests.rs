@@ -15,7 +15,7 @@ use crate::layering::{code_only, crate_references, declared_modules};
 const LAYERS: &[&[&str]] = &[
     // 利用者の文字を包む型（ほかのモジュールを使わない。Event と Effect の欄に使うので、どの層からも使えるよう一番下に置く）
     &["user_text"],
-    // 土台（利用者の文字の型だけを使う）。`mode` はステータスバーに出すモード（外からは `vim::ModeKind`）、
+    // 土台（利用者の文字の型だけを使う）。`mode` はステータスバーに出すモード（外からは `next::ModeKind`）、
     // `key` は Vim と表が共に使うキーの語彙、`real_path` はリンクを解いたパスの組み立て
     &[
         "text",
@@ -38,8 +38,8 @@ const LAYERS: &[&[&str]] = &[
     &["sheet"],
     // 言語の定義と色分け（CSV / TSV の区切りは表と同じものを使う）
     &["syntax"],
-    // Vim の状態機械（`next` は書き直している Vim。古い `vim` と互いに使わない）
-    &["vim", "next"],
+    // Vim の状態機械と、画面のないエディタ
+    &["next"],
     // 機能ごとの状態機械
     &["app"],
 ];

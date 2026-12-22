@@ -16,9 +16,8 @@
 //!   Enter も振り直さない。[`Lists::open_above`]）
 //!
 //! `o` `O` は、中身のない項目の上では印を入れない（ふつうの `o` `O`）。そこで Enter を打てばリストを終えるので、
-//! 中身のない項目をもう 1 つ増やさない。打った行は変えない（`o` `O` は今の行に触らない）。回数付き（`3o`）なら、
-//! 開いた項目の下に、前の項目の行末で Enter を打ったときと同じ印で回数の分だけ続ける（[`Lists::next_item`]。中身を
-//! 打たなくても続ける。Neovim の回数付きの `o` は、打った文字列を改行のあとに打ち直す）。
+//! 中身のない項目をもう 1 つ増やさない。打った行は変えない（`o` `O` は今の行に触らない）。回数付き（`3o`）の残りの分は、
+//! Vim が開いた項目の行末で Enter を打って続ける（Neovim の回数付きの `o` は、打った文字列を改行のあとに打ち直す）。
 //!
 //! Markdown の仕様では、子の項目は親の中身の始まりの列から下げる。字下げの幅の設定（既定 4）で下げると `- ` の下が
 //! 2 つ余計に下がるので、Tab と Shift-Tab はリストの形に合わせる。ただし字下げにタブ文字のある項目は、今までどおり
@@ -32,8 +31,8 @@
 //!
 //! どれもカーソルの行と上の行の文字列から、行の中の置き換え（[`LineEdit`]）か開く行の頭を決める純粋関数。リストの
 //! 項目でなければ `None` を返し、呼び出し側はふつうの Enter・Tab・`o` `O` にする。Vim の Insert モードと `o` `O`
-//! （`vim::engine`）と、Vim を使わないときの Shell が同じものを使う。Neovim は filetype が markdown でも
-//! `formatoptions` に `r` `o` を持たず、リストを続けない。これは zz が足すもの。
+//! （`next::insert`）と、Vim を使わないときの打鍵（`next::editor`）が同じものを使う。Neovim は filetype が markdown
+//! でも `formatoptions` に `r` `o` を持たず、リストを続けない。これは zz が足すもの。
 
 use std::ops::Range;
 
@@ -169,22 +168,6 @@ impl Lists {
     pub fn open_above(self, line: &str) -> Option<String> {
         let item = self.item(line).filter(|item| !item.is_empty(line))?;
         Some(item.prefix(item.marker))
-    }
-
-    /// 回数付きの `o` `O`（`3o`）で、開いた項目の下に足す項目の頭: `line` の行末で Enter を打ったときに続ける項目と
-    /// 同じ。中身のない項目でも続ける（回数の分だけ項目を開く）。項目の行でなければ `None`
-    #[must_use]
-    pub fn next_item<A, B>(
-        self,
-        line: &str,
-        around: Around<A, B>,
-        width: TabWidth,
-    ) -> Option<String>
-    where
-        A: IntoIterator<Item: AsRef<str>>,
-        B: IntoIterator<Item: AsRef<str>>,
-    {
-        Some(self.item(line)?.next_prefix(around, width))
     }
 
     /// `line` で Tab（[`Depth::Deeper`]）/ Shift-Tab（[`Depth::Shallower`]）を打った: 項目の字下げを、上の行
@@ -859,23 +842,6 @@ mod tests {
         };
         assert_eq!(Lists::Off.open_below("- foo", nothing, WIDTH), None);
         assert_eq!(Lists::Off.open_above("- foo"), None);
-    }
-
-    /// 回数付きの `o` `O` の続きは、中身のない項目からも続ける
-    #[test]
-    fn next_item_continues_even_an_empty_item() {
-        let next = |line: &str| {
-            let nothing = Around {
-                above: [""; 0],
-                below: [""; 0],
-            };
-            Lists::Markdown.next_item(line, nothing, WIDTH)
-        };
-        assert_eq!(next("- ").as_deref(), Some("- "));
-        assert_eq!(next("  3. ").as_deref(), Some("  4. "));
-        assert_eq!(next("- [x] ").as_deref(), Some("- [ ] "));
-        assert_eq!(next("- a").as_deref(), Some("- "));
-        assert_eq!(next("foo"), None);
     }
 
     /// Tab: 上の兄弟の中身の始まりまで下げて、その子にする（`- ` の下は 2、`1. ` の下は 3、`10. ` の下は 4）

@@ -1,7 +1,7 @@
 //! 検索の一致の塗り分け: 今いる一致（濃く塗る）と、ほかの一致。
 //!
 //! どれを「今いる一致」にするかは、ここと呼び出し側の状態機械が決める（Vim の検索は
-//! `vim::SearchHighlight::marks`、検索・置換バーは `app::find::FindBar::marks`）。画面は返った [`MatchMark`] を、
+//! `next::SearchHighlight::marks`、検索・置換バーは `app::find::FindBar::marks`）。画面は返った [`MatchMark`] を、
 //! 種類ごとの色でそのまま塗る。
 //!
 //! 範囲はすべてテキスト全体の UTF-8 のバイトオフセット。
