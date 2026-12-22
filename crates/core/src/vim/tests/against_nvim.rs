@@ -109,6 +109,7 @@
 //!
 //! - マクロの中で、コマンドラインを Esc で閉じる（[`Skip::EscapeOnCommandLineInMacro`]）
 //! - `Ctrl-O` のあとの検索が、オフセットで最後の行の行末へ出る（[`Skip::SearchPastTheEndInCtrlO`]）
+//! - `Ctrl-O` のあとのマクロが、途中で失敗して止まる（[`Skip::FailedMacroInCtrlO`]）
 //! - 1 つの入力で、`Ctrl-O` のあとに `".` を貼り、もう一度 `Ctrl-O` を打ったあとの `".`
 //!   （[`Skip::DotRegisterAfterPutInCtrlO`]）
 //! - 打つモードで編集のキーを打ったあとの `".`（[`Skip::EditingKeyInDotRegister`]）と、自動の字下げのあとの
@@ -353,6 +354,9 @@ enum Skip {
     /// `Ctrl-O` のあとの `.`（`Ctrl-O` のあとに流すマクロの中も）で、`Ctrl-O` が今の入力を直前の変更として覚え
     /// 直していたとき。zz は区切った今の入力をくり返し（2b で決めた違い）、Neovim は `Ctrl-O` の前の変更をくり返す
     DotInCtrlO,
+    /// `Ctrl-O` のあとに流したマクロが、中のコマンド（一致のない検索や `fz` など）の失敗で止まる。Neovim は
+    /// 打つモードに戻らずに Normal に残り、zz は打つモードに戻る（仮）
+    FailedMacroInCtrlO,
     /// `Ctrl-O` のあとのオペレータ（`x` `dd` `Vd` など）で、カーソルが行の最後の文字に止まり、オペレータの前に
     /// 保っていた列がそれより右にある。Neovim はオペレータのあとも保ちたい列を残し、入り直すときに行末へ動く。
     /// zz はオペレータで保ちたい列を消し、カーソルの所に入り直す（写さないと決めた Neovim の細かい動き）
@@ -568,6 +572,7 @@ impl Skip {
         Self::UndoAfterCut,
         Self::VisualLinePlayAcrossModes,
         Self::DotInCtrlO,
+        Self::FailedMacroInCtrlO,
         Self::ColumnAfterOperatorInCtrlO,
         Self::BlankPastedAfterAutoIndent,
         Self::EditingKeyInDotRegister,
@@ -3796,6 +3801,13 @@ impl Watch {
     /// [`Skip::JumpAfterMovedLines`] [`Skip::MarkAfterCharwiseJoin`]）
     fn after_kinds(&mut self, vim: &Harness, command: &Command, before: &Before) {
         self.note(
+            Skip::FailedMacroInCtrlO,
+            before.paused
+                && vim.last == Taken::Failed
+                && matches!(command.kind, CommandKind::Play(_))
+                && macro_has_keys(vim),
+        );
+        self.note(
             Skip::WidenedObjectDetails,
             widens_in_detail(vim, command, before),
         );
@@ -4115,6 +4127,15 @@ fn last_lines_deleted(before: &str, after: &str) -> bool {
     before
         .strip_prefix(after.trim_end_matches('\n'))
         .is_some_and(|deleted| deleted.trim_end_matches('\n').contains('\n'))
+}
+
+/// 最後に流したマクロに、キーが入っている（空なら、マクロの中ではなく `@` が失敗する）
+fn macro_has_keys(vim: &Harness) -> bool {
+    let memory = &vim.vim.memory;
+    memory
+        .last_macro
+        .and_then(|name| memory.macros.get(&name))
+        .is_some_and(|keys| !keys.is_empty())
 }
 
 /// コマンドが動く先の印
@@ -4949,6 +4970,11 @@ const SKIP_CASES: &[(Skip, &str, &str)] = &[
         "<C-v>jI<BS>y<Esc>",
     ),
     (Skip::DotInCtrlO, "|abc def\n", "xiy<C-o>.z<Esc>"),
+    (
+        Skip::FailedMacroInCtrlO,
+        "a|bc\n",
+        "qq/<CR>qaxy<C-o>@q<C-w><Esc>",
+    ),
     (Skip::ColumnAfterOperatorInCtrlO, "a|bc\n", "a<C-o>x<Esc>"),
     (Skip::BlankPastedAfterAutoIndent, "|ab \n", "d$o<C-r>-<Esc>"),
     (Skip::EditingKeyInDotRegister, "a|b\n", "ix<C-w>y<Esc>\".p"),
