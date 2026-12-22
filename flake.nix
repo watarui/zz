@@ -13,12 +13,14 @@
   outputs =
     { nixpkgs, rust-overlay, ... }:
     let
-      systems = [
+      linux = [
         "x86_64-linux"
         "aarch64-linux"
       ];
-      forAll =
-        f:
+      # macOS（Apple シリコン）はパッケージだけ。開発は rustup で動かす（`./x`）ので、devShell は Linux だけにある
+      darwin = [ "aarch64-darwin" ];
+      forSystems =
+        systems: f:
         nixpkgs.lib.genAttrs systems (
           system:
           f (
@@ -91,9 +93,84 @@
             cp -r bin lib share $out/
           '';
         };
+
+      # Linux のパッケージだけの分
+      linuxPackage = pkgs: {
+        nativeBuildInputs = with pkgs; [
+          pkg-config
+          makeWrapper
+        ];
+        buildInputs = buildLibs pkgs;
+        # アプリの一覧に出すための .desktop とアイコン
+        postInstall = ''
+          install -Dm644 bundle/zz.desktop $out/share/applications/zz.desktop
+          install -Dm644 bundle/zz.svg $out/share/icons/hicolor/scalable/apps/zz.svg
+        '';
+        postFixup = ''
+          wrapProgram $out/bin/zz --prefix LD_LIBRARY_PATH : ${pkgs.lib.makeLibraryPath (runtimeLibs pkgs)}
+        '';
+      };
+
+      # macOS のアイコン。絵は bundle/zz.svg だけを持ち、.icns はここで作る。大きさと形式は macOS の `iconutil` が
+      # 作るものと同じ（16〜512 の 1 倍と 2 倍。16 と 32 の 1 倍は PNG でなく ARGB）
+      icns =
+        pkgs:
+        pkgs.runCommand "zz.icns"
+          {
+            nativeBuildInputs = [
+              pkgs.resvg
+              pkgs.python3Packages.icnsutil
+            ];
+          }
+          ''
+            for size in 16 32 128 256 512; do
+              resvg --width $size --height $size ${./bundle/zz.svg} icon_''${size}x$size.png
+              resvg --width $((size * 2)) --height $((size * 2)) ${./bundle/zz.svg} icon_''${size}x$size@2x.png
+            done
+            for size in 16 32; do
+              icnsutil convert icon_''${size}x$size.argb icon_''${size}x$size.png
+              rm icon_''${size}x$size.png
+            done
+            icnsutil compose $out icon_*
+          '';
+
+      # macOS のパッケージだけの分: `Applications/zz.app` と、その中の zz を起動する `bin/zz`
+      darwinPackage = pkgs: {
+        nativeBuildInputs = with pkgs; [
+          makeBinaryWrapper
+          rcodesign
+          removeReferencesTo
+        ];
+        # AppKit は、リンクした SDK の版で見た目と動きを変える。Xcode の新しい SDK で作った zz とそろえる。
+        # Metal のシェーダーは gpui-kit が実行時にコンパイルするので、Xcode の `metal` は要らない
+        buildInputs = [ pkgs.apple-sdk_26 ];
+        # GPUI の macOS の crate（gpui_platform_apple）の build.rs は、隣のフォルダ `../gpui/src` からシェーダーの型を読む。
+        # Nix が並べる依存のフォルダは名前に版が付く（`gpui-0.3.0`）ので、版のない名前で src だけを見せる
+        # （Cargo.toml のないフォルダは、cargo が依存として読まない）
+        postPatch = ''
+          mkdir $cargoDepsCopy/gpui
+          ln -s $cargoDepsCopy/gpui-[0-9]*/src $cargoDepsCopy/gpui/src
+        '';
+        # `bin/zz` は、シンボリックリンクでなく、.app の中の zz を起動する小さな実行ファイルにする。macOS では、リンク
+        # 越しに起動した実行ファイルの場所はリンクの場所になり、アプリの識別子（Info.plist）が付かない
+        postInstall = ''
+          contents=$out/Applications/zz.app/Contents
+          mkdir -p $contents/MacOS $contents/Resources
+          mv $out/bin/zz $contents/MacOS/zz
+          substitute bundle/Info.plist $contents/Info.plist --replace-fail __VERSION__ $version
+          cp ${icns pkgs} $contents/Resources/zz.icns
+          makeWrapper $contents/MacOS/zz $out/bin/zz
+        '';
+        # 実行ファイルに入った標準ライブラリのソースのパス（panic の位置）を消す。残すと、zz を入れた機械に Rust の
+        # ツールチェーンまで入る。アドホック署名（公証はしない）は、実行ファイルを書き換え終えてから .app 全体へ付ける
+        postFixup = ''
+          remove-references-to -t ${toolchain pkgs} $out/Applications/zz.app/Contents/MacOS/zz
+          rcodesign sign $out/Applications/zz.app
+        '';
+      };
     in
     {
-      packages = forAll (
+      packages = forSystems (linux ++ darwin) (
         pkgs:
         let
           rustPlatform = pkgs.makeRustPlatform {
@@ -102,37 +179,27 @@
           };
         in
         {
-          default = rustPlatform.buildRustPackage {
-            pname = "zz";
-            # 版は Cargo.toml だけに書く
-            version = (pkgs.lib.importTOML ./Cargo.toml).package.version;
-            src = ./.;
-            cargoLock.lockFile = ./Cargo.lock;
-            # 配布物を作る道具（xtask）は入れない
-            cargoBuildFlags = [
-              "--package"
-              "zz"
-            ];
-            nativeBuildInputs = with pkgs; [
-              pkg-config
-              makeWrapper
-            ];
-            buildInputs = buildLibs pkgs;
-            # テストは CI（devShell の中の cargo test）で動かす。パッケージを作るときにもう一度コンパイルしない
-            doCheck = false;
-            # アプリの一覧に出すための .desktop とアイコン
-            postInstall = ''
-              install -Dm644 bundle/zz.desktop $out/share/applications/zz.desktop
-              install -Dm644 bundle/zz.svg $out/share/icons/hicolor/scalable/apps/zz.svg
-            '';
-            postFixup = ''
-              wrapProgram $out/bin/zz --prefix LD_LIBRARY_PATH : ${pkgs.lib.makeLibraryPath (runtimeLibs pkgs)}
-            '';
-          };
+          default = rustPlatform.buildRustPackage (
+            {
+              pname = "zz";
+              # 版は Cargo.toml だけに書く
+              version = (pkgs.lib.importTOML ./Cargo.toml).package.version;
+              src = ./.;
+              cargoLock.lockFile = ./Cargo.lock;
+              # 配布物を作る道具（xtask）は入れない
+              cargoBuildFlags = [
+                "--package"
+                "zz"
+              ];
+              # テストは CI（devShell の中の cargo test）で動かす。パッケージを作るときにもう一度コンパイルしない
+              doCheck = false;
+            }
+            // (if pkgs.stdenv.hostPlatform.isDarwin then darwinPackage pkgs else linuxPackage pkgs)
+          );
         }
       );
 
-      devShells = forAll (pkgs: {
+      devShells = forSystems linux (pkgs: {
         default = pkgs.mkShell {
           packages = [
             (devToolchain pkgs)
@@ -182,6 +249,6 @@
         };
       });
 
-      formatter = forAll (pkgs: pkgs.nixfmt);
+      formatter = forSystems (linux ++ darwin) (pkgs: pkgs.nixfmt);
     };
 }
