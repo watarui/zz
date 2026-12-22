@@ -2,7 +2,7 @@
 //! キーのログの行。
 //!
 //! 外界は記憶だけの [`MemoryHost`]。外部コマンドは動かさず、結果はテストが渡す。届いた行の当て方と `:norm` の
-//! キーの押し方そのものは、Core のテスト（`next/editor/incoming_tests.rs`・`normal_tests.rs`）が確かめる。
+//! キーの押し方そのものは、Core のテスト（`next/editor/incoming_tests.rs`・`next/tests/ex.rs`）が確かめる。
 //! テキストを変える入口が読み取り専用のタブで止まることは、入口の表（`read_only_entries`）で確かめる。
 
 mod external;
