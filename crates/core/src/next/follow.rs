@@ -16,8 +16,7 @@ use crate::text::{RopeText, Selection, Selections};
 /// 入力を `Ctrl-O` と同じに区切って Visual にし、Visual を抜けたら入り直す（Neovim の Insert の中の選択と同じ）。
 ///
 /// 打つモードの `Ctrl-O` のあと（打つモードの間に作った選択も）で、選択が空になったら、そこで打つモードに入り直す。
-/// ほかのモードでは、選択が空なら Normal、空でなければ Visual にする。テキストの全部を頭から終わりへ選んだなら、全部
-/// の行の行単位の Visual（`ggVG` と同じ）。Visual の中なら、抜ける前の選択を `gv` のために覚える（Neovim でクリックして抜けた
+/// ほかのモードでは、選択が空なら Normal、空でなければ文字単位の Visual にする。Visual の中なら、抜ける前の選択を `gv` のために覚える（Neovim でクリックして抜けた
 /// ときと同じ）
 pub(super) fn followed(vim: &Vim, text: &RopeText, selections: &Selections) -> Step {
     let text = VimText::new(text);
@@ -70,17 +69,17 @@ pub(super) fn followed(vim: &Vim, text: &RopeText, selections: &Selections) -> S
 /// 空でない選択を、Visual の選択と動く側の端にする（動く側の端は選択の最後の文字。選択は終わりの文字を含まない）。
 /// 空なら `None`
 fn visual_of(text: &VimText<'_, RopeText>, selection: Selection) -> Option<(Visual, usize)> {
-    let visual = |kind, anchor| Visual { kind, anchor };
+    let visual = |anchor| Visual {
+        kind: VisualKind::Char,
+        anchor,
+    };
     if selection.is_empty() {
         None
-    } else if selection.anchor() == 0 && selection.head() >= text.content_end() {
-        let head = text.line_range(text.last_line()).start;
-        Some((visual(VisualKind::Line, 0), head))
     } else if selection.head() >= selection.anchor() {
         let head = text.previous(selection.head());
-        Some((visual(VisualKind::Char, selection.anchor()), head))
+        Some((visual(selection.anchor()), head))
     } else {
         let anchor = text.previous(selection.anchor());
-        Some((visual(VisualKind::Char, anchor), selection.head()))
+        Some((visual(anchor), selection.head()))
     }
 }

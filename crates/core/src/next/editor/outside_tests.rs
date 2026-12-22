@@ -23,7 +23,7 @@ fn selecting_a_range_enters_visual_mode() {
     assert_eq!(editor.selection(), 1..4);
 }
 
-/// 下から上へ全部を選んでも、カーソルは選んだ先の頭にある（行単位の Visual にするのは、頭から終わりへ選んだとき）
+/// 下から上へ全部を選んでも、カーソルは選んだ先の頭にある
 #[test]
 fn selecting_everything_backward_keeps_the_cursor_at_the_start() {
     let mut editor = editor("|abc\ndef\n");
@@ -31,6 +31,15 @@ fn selecting_everything_backward_keeps_the_cursor_at_the_start() {
     assert_eq!(editor.mode(), ModeKind::Visual);
     assert_eq!(editor.shown_cursor(), 0);
     assert_eq!(editor.selection(), 0..8);
+}
+
+/// 頭から終わりへ全部を選んでも、文字単位のまま（コピーに終わりの改行を入れない）
+#[test]
+fn selecting_everything_forward_stays_characterwise() {
+    let mut editor = editor("|abc\ndef\n");
+    editor.select(&one(0, 7));
+    assert_eq!(editor.mode(), ModeKind::Visual);
+    assert_eq!(editor.selection(), 0..7);
 }
 
 /// もう同じ範囲を文字単位で選んでいても、行単位にする（`d` でテキストが空になる）

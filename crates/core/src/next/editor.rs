@@ -564,6 +564,9 @@ impl Editor {
         let mut requests = self.finish_composition(Millis::default());
         let all = Selection::new(0, self.text().len());
         requests.extend(self.place(&Selections::single(all)));
+        if let Keys::Vim(vim) = &mut self.keys {
+            vim.select_all_lines(&mut self.buffer);
+        }
         requests
     }
 

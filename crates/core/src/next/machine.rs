@@ -18,7 +18,7 @@
 
 use std::ops::Range;
 
-use super::command::{Command, CommandLineKind, RegisterName};
+use super::command::{Command, CommandLineKind, RegisterName, VisualKind};
 use super::command_line::{cancelled, changed, ex, keyed, recorded_keys, submitted};
 use super::ex::AppRequest;
 use super::execute::{escape, execute};
@@ -706,6 +706,20 @@ impl Vim {
             let text = VimText::new(buffer.text());
             self.memory.reselect = sized(&text, visual, self.cursor, None, self.settings.tab_width);
         }
+        self.show(buffer);
+    }
+
+    /// 全部の行を行単位の Visual で選ぶ（`ggVG` と同じ）。`buffer` で全部を選んで [`Self::follow`] したあとに
+    /// 呼ぶ。空のテキストなら、選ぶものがないので Visual にしない
+    pub(super) fn select_all_lines(&mut self, buffer: &mut TextBuffer) {
+        let Mode::Visual(visual) = &mut self.mode else {
+            return;
+        };
+        visual.kind = VisualKind::Line;
+        let visual = *visual;
+        let text = VimText::new(buffer.text());
+        self.cursor = text.line_range(text.last_line()).start;
+        self.memory.reselect = sized(&text, visual, self.cursor, None, self.settings.tab_width);
         self.show(buffer);
     }
 

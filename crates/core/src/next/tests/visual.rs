@@ -208,16 +208,6 @@ fn a_click_leaves_a_block_and_gv_brings_it_back() {
     assert_eq!(vim.marked(), "\nab\nc|d");
 }
 
-/// すべてを選ぶと、全部の行の行単位の Visual（`ggVG` と同じ）
-#[test]
-fn selecting_everything_enters_visual_line() {
-    let mut vim = Harness::new("|ab\ncd\n");
-    vim.select(0, 6);
-    assert_eq!(vim.mode(), ModeKind::VisualLine);
-    vim.keys("d");
-    assert_eq!(vim.marked(), "|");
-}
-
 // `$` と行の最後の文字からの `l` は改行まで（行の Visual でも。選ぶ行は同じで、そのあとの `h` `v` の結果が変わる）
 like_neovim! {
     dollar_selects_the_newline: "|abc\ndefgh\nij", "v$d" => "|defgh\nij";
