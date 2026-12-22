@@ -445,12 +445,6 @@ impl Editor {
         if !self.accepts_composition() {
             return;
         }
-        if let Keys::Vim(vim) = &self.keys
-            && self.buffer.composition().is_none()
-        {
-            // 検索バーの一致を選択として見せていても、置き換えずに Vim のカーソルの所で始める
-            vim.show(&mut self.buffer);
-        }
         self.buffer.compose(text);
     }
 
@@ -522,7 +516,8 @@ impl Editor {
 
     /// 検索バーが一致 `range` を選んだ。Vim の Normal・Visual モードなら、Visual にせず、Normal のカーソルを一致の頭に
     /// 置いて、一致を選択として見せる（次のキーはカーソルに効く）。打つモードなら、カーソルを一致の後ろに置き、
-    /// 次のキーまで一致を選択として見せる（続けて打つ文字は、一致の後ろに入る）。Vim を切っていれば、一致を選ぶ
+    /// 次のキーまで一致を選択として見せる（次に打つ文字・貼り付け・Backspace は一致を置き換え、ほかのキーは選択を
+    /// なくす）。Vim を切っていれば、一致を選ぶ
     pub fn select_match(&mut self, range: Range<usize>) -> Vec<Effect> {
         let mut requests = self.finish_composition(Millis::default());
         let vim = matches!(self.keys, Keys::Vim(_));
@@ -781,6 +776,9 @@ impl Editor {
         editing: Option<EditingKey>,
         requests: &mut Vec<Effect>,
     ) -> Taken {
+        if self.erase_selected_match(input) {
+            return Taken::Editor;
+        }
         let command_line = self.mode() == ModeKind::CommandLine;
         let handled = self.hand(VimInput::Key(input), |vim, buffer, screen, editing| {
             vim.press(buffer, screen, input, editing)
@@ -804,6 +802,28 @@ impl Editor {
             machine::Taken::Passed => editing.map_or(Taken::Nobody, |editing| {
                 self.apply_editing_key(editing, input.at, requests)
             }),
+        }
+    }
+
+    /// 打つモードで検索バーの一致を選択として見せているとき（打つモードの間に空でない選択があるのは、このときだけ）に、
+    /// 文字を打つキーか Backspace・Delete を押したら、一致を消す。それでキーの役目が済んだ（Backspace・Delete）なら true
+    fn erase_selected_match(&mut self, input: KeyInput) -> bool {
+        let types = match (input.key, input.modifier) {
+            (Key::Char(_) | Key::Enter | Key::Tab, Modifier::None) => true,
+            (Key::Backspace | Key::Delete, Modifier::None) => false,
+            _ => return false,
+        };
+        let matched = self.buffer.selections().primary();
+        match &mut self.keys {
+            Keys::Vim(vim)
+                if self.editing == Editing::Allowed
+                    && vim.mode().types_text()
+                    && !matched.is_empty() =>
+            {
+                vim.erase_while_typing(&mut self.buffer, matched.range());
+                !types
+            }
+            Keys::Vim(_) | Keys::Plain(_) => false,
         }
     }
 

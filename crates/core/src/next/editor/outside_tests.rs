@@ -2,6 +2,7 @@
 
 use super::tests::{cursors, editor, ends, keys, marked, one, plain, text};
 use super::{Editing, Editor, RestoredCursor, Taken};
+use crate::key::Millis;
 use crate::mode::ModeKind;
 use crate::next::step::Effect;
 use crate::text::{Selection, Selections};
@@ -134,7 +135,7 @@ fn selecting_a_match_from_visual_mode_returns_to_normal_mode() {
     assert_eq!(editor.selection(), 0..6);
 }
 
-/// Insert モードの `Ctrl-O` から入った Visual モードなら Insert モードへ戻り、打つ文字は一致の後ろに入る
+/// Insert モードの `Ctrl-O` から入った Visual モードなら Insert モードへ戻り、打つ文字は一致を置き換える（元に戻す 1 段）
 #[test]
 fn selecting_a_match_from_visual_mode_entered_with_ctrl_o_returns_to_insert_mode() {
     let mut editor = editor("|one\nthree two\n");
@@ -142,17 +143,57 @@ fn selecting_a_match_from_visual_mode_entered_with_ctrl_o_returns_to_insert_mode
     editor.select_match(10..13);
     assert_eq!(editor.mode(), ModeKind::Insert);
     assert_eq!(editor.selection(), 10..13);
-    keys(&mut editor, "Z<Esc>");
-    assert_eq!(text(&editor), "one\nthree twoZ\n");
+    keys(&mut editor, "ZZ<Esc>");
+    assert_eq!(text(&editor), "one\nthree ZZ\n");
+    keys(&mut editor, "u");
+    assert_eq!(text(&editor), "one\nthree two\n");
 }
 
-#[test]
-fn selecting_a_match_while_typing_keeps_it_when_composing() {
+/// Insert モードで `one` を選んだ
+fn match_selected_while_typing() -> Editor {
     let mut editor = editor("|one two\n");
     keys(&mut editor, "i");
     editor.select_match(0..3);
+    editor
+}
+
+#[test]
+fn composing_replaces_the_selected_match() {
+    let mut editor = match_selected_while_typing();
     editor.compose("か");
-    assert_eq!(text(&editor), "oneか two\n");
+    assert_eq!(text(&editor), "か two\n");
+    editor.commit("火", Millis(0));
+    assert_eq!(text(&editor), "火 two\n");
+}
+
+#[test]
+fn backspace_erases_only_the_selected_match() {
+    let mut editor = match_selected_while_typing();
+    assert_eq!(keys(&mut editor, "<BS>"), Taken::Editor);
+    assert_eq!(marked(&editor), "| two\n");
+}
+
+#[test]
+fn pasting_replaces_the_selected_match() {
+    let mut editor = match_selected_while_typing();
+    editor.paste("1");
+    assert_eq!(marked(&editor), "1| two\n");
+}
+
+/// ほかのキーは一致の選択をなくすだけで、続けて打つ文字は置き換えない
+#[test]
+fn an_arrow_forgets_the_selected_match() {
+    let mut editor = match_selected_while_typing();
+    keys(&mut editor, "<Left>x");
+    assert_eq!(text(&editor), "onxe two\n");
+}
+
+#[test]
+fn read_only_keeps_the_selected_match() {
+    let mut editor = match_selected_while_typing();
+    editor.set_editing(Editing::Blocked);
+    assert_eq!(keys(&mut editor, "x"), Taken::Blocked);
+    assert_eq!(text(&editor), "one two\n");
 }
 
 #[test]

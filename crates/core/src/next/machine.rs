@@ -731,6 +731,24 @@ impl Vim {
         self.show(buffer);
     }
 
+    /// 打つモードで `range`（検索バーで選んだ一致）を消し、その頭で打ち続ける。消したのは、続けて打つ分と同じ段
+    /// （元に戻す 1 回で、一致も戻る）
+    pub(super) fn erase_while_typing(&mut self, buffer: &mut TextBuffer, range: Range<usize>) {
+        let before = buffer.snapshot();
+        let start = Selections::cursor(range.start);
+        buffer.select(&start);
+        self.follow(buffer);
+        if !buffer.history().is_open() {
+            buffer.history_mut().begin_group();
+        }
+        let erased = Edit::new(range, "");
+        // 今のテキストの選択の範囲なので、当たらないことはない（当たらなければ何も変えない）
+        if buffer.edit(vec![erased.clone()], &start).is_ok() {
+            self.memory.renumber(&Renumbering::new(&[erased], &before));
+        }
+        self.show(buffer);
+    }
+
     /// Vim の外（アプリの元に戻す・やり直す）で `rewind` を 1 回当て、戻した変更の頭にカーソルを置く。戻す段が
     /// なければ何も変えずに false
     pub(super) fn rewind_outside(
