@@ -383,7 +383,7 @@ enum Skip {
     /// 保っていた列があれば、Neovim は上下に動くときに保つ列をそのまま残し（`abcd` の d から空の行へ `j` で動いて
     /// `:$d` のあとの `k` は d へ）、なければカーソルの列にする。zz はどちらもカーソルの列にする（仮）
     ColumnAfterLastLinesDeleted,
-    /// Visual で、選択の頭へ動いたカーソルがタブの上にある。そこから上下に動くときに保つ列を、Neovim はタブの始めの
+    /// Visual で、選択の頭へ動いたカーソルがタブの上にあり、そのまま（Visual を抜けたあとも）ほかの行へ動く。保つ列を、Neovim はタブの始めの
     /// 列に、zz は Normal と同じくタブの終わりの列にする（仮）
     TabAtVisualHead,
     /// オペレータを飛ぶ動き（`G` `%` `}` など）に当てて、カーソルの所から後ろを変えたあとの `''`。Neovim は、編集の
@@ -2372,6 +2372,9 @@ struct Watch {
     arrow_pressed: bool,
     /// 今のキーは、打つモードの BS・`Ctrl-W`・`Ctrl-U`
     erase_pressed: bool,
+    /// Visual の選択の頭で、カーソルがタブの上にいた位置（そこから動くか、テキストを変えたら忘れる。
+    /// [`Skip::TabAtVisualHead`]）
+    tab_head: Option<usize>,
     /// 今の Visual は `gv` で選び直した。値は、選び直した選択の行に全角の文字かタブがあるか
     /// （[`Skip::SizedVisualDotOverWideCharacters`]）
     reselected: Option<bool>,
@@ -2558,7 +2561,7 @@ impl Watch {
     fn after_press(&mut self, vim: &Harness, input: crate::key::KeyInput, before: &Before) {
         use crate::key::{Key, Modifier};
         self.after_key(vim, before);
-        self.note(Skip::TabAtVisualHead, tab_at_visual_head(vim));
+        self.track_tab_head(vim, before);
         let lines = |text: &str| text.matches('\n').count();
         let enter = input.key == Key::Enter
             || (input.modifier == Modifier::Control && matches!(input.key, Key::Char('j' | 'm')));
@@ -2585,6 +2588,24 @@ impl Watch {
                 && before.idle
                 && input.key == Key::Char('U'),
         );
+    }
+
+    /// 選択の頭のタブの上にいたカーソルが、ほかの行へ動いたか（[`Skip::TabAtVisualHead`]）
+    fn track_tab_head(&mut self, vim: &Harness, before: &Before) {
+        let cursor = vim.vim.cursor;
+        let text = VimText::new(vim.buffer.text());
+        let kept = self
+            .tab_head
+            .filter(|_| vim.text() == before.text && !matches!(vim.vim.mode, Mode::Typing(_)));
+        self.note(
+            Skip::TabAtVisualHead,
+            kept.is_some_and(|at| text.line(at) != text.line(cursor)),
+        );
+        self.tab_head = if tab_at_visual_head(vim) {
+            Some(cursor)
+        } else {
+            kept.filter(|&at| at == cursor)
+        };
     }
 
     /// Ex コマンド `ex`（頭の `:` は付けない）を送る前（[`Skip::BackwardsExRange`] [`Skip::ShiftCommandColumn`]
